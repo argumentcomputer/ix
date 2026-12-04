@@ -66,18 +66,22 @@ module Transcript {
     }
 
   fn batch_fiat_shamir(tlimbs: Lists::List<UInt64::U64>, prep: ProofDeserialize::MerkleCap, headers: Lists::List<ProofDeserialize::ShardHeader>,
-        messages: Lists::List<ProofDeserialize::BatchMessage>) -> (ProofDeserialize::Ext, ProofDeserialize::Ext, Bytes::Stream) {
+        messages: Lists::List<ProofDeserialize::BatchMessage>, pinned: ProofDeserialize::OpenedRound)
+        -> (ProofDeserialize::Ext, ProofDeserialize::Ext, ProofDeserialize::Ext, Bytes::Stream) {
       let input = StarkVerifier::messages_onto(messages, (&(Lists::Node::Nil)));
       let input = StarkVerifier::headers_onto(headers, input);
       let input = StarkVerifier::count_onto(Lists::length(headers), input);
       let input = StarkVerifier::cap_onto(prep, input);
       let input = StarkVerifier::limbs_onto(tlimbs, input);
       let input = StarkVerifier::seed_tag_onto(input);
+      let (z0_0, z0_1, z0_2, input, _oz0) = ch_sample_ext(input, (&(Lists::Node::Nil)));
+      let input = Lists::concat(input, Pcs::round_onto(pinned, (&(Lists::Node::Nil))));
       let (l0, l1, l2, input, _ol) = ch_sample_ext(input, (&(Lists::Node::Nil)));
       let input = Lists::concat(input, StarkVerifier::b8_onto(l0, StarkVerifier::b8_onto(l1, StarkVerifier::b8_onto(l2, (&(Lists::Node::Nil))))));
       let (f0, f1, f2, input, _of) = ch_sample_ext(input, (&(Lists::Node::Nil)));
       let input = Lists::concat(input, StarkVerifier::b8_onto(f0, StarkVerifier::b8_onto(f1, StarkVerifier::b8_onto(f2, (&(Lists::Node::Nil))))));
-      ([Goldilocks::gl_val(l0), Goldilocks::gl_val(l1), Goldilocks::gl_val(l2)],
+      ([Goldilocks::gl_val(z0_0), Goldilocks::gl_val(z0_1), Goldilocks::gl_val(z0_2)],
+       [Goldilocks::gl_val(l0), Goldilocks::gl_val(l1), Goldilocks::gl_val(l2)],
        [Goldilocks::gl_val(f0), Goldilocks::gl_val(f1), Goldilocks::gl_val(f2)], input)
     }
 

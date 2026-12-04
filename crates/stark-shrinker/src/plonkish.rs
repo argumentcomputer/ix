@@ -30,7 +30,7 @@ use ix_proof_compression::{
   pipeline::FixedRoot,
 };
 use multi_stark::{
-  batch::BatchProof,
+  batch::{BatchPreamble, BatchProof},
   cache::{CacheMode, CacheableProofConfig, ProverKeyCache},
   config::{PcsData, ProofConfig},
   expr::{Expr, RowOffset, Source},
@@ -1507,7 +1507,7 @@ fn next_hop_verifier_plan<'a>(
     })
     .collect::<Result<_, _>>()?;
   let profile = ProofProfile {
-    envelope: FriEnvelope::Ordinary,
+    envelope: FriEnvelope::SingleBatch,
     active: vec![true; num_circuits],
     log_degrees,
     claim_lengths: schema.template.iter().map(Vec::len).collect(),
@@ -1546,6 +1546,37 @@ fn build_plan_circuit(
   .map_err(|e| format!("verifier circuit build failed: {e}"))
 }
 
+fn prove_one_shard_pinned(
+  system: &System<GoldilocksBlake3V6Config>,
+  key: &ProverKey<GoldilocksBlake3V6Config>,
+  claims: &[&[Val]],
+  stage1: multi_stark::prover::Stage1<GoldilocksBlake3V6Config>,
+) -> Result<BatchProof<GoldilocksBlake3V6Config>, String> {
+  let header = stage1.header(claims);
+  let preamble = BatchPreamble { headers: vec![header], messages: Vec::new() };
+  let pinning = system.pinning_transcript(&preamble);
+  let retained = [Some(stage1)];
+  let pins = system
+    .batch_pins(
+      key,
+      &preamble,
+      pinning.point(),
+      &retained,
+      |_| -> Result<multi_stark::witness::PreparedWitness<Val>, String> {
+        unreachable!("shard 0 is retained")
+      },
+    )
+    .map_err(|e| format!("v6 pinned batch_pins failed: {e}"))?;
+  let transcript = pinning.absorb(pins.values());
+  let [Some(stage1)] = retained else {
+    unreachable!("shard 0 is retained")
+  };
+  let proof = system
+    .prove_batch_shard(key, stage1, claims, &transcript, &pins, 0)
+    .map_err(|e| format!("v6 pinned prove_batch_shard failed: {e:?}"))?;
+  Ok(BatchProof { preamble, proofs: vec![proof], pinned: pins.into_values() })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn prove_intermediate_hop(
   compiled: MultiStarkCircuit<Val>,
@@ -1571,7 +1602,8 @@ fn prove_intermediate_hop(
     hop_params.fri(),
     FriBatching::Tensor,
     device,
-  );
+  )
+  .with_stage_1_pinning(true);
   let (sys, key) =
     build_system_without_preprocessed(config, definitions, cache, caller_key);
   let stage1 = if let Some(layout) = merged
@@ -1607,13 +1639,13 @@ fn prove_intermediate_hop(
     s1
   };
   let refs: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
-  let proof = sys.prove_committed(&key, &refs, stage1);
+  let batch = prove_one_shard_pinned(&sys, &key, &refs, stage1)?;
   drop(key);
   #[cfg(feature = "cuda")]
   multi_stark::cuda::release_device_memory();
   ix_common::release_host_memory();
   sys
-    .verify_multiple_claims(&refs, &proof)
+    .verify_one_shard(&refs, &batch)
     .map_err(|e| format!("hop {hop} self-verify failed: {e:?}"))?;
 
   let sys_vk_digest = sys.vk_digest;
@@ -1621,6 +1653,7 @@ fn prove_intermediate_hop(
     sys.preprocessed_commit.as_ref().map(|c| c.roots().to_vec());
   let hop_vk = VerifierKey::new(sys);
   let (plan, stmt_schema, profile) = next_hop_verifier_plan(&hop_vk, schema)?;
+  let proof = &batch.proofs[0];
   if proof.active != profile.active || proof.log_degrees != profile.log_degrees
   {
     return Err(format!(
@@ -1630,7 +1663,7 @@ fn prove_intermediate_hop(
   let (next_circuit, inputs) = build_plan_circuit(&plan, stmt_schema, options)
     .map_err(|e| format!("hop {} {e}", hop + 1))?;
   let expanded = plan
-    .expand_witness(ProofEnvelope::Ordinary { proof: &proof, claims: &claims })
+    .expand_witness(ProofEnvelope::SingleBatch(&batch))
     .map_err(|e| format!("hop {} witness expansion failed: {e}", hop + 1))?;
   let mut witness = next_circuit.witness();
   inputs
@@ -2078,7 +2111,8 @@ impl OuterSystem {
           params.fri(),
           FriBatching::Tensor,
           device,
-        );
+        )
+        .with_stage_1_pinning(true);
         let (system, key) = build_system_without_preprocessed(
           config,
           definitions,
@@ -2192,22 +2226,22 @@ impl OuterSystem {
           drop(assignment);
           s1
         };
-        let proof = system.prove_committed(&key, &refs, stage1);
+        let batch = prove_one_shard_pinned(system, &key, &refs, stage1)?;
         drop(key);
         #[cfg(feature = "cuda")]
         multi_stark::cuda::release_device_memory();
         ix_common::release_host_memory();
         system
-          .verify_multiple_claims(&refs, &proof)
-          .map_err(|e| format!("v6 self-verify failed: {e:?}"))?;
-        let compact_bytes = compact_codec::encode_v6(system, &proof)?;
-        let breakdown = analyze_v6(&proof, compact_bytes.len())?;
+          .verify_one_shard(&refs, &batch)
+          .map_err(|e| format!("v6 pinned self-verify failed: {e:?}"))?;
+        let compact_bytes = compact_codec::encode_v6_pinned(system, &batch)?;
+        let breakdown = analyze_v6(&batch.proofs[0], compact_bytes.len())?;
         let bytes = if compact_encoding {
           compact_bytes
         } else {
-          proof
+          batch
             .to_bytes()
-            .map_err(|e| format!("v6 proof encode failed: {e}"))?
+            .map_err(|e| format!("v6 pinned proof encode failed: {e}"))?
         };
         Ok((bytes, breakdown))
       },
@@ -2283,24 +2317,31 @@ impl OuterSystem {
     let refs: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
     match self {
       Self::Transparent { system, .. } => {
-        let proof = if compact_encoding {
-          let p = compact_codec::decode_v6(system, proof_bytes)?;
-          let re = compact_codec::encode_v6(system, &p)?;
+        let batch = if compact_encoding {
+          let b = compact_codec::decode_v6_pinned(system, claims, proof_bytes)?;
+          let re = compact_codec::encode_v6_pinned(system, &b)?;
           if re != proof_bytes {
-            return Err("noncanonical compact v6 proof bytes".into());
+            return Err("noncanonical compact v6 pinned proof bytes".into());
           }
-          p
+          b
         } else {
-          let p = Proof::<GoldilocksBlake3V6Config>::from_bytes(proof_bytes)
-            .map_err(|e| format!("v6 proof decode failed: {e}"))?;
-          let re = p
+          let b =
+            BatchProof::<GoldilocksBlake3V6Config>::from_bytes(proof_bytes)
+              .map_err(|e| format!("v6 pinned proof decode failed: {e}"))?;
+          let re = b
             .to_bytes()
-            .map_err(|e| format!("v6 proof re-encode failed: {e}"))?;
+            .map_err(|e| format!("v6 pinned proof re-encode failed: {e}"))?;
           if re != proof_bytes {
-            return Err("noncanonical or trailing v6 proof bytes".into());
+            return Err(
+              "noncanonical or trailing v6 pinned proof bytes".into(),
+            );
           }
-          p
+          b
         };
+        let proof = batch
+          .proofs
+          .first()
+          .ok_or("v6 pinned proof has no shard proof")?;
         check_outer_row_and_lookup_bounds(
           system,
           &proof.active,
@@ -2317,8 +2358,8 @@ impl OuterSystem {
           max_htensor_volume,
         )?;
         system
-          .verify_multiple_claims(&refs, &proof)
-          .map_err(|e| format!("v6 STARK verification failed: {e:?}"))
+          .verify_one_shard(&refs, &batch)
+          .map_err(|e| format!("v6 pinned STARK verification failed: {e:?}"))
       },
       Self::Zk { system, .. } => {
         let proof = if compact_encoding {
@@ -2767,7 +2808,8 @@ impl PlonkishCircuitVerifier {
             hop_params.fri(),
             FriBatching::Tensor,
             None,
-          );
+          )
+          .with_stage_1_pinning(true);
           let (sys, key) = build_system_without_preprocessed(
             config,
             definitions,
@@ -3215,7 +3257,8 @@ pub fn derive_circuit_hop_statistics_with_cache_mode(
           hop_params.fri(),
           FriBatching::Tensor,
           None,
-        );
+        )
+        .with_stage_1_pinning(true);
         let (sys, key) = build_system_without_preprocessed(
           config,
           definitions,
@@ -3597,7 +3640,8 @@ pub fn shrink_single_batch_2hop(
     hop1_params.fri(),
     FriBatching::Tensor,
     device,
-  );
+  )
+  .with_stage_1_pinning(true);
   let (sys1, key1) =
     build_system_without_preprocessed(config1, defs1, cache.as_ref(), None);
   let stage1 = if let Some(layout) = merged1.as_ref()
@@ -3631,15 +3675,15 @@ pub fn shrink_single_batch_2hop(
   drop(compiled1);
   drop(assignment1);
   let refs1: Vec<&[Val]> = claims1.iter().map(Vec::as_slice).collect();
-  let hop1_proof = sys1.prove_committed(&key1, &refs1, stage1);
+  let hop1_batch = prove_one_shard_pinned(&sys1, &key1, &refs1, stage1)?;
   drop(key1);
   #[cfg(feature = "cuda")]
   multi_stark::cuda::release_device_memory();
   ix_common::release_host_memory();
   sys1
-    .verify_multiple_claims(&refs1, &hop1_proof)
+    .verify_one_shard(&refs1, &hop1_batch)
     .map_err(|e| format!("hop1 self-verify failed: {e:?}"))?;
-  let hop1_bytes = hop1_proof
+  let hop1_bytes = hop1_batch
     .to_bytes()
     .map_err(|e| format!("hop1 serialize failed: {e}"))?
     .len();
@@ -3657,7 +3701,7 @@ pub fn shrink_single_batch_2hop(
     })
     .collect::<Result<_, _>>()?;
   let hop2_profile = ProofProfile {
-    envelope: FriEnvelope::Ordinary,
+    envelope: FriEnvelope::SingleBatch,
     active: vec![true; hop1_vk.system().circuits.len()],
     log_degrees: hop1_log_degrees,
     claim_lengths: claims1.iter().map(Vec::len).collect(),
@@ -3683,10 +3727,7 @@ pub fn shrink_single_batch_2hop(
     build_plan_circuit(&plan2, hop2_stmt_schema, hop2_options)
       .map_err(|e| format!("hop2 {e}"))?;
   let expanded2 = plan2
-    .expand_witness(ProofEnvelope::Ordinary {
-      proof: &hop1_proof,
-      claims: &claims1,
-    })
+    .expand_witness(ProofEnvelope::SingleBatch(&hop1_batch))
     .map_err(|e| format!("hop2 witness expansion failed: {e}"))?;
   let mut witness2 = circuit2.witness();
   inputs2
@@ -4729,7 +4770,7 @@ mod tests {
     };
     let channel = Val::from_u64(MEMSEG);
     let (system, pk) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [(2usize, 4usize), (1, 2)].into_iter().map(|(width, height)| {
         CircuitInputs {
           main_width: width + 3,

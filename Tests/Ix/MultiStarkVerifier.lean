@@ -7,6 +7,8 @@ import Ix.Cert.MultiStark.Wire
 import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Preamble
 import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.StarkKey
+import Ix.Cert.MultiStark.PinnedVerifier
 
 /-! # Protocol v6 ($\mathbb{F}_{p^3}$) Aiur Recursive Verifier Cross-Language Fixture Tests
 
@@ -103,21 +105,35 @@ private def fixtures : List (String × System.FilePath × Bool) := [
   ("prep_first", "Tests/Fixtures/MultiStark/prep_first", false)
 ]
 
-/-- Every committed fixture key decodes under `StarkSystem.fromBytes` and satisfies the full
-production static check (`Ix.Cert.MultiStark.checkSystem`), matching the security floor and
-structural invariants enforced in-circuit by `MultiStark.recursionProgram`. -/
+/-- Strip the 2-byte `stage_1_pinning` field (offset 52..54) from a pinned Protocol `v6` key
+so legacy unpinned `StarkSystem.fromBytes` unit tests can exercise their structural invariants
+against the committed fixtures without duplicating fixture binaries. -/
+private def stripStage1Pinning (sys : ByteArray) : ByteArray :=
+  if sys.size ≥ 54 then
+    sys.extract 0 52 ++ sys.extract 54 sys.size
+  else
+    sys
+
+/-- Every committed fixture key validates under `StarkKey.validateV6` (enforcing `stage_1_pinning = 1`
+and the Release 0.5 security floor) and decodes under `CertiFri.P3.Wire.decodeKey`, matching the
+security floor and structural invariants enforced in-circuit by `MultiStark.recursionProgram`. -/
 def admissibilitySuite : IO Spec := do
   let loaded ← fixtures.mapM fun (name, dir, _) => do
     let sys ← IO.FS.readBinFile (dir / "system.bin")
     return (name, sys)
   return do
     for (name, sys) in loaded do
-      match Ix.Cert.MultiStark.StarkSystem.fromBytes sys with
-      | .ok s =>
-        itBool s!"{name}: key decodes and satisfies checkSystem"
-          (Ix.Cert.MultiStark.checkSystem s)
+      match Ix.Cert.MultiStark.StarkKey.validateV6 sys with
+      | .ok _ =>
+        itBool s!"{name}: key passes StarkKey.validateV6 (stage_1_pinning = 1 + floor)" true
       | .error e =>
-        itBool s!"{name}: Lean decoder accepts the fixture key ({e})" false
+        itBool s!"{name}: StarkKey.validateV6 accepts the fixture key ({e})" false
+      match CertiFri.P3.Wire.decodeKey sys with
+      | some k =>
+        itBool s!"{name}: CertiFri.P3.Wire.decodeKey sets stage1Pinning = true"
+          k.params.stage1Pinning
+      | none =>
+        itBool s!"{name}: CertiFri.P3.Wire.decodeKey accepts the fixture key" false
 
 section DecoderParity
 
@@ -222,16 +238,23 @@ def decoderParitySuite : IO Spec := do
     let clmBytes ← IO.FS.readBinFile (dir / "claims.bin")
     let prfBytes ← IO.FS.readBinFile (dir / "proof.bin")
     return (name, hasInactivePrep, sysBytes, clmBytes, prfBytes)
-  let baseBytes ← IO.FS.readBinFile (System.FilePath.mk "Tests/Fixtures/MultiStark" / "system.bin")
+  let baseRawBytes ← IO.FS.readBinFile (System.FilePath.mk "Tests/Fixtures/MultiStark" / "system.bin")
+  let baseBytes := stripStage1Pinning baseRawBytes
   return do
-    -- 1. Positive checks on all 5 real Rust fixtures (including `prep_first`)
+    -- 1. Positive checks on all 5 real Rust pinned fixtures (including `prep_first`)
     for (name, hasInactivePrep, sysBytes, clmBytes, prfBytes) in fixtureData do
-      match StarkSystem.fromBytes sysBytes with
+      itBool s!"{name}: PinnedVerifier.verifyBytesPinnedIx matches expected acceptance"
+        (Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx sysBytes clmBytes prfBytes true hasInactivePrep)
+      if hasInactivePrep then
+        itBool s!"{name}: PinnedVerifier strict active-preprocessed rejects inactive fixed table"
+          (!Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx sysBytes clmBytes prfBytes true false)
+      let unpinnedSysBytes := stripStage1Pinning sysBytes
+      match StarkSystem.fromBytes unpinnedSysBytes with
       | .error e =>
-        itBool s!"{name}: StarkSystem.fromBytes accepts fixture ({e})" false
+        itBool s!"{name}: StarkSystem.fromBytes accepts unpinned projection ({e})" false
       | .ok s =>
-        itBool s!"{name}: toBytes round-trips byte-identically"
-          (s.toBytes == sysBytes)
+        itBool s!"{name}: toBytes round-trips byte-identically on unpinned projection"
+          (s.toBytes == unpinnedSysBytes)
         itBool s!"{name}: vkDigest matches recomputed computeVkDigest"
           (s.vkDigest == computeVkDigest s.circuits)
         itBool s!"{name}: passes checkSystemWithFloor(allowBelowFloor=true)"
@@ -241,11 +264,6 @@ def decoderParitySuite : IO Spec := do
         let sFloor := { s with params := floorParams }
         itBool s!"{name}: passes StarkSystem.fromBytes and checkSystem at production floor"
           (expectOkCheck sFloor.toBytes fun s2 => checkSystem s2 && s2 == sFloor)
-        itBool s!"{name}: verifyBatchBytesWithFloor matches expected acceptance"
-          (verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true hasInactivePrep)
-        if hasInactivePrep then
-          itBool s!"{name}: strict active-preprocessed rejects inactive fixed table"
-            (!verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true false)
 
     -- Load grouped_prep_1shard as base production-floor key for single-invariant mutations
     match StarkSystem.fromBytes baseBytes with
@@ -623,6 +641,10 @@ def suite : IO Spec := do
         it s!"{name}: FriBatching::Horner downgrade rejected fail-closed" do
           let hornerSys := setU16LE sys 4 0
           expectFalse (← checkProof system hornerSys clm prf)
+        -- Negative control 7b: Stage-1 pinning downgrade (`stage_1_pinning = 0`) rejected fail-closed
+        it s!"{name}: stage_1_pinning=0 downgrade rejected fail-closed" do
+          let unpinnedSys := setU16LE sys 52 0
+          expectFalse (← checkProof system unpinnedSys clm prf)
     -- Negative control 8: a fixed table at a height other than its own is rejected.
     for (ld, bad) in pfMutants do
       it s!"prep_first: fixed table of 4 rows at log degree {ld} rejected (height binding)" do

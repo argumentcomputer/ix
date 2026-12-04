@@ -58,6 +58,8 @@ pub struct FixedPcsShape {
   pub heights: [Vec<usize>; 4],
   /// Canonical batches: main, stage 2, quotient, preprocessing.
   pub widths: [Vec<usize>; 4],
+  /// Whether stage-1 pinning (`z₀` + 3-point openings on main & preprocessed) is enabled.
+  pub stage_1_pinning: bool,
 }
 
 /// Deterministic multi-arity FRI round schedule matching
@@ -215,6 +217,7 @@ impl FixedPcsShape {
           .collect(),
         prep_widths,
       ],
+      stage_1_pinning: system.config.stage_1_pinning(),
     }
   }
 
@@ -252,7 +255,13 @@ impl FixedPcsShape {
     let mut max_width = 0usize;
     let mut openings_per_height: BTreeMap<usize, usize> = BTreeMap::new();
     for batch in 0..4 {
-      let points = if batch == 2 { 1 } else { 2 };
+      let points = if batch == 2 {
+        1
+      } else if self.stage_1_pinning && (batch == 0 || batch == 3) {
+        3
+      } else {
+        2
+      };
       for (&width, &height) in
         self.widths[batch].iter().zip(&self.heights[batch])
       {
@@ -349,6 +358,9 @@ pub struct FixedVerifierInputs {
   pub algebra: AlgebraicInputs,
   pub commitments: TranscriptCommitments,
   pub pcs: PcsInputs,
+  /// Under stage-1 pinning, the claimed values at `z₀` (one row per active
+  /// circuit, fixed columns followed by main columns). Empty without pinning.
+  pub pinned: Vec<Vec<E>>,
   /// Derived query bits, useful for differential diagnostics, not inputs.
   pub query_bits: Vec<Vec<Bool>>,
 }
@@ -433,6 +445,10 @@ pub(super) fn constrain_fixed_queries(
   if check_algebra {
     constrain_algebraic_checks(b, &circuits, &shape.log_degrees, &algebra);
   }
+  assert!(
+    !system.config.stage_1_pinning(),
+    "ordinary verifier does not support stage-1 pinning; use batch verifier"
+  );
   let pcs = PcsInputs::allocate_queries(b, bytes, &shape, queries);
   let query_bits = constrain_pcs(
     b,
@@ -442,24 +458,78 @@ pub(super) fn constrain_fixed_queries(
     &algebra,
     &commitments,
     &pcs,
+    None,
     challenger,
   );
-  FixedVerifierInputs { shape, algebra, commitments, pcs, query_bits }
+  FixedVerifierInputs {
+    shape,
+    algebra,
+    commitments,
+    pcs,
+    pinned: Vec::new(),
+    query_bits,
+  }
+}
+
+/// Constrain `pinning_point_ok(z0, log_degrees, log_blowup)`: `z0 != 0`, and
+/// for every active circuit log degree `k`, `z0^(2^k) != 1` and
+/// `(z0 * coset_shift^-1)^(2^(k + log_blowup)) != 1`.
+pub(super) fn constrain_pinning_point_ok(
+  b: &mut CircuitBuilder<Val>,
+  z0: E,
+  log_degrees: &[u8],
+  log_blowup: usize,
+) {
+  let _ = z0.inverse(b);
+  let one = E::constant(b, [Val::ONE, Val::ZERO, Val::ZERO]);
+  let unshifted = z0.scale(b, Val::GENERATOR.inverse());
+  let distinct: BTreeSet<usize> =
+    log_degrees.iter().copied().map(usize::from).collect();
+  for k in distinct {
+    let mut p = z0;
+    for _ in 0..k {
+      p = p.mul(b, p);
+    }
+    let _ = p.sub(b, one).inverse(b);
+
+    let mut u = unshifted;
+    for _ in 0..(k + log_blowup) {
+      u = u.mul(b, u);
+    }
+    let _ = u.sub(b, one).inverse(b);
+  }
 }
 
 fn opening_rows<'a>(
   algebra: &'a AlgebraicInputs,
   shape: &FixedPcsShape,
+  pinned: Option<&'a [Vec<E>]>,
   batch: usize,
   matrix: usize,
 ) -> Vec<&'a [E]> {
-  let matrix = if batch == 3 { shape.preprocessed[matrix] } else { matrix };
-  let o = &algebra.openings[matrix];
+  let active_pos = if batch == 3 { shape.preprocessed[matrix] } else { matrix };
+  let o = &algebra.openings[active_pos];
   match batch {
-    0 => o.main.iter().map(Vec::as_slice).collect(),
+    0 => {
+      let mut rows: Vec<&'a [E]> = o.main.iter().map(Vec::as_slice).collect();
+      if let Some(pins) = pinned {
+        let pin_row = &pins[active_pos];
+        let fixed_w = pin_row.len() - shape.widths[0][active_pos];
+        rows.push(&pin_row[fixed_w..]);
+      }
+      rows
+    },
     1 => o.stage2.iter().map(Vec::as_slice).collect(),
     2 => vec![&o.quotient],
-    3 => o.preprocessed.iter().map(Vec::as_slice).collect(),
+    3 => {
+      let mut rows: Vec<&'a [E]> =
+        o.preprocessed.iter().map(Vec::as_slice).collect();
+      if let Some(pins) = pinned {
+        let fixed_w = shape.widths[3][matrix];
+        rows.push(&pins[active_pos][..fixed_w]);
+      }
+      rows
+    },
     _ => unreachable!(),
   }
 }
@@ -671,6 +741,7 @@ pub(super) fn constrain_pcs(
   algebra: &AlgebraicInputs,
   commitments: &TranscriptCommitments,
   pcs: &PcsInputs,
+  pin: Option<(E, &[Vec<E>])>,
   mut challenger: Blake3Challenger,
 ) -> Vec<Vec<Bool>> {
   assert_eq!(
@@ -678,13 +749,19 @@ pub(super) fn constrain_pcs(
     FriBatching::Tensor,
     "Protocol v6 verifier requires FriBatching::Tensor"
   );
+  assert_eq!(
+    pin.is_some(),
+    shape.stage_1_pinning,
+    "pin presence must match shape.stage_1_pinning"
+  );
   assert_eq!(pcs.roots.len(), shape.fri_rounds());
   assert_eq!(pcs.commit_pow.len(), shape.fri_rounds());
   assert_eq!(pcs.final_poly.len(), shape.final_poly_len());
+  let pinned_rows = pin.map(|(_, rows)| rows);
   // PCS observes OOD evaluations in batch, matrix, point, column order.
   for batch in 0..4 {
     for matrix in 0..shape.widths[batch].len() {
-      for row in opening_rows(algebra, shape, batch, matrix) {
+      for row in opening_rows(algebra, shape, pinned_rows, batch, matrix) {
         for &value in row {
           challenger.observe_extension(b, bytes, value);
         }
@@ -781,7 +858,7 @@ pub(super) fn constrain_pcs(
     for matrix in 0..shape.widths[batch].len() {
       let height = shape.heights[batch][matrix];
       let mut per_point = Vec::new();
-      for row in opening_rows(algebra, shape, batch, matrix) {
+      for row in opening_rows(algebra, shape, pinned_rows, batch, matrix) {
         let opening_idx = opening_cursors.entry(height).or_insert(0);
         let idx = *opening_idx;
         *opening_idx += 1;
@@ -815,7 +892,12 @@ pub(super) fn constrain_pcs(
         let x = E::from_base(b, point);
         let next =
           zeta.scale(b, Val::two_adic_generator(height - shape.log_blowup));
-        [zeta, next].map(|z| z.sub(b, x).inverse(b))
+        let mut denoms =
+          vec![zeta.sub(b, x).inverse(b), next.sub(b, x).inverse(b)];
+        if let Some((z0, _)) = pin {
+          denoms.push(z0.sub(b, x).inverse(b));
+        }
+        denoms
       });
     }
     for (batch, root) in roots.iter().enumerate() {

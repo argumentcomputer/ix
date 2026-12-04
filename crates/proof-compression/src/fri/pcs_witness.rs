@@ -47,6 +47,8 @@ pub struct ExpandedPcsWitness {
   pub input_paths: Vec<[Path; 4]>,
   /// Query-major, then FRI round.
   pub fri_paths: Vec<Vec<Path>>,
+  /// Under stage-1 pinning, claimed values at `z₀` (active circuit -> columns).
+  pub pinned: Vec<Vec<ExtVal3>>,
 }
 
 fn validate(
@@ -136,6 +138,38 @@ fn native_rows(
     _ => return None,
   };
   matrices.get(matrix).map(Vec::as_slice)
+}
+
+fn native_rows_pinned<'a>(
+  proof: &'a Proof<GoldilocksBlake3V6Config>,
+  shape: &FixedPcsShape,
+  pinned: Option<&'a [Vec<ExtVal3>]>,
+  batch: usize,
+  matrix: usize,
+) -> Option<Vec<&'a [ExtVal3]>> {
+  let mut rows: Vec<&'a [ExtVal3]> =
+    native_rows(proof, batch, matrix)?.iter().map(Vec::as_slice).collect();
+  if let Some(pins) = pinned {
+    match batch {
+      0 => {
+        let pin_row = pins.get(matrix)?;
+        let main_w = *shape.widths[0].get(matrix)?;
+        let fixed_w = pin_row.len().checked_sub(main_w)?;
+        rows.push(&pin_row[fixed_w..]);
+      },
+      3 => {
+        let active_pos = *shape.preprocessed.get(matrix)?;
+        let pin_row = pins.get(active_pos)?;
+        let fixed_w = *shape.widths[3].get(matrix)?;
+        if pin_row.len() < fixed_w {
+          return None;
+        }
+        rows.push(&pin_row[..fixed_w]);
+      },
+      _ => {},
+    }
+  }
+  Some(rows)
 }
 
 fn hash_fields(values: impl IntoIterator<Item = Val>) -> Digest {
@@ -302,13 +336,19 @@ pub fn expand_pcs_witness(
     challenger.observe(Val::from_u8(height));
   }
   observe_claims::<GoldilocksBlake3V6Config>(&mut challenger, claims);
+  if system.config.stage_1_pinning() {
+    return Err(
+      "ordinary witness expansion does not support stage-1 pinning".into(),
+    );
+  }
   let (beta, gamma) =
     sample_lookup_challenges::<GoldilocksBlake3V6Config>(&mut challenger);
-  expand_after_lookup(system, shape, proof, claims, challenger, beta, gamma)
+  expand_after_lookup(system, shape, proof, claims, challenger, beta, gamma, None)
 }
 
 /// Shared untrusted PCS normalization after the caller replays its protocol's
 /// lookup transcript. Both single-proof and batch transcripts use this path.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn expand_after_lookup(
   system: &System<GoldilocksBlake3V6Config>,
   shape: &FixedPcsShape,
@@ -317,6 +357,7 @@ pub(super) fn expand_after_lookup(
   mut challenger: DomainChallenger<ExtVal3>,
   beta: ExtVal3,
   gamma: ExtVal3,
+  pin: Option<(ExtVal3, &[Vec<ExtVal3>])>,
 ) -> Result<ExpandedPcsWitness, String> {
   if system.config.fri_batching() != FriBatching::Tensor {
     return Err("Protocol v6 verifier requires FriBatching::Tensor".into());
@@ -324,10 +365,30 @@ pub(super) fn expand_after_lookup(
   if system.vk_digest != compute_vk_digest::<Val, ExtVal3>(&system.circuits) {
     return Err("system vk_digest mismatch".into());
   }
+  if pin.is_some() != shape.stage_1_pinning {
+    return Err("stage-1 pinning presence mismatch".into());
+  }
+  if let Some((_, pin_rows)) = pin {
+    let active_indices: Vec<usize> = shape
+      .active
+      .iter()
+      .enumerate()
+      .filter_map(|(ci, &a)| a.then_some(ci))
+      .collect();
+    if pin_rows.len() != active_indices.len()
+      || active_indices
+        .iter()
+        .zip(pin_rows)
+        .any(|(&ci, row)| row.len() != system.pinned_width(ci))
+    {
+      return Err("pinned values shape mismatch".into());
+    }
+  }
   system
     .verify_shape(proof)
     .map_err(|e| format!("invalid proof shape: {e:?}"))?;
   validate(shape, proof)?;
+  let pinned_rows = pin.map(|(_, rows)| rows);
   challenger.observe(proof.commitments.stage_2_trace.clone());
   for &acc in &proof.intermediate_accumulators {
     challenger.observe_algebra_element(acc);
@@ -337,7 +398,9 @@ pub(super) fn expand_after_lookup(
   let zeta: ExtVal3 = challenger.sample_algebra_element();
   for batch in 0..4 {
     for matrix in 0..shape.widths[batch].len() {
-      for row in native_rows(proof, batch, matrix).unwrap() {
+      for row in native_rows_pinned(proof, shape, pinned_rows, batch, matrix)
+        .ok_or("pinned OOD row shape mismatch")?
+      {
         challenger.observe_algebra_slice(row);
       }
     }
@@ -427,7 +490,11 @@ pub(super) fn expand_after_lookup(
           );
         let next =
           zeta * Val::two_adic_generator(height - system.config.log_blowup());
-        let denominators: Vec<_> = [zeta, next]
+        let mut points = vec![zeta, next];
+        if let Some((z0, _)) = pin {
+          points.push(z0);
+        }
+        let denominators: Vec<_> = points
           .into_iter()
           .map(|z| {
             (z - x).try_inverse().ok_or("opening point equals query point")
@@ -436,7 +503,10 @@ pub(super) fn expand_after_lookup(
         let (opening_idx, reduced) =
           reduced_by_height.entry(height).or_insert((0usize, ExtVal3::ZERO));
         for (point, opened) in
-          native_rows(proof, batch, matrix).unwrap().iter().enumerate()
+          native_rows_pinned(proof, shape, pinned_rows, batch, matrix)
+            .ok_or("pinned OOD row shape mismatch")?
+            .into_iter()
+            .enumerate()
         {
           let mut col_acc = ExtVal3::ZERO;
           for ((&w_col, &at_x), &at_z) in
@@ -519,6 +589,7 @@ pub(super) fn expand_after_lookup(
     query_indices,
     input_paths,
     fri_paths,
+    pinned: pinned_rows.map(|rows| rows.to_vec()).unwrap_or_default(),
   })
 }
 
@@ -622,6 +693,17 @@ impl ExpandedPcsWitness {
         o.accumulator,
         self.proof.intermediate_accumulators[matrix],
       )?;
+    }
+    if inputs.pinned.len() != self.pinned.len() {
+      return Err("pinned circuit count mismatch".into());
+    }
+    for (wires, values) in inputs.pinned.iter().zip(&self.pinned) {
+      if wires.len() != values.len() {
+        return Err("pinned column count mismatch".into());
+      }
+      for (&wire, &value) in wires.iter().zip(values) {
+        extension(&mut set, wire, value)?;
+      }
     }
     for (wires, root) in [
       (&inputs.commitments.stage1, &self.proof.commitments.stage_1_trace),

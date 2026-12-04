@@ -1,4 +1,5 @@
 import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.PinnedVerifier
 import Ix.Cli.PureStarkVerifier
 
 /-! # Pure-Lean Protocol `v6` STARK Verifier Kernel Installer (`Ix.Cli.PureStarkVerifierKernel`)
@@ -138,15 +139,13 @@ def validateWeightedBatchRowsFull (sys : StarkSystem) (batch : BatchProof) : Boo
       if degPos != h.logDegrees.size then return false
     return true
 
-/-- Production byte-level verifier enforcing `validateWeightedBatchRowsFull` (full `K`-lane
-`CALL`-pull + segmented/unsegmented `<ROM:w>` row-weight parity against `2^39`) before
-delegating to `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped`. -/
+/-- Production byte-level verifier routing directly through the formally certified
+`CertiFri.Stark.Profile.verifyBytesPinned` verifier with Ix's `validate_preamble` policy
+(`stage_1_pinning = 1`, Release 0.5 security floor, active-preprocessed parity, `MEMSEG = 16`
+closure pairs, full `K`-lane `CALL`-pull + `<ROM:w>` `2^39` weighted row bound, strict
+zero-PoW witness admissibility, and Tier-2 tensor challenge cap `kCol + kOpen ≤ 32`). -/
 def verifyBatchBytesFull (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
-  match StarkSystem.fromBytes vkBytes, BatchProof.fromBytes proofBytes with
-  | .ok sys, .ok batch =>
-    validateWeightedBatchRowsFull sys batch &&
-    Ix.Cert.MultiStark.verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes none
-  | _, _ => false
+  Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction vkBytes claimsBytes proofBytes
 
 /-- Production pure-Lean Protocol `v6` batch verifier backend enforcing the 128-bit
 security floor, active-preprocessed parity, full `K`-lane row-weight parity (`D1-6`),

@@ -902,7 +902,7 @@ mod tests {
     };
     let channel = Val::from_u64(MEMSEG);
     let (system, pk) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [(2usize, 4usize), (1, 2)].into_iter().map(|(width, height)| {
         CircuitInputs {
           main_width: width + 3,
@@ -1250,13 +1250,14 @@ mod tests {
       query_proof_of_work_bits: 20,
     };
     let (std_system, _) = System::new(
-      GoldilocksBlake3V6Config::new(std_cp, std_fp),
+      GoldilocksBlake3V6Config::new(std_cp, std_fp).with_stage_1_pinning(true),
       build_inputs(),
     );
     let std_vk_bytes = stark_key::to_bytes(&std_system, std_cp, std_fp);
 
     let (compact_system, compact_pk) = System::new(
-      GoldilocksBlake3V6Config::new(compact_cp, compact_fp),
+      GoldilocksBlake3V6Config::new(compact_cp, compact_fp)
+        .with_stage_1_pinning(true),
       build_inputs(),
     );
     let compact_vk_bytes =

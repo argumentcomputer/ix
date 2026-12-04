@@ -146,6 +146,11 @@ def extensionDegreeV6 : Nat := 3
 /-- Protocol version tag for the `v6` `Fp^3` + BLAKE3 `derive_key` profile. -/
 def protocolVersionV6 : Nat := 6
 
+/-- Stage-1 pinning flag required for production Release 0.5 Protocol `v6` keys
+(`1` = enabled, pinning stage-1 & active preprocessed columns at `z0` before
+sampling lookup challenges `beta`, `gamma`). -/
+def stage1PinningV6 : Nat := 1
+
 /-- Target provable security floor (in bits) for the `v6` 128-bit profile. -/
 def minProvableSecurityBits128 : Nat := 128
 

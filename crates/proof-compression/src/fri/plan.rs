@@ -72,7 +72,8 @@ impl VerifierKey {
         },
         system.config.fri_parameters(),
         system.config.fri_batching(),
-      ),
+      )
+      .with_stage_1_pinning(system.config.stage_1_pinning()),
       circuits,
       preprocessed_commit: system.preprocessed_commit.clone(),
       preprocessed_indices: system.preprocessed_indices.clone(),
@@ -453,6 +454,13 @@ impl<'a> VerifierPlan<'a> {
       ));
     }
     if profile.envelope == Envelope::Ordinary
+      && system.config.stage_1_pinning()
+    {
+      return Err(VerifierError::Profile(
+        "stage-1 pinning requires a batch envelope",
+      ));
+    }
+    if profile.envelope == Envelope::Ordinary
       && !profile.message_lengths.is_empty()
     {
       return Err(VerifierError::Profile(
@@ -542,13 +550,14 @@ impl<'a> VerifierPlan<'a> {
     // Calculate external wire counts with checked arithmetic before allocating a circuit.
     let widths = sum(shape.widths.iter().flatten().copied())?;
     let ood = sum(shape.widths.iter().enumerate().flat_map(|(batch, ws)| {
-      ws.iter().map(move |&w| {
-        w.saturating_mul(if batch == 2 {
-          EXTENSION_DEGREE
-        } else {
-          2 * EXTENSION_DEGREE
-        })
-      })
+      let points = if batch == 2 {
+        1
+      } else if shape.stage_1_pinning && (batch == 0 || batch == 3) {
+        3
+      } else {
+        2
+      };
+      ws.iter().map(move |&w| w.saturating_mul(points * EXTENSION_DEGREE))
     }))?;
     let rounds = shape.fri_log_arities.len();
     let mut fri_path_depths = Vec::with_capacity(rounds);

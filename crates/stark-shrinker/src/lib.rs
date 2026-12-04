@@ -773,8 +773,10 @@ mod tests {
       )],
       ..Default::default()
     }];
-    let (system, pk) =
-      System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+    let (system, pk) = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
     let claims =
       vec![vec![Val::ONE, Val::ZERO, Val::from_u64(3), Val::from_u64(9)]];
     let witness = SystemWitness::from_stage_1(

@@ -287,8 +287,12 @@ def recursionCoreFunctions : List (String × String) :=
   , ("Pcs", "fri_fold2")
   , ("Pcs", "ro_fold_1pt")
   , ("Pcs", "ro_fold_2pt")
+  , ("Pcs", "ro_fold_3pt")
+  , ("Pcs", "append_pin_rows")
   , ("Pcs", "bucket_update_1pt")
   , ("Pcs", "bucket_update_2pt")
+  , ("Pcs", "bucket_update_3pt")
+  , ("Pcs", "open_batch_3pt")
   , ("Pcs", "finalize_buckets")
   , ("Pcs", "pcs_fri_verify")
   , ("StarkVerifier", "ext_is_zero")
@@ -314,6 +318,12 @@ def recursionCoreFunctions : List (String × String) :=
   , ("StarkVerifier", "assert_closure_widths_loop")
   , ("StarkVerifier", "assert_closure_widths_ok")
   , ("StarkVerifier", "assert_u64s_zero")
+  , ("StarkVerifier", "assert_pinning_point_ok_loop")
+  , ("StarkVerifier", "assert_pinning_point_ok")
+  , ("StarkVerifier", "split_ext_n")
+  , ("StarkVerifier", "split_shard_pins")
+  , ("StarkVerifier", "assert_shard_pins_shape")
+  , ("StarkVerifier", "assert_batch_pins_shape")
   , ("StarkVerifier", "verify_shard")
   , ("StarkVerifier", "verify_shards")
   , ("StarkVerifier", "verify_batch")
@@ -363,12 +373,13 @@ def entryRequiredCalls : List String :=
 /-- Required calls inside `StarkVerifier::verify_batch`. -/
 def verifyBatchRequiredCalls : List String :=
   ["assert_shard_count_ok", "assert_batch_bounds", "assert_closure_pairs",
-   "assert_closure_widths_ok", "Transcript::batch_fiat_shamir", "messages_acc",
-   "verify_shards", "ext_is_zero", "batch_claims"]
+   "assert_closure_widths_ok", "assert_batch_pins_shape", "Transcript::batch_fiat_shamir",
+   "messages_acc", "verify_shards", "ext_is_zero", "batch_claims"]
 
 /-- Required calls inside `StarkVerifier::verify_shard`. -/
 def verifyShardRequiredCalls : List String :=
   ["UInt32::less_than_fields", "assert_u64s_zero", "UInt64::is_zero",
+   "assert_pinning_point_ok", "split_shard_pins",
    "Transcript::shard_fiat_shamir", "claims_acc", "ood_loop", "Pcs::pcs_fri_verify", "last_acc"]
 
 /-- Required calls inside `SystemDeserialize::read_sys_circuit` (structural fixed-table invariants:
