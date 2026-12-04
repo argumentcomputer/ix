@@ -87,6 +87,17 @@ the checked source program of a closure as census tables and as Lean terms. -/
 lean_lib IxCCTranslate where
   roots := #[`IxCCTranslate]
 
+/- IxMP, the certified numeric library (`IxMP/`): its specification `IxMP.Spec`, which imports
+nothing beyond Lean's `Init` so that every backend can state its representation through it
+(checked at build time by `IxCCTests.Fences.IxMPGuards`); the word layer `IxMP.Word`; the kernel
+layer and the operations; and the bridge theorems to the compiler's existing limb readings
+(`IxMP.Bridge`). A library of this package, not a package of its own, because the word layer and
+the bridges import the compiler and the compiler's link step will import the library. Nothing in
+the production library (`IxCC`) imports it yet. Every module under `IxMP/` is built with it. -/
+lean_lib IxMP where
+  roots := #[`IxMP]
+  globs := #[.andSubmodules `IxMP]
+
 lean_exe «translate-dump» where
   root := `IxCCTranslate.Tools.DumpMain
 
