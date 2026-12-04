@@ -333,6 +333,11 @@ lean_exe «tests-bignat-slowpath» where
 lean_exe «tests-bignat-nativediff» where
   root := `IxCCTests.BigNat.NativeDiff
 
+/- The IxMP harness: certified-route build with `verify-exe`, the differential test against the
+`Nat` and GMP twins, timing against GMP, and IR dumps, for `benchmarks/fixtures/ixmp-*`. -/
+lean_exe «tests-ixmp» where
+  root := `IxCCTests.IxMP.Main
+
 /- DR1 .rodata statics, DR3 contiguous Array/ByteArray/LimbArray runtime, readback, and native Xeon controls. -/
 lean_exe «tests-array» where
   root := `IxCCTests.Array.Main
