@@ -17,7 +17,7 @@ residual. Root and leaves read the same bytes, so no hash has to be inverted:
   shard loop from the leaf's first shard on, continued at the leaf's last shard with its residual
   added (`tile_covers`, as `tree_covers` for trees of joins);
 * the root's checks are the batch verifier's checks, and the messages balance against the sum of
-  the leaves' residuals (`root_balance'`).
+  the leaves' residuals (`root_balance`).
 
 So the whole-batch mirror verifier accepts the assembled batch (the preamble with the leaves'
 shard proofs in order). The decode/verify core then accepts its canonical encoding once the
@@ -25,7 +25,8 @@ assembled batch is well formed at the length bound `2^32`; that is where the str
 readers' well-formedness enters (`StrictWfLeaves`: the preamble reader and the shard-proof reader
 yield well-formed values, and a decoded key's pinning flag is `0` or `1`).
 
-`rangeAssembly_of`: under `StrictWfLeaves`, `RangeAssembly` holds. -/
+This module discharges `RangeAssembly` (`rangeAssembly`) from `StrictWfLeaves` (`strictWfLeaves`),
+turning piecewise shape 10–12 range acceptance into whole-batch verification acceptance. -/
 
 set_option autoImplicit false
 
@@ -161,6 +162,23 @@ theorem aggrParseRange_words {b : ByteList} (h : (aggrParseRange b).ok ≠ 0) :
     simp only [Bool.or_eq_true, beq_iff_eq, not_or] at h2 h3
     exact ⟨readU64LE_u64Ok h2.1, glLtPBytes_one h2.2, readU64LE_u64Ok h3.1, glLtPBytes_one h3.2⟩
 
+theorem aggrParseRange_ok_bit (b : ByteList) :
+    (aggrParseRange b).ok = 0 ∨ (aggrParseRange b).ok = 1 := by
+  unfold aggrParseRange
+  extract_lets bad rTag rd rLo rHi r0 r1 r2
+  have hbad : bad.ok = 0 := rfl
+  clear_value bad rTag rd rLo rHi r0 r1 r2
+  split; · exact Or.inl hbad
+  split; · exact Or.inl hbad
+  split; · exact Or.inl hbad
+  split; · exact Or.inl hbad
+  split; · exact Or.inl hbad
+  split; · exact Or.inl hbad
+  split; · exact Or.inl hbad
+  cases r2.rest with
+  | cons _ _ => exact Or.inl hbad
+  | nil => exact Or.inr rfl
+
 /-- An accepted range statement with `lo ≤ hi` as words has `lo ≤ hi` as field elements. -/
 theorem rangeLo_le_rangeHi {b : ByteList} (h : (aggrParseRange b).ok ≠ 0)
     (hle : u64BytesLe (aggrParseRange b).lo (aggrParseRange b).hi ≠ 0) :
@@ -194,35 +212,121 @@ structure MLeafFacts (vk pre : ByteList) (p : RangeLeafPiece) : Prop where
     (rangeHi (aggrParseRange p.outputBytes) - rangeLo (aggrParseRange p.outputBytes))
     (leafShardProofs p) extZero).residual (aggrParseRange p.outputBytes).residual = 1
 
-set_option maxRecDepth 100000 in
+/-- Complete unpacked postcondition of an accepted shape-10 witness `verifyShapeRangeLeaf 1 ap od w = 1`. -/
+structure MLeafStepFacts (ap : AllowedParams) (od : Digest32Words) (w : AggrStepWitness) : Prop where
+  key : stmtDigest w.rangeVkBytes = ap.ixvmVkDigest
+  sys : (readSystem w.rangeVkBytes).ok ≠ 0
+  outLink : stmtDigest w.outputBytes = od
+  stmt : (aggrParseRange w.outputBytes).ok ≠ 0
+  preOk : (aggrCheckPreamble (aggrParseRange w.outputBytes).batchDigest
+    (readSystem w.rangeVkBytes).val.params.pinning w.rangePreambleBytes).ok ≠ 0
+  bch : (bchOf (readSystem w.rangeVkBytes).val
+    (mpre w.rangeVkBytes w.rangePreambleBytes (aggrParseRange w.outputBytes).batchDigest)).ok ≠ 0
+  le : u64BytesLe (aggrParseRange w.outputBytes).lo (aggrParseRange w.outputBytes).hi ≠ 0
+  cntOk : (readCount w.rangeShardProofsBytes).ok ≠ 0
+  cntVal : (readCount w.rangeShardProofsBytes).val =
+    rangeHi (aggrParseRange w.outputBytes) - rangeLo (aggrParseRange w.outputBytes)
+  prfs : (readShardProofVecN (readCount w.rangeShardProofsBytes).rest
+    (readCount w.rangeShardProofsBytes).val).ok ≠ 0
+  run : (rangeRun (readSystem w.rangeVkBytes).val
+    (mpre w.rangeVkBytes w.rangePreambleBytes (aggrParseRange w.outputBytes).batchDigest)
+    (rangeLo (aggrParseRange w.outputBytes))
+    (rangeHi (aggrParseRange w.outputBytes) - rangeLo (aggrParseRange w.outputBytes))
+    (readShardProofVecN (readCount w.rangeShardProofsBytes).rest
+      (readCount w.rangeShardProofsBytes).val).val extZero).ok ≠ 0
+  residual : extEq (rangeRun (readSystem w.rangeVkBytes).val
+    (mpre w.rangeVkBytes w.rangePreambleBytes (aggrParseRange w.outputBytes).batchDigest)
+    (rangeLo (aggrParseRange w.outputBytes))
+    (rangeHi (aggrParseRange w.outputBytes) - rangeLo (aggrParseRange w.outputBytes))
+    (readShardProofVecN (readCount w.rangeShardProofsBytes).rest
+      (readCount w.rangeShardProofsBytes).val).val extZero).residual
+    (aggrParseRange w.outputBytes).residual = 1
+
+theorem mleaf_step_facts {ap : AllowedParams} {od : Digest32Words} {w : AggrStepWitness}
+    (h : verifyShapeRangeLeaf 1 ap od w = 1) : MLeafStepFacts ap od w := by
+  unfold verifyShapeRangeLeaf at h
+  obtain ⟨c1, h1⟩ := ite_zero_one h; clear h
+  generalize hpSys : readSystem w.rangeVkBytes = pSys at h1
+  obtain ⟨c2, h2⟩ := ite_zero_one h1; clear h1
+  obtain ⟨c3, h3⟩ := ite_zero_one h2; clear h2
+  generalize hpRng : aggrParseRange w.outputBytes = pRng at h3
+  obtain ⟨c4, h4⟩ := ite_zero_one h3; clear h3
+  generalize hpPre : aggrCheckPreamble pRng.batchDigest pSys.val.params.pinning w.rangePreambleBytes = pPre at h4
+  obtain ⟨c5, h5⟩ := ite_zero_one h4; clear h4
+  generalize hbfs : batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs at h5
+  obtain ⟨c6, h6⟩ := ite_zero_one h5; clear h5
+  obtain ⟨c7, h7⟩ := ite_zero_one h6; clear h6
+  generalize hlo : glValBytes pRng.lo = lo at h7
+  generalize hhi : glValBytes pRng.hi = hi at h7
+  generalize hrCnt : readCount w.rangeShardProofsBytes = rCnt at h7
+  obtain ⟨c8, h8⟩ := ite_zero_one h7; clear h7
+  generalize hrPrfs : readShardProofVecN rCnt.rest (hi - lo) = rPrfs at h8
+  obtain ⟨c9, h9⟩ := ite_zero_one h8; clear h8
+  cases hrest : rPrfs.rest with
+  | cons _ _ => rw [hrest] at h9; cases h9
+  | nil =>
+    rw [hrest] at h9
+    generalize hvr : aggrVerifyRangeWithFloor 1 pSys.val
+      (shardHeaderListDrop lo pPre.headers) rPrfs.val (openedRoundDrop lo pPre.pinned) lo (hi - lo)
+      bfs.input bfs.lch bfs.fch bfs.z0 extZero = vr at h9
+    dsimp only at h9
+    obtain ⟨c10, h⟩ := ite_zero_one h9; clear h9
+    simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_or, not_not] at c8
+    have hkey : stmtDigest w.rangeVkBytes = ap.ixvmVkDigest :=
+      digest32WordsEq_ne (by simpa [stmtDigest] using c1)
+    have hout : stmtDigest w.outputBytes = od := by
+      unfold checkPreimageDigest at c3
+      exact digest32WordsEq_ne (by simpa [stmtDigest] using c3)
+    have hsys : (readSystem w.rangeVkBytes).ok ≠ 0 := by rw [hpSys]; simpa using c2
+    have hstmt : (aggrParseRange w.outputBytes).ok ≠ 0 := by rw [hpRng]; simpa using c4
+    have hpre : (aggrCheckPreamble (aggrParseRange w.outputBytes).batchDigest
+        (readSystem w.rangeVkBytes).val.params.pinning w.rangePreambleBytes).ok ≠ 0 := by
+      rw [hpRng, hpSys, hpPre]; simpa using c5
+    have hmpreEq : mpre w.rangeVkBytes w.rangePreambleBytes (aggrParseRange w.outputBytes).batchDigest =
+        { headers := pPre.headers, messages := pPre.messages, pinned := pPre.pinned } := by
+      unfold mpre; rw [hpRng, hpSys, hpPre]
+    have hbch : (bchOf (readSystem w.rangeVkBytes).val
+        (mpre w.rangeVkBytes w.rangePreambleBytes (aggrParseRange w.outputBytes).batchDigest)).ok ≠ 0 := by
+      unfold bchOf; rw [hmpreEq, hpSys, hbfs]; simpa using c6
+    have hle : u64BytesLe (aggrParseRange w.outputBytes).lo (aggrParseRange w.outputBytes).hi ≠ 0 := by
+      rw [hpRng]; simpa using c7
+    have hcntOk : (readCount w.rangeShardProofsBytes).ok ≠ 0 := by rw [hrCnt]; exact c8.1
+    have hcntVal : (readCount w.rangeShardProofsBytes).val =
+        rangeHi (aggrParseRange w.outputBytes) - rangeLo (aggrParseRange w.outputBytes) := by
+      unfold rangeHi rangeLo; rw [hrCnt, hpRng, hlo, hhi]; exact c8.2
+    have hprfsEq : readShardProofVecN (readCount w.rangeShardProofsBytes).rest
+        (readCount w.rangeShardProofsBytes).val = rPrfs := by
+      rw [hrCnt, c8.2, hrPrfs]
+    have hprfs : (readShardProofVecN (readCount w.rangeShardProofsBytes).rest
+        (readCount w.rangeShardProofsBytes).val).ok ≠ 0 := by
+      rw [hprfsEq]; simpa using c9
+    have hrunEq : rangeRun (readSystem w.rangeVkBytes).val
+        (mpre w.rangeVkBytes w.rangePreambleBytes (aggrParseRange w.outputBytes).batchDigest)
+        (rangeLo (aggrParseRange w.outputBytes))
+        (rangeHi (aggrParseRange w.outputBytes) - rangeLo (aggrParseRange w.outputBytes))
+        (readShardProofVecN (readCount w.rangeShardProofsBytes).rest
+          (readCount w.rangeShardProofsBytes).val).val extZero = vr := by
+      unfold rangeRun bchOf rangeLo rangeHi
+      rw [hmpreEq, hpRng, hpSys, hbfs, hlo, hhi, hprfsEq, hvr]
+    exact
+      { key := hkey
+        sys := hsys
+        outLink := hout
+        stmt := hstmt
+        preOk := hpre
+        bch := hbch
+        le := hle
+        cntOk := hcntOk
+        cntVal := hcntVal
+        prfs := hprfs
+        run := by rw [hrunEq]; simpa using c10
+        residual := by rw [hrunEq, hpRng]; exact h }
+
 theorem mleaf_facts {ap : AllowedParams} {od : Digest32Words} {vk pre : ByteList}
     {p : RangeLeafPiece} (h : verifyShapeRangeLeaf 1 ap od (rangeLeafStep vk pre p) = 1) :
     MLeafFacts vk pre p := by
-  unfold verifyShapeRangeLeaf at h
-  dsimp only [rangeLeafStep] at h
-  obtain ⟨-, h⟩ := ite_zero_one h
-  obtain ⟨c2, h⟩ := ite_zero_one h
-  obtain ⟨-, h⟩ := ite_zero_one h
-  obtain ⟨c4, h⟩ := ite_zero_one h
-  obtain ⟨c5, h⟩ := ite_zero_one h
-  obtain ⟨-, h⟩ := ite_zero_one h
-  obtain ⟨c7, h⟩ := ite_zero_one h
-  obtain ⟨c8, h⟩ := ite_zero_one h
-  obtain ⟨c9, h⟩ := ite_zero_one h
-  simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_or, not_not] at c8
-  split at h
-  · exact absurd h (by decide)
-  obtain ⟨c10, h⟩ := ite_zero_one h
-  have hp : leafShardProofs p = (readShardProofVecN (readCount p.shardProofsBytes).rest
-      (glValBytes (aggrParseRange p.outputBytes).hi -
-        glValBytes (aggrParseRange p.outputBytes).lo)).val := by
-    simp only [leafShardProofs, c8.2]
-  refine ⟨by simpa using c2, by simpa using c4, by simpa using c5, by simpa using c7,
-    by rw [c8.2]; simpa using c9, ?_, ?_⟩
-  · rw [hp]
-    simpa [rangeRun, bchOf, mpre, rangeLo, rangeHi] using c10
-  · rw [hp]
-    simpa [rangeRun, bchOf, mpre, rangeLo, rangeHi] using h
+  have F := mleaf_step_facts h
+  exact ⟨F.sys, F.stmt, F.preOk, F.le, F.prfs, F.run, F.residual⟩
 
 /-! ## The mirror's range root -/
 
@@ -267,44 +371,59 @@ theorem mroot_facts {ap : AllowedParams} {ad od : Digest32Words} {w : AggrStepWi
     (h : verifyShapeRangeRoot 1 ap ad od w = 1) :
     MRootFacts ap.ixvmVkDigest w.rangeVkBytes w.rangePreambleBytes w.child0Preimage := by
   unfold verifyShapeRangeRoot at h
-  dsimp only at h
-  obtain ⟨-, h⟩ := ite_zero_one h
-  obtain ⟨-, h⟩ := ite_zero_one h
-  obtain ⟨c3, h⟩ := ite_zero_one h
-  obtain ⟨c4, h⟩ := ite_zero_one h
-  obtain ⟨c5, h⟩ := ite_zero_one h
-  obtain ⟨c6, h⟩ := ite_zero_one h
-  obtain ⟨c7, h⟩ := ite_zero_one h
-  obtain ⟨c8, h⟩ := ite_zero_one h
-  obtain ⟨c9, h⟩ := ite_zero_one h
-  obtain ⟨c10, h⟩ := ite_zero_one h
-  obtain ⟨c11, h⟩ := ite_zero_one h
-  obtain ⟨c12, h⟩ := ite_zero_one h
-  obtain ⟨c13, h⟩ := ite_zero_one h
-  obtain ⟨c14, h⟩ := ite_zero_one h
-  obtain ⟨c15, h⟩ := ite_zero_one h
-  obtain ⟨c16, -⟩ := ite_zero_one h
+  generalize hc0 : verifyChildDigestWithFloor 1 1 ap ad w.child0 = c0 at h
+  obtain ⟨-, h1⟩ := ite_zero_one h; clear h
+  obtain ⟨-, h2⟩ := ite_zero_one h1; clear h1 hc0 c0
+  generalize hpRng : aggrParseRange w.child0Preimage = pRng at h2
+  obtain ⟨c3, h3⟩ := ite_zero_one h2; clear h2
+  obtain ⟨c4, h4⟩ := ite_zero_one h3; clear h3
+  generalize hpSys : readSystem w.rangeVkBytes = pSys at h4
+  obtain ⟨c5, h5⟩ := ite_zero_one h4; clear h4
+  generalize hpPre : aggrCheckPreamble pRng.batchDigest pSys.val.params.pinning w.rangePreambleBytes = pPre at h5
+  obtain ⟨c6, h6⟩ := ite_zero_one h5; clear h5
+  generalize hk : shardHeaderListLen pPre.headers = k at h6
+  obtain ⟨c7, h7⟩ := ite_zero_one h6; clear h6
+  obtain ⟨c8, h8⟩ := ite_zero_one h7; clear h7
+  obtain ⟨c9, h9⟩ := ite_zero_one h8; clear h8
+  obtain ⟨c10, h10⟩ := ite_zero_one h9; clear h9
+  obtain ⟨c11, h11⟩ := ite_zero_one h10; clear h10
+  obtain ⟨c12, h12⟩ := ite_zero_one h11; clear h11
+  generalize hrw : systemRomWidths pSys.val.circuits = romWidths at h12
+  generalize hcw : assertClosureWidthsLoop pPre.messages romWidths 0 = cw at h12
+  obtain ⟨c13, h13⟩ := ite_zero_one h12; clear h12 hcw cw
+  generalize hbfs : batchChallenges pSys.val pPre.headers pPre.messages pPre.pinned = bfs at h13
+  obtain ⟨c14, h14⟩ := ite_zero_one h13; clear h13
+  generalize htot : messagesAcc pRng.residual pPre.messages bfs.lch bfs.fch = total at h14
+  obtain ⟨c15, h15⟩ := ite_zero_one h14; clear h14
+  generalize hoc : aggrOnlyClaim (batchClaims pPre.headers) = oc at h15
+  obtain ⟨c16, -⟩ := ite_zero_one h15; clear h15
   simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_or, not_not,
     decide_eq_true_eq, not_lt] at c7 c11 c13 c15
+  have hmpreEq : mpre w.rangeVkBytes w.rangePreambleBytes (aggrParseRange w.child0Preimage).batchDigest =
+      { headers := pPre.headers, messages := pPre.messages, pinned := pPre.pinned } := by
+    unfold mpre; rw [hpRng, hpSys, hpPre]
+  have hbchEq : bchOf (readSystem w.rangeVkBytes).val
+      (mpre w.rangeVkBytes w.rangePreambleBytes (aggrParseRange w.child0Preimage).batchDigest) = bfs := by
+    unfold bchOf; rw [hmpreEq, hpSys, hbfs]
   exact
-    { stmt := by simpa using c3
+    { stmt := by rw [hpRng]; simpa using c3
       key := digest32WordsEq_ne (by simpa using c4)
-      sys := by simpa using c5
-      preOk := by simpa using c6
-      countPos := c7.1
-      countLe := c7.2
-      lookups := by simpa using c8
-      rows := by simpa [mpre] using c9
-      budget := by simpa [mpre] using c10
-      lo := c11.1
-      hi := c11.2
-      pairs := by simpa [mpre] using c12
-      widths := c13.1
-      widthsLe := c13.2
-      bch := by simpa [bchOf, mpre] using c14
-      balanceOk := by simpa [bchOf, mpre] using c15.1
-      balance := by simpa [bchOf, mpre] using c15.2
-      oneClaim := by simpa [mpre] using c16 }
+      sys := by rw [hpSys]; simpa using c5
+      preOk := by rw [hpRng, hpSys, hpPre]; simpa using c6
+      countPos := by rw [hmpreEq, hk]; exact c7.1
+      countLe := by rw [hmpreEq, hk]; exact c7.2
+      lookups := by rw [hpSys]; simpa using c8
+      rows := by rw [hmpreEq, hpSys]; simpa using c9
+      budget := by rw [hmpreEq, hpSys]; simpa using c10
+      lo := by unfold rangeLo; rw [hpRng]; exact c11.1
+      hi := by unfold rangeHi; rw [hmpreEq, hpRng, hk]; exact c11.2
+      pairs := by rw [hmpreEq]; simpa using c12
+      widths := by rw [hmpreEq, hpSys, hrw]; exact c13.1
+      widthsLe := by rw [hmpreEq, hpSys, hrw, hk]; exact c13.2
+      bch := by rw [hbchEq]; simpa using c14
+      balanceOk := by rw [hbchEq, hmpreEq, hpRng, htot]; exact c15.1
+      balance := by rw [hbchEq, hmpreEq, hpRng, htot]; exact c15.2
+      oneClaim := by rw [hmpreEq, hoc]; simpa using c16 }
 
 /-! ## The leaves tile the batch's shard loop -/
 
@@ -392,7 +511,6 @@ theorem tile_covers {vk pre : ByteList} {d : DigestBytes} :
         (hsum.trans (extAdd_assoc _ _ _))
     · exact absurd ht (by simp)
 
-
 /-! ## The batch verifier from the root's checks -/
 
 theorem glIsZero_bit (x : Nat) : glIsZero x = 0 ∨ glIsZero x = 1 := by
@@ -419,6 +537,149 @@ theorem aggrOnlyClaim_ok_bit (cs : U64ListList) :
   unfold aggrOnlyClaim
   split <;> simp
 
+theorem lookupsCountOk_bit : ∀ cs : SysCircuitList, lookupsCountOk cs = 0 ∨ lookupsCountOk cs = 1
+  | .nil => Or.inr rfl
+  | .cons c rest => by
+    unfold lookupsCountOk
+    split
+    · exact lookupsCountOk_bit rest
+    · exact Or.inl rfl
+
+theorem batchRowsOk_bit (w : NatList) : ∀ (hs : ShardHeaderList) (acc : Nat),
+    batchRowsOk w hs acc = 0 ∨ batchRowsOk w hs acc = 1
+  | .nil, _ => Or.inr rfl
+  | .cons h rest, acc => by
+    unfold batchRowsOk
+    dsimp only
+    split
+    · exact batchRowsOk_bit w rest _
+    · exact Or.inl rfl
+
+theorem rowBudgetOk_bit (S : SysKey) (H : ShardHeaderList) :
+    rowBudgetOk S H = 0 ∨ rowBudgetOk S H = 1 := by
+  unfold rowBudgetOk
+  by_cases h1 : (S.params.pinning == 1) = true
+  · simp only [h1, ↓reduceIte]
+    split <;> simp
+  · simp only [h1, Bool.false_eq_true, ↓reduceIte]
+    by_cases h2 : (shardHeaderListLen H == 1) = true
+    · simp [h2]
+    · simp only [h2, Bool.false_eq_true, ↓reduceIte]
+      by_cases h3 : (checkPinningRule S.params == 0) = true
+      · simp [h3]
+      · simp only [h3, Bool.false_eq_true, ↓reduceIte]
+        generalize (if S.params.logBlowup == 1 then 2147483648
+          else if S.params.logBlowup == 2 then 1073741824
+          else if S.params.logBlowup == 3 then 536870912
+          else if S.params.logBlowup == 4 then 268435456 else 0) = rows
+        by_cases h4 : (rows == 0) = true
+        · simp [h4]
+        · simp only [h4, Bool.false_eq_true, ↓reduceIte]
+          split <;> simp
+
+theorem assertClosurePairs_bit : ∀ (ms : BatchMessageList) (pw pb : U64Bytes) (c : Nat),
+    assertClosurePairs ms pw pb c = 0 ∨ assertClosurePairs ms pw pb c = 1
+  | .nil, _, _, _ => Or.inr rfl
+  | .cons pull rest1, pw, pb, c => by
+    unfold assertClosurePairs
+    split
+    · exact Or.inl rfl
+    · cases rest1 with
+      | nil => exact Or.inl rfl
+      | cons push rest =>
+        dsimp only
+        split
+        · exact Or.inl rfl
+        · cases pull.args with
+          | nil => exact Or.inl rfl
+          | cons pc t1 => cases t1 with
+            | nil => exact Or.inl rfl
+            | cons pw' t2 => cases t2 with
+              | nil => exact Or.inl rfl
+              | cons pa t3 => cases t3 with
+                | cons _ _ => exact Or.inl rfl
+                | nil => cases push.args with
+                  | nil => exact Or.inl rfl
+                  | cons qc u1 => cases u1 with
+                    | nil => exact Or.inl rfl
+                    | cons qw u2 => cases u2 with
+                      | nil => exact Or.inl rfl
+                      | cons qb u3 => cases u3 with
+                        | cons _ _ => exact Or.inl rfl
+                        | nil =>
+                          dsimp only
+                          split; · exact Or.inl rfl
+                          split; · exact Or.inl rfl
+                          split; · exact Or.inl rfl
+                          generalize (if u64BytesLe pw' pw == 0 then 1 else 0) = wUp
+                          split
+                          · exact assertClosurePairs_bit rest pw' qb (c + 1)
+                          · exact Or.inl rfl
+
+theorem assertClosureWidthsLoop_bit : ∀ (ms : BatchMessageList) (rw : NatList) (p : Nat),
+    (assertClosureWidthsLoop ms rw p).fst = 0 ∨ (assertClosureWidthsLoop ms rw p).fst = 1
+  | .nil, _, _ => Or.inr rfl
+  | .cons pull rest1, rw, p => by
+    unfold assertClosureWidthsLoop
+    cases rest1 with
+    | nil => exact Or.inl rfl
+    | cons _ rest =>
+      dsimp only
+      cases pull.args with
+      | nil => exact Or.inl rfl
+      | cons _ t1 => cases t1 with
+        | nil => exact Or.inl rfl
+        | cons pw t2 => cases t2 with
+          | nil => exact Or.inl rfl
+          | cons _ t3 => cases t3 with
+            | cons _ _ => exact Or.inl rfl
+            | nil =>
+              dsimp only
+              split
+              · exact assertClosureWidthsLoop_bit rest rw (p + 1)
+              · exact Or.inl rfl
+
+theorem batchFiatShamir_ok_bit (tl : U64List) (prep : DigestBytesList)
+    (H : ShardHeaderList) (M : BatchMessageList) :
+    (batchFiatShamir tl prep H M).ok = 0 ∨ (batchFiatShamir tl prep H M).ok = 1 := by
+  unfold batchFiatShamir
+  generalize chSampleExt _ = sl
+  dsimp only
+  split
+  · exact Or.inl rfl
+  · generalize chSampleExt _ = sf
+    split
+    · exact Or.inl rfl
+    · exact Or.inr rfl
+
+theorem pinnedFiatShamir_ok_bit (tl : U64List) (prep : DigestBytesList)
+    (H : ShardHeaderList) (M : BatchMessageList) (pin : OpenedRound) :
+    (pinnedFiatShamir tl prep H M pin).ok = 0 ∨ (pinnedFiatShamir tl prep H M pin).ok = 1 := by
+  unfold pinnedFiatShamir
+  generalize chSampleExt _ = sz
+  dsimp only
+  split
+  · exact Or.inl rfl
+  · generalize chSampleExt _ = sl
+    split
+    · exact Or.inl rfl
+    · generalize chSampleExt _ = sf
+      split
+      · exact Or.inl rfl
+      · exact Or.inr rfl
+
+theorem batchChallenges_ok_bit (S : SysKey) (H : ShardHeaderList) (M : BatchMessageList)
+    (pin : OpenedRound) :
+    (batchChallenges S H M pin).ok = 0 ∨ (batchChallenges S H M pin).ok = 1 := by
+  unfold batchChallenges
+  split
+  · split
+    · exact Or.inl rfl
+    · exact pinnedFiatShamir_ok_bit _ _ _ _ _
+  · cases pin with
+    | cons _ _ => exact Or.inl rfl
+    | nil => exact batchFiatShamir_ok_bit _ _ _ _
+
 /-- **The whole-batch verifier from the root's checks**, with every check as a nonzero value. -/
 theorem verifyBatch_accepts' {S : SysKey} {H : ShardHeaderList} {M : BatchMessageList}
     {P : ShardProofList} {pin : OpenedRound}
@@ -443,30 +704,18 @@ theorem verifyBatch_accepts' {S : SysKey} {H : ShardHeaderList} {M : BatchMessag
       (batchChallenges S H M pin).z0 (messagesAcc extZero M (batchChallenges S H M pin).lch
         (batchChallenges S H M pin).fch).lastAcc).lastAcc ≠ 0) :
     verifyBatchWithFloor 1 S { headers := H, messages := M, proofs := P, pinned := pin } =
-      { ok := 1, claims := batchClaims H } := by
-  unfold verifyBatchWithFloor
-  dsimp only
-  split
-  · rename_i c; exfalso; simp at c; omega
-  split
-  · rename_i c; exfalso; simp at c; exact c h2
-  split
-  · rename_i c; exfalso; simp [h3] at c
-  split
-  · rename_i c; exfalso; simp [h4] at c
-  split
-  · rename_i c; exfalso; simp [h5] at c
-  split
-  · rename_i c; exfalso; simp [h6] at c
-  split
-  · rename_i c; exfalso; simp [h7] at c; omega
-  split
-  · rename_i c; exfalso; simp [h8] at c
-  split
-  · rename_i c; exfalso; simp [h9] at c
-  split
-  · rename_i c; exfalso; simp [h10, h10'] at c
-  rfl
+      { ok := 1, claims := batchClaims H } :=
+  verifyBatch_accepts h1 h1' h2
+    ((lookupsCountOk_bit _).resolve_left h3)
+    ((batchRowsOk_bit _ _ _).resolve_left h4)
+    ((rowBudgetOk_bit _ _).resolve_left h5)
+    ((assertClosurePairs_bit _ _ _ _).resolve_left h6)
+    ((assertClosureWidthsLoop_bit _ _ _).resolve_left h7)
+    h7'
+    ((batchChallenges_ok_bit _ _ _ _).resolve_left h8)
+    ((messagesAcc_ok_bit _ _ _ _).resolve_left h9)
+    h10
+    ((extIsZero_bit _).resolve_left h10')
 
 /-! ## Well-formedness of what the strict mirror readers return -/
 
@@ -548,13 +797,11 @@ theorem rangeAssembly_of (L : StrictWfLeaves) : RangeAssembly := by
     verifyBatch_accepts' R.countPos R.countLe hlen R.lookups R.rows R.budget R.pairs R.widths
       R.widthsLe R.bch (by rw [hb] at hm0; unfold bchOf at hm0; rw [hm0]; decide) htotOk
       (by rw [hb] at hzero; unfold bchOf at hzero; rw [hzero]; decide)
-  -- the assembled batch
   have haddr : bytesToAddr preL = d := aggrCheckPreamble_addr R.preOk
   have hB : rangeAssembledBatch vkL preL leaves =
       { headers := pr.headers, messages := pr.messages, proofs := leavesProofs leaves,
         pinned := pr.pinned } := by
     simp only [rangeAssembledBatch, haddr, leavesProofs_eq, hpr, mpre]
-  -- well-formedness at `2^32`
   have hpin : S.params.pinning < 2 := L.pinning vkL R.sys
   obtain ⟨wH, wM, wP⟩ := L.preamble d S.params.pinning preL R.preOk hpin
   have wProofs : ShardProofListWf (2 ^ 32) (leavesProofs leaves) := by
@@ -573,7 +820,6 @@ theorem rangeAssembly_of (L : StrictWfLeaves) : RangeAssembly := by
   have hone : (aggrOnlyClaim (batchClaims pr.headers)).ok = 1 :=
     (aggrOnlyClaim_ok_bit _).resolve_left R.oneClaim
   have hcore := verifyBatchBytesCore_of hsys hvb hone (le_refl _) wf
-  -- the bytes are bytes
   have hrt := ProofDes.readBatchProof_encode (le_refl _) wf
   have vP : CompressWrapSpec.ValidBytes (encodeBatchProof S.params.pinning
       { headers := pr.headers, messages := pr.messages, proofs := leavesProofs leaves,
@@ -589,12 +835,11 @@ theorem rangeAssembly_of (L : StrictWfLeaves) : RangeAssembly := by
     (by rw [aggrOnlyClaim_len hone]; omega) hcw
   have vC : CompressWrapSpec.ValidBytes (encodeClaims (batchClaims pr.headers)) :=
     (CompressWrapSpec.readClaims_sound _ (by rw [hcl])).2.1
-  -- the node
   unfold WholeVmAccepted rangeAssembledNode nodeOf
   simp only [ofArr_mk, ← hvkL, ← hpreL, hB, ← hS]
   rw [ofUInt8List_toBytes _ vC, ofUInt8List_toBytes _ vP]
   unfold aggrVerifyChildBytes
-  simp only [beq_self_eq_true, if_true, R.key, digestWordsEqNat_self]
+  simp only [beq_self_eq_true, ite_true, R.key, digestWordsEqNat_self]
   exact hcore
 
 /-- The strict readers' well-formedness (`Refine.Range.StrictWf`). -/
@@ -606,5 +851,9 @@ theorem strictWfLeaves : StrictWfLeaves where
 /-- **The range assembly**: every batch the circuit accepts piecewise by a range tree, in the
 mirror's statement `RangeAccepted`, is accepted whole. -/
 theorem rangeAssembly : RangeAssembly := rangeAssembly_of strictWfLeaves
+
+/-- info: 'Refine.Range.rangeAssembly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Refine.Range.rangeAssembly
 
 end Refine.Range
