@@ -37,6 +37,11 @@ structure Options where
   partialEval : Bool := false
   partialEvalTargeted : Bool := false
   fieldLower : Bool := false
+  fastGoldilocksLimbs : Bool := false
+  fastGoldilocksAdd : Bool := false
+  recursiveEntry : Bool := false
+  aggrEntry? : Option AggrStreamABI.Entry := none
+  paramsEntry : Bool := false
   field : Driver.FieldTarget := .goldilocks
   degreeBudget : Bool := false
   logBlowup : Nat := 2
@@ -71,7 +76,9 @@ structure Options where
   dropIntrinsics : List String := []
 
 def Options.compression (o : Options) : Driver.CompressionOptions :=
-  { entryName := o.entryName
+  { fastGoldilocksLimbs := o.fastGoldilocksLimbs
+    fastGoldilocksAdd := o.fastGoldilocksAdd
+    entryName := o.entryName
     assertOk := o.assertOk
     emulateGoldilocks := o.emulateGoldilocks
     linkBlake3 := o.linkBlake3
@@ -80,13 +87,13 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
 def usage : String :=
   "usage: ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
-[--exec] [--typed] [--inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] \
+[--exec] [--typed] [--inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--params-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 /-- Apply a named CLI option preset.
 - `ixvm`: standard compiled-`IxVM` flags (`--typed --inline-fuse --degree-budget
@@ -131,7 +138,26 @@ def parse : List String → Options → Except String Options
   | "--partial-eval" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := false }
   | "--partial-eval-targeted" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := true }
   | "--no-partial-eval" :: rest, o => parse rest { o with partialEval := false, partialEvalTargeted := false }
+  | "--goldilocks-limb-add" :: rest, o => parse rest { o with fastGoldilocksAdd := true }
+  | "--goldilocks-limb-fast" :: rest, o => parse rest { o with fastGoldilocksLimbs := true }
   | "--field-lower" :: rest, o => parse rest { o with fieldLower := true }
+  | "--aggr-wrap-entry" :: kind :: rest, o => do
+    let entry ← match kind with
+      | "ixvm" => pure AggrStreamABI.Entry.wrapIxvm
+      | "aggregate" => pure AggrStreamABI.Entry.wrapAggregate
+      | _ => throw "--aggr-wrap-entry expects ixvm or aggregate"
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some entry, typed := true, witnessIO := true }
+  | "--aggr-range-entry" :: rest, o => do
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some .rangeLeaf, typed := true, witnessIO := true }
+  | "--aggr-envelope-entry" :: rest, o => do
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some .envelope, typed := true, witnessIO := true }
+  | "--recursive-entry" :: rest, o =>
+    parse rest { o with recursiveEntry := true, typed := true, witnessIO := true }
+  | "--params-entry" :: rest, o =>
+    parse rest { o with paramsEntry := true, typed := true, witnessIO := true }
   | "--field" :: name :: rest, o =>
     match Driver.FieldTarget.parse? name with
     | some target => parse rest { o with field := target }
@@ -222,7 +248,8 @@ def printChipStats (chips : List (String × Nat × Nat × Nat)) (ms : Nat) : IO 
 def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (equationsBytes? : Option ByteArray) (roots : List String) (exportIdx : Nat)
     (entry : String) (args : List Nat) (compiled : Driver.Compiled)
-    (compileMs : Nat) (showStats : Bool) : IO Unit := do
+    (compileMs : Nat) (showStats : Bool) (paramsEntry : Bool := false) (recursiveEntry : Bool := false)
+    (aggrEntry? : Option AggrStreamABI.Entry := none) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -232,6 +259,14 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     chips {compiled.chips.length}{grpStr}, blake3 {compiled.digest} ({compileMs} ms)"
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJson closureBytes equationsBytes? roots exportIdx entry args compiled
+  let pin := if paramsEntry then pin.setObjVal! "params_entry" true else pin
+  let pin := if recursiveEntry then pin.setObjVal! "recursive_entry" true else pin
+  let pin := match aggrEntry? with
+    | some .envelope => pin.setObjVal! "aggregation_envelope_version" 1
+    | some .rangeLeaf => pin.setObjVal! "aggregation_range_shape" 10
+    | some .wrapIxvm => pin.setObjVal! "aggregation_wrap_shape" 0
+    | some .wrapAggregate => pin.setObjVal! "aggregation_wrap_shape" 1
+    | none => pin
   let pinPath := s!"{path}.pin.json"
   IO.FS.writeFile pinPath (pin.pretty ++ "\n")
   IO.println s!"pin: {pinPath}, program {compiled.programBytes.size} bytes, \
@@ -426,6 +461,17 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
 
 def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
+  if [o.paramsEntry, o.recursiveEntry, o.aggrEntry?.isSome].count true > 1 then
+    IO.eprintln "ixcc-aiur: choose one structured entry ABI"
+    return 2
+  let aggregation := o.aggrEntry?.isSome
+  let structured := o.recursiveEntry || o.paramsEntry || aggregation
+  if structured && (o.field.isWide || o.enableGuesses) then
+    IO.eprintln "ixcc-aiur: structured entries require the regular Goldilocks typed path"
+    return 2
+  if structured && (o.args.isSome || o.execPackage) then
+    IO.eprintln "ixcc-aiur: structured entries build a program with witness channels; --args and --exec require a flat input"
+    return 2
   if o.field.isWide then
     return ← runTypedWide o front baseSched closureBytes equationsBytes?
   let fir := front.levels.fir
@@ -447,7 +493,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       pure (res.linked, res.advice, res.foldedFir)
     else
       let linked ← IO.ofExcept (Driver.linkTyped front.levels.src fir 0 sched
-        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted)
+        o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold
+        o.partialEvalTargeted (if o.paramsEntry then some front.input.env else none)
+        (if o.recursiveEntry then some front.input.env else none)
+        (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf))
       pure (linked, none, linked.firWork)
   if o.fuelErase then
     let diagSuffix := if linked.fuelErase.diag.isEmpty then "" else s!" [{linked.fuelErase.diag}]"
@@ -486,7 +535,13 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       match fir.exports[0]?.bind fir.fun? with
       | some fd => fd.params.length
       | none => 0
-  if o.skipShapeCheck then
+  if let some entry := o.aggrEntry? then
+    IO.println s!"shape: checked {entry.publicName} source signature and FIR certificate, two public digests and {entry.slots.length} private byte streams"
+  else if o.recursiveEntry then
+    IO.println "shape: checked recursive source signature and FIR certificate; two public digests and three private byte streams"
+  else if o.paramsEntry then
+    IO.println "shape: checked FIR layout for VerifyParams and eight public UInt32 words; checked prepared entry and readers"
+  else if o.skipShapeCheck then
     IO.println "shape: skipped (--skip-shape-check)"
   else
     IO.println s!"shape: {Driver.shapeCheck front.levels arity} \
@@ -545,7 +600,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 linked.entry
-      (o.args.getD []) compiled elapsed o.stats
+      (o.args.getD []) compiled elapsed o.stats o.paramsEntry o.recursiveEntry o.aggrEntry?
     writeDemandAdvice path front linked.firWork linked.lowered.program.functions linked.entry compiled
   else if o.stats then
     let start ← IO.monoMsNow
@@ -556,6 +611,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
 def run (o : Options) : IO UInt32 := do
   let some closure := o.closure
     | IO.eprintln usage; return 2
+  if (o.fastGoldilocksLimbs || o.fastGoldilocksAdd) && (!o.fieldLower || o.field != .goldilocks || o.emulateGoldilocks) then
+    IO.eprintln "ixcc-aiur: limb arithmetic requires native Goldilocks and --field-lower"
+    return 2
   let bytes ← IO.FS.readBinFile closure
   let embedded? ←
     if o.embeddedMeta then IO.ofExcept (IxonSchedule.fromIxeBytesFast bytes)

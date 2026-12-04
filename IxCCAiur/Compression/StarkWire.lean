@@ -13,20 +13,18 @@ Protocol `v6` Multi-STARK verifier over real Goldilocks $p_{\mathrm{GL}} = 2^{64
    binary parse-result structs (`ParseU8`, `ParseNat`, `ParseU64`, `ParseExt`, ...).
 2. **Exact Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ & Cubic Extension
    $\mathbb{F}_{p_{\mathrm{GL}}^3} = \mathbb{F}_{p_{\mathrm{GL}}}[X]/(X^3 - X - 1)$**:
-   * Base-field ops annotated with `@[circuit_intrinsic "field.{add,sub,mul,neg,inv,div,is_zero,eq}"]`
-     so `FieldLower` lowers them directly to zero-lookup native `Field` arithmetic
-     on Goldilocks (breaking the 56-bit ceiling!) AND `--emulate-goldilocks` lowers
-     the exact same source to `Goldilocks.Emulated` on BN254 / BLS12-381.
-   * All 64-bit Goldilocks constants (`glPrime`, `glInv2`, `glGen32`, `glW2Inv`,
-     `glW3Inv`) are assembled from `< 2^32` words so `TypedLower` never sees an
-     oversized `Nat` literal `≥ 2^56`.
+   * Base-field operations carry `field.*` intrinsic annotations. Goldilocks lowering
+     uses native arithmetic for scalar field signatures. Multi-limb natural signatures
+     evaluate the source arithmetic. `--emulate-goldilocks` supports BN254 / BLS12-381.
+   * The modulus is a full-width natural literal so the arbitrary-precision lowering can
+     represent it exactly. Field elements such as `glInv2` and `glGen32` are assembled
+     from 32-bit words.
    * 6-mul Karatsuba `extMul`, adjugate-norm `extInvDirect`, and Tier-2 `checked def extInv`
      with a zero-`sorry`, zero-Mathlib kernel-checked uniqueness proof directly over
      $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$.
 3. **Full Pure-Lean Multi-Block / Multi-Chunk Standard & Keyed BLAKE3 (`StarkHash`)**:
    * Peephole-fusible 7-round `UInt32` compression (`blake3Compress`) with full 64-bit
-     chunk counters, exact Merkle tree folding (`blake3HashBytesWithCv`), `@[circuit_intrinsic "blake3.hash"]`
-     entry `blake3HashBytes`, and exact Protocol `v6` `derive_key_context` CVs
+     chunk counters, exact Merkle tree folding (`blake3HashBytesWithCv`), and exact Protocol `v6` `derive_key_context` CVs
      (`v6MerkleLeafCv`, `v6MerkleCompressCv`, `v6TranscriptBatchCv`).
    * Exact `"ix/compress-wrap/v1\0"` (20 B) + `key_digest` (32 B) + `claims_digest` (32 B)
      84-byte statement preimage & little-endian `packDigest`, matching
@@ -312,17 +310,15 @@ termination_by structural xs => xs
 
 /-! ## Section 2: Exact Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ & Cubic Extension `ExtGl` -/
 
-/-- `2^k` as a `Nat` (structural recursion; prevents Lean/ANF from constant-folding
-`glPrime` into a `≥ 2^56` literal before `FieldLower` lowers `@[circuit_intrinsic "field.*"]`). -/
+/-- Powers of two by structural recursion, for bounds on the Euclidean worker. -/
 def pow2Nat : Nat → Nat
   | 0 => 1
   | k + 1 => 2 * pow2Nat k
 termination_by structural k => k
 
-/-- Exact Goldilocks prime $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1 = 18446744069414584321$,
-assembled via structural `pow2Nat 32` so `TypedLower` never sees a literal `≥ 2^56`. -/
-def glPrime : Nat :=
-  (pow2Nat 32 - 1) * pow2Nat 32 + 1
+/-- The Goldilocks field order as a natural. A literal retains its full width during lowering
+even when a modular arithmetic operation takes arbitrary-precision operands. -/
+def glPrime : Nat := 18446744069414584321
 
 /-- Pure-`Nat` structural-fuel extended Euclidean worker modulo `p`. -/
 def glEgcdStep (p : Nat) : Nat → Nat → Nat → Nat → Nat → Nat
@@ -1625,10 +1621,9 @@ def blake3HashBytesWithCv (keyCv : Digest32) (baseFlag : UInt32) (bytes : ByteLi
   let layer := blake3HashBlocksFuel keyCv baseFlag fuel bytes 0 0 0 keyCv .nil
   blake3CompressLayerFuel keyCv baseFlag (layerStackDepth layer + 1) layer
 
-/-- Standard BLAKE3 hash of an arbitrary byte stream (`Blake3::hash`).
-Annotated with `@[circuit_intrinsic "blake3.hash"]` so backends can either compile
-the pure-Lean 7-round implementation directly or substitute a dedicated BLAKE3 chip. -/
-@[circuit_intrinsic "blake3.hash"]
+/-- The byte-stream traversal and tree shape are part of the verifier program.
+Each call to `blake3Compress` consumes one 64-byte block. -/
+@[circuit_noinline]
 def blake3HashBytes (bytes : ByteList) : Digest32 :=
   blake3HashBytesWithCv blake3IV 0 bytes
 

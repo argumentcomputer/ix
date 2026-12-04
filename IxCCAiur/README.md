@@ -112,7 +112,7 @@ addresses with or without `Ix.Circuit` attributes.
 ```sh
 lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIONS.json] \
   [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
-  [--exec] [--typed] [--inline-fuse] [--partial-eval] [--field-lower] \
+  [--exec] [--typed] [--params-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry KIND] [--inline-fuse] [--partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] \
   [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
   [--enable-guesses] [--skip-aiur-eval] [--schedule SCHEDULE.json] \
   [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
@@ -124,6 +124,11 @@ lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIO
 |---|---|
 | `CLOSURE.ixe` | Anonymous Ixon closure emitted by `ix compile`. If `EQUATIONS.json` is omitted, `Driver.frontAuto` auto-discovers equations via `Src.AutoHints`. |
 | `--root SPEC` | Selects the root declaration (`NAME`, hex `ADDR`, or `NAME=ADDR`). Export `0` of the selected root becomes the circuit entry. |
+| `--params-entry` | Selects the IxVM `VerifyParams` ABI. The generated reader verifies eight public UInt32 words and constructs the private record from indexed witness metadata. |
+| `--recursive-entry` | Selects a root with two `StarkWire.Digest32Words` and three `StarkWire.ByteList` arguments. Its public entry takes two eight-word arrays, reads key, claims and proof from STARK channels 1, 2 and 0, and asserts that the verifier returned one. Use `--entry-name MultiStark::verify_multi_stark_proof` for the existing Rust executor. |
+| `--aggr-envelope-entry` | Selects `AggrEnvelope.verify`, the complete dispatcher for shapes 0 through 18. |
+| `--aggr-range-entry` | Selects shape 10 at `MultiStark::ix_aggr_range_leaf` with six keyed byte streams. |
+| `--aggr-wrap-entry ixvm` or `--aggr-wrap-entry aggregate` | Selects shape 0 at `MultiStark::ix_aggr_wrap_ixvm` or shape 1 at `MultiStark::ix_aggr_wrap_aggregate`. Each reads five keyed streams and checks the corresponding inner claim. |
 | `--args N,N,...` | Concrete `Nat` arguments used for FIR vs. Aiur cross-evaluation agreement and (with `--exec`) baked into the execution package. |
 | `-o PACKAGE.ixa` | Writes a v3 `.ixa` package (`IXAIURP\0` program package by default, or `IXAIURX\0` with `--exec`) plus `PACKAGE.ixa.pin.json` (`"ixcc-aiur-pin/1"`). |
 | `--advice-out ADVICE.ixa` | Emits the unmodified pre-guess bytecode package so `ixvm-proof --advice`, `ixcc_prove --advice`, and `single_circuit_prove --advice` can answer all `"ixcc.guess.<fn>"` channels generically. |
@@ -131,6 +136,8 @@ lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIO
 | `--inline-fuse` | Enables certified `InlineFuse` (sharing-aware inlining, let-flattening, peephole, dead-function pruning). |
 | `--partial-eval` | Enables certified `PartialEval` (compile-time specialization of static heap/VK inputs). |
 | `--field-lower` | Enables certified `FieldLower` (`@[circuit_intrinsic "field.*"]` → native ambient `Field` ops, downgrading pure-field circuits to `TableTier.none`). |
+| `--goldilocks-limb-fast` | Enables a checked single-limb path for multiplication modulo the Goldilocks order with `--field-lower`. The compiler checks the exact source operation and limb signature. Zero and canonical single-word operands use native field arithmetic. Other operands use the original arbitrary-precision body. |
+| `--goldilocks-limb-add` | Independently enables the same checked path for addition modulo the Goldilocks order. Both limb options default to off and require native Goldilocks. |
 | `--field TARGET` | Target prime field: `goldilocks` (default), `bn254`, or `bls12-381`. |
 | `--degree-budget` | Enables quotient-aware `Aiur.Optimized.DegreeBudget` using `--log-blowup N` (default `2`) to select the optimal optimizer `maxDegree`. |
 | `--enable-guesses` | Rewrites kernel-verified Tier-2 `checked def` / `@[circuit_guess]` functions to checked `"ixcc.guess.<fn>"` hint calls. |
@@ -145,6 +152,43 @@ lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIO
 | `--anf-inline-size N`, `--anf-inline-rounds N`, `--anf-max-specs N` | Overrides certified `IxCC` ANF inlining node threshold, inline round cap, and specialization cap. |
 | `--skip-aiur-eval` | Skips Lean-side Aiur fuelled evaluation (keeps FIR evaluation) for large circuits where execution is delegated directly to the Rust prover. |
 | `--no-inline`, `--pair-table`, `--stats` | Disables auto-inlining, forces the 65,536-row byte-pair table, and prints per-chip `(columns, calls, memory)` statistics. |
+
+### Aggregation inputs
+
+All three aggregation modes expose two arrays of eight public UInt32 words. They commit to the allowed-key blob and to the output claim. The full dispatcher uses the existing public name `MultiStark::ix_aggr` with its own package and verification key. Its private channel 0, key 0 carries one version-1 envelope. Convert an ordinary aggregation invocation to a separate file, preserving the public words and the original input.
+
+```sh
+lake -d IxCCAiur exe ixcc-aiur aggr.ixe --equations aggr.ixe.equations.json \
+  --root AggrEnvelope.verify --schedule aggr.schedule.json --aggr-envelope-entry \
+  --inline-fuse --field-lower --link-blake3 -o aggr.ixa
+target/release/stark-verifier aggr-envelope ordinary.ixi envelope.ixi
+target/release/stark-verifier execute aggr.ixa envelope.ixi
+```
+
+The specialized entries read the ordinary keyed streams directly. `stark-verifier range-invocation` encodes a shape-10 input. `stark-verifier aggr-wrap-invocation ixvm|aggregate` encodes the child key, claims and raw Multi-STARK proof for a wrap. The full and specialized packages have separate pins.
+
+The fixture corpus exercises Rust conversion and the complete Lean verifier for all 19 shapes using nonempty Rust-generated STARK proofs under production FRI parameters. The small child circuits use stand-in verification keys. The specialized Rust CPU runs cover shapes 0, 1 and 10, including wrong public digests and malformed or misrouted private inputs.
+
+The same 6,428-chip full dispatcher accepted a genuine input for every shape from
+0 through 18. Its package BLAKE3 is
+`791c95a258c01075c0ae76f9c123ca3220e1c49a4de186bee3a0eb4a3f549243`.
+One 55-case CPU run accepted 12 inputs and rejected 43 controls at the verifier's
+acceptance assertion. It covered structural pairing, cross-binding, catalog joins,
+external proofs with and without bridge certificates, and equality and dynamic-link
+evaluation discharge. The negative controls included a genuinely attested direct
+Eval claim for disabled Mode 1.
+
+The nonempty range measurements use shard zero of existing Rust batch proofs.
+Times cover honest bytecode execution. Peaks for successful runs include loading
+the package and running wrong-digest, swapped-slot and wrong-count controls.
+
+| Fixture | Shard-proof vector | Full dispatcher | Scope peak |
+|---|---:|---|---:|
+| Endpoint 1 compact | 13,924 bytes | Accepted in 3.074 s | 9.6 GiB |
+| Ix grouped, stage-1 pinned | 32,399 bytes | Accepted in 7.694 s | 11.9 GiB |
+| Three-shard balanced, stage-1 pinned | 86,446 bytes | Reached the process memory limit | 16 GiB |
+
+The specialized range package accepted the 86,446-byte vector in 36.588 s.
 
 ## Build, audit, and example commands
 

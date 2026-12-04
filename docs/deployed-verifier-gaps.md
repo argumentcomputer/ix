@@ -53,7 +53,7 @@ kinds remain:
 | 8 | Transcript layout of the claimed values and the two tensor counts (`pcsLayoutOk`, `WireBridge/PcsRun.lean:59`) | The circuit absorbs every opened value it later reads, stage 1 (with the values at `z₀` appended), stage 2, quotient and fixed, before sampling any tensor challenge (`Pcs.lean:937-958`, then `:974-975`); it computes `max_w` and `max_open` from those rows (`:963-971`). A weight list that runs out makes a pattern match fail (`bucket_update_*`, `Pcs.lean:440-513`; `ro_fold_*`, `:287ff`), so an undercount rejects, never leaves a value unweighted | Only if the two orders or counts differ on some shape; both are deterministic functions of the decoded proof, equal on the three fixtures | No for the circuit: every value the PCS check reads is bound by the transcript before the challenges, and the shape that fixes the concatenation is absorbed earlier (headers: active bits and log-degrees, `header_onto`, `StarkVerifier.lean:541-549`). A disagreement would make CertiFRI's challenges differ (a completeness gap of CertiFRI against the circuit) | Argument; fixtures by evaluation (`MirrorFixture`, `#guard`) | Prove the identity of the absorbed bytes and the counts from the decoders |
 | 9 | The fixed batch has a matrix (`inputLayoutOk`, `batchDims … size ≠ 0`, `WireBridge/PcsInput.lean:217`) | A key with a fixed commitment has a circuit with a fixed trace (`readSystem`'s `trailerOk`); every such circuit is active (`StarkVerifier.lean:504`, `:516`); `ood_loop` reads one fixed row group for it (`:386-402`) | No | The empty batch would leave the fixed commitment unopened; it cannot occur in an accepted shard | **Proved** for the mirror: `WireBridge.oodLoop_eq_zero_of_ranked` and `verifyRootBytesWithFloor_canonical` (`WireBridge/Canonical.lean`). The PCS-arguments-level statement in §8 ("the mirror accepts an empty fixed batch") holds for `pcsFriVerify` alone, not for the shard verifier | none |
 | 10 | The rest of `inputLayoutOk`: CertiFRI's commitments are the mirror's caps, the heights and the tallest height agree, opened rows have the matrices' widths, `8 · Σ widths ≤ 1024 · 2^64` | Caps from the key and the proof (`opt_commit_cap`, `StarkVerifier.lean:103`, `:1288`); heights from the log-degrees (`heights_all`, `heights_prep`, `Pcs.lean:996`, `:1008-1011`); widths pinned (row 5); row sizes bounded by the key's widths (at most `96` for a quotient row) | No proof the circuit accepts fails it unless the decoders disagree (as row 7) | — | Argument; not proved | Derive from `PinnedBatchRel`, `SysKeyRel` and the width checks |
-| 11 | The four challenger buffers at most `1024 · 2^64` bytes (`RunnableChecks.firstSize`, `pinnedSize`, `bufSize`; `pcsBufferOk`) | Not checked; the buffers are byte lists built in circuit (`Transcript.lean`) | Argument that it is not: each buffer is a linear function of the decoded byte lengths, and every byte the circuit absorbs is a list cell of its execution; with at most `2^32` rows per committed trace (Goldilocks two-adicity) and a fixed number of traces, a buffer of `2^74` bytes cannot occur. This assumes one list cell per memory-table row | No: the bound only keeps BLAKE3's block counter in range in CertiFRI's transcript model | Argument. Not derivable at the mirror level: the pure mirror reads byte lists of any length, so a bound needs either a circuit assertion or a model of the circuit's trace heights | The deployed circuit lacks it. The strict entries keep the four bounds as runnable checks (`restAtB`, `shardRestB`); for the compiled program, assert that the proof stream is shorter than `2^40` bytes and prove the buffers linear in the stream length |
+| 11 | The four challenger buffers at most `1024 · 2^64` bytes (`RunnableChecks.firstSize`, `pinnedSize`, `bufSize`; `pcsBufferOk`) | Not checked; the buffers are byte lists built in circuit (`Transcript.lean`) | Argument that it is not: each buffer is a linear function of the decoded byte lengths, and every byte the circuit absorbs is a list cell of its execution; with at most `2^32` rows per committed trace (Goldilocks two-adicity) and a fixed number of traces, a buffer of `2^74` bytes cannot occur. This assumes one list cell per memory-table row | No: the bound only keeps BLAKE3's block counter in range in CertiFRI's transcript model | Argument. Not derivable at the mirror level: the pure mirror reads byte lists of any length, so a bound needs either a circuit assertion or a model of the circuit's trace heights | The strict Lean entries check all four bounds. The compiler-facing entries in `VerifierEntries` enforce canonical bytes and lengths below `2^40` on the key, claims, and proof streams. `WireBridge.TranscriptBuffers` proves all four bounds for a full decoded batch under the listed shape and tensor assumptions. `rangeSizes_of_streamsFit` treats separate preamble and shard-proof streams for pinned range leaves. |
 | 12 | Rejection sampling stops after 256 rejected words (CertiFRI) / 64 (mirror) | No fuel: `ch_sample_field` resamples until a canonical word (`Transcript.lean:42-48`) | Only when a FS output has at least 64 (mirror) or 256 (CertiFRI) consecutive non-canonical words; each word is non-canonical with probability `(2^32 − 1)/2^64 < 2^-32` under a random oracle, so at most `Q · 2^-2048` (resp. `Q · 2^-8192`) over `Q` oracle queries | No: a resampled value is still the hash output's first canonical word, so the challenge distribution is the same as CertiFRI's on the event it covers | Argument (`docs/recursion-soundness.md` §8, "Sampling fuel") | Cap at 256 rejections in circuit to match CertiFRI exactly, or leave it: the event is negligible |
 | 13 | `zetaOk`, `pinningPointOk`, `shardMirrorShapeOk`, `witnessBytesOk`, `openedBytesOk` | Enforced: `ζ ≠ 0` and nonzero vanishing (`StarkVerifier.lean:1298`, `:147-157`); `z₀` off every trace domain and committed coset (`:1203-1219`, `:1305`); widths, depth, constant final polynomial, binary schedule (`Pcs.lean:950-954`, `:987-1011`, `StarkVerifier.lean:1228-1230`); bytes of words (`read_u64_at`, `ProofDeserialize.lean:113-119`) | No | — | Citations; §8 | Add each to the mirror as a check (`ShapeChecks.lean` states the shape checks) |
 
@@ -133,22 +133,25 @@ key, `programKeyBoundsOk` is `true`, and `claimLenOk` holds at `10` (IxVM) and `
 (aggregation). `ix verify` runs all three as `ConsumerKeyCheck.consumerKeyCheck`, with the claim
 length of the consumer.
 
-## Row 11: the assertion the compiled program must add
+## Row 11. Challenger buffer bounds
 
-The four buffers are CertiFRI's challenger inputs: the batch's first message, the message of the
-values at `z₀`, and per shard the input after the shard's second message and through the PCS
-transcript (`pcsBufferOk`). Each byte of them is a byte the verifier reads from the key, claims or
-proof stream, an 8-byte count of a list it read, or a fixed-size digest or challenge it computed
-per list element it read; so each buffer is at most a fixed multiple of the bytes read plus a
-constant. The compiled program must assert, where it reads its inputs:
+`VerifierEntries.verifyRecursive` and `verifyAggregation` check the private key, claims,
+and proof streams that enter batch verification. Each stream must contain canonical
+bytes and have length below `2^40`. The aggregation entry also checks the range-key,
+preamble and shard-proof streams separately.
 
-* `StarkVerifier::verify_batch_at`: the proof stream length `len < 2^40`;
-* `aggr_load_sys` and `verify_multi_stark_proof`: the system stream length `slen < 2^40`, and the
-  claims stream length `clen < 2^40`.
-
-with the obligation to prove each buffer at most `c · (slen + clen + len) + d` for constants
-`c ≤ 2^10`, `d ≤ 2^20` read off the transcript code; then every buffer is below `2^51` bytes,
-far inside `1024 · 2^64`. Until both exist, the bounds stay runnable checks of the strict entries.
+For full batches, `WireBridge.TranscriptBuffers` derives the four model bounds from
+the actual bincode decodes. `firstSize_of_streamsFit` covers the initialization
+message, `pinnedSize_of_streamsFit` the values opened at the pinning point, and
+`shardSize_of_streamsFit` the per-shard commitment and accumulators.
+`pcsBufferOk_of_streamsFit` additionally uses the existing proof shape, fixed-trace,
+pin width and tensor checks to bound the openings, final polynomial and folding rounds.
+Each conclusion bounds the corresponding buffer by `1024 · 2^64` bytes.
+For pinned range leaves, `rangeSizes_of_streamsFit` charges each buffer to the bytes
+of the corresponding stream at the global shard index. `rangeWire_of_leaf` extracts
+the typed values and complete consumption from an accepted shape-10 invocation.
+The mirror's header and shard canonicality checks remain hypotheses. A production
+compiled entry must implement the same input guards.
 
 ## Rows 7, 8 and 10 closed
 

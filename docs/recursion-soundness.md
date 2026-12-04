@@ -1047,6 +1047,99 @@ Rows 2, 3, 8, 9 and 11 are one structural gap: the certificate describes a hand-
 `TypedLower → lowerCompressionOps` world with flat entry arguments, not the `prepared` program the
 driver emits for a structured root.
 
+### Structured inputs on the recursive verifier
+
+`--recursive-entry` chooses the actual `VerifierEntries.verifyRecursive` source
+signature, validates the inferred shapes on its original FIR program, and constructs
+the two public digests and three private byte lists. Its adapter calls the selected
+typed function and asserts that it returned one. `RecursiveEntry.wrapper_accepts`
+inverts that assertion. `RecursiveEntry.entry_calls_selected` proves the full ingress
+implication from the checked wrapper through the adapter to the selected typed function,
+with the two supplied public digests and all three witness streams at the call.
+`byteConverter_sound` covers both the inline-byte layout
+and canonical arbitrary-precision byte values. `checkedWord_sound` establishes the
+UInt32 range and value of each public field before any limb conversion. The
+fixed-block Aiur BLAKE3 contract is linked to the source in
+`WireBridge.Blake3Block.compress` and `merkleParent`.
+
+These theorems concern specific ingress functions and the hash block. The observed
+recursive program also lowers internal naturals to limbs. The existing whole-entry
+`BigNatProof.lowerProgramWithBigNat_entry_backward_of_planEmpty` requires
+`plan.isEmpty = true`; a separate whole-entry result is needed for that nonempty
+plan. Running the prepared-world checks tests the linked function bodies. Connecting
+the serialized artifact, all selected lowering passes and the source verifier remains
+part of the end-to-end proof.
+
+### Execution cost on the same recursive proof
+
+Both packages accept the same `Tests/Fixtures/MultiStark` 357-byte key, 40-byte claims
+and 32,715-byte proof at `MultiStark::verify_multi_stark_proof`. The comparison uses
+the release `stark-verifier execute` path and the same serialized invocation.
+
+From the repository root, the following commands produce the fixture invocation and
+run either package. `PACKAGE` is the path to the corresponding `.ixa` file.
+
+```sh
+fixture=Tests/Fixtures/MultiStark
+target/release/stark-verifier invocation "$fixture/system.bin" "$fixture/claims.bin" "$fixture/proof.bin" /tmp/recursive-fixture.ixi
+target/release/stark-verifier execute "$PACKAGE" /tmp/recursive-fixture.ixi
+```
+
+| Execution measurement | Handwritten package `9819a39f…` | IxCC package `d701e372…` |
+| --- | ---: | ---: |
+| Logical instructions | 19,279,292 | 1,034,209,138 |
+| Distinct function rows | 33,399 | 20,943,232 |
+| Distinct fixed-map rows | 248,158 | 249,011 |
+| Full BLAKE3 block compressions | 687 | 687 |
+| Execution time on one shared-host run | 0.019 s | 7.751 s |
+
+The compiled program uses 12,809,430 distinct `KernelPrim` rows and 7,790,442
+`UInt64` rows. The largest functions are `UInt64::sub_with_borrow` (5,352,988),
+`KernelPrim::klimbs_sub_borrow` (4,513,857) and `KernelPrim::klimbs_le`
+(2,265,630). Lowering assigns arbitrary-precision naturals to 3,389 variables
+across 157 functions. In particular, the retained `StarkWire.glMul` computes
+an integer product followed by a reduction modulo the Goldilocks prime. A per-operation
+comparison is needed to attribute a fraction of the shared helper costs to multiplication.
+The observed row counts are execution counts. Estimating prover cost also requires
+the padded trace heights, widths, lookup populations and the selected quotient/FRI policy.
+
+With `--goldilocks-limb-fast`, an eligible single-limb input uses a checked full-width
+conversion and native Goldilocks multiplication. All 23,825 multiplication requests
+on this fixture used that path (15,866 distinct input pairs). In an adjacent default/opt-in
+comparison, instructions fell from 1,034,209,138 to 271,668,016 and distinct query
+entries from 21,192,243 to 6,100,983. Execution took 6.912 s and 1.912 s respectively.
+Both programs accepted the real proof. The optimized package `1966a7ed…` rejected
+a changed proof commitment, changed public digest and empty inputs. Separate inputs
+exercise the retained arbitrary-precision path. This comparison attributes the reduction
+to the changed multiplication path on this fixture; it measures neither proving time
+nor the effect on a full Mathlib run. In the optimized package, the retained addition
+and subtraction bodies together account for 67,368 of the 146,973 remaining
+`klimbs_mod` requests (45.8%). Their runtime contribution requires separate measurement.
+
+### Compiled IxVM benchmark and artifact identity
+
+The Wave 6 benchmark uses `verifyClaim_w105b_e2e.ixa` (662 circuits, package digest
+`e702ca35…`, verification-key digest `5ffcfec040…`) for IxVM and the native
+`aggr-dyn.ixa` (60 circuits) for aggregation. On one 96 GiB Blackwell GPU the report
+gives 4,099 seconds for cold full-Mathlib proving with aggregation and 3.46 seconds
+for pure-Lean CPU verification. It reports that both full-Mathlib hiding shrinkers
+exhausted memory on that host. [Wave 6 benchmark](https://gist.github.com/johnchandlerburnham/d420735d24000e7e779644923bf3f779)
+
+At the benchmark's Ix revision `561ed4bd71`, the `ixvm` verification key in
+`tools/formal-aiur.keys` begins `f55ddc04…`. Relating the measured W105b package
+to a compiler theorem requires identifying its exact source export, build options,
+and serialized package and key. The benchmark supplies neither a timing for the
+Lean-compiled aggregator nor a concrete 128-bit recursive composition bound.
+
+A separate local `Contains` comparison used both the pinned handwritten IxVM
+(`6cf1a6f6…`) and the nine-argument compiled root (`d35a7e62…`) on the same 354-byte
+invocation with circuit-verdict checks enabled. Both accepted it and rejected the absent
+leaf when the public claim digest was recomputed. The packages executed 222,492 and
+3,513,270 instructions, respectively. The compiled run spent 17.5% of its distinct
+query entries on `KernelPrim` and `UInt64`; the hottest other functions include repeated
+conversions of lists to boxed objects. These CPU counts for one claim and the report's
+Mathlib FFT measurements answer different performance questions.
+
 ### Vacuous or unsatisfiable patterns in the IxCC route
 
 * `compressionCert_aggregateStep_accepted`: `decodeWitness` is free. With

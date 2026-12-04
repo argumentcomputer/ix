@@ -2000,11 +2000,26 @@ private theorem find?_append_left_of_not_mem {env1 env2 : Environment F Nat}
     have hne : (hd.1 == nm) = false := beq_false_of_ne (Ne.symm hnot.1)
     simp [hne, ih hnot.2]
 
+/-- The stream library required by each witness channel in a compiled entry. -/
+def ReaderWorld (world : World F) : WitnessChannelKind → Prop
+  | .stark => StarkIOWorld world
+  | .kzg => KzgIOWorld world
+
+private theorem read_stream {world : World F} (kind : WitnessChannelKind)
+    (reader : ReaderWorld world kind) {ch r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world kind.readerFn [ch] h r h') :
+    Heap.Extends h h' ∧
+      ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) := by
+  cases kind with
+  | stark => exact starkIo_read_channel_sound reader ev
+  | kzg => exact kzgIo_read_stream_sound reader ev
+
 private theorem witnessLetChain_inv
-    {world : World F} (hsio : StarkIOWorld world) (hkio : KzgIOWorld world)
+    {world : World F}
     (body : Expr) :
     ∀ (idx : Nat) (chs : List (WitnessChannelKind × Nat))
       (locals : Environment F Nat) (h h' : Heap F) (r : SourceValue F),
+      (∀ ch ∈ chs, ReaderWorld world ch.1) →
       EvalExpr world [] locals (qualifyExprF F (witnessLetChain idx chs body)) h r h' →
       ∃ (wPtrs : List (SourceValue F)) (ws : List (List UInt8)) (hMid : Heap F),
         wPtrs.length = chs.length ∧
@@ -2016,20 +2031,21 @@ private theorem witnessLetChain_inv
   intro idx chs
   induction chs generalizing idx with
   | nil =>
-    intro locals h h' r ev
+    intro locals h h' r readers ev
     exact ⟨[], [], h, rfl, Heap.Extends.refl h, .nil, by simpa [witnessLetChain] using ev⟩
   | cons hd tl ih =>
     rcases hd with ⟨kind, chId⟩
-    intro locals h h' r ev
+    intro locals h h' r readers ev
     simp only [witnessLetChain, letE, callE, litE, qualifyExprF, Lower.qualifyExpr,
       Lower.qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map,
       qualifyName_readerFn] at ev
     obtain ⟨wPtr, h1, evCall, evRest⟩ := evalExpr_let_bind_inv ev
     obtain ⟨_, _, evLit, evReader⟩ := evalExpr_call1_inv evCall
     obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evLit
-    obtain ⟨ext01, bs, hBsRel, _⟩ := witness_stream_exists hsio hkio kind evReader
+    obtain ⟨ext01, bs, hBsRel, _⟩ := read_stream kind (readers (kind, chId) List.mem_cons_self) evReader
     obtain ⟨wPtrs, ws, hMid, hlenPtrs, ext1m, hTailRel, evBody⟩ :=
-      ih (idx + 1) ((witnessVarName idx, wPtr) :: locals) h1 h' r evRest
+      ih (idx + 1) ((witnessVarName idx, wPtr) :: locals) h1 h' r
+        (fun ch hm => readers ch (List.mem_cons_of_mem _ hm)) evRest
     have hBsMid : ByteStreamRel hMid bs wPtr := hBsRel.mono ext1m
     refine ⟨wPtr :: wPtrs, bs :: ws, hMid, by simp [hlenPtrs], ext01.trans ext1m,
       .cons hBsMid hTailRel, ?_⟩
@@ -2099,11 +2115,14 @@ private theorem qualifyExprF_map_vE (ns : List String) :
   | nil => rfl
   | cons a tl ih => simp [vE, Lower.qualifyExpr, Aiur.Generic.Expr.map]
 
-private theorem witness_wrapper_eval_inner
-    {world : World F} (hsio : StarkIOWorld world) (hkio : KzgIOWorld world)
+/-- A checked wrapper supplies a byte-stream witness for each listed channel and, when
+`assertOk` is enabled, passes only if its inner predicate returns one. -/
+theorem witness_wrapper_eval_inner_of_readers
+    {world : World F}
     {wrapperEntry checkFnName : String}
     {pubParams : List String} {channels : List (WitnessChannelKind × Nat)}
     {assertOk : Bool}
+    (readers : ∀ ch ∈ channels, ReaderWorld world ch.1)
     (hchkQual : hasDoubleColon checkFnName.toList = true)
     (hnd : (pubParams ++ (List.range channels.length).map witnessVarName).Nodup)
     (hwrap : WorldHasFn world wrapperEntry pubParams
@@ -2124,7 +2143,7 @@ private theorem witness_wrapper_eval_inner
   obtain ⟨hlenPub, body⟩ := evalFn_plain_inv hwrap hplain ev
   unfold witnessWrapperBody at body
   obtain ⟨wPtrs, ws, hMid, hlenPtrs, extMid, hWsRel, evTail⟩ :=
-    witnessLetChain_inv hsio hkio _ 0 channels (pubParams.zip pub) h h' r body
+    witnessLetChain_inv _ 0 channels (pubParams.zip pub) h h' r readers body
   have hWNamesEq : (List.range channels.length).map (fun j => witnessVarName (0 + j)) =
       (List.range channels.length).map witnessVarName := by
     apply List.map_congr_left; intro j _; simp
@@ -2228,7 +2247,10 @@ theorem witness_wrapper_sound
       (∀ b ∈ ws, isValidByteList (b.map UInt8.toNat)) ∧
       Spec pub ws := by
   obtain ⟨ws, wPtrs, hMid, hlen, _, hRel, evInner⟩ :=
-    witness_wrapper_eval_inner hsio hkio hchkQual hnd hwrap ev
+    witness_wrapper_eval_inner_of_readers (fun ⟨kind, _⟩ _ => by
+      cases kind with
+      | stark => exact hsio
+      | kzg => exact hkio) hchkQual hnd hwrap ev
   exact ⟨ws, hlen, fun b _ => isValidByteList_ofUInt8List b,
     hSpec pub hMid h' wPtrs ws hRel evInner⟩
 
@@ -2256,7 +2278,10 @@ theorem witness_wrapper_assertOk_sound
       (∀ b ∈ ws, isValidByteList (b.map UInt8.toNat)) ∧
       Spec pub ws := by
   obtain ⟨ws, wPtrs, hMid, hlen, _, hRel, _, evInner⟩ :=
-    witness_wrapper_eval_inner hsio hkio hchkQual hnd hwrap ev
+    witness_wrapper_eval_inner_of_readers (fun ⟨kind, _⟩ _ => by
+      cases kind with
+      | stark => exact hsio
+      | kzg => exact hkio) hchkQual hnd hwrap ev
   exact ⟨ws, hlen, fun b _ => isValidByteList_ofUInt8List b,
     hSpec pub hMid h' wPtrs ws hRel evInner⟩
 
@@ -4307,7 +4332,9 @@ private theorem evalExprN_call5_inv {world : World F} {d : Nat} {locals : Enviro
   cases t4
   exact ⟨d', _, _, _, _, _, _, _, _, _, hm, hlt, h0, h1, h2, h3, h4, hcal⟩
 
-private theorem evalExprN_step_branch_inv
+/-- A byte-stream step enters the nil branch or binds the decoded byte and the related tail
+before evaluating the cons branch. -/
+theorem evalExprN_step_branch_inv
     {world : World F} (hix : IxVMIOWorld world) {depth : Nat}
     {locals : Environment F Nat}
     {hVar bVar rVar sVar : String} {eNil eCons : Aiur.Generic.Expr F}
