@@ -1327,7 +1327,7 @@ def aggrAssertLinkedMerge (prevLinked addedEntry outLinked : OptAddr)
 
 /-! ### Ixon TagN0 / TagN4 / Expression Skipper & `@Eq` Witness Verification (Shape 18 Mode 2) -/
 
-@[circuit_noinline]
+@[circuit_inline]
 def aggrReadU24LE (s : ByteList) : ParseNat :=
   readLeNatAux 3 s 1 0
 
@@ -1366,14 +1366,73 @@ def aggrSkipTagN0N (s : ByteList) : Nat → SkipExprOut
     else aggrSkipTagN0N r.rest n
 termination_by structural n => n
 
+/-- Isolated flat scalar quotient-remainder pair for `< 2^56` Tier-2 `checked def` division
+checkers (kept disjoint from `NatPair` so `BigNat` promotion on 64-bit budget accumulators never
+infects small byte-splitting checks). -/
+structure DivModOut where
+  q : Nat
+  r : Nat
+  deriving BEq, DecidableEq, Repr
+
+/-- Tier-2 `checked def` division-free `(b / 16, b % 16)` decomposition for Ixon `TagN4` headers.
+Verifies `r < 16` and `16 * q + r = b` with kernel-checked uniqueness and completeness proofs. -/
+@[circuit_noinline]
+checked def aggrDivMod16 (b : Nat) : DivModOut :=
+  hint ({ q := b / 16, r := b % 16 } : DivModOut)
+  where check fun res =>
+    decide (res.r < 16) && (16 * res.q + res.r == b)
+  by
+    intro res hr
+    cases res with
+    | mk q r =>
+      unfold aggrDivMod16.check at hr
+      unfold aggrDivMod16
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hr
+      obtain ⟨hrlt, heq⟩ := hr
+      have hq : b / 16 = q := by
+        rw [← heq, Nat.mul_add_div (by decide : 0 < 16), Nat.div_eq_of_lt hrlt, Nat.add_zero]
+      have hrem : b % 16 = r := by
+        rw [← heq, Nat.mul_add_mod, Nat.mod_eq_of_lt hrlt]
+      rw [hq, hrem]
+  complete by
+    unfold aggrDivMod16.check aggrDivMod16
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+    exact ⟨Nat.mod_lt b (by decide : 0 < 16), Nat.div_add_mod b 16⟩
+
+/-- Tier-2 `checked def` division-free `(b / 4, b % 4)` decomposition for Ixon constant flags.
+Verifies `r < 4` and `4 * q + r = b` with kernel-checked uniqueness and completeness proofs. -/
+@[circuit_noinline]
+checked def aggrDivMod4 (b : Nat) : DivModOut :=
+  hint ({ q := b / 4, r := b % 4 } : DivModOut)
+  where check fun res =>
+    decide (res.r < 4) && (4 * res.q + res.r == b)
+  by
+    intro res hr
+    cases res with
+    | mk q r =>
+      unfold aggrDivMod4.check at hr
+      unfold aggrDivMod4
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hr
+      obtain ⟨hrlt, heq⟩ := hr
+      have hq : b / 4 = q := by
+        rw [← heq, Nat.mul_add_div (by decide : 0 < 4), Nat.div_eq_of_lt hrlt, Nat.add_zero]
+      have hrem : b % 4 = r := by
+        rw [← heq, Nat.mul_add_mod, Nat.mod_eq_of_lt hrlt]
+      rw [hq, hrem]
+  complete by
+    unfold aggrDivMod4.check aggrDivMod4
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq]
+    exact ⟨Nat.mod_lt b (by decide : 0 < 4), Nat.div_add_mod b 4⟩
+
 /-- Read an Ixon `TagN4` `(flag, payload)` header (`Aggregation::aggr_read_tagn4`). -/
 @[circuit_noinline]
 def aggrReadTagN4 (s : ByteList) : ParseTagN4Out :=
   let bad : ParseTagN4Out := { ok := 0, flag := 0, val := 0, rest := .nil }
   let rb := readU8 s
   if rb.ok == 0 then bad else
-  let flag := rb.val / 16
-  let payload := rb.val % 16
+  let dm := aggrDivMod16 rb.val
+  let flag := dm.q
+  let payload := dm.r
   if payload < 8 then { ok := 1, flag := flag, val := payload, rest := rb.rest }
   else if payload < 12 then
     let rb1 := readU8 rb.rest
@@ -1463,8 +1522,10 @@ def aggrVerifyEqCheckRecord (constAddr binding leafLhs leafRhs leafTyp : DigestB
   if rCtag.ok == 0 || rCtag.val != 208 then 0 else
   let rFlags := readU8 rCtag.rest
   if rFlags.ok == 0 then 0 else
-  let safety := rFlags.val % 4
-  let kind := (rFlags.val / 4) % 4
+  let d0 := aggrDivMod4 rFlags.val
+  let d1 := aggrDivMod4 d0.q
+  let safety := d0.r
+  let kind := d1.r
   if safety != 1 || (kind != 0 && kind != 2) then 0 else
   let rLvls := aggrReadTagN0 rFlags.rest
   if rLvls.ok == 0 || rLvls.val != 0 then 0 else
@@ -2339,5 +2400,51 @@ private def mkRangeStmtBytes (lo hi r0 : U64Bytes) : ByteList :=
 
 #guard (aggrParseRange (mkRangeStmtBytes (u64BytesOfU32 0) (u64BytesOfU32 4) (u64BytesOfU32 7))).ok == 1
 #guard (aggrParseRange (mkRangeStmtBytes (u64BytesOfNat glPrime) (u64BytesOfU32 4) u64Zero)).ok == 0
+
+-- 8. Tier-2 `checked def` division-free byte splitters (`aggrDivMod16`, `aggrDivMod4`)
+#guard aggrDivMod16.check 0xA7 (aggrDivMod16 0xA7) == true
+#guard aggrDivMod16.check 0xA7 { q := 10, r := 7 } == true
+#guard aggrDivMod16.check 0xA7 { q := 9, r := 23 } == false
+#guard aggrDivMod4.check 0x09 (aggrDivMod4 0x09) == true
+#guard aggrDivMod4.check 0x09 { q := 2, r := 1 } == true
+#guard aggrDivMod4.check 0x09 { q := 1, r := 5 } == false
+
+/-! ## Sidecar Fast-Path / Cold-Path Chip Outlining Schedule
+
+Pure sidecar `Ix.Circuit` metadata (`@[circuit_split_fastpath]`): zero `ConstantInfo` or Ixon
+address mutation, zero effect on pure Lean semantics. Outlines wide multi-way dispatchers (the
+19-shape step switch, 12-way Ixon `TagN4` skipper, multi-byte length decoders, Shape 18 modes,
+and sorted-list merge/difference steps) into dedicated cold join-point chips. -/
+
+attribute [circuit_split_fastpath]
+  AggregatePure.verifyAggregateStepWithFloor
+  AggregatePure.aggrSkipExprsFuel
+  AggregatePure.aggrReadTagN4
+  AggregatePure.aggrReadTagN0
+  AggregatePure.verifyShapeDischargeEval
+  AggregatePure.aggrAssertUnionFuel
+  AggregatePure.aggrAssertDisjointUnionFuel
+  AggregatePure.aggrAssertDifferenceFuel
+  AggregatePure.aggrAssertStructuralDifferenceFuel
+
+section CheckedDefAxiomFences
+
+/-- info: 'AggregatePure.aggrDivMod16.check_unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDivMod16.check_unique
+
+/-- info: 'AggregatePure.aggrDivMod16.check_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDivMod16.check_complete
+
+/-- info: 'AggregatePure.aggrDivMod4.check_unique' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDivMod4.check_unique
+
+/-- info: 'AggregatePure.aggrDivMod4.check_complete' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms aggrDivMod4.check_complete
+
+end CheckedDefAxiomFences
 
 end AggregatePure

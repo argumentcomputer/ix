@@ -252,7 +252,7 @@ termination_by structural cs
 def claimsOnto (cs : U64ListList) (tail : ByteList) : ByteList :=
   countOnto (u64ListListLen cs) (claimsOntoEach cs tail)
 
-@[circuit_noinline]
+@[circuit_inline]
 def headerOnto (h : ShardHeader) (tail : ByteList) : ByteList :=
   activeOnto h.active
     (capOnto h.stage1
@@ -431,7 +431,7 @@ def selectRowsLe (rows : U64ListList) (lhs : NatList) (target : Nat) : U64ListLi
         | .cons _ _ => .cons r tail
 termination_by structural rows
 
-@[circuit_noinline]
+@[circuit_inline]
 def leafHashAt (rows : U64ListList) (lhs : NatList) (target : Nat) : LeafHashResult :=
   v6MerkleLeafHashChecked (selectRows rows lhs target)
 
@@ -3801,5 +3801,26 @@ private def smokeValidWitness : Nat × Nat × Nat × Nat × Nat × Nat × Nat :=
 #guard
   let (s0, cv, mv, qv, ms, fs, fv) := smokeValidWitness
   entryCompressWrapSmoke s0 cv mv qv ms fs (glAdd fv 1) == 0 -- tampered 64-bit Goldilocks final poly
+
+/-! ## Sidecar Fast-Path / Cold-Path Chip Outlining Schedule
+
+Pure sidecar `Ix.Circuit` metadata (`@[circuit_split_fastpath]`): zero `ConstantInfo` or Ixon
+address mutation, zero effect on pure Lean semantics. Instructs the certified `SplitFastpath` pass
+to outline heavy cold arms (e.g., arity-4/8 FRI folds away from hot binary `la == 1` queries,
+unpinned budget checks away from pinned batches, and wide `SysNode` / early-reject arms) into
+dedicated cold join-point chips so hot verifier chips remain narrow. -/
+
+attribute [circuit_split_fastpath]
+  CompressWrapPure.verifyQueryMulti
+  CompressWrapPure.evalAtFuel
+  CompressWrapPure.logupStepsFold
+  CompressWrapPure.oodLoop
+  CompressWrapPure.pcsFriVerify
+  CompressWrapPure.rowBudgetOk
+  CompressWrapPure.verifyShardWithFloor
+  CompressWrapPure.verifyBatchWithFloor
+  CompressWrapPure.frontierMergeFuel
+  CompressWrapPure.frontierLevelFuel
+  CompressWrapPure.finalizeBuckets
 
 end CompressWrapPure
