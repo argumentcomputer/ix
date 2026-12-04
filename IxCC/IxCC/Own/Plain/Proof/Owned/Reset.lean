@@ -26,7 +26,7 @@ variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : Li
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-  {slots : Src.NatMap RVal} {slotVals : List RVal}
+  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
 
 /-! ## Bitmask and field-partition lemmas -/
 
@@ -560,13 +560,14 @@ private theorem dropSlot_inv {s : Nat} {Γ' : Ctx}
 /-! ## `reset_step` -/
 
 theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {s : Nat} {x : Var} {ctor : Fir.CtorInfo} {fields : List (Option Var)} {uniq : Bool}
-    {Γ' : Ctx} (hreset : Γ.reset ctors s x ctor fields uniq K = .ok Γ') :
+    {Γ' : Ctx} (hreset : Γ.reset ctors s x ctor fields uniq K = .ok Γ')
+    (hallow : uniq = true → strictCtor0 = true := by intro _; rfl) :
     ∃ sv H' owned' slotVals',
       evalResetMask ρo H x ctor (fieldsMask fields) uniq = .ok (sv, H') ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv (slots.insert s sv) slotVals' ∧
+        borrows uniqs retUniq ctors K priv (slots.insert s sv) slotVals' jUniqs strictCtor0 ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨hct, hnz, hns, cls, hvc, hsfree, hco, hfl, hnimm, huq, Γ₁, Γ₂, ht, hprom, rfl⟩ :=
     reset_inv hreset
@@ -668,7 +669,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
          external l = 0 ∧ edgeCount H' l = 0 ∧
          refsIn l ((promVals ++ owned₁) ++ (sv :: slotVals)) = 1)) →
       OwnedState functions H' external live Γ' ρf ρo (promVals ++ owned₁) lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv (slots.insert s sv) (sv :: slotVals) := by
+        borrows uniqs retUniq ctors K priv (slots.insert s sv) (sv :: slotVals) jUniqs strictCtor0 := by
     intro sv H' hbal' hrpExt htransAvail hprivLoc hlocDisj hslotNew
     have hsroots' : EnvRoots (slots.insert s sv) (s :: skeys) (sv :: slotVals) :=
       EnvRoots.cons (Src.NatMap.get?_insert_self ..) (hsroots.insert_fresh s sv hsnot)
@@ -782,7 +783,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
       | true =>
         obtain ⟨_, u, hu', hvu⟩ := st.uniqOk x (huq hu)
         have : u = .ctor0 c := Option.some.inj (hu'.symm.trans hvx); subst this
-        have har0 := hvu ctor (hckey ▸ hct)
+        have har0 := hvu (hallow hu) ctor (hckey ▸ hct)
         omega
     have hmask0 : fieldsMask fields = 0 := by
       have hall : ∀ (idx : Nat) (fs : List (Option Var)) (Γc : Ctx),
@@ -1103,7 +1104,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
 
 theorem reuse_step {F : Fir.Program}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
     {x : Var} {s : Nat} {ctor : Fir.CtorInfo} {args : List Arg} {uniq : Bool}
     (hx : x ∉ live) {Γ' : Ctx}
     (hreuse : Γ.reuse F.ctors x s ctor args uniq F.known = .ok Γ')
@@ -1112,7 +1113,7 @@ theorem reuse_step {F : Fir.Program}
       slots.get? s = some sv ∧
       evalReuseVal ρo H sv ctor args uniq = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv (slots.erase s) slotVals' ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv (slots.erase s) slotVals' jUniqs strictCtor0 ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨_, hct, hnz, hns, cls, slotUniq, hvc, halen, hrs, huq, Γ₂, ht, rfl⟩ := reuse_inv hreuse
   obtain ⟨hpos, hnotfl⟩ := validReuseCtor_props hvc
@@ -1145,7 +1146,7 @@ theorem reuse_step {F : Fir.Program}
   -- Build `pre₂` with `Γ₂`, `owned₁`, `slots.erase s`, `slotVals₁`
   have huniq₂ : ∀ z, Γ₂.isUniq z = true →
       (Γ₂.isImm z = false → Γ₂.tokens z = 1 ∧ Γ₂.isPbrw z = false) ∧
-      ∃ v, ρo.get? z = some v ∧ UniqVal F.ctors H external (owned₁ ++ slotVals₁) v := by
+      ∃ v, ρo.get? z = some v ∧ UniqVal F.ctors H external (owned₁ ++ slotVals₁) v strictCtor0 := by
     intro z hz
     have hz0 : Γ.isUniq z = true := hwk₂.isUniq z hz
     obtain ⟨hmeta, v, hv, hvu⟩ := st.uniqOk z hz0
@@ -1202,7 +1203,7 @@ theorem reuse_step {F : Fir.Program}
         have h1 := hleOwned k; have h2 := hleSlot k
         exact Or.inr ⟨k, bk, rfl, hck, hvck, hbfk, hextk, hedgek, by rw [refsIn_append]; omega⟩
   have pre₂ : OwnedPre functions H external live Γ₂ ρf ρo owned₁ lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv (slots.erase s) slotVals₁ :=
+      borrows uniqs retUniq F.ctors F.known priv (slots.erase s) slotVals₁ jUniqs strictCtor0 :=
     ⟨fun y hy => st.den y (hwk₂.avail hy), ⟨toks₂, htok₂, hroots₂⟩,
       ⟨skeys.erase s, hsk₁.same hwk₂.rset, hsroots₁⟩,
       fun y hy => st.known y (hwk₂.known hy), st.distinct,
@@ -1297,7 +1298,7 @@ theorem reuse_step {F : Fir.Program}
       intro k; simp only [List.cons_append, refsIn_append, refsIn]; omega
     have hvU : UniqVal F.ctors (H.alloc .rc { ctor, fields := vs }).2 external
         (((H.alloc .rc { ctor, fields := vs }).1 :: owned₁) ++ slotVals₁)
-        (H.alloc .rc { ctor, fields := vs }).1 := by
+        (H.alloc .rc { ctor, fields := vs }).1 strictCtor0 := by
       show ∃ b', (H.alloc .rc { ctor, fields := vs }).2.cell? H.size = some (.live 1 .dyn b') ∧
         external H.size = 0 ∧
         edgeCount (H.alloc .rc { ctor, fields := vs }).2 H.size = 0 ∧
@@ -1382,7 +1383,7 @@ theorem reuse_step {F : Fir.Program}
         have : u = .loc l := Option.some.inj (hu.symm.trans hv); subst this
         exact ReachableFrom.not_of_zero hextL hedgeL hreach
     have pre₃ : OwnedPre functions H' external live Γ₂ ρf ρo owned₁ lex Δ Jf Jo
-        borrows uniqs retUniq F.ctors F.known priv (slots.erase s) slotVals₁ :=
+        borrows uniqs retUniq F.ctors F.known priv (slots.erase s) slotVals₁ jUniqs strictCtor0 :=
       { pre₂ with
         den := fun y hy => by
           obtain ⟨v, w', hv, hw', hd⟩ := pre₂.den y hy
@@ -1428,7 +1429,7 @@ theorem reuse_step {F : Fir.Program}
             exact Or.inr ⟨k, bk, rfl, hcell.trans hck, hvck, hbfk, hextk, hedge, hrefsk⟩
         privBound := fun k hk => Nat.lt_of_lt_of_le (pre₂.privBound k hk) hrpExt.1
         privNoEdge := fun k hk => (hprivLoc k (Or.inl hk)).2 }
-    have hvU : UniqVal F.ctors H' external ((.loc H.size :: owned₁) ++ slotVals₁) (.loc H.size) := by
+    have hvU : UniqVal F.ctors H' external ((.loc H.size :: owned₁) ++ slotVals₁) (.loc H.size) strictCtor0 := by
       obtain ⟨_, rfl⟩ := reuseCell_of_some hcl hrc
       refine ⟨{ ctor, fields := vs }, reusedHeap_new H l _, hfreshExt, ?_, ?_⟩
       · rw [reusedHeap, edgeCount_alloc]
@@ -1448,13 +1449,13 @@ theorem reuse_step {F : Fir.Program}
 /-! ## `dropSlot_step` -/
 
 theorem dropSlot_step (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {s : Nat} {Γ' : Ctx} (hdrop : Γ.dropSlot s = .ok Γ') :
     ∃ sv H' slotVals',
       slots.get? s = some sv ∧
       evalDropVal H sv = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv (slots.erase s) slotVals' ∧
+        borrows uniqs retUniq ctors K priv (slots.erase s) slotVals' jUniqs strictCtor0 ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨hscont, rfl⟩ := dropSlot_inv hdrop
   cases hrs : Γ.rset.get? s with
@@ -1492,7 +1493,7 @@ theorem dropSlot_step (st : OwnedState functions H external live Γ ρf ρo owne
       have := hssame k; simp only [refsIn] at this; omega
     obtain ⟨toks, htok, hroots⟩ := st.roots
     have pre₁ : OwnedPre functions H external live Γ' ρf ρo owned lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv (slots.erase s) slotVals₁ :=
+        borrows uniqs retUniq ctors K priv (slots.erase s) slotVals₁ jUniqs strictCtor0 :=
       ⟨fun y hy => st.den y (hav' y hy), ⟨toks, htok.same rfl rfl, hroots⟩,
         ⟨skeys.erase s, hsk₁, hsroots₁⟩,
         fun y hy => st.known y (by simpa [Γ', Ctx.known_eq, Ctx.isImm, Ctx.isPbrw, Ctx.release] using hy), st.distinct,

@@ -138,7 +138,7 @@ def largeStressProg (n : Nat) : Fir.Program :=
 
 private partial def hasReuse : Code → Bool
   | .reset .. | .reuse .. => true
-  | .act _ k | .bind _ _ k | .dropSlot _ k => hasReuse k
+  | .act _ k | .bind _ _ k | .dropSlot _ k | .ensureUnique _ _ k => hasReuse k
   | .jp _ _ _ _ b k => hasReuse b || hasReuse k
   | .case _ alts d => alts.any (fun | .mk _ b => hasReuse b) || (d.map hasReuse |>.getD false)
   | .jmp .. | .ret _ | .tcall .. | .trap => false
@@ -146,7 +146,7 @@ private partial def hasReuse : Code → Bool
 private partial def hasStaticReuse : Code → Bool
   | .reset _ _ _ _ true _ | .reuse _ _ _ _ true _ => true
   | .reset _ _ _ _ false k | .reuse _ _ _ _ false k => hasStaticReuse k
-  | .act _ k | .bind _ _ k | .dropSlot _ k => hasStaticReuse k
+  | .act _ k | .bind _ _ k | .dropSlot _ k | .ensureUnique _ _ k => hasStaticReuse k
   | .jp _ _ _ _ b k => hasStaticReuse b || hasStaticReuse k
   | .case _ alts d => alts.any (fun | .mk _ b => hasStaticReuse b) || (d.map hasStaticReuse |>.getD false)
   | .jmp .. | .ret _ | .tcall .. | .trap => false

@@ -458,10 +458,19 @@ def blockPlan? (j : Json) : Dec Lir.Opt.BlockPlan := do
   | _ => throw s!"bad Lir.Opt.BlockPlan {j.compress}"
 
 def funcPlanJson (fp : Lir.Opt.FuncPlan) : Json :=
-  arr (fp.blocks.toList.map (optJson blockPlanJson))
+  let blocksJ := arr (fp.blocks.toList.map (optJson blockPlanJson))
+  if fp.extra.isEmpty then blocksJ
+  else
+    let extraJ := arr (fp.extra.map fun (lbl, bp) => arr [nat lbl, blockPlanJson bp])
+    arr [str "v2", blocksJ, extraJ]
 
 def funcPlan? (j : Json) : Dec Lir.Opt.FuncPlan := do
-  return { blocks := (← listOf (opt? blockPlan?) j).toArray }
+  match ← getArr j with
+  | [.str "v2", blocksJ, extraJ] =>
+    return { blocks := (← listOf (opt? blockPlan?) blocksJ).toArray
+             extra := ← listOf (pair getNat blockPlan?) extraJ }
+  | _ =>
+    return { blocks := (← listOf (opt? blockPlan?) j).toArray }
 
 def progPlanJson (pp : Lir.Opt.ProgPlan) : Json :=
   arr (pp.funcs.toList.map (optJson funcPlanJson))
@@ -1029,6 +1038,14 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) 
         }
         afterCalls := [{ srcDef := [7], tgtOf := [(7, .reg 7)] }]
       }, none]
+      extra := [(1, {
+        target := 2
+        entryInv := {
+          srcDef := [0]
+          tgtOf := [(0, .reg 0)]
+          facts := [{ cond := .ult, width := .w64, lhs := .reg 0, rhs := .imm 16, result := true }]
+        }
+      })]
     }]
   }
   let cert : OptReplayCert := { base := {}, optLir := p, optPlan := some plan }
@@ -1038,5 +1055,9 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) 
 
 #guard (OptJson.word? (CertJson.nat (2 ^ 64))).isOk == false
 #guard (OptJson.word? (CertJson.nat (2 ^ 64 - 1))).toOption == some (UInt64.ofNat (2 ^ 64 - 1))
+#guard
+  let fpEmpty : Lir.Opt.FuncPlan := { blocks := #[none] }
+  let j := OptJson.funcPlanJson fpEmpty
+  j == CertJson.arr [Lean.Json.null] && (OptJson.funcPlan? j).toOption == some fpEmpty
 
 end IxCC.Recheck.OptReplay

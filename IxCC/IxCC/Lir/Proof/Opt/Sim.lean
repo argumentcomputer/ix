@@ -161,29 +161,70 @@ private theorem checkProgramWithPlan_func {p q : Program} {plan : ProgPlan}
       exact .inr ⟨q.funcs[fi], fplan, Array.getElem?_eq_getElem hltq,
         by rw [Array.getElem?_eq_getElem hltp, hpf], hfi⟩
 
+/-- `fplan` contains plan `bp` for source block `L` (either as primary `blocks[L]` or in `extra`). -/
+private def FuncPlan.HasPlan (fplan : FuncPlan) (L : Label) (bp : BlockPlan) : Prop :=
+  fplan.blocks[L]? = some (some bp) ∨ (L, bp) ∈ fplan.extra
+
+private theorem FuncPlan.findPlan_spec {fplan : FuncPlan} {L tgt : Label} {bp : BlockPlan}
+    (h : fplan.findPlan L tgt = some bp) :
+    fplan.HasPlan L bp ∧ bp.target = tgt := by
+  unfold FuncPlan.findPlan at h
+  have hExtra : ∀ {o : Option BlockPlan},
+      (fplan.extra.find? fun (s, bp') => s == L && bp'.target == tgt).map Prod.snd = some bp →
+      (L, bp) ∈ fplan.extra ∧ bp.target = tgt := by
+    intro _ he
+    rw [Option.map_eq_some_iff] at he
+    obtain ⟨⟨s, bp'⟩, hfind, rfl⟩ := he
+    have hmem := List.mem_of_find?_eq_some hfind
+    have hpred := List.find?_some hfind
+    simp only [Bool.and_eq_true, beq_iff_eq] at hpred
+    obtain ⟨rfl, ht⟩ := hpred
+    exact ⟨hmem, ht⟩
+  cases hb : fplan.blocks[L]? with
+  | none =>
+      rw [hb] at h
+      obtain ⟨hmem, ht⟩ := hExtra (o := none) h
+      exact ⟨.inr hmem, ht⟩
+  | some obp =>
+      cases obp with
+      | none =>
+          rw [hb] at h
+          obtain ⟨hmem, ht⟩ := hExtra (o := none) h
+          exact ⟨.inr hmem, ht⟩
+      | some bp0 =>
+          rw [hb] at h
+          by_cases ht : (bp0.target == tgt) = true
+          · simp only [ht, ↓reduceIte, Option.some.injEq] at h; subst h
+            exact ⟨.inl hb, by simpa using ht⟩
+          · simp only [ht, Bool.false_eq_true, ↓reduceIte] at h
+            obtain ⟨hmem, ht'⟩ := hExtra (o := some bp0) h
+            exact ⟨.inr hmem, ht'⟩
+
 private theorem checkFuncWithPlan_block {F G : Func} {fplan : FuncPlan}
     (hfp : checkFuncWithPlan F G fplan = true) {L : Label} {bp : BlockPlan}
-    (hbp : fplan.blocks[L]? = some (some bp)) :
+    (hbp : fplan.HasPlan L bp) :
     checkBlock F G fplan L bp = true := by
   unfold checkFuncWithPlan at hfp
   simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hfp
-  obtain ⟨⟨⟨⟨_, _⟩, hsz⟩, _⟩, hall⟩ := hfp
-  have hlt : L < fplan.blocks.size := (Array.getElem?_eq_some_iff.1 hbp).1
-  have hltF : L < F.blocks.size := by rw [← hsz]; exact hlt
-  have hL := hall L (List.mem_range.2 hltF)
-  rw [hbp] at hL
-  exact hL
+  obtain ⟨⟨⟨⟨⟨_, _⟩, hsz⟩, _⟩, hall⟩, hextra⟩ := hfp
+  rcases hbp with hprim | hmem
+  · have hlt : L < fplan.blocks.size := (Array.getElem?_eq_some_iff.1 hprim).1
+    have hltF : L < F.blocks.size := by rw [← hsz]; exact hlt
+    have hL := hall L (List.mem_range.2 hltF)
+    rw [hprim] at hL
+    exact hL
+  · exact hextra (L, bp) hmem
 
 private theorem checkFuncWithPlan_entry {F G : Func} {fplan : FuncPlan}
     (hfp : checkFuncWithPlan F G fplan = true) :
     G.params = F.params ∧ G.results = F.results ∧
     ∃ fb0 gb0 bp0,
       F.blocks[0]? = some fb0 ∧ G.blocks[0]? = some gb0 ∧
-      fplan.blocks[0]? = some (some bp0) ∧
+      fplan.HasPlan 0 bp0 ∧
       bp0.target = 0 ∧ checkEntryInv F.params bp0.entryInv = true := by
   unfold checkFuncWithPlan at hfp
   simp only [Bool.and_eq_true, beq_iff_eq] at hfp
-  obtain ⟨⟨⟨⟨⟨hpar, hres⟩, _⟩, _⟩, hentry⟩, _⟩ := hfp
+  obtain ⟨⟨⟨⟨⟨⟨hpar, hres⟩, _⟩, _⟩, hentry⟩, _⟩, _⟩ := hfp
   refine ⟨hpar, hres, ?_⟩
   cases hf0 : F.blocks[0]? with
   | none => rw [hf0] at hentry; cases hentry
@@ -199,13 +240,157 @@ private theorem checkFuncWithPlan_entry {F G : Func} {fplan : FuncPlan}
               | some bp0 =>
                   rw [hf0, hg0, hp0] at hentry
                   simp only [Bool.and_eq_true, beq_iff_eq] at hentry
-                  exact ⟨fb0, gb0, bp0, rfl, rfl, rfl, hentry.1.2, hentry.2⟩
+                  exact ⟨fb0, gb0, bp0, rfl, rfl, .inl hp0, hentry.1.2, hentry.2⟩
 
 /-! ## Lazy-Segment-Sync simulation relation (`TopFrameRel`, `CallerFrameRel`, `StateRel`) -/
 
 /-- Witness data for the active (top) execution frame: `fr₁` is mid-segment inside
 `done₁ ++ rem₁`, while `fr₂` is parked at the start of `seg₂` with memory `mem₂`
 (= segment-entry memory `mem₀`). -/
+private theorem maxRegList_ge (acc : VReg) (xs : List VReg) : acc ≤ maxRegList acc xs := by
+  induction xs generalizing acc with
+  | nil => exact Nat.le_refl _
+  | cons x rest ih => exact Nat.le_trans (Nat.le_max_left acc (x + 1)) (ih _)
+
+private theorem maxRegList_mem {acc : VReg} {xs : List VReg} {x : VReg} (hx : x ∈ xs) :
+    x < maxRegList acc xs := by
+  induction xs generalizing acc with
+  | nil => cases hx
+  | cons y rest ih =>
+      simp only [List.mem_cons] at hx
+      rcases hx with rfl | hx
+      · exact Nat.lt_of_lt_of_le (Nat.lt_of_lt_of_le (Nat.lt_succ_self x) (Nat.le_max_right acc (x + 1)))
+          (maxRegList_ge _ rest)
+      · exact ih hx
+
+private theorem funcRegBound_fold_ge (m0 : VReg) (bs : List Block) :
+    m0 ≤ bs.foldl (fun acc blk =>
+      let acc1 := maxRegList acc blk.params
+      let acc2 := blk.body.foldl (init := acc1) fun a s => maxRegList a s.defs
+      maxRegList acc2 blk.term.defs) m0 := by
+  induction bs generalizing m0 with
+  | nil => exact Nat.le_refl _
+  | cons blk rest ih =>
+      have h1 : m0 ≤ maxRegList m0 blk.params := maxRegList_ge _ _
+      have h2 : maxRegList m0 blk.params ≤ blk.body.foldl (init := maxRegList m0 blk.params) fun a s => maxRegList a s.defs := by
+        rw [← Array.foldl_toList]
+        generalize maxRegList m0 blk.params = a0
+        induction blk.body.toList generalizing a0 with
+        | nil => exact Nat.le_refl _
+        | cons s ss ihs => exact Nat.le_trans (maxRegList_ge _ _) (ihs _)
+      have h3 := maxRegList_ge (blk.body.foldl (init := maxRegList m0 blk.params) fun a s => maxRegList a s.defs) blk.term.defs
+      exact Nat.le_trans (Nat.le_trans h1 (Nat.le_trans h2 h3)) (ih _)
+
+private theorem funcRegBound_param {F : Func} {x : VReg} (hx : x ∈ F.params) :
+    x < funcRegBound F := by
+  unfold funcRegBound
+  rw [← Array.foldl_toList]
+  exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (funcRegBound_fold_ge _ _)
+
+private theorem funcRegBound_block_ge {F : Func} {L : Label} {B : Block} (hB : F.blocks[L]? = some B) :
+    (∀ x ∈ B.params, x < funcRegBound F) ∧
+    (∀ s ∈ B.body.toList, ∀ x ∈ s.defs, x < funcRegBound F) ∧
+    (∀ x ∈ B.term.defs, x < funcRegBound F) := by
+  have hmem : B ∈ F.blocks.toList := by
+    have ⟨hLt, hEq⟩ := Array.getElem?_eq_some_iff.mp hB
+    rw [← hEq]; exact Array.getElem_mem_toList hLt
+  unfold funcRegBound
+  rw [← Array.foldl_toList]
+  generalize maxRegList 1 F.params = m0
+  generalize F.blocks.toList = blks at hmem ⊢
+  induction blks generalizing m0 with
+  | nil => cases hmem
+  | cons blk rest ih =>
+      simp only [List.mem_cons] at hmem
+      rcases hmem with rfl | hmem
+      · have hfold := funcRegBound_fold_ge (maxRegList (B.body.foldl (init := maxRegList m0 B.params) fun a s => maxRegList a s.defs) B.term.defs) rest
+        have hbody_ge : ∀ (ss : List Stmt) (a0 : VReg), a0 ≤ ss.foldl (fun a s => maxRegList a s.defs) a0 := by
+          intro ss; induction ss with
+          | nil => intro a0; exact Nat.le_refl _
+          | cons s rs ihr => intro a0; exact Nat.le_trans (maxRegList_ge _ _) (ihr _)
+        have hbody_mem : ∀ (ss : List Stmt) (a0 : VReg) (s : Stmt), s ∈ ss →
+            ∀ x ∈ s.defs, x < ss.foldl (fun a s => maxRegList a s.defs) a0 := by
+          intro ss; induction ss with
+          | nil => intro _ _ hs; cases hs
+          | cons s0 rs ihr =>
+              intro a0 s hs x hx
+              simp only [List.mem_cons] at hs
+              rcases hs with rfl | hs
+              · exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (hbody_ge rs _)
+              · exact ihr _ s hs x hx
+        have hstep2 := hbody_ge B.body.toList (maxRegList m0 B.params)
+        have hstep3 := maxRegList_ge (B.body.foldl (init := maxRegList m0 B.params) fun a s => maxRegList a s.defs) B.term.defs
+        refine ⟨fun x hx => ?_, fun s hs x hx => ?_, fun x hx => ?_⟩
+        · simp only [List.foldl_cons]
+          rw [← Array.foldl_toList] at hstep3 hfold ⊢
+          exact Nat.lt_of_lt_of_le (maxRegList_mem hx) (Nat.le_trans hstep2 (Nat.le_trans hstep3 hfold))
+        · simp only [List.foldl_cons]
+          rw [← Array.foldl_toList] at hstep3 hfold ⊢
+          exact Nat.lt_of_lt_of_le (hbody_mem B.body.toList (maxRegList m0 B.params) s hs x hx)
+            (Nat.le_trans hstep3 hfold)
+        · exact Nat.lt_of_lt_of_le (maxRegList_mem hx) hfold
+      · exact ih _ hmem
+
+private theorem bindParams_keys_lt {B : VReg} :
+    ∀ {ρ ρ' : Env} {ps : List VReg} {vs : List Word},
+      (∀ u, B ≤ u → ρ[u]? = none) →
+      (∀ p ∈ ps, p < B) →
+      bindParams ρ ps vs = some ρ' →
+      ∀ u, B ≤ u → ρ'[u]? = none
+  | ρ, ρ', [], [], hρ, _, hbp => by
+      simp only [bindParams, Option.some.injEq] at hbp; subst hbp; exact hρ
+  | ρ, ρ', p :: ps, v :: vs, hρ, hps, hbp => by
+      simp only [bindParams] at hbp
+      have hp : p < B := hps p (by simp)
+      refine bindParams_keys_lt (fun u hu => ?_) (fun q hq => hps q (by simp [hq])) hbp
+      rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hp hu))]; exact hρ u hu
+  | _, _, [], _ :: _, _, _, hbp | _, _, _ :: _, [], _, _, hbp => by cases hbp
+
+private theorem stmt_exec_keys_lt {B : VReg} {ρ ρ' : Env} {mem mem' : X86.Memory} {ctx : Word} {s : Stmt}
+    (hρ : ∀ u, B ≤ u → ρ[u]? = none)
+    (hdefs : ∀ d ∈ s.defs, d < B)
+    (hx : s.exec ρ mem ctx = some (ρ', mem')) :
+    ∀ u, B ≤ u → ρ'[u]? = none := by
+  cases s with
+  | assign x r =>
+      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
+      obtain ⟨v, _, rfl, _⟩ := hx
+      have hxlt : x < B := hdefs x (by simp [Stmt.defs])
+      intro u hu; rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hxlt hu))]; exact hρ u hu
+  | limb r1 r2 op =>
+      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq, Prod.mk.injEq] at hx
+      obtain ⟨⟨v1, v2⟩, _, rfl, _⟩ := hx
+      have h1 : r1 < B := hdefs r1 (by simp [Stmt.defs])
+      have h2 : r2 < B := hdefs r2 (by simp [Stmt.defs])
+      intro u hu
+      rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le h2 hu)),
+          env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le h1 hu))]
+      exact hρ u hu
+  | store w m a =>
+      simp only [Stmt.exec, Option.bind_eq_bind, Option.bind_eq_some_iff] at hx
+      obtain ⟨va, _, vv, _, hwr⟩ := hx
+      cases hw : mem.write? w va vv with
+      | error _ => rw [hw] at hwr; cases hwr
+      | ok m2 => rw [hw] at hwr; simp only [Option.some.injEq, Prod.mk.injEq] at hwr; obtain ⟨rfl, _⟩ := hwr; exact hρ
+  | call _ _ _ => simp [Stmt.exec] at hx
+
+private theorem execList_keys_lt {B : VReg} {ctx : Word} :
+    ∀ {ss : List Stmt} {ρ ρ' : Env} {mem mem' : X86.Memory},
+      (∀ u, B ≤ u → ρ[u]? = none) →
+      (∀ s ∈ ss, ∀ d ∈ s.defs, d < B) →
+      execList ρ mem ctx ss = some (ρ', mem') →
+      ∀ u, B ≤ u → ρ'[u]? = none
+  | [], ρ, ρ', mem, mem', hρ, _, hx => by
+      simp only [execList, Option.some.injEq, Prod.mk.injEq] at hx; obtain ⟨rfl, _⟩ := hx; exact hρ
+  | s :: rest, ρ, ρ', mem, mem', hρ, hdefs, hx => by
+      simp only [execList] at hx
+      cases hs : s.exec ρ mem ctx with
+      | none => rw [hs] at hx; cases hx
+      | some p =>
+          rw [hs] at hx
+          have h1 := stmt_exec_keys_lt hρ (hdefs s (by simp)) hs
+          exact execList_keys_lt h1 (fun s' hs' => hdefs s' (by simp [hs'])) hx
+
 structure TopFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
     (mem₁ : X86.Memory) (fr₁ : Frame) (mem₂ : X86.Memory) (fr₂ : Frame) : Type where
   fnEq : fr₂.fn = fr₁.fn
@@ -220,7 +405,7 @@ structure TopFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
   hF : p.funcs[fr₁.fn]? = some F
   hG : q.funcs[fr₁.fn]? = some G
   hFP : plan.funcs[fr₁.fn]? = some (some fplan)
-  hBP : fplan.blocks[fr₁.label]? = some (some bp)
+  hBP : fplan.HasPlan fr₁.label bp
   hL' : fr₂.label = bp.target
   hB₁ : F.blocks[fr₁.label]? = some B₁
   hB₂ : G.blocks[bp.target]? = some B₂
@@ -242,10 +427,11 @@ structure TopFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
   hPos₁ : fr₁.pos = pre₁.length + done₁.length
   hPos₂ : fr₂.pos = pre₂.length
   ρ₁₀ : Env
+  hFresh₁ : ∀ u, funcRegBound F ≤ u → ρ₁₀[u]? = none
   hInv : inv.Holds ρ₁₀ fr₂.env mem₂ ctx
   hDone₁ : execList ρ₁₀ mem₂ ctx done₁ = some (fr₁.env, mem₁)
   st : SegState
-  hCheckSeg : checkSeg inv (done₁ ++ rem₁) seg₂ = some st
+  hCheckSeg : checkSeg (funcRegBound F) inv (done₁ ++ rem₁) seg₂ = some st
   hCheckRest : checkCallsAndTerm F G fplan fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
 
 /-- Prop-level active frame relation (`Nonempty TopFrameData` or identical unchanged function). -/
@@ -268,7 +454,7 @@ structure CallerFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
   hF : p.funcs[fr₁.fn]? = some F
   hG : q.funcs[fr₁.fn]? = some G
   hFP : plan.funcs[fr₁.fn]? = some (some fplan)
-  hBP : fplan.blocks[fr₁.label]? = some (some bp)
+  hBP : fplan.HasPlan fr₁.label bp
   hL' : fr₂.label = bp.target
   hB₁ : F.blocks[fr₁.label]? = some B₁
   hB₂ : G.blocks[bp.target]? = some B₂
@@ -288,12 +474,14 @@ structure CallerFrameData (p q : Program) (plan : ProgPlan) (ctx : Word)
   hCallsNoCall₂ : ∀ c ∈ calls₂, ∀ s ∈ c.after, s.isCall = false
   hPos₁ : fr₁.pos = pre₁.length
   hPos₂ : fr₂.pos = pre₂.length
+  hFresh₁ : ∀ u, funcRegBound F ≤ u → fr₁.env[u]? = none
+  hDstsLt : ∀ x ∈ fr₁.dsts, x < funcRegBound F
   hResume : ∀ (mem' : X86.Memory) vals ρ₁' ρ₂',
     bindParams fr₁.env fr₁.dsts vals = some ρ₁' →
     bindParams fr₂.env fr₂.dsts vals = some ρ₂' →
     postInv.Holds ρ₁' ρ₂' mem' ctx
   st : SegState
-  hCheckSeg : checkSeg postInv seg₁ seg₂ = some st
+  hCheckSeg : checkSeg (funcRegBound F) postInv seg₁ seg₂ = some st
   hCheckRest : checkCallsAndTerm F G fplan fr₁.label bp.target B₁.term B₂.term st calls₁ calls₂ afterInvs = true
 
 /-- Prop-level caller frame relation (`Nonempty CallerFrameData` or identical unchanged function). -/
@@ -318,7 +506,8 @@ private theorem topFrameRel_atBlock {p q : Program} {plan : ProgPlan}
     {fn L : Nat} {F G : Func} {fplan : FuncPlan} {bp : BlockPlan}
     {ρ₁ ρ₂ : Env} {mem : X86.Memory} {ctx : Word}
     (hF : p.funcs[fn]? = some F) (hG : q.funcs[fn]? = some G)
-    (hFP : plan.funcs[fn]? = some (some fplan)) (hBP : fplan.blocks[L]? = some (some bp))
+    (hFP : plan.funcs[fn]? = some (some fplan)) (hBP : fplan.HasPlan L bp)
+    (hFresh : ∀ u, funcRegBound F ≤ u → ρ₁[u]? = none)
     (hInv : bp.entryInv.Holds ρ₁ ρ₂ mem ctx) :
     TopFrameRel p q plan ctx mem { fn, label := L, pos := 0, env := ρ₁, dsts := [] }
       mem { fn, label := bp.target, pos := 0, env := ρ₂, dsts := [] } := by
@@ -345,7 +534,7 @@ private theorem topFrameRel_atBlock {p q : Program} {plan : ProgPlan}
           obtain ⟨seg2, calls2⟩ := p2
           obtain ⟨hb1_eq, hnc1, hcnc1⟩ := hsp1
           obtain ⟨hb2_eq, hnc2, hcnc2⟩ := hsp2
-          cases hcs : checkSeg bp.entryInv seg1 seg2 with
+          cases hcs : checkSeg (funcRegBound F) bp.entryInv seg1 seg2 with
           | none => rw [hcs] at hchk; cases hchk
           | some st =>
               rw [hcs] at hchk
@@ -362,7 +551,7 @@ private theorem topFrameRel_atBlock {p q : Program} {plan : ProgPlan}
                    hCallsNoCall₁ := hcnc1
                    hCallsNoCall₂ := hcnc2
                    hPos₁ := rfl, hPos₂ := rfl
-                   ρ₁₀ := ρ₁, hInv, hDone₁ := rfl
+                   ρ₁₀ := ρ₁, hFresh₁ := hFresh, hInv, hDone₁ := rfl
                    st, hCheckSeg := by simpa using hcs, hCheckRest := hchk }⟩
 
 /-! ## Edge and terminator soundness (`checkEdge_sound`, `checkTerm_sound`) -/
@@ -464,10 +653,11 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
     (hsmem : applyWrites ρ₁₀ ctx snaps (snaps 0) smem = some mem)
     (hmemEq0 : ∀ m0 ∈ memEq0, ∃ va vv,
       m0.addr.eval ρ₁₀ ctx snaps = some va ∧ m0.val.eval ρ₁₀ ctx snaps = some vv ∧
-      loadWord (snaps 0) m0.width .zero va = some vv)
+      (snaps 0).read m0.width va = vv)
     (hftgt : F.blocks[e.target]? = some fTgt)
     (hevals₁ : evalArgs ρ₁ e.args = some vals₁)
-    (hbp₁ : bindParams ρ₁ fTgt.params vals₁ = some ρ₁') :
+    (hbp₁ : bindParams ρ₁ fTgt.params vals₁ = some ρ₁')
+    (hFresh₁ : ∀ u, funcRegBound F ≤ u → ρ₁[u]? = none) :
     ∀ (fuel : Nat) (tgtEnv : Src.NatMap SymExpr) (allFacts : List PFact)
       (curL' curPos : Label) (needCharge : Bool) (e' : Edge) (ρ₂Orig ρ₂ : Env),
       (∀ y ey, tgtEnv.get? y = some ey → ∃ v, ρ₂[y]? = some v ∧ ey.eval ρ₁₀ ctx snaps = some v) →
@@ -477,7 +667,7 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
         takeEdge G (atState mem ctx fn curL' curPos ρ₂Orig rest₂)
           { fn, label := curL', pos := curPos, env := ρ₂Orig, dsts := [] } rest₂ ρ₂ e' →
       (∃ c ρ₂' bp,
-        fplan.blocks[e.target]? = some (some bp) ∧
+        fplan.HasPlan e.target bp ∧
         Sem.Star (semStep q) (atState mem ctx fn curL' curPos ρ₂Orig rest₂) c
           (atState mem ctx fn bp.target 0 ρ₂' rest₂) ∧
         needCharge.toNat ≤ c ∧
@@ -487,164 +677,178 @@ private theorem checkEdge_sound {p q : Program} {plan : ProgPlan}
   | 0, _, _, _, _, _, _, _, _, _, _, hck, _ => by simp [checkEdge] at hck
   | fuel + 1, tgtEnv, allFacts, curL', curPos, needCharge, e', ρ₂Orig, ρ₂, htgt, hfacts, hck, hstep => by
       unfold checkEdge at hck
-      cases hbp_eq : fplan.blocks[e.target]? with
-      | none => rw [hbp_eq, hftgt] at hck; cases hck
-      | some obp =>
-          cases obp with
-          | none => rw [hbp_eq, hftgt] at hck; cases hck
-          | some bp =>
-              rw [hbp_eq, hftgt] at hck
-              dsimp only at hck
-              by_cases hsame : (e'.target == bp.target) = true
-              · have hsame' : e'.target = bp.target := by simpa using hsame
-                simp only [hsame, ↓reduceIte] at hck
-                cases hgTgt : G.blocks[bp.target]? with
-                | none => rw [hgTgt] at hck; cases hck
-                | some gTgt =>
-                    cases htargs : evalTgtArgs tgtEnv e'.args with
-                    | none => rw [hgTgt, htargs] at hck; cases hck
-                    | some tArgs =>
-                        rw [hgTgt, htargs] at hck
-                        simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-                          beq_iff_eq] at hck
-                        obtain ⟨⟨⟨hchg, _⟩, hlenG⟩, hent⟩ := hck
-                        obtain ⟨vals₂, hevals₂, hfa₂⟩ := evalTgtArgs_sound htgt htargs
-                        have hlen_t : tArgs.length = vals₂.length := hfa₂.length_eq
-                        have hlen_e : e'.args.length = vals₂.length := (evalTgtArgs_length htargs).trans hlen_t
-                        obtain ⟨ρ₂', hbp₂⟩ := bindParams_exists (ρ := ρ₂) (ps := gTgt.params) (vs := vals₂)
-                          (by rw [← hlenG, hlen_e])
-                        have htake : takeEdge G (atState mem ctx fn curL' curPos ρ₂Orig rest₂)
-                            { fn, label := curL', pos := curPos, env := ρ₂Orig, dsts := [] } rest₂ ρ₂ e' =
-                            .next (atState mem ctx fn bp.target 0 ρ₂' rest₂) (decide (e'.target ≤ curL')) := by
-                          unfold takeEdge
-                          rw [hevals₂, hsame', hgTgt]; dsimp only; rw [hbp₂]
-                        rw [htake] at hstep
-                        have hst := star_of_step hstep
-                        have hfa₁ := evalArgs_argToSym hsrc hevals₁
-                        obtain ⟨hsrc1, hdef1⟩ := bindParams_src_inv hbp₁ hfa₁ hsrc hdef
-                        have htgt1 := bindParams_tgt_inv hbp₂ hfa₂ htgt
-                        have hinv := checkEntails_sound hsrc1 hdef1 htgt1 hfacts hsmem hmemEq0 hent
-                        have htop := topFrameRel_atBlock (mem := mem) hp hF hG hFP hbp_eq hinv
-                        have hc_le : needCharge.toNat ≤ (decide (e'.target ≤ curL')).toNat := by
-                          rcases hchg with hn | hc
-                          · simp [hn]
-                          · simp [hc]; cases needCharge <;> decide
-                        exact .inl ⟨(decide (e'.target ≤ curL')).toNat, ρ₂', bp, rfl, hst, hc_le, htop⟩
-              · simp only [hsame, Bool.false_eq_true, ↓reduceIte] at hck
-                cases hph : G.blocks[e'.target]? with
-                | none => rw [hph] at hck; cases hck
-                | some phBlk =>
-                    cases htargs : evalTgtArgs tgtEnv e'.args with
-                    | none => rw [hph, htargs] at hck; cases hck
-                    | some tArgs =>
-                        rw [hph, htargs] at hck
-                        by_cases hlen : (e'.args.length != phBlk.params.length) = true
-                        · simp [hlen] at hck
-                        · have hlen_eq : e'.args.length = phBlk.params.length := by simpa [bne] using hlen
-                          simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hck
-                          obtain ⟨vals₂, hevals₂, hfa₂⟩ := evalTgtArgs_sound htgt htargs
-                          have hlen_t : e'.args.length = vals₂.length := (evalTgtArgs_length htargs).trans hfa₂.length_eq
-                          obtain ⟨ρ₂Ph0, hbpPh⟩ := bindParams_exists (ρ := ρ₂) (ps := phBlk.params) (vs := vals₂)
-                            (by rw [← hlen_eq, hlen_t])
-                          have htgtPh0 := bindParams_tgt_inv hbpPh hfa₂ htgt
-                          have htake : takeEdge G (atState mem ctx fn curL' curPos ρ₂Orig rest₂)
-                              { fn, label := curL', pos := curPos, env := ρ₂Orig, dsts := [] } rest₂ ρ₂ e' =
-                              .next (atState mem ctx fn e'.target 0 ρ₂Ph0 rest₂) (decide (e'.target ≤ curL')) := by
-                            unfold takeEdge; rw [hevals₂, hph]; dsimp only; rw [hbpPh]
-                          rw [htake] at hstep
-                          have hst1 := star_of_step hstep
-                          cases htot : stepTotalTgtList (bindNatMap tgtEnv phBlk.params tArgs) phBlk.body.toList with
-                          | none => rw [htot] at hck; cases hck
-                          | some tgtEnvPh =>
-                              rw [htot] at hck; dsimp only at hck
-                              obtain ⟨hncPh, ρ₂Ph, hxPh, htgtPh⟩ := stepTotalTgtList_sound (mem := mem) htgtPh0 htot
-                              have hst2 : Sem.Star (semStep q) (atState mem ctx fn e'.target 0 ρ₂Ph0 rest₂) 0
-                                  (atState mem ctx fn e'.target phBlk.body.size ρ₂Ph rest₂) := by
-                                have := star_stmts (p := q) (F := G) (B := phBlk) (fn := fn) (L := e'.target)
-                                  (dsts := []) (rest := rest₂) (pre := []) (ss := phBlk.body.toList) (post := [])
-                                  hG hph (by simp) hncPh hxPh
-                                simpa using this
-                              have hst12 := hst1.trans hst2
-                              have hcharge_add : ∀ c2 : Nat,
-                                  (needCharge && !decide (e'.target ≤ curL')).toNat ≤ c2 →
-                                  needCharge.toNat ≤ (decide (e'.target ≤ curL')).toNat + 0 + c2 := by
-                                intro c2 hc2
-                                cases hnc : needCharge <;> cases hdec : decide (e'.target ≤ curL') <;>
-                                  simp [hnc, hdec] at hc2 ⊢ <;> omega
-                              cases hterm : phBlk.term with
-                              | jump e'' =>
-                                  rw [hterm] at hck; dsimp only at hck
-                                  have hst_j := step_jump (p := q) (F := G) (B := phBlk)
-                                    (fr := { fn, label := e'.target, pos := phBlk.body.size, env := ρ₂Ph, dsts := [] })
-                                    (rest := rest₂) (mem := mem) (ctx := ctx) hG hph rfl hterm
-                                  rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ fuel
-                                      tgtEnvPh allFacts e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
-                                      e'' ρ₂Ph ρ₂Ph htgtPh hfacts hck hst_j with
-                                    ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
-                                  · rw [hbp_eq] at hbp'
-                                    exact .inl ⟨_, ρ₂', bp', hbp', hst12.trans hst3, hcharge_add c2 hc2, htop'⟩
-                                  · exact .inr (fails_of_star_fails hst12 hfail)
-                              | br gc gw ga gb gt gf =>
-                                  rw [hterm] at hck; dsimp only at hck
-                                  cases hea : evalTgtArg tgtEnvPh ga with
-                                  | none => rw [hea] at hck; cases hck
-                                  | some ea =>
-                                      cases heb : evalTgtArg tgtEnvPh gb with
-                                      | none => rw [hea, heb] at hck; cases hck
-                                      | some eb =>
-                                          rw [hea, heb] at hck; dsimp only at hck
-                                          obtain ⟨va, hva, heva⟩ := evalTgtArg_sound htgtPh hea
-                                          obtain ⟨vb, hvb, hevb⟩ := evalTgtArg_sound htgtPh heb
-                                          have hst_br := step_br (p := q) (F := G) (B := phBlk)
-                                            (fr := { fn, label := e'.target, pos := phBlk.body.size, env := ρ₂Ph, dsts := [] })
-                                            (rest := rest₂) (mem := mem) (ctx := ctx) hG hph rfl hterm hva hvb
-                                          by_cases hgf : isFailEdge G gf = true
-                                          · simp only [hgf, ↓reduceIte] at hck
-                                            cases hcond : gc.holds gw va vb with
-                                            | false =>
-                                                rw [hcond] at hst_br
-                                                exact .inr (fails_of_star_fails hst12 (isFailEdge_fails hG hgf hst_br))
-                                            | true =>
-                                                rw [hcond] at hst_br
-                                                have hfacts' : FactsHold ρ₁₀ ctx snaps
-                                                    (if ea.norm.isMemFree && eb.norm.isMemFree
-                                                     then { cond := gc, width := gw, lhs := ea.norm, rhs := eb.norm, result := true } :: allFacts
-                                                     else allFacts) := by
-                                                  split
-                                                  · exact addFact_holds hfacts heva hevb hcond
-                                                  · exact hfacts
-                                                rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ fuel
-                                                    tgtEnvPh _ e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
-                                                    gt ρ₂Ph ρ₂Ph htgtPh hfacts' hck hst_br with
-                                                  ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
-                                                · rw [hbp_eq] at hbp'
-                                                  exact .inl ⟨_, ρ₂', bp', hbp', hst12.trans hst3, hcharge_add c2 hc2, htop'⟩
-                                                · exact .inr (fails_of_star_fails hst12 hfail)
-                                          · simp only [hgf, Bool.false_eq_true, ↓reduceIte] at hck
-                                            by_cases hgt : isFailEdge G gt = true
-                                            · simp only [hgt, ↓reduceIte] at hck
-                                              cases hcond : gc.holds gw va vb with
-                                              | true =>
-                                                  rw [hcond] at hst_br
-                                                  exact .inr (fails_of_star_fails hst12 (isFailEdge_fails hG hgt hst_br))
-                                              | false =>
-                                                  rw [hcond] at hst_br
-                                                  have hfacts' : FactsHold ρ₁₀ ctx snaps
-                                                      (if ea.norm.isMemFree && eb.norm.isMemFree
-                                                       then { cond := gc, width := gw, lhs := ea.norm, rhs := eb.norm, result := false } :: allFacts
-                                                       else allFacts) := by
-                                                    split
-                                                    · exact addFact_holds hfacts heva hevb hcond
-                                                    · exact hfacts
-                                                  rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ fuel
-                                                      tgtEnvPh _ e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
-                                                      gf ρ₂Ph ρ₂Ph htgtPh hfacts' hck hst_br with
-                                                    ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
-                                                  · rw [hbp_eq] at hbp'
-                                                    exact .inl ⟨_, ρ₂', bp', hbp', hst12.trans hst3, hcharge_add c2 hc2, htop'⟩
-                                                  · exact .inr (fails_of_star_fails hst12 hfail)
-                                            · simp [hgt] at hck
-                              | _ => rw [hterm] at hck; cases hck
+      rw [hftgt] at hck
+      dsimp only at hck
+      cases hfp_eq : fplan.findPlan e.target e'.target with
+      | some bp =>
+          rw [hfp_eq] at hck
+          dsimp only at hck
+          obtain ⟨hbp_has, hsame'⟩ := FuncPlan.findPlan_spec hfp_eq
+          cases hgTgt : G.blocks[bp.target]? with
+          | none => rw [hgTgt] at hck; cases hck
+          | some gTgt =>
+              cases htargs : evalTgtArgs tgtEnv e'.args with
+              | none => rw [hgTgt, htargs] at hck; cases hck
+              | some tArgs =>
+                  rw [hgTgt, htargs] at hck
+                  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
+                    beq_iff_eq] at hck
+                  obtain ⟨⟨⟨hchg, _⟩, hlenG⟩, hent⟩ := hck
+                  obtain ⟨vals₂, hevals₂, hfa₂⟩ := evalTgtArgs_sound htgt htargs
+                  have hlen_t : tArgs.length = vals₂.length := hfa₂.length_eq
+                  have hlen_e : e'.args.length = vals₂.length := (evalTgtArgs_length htargs).trans hlen_t
+                  obtain ⟨ρ₂', hbp₂⟩ := bindParams_exists (ρ := ρ₂) (ps := gTgt.params) (vs := vals₂)
+                    (by rw [← hlenG, hlen_e])
+                  have htake : takeEdge G (atState mem ctx fn curL' curPos ρ₂Orig rest₂)
+                      { fn, label := curL', pos := curPos, env := ρ₂Orig, dsts := [] } rest₂ ρ₂ e' =
+                      .next (atState mem ctx fn bp.target 0 ρ₂' rest₂) (decide (e'.target ≤ curL')) := by
+                    unfold takeEdge
+                    rw [hevals₂, ← hsame', hgTgt]; dsimp only; rw [hbp₂]
+                  rw [htake] at hstep
+                  have hst := star_of_step hstep
+                  have hfa₁ := evalArgs_argToSym hsrc hevals₁
+                  obtain ⟨hsrc1, hdef1⟩ := bindParams_src_inv hbp₁ hfa₁ hsrc hdef
+                  have htgt1 := bindParams_tgt_inv hbp₂ hfa₂ htgt
+                  have hinv := checkEntails_sound hsrc1 hdef1 htgt1 hfacts hsmem hmemEq0 hent
+                  have hFresh' := bindParams_keys_lt hFresh₁ (funcRegBound_block_ge hftgt).1 hbp₁
+                  have htop := topFrameRel_atBlock (mem := mem) hp hF hG hFP hbp_has hFresh' hinv
+                  have hc_le : needCharge.toNat ≤ (decide (e'.target ≤ curL')).toNat := by
+                    rcases hchg with hn | hc
+                    · simp [hn]
+                    · simp [hc]; cases needCharge <;> decide
+                  exact .inl ⟨(decide (e'.target ≤ curL')).toNat, ρ₂', bp, hbp_has, hst, hc_le, htop⟩
+      | none =>
+          rw [hfp_eq] at hck
+          dsimp only at hck
+          cases hph : G.blocks[e'.target]? with
+          | none => rw [hph] at hck; cases hck
+          | some phBlk =>
+              cases htargs : evalTgtArgs tgtEnv e'.args with
+              | none => rw [hph, htargs] at hck; cases hck
+              | some tArgs =>
+                  rw [hph, htargs] at hck
+                  by_cases hlen : (e'.args.length != phBlk.params.length) = true
+                  · simp [hlen] at hck
+                  · have hlen_eq : e'.args.length = phBlk.params.length := by simpa [bne] using hlen
+                    simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hck
+                    obtain ⟨vals₂, hevals₂, hfa₂⟩ := evalTgtArgs_sound htgt htargs
+                    have hlen_t : e'.args.length = vals₂.length := (evalTgtArgs_length htargs).trans hfa₂.length_eq
+                    obtain ⟨ρ₂Ph0, hbpPh⟩ := bindParams_exists (ρ := ρ₂) (ps := phBlk.params) (vs := vals₂)
+                      (by rw [← hlen_eq, hlen_t])
+                    have htgtPh0 := bindParams_tgt_inv hbpPh hfa₂ htgt
+                    have htake : takeEdge G (atState mem ctx fn curL' curPos ρ₂Orig rest₂)
+                        { fn, label := curL', pos := curPos, env := ρ₂Orig, dsts := [] } rest₂ ρ₂ e' =
+                        .next (atState mem ctx fn e'.target 0 ρ₂Ph0 rest₂) (decide (e'.target ≤ curL')) := by
+                      unfold takeEdge; rw [hevals₂, hph]; dsimp only; rw [hbpPh]
+                    rw [htake] at hstep
+                    have hst1 := star_of_step hstep
+                    cases htot : stepTotalTgtList (bindNatMap tgtEnv phBlk.params tArgs) phBlk.body.toList with
+                    | none => rw [htot] at hck; cases hck
+                    | some tgtEnvPh =>
+                        rw [htot] at hck; dsimp only at hck
+                        obtain ⟨hncPh, ρ₂Ph, hxPh, htgtPh⟩ := stepTotalTgtList_sound (mem := mem) htgtPh0 htot
+                        have hst2 : Sem.Star (semStep q) (atState mem ctx fn e'.target 0 ρ₂Ph0 rest₂) 0
+                            (atState mem ctx fn e'.target phBlk.body.size ρ₂Ph rest₂) := by
+                          have := star_stmts (p := q) (F := G) (B := phBlk) (fn := fn) (L := e'.target)
+                            (dsts := []) (rest := rest₂) (pre := []) (ss := phBlk.body.toList) (post := [])
+                            hG hph (by simp) hncPh hxPh
+                          simpa using this
+                        have hst12 := hst1.trans hst2
+                        have hcharge_add : ∀ c2 : Nat,
+                            (needCharge && !decide (e'.target ≤ curL')).toNat ≤ c2 →
+                            needCharge.toNat ≤ (decide (e'.target ≤ curL')).toNat + 0 + c2 := by
+                          intro c2 hc2
+                          cases hnc : needCharge <;> cases hdec : decide (e'.target ≤ curL') <;>
+                            simp [hnc, hdec] at hc2 ⊢ <;> omega
+                        cases hterm : phBlk.term with
+                        | jump e'' =>
+                            rw [hterm] at hck; dsimp only at hck
+                            have hst_j := step_jump (p := q) (F := G) (B := phBlk)
+                              (fr := { fn, label := e'.target, pos := phBlk.body.size, env := ρ₂Ph, dsts := [] })
+                              (rest := rest₂) (mem := mem) (ctx := ctx) hG hph rfl hterm
+                            rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ hFresh₁ fuel
+                                tgtEnvPh allFacts e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
+                                e'' ρ₂Ph ρ₂Ph htgtPh hfacts hck hst_j with
+                              ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
+                            · exact .inl ⟨_, ρ₂', bp', hbp', hst12.trans hst3, hcharge_add c2 hc2, htop'⟩
+                            · exact .inr (fails_of_star_fails hst12 hfail)
+                        | br gc gw ga gb gt gf =>
+                            rw [hterm] at hck; dsimp only at hck
+                            cases hea : evalTgtArg tgtEnvPh ga with
+                            | none => rw [hea] at hck; cases hck
+                            | some ea =>
+                                cases heb : evalTgtArg tgtEnvPh gb with
+                                | none => rw [hea, heb] at hck; cases hck
+                                | some eb =>
+                                    rw [hea, heb] at hck; dsimp only at hck
+                                    obtain ⟨va, hva, heva⟩ := evalTgtArg_sound htgtPh hea
+                                    obtain ⟨vb, hvb, hevb⟩ := evalTgtArg_sound htgtPh heb
+                                    have hst_br := step_br (p := q) (F := G) (B := phBlk)
+                                      (fr := { fn, label := e'.target, pos := phBlk.body.size, env := ρ₂Ph, dsts := [] })
+                                      (rest := rest₂) (mem := mem) (ctx := ctx) hG hph rfl hterm hva hvb
+                                    by_cases hgf : isFailEdge G gf = true
+                                    · simp only [hgf, ↓reduceIte] at hck
+                                      cases hcond : gc.holds gw va vb with
+                                      | false =>
+                                          rw [hcond] at hst_br
+                                          exact .inr (fails_of_star_fails hst12 (isFailEdge_fails hG hgf hst_br))
+                                      | true =>
+                                          rw [hcond] at hst_br
+                                          have hfacts' : FactsHold ρ₁₀ ctx snaps
+                                              (if ea.norm.isMemFree && eb.norm.isMemFree
+                                               then { cond := gc, width := gw, lhs := ea.norm, rhs := eb.norm, result := true } :: allFacts
+                                               else allFacts) := by
+                                            split
+                                            · exact addFact_holds hfacts heva hevb hcond
+                                            · exact hfacts
+                                          rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ hFresh₁ fuel
+                                              tgtEnvPh _ e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
+                                              gt ρ₂Ph ρ₂Ph htgtPh hfacts' hck hst_br with
+                                            ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
+                                          · exact .inl ⟨_, ρ₂', bp', hbp', hst12.trans hst3, hcharge_add c2 hc2, htop'⟩
+                                          · exact .inr (fails_of_star_fails hst12 hfail)
+                                    · simp only [hgf, Bool.false_eq_true, ↓reduceIte] at hck
+                                      by_cases hgt : isFailEdge G gt = true
+                                      · simp only [hgt, ↓reduceIte] at hck
+                                        cases hcond : gc.holds gw va vb with
+                                        | true =>
+                                            rw [hcond] at hst_br
+                                            exact .inr (fails_of_star_fails hst12 (isFailEdge_fails hG hgt hst_br))
+                                        | false =>
+                                            rw [hcond] at hst_br
+                                            have hfacts' : FactsHold ρ₁₀ ctx snaps
+                                                (if ea.norm.isMemFree && eb.norm.isMemFree
+                                                 then { cond := gc, width := gw, lhs := ea.norm, rhs := eb.norm, result := false } :: allFacts
+                                                 else allFacts) := by
+                                              split
+                                              · exact addFact_holds hfacts heva hevb hcond
+                                              · exact hfacts
+                                            rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ hFresh₁ fuel
+                                                tgtEnvPh _ e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
+                                                gf ρ₂Ph ρ₂Ph htgtPh hfacts' hck hst_br with
+                                              ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
+                                            · exact .inl ⟨_, ρ₂', bp', hbp', hst12.trans hst3, hcharge_add c2 hc2, htop'⟩
+                                            · exact .inr (fails_of_star_fails hst12 hfail)
+                                      · simp only [hgt, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hck
+                                        obtain ⟨hckT, hckF⟩ := hck
+                                        cases hcond : gc.holds gw va vb with
+                                        | true =>
+                                            rw [hcond] at hst_br
+                                            rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ hFresh₁ fuel
+                                                tgtEnvPh _ e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
+                                                gt ρ₂Ph ρ₂Ph htgtPh (addFact_holds hfacts heva hevb hcond) hckT hst_br with
+                                              ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
+                                            · exact .inl ⟨_, ρ₂', bp', hbp', hst12.trans hst3, hcharge_add c2 hc2, htop'⟩
+                                            · exact .inr (fails_of_star_fails hst12 hfail)
+                                        | false =>
+                                            rw [hcond] at hst_br
+                                            rcases checkEdge_sound hp hF hG hFP hsrc hdef hsmem hmemEq0 hftgt hevals₁ hbp₁ hFresh₁ fuel
+                                                tgtEnvPh _ e'.target phBlk.body.size (needCharge && !decide (e'.target ≤ curL'))
+                                                gf ρ₂Ph ρ₂Ph htgtPh (addFact_holds hfacts heva hevb hcond) hckF hst_br with
+                                              ⟨c2, ρ₂', bp', hbp', hst3, hc2, htop'⟩ | hfail
+                                            · exact .inl ⟨_, ρ₂', bp', hbp', hst12.trans hst3, hcharge_add c2 hc2, htop'⟩
+                                            · exact .inr (fails_of_star_fails hst12 hfail)
+                        | _ => rw [hterm] at hck; cases hck
 
 private theorem checkCondRelationDirect_sound {ρ₁₀ : Env} {ctx : Word} {snaps : MemSnaps}
     {facts : List PFact} (hfacts : FactsHold ρ₁₀ ctx snaps facts)
@@ -793,7 +997,9 @@ private theorem enter_rel {p q : Program} {plan : ProgPlan}
   · obtain ⟨hpar, _, fb0, gb0, bp0, hfb0, hgb0, hbp0, htgt0, hentry⟩ := checkFuncWithPlan_entry hfunc
     have hbp2 : bindParams {} G.params vals = some ρ := by rw [hpar]; exact hbp
     have hinv := checkEntryInv_sound (mem := mem) (ctx := ctx) hentry hbp
-    have htop := topFrameRel_atBlock (mem := mem) hp hF hG hFP hbp0 hinv
+    have hFresh0 : ∀ u, funcRegBound F ≤ u → ρ[u]? = none :=
+      bindParams_keys_lt (fun _ _ => env_empty _) (fun p hp => funcRegBound_param hp) hbp
+    have htop := topFrameRel_atBlock (mem := mem) hp hF hG hFP hbp0 hFresh0 hinv
     rw [htgt0] at htop
     exact ⟨{ fn := g, label := 0, pos := 0, env := ρ, dsts := [] },
       by simp [enter, hG, hbp2], htop⟩
@@ -804,13 +1010,13 @@ private theorem checkSeg_sync {p q : Program} {plan : ProgPlan}
     {ctx : Word} {mem₁ mem₂ : X86.Memory} {fr₁ fr₂ : Frame} {rest₂ : List Frame}
     (htop : TopFrameData p q plan ctx mem₁ fr₁ mem₂ fr₂)
     (hrem : htop.rem₁ = []) :
-    ∃ ρ₂' snaps,
+    ∃ ρ_sym ρ₂' snaps,
       Sem.Star (semStep q) { mem := mem₂, ctx, stack := fr₂ :: rest₂ } 0
         (atState mem₁ ctx fr₁.fn htop.bp.target (htop.pre₂.length + htop.seg₂.length) ρ₂' rest₂) ∧
-      SegInv htop.st htop.ρ₁₀ mem₂ fr₁.env mem₁ ρ₂' mem₁ ctx snaps := by
+      SegInv htop.st ρ_sym mem₂ fr₁.env mem₁ ρ₂' mem₁ ctx snaps := by
   have hchk := htop.hCheckSeg
   rw [hrem, List.append_nil] at hchk
-  obtain ⟨ρ₂', snaps, hx2, hseg⟩ := checkSeg_sound htop.hInv hchk htop.hDone₁
+  obtain ⟨ρ_sym, ρ₂', snaps, hx2, hseg⟩ := checkSeg_sound (fun u _ hu => htop.hFresh₁ u hu) htop.hInv hchk htop.hDone₁
   have hst := star_stmts (p := q) (F := htop.G) (B := htop.B₂) (fn := fr₁.fn) (L := htop.bp.target)
     (dsts := []) (rest := rest₂) (pre := htop.pre₂) (ss := htop.seg₂) (post := callsTail htop.calls₂)
     htop.hG htop.hB₂ htop.hBody₂ htop.hNoCall₂ hx2
@@ -818,7 +1024,7 @@ private theorem checkSeg_sync {p q : Program} {plan : ProgPlan}
     cases fr₂; simp only [Frame.mk.injEq]
     exact ⟨htop.fnEq, htop.hL', htop.hPos₂, trivial, htop.dsts2⟩
   rw [← hfr2_eq] at hst
-  exact ⟨ρ₂', snaps, hst, hseg⟩
+  exact ⟨ρ_sym, ρ₂', snaps, hst, hseg⟩
 
 private theorem star_congr_left {q : Program} {s s' t : State} {c : Nat}
     (heq : s = s') (h : Sem.Star (semStep q) s' c t) : Sem.Star (semStep q) s c t :=
@@ -853,6 +1059,7 @@ private theorem resumeCaller_rel {p q : Program} {plan : ProgPlan}
     obtain ⟨ρc₂, hbp2⟩ := bindParams_exists (ρ := caller₂.env) (ps := caller₂.dsts) (vs := vals)
       (by rw [hcal.dstsEq]; exact hlen_v)
     have hinv_res := hcal.hResume mem vals ρc₁ ρc₂ hbp1 hbp2
+    have hFresh_res := bindParams_keys_lt hcal.hFresh₁ hcal.hDstsLt hbp1
     exact ⟨ρc₂, hbp2, .inl
       ⟨{ fnEq := hcal.fnEq, dsts1 := rfl, dsts2 := rfl
          F := hcal.F, G := hcal.G, fplan := hcal.fplan, bp := hcal.bp
@@ -870,7 +1077,7 @@ private theorem resumeCaller_rel {p q : Program} {plan : ProgPlan}
          hCallsNoCall₂ := hcal.hCallsNoCall₂
          hPos₁ := by simpa using hcal.hPos₁
          hPos₂ := hcal.hPos₂
-         ρ₁₀ := ρc₁, hInv := hinv_res, hDone₁ := rfl
+         ρ₁₀ := ρc₁, hFresh₁ := hFresh_res, hInv := hinv_res, hDone₁ := rfl
          st := hcal.st, hCheckSeg := by simpa using hcal.hCheckSeg
          hCheckRest := hcal.hCheckRest }⟩⟩
   · exact ⟨ρc₁, hbp1, .inr ⟨rfl, rfl, hfnSame⟩⟩
@@ -1134,7 +1341,12 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                              hCheckSeg := by rw [hconcat]; exact htop.hCheckSeg }⟩
             | nil =>
                 -- Sync target frame `fr₂` across `seg₂` in 0 charges!
-                obtain ⟨ρ₂', snaps, hstar_seg, hseg⟩ := checkSeg_sync (rest₂ := rest₂) htop hrem
+                obtain ⟨ρ_sym, ρ₂', snaps, hstar_seg, hseg⟩ := checkSeg_sync (rest₂ := rest₂) htop hrem
+                have hFreshFr1 : ∀ u, funcRegBound htop.F ≤ u → fr₁.env[u]? = none :=
+                  execList_keys_lt htop.hFresh₁
+                    (fun s hs => (funcRegBound_block_ge htop.hB₁).2.1 s
+                      (by rw [htop.hBody₁]; simp [hs]))
+                    htop.hDone₁
                 cases hcalls1 : htop.calls₁ with
                 | cons c₁ restCalls1 =>
                     -- Case B: `fr₁` is at `.call c₁.rs c₁.fn c₁.args`!
@@ -1149,7 +1361,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                             rw [hcalls2, hinvs] at hrest_chk
                             simp only [checkCallsAndTerm, Bool.and_eq_true, beq_iff_eq] at hrest_chk
                             obtain ⟨⟨⟨⟨hfn_eq, hrs_eq⟩, hargs_eq⟩, hafter_chk⟩, hnext_chk⟩ := hrest_chk
-                            cases hcs_next : checkSeg postInv c₁.after c₂.after with
+                            cases hcs_next : checkSeg (funcRegBound htop.F) postInv c₁.after c₂.after with
                             | none => rw [hcs_next] at hnext_chk; cases hnext_chk
                             | some stNext =>
                                 rw [hcs_next] at hnext_chk
@@ -1229,6 +1441,10 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                              hCallsNoCall₂ := fun c hc => htop.hCallsNoCall₂ c (by rw [hcalls2]; simp [hc])
                                              hPos₁ := by simp [htop.hPos₁, Nat.add_assoc]
                                              hPos₂ := by simp [Nat.add_assoc]
+                                             hFresh₁ := hFreshFr1
+                                             hDstsLt := fun x hx =>
+                                               (funcRegBound_block_ge htop.hB₁).2.1 (.call c₁.rs c₁.fn c₁.args)
+                                                 (by rw [htop.hBody₁, hcalls1, callsTail]; simp) x (by simpa [Stmt.defs] using hx)
                                              hResume := fun mem' vals' ρa ρb hba hbb =>
                                                checkAfterCall_sound (mem' := mem') hseg hafter_chk hba (by rw [hrs_eq]; exact hbb)
                                              st := stNext, hCheckSeg := hcs_next, hCheckRest := hnext_chk }⟩
@@ -1261,12 +1477,12 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                             have hstar_seg' : Sem.Star (semStep q) s₂ 0
                                 (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂) :=
                               star_congr_left hs2_eq hstar_seg
-                            have hsmem_seg : applyWrites htop.ρ₁₀ s₁.ctx snaps (snaps 0) htop.st.smem1 = some s₁.mem := by
+                            have hsmem_seg : applyWrites ρ_sym s₁.ctx snaps (snaps 0) htop.st.smem1 = some s₁.mem := by
                               rw [hseg.snaps0]; exact hseg.smem1Ok
                             have hmemEq0_seg : ∀ m0 ∈ htop.st.memEq0, ∃ va vv,
-                                m0.addr.eval htop.ρ₁₀ s₁.ctx snaps = some va ∧
-                                m0.val.eval htop.ρ₁₀ s₁.ctx snaps = some vv ∧
-                                loadWord (snaps 0) m0.width .zero va = some vv := by
+                                m0.addr.eval ρ_sym s₁.ctx snaps = some va ∧
+                                m0.val.eval ρ_sym s₁.ctx snaps = some vv ∧
+                                (snaps 0).read m0.width va = vv := by
                               intro m0 hm0
                               rw [hseg.snaps0]
                               exact hseg.memEq0Ok m0 hm0
@@ -1274,10 +1490,11 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                             have finishEdge : ∀ (e1 : Edge) (ρ1Next : Env) (srcEnv1 : Src.NatMap SymExpr)
                                 (srcDef1 : Src.NatSet) (tgtEnv1 : Src.NatMap SymExpr) (fs1 : List PFact)
                                 (e2 : Edge) (ρ2Next : Env),
-                                (∀ x v, ρ1Next[x]? = some v → (srcLookup srcEnv1 x).eval htop.ρ₁₀ s₁.ctx snaps = some v) →
+                                (∀ u, funcRegBound htop.F ≤ u → ρ1Next[u]? = none) →
+                                (∀ x v, ρ1Next[x]? = some v → (srcLookup srcEnv1 x).eval ρ_sym s₁.ctx snaps = some v) →
                                 (∀ x, srcDef1.contains x = true → ρ1Next[x]?.isSome = true) →
-                                (∀ y ey, tgtEnv1.get? y = some ey → ∃ v, ρ2Next[y]? = some v ∧ ey.eval htop.ρ₁₀ s₁.ctx snaps = some v) →
-                                FactsHold htop.ρ₁₀ s₁.ctx snaps fs1 →
+                                (∀ y ey, tgtEnv1.get? y = some ey → ∃ v, ρ2Next[y]? = some v ∧ ey.eval ρ_sym s₁.ctx snaps = some v) →
+                                FactsHold ρ_sym s₁.ctx snaps fs1 →
                                 takeEdge htop.F { mem := s₁.mem, ctx := s₁.ctx, stack := fr₁ :: rest₁ } fr₁ rest₁ ρ1Next e1 = .next s₁' b →
                                 step q (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂) =
                                   takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂)
@@ -1287,7 +1504,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                   (decide (e1.target ≤ fr₁.label)) e1 e2 maxEdgeHops = true →
                                 (∃ c s₂', Sem.Star (semStep q) s₂ c s₂' ∧ b.toNat ≤ c ∧ StateRel p q plan s₁' s₂') ∨
                                   Sem.Fails (semStep q) s₂ := by
-                              intro e1 ρ1Next srcEnv1 srcDef1 tgtEnv1 fs1 e2 ρ2Next hsrc1 hdef1 htgt1 hfs1 hte1 hst2 hce
+                              intro e1 ρ1Next srcEnv1 srcDef1 tgtEnv1 fs1 e2 ρ2Next hFreshNext hsrc1 hdef1 htgt1 hfs1 hte1 hst2 hce
                               unfold takeEdge at hte1
                               cases hev1 : evalArgs ρ1Next e1.args with
                               | none => rw [hev1] at hte1; cases hte1
@@ -1303,7 +1520,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                           simp only [Step.next.injEq] at hte1
                                           obtain ⟨rfl, rfl⟩ := hte1
                                           rcases checkEdge_sound hp htop.hF htop.hG htop.hFP hsrc1 hdef1
-                                              hsmem_seg hmemEq0_seg hftgt hev1 hbp1
+                                              hsmem_seg hmemEq0_seg hftgt hev1 hbp1 hFreshNext
                                               maxEdgeHops tgtEnv1 fs1 htop.bp.target htop.B₂.body.size
                                               (decide (e1.target ≤ fr₁.label)) e2 ρ₂' ρ2Next htgt1 hfs1 hce hst2 with
                                             ⟨c2, ρ2', bp', _, hst_edge, hc2, htop'⟩ | hfail
@@ -1324,7 +1541,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                 (fr := { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] })
                                 (rest := rest₂) (mem := s₁.mem) (ctx := s₁.ctx) htop.hG htop.hB₂ rfl ht2
                               exact finishEdge e1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv htop.st.facts
-                                e2 ρ₂' hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
+                                e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
                             · -- jump vs br (hoisted `.fail` guard in existing preheader)
                               rename_i e1 gc gw ga gb gt gf
                               simp only [ht1] at hstep1
@@ -1350,7 +1567,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                         | true =>
                                             rw [hcond] at hst2
                                             exact finishEdge e1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv
-                                              (addFact htop.st.facts gc gw ea eb true) gt ρ₂'
+                                              (addFact htop.st.facts gc gw ea eb true) gt ρ₂' hFreshFr1
                                               hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval
                                               (addFact_holds hseg.factsHold heva hevb hcond) hstep1 hst2 hrest_chk
                                       · simp only [hgf, Bool.false_eq_true, ↓reduceIte] at hrest_chk
@@ -1363,10 +1580,24 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                           | false =>
                                               rw [hcond] at hst2
                                               exact finishEdge e1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv
-                                                (addFact htop.st.facts gc gw ea eb false) gf ρ₂'
+                                                (addFact htop.st.facts gc gw ea eb false) gf ρ₂' hFreshFr1
                                                 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval
                                                 (addFact_holds hseg.factsHold heva hevb hcond) hstep1 hst2 hrest_chk
-                                        · simp [hgt] at hrest_chk
+                                        · simp only [hgt, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hrest_chk
+                                          obtain ⟨hchkT, hchkF⟩ := hrest_chk
+                                          cases hcond : gc.holds gw va vb with
+                                          | true =>
+                                              rw [hcond] at hst2
+                                              exact finishEdge e1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv
+                                                (addFact htop.st.facts gc gw ea eb true) gt ρ₂' hFreshFr1
+                                                hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval
+                                                (addFact_holds hseg.factsHold heva hevb hcond) hstep1 hst2 hchkT
+                                          | false =>
+                                              rw [hcond] at hst2
+                                              exact finishEdge e1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv
+                                                (addFact htop.st.facts gc gw ea eb false) gf ρ₂' hFreshFr1
+                                                hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval
+                                                (addFact_holds hseg.factsHold heva hevb hcond) hstep1 hst2 hchkF
                             · -- br vs jump (folded branch)
                               rename_i c1 w1 a1 b1 t1 f1 e2
                               simp only [ht1] at hstep1
@@ -1383,17 +1614,17 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                         (fr := { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] })
                                         (rest := rest₂) (mem := s₁.mem) (ctx := s₁.ctx) htop.hG htop.hB₂ rfl ht2
                                       simp only [checkTerm] at hrest_chk
-                                      cases hcf : condFromFacts htop.st.facts c1 w1
+                                      cases hcf : condFromFactsEx htop.st.facts c1 w1
                                           (argToSym (srcLookup htop.st.srcEnv) a1).norm
                                           (argToSym (srcLookup htop.st.srcEnv) b1).norm with
                                       | some r =>
-                                          have hr := condFromFacts_sound hseg.factsHold hcf hea1 heb1
+                                          have hr := condFromFactsEx_sound hseg.factsHold hcf hea1 heb1
                                           rw [hr] at hstep1
                                           cases r <;> rw [hcf] at hrest_chk
                                           · exact finishEdge f1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv htop.st.facts
-                                              e2 ρ₂' hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
+                                              e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
                                           · exact finishEdge t1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv htop.st.facts
-                                              e2 ρ₂' hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
+                                              e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
                                       | none =>
                                           rw [hcf] at hrest_chk
                                           by_cases htf : (t1 == f1) = true
@@ -1401,7 +1632,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                             simp only [htf, ↓reduceIte] at hrest_chk
                                             rw [← htf', ite_self] at hstep1
                                             exact finishEdge t1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv htop.st.facts
-                                              e2 ρ₂' hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
+                                              e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
                                           · simp [htf] at hrest_chk
                             · -- br vs br
                               rename_i c1 w1 a1 b1 t1 f1 c2 w2 a2 b2 t2 f2
@@ -1431,7 +1662,159 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                               cases hcrel : checkCondRelation htop.st.facts c1 w1
                                                   (argToSym (srcLookup htop.st.srcEnv) a1).norm
                                                   (argToSym (srcLookup htop.st.srcEnv) b1).norm c2 w2 ea2 eb2 with
-                                              | none => rw [hcrel] at hrest_chk; cases hrest_chk
+                                              | none =>
+                                                  rw [hcrel] at hrest_chk
+                                                  simp only [Bool.and_eq_true] at hrest_chk
+                                                  obtain ⟨hArmT, hArmF⟩ := hrest_chk
+                                                  have finishSplitArm : ∀ (fsArm : List PFact) (e2 : Edge),
+                                                      FactsHold ρ_sym s₁.ctx snaps fsArm →
+                                                      step q (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂) =
+                                                        takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂)
+                                                          { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] } rest₂ ρ₂' e2 →
+                                                      checkBrSplitArm htop.F htop.G htop.fplan fr₁.label htop.bp.target htop.st fsArm
+                                                        c1 w1 (argToSym (srcLookup htop.st.srcEnv) a1).norm
+                                                        (argToSym (srcLookup htop.st.srcEnv) b1).norm t1 f1 e2 = true →
+                                                      (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StateRel p q plan s₁' s₂') ∨
+                                                      Sem.Fails (semStep q) s₂ := by
+                                                    intro fsArm e2 hfsArm hstArm hchkArm
+                                                    unfold checkBrSplitArm at hchkArm
+                                                    cases hcf : condFromFactsEx fsArm c1 w1
+                                                        (argToSym (srcLookup htop.st.srcEnv) a1).norm
+                                                        (argToSym (srcLookup htop.st.srcEnv) b1).norm with
+                                                    | some r =>
+                                                        rw [hcf] at hchkArm
+                                                        have hr := condFromFactsEx_sound hfsArm hcf hea1 heb1
+                                                        rw [hr] at hstep1
+                                                        cases r
+                                                        · exact finishEdge f1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv fsArm
+                                                            e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hfsArm hstep1 hstArm hchkArm
+                                                        · exact finishEdge t1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv fsArm
+                                                            e2 ρ₂' hFreshFr1 hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval hfsArm hstep1 hstArm hchkArm
+                                                    | none =>
+                                                        rw [hcf] at hchkArm
+                                                        cases hgArm : htop.G.blocks[e2.target]? with
+                                                        | none => rw [hgArm] at hchkArm; cases hchkArm
+                                                        | some gArm =>
+                                                            cases htargs : evalTgtArgs htop.st.tgtEnv e2.args with
+                                                            | none => rw [hgArm, htargs] at hchkArm; cases hchkArm
+                                                            | some tArgs =>
+                                                                rw [hgArm, htargs] at hchkArm
+                                                                by_cases hlen : (e2.args.length != gArm.params.length) = true
+                                                                · simp [hlen] at hchkArm
+                                                                · have hlen_eq : e2.args.length = gArm.params.length := by simpa [bne] using hlen
+                                                                  simp only [hlen, Bool.false_eq_true, ↓reduceIte] at hchkArm
+                                                                  obtain ⟨vals₂, hevals₂, hfa₂⟩ := evalTgtArgs_sound hseg.tgtEnvEval htargs
+                                                                  have hlen_t : e2.args.length = vals₂.length := (evalTgtArgs_length htargs).trans hfa₂.length_eq
+                                                                  obtain ⟨ρ₂Arm0, hbpArm⟩ := bindParams_exists (ρ := ρ₂') (ps := gArm.params) (vs := vals₂)
+                                                                    (by rw [← hlen_eq, hlen_t])
+                                                                  have htgtArm0 := bindParams_tgt_inv hbpArm hfa₂ hseg.tgtEnvEval
+                                                                  have htake : takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn htop.bp.target htop.B₂.body.size ρ₂' rest₂)
+                                                                      { fn := fr₁.fn, label := htop.bp.target, pos := htop.B₂.body.size, env := ρ₂', dsts := [] } rest₂ ρ₂' e2 =
+                                                                      .next (atState s₁.mem s₁.ctx fr₁.fn e2.target 0 ρ₂Arm0 rest₂) (decide (e2.target ≤ htop.bp.target)) := by
+                                                                    unfold takeEdge; rw [hevals₂, hgArm]; dsimp only; rw [hbpArm]
+                                                                  rw [htake] at hstArm
+                                                                  have hstE := star_of_step hstArm
+                                                                  cases htot : stepTotalTgtList (bindNatMap htop.st.tgtEnv gArm.params tArgs) gArm.body.toList with
+                                                                  | none => rw [htot] at hchkArm; cases hchkArm
+                                                                  | some tgtEnvArm =>
+                                                                      rw [htot] at hchkArm; dsimp only at hchkArm
+                                                                      obtain ⟨hncArm, ρ₂Arm, hxArm, htgtArm⟩ := stepTotalTgtList_sound (mem := s₁.mem) htgtArm0 htot
+                                                                      have hstBody : Sem.Star (semStep q) (atState s₁.mem s₁.ctx fr₁.fn e2.target 0 ρ₂Arm0 rest₂) 0
+                                                                          (atState s₁.mem s₁.ctx fr₁.fn e2.target gArm.body.size ρ₂Arm rest₂) := by
+                                                                        have := star_stmts (p := q) (F := htop.G) (B := gArm) (fn := fr₁.fn) (L := e2.target)
+                                                                          (dsts := []) (rest := rest₂) (pre := []) (ss := gArm.body.toList) (post := [])
+                                                                          htop.hG hgArm (by simp) hncArm hxArm
+                                                                        simpa using this
+                                                                      have hst12 := hstar_seg'.trans (hstE.trans hstBody)
+                                                                      cases hgt3 : gArm.term with
+                                                                      | br c3 w3 a3 b3 t3 f3 =>
+                                                                          rw [hgt3] at hchkArm; dsimp only at hchkArm
+                                                                          cases hea3 : evalTgtArg tgtEnvArm a3 with
+                                                                          | none => rw [hea3] at hchkArm; cases hchkArm
+                                                                          | some ea3 =>
+                                                                              cases heb3 : evalTgtArg tgtEnvArm b3 with
+                                                                              | none => rw [hea3, heb3] at hchkArm; cases hchkArm
+                                                                              | some eb3 =>
+                                                                                  rw [hea3, heb3] at hchkArm; dsimp only at hchkArm
+                                                                                  obtain ⟨va3, hva3, heva3⟩ := evalTgtArg_sound htgtArm hea3
+                                                                                  obtain ⟨vb3, hvb3, hevb3⟩ := evalTgtArg_sound htgtArm heb3
+                                                                                  have hstBr3 := step_br (p := q) (F := htop.G) (B := gArm)
+                                                                                    (fr := { fn := fr₁.fn, label := e2.target, pos := gArm.body.size, env := ρ₂Arm, dsts := [] })
+                                                                                    (rest := rest₂) (mem := s₁.mem) (ctx := s₁.ctx) htop.hG hgArm rfl hgt3 hva3 hvb3
+                                                                                  have finishArmEdge : ∀ (eSrc eTgt : Edge) (fsFinal : List PFact),
+                                                                                      FactsHold ρ_sym s₁.ctx snaps fsFinal →
+                                                                                      takeEdge htop.F { mem := s₁.mem, ctx := s₁.ctx, stack := fr₁ :: rest₁ } fr₁ rest₁ fr₁.env eSrc = .next s₁' b →
+                                                                                      step q (atState s₁.mem s₁.ctx fr₁.fn e2.target gArm.body.size ρ₂Arm rest₂) =
+                                                                                        takeEdge htop.G (atState s₁.mem s₁.ctx fr₁.fn e2.target gArm.body.size ρ₂Arm rest₂)
+                                                                                          { fn := fr₁.fn, label := e2.target, pos := gArm.body.size, env := ρ₂Arm, dsts := [] } rest₂ ρ₂Arm eTgt →
+                                                                                      checkEdge htop.F htop.G htop.fplan htop.st.srcEnv htop.st.srcDef tgtEnvArm fsFinal
+                                                                                        htop.st.smem1 htop.st.memEq0 e2.target
+                                                                                        (decide (eSrc.target ≤ fr₁.label) && !decide (e2.target ≤ htop.bp.target))
+                                                                                        eSrc eTgt maxEdgeHops = true →
+                                                                                      (∃ c₂ s₂', Sem.Star (semStep q) s₂ c₂ s₂' ∧ b.toNat ≤ c₂ ∧ StateRel p q plan s₁' s₂') ∨
+                                                                                      Sem.Fails (semStep q) s₂ := by
+                                                                                    intro eSrc eTgt fsFinal hfsFinal hs1e hst3 hck3
+                                                                                    unfold takeEdge at hs1e
+                                                                                    cases hev1 : evalArgs fr₁.env eSrc.args with
+                                                                                    | none => rw [hev1] at hs1e; cases hs1e
+                                                                                    | some vals1 =>
+                                                                                        cases hftgt : htop.F.blocks[eSrc.target]? with
+                                                                                        | none => rw [hev1, hftgt] at hs1e; cases hs1e
+                                                                                        | some fTgt =>
+                                                                                            cases hbp1 : bindParams fr₁.env fTgt.params vals1 with
+                                                                                            | none => rw [hev1, hftgt] at hs1e; dsimp only at hs1e; rw [hbp1] at hs1e; cases hs1e
+                                                                                            | some ρ1' =>
+                                                                                                rw [hev1, hftgt] at hs1e; dsimp only at hs1e; rw [hbp1] at hs1e; simp only [Step.next.injEq] at hs1e
+                                                                                                obtain ⟨rfl, rfl⟩ := hs1e
+                                                                                                rcases checkEdge_sound hp htop.hF htop.hG htop.hFP hseg.srcEnvEval hseg.srcDefOk
+                                                                                                    hsmem_seg hmemEq0_seg hftgt hev1 hbp1 hFreshFr1
+                                                                                                    maxEdgeHops tgtEnvArm fsFinal e2.target gArm.body.size
+                                                                                                    (decide (eSrc.target ≤ fr₁.label) && !decide (e2.target ≤ htop.bp.target))
+                                                                                                    eTgt ρ₂Arm ρ₂Arm htgtArm hfsFinal hck3 hst3 with
+                                                                                                  ⟨c3, ρ₂'', bp'', _, hst_edge, hc3, htop'⟩ | hfail
+                                                                                                · have hfr1' : { fr₁ with label := eSrc.target, pos := 0, env := ρ1' } =
+                                                                                                      { fn := fr₁.fn, label := eSrc.target, pos := 0, env := ρ1', dsts := [] } := by
+                                                                                                    cases fr₁; simp only [Frame.mk.injEq]; exact ⟨trivial, trivial, trivial, trivial, htop.dsts1⟩
+                                                                                                  rw [hfr1']
+                                                                                                  have hchg : (decide (eSrc.target ≤ fr₁.label)).toNat ≤
+                                                                                                      0 + ((decide (e2.target ≤ htop.bp.target)).toNat + 0) + c3 := by
+                                                                                                    cases hd1 : decide (eSrc.target ≤ fr₁.label) <;>
+                                                                                                      cases hd2 : decide (e2.target ≤ htop.bp.target) <;>
+                                                                                                      simp [hd1, hd2] at hc3 ⊢ <;> omega
+                                                                                                  exact .inl ⟨_, _, hst12.trans hst_edge, hchg, rfl, htop', hcallers⟩
+                                                                                                · exact .inr (fails_of_star_fails hst12 hfail)
+                                                                                  cases hcrel3 : checkCondRelation fsArm c1 w1
+                                                                                      (argToSym (srcLookup htop.st.srcEnv) a1).norm
+                                                                                      (argToSym (srcLookup htop.st.srcEnv) b1).norm c3 w3 ea3 eb3 with
+                                                                                  | none => rw [hcrel3] at hchkArm; cases hchkArm
+                                                                                  | some neg3 =>
+                                                                                      rw [hcrel3] at hchkArm
+                                                                                      have hc3_eq := checkCondRelation_sound hfsArm hcrel3 hea1 heb1 heva3 hevb3
+                                                                                      cases neg3 <;> simp only [Bool.and_eq_true] at hchkArm
+                                                                                      · cases hcond1 : c1.holds w1 va1 vb1 with
+                                                                                        | true =>
+                                                                                            rw [hcond1] at hstep1 hc3_eq; simp only [Bool.false_eq_true, ↓reduceIte] at hc3_eq; rw [hc3_eq] at hstBr3
+                                                                                            exact finishArmEdge t1 t3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.1
+                                                                                        | false =>
+                                                                                            rw [hcond1] at hstep1 hc3_eq; simp only [Bool.false_eq_true, ↓reduceIte] at hc3_eq; rw [hc3_eq] at hstBr3
+                                                                                            exact finishArmEdge f1 f3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.2
+                                                                                      · cases hcond1 : c1.holds w1 va1 vb1 with
+                                                                                        | true =>
+                                                                                            rw [hcond1] at hstep1 hc3_eq; simp only [↓reduceIte, Bool.not_true] at hc3_eq; rw [hc3_eq] at hstBr3
+                                                                                            exact finishArmEdge t1 f3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.1
+                                                                                        | false =>
+                                                                                            rw [hcond1] at hstep1 hc3_eq; simp only [↓reduceIte, Bool.not_false] at hc3_eq; rw [hc3_eq] at hstBr3
+                                                                                            exact finishArmEdge f1 t3 _ (addFact_holds (addFact_holds hfsArm hea1 heb1 hcond1) heva3 hevb3 hc3_eq) hstep1 hstBr3 hchkArm.2
+                                                                      | _ => rw [hgt3] at hchkArm; cases hchkArm
+                                                  cases hcond2 : c2.holds w2 va2 vb2 with
+                                                  | true =>
+                                                      rw [hcond2] at hst2
+                                                      exact finishSplitArm (addFact htop.st.facts c2 w2 ea2 eb2 true) t2
+                                                        (addFact_holds hseg.factsHold heva2 hevb2 hcond2) hst2 hArmT
+                                                  | false =>
+                                                      rw [hcond2] at hst2
+                                                      exact finishSplitArm (addFact htop.st.facts c2 w2 ea2 eb2 false) f2
+                                                        (addFact_holds hseg.factsHold heva2 hevb2 hcond2) hst2 hArmF
                                               | some neg =>
                                                   rw [hcrel] at hrest_chk
                                                   have hc2_eq := checkCondRelation_sound hseg.factsHold hcrel hea1 heb1 heva2 hevb2
@@ -1441,14 +1824,14 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                                     | true =>
                                                         rw [hcond] at hstep1 hc2_eq; simp only [Bool.false_eq_true, ↓reduceIte] at hc2_eq; rw [hc2_eq] at hst2
                                                         exact finishEdge t1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv
-                                                          (addFact (addFact htop.st.facts c1 w1 _ _ true) c2 w2 ea2 eb2 true) t2 ρ₂'
+                                                          (addFact (addFact htop.st.facts c1 w1 _ _ true) c2 w2 ea2 eb2 true) t2 ρ₂' hFreshFr1
                                                           hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval
                                                           (addFact_holds (addFact_holds hseg.factsHold hea1 heb1 hcond) heva2 hevb2 hc2_eq)
                                                           hstep1 hst2 hrest_chk.1
                                                     | false =>
                                                         rw [hcond] at hstep1 hc2_eq; simp only [Bool.false_eq_true, ↓reduceIte] at hc2_eq; rw [hc2_eq] at hst2
                                                         exact finishEdge f1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv
-                                                          (addFact (addFact htop.st.facts c1 w1 _ _ false) c2 w2 ea2 eb2 false) f2 ρ₂'
+                                                          (addFact (addFact htop.st.facts c1 w1 _ _ false) c2 w2 ea2 eb2 false) f2 ρ₂' hFreshFr1
                                                           hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval
                                                           (addFact_holds (addFact_holds hseg.factsHold hea1 heb1 hcond) heva2 hevb2 hc2_eq)
                                                           hstep1 hst2 hrest_chk.2
@@ -1457,14 +1840,14 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                                     | true =>
                                                         rw [hcond] at hstep1 hc2_eq; simp only [↓reduceIte, Bool.not_true] at hc2_eq; rw [hc2_eq] at hst2
                                                         exact finishEdge t1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv
-                                                          (addFact (addFact htop.st.facts c1 w1 _ _ true) c2 w2 ea2 eb2 false) f2 ρ₂'
+                                                          (addFact (addFact htop.st.facts c1 w1 _ _ true) c2 w2 ea2 eb2 false) f2 ρ₂' hFreshFr1
                                                           hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval
                                                           (addFact_holds (addFact_holds hseg.factsHold hea1 heb1 hcond) heva2 hevb2 hc2_eq)
                                                           hstep1 hst2 hrest_chk.1
                                                     | false =>
                                                         rw [hcond] at hstep1 hc2_eq; simp only [↓reduceIte, Bool.not_false] at hc2_eq; rw [hc2_eq] at hst2
                                                         exact finishEdge f1 fr₁.env htop.st.srcEnv htop.st.srcDef htop.st.tgtEnv
-                                                          (addFact (addFact htop.st.facts c1 w1 _ _ false) c2 w2 ea2 eb2 true) t2 ρ₂'
+                                                          (addFact (addFact htop.st.facts c1 w1 _ _ false) c2 w2 ea2 eb2 true) t2 ρ₂' hFreshFr1
                                                           hseg.srcEnvEval hseg.srcDefOk hseg.tgtEnvEval
                                                           (addFact_holds (addFact_holds hseg.factsHold hea1 heb1 hcond) heva2 hevb2 hc2_eq)
                                                           hstep1 hst2 hrest_chk.2
@@ -1481,10 +1864,14 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                       have hea1 := SymExpr.norm_sound (argToSym_eval hseg.srcEnvEval hva1)
                                       have heb1 := SymExpr.norm_sound (argToSym_eval hseg.srcEnvEval hvb1)
                                       have hres1 := ovfToSym_eval (o := o1) hea1 heb1
+                                      have hFreshOvf : ∀ u, funcRegBound htop.F ≤ u → (fr₁.env.insert x1 (o1.eval va1 vb1).1)[u]? = none := by
+                                        intro u hu
+                                        have hx1lt : x1 < funcRegBound htop.F := (funcRegBound_block_ge htop.hB₁).2.2 x1 (by simp [ht1, Term.defs])
+                                        rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hx1lt hu))]; exact hFreshFr1 u hu
                                       have hsrc' : ∀ x v, (fr₁.env.insert x1 (o1.eval va1 vb1).1)[x]? = some v →
                                           (srcLookup (htop.st.srcEnv.insert x1 (ovfToSym o1
                                             (argToSym (srcLookup htop.st.srcEnv) a1).norm
-                                            (argToSym (srcLookup htop.st.srcEnv) b1).norm)) x).eval htop.ρ₁₀ s₁.ctx snaps = some v := by
+                                            (argToSym (srcLookup htop.st.srcEnv) b1).norm)) x).eval ρ_sym s₁.ctx snaps = some v := by
                                         intro x v hx
                                         rw [env_insert_get] at hx
                                         unfold srcLookup Src.NatMap.getD
@@ -1516,9 +1903,9 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                           have hr := ovfFromFacts_sound hseg.factsHold hof hea1 heb1
                                           dsimp only at hstep1; rw [hr] at hstep1
                                           cases r <;> rw [hof] at hrest_chk
-                                          · exact finishEdge ok1 _ _ _ htop.st.tgtEnv htop.st.facts e2 ρ₂'
+                                          · exact finishEdge ok1 _ _ _ htop.st.tgtEnv htop.st.facts e2 ρ₂' hFreshOvf
                                               hsrc' hdef' hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
-                                          · exact finishEdge ovf1 _ _ _ htop.st.tgtEnv htop.st.facts e2 ρ₂'
+                                          · exact finishEdge ovf1 _ _ _ htop.st.tgtEnv htop.st.facts e2 ρ₂' hFreshOvf
                                               hsrc' hdef' hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
                                       | none =>
                                           rw [hof] at hrest_chk
@@ -1526,7 +1913,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                           · have hoo' : ok1 = ovf1 := by simpa using hoo
                                             simp only [hoo, ↓reduceIte] at hrest_chk
                                             dsimp only at hstep1; rw [← hoo', ite_self] at hstep1
-                                            exact finishEdge ok1 _ _ _ htop.st.tgtEnv htop.st.facts e2 ρ₂'
+                                            exact finishEdge ok1 _ _ _ htop.st.tgtEnv htop.st.facts e2 ρ₂' hFreshOvf
                                               hsrc' hdef' hseg.tgtEnvEval hseg.factsHold hstep1 hst2 hrest_chk
                                           · simp [hoo] at hrest_chk
                             · -- brOvf vs brOvf
@@ -1556,10 +1943,14 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                               obtain ⟨rfl, hcarry_eq⟩ := checkOvfCondEquiv_sound hseg.factsHold hovf_eq hea1 heb1 heva2 hevb2
                                               have hres1 := ovfToSym_eval (o := o1) hea1 heb1
                                               have hres2 := ovfToSym_eval (o := o1) (SymExpr.norm_sound heva2) (SymExpr.norm_sound hevb2)
+                                              have hFreshOvf : ∀ u, funcRegBound htop.F ≤ u → (fr₁.env.insert x1 (o1.eval va1 vb1).1)[u]? = none := by
+                                                intro u hu
+                                                have hx1lt : x1 < funcRegBound htop.F := (funcRegBound_block_ge htop.hB₁).2.2 x1 (by simp [ht1, Term.defs])
+                                                rw [env_insert_ne _ _ (Nat.ne_of_lt (Nat.lt_of_lt_of_le hx1lt hu))]; exact hFreshFr1 u hu
                                               have hsrc' : ∀ x v, (fr₁.env.insert x1 (o1.eval va1 vb1).1)[x]? = some v →
                                                   (srcLookup (htop.st.srcEnv.insert x1 (ovfToSym o1
                                                     (argToSym (srcLookup htop.st.srcEnv) a1).norm
-                                                    (argToSym (srcLookup htop.st.srcEnv) b1).norm)) x).eval htop.ρ₁₀ s₁.ctx snaps = some v := by
+                                                    (argToSym (srcLookup htop.st.srcEnv) b1).norm)) x).eval ρ_sym s₁.ctx snaps = some v := by
                                                 intro x v hx
                                                 rw [env_insert_get] at hx; unfold srcLookup Src.NatMap.getD; rw [Src.NatMap.get?_insert]
                                                 by_cases hxx : x = x1
@@ -1579,7 +1970,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                                   · rfl
                                                   · exact hseg.srcDefOk x hx
                                               have htgt' : ∀ y ey, (htop.st.tgtEnv.insert x2 (ovfToSym o1 ea2.norm eb2.norm)).get? y = some ey →
-                                                  ∃ v, (ρ₂'.insert x2 (o1.eval va2 vb2).1)[y]? = some v ∧ ey.eval htop.ρ₁₀ s₁.ctx snaps = some v := by
+                                                  ∃ v, (ρ₂'.insert x2 (o1.eval va2 vb2).1)[y]? = some v ∧ ey.eval ρ_sym s₁.ctx snaps = some v := by
                                                 intro y ey hy
                                                 rw [Src.NatMap.get?_insert] at hy; rw [env_insert_get]
                                                 by_cases hyx : y = x2
@@ -1595,11 +1986,11 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                                               cases hcarry : (o1.eval va1 vb1).2 with
                                               | false =>
                                                   rw [hcarry] at hstep1 hst2
-                                                  exact finishEdge ok1 _ _ _ _ htop.st.facts ok2 _
+                                                  exact finishEdge ok1 _ _ _ _ htop.st.facts ok2 _ hFreshOvf
                                                     hsrc' hdef' htgt' hseg.factsHold hstep1 hst2 hok_chk
                                               | true =>
                                                   rw [hcarry] at hstep1 hst2
-                                                  exact finishEdge ovf1 _ _ _ _ htop.st.facts ovf2 _
+                                                  exact finishEdge ovf1 _ _ _ _ htop.st.facts ovf2 _ hFreshOvf
                                                     hsrc' hdef' htgt' hseg.factsHold hstep1 hst2 hovf_chk
                             · -- ret vs ret (returning to a caller frame)
                               rename_i as1 as2
@@ -1806,7 +2197,7 @@ theorem checkProgramWithPlan_forward {p q : Program} {plan : ProgPlan}
                   | some _ => rw [hbind] at hst1; rw [hst1] at hfin; cases hfin
                   | none => rw [hbind] at hst1; rw [hst1] at hfin; cases hfin; exact absurd rfl hne_stuck
             -- Sync `fr₂` to terminator in 0 charges!
-            obtain ⟨ρ₂', snaps, hstar_seg, hseg⟩ := checkSeg_sync (rest₂ := rest₂) htop hrem_nil
+            obtain ⟨_, ρ₂', snaps, hstar_seg, hseg⟩ := checkSeg_sync (rest₂ := rest₂) htop hrem_nil
             have hrest_chk := htop.hCheckRest
             rw [hcalls_nil] at hrest_chk
             cases hcalls2 : htop.calls₂ with
@@ -2027,7 +2418,7 @@ private theorem sameIface_of_checkProgramWithPlan {p q : Program} {plan : ProgPl
       rw [hpf] at hg
       unfold checkFuncWithPlan at hg
       simp only [Bool.and_eq_true, beq_iff_eq] at hg
-      exact ⟨q.funcs[g], Array.getElem?_eq_getElem hltq, hg.1.1.1.2, hg.1.1.1.1.1, hg.1.1.1.1.2⟩
+      exact ⟨q.funcs[g], Array.getElem?_eq_getElem hltq, hg.1.1.1.1.2, hg.1.1.1.1.1.1, hg.1.1.1.1.1.2⟩
 
 private theorem checkShape_call_eq {p q : Program} (hsi : SameIface p q)
     (siteStr : String) (i : Nat) (rs : List VReg) (g : FunId) (as : List Arg) :
@@ -2423,6 +2814,43 @@ theorem runLocalAt_sim (p : Program) (fi : FunId)
     Sem.Sim Eq id (fun k => eval p k args mem ctx)
       (fun k => eval (Lir.Opt.runLocalAt p fi) k args mem ctx) := by
   unfold Lir.Opt.runLocalAt
+  cases p.funcs[fi]? with
+  | none => exact Sem.Sim.refl (fun _ => rfl) _
+  | some F =>
+      dsimp only
+      split
+      · exact Sem.Sim.refl (fun _ => rfl) _
+      · split
+        · exact Sem.Sim.refl (fun _ => rfl) _
+        · split
+          · rename_i hcond
+            rw [Bool.and_eq_true] at hcond
+            exact checkProgramWithPlan_sim hcond.1 args mem ctx
+          · exact Sem.Sim.refl (fun _ => rfl) _
+
+private theorem runCompactAt_sameIfaceAt (p : Program) (fi : FunId) :
+    SameIfaceAt p (runCompactAt p fi) fi := by
+  unfold runCompactAt
+  cases hpfi : p.funcs[fi]? with
+  | none => exact SameIfaceAt.refl p fi
+  | some F =>
+      dsimp only
+      split
+      · exact SameIfaceAt.refl p fi
+      · split
+        · exact SameIfaceAt.refl p fi
+        · split
+          · rename_i hcond
+            rw [Bool.and_eq_true] at hcond
+            exact ⟨sameIface_of_checkProgramWithPlan hcond.1, fun fj hne => by
+              simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
+          · exact SameIfaceAt.refl p fi
+
+theorem runCompactAt_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => eval p k args mem ctx)
+      (fun k => eval (Lir.Opt.runCompactAt p fi) k args mem ctx) := by
+  unfold Lir.Opt.runCompactAt
   cases p.funcs[fi]? with
   | none => exact Sem.Sim.refl (fun _ => rfl) _
   | some F =>
@@ -3138,8 +3566,8 @@ private theorem ifConvDiamondStep_sameIfaceAt (p : Program) (fi : FunId) (b : La
   | some q0 =>
       dsimp only
       split
-      · exact ((ifConvDiamondSite_sameIfaceAt h).trans (runLocalAt_sameIfaceAt q0 fi)).trans
-          (mergeJumpAt_sameIfaceAt _ fi)
+      · exact (((ifConvDiamondSite_sameIfaceAt h).trans (runLocalAt_sameIfaceAt q0 fi)).trans
+          (mergeJumpAt_sameIfaceAt _ fi)).trans (runCompactAt_sameIfaceAt _ fi)
       · exact SameIfaceAt.refl p fi
 
 theorem ifConvDiamondStep_wellFormed {p : Program} {fi : FunId} {b : Label}
@@ -3152,8 +3580,8 @@ theorem ifConvDiamondStep_wellFormed {p : Program} {fi : FunId} {b : Label}
       split
       · rename_i hchk
         exact wellFormed_of_sameIfaceAt hwf
-          (((ifConvDiamondSite_sameIfaceAt h).trans (runLocalAt_sameIfaceAt q0 fi)).trans
-            (mergeJumpAt_sameIfaceAt _ fi)) hchk
+          ((((ifConvDiamondSite_sameIfaceAt h).trans (runLocalAt_sameIfaceAt q0 fi)).trans
+            (mergeJumpAt_sameIfaceAt _ fi)).trans (runCompactAt_sameIfaceAt _ fi)) hchk
       · exact hwf
 
 theorem ifConvDiamondStep_sim (p : Program) (fi : FunId) (b : Label)
@@ -3171,29 +3599,31 @@ theorem ifConvDiamondStep_sim (p : Program) (fi : FunId) (b : Label)
           (ifConvDiamondSite_sim h args mem ctx)
           (sim_eq_comp (eval_mono _ args mem ctx)
             (runLocalAt_sim q0 fi args mem ctx)
-            (mergeJumpAt_sim (runLocalAt q0 fi) fi args mem ctx))
+            (sim_eq_comp (eval_mono _ args mem ctx)
+              (mergeJumpAt_sim (runLocalAt q0 fi) fi args mem ctx)
+              (runCompactAt_sim (mergeJumpAt (runLocalAt q0 fi) fi) fi args mem ctx)))
       · exact Sem.Sim.refl (fun _ => rfl) _
 
-theorem ifConvLoop_wellFormed : ∀ (fuel : Nat) {p : Program},
-    p.wellFormed = true → (ifConvLoop fuel p).wellFormed = true
-  | 0, _, hwf => hwf
-  | fuel + 1, p, hwf => by
+theorem ifConvLoop_wellFormed : ∀ (fuel : Nat) (skipFns : Src.NatSet) {p : Program},
+    p.wellFormed = true → (ifConvLoop fuel skipFns p).wellFormed = true
+  | 0, _, _, hwf => hwf
+  | fuel + 1, skipFns, p, hwf => by
       unfold ifConvLoop
       split
       · exact hwf
       · rename_i fi b _
         dsimp only
         split
-        · exact ifConvLoop_wellFormed fuel (ifConvDiamondStep_wellFormed hwf)
-        · exact hwf
+        · exact ifConvLoop_wellFormed fuel skipFns (ifConvDiamondStep_wellFormed hwf)
+        · exact ifConvLoop_wellFormed fuel (skipFns.insert fi) hwf
 
-theorem ifConvLoop_sim : ∀ (fuel : Nat) (p : Program)
+theorem ifConvLoop_sim : ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program)
     (args : List Word) (mem : X86.Memory) (ctx : Word),
     Sem.Sim Eq id
       (fun k => eval p k args mem ctx)
-      (fun k => eval (ifConvLoop fuel p) k args mem ctx)
-  | 0, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
-  | fuel + 1, p, args, mem, ctx => by
+      (fun k => eval (ifConvLoop fuel skipFns p) k args mem ctx)
+  | 0, _, p, args, mem, ctx => Sem.Sim.refl (fun _ => rfl) _
+  | fuel + 1, skipFns, p, args, mem, ctx => by
       unfold ifConvLoop
       split
       · exact Sem.Sim.refl (fun _ => rfl) _
@@ -3201,9 +3631,9 @@ theorem ifConvLoop_sim : ∀ (fuel : Nat) (p : Program)
         dsimp only
         split
         · have h1 := ifConvDiamondStep_sim p fi b args mem ctx
-          have h2 := ifConvLoop_sim fuel (ifConvDiamondStep p fi b).1 args mem ctx
+          have h2 := ifConvLoop_sim fuel skipFns (ifConvDiamondStep p fi b).1 args mem ctx
           exact sim_eq_comp (eval_mono _ args mem ctx) h1 h2
-        · exact Sem.Sim.refl (fun _ => rfl) _
+        · exact ifConvLoop_sim fuel (skipFns.insert fi) p args mem ctx
 
 theorem inlineSelfLoop_wellFormed : ∀ (fuel : Nat) (counts : Src.NatMap Nat) {p : Program},
     p.wellFormed = true → (inlineSelfLoop fuel counts p).wellFormed = true
@@ -3301,7 +3731,7 @@ theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) :
     (Lir.Opt.run p).wellFormed = true := by
   unfold Lir.Opt.run
   exact sinkLoadPassLoop_wellFormed _ _ (unrollLoop_wellFormed _ _ (inlineSelfLoop_wellFormed _ _
-    (ifConvLoop_wellFormed _ (versionOddLoop_wellFormed _ _
+    (ifConvLoop_wellFormed _ _ (versionOddLoop_wellFormed _ _
       (inlineHelpersLoop_wellFormed _ (inlineTailLoop_wellFormed _
         (versionOddFuncLoop_wellFormed _ _ (mergeJumpPassLoop_wellFormed _ _ (runLocal_wellFormed hwf)))))))))
 
@@ -3316,7 +3746,7 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
   let p2 := inlineTailLoop tailInlineFuel p1v
   let p3 := inlineHelpersLoop helperInlineFuel p2
   let p4 := versionOddLoop versionOddFuel .leaf p3
-  let p5 := ifConvLoop ifConvFuel p4
+  let p5 := ifConvLoop ifConvFuel .leaf p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
   let p7 := unrollLoop unrollFuel .leaf p6
   have h1 := runLocal_sim p args mem ctx
@@ -3325,7 +3755,7 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
   have h2 := inlineTailLoop_sim tailInlineFuel p1v args mem ctx
   have h3 := inlineHelpersLoop_sim helperInlineFuel p2 args mem ctx
   have h4 := versionOddLoop_sim versionOddFuel .leaf p3 args mem ctx
-  have h5 := ifConvLoop_sim ifConvFuel p4 args mem ctx
+  have h5 := ifConvLoop_sim ifConvFuel .leaf p4 args mem ctx
   have h6 := inlineSelfLoop_sim selfInlineFuel .leaf p5 args mem ctx
   have h7 := unrollLoop_sim unrollFuel .leaf p6 args mem ctx
   have h8 := sinkLoadPassLoop_sim sinkLoadPassFuel .leaf p7 args mem ctx
@@ -3482,18 +3912,18 @@ private theorem versionOddLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSe
             (versionOddLoop_sameIface fuel (doneFns.insert fi) _)
         · exact SameIface.refl p
 
-private theorem ifConvLoop_sameIface : ∀ (fuel : Nat) (p : Program),
-    SameIface p (ifConvLoop fuel p)
-  | 0, p => SameIface.refl p
-  | fuel + 1, p => by
+private theorem ifConvLoop_sameIface : ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program),
+    SameIface p (ifConvLoop fuel skipFns p)
+  | 0, _, p => SameIface.refl p
+  | fuel + 1, skipFns, p => by
       unfold ifConvLoop
       split
       · exact SameIface.refl p
       · rename_i fi b _
         dsimp only
         split
-        · exact (ifConvDiamondStep_sameIfaceAt p fi b).1.trans (ifConvLoop_sameIface fuel _)
-        · exact SameIface.refl p
+        · exact (ifConvDiamondStep_sameIfaceAt p fi b).1.trans (ifConvLoop_sameIface fuel skipFns _)
+        · exact ifConvLoop_sameIface fuel (skipFns.insert fi) p
 
 private theorem inlineSelfLoop_sameIface : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Program),
     SameIface p (inlineSelfLoop fuel counts p)
@@ -3534,7 +3964,7 @@ theorem run_sameIface (p : Program) : SameIface p (Lir.Opt.run p) :=
     (versionOddFuncLoop_sameIface _ _ _)).trans
     (inlineTailLoop_sameIface _ _)).trans
     (inlineHelpersLoop_sameIface _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
-    (ifConvLoop_sameIface _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
+    (ifConvLoop_sameIface _ _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
     (unrollLoop_sameIface _ _ _)).trans (sinkLoadPassLoop_sameIface _ _ _)
 
 /-- `Lir.Opt.run` preserves every function's calling convention, parameters, and result count. -/
@@ -3651,6 +4081,31 @@ private theorem runLocalAt_withMain (p : Program) (g fi : FunId) :
                 { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F (optimizeFunc F))) }
                 g
               have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi (optimizeFunc F) } g fi
+              dsimp only at hck hwf
+              rw [hck, hwf]
+              split <;> rfl
+
+private theorem runCompactAt_withMain (p : Program) (g fi : FunId) :
+    runCompactAt { p with main := g } fi = { runCompactAt p fi with main := g } := by
+  cases p with
+  | mk funcs main =>
+      unfold runCompactAt
+      dsimp only
+      cases funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          split
+          · rfl
+          · split
+            · rfl
+            · have hck := checkProgramWithPlan_withMain_eq
+                (p := { main := main, funcs })
+                (q := { main := main, funcs := funcs.set! fi (compactVRegs F) })
+                rfl
+                { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F (compactVRegs F))) }
+                g
+              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi (compactVRegs F) } g fi
               dsimp only at hck hwf
               rw [hck, hwf]
               split <;> rfl
@@ -3815,8 +4270,8 @@ private theorem findNextVersionOddSite_withMain (doneFns : Src.NatSet) (p : Prog
     findNextVersionOddSite doneFns { p with main := g } = findNextVersionOddSite doneFns p := by
   cases p; unfold findNextVersionOddSite; rfl
 
-private theorem findNextIfConvSite_withMain (p : Program) (g : FunId) :
-    findNextIfConvSite { p with main := g } = findNextIfConvSite p := by
+private theorem findNextIfConvSite_withMain (skipFns : Src.NatSet) (p : Program) (g : FunId) :
+    findNextIfConvSite skipFns { p with main := g } = findNextIfConvSite skipFns p := by
   cases p; unfold findNextIfConvSite; rfl
 
 private theorem findNextUnrollSite_withMain (doneFns : Src.NatSet) (p : Program) (g : FunId) :
@@ -3955,7 +4410,7 @@ private theorem ifConvDiamondStep_withMain (p : Program) (g fi : FunId) (b : Lab
   cases ifConvDiamondSite p fi b with
   | none => rfl
   | some q0 =>
-      simp only [Option.map_some, runLocalAt_withMain, mergeJumpAt_withMain, checkFuncWf_withMain]
+      simp only [Option.map_some, runLocalAt_withMain, mergeJumpAt_withMain, runCompactAt_withMain, checkFuncWf_withMain]
       split <;> rfl
 
 private theorem versionOddFuncLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
@@ -4030,13 +4485,13 @@ private theorem versionOddLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet
             exact versionOddLoop_withMain fuel (doneFns.insert fi) _ g
           · rfl
 
-private theorem ifConvLoop_withMain : ∀ (fuel : Nat) (p : Program) (g : FunId),
-    ifConvLoop fuel { p with main := g } = { ifConvLoop fuel p with main := g }
-  | 0, _, _ => rfl
-  | fuel + 1, p, g => by
+private theorem ifConvLoop_withMain : ∀ (fuel : Nat) (skipFns : Src.NatSet) (p : Program) (g : FunId),
+    ifConvLoop fuel skipFns { p with main := g } = { ifConvLoop fuel skipFns p with main := g }
+  | 0, _, _, _ => rfl
+  | fuel + 1, skipFns, p, g => by
       unfold ifConvLoop
       rw [findNextIfConvSite_withMain]
-      cases findNextIfConvSite p with
+      cases findNextIfConvSite skipFns p with
       | none => rfl
       | some site =>
           obtain ⟨fi, b⟩ := site
@@ -4044,8 +4499,8 @@ private theorem ifConvLoop_withMain : ∀ (fuel : Nat) (p : Program) (g : FunId)
           rw [ifConvDiamondStep_withMain]
           dsimp only
           split
-          · exact ifConvLoop_withMain fuel _ g
-          · rfl
+          · exact ifConvLoop_withMain fuel skipFns _ g
+          · exact ifConvLoop_withMain fuel (skipFns.insert fi) _ g
 
 private theorem inlineSelfLoop_withMain : ∀ (fuel : Nat) (counts : Src.NatMap Nat) (p : Program) (g : FunId),
     inlineSelfLoop fuel counts { p with main := g } = { inlineSelfLoop fuel counts p with main := g }

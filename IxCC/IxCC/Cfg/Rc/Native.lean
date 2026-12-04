@@ -34,6 +34,8 @@ def consume (P : Program) (l : Layout) (i : Instr) : Except String Instr := do
       let callee := if uniq then l.reuseUWrapper ci else l.reuseWrapper ci
       return .bind dst (.fir (.call callee (.var slotReg :: args)))
     | _, _ => throw "native RC accepts only well-formed reset/reuse markers"
+  if isEnsureUniqOp P.base.size i then
+    throw "ensureUnique markers require the certified RC array lowering"
   match i with
   | .bind x (.alloc c args kind) =>
     unless kind == .shared && c.fieldKinds.length == c.nobj &&

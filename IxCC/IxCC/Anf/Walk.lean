@@ -423,12 +423,15 @@ def stepCost (C : Cfg) (env : Env) (here : Here) (e : Exp) (cap : Nat) : Nat :=
     | .ret a => atomsCost [a]
     | _ => 0
   let census := if C.shrink then
-      e.nodesUpTo cap + here.d + (match e with
-        | .bind _ (.call g _) _ => dispScanCost C.prog g
-        | .jump j _ => match env.jσ[j]? with
-          | some (.mk _ _ _ _ _ b _) | some (.pend _ _ _ b) => b.nodesUpTo cap
-          | none => 0
-        | _ => 0)
+      match e with
+      | .tick _ | .ret _ | .trap => 0
+      | _ =>
+        e.nodesUpTo cap + here.d + (match e with
+          | .bind _ (.call g _) _ => dispScanCost C.prog g
+          | .jump j _ => match env.jσ[j]? with
+            | some (.mk _ _ _ _ _ b _) | some (.pend _ _ _ b) => b.nodesUpTo cap
+            | none => 0
+          | _ => 0)
     else 0
   let redirect := match e, C.redirect with
     | .bind _ (.call _ _) _, some r => r.holes.length
@@ -447,14 +450,12 @@ def chargeWork (cost : Nat → Nat) : M Unit := fun s =>
   if s.work + cost (maxWalkWork - s.work) > maxWalkWork then .error "walk: work budget exhausted"
   else .ok ((), { s with work := s.work + cost (maxWalkWork - s.work) })
 
-/-- Walk steps one walk may have on the native stack at once: four times below
-the fewest at which a walk overflows an 8 MiB stack (nested single-alternative
-`case`s, about 12,290; see `docs/compiler-design.md`, "Middle-end budgets"),
-and 2.4 times the most a committed program's walk reaches (1,252).
-A walk recurses natively through its global and, below the rest of a caller,
-through every copy it splices in, so the depth checks on its input do not bound
-this alone. -/
-def maxWalkDepth : Nat := 4096
+/-- Walk steps one walk may have on the native stack at once: half the fewest at
+which a walk overflows an 8 MiB stack (nested single-alternative `case`s, about
+12,290; see `docs/compiler-design.md`, "Middle-end budgets"). A walk recurses
+natively through its global and, below the rest of a caller, through every copy
+it splices in, so the depth checks on its input do not bound this alone. -/
+def maxWalkDepth : Nat := 6144
 
 /-- Refuse a step `lvl` walk steps deep once that passes `maxWalkDepth`, and
 record the deepest. -/

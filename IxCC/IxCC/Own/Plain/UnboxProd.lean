@@ -485,11 +485,411 @@ def step (P : Program) : Program :=
   let specs := discoverSpecs P
   if specsOk P specs then applySpecs P specs else P
 
+/-! ## Single-field return projection worker-wrapper (`retStep`) -/
+
+/-- Specification of a return-projection worker: calling `orig` and only projecting field
+`fieldIdx` of constructor `ctor` can be replaced by calling `worker`, which returns that field
+directly without allocating `ctor` (or dead nested constructors). -/
+structure RetSpec where
+  orig : FunId
+  ctor : CtorInfo
+  fieldIdx : Nat
+  worker : FunId
+  deriving DecidableEq, Repr
+
+def findRetSpec (specs : List RetSpec) (g : FunId) : Option RetSpec :=
+  specs.find? (·.orig == g)
+
+mutual
+/-- Rewrite a function body so every `ret z` (where `z` is locally known to be `ctor c es`)
+returns `es[fieldIdx]` directly, every self-`tcall orig` targets `worker`, and dead local
+constructors are dropped. Returns `none` if any return path does not construct `c`. -/
+def projRetCode (orig worker : FunId) (c : CtorInfo) (fieldIdx : Nat)
+    (known : List (Nat × CtorInfo × List Arg)) : Code → Option Code
+  | .bind x (.ctor ci es) k =>
+    let known' := killKnown x known
+    let known'' := if es.length == ci.arity && !argsHas x es then (x, ci, es) :: known' else known'
+    match projRetCode orig worker c fieldIdx known'' k with
+    | none => none
+    | some k' =>
+      if es.length == ci.arity && !freeInCode x k' then some k'
+      else some (.bind x (.ctor ci es) k')
+  | .bind x r k =>
+    match projRetCode orig worker c fieldIdx (killKnown x known) k with
+    | some k' => some (.bind x r k')
+    | none => none
+  | .jp j ps rec b k =>
+    match projRetCode orig worker c fieldIdx (killKnownAll ps known) b,
+          projRetCode orig worker c fieldIdx known k with
+    | some b', some k' => some (.jp j ps rec b' k')
+    | _, _ => none
+  | .jmp j as => some (.jmp j as)
+  | .case x alts d =>
+    match projRetAlts orig worker c fieldIdx known alts,
+          projRetOpt orig worker c fieldIdx known d with
+    | some alts', some d' => some (.case x alts' d')
+    | _, _ => none
+  | .ret (.var z) =>
+    match lookupKnown z known with
+    | some (c', es) =>
+      if c' == c && es.length == c.arity then
+        match es[fieldIdx]? with
+        | some a => some (.ret a)
+        | none => none
+      else none
+    | none => none
+  | .ret _ => none
+  | .tcall g as => if g == orig then some (.tcall worker as) else none
+  | .trap => some .trap
+
+def projRetAlts (orig worker : FunId) (c : CtorInfo) (fieldIdx : Nat)
+    (known : List (Nat × CtorInfo × List Arg)) : List Alt → Option (List Alt)
+  | [] => some []
+  | .mk key b :: rest =>
+    match projRetCode orig worker c fieldIdx known b,
+          projRetAlts orig worker c fieldIdx known rest with
+    | some b', some rest' => some (.mk key b' :: rest')
+    | _, _ => none
+
+def projRetOpt (orig worker : FunId) (c : CtorInfo) (fieldIdx : Nat)
+    (known : List (Nat × CtorInfo × List Arg)) : Option Code → Option (Option Code)
+  | none => some none
+  | some c' => (projRetCode orig worker c fieldIdx known c').map some
+end
+
+mutual
+/-- Whether every free occurrence of `x` in `c` is a projection `x.ck.idx`. -/
+def onlyProjUse (x : Var) (ck : Key.CtorKey) (idx : Nat) : Code → Bool
+  | .bind y (.proj z ck' i) k =>
+    let okHere := if z == x then ck' == ck && i == idx else true
+    okHere && (if y == x then true else onlyProjUse x ck idx k)
+  | .bind y r k =>
+    !rhsHas x r && (if y == x then true else onlyProjUse x ck idx k)
+  | .jp _ ps _ b k =>
+    (if ps.contains x then true else onlyProjUse x ck idx b) && onlyProjUse x ck idx k
+  | .jmp _ as => !argsHas x as
+  | .case s alts d => s != x && onlyProjUseAlts x ck idx alts && onlyProjUseOpt x ck idx d
+  | .ret a => !argHas x a
+  | .tcall _ as => !argsHas x as
+  | .trap => true
+
+def onlyProjUseAlts (x : Var) (ck : Key.CtorKey) (idx : Nat) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => onlyProjUse x ck idx b && onlyProjUseAlts x ck idx rest
+
+def onlyProjUseOpt (x : Var) (ck : Key.CtorKey) (idx : Nat) : Option Code → Bool
+  | none => true
+  | some c => onlyProjUse x ck idx c
+end
+
+mutual
+/-- Replace every free projection `y := x.ck.idx` in `c` with `y := .arg (.var x)`. -/
+def replaceProjWithArg (x : Var) (ck : Key.CtorKey) (idx : Nat) : Code → Code
+  | .bind y (.proj z ck' i) k =>
+    let r' := if z == x && ck' == ck && i == idx then .arg (.var x) else .proj z ck' i
+    .bind y r' (if y == x then k else replaceProjWithArg x ck idx k)
+  | .bind y r k =>
+    .bind y r (if y == x then k else replaceProjWithArg x ck idx k)
+  | .jp j ps rec b k =>
+    .jp j ps rec (if ps.contains x then b else replaceProjWithArg x ck idx b)
+      (replaceProjWithArg x ck idx k)
+  | .case s alts d =>
+    .case s (replaceProjAlts x ck idx alts) (replaceProjOpt x ck idx d)
+  | .jmp j as => .jmp j as
+  | .ret a => .ret a
+  | .tcall g as => .tcall g as
+  | .trap => .trap
+
+def replaceProjAlts (x : Var) (ck : Key.CtorKey) (idx : Nat) : List Alt → List Alt
+  | [] => []
+  | .mk key b :: rest => .mk key (replaceProjWithArg x ck idx b) :: replaceProjAlts x ck idx rest
+
+def replaceProjOpt (x : Var) (ck : Key.CtorKey) (idx : Nat) : Option Code → Option Code
+  | none => none
+  | some c => some (replaceProjWithArg x ck idx c)
+end
+
+mutual
+/-- Rewrite call sites `x := call g as` whose result `x` is only projected via `(s.ctor.key, s.fieldIdx)`
+to call `s.worker` directly and turn projections into variable moves. -/
+def rewriteRetCalls (specs : List RetSpec) : Code → Code
+  | .bind x (.call g as) k =>
+    let k' := rewriteRetCalls specs k
+    match findRetSpec specs g with
+    | some s =>
+      if onlyProjUse x s.ctor.key s.fieldIdx k' then
+        .bind x (.call s.worker as) (replaceProjWithArg x s.ctor.key s.fieldIdx k')
+      else .bind x (.call g as) k'
+    | none => .bind x (.call g as) k'
+  | .bind x r k => .bind x r (rewriteRetCalls specs k)
+  | .jp j ps rec b k => .jp j ps rec (rewriteRetCalls specs b) (rewriteRetCalls specs k)
+  | .case s alts d => .case s (rewriteRetCallsAlts specs alts) (rewriteRetCallsOpt specs d)
+  | .jmp j as => .jmp j as
+  | .ret a => .ret a
+  | .tcall g as => .tcall g as
+  | .trap => .trap
+
+def rewriteRetCallsAlts (specs : List RetSpec) : List Alt → List Alt
+  | [] => []
+  | .mk key b :: rest => .mk key (rewriteRetCalls specs b) :: rewriteRetCallsAlts specs rest
+
+def rewriteRetCallsOpt (specs : List RetSpec) : Option Code → Option Code
+  | none => none
+  | some c => some (rewriteRetCalls specs c)
+end
+
+mutual
+/-- Find the first projection `(ck, idx)` of variable `x` inside `c`. -/
+def firstProjOf (x : Var) : Code → Option (Key.CtorKey × Nat)
+  | .bind y (.proj z ck i) k =>
+    if z == x then some (ck, i)
+    else if y == x then none
+    else firstProjOf x k
+  | .bind y _ k => if y == x then none else firstProjOf x k
+  | .jp _ ps _ b k =>
+    match if ps.contains x then none else firstProjOf x b with
+    | some r => some r
+    | none => firstProjOf x k
+  | .case _ alts d =>
+    match firstProjOfAlts x alts with
+    | some r => some r
+    | none => firstProjOfOpt x d
+  | .jmp .. | .ret _ | .tcall .. | .trap => none
+
+def firstProjOfAlts (x : Var) : List Alt → Option (Key.CtorKey × Nat)
+  | [] => none
+  | .mk _ b :: rest =>
+    match firstProjOf x b with
+    | some r => some r
+    | none => firstProjOfAlts x rest
+
+def firstProjOfOpt (x : Var) : Option Code → Option (Key.CtorKey × Nat)
+  | none => none
+  | some c => firstProjOf x c
+end
+
+mutual
+/-- Collect `(callee, ck, idx)` triples where a call result is only ever projected via `(ck, idx)`. -/
+def collectRetProjCalls : Code → List (FunId × Key.CtorKey × Nat)
+  | .bind x (.call g _) k =>
+    let here := match firstProjOf x k with
+      | some (ck, idx) => if onlyProjUse x ck idx k then [(g, ck, idx)] else []
+      | none => []
+    here ++ collectRetProjCalls k
+  | .bind _ _ k => collectRetProjCalls k
+  | .jp _ _ _ b k => collectRetProjCalls b ++ collectRetProjCalls k
+  | .case _ alts d => collectRetProjCallsAlts alts ++ collectRetProjCallsOpt d
+  | .jmp .. | .ret _ | .tcall .. | .trap => []
+
+def collectRetProjCallsAlts : List Alt → List (FunId × Key.CtorKey × Nat)
+  | [] => []
+  | .mk _ b :: rest => collectRetProjCalls b ++ collectRetProjCallsAlts rest
+
+def collectRetProjCallsOpt : Option Code → List (FunId × Key.CtorKey × Nat)
+  | none => []
+  | some c => collectRetProjCalls c
+end
+
+def discoverRetSpecs (P : Program) : List RetSpec :=
+  let allCalls : List (FunId × Key.CtorKey × Nat) :=
+    (List.range P.size).flatMap fun g =>
+      match P.fun? g with
+      | some fd => collectRetProjCalls fd.body
+      | none => []
+  let rec go : List FunId → Nat → List RetSpec
+    | [], _ => []
+    | f :: rest, nextId =>
+      if P.exports.contains f then go rest nextId
+      else
+        match P.fun? f with
+        | some fd =>
+          let hit := allCalls.findSome? fun (g, ck, idx) =>
+            if g == f then
+              match CtorInfo.ofKey P.ctors ck with
+              | some c =>
+                if validProdCtor P c && idx < c.arity &&
+                    (projRetCode f nextId c idx [] fd.body).isSome then
+                  some (c, idx)
+                else none
+              | none => none
+            else none
+          match hit with
+          | some (c, idx) =>
+            { orig := f, ctor := c, fieldIdx := idx, worker := nextId } :: go rest (nextId + 1)
+          | none => go rest nextId
+        | none => go rest nextId
+  go (List.range P.size) P.size
+
+def retSpecsOk (P : Program) (specs : List RetSpec) : Bool :=
+  !specs.isEmpty &&
+  specs.all (fun s =>
+    s.orig < P.size &&
+    !P.exports.contains s.orig &&
+    P.size ≤ s.worker &&
+    validProdCtor P s.ctor &&
+    s.fieldIdx < s.ctor.arity &&
+    match P.fun? s.orig with
+    | some fd => (projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body).isSome
+    | none => false) &&
+  allDistinct (specs.map (·.worker)) &&
+  specs.all (fun s => s.worker < P.size + specs.length && (P.fun? s.worker).isNone) &&
+  allDistinct (specs.map (·.orig))
+
+def addRetWorkers (P : Program) (specs : List RetSpec) : Program :=
+  let funs' := specs.foldl (fun m s =>
+    match P.fun? s.orig with
+    | some fd =>
+      match projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body with
+      | some body' => m.insert s.worker { fd with body := body' }
+      | none => m
+    | none => m) P.funs
+  { P with funs := funs', size := P.size + specs.length }
+
+def rewriteRetProgram (Q : Program) (specs : List RetSpec) : Program :=
+  { Q with funs := Q.funs.map fun fd => { fd with body := rewriteRetCalls specs fd.body } }
+
+def applyRetSpecs (P : Program) (specs : List RetSpec) : Program :=
+  rewriteRetProgram (addRetWorkers P specs) specs
+
+def retStep (P : Program) : Program :=
+  let specs := discoverRetSpecs P
+  if retSpecsOk P specs then applyRetSpecs P specs else P
+
+/-! ## Polymorphic `arrEmpty` unsharing (`splitEmptyProg`) -/
+
+def countArg (x : Var) : Arg → Nat
+  | .var y => if y == x then 1 else 0
+  | _ => 0
+
+def countArgs (x : Var) : List Arg → Nat
+  | [] => 0
+  | a :: rest => countArg x a + countArgs x rest
+
+def countRhs (x : Var) : Rhs → Nat
+  | .arg a => countArg x a
+  | .ctor _ as | .prim _ as | .call _ as => countArgs x as
+  | .proj y _ _ => if y == x then 1 else 0
+
+mutual
+def countUsesCode (x : Var) : Code → Nat
+  | .bind y r k => countRhs x r + (if y == x then 0 else countUsesCode x k)
+  | .jp _ ps _ b k => (if ps.contains x then 0 else countUsesCode x b) + countUsesCode x k
+  | .jmp _ as | .tcall _ as => countArgs x as
+  | .case s alts d => (if s == x then 1 else 0) + countUsesAlts x alts + countUsesOpt x d
+  | .ret a => countArg x a
+  | .trap => 0
+
+def countUsesAlts (x : Var) : List Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countUsesCode x b + countUsesAlts x rest
+
+def countUsesOpt (x : Var) : Option Code → Nat
+  | none => 0
+  | some c => countUsesCode x c
+end
+
+def lookupEmpty (y : Var) : List (Var × Nat) → Option Nat
+  | [] => none
+  | (z, cap) :: rest => if z == y then some cap else lookupEmpty y rest
+
+def splitArgs (empties : List (Var × Nat)) (nv : Nat) :
+    List Arg → List Arg × List (Var × Nat) × Nat
+  | [] => ([], [], nv)
+  | .var y :: rest =>
+    match lookupEmpty y empties with
+    | some cap =>
+      let (rest', binds, nv') := splitArgs empties (nv + 1) rest
+      (.var nv :: rest', (nv, cap) :: binds, nv')
+    | none =>
+      let (rest', binds, nv') := splitArgs empties nv rest
+      (.var y :: rest', binds, nv')
+  | a :: rest =>
+    let (rest', binds, nv') := splitArgs empties nv rest
+    (a :: rest', binds, nv')
+
+def splitRhs (empties : List (Var × Nat)) (nv : Nat) : Rhs → Rhs × List (Var × Nat) × Nat
+  | .arg a =>
+    let (as', binds, nv') := splitArgs empties nv [a]
+    (.arg (as'.headD a), binds, nv')
+  | .ctor c as =>
+    let (as', binds, nv') := splitArgs empties nv as
+    (.ctor c as', binds, nv')
+  | .proj y ck i => (.proj y ck i, [], nv)
+  | .prim op as =>
+    let (as', binds, nv') := splitArgs empties nv as
+    (.prim op as', binds, nv')
+  | .call g as =>
+    let (as', binds, nv') := splitArgs empties nv as
+    (.call g as', binds, nv')
+
+def wrapEmpties : List (Var × Nat) → Code → Code
+  | [], c => c
+  | (z, cap) :: rest, c => .bind z (.prim (.arr .empty) [.lit (.nat cap)]) (wrapEmpties rest c)
+
+mutual
+/-- Unshare multi-use `x := arrEmpty (lit cap)` bindings by materializing fresh `arrEmpty cap`
+at each use site, eliminating cross-type polymorphic empty-array aliasing in `ShapeInfer`. -/
+def splitEmptyCode (empties : List (Var × Nat)) (nv : Nat) : Code → Code × Nat
+  | .bind x (.prim (.arr .empty) [.lit (.nat cap)]) k =>
+    let empties' := empties.filter (·.1 != x)
+    if countUsesCode x k ≥ 2 then
+      let (k', nv') := splitEmptyCode ((x, cap) :: empties') nv k
+      if !freeInCode x k' then (k', nv')
+      else (.bind x (.prim (.arr .empty) [.lit (.nat cap)]) k', nv')
+    else
+      let (k', nv') := splitEmptyCode empties' nv k
+      (.bind x (.prim (.arr .empty) [.lit (.nat cap)]) k', nv')
+  | .bind x r k =>
+    let (r', binds, nv1) := splitRhs empties nv r
+    let (k', nv2) := splitEmptyCode (empties.filter (·.1 != x)) nv1 k
+    (wrapEmpties binds (.bind x r' k'), nv2)
+  | .jp j ps rec b k =>
+    let (b', nv1) := splitEmptyCode (empties.filter fun e => !ps.contains e.1) nv b
+    let (k', nv2) := splitEmptyCode empties nv1 k
+    (.jp j ps rec b' k', nv2)
+  | .jmp j as =>
+    let (as', binds, nv1) := splitArgs empties nv as
+    (wrapEmpties binds (.jmp j as'), nv1)
+  | .case s alts d =>
+    let (alts', nv1) := splitEmptyAlts empties nv alts
+    let (d', nv2) := splitEmptyOpt empties nv1 d
+    (.case s alts' d', nv2)
+  | .ret a =>
+    let (as', binds, nv1) := splitArgs empties nv [a]
+    (wrapEmpties binds (.ret (as'.headD a)), nv1)
+  | .tcall g as =>
+    let (as', binds, nv1) := splitArgs empties nv as
+    (wrapEmpties binds (.tcall g as'), nv1)
+  | .trap => (.trap, nv)
+
+def splitEmptyAlts (empties : List (Var × Nat)) (nv : Nat) : List Alt → List Alt × Nat
+  | [] => ([], nv)
+  | .mk key b :: rest =>
+    let (b', nv1) := splitEmptyCode empties nv b
+    let (rest', nv2) := splitEmptyAlts empties nv1 rest
+    (.mk key b' :: rest', nv2)
+
+def splitEmptyOpt (empties : List (Var × Nat)) (nv : Nat) : Option Code → Option Code × Nat
+  | none => (none, nv)
+  | some c =>
+    let (c', nv1) := splitEmptyCode empties nv c
+    (some c', nv1)
+end
+
+def splitEmptyFun (fd : Fun) : Fun :=
+  let base := freshBase fd
+  let (body', nv') := splitEmptyCode [] base fd.body
+  { fd with body := body', vars := max fd.vars nv' }
+
+def splitEmptyProg (P : Program) : Program :=
+  { P with funs := P.funs.map splitEmptyFun }
+
 /-- **Entry point**: run two passes of loop-carried product unboxing (handles 2-level nested
 `Prod` accumulators like `Prod arr (Prod lo hi)` in `fannkuch` and `Prod arr seed` in
-`array-qsort`). Preserves `exports`, `ctors`, `known`, `P.size ≤ (run P).size`, and exact
-same-clock `Fir.eval` semantics (`Own.Plain.Proof.UnboxProd`). -/
+`array-qsort`), followed by single-field return-projection worker-wrapper (`retStep`) and
+polymorphic `arrEmpty` unsharing (`splitEmptyProg`). Preserves `exports`, `ctors`, `known`,
+`P.size ≤ (run P).size`, and exact same-clock `Fir.eval` semantics (`Own.Plain.Proof.UnboxProd`). -/
 def run (P : Program) : Program :=
-  step (step P)
+  splitEmptyProg (retStep (step (step P)))
 
 end IxCC.Own.Plain.UnboxProd

@@ -103,7 +103,7 @@ variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : Li
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-  {slots : Src.NatMap RVal} {slotVals : List RVal}
+  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
 
 /-- Helper: two distinct variables in `toks` cannot both map to `.loc l` when `refsIn l owned ≤ 1`. -/
 theorem envRoots_distinct_ne {ρ : Own.Env} {toks : List Var} {vals : List RVal}
@@ -120,12 +120,12 @@ theorem envRoots_distinct_ne {ρ : Own.Env} {toks : List Var} {vals : List RVal}
 
 /-- `inc_step` with the facts the native step needs. -/
 theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {Γ' : Ctx} {x : Var} {n : Nat} (hc : Γ.inc x n = .ok Γ') :
     ∃ v H' owned', n = 1 ∧ ρo.get? x = some v ∧ CanDup H v ∧
       evalAction ρo H (.inc x n) = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
       ExternalPreserved H H' external ∧ ReachablePreserved H H' external ∧
       SameRefs owned' (v :: owned) ∧ PrivPreserved H H' priv := by
   obtain ⟨rfl, hcase⟩ := Ctx.inc_ok hc
@@ -352,12 +352,12 @@ theorem inc_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
 
 /-- `dec_step` with the facts the native step needs. -/
 theorem dec_step_refs (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {Γ' : Ctx} {x : Var} (hc : Γ.dec x = .ok Γ') :
     ∃ v H' owned', ρo.get? x = some v ∧ SameRefs owned (v :: owned') ∧
       evalAction ρo H (.dec x) = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
       ExternalPreserved H H' external ∧ ReachablePreserved H H' external ∧
       PrivPreserved H H' priv := by
   obtain ⟨Γ₁, ht, rfl⟩ := Ctx.dec_ok hc
@@ -417,21 +417,21 @@ theorem dec_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
     hreachHold.of_holdRoots, hprivLoc.mono (fun _ h => Or.inl h)⟩
 
 theorem inc_step (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {Γ' : Ctx} {x : Var} {n : Nat} (hc : Γ.inc x n = .ok Γ') :
     ∃ H' owned', evalAction ρo H (.inc x n) = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨_, H', owned', _, _, _, hact, st', _, hr, _, hpv⟩ := inc_step_refs st hc
   exact ⟨H', owned', hact, st', hr, hpv⟩
 
 theorem dec_step (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {Γ' : Ctx} {x : Var} (hc : Γ.dec x = .ok Γ') :
     ∃ H' owned', evalAction ρo H (.dec x) = .ok H' ∧
       OwnedState functions H' external live Γ' ρf ρo owned' lex Δ Jf Jo
-        borrows uniqs retUniq ctors K priv slots slotVals ∧
+        borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   obtain ⟨_, H', owned', _, _, hact, st', _, hr, hpv⟩ := dec_step_refs st hc
   exact ⟨H', owned', hact, st', hr, hpv⟩

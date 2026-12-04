@@ -45,6 +45,7 @@ def codeWith (ctors : List Lam.CtorInfo) : Code → Json
   | .reuse _ s _ _ uniq k =>
     arr [str "reuse", nat s, nat (if uniq then 1 else 0), codeWith ctors k]
   | .dropSlot s k => arr [str "dropSlot", nat s, codeWith ctors k]
+  | .ensureUnique _ _ k => arr [str "ensureUnique", codeWith ctors k]
   | .jp _ _ captured _ b k => arr [str "join", toJson captured, codeWith ctors b, codeWith ctors k]
   | .jmp .. => arr [str "jump"]
   | .case _ alts dflt => arr [str "case", arr (alternativesWith ctors alts), optionalWith ctors dflt]
@@ -84,6 +85,8 @@ def codeFlatAcc (ctors : List Lam.CtorInfo) (revSteps : List Json) : Code → Js
     codeFlatAcc ctors (arr [str "reuse", nat s, nat (if uniq then 1 else 0)] :: revSteps) k
   | .dropSlot s k =>
     codeFlatAcc ctors (arr [str "dropSlot", nat s] :: revSteps) k
+  | .ensureUnique _ _ k =>
+    codeFlatAcc ctors (str "ensureUnique" :: revSteps) k
   | .jp _ _ captured _ b k =>
     emitSeq revSteps (arr [str "join", toJson captured, codeFlatAcc ctors [] b, codeFlatAcc ctors [] k])
   | .jmp .. => emitSeq revSteps (arr [str "jump"])
@@ -112,6 +115,7 @@ inductive SeqStep where
   | reset (s : Nat) (x : Fir.Var) (ctor : Fir.CtorInfo) (fields : List (Option Fir.Var)) (uniq : Bool)
   | reuse (x : Fir.Var) (s : Nat) (ctor : Fir.CtorInfo) (args : List Fir.Arg) (uniq : Bool)
   | dropSlot (s : Nat)
+  | ensureUnique (dst src : Fir.Var)
 
 /-- Reconstruct a `Code` chain from reversed decoded `SeqStep`s and a tail (O(1) stack). -/
 def applySeqSteps (revSteps : List SeqStep) (tail : Code) : Code :=
@@ -121,7 +125,8 @@ def applySeqSteps (revSteps : List SeqStep) (tail : Code) : Code :=
     | .bind x r => .bind x r acc
     | .reset s x c fs u => .reset s x c fs u acc
     | .reuse x s c args u => .reuse x s c args u acc
-    | .dropSlot s => .dropSlot s acc) tail
+    | .dropSlot s => .dropSlot s acc
+    | .ensureUnique dst src => .ensureUnique dst src acc) tail
 
 /-- Decode the flat step list of a `"seq"` node against `source` (tail-recursive, O(1) stack). -/
 def decodeSeqStepsAux (ctors : List Lam.CtorInfo) :
@@ -131,6 +136,8 @@ def decodeSeqStepsAux (ctors : List Lam.CtorInfo) :
     match step, source with
     | .str "bind", .bind x r next =>
       decodeSeqStepsAux ctors rest next (.bind x r :: acc)
+    | .str "ensureUnique", .bind dst (.arg (.var src)) next =>
+      decodeSeqStepsAux ctors rest next (.ensureUnique dst src :: acc)
     | j, source => do
       match ← getArr j, source with
       | [.str "act", a], source =>
@@ -193,6 +200,8 @@ def code? (ctors : List Lam.CtorInfo := []) : Nat → Json → Fir.Code → Exce
     | [.str "dropSlot", sJ, kJ], source => do
       let s ← sJ.getNat?
       return .dropSlot s (← code? ctors fuel kJ source)
+    | [.str "ensureUnique", kJ], .bind dst (.arg (.var src)) next =>
+      return .ensureUnique dst src (← code? ctors fuel kJ next)
     | [.str "join", captured, b, k], .jp label params rec body next =>
       return .jp label params (← nats captured) rec (← code? ctors fuel b body) (← code? ctors fuel k next)
     | [.str "jump"], .jmp j as => return .jmp j as
@@ -235,7 +244,8 @@ def codeExceedsDepth (b : Nat) : Code → Bool
     | 0 => true
     | b' + 1 =>
       match c with
-      | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k =>
+      | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k
+      | .ensureUnique _ _ k =>
         codeExceedsDepth b' k
       | .jp _ _ _ _ body k => codeExceedsDepth b' body || codeExceedsDepth b' k
       | .case _ alts dflt => altsExceedDepth b' alts || optExceedsDepth b' dflt
@@ -411,6 +421,7 @@ def capturedCode (Δ : Src.NatMap Nat) (acc : Nat) : Code → Nat
   | .reset _ _ _ _ _ k => capturedCode Δ acc k
   | .reuse _ _ _ _ _ k => capturedCode Δ acc k
   | .dropSlot _ k => capturedCode Δ acc k
+  | .ensureUnique _ _ k => capturedCode Δ acc k
   | .jp j _ captured rec body k =>
     let n := captured.length
     capturedCode (Δ.insert j n) (capturedCode (if rec then Δ.insert j n else Δ) (acc + n) body) k

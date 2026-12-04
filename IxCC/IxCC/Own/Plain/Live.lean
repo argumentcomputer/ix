@@ -1,4 +1,6 @@
 import IxCC.Own.Plain.Owned
+import IxCC.Own.Plain.PreLoopAlias
+import IxCC.Fir.ShapeInfer
 
 /-! # Liveness-based plain-RC ownership producer (untrusted)
 
@@ -822,16 +824,17 @@ def canBorrowProj (owned : VSet) (x : Var) : ACode → Bool
   | _ => false
 
 mutual
-def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VSet) : ACode → Code
+def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VSet)
+    (ensureVars : VSet := .leaf) : ACode → Code
   | .bind x r k liveK =>
     match r with
     | .proj y _ _ =>
       if imm.contains y then
-        .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw k)
+        .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw ensureVars k)
       else if pbrw.contains y then
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned' := VSet.inter owned liveK
-        .bind x r (actionPrefix (decs dead) (placeWith borrows Δ owned' imm (Src.NatSet.insert pbrw x) k))
+        .bind x r (actionPrefix (decs dead) (placeWith borrows Δ owned' imm (Src.NatSet.insert pbrw x) ensureVars k))
       else
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let (owned, incs) :=
@@ -839,7 +842,7 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
             (Src.NatSet.insert owned x, [Action.inc x 1])
           else (owned, [])
         let owned' := VSet.inter owned liveK
-        .bind x r (actionPrefix (incs ++ decs dead) (placeWith borrows Δ owned' imm pbrw k))
+        .bind x r (actionPrefix (incs ++ decs dead) (placeWith borrows Δ owned' imm pbrw ensureVars k))
     | .prim (.arr op) args =>
       let sig := arrSig op
       let consumeArgs := selectArrUse .consume sig.args args
@@ -854,44 +857,50 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
       | .imm =>
         actionPrefix (decs deadBefore ++ incs)
           (.bind x r (actionPrefix (decs deadAfter)
-            (placeWith borrows Δ ownedKeep (Src.NatSet.insert imm x) pbrw k)))
+            (placeWith borrows Δ ownedKeep (Src.NatSet.insert imm x) pbrw ensureVars k)))
       | .fresh _ =>
         let (ownedNext, post) :=
           if liveK.contains x then (Src.NatSet.insert ownedKeep x, decs deadAfter)
           else (ownedKeep, Action.dec x :: decs deadAfter)
         actionPrefix (decs deadBefore ++ incs)
-          (.bind x r (actionPrefix post (placeWith borrows Δ ownedNext imm pbrw k)))
+          (.bind x r (actionPrefix post (placeWith borrows Δ ownedNext imm pbrw ensureVars k)))
       | .borrowed _ =>
         let (ownedNext, post) :=
           if liveK.contains x && !(deadAfter.isEmpty && canBorrowProj ownedKeep x k) then
             (Src.NatSet.insert ownedKeep x, Action.inc x 1 :: decs deadAfter)
           else (ownedKeep, decs deadAfter)
         actionPrefix (decs deadBefore ++ incs)
-          (.bind x r (actionPrefix post (placeWith borrows Δ ownedNext imm pbrw k)))
+          (.bind x r (actionPrefix post (placeWith borrows Δ ownedNext imm pbrw ensureVars k)))
     | .prim op args =>
       let (owned, imm) := applyPrimImm (primImmArgs op args.length) args (owned, imm)
       let imm := Src.NatSet.insert imm x
       let dead := VSet.toSortedVars (VSet.diff owned liveK)
       let owned' := VSet.inter owned liveK
-      .bind x r (actionPrefix (decs dead) (placeWith borrows Δ owned' imm pbrw k))
+      .bind x r (actionPrefix (decs dead) (placeWith borrows Δ owned' imm pbrw ensureVars k))
     | .arg (.var y) =>
       if imm.contains y then
-        .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw k)
+        .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw ensureVars k)
+      else if ensureVars.contains x && liveK.contains x then
+        let (incs, owned1) := consume owned imm liveK [.var y]
+        let dead := VSet.toSortedVars (VSet.diff owned1 liveK)
+        let owned2 := Src.NatSet.insert (VSet.inter owned1 liveK) x
+        actionPrefix (decs dead ++ incs)
+          (.ensureUnique x y (placeWith borrows Δ owned2 imm pbrw ensureVars k))
       else if !owned.contains y && pbrw.contains y then
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
         let owned' := VSet.inter owned liveK
-        .bind x r (actionPrefix (decs dead) (placeWith borrows Δ owned' imm (Src.NatSet.insert pbrw x) k))
+        .bind x r (actionPrefix (decs dead) (placeWith borrows Δ owned' imm (Src.NatSet.insert pbrw x) ensureVars k))
       else
         let (incs, owned) := consume owned imm liveK [.var y]
         let (owned, post) :=
           if liveK.contains x then (Src.NatSet.insert owned x, [])
           else (owned, [Action.dec x])
-        actionPrefix incs (.bind x r (actionPrefix post (placeWith borrows Δ owned imm pbrw k)))
+        actionPrefix incs (.bind x r (actionPrefix post (placeWith borrows Δ owned imm pbrw ensureVars k)))
     | .arg _ =>
-      .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw k)
+      .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw ensureVars k)
     | .ctor c args =>
       if c.arity == 0 then
-        .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw k)
+        .bind x r (placeWith borrows Δ owned (Src.NatSet.insert imm x) pbrw ensureVars k)
       else
         let (incs, owned) := consume owned imm liveK args
         let dead := VSet.toSortedVars (VSet.diff owned liveK)
@@ -899,7 +908,7 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
         let (owned, post) :=
           if liveK.contains x then (Src.NatSet.insert owned x, [])
           else (owned, [Action.dec x])
-        actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post (placeWith borrows Δ owned imm pbrw k)))
+        actionPrefix (decs dead ++ incs) (.bind x r (actionPrefix post (placeWith borrows Δ owned imm pbrw ensureVars k)))
     | .call f args =>
       let bs := borrows.getD f []
       let ownedArgs := selectOwnedArgs bs args
@@ -913,7 +922,7 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
       let (ownedFinal, post) :=
         if liveK.contains x then (Src.NatSet.insert ownedAfterCall x, decs deadAfter)
         else (ownedAfterCall, Action.dec x :: decs deadAfter)
-      actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post (placeWith borrows Δ ownedFinal imm pbrw k)))
+      actionPrefix (decs deadBefore ++ incs) (.bind x r (actionPrefix post (placeWith borrows Δ ownedFinal imm pbrw ensureVars k)))
   | .jp j ps rec body k captured liveBody liveK =>
     let captured := captured.filter (fun c => !imm.contains c && !pbrw.contains c)
     let capturedSet := VSet.ofVars captured
@@ -921,10 +930,10 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
     let deadBody := VSet.toSortedVars (VSet.diff ownedBody liveBody)
     let ownedBody' := VSet.inter ownedBody liveBody
     let Δbody := if rec then Δ.insert j capturedSet else Δ
-    let bodyCode := actionPrefix (decs deadBody) (placeWith borrows Δbody ownedBody' imm pbrw body)
+    let bodyCode := actionPrefix (decs deadBody) (placeWith borrows Δbody ownedBody' imm pbrw ensureVars body)
     let deadK := VSet.toSortedVars (VSet.diff owned liveK)
     let ownedK := VSet.inter owned liveK
-    let kCode := actionPrefix (decs deadK) (placeWith borrows (Δ.insert j capturedSet) ownedK imm pbrw k)
+    let kCode := actionPrefix (decs deadK) (placeWith borrows (Δ.insert j capturedSet) ownedK imm pbrw ensureVars k)
     .jp j ps captured rec bodyCode kCode
   | .jmp j args =>
     let keep := Δ.getD j .leaf
@@ -932,7 +941,8 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
     let dead := VSet.toSortedVars (VSet.diff owned keep)
     actionPrefix (incs ++ decs dead) (.jmp j args)
   | .case x alts d =>
-    .case x (placeAltsWith borrows Δ owned imm pbrw alts) (placeOptWith borrows Δ owned imm pbrw d)
+    .case x (placeAltsWith borrows Δ owned imm pbrw ensureVars alts)
+      (placeOptWith borrows Δ owned imm pbrw ensureVars d)
   | .ret a =>
     let (incs, owned) := consume owned imm .leaf [a]
     actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.ret a)
@@ -943,32 +953,32 @@ def placeWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VS
     actionPrefix (incs ++ decs (VSet.toSortedVars owned)) (.tcall f args)
   | .trap => .trap
 
-def placeAltsWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VSet) :
-    List AAlt → List Alt
+def placeAltsWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VSet)
+    (ensureVars : VSet := .leaf) : List AAlt → List Alt
   | [] => []
   | .mk key ab lb :: rest =>
     let dead := VSet.toSortedVars (VSet.diff owned lb)
     let owned' := VSet.inter owned lb
-    .mk key (actionPrefix (decs dead) (placeWith borrows Δ owned' imm pbrw ab)) ::
-      placeAltsWith borrows Δ owned imm pbrw rest
+    .mk key (actionPrefix (decs dead) (placeWith borrows Δ owned' imm pbrw ensureVars ab)) ::
+      placeAltsWith borrows Δ owned imm pbrw ensureVars rest
 
-def placeOptWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VSet) :
-    Option (ACode × VSet) → Option Code
+def placeOptWith (borrows : BorrowSigs) (Δ : Src.NatMap VSet) (owned imm pbrw : VSet)
+    (ensureVars : VSet := .leaf) : Option (ACode × VSet) → Option Code
   | none => none
   | some (ad, ld) =>
     let dead := VSet.toSortedVars (VSet.diff owned ld)
     let owned' := VSet.inter owned ld
-    some (actionPrefix (decs dead) (placeWith borrows Δ owned' imm pbrw ad))
+    some (actionPrefix (decs dead) (placeWith borrows Δ owned' imm pbrw ensureVars ad))
 end
 
 /-- Place `inc`/`dec` on one pre-annotated FIR function body using liveness and interprocedural borrow masks. -/
 def liveBodyWithAnnotated (borrows : BorrowSigs) (selfBorrows : List Bool) (params : List Var)
-    (ab : ACode) (lb : VSet) : Code :=
+    (ab : ACode) (lb : VSet) (ensureVars : VSet := .leaf) : Code :=
   let owned := VSet.ofVars (Ctx.entryOwned params selfBorrows)
   let pbrw := VSet.ofVars (Ctx.entryBorrowed params selfBorrows)
   let dead := VSet.toSortedVars (VSet.diff owned lb)
   let owned' := VSet.inter owned lb
-  actionPrefix (decs dead) (placeWith borrows .leaf owned' .leaf pbrw ab)
+  actionPrefix (decs dead) (placeWith borrows .leaf owned' .leaf pbrw ensureVars ab)
 
 /-- Place `inc`/`dec` on one FIR function body using liveness and interprocedural borrow masks. -/
 def liveBodyWith (borrows : BorrowSigs) (selfBorrows : List Bool) (params : List Var)
@@ -1026,16 +1036,65 @@ def checkCallArgsUniq (borrows : BorrowSigs) (g : FunId) (imm uniq : VSet)
   (st'.1, st'.2, uniq')
 
 mutual
-/-- One pass over annotated `ACode` refining `uniqs` (`@unique` params and `retUnique`). -/
-def refineUniqCode (borrows : BorrowSigs) (arrUniqueOk : Bool) (f : FunId) (imm uniq : VSet)
-    (st : UniqSigs × Bool) : ACode → UniqSigs × Bool
+/-- Seed every `.jp j ps` in `ACode` with optimistic all-`true` `@unique` parameter masks. -/
+def seedACodeJUniq (acc : JUniq) : ACode → JUniq
+  | .bind _ _ k _ => seedACodeJUniq acc k
+  | .jp j ps _ body k _ _ _ =>
+    let acc1 := acc.insert j (List.replicate ps.length true)
+    seedACodeJUniq (seedACodeJUniq acc1 body) k
+  | .case _ alts d => seedACodeJUniqOpt (seedACodeJUniqAlts acc alts) d
+  | .jmp .. | .ret .. | .tcall .. | .trap => acc
+
+def seedACodeJUniqAlts (acc : JUniq) : List AAlt → JUniq
+  | [] => acc
+  | .mk _ ab _ :: rest => seedACodeJUniqAlts (seedACodeJUniq acc ab) rest
+
+def seedACodeJUniqOpt (acc : JUniq) : Option (ACode × VSet) → JUniq
+  | none => acc
+  | some (ac, _) => seedACodeJUniq acc ac
+end
+
+/-- Clear join-parameter `@unique` bit `idx` of join `j` in `ju` if currently `true`. -/
+def clearJoinParamUniq (ju : JUniq) (j : JoinId) (idx : Nat) : JUniq × Bool :=
+  let us := ju.getD j []
+  if us.getD idx false then
+    (ju.insert j (us.set idx false), true)
+  else (ju, false)
+
+/-- Check `.jmp j args` against join `j`'s `@unique` mask in `ju`, clearing any position jumped
+to with a non-unique, duplicated, or captured variable. -/
+def checkJmpArgsUniq (imm uniq : VSet) (captured : List Var) (j : JoinId) (args : List Arg)
+    (ju : JUniq) : JUniq × Bool :=
+  let us := ju.getD j []
+  if us.isEmpty then (ju, false)
+  else
+    let capSet := VSet.ofVars captured
+    let counts := countNonImmArgs imm args
+    args.zipIdx.foldl (fun (acc : JUniq × Bool) (a, idx) =>
+      match a with
+      | .var v =>
+        if imm.contains v then acc
+        else
+          let ok := uniq.contains v && counts.getD v 0 == 1 && !capSet.contains v
+          if !ok then
+            let (ju', ch) := clearJoinParamUniq acc.1 j idx
+            (ju', acc.2 || ch)
+          else acc
+      | _ => acc) (ju, false)
+
+mutual
+/-- One pass over annotated `ACode` refining `uniqs` (`@unique` params, `retUnique`, and
+per-function join-point `@unique` masks `ju`). -/
+def refineUniqCodeJ (borrows : BorrowSigs) (arrUniqueOk : Bool) (f : FunId)
+    (jCaps : Src.NatMap (List Var)) (ensureVars : VSet) (imm uniq : VSet)
+    (st : UniqSigs × JUniq × Bool) : ACode → UniqSigs × JUniq × Bool
   | .bind x r k liveK =>
     match r with
     | .proj y _ _ =>
       if imm.contains y then
-        refineUniqCode borrows arrUniqueOk f (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) st k
+        refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) st k
       else
-        refineUniqCode borrows arrUniqueOk f imm uniq st k
+        refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq st k
     | .prim (.arr op) args =>
       let sig := arrSig op
       let consumeArgs := selectArrUse .consume sig.args args
@@ -1045,42 +1104,50 @@ def refineUniqCode (borrows : BorrowSigs) (arrUniqueOk : Bool) (f : FunId) (imm 
         | .fresh true =>
           if arrUniqueOk then (imm, Src.NatSet.insert uniq1 x) else (imm, uniq1)
         | .fresh false | .borrowed _ => (imm, uniq1)
-      refineUniqCode borrows arrUniqueOk f imm' uniq' st k
+      refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm' uniq' st k
     | .prim op args =>
       let imm' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args imm) x
       let uniq' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args uniq) x
-      refineUniqCode borrows arrUniqueOk f imm' uniq' st k
+      refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm' uniq' st k
     | .arg (.var y) =>
       if imm.contains y then
-        refineUniqCode borrows arrUniqueOk f (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) st k
+        refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) st k
+      else if ensureVars.contains x && liveK.contains x then
+        let uniq' := Src.NatSet.insert (VSet.eraseP uniq y) x
+        refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq' st k
       else if uniq.contains y && !liveK.contains y then
         let uniq' := Src.NatSet.insert (VSet.eraseP uniq y) x
-        refineUniqCode borrows arrUniqueOk f imm uniq' st k
+        refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq' st k
       else
-        refineUniqCode borrows arrUniqueOk f imm (VSet.eraseP uniq y) st k
+        refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm (VSet.eraseP uniq y) st k
     | .arg _ =>
-      refineUniqCode borrows arrUniqueOk f (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) st k
+      refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) st k
     | .ctor c args =>
       if c.arity == 0 then
-        refineUniqCode borrows arrUniqueOk f (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) st k
+        refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) st k
       else
         let uniq' := (argVars args).foldl (fun u v => VSet.eraseP u v) uniq
-        refineUniqCode borrows arrUniqueOk f imm (Src.NatSet.insert uniq' x) st k
+        refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm (Src.NatSet.insert uniq' x) st k
     | .call g args =>
       let bs := borrows.getD g []
       let borrowedArgs := selectBorrowedArgs bs args
       let keepAlive := VSet.union liveK (VSet.ofVars (argVars borrowedArgs))
-      let (m', ch', uniq') := checkCallArgsUniq borrows g imm uniq keepAlive args st
+      let (m', ch', uniq') := checkCallArgsUniq borrows g imm uniq keepAlive args (st.1, st.2.2)
       let calleeRetU := (m'.getD g ([], false)).2
       let uniq'' := if calleeRetU then Src.NatSet.insert uniq' x else uniq'
-      refineUniqCode borrows arrUniqueOk f imm uniq'' (m', ch') k
-  | .jp _ _ _ body k _ _ _ =>
-    let st := refineUniqCode borrows arrUniqueOk f imm imm st body
-    refineUniqCode borrows arrUniqueOk f imm uniq st k
-  | .jmp _ _ => st
+      refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq'' (m', st.2.1, ch') k
+  | .jp j ps _ body k captured _ _ =>
+    let jCaps' := jCaps.insert j captured
+    let jpUniq := VSet.ofVars (Ctx.entryUniqueParams ps (st.2.1.getD j []))
+    let bodyUniq := VSet.union imm jpUniq
+    let st1 := refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm bodyUniq st body
+    refineUniqCodeJ borrows arrUniqueOk f jCaps' ensureVars imm uniq st1 k
+  | .jmp j args =>
+    let (ju', ch) := checkJmpArgsUniq imm uniq (jCaps.getD j []) j args st.2.1
+    (st.1, ju', st.2.2 || ch)
   | .case _ alts d =>
-    let st := refineUniqAlts borrows arrUniqueOk f imm uniq st alts
-    refineUniqOpt borrows arrUniqueOk f imm uniq st d
+    let st1 := refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq st alts
+    refineUniqOptJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 d
   | .ret a =>
     let retU := (st.1.getD f ([], false)).2
     if retU then
@@ -1089,54 +1156,67 @@ def refineUniqCode (borrows : BorrowSigs) (arrUniqueOk : Bool) (f : FunId) (imm 
         if imm.contains y || uniq.contains y then st
         else
           let (m', ch) := clearRetUniq st.1 f
-          (m', st.2 || ch)
+          (m', st.2.1, st.2.2 || ch)
       | _ => st
     else st
   | .tcall g args =>
-    let (m', ch', _) := checkCallArgsUniq borrows g imm uniq .leaf args st
+    let (m', ch', _) := checkCallArgsUniq borrows g imm uniq .leaf args (st.1, st.2.2)
     let selfRetU := (m'.getD f ([], false)).2
     let calleeRetU := (m'.getD g ([], false)).2
     if selfRetU && !calleeRetU then
       let (m'', ch2) := clearRetUniq m' f
-      (m'', ch' || ch2)
-    else (m', ch')
+      (m'', st.2.1, ch' || ch2)
+    else (m', st.2.1, ch')
   | .trap => st
 
-def refineUniqAlts (borrows : BorrowSigs) (arrUniqueOk : Bool) (f : FunId) (imm uniq : VSet)
-    (st : UniqSigs × Bool) : List AAlt → UniqSigs × Bool
+def refineUniqAltsJ (borrows : BorrowSigs) (arrUniqueOk : Bool) (f : FunId)
+    (jCaps : Src.NatMap (List Var)) (ensureVars : VSet) (imm uniq : VSet)
+    (st : UniqSigs × JUniq × Bool) : List AAlt → UniqSigs × JUniq × Bool
   | [] => st
   | .mk _ ab _ :: rest =>
-    let st := refineUniqCode borrows arrUniqueOk f imm uniq st ab
-    refineUniqAlts borrows arrUniqueOk f imm uniq st rest
+    let st1 := refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq st ab
+    refineUniqAltsJ borrows arrUniqueOk f jCaps ensureVars imm uniq st1 rest
 
-def refineUniqOpt (borrows : BorrowSigs) (arrUniqueOk : Bool) (f : FunId) (imm uniq : VSet)
-    (st : UniqSigs × Bool) : Option (ACode × VSet) → UniqSigs × Bool
+def refineUniqOptJ (borrows : BorrowSigs) (arrUniqueOk : Bool) (f : FunId)
+    (jCaps : Src.NatMap (List Var)) (ensureVars : VSet) (imm uniq : VSet)
+    (st : UniqSigs × JUniq × Bool) : Option (ACode × VSet) → UniqSigs × JUniq × Bool
   | none => st
-  | some (ac, _) => refineUniqCode borrows arrUniqueOk f imm uniq st ac
+  | some (ac, _) => refineUniqCodeJ borrows arrUniqueOk f jCaps ensureVars imm uniq st ac
 end
 
-def refineUniqPass (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)
-    (uniqs : UniqSigs) : UniqSigs × Bool :=
+def refineUniqPassJ (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)
+    (ensureMap : Src.NatMap VSet) (uniqs : UniqSigs) (jMaps : Src.NatMap JUniq) :
+    UniqSigs × Src.NatMap JUniq × Bool :=
   let arrUniqueOk := ctor0Valid F.ctors (Fir.arrInfo 0)
-  (List.range F.size).foldl (fun st f =>
+  (List.range F.size).foldl (fun (uAcc, jmAcc, chAcc) f =>
     match F.fun? f, annotated.get? f with
     | some fd, some ab =>
       let bs := borrows.getD f []
-      let us := (st.1.getD f ([], false)).1
+      let us := (uAcc.getD f ([], false)).1
       let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
-      refineUniqCode borrows arrUniqueOk f .leaf initUniq st ab
-    | _, _ => st) (uniqs, false)
+      let ju0 := jmAcc.getD f .leaf
+      let ev := ensureMap.getD f .leaf
+      let (u', ju', ch') := refineUniqCodeJ borrows arrUniqueOk f .leaf ev .leaf initUniq (uAcc, ju0, chAcc) ab
+      (u', jmAcc.insert f ju', ch')
+    | _, _ => (uAcc, jmAcc, chAcc)) (uniqs, jMaps, false)
 
-def uniqFixLoop (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode) :
-    Nat → UniqSigs → UniqSigs
-  | 0, uniqs => uniqs
-  | fuel + 1, uniqs =>
-    let (uniqs', changed) := refineUniqPass F borrows annotated uniqs
-    if changed then uniqFixLoop F borrows annotated fuel uniqs' else uniqs'
+def uniqFixLoopJFull (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)
+    (ensureMap : Src.NatMap VSet) :
+    Nat → UniqSigs → Src.NatMap JUniq → UniqSigs × Src.NatMap JUniq
+  | 0, uniqs, jMaps => (uniqs, jMaps)
+  | fuel + 1, uniqs, jMaps =>
+    let (uniqs', jMaps', changed) := refineUniqPassJ F borrows annotated ensureMap uniqs jMaps
+    if changed then uniqFixLoopJFull F borrows annotated ensureMap fuel uniqs' jMaps' else (uniqs', jMaps')
 
-/-- Total fuel-bounded interprocedural `@unique` parameter and return uniqueness inference.
-Exported functions never assume `@unique` parameters; `@borrowed` parameters are never `@unique`. -/
-def inferUniqs (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode) : UniqSigs :=
+def uniqFixLoopJ (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)
+    (ensureMap : Src.NatMap VSet) (fuel : Nat) (uniqs : UniqSigs) (jMaps : Src.NatMap JUniq) : UniqSigs :=
+  (uniqFixLoopJFull F borrows annotated ensureMap fuel uniqs jMaps).1
+
+/-- Total fuel-bounded interprocedural `@unique` parameter, return, and per-function join-point
+uniqueness inference. -/
+def inferUniqsWithJ (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)
+    (useJoinUniq : Bool := true) (ensureMap : Src.NatMap VSet := .leaf) :
+    UniqSigs × Src.NatMap JUniq :=
   let expSet := VSet.ofVars F.exports
   let init : UniqSigs := (List.range F.size).foldl (fun m f =>
     match F.fun? f with
@@ -1147,7 +1227,18 @@ def inferUniqs (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap 
       let us := (List.range fd.params.length).map fun i =>
         if isExp then false else !(bs.getD i false)
       m.insert f (us, true)) .leaf
-  uniqFixLoop F borrows annotated 64 init
+  let initJ : Src.NatMap JUniq :=
+    if useJoinUniq then annotated.map fun ab => seedACodeJUniq .leaf ab
+    else .leaf
+  uniqFixLoopJFull F borrows annotated ensureMap 64 init initJ
+
+/-- Total fuel-bounded interprocedural `@unique` parameter and return uniqueness inference.
+When `useJoinUniq = true`, also propagates `@unique` through `jp`/`jmp` join parameters
+(including recursive `for`-loops). Exported functions never assume `@unique` parameters;
+`@borrowed` parameters are never `@unique`. -/
+def inferUniqs (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)
+    (useJoinUniq : Bool := true) (ensureMap : Src.NatMap VSet := .leaf) : UniqSigs :=
+  (inferUniqsWithJ F borrows annotated useJoinUniq ensureMap).1
 
 mutual
 /-- Whether `ab` contains a heap `.ctor` of size class `cls` (without entering a `.jp` body). -/
@@ -1529,6 +1620,8 @@ def renameSlot (oldS newS : Nat) : Code → Code
     .reuse x (if s == oldS then newS else s) c args u (renameSlot oldS newS k)
   | .dropSlot s k =>
     .dropSlot (if s == oldS then newS else s) (renameSlot oldS newS k)
+  | .ensureUnique dst src k =>
+    .ensureUnique dst src (renameSlot oldS newS k)
   | .jp j ps cap rec b k =>
     .jp j ps cap rec (renameSlot oldS newS b) (renameSlot oldS newS k)
   | .case x alts dflt =>
@@ -1619,6 +1712,9 @@ def sinkResetsAux : Code → Nat → Code × Nat
   | .dropSlot s k, ns =>
     let (k', ns') := sinkResetsAux k ns
     (.dropSlot s k', ns')
+  | .ensureUnique dst src k, ns =>
+    let (k', ns') := sinkResetsAux k ns
+    (.ensureUnique dst src k', ns')
   | .jp j ps cap rec b k, ns =>
     let (b', ns1) := sinkResetsAux b ns
     let (k', ns2) := sinkResetsAux k ns1
@@ -1671,19 +1767,237 @@ def liveMapFull (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
     liveBodyFull F.ctors F.known borrows uniqs bs us (fd.params.map (·.1)) ab lb) 0 1 F.funs
   (bodies, borrows, uniqs)
 
+/-- Check whether `dst` and `src` have statically certified `.arr _ _` shapes with matching
+`ElemKind` under `fs` (exact match with `Cfg.Rc.ArrayNative`'s fail-closed `ensureUnique` gate). -/
+private def sameArrShape (fs : Fir.Shape.FunShapes) (dst src : Var) : Bool :=
+  match fs.var src, fs.var dst with
+  | .arr es _, .arr ed _ => es.elemKind == ed.elemKind
+  | _, _ => false
+
+private def addMaskedVars (mask : List Bool) (args : List Arg) (acc : VSet) : VSet :=
+  match mask, args with
+  | true :: ms, .var v :: as => addMaskedVars ms as (Src.NatSet.insert acc v)
+  | _ :: ms, _ :: as => addMaskedVars ms as acc
+  | _, _ => acc
+
+private def addMaskedVarsIf (mask : List Bool) (args : List Arg) (keep : VSet) (acc : VSet) : VSet :=
+  match mask, args with
+  | true :: ms, .var v :: as =>
+    addMaskedVarsIf ms as keep (if keep.contains v then Src.NatSet.insert acc v else acc)
+  | _ :: ms, _ :: as => addMaskedVarsIf ms as keep acc
+  | _, _ => acc
+
+mutual
+/-- Collect variables passed at `arrSet`-mutated argument positions of non-recursive entries to
+recursive `jp` loops, non-self calls to mutating functions, and self calls passing a `.proj`-derived
+alias (inserted by `PreLoopAlias`). -/
+private def collectMutEntryArgs (selfFn : FunId) (selfMut : Src.NatMap (List Bool))
+    (jMut : Src.NatMap (List Bool)) (activeRec projVars projAlias : VSet) (acc : VSet) : Fir.Code → VSet
+  | .bind x (.call g args) k =>
+    let acc1 :=
+      if g == selfFn then addMaskedVarsIf (selfMut.getD g []) args projAlias acc
+      else addMaskedVars (selfMut.getD g []) args acc
+    collectMutEntryArgs selfFn selfMut jMut activeRec
+      (VSet.eraseP projVars x) (VSet.eraseP projAlias x) acc1 k
+  | .bind x (.proj _ _ _) k =>
+    collectMutEntryArgs selfFn selfMut jMut activeRec
+      (Src.NatSet.insert projVars x) (VSet.eraseP projAlias x) acc k
+  | .bind x (.arg (.var y)) k =>
+    let pv' := if projVars.contains y then Src.NatSet.insert projVars x else VSet.eraseP projVars x
+    let pa' := if projVars.contains y then Src.NatSet.insert projAlias x else VSet.eraseP projAlias x
+    collectMutEntryArgs selfFn selfMut jMut activeRec pv' pa' acc k
+  | .bind x _ k =>
+    collectMutEntryArgs selfFn selfMut jMut activeRec
+      (VSet.eraseP projVars x) (VSet.eraseP projAlias x) acc k
+  | .jp j ps rec body k =>
+    let jMut1 :=
+      if rec then
+        let mb := PreLoopAlias.mutVarsCode selfMut .leaf body
+        jMut.insert j (ps.map fun p => mb.contains p)
+      else jMut
+    let active1 := if rec then Src.NatSet.insert activeRec j else activeRec
+    let pvB := ps.foldl (fun s p => VSet.eraseP s p) projVars
+    let paB := ps.foldl (fun s p => VSet.eraseP s p) projAlias
+    let acc1 := collectMutEntryArgs selfFn selfMut jMut1 active1 pvB paB acc body
+    collectMutEntryArgs selfFn selfMut jMut1 activeRec projVars projAlias acc1 k
+  | .jmp j args =>
+    if activeRec.contains j then acc
+    else addMaskedVars (jMut.getD j []) args acc
+  | .case _ alts d =>
+    let acc1 := collectMutEntryArgsAlts selfFn selfMut jMut activeRec projVars projAlias acc alts
+    collectMutEntryArgsOpt selfFn selfMut jMut activeRec projVars projAlias acc1 d
+  | .tcall g args =>
+    if g == selfFn then addMaskedVarsIf (selfMut.getD g []) args projAlias acc
+    else addMaskedVars (selfMut.getD g []) args acc
+  | .ret _ | .trap => acc
+
+private def collectMutEntryArgsAlts (selfFn : FunId) (selfMut : Src.NatMap (List Bool))
+    (jMut : Src.NatMap (List Bool)) (activeRec projVars projAlias : VSet) (acc : VSet) :
+    List Fir.Alt → VSet
+  | [] => acc
+  | .mk _ b :: rest =>
+    collectMutEntryArgsAlts selfFn selfMut jMut activeRec projVars projAlias
+      (collectMutEntryArgs selfFn selfMut jMut activeRec projVars projAlias acc b) rest
+
+private def collectMutEntryArgsOpt (selfFn : FunId) (selfMut : Src.NatMap (List Bool))
+    (jMut : Src.NatMap (List Bool)) (activeRec projVars projAlias : VSet) (acc : VSet) :
+    Option Fir.Code → VSet
+  | none => acc
+  | some c => collectMutEntryArgs selfFn selfMut jMut activeRec projVars projAlias acc c
+end
+
+mutual
+/-- Filter `mutArgs` to SSA alias bindings `.bind x (.arg (.var y)) k` whose `x` and `y` both
+have statically certified matching `.arr _ _` shapes under `fs`. -/
+private def collectAliasEnsure (fs : Fir.Shape.FunShapes) (mutArgs : VSet) (acc : VSet) :
+    Fir.Code → VSet
+  | .bind x (.arg (.var y)) k =>
+    let acc1 := if mutArgs.contains x && sameArrShape fs x y then Src.NatSet.insert acc x else acc
+    collectAliasEnsure fs mutArgs acc1 k
+  | .bind _ _ k => collectAliasEnsure fs mutArgs acc k
+  | .jp _ _ _ body k => collectAliasEnsure fs mutArgs (collectAliasEnsure fs mutArgs acc body) k
+  | .case _ alts d =>
+    collectAliasEnsureOpt fs mutArgs (collectAliasEnsureAlts fs mutArgs acc alts) d
+  | .jmp .. | .ret .. | .tcall .. | .trap => acc
+
+private def collectAliasEnsureAlts (fs : Fir.Shape.FunShapes) (mutArgs : VSet) (acc : VSet) :
+    List Fir.Alt → VSet
+  | [] => acc
+  | .mk _ b :: rest => collectAliasEnsureAlts fs mutArgs (collectAliasEnsure fs mutArgs acc b) rest
+
+private def collectAliasEnsureOpt (fs : Fir.Shape.FunShapes) (mutArgs : VSet) (acc : VSet) :
+    Option Fir.Code → VSet
+  | none => acc
+  | some c => collectAliasEnsure fs mutArgs acc c
+end
+
+/-- Identify pre-loop / pre-mutating-call SSA alias bindings (`PreLoopAlias`) eligible for
+`.ensureUnique dst src` emission across `F`: requires `ctor0Valid` on empty arrays and static
+`.arr` shape agreement. -/
+def collectEnsureVars (F : Fir.Program) : Src.NatMap VSet :=
+  if !ctor0Valid F.ctors (Fir.arrInfo 0) then .leaf
+  else
+    let (cert, _) := Fir.ShapeInfer.run F
+    let selfMut := PreLoopAlias.programMutMasks F
+    mapWithKeyAux (fun f fd =>
+      let mutArgs := collectMutEntryArgs f selfMut .leaf .leaf .leaf .leaf .leaf fd.body
+      collectAliasEnsure (cert.fn f) mutArgs .leaf fd.body) 0 1 F.funs
+
+mutual
+/-- Prune candidate `.ensureUnique x y` bindings whose source `y` is already statically `@unique`
+and dead after `x := y` (so a zero-cost plain move `.bind x (.arg (.var y))` preserves `@unique`). -/
+private def pruneEnsureCode (arrUniqueOk : Bool) (uniqs : UniqSigs) (ju : JUniq)
+    (ensureVars : VSet) (imm uniq kept : VSet) : ACode → VSet
+  | .bind x r k liveK =>
+    match r with
+    | .proj y _ _ =>
+      if imm.contains y then
+        pruneEnsureCode arrUniqueOk uniqs ju ensureVars
+          (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) kept k
+      else
+        pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm uniq kept k
+    | .prim (.arr op) args =>
+      let sig := arrSig op
+      let consumeArgs := selectArrUse .consume sig.args args
+      let uniq1 := (argVars consumeArgs).foldl (fun u v => VSet.eraseP u v) uniq
+      let (imm', uniq') := match sig.result with
+        | .imm => (Src.NatSet.insert imm x, Src.NatSet.insert uniq1 x)
+        | .fresh true =>
+          if arrUniqueOk then (imm, Src.NatSet.insert uniq1 x) else (imm, uniq1)
+        | .fresh false | .borrowed _ => (imm, uniq1)
+      pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm' uniq' kept k
+    | .prim op args =>
+      let imm' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args imm) x
+      let uniq' := Src.NatSet.insert (addPrimImm (primImmArgs op args.length) args uniq) x
+      pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm' uniq' kept k
+    | .arg (.var y) =>
+      if imm.contains y then
+        pruneEnsureCode arrUniqueOk uniqs ju ensureVars
+          (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) kept k
+      else if ensureVars.contains x && liveK.contains x then
+        let kept' := if uniq.contains y && !liveK.contains y then kept else Src.NatSet.insert kept x
+        let uniq' := Src.NatSet.insert (VSet.eraseP uniq y) x
+        pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm uniq' kept' k
+      else if uniq.contains y && !liveK.contains y then
+        let uniq' := Src.NatSet.insert (VSet.eraseP uniq y) x
+        pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm uniq' kept k
+      else
+        pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm (VSet.eraseP uniq y) kept k
+    | .arg _ =>
+      pruneEnsureCode arrUniqueOk uniqs ju ensureVars
+        (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) kept k
+    | .ctor c args =>
+      if c.arity == 0 then
+        pruneEnsureCode arrUniqueOk uniqs ju ensureVars
+          (Src.NatSet.insert imm x) (Src.NatSet.insert uniq x) kept k
+      else
+        let uniq' := (argVars args).foldl (fun u v => VSet.eraseP u v) uniq
+        pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm (Src.NatSet.insert uniq' x) kept k
+    | .call g args =>
+      let uniq1 := (argVars args).foldl (fun u v => VSet.eraseP u v) uniq
+      let calleeRetU := (uniqs.getD g ([], false)).2
+      let uniq2 := if calleeRetU then Src.NatSet.insert uniq1 x else uniq1
+      pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm uniq2 kept k
+  | .jp j ps _ body k _ _ _ =>
+    let jpUniq := VSet.ofVars (Ctx.entryUniqueParams ps (ju.getD j []))
+    let bodyUniq := VSet.union imm jpUniq
+    let kept1 := pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm bodyUniq kept body
+    pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm uniq kept1 k
+  | .case _ alts d =>
+    let kept1 := pruneEnsureAlts arrUniqueOk uniqs ju ensureVars imm uniq kept alts
+    pruneEnsureOpt arrUniqueOk uniqs ju ensureVars imm uniq kept1 d
+  | .jmp .. | .ret .. | .tcall .. | .trap => kept
+
+private def pruneEnsureAlts (arrUniqueOk : Bool) (uniqs : UniqSigs) (ju : JUniq)
+    (ensureVars : VSet) (imm uniq kept : VSet) : List AAlt → VSet
+  | [] => kept
+  | .mk _ ab _ :: rest =>
+    let kept1 := pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm uniq kept ab
+    pruneEnsureAlts arrUniqueOk uniqs ju ensureVars imm uniq kept1 rest
+
+private def pruneEnsureOpt (arrUniqueOk : Bool) (uniqs : UniqSigs) (ju : JUniq)
+    (ensureVars : VSet) (imm uniq kept : VSet) : Option (ACode × VSet) → VSet
+  | none => kept
+  | some (ac, _) => pruneEnsureCode arrUniqueOk uniqs ju ensureVars imm uniq kept ac
+end
+
+/-- Prune redundant `.ensureUnique` candidates across `F` whenever their source is already
+statically `@unique` and moved (zero runtime cost). -/
+def pruneEnsureMap (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode)
+    (uniqs : UniqSigs) (jMaps : Src.NatMap JUniq) (ensureMap : Src.NatMap VSet) : Src.NatMap VSet :=
+  let arrUniqueOk := ctor0Valid F.ctors (Fir.arrInfo 0)
+  mapWithKeyAux (fun f fd =>
+    let ev := ensureMap.getD f .leaf
+    if VSet.isEmpty ev then .leaf
+    else match annotated.get? f with
+    | none => .leaf
+    | some ab =>
+      let bs := borrows.getD f []
+      let us := (uniqs.getD f ([], false)).1
+      let initUniq := VSet.ofVars (Ctx.entryUnique (fd.params.map (·.1)) bs us)
+      let ju := jMaps.getD f .leaf
+      pruneEnsureCode arrUniqueOk uniqs ju ev .leaf initUniq .leaf ab) 0 1 F.funs
+
 /-- Array-aware ownership producer: backwards liveness + interprocedural `@borrowed` +
-interprocedural `@unique` + epoch-borrowed `arrGet`, without `reset`/`reuse` markers
-(admitted directly by `Cfg.Rc.ArrayNative` / `Cfg.Rc.ArrayInline`). -/
+interprocedural & join-point `@unique` + pruned pre-loop `ensureUnique` + epoch-borrowed `arrGet`,
+without `reset`/`reuse` markers (admitted directly by `Cfg.Rc.ArrayNative` / `Cfg.Rc.ArrayInline`). -/
 def liveMapArr (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
   let borrows := inferBorrowsWith F false
   let annotatedPairs : Src.NatMap (ACode × VSet) := F.funs.map fun fd => annotate .leaf fd.body
   let annotatedBodies : Src.NatMap ACode := annotatedPairs.map (·.1)
-  let uniqs := inferUniqs F borrows annotatedBodies
+  let ensureMap0 := collectEnsureVars F
+  let (uniqs0, jMaps0) := inferUniqsWithJ F borrows annotatedBodies (useJoinUniq := true) (ensureMap := ensureMap0)
+  let ensureMap := pruneEnsureMap F borrows annotatedBodies uniqs0 jMaps0 ensureMap0
+  let uniqs := inferUniqs F borrows annotatedBodies (useJoinUniq := true) (ensureMap := ensureMap)
   let bodies := mapWithKeyAux (fun f fd =>
     let (ab, lb) := (annotatedPairs.get? f).getD (annotate .leaf fd.body)
     let bs := borrows.getD f []
-    liveBodyWithAnnotated borrows bs (fd.params.map (·.1)) ab lb) 0 1 F.funs
+    liveBodyWithAnnotated borrows bs (fd.params.map (·.1)) ab lb (ensureMap.getD f .leaf)) 0 1 F.funs
   (bodies, borrows, uniqs)
+
+/-- Alias for `liveMapArr` (join-point `@unique` + pre-loop `ensureUnique` are enabled by default). -/
+def liveMapArrJ (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
+  liveMapArr F
 
 /-- Array-aware ownership producer with interprocedural `@borrowed` only (fallback when
 `@unique` masks are refused or exceed limits). -/

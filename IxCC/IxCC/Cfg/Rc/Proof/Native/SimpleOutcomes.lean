@@ -22,7 +22,7 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
 theorem physical_return (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
     (arg : Fir.Arg) :
     PhysicalCode F P config pairs main clock sourceJoins (.ret arg) borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   rcases before.return_value admission.scopedProgram admission.consuming admission.rawOk
@@ -30,11 +30,12 @@ theorem physical_return (admission : CodeAdmission F bodies P config pairs funct
   · obtain ⟨value, logical, word, _, sourceValue, den, balance, afterState, ret, represented,
       bounded, compatible, retNoPriv, uniqRet⟩ := success
     show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.ret arg))
-      F.ctors retUniq priv
+      F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
     simp only [Fir.eval_ret, sourceValue, Sem.Result.ofOption]
     let returned : Returned P pairs
         (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H addresses
-        external context base limit regionBytes logical F.ctors retUniq priv := {
+        external context base limit regionBytes logical F.ctors retUniq priv
+        (!Own.Plain.mapHasEnsureUnique bodies) := {
       heap := H
       addresses := addresses
       memory := memory
@@ -63,11 +64,11 @@ theorem physical_return (admission : CodeAdmission F bodies P config pairs funct
 /-- **`trap`**: the tokens held are not released (a trap ends the run). -/
 theorem physical_trap (admission : CodeAdmission F bodies P config pairs functions borrows uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins .trap borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins .trap)
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   rw [Fir.eval_trap]
   obtain ⟨fd, scopeNames, params, acc, next, supply, lower, slotBase, lookup, range, layout, cursor,
     sub, below, loSlot, slotSub, names, vb, rc, saved⟩ := before.layout
@@ -98,15 +99,15 @@ theorem physical_declare {j : Fir.JoinId} {params captured : List Fir.Var} {rec 
           isRec := rec} :: sourceJoins) cont borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins
       (.jp j params captured rec body cont) borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins
       (.jp j params rec (Own.Plain.eraseCode body) (Own.Plain.eraseCode cont)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   rw [Fir.eval_jp]
-  exact next sourceEnv H addresses external retUniq priv rslots slotVals live Γ
+  exact next sourceEnv H addresses external retUniq priv rslots slotVals jUniqs live Γ
     (Δ.insert j captured) sourceEnv ownedEnv roots ((j, live) :: lex) _ sourceFunction function
     source target memory context base bump limit regionBytes slots lists callers sourceLookup
     before.declare heap

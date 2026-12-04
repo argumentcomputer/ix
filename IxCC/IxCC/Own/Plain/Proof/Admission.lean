@@ -244,6 +244,11 @@ theorem eval_normalizeProgramContracts_of (ρ : Own.Env) (J : List JEntry) (H : 
       cases evalDropVal H sv with
       | ok H' => exact eval_normalizeProgramContracts_of ρ J H' c' (slots.erase s)
       | timeout | resource _ | trap | stuck => rfl
+  | .ensureUnique dst src c' =>
+    rw [eval_ensureUnique, eval_ensureUnique]
+    cases evalEnsureUnique ρ H src with
+    | ok p => exact eval_normalizeProgramContracts_of (ρ.insert dst p.1) J p.2 c' slots
+    | timeout | resource _ | trap | stuck => rfl
   | .jp j ps captured rec body c' =>
     rw [eval_jp, eval_jp]
     exact eval_normalizeProgramContracts_of ρ _ H c' slots

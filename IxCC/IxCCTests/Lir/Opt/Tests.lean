@@ -697,6 +697,69 @@ def unitStructural : IO Unit := do
       | .ok () => pure ()
   expectOk "ifconv-br-fail-full" pCollatzDiamond [[3], [5], [13], [55], [0x7fffffffffffffff]]
 
+  -- 5h2. Multi-param `.w8` pure ALU diamonds in a >100-block loop (40 diamonds = 123 blocks, depth-bounded)
+  let nDiamonds := 40
+  let pByteDiamonds :=
+    let initBlk : Block := { params := [], body := #[], term := .jump ⟨1, [.v 0, .v 1]⟩ }
+    let hdrBlk : Block :=
+      { params := [2, 3], body := #[], term := .br .eq .w64 (.v 3) (.imm 0) ⟨2 + 3 * nDiamonds + 1, []⟩ ⟨2, [.v 2, .v 3]⟩ }
+    let chainBlks : Array Block := Id.run do
+      let mut bs : Array Block := #[initBlk, hdrBlk]
+      for i in [:nDiamonds] do
+        let baseLbl := 2 + 3 * i
+        let baseReg := 10 + 8 * i
+        let accIn := baseReg
+        let stateReg := baseReg + 1
+        let srcVal := baseReg + 2
+        let shlReg := baseReg + 3
+        let hiReg := baseReg + 4
+        let xorReg := baseReg + 5
+        let accT := baseReg + 6
+        let accF := baseReg + 7
+        -- Vary the input byte independently (`v2 ^ i`) and accumulate linearly (`accIn ^ res`)
+        -- so all 40 multi-param `.w8` diamonds stay live without exponential SymExpr blowup.
+        bs := bs.push {
+          params := [accIn, stateReg]
+          body := #[
+            .assign srcVal (.bin .xor .w8 (.v 2) (.imm (UInt64.ofNat i))),
+            .assign shlReg (.bin .shl .w8 (.v srcVal) (.imm 1)),
+            .assign hiReg (.bin .and .w8 (.v srcVal) (.imm 128))
+          ]
+          term := .br .eq .w64 (.v hiReg) (.imm 0) ⟨baseLbl + 2, []⟩ ⟨baseLbl + 1, []⟩
+        }
+        bs := bs.push {
+          params := []
+          body := #[
+            .assign xorReg (.bin .xor .w8 (.v shlReg) (.imm 27)),
+            .assign accF (.bin .xor .w8 (.v accIn) (.v xorReg))
+          ]
+          term := .jump ⟨baseLbl + 3, [.v accF, .v stateReg]⟩
+        }
+        bs := bs.push {
+          params := []
+          body := #[.assign accT (.bin .xor .w8 (.v accIn) (.v shlReg))]
+          term := .jump ⟨baseLbl + 3, [.v accT, .v stateReg]⟩
+        }
+      let endBase := 10 + 8 * nDiamonds
+      bs := bs.push {
+        params := [endBase, endBase + 1]
+        body := #[.assign (endBase + 2) (.bin .sub .w64 (.v (endBase + 1)) (.imm 1))]
+        term := .jump ⟨1, [.v endBase, .v (endBase + 2)]⟩
+      }
+      bs := bs.push { params := [], body := #[], term := .ret [.v 2] }
+      return bs
+    mkProg <| mkFunc [0, 1] 1 chainBlks
+  expectOk "ifconv-byte-chain-large-loop" pByteDiamonds
+    [[0, 0], [0, 2], [1, 1], [0x57, 1], [0x57, 3], [0x80, 2], [0xff, 2]]
+    fun q => do
+      let hasSelect := q.funcs[0]!.blocks.any fun b => b.body.any fun
+        | .assign _ (.select ..) => true | _ => false
+      unless hasSelect do
+        throw "expected branchless select after if-converting 40 .w8 diamonds!"
+      let blks := q.funcs[0]!.blocks.size
+      unless blks ≤ 12 do
+        throw s!"expected all 40 diamonds collapsed (≤ 12 blocks), got {blks}"
+
   -- 5i. Param-substituting def-free `MergeJump` + cross-block `memEq` self-store elimination (`rbmap_fbip` pattern)
   let pSelfStoreReuse := mkProg <| mkFunc [0, 1, 2] 1 #[
     { params := []
@@ -940,24 +1003,18 @@ def unitStructural : IO Unit := do
   | .error e => throw (IO.userError s!"[hoist-large-imm64] {e}")
   | .ok () => pure ()
 
-  -- T_w5_1: Tagged 32-bit rotate peephole (`blake3` / `stark-key-validate` pattern) -> native `ror.32`
-  let pTagRor := mkProg <| mkFunc [0] 1 #[
+  -- T_w5_1: Raw 32-bit rotate peephole (`blake3` / `stark-key-validate` pattern) -> native `ror.32`
+  let pRawRor := mkProg <| mkFunc [0] 1 #[
     { params := []
       body := #[
         .assign 1 (.load .w32 .zero { base := some (.v 0), disp := 0 }),
-        .assign 2 (.bin .shl .w64 (.v 1) (.imm 1)),
-        .assign 3 (.bin .add .w64 (.v 2) (.imm 1)),               -- tagged u32 in [1, 0x1ffffffff], odd
-        .assign 4 (.bin .shr .w64 (.v 3) (.imm 16)),
-        .assign 5 (.bin .or .w64 (.v 4) (.imm 1)),
-        .assign 6 (.bin .sub .w64 (.v 3) (.imm 1)),
-        .assign 7 (.bin .shl .w64 (.v 6) (.imm 16)),
-        .assign 8 (.bin .add .w64 (.v 7) (.imm 1)),
-        .assign 9 (.bin .and .w64 (.v 8) (.imm 0x1ffffffff)),
-        .assign 10 (.bin .or .w64 (.v 5) (.v 9))
+        .assign 2 (.bin .shr .w32 (.v 1) (.imm 16)),
+        .assign 3 (.bin .shl .w32 (.v 1) (.imm 16)),
+        .assign 4 (.bin .or .w32 (.v 2) (.v 3))
       ]
-      term := .ret [.v 10] }
+      term := .ret [.v 4] }
   ]
-  expectOk "w5-tagged-ror32" pTagRor [[0x100], [0x108], [0x110]] (localCheck := fun q => do
+  expectOk "w5-raw-ror32" pRawRor [[0x100], [0x108], [0x110]] (localCheck := fun q => do
     let hasRor32 := q.funcs[0]!.blocks.any fun b => b.body.any fun
       | .assign _ (.bin .ror .w32 _ (.imm 16)) => true | _ => false
     unless hasRor32 do
@@ -1060,6 +1117,248 @@ def unitStructural : IO Unit := do
   match evalEqual pThreadBr qThreadBr [[0, 0], [1, 0], [0, 5], [10, 5]] (clock := 200) with
   | .error e => throw (IO.userError s!"[w5-thread-const-br] {e}")
   | .ok () => pure ()
+
+  -- T_p3_1: Cross-block `.w32` & `.w8` constant-offset store-to-load forwarding (mask elided on narrow ALU)
+  let pNarrowFwd := mkProg <| mkFunc [0, 1, 2] 1 #[
+    { params := []
+      body := #[
+        .assign 3 (.bin .add .w32 (.v 1) (.v 2)),
+        .assign 4 (.bin .xor .w8 (.v 1) (.v 2)),
+        .store .w32 { base := some (.v 0), disp := 24 } (.v 3),
+        .store .w8 { base := some (.v 0), disp := 28 } (.v 4)
+      ]
+      term := .jump ⟨1, []⟩ },
+    { params := []
+      body := #[
+        .assign 5 (.load .w32 .zero { base := some (.v 0), disp := 24 }),
+        .assign 6 (.load .w8 .zero { base := some (.v 0), disp := 28 }),
+        .assign 7 (.bin .add .w64 (.v 5) (.v 6))
+      ]
+      term := .ret [.v 7] }
+  ]
+  expectOk "p3-w32-w8-cross-block-fwd" pNarrowFwd [[0x100, 0x123456789, 0x99], [0x100, 0xffffffff, 1]] (localCheck := fun q => do
+    let loads := q.funcs[0]!.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun c s => match s with | .assign _ (.load ..) => c + 1 | _ => c
+    let masks := q.funcs[0]!.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun c s =>
+        match s with
+        | .assign _ (.bin .and .w64 _ (.imm 0xffffffff)) => c + 1
+        | .assign _ (.bin .and .w64 _ (.imm 0xff)) => c + 1
+        | _ => c
+    unless loads == 0 && masks == 0 do
+      throw s!"expected 0 loads and 0 redundant masks after w32/w8 forwarding, got loads={loads} masks={masks}")
+
+  -- T_p3_2: Preheader `limit ≤ len` 2-way BCE loop versioning (raw `i < limit`)
+  let pLoopBce := mkProg <| mkFunc [0, 1, 2] 1 #[
+    -- v0 = arr, v1 = limit, v2 = len
+    { params := [], body := #[], term := .jump ⟨1, [.imm 0, .imm 0]⟩ },
+    { params := [3, 4], body := #[], term := .br .ult .w64 (.v 3) (.v 1) ⟨2, []⟩ ⟨5, []⟩ },
+    { params := [], body := #[], term := .br .uge .w64 (.v 3) (.v 2) ⟨4, []⟩ ⟨3, []⟩ },
+    { params := []
+      body := #[
+        .assign 5 (.bin .shl .w64 (.v 3) (.imm 2)),
+        .store .w32 { base := some (.v 0), index := some (5, .one), disp := 24 } (.v 3),
+        .assign 6 (.bin .add .w64 (.v 4) (.v 3)),
+        .assign 7 (.bin .add .w64 (.v 3) (.imm 1))
+      ]
+      term := .jump ⟨1, [.v 7, .v 6]⟩ },
+    { params := [], body := #[], term := .trap },
+    { params := [], body := #[], term := .ret [.v 4] }
+  ]
+  expectOk "p3-preheader-bce-loop" pLoopBce [[0x100, 5, 10], [0x100, 0, 0], [0x100, 8, 8], [0x100, 10, 4]]
+    (localCheck := fun q => do
+      -- Verify the fast loop was created (preheader branched on `limit ≤ len` into a fast loop with no trap!)
+      let hasFastLoop := q.funcs[0]!.blocks.any fun b =>
+        match b.term with | .br .ule .w64 (.v 1) (.v 2) _ _ => true | _ => false
+      unless hasFastLoop do
+        throw s!"expected preheader `limit ≤ len` guard in {repr q.funcs[0]!.blocks}"
+      -- Perf #7: trivial `.ret` exit is cloned directly for fast loop with 0 extra exit jump trampolines!
+      let retBlocks := q.funcs[0]!.blocks.foldl (init := 0) fun acc b =>
+        match b.term with | .ret _ => acc + 1 | _ => acc
+      unless retBlocks == 2 do
+        throw s!"expected 2 direct `.ret` exit blocks (orig + fast, 0 exit hop trampolines), got {retBlocks}")
+
+  -- T_p3_3: Straight-line constant-index `len ≥ K` hoisting + `.w32` store-to-load forwarding
+  let pConstBce := mkProg <| mkFunc [0, 1] 1 #[
+    -- v0 = arr, v1 = len; checks 0 < len, 2 < len, 7 < len
+    { params := [], body := #[], term := .br .uge .w64 (.imm 0) (.v 1) ⟨4, []⟩ ⟨1, []⟩ },
+    { params := []
+      body := #[.store .w32 { base := some (.v 0), disp := 24 } (.imm 11)]
+      term := .br .uge .w64 (.imm 2) (.v 1) ⟨5, []⟩ ⟨2, []⟩ },
+    { params := []
+      body := #[.store .w32 { base := some (.v 0), disp := 32 } (.imm 22)]
+      term := .br .uge .w64 (.imm 7) (.v 1) ⟨6, []⟩ ⟨3, []⟩ },
+    { params := []
+      body := #[
+        .assign 2 (.load .w32 .zero { base := some (.v 0), disp := 24 }),
+        .assign 3 (.load .w32 .zero { base := some (.v 0), disp := 32 }),
+        .assign 4 (.bin .add .w64 (.v 2) (.v 3))
+      ]
+      term := .ret [.v 4] },
+    { params := [], body := #[], term := .trap },
+    { params := [], body := #[], term := .trap },
+    { params := [], body := #[], term := .trap }
+  ]
+  expectOk "p3-const-idx-bce-hoist" pConstBce [[0x100, 16], [0x100, 8], [0x100, 3], [0x100, 0]]
+    (localCheck := fun q => do
+      let hasGuard8 := match q.funcs[0]!.blocks[0]!.term with
+        | .br .uge .w64 (.v 1) (.imm 8) _ _ => true | _ => false
+      unless hasGuard8 do
+        throw s!"expected hoisted `len ≥ 8` guard at block 0, got {repr q.funcs[0]!.blocks[0]!.term}")
+
+  -- T_p3_4 (Perf #1): Unrelated `< 2^58` bound in scope must NOT keep `[arr + 8]` alive across
+  -- a loop with an unbounded scaled store `[arr + 24 + idx * 8]` (otherwise `Lir.Opt.check` rejects!)
+  let pUnrelBound := mkProg <| mkFunc [0, 1, 2] 1 #[
+    -- v0 = arr, v1 = limit (unbounded!), v2 = unrelated byte source
+    { params := []
+      body := #[
+        .assign 3 (.load .w8 .zero { base := some (.v 2), disp := 0 }),  -- unrelated `v3 ≤ 255` fact!
+        .assign 4 (.load .w64 .zero { base := some (.v 0), disp := 8 })  -- header load `[arr + 8]`
+      ]
+      term := .jump ⟨1, [.imm 0, .v 4]⟩ },
+    { params := [5, 6], body := #[], term := .br .ult .w64 (.v 5) (.v 1) ⟨2, []⟩ ⟨3, []⟩ },
+    { params := []
+      body := #[
+        .store .w64 { base := some (.v 0), index := some (5, .eight), disp := 24 } (.v 3),
+        .assign 7 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .assign 8 (.bin .add .w64 (.v 6) (.v 7)),
+        .assign 9 (.bin .add .w64 (.v 5) (.imm 1))
+      ]
+      term := .jump ⟨1, [.v 9, .v 8]⟩ },
+    { params := [], body := #[], term := .ret [.v 6] }
+  ]
+  expectOk "p3-perf1-unrelated-bound58" pUnrelBound [[0x100, 4, 0x100], [0x100, 0, 0x100]]
+
+  -- T_p3_5 (Perf #2): Strict `iv < limit` with tagged `iv >>> 1` bounds check:
+  -- (a) when `iv` is NOT proven odd and `limit` is NOT proven even, do NOT bloat/clone loop!
+  let pTaggedUnproven := mkProg <| mkFunc [0, 1, 2, 3] 1 #[
+    -- v0 = arr, v1 = limit (unknown parity), v2 = len, v3 = start iv (unknown parity)
+    { params := [], body := #[], term := .jump ⟨1, [.v 3, .imm 0]⟩ },
+    { params := [4, 5], body := #[], term := .br .ult .w64 (.v 4) (.v 1) ⟨2, []⟩ ⟨5, []⟩ },
+    { params := []
+      body := #[.assign 6 (.bin .shr .w64 (.v 4) (.imm 1))]
+      term := .br .uge .w64 (.v 6) (.v 2) ⟨4, []⟩ ⟨3, []⟩ },
+    { params := []
+      body := #[
+        .assign 7 (.bin .add .w64 (.v 5) (.v 6)),
+        .assign 8 (.bin .add .w64 (.v 4) (.imm 1))
+      ]
+      term := .jump ⟨1, [.v 8, .v 7]⟩ },
+    { params := [], body := #[], term := .trap },
+    { params := [], body := #[], term := .ret [.v 5] }
+  ]
+  expectOk "p3-perf2-tagged-unproven-no-bloat" pTaggedUnproven
+    [[0x100, 3, 1, 2], [0x100, 5, 10, 0], [0x100, 0, 0, 0]]
+    (localCheck := fun q => do
+      -- Should NOT have cloned the loop (block count stays ≤ 6)
+      unless q.funcs[0]!.blocks.size ≤ 6 do
+        throw s!"expected no loop cloning when tagged iv parity is unknown, got {q.funcs[0]!.blocks.size} blocks")
+
+  -- (b) when `iv` IS proven odd (`1`, `+ 2`), DO emit `(limit >>> 1) ≤ len` guard and fold fast-loop trap!
+  let pTaggedOdd := mkProg <| mkFunc [0, 1, 2] 1 #[
+    -- v0 = arr, v1 = limit, v2 = len; iv starts at 1 and increments by 2 (inductively odd!)
+    { params := [], body := #[], term := .jump ⟨1, [.imm 1, .imm 0]⟩ },
+    { params := [3, 4], body := #[], term := .br .ult .w64 (.v 3) (.v 1) ⟨2, []⟩ ⟨5, []⟩ },
+    { params := []
+      body := #[.assign 5 (.bin .shr .w64 (.v 3) (.imm 1))]
+      term := .br .uge .w64 (.v 5) (.v 2) ⟨4, []⟩ ⟨3, []⟩ },
+    { params := []
+      body := #[
+        .assign 6 (.bin .add .w64 (.v 4) (.v 5)),
+        .assign 7 (.bin .add .w64 (.v 3) (.imm 2))
+      ]
+      term := .jump ⟨1, [.v 7, .v 6]⟩ },
+    { params := [], body := #[], term := .trap },
+    { params := [], body := #[], term := .ret [.v 4] }
+  ]
+  expectOk "p3-perf2-tagged-odd-bce" pTaggedOdd [[0x100, 11, 5], [0x100, 10, 5], [0x100, 11, 2]]
+    (localCheck := fun q => do
+      let hasGuard := q.funcs[0]!.blocks.any fun b =>
+        match b.term with | .br .ule .w64 _ (.v 2) _ _ => true | _ => false
+      unless hasGuard do
+        throw s!"expected `(limit >>> 1) ≤ len` guard for odd tagged iv, got {repr q.funcs[0]!.blocks}")
+
+  -- T_p3_6 (Fix #1a): `.shr` untag & `addr [x+x+1]` retag CSE across `.call` (`buildAfterCallInv`)
+  let pCallCse : Program := {
+    funcs := #[
+      mkFunc [0] 1 #[
+        { params := []
+          body := #[
+            .assign 1 (.bin .shr .w64 (.v 0) (.imm 1)),
+            .assign 2 (.addr { base := some (.v 1), index := some (1, .one), disp := 1 }),
+            .call [3] 1 [.v 1],
+            .assign 4 (.bin .shr .w64 (.v 0) (.imm 1)),
+            .assign 5 (.addr { base := some (.v 4), index := some (4, .one), disp := 1 }),
+            .assign 6 (.bin .add .w64 (.v 3) (.v 5))
+          ]
+          term := .ret [.v 6] }
+      ],
+      mkFunc [0] 1 #[
+        { params := [], body := #[.assign 1 (.bin .add .w64 (.v 0) (.imm 7))], term := .ret [.v 1] }
+      ]
+    ],
+    main := 0
+  }
+  expectOk "p3-after-call-addr-shr-cse" pCallCse [[5], [101], [0]] (localCheck := fun q => do
+    let shrs := q.funcs[0]!.blocks[0]!.body.foldl (init := 0) fun acc s =>
+      match s with | .assign _ (.bin .shr .w64 ..) => acc + 1 | _ => acc
+    unless shrs == 1 do
+      throw s!"expected 1 shr after cross-call CSE, got {shrs} in {repr q.funcs[0]!.blocks}")
+
+  -- T_p3_7 (Fix #1b): narrow `.w32` ALU redundant `& 0xffffffff` elision across block edge & `.call`
+  let pEdgeNarrow : Program := {
+    funcs := #[
+      mkFunc [0, 1] 1 #[
+        { params := []
+          body := #[.assign 2 (.bin .add .w32 (.v 0) (.v 1))]
+          term := .jump ⟨1, []⟩ },
+        { params := []
+          body := #[
+            .call [3] 1 [.v 2],
+            .assign 4 (.bin .and .w64 (.v 2) (.imm 0xffffffff)),
+            .assign 5 (.bin .add .w64 (.v 3) (.v 4))
+          ]
+          term := .ret [.v 5] }
+      ],
+      mkFunc [0] 1 #[
+        { params := [], body := #[.assign 1 (.bin .xor .w64 (.v 0) (.imm 3))], term := .ret [.v 1] }
+      ]
+    ],
+    main := 0
+  }
+  expectOk "p3-cross-edge-narrow-mask" pEdgeNarrow [[0x123456789, 5], [0xffffffff, 1]] (localCheck := fun q => do
+    let masks := q.funcs[0]!.blocks.foldl (init := 0) fun acc b =>
+      acc + b.body.foldl (init := 0) fun c s =>
+        match s with | .assign _ (.bin .and .w64 _ (.imm 0xffffffff)) => c + 1 | _ => c
+    unless masks == 0 do
+      throw s!"expected 0 redundant 0xffffffff masks across edge+call, got {masks}")
+
+  -- T_p3_8 (Fix #4a): Multi-block loop-header BCE (`fuel == 0` followed by `iv < limit`)
+  let pMultiHdrBce := mkProg <| mkFunc [0, 1, 2, 3] 1 #[
+    -- v0 = arr, v1 = limit, v2 = len, v3 = fuel
+    { params := [], body := #[], term := .jump ⟨1, [.v 3, .imm 0, .imm 0]⟩ },
+    { params := [4, 5, 6], body := #[], term := .br .eq .w64 (.v 4) (.imm 0) ⟨6, []⟩ ⟨2, []⟩ },
+    { params := []
+      body := #[.assign 7 (.bin .sub .w64 (.v 4) (.imm 1))]
+      term := .br .ult .w64 (.v 5) (.v 1) ⟨3, []⟩ ⟨7, []⟩ },
+    { params := [], body := #[], term := .br .uge .w64 (.v 5) (.v 2) ⟨5, []⟩ ⟨4, []⟩ },
+    { params := []
+      body := #[
+        .assign 8 (.bin .add .w64 (.v 6) (.v 5)),
+        .assign 9 (.bin .add .w64 (.v 5) (.imm 1))
+      ]
+      term := .jump ⟨1, [.v 7, .v 9, .v 8]⟩ },
+    { params := [], body := #[], term := .trap },
+    { params := [], body := #[], term := .ret [.v 6] },
+    { params := [], body := #[], term := .ret [.v 6] }
+  ]
+  expectOk "p3-multi-hdr-bce" pMultiHdrBce [[0x100, 5, 10, 20], [0x100, 5, 5, 3], [0x100, 10, 4, 20]]
+    (localCheck := fun q => do
+      let hasGuard := q.funcs[0]!.blocks.any fun b =>
+        match b.term with | .br .ule .w64 (.v 1) (.v 2) _ _ => true | _ => false
+      unless hasGuard do
+        throw s!"expected preheader `limit ≤ len` guard past fuel check, got {repr q.funcs[0]!.blocks}")
+  IO.println "  [ok] w32/w8 cross-block forwarding, preheader limit≤len BCE, const-index len≥K hoisting, Perf #1/#2/#4/#7, Fix #1/#4"
 
 /-! ## 2. Negative-control unsound mutant suite -/
 

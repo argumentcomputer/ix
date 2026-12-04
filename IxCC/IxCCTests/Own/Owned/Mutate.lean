@@ -121,6 +121,7 @@ def mutCode (kind : Kind) (target : Nat) (Δ : JCtx) (Γ : Ctx) (inBranch : Bool
   | .reset s x ctor fields uniq k => return .reset s x ctor fields uniq k
   | .reuse x s ctor args uniq k => return .reuse x s ctor args uniq k
   | .dropSlot s k => return .dropSlot s k
+  | .ensureUnique dst src k => return .ensureUnique dst src k
   | .trap => return .trap
 def mutAlts (kind : Kind) (target : Nat) (Δ : JCtx) (Γ : Ctx) : List Alt → StateM MS (List Alt)
   | [] => return []

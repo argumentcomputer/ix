@@ -95,6 +95,8 @@ theorem At.bind {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Prog
       cases rhs <;> simp_all [Own.immRhs, reserved]
     have nonReuse : isReuseOp P.base.size (.bind x (Own.immRhs rhs)) = false := by
       cases rhs <;> simp_all [Own.immRhs, isReuseOp]
+    have nonEnsureUniq : isEnsureUniqOp P.base.size (.bind x (Own.immRhs rhs)) = false := by
+      cases rhs <;> simp_all [Own.immRhs, isEnsureUniqOp]
     have nonArr : isArrInstr (.bind x (Own.immRhs rhs)) = false := by
       cases rhs with
       | prim op args =>
@@ -110,7 +112,7 @@ theorem At.bind {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Prog
       rw [tables]
       exact Cfg.Proof.evalRhs_sub_ok env effectOwn
     refine ⟨after, ?_, afterAt⟩
-    rw [step_ordinary cursor unreserved nonReuse nonArr, Cfg.Proof.step_run_bind cursor ordinary, targetEffect]
+    rw [step_ordinary cursor unreserved nonReuse nonEnsureUniq nonArr, Cfg.Proof.step_run_bind cursor ordinary, targetEffect]
 
 /-- An array primitive whose index is out of range traps in the counted Cfg. -/
 theorem At.bind_trap {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}

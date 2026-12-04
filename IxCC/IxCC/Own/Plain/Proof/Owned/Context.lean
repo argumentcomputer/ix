@@ -775,9 +775,35 @@ theorem Tokens.ofList {xs : List Var} (hn : xs.Nodup) (Γ : Ctx)
   simp only [tokens_eq] at this ⊢
   rw [ho, this, count_nodup hn]
 
+theorem Tokens.enterWith (Γ : Ctx) (captured params : List Var) (us : List Bool)
+    (hn : (Γ.entered captured params).Nodup) :
+    Tokens (Γ.enterWith captured params us) (Γ.entered captured params) :=
+  Tokens.ofList hn _ rfl rfl
+
 theorem Tokens.enter (Γ : Ctx) (captured params : List Var) (hn : (Γ.entered captured params).Nodup) :
     Tokens (Γ.enter captured params) (Γ.entered captured params) :=
-  Tokens.ofList hn _ rfl rfl
+  Tokens.enterWith Γ captured params [] hn
+
+theorem entryUniqueParams_mem : ∀ {ps : List Var} {us : List Bool} {y : Var},
+    y ∈ entryUniqueParams ps us → y ∈ ps
+  | [], _, _, h => by simp [entryUniqueParams] at h
+  | p :: ps, true :: us, y, h => by
+    simp only [entryUniqueParams, List.mem_cons] at h ⊢
+    exact h.elim .inl (fun h' => .inr (entryUniqueParams_mem h'))
+  | _ :: ps, false :: us, y, h => List.mem_cons_of_mem _ (entryUniqueParams_mem h)
+  | _ :: _, [], _, h => by simp [entryUniqueParams] at h
+
+theorem contains_foldl_insert_unit : ∀ (xs : List Var) (base : Src.NatSet) (y : Var),
+    (xs.foldl (fun m p => Src.NatSet.insert m p) base).contains y = true ↔
+      base.contains y = true ∨ y ∈ xs
+  | [], base, y => by simp
+  | x :: xs, base, y => by
+    simp only [List.foldl_cons, List.mem_cons]
+    rw [contains_foldl_insert_unit xs (Src.NatSet.insert base x) y]
+    by_cases h : y = x
+    · subst h
+      simp [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert_self]
+    · simp [Src.NatSet.insert, Src.NatMap.contains, Src.NatMap.get?_insert_ne _ _ h, h]
 
 theorem Tokens.entry (params : List Var) (hn : params.Nodup) :
     Tokens (Ctx.entry params) params :=

@@ -821,6 +821,58 @@ theorem primResult_arrOk (P : Program) (cert : ShapeCert) {op : Src.ArrOp} {σs 
   rw [primResult_arr] at h
   exact arrOkSound_fir_of cert (listCtors P.ctors P.known) op σs τ vs v hok hvs h
 
+theorem valOk_asList_elems {cert : ShapeCert} {enc : ArrEnc} {d : Nat} {D : DataDecl Key.CtorKey}
+    {nilC consC : CtorInfo} {e : Shape}
+    (hwf : cert.WF) (hD : cert.data? d = some D)
+    (hcons : (consC.key, [e, .data d]) ∈ D.ctors) :
+    ∀ {v : Val} {xs : List Val}, ValOk cert enc (.data d) v → Val.asList nilC consC v = some xs →
+      ∀ x ∈ xs, ValOk cert enc e x
+  | .ctor _ [], _, _, has => by
+    simp only [Val.asList] at has
+    split at has
+    · cases has; intro _ h; cases h
+    · cases has
+  | .ctor c [hd, tl], xs, hv, has => by
+    simp only [Val.asList] at has
+    split at has
+    · rename_i hc
+      subst hc
+      cases htl : Val.asList nilC c tl with
+      | none => simp [htl] at has
+      | some rest =>
+        simp only [htl, Option.map_some, Option.some.injEq] at has
+        subst has
+        cases hv with
+        | data hD' hmem hfs =>
+          rw [hD] at hD'; cases hD'
+          have hfl := hwf _ _ hD _ _ _ hmem hcons
+          subst hfl
+          cases hfs with
+          | cons hhd hfs2 =>
+            cases hfs2 with
+            | cons htlOk _ =>
+              intro x hx
+              rcases List.mem_cons.mp hx with rfl | hx
+              · exact hhd
+              · exact valOk_asList_elems hwf hD hcons htlOk htl x hx
+    · cases has
+  | .ctor _ [_], _, _, has => by cases has
+  | .ctor _ (_ :: _ :: _ :: _), _, _, has => by cases has
+  | .lit _, _, _, has => by cases has
+  | .erased, _, _, has => by cases has
+
+theorem valOk_ofList_data {cert : ShapeCert} {enc : ArrEnc} {d : Nat} {D : DataDecl Key.CtorKey}
+    {nilC consC : CtorInfo} {e : Shape}
+    (hD : cert.data? d = some D)
+    (hnil : (nilC.key, []) ∈ D.ctors) (hcons : (consC.key, [e, .data d]) ∈ D.ctors) :
+    ∀ {xs : List Val}, (∀ x ∈ xs, ValOk cert enc e x) →
+      ValOk cert enc (.data d) (Val.ofList nilC consC xs)
+  | [], _ => .data hD hnil .nil
+  | x :: _, hall =>
+    .data hD hcons
+      (.cons (hall x List.mem_cons_self)
+        (.cons (valOk_ofList_data hD hnil hcons fun y hy => hall y (List.mem_cons_of_mem _ hy)) .nil))
+
 /-! ## Right-hand sides -/
 
 theorem evalRhs_ctor_ok {P : Program} {ρ : Env} {c : CtorInfo} {as : List Arg} {v : Val}
@@ -1040,6 +1092,41 @@ theorem rhsSound {P : Program} {cert : ShapeCert} {fs : FunShapes} {ρ : Env}
   | arr hargs harr =>
     obtain ⟨vs, hvs, hres⟩ := evalRhs_prim_ok hv
     exact primResult_arrOk P cert harr (argsSound hρ _ _ _ hargs hvs) hres
+  | @arrOfList a _ _ nilC consC _ ha hlc hD _ hcons =>
+    obtain ⟨vs, hvs, hres⟩ := evalRhs_prim_ok hv
+    rw [primResult_arr] at hres
+    simp only [evalArgs_cons, evalArgs_nil, Option.map_some] at hvs
+    cases hva : a.eval ρ with
+    | none => simp [hva] at hvs
+    | some va =>
+      simp only [hva, Option.bind_some, Option.some.injEq] at hvs
+      subst hvs
+      have hvaOk := argSound hρ ha hva
+      simp only [Src.ArrOp.eval, Fir.modelOf, hlc] at hres
+      cases has : Val.asList nilC consC va with
+      | none => simp [has] at hres
+      | some xs =>
+        simp only [has, Result.ok.injEq] at hres
+        subst hres
+        exact .arr (modelOf_asArr_arr (some (nilC, consC)) xs)
+          (valOk_asList_elems hwf hD hcons hvaOk has) (fun _ h => by cases h)
+  | @arrToList a _ _ _ _ _ _ ha hlc hD hnil hcons =>
+    obtain ⟨vs, hvs, hres⟩ := evalRhs_prim_ok hv
+    rw [primResult_arr] at hres
+    simp only [evalArgs_cons, evalArgs_nil, Option.map_some] at hvs
+    cases hva : a.eval ρ with
+    | none => simp [hva] at hvs
+    | some va =>
+      simp only [hva, Option.bind_some, Option.some.injEq] at hvs
+      subst hvs
+      have hvaOk := argSound hρ ha hva
+      simp only [Src.ArrOp.eval, Fir.modelOf, hlc] at hres
+      cases hvaOk with
+      | arr hxs hall _ =>
+        have hxs' : Val.asArr va = some _ := hxs
+        simp only [hxs', Result.ok.injEq] at hres
+        subst hres
+        exact valOk_ofList_data hD hnil hcons hall
   | call _ => cases hv
   | weaken _ hle ih => exact leSound arrEnc cert _ _ _ hle (ih hv)
 
@@ -1608,6 +1695,80 @@ theorem primRhsOk_of_not_arr {op : Lam.Prim} (hp : op.isArr = false) (σs : List
     (τ : Shape) : primRhsOk op σs τ = (primShape op σs).le τ := by
   cases op <;> first | rfl | cases hp
 
+theorem listDataElem?_sound {P : Program} {cert : ShapeCert} {d : Nat} {e : Shape}
+    (h : listDataElem? P cert d = some e) :
+    ∃ nilC consC D, Fir.listCtors P.ctors P.known = some (nilC, consC) ∧
+      cert.data? d = some D ∧ (nilC.key, []) ∈ D.ctors ∧ (consC.key, [e, .data d]) ∈ D.ctors := by
+  unfold listDataElem? at h
+  cases hlc : Fir.listCtors P.ctors P.known with
+  | none => simp [hlc] at h
+  | some lc =>
+    obtain ⟨nilC, consC⟩ := lc
+    cases hD : cert.data? d with
+    | none => simp [hlc, hD] at h
+    | some D =>
+      simp only [hlc, hD] at h
+      cases hfn : ctorFields D nilC.key with
+      | none => simp [hfn] at h
+      | some flN =>
+        cases flN with
+        | cons _ _ => simp [hfn] at h
+        | nil =>
+          cases hfc : ctorFields D consC.key with
+          | none => simp [hfn, hfc] at h
+          | some flC =>
+            simp only [hfn, hfc] at h
+            match flC, h with
+            | [e', .data d'], h =>
+              cases hd : (d' == d) with
+              | false => simp [hd] at h
+              | true =>
+                have hdeq : d' = d := beq_iff_eq.mp hd
+                subst hdeq
+                simp only [hd, ↓reduceIte, Option.some.injEq] at h
+                subst h
+                exact ⟨nilC, consC, D, rfl, rfl, ctorFields_mem hfn, ctorFields_mem hfc⟩
+
+theorem arrListOk_sound {P : Program} {cert : ShapeCert} {fs : FunShapes} {op : Lam.Prim}
+    {args : List Arg} {τ : Shape} (h : arrListOk P cert fs op args τ = true) :
+    RhsOk P cert fs (.prim op args) τ := by
+  unfold arrListOk at h
+  split at h
+  · rename_i a e
+    cases ha : argShape fs a with
+    | data d =>
+      simp only [ha] at h
+      cases hl : listDataElem? P cert d with
+      | none => simp [hl] at h
+      | some e' =>
+        simp only [hl] at h
+        obtain ⟨nilC, consC, D, hlc, hD, hnil, hcons⟩ := listDataElem?_sound hl
+        have harg : ArgOk fs a (.data d) := ha ▸ argShape_ok fs a
+        have hle : (Shape.arr e' none).le (.arr e none) = true := by simp [Shape.le, h]
+        exact .weaken (.arrOfList harg hlc hD hnil hcons) hle
+    | _ => simp [ha] at h
+  · rename_i a d
+    cases ha : argShape fs a with
+    | arr e' n =>
+      simp only [ha] at h
+      cases hl : listDataElem? P cert d with
+      | none => simp [hl] at h
+      | some e =>
+        simp only [hl] at h
+        obtain ⟨nilC, consC, D, hlc, hD, hnil, hcons⟩ := listDataElem?_sound hl
+        have harg : ArgOk fs a (.arr e none) := by
+          have h0 := argShape_ok fs a
+          rw [ha] at h0
+          cases a with
+          | var x =>
+            simp only [argShape] at ha
+            exact .var (by rw [ha]; simp [Shape.le, h])
+          | lit l => cases l <;> simp [argShape] at ha
+          | erased => simp [argShape] at ha
+        exact .arrToList harg hlc hD hnil hcons
+    | _ => simp [ha] at h
+  · cases h
+
 /-- `rhsOk` decides a rule. -/
 theorem rhsOk_sound {P : Program} {cert : ShapeCert} {fs : FunShapes} {r : Rhs} {τ : Shape}
     (h : rhsOk P cert fs r τ = true) : RhsOk P cert fs r τ := by
@@ -1626,7 +1787,7 @@ theorem rhsOk_sound {P : Program} {cert : ShapeCert} {fs : FunShapes} {r : Rhs} 
         exact .weaken (projShape_ok hp) h
   | prim op args =>
     simp only [rhsOk, Bool.or_eq_true, beq_iff_eq] at h
-    rcases h with (h | h) | h
+    rcases h with ((h | h) | h) | h
     · subst h
       exact .primAny
     · cases τ with
@@ -1646,6 +1807,7 @@ theorem rhsOk_sound {P : Program} {cert : ShapeCert} {fs : FunShapes} {r : Rhs} 
               simp only [hE, htt, hff, Bool.and_eq_true] at hbo
               exact .primBool hbp hE htt hff (by simpa using hbo.1) (by simpa using hbo.2)
       | _ => simp at h
+    · exact arrListOk_sound h
     · cases hp : op.isArr
       · rw [primRhsOk_of_not_arr hp] at h
         exact .weaken (.prim (argShapes_ok fs args) (primShape_ok op _)) h

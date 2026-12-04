@@ -57,11 +57,11 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
     (smaller : ∀ k, k < clock → PhysicalAtClock F P config pairs main k borrows bodies uniqs)
     {f : Fir.FunId} {args : List Fir.Arg} :
     PhysicalCode F P config pairs main clock sourceJoins (.tcall f args) borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.tcall f args))
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   have scope : (Own.Plain.signatures F).lookup f = some args.length ∧
       args.all (Own.Plain.argIn live) = true := by
     simpa [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true] using before.scope
@@ -135,6 +135,8 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
       apply ResultAt.charge trace charged hreach hpriv history
       intro next' clockEq
       have execution := smaller next' (by omega) [] body H addresses external retU priv .leaf []
+        (Own.Plain.effectiveJUniq sourceFunction body borrows bs uniqs
+          (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
         (sourceFunction.params.map Prod.fst)
         (Ctx.entryWith (sourceFunction.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
@@ -143,7 +145,7 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
         function after final memory context base bump limit regionBytes slots lists callers
         (by rw [sameFn]; exact sourceLookup) (by simpa only [sameFn] using activation) calleeHeap
       rw [erased] at execution
-      exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl⟩) (fun _ h => h) execution
+      exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl, rfl⟩) (fun _ h => h) execution
     · exact ResultAt.of_fails failure
   · have terminal : sourceBlock.term = .tcall f args := by
       simp [sourceBlock, Cfg.Proof.tcallTerm, self]
@@ -185,6 +187,8 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
       apply ResultAt.charge trace (Nat.le_refl 1) hreach hpriv history
       intro next' clockEq
       have execution := smaller next' (by omega) [] body H addresses external retU priv .leaf []
+        (Own.Plain.effectiveJUniq calleeSource body borrows bs uniqs
+          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
         (calleeSource.params.map Prod.fst)
         (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
@@ -197,7 +201,7 @@ theorem tail_result (admission : CodeAdmission F bodies P config pairs functions
         memory context base bump limit regionBytes slots lists callers
         calleeLookup activation calleeHeap
       rw [erased] at execution
-      exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl⟩) (fun _ h => h) execution
+      exact ResultAt.weaken (fun hr => ⟨hretU hr, rfl, rfl⟩) (fun _ h => h) execution
     · exact ResultAt.of_fails failure
 
 end

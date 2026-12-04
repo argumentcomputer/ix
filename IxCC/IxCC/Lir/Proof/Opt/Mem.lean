@@ -838,7 +838,7 @@ theorem SnapTable.intern_sound {ρ : Env} {ctx : Word} {mem₀ m : X86.Memory}
 
 /-! ## Symbolic address disjointness and `memFactSurvives` soundness -/
 
-private theorem splitAddrOff_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+theorem splitAddrOff_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     {a : SymExpr} {va : Word} (ha : a.eval ρ ctx snaps = some va) :
     ∃ vb, (splitAddrOff a).1.eval ρ ctx snaps = some vb ∧
       va = vb + UInt64.ofNat (splitAddrOff a).2 ∧ (splitAddrOff a).2 < 2 ^ 31 := by
@@ -855,7 +855,7 @@ private theorem splitAddrOff_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps}
     · exact ⟨va, ha, by simp, by simp⟩
   · exact ⟨va, ha, by simp, by simp⟩
 
-private theorem add_offset_ne_of_nat_ne {b : Word} {k1 k2 : Nat}
+theorem add_offset_ne_of_nat_ne {b : Word} {k1 k2 : Nat}
     (hk1 : k1 < 2 ^ 64) (hk2 : k2 < 2 ^ 64) (hne : k1 ≠ k2) :
     b + UInt64.ofNat k1 ≠ b + UInt64.ofNat k2 := by
   intro heq
@@ -958,5 +958,112 @@ theorem memFactSurvives_loadWord {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fac
       have hdisj := symAddrDisjoint_bytes hfacts hd haddr hwa
       cases hwr
       rw [loadWord_write_disjoint mRest hdisj, ih hrest hmRest]
+
+/-- A successful zero-extended `loadWord` returns `mem.read w va`. -/
+theorem loadWord_zero_read {mem : X86.Memory} {w : Width} {va v : Word}
+    (h : loadWord mem w .zero va = some v) : mem.read w va = v := by
+  unfold loadWord X86.Memory.read? at h
+  split at h
+  · rename_i vread hr
+    split at hr
+    · cases hr; simp only [Option.some.injEq] at h; exact h
+    · cases hr
+  · cases h
+
+/-- A byte-disjoint store leaves `X86.Memory.read` unchanged (no `readable` hypothesis needed). -/
+theorem read_write_disjoint (mem : X86.Memory) {w1 w2 : Width} {a1 a2 v : Word}
+    (hdisj : BytesDisjoint a1 w1.bytes a2 w2.bytes) :
+    (mem.write w2 a2 v).read w1 a1 = mem.read w1 a1 := by
+  unfold X86.Memory.read X86.Memory.write
+  apply X86.Memory.readLittle_congr
+  intro i hi
+  exact X86.Memory.writeLittle_bytes_outside _ _ _ _ _ fun j hj => hdisj i hi j hj
+
+/-- Writing back `mem.read w addr` leaves `X86.Memory` unchanged (no `readable` hypothesis needed). -/
+theorem write_read_self {mem : X86.Memory} {w : Width} {addr v : Word}
+    (hr : mem.read w addr = v) :
+    mem.write w addr v = mem := by
+  have hread : v = mem.readLittle addr w.bytes := hr.symm
+  have hb := width_bytes_le_8 w
+  apply mem_ext
+  · intro x
+    simp only [X86.Memory.write]
+    by_cases h : ∃ i < w.bytes, x = addr + UInt64.ofNat i
+    · obtain ⟨i, hi, rfl⟩ := h
+      rw [X86.Memory.writeLittle_bytes _ _ _ hb hi, hread]
+      apply UInt8.toBitVec_inj.mp
+      apply BitVec.eq_of_getLsbD_eq
+      intro j hj
+      simp only [UInt64.toBitVec_toUInt8, UInt64.toBitVec_shiftRight,
+        BitVec.getLsbD_setWidth, hj, decide_true, Bool.true_and,
+        BitVec.ushiftRight_eq', BitVec.getLsbD_ushiftRight]
+      have hshift : ((UInt64.ofNat (8 * i)).toBitVec % 64).toNat = 8 * i := by
+        rw [BitVec.toNat_umod]
+        change (UInt64.ofNat (8 * i)).toNat % 64 = 8 * i
+        rw [UInt64.toNat_ofNat',
+          Nat.mod_eq_of_lt (show 8 * i < UInt64.size by simp [UInt64.size]; omega),
+          Nat.mod_eq_of_lt (by omega : 8 * i < 64)]
+      rw [hshift]
+      have hlt8w : 8 * i + j < 8 * w.bytes := by omega
+      rw [Xv.Select.Proof.readLittle_bit _ _ _ _ hb]
+      simp only [hlt8w, decide_true, Bool.true_and,
+        show (8 * i + j) / 8 = i by omega,
+        show (8 * i + j) % 8 = j by omega]
+    · have hout : ∀ i < w.bytes, x ≠ addr + UInt64.ofNat i := fun i hi heq => h ⟨i, hi, heq⟩
+      exact X86.Memory.writeLittle_bytes_outside _ _ _ _ _ hout
+  · simp [X86.Memory.write]
+  · simp [X86.Memory.write]
+
+/-- Store-to-load forwarding directly on `X86.Memory.read` (for `.zero` extension, no `readable` needed). -/
+theorem read_forwardVal_zero {ρ : Env} {ctx : Word} {snaps : MemSnaps}
+    {mem : X86.Memory} {w : Width} {addr v : Word} {ve fe : SymExpr}
+    (hfw : forwardVal w .zero ve = some fe)
+    (hve : ve.eval ρ ctx snaps = some v) :
+    fe.eval ρ ctx snaps = some ((mem.write w addr v).read w addr) := by
+  rw [read_write_same]
+  unfold forwardVal at hfw
+  cases w with
+  | w64 =>
+      simp only [Option.some.injEq] at hfw; subst hfw
+      simpa [X86.Encode.truncate64] using hve
+  | w8 | w16 | w32 =>
+      simp only [Option.some.injEq] at hfw; subst hfw
+      exact mkBin_sound hve (o := .and) (w := .w64) (b := .imm _) (vb := _) rfl
+        (by simp only [BinOp.eval, X86.Encode.truncate64]; rfl)
+
+/-- Writing back `mem₀.read w va = vv` across a log of byte-disjoint writes leaves memory unchanged. -/
+theorem applyWrites_self_store_read_disjoint {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ : X86.Memory}
+    {w : Width} {ca : Option ConstAddr} {va vv : Word}
+    (hca : ∀ c, ca = some c → c.eval ρ ctx snaps = some va)
+    (hr0 : mem₀.read w va = vv) :
+    ∀ {ws : List MemWrite} {m : X86.Memory},
+      (∀ wr ∈ ws, wr.Valid ρ ctx snaps) →
+      (∀ wr ∈ ws, constAddrDisjoint w ca wr.width wr.caddr = true) →
+      applyWrites ρ ctx snaps mem₀ ws = some m →
+      m.write w va vv = m
+  | [], m, _, _, hm => by
+      simp only [applyWrites, Option.some.injEq] at hm; subst hm
+      exact write_read_self hr0
+  | wr :: rest, m, hvalid, hdisj, hm => by
+      simp only [applyWrites, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at hm
+      obtain ⟨mr, hmr, wva, hwva, wvv, hwvv, rfl⟩ := hm
+      have hwr := hvalid wr (by simp)
+      have hdw := hdisj wr (by simp)
+      have hbd : BytesDisjoint va w.bytes wva wr.width.bytes := by
+        cases hca_eq : ca with
+        | none => unfold constAddrDisjoint at hdw; rw [hca_eq] at hdw; cases hdw
+        | some c =>
+            cases hwc_eq : wr.caddr with
+            | none => unfold constAddrDisjoint at hdw; rw [hca_eq, hwc_eq] at hdw; cases hdw
+            | some c' =>
+                obtain ⟨va', _, hva', _, hca'⟩ := hwr
+                rw [hwva] at hva'; cases hva'
+                exact constAddrDisjoint_sound hdw
+                  (by rw [hca_eq]; exact hca c hca_eq)
+                  (by rw [hwc_eq]; exact hca' c' hwc_eq)
+      have hih := applyWrites_self_store_read_disjoint hca hr0
+        (fun u hu => hvalid u (by simp [hu]))
+        (fun u hu => hdisj u (by simp [hu])) hmr
+      rw [write_write_comm mr hbd.symm, hih]
 
 end IxCC.Lir.Opt

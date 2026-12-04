@@ -565,6 +565,63 @@ def partEM0 (a : Assert) : IO Unit := do
           expect a (e.code == "assert.no_alloc")
             s!"H-7a: preserved allocating helper rejected with assert.no_alloc (got {e.code})"
         | .ok () => expect a false "H-7a: allocating @[no_alloc] helper was wrongly accepted!"
+      -- H-7d: Plain-RC `Own.Plain.FirOpt.run` (`SmallInline.pruneUnreachable`) inlines `bad` into
+      -- unannotated `main` and replaces `bad.body` with `.trap` while keeping its `fd.key`;
+      -- `DefAsserts.check` must NOT accept the `.trap` stub as a surviving definition!
+      let firOpt := Own.Plain.FirOpt.run firGood
+      let cfgOpt := Cfg.lower (Own.immortal firOpt)
+      let helperStubbed := cfgOpt.funList.any fun (_, fd) =>
+        DefAsserts.gkeyOrigin? fd.key == some 11 && DefAsserts.cfgFunIsTrapStub cfgOpt.size fd
+      expect a helperStubbed "H-7d: FirOpt/SmallInline stubbed unreachable @[no_alloc] helper to .trap"
+      match Rt.lower { names := ["main"] } cfgOpt with
+      | .error e => expect a false s!"H-7d: Rt.lower failed: {e.render}"
+      | .ok loOpt =>
+        let framesOpt := (List.range loOpt.program.funcs.size).map fun _ => leafFrame
+        let ctxOpt : DefAsserts.CheckCtx :=
+          { cfg := cfgOpt, lir := loOpt.program, frames := framesOpt, lam := some lamWithHelper }
+        match DefAsserts.check ctxOpt helperAsserts none with
+        | .error e =>
+          expect a (e.code == "assert.erased")
+            s!"H-7d: FirOpt-stubbed @[no_alloc] helper rejected with assert.erased (got {e.code})"
+        | .ok () =>
+          expect a false "H-7d: FirOpt/SmallInline .trap stub bypassed @[no_alloc] check!"
+      -- H-7e: Positive control — a legitimately trapping `@[no_alloc]` helper is not falsely refused.
+      let lamTrapHelper : Lam.Program :=
+        { globals := (NatMap.leaf.insert 0
+            { key := .const 10 []
+              body := .app (.glob 1) (.lit (.nat 1)) .strict })
+            |>.insert 1
+            { key := .const 11 []
+              body := .lam .strict .many .trap }
+          size := 2
+          roots := [0]
+          ctors := []
+          known := default }
+      let ctxTrapOk : DefAsserts.CheckCtx :=
+        { cfg := { cfgOpt with funs := cfgOpt.funs.map fun fd =>
+            if DefAsserts.gkeyOrigin? fd.key == some 10 then
+              { fd with blocks := [{ params := [], body := [], term := .ret (.lit (.nat 0)) }] }
+            else fd }
+          lir := { main := 0
+                   funcs := #[
+                     { name := "f0", params := [], results := 1,
+                       blocks := #[{ term := .ret [.imm 0] }], conv := .sysvExport "main" },
+                     { name := "f1", params := [0], results := 1,
+                       blocks := #[{ term := .trap }], conv := .internal }
+                   ] }
+          frames := [leafFrame, leafFrame]
+          lam := some lamTrapHelper }
+      match DefAsserts.check ctxTrapOk helperAsserts none with
+      | .ok () => expect a true "H-7e: legitimately trapping @[no_alloc] helper accepted"
+      | .error e => expect a false s!"H-7e: legitimately trapping helper wrongly rejected: {e.code}: {e.message}"
+      -- H-7f: `DefAsserts.cfgHasRc` detects Pillar 3 `ensureUnique` markers directly at Cfg level.
+      let ensureFun : Cfg.Fun :=
+        { key := .const 11 [], sig := default, vars := 2,
+          blocks := [{ params := [(0, default)],
+                       body := [Cfg.Rc.ensureUniqMarker 2 1 0],
+                       term := .ret (.var 1) }] }
+      expect a (DefAsserts.cfgHasRc 2 ensureFun none)
+        "H-7f: cfgHasRc detects Cfg.Rc.ensureUniqMarker"
   -- H-7b: Adversarial cert that DOES inline + prune `bad` into unannotated `main` is rejected
   -- by BOTH Defense 1 (`check`: `assert.erased`) AND Defense 2 (`checkMidNoUnsafeInline`: `assert.inline`)!
   match Anf.Pipeline.produce {} lamWithHelper with

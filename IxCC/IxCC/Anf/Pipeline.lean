@@ -616,13 +616,84 @@ private def traceHoScore (tr : Trace) : Nat :=
   | none => 0
   | some (_, P) => P.globalList.foldl (fun acc (_, gd) => acc + hoExp P gd.body) 0
 
+mutual
+
+/-- Whether `e` contains a jump to join point `j` passing a variable bound to a
+constructor (`.con`), with `isCon` tracking constructor-bound value variables. -/
+private def hasCtorJumpTo (j : Nat) (isCon : List Bool) : Exp → Bool
+  | .bind _ b e =>
+    let bCon := match b with
+      | .con .. => true
+      | .atom (.var i) => isCon.getD i false
+      | _ => false
+    hasCtorJumpTo j (bCon :: isCon) e
+  | .join n _ b e =>
+    hasCtorJumpTo (j + 1) (List.replicate n false ++ isCon) b ||
+    hasCtorJumpTo (j + 1) isCon e
+  | .case _ alts d =>
+    hasCtorJumpToAlts j isCon alts || hasCtorJumpToOpt j isCon d
+  | .tick e => hasCtorJumpTo j isCon e
+  | .jump j' [.var i] => j' == j && isCon.getD i false
+  | .jump .. | .ret _ | .trap => false
+
+private def hasCtorJumpToAlts (j : Nat) (isCon : List Bool) : List Alt → Bool
+  | [] => false
+  | .mk _ n b :: rest =>
+    hasCtorJumpTo j (List.replicate n false ++ isCon) b ||
+    hasCtorJumpToAlts j isCon rest
+
+private def hasCtorJumpToOpt (j : Nat) (isCon : List Bool) : Option Exp → Bool
+  | none => false
+  | some e => hasCtorJumpTo j isCon e
+
+/-- Count non-recursive 1-parameter join points receiving a constructor-bound argument
+(e.g. small boolean/option join points kept un-inlined by `tick` inflation under a
+tight `smallJoin` threshold or premature outer inlining). -/
+private def ctorJoinCountExp (isCon : List Bool) : Exp → Nat
+  | .bind _ b e =>
+    let bCon := match b with
+      | .con .. => true
+      | .atom (.var i) => isCon.getD i false
+      | _ => false
+    ctorJoinCountBind isCon b + ctorJoinCountExp (bCon :: isCon) e
+  | .join n r b e =>
+    let here := if n == 1 && !r && hasCtorJumpTo 0 isCon e then 1 else 0
+    here + ctorJoinCountExp (List.replicate n false ++ isCon) b + ctorJoinCountExp isCon e
+  | .case _ alts d => ctorJoinCountAlts isCon alts + ctorJoinCountOpt isCon d
+  | .tick e => ctorJoinCountExp isCon e
+  | .jump .. | .ret _ | .trap => 0
+
+private def ctorJoinCountBind (isCon : List Bool) : Bind → Nat
+  | .fn ps b => ctorJoinCountExp (List.replicate ps.length false ++ isCon) b
+  | _ => 0
+
+private def ctorJoinCountAlts (isCon : List Bool) : List Alt → Nat
+  | [] => 0
+  | .mk _ n b :: rest =>
+    ctorJoinCountExp (List.replicate n false ++ isCon) b +
+    ctorJoinCountAlts isCon rest
+
+private def ctorJoinCountOpt (isCon : List Bool) : Option Exp → Nat
+  | none => 0
+  | some e => ctorJoinCountExp isCon e
+
+end
+
+private def traceCtorJoinCount (tr : Trace) : Nat :=
+  match tr.stages.getLast? with
+  | none => 0
+  | some (_, P) => P.globalList.foldl (fun acc (_, gd) =>
+      acc + ctorJoinCountExp (List.replicate gd.ps.length false) gd.body) 0
+
 /-- `produceOnce`, falling back to the run without the inline-round retry
 when the run with it fails (`withRetryFallback`). On higher-order closures
 (`post.isSome`), retries with `inline.size := 48` if aggressive inlining stranded
 residual closures (adopting the tighter budget when it eliminates closures or
-reaches first-order), and with `smallJoin := Shrink.maxCertSmallJoin` (64)
-so defunctionalized join-of-closure dispatchers simplify cleanly without
-affecting first-order Phase 1 certificates. -/
+reaches first-order). Also retries with `smallJoin := Shrink.maxCertSmallJoin` (64)
+when `post.isSome` or when tick-inflated constructor-passing join points remain,
+adopting the wider bound (and `inline.size := 48` if premature inlining still
+trapped constructor-passing joins) for first-order programs only when it stays
+first-order and strictly reduces constructor-passing join points. -/
 def produce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := do
   let tr0 ← withRetryFallback B.retryInline fun retry => produceOnce { B with retryInline := retry } L
   let isFo (tr : Trace) : Bool :=
@@ -643,12 +714,26 @@ def produce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := do
         else pure (B, tr0)
       | .error _ => pure (B, tr0)
     else pure (B, tr0)
-  if tr.cert.post.isSome && B.shrink.params.smallJoin < Shrink.maxCertSmallJoin then
+  let cj0 := traceCtorJoinCount tr
+  if (tr.cert.post.isSome || cj0 > 0) && B.shrink.params.smallJoin < Shrink.maxCertSmallJoin then
     let B' : Budgets :=
       { B with shrink := { B.shrink with params := { B.shrink.params with smallJoin := Shrink.maxCertSmallJoin } } }
-    match withRetryFallback B'.retryInline fun retry => produceOnce { B' with retryInline := retry } L with
-    | .ok tr' => return tr'
-    | .error _ => return tr
+    let (tr1, cj1) :=
+      match withRetryFallback B'.retryInline fun retry => produceOnce { B' with retryInline := retry } L with
+      | .ok tr' =>
+        let cj' := traceCtorJoinCount tr'
+        if tr.cert.post.isSome || (isFo tr' && cj' < cj0) then (tr', cj')
+        else (tr, cj0)
+      | .error _ => (tr, cj0)
+    if isFo tr1 && cj1 > 0 && B'.inline.size > 48 then
+      let B48' : Budgets := { B' with inline := { B'.inline with size := 48 } }
+      match withRetryFallback B48'.retryInline fun retry => produceOnce { B48' with retryInline := retry } L with
+      | .ok tr2 =>
+        if isFo tr2 && traceCtorJoinCount tr2 < cj1 then return tr2
+        else return tr1
+      | .error _ => return tr1
+    else
+      return tr1
   else
     return tr
 

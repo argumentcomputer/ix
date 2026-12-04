@@ -24,6 +24,8 @@ def codeEq : Code → Code → Bool
     decide (x = x') && decide (s = s') && decide (c = c') && decide (args = args') &&
       decide (u = u') && codeEq k k'
   | .dropSlot s k, .dropSlot s' k' => decide (s = s') && codeEq k k'
+  | .ensureUnique dst src k, .ensureUnique dst' src' k' =>
+    decide (dst = dst') && decide (src = src') && codeEq k k'
   | .jp j ps captured rec b k, .jp j' ps' captured' rec' b' k' =>
     decide (j = j') && decide (ps = ps') && decide (captured = captured') &&
       decide (rec = rec') && codeEq b b' && codeEq k k'

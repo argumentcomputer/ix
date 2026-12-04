@@ -52,6 +52,7 @@ def PhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
   ∀ (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code)
     (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
+    (jUniqs : Own.Plain.JUniq)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
     (ownedEnv : Own.Env) (roots : List Own.RVal) (lex : Own.Plain.Joins)
     (ownedJoins : List Own.Plain.JEntry)
@@ -63,13 +64,13 @@ def PhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
     Activation F P pairs (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main)
       H addresses external live Γ Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins
       code (funcFirst bodies source.fn sourceFunction) function source target
-      borrows uniqs retUniq priv rslots slotVals →
+      borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) →
     HeapState P pairs H addresses memory external (roots ++ slotVals)
       context base bump limit regionBytes slots lists →
     ResultAt P pairs (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main)
       H addresses external context base limit regionBytes clock
       {mem := memory, ctx := context, stack := target :: callers} callers
       (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode code))
-      F.ctors retUniq priv
+      F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
 
 end IxCC.Cfg.Rc.Native.Spec

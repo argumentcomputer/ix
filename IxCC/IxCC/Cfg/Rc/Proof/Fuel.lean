@@ -21,28 +21,42 @@ theorem step_next_cases {P : Program} {s s' : State} {charge : Bool}
       | false =>
         cases reuseHead : isReuseOp P.base.size i with
         | false =>
-          simp only [step, cursor, reservedHead, reuseHead, Bool.false_eq_true, ↓reduceIte] at h
-          cases hArr : i with
-          | bind x rhs =>
-            rw [hArr] at h
-            cases rhs with
-            | fir frhs =>
-              cases frhs with
-              | prim op args =>
-                cases op with
-                | arr aop =>
-                  cases hva : Own.evalArgs fr.env args with
-                  | none => simp [hva] at h
-                  | some vs =>
-                    simp only [hva] at h
-                    cases he : Own.Plain.evalArr H aop vs (Fir.listCtors P.base.ctors P.base.known) with
-                    | ok res =>
-                      simp only [he, Sem.Step.next.injEq] at h
-                      exact Or.inr ⟨fr, stk, H, res.2, fr.env.insert x res.1, i, rest, rfl, cursor, h.1.symm, h.2.symm⟩
-                    | timeout | resource _ | trap | stuck => simp [he] at h
+          cases ensureHead : isEnsureUniqOp P.base.size i with
+          | false =>
+            simp only [step, cursor, reservedHead, reuseHead, ensureHead, Bool.false_eq_true, ↓reduceIte] at h
+            cases hArr : i with
+            | bind x rhs =>
+              rw [hArr] at h
+              cases rhs with
+              | fir frhs =>
+                cases frhs with
+                | prim op args =>
+                  cases op with
+                  | arr aop =>
+                    cases hva : Own.evalArgs fr.env args with
+                    | none => simp [hva] at h
+                    | some vs =>
+                      simp only [hva] at h
+                      cases he : Own.Plain.evalArr H aop vs (Fir.listCtors P.base.ctors P.base.known) with
+                      | ok res =>
+                        simp only [he, Sem.Step.next.injEq] at h
+                        exact Or.inr ⟨fr, stk, H, res.2, fr.env.insert x res.1, i, rest, rfl, cursor, h.1.symm, h.2.symm⟩
+                      | timeout | resource _ | trap | stuck => simp [he] at h
+                  | _ => exact Or.inl h
                 | _ => exact Or.inl h
               | _ => exact Or.inl h
-            | _ => exact Or.inl h
+          | true =>
+            simp only [step, cursor, reservedHead, reuseHead, ensureHead, Bool.false_eq_true, ↓reduceIte] at h
+            cases hd : decodeEnsureUniq P.base.size i with
+            | none => simp [hd] at h
+            | some p =>
+              obtain ⟨dst, src⟩ := p
+              simp only [hd] at h
+              cases he : Own.Plain.evalEnsureUnique fr.env H src with
+              | ok res =>
+                simp only [he, Sem.Step.next.injEq] at h
+                exact Or.inr ⟨fr, stk, H, res.2, fr.env.insert dst res.1, i, rest, rfl, cursor, h.1.symm, h.2.symm⟩
+              | timeout | resource _ | trap | stuck => simp [he] at h
         | true =>
           simp only [step, cursor, reservedHead, reuseHead, Bool.false_eq_true, ↓reduceIte] at h
           cases h1 : decodeReset P.base.size i with

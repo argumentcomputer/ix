@@ -230,17 +230,62 @@ theorem step_ctors (P : Program) : (step P).ctors = P.ctors := by
 theorem step_known (P : Program) : (step P).known = P.known := by
   unfold step; dsimp only; split <;> rfl
 
-theorem run_size_le (P : Program) : P.size ≤ (run P).size :=
-  Nat.le_trans (step_size_le P) (step_size_le (step P))
+theorem addRetWorkers_size (P : Program) (specs : List RetSpec) :
+    (addRetWorkers P specs).size = P.size + specs.length := rfl
+
+theorem addRetWorkers_exports (P : Program) (specs : List RetSpec) :
+    (addRetWorkers P specs).exports = P.exports := rfl
+
+theorem addRetWorkers_ctors (P : Program) (specs : List RetSpec) :
+    (addRetWorkers P specs).ctors = P.ctors := rfl
+
+theorem addRetWorkers_known (P : Program) (specs : List RetSpec) :
+    (addRetWorkers P specs).known = P.known := rfl
+
+theorem rewriteRetProgram_size (Q : Program) (specs : List RetSpec) :
+    (rewriteRetProgram Q specs).size = Q.size := rfl
+
+theorem rewriteRetProgram_fun? (Q : Program) (specs : List RetSpec) (f : FunId) :
+    (rewriteRetProgram Q specs).fun? f =
+      (Q.fun? f).map (fun fd => { fd with body := rewriteRetCalls specs fd.body }) :=
+  natMap_get?_map _ Q.funs f
+
+theorem retStep_size_le (P : Program) : P.size ≤ (retStep P).size := by
+  unfold retStep; dsimp only; split
+  · simp [applyRetSpecs, rewriteRetProgram_size, addRetWorkers_size]
+  · exact Nat.le_refl _
+
+theorem retStep_exports (P : Program) : (retStep P).exports = P.exports := by
+  unfold retStep; dsimp only; split <;> rfl
+
+theorem retStep_ctors (P : Program) : (retStep P).ctors = P.ctors := by
+  unfold retStep; dsimp only; split <;> rfl
+
+theorem retStep_known (P : Program) : (retStep P).known = P.known := by
+  unfold retStep; dsimp only; split <;> rfl
+
+theorem splitEmptyProg_size (P : Program) : (splitEmptyProg P).size = P.size := rfl
+theorem splitEmptyProg_exports (P : Program) : (splitEmptyProg P).exports = P.exports := rfl
+theorem splitEmptyProg_ctors (P : Program) : (splitEmptyProg P).ctors = P.ctors := rfl
+theorem splitEmptyProg_known (P : Program) : (splitEmptyProg P).known = P.known := rfl
+
+theorem splitEmptyProg_fun? (P : Program) (f : FunId) :
+    (splitEmptyProg P).fun? f = (P.fun? f).map splitEmptyFun :=
+  natMap_get?_map _ P.funs f
+
+theorem run_size_le (P : Program) : P.size ≤ (run P).size := by
+  unfold run; rw [splitEmptyProg_size]
+  exact Nat.le_trans (Nat.le_trans (step_size_le P) (step_size_le (step P)))
+    (retStep_size_le (step (step P)))
 
 theorem run_exports (P : Program) : (run P).exports = P.exports := by
-  unfold run; rw [step_exports, step_exports]
+  unfold run; rw [splitEmptyProg_exports, retStep_exports, step_exports, step_exports]
 
 theorem run_ctors (P : Program) : (run P).ctors = P.ctors := by
-  unfold run; rw [step_ctors, step_ctors]
+  unfold run; rw [splitEmptyProg_ctors, retStep_ctors, step_ctors, step_ctors]
 
 theorem run_known (P : Program) : (run P).known = P.known := by
-  unfold run; rw [step_known, step_known]
+  unfold run; rw [splitEmptyProg_known, retStep_known, step_known, step_known]
 
 theorem addWorkers_evalRhs (P : Program) (specs : List Spec) (ρ : Env) (r : Rhs) :
     evalRhs (addWorkers P specs) ρ r = evalRhs P ρ r := by
@@ -2067,10 +2112,2553 @@ theorem step_sim (P : Program) (i : Nat × List Nat) :
           exact Sim.bindStuck (step_call_sim P f (litArgs (ns.take fd.params.length)))
             fun _ _ _ => rfl
 
+/-! ## Soundness of single-field return projection worker-wrapper (`retStep`) -/
+
+private theorem addRetWorkers_evalRhs (P : Program) (specs : List RetSpec) (ρ : Env) (r : Rhs) :
+    evalRhs (addRetWorkers P specs) ρ r = evalRhs P ρ r := by
+  cases r <;> rfl
+
+private theorem rewriteRetProgram_evalRhs (Q : Program) (specs : List RetSpec) (ρ : Env) (r : Rhs) :
+    evalRhs (rewriteRetProgram Q specs) ρ r = evalRhs Q ρ r := by
+  cases r <;> rfl
+
+private theorem addRetWorkers_fold_orig (P : Program) :
+    ∀ (specs : List RetSpec) (m : Src.NatMap Fun) (f : FunId),
+      (∀ s ∈ specs, s.worker ≠ f) →
+      (specs.foldl (fun m s =>
+        match P.fun? s.orig with
+        | some fd =>
+          match projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body with
+          | some body' => m.insert s.worker { fd with body := body' }
+          | none => m
+        | none => m) m).get? f = m.get? f
+  | [], _, _, _ => rfl
+  | s :: rest, m, f, hne => by
+    simp only [List.foldl_cons]
+    rw [addRetWorkers_fold_orig P rest _ f (fun s' hs' => hne s' (List.mem_cons_of_mem _ hs'))]
+    cases P.fun? s.orig with
+    | none => rfl
+    | some fd =>
+      dsimp only
+      cases projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body with
+      | none => rfl
+      | some body' => exact nm_get?_insert_ne (Ne.symm (hne s (List.mem_cons_self ..)))
+
+private theorem addRetWorkers_fold_worker (P : Program) :
+    ∀ (specs : List RetSpec) (m : Src.NatMap Fun) (s : RetSpec) (fd : Fun) (body' : Code),
+      s ∈ specs →
+      allDistinct (specs.map (·.worker)) = true →
+      P.fun? s.orig = some fd →
+      projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body = some body' →
+      (specs.foldl (fun m s =>
+        match P.fun? s.orig with
+        | some fd =>
+          match projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body with
+          | some body' => m.insert s.worker { fd with body := body' }
+          | none => m
+        | none => m) m).get? s.worker = some { fd with body := body' }
+  | [], _, _, _, _, hmem, _, _, _ => nomatch hmem
+  | s0 :: rest, m, s, fd, body', hmem, hdist, hfd, hpr => by
+    simp only [List.map_cons, allDistinct, Bool.and_eq_true, Bool.not_eq_true'] at hdist
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hmem with rfl | hmemR
+    · rw [addRetWorkers_fold_orig P rest _ s.worker]
+      · simp only [hfd, hpr, nm_get?_insert_self]
+      · intro s' hs' heq
+        have h1 : s.worker ∈ rest.map (·.worker) := by
+          rw [← heq]; exact List.mem_map_of_mem hs'
+        have h2 := List.contains_iff_mem.mpr h1
+        rw [hdist.1] at h2; cases h2
+    · exact addRetWorkers_fold_worker P rest _ s fd body' hmemR hdist.2 hfd hpr
+
+private theorem retSpecsOk_mem {P : Program} {specs : List RetSpec} (hok : retSpecsOk P specs = true)
+    {s : RetSpec} (hs : s ∈ specs) :
+    s.orig < P.size ∧ P.size ≤ s.worker ∧ validProdCtor P s.ctor = true ∧
+      s.fieldIdx < s.ctor.arity ∧ (P.fun? s.worker).isNone = true ∧
+      ∃ fd body', P.fun? s.orig = some fd ∧
+        projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body = some body' := by
+  unfold retSpecsOk at hok
+  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at hok
+  have h1 := hok.1.1.1.2 s hs
+  have h2 := hok.1.2 s hs
+  refine ⟨h1.1.1.1.1.1, h1.1.1.1.2, h1.1.1.2, h1.1.2, h2.2, ?_⟩
+  cases hfd : P.fun? s.orig with
+  | none =>
+    have hpr := h1.2; rw [hfd] at hpr; cases hpr
+  | some fd =>
+    have hpr := h1.2
+    rw [hfd] at hpr; dsimp only at hpr
+    cases hp : projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body with
+    | none => rw [hp] at hpr; cases hpr
+    | some body' => exact ⟨fd, body', rfl, hp⟩
+
+private theorem addRetWorkers_fun?_orig {P : Program} {specs : List RetSpec}
+    (hok : retSpecsOk P specs = true) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    (addRetWorkers P specs).fun? f = some fd := by
+  change (specs.foldl (fun m s =>
+    match P.fun? s.orig with
+    | some fd =>
+      match projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body with
+      | some body' => m.insert s.worker { fd with body := body' }
+      | none => m
+    | none => m) P.funs).get? f = some fd
+  rw [addRetWorkers_fold_orig P specs P.funs f]
+  · exact hfd
+  · intro s hs heq
+    have hnone := (retSpecsOk_mem hok hs).2.2.2.2.1
+    rw [heq, hfd] at hnone; cases hnone
+
+private theorem addRetWorkers_fun?_worker {P : Program} {specs : List RetSpec}
+    (hok : retSpecsOk P specs = true) {s : RetSpec} (hs : s ∈ specs)
+    {fd : Fun} {body' : Code} (hfd : P.fun? s.orig = some fd)
+    (hpr : projRetCode s.orig s.worker s.ctor s.fieldIdx [] fd.body = some body') :
+    (addRetWorkers P specs).fun? s.worker = some { fd with body := body' } := by
+  unfold retSpecsOk at hok
+  simp only [Bool.and_eq_true] at hok
+  exact addRetWorkers_fold_worker P specs P.funs s fd body' hs hok.1.1.2 hfd hpr
+
+private theorem findRetSpec_mem {specs : List RetSpec} {g : FunId} {s : RetSpec}
+    (h : findRetSpec specs g = some s) : s ∈ specs ∧ s.orig = g := by
+  unfold findRetSpec at h
+  have h2 := List.find?_some h
+  exact ⟨List.mem_of_find?_eq_some h, by simpa using h2⟩
+
+/-- Refinement relation for a return-projection worker: whenever the original returns `.ok v`,
+`v` MUST be `.ctor c vs` with `vs.length = c.arity` and `vs[j]? = some w`, and the worker
+returns `.ok w`. -/
+private abbrev RetProjRel (c : CtorInfo) (j : Nat) (v w : Val) : Prop :=
+  ∃ vs, v = .ctor c vs ∧ vs.length = c.arity ∧ vs[j]? = some w
+
+private abbrev RetProjRefines (c : CtorInfo) (j : Nat) (r₁ r₂ : Result Val) : Prop :=
+  Result.Refines (RetProjRel c j) r₁ r₂
+
+private theorem retProjRefines_trans_eq {c : CtorInfo} {j : Nat} {r₁ r₂ r₃ : Result Val}
+    (h1 : RetProjRefines c j r₁ r₂) (h2 : Result.Refines Eq r₂ r₃) :
+    RetProjRefines c j r₁ r₃ :=
+  (h1.trans h2).mono fun _ _ ⟨_, ha, hb⟩ => by subst hb; exact ha
+
+private theorem retProjRefines_match {c : CtorInfo} {j : Nat}
+    {a₁ a₂ : Result Val} {f₁ f₂ : Val → Result Val}
+    (ha : Result.Refines Eq a₁ a₂)
+    (hf : ∀ v, a₁ = .ok v → a₂ = .ok v → RetProjRefines c j (f₁ v) (f₂ v)) :
+    RetProjRefines c j
+      (match (generalizing := false) a₁ with
+       | .ok v => f₁ v
+       | .timeout => .timeout
+       | .resource r => .resource r
+       | .trap => .trap
+       | .stuck => .stuck)
+      (match (generalizing := false) a₂ with
+       | .ok v => f₂ v
+       | .timeout => .timeout
+       | .resource r => .resource r
+       | .trap => .trap
+       | .stuck => .stuck) := by
+  cases ha with
+  | ok heq => cases heq; exact hf _ rfl rfl
+  | timeout => exact .timeout
+  | trap => exact .trap
+  | stuck => exact .stuck
+  | resource e => exact .resource e
+
+private structure ProjRetJRel (orig worker : FunId) (c : CtorInfo) (j : Nat)
+    (e₁ e₂ : JEntry) : Prop where
+  id_eq : e₁.id = e₂.id
+  charged_eq : e₁.charged = e₂.charged
+  params_eq : e₁.params = e₂.params
+  isRec_eq : e₁.isRec = e₂.isRec
+  known_body : ∃ known, KnownOk known e₁.env ∧
+    projRetCode orig worker c j (killKnownAll e₁.params known) e₁.body = some e₂.body ∧
+    ∀ y, (!e₁.params.contains y) = true → freeInCode y e₂.body = true → e₁.env.get? y = e₂.env.get? y
+
+private theorem projRetJRel_lookup {orig worker : FunId} {c : CtorInfo} {j : Nat} (jid : JoinId) :
+    ∀ {J₁ J₂ : List JEntry}, Forall2 (ProjRetJRel orig worker c j) J₁ J₂ →
+      match lookupJ jid J₁, lookupJ jid J₂ with
+      | none, none => True
+      | some (e₁, r₁), some (e₂, r₂) =>
+          ProjRetJRel orig worker c j e₁ e₂ ∧ Forall2 (ProjRetJRel orig worker c j) r₁ r₂
+      | _, _ => False
+  | [], [], .nil => trivial
+  | e₁ :: r₁, e₂ :: r₂, .cons he hr => by
+    simp only [lookupJ, he.id_eq]
+    by_cases h : e₂.id = jid
+    · simp only [h, ↓reduceIte]; exact ⟨he, hr⟩
+    · simp only [h, ↓reduceIte]; exact projRetJRel_lookup jid hr
+
+private theorem projRetJRel_after {orig worker : FunId} {c : CtorInfo} {j : Nat}
+    {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry}
+    (he : ProjRetJRel orig worker c j e₁ e₂) (hr : Forall2 (ProjRetJRel orig worker c j) r₁ r₂) :
+    Forall2 (ProjRetJRel orig worker c j) (e₁.after r₁) (e₂.after r₂) := by
+  unfold JEntry.after
+  rw [he.isRec_eq]
+  cases e₂.isRec with
+  | true => exact .cons ⟨he.id_eq, rfl, he.params_eq, rfl, he.known_body⟩ hr
+  | false => exact hr
+
+private theorem eval_projRetCode_step (P Q : Program) (orig worker : FunId)
+    (c : CtorInfo) (j : Nat) (k : Nat)
+    (hKnown : Q.known = P.known)
+    (hEvalRhs : ∀ ρ r, evalRhs Q ρ r = evalRhs P ρ r)
+    (hCallId : ∀ g vs, Result.Refines Eq (evalCall P k g vs) (evalCall Q k g vs))
+    (hCallSelf : ∀ vs, RetProjRefines c j (evalCall P k orig vs) (evalCall Q k worker vs))
+    (hSmall : ∀ k', k' + 1 = k → ∀ known ρ₁ ρ₂ J₁ J₂ body body',
+      projRetCode orig worker c j known body = some body' →
+      KnownOk known ρ₁ →
+      (∀ y, freeInCode y body' = true → ρ₁.get? y = ρ₂.get? y) →
+      Forall2 (ProjRetJRel orig worker c j) J₁ J₂ →
+      RetProjRefines c j (eval P k' ρ₁ J₁ body) (eval Q k' ρ₂ J₂ body')) :
+    ∀ m (code : Code) known ρ₁ ρ₂ J₁ J₂ body',
+      code.size + jweight J₁ ≤ m →
+      projRetCode orig worker c j known code = some body' →
+      KnownOk known ρ₁ →
+      (∀ y, freeInCode y body' = true → ρ₁.get? y = ρ₂.get? y) →
+      Forall2 (ProjRetJRel orig worker c j) J₁ J₂ →
+      RetProjRefines c j (eval P k ρ₁ J₁ code) (eval Q k ρ₂ J₂ body') := by
+  intro m; induction m with
+  | zero => intro code _ _ _ _ _ _ hm; have := code.size_pos; omega
+  | succ m ih =>
+    intro code known ρ₁ ρ₂ J₁ J₂ body' hm hpr hkn hag hJ
+    cases code with
+    | bind x r rest =>
+      cases r with
+      | ctor ci es =>
+        simp only [projRetCode] at hpr
+        generalize hprk : projRetCode orig worker c j
+          (if (es.length == ci.arity && !argsHas x es) = true then (x, ci, es) :: killKnown x known
+           else killKnown x known) rest = ropt at hpr
+        cases ropt with
+        | none => cases hpr
+        | some k' =>
+          simp only at hpr
+          let known' := killKnown x known
+          let known'' := if es.length == ci.arity && !argsHas x es then (x, ci, es) :: known' else known'
+          have hkStep : ∀ ws, evalArgs ρ₁ es = some ws → ws.length = ci.arity →
+              KnownOk known'' (ρ₁.insert x (.ctor ci ws)) := by
+            intro ws hev hwlen
+            dsimp only [known'']
+            split
+            · next hcond =>
+              simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hcond
+              intro z cz esz hmem
+              rcases List.mem_cons.mp hmem with heq | htail
+              · cases heq
+                exact ⟨ws, by rw [evalArgs_insert_not_has hcond.2]; exact hev,
+                  hwlen, nm_get?_insert_self _ _ _⟩
+              · exact knownOk_kill hkn x (.ctor ci ws) z cz esz htail
+            · exact knownOk_kill hkn x (.ctor ci ws)
+          by_cases hdrop : (es.length == ci.arity && !freeInCode x k') = true
+          · simp only [hdrop, ↓reduceIte, Option.some.injEq] at hpr
+            subst hpr
+            simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hdrop
+            simp only [eval, evalRhs]
+            cases hev : evalArgs ρ₁ es with
+            | none => exact .stuck
+            | some ws =>
+              dsimp only
+              by_cases hwlen : ws.length = ci.arity
+              · simp only [hwlen, ↓reduceIte]
+                apply ih rest known'' (ρ₁.insert x (.ctor ci ws)) ρ₂ J₁ J₂ k'
+                  (by simp [Code.size] at hm; omega) hprk (hkStep ws hev hwlen) _ hJ
+                intro y hy
+                have hyx : y ≠ x := fun h => by subst h; rw [hy] at hdrop; cases hdrop.2
+                rw [nm_get?_insert_ne hyx]; exact hag y hy
+              · simp only [hwlen, ↓reduceIte]; exact .stuck
+          · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hpr
+            subst hpr
+            simp only [eval, hEvalRhs]
+            have hargsEq : evalArgs ρ₁ es = evalArgs ρ₂ es := evalArgs_agree fun y hy =>
+              hag y (by simp [freeInCode, rhsHas, hy])
+            simp only [evalRhs, hargsEq]
+            cases hev2 : evalArgs ρ₂ es with
+            | none => exact .stuck
+            | some ws =>
+              dsimp only
+              have hev1 : evalArgs ρ₁ es = some ws := hargsEq.trans hev2
+              by_cases hwlen : ws.length = ci.arity
+              · simp only [hwlen, ↓reduceIte]
+                apply ih rest known'' (ρ₁.insert x (.ctor ci ws)) (ρ₂.insert x (.ctor ci ws)) J₁ J₂ k'
+                  (by simp [Code.size] at hm; omega) hprk (hkStep ws hev1 hwlen) _ hJ
+                intro y hy
+                by_cases hyx : y = x
+                · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]
+                  exact hag y (by
+                    have hne : (x != y) = true := bne_iff_ne.mpr (Ne.symm hyx)
+                    simp only [freeInCode, hne, hy, Bool.and_self, Bool.or_true])
+              · simp only [hwlen, ↓reduceIte]; exact .stuck
+      | call g as =>
+        simp only [projRetCode] at hpr
+        cases hprk : projRetCode orig worker c j (killKnown x known) rest with
+        | none => rw [hprk] at hpr; cases hpr
+        | some k' =>
+          rw [hprk] at hpr; cases hpr
+          simp only [eval]
+          have hargsEq : evalArgs ρ₁ as = evalArgs ρ₂ as := evalArgs_agree fun y hy =>
+            hag y (by simp [freeInCode, rhsHas, hy])
+          rw [hargsEq]
+          cases evalArgs ρ₂ as with
+          | none => exact .stuck
+          | some vs =>
+            apply retProjRefines_match (hCallId g vs)
+            intro v _ _
+            apply ih rest (killKnown x known) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂ k'
+              (by simp [Code.size] at hm; omega) hprk (knownOk_kill hkn x v) _ hJ
+            intro y hy
+            by_cases hyx : y = x
+            · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
+            · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]
+              exact hag y (by simp [freeInCode, hy, bne_iff_ne, Ne.symm hyx])
+      | arg a =>
+        simp only [projRetCode] at hpr
+        cases hprk : projRetCode orig worker c j (killKnown x known) rest with
+        | none => rw [hprk] at hpr; cases hpr
+        | some k' =>
+          rw [hprk] at hpr; cases hpr
+          simp only [eval, hEvalRhs]
+          rw [evalRhs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun y hy => hag y (by simp [freeInCode, hy]))]
+          apply retProjRefines_match (Result.Refines.refl (fun _ => rfl))
+          intro v _ _
+          apply ih rest (killKnown x known) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂ k'
+            (by simp [Code.size] at hm; omega) hprk (knownOk_kill hkn x v) _ hJ
+          intro y hy
+          by_cases hyx : y = x
+          · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
+          · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]
+            exact hag y (by simp [freeInCode, hy, bne_iff_ne, Ne.symm hyx])
+      | proj z ck i =>
+        simp only [projRetCode] at hpr
+        cases hprk : projRetCode orig worker c j (killKnown x known) rest with
+        | none => rw [hprk] at hpr; cases hpr
+        | some k' =>
+          rw [hprk] at hpr; cases hpr
+          simp only [eval, hEvalRhs]
+          rw [evalRhs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun y hy => hag y (by simp [freeInCode, hy]))]
+          apply retProjRefines_match (Result.Refines.refl (fun _ => rfl))
+          intro v _ _
+          apply ih rest (killKnown x known) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂ k'
+            (by simp [Code.size] at hm; omega) hprk (knownOk_kill hkn x v) _ hJ
+          intro y hy
+          by_cases hyx : y = x
+          · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
+          · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]
+            exact hag y (by simp [freeInCode, hy, bne_iff_ne, Ne.symm hyx])
+      | prim op as =>
+        simp only [projRetCode] at hpr
+        cases hprk : projRetCode orig worker c j (killKnown x known) rest with
+        | none => rw [hprk] at hpr; cases hpr
+        | some k' =>
+          rw [hprk] at hpr; cases hpr
+          simp only [eval, hEvalRhs]
+          rw [evalRhs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun y hy => hag y (by simp [freeInCode, hy]))]
+          apply retProjRefines_match (Result.Refines.refl (fun _ => rfl))
+          intro v _ _
+          apply ih rest (killKnown x known) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂ k'
+            (by simp [Code.size] at hm; omega) hprk (knownOk_kill hkn x v) _ hJ
+          intro y hy
+          by_cases hyx : y = x
+          · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
+          · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]
+            exact hag y (by simp [freeInCode, hy, bne_iff_ne, Ne.symm hyx])
+    | jp jid ps rec b rest =>
+      simp only [projRetCode] at hpr
+      cases hprb : projRetCode orig worker c j (killKnownAll ps known) b with
+      | none => rw [hprb] at hpr; cases hpr
+      | some b' =>
+        cases hprk : projRetCode orig worker c j known rest with
+        | none => rw [hprb, hprk] at hpr; cases hpr
+        | some k' =>
+          rw [hprb, hprk] at hpr; cases hpr
+          simp only [eval]
+          have hje : ProjRetJRel orig worker c j
+              { id := jid, charged := false, env := ρ₁, params := ps, body := b, isRec := rec }
+              { id := jid, charged := false, env := ρ₂, params := ps, body := b', isRec := rec } :=
+            ⟨rfl, rfl, rfl, rfl, ⟨known, hkn, hprb, fun y hnp hy => by
+              exact hag y (by simp only [freeInCode, hnp, hy, Bool.and_self, Bool.true_or])⟩⟩
+          exact ih rest known ρ₁ ρ₂ _ _ k'
+            (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega) hprk hkn
+            (fun y hy => hag y (by simp [freeInCode, hy])) (.cons hje hJ)
+    | jmp jid as =>
+      simp only [projRetCode] at hpr; cases hpr
+      simp only [eval]
+      rw [evalArgs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun y hy => hag y (by simp [freeInCode, hy]))]
+      have hlu := projRetJRel_lookup jid hJ
+      cases hl1 : lookupJ jid J₁ with
+      | none =>
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => exact .stuck
+        | some _ => rw [hl2] at hlu; exact False.elim hlu
+      | some p1 =>
+        obtain ⟨e₁, r₁⟩ := p1
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => rw [hl2] at hlu; exact False.elim hlu
+        | some p2 =>
+          obtain ⟨e₂, r₂⟩ := p2
+          rw [hl2] at hlu
+          obtain ⟨hje, hr⟩ := hlu
+          cases evalArgs ρ₂ as with
+          | none => exact .stuck
+          | some vs =>
+            dsimp only
+            simp only [hje.params_eq, hje.charged_eq]
+            by_cases hlen : vs.length = e₂.params.length
+            · simp only [hlen, ↓reduceIte]
+              have hlen1 : vs.length = e₁.params.length := hlen.trans (congrArg List.length hje.params_eq.symm)
+              obtain ⟨kJ, hkJ, hprJ, hagJ⟩ := hje.known_body
+              have hkn' := knownOk_killAll hlen1 hkJ
+              have hag' := bindAll_agree_free hlen1 (fun y hnp hy => hagJ y (by simpa using hnp) hy)
+              rw [hje.params_eq] at hag' hkn'
+              cases hch : e₂.charged with
+              | true =>
+                cases k with
+                | zero => exact .timeout
+                | succ k0 =>
+                  rw [← hje.params_eq] at hag' hkn' ⊢
+                  exact hSmall k0 rfl (killKnownAll e₁.params kJ)
+                    (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                    (e₁.after r₁) (e₂.after r₂) e₁.body e₂.body hprJ hkn' hag'
+                    (projRetJRel_after hje hr)
+              | false =>
+                have hch1 : e₁.charged = false := hje.charged_eq.trans hch
+                have hw := lookupJ_weight jid hl1
+                have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+                rw [← hje.params_eq] at hag' hkn' ⊢
+                exact ih e₁.body (killKnownAll e₁.params kJ)
+                  (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                  (e₁.after r₁) (e₂.after r₂) e₂.body
+                  (by simp [Code.size, JEntry.weight, hch1] at hm hw ⊢; omega)
+                  hprJ hkn' hag' (projRetJRel_after hje hr)
+            · simp only [hlen, ↓reduceIte]; exact .stuck
+    | case x alts d =>
+      simp only [projRetCode] at hpr
+      cases hpra : projRetAlts orig worker c j known alts with
+      | none => rw [hpra] at hpr; cases hpr
+      | some alts' =>
+        cases hprd : projRetOpt orig worker c j known d with
+        | none => rw [hpra, hprd] at hpr; cases hpr
+        | some d' =>
+          rw [hpra, hprd] at hpr; cases hpr
+          simp only [eval, hKnown, hag x (by simp [freeInCode])]
+          cases ρ₂.get? x with
+          | none => exact .stuck
+          | some v =>
+            dsimp only
+            cases v.asCtor P.known with
+            | none => exact .stuck
+            | some kv =>
+              obtain ⟨key, _⟩ := kv
+              dsimp only
+              have hAlts : ∀ (as1 as2 : List Alt),
+                  projRetAlts orig worker c j known as1 = some as2 →
+                  (∀ y, freeInAlts y as2 = true → ρ₁.get? y = ρ₂.get? y) →
+                  Code.altsSize as1 + Code.optSize d + jweight J₁ ≤ m →
+                  RetProjRefines c j (evalAlts P k ρ₁ J₁ key as1 d)
+                    (evalAlts Q k ρ₂ J₂ key as2 d') := by
+                intro as1; induction as1 with
+                | nil =>
+                  intro as2 hpa _ hsz
+                  simp only [projRetAlts, Option.some.injEq] at hpa; subst hpa
+                  cases d with
+                  | none =>
+                    simp only [projRetOpt, Option.some.injEq] at hprd; subst hprd
+                    simp only [evalAlts]; exact .stuck
+                  | some dc =>
+                    simp only [projRetOpt] at hprd
+                    cases hdc : projRetCode orig worker c j known dc with
+                    | none => rw [hdc] at hprd; cases hprd
+                    | some dc' =>
+                      rw [hdc] at hprd; simp only [Option.map_some, Option.some.injEq] at hprd
+                      subst hprd
+                      simp only [evalAlts]
+                      exact ih dc known ρ₁ ρ₂ J₁ J₂ dc'
+                        (by simp [Code.optSize] at hsz; omega) hdc hkn
+                        (fun y hy => hag y (by simp only [freeInCode, freeInOpt, hy, Bool.or_true])) hJ
+                | cons alt restA ihA =>
+                  intro as2 hpa haAg hsz
+                  cases alt with
+                  | mk ak ab =>
+                    simp only [projRetAlts] at hpa
+                    cases hab : projRetCode orig worker c j known ab with
+                    | none => rw [hab] at hpa; cases hpa
+                    | some ab' =>
+                      cases hrestA : projRetAlts orig worker c j known restA with
+                      | none => rw [hab, hrestA] at hpa; cases hpa
+                      | some restA' =>
+                        rw [hab, hrestA] at hpa; cases hpa
+                        simp only [evalAlts]
+                        by_cases hkeq : ak = key
+                        · simp only [hkeq, ↓reduceIte]
+                          exact ih ab known ρ₁ ρ₂ J₁ J₂ ab'
+                            (by simp [Code.altsSize] at hsz; omega) hab hkn
+                            (fun y hy => haAg y (by simp only [freeInAlts, hy, Bool.true_or])) hJ
+                        · simp only [hkeq, ↓reduceIte]
+                          exact ihA restA' hrestA
+                            (fun y hy => haAg y (by simp only [freeInAlts, hy, Bool.or_true]))
+                            (by simp [Code.altsSize] at hsz; omega)
+              exact hAlts alts alts' hpra (fun y hy => hag y (by simp [freeInCode, hy]))
+                (by simp [Code.size] at hm; omega)
+    | ret a =>
+      cases a with
+      | lit _ | erased => simp only [projRetCode] at hpr; cases hpr
+      | var z =>
+        simp only [projRetCode] at hpr
+        cases hlu : lookupKnown z known with
+        | none => rw [hlu] at hpr; cases hpr
+        | some pair =>
+          obtain ⟨c', es⟩ := pair
+          rw [hlu] at hpr; dsimp only at hpr
+          by_cases hmatch : (c' == c && es.length == c.arity) = true
+          · simp only [hmatch, ↓reduceIte] at hpr
+            cases hget : es[j]? with
+            | none => rw [hget] at hpr; cases hpr
+            | some aj =>
+              rw [hget] at hpr; cases hpr
+              simp only [Bool.and_eq_true, beq_iff_eq] at hmatch
+              obtain ⟨hcEq, _⟩ := hmatch
+              subst hcEq
+              obtain ⟨ws, hes, hwlen, hz⟩ := hkn z c' es (lookupKnown_mem hlu)
+              have hgetW : ∃ w, ws[j]? = some w ∧ aj.eval ρ₁ = some w := by
+                have hlenEq : ∀ {bs : List Arg} {us : List Val}, evalArgs ρ₁ bs = some us →
+                    ∀ (i : Nat) (b : Arg), bs[i]? = some b → ∃ u, us[i]? = some u ∧ b.eval ρ₁ = some u := by
+                  intro bs; induction bs with
+                  | nil => intro _ _ _ _ hb; simp at hb
+                  | cons b0 br ihB =>
+                    intro us hus i b hb
+                    simp only [evalArgs] at hus
+                    cases hb0 : b0.eval ρ₁ with
+                    | none => simp [hb0] at hus
+                    | some u0 =>
+                      cases hbr : evalArgs ρ₁ br with
+                      | none => simp [hb0, hbr] at hus
+                      | some ur =>
+                        simp only [hb0, hbr, Option.some.injEq] at hus; subst hus
+                        cases i with
+                        | zero => simp at hb; subst hb; exact ⟨u0, rfl, hb0⟩
+                        | succ i' => exact ihB hbr i' b (by simpa using hb)
+                exact hlenEq hes j aj hget
+              obtain ⟨w, hwsj, haj1⟩ := hgetW
+              have haj2 : aj.eval ρ₂ = some w := by
+                rw [← arg_eval_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun y hy => hag y (by simp [freeInCode, hy]))]
+                exact haj1
+              simp only [eval, Result.ofOption]
+              rw [haj2]
+              simp only [Arg.eval, hz]
+              exact Result.Refines.ok (⟨ws, rfl, hwlen, hwsj⟩ : RetProjRel c' j (.ctor c' ws) w)
+          · simp only [hmatch, Bool.false_eq_true, ↓reduceIte] at hpr; cases hpr
+    | tcall g as =>
+      simp only [projRetCode] at hpr
+      by_cases hge : (g == orig) = true
+      · simp only [hge, ↓reduceIte, Option.some.injEq] at hpr
+        subst hpr
+        simp only [beq_iff_eq] at hge; subst hge
+        simp only [eval]
+        rw [evalArgs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun y hy => hag y (by simp [freeInCode, hy]))]
+        cases evalArgs ρ₂ as with
+        | none => exact .stuck
+        | some vs => exact hCallSelf vs
+      · simp only [hge, Bool.false_eq_true, ↓reduceIte] at hpr; cases hpr
+    | trap =>
+      simp only [projRetCode] at hpr; cases hpr
+      simp only [eval]; exact .trap
+
+private theorem eval_addRetWorkers_id_step (P : Program) (specs : List RetSpec) (k : Nat)
+    (hCallId : ∀ g vs, Result.Refines Eq (evalCall P k g vs) (evalCall (addRetWorkers P specs) k g vs))
+    (hSmall : ∀ k', k' + 1 = k → ∀ ρ J c,
+      Result.Refines Eq (eval P k' ρ J c) (eval (addRetWorkers P specs) k' ρ J c)) :
+    ∀ m (code : Code) ρ J, code.size + jweight J ≤ m →
+      Result.Refines Eq (eval P k ρ J code) (eval (addRetWorkers P specs) k ρ J code) := by
+  let Q := addRetWorkers P specs
+  intro m; induction m with
+  | zero => intro code _ _ hm; have := code.size_pos; omega
+  | succ m ihM =>
+    intro code ρ J hm
+    cases code with
+    | bind x r rest =>
+      cases r with
+      | call g as =>
+        simp only [eval]
+        cases evalArgs ρ as with
+        | none => exact .stuck
+        | some vs =>
+          apply refines_match (hCallId g vs)
+          intro v _ _
+          exact ihM rest (ρ.insert x v) J (by simp [Code.size] at hm; omega)
+      | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+        simp only [eval, addRetWorkers_evalRhs]
+        apply refines_match (Result.Refines.refl (fun _ => rfl))
+        intro v _ _
+        exact ihM rest (ρ.insert x v) J (by simp [Code.size] at hm; omega)
+    | jp jid ps rec b rest =>
+      simp only [eval]
+      exact ihM rest ρ _ (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega)
+    | jmp jid as =>
+      simp only [eval]
+      cases hl : lookupJ jid J with
+      | none => exact .stuck
+      | some p =>
+        obtain ⟨e, restJ⟩ := p
+        cases evalArgs ρ as with
+        | none => exact .stuck
+        | some vs =>
+          by_cases hlen : vs.length = e.params.length
+          · simp only [hlen, ↓reduceIte]
+            cases hch : e.charged with
+            | true =>
+              cases k with
+              | zero => exact .timeout
+              | succ k0 => exact hSmall k0 rfl (bindAll e.env e.params vs) (e.after restJ) e.body
+            | false =>
+              have hw := lookupJ_weight jid hl
+              have hwa : jweight (e.after restJ) = jweight restJ := e.jweight_after restJ
+              exact ihM e.body (bindAll e.env e.params vs) (e.after restJ)
+                (by simp [Code.size, JEntry.weight, hch] at hm hw ⊢; omega)
+          · simp only [hlen, ↓reduceIte]; exact .stuck
+    | case x alts d =>
+      simp only [eval, addRetWorkers_known]
+      cases ρ.get? x with
+      | none => exact .stuck
+      | some v =>
+        dsimp only
+        cases v.asCtor P.known with
+        | none => exact .stuck
+        | some kv =>
+          obtain ⟨key, _⟩ := kv
+          dsimp only
+          have hA : ∀ as', Code.altsSize as' + Code.optSize d + jweight J ≤ m →
+              Result.Refines Eq (evalAlts P k ρ J key as' d) (evalAlts Q k ρ J key as' d) := by
+            intro as'; induction as' with
+            | nil =>
+              intro hsz; cases d with
+              | none => simp only [evalAlts]; exact .stuck
+              | some dc =>
+                simp only [evalAlts]
+                exact ihM dc ρ J (by simp [Code.optSize] at hsz; omega)
+            | cons alt rA ihA =>
+              cases alt with
+              | mk ak ab =>
+                intro hsz; simp only [evalAlts]
+                by_cases hkeq : ak = key
+                · simp only [hkeq, ↓reduceIte]
+                  exact ihM ab ρ J (by simp [Code.altsSize] at hsz; omega)
+                · simp only [hkeq, ↓reduceIte]
+                  exact ihA (by simp [Code.altsSize] at hsz; omega)
+          exact hA alts (by simp [Code.size] at hm; omega)
+    | ret _ => simp only [eval]; exact Result.Refines.refl (fun _ => rfl)
+    | tcall g as =>
+      simp only [eval]
+      cases evalArgs ρ as with
+      | none => exact .stuck
+      | some vs => exact hCallId g vs
+    | trap => simp only [eval]; exact .trap
+
+private theorem addRetWorkers_ind (P : Program) (specs : List RetSpec)
+    (hok : retSpecsOk P specs = true) :
+    ∀ k : Nat,
+      (∀ g vs, Result.Refines Eq (evalCall P k g vs) (evalCall (addRetWorkers P specs) k g vs)) ∧
+      (∀ ρ J c, Result.Refines Eq (eval P k ρ J c) (eval (addRetWorkers P specs) k ρ J c)) ∧
+      (∀ s ∈ specs, ∀ vs,
+        RetProjRefines s.ctor s.fieldIdx (evalCall P k s.orig vs)
+          (evalCall (addRetWorkers P specs) k s.worker vs)) ∧
+      (∀ s ∈ specs, ∀ known ρ₁ ρ₂ J₁ J₂ body body',
+        projRetCode s.orig s.worker s.ctor s.fieldIdx known body = some body' →
+        KnownOk known ρ₁ →
+        (∀ y, freeInCode y body' = true → ρ₁.get? y = ρ₂.get? y) →
+        Forall2 (ProjRetJRel s.orig s.worker s.ctor s.fieldIdx) J₁ J₂ →
+        RetProjRefines s.ctor s.fieldIdx (eval P k ρ₁ J₁ body)
+          (eval (addRetWorkers P specs) k ρ₂ J₂ body')) := by
+  let Q := addRetWorkers P specs
+  intro k; induction k with
+  | zero =>
+    have hId0 : ∀ g vs, Result.Refines Eq (evalCall P 0 g vs) (evalCall Q 0 g vs) := by
+      intro g vs; simp only [evalCall]
+      cases hfd : P.fun? g with
+      | none => exact .stuck
+      | some fd =>
+        rw [addRetWorkers_fun?_orig hok hfd]
+        by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+        · exact .timeout
+        · exact .stuck
+    have hEval0 : ∀ ρ J c, Result.Refines Eq (eval P 0 ρ J c) (eval Q 0 ρ J c) :=
+      fun ρ J c => eval_addRetWorkers_id_step P specs 0 hId0 (fun _ h => nomatch h)
+        (c.size + jweight J) c ρ J (Nat.le_refl _)
+    have hW0 : ∀ s ∈ specs, ∀ vs,
+        RetProjRefines s.ctor s.fieldIdx (evalCall P 0 s.orig vs) (evalCall Q 0 s.worker vs) := by
+      intro s hs vs
+      obtain ⟨_, _, _, _, _, fd, body', hfd, hpr⟩ := retSpecsOk_mem hok hs
+      simp only [Q, evalCall, hfd, addRetWorkers_fun?_worker hok hs hfd hpr]
+      by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+      · exact .timeout
+      · exact .stuck
+    exact ⟨hId0, hEval0, hW0, fun s hs known ρ₁ ρ₂ J₁ J₂ body body' hpr hkn hag hJ =>
+      eval_projRetCode_step P Q s.orig s.worker s.ctor s.fieldIdx 0 rfl
+        (addRetWorkers_evalRhs P specs) hId0 (hW0 s hs) (fun _ h => nomatch h)
+        (body.size + jweight J₁) body known ρ₁ ρ₂ J₁ J₂ body' (Nat.le_refl _) hpr hkn hag hJ⟩
+  | succ k0 ih =>
+    have hIdS : ∀ g vs, Result.Refines Eq (evalCall P (k0 + 1) g vs) (evalCall Q (k0 + 1) g vs) := by
+      intro g vs; simp only [evalCall]
+      cases hfd : P.fun? g with
+      | none => exact .stuck
+      | some fd =>
+        rw [addRetWorkers_fun?_orig hok hfd]
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte]; exact ih.2.1 _ [] fd.body
+        · simp only [hlen, ↓reduceIte]; exact .stuck
+    have hEvalS : ∀ ρ J c, Result.Refines Eq (eval P (k0 + 1) ρ J c) (eval Q (k0 + 1) ρ J c) :=
+      fun ρ J c => eval_addRetWorkers_id_step P specs (k0 + 1) hIdS
+        (fun k' hk => by cases hk; exact ih.2.1) (c.size + jweight J) c ρ J (Nat.le_refl _)
+    have hWS : ∀ s ∈ specs, ∀ vs,
+        RetProjRefines s.ctor s.fieldIdx (evalCall P (k0 + 1) s.orig vs)
+          (evalCall Q (k0 + 1) s.worker vs) := by
+      intro s hs vs
+      obtain ⟨_, _, _, _, _, fd, body', hfd, hpr⟩ := retSpecsOk_mem hok hs
+      simp only [Q, evalCall, hfd, addRetWorkers_fun?_worker hok hs hfd hpr]
+      by_cases hlen : vs.length = fd.params.length
+      · simp only [hlen, ↓reduceIte]
+        exact ih.2.2.2 s hs [] _ _ [] [] fd.body body' hpr (fun _ _ _ h => nomatch h)
+          (fun _ _ => rfl) .nil
+      · simp only [hlen, ↓reduceIte]; exact .stuck
+    exact ⟨hIdS, hEvalS, hWS, fun s hs known ρ₁ ρ₂ J₁ J₂ body body' hpr hkn hag hJ =>
+      eval_projRetCode_step P Q s.orig s.worker s.ctor s.fieldIdx (k0 + 1) rfl
+        (addRetWorkers_evalRhs P specs) hIdS (hWS s hs)
+        (fun k' hk => by cases hk; exact ih.2.2.2 s hs)
+        (body.size + jweight J₁) body known ρ₁ ρ₂ J₁ J₂ body' (Nat.le_refl _) hpr hkn hag hJ⟩
+
+/-! ### Standalone projection replacement (`replaceProjWithArg`) on a fixed program `R` -/
+
+private def EnvProjRel (x : Var) (c : CtorInfo) (j : Nat) (ρ₁ ρ₂ : Env) : Prop :=
+  ∃ vs w, ρ₁.get? x = some (.ctor c vs) ∧ vs.length = c.arity ∧ vs[j]? = some w ∧
+    ρ₂.get? x = some w ∧ ∀ y, y ≠ x → ρ₁.get? y = ρ₂.get? y
+
+private structure ReplaceProjJRel (x : Var) (c : CtorInfo) (j : Nat)
+    (e₁ e₂ : JEntry) : Prop where
+  id_eq : e₁.id = e₂.id
+  charged_eq : e₁.charged = e₂.charged
+  params_eq : e₁.params = e₂.params
+  isRec_eq : e₁.isRec = e₂.isRec
+  rel : ((∀ y, e₁.env.get? y = e₂.env.get? y) ∧ e₁.body = e₂.body) ∨
+        (EnvProjRel x c j e₁.env e₂.env ∧
+          (if e₁.params.contains x then e₁.body = e₂.body
+           else onlyProjUse x c.key j e₁.body = true ∧
+             e₂.body = replaceProjWithArg x c.key j e₁.body))
+
+private theorem replaceProjJRel_lookup {x : Var} {c : CtorInfo} {j : Nat} (jid : JoinId) :
+    ∀ {J₁ J₂ : List JEntry}, Forall2 (ReplaceProjJRel x c j) J₁ J₂ →
+      match lookupJ jid J₁, lookupJ jid J₂ with
+      | none, none => True
+      | some (e₁, r₁), some (e₂, r₂) =>
+          ReplaceProjJRel x c j e₁ e₂ ∧ Forall2 (ReplaceProjJRel x c j) r₁ r₂
+      | _, _ => False
+  | [], [], .nil => trivial
+  | e₁ :: r₁, e₂ :: r₂, .cons he hr => by
+    simp only [lookupJ, he.id_eq]
+    by_cases h : e₂.id = jid
+    · simp only [h, ↓reduceIte]; exact ⟨he, hr⟩
+    · simp only [h, ↓reduceIte]; exact replaceProjJRel_lookup jid hr
+
+private theorem replaceProjJRel_after {x : Var} {c : CtorInfo} {j : Nat}
+    {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry}
+    (he : ReplaceProjJRel x c j e₁ e₂) (hr : Forall2 (ReplaceProjJRel x c j) r₁ r₂) :
+    Forall2 (ReplaceProjJRel x c j) (e₁.after r₁) (e₂.after r₂) := by
+  unfold JEntry.after
+  rw [he.isRec_eq]
+  cases e₂.isRec with
+  | true => exact .cons ⟨he.id_eq, rfl, he.params_eq, rfl, he.rel⟩ hr
+  | false => exact hr
+
+private theorem bindAll_envEq :
+    ∀ {ps : List Var} {vs : List Val} {ρ₁ ρ₂ : Env},
+      (∀ y, ρ₁.get? y = ρ₂.get? y) → ∀ y, (bindAll ρ₁ ps vs).get? y = (bindAll ρ₂ ps vs).get? y
+  | [], _, _, _, he, y => he y
+  | _ :: _, [], _, _, he, y => he y
+  | p :: ps, v :: vs, ρ₁, ρ₂, he, y => by
+    simp only [bindAll]
+    exact bindAll_envEq (fun z => by
+      by_cases hzp : z = p
+      · subst hzp; rw [nm_get?_insert_self, nm_get?_insert_self]
+      · rw [nm_get?_insert_ne hzp, nm_get?_insert_ne hzp]; exact he z) y
+
+private theorem envProjRel_insert_eq {x : Var} {c : CtorInfo} {j : Nat} {ρ₁ ρ₂ : Env} (v : Val)
+    (h : EnvProjRel x c j ρ₁ ρ₂) : ∀ y, (ρ₁.insert x v).get? y = (ρ₂.insert x v).get? y := by
+  obtain ⟨_, _, _, _, _, _, hne⟩ := h
+  intro y
+  by_cases hyx : y = x
+  · subst hyx; rw [nm_get?_insert_self, nm_get?_insert_self]
+  · rw [nm_get?_insert_ne hyx, nm_get?_insert_ne hyx]; exact hne y hyx
+
+private theorem envProjRel_insert_ne {x y : Var} {c : CtorInfo} {j : Nat} {ρ₁ ρ₂ : Env} (v : Val)
+    (hyx : y ≠ x) (h : EnvProjRel x c j ρ₁ ρ₂) :
+    EnvProjRel x c j (ρ₁.insert y v) (ρ₂.insert y v) := by
+  obtain ⟨vs, w, hx1, hlen, hget, hx2, hne⟩ := h
+  refine ⟨vs, w, by rw [nm_get?_insert_ne (Ne.symm hyx)]; exact hx1, hlen, hget,
+    by rw [nm_get?_insert_ne (Ne.symm hyx)]; exact hx2, fun z hzx => ?_⟩
+  by_cases hzy : z = y
+  · subst hzy; rw [nm_get?_insert_self, nm_get?_insert_self]
+  · rw [nm_get?_insert_ne hzy, nm_get?_insert_ne hzy]; exact hne z hzx
+
+private theorem envProjRel_bindAll {x : Var} {c : CtorInfo} {j : Nat} :
+    ∀ {ps : List Var} {vs : List Val} {ρ₁ ρ₂ : Env},
+      vs.length = ps.length → EnvProjRel x c j ρ₁ ρ₂ →
+      (ps.contains x = true → ∀ y, (bindAll ρ₁ ps vs).get? y = (bindAll ρ₂ ps vs).get? y) ∧
+      (ps.contains x = false → EnvProjRel x c j (bindAll ρ₁ ps vs) (bindAll ρ₂ ps vs))
+  | [], [], _, _, _, hrel => ⟨fun h => by simp at h, fun _ => hrel⟩
+  | p :: ps, v :: vs, ρ₁, ρ₂, hlen, hrel => by
+    simp only [List.length_cons, Nat.succ.injEq] at hlen
+    by_cases hpx : p = x
+    · subst hpx
+      exact ⟨fun _ => by simp only [bindAll]; exact bindAll_envEq (envProjRel_insert_eq v hrel),
+             fun h => by simp at h⟩
+    · have hrel' := envProjRel_insert_ne v hpx hrel
+      have ⟨ht, hf⟩ := envProjRel_bindAll hlen hrel'
+      have hne : (x == p) = false := beq_false_of_ne (Ne.symm hpx)
+      exact ⟨fun hc => by
+               simp only [bindAll]
+               simp only [List.contains_cons, hne, Bool.false_or] at hc
+               exact ht hc,
+             fun hc => by
+               simp only [bindAll]
+               simp only [List.contains_cons, hne, Bool.false_or] at hc
+               exact hf hc⟩
+
+private theorem envProjRel_agree_not_x {x : Var} {c : CtorInfo} {j : Nat} {ρ₁ ρ₂ : Env}
+    (h : EnvProjRel x c j ρ₁ ρ₂) {y : Var} (hy : y ≠ x) : ρ₁.get? y = ρ₂.get? y := by
+  obtain ⟨_, _, _, _, _, _, hne⟩ := h
+  exact hne y hy
+
+private theorem eval_replaceProj_step (R : Program) (x : Var) (c : CtorInfo) (j : Nat) (k : Nat)
+    (hSmallEq : ∀ k', k' + 1 = k → ∀ ρ₁ ρ₂ J₁ J₂ code,
+      (∀ y, ρ₁.get? y = ρ₂.get? y) →
+      Forall2 (ReplaceProjJRel x c j) J₁ J₂ →
+      eval R k' ρ₁ J₁ code = eval R k' ρ₂ J₂ code)
+    (hSmallProj : ∀ k', k' + 1 = k → ∀ ρ₁ ρ₂ J₁ J₂ code,
+      EnvProjRel x c j ρ₁ ρ₂ →
+      onlyProjUse x c.key j code = true →
+      Forall2 (ReplaceProjJRel x c j) J₁ J₂ →
+      eval R k' ρ₁ J₁ code = eval R k' ρ₂ J₂ (replaceProjWithArg x c.key j code)) :
+    ∀ m (code : Code) ρ₁ ρ₂ J₁ J₂, code.size + jweight J₁ ≤ m →
+      ((∀ y, ρ₁.get? y = ρ₂.get? y) → Forall2 (ReplaceProjJRel x c j) J₁ J₂ →
+        eval R k ρ₁ J₁ code = eval R k ρ₂ J₂ code) ∧
+      (EnvProjRel x c j ρ₁ ρ₂ → onlyProjUse x c.key j code = true →
+        Forall2 (ReplaceProjJRel x c j) J₁ J₂ →
+        eval R k ρ₁ J₁ code = eval R k ρ₂ J₂ (replaceProjWithArg x c.key j code)) := by
+  intro m; induction m with
+  | zero => intro code _ _ _ _ hm; have := code.size_pos; omega
+  | succ m ihM =>
+    intro code ρ₁ ρ₂ J₁ J₂ hm
+    have hJump : ∀ jid as,
+        evalArgs ρ₁ as = evalArgs ρ₂ as →
+        Forall2 (ReplaceProjJRel x c j) J₁ J₂ →
+        Code.size (.jmp jid as) + jweight J₁ ≤ m + 1 →
+        eval R k ρ₁ J₁ (.jmp jid as) = eval R k ρ₂ J₂ (.jmp jid as) := by
+      intro jid as hargsEq hJ hmj
+      simp only [eval, hargsEq]
+      have hlu := replaceProjJRel_lookup jid hJ
+      cases hl1 : lookupJ jid J₁ with
+      | none =>
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => rfl
+        | some _ => rw [hl2] at hlu; exact False.elim hlu
+      | some p1 =>
+        obtain ⟨e₁, r₁⟩ := p1
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => rw [hl2] at hlu; exact False.elim hlu
+        | some p2 =>
+          obtain ⟨e₂, r₂⟩ := p2
+          rw [hl2] at hlu
+          obtain ⟨hje, hr⟩ := hlu
+          cases evalArgs ρ₂ as with
+          | none => rfl
+          | some vs =>
+            dsimp only
+            simp only [hje.params_eq, hje.charged_eq]
+            by_cases hlen : vs.length = e₂.params.length
+            · simp only [hlen, ↓reduceIte]
+              have hlen1 : vs.length = e₁.params.length := hlen.trans (congrArg List.length hje.params_eq.symm)
+              cases hch : e₂.charged with
+              | true =>
+                cases k with
+                | zero => rfl
+                | succ k0 =>
+                  rw [← hje.params_eq]
+                  rcases hje.rel with ⟨henv, hbody⟩ | ⟨hprel, hcond⟩
+                  · rw [← hbody]
+                    exact hSmallEq k0 rfl _ _ _ _ _ (bindAll_envEq henv) (replaceProjJRel_after hje hr)
+                  · cases hcon : e₁.params.contains x with
+                    | true =>
+                      simp only [hcon, ↓reduceIte] at hcond
+                      rw [← hcond]
+                      exact hSmallEq k0 rfl _ _ _ _ _ ((envProjRel_bindAll hlen1 hprel).1 hcon)
+                        (replaceProjJRel_after hje hr)
+                    | false =>
+                      simp only [hcon, Bool.false_eq_true, ↓reduceIte] at hcond
+                      rw [hcond.2]
+                      exact hSmallProj k0 rfl _ _ _ _ _ ((envProjRel_bindAll hlen1 hprel).2 hcon)
+                        hcond.1 (replaceProjJRel_after hje hr)
+              | false =>
+                have hch1 : e₁.charged = false := hje.charged_eq.trans hch
+                have hw := lookupJ_weight jid hl1
+                have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+                have hsz : e₁.body.size + jweight (e₁.after r₁) ≤ m := by
+                  simp [Code.size, JEntry.weight, hch1] at hmj hw ⊢; omega
+                rw [← hje.params_eq]
+                rcases hje.rel with ⟨henv, hbody⟩ | ⟨hprel, hcond⟩
+                · rw [← hbody]
+                  exact (ihM e₁.body _ _ (e₁.after r₁) (e₂.after r₂) hsz).1
+                    (bindAll_envEq henv) (replaceProjJRel_after hje hr)
+                · cases hcon : e₁.params.contains x with
+                  | true =>
+                    simp only [hcon, ↓reduceIte] at hcond
+                    rw [← hcond]
+                    exact (ihM e₁.body _ _ (e₁.after r₁) (e₂.after r₂) hsz).1
+                      ((envProjRel_bindAll hlen1 hprel).1 hcon) (replaceProjJRel_after hje hr)
+                  | false =>
+                    simp only [hcon, Bool.false_eq_true, ↓reduceIte] at hcond
+                    rw [hcond.2]
+                    exact (ihM e₁.body _ _ (e₁.after r₁) (e₂.after r₂) hsz).2
+                      ((envProjRel_bindAll hlen1 hprel).2 hcon) hcond.1
+                      (replaceProjJRel_after hje hr)
+            · simp only [hlen, ↓reduceIte]
+    constructor
+    · intro heq hJ
+      cases code with
+      | bind y r rest =>
+        cases r with
+        | call g as =>
+          simp only [eval, evalArgs_agree (fun z _ => heq z)]
+          cases evalArgs ρ₂ as with
+          | none => rfl
+          | some vs =>
+            dsimp only
+            cases evalCall R k g vs with
+            | ok v =>
+              exact (ihM rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂
+                (by simp [Code.size] at hm; omega)).1
+                (fun z => by
+                  by_cases hzy : z = y
+                  · subst hzy; rw [nm_get?_insert_self, nm_get?_insert_self]
+                  · rw [nm_get?_insert_ne hzy, nm_get?_insert_ne hzy]; exact heq z) hJ
+            | timeout | resource _ | trap | stuck => rfl
+        | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+          simp only [eval, evalRhs_agree (fun z _ => heq z)]
+          cases evalRhs R ρ₂ _ with
+          | ok v =>
+            exact (ihM rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂
+              (by simp [Code.size] at hm; omega)).1
+              (fun z => by
+                by_cases hzy : z = y
+                · subst hzy; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hzy, nm_get?_insert_ne hzy]; exact heq z) hJ
+          | timeout | resource _ | trap | stuck => rfl
+      | jp jid ps rec b rest =>
+        simp only [eval]
+        have hje : ReplaceProjJRel x c j
+            { id := jid, charged := false, env := ρ₁, params := ps, body := b, isRec := rec }
+            { id := jid, charged := false, env := ρ₂, params := ps, body := b, isRec := rec } :=
+          ⟨rfl, rfl, rfl, rfl, .inl ⟨heq, rfl⟩⟩
+        exact (ihM rest ρ₁ ρ₂ _ _ (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega)).1
+          heq (.cons hje hJ)
+      | jmp jid as =>
+        exact hJump jid as (evalArgs_agree (fun z _ => heq z)) hJ hm
+      | case s alts d =>
+        simp only [eval, heq s]
+        cases ρ₂.get? s with
+        | none => rfl
+        | some v =>
+          dsimp only
+          cases v.asCtor R.known with
+          | none => rfl
+          | some kv =>
+            obtain ⟨key, _⟩ := kv
+            dsimp only
+            have hA : ∀ as', Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+                evalAlts R k ρ₁ J₁ key as' d = evalAlts R k ρ₂ J₂ key as' d := by
+              intro as'; induction as' with
+              | nil =>
+                intro hsz; cases d with
+                | none => simp only [evalAlts]
+                | some dc =>
+                  simp only [evalAlts]
+                  exact (ihM dc ρ₁ ρ₂ J₁ J₂ (by simp [Code.optSize] at hsz; omega)).1 heq hJ
+              | cons alt rA ihA =>
+                cases alt with
+                | mk ak ab =>
+                  intro hsz; simp only [evalAlts]
+                  by_cases hkeq : ak = key
+                  · simp only [hkeq, ↓reduceIte]
+                    exact (ihM ab ρ₁ ρ₂ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)).1 heq hJ
+                  · simp only [hkeq, ↓reduceIte]
+                    exact ihA (by simp [Code.altsSize] at hsz; omega)
+            exact hA alts (by simp [Code.size] at hm; omega)
+      | ret a => simp only [eval]; rw [arg_eval_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun z _ => heq z)]
+      | tcall g as => simp only [eval]; rw [evalArgs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun z _ => heq z)]
+      | trap => simp only [eval]
+    · intro hrel huse hJ
+      cases code with
+      | bind y r rest =>
+        cases r with
+        | proj z ck i =>
+          simp only [onlyProjUse, Bool.and_eq_true] at huse
+          simp only [replaceProjWithArg]
+          have hrEq : evalRhs R ρ₁ (.proj z ck i) =
+              evalRhs R ρ₂ (if (z == x && ck == c.key && i == j) = true then .arg (.var x) else .proj z ck i) := by
+            by_cases hzx : z = x
+            · subst hzx
+              have huse1 := huse.1
+              simp only [beq_self_eq_true, ↓reduceIte, Bool.and_eq_true, beq_iff_eq] at huse1
+              obtain ⟨rfl, rfl⟩ := huse1
+              simp only [beq_self_eq_true, Bool.and_self, ↓reduceIte]
+              obtain ⟨vs, w, hx1, _, hget, hx2, _⟩ := hrel
+              simp only [evalRhs, hx1, Val.asCtor, ↓reduceIte, Result.ofOption, Arg.eval, hx2, hget]
+            · have hbf : (z == x) = false := beq_false_of_ne hzx
+              simp only [hbf, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
+              simp only [evalRhs, envProjRel_agree_not_x hrel hzx]
+          have hEvalBind :
+              eval R k ρ₂ J₂ (.bind y (if (z == x && ck == c.key && i == j) = true then .arg (.var x) else .proj z ck i)
+                (if (y == x) = true then rest else replaceProjWithArg x c.key j rest)) =
+              match evalRhs R ρ₂ (if (z == x && ck == c.key && i == j) = true then .arg (.var x) else .proj z ck i) with
+              | .ok v => eval R k (ρ₂.insert y v) J₂ (if (y == x) = true then rest else replaceProjWithArg x c.key j rest)
+              | .timeout => .timeout
+              | .resource e => .resource e
+              | .trap => .trap
+              | .stuck => .stuck := by
+            by_cases hc : (z == x && ck == c.key && i == j) = true
+            · simp only [hc, ↓reduceIte, eval]
+              rfl
+            · simp only [hc, Bool.false_eq_true, ↓reduceIte, eval]
+              rfl
+          rw [hEvalBind]; simp only [eval, hrEq]
+          cases evalRhs R ρ₂ (if (z == x && ck == c.key && i == j) = true then .arg (.var x) else .proj z ck i) with
+          | ok v =>
+            by_cases hyx : y = x
+            · subst hyx
+              simp only [beq_self_eq_true, ↓reduceIte]
+              exact (ihM rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂
+                (by simp [Code.size] at hm; omega)).1 (envProjRel_insert_eq v hrel) hJ
+            · have hbf : (y == x) = false := beq_false_of_ne hyx
+              simp only [hbf, Bool.false_eq_true, ↓reduceIte] at huse ⊢
+              exact (ihM rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂
+                (by simp [Code.size] at hm; omega)).2 (envProjRel_insert_ne v hyx hrel) huse.2 hJ
+          | timeout | resource _ | trap | stuck => rfl
+        | call g as =>
+          simp only [onlyProjUse, rhsHas, Bool.and_eq_true, Bool.not_eq_true'] at huse
+          simp only [replaceProjWithArg, eval]
+          have hargsEq : evalArgs ρ₁ as = evalArgs ρ₂ as := evalArgs_agree fun z hz =>
+            envProjRel_agree_not_x hrel (fun h => by subst h; rw [hz] at huse; cases huse.1)
+          rw [hargsEq]
+          cases evalArgs ρ₂ as with
+          | none => rfl
+          | some vs =>
+            dsimp only
+            cases evalCall R k g vs with
+            | ok v =>
+              by_cases hyx : y = x
+              · subst hyx
+                simp only [beq_self_eq_true, ↓reduceIte]
+                exact (ihM rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂
+                  (by simp [Code.size] at hm; omega)).1 (envProjRel_insert_eq v hrel) hJ
+              · have hbf : (y == x) = false := beq_false_of_ne hyx
+                simp only [hbf, Bool.false_eq_true, ↓reduceIte] at huse ⊢
+                exact (ihM rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂
+                  (by simp [Code.size] at hm; omega)).2 (envProjRel_insert_ne v hyx hrel) huse.2 hJ
+            | timeout | resource _ | trap | stuck => rfl
+        | arg _ | ctor _ _ | prim _ _ =>
+          simp only [onlyProjUse, Bool.and_eq_true, Bool.not_eq_true'] at huse
+          simp only [replaceProjWithArg, eval]
+          have hrEq : evalRhs R ρ₁ _ = evalRhs R ρ₂ _ := evalRhs_agree fun z hz =>
+            envProjRel_agree_not_x hrel (fun h => by subst h; rw [hz] at huse; cases huse.1)
+          rw [hrEq]
+          cases evalRhs R ρ₂ _ with
+          | ok v =>
+            by_cases hyx : y = x
+            · subst hyx
+              simp only [beq_self_eq_true, ↓reduceIte]
+              exact (ihM rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂
+                (by simp [Code.size] at hm; omega)).1 (envProjRel_insert_eq v hrel) hJ
+            · have hbf : (y == x) = false := beq_false_of_ne hyx
+              simp only [hbf, Bool.false_eq_true, ↓reduceIte] at huse ⊢
+              exact (ihM rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂
+                (by simp [Code.size] at hm; omega)).2 (envProjRel_insert_ne v hyx hrel) huse.2 hJ
+          | timeout | resource _ | trap | stuck => rfl
+      | jp jid ps rec b rest =>
+        simp only [onlyProjUse, Bool.and_eq_true] at huse
+        simp only [replaceProjWithArg, eval]
+        have hje : ReplaceProjJRel x c j
+            { id := jid, charged := false, env := ρ₁, params := ps, body := b, isRec := rec }
+            { id := jid, charged := false, env := ρ₂, params := ps,
+              body := if ps.contains x then b else replaceProjWithArg x c.key j b, isRec := rec } := by
+          refine ⟨rfl, rfl, rfl, rfl, .inr ⟨hrel, ?_⟩⟩
+          cases hcon : ps.contains x with
+          | true => simp
+          | false =>
+            simp only [hcon, Bool.false_eq_true, ↓reduceIte] at huse
+            simp only [Bool.false_eq_true, ↓reduceIte]
+            exact ⟨huse.1, trivial⟩
+        exact (ihM rest ρ₁ ρ₂ _ _ (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega)).2
+          hrel huse.2 (.cons hje hJ)
+      | jmp jid as =>
+        simp only [onlyProjUse, Bool.not_eq_true'] at huse
+        simp only [replaceProjWithArg]
+        exact hJump jid as (evalArgs_agree fun z hz =>
+          envProjRel_agree_not_x hrel (fun h => by subst h; rw [hz] at huse; cases huse)) hJ hm
+      | case s alts d =>
+        simp only [onlyProjUse, Bool.and_eq_true, bne_iff_ne] at huse
+        simp only [replaceProjWithArg, eval]
+        rw [envProjRel_agree_not_x hrel huse.1.1]
+        cases ρ₂.get? s with
+        | none => rfl
+        | some v =>
+          dsimp only
+          cases v.asCtor R.known with
+          | none => rfl
+          | some kv =>
+            obtain ⟨key, _⟩ := kv
+            dsimp only
+            have hA : ∀ as', onlyProjUseAlts x c.key j as' = true →
+                Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+                evalAlts R k ρ₁ J₁ key as' d =
+                  evalAlts R k ρ₂ J₂ key (replaceProjAlts x c.key j as') (replaceProjOpt x c.key j d) := by
+              intro as'; induction as' with
+              | nil =>
+                intro _ hsz; cases d with
+                | none => simp only [replaceProjAlts, replaceProjOpt, evalAlts]
+                | some dc =>
+                  simp only [replaceProjAlts, replaceProjOpt, evalAlts]
+                  exact (ihM dc ρ₁ ρ₂ J₁ J₂ (by simp [Code.optSize] at hsz; omega)).2 hrel huse.2 hJ
+              | cons alt rA ihA =>
+                cases alt with
+                | mk ak ab =>
+                  intro ha hsz
+                  simp only [onlyProjUseAlts, Bool.and_eq_true] at ha
+                  simp only [replaceProjAlts, evalAlts]
+                  by_cases hkeq : ak = key
+                  · simp only [hkeq, ↓reduceIte]
+                    exact (ihM ab ρ₁ ρ₂ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)).2 hrel ha.1 hJ
+                  · simp only [hkeq, ↓reduceIte]
+                    exact ihA ha.2 (by simp [Code.altsSize] at hsz; omega)
+            exact hA alts huse.1.2 (by simp [Code.size] at hm; omega)
+      | ret a =>
+        simp only [onlyProjUse, Bool.not_eq_true'] at huse
+        simp only [replaceProjWithArg, eval]
+        rw [arg_eval_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) fun z hz => envProjRel_agree_not_x hrel (fun h => by subst h; rw [hz] at huse; cases huse)]
+      | tcall g as =>
+        simp only [onlyProjUse, Bool.not_eq_true'] at huse
+        simp only [replaceProjWithArg, eval]
+        rw [evalArgs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) fun z hz => envProjRel_agree_not_x hrel (fun h => by subst h; rw [hz] at huse; cases huse)]
+      | trap => simp only [replaceProjWithArg, eval]
+
+private theorem eval_replaceProj_ind (R : Program) (x : Var) (c : CtorInfo) (j : Nat) :
+    ∀ k : Nat,
+      (∀ ρ₁ ρ₂ J₁ J₂ code,
+        (∀ y, ρ₁.get? y = ρ₂.get? y) →
+        Forall2 (ReplaceProjJRel x c j) J₁ J₂ →
+        eval R k ρ₁ J₁ code = eval R k ρ₂ J₂ code) ∧
+      (∀ ρ₁ ρ₂ J₁ J₂ code,
+        EnvProjRel x c j ρ₁ ρ₂ →
+        onlyProjUse x c.key j code = true →
+        Forall2 (ReplaceProjJRel x c j) J₁ J₂ →
+        eval R k ρ₁ J₁ code = eval R k ρ₂ J₂ (replaceProjWithArg x c.key j code)) := by
+  intro k; induction k with
+  | zero =>
+    exact ⟨fun ρ₁ ρ₂ J₁ J₂ code heq hJ =>
+        (eval_replaceProj_step R x c j 0 (fun _ h => nomatch h) (fun _ h => nomatch h)
+          (code.size + jweight J₁) code ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _)).1 heq hJ,
+      fun ρ₁ ρ₂ J₁ J₂ code hrel huse hJ =>
+        (eval_replaceProj_step R x c j 0 (fun _ h => nomatch h) (fun _ h => nomatch h)
+          (code.size + jweight J₁) code ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _)).2 hrel huse hJ⟩
+  | succ k0 ih =>
+    exact ⟨fun ρ₁ ρ₂ J₁ J₂ code heq hJ =>
+        (eval_replaceProj_step R x c j (k0 + 1) (fun k' hk => by cases hk; exact ih.1)
+          (fun k' hk => by cases hk; exact ih.2)
+          (code.size + jweight J₁) code ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _)).1 heq hJ,
+      fun ρ₁ ρ₂ J₁ J₂ code hrel huse hJ =>
+        (eval_replaceProj_step R x c j (k0 + 1) (fun k' hk => by cases hk; exact ih.1)
+          (fun k' hk => by cases hk; exact ih.2)
+          (code.size + jweight J₁) code ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _)).2 hrel huse hJ⟩
+
+private theorem replaceProjJRel_refl {x : Var} {c : CtorInfo} {j : Nat} :
+    ∀ J : List JEntry, Forall2 (ReplaceProjJRel x c j) J J
+  | [] => .nil
+  | _ :: r => .cons ⟨rfl, rfl, rfl, rfl, .inl ⟨fun _ => rfl, rfl⟩⟩ (replaceProjJRel_refl r)
+
+/-! ### Call-site rewriting for return-projection workers (`rewriteRetCalls`) -/
+
+private structure RewriteRetJRel (specs : List RetSpec) (e₁ e₂ : JEntry) : Prop where
+  id_eq : e₁.id = e₂.id
+  charged_eq : e₁.charged = e₂.charged
+  params_eq : e₁.params = e₂.params
+  isRec_eq : e₁.isRec = e₂.isRec
+  env_eq : e₁.env = e₂.env
+  body_eq : e₂.body = rewriteRetCalls specs e₁.body
+
+private theorem rewriteRetJRel_lookup {specs : List RetSpec} (jid : JoinId) :
+    ∀ {J₁ J₂ : List JEntry}, Forall2 (RewriteRetJRel specs) J₁ J₂ →
+      match lookupJ jid J₁, lookupJ jid J₂ with
+      | none, none => True
+      | some (e₁, r₁), some (e₂, r₂) =>
+          RewriteRetJRel specs e₁ e₂ ∧ Forall2 (RewriteRetJRel specs) r₁ r₂
+      | _, _ => False
+  | [], [], .nil => trivial
+  | e₁ :: r₁, e₂ :: r₂, .cons he hr => by
+    simp only [lookupJ, he.id_eq]
+    by_cases h : e₂.id = jid
+    · simp only [h, ↓reduceIte]; exact ⟨he, hr⟩
+    · simp only [h, ↓reduceIte]; exact rewriteRetJRel_lookup jid hr
+
+private theorem rewriteRetJRel_after {specs : List RetSpec}
+    {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry}
+    (he : RewriteRetJRel specs e₁ e₂) (hr : Forall2 (RewriteRetJRel specs) r₁ r₂) :
+    Forall2 (RewriteRetJRel specs) (e₁.after r₁) (e₂.after r₂) := by
+  unfold JEntry.after
+  rw [he.isRec_eq]
+  cases e₂.isRec with
+  | true => exact .cons ⟨he.id_eq, rfl, he.params_eq, rfl, he.env_eq, he.body_eq⟩ hr
+  | false => exact hr
+
+private theorem eval_rewriteRetCalls_step (Q : Program) (specs : List RetSpec) (k : Nat)
+    (hCallId : ∀ g vs, Result.Refines Eq (evalCall Q k g vs) (evalCall (rewriteRetProgram Q specs) k g vs))
+    (hCallWorker : ∀ s ∈ specs, ∀ vs,
+      RetProjRefines s.ctor s.fieldIdx (evalCall Q k s.orig vs)
+        (evalCall (rewriteRetProgram Q specs) k s.worker vs))
+    (hSmall : ∀ k', k' + 1 = k → ∀ ρ J₁ J₂ code,
+      Forall2 (RewriteRetJRel specs) J₁ J₂ →
+      Result.Refines Eq (eval Q k' ρ J₁ code)
+        (eval (rewriteRetProgram Q specs) k' ρ J₂ (rewriteRetCalls specs code))) :
+    ∀ m (code : Code) ρ J₁ J₂, code.size + jweight J₁ ≤ m →
+      Forall2 (RewriteRetJRel specs) J₁ J₂ →
+      Result.Refines Eq (eval Q k ρ J₁ code)
+        (eval (rewriteRetProgram Q specs) k ρ J₂ (rewriteRetCalls specs code)) := by
+  let R := rewriteRetProgram Q specs
+  intro m; induction m with
+  | zero => intro code _ _ _ hm; have := code.size_pos; omega
+  | succ m ih =>
+    intro code ρ J₁ J₂ hm hJ
+    cases code with
+    | bind x r rest =>
+      cases r with
+      | call g as =>
+        simp only [rewriteRetCalls]
+        cases hfs : findRetSpec specs g with
+        | none =>
+          simp only [eval]
+          cases evalArgs ρ as with
+          | none => exact .stuck
+          | some vs =>
+            apply refines_match (hCallId g vs)
+            intro v _ _
+            exact ih rest (ρ.insert x v) J₁ J₂ (by simp [Code.size] at hm; omega) hJ
+        | some s =>
+          have ⟨hsMem, hsOrig⟩ := findRetSpec_mem hfs
+          by_cases huse : onlyProjUse x s.ctor.key s.fieldIdx (rewriteRetCalls specs rest) = true
+          · simp only [huse, ↓reduceIte, eval]
+            cases evalArgs ρ as with
+            | none => exact .stuck
+            | some vs =>
+              dsimp only
+              have hw := hCallWorker s hsMem vs
+              rw [hsOrig] at hw
+              generalize hq : evalCall Q k g vs = r1 at hw ⊢
+              generalize hr : evalCall R k s.worker vs = r2 at hw ⊢
+              cases hw with
+              | stuck => exact .stuck
+              | timeout => exact .timeout
+              | trap => exact .trap
+              | resource e => exact .resource e
+              | ok hrelW =>
+                obtain ⟨vs', rfl, hlen, hget⟩ := hrelW
+                dsimp only
+                have hbody := ih rest (ρ.insert x (.ctor s.ctor vs')) J₁ J₂
+                  (by simp [Code.size] at hm; omega) hJ
+                have hprojEq := (eval_replaceProj_ind R x s.ctor s.fieldIdx k).2
+                  (ρ.insert x (.ctor s.ctor vs')) (ρ.insert x _) J₂ J₂
+                  (rewriteRetCalls specs rest)
+                  ⟨vs', _, nm_get?_insert_self _ _ _, hlen, hget, nm_get?_insert_self _ _ _,
+                    fun y hy => by rw [nm_get?_insert_ne hy, nm_get?_insert_ne hy]⟩
+                  huse (replaceProjJRel_refl J₂)
+                rw [← hprojEq]
+                exact hbody
+          · simp only [huse, Bool.false_eq_true, ↓reduceIte, eval]
+            cases evalArgs ρ as with
+            | none => exact .stuck
+            | some vs =>
+              apply refines_match (hCallId g vs)
+              intro v _ _
+              exact ih rest (ρ.insert x v) J₁ J₂ (by simp [Code.size] at hm; omega) hJ
+      | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+        simp only [rewriteRetCalls, eval, rewriteRetProgram_evalRhs]
+        apply refines_match (Result.Refines.refl (fun _ => rfl))
+        intro v _ _
+        exact ih rest (ρ.insert x v) J₁ J₂ (by simp [Code.size] at hm; omega) hJ
+    | jp jid ps rec b rest =>
+      simp only [rewriteRetCalls, eval]
+      have hje : RewriteRetJRel specs
+          { id := jid, charged := false, env := ρ, params := ps, body := b, isRec := rec }
+          { id := jid, charged := false, env := ρ, params := ps, body := rewriteRetCalls specs b, isRec := rec } :=
+        ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
+      exact ih rest ρ _ _ (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega) (.cons hje hJ)
+    | jmp jid as =>
+      simp only [rewriteRetCalls, eval]
+      have hlu := rewriteRetJRel_lookup jid hJ
+      cases hl1 : lookupJ jid J₁ with
+      | none =>
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => exact .stuck
+        | some _ => rw [hl2] at hlu; exact False.elim hlu
+      | some p1 =>
+        obtain ⟨e₁, r₁⟩ := p1
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => rw [hl2] at hlu; exact False.elim hlu
+        | some p2 =>
+          obtain ⟨e₂, r₂⟩ := p2
+          rw [hl2] at hlu
+          obtain ⟨hje, hr⟩ := hlu
+          cases evalArgs ρ as with
+          | none => exact .stuck
+          | some vs =>
+            dsimp only
+            simp only [hje.params_eq, hje.charged_eq, hje.env_eq, hje.body_eq]
+            by_cases hlen : vs.length = e₂.params.length
+            · simp only [hlen, ↓reduceIte]
+              cases hch : e₂.charged with
+              | true =>
+                cases k with
+                | zero => exact .timeout
+                | succ k0 =>
+                  exact hSmall k0 rfl (bindAll e₂.env e₂.params vs) (e₁.after r₁) (e₂.after r₂)
+                    e₁.body (rewriteRetJRel_after hje hr)
+              | false =>
+                have hch1 : e₁.charged = false := hje.charged_eq.trans hch
+                have hw := lookupJ_weight jid hl1
+                have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+                exact ih e₁.body (bindAll e₂.env e₂.params vs) (e₁.after r₁) (e₂.after r₂)
+                  (by simp [Code.size, JEntry.weight, hch1] at hm hw ⊢; omega)
+                  (rewriteRetJRel_after hje hr)
+            · simp only [hlen, ↓reduceIte]; exact .stuck
+    | case s alts d =>
+      have hKnown : (rewriteRetProgram Q specs).known = Q.known := rfl
+      simp only [rewriteRetCalls, eval, hKnown]
+      cases ρ.get? s with
+      | none => exact .stuck
+      | some v =>
+        dsimp only
+        cases v.asCtor Q.known with
+        | none => exact .stuck
+        | some kv =>
+          obtain ⟨key, _⟩ := kv
+          dsimp only
+          have hA : ∀ as', Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+              Result.Refines Eq (evalAlts Q k ρ J₁ key as' d)
+                (evalAlts R k ρ J₂ key (rewriteRetCallsAlts specs as') (rewriteRetCallsOpt specs d)) := by
+            intro as'; induction as' with
+            | nil =>
+              intro hsz; cases d with
+              | none => simp only [rewriteRetCallsAlts, rewriteRetCallsOpt, evalAlts]; exact .stuck
+              | some dc =>
+                simp only [rewriteRetCallsAlts, rewriteRetCallsOpt, evalAlts]
+                exact ih dc ρ J₁ J₂ (by simp [Code.optSize] at hsz; omega) hJ
+            | cons alt rA ihA =>
+              cases alt with
+              | mk ak ab =>
+                intro hsz; simp only [rewriteRetCallsAlts, evalAlts]
+                by_cases hkeq : ak = key
+                · simp only [hkeq, ↓reduceIte]
+                  exact ih ab ρ J₁ J₂ (by simp [Code.altsSize] at hsz; omega) hJ
+                · simp only [hkeq, ↓reduceIte]
+                  exact ihA (by simp [Code.altsSize] at hsz; omega)
+          exact hA alts (by simp [Code.size] at hm; omega)
+    | ret a => simp only [rewriteRetCalls, eval]; exact Result.Refines.refl (fun _ => rfl)
+    | tcall g as =>
+      simp only [rewriteRetCalls, eval]
+      cases evalArgs ρ as with
+      | none => exact .stuck
+      | some vs => exact hCallId g vs
+    | trap => simp only [rewriteRetCalls, eval]; exact .trap
+
+private theorem applyRetSpecs_ind (P : Program) (specs : List RetSpec)
+    (hok : retSpecsOk P specs = true) :
+    ∀ k : Nat,
+      (∀ g vs, Result.Refines Eq (evalCall (addRetWorkers P specs) k g vs)
+        (evalCall (applyRetSpecs P specs) k g vs)) ∧
+      (∀ ρ J₁ J₂ c,
+        Forall2 (RewriteRetJRel specs) J₁ J₂ →
+        Result.Refines Eq (eval (addRetWorkers P specs) k ρ J₁ c)
+          (eval (applyRetSpecs P specs) k ρ J₂ (rewriteRetCalls specs c))) := by
+  let Q := addRetWorkers P specs
+  intro k; induction k with
+  | zero =>
+    have hCall0 : ∀ g vs, Result.Refines Eq (evalCall Q 0 g vs) (evalCall (applyRetSpecs P specs) 0 g vs) := by
+      intro g vs; simp only [evalCall, applyRetSpecs, rewriteRetProgram_fun?]
+      cases hfd : Q.fun? g with
+      | none => exact .stuck
+      | some fd =>
+        simp only [Option.map_some]
+        by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+        · exact .timeout
+        · exact .stuck
+    have hW0 : ∀ s ∈ specs, ∀ vs,
+        RetProjRefines s.ctor s.fieldIdx (evalCall Q 0 s.orig vs)
+          (evalCall (applyRetSpecs P specs) 0 s.worker vs) := by
+      intro s hs vs
+      obtain ⟨_, _, _, _, _, fd, body', hfd, hpr⟩ := retSpecsOk_mem hok hs
+      have horig := addRetWorkers_fun?_orig hok hfd
+      have hw := addRetWorkers_fun?_worker hok hs hfd hpr
+      simp only [Q, evalCall, applyRetSpecs, rewriteRetProgram_fun?, horig, hw, Option.map_some]
+      by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+      · exact .timeout
+      · exact .stuck
+    exact ⟨hCall0, fun ρ J₁ J₂ c hJ =>
+      eval_rewriteRetCalls_step Q specs 0 hCall0 hW0 (fun _ h => nomatch h)
+        (c.size + jweight J₁) c ρ J₁ J₂ (Nat.le_refl _) hJ⟩
+  | succ k0 ih =>
+    have hCallS : ∀ g vs, Result.Refines Eq (evalCall Q (k0 + 1) g vs)
+        (evalCall (applyRetSpecs P specs) (k0 + 1) g vs) := by
+      intro g vs; simp only [evalCall, applyRetSpecs, rewriteRetProgram_fun?]
+      cases hfd : Q.fun? g with
+      | none => exact .stuck
+      | some fd =>
+        simp only [Option.map_some]
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte]; exact ih.2 _ [] [] fd.body .nil
+        · simp only [hlen, ↓reduceIte]; exact .stuck
+    have hWS : ∀ s ∈ specs, ∀ vs,
+        RetProjRefines s.ctor s.fieldIdx (evalCall Q (k0 + 1) s.orig vs)
+          (evalCall (applyRetSpecs P specs) (k0 + 1) s.worker vs) := by
+      intro s hs vs
+      obtain ⟨_, _, _, _, _, fd, body', hfd, hpr⟩ := retSpecsOk_mem hok hs
+      have h1 := (addRetWorkers_ind P specs hok (k0 + 1)).2.2.1 s hs vs
+      -- Note `evalCall Q (k0 + 1) s.orig vs = evalCall P (k0 + 1) s.orig vs`? Wait: `P` refines `Q`,
+      -- we want `Q` refines `applyRetSpecs`! Actually `evalCall Q k s.orig vs` calls `Q`, not `P`,
+      -- so we prove `eval_projRetCode_step` on `Q` -> `Q` directly!
+      have hQself : RetProjRefines s.ctor s.fieldIdx (evalCall Q (k0 + 1) s.orig vs)
+          (evalCall Q (k0 + 1) s.worker vs) := by
+        have hIndQ : ∀ n, ∀ s' ∈ specs, ∀ ws,
+            RetProjRefines s'.ctor s'.fieldIdx (evalCall Q n s'.orig ws) (evalCall Q n s'.worker ws) := by
+          have hAll : ∀ n,
+              (∀ s' ∈ specs, ∀ ws,
+                RetProjRefines s'.ctor s'.fieldIdx (evalCall Q n s'.orig ws) (evalCall Q n s'.worker ws)) ∧
+              (∀ s' ∈ specs, ∀ known ρ₁ ρ₂ J₁ J₂ body b',
+                projRetCode s'.orig s'.worker s'.ctor s'.fieldIdx known body = some b' →
+                KnownOk known ρ₁ →
+                (∀ y, freeInCode y b' = true → ρ₁.get? y = ρ₂.get? y) →
+                Forall2 (ProjRetJRel s'.orig s'.worker s'.ctor s'.fieldIdx) J₁ J₂ →
+                RetProjRefines s'.ctor s'.fieldIdx (eval Q n ρ₁ J₁ body) (eval Q n ρ₂ J₂ b')) := by
+            intro n; induction n with
+            | zero =>
+              have hw0 : ∀ s' ∈ specs, ∀ ws,
+                  RetProjRefines s'.ctor s'.fieldIdx (evalCall Q 0 s'.orig ws) (evalCall Q 0 s'.worker ws) := by
+                intro s' hs' ws
+                obtain ⟨_, _, _, _, _, fd', b', hfd', hpr'⟩ := retSpecsOk_mem hok hs'
+                simp only [Q, evalCall, addRetWorkers_fun?_orig hok hfd', addRetWorkers_fun?_worker hok hs' hfd' hpr']
+                by_cases hlen : ws.length = fd'.params.length <;> simp [hlen]
+                · exact .timeout
+                · exact .stuck
+              exact ⟨hw0, fun s' hs' known ρ₁ ρ₂ J₁ J₂ body b' hpr' hkn hag hJ =>
+                eval_projRetCode_step Q Q s'.orig s'.worker s'.ctor s'.fieldIdx 0 rfl
+                  (fun _ _ => rfl) (fun _ _ => Result.Refines.refl (fun _ => rfl)) (hw0 s' hs')
+                  (fun _ h => nomatch h) (body.size + jweight J₁) body known ρ₁ ρ₂ J₁ J₂ b'
+                  (Nat.le_refl _) hpr' hkn hag hJ⟩
+            | succ n0 ihN =>
+              have hwS : ∀ s' ∈ specs, ∀ ws,
+                  RetProjRefines s'.ctor s'.fieldIdx (evalCall Q (n0 + 1) s'.orig ws) (evalCall Q (n0 + 1) s'.worker ws) := by
+                intro s' hs' ws
+                obtain ⟨_, _, _, _, _, fd', b', hfd', hpr'⟩ := retSpecsOk_mem hok hs'
+                simp only [Q, evalCall, addRetWorkers_fun?_orig hok hfd', addRetWorkers_fun?_worker hok hs' hfd' hpr']
+                by_cases hlen : ws.length = fd'.params.length
+                · simp only [hlen, ↓reduceIte]
+                  exact ihN.2 s' hs' [] _ _ [] [] fd'.body b' hpr' (fun _ _ _ h => nomatch h)
+                    (fun _ _ => rfl) .nil
+                · simp only [hlen, ↓reduceIte]; exact .stuck
+              exact ⟨hwS, fun s' hs' known ρ₁ ρ₂ J₁ J₂ body b' hpr' hkn hag hJ =>
+                eval_projRetCode_step Q Q s'.orig s'.worker s'.ctor s'.fieldIdx (n0 + 1) rfl
+                  (fun _ _ => rfl) (fun _ _ => Result.Refines.refl (fun _ => rfl)) (hwS s' hs')
+                  (fun k' hk => by cases hk; exact ihN.2 s' hs') (body.size + jweight J₁) body known
+                  ρ₁ ρ₂ J₁ J₂ b' (Nat.le_refl _) hpr' hkn hag hJ⟩
+          exact fun n => (hAll n).1
+        exact hIndQ (k0 + 1) s hs vs
+      exact retProjRefines_trans_eq hQself (hCallS s.worker vs)
+    exact ⟨hCallS, fun ρ J₁ J₂ c hJ =>
+      eval_rewriteRetCalls_step Q specs (k0 + 1) hCallS hWS (fun k' hk => by cases hk; exact ih.2)
+        (c.size + jweight J₁) c ρ J₁ J₂ (Nat.le_refl _) hJ⟩
+
+theorem retStep_call_refines (P : Program) (k : Nat) (f : FunId) (vs : List Val) :
+    Result.Refines Eq (evalCall P k f vs) (evalCall (retStep P) k f vs) := by
+  unfold retStep; dsimp only
+  split
+  · next hok =>
+    exact refines_eq_trans ((addRetWorkers_ind P (discoverRetSpecs P) hok k).1 f vs)
+      ((applyRetSpecs_ind P (discoverRetSpecs P) hok k).1 f vs)
+  · exact Result.Refines.refl (fun _ => rfl)
+
+theorem retStep_call_sim (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (retStep P) k f vs) where
+  forward k _ := ⟨k, retStep_call_refines P k f vs⟩
+  timeout k h := by
+    have hr := retStep_call_refines P k f vs
+    change evalCall P k f vs = .timeout at h
+    rw [h] at hr
+    exact Result.Refines.timeout_iff.mp hr
+
+private theorem retStep_fun?_some (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (retStep P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  unfold retStep; dsimp only
+  split
+  · next hok =>
+    have hq := addRetWorkers_fun?_orig hok hfd
+    refine ⟨{ fd with body := rewriteRetCalls (discoverRetSpecs P) fd.body }, ?_, rfl⟩
+    simp only [applyRetSpecs, rewriteRetProgram_fun?, hq, Option.map_some]
+  · exact ⟨fd, hfd, rfl⟩
+
+theorem retStep_sim (P : Program) (i : Nat × List Nat) :
+    Sim Eq id (firRun P i) (firRun (retStep P) i) := by
+  obtain ⟨r, ns⟩ := i
+  show Sim Eq id (firRun P (r, ns)) (firRun (retStep P) (r, ns))
+  unfold firRun
+  rw [retStep_exports]
+  cases P.exports[r]? with
+  | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
+  | some f =>
+    dsimp only
+    cases hfd : P.fun? f with
+    | none =>
+      dsimp only
+      exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
+    | some fd =>
+      obtain ⟨fd', hfd', hplen⟩ := retStep_fun?_some P hfd
+      dsimp only
+      rw [hfd']
+      dsimp only
+      by_cases he : ns.length = fd.params.length
+      · simp only [Sem.entryRun, hplen, he, ↓reduceIte]
+        exact retStep_call_sim P f (litArgs ns)
+      · by_cases hlt : ns.length < fd.params.length
+        · simp only [Sem.entryRun, hplen, he, hlt, ↓reduceIte]
+          by_cases hn : ns = []
+          · simp only [hn, ↓reduceIte]; exact Sim.okConst rfl
+          · simp only [hn, ↓reduceIte]; exact Sim.laterConst rfl (fun k h => h)
+        · simp only [Sem.entryRun, hplen, he, hlt, ↓reduceIte]
+          exact Sim.bindStuck (retStep_call_sim P f (litArgs (ns.take fd.params.length)))
+            fun _ _ _ => rfl
+
+/-! ## Soundness of polymorphic `arrEmpty` unsharing (`splitEmptyProg`) -/
+
+private theorem splitEmptyProg_evalRhs (P : Program) (ρ : Env) (r : Rhs) :
+    evalRhs (splitEmptyProg P) ρ r = evalRhs P ρ r := by
+  cases r <;> rfl
+
+private theorem evalRhs_arrEmpty_lit (P : Program) (ρ : Env) (cap : Nat) :
+    evalRhs P ρ (.prim (.arr .empty) [.lit (.nat cap)]) = .ok (.ctor (arrInfo 0) []) := by
+  simp only [evalRhs, evalArgs, Arg.eval, primResult_arr, Src.ArrOp.eval, modelOf]
+  rfl
+
+private def EmptyEnvOk (empties : List (Var × Nat)) (ρ : Env) : Prop :=
+  ∀ y cap, (y, cap) ∈ empties → ρ.get? y = some (.ctor (arrInfo 0) [])
+
+private theorem lookupEmpty_mem {y cap : Nat} {empties : List (Var × Nat)}
+    (h : lookupEmpty y empties = some cap) : (y, cap) ∈ empties := by
+  induction empties with
+  | nil => simp [lookupEmpty] at h
+  | cons p rest ih =>
+    obtain ⟨z, c⟩ := p
+    simp only [lookupEmpty] at h
+    by_cases hzy : z = y
+    · subst hzy; simp at h; subst h; exact List.mem_cons_self ..
+    · have hbf : (z == y) = false := beq_false_of_ne hzy
+      rw [hbf] at h; exact List.mem_cons_of_mem _ (ih h)
+
+private theorem emptyEnvOk_filter {empties : List (Var × Nat)} {ρ : Env}
+    (hok : EmptyEnvOk empties ρ) (x : Var) (v : Val) :
+    EmptyEnvOk (empties.filter (·.1 != x)) (ρ.insert x v) := by
+  intro y cap hmem
+  rw [List.mem_filter] at hmem
+  have hyx : y ≠ x := bne_iff_ne.mp hmem.2
+  rw [nm_get?_insert_ne hyx]
+  exact hok y cap hmem.1
+
+private theorem emptyEnvOk_filter_bindAll {empties : List (Var × Nat)} :
+    ∀ {ps : List Var} {vs : List Val} {ρ : Env},
+      EmptyEnvOk empties ρ →
+      EmptyEnvOk (empties.filter fun e => !ps.contains e.1) (bindAll ρ ps vs)
+  | [], _, _, hok => by
+      intro y cap hm
+      have h1 := (List.mem_filter.mp hm).1
+      cases ‹List Val› <;> exact hok y cap h1
+  | _ :: _, [], _, hok => fun y cap hm => hok y cap (List.mem_filter.mp hm).1
+  | p :: ps, v :: vs, ρ, hok => by
+    intro y cap hm
+    rw [List.mem_filter] at hm
+    have hm2 := hm.2
+    simp only [List.contains_cons, Bool.not_eq_true', Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hm2
+    have hok1 : EmptyEnvOk (empties.filter (·.1 != p)) (ρ.insert p v) :=
+      emptyEnvOk_filter hok p v
+    have hok2 := emptyEnvOk_filter_bindAll (ps := ps) (vs := vs) hok1
+    simp only [bindAll]
+    exact hok2 y cap (List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hm.1, bne_iff_ne.mpr hm2.1⟩,
+      by simp only [hm2.2, Bool.not_false]⟩)
+
+private def bindEmpties (ρ : Env) : List (Var × Nat) → Env
+  | [] => ρ
+  | (z, _) :: rest => bindEmpties (ρ.insert z (.ctor (arrInfo 0) [])) rest
+
+private theorem eval_wrapEmpties (R : Program) (k : Nat) (J : List JEntry) (c : Code) :
+    ∀ (binds : List (Var × Nat)) (ρ : Env),
+      eval R k ρ J (wrapEmpties binds c) = eval R k (bindEmpties ρ binds) J c
+  | [], _ => rfl
+  | (z, cap) :: rest, ρ => by
+    simp only [wrapEmpties, bindEmpties, eval, evalRhs_arrEmpty_lit]
+    exact eval_wrapEmpties R k J c rest (ρ.insert z (.ctor (arrInfo 0) []))
+
+private theorem bindEmpties_get?_lt :
+    ∀ {B : Nat} {binds : List (Var × Nat)} {ρ : Env},
+      (∀ p ∈ binds, B ≤ p.1) → ∀ v < B, (bindEmpties ρ binds).get? v = ρ.get? v
+  | _, [], _, _, _, _ => rfl
+  | B, (z, cap) :: rest, ρ, hge, v, hv => by
+    have hz : B ≤ z := hge (z, cap) (List.mem_cons_self ..)
+    rw [bindEmpties, bindEmpties_get?_lt (fun p hp => hge p (List.mem_cons_of_mem _ hp)) v hv,
+      nm_get?_insert_ne (by omega)]
+
+private theorem bindEmpties_get?_mem :
+    ∀ {binds : List (Var × Nat)} {ρ : Env} {z cap : Nat},
+      (z, cap) ∈ binds → (bindEmpties ρ binds).get? z = some (.ctor (arrInfo 0) [])
+  | [], _, _, _, hm => nomatch hm
+  | (z0, cap0) :: rest, ρ, z, cap, hm => by
+    rcases List.mem_cons.mp hm with heq | htail
+    · cases heq
+      by_cases hagain : ∃ c', (z0, c') ∈ rest
+      · obtain ⟨c', hc'⟩ := hagain
+        rw [bindEmpties]
+        exact bindEmpties_get?_mem hc'
+      · have hnot : ∀ p ∈ rest, p.1 ≠ z0 := fun p hp h => hagain ⟨p.2, by rwa [← h]⟩
+        have hpres : ∀ {bs : List (Var × Nat)} {r : Env}, (∀ p ∈ bs, p.1 ≠ z0) →
+            (bindEmpties r bs).get? z0 = r.get? z0 := by
+          intro bs; induction bs with
+          | nil => intro _ _; rfl
+          | cons q qr ihQ =>
+            intro r hne
+            rw [bindEmpties, ihQ (fun p hp => hne p (List.mem_cons_of_mem _ hp)),
+              nm_get?_insert_ne (Ne.symm (hne q (List.mem_cons_self ..)))]
+        rw [bindEmpties, hpres hnot, nm_get?_insert_self]
+    · rw [bindEmpties]; exact bindEmpties_get?_mem htail
+
+private theorem splitArgs_spec {B : Nat} {empties : List (Var × Nat)} {ρ₁ ρ₂ : Env}
+    (hemp : EmptyEnvOk empties ρ₁)
+    (hag : ∀ v < B, ρ₁.get? v = ρ₂.get? v) :
+    ∀ {nv : Nat} {as as' : List Arg} {binds : List (Var × Nat)} {nv' : Nat},
+      B ≤ nv → maxArgsVar as < B →
+      splitArgs empties nv as = (as', binds, nv') →
+      nv ≤ nv' ∧ (∀ p ∈ binds, nv ≤ p.1) ∧
+        evalArgs (bindEmpties ρ₂ binds) as' = evalArgs ρ₁ as := by
+  intro nv as
+  induction as generalizing nv with
+  | nil =>
+    intro as' binds nv' _ _ hsp
+    simp only [splitArgs, Prod.mk.injEq] at hsp
+    obtain ⟨rfl, rfl, rfl⟩ := hsp
+    exact ⟨Nat.le_refl _, (fun _ h => nomatch h), rfl⟩
+  | cons a rest ih =>
+    intro as' binds nv' hB hmax hsp
+    have hmaxA : maxArgVar a < B := by simp [maxArgsVar] at hmax; omega
+    have hmaxR : maxArgsVar rest < B := by simp [maxArgsVar] at hmax; omega
+    cases a with
+    | lit _ | erased =>
+      simp only [splitArgs] at hsp
+      generalize hsr : splitArgs empties nv rest = p at hsp
+      obtain ⟨rest', bindsR, nv'⟩ := p
+      simp only [Prod.mk.injEq] at hsp
+      obtain ⟨rfl, rfl, rfl⟩ := hsp
+      obtain ⟨hle, hge, hevR⟩ := ih hB hmaxR hsr
+      refine ⟨hle, hge, ?_⟩
+      simp only [evalArgs, Arg.eval, hevR]
+    | var y =>
+      simp only [splitArgs] at hsp
+      cases hlu : lookupEmpty y empties with
+      | none =>
+        rw [hlu] at hsp
+        generalize hsr : splitArgs empties nv rest = p at hsp
+        obtain ⟨rest', bindsR, nv'⟩ := p
+        simp only [Prod.mk.injEq] at hsp
+        obtain ⟨rfl, rfl, rfl⟩ := hsp
+        obtain ⟨hle, hge, hevR⟩ := ih hB hmaxR hsr
+        have hyB : y < B := by simpa [maxArgVar] using hmaxA
+        refine ⟨hle, hge, ?_⟩
+        simp only [evalArgs, Arg.eval, bindEmpties_get?_lt (fun p hp => Nat.le_trans hB (hge p hp)) y hyB,
+          ← hag y hyB, hevR]
+      | some cap =>
+        rw [hlu] at hsp
+        generalize hsr : splitArgs empties (nv + 1) rest = p at hsp
+        obtain ⟨rest', bindsR, nv'⟩ := p
+        simp only [Prod.mk.injEq] at hsp
+        obtain ⟨rfl, rfl, rfl⟩ := hsp
+        obtain ⟨hle, hge, hevR⟩ := ih (by omega) hmaxR hsr
+        have hgeAll : ∀ p ∈ (nv, cap) :: bindsR, nv ≤ p.1 := by
+          intro p hp
+          rcases List.mem_cons.mp hp with rfl | ht
+          · exact Nat.le_refl _
+          · exact Nat.le_trans (Nat.le_succ _) (hge p ht)
+        have hhead : (bindEmpties ρ₂ ((nv, cap) :: bindsR)).get? nv = some (.ctor (arrInfo 0) []) :=
+          bindEmpties_get?_mem (List.mem_cons_self ..)
+        have hyVal : ρ₁.get? y = some (.ctor (arrInfo 0) []) := hemp y cap (lookupEmpty_mem hlu)
+        have hrestEq : evalArgs (bindEmpties (ρ₂.insert nv (.ctor (arrInfo 0) [])) bindsR) rest' =
+            evalArgs (bindEmpties ρ₂ bindsR) rest' := by
+          have hlift : ∀ {bds3 : List (Var × Nat)} {a b : Env},
+              (∀ z, z ≠ nv → a.get? z = b.get? z) →
+              ∀ z, z ≠ nv → (bindEmpties a bds3).get? z = (bindEmpties b bds3).get? z := by
+            intro bds3; induction bds3 with
+            | nil => intro _ _ h z hz; exact h z hz
+            | cons p pr ihP =>
+              intro a b h z hz
+              exact ihP (fun w hw => by
+                by_cases hwp : w = p.1
+                · subst hwp; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hwp, nm_get?_insert_ne hwp]; exact h w hw) z hz
+          have hnoNv : ∀ {xs xs' : List Arg} {bds3 : List (Var × Nat)} {m1 m2 : Nat},
+              B ≤ m1 → nv < m1 → maxArgsVar xs < B →
+              splitArgs empties m1 xs = (xs', bds3, m2) → argsHas nv xs' = false := by
+            intro xs; induction xs with
+            | nil =>
+              intro xs' bds3 m1 m2 _ _ _ h; simp [splitArgs] at h
+              obtain ⟨rfl, _, _⟩ := h; rfl
+            | cons x0 xr ihX =>
+              intro xs' bds3 m1 m2 hBm hltm hmx h
+              have hmx0 : maxArgVar x0 < B := by simp [maxArgsVar] at hmx; omega
+              have hmxr : maxArgsVar xr < B := by simp [maxArgsVar] at hmx; omega
+              cases x0 with
+              | lit _ | erased =>
+                simp only [splitArgs] at h
+                generalize hr3 : splitArgs empties m1 xr = q at h
+                obtain ⟨xr', _, _⟩ := q; simp at h; obtain ⟨rfl, _, _⟩ := h
+                simp [argsHas, argHas, ihX hBm hltm hmxr hr3]
+              | var w0 =>
+                simp only [splitArgs] at h
+                cases hl3 : lookupEmpty w0 empties with
+                | none =>
+                  rw [hl3] at h
+                  generalize hr3 : splitArgs empties m1 xr = q at h
+                  obtain ⟨xr', _, _⟩ := q; simp at h; obtain ⟨rfl, _, _⟩ := h
+                  have hw0B : w0 < B := hmx0
+                  have hne0 : (w0 == nv) = false := beq_false_of_ne (Nat.ne_of_lt (Nat.lt_of_lt_of_le hw0B hB))
+                  simp [argsHas, argHas, hne0, ihX hBm hltm hmxr hr3]
+                | some c3 =>
+                  rw [hl3] at h
+                  generalize hr3 : splitArgs empties (m1 + 1) xr = q at h
+                  obtain ⟨xr', _, _⟩ := q; simp at h; obtain ⟨rfl, _, _⟩ := h
+                  have hne0 : (m1 == nv) = false := beq_false_of_ne (by omega)
+                  simp [argsHas, argHas, hne0, ihX (by omega) (by omega) hmxr hr3]
+          have hno : argsHas nv rest' = false := hnoNv (by omega) (Nat.lt_succ_self nv) hmaxR hsr
+          exact evalArgs_agree fun z hz =>
+            hlift (fun w hw => nm_get?_insert_ne hw) z (fun h => by subst h; rw [hz] at hno; cases hno)
+        refine ⟨Nat.le_trans (Nat.le_succ _) hle, hgeAll, ?_⟩
+        simp only [evalArgs, Arg.eval, hhead, hyVal]
+        rw [bindEmpties, hrestEq, hevR]
+
+private theorem splitArgs_headD_spec {B : Nat} {empties : List (Var × Nat)} {ρ₁ ρ₂ : Env}
+    (hemp : EmptyEnvOk empties ρ₁) (hag : ∀ v < B, ρ₁.get? v = ρ₂.get? v)
+    {nv nv' : Nat} {a : Arg} {as' : List Arg} {binds : List (Var × Nat)}
+    (hB : B ≤ nv) (hmax : maxArgVar a < B)
+    (hsp : splitArgs empties nv [a] = (as', binds, nv')) :
+    nv ≤ nv' ∧ (∀ p ∈ binds, nv ≤ p.1) ∧
+      (as'.head?.getD a).eval (bindEmpties ρ₂ binds) = a.eval ρ₁ := by
+  have hmaxL : maxArgsVar [a] < B := by simpa [maxArgsVar] using hmax
+  obtain ⟨hle, hge, hev⟩ := splitArgs_spec hemp hag hB hmaxL hsp
+  refine ⟨hle, hge, ?_⟩
+  cases as' with
+  | nil =>
+    cases a with
+    | lit _ | erased => simp [splitArgs] at hsp
+    | var y =>
+      simp only [splitArgs] at hsp
+      cases hlu : lookupEmpty y empties with
+      | none => simp [hlu] at hsp
+      | some _ => simp [hlu] at hsp
+  | cons a' tail =>
+    have htail : tail = [] := by
+      cases a with
+      | lit _ | erased => simp [splitArgs] at hsp; exact hsp.1.2
+      | var y =>
+        simp only [splitArgs] at hsp
+        cases hlu : lookupEmpty y empties with
+        | none => simp [hlu] at hsp; exact hsp.1.2
+        | some _ => simp [hlu] at hsp; exact hsp.1.2
+    subst htail
+    simp only [List.head?_cons, Option.getD_some]
+    simp only [evalArgs] at hev
+    cases ha1 : a'.eval (bindEmpties ρ₂ binds) <;> cases ha2 : a.eval ρ₁ <;> simp_all
+
+private theorem splitRhs_spec {B : Nat} {empties : List (Var × Nat)} {ρ₁ ρ₂ : Env}
+    (P : Program) (hemp : EmptyEnvOk empties ρ₁) (hag : ∀ v < B, ρ₁.get? v = ρ₂.get? v)
+    {nv nv' : Nat} {r r' : Rhs} {binds : List (Var × Nat)}
+    (hB : B ≤ nv) (hmax : maxRhsVar r < B)
+    (hsp : splitRhs empties nv r = (r', binds, nv')) :
+    nv ≤ nv' ∧ (∀ p ∈ binds, nv ≤ p.1) ∧
+      evalRhs (splitEmptyProg P) (bindEmpties ρ₂ binds) r' = evalRhs P ρ₁ r := by
+  cases r with
+  | arg a =>
+    simp only [splitRhs] at hsp
+    generalize hsa : splitArgs empties nv [a] = p at hsp
+    obtain ⟨as', bds, n1⟩ := p; simp at hsp; obtain ⟨rfl, rfl, rfl⟩ := hsp
+    obtain ⟨hle, hge, hev⟩ := splitArgs_headD_spec hemp hag hB (by simpa [maxRhsVar] using hmax) hsa
+    exact ⟨hle, hge, by simp [evalRhs, hev]⟩
+  | ctor c as =>
+    simp only [splitRhs] at hsp
+    generalize hsa : splitArgs empties nv as = p at hsp
+    obtain ⟨as', bds, n1⟩ := p; simp at hsp; obtain ⟨rfl, rfl, rfl⟩ := hsp
+    obtain ⟨hle, hge, hev⟩ := splitArgs_spec hemp hag hB (by simpa [maxRhsVar] using hmax) hsa
+    exact ⟨hle, hge, by simp [evalRhs, hev]⟩
+  | proj y ck i =>
+    simp only [splitRhs, Prod.mk.injEq] at hsp
+    obtain ⟨rfl, rfl, rfl⟩ := hsp
+    have hyB : y < B := by simpa [maxRhsVar] using hmax
+    exact ⟨Nat.le_refl _, (fun _ h => nomatch h), by simp [bindEmpties, evalRhs, splitEmptyProg_known, hag y hyB]⟩
+  | prim op as =>
+    simp only [splitRhs] at hsp
+    generalize hsa : splitArgs empties nv as = p at hsp
+    obtain ⟨as', bds, n1⟩ := p; simp at hsp; obtain ⟨rfl, rfl, rfl⟩ := hsp
+    obtain ⟨hle, hge, hev⟩ := splitArgs_spec hemp hag hB (by simpa [maxRhsVar] using hmax) hsa
+    exact ⟨hle, hge, by simp [evalRhs, hev]; rfl⟩
+  | call g as =>
+    simp only [splitRhs] at hsp
+    generalize hsa : splitArgs empties nv as = p at hsp
+    obtain ⟨as', bds, n1⟩ := p; simp at hsp; obtain ⟨rfl, rfl, rfl⟩ := hsp
+    obtain ⟨hle, hge, _⟩ := splitArgs_spec hemp hag hB (by simpa [maxRhsVar] using hmax) hsa
+    exact ⟨hle, hge, rfl⟩
+
+private theorem splitArgs_nv_le (empties : List (Var × Nat)) :
+    ∀ (bs : List Arg) (n : Nat), n ≤ (splitArgs empties n bs).2.2
+  | [], n => Nat.le_refl n
+  | .lit _ :: br, n => splitArgs_nv_le empties br n
+  | .erased :: br, n => splitArgs_nv_le empties br n
+  | .var y :: br, n => by
+    simp only [splitArgs]
+    cases lookupEmpty y empties
+    · exact splitArgs_nv_le empties br n
+    · exact Nat.le_trans (Nat.le_succ n) (splitArgs_nv_le empties br (n + 1))
+
+private theorem splitRhs_nv_le (empties : List (Var × Nat)) (n : Nat) (r : Rhs) :
+    n ≤ (splitRhs empties n r).2.2 := by
+  cases r with
+  | arg a => exact splitArgs_nv_le empties [a] n
+  | ctor _ as => exact splitArgs_nv_le empties as n
+  | proj _ _ _ => exact Nat.le_refl n
+  | prim _ as => exact splitArgs_nv_le empties as n
+  | call _ as => exact splitArgs_nv_le empties as n
+
+mutual
+private theorem splitEmptyCode_nv_le (empties : List (Var × Nat)) (nv : Nat) :
+    ∀ (c : Code), nv ≤ (splitEmptyCode empties nv c).2
+  | .bind x r k => by
+    have hgen : ∀ (empties' : List (Var × Nat)), nv ≤ (splitEmptyCode empties' (splitRhs empties nv r).2.2 k).2 :=
+      fun _ => Nat.le_trans (splitRhs_nv_le empties nv r) (splitEmptyCode_nv_le _ _ k)
+    cases r with
+    | prim op as =>
+      cases op with
+      | arr aop =>
+        cases aop with
+        | empty =>
+          cases as with
+          | cons a tail =>
+            cases a with
+            | lit l =>
+              cases l with
+              | nat cap =>
+                cases tail with
+                | nil =>
+                  simp only [splitEmptyCode]
+                  split
+                  · split <;> exact splitEmptyCode_nv_le _ nv k
+                  · exact splitEmptyCode_nv_le _ nv k
+                | cons _ _ => exact hgen _
+              | str _ => exact hgen _
+            | var _ | erased => exact hgen _
+          | nil => exact hgen _
+        | _ => exact hgen _
+      | _ => exact hgen _
+    | arg _ | ctor _ _ | proj _ _ _ | call _ _ => exact hgen _
+  | .jp _ ps _ b k =>
+    Nat.le_trans (splitEmptyCode_nv_le _ nv b) (splitEmptyCode_nv_le _ _ k)
+  | .jmp _ as => splitArgs_nv_le empties as nv
+  | .case _ alts d =>
+    Nat.le_trans (splitEmptyAlts_nv_le empties nv alts) (splitEmptyOpt_nv_le empties _ d)
+  | .ret a => splitArgs_nv_le empties [a] nv
+  | .tcall _ as => splitArgs_nv_le empties as nv
+  | .trap => Nat.le_refl nv
+termination_by c => sizeOf c
+
+private theorem splitEmptyAlts_nv_le (empties : List (Var × Nat)) (nv : Nat) :
+    ∀ (as : List Alt), nv ≤ (splitEmptyAlts empties nv as).2
+  | [] => Nat.le_refl nv
+  | .mk _ b :: rest =>
+    Nat.le_trans (splitEmptyCode_nv_le empties nv b) (splitEmptyAlts_nv_le empties _ rest)
+termination_by as => sizeOf as
+
+private theorem splitEmptyOpt_nv_le (empties : List (Var × Nat)) (nv : Nat) :
+    ∀ (o : Option Code), nv ≤ (splitEmptyOpt empties nv o).2
+  | none => Nat.le_refl nv
+  | some c => splitEmptyCode_nv_le empties nv c
+termination_by o => sizeOf o
+end
+
+private structure SplitJRel (B : Nat) (e₁ e₂ : JEntry) : Prop where
+  id_eq : e₁.id = e₂.id
+  charged_eq : e₁.charged = e₂.charged
+  params_eq : e₁.params = e₂.params
+  isRec_eq : e₁.isRec = e₂.isRec
+  max_lt : maxCodeVar e₁.body < B
+  params_lt : ∀ p ∈ e₁.params, p < B
+  env_ag : ∀ v < B, e₁.env.get? v = e₂.env.get? v
+  body_rel : ∃ empties nv, B ≤ nv ∧ EmptyEnvOk empties e₁.env ∧
+    (splitEmptyCode (empties.filter fun e => !e₁.params.contains e.1) nv e₁.body).1 = e₂.body
+
+private theorem splitJRel_lookup {B : Nat} (jid : JoinId) :
+    ∀ {J₁ J₂ : List JEntry}, Forall2 (SplitJRel B) J₁ J₂ →
+      match lookupJ jid J₁, lookupJ jid J₂ with
+      | none, none => True
+      | some (e₁, r₁), some (e₂, r₂) => SplitJRel B e₁ e₂ ∧ Forall2 (SplitJRel B) r₁ r₂
+      | _, _ => False
+  | [], [], .nil => trivial
+  | e₁ :: r₁, e₂ :: r₂, .cons he hr => by
+    simp only [lookupJ, he.id_eq]
+    by_cases h : e₂.id = jid
+    · simp only [h, ↓reduceIte]; exact ⟨he, hr⟩
+    · simp only [h, ↓reduceIte]; exact splitJRel_lookup jid hr
+
+private theorem splitJRel_after {B : Nat} {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry}
+    (he : SplitJRel B e₁ e₂) (hr : Forall2 (SplitJRel B) r₁ r₂) :
+    Forall2 (SplitJRel B) (e₁.after r₁) (e₂.after r₂) := by
+  unfold JEntry.after
+  rw [he.isRec_eq]
+  cases e₂.isRec with
+  | true => exact .cons ⟨he.id_eq, rfl, he.params_eq, rfl, he.max_lt, he.params_lt, he.env_ag, he.body_rel⟩ hr
+  | false => exact hr
+
+private theorem bindAll_agree_lt {B : Nat} :
+    ∀ {ps : List Var} {vs : List Val} {ρ₁ ρ₂ : Env},
+      (∀ v < B, ρ₁.get? v = ρ₂.get? v) →
+      ∀ v < B, (bindAll ρ₁ ps vs).get? v = (bindAll ρ₂ ps vs).get? v
+  | [], _, _, _, hag, v, hv => hag v hv
+  | _ :: _, [], _, _, hag, v, hv => hag v hv
+  | p :: ps, w :: ws, ρ₁, ρ₂, hag, v, hv => by
+    simp only [bindAll]
+    exact bindAll_agree_lt (fun z hz => by
+      by_cases hzp : z = p
+      · subst hzp; rw [nm_get?_insert_self, nm_get?_insert_self]
+      · rw [nm_get?_insert_ne hzp, nm_get?_insert_ne hzp]; exact hag z hz) v hv
+
+private structure FreeJRel (e₁ e₂ : JEntry) : Prop where
+  id_eq : e₁.id = e₂.id
+  charged_eq : e₁.charged = e₂.charged
+  params_eq : e₁.params = e₂.params
+  isRec_eq : e₁.isRec = e₂.isRec
+  body_eq : e₁.body = e₂.body
+  env_ag : ∀ y, y ∉ e₁.params → freeInCode y e₁.body = true → e₁.env.get? y = e₂.env.get? y
+
+private theorem freeJRel_refl : ∀ J : List JEntry, Forall2 FreeJRel J J
+  | [] => .nil
+  | _ :: r => .cons ⟨rfl, rfl, rfl, rfl, rfl, fun _ _ _ => rfl⟩ (freeJRel_refl r)
+
+private theorem freeJRel_lookup (jid : JoinId) :
+    ∀ {J₁ J₂ : List JEntry}, Forall2 FreeJRel J₁ J₂ →
+      match lookupJ jid J₁, lookupJ jid J₂ with
+      | none, none => True
+      | some (e₁, r₁), some (e₂, r₂) => FreeJRel e₁ e₂ ∧ Forall2 FreeJRel r₁ r₂
+      | _, _ => False
+  | [], [], .nil => trivial
+  | e₁ :: r₁, e₂ :: r₂, .cons he hr => by
+    simp only [lookupJ, he.id_eq]
+    by_cases h : e₂.id = jid
+    · simp only [h, ↓reduceIte]; exact ⟨he, hr⟩
+    · simp only [h, ↓reduceIte]; exact freeJRel_lookup jid hr
+
+private theorem freeJRel_after {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry}
+    (he : FreeJRel e₁ e₂) (hr : Forall2 FreeJRel r₁ r₂) :
+    Forall2 FreeJRel (e₁.after r₁) (e₂.after r₂) := by
+  unfold JEntry.after
+  rw [he.isRec_eq]
+  cases e₂.isRec with
+  | true => exact .cons ⟨he.id_eq, rfl, he.params_eq, rfl, he.body_eq, he.env_ag⟩ hr
+  | false => exact hr
+
+private theorem eval_agree_free_step (R : Program) (k : Nat)
+    (hSmall : ∀ k', k' + 1 = k → ∀ ρ₁ ρ₂ J₁ J₂ c,
+      (∀ y, freeInCode y c = true → ρ₁.get? y = ρ₂.get? y) →
+      Forall2 FreeJRel J₁ J₂ →
+      eval R k' ρ₁ J₁ c = eval R k' ρ₂ J₂ c) :
+    ∀ m (c : Code) ρ₁ ρ₂ J₁ J₂, c.size + jweight J₁ ≤ m →
+      (∀ y, freeInCode y c = true → ρ₁.get? y = ρ₂.get? y) →
+      Forall2 FreeJRel J₁ J₂ →
+      eval R k ρ₁ J₁ c = eval R k ρ₂ J₂ c := by
+  intro m; induction m with
+  | zero => intro c _ _ _ _ hm; have := c.size_pos; omega
+  | succ m ih =>
+    intro c ρ₁ ρ₂ J₁ J₂ hm hag hJ
+    cases c with
+    | bind y r rest =>
+      cases r with
+      | call g as =>
+        simp only [eval]
+        rw [evalArgs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun z hz => hag z (by simp [freeInCode, rhsHas, hz]))]
+        cases evalArgs ρ₂ as with
+        | none => rfl
+        | some vs =>
+          dsimp only
+          cases evalCall R k g vs with
+          | ok v =>
+            exact ih rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂ (by simp [Code.size] at hm; omega)
+              (fun z hz => by
+                by_cases hzy : z = y
+                · subst hzy; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hzy, nm_get?_insert_ne hzy]
+                  exact hag z (by simp [freeInCode, hz, bne_iff_ne, Ne.symm hzy])) hJ
+          | timeout | resource _ | trap | stuck => rfl
+      | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+        simp only [eval]
+        rw [evalRhs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun z hz => hag z (by simp [freeInCode, hz]))]
+        cases evalRhs R ρ₂ _ with
+        | ok v =>
+          exact ih rest (ρ₁.insert y v) (ρ₂.insert y v) J₁ J₂ (by simp [Code.size] at hm; omega)
+            (fun z hz => by
+              by_cases hzy : z = y
+              · subst hzy; rw [nm_get?_insert_self, nm_get?_insert_self]
+              · rw [nm_get?_insert_ne hzy, nm_get?_insert_ne hzy]
+                exact hag z (by simp [freeInCode, hz, bne_iff_ne, Ne.symm hzy])) hJ
+        | timeout | resource _ | trap | stuck => rfl
+    | jp jid ps rec b rest =>
+      simp only [eval]
+      have hje : FreeJRel
+          { id := jid, charged := false, env := ρ₁, params := ps, body := b, isRec := rec }
+          { id := jid, charged := false, env := ρ₂, params := ps, body := b, isRec := rec } :=
+        ⟨rfl, rfl, rfl, rfl, rfl, fun z hnp hz => by
+          dsimp only at hnp hz
+          have hbf : ps.contains z = false := by
+            cases hc : ps.contains z with
+            | false => rfl
+            | true => exact False.elim (hnp (List.contains_iff_mem.mp hc))
+          exact hag z (by simp only [freeInCode, hbf, Bool.not_false, Bool.true_and, hz, Bool.true_or])⟩
+      exact ih rest ρ₁ ρ₂ _ _ (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega)
+        (fun z hz => hag z (by simp [freeInCode, hz])) (.cons hje hJ)
+    | jmp jid as =>
+      simp only [eval]
+      rw [evalArgs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun z hz => hag z (by simp [freeInCode, hz]))]
+      have hlu := freeJRel_lookup jid hJ
+      cases hl1 : lookupJ jid J₁ with
+      | none =>
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => rfl
+        | some _ => rw [hl2] at hlu; exact False.elim hlu
+      | some p1 =>
+        obtain ⟨e₁, r₁⟩ := p1
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => rw [hl2] at hlu; exact False.elim hlu
+        | some p2 =>
+          obtain ⟨e₂, r₂⟩ := p2
+          rw [hl2] at hlu
+          obtain ⟨hje, hr⟩ := hlu
+          cases evalArgs ρ₂ as with
+          | none => rfl
+          | some vs =>
+            dsimp only
+            simp only [hje.params_eq, hje.charged_eq, ← hje.body_eq]
+            by_cases hlen : vs.length = e₂.params.length
+            · simp only [hlen, ↓reduceIte]
+              have hlen1 : vs.length = e₁.params.length := hlen.trans (congrArg List.length hje.params_eq.symm)
+              have hag' := bindAll_agree_free hlen1 (fun y hnp hy => hje.env_ag y (by simpa using hnp) hy)
+              cases hch : e₂.charged with
+              | true =>
+                cases k with
+                | zero => rfl
+                | succ k0 =>
+                  rw [← hje.params_eq]
+                  exact hSmall k0 rfl _ _ _ _ e₁.body hag' (freeJRel_after hje hr)
+              | false =>
+                have hch1 : e₁.charged = false := hje.charged_eq.trans hch
+                have hw := lookupJ_weight jid hl1
+                have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+                rw [← hje.params_eq]
+                exact ih e₁.body _ _ (e₁.after r₁) (e₂.after r₂)
+                  (by simp [Code.size, JEntry.weight, hch1] at hm hw ⊢; omega)
+                  hag' (freeJRel_after hje hr)
+            · simp only [hlen, ↓reduceIte]
+    | case s alts d =>
+      simp only [eval, hag s (by simp [freeInCode])]
+      cases ρ₂.get? s with
+      | none => rfl
+      | some v =>
+        dsimp only
+        cases v.asCtor R.known with
+        | none => rfl
+        | some kv =>
+          obtain ⟨key, _⟩ := kv
+          dsimp only
+          have hA : ∀ as', (∀ z, freeInAlts z as' = true → ρ₁.get? z = ρ₂.get? z) →
+              Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+              evalAlts R k ρ₁ J₁ key as' d = evalAlts R k ρ₂ J₂ key as' d := by
+            intro as'; induction as' with
+            | nil =>
+              intro _ hsz; cases d with
+              | none => simp only [evalAlts]
+              | some dc =>
+                simp only [evalAlts]
+                exact ih dc ρ₁ ρ₂ J₁ J₂ (by simp [Code.optSize] at hsz; omega)
+                  (fun z hz => hag z (by simp [freeInCode, freeInOpt, hz])) hJ
+            | cons alt rA ihA =>
+              cases alt with
+              | mk ak ab =>
+                intro ha hsz; simp only [evalAlts]
+                by_cases hkeq : ak = key
+                · simp only [hkeq, ↓reduceIte]
+                  exact ih ab ρ₁ ρ₂ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)
+                    (fun z hz => ha z (by simp [freeInAlts, hz])) hJ
+                · simp only [hkeq, ↓reduceIte]
+                  exact ihA (fun z hz => ha z (by simp [freeInAlts, hz]))
+                    (by simp [Code.altsSize] at hsz; omega)
+          exact hA alts (fun z hz => hag z (by simp [freeInCode, hz])) (by simp [Code.size] at hm; omega)
+    | ret a =>
+      simp only [eval]
+      rw [arg_eval_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun z hz => hag z (by simp [freeInCode, hz]))]
+    | tcall g as =>
+      simp only [eval]
+      rw [evalArgs_agree (ρ₁ := ρ₁) (ρ₂ := ρ₂) (fun z hz => hag z (by simp [freeInCode, hz]))]
+    | trap => simp only [eval]
+
+private theorem eval_agree_free (R : Program) :
+    ∀ k ρ₁ ρ₂ J₁ J₂ c,
+      (∀ y, freeInCode y c = true → ρ₁.get? y = ρ₂.get? y) →
+      Forall2 FreeJRel J₁ J₂ →
+      eval R k ρ₁ J₁ c = eval R k ρ₂ J₂ c := by
+  intro k; induction k with
+  | zero =>
+    intro ρ₁ ρ₂ J₁ J₂ c hag hJ
+    exact eval_agree_free_step R 0 (fun _ h => nomatch h) (c.size + jweight J₁) c ρ₁ ρ₂ J₁ J₂
+      (Nat.le_refl _) hag hJ
+  | succ k0 ih =>
+    intro ρ₁ ρ₂ J₁ J₂ c hag hJ
+    exact eval_agree_free_step R (k0 + 1) (fun k' hk => by cases hk; exact ih)
+      (c.size + jweight J₁) c ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hag hJ
+
+private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
+    (hCallId : ∀ g vs, Result.Refines Eq (evalCall P k g vs) (evalCall (splitEmptyProg P) k g vs))
+    (hSmall : ∀ k', k' + 1 = k → ∀ empties nv ρ₁ ρ₂ J₁ J₂ code,
+      B ≤ nv → maxCodeVar code < B → EmptyEnvOk empties ρ₁ →
+      (∀ v < B, ρ₁.get? v = ρ₂.get? v) →
+      Forall2 (SplitJRel B) J₁ J₂ →
+      Result.Refines Eq (eval P k' ρ₁ J₁ code)
+        (eval (splitEmptyProg P) k' ρ₂ J₂ (splitEmptyCode empties nv code).1)) :
+    ∀ m (code : Code) empties nv ρ₁ ρ₂ J₁ J₂,
+      code.size + jweight J₁ ≤ m →
+      B ≤ nv → maxCodeVar code < B → EmptyEnvOk empties ρ₁ →
+      (∀ v < B, ρ₁.get? v = ρ₂.get? v) →
+      Forall2 (SplitJRel B) J₁ J₂ →
+      Result.Refines Eq (eval P k ρ₁ J₁ code)
+        (eval (splitEmptyProg P) k ρ₂ J₂ (splitEmptyCode empties nv code).1) := by
+  let R := splitEmptyProg P
+  intro m; induction m with
+  | zero => intro code _ _ _ _ _ _ hm; have := code.size_pos; omega
+  | succ m ih =>
+    intro code empties nv ρ₁ ρ₂ J₁ J₂ hm hB hmax hemp hag hJ
+    cases code with
+    | bind x r rest =>
+      have hmaxR : maxRhsVar r < B := by simp [maxCodeVar] at hmax; omega
+      have hmaxK : maxCodeVar rest < B := by simp [maxCodeVar] at hmax; omega
+      have hGeneric : ∀ (r' : Rhs) (binds : List (Var × Nat)) (nv1 : Nat),
+          splitRhs empties nv r = (r', binds, nv1) →
+          Result.Refines Eq (eval P k ρ₁ J₁ (.bind x r rest))
+            (eval R k ρ₂ J₂ (wrapEmpties binds (.bind x r' (splitEmptyCode (empties.filter (·.1 != x)) nv1 rest).1))) := by
+        intro r' binds nv1 hsr
+        rw [eval_wrapEmpties]
+        obtain ⟨hle1, hge1, hrEq⟩ := splitRhs_spec P hemp hag hB hmaxR hsr
+        have hagB : ∀ v < B, ρ₁.get? v = (bindEmpties ρ₂ binds).get? v := fun v hv => by
+          rw [bindEmpties_get?_lt (fun p hp => Nat.le_trans hB (hge1 p hp)) v hv]; exact hag v hv
+        cases r with
+        | call g as =>
+          simp only [splitRhs] at hsr
+          generalize hsa : splitArgs empties nv as = p at hsr
+          obtain ⟨as', bds', nv1'⟩ := p; simp at hsr; obtain ⟨rfl, rfl, rfl⟩ := hsr
+          obtain ⟨_, _, hargsEq⟩ := splitArgs_spec hemp hag hB (by simpa [maxRhsVar] using hmaxR) hsa
+          simp only [eval, hargsEq]
+          cases evalArgs ρ₁ as with
+          | none => exact .stuck
+          | some vs =>
+            apply refines_match (hCallId g vs)
+            intro v _ _
+            exact ih rest (empties.filter (·.1 != x)) nv1' (ρ₁.insert x v)
+              ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
+              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v)
+              (fun z hz => by
+                by_cases hzx : z = x
+                · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hagB z hz) hJ
+        | arg a =>
+          simp only [splitRhs] at hsr
+          generalize hsa : splitArgs empties nv [a] = p at hsr
+          obtain ⟨as', bds', nv1'⟩ := p; simp at hsr; obtain ⟨rfl, rfl, rfl⟩ := hsr
+          simp only [eval]
+          rw [hrEq]
+          cases evalRhs P ρ₁ (.arg a) with
+          | ok v =>
+            exact ih rest (empties.filter (·.1 != x)) nv1' (ρ₁.insert x v)
+              ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
+              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v)
+              (fun z hz => by
+                by_cases hzx : z = x
+                · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hagB z hz) hJ
+          | timeout => exact .timeout
+          | resource e => exact .resource e
+          | trap => exact .trap
+          | stuck => exact .stuck
+        | ctor c as =>
+          simp only [splitRhs] at hsr
+          generalize hsa : splitArgs empties nv as = p at hsr
+          obtain ⟨as', bds', nv1'⟩ := p; simp at hsr; obtain ⟨rfl, rfl, rfl⟩ := hsr
+          simp only [eval]
+          rw [hrEq]
+          cases evalRhs P ρ₁ (.ctor c as) with
+          | ok v =>
+            exact ih rest (empties.filter (·.1 != x)) nv1' (ρ₁.insert x v)
+              ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
+              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v)
+              (fun z hz => by
+                by_cases hzx : z = x
+                · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hagB z hz) hJ
+          | timeout => exact .timeout
+          | resource e => exact .resource e
+          | trap => exact .trap
+          | stuck => exact .stuck
+        | proj y ck i =>
+          simp only [splitRhs, Prod.mk.injEq] at hsr
+          obtain ⟨rfl, rfl, rfl⟩ := hsr
+          simp only [eval]
+          rw [hrEq]
+          cases evalRhs P ρ₁ (.proj y ck i) with
+          | ok v =>
+            exact ih rest (empties.filter (·.1 != x)) nv (ρ₁.insert x v)
+              ((bindEmpties ρ₂ []).insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
+              hB hmaxK (emptyEnvOk_filter hemp x v)
+              (fun z hz => by
+                by_cases hzx : z = x
+                · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hagB z hz) hJ
+          | timeout => exact .timeout
+          | resource e => exact .resource e
+          | trap => exact .trap
+          | stuck => exact .stuck
+        | prim op as =>
+          simp only [splitRhs] at hsr
+          generalize hsa : splitArgs empties nv as = p at hsr
+          obtain ⟨as', bds', nv1'⟩ := p; simp at hsr; obtain ⟨rfl, rfl, rfl⟩ := hsr
+          simp only [eval]
+          rw [hrEq]
+          cases evalRhs P ρ₁ (.prim op as) with
+          | ok v =>
+            exact ih rest (empties.filter (·.1 != x)) nv1' (ρ₁.insert x v)
+              ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
+              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v)
+              (fun z hz => by
+                by_cases hzx : z = x
+                · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hagB z hz) hJ
+          | timeout => exact .timeout
+          | resource e => exact .resource e
+          | trap => exact .trap
+          | stuck => exact .stuck
+      -- Dispatch on whether `r` is `.prim (.arr .empty) [.lit (.nat cap)]`
+      cases r with
+      | prim op as =>
+        cases op with
+        | arr aop =>
+          cases aop with
+          | empty =>
+            cases as with
+            | cons a tail =>
+              cases a with
+              | lit l =>
+                cases l with
+                | nat cap =>
+                  cases tail with
+                  | nil =>
+                    simp only [splitEmptyCode]
+                    by_cases hcnt : countUsesCode x rest ≥ 2
+                    · simp only [hcnt, ↓reduceIte]
+                      have hemp' : EmptyEnvOk ((x, cap) :: empties.filter (·.1 != x))
+                          (ρ₁.insert x (.ctor (arrInfo 0) [])) := by
+                        intro y c' hmem
+                        rcases List.mem_cons.mp hmem with heq | htail
+                        · cases heq; exact nm_get?_insert_self _ _ _
+                        · exact emptyEnvOk_filter hemp x (.ctor (arrInfo 0) []) y c' htail
+                      by_cases hfree : (!freeInCode x (splitEmptyCode ((x, cap) :: empties.filter (·.1 != x)) nv rest).1) = true
+                      · simp only [hfree, ↓reduceIte]
+                        simp only [Bool.not_eq_true'] at hfree
+                        simp only [eval, evalRhs_arrEmpty_lit]
+                        -- Need `eval R k ρ₂ J₂ k' = eval R k (ρ₂.insert x v) J₂ k'` since `freeInCode x k' = false`!
+                        have hdrop := ih rest ((x, cap) :: empties.filter (·.1 != x)) nv
+                          (ρ₁.insert x (.ctor (arrInfo 0) [])) (ρ₂.insert x (.ctor (arrInfo 0) [])) J₁ J₂
+                          (by simp [Code.size] at hm; omega) hB hmaxK hemp'
+                          (fun z hz => by
+                            by_cases hzx : z = x
+                            · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                            · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hag z hz) hJ
+                        rw [← eval_agree_free R k (ρ₂.insert x (.ctor (arrInfo 0) [])) ρ₂ J₂ J₂ _
+                          (fun y hy => by
+                            have hyx : y ≠ x := fun h => by subst h; rw [hy] at hfree; cases hfree
+                            exact nm_get?_insert_ne hyx) (freeJRel_refl J₂)]
+                        exact hdrop
+                      · simp only [hfree, Bool.false_eq_true, ↓reduceIte]
+                        simp only [eval, evalRhs_arrEmpty_lit]
+                        exact ih rest ((x, cap) :: empties.filter (·.1 != x)) nv
+                          (ρ₁.insert x (.ctor (arrInfo 0) [])) (ρ₂.insert x (.ctor (arrInfo 0) [])) J₁ J₂
+                          (by simp [Code.size] at hm; omega) hB hmaxK hemp'
+                          (fun z hz => by
+                            by_cases hzx : z = x
+                            · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                            · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hag z hz) hJ
+                    · simp only [hcnt, ↓reduceIte]
+                      simp only [eval, evalRhs_arrEmpty_lit]
+                      exact ih rest (empties.filter (·.1 != x)) nv
+                        (ρ₁.insert x (.ctor (arrInfo 0) [])) (ρ₂.insert x (.ctor (arrInfo 0) [])) J₁ J₂
+                        (by simp [Code.size] at hm; omega) hB hmaxK
+                        (emptyEnvOk_filter hemp x (.ctor (arrInfo 0) []))
+                        (fun z hz => by
+                          by_cases hzx : z = x
+                          · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
+                          · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hag z hz) hJ
+                  | cons _ _ => exact hGeneric _ _ _ rfl
+                | str _ => exact hGeneric _ _ _ rfl
+              | var _ | erased => exact hGeneric _ _ _ rfl
+            | nil => exact hGeneric _ _ _ rfl
+          | _ => exact hGeneric _ _ _ rfl
+        | _ => exact hGeneric _ _ _ rfl
+      | arg _ | ctor _ _ | proj _ _ _ | call _ _ => exact hGeneric _ _ _ rfl
+    | jp jid ps rec b rest =>
+      have hmaxB : maxCodeVar b < B := by simp only [maxCodeVar, Nat.max_lt] at hmax; exact hmax.2.1
+      have hmaxK : maxCodeVar rest < B := by simp only [maxCodeVar, Nat.max_lt] at hmax; exact hmax.2.2
+      have hpsLt : ∀ p ∈ ps, p < B := by
+        intro p hp
+        have h1 : p ≤ ps.foldl max 0 := foldl_max_mem hp
+        have h2 : ps.foldl max 0 < B := by simp only [maxCodeVar, Nat.max_lt] at hmax; exact hmax.1
+        exact Nat.lt_of_le_of_lt h1 h2
+      simp only [splitEmptyCode, eval]
+      have hje : SplitJRel B
+          { id := jid, charged := false, env := ρ₁, params := ps, body := b, isRec := rec }
+          { id := jid, charged := false, env := ρ₂, params := ps,
+            body := (splitEmptyCode (empties.filter fun e => !ps.contains e.1) nv b).1, isRec := rec } :=
+        ⟨rfl, rfl, rfl, rfl, hmaxB, hpsLt, hag, ⟨empties, nv, hB, hemp, rfl⟩⟩
+      exact ih rest empties (splitEmptyCode (empties.filter fun e => !ps.contains e.1) nv b).2 ρ₁ ρ₂ _ _
+        (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega)
+        (Nat.le_trans hB (splitEmptyCode_nv_le _ nv b)) hmaxK hemp hag (.cons hje hJ)
+    | jmp jid as =>
+      have hmaxA : maxArgsVar as < B := by simpa [maxCodeVar] using hmax
+      simp only [splitEmptyCode]
+      generalize hsa : splitArgs empties nv as = p
+      obtain ⟨as', binds, nv1⟩ := p
+      rw [eval_wrapEmpties]
+      obtain ⟨_, _, hargsEq⟩ := splitArgs_spec hemp hag hB hmaxA hsa
+      simp only [eval, hargsEq]
+      have hlu := splitJRel_lookup jid hJ
+      cases hl1 : lookupJ jid J₁ with
+      | none =>
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => exact .stuck
+        | some _ => rw [hl2] at hlu; exact False.elim hlu
+      | some p1 =>
+        obtain ⟨e₁, r₁⟩ := p1
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => rw [hl2] at hlu; exact False.elim hlu
+        | some p2 =>
+          obtain ⟨e₂, r₂⟩ := p2
+          rw [hl2] at hlu
+          obtain ⟨hje, hr⟩ := hlu
+          cases evalArgs ρ₁ as with
+          | none => exact .stuck
+          | some vs =>
+            dsimp only
+            simp only [hje.params_eq, hje.charged_eq]
+            by_cases hlen : vs.length = e₂.params.length
+            · simp only [hlen, ↓reduceIte]
+              obtain ⟨empJ, nvJ, hBJ, hempJ, hbodyEq⟩ := hje.body_rel
+              rw [← hbodyEq]
+              have hemp' := emptyEnvOk_filter_bindAll (ps := e₁.params) (vs := vs) hempJ
+              have hag' := bindAll_agree_lt (ps := e₁.params) (vs := vs) hje.env_ag
+              cases hch : e₂.charged with
+              | true =>
+                cases k with
+                | zero => exact .timeout
+                | succ k0 =>
+                  rw [← hje.params_eq]
+                  exact hSmall k0 rfl _ nvJ (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                    (e₁.after r₁) (e₂.after r₂) e₁.body hBJ hje.max_lt hemp' hag'
+                    (splitJRel_after hje hr)
+              | false =>
+                have hch1 : e₁.charged = false := hje.charged_eq.trans hch
+                have hw := lookupJ_weight jid hl1
+                have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+                rw [← hje.params_eq]
+                exact ih e₁.body _ nvJ (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                  (e₁.after r₁) (e₂.after r₂)
+                  (by simp [Code.size, JEntry.weight, hch1] at hm hw ⊢; omega)
+                  hBJ hje.max_lt hemp' hag' (splitJRel_after hje hr)
+            · simp only [hlen, ↓reduceIte]; exact .stuck
+    | case s alts d =>
+      have hsB : s < B := by simp only [maxCodeVar, Nat.max_lt] at hmax; exact hmax.1
+      simp only [splitEmptyCode, eval, splitEmptyProg_known, hag s hsB]
+      cases ρ₂.get? s with
+      | none => exact .stuck
+      | some v =>
+        dsimp only
+        cases v.asCtor P.known with
+        | none => exact .stuck
+        | some kv =>
+          obtain ⟨key, _⟩ := kv
+          dsimp only
+          have hA : ∀ (as' : List Alt) (nv0 : Nat), B ≤ nv0 →
+              maxAltsVar as' < B → maxOptVar d < B →
+              Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+              Result.Refines Eq (evalAlts P k ρ₁ J₁ key as' d)
+                (evalAlts R k ρ₂ J₂ key (splitEmptyAlts empties nv0 as').1
+                  (splitEmptyOpt empties (splitEmptyAlts empties nv0 as').2 d).1) := by
+            intro as'; induction as' with
+            | nil =>
+              intro nv0 hB0 _ hmaxD hsz
+              simp only [splitEmptyAlts]
+              cases d with
+              | none => simp only [splitEmptyOpt, evalAlts]; exact .stuck
+              | some dc =>
+                simp only [splitEmptyOpt, evalAlts]
+                exact ih dc empties nv0 ρ₁ ρ₂ J₁ J₂ (by simp [Code.optSize] at hsz; omega)
+                  hB0 (by simpa [maxOptVar] using hmaxD) hemp hag hJ
+            | cons alt rA ihA =>
+              cases alt with
+              | mk ak ab =>
+                intro nv0 hB0 hmaxA hmaxD hsz
+                have hmaxAb : maxCodeVar ab < B := by simp [maxAltsVar] at hmaxA; omega
+                have hmaxRa : maxAltsVar rA < B := by simp [maxAltsVar] at hmaxA; omega
+                simp only [splitEmptyAlts, evalAlts]
+                by_cases hkeq : ak = key
+                · simp only [hkeq, ↓reduceIte]
+                  exact ih ab empties nv0 ρ₁ ρ₂ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)
+                    hB0 hmaxAb hemp hag hJ
+                · simp only [hkeq, ↓reduceIte]
+                  exact ihA (splitEmptyCode empties nv0 ab).2
+                    (Nat.le_trans hB0 (splitEmptyCode_nv_le empties nv0 ab)) hmaxRa hmaxD
+                    (by simp [Code.altsSize] at hsz; omega)
+          have hmaxAlts : maxAltsVar alts < B := by simp [maxCodeVar] at hmax; omega
+          have hmaxD : maxOptVar d < B := by simp [maxCodeVar] at hmax; omega
+          exact hA alts nv hB hmaxAlts hmaxD (by simp [Code.size] at hm; omega)
+    | ret a =>
+      have hmaxA : maxArgVar a < B := by simpa [maxCodeVar] using hmax
+      simp only [splitEmptyCode]
+      generalize hsa : splitArgs empties nv [a] = p
+      obtain ⟨as', binds, nv1⟩ := p
+      rw [eval_wrapEmpties]
+      obtain ⟨_, _, hev⟩ := splitArgs_headD_spec hemp hag hB hmaxA hsa
+      have hheadEq : as'.headD a = as'.head?.getD a := by cases as' <;> rfl
+      simp only [eval, hheadEq, hev]
+      exact Result.Refines.refl (fun _ => rfl)
+    | tcall g as =>
+      have hmaxA : maxArgsVar as < B := by simpa [maxCodeVar] using hmax
+      simp only [splitEmptyCode]
+      generalize hsa : splitArgs empties nv as = p
+      obtain ⟨as', binds, nv1⟩ := p
+      rw [eval_wrapEmpties]
+      obtain ⟨_, _, hargsEq⟩ := splitArgs_spec hemp hag hB hmaxA hsa
+      simp only [eval, hargsEq]
+      cases evalArgs ρ₁ as with
+      | none => exact .stuck
+      | some vs => exact hCallId g vs
+    | trap => simp only [splitEmptyCode, eval]; exact .trap
+
+private theorem splitEmptyProg_ind (P : Program) :
+    ∀ k : Nat,
+      (∀ g vs, Result.Refines Eq (evalCall P k g vs) (evalCall (splitEmptyProg P) k g vs)) ∧
+      (∀ B empties nv ρ₁ ρ₂ J₁ J₂ c,
+        B ≤ nv → maxCodeVar c < B → EmptyEnvOk empties ρ₁ →
+        (∀ v < B, ρ₁.get? v = ρ₂.get? v) →
+        Forall2 (SplitJRel B) J₁ J₂ →
+        Result.Refines Eq (eval P k ρ₁ J₁ c)
+          (eval (splitEmptyProg P) k ρ₂ J₂ (splitEmptyCode empties nv c).1)) := by
+  intro k; induction k with
+  | zero =>
+    have hCall0 : ∀ g vs, Result.Refines Eq (evalCall P 0 g vs) (evalCall (splitEmptyProg P) 0 g vs) := by
+      intro g vs; simp only [evalCall, splitEmptyProg_fun?]
+      cases hfd : P.fun? g with
+      | none => exact .stuck
+      | some fd =>
+        simp only [Option.map_some, splitEmptyFun]
+        by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+        · exact .timeout
+        · exact .stuck
+    exact ⟨hCall0, fun B empties nv ρ₁ ρ₂ J₁ J₂ c hB hmax hemp hag hJ =>
+      eval_splitEmpty_step P B 0 hCall0 (fun _ h => nomatch h)
+        (c.size + jweight J₁) c empties nv ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hB hmax hemp hag hJ⟩
+  | succ k0 ih =>
+    have hCallS : ∀ g vs, Result.Refines Eq (evalCall P (k0 + 1) g vs)
+        (evalCall (splitEmptyProg P) (k0 + 1) g vs) := by
+      intro g vs; simp only [evalCall, splitEmptyProg_fun?]
+      cases hfd : P.fun? g with
+      | none => exact .stuck
+      | some fd =>
+        simp only [Option.map_some, splitEmptyFun]
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte]
+          exact ih.2 (freshBase fd) [] (freshBase fd) _ _ [] [] fd.body (Nat.le_refl _)
+            (freshBase_gt_body fd) (fun _ _ h => nomatch h) (fun _ _ => rfl) .nil
+        · simp only [hlen, ↓reduceIte]; exact .stuck
+    exact ⟨hCallS, fun B empties nv ρ₁ ρ₂ J₁ J₂ c hB hmax hemp hag hJ =>
+      eval_splitEmpty_step P B (k0 + 1) hCallS (fun k' hk => by cases hk; exact ih.2 B)
+        (c.size + jweight J₁) c empties nv ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hB hmax hemp hag hJ⟩
+
+theorem splitEmptyProg_call_sim (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (splitEmptyProg P) k f vs) where
+  forward k _ := ⟨k, (splitEmptyProg_ind P k).1 f vs⟩
+  timeout k h := by
+    have hr := (splitEmptyProg_ind P k).1 f vs
+    change evalCall P k f vs = .timeout at h
+    rw [h] at hr
+    exact Result.Refines.timeout_iff.mp hr
+
+theorem splitEmptyProg_sim (P : Program) (i : Nat × List Nat) :
+    Sim Eq id (firRun P i) (firRun (splitEmptyProg P) i) := by
+  obtain ⟨r, ns⟩ := i
+  show Sim Eq id (firRun P (r, ns)) (firRun (splitEmptyProg P) (r, ns))
+  unfold firRun
+  rw [splitEmptyProg_exports]
+  cases P.exports[r]? with
+  | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
+  | some f =>
+    dsimp only
+    cases hfd : P.fun? f with
+    | none =>
+      dsimp only
+      exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
+    | some fd =>
+      dsimp only
+      rw [splitEmptyProg_fun?, hfd]
+      dsimp only [Option.map_some, splitEmptyFun]
+      by_cases he : ns.length = fd.params.length
+      · simp only [Sem.entryRun, he, ↓reduceIte]
+        exact splitEmptyProg_call_sim P f (litArgs ns)
+      · by_cases hlt : ns.length < fd.params.length
+        · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
+          by_cases hn : ns = []
+          · simp only [hn, ↓reduceIte]; exact Sim.okConst rfl
+          · simp only [hn, ↓reduceIte]; exact Sim.laterConst rfl (fun k h => h)
+        · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
+          exact Sim.bindStuck (splitEmptyProg_call_sim P f (litArgs (ns.take fd.params.length)))
+            fun _ _ _ => rfl
+
 theorem run_sim (P : Program) (i : Nat × List Nat) :
-    Sim Eq id (firRun P i) (firRun (run P) i) :=
-  (Sim.comp (Lang.mono (run P) i) (step_sim P i) (step_sim (step P) i)).mono
-    fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+    Sim Eq id (firRun P i) (firRun (run P) i) := by
+  have h1 := (Sim.comp (Lang.mono (step (step P)) i) (step_sim P i) (step_sim (step P) i)).mono
+    fun _ _ ⟨_, ha, hb⟩ => ha.trans hb
+  have h2 := (Sim.comp (Lang.mono (retStep (step (step P))) i) h1
+    (retStep_sim (step (step P)) i)).mono fun _ _ ⟨_, ha, hb⟩ => ha.trans hb
+  exact (Sim.comp (Lang.mono (run P) i) h2
+    (splitEmptyProg_sim (retStep (step (step P))) i)).mono fun _ _ ⟨_, ha, hb⟩ => ha.trans hb
 
 theorem run_retained (P : Program) (i : Nat × List Nat) :
     Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run P) i) :=

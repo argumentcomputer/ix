@@ -20,12 +20,19 @@ def reuseMarker (limit dst slotReg ctorIdx : Nat) (uniq : Bool) (args : List Fir
   .bind dst (.fir (.call (limit + 3)
     (.var slotReg :: .lit (.nat ctorIdx) :: .lit (.nat (if uniq then 1 else 0)) :: args)))
 
+def ensureUniqMarker (limit dst src : Nat) : Instr :=
+  .bind dst (.fir (.call (limit + 4) [.var src]))
+
 def reserved (limit : Nat) : Instr → Bool
   | .bind _ (.fir (.call f _)) => f == limit || f == limit + 1
   | _ => false
 
 def isReuseOp (limit : Nat) : Instr → Bool
   | .bind _ (.fir (.call f _)) => f == limit + 2 || f == limit + 3
+  | _ => false
+
+def isEnsureUniqOp (limit : Nat) : Instr → Bool
+  | .bind _ (.fir (.call f _)) => f == limit + 4
   | _ => false
 
 def decode (limit : Nat) : Instr → Option (Nat × Action)
@@ -63,6 +70,16 @@ def decodeReuse (limit : Nat) : Instr → Option (Nat × Nat × Nat × Bool × L
     else none
   | _ => none
 
+/-- Decode an `ensureUnique` marker: `(dst, src)`. -/
+def decodeEnsureUniq (limit : Nat) : Instr → Option (Nat × Nat)
+  | .bind dst (.fir (.call f args)) =>
+    if f == limit + 4 then
+      match args with
+      | [.var src] => some (dst, src)
+      | _ => none
+    else none
+  | _ => none
+
 def collect (limit first : Nat) : List Instr → Option ActionTable
   | [] => some .leaf
   | i :: rest => do
@@ -75,6 +92,10 @@ def collect (limit first : Nat) : List Instr → Option ActionTable
       | some (slotReg, _, _, _, _), none => if slotReg < first then some table else none
       | none, some (dst, _, _, _, _) => if dst < first then some table else none
       | _, _ => none
+    else if isEnsureUniqOp limit i then
+      match decodeEnsureUniq limit i with
+      | some (dst, _) => if dst < first then some table else none
+      | none => none
     else
       match i with
       | .bind x (.fir (.call f _)) => if decide (x < first) && decide (f < limit) then some table else none

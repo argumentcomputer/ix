@@ -118,12 +118,12 @@ theorem call_result (admission : CodeAdmission F bodies P config pairs functions
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.bind x (.call f args) k)
       borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.call f args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   have scopeParts : x ∉ live ∧
       ((Own.Plain.signatures F).lookup f = some args.length ∧ args.all (Own.Plain.argIn live) = true) ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])
@@ -329,6 +329,8 @@ theorem call_result (admission : CodeAdmission F bodies P config pairs functions
       let calleeNative : Lir.Frame := {fn := f, label := offset, pos := 0, env := targetEnv}
       have execution := smaller smallerClock (Nat.lt_succ_self _) [] body H addresses
         (holdRoots external (owned₁ ++ slotVals)) retU pre₂.localPriv .leaf []
+        (Own.Plain.effectiveJUniq calleeSource body borrows bs uniqs
+          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
         (calleeSource.params.map Prod.fst)
         (Ctx.entryWith (calleeSource.params.map Prod.fst) bs us) .leaf
         (Fir.bindAll .leaf (calleeSource.params.map Prod.fst) logical)
@@ -377,7 +379,8 @@ theorem call_result (admission : CodeAdmission F bodies P config pairs functions
           | true =>
             simp only [hru, ↓reduceIte] at typed
             have hvU : Own.Plain.UniqVal F.ctors returned.heap external
-                ((returned.value :: owned₁) ++ slotVals) returned.value := by
+                ((returned.value :: owned₁) ++ slotVals) returned.value
+                (!Own.Plain.mapHasEnsureUnique bodies) := by
               have hvU0 := returned.uniqRet hru
               cases hvEq : returned.value with
               | lit _ | erased => trivial
@@ -396,11 +399,12 @@ theorem call_result (admission : CodeAdmission F bodies P config pairs functions
                 (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
                 (returned.value :: owned₁) lex sourceJoins ownedJoins k
                 (funcFirst bodies source.fn sourceFunction) function
-                finalSource finalTarget borrows uniqs retUniq priv rslots slotVals :=
+                finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
+                jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
               ⟨state, typed, resume returned.value, resumedFrame, bodyScope, rfl,
                 fused returned.value⟩
             exact ResultAt.prefix allTrace hreach hpriv' returned.history (by omega)
-              (next returned.heap returned.addresses external retUniq priv rslots slotVals
+              (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs
                 (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addUniqOwn x) Δ
                 (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
                 (returned.value :: owned₁) lex ownedJoins sourceFunction function finalSource
@@ -416,11 +420,12 @@ theorem call_result (admission : CodeAdmission F bodies P config pairs functions
                 (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
                 (returned.value :: owned₁) lex sourceJoins ownedJoins k
                 (funcFirst bodies source.fn sourceFunction) function
-                finalSource finalTarget borrows uniqs retUniq priv rslots slotVals :=
+                finalSource finalTarget borrows uniqs retUniq priv rslots slotVals
+                jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
               ⟨state, typed, resume returned.value, resumedFrame, bodyScope, rfl,
                 fused returned.value⟩
             exact ResultAt.prefix allTrace hreach hpriv' returned.history (by omega)
-              (next returned.heap returned.addresses external retUniq priv rslots slotVals
+              (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs
                 (live ++ [x]) ((Γ₁.clearBorrowedUniq bs args).release.addOwn x 1) Δ
                 (sourceEnv.insert x value) (ownedEnv.insert x returned.value)
                 (returned.value :: owned₁) lex ownedJoins sourceFunction function finalSource

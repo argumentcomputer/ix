@@ -40,7 +40,11 @@ def optimizeFunc (F : Func) : Func :=
   let F1 := gvnFunc F
   let F2 := licmFunc F1
   let F3 := gvnFunc F2
-  hoistLargeConstsFunc F3
+  let G := hoistLargeConstsFunc F3
+  if G == F then F
+  else if checkFuncWithPlan F G (inferFuncPlan F G) then G
+  else if F1 != G && checkFuncWithPlan F F1 (inferFuncPlan F F1) then F1
+  else pruneUnreachable F
 
 /-- Untrusted optimization pipeline on a whole program. -/
 def optimize (p : Program) : Program :=
@@ -48,8 +52,8 @@ def optimize (p : Program) : Program :=
 
 /-- Maximum block count for local SSA optimization (`gvnFunc → licmFunc → gvnFunc`),
 keeping giant generated pattern-match / table-builder functions O(1) while optimizing
-hot loops and large functions up to 1,000 blocks. -/
-def maxLocalOptBlocks : Nat := 1000
+hot loops and large functions up to 2,500 blocks. -/
+def maxLocalOptBlocks : Nat := 2500
 
 /-- Skip trivial 0-block or empty-body 1-block stubs (such as pruned RC runtime stubs), as well
 as huge 0-arg startup CAF initializers (> 400 blocks, e.g. 256-entry S-box table builders) that
@@ -110,6 +114,23 @@ def runLocalAt (p : Program) (fi : FunId) : Program :=
             { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
           if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
 
+/-- Validated single-function VReg compaction: when `F.defBound > 2048` (e.g. after repeated
+`IfConv`/`Unroll` shifts), renumbers sparse high VRegs into dense unused slots as a pure
+bijection validated by `checkProgramWithPlan`, capping `defBound` linearly. -/
+def runCompactAt (p : Program) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if F.defBound ≤ 2048 then p
+      else
+        let G := compactVRegs F
+        if G == F then p
+        else
+          let cand : Program := { p with funcs := p.funcs.set! fi G }
+          let plan : ProgPlan :=
+            { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
+          if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
+
 /-! ## Bounded structural pass drivers -/
 
 /-- Fuel bounds for structural optimization passes. -/
@@ -119,7 +140,7 @@ def mergeJumpPassFuel : Nat := 96
 def tailInlineFuel : Nat := 4
 def helperInlineFuel : Nat := 8
 def versionOddFuel : Nat := 6
-def ifConvFuel : Nat := 12
+def ifConvFuel : Nat := 128
 def selfInlineFuel : Nat := 16
 def unrollFuel : Nat := 4
 def sinkLoadFuel : Nat := 64
@@ -170,9 +191,10 @@ def findNextVersionOddSite (doneFns : Src.NatSet) (p : Program) :
     | none => none
     | some F => (findVersionOddLoopSite F).map fun (h, idxs, outers) => (fi, h, idxs, outers)
 
-def findNextIfConvSite (p : Program) : Option (FunId × Label) :=
+def findNextIfConvSite (skipFns : Src.NatSet) (p : Program) : Option (FunId × Label) :=
   (List.range p.funcs.size).findSome? fun fi =>
-    match p.funcs[fi]? with
+    if skipFns.contains fi then none
+    else match p.funcs[fi]? with
     | none => none
     | some F => (findIfConvDiamondSite F).map fun b => (fi, b)
 
@@ -304,23 +326,24 @@ def versionOddLoop : Nat → Src.NatSet → Program → Program
           let (p1, ch) := acceptFuncStep p fi (versionOddLoopSite p fi h idxs outers)
           if ch then versionOddLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
 
-/-- Apply `ifConvDiamondSite` followed by `runLocalAt` + `mergeJumpAt`, gating on `checkFuncWf`. -/
+/-- Apply `ifConvDiamondSite` followed by `runLocalAt` + `mergeJumpAt` + `runCompactAt`, gating on `checkFuncWf`. -/
 def ifConvDiamondStep (p : Program) (fi : FunId) (b : Label) : Program × Bool :=
   match ifConvDiamondSite p fi b with
   | none => (p, false)
   | some q0 =>
-      let q1 := mergeJumpAt (runLocalAt q0 fi) fi
+      let q1 := runCompactAt (mergeJumpAt (runLocalAt q0 fi) fi) fi
       if checkFuncWf q1 fi then (q1, true) else (p, false)
 
-/-- Iterated branchless diamond if-conversion, cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
-def ifConvLoop : Nat → Program → Program
-  | 0, p => p
-  | fuel + 1, p =>
-      match findNextIfConvSite p with
+/-- Iterated branchless diamond if-conversion, cleaning up with `runLocalAt` + `mergeJumpAt` after each step.
+Functions whose site fails `ifConvDiamondStep` are recorded in `skipFns` so remaining functions still convert. -/
+def ifConvLoop : Nat → Src.NatSet → Program → Program
+  | 0, _, p => p
+  | fuel + 1, skipFns, p =>
+      match findNextIfConvSite skipFns p with
       | none => p
       | some (fi, b) =>
           let (p1, ch) := ifConvDiamondStep p fi b
-          if ch then ifConvLoop fuel p1 else p
+          if ch then ifConvLoop fuel skipFns p1 else ifConvLoop fuel (skipFns.insert fi) p
 
 /-- Iterated bounded self-recursive inlining/peeling with per-function peel budgets and balanced
 arm peeling, cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
@@ -380,7 +403,7 @@ def run (p : Program) : Program :=
   let p2 := inlineTailLoop tailInlineFuel p1v
   let p3 := inlineHelpersLoop helperInlineFuel p2
   let p4 := versionOddLoop versionOddFuel .leaf p3
-  let p5 := ifConvLoop ifConvFuel p4
+  let p5 := ifConvLoop ifConvFuel .leaf p4
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
   let p7 := unrollLoop unrollFuel .leaf p6
   sinkLoadPassLoop sinkLoadPassFuel .leaf p7

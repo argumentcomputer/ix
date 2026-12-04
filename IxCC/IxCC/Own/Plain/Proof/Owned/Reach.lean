@@ -584,36 +584,45 @@ theorem reuseShell {H H' : Heap} {l : Nat} {b b' : Body} {r v : RVal}
 end BorrowVal
 
 /-- A table-valid immediate value: safe to pass to `@unique` parameters and return from `@unique`
-functions without colliding with any positive-arity constructor key. -/
-def ImmUniq (ctors : List Lam.CtorInfo) (v : RVal) : Prop :=
+functions without colliding with any positive-arity constructor key (when `strictCtor0 = true`). -/
+def ImmUniq (ctors : List Lam.CtorInfo) (v : RVal) (strictCtor0 : Bool := true) : Prop :=
   ImmVal v ∧
     match v with
-    | .ctor0 c => ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0
+    | .ctor0 c => strictCtor0 = true → ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0
     | _ => True
 
 /-- A statically unique value: either a dynamic cell with `rc = 1`, zero external owners, zero
-incoming heap edges, and exactly one reference among `owned`, or a table-valid immediate. -/
+incoming heap edges, and exactly one reference among `owned`, or an immediate (table-valid when
+`strictCtor0 = true`, unconditional when `strictCtor0 = false`, i.e., `ensureUnique` programs). -/
 def UniqVal (ctors : List Lam.CtorInfo) (H : Heap) (external : Nat → Nat)
-    (owned : List RVal) (v : RVal) : Prop :=
+    (owned : List RVal) (v : RVal) (strictCtor0 : Bool := true) : Prop :=
   match v with
   | .loc l =>
     ∃ b, H.cell? l = some (.live 1 .dyn b) ∧
       external l = 0 ∧ edgeCount H l = 0 ∧ refsIn l owned = 1
   | .ctor0 c =>
-    ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0
+    strictCtor0 = true → ∀ info, Fir.CtorInfo.ofKey ctors c.key = some info → info.arity = 0
   | .lit _ | .erased => True
 
+theorem ImmUniq.weakenStrict {ctors : List Lam.CtorInfo} {v : RVal} {b : Bool}
+    (h : ImmUniq ctors v true) : ImmUniq ctors v b := by
+  refine ⟨h.1, ?_⟩
+  cases v with
+  | loc _ | lit _ | erased => trivial
+  | ctor0 _ => exact fun _ => h.2 rfl
+
 theorem ImmUniq.toUniqVal {ctors : List Lam.CtorInfo} {H : Heap} {external : Nat → Nat}
-    {owned : List RVal} {v : RVal} (h : ImmUniq ctors v) :
-    UniqVal ctors H external owned v := by
+    {owned : List RVal} {v : RVal} {strictCtor0 : Bool} (h : ImmUniq ctors v strictCtor0) :
+    UniqVal ctors H external owned v strictCtor0 := by
   cases v with
   | loc l => exact absurd rfl (h.1 l)
   | ctor0 c => exact h.2
   | lit _ | erased => trivial
 
 theorem UniqVal.sameRefs {ctors : List Lam.CtorInfo} {H : Heap} {external : Nat → Nat}
-    {a b : List RVal} {v : RVal} (hs : ∀ k, refsIn k a = refsIn k b)
-    (h : UniqVal ctors H external a v) : UniqVal ctors H external b v := by
+    {a b : List RVal} {v : RVal} {strictCtor0 : Bool} (hs : ∀ k, refsIn k a = refsIn k b)
+    (h : UniqVal ctors H external a v strictCtor0) :
+    UniqVal ctors H external b v strictCtor0 := by
   cases v with
   | loc l =>
     obtain ⟨body, hc, he, hed, hr⟩ := h

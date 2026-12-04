@@ -24,13 +24,14 @@ theorem Activation.return_value
     (functions : Nat → Lir.Func) (main : Nat)
     {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat} {roots : List Own.RVal}
     {retUniq : Bool} {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
+    {jUniqs : Own.Plain.JUniq} {strictCtor0 : Bool}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry} {ownedJoins : List Own.Plain.JEntry}
     {arg : Fir.Arg} {bound : Nat} {sourceFunction : Fir.Fun} {function : Cfg.Fun}
     {source : Cfg.Frame} {target : Lir.Frame}
     (before : Activation F P pairs (Public.Spec.sourceStage P functions main) H addresses
       external live Γ Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins (.ret arg)
-      bound function source target borrows uniqs retUniq priv rslots slotVals)
+      bound function source target borrows uniqs retUniq priv rslots slotVals jUniqs strictCtor0)
     (sourceLookup : F.fun? source.fn = some sourceFunction)
     {memory : X86.Memory} {context base bump limit : Lir.Word} {regionBytes : Nat}
     {slots : List Slot} {lists : Nat → List Lir.Word}
@@ -46,7 +47,7 @@ theorem Activation.return_value
       valueWord addresses value = some word ∧ Own.Plain.Bounded H.size value ∧
       ValueCtorOk (tablesOf P pairs) value ∧
       (∀ k, priv k → value ≠ .loc k) ∧
-      (retUniq = true → Own.Plain.UniqVal F.ctors H external [value] value)) ∨
+      (retUniq = true → Own.Plain.UniqVal F.ctors H external [value] value strictCtor0)) ∨
     Sem.Fails (Lir.semStep (Public.Spec.sourceStage P functions main))
       {mem := memory, ctx := context, stack := target :: callers} := by
   obtain ⟨hretU, Γ', ht, hcl⟩ := Own.Plain.checkCode_ret before.typed
@@ -73,7 +74,7 @@ theorem Activation.return_value
         · simp [Own.Plain.Ctx.avail_eq, hi]
         · simp [Own.Plain.Ctx.avail_eq, Own.Plain.Ctx.tokens_eq, hn]
       exact before.owned.privNoVar k hk y havy ownValue
-  have uniqRet : retUniq = true → Own.Plain.UniqVal F.ctors H external [value] value := by
+  have uniqRet : retUniq = true → Own.Plain.UniqVal F.ctors H external [value] value strictCtor0 := by
     intro hru
     cases arg with
     | lit _ | erased => simp [Own.evalArg] at ownValue; subst ownValue; trivial

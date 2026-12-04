@@ -50,18 +50,27 @@ def computeAvail (F : Func) : Array (List VReg) :=
           let pOuts := (preds[u]!).filterMap fun p =>
             match acc[p]?, F.blocks[p]? with
             | some (some avP), some pBlk =>
-                let xs := avP ++ blkDefRegs pBlk
-                some (xs, Src.NatSet.ofList xs)
+                some (avP ++ blkDefRegs pBlk)
             | _, _ => none
           match pOuts with
           | [] => acc
-          | (firstList, _) :: rest =>
-              let inter := firstList.filter fun x => rest.all fun (_, s) => s.contains x
+          | [onlyList] =>
+              let (_, dedup) := onlyList.foldl (init := ((.leaf : Src.NatSet), ([] : List VReg))) fun (seen, out) x =>
+                if seen.contains x then (seen, out) else (Src.NatSet.insert seen x, x :: out)
+              acc.set! u (some dedup.reverse)
+          | firstList :: rest =>
+              let restSets := rest.map Src.NatSet.ofList
+              let inter := firstList.filter fun x => restSets.all fun s => s.contains x
               let (_, dedup) := inter.foldl (init := ((.leaf : Src.NatSet), ([] : List VReg))) fun (seen, out) x =>
                 if seen.contains x then (seen, out) else (Src.NatSet.insert seen x, x :: out)
               acc.set! u (some dedup.reverse)
     let init : Array (Option (List VReg)) := (Array.replicate n none).set! 0 (some F.params)
-    let final := (List.range 10).foldl (fun cur _ => step cur) init
+    let rec fixLoop : Nat → Array (Option (List VReg)) → Array (Option (List VReg))
+      | 0, cur => cur
+      | fuel + 1, cur =>
+          let nxt := step cur
+          if nxt == cur then cur else fixLoop fuel nxt
+    let final := fixLoop 10 init
     final.map fun o => o.getD []
 
 /-- Decidable certificate check: every register in `avail[u]` is guaranteed defined on every
@@ -455,41 +464,64 @@ def ifConvDiamondSiteChecked (p : Program) (fi : FunId) (b : Label) : Program ×
 /-! ## Heuristic site picker (hot small diamonds inside loops) -/
 
 /-- Find a small pure/fail-guarded diamond branch inside a loop of `F` suitable for
-branchless if-conversion (e.g. `collatz` even/odd step). -/
+branchless if-conversion (including multi-parameter joins and narrow `.w8`/`.w16`/`.w32`/`.w64`
+pure ALU diamonds in medium-large loop functions up to 512 blocks). -/
 def findIfConvDiamondSite (F : Func) : Option Label :=
   let n := F.blocks.size
-  if n < 4 || n > 100 then none
+  if n < 4 || n > 512 then none
   else
-    let inLoop : Src.NatSet := (List.range n).foldl (init := .leaf) fun acc h =>
-      match classifyLoopExits F h with
-      | some (nodes, _, _) => nodes.foldl (fun s x => Src.NatSet.insert s x) acc
-      | none => acc
-    (List.range n).findSome? fun b =>
-      if !inLoop.contains b then none
-      else match F.blocks[b]? with
-      | none => none
-      | some blk =>
-          if blk.cold then none
-          else match blk.term with
-          | .br _ _ _ _ eT eF =>
-              match extractDiamondArm F b b 5 eT.target, extractDiamondArm F b b 5 eF.target with
-              | some armT, some armF =>
-                  let stT := armT.steps.foldl (fun acc s => acc + s.body.length) 0
-                  let stF := armF.steps.foldl (fun acc s => acc + s.body.length) 0
-                  let armHasMul (arm : DiamondArm) : Bool :=
-                    arm.steps.any fun st =>
-                      st.body.any (fun | .assign _ (.bin .mul ..) | .limb _ _ (.mulWide64 ..) => true | _ => false) ||
-                      match st.guard? with | some (.ovf .mulOvf ..) => true | _ => false
-                  -- Keep diamonds small and non-trivial (at least 1 stmt or differing args, ≤ 10 stmts total),
-                  -- and never serialize an asymmetric constant-reset vs multiply diamond (e.g. `sfib`),
-                  -- where a predictable reset branch breaks the loop-carried multiply latency chain.
-                  if stT + stF ≤ 10 && armT.steps.length ≤ 4 && armF.steps.length ≤ 4 &&
-                     !((stT == 0 && armHasMul armF) || (stF == 0 && armHasMul armT)) &&
-                     !armT.joinArgs.isEmpty && armT.joinArgs != armF.joinArgs then
-                    let off := nextFreshVReg F
-                    if ifConvDiamondOk F b armT armF off then some b else none
-                  else none
-              | _, _ => none
-          | _ => none
+    let armHasMul (arm : DiamondArm) : Bool :=
+      arm.steps.any fun st =>
+        st.body.any (fun | .assign _ (.bin .mul ..) | .limb _ _ (.mulWide64 ..) => true | _ => false) ||
+        match st.guard? with | some (.ovf .mulOvf ..) => true | _ => false
+    let armAllHoistable (arm : DiamondArm) : Bool :=
+      arm.steps.all fun st => st.body.all isHoistableStmt
+    -- O(n) pre-filter before computing dominators / `computeAvail`: collect only small pure
+    -- non-cold diamond branches so functions without candidates cost zero dataflow work.
+    let cands : List (Label × DiamondArm × DiamondArm) :=
+      (List.range n).filterMap fun b =>
+        match F.blocks[b]? with
+        | none => none
+        | some blk =>
+            if blk.cold then none
+            else match blk.term with
+            | .br _ _ _ _ eT eF =>
+                if !eT.args.isEmpty || !eF.args.isEmpty || !(b < eT.target) || !(b < eF.target) then none
+                else match extractDiamondArm F b b 5 eT.target, extractDiamondArm F b b 5 eF.target with
+                | some armT, some armF =>
+                    if armT.join != armF.join then none
+                    else
+                      let stT := armT.steps.foldl (fun acc s => acc + s.body.length) 0
+                      let stF := armF.steps.foldl (fun acc s => acc + s.body.length) 0
+                      -- Keep diamonds small and non-trivial (≤ 10 stmts total, differing join args),
+                      -- and never serialize an asymmetric constant-reset vs multiply diamond where a
+                      -- predictable reset branch breaks a loop-carried multiply latency chain.
+                      if stT + stF ≤ 10 && armT.steps.length ≤ 4 && armF.steps.length ≤ 4 &&
+                         !((stT == 0 && armHasMul armF) || (stF == 0 && armHasMul armT)) &&
+                         !armT.joinArgs.isEmpty && armT.joinArgs != armF.joinArgs &&
+                         armAllHoistable armT && armAllHoistable armF then
+                        some (b, armT, armF)
+                      else none
+                | _, _ => none
+            | _ => none
+    if cands.isEmpty then none
+    else
+      let doms := F.dominators
+      let preds := F.preds
+      let inLoop : Src.NatSet := (List.range n).foldl (init := .leaf) fun acc h =>
+        if h == 0 then acc
+        else
+          let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
+          if backSrcs.isEmpty then acc
+          else
+            let ns := naturalLoopNodes n preds h backSrcs
+            (List.range n).foldl (init := acc) fun s x =>
+              if ns.contains x then Src.NatSet.insert s x else s
+      let loopCands := cands.filter fun (b, _, _) => inLoop.contains b
+      if loopCands.isEmpty then none
+      else
+        let off := nextFreshVReg F
+        loopCands.findSome? fun (b, armT, armF) =>
+          if ifConvDiamondOk F b armT armF off then some b else none
 
 end IxCC.Lir.Opt

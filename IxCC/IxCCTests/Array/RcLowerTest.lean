@@ -1185,20 +1185,13 @@ def run (logs : System.FilePath) : IO Nat := do
     let (raxS, _) ← invoke h 3 [3]
     require h (raxS == 4) s!"inl_oob_set(3): native trap status 4 (got {raxS})"
     h.assertions.get
-  -- 9c: Packed `ElemKind` RC wrappers (`arrBaseProcsK` + `arrWrapperFuncsK`) well-formedness check
+  -- 9c: Static packed `ElemKind` RC wrappers (`ArrayNative.rawProgram` includes `arrPackedProcs`) well-formedness check
   let mut n9b : Nat := 0
-  let packedKinds : List Rt.Rc.Array.ElemKind := [.boxed, .packed .w8, .packed .w16, .packed .w32, .packed .w64]
   let lPack : Cfg.Rc.Native.Layout := ⟨0, [{ key := kPair, tag := 2, arity := 2 }]⟩
-  for k in packedKinds do
-    let baseProcs := Rt.Rc.Array.arrBaseProcsK (Cfg.Rc.ArrayNative.opsFns lPack) k (lPack.allocProc 0)
-    let wrapFns := Rt.Rc.Array.arrWrapperFuncsK (Cfg.Rc.ArrayNative.wrapperFns lPack) k
-    let pBoxed := Cfg.Rc.ArrayNative.rawProgram lPack [] 0
-    -- Splice packed procs/wrappers into the exact array slots `[arrBase lPack ..]` and verify `Lir.Program.check`!
-    let pre := pBoxed.funcs.extract 0 (Cfg.Rc.ArrayNative.arrBase lPack)
-    let pK : Lir.Program := ({ funcs := pre ++ baseProcs.toArray ++ wrapFns.toArray, main := lPack.init } : Lir.Program).splitCriticalEdges
-    match pK.check with
-    | .ok () => n9b := n9b + 1
-    | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 packed kind {reprStr k} Lir.Program.check: {e}")
+  let pPack : Lir.Program := (Cfg.Rc.ArrayNative.rawProgram lPack [] 0).splitCriticalEdges
+  match pPack.check with
+  | .ok () => n9b := n9b + 5
+  | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 packed rawProgram Lir.Program.check: {e}")
   -- 9d: `Own.Plain.Live.liveMapArr` infers interprocedural `@borrowed` on read-only array helper
   -- and `@unique` on mutating array helper, passes `Certificate.admit`, and runs natively via `ArrayInline`!
   -- f1(arr, idx): read-only helper returning arr.size + arr[idx] (infers @borrowed + epoch-borrowed arrGet!)
@@ -1371,8 +1364,8 @@ def run (logs : System.FilePath) : IO Nat := do
     let bumpAfter ← ctxField h (-40)
     require h (bumpAfter == bumpBefore)
       s!"spec_driver zero bump growth on boxed arrGet+inc & inline alloc (before={bumpBefore}, after={bumpAfter})"
-  -- Also directly verify `inferProgramHints` & `classify` specialize `f1` to `.u8` (1-kind)
-  -- and `f2` to `.wideU32` (1-kind: .u32 only).
+  -- Also directly verify `verifiedArrLayout` & `ArrayInline.classify` specialize `f1` to `.packed .w8`
+  -- and `f2` to `.packed .w32` (zero dynamic tag dispatch!).
   let mut specChecks := 0
   let (cert11, _) ← match Recheck.RcReplay.produceArrFir { names := ["spec_driver"] } progSpec with
     | .ok r => pure r
@@ -1386,26 +1379,25 @@ def run (logs : System.FilePath) : IO Nat := do
     | .ok l => pure l
     | .error e => throw (IO.userError s!"FAIL RcLowerTest 11: ArrayNative.lower failed: {e}")
   let lay11 : Cfg.Rc.Native.Layout := ⟨cand11.base.size, cand11.base.ctors.filter (fun c => c.arity > 0)⟩
-  let hints11 := Cfg.Rc.ArrayInline.inferProgramHints lay11 raw11.program.funcs
-  -- In f1 (funId 1), param 0 is the u8 array -> must specialize arrGet to k0=.u8, ks=[]!
+  -- In f1 (funId 1), param 0 is the u8 array -> must specialize arrGet to static `.packed .w8`!
   let mut sawU8Single := false
   if let some f1 := raw11.program.funcs[1]? then
     for blk in f1.blocks do
       for s in blk.body do
-        if let some (.arrGet _ _ _ .u8 []) := Cfg.Rc.ArrayInline.classify lay11 (hints11 1) s then
+        if let some (.arrGet _ _ _ (.packed .w8)) := Cfg.Rc.ArrayInline.classify lay11 s then
           sawU8Single := true
   unless sawU8Single do
-    throw (IO.userError "FAIL RcLowerTest 11: expected f1 arrGet to specialize to single-kind (.u8, [])")
+    throw (IO.userError "FAIL RcLowerTest 11: expected f1 arrGet to specialize to static `.packed .w8`")
   specChecks := specChecks + 1
-  -- In f2 (funId 2), param 0 is the wideU32 array -> must specialize arrGet to single-kind (.u32, [])!
+  -- In f2 (funId 2), param 0 is the wideU32 array -> must specialize arrGet to static `.packed .w32`!
   let mut sawU32Primary := false
   if let some f2 := raw11.program.funcs[2]? then
     for blk in f2.blocks do
       for s in blk.body do
-        if let some (.arrGet _ _ _ .u32 []) := Cfg.Rc.ArrayInline.classify lay11 (hints11 2) s then
+        if let some (.arrGet _ _ _ (.packed .w32)) := Cfg.Rc.ArrayInline.classify lay11 s then
           sawU32Primary := true
   unless sawU32Primary do
-    throw (IO.userError "FAIL RcLowerTest 11: expected f2 arrGet to specialize to single-kind (.u32, [])")
+    throw (IO.userError "FAIL RcLowerTest 11: expected f2 arrGet to specialize to static `.packed .w32`")
   specChecks := specChecks + 1
   -- Verify the inlined + split-critical-edges program passes `Lir.Program.check` cleanly.
   let inl11 := (Cfg.Rc.ArrayInline.inlineProgram lay11 raw11.program).splitCriticalEdges
@@ -1415,9 +1407,9 @@ def run (logs : System.FilePath) : IO Nat := do
   total := total + n11 + specChecks
   IO.println s!"PASS RcLowerTest 11/12: Static ElemKind specialization + fused arrGet+inc + inline alloc [{n11 + specChecks} assertions]"
 
-  -- 12: Struct-projected scalar FieldTree propagation into packed `.w32` arrays.
+  -- 12: Struct-projected scalar `Fir.Shape` propagation into packed `.w32` arrays.
   -- A struct holds `(arr : Array UInt32, flags : UInt32)` where `flags` is a wide u32 scalar.
-  -- Pushing `s.flags` into `s.arr` and reading in a helper must stay single-kind `.u32 []`!
+  -- Pushing `s.flags` into `s.arr` and reading in a helper must stay static `.packed .w32`!
   let f12HelperBody : Fir.Code :=
     .bind 2 (arr .get [v 0, v 1]) <|
     .ret (v 2)
@@ -1451,22 +1443,21 @@ def run (logs : System.FilePath) : IO Nat := do
     | .ok l => pure l
     | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: ArrayNative.lower failed: {e}")
   let lay12 : Cfg.Rc.Native.Layout := ⟨cand12.base.size, cand12.base.ctors.filter (fun c => c.arity > 0)⟩
-  let hints12 := Cfg.Rc.ArrayInline.inferProgramHints lay12 raw12.program.funcs
   let mut sawFieldU32Single := false
   if let some f1 := raw12.program.funcs[1]? then
     for blk in f1.blocks do
       for s in blk.body do
-        if let some (.arrGet _ _ _ .u32 []) := Cfg.Rc.ArrayInline.classify lay12 (hints12 1) s then
+        if let some (.arrGet _ _ _ (.packed .w32)) := Cfg.Rc.ArrayInline.classify lay12 s then
           sawFieldU32Single := true
   unless sawFieldU32Single do
-    throw (IO.userError "FAIL RcLowerTest 12: expected struct-projected scalar to preserve single-kind (.u32, [])")
+    throw (IO.userError "FAIL RcLowerTest 12: expected struct-projected scalar to preserve static `.packed .w32`")
   fieldChecks := fieldChecks + 1
   let inl12 := (Cfg.Rc.ArrayInline.inlineProgram lay12 raw12.program).splitCriticalEdges
   match Lir.Program.check inl12 with
   | .ok () => fieldChecks := fieldChecks + 1
   | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: inlineProgram Lir.Program.check failed: {e}")
   total := total + n12 + fieldChecks
-  IO.println s!"PASS RcLowerTest 12/12: Struct-projected scalar FieldTree propagation [{n12 + fieldChecks} assertions]"
+  IO.println s!"PASS RcLowerTest 12/12: Struct-projected scalar `Fir.Shape` propagation [{n12 + fieldChecks} assertions]"
 
   IO.println s!"PASS RcLowerTest: {total} total end-to-end certified RC array assertions"
   return total

@@ -194,6 +194,26 @@ def SymExpr.vars : SymExpr → List VReg
   | .divQ a b c | .divR a b c | .addCLo a b c | .addCHi a b c
   | .subBLo a b c | .subBHi a b c => a.vars ++ b.vars ++ c.vars
 
+/-- Bounded-budget AST size check: returns `some rem` iff `e` has at most `budget` nodes.
+Never visits more than `budget` nodes, preventing exponential traversal on DAG-shared trees. -/
+def SymExpr.sizeLe : Nat → SymExpr → Option Nat
+  | 0, _ => none
+  | b + 1, .reg _ | b + 1, .imm _ | b + 1, .ctx => some b
+  | b + 1, .bin _ _ x y | b + 1, .test _ _ x y | b + 1, .mulHi x y =>
+      (sizeLe b x).bind fun b1 => sizeLe b1 y
+  | b + 1, .select _ _ a c t f =>
+      (sizeLe b a).bind fun b1 => (sizeLe b1 c).bind fun b2 =>
+        (sizeLe b2 t).bind fun b3 => sizeLe b3 f
+  | b + 1, .bsr64 a | b + 1, .load _ _ _ a => sizeLe b a
+  | b + 1, .divQ x y z | b + 1, .divR x y z
+  | b + 1, .addCLo x y z | b + 1, .addCHi x y z
+  | b + 1, .subBLo x y z | b + 1, .subBHi x y z =>
+      (sizeLe b x).bind fun b1 => (sizeLe b1 y).bind fun b2 => sizeLe b2 z
+
+/-- Whether `e` fits within `cap` AST nodes (linear in `cap`). -/
+def SymExpr.fitsSize (cap : Nat) (e : SymExpr) : Bool :=
+  (SymExpr.sizeLe cap e).isSome
+
 /-- Substitute source registers via `f` (used across edges and calls). -/
 def SymExpr.subst (f : VReg → SymExpr) : SymExpr → SymExpr
   | .reg x => f x
@@ -1206,43 +1226,8 @@ def rangeOf (facts : List PFact) (e : SymExpr) : URange :=
 
 /-! ## Fact-aware algebraic normalization (`normFacts`, `exprEquivFacts`) -/
 
-/-- Match tagged 32-bit rotate-right `((x >>> r1) ||| 1) ||| ((((xEven <<< r2) + 1) &&& 0x1ffffffff))`
-(or without `+ 1`) when `x ≤ 0x1ffffffff` and `xEven` is `x` (even) or `x - 1` (odd), returning
-`((ror.w32 (x >>> 1) r1) <<< 1) + 1`. -/
-def matchTaggedRotate32Pair (facts : List PFact) (s1 s2 : SymExpr) : Option SymExpr :=
-  match s1 with
-  | .bin .or .w64 (.bin .shr .w64 x (.imm c1)) (.imm 1) =>
-      let shl? : Option (SymExpr × Word) := match s2 with
-        | .bin .and .w64 (.bin .add .w64 (.bin .shl .w64 xe (.imm c2)) (.imm 1)) (.imm 0x1ffffffff) =>
-            some (xe, c2)
-        | .bin .and .w64 (.bin .shl .w64 xe (.imm c2)) (.imm 0x1ffffffff) =>
-            some (xe, c2)
-        | _ => none
-      match shl? with
-      | none => none
-      | some (xe, c2) =>
-          let r1 := (c1 &&& 63).toNat
-          let r2 := (c2 &&& 63).toNat
-          let evenOk :=
-            (xe == x && parityOf facts x == .even) ||
-            (xe == mkAdd64 x (.imm (0 - 1)) && parityOf facts x == .odd)
-          if 0 < r1 && r1 < 32 && r1 + r2 == 32 && evenOk then
-            let rx := rangeOfCore 4 facts x
-            if rx.lo ≤ rx.hi && rx.hi ≤ 0x1ffffffff then
-              let u := mkBin .shr .w64 x (.imm 1)
-              let rot := .bin .ror .w32 u (.imm (UInt64.ofNat r1))
-              some (mkAdd64 (.bin .shl .w64 rot (.imm 1)) (.imm 1))
-            else none
-          else none
-  | _ => none
-
-def matchTaggedRotate32 (facts : List PFact) (a b : SymExpr) : Option SymExpr :=
-  match matchTaggedRotate32Pair facts a b with
-  | some r => some r
-  | none => matchTaggedRotate32Pair facts b a
-
 /-- Depth-bounded fact-aware normalizer: performs `SymExpr.norm` plus parity/range-justified
-rewrites (`even ||| 1 → even + 1`, tagged 32-bit rotate `ror.w32`, range-proven redundant bitmask
+rewrites (`even ||| 1 → even + 1`, range-proven redundant bitmask
 narrowing/elimination, untag-of-tag `(2*u+1)>>>1 → u`, and `(even+1)>>>s → even>>>s`) up to
 depth `fuel` (preventing exponential blowup on DAG-shared expressions). -/
 def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
@@ -1259,8 +1244,6 @@ def SymExpr.normFactsFuel : Nat → List PFact → SymExpr → SymExpr
           match res with
           | .bin .or .w64 x (.imm 1) =>
               if parityOf facts x == .even then mkAdd64 x (.imm 1) else res
-          | .bin .or .w64 x y =>
-              (matchTaggedRotate32 facts x y).getD res
           | .bin .and .w64 x (.imm k) =>
               if k == 1 then
                 match parityOf facts x with

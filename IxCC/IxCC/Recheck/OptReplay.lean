@@ -87,7 +87,7 @@ theorem checkProgramWithPlan_func_iface {p q : Lir.Program} {plan : Lir.Opt.Prog
       rw [hpf] at hg
       unfold Lir.Opt.checkFuncWithPlan at hg
       simp only [Bool.and_eq_true, beq_iff_eq] at hg
-      exact ⟨q.funcs[g], Array.getElem?_eq_getElem hltq, hg.1.1.1.2, hg.1.1.1.1.1, hg.1.1.1.1.2⟩
+      exact ⟨q.funcs[g], Array.getElem?_eq_getElem hltq, hg.1.1.1.1.2, hg.1.1.1.1.1.1, hg.1.1.1.1.1.2⟩
 
 /-- Specification of `checkOptCert`: acceptance yields well-formedness and an
 accepted relational verification plan. -/

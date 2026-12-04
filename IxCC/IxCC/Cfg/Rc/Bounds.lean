@@ -30,6 +30,10 @@ def instrBound (limit first : Nat) (i : Instr) : Bool :=
     | none, some (dst, slotReg, _, _, args) =>
       decide (dst < first) && decide (slotReg < first) && args.all (argBound first)
     | _, _ => false
+  else if isEnsureUniqOp limit i then
+    match decodeEnsureUniq limit i with
+    | some (dst, src) => decide (dst < first) && decide (src < first)
+    | none => false
   else match i with
     | .bind x rhs => decide (x < first) && rhsBound limit first rhs
 

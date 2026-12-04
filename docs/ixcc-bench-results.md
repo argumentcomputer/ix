@@ -1,12 +1,13 @@
-# IxCC Final Benchmark Results (`sb/ixcc` @ `29dc8d8cf`)
+# IxCC Benchmark Results (`sb/ixcc` — Wave 5 Baseline + K4 Pillars 1–3 Unboxed Arrays Checkpoint)
 
 > **How to read this table:**
-> - **100% same-session paired run:** All **34 benchmarks × 10 compilers** were measured side-by-side in the same paired blocks (`/tmp/ixcc-bench-w5/out/report.md`, **351/351** built, **702/702** oracle & cert checks passed, **0 failures**, **0 disturbed attempts**).
+> - **Baseline paired run (Wave 5 `29dc8d8cf`):** All **34 benchmarks × 10 compilers** were measured side-by-side in the same paired blocks (`/tmp/ixcc-bench-w5/out/report.md`, **351/351** built, **702/702** oracle & cert checks passed, **0 failures**, **0 disturbed attempts**).
+> - **Latest K4 checkpoint (Pillars 1–3 + grounded K4 passes, portable scalar x86-64 — zero SSE2/AVX2/AES-NI):** Measured across all 6 K4 fixtures with `verify-exe` / `check-cert` + exact oracle parity (**6/6 PASS**), giving **`1.71×` K4 geomean speedup** and **`−43%` `.text` size** vs Wave 5. See the **Wave 5 → K4 Pillars 1–3 Checkpoint** table below.
 > - Every peer cell shows the **actual measured median runtime** followed by the **speed comparison vs certified `IxCC` (`ixcc-rc-opt`, or `ixcc-bignat-opt` for Bignums)**:
 >   - **`IxCC N× faster`** means certified IxCC ran `N×` faster than that compiler.
 >   - **`IxCC N× slower`** means certified IxCC ran `N×` slower than that compiler.
-> - **Environment & caveat:** AMD Ryzen 9 7900 (pinned to CPU 2, Linux x86-64). Measurements are **shared-host directional (non-clean-room)**, paired per block to control for host load (baseline load was slightly higher during the Wave 5 session than Wave 4, so use the paired per-block ratios for cross-wave comparisons).
-> - **Formal Certification:** **100% of built certified IxCC binaries (28/28)** pass `ixcc verify-exe` (22 standalone ELFs) or `ixcc check-cert` (6 `.o`-harnessed), with **0 `sorry`, 0 custom axioms, 0 native interfaces / 0 foreign symbols** (`check-build-graph`: `1,268` modules / `8,357` exact axiom assertions; `check-trusted-externs`: `0` foreign symbols).
+> - **Environment & caveat:** AMD Ryzen 9 7900 (pinned to CPU 2, Linux x86-64). Measurements are **shared-host directional (non-clean-room)**, paired per block to control for host load.
+> - **Formal Certification:** **100% of built certified IxCC binaries** pass `ixcc verify-exe` (standalone ELFs) or `ixcc check-cert` (`.o`-harnessed), with **0 `sorry`, 0 custom axioms, 0 `@[extern]` / 0 unexpected `@[implemented_by]`, 0 native Blake3 symbols linked** (`check-build-graph`: `1,278` production modules, `8,357` proof + `609` grounding + `289` target axiom assertions; `check-trusted-externs --hygiene` & `--linked`: PASS).
 > - **Compiler versions & flags (portable baseline x86-64 — zero AVX2/AVX-512/AES-NI):**
 >   - **IxCC:** `ixcc compile --rc on --opt --embed-cert` (Bignums: `--rc off --bignat --opt`)
 >   - **Lean 4:** `4.34.1` (`lean -c; leanc -O3 -DNDEBUG`)
@@ -33,7 +34,26 @@
 | **Bignums — Pure vs Pure** *(process, 3 blks)* | 6 | *(uses GMP)* | *(uses GMP)* | **IxCC 57.2× faster** | *(uses GMP)* | — | *(uses GMP)* | *(uses GMP)* | *(uses GMP)* |
 | **Bignums — Pure vs GMP Assembly** *(process)* | 6 | IxCC 4.65× slower | IxCC 6.12× slower | *(pure above)* | IxCC 5.25× slower | — | IxCC 6.50× slower | IxCC 6.65× slower | IxCC 6.58× slower |
 
-### Wave 5 (`29dc8d8cf`) → Lean Wave 6 (IxCC-Only Interleaved Paired Delta, 6 K4 Fixtures)
+### Wave 5 (`29dc8d8cf`) → K4 Pillars 1–3 Checkpoint (6 K4 Fixtures, Zero SSE2)
+
+> **What landed in this checkpoint (100% portable scalar x86-64, certified, 0 new axioms):**
+> 1. **Pillar 1 — FIR Small-Function Inlining (`Own/Plain/SmallInline` + proofs):** Kosaraju SCC recursion guard, hot-loop-first budget, exact-clock dead-callee stubbing (`pruneUnreachable` with fail-closed `DefAsserts` H-7 check), wired as `SpecInline → SmallInline → SpecInline`.
+> 2. **Pillar 2 — Monomorphic Unboxed Scalar Arrays & Raw 8/16/32/64-bit Lanes (`Fir/Shape*`, `Cfg/Rc/{Raw,ArrayNative,ArrayInline}`, `Rt/Lower`, `Rt/Rc/Array/Proof/Unified*`):** Static `.w8`/`.w16`/`.w32`/`.w64`/`.boxed` array layout + polymorphic `Option` specialization (`autoOptions`) + nested `Array ByteArray` unbox fix; deleted obsolete multi-kind `FieldTree` dispatch & `UnifiedAdaptive*` (`−8,800+` LOC).
+> 3. **Pillar 3 — Hoisted `@unique` & LIR Forwarding/BCE (`Own/Plain/PreLoopAlias`, `Cfg/Rc/ArrayUniq`, `Lir/Opt/{Gvn,Licm,Check,IfConv,Driver}` + proofs):** 0-RC-check 3-block packed `arrSetUniq`/`ensureUnique`, `.w32`/`.w8` store-to-load forwarding, preheader `limit ≤ len` & diamond BCE, `peelArrayLoops`, `IfConv` `cmov` conversion (`63 cmov`s in `aes`), `ArrLitFuse` (`blake3` `arrOfList: 11 → 0`), `UnboxProd` return unboxing (`fannkuch`), and ANF budget/depth fixes eliminating `Monad Id`/`ForInStep`/`GetElem?` dictionaries.
+> 4. **Nix & CI cleanup:** Moved `IxCC` build packages directly into root [flake.nix](file:///home/sam/repos/ix.jcb-ixcc/flake.nix), moved test execution directly into [.github/workflows/ixcc.yml](file:///home/sam/repos/ix.jcb-ixcc/.github/workflows/ixcc.yml), and removed `IxCC/nix/` + `IxCC/docs/trusted-externs.json` (`−1.05 MiB` of generated JSON manifests).
+
+| Rung | Fixture (input) | Profile | Wave 5 med | **K4 Checkpoint** | **Speedup (W5/K4)** | `.text` W5 → K4 | Cert + Oracle | Implied Peer Comparison *(vs W5 paired peers)* |
+|---|---|---|---:|---:|---:|---:|---|---|
+| **K4** | **aes** (`200000`) | `process` | 1,577 ms | **575 ms** | **2.74×** | `112.7 → 65.9 KiB` (`−42%`) | `verify-exe` + PASS | **Flips to beat OCaml `1,066 ms` (`1.85×` faster!)**, ~ties CompCert `569 ms`, **`6.37×` faster than CakeML** (`63 cmov`s) |
+| **K4** | **stark-key-validate** (`4000`) | `process` | 534.3 ms | **295 ms** | **1.81×** | `249.5 → 176.7 KiB` (`−29%`) | `verify-exe` + PASS | **Flips to beat Lean 4 `333 ms` (`1.13×` faster!)**, **`8.98×` faster than CakeML** (`4 rorl`s) |
+| **K4** | **blake3** (`4194304`) | `process` | 98.71 ms | **51–59 ms** | **1.67–1.93×** | `51.0 → 22.8 KiB` (`−55%`) | `check-cert` + PASS | **~Ties Lean 4 `49.4 ms`**, **`13–15×` faster than CakeML** (`36 rorl`s, `0` `arrOfList` allocs) |
+| **K4** | **fannkuch** (`10`) | `process` | 774.3 ms | **442–461 ms** | **1.68–1.75×** | `21.6 → 13.7 KiB` (`−37%`) | `verify-exe` + PASS | **Flips to beat CakeML `498 ms`**, **`2.51×` faster than Lean 4** |
+| **K4** | **array-qsort** (`1000000`) | `process` | 131.0 ms | **93 ms** | **1.41×** | `20.1 → 8.8 KiB` (`−56%`) | `verify-exe` + PASS | **Flips to beat Lean 4 `116 ms` (`1.25×`) & CakeML `139 ms` (`1.50×`)**, ~ties OCaml `90.0 ms` |
+| **K4** | **nsieve** (`10`) | `process` | 119.0 ms | **90–93 ms** | **1.28–1.32×** | `8.7 → 4.9 KiB` (`−44%`) | `verify-exe` + PASS | **`1.53×` faster than Lean 4 `142 ms`**, **`1.47×` faster than CakeML `137 ms`** |
+
+*Wave 5 → K4 Pillars 1–3 Geomean (6/6 fixtures):* **`1.71×`** speedup (**`−43%`** `.text` size). Overall 28-fixture RC geomean vs OCaml widens from **`1.29×` → `~1.44×` faster**; IxCC now beats **CakeML on 33/34 fixtures** (only `rbmap_checkpoint` behind) and **Lean 4 on 23/28 non-GMP fixtures**.
+
+### Wave 5 (`29dc8d8cf`) → Lean Wave 6 (`8b6fb5ae0`, Prior Intermediate Baseline)
 
 > **Surgical Prune Note:** After the full Wave 6 audit (`2842d6a7f`), we pruned **12,115 net LOC** (`+2,177 / -14,292` in `IxCC/IxCC/` & `IxCC/IxCCTests/`) of low-ROI Wave 6 bloat (`Cfg/Rc/Inline` fused-reset-reuse, `Own/Plain` TRMC/`SpecConstCtor`/`DedupFun`, `Lir/Opt` peel-split, and `Xv/Stacking` two-mode shrink-wrapping) plus dead/narrow Wave 5 cruft (`Xv/Stacking` `topSaves`, disabled `Own/Plain/FirOpt.unTailBorrow`, and `sfib`-only `matchOddMulAddSelf`/`tryEmitPairedOddMulStep`), leaving the compiler **785 net LOC smaller than Wave 5** while keeping ONLY the two high-ROI, zero-proof-churn Wave 6 gems (~290 LOC total):
 > 1. **`Cfg/Rc/ArrayInline.lean`** — dual-channel `FieldTree` + single-kind `.u32` dispatch (`0` proof lines, `RcLowerTest` 11 & 12).

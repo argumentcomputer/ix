@@ -68,17 +68,6 @@ theorem placeAddr_old {addresses : AddressMap} {fresh : Nat} {address : Word}
   | ctor0 _ => rfl
   | erased => rfl
 
-theorem listRel_valueWord_placeAddr {addresses : AddressMap} {fresh : Nat} {address : Word}
-    {vs : List RVal} {ws : List Word}
-    (hrel : ListRel (fun v w => valueWord addresses v = some w) vs ws)
-    (hb : ∀ v ∈ vs, Own.Plain.Bounded fresh v) :
-    ListRel (fun v w => valueWord (placeAddr addresses fresh address) v = some w) vs ws := by
-  induction hrel with
-  | nil => exact .nil
-  | cons hv _ ih =>
-    exact .cons (by rw [placeAddr_old (hb _ List.mem_cons_self)]; exact hv)
-      (ih (fun v hm => hb v (List.mem_cons_of_mem _ hm)))
-
 theorem listRel_arrElemRel_placeAddr {addresses : AddressMap} {fresh : Nat} {address : Word}
     {k : ElemKind} {vs : List RVal} {ws : List Word}
     (hrel : ListRel (arrElemRel addresses k) vs ws)
@@ -90,201 +79,27 @@ theorem listRel_arrElemRel_placeAddr {addresses : AddressMap} {fresh : Nat} {add
     exact .cons (arrElemRel_congr hv (placeAddr_old (hb _ List.mem_cons_self)))
       (ih (fun v hm => hb v (List.mem_cons_of_mem _ hm)))
 
-theorem SupportedKind.eq_of_tag {k1 k2 : ElemKind} (h1 : SupportedKind k1) (h2 : SupportedKind k2)
+theorem SupportedKind.eq_of_tag {k1 k2 : ElemKind} (_ : SupportedKind k1) (_ : SupportedKind k2)
     (htag : k1.tag = k2.tag) : k1 = k2 := by
-  rcases h1 with rfl | rfl | rfl <;> rcases h2 with rfl | rfl | rfl <;>
-    simp_all [ElemKind.tag, X86.ELFRodata.tagBoxedArray, X86.ELFRodata.tagByteArray, tagU32Array]
-
-private theorem exists_testBit_of_ne_zero {n : Nat} (hne : n ≠ 0) :
-    ∃ j, n.testBit j = true := by
-  by_cases hex : ∃ j, n.testBit j = true
-  · exact hex
-  · exfalso
-    apply hne
-    apply Nat.eq_of_testBit_eq
-    intro j
-    have hfj : ¬ n.testBit j = true := fun ht => hex ⟨j, ht⟩
-    simp [Bool.eq_false_iff.mpr hfj]
-
-theorem maskNotU8_eq_one_iff (w : Word) :
-    (w &&& maskNotU8) = 1 ↔ w.toNat % 2 = 1 ∧ w.toNat < 512 := by
-  constructor
-  · intro h
-    have hmod : w.toNat % 2 = 1 := by
-      have := congrArg (fun x : Word => x.toNat.testBit 0) h
-      simp [UInt64.toNat_and, maskNotU8] at this
-      exact this
-    have hlt : w.toNat < 512 := by
-      by_cases hlt' : w.toNat < 512
-      · exact hlt'
-      · exfalso
-        have hdiv : 0 < w.toNat / 512 := by omega
-        have hne0 : w.toNat >>> 9 ≠ 0 := by
-          rw [Nat.shiftRight_eq_div_pow]; exact Nat.ne_of_gt hdiv
-        obtain ⟨j, hj⟩ := exists_testBit_of_ne_zero hne0
-        rw [Nat.testBit_shiftRight] at hj
-        have hjLt : 9 + j < 64 := by
-          by_cases h64 : 9 + j < 64
-          · exact h64
-          · exfalso
-            have hlt64 : w.toNat < 2 ^ (9 + j) :=
-              Nat.lt_of_lt_of_le w.toNat_lt (Nat.pow_le_pow_right (n := 2) (by omega) (by omega))
-            rw [Nat.testBit_lt_two_pow hlt64] at hj; cases hj
-        have hmask : maskNotU8.toNat.testBit (9 + j) = true := by
-          have hm : ∀ i < 64, 9 ≤ i → maskNotU8.toNat.testBit i = true := by decide
-          exact hm (9 + j) hjLt (by omega)
-        have h1 := congrArg (fun x : Word => x.toNat.testBit (9 + j)) h
-        rw [UInt64.toNat_and, Nat.testBit_and, hj, hmask] at h1
-        have h1f : (1 : Word).toNat.testBit (9 + j) = false := by
-          rw [show (1 : Word).toNat = 1 from rfl, Nat.testBit_lt_two_pow]
-          have := Nat.pow_le_pow_right (n := 2) (by omega) (show 1 ≤ 9 + j by omega)
-          omega
-        rw [h1f] at h1; cases h1
-    exact ⟨hmod, hlt⟩
-  · rintro ⟨hmod, hlt⟩
-    apply UInt64.toNat_inj.mp
-    apply Nat.eq_of_testBit_eq
-    intro i
-    rw [UInt64.toNat_and, Nat.testBit_and]
-    cases i with
-    | zero =>
-      have hw0 : w.toNat.testBit 0 = true := by rw [Nat.testBit_zero]; simp [hmod]
-      simp [hw0, maskNotU8]
-    | succ k =>
-      have h1f : (1 : Word).toNat.testBit (k + 1) = false := by
-        rw [show (1 : Word).toNat = 1 from rfl, Nat.testBit_lt_two_pow]
-        have := Nat.pow_le_pow_right (n := 2) (by omega) (show 1 ≤ k + 1 by omega)
-        omega
-      rw [h1f]
-      by_cases hk : k + 1 < 9
-      · have hm : ∀ j < 9, 1 ≤ j → maskNotU8.toNat.testBit j = false := by decide
-        rw [hm (k + 1) hk (by omega)]; simp
-      · have hpow : 512 ≤ 2 ^ (k + 1) := by
-          have := Nat.pow_le_pow_right (n := 2) (by omega) (show 9 ≤ k + 1 by omega)
-          simpa using this
-        have hw : w.toNat < 2 ^ (k + 1) := Nat.lt_of_lt_of_le hlt hpow
-        rw [Nat.testBit_lt_two_pow hw]; simp
-
-theorem maskNotU32_eq_one_iff (w : Word) :
-    (w &&& maskNotU32) = 1 ↔ w.toNat % 2 = 1 ∧ w.toNat < 2 ^ 33 := by
-  constructor
-  · intro h
-    have hmod : w.toNat % 2 = 1 := by
-      have := congrArg (fun x : Word => x.toNat.testBit 0) h
-      simp [UInt64.toNat_and, maskNotU32] at this
-      exact this
-    have hlt : w.toNat < 2 ^ 33 := by
-      by_cases hlt' : w.toNat < 2 ^ 33
-      · exact hlt'
-      · exfalso
-        have hdiv : 0 < w.toNat / 2 ^ 33 := by omega
-        have hne0 : w.toNat >>> 33 ≠ 0 := by
-          rw [Nat.shiftRight_eq_div_pow]; exact Nat.ne_of_gt hdiv
-        obtain ⟨j, hj⟩ := exists_testBit_of_ne_zero hne0
-        rw [Nat.testBit_shiftRight] at hj
-        have hjLt : 33 + j < 64 := by
-          by_cases h64 : 33 + j < 64
-          · exact h64
-          · exfalso
-            have hlt64 : w.toNat < 2 ^ (33 + j) :=
-              Nat.lt_of_lt_of_le w.toNat_lt (Nat.pow_le_pow_right (n := 2) (by omega) (by omega))
-            rw [Nat.testBit_lt_two_pow hlt64] at hj; cases hj
-        have hmask : maskNotU32.toNat.testBit (33 + j) = true := by
-          have hm : ∀ i < 64, 33 ≤ i → maskNotU32.toNat.testBit i = true := by decide
-          exact hm (33 + j) hjLt (by omega)
-        have h1 := congrArg (fun x : Word => x.toNat.testBit (33 + j)) h
-        rw [UInt64.toNat_and, Nat.testBit_and, hj, hmask] at h1
-        have h1f : (1 : Word).toNat.testBit (33 + j) = false := by
-          rw [show (1 : Word).toNat = 1 from rfl, Nat.testBit_lt_two_pow]
-          have := Nat.pow_le_pow_right (n := 2) (by omega) (show 1 ≤ 33 + j by omega)
-          omega
-        rw [h1f] at h1; cases h1
-    exact ⟨hmod, hlt⟩
-  · rintro ⟨hmod, hlt⟩
-    apply UInt64.toNat_inj.mp
-    apply Nat.eq_of_testBit_eq
-    intro i
-    rw [UInt64.toNat_and, Nat.testBit_and]
-    cases i with
-    | zero =>
-      have hw0 : w.toNat.testBit 0 = true := by rw [Nat.testBit_zero]; simp [hmod]
-      simp [hw0, maskNotU32]
-    | succ k =>
-      have h1f : (1 : Word).toNat.testBit (k + 1) = false := by
-        rw [show (1 : Word).toNat = 1 from rfl, Nat.testBit_lt_two_pow]
-        have := Nat.pow_le_pow_right (n := 2) (by omega) (show 1 ≤ k + 1 by omega)
-        omega
-      rw [h1f]
-      by_cases hk : k + 1 < 33
-      · have hm : ∀ j < 33, 1 ≤ j → maskNotU32.toNat.testBit j = false := by decide
-        rw [hm (k + 1) hk (by omega)]; simp
-      · have hpow : 2 ^ 33 ≤ 2 ^ (k + 1) :=
-          Nat.pow_le_pow_right (n := 2) (by omega) (show 33 ≤ k + 1 by omega)
-        have hw : w.toNat < 2 ^ (k + 1) := Nat.lt_of_lt_of_le hlt hpow
-        rw [Nat.testBit_lt_two_pow hw]; simp
-
-theorem packed_shr1_retag {w : Word} (hmod : w.toNat % 2 = 1) :
-    BinOp.eval .shr .w64 w 1 = some (w >>> 1) ∧
-    (w >>> 1).toNat = w.toNat / 2 ∧
-    (((w >>> 1) <<< 1) ||| 1) = w := by
-  have hshr_nat : (w >>> 1).toNat = w.toNat / 2 := by
-    rw [UInt64.toNat_shiftRight, show (1 : Word).toNat % 64 = 1 from rfl, Nat.shiftRight_eq_div_pow]
-  refine ⟨by simp [BinOp.eval, shiftMask, show ((1 : Word) &&& 63) = 1 from rfl], hshr_nat, ?_⟩
-  apply UInt64.toNat_inj.mp
-  apply Nat.eq_of_testBit_eq
-  intro i
-  rw [UInt64.toNat_or, UInt64.toNat_shiftLeft, show (1 : Word).toNat % 64 = 1 from rfl,
-    Nat.testBit_or, Nat.shiftLeft_eq]
-  have hlt2 : (w >>> 1).toNat * 2 ^ 1 < 2 ^ 64 := by
-    have := w.toNat_lt; omega
-  rw [Nat.mod_eq_of_lt hlt2, show (w >>> 1).toNat * 2 ^ 1 = 2 * (w.toNat / 2) by omega,
-    Rt.Proof.testBit_two_mul]
-  cases i with
-  | zero =>
-    rw [show (1 : Word).toNat = 1 from rfl, Nat.testBit_zero, Nat.testBit_zero]
-    simp [hmod]
-  | succ k =>
-    have h1f : (1 : Word).toNat.testBit (k + 1) = false := by
-      rw [show (1 : Word).toNat = 1 from rfl, Nat.testBit_lt_two_pow]
-      have := Nat.pow_le_pow_right (n := 2) (by omega) (show 1 ≤ k + 1 by omega)
-      omega
-    rw [h1f, Bool.or_false, Nat.testBit, Nat.testBit, Nat.shiftRight_eq_div_pow,
-      Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul, Nat.pow_succ, Nat.mul_comm]
-    simp
-
-theorem arrElemRel_u32_of_u8 {addresses : AddressMap} {v : RVal} {x : Word}
-    (h : arrElemRel addresses (.packed .w8) v x) :
-    arrElemRel addresses (.packed .w32) v x := by
-  rcases h with ⟨hnl, hfits, hvw⟩
-  refine ⟨hnl, ?_, hvw⟩
-  simp only [ElemKind.Fits, ElemKind.width, X86.Width.bits] at hfits ⊢
-  omega
-
-theorem arrElemRel_boxed_of_packed {addresses : AddressMap} {pw : X86.Width} {v : RVal} {x : Word}
-    (h : arrElemRel addresses (.packed pw) v x) :
-    arrElemRel addresses .boxed v ((x <<< 1) ||| 1) :=
-  h.2.2
-
-theorem arrElemRel_packed_retag {addresses : AddressMap} {pw : X86.Width} {v : RVal} {x : Word}
-    (h : arrElemRel addresses (.packed pw) v x) :
-    BinOp.eval .shl .w64 x 1 = some (x <<< 1) ∧
-    BinOp.eval .or .w64 (x <<< 1) 1 = some ((x <<< 1) ||| 1) ∧
-    valueWord addresses v = some ((x <<< 1) ||| 1) :=
-  ⟨by simp [BinOp.eval, shiftMask, show ((1 : Word) &&& 63) = 1 from rfl],
-   by simp [BinOp.eval],
-   h.2.2⟩
-
-theorem arrElemRel_packed_fits_lt {addresses : AddressMap} {pw : X86.Width} {v : RVal} {x : Word}
-    (h : arrElemRel addresses (.packed pw) v x) :
-    x.toNat < 2 ^ pw.bits :=
-  h.2.1
+  cases k1 with
+  | boxed =>
+    cases k2 with
+    | boxed => rfl
+    | packed w2 => cases w2 <;> simp [ElemKind.tag, X86.ELFRodata.tagBoxedArray,
+        X86.ELFRodata.tagByteArray, X86.ELFRodata.tagLimbArray, tagU16Array, tagU32Array] at htag
+  | packed w1 =>
+    cases k2 with
+    | boxed => cases w1 <;> simp [ElemKind.tag, X86.ELFRodata.tagBoxedArray,
+        X86.ELFRodata.tagByteArray, X86.ELFRodata.tagLimbArray, tagU16Array, tagU32Array] at htag
+    | packed w2 =>
+      cases w1 <;> cases w2 <;>
+        simp [ElemKind.tag, X86.ELFRodata.tagByteArray, X86.ELFRodata.tagLimbArray,
+          tagU16Array, tagU32Array] at htag <;>
+        rfl
 
 theorem arrElemRel_packed_add_retag {addresses : AddressMap} {pw : X86.Width} {v : RVal} {x : Word}
-    (hpw : pw = .w8 ∨ pw = .w32) (h : arrElemRel addresses (.packed pw) v x) :
+    (h63 : x.toNat < 2 ^ 63) (_ : arrElemRel addresses (.packed pw) v x) :
     (x <<< 1) + (1 : Word) = (x <<< 1) ||| (1 : Word) := by
-  have hlt : x.toNat < 2 ^ 32 := by
-    have hf := h.2.1
-    rcases hpw with rfl | rfl <;> simp [ElemKind.Fits, ElemKind.width, X86.Width.bits] at hf <;> omega
   apply UInt64.toNat_inj.mp
   rw [UInt64.toNat_add, UInt64.toNat_or, UInt64.toNat_shiftLeft,
     show (1 : Word).toNat % 64 = 1 from rfl, show (1 : Word).toNat = 1 from rfl,
@@ -303,21 +118,6 @@ theorem arrElemRel_packed_add_retag {addresses : AddressMap} {pw : X86.Width} {v
       omega
     simp [h1f]
 
-theorem listRel_arrElemRel_u32_of_u8 {addresses : AddressMap} {vs : List RVal} {xs : List Word}
-    (h : ListRel (arrElemRel addresses (.packed .w8)) vs xs) :
-    ListRel (arrElemRel addresses (.packed .w32)) vs xs := by
-  induction h with
-  | nil => exact .nil
-  | cons hv _ ih => exact .cons (arrElemRel_u32_of_u8 hv) ih
-
-theorem listRel_arrElemRel_boxed_of_packed {addresses : AddressMap} {pw : X86.Width}
-    {vs : List RVal} {xs : List Word}
-    (h : ListRel (arrElemRel addresses (.packed pw)) vs xs) :
-    ListRel (arrElemRel addresses .boxed) vs (xs.map fun (x : Word) => (x <<< 1) ||| 1) := by
-  induction h with
-  | nil => exact .nil
-  | cons hv _ ih => exact .cons (arrElemRel_boxed_of_packed hv) ih
-
 theorem listRel_arrElemRel_packed_nonloc {addresses : AddressMap} {pw : X86.Width}
     {vs : List RVal} {xs : List Word}
     (h : ListRel (arrElemRel addresses (.packed pw)) vs xs) :
@@ -327,7 +127,7 @@ theorem listRel_arrElemRel_packed_nonloc {addresses : AddressMap} {pw : X86.Widt
   | cons hv _ ih =>
     intro v hm
     rcases List.mem_cons.mp hm with rfl | hm'
-    · exact hv.1
+    · exact arrElemRel_packed_not_loc hv
     · exact ih v hm'
 
 theorem listRel_arrElemRel_packed_incList {addresses : AddressMap} {pw : X86.Width}
@@ -338,9 +138,7 @@ theorem listRel_arrElemRel_packed_incList {addresses : AddressMap} {pw : X86.Wid
   | nil => rfl
   | @cons v _ _ _ hv _ ih =>
     have hinc1 : Own.Rc.inc heap v 1 = some heap := by
-      cases v with
-      | loc l => exact absurd rfl (hv.1 l)
-      | lit _ | ctor0 _ | erased => rfl
+      rcases hv with ⟨_, rfl, _, _⟩; rfl
     simp [Own.Plain.incList, hinc1, ih]
 
 theorem listRel_arrElemRel_packed_refsIn {addresses : AddressMap} {pw : X86.Width}
@@ -515,83 +313,6 @@ theorem UnifiedAllocatorReady.val_word_ptr_fit
   | lit _ | ctor0 _ | erased =>
     have hodd := valueWord_nonloc_odd hw (fun _ hc => by cases hc)
     rw [hodd] at hptr; cases hptr
-
-/-- Any odd word (`w.toNat % 2 = 1`) representing a live/duplicable value cannot be `.loc l`,
-since all live heap cell addresses are 8-byte aligned (even). -/
-theorem UnifiedAllocatorReady.val_odd_nonloc
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
-    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
-    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
-    {v : RVal} {w : Word} (hw : valueWord addresses v = some w) (hdup : CanDup heap v)
-    (hodd : w.toNat % 2 = 1) :
-    ∀ l, v ≠ .loc l := by
-  intro l hvl
-  subst hvl
-  have hdy : 0 < dynCount heap l := hdup
-  cases hc : heap.cell? l with
-  | none => simp [dynCount, hc] at hdy
-  | some c =>
-    cases c with
-    | dead => simp [dynCount, hc] at hdy
-    | live rc mode body =>
-      cases mode with
-      | static => simp [dynCount, hc] at hdy
-      | dyn =>
-        obtain ⟨_, slot, _, _, ha, hcell⟩ := h.idle.live_slot hc
-        have hweq : w = slot.address := Option.some.inj (hw.symm.trans ha)
-        subst hweq
-        have hpb := hcell.pointer_branch
-        have ht : Cond.holds .tnz .w64 slot.address 1 = true := by
-          have hbit : slot.address &&& 1 = 1 := by
-            apply UInt64.toNat_inj.mp
-            rw [UInt64.toNat_and, show (1 : Word).toNat = 2 ^ 1 - 1 from rfl,
-              Nat.and_two_pow_sub_one_eq_mod]
-            exact hodd
-          simp [Cond.holds, Width.truncate, Width.mask, hbit]
-          decide
-        rw [ht] at hpb; cases hpb
-
-theorem UnifiedAllocatorReady.arrElemRel_of_maskU8
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
-    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
-    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
-    {v : RVal} {w : Word} (hw : valueWord addresses v = some w) (hdup : CanDup heap v)
-    (hmask : (w &&& maskNotU8) = 1) :
-    arrElemRel addresses (.packed .w8) v (w >>> 1) ∧
-    (∀ l, v ≠ .loc l) ∧
-    Own.Rc.inc heap v 1 = some heap := by
-  obtain ⟨hmod, hlt⟩ := (maskNotU8_eq_one_iff w).mp hmask
-  have hnl := h.val_odd_nonloc hw hdup hmod
-  obtain ⟨_, hshr, hretag⟩ := packed_shr1_retag hmod
-  have hfits : ElemKind.Fits (.packed .w8) (w >>> 1) := by
-    simp only [ElemKind.Fits, ElemKind.width, X86.Width.bits]
-    omega
-  have hinc : Own.Rc.inc heap v 1 = some heap := by
-    cases v with
-    | loc l => exact absurd rfl (hnl l)
-    | lit _ | ctor0 _ | erased => rfl
-  exact ⟨⟨hnl, hfits, by rw [hretag]; exact hw⟩, hnl, hinc⟩
-
-theorem UnifiedAllocatorReady.arrElemRel_of_maskU32
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
-    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
-    (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
-    {v : RVal} {w : Word} (hw : valueWord addresses v = some w) (hdup : CanDup heap v)
-    (hmask : (w &&& maskNotU32) = 1) :
-    arrElemRel addresses (.packed .w32) v (w >>> 1) ∧
-    (∀ l, v ≠ .loc l) ∧
-    Own.Rc.inc heap v 1 = some heap := by
-  obtain ⟨hmod, hlt⟩ := (maskNotU32_eq_one_iff w).mp hmask
-  have hnl := h.val_odd_nonloc hw hdup hmod
-  obtain ⟨_, hshr, hretag⟩ := packed_shr1_retag hmod
-  have hfits : ElemKind.Fits (.packed .w32) (w >>> 1) := by
-    simp only [ElemKind.Fits, ElemKind.width, X86.Width.bits]
-    omega
-  have hinc : Own.Rc.inc heap v 1 = some heap := by
-    cases v with
-    | loc l => exact absurd rfl (hnl l)
-    | lit _ | ctor0 _ | erased => rfl
-  exact ⟨⟨hnl, hfits, by rw [hretag]; exact hw⟩, hnl, hinc⟩
 
 theorem listRel_len {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
     (h : ListRel R xs ys) : xs.length = ys.length := by
@@ -1570,8 +1291,10 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
         rw [h20, h21, hbyteEq 2 (by omega), hbyteEq 3 (by omega)]
       rw [ht1, ht2] at htagEq
       have htinj := congrArg UInt64.toNat (Option.some.inj htagEq)
-      have hlt0 : k0.tag < 2 ^ 64 := by rcases hk0' with rfl | rfl | rfl <;> decide
-      have hltA : kA.tag < 2 ^ 64 := by rcases hkA with rfl | rfl | rfl <;> decide
+      have hlt0 : k0.tag < 2 ^ 64 := by
+        cases k0 with | boxed => decide | packed w => cases w <;> decide
+      have hltA : kA.tag < 2 ^ 64 := by
+        cases kA with | boxed => decide | packed w => cases w <;> decide
       rw [u64_toNat_ofNat_lt hltA, u64_toNat_ofNat_lt hlt0] at htinj
       exact SupportedKind.eq_of_tag hk0' hkA htinj.symm
   have hclsA : slotA.cls = clsA := hclsA_kA.1

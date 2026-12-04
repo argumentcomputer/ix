@@ -34,7 +34,8 @@ theorem self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
       Own.Plain.ReachableFrom H external v)
     (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD source.fn [])
         (uniqs.getD source.fn ([], false)).1 fields →
-      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD source.fn []) fields) v)
+      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD source.fn []) fields) v
+        (!Own.Plain.mapHasEnsureUnique bodies))
     (hprivB : ∀ l, priv l → l < H.size)
     (hprivE : ∀ l, priv l → Own.Rc.edgeCount H l = 0)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ fields → v ≠ .loc l)
@@ -52,7 +53,10 @@ theorem self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
         (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) fields)
         (Own.Plain.selectOwnedVals bs fields) [] [] []
         body (funcFirst bodies source.fn sourceFunction) function after final
-        borrows uniqs retU priv .leaf [] ∧
+        borrows uniqs retU priv .leaf []
+        (Own.Plain.effectiveJUniq sourceFunction body borrows bs uniqs
+          (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+        (!Own.Plain.mapHasEnsureUnique bodies) ∧
       after.fn = source.fn ∧
       Sem.Star (Lir.semStep lp) {mem, ctx := context, stack := target :: callers} cost
         {mem, ctx := context, stack := final :: callers} ∧ 1 ≤ cost) ∨
@@ -124,7 +128,10 @@ theorem self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
           (borrows.getD source.fn []) (uniqs.getD source.fn ([], false)).1 fields logical den
           (by simpa using arity) fresh balance hbrw borrows uniqs
           (uniqs.getD source.fn ([], false)).2 F.ctors F.known priv
-          huniq hprivB hprivE hprivArgs,
+          (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
+          huniq hprivB hprivE hprivArgs
+          (jUniqs := Own.Plain.effectiveJUniq sourceFunction body borrows (borrows.getD source.fn []) uniqs
+            (uniqs.getD source.fn ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)),
         typed, entryAt', ⟨frame.lookup, entered, registers, raws,
           frame.bounded.bindAll _ (Own.Plain.dens_bounded den),
           frame.compatible.bindAll _ _ compatible⟩, sourceScope, rfl, ?_⟩

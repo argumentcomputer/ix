@@ -26,9 +26,39 @@ theorem checked_bind_real {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
   have accepted := List.all_eq_true.mp
     (functionBounds_block (checked_source_bounds checked range sourceLookup lookup) blockLookup).2.1
     (.bind x (Own.immRhs rhs)) member
-  simp only [instrBound, ordinary, nonReuse, Bool.false_eq_true, ↓reduceIte,
-    Bool.and_eq_true, decide_eq_true_eq] at accepted
-  exact accepted.1
+  cases heu : isEnsureUniqOp P.base.size (.bind x (Own.immRhs rhs)) with
+  | false =>
+    simp only [instrBound, ordinary, nonReuse, heu, Bool.false_eq_true, ↓reduceIte,
+      Bool.and_eq_true, decide_eq_true_eq] at accepted
+    exact accepted.1
+  | true =>
+    simp only [instrBound, ordinary, nonReuse, heu, Bool.false_eq_true, ↓reduceIte] at accepted
+    cases hd : decodeEnsureUniq P.base.size (.bind x (Own.immRhs rhs)) with
+    | none => simp [hd] at accepted
+    | some p =>
+      obtain ⟨dst, src⟩ := p
+      have hdst : dst = x := by
+        cases hrhs : Own.immRhs rhs with
+        | fir frhs =>
+          cases frhs with
+          | call f args =>
+            simp only [hrhs, decodeEnsureUniq] at hd
+            split at hd
+            · cases args with
+              | nil => cases hd
+              | cons a rest =>
+                cases a with
+                | var _ =>
+                  cases rest with
+                  | nil => exact (Prod.mk.inj (Option.some.inj hd)).1.symm
+                  | cons _ _ => cases hd
+                | _ => cases hd
+            · cases hd
+          | _ => simp [hrhs, decodeEnsureUniq] at hd
+        | _ => simp [hrhs, decodeEnsureUniq] at hd
+      subst hdst
+      simp only [hd, Bool.and_eq_true, decide_eq_true_eq] at accepted
+      exact accepted.1
 
 
 end IxCC.Cfg.Rc.Native.Spec

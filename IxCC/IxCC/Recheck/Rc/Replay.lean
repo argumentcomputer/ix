@@ -130,8 +130,10 @@ def run (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Artifact := do
 Extends the plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnified`):
 * Array-free programs execute the exact unchanged `Cfg.Rc.Public.lower` + `Layout.env` path
   (100% byte-identical);
-* Array-using programs lower through `Cfg.Rc.ArrayPublic.lower` (tagged registers, unified
-  `Gen.decArr`, boxed array runtime procedures, and full caller-saved clobbers `cfg.env`). -/
+* Array-using programs lower through `Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` +
+  width-parametric raw scalar registers via `Cfg.Rc.ArrayNative.verifiedArrLayout` and
+  `Rt.LowerRaw`, unified `Gen.decArr`, static boxed/packed array runtime procedures, and tight
+  per-procedure clobbers `layout.arrEnv`). -/
 
 /-- Certificate for direct FIR-level certified RC compilation (including array primitives). -/
 structure ArrFirCert where

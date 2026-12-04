@@ -1,5 +1,6 @@
 import IxCC.Cfg.Rc.Syntax
 import IxCC.Rt.Lower
+import IxCC.Rt.Rc.Array.Kind
 import IxCC.Fir.Shape
 import IxCC.Fir.ShapeInfer
 
@@ -304,6 +305,218 @@ and checks (`Fir.ShapeInfer.run`). The replay recomputes it; nothing in it is tr
 native lowering checks `rawOk`. -/
 def withLayout (F : Fir.Program) (P : Program) : Program :=
   { P with raw := infer F (Fir.ShapeInfer.run F).1 P }
+
+/-! ## Width-Parametric Raw Scalars & Static Array `ElemKind` Layout (`ArrLayout`)
+
+Extends `Cfg.Rc.Raw` for the certified RC array route (`Cfg.Rc.ArrayNative` / `ArrayInline`):
+* Width-indexed raw scalar registers (`UInt8` / `UInt16` / `UInt32` / `UInt64`) with internal
+  raw returns and inline `retag`/`untag` boundary coercions (zero demotion of hot scalars);
+* Static `Rt.Rc.Array.ElemKind` per array variable certified by kernel-reducible
+  `Fir.Shape.check F L.cert` + `Fir.ShapeInfer.flowsOkArr F L.cert` + `arrLayoutOk F L`. -/
+
+/-- Convert a `Shape.ElemKind` (`Src.Width`) into the physical `Rt.Rc.Array.ElemKind` (`X86.Width`). -/
+def shapeElemKindToRt : Shape.ElemKind → Rt.Rc.Array.ElemKind
+  | .boxed => .boxed
+  | .packed .w8 => .packed .w8
+  | .packed .w16 => .packed .w16
+  | .packed .w32 => .packed .w32
+  | .packed .w64 => .packed .w64
+
+/-- Certified static array `ElemKind` and width-indexed raw scalar layout for a `Fir.Program`. -/
+structure ArrLayout where
+  cert : Fir.Shape.ShapeCert := {}
+  /-- Raw fixed-width scalar registers per function (`f ↦ x ↦ w`). -/
+  vars : Src.NatMap (Src.NatMap Src.Width) := .leaf
+  /-- Raw fixed-width scalar return width for internal (non-exported) functions (`f ↦ w`). -/
+  rets : Src.NatMap Src.Width := .leaf
+  deriving Inhabited
+
+namespace ArrLayout
+
+def varWidth (L : ArrLayout) (f x : Nat) : Option Src.Width :=
+  (L.vars.getD f .leaf).get? x
+
+def retWidth (L : ArrLayout) (f : Nat) : Option Src.Width :=
+  L.rets.get? f
+
+def shapeArrKind : Shape.Shape → Rt.Rc.Array.ElemKind
+  | .arr e _ => shapeElemKindToRt e.elemKind
+  | _ => .boxed
+
+def arrKind (L : ArrLayout) (f x : Nat) : Rt.Rc.Array.ElemKind :=
+  shapeArrKind ((L.cert.fn f).var x)
+
+def argArrKind (L : ArrLayout) (f : Nat) (a : Fir.Arg) : Rt.Rc.Array.ElemKind :=
+  shapeArrKind (Fir.Shape.argShape (L.cert.fn f) a)
+
+def arrRetKind (L : ArrLayout) (f : Nat) : Rt.Rc.Array.ElemKind :=
+  shapeArrKind (L.cert.fn f).ret
+
+end ArrLayout
+
+mutual
+/-- Collect variables used as a `.case` scrutinee or `.proj _ natSucc _` target in `c`. -/
+def switchOrSuccVars (K : Lam.Known) : Fir.Code → Src.NatSet → Src.NatSet
+  | .bind _ r k, s =>
+    let s1 := match r with
+      | .proj y c _ => if K.natSucc == some c then s.insert y else s
+      | _ => s
+    switchOrSuccVars K k s1
+  | .jp _ _ _ b k, s => switchOrSuccVars K k (switchOrSuccVars K b s)
+  | .case x alts d, s => switchOrSuccOpt K d (switchOrSuccAlts K alts (s.insert x))
+  | .jmp .., s | .ret _, s | .tcall .., s | .trap, s => s
+
+def switchOrSuccAlts (K : Lam.Known) : List Fir.Alt → Src.NatSet → Src.NatSet
+  | [], s => s
+  | .mk _ b :: rest, s => switchOrSuccAlts K rest (switchOrSuccVars K b s)
+
+def switchOrSuccOpt (K : Lam.Known) : Option Fir.Code → Src.NatSet → Src.NatSet
+  | none, s => s
+  | some c, s => switchOrSuccVars K c s
+end
+
+/-- Check that an array primitive binding's static `ElemKind` matches its operand/element shapes. -/
+def arrPrimConsistent (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes)
+    (x : Fir.Var) (op : Src.ArrOp) (as : List Fir.Arg) : Bool :=
+  let kx := ArrLayout.shapeArrKind (fs.var x)
+  match op, as with
+  | .empty, [_] => true
+  | .replicate, [_, v] =>
+    match kx with
+    | .boxed => true
+    | .packed pw =>
+      let w : Src.Width := match pw with | .w8 => .w8 | .w16 => .w16 | .w32 => .w32 | .w64 => .w64
+      (Fir.Shape.argShape fs v).le (.natLt w.size)
+  | .size, [_] => true
+  | .get, [a, _] =>
+    match ArrLayout.shapeArrKind (Fir.Shape.argShape fs a) with
+    | .boxed => true
+    | .packed _ => true
+  | .set, [a, _, v] =>
+    let ka := ArrLayout.shapeArrKind (Fir.Shape.argShape fs a)
+    ka == kx &&
+      match ka with
+      | .boxed => true
+      | .packed pw =>
+        let w : Src.Width := match pw with | .w8 => .w8 | .w16 => .w16 | .w32 => .w32 | .w64 => .w64
+        (Fir.Shape.argShape fs v).le (.natLt w.size)
+  | .push, [a, v] =>
+    let ka := ArrLayout.shapeArrKind (Fir.Shape.argShape fs a)
+    ka == kx &&
+      match ka with
+      | .boxed => true
+      | .packed pw =>
+        let w : Src.Width := match pw with | .w8 => .w8 | .w16 => .w16 | .w32 => .w32 | .w64 => .w64
+        (Fir.Shape.argShape fs v).le (.natLt w.size)
+  | .pop, [a] | .extract, [a, _, _] =>
+    ArrLayout.shapeArrKind (Fir.Shape.argShape fs a) == kx
+  | .append, [a, b] | .copySlice, [a, _, b, _, _] =>
+    ArrLayout.shapeArrKind (Fir.Shape.argShape fs a) == kx &&
+      ArrLayout.shapeArrKind (Fir.Shape.argShape fs b) == kx
+  | .ofList, [xs] =>
+    match kx with
+    | .boxed => true
+    | .packed pw =>
+      match Fir.Shape.argShape fs xs with
+      | .data d =>
+        match Fir.Shape.listDataElem? F sc d with
+        | some e => shapeElemKindToRt e.elemKind == .packed pw
+        | none => false
+      | _ => false
+  | .toList, [_] => true
+  | _, _ => false
+
+mutual
+def arrCodeConsistent (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    Fir.Code → Bool
+  | .bind x (.prim (.arr op) as) k =>
+    arrPrimConsistent F sc fs x op as && arrCodeConsistent F sc fs k
+  | .bind _ _ k => arrCodeConsistent F sc fs k
+  | .jp _ _ _ b k => arrCodeConsistent F sc fs b && arrCodeConsistent F sc fs k
+  | .case _ alts d => arrAltsConsistent F sc fs alts && arrOptConsistent F sc fs d
+  | .jmp .. | .ret _ | .tcall .. | .trap => true
+
+def arrAltsConsistent (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    List Fir.Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => arrCodeConsistent F sc fs b && arrAltsConsistent F sc fs rest
+
+def arrOptConsistent (F : Fir.Program) (sc : Fir.Shape.ShapeCert) (fs : Fir.Shape.FunShapes) :
+    Option Fir.Code → Bool
+  | none => true
+  | some c => arrCodeConsistent F sc fs c
+end
+
+/-- Whether a parameter shape of an exported function makes no representation or shape assumption. -/
+def exportParamShapeOk (_tbl : Array Bool) (σ : Shape.Shape) : Bool :=
+  σ == .any
+
+/-- Kernel-reducible soundness check for an `ArrLayout` over `F`:
+1. `Fir.Shape.check F L.cert = true` (every variable/param/join/ret obeys `ValOk`);
+2. `Fir.ShapeInfer.flowsOkArr F L.cert = true` (packed arrays never cross into mismatched kinds);
+3. Every raw scalar register/return width `w` is justified by `σ.le (.natLt w.size) = true` and
+   never collides with a `.case` scrutinee or `.proj _ natSucc _` target;
+4. Exported functions have tagged SysV scalar ABI and no packed-array parameter assumptions;
+5. Every array primitive has consistent static `ElemKind` and fitting element shapes. -/
+def arrLayoutOk (F : Fir.Program) (L : ArrLayout) : Bool :=
+  let tbl := Fir.ShapeInfer.allBoxedTable L.cert
+  Fir.Shape.check F L.cert &&
+  Fir.ShapeInfer.flowsOkArr F L.cert &&
+  F.funs.toList.all (fun (f, fd) =>
+    let fs := L.cert.fn f
+    let bad := switchOrSuccVars F.known fd.body .leaf
+    let vm := L.vars.getD f .leaf
+    let varsOk := vm.toList.all fun (x, w) =>
+      !bad.contains x && (fs.var x).le (.natLt w.size)
+    let retOk := match L.retWidth f with
+      | none => true
+      | some w => !F.exports.contains f && fs.ret.le (.natLt w.size)
+    varsOk && retOk && arrCodeConsistent F L.cert fs fd.body) &&
+  F.exports.all fun f =>
+    match F.fun? f with
+    | none => true
+    | some fd =>
+      let fs := L.cert.fn f
+      (L.retWidth f).isNone &&
+        fd.params.all fun p => (L.varWidth f p.1).isNone && exportParamShapeOk tbl (fs.var p.1)
+
+/-- Empty/boxed fallback `ArrLayout` (every register tagged, every array `.boxed`). Always passes
+`arrLayoutOk` on any program `F`. -/
+def trivialArrLayout (F : Fir.Program) : ArrLayout :=
+  { cert := Fir.ShapeInfer.trivial F }
+
+/-- Untrusted producer of `ArrLayout` from `F`, verified by `arrLayoutOk F`. -/
+def inferArr (F : Fir.Program) : ArrLayout :=
+  let (sc, ok) := Fir.ShapeInfer.run F
+  if !ok then trivialArrLayout F
+  else
+    let (vars, rets) := F.funs.toList.foldl
+      (init := ((.leaf : Src.NatMap (Src.NatMap Src.Width)), (.leaf : Src.NatMap Src.Width)))
+      fun (vmAll, rmAll) (f, fd) =>
+        let fs := sc.fn f
+        let isExp := F.exports.contains f
+        let expPs : Src.NatSet :=
+          if isExp then Src.NatSet.ofList (fd.params.map (·.1)) else .leaf
+        let bad := switchOrSuccVars F.known fd.body expPs
+        let addIfRaw (m : Src.NatMap Src.Width) (x : Fir.Var) (σ : Shape.Shape) :=
+          if bad.contains x then m
+          else match σ.slot with
+            | .raw w => if σ.le (.natLt w.size) then m.insert x w else m
+            | _ => m
+        let vm0 := (fd.params.zip fs.params).foldl (init := (.leaf : Src.NatMap Src.Width))
+          fun m (p, σ) => addIfRaw m p.1 σ
+        let vm1 := fs.vars.toList.foldl (init := vm0) fun m (x, σ) => addIfRaw m x σ
+        let vm2 := (joinParams fd.body).foldl (init := vm1) fun m (j, xs) =>
+          (xs.zip (fs.join j)).foldl (init := m) fun m (x, σ) => addIfRaw m x σ
+        let vmAll' := if vm2.toList.isEmpty then vmAll else vmAll.insert f vm2
+        let rmAll' :=
+          if isExp then rmAll
+          else match fs.ret.slot with
+            | .raw w => if fs.ret.le (.natLt w.size) then rmAll.insert f w else rmAll
+            | _ => rmAll
+        (vmAll', rmAll')
+    let cand : ArrLayout := { cert := sc, vars, rets }
+    if arrLayoutOk F cand then cand else trivialArrLayout F
 
 end Raw
 
