@@ -15,6 +15,7 @@ import IxCCAiur.BytesPrimLink
 import IxCCAiur.CodecPrimLink
 import IxCCAiur.ContainerPrimLink
 import IxCCAiur.BigNatLower
+import IxCCAiur.BigNatFragment
 import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
 import IxCCAiur.SplitFastpath
@@ -102,10 +103,11 @@ structure CompressionOptions where
   witnessIO : Bool := false
   fastGoldilocksLimbs : Bool := false
   fastGoldilocksAdd : Bool := false
+  bigNatProofFragment : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def CompressionOptions.hasNonDefault (c : CompressionOptions) : Bool :=
-  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO || c.fastGoldilocksLimbs || c.fastGoldilocksAdd
+  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO || c.fastGoldilocksLimbs || c.fastGoldilocksAdd || c.bigNatProofFragment
 
 def CompressionOptions.toLinkConfig (c : CompressionOptions)
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none) :
@@ -192,6 +194,7 @@ structure FrontOptions where
   anfInlineSize : Option Nat := none
   anfInlineRounds : Option Nat := none
   anfMaxSpecs : Option Nat := none
+  bigNatProofFragment : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 /-- What the front half makes of a closure: the ingested program, the
 producer's certificate, and the levels down to Fir. -/
@@ -1658,11 +1661,18 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
           | .error e2 =>
             .error { e2 with message := s!"{e2.message} (standard producer failed with: {e.message})" }
 
+/-- Preserve the original source closure and kernel reading while changing the recheck's table proposals. -/
+private def withFragmentHints (opts : FrontOptions) (input : Recheck.Input) : Recheck.Input :=
+  if opts.bigNatProofFragment then
+    {input with hints := {input.hints with proposals := filterCertifiedProposals input.program.known.pins input.hints.proposals}}
+  else input
+
 /-- Run `produceFir`, canonical relevance check, and `Recheck.runFir` on an ingested
 input, retrying without `retryInline` on failure when `retryInline` is enabled. -/
 def frontOfInput (input : Recheck.Input)
     (noInlineAddrs : List Ixon.Address := [])
     (opts : FrontOptions := {}) : Except String Front := do
+  let input := withFragmentHints opts input
   let baseCfg := applyFrontOptions (Recheck.Config.forInput {} input) input.program noInlineAddrs opts
   let attempt (cfg : Recheck.Config) : Except Recheck.Err Front := do
     let cert ← produceFirAdaptive cfg input opts.inlineAddrs
@@ -3521,7 +3531,7 @@ private def refineFunLocalNatShapes (P : Fir.Program) (cert : Fir.Shape.ShapeCer
 in pattern matches) to `Shape.nat` when their `Src` declaration type is `Nat`, then
 propagate `.nat` to local projections, aliases, join-point parameters, and return shapes.
 Fail-closed gated by `Fir.Shape.check P cert'` (zero TCB expansion). -/
-private def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
+def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
     (cert : Fir.Shape.ShapeCert) : Fir.Shape.ShapeCert × Nat := Id.run do
   let mut constructed : Std.HashSet Src.CId := {}
   for ((_, fd) : Fir.FunId × Fir.Fun) in P.funList do
@@ -3664,6 +3674,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       s!"{shapeDiag}; checked f{root} params=D{desc.params.dataId}, digest=D{desc.digest.dataId}, bytes=D{desc.bytes.dataId}"
   let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched fieldLower).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  BigNatWholeProof.requireFragment compression.bigNatProofFragment PWorkLower cert bigNatPlan
   let diagTail :=
     s!" [fuel-erase: erased={feRes.erasedCount}(peel={feRes.peelCount},pass={feRes.passCount}) {feRes.diag}; " ++
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
@@ -4594,6 +4605,7 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
           | none => []
         sKeys ++ cKeys
       else []
+  let input := withFragmentHints opts input
   let baseCfg0 := applyFrontOptions (Recheck.Config.forInput {} input) p noInlineAddrs opts
   let baseCfg : Recheck.Config := {
     baseCfg0 with
@@ -4833,6 +4845,7 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
       (PBase, shapeAccepted0, false)
   let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched fieldLower).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  BigNatWholeProof.requireFragment compression.bigNatProofFragment PWork cert bigNatPlan
   let gl := GuessLower.applyGuesses src PWork lowered0
   let advice ←
     if gl.resolved.isEmpty then pure none
@@ -4942,6 +4955,7 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
   let (lowered0, bigNatPlan) ← IO.ofExcept <|
     (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched fieldLower).mapError fun e =>
       e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  IO.ofExcept (BigNatWholeProof.requireFragment compression.bigNatProofFragment PWork cert bigNatPlan)
   let t4 ← IO.monoMsNow
   let ptrEqWrapCount := (lowered0.program.functions.filter (·.name.endsWith "_slow")).length
   logStage s!"  stage big-nat-lower: {t4 - t3} ms (fns={lowered0.program.functions.length}, enums={lowered0.program.enums.length}, ptrEqWraps={ptrEqWrapCount})"

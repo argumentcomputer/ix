@@ -212,4 +212,22 @@ theorem programLink_formalKey_of_checks {groups : List (String × List String)}
   rw [callableIndexFast_eq] at hchk
   exact programLink_formalKey hb hex hk hsys (rootFactsOf_of_checks (rootChecksOfB_spec hchk))
 
+/-- The runnable root checks construct a link with the unit result decoded by the public ABI. -/
+theorem programLink_unit_of_checks {groups : List (String × List String)}
+    {cert : CompiledCertOf source entry id} {ex : Aiur.Execution.Export Fp} {entryIdx : ℕ}
+    {key : CertiFri.P3.Wire.Key}
+    {sys : CertiFri.Stark.System CertiFri.P3.Goldilocks CertiFri.P3.Digest}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
+    (hchk : rootChecksOfB cert widths (callableIndexFast (certBytecodeOf cert ex)) entryIdx =
+      true) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+      ∃ L : ProgramLink source entry key sys T entryIdx (tupleArgs (widths := widths))
+        (tupleWords (widths := widths)), L.result = .tuple [] := by
+  rw [callableIndexFast_eq] at hchk
+  exact programLink_formalKey_result hb hex hk hsys (rootFactsOf_of_checks (rootChecksOfB_spec hchk))
+
 end Ix.Cert.ProgramBridge

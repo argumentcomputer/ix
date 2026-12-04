@@ -80,14 +80,10 @@ theorem wellFormedActivation (cert : CompiledCertOf source entry id) :
 
 end CompiledCertOf
 
-/-- **A certificate of `source` at `entry` with the exporter's grouping plan**: the groups
-`exportSelection` chooses, each compiled with the artifact's degree bound, one-chip groups kept
-only when `singletonC2Profitable`, the remaining chips single. Fails closed unless
-`checkPlanCertificate` and `Physical.Prepared.checkDepthPlan` pass. -/
-def buildExportedOf (source : Generic.Source Fp) (entry : String)
-    (groups : List (String × List String)) :
+/-- Construct the depth and grouping certificate using the bytecode from an execution export. -/
+def buildFromExport (source : Generic.Source Fp) (entry : String)
+    (groups : List (String × List String)) (exported : Execution.Export Fp) :
     Except String (Σ id : String → Except String Nat, CompiledCertOf source entry id) := do
-  let exported ← source.exportExecution [entry]
   let specialized ← Generic.specialize source [entry]
   let compiled ← specialized.compileOptimized {}
   let prepared ← Physical.prepare compiled.artifact
@@ -120,6 +116,16 @@ def buildExportedOf (source : Generic.Source Fp) (entry : String)
       throw "buildExportedOf: Physical.Prepared.checkDepthPlan failed"
   else
     throw "buildExportedOf: checkPlanCertificate failed"
+
+/-- **A certificate of `source` at `entry` with the exporter's grouping plan**: the groups
+`exportSelection` chooses, each compiled with the artifact's degree bound, one-chip groups kept
+only when `singletonC2Profitable`, the remaining chips single. Fails closed unless
+`checkPlanCertificate` and `Physical.Prepared.checkDepthPlan` pass. -/
+def buildExportedOf (source : Generic.Source Fp) (entry : String)
+    (groups : List (String × List String)) :
+    Except String (Σ id : String → Except String Nat, CompiledCertOf source entry id) := do
+  let exported ← source.exportExecution [entry]
+  buildFromExport source entry groups exported
 
 /-- The bytecode a certificate numbers callables by: the depth bytecode of the execution
 export `ex`. -/
@@ -186,6 +192,8 @@ theorem buildExportedOf_id {source : Generic.Source Fp} {entry : String}
   · cases h
   rename_i ex hex
   refine ⟨ex, hex, ?_⟩
+  unfold buildFromExport at h
+  simp only [bind, Except.bind] at h
   repeat (split at h <;> (try (cases h; done)))
   all_goals (cases h; rfl)
 

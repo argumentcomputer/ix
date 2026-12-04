@@ -175,12 +175,8 @@ theorem formalKeyOfCertOf_fixedTableSem {source : Aiur.Generic.Source Fp} {entry
   · exact hcom
   · rw [hnone] at hc; cases hc
 
-/-- **The link for the Lean-computed key of a program.** Let `key` be the key
-`formalKeyOfCertOf` computes from the certificate `buildExportedOf` builds, with entry index
-`entryIdx` and pinned system `sys`, and let `T` be the fixed traces of its bytecode. Then `key`
-commits to the root of `T`, and, given the root-message facts at `entryIdx`,
-`ProgramLink source entry key sys T entryIdx argsOf wordsOf` holds. -/
-theorem programLink_formalKey {source : Aiur.Generic.Source Fp} {entry : String}
+/-- The link records the exact public result specified by the certified root message. -/
+theorem programLink_formalKey_result {source : Aiur.Generic.Source Fp} {entry : String}
     {groups : List (String × List String)}
     {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
     {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
@@ -192,7 +188,7 @@ theorem programLink_formalKey {source : Aiur.Generic.Source Fp} {entry : String}
     let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
       (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
     key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
-      Nonempty (ProgramLink source entry key sys T entryIdx argsOf wordsOf) := by
+      ∃ L : ProgramLink source entry key sys T entryIdx argsOf wordsOf, L.result = R.result := by
   intro T
   obtain ⟨hidOk, -, -, fm, hfm, P⟩ := formalKeyOfCertOf_spec hb hex hk
   obtain ⟨fm', hfm', hroot, hfix⟩ := formalKeyOfCertOf_fixedTableSem hk hsys
@@ -235,6 +231,27 @@ theorem programLink_formalKey {source : Aiur.Generic.Source Fp} {entry : String}
     decoded := R.decoded
     rootEncode := R.rootEncode
     shaped := R.shaped
-    ctxEmpty := R.ctxEmpty }⟩⟩
+    ctxEmpty := R.ctxEmpty }, rfl⟩⟩
+
+/-- **The link for the Lean-computed key of a program.** Let `key` be the key
+`formalKeyOfCertOf` computes from the certificate `buildExportedOf` builds, with entry index
+`entryIdx` and pinned system `sys`, and let `T` be the fixed traces of its bytecode. Then `key`
+commits to the root of `T`, and, given the root-message facts at `entryIdx`,
+`ProgramLink source entry key sys T entryIdx argsOf wordsOf` holds. -/
+theorem programLink_formalKey {source : Aiur.Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key} {sys : System Goldilocks Digest}
+    {Pub : Type} {argsOf : Pub → List (SourceValue Fp)} {wordsOf : Pub → List Fp}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) (hsys : key.toPinnedSystem = some sys)
+    (R : RootFactsOf cert (callableIndexOf (certBytecodeOf cert ex)) entryIdx argsOf wordsOf) :
+    let T := Ix.Cert.MultiStark.FixedTables.fixedTrace sys
+      (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T] ∧
+      Nonempty (ProgramLink source entry key sys T entryIdx argsOf wordsOf) := by
+  obtain ⟨hroot, link, _⟩ := programLink_formalKey_result hb hex hk hsys R
+  exact ⟨hroot, ⟨link⟩⟩
 
 end Ix.Cert.ProgramBridge

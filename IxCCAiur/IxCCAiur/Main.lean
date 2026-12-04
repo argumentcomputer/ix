@@ -39,6 +39,7 @@ structure Options where
   fieldLower : Bool := false
   fastGoldilocksLimbs : Bool := false
   fastGoldilocksAdd : Bool := false
+  bigNatProofFragment : Bool := false
   recursiveEntry : Bool := false
   aggrEntry? : Option AggrStreamABI.Entry := none
   paramsEntry : Bool := false
@@ -78,6 +79,7 @@ structure Options where
 def Options.compression (o : Options) : Driver.CompressionOptions :=
   { fastGoldilocksLimbs := o.fastGoldilocksLimbs
     fastGoldilocksAdd := o.fastGoldilocksAdd
+    bigNatProofFragment := o.bigNatProofFragment
     entryName := o.entryName
     assertOk := o.assertOk
     emulateGoldilocks := o.emulateGoldilocks
@@ -87,7 +89,7 @@ def Options.compression (o : Options) : Driver.CompressionOptions :=
 def usage : String :=
   "usage: ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] \
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
-[--exec] [--typed] [--inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] \
+[--exec] [--typed] [--inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
 [--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
@@ -138,6 +140,7 @@ def parse : List String → Options → Except String Options
   | "--partial-eval" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := false }
   | "--partial-eval-targeted" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := true }
   | "--no-partial-eval" :: rest, o => parse rest { o with partialEval := false, partialEvalTargeted := false }
+  | "--bignat-proof-fragment" :: rest, o => parse rest { o with bigNatProofFragment := true }
   | "--goldilocks-limb-add" :: rest, o => parse rest { o with fastGoldilocksAdd := true }
   | "--goldilocks-limb-fast" :: rest, o => parse rest { o with fastGoldilocksLimbs := true }
   | "--field-lower" :: rest, o => parse rest { o with fieldLower := true }
@@ -249,7 +252,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (equationsBytes? : Option ByteArray) (roots : List String) (exportIdx : Nat)
     (entry : String) (args : List Nat) (compiled : Driver.Compiled)
     (compileMs : Nat) (showStats : Bool) (paramsEntry : Bool := false) (recursiveEntry : Bool := false)
-    (aggrEntry? : Option AggrStreamABI.Entry := none) : IO Unit := do
+    (aggrEntry? : Option AggrStreamABI.Entry := none) (bigNatProofFragment : Bool := false) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -261,6 +264,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pin := Driver.pinJson closureBytes equationsBytes? roots exportIdx entry args compiled
   let pin := if paramsEntry then pin.setObjVal! "params_entry" true else pin
   let pin := if recursiveEntry then pin.setObjVal! "recursive_entry" true else pin
+  let pin := if bigNatProofFragment then pin.setObjVal! "bignat_proof_fragment" true else pin
   let pin := match aggrEntry? with
     | some .envelope => pin.setObjVal! "aggregation_envelope_version" 1
     | some .rangeLeaf => pin.setObjVal! "aggregation_range_shape" 10
@@ -353,6 +357,8 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       pure (res.lowered, none, res.shapeAccepted, res.entry, res.exportRep,
         res.resolvedGroups, res.aliasSpec?, res.fuelErase, res.deadFieldsErased, res.splitFastpathArms,
         res.bigNatPlan, res.firWork, res.shapeDiag)
+  if o.bigNatProofFragment then
+    IO.println "big-nat: checked whole-program proof fragment"
   if o.fuelErase then
     let diagSuffix := if feRes.diag.isEmpty then "" else s!" [{feRes.diag}]"
     IO.println s!"fuel-erase: erased {feRes.erasedCount} (peel {feRes.peelCount}, \
@@ -448,7 +454,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 entry
-      (o.args.getD []) compiled elapsed o.stats
+      (o.args.getD []) compiled elapsed o.stats (bigNatProofFragment := o.bigNatProofFragment)
   else if o.stats then
     let start ← IO.monoMsNow
     let (chips, chosenMaxDeg) ← IO.ofExcept (Driver.typedChipStatsForField o.field lowered 0 sched
@@ -498,6 +504,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         (if o.recursiveEntry then some front.input.env else none)
         (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf))
       pure (linked, none, linked.firWork)
+  if o.bigNatProofFragment then
+    IO.println "big-nat: checked whole-program proof fragment"
   if o.fuelErase then
     let diagSuffix := if linked.fuelErase.diag.isEmpty then "" else s!" [{linked.fuelErase.diag}]"
     IO.println s!"fuel-erase: erased {linked.fuelErase.erasedCount} (peel {linked.fuelErase.peelCount}, \
@@ -600,7 +608,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
     writePackageAndPin path closureBytes equationsBytes? front.input.names 0 linked.entry
-      (o.args.getD []) compiled elapsed o.stats o.paramsEntry o.recursiveEntry o.aggrEntry?
+      (o.args.getD []) compiled elapsed o.stats o.paramsEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment
     writeDemandAdvice path front linked.firWork linked.lowered.program.functions linked.entry compiled
   else if o.stats then
     let start ← IO.monoMsNow
@@ -655,6 +663,7 @@ def run (o : Options) : IO UInt32 := do
     anfInlineSize := o.anfInlineSize
     anfInlineRounds := o.anfInlineRounds
     anfMaxSpecs := o.anfMaxSpecs
+    bigNatProofFragment := o.bigNatProofFragment
   }
   let limits := Driver.admissionLimitsFor o.maxIxeBytes
   let start ← IO.monoMsNow
