@@ -2,6 +2,7 @@ import IxCC.Src.Lazify
 import IxCC.Src.Proof.NatMap
 import IxCC.Src.Proof.Mono
 import IxCC.Src.Readback
+import IxCC.Sem.Simulation
 
 /-! # What `Src.Lazify` changes: only application modes
 
@@ -2833,5 +2834,627 @@ theorem run_lazify_forward_nullary (p : Program) (keys : List TermKey)
 end Lazify
 
 end Forward
+
+/-! ## Backward simulation and refinement for mode lazification (`S2-1`) -/
+
+section Backward
+
+open IxCC.Sem (Result Behaviour ClockMono Sim Resource later behaviour)
+
+private theorem result_ofOption_ne_resource {α : Type} (o : Option α) (fl : Resource) :
+    Result.ofOption o ≠ .resource fl := by
+  cases o <;> simp [Result.ofOption]
+
+private theorem result_bind_ne_resource {α β : Type} {r : Result α} {f : α → Result β}
+    {fl : Resource} (hr : r ≠ .resource fl) (hf : ∀ a, f a ≠ .resource fl) :
+    r.bind f ≠ .resource fl := by
+  cases r with
+  | ok a => exact hf a
+  | timeout | trap | stuck => simp [Result.bind]
+  | resource fl' =>
+    intro h
+    simp only [Result.bind, Result.resource.injEq] at h
+    exact hr (congrArg Result.resource h)
+
+private theorem later_ne_resource {α : Type} {k : Nat} {f : Nat → Result α} {fl : Resource}
+    (hf : ∀ j < k, f j ≠ .resource fl) : later k f ≠ .resource fl := by
+  cases k with
+  | zero => simp [later]
+  | succ j => exact hf j (Nat.lt_succ_self j)
+
+private theorem boolValue_ne_resource (p : Program) (b : Bool) (fl : Resource) :
+    p.boolValue b ≠ .resource fl := by
+  unfold Program.boolValue
+  cases (if b then p.known.boolTrue else p.known.boolFalse) <;> simp
+
+private theorem projectField_ne_resource (p : Program) (s i : Nat) (v : Value) (fl : Resource) :
+    p.projectField s i v ≠ .resource fl := by
+  unfold Program.projectField
+  split
+  · split
+    · split
+      · exact result_ofOption_ne_resource _ fl
+      · simp
+    · simp
+  · simp
+
+private theorem ctorResult_ne_resource (p : Program) (c : CId) (ls : Levels) (ps : List Slot)
+    (fs : List Value) (fl : Resource) : ctorResult p c ls ps fs ≠ .resource fl := by
+  unfold ctorResult
+  split
+  · simp
+  · split
+    · split <;> simp
+    · simp
+
+private theorem primValue_ne_resource (p : Program) (op : PrimOp) (vs : List Value)
+    (fl : Resource) : primValue p op vs ≠ .resource fl := by
+  unfold primValue
+  split
+  · split
+    · simp
+    · exact boolValue_ne_resource p _ fl
+    · simp
+  · simp
+
+private theorem wordResult_ne_resource (p : Program) (r : WordResult) (fl : Resource) :
+    p.wordResult r ≠ .resource fl := by
+  cases r with
+  | word _ _ => exact result_ofOption_ne_resource _ fl
+  | nat _ => simp [Program.wordResult]
+  | dec _ => simp [Program.wordResult]
+
+private theorem wordValue_ne_resource (p : Program) (w : Width) (op : WordOp) (vs : List Value)
+    (fl : Resource) : p.wordValue w op vs ≠ .resource fl := by
+  unfold Program.wordValue
+  split
+  · split
+    · simp
+    · dsimp only
+      split
+      · exact wordResult_ne_resource p _ fl
+      · simp
+  · split
+    · simp
+    · split
+      · exact wordResult_ne_resource p _ fl
+      · simp
+  · simp
+
+private theorem arrayValue_ne_resource (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot)
+    (vs : List Value) (fl : Resource) : p.arrayValue op ls sα vs ≠ .resource fl := by
+  unfold Program.arrayValue
+  split
+  · simp
+  · split <;> first
+      | exact result_ofOption_ne_resource _ fl
+      | (split <;> first | exact result_ofOption_ne_resource _ fl | simp)
+      | simp
+
+private theorem limbValue_ne_resource (p : Program) (op : LimbOp) (vs : List Value)
+    (fl : Resource) : p.limbValue op vs ≠ .resource fl := by
+  unfold Program.limbValue
+  split
+  · split
+    · simp
+    · split
+      · exact result_ofOption_ne_resource _ fl
+      · simp
+  · split
+    · simp
+    · split
+      · exact result_ofOption_ne_resource _ fl
+      · simp
+  · dsimp only
+    split
+    · split
+      · split
+        · exact result_ofOption_ne_resource _ fl
+        · simp
+      · simp
+    · split
+      · split
+        · exact result_ofOption_ne_resource _ fl
+        · simp
+      · simp
+    · split
+      · split
+        · exact result_ofOption_ne_resource _ fl
+        · simp
+      · simp
+    · simp
+  · simp
+
+private structure NoResourceAt (p : Program) (k : Nat) : Prop where
+  eval : ∀ ls ρ t fl, eval p k ls ρ t ≠ .resource fl
+  apply : ∀ f s fl, apply p k f s ≠ .resource fl
+  applyAll : ∀ f ss fl, applyAll p k f ss ≠ .resource fl
+  fire : ∀ h ls args fl, fire p k h ls args ≠ .resource fl
+  force : ∀ s fl, force p k s ≠ .resource fl
+  forceAll : ∀ ss fl, forceAll p k ss ≠ .resource fl
+  evalConst : ∀ ls c fl, evalConst p k ls c ≠ .resource fl
+
+private theorem noResourceAt (p : Program) : ∀ k, NoResourceAt p k := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | _ k ih =>
+    have hforce : ∀ s fl, force p k s ≠ .resource fl := fun s fl => by
+      cases s with
+      | val v => rw [force_val]; simp
+      | name t ρ ls =>
+        rw [force_name]
+        exact later_ne_resource fun j hj => (ih j hj).eval ls ρ t fl
+    have hforceAll : ∀ ss fl, forceAll p k ss ≠ .resource fl := by
+      intro ss
+      induction ss with
+      | nil => intro fl; rw [forceAll_nil]; simp
+      | cons s rest ihs =>
+        intro fl
+        rw [forceAll_cons]
+        exact result_bind_ne_resource (hforce s fl) fun _ =>
+          result_bind_ne_resource (ihs fl) fun _ => by simp
+    have hrecChosen : ∀ j (hj : j < k) ls kind ind np maj idx args fl,
+        recChosen p j ls kind ind np maj idx args ≠ .resource fl := by
+      intro j hj ls kind ind np maj idx args fl
+      cases kind with
+      | empty => simp [recChosen]
+      | ordinary =>
+        simp only [recChosen]
+        exact result_bind_ne_resource ((ih j hj).force _ fl) fun _ =>
+          result_ofOption_ne_resource _ fl
+      | subsingleton _ _ => simp [recChosen]
+    have hfire : ∀ h ls args fl, fire p k h ls args ≠ .resource fl := fun h ls args fl => by
+      cases h with
+      | ctor c =>
+        rw [fire_ctor]
+        cases p.decl? c with
+        | none => simp
+        | some d =>
+          cases d with
+          | ctor _ _ _ _ np _ _ =>
+            exact result_bind_ne_resource (hforceAll _ fl) fun fs =>
+              ctorResult_ne_resource p c ls _ fs fl
+          | _ => simp
+      | quotMk c =>
+        rw [fire_quotMk]
+        match args with
+        | [_, _, a] => exact result_bind_ne_resource (hforce a fl) fun _ => by simp
+        | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp
+      | quotLift c =>
+        rw [fire_quotLift]
+        refine later_ne_resource fun j hj => ?_
+        match args with
+        | [_, _, _, f, _, q] =>
+          refine result_bind_ne_resource ((ih j hj).force q fl) fun qv => ?_
+          match qv with
+          | .con c' _ _ [a] =>
+            dsimp only
+            split
+            · exact result_bind_ne_resource ((ih j hj).force f fl) fun fv =>
+                (ih j hj).apply fv (.val a) fl
+            · simp
+          | .con _ _ _ [] | .con _ _ _ (_ :: _ :: _) | .lit _ | .str _ | .clo .. | .pap ..
+          | .irr .. => simp
+        | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | [_, _, _, _, _]
+        | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ => simp
+      | recr r =>
+        rw [fire_recr]
+        refine later_ne_resource fun j hj => ?_
+        cases p.decl? r with
+        | none => simp
+        | some d =>
+          cases d with
+          | recr _ _ _ np nmot nmin ni ind rules _ =>
+            cases (p.table.recKindOf r).map (·.atLevels ls) with
+            | none => simp
+            | some kind =>
+              refine result_bind_ne_resource (hrecChosen j hj ls kind ind np _ _ args fl) fun pr => ?_
+              dsimp only
+              cases rules[pr.1]? with
+              | none => simp
+              | some rule =>
+                dsimp only
+                cases peelLams _ rule.rhs with
+                | none => simp
+                | some body => exact (ih j hj).eval ls _ body fl
+          | _ => cases (p.table.recKindOf r).map (·.atLevels ls) <;> simp
+      | cases c =>
+        rw [fire_cases]
+        refine later_ne_resource fun j hj => ?_
+        cases p.table.resolveOf c with
+        | none => simp
+        | some res =>
+          cases res with
+          | case r =>
+            dsimp only
+            cases p.decl? r with
+            | none => simp
+            | some d =>
+              cases d with
+              | recr _ _ _ np _ _ ni ind _ _ =>
+                cases (p.table.recKindOf r).map (·.atLevels ls) with
+                | none => simp
+                | some kind =>
+                  refine result_bind_ne_resource (hrecChosen j hj ls kind ind np _ _ args fl)
+                    fun pr => ?_
+                  exact result_bind_ne_resource ((ih j hj).force _ fl) fun minor =>
+                    (ih j hj).applyAll minor pr.2 fl
+              | _ => cases (p.table.recKindOf r).map (·.atLevels ls) <;> simp
+          | _ => simp
+      | prim op =>
+        rw [fire_prim]
+        exact result_bind_ne_resource (hforceAll args fl) fun vs =>
+          primValue_ne_resource p op vs fl
+      | word w op =>
+        rw [fire_word]
+        exact result_bind_ne_resource (hforceAll args fl) fun vs =>
+          wordValue_ne_resource p w op vs fl
+      | array op =>
+        rw [fire_array]
+        cases Program.arrayForceSlots op args with
+        | none => simp
+        | some pr =>
+          exact result_bind_ne_resource (hforceAll pr.2 fl) fun vs =>
+            arrayValue_ne_resource p op ls pr.1 vs fl
+      | limb op =>
+        rw [fire_limb]
+        cases Program.limbForceSlots op args with
+        | none => simp
+        | some toForce =>
+          exact result_bind_ne_resource (hforceAll toForce fl) fun vs =>
+            limbValue_ne_resource p op vs fl
+    have hhead : ∀ ls h fl, headValue p k ls h ≠ .resource fl := fun ls h fl => by
+      rw [headValue_eq]
+      split
+      · exact hfire h ls [] fl
+      · simp
+    have happly : ∀ f s fl, apply p k f s ≠ .resource fl := fun f s fl => by
+      cases f with
+      | clo b d body ρ ls =>
+        rw [apply_clo]
+        split
+        · exact later_ne_resource fun j hj => (ih j hj).eval ls (s :: ρ) body fl
+        · simp
+      | pap h ls args =>
+        rw [apply_pap]
+        split
+        · exact hfire h ls _ fl
+        · split <;> simp
+      | _ =>
+        rw [apply_other p k _ s (by intros; nofun) (by intros; nofun)]
+        simp
+    have happlyAll : ∀ f ss fl, applyAll p k f ss ≠ .resource fl := by
+      intro f ss
+      induction ss generalizing f with
+      | nil => intro fl; rw [applyAll_nil]; simp
+      | cons s rest ihs =>
+        intro fl
+        rw [applyAll_cons]
+        exact result_bind_ne_resource (happly f s fl) fun v => ihs v fl
+    have hevalConst : ∀ ls c fl, evalConst p k ls c ≠ .resource fl := fun ls c fl => by
+      rw [evalConst_eq]
+      cases p.table.resolveOf c with
+      | some res =>
+        cases res with
+        | prim op => exact hhead ls _ fl
+        | word w op _ => exact hhead ls _ fl
+        | array op _ => exact hhead ls _ fl
+        | limb op _ => exact hhead ls _ fl
+        | case _ => exact hhead ls _ fl
+        | csimp g vs _ => exact later_ne_resource fun j hj => (ih j hj).eval ls [] (.const g vs) fl
+        | eqn _ body => exact later_ne_resource fun j hj => (ih j hj).eval ls [] body fl
+      | none =>
+        dsimp only
+        cases p.decl? c with
+        | none => simp
+        | some d =>
+          cases d with
+          | ctor _ _ _ _ _ _ _ => exact hhead ls _ fl
+          | recr _ _ _ _ _ _ _ _ _ _ => exact hhead ls _ fl
+          | quot kind _ _ =>
+            cases kind with
+            | ctor => exact hhead ls _ fl
+            | lift => exact hhead ls _ fl
+            | _ => simp
+          | defn kind safety _ _ v =>
+            cases kind <;> cases safety <;> try simp
+            · exact later_ne_resource fun j hj => (ih j hj).eval ls [] v fl
+            · split
+              · exact later_ne_resource fun j hj => (ih j hj).eval ls [] v fl
+              · simp
+          | _ => simp
+    have heval : ∀ ls ρ t fl, eval p k ls ρ t ≠ .resource fl := by
+      intro ls ρ t
+      induction t generalizing ρ with
+      | var i =>
+        intro fl; rw [eval_var]
+        cases ρ[i]? with
+        | none => simp
+        | some s => exact hforce s fl
+      | sort _ => intro fl; rw [eval_sort]; simp
+      | pi _ _ _ _ _ => intro fl; rw [eval_pi]; simp
+      | natLit _ => intro fl; rw [eval_natLit]; simp
+      | strLit _ => intro fl; rw [eval_strLit]; simp
+      | lam _ _ _ _ _ => intro fl; rw [eval_lam]; simp
+      | const c us => intro fl; rw [eval_const]; exact hevalConst _ c fl
+      | proj s i e ihe =>
+        intro fl; rw [eval_proj]
+        exact result_bind_ne_resource (ihe ρ fl) fun v => projectField_ne_resource p s i v fl
+      | letE _ _ _ _ v body _ ihv ihb =>
+        intro fl; rw [eval_letE]
+        split
+        · exact ihb _ fl
+        · exact result_bind_ne_resource (ihv ρ fl) fun x => ihb (.val x :: ρ) fl
+      | app f a m r ihf iha =>
+        intro fl; rw [eval_app]
+        refine result_bind_ne_resource (ihf ρ fl) fun fv => ?_
+        split
+        · exact happly fv _ fl
+        · cases m with
+          | strict => exact result_bind_ne_resource (iha ρ fl) fun x => happly fv (.val x) fl
+          | byName => exact happly fv _ fl
+    exact ⟨heval, happly, happlyAll, hfire, hforce, hforceAll, hevalConst⟩
+
+/-- `Src.eval` never produces a `.resource` failure. -/
+theorem eval_ne_resource (p : Program) (k : Nat) (ls : Levels) (ρ : Env) (t : Term)
+    (fl : Resource) : eval p k ls ρ t ≠ .resource fl :=
+  (noResourceAt p k).eval ls ρ t fl
+
+/-- `Src.run` never produces a `.resource` failure. -/
+theorem run_ne_resource (p : Program) (k : Nat) (root : CId) (xs : List Value)
+    (fl : Resource) : run p k root xs ≠ .resource fl := by
+  rw [run_eq]
+  exact result_bind_ne_resource ((noResourceAt p k).evalConst [] root fl) fun f =>
+    (noResourceAt p k).applyAll f (xs.map .val) fl
+
+private theorem eval_ok_unique {q : Program} {k₁ k₂ : Nat} {ls : Levels} {ρ : Env} {t : Term}
+    {v₁ v₂ : Value} (h₁ : eval q k₁ ls ρ t = .ok v₁) (h₂ : eval q k₂ ls ρ t = .ok v₂) :
+    v₁ = v₂ := by
+  have heq := (eval_mono q ls ρ t).eq_of_ne_timeout (k := k₁) (k' := k₂)
+    (by rw [h₁]; simp) (by rw [h₂]; simp)
+  rw [h₁, h₂] at heq
+  exact Result.ok.inj heq
+
+private theorem run_ok_unique {q : Program} {k₁ k₂ : Nat} {root : CId} {xs : List Value}
+    {v₁ v₂ : Value} (h₁ : run q k₁ root xs = .ok v₁) (h₂ : run q k₂ root xs = .ok v₂) :
+    v₁ = v₂ := by
+  have heq := (run_mono q root xs).eq_of_ne_timeout (k := k₁) (k' := k₂)
+    (by rw [h₁]; simp) (by rw [h₂]; simp)
+  rw [h₁, h₂] at heq
+  exact Result.ok.inj heq
+
+/-- **Term-level backward agreement on terminating inputs (`eval_modeEq_backward_of_terminates`)**:
+when both the pre-lazify term `t` and its lazified counterpart `t'` terminate, their values are
+`ValModeEq`-related and agree on every `readback` (including `readbackAll`). -/
+theorem eval_modeEq_backward_of_terminates {p q : Program} (hPQ : Program.ModeLazifies p q)
+    {k k' : Nat} {ls : Levels} {ρ ρ' : Env} {t t' : Term} {v v' : Value}
+    (hρ : SlotsModeEq p q ρ ρ') (ht : Term.ModeLazifies t t')
+    (he : eval p k ls ρ t = .ok v) (he' : eval q k' ls ρ' t' = .ok v') :
+    ValModeEq p q v v' ∧ ∀ keep, readback p keep v = readback q keep v' := by
+  obtain ⟨k'', v'', he'', hsim⟩ := eval_modeEq_forward hPQ hρ ht he
+  have hvEq : v'' = v' := eval_ok_unique he'' he'
+  subst hvEq
+  exact ⟨hsim, fun keep => hsim.readback_eq hPQ keep⟩
+
+/-- **Term-level backward simulation (`eval_modeEq_backward`)**:
+if the lazified term `t'` evaluates to `.ok v'`, then the pre-lazify term `t` either evaluates to a
+`ValModeEq`-related value `v` (with identical `readback` for every `keep`), or gets stuck, traps,
+or diverges (e.g. on an unused strict argument that lazification suspended). -/
+theorem eval_modeEq_backward {p q : Program} (hPQ : Program.ModeLazifies p q)
+    {k' : Nat} {ls : Levels} {ρ ρ' : Env} {t t' : Term} {v' : Value}
+    (hρ : SlotsModeEq p q ρ ρ') (ht : Term.ModeLazifies t t')
+    (he' : eval q k' ls ρ' t' = .ok v') :
+    (∃ k v, eval p k ls ρ t = .ok v ∧ ValModeEq p q v v' ∧
+      ∀ keep, readback p keep v = readback q keep v') ∨
+    (∃ k, eval p k ls ρ t = .stuck) ∨
+    (∃ k, eval p k ls ρ t = .trap) ∨
+    (∀ k, eval p k ls ρ t = .timeout) := by
+  by_cases hex : ∃ k, eval p k ls ρ t ≠ .timeout
+  · obtain ⟨k, hk⟩ := hex
+    cases he : eval p k ls ρ t with
+    | ok v =>
+      obtain ⟨hsim, hrb⟩ := eval_modeEq_backward_of_terminates hPQ hρ ht he he'
+      exact .inl ⟨k, v, he, hsim, hrb⟩
+    | stuck => exact .inr (.inl ⟨k, he⟩)
+    | trap => exact .inr (.inr (.inl ⟨k, he⟩))
+    | timeout => exact absurd he hk
+    | resource fl => exact absurd he (eval_ne_resource p k ls ρ t fl)
+  · exact .inr (.inr (.inr fun k => Classical.byContradiction fun hk => hex ⟨k, hk⟩))
+
+/-- **Program-level backward agreement on terminating inputs (`run_modeEq_backward_of_terminates`)**:
+when both `p` and its lazified counterpart `q` terminate on `(root, xs)`, their results are
+`ValModeEq`-related and agree on `readbackAll` (and every `readback`). -/
+theorem run_modeEq_backward_of_terminates {p q : Program} (hPQ : Program.ModeLazifies p q)
+    {k k' : Nat} {root : CId} {xs : List Value} {v v' : Value}
+    (hrun : run p k root xs = .ok v) (hrun' : run q k' root xs = .ok v') :
+    ValModeEq p q v v' ∧ readbackAll p v = readbackAll q v' ∧
+      ∀ keep, readback p keep v = readback q keep v' := by
+  obtain ⟨k'', v'', hrun'', hsim⟩ := run_modeEq_forward hPQ hrun
+  have hvEq : v'' = v' := run_ok_unique hrun'' hrun'
+  subst hvEq
+  exact ⟨hsim, hsim.readbackAll_eq hPQ, fun keep => hsim.readback_eq hPQ keep⟩
+
+/-- **Program-level backward simulation (`run_modeEq_backward`)**:
+if `run q k' root xs = .ok v'` in a lazified program `q`, then `run p` either terminates with a
+`ValModeEq`-related value (same `readbackAll`), or gets stuck, traps, or diverges (e.g. on an
+unused strict argument). -/
+theorem run_modeEq_backward {p q : Program} (hPQ : Program.ModeLazifies p q)
+    {k' : Nat} {root : CId} {xs : List Value} {v' : Value}
+    (hrun' : run q k' root xs = .ok v') :
+    (∃ k v, run p k root xs = .ok v ∧ ValModeEq p q v v' ∧
+      readbackAll p v = readbackAll q v') ∨
+    (∃ k, run p k root xs = .stuck) ∨
+    (∃ k, run p k root xs = .trap) ∨
+    (∀ k, run p k root xs = .timeout) := by
+  by_cases hex : ∃ k, run p k root xs ≠ .timeout
+  · obtain ⟨k, hk⟩ := hex
+    cases hr : run p k root xs with
+    | ok v =>
+      obtain ⟨hsim, hrb, _⟩ := run_modeEq_backward_of_terminates hPQ hr hrun'
+      exact .inl ⟨k, v, hr, hsim, hrb⟩
+    | stuck => exact .inr (.inl ⟨k, hr⟩)
+    | trap => exact .inr (.inr (.inl ⟨k, hr⟩))
+    | timeout => exact absurd hr hk
+    | resource fl => exact absurd hr (run_ne_resource p k root xs fl)
+  · exact .inr (.inr (.inr fun k => Classical.byContradiction fun hk => hex ⟨k, hk⟩))
+
+/-- Input predicate for exact `Sem.Sim` / `Behaviour.Refines` under strict-to-byName lazification:
+the pre-lazify program `p` either terminates or gets stuck on `(root, xs)` (ruling out unused
+strict arguments that diverge or trap in `p` while being skipped by `.byName` in `q`). -/
+def TerminatesOrStuck (p : Program) (root : CId) (xs : List Value) : Prop :=
+  (∃ k v, run p k root xs = .ok v) ∨ (∃ k, run p k root xs = .stuck)
+
+/-- **Clocked simulation (`Sem.Sim`) for monotone mode lazification** on every input where `p`
+terminates or gets stuck. -/
+theorem run_modeEq_sim {p q : Program} (hPQ : Program.ModeLazifies p q)
+    {root : CId} {xs : List Value} (htos : TerminatesOrStuck p root xs) :
+    ∃ f : Nat → Nat,
+      Sim (ValModeEq p q) f (fun k => run p k root xs) (fun k => run q k root xs) := by
+  rcases htos with ⟨k₀, v₀, hok⟩ | ⟨k₀, hst⟩
+  · refine ⟨fun _ => k₀, ?_, ?_⟩
+    · intro k hk
+      have heq : run p k root xs = .ok v₀ := by
+        have h := (run_mono p root xs).eq_of_ne_timeout (k := k) (k' := k₀) hk (by rw [hok]; simp)
+        exact h.trans hok
+      rw [heq]
+      obtain ⟨k', v', hrun', hsim⟩ := run_modeEq_forward hPQ hok
+      exact ⟨k', by rw [hrun']; exact .ok hsim⟩
+    · intro _ ht
+      rw [hok] at ht
+      cases ht
+  · refine ⟨fun _ => k₀, ?_, ?_⟩
+    · intro k hk
+      have heq : run p k root xs = .stuck := by
+        have h := (run_mono p root xs).eq_of_ne_timeout (k := k) (k' := k₀) hk (by rw [hst]; simp)
+        exact h.trans hst
+      rw [heq]
+      exact ⟨0, .stuck⟩
+    · intro _ ht
+      rw [hst] at ht
+      cases ht
+
+/-- **Behaviour refinement (`Sem.Behaviour.Refines`) for monotone mode lazification** on every
+input where `p` terminates or gets stuck. -/
+theorem run_modeEq_refines {p q : Program} (hPQ : Program.ModeLazifies p q)
+    {root : CId} {xs : List Value} (htos : TerminatesOrStuck p root xs) :
+    Behaviour.Refines (ValModeEq p q)
+      (behaviour fun k => run p k root xs)
+      (behaviour fun k => run q k root xs) := by
+  obtain ⟨_, hsim⟩ := run_modeEq_sim hPQ htos
+  exact hsim.refines (run_mono p root xs) (run_mono q root xs)
+
+/-- **Observable behaviour refinement (`Sem.Behaviour.Refines Eq`)** for any observation functions
+`obs₁, obs₂` agreeing on `ValModeEq` values. -/
+theorem run_modeEq_refines_obs {p q : Program} (hPQ : Program.ModeLazifies p q)
+    {root : CId} {xs : List Value} {α : Type} {obs₁ obs₂ : Value → α}
+    (hobs : ∀ v v', ValModeEq p q v v' → obs₁ v = obs₂ v')
+    (htos : TerminatesOrStuck p root xs) :
+    Behaviour.Refines Eq
+      (behaviour fun k => (run p k root xs).map obs₁)
+      (behaviour fun k => (run q k root xs).map obs₂) := by
+  obtain ⟨f, hsim⟩ := run_modeEq_sim hPQ htos
+  have hsimObs : Sim Eq f (fun k => (run p k root xs).map obs₁)
+      (fun k => (run q k root xs).map obs₂) :=
+    { forward := fun k hk => by
+        have hk' : run p k root xs ≠ .timeout := fun h =>
+          hk (by simp [h, Result.map, Result.bind])
+        obtain ⟨k', hr⟩ := hsim.forward k hk'
+        refine ⟨k', ?_⟩
+        generalize run p k root xs = r₁ at hr hk'
+        generalize run q k' root xs = r₂ at hr
+        cases hr with
+        | ok hv => exact .ok (hobs _ _ hv)
+        | timeout => exact absurd rfl hk'
+        | trap => exact .trap
+        | stuck => exact .stuck
+        | resource fl => exact .resource fl
+      timeout := fun k ht => by
+        have ht' : run p (f k) root xs = .timeout := by
+          cases h : run p (f k) root xs <;> simp_all [Result.map, Result.bind]
+        rcases hsim.timeout k ht' with h | ⟨fl, h⟩
+        · exact .inl (by simp [h, Result.map, Result.bind])
+        · exact .inr ⟨fl, by simp [h, Result.map, Result.bind]⟩ }
+  have hmapMono : ∀ {τ υ : Type} (c : Nat → Result τ) (_ : ClockMono c) (g : τ → υ),
+      ClockMono (fun k => (c k).map g) := fun c hm g k k' hle hne => by
+    have hne' : c k ≠ .timeout := fun h => hne (by simp [h, Result.map, Result.bind])
+    dsimp only
+    rw [hm hle hne']
+  exact hsimObs.refines
+    (hmapMono _ (run_mono p root xs) obs₁)
+    (hmapMono _ (run_mono q root xs) obs₂)
+
+namespace Lazify
+
+/-- **Backward agreement of `Lazify.run` on terminating inputs**: if both `p` and
+`Lazify.run p keys` terminate on `(root, xs)`, their results are `ValModeEq`-related and agree
+on `readbackAll` (and every `readback`). -/
+theorem run_lazify_backward_of_terminates (p : Program) (keys : List TermKey)
+    {k k' : Nat} {root : CId} {xs : List Value} {v v' : Value}
+    (hrun : Src.run p k root xs = .ok v)
+    (hrun' : Src.run (Lazify.run p keys) k' root xs = .ok v') :
+    ValModeEq p (Lazify.run p keys) v v' ∧
+      readbackAll p v = readbackAll (Lazify.run p keys) v' ∧
+      ∀ keep, readback p keep v = readback (Lazify.run p keys) keep v' :=
+  run_modeEq_backward_of_terminates (run_modeLazifies p keys) hrun hrun'
+
+/-- **Backward simulation of `Lazify.run`**: if `Lazify.run p keys` returns `.ok v'`, then `p`
+either returns a `ValModeEq`-related value with equal `readbackAll`, or gets stuck, traps, or
+diverges (e.g. on an unused strict argument). -/
+theorem run_lazify_backward (p : Program) (keys : List TermKey)
+    {k' : Nat} {root : CId} {xs : List Value} {v' : Value}
+    (hrun' : Src.run (Lazify.run p keys) k' root xs = .ok v') :
+    (∃ k v, Src.run p k root xs = .ok v ∧
+      ValModeEq p (Lazify.run p keys) v v' ∧
+      readbackAll p v = readbackAll (Lazify.run p keys) v') ∨
+    (∃ k, Src.run p k root xs = .stuck) ∨
+    (∃ k, Src.run p k root xs = .trap) ∨
+    (∀ k, Src.run p k root xs = .timeout) :=
+  run_modeEq_backward (run_modeLazifies p keys) hrun'
+
+/-- **Clocked simulation (`Sem.Sim`) of `Lazify.run`** on inputs where `p` terminates or gets
+stuck. -/
+theorem run_lazify_sim (p : Program) (keys : List TermKey)
+    {root : CId} {xs : List Value} (htos : TerminatesOrStuck p root xs) :
+    ∃ f : Nat → Nat,
+      Sim (ValModeEq p (Lazify.run p keys)) f
+        (fun k => Src.run p k root xs)
+        (fun k => Src.run (Lazify.run p keys) k root xs) :=
+  run_modeEq_sim (run_modeLazifies p keys) htos
+
+/-- **Behaviour refinement (`Sem.Behaviour.Refines`) of `Lazify.run`** on inputs where `p`
+terminates or gets stuck. -/
+theorem run_lazify_refines (p : Program) (keys : List TermKey)
+    {root : CId} {xs : List Value} (htos : TerminatesOrStuck p root xs) :
+    Behaviour.Refines (ValModeEq p (Lazify.run p keys))
+      (behaviour fun k => Src.run p k root xs)
+      (behaviour fun k => Src.run (Lazify.run p keys) k root xs) :=
+  run_modeEq_refines (run_modeLazifies p keys) htos
+
+/-- Alias for `run_lazify_refines` (`S2-1`). -/
+abbrev run_refines := @run_lazify_refines
+
+/-- **Observable behaviour refinement (`Sem.Behaviour.Refines Eq`) of `Lazify.run`** for any
+`readback` field-retention predicate `keep` (in particular `readbackAll`). -/
+theorem run_lazify_refines_obs (p : Program) (keys : List TermKey)
+    (keep : CId → Levels → Nat → Bool) {root : CId} {xs : List Value}
+    (htos : TerminatesOrStuck p root xs) :
+    Behaviour.Refines Eq
+      (behaviour fun k => (Src.run p k root xs).map (readback p keep))
+      (behaviour fun k => (Src.run (Lazify.run p keys) k root xs).map (readback (Lazify.run p keys) keep)) :=
+  run_modeEq_refines_obs (run_modeLazifies p keys)
+    (fun _ _ h => h.readback_eq (run_modeLazifies p keys) keep) htos
+
+/-- **Observable behaviour refinement (`Sem.Behaviour.Refines Eq`) of `Lazify.run`** under
+`readbackAll`. -/
+theorem run_lazify_refines_readbackAll (p : Program) (keys : List TermKey)
+    {root : CId} {xs : List Value} (htos : TerminatesOrStuck p root xs) :
+    Behaviour.Refines Eq
+      (behaviour fun k => (Src.run p k root xs).map (readbackAll p))
+      (behaviour fun k => (Src.run (Lazify.run p keys) k root xs).map (readbackAll (Lazify.run p keys))) :=
+  run_lazify_refines_obs p keys (fun _ _ _ => true) htos
+
+end Lazify
+
+end Backward
 
 end IxCC.Src

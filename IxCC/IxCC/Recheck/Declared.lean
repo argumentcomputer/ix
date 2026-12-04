@@ -199,4 +199,149 @@ theorem fnParamAt_mem {p : Src.Program} :
     · obtain ⟨bd, hm, hn⟩ := fnParamAt_mem h
       exact ⟨bd, by simp [hm], hn⟩
 
+/-! ## Fuel-bounded head-δ WHNF declared parameter counts (`S2-6`)
+
+`declaredParams` reads the leading Π-binders of a declaration's type syntactically
+without unfolding definitions. When a root's type is written behind a type alias
+(`abbrev MyFn := Nat → Nat`), `whnfHeadPi` unfolds head `let`-bindings, head
+β-redexes, and safe δ-definitions (`Decl.defn .defn .safe`) for up to `fuel`
+steps until a leading `.pi` (or a non-unfoldable head) is exposed.
+`declaredParamsWhnf` and `ExactDeclaredWhnf` provide the WHNF-aware counterparts
+while leaving `declaredParams` and `ExactDeclared` unchanged. -/
+
+/-- Fuel-bounded head-δ WHNF unfolding toward a leading `Π`-binder.
+Unfolds `let`-bindings, head β-redexes, and safe definitions (`Decl.defn .defn .safe`)
+for up to `fuel` steps, leaving any term that is already a `.pi` unchanged. -/
+def whnfHeadPi (p : Src.Program) : Nat → Src.Term → Src.Term
+  | 0, t => t
+  | fuel + 1, t =>
+    match t with
+    | .pi .. => t
+    | .letE _ _ _ _ v body =>
+      whnfHeadPi p fuel (Src.Relevance.Check.Canonical.substTerm v 0 body)
+    | _ =>
+      let (head, args) := t.spine
+      match head with
+      | .lam .. =>
+        if args.isEmpty then t
+        else whnfHeadPi p fuel (Src.Relevance.Check.Canonical.betaApps head args)
+      | .const c us =>
+        match p.decl? c with
+        | some (.defn .defn .safe _ _ val) =>
+          whnfHeadPi p fuel
+            (Src.Relevance.Check.Canonical.betaApps
+              (Src.Relevance.Check.Canonical.instUnivsTerm us val) args)
+        | _ => t
+      | _ => t
+
+/-- Zero-fuel `whnfHeadPi` is the identity. -/
+@[simp] theorem whnfHeadPi_zero (p : Src.Program) (t : Src.Term) :
+    whnfHeadPi p 0 t = t := rfl
+
+/-- `whnfHeadPi` leaves any term already in leading `Π`-form unchanged at every fuel. -/
+theorem whnfHeadPi_pi (p : Src.Program) :
+    ∀ (fuel : Nat) (b : Src.Binder) (d cod : Src.Term),
+      whnfHeadPi p fuel (.pi b d cod) = .pi b d cod
+  | 0, _, _, _ => rfl
+  | _ + 1, _, _, _ => rfl
+
+/-- A source root's declared parameter count after up to `fuel` steps of head-δ WHNF
+unfolding (`whnfHeadPi`). -/
+def declaredParamsWhnf (src : Src.Program) (fuel : Nat) (c : Src.CId) : Option Nat :=
+  (src.decl? c).map fun d => (whnfHeadPi src fuel d.type).pis.1.length
+
+/-- Inputs of exactly their source root's WHNF-unfolded declared parameter count
+(at budget `fuel`). -/
+def ExactDeclaredWhnf (src : Src.Program) (fuel : Nat) (i : Nat × List Nat) : Prop :=
+  ∀ addr c, src.roots[i.1]? = some (addr, c) →
+    ∀ n, declaredParamsWhnf src fuel c = some n → i.2.length = n
+
+/-- The source roots' WHNF-unfolded declared counts by position, if every root has a
+declaration. -/
+def declaredCountsWhnf (src : Src.Program) (fuel : Nat) : Option (List Nat) :=
+  src.roots.mapM fun r => declaredParamsWhnf src fuel r.2
+
+/-- At `fuel = 0`, `declaredParamsWhnf` coincides identically with `declaredParams`. -/
+theorem declaredParamsWhnf_zero (src : Src.Program) (c : Src.CId) :
+    declaredParamsWhnf src 0 c = declaredParams src c := rfl
+
+/-- `declaredParamsWhnf` has a result if and only if `declaredParams` does (both depend
+only on `src.decl? c`). -/
+theorem declaredParamsWhnf_isSome (src : Src.Program) (fuel : Nat) (c : Src.CId) :
+    (declaredParamsWhnf src fuel c).isSome = (declaredParams src c).isSome := by
+  unfold declaredParamsWhnf declaredParams
+  cases src.decl? c <;> rfl
+
+/-- When a declaration's type is already a leading `.pi`, `whnfHeadPi` leaves it
+unchanged at every fuel, so `declaredParamsWhnf` agrees with `declaredParams`. -/
+theorem declaredParamsWhnf_of_pi_type {src : Src.Program} {fuel : Nat} {c : Src.CId}
+    {d : Src.Decl} {b : Src.Binder} {dom cod : Src.Term}
+    (hd : src.decl? c = some d) (hpi : d.type = .pi b dom cod) :
+    declaredParamsWhnf src fuel c = declaredParams src c := by
+  unfold declaredParamsWhnf declaredParams
+  rw [hd, Option.map_some, Option.map_some, hpi, whnfHeadPi_pi]
+
+/-- When a declaration already has at least one syntactic leading Π-binder
+(`declaredParams src c = some (n + 1)`), WHNF unfolding leaves its type unchanged at
+every fuel, so `declaredParamsWhnf src fuel c = declaredParams src c`. -/
+theorem declaredParamsWhnf_of_pi {src : Src.Program} {fuel : Nat} {c : Src.CId} {n : Nat}
+    (h : declaredParams src c = some (n + 1)) :
+    declaredParamsWhnf src fuel c = declaredParams src c := by
+  unfold declaredParams at h
+  cases hd : src.decl? c with
+  | none => rw [hd] at h; cases h
+  | some d =>
+    rw [hd, Option.map_some, Option.some.injEq] at h
+    cases ht : d.type with
+    | pi b dom cod => exact declaredParamsWhnf_of_pi_type hd ht
+    | _ =>
+      rw [ht] at h
+      simp [Src.Term.pis] at h
+
+/-- Head-δ WHNF unfolding never decreases a declaration's leading Π-binder count. -/
+theorem declaredParamsWhnf_ge {src : Src.Program} {fuel : Nat} {c : Src.CId} {n m : Nat}
+    (h : declaredParams src c = some n) (hw : declaredParamsWhnf src fuel c = some m) :
+    n ≤ m := by
+  cases n with
+  | zero => exact Nat.zero_le m
+  | succ k =>
+    have heq := declaredParamsWhnf_of_pi (fuel := fuel) h
+    rw [heq, h, Option.some.injEq] at hw
+    omega
+
+/-- At `fuel = 0`, `ExactDeclaredWhnf` is equivalent to `ExactDeclared`. -/
+theorem exactDeclaredWhnf_zero_iff (src : Src.Program) (i : Nat × List Nat) :
+    ExactDeclaredWhnf src 0 i ↔ ExactDeclared src i := by
+  rfl
+
+/-- On roots already in leading Π-form (`declaredParams` positive), `ExactDeclaredWhnf`
+implies `ExactDeclared`. -/
+theorem exactDeclared_of_whnf_pos {src : Src.Program} {fuel : Nat} {i : Nat × List Nat}
+    (hwhnf : ExactDeclaredWhnf src fuel i)
+    (hpos : ∀ addr c, src.roots[i.1]? = some (addr, c) →
+      ∀ n, declaredParams src c = some n → 0 < n) :
+    ExactDeclared src i := by
+  intro addr c hr n hd
+  cases n with
+  | zero => exact absurd (hpos addr c hr 0 hd) (Nat.lt_irrefl 0)
+  | succ k =>
+    have hw : declaredParamsWhnf src fuel c = some (k + 1) :=
+      (declaredParamsWhnf_of_pi hd).trans hd
+    exact hwhnf addr c hr (k + 1) hw
+
+/-- On roots already in leading Π-form (`declaredParams` positive), `ExactDeclared`
+implies `ExactDeclaredWhnf` at every fuel. -/
+theorem exactDeclaredWhnf_of_exact_pos {src : Src.Program} {fuel : Nat} {i : Nat × List Nat}
+    (hexact : ExactDeclared src i)
+    (hpos : ∀ addr c, src.roots[i.1]? = some (addr, c) →
+      ∃ n, declaredParams src c = some (n + 1)) :
+    ExactDeclaredWhnf src fuel i := by
+  intro addr c hr m hw
+  obtain ⟨k, hk⟩ := hpos addr c hr
+  have heq : declaredParamsWhnf src fuel c = some (k + 1) :=
+    (declaredParamsWhnf_of_pi hk).trans hk
+  rw [heq, Option.some.injEq] at hw
+  subst hw
+  exact hexact addr c hr (k + 1) hk
+
 end IxCC.Recheck

@@ -28,6 +28,8 @@ import IxCCAiur.InlineFuseCheck
 import IxCCAiur.PtrEqReflect
 import IxCCAiur.IxVM.Soundness
 import IxCCAiur.GroundCompose
+import IxCCAiur.BigNatChainBridge
+import IxCCAiur.CertifiedBuild
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
 
@@ -4380,5 +4382,202 @@ info: 'IxCC.AiurBackend.GroundCompose.grounded_guess_complete_to_fir' depends on
 info: 'IxCC.AiurBackend.GroundCompose.grounded_guess_complete_to_fir_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_guess_complete_to_fir_VSet
+
+/-! ## 16. Square 3 Pass Forward Completeness, Clocked PtrEq, Certified Guesses & General End-to-End Composition -/
+
+/--
+info: 'IxCC.AiurBackend.FuelErase.evalCall_fuelErase_exact_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FuelErase.evalCall_fuelErase_exact_fwd
+
+/--
+info: 'IxCC.AiurBackend.FuelErase.evalCall_fuelErase_fwd_unbounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FuelErase.evalCall_fuelErase_fwd_unbounded
+
+/--
+info: 'IxCC.AiurBackend.FuelErase.evalCall_fuelErase_rebound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FuelErase.evalCall_fuelErase_rebound
+
+/--
+info: 'IxCC.AiurBackend.DeadFieldErase.evalCall_deadFieldErase_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms DeadFieldErase.evalCall_deadFieldErase_fwd
+
+/--
+info: 'IxCC.AiurBackend.DeadFieldErase.evalCall_deadFieldErase_eq_of_exportsDeadFree' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms DeadFieldErase.evalCall_deadFieldErase_eq_of_exportsDeadFree
+
+/--
+info: 'IxCC.AiurBackend.DeadFieldErase.evalCall_deadFieldErase_fwd_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms DeadFieldErase.evalCall_deadFieldErase_fwd_eq
+
+/--
+info: 'IxCC.AiurBackend.SplitFastpath.evalCall_splitFastpath_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms SplitFastpath.evalCall_splitFastpath_fwd
+
+/--
+info: 'IxCC.AiurBackend.SplitFastpath.evalCall_splitFastpath_ok_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms SplitFastpath.evalCall_splitFastpath_ok_iff
+
+/--
+info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_polyFunSpecialize_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PolyFunSpecialize.evalCall_polyFunSpecialize_fwd
+
+/--
+info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_polyFunSpecialize_export_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PolyFunSpecialize.evalCall_polyFunSpecialize_export_iff
+
+/--
+info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_trapDeadArms_export_iff' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PolyFunSpecialize.evalCall_trapDeadArms_export_iff
+
+/--
+info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_refl_of_checkReflEq_clocked_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PtrEqReflect.evalCall_refl_of_checkReflEq_clocked_exact
+
+/--
+info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_wrap_refl_of_buildPtrEqWraps_clocked' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PtrEqReflect.evalCall_wrap_refl_of_buildPtrEqWraps_clocked
+
+/--
+info: 'IxCC.AiurBackend.TypedBackward.ptrEqClockBudget_of_checkReflEq_simple' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedBackward.ptrEqClockBudget_of_checkReflEq_simple
+
+/--
+info: 'IxCC.AiurBackend.TypedBackward.evalFn_ptrEqWrapper_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedBackward.evalFn_ptrEqWrapper_fwd
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.evalCall_foldOversizedNatCmp_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.evalCall_foldOversizedNatCmp_fwd
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.evalCall_foldOversizedNatCmp_bwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.evalCall_foldOversizedNatCmp_bwd
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.evalCall_foldWord64_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.evalCall_foldWord64_fwd
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.evalCall_foldWord64_bwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.evalCall_foldWord64_bwd
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.eval_guessWrapper_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.eval_guessWrapper_fwd
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.typed_backward_sound_with_guesses' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.typed_backward_sound_with_guesses
+
+/--
+info: 'IxCC.AiurBackend.GuessLowerProof.typed_backward_sound_with_guesses_runG' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GuessLowerProof.typed_backward_sound_with_guesses_runG
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.firChain_exports_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.firChain_exports_eq
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChain_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.evalCall_firChain_fwd
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChain_ok_iff_of_deadFree' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.evalCall_firChain_ok_iff_of_deadFree
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChain_fwd_unbounded' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.evalCall_firChain_fwd_unbounded
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.evalCall_firChainWithFold_ok_iff_of_deadFree' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.evalCall_firChainWithFold_ok_iff_of_deadFree
+
+/--
+info: 'IxCC.AiurBackend.FirPassCompose.typed_circuit_sound_firChain_certified_bounded_of_exp0' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms FirPassCompose.typed_circuit_sound_firChain_certified_bounded_of_exp0
+
+/--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_source_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Compose.typed_circuit_source_sound_firChain_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_source_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Compose.typed_circuit_source_structured_sound_firChain_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_input_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Compose.typed_circuit_input_structured_sound_firChain_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.BigNatWholeProof.bigPtrEqClockBudgetRelative_of_checkReflEq_active_simple' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatWholeProof.bigPtrEqClockBudgetRelative_of_checkReflEq_active_simple
+
+/--
+info: 'IxCC.AiurBackend.BigNatWholeProof.evalFn_bigPtrEqWrapper_fwd' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatWholeProof.evalFn_bigPtrEqWrapper_fwd
+
+/--
+info: 'IxCC.AiurBackend.BigNatChainBridge.typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks_of_checkReflEq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatChainBridge.typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks_of_checkReflEq
+
+/--
+info: 'IxCC.AiurBackend.BigNatChainBridge.big_circuit_source_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatChainBridge.big_circuit_source_structured_sound_firChain_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.checkPtrEqCtorBounded_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.checkPtrEqCtorBounded_sound
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.checkGuessesComplete_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.checkGuessesComplete_sound
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_strict_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.certifiedCutoverChecks_strict_implies_hyps
+
+/--
+info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Driver.linkTypedWithEnv_certified_firChain
 
 end IxCC.AiurBackend.Audit

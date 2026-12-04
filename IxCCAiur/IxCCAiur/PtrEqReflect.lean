@@ -168,6 +168,149 @@ theorem valDepth_proj_lt {K : IxCC.Lam.Known} {v fi : Fir.Val} {k : CtorKey}
     have hle := valDepth_le_list hget
     simp only [valDepth]; omega
 
+mutual
+
+/-- Structural constructor depth of a `Fir.Val` (counting `.ctor` layers only; `.lit _` and
+`.erased` have depth `0` since `natBeq`/`natBle` compare literals in O(1) Fir steps).
+Matches `BigNatWholeProof.firValCtorDepth` verbatim. -/
+def ctorDepth : Fir.Val → Nat
+  | .erased => 0
+  | .lit _ => 0
+  | .ctor _ fs => 1 + ctorDepthList fs
+
+def ctorDepthList : List Fir.Val → Nat
+  | [] => 0
+  | v :: vs => Nat.max (ctorDepth v) (ctorDepthList vs)
+
+end
+
+theorem ctorDepth_eq_of_keyEq {v₁ v₂ : Fir.Val} (h : FirValKeyEq v₁ v₂) :
+    ctorDepth v₁ = ctorDepth v₂ := by
+  induction h using FirValKeyEq.rec
+    (motive_2 := fun xs ys _ => ctorDepthList xs = ctorDepthList ys) with
+  | erased => rfl
+  | lit _ => rfl
+  | ctor _ _ ih => simp [ctorDepth, ih]
+  | nil => rfl
+  | cons _ _ ih1 ih2 => simp [ctorDepthList, ih1, ih2]
+
+private theorem ctorDepth_le_list :
+    ∀ {fs : List Fir.Val} {i : Nat} {fi : Fir.Val},
+      fs[i]? = some fi → ctorDepth fi ≤ ctorDepthList fs
+  | [], _, _, h => by simp at h
+  | v :: vs, 0, fi, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h; simp [ctorDepthList]
+  | v :: vs, i + 1, fi, h => by
+    simp only [List.getElem?_cons_succ] at h
+    have ih := ctorDepth_le_list h
+    simp only [ctorDepthList]
+    exact ih.trans (Nat.le_max_right _ _)
+
+theorem ctorDepth_ctor_proj_lt {c : Fir.CtorInfo} {fs : List Fir.Val} {i : Nat} {fi : Fir.Val}
+    (hget : fs[i]? = some fi) :
+    ctorDepth fi < ctorDepth (.ctor c fs) := by
+  have hle := ctorDepth_le_list hget
+  simp only [ctorDepth]; omega
+
+theorem ctorDepth_proj_le {K : IxCC.Lam.Known} {v fi : Fir.Val} {k : CtorKey}
+    {fs : List Fir.Val} {i : Nat}
+    (ha : v.asCtor K = some (k, fs)) (hget : fs[i]? = some fi) :
+    ctorDepth fi ≤ ctorDepth v := by
+  cases v with
+  | erased => simp [Fir.Val.asCtor] at ha
+  | lit l =>
+    cases l with
+    | str _ => simp [Fir.Val.asCtor] at ha
+    | nat n =>
+      cases n with
+      | zero =>
+        simp only [Fir.Val.asCtor] at ha
+        cases hnz : K.natZero with
+        | none => simp [hnz] at ha
+        | some kz =>
+          simp only [hnz, Option.map_some, Option.some.injEq, Prod.mk.injEq] at ha
+          obtain ⟨_, rfl⟩ := ha; simp at hget
+      | succ n =>
+        simp only [Fir.Val.asCtor] at ha
+        cases hns : K.natSucc with
+        | none => simp [hns] at ha
+        | some ks =>
+          simp only [hns, Option.map_some, Option.some.injEq, Prod.mk.injEq] at ha
+          obtain ⟨_, rfl⟩ := ha
+          cases i with
+          | zero =>
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at hget
+            subst hget; simp [ctorDepth]
+          | succ j => simp at hget
+  | ctor c vs =>
+    simp only [Fir.Val.asCtor, Option.some.injEq, Prod.mk.injEq] at ha
+    obtain ⟨_, rfl⟩ := ha
+    exact Nat.le_of_lt (ctorDepth_ctor_proj_lt hget)
+
+private theorem ctorDepthList_le_of_forall :
+    ∀ {vs : List Fir.Val} {B : Nat},
+      (∀ v ∈ vs, ctorDepth v ≤ B) → ctorDepthList vs ≤ B
+  | [], _, _ => Nat.zero_le _
+  | v :: vs, B, h => by
+    have hv : ctorDepth v ≤ B := h v List.mem_cons_self
+    have hvs : ctorDepthList vs ≤ B :=
+      ctorDepthList_le_of_forall (fun w hw => h w (List.mem_cons_of_mem v hw))
+    simp only [ctorDepthList]
+    exact Nat.max_le.mpr ⟨hv, hvs⟩
+
+/-- Parameterized depth measure: `valDepth` when `allowNatRec = true`, `ctorDepth` when
+`allowNatRec = false`. -/
+def depthOf (allowNatRec : Bool) (v : Fir.Val) : Nat :=
+  if allowNatRec then valDepth v else ctorDepth v
+
+theorem depthOf_eq_of_keyEq {allowNatRec : Bool} {v₁ v₂ : Fir.Val} (h : FirValKeyEq v₁ v₂) :
+    depthOf allowNatRec v₁ = depthOf allowNatRec v₂ := by
+  cases allowNatRec <;> simp [depthOf, valDepth_eq_of_keyEq h, ctorDepth_eq_of_keyEq h]
+
+/-- Componentwise maximum of two `(Nat × Nat)` budget pairs. -/
+def mergeBudget (a b : Nat × Nat) : Nat × Nat :=
+  (Nat.max a.1 b.1, Nat.max a.2 b.2)
+
+/-- Aggregate `Option (Nat × Nat)` budgets across a list, returning `none` if any element fails. -/
+def checkAllBudget {α : Type} (f : α → Option (Nat × Nat)) : List α → Option (Nat × Nat)
+  | [] => some (0, 0)
+  | x :: rest =>
+    match f x, checkAllBudget f rest with
+    | some b1, some b2 => some (mergeBudget b1 b2)
+    | _, _ => none
+
+private theorem checkAllBudget_mem {α : Type} {f : α → Option (Nat × Nat)} :
+    ∀ {xs : List α} {B : Nat × Nat},
+      checkAllBudget f xs = some B →
+      ∀ {x : α}, x ∈ xs → ∃ bx, f x = some bx ∧ bx.1 ≤ B.1 ∧ bx.2 ≤ B.2
+  | [], _, _, _, hx => by cases hx
+  | y :: rest, B, h, x, hx => by
+    simp only [checkAllBudget] at h
+    cases hy : f y with
+    | none => simp [hy] at h
+    | some b1 =>
+      cases hrest : checkAllBudget f rest with
+      | none => simp [hy, hrest] at h
+      | some b2 =>
+        simp only [hy, hrest, Option.some.injEq] at h
+        subst h
+        rcases List.mem_cons.mp hx with rfl | htl
+        · exact ⟨b1, hy, Nat.le_max_left _ _, Nat.le_max_left _ _⟩
+        · obtain ⟨bx, hfx, h1, h2⟩ := checkAllBudget_mem hrest htl
+          exact ⟨bx, hfx, h1.trans (Nat.le_max_right _ _), h2.trans (Nat.le_max_right _ _)⟩
+
+private theorem checkAllBudget_of_all_isSome {α : Type} {f : α → Option (Nat × Nat)} :
+    ∀ {xs : List α}, xs.all (fun x => (f x).isSome) = true → ∃ B, checkAllBudget f xs = some B
+  | [], _ => ⟨(0, 0), rfl⟩
+  | y :: rest, h => by
+    simp only [List.all_cons, Bool.and_eq_true] at h
+    cases hy : f y with
+    | none => simp [hy] at h
+    | some b1 =>
+      obtain ⟨b2, hrest⟩ := checkAllBudget_of_all_isSome h.2
+      exact ⟨mergeBudget b1 b2, by simp [checkAllBudget, hy, hrest]⟩
+
 /-! ## 2. Candidate & Wrapper Specifications -/
 
 /-- A candidate reflexive-equality function `(fid, trueCtor, sccRank)`.
@@ -386,8 +529,10 @@ theorem valOk_asCtor_mem_shapeCtorKeys {P : Program} {cert : ShapeCert} {σ : Sh
     simp [shapeCtorKeys?] at hks
 
 /-- Whether `(x, c, i)` is guaranteed to succeed as a projection on any shape-valid value
-given bound variables `bound` and known-constructor facts `kc`. -/
-def projInBoundsCore (P : Program) (cert : ShapeCert) (fsh : FunShapes)
+given bound variables `bound` and known-constructor facts `kc`. When `allowNatRec = false`,
+`Nat.succ` peeling on `.nat`/`.natLt _`/`.word _` is rejected so every accepted projection
+strictly decreases `ctorDepth`. -/
+def projInBoundsCoreAux (allowNatRec : Bool) (P : Program) (cert : ShapeCert) (fsh : FunShapes)
     (bound : List Var) (kc : List (Var × CtorKey)) (x : Var) (c : CtorKey) (i : Nat) : Bool :=
   if !bound.contains x then false
   else
@@ -402,9 +547,16 @@ def projInBoundsCore (P : Program) (cert : ShapeCert) (fsh : FunShapes)
         | none => false
       | none => false
     | .natLt _ | .nat | .word _ =>
+      allowNatRec &&
       kc.any (fun p => p.1 == x && p.2 == c) &&
       P.known.natSucc == some c && P.known.natZero != some c && i == 0
     | _ => false
+
+/-- Whether `(x, c, i)` is guaranteed to succeed as a projection on any shape-valid value
+given bound variables `bound` and known-constructor facts `kc`. -/
+def projInBoundsCore (P : Program) (cert : ShapeCert) (fsh : FunShapes)
+    (bound : List Var) (kc : List (Var × CtorKey)) (x : Var) (c : CtorKey) (i : Nat) : Bool :=
+  projInBoundsCoreAux true P cert fsh bound kc x c i
 
 private theorem valsOk_length {cert : ShapeCert} :
     ∀ {σs : List Shape} {vs : List Fir.Val},
@@ -412,15 +564,18 @@ private theorem valsOk_length {cert : ShapeCert} :
   | _, _, .nil => rfl
   | _, _, .cons _ tl => congrArg Nat.succ (valsOk_length tl)
 
-private theorem projInBoundsCore_eval {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {ρ : Env} {bound : List Var} {kc : List (Var × CtorKey)} {x : Var} {c : CtorKey} {i : Nat}
+private theorem projInBoundsCoreAux_eval {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {ρ : Env} {bound : List Var} {kc : List (Var × CtorKey)}
+    {x : Var} {c : CtorKey} {i : Nat}
     (hwf : cert.WF) (hEnvOk : EnvOk cert arrEnc fsh ρ)
     (hBound : ∀ y ∈ bound, ∃ vy, ρ.get? y = some vy)
     (hKc : ∀ p ∈ kc, ∃ vx fs, ρ.get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs))
-    (hpb : projInBoundsCore P cert fsh bound kc x c i = true) :
+    (hpb : projInBoundsCoreAux allowNatRec P cert fsh bound kc x c i = true) :
     ∃ vx fs vz, ρ.get? x = some vx ∧ vx.asCtor P.known = some (c, fs) ∧
-      fs[i]? = some vz ∧ Fir.evalRhs P ρ (.proj x c i) = .ok vz := by
-  unfold projInBoundsCore at hpb
+      fs[i]? = some vz ∧ Fir.evalRhs P ρ (.proj x c i) = .ok vz ∧
+      depthOf allowNatRec vz < depthOf allowNatRec vx ∧
+      ctorDepth vz ≤ ctorDepth vx := by
+  unfold projInBoundsCoreAux at hpb
   cases hbx : bound.contains x with
   | false => simp only [hbx, Bool.not_false, ↓reduceIte] at hpb; cases hpb
   | true =>
@@ -467,14 +622,23 @@ private theorem projInBoundsCore_eval {P : Program} {cert : ShapeCert} {fsh : Fu
             subst hflEq
             have hfsLen : fs.length = fl'.length := valsOk_length hfsOk
             have hiFs : i < fs.length := hfsLen ▸ hiLt
-            refine ⟨.ctor cInfo fs, fs, fs[i], hgetx, by simp [Fir.Val.asCtor, hckEq],
-              List.getElem?_eq_getElem hiFs, ?_⟩
+            have hgetElem : fs[i]? = some fs[i] := List.getElem?_eq_getElem hiFs
+            have hasCtor : (Fir.Val.ctor cInfo fs).asCtor P.known = some (c, fs) := by
+              simp [Fir.Val.asCtor, hckEq]
+            have hCtorLt : ctorDepth fs[i] < ctorDepth (.ctor cInfo fs) :=
+              ctorDepth_ctor_proj_lt hgetElem
+            have hDepLt : depthOf allowNatRec fs[i] < depthOf allowNatRec (.ctor cInfo fs) := by
+              cases allowNatRec
+              · exact hCtorLt
+              · exact valDepth_proj_lt hasCtor hgetElem
+            refine ⟨.ctor cInfo fs, fs, fs[i], hgetx, hasCtor, hgetElem, ?_, hDepLt,
+              Nat.le_of_lt hCtorLt⟩
             rw [Fir.evalRhs_proj, hgetx]
-            simp [Sem.Result.ofOption, Fir.projVal, Fir.Val.asCtor, hckEq,
-              List.getElem?_eq_getElem hiFs]
+            simp [Sem.Result.ofOption, Fir.projVal, Fir.Val.asCtor, hckEq, hgetElem]
     | nat | natLt _ | word _ =>
       simp only [hσ, Bool.and_eq_true, List.any_eq_true, beq_iff_eq, bne_iff_ne] at hpb
-      obtain ⟨⟨⟨⟨p, hpMem, hpx, hpc⟩, hns⟩, hnzNe⟩, rfl⟩ := hpb
+      obtain ⟨⟨⟨⟨hAllow, ⟨p, hpMem, hpx, hpc⟩⟩, hns⟩, hnzNe⟩, rfl⟩ := hpb
+      subst hAllow
       obtain ⟨vx', fs, hgetx', hasx'⟩ := hKc p hpMem
       rw [hpx, hgetx, Option.some.injEq] at hgetx'; subst hgetx'
       obtain ⟨n, hnEq⟩ : ∃ n, vx = .lit (.nat n) := by
@@ -494,11 +658,23 @@ private theorem projInBoundsCore_eval {P : Program} {cert : ShapeCert} {fsh : Fu
         simp only [Fir.Val.asCtor, hns, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hasx'
         obtain ⟨_, rfl⟩ := hasx'
         refine ⟨.lit (.nat (m + 1)), [.lit (.nat m)], .lit (.nat m), hgetx,
-          by simp [Fir.Val.asCtor, hns], rfl, ?_⟩
+          by simp [Fir.Val.asCtor, hns], rfl, ?_, by simp [depthOf, valDepth], by simp [ctorDepth]⟩
         rw [Fir.evalRhs_proj, hgetx]
         simp [Sem.Result.ofOption, Fir.projVal, Fir.Val.asCtor, hns]
     | any | irr | «enum» _ | «fn» _ _ | inter _ _ | arr _ _ =>
       simp [hσ] at hpb
+
+private theorem projInBoundsCore_eval {P : Program} {cert : ShapeCert} {fsh : FunShapes}
+    {ρ : Env} {bound : List Var} {kc : List (Var × CtorKey)} {x : Var} {c : CtorKey} {i : Nat}
+    (hwf : cert.WF) (hEnvOk : EnvOk cert arrEnc fsh ρ)
+    (hBound : ∀ y ∈ bound, ∃ vy, ρ.get? y = some vy)
+    (hKc : ∀ p ∈ kc, ∃ vx fs, ρ.get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs))
+    (hpb : projInBoundsCore P cert fsh bound kc x c i = true) :
+    ∃ vx fs vz, ρ.get? x = some vx ∧ vx.asCtor P.known = some (c, fs) ∧
+      fs[i]? = some vz ∧ Fir.evalRhs P ρ (.proj x c i) = .ok vz := by
+  obtain ⟨vx, fs, vz, h1, h2, h3, h4, _, _⟩ :=
+    projInBoundsCoreAux_eval hwf hEnvOk hBound hKc hpb
+  exact ⟨vx, fs, vz, h1, h2, h3, h4⟩
 
 /-- Non-recursive join-point snapshots for `checkPureUnaryCode`. -/
 abbrev UnaryJpEnv := List (JoinId × List Var × Code × List Var × List (Var × CtorKey))
@@ -536,113 +712,156 @@ private theorem valOk_wordBound {cert : ShapeCert} {w : IxCC.Src.Width} {σ : Sh
   | any | irr | nat | «enum» _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
     simp [isWordBoundShape] at hb
 
-/-- Fuel-bounded total checker for deterministic unary helpers preserving `FirValKeyEq`
-(covers `ctorIdx`, `Role.toIdx`, `derivedTag`, `derivedArg`, `PropWhen.toList?`,
-`PropWhen.toList`, 1-ctor projection wrappers, and compiler-generated wildcard join points). -/
-def checkPureUnaryCode (P : Program) (cert : ShapeCert) (fsh : FunShapes) :
-    Nat → UnaryJpEnv → List Var → List (Var × CtorKey) → Code → Bool
-  | 0, _, _, _, _ => false
+/-- Fuel-bounded total checker for deterministic unary helpers preserving `FirValKeyEq`,
+returning `some (maxCallClock, maxCtorDepthGain)` when accepted and `none` otherwise. -/
+def checkPureUnaryStats (P : Program) (cert : ShapeCert) (fsh : FunShapes) :
+    Nat → UnaryJpEnv → List Var → List (Var × CtorKey) → Code → Option (Nat × Nat)
+  | 0, _, _, _, _ => none
   | fuel + 1, ujps, bnd, kc, c =>
     match c with
-    | .ret a => argBoundList bnd a
+    | .ret a => if argBoundList bnd a then some (0, 0) else none
     | .bind z (.arg a) k =>
-      argBoundList bnd a &&
-      checkPureUnaryCode P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      if argBoundList bnd a then
+        checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      else none
     | .bind z (.ctor ci as) k =>
-      as.length == ci.arity && as.all (argBoundList bnd) &&
-      checkPureUnaryCode P cert fsh fuel ujps (z :: bnd.filter (· != z))
-        ((z, ci.key) :: kc.filter (·.1 != z)) k
+      if as.length == ci.arity && as.all (argBoundList bnd) then
+        (checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z))
+          ((z, ci.key) :: kc.filter (·.1 != z)) k).map fun (clk, gain) => (clk, gain + 1)
+      else none
     | .bind z (.proj x ck i) k =>
-      projInBoundsCore P cert fsh bnd kc x ck i &&
-      checkPureUnaryCode P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      if projInBoundsCore P cert fsh bnd kc x ck i then
+        checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      else none
     | .bind z (.prim (.word w .toNat) [.var u]) k =>
-      bnd.contains u && isWordBoundShape w (fsh.var u) &&
-      checkPureUnaryCode P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      if bnd.contains u && isWordBoundShape w (fsh.var u) then
+        checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      else none
     | .bind z (.call h [.var x]) k =>
-      bnd.contains x &&
-      (match P.fun? h with
-       | some hfd =>
-         match hfd.params with
-         | [(hp, _)] => checkPureUnaryCode P cert (cert.fn h) fuel [] [hp] [] hfd.body
-         | _ => false
-       | none => false) &&
-      checkPureUnaryCode P cert fsh fuel ujps (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k
+      if bnd.contains x then
+        match P.fun? h with
+        | some hfd =>
+          match hfd.params with
+          | [(hp, _)] =>
+            match checkPureUnaryStats P cert (cert.fn h) fuel [] [hp] [] hfd.body,
+                  checkPureUnaryStats P cert fsh fuel ujps
+                    (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k with
+            | some (clkH, gainH), some (clkK, gainK) =>
+              some (Nat.max (clkH + 1) clkK, gainH + gainK)
+            | _, _ => none
+          | _ => none
+        | none => none
+      else none
     | .tcall h [.var x] =>
-      bnd.contains x &&
-      match P.fun? h with
-      | some hfd =>
-        match hfd.params with
-        | [(hp, _)] => checkPureUnaryCode P cert (cert.fn h) fuel [] [hp] [] hfd.body
-        | _ => false
-      | none => false
+      if bnd.contains x then
+        match P.fun? h with
+        | some hfd =>
+          match hfd.params with
+          | [(hp, _)] =>
+            (checkPureUnaryStats P cert (cert.fn h) fuel [] [hp] [] hfd.body).map
+              fun (clkH, gainH) => (clkH + 1, gainH)
+          | _ => none
+        | none => none
+      else none
     | .jp j ps isRec b k =>
-      if isRec then false
-      else checkPureUnaryCode P cert fsh fuel ((j, ps, b, bnd, kc) :: ujps) bnd kc k
+      if isRec then none
+      else checkPureUnaryStats P cert fsh fuel ((j, ps, b, bnd, kc) :: ujps) bnd kc k
     | .jmp j as =>
       match lookupUnaryJp j ujps with
       | some ((ps, b, bnd0, kc0), rest) =>
-        ps.length == as.length && ps.Nodup && as.all (argBoundList bnd) &&
-        let bnd' := ps ++ bnd0.filter (fun v => !ps.contains v)
-        let kc' := kc0.filter (fun p => !ps.contains p.1)
-        checkPureUnaryCode P cert fsh fuel rest bnd' kc' b
-      | none => false
+        if ps.length == as.length && ps.Nodup && as.all (argBoundList bnd) then
+          let bnd' := ps ++ bnd0.filter (fun v => !ps.contains v)
+          let kc' := kc0.filter (fun p => !ps.contains p.1)
+          checkPureUnaryStats P cert fsh fuel rest bnd' kc' b
+        else none
+      | none => none
     | .case x alts d =>
-      bnd.contains x &&
-      match kc.find? (fun p => p.1 == x) with
-      | some (_, ck) =>
-        match findAlt alts d ck with
-        | some arm => checkPureUnaryCode P cert fsh fuel ujps bnd kc arm
-        | none => false
-      | none =>
-        match shapeCtorKeys? cert (fsh.var x) with
-        | some ks =>
-          ks.all fun ck =>
-            match findAlt alts d ck with
-            | some arm => checkPureUnaryCode P cert fsh fuel ujps bnd ((x, ck) :: kc) arm
-            | none => false
-        | none => false
-    | _ => false
+      if !bnd.contains x then none
+      else
+        match kc.find? (fun p => p.1 == x) with
+        | some (_, ck) =>
+          match findAlt alts d ck with
+          | some arm => checkPureUnaryStats P cert fsh fuel ujps bnd kc arm
+          | none => none
+        | none =>
+          match shapeCtorKeys? cert (fsh.var x) with
+          | some ks =>
+            checkAllBudget (fun ck =>
+              match findAlt alts d ck with
+              | some arm => checkPureUnaryStats P cert fsh fuel ujps bnd ((x, ck) :: kc) arm
+              | none => none) ks
+          | none => none
+    | _ => none
 
-/-- Whether `g` is a 1-arg total deterministic helper preserving `FirValKeyEq`. -/
-def checkPureUnaryFun (P : Program) (cert : ShapeCert) (g : FunId) : Bool :=
+/-- Fuel-bounded total checker for deterministic unary helpers preserving `FirValKeyEq`
+(covers `ctorIdx`, `Role.toIdx`, `derivedTag`, `derivedArg`, `PropWhen.toList?`,
+`PropWhen.toList`, 1-ctor projection wrappers, and compiler-generated wildcard join points). -/
+def checkPureUnaryCode (P : Program) (cert : ShapeCert) (fsh : FunShapes)
+    (fuel : Nat) (ujps : UnaryJpEnv) (bnd : List Var) (kc : List (Var × CtorKey)) (c : Code) : Bool :=
+  (checkPureUnaryStats P cert fsh fuel ujps bnd kc c).isSome
+
+/-- Check whether `g` is a 1-arg total deterministic helper preserving `FirValKeyEq`,
+returning `some (maxCallClock, maxCtorDepthGain)` when certified. -/
+def checkPureUnaryFunStats (P : Program) (cert : ShapeCert) (g : FunId) : Option (Nat × Nat) :=
   match P.fun? g with
   | some fd =>
     match fd.params with
-    | [(p, _)] => checkPureUnaryCode P cert (cert.fn g) (fd.body.size + 32) [] [p] [] fd.body
-    | _ => false
-  | none => false
+    | [(p, _)] =>
+      (checkPureUnaryStats P cert (cert.fn g) (fd.body.size + 32) [] [p] [] fd.body).map
+        fun (clk, gain) => (clk + 1, gain)
+    | _ => none
+  | none => none
 
-private inductive UnaryJpSat (P : Program) (cert : ShapeCert) (fsh : FunShapes) :
+/-- Whether `g` is a 1-arg total deterministic helper preserving `FirValKeyEq`. -/
+def checkPureUnaryFun (P : Program) (cert : ShapeCert) (g : FunId) : Bool :=
+  (checkPureUnaryFunStats P cert g).isSome
+
+private inductive UnaryJpSat (P : Program) (cert : ShapeCert) (fsh : FunShapes) (D : Nat) :
     List JEntry → List JEntry → UnaryJpEnv → Prop where
-  | nil : UnaryJpSat P cert fsh [] [] []
+  | nil : UnaryJpSat P cert fsh D [] [] []
   | cons {j : JoinId} {ps : List Var} {b : Code} {bnd : List Var} {kc : List (Var × CtorKey)}
       {ρ₁0 ρ₂0 : Env} {J₁ J₂ : List JEntry} {ujps : UnaryJpEnv}
-      (hbnd : ∀ x ∈ bnd, ∃ v₁ v₂, ρ₁0.get? x = some v₁ ∧ ρ₂0.get? x = some v₂ ∧ FirValKeyEq v₁ v₂)
+      (hbnd : ∀ x ∈ bnd, ∃ v₁ v₂, ρ₁0.get? x = some v₁ ∧ ρ₂0.get? x = some v₂ ∧
+        FirValKeyEq v₁ v₂ ∧ ctorDepth v₁ ≤ D)
       (hkc : ∀ p ∈ kc, ∃ vx fs, ρ₁0.get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs))
       (hEnvOk0 : EnvOk cert arrEnc fsh ρ₁0)
       (hParamsOk : ParamsOk fsh ps (fsh.join j))
       (hBodyOk : CodeOk P cert fsh b)
-      (hrest : UnaryJpSat P cert fsh J₁ J₂ ujps) :
-      UnaryJpSat P cert fsh
+      (hrest : UnaryJpSat P cert fsh D J₁ J₂ ujps) :
+      UnaryJpSat P cert fsh D
         ({ id := j, charged := false, env := ρ₁0, params := ps, body := b, isRec := false } :: J₁)
         ({ id := j, charged := false, env := ρ₂0, params := ps, body := b, isRec := false } :: J₂)
         ((j, ps, b, bnd, kc) :: ujps)
 
-private theorem lookupUnaryJp_sound {P : Program} {cert : ShapeCert} {fsh : FunShapes}
+private theorem UnaryJpSat.weaken_D {P : Program} {cert : ShapeCert} {fsh : FunShapes}
+    {D₁ D₂ : Nat} (hle : D₁ ≤ D₂) :
+    ∀ {J₁ J₂ : List JEntry} {ujps : UnaryJpEnv},
+      UnaryJpSat P cert fsh D₁ J₁ J₂ ujps →
+      UnaryJpSat P cert fsh D₂ J₁ J₂ ujps
+  | _, _, _, .nil => .nil
+  | _, _, _, .cons hbnd hkc hEnvOk0 hParamsOk hBodyOk hrest =>
+    .cons
+      (fun x hx => by
+        obtain ⟨v₁, v₂, h1, h2, hq, hd⟩ := hbnd x hx
+        exact ⟨v₁, v₂, h1, h2, hq, hd.trans hle⟩)
+      hkc hEnvOk0 hParamsOk hBodyOk (weaken_D hle hrest)
+
+private theorem lookupUnaryJp_sound {P : Program} {cert : ShapeCert} {fsh : FunShapes} {D : Nat}
     {j : JoinId} {ps : List Var} {b : Code} {bnd : List Var} {kc : List (Var × CtorKey)}
     {restUjps : UnaryJpEnv} :
     ∀ {J₁ J₂ : List JEntry} {ujps : UnaryJpEnv},
-      UnaryJpSat P cert fsh J₁ J₂ ujps →
+      UnaryJpSat P cert fsh D J₁ J₂ ujps →
       lookupUnaryJp j ujps = some ((ps, b, bnd, kc), restUjps) →
       ∃ ρ₁0 ρ₂0 restJ₁ restJ₂,
         lookupJ j J₁ = some ({ id := j, charged := false, env := ρ₁0, params := ps, body := b, isRec := false }, restJ₁) ∧
         lookupJ j J₂ = some ({ id := j, charged := false, env := ρ₂0, params := ps, body := b, isRec := false }, restJ₂) ∧
-        (∀ x ∈ bnd, ∃ v₁ v₂, ρ₁0.get? x = some v₁ ∧ ρ₂0.get? x = some v₂ ∧ FirValKeyEq v₁ v₂) ∧
+        (∀ x ∈ bnd, ∃ v₁ v₂, ρ₁0.get? x = some v₁ ∧ ρ₂0.get? x = some v₂ ∧
+          FirValKeyEq v₁ v₂ ∧ ctorDepth v₁ ≤ D) ∧
         (∀ p ∈ kc, ∃ vx fs, ρ₁0.get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs)) ∧
         EnvOk cert arrEnc fsh ρ₁0 ∧
         ParamsOk fsh ps (fsh.join j) ∧
         CodeOk P cert fsh b ∧
-        UnaryJpSat P cert fsh restJ₁ restJ₂ restUjps
+        UnaryJpSat P cert fsh D restJ₁ restJ₂ restUjps
   | _, _, _, .nil, h => by simp [lookupUnaryJp] at h
   | _, _, _, .cons (j := j') hbnd hkc hEnvOk0 hParamsOk hBodyOk hrest, h => by
     simp only [lookupUnaryJp] at h
@@ -658,59 +877,69 @@ private theorem lookupUnaryJp_sound {P : Program} {cert : ShapeCert} {fsh : FunS
       exact ⟨ρ₁0, ρ₂0, rJ₁, rJ₂, by simp [lookupJ, heq, hl1], by simp [lookupJ, heq, hl2],
         h1, h2, h3, h4, h5, h6⟩
 
-private theorem evalArg_keyEq {ρ₁ ρ₂ : Env} {bnd : List Var}
-    (hbnd : ∀ x ∈ bnd, ∃ v₁ v₂, ρ₁.get? x = some v₁ ∧ ρ₂.get? x = some v₂ ∧ FirValKeyEq v₁ v₂)
+private theorem evalArg_keyEq {ρ₁ ρ₂ : Env} {bnd : List Var} {D : Nat}
+    (hbnd : ∀ x ∈ bnd, ∃ v₁ v₂, ρ₁.get? x = some v₁ ∧ ρ₂.get? x = some v₂ ∧
+      FirValKeyEq v₁ v₂ ∧ ctorDepth v₁ ≤ D)
     {a : Arg} (hab : argBoundList bnd a = true) :
-    ∃ v₁ v₂, a.eval ρ₁ = some v₁ ∧ a.eval ρ₂ = some v₂ ∧ FirValKeyEq v₁ v₂ := by
+    ∃ v₁ v₂, a.eval ρ₁ = some v₁ ∧ a.eval ρ₂ = some v₂ ∧ FirValKeyEq v₁ v₂ ∧ ctorDepth v₁ ≤ D := by
   cases a with
   | var u =>
     simp only [argBoundList, List.contains_iff_mem] at hab
     exact hbnd u hab
-  | lit l => exact ⟨.lit l, .lit l, rfl, rfl, .lit l⟩
-  | erased => exact ⟨.erased, .erased, rfl, rfl, .erased⟩
+  | lit l => exact ⟨.lit l, .lit l, rfl, rfl, .lit l, Nat.zero_le _⟩
+  | erased => exact ⟨.erased, .erased, rfl, rfl, .erased, Nat.zero_le _⟩
 
-private theorem evalArgs_keyEq {ρ₁ ρ₂ : Env} {bnd : List Var}
-    (hbnd : ∀ x ∈ bnd, ∃ v₁ v₂, ρ₁.get? x = some v₁ ∧ ρ₂.get? x = some v₂ ∧ FirValKeyEq v₁ v₂) :
+private theorem evalArgs_keyEq {ρ₁ ρ₂ : Env} {bnd : List Var} {D : Nat}
+    (hbnd : ∀ x ∈ bnd, ∃ v₁ v₂, ρ₁.get? x = some v₁ ∧ ρ₂.get? x = some v₂ ∧
+      FirValKeyEq v₁ v₂ ∧ ctorDepth v₁ ≤ D) :
     ∀ {as : List Arg}, as.all (argBoundList bnd) = true →
       ∃ vs₁ vs₂, Fir.evalArgs ρ₁ as = some vs₁ ∧ Fir.evalArgs ρ₂ as = some vs₂ ∧
-        List.Forall₂ FirValKeyEq vs₁ vs₂ ∧ vs₁.length = as.length ∧ vs₂.length = as.length
-  | [], _ => ⟨[], [], rfl, rfl, .nil, rfl, rfl⟩
+        List.Forall₂ FirValKeyEq vs₁ vs₂ ∧ vs₁.length = as.length ∧ vs₂.length = as.length ∧
+        (∀ v ∈ vs₁, ctorDepth v ≤ D)
+  | [], _ => ⟨[], [], rfl, rfl, .nil, rfl, rfl, fun _ h => by cases h⟩
   | a :: rest, h => by
     simp only [List.all_cons, Bool.and_eq_true] at h
-    obtain ⟨v₁, v₂, ha1, ha2, hkeq⟩ := evalArg_keyEq hbnd h.1
-    obtain ⟨vs₁, vs₂, hr1, hr2, hfor, hl1, hl2⟩ := evalArgs_keyEq hbnd h.2
-    refine ⟨v₁ :: vs₁, v₂ :: vs₂, ?_, ?_, .cons hkeq hfor, by simp [hl1], by simp [hl2]⟩
+    obtain ⟨v₁, v₂, ha1, ha2, hkeq, hd1⟩ := evalArg_keyEq hbnd h.1
+    obtain ⟨vs₁, vs₂, hr1, hr2, hfor, hl1, hl2, hds⟩ := evalArgs_keyEq hbnd h.2
+    refine ⟨v₁ :: vs₁, v₂ :: vs₂, ?_, ?_, .cons hkeq hfor, by simp [hl1], by simp [hl2], ?_⟩
     · rw [Fir.evalArgs_cons]; simp [ha1, hr1]
     · rw [Fir.evalArgs_cons]; simp [ha2, hr2]
+    · intro w hw
+      rcases List.mem_cons.mp hw with rfl | htl
+      · exact hd1
+      · exact hds w htl
 
-private theorem evalCode_pureUnary_keyEq {P : Program} {cert : ShapeCert}
+private theorem evalCode_pureUnaryStats_keyEq {P : Program} {cert : ShapeCert}
     (hchk : Checked P cert) :
     ∀ (fuel : Nat) (fsh : FunShapes) (ujps : UnaryJpEnv) (bnd : List Var)
-      (kc : List (Var × CtorKey)) (c : Code)
+      (kc : List (Var × CtorKey)) (c : Code) (D : Nat) (B : Nat × Nat)
       (ρ₁ ρ₂ : Env) (J₁ J₂ : List JEntry),
-      checkPureUnaryCode P cert fsh fuel ujps bnd kc c = true →
+      checkPureUnaryStats P cert fsh fuel ujps bnd kc c = some B →
       EnvOk cert arrEnc fsh ρ₁ →
       CodeOk P cert fsh c →
-      (∀ x ∈ bnd, ∃ v₁ v₂, ρ₁.get? x = some v₁ ∧ ρ₂.get? x = some v₂ ∧ FirValKeyEq v₁ v₂) →
+      (∀ x ∈ bnd, ∃ v₁ v₂, ρ₁.get? x = some v₁ ∧ ρ₂.get? x = some v₂ ∧
+        FirValKeyEq v₁ v₂ ∧ ctorDepth v₁ ≤ D) →
       (∀ p ∈ kc, ∃ vx fs, ρ₁.get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs)) →
-      UnaryJpSat P cert fsh J₁ J₂ ujps →
-      ∃ k r₁ r₂, Fir.eval P k ρ₁ J₁ c = .ok r₁ ∧ Fir.eval P k ρ₂ J₂ c = .ok r₂ ∧ FirValKeyEq r₁ r₂ := by
+      UnaryJpSat P cert fsh D J₁ J₂ ujps →
+      ∃ k r₁ r₂, k ≤ B.1 ∧ ctorDepth r₁ ≤ D + B.2 ∧
+        Fir.eval P k ρ₁ J₁ c = .ok r₁ ∧ Fir.eval P k ρ₂ J₂ c = .ok r₂ ∧ FirValKeyEq r₁ r₂ := by
   intro fuel
   induction fuel with
-  | zero => intro _ _ _ _ _ _ _ _ _ h; simp [checkPureUnaryCode] at h
+  | zero => intro _ _ _ _ _ _ _ _ _ _ _ h; simp [checkPureUnaryStats] at h
   | succ fuel ih =>
-    intro fsh ujps bnd kc c ρ₁ ρ₂ J₁ J₂ hpu hEnvOk hCodeOk hbnd hkc hujps
-    have hInsertBnd : ∀ (z : Var) (v₁ v₂ : Fir.Val), FirValKeyEq v₁ v₂ →
+    intro fsh ujps bnd kc c D B ρ₁ ρ₂ J₁ J₂ hpu hEnvOk hCodeOk hbnd hkc hujps
+    have hInsertBnd : ∀ (D' : Nat), D ≤ D' →
+        ∀ (z : Var) (v₁ v₂ : Fir.Val), FirValKeyEq v₁ v₂ → ctorDepth v₁ ≤ D' →
         ∀ x ∈ z :: bnd.filter (· != z),
           ∃ w₁ w₂, (ρ₁.insert z v₁).get? x = some w₁ ∧
-            (ρ₂.insert z v₂).get? x = some w₂ ∧ FirValKeyEq w₁ w₂ := by
-      intro z v₁ v₂ hkeq x hx
+            (ρ₂.insert z v₂).get? x = some w₂ ∧ FirValKeyEq w₁ w₂ ∧ ctorDepth w₁ ≤ D' := by
+      intro D' hDD z v₁ v₂ hkeq hdv x hx
       simp only [List.mem_cons, List.mem_filter, bne_iff_ne] at hx
       rcases hx with rfl | ⟨hm, hne⟩
-      · exact ⟨v₁, v₂, Src.NatMap.get?_insert_self _ _ _, Src.NatMap.get?_insert_self _ _ _, hkeq⟩
-      · obtain ⟨w₁, w₂, h1, h2, hq⟩ := hbnd x hm
+      · exact ⟨v₁, v₂, Src.NatMap.get?_insert_self _ _ _, Src.NatMap.get?_insert_self _ _ _, hkeq, hdv⟩
+      · obtain ⟨w₁, w₂, h1, h2, hq, hdw⟩ := hbnd x hm
         exact ⟨w₁, w₂, by rw [FirFacts.get?_insert_ne _ _ (Ne.symm hne)]; exact h1,
-          by rw [FirFacts.get?_insert_ne _ _ (Ne.symm hne)]; exact h2, hq⟩
+          by rw [FirFacts.get?_insert_ne _ _ (Ne.symm hne)]; exact h2, hq, hdw.trans hDD⟩
     have hInsertKc : ∀ (z : Var) (v₁ : Fir.Val),
         ∀ p ∈ kc.filter (·.1 != z),
           ∃ vx fs, (ρ₁.insert z v₁).get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs) := by
@@ -719,392 +948,464 @@ private theorem evalCode_pureUnary_keyEq {P : Program} {cert : ShapeCert}
       obtain ⟨vx, fs, hg, has⟩ := hkc p hp.1
       exact ⟨vx, fs, by rw [FirFacts.get?_insert_ne _ _ (Ne.symm hp.2)]; exact hg, has⟩
     cases c with
-    | trap => simp [checkPureUnaryCode] at hpu
+    | trap => simp [checkPureUnaryStats] at hpu
     | ret a =>
-      simp only [checkPureUnaryCode] at hpu
-      obtain ⟨v₁, v₂, ha1, ha2, hkeq⟩ := evalArg_keyEq hbnd hpu
-      refine ⟨0, v₁, v₂, ?_, ?_, hkeq⟩
-      · rw [Fir.eval_ret]; simp [ha1, Sem.Result.ofOption]
-      · rw [Fir.eval_ret]; simp [ha2, Sem.Result.ofOption]
+      simp only [checkPureUnaryStats] at hpu
+      split at hpu
+      · rename_i hab
+        simp only [Option.some.injEq] at hpu; subst hpu
+        obtain ⟨v₁, v₂, ha1, ha2, hkeq, hdv⟩ := evalArg_keyEq hbnd hab
+        refine ⟨0, v₁, v₂, Nat.le_refl _, by omega, ?_, ?_, hkeq⟩
+        · rw [Fir.eval_ret]; simp [ha1, Sem.Result.ofOption]
+        · rw [Fir.eval_ret]; simp [ha2, Sem.Result.ofOption]
+      · cases hpu
     | jp j ps isRec b k =>
-      simp only [checkPureUnaryCode] at hpu
+      simp only [checkPureUnaryStats] at hpu
       cases isRec with
       | true => simp at hpu
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at hpu
         cases hCodeOk with
         | jp hpsOk hbodyOk hkOk =>
-          obtain ⟨clock, r₁, r₂, ev1, ev2, hkeq⟩ :=
-            ih fsh ((j, ps, b, bnd, kc) :: ujps) bnd kc k ρ₁ ρ₂ _ _ hpu hEnvOk hkOk hbnd hkc
+          obtain ⟨clock, r₁, r₂, hclk, hdep, ev1, ev2, hkeq⟩ :=
+            ih fsh ((j, ps, b, bnd, kc) :: ujps) bnd kc k D B ρ₁ ρ₂ _ _ hpu hEnvOk hkOk hbnd hkc
               (.cons hbnd hkc hEnvOk hpsOk hbodyOk hujps)
-          exact ⟨clock, r₁, r₂, by rw [Fir.eval_jp]; exact ev1, by rw [Fir.eval_jp]; exact ev2, hkeq⟩
+          exact ⟨clock, r₁, r₂, hclk, hdep, by rw [Fir.eval_jp]; exact ev1,
+            by rw [Fir.eval_jp]; exact ev2, hkeq⟩
     | jmp j as =>
-      simp only [checkPureUnaryCode] at hpu
+      simp only [checkPureUnaryStats] at hpu
       cases hlu : lookupUnaryJp j ujps with
       | none => simp [hlu] at hpu
       | some res =>
         rcases res with ⟨⟨ps, b, bnd0, kc0⟩, restUjps⟩
-        simp only [hlu, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hpu
-        obtain ⟨⟨⟨hlen, hnd⟩, hasBnd⟩, hBodyCheck⟩ := hpu
-        obtain ⟨ρ₁0, ρ₂0, restJ₁, restJ₂, hlJ1, hlJ2, hbnd0, hkc0, hEnvOk0, hParamsOk, hBodyOk, hrestU⟩ :=
-          lookupUnaryJp_sound hujps hlu
-        cases hCodeOk with
-        | jmp hargsOk =>
-          obtain ⟨vs₁, vs₂, hev1, hev2, hfor, hl1, hl2⟩ := evalArgs_keyEq hbnd hasBnd
-          have hpsVs1 : ps.length = vs₁.length := hlen.trans hl1.symm
-          have hpsVs2 : ps.length = vs₂.length := hlen.trans hl2.symm
-          have hEnvOk' : EnvOk cert arrEnc fsh (Fir.bindAll ρ₁0 ps vs₁) :=
-            Fir.Proof.Shape.envOk_bindAll ps (fsh.join j) vs₁ ρ₁0 hEnvOk0 hParamsOk
-              (Fir.Proof.Shape.argsSound hEnvOk as (fsh.join j) vs₁ hargsOk hev1)
-          have hbnd' : ∀ x ∈ ps ++ bnd0.filter (fun v => !ps.contains v),
-              ∃ w₁ w₂, (Fir.bindAll ρ₁0 ps vs₁).get? x = some w₁ ∧
-                (Fir.bindAll ρ₂0 ps vs₂).get? x = some w₂ ∧ FirValKeyEq w₁ w₂ := by
-            intro x hx
-            simp only [List.mem_append, List.mem_filter, Bool.not_eq_true',
-              List.contains_eq_mem, decide_eq_false_iff_not] at hx
-            rcases hx with hIn | ⟨hOld, hNotIn⟩
-            · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hIn
-              have hi1 : i < vs₁.length := hpsVs1 ▸ hi
-              have hi2 : i < vs₂.length := hpsVs2 ▸ hi
-              have hz1 : (ps[i], vs₁[i]) ∈ ps.zip vs₁ := by
-                rw [List.mem_iff_getElem]; exact ⟨i, by simp [hi, hi1], by simp [List.getElem_zip]⟩
-              have hz2 : (ps[i], vs₂[i]) ∈ ps.zip vs₂ := by
-                rw [List.mem_iff_getElem]; exact ⟨i, by simp [hi, hi2], by simp [List.getElem_zip]⟩
-              exact ⟨vs₁[i], vs₂[i], bindAll_get?_mem_core hnd hpsVs1 hz1,
-                bindAll_get?_mem_core hnd hpsVs2 hz2,
-                forall₂_getElem?_some hfor (List.getElem?_eq_getElem hi1) (List.getElem?_eq_getElem hi2)⟩
-            · obtain ⟨w₁, w₂, g1, g2, hq⟩ := hbnd0 x hOld
-              exact ⟨w₁, w₂, by rw [bindAll_get?_not_mem hNotIn]; exact g1,
-                by rw [bindAll_get?_not_mem hNotIn]; exact g2, hq⟩
-          have hkc' : ∀ p ∈ kc0.filter (fun p => !ps.contains p.1),
-              ∃ vx fs, (Fir.bindAll ρ₁0 ps vs₁).get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs) := by
-            intro p hp
-            simp only [List.mem_filter, Bool.not_eq_true', List.contains_eq_mem,
-              decide_eq_false_iff_not] at hp
-            obtain ⟨vx, fs, g1, has⟩ := hkc0 p hp.1
-            exact ⟨vx, fs, by rw [bindAll_get?_not_mem hp.2]; exact g1, has⟩
-          obtain ⟨clock, r₁, r₂, ev1, ev2, hkeq⟩ :=
-            ih fsh restUjps _ _ b (Fir.bindAll ρ₁0 ps vs₁) (Fir.bindAll ρ₂0 ps vs₂) restJ₁ restJ₂
-              hBodyCheck hEnvOk' hBodyOk hbnd' hkc' hrestU
-          refine ⟨clock, r₁, r₂, ?_, ?_, hkeq⟩
-          · rw [Fir.eval_jmp_of P clock ρ₁ J₁ hlJ1 hev1]
-            simp [Fir.jumpTo, hpsVs1.symm, Fir.JEntry.after, ev1]
-          · rw [Fir.eval_jmp_of P clock ρ₂ J₂ hlJ2 hev2]
-            simp [Fir.jumpTo, hpsVs2.symm, Fir.JEntry.after, ev2]
+        simp only [hlu] at hpu
+        split at hpu
+        · rename_i hcond
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+          obtain ⟨⟨hlen, hnd⟩, hasBnd⟩ := hcond
+          obtain ⟨ρ₁0, ρ₂0, restJ₁, restJ₂, hlJ1, hlJ2, hbnd0, hkc0, hEnvOk0, hParamsOk, hBodyOk, hrestU⟩ :=
+            lookupUnaryJp_sound hujps hlu
+          cases hCodeOk with
+          | jmp hargsOk =>
+            obtain ⟨vs₁, vs₂, hev1, hev2, hfor, hl1, hl2, hds⟩ := evalArgs_keyEq hbnd hasBnd
+            have hpsVs1 : ps.length = vs₁.length := hlen.trans hl1.symm
+            have hpsVs2 : ps.length = vs₂.length := hlen.trans hl2.symm
+            have hEnvOk' : EnvOk cert arrEnc fsh (Fir.bindAll ρ₁0 ps vs₁) :=
+              Fir.Proof.Shape.envOk_bindAll ps (fsh.join j) vs₁ ρ₁0 hEnvOk0 hParamsOk
+                (Fir.Proof.Shape.argsSound hEnvOk as (fsh.join j) vs₁ hargsOk hev1)
+            have hbnd' : ∀ x ∈ ps ++ bnd0.filter (fun v => !ps.contains v),
+                ∃ w₁ w₂, (Fir.bindAll ρ₁0 ps vs₁).get? x = some w₁ ∧
+                  (Fir.bindAll ρ₂0 ps vs₂).get? x = some w₂ ∧ FirValKeyEq w₁ w₂ ∧ ctorDepth w₁ ≤ D := by
+              intro x hx
+              simp only [List.mem_append, List.mem_filter, Bool.not_eq_true',
+                List.contains_eq_mem, decide_eq_false_iff_not] at hx
+              rcases hx with hIn | ⟨hOld, hNotIn⟩
+              · obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hIn
+                have hi1 : i < vs₁.length := hpsVs1 ▸ hi
+                have hi2 : i < vs₂.length := hpsVs2 ▸ hi
+                have hz1 : (ps[i], vs₁[i]) ∈ ps.zip vs₁ := by
+                  rw [List.mem_iff_getElem]; exact ⟨i, by simp [hi, hi1], by simp [List.getElem_zip]⟩
+                have hz2 : (ps[i], vs₂[i]) ∈ ps.zip vs₂ := by
+                  rw [List.mem_iff_getElem]; exact ⟨i, by simp [hi, hi2], by simp [List.getElem_zip]⟩
+                exact ⟨vs₁[i], vs₂[i], bindAll_get?_mem_core hnd hpsVs1 hz1,
+                  bindAll_get?_mem_core hnd hpsVs2 hz2,
+                  forall₂_getElem?_some hfor (List.getElem?_eq_getElem hi1) (List.getElem?_eq_getElem hi2),
+                  hds vs₁[i] (List.getElem_mem hi1)⟩
+              · obtain ⟨w₁, w₂, g1, g2, hq, hdw⟩ := hbnd0 x hOld
+                exact ⟨w₁, w₂, by rw [bindAll_get?_not_mem hNotIn]; exact g1,
+                  by rw [bindAll_get?_not_mem hNotIn]; exact g2, hq, hdw⟩
+            have hkc' : ∀ p ∈ kc0.filter (fun p => !ps.contains p.1),
+                ∃ vx fs, (Fir.bindAll ρ₁0 ps vs₁).get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs) := by
+              intro p hp
+              simp only [List.mem_filter, Bool.not_eq_true', List.contains_eq_mem,
+                decide_eq_false_iff_not] at hp
+              obtain ⟨vx, fs, g1, has⟩ := hkc0 p hp.1
+              exact ⟨vx, fs, by rw [bindAll_get?_not_mem hp.2]; exact g1, has⟩
+            obtain ⟨clock, r₁, r₂, hclk, hdep, ev1, ev2, hkeq⟩ :=
+              ih fsh restUjps _ _ b D B (Fir.bindAll ρ₁0 ps vs₁) (Fir.bindAll ρ₂0 ps vs₂) restJ₁ restJ₂
+                hpu hEnvOk' hBodyOk hbnd' hkc' hrestU
+            refine ⟨clock, r₁, r₂, hclk, hdep, ?_, ?_, hkeq⟩
+            · rw [Fir.eval_jmp_of P clock ρ₁ J₁ hlJ1 hev1]
+              simp [Fir.jumpTo, hpsVs1.symm, Fir.JEntry.after, ev1]
+            · rw [Fir.eval_jmp_of P clock ρ₂ J₂ hlJ2 hev2]
+              simp [Fir.jumpTo, hpsVs2.symm, Fir.JEntry.after, ev2]
+        · cases hpu
     | case x alts d =>
-      simp only [checkPureUnaryCode, Bool.and_eq_true, List.contains_iff_mem] at hpu
-      obtain ⟨hxMem, hksCheck⟩ := hpu
-      cases hCodeOk with
-      | case haltsOk hdOk =>
-        obtain ⟨vx₁, vx₂, hg1, hg2, hxEq⟩ := hbnd x hxMem
-        cases hfk : kc.find? (fun p => p.1 == x) with
-        | some p =>
-          have hpMem := List.mem_of_find?_eq_some hfk
-          have hp1 : p.1 = x := beq_iff_eq.mp (by simpa using List.find?_some hfk)
-          rcases p with ⟨px, ck⟩
-          simp only at hp1
-          subst hp1
-          simp only [hfk] at hksCheck
-          obtain ⟨vx₁', fs₁, hg1', has1⟩ := hkc (px, ck) hpMem
-          simp only at hg1' has1
-          rw [hg1, Option.some.injEq] at hg1'; subst hg1'
-          obtain ⟨fs₂, has2, _⟩ := hxEq.asCtor_eq has1
-          cases hfa : findAlt alts d ck with
-          | none => simp [hfa] at hksCheck
-          | some arm =>
-            simp only [hfa] at hksCheck
-            obtain ⟨clock, r₁, r₂, ev1, ev2, hkeq⟩ :=
-              ih fsh ujps bnd kc arm ρ₁ ρ₂ J₁ J₂ hksCheck hEnvOk
-                (codeOk_of_findAlt haltsOk hdOk hfa) hbnd hkc hujps
-            refine ⟨clock, r₁, r₂, ?_, ?_, hkeq⟩
-            · rw [Fir.eval_case, hg1]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, has1]
-              rw [evalAlts_of_findAlt hfa]; exact ev1
-            · rw [Fir.eval_case, hg2]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, has2]
-              rw [evalAlts_of_findAlt hfa]; exact ev2
-        | none =>
-          simp only [hfk] at hksCheck
-          cases hks : shapeCtorKeys? cert (fsh.var x) with
-          | none => simp [hks] at hksCheck
-          | some ks =>
-            simp only [hks, List.all_eq_true] at hksCheck
-            obtain ⟨ck, fs₁, has1, hckMem⟩ := valOk_asCtor_mem_shapeCtorKeys (P := P) hks (hEnvOk x vx₁ hg1)
+      simp only [checkPureUnaryStats] at hpu
+      cases hbx : bnd.contains x with
+      | false => simp only [hbx, Bool.not_false, ↓reduceIte] at hpu; cases hpu
+      | true =>
+        simp only [hbx, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hpu
+        have hxMem : x ∈ bnd := List.contains_iff_mem.mp hbx
+        cases hCodeOk with
+        | case haltsOk hdOk =>
+          obtain ⟨vx₁, vx₂, hg1, hg2, hxEq, _⟩ := hbnd x hxMem
+          cases hfk : kc.find? (fun p => p.1 == x) with
+          | some p =>
+            have hpMem := List.mem_of_find?_eq_some hfk
+            have hp1 : p.1 = x := beq_iff_eq.mp (by simpa using List.find?_some hfk)
+            rcases p with ⟨px, ck⟩
+            simp only at hp1
+            subst hp1
+            simp only [hfk] at hpu
+            obtain ⟨vx₁', fs₁, hg1', has1⟩ := hkc (px, ck) hpMem
+            simp only at hg1' has1
+            rw [hg1, Option.some.injEq] at hg1'; subst hg1'
             obtain ⟨fs₂, has2, _⟩ := hxEq.asCtor_eq has1
-            have harmCheck := hksCheck ck hckMem
             cases hfa : findAlt alts d ck with
-            | none => simp [hfa] at harmCheck
+            | none => simp [hfa] at hpu
             | some arm =>
-              simp only [hfa] at harmCheck
-              have hkc' : ∀ p ∈ (x, ck) :: kc,
-                  ∃ vx fs, ρ₁.get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs) := by
-                intro p hp
-                rcases List.mem_cons.mp hp with rfl | hOld
-                · exact ⟨vx₁, fs₁, hg1, has1⟩
-                · exact hkc p hOld
-              obtain ⟨clock, r₁, r₂, ev1, ev2, hkeq⟩ :=
-                ih fsh ujps bnd ((x, ck) :: kc) arm ρ₁ ρ₂ J₁ J₂ harmCheck hEnvOk
-                  (codeOk_of_findAlt haltsOk hdOk hfa) hbnd hkc' hujps
-              refine ⟨clock, r₁, r₂, ?_, ?_, hkeq⟩
+              simp only [hfa] at hpu
+              obtain ⟨clock, r₁, r₂, hclk, hdep, ev1, ev2, hkeq⟩ :=
+                ih fsh ujps bnd kc arm D B ρ₁ ρ₂ J₁ J₂ hpu hEnvOk
+                  (codeOk_of_findAlt haltsOk hdOk hfa) hbnd hkc hujps
+              refine ⟨clock, r₁, r₂, hclk, hdep, ?_, ?_, hkeq⟩
               · rw [Fir.eval_case, hg1]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, has1]
                 rw [evalAlts_of_findAlt hfa]; exact ev1
               · rw [Fir.eval_case, hg2]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, has2]
                 rw [evalAlts_of_findAlt hfa]; exact ev2
+          | none =>
+            simp only [hfk] at hpu
+            cases hks : shapeCtorKeys? cert (fsh.var x) with
+            | none => simp [hks] at hpu
+            | some ks =>
+              simp only [hks] at hpu
+              obtain ⟨ck, fs₁, has1, hckMem⟩ := valOk_asCtor_mem_shapeCtorKeys (P := P) hks (hEnvOk x vx₁ hg1)
+              obtain ⟨fs₂, has2, _⟩ := hxEq.asCtor_eq has1
+              obtain ⟨bx, harmCheck, hbx1, hbx2⟩ := checkAllBudget_mem hpu hckMem
+              cases hfa : findAlt alts d ck with
+              | none => simp [hfa] at harmCheck
+              | some arm =>
+                simp only [hfa] at harmCheck
+                have hkc' : ∀ p ∈ (x, ck) :: kc,
+                    ∃ vx fs, ρ₁.get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs) := by
+                  intro p hp
+                  rcases List.mem_cons.mp hp with rfl | hOld
+                  · exact ⟨vx₁, fs₁, hg1, has1⟩
+                  · exact hkc p hOld
+                obtain ⟨clock, r₁, r₂, hclk, hdep, ev1, ev2, hkeq⟩ :=
+                  ih fsh ujps bnd ((x, ck) :: kc) arm D bx ρ₁ ρ₂ J₁ J₂ harmCheck hEnvOk
+                    (codeOk_of_findAlt haltsOk hdOk hfa) hbnd hkc' hujps
+                refine ⟨clock, r₁, r₂, hclk.trans hbx1, by omega, ?_, ?_, hkeq⟩
+                · rw [Fir.eval_case, hg1]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, has1]
+                  rw [evalAlts_of_findAlt hfa]; exact ev1
+                · rw [Fir.eval_case, hg2]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, has2]
+                  rw [evalAlts_of_findAlt hfa]; exact ev2
     | tcall h as =>
       cases as with
-      | nil => simp [checkPureUnaryCode] at hpu
+      | nil => simp [checkPureUnaryStats] at hpu
       | cons a rest =>
         cases rest with
-        | cons _ _ => simp [checkPureUnaryCode] at hpu
+        | cons _ _ => simp [checkPureUnaryStats] at hpu
         | nil =>
           cases a with
-          | lit _ | erased => simp [checkPureUnaryCode] at hpu
+          | lit _ | erased => simp [checkPureUnaryStats] at hpu
           | var x =>
-            simp only [checkPureUnaryCode, Bool.and_eq_true, List.contains_iff_mem] at hpu
-            obtain ⟨hxMem, hfunCheck⟩ := hpu
-            cases hhfun : P.fun? h with
-            | none => simp [hhfun] at hfunCheck
-            | some hfd =>
-              simp only [hhfun] at hfunCheck
-              cases hhps : hfd.params with
-              | nil => simp [hhps] at hfunCheck
-              | cons p0 pr =>
-                cases pr with
-                | cons _ _ => simp [hhps] at hfunCheck
-                | nil =>
-                  rcases p0 with ⟨hp, _⟩
-                  simp only [hhps] at hfunCheck
-                  cases hCodeOk with
-                  | tcall hargsOk _ =>
-                    obtain ⟨vx₁, vx₂, hg1, hg2, hxEq⟩ := hbnd x hxMem
-                    obtain ⟨hhpsOk, hhbodyOk⟩ := hchk.funs h hfd hhfun
-                    have hevA1 : Fir.evalArgs ρ₁ [.var x] = some [vx₁] := by
-                      rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hg1]
-                    have hevA2 : Fir.evalArgs ρ₂ [.var x] = some [vx₂] := by
-                      rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hg2]
-                    have hvs1 : ValsOk cert arrEnc (cert.fn h).params [vx₁] :=
-                      Fir.Proof.Shape.argsSound hEnvOk [.var x] _ [vx₁] hargsOk hevA1
-                    have hEnvH : EnvOk cert arrEnc (cert.fn h) (Fir.bindAll .leaf [hp] [vx₁]) := by
-                      have hpsOk' : ParamsOk (cert.fn h) [hp] (cert.fn h).params := by
-                        simpa [hhps] using hhpsOk
-                      exact Fir.Proof.Shape.envOk_bindAll [hp] _ [vx₁] .leaf
-                        (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk' hvs1
-                    have hbndH : ∀ y ∈ ([hp] : List Var),
-                        ∃ w₁ w₂, (Fir.bindAll .leaf [hp] [vx₁]).get? y = some w₁ ∧
-                          (Fir.bindAll .leaf [hp] [vx₂]).get? y = some w₂ ∧ FirValKeyEq w₁ w₂ := by
-                      intro y hy; simp only [List.mem_singleton] at hy; subst hy
-                      exact ⟨vx₁, vx₂, by simp [Fir.bindAll, Src.NatMap.get?_insert_self],
-                        by simp [Fir.bindAll, Src.NatMap.get?_insert_self], hxEq⟩
-                    obtain ⟨kh, r₁, r₂, evh1, evh2, hkeq⟩ :=
-                      ih (cert.fn h) [] [hp] [] hfd.body
-                        (Fir.bindAll .leaf [hp] [vx₁]) (Fir.bindAll .leaf [hp] [vx₂]) [] []
-                        hfunCheck hEnvH hhbodyOk hbndH (fun _ hm => by cases hm) .nil
-                    refine ⟨kh + 1, r₁, r₂, ?_, ?_, hkeq⟩
-                    · rw [Fir.eval_tcall, hevA1]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
-                      rw [Fir.evalCall_of P (kh + 1) hhfun]
-                      simp only [Fir.callFun, hhps, List.length_singleton, ↓reduceIte, Sem.later,
-                        List.map_cons, List.map_nil]
-                      exact evh1
-                    · rw [Fir.eval_tcall, hevA2]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
-                      rw [Fir.evalCall_of P (kh + 1) hhfun]
-                      simp only [Fir.callFun, hhps, List.length_singleton, ↓reduceIte, Sem.later,
-                        List.map_cons, List.map_nil]
-                      exact evh2
+            simp only [checkPureUnaryStats] at hpu
+            split at hpu
+            · rename_i hbx
+              have hxMem : x ∈ bnd := List.contains_iff_mem.mp hbx
+              cases hhfun : P.fun? h with
+              | none => simp [hhfun] at hpu
+              | some hfd =>
+                simp only [hhfun] at hpu
+                cases hhps : hfd.params with
+                | nil => simp [hhps] at hpu
+                | cons p0 pr =>
+                  cases pr with
+                  | cons _ _ => simp [hhps] at hpu
+                  | nil =>
+                    rcases p0 with ⟨hp, _⟩
+                    simp only [hhps] at hpu
+                    cases hstat : checkPureUnaryStats P cert (cert.fn h) fuel [] [hp] [] hfd.body with
+                    | none => simp [hstat] at hpu
+                    | some bh =>
+                      rcases bh with ⟨clkH, gainH⟩
+                      simp only [hstat, Option.map_some, Option.some.injEq] at hpu
+                      subst hpu
+                      cases hCodeOk with
+                      | tcall hargsOk _ =>
+                        obtain ⟨vx₁, vx₂, hg1, hg2, hxEq, hdvx⟩ := hbnd x hxMem
+                        obtain ⟨hhpsOk, hhbodyOk⟩ := hchk.funs h hfd hhfun
+                        have hevA1 : Fir.evalArgs ρ₁ [.var x] = some [vx₁] := by
+                          rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hg1]
+                        have hevA2 : Fir.evalArgs ρ₂ [.var x] = some [vx₂] := by
+                          rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hg2]
+                        have hvs1 : ValsOk cert arrEnc (cert.fn h).params [vx₁] :=
+                          Fir.Proof.Shape.argsSound hEnvOk [.var x] _ [vx₁] hargsOk hevA1
+                        have hEnvH : EnvOk cert arrEnc (cert.fn h) (Fir.bindAll .leaf [hp] [vx₁]) := by
+                          have hpsOk' : ParamsOk (cert.fn h) [hp] (cert.fn h).params := by
+                            simpa [hhps] using hhpsOk
+                          exact Fir.Proof.Shape.envOk_bindAll [hp] _ [vx₁] .leaf
+                            (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk' hvs1
+                        have hbndH : ∀ y ∈ ([hp] : List Var),
+                            ∃ w₁ w₂, (Fir.bindAll .leaf [hp] [vx₁]).get? y = some w₁ ∧
+                              (Fir.bindAll .leaf [hp] [vx₂]).get? y = some w₂ ∧
+                              FirValKeyEq w₁ w₂ ∧ ctorDepth w₁ ≤ D := by
+                          intro y hy; simp only [List.mem_singleton] at hy; subst hy
+                          exact ⟨vx₁, vx₂, by simp [Fir.bindAll, Src.NatMap.get?_insert_self],
+                            by simp [Fir.bindAll, Src.NatMap.get?_insert_self], hxEq, hdvx⟩
+                        obtain ⟨kh, r₁, r₂, hclkH, hdepH, evh1, evh2, hkeq⟩ :=
+                          ih (cert.fn h) [] [hp] [] hfd.body D (clkH, gainH)
+                            (Fir.bindAll .leaf [hp] [vx₁]) (Fir.bindAll .leaf [hp] [vx₂]) [] []
+                            hstat hEnvH hhbodyOk hbndH (fun _ hm => by cases hm) .nil
+                        refine ⟨kh + 1, r₁, r₂, Nat.add_le_add_right hclkH 1, hdepH, ?_, ?_, hkeq⟩
+                        · rw [Fir.eval_tcall, hevA1]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
+                          rw [Fir.evalCall_of P (kh + 1) hhfun]
+                          simp only [Fir.callFun, hhps, List.length_singleton, ↓reduceIte, Sem.later,
+                            List.map_cons, List.map_nil]
+                          exact evh1
+                        · rw [Fir.eval_tcall, hevA2]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
+                          rw [Fir.evalCall_of P (kh + 1) hhfun]
+                          simp only [Fir.callFun, hhps, List.length_singleton, ↓reduceIte, Sem.later,
+                            List.map_cons, List.map_nil]
+                          exact evh2
+            · cases hpu
     | bind z rhs k =>
       cases hCodeOk with
       | bind hrhsOk hkOk =>
         cases rhs with
         | arg a =>
-          simp only [checkPureUnaryCode, Bool.and_eq_true] at hpu
-          obtain ⟨hab, hkCheck⟩ := hpu
-          obtain ⟨v₁, v₂, ha1, ha2, hkeq⟩ := evalArg_keyEq hbnd hab
-          have hr1 : Fir.evalRhs P ρ₁ (.arg a) = .ok v₁ := by
-            rw [Fir.evalRhs_arg, ha1]; rfl
-          have hr2 : Fir.evalRhs P ρ₂ (.arg a) = .ok v₂ := by
-            rw [Fir.evalRhs_arg, ha2]; rfl
-          have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-            (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr1)
-          obtain ⟨clock, r₁, r₂, ev1, ev2, hretEq⟩ :=
-            ih fsh ujps _ _ k (ρ₁.insert z v₁) (ρ₂.insert z v₂) J₁ J₂ hkCheck hEnvOk' hkOk
-              (hInsertBnd z v₁ v₂ hkeq) (hInsertKc z v₁) hujps
-          exact ⟨clock, r₁, r₂,
-            by rw [Fir.eval_bind_arg, hr1]; exact ev1,
-            by rw [Fir.eval_bind_arg, hr2]; exact ev2, hretEq⟩
+          simp only [checkPureUnaryStats] at hpu
+          split at hpu
+          · rename_i hab
+            obtain ⟨v₁, v₂, ha1, ha2, hkeq, hdv⟩ := evalArg_keyEq hbnd hab
+            have hr1 : Fir.evalRhs P ρ₁ (.arg a) = .ok v₁ := by
+              rw [Fir.evalRhs_arg, ha1]; rfl
+            have hr2 : Fir.evalRhs P ρ₂ (.arg a) = .ok v₂ := by
+              rw [Fir.evalRhs_arg, ha2]; rfl
+            have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
+              (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr1)
+            obtain ⟨clock, r₁, r₂, hclk, hdep, ev1, ev2, hretEq⟩ :=
+              ih fsh ujps _ _ k D B (ρ₁.insert z v₁) (ρ₂.insert z v₂) J₁ J₂ hpu hEnvOk' hkOk
+                (hInsertBnd D (Nat.le_refl D) z v₁ v₂ hkeq hdv) (hInsertKc z v₁) hujps
+            exact ⟨clock, r₁, r₂, hclk, hdep,
+              by rw [Fir.eval_bind_arg, hr1]; exact ev1,
+              by rw [Fir.eval_bind_arg, hr2]; exact ev2, hretEq⟩
+          · cases hpu
         | ctor ci as =>
-          simp only [checkPureUnaryCode, Bool.and_eq_true, beq_iff_eq] at hpu
-          obtain ⟨⟨har, hasBnd⟩, hkCheck⟩ := hpu
-          obtain ⟨vs₁, vs₂, hev1, hev2, hfor, hl1, hl2⟩ := evalArgs_keyEq hbnd hasBnd
-          have hr1 : Fir.evalRhs P ρ₁ (.ctor ci as) = .ok (.ctor ci vs₁) := by
-            rw [Fir.evalRhs_ctor, hev1]; simp [Sem.Result.ofOption, hl1, har]
-          have hr2 : Fir.evalRhs P ρ₂ (.ctor ci as) = .ok (.ctor ci vs₂) := by
-            rw [Fir.evalRhs_ctor, hev2]; simp [Sem.Result.ofOption, hl2, har]
-          have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-            (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr1)
-          have hkc' : ∀ p ∈ (z, ci.key) :: kc.filter (·.1 != z),
-              ∃ vx fs, (ρ₁.insert z (.ctor ci vs₁)).get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs) := by
-            intro p hp
-            rcases List.mem_cons.mp hp with rfl | hOld
-            · exact ⟨.ctor ci vs₁, vs₁, Src.NatMap.get?_insert_self _ _ _, rfl⟩
-            · exact hInsertKc z (.ctor ci vs₁) p hOld
-          obtain ⟨clock, r₁, r₂, ev1, ev2, hretEq⟩ :=
-            ih fsh ujps _ _ k (ρ₁.insert z (.ctor ci vs₁)) (ρ₂.insert z (.ctor ci vs₂)) J₁ J₂
-              hkCheck hEnvOk' hkOk (hInsertBnd z _ _ (.ctor rfl hfor)) hkc' hujps
-          exact ⟨clock, r₁, r₂,
-            by rw [Fir.eval_bind_ctor, hr1]; exact ev1,
-            by rw [Fir.eval_bind_ctor, hr2]; exact ev2, hretEq⟩
+          simp only [checkPureUnaryStats] at hpu
+          split at hpu
+          · rename_i hcond
+            simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+            obtain ⟨har, hasBnd⟩ := hcond
+            cases hkstat : checkPureUnaryStats P cert fsh fuel ujps (z :: bnd.filter (· != z))
+                ((z, ci.key) :: kc.filter (·.1 != z)) k with
+            | none => simp [hkstat] at hpu
+            | some bk =>
+              rcases bk with ⟨clkK, gainK⟩
+              simp only [hkstat, Option.map_some, Option.some.injEq] at hpu
+              subst hpu
+              obtain ⟨vs₁, vs₂, hev1, hev2, hfor, hl1, hl2, hds⟩ := evalArgs_keyEq hbnd hasBnd
+              have hr1 : Fir.evalRhs P ρ₁ (.ctor ci as) = .ok (.ctor ci vs₁) := by
+                rw [Fir.evalRhs_ctor, hev1]; simp [Sem.Result.ofOption, hl1, har]
+              have hr2 : Fir.evalRhs P ρ₂ (.ctor ci as) = .ok (.ctor ci vs₂) := by
+                rw [Fir.evalRhs_ctor, hev2]; simp [Sem.Result.ofOption, hl2, har]
+              have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
+                (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr1)
+              have hkc' : ∀ p ∈ (z, ci.key) :: kc.filter (·.1 != z),
+                  ∃ vx fs, (ρ₁.insert z (.ctor ci vs₁)).get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs) := by
+                intro p hp
+                rcases List.mem_cons.mp hp with rfl | hOld
+                · exact ⟨.ctor ci vs₁, vs₁, Src.NatMap.get?_insert_self _ _ _, rfl⟩
+                · exact hInsertKc z (.ctor ci vs₁) p hOld
+              have hCtorDep : ctorDepth (.ctor ci vs₁) ≤ D + 1 := by
+                have hdl := ctorDepthList_le_of_forall hds
+                simp only [ctorDepth]; omega
+              obtain ⟨clock, r₁, r₂, hclk, hdep, ev1, ev2, hretEq⟩ :=
+                ih fsh ujps _ _ k (D + 1) (clkK, gainK)
+                  (ρ₁.insert z (.ctor ci vs₁)) (ρ₂.insert z (.ctor ci vs₂)) J₁ J₂
+                  hkstat hEnvOk' hkOk
+                  (hInsertBnd (D + 1) (Nat.le_succ D) z _ _ (.ctor rfl hfor) hCtorDep)
+                  hkc' (hujps.weaken_D (Nat.le_succ D))
+              exact ⟨clock, r₁, r₂, hclk, by omega,
+                by rw [Fir.eval_bind_ctor, hr1]; exact ev1,
+                by rw [Fir.eval_bind_ctor, hr2]; exact ev2, hretEq⟩
+          · cases hpu
         | proj x ck i =>
-          simp only [checkPureUnaryCode, Bool.and_eq_true] at hpu
-          obtain ⟨hpb, hkCheck⟩ := hpu
-          have hBound1 : ∀ y ∈ bnd, ∃ vy, ρ₁.get? y = some vy := fun y hy => by
-            obtain ⟨v₁, _, g1, _, _⟩ := hbnd y hy; exact ⟨v₁, g1⟩
-          obtain ⟨vx₁, fs₁, vz₁, hg1, has1, hfs1, hr1⟩ :=
-            projInBoundsCore_eval hchk.wf hEnvOk hBound1 hkc hpb
-          have hxIn : x ∈ bnd := by
-            unfold projInBoundsCore at hpb
-            cases hbx : bnd.contains x with
-            | false => simp only [hbx, Bool.not_false, ↓reduceIte] at hpb; cases hpb
-            | true => exact List.contains_iff_mem.mp hbx
-          obtain ⟨vx₁', vx₂, hg1', hg2, hxEq⟩ := hbnd x hxIn
-          rw [hg1, Option.some.injEq] at hg1'; subst hg1'
-          obtain ⟨fs₂, has2, hfor⟩ := hxEq.asCtor_eq has1
-          have hi1 : i < fs₁.length := by
-            cases hlt : decide (i < fs₁.length) with
-            | true => exact decide_eq_true_eq.mp hlt
-            | false =>
-              have hge : fs₁.length ≤ i := Nat.le_of_not_lt (decide_eq_false_iff_not.mp hlt)
-              rw [List.getElem?_eq_none hge] at hfs1; cases hfs1
-          have hi2 : i < fs₂.length := hfor.length_eq ▸ hi1
-          have hfs2 : fs₂[i]? = some fs₂[i] := List.getElem?_eq_getElem hi2
-          have hvzEq : FirValKeyEq vz₁ fs₂[i] := forall₂_getElem?_some hfor hfs1 hfs2
-          have hr2 : Fir.evalRhs P ρ₂ (.proj x ck i) = .ok fs₂[i] := by
-            rw [Fir.evalRhs_proj, hg2]
-            simp [Sem.Result.ofOption, Fir.projVal, has2, hfs2]
-          have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-            (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr1)
-          obtain ⟨clock, r₁, r₂, ev1, ev2, hretEq⟩ :=
-            ih fsh ujps _ _ k (ρ₁.insert z vz₁) (ρ₂.insert z fs₂[i]) J₁ J₂ hkCheck hEnvOk' hkOk
-              (hInsertBnd z vz₁ fs₂[i] hvzEq) (hInsertKc z vz₁) hujps
-          exact ⟨clock, r₁, r₂,
-            by rw [Fir.eval_bind_proj, hr1]; exact ev1,
-            by rw [Fir.eval_bind_proj, hr2]; exact ev2, hretEq⟩
+          simp only [checkPureUnaryStats] at hpu
+          split at hpu
+          · rename_i hpb
+            have hBound1 : ∀ y ∈ bnd, ∃ vy, ρ₁.get? y = some vy := fun y hy => by
+              obtain ⟨v₁, _, g1, _, _, _⟩ := hbnd y hy; exact ⟨v₁, g1⟩
+            obtain ⟨vx₁, fs₁, vz₁, hg1, has1, hfs1, hr1⟩ :=
+              projInBoundsCore_eval hchk.wf hEnvOk hBound1 hkc hpb
+            have hxIn : x ∈ bnd := by
+              unfold projInBoundsCore projInBoundsCoreAux at hpb
+              cases hbx : bnd.contains x with
+              | false => simp only [hbx, Bool.not_false, ↓reduceIte] at hpb; cases hpb
+              | true => exact List.contains_iff_mem.mp hbx
+            obtain ⟨vx₁', vx₂, hg1', hg2, hxEq, hdvx⟩ := hbnd x hxIn
+            rw [hg1, Option.some.injEq] at hg1'; subst hg1'
+            obtain ⟨fs₂, has2, hfor⟩ := hxEq.asCtor_eq has1
+            have hi1 : i < fs₁.length := by
+              cases hlt : decide (i < fs₁.length) with
+              | true => exact decide_eq_true_eq.mp hlt
+              | false =>
+                have hge : fs₁.length ≤ i := Nat.le_of_not_lt (decide_eq_false_iff_not.mp hlt)
+                rw [List.getElem?_eq_none hge] at hfs1; cases hfs1
+            have hi2 : i < fs₂.length := hfor.length_eq ▸ hi1
+            have hfs2 : fs₂[i]? = some fs₂[i] := List.getElem?_eq_getElem hi2
+            have hvzEq : FirValKeyEq vz₁ fs₂[i] := forall₂_getElem?_some hfor hfs1 hfs2
+            have hr2 : Fir.evalRhs P ρ₂ (.proj x ck i) = .ok fs₂[i] := by
+              rw [Fir.evalRhs_proj, hg2]
+              simp [Sem.Result.ofOption, Fir.projVal, has2, hfs2]
+            have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
+              (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr1)
+            have hdvz : ctorDepth vz₁ ≤ D := (ctorDepth_proj_le has1 hfs1).trans hdvx
+            obtain ⟨clock, r₁, r₂, hclk, hdep, ev1, ev2, hretEq⟩ :=
+              ih fsh ujps _ _ k D B (ρ₁.insert z vz₁) (ρ₂.insert z fs₂[i]) J₁ J₂ hpu hEnvOk' hkOk
+                (hInsertBnd D (Nat.le_refl D) z vz₁ fs₂[i] hvzEq hdvz) (hInsertKc z vz₁) hujps
+            exact ⟨clock, r₁, r₂, hclk, hdep,
+              by rw [Fir.eval_bind_proj, hr1]; exact ev1,
+              by rw [Fir.eval_bind_proj, hr2]; exact ev2, hretEq⟩
+          · cases hpu
         | prim op as =>
           cases op with
           | word w wop =>
             cases wop with
             | toNat =>
               cases as with
-              | nil => simp [checkPureUnaryCode] at hpu
+              | nil => simp [checkPureUnaryStats] at hpu
               | cons a rest =>
                 cases rest with
-                | cons _ _ => simp [checkPureUnaryCode] at hpu
+                | cons _ _ => simp [checkPureUnaryStats] at hpu
                 | nil =>
                   cases a with
-                  | lit _ | erased => simp [checkPureUnaryCode] at hpu
+                  | lit _ | erased => simp [checkPureUnaryStats] at hpu
                   | var u =>
-                    simp only [checkPureUnaryCode, Bool.and_eq_true, List.contains_iff_mem] at hpu
-                    obtain ⟨⟨huMem, hwu⟩, hkCheck⟩ := hpu
-                    obtain ⟨vu₁, vu₂, hg1, hg2, huEq⟩ := hbnd u huMem
-                    obtain ⟨n, rfl, hlt⟩ := valOk_wordBound hwu (hEnvOk u vu₁ hg1)
-                    cases huEq
-                    have hr1 := evalRhs_wordToNat (P := P) hg1 hlt
-                    have hr2 := evalRhs_wordToNat (P := P) hg2 hlt
-                    have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-                      (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr1)
-                    obtain ⟨clock, r₁, r₂, ev1, ev2, hretEq⟩ :=
-                      ih fsh ujps _ _ k (ρ₁.insert z (.lit (.nat n))) (ρ₂.insert z (.lit (.nat n)))
-                        J₁ J₂ hkCheck hEnvOk' hkOk
-                        (hInsertBnd z _ _ (.lit (.nat n))) (hInsertKc z _) hujps
-                    exact ⟨clock, r₁, r₂,
-                      by rw [Fir.eval_bind_prim, hr1]; exact ev1,
-                      by rw [Fir.eval_bind_prim, hr2]; exact ev2, hretEq⟩
+                    simp only [checkPureUnaryStats] at hpu
+                    split at hpu
+                    · rename_i hcond
+                      simp only [Bool.and_eq_true, List.contains_iff_mem] at hcond
+                      obtain ⟨huMem, hwu⟩ := hcond
+                      obtain ⟨vu₁, vu₂, hg1, hg2, huEq, _⟩ := hbnd u huMem
+                      obtain ⟨n, rfl, hlt⟩ := valOk_wordBound hwu (hEnvOk u vu₁ hg1)
+                      cases huEq
+                      have hr1 := evalRhs_wordToNat (P := P) hg1 hlt
+                      have hr2 := evalRhs_wordToNat (P := P) hg2 hlt
+                      have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
+                        (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr1)
+                      obtain ⟨clock, r₁, r₂, hclk, hdep, ev1, ev2, hretEq⟩ :=
+                        ih fsh ujps _ _ k D B (ρ₁.insert z (.lit (.nat n))) (ρ₂.insert z (.lit (.nat n)))
+                          J₁ J₂ hpu hEnvOk' hkOk
+                          (hInsertBnd D (Nat.le_refl D) z _ _ (.lit (.nat n)) (Nat.zero_le _))
+                          (hInsertKc z _) hujps
+                      exact ⟨clock, r₁, r₂, hclk, hdep,
+                        by rw [Fir.eval_bind_prim, hr1]; exact ev1,
+                        by rw [Fir.eval_bind_prim, hr2]; exact ev2, hretEq⟩
+                    · cases hpu
             | add | sub | mul | div | mod | land | lor | xor | shiftLeft | shiftRight
             | complement | neg | decEq | decLt | decLe | ofNat | convert _
             | clz64 | mulWideLo | mulWideHi | divWideQ | divWideR
             | addCarryLo | addCarryOut | subBorrowLo | subBorrowOut =>
-              simp [checkPureUnaryCode] at hpu
+              simp [checkPureUnaryStats] at hpu
           | natAdd | natSub | natMul | natDiv | natMod | natPow | natGcd | natBeq | natBle
           | natLand | natLor | natXor | natShl | natShr | natPred | natBlt | arr _ =>
-            simp [checkPureUnaryCode] at hpu
+            simp [checkPureUnaryStats] at hpu
         | call h as =>
           cases as with
-          | nil => simp [checkPureUnaryCode] at hpu
+          | nil => simp [checkPureUnaryStats] at hpu
           | cons a rest =>
             cases rest with
-            | cons _ _ => simp [checkPureUnaryCode] at hpu
+            | cons _ _ => simp [checkPureUnaryStats] at hpu
             | nil =>
               cases a with
-              | lit _ | erased => simp [checkPureUnaryCode] at hpu
+              | lit _ | erased => simp [checkPureUnaryStats] at hpu
               | var x =>
-                simp only [checkPureUnaryCode, Bool.and_eq_true, List.contains_iff_mem] at hpu
-                obtain ⟨⟨hxMem, hfunCheck⟩, hkCheck⟩ := hpu
-                cases hhfun : P.fun? h with
-                | none => simp [hhfun] at hfunCheck
-                | some hfd =>
-                  simp only [hhfun] at hfunCheck
-                  cases hhps : hfd.params with
-                  | nil => simp [hhps] at hfunCheck
-                  | cons p0 pr =>
-                    cases pr with
-                    | cons _ _ => simp [hhps] at hfunCheck
-                    | nil =>
-                      rcases p0 with ⟨hp, _⟩
-                      simp only [hhps] at hfunCheck
-                      obtain ⟨vx₁, vx₂, hg1, hg2, hxEq⟩ := hbnd x hxMem
-                      obtain ⟨hhpsOk, hhbodyOk⟩ := hchk.funs h hfd hhfun
-                      obtain ⟨hargsOk, hretOk⟩ := Fir.Proof.Shape.rhsOk_call_inv arrEnc hrhsOk
-                      have hevA1 : Fir.evalArgs ρ₁ [.var x] = some [vx₁] := by
-                        rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hg1]
-                      have hevA2 : Fir.evalArgs ρ₂ [.var x] = some [vx₂] := by
-                        rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hg2]
-                      have hvs1 : ValsOk cert arrEnc (cert.fn h).params [vx₁] :=
-                        Fir.Proof.Shape.argsSound hEnvOk [.var x] _ [vx₁] hargsOk hevA1
-                      have hEnvH : EnvOk cert arrEnc (cert.fn h) (Fir.bindAll .leaf [hp] [vx₁]) := by
-                        have hpsOk' : ParamsOk (cert.fn h) [hp] (cert.fn h).params := by
-                          simpa [hhps] using hhpsOk
-                        exact Fir.Proof.Shape.envOk_bindAll [hp] _ [vx₁] .leaf
-                          (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk' hvs1
-                      have hbndH : ∀ y ∈ ([hp] : List Var),
-                          ∃ w₁ w₂, (Fir.bindAll .leaf [hp] [vx₁]).get? y = some w₁ ∧
-                            (Fir.bindAll .leaf [hp] [vx₂]).get? y = some w₂ ∧ FirValKeyEq w₁ w₂ := by
-                        intro y hy; simp only [List.mem_singleton] at hy; subst hy
-                        exact ⟨vx₁, vx₂, by simp [Fir.bindAll, Src.NatMap.get?_insert_self],
-                          by simp [Fir.bindAll, Src.NatMap.get?_insert_self], hxEq⟩
-                      obtain ⟨kh, v₁, v₂, evh1, evh2, hvEq⟩ :=
-                        ih (cert.fn h) [] [hp] [] hfd.body
-                          (Fir.bindAll .leaf [hp] [vx₁]) (Fir.bindAll .leaf [hp] [vx₂]) [] []
-                          hfunCheck hEnvH hhbodyOk hbndH (fun _ hm => by cases hm) .nil
-                      have hcall1 : Fir.evalCall P (kh + 1) h [vx₁] = .ok v₁ := by
-                        rw [Fir.evalCall_of P (kh + 1) hhfun]
-                        simp only [Fir.callFun, hhps, List.length_singleton, ↓reduceIte, Sem.later,
-                          List.map_cons, List.map_nil]
-                        exact evh1
-                      have hcall2 : Fir.evalCall P (kh + 1) h [vx₂] = .ok v₂ := by
-                        rw [Fir.evalCall_of P (kh + 1) hhfun]
-                        simp only [Fir.callFun, hhps, List.length_singleton, ↓reduceIte, Sem.later,
-                          List.map_cons, List.map_nil]
-                        exact evh2
-                      have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-                        (hretOk v₁ (evalCall_valOk hchk hvs1 hcall1))
-                      obtain ⟨krest, r₁, r₂, ev1, ev2, hretEq⟩ :=
-                        ih fsh ujps _ _ k (ρ₁.insert z v₁) (ρ₂.insert z v₂) J₁ J₂ hkCheck hEnvOk'
-                          hkOk (hInsertBnd z v₁ v₂ hvEq) (hInsertKc z v₁) hujps
-                      refine ⟨max (kh + 1) krest, r₁, r₂, ?_, ?_, hretEq⟩
-                      · rw [Fir.eval_bindCall, hevA1]
-                        simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
-                        rw [FirFacts.evalCall_mono P hcall1 (Nat.le_max_left _ _)]
-                        exact FirFacts.eval_mono P ev1 (Nat.le_max_right _ _)
-                      · rw [Fir.eval_bindCall, hevA2]
-                        simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
-                        rw [FirFacts.evalCall_mono P hcall2 (Nat.le_max_left _ _)]
-                        exact FirFacts.eval_mono P ev2 (Nat.le_max_right _ _)
+                simp only [checkPureUnaryStats] at hpu
+                split at hpu
+                · rename_i hbx
+                  have hxMem : x ∈ bnd := List.contains_iff_mem.mp hbx
+                  cases hhfun : P.fun? h with
+                  | none => simp [hhfun] at hpu
+                  | some hfd =>
+                    simp only [hhfun] at hpu
+                    cases hhps : hfd.params with
+                    | nil => simp [hhps] at hpu
+                    | cons p0 pr =>
+                      cases pr with
+                      | cons _ _ => simp [hhps] at hpu
+                      | nil =>
+                        rcases p0 with ⟨hp, _⟩
+                        simp only [hhps] at hpu
+                        cases hstatH : checkPureUnaryStats P cert (cert.fn h) fuel [] [hp] [] hfd.body with
+                        | none => simp [hstatH] at hpu
+                        | some bh =>
+                          cases hstatK : checkPureUnaryStats P cert fsh fuel ujps
+                              (z :: bnd.filter (· != z)) (kc.filter (·.1 != z)) k with
+                          | none => simp [hstatH, hstatK] at hpu
+                          | some bk =>
+                            rcases bh with ⟨clkH, gainH⟩
+                            rcases bk with ⟨clkK, gainK⟩
+                            simp only [hstatH, hstatK, Option.some.injEq] at hpu
+                            subst hpu
+                            obtain ⟨vx₁, vx₂, hg1, hg2, hxEq, hdvx⟩ := hbnd x hxMem
+                            obtain ⟨hhpsOk, hhbodyOk⟩ := hchk.funs h hfd hhfun
+                            obtain ⟨hargsOk, hretOk⟩ := Fir.Proof.Shape.rhsOk_call_inv arrEnc hrhsOk
+                            have hevA1 : Fir.evalArgs ρ₁ [.var x] = some [vx₁] := by
+                              rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hg1]
+                            have hevA2 : Fir.evalArgs ρ₂ [.var x] = some [vx₂] := by
+                              rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hg2]
+                            have hvs1 : ValsOk cert arrEnc (cert.fn h).params [vx₁] :=
+                              Fir.Proof.Shape.argsSound hEnvOk [.var x] _ [vx₁] hargsOk hevA1
+                            have hEnvH : EnvOk cert arrEnc (cert.fn h) (Fir.bindAll .leaf [hp] [vx₁]) := by
+                              have hpsOk' : ParamsOk (cert.fn h) [hp] (cert.fn h).params := by
+                                simpa [hhps] using hhpsOk
+                              exact Fir.Proof.Shape.envOk_bindAll [hp] _ [vx₁] .leaf
+                                (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk' hvs1
+                            have hbndH : ∀ y ∈ ([hp] : List Var),
+                                ∃ w₁ w₂, (Fir.bindAll .leaf [hp] [vx₁]).get? y = some w₁ ∧
+                                  (Fir.bindAll .leaf [hp] [vx₂]).get? y = some w₂ ∧
+                                  FirValKeyEq w₁ w₂ ∧ ctorDepth w₁ ≤ D := by
+                              intro y hy; simp only [List.mem_singleton] at hy; subst hy
+                              exact ⟨vx₁, vx₂, by simp [Fir.bindAll, Src.NatMap.get?_insert_self],
+                                by simp [Fir.bindAll, Src.NatMap.get?_insert_self], hxEq, hdvx⟩
+                            obtain ⟨kh, v₁, v₂, hclkH, hdepH, evh1, evh2, hvEq⟩ :=
+                              ih (cert.fn h) [] [hp] [] hfd.body D (clkH, gainH)
+                                (Fir.bindAll .leaf [hp] [vx₁]) (Fir.bindAll .leaf [hp] [vx₂]) [] []
+                                hstatH hEnvH hhbodyOk hbndH (fun _ hm => by cases hm) .nil
+                            have hcall1 : Fir.evalCall P (kh + 1) h [vx₁] = .ok v₁ := by
+                              rw [Fir.evalCall_of P (kh + 1) hhfun]
+                              simp only [Fir.callFun, hhps, List.length_singleton, ↓reduceIte, Sem.later,
+                                List.map_cons, List.map_nil]
+                              exact evh1
+                            have hcall2 : Fir.evalCall P (kh + 1) h [vx₂] = .ok v₂ := by
+                              rw [Fir.evalCall_of P (kh + 1) hhfun]
+                              simp only [Fir.callFun, hhps, List.length_singleton, ↓reduceIte, Sem.later,
+                                List.map_cons, List.map_nil]
+                              exact evh2
+                            have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
+                              (hretOk v₁ (evalCall_valOk hchk hvs1 hcall1))
+                            obtain ⟨krest, r₁, r₂, hclkK, hdepK, ev1, ev2, hretEq⟩ :=
+                              ih fsh ujps _ _ k (D + gainH) (clkK, gainK)
+                                (ρ₁.insert z v₁) (ρ₂.insert z v₂) J₁ J₂ hstatK hEnvOk'
+                                hkOk (hInsertBnd (D + gainH) (Nat.le_add_right D gainH) z v₁ v₂ hvEq hdepH)
+                                (hInsertKc z v₁) (hujps.weaken_D (Nat.le_add_right D gainH))
+                            refine ⟨max (kh + 1) krest, r₁, r₂, ?_, by omega, ?_, ?_, hretEq⟩
+                            · exact Nat.max_le.mpr ⟨(Nat.add_le_add_right hclkH 1).trans (Nat.le_max_left _ _),
+                                hclkK.trans (Nat.le_max_right _ _)⟩
+                            · rw [Fir.eval_bindCall, hevA1]
+                              simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
+                              rw [FirFacts.evalCall_mono P hcall1 (Nat.le_max_left _ _)]
+                              exact FirFacts.eval_mono P ev1 (Nat.le_max_right _ _)
+                            · rw [Fir.eval_bindCall, hevA2]
+                              simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
+                              rw [FirFacts.evalCall_mono P hcall2 (Nat.le_max_left _ _)]
+                              exact FirFacts.eval_mono P ev2 (Nat.le_max_right _ _)
+                · cases hpu
 
-theorem evalCall_pureUnary_keyEq {P : Program} {cert : ShapeCert} {g : FunId}
+theorem evalCall_pureUnary_keyEq_bounded {P : Program} {cert : ShapeCert} {g : FunId}
+    {uClk uGain : Nat}
     (hchk : Checked P cert)
-    (hpu : checkPureUnaryFun P cert g = true)
+    (hpu : checkPureUnaryFunStats P cert g = some (uClk, uGain))
     {v₁ v₂ : Fir.Val}
     (hvs : ValsOk cert arrEnc (cert.fn g).params [v₁])
     (heq : FirValKeyEq v₁ v₂) :
-    ∃ k r₁ r₂, Fir.evalCall P k g [v₁] = .ok r₁ ∧
+    ∃ k r₁ r₂, k ≤ uClk ∧ ctorDepth r₁ ≤ ctorDepth v₁ + uGain ∧
+      Fir.evalCall P k g [v₁] = .ok r₁ ∧
       Fir.evalCall P k g [v₂] = .ok r₂ ∧ FirValKeyEq r₁ r₂ := by
-  unfold checkPureUnaryFun at hpu
+  unfold checkPureUnaryFunStats at hpu
   cases hfun : P.fun? g with
   | none => simp [hfun] at hpu
   | some fd =>
@@ -1117,31 +1418,54 @@ theorem evalCall_pureUnary_keyEq {P : Program} {cert : ShapeCert} {g : FunId}
       | nil =>
         rcases p0 with ⟨p, _⟩
         simp only [hps] at hpu
-        obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs g fd hfun
-        have hpsOk' : ParamsOk (cert.fn g) [p] (cert.fn g).params := by
-          simpa [hps] using hpsOk
-        have hEnvOk : EnvOk cert arrEnc (cert.fn g) (Fir.bindAll .leaf [p] [v₁]) :=
-          Fir.Proof.Shape.envOk_bindAll [p] _ [v₁] .leaf
-            (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk' hvs
-        have hbnd : ∀ y ∈ ([p] : List Var),
-            ∃ w₁ w₂, (Fir.bindAll .leaf [p] [v₁]).get? y = some w₁ ∧
-              (Fir.bindAll .leaf [p] [v₂]).get? y = some w₂ ∧ FirValKeyEq w₁ w₂ := by
-          intro y hy; simp only [List.mem_singleton] at hy; subst hy
-          exact ⟨v₁, v₂, by simp [Fir.bindAll, Src.NatMap.get?_insert_self],
-            by simp [Fir.bindAll, Src.NatMap.get?_insert_self], heq⟩
-        obtain ⟨k, r₁, r₂, ev1, ev2, hkeq⟩ :=
-          evalCode_pureUnary_keyEq hchk _ (cert.fn g) [] [p] [] fd.body
-            (Fir.bindAll .leaf [p] [v₁]) (Fir.bindAll .leaf [p] [v₂]) [] []
-            hpu hEnvOk hbodyOk hbnd (fun _ hm => by cases hm) .nil
-        refine ⟨k + 1, r₁, r₂, ?_, ?_, hkeq⟩
-        · rw [Fir.evalCall_of P (k + 1) hfun]
-          simp only [Fir.callFun, hps, List.length_singleton, ↓reduceIte, Sem.later,
-            List.map_cons, List.map_nil]
-          exact ev1
-        · rw [Fir.evalCall_of P (k + 1) hfun]
-          simp only [Fir.callFun, hps, List.length_singleton, ↓reduceIte, Sem.later,
-            List.map_cons, List.map_nil]
-          exact ev2
+        cases hstat : checkPureUnaryStats P cert (cert.fn g) (fd.body.size + 32) [] [p] [] fd.body with
+        | none => simp [hstat] at hpu
+        | some bg =>
+          rcases bg with ⟨clk, gain⟩
+          simp only [hstat, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hpu
+          obtain ⟨rfl, rfl⟩ := hpu
+          obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs g fd hfun
+          have hpsOk' : ParamsOk (cert.fn g) [p] (cert.fn g).params := by
+            simpa [hps] using hpsOk
+          have hEnvOk : EnvOk cert arrEnc (cert.fn g) (Fir.bindAll .leaf [p] [v₁]) :=
+            Fir.Proof.Shape.envOk_bindAll [p] _ [v₁] .leaf
+              (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk' hvs
+          have hbnd : ∀ y ∈ ([p] : List Var),
+              ∃ w₁ w₂, (Fir.bindAll .leaf [p] [v₁]).get? y = some w₁ ∧
+                (Fir.bindAll .leaf [p] [v₂]).get? y = some w₂ ∧
+                FirValKeyEq w₁ w₂ ∧ ctorDepth w₁ ≤ ctorDepth v₁ := by
+            intro y hy; simp only [List.mem_singleton] at hy; subst hy
+            exact ⟨v₁, v₂, by simp [Fir.bindAll, Src.NatMap.get?_insert_self],
+              by simp [Fir.bindAll, Src.NatMap.get?_insert_self], heq, Nat.le_refl _⟩
+          obtain ⟨k, r₁, r₂, hclk, hdep, ev1, ev2, hkeq⟩ :=
+            evalCode_pureUnaryStats_keyEq hchk _ (cert.fn g) [] [p] [] fd.body (ctorDepth v₁) (clk, gain)
+              (Fir.bindAll .leaf [p] [v₁]) (Fir.bindAll .leaf [p] [v₂]) [] []
+              hstat hEnvOk hbodyOk hbnd (fun _ hm => by cases hm) .nil
+          refine ⟨k + 1, r₁, r₂, Nat.add_le_add_right hclk 1, hdep, ?_, ?_, hkeq⟩
+          · rw [Fir.evalCall_of P (k + 1) hfun]
+            simp only [Fir.callFun, hps, List.length_singleton, ↓reduceIte, Sem.later,
+              List.map_cons, List.map_nil]
+            exact ev1
+          · rw [Fir.evalCall_of P (k + 1) hfun]
+            simp only [Fir.callFun, hps, List.length_singleton, ↓reduceIte, Sem.later,
+              List.map_cons, List.map_nil]
+            exact ev2
+
+theorem evalCall_pureUnary_keyEq {P : Program} {cert : ShapeCert} {g : FunId}
+    (hchk : Checked P cert)
+    (hpu : checkPureUnaryFun P cert g = true)
+    {v₁ v₂ : Fir.Val}
+    (hvs : ValsOk cert arrEnc (cert.fn g).params [v₁])
+    (heq : FirValKeyEq v₁ v₂) :
+    ∃ k r₁ r₂, Fir.evalCall P k g [v₁] = .ok r₁ ∧
+      Fir.evalCall P k g [v₂] = .ok r₂ ∧ FirValKeyEq r₁ r₂ := by
+  unfold checkPureUnaryFun at hpu
+  cases hstat : checkPureUnaryFunStats P cert g with
+  | none => simp [hstat] at hpu
+  | some bg =>
+    rcases bg with ⟨uClk, uGain⟩
+    obtain ⟨k, r₁, r₂, _, _, h1, h2, h3⟩ := evalCall_pureUnary_keyEq_bounded hchk hstat hvs heq
+    exact ⟨k, r₁, r₂, h1, h2, h3⟩
 
 private def isRetVar (p : Var) : Code → Bool
   | .ret (.var r) => r == p
@@ -1375,6 +1699,7 @@ structure ReflEnv where
   pureCalls : List (Var × FunId × Var) := []
   syms : List (Var × SymVal) := []
   natVars : List Var := []
+  depthOffsets : List (Var × Nat) := []
   deriving Inhabited
 
 /-- Invalidate every fact mentioning `z` (for binding/rebinding `z`). -/
@@ -1389,6 +1714,26 @@ def ReflEnv.killVar (env : ReflEnv) (z : Var) : ReflEnv where
   pureCalls := env.pureCalls.filter fun p => p.1 != z && p.2.2 != z
   syms := env.syms.filter fun p => p.1 != z && p.2.usesOnly (· != z)
   natVars := env.natVars.filter (· != z)
+  depthOffsets := env.depthOffsets.filter fun p => p.1 != z
+
+def ReflEnv.findDepthOffset? (env : ReflEnv) (x : Var) : Option Nat :=
+  (env.depthOffsets.find? fun p => p.1 == x).map Prod.snd
+
+def ReflEnv.argDepthOffset? (env : ReflEnv) : Arg → Option Nat
+  | .var u => env.findDepthOffset? u
+  | .lit _ | .erased => some 0
+
+def ReflEnv.pairDepthOffset? (env : ReflEnv) (x y : Var) : Option Nat :=
+  match env.findDepthOffset? x, env.findDepthOffset? y with
+  | some dx, some dy => some (Nat.min dx dy)
+  | some dx, none => some dx
+  | none, some dy => some dy
+  | none, none => none
+
+def listMaxOpt : List (Option Nat) → Option Nat
+  | [] => some 0
+  | none :: _ => none
+  | some d :: rest => (listMaxOpt rest).map (Nat.max d)
 
 def ReflEnv.findSym? (env : ReflEnv) (x : Var) : Option SymVal :=
   (env.syms.find? fun p => p.1 == x).map Prod.snd
@@ -1435,10 +1780,16 @@ def ReflEnv.findKnownCtorConst? (fsh : FunShapes) (env : ReflEnv) (x : Var) : Op
     if isEnumShape (fsh.var x) then env.findEqKnownCtor? x
     else none
 
+/-- Whether `(x, c, i)` is guaranteed to succeed as a projection on any shape-valid value,
+parameterized by `allowNatRec`. -/
+def projInBoundsAux (allowNatRec : Bool) (P : Program) (cert : ShapeCert) (fsh : FunShapes)
+    (env : ReflEnv) (x : Var) (c : CtorKey) (i : Nat) : Bool :=
+  projInBoundsCoreAux allowNatRec P cert fsh env.bound env.knownCtor x c i
+
 /-- Whether `(x, c, i)` is guaranteed to succeed as a projection on any shape-valid value. -/
 def projInBounds (P : Program) (cert : ShapeCert) (fsh : FunShapes) (env : ReflEnv)
     (x : Var) (c : CtorKey) (i : Nat) : Bool :=
-  projInBoundsCore P cert fsh env.bound env.knownCtor x c i
+  projInBoundsAux true P cert fsh env x c i
 
 /-- Whether `σ` guarantees every `ValOk` value is a `.lit (.nat n)`. -/
 def isNatValShape : Shape → Bool
@@ -1510,12 +1861,12 @@ def findDecideOut? (P : Program) (fsh : FunShapes) (retTrue : CtorKey) (g : FunI
       | none => none
   | none => none
 
-/-- Check a call `g(as)` against `cands`: returns `some cand.trueCtor` iff `g` is in
-`cands`, `as = pfx ++ [.var x, .var y]` with `pfx.length = cand.prefixLen`, all `pfx`
-arguments are bound in `env`, `(x, y)` is an `eqPair`, and lexicographic termination
-holds (`cand.sccRank < myRank ∨ (cand.sccRank = myRank ∧ (x ∈ ltRoot ∨ y ∈ ltRoot))`). -/
-def checkCandCallArgs (cands : List PtrEqCand) (myRank : Nat) (env : ReflEnv)
-    (g : FunId) (as : List Arg) : Option CtorKey :=
+/-- Parameterized candidate call check: returns `some (cand.trueCtor, oGain)` where `oGain` is
+`some δ` on a lower-SCC call (`cand.sccRank < myRank`) and `none` on a same-SCC call.
+When `allowNatRec = false`, lower-SCC calls require a tracked `pairDepthOffset?` so the
+callee argument's `ctorDepth` is statically bounded relative to the caller's input. -/
+def checkCandCallArgsAux (allowNatRec : Bool) (cands : List PtrEqCand) (myRank : Nat)
+    (env : ReflEnv) (g : FunId) (as : List Arg) : Option (CtorKey × Option Nat) :=
   match cands.find? (fun c => c.fid == g) with
   | none => none
   | some cand =>
@@ -1523,13 +1874,27 @@ def checkCandCallArgs (cands : List PtrEqCand) (myRank : Nat) (env : ReflEnv)
       let pfx := as.take cand.prefixLen
       match as.drop cand.prefixLen with
       | [.var x, .var y] =>
-        if pfx.all (argBound env) && env.isEqPair x y &&
-            (cand.sccRank < myRank ||
-             (cand.sccRank == myRank && (env.ltRoot.contains x || env.ltRoot.contains y))) then
-          some cand.trueCtor
+        if pfx.all (argBound env) && env.isEqPair x y then
+          if cand.sccRank < myRank then
+            if allowNatRec then some (cand.trueCtor, some (env.pairDepthOffset? x y |>.getD 0))
+            else
+              match env.pairDepthOffset? x y with
+              | some δ => some (cand.trueCtor, some δ)
+              | none => none
+          else if cand.sccRank == myRank && (env.ltRoot.contains x || env.ltRoot.contains y) then
+            some (cand.trueCtor, none)
+          else none
         else none
       | _ => none
     else none
+
+/-- Check a call `g(as)` against `cands`: returns `some cand.trueCtor` iff `g` is in
+`cands`, `as = pfx ++ [.var x, .var y]` with `pfx.length = cand.prefixLen`, all `pfx`
+arguments are bound in `env`, `(x, y)` is an `eqPair`, and lexicographic termination
+holds (`cand.sccRank < myRank ∨ (cand.sccRank = myRank ∧ (x ∈ ltRoot ∨ y ∈ ltRoot))`). -/
+def checkCandCallArgs (cands : List PtrEqCand) (myRank : Nat) (env : ReflEnv)
+    (g : FunId) (as : List Arg) : Option CtorKey :=
+  (checkCandCallArgsAux true cands myRank env g as).map Prod.fst
 
 /-- Update `env` when binding `z` to an alias of `u` (either `.arg (.var u)` or
 `.prim (.word w .toNat) [.var u]` on a word-bounded variable). -/
@@ -1542,6 +1907,11 @@ def bindAliasEnv (env : ReflEnv) (z u : Var) (isNat : Bool := false) : ReflEnv :
       else if p.2 == u then some (p.1, z)
       else none
   let su := env.symOf u
+  let depthOffs' :=
+    if isNat then (z, 0) :: env0.depthOffsets
+    else match env.findDepthOffset? u with
+      | some d => (z, d) :: env0.depthOffsets
+      | none => env0.depthOffsets
   { env0 with
     bound := z :: env0.bound
     eqPairs := extraEq ++ env0.eqPairs
@@ -1552,7 +1922,8 @@ def bindAliasEnv (env : ReflEnv) (z u : Var) (isNat : Bool := false) : ReflEnv :
     ctorConst :=
       (env.ctorConst.filterMap fun p => if p.1 == u then some (z, p.2) else none) ++ env0.ctorConst
     syms := if su.usesOnly (· != z) then (z, su) :: env0.syms else env0.syms
-    natVars := if isNat || env.natVars.contains u then z :: env0.natVars else env0.natVars }
+    natVars := if isNat || env.natVars.contains u then z :: env0.natVars else env0.natVars
+    depthOffsets := depthOffs' }
 
 /-- Non-recursive join point snapshots in scope: `(j, params, body, env_at_jp, shadowed)`. -/
 abbrev JpEnv := List (JoinId × List Var × Code × ReflEnv × List Var)
@@ -1642,6 +2013,11 @@ def bindJpArgs (fsh : FunShapes) (callerEnv : ReflEnv) (ps : List Var) (as : Lis
       | _ => none) ++
     (callerEnv.natVars.filter keepOuter) ++
     env1.natVars
+  let newDepthOffsets :=
+    (pvs.filterMap fun (p, a) =>
+      (callerEnv.argDepthOffset? a).map (p, ·)) ++
+    (callerEnv.depthOffsets.filter fun q => keepOuter q.1) ++
+    env1.depthOffsets
   { env1 with
     bound := newBound
     eqPairs := newEq
@@ -1650,113 +2026,142 @@ def bindJpArgs (fsh : FunShapes) (callerEnv : ReflEnv) (ps : List Var) (as : Lis
     knownCtor := newKnownCtor
     ctorConst := newCtorConst
     syms := newSyms
-    natVars := newNatVars }
+    natVars := newNatVars
+    depthOffsets := newDepthOffsets }
 
-/-- Fuel-bounded total symbolic reflexivity checker for FIR `Code`. -/
-def checkReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (myRank : Nat)
-    (fsh : FunShapes) (retTrue : CtorKey) : Nat → JpEnv → ReflEnv → Code → Bool
-  | 0, _, _, _ => false
+/-- Parameterized fuel-bounded total symbolic reflexivity checker for FIR `Code`.
+Returns `some (maxLowerGain, maxLeafClock)` when accepted and `none` otherwise:
+- `maxLowerGain` bounds the constructor-depth offset `δ` of every lower-SCC call argument;
+- `maxLeafClock` bounds the Fir clock of every non-candidate leaf call (`decide`, `Bool.and`,
+  `pureUnary`).
+When `allowNatRec = false`, `Nat.zero`/`Nat.succ` case-peeling and `Nat.succ` projections are
+rejected and lower-SCC calls must carry a tracked `depthOffsets` bound. -/
+def checkReflCodeAux (allowNatRec : Bool) (P : Program) (cert : ShapeCert)
+    (cands : List PtrEqCand) (myRank : Nat) (fsh : FunShapes) (retTrue : CtorKey) :
+    Nat → JpEnv → ReflEnv → Code → Option (Nat × Nat)
+  | 0, _, _, _ => none
   | fuel + 1, jps, env, c =>
     match c with
-    | .ret (.var z) => env.findKnownCtorConst? fsh z == some retTrue
-    | .ret _ => false
-    | .trap => false
+    | .ret (.var z) => if env.findKnownCtorConst? fsh z == some retTrue then some (0, 0) else none
+    | .ret _ => none
+    | .trap => none
     | .tcall g as =>
-      match checkCandCallArgs cands myRank env g as with
-      | some tc => tc == retTrue
+      match checkCandCallArgsAux allowNatRec cands myRank env g as with
+      | some (tc, oGain) => if tc == retTrue then some (oGain.getD 0, 0) else none
       | none =>
         match as with
         | [.var x, .var y] =>
           match env.findKnownCtorConst? fsh x, env.findKnownCtorConst? fsh y with
           | some tcx, some tcy =>
-            tcx == retTrue && tcy == retTrue && checkBoolAndFun P g retTrue
-          | _, _ => false
+            if tcx == retTrue && tcy == retTrue && checkBoolAndFun P g retTrue then some (0, 1)
+            else none
+          | _, _ => none
         | [.var x] =>
           match env.findKnownCtorConst? fsh x with
-          | some tcx => checkDecideFun P g tcx retTrue
-          | none => false
-        | _ => false
+          | some tcx => if checkDecideFun P g tcx retTrue then some (0, 1) else none
+          | none => none
+        | _ => none
     | .jp j ps isRec b k =>
-      if isRec then false
-      else checkReflCode P cert cands myRank fsh retTrue fuel ((j, ps, b, env, []) :: jps) env k
+      if isRec then none
+      else checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel
+        ((j, ps, b, env, []) :: jps) env k
     | .jmp j as =>
       match lookupJpEnv j jps with
       | some ((ps, b, env0, sh), rest) =>
-        ps.length == as.length && ps.Nodup && as.all (argBound env) &&
-        let env' := bindJpArgs fsh env ps as env0 sh
-        checkReflCode P cert cands myRank fsh retTrue fuel (shadowJpList ps rest) env' b
-      | none => false
+        if ps.length == as.length && ps.Nodup && as.all (argBound env) then
+          let env' := bindJpArgs fsh env ps as env0 sh
+          checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel
+            (shadowJpList ps rest) env' b
+        else none
+      | none => none
     | .case x alts d =>
       match env.findKnownCtorConst? fsh x with
       | some tc =>
         match findAlt alts d tc with
-        | some arm => checkReflCode P cert cands myRank fsh retTrue fuel jps env arm
-        | none => false
+        | some arm => checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps env arm
+        | none => none
       | none =>
         match env.findEqKnownCtor? x with
         | some k =>
           match findAlt alts d k with
           | some arm =>
             let env' := { env with knownCtor := (x, k) :: env.knownCtor }
-            checkReflCode P cert cands myRank fsh retTrue fuel jps env' arm
-          | none => false
+            checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps env' arm
+          | none => none
         | none =>
-          if !env.bound.contains x then false
+          if !env.bound.contains x then none
           else
             match shapeCtorKeys? cert (fsh.var x) with
             | some ks =>
-              ks.all fun k =>
+              checkAllBudget (fun k =>
                 match findAlt alts d k with
                 | some arm =>
                   let env' := { env with knownCtor := (x, k) :: env.knownCtor }
-                  checkReflCode P cert cands myRank fsh retTrue fuel jps env' arm
-                | none => false
+                  checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps env' arm
+                | none => none) ks
             | none =>
-              if env.isKnownNat fsh x then
+              if allowNatRec && env.isKnownNat fsh x then
                 match P.known.natZero, P.known.natSucc with
                 | some kz, some ks =>
                   let okZ := match findAlt alts d kz with
-                    | some arm => checkReflCode P cert cands myRank fsh retTrue fuel jps
+                    | some arm => checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps
                         { env with knownCtor := (x, kz) :: env.knownCtor } arm
-                    | none => false
+                    | none => none
                   let okS := match findAlt alts d ks with
-                    | some arm => checkReflCode P cert cands myRank fsh retTrue fuel jps
+                    | some arm => checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps
                         { env with knownCtor := (x, ks) :: env.knownCtor } arm
-                    | none => false
-                  okZ && okS
-                | _, _ => false
-              else false
+                    | none => none
+                  match okZ, okS with
+                  | some bZ, some bS => some (mergeBudget bZ bS)
+                  | _, _ => none
+                | _, _ => none
+              else none
     | .bind z rhs k =>
       let env0 := env.killVar z
       let jps' := shadowJp z jps
       match rhs with
       | .arg (.var u) =>
-        if !env.bound.contains u then false
-        else checkReflCode P cert cands myRank fsh retTrue fuel jps'
+        if !env.bound.contains u then none
+        else checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps'
           (bindAliasEnv env z u (isNatValShape (fsh.var u))) k
       | .arg (.lit l) =>
         let natVars' := match l with | .nat _ => z :: env0.natVars | .str _ => env0.natVars
-        let env' := { env0 with bound := z :: env0.bound, syms := (z, .lit l) :: env0.syms, natVars := natVars' }
-        checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
+        let env' := {
+          env0 with
+          bound := z :: env0.bound
+          syms := (z, .lit l) :: env0.syms
+          natVars := natVars'
+          depthOffsets := (z, 0) :: env0.depthOffsets
+        }
+        checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
       | .arg .erased =>
-        let env' := { env0 with bound := z :: env0.bound, syms := (z, .erased) :: env0.syms }
-        checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
+        let env' := {
+          env0 with
+          bound := z :: env0.bound
+          syms := (z, .erased) :: env0.syms
+          depthOffsets := (z, 0) :: env0.depthOffsets
+        }
+        checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
       | .ctor ci as =>
-        if as.length != ci.arity || !as.all (argBound env) then false
+        if as.length != ci.arity || !as.all (argBound env) then none
         else
           let syms' := match ctorSym? env z ci.key as with
             | some sv => (z, sv) :: env0.syms
             | none => env0.syms
+          let depthOffs' := match listMaxOpt (as.map env.argDepthOffset?) with
+            | some d => (z, d + 1) :: env0.depthOffsets
+            | none => env0.depthOffsets
           let env' : ReflEnv := {
             env0 with
             bound := z :: env0.bound
             knownCtor := (z, ci.key) :: env0.knownCtor
             ctorConst := if as.isEmpty then (z, ci.key) :: env0.ctorConst else env0.ctorConst
             syms := syms'
+            depthOffsets := depthOffs'
           }
-          checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
+          checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
       | .proj x c i =>
-        if !projInBounds P cert fsh env x c i then false
+        if !projInBoundsAux allowNatRec P cert fsh env x c i then none
         else
           let isLt := env.ltRoot.contains x || env.leRoot.contains x
           let extraEq := env0.projs.filterMap fun p =>
@@ -1764,6 +2169,11 @@ def checkReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (myR
           let syms' := match projSym? env z x c i with
             | some sv => (z, sv) :: env0.syms
             | none => env0.syms
+          let depthOffs' :=
+            if isLt && !allowNatRec then (z, 0) :: env0.depthOffsets
+            else match env.findDepthOffset? x with
+              | some d => (z, if allowNatRec then d else d - 1) :: env0.depthOffsets
+              | none => env0.depthOffsets
           let env' : ReflEnv := {
             env0 with
             bound := z :: env0.bound
@@ -1773,82 +2183,187 @@ def checkReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (myR
             projs := if x != z then (z, x, c, i) :: env0.projs else env0.projs
             syms := syms'
             natVars := if isProjNatVal P cert fsh x c i then z :: env0.natVars else env0.natVars
+            depthOffsets := depthOffs'
           }
-          checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
+          checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
       | .prim (.word w .toNat) [.var u] =>
         if env.bound.contains u && isWordBoundShape w (fsh.var u) then
-          checkReflCode P cert cands myRank fsh retTrue fuel jps' (bindAliasEnv env z u true) k
-        else false
+          checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps'
+            (bindAliasEnv env z u true) k
+        else none
       | .prim op [a1, a2] =>
         if (op == .natBeq || op == .natBle) && checkReflNatArgPair fsh env a1 a2 then
           match P.known.boolTrue with
           | some bt =>
             if (P.ctorInfo? bt).isSome then
-              let env' := { env0 with bound := z :: env0.bound, ctorConst := (z, bt) :: env0.ctorConst }
-              checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
-            else false
-          | none => false
-        else false
-      | .prim _ _ => false
+              let env' := {
+                env0 with
+                bound := z :: env0.bound
+                ctorConst := (z, bt) :: env0.ctorConst
+                depthOffsets := (z, 1) :: env0.depthOffsets
+              }
+              checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k
+            else none
+          | none => none
+        else none
+      | .prim _ _ => none
       | .call g as =>
-        match checkCandCallArgs cands myRank env g as with
-        | some tc =>
-          let env' := { env0 with bound := z :: env0.bound, ctorConst := (z, tc) :: env0.ctorConst }
-          checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
+        match checkCandCallArgsAux allowNatRec cands myRank env g as with
+        | some (tc, oGain) =>
+          let env' := {
+            env0 with
+            bound := z :: env0.bound
+            ctorConst := (z, tc) :: env0.ctorConst
+            depthOffsets := (z, 1) :: env0.depthOffsets
+          }
+          (checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k).map
+            (mergeBudget (oGain.getD 0, 0))
         | none =>
           match as with
           | [.var x, .var y] =>
             match env.findKnownCtorConst? fsh x, env.findKnownCtorConst? fsh y with
             | some tcx, some tcy =>
               if tcx == tcy && checkBoolAndFun P g tcx then
-                let env' := { env0 with bound := z :: env0.bound, ctorConst := (z, tcx) :: env0.ctorConst }
-                checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
-              else false
-            | _, _ => false
-          | [.var x] =>
-            match findDecideOut? P fsh retTrue g env x with
-            | some outTrue =>
-              let env' := { env0 with bound := z :: env0.bound, ctorConst := (z, outTrue) :: env0.ctorConst }
-              checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
-            | none =>
-              if env.bound.contains x && checkPureUnaryFun P cert g then
-                let extraEq := env0.pureCalls.filterMap fun p =>
-                  if p.2.1 == g && env.isEqPair x p.2.2 then some (z, p.1) else none
                 let env' := {
                   env0 with
                   bound := z :: env0.bound
-                  eqPairs := extraEq ++ env0.eqPairs
-                  pureCalls := if x != z then (z, g, x) :: env0.pureCalls else env0.pureCalls
-                  natVars := if isNatValShape (cert.fn g).ret then z :: env0.natVars else env0.natVars
+                  ctorConst := (z, tcx) :: env0.ctorConst
+                  depthOffsets := (z, 1) :: env0.depthOffsets
                 }
-                checkReflCode P cert cands myRank fsh retTrue fuel jps' env' k
-              else false
-          | _ => false
+                (checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k).map
+                  (mergeBudget (0, 1))
+              else none
+            | _, _ => none
+          | [.var x] =>
+            match findDecideOut? P fsh retTrue g env x with
+            | some outTrue =>
+              let env' := {
+                env0 with
+                bound := z :: env0.bound
+                ctorConst := (z, outTrue) :: env0.ctorConst
+                depthOffsets := (z, 1) :: env0.depthOffsets
+              }
+              (checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k).map
+                (mergeBudget (0, 1))
+            | none =>
+              if env.bound.contains x then
+                match checkPureUnaryFunStats P cert g with
+                | some (uClk, uGain) =>
+                  let extraEq := env0.pureCalls.filterMap fun p =>
+                    if p.2.1 == g && env.isEqPair x p.2.2 then some (z, p.1) else none
+                  let zOff : Option Nat :=
+                    if isNatValShape (cert.fn g).ret then some 0
+                    else if isEnumShape (cert.fn g).ret then some 1
+                    else (env.findDepthOffset? x).map (· + uGain)
+                  let depthOffs' := match zOff with
+                    | some d => (z, d) :: env0.depthOffsets
+                    | none => env0.depthOffsets
+                  let env' := {
+                    env0 with
+                    bound := z :: env0.bound
+                    eqPairs := extraEq ++ env0.eqPairs
+                    pureCalls := if x != z then (z, g, x) :: env0.pureCalls else env0.pureCalls
+                    natVars := if isNatValShape (cert.fn g).ret then z :: env0.natVars else env0.natVars
+                    depthOffsets := depthOffs'
+                  }
+                  (checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps' env' k).map
+                    (mergeBudget (0, uClk))
+                | none => none
+              else none
+          | _ => none
+
+/-- Fuel-bounded total symbolic reflexivity checker for FIR `Code`. -/
+def checkReflCode (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (myRank : Nat)
+    (fsh : FunShapes) (retTrue : CtorKey) (fuel : Nat) (jps : JpEnv) (env : ReflEnv) (c : Code) : Bool :=
+  (checkReflCodeAux true P cert cands myRank fsh retTrue fuel jps env c).isSome
+
+/-- Fuel-bounded total symbolic reflexivity checker rejecting `Nat`-peeling recursion
+(`allowNatRec := false`), guaranteeing that every same-SCC recursive call strictly decreases
+`ctorDepth` and every lower-SCC call has a statically bounded constructor-depth offset. -/
+def checkReflCodeNoNatRec (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) (myRank : Nat)
+    (fsh : FunShapes) (retTrue : CtorKey) (fuel : Nat) (jps : JpEnv) (env : ReflEnv) (c : Code) : Bool :=
+  (checkReflCodeAux false P cert cands myRank fsh retTrue fuel jps env c).isSome
+
+/-- Initial `depthOffsets` for a candidate function entry: `(pa, 0)`, `(pb, 0)`, plus constant
+depth bounds (`0` for `Nat`/`.irr`, `1` for `.enum`) on scalar/enum prefix parameters.
+Unbounded `.data`/`.any` prefix parameters are intentionally omitted. -/
+def initDepthOffsets (fsh : FunShapes) (pvars : List Var) (prefixLen : Nat) (pa pb : Var) :
+    List (Var × Nat) :=
+  (pa, 0) :: (pb, 0) ::
+    (pvars.take prefixLen).filterMap fun p =>
+      if isNatValShape (fsh.var p) || fsh.var p == .irr then some (p, 0)
+      else if isEnumShape (fsh.var p) then some (p, 1)
+      else none
+
+/-- Check one candidate function `cand` against `cands`, returning `some (maxLowerGain, maxLeafClock)`
+when certified under `allowNatRec`. When `allowNatRec = false`, also requires
+`cand.sccRank < cands.length`. -/
+def checkReflFunAux (allowNatRec : Bool) (P : Program) (cert : ShapeCert)
+    (cands : List PtrEqCand) (cand : PtrEqCand) : Option (Nat × Nat) :=
+  match P.fun? cand.fid with
+  | some fd =>
+    let pvars := fd.params.map Prod.fst
+    if cand.fid < P.size &&
+       fd.params.length == cand.prefixLen + 2 &&
+       pvars.Nodup &&
+       (allowNatRec || cand.sccRank < cands.length) then
+      match pvars.drop cand.prefixLen with
+      | [pa, pb] =>
+        let fsh := cert.fn cand.fid
+        let initEnv : ReflEnv := {
+          bound := pvars
+          eqPairs := [(pa, pb)]
+          leRoot := [pa, pb]
+          depthOffsets := initDepthOffsets fsh pvars cand.prefixLen pa pb
+        }
+        checkReflCodeAux allowNatRec P cert cands cand.sccRank fsh cand.trueCtor
+          (fd.body.size + 32) [] initEnv fd.body
+      | _ => none
+    else none
+  | none => none
 
 /-- Check one candidate function `cand` against `cands`. -/
 def checkReflFun (P : Program) (cert : ShapeCert) (cands : List PtrEqCand)
     (cand : PtrEqCand) : Bool :=
-  match P.fun? cand.fid with
-  | some fd =>
-    let pvars := fd.params.map Prod.fst
-    cand.fid < P.size &&
-    fd.params.length == cand.prefixLen + 2 &&
-    pvars.Nodup &&
-    match pvars.drop cand.prefixLen with
-    | [pa, pb] =>
-      let fsh := cert.fn cand.fid
-      let initEnv : ReflEnv := {
-        bound := pvars
-        eqPairs := [(pa, pb)]
-        leRoot := [pa, pb]
-      }
-      checkReflCode P cert cands cand.sccRank fsh cand.trueCtor (fd.body.size + 32) [] initEnv fd.body
-    | _ => false
-  | none => false
+  (checkReflFunAux true P cert cands cand).isSome
+
+/-- Check one candidate function `cand` against `cands` in ctor-depth-bounded mode (`noNatRec`). -/
+def checkReflFunCtorBounded (P : Program) (cert : ShapeCert) (cands : List PtrEqCand)
+    (cand : PtrEqCand) : Bool :=
+  (checkReflFunAux false P cert cands cand).isSome
 
 /-- Certified whole-program reflexivity checker for candidate equality functions. -/
 def checkReflEqProgram (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) : Bool :=
   cands.all (checkReflFun P cert cands)
+
+/-- Certified whole-program ctor-depth-bounded reflexivity checker (rejecting `Nat`-peeling
+recursion and verifying statically bounded constructor-depth offsets on all lower-SCC calls). -/
+def checkReflEqProgramCtorBounded (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) : Bool :=
+  cands.all (checkReflFunCtorBounded P cert cands)
+
+/-- Aggregate `(maxLowerGain, maxLeafClock)` across all candidates in `cands` under
+`checkReflFunAux false` (`(0, 0)` if `cands` is empty or fails certification). -/
+def ptrStatsOf (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) : Nat × Nat :=
+  (checkAllBudget (checkReflFunAux false P cert cands) cands).getD (0, 0)
+
+/-- Maximum `sccRank` among candidates in `cands` (`0` if empty). -/
+def maxCandRank (cands : List PtrEqCand) : Nat :=
+  cands.foldl (fun m c => Nat.max m c.sccRank) 0
+
+/-- Explicit static Fir clock slope per unit of `ctorDepth v₁` for `checkReflEqProgramCtorBounded`.
+Because `Fir.eval` charges call DEPTH (sequential sub-calls reuse the same clock rather than
+splitting it), every same-SCC recursive call drops `ctorDepth` by at least 1 for 1 clock unit,
+yielding universal slope `1` (or `0` when `cands = []`) with zero exponential blowup. -/
+def ptrSlopeOf (_P : Program) (_cert : ShapeCert) (cands : List PtrEqCand) : Nat :=
+  if cands.isEmpty then 0 else 1
+
+/-- Explicit static Fir clock slack (additive constant) for `checkReflEqProgramCtorBounded`:
+`(maxLowerGain + 1) * maxCandRank cands + maxLeafClock + 1` (or `0` when `cands = []`). -/
+def ptrSlackOf (P : Program) (cert : ShapeCert) (cands : List PtrEqCand) : Nat :=
+  if cands.isEmpty then 0
+  else
+    let stats := ptrStatsOf P cert cands
+    (stats.1 + 1) * maxCandRank cands + stats.2 + 1
 
 /-! ## 5. Zero-TCB Backward Soundness (`evalCall_refl_of_checkReflEq`) -/
 
@@ -1951,13 +2466,14 @@ private theorem SymVal.equivList_sound {P : Program} {ρ : Env}
 
 end
 
-/-- Semantic validity of abstract facts `env` in concrete FIR environment `ρ`. -/
-structure ReflEnv.Satisfies (P : Program) (cert : ShapeCert) (ρ : Env) (v0 : Fir.Val)
-    (env : ReflEnv) : Prop where
+/-- Semantic validity of abstract facts `env` in concrete FIR environment `ρ` under
+depth parameterization `allowNatRec` (`valDepth` when `true`, `ctorDepth` when `false`). -/
+structure ReflEnv.Satisfies (allowNatRec : Bool) (P : Program) (cert : ShapeCert) (ρ : Env)
+    (v0 : Fir.Val) (env : ReflEnv) : Prop where
   bound : ∀ x ∈ env.bound, ∃ vx, ρ.get? x = some vx
   eqPairs : ∀ p ∈ env.eqPairs, ∃ vx vy, ρ.get? p.1 = some vx ∧ ρ.get? p.2 = some vy ∧ FirValKeyEq vx vy
-  leRoot : ∀ x ∈ env.leRoot, ∃ vx, ρ.get? x = some vx ∧ valDepth vx ≤ valDepth v0
-  ltRoot : ∀ x ∈ env.ltRoot, ∃ vx, ρ.get? x = some vx ∧ valDepth vx < valDepth v0
+  leRoot : ∀ x ∈ env.leRoot, ∃ vx, ρ.get? x = some vx ∧ depthOf allowNatRec vx ≤ depthOf allowNatRec v0
+  ltRoot : ∀ x ∈ env.ltRoot, ∃ vx, ρ.get? x = some vx ∧ depthOf allowNatRec vx < depthOf allowNatRec v0
   knownCtor : ∀ p ∈ env.knownCtor, ∃ vx fs, ρ.get? p.1 = some vx ∧ vx.asCtor P.known = some (p.2, fs)
   projs : ∀ p ∈ env.projs, ∃ vz vx fs,
     ρ.get? p.1 = some vz ∧ ρ.get? p.2.1 = some vx ∧
@@ -1968,41 +2484,42 @@ structure ReflEnv.Satisfies (P : Program) (cert : ShapeCert) (ρ : Env) (v0 : Fi
     Fir.evalCall P k p.2.1 [vx] = .ok vz ∧ checkPureUnaryFun P cert p.2.1 = true
   syms : ∀ p ∈ env.syms, ∃ vx, ρ.get? p.1 = some vx ∧ SymVal.Rel P ρ p.2 vx
   natVars : ∀ x ∈ env.natVars, ∃ n, ρ.get? x = some (.lit (.nat n))
+  depthOffsets : ∀ p ∈ env.depthOffsets, ∃ vx, ρ.get? p.1 = some vx ∧ ctorDepth vx ≤ ctorDepth v0 + p.2
 
 /-- Semantic correspondence between abstract `JpEnv` snapshots and runtime join stack `J`
 relative to the current runtime environment `ρ`. -/
-inductive JpEnvSat (P : Program) (cert : ShapeCert) (fsh : FunShapes) (v0 : Fir.Val) :
-    Env → List JEntry → JpEnv → Prop where
-  | nil {ρ : Env} : JpEnvSat P cert fsh v0 ρ [] []
+inductive JpEnvSat (allowNatRec : Bool) (P : Program) (cert : ShapeCert) (fsh : FunShapes)
+    (v0 : Fir.Val) : Env → List JEntry → JpEnv → Prop where
+  | nil {ρ : Env} : JpEnvSat allowNatRec P cert fsh v0 ρ [] []
   | cons {ρ : Env} {j : JoinId} {ps : List Var} {b : Code} {env0 : ReflEnv}
       {shadowed : List Var} {ρ0 : Env} {J : List JEntry} {jps : JpEnv}
-      (henv0 : env0.Satisfies P cert ρ0 v0)
+      (henv0 : env0.Satisfies allowNatRec P cert ρ0 v0)
       (hEnvOk0 : EnvOk cert arrEnc fsh ρ0)
       (hParamsOk : ParamsOk fsh ps (fsh.join j))
       (hBodyOk : CodeOk P cert fsh b)
       (hAgree : ∀ x ∈ env0.bound, x ∉ shadowed → ρ.get? x = ρ0.get? x)
-      (hrestCur : JpEnvSat P cert fsh v0 ρ J jps)
-      (hrest0 : JpEnvSat P cert fsh v0 ρ0 J jps) :
-      JpEnvSat P cert fsh v0 ρ
+      (hrestCur : JpEnvSat allowNatRec P cert fsh v0 ρ J jps)
+      (hrest0 : JpEnvSat allowNatRec P cert fsh v0 ρ0 J jps) :
+      JpEnvSat allowNatRec P cert fsh v0 ρ
         ({ id := j, charged := false, env := ρ0, params := ps, body := b, isRec := false } :: J)
         ((j, ps, b, env0, shadowed) :: jps)
 
-private theorem JpEnvSat.weaken_shadow {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {v0 : Fir.Val} (z : Var) :
+private theorem JpEnvSat.weaken_shadow {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {v0 : Fir.Val} (z : Var) :
     ∀ {ρ : Env} {J : List JEntry} {jps : JpEnv},
-      JpEnvSat P cert fsh v0 ρ J jps →
-      JpEnvSat P cert fsh v0 ρ J (shadowJp z jps)
+      JpEnvSat allowNatRec P cert fsh v0 ρ J jps →
+      JpEnvSat allowNatRec P cert fsh v0 ρ J (shadowJp z jps)
   | _, _, _, .nil => .nil
   | _, _, _, .cons henv0 hEnvOk0 hParamsOk hBodyOk hAgree hrestCur hrest0 =>
     .cons henv0 hEnvOk0 hParamsOk hBodyOk
       (fun x hx hnot => hAgree x hx (fun hm => hnot (List.mem_cons_of_mem z hm)))
       (weaken_shadow z hrestCur) (weaken_shadow z hrest0)
 
-private theorem JpEnvSat.insert_var {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {v0 : Fir.Val} (z : Var) (v : Fir.Val) :
+private theorem JpEnvSat.insert_var {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {v0 : Fir.Val} (z : Var) (v : Fir.Val) :
     ∀ {ρ : Env} {J : List JEntry} {jps : JpEnv},
-      JpEnvSat P cert fsh v0 ρ J jps →
-      JpEnvSat P cert fsh v0 (ρ.insert z v) J (shadowJp z jps)
+      JpEnvSat allowNatRec P cert fsh v0 ρ J jps →
+      JpEnvSat allowNatRec P cert fsh v0 (ρ.insert z v) J (shadowJp z jps)
   | _, _, _, .nil => .nil
   | _, _, _, .cons (shadowed := sh) henv0 hEnvOk0 hParamsOk hBodyOk hAgree hrestCur hrest0 =>
     .cons henv0 hEnvOk0 hParamsOk hBodyOk
@@ -2013,12 +2530,12 @@ private theorem JpEnvSat.insert_var {P : Program} {cert : ShapeCert} {fsh : FunS
         exact hAgree x hx hnot')
       (insert_var z v hrestCur) (weaken_shadow z hrest0)
 
-private theorem JpEnvSat.bindAll_vars {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {v0 : Fir.Val} :
+private theorem JpEnvSat.bindAll_vars {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {v0 : Fir.Val} :
     ∀ {ps : List Var} {vs : List Fir.Val} {ρ : Env} {J : List JEntry} {jps : JpEnv},
       ps.length = vs.length →
-      JpEnvSat P cert fsh v0 ρ J jps →
-      JpEnvSat P cert fsh v0 (Fir.bindAll ρ ps vs) J (shadowJpList ps jps)
+      JpEnvSat allowNatRec P cert fsh v0 ρ J jps →
+      JpEnvSat allowNatRec P cert fsh v0 (Fir.bindAll ρ ps vs) J (shadowJpList ps jps)
   | [], [], _, _, _, _, hs => hs
   | [], _ :: _, _, _, _, hlen, _ => by simp at hlen
   | _ :: _, [], _, _, _, hlen, _ => by simp at hlen
@@ -2026,19 +2543,20 @@ private theorem JpEnvSat.bindAll_vars {P : Program} {cert : ShapeCert} {fsh : Fu
     simp only [Fir.bindAll, shadowJpList, List.foldl_cons]
     exact bindAll_vars (by simp at hlen; exact hlen) (hs.insert_var p v)
 
-private theorem lookupJpEnv_sound {P : Program} {cert : ShapeCert} {fsh : FunShapes} {v0 : Fir.Val}
+private theorem lookupJpEnv_sound {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {v0 : Fir.Val}
     {j : JoinId} {ps : List Var} {b : Code} {env0 : ReflEnv} {sh : List Var} {restJps : JpEnv} :
     ∀ {ρ : Env} {J : List JEntry} {jps : JpEnv},
-      JpEnvSat P cert fsh v0 ρ J jps →
+      JpEnvSat allowNatRec P cert fsh v0 ρ J jps →
       lookupJpEnv j jps = some ((ps, b, env0, sh), restJps) →
       ∃ ρ0 restJ,
         lookupJ j J = some ({ id := j, charged := false, env := ρ0, params := ps, body := b, isRec := false }, restJ) ∧
-        env0.Satisfies P cert ρ0 v0 ∧
+        env0.Satisfies allowNatRec P cert ρ0 v0 ∧
         EnvOk cert arrEnc fsh ρ0 ∧
         ParamsOk fsh ps (fsh.join j) ∧
         CodeOk P cert fsh b ∧
         (∀ x ∈ env0.bound, x ∉ sh → ρ.get? x = ρ0.get? x) ∧
-        JpEnvSat P cert fsh v0 ρ0 restJ restJps
+        JpEnvSat allowNatRec P cert fsh v0 ρ0 restJ restJps
   | _, _, _, .nil, h => by simp [lookupJpEnv] at h
   | _, _, _, .cons (j := j') henv0 hEnvOk0 hParamsOk hBodyOk hAgree hrestCur hrest0, h => by
     simp only [lookupJpEnv] at h
@@ -2052,9 +2570,10 @@ private theorem lookupJpEnv_sound {P : Program} {cert : ShapeCert} {fsh : FunSha
       obtain ⟨ρ0, restJ, hlook, hs1, hs2, hs3, hs4, hs5, hs6⟩ := lookupJpEnv_sound hrestCur h
       exact ⟨ρ0, restJ, by simp [lookupJ, heq, hlook], hs1, hs2, hs3, hs4, hs5, hs6⟩
 
-private theorem ReflEnv.Satisfies.killVar_sat {P : Program} {cert : ShapeCert} {ρ : Env} {v0 v : Fir.Val}
-    {env : ReflEnv} {z : Var} (hs : env.Satisfies P cert ρ v0) :
-    (env.killVar z).Satisfies P cert (ρ.insert z v) v0 where
+private theorem ReflEnv.Satisfies.killVar_sat {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {ρ : Env} {v0 v : Fir.Val} {env : ReflEnv} {z : Var}
+    (hs : env.Satisfies allowNatRec P cert ρ v0) :
+    (env.killVar z).Satisfies allowNatRec P cert (ρ.insert z v) v0 where
   bound x hx := by
     simp only [ReflEnv.killVar, List.mem_filter, bne_iff_ne] at hx
     obtain ⟨vx, hget⟩ := hs.bound x hx.1
@@ -2102,10 +2621,120 @@ private theorem ReflEnv.Satisfies.killVar_sat {P : Program} {cert : ShapeCert} {
     simp only [ReflEnv.killVar, List.mem_filter, bne_iff_ne] at hx
     obtain ⟨n, hget⟩ := hs.natVars x hx.1
     exact ⟨n, by rw [FirFacts.get?_insert_ne ρ v (Ne.symm hx.2)]; exact hget⟩
+  depthOffsets p hp := by
+    simp only [ReflEnv.killVar, List.mem_filter, bne_iff_ne] at hp
+    obtain ⟨vx, hget, hdep⟩ := hs.depthOffsets p hp.1
+    exact ⟨vx, by rw [FirFacts.get?_insert_ne ρ v (Ne.symm hp.2)]; exact hget, hdep⟩
 
-private theorem ReflEnv.Satisfies.findSym?_rel {P : Program} {cert : ShapeCert} {ρ : Env}
-    {v0 : Fir.Val} {env : ReflEnv} {x : Var} {sv : SymVal}
-    (hs : env.Satisfies P cert ρ v0) (hf : env.findSym? x = some sv) :
+private theorem ReflEnv.Satisfies.findDepthOffset?_sound {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x : Var} {d : Nat}
+    (hs : env.Satisfies allowNatRec P cert ρ v0) (hf : env.findDepthOffset? x = some d) :
+    ∃ vx, ρ.get? x = some vx ∧ ctorDepth vx ≤ ctorDepth v0 + d := by
+  unfold ReflEnv.findDepthOffset? at hf
+  cases hfind : env.depthOffsets.find? (fun p => p.1 == x) with
+  | none => simp [hfind] at hf
+  | some p =>
+    simp only [hfind, Option.map_some, Option.some.injEq] at hf
+    have hmem := List.mem_of_find?_eq_some hfind
+    have hp1 : p.1 = x := beq_iff_eq.mp (by simpa using List.find?_some hfind)
+    obtain ⟨vx, hget, hdep⟩ := hs.depthOffsets p hmem
+    rw [hp1] at hget
+    exact ⟨vx, hget, hf ▸ hdep⟩
+
+private theorem ReflEnv.Satisfies.argDepthOffset?_sound {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {ρ : Env} {v0 v : Fir.Val} {env : ReflEnv} {a : Arg} {d : Nat}
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
+    (hf : env.argDepthOffset? a = some d) (hev : a.eval ρ = some v) :
+    ctorDepth v ≤ ctorDepth v0 + d := by
+  cases a with
+  | var u =>
+    simp only [ReflEnv.argDepthOffset?] at hf
+    simp only [Fir.Arg.eval] at hev
+    obtain ⟨vu, hgu, hdep⟩ := hs.findDepthOffset?_sound hf
+    rw [hev, Option.some.injEq] at hgu; subst hgu
+    exact hdep
+  | lit l =>
+    simp only [Fir.Arg.eval, Option.some.injEq] at hev; subst hev
+    simp [ctorDepth]
+  | erased =>
+    simp only [Fir.Arg.eval, Option.some.injEq] at hev; subst hev
+    simp [ctorDepth]
+
+private theorem ReflEnv.Satisfies.pairDepthOffset?_sound {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {ρ : Env} {v0 vx vy : Fir.Val} {env : ReflEnv} {x y : Var} {δ : Nat}
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
+    (hf : env.pairDepthOffset? x y = some δ)
+    (hgx : ρ.get? x = some vx) (hgy : ρ.get? y = some vy) (hkeq : FirValKeyEq vx vy) :
+    ctorDepth vx ≤ ctorDepth v0 + δ := by
+  unfold ReflEnv.pairDepthOffset? at hf
+  cases hfx : env.findDepthOffset? x with
+  | none =>
+    cases hfy : env.findDepthOffset? y with
+    | none => simp [hfx, hfy] at hf
+    | some dy =>
+      simp only [hfx, hfy, Option.some.injEq] at hf; subst hf
+      obtain ⟨vy', hgy', hdep⟩ := hs.findDepthOffset?_sound hfy
+      rw [hgy, Option.some.injEq] at hgy'; subst hgy'
+      rw [ctorDepth_eq_of_keyEq hkeq]; exact hdep
+  | some dx =>
+    cases hfy : env.findDepthOffset? y with
+    | none =>
+      simp only [hfx, hfy, Option.some.injEq] at hf; subst hf
+      obtain ⟨vx', hgx', hdep⟩ := hs.findDepthOffset?_sound hfx
+      rw [hgx, Option.some.injEq] at hgx'; subst hgx'
+      exact hdep
+    | some dy =>
+      simp only [hfx, hfy, Option.some.injEq] at hf; subst hf
+      obtain ⟨vx', hgx', hdepx⟩ := hs.findDepthOffset?_sound hfx
+      obtain ⟨vy', hgy', hdepy⟩ := hs.findDepthOffset?_sound hfy
+      rw [hgx, Option.some.injEq] at hgx'; subst hgx'
+      rw [hgy, Option.some.injEq] at hgy'; subst hgy'
+      have heqD : ctorDepth vx = ctorDepth vy := ctorDepth_eq_of_keyEq hkeq
+      have hmin := Nat.min_le_left dx dy
+      by_cases hle : dx ≤ dy
+      · have hminEq : Nat.min dx dy = dx := Nat.min_eq_left hle
+        rw [hminEq]; exact hdepx
+      · have hminEq : Nat.min dx dy = dy := Nat.min_eq_right (Nat.le_of_not_le hle)
+        rw [hminEq, heqD]; exact hdepy
+
+private theorem listMaxOpt_args_sound {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} (hs : env.Satisfies allowNatRec P cert ρ v0) :
+    ∀ {as : List Arg} {vs : List Fir.Val} {d : Nat},
+      Fir.evalArgs ρ as = some vs →
+      listMaxOpt (as.map env.argDepthOffset?) = some d →
+      ∀ v ∈ vs, ctorDepth v ≤ ctorDepth v0 + d
+  | [], vs, _, hev, _, v, hv => by
+    rw [Fir.evalArgs_nil, Option.some.injEq] at hev; subst hev; cases hv
+  | a :: rest, vs, d, hev, hmax, v, hv => by
+    rw [Fir.evalArgs_cons] at hev
+    cases ha : a.eval ρ with
+    | none => simp [ha] at hev
+    | some va =>
+      rw [ha] at hev
+      cases hrest : Fir.evalArgs ρ rest with
+      | none => simp [hrest] at hev
+      | some vrs =>
+        simp only [hrest, Option.bind_some, Option.map_some, Option.some.injEq] at hev
+        subst hev
+        simp only [List.map_cons] at hmax
+        cases hoa : env.argDepthOffset? a with
+        | none => simp [hoa, listMaxOpt] at hmax
+        | some da =>
+          simp only [hoa, listMaxOpt] at hmax
+          cases hm : listMaxOpt (rest.map env.argDepthOffset?) with
+          | none => simp [hm] at hmax
+          | some dr =>
+            simp only [hm, Option.map_some, Option.some.injEq] at hmax
+            subst hmax
+            rcases List.mem_cons.mp hv with rfl | htl
+            · have hda := hs.argDepthOffset?_sound hoa ha
+              exact hda.trans (Nat.add_le_add_left (Nat.le_max_left da dr) _)
+            · have hdr := listMaxOpt_args_sound hs hrest hm v htl
+              exact hdr.trans (Nat.add_le_add_left (Nat.le_max_right da dr) _)
+
+private theorem ReflEnv.Satisfies.findSym?_rel {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x : Var} {sv : SymVal}
+    (hs : env.Satisfies allowNatRec P cert ρ v0) (hf : env.findSym? x = some sv) :
     ∃ vx, ρ.get? x = some vx ∧ SymVal.Rel P ρ sv vx := by
   unfold ReflEnv.findSym? at hf
   cases hfind : env.syms.find? (fun p => p.1 == x) with
@@ -2118,9 +2747,9 @@ private theorem ReflEnv.Satisfies.findSym?_rel {P : Program} {cert : ShapeCert} 
     rw [hp1] at hget
     exact ⟨vx, hget, hf ▸ hrel⟩
 
-private theorem ReflEnv.Satisfies.symOf_rel {P : Program} {cert : ShapeCert} {ρ : Env}
-    {v0 vx : Fir.Val} {env : ReflEnv} {x : Var}
-    (hs : env.Satisfies P cert ρ v0) (hgx : ρ.get? x = some vx) :
+private theorem ReflEnv.Satisfies.symOf_rel {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {ρ : Env} {v0 vx : Fir.Val} {env : ReflEnv} {x : Var}
+    (hs : env.Satisfies allowNatRec P cert ρ v0) (hgx : ρ.get? x = some vx) :
     SymVal.Rel P ρ (env.symOf x) vx := by
   unfold ReflEnv.symOf
   cases hf : env.findSym? x with
@@ -2130,9 +2759,9 @@ private theorem ReflEnv.Satisfies.symOf_rel {P : Program} {cert : ShapeCert} {ρ
     rw [hgx, Option.some.injEq] at hgx'; subst hgx'
     exact hrel
 
-private theorem ReflEnv.Satisfies.argSym_rel {P : Program} {cert : ShapeCert} {ρ : Env}
-    {v0 v : Fir.Val} {env : ReflEnv} {a : Arg}
-    (hs : env.Satisfies P cert ρ v0) (hev : a.eval ρ = some v) :
+private theorem ReflEnv.Satisfies.argSym_rel {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {ρ : Env} {v0 v : Fir.Val} {env : ReflEnv} {a : Arg}
+    (hs : env.Satisfies allowNatRec P cert ρ v0) (hev : a.eval ρ = some v) :
     SymVal.Rel P ρ (env.argSym a) v := by
   cases a with
   | var u =>
@@ -2145,8 +2774,9 @@ private theorem ReflEnv.Satisfies.argSym_rel {P : Program} {cert : ShapeCert} {�
     simp only [Fir.Arg.eval, Option.some.injEq] at hev; subst hev
     exact .erased
 
-private theorem ReflEnv.Satisfies.isBaseEqPair_sound {P : Program} {cert : ShapeCert} {ρ : Env}
-    {v0 : Fir.Val} {env : ReflEnv} {x y : Var} (hs : env.Satisfies P cert ρ v0)
+private theorem ReflEnv.Satisfies.isBaseEqPair_sound {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x y : Var}
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
     (heq : isBaseEqPair env.bound env.eqPairs x y = true) :
     ∃ vx vy, ρ.get? x = some vx ∧ ρ.get? y = some vy ∧ FirValKeyEq vx vy := by
   unfold isBaseEqPair at heq
@@ -2159,8 +2789,9 @@ private theorem ReflEnv.Satisfies.isBaseEqPair_sound {P : Program} {cert : Shape
     · exact ⟨vx, vy, h1, h2, hk⟩
     · exact ⟨vy, vx, h2, h1, hk.symm⟩
 
-private theorem ReflEnv.Satisfies.isEqPair_sound {P : Program} {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val}
-    {env : ReflEnv} {x y : Var} (hs : env.Satisfies P cert ρ v0)
+private theorem ReflEnv.Satisfies.isEqPair_sound {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x y : Var}
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
     (heq : env.isEqPair x y = true) :
     ∃ vx vy, ρ.get? x = some vx ∧ ρ.get? y = some vy ∧ FirValKeyEq vx vy := by
   unfold ReflEnv.isEqPair at heq
@@ -2173,8 +2804,9 @@ private theorem ReflEnv.Satisfies.isEqPair_sound {P : Program} {cert : ShapeCert
       SymVal.equiv_sound (fun _ _ hb => hs.isBaseEqPair_sound hb) hSym
         (hs.symOf_rel hgx) (hs.symOf_rel hgy)⟩
 
-private theorem ReflEnv.Satisfies.findCtorConst?_sound {P : Program} {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val}
-    {env : ReflEnv} {x : Var} {tc : CtorKey} (hs : env.Satisfies P cert ρ v0)
+private theorem ReflEnv.Satisfies.findCtorConst?_sound {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x : Var} {tc : CtorKey}
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
     (hf : env.findCtorConst? x = some tc) :
     ∃ c, ρ.get? x = some (.ctor c []) ∧ c.key = tc := by
   unfold ReflEnv.findCtorConst? at hf
@@ -2205,8 +2837,9 @@ private theorem ReflEnv.Satisfies.findCtorConst?_sound {P : Program} {cert : Sha
         | cons _ _ => simp at hf
       | var _ | lit _ | erased | proj _ _ _ => simp at hf
 
-private theorem ReflEnv.Satisfies.findEqKnownCtor?_sound {P : Program} {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val}
-    {env : ReflEnv} {x : Var} {k : CtorKey} (hs : env.Satisfies P cert ρ v0)
+private theorem ReflEnv.Satisfies.findEqKnownCtor?_sound {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x : Var} {k : CtorKey}
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
     (hf : env.findEqKnownCtor? x = some k) :
     ∃ vx fs, ρ.get? x = some vx ∧ vx.asCtor P.known = some (k, fs) := by
   unfold ReflEnv.findEqKnownCtor? at hf
@@ -2234,9 +2867,9 @@ private theorem ReflEnv.Satisfies.findEqKnownCtor?_sound {P : Program} {cert : S
         | ctor hk _ => exact ⟨_, _, hgx, by rw [Fir.Val.asCtor, hk]⟩
       | var _ | lit _ | erased | proj _ _ _ => simp at hf
 
-private theorem ReflEnv.Satisfies.findKnownCtorConst?_sound {P : Program} {cert : ShapeCert}
-    {fsh : FunShapes} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x : Var} {tc : CtorKey}
-    (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies P cert ρ v0)
+private theorem ReflEnv.Satisfies.findKnownCtorConst?_sound {allowNatRec : Bool} {P : Program}
+    {cert : ShapeCert} {fsh : FunShapes} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x : Var}
+    {tc : CtorKey} (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies allowNatRec P cert ρ v0)
     (hf : env.findKnownCtorConst? fsh x = some tc) :
     ∃ c, ρ.get? x = some (.ctor c []) ∧ c.key = tc := by
   unfold ReflEnv.findKnownCtorConst? at hf
@@ -2257,10 +2890,10 @@ private theorem ReflEnv.Satisfies.findKnownCtorConst?_sound {P : Program} {cert 
     | any | irr | nat | natLt _ | word _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
       simp [hσ, isEnumShape] at hf
 
-private theorem findDecideOut?_sound {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {retTrue : CtorKey} {g : FunId} {env : ReflEnv} {ρ : Env} {v0 : Fir.Val}
+private theorem findDecideOut?_sound {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {retTrue : CtorKey} {g : FunId} {env : ReflEnv} {ρ : Env} {v0 : Fir.Val}
     {x : Var} {outTrue : CtorKey}
-    (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies P cert ρ v0)
+    (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies allowNatRec P cert ρ v0)
     (h : findDecideOut? P fsh retTrue g env x = some outTrue) :
     ∃ cx c', ρ.get? x = some (.ctor cx []) ∧
       Fir.evalCall P 1 g [.ctor cx []] = .ok (.ctor c' []) ∧ c'.key = outTrue := by
@@ -2287,8 +2920,8 @@ private theorem findDecideOut?_sound {P : Program} {cert : ShapeCert} {fsh : Fun
         · have hdf2 : checkDecideFun P g tcx bt = false := Bool.eq_false_iff.mpr hd2
           simp [hdf2] at h
 
-private theorem evalArgs_argSym_rel {P : Program} {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val}
-    {env : ReflEnv} (hs : env.Satisfies P cert ρ v0) :
+private theorem evalArgs_argSym_rel {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} (hs : env.Satisfies allowNatRec P cert ρ v0) :
     ∀ {as : List Arg} {vs : List Fir.Val},
       Fir.evalArgs ρ as = some vs →
       List.Forall₂ (SymVal.Rel P ρ) (as.map env.argSym) vs
@@ -2316,9 +2949,10 @@ private theorem usesOnlyList_of_all {keep : Var → Bool} :
     simp only [List.all_cons, Bool.and_eq_true] at h
     simp only [SymVal.usesOnlyList, h.1.2, usesOnlyList_of_all h.2, Bool.and_self]
 
-private theorem ctorSym?_sound {P : Program} {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val}
-    {env : ReflEnv} {z : Var} {ci : Fir.CtorInfo} {as : List Arg} {vs : List Fir.Val} {sv : SymVal}
-    (hs : env.Satisfies P cert ρ v0)
+private theorem ctorSym?_sound {allowNatRec : Bool} {P : Program} {cert : ShapeCert} {ρ : Env}
+    {v0 : Fir.Val} {env : ReflEnv} {z : Var} {ci : Fir.CtorInfo} {as : List Arg}
+    {vs : List Fir.Val} {sv : SymVal}
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
     (hev : Fir.evalArgs ρ as = some vs)
     (hcs : ctorSym? env z ci.key as = some sv) :
     SymVal.Rel P (ρ.insert z (.ctor ci vs)) sv (.ctor ci vs) := by
@@ -2332,9 +2966,10 @@ private theorem ctorSym?_sound {P : Program} {cert : ShapeCert} {ρ : Env} {v0 :
     exact .ctor rfl (SymVal.Rel.transportList hAgree (usesOnlyList_of_all hAll) (evalArgs_argSym_rel hs hev))
   · cases hcs
 
-private theorem projSym?_sound {P : Program} {cert : ShapeCert} {ρ : Env} {v0 vx vz : Fir.Val}
-    {fs : List Fir.Val} {env : ReflEnv} {z x : Var} {c : CtorKey} {i : Nat} {sv : SymVal}
-    (hs : env.Satisfies P cert ρ v0)
+private theorem projSym?_sound {allowNatRec : Bool} {P : Program} {cert : ShapeCert} {ρ : Env}
+    {v0 vx vz : Fir.Val} {fs : List Fir.Val} {env : ReflEnv} {z x : Var} {c : CtorKey}
+    {i : Nat} {sv : SymVal}
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
     (hgx : ρ.get? x = some vx)
     (has : vx.asCtor P.known = some (c, fs))
     (hfsi : fs[i]? = some vz)
@@ -2373,11 +3008,11 @@ private theorem projSym?_sound {P : Program} {cert : ShapeCert} {ρ : Env} {v0 v
       exact .proj (SymVal.Rel.transport hAgree hcond.2 hrx) has hfsi
     · cases hps
 
-private theorem bindAliasEnv_sat {P : Program} {cert : ShapeCert} {ρ : Env} {v0 vu : Fir.Val}
-    {env : ReflEnv} {z u : Var} {isNat : Bool}
-    (hs : env.Satisfies P cert ρ v0) (hgetu : ρ.get? u = some vu)
+private theorem bindAliasEnv_sat {allowNatRec : Bool} {P : Program} {cert : ShapeCert} {ρ : Env}
+    {v0 vu : Fir.Val} {env : ReflEnv} {z u : Var} {isNat : Bool}
+    (hs : env.Satisfies allowNatRec P cert ρ v0) (hgetu : ρ.get? u = some vu)
     (hIsNat : isNat = true → ∃ n, vu = .lit (.nat n)) :
-    (bindAliasEnv env z u isNat).Satisfies P cert (ρ.insert z vu) v0 := by
+    (bindAliasEnv env z u isNat).Satisfies allowNatRec P cert (ρ.insert z vu) v0 := by
   have hKill := hs.killVar_sat (z := z) (v := vu)
   constructor
   · intro x hx
@@ -2496,9 +3131,27 @@ private theorem bindAliasEnv_sat {P : Program} {cert : ShapeCert} {ρ : Env} {v0
           rw [hgu']; exact ⟨n, Src.NatMap.get?_insert_self _ _ _⟩
       · exact hKill.natVars x hOld
     · exact hKill.natVars x hx
+  · intro p hp
+    simp only [bindAliasEnv] at hp
+    split at hp
+    · rename_i hIn
+      simp only [List.mem_cons] at hp
+      rcases hp with rfl | hOld
+      · obtain ⟨n, hvu⟩ := hIsNat hIn
+        exact ⟨vu, Src.NatMap.get?_insert_self _ _ _, by rw [hvu]; simp [ctorDepth]⟩
+      · exact hKill.depthOffsets p hOld
+    · cases hfu : env.findDepthOffset? u with
+      | none => simp only [hfu] at hp; exact hKill.depthOffsets p hp
+      | some du =>
+        simp only [hfu, List.mem_cons] at hp
+        rcases hp with rfl | hOld
+        · obtain ⟨vu', hgu', hdep⟩ := hs.findDepthOffset?_sound hfu
+          rw [hgetu, Option.some.injEq] at hgu'; subst hgu'
+          exact ⟨vu, Src.NatMap.get?_insert_self _ _ _, hdep⟩
+        · exact hKill.depthOffsets p hOld
 
-private theorem evalArgs_of_argBound {P : Program} {cert : ShapeCert} {ρ : Env} {v0 : Fir.Val}
-    {env : ReflEnv} (hs : env.Satisfies P cert ρ v0) :
+private theorem evalArgs_of_argBound {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} (hs : env.Satisfies allowNatRec P cert ρ v0) :
     ∀ {as : List Arg}, as.all (argBound env) = true →
       ∃ vs, Fir.evalArgs ρ as = some vs ∧ vs.length = as.length
   | [], _ => ⟨[], rfl, rfl⟩
@@ -2518,11 +3171,12 @@ private theorem evalArgs_of_argBound {P : Program} {cert : ShapeCert} {ρ : Env}
       refine ⟨.erased :: vs, ?_, by simp [hlen]⟩
       rw [Fir.evalArgs_cons]; simp [Fir.Arg.eval, hrest]
 
-private theorem foldl_killVar_sat {P : Program} {cert : ShapeCert} {v0 : Fir.Val} :
+private theorem foldl_killVar_sat {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {v0 : Fir.Val} :
     ∀ {ps : List Var} {vs : List Fir.Val} {ρ0 : Env} {env0 : ReflEnv},
       ps.length = vs.length →
-      env0.Satisfies P cert ρ0 v0 →
-      (ps.foldl ReflEnv.killVar env0).Satisfies P cert (Fir.bindAll ρ0 ps vs) v0
+      env0.Satisfies allowNatRec P cert ρ0 v0 →
+      (ps.foldl ReflEnv.killVar env0).Satisfies allowNatRec P cert (Fir.bindAll ρ0 ps vs) v0
   | [], [], _, _, _, hs => hs
   | [], _ :: _, _, _, hlen, _ => by simp at hlen
   | _ :: _, [], _, _, hlen, _ => by simp at hlen
@@ -2565,9 +3219,17 @@ private theorem valOk_nat_of_isNatValShape {cert : ShapeCert} {σ : Shape} {v : 
   | any | irr | «enum» _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
     simp [isNatValShape] at hnat
 
-private theorem isKnownNat_sound {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {ρ : Env} {v0 vx : Fir.Val} {env : ReflEnv} {x : Var}
-    (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies P cert ρ v0)
+private theorem valOk_enum_ctorDepth {cert : ShapeCert} {σ : Shape} {v : Fir.Val}
+    (hen : isEnumShape σ = true) (hok : ValOk cert arrEnc σ v) :
+    ctorDepth v = 1 := by
+  cases σ with
+  | «enum» _ => cases hok; rfl
+  | any | irr | nat | natLt _ | word _ | data _ | «fn» _ _ | inter _ _ | arr _ _ =>
+    simp [isEnumShape] at hen
+
+private theorem isKnownNat_sound {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {ρ : Env} {v0 vx : Fir.Val} {env : ReflEnv} {x : Var}
+    (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies allowNatRec P cert ρ v0)
     (hgx : ρ.get? x = some vx) (hkn : env.isKnownNat fsh x = true) :
     ∃ n, vx = .lit (.nat n) := by
   unfold ReflEnv.isKnownNat at hkn
@@ -2578,17 +3240,18 @@ private theorem isKnownNat_sound {P : Program} {cert : ShapeCert} {fsh : FunShap
     rw [hgx, Option.some.injEq] at hgx'
     exact ⟨n, hgx'⟩
 
-private theorem bindJpArgs_sat {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {ρ ρ0 : Env} {v0 : Fir.Val}
+private theorem bindJpArgs_sat {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {ρ ρ0 : Env} {v0 : Fir.Val}
     {callerEnv env0 : ReflEnv} {ps : List Var} {as : List Arg} {vs : List Fir.Val}
     {shadowed : List Var}
     (hEnvOk : EnvOk cert arrEnc fsh ρ)
-    (hCaller : callerEnv.Satisfies P cert ρ v0)
-    (hBase : env0.Satisfies P cert ρ0 v0)
+    (hCaller : callerEnv.Satisfies allowNatRec P cert ρ v0)
+    (hBase : env0.Satisfies allowNatRec P cert ρ0 v0)
     (hAgree : ∀ x ∈ env0.bound, x ∉ shadowed → ρ.get? x = ρ0.get? x)
     (hnd : ps.Nodup) (hlen : ps.length = as.length)
     (hev : Fir.evalArgs ρ as = some vs) :
-    (bindJpArgs fsh callerEnv ps as env0 shadowed).Satisfies P cert (Fir.bindAll ρ0 ps vs) v0 := by
+    (bindJpArgs fsh callerEnv ps as env0 shadowed).Satisfies allowNatRec P cert
+      (Fir.bindAll ρ0 ps vs) v0 := by
   have hvsLen : vs.length = as.length := Fir.evalArgs_length ρ hev
   have hpsVs : ps.length = vs.length := hlen.trans hvsLen.symm
   have hKill := foldl_killVar_sat (v0 := v0) hpsVs hBase
@@ -2798,14 +3461,32 @@ private theorem bindJpArgs_sat {P : Program} {cert : ShapeCert} {fsh : FunShapes
       obtain ⟨n, hgx⟩ := hCaller.natVars x hOuter.1
       exact ⟨n, by rw [← hKeepEq x hOuter.2]; exact hgx⟩
     · exact hKill.natVars x hOld
+  · intro pair hpair
+    simp only [bindJpArgs, List.mem_append] at hpair
+    rcases hpair with (hNew | hOuter) | hOld
+    · rw [List.mem_filterMap] at hNew
+      obtain ⟨⟨p, a⟩, hm, hsome⟩ := hNew
+      cases hfa : callerEnv.argDepthOffset? a with
+      | none => simp [hfa] at hsome
+      | some da =>
+        simp only [hfa, Option.map_some, Option.some.injEq] at hsome; subst hsome
+        obtain ⟨v, hv, hz⟩ := evalArgs_mem_zip hev hlen hm
+        exact ⟨v, bindAll_get?_mem_core hnd hpsVs hz, hCaller.argDepthOffset?_sound hfa hv⟩
+    · rw [List.mem_filter] at hOuter
+      obtain ⟨vx, hgx, hdep⟩ := hCaller.depthOffsets pair hOuter.1
+      exact ⟨vx, by rw [← hKeepEq pair.1 hOuter.2]; exact hgx, hdep⟩
+    · exact hKill.depthOffsets pair hOld
 
-private theorem projInBounds_eval {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x : Var} {c : CtorKey} {i : Nat}
-    (hwf : cert.WF) (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies P cert ρ v0)
-    (hpb : projInBounds P cert fsh env x c i = true) :
+private theorem projInBoundsAux_eval {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {x : Var} {c : CtorKey} {i : Nat}
+    (hwf : cert.WF) (hEnvOk : EnvOk cert arrEnc fsh ρ)
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
+    (hpb : projInBoundsAux allowNatRec P cert fsh env x c i = true) :
     ∃ vx fs vz, ρ.get? x = some vx ∧ vx.asCtor P.known = some (c, fs) ∧
-      fs[i]? = some vz ∧ Fir.evalRhs P ρ (.proj x c i) = .ok vz :=
-  projInBoundsCore_eval hwf hEnvOk hs.bound hs.knownCtor hpb
+      fs[i]? = some vz ∧ Fir.evalRhs P ρ (.proj x c i) = .ok vz ∧
+      depthOf allowNatRec vz < depthOf allowNatRec vx ∧
+      ctorDepth vz ≤ ctorDepth vx :=
+  projInBoundsCoreAux_eval hwf hEnvOk hs.bound hs.knownCtor hpb
 
 private theorem evalArgs_append {ρ : Env} :
     ∀ {as₁ as₂ : List Arg} {vs₁ vs₂ : List Fir.Val},
@@ -2831,26 +3512,30 @@ private theorem evalArgs_append {ρ : Env} :
         rw [evalArgs_append hr h2]
         rfl
 
-private theorem evalCandCallArgs_sound {P : Program} {cert : ShapeCert}
-    {cands : List PtrEqCand} {myRank : Nat} {fsh : FunShapes}
+private theorem evalCandCallArgsAux_sound {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {cands : List PtrEqCand} {myRank Δ Kbound : Nat} {fsh : FunShapes}
     {env : ReflEnv} {ρ : Env} {v0 : Fir.Val}
-    {g : FunId} {as : List Arg} {tc : CtorKey}
+    {g : FunId} {as : List Arg} {tc : CtorKey} {oGain : Option Nat}
     (hEnvOk : EnvOk cert arrEnc fsh ρ)
-    (hs : env.Satisfies P cert ρ v0)
+    (hs : env.Satisfies allowNatRec P cert ρ v0)
     (hargsOk : ArgsOk fsh as (cert.fn g).params)
     (ihCall : ∀ (c : PtrEqCand) (pfxVals : List Fir.Val) (w₁ w₂ : Fir.Val),
       c ∈ cands →
       pfxVals.length = c.prefixLen →
       ValsOk cert arrEnc (cert.fn c.fid).params (pfxVals ++ [w₁, w₂]) →
       FirValKeyEq w₁ w₂ →
-      (c.sccRank < myRank ∨ (c.sccRank = myRank ∧ valDepth w₁ < valDepth v0)) →
-      ∃ k ci, Fir.evalCall P k c.fid (pfxVals ++ [w₁, w₂]) = .ok (.ctor ci []) ∧ ci.key = c.trueCtor)
-    (hchkCall : checkCandCallArgs cands myRank env g as = some tc) :
+      ((c.sccRank < myRank ∧ (allowNatRec = false → ctorDepth w₁ ≤ ctorDepth v0 + Δ)) ∨
+       (c.sccRank = myRank ∧ depthOf allowNatRec w₁ < depthOf allowNatRec v0)) →
+      ∃ k ci, (allowNatRec = false → k ≤ Kbound) ∧
+        Fir.evalCall P k c.fid (pfxVals ++ [w₁, w₂]) = .ok (.ctor ci []) ∧ ci.key = c.trueCtor)
+    (hchkCall : checkCandCallArgsAux allowNatRec cands myRank env g as = some (tc, oGain))
+    (hGain : oGain.getD 0 ≤ Δ) :
     ∃ (vs : List Fir.Val) (kg : Nat) (c' : Fir.CtorInfo),
+      (allowNatRec = false → kg ≤ Kbound) ∧
       Fir.evalArgs ρ as = some vs ∧
       Fir.evalCall P kg g vs = .ok (.ctor c' []) ∧
       c'.key = tc := by
-  unfold checkCandCallArgs at hchkCall
+  unfold checkCandCallArgsAux at hchkCall
   cases hfind : cands.find? (fun c => c.fid == g) with
   | none => simp [hfind] at hchkCall
   | some cand =>
@@ -2877,12 +3562,9 @@ private theorem evalCandCallArgs_sound {P : Program} {cert : ShapeCert}
               | var y =>
                 simp only [hdrop] at hchkCall
                 split at hchkCall
-                · rename_i hcond
-                  simp only [Option.some.injEq] at hchkCall
-                  subst hchkCall
-                  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
-                    List.contains_iff_mem, decide_eq_true_eq] at hcond
-                  obtain ⟨⟨hpfxBnd, heqxy⟩, hterm⟩ := hcond
+                · rename_i hpeq
+                  simp only [Bool.and_eq_true] at hpeq
+                  obtain ⟨hpfxBnd, heqxy⟩ := hpeq
                   obtain ⟨pfxVals, hevPfx, hpfxVLen⟩ := evalArgs_of_argBound hs hpfxBnd
                   have hpfxLen : pfxVals.length = cand.prefixLen := by
                     rw [hpfxVLen, List.length_take]; omega
@@ -2895,20 +3577,54 @@ private theorem evalCandCallArgs_sound {P : Program} {cert : ShapeCert}
                     exact evalArgs_append hevPfx hevTail
                   have hvsOk : ValsOk cert arrEnc (cert.fn cand.fid).params (pfxVals ++ [vx, vy]) :=
                     hcfid.symm ▸ Fir.Proof.Shape.argsSound hEnvOk as _ _ hargsOk hevAs
-                  have hTermProp :
-                      cand.sccRank < myRank ∨ (cand.sccRank = myRank ∧ valDepth vx < valDepth v0) := by
-                    rcases hterm with hltRank | ⟨heqRank, hltX | hltY⟩
-                    · exact Or.inl hltRank
-                    · obtain ⟨vx', hgx', hdep⟩ := hs.ltRoot x hltX
-                      rw [hgx, Option.some.injEq] at hgx'; subst hgx'
-                      exact Or.inr ⟨heqRank, hdep⟩
-                    · obtain ⟨vy', hgy', hdep⟩ := hs.ltRoot y hltY
-                      rw [hgy, Option.some.injEq] at hgy'; subst hgy'
-                      rw [valDepth_eq_of_keyEq hkeq]
-                      exact Or.inr ⟨heqRank, hdep⟩
-                  obtain ⟨kg, c', hcall, hkc⟩ :=
-                    ihCall cand pfxVals vx vy hcmem hpfxLen hvsOk hkeq hTermProp
-                  exact ⟨pfxVals ++ [vx, vy], kg, c', hevAs, hcfid ▸ hcall, hkc⟩
+                  by_cases hltR : cand.sccRank < myRank
+                  · simp only [hltR, ↓reduceIte] at hchkCall
+                    cases allowNatRec with
+                    | true =>
+                      simp only [↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hchkCall
+                      obtain ⟨rfl, _⟩ := hchkCall
+                      obtain ⟨kg, c', hkb, hcall, hkc⟩ :=
+                        ihCall cand pfxVals vx vy hcmem hpfxLen hvsOk hkeq
+                          (Or.inl ⟨hltR, fun h => by cases h⟩)
+                      exact ⟨pfxVals ++ [vx, vy], kg, c', hkb, hevAs, hcfid ▸ hcall, hkc⟩
+                    | false =>
+                      simp only [Bool.false_eq_true, ↓reduceIte] at hchkCall
+                      cases hpo : env.pairDepthOffset? x y with
+                      | none => simp [hpo] at hchkCall
+                      | some δ =>
+                        simp only [hpo, Option.some.injEq, Prod.mk.injEq] at hchkCall
+                        obtain ⟨rfl, rfl⟩ := hchkCall
+                        have hdep : ctorDepth vx ≤ ctorDepth v0 + Δ := by
+                          have h1 := hs.pairDepthOffset?_sound hpo hgx hgy hkeq
+                          simp only [Option.getD_some] at hGain
+                          omega
+                        obtain ⟨kg, c', hkb, hcall, hkc⟩ :=
+                          ihCall cand pfxVals vx vy hcmem hpfxLen hvsOk hkeq
+                            (Or.inl ⟨hltR, fun _ => hdep⟩)
+                        exact ⟨pfxVals ++ [vx, vy], kg, c', hkb, hevAs, hcfid ▸ hcall, hkc⟩
+                  · simp only [hltR, ↓reduceIte] at hchkCall
+                    split at hchkCall
+                    · rename_i hsame
+                      simp only [Option.some.injEq, Prod.mk.injEq] at hchkCall
+                      obtain ⟨rfl, _⟩ := hchkCall
+                      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+                        List.contains_iff_mem] at hsame
+                      obtain ⟨heqRank, hltX | hltY⟩ := hsame
+                      · obtain ⟨vx', hgx', hdep⟩ := hs.ltRoot x hltX
+                        rw [hgx, Option.some.injEq] at hgx'; subst hgx'
+                        obtain ⟨kg, c', hkb, hcall, hkc⟩ :=
+                          ihCall cand pfxVals vx vy hcmem hpfxLen hvsOk hkeq
+                            (Or.inr ⟨heqRank, hdep⟩)
+                        exact ⟨pfxVals ++ [vx, vy], kg, c', hkb, hevAs, hcfid ▸ hcall, hkc⟩
+                      · obtain ⟨vy', hgy', hdep⟩ := hs.ltRoot y hltY
+                        rw [hgy, Option.some.injEq] at hgy'; subst hgy'
+                        have hdep' : depthOf allowNatRec vx < depthOf allowNatRec v0 := by
+                          rw [depthOf_eq_of_keyEq hkeq]; exact hdep
+                        obtain ⟨kg, c', hkb, hcall, hkc⟩ :=
+                          ihCall cand pfxVals vx vy hcmem hpfxLen hvsOk hkeq
+                            (Or.inr ⟨heqRank, hdep'⟩)
+                        exact ⟨pfxVals ++ [vx, vy], kg, c', hkb, hevAs, hcfid ▸ hcall, hkc⟩
+                    · cases hchkCall
                 · cases hchkCall
     · simp [hlen] at hchkCall
 
@@ -2935,10 +3651,10 @@ private theorem valOk_nat_of_isProjNatVal {P : Program} {cert : ShapeCert} {fsh 
     exact valOk_nat_of_isNatValShape hpnat
       (Fir.Proof.Shape.rhsSound hwf hEnvOk (Fir.Proof.Shape.projShape_ok hps) hr)
 
-private theorem evalRhs_natCmp_argPair_refl {P : Program} {cert : ShapeCert} {fsh : FunShapes}
-    {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {op : IxCC.Lam.Prim}
+private theorem evalRhs_natCmp_argPair_refl {allowNatRec : Bool} {P : Program} {cert : ShapeCert}
+    {fsh : FunShapes} {ρ : Env} {v0 : Fir.Val} {env : ReflEnv} {op : IxCC.Lam.Prim}
     {a1 a2 : Arg} {bt : CtorKey} {ci : Fir.CtorInfo}
-    (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies P cert ρ v0)
+    (hEnvOk : EnvOk cert arrEnc fsh ρ) (hs : env.Satisfies allowNatRec P cert ρ v0)
     (hop : op = .natBeq ∨ op = .natBle)
     (hpair : checkReflNatArgPair fsh env a1 a2 = true)
     (hbt : P.known.boolTrue = some bt) (hci : P.ctorInfo? bt = some ci) :
@@ -3012,87 +3728,107 @@ private theorem evalRhs_natCmp_argPair_refl {P : Program} {cert : ShapeCert} {fs
   · simp [FirFacts.sem_natBeq, Fir.boolVal, hbt, hci]
   · simp [FirFacts.sem_natBle, Fir.boolVal, hbt, hci]
 
-private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
-    {cands : List PtrEqCand} {myRank : Nat} {fsh : FunShapes} {retTrue : CtorKey}
+private theorem evalCode_refl_of_checkReflCodeAux {allowNatRec : Bool}
+    {P : Program} {cert : ShapeCert}
+    {cands : List PtrEqCand} {myRank Δ Kbound : Nat} {fsh : FunShapes} {retTrue : CtorKey}
     {v0 : Fir.Val} (hchk : Checked P cert)
     (ihCall : ∀ (c : PtrEqCand) (pfxVals : List Fir.Val) (w₁ w₂ : Fir.Val),
       c ∈ cands →
       pfxVals.length = c.prefixLen →
       ValsOk cert arrEnc (cert.fn c.fid).params (pfxVals ++ [w₁, w₂]) →
       FirValKeyEq w₁ w₂ →
-      (c.sccRank < myRank ∨ (c.sccRank = myRank ∧ valDepth w₁ < valDepth v0)) →
-      ∃ k ci, Fir.evalCall P k c.fid (pfxVals ++ [w₁, w₂]) = .ok (.ctor ci []) ∧ ci.key = c.trueCtor) :
-    ∀ (fuel : Nat) (jps : JpEnv) (env : ReflEnv) (code : Code) (ρ : Env) (J : List JEntry),
-      checkReflCode P cert cands myRank fsh retTrue fuel jps env code = true →
+      ((c.sccRank < myRank ∧ (allowNatRec = false → ctorDepth w₁ ≤ ctorDepth v0 + Δ)) ∨
+       (c.sccRank = myRank ∧ depthOf allowNatRec w₁ < depthOf allowNatRec v0)) →
+      ∃ k ci, (allowNatRec = false → k ≤ Kbound) ∧
+        Fir.evalCall P k c.fid (pfxVals ++ [w₁, w₂]) = .ok (.ctor ci []) ∧ ci.key = c.trueCtor) :
+    ∀ (fuel : Nat) (jps : JpEnv) (env : ReflEnv) (code : Code) (B : Nat × Nat) (ρ : Env) (J : List JEntry),
+      checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps env code = some B →
+      B.1 ≤ Δ →
+      B.2 ≤ Kbound →
       EnvOk cert arrEnc fsh ρ →
       CodeOk P cert fsh code →
-      env.Satisfies P cert ρ v0 →
-      JpEnvSat P cert fsh v0 ρ J jps →
-      ∃ k ci, Fir.eval P k ρ J code = .ok (.ctor ci []) ∧ ci.key = retTrue := by
+      env.Satisfies allowNatRec P cert ρ v0 →
+      JpEnvSat allowNatRec P cert fsh v0 ρ J jps →
+      ∃ k ci, (allowNatRec = false → k ≤ Kbound) ∧
+        Fir.eval P k ρ J code = .ok (.ctor ci []) ∧ ci.key = retTrue := by
   intro fuel
   induction fuel with
-  | zero => intro _ _ _ _ _ h; simp [checkReflCode] at h
+  | zero => intro _ _ _ _ _ _ h; simp [checkReflCodeAux] at h
   | succ fuel ih =>
-    intro jps env code ρ J hrc hEnvOk hCodeOk hs hJsat
+    intro jps env code B ρ J hrc hGainB hLeafB hEnvOk hCodeOk hs hJsat
     cases code with
-    | trap => simp [checkReflCode] at hrc
+    | trap => simp [checkReflCodeAux] at hrc
     | ret a =>
       cases a with
-      | lit _ | erased => simp [checkReflCode] at hrc
+      | lit _ | erased => simp [checkReflCodeAux] at hrc
       | var z =>
-        simp only [checkReflCode, beq_iff_eq] at hrc
-        obtain ⟨c, hgz, hkey⟩ := hs.findKnownCtorConst?_sound hEnvOk hrc
-        refine ⟨0, c, ?_, hkey⟩
-        rw [Fir.eval_ret]; simp [Fir.Arg.eval, hgz, Sem.Result.ofOption]
+        simp only [checkReflCodeAux] at hrc
+        split at hrc
+        · rename_i hfc
+          simp only [beq_iff_eq] at hfc
+          obtain ⟨c, hgz, hkey⟩ := hs.findKnownCtorConst?_sound hEnvOk hfc
+          refine ⟨0, c, fun _ => Nat.zero_le _, ?_, hkey⟩
+          rw [Fir.eval_ret]; simp [Fir.Arg.eval, hgz, Sem.Result.ofOption]
+        · cases hrc
     | jp j ps isRec b k =>
-      simp only [checkReflCode] at hrc
+      simp only [checkReflCodeAux] at hrc
       cases isRec with
       | true => simp at hrc
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte] at hrc
         cases hCodeOk with
         | jp hpsOk hbodyOk hkOk =>
-          obtain ⟨clock, ci, ev, hkey⟩ :=
-            ih ((j, ps, b, env, []) :: jps) env k ρ _ hrc hEnvOk hkOk hs
+          obtain ⟨clock, ci, hkb, ev, hkey⟩ :=
+            ih ((j, ps, b, env, []) :: jps) env k B ρ _ hrc hGainB hLeafB hEnvOk hkOk hs
               (.cons hs hEnvOk hpsOk hbodyOk (fun _ _ _ => rfl) hJsat hJsat)
-          exact ⟨clock, ci, by rw [Fir.eval_jp]; exact ev, hkey⟩
+          exact ⟨clock, ci, hkb, by rw [Fir.eval_jp]; exact ev, hkey⟩
     | jmp j as =>
-      simp only [checkReflCode] at hrc
+      simp only [checkReflCodeAux] at hrc
       cases hlu : lookupJpEnv j jps with
       | none => simp [hlu] at hrc
       | some res =>
         rcases res with ⟨⟨ps, b, env0, sh⟩, restJps⟩
-        simp only [hlu, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hrc
-        obtain ⟨⟨⟨hlen, hnd⟩, hasBnd⟩, hBodyCheck⟩ := hrc
-        obtain ⟨ρ0, restJ, hlJ, henv0, hEnvOk0, hParamsOk, hBodyOk, hAgree, hrest0⟩ :=
-          lookupJpEnv_sound hJsat hlu
-        cases hCodeOk with
-        | jmp hargsOk =>
-          obtain ⟨vs, hevAs, hvsLen⟩ := evalArgs_of_argBound hs hasBnd
-          have hpsVs : ps.length = vs.length := hlen.trans hvsLen.symm
-          have hEnvOk' : EnvOk cert arrEnc fsh (Fir.bindAll ρ0 ps vs) :=
-            Fir.Proof.Shape.envOk_bindAll ps (fsh.join j) vs ρ0 hEnvOk0 hParamsOk
-              (Fir.Proof.Shape.argsSound hEnvOk as (fsh.join j) vs hargsOk hevAs)
-          have hs' := bindJpArgs_sat hEnvOk hs henv0 hAgree hnd hlen hevAs
-          obtain ⟨clock, ci, ev, hkey⟩ :=
-            ih (shadowJpList ps restJps) (bindJpArgs fsh env ps as env0 sh) b
-              (Fir.bindAll ρ0 ps vs) restJ
-              hBodyCheck hEnvOk' hBodyOk hs' (hrest0.bindAll_vars hpsVs)
-          refine ⟨clock, ci, ?_, hkey⟩
-          rw [Fir.eval_jmp_of P clock ρ J hlJ hevAs]
-          simp [Fir.jumpTo, hpsVs.symm, Fir.JEntry.after, ev]
+        simp only [hlu] at hrc
+        split at hrc
+        · rename_i hcond
+          simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+          obtain ⟨⟨hlen, hnd⟩, hasBnd⟩ := hcond
+          obtain ⟨ρ0, restJ, hlJ, henv0, hEnvOk0, hParamsOk, hBodyOk, hAgree, hrest0⟩ :=
+            lookupJpEnv_sound hJsat hlu
+          cases hCodeOk with
+          | jmp hargsOk =>
+            obtain ⟨vs, hevAs, hvsLen⟩ := evalArgs_of_argBound hs hasBnd
+            have hpsVs : ps.length = vs.length := hlen.trans hvsLen.symm
+            have hEnvOk' : EnvOk cert arrEnc fsh (Fir.bindAll ρ0 ps vs) :=
+              Fir.Proof.Shape.envOk_bindAll ps (fsh.join j) vs ρ0 hEnvOk0 hParamsOk
+                (Fir.Proof.Shape.argsSound hEnvOk as (fsh.join j) vs hargsOk hevAs)
+            have hs' := bindJpArgs_sat hEnvOk hs henv0 hAgree hnd hlen hevAs
+            obtain ⟨clock, ci, hkb, ev, hkey⟩ :=
+              ih (shadowJpList ps restJps) (bindJpArgs fsh env ps as env0 sh) b B
+                (Fir.bindAll ρ0 ps vs) restJ
+                hrc hGainB hLeafB hEnvOk' hBodyOk hs' (hrest0.bindAll_vars hpsVs)
+            refine ⟨clock, ci, hkb, ?_, hkey⟩
+            rw [Fir.eval_jmp_of P clock ρ J hlJ hevAs]
+            simp [Fir.jumpTo, hpsVs.symm, Fir.JEntry.after, ev]
+        · cases hrc
     | tcall g as =>
-      simp only [checkReflCode] at hrc
-      cases hcc : checkCandCallArgs cands myRank env g as with
-      | some tc =>
-        simp only [hcc, beq_iff_eq] at hrc
-        subst hrc
-        cases hCodeOk with
-        | tcall hargsOk _ =>
-          obtain ⟨vs, kg, ci, hevAs, hcall, hkc⟩ := evalCandCallArgs_sound hEnvOk hs hargsOk ihCall hcc
-          refine ⟨kg, ci, ?_, hkc⟩
-          rw [Fir.eval_tcall, hevAs]
-          exact hcall
+      simp only [checkReflCodeAux] at hrc
+      cases hcc : checkCandCallArgsAux allowNatRec cands myRank env g as with
+      | some res =>
+        rcases res with ⟨tc, oGain⟩
+        simp only [hcc] at hrc
+        split at hrc
+        · rename_i htcEq
+          simp only [beq_iff_eq] at htcEq; subst htcEq
+          simp only [Option.some.injEq] at hrc; subst hrc
+          cases hCodeOk with
+          | tcall hargsOk _ =>
+            obtain ⟨vs, kg, ci, hkb, hevAs, hcall, hkc⟩ :=
+              evalCandCallArgsAux_sound hEnvOk hs hargsOk ihCall hcc hGainB
+            refine ⟨kg, ci, hkb, ?_, hkc⟩
+            rw [Fir.eval_tcall, hevAs]
+            exact hcall
+        · cases hrc
       | none =>
         simp only [hcc] at hrc
         cases as with
@@ -3107,11 +3843,15 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
               | none => simp [hfc] at hrc
               | some tcx =>
                 simp only [hfc] at hrc
-                obtain ⟨cx, hgx, hkx⟩ := hs.findKnownCtorConst?_sound hEnvOk hfc
-                obtain ⟨c', hevc, hkc'⟩ := evalCall_decide_true hrc hkx
-                refine ⟨1, c', ?_, hkc'⟩
-                rw [Fir.eval_tcall, Fir.evalArgs_cons, Fir.evalArgs_nil]
-                simp [Fir.Arg.eval, hgx, Sem.Result.ofOption, hevc]
+                split at hrc
+                · rename_i hdec
+                  simp only [Option.some.injEq] at hrc; subst hrc
+                  obtain ⟨cx, hgx, hkx⟩ := hs.findKnownCtorConst?_sound hEnvOk hfc
+                  obtain ⟨c', hevc, hkc'⟩ := evalCall_decide_true hdec hkx
+                  refine ⟨1, c', fun _ => hLeafB, ?_, hkc'⟩
+                  rw [Fir.eval_tcall, Fir.evalArgs_cons, Fir.evalArgs_nil]
+                  simp [Fir.Arg.eval, hgx, Sem.Result.ofOption, hevc]
+                · cases hrc
           | cons a1 r1 =>
             cases r1 with
             | cons _ _ => simp at hrc
@@ -3128,18 +3868,23 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                     cases hfy : env.findKnownCtorConst? fsh y with
                     | none => simp [hfx, hfy] at hrc
                     | some tcy =>
-                      simp only [hfx, hfy, Bool.and_eq_true, beq_iff_eq] at hrc
-                      obtain ⟨⟨rfl, rfl⟩, hand⟩ := hrc
-                      obtain ⟨cx, hgx, hkx⟩ := hs.findKnownCtorConst?_sound hEnvOk hfx
-                      obtain ⟨cy, hgy, hky⟩ := hs.findKnownCtorConst?_sound hEnvOk hfy
-                      obtain ⟨c', hevc, hkc'⟩ := evalCall_boolAnd_true hand hkx hky
-                      refine ⟨1, c', ?_, hkc'⟩
-                      rw [Fir.eval_tcall, Fir.evalArgs_cons, Fir.evalArgs_cons, Fir.evalArgs_nil]
-                      simp [Fir.Arg.eval, hgx, hgy, Sem.Result.ofOption, hevc]
+                      simp only [hfx, hfy] at hrc
+                      split at hrc
+                      · rename_i hcond
+                        simp only [Option.some.injEq] at hrc; subst hrc
+                        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+                        obtain ⟨⟨rfl, rfl⟩, hand⟩ := hcond
+                        obtain ⟨cx, hgx, hkx⟩ := hs.findKnownCtorConst?_sound hEnvOk hfx
+                        obtain ⟨cy, hgy, hky⟩ := hs.findKnownCtorConst?_sound hEnvOk hfy
+                        obtain ⟨c', hevc, hkc'⟩ := evalCall_boolAnd_true hand hkx hky
+                        refine ⟨1, c', fun _ => hLeafB, ?_, hkc'⟩
+                        rw [Fir.eval_tcall, Fir.evalArgs_cons, Fir.evalArgs_cons, Fir.evalArgs_nil]
+                        simp [Fir.Arg.eval, hgx, hgy, Sem.Result.ofOption, hevc]
+                      · cases hrc
     | case x alts d =>
       cases hCodeOk with
       | case haltsOk hdOk =>
-        simp only [checkReflCode] at hrc
+        simp only [checkReflCodeAux] at hrc
         cases hfcc : env.findKnownCtorConst? fsh x with
         | some tc =>
           simp only [hfcc] at hrc
@@ -3148,9 +3893,10 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
           | some arm =>
             simp only [hfa] at hrc
             obtain ⟨c, hgx, hkey⟩ := hs.findKnownCtorConst?_sound hEnvOk hfcc
-            obtain ⟨clock, ci, ev, hkc⟩ :=
-              ih jps env arm ρ J hrc hEnvOk (codeOk_of_findAlt haltsOk hdOk hfa) hs hJsat
-            refine ⟨clock, ci, ?_, hkc⟩
+            obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+              ih jps env arm B ρ J hrc hGainB hLeafB hEnvOk
+                (codeOk_of_findAlt haltsOk hdOk hfa) hs hJsat
+            refine ⟨clock, ci, hkb, ?_, hkc⟩
             rw [Fir.eval_case, hgx]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, Fir.Val.asCtor, hkey]
             rw [evalAlts_of_findAlt hfa]; exact ev
         | none =>
@@ -3163,15 +3909,17 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
             | some arm =>
               simp only [hfa] at hrc
               obtain ⟨vx, fs, hgx, hasx⟩ := hs.findEqKnownCtor?_sound hfeq
-              have hs' : ({ env with knownCtor := (x, k) :: env.knownCtor }).Satisfies P cert ρ v0 :=
+              have hs' : ({ env with knownCtor := (x, k) :: env.knownCtor }).Satisfies
+                  allowNatRec P cert ρ v0 :=
                 { hs with
                   knownCtor := fun p hp => by
                     rcases List.mem_cons.mp hp with rfl | hOld
                     · exact ⟨vx, fs, hgx, hasx⟩
                     · exact hs.knownCtor p hOld }
-              obtain ⟨clock, ci, ev, hkc⟩ :=
-                ih jps _ arm ρ J hrc hEnvOk (codeOk_of_findAlt haltsOk hdOk hfa) hs' hJsat
-              refine ⟨clock, ci, ?_, hkc⟩
+              obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+                ih jps _ arm B ρ J hrc hGainB hLeafB hEnvOk
+                  (codeOk_of_findAlt haltsOk hdOk hfa) hs' hJsat
+              refine ⟨clock, ci, hkb, ?_, hkc⟩
               rw [Fir.eval_case, hgx]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasx]
               rw [evalAlts_of_findAlt hfa]; exact ev
           | none =>
@@ -3181,75 +3929,99 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
               obtain ⟨vx, hgx⟩ := hs.bound x (List.contains_iff_mem.mp hbx)
               cases hks : shapeCtorKeys? cert (fsh.var x) with
               | some ks =>
-                simp only [hks, List.all_eq_true] at hrc
+                simp only [hks] at hrc
                 obtain ⟨ck, fs, hasx, hckMem⟩ := valOk_asCtor_mem_shapeCtorKeys (P := P) hks (hEnvOk x vx hgx)
-                have harmCheck := hrc ck hckMem
+                obtain ⟨bx, harmCheck, hbx1, hbx2⟩ := checkAllBudget_mem hrc hckMem
                 cases hfa : findAlt alts d ck with
                 | none => simp [hfa] at harmCheck
                 | some arm =>
                   simp only [hfa] at harmCheck
-                  have hs' : ({ env with knownCtor := (x, ck) :: env.knownCtor }).Satisfies P cert ρ v0 :=
+                  have hs' : ({ env with knownCtor := (x, ck) :: env.knownCtor }).Satisfies
+                      allowNatRec P cert ρ v0 :=
                     { hs with
                       knownCtor := fun p hp => by
                         rcases List.mem_cons.mp hp with rfl | hOld
                         · exact ⟨vx, fs, hgx, hasx⟩
                         · exact hs.knownCtor p hOld }
-                  obtain ⟨clock, ci, ev, hkc⟩ :=
-                    ih jps _ arm ρ J harmCheck hEnvOk (codeOk_of_findAlt haltsOk hdOk hfa) hs' hJsat
-                  refine ⟨clock, ci, ?_, hkc⟩
+                  obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+                    ih jps _ arm bx ρ J harmCheck (hbx1.trans hGainB) (hbx2.trans hLeafB) hEnvOk
+                      (codeOk_of_findAlt haltsOk hdOk hfa) hs' hJsat
+                  refine ⟨clock, ci, hkb, ?_, hkc⟩
                   rw [Fir.eval_case, hgx]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasx]
                   rw [evalAlts_of_findAlt hfa]; exact ev
               | none =>
                 simp only [hks] at hrc
-                by_cases hnat : env.isKnownNat fsh x = true
+                by_cases hnat : (allowNatRec && env.isKnownNat fsh x) = true
                 · simp only [hnat, ↓reduceIte] at hrc
+                  simp only [Bool.and_eq_true] at hnat
+                  obtain ⟨_, hkn⟩ := hnat
                   cases hnz : P.known.natZero with
                   | none => simp [hnz] at hrc
                   | some kz =>
                     cases hns : P.known.natSucc with
                     | none => simp [hnz, hns] at hrc
                     | some ks =>
-                      simp only [hnz, hns, Bool.and_eq_true] at hrc
-                      obtain ⟨hokZ, hokS⟩ := hrc
-                      obtain ⟨n, rfl⟩ := isKnownNat_sound hEnvOk hs hgx hnat
-                      cases n with
-                      | zero =>
-                        cases hfa : findAlt alts d kz with
-                        | none => simp [hfa] at hokZ
-                        | some arm =>
-                          simp only [hfa] at hokZ
-                          have hasx : (Fir.Val.lit (.nat 0)).asCtor P.known = some (kz, []) := by
-                            simp [Fir.Val.asCtor, hnz]
-                          have hs' : ({ env with knownCtor := (x, kz) :: env.knownCtor }).Satisfies P cert ρ v0 :=
-                            { hs with
-                              knownCtor := fun p hp => by
-                                rcases List.mem_cons.mp hp with rfl | hOld
-                                · exact ⟨.lit (.nat 0), [], hgx, hasx⟩
-                                · exact hs.knownCtor p hOld }
-                          obtain ⟨clock, ci, ev, hkc⟩ :=
-                            ih jps _ arm ρ J hokZ hEnvOk (codeOk_of_findAlt haltsOk hdOk hfa) hs' hJsat
-                          refine ⟨clock, ci, ?_, hkc⟩
-                          rw [Fir.eval_case, hgx]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasx]
-                          rw [evalAlts_of_findAlt hfa]; exact ev
-                      | succ m =>
-                        cases hfa : findAlt alts d ks with
-                        | none => simp [hfa] at hokS
-                        | some arm =>
-                          simp only [hfa] at hokS
-                          have hasx : (Fir.Val.lit (.nat (m + 1))).asCtor P.known = some (ks, [.lit (.nat m)]) := by
-                            simp [Fir.Val.asCtor, hns]
-                          have hs' : ({ env with knownCtor := (x, ks) :: env.knownCtor }).Satisfies P cert ρ v0 :=
-                            { hs with
-                              knownCtor := fun p hp => by
-                                rcases List.mem_cons.mp hp with rfl | hOld
-                                · exact ⟨.lit (.nat (m + 1)), [.lit (.nat m)], hgx, hasx⟩
-                                · exact hs.knownCtor p hOld }
-                          obtain ⟨clock, ci, ev, hkc⟩ :=
-                            ih jps _ arm ρ J hokS hEnvOk (codeOk_of_findAlt haltsOk hdOk hfa) hs' hJsat
-                          refine ⟨clock, ci, ?_, hkc⟩
-                          rw [Fir.eval_case, hgx]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasx]
-                          rw [evalAlts_of_findAlt hfa]; exact ev
-                · have hnf : env.isKnownNat fsh x = false := Bool.eq_false_iff.mpr hnat
+                      simp only [hnz, hns] at hrc
+                      cases hZ : (match findAlt alts d kz with
+                          | some arm => checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps
+                              { env with knownCtor := (x, kz) :: env.knownCtor } arm
+                          | none => none) with
+                      | none => simp [hZ] at hrc
+                      | some bZ =>
+                        cases hS : (match findAlt alts d ks with
+                            | some arm => checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel jps
+                                { env with knownCtor := (x, ks) :: env.knownCtor } arm
+                            | none => none) with
+                        | none => simp [hZ, hS] at hrc
+                        | some bS =>
+                          simp only [hZ, hS, Option.some.injEq] at hrc; subst hrc
+                          obtain ⟨n, rfl⟩ := isKnownNat_sound hEnvOk hs hgx hkn
+                          cases n with
+                          | zero =>
+                            cases hfa : findAlt alts d kz with
+                            | none => simp [hfa] at hZ
+                            | some arm =>
+                              simp only [hfa] at hZ
+                              have hasx : (Fir.Val.lit (.nat 0)).asCtor P.known = some (kz, []) := by
+                                simp [Fir.Val.asCtor, hnz]
+                              have hs' : ({ env with knownCtor := (x, kz) :: env.knownCtor }).Satisfies
+                                  allowNatRec P cert ρ v0 :=
+                                { hs with
+                                  knownCtor := fun p hp => by
+                                    rcases List.mem_cons.mp hp with rfl | hOld
+                                    · exact ⟨.lit (.nat 0), [], hgx, hasx⟩
+                                    · exact hs.knownCtor p hOld }
+                              obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+                                ih jps _ arm bZ ρ J hZ
+                                  ((Nat.le_max_left _ _).trans hGainB)
+                                  ((Nat.le_max_left _ _).trans hLeafB)
+                                  hEnvOk (codeOk_of_findAlt haltsOk hdOk hfa) hs' hJsat
+                              refine ⟨clock, ci, hkb, ?_, hkc⟩
+                              rw [Fir.eval_case, hgx]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasx]
+                              rw [evalAlts_of_findAlt hfa]; exact ev
+                          | succ m =>
+                            cases hfa : findAlt alts d ks with
+                            | none => simp [hfa] at hS
+                            | some arm =>
+                              simp only [hfa] at hS
+                              have hasx : (Fir.Val.lit (.nat (m + 1))).asCtor P.known = some (ks, [.lit (.nat m)]) := by
+                                simp [Fir.Val.asCtor, hns]
+                              have hs' : ({ env with knownCtor := (x, ks) :: env.knownCtor }).Satisfies
+                                  allowNatRec P cert ρ v0 :=
+                                { hs with
+                                  knownCtor := fun p hp => by
+                                    rcases List.mem_cons.mp hp with rfl | hOld
+                                    · exact ⟨.lit (.nat (m + 1)), [.lit (.nat m)], hgx, hasx⟩
+                                    · exact hs.knownCtor p hOld }
+                              obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+                                ih jps _ arm bS ρ J hS
+                                  ((Nat.le_max_right _ _).trans hGainB)
+                                  ((Nat.le_max_right _ _).trans hLeafB)
+                                  hEnvOk (codeOk_of_findAlt haltsOk hdOk hfa) hs' hJsat
+                              refine ⟨clock, ci, hkb, ?_, hkc⟩
+                              rw [Fir.eval_case, hgx]; simp only [Sem.Result.ofOption, Sem.Result.bind_ok, hasx]
+                              rw [evalAlts_of_findAlt hfa]; exact ev
+                · have hnf : (allowNatRec && env.isKnownNat fsh x) = false := Bool.eq_false_iff.mpr hnat
                   simp [hnf] at hrc
             · simp only [Bool.eq_false_iff.mpr hbx, Bool.not_false, ↓reduceIte] at hrc; cases hrc
     | bind z rhs k =>
@@ -3259,7 +4031,7 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
         | arg a =>
           cases a with
           | var u =>
-            simp only [checkReflCode] at hrc
+            simp only [checkReflCodeAux] at hrc
             by_cases hbu : env.bound.contains u = true
             · simp only [hbu, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrc
               obtain ⟨vu, hgu⟩ := hs.bound u (List.contains_iff_mem.mp hbu)
@@ -3267,16 +4039,17 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                 rw [Fir.evalRhs_arg]; simp [Fir.Arg.eval, hgu, Sem.Result.ofOption]
               have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
                 (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr)
-              obtain ⟨clock, ci, ev, hkc⟩ :=
-                ih (shadowJp z jps) (bindAliasEnv env z u (isNatValShape (fsh.var u))) k (ρ.insert z vu) J hrc hEnvOk' hkOk
+              obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+                ih (shadowJp z jps) (bindAliasEnv env z u (isNatValShape (fsh.var u))) k B
+                  (ρ.insert z vu) J hrc hGainB hLeafB hEnvOk' hkOk
                   (bindAliasEnv_sat hs hgu (fun h => valOk_nat_of_isNatValShape h (hEnvOk u vu hgu)))
                   (hJsat.insert_var z vu)
-              exact ⟨clock, ci, by rw [Fir.eval_bind_arg, hr]; exact ev, hkc⟩
+              exact ⟨clock, ci, hkb, by rw [Fir.eval_bind_arg, hr]; exact ev, hkc⟩
             · simp only [Bool.eq_false_iff.mpr hbu, Bool.not_false, ↓reduceIte] at hrc; cases hrc
           | lit l =>
             cases l with
             | nat n =>
-              simp only [checkReflCode] at hrc
+              simp only [checkReflCodeAux] at hrc
               have hr : Fir.evalRhs P ρ (.arg (.lit (.nat n))) = .ok (.lit (.nat n)) := rfl
               have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
                 (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr)
@@ -3284,8 +4057,9 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
               have hs' : ({ env.killVar z with
                   bound := z :: (env.killVar z).bound
                   syms := (z, .lit (.nat n)) :: (env.killVar z).syms
-                  natVars := z :: (env.killVar z).natVars }).Satisfies
-                  P cert (ρ.insert z (.lit (.nat n))) v0 :=
+                  natVars := z :: (env.killVar z).natVars
+                  depthOffsets := (z, 0) :: (env.killVar z).depthOffsets }).Satisfies
+                  allowNatRec P cert (ρ.insert z (.lit (.nat n))) v0 :=
                 { hKill with
                   bound := fun x hx => by
                     rcases List.mem_cons.mp hx with rfl | hOld
@@ -3298,21 +4072,26 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                   natVars := fun x hx => by
                     rcases List.mem_cons.mp hx with rfl | hOld
                     · exact ⟨n, Src.NatMap.get?_insert_self _ _ _⟩
-                    · exact hKill.natVars x hOld }
-              obtain ⟨clock, ci, ev, hkc⟩ :=
-                ih (shadowJp z jps) _ k (ρ.insert z (.lit (.nat n))) J hrc hEnvOk' hkOk hs'
-                  (hJsat.insert_var z (.lit (.nat n)))
-              exact ⟨clock, ci, by rw [Fir.eval_bind_arg, hr]; exact ev, hkc⟩
+                    · exact hKill.natVars x hOld
+                  depthOffsets := fun p hp => by
+                    rcases List.mem_cons.mp hp with rfl | hOld
+                    · exact ⟨.lit (.nat n), Src.NatMap.get?_insert_self _ _ _, by simp [ctorDepth]⟩
+                    · exact hKill.depthOffsets p hOld }
+              obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+                ih (shadowJp z jps) _ k B (ρ.insert z (.lit (.nat n))) J hrc hGainB hLeafB
+                  hEnvOk' hkOk hs' (hJsat.insert_var z (.lit (.nat n)))
+              exact ⟨clock, ci, hkb, by rw [Fir.eval_bind_arg, hr]; exact ev, hkc⟩
             | str s =>
-              simp only [checkReflCode] at hrc
+              simp only [checkReflCodeAux] at hrc
               have hr : Fir.evalRhs P ρ (.arg (.lit (.str s))) = .ok (.lit (.str s)) := rfl
               have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
                 (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr)
               have hKill := hs.killVar_sat (z := z) (v := .lit (.str s))
               have hs' : ({ env.killVar z with
                   bound := z :: (env.killVar z).bound
-                  syms := (z, .lit (.str s)) :: (env.killVar z).syms }).Satisfies
-                  P cert (ρ.insert z (.lit (.str s))) v0 :=
+                  syms := (z, .lit (.str s)) :: (env.killVar z).syms
+                  depthOffsets := (z, 0) :: (env.killVar z).depthOffsets }).Satisfies
+                  allowNatRec P cert (ρ.insert z (.lit (.str s))) v0 :=
                 { hKill with
                   bound := fun x hx => by
                     rcases List.mem_cons.mp hx with rfl | hOld
@@ -3321,21 +4100,26 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                   syms := fun p hp => by
                     rcases List.mem_cons.mp hp with rfl | hOld
                     · exact ⟨.lit (.str s), Src.NatMap.get?_insert_self _ _ _, .lit (.str s)⟩
-                    · exact hKill.syms p hOld }
-              obtain ⟨clock, ci, ev, hkc⟩ :=
-                ih (shadowJp z jps) _ k (ρ.insert z (.lit (.str s))) J hrc hEnvOk' hkOk hs'
-                  (hJsat.insert_var z (.lit (.str s)))
-              exact ⟨clock, ci, by rw [Fir.eval_bind_arg, hr]; exact ev, hkc⟩
+                    · exact hKill.syms p hOld
+                  depthOffsets := fun p hp => by
+                    rcases List.mem_cons.mp hp with rfl | hOld
+                    · exact ⟨.lit (.str s), Src.NatMap.get?_insert_self _ _ _, by simp [ctorDepth]⟩
+                    · exact hKill.depthOffsets p hOld }
+              obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+                ih (shadowJp z jps) _ k B (ρ.insert z (.lit (.str s))) J hrc hGainB hLeafB
+                  hEnvOk' hkOk hs' (hJsat.insert_var z (.lit (.str s)))
+              exact ⟨clock, ci, hkb, by rw [Fir.eval_bind_arg, hr]; exact ev, hkc⟩
           | erased =>
-            simp only [checkReflCode] at hrc
+            simp only [checkReflCodeAux] at hrc
             have hr : Fir.evalRhs P ρ (.arg .erased) = .ok .erased := rfl
             have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
               (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr)
             have hKill := hs.killVar_sat (z := z) (v := .erased)
             have hs' : ({ env.killVar z with
                 bound := z :: (env.killVar z).bound
-                syms := (z, .erased) :: (env.killVar z).syms }).Satisfies
-                P cert (ρ.insert z .erased) v0 :=
+                syms := (z, .erased) :: (env.killVar z).syms
+                depthOffsets := (z, 0) :: (env.killVar z).depthOffsets }).Satisfies
+                allowNatRec P cert (ρ.insert z .erased) v0 :=
               { hKill with
                 bound := fun x hx => by
                   rcases List.mem_cons.mp hx with rfl | hOld
@@ -3344,13 +4128,17 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                 syms := fun p hp => by
                   rcases List.mem_cons.mp hp with rfl | hOld
                   · exact ⟨.erased, Src.NatMap.get?_insert_self _ _ _, .erased⟩
-                  · exact hKill.syms p hOld }
-            obtain ⟨clock, ci, ev, hkc⟩ :=
-              ih (shadowJp z jps) _ k (ρ.insert z .erased) J hrc hEnvOk' hkOk hs'
-                (hJsat.insert_var z .erased)
-            exact ⟨clock, ci, by rw [Fir.eval_bind_arg, hr]; exact ev, hkc⟩
+                  · exact hKill.syms p hOld
+                depthOffsets := fun p hp => by
+                  rcases List.mem_cons.mp hp with rfl | hOld
+                  · exact ⟨.erased, Src.NatMap.get?_insert_self _ _ _, by simp [ctorDepth]⟩
+                  · exact hKill.depthOffsets p hOld }
+            obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+              ih (shadowJp z jps) _ k B (ρ.insert z .erased) J hrc hGainB hLeafB
+                hEnvOk' hkOk hs' (hJsat.insert_var z .erased)
+            exact ⟨clock, ci, hkb, by rw [Fir.eval_bind_arg, hr]; exact ev, hkc⟩
         | ctor ci as =>
-          simp only [checkReflCode] at hrc
+          simp only [checkReflCodeAux] at hrc
           by_cases hbad : (as.length != ci.arity || !as.all (argBound env)) = true
           · simp [hbad] at hrc
           · simp only [hbad, Bool.false_eq_true, ↓reduceIte] at hrc
@@ -3370,8 +4158,11 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                              else (env.killVar z).ctorConst
                 syms := match ctorSym? env z ci.key as with
                         | some sv => (z, sv) :: (env.killVar z).syms
-                        | none => (env.killVar z).syms }).Satisfies
-                P cert (ρ.insert z (.ctor ci vs)) v0 :=
+                        | none => (env.killVar z).syms
+                depthOffsets := match listMaxOpt (as.map env.argDepthOffset?) with
+                        | some d => (z, d + 1) :: (env.killVar z).depthOffsets
+                        | none => (env.killVar z).depthOffsets }).Satisfies
+                allowNatRec P cert (ρ.insert z (.ctor ci vs)) v0 :=
               { hKill with
                 bound := fun x hx => by
                   rcases List.mem_cons.mp hx with rfl | hOld
@@ -3400,24 +4191,34 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                     simp only [hcs] at hp
                     rcases List.mem_cons.mp hp with rfl | hOld
                     · exact ⟨.ctor ci vs, Src.NatMap.get?_insert_self _ _ _, ctorSym?_sound hs hevAs hcs⟩
-                    · exact hKill.syms p hOld }
-            obtain ⟨clock, ci', ev, hkc⟩ :=
-              ih (shadowJp z jps) _ k (ρ.insert z (.ctor ci vs)) J hrc hEnvOk' hkOk hs'
-                (hJsat.insert_var z (.ctor ci vs))
-            exact ⟨clock, ci', by rw [Fir.eval_bind_ctor, hr]; exact ev, hkc⟩
+                    · exact hKill.syms p hOld
+                depthOffsets := fun p hp => by
+                  dsimp only at hp
+                  cases hlm : listMaxOpt (as.map env.argDepthOffset?) with
+                  | none => simp only [hlm] at hp; exact hKill.depthOffsets p hp
+                  | some d =>
+                    simp only [hlm] at hp
+                    rcases List.mem_cons.mp hp with rfl | hOld
+                    · have hdl := ctorDepthList_le_of_forall (listMaxOpt_args_sound hs hevAs hlm)
+                      exact ⟨.ctor ci vs, Src.NatMap.get?_insert_self _ _ _,
+                        by simp only [ctorDepth]; omega⟩
+                    · exact hKill.depthOffsets p hOld }
+            obtain ⟨clock, ci', hkb, ev, hkc⟩ :=
+              ih (shadowJp z jps) _ k B (ρ.insert z (.ctor ci vs)) J hrc hGainB hLeafB
+                hEnvOk' hkOk hs' (hJsat.insert_var z (.ctor ci vs))
+            exact ⟨clock, ci', hkb, by rw [Fir.eval_bind_ctor, hr]; exact ev, hkc⟩
         | proj x ck i =>
-          simp only [checkReflCode] at hrc
-          by_cases hpb : projInBounds P cert fsh env x ck i = true
+          simp only [checkReflCodeAux] at hrc
+          by_cases hpb : projInBoundsAux allowNatRec P cert fsh env x ck i = true
           · simp only [hpb, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hrc
-            obtain ⟨vx, fs, vz, hgx, hasx, hfsi, hr⟩ :=
-              projInBounds_eval hchk.wf hEnvOk hs hpb
+            obtain ⟨vx, fs, vz, hgx, hasx, hfsi, hr, hstep, hCtorLe⟩ :=
+              projInBoundsAux_eval hchk.wf hEnvOk hs hpb
             have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
               (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr)
             have hKill := hs.killVar_sat (z := z) (v := vz)
             have hdepLt : (env.ltRoot.contains x || env.leRoot.contains x) = true →
-                valDepth vz < valDepth v0 := by
+                depthOf allowNatRec vz < depthOf allowNatRec v0 := by
               intro h
-              have hstep : valDepth vz < valDepth vx := valDepth_proj_lt hasx hfsi
               simp only [Bool.or_eq_true, List.contains_iff_mem] at h
               rcases h with hlt | hle
               · obtain ⟨vx', hgx', hd⟩ := hs.ltRoot x hlt
@@ -3438,8 +4239,14 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                         | some sv => (z, sv) :: (env.killVar z).syms
                         | none => (env.killVar z).syms
                 natVars := if isProjNatVal P cert fsh x ck i then z :: (env.killVar z).natVars
-                           else (env.killVar z).natVars }).Satisfies
-                P cert (ρ.insert z vz) v0 :=
+                           else (env.killVar z).natVars
+                depthOffsets :=
+                  if (env.ltRoot.contains x || env.leRoot.contains x) && !allowNatRec then
+                    (z, 0) :: (env.killVar z).depthOffsets
+                  else match env.findDepthOffset? x with
+                    | some d => (z, if allowNatRec then d else d - 1) :: (env.killVar z).depthOffsets
+                    | none => (env.killVar z).depthOffsets }).Satisfies
+                allowNatRec P cert (ρ.insert z vz) v0 :=
               { hKill with
                 bound := fun w hw => by
                   rcases List.mem_cons.mp hw with rfl | hOld
@@ -3513,26 +4320,52 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                     · obtain ⟨n, hvzEq⟩ := valOk_nat_of_isProjNatVal hchk.wf hEnvOk hr hpnat
                       rw [hvzEq]; exact ⟨n, Src.NatMap.get?_insert_self _ _ _⟩
                     · exact hKill.natVars w hOld
-                  · exact hKill.natVars w hw }
-            obtain ⟨clock, ci, ev, hkc⟩ :=
-              ih (shadowJp z jps) _ k (ρ.insert z vz) J hrc hEnvOk' hkOk hs' (hJsat.insert_var z vz)
-            exact ⟨clock, ci, by rw [Fir.eval_bind_proj, hr]; exact ev, hkc⟩
-          · have hpf : projInBounds P cert fsh env x ck i = false := Bool.eq_false_iff.mpr hpb
+                  · exact hKill.natVars w hw
+                depthOffsets := fun p hp => by
+                  dsimp only at hp
+                  split at hp
+                  · rename_i hltNoNat
+                    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hltNoNat
+                    rcases List.mem_cons.mp hp with rfl | hOld
+                    · have hdl := hdepLt hltNoNat.1
+                      simp only [hltNoNat.2, depthOf, Bool.false_eq_true, ↓reduceIte] at hdl
+                      exact ⟨vz, Src.NatMap.get?_insert_self _ _ _, by omega⟩
+                    · exact hKill.depthOffsets p hOld
+                  · cases hfx : env.findDepthOffset? x with
+                    | none => simp only [hfx] at hp; exact hKill.depthOffsets p hp
+                    | some dx =>
+                      simp only [hfx] at hp
+                      rcases List.mem_cons.mp hp with rfl | hOld
+                      · obtain ⟨vx', hgx', hdepx⟩ := hs.findDepthOffset?_sound hfx
+                        rw [hgx, Option.some.injEq] at hgx'; subst hgx'
+                        cases allowNatRec with
+                        | true =>
+                          exact ⟨vz, Src.NatMap.get?_insert_self _ _ _, hCtorLe.trans hdepx⟩
+                        | false =>
+                          simp only [depthOf, Bool.false_eq_true, ↓reduceIte] at hstep ⊢
+                          exact ⟨vz, Src.NatMap.get?_insert_self _ _ _, by omega⟩
+                      · exact hKill.depthOffsets p hOld }
+            obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+              ih (shadowJp z jps) _ k B (ρ.insert z vz) J hrc hGainB hLeafB
+                hEnvOk' hkOk hs' (hJsat.insert_var z vz)
+            exact ⟨clock, ci, hkb, by rw [Fir.eval_bind_proj, hr]; exact ev, hkc⟩
+          · have hpf : projInBoundsAux allowNatRec P cert fsh env x ck i = false :=
+              Bool.eq_false_iff.mpr hpb
             simp [hpf] at hrc
         | prim op as =>
           cases as with
-          | nil => simp [checkReflCode] at hrc
+          | nil => simp [checkReflCodeAux] at hrc
           | cons a0 r0 =>
             cases r0 with
             | nil =>
               cases a0 with
-              | lit _ | erased => simp [checkReflCode] at hrc
+              | lit _ | erased => simp [checkReflCodeAux] at hrc
               | var u =>
                 cases op with
                 | word w wop =>
                   cases wop with
                   | toNat =>
-                    simp only [checkReflCode] at hrc
+                    simp only [checkReflCodeAux] at hrc
                     split at hrc
                     · rename_i hcond
                       simp only [Bool.and_eq_true, List.contains_iff_mem] at hcond
@@ -3541,24 +4374,26 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                       have hr := evalRhs_wordToNat (P := P) hgu hlt
                       have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
                         (Fir.Proof.Shape.rhsSound hchk.wf hEnvOk hrhsOk hr)
-                      obtain ⟨clock, ci, ev, hkc⟩ :=
-                        ih (shadowJp z jps) (bindAliasEnv env z u true) k (ρ.insert z (.lit (.nat n))) J hrc
-                          hEnvOk' hkOk (bindAliasEnv_sat hs hgu (fun _ => ⟨n, rfl⟩)) (hJsat.insert_var z (.lit (.nat n)))
-                      exact ⟨clock, ci, by rw [Fir.eval_bind_prim, hr]; exact ev, hkc⟩
+                      obtain ⟨clock, ci, hkb, ev, hkc⟩ :=
+                        ih (shadowJp z jps) (bindAliasEnv env z u true) k B
+                          (ρ.insert z (.lit (.nat n))) J hrc hGainB hLeafB
+                          hEnvOk' hkOk (bindAliasEnv_sat hs hgu (fun _ => ⟨n, rfl⟩))
+                          (hJsat.insert_var z (.lit (.nat n)))
+                      exact ⟨clock, ci, hkb, by rw [Fir.eval_bind_prim, hr]; exact ev, hkc⟩
                     · cases hrc
                   | add | sub | mul | div | mod | land | lor | xor | shiftLeft | shiftRight
                   | complement | neg | decEq | decLt | decLe | ofNat | convert _
                   | clz64 | mulWideLo | mulWideHi | divWideQ | divWideR
                   | addCarryLo | addCarryOut | subBorrowLo | subBorrowOut =>
-                    simp [checkReflCode] at hrc
+                    simp [checkReflCodeAux] at hrc
                 | natAdd | natSub | natMul | natDiv | natMod | natPow | natGcd | natBeq | natBle
                 | natLand | natLor | natXor | natShl | natShr | natPred | natBlt | arr _ =>
-                  simp [checkReflCode] at hrc
+                  simp [checkReflCodeAux] at hrc
             | cons a1 r1 =>
               cases r1 with
-              | cons _ _ => simp [checkReflCode] at hrc
+              | cons _ _ => simp [checkReflCodeAux] at hrc
               | nil =>
-                simp only [checkReflCode] at hrc
+                simp only [checkReflCodeAux] at hrc
                 split at hrc
                 · rename_i hcond
                   simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hcond
@@ -3576,8 +4411,9 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                       have hKill := hs.killVar_sat (z := z) (v := .ctor ci [])
                       have hs' : ({ env.killVar z with
                           bound := z :: (env.killVar z).bound
-                          ctorConst := (z, bt) :: (env.killVar z).ctorConst }).Satisfies
-                          P cert (ρ.insert z (.ctor ci [])) v0 :=
+                          ctorConst := (z, bt) :: (env.killVar z).ctorConst
+                          depthOffsets := (z, 1) :: (env.killVar z).depthOffsets }).Satisfies
+                          allowNatRec P cert (ρ.insert z (.ctor ci [])) v0 :=
                         { hKill with
                           bound := fun w hw => by
                             rcases List.mem_cons.mp hw with rfl | hOld
@@ -3586,46 +4422,71 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                           ctorConst := fun p hp => by
                             rcases List.mem_cons.mp hp with rfl | hOld
                             · exact ⟨ci, Src.NatMap.get?_insert_self _ _ _, ctorInfo?_key hci⟩
-                            · exact hKill.ctorConst p hOld }
-                      obtain ⟨clock, ci', ev, hkc⟩ :=
-                        ih (shadowJp z jps) _ k (ρ.insert z (.ctor ci [])) J hrc hEnvOk' hkOk hs'
-                          (hJsat.insert_var z (.ctor ci []))
-                      exact ⟨clock, ci', by rw [Fir.eval_bind_prim, hr]; exact ev, hkc⟩
+                            · exact hKill.ctorConst p hOld
+                          depthOffsets := fun p hp => by
+                            rcases List.mem_cons.mp hp with rfl | hOld
+                            · exact ⟨.ctor ci [], Src.NatMap.get?_insert_self _ _ _,
+                                by simp [ctorDepth, ctorDepthList]⟩
+                            · exact hKill.depthOffsets p hOld }
+                      obtain ⟨clock, ci', hkb, ev, hkc⟩ :=
+                        ih (shadowJp z jps) _ k B (ρ.insert z (.ctor ci [])) J hrc hGainB hLeafB
+                          hEnvOk' hkOk hs' (hJsat.insert_var z (.ctor ci []))
+                      exact ⟨clock, ci', hkb, by rw [Fir.eval_bind_prim, hr]; exact ev, hkc⟩
                 · cases hrc
         | call g as =>
-          simp only [checkReflCode] at hrc
-          cases hcc : checkCandCallArgs cands myRank env g as with
-          | some tc =>
+          simp only [checkReflCodeAux] at hrc
+          cases hcc : checkCandCallArgsAux allowNatRec cands myRank env g as with
+          | some res =>
+            rcases res with ⟨tc, oGain⟩
             simp only [hcc] at hrc
-            obtain ⟨hargsOk, hretOk⟩ := Fir.Proof.Shape.rhsOk_call_inv arrEnc hrhsOk
-            obtain ⟨vs, kg, c', hevAs, hcallg, hkc'⟩ :=
-              evalCandCallArgs_sound hEnvOk hs hargsOk ihCall hcc
-            have hvsOk : ValsOk cert arrEnc (cert.fn g).params vs :=
-              Fir.Proof.Shape.argsSound hEnvOk as _ vs hargsOk hevAs
-            have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-              (hretOk (.ctor c' []) (evalCall_valOk hchk hvsOk hcallg))
-            have hKill := hs.killVar_sat (z := z) (v := .ctor c' [])
-            have hs' : ({ env.killVar z with
-                bound := z :: (env.killVar z).bound
-                ctorConst := (z, tc) :: (env.killVar z).ctorConst }).Satisfies
-                P cert (ρ.insert z (.ctor c' [])) v0 :=
-              { hKill with
-                bound := fun w hw => by
-                  rcases List.mem_cons.mp hw with rfl | hOld
-                  · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _⟩
-                  · exact hKill.bound w hOld
-                ctorConst := fun p hp => by
-                  rcases List.mem_cons.mp hp with rfl | hOld
-                  · exact ⟨c', Src.NatMap.get?_insert_self _ _ _, hkc'⟩
-                  · exact hKill.ctorConst p hOld }
-            obtain ⟨krest, ci, ev, hkc⟩ :=
-              ih (shadowJp z jps) _ k (ρ.insert z (.ctor c' [])) J hrc hEnvOk' hkOk hs'
-                (hJsat.insert_var z (.ctor c' []))
-            refine ⟨max kg krest, ci, ?_, hkc⟩
-            rw [Fir.eval_bindCall, hevAs]
-            simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
-            rw [FirFacts.evalCall_mono P hcallg (Nat.le_max_left _ _)]
-            exact FirFacts.eval_mono P ev (Nat.le_max_right _ _)
+            cases hkRes : checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel
+                (shadowJp z jps)
+                { env.killVar z with
+                  bound := z :: (env.killVar z).bound
+                  ctorConst := (z, tc) :: (env.killVar z).ctorConst
+                  depthOffsets := (z, 1) :: (env.killVar z).depthOffsets } k with
+            | none => simp [hkRes] at hrc
+            | some bRest =>
+              simp only [hkRes, Option.map_some, Option.some.injEq] at hrc; subst hrc
+              obtain ⟨hargsOk, hretOk⟩ := Fir.Proof.Shape.rhsOk_call_inv arrEnc hrhsOk
+              obtain ⟨vs, kg, c', hkgB, hevAs, hcallg, hkc'⟩ :=
+                evalCandCallArgsAux_sound hEnvOk hs hargsOk ihCall hcc
+                  ((Nat.le_max_left _ _).trans hGainB)
+              have hvsOk : ValsOk cert arrEnc (cert.fn g).params vs :=
+                Fir.Proof.Shape.argsSound hEnvOk as _ vs hargsOk hevAs
+              have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
+                (hretOk (.ctor c' []) (evalCall_valOk hchk hvsOk hcallg))
+              have hKill := hs.killVar_sat (z := z) (v := .ctor c' [])
+              have hs' : ({ env.killVar z with
+                  bound := z :: (env.killVar z).bound
+                  ctorConst := (z, tc) :: (env.killVar z).ctorConst
+                  depthOffsets := (z, 1) :: (env.killVar z).depthOffsets }).Satisfies
+                  allowNatRec P cert (ρ.insert z (.ctor c' [])) v0 :=
+                { hKill with
+                  bound := fun w hw => by
+                    rcases List.mem_cons.mp hw with rfl | hOld
+                    · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _⟩
+                    · exact hKill.bound w hOld
+                  ctorConst := fun p hp => by
+                    rcases List.mem_cons.mp hp with rfl | hOld
+                    · exact ⟨c', Src.NatMap.get?_insert_self _ _ _, hkc'⟩
+                    · exact hKill.ctorConst p hOld
+                  depthOffsets := fun p hp => by
+                    rcases List.mem_cons.mp hp with rfl | hOld
+                    · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _,
+                        by simp [ctorDepth, ctorDepthList]⟩
+                    · exact hKill.depthOffsets p hOld }
+              obtain ⟨krest, ci, hkrB, ev, hkc⟩ :=
+                ih (shadowJp z jps) _ k bRest (ρ.insert z (.ctor c' [])) J hkRes
+                  ((Nat.le_max_right _ _).trans hGainB)
+                  ((Nat.le_max_right _ _).trans hLeafB)
+                  hEnvOk' hkOk hs' (hJsat.insert_var z (.ctor c' []))
+              refine ⟨max kg krest, ci,
+                fun hf => Nat.max_le.mpr ⟨hkgB hf, hkrB hf⟩, ?_, hkc⟩
+              rw [Fir.eval_bindCall, hevAs]
+              simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
+              rw [FirFacts.evalCall_mono P hcallg (Nat.le_max_left _ _)]
+              exact FirFacts.eval_mono P ev (Nat.le_max_right _ _)
           | none =>
             simp only [hcc] at hrc
             cases as with
@@ -3639,127 +4500,194 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                   cases hdec : findDecideOut? P fsh retTrue g env x with
                   | some outTrue =>
                     simp only [hdec] at hrc
-                    obtain ⟨cx, c', hgx, hcallg, hkc'⟩ := findDecideOut?_sound hEnvOk hs hdec
-                    obtain ⟨hargsOk, hretOk⟩ := Fir.Proof.Shape.rhsOk_call_inv arrEnc hrhsOk
-                    have hevA : Fir.evalArgs ρ [.var x] = some [.ctor cx []] := by
-                      rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hgx]
-                    have hvsOk : ValsOk cert arrEnc (cert.fn g).params [.ctor cx []] :=
-                      Fir.Proof.Shape.argsSound hEnvOk [.var x] _ [.ctor cx []] hargsOk hevA
-                    have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-                      (hretOk (.ctor c' []) (evalCall_valOk hchk hvsOk hcallg))
-                    have hKill := hs.killVar_sat (z := z) (v := .ctor c' [])
-                    have hs' : ({ env.killVar z with
-                        bound := z :: (env.killVar z).bound
-                        ctorConst := (z, outTrue) :: (env.killVar z).ctorConst }).Satisfies
-                        P cert (ρ.insert z (.ctor c' [])) v0 :=
-                      { hKill with
-                        bound := fun w hw => by
-                          rcases List.mem_cons.mp hw with rfl | hOld
-                          · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _⟩
-                          · exact hKill.bound w hOld
-                        ctorConst := fun p hp => by
-                          rcases List.mem_cons.mp hp with rfl | hOld
-                          · exact ⟨c', Src.NatMap.get?_insert_self _ _ _, hkc'⟩
-                          · exact hKill.ctorConst p hOld }
-                    obtain ⟨krest, ci, ev, hkc⟩ :=
-                      ih (shadowJp z jps) _ k (ρ.insert z (.ctor c' [])) J hrc hEnvOk' hkOk hs'
-                        (hJsat.insert_var z (.ctor c' []))
-                    refine ⟨max 1 krest, ci, ?_, hkc⟩
-                    rw [Fir.eval_bindCall, hevA]
-                    simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
-                    rw [FirFacts.evalCall_mono P hcallg (Nat.le_max_left _ _)]
-                    exact FirFacts.eval_mono P ev (Nat.le_max_right _ _)
-                  | none =>
-                    simp only [hdec] at hrc
-                    split at hrc
-                    · rename_i hpuCond
-                      simp only [Bool.and_eq_true, List.contains_iff_mem] at hpuCond
-                      obtain ⟨hxMem, hpu⟩ := hpuCond
-                      obtain ⟨vx, hgx⟩ := hs.bound x hxMem
+                    cases hkRes : checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel
+                        (shadowJp z jps)
+                        { env.killVar z with
+                          bound := z :: (env.killVar z).bound
+                          ctorConst := (z, outTrue) :: (env.killVar z).ctorConst
+                          depthOffsets := (z, 1) :: (env.killVar z).depthOffsets } k with
+                    | none => simp [hkRes] at hrc
+                    | some bRest =>
+                      simp only [hkRes, Option.map_some, Option.some.injEq] at hrc; subst hrc
+                      obtain ⟨cx, c', hgx, hcallg, hkc'⟩ := findDecideOut?_sound hEnvOk hs hdec
                       obtain ⟨hargsOk, hretOk⟩ := Fir.Proof.Shape.rhsOk_call_inv arrEnc hrhsOk
-                      have hevA : Fir.evalArgs ρ [.var x] = some [vx] := by
+                      have hevA : Fir.evalArgs ρ [.var x] = some [.ctor cx []] := by
                         rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hgx]
-                      have hvsOk : ValsOk cert arrEnc (cert.fn g).params [vx] :=
-                        Fir.Proof.Shape.argsSound hEnvOk [.var x] _ [vx] hargsOk hevA
-                      obtain ⟨kg, vz, _, hcallg, _, _⟩ :=
-                        evalCall_pureUnary_keyEq hchk hpu hvsOk (FirValKeyEq.refl vx)
+                      have hvsOk : ValsOk cert arrEnc (cert.fn g).params [.ctor cx []] :=
+                        Fir.Proof.Shape.argsSound hEnvOk [.var x] _ [.ctor cx []] hargsOk hevA
                       have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-                        (hretOk vz (evalCall_valOk hchk hvsOk hcallg))
-                      have hKill := hs.killVar_sat (z := z) (v := vz)
+                        (hretOk (.ctor c' []) (evalCall_valOk hchk hvsOk hcallg))
+                      have hKill := hs.killVar_sat (z := z) (v := .ctor c' [])
                       have hs' : ({ env.killVar z with
                           bound := z :: (env.killVar z).bound
-                          eqPairs := ((env.killVar z).pureCalls.filterMap fun (p : Var × FunId × Var) =>
-                              if p.2.1 == g && env.isEqPair x p.2.2 then some (z, p.1) else none) ++
-                              (env.killVar z).eqPairs
-                          pureCalls := if x != z then (z, g, x) :: (env.killVar z).pureCalls
-                                       else (env.killVar z).pureCalls
-                          natVars := if isNatValShape (cert.fn g).ret then z :: (env.killVar z).natVars
-                                     else (env.killVar z).natVars }).Satisfies
-                          P cert (ρ.insert z vz) v0 :=
+                          ctorConst := (z, outTrue) :: (env.killVar z).ctorConst
+                          depthOffsets := (z, 1) :: (env.killVar z).depthOffsets }).Satisfies
+                          allowNatRec P cert (ρ.insert z (.ctor c' [])) v0 :=
                         { hKill with
                           bound := fun w hw => by
                             rcases List.mem_cons.mp hw with rfl | hOld
-                            · exact ⟨vz, Src.NatMap.get?_insert_self _ _ _⟩
+                            · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _⟩
                             · exact hKill.bound w hOld
-                          eqPairs := fun pair hpair => by
-                            simp only [List.mem_append] at hpair
-                            rcases hpair with hNew | hOld
-                            · rw [List.mem_filterMap] at hNew
-                              obtain ⟨p, hpMem, hpSome⟩ := hNew
-                              have hpKill : p ∈ env.pureCalls ∧ p.1 ≠ z ∧ p.2.2 ≠ z := by
-                                simp only [ReflEnv.killVar, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hpMem
-                                exact ⟨hpMem.1, hpMem.2.1, hpMem.2.2⟩
-                              split at hpSome
-                              · rename_i hcond
-                                simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-                                simp only [Option.some.injEq] at hpSome; subst hpSome
-                                obtain ⟨vp1, vpx, kp, hg1, hgx', hcallp, _⟩ := hs.pureCalls p hpKill.1
-                                obtain ⟨vx1, vpx1, hgx1, hgx1', hkeq⟩ := hs.isEqPair_sound hcond.2
-                                rw [hgx, Option.some.injEq] at hgx1; subst hgx1
-                                rw [hgx', Option.some.injEq] at hgx1'; subst hgx1'
-                                obtain ⟨k2, r1, r2, hc1, hc2, hrEq⟩ :=
-                                  evalCall_pureUnary_keyEq hchk hpu hvsOk hkeq
-                                have hEq1 : vz = r1 := by
-                                  have hm1 := FirFacts.evalCall_mono P hcallg (Nat.le_max_left kg k2)
-                                  have hm2 := FirFacts.evalCall_mono P hc1 (Nat.le_max_right kg k2)
-                                  rw [hm1] at hm2; exact Sem.Result.ok.inj hm2
-                                have hEq2 : vp1 = r2 := by
-                                  have hm1 := FirFacts.evalCall_mono P (hcond.1 ▸ hcallp) (Nat.le_max_left kp k2)
-                                  have hm2 := FirFacts.evalCall_mono P hc2 (Nat.le_max_right kp k2)
-                                  rw [hm1] at hm2; exact Sem.Result.ok.inj hm2
-                                exact ⟨vz, vp1, Src.NatMap.get?_insert_self _ _ _,
-                                  by rw [FirFacts.get?_insert_ne ρ vz hpKill.2.1.symm]; exact hg1,
-                                  by rw [hEq1, hEq2]; exact hrEq⟩
-                              · cases hpSome
-                            · exact hKill.eqPairs pair hOld
-                          pureCalls := fun p hp => by
-                            dsimp only at hp
-                            split at hp
-                            · rename_i hxz
-                              have hne : x ≠ z := bne_iff_ne.mp hxz
-                              rcases List.mem_cons.mp hp with rfl | hOld
-                              · exact ⟨vz, vx, kg, Src.NatMap.get?_insert_self _ _ _,
-                                  by rw [FirFacts.get?_insert_ne ρ vz hne.symm]; exact hgx, hcallg, hpu⟩
-                              · exact hKill.pureCalls p hOld
-                            · exact hKill.pureCalls p hp
-                          natVars := fun w hw => by
-                            dsimp only at hw
-                            split at hw
-                            · rename_i hgnat
-                              rcases List.mem_cons.mp hw with rfl | hOld
-                              · obtain ⟨n, hvzEq⟩ := valOk_nat_of_isNatValShape hgnat
-                                  (evalCall_valOk hchk hvsOk hcallg)
-                                rw [hvzEq]; exact ⟨n, Src.NatMap.get?_insert_self _ _ _⟩
-                              · exact hKill.natVars w hOld
-                            · exact hKill.natVars w hw }
-                      obtain ⟨krest, ci, ev, hkc⟩ :=
-                        ih (shadowJp z jps) _ k (ρ.insert z vz) J hrc hEnvOk' hkOk hs'
-                          (hJsat.insert_var z vz)
-                      refine ⟨max kg krest, ci, ?_, hkc⟩
+                          ctorConst := fun p hp => by
+                            rcases List.mem_cons.mp hp with rfl | hOld
+                            · exact ⟨c', Src.NatMap.get?_insert_self _ _ _, hkc'⟩
+                            · exact hKill.ctorConst p hOld
+                          depthOffsets := fun p hp => by
+                            rcases List.mem_cons.mp hp with rfl | hOld
+                            · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _,
+                                by simp [ctorDepth, ctorDepthList]⟩
+                            · exact hKill.depthOffsets p hOld }
+                      obtain ⟨krest, ci, hkrB, ev, hkc⟩ :=
+                        ih (shadowJp z jps) _ k bRest (ρ.insert z (.ctor c' [])) J hkRes
+                          ((Nat.le_max_right _ _).trans hGainB)
+                          ((Nat.le_max_right _ _).trans hLeafB)
+                          hEnvOk' hkOk hs' (hJsat.insert_var z (.ctor c' []))
+                      refine ⟨max 1 krest, ci,
+                        fun hf => Nat.max_le.mpr ⟨(Nat.le_max_left _ _).trans hLeafB, hkrB hf⟩,
+                        ?_, hkc⟩
                       rw [Fir.eval_bindCall, hevA]
                       simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
                       rw [FirFacts.evalCall_mono P hcallg (Nat.le_max_left _ _)]
                       exact FirFacts.eval_mono P ev (Nat.le_max_right _ _)
+                  | none =>
+                    simp only [hdec] at hrc
+                    split at hrc
+                    · rename_i hbx
+                      have hxMem : x ∈ env.bound := List.contains_iff_mem.mp hbx
+                      cases hpuStat : checkPureUnaryFunStats P cert g with
+                      | none => simp [hpuStat] at hrc
+                      | some bg =>
+                        rcases bg with ⟨uClk, uGain⟩
+                        simp only [hpuStat] at hrc
+                        let zOff : Option Nat :=
+                          if isNatValShape (cert.fn g).ret then some 0
+                          else if isEnumShape (cert.fn g).ret then some 1
+                          else (env.findDepthOffset? x).map (· + uGain)
+                        obtain ⟨bRest, hkRes, hBeq⟩ := Option.map_eq_some_iff.mp hrc
+                        subst hBeq
+                        have hpu : checkPureUnaryFun P cert g = true := by
+                          simp [checkPureUnaryFun, hpuStat]
+                        obtain ⟨vx, hgx⟩ := hs.bound x hxMem
+                        obtain ⟨hargsOk, hretOk⟩ := Fir.Proof.Shape.rhsOk_call_inv arrEnc hrhsOk
+                        have hevA : Fir.evalArgs ρ [.var x] = some [vx] := by
+                          rw [Fir.evalArgs_cons, Fir.evalArgs_nil]; simp [Fir.Arg.eval, hgx]
+                        have hvsOk : ValsOk cert arrEnc (cert.fn g).params [vx] :=
+                          Fir.Proof.Shape.argsSound hEnvOk [.var x] _ [vx] hargsOk hevA
+                        obtain ⟨kg, vz, _, hkgClk, hvzDep, hcallg, _, _⟩ :=
+                          evalCall_pureUnary_keyEq_bounded hchk hpuStat hvsOk (FirValKeyEq.refl vx)
+                        have hvzValOk : ValOk cert arrEnc (cert.fn g).ret vz :=
+                          evalCall_valOk hchk hvsOk hcallg
+                        have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk (hretOk vz hvzValOk)
+                        have hKill := hs.killVar_sat (z := z) (v := vz)
+                        have hs' : ({ env.killVar z with
+                            bound := z :: (env.killVar z).bound
+                            eqPairs := ((env.killVar z).pureCalls.filterMap fun (p : Var × FunId × Var) =>
+                                if p.2.1 == g && env.isEqPair x p.2.2 then some (z, p.1) else none) ++
+                                (env.killVar z).eqPairs
+                            pureCalls := if x != z then (z, g, x) :: (env.killVar z).pureCalls
+                                         else (env.killVar z).pureCalls
+                            natVars := if isNatValShape (cert.fn g).ret then z :: (env.killVar z).natVars
+                                       else (env.killVar z).natVars
+                            depthOffsets := match zOff with
+                              | some d => (z, d) :: (env.killVar z).depthOffsets
+                              | none => (env.killVar z).depthOffsets }).Satisfies
+                            allowNatRec P cert (ρ.insert z vz) v0 :=
+                          { hKill with
+                            bound := fun w hw => by
+                              rcases List.mem_cons.mp hw with rfl | hOld
+                              · exact ⟨vz, Src.NatMap.get?_insert_self _ _ _⟩
+                              · exact hKill.bound w hOld
+                            eqPairs := fun pair hpair => by
+                              simp only [List.mem_append] at hpair
+                              rcases hpair with hNew | hOld
+                              · rw [List.mem_filterMap] at hNew
+                                obtain ⟨p, hpMem, hpSome⟩ := hNew
+                                have hpKill : p ∈ env.pureCalls ∧ p.1 ≠ z ∧ p.2.2 ≠ z := by
+                                  simp only [ReflEnv.killVar, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hpMem
+                                  exact ⟨hpMem.1, hpMem.2.1, hpMem.2.2⟩
+                                split at hpSome
+                                · rename_i hcond
+                                  simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+                                  simp only [Option.some.injEq] at hpSome; subst hpSome
+                                  obtain ⟨vp1, vpx, kp, hg1, hgx', hcallp, _⟩ := hs.pureCalls p hpKill.1
+                                  obtain ⟨vx1, vpx1, hgx1, hgx1', hkeq⟩ := hs.isEqPair_sound hcond.2
+                                  rw [hgx, Option.some.injEq] at hgx1; subst hgx1
+                                  rw [hgx', Option.some.injEq] at hgx1'; subst hgx1'
+                                  obtain ⟨k2, r1, r2, hc1, hc2, hrEq⟩ :=
+                                    evalCall_pureUnary_keyEq hchk hpu hvsOk hkeq
+                                  have hEq1 : vz = r1 := by
+                                    have hm1 := FirFacts.evalCall_mono P hcallg (Nat.le_max_left kg k2)
+                                    have hm2 := FirFacts.evalCall_mono P hc1 (Nat.le_max_right kg k2)
+                                    rw [hm1] at hm2; exact Sem.Result.ok.inj hm2
+                                  have hEq2 : vp1 = r2 := by
+                                    have hm1 := FirFacts.evalCall_mono P (hcond.1 ▸ hcallp) (Nat.le_max_left kp k2)
+                                    have hm2 := FirFacts.evalCall_mono P hc2 (Nat.le_max_right kp k2)
+                                    rw [hm1] at hm2; exact Sem.Result.ok.inj hm2
+                                  exact ⟨vz, vp1, Src.NatMap.get?_insert_self _ _ _,
+                                    by rw [FirFacts.get?_insert_ne ρ vz hpKill.2.1.symm]; exact hg1,
+                                    by rw [hEq1, hEq2]; exact hrEq⟩
+                                · cases hpSome
+                              · exact hKill.eqPairs pair hOld
+                            pureCalls := fun p hp => by
+                              dsimp only at hp
+                              split at hp
+                              · rename_i hxz
+                                have hne : x ≠ z := bne_iff_ne.mp hxz
+                                rcases List.mem_cons.mp hp with rfl | hOld
+                                · exact ⟨vz, vx, kg, Src.NatMap.get?_insert_self _ _ _,
+                                    by rw [FirFacts.get?_insert_ne ρ vz hne.symm]; exact hgx, hcallg, hpu⟩
+                                · exact hKill.pureCalls p hOld
+                              · exact hKill.pureCalls p hp
+                            natVars := fun w hw => by
+                              dsimp only at hw
+                              split at hw
+                              · rename_i hgnat
+                                rcases List.mem_cons.mp hw with rfl | hOld
+                                · obtain ⟨n, hvzEq⟩ := valOk_nat_of_isNatValShape hgnat hvzValOk
+                                  rw [hvzEq]; exact ⟨n, Src.NatMap.get?_insert_self _ _ _⟩
+                                · exact hKill.natVars w hOld
+                              · exact hKill.natVars w hw
+                            depthOffsets := fun p hp => by
+                              dsimp only at hp
+                              cases hzo : zOff with
+                              | none => simp only [hzo] at hp; exact hKill.depthOffsets p hp
+                              | some dz =>
+                                simp only [hzo] at hp
+                                rcases List.mem_cons.mp hp with rfl | hOld
+                                · dsimp only [zOff] at hzo
+                                  split at hzo
+                                  · rename_i hgnat
+                                    simp only [Option.some.injEq] at hzo; subst hzo
+                                    obtain ⟨n, hvzEq⟩ := valOk_nat_of_isNatValShape hgnat hvzValOk
+                                    exact ⟨vz, Src.NatMap.get?_insert_self _ _ _,
+                                      by rw [hvzEq]; simp [ctorDepth]⟩
+                                  · split at hzo
+                                    · rename_i hgenum
+                                      simp only [Option.some.injEq] at hzo; subst hzo
+                                      have h1 := valOk_enum_ctorDepth hgenum hvzValOk
+                                      exact ⟨vz, Src.NatMap.get?_insert_self _ _ _, by omega⟩
+                                    · cases hfx : env.findDepthOffset? x with
+                                      | none => simp [hfx] at hzo
+                                      | some dx =>
+                                        simp only [hfx, Option.map_some, Option.some.injEq] at hzo
+                                        subst hzo
+                                        obtain ⟨vx', hgx', hdepx⟩ := hs.findDepthOffset?_sound hfx
+                                        rw [hgx, Option.some.injEq] at hgx'; subst hgx'
+                                        exact ⟨vz, Src.NatMap.get?_insert_self _ _ _, by omega⟩
+                                · exact hKill.depthOffsets p hOld }
+                        obtain ⟨krest, ci, hkrB, ev, hkc⟩ :=
+                          ih (shadowJp z jps) _ k bRest (ρ.insert z vz) J hkRes
+                            ((Nat.le_max_right _ _).trans hGainB)
+                            ((Nat.le_max_right _ _).trans hLeafB)
+                            hEnvOk' hkOk hs' (hJsat.insert_var z vz)
+                        refine ⟨max kg krest, ci,
+                          fun hf => Nat.max_le.mpr
+                            ⟨hkgClk.trans ((Nat.le_max_left _ _).trans hLeafB), hkrB hf⟩,
+                          ?_, hkc⟩
+                        rw [Fir.eval_bindCall, hevA]
+                        simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
+                        rw [FirFacts.evalCall_mono P hcallg (Nat.le_max_left _ _)]
+                        exact FirFacts.eval_mono P ev (Nat.le_max_right _ _)
                     · cases hrc
               | cons a1 r1 =>
                 cases r1 with
@@ -3783,39 +4711,130 @@ private theorem evalCode_refl_of_checkReflCode {P : Program} {cert : ShapeCert}
                           · rename_i hcond
                             simp only [Bool.and_eq_true, beq_iff_eq] at hcond
                             obtain ⟨rfl, hand⟩ := hcond
-                            obtain ⟨cx, hgx, hkx⟩ := hs.findKnownCtorConst?_sound hEnvOk hfx
-                            obtain ⟨cy, hgy, hky⟩ := hs.findKnownCtorConst?_sound hEnvOk hfy
-                            have hevAs : Fir.evalArgs ρ [.var x, .var y] = some [.ctor cx [], .ctor cy []] := by
-                              rw [Fir.evalArgs_cons, Fir.evalArgs_cons, Fir.evalArgs_nil]
-                              simp [Fir.Arg.eval, hgx, hgy]
-                            have hvsOk : ValsOk cert arrEnc (cert.fn g).params [.ctor cx [], .ctor cy []] :=
-                              Fir.Proof.Shape.argsSound hEnvOk [.var x, .var y] _ _ hargsOk hevAs
-                            obtain ⟨c', hcallg, hkc'⟩ := evalCall_boolAnd_true hand hkx hky
-                            have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
-                              (hretOk (.ctor c' []) (evalCall_valOk hchk hvsOk hcallg))
-                            have hKill := hs.killVar_sat (z := z) (v := .ctor c' [])
-                            have hs' : ({ env.killVar z with
-                                bound := z :: (env.killVar z).bound
-                                ctorConst := (z, tcx) :: (env.killVar z).ctorConst }).Satisfies
-                                P cert (ρ.insert z (.ctor c' [])) v0 :=
-                              { hKill with
-                                bound := fun w hw => by
-                                  rcases List.mem_cons.mp hw with rfl | hOld
-                                  · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _⟩
-                                  · exact hKill.bound w hOld
-                                ctorConst := fun p hp => by
-                                  rcases List.mem_cons.mp hp with rfl | hOld
-                                  · exact ⟨c', Src.NatMap.get?_insert_self _ _ _, hkc'⟩
-                                  · exact hKill.ctorConst p hOld }
-                            obtain ⟨krest, ci, ev, hkc⟩ :=
-                              ih (shadowJp z jps) _ k (ρ.insert z (.ctor c' [])) J hrc hEnvOk' hkOk hs'
-                                (hJsat.insert_var z (.ctor c' []))
-                            refine ⟨max 1 krest, ci, ?_, hkc⟩
-                            rw [Fir.eval_bindCall, hevAs]
-                            simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
-                            rw [FirFacts.evalCall_mono P hcallg (Nat.le_max_left _ _)]
-                            exact FirFacts.eval_mono P ev (Nat.le_max_right _ _)
+                            cases hkRes : checkReflCodeAux allowNatRec P cert cands myRank fsh retTrue fuel
+                                (shadowJp z jps)
+                                { env.killVar z with
+                                  bound := z :: (env.killVar z).bound
+                                  ctorConst := (z, tcx) :: (env.killVar z).ctorConst
+                                  depthOffsets := (z, 1) :: (env.killVar z).depthOffsets } k with
+                            | none => simp [hkRes] at hrc
+                            | some bRest =>
+                              simp only [hkRes, Option.map_some, Option.some.injEq] at hrc
+                              subst hrc
+                              obtain ⟨cx, hgx, hkx⟩ := hs.findKnownCtorConst?_sound hEnvOk hfx
+                              obtain ⟨cy, hgy, hky⟩ := hs.findKnownCtorConst?_sound hEnvOk hfy
+                              have hevAs : Fir.evalArgs ρ [.var x, .var y] = some [.ctor cx [], .ctor cy []] := by
+                                rw [Fir.evalArgs_cons, Fir.evalArgs_cons, Fir.evalArgs_nil]
+                                simp [Fir.Arg.eval, hgx, hgy]
+                              have hvsOk : ValsOk cert arrEnc (cert.fn g).params [.ctor cx [], .ctor cy []] :=
+                                Fir.Proof.Shape.argsSound hEnvOk [.var x, .var y] _ _ hargsOk hevAs
+                              obtain ⟨c', hcallg, hkc'⟩ := evalCall_boolAnd_true hand hkx hky
+                              have hEnvOk' := Fir.Proof.Shape.envOk_insert hEnvOk
+                                (hretOk (.ctor c' []) (evalCall_valOk hchk hvsOk hcallg))
+                              have hKill := hs.killVar_sat (z := z) (v := .ctor c' [])
+                              have hs' : ({ env.killVar z with
+                                  bound := z :: (env.killVar z).bound
+                                  ctorConst := (z, tcx) :: (env.killVar z).ctorConst
+                                  depthOffsets := (z, 1) :: (env.killVar z).depthOffsets }).Satisfies
+                                  allowNatRec P cert (ρ.insert z (.ctor c' [])) v0 :=
+                                { hKill with
+                                  bound := fun w hw => by
+                                    rcases List.mem_cons.mp hw with rfl | hOld
+                                    · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _⟩
+                                    · exact hKill.bound w hOld
+                                  ctorConst := fun p hp => by
+                                    rcases List.mem_cons.mp hp with rfl | hOld
+                                    · exact ⟨c', Src.NatMap.get?_insert_self _ _ _, hkc'⟩
+                                    · exact hKill.ctorConst p hOld
+                                  depthOffsets := fun p hp => by
+                                    rcases List.mem_cons.mp hp with rfl | hOld
+                                    · exact ⟨.ctor c' [], Src.NatMap.get?_insert_self _ _ _,
+                                        by simp [ctorDepth, ctorDepthList]⟩
+                                    · exact hKill.depthOffsets p hOld }
+                              obtain ⟨krest, ci, hkrB, ev, hkc⟩ :=
+                                ih (shadowJp z jps) _ k bRest (ρ.insert z (.ctor c' [])) J hkRes
+                                  ((Nat.le_max_right _ _).trans hGainB)
+                                  ((Nat.le_max_right _ _).trans hLeafB)
+                                  hEnvOk' hkOk hs' (hJsat.insert_var z (.ctor c' []))
+                              refine ⟨max 1 krest, ci,
+                                fun hf => Nat.max_le.mpr ⟨(Nat.le_max_left _ _).trans hLeafB, hkrB hf⟩,
+                                ?_, hkc⟩
+                              rw [Fir.eval_bindCall, hevAs]
+                              simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
+                              rw [FirFacts.evalCall_mono P hcallg (Nat.le_max_left _ _)]
+                              exact FirFacts.eval_mono P ev (Nat.le_max_right _ _)
                           · cases hrc
+
+private theorem initDepthOffsets_sat {cert : ShapeCert} {fsh : FunShapes}
+    {ρ0 : Env} {pvars : List Var} {prefixLen : Nat} {pa pb : Var} {w₁ w₂ : Fir.Val}
+    (hEnvOk : EnvOk cert arrEnc fsh ρ0)
+    (hBound : ∀ x ∈ pvars, ∃ vx, ρ0.get? x = some vx)
+    (hga : ρ0.get? pa = some w₁) (hgb : ρ0.get? pb = some w₂) (hweq : FirValKeyEq w₁ w₂) :
+    ∀ p ∈ initDepthOffsets fsh pvars prefixLen pa pb,
+      ∃ vx, ρ0.get? p.1 = some vx ∧ ctorDepth vx ≤ ctorDepth w₁ + p.2 := by
+  intro pair hpair
+  simp only [initDepthOffsets, List.mem_cons] at hpair
+  rcases hpair with rfl | rfl | hPfx
+  · exact ⟨w₁, hga, Nat.le_refl _⟩
+  · exact ⟨w₂, hgb, by rw [← ctorDepth_eq_of_keyEq hweq]; exact Nat.le_refl _⟩
+  · rw [List.mem_filterMap] at hPfx
+    obtain ⟨p, hpTake, hpSome⟩ := hPfx
+    have hpMem : p ∈ pvars := List.mem_of_mem_take hpTake
+    obtain ⟨vp, hgp⟩ := hBound p hpMem
+    have hvpOk : ValOk cert arrEnc (fsh.var p) vp := hEnvOk p vp hgp
+    split at hpSome
+    · rename_i hZero
+      simp only [Option.some.injEq] at hpSome; subst hpSome
+      simp only [Bool.or_eq_true, beq_iff_eq] at hZero
+      rcases hZero with hNat | hIrr
+      · obtain ⟨n, rfl⟩ := valOk_nat_of_isNatValShape hNat hvpOk
+        exact ⟨.lit (.nat n), hgp, by simp [ctorDepth]⟩
+      · rw [hIrr] at hvpOk; cases hvpOk
+        exact ⟨.erased, hgp, by simp [ctorDepth]⟩
+    · split at hpSome
+      · rename_i hEnum
+        simp only [Option.some.injEq] at hpSome; subst hpSome
+        have h1 := valOk_enum_ctorDepth hEnum hvpOk
+        exact ⟨vp, hgp, by omega⟩
+      · cases hpSome
+
+private theorem maxCandRank_foldl_ge (m : Nat) :
+    ∀ (cs : List PtrEqCand), m ≤ cs.foldl (fun acc c => Nat.max acc c.sccRank) m
+  | [] => Nat.le_refl _
+  | c :: rest => (Nat.le_max_left m c.sccRank).trans (maxCandRank_foldl_ge _ rest)
+
+private theorem maxCandRank_mem_le_foldl :
+    ∀ {cs : List PtrEqCand} {m : Nat} {c : PtrEqCand},
+      c ∈ cs → c.sccRank ≤ cs.foldl (fun acc x => Nat.max acc x.sccRank) m
+  | [], _, _, h => by cases h
+  | x :: rest, m, c, h => by
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp h with rfl | htl
+    · exact (Nat.le_max_right m c.sccRank).trans (maxCandRank_foldl_ge _ rest)
+    · exact maxCandRank_mem_le_foldl htl
+
+theorem le_maxCandRank {cands : List PtrEqCand} {c : PtrEqCand} (hmem : c ∈ cands) :
+    c.sccRank ≤ maxCandRank cands :=
+  maxCandRank_mem_le_foldl hmem
+
+private theorem maxCandRank_foldl_lt :
+    ∀ {cs : List PtrEqCand} {m B : Nat},
+      m < B → (∀ c ∈ cs, c.sccRank < B) →
+      cs.foldl (fun acc c => Nat.max acc c.sccRank) m < B
+  | [], _, _, hm, _ => hm
+  | c :: rest, m, B, hm, hall => by
+    simp only [List.foldl_cons]
+    have hc : c.sccRank < B := hall c List.mem_cons_self
+    have hm' : Nat.max m c.sccRank < B := by
+      simp only [Nat.max_def]
+      split <;> omega
+    exact maxCandRank_foldl_lt hm' (fun x hx => hall x (List.mem_cons_of_mem c hx))
+
+theorem maxCandRank_lt_length {cands : List PtrEqCand}
+    (hne : cands ≠ []) (hall : ∀ c ∈ cands, c.sccRank < cands.length) :
+    maxCandRank cands < cands.length := by
+  have hpos : 0 < cands.length := List.length_pos_of_ne_nil hne
+  exact maxCandRank_foldl_lt hpos hall
 
 /-- **Master Certified Reflexivity Theorem**: if `checkReflEqProgram P cert cands = true`
 and `cand ∈ cands`, then calling `cand.fid` on `pfxVals ++ [v₁, v₂]` (with
@@ -3846,88 +4865,341 @@ theorem evalCall_refl_of_checkReflEq {P : Program} {cert : ShapeCert} {cands : L
       have hcfun : checkReflFun P cert cands c = true :=
         (List.all_eq_true.mp hrefl) c hcmem
       unfold checkReflFun at hcfun
-      cases hfun : P.fun? c.fid with
-      | none => simp [hfun] at hcfun
-      | some fd =>
-        simp only [hfun, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hcfun
-        obtain ⟨⟨⟨_, hparamsLen⟩, hpvarsNd⟩, hdropCheck⟩ := hcfun
-        set pvars := fd.params.map Prod.fst
-        cases hdrop : pvars.drop c.prefixLen with
-        | nil => simp [hdrop] at hdropCheck
-        | cons pa r0 =>
-          cases r0 with
-          | nil => simp [hdrop] at hdropCheck
-          | cons pb r1 =>
-            cases r1 with
-            | cons _ _ => simp [hdrop] at hdropCheck
-            | nil =>
-              simp only [hdrop] at hdropCheck
-              obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs c.fid fd hfun
-              let allVals := pvs ++ [w₁, w₂]
-              let ρ0 : Env := Fir.bindAll .leaf pvars allVals
-              have hpvarsLen : pvars.length = c.prefixLen + 2 := by
-                simp only [pvars, List.length_map, hparamsLen]
-              have hallLen : pvars.length = allVals.length := by
-                simp only [allVals, List.length_append, List.length_cons, List.length_nil,
-                  hpvarsLen, hpvsLen]
-              have hEnvOk : EnvOk cert arrEnc (cert.fn c.fid) ρ0 :=
-                Fir.Proof.Shape.envOk_bindAll pvars _ allVals .leaf
-                  (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk hwvs
-              have hpvarsZip : pvars.zip allVals =
-                  (pvars.take c.prefixLen).zip pvs ++ [(pa, w₁), (pb, w₂)] := by
-                have htakeLen : (pvars.take c.prefixLen).length = pvs.length := by
-                  rw [List.length_take, hpvarsLen, hpvsLen]; omega
-                conv_lhs => rw [← List.take_append_drop c.prefixLen pvars, hdrop]
-                dsimp only [allVals]; rw [List.zip_append htakeLen]; rfl
-              have hga : ρ0.get? pa = some w₁ :=
-                bindAll_get?_mem_core hpvarsNd hallLen (by rw [hpvarsZip]; simp)
-              have hgb : ρ0.get? pb = some w₂ :=
-                bindAll_get?_mem_core hpvarsNd hallLen (by rw [hpvarsZip]; simp)
-              have hInitSat : ({ bound := pvars, eqPairs := [(pa, pb)], leRoot := [pa, pb] } : ReflEnv).Satisfies
-                  P cert ρ0 w₁ :=
-                { bound := fun x hx => by
+      cases hcfAux : checkReflFunAux true P cert cands c with
+      | none => simp [hcfAux] at hcfun
+      | some bc =>
+        unfold checkReflFunAux at hcfAux
+        cases hfun : P.fun? c.fid with
+        | none => simp [hfun] at hcfAux
+        | some fd =>
+          simp only [hfun] at hcfAux
+          split at hcfAux
+          · rename_i hhdr
+            simp only [Bool.and_eq_true, Bool.true_or, and_true, decide_eq_true_eq,
+              beq_iff_eq] at hhdr
+            obtain ⟨⟨_, hparamsLen⟩, hpvarsNd⟩ := hhdr
+            set pvars := fd.params.map Prod.fst
+            cases hdrop : pvars.drop c.prefixLen with
+            | nil => simp [hdrop] at hcfAux
+            | cons pa r0 =>
+              cases r0 with
+              | nil => simp [hdrop] at hcfAux
+              | cons pb r1 =>
+                cases r1 with
+                | cons _ _ => simp [hdrop] at hcfAux
+                | nil =>
+                  simp only [hdrop] at hcfAux
+                  obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs c.fid fd hfun
+                  let allVals := pvs ++ [w₁, w₂]
+                  let ρ0 : Env := Fir.bindAll .leaf pvars allVals
+                  have hpvarsLen : pvars.length = c.prefixLen + 2 := by
+                    simp only [pvars, List.length_map, hparamsLen]
+                  have hallLen : pvars.length = allVals.length := by
+                    simp only [allVals, List.length_append, List.length_cons, List.length_nil,
+                      hpvarsLen, hpvsLen]
+                  have hEnvOk : EnvOk cert arrEnc (cert.fn c.fid) ρ0 :=
+                    Fir.Proof.Shape.envOk_bindAll pvars _ allVals .leaf
+                      (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk hwvs
+                  have hpvarsZip : pvars.zip allVals =
+                      (pvars.take c.prefixLen).zip pvs ++ [(pa, w₁), (pb, w₂)] := by
+                    have htakeLen : (pvars.take c.prefixLen).length = pvs.length := by
+                      rw [List.length_take, hpvarsLen, hpvsLen]; omega
+                    conv_lhs => rw [← List.take_append_drop c.prefixLen pvars, hdrop]
+                    dsimp only [allVals]; rw [List.zip_append htakeLen]; rfl
+                  have hga : ρ0.get? pa = some w₁ :=
+                    bindAll_get?_mem_core hpvarsNd hallLen (by rw [hpvarsZip]; simp)
+                  have hgb : ρ0.get? pb = some w₂ :=
+                    bindAll_get?_mem_core hpvarsNd hallLen (by rw [hpvarsZip]; simp)
+                  have hBoundInit : ∀ x ∈ pvars, ∃ vx, ρ0.get? x = some vx := fun x hx => by
                     obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hx
                     have hiV : i < allVals.length := hallLen ▸ hi
                     have hmemZip : (pvars[i], allVals[i]) ∈ pvars.zip allVals := by
                       rw [List.mem_iff_getElem]
                       exact ⟨i, by simp [hi, hiV], by simp [List.getElem_zip]⟩
                     exact ⟨allVals[i], bindAll_get?_mem_core hpvarsNd hallLen hmemZip⟩
-                  eqPairs := fun p hp => by
-                    simp only [List.mem_singleton] at hp; subst hp
-                    exact ⟨w₁, w₂, hga, hgb, hweq⟩
-                  leRoot := fun x hx => by
-                    simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
-                    rcases hx with rfl | rfl
-                    · exact ⟨w₁, hga, Nat.le_refl _⟩
-                    · exact ⟨w₂, hgb, Nat.le_of_eq (valDepth_eq_of_keyEq hweq).symm⟩
-                  ltRoot := fun _ h => by cases h
-                  knownCtor := fun _ h => by cases h
-                  projs := fun _ h => by cases h
-                  ctorConst := fun _ h => by cases h
-                  pureCalls := fun _ h => by cases h
-                  syms := fun _ h => by cases h
-                  natVars := fun _ h => by cases h }
-              have ihCall : ∀ (c' : PtrEqCand) (pvs' : List Fir.Val) (u₁ u₂ : Fir.Val),
-                  c' ∈ cands →
-                  pvs'.length = c'.prefixLen →
-                  ValsOk cert arrEnc (cert.fn c'.fid).params (pvs' ++ [u₁, u₂]) →
-                  FirValKeyEq u₁ u₂ →
-                  (c'.sccRank < c.sccRank ∨ (c'.sccRank = c.sccRank ∧ valDepth u₁ < valDepth w₁)) →
-                  ∃ k ci, Fir.evalCall P k c'.fid (pvs' ++ [u₁, u₂]) = .ok (.ctor ci []) ∧ ci.key = c'.trueCtor := by
-                intro c' pvs' u₁ u₂ hc'mem hpvs' huws hueq hord
-                rcases hord with hltR | ⟨heqR, hltD⟩
-                · exact ihRank c'.sccRank (hrank ▸ hltR) (valDepth u₁) c' pvs' u₁ u₂ rfl rfl hc'mem hpvs' huws hueq
-                · exact ihDepth (valDepth u₁) (hdepth ▸ hltD) c' pvs' u₁ u₂ (heqR.trans hrank) rfl hc'mem hpvs' huws hueq
-              obtain ⟨k, ci, hev, hkey⟩ :=
-                evalCode_refl_of_checkReflCode hchk ihCall _ [] _ fd.body ρ0 []
-                  hdropCheck hEnvOk hbodyOk hInitSat .nil
-              have hlenCall : (pvs ++ [w₁, w₂]).length = fd.params.length := by
-                simp only [List.length_append, List.length_cons, List.length_nil,
-                  hpvsLen, hparamsLen]
-              refine ⟨k + 1, ci, ?_, hkey⟩
-              rw [Fir.evalCall_of P (k + 1) hfun]
-              simp only [Fir.callFun, hlenCall, ↓reduceIte, Sem.later]
-              exact hev
+                  have hInitSat : ({
+                      bound := pvars
+                      eqPairs := [(pa, pb)]
+                      leRoot := [pa, pb]
+                      depthOffsets := initDepthOffsets (cert.fn c.fid) pvars c.prefixLen pa pb } : ReflEnv).Satisfies
+                      true P cert ρ0 w₁ :=
+                    { bound := hBoundInit
+                      eqPairs := fun p hp => by
+                        simp only [List.mem_singleton] at hp; subst hp
+                        exact ⟨w₁, w₂, hga, hgb, hweq⟩
+                      leRoot := fun x hx => by
+                        simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+                        rcases hx with rfl | rfl
+                        · exact ⟨w₁, hga, Nat.le_refl _⟩
+                        · exact ⟨w₂, hgb, Nat.le_of_eq (depthOf_eq_of_keyEq hweq).symm⟩
+                      ltRoot := fun _ h => by cases h
+                      knownCtor := fun _ h => by cases h
+                      projs := fun _ h => by cases h
+                      ctorConst := fun _ h => by cases h
+                      pureCalls := fun _ h => by cases h
+                      syms := fun _ h => by cases h
+                      natVars := fun _ h => by cases h
+                      depthOffsets := initDepthOffsets_sat hEnvOk hBoundInit hga hgb hweq }
+                  have ihCall : ∀ (c' : PtrEqCand) (pvs' : List Fir.Val) (u₁ u₂ : Fir.Val),
+                      c' ∈ cands →
+                      pvs'.length = c'.prefixLen →
+                      ValsOk cert arrEnc (cert.fn c'.fid).params (pvs' ++ [u₁, u₂]) →
+                      FirValKeyEq u₁ u₂ →
+                      ((c'.sccRank < c.sccRank ∧ (true = false → ctorDepth u₁ ≤ ctorDepth w₁ + bc.1)) ∨
+                       (c'.sccRank = c.sccRank ∧ depthOf true u₁ < depthOf true w₁)) →
+                      ∃ k ci, (true = false → k ≤ bc.2) ∧
+                        Fir.evalCall P k c'.fid (pvs' ++ [u₁, u₂]) = .ok (.ctor ci []) ∧ ci.key = c'.trueCtor := by
+                    intro c' pvs' u₁ u₂ hc'mem hpvs' huws hueq hord
+                    rcases hord with ⟨hltR, _⟩ | ⟨heqR, hltD⟩
+                    · obtain ⟨k, ci, h1, h2⟩ :=
+                        ihRank c'.sccRank (hrank ▸ hltR) (valDepth u₁) c' pvs' u₁ u₂ rfl rfl hc'mem hpvs' huws hueq
+                      exact ⟨k, ci, (fun h => by cases h), h1, h2⟩
+                    · simp only [depthOf, ↓reduceIte] at hltD
+                      obtain ⟨k, ci, h1, h2⟩ :=
+                        ihDepth (valDepth u₁) (hdepth ▸ hltD) c' pvs' u₁ u₂ (heqR.trans hrank) rfl hc'mem hpvs' huws hueq
+                      exact ⟨k, ci, (fun h => by cases h), h1, h2⟩
+                  obtain ⟨k, ci, _, hev, hkey⟩ :=
+                    evalCode_refl_of_checkReflCodeAux (allowNatRec := true) (Δ := bc.1) (Kbound := bc.2)
+                      hchk ihCall _ [] _ fd.body bc ρ0 []
+                      hcfAux (Nat.le_refl _) (Nat.le_refl _) hEnvOk hbodyOk hInitSat .nil
+                  have hlenCall : (pvs ++ [w₁, w₂]).length = fd.params.length := by
+                    simp only [List.length_append, List.length_cons, List.length_nil,
+                      hpvsLen, hparamsLen]
+                  refine ⟨k + 1, ci, ?_, hkey⟩
+                  rw [Fir.evalCall_of P (k + 1) hfun]
+                  simp only [Fir.callFun, hlenCall, ↓reduceIte, Sem.later]
+                  exact hev
+          · cases hcfAux
+
+/-- **Exact Rank-Indexed Clocked Certified Reflexivity Theorem**:
+if `checkReflEqProgramCtorBounded P cert cands = true` and `cand ∈ cands`, then calling
+`cand.fid` on `pfxVals ++ [v₁, v₂]` terminates with `cand.trueCtor` within Fir call depth
+`ctorDepth v₁ + ((ptrStatsOf P cert cands).1 + 1) * cand.sccRank + (ptrStatsOf P cert cands).2 + 1`. -/
+theorem evalCall_refl_of_checkReflEq_clocked_exact {P : Program} {cert : ShapeCert}
+    {cands : List PtrEqCand}
+    (hchk : Checked P cert)
+    (hrefl : checkReflEqProgramCtorBounded P cert cands = true)
+    {cand : PtrEqCand} (hmem : cand ∈ cands)
+    {pfxVals : List Fir.Val} {v₁ v₂ : Fir.Val}
+    (hpfx : pfxVals.length = cand.prefixLen)
+    (hvs : ValsOk cert arrEnc (cert.fn cand.fid).params (pfxVals ++ [v₁, v₂]))
+    (heq : FirValKeyEq v₁ v₂) :
+    ∃ k ci,
+      k ≤ ctorDepth v₁ + ((ptrStatsOf P cert cands).1 + 1) * cand.sccRank +
+          (ptrStatsOf P cert cands).2 + 1 ∧
+      Fir.evalCall P k cand.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+      ci.key = cand.trueCtor := by
+  have hallSome : cands.all (fun c => (checkReflFunAux false P cert cands c).isSome) = true := hrefl
+  obtain ⟨Btot, hBtot⟩ := checkAllBudget_of_all_isSome hallSome
+  have hStatsEq : ptrStatsOf P cert cands = Btot := by simp [ptrStatsOf, hBtot]
+  rw [hStatsEq]
+  set Δ := Btot.1
+  set L := Btot.2
+  suffices aux : ∀ (rank : Nat) (depth : Nat) (c : PtrEqCand) (pvs : List Fir.Val) (w₁ w₂ : Fir.Val),
+      c.sccRank = rank → ctorDepth w₁ = depth → c ∈ cands →
+      pvs.length = c.prefixLen →
+      ValsOk cert arrEnc (cert.fn c.fid).params (pvs ++ [w₁, w₂]) → FirValKeyEq w₁ w₂ →
+      ∃ k ci, k ≤ depth + (Δ + 1) * rank + L + 1 ∧
+        Fir.evalCall P k c.fid (pvs ++ [w₁, w₂]) = .ok (.ctor ci []) ∧ ci.key = c.trueCtor by
+    exact aux cand.sccRank (ctorDepth v₁) cand pfxVals v₁ v₂ rfl rfl hmem hpfx hvs heq
+  intro rank
+  induction rank using Nat.strongRecOn with
+  | ind rank ihRank =>
+    intro depth
+    induction depth using Nat.strongRecOn with
+    | ind depth ihDepth =>
+      intro c pvs w₁ w₂ hrank hdepth hcmem hpvsLen hwvs hweq
+      obtain ⟨bc, hcfAux, hbc1, hbc2⟩ := checkAllBudget_mem hBtot hcmem
+      unfold checkReflFunAux at hcfAux
+      cases hfun : P.fun? c.fid with
+      | none => simp [hfun] at hcfAux
+      | some fd =>
+        simp only [hfun] at hcfAux
+        split at hcfAux
+        · rename_i hhdr
+          simp only [Bool.and_eq_true, Bool.false_or, decide_eq_true_eq, beq_iff_eq] at hhdr
+          obtain ⟨⟨⟨_, hparamsLen⟩, hpvarsNd⟩, _⟩ := hhdr
+          set pvars := fd.params.map Prod.fst
+          cases hdrop : pvars.drop c.prefixLen with
+          | nil => simp [hdrop] at hcfAux
+          | cons pa r0 =>
+            cases r0 with
+            | nil => simp [hdrop] at hcfAux
+            | cons pb r1 =>
+              cases r1 with
+              | cons _ _ => simp [hdrop] at hcfAux
+              | nil =>
+                simp only [hdrop] at hcfAux
+                obtain ⟨hpsOk, hbodyOk⟩ := hchk.funs c.fid fd hfun
+                let allVals := pvs ++ [w₁, w₂]
+                let ρ0 : Env := Fir.bindAll .leaf pvars allVals
+                have hpvarsLen : pvars.length = c.prefixLen + 2 := by
+                  simp only [pvars, List.length_map, hparamsLen]
+                have hallLen : pvars.length = allVals.length := by
+                  simp only [allVals, List.length_append, List.length_cons, List.length_nil,
+                    hpvarsLen, hpvsLen]
+                have hEnvOk : EnvOk cert arrEnc (cert.fn c.fid) ρ0 :=
+                  Fir.Proof.Shape.envOk_bindAll pvars _ allVals .leaf
+                    (Fir.Proof.Shape.envOk_leaf cert arrEnc _) hpsOk hwvs
+                have hpvarsZip : pvars.zip allVals =
+                    (pvars.take c.prefixLen).zip pvs ++ [(pa, w₁), (pb, w₂)] := by
+                  have htakeLen : (pvars.take c.prefixLen).length = pvs.length := by
+                    rw [List.length_take, hpvarsLen, hpvsLen]; omega
+                  conv_lhs => rw [← List.take_append_drop c.prefixLen pvars, hdrop]
+                  dsimp only [allVals]; rw [List.zip_append htakeLen]; rfl
+                have hga : ρ0.get? pa = some w₁ :=
+                  bindAll_get?_mem_core hpvarsNd hallLen (by rw [hpvarsZip]; simp)
+                have hgb : ρ0.get? pb = some w₂ :=
+                  bindAll_get?_mem_core hpvarsNd hallLen (by rw [hpvarsZip]; simp)
+                have hBoundInit : ∀ x ∈ pvars, ∃ vx, ρ0.get? x = some vx := fun x hx => by
+                  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hx
+                  have hiV : i < allVals.length := hallLen ▸ hi
+                  have hmemZip : (pvars[i], allVals[i]) ∈ pvars.zip allVals := by
+                    rw [List.mem_iff_getElem]
+                    exact ⟨i, by simp [hi, hiV], by simp [List.getElem_zip]⟩
+                  exact ⟨allVals[i], bindAll_get?_mem_core hpvarsNd hallLen hmemZip⟩
+                have hInitSat : ({
+                    bound := pvars
+                    eqPairs := [(pa, pb)]
+                    leRoot := [pa, pb]
+                    depthOffsets := initDepthOffsets (cert.fn c.fid) pvars c.prefixLen pa pb } : ReflEnv).Satisfies
+                    false P cert ρ0 w₁ :=
+                  { bound := hBoundInit
+                    eqPairs := fun p hp => by
+                      simp only [List.mem_singleton] at hp; subst hp
+                      exact ⟨w₁, w₂, hga, hgb, hweq⟩
+                    leRoot := fun x hx => by
+                      simp only [List.mem_cons, List.not_mem_nil, or_false] at hx
+                      rcases hx with rfl | rfl
+                      · exact ⟨w₁, hga, Nat.le_refl _⟩
+                      · exact ⟨w₂, hgb, Nat.le_of_eq (depthOf_eq_of_keyEq hweq).symm⟩
+                    ltRoot := fun _ h => by cases h
+                    knownCtor := fun _ h => by cases h
+                    projs := fun _ h => by cases h
+                    ctorConst := fun _ h => by cases h
+                    pureCalls := fun _ h => by cases h
+                    syms := fun _ h => by cases h
+                    natVars := fun _ h => by cases h
+                    depthOffsets := initDepthOffsets_sat hEnvOk hBoundInit hga hgb hweq }
+                set Kbound := depth + (Δ + 1) * rank + L
+                have ihCall : ∀ (c' : PtrEqCand) (pvs' : List Fir.Val) (u₁ u₂ : Fir.Val),
+                    c' ∈ cands →
+                    pvs'.length = c'.prefixLen →
+                    ValsOk cert arrEnc (cert.fn c'.fid).params (pvs' ++ [u₁, u₂]) →
+                    FirValKeyEq u₁ u₂ →
+                    ((c'.sccRank < c.sccRank ∧ (false = false → ctorDepth u₁ ≤ ctorDepth w₁ + Δ)) ∨
+                     (c'.sccRank = c.sccRank ∧ depthOf false u₁ < depthOf false w₁)) →
+                    ∃ k ci, (false = false → k ≤ Kbound) ∧
+                      Fir.evalCall P k c'.fid (pvs' ++ [u₁, u₂]) = .ok (.ctor ci []) ∧ ci.key = c'.trueCtor := by
+                  intro c' pvs' u₁ u₂ hc'mem hpvs' huws hueq hord
+                  rcases hord with ⟨hltR, hdepU⟩ | ⟨heqR, hltD⟩
+                  · have hltR' : c'.sccRank < rank := hrank ▸ hltR
+                    obtain ⟨k, ci, hk, hcall, hkey⟩ :=
+                      ihRank c'.sccRank hltR' (ctorDepth u₁) c' pvs' u₁ u₂ rfl rfl hc'mem hpvs' huws hueq
+                    have hdu : ctorDepth u₁ ≤ depth + Δ := hdepth ▸ hdepU rfl
+                    have hmul : (Δ + 1) * (c'.sccRank + 1) ≤ (Δ + 1) * rank :=
+                      Nat.mul_le_mul_left (Δ + 1) hltR'
+                    have hmulExp : (Δ + 1) * (c'.sccRank + 1) = (Δ + 1) * c'.sccRank + (Δ + 1) :=
+                      Nat.mul_succ (Δ + 1) c'.sccRank
+                    exact ⟨k, ci, fun _ => by omega, hcall, hkey⟩
+                  · simp only [depthOf, Bool.false_eq_true, ↓reduceIte] at hltD
+                    have hltD' : ctorDepth u₁ < depth := hdepth ▸ hltD
+                    obtain ⟨k, ci, hk, hcall, hkey⟩ :=
+                      ihDepth (ctorDepth u₁) hltD' c' pvs' u₁ u₂ (heqR.trans hrank) rfl hc'mem hpvs' huws hueq
+                    exact ⟨k, ci, fun _ => by omega, hcall, hkey⟩
+                have hbc2K : bc.2 ≤ Kbound := by omega
+                obtain ⟨k, ci, hkb, hev, hkey⟩ :=
+                  evalCode_refl_of_checkReflCodeAux (allowNatRec := false) (Δ := Δ) (Kbound := Kbound)
+                    hchk ihCall _ [] _ fd.body bc ρ0 []
+                    hcfAux hbc1 hbc2K hEnvOk hbodyOk hInitSat .nil
+                have hlenCall : (pvs ++ [w₁, w₂]).length = fd.params.length := by
+                  simp only [List.length_append, List.length_cons, List.length_nil,
+                    hpvsLen, hparamsLen]
+                refine ⟨k + 1, ci, Nat.add_le_add_right (hkb rfl) 1, ?_, hkey⟩
+                rw [Fir.evalCall_of P (k + 1) hfun]
+                simp only [Fir.callFun, hlenCall, ↓reduceIte, Sem.later]
+                exact hev
+        · cases hcfAux
+
+/-- **Master Clocked Certified Reflexivity Theorem (`S3-5`)**:
+if `checkReflEqProgramCtorBounded P cert cands = true` and `cand ∈ cands`, then calling
+`cand.fid` on `pfxVals ++ [v₁, v₂]` terminates with `cand.trueCtor` within the statically
+computable linear Fir clock budget `ptrSlopeOf P cert cands * ctorDepth v₁ + ptrSlackOf P cert cands`
+(with `ptrSlopeOf = 1`, zero exponential blowup on trees/ADTs!). -/
+theorem evalCall_refl_of_checkReflEq_clocked {P : Program} {cert : ShapeCert}
+    {cands : List PtrEqCand}
+    (hchk : Checked P cert)
+    (hrefl : checkReflEqProgramCtorBounded P cert cands = true)
+    {cand : PtrEqCand} (hmem : cand ∈ cands)
+    {pfxVals : List Fir.Val} {v₁ v₂ : Fir.Val}
+    (hpfx : pfxVals.length = cand.prefixLen)
+    (hvs : ValsOk cert arrEnc (cert.fn cand.fid).params (pfxVals ++ [v₁, v₂]))
+    (heq : FirValKeyEq v₁ v₂) :
+    ∃ k ci,
+      k ≤ ptrSlopeOf P cert cands * ctorDepth v₁ + ptrSlackOf P cert cands ∧
+      Fir.evalCall P k cand.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+      ci.key = cand.trueCtor := by
+  have hne : cands.isEmpty = false := by
+    cases cands with
+    | nil => cases hmem
+    | cons _ _ => rfl
+  obtain ⟨k, ci, hk, hcall, hkey⟩ :=
+    evalCall_refl_of_checkReflEq_clocked_exact hchk hrefl hmem hpfx hvs heq
+  have hrankLe : cand.sccRank ≤ maxCandRank cands := le_maxCandRank hmem
+  have hmul : ((ptrStatsOf P cert cands).1 + 1) * cand.sccRank ≤
+      ((ptrStatsOf P cert cands).1 + 1) * maxCandRank cands :=
+    Nat.mul_le_mul_left _ hrankLe
+  refine ⟨k, ci, ?_, hcall, hkey⟩
+  simp only [ptrSlopeOf, ptrSlackOf, hne, Bool.false_eq_true, ↓reduceIte, Nat.one_mul]
+  omega
+
+/-- Strict `(cands.length + 1)` linear clock corollary: whenever `checkReflEqProgramCtorBounded`
+passes with zero lower-SCC constructor-depth gain (`(ptrStatsOf P cert cands).1 = 0`) and
+at most 1-level leaf calls (`(ptrStatsOf P cert cands).2 ≤ 1`), every certified candidate
+satisfies the universal bound `k ≤ (cands.length + 1) * ctorDepth v₁ + (cands.length + 1)`
+(and in fact `k ≤ ctorDepth v₁ + (cands.length + 1)`). -/
+theorem evalCall_refl_of_checkReflEq_clocked_simple {P : Program} {cert : ShapeCert}
+    {cands : List PtrEqCand}
+    (hchk : Checked P cert)
+    (hrefl : checkReflEqProgramCtorBounded P cert cands = true)
+    (hgain : (ptrStatsOf P cert cands).1 = 0)
+    (hleaf : (ptrStatsOf P cert cands).2 ≤ 1)
+    {cand : PtrEqCand} (hmem : cand ∈ cands)
+    {pfxVals : List Fir.Val} {v₁ v₂ : Fir.Val}
+    (hpfx : pfxVals.length = cand.prefixLen)
+    (hvs : ValsOk cert arrEnc (cert.fn cand.fid).params (pfxVals ++ [v₁, v₂]))
+    (heq : FirValKeyEq v₁ v₂) :
+    ∃ k ci,
+      k ≤ (cands.length + 1) * ctorDepth v₁ + (cands.length + 1) ∧
+      Fir.evalCall P k cand.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+      ci.key = cand.trueCtor := by
+  have hne : cands ≠ [] := by intro h; subst h; cases hmem
+  have hallRank : ∀ c ∈ cands, c.sccRank < cands.length := by
+    intro c hc
+    have hcf : checkReflFunCtorBounded P cert cands c = true :=
+      (List.all_eq_true.mp hrefl) c hc
+    unfold checkReflFunCtorBounded checkReflFunAux at hcf
+    cases hfun : P.fun? c.fid with
+    | none => simp [hfun] at hcf
+    | some fd =>
+      simp only [hfun] at hcf
+      split at hcf
+      · rename_i hhdr
+        simp only [Bool.and_eq_true, Bool.false_or, decide_eq_true_eq] at hhdr
+        exact hhdr.2
+      · simp at hcf
+  have hmaxLt : maxCandRank cands < cands.length := maxCandRank_lt_length hne hallRank
+  have hneB : cands.isEmpty = false := by
+    cases cands with
+    | nil => cases hmem
+    | cons _ _ => rfl
+  obtain ⟨k, ci, hk, hcall, hkey⟩ :=
+    evalCall_refl_of_checkReflEq_clocked hchk hrefl hmem hpfx hvs heq
+  simp only [ptrSlopeOf, ptrSlackOf, hneB, Bool.false_eq_true, ↓reduceIte, Nat.one_mul,
+    hgain, Nat.zero_add] at hk
+  have hmul : ctorDepth v₁ ≤ (cands.length + 1) * ctorDepth v₁ :=
+    Nat.le_mul_of_pos_left _ (Nat.succ_pos _)
+  exact ⟨k, ci, by omega, hcall, hkey⟩
 
 /-! ## 6. Fail-Closed Automatic Candidate Discovery & Wrapper Plan Construction -/
 
@@ -3958,6 +5230,34 @@ def checkWrapSpec (P : Program) (cert : ShapeCert) (feat : Features)
 def checkPtrEqPlan (P : Program) (cert : ShapeCert) (feat : Features) (plan : PtrEqPlan) : Bool :=
   checkReflEqProgram P cert plan.cands &&
   plan.wraps.all (checkWrapSpec P cert feat plan.cands)
+
+/-- Whole-plan decidable certificate for `TypedLower` in ctor-depth-bounded mode (`noNatRec`). -/
+def checkPtrEqPlanCtorBounded (P : Program) (cert : ShapeCert) (feat : Features) (plan : PtrEqPlan) : Bool :=
+  checkReflEqProgramCtorBounded P cert plan.cands &&
+  plan.wraps.all (checkWrapSpec P cert feat plan.cands)
+
+/-- Wrapper-level clocked reflexivity theorem via `checkWrapSpec`: discharges the linear
+`ctorDepth`-relative Fir clock budget for any certified wrapper `w`. -/
+theorem evalCall_wrap_refl_of_checkWrapSpec_clocked {P : Program} {cert : ShapeCert}
+    {feat : Features} {cands : List PtrEqCand} {w : PtrEqWrapSpec}
+    (hchk : Checked P cert)
+    (hrefl : checkReflEqProgramCtorBounded P cert cands = true)
+    (hwrap : checkWrapSpec P cert feat cands w = true)
+    {pfxVals : List Fir.Val} {v₁ v₂ : Fir.Val}
+    (hpfx : pfxVals.length = w.prefixLen)
+    (hvs : ValsOk cert arrEnc (cert.fn w.fid).params (pfxVals ++ [v₁, v₂]))
+    (heq : FirValKeyEq v₁ v₂) :
+    ∃ k ci,
+      k ≤ ptrSlopeOf P cert cands * ctorDepth v₁ + ptrSlackOf P cert cands ∧
+      Fir.evalCall P k w.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+      ci.key = w.trueCtor := by
+  unfold checkWrapSpec at hwrap
+  simp only [Bool.and_eq_true, List.any_eq_true, beq_iff_eq] at hwrap
+  obtain ⟨⟨⟨⟨⟨c, hcmem, ⟨hfid, htc⟩, hpfxC⟩, _⟩, _⟩, _⟩, _⟩ := hwrap
+  have hvs' : ValsOk cert arrEnc (cert.fn c.fid).params (pfxVals ++ [v₁, v₂]) := hfid.symm ▸ hvs
+  obtain ⟨k, ci, hk, hcall, hkey⟩ :=
+    evalCall_refl_of_checkReflEq_clocked hchk hrefl hcmem (hpfx.trans hpfxC.symm) hvs' heq
+  exact ⟨k, ci, hk, hfid ▸ hcall, hkey.trans htc⟩
 
 /-- Collect all direct `FunId` callees referenced in a `Code`. -/
 private def collectCallsCode : Code → List FunId → List FunId
@@ -4139,6 +5439,156 @@ theorem discoverPtrEqPlan_checked (P : Program) (cert : ShapeCert) (feat : Featu
     (sched : Schedule.CircuitSchedule) :
     checkPtrEqPlan P cert feat (discoverPtrEqPlan P cert feat sched) = true :=
   guardPtrEqPlan_checked P cert feat _
+
+/-- Iteratively prune candidates failing `checkReflFunCtorBounded` until a fixpoint is reached. -/
+private def pruneCandsCtorBounded (P : Program) (cert : ShapeCert) :
+    Nat → List PtrEqCand → List PtrEqCand
+  | 0, cands => cands
+  | fuel + 1, cands =>
+    let ranked := assignSccRanks P cands
+    let kept := ranked.filter (checkReflFunCtorBounded P cert ranked)
+    if kept.length == cands.length then kept
+    else pruneCandsCtorBounded P cert fuel kept
+
+private def guardReflCandsCtorBounded (P : Program) (cert : ShapeCert)
+    (cands : List PtrEqCand) : List PtrEqCand :=
+  if checkReflEqProgramCtorBounded P cert cands then cands else []
+
+private theorem guardReflCandsCtorBounded_sound (P : Program) (cert : ShapeCert)
+    (cands : List PtrEqCand) :
+    checkReflEqProgramCtorBounded P cert (guardReflCandsCtorBounded P cert cands) = true := by
+  unfold guardReflCandsCtorBounded
+  split
+  · assumption
+  · rfl
+
+/-- Automatic, fail-closed discovery of all ctor-depth-bounded (`noNatRec`) certified reflexive
+equality functions in `(P, cert)`. -/
+def discoverPtrEqCandsCtorBounded (P : Program) (cert : ShapeCert) : List PtrEqCand :=
+  let seeds : List PtrEqCand :=
+    P.funList.flatMap fun (fid, fd) =>
+      let pvars := fd.params.map Prod.fst
+      let okArity := fd.params.length == 2 || fd.params.length == 3
+      if fid < P.size && okArity && pvars.Nodup then
+        let pfxLen := fd.params.length - 2
+        match pvars.drop pfxLen with
+        | [pa, pb] =>
+          if pfxLen == 0 || (cert.fn fid).var pa == (cert.fn fid).var pb then
+            match (cert.fn fid).ret with
+            | .enum ind =>
+              match cert.enum? ind with
+              | some ks =>
+                let ordered := match P.known.boolTrue with
+                  | some bt => if ks.contains bt then bt :: ks.filter (· != bt) else ks
+                  | none => ks
+                ordered.map fun tc => { fid, trueCtor := tc, sccRank := 0, prefixLen := pfxLen }
+              | none => []
+            | _ => []
+          else []
+        | _ => []
+      else []
+  let pruned := pruneCandsCtorBounded P cert (seeds.length + 1) seeds
+  let unique := assignSccRanks P (dedupByFid pruned)
+  let final := pruneCandsCtorBounded P cert (unique.length + 1) unique
+  guardReflCandsCtorBounded P cert final
+
+theorem discoverPtrEqCandsCtorBounded_sound (P : Program) (cert : ShapeCert) :
+    checkReflEqProgramCtorBounded P cert (discoverPtrEqCandsCtorBounded P cert) = true :=
+  guardReflCandsCtorBounded_sound P cert _
+
+private def guardPtrEqPlanCtorBounded (P : Program) (cert : ShapeCert) (feat : Features)
+    (plan : PtrEqPlan) : PtrEqPlan :=
+  if checkPtrEqPlanCtorBounded P cert feat plan then plan else { cands := [], wraps := [] }
+
+private theorem guardPtrEqPlanCtorBounded_checked (P : Program) (cert : ShapeCert) (feat : Features)
+    (plan : PtrEqPlan) :
+    checkPtrEqPlanCtorBounded P cert feat (guardPtrEqPlanCtorBounded P cert feat plan) = true := by
+  unfold guardPtrEqPlanCtorBounded
+  split
+  · assumption
+  · rfl
+
+/-- Automatic, fail-closed ctor-depth-bounded `ptrEq` wrapper plan for `TypedLower`. -/
+def discoverPtrEqPlanCtorBounded (P : Program) (cert : ShapeCert) (feat : Features)
+    (sched : Schedule.CircuitSchedule) : PtrEqPlan :=
+  let cands := discoverPtrEqCandsCtorBounded P cert
+  let repDataId (s : Shape) : Option Nat :=
+    match repOf P cert feat s with | .data d => some d | _ => none
+  let repEnumId (s : Shape) : Option IxCC.Src.CId :=
+    match repOf P cert feat s with | .enum ind => some ind | _ => none
+  let wraps := buildPtrEqWraps P cert sched (dataIsPtr P cert feat) repDataId repEnumId cands
+  guardPtrEqPlanCtorBounded P cert feat { cands, wraps }
+
+theorem discoverPtrEqPlanCtorBounded_checked (P : Program) (cert : ShapeCert) (feat : Features)
+    (sched : Schedule.CircuitSchedule) :
+    checkPtrEqPlanCtorBounded P cert feat (discoverPtrEqPlanCtorBounded P cert feat sched) = true :=
+  guardPtrEqPlanCtorBounded_checked P cert feat _
+
+/-- Wrapper-level clocked reflexivity theorem directly from `w ∈ buildPtrEqWraps ... cands`:
+discharges `BigPtrEqClockBudgetRelative`-shaped linear `ctorDepth` obligations whenever
+`checkReflEqProgramCtorBounded P cert cands = true`. -/
+theorem evalCall_wrap_refl_of_buildPtrEqWraps_clocked {P : Program} {cert : ShapeCert}
+    {sched : Schedule.CircuitSchedule}
+    {isPtrData : Nat → Bool} {repDataId : Shape → Option Nat}
+    {repEnumId : Shape → Option IxCC.Src.CId}
+    {cands : List PtrEqCand} {w : PtrEqWrapSpec}
+    (hchk : Checked P cert)
+    (hrefl : checkReflEqProgramCtorBounded P cert cands = true)
+    (hw : w ∈ buildPtrEqWraps P cert sched isPtrData repDataId repEnumId cands)
+    {pfxVals : List Fir.Val} {v₁ v₂ : Fir.Val}
+    (hpfx : pfxVals.length = w.prefixLen)
+    (hvs : ValsOk cert arrEnc (cert.fn w.fid).params (pfxVals ++ [v₁, v₂]))
+    (heq : FirValKeyEq v₁ v₂) :
+    ∃ k ci,
+      k ≤ ptrSlopeOf P cert cands * ctorDepth v₁ + ptrSlackOf P cert cands ∧
+      Fir.evalCall P k w.fid (pfxVals ++ [v₁, v₂]) = .ok (.ctor ci []) ∧
+      ci.key = w.trueCtor := by
+  unfold buildPtrEqWraps at hw
+  rw [List.mem_filterMap] at hw
+  obtain ⟨c, hcmem, hsome⟩ := hw
+  cases hfun : P.fun? c.fid with
+  | none => simp [hfun] at hsome
+  | some fd =>
+    simp only [hfun] at hsome
+    split at hsome
+    · cases hsome
+    · split at hsome
+      · cases hsome
+      · cases hdrop : (fd.params.map Prod.fst).drop c.prefixLen with
+        | nil => simp [hdrop] at hsome
+        | cons pa r0 =>
+          cases r0 with
+          | nil => simp [hdrop] at hsome
+          | cons pb r1 =>
+            cases r1 with
+            | cons _ _ => simp [hdrop] at hsome
+            | nil =>
+              simp only [hdrop] at hsome
+              cases hda : repDataId ((cert.fn c.fid).var pa) with
+              | none => simp [hda] at hsome
+              | some da =>
+                cases hdb : repDataId ((cert.fn c.fid).var pb) with
+                | none => simp [hda, hdb] at hsome
+                | some db =>
+                  cases hind : repEnumId (cert.fn c.fid).ret with
+                  | none => simp [hda, hdb, hind] at hsome
+                  | some ind =>
+                    simp only [hda, hdb, hind] at hsome
+                    split at hsome
+                    · cases henum : cert.enum? ind with
+                      | none => simp [henum] at hsome
+                      | some ks =>
+                        cases hce : ctorEntry? P c.trueCtor with
+                        | none => simp [henum, hce] at hsome
+                        | some ie =>
+                          rcases ie with ⟨idx, entry⟩
+                          simp only [henum, hce] at hsome
+                          split at hsome
+                          · simp only [Option.some.injEq] at hsome
+                            subst hsome
+                            exact evalCall_refl_of_checkReflEq_clocked hchk hrefl hcmem hpfx hvs heq
+                          · cases hsome
+                    · cases hsome
 
 /-! ## 6b. Pure Diagnostic Helpers (Non-TCB, Outside All Proofs) -/
 
@@ -4517,10 +5967,149 @@ def diagnosePtrEqSummary (P : Program) (cert : ShapeCert) (sched : Schedule.Circ
             some s!"{labelOf sc.fid}(pfx={sc.prefixLen},sh={reprStr paSh}): {why}"
   s!"wrapped({wrapStrs.length})=[{", ".intercalate wrapStrs}] unwrapped({unwrappedStrs.length})=[{", ".intercalate (unwrappedStrs.take 12)}] failing-ptr({failingStrs.length})=[{" | ".intercalate (failingStrs.take 24)}]"
 
-/-! ## 7. Zero-TCB Axiom Pinning -/
+/-! ## 7. Regression Checks & Zero-TCB Axiom Pinning -/
+
+section RegressionChecks
+
+private def regTrueK : CtorKey := .src 10
+private def regFalseK : CtorKey := .src 11
+private def regLeafK : CtorKey := .src 20
+private def regNodeK : CtorKey := .src 21
+private def regNatZK : CtorKey := .src 30
+private def regNatSK : CtorKey := .src 31
+
+private def regTrueInfo : Fir.CtorInfo :=
+  { key := regTrueK, tag := 1, nobj := 0, fieldKinds := [] }
+
+private def regKnown : IxCC.Lam.Known :=
+  { natZero := some regNatZK, natSucc := some regNatSK,
+    boolTrue := some regTrueK, boolFalse := some regFalseK }
+
+private def regCtors : List IxCC.Lam.CtorInfo :=
+  [ { key := regFalseK, tag := 0, arity := 0 },
+    { key := regTrueK, tag := 1, arity := 0 },
+    { key := regLeafK, tag := 0, arity := 1 },
+    { key := regNodeK, tag := 1, arity := 2 } ]
+
+/-- Binary-tree structural equality (`leaf n` compared via `.natBeq`, `node l r` via two
+recursive calls combined with `case`): passes `checkReflEqProgramCtorBounded` with slope `1`
+and slack `2` (zero exponential blowup on trees!). -/
+private def regTreeEqBody : Code :=
+  .case 0
+    [ .mk regLeafK
+        (.case 1
+          [ .mk regLeafK
+              (.bind 2 (.proj 0 regLeafK 0)
+                (.bind 3 (.proj 1 regLeafK 0)
+                  (.bind 4 (.prim .natBeq [.var 2, .var 3])
+                    (.ret (.var 4))))) ]
+          (some .trap)),
+      .mk regNodeK
+        (.case 1
+          [ .mk regNodeK
+              (.bind 2 (.proj 0 regNodeK 0)
+                (.bind 3 (.proj 1 regNodeK 0)
+                  (.bind 4 (.call 0 [.var 2, .var 3])
+                    (.case 4
+                      [ .mk regTrueK
+                          (.bind 5 (.proj 0 regNodeK 1)
+                            (.bind 6 (.proj 1 regNodeK 1)
+                              (.tcall 0 [.var 5, .var 6]))) ]
+                      (some (.ret (.var 4))))))) ]
+          (some .trap)) ]
+    none
+
+private def regTreeProg : Program :=
+  { funs := (Src.NatMap.leaf).insert 0
+      { key := .const 0 {}, params := [(0, .obj), (1, .obj)], body := regTreeEqBody },
+    size := 1, exports := [0], ctors := regCtors, known := regKnown }
+
+private def regTreeCert : ShapeCert :=
+  let fsh : FunShapes := {
+    params := [.data 0, .data 0],
+    ret := .enum 1,
+    vars := (((Src.NatMap.leaf : Src.NatMap Shape)
+      |>.insert 0 (.data 0)).insert 1 (.data 0)
+      |>.insert 2 .nat).insert 3 .nat |>.insert 4 (.enum 1)
+      |>.insert 5 (.data 0) |>.insert 6 (.data 0) }
+  { funs := (Src.NatMap.leaf).insert 0 fsh,
+    datas := [{ ind := 2, params := [], ctors := [(regLeafK, [.nat]), (regNodeK, [.data 0, .data 0])], struct := false }],
+    enums := [(1, [regFalseK, regTrueK])] }
+
+private def regTreeCands : List PtrEqCand :=
+  [{ fid := 0, trueCtor := regTrueK, sccRank := 0, prefixLen := 0 }]
+
+private theorem regTree_ctorBounded_ok :
+    checkReflEqProgramCtorBounded regTreeProg regTreeCert regTreeCands = true := rfl
+
+private theorem regTree_budget_values :
+    ptrSlopeOf regTreeProg regTreeCert regTreeCands = 1 ∧
+    ptrSlackOf regTreeProg regTreeCert regTreeCands = 1 := ⟨rfl, rfl⟩
+
+/-- `Nat`-peeling structural recursion (`case` on `natZero`/`natSucc` + `proj` field 0 of
+`natSucc`): accepted by legacy `checkReflEqProgram` (`valDepth` decreases), but REJECTED by
+`checkReflEqProgramCtorBounded` (`ctorDepth (.lit (.nat n)) = 0` does not decrease). -/
+private def regNatPeelBody : Code :=
+  .case 0
+    [ .mk regNatZK
+        (.case 1
+          [ .mk regNatZK (.bind 2 (.ctor regTrueInfo []) (.ret (.var 2))) ]
+          (some .trap)),
+      .mk regNatSK
+        (.case 1
+          [ .mk regNatSK
+              (.bind 2 (.proj 0 regNatSK 0)
+                (.bind 3 (.proj 1 regNatSK 0)
+                  (.tcall 0 [.var 2, .var 3]))) ]
+          (some .trap)) ]
+    none
+
+private def regNatPeelProg : Program :=
+  { funs := (Src.NatMap.leaf).insert 0
+      { key := .const 0 {}, params := [(0, .obj), (1, .obj)], body := regNatPeelBody },
+    size := 1, exports := [0], ctors := regCtors, known := regKnown }
+
+private def regNatPeelCert : ShapeCert :=
+  let fsh : FunShapes := {
+    params := [.nat, .nat],
+    ret := .enum 1,
+    vars := (((Src.NatMap.leaf : Src.NatMap Shape)
+      |>.insert 0 .nat).insert 1 .nat
+      |>.insert 2 .nat).insert 3 .nat }
+  { funs := (Src.NatMap.leaf).insert 0 fsh,
+    datas := [],
+    enums := [(1, [regFalseK, regTrueK])] }
+
+private theorem regNatPeel_legacy_ok :
+    checkReflEqProgram regNatPeelProg regNatPeelCert regTreeCands = true := rfl
+
+private theorem regNatPeel_ctorBounded_rejected :
+    checkReflEqProgramCtorBounded regNatPeelProg regNatPeelCert regTreeCands = false := rfl
+
+end RegressionChecks
 
 /-- info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_refl_of_checkReflEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in
 #print axioms evalCall_refl_of_checkReflEq
+
+/-- info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_refl_of_checkReflEq_clocked_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_refl_of_checkReflEq_clocked_exact
+
+/-- info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_refl_of_checkReflEq_clocked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_refl_of_checkReflEq_clocked
+
+/-- info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_refl_of_checkReflEq_clocked_simple' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_refl_of_checkReflEq_clocked_simple
+
+/-- info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_wrap_refl_of_checkWrapSpec_clocked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_wrap_refl_of_checkWrapSpec_clocked
+
+/-- info: 'IxCC.AiurBackend.PtrEqReflect.evalCall_wrap_refl_of_buildPtrEqWraps_clocked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_wrap_refl_of_buildPtrEqWraps_clocked
 
 end IxCC.AiurBackend.PtrEqReflect

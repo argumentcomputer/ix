@@ -71,7 +71,7 @@ structure Options where
   fuelEraseMin : Nat := FuelErase.depthRowBound
   fuelEraseMinExplicit : Bool := false
   deadFieldErase : Bool := true
-  constFold : Bool := true
+  constFold : Bool := false
   embeddedMeta : Bool := true
   certifiedCompile : Bool := false
   certifiedBuild : Bool := false
@@ -111,7 +111,7 @@ def usage : String :=
 [--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
-[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
+[--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
 [--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
@@ -279,6 +279,7 @@ def parse : List String → Options → Except String Options
     | some n => parse rest { o with fuelEraseMin := n, fuelEraseMinExplicit := true }
     | none => .error s!"invalid --fuel-erase-min '{nStr}' (expected natural number)"
   | "--no-dead-field-erase" :: rest, o => parse rest { o with deadFieldErase := false }
+  | "--const-fold" :: rest, o => parse rest { o with constFold := true }
   | "--no-const-fold" :: rest, o => parse rest { o with constFold := false }
   | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
   | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true }
@@ -407,7 +408,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (equationsBytes? : Option ByteArray) (roots : List String) (exportIdx : Nat)
     (entry : String) (args : List Nat) (compiled : Driver.Compiled)
     (compileMs : Nat) (showStats : Bool)
-    (certifiedBuild : Bool := false) (constFold : Bool := true)
+    (certifiedBuild : Bool := false) (constFold : Bool := false)
     (paramsEntry : Bool := false) (inlineFuse : Bool := false)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (rootAddr? : Option Ixon.Address := none)
@@ -593,7 +594,8 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       let res ← IO.ofExcept (Driver.linkTypedWithGuesses front.levels.src fir 0 sched
         o.inlineFuse o.partialEval o.fieldLower o.field comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted)
       let chs := res.manifest.channels.map (·.channel)
-      IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
+      IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}, \
+        complete={CertifiedBuild.checkResolvedGuessesComplete res.resolved}"
       for (cid, reason) in res.skipped do
         IO.println s!"guesses: skipped cid={cid}: {reason}"
       pure (res.linked.lowered, res.advice, res.linked.shapeAccepted, res.linked.entry,
@@ -733,6 +735,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.inlineFuse then
       IO.eprintln "ixcc-aiur: --certified-build forbids --inline-fuse (pass --uncertified for fused perf runs)"
       return 1
+    if o.constFold then
+      IO.eprintln "ixcc-aiur: --certified-build forbids unproved --const-fold (pass --uncertified for uncertified perf runs)"
+      return 1
     if !o.paramsEntry && o.skipShapeCheck then
       IO.eprintln "ixcc-aiur: --certified-build without --params-entry forbids --skip-shape-check"
       return 1
@@ -763,7 +768,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let res ← Driver.linkTypedWithGuessesIO front.levels.src fir 0 sched
         o.inlineFuse o.partialEval o.fieldLower .goldilocks comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold o.partialEvalTargeted
       let chs := res.manifest.channels.map (·.channel)
-      IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}"
+      IO.println s!"guesses: rewritten {res.resolved.length} ({chs}), skipped {res.skipped.length}, \
+        complete={CertifiedBuild.checkResolvedGuessesComplete res.resolved}"
       for (cid, reason) in res.skipped do
         IO.println s!"guesses: skipped cid={cid}: {reason}"
       pure (res.linked, res.advice, res.foldedFir)
@@ -835,7 +841,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       unfusedOnly={cut.unfusedOnlyOk}, fuelFloor55={cut.fuelFloor55Ok}, \
       blake3World={cut.blake3WorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
-      h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok})"
+      h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
+      ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}"
     IO.println s!"linker-trace: certifiedLink={cr.certifiedLinkMode}, \
       byteListElim={cr.byteListElimFired}, opaqueContainerElim={cr.opaqueContainerElimFired}, \
       linkedBindings={cr.totalLinkedBindings} (canInline={cr.inlinedBindingsCount}), \
@@ -882,7 +889,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       deadFieldErase={genRep.deadFieldEraseOk}, checkClone={genRep.polyCloneOk}, \
       checkSplit={genRep.splitProgramOk}, world={genRep.worldOk}, \
       unfusedOnly={genRep.unfusedOnlyOk}, unfusedBig={genRep.unfusedBigLoweredWorldOk}, \
-      rootExport={genRep.rootExportOk}"
+      rootExport={genRep.rootExportOk}, ptrEqCtorBounded={genRep.ptrEqCtorBoundedOk}, \
+      guessesComplete={genRep.guessesCompleteOk}"
     unless genRep.mandatoryOk do
       IO.eprintln s!"ixcc-aiur: --certified-build (general) failed closed on: {genRep.failedMandatory}; no package written"
       return 1

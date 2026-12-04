@@ -4503,6 +4503,986 @@ theorem typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks {
 
 end BigCircuitHeadlines
 
+/-! ## Section 5b: Automatic `checkReflEqProgramCtorBounded` Discharge (`S3-5`) -/
+
+section CheckReflEqDischarge
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-- **Clock-Discharged Relative Entrypoint Soundness via `checkReflEqProgramCtorBounded` (`S3-5`):**
+automatically discharges `BigPtrEqClockBudgetRelative` via
+`BigNatWholeProof.bigPtrEqClockBudgetRelative_of_checkReflEq` — zero open `hbud` hypothesis
+even when `activePtrEqWraps P4 cert sched bigPlan ≠ []`. -/
+theorem typed_entry_backward_sound_big_bound_firChain_relative_of_checkReflEq
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {world : World F}
+    (fc : FieldCompatible64 F)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan world (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    {d bindSlope bindSlack valCap : Nat}
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan world g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    {i : Nat} {f : FunId} (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {args : List (SourceValue F)} {h' : Heap F} {r : SourceValue F}
+    (hcap : ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue F),
+      (bigFast P4 cert).isPtrData dId = true →
+      BTVR P4 cert bigPlan (bigFast P4 cert) h' (.base (.data dId)) v w →
+      firValCtorDepth v ≤ valCap)
+    (evN : EvalFnN world d (qualified (entryName i)) args [] r h')
+    (hfuel :
+      (bindSlope + 1) * d +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) * valCap +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel) :
+    ∃ (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : F)) ∧
+      k ≤ (bindSlope + 1) * d +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) * valCap +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) h' (retBigRep cert bigPlan (bigFast P4 cert) f) v r ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 :=
+  typed_entry_backward_sound_big_bound_firChain_relative hc fc lw hbc hexpOk
+    (bigPtrEqClockBudgetRelative_of_checkReflEq (bigCoreProgram_checked hbc) hrefl)
+    hBound hEmpty hexp4 hplan hexp0 hcap evN hfuel
+
+/-- **Goldilocks Relative Circuit Soundness via `checkReflEqProgramCtorBounded` (`S3-5`):**
+automatically discharges `BigPtrEqClockBudgetRelative` via
+`bigPtrEqClockBudgetRelative_of_checkReflEq` — zero open `hbud` hypothesis even when
+`activePtrEqWraps P4 cert sched bigPlan ≠ []`. -/
+theorem typed_circuit_sound_big_bound_firChain_relative_goldilocks_of_checkReflEq
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase cfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel :
+      (bindSlope + 1) * groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      k ≤ (bindSlope + 1) * groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 :=
+  typed_circuit_sound_big_bound_firChain_relative_goldilocks hc prepared lw hbc hexpOk compiled
+    physical certified bits groupPlan activated selected hname hexp4 hplan hexp0 valid signed
+    rooted outside hrows checked arguments decoded
+    (bigPtrEqClockBudgetRelative_of_checkReflEq (bigCoreProgram_checked hbc) hrefl)
+    hBound hEmpty hfuel
+
+/-- **Goldilocks `InlineFuse` Relative Circuit Soundness via `checkReflEqProgramCtorBounded` (`S3-5`):**
+automatically discharges `BigPtrEqClockBudgetRelative` — zero open `hbud` hypothesis even when
+`activePtrEqWraps P4 cert sched bigPlan ≠ []`. -/
+theorem typed_circuit_sound_big_firChain_inlineFuse_relative_goldilocks_of_checkReflEq
+    {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hRunSub : ∀ g ∈ lpOrig.program.functions,
+      isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
+    (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
+    (hdrv : checkInlineFuseDriver prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorld prepared.environment.source.world lpRun.program.functions) u32D)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (unfusedWorld prepared.environment.source.world lpRun.program.functions) g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase cfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    (bound : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hfuel :
+      (bindSlope + 1) * inlineFuseDepthBound u32D (groupedCircuitDepth compiled rows.length) +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      k ≤ (bindSlope + 1) * inlineFuseDepthBound u32D (groupedCircuitDepth compiled rows.length) +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lpOrig.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 :=
+  typed_circuit_sound_big_firChain_inlineFuse_relative_goldilocks hc prepared hlow hbc hexpOk
+    hRunTier hRunSub hKp hdrv spec0
+    (bigPtrEqClockBudgetRelative_of_checkReflEq (bigCoreProgram_checked hbc) hrefl)
+    hBound hEmpty compiled physical certified bits groupPlan activated selected hname hexp4
+    hplan hexp0 valid signed rooted outside bound checked arguments decoded hfuel
+
+/-- **Goldilocks `InlineFuse` Wrapper-Exempt Relative Circuit Soundness via
+`checkReflEqProgramCtorBounded` (`S3-5`):**
+automatically discharges `BigPtrEqClockBudgetRelative` — zero open `hbud` hypothesis even when
+`activePtrEqWraps P4 cert sched bigPlan ≠ []`. -/
+theorem typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks_of_checkReflEq
+    {skip : List String} {P0 P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hRunSub : ∀ g ∈ lpOrig.program.functions,
+      isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
+    (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
+    (hdrv : checkInlineFuseDriverExcept skip prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions) u32D)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (unfusedWorldExcept skip prepared.environment.source.world lpRun.program.functions)
+        g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {cfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none) (hexp0 : f ∈ P0.exports)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase cfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    (bound : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hfuel :
+      (bindSlope + 1) * inlineFuseDepthBound u32D (groupedCircuitDepth compiled rows.length) +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      k ≤ (bindSlope + 1) * inlineFuseDepthBound u32D (groupedCircuitDepth compiled rows.length) +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lpOrig.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall P0 k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      Fir.run P4 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      evalCall P0 minFuel f (ns.map fun n => .lit (.nat n)) = .ok v0 :=
+  typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks hc prepared hlow hbc hexpOk
+    hRunTier hRunSub hKp hdrv spec0
+    (bigPtrEqClockBudgetRelative_of_checkReflEq (bigCoreProgram_checked hbc) hrefl)
+    hBound hEmpty compiled physical certified bits groupPlan activated selected hname hexp4
+    hplan hexp0 valid signed rooted outside bound checked arguments decoded hfuel
+
+end CheckReflEqDischarge
+
+/-! ## Section 5c: General End-to-End Source Soundness (`Recheck.front_fir` + `FirChain` + `BigNat`, `S3-8`) -/
+
+section BigCircuitSourceSound
+
+/-- Any list of `Nat` arguments is automatically aligned as `Recheck.StructuredArgs` across
+`Src`, `Lam`, `Anf`, and `Fir`. -/
+theorem structuredArgs_nats (front : IxCC.Recheck.FrontFir) :
+    ∀ ns : List Nat,
+      IxCC.Recheck.StructuredArgs front (ns.map IxCC.Src.Value.lit)
+        (ns.map fun n => .lit (.nat n))
+  | [] => IxCC.Recheck.StructuredArgs.nil front
+  | n :: ns =>
+    IxCC.Recheck.StructuredArgs.cons (IxCC.Recheck.StructuredVal.nat front n)
+      (structuredArgs_nats front ns)
+
+/-- **General End-to-End BigNat Circuit-to-Source Backward Soundness (with stuck-source disjunct, `S3-8`):**
+composes `Recheck.front_fir` (`Compose.source_of_fir_run`) + `FirChain` + `BigNat` backward
+simulation + automatic `bigPtrEqClockBudgetRelative_of_checkReflEq` discharge over Goldilocks
+for ANY Ix source function `f`. -/
+theorem big_circuit_source_backward_firChain_goldilocks
+    {rcfg : IxCC.Recheck.Config} {srcP : IxCC.Src.Program} {rc : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir rcfg srcP rc = .ok front)
+    {P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain front.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none)
+    (hexp0 : front.fir.exports[i]? = some f)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel :
+      (bindSlope + 1) * groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      (front.Covered rc (i, ns) →
+        (∃ k' vSrc,
+            IxCC.Sem.Lang.run (⟨front.src, front.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+              (i, ns) k' = .ok vSrc ∧
+            IxCC.Sem.Lang.ObsEq (S := IxCC.Lam.Erase.Proof.CheckedProgram) (T := Fir.Program)
+              vSrc v0) ∨
+          ∃ k',
+            IxCC.Sem.Lang.run (⟨front.src, front.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+              (i, ns) k' = .stuck) := by
+  obtain ⟨value, heap, ns, k, v, v0, hns, hargs, _, hrun4, hrepGet, hbtvr, hrep, h0, hrel, _, _⟩ :=
+    typed_circuit_sound_big_bound_firChain_relative_goldilocks_of_checkReflEq hc prepared lw hbc
+      hexpOk hrefl compiled physical certified bits groupPlan activated selected hname hexp4 hplan
+      (List.mem_of_getElem? hexp0) valid signed rooted outside hrows checked arguments decoded
+      hBound hEmpty hfuel
+  have hrun0 : Fir.run front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+    rw [IxCC.Fir.run_eq]; exact h0
+  exact ⟨value, heap, ns, k, v, v0, hns, hargs, hrun4, hrepGet, hbtvr, hrep, h0, hrel,
+    fun hcov => IxCC.AiurBackend.Compose.source_of_fir_run hf hexp0 hrun0 hcov⟩
+
+/-- **General End-to-End BigNat Circuit-to-Source Soundness Headline (`S3-8` #1):**
+composes `Recheck.front_fir` (`Compose.source_of_fir_run_of_neverStuck`) + `FirChain` +
+`BigNatChainBridge` + automatic `bigPtrEqClockBudgetRelative_of_checkReflEq` discharge over
+Goldilocks for ANY Ix function `f` (not hardcoded to `IxVM.verify`), with zero open `hbud`
+hypothesis even when `activePtrEqWraps ≠ []` and zero `.stuck` disjunct under `NeverStuck`. -/
+theorem big_circuit_source_sound_firChain_goldilocks
+    {rcfg : IxCC.Recheck.Config} {srcP : IxCC.Src.Program} {rc : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir rcfg srcP rc = .ok front)
+    {P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain front.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none)
+    (hexp0 : front.fir.exports[i]? = some f)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel :
+      (bindSlope + 1) * groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel)
+    (hp : ∀ ns : List Nat,
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) →
+      IxCC.AiurBackend.Compose.NeverStuck ⟨front.src, front.checked⟩ (i, ns)) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      (front.Covered rc (i, ns) →
+        ∃ k' vSrc,
+          IxCC.Sem.Lang.run (⟨front.src, front.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+            (i, ns) k' = .ok vSrc ∧
+          IxCC.Sem.Lang.ObsEq (S := IxCC.Lam.Erase.Proof.CheckedProgram) (T := Fir.Program)
+            vSrc v0) := by
+  obtain ⟨value, heap, ns, k, v, v0, hns, hargs, hrun4, hrepGet, hbtvr, hrep, h0, hrel, hsrc⟩ :=
+    big_circuit_source_backward_firChain_goldilocks hf hc prepared lw hbc hexpOk hrefl compiled
+      physical certified bits groupPlan activated selected hname hexp4 hplan hexp0 valid signed
+      rooted outside hrows checked arguments decoded hBound hEmpty hfuel
+  refine ⟨value, heap, ns, k, v, v0, hns, hargs, hrun4, hrepGet, hbtvr, hrep, h0, hrel,
+    fun hcov => ?_⟩
+  rcases hsrc hcov with hok | ⟨k', hst⟩
+  · exact hok
+  · exact absurd hst (hp ns hargs k')
+
+/-- **General End-to-End `InlineFuse` BigNat Circuit-to-Source Soundness (`S3-8` #1):**
+composes `Recheck.front_fir` + `FirChain` + `InlineFuse` + `BigNat` + automatic
+`bigPtrEqClockBudgetRelative_of_checkReflEq` discharge over Goldilocks for ANY Ix function `f`. -/
+theorem big_circuit_source_sound_firChain_inlineFuse_goldilocks
+    {rcfg : IxCC.Recheck.Config} {srcP : IxCC.Src.Program} {rc : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir rcfg srcP rc = .ok front)
+    {P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain front.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule}
+    {lpOrig lpRun : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {roots : List String}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (hlow : lowerProgramWithBigNat P4 cert sched = .ok (lpOrig, bigPlan))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (hRunTier : lpRun.tier = lpOrig.tier)
+    (hRunSub : ∀ g ∈ lpOrig.program.functions,
+      isUnboundFnName (bindings.map Prod.fst) g.name → g ∈ lpRun.program.functions)
+    (hKp : bigPlan.isEmpty = false → checkKernelPrimWorld prepared.environment.source = true)
+    (hdrv : checkInlineFuseDriver prepared.environment.source roots lpRun = true)
+    {u32D bindSlope bindSlack : Nat}
+    (spec0 : U32WorldSpecBounded
+      (unfusedWorld prepared.environment.source.world lpRun.program.functions) u32D)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan
+        (unfusedWorld prepared.environment.source.world lpRun.program.functions) g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none)
+    (hexp0 : front.fir.exports[i]? = some f)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    (bound : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hfuel :
+      (bindSlope + 1) * inlineFuseDepthBound u32D (groupedCircuitDepth compiled rows.length) +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel)
+    (hp : ∀ ns : List Nat,
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) →
+      IxCC.AiurBackend.Compose.NeverStuck ⟨front.src, front.checked⟩ (i, ns)) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lpOrig.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      (front.Covered rc (i, ns) →
+        ∃ k' vSrc,
+          IxCC.Sem.Lang.run (⟨front.src, front.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+            (i, ns) k' = .ok vSrc ∧
+          IxCC.Sem.Lang.ObsEq (S := IxCC.Lam.Erase.Proof.CheckedProgram) (T := Fir.Program)
+            vSrc v0) := by
+  obtain ⟨value, heap, ns, k, v, v0, hns, hargs, _, hrun4, hrepGet, hbtvr, hrep, h0, hrel, _, _⟩ :=
+    typed_circuit_sound_big_firChain_inlineFuse_relative_goldilocks_of_checkReflEq hc prepared hlow
+      hbc hexpOk hrefl hRunTier hRunSub hKp hdrv spec0 hBound hEmpty compiled physical certified
+      bits groupPlan activated selected hname hexp4 hplan (List.mem_of_getElem? hexp0) valid signed
+      rooted outside bound checked arguments decoded hfuel
+  have hrun0 : Fir.run front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+    rw [IxCC.Fir.run_eq]; exact h0
+  exact ⟨value, heap, ns, k, v, v0, hns, hargs, hrun4, hrepGet, hbtvr, hrep, h0, hrel,
+    fun hcov => IxCC.AiurBackend.Compose.source_of_fir_run_of_neverStuck hf hexp0 hrun0 hcov
+      (hp ns hargs)⟩
+
+/-- **Structured General End-to-End BigNat Circuit-to-Source Backward Soundness (`S3-8` #1):**
+composes `Recheck.front_fir_structured_backward` + `FirChain` + `BigNatChainBridge` +
+automatic `bigPtrEqClockBudgetRelative_of_checkReflEq` discharge over Goldilocks for ANY Ix
+function `f`. -/
+theorem big_circuit_source_structured_backward_firChain_goldilocks
+    {rcfg : IxCC.Recheck.Config} {srcP : IxCC.Src.Program} {rc : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir rcfg srcP rc = .ok front)
+    {P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain front.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {addr : Ixon.Address} {srcRoot : IxCC.Src.CId} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hsrc : front.src.roots[i]? = some (addr, srcRoot))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none)
+    (hexp0 : front.fir.exports[i]? = some f)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel :
+      (bindSlope + 1) * groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      (front.CoveredFO rcfg rc i ns.length →
+        (∃ k' vSrc,
+            IxCC.Src.run front.src k' srcRoot (ns.map IxCC.Src.Value.lit) = .ok vSrc ∧
+            front.srcObs vSrc = IxCC.Fir.obsV v0) ∨
+          ∃ k', IxCC.Src.run front.src k' srcRoot (ns.map IxCC.Src.Value.lit) = .stuck) := by
+  obtain ⟨value, heap, ns, k, v, v0, hns, hargs, _, hrun4, hrepGet, hbtvr, hrep, h0, hrel, _, _⟩ :=
+    typed_circuit_sound_big_bound_firChain_relative_goldilocks_of_checkReflEq hc prepared lw hbc
+      hexpOk hrefl compiled physical certified bits groupPlan activated selected hname hexp4 hplan
+      (List.mem_of_getElem? hexp0) valid signed rooted outside hrows checked arguments decoded
+      hBound hEmpty hfuel
+  have hrun0 : Fir.run front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 := by
+    rw [IxCC.Fir.run_eq]; exact h0
+  refine ⟨value, heap, ns, k, v, v0, hns, hargs, hrun4, hrepGet, hbtvr, hrep, h0, hrel,
+    fun hcov => ?_⟩
+  exact IxCC.Recheck.front_fir_structured_backward hf hsrc hexp0 (structuredArgs_nats front ns)
+    (by simpa using hcov) hrun0
+
+/-- **Structured General End-to-End BigNat Circuit-to-Source Soundness (`S3-8` #1):**
+eliminates the `.stuck` disjunct of `big_circuit_source_structured_backward_firChain_goldilocks`
+via `Recheck.front_fir_structured_backward_safe` (dischargeable from `Progress.checkShapeStructured`). -/
+theorem big_circuit_source_structured_sound_firChain_goldilocks
+    {rcfg : IxCC.Recheck.Config} {srcP : IxCC.Src.Program} {rc : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir rcfg srcP rc = .ok front)
+    {P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain front.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {addr : Ixon.Address} {srcRoot : IxCC.Src.CId} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hsrc : front.src.roots[i]? = some (addr, srcRoot))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none)
+    (hexp0 : front.fir.exports[i]? = some f)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel :
+      (bindSlope + 1) * groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel)
+    (hnsSrc : ∀ ns : List Nat,
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) →
+      ∀ k', IxCC.Src.run front.src k' srcRoot (ns.map IxCC.Src.Value.lit) ≠ .stuck) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      (front.CoveredFO rcfg rc i ns.length →
+        ∃ k' vSrc,
+          IxCC.Src.run front.src k' srcRoot (ns.map IxCC.Src.Value.lit) = .ok vSrc ∧
+          front.srcObs vSrc = IxCC.Fir.obsV v0) := by
+  obtain ⟨value, heap, ns, k, v, v0, hns, hargs, hrun4, hrepGet, hbtvr, hrep, h0, hrel, hback⟩ :=
+    big_circuit_source_structured_backward_firChain_goldilocks hf hc prepared lw hbc hexpOk hrefl
+      compiled physical certified bits groupPlan activated selected hname hsrc hexp4 hplan hexp0
+      valid signed rooted outside hrows checked arguments decoded hBound hEmpty hfuel
+  refine ⟨value, heap, ns, k, v, v0, hns, hargs, hrun4, hrepGet, hbtvr, hrep, h0, hrel,
+    fun hcov => ?_⟩
+  rcases hback hcov with hok | ⟨k', hst⟩
+  · exact hok
+  · exact absurd hst (hnsSrc ns hargs k')
+
+/-- **Arbitrary-Structured-Argument BigNat Function-to-Source Soundness (`S3-8` + `S3-5`):**
+for any non-empty BigNat plan and ANY structured first-order inputs `(srcArgs, firArgs)` related
+by `Recheck.StructuredArgs front srcArgs firArgs`, composes `typed_backward_sound_big_bound_nonempty_relative`
++ `bigPtrEqClockBudgetRelative_of_checkReflEq` + `evalCall_firChain` + `Recheck.front_fir_structured_backward_safe`. -/
+theorem big_fun_source_structured_sound_firChain_of_checkReflEq
+    {F : Type} [Field F] [DecidableEq F]
+    {rcfg : IxCC.Recheck.Config} {srcP : IxCC.Src.Program} {rc : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir rcfg srcP rc = .ok front)
+    {P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain front.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {world : World F}
+    (fc : FieldCompatible64 F)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan world (bindings.map Prod.fst))
+    (hne : bigPlan.isEmpty = false)
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    {d bindSlope bindSlack valCap : Nat} {H : Heap F}
+    (hcap : ∀ (dId : Nat) (v : Fir.Val) (w : SourceValue F),
+      (bigFast P4 cert).isPtrData dId = true →
+      BTVR P4 cert bigPlan (bigFast P4 cert) H (.base (.data dId)) v w →
+      firValCtorDepth v ≤ valCap)
+    (hBound : ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan world g chip bindSlope bindSlack)
+    {idx : Nat} {addr : Ixon.Address} {srcRoot : IxCC.Src.CId} {f : FunId} {fd : Fun}
+    (hsrc : front.src.roots[idx]? = some (addr, srcRoot))
+    (hexp0 : front.fir.exports[idx]? = some f)
+    (hfun : P4.fun? f = some fd) (hsz : f < P4.size)
+    (hplan : fuelPlan.get? f = none)
+    {srcArgs : List IxCC.Src.Value} {firArgs : List Fir.Val}
+    {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hargs : IxCC.Recheck.StructuredArgs front srcArgs firArgs)
+    (hcov : front.CoveredFO rcfg rc idx firArgs.length)
+    (hBelow : Heap.Extends h' H)
+    (hbtvrs : BTVRs P4 cert bigPlan (bigFast P4 cert) h
+      (paramBigReps cert bigPlan (bigFast P4 cert) f fd) firArgs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn f).params firArgs)
+    (evN : EvalFnN world d (qualified (funName f)) ws h r h')
+    (hfuel :
+      (bindSlope + 1) * (d + 1) +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) * valCap +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel)
+    (hnsSrc : ∀ k', IxCC.Src.run front.src k' srcRoot srcArgs ≠ .stuck) :
+    ∃ k v v0 k' vSrc,
+      Fir.run P4 k f firArgs = .ok v ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) h' (retBigRep cert bigPlan (bigFast P4 cert) f) v r ∧
+      evalCall front.fir k f firArgs = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      IxCC.Src.run front.src k' srcRoot srcArgs = .ok vSrc ∧
+      front.srcObs vSrc = IxCC.Fir.obsV v0 := by
+  have hbud := bigPtrEqClockBudgetRelative_of_checkReflEq (bigCoreProgram_checked hbc) hrefl
+  obtain ⟨k, v, hk, hrun4, hbtvr⟩ :=
+    typed_backward_sound_big_bound_nonempty_relative fc lw hne hbc hbud hcap hBound
+      hfun hsz hBelow hbtvrs hvsOk evN
+  have hkMin : k ≤ minFuel := hk.trans hfuel
+  have heval4 : evalCall P4 k f firArgs = .ok v := by rwa [IxCC.Fir.run_eq] at hrun4
+  obtain ⟨v0, h0, hrel⟩ := evalCall_firChain hc hkMin hplan (List.mem_of_getElem? hexp0) heval4
+  have hrun0 : Fir.run front.fir k f firArgs = .ok v0 := by rw [IxCC.Fir.run_eq]; exact h0
+  obtain ⟨k', vSrc, hSrcOk, hObs⟩ :=
+    IxCC.Recheck.front_fir_structured_backward_safe hf hsrc hexp0 hargs hcov hrun0 hnsSrc
+  exact ⟨k, v, v0, k', vSrc, hrun4, hbtvr, h0, hrel, hSrcOk, hObs⟩
+
+/-- **Shape-Certified Escape-Free Structured BigNat Circuit-to-Source Soundness (`S3-8` #1):**
+eliminates `.stuck` directly from `Progress.checkShapeStructured` + `SrcShape.argsOk` via
+`Progress.front_fir_structured_backward_of_shape`. -/
+theorem big_circuit_source_structured_sound_firChain_of_shape_goldilocks
+    {rcfg : IxCC.Recheck.Config} {srcP : IxCC.Src.Program} {rc : IxCC.Recheck.Cert}
+    {front : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir rcfg srcP rc = .ok front)
+    {P1 P2 P3 P4 : Program}
+    {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat} {isDead : CtorKey → Nat → Bool}
+    {origOf : Array FunId}
+    (hc : FirChain front.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : BigLoweredWorld P4 cert sched lp bigPlan prepared.environment.source.world
+      (bindings.map Prod.fst))
+    (hbc : bigCoreProgram P4 cert bigPlan = true)
+    (hexpOk : exportParamsOk P4 cert = true)
+    (hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P4 cert
+      (activePtrEqCands P4 cert sched bigPlan) = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {addr : Ixon.Address} {srcRoot : IxCC.Src.CId} {f : FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hsrc : front.src.roots[i]? = some (addr, srcRoot))
+    (hexp4 : P4.exports[i]? = some f)
+    (hplan : fuelPlan.get? f = none)
+    (hexp0 : front.fir.exports[i]? = some f)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)}
+    {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hBound : bigPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative P4 cert bigPlan prepared.environment.source.world g chip bindSlope bindSlack)
+    (hEmpty : bigPlan.isEmpty = true → bindings = [])
+    (hfuel :
+      (bindSlope + 1) * groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (PtrEqReflect.ptrSlopeOf P4 cert (activePtrEqCands P4 cert sched bigPlan) *
+              romValDepthBound (decodedTraceROM compiled rom) +
+            PtrEqReflect.ptrSlackOf P4 cert (activePtrEqCands P4 cert sched bigPlan)) ≤
+        minFuel)
+    {shapes : IxCC.SrcShape.Cert} {argTys : List Shape}
+    (hshape : IxCC.AiurBackend.Progress.checkShapeStructured front.src shapes i argTys = true)
+    (hargOk : ∀ ns : List Nat,
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) →
+      IxCC.SrcShape.argsOk front.src shapes (ns.map IxCC.Src.Value.lit) argTys) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (k : Nat) (v v0 : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      Fir.run P4 k f (ns.map fun n => .lit (.nat n)) = .ok v ∧
+      lp.exportReps[i]? = some (retBigRep cert bigPlan (bigFast P4 cert) f).toBaseRep ∧
+      BTVR P4 cert bigPlan (bigFast P4 cert) heap (retBigRep cert bigPlan (bigFast P4 cert) f) v value ∧
+      Aiur.Represents (decodedTraceROM compiled rom) heap value result ∧
+      evalCall front.fir k f (ns.map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel isDead v v0 ∧
+      (front.CoveredFO rcfg rc i ns.length →
+        ∃ k' vSrc,
+          IxCC.Src.run front.src k' srcRoot (ns.map IxCC.Src.Value.lit) = .ok vSrc ∧
+          front.srcObs vSrc = IxCC.Fir.obsV v0) :=
+  big_circuit_source_structured_sound_firChain_goldilocks hf hc prepared lw hbc hexpOk hrefl
+    compiled physical certified bits groupPlan activated selected hname hsrc hexp4 hplan hexp0
+    valid signed rooted outside hrows checked arguments decoded hBound hEmpty hfuel
+    (fun ns hargs k' =>
+      (IxCC.AiurBackend.Progress.neverStuck_of_checkShapeStructured hsrc hshape (hargOk ns hargs) k').1)
+
+end BigCircuitSourceSound
+
 /-! ## Section 6: Standard Axiom Fences -/
 
 /-- info: 'IxCC.AiurBackend.BigNatChainBridge.typed_backward_sound_big_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -4584,5 +5564,49 @@ end BigCircuitHeadlines
 /-- info: 'IxCC.AiurBackend.BigNatChainBridge.typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.typed_entry_backward_sound_big_bound_firChain_relative_of_checkReflEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms typed_entry_backward_sound_big_bound_firChain_relative_of_checkReflEq
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.typed_circuit_sound_big_bound_firChain_relative_goldilocks_of_checkReflEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms typed_circuit_sound_big_bound_firChain_relative_goldilocks_of_checkReflEq
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.typed_circuit_sound_big_firChain_inlineFuse_relative_goldilocks_of_checkReflEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms typed_circuit_sound_big_firChain_inlineFuse_relative_goldilocks_of_checkReflEq
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks_of_checkReflEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms typed_circuit_sound_big_firChain_inlineFuse_except_relative_goldilocks_of_checkReflEq
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.big_circuit_source_backward_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms big_circuit_source_backward_firChain_goldilocks
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.big_circuit_source_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms big_circuit_source_sound_firChain_goldilocks
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.big_circuit_source_sound_firChain_inlineFuse_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms big_circuit_source_sound_firChain_inlineFuse_goldilocks
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.big_circuit_source_structured_backward_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms big_circuit_source_structured_backward_firChain_goldilocks
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.big_circuit_source_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms big_circuit_source_structured_sound_firChain_goldilocks
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.big_circuit_source_structured_sound_firChain_of_shape_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms big_circuit_source_structured_sound_firChain_of_shape_goldilocks
+
+/-- info: 'IxCC.AiurBackend.BigNatChainBridge.big_fun_source_structured_sound_firChain_of_checkReflEq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms big_fun_source_structured_sound_firChain_of_checkReflEq
 
 end IxCC.AiurBackend.BigNatChainBridge

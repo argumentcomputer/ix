@@ -257,6 +257,145 @@ def checkFrontPureVerify (front : IxCC.Recheck.FrontFir) (P4 : Program)
       checkFrontCtorMatchesP4 front P4 cids.paramsMk desc.params.idxMk 7
   arityOk && frontCtorsOk && p4CtorsOk
 
+/-- Decidable `S3-5` gate on a linked program `l`: accepts iff either no `ptrEq` wrappers
+were emitted (`l.ptrEqWrapFns.isEmpty`) OR every candidate discovered on
+`(l.firWork, l.lowered.cert)` passes `PtrEqReflect.checkReflEqProgramCtorBounded`. -/
+def checkPtrEqCtorBounded (l : Driver.TypedLinked) : Bool :=
+  l.ptrEqWrapFns.isEmpty ||
+  PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
+    (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert)
+
+/-- Soundness of `checkPtrEqCtorBounded`: either `l.ptrEqWrapFns = []` or
+`PtrEqReflect.checkReflEqProgramCtorBounded` holds on `(l.firWork, l.lowered.cert)` (`S3-5`). -/
+theorem checkPtrEqCtorBounded_sound {l : Driver.TypedLinked}
+    (h : checkPtrEqCtorBounded l = true) :
+    l.ptrEqWrapFns = [] ∨
+    PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
+      (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true := by
+  unfold checkPtrEqCtorBounded at h
+  rcases (Bool.or_eq_true _ _).mp h with hEmpty | hCtor
+  · exact Or.inl (List.isEmpty_iff.mp hEmpty)
+  · exact Or.inr hCtor
+
+/-- Candidate list matching `BigNatWholeProof.activePtrEqWraps P cert sched plan` on both
+the empty-plan (`TypedLower`) and non-empty-plan (`BigNatLower`) paths. -/
+def activePtrEqCands (P : Program) (cert : ShapeCert)
+    (sched : Schedule.CircuitSchedule) (plan : BigNatPlan) : List PtrEqReflect.PtrEqCand :=
+  if plan.isEmpty then (PtrEqReflect.discoverPtrEqPlan P cert (scanFeatures P) sched).cands
+  else PtrEqReflect.discoverPtrEqCands P cert
+
+/-- Program-level decidable `S3-5` gate for `BigNatWholeProof.BigPtrEqClockBudgetRelative`:
+accepts iff either `activePtrEqWraps P cert sched plan` is empty OR `activePtrEqCands` passes
+`PtrEqReflect.checkReflEqProgramCtorBounded`. -/
+def checkActivePtrEqCtorBounded (P : Program) (cert : ShapeCert)
+    (sched : Schedule.CircuitSchedule) (plan : BigNatPlan) : Bool :=
+  (BigNatWholeProof.activePtrEqWraps P cert sched plan).isEmpty ||
+  PtrEqReflect.checkReflEqProgramCtorBounded P cert (activePtrEqCands P cert sched plan)
+
+theorem checkActivePtrEqCtorBounded_sound {P : Program} {cert : ShapeCert}
+    {sched : Schedule.CircuitSchedule} {plan : BigNatPlan}
+    (h : checkActivePtrEqCtorBounded P cert sched plan = true) :
+    BigNatWholeProof.activePtrEqWraps P cert sched plan = [] ∨
+    PtrEqReflect.checkReflEqProgramCtorBounded P cert
+      (activePtrEqCands P cert sched plan) = true := by
+  unfold checkActivePtrEqCtorBounded at h
+  rcases (Bool.or_eq_true _ _).mp h with hEmpty | hCtor
+  · exact Or.inl (List.isEmpty_iff.mp hEmpty)
+  · exact Or.inr hCtor
+
+/-- Static `ptrSlope` paired with `checkActivePtrEqCtorBounded`: `0` when no wrappers are
+active, otherwise `PtrEqReflect.ptrSlopeOf` on `activePtrEqCands`. -/
+def activePtrEqSlope (P : Program) (cert : ShapeCert)
+    (sched : Schedule.CircuitSchedule) (plan : BigNatPlan) : Nat :=
+  if (BigNatWholeProof.activePtrEqWraps P cert sched plan).isEmpty then 0
+  else PtrEqReflect.ptrSlopeOf P cert (activePtrEqCands P cert sched plan)
+
+/-- Static `ptrSlack` paired with `checkActivePtrEqCtorBounded`: `0` when no wrappers are
+active, otherwise `PtrEqReflect.ptrSlackOf` on `activePtrEqCands`. -/
+def activePtrEqSlack (P : Program) (cert : ShapeCert)
+    (sched : Schedule.CircuitSchedule) (plan : BigNatPlan) : Nat :=
+  if (BigNatWholeProof.activePtrEqWraps P cert sched plan).isEmpty then 0
+  else PtrEqReflect.ptrSlackOf P cert (activePtrEqCands P cert sched plan)
+
+mutual
+
+private theorem firValCtorDepth_eq_ctorDepth : ∀ v : IxCC.Fir.Val,
+    BigNatWholeProof.firValCtorDepth v = PtrEqReflect.ctorDepth v
+  | .erased => rfl
+  | .lit _ => rfl
+  | .ctor _ fs => by
+    simp only [BigNatWholeProof.firValCtorDepth, PtrEqReflect.ctorDepth,
+      firValCtorDepthList_eq_ctorDepthList fs]
+
+private theorem firValCtorDepthList_eq_ctorDepthList : ∀ fs : List IxCC.Fir.Val,
+    BigNatWholeProof.firValCtorDepthList fs = PtrEqReflect.ctorDepthList fs
+  | [] => rfl
+  | v :: vs => by
+    simp only [BigNatWholeProof.firValCtorDepthList, PtrEqReflect.ctorDepthList,
+      firValCtorDepth_eq_ctorDepth v, firValCtorDepthList_eq_ctorDepthList vs]
+
+end
+
+/-- **Soundness of `checkActivePtrEqCtorBounded` (`S3-5`)**: directly discharges
+`BigNatWholeProof.BigPtrEqClockBudgetRelative` with the statically computable linear budget
+`(activePtrEqSlope, activePtrEqSlack)` from `IxCC.Fir.Shape.Checked P cert` and the boolean gate. -/
+theorem bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
+    {P : Program} {cert : ShapeCert} {sched : Schedule.CircuitSchedule} {plan : BigNatPlan}
+    (hchk : IxCC.Fir.Shape.Checked P cert)
+    (h : checkActivePtrEqCtorBounded P cert sched plan = true) :
+    BigNatWholeProof.BigPtrEqClockBudgetRelative P cert sched plan
+      (activePtrEqSlope P cert sched plan) (activePtrEqSlack P cert sched plan) := by
+  cases hEmpty : (BigNatWholeProof.activePtrEqWraps P cert sched plan).isEmpty with
+  | true =>
+    simp only [activePtrEqSlope, activePtrEqSlack, hEmpty, ↓reduceIte]
+    exact BigNatWholeProof.bigPtrEqClockBudgetRelative_of_wraps_nil (List.isEmpty_iff.mp hEmpty)
+  | false =>
+    simp only [activePtrEqSlope, activePtrEqSlack, hEmpty, Bool.false_eq_true, ↓reduceIte]
+    have hrefl : PtrEqReflect.checkReflEqProgramCtorBounded P cert
+        (activePtrEqCands P cert sched plan) = true := by
+      unfold checkActivePtrEqCtorBounded at h
+      rw [hEmpty, Bool.false_or] at h
+      exact h
+    intro w hw pfxVals v₁ v₂ hpfx hvs hkeq
+    rw [firValCtorDepth_eq_ctorDepth]
+    cases hPlanEmpty : plan.isEmpty with
+    | true =>
+      simp only [BigNatWholeProof.activePtrEqWraps, hPlanEmpty, ↓reduceIte] at hw
+      simp only [activePtrEqCands, hPlanEmpty, ↓reduceIte] at hrefl ⊢
+      have hPlanOk := PtrEqReflect.discoverPtrEqPlan_checked P cert (scanFeatures P) sched
+      unfold PtrEqReflect.checkPtrEqPlan at hPlanOk
+      simp only [Bool.and_eq_true] at hPlanOk
+      have hwSpec := (List.all_eq_true.mp hPlanOk.2) w hw
+      exact PtrEqReflect.evalCall_wrap_refl_of_checkWrapSpec_clocked hchk hrefl hwSpec hpfx hvs hkeq
+    | false =>
+      simp only [BigNatWholeProof.activePtrEqWraps, hPlanEmpty, Bool.false_eq_true, ↓reduceIte] at hw
+      simp only [activePtrEqCands, hPlanEmpty, Bool.false_eq_true, ↓reduceIte] at hrefl ⊢
+      unfold BigNatWholeProof.bigPtrEqWraps at hw
+      exact PtrEqReflect.evalCall_wrap_refl_of_buildPtrEqWraps_clocked hchk hrefl hw hpfx hvs hkeq
+
+/-- Decidable `S3-4` gate on a checked source program `src`: every Tier-2 guess entry in
+`src.table.guess` carries a completeness theorem (`g.comp?.isSome = true`). -/
+def checkGuessesComplete (src : IxCC.Src.Program) : Bool :=
+  src.table.guess.toList.all fun (_, g) => g.comp?.isSome
+
+/-- Soundness of `checkGuessesComplete` (`S3-4`). -/
+theorem checkGuessesComplete_sound {src : IxCC.Src.Program}
+    (h : checkGuessesComplete src = true) :
+    ∀ c g, src.table.guessOf c = some g → g.comp?.isSome = true := by
+  intro c g hg
+  exact List.all_eq_true.mp h (c, g) (IxCC.Src.Table.natMap_mem_toList_of_get? hg)
+
+/-- Decidable `S3-4` gate on resolved guess lowering specifications (wrapping
+`GuessLower.allGuessesComplete`). -/
+def checkResolvedGuessesComplete (specs : List GuessLower.ResolvedGuess) : Bool :=
+  GuessLower.allGuessesComplete specs
+
+/-- Soundness of `checkResolvedGuessesComplete` (`S3-4`). -/
+theorem checkResolvedGuessesComplete_sound {specs : List GuessLower.ResolvedGuess}
+    (h : checkResolvedGuessesComplete specs = true) :
+    ∀ g ∈ specs, g.compCId?.isSome = true :=
+  (GuessLower.allGuessesComplete_iff specs).mp h
+
 end Helpers
 
 /-! ## Section 2: Exact `hfuel` Clock Bounds & Static `2^55` Discharge (`C2b-4`) -/
@@ -538,6 +677,8 @@ structure CertifiedChecksReport where
   ptrEqWrapFns : List (Fir.FunId × String × Bool)
   /-- True iff ANY active `ptrEq` wrapper is directly or mutually recursive in `PWork`. -/
   anyPtrEqWrapRecursive : Bool
+  /-- Decidable `S3-5` gate: true iff `l.ptrEqWrapFns = []` or `checkReflEqProgramCtorBounded = true`. -/
+  ptrEqCtorBoundedOk : Bool
   /-- Total linked intrinsic bindings across all 5 linkers and how many had `canInline = true`. -/
   totalLinkedBindings : Nat
   inlinedBindingsCount : Nat
@@ -688,6 +829,7 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     | none, _ => true
     | some _, none => false
   let anyPtrEqWrapRecursive := l.ptrEqWrapFns.any (·.2.2)
+  let ptrEqCtorBoundedOk := checkPtrEqCtorBounded l
   let inlinedBindingsCount := (l.linkedBindings.filter (·.2.2)).length
   { noConstFold
     constFoldChangedCount := l.constFoldChangedFns.length
@@ -727,6 +869,7 @@ def evaluateCertifiedChecks (l : Driver.TypedLinked)
     opaqueContainerElimFired := l.opaqueContainerElimFired
     ptrEqWrapFns := l.ptrEqWrapFns
     anyPtrEqWrapRecursive
+    ptrEqCtorBoundedOk
     totalLinkedBindings := l.linkedBindings.length
     inlinedBindingsCount }
 
@@ -1334,6 +1477,12 @@ structure CertifiedCutoverReport where
   frontPureVerifyDescOk : Bool
   /-- True iff `front? = some fr`, `l.paramsDesc? = some desc`, and `checkFrontPureVerifyP4 fr.levels l.firWork desc cids = true`. -/
   frontPureVerifyP4Ok : Bool
+  /-- Decidable `S3-5` gate: true iff `checkPtrEqCtorBounded l` and
+  `checkActivePtrEqCtorBounded { l.firWork with exports := [] } l.lowered.cert l.resolvedSched l.bigNatPlan`. -/
+  ptrEqCtorBoundedOk : Bool
+  /-- Decidable `S3-4` gate: true iff `front? = some fr` and every Tier-2 guess entry in
+  `fr.levels.src.table.guess` carries a completeness theorem (`comp?.isSome = true`). -/
+  guessesCompleteOk : Bool
 
 /-- Airtight fail-closed S7 certified-cutover gate: unconditionally refuses `inlineFuse = true`,
 `fuelEraseMin < 2^55`, `paramsEntry = false`, `aliasSpec? = none`, missing `front?`, or any root
@@ -1495,6 +1644,12 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
   let frontPureVerifyP4Ok := match front?, l.paramsDesc?, frontCids? with
     | some fr, some desc, some cids => checkFrontPureVerifyP4 fr.levels l.firWork desc cids
     | _, _, _ => false
+  let ptrEqCtorBoundedOk :=
+    checkPtrEqCtorBounded l &&
+    checkActivePtrEqCtorBounded firLow l.lowered.cert l.resolvedSched l.bigNatPlan
+  let guessesCompleteOk := match front? with
+    | none => false
+    | some fr => checkGuessesComplete fr.levels.src
   { base
     unfusedOnlyOk
     fuelFloor55Ok
@@ -1514,7 +1669,9 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     frontPureVerifyArityOk
     frontPureVerifyCtorsOk
     frontPureVerifyDescOk
-    frontPureVerifyP4Ok }
+    frontPureVerifyP4Ok
+    ptrEqCtorBoundedOk
+    guessesCompleteOk }
 
 /-- Complete bundle of decidable S7 certified-cutover theorem hypotheses discharged whenever
 `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`. -/
@@ -1710,6 +1867,66 @@ theorem certifiedCutoverChecks_implies_hyps
             dsimp only at hArity
             exact ⟨rootAddr, srcRoot, cids, rfl, rfl, hArity, hCtors, hDescOk, hP4Ok⟩ }
 
+/-- Strict S7+S3 certified-cutover gate adding the decidable `S3-5` (`ptrEqCtorBoundedOk`) and
+`S3-4` (`guessesCompleteOk`) gates on top of the 42 mandatory IxVM cutover checks. -/
+def CertifiedCutoverReport.strictOk (r : CertifiedCutoverReport) : Bool :=
+  r.mandatoryOk && r.ptrEqCtorBoundedOk && r.guessesCompleteOk
+
+/-- Human-readable list of failed checks under `CertifiedCutoverReport.strictOk`. -/
+def CertifiedCutoverReport.failedStrict (r : CertifiedCutoverReport) : List String :=
+  r.failedMandatory ++
+    (if r.ptrEqCtorBoundedOk then [] else ["ptrEqCtorBounded"]) ++
+    (if r.guessesCompleteOk then [] else ["guessesComplete"])
+
+/-- Extended cutover hypothesis bundle discharged by `CertifiedCutoverReport.strictOk = true`,
+combining all 42 `CertifiedCutoverHyps` with `S3-5` (`BigPtrEqClockBudgetRelative` on `firLow`)
+and `S3-4` (guess completeness on `front?`). -/
+structure CertifiedCutoverStrictHyps (l : Driver.TypedLinked)
+    (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) (rootIdx : Nat)
+    (front? : Option Driver.Front) : Prop where
+  cutover : CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front?
+  ptrEqCtorBounded :
+    l.ptrEqWrapFns = [] ∨
+    PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
+      (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true
+  ptrEqClockBudget :
+    let firLow : Program := { l.firWork with exports := [] }
+    BigNatWholeProof.BigPtrEqClockBudgetRelative firLow l.lowered.cert l.resolvedSched l.bigNatPlan
+      (activePtrEqSlope firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (activePtrEqSlack firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
+  guessesComplete :
+    ∀ fr, front? = some fr →
+    ∀ c g, fr.levels.src.table.guessOf c = some g → g.comp?.isSome = true
+
+/-- Soundness of `CertifiedCutoverReport.strictOk` (`S3-5` + `S3-4`): discharges all 42
+`CertifiedCutoverHyps`, `BigPtrEqClockBudgetRelative` on `{ l.firWork with exports := [] }`, and
+guess completeness on `front?`. -/
+theorem certifiedCutoverChecks_strict_implies_hyps
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).strictOk = true) :
+    CertifiedCutoverStrictHyps l fuelEraseMin inlineFuseEnabled rootIdx front? := by
+  unfold CertifiedCutoverReport.strictOk at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hMand, hPtrB⟩, hGuessB⟩ := h
+  have hCut := certifiedCutoverChecks_implies_hyps l fuelEraseMin inlineFuseEnabled rootIdx front? hMand
+  unfold evaluateCertifiedCutoverChecks at hPtrB hGuessB
+  dsimp only at hPtrB hGuessB
+  simp only [Bool.and_eq_true] at hPtrB
+  obtain ⟨hPtrWrap, hPtrActive⟩ := hPtrB
+  obtain ⟨desc, hDesc⟩ := hCut.paramsActive
+  obtain ⟨root, _, hRoot, _, _, _, _⟩ := hCut.rootInfo
+  have hBCLow := (hCut.paramsHyps desc hDesc root hRoot).2.2.1
+  have hChkLow : IxCC.Fir.Shape.Checked { l.firWork with exports := [] } l.lowered.cert :=
+    BigNatWholeProof.bigCoreProgram_checked hBCLow
+  refine
+    { cutover := hCut
+      ptrEqCtorBounded := checkPtrEqCtorBounded_sound hPtrWrap
+      ptrEqClockBudget := bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hPtrActive
+      guessesComplete := fun fr hFr => by
+        rw [hFr] at hGuessB
+        exact checkGuessesComplete_sound hGuessB }
+
 end S6CutoverGate
 
 /-! ## Section 4c: General (Non-`--params-entry`) Certified Build Gate (`S1-08` + `S1-01`) -/
@@ -1747,10 +1964,14 @@ structure GeneralCertifiedReport where
   unfusedOnlyOk : Bool
   unfusedBigLoweredWorldOk : Bool
   rootExportOk : Bool
+  /-- Decidable `S3-5` gate: `l.ptrEqWrapFns = []` or `checkReflEqProgramCtorBounded = true`. -/
+  ptrEqCtorBoundedOk : Bool
+  /-- Decidable `S3-4` gate: every Tier-2 guess entry in `fr.levels.src.table.guess` has `comp?.isSome`. -/
+  guessesCompleteOk : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Fail-closed mandatory gate for general (non-`--params-entry`) `--certified-build` targets
-(`S1-08` + `S1-01`). -/
+(`S1-08` + `S1-01` + `S3-4` + `S3-5`). -/
 def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.shapeCheckCanonOk &&
   r.noOpaqueOk &&
@@ -1766,7 +1987,9 @@ def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.worldOk &&
   r.unfusedOnlyOk &&
   r.unfusedBigLoweredWorldOk &&
-  r.rootExportOk
+  r.rootExportOk &&
+  r.ptrEqCtorBoundedOk &&
+  r.guessesCompleteOk
 
 /-- Human-readable list of failed mandatory general certified-build checks. -/
 def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List String :=
@@ -1785,7 +2008,9 @@ def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List S
      ("typedWorld", r.worldOk),
      ("unfusedOnly(!inlineFuse)", r.unfusedOnlyOk),
      ("checkUnfusedBigLoweredWorld(lpRaw)", r.unfusedBigLoweredWorldOk),
-     ("rootExport0", r.rootExportOk)]
+     ("rootExport0", r.rootExportOk),
+     ("ptrEqCtorBounded", r.ptrEqCtorBoundedOk),
+     ("guessesComplete", r.guessesCompleteOk)]
   (checks.filter (!·.2)).map Prod.fst
 
 /-- Evaluate every decidable general certified-build check on `(l, fr, arity)` (`S1-08` + `S1-01`). -/
@@ -1824,6 +2049,8 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     | some lpRaw => checkUnfusedBigLoweredWorld s lpRaw l.bigNatPlan l.boundFunIds
     | none => false
   let rootExportOk := fr.levels.fir.exports[0]?.isSome && l.firWork.exports[0]?.isSome
+  let ptrEqCtorBoundedOk := checkPtrEqCtorBounded l
+  let guessesCompleteOk := checkGuessesComplete fr.levels.src
   { shapeCheckCanonOk
     noOpaqueOk
     noGuessesOk
@@ -1838,7 +2065,9 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     worldOk
     unfusedOnlyOk
     unfusedBigLoweredWorldOk
-    rootExportOk }
+    rootExportOk
+    ptrEqCtorBoundedOk
+    guessesCompleteOk }
 
 /-- Bundle of decidable soundness hypotheses formally discharged whenever
 `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
@@ -1874,13 +2103,18 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
       l.loweredRaw? = some lpRaw ∧
       checkUnfusedBigLoweredWorld l.prepared.environment.source lpRaw l.bigNatPlan l.boundFunIds = true
   rootExport : ∃ g0 g4, fr.levels.fir.exports[0]? = some g0 ∧ l.firWork.exports[0]? = some g4
+  ptrEqCtorBounded :
+    l.ptrEqWrapFns = [] ∨
+    PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
+      (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true
+  guessesComplete : ∀ c g, fr.levels.src.table.guessOf c = some g → g.comp?.isSome = true
 
 /-- **Soundness of the general (non-`--params-entry`) certified-build gate
-(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01`)**:
+(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5`)**:
 passing `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
 formally proves canonical first-order shape progress (`shapeCheckCanon`, `NeverStuck`), absence of
-`opaqueByValue` / `.guess` / `.csimp` / `.array` / `.limb` entries, `FirChain`, `TypedWorld`, and
-unfused `BigLoweredWorld`. -/
+`opaqueByValue` / `.guess` / `.csimp` / `.array` / `.limb` entries, `FirChain`, `TypedWorld`,
+unfused `BigLoweredWorld`, `ptrEqCtorBounded`, and `guessesComplete`. -/
 theorem generalCertifiedChecks_implies_hyps
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
@@ -1889,8 +2123,9 @@ theorem generalCertifiedChecks_implies_hyps
   unfold GeneralCertifiedReport.mandatoryOk evaluateGeneralCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
-    hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩, hRootExp⟩ := h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
+    hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩,
+    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩ := h
   have hNoOpVal : IxCC.Src.Table.validateNoOpaque fr.levels.src = .ok () := by
     unfold IxCC.Src.Table.validateNoOpaque
     rw [List.isEmpty_iff.mp hNoOpaque]
@@ -1970,7 +2205,9 @@ theorem generalCertifiedChecks_implies_hyps
         | some lpRaw =>
           rw [hRaw] at hUnfBig
           exact ⟨lpRaw, rfl, hUnfBig⟩
-      rootExport := ⟨g0, g4, hg0, hg4⟩ }
+      rootExport := ⟨g0, g4, hg0, hg4⟩
+      ptrEqCtorBounded := checkPtrEqCtorBounded_sound hPtrCtor
+      guessesComplete := checkGuessesComplete_sound hGuessComp }
 
 end GeneralCertifiedGate
 
@@ -2007,5 +2244,33 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertifiedChecks_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms generalCertifiedChecks_implies_hyps
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkPtrEqCtorBounded_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkPtrEqCtorBounded_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkGuessesComplete_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkGuessesComplete_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkResolvedGuessesComplete_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkResolvedGuessesComplete_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_strict_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedCutoverChecks_strict_implies_hyps
+
+/-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Driver.linkTypedWithEnv_firChain
+
+/-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Driver.linkTypedWithEnv_certified_firChain
 
 end IxCC.AiurBackend.CertifiedBuild

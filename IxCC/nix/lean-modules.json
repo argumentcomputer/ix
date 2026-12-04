@@ -6021,7 +6021,12 @@
    "imports": ["IxCC.Src.Relevance.Check"]},
   "IxCC.Src.Relevance.Proof.Sound":
   {"path": "IxCC/Src/Relevance/Proof/Sound.lean",
-   "imports": ["IxCC.Src.Relevance.Proof.Terms", "IxCC.Src.Proof.NatMap"]},
+   "imports":
+   ["IxCC.Src.Relevance.Proof.Terms",
+    "IxCC.Src.Proof.NatMap",
+    "IxCC.Src.Proof.Mono",
+    "IxCC.Src.Readback",
+    "IxCC.Sem.Simulation"]},
   "IxCC.Src.Relevance.Proof.P1.RunLive":
   {"path": "IxCC/Src/Relevance/Proof/P1/RunLive.lean",
    "imports": ["IxCC.Src.Relevance.Proof.P1.Defs"]},
@@ -6123,7 +6128,8 @@
    ["IxCC.Src.Lazify",
     "IxCC.Src.Proof.NatMap",
     "IxCC.Src.Proof.Mono",
-    "IxCC.Src.Readback"]},
+    "IxCC.Src.Readback",
+    "IxCC.Sem.Simulation"]},
   "IxCC.Src.Prim":
   {"path": "IxCC/Src/Prim.lean", "imports": ["IxCC.Src.Syntax"]},
   "IxCC.Src.Pinned":
@@ -7987,6 +7993,13 @@
    ["IxCC.Src.EvalG",
     "IxCC.Recheck.Proof.RunFir",
     "IxCC.Recheck.Proof.StructuredFront"]},
+  "IxCC.Recheck.Proof.FrontSound":
+  {"path": "IxCC/Recheck/Proof/FrontSound.lean",
+   "imports":
+   ["IxCC.Src.Proof.Lazify",
+    "IxCC.Src.Relevance.Proof.Sound",
+    "IxCC.Recheck.Proof.RunFir",
+    "IxCC.Recheck.Proof.StructuredFront"]},
   "IxCC.Recheck.Proof.FrontAccepted":
   {"path": "IxCC/Recheck/Proof/FrontAccepted.lean",
    "imports":
@@ -8006,6 +8019,12 @@
   "IxCC.Recheck.Proof.Compile":
   {"path": "IxCC/Recheck/Proof/Compile.lean",
    "imports": ["IxCC.Recheck.Produce", "IxCC.Recheck.Proof.Soundness"]},
+  "IxCC.Recheck.Proof.ClockedFront":
+  {"path": "IxCC/Recheck/Proof/ClockedFront.lean",
+   "imports":
+   ["IxCC.Sem.Clocked",
+    "IxCC.Sem.Simulation",
+    "IxCC.Recheck.Proof.StructuredFront"]},
   "IxCC.Recheck.Proof.Back":
   {"path": "IxCC/Recheck/Proof/Back.lean",
    "imports":

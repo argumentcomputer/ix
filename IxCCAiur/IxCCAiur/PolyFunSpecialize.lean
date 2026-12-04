@@ -24,9 +24,19 @@ still merges all callers' container types (`List Expr`, `List Level`, `List Cons
   rewriting `.call f as` / `.tcall f as` targets `f' ↦ f` where `origOf[f']? = some f`,
   and that `P'` preserves `known`, `ctors`, `exports`, and `origOf[e]? = some e` for every
   export `e`.
-* **Exact operational equivalence (`evalCall_polyFunSpecialize`)**:
+* **Exact backward soundness (`evalCall_polyFunSpecialize`)**:
   `checkCloneProgram P P' origOf = true → origOf[f']? = some f → evalCall P' k f' vs = .ok v → evalCall P k f vs = .ok v`
   at the exact same clock `k` and exact same value `v`.
+* **Strict cloning certificate & bidirectional forward simulation (`checkCloneProgramExact`,
+  `evalCall_polyFunSpecialize_fwd`, `evalCall_polyFunSpecialize_export_iff`)**:
+  replaces the `| _, .trap => true` catch-all with `| .trap, .trap => true` and verifies
+  export presence and closed call targets in `P'`, proving
+  `evalCall P' k e vs = .ok v ↔ evalCall P k e vs = .ok v` on all exports `e ∈ P.exports`.
+* **Certified constant-constructor dead-arm trapping (`ConstCtorSummary`,
+  `checkConstCtorSummary`, `checkTrapDeadArmsProgram`, `evalCall_trapDeadArms_fwd`,
+  `evalCall_trapDeadArms_bwd`, `evalCall_trapDeadArms_export_iff`)**:
+  certifies post-fixpoint parameter constructor summaries and proves bidirectional
+  operational equivalence when provably unreachable `case` arms are replaced by `.trap`.
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`. -/
 
@@ -469,6 +479,1823 @@ theorem evalCall_polyFunSpecialize_export {P P' : Program} {origOf : Array FunId
     (heval : evalCall P' k f vs = .ok v) :
     evalCall P k f vs = .ok v :=
   evalCall_polyFunSpecialize hProg ((checkCloneProgram_spec hProg).2.2.2.1 f hexp) heval
+
+/-! ## 2b. Strict Cloning Checker (`checkCloneProgramExact`) & Exact Forward Simulation -/
+
+mutual
+
+/-- Strict clone checker: identical to `checkCloneCode` EXCEPT `.trap` only matches `.trap`
+(no `| _, .trap => true` catch-all), ensuring exact bidirectional simulation for pure cloning. -/
+def checkCloneCodeExact (origOf : Array FunId) : Code → Code → Bool
+  | .bind x r k, .bind x' r' k' =>
+    decide (x = x') && checkCloneRhs origOf r r' && checkCloneCodeExact origOf k k'
+  | .jp j ps isRec b k, .jp j' ps' isRec' b' k' =>
+    decide (j = j' ∧ ps = ps' ∧ isRec = isRec') &&
+    checkCloneCodeExact origOf b b' && checkCloneCodeExact origOf k k'
+  | .jmp j as, .jmp j' as' => decide (j = j' ∧ as = as')
+  | .case x alts d, .case x' alts' d' =>
+    decide (x = x') && checkCloneAltsExact origOf alts alts' && checkCloneOptExact origOf d d'
+  | .ret a, .ret a' => decide (a = a')
+  | .tcall f as, .tcall f' as' => decide (as = as' ∧ origOf[f']? = some f)
+  | .trap, .trap => true
+  | _, _ => false
+termination_by _ c' => c'.size
+decreasing_by
+  all_goals simp only [Code.size]; omega
+
+def checkCloneAltsExact (origOf : Array FunId) : List Alt → List Alt → Bool
+  | [], [] => true
+  | .mk k b :: rest, .mk k' b' :: rest' =>
+    decide (k = k') && checkCloneCodeExact origOf b b' && checkCloneAltsExact origOf rest rest'
+  | _, _ => false
+termination_by _ alts' => Code.altsSize alts' + 1
+decreasing_by
+  all_goals simp only [Code.altsSize]
+  all_goals have := Code.size_pos b'; omega
+
+def checkCloneOptExact (origOf : Array FunId) : Option Code → Option Code → Bool
+  | none, none => true
+  | some c, some c' => checkCloneCodeExact origOf c c'
+  | _, _ => false
+termination_by _ d' => Code.optSize d' + 1
+decreasing_by
+  simp only [Code.optSize]; omega
+
+end
+
+mutual
+
+/-- Check that every `.call g' _` and `.tcall g' _` in `c'` targets a function present in `P'`. -/
+def checkCallsDefined (P' : Program) : Code → Bool
+  | .bind _ r k =>
+    (match r with
+     | .call g' _ => (P'.fun? g').isSome
+     | _ => true) &&
+    checkCallsDefined P' k
+  | .jp _ _ _ b k => checkCallsDefined P' b && checkCallsDefined P' k
+  | .case _ alts d => checkCallsDefinedAlts P' alts && checkCallsDefinedOpt P' d
+  | .tcall g' _ => (P'.fun? g').isSome
+  | .jmp _ _ | .ret _ | .trap => true
+termination_by c => c.size
+decreasing_by
+  all_goals simp only [Code.size]; omega
+
+def checkCallsDefinedAlts (P' : Program) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => checkCallsDefined P' b && checkCallsDefinedAlts P' rest
+termination_by alts => Code.altsSize alts + 1
+decreasing_by
+  all_goals simp only [Code.altsSize]
+  all_goals have := Code.size_pos b; omega
+
+def checkCallsDefinedOpt (P' : Program) : Option Code → Bool
+  | none => true
+  | some c => checkCallsDefined P' c
+termination_by d => Code.optSize d + 1
+decreasing_by
+  simp only [Code.optSize]; omega
+
+end
+
+/-- Check that `fd'` is a strict, call-closed clone of `fd` under `origOf` in `P'`. -/
+def checkCloneFunExact (P' : Program) (origOf : Array FunId) (fd fd' : Fun) : Bool :=
+  decide (fd.params = fd'.params) &&
+  checkCloneCodeExact origOf fd.body fd'.body &&
+  checkCallsDefined P' fd'.body
+
+/-- Strict whole-program certificate for pure polyvariant function cloning (no arm trapping):
+preserves `known`, `ctors`, `exports`, `origOf.size = P'.size`, keeps every export defined
+with identity origin, and verifies every function in `P'` strictly clones its origin in `P`
+with all call targets defined in `P'`. -/
+def checkCloneProgramExact (P P' : Program) (origOf : Array FunId) : Bool :=
+  SplitFastpath.checkKnownEq P'.known P.known &&
+  decide (P'.ctors = P.ctors ∧ P'.exports = P.exports ∧ origOf.size = P'.size) &&
+  P.exports.all (fun e => origOf[e]? == some e && (P'.fun? e).isSome) &&
+  P'.funs.toList.all fun (f', fd') =>
+    match origOf[f']? with
+    | some f =>
+      match P.fun? f with
+      | some fd => checkCloneFunExact P' origOf fd fd'
+      | none => false
+    | none => false
+
+theorem checkCloneProgramExact_spec {P P' : Program} {origOf : Array FunId}
+    (h : checkCloneProgramExact P P' origOf = true) :
+    P'.known = P.known ∧
+    P'.ctors = P.ctors ∧
+    P'.exports = P.exports ∧
+    origOf.size = P'.size ∧
+    (∀ e ∈ P.exports, origOf[e]? = some e ∧ (P'.fun? e).isSome = true) ∧
+    ∀ f' fd', P'.fun? f' = some fd' →
+      ∃ f fd, origOf[f']? = some f ∧ P.fun? f = some fd ∧ checkCloneFunExact P' origOf fd fd' = true := by
+  unfold checkCloneProgramExact at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨hk, hc, he, hsz⟩, hexp⟩, hall⟩ := h
+  refine ⟨SplitFastpath.checkKnownEq_eq hk, hc, he, hsz, hexp, fun f' fd' hget => ?_⟩
+  have hmem : (f', fd') ∈ P'.funs.toList := IxCC.Src.NatMap.mem_toList hget
+  have hf := hall (f', fd') hmem
+  cases hOrig : origOf[f']? with
+  | none => simp [hOrig] at hf
+  | some f =>
+    simp only [hOrig] at hf
+    cases hPf : P.fun? f with
+    | none => simp [hPf] at hf
+    | some fd =>
+      simp only [hPf] at hf
+      exact ⟨f, fd, rfl, hPf, hf⟩
+
+private theorem checkCloneAltsExact_implies {origOf : Array FunId} :
+    ∀ {alts alts' : List Alt},
+      (∀ b b', b'.size < Code.altsSize alts' + 1 →
+        checkCloneCodeExact origOf b b' = true → checkCloneCode origOf b b' = true) →
+      checkCloneAltsExact origOf alts alts' = true →
+      checkCloneAlts origOf alts alts' = true
+  | [], [], _, _ => by simp [checkCloneAlts]
+  | [], _ :: _, _, h => by simp [checkCloneAltsExact] at h
+  | _ :: _, [], _, h => by simp [checkCloneAltsExact] at h
+  | .mk k b :: rest, .mk k' b' :: rest', hCode, h => by
+    unfold checkCloneAltsExact at h
+    unfold checkCloneAlts
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+    obtain ⟨⟨rfl, hb⟩, hrest⟩ := h
+    refine ⟨⟨rfl, hCode b b' (by simp [Code.altsSize]; omega) hb⟩, ?_⟩
+    exact checkCloneAltsExact_implies
+      (fun x y hsz => hCode x y (by simp [Code.altsSize]; omega)) hrest
+
+private theorem checkCloneOptExact_implies {origOf : Array FunId} :
+    ∀ {d d' : Option Code},
+      (∀ c c', c'.size < Code.optSize d' + 1 →
+        checkCloneCodeExact origOf c c' = true → checkCloneCode origOf c c' = true) →
+      checkCloneOptExact origOf d d' = true →
+      checkCloneOpt origOf d d' = true
+  | none, none, _, _ => by simp [checkCloneOpt]
+  | none, some _, _, h => by simp [checkCloneOptExact] at h
+  | some _, none, _, h => by simp [checkCloneOptExact] at h
+  | some c, some c', hCode, h => by
+    unfold checkCloneOptExact at h
+    unfold checkCloneOpt
+    exact hCode c c' (by simp [Code.optSize]) h
+
+theorem checkCloneCodeExact_implies_checkCloneCode {origOf : Array FunId} :
+    ∀ (c c' : Code),
+      checkCloneCodeExact origOf c c' = true →
+      checkCloneCode origOf c c' = true
+  | c, .bind x' r' k', h => by
+    cases c with
+    | bind x r k =>
+      unfold checkCloneCodeExact at h
+      unfold checkCloneCode
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+      exact ⟨h.1, checkCloneCodeExact_implies_checkCloneCode k k' h.2⟩
+    | jp _ _ _ _ _ | jmp _ _ | case _ _ _ | ret _ | tcall _ _ | trap =>
+      simp [checkCloneCodeExact] at h
+  | c, .jp j' ps' isRec' b' k', h => by
+    cases c with
+    | jp j ps isRec b k =>
+      unfold checkCloneCodeExact at h
+      unfold checkCloneCode
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+      exact ⟨⟨h.1.1, checkCloneCodeExact_implies_checkCloneCode b b' h.1.2⟩,
+        checkCloneCodeExact_implies_checkCloneCode k k' h.2⟩
+    | bind _ _ _ | jmp _ _ | case _ _ _ | ret _ | tcall _ _ | trap =>
+      simp [checkCloneCodeExact] at h
+  | c, .jmp j' as', h => by
+    cases c with
+    | jmp j as => simpa [checkCloneCodeExact, checkCloneCode] using h
+    | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | ret _ | tcall _ _ | trap =>
+      simp [checkCloneCodeExact] at h
+  | c, .case x' alts' d', h => by
+    cases c with
+    | case x alts d =>
+      unfold checkCloneCodeExact at h
+      unfold checkCloneCode
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+      refine ⟨⟨h.1.1, ?_⟩, ?_⟩
+      · exact checkCloneAltsExact_implies
+          (fun b b' hsz hb => checkCloneCodeExact_implies_checkCloneCode b b' hb) h.1.2
+      · exact checkCloneOptExact_implies
+          (fun d0 d0' hsz hd => checkCloneCodeExact_implies_checkCloneCode d0 d0' hd) h.2
+    | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+      simp [checkCloneCodeExact] at h
+  | c, .ret a', h => by
+    cases c with
+    | ret a => simpa [checkCloneCodeExact, checkCloneCode] using h
+    | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | case _ _ _ | tcall _ _ | trap =>
+      simp [checkCloneCodeExact] at h
+  | c, .tcall f' as', h => by
+    cases c with
+    | tcall f as => simpa [checkCloneCodeExact, checkCloneCode] using h
+    | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | case _ _ _ | ret _ | trap =>
+      simp [checkCloneCodeExact] at h
+  | c, .trap, h => by
+    cases c with
+    | trap => simp [checkCloneCode]
+    | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | case _ _ _ | ret _ | tcall _ _ =>
+      simp [checkCloneCodeExact] at h
+termination_by _ c' _ => c'.size
+decreasing_by
+  all_goals simp only [Code.size]; omega
+
+/-- Every program accepted by the strict clone checker `checkCloneProgramExact` is also
+accepted by the backward clone checker `checkCloneProgram`. -/
+theorem checkCloneProgramExact_implies_checkCloneProgram {P P' : Program} {origOf : Array FunId}
+    (h : checkCloneProgramExact P P' origOf = true) :
+    checkCloneProgram P P' origOf = true := by
+  unfold checkCloneProgramExact at h
+  unfold checkCloneProgram
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true, beq_iff_eq] at h ⊢
+  obtain ⟨⟨⟨hk, hc, he, _⟩, hexp⟩, hall⟩ := h
+  refine ⟨⟨⟨hk, hc, he⟩, fun f hf => (hexp f hf).1⟩, fun pair hmem => ?_⟩
+  rcases pair with ⟨f', fd'⟩
+  have hf := hall (f', fd') hmem
+  cases hOrig : origOf[f']? with
+  | none => simp [hOrig] at hf
+  | some f =>
+    simp only [hOrig] at hf ⊢
+    cases hPf : P.fun? f with
+    | none => simp [hPf] at hf
+    | some fd =>
+      simp only [hPf] at hf ⊢
+      unfold checkCloneFunExact at hf
+      unfold checkCloneFun
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hf ⊢
+      exact ⟨hf.1.1, checkCloneCodeExact_implies_checkCloneCode fd.body fd'.body hf.1.2⟩
+
+/-- Join-stack relation for strict forward simulation: matching entries have identical
+metadata, strict-clone bodies, AND call-closed target bodies in `P'`. -/
+inductive JStackCloneExact (P' : Program) (origOf : Array FunId) :
+    List JEntry → List JEntry → Prop where
+  | nil : JStackCloneExact P' origOf [] []
+  | cons {e' e : JEntry} {J' J : List JEntry}
+      (hid : e'.id = e.id)
+      (hch : e'.charged = e.charged)
+      (hps : e'.params = e.params)
+      (hrec : e'.isRec = e.isRec)
+      (henv : e'.env = e.env)
+      (hbody : checkCloneCodeExact origOf e.body e'.body = true)
+      (hdef : checkCallsDefined P' e'.body = true)
+      (hrest : JStackCloneExact P' origOf J' J) :
+      JStackCloneExact P' origOf (e' :: J') (e :: J)
+
+private theorem lookupJ_clone_exact_fwd {P' : Program} {origOf : Array FunId} {j : JoinId} :
+    ∀ {J' J : List JEntry} {e : JEntry} {rest : List JEntry},
+      JStackCloneExact P' origOf J' J →
+      lookupJ j J = some (e, rest) →
+      ∃ e' rest',
+        lookupJ j J' = some (e', rest') ∧
+        e'.id = e.id ∧ e'.charged = e.charged ∧ e'.params = e.params ∧
+        e'.isRec = e.isRec ∧ e'.env = e.env ∧
+        checkCloneCodeExact origOf e.body e'.body = true ∧
+        checkCallsDefined P' e'.body = true ∧
+        JStackCloneExact P' origOf rest' rest
+  | [], [], _, _, .nil, h => by simp [lookupJ] at h
+  | e' :: J', e :: J, _, _, .cons hid hch hps hrec henv hbody hdef hrest, h => by
+    simp only [lookupJ, hid] at h ⊢
+    by_cases heq : e.id = j
+    · simp only [heq, ↓reduceIte] at h ⊢
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨e', J', rfl, hid, hch, hps, hrec, henv, hbody, hdef, hrest⟩
+    · simp only [heq, ↓reduceIte] at h ⊢
+      exact lookupJ_clone_exact_fwd hrest h
+
+private abbrev SimCloneFwdIH (P P' : Program) (origOf : Array FunId) (k : Nat) : Prop :=
+  ∀ j < k,
+    (∀ f f' vs v, origOf[f']? = some f → (P'.fun? f').isSome = true →
+      evalCall P j f vs = .ok v → evalCall P' j f' vs = .ok v) ∧
+    (∀ ρ J' J c c' v,
+      checkCloneCodeExact origOf c c' = true →
+      checkCallsDefined P' c' = true →
+      JStackCloneExact P' origOf J' J →
+      eval P j ρ J c = .ok v →
+      eval P' j ρ J' c' = .ok v)
+
+private theorem evalCall_clone_fwd_step {P P' : Program} {origOf : Array FunId}
+    (hProg : checkCloneProgramExact P P' origOf = true)
+    {k : Nat} (ih : SimCloneFwdIH P P' origOf k)
+    {f f' : FunId} {vs : List Val} {v : Val}
+    (hOrig : origOf[f']? = some f)
+    (hDef : (P'.fun? f').isSome = true)
+    (heval : evalCall P k f vs = .ok v) :
+    evalCall P' k f' vs = .ok v := by
+  cases hPf' : P'.fun? f' with
+  | none => simp [hPf'] at hDef
+  | some fd' =>
+    obtain ⟨_, _, _, _, _, hfunSpec⟩ := checkCloneProgramExact_spec hProg
+    obtain ⟨f0, fd, hOrig0, hPf, hcf⟩ := hfunSpec f' fd' hPf'
+    rw [hOrig, Option.some.injEq] at hOrig0
+    subst hOrig0
+    unfold checkCloneFunExact at hcf
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcf
+    obtain ⟨⟨hpEq, hbody⟩, hcalls⟩ := hcf
+    rw [evalCall_of P k hPf] at heval
+    rw [evalCall_of P' k hPf']
+    unfold callFun at heval ⊢
+    rw [← hpEq]
+    split at heval
+    · rename_i hlen
+      simp only [hlen, ↓reduceIte]
+      cases k with
+      | zero => simp [later] at heval
+      | succ j =>
+        simp only [later] at heval ⊢
+        exact (ih j (by omega)).2 _ [] [] fd.body fd'.body v hbody hcalls .nil heval
+    · cases heval
+
+private theorem evalAlts_clone_exact_fwd {P P' : Program} {origOf : Array FunId}
+    {k : Nat} {ρ : Env} {J' J : List JEntry} :
+    ∀ {alts alts' : List Alt} {d d' : Option Code} {key : CtorKey} {v : Val},
+      (∀ (b b' : Code) (w : Val),
+        b'.size < Code.altsSize alts' + Code.optSize d' + 2 →
+        checkCloneCodeExact origOf b b' = true →
+        checkCallsDefined P' b' = true →
+        eval P k ρ J b = .ok w →
+        eval P' k ρ J' b' = .ok w) →
+      checkCloneAltsExact origOf alts alts' = true →
+      checkCloneOptExact origOf d d' = true →
+      checkCallsDefinedAlts P' alts' = true →
+      checkCallsDefinedOpt P' d' = true →
+      evalAlts P k ρ J key alts d = .ok v →
+      evalAlts P' k ρ J' key alts' d' = .ok v
+  | [], [], d, d', key, v, hEval, _, hd, _, hdd, hev => by
+    cases d <;> cases d'
+    · rw [evalAlts_nil] at hev; cases hev
+    · simp [checkCloneOptExact] at hd
+    · simp [checkCloneOptExact] at hd
+    · rename_i c c'
+      simp only [checkCloneOptExact] at hd
+      simp only [checkCallsDefinedOpt] at hdd
+      rw [evalAlts_nil] at hev ⊢
+      exact hEval c c' v (by simp [Code.altsSize, Code.optSize]) hd hdd hev
+  | [], _ :: _, _, _, _, _, _, ha, _, _, _, _ => by simp [checkCloneAltsExact] at ha
+  | _ :: _, [], _, _, _, _, _, ha, _, _, _, _ => by simp [checkCloneAltsExact] at ha
+  | .mk ak ab :: rest, .mk ak' ab' :: rest', d, d', key, v, hEval, ha, hd, hda, hdd, hev => by
+    unfold checkCloneAltsExact at ha
+    unfold checkCallsDefinedAlts at hda
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at ha hda
+    obtain ⟨⟨rfl, hab⟩, hrest⟩ := ha
+    obtain ⟨hdab, hdrest⟩ := hda
+    rw [evalAlts_cons] at hev ⊢
+    split at hev
+    · rename_i heq
+      simp only [heq, ↓reduceIte]
+      exact hEval ab ab' v (by simp [Code.altsSize]; omega) hab hdab hev
+    · rename_i hne
+      simp only [hne, ↓reduceIte]
+      exact evalAlts_clone_exact_fwd
+        (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+        hrest hd hdrest hdd hev
+
+private theorem eval_clone_fwd_step {P P' : Program} {origOf : Array FunId}
+    (hProg : checkCloneProgramExact P P' origOf = true)
+    {k : Nat} (ih : SimCloneFwdIH P P' origOf k) :
+    ∀ (ρ : Env) (J' J : List JEntry) (c c' : Code) (v : Val),
+      checkCloneCodeExact origOf c c' = true →
+      checkCallsDefined P' c' = true →
+      JStackCloneExact P' origOf J' J →
+      eval P k ρ J c = .ok v →
+      eval P' k ρ J' c' = .ok v
+  | ρ, J', J, c, .bind x' r' rest', v, hchk, hdef, hJ, heval => by
+      obtain ⟨hknown, hctors, _, _, _, _⟩ := checkCloneProgramExact_spec hProg
+      cases c with
+      | bind x r rest =>
+        unfold checkCloneCodeExact at hchk
+        unfold checkCallsDefined at hdef
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hchk hdef
+        obtain ⟨⟨rfl, hr⟩, hrest⟩ := hchk
+        obtain ⟨hdefR, hdefRest⟩ := hdef
+        cases r <;> cases r' <;> simp only [checkCloneRhs, decide_eq_true_eq, Bool.false_eq_true] at hr
+        · subst hr
+          rw [eval_bindRhs P k ρ J x _ rest (fun _ _ h => by cases h)] at heval
+          rw [eval_bindRhs P' k ρ J' x _ rest' (fun _ _ h => by cases h)]
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv heval
+          rw [evalRhs_eq_of_known_ctors hknown hctors, hval]
+          simp only [Result.bind_ok]
+          exact eval_clone_fwd_step hProg ih (ρ.insert x val) J' J rest rest' v hrest hdefRest hJ hcont
+        · obtain ⟨rfl, rfl⟩ := hr
+          rw [eval_bindRhs P k ρ J x _ rest (fun _ _ h => by cases h)] at heval
+          rw [eval_bindRhs P' k ρ J' x _ rest' (fun _ _ h => by cases h)]
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv heval
+          rw [evalRhs_eq_of_known_ctors hknown hctors, hval]
+          simp only [Result.bind_ok]
+          exact eval_clone_fwd_step hProg ih (ρ.insert x val) J' J rest rest' v hrest hdefRest hJ hcont
+        · obtain ⟨rfl, rfl, rfl⟩ := hr
+          rw [eval_bindRhs P k ρ J x _ rest (fun _ _ h => by cases h)] at heval
+          rw [eval_bindRhs P' k ρ J' x _ rest' (fun _ _ h => by cases h)]
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv heval
+          rw [evalRhs_eq_of_known_ctors hknown hctors, hval]
+          simp only [Result.bind_ok]
+          exact eval_clone_fwd_step hProg ih (ρ.insert x val) J' J rest rest' v hrest hdefRest hJ hcont
+        · obtain ⟨rfl, rfl⟩ := hr
+          rw [eval_bindRhs P k ρ J x _ rest (fun _ _ h => by cases h)] at heval
+          rw [eval_bindRhs P' k ρ J' x _ rest' (fun _ _ h => by cases h)]
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv heval
+          rw [evalRhs_eq_of_known_ctors hknown hctors, hval]
+          simp only [Result.bind_ok]
+          exact eval_clone_fwd_step hProg ih (ρ.insert x val) J' J rest rest' v hrest hdefRest hJ hcont
+        · obtain ⟨rfl, hOrig⟩ := hr
+          rw [eval_bindCall] at heval ⊢
+          obtain ⟨vs, hvsO, hcallCont⟩ := result_bind_ok_inv heval
+          have hvs := result_ofOption_ok_inv hvsO
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv hcallCont
+          rw [hvs]
+          simp only [Result.ofOption, Result.bind_ok,
+            evalCall_clone_fwd_step hProg ih hOrig hdefR hval]
+          exact eval_clone_fwd_step hProg ih (ρ.insert x val) J' J rest rest' v hrest hdefRest hJ hcont
+      | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkCloneCodeExact] at hchk
+  | ρ, J', J, c, .jp j' ps' r' b' rest', v, hchk, hdef, hJ, heval => by
+      cases c with
+      | jp j ps r b rest =>
+        unfold checkCloneCodeExact at hchk
+        unfold checkCallsDefined at hdef
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hchk hdef
+        obtain ⟨⟨⟨rfl, rfl, rfl⟩, hb⟩, hrest⟩ := hchk
+        obtain ⟨hdefB, hdefRest⟩ := hdef
+        rw [eval_jp] at heval ⊢
+        exact eval_clone_fwd_step hProg ih ρ
+          ({ id := j, charged := false, env := ρ, params := ps, body := b', isRec := r } :: J')
+          ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := r } :: J)
+          rest rest' v hrest hdefRest (.cons rfl rfl rfl rfl rfl hb hdefB hJ) heval
+      | bind _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkCloneCodeExact] at hchk
+  | ρ, J', J, c, .case x' alts' d', v, hchk, hdef, hJ, heval => by
+      obtain ⟨hknown, _, _, _, _, _⟩ := checkCloneProgramExact_spec hProg
+      cases c with
+      | case x alts d =>
+        unfold checkCloneCodeExact at hchk
+        unfold checkCallsDefined at hdef
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hchk hdef
+        obtain ⟨⟨rfl, ha⟩, hd⟩ := hchk
+        obtain ⟨hda, hdd⟩ := hdef
+        rw [eval_case] at heval ⊢
+        obtain ⟨xv, hxO, hev1⟩ := result_bind_ok_inv heval
+        have hx := result_ofOption_ok_inv hxO
+        rw [hx]
+        simp only [Result.ofOption, Result.bind_ok, hknown]
+        cases hct : xv.asCtor P.known with
+        | none => simp [hct] at hev1
+        | some pair =>
+          rcases pair with ⟨key, _⟩
+          simp only [hct] at hev1 ⊢
+          exact evalAlts_clone_exact_fwd
+            (fun b b' w hsz hb hdb hevB => by
+              have hbDec : b'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                simp only [Code.size]; omega
+              exact eval_clone_fwd_step hProg ih ρ J' J b b' w hb hdb hJ hevB)
+            ha hd hda hdd hev1
+      | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkCloneCodeExact] at hchk
+  | ρ, J', J, c, .jmp j' as', v, hchk, _, hJ, heval => by
+      cases c with
+      | jmp j as =>
+        unfold checkCloneCodeExact at hchk
+        simp only [decide_eq_true_eq] at hchk
+        obtain ⟨rfl, rfl⟩ := hchk
+        rw [eval_jmp] at heval
+        obtain ⟨⟨e, rest⟩, hluO, hev1⟩ := result_bind_ok_inv heval
+        have hlu := result_ofOption_ok_inv hluO
+        obtain ⟨vs, hvsO, hev2⟩ := result_bind_ok_inv hev1
+        have hvs := result_ofOption_ok_inv hvsO
+        obtain ⟨e', rest', hlu', hid, hch, hps, hrec, henv, hbody, hdefB, hrestRel⟩ :=
+          lookupJ_clone_exact_fwd hJ hlu
+        rw [eval_jmp_of P' k ρ J' hlu' hvs]
+        unfold jumpTo at hev2 ⊢
+        rw [hps, hch, henv]
+        split at hev2
+        · rename_i hlen
+          simp only [hlen, ↓reduceIte]
+          have hAfter : JStackCloneExact P' origOf (e'.after rest') (e.after rest) := by
+            unfold JEntry.after
+            rw [hrec]
+            split
+            · exact .cons hid rfl hps rfl henv hbody hdefB hrestRel
+            · exact hrestRel
+          cases hce : e.charged with
+          | true =>
+            rw [hce] at hev2
+            simp only [↓reduceIte] at hev2 ⊢
+            cases k with
+            | zero => simp [later] at hev2
+            | succ k' =>
+              simp only [later] at hev2 ⊢
+              exact (ih k' (by omega)).2 _ _ _ e.body e'.body v hbody hdefB hAfter hev2
+          | false =>
+            rw [hce] at hev2
+            simp only [Bool.false_eq_true, ↓reduceIte] at hev2 ⊢
+            have hw : e'.body.size + jweight (e'.after rest') < Code.size (.jmp j as) + jweight J' := by
+              have hlw := lookupJ_weight j hlu'
+              rw [JEntry.jweight_after]
+              simp only [Code.size, JEntry.weight, hch, hce, Bool.false_eq_true, ↓reduceIte] at hlw ⊢
+              omega
+            exact eval_clone_fwd_step hProg ih _ _ _ e.body e'.body v hbody hdefB hAfter hev2
+        · cases hev2
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkCloneCodeExact] at hchk
+  | ρ, J', J, c, .ret a', v, hchk, _, _, heval => by
+      cases c with
+      | ret a =>
+        unfold checkCloneCodeExact at hchk
+        simp only [decide_eq_true_eq] at hchk; subst hchk
+        rw [eval_ret] at heval ⊢; exact heval
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | tcall _ _ | trap =>
+        simp [checkCloneCodeExact] at hchk
+  | ρ, J', J, c, .tcall f' as', v, hchk, hdef, _, heval => by
+      cases c with
+      | tcall f as =>
+        unfold checkCloneCodeExact at hchk
+        unfold checkCallsDefined at hdef
+        simp only [decide_eq_true_eq] at hchk
+        obtain ⟨rfl, hOrig⟩ := hchk
+        rw [eval_tcall] at heval ⊢
+        obtain ⟨vs, hvsO, hcall⟩ := result_bind_ok_inv heval
+        have hvs := result_ofOption_ok_inv hvsO
+        rw [hvs]
+        simp only [Result.ofOption, Result.bind_ok]
+        exact evalCall_clone_fwd_step hProg ih hOrig hdef hcall
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | trap =>
+        simp [checkCloneCodeExact] at hchk
+  | _, _, _, c, .trap, _, hchk, _, _, heval => by
+      cases c with
+      | trap => rw [eval_trap] at heval; cases heval
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ =>
+        simp [checkCloneCodeExact] at hchk
+termination_by _ J' _ _ c' _ _ _ _ _ => c'.size + jweight J'
+decreasing_by
+  all_goals first
+    | exact hw
+    | exact hbDec
+    | (simp only [Code.size]; omega)
+    | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
+
+private theorem sim_clone_fwd_strong {P P' : Program} {origOf : Array FunId}
+    (hProg : checkCloneProgramExact P P' origOf = true) :
+    ∀ k, SimCloneFwdIH P P' origOf k := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+    intro j hjk
+    have ihJ : SimCloneFwdIH P P' origOf j := ih j hjk
+    exact ⟨fun _ _ _ _ hOrig hDef hev => evalCall_clone_fwd_step hProg ihJ hOrig hDef hev,
+           fun ρ J' J c c' v hchk hdef hJ hev =>
+             eval_clone_fwd_step hProg ihJ ρ J' J c c' v hchk hdef hJ hev⟩
+
+/-- **Exact Forward Simulation Theorem for Strict Polyvariant Function Cloning**:
+if `checkCloneProgramExact P P' origOf = true`, `origOf[f']? = some f`, and
+`(P'.fun? f').isSome = true`, then every successful call to `f` in `P` is an identical
+call to `f'` in `P'` at the exact same clock `k` and exact same value `v`. -/
+theorem evalCall_polyFunSpecialize_fwd {P P' : Program} {origOf : Array FunId}
+    (hProg : checkCloneProgramExact P P' origOf = true)
+    {k : Nat} {f f' : FunId} {vs : List Val} {v : Val}
+    (hOrig : origOf[f']? = some f)
+    (hDef : (P'.fun? f').isSome = true)
+    (heval : evalCall P k f vs = .ok v) :
+    evalCall P' k f' vs = .ok v :=
+  evalCall_clone_fwd_step hProg (sim_clone_fwd_strong hProg k) hOrig hDef heval
+
+/-- **Exact Bidirectional Export Equivalence for Strict Polyvariant Function Cloning**:
+for every export `e ∈ P.exports`, `P'` and `P` agree identically on all successful calls. -/
+theorem evalCall_polyFunSpecialize_export_iff {P P' : Program} {origOf : Array FunId}
+    (hProg : checkCloneProgramExact P P' origOf = true)
+    {k : Nat} {e : FunId} {vs : List Val} {v : Val}
+    (hexp : e ∈ P.exports) :
+    evalCall P' k e vs = .ok v ↔ evalCall P k e vs = .ok v := by
+  have hBwd := checkCloneProgramExact_implies_checkCloneProgram hProg
+  obtain ⟨hOrig, hDef⟩ := (checkCloneProgramExact_spec hProg).2.2.2.2.1 e hexp
+  exact ⟨evalCall_polyFunSpecialize_export hBwd hexp,
+         evalCall_polyFunSpecialize_fwd hProg hOrig hDef⟩
+
+/-! ## 2c. Certified Constant-Constructor Summary & Dead-Arm Trapping Soundness -/
+
+/-- Post-fixpoint certificate mapping `(f, paramIdx)` to `some ck` when every reachable
+call to `f` is guaranteed to pass a constructor value with key `ck` at position `paramIdx`,
+or `none` for unknown / arbitrary arguments. -/
+abbrev ConstCtorSummary := FunId → Nat → Option CtorKey
+
+/-- Per-variable constructor-key tracking environment (`NatMap` for `O(log n)` lookup). -/
+abbrev CtorTrackEnv := IxCC.Src.NatMap (Option CtorKey)
+
+/-- Look up the tracked constructor key of variable `x` in `env`. -/
+def trackGet (env : CtorTrackEnv) (x : Var) : Option CtorKey :=
+  match env.get? x with
+  | some ok => ok
+  | none => none
+
+/-- Update variable `x` in `env` to track constructor key `ok` (`none` clears tracking). -/
+def trackSet (env : CtorTrackEnv) (x : Var) (ok : Option CtorKey) : CtorTrackEnv :=
+  env.insert x ok
+
+/-- Tracked constructor key of an argument `a` under `env`. -/
+def trackArg (env : CtorTrackEnv) : Arg → Option CtorKey
+  | .var z => trackGet env z
+  | _ => none
+
+/-- Tracked constructor key produced by a right-hand side `r` under `env`. -/
+def trackRhs (env : CtorTrackEnv) : Rhs → Option CtorKey
+  | .arg a => trackArg env a
+  | .ctor ci _ => some ci.key
+  | .proj _ _ _ | .prim _ _ | .call _ _ => none
+
+/-- Seed tracked constructor keys for function `f`'s parameters from `sum`, left-to-right
+in exact lockstep with `Fir.bindAll`. -/
+def bindParamTrack (sum : ConstCtorSummary) (f : FunId) :
+    Nat → CtorTrackEnv → List Var → CtorTrackEnv
+  | _, env, [] => env
+  | i, env, p :: ps => bindParamTrack sum f (i + 1) (trackSet env p (sum f i)) ps
+
+/-- Clear tracking for join-point parameters `ps` (which receive arbitrary jump arguments),
+left-to-right in exact lockstep with `Fir.bindAll`. -/
+def clearTrack (env : CtorTrackEnv) : List Var → CtorTrackEnv
+  | [] => env
+  | p :: ps => clearTrack (trackSet env p none) ps
+
+/-- Check that every argument `as[j]` satisfies `sum g (i + j)`. -/
+def checkCallArgsSummaryAux (sum : ConstCtorSummary) (env : CtorTrackEnv)
+    (g : FunId) : Nat → List Arg → Bool
+  | _, [] => true
+  | i, a :: rest =>
+    (match sum g i with
+     | none => true
+     | some ck => trackArg env a == some ck) &&
+    checkCallArgsSummaryAux sum env g (i + 1) rest
+
+/-- Check that a call's argument list `as` satisfies `sum g` under `env`. -/
+def checkCallArgsSummary (sum : ConstCtorSummary) (env : CtorTrackEnv)
+    (g : FunId) (as : List Arg) : Bool :=
+  checkCallArgsSummaryAux sum env g 0 as
+
+mutual
+
+/-- Verify that every reachable `.call g as` / `.tcall g as` in `c` passes arguments
+satisfying `sum g` under local constructor-key tracking `env`. -/
+def checkConstCtorCode (sum : ConstCtorSummary) (env : CtorTrackEnv) : Code → Bool
+  | .bind y r k =>
+    (match r with
+     | .call g as => checkCallArgsSummary sum env g as
+     | _ => true) &&
+    checkConstCtorCode sum (trackSet env y (trackRhs env r)) k
+  | .jp _ ps _ b k =>
+    checkConstCtorCode sum (clearTrack env ps) b &&
+    checkConstCtorCode sum env k
+  | .jmp _ _ => true
+  | .case x alts d =>
+    match trackGet env x with
+    | some ck => checkConstCtorMatchAlts sum env ck alts d
+    | none => checkConstCtorAlts sum env alts && checkConstCtorOpt sum env d
+  | .ret _ => true
+  | .tcall g as => checkCallArgsSummary sum env g as
+  | .trap => true
+termination_by c => c.size
+decreasing_by
+  all_goals simp only [Code.size]; omega
+
+/-- Under `trackGet env x = some ck`, check only the uniquely reachable matching arm
+(first arm with key `ck`, or the default `d` if no arm has key `ck`). -/
+def checkConstCtorMatchAlts (sum : ConstCtorSummary) (env : CtorTrackEnv) (ck : CtorKey) :
+    List Alt → Option Code → Bool
+  | [], none => true
+  | [], some c => checkConstCtorCode sum env c
+  | .mk k b :: rest, d =>
+    if k == ck then checkConstCtorCode sum env b
+    else checkConstCtorMatchAlts sum env ck rest d
+termination_by alts d => Code.altsSize alts + Code.optSize d + 1
+decreasing_by
+  all_goals simp only [Code.altsSize, Code.optSize]
+  all_goals first
+    | omega
+    | (have := Code.size_pos b; omega)
+
+def checkConstCtorAlts (sum : ConstCtorSummary) (env : CtorTrackEnv) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => checkConstCtorCode sum env b && checkConstCtorAlts sum env rest
+termination_by alts => Code.altsSize alts + 1
+decreasing_by
+  all_goals simp only [Code.altsSize]
+  all_goals have := Code.size_pos b; omega
+
+def checkConstCtorOpt (sum : ConstCtorSummary) (env : CtorTrackEnv) : Option Code → Bool
+  | none => true
+  | some c => checkConstCtorCode sum env c
+termination_by d => Code.optSize d + 1
+decreasing_by
+  simp only [Code.optSize]; omega
+
+end
+
+/-- Decidable post-fixpoint certificate checker for `ConstCtorSummary`:
+1. Every export `e ∈ P.exports` has summary `none` on all parameters (arbitrary external inputs).
+2. In every function `f` of `P`, every reachable call `.call g as` / `.tcall g as` satisfies
+   `sum g` under local constructor-key tracking seeded from `sum f`. -/
+def checkConstCtorSummary (P : Program) (sum : ConstCtorSummary) : Bool :=
+  P.exports.all (fun e =>
+    match P.fun? e with
+    | some fd => (List.range fd.params.length).all fun i => (sum e i).isNone
+    | none => true) &&
+  P.funs.toList.all fun (f, fd) =>
+    checkConstCtorCode sum (bindParamTrack sum f 0 .leaf (fd.params.map Prod.fst)) fd.body
+
+private def isTrap : Code → Bool
+  | .trap => true
+  | _ => false
+
+private theorem isTrap_eq_true {c : Code} (h : isTrap c = true) : c = .trap := by
+  cases c <;> simp [isTrap] at h ⊢
+
+mutual
+
+/-- Verify that `c'` equals `c` except possibly replacing unreachable `case x` arms
+(arms with key `k ≠ ck`, duplicate arms after the first `ck`, or the default when `ck`
+matched) by `.trap` ONLY when `x` is tracked in `env` as having constructor key `ck`. -/
+def checkTrapDeadArmsCode (env : CtorTrackEnv) : Code → Code → Bool
+  | .bind y r k, .bind y' r' k' =>
+    decide (y = y' ∧ r = r') &&
+    checkTrapDeadArmsCode (trackSet env y (trackRhs env r)) k k'
+  | .jp j ps isRec b k, .jp j' ps' isRec' b' k' =>
+    decide (j = j' ∧ ps = ps' ∧ isRec = isRec') &&
+    checkTrapDeadArmsCode (clearTrack env ps) b b' &&
+    checkTrapDeadArmsCode env k k'
+  | .jmp j as, .jmp j' as' => decide (j = j' ∧ as = as')
+  | .case x alts d, .case x' alts' d' =>
+    if x == x' then
+      match trackGet env x with
+      | some ck => checkTrapDeadArmsMatchAlts env ck false alts alts' d d'
+      | none => checkTrapDeadArmsAlts env alts alts' && checkTrapDeadArmsOpt env d d'
+    else false
+  | .ret a, .ret a' => decide (a = a')
+  | .tcall g as, .tcall g' as' => decide (g = g' ∧ as = as')
+  | .trap, .trap => true
+  | _, _ => false
+termination_by _ c' => c'.size
+decreasing_by
+  all_goals simp only [Code.size]; omega
+
+def checkTrapDeadArmsMatchAlts (env : CtorTrackEnv) (ck : CtorKey) (matched : Bool) :
+    List Alt → List Alt → Option Code → Option Code → Bool
+  | [], [], d, d' =>
+    match d, d' with
+    | none, none => true
+    | some c, some c' => (matched && isTrap c') || checkTrapDeadArmsCode env c c'
+    | _, _ => false
+  | .mk k b :: rest, .mk k' b' :: rest', d, d' =>
+    if k == k' then
+      if !matched && k == ck then
+        checkTrapDeadArmsCode env b b' &&
+        checkTrapDeadArmsMatchAlts env ck true rest rest' d d'
+      else
+        (isTrap b' || checkTrapDeadArmsCode env b b') &&
+        checkTrapDeadArmsMatchAlts env ck matched rest rest' d d'
+    else false
+  | _, _, _, _ => false
+termination_by _ alts' _ d' => Code.altsSize alts' + Code.optSize d' + 1
+decreasing_by
+  all_goals simp only [Code.altsSize, Code.optSize]
+  all_goals first
+    | omega
+    | (have := Code.size_pos b'; omega)
+
+def checkTrapDeadArmsAlts (env : CtorTrackEnv) : List Alt → List Alt → Bool
+  | [], [] => true
+  | .mk k b :: rest, .mk k' b' :: rest' =>
+    decide (k = k') && checkTrapDeadArmsCode env b b' && checkTrapDeadArmsAlts env rest rest'
+  | _, _ => false
+termination_by _ alts' => Code.altsSize alts' + 1
+decreasing_by
+  all_goals simp only [Code.altsSize]
+  all_goals have := Code.size_pos b'; omega
+
+def checkTrapDeadArmsOpt (env : CtorTrackEnv) : Option Code → Option Code → Bool
+  | none, none => true
+  | some c, some c' => checkTrapDeadArmsCode env c c'
+  | _, _ => false
+termination_by _ d' => Code.optSize d' + 1
+decreasing_by
+  simp only [Code.optSize]; omega
+
+end
+
+/-- Check that `fd'` is a valid dead-arm trapping of `fd` for function `f` under `sum`. -/
+def checkTrapDeadArmsFun (sum : ConstCtorSummary) (f : FunId) (fd fd' : Fun) : Bool :=
+  decide (fd.params = fd'.params) &&
+  checkTrapDeadArmsCode (bindParamTrack sum f 0 .leaf (fd.params.map Prod.fst)) fd.body fd'.body
+
+/-- Certified whole-program checker for constant-constructor dead-arm trapping:
+checks `checkConstCtorSummary P sum`, preserves `known`/`ctors`/`exports` and function domain,
+and verifies every function body in `P'` equals `P` except possibly trapping provably dead
+`case` arms under `sum`. -/
+def checkTrapDeadArmsProgram (P P' : Program) (sum : ConstCtorSummary) : Bool :=
+  SplitFastpath.checkKnownEq P'.known P.known &&
+  decide (P'.ctors = P.ctors ∧ P'.exports = P.exports) &&
+  checkConstCtorSummary P sum &&
+  P'.funs.toList.all (fun (f, fd') =>
+    match P.fun? f with
+    | some fd => checkTrapDeadArmsFun sum f fd fd'
+    | none => false) &&
+  P.funs.toList.all fun (f, _) => (P'.fun? f).isSome
+
+theorem checkConstCtorSummary_spec {P : Program} {sum : ConstCtorSummary}
+    (h : checkConstCtorSummary P sum = true) :
+    (∀ e ∈ P.exports, ∀ fd, P.fun? e = some fd → ∀ i < fd.params.length, sum e i = none) ∧
+    (∀ f fd, P.fun? f = some fd →
+      checkConstCtorCode sum (bindParamTrack sum f 0 .leaf (fd.params.map Prod.fst)) fd.body = true) := by
+  unfold checkConstCtorSummary at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hexp, hall⟩ := h
+  refine ⟨fun e he fd hPf i hi => ?_, fun f fd hPf => ?_⟩
+  · have he' := hexp e he
+    simp only [hPf, List.all_eq_true] at he'
+    have hnone := he' i (List.mem_range.mpr hi)
+    cases hsi : sum e i with
+    | none => rfl
+    | some _ => simp [hsi] at hnone
+  · exact hall (f, fd) (IxCC.Src.NatMap.mem_toList hPf)
+
+theorem checkTrapDeadArmsProgram_spec {P P' : Program} {sum : ConstCtorSummary}
+    (h : checkTrapDeadArmsProgram P P' sum = true) :
+    P'.known = P.known ∧
+    P'.ctors = P.ctors ∧
+    P'.exports = P.exports ∧
+    checkConstCtorSummary P sum = true ∧
+    (∀ f fd', P'.fun? f = some fd' → ∃ fd, P.fun? f = some fd ∧ checkTrapDeadArmsFun sum f fd fd' = true) ∧
+    (∀ f fd, P.fun? f = some fd → ∃ fd', P'.fun? f = some fd' ∧ checkTrapDeadArmsFun sum f fd fd' = true) := by
+  unfold checkTrapDeadArmsProgram at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨hk, hc, he⟩, hsum⟩, hall'⟩, hallP⟩ := h
+  have hbwd : ∀ f fd', P'.fun? f = some fd' →
+      ∃ fd, P.fun? f = some fd ∧ checkTrapDeadArmsFun sum f fd fd' = true := by
+    intro f fd' hPf'
+    have hf := hall' (f, fd') (IxCC.Src.NatMap.mem_toList hPf')
+    cases hPf : P.fun? f with
+    | none => simp [hPf] at hf
+    | some fd =>
+      simp only [hPf] at hf
+      exact ⟨fd, rfl, hf⟩
+  refine ⟨SplitFastpath.checkKnownEq_eq hk, hc, he, hsum, hbwd, fun f fd hPf => ?_⟩
+  have hisSome := hallP (f, fd) (IxCC.Src.NatMap.mem_toList hPf)
+  cases hPf' : P'.fun? f with
+  | none => simp [hPf'] at hisSome
+  | some fd' =>
+    obtain ⟨fd0, hPf0, hcf⟩ := hbwd f fd' hPf'
+    rw [hPf, Option.some.injEq] at hPf0
+    subst hPf0
+    exact ⟨fd', rfl, hcf⟩
+
+/-- Semantic predicate: value `v` is a constructor with key `ck` under `K`. -/
+def ValHasCtorKey (K : Lam.Known) (v : Val) (ck : CtorKey) : Prop :=
+  ∃ fs, v.asCtor K = some (ck, fs)
+
+/-- Semantic predicate: call arguments `vs` to function `f` satisfy `sum f`. -/
+def ArgsMatchSummary (K : Lam.Known) (sum : ConstCtorSummary) (f : FunId) (vs : List Val) : Prop :=
+  ∀ (i : Nat) (v : Val) (ck : CtorKey),
+    vs[i]? = some v → sum f i = some ck → ValHasCtorKey K v ck
+
+/-- Semantic invariant relating a runtime environment `ρ` to a tracked environment `env`. -/
+def EnvMatchesTrack (K : Lam.Known) (ρ : Env) (env : CtorTrackEnv) : Prop :=
+  ∀ x ck, trackGet env x = some ck →
+    ∃ v fs, ρ.get? x = some v ∧ v.asCtor K = some (ck, fs)
+
+private theorem trackGet_set (env : CtorTrackEnv) (x : Var) (ok : Option CtorKey) (y : Var) :
+    trackGet (trackSet env x ok) y = if y = x then ok else trackGet env y := by
+  by_cases h : y = x <;> simp [trackGet, trackSet, IxCC.Src.NatMap.get?_insert, h]
+
+private theorem envMatchesTrack_leaf (K : Lam.Known) :
+    EnvMatchesTrack K .leaf .leaf := by
+  intro x ck h
+  simp [trackGet, IxCC.Src.NatMap.get?] at h
+
+private theorem envMatchesTrack_set {K : Lam.Known} {ρ : Env} {env : CtorTrackEnv}
+    (htrack : EnvMatchesTrack K ρ env) (x : Var) (val : Val) (ok : Option CtorKey)
+    (hok : ∀ ck, ok = some ck → ValHasCtorKey K val ck) :
+    EnvMatchesTrack K (ρ.insert x val) (trackSet env x ok) := by
+  intro y ck hy
+  rw [trackGet_set] at hy
+  by_cases heq : y = x
+  · subst heq
+    simp only [↓reduceIte] at hy
+    obtain ⟨fs, hct⟩ := hok ck hy
+    exact ⟨val, fs, IxCC.Src.NatMap.get?_insert_self ρ y val, hct⟩
+  · simp only [heq, ↓reduceIte] at hy
+    obtain ⟨v, fs, hv, hct⟩ := htrack y ck hy
+    exact ⟨v, fs, by rw [IxCC.Src.NatMap.get?_insert_ne ρ val heq]; exact hv, hct⟩
+
+private theorem envMatchesTrack_bindAll_params {K : Lam.Known} {sum : ConstCtorSummary}
+    {f : FunId} :
+    ∀ {i : Nat} {ρ : Env} {env : CtorTrackEnv} {ps : List Var} {vs : List Val},
+      EnvMatchesTrack K ρ env →
+      vs.length = ps.length →
+      (∀ j v ck, vs[j]? = some v → sum f (i + j) = some ck → ValHasCtorKey K v ck) →
+      EnvMatchesTrack K (bindAll ρ ps vs) (bindParamTrack sum f i env ps)
+  | _, _, _, [], [], htrack, _, _ => htrack
+  | _, _, _, [], _ :: _, _, hlen, _ => by simp at hlen
+  | _, _, _, _ :: _, [], _, hlen, _ => by simp at hlen
+  | i, ρ, env, p :: ps, v :: vs, htrack, hlen, hargs => by
+    simp only [List.length_cons, Nat.succ.injEq] at hlen
+    unfold bindAll bindParamTrack
+    have hp : EnvMatchesTrack K (ρ.insert p v) (trackSet env p (sum f i)) :=
+      envMatchesTrack_set htrack p v (sum f i) fun ck hck =>
+        hargs 0 v ck (by simp) (by simpa using hck)
+    exact envMatchesTrack_bindAll_params hp hlen fun j w ck hw hsum =>
+      hargs (j + 1) w ck (by simpa using hw) (by
+        have : i + (j + 1) = i + 1 + j := by omega
+        rw [this]; exact hsum)
+
+private theorem envMatchesTrack_bindAll_clear {K : Lam.Known} :
+    ∀ {ρ : Env} {env : CtorTrackEnv} {ps : List Var} {vs : List Val},
+      EnvMatchesTrack K ρ env →
+      vs.length = ps.length →
+      EnvMatchesTrack K (bindAll ρ ps vs) (clearTrack env ps)
+  | _, _, [], [], htrack, _ => htrack
+  | _, _, [], _ :: _, _, hlen => by simp at hlen
+  | _, _, _ :: _, [], _, hlen => by simp at hlen
+  | ρ, env, p :: ps, v :: vs, htrack, hlen => by
+    simp only [List.length_cons, Nat.succ.injEq] at hlen
+    unfold bindAll clearTrack
+    have hp : EnvMatchesTrack K (ρ.insert p v) (trackSet env p none) :=
+      envMatchesTrack_set htrack p v none (fun _ h => by cases h)
+    exact envMatchesTrack_bindAll_clear hp hlen
+
+private theorem trackRhs_sound {P : Program} {ρ : Env} {env : CtorTrackEnv} {r : Rhs} {val : Val}
+    (htrack : EnvMatchesTrack P.known ρ env)
+    (heval : evalRhs P ρ r = .ok val) :
+    ∀ ck, trackRhs env r = some ck → ValHasCtorKey P.known val ck := by
+  intro ck htr
+  cases r with
+  | arg a =>
+    cases a with
+    | var z =>
+      simp only [trackRhs, trackArg] at htr
+      simp only [evalRhs, Arg.eval] at heval
+      have hz := result_ofOption_ok_inv heval
+      obtain ⟨v', fs, hv', hct⟩ := htrack z ck htr
+      rw [hz, Option.some.injEq] at hv'
+      subst hv'
+      exact ⟨fs, hct⟩
+    | lit _ | erased => simp [trackRhs, trackArg] at htr
+  | ctor ci as =>
+    simp only [trackRhs, Option.some.injEq] at htr
+    subst htr
+    simp only [evalRhs] at heval
+    cases hargs : evalArgs ρ as with
+    | none => simp [hargs] at heval
+    | some vs =>
+      simp only [hargs] at heval
+      split at heval
+      · simp only [Result.ok.injEq] at heval
+        subst heval
+        exact ⟨vs, rfl⟩
+      · cases heval
+  | proj _ _ _ | prim _ _ | call _ _ => simp [trackRhs] at htr
+
+private theorem argsMatchSummary_aux {K : Lam.Known} {sum : ConstCtorSummary}
+    {ρ : Env} {env : CtorTrackEnv} {g : FunId}
+    (htrack : EnvMatchesTrack K ρ env) :
+    ∀ {i : Nat} {as : List Arg} {vs : List Val},
+      checkCallArgsSummaryAux sum env g i as = true →
+      evalArgs ρ as = some vs →
+      ∀ j v ck, vs[j]? = some v → sum g (i + j) = some ck → ValHasCtorKey K v ck
+  | _, [], vs, _, hev, j, _, _, hv, _ => by
+    simp only [evalArgs, Option.some.injEq] at hev
+    subst hev
+    simp at hv
+  | i, a :: rest, vs, hchk, hev, j, v, ck, hv, hsum => by
+    unfold evalArgs at hev
+    cases ha : a.eval ρ with
+    | none => simp [ha] at hev
+    | some v0 =>
+      cases hrest : evalArgs ρ rest with
+      | none => simp [ha, hrest] at hev
+      | some vs' =>
+        simp only [ha, hrest, Option.some.injEq] at hev
+        subst hev
+        unfold checkCallArgsSummaryAux at hchk
+        simp only [Bool.and_eq_true] at hchk
+        obtain ⟨hcur, htail⟩ := hchk
+        cases j with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hv
+          subst hv
+          simp only [Nat.add_zero] at hsum
+          rw [hsum] at hcur
+          have hta : trackArg env a = some ck := beq_iff_eq.mp hcur
+          cases a with
+          | var z =>
+            simp only [trackArg] at hta
+            simp only [Arg.eval] at ha
+            obtain ⟨v', fs, hv', hct⟩ := htrack z ck hta
+            rw [ha, Option.some.injEq] at hv'
+            subst hv'
+            exact ⟨fs, hct⟩
+          | lit _ | erased => simp [trackArg] at hta
+        | succ j' =>
+          simp only [List.getElem?_cons_succ] at hv
+          have hsum' : sum g (i + 1 + j') = some ck := by
+            have : i + 1 + j' = i + (j' + 1) := by omega
+            rwa [this]
+          exact argsMatchSummary_aux htrack htail hrest j' v ck hv hsum'
+
+private theorem argsMatchSummary_of_check {K : Lam.Known} {sum : ConstCtorSummary}
+    {ρ : Env} {env : CtorTrackEnv} {g : FunId} {as : List Arg} {vs : List Val}
+    (htrack : EnvMatchesTrack K ρ env)
+    (hchk : checkCallArgsSummary sum env g as = true)
+    (hev : evalArgs ρ as = some vs) :
+    ArgsMatchSummary K sum g vs := by
+  intro j v ck hv hsum
+  exact argsMatchSummary_aux htrack hchk hev j v ck hv (by simpa using hsum)
+
+/-- Join-stack relation for certified dead-arm trapping forward simulation. -/
+inductive JStackTrap (K : Lam.Known) (sum : ConstCtorSummary) :
+    List JEntry → List JEntry → Prop where
+  | nil : JStackTrap K sum [] []
+  | cons {e' e : JEntry} {J' J : List JEntry} {env : CtorTrackEnv}
+      (hid : e'.id = e.id)
+      (hch : e'.charged = e.charged)
+      (hps : e'.params = e.params)
+      (hrec : e'.isRec = e.isRec)
+      (henv : e'.env = e.env)
+      (htrack : EnvMatchesTrack K e.env env)
+      (hsum : checkConstCtorCode sum (clearTrack env e.params) e.body = true)
+      (htrap : checkTrapDeadArmsCode (clearTrack env e.params) e.body e'.body = true)
+      (hrest : JStackTrap K sum J' J) :
+      JStackTrap K sum (e' :: J') (e :: J)
+
+private theorem lookupJ_trap_fwd {K : Lam.Known} {sum : ConstCtorSummary} {j : JoinId} :
+    ∀ {J' J : List JEntry} {e : JEntry} {rest : List JEntry},
+      JStackTrap K sum J' J →
+      lookupJ j J = some (e, rest) →
+      ∃ e' rest' env,
+        lookupJ j J' = some (e', rest') ∧
+        e'.id = e.id ∧ e'.charged = e.charged ∧ e'.params = e.params ∧
+        e'.isRec = e.isRec ∧ e'.env = e.env ∧
+        EnvMatchesTrack K e.env env ∧
+        checkConstCtorCode sum (clearTrack env e.params) e.body = true ∧
+        checkTrapDeadArmsCode (clearTrack env e.params) e.body e'.body = true ∧
+        JStackTrap K sum rest' rest
+  | [], [], _, _, .nil, h => by simp [lookupJ] at h
+  | e' :: J', e :: J, _, _, .cons hid hch hps hrec henv htrack hsum htrap hrest, h => by
+    simp only [lookupJ, hid] at h ⊢
+    by_cases heq : e.id = j
+    · simp only [heq, ↓reduceIte] at h ⊢
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨e', J', _, rfl, hid, hch, hps, hrec, henv, htrack, hsum, htrap, hrest⟩
+    · simp only [heq, ↓reduceIte] at h ⊢
+      exact lookupJ_trap_fwd hrest h
+
+private abbrev SimTrapFwdIH (P P' : Program) (sum : ConstCtorSummary) (k : Nat) : Prop :=
+  ∀ j < k,
+    (∀ f vs v, ArgsMatchSummary P.known sum f vs →
+      evalCall P j f vs = .ok v → evalCall P' j f vs = .ok v) ∧
+    (∀ ρ env J' J c c' v,
+      EnvMatchesTrack P.known ρ env →
+      checkConstCtorCode sum env c = true →
+      checkTrapDeadArmsCode env c c' = true →
+      JStackTrap P.known sum J' J →
+      eval P j ρ J c = .ok v →
+      eval P' j ρ J' c' = .ok v)
+
+private theorem evalCall_trap_fwd_step {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true)
+    {k : Nat} (ih : SimTrapFwdIH P P' sum k)
+    {f : FunId} {vs : List Val} {v : Val}
+    (hArgs : ArgsMatchSummary P.known sum f vs)
+    (heval : evalCall P k f vs = .ok v) :
+    evalCall P' k f vs = .ok v := by
+  rw [evalCall_eq] at heval
+  cases hPf : P.fun? f with
+  | none => rw [hPf] at heval; cases heval
+  | some fd =>
+    rw [hPf] at heval
+    simp only [Result.ofOption, Result.bind_ok, callFun] at heval
+    obtain ⟨_, _, _, hsumP, _, hfwd⟩ := checkTrapDeadArmsProgram_spec hProg
+    obtain ⟨fd', hPf', hcf⟩ := hfwd f fd hPf
+    have hsumBody := (checkConstCtorSummary_spec hsumP).2 f fd hPf
+    unfold checkTrapDeadArmsFun at hcf
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcf
+    obtain ⟨hpEq, hbody⟩ := hcf
+    rw [evalCall_of P' k hPf']
+    unfold callFun
+    rw [← hpEq]
+    split at heval
+    · rename_i hlen
+      simp only [hlen, ↓reduceIte]
+      cases k with
+      | zero => simp [later] at heval
+      | succ j =>
+        simp only [later] at heval ⊢
+        have hlenMap : vs.length = (fd.params.map Prod.fst).length := by
+          simp [hlen]
+        have hTrack : EnvMatchesTrack P.known
+            (bindAll .leaf (fd.params.map Prod.fst) vs)
+            (bindParamTrack sum f 0 .leaf (fd.params.map Prod.fst)) :=
+          envMatchesTrack_bindAll_params (envMatchesTrack_leaf P.known) hlenMap
+            (fun idx w ck hw hsum => hArgs idx w ck hw (by simpa using hsum))
+        exact (ih j (by omega)).2 _ _ [] [] fd.body fd'.body v hTrack hsumBody hbody .nil heval
+    · cases heval
+
+private theorem evalAlts_trap_fwd_rel {P P' : Program} {sum : ConstCtorSummary}
+    {env : CtorTrackEnv} {k : Nat} {ρ : Env} {J' J : List JEntry} :
+    ∀ {alts alts' : List Alt} {d d' : Option Code} {key : CtorKey} {v : Val},
+      (∀ (b b' : Code) (w : Val),
+        b'.size < Code.altsSize alts' + Code.optSize d' + 2 →
+        checkConstCtorCode sum env b = true →
+        checkTrapDeadArmsCode env b b' = true →
+        eval P k ρ J b = .ok w →
+        eval P' k ρ J' b' = .ok w) →
+      checkConstCtorAlts sum env alts = true →
+      checkConstCtorOpt sum env d = true →
+      checkTrapDeadArmsAlts env alts alts' = true →
+      checkTrapDeadArmsOpt env d d' = true →
+      evalAlts P k ρ J key alts d = .ok v →
+      evalAlts P' k ρ J' key alts' d' = .ok v
+  | [], [], d, d', key, v, hEval, _, hsd, _, htd, hev => by
+    cases d <;> cases d'
+    · rw [evalAlts_nil] at hev; cases hev
+    · simp [checkTrapDeadArmsOpt] at htd
+    · simp [checkTrapDeadArmsOpt] at htd
+    · rename_i c c'
+      simp only [checkConstCtorOpt] at hsd
+      simp only [checkTrapDeadArmsOpt] at htd
+      rw [evalAlts_nil] at hev ⊢
+      exact hEval c c' v (by simp [Code.altsSize, Code.optSize]) hsd htd hev
+  | [], _ :: _, _, _, _, _, _, _, _, hta, _, _ => by simp [checkTrapDeadArmsAlts] at hta
+  | _ :: _, [], _, _, _, _, _, _, _, hta, _, _ => by simp [checkTrapDeadArmsAlts] at hta
+  | .mk ak ab :: rest, .mk ak' ab' :: rest', d, d', key, v, hEval, hsa, hsd, hta, htd, hev => by
+    unfold checkConstCtorAlts at hsa
+    unfold checkTrapDeadArmsAlts at hta
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hsa hta
+    obtain ⟨hsab, hsrest⟩ := hsa
+    obtain ⟨⟨rfl, htab⟩, htrest⟩ := hta
+    rw [evalAlts_cons] at hev ⊢
+    split at hev
+    · rename_i heq
+      simp only [heq, ↓reduceIte]
+      exact hEval ab ab' v (by simp [Code.altsSize]; omega) hsab htab hev
+    · rename_i hne
+      simp only [hne, ↓reduceIte]
+      exact evalAlts_trap_fwd_rel
+        (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+        hsrest hsd htrest htd hev
+
+private theorem evalAlts_trap_match_fwd_rel {P P' : Program} {sum : ConstCtorSummary}
+    {env : CtorTrackEnv} {ck : CtorKey} {k : Nat} {ρ : Env} {J' J : List JEntry} :
+    ∀ {alts alts' : List Alt} {d d' : Option Code} {v : Val},
+      (∀ (b b' : Code) (w : Val),
+        b'.size < Code.altsSize alts' + Code.optSize d' + 2 →
+        checkConstCtorCode sum env b = true →
+        checkTrapDeadArmsCode env b b' = true →
+        eval P k ρ J b = .ok w →
+        eval P' k ρ J' b' = .ok w) →
+      checkConstCtorMatchAlts sum env ck alts d = true →
+      checkTrapDeadArmsMatchAlts env ck false alts alts' d d' = true →
+      evalAlts P k ρ J ck alts d = .ok v →
+      evalAlts P' k ρ J' ck alts' d' = .ok v
+  | [], [], d, d', v, hEval, hsm, htm, hev => by
+    cases d <;> cases d'
+    · rw [evalAlts_nil] at hev; cases hev
+    · simp [checkTrapDeadArmsMatchAlts] at htm
+    · simp [checkTrapDeadArmsMatchAlts] at htm
+    · rename_i c c'
+      simp only [checkConstCtorMatchAlts] at hsm
+      simp only [checkTrapDeadArmsMatchAlts, Bool.false_and, Bool.false_or] at htm
+      rw [evalAlts_nil] at hev ⊢
+      exact hEval c c' v (by simp [Code.altsSize, Code.optSize]) hsm htm hev
+  | [], _ :: _, _, _, _, _, _, htm, _ => by simp [checkTrapDeadArmsMatchAlts] at htm
+  | _ :: _, [], _, _, _, _, _, htm, _ => by simp [checkTrapDeadArmsMatchAlts] at htm
+  | .mk ak ab :: rest, .mk ak' ab' :: rest', d, d', v, hEval, hsm, htm, hev => by
+    unfold checkTrapDeadArmsMatchAlts at htm
+    split at htm
+    · rename_i hkEq
+      obtain rfl := beq_iff_eq.mp hkEq
+      unfold checkConstCtorMatchAlts at hsm
+      rw [evalAlts_cons] at hev ⊢
+      by_cases hck : ak = ck
+      · subst hck
+        simp only [↓reduceIte] at hev ⊢
+        simp only [beq_self_eq_true, Bool.not_false, Bool.and_self, ↓reduceIte,
+          Bool.and_eq_true] at hsm htm
+        exact hEval ab ab' v (by simp [Code.altsSize]; omega) hsm htm.1 hev
+      · have hbf : (ak == ck) = false := beq_false_of_ne hck
+        simp only [hck, ↓reduceIte] at hev ⊢
+        simp only [hbf, Bool.not_false, Bool.and_false, Bool.false_eq_true, ↓reduceIte,
+          Bool.and_eq_true] at hsm htm
+        exact evalAlts_trap_match_fwd_rel
+          (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+          hsm htm.2 hev
+    · cases htm
+
+private theorem eval_trap_fwd_step {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true)
+    {k : Nat} (ih : SimTrapFwdIH P P' sum k) :
+    ∀ (ρ : Env) (env : CtorTrackEnv) (J' J : List JEntry) (c c' : Code) (v : Val),
+      EnvMatchesTrack P.known ρ env →
+      checkConstCtorCode sum env c = true →
+      checkTrapDeadArmsCode env c c' = true →
+      JStackTrap P.known sum J' J →
+      eval P k ρ J c = .ok v →
+      eval P' k ρ J' c' = .ok v
+  | ρ, env, J', J, c, .bind x' r' rest', v, htrack, hsum, htrap, hJ, heval => by
+      obtain ⟨hknown, hctors, _, _, _, _⟩ := checkTrapDeadArmsProgram_spec hProg
+      cases c with
+      | bind x r rest =>
+        unfold checkTrapDeadArmsCode at htrap
+        unfold checkConstCtorCode at hsum
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at htrap hsum
+        obtain ⟨⟨rfl, rfl⟩, htrapRest⟩ := htrap
+        obtain ⟨hsumR, hsumRest⟩ := hsum
+        cases r with
+        | call g as =>
+          rw [eval_bindCall] at heval ⊢
+          obtain ⟨vs, hvsO, hcallCont⟩ := result_bind_ok_inv heval
+          have hvs := result_ofOption_ok_inv hvsO
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv hcallCont
+          have hArgs : ArgsMatchSummary P.known sum g vs :=
+            argsMatchSummary_of_check htrack hsumR hvs
+          rw [hvs]
+          simp only [Result.ofOption, Result.bind_ok,
+            evalCall_trap_fwd_step hProg ih hArgs hval]
+          have htrack' : EnvMatchesTrack P.known (ρ.insert x val)
+              (trackSet env x (trackRhs env (.call g as))) :=
+            envMatchesTrack_set htrack x val none (fun _ h => by cases h)
+          exact eval_trap_fwd_step hProg ih (ρ.insert x val) _ J' J rest rest' v
+            htrack' hsumRest htrapRest hJ hcont
+        | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+          rw [eval_bindRhs P k ρ J x _ rest (fun _ _ h => by cases h)] at heval
+          rw [eval_bindRhs P' k ρ J' x _ rest' (fun _ _ h => by cases h)]
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv heval
+          have htrack' : EnvMatchesTrack P.known (ρ.insert x val)
+              (trackSet env x (trackRhs env _)) :=
+            envMatchesTrack_set htrack x val _ (trackRhs_sound htrack hval)
+          rw [evalRhs_eq_of_known_ctors hknown hctors, hval]
+          simp only [Result.bind_ok]
+          exact eval_trap_fwd_step hProg ih (ρ.insert x val) _ J' J rest rest' v
+            htrack' hsumRest htrapRest hJ hcont
+      | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, env, J', J, c, .jp j' ps' r' b' rest', v, htrack, hsum, htrap, hJ, heval => by
+      cases c with
+      | jp j ps r b rest =>
+        unfold checkTrapDeadArmsCode at htrap
+        unfold checkConstCtorCode at hsum
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at htrap hsum
+        obtain ⟨⟨⟨rfl, rfl, rfl⟩, htrapB⟩, htrapRest⟩ := htrap
+        obtain ⟨hsumB, hsumRest⟩ := hsum
+        rw [eval_jp] at heval ⊢
+        exact eval_trap_fwd_step hProg ih ρ env
+          ({ id := j, charged := false, env := ρ, params := ps, body := b', isRec := r } :: J')
+          ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := r } :: J)
+          rest rest' v htrack hsumRest htrapRest
+          (.cons rfl rfl rfl rfl rfl htrack hsumB htrapB hJ) heval
+      | bind _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, env, J', J, c, .case x' alts' d', v, htrack, hsum, htrap, hJ, heval => by
+      obtain ⟨hknown, _, _, _, _, _⟩ := checkTrapDeadArmsProgram_spec hProg
+      cases c with
+      | case x alts d =>
+        unfold checkTrapDeadArmsCode at htrap
+        split at htrap
+        · rename_i hxEq
+          obtain rfl := beq_iff_eq.mp hxEq
+          unfold checkConstCtorCode at hsum
+          rw [eval_case] at heval ⊢
+          obtain ⟨xv, hxO, hev1⟩ := result_bind_ok_inv heval
+          have hx := result_ofOption_ok_inv hxO
+          rw [hx]
+          simp only [Result.ofOption, Result.bind_ok, hknown]
+          cases hct : xv.asCtor P.known with
+          | none => simp [hct] at hev1
+          | some pair =>
+            rcases pair with ⟨key, _⟩
+            simp only [hct] at hev1 ⊢
+            cases htrk : trackGet env x with
+            | none =>
+              simp only [htrk, Bool.and_eq_true] at hsum htrap
+              exact evalAlts_trap_fwd_rel
+                (fun b b' w hsz hs ht hevB => by
+                  have hbDec : b'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                    simp only [Code.size]; omega
+                  exact eval_trap_fwd_step hProg ih ρ env J' J b b' w htrack hs ht hJ hevB)
+                hsum.1 hsum.2 htrap.1 htrap.2 hev1
+            | some ck =>
+              simp only [htrk] at hsum htrap
+              obtain ⟨xv', fs', hxv', hct'⟩ := htrack x ck htrk
+              rw [hx, Option.some.injEq] at hxv'
+              subst hxv'
+              rw [hct, Option.some.injEq, Prod.mk.injEq] at hct'
+              obtain ⟨rfl, _⟩ := hct'
+              exact evalAlts_trap_match_fwd_rel
+                (fun b b' w hsz hs ht hevB => by
+                  have hbDec : b'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                    simp only [Code.size]; omega
+                  exact eval_trap_fwd_step hProg ih ρ env J' J b b' w htrack hs ht hJ hevB)
+                hsum htrap hev1
+        · cases htrap
+      | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, _, J', J, c, .jmp j' as', v, _, _, htrap, hJ, heval => by
+      cases c with
+      | jmp j as =>
+        unfold checkTrapDeadArmsCode at htrap
+        simp only [decide_eq_true_eq] at htrap
+        obtain ⟨rfl, rfl⟩ := htrap
+        rw [eval_jmp] at heval
+        obtain ⟨⟨e, rest⟩, hluO, hev1⟩ := result_bind_ok_inv heval
+        have hlu := result_ofOption_ok_inv hluO
+        obtain ⟨vs, hvsO, hev2⟩ := result_bind_ok_inv hev1
+        have hvs := result_ofOption_ok_inv hvsO
+        obtain ⟨e', rest', envJ, hlu', hid, hch, hps, hrec, henv, htrackJ, hsumB, htrapB, hrestRel⟩ :=
+          lookupJ_trap_fwd hJ hlu
+        rw [eval_jmp_of P' k ρ J' hlu' hvs]
+        unfold jumpTo at hev2 ⊢
+        rw [hps, hch, henv]
+        split at hev2
+        · rename_i hlen
+          simp only [hlen, ↓reduceIte]
+          have htrackAfter : EnvMatchesTrack P.known (bindAll e.env e.params vs) (clearTrack envJ e.params) :=
+            envMatchesTrack_bindAll_clear htrackJ hlen
+          have hAfter : JStackTrap P.known sum (e'.after rest') (e.after rest) := by
+            unfold JEntry.after
+            rw [hrec]
+            split
+            · exact .cons hid rfl hps rfl henv htrackJ hsumB htrapB hrestRel
+            · exact hrestRel
+          cases hce : e.charged with
+          | true =>
+            rw [hce] at hev2
+            simp only [↓reduceIte] at hev2 ⊢
+            cases k with
+            | zero => simp [later] at hev2
+            | succ k' =>
+              simp only [later] at hev2 ⊢
+              exact (ih k' (by omega)).2 _ _ _ _ e.body e'.body v htrackAfter hsumB htrapB hAfter hev2
+          | false =>
+            rw [hce] at hev2
+            simp only [Bool.false_eq_true, ↓reduceIte] at hev2 ⊢
+            have hw : e'.body.size + jweight (e'.after rest') < Code.size (.jmp j as) + jweight J' := by
+              have hlw := lookupJ_weight j hlu'
+              rw [JEntry.jweight_after]
+              simp only [Code.size, JEntry.weight, hch, hce, Bool.false_eq_true, ↓reduceIte] at hlw ⊢
+              omega
+            exact eval_trap_fwd_step hProg ih _ _ _ _ e.body e'.body v htrackAfter hsumB htrapB hAfter hev2
+        · cases hev2
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, _, _, _, c, .ret a', v, _, _, htrap, _, heval => by
+      cases c with
+      | ret a =>
+        unfold checkTrapDeadArmsCode at htrap
+        simp only [decide_eq_true_eq] at htrap; subst htrap
+        rw [eval_ret] at heval ⊢; exact heval
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, env, _, _, c, .tcall g' as', v, htrack, hsum, htrap, _, heval => by
+      cases c with
+      | tcall g as =>
+        unfold checkTrapDeadArmsCode at htrap
+        unfold checkConstCtorCode at hsum
+        simp only [decide_eq_true_eq] at htrap
+        obtain ⟨rfl, rfl⟩ := htrap
+        rw [eval_tcall] at heval ⊢
+        obtain ⟨vs, hvsO, hcall⟩ := result_bind_ok_inv heval
+        have hvs := result_ofOption_ok_inv hvsO
+        have hArgs : ArgsMatchSummary P.known sum g vs :=
+          argsMatchSummary_of_check htrack hsum hvs
+        rw [hvs]
+        simp only [Result.ofOption, Result.bind_ok]
+        exact evalCall_trap_fwd_step hProg ih hArgs hcall
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | _, _, _, _, c, .trap, _, _, _, htrap, _, heval => by
+      cases c with
+      | trap => rw [eval_trap] at heval; cases heval
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ =>
+        simp [checkTrapDeadArmsCode] at htrap
+termination_by _ _ J' _ _ c' _ _ _ _ _ _ => c'.size + jweight J'
+decreasing_by
+  all_goals first
+    | exact hw
+    | exact hbDec
+    | (simp only [Code.size]; omega)
+    | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
+
+private theorem sim_trap_fwd_strong {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true) :
+    ∀ k, SimTrapFwdIH P P' sum k := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+    intro j hjk
+    have ihJ : SimTrapFwdIH P P' sum j := ih j hjk
+    exact ⟨fun _ _ _ hArgs hev => evalCall_trap_fwd_step hProg ihJ hArgs hev,
+           fun ρ env J' J c c' v htr hs ht hJ hev =>
+             eval_trap_fwd_step hProg ihJ ρ env J' J c c' v htr hs ht hJ hev⟩
+
+/-- **Certified Forward Simulation Theorem for Dead-Arm Trapping**:
+under `checkTrapDeadArmsProgram P P' sum = true`, for any call `f` whose arguments `vs`
+satisfy `sum`, every successful evaluation of `P` is an identical evaluation of `P'`
+at the exact same clock `k` and exact same value `v`. -/
+theorem evalCall_trapDeadArms_fwd {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true)
+    {k : Nat} {f : FunId} {vs : List Val} {v : Val}
+    (hArgs : ArgsMatchSummary P.known sum f vs)
+    (heval : evalCall P k f vs = .ok v) :
+    evalCall P' k f vs = .ok v :=
+  evalCall_trap_fwd_step hProg (sim_trap_fwd_strong hProg k) hArgs heval
+
+/-- **Export Forward Simulation Corollary for Dead-Arm Trapping**:
+for any export `e ∈ P.exports`, `sum e i = none` on all parameters, so forward simulation
+holds unconditionally for arbitrary arguments `vs`. -/
+theorem evalCall_trapDeadArms_export_fwd {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true)
+    {k : Nat} {e : FunId} {vs : List Val} {v : Val}
+    (hexp : e ∈ P.exports)
+    (heval : evalCall P k e vs = .ok v) :
+    evalCall P' k e vs = .ok v := by
+  have heval' := heval
+  rw [evalCall_eq] at heval'
+  cases hPf : P.fun? e with
+  | none => rw [hPf] at heval'; cases heval'
+  | some fd =>
+    rw [hPf] at heval'
+    simp only [Result.ofOption, Result.bind_ok, callFun] at heval'
+    split at heval'
+    · rename_i hlen
+      have hsumP := (checkTrapDeadArmsProgram_spec hProg).2.2.2.1
+      have hExpNone := (checkConstCtorSummary_spec hsumP).1 e hexp fd hPf
+      have hArgs : ArgsMatchSummary P.known sum e vs := by
+        intro i vi ck hvi hsi
+        have hi : i < vs.length := (List.getElem?_eq_some_iff.mp hvi).1
+        rw [hlen] at hi
+        rw [hExpNone i hi] at hsi
+        cases hsi
+      exact evalCall_trapDeadArms_fwd hProg hArgs heval
+    · cases heval'
+
+/-! ### Exact Backward Soundness & Bidirectional Export Equivalence for Dead-Arm Trapping -/
+
+/-- Join-stack relation for dead-arm trapping backward soundness (no summary assumption needed). -/
+inductive JStackTrapBwd : List JEntry → List JEntry → Prop where
+  | nil : JStackTrapBwd [] []
+  | cons {e' e : JEntry} {J' J : List JEntry} {env : CtorTrackEnv}
+      (hid : e'.id = e.id)
+      (hch : e'.charged = e.charged)
+      (hps : e'.params = e.params)
+      (hrec : e'.isRec = e.isRec)
+      (henv : e'.env = e.env)
+      (htrap : checkTrapDeadArmsCode env e.body e'.body = true)
+      (hrest : JStackTrapBwd J' J) :
+      JStackTrapBwd (e' :: J') (e :: J)
+
+private theorem lookupJ_trap_bwd {j : JoinId} :
+    ∀ {J' J : List JEntry} {e' : JEntry} {rest' : List JEntry},
+      JStackTrapBwd J' J →
+      lookupJ j J' = some (e', rest') →
+      ∃ e rest env,
+        lookupJ j J = some (e, rest) ∧
+        e'.id = e.id ∧ e'.charged = e.charged ∧ e'.params = e.params ∧
+        e'.isRec = e.isRec ∧ e'.env = e.env ∧
+        checkTrapDeadArmsCode env e.body e'.body = true ∧
+        JStackTrapBwd rest' rest
+  | [], [], _, _, .nil, h => by simp [lookupJ] at h
+  | e' :: J', e :: J, _, _, .cons hid hch hps hrec henv htrap hrest, h => by
+    simp only [lookupJ, hid] at h ⊢
+    by_cases heq : e.id = j
+    · simp only [heq, ↓reduceIte] at h ⊢
+      simp only [Option.some.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨e, J, _, rfl, hid, hch, hps, hrec, henv, htrap, hrest⟩
+    · simp only [heq, ↓reduceIte] at h ⊢
+      exact lookupJ_trap_bwd hrest h
+
+private abbrev SimTrapBwdIH (P P' : Program) (k : Nat) : Prop :=
+  ∀ j < k,
+    (∀ f vs v, evalCall P' j f vs = .ok v → evalCall P j f vs = .ok v) ∧
+    (∀ ρ env J' J c c' v,
+      checkTrapDeadArmsCode env c c' = true →
+      JStackTrapBwd J' J →
+      eval P' j ρ J' c' = .ok v →
+      eval P j ρ J c = .ok v)
+
+private theorem evalCall_trap_bwd_step {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true)
+    {k : Nat} (ih : SimTrapBwdIH P P' k)
+    {f : FunId} {vs : List Val} {v : Val}
+    (heval : evalCall P' k f vs = .ok v) :
+    evalCall P k f vs = .ok v := by
+  rw [evalCall_eq] at heval
+  cases hPf' : P'.fun? f with
+  | none => rw [hPf'] at heval; cases heval
+  | some fd' =>
+    rw [hPf'] at heval
+    simp only [Result.ofOption, Result.bind_ok, callFun] at heval
+    obtain ⟨_, _, _, _, hbwd, _⟩ := checkTrapDeadArmsProgram_spec hProg
+    obtain ⟨fd, hPf, hcf⟩ := hbwd f fd' hPf'
+    unfold checkTrapDeadArmsFun at hcf
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcf
+    obtain ⟨hpEq, hbody⟩ := hcf
+    rw [evalCall_of P k hPf]
+    unfold callFun
+    rw [← hpEq] at heval
+    split at heval
+    · rename_i hlen
+      simp only [hlen, ↓reduceIte]
+      cases k with
+      | zero => simp [later] at heval
+      | succ j =>
+        simp only [later] at heval ⊢
+        exact (ih j (by omega)).2 _ _ [] [] fd.body fd'.body v hbody .nil heval
+    · cases heval
+
+private theorem evalAlts_trap_bwd_rel {P P' : Program} {env : CtorTrackEnv}
+    {k : Nat} {ρ : Env} {J' J : List JEntry} :
+    ∀ {alts alts' : List Alt} {d d' : Option Code} {key : CtorKey} {v : Val},
+      (∀ (b b' : Code) (w : Val),
+        b'.size < Code.altsSize alts' + Code.optSize d' + 2 →
+        checkTrapDeadArmsCode env b b' = true →
+        eval P' k ρ J' b' = .ok w →
+        eval P k ρ J b = .ok w) →
+      checkTrapDeadArmsAlts env alts alts' = true →
+      checkTrapDeadArmsOpt env d d' = true →
+      evalAlts P' k ρ J' key alts' d' = .ok v →
+      evalAlts P k ρ J key alts d = .ok v
+  | [], [], d, d', key, v, hEval, _, htd, hev => by
+    cases d <;> cases d'
+    · rw [evalAlts_nil] at hev; cases hev
+    · simp [checkTrapDeadArmsOpt] at htd
+    · simp [checkTrapDeadArmsOpt] at htd
+    · rename_i c c'
+      simp only [checkTrapDeadArmsOpt] at htd
+      rw [evalAlts_nil] at hev ⊢
+      exact hEval c c' v (by simp [Code.altsSize, Code.optSize]) htd hev
+  | [], _ :: _, _, _, _, _, _, hta, _, _ => by simp [checkTrapDeadArmsAlts] at hta
+  | _ :: _, [], _, _, _, _, _, hta, _, _ => by simp [checkTrapDeadArmsAlts] at hta
+  | .mk ak ab :: rest, .mk ak' ab' :: rest', d, d', key, v, hEval, hta, htd, hev => by
+    unfold checkTrapDeadArmsAlts at hta
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hta
+    obtain ⟨⟨rfl, htab⟩, htrest⟩ := hta
+    rw [evalAlts_cons] at hev ⊢
+    split at hev
+    · rename_i heq
+      simp only [heq, ↓reduceIte]
+      exact hEval ab ab' v (by simp [Code.altsSize]; omega) htab hev
+    · rename_i hne
+      simp only [hne, ↓reduceIte]
+      exact evalAlts_trap_bwd_rel
+        (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+        htrest htd hev
+
+private theorem evalAlts_trap_match_bwd_rel {P P' : Program} {env : CtorTrackEnv}
+    {ck : CtorKey} {k : Nat} {ρ : Env} {J' J : List JEntry} :
+    ∀ {matched : Bool} {alts alts' : List Alt} {d d' : Option Code} {key : CtorKey} {v : Val},
+      (∀ (b b' : Code) (w : Val),
+        b'.size < Code.altsSize alts' + Code.optSize d' + 2 →
+        checkTrapDeadArmsCode env b b' = true →
+        eval P' k ρ J' b' = .ok w →
+        eval P k ρ J b = .ok w) →
+      checkTrapDeadArmsMatchAlts env ck matched alts alts' d d' = true →
+      evalAlts P' k ρ J' key alts' d' = .ok v →
+      evalAlts P k ρ J key alts d = .ok v
+  | _, [], [], d, d', _, v, hEval, hchk, hev => by
+    unfold checkTrapDeadArmsMatchAlts at hchk
+    cases d <;> cases d'
+    · rw [evalAlts_nil] at hev; cases hev
+    · simp at hchk
+    · simp at hchk
+    · rename_i c c'
+      simp only [Bool.or_eq_true, Bool.and_eq_true] at hchk
+      rw [evalAlts_nil] at hev ⊢
+      dsimp only [] at hev ⊢
+      rcases hchk with ⟨_, htr⟩ | hc
+      · rw [isTrap_eq_true htr, eval_trap] at hev; cases hev
+      · exact hEval c c' v (by simp [Code.altsSize, Code.optSize]) hc hev
+  | _, [], _ :: _, _, _, _, _, _, hchk, _ => by simp [checkTrapDeadArmsMatchAlts] at hchk
+  | _, _ :: _, [], _, _, _, _, _, hchk, _ => by simp [checkTrapDeadArmsMatchAlts] at hchk
+  | _, .mk ak ab :: rest, .mk ak' ab' :: rest', d, d', key, v, hEval, hchk, hev => by
+    unfold checkTrapDeadArmsMatchAlts at hchk
+    split at hchk
+    · rename_i hkEq
+      obtain rfl := beq_iff_eq.mp hkEq
+      rw [evalAlts_cons] at hev ⊢
+      split at hchk
+      · simp only [Bool.and_eq_true] at hchk
+        obtain ⟨hab, hrest⟩ := hchk
+        split at hev
+        · rename_i heq
+          simp only [heq, ↓reduceIte]
+          exact hEval ab ab' v (by simp [Code.altsSize]; omega) hab hev
+        · rename_i hne
+          simp only [hne, ↓reduceIte]
+          exact evalAlts_trap_match_bwd_rel
+            (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+            hrest hev
+      · simp only [Bool.and_eq_true, Bool.or_eq_true] at hchk
+        obtain ⟨habOrTrap, hrest⟩ := hchk
+        split at hev
+        · rename_i heq
+          simp only [heq, ↓reduceIte]
+          rcases habOrTrap with htr | hab
+          · rw [isTrap_eq_true htr, eval_trap] at hev; cases hev
+          · exact hEval ab ab' v (by simp [Code.altsSize]; omega) hab hev
+        · rename_i hne
+          simp only [hne, ↓reduceIte]
+          exact evalAlts_trap_match_bwd_rel
+            (fun b b' w hsz => hEval b b' w (by simp [Code.altsSize]; omega))
+            hrest hev
+    · cases hchk
+
+private theorem eval_trap_bwd_step {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true)
+    {k : Nat} (ih : SimTrapBwdIH P P' k) :
+    ∀ (ρ : Env) (env : CtorTrackEnv) (J' J : List JEntry) (c c' : Code) (v : Val),
+      checkTrapDeadArmsCode env c c' = true →
+      JStackTrapBwd J' J →
+      eval P' k ρ J' c' = .ok v →
+      eval P k ρ J c = .ok v
+  | ρ, env, J', J, c, .bind x' r' rest', v, htrap, hJ, heval => by
+      obtain ⟨hknown, hctors, _, _, _, _⟩ := checkTrapDeadArmsProgram_spec hProg
+      cases c with
+      | bind x r rest =>
+        unfold checkTrapDeadArmsCode at htrap
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at htrap
+        obtain ⟨⟨rfl, rfl⟩, htrapRest⟩ := htrap
+        cases r with
+        | call g as =>
+          rw [eval_bindCall] at heval ⊢
+          obtain ⟨vs, hvsO, hcallCont⟩ := result_bind_ok_inv heval
+          have hvs := result_ofOption_ok_inv hvsO
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv hcallCont
+          rw [hvs]
+          simp only [Result.ofOption, Result.bind_ok, evalCall_trap_bwd_step hProg ih hval]
+          exact eval_trap_bwd_step hProg ih (ρ.insert x val) _ J' J rest rest' v htrapRest hJ hcont
+        | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+          rw [eval_bindRhs P' k ρ J' x _ rest' (fun _ _ h => by cases h)] at heval
+          rw [eval_bindRhs P k ρ J x _ rest (fun _ _ h => by cases h)]
+          obtain ⟨val, hval, hcont⟩ := result_bind_ok_inv heval
+          rw [evalRhs_eq_of_known_ctors hknown hctors] at hval
+          rw [hval]
+          simp only [Result.bind_ok]
+          exact eval_trap_bwd_step hProg ih (ρ.insert x val) _ J' J rest rest' v htrapRest hJ hcont
+      | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, env, J', J, c, .jp j' ps' r' b' rest', v, htrap, hJ, heval => by
+      cases c with
+      | jp j ps r b rest =>
+        unfold checkTrapDeadArmsCode at htrap
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at htrap
+        obtain ⟨⟨⟨rfl, rfl, rfl⟩, htrapB⟩, htrapRest⟩ := htrap
+        rw [eval_jp] at heval ⊢
+        exact eval_trap_bwd_step hProg ih ρ env
+          ({ id := j, charged := false, env := ρ, params := ps, body := b', isRec := r } :: J')
+          ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec := r } :: J)
+          rest rest' v htrapRest (.cons rfl rfl rfl rfl rfl htrapB hJ) heval
+      | bind _ _ _ | case _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, env, J', J, c, .case x' alts' d', v, htrap, hJ, heval => by
+      obtain ⟨hknown, _, _, _, _, _⟩ := checkTrapDeadArmsProgram_spec hProg
+      cases c with
+      | case x alts d =>
+        unfold checkTrapDeadArmsCode at htrap
+        split at htrap
+        · rename_i hxEq
+          obtain rfl := beq_iff_eq.mp hxEq
+          rw [eval_case] at heval ⊢
+          obtain ⟨xv, hxO, hev1⟩ := result_bind_ok_inv heval
+          have hx := result_ofOption_ok_inv hxO
+          rw [hx]
+          simp only [Result.ofOption, Result.bind_ok]
+          rw [hknown] at hev1
+          cases hct : xv.asCtor P.known with
+          | none => simp [hct] at hev1
+          | some pair =>
+            rcases pair with ⟨key, _⟩
+            simp only [hct] at hev1
+            cases htrk : trackGet env x with
+            | none =>
+              simp only [htrk, Bool.and_eq_true] at htrap
+              exact evalAlts_trap_bwd_rel
+                (fun b b' w hsz ht hevB => by
+                  have hbDec : b'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                    simp only [Code.size]; omega
+                  exact eval_trap_bwd_step hProg ih ρ env J' J b b' w ht hJ hevB)
+                htrap.1 htrap.2 hev1
+            | some ck =>
+              simp only [htrk] at htrap
+              exact evalAlts_trap_match_bwd_rel
+                (fun b b' w hsz ht hevB => by
+                  have hbDec : b'.size + jweight J' < Code.size (.case x alts' d') + jweight J' := by
+                    simp only [Code.size]; omega
+                  exact eval_trap_bwd_step hProg ih ρ env J' J b b' w ht hJ hevB)
+                htrap hev1
+        · cases htrap
+      | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, _, J', J, c, .jmp j' as', v, htrap, hJ, heval => by
+      cases c with
+      | jmp j as =>
+        unfold checkTrapDeadArmsCode at htrap
+        simp only [decide_eq_true_eq] at htrap
+        obtain ⟨rfl, rfl⟩ := htrap
+        rw [eval_jmp] at heval
+        obtain ⟨⟨e', rest'⟩, hlu'O, hev1⟩ := result_bind_ok_inv heval
+        have hlu' := result_ofOption_ok_inv hlu'O
+        obtain ⟨vs, hvsO, hev2⟩ := result_bind_ok_inv hev1
+        have hvs := result_ofOption_ok_inv hvsO
+        obtain ⟨e, rest, envJ, hlu, hid, hch, hps, hrec, henv, htrapB, hrestRel⟩ :=
+          lookupJ_trap_bwd hJ hlu'
+        rw [eval_jmp_of P k ρ J hlu hvs]
+        unfold jumpTo at hev2 ⊢
+        rw [hps, hch, henv] at hev2
+        split at hev2
+        · rename_i hlen
+          simp only [hlen, ↓reduceIte]
+          have hAfter : JStackTrapBwd (e'.after rest') (e.after rest) := by
+            unfold JEntry.after
+            rw [hrec]
+            split
+            · exact .cons hid rfl hps rfl henv htrapB hrestRel
+            · exact hrestRel
+          cases hce : e.charged with
+          | true =>
+            rw [hce] at hev2
+            simp only [↓reduceIte] at hev2 ⊢
+            cases k with
+            | zero => simp [later] at hev2
+            | succ k' =>
+              simp only [later] at hev2 ⊢
+              exact (ih k' (by omega)).2 _ _ _ _ e.body e'.body v htrapB hAfter hev2
+          | false =>
+            rw [hce] at hev2
+            simp only [Bool.false_eq_true, ↓reduceIte] at hev2 ⊢
+            have hw : e'.body.size + jweight (e'.after rest') < Code.size (.jmp j as) + jweight J' := by
+              have hlw := lookupJ_weight j hlu'
+              rw [JEntry.jweight_after]
+              simp only [Code.size, JEntry.weight, hch, hce, Bool.false_eq_true, ↓reduceIte] at hlw ⊢
+              omega
+            exact eval_trap_bwd_step hProg ih _ _ _ _ e.body e'.body v htrapB hAfter hev2
+        · cases hev2
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | ret _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, _, _, _, c, .ret a', v, htrap, _, heval => by
+      cases c with
+      | ret a =>
+        unfold checkTrapDeadArmsCode at htrap
+        simp only [decide_eq_true_eq] at htrap; subst htrap
+        rw [eval_ret] at heval ⊢; exact heval
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | tcall _ _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | ρ, _, _, _, c, .tcall g' as', v, htrap, _, heval => by
+      cases c with
+      | tcall g as =>
+        unfold checkTrapDeadArmsCode at htrap
+        simp only [decide_eq_true_eq] at htrap
+        obtain ⟨rfl, rfl⟩ := htrap
+        rw [eval_tcall] at heval ⊢
+        obtain ⟨vs, hvsO, hcall⟩ := result_bind_ok_inv heval
+        have hvs := result_ofOption_ok_inv hvsO
+        rw [hvs]
+        simp only [Result.ofOption, Result.bind_ok]
+        exact evalCall_trap_bwd_step hProg ih hcall
+      | bind _ _ _ | jp _ _ _ _ _ | case _ _ _ | jmp _ _ | ret _ | trap =>
+        simp [checkTrapDeadArmsCode] at htrap
+  | _, _, _, _, _, .trap, _, _, _, heval => by
+      rw [eval_trap] at heval; cases heval
+termination_by _ _ J' _ _ c' _ _ _ _ => c'.size + jweight J'
+decreasing_by
+  all_goals first
+    | exact hw
+    | exact hbDec
+    | (simp only [Code.size]; omega)
+    | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
+
+private theorem sim_trap_bwd_strong {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true) :
+    ∀ k, SimTrapBwdIH P P' k := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ih =>
+    intro j hjk
+    have ihJ : SimTrapBwdIH P P' j := ih j hjk
+    exact ⟨fun _ _ _ hev => evalCall_trap_bwd_step hProg ihJ hev,
+           fun ρ env J' J c c' v ht hJ hev =>
+             eval_trap_bwd_step hProg ihJ ρ env J' J c c' v ht hJ hev⟩
+
+/-- **Exact Backward Soundness Theorem for Dead-Arm Trapping**:
+under `checkTrapDeadArmsProgram P P' sum = true`, every successful call in `P'` is an
+identical call in `P` at the exact same clock `k` and value `v`. -/
+theorem evalCall_trapDeadArms_bwd {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true)
+    {k : Nat} {f : FunId} {vs : List Val} {v : Val}
+    (heval : evalCall P' k f vs = .ok v) :
+    evalCall P k f vs = .ok v :=
+  evalCall_trap_bwd_step hProg (sim_trap_bwd_strong hProg k) heval
+
+/-- **Exact Bidirectional Export Equivalence for Dead-Arm Trapping**:
+under `checkTrapDeadArmsProgram P P' sum = true`, every export `e ∈ P.exports` has
+identical successful evaluations in `P'` and `P` for all arguments `vs`. -/
+theorem evalCall_trapDeadArms_export_iff {P P' : Program} {sum : ConstCtorSummary}
+    (hProg : checkTrapDeadArmsProgram P P' sum = true)
+    {k : Nat} {e : FunId} {vs : List Val} {v : Val}
+    (hexp : e ∈ P.exports) :
+    evalCall P' k e vs = .ok v ↔ evalCall P k e vs = .ok v :=
+  ⟨evalCall_trapDeadArms_bwd hProg, evalCall_trapDeadArms_export_fwd hProg hexp⟩
 
 /-! ## 3. Untrusted Polyvariant Specializer & Fail-Closed Runner -/
 
@@ -1961,14 +3788,22 @@ private def specializeCall (P : Program) (m : MonoMeta)
             let clonedFun : Fun := { fdG with key := .spec fdG.key [], body := clonedBody }
             (cfid, retSig, { st2 with funs := st2.funs.insert cfid clonedFun })
 
-/-- Interprocedural constant-nullary-constructor propagation: replaces unreachable `.case`
-arms (such as unused `Mode.meta`/`Mode.source` branches when every reachable caller passes
-`Mode.anon`, even when content-addressing shares the enum ID with `Ordering`/`WDefSafety`)
-with `.trap`, then prunes newly unreachable functions before shape inference and specialization. -/
-private def trapConstCtorCaseArms (P : Program) (protectedFuns : Std.HashSet FunId)
-    (extraRoots : List FunId) : Program × Nat := Id.run do
+/-- Interprocedural constant-nullary-constructor propagation with an explicit fixpoint
+iteration budget `maxIters`: replaces unreachable `.case` arms (such as unused
+`Mode.meta`/`Mode.source` branches when every reachable caller passes `Mode.anon`, even
+when content-addressing shares the enum ID with `Ordering`/`WDefSafety`) with `.trap`,
+then prunes newly unreachable functions before shape inference and specialization.
+Fails closed returning `(P, 0)` if the fixpoint does not converge within `maxIters`
+iterations or if any function id in `P.funs` lies outside `[0, P.size)`.
+All reachable function bodies (including `protectedFuns`) are scanned during the fixpoint
+so call edges inside executing protected functions propagate their constructor argument
+summaries, while protected functions keep return summary `.top` and opaque intrinsic
+bodies are not rewritten. -/
+private def trapConstCtorCaseArmsWithBudget (P : Program) (protectedFuns : Std.HashSet FunId)
+    (extraRoots : List FunId) (maxIters : Nat) : Program × Nat := Id.run do
   let roots := P.exports ++ extraRoots
   if roots.isEmpty then return (P, 0)
+  if P.funs.toList.any (fun (f, _) => f ≥ P.size) then return (P, 0)
   let mut rootSet : Std.HashSet FunId := {}
   for r in roots do
     rootSet := rootSet.insert r
@@ -1994,15 +3829,20 @@ private def trapConstCtorCaseArms (P : Program) (protectedFuns : Std.HashSet Fun
     jps := Array.replicate P.size {}
     changed := false
   }
-  for _ in [0:64] do
+  let mut converged := false
+  for _ in [0:maxIters] do
     st := { st with changed := false }
     for (f, fd) in P.funList do
-      if st.reachable.getD f false && !isOpaqueIntrinsic f then
+      if st.reachable.getD f false then
         let fParams := st.params.getD f #[]
         for ((p, _), idx) in fd.params.zipIdx do
           st := st.joinVar f p (fParams.getD idx .bot)
         st := stepConstCode P f fd.body st
-    if !st.changed then break
+    if !st.changed then
+      converged := true
+      break
+  -- Fail closed on non-convergence: never trap arms from an incomplete fixpoint.
+  if !converged || st.changed then return (P, 0)
   let mut totalTrapped := 0
   let mut funs' : IxCC.Src.NatMap Fun := .leaf
   for (f, fd) in P.funList do
@@ -2016,6 +3856,12 @@ private def trapConstCtorCaseArms (P : Program) (protectedFuns : Std.HashSet Fun
   if totalTrapped == 0 then return (P, 0)
   let PPruned := pruneReachableFuns { P with funs := funs' } extraRoots
   return (PPruned, totalTrapped)
+
+/-- Interprocedural constant-nullary-constructor propagation using a bounded fixpoint
+budget (`max 64 (min 256 (P.size + 1))`), failing closed on non-convergence. -/
+private def trapConstCtorCaseArms (P : Program) (protectedFuns : Std.HashSet FunId)
+    (extraRoots : List FunId) : Program × Nat :=
+  trapConstCtorCaseArmsWithBudget P protectedFuns extraRoots (max 64 (min 256 (P.size + 1)))
 
 /-- Run constant-constructor dead-arm trapping and polyvariant function specialization on `P`
 (trapping unreachable `.case` arms of constant nullary constructors, cloning type-polymorphic
@@ -2231,5 +4077,175 @@ def runPolyFunSpecialize (P : Program) (cfg : IxCC.Fir.ShapeInfer.Config)
     return (P', st.origOf, st.clones)
   else
     return baseRes
+
+/-! ## 4. Regression Guard Tests (`S3-2`) -/
+
+section PolySplitGuardTests
+
+private def testCtorA : CtorInfo :=
+  { key := .src 10, tag := 0, nobj := 0, fieldKinds := [] }
+
+private def testCtorB : CtorInfo :=
+  { key := .src 11, tag := 1, nobj := 0, fieldKinds := [] }
+
+private def testHelperFun : Fun :=
+  { (default : Fun) with
+    params := [(0, .obj)]
+    body := .case 0
+      [.mk (.src 10) (.ret (.lit (.nat 1))),
+       .mk (.src 11) (.ret (.lit (.nat 2)))]
+      none }
+
+private def mkProg (fs : List (FunId × Fun)) (sz : Nat) (exps : List FunId) : Program :=
+  let base : Program := default
+  let m := fs.foldl (init := base.funs) fun acc (f, fd) => acc.insert f fd
+  { base with funs := m, size := sz, exports := exps }
+
+-- 1. Protected-caller chain regression (S3-2): export `0` calls helper `1` with `ctorA`
+--    and calls protected function `2` (in `protectedFuns`, NOT in `exports`), which calls
+--    helper `1` with `ctorB`. `trapConstCtorCaseArms` MUST scan `2`'s body so arm `ctorB`
+--    of `1` is NOT trapped, and `checkConstCtorSummary` MUST reject claiming `1.0 = ctorA`.
+private def testProtectedCallerNotTrapped : Bool :=
+  let fMain : Fun :=
+    { (default : Fun) with
+      params := [(0, .obj)]
+      body :=
+        .bind 1 (.ctor testCtorA [])
+          (.bind 2 (.call 1 [.var 1])
+            (.tcall 2 [.var 0])) }
+  let fProt : Fun :=
+    { (default : Fun) with
+      params := [(0, .obj)]
+      body := .bind 1 (.ctor testCtorB []) (.tcall 1 [.var 1]) }
+  let P := mkProg [(0, fMain), (1, testHelperFun), (2, fProt)] 3 [0]
+  let prot : Std.HashSet FunId := ({} : Std.HashSet FunId).insert 2
+  let (P', cnt) := trapConstCtorCaseArms P prot []
+  let evalOk :=
+    match evalCall P' 10 0 [.lit (.nat 0)] with
+    | .ok (.lit (.nat 2)) => true
+    | _ => false
+  let unsoundSum : ConstCtorSummary := fun f i =>
+    if f == 1 && i == 0 then some (.src 10) else none
+  cnt == 0 && evalOk && !checkConstCtorSummary P unsoundSum
+
+#guard testProtectedCallerNotTrapped
+
+-- 2a. Non-converging chain with tight budget fails closed (returns `(P, 0)`) and never traps live arm.
+private def mkDescendingChainProg (n : Nat) : Program := Id.run do
+  -- `0` is helper matching `ctorA | ctorB`;
+  -- `1` constructs `ctorB` and tail-calls `0`;
+  -- `i` (`2 ≤ i < n - 1`) tail-calls `i - 1`;
+  -- `n - 1` (export) calls `0` with `ctorA` then tail-calls `n - 2`.
+  let f1 : Fun :=
+    { (default : Fun) with
+      params := []
+      body := .bind 0 (.ctor testCtorB []) (.tcall 0 [.var 0]) }
+  let mut fs : List (FunId × Fun) := [(0, testHelperFun), (1, f1)]
+  for i in [2 : n - 1] do
+    let fi : Fun := { (default : Fun) with params := [], body := .tcall (i - 1) [] }
+    fs := (i, fi) :: fs
+  let fMain : Fun :=
+    { (default : Fun) with
+      params := []
+      body :=
+        .bind 0 (.ctor testCtorA [])
+          (.bind 1 (.call 0 [.var 0])
+            (.tcall (n - 2) [])) }
+  fs := (n - 1, fMain) :: fs
+  return mkProg fs n [n - 1]
+
+private def testNonConvergingSmallBudgetFailClosed : Bool :=
+  let P := mkDescendingChainProg 6
+  let (P', cnt) := trapConstCtorCaseArmsWithBudget P {} [] 2
+  let evalOk :=
+    match evalCall P' 20 5 [] with
+    | .ok (.lit (.nat 2)) => true
+    | _ => false
+  cnt == 0 && evalOk
+
+#guard testNonConvergingSmallBudgetFailClosed
+
+-- 2b. Descending chain exceeding default iteration cap (`256`) fails closed in `trapConstCtorCaseArms`.
+private def testNonConvergingDefaultCapFailClosed : Bool :=
+  let P := mkDescendingChainProg 262
+  let (P', cnt) := trapConstCtorCaseArms P {} []
+  let evalOk :=
+    match evalCall P' 300 261 [] with
+    | .ok (.lit (.nat 2)) => true
+    | _ => false
+  cnt == 0 && evalOk
+
+#guard testNonConvergingDefaultCapFailClosed
+
+-- 3. Valid constant-constructor dead-arm trapping passes `checkTrapDeadArmsProgram`,
+--    and `checkConstCtorSummary` rejects non-`none` export parameter summaries.
+private def testValidDeadArmCertified : Bool :=
+  let fMain : Fun :=
+    { (default : Fun) with
+      params := [(0, .obj)]
+      body := .bind 1 (.ctor testCtorA []) (.tcall 1 [.var 1]) }
+  let P := mkProg [(0, fMain), (1, testHelperFun)] 2 [0]
+  let (P', cnt) := trapConstCtorCaseArms P {} []
+  let goodSum : ConstCtorSummary := fun f i =>
+    if f == 1 && i == 0 then some (.src 10) else none
+  let badExportSum : ConstCtorSummary := fun f i =>
+    if f == 0 && i == 0 then some (.src 10) else none
+  cnt == 1 &&
+  checkTrapDeadArmsProgram P P' goodSum &&
+  !checkConstCtorSummary P badExportSum
+
+#guard testValidDeadArmCertified
+
+-- 4. Strict cloning checker `checkCloneProgramExact` accepts valid clones, rejects
+--    arbitrary `.trap` replacement (unlike backward-only `checkCloneProgram`), and rejects
+--    dangling call targets.
+private def testStrictCloneChecker : Bool :=
+  let fMain : Fun := { (default : Fun) with params := [(0, .obj)], body := .tcall 1 [.var 0] }
+  let fHelp : Fun := { (default : Fun) with params := [(0, .obj)], body := .ret (.var 0) }
+  let P := mkProg [(0, fMain), (1, fHelp)] 2 [0]
+  let fMainCloned : Fun := { (default : Fun) with params := [(0, .obj)], body := .tcall 2 [.var 0] }
+  let PClone := mkProg [(0, fMainCloned), (1, fHelp), (2, fHelp)] 3 [0]
+  let origOf : Array FunId := #[0, 1, 1]
+  let fHelpTrap : Fun := { fHelp with body := .trap }
+  let PTrap := mkProg [(0, fMainCloned), (1, fHelp), (2, fHelpTrap)] 3 [0]
+  let PDangling := mkProg [(0, fMainCloned), (1, fHelp)] 3 [0]
+  checkCloneProgramExact P PClone origOf &&
+  checkCloneProgram P PTrap origOf &&
+  !checkCloneProgramExact P PTrap origOf &&
+  !checkCloneProgramExact P PDangling origOf
+
+#guard testStrictCloneChecker
+
+end PolySplitGuardTests
+
+/-! ## 5. Axiom Audit (`#print axioms`) -/
+
+/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.checkCloneProgramExact_implies_checkCloneProgram' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkCloneProgramExact_implies_checkCloneProgram
+
+/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_polyFunSpecialize_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_polyFunSpecialize_fwd
+
+/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_polyFunSpecialize_export_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_polyFunSpecialize_export_iff
+
+/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_trapDeadArms_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_trapDeadArms_fwd
+
+/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_trapDeadArms_bwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_trapDeadArms_bwd
+
+/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_trapDeadArms_export_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_trapDeadArms_export_fwd
+
+/-- info: 'IxCC.AiurBackend.PolyFunSpecialize.evalCall_trapDeadArms_export_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalCall_trapDeadArms_export_iff
 
 end IxCC.AiurBackend.PolyFunSpecialize
