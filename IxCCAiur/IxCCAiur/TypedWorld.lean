@@ -11,7 +11,8 @@ to its linked `TableTier`:
 * `.byte256` — `checkU8ByteTable` (256-row `U8Byte::check` map + tables) and
   `World.checkFunctions`;
 * `.u32` — `World.checkTables`, `checkU32Functions`, and `World.checkFunctions`;
-* `.u64` — `World.checkTables`, `checkU32Functions`, `Gadgets.checkU64Functions`,
+* `.u64` — `World.checkTables`, `checkU32Functions`, `Gadgets.checkU64Functions`
+  (pinning all 17 core `UInt8`/`UInt64` functions plus `UInt64::{from_fields, add, eq}`),
   and `World.checkFunctions`.
 
 Also proves:
@@ -20,7 +21,12 @@ Also proves:
 * `u32LibraryWorld_of_check`: soundness of `checkU32Functions` for `U32LibraryWorld`;
 * `u32Contracts_of_check`: full operational `EvalFn` contracts (`U32LibraryContracts`)
   for the `UInt8` and `UInt32` library operations from `World.checkTables` and
-  `checkU32Functions` over any `Aiur.Library.U32.Compatible F` field.
+  `checkU32Functions` over any `Aiur.Library.U32.Compatible F` field;
+* `typedWorld_u64ExtraContracts_of_check`: direct operational `EvalFn` contracts
+  (`Gadgets.U64ExtraContracts`) for `UInt64::{from_fields, add, eq}` from
+  `checkTypedWorld s lp = true` at tier `.u64`, with negative-control theorems and
+  compile-time Goldilocks `#guard` checks verifying that tampering with any of the
+  three bodies makes both `checkU64Functions` and `checkTypedWorld` return `false`.
 
 Zero `sorry`, zero `admit`, zero `axiom`, zero `native_decide`, zero `bv_decide`. -/
 
@@ -1364,5 +1370,194 @@ theorem u32Contracts_of_check {s : Generic.Source F}
     (hc : U32.Compatible F) (ht : checkTables s = true) (h : checkU32Functions s = true) :
     U32LibraryContracts s.world :=
   U32LibraryContracts.ofLibraryWorld (u32LibraryWorld_of_check s (u8TablesMatch_of_check ht) h) hc
+
+/-! ## `UInt64` Tier Soundness (`UInt64::{from_fields, add, eq}`) & Negative Controls -/
+
+/-- **End-to-end soundness of `checkTypedWorld` for `U64Contracts`** at tier `.u64`. -/
+theorem typedWorld_u64Contracts_of_check (fc : FieldCompatible F)
+    {s : Generic.Source F} {lp : LoweredProgram}
+    (htier : lp.tier = .u64) (h : checkTypedWorld s lp = true) :
+    U64Contracts s.world := by
+  simp only [checkTypedWorld, htier, Bool.and_eq_true] at h
+  exact U64Contracts.ofLibraryWorld
+    (u64LibraryWorld_of_check s (u8TablesMatch_of_check h.1.1.1) h.1.2) fc
+
+/-- **End-to-end soundness of `checkTypedWorld` for `UInt64::{from_fields, add, eq}`**:
+any prepared `Generic.Source F` passing `checkTypedWorld s lp = true` at tier `.u64`
+over a `FieldCompatible F` field satisfies all three extra `UInt64` operational
+contracts (`from_fields`, `from_fields_any`, `add`, `eq`) directly over `EvalFn`. -/
+theorem typedWorld_u64ExtraContracts_of_check (fc : FieldCompatible F)
+    {s : Generic.Source F} {lp : LoweredProgram}
+    (htier : lp.tier = .u64) (h : checkTypedWorld s lp = true) :
+    U64ExtraContracts s.world := by
+  simp only [checkTypedWorld, htier, Bool.and_eq_true] at h
+  exact u64ExtraContracts_of_check fc (u8TablesMatch_of_check h.1.1.1) h.1.2
+
+/-- Direct `UInt64::from_fields` contract from `checkTypedWorld s lp = true` at tier `.u64`. -/
+theorem typedWorld_u64FromFields_of_check {s : Generic.Source F} {lp : LoweredProgram}
+    (htier : lp.tier = .u64) (h : checkTypedWorld s lp = true)
+    {v0 v1 v2 v3 v4 v5 v6 v7 r : SourceValue F} {h0 h' : Heap F}
+    (ev : EvalFn s.world "UInt64::from_fields" [.tuple [v0, v1, v2, v3, v4, v5, v6, v7]] h0 r h') :
+    ∃ b0 b1 b2 b3 b4 b5 b6 b7 : Nat,
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 ∧
+      b4 < 256 ∧ b5 < 256 ∧ b6 < 256 ∧ b7 < 256 ∧
+      v0 = .field (b0 : F) ∧ v1 = .field (b1 : F) ∧
+      v2 = .field (b2 : F) ∧ v3 = .field (b3 : F) ∧
+      v4 = .field (b4 : F) ∧ v5 = .field (b5 : F) ∧
+      v6 = .field (b6 : F) ∧ v7 = .field (b7 : F) ∧
+      r = .tuple [v0, v1, v2, v3, v4, v5, v6, v7] ∧
+      isU64Val (U64.pack b0 b1 b2 b3 b4 b5 b6 b7) r ∧ h' = h0 := by
+  simp only [checkTypedWorld, htier, Bool.and_eq_true] at h
+  exact u64FromFields_of_checkU64Functions (u8TablesMatch_of_check h.1.1.1) h.1.2 ev
+
+/-- Direct `UInt64::add` contract from `checkTypedWorld s lp = true` at tier `.u64`. -/
+theorem typedWorld_u64Add_of_check (fc : FieldCompatible F)
+    {s : Generic.Source F} {lp : LoweredProgram}
+    (htier : lp.tier = .u64) (h : checkTypedWorld s lp = true)
+    {a b : Nat} {wa wb r : SourceValue F} {h0 h' : Heap F}
+    (hwa : isU64Val a wa) (hwb : isU64Val b wb)
+    (ev : EvalFn s.world "UInt64::add" [wa, wb] h0 r h') :
+    ∃ ws, isU64Val ((a + b) % U64.base) ws ∧
+      r = .tuple [ws, .field (((a + b) / U64.base : Nat) : F)] ∧ h' = h0 := by
+  simp only [checkTypedWorld, htier, Bool.and_eq_true] at h
+  exact u64Add_of_checkU64Functions fc (u8TablesMatch_of_check h.1.1.1) h.1.2 hwa hwb ev
+
+/-- Direct `UInt64::eq` contract from `checkTypedWorld s lp = true` at tier `.u64`. -/
+theorem typedWorld_u64Eq_of_check (fc : FieldCompatible F)
+    {s : Generic.Source F} {lp : LoweredProgram}
+    (htier : lp.tier = .u64) (h : checkTypedWorld s lp = true)
+    {a b : Nat} {wa wb r : SourceValue F} {h0 h' : Heap F}
+    (hwa : isU64Val a wa) (hwb : isU64Val b wb)
+    (ev : EvalFn s.world "UInt64::eq" [wa, wb] h0 r h') :
+    r = .field (if a = b then 1 else 0) ∧ h' = h0 := by
+  simp only [checkTypedWorld, htier, Bool.and_eq_true] at h
+  exact u64Eq_of_checkU64Functions fc h.1.2 hwa hwb ev
+
+/-- Negative control: tampering with or omitting `UInt64::from_fields` makes
+`checkTypedWorld` at tier `.u64` return `false`. -/
+theorem checkTypedWorld_false_of_u64FromFields_ne {s : Generic.Source F} {lp : LoweredProgram}
+    (htier : lp.tier = .u64)
+    (h : ∀ f, s.program.findFunction? "UInt64::from_fields" = some f →
+      f.body ≠ u64FromFieldsBody) :
+    checkTypedWorld s lp = false := by
+  simp [checkTypedWorld, htier, checkU64Functions_false_of_fromFields_ne h]
+
+/-- Negative control: tampering with or omitting `UInt64::add` makes
+`checkTypedWorld` at tier `.u64` return `false`. -/
+theorem checkTypedWorld_false_of_u64Add_ne {s : Generic.Source F} {lp : LoweredProgram}
+    (htier : lp.tier = .u64)
+    (h : ∀ f, s.program.findFunction? "UInt64::add" = some f → f.body ≠ u64AddBody) :
+    checkTypedWorld s lp = false := by
+  simp [checkTypedWorld, htier, checkU64Functions_false_of_add_ne h]
+
+/-- Negative control: tampering with or omitting `UInt64::eq` makes
+`checkTypedWorld` at tier `.u64` return `false`. -/
+theorem checkTypedWorld_false_of_u64Eq_ne {s : Generic.Source F} {lp : LoweredProgram}
+    (htier : lp.tier = .u64)
+    (h : ∀ f, s.program.findFunction? "UInt64::eq" = some f → f.body ≠ u64EqBody) :
+    checkTypedWorld s lp = false := by
+  simp [checkTypedWorld, htier, checkU64Functions_false_of_eq_ne h]
+
+omit [Field F] in
+/-- Replace the body of every function named `name` in `s.program.functions` with `newBody`
+(used for compile-time negative-control `#guard` checks). -/
+private def tamperSourceFn (s : Generic.Source F) (name : String)
+    (newBody : Aiur.Generic.Expr F) : Generic.Source F :=
+  { s with
+    program :=
+      { s.program with
+        functions := s.program.functions.map fun f =>
+          if f.name == name then { f with body := newBody } else f } }
+
+/-- Compile-time Goldilocks positive + negative control:
+1. Prepares real `Aiur.Library.U8.templates + U32.declarations + U64.declarations` with a
+   minimal `Prog::main` entry exercising `UInt64::{from_fields, add, eq}` and checks that
+   both `checkU32Functions` and the strengthened `checkU64Functions` return `true`.
+2. Verifies that tampering with `"UInt64::add"`, `"UInt64::from_fields"`, or `"UInt64::eq"`
+   causes BOTH `checkU64Functions` AND `checkTypedWorld` (at tier `.u64`) to return `false`. -/
+def smokeCheckU64Pinning : String :=
+  let smokeEntryMod : Aiur.Modules.Program Nat :=
+    { modules := [{
+        name := "Prog"
+        body := .definitions { program := {
+          functions := [{
+            name := "main"
+            params := [("x", .field)]
+            result := .field
+            isInline := false
+            body :=
+              letE "w" (callE "UInt64::from_fields"
+                [.array [vE "x", litE 0, litE 0, litE 0, litE 0, litE 0, litE 0, litE 0]]) <|
+              letE "s" (.project (callE "UInt64::add" [vE "w", vE "w"]) 0) <|
+              callE "UInt64::eq" [vE "s", vE "w"]
+          }]
+        }}
+      }] }
+  let prog : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F :=
+    (((Aiur.Library.U8.templates.append Aiur.Library.U32.declarations).append
+        Aiur.Library.U64.declarations).append smokeEntryMod).toField _
+  let dummyU64Lp : LoweredProgram :=
+    { program := { functions := [] }
+      tier := .u64
+      exportReps := []
+      demand := {}
+      cert := {} }
+  match Aiur.Modules.prepare prog ["Prog::main"] with
+  | .error e => s!"prepare_error: {e}"
+  | .ok prep =>
+    let s := prep.environment.source
+    let sTamperAdd := tamperSourceFn s "UInt64::add" (.literal (0 : Aiur.Library.U32.Goldilocks.F))
+    let sTamperFF := tamperSourceFn s "UInt64::from_fields" (.literal (0 : Aiur.Library.U32.Goldilocks.F))
+    let sTamperEq := tamperSourceFn s "UInt64::eq" (.literal (0 : Aiur.Library.U32.Goldilocks.F))
+    if !checkU32Functions s then "fail: checkU32Functions"
+    else if !checkU64Functions s then "fail: checkU64Functions"
+    else if !checkU64ExtraFunctions s then "fail: checkU64ExtraFunctions"
+    else if checkU64Functions sTamperAdd then "fail: tamper UInt64::add passed checkU64Functions"
+    else if checkTypedWorld sTamperAdd dummyU64Lp then "fail: tamper UInt64::add passed checkTypedWorld"
+    else if checkU64Functions sTamperFF then "fail: tamper UInt64::from_fields passed checkU64Functions"
+    else if checkTypedWorld sTamperFF dummyU64Lp then "fail: tamper UInt64::from_fields passed checkTypedWorld"
+    else if checkU64Functions sTamperEq then "fail: tamper UInt64::eq passed checkU64Functions"
+    else if checkTypedWorld sTamperEq dummyU64Lp then "fail: tamper UInt64::eq passed checkTypedWorld"
+    else "ok"
+
+#guard smokeCheckU64Pinning == "ok"
+
+/-! ## Axiom Fences -/
+
+section AxiomFences
+
+/-- info: 'IxCC.AiurBackend.Gadgets.u64FromFields_of_checkU64Functions' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Gadgets.u64FromFields_of_checkU64Functions
+
+/-- info: 'IxCC.AiurBackend.Gadgets.u64Add_of_checkU64Functions' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Gadgets.u64Add_of_checkU64Functions
+
+/-- info: 'IxCC.AiurBackend.Gadgets.u64Eq_of_checkU64Functions' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Gadgets.u64Eq_of_checkU64Functions
+
+/-- info: 'IxCC.AiurBackend.Gadgets.u64ExtraContracts_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Gadgets.u64ExtraContracts_of_check
+
+/-- info: 'IxCC.AiurBackend.TypedWorld.typedWorld_u64ExtraContracts_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms typedWorld_u64ExtraContracts_of_check
+
+/-- info: 'IxCC.AiurBackend.TypedWorld.checkTypedWorld_false_of_u64FromFields_ne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkTypedWorld_false_of_u64FromFields_ne
+
+/-- info: 'IxCC.AiurBackend.TypedWorld.checkTypedWorld_false_of_u64Add_ne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkTypedWorld_false_of_u64Add_ne
+
+/-- info: 'IxCC.AiurBackend.TypedWorld.checkTypedWorld_false_of_u64Eq_ne' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkTypedWorld_false_of_u64Eq_ne
+
+end AxiomFences
 
 end IxCC.AiurBackend.TypedWorld

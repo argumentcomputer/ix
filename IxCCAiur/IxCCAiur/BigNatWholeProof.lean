@@ -1334,6 +1334,7 @@ theorem bigLowerProgram_inv {P : Program} {cert : ShapeCert} {sched : CircuitSch
             exportReps := entriesWithReps.map Prod.snd
             demand := d
             cert
+            exportIsBigNat := P.exports.map fun f => cx.retRep f == .bigNat
           }, bigPlan) : Except String (LoweredProgram × BigNatPlan)) = .ok (lp, plan) →
         let cx : BigCx := { base := { P, cert, feat, sched }, bigPlan, fast }
         let ptrEqCands := PtrEqReflect.discoverPtrEqCands P cert
@@ -6156,7 +6157,43 @@ theorem tCaseBigE_spec {cx : BigCx} {nx : String} {rx retR : BigRep}
       obtain ⟨_, hle2, hcl2⟩ := bTrapE_ok_inv hcase (fun _ _ _ => rfl)
         (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
       exact ⟨hfbSpec.1.trans hle2, fun _ hret hda hfok _ _ => hcl2 hret hda hfok⟩
-    | w32 | w64 => exact False.elim (except_err_elim hcase rfl)
+    | w32 =>
+      obtain ⟨zBody, s2, hz, hcase⟩ := bBind_step_inv hcase
+      obtain ⟨sBody, s3, hs, hcase⟩ := bBind_step_inv hcase
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+      obtain ⟨rfl, rfl⟩ := hcase
+      obtain ⟨hle2, _⟩ := hPickApp hz (fun e' s' ht =>
+        let ⟨_, hle, hcl⟩ := bTrapE_ok_inv ht (fun _ _ _ => rfl)
+          (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+        ⟨hle, hcl⟩)
+      obtain ⟨hle3, _⟩ := hPickApp hs (fun e' s' ht =>
+        let ⟨_, hle, hcl⟩ := bTrapE_ok_inv ht (fun _ _ _ => rfl)
+          (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+        ⟨hle, hcl⟩)
+      exact ⟨(hfbSpec.1.trans hle2).trans hle3, fun hrx => by simp [isBigCoreRep, isNatCoreRep] at hrx⟩
+    | w64 =>
+      obtain ⟨_, s1, h1, hcase⟩ := bBind_step_inv hcase
+      obtain ⟨zBody, s2, hz, hcase⟩ := bBind_step_inv hcase
+      obtain ⟨sBody, s3, hs, hcase⟩ := bBind_step_inv hcase
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hcase
+      obtain ⟨rfl, rfl⟩ := hcase
+      have hle1 : BStateLe sFb s1 := by
+        have hs' : ∀ (fM : (Demand → Demand) → BLowerM Unit) (upd : Demand → Demand),
+            fM upd sFb = .ok ((), s1) →
+            (∀ u s, fM u s = .ok ((), { s with base := { s.base with demand := u s.base.demand } })) →
+            DemandLe sFb.base.demand (upd sFb.base.demand) → BStateLe sFb s1 := fun _ _ hf hd hdl => by
+          rw [hd] at hf; obtain ⟨_, rfl⟩ := Prod.mk.inj (Except.ok.inj hf)
+          exact ⟨⟨Nat.le_refl _, Nat.le_refl _, rfl, hdl⟩, BFlagsLe.withBase _ _⟩
+        exact hs' _ _ h1 (fun _ _ => rfl) (by constructor <;> first | exact id | (intro _; rfl))
+      obtain ⟨hle2, _⟩ := hPickApp hz (fun e' s' ht =>
+        let ⟨_, hle, hcl⟩ := bTrapE_ok_inv ht (fun _ _ _ => rfl)
+          (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+        ⟨hle, hcl⟩)
+      obtain ⟨hle3, _⟩ := hPickApp hs (fun e' s' ht =>
+        let ⟨_, hle, hcl⟩ := bTrapE_ok_inv ht (fun _ _ _ => rfl)
+          (fun fuel r' _ => by cases fuel <;> cases r' with | bigNat => rfl | base rb => cases rb <;> rfl)
+        ⟨hle, hcl⟩)
+      exact ⟨((hfbSpec.1.trans hle1).trans hle2).trans hle3, fun hrx => by simp [isBigCoreRep, isNatCoreRep] at hrx⟩
 
 /-- Join-point environment core-rep and clean-name invariant. -/
 def BJEnvCoreOk (jenv : List BJEntry) : Prop :=

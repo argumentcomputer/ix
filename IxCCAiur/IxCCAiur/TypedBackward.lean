@@ -3238,7 +3238,7 @@ theorem evalExprN_of_isTrapExpr {F : Type} [Field F] [DecidableEq F]
   obtain ⟨msg, dv, rfl⟩ := ht
   exact evalExprN_assert01_elim ev
 
-private theorem mem_mapM_stateT {α β : Type} {f : α → TLowerM β} :
+theorem mem_mapM_stateT {α β : Type} {f : α → TLowerM β} :
     ∀ {xs : List α} {st st' : TState} {ys : List β},
       (∀ a ∈ xs, ∀ s b s', f a s = .ok (b, s') → TStateLe s s') →
       xs.mapM (m := TLowerM) f st = .ok (ys, st') →
@@ -3880,7 +3880,7 @@ private theorem trapSpec_poly
 
 /-! ### `TStateLe` + `isCleanNoU32` for `coerceEAux`, `tArgRaw`, `tArgE`, `tPrimE`, `tRhsE`, `tCaseE`, `tCodeE` -/
 
-private theorem tBind_step_inv {α β : Type} {m : TLowerM α} {f : α → TLowerM β}
+theorem tBind_step_inv {α β : Type} {m : TLowerM α} {f : α → TLowerM β}
     {st st' : TState} {b : β} (h : (m >>= f) st = .ok (b, st')) :
     ∃ a st1, m st = .ok (a, st1) ∧ f a st1 = .ok (b, st') := by
   simp only [bind, StateT.bind, Except.bind] at h
@@ -4401,7 +4401,7 @@ private theorem tPrimE_word_le (cx : TCx) (vm : TVarMap) (w : Src.Width) (wop : 
   | w8 => exact tPrimE_w8_le cx vm wop as target
   | w16 => exact tPrimE_w16_le cx vm wop as target
 
-private theorem tMark_step_inv {fM : (Demand → Demand) → TLowerM Unit} {u : Demand → Demand}
+theorem tMark_step_inv {fM : (Demand → Demand) → TLowerM Unit} {u : Demand → Demand}
     {α : Type} {f : Unit → TLowerM α} {st st' : TState} {a : α}
     (h : (fM u >>= f) st = .ok (a, st'))
     (heq : ∀ u s, fM u s = .ok ((), { s with demand := u s.demand }))
@@ -4420,7 +4420,7 @@ private theorem tFreshLocal_step_inv {m : TLowerM String}
   simp only [bind, StateT.bind, Except.bind, heq] at h
   exact ⟨⟨Nat.le_succ _, Nat.le_refl _, rfl, DemandLe.refl _⟩, h⟩
 
-private theorem tLift_throw_elim {α : Type} {fL : Except String α → TLowerM α}
+theorem tLift_throw_elim {α : Type} {fL : Except String α → TLowerM α}
     {msg : String} {st st' : TState} {a : α}
     (h : fL (throw msg) st = .ok (a, st'))
     (heq : ∀ r s, fL r s = match r with | .ok a => .ok (a, s) | .error e => .error e) : False := by
@@ -5822,6 +5822,7 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
       {fL : {α : Type} → Except String α → TLowerM α}
       {fM : (Demand → Demand) → TLowerM Unit}
       {fF : TLowerM String}
+      {fU32 : Lower.Expr → Lower.Expr}
       (fb : Lower.Expr) (s1 : TState),
       (let firsts : List (CtorKey × Lower.Expr) := Lower.firstPerKey [] alts
        let pick (ok : Option CtorKey) : TLowerM Lower.Expr :=
@@ -5876,12 +5877,21 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
              (pN (.bind q), matchE (vE q) [(.literal 0, zBody), (.wildcard, sBody)])
            return matchE (vE nx) (arms ++ [natArm, erasedArm, strArm] ++ dfltArm)
        | .irr => fTrap cx retR "case on erased value"
-       | _ => fL (throw s!"case on unsupported rep {reprStr rx}")) s1 = .ok (e, st') →
+       | .w32 => do
+         let zBody ← pick cx.P.known.natZero
+         let sBody ← pick cx.P.known.natSucc
+         return matchE (fU32 (vE nx)) [(.literal 0, zBody), (.wildcard, sBody)]
+       | .w64 => do
+         fM fun dm => { dm with needU64Bitwise := true }
+         let zBody ← pick cx.P.known.natZero
+         let sBody ← pick cx.P.known.natSucc
+         return matchE (callE "UInt64::is_zero" [vE nx]) [(.literal 1, zBody), (.wildcard, sBody)]) s1 = .ok (e, st') →
       (∀ cx r msg st e st', fTrap cx r msg st = .ok (e, st') →
         TStateLe st st' ∧ (isNatCoreRep r = true → datasNatCoreReps cx.P cx.cert cx.feat = true → isCleanNoU32 e = true)) →
       (∀ {α : Type} (x : Except String α) s, fL x s = match x with | .ok a => .ok (a, s) | .error e => .error e) →
       (∀ u s, fM u s = .ok ((), { s with demand := u s.demand })) →
       (∀ s, fF s = .ok (localName s.nextLocal, { s with nextLocal := s.nextLocal + 1 })) →
+      (∀ x, fU32 x = callE "UInt32::compact_field" [callE "UInt32::compact" [x]]) →
       TStateLe st s1 →
       (isNatCoreRep retR = true → datasNatCoreReps cx.P cx.cert cx.feat = true →
        (∀ de, d = some de → isCleanNoU32 de = true) → isCleanNoU32 fb = true) →
@@ -5890,7 +5900,7 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
        (∀ p ∈ alts, isCleanNoU32 p.2 = true) →
        (∀ de, d = some de → isCleanNoU32 de = true) →
        isCleanNoU32 e = true) := by
-    intro fTrap fL fM fF fb s1 hc hTrap hfL hfM hfF hleFb hclFb
+    intro fTrap fL fM fF fU32 fb s1 hc hTrap hfL hfM hfF hfU32 hleFb hclFb
     have hpick : ∀ (ok : Option CtorKey) (sa sb : TState) (pe : Lower.Expr),
         (match ok with
          | some k => pure ((((Lower.firstPerKey [] alts).find? (fun (p : CtorKey × Lower.Expr) => p.1 == k)).map (fun (p : CtorKey × Lower.Expr) => p.2)).getD fb)
@@ -6114,14 +6124,38 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
     | irr =>
       obtain ⟨hle, hcl⟩ := hTrap cx retR "case on erased value" s1 e st' hc
       exact ⟨hleFb.trans hle, fun hr hdatas _ _ => hcl hr hdatas⟩
-    | w32 | w64 =>
-      simp [hfL, throw, throwThe, MonadExceptOf.throw] at hc
+    | w32 =>
+      obtain ⟨zBody, s2, hz, hc⟩ := tBind_step_inv hc
+      obtain ⟨sBody, s3, hs, hc⟩ := tBind_step_inv hc
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
+      obtain ⟨rfl, rfl⟩ := hc
+      obtain ⟨hle2, hcl2⟩ := hpick cx.P.known.natZero s1 s2 zBody hz
+      obtain ⟨hle3, hcl3⟩ := hpick cx.P.known.natSucc s2 s3 sBody hs
+      refine ⟨(hleFb.trans hle2).trans hle3, fun hr hdatas halts hd => ?_⟩
+      have hfbc := hclFb hr hdatas hd
+      simp [hfU32, matchE, callE, vE, isCleanNoU32, isCleanNoU32List, isCleanNoU32Arms,
+        isSimplePat, isPeepholeU32Name,
+        hcl2 hr hdatas halts hfbc, hcl3 hr hdatas halts hfbc]
+    | w64 =>
+      obtain ⟨s2, hle2, _, hc⟩ := tMark_step_inv hc hfM
+        (fun _ => by constructor <;> first | exact id | (intro _; rfl))
+      obtain ⟨zBody, s3, hz, hc⟩ := tBind_step_inv hc
+      obtain ⟨sBody, s4, hs, hc⟩ := tBind_step_inv hc
+      simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hc
+      obtain ⟨rfl, rfl⟩ := hc
+      obtain ⟨hle3, hcl3⟩ := hpick cx.P.known.natZero s2 s3 zBody hz
+      obtain ⟨hle4, hcl4⟩ := hpick cx.P.known.natSucc s3 s4 sBody hs
+      refine ⟨((hleFb.trans hle2).trans hle3).trans hle4, fun hr hdatas halts hd => ?_⟩
+      have hfbc := hclFb hr hdatas hd
+      simp [matchE, callE, vE, isCleanNoU32, isCleanNoU32List, isCleanNoU32Arms,
+        isSimplePat, isPeepholeU32Name,
+        hcl3 hr hdatas halts hfbc, hcl4 hr hdatas halts hfbc]
   cases d with
   | some de =>
     obtain ⟨fb, s1, hfb, hc⟩ := tBind_step_inv h
     simp only [pure, StateT.pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at hfb
     obtain ⟨rfl, rfl⟩ := hfb
-    refine hcont de st hc ?_ (fun _ _ => rfl) (fun _ _ => rfl) (fun _ => rfl)
+    refine hcont de st hc ?_ (fun _ _ => rfl) (fun _ _ => rfl) (fun _ => rfl) (fun _ => rfl)
       (TStateLe.refl _) (fun _ _ hd => hd de rfl)
     intro _ _ _ _ _ _ ht
     obtain ⟨_, hle, hcl⟩ := tTrapE_ok_inv ht (fun _ _ _ => rfl)
@@ -6133,7 +6167,7 @@ theorem tCaseE_spec {cx : TCx} {nx : String} {rx retR : Rep}
     obtain ⟨_, hle1, hcl1⟩ := tTrapE_ok_inv hfb (fun _ _ _ => rfl)
       (fun fuel _ r => by cases r <;> first | rfl | (cases fuel <;> rfl))
       (fun _ _ => rfl) (fun _ _ => rfl)
-    refine hcont fb s1 hc ?_ (fun _ _ => rfl) (fun _ _ => rfl) (fun _ => rfl)
+    refine hcont fb s1 hc ?_ (fun _ _ => rfl) (fun _ _ => rfl) (fun _ => rfl) (fun _ => rfl)
       hle1 (fun hr hdatas _ => hcl1 hr hdatas)
     intro _ _ _ _ _ _ ht
     obtain ⟨_, hle, hcl⟩ := tTrapE_ok_inv ht (fun _ _ _ => rfl)
@@ -6695,7 +6729,7 @@ theorem tFunE_spec {cx : TCx} {fid : FunId} {fd : Fun}
     (by simp only [TCx.rep, TCx.funShapes, hfeat]; exact hretCore)
     (by rw [hfeat]; exact hdatas) hfc (fun _ hm => by cases hm)
 
-private theorem tFunBuildFns_mem_lifted (cx : TCx) (fid : FunId) (fd : Fun)
+theorem tFunBuildFns_mem_lifted (cx : TCx) (fid : FunId) (fd : Fun)
     (ptrEqWrap? : Option PtrEqWrapSpec) (pns : List String) (paramReps : List Rep)
     (retR : Rep) (body : Lower.Expr) (liftedHere : List Lower.Fn)
     {g : Lower.Fn} (hg : g ∈ liftedHere) :
@@ -6717,7 +6751,7 @@ private theorem tFunBuildFns_mem_lifted (cx : TCx) (fid : FunId) (fd : Fun)
           | cons _ _ => exact List.mem_cons_of_mem _ hg
     · exact List.mem_cons_of_mem _ hg
 
-private theorem tFunBuildFns_mem_main_or_wrap (cx : TCx) (fid : FunId) (fd : Fun)
+theorem tFunBuildFns_mem_main_or_wrap (cx : TCx) (fid : FunId) (fd : Fun)
     (ptrEqWrap? : Option PtrEqWrapSpec) (pns : List String) (paramReps : List Rep)
     (retR : Rep) (body : Lower.Expr) (liftedHere : List Lower.Fn) :
     ({ name := funName fid
@@ -7138,7 +7172,7 @@ private theorem selectArm_append_inv_t {world : World F} {h : Heap F} {v : Sourc
         exact ih hsel
 
 omit [Field F] in
-private theorem matchListWith_attach_eq_t {world : World F} {h : Heap F} :
+theorem matchListWith_attach_eq_t {world : World F} {h : Heap F} :
     ∀ (ps : List (Aiur.Generic.Pattern F)) (vs : List (SourceValue F)),
       matchListWith (fun p => matchPatternWith world.constant world.constDepth [] h p.1) ps.attach vs =
       matchListWith (World.matchPattern world [] h) ps vs
@@ -7192,7 +7226,7 @@ private theorem matchListWith_replicate_wildcard_t {world : World F} {h : Heap F
     rfl
 
 omit [Field F] in
-private theorem matchListWith_binds {world : World F} {h : Heap F} :
+theorem matchListWith_binds {world : World F} {h : Heap F} :
     ∀ (fvars : List String) (ws : List (SourceValue F)),
       ws.length = fvars.length →
       matchListWith (World.matchPattern world [] h)
@@ -7555,7 +7589,7 @@ private theorem shape_le_enum_inv {σ : Shape} {ind : Src.CId} (hle : σ.le (.en
   cases σ <;> simp [Shape.le] at hle
   subst hle; rfl
 
-private theorem repOf_eq_data_inv {P : Program} {cert : ShapeCert} {feat : Features}
+theorem repOf_eq_data_inv {P : Program} {cert : ShapeCert} {feat : Features}
     {σ : Shape} {d : Nat} (h : repOf P cert feat σ = .data d) :
     σ = .data d ∧ validData P cert d = true := by
   cases σ with
@@ -16797,5 +16831,13 @@ end TypedHeadline
 /-- info: 'IxCC.AiurBackend.TypedBackward.evalFn_ptrEqWrapper_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalFn_ptrEqWrapper_fwd
+
+/-- Public alias of `matchPattern_names_of_simple` for `TypedBackward` submodules (avoids collision with `InlineFuseProof`). -/
+theorem tb_matchPattern_names_of_simple {F : Type} [Field F] [DecidableEq F]
+    {world : World F} {h : Heap F} {p : Lower.Pat} {v : SourceValue F} {bs : Environment F Nat}
+    (hs : isSimplePat p = true)
+    (hm : world.matchPattern [] h (qualifyPatF F p) v = .ok (some bs)) :
+    bs.map Prod.fst = Peephole.patBoundNames p :=
+  matchPattern_names_of_simple hs hm
 
 end IxCC.AiurBackend.TypedBackward

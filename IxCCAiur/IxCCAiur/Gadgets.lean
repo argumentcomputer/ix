@@ -2,6 +2,7 @@ import IxCCAiur.Lower
 import Aiur.Library.U64.Correctness
 import Aiur.Library.U32.Goldilocks
 import Aiur.Generic.SourceSemantics
+import Aiur.Generic.LawfulBEq
 
 /-! # Gadget Contracts for `UInt8`, `UInt64`, and Lowered `Nat` Primitives
 
@@ -997,6 +998,59 @@ private def u64BitwiseBody (op : String) : Aiur.Generic.Expr F :=
      .call op (some []) [.var "a6", .var "b6"],
      .call op (some []) [.var "a7", .var "b7"]]
 
+private def u64AddStepExpr (i : Nat) (cin : String) : Aiur.Generic.Expr F :=
+  .call "UInt8::split_sum" (some [])
+    [.binary .add
+      (.binary .add (u8f (.index (.var "a") i)) (u8f (.index (.var "b") i)))
+      (u8f (.var cin))]
+
+/-- Expected elaborated body of `UInt64::from_fields(raw)`. -/
+def u64FromFieldsBody : Aiur.Generic.Expr F :=
+  .letValue (.tuple [.bind "b0", .bind "b1"])
+    (.call "UInt8::from_fields" (some []) [.index (.var "raw") 0, .index (.var "raw") 1]) <|
+  .letValue (.tuple [.bind "b2", .bind "b3"])
+    (.call "UInt8::from_fields" (some []) [.index (.var "raw") 2, .index (.var "raw") 3]) <|
+  .letValue (.tuple [.bind "b4", .bind "b5"])
+    (.call "UInt8::from_fields" (some []) [.index (.var "raw") 4, .index (.var "raw") 5]) <|
+  .letValue (.tuple [.bind "b6", .bind "b7"])
+    (.call "UInt8::from_fields" (some []) [.index (.var "raw") 6, .index (.var "raw") 7]) <|
+  .array [.var "b0", .var "b1", .var "b2", .var "b3",
+          .var "b4", .var "b5", .var "b6", .var "b7"]
+
+/-- Expected elaborated body of `UInt64::add(a, b)`. -/
+def u64AddBody : Aiur.Generic.Expr F :=
+  .letValue (.tuple [.bind "s0", .bind "c1"])
+    (.call "UInt8::split_sum" (some [])
+      [.binary .add (u8f (.index (.var "a") 0)) (u8f (.index (.var "b") 0))]) <|
+  .letValue (.tuple [.bind "s1", .bind "c2"]) (u64AddStepExpr 1 "c1") <|
+  .letValue (.tuple [.bind "s2", .bind "c3"]) (u64AddStepExpr 2 "c2") <|
+  .letValue (.tuple [.bind "s3", .bind "c4"]) (u64AddStepExpr 3 "c3") <|
+  .letValue (.tuple [.bind "s4", .bind "c5"]) (u64AddStepExpr 4 "c4") <|
+  .letValue (.tuple [.bind "s5", .bind "c6"]) (u64AddStepExpr 5 "c5") <|
+  .letValue (.tuple [.bind "s6", .bind "c7"]) (u64AddStepExpr 6 "c6") <|
+  .letValue (.tuple [.bind "s7", .bind "c8"]) (u64AddStepExpr 7 "c7") <|
+  .tuple [.array [.var "s0", .var "s1", .var "s2", .var "s3",
+                  .var "s4", .var "s5", .var "s6", .var "s7"], .var "c8"]
+
+/-- Expected elaborated body of `UInt64::eq(a, b)`. -/
+def u64EqBody : Aiur.Generic.Expr F :=
+  .letValue (.array [.bind "a0", .bind "a1", .bind "a2", .bind "a3",
+                     .bind "a4", .bind "a5", .bind "a6", .bind "a7"]) (.var "a") <|
+  .letValue (.array [.bind "b0", .bind "b1", .bind "b2", .bind "b3",
+                     .bind "b4", .bind "b5", .bind "b6", .bind "b7"]) (.var "b") <|
+  .matchValue
+    (.array
+      [.binary .sub (u8f (.var "a0")) (u8f (.var "b0")),
+       .binary .sub (u8f (.var "a1")) (u8f (.var "b1")),
+       .binary .sub (u8f (.var "a2")) (u8f (.var "b2")),
+       .binary .sub (u8f (.var "a3")) (u8f (.var "b3")),
+       .binary .sub (u8f (.var "a4")) (u8f (.var "b4")),
+       .binary .sub (u8f (.var "a5")) (u8f (.var "b5")),
+       .binary .sub (u8f (.var "a6")) (u8f (.var "b6")),
+       .binary .sub (u8f (.var "a7")) (u8f (.var "b7"))])
+    [(.array (List.replicate 8 (.literal (0 : F))), .literal (1 : F)),
+     (.wildcard, .literal (0 : F))]
+
 /-- World hypothesis for the linked `Aiur.Library.U64.source` library. -/
 structure U64LibraryWorld (world : World F) : Prop where
   maps : U8MapSpec world
@@ -1020,8 +1074,27 @@ structure U64LibraryWorld (world : World F) : Prop where
   u64_or : WorldHasFn world "UInt64::or" ["a", "b"] (u64BitwiseBody "UInt8::or")
   u64_xor : WorldHasFn world "UInt64::xor" ["a", "b"] (u64BitwiseBody "UInt8::xor")
 
-/-- Computable checker verifying that a prepared `Generic.Source` contains all 17
-exact `UInt8`/`UInt64` library functions and the `UInt8::BYTE_0` constant. -/
+/-- World hypothesis for the 3 additional `UInt64` library functions directly emitted by
+`TypedLower` and `BigNatLower`: `UInt64::from_fields`, `UInt64::add`, and `UInt64::eq`. -/
+structure U64ExtraWorld (world : World F) : Prop where
+  u64_from_fields : WorldHasFn world "UInt64::from_fields" ["raw"] u64FromFieldsBody
+  u64_add : WorldHasFn world "UInt64::add" ["a", "b"] u64AddBody
+  u64_eq : WorldHasFn world "UInt64::eq" ["a", "b"] u64EqBody
+
+/-- Computable checker verifying that a prepared `Generic.Source` contains the exact bodies
+of `UInt64::from_fields`, `UInt64::add`, and `UInt64::eq`. -/
+def checkU64ExtraFunctions (s : Generic.Source F) : Bool :=
+  let checkFn (nm : String) (ps : List String) (body : Aiur.Generic.Expr F) : Bool :=
+    match s.program.findFunction? nm with
+    | some f => f.typeParams.isEmpty && (f.params.map Prod.fst == ps) && (f.body == body)
+    | none => false
+  checkFn "UInt64::from_fields" ["raw"] u64FromFieldsBody &&
+  checkFn "UInt64::add" ["a", "b"] u64AddBody &&
+  checkFn "UInt64::eq" ["a", "b"] u64EqBody
+
+/-- Computable checker verifying that a prepared `Generic.Source` contains all 20
+exact `UInt8`/`UInt64` library functions (the 17 core functions plus
+`UInt64::from_fields`, `UInt64::add`, and `UInt64::eq`) and the `UInt8::BYTE_0` constant. -/
 def checkU64Functions (s : Generic.Source F) : Bool :=
   let checkFn (nm : String) (ps : List String) (body : Aiur.Generic.Expr F) : Bool :=
     match s.program.findFunction? nm with
@@ -1029,7 +1102,7 @@ def checkU64Functions (s : Generic.Source F) : Bool :=
     | none => false
   let checkByte0 : Bool :=
     match elaborateConst s.program "UInt8::BYTE_0" .field with
-    | .ok p => p == .literal (0 : F)
+    | .ok p => (if checkU64ExtraFunctions s then p else .wildcard) == .literal (0 : F)
     | .error _ => false
   checkByte0 &&
   checkFn "UInt8::to_field" ["byte"] u8ToFieldBody &&
@@ -1049,6 +1122,21 @@ def checkU64Functions (s : Generic.Source F) : Bool :=
   checkFn "UInt64::and" ["a", "b"] (u64BitwiseBody "UInt8::and") &&
   checkFn "UInt64::or" ["a", "b"] (u64BitwiseBody "UInt8::or") &&
   checkFn "UInt64::xor" ["a", "b"] (u64BitwiseBody "UInt8::xor")
+
+@[simp ↓] theorem source_world_constant_byte0_eq_of_u64Extra
+    {s : Generic.Source F}
+    (h : (match s.world.constant "UInt8::BYTE_0" .field with
+          | .ok p => if checkU64ExtraFunctions s = true then p else .wildcard
+          | .error _ => .wildcard) = .literal (0 : F)) :
+    (s.world.constant "UInt8::BYTE_0" .field = .ok (.literal (0 : F))) ↔ True := by
+  simp only [iff_true]
+  cases hc : s.world.constant "UInt8::BYTE_0" .field with
+  | error _ => rw [hc] at h; cases h
+  | ok p =>
+    rw [hc] at h
+    cases hok : checkU64ExtraFunctions s with
+    | false => rw [hok] at h; simp at h
+    | true => rw [hok] at h; simp only [↓reduceIte] at h; rw [h]
 
 /-- Behavioral contracts for the 8 `UInt64` operations over `EvalFn`. -/
 structure U64Contracts (world : World F) : Prop where
@@ -1078,6 +1166,32 @@ structure U64Contracts (world : World F) : Prop where
   xor : ∀ a b wa wb h r h', isU64Val a wa → isU64Val b wb →
     EvalFn world "UInt64::xor" [wa, wb] h r h' →
     isU64Val (a ^^^ b) r ∧ h' = h
+
+/-- Operational `EvalFn` contracts for the 3 additional `UInt64` operations
+(`UInt64::from_fields`, `UInt64::add`, `UInt64::eq`) emitted by `TypedLower` and
+`BigNatLower`, discharged directly from `checkU64Functions`. -/
+structure U64ExtraContracts (world : World F) : Prop where
+  from_fields : ∀ v0 v1 v2 v3 v4 v5 v6 v7 h r h',
+    EvalFn world "UInt64::from_fields" [.tuple [v0, v1, v2, v3, v4, v5, v6, v7]] h r h' →
+    ∃ b0 b1 b2 b3 b4 b5 b6 b7 : Nat,
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 ∧
+      b4 < 256 ∧ b5 < 256 ∧ b6 < 256 ∧ b7 < 256 ∧
+      v0 = .field (b0 : F) ∧ v1 = .field (b1 : F) ∧
+      v2 = .field (b2 : F) ∧ v3 = .field (b3 : F) ∧
+      v4 = .field (b4 : F) ∧ v5 = .field (b5 : F) ∧
+      v6 = .field (b6 : F) ∧ v7 = .field (b7 : F) ∧
+      r = .tuple [v0, v1, v2, v3, v4, v5, v6, v7] ∧
+      isU64Val (U64.pack b0 b1 b2 b3 b4 b5 b6 b7) r ∧ h' = h
+  from_fields_any : ∀ raw h r h',
+    EvalFn world "UInt64::from_fields" [raw] h r h' →
+    ∃ n, isU64Val n r ∧ h' = h
+  add : ∀ a b wa wb h r h', isU64Val a wa → isU64Val b wb →
+    EvalFn world "UInt64::add" [wa, wb] h r h' →
+    ∃ ws, isU64Val ((a + b) % U64.base) ws ∧
+      r = .tuple [ws, .field (((a + b) / U64.base : Nat) : F)] ∧ h' = h
+  eq : ∀ a b wa wb h r h', isU64Val a wa → isU64Val b wb →
+    EvalFn world "UInt64::eq" [wa, wb] h r h' →
+    r = .field (if a = b then 1 else 0) ∧ h' = h
 
 /-! ### Direct Proofs of `UInt8` and `UInt64` Contracts over `EvalFn` -/
 
@@ -2126,7 +2240,616 @@ theorem U64Contracts.ofLibraryWorld (fc : FieldCompatible F) : U64Contracts worl
         U64.xor_sound ha0 ha1 ha2 ha3 ha4 ha5 ha6 ha7 hb0 hb1 hb2 hb3 hb4 hb5 hb6 hb7)
       hwa hwb ev
 
+/-! ### Direct Proofs of `UInt64::from_fields`, `UInt64::add`, and `UInt64::eq` over `EvalFn` -/
+
+theorem u64_from_fields_spec
+    (hFF : WorldHasFn world "UInt64::from_fields" ["raw"] u64FromFieldsBody)
+    {v0 v1 v2 v3 v4 v5 v6 v7 r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt64::from_fields" [.tuple [v0, v1, v2, v3, v4, v5, v6, v7]] h r h') :
+    ∃ b0 b1 b2 b3 b4 b5 b6 b7 : Nat,
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 ∧
+      b4 < 256 ∧ b5 < 256 ∧ b6 < 256 ∧ b7 < 256 ∧
+      v0 = .field (b0 : F) ∧ v1 = .field (b1 : F) ∧
+      v2 = .field (b2 : F) ∧ v3 = .field (b3 : F) ∧
+      v4 = .field (b4 : F) ∧ v5 = .field (b5 : F) ∧
+      v6 = .field (b6 : F) ∧ v7 = .field (b7 : F) ∧
+      r = .tuple [v0, v1, v2, v3, v4, v5, v6, v7] ∧
+      isU64Val (U64.pack b0 b1 b2 b3 b4 b5 b6 b7) r ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hFF (by rfl) ev
+  obtain ⟨vb0, vb1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv body
+  obtain ⟨x0, x1, _, _, e0, e1, cal01⟩ := evalExpr_call2_inv ev01
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by simp; rfl) (by simp; rfl) e0
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by simp; rfl) (by simp; rfl) e1
+  obtain ⟨ht01, rfl, b0, b1, hb0, hb1, rfl, rfl⟩ := u8_from_fields_spec lib cal01
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht01
+  obtain ⟨rfl, rfl⟩ := ht01
+  obtain ⟨vb2, vb3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨x2, x3, _, _, e2, e3, cal23⟩ := evalExpr_call2_inv ev23
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by simp; rfl) (by simp; rfl) e2
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by simp; rfl) (by simp; rfl) e3
+  obtain ⟨ht23, rfl, b2, b3, hb2, hb3, rfl, rfl⟩ := u8_from_fields_spec lib cal23
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht23
+  obtain ⟨rfl, rfl⟩ := ht23
+  obtain ⟨vb4, vb5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨x4, x5, _, _, e4, e5, cal45⟩ := evalExpr_call2_inv ev45
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by simp; rfl) (by simp; rfl) e4
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by simp; rfl) (by simp; rfl) e5
+  obtain ⟨ht45, rfl, b4, b5, hb4, hb5, rfl, rfl⟩ := u8_from_fields_spec lib cal45
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht45
+  obtain ⟨rfl, rfl⟩ := ht45
+  obtain ⟨vb6, vb7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨x6, x7, _, _, e6, e7, cal67⟩ := evalExpr_call2_inv ev67
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by simp; rfl) (by simp; rfl) e6
+  obtain ⟨rfl, rfl⟩ := eval_idx_var (by simp; rfl) (by simp; rfl) e7
+  obtain ⟨ht67, rfl, b6, b7, hb6, hb7, rfl, rfl⟩ := u8_from_fields_spec lib cal67
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht67
+  obtain ⟨rfl, rfl⟩ := ht67
+  obtain ⟨u0, u1, u2, u3, u4, u5, u6, u7, _, _, _, _, _, _, _,
+    p0, p1, p2, p3, p4, p5, p6, p7, rfl⟩ := evalExpr_array8_inv k4
+  obtain ⟨l0, rfl⟩ := evalExpr_var_inv p0
+  obtain ⟨l1, rfl⟩ := evalExpr_var_inv p1
+  obtain ⟨l2, rfl⟩ := evalExpr_var_inv p2
+  obtain ⟨l3, rfl⟩ := evalExpr_var_inv p3
+  obtain ⟨l4, rfl⟩ := evalExpr_var_inv p4
+  obtain ⟨l5, rfl⟩ := evalExpr_var_inv p5
+  obtain ⟨l6, rfl⟩ := evalExpr_var_inv p6
+  obtain ⟨l7, rfl⟩ := evalExpr_var_inv p7
+  simp at l0 l1 l2 l3 l4 l5 l6 l7
+  subst l0 l1 l2 l3 l4 l5 l6 l7
+  exact ⟨b0, b1, b2, b3, b4, b5, b6, b7, hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7,
+    rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl,
+    ⟨b0, b1, b2, b3, b4, b5, b6, b7, hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7, rfl, rfl⟩, rfl⟩
+
+theorem u64_from_fields_any_spec
+    (hFF : WorldHasFn world "UInt64::from_fields" ["raw"] u64FromFieldsBody)
+    {raw r : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn world "UInt64::from_fields" [raw] h r h') :
+    ∃ n, isU64Val n r ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_plain_inv hFF (by rfl) ev
+  obtain ⟨vb0, vb1, _, ev01, k1⟩ := evalExpr_let_tuple2_inv body
+  obtain ⟨x0, x1, _, _, e0, e1, cal01⟩ := evalExpr_call2_inv ev01
+  obtain ⟨_, evr0, _⟩ := evalExpr_index_inv e0
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evr0
+  obtain ⟨_, evr1, _⟩ := evalExpr_index_inv e1
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evr1
+  obtain ⟨ht01, rfl, b0, b1, hb0, hb1, rfl, rfl⟩ := u8_from_fields_spec lib cal01
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht01
+  obtain ⟨rfl, rfl⟩ := ht01
+  obtain ⟨vb2, vb3, _, ev23, k2⟩ := evalExpr_let_tuple2_inv k1
+  obtain ⟨x2, x3, _, _, e2, e3, cal23⟩ := evalExpr_call2_inv ev23
+  obtain ⟨_, evr2, _⟩ := evalExpr_index_inv e2
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evr2
+  obtain ⟨_, evr3, _⟩ := evalExpr_index_inv e3
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evr3
+  obtain ⟨ht23, rfl, b2, b3, hb2, hb3, rfl, rfl⟩ := u8_from_fields_spec lib cal23
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht23
+  obtain ⟨rfl, rfl⟩ := ht23
+  obtain ⟨vb4, vb5, _, ev45, k3⟩ := evalExpr_let_tuple2_inv k2
+  obtain ⟨x4, x5, _, _, e4, e5, cal45⟩ := evalExpr_call2_inv ev45
+  obtain ⟨_, evr4, _⟩ := evalExpr_index_inv e4
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evr4
+  obtain ⟨_, evr5, _⟩ := evalExpr_index_inv e5
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evr5
+  obtain ⟨ht45, rfl, b4, b5, hb4, hb5, rfl, rfl⟩ := u8_from_fields_spec lib cal45
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht45
+  obtain ⟨rfl, rfl⟩ := ht45
+  obtain ⟨vb6, vb7, _, ev67, k4⟩ := evalExpr_let_tuple2_inv k3
+  obtain ⟨x6, x7, _, _, e6, e7, cal67⟩ := evalExpr_call2_inv ev67
+  obtain ⟨_, evr6, _⟩ := evalExpr_index_inv e6
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evr6
+  obtain ⟨_, evr7, _⟩ := evalExpr_index_inv e7
+  obtain ⟨_, rfl⟩ := evalExpr_var_inv evr7
+  obtain ⟨ht67, rfl, b6, b7, hb6, hb7, rfl, rfl⟩ := u8_from_fields_spec lib cal67
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at ht67
+  obtain ⟨rfl, rfl⟩ := ht67
+  obtain ⟨u0, u1, u2, u3, u4, u5, u6, u7, _, _, _, _, _, _, _,
+    p0, p1, p2, p3, p4, p5, p6, p7, rfl⟩ := evalExpr_array8_inv k4
+  obtain ⟨l0, rfl⟩ := evalExpr_var_inv p0
+  obtain ⟨l1, rfl⟩ := evalExpr_var_inv p1
+  obtain ⟨l2, rfl⟩ := evalExpr_var_inv p2
+  obtain ⟨l3, rfl⟩ := evalExpr_var_inv p3
+  obtain ⟨l4, rfl⟩ := evalExpr_var_inv p4
+  obtain ⟨l5, rfl⟩ := evalExpr_var_inv p5
+  obtain ⟨l6, rfl⟩ := evalExpr_var_inv p6
+  obtain ⟨l7, rfl⟩ := evalExpr_var_inv p7
+  simp at l0 l1 l2 l3 l4 l5 l6 l7
+  subst l0 l1 l2 l3 l4 l5 l6 l7
+  exact ⟨U64.pack b0 b1 b2 b3 b4 b5 b6 b7,
+    ⟨b0, b1, b2, b3, b4, b5, b6, b7, hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7, rfl, rfl⟩, rfl⟩
+
+/-- Helper for byte `i ≥ 1` of `UInt64::add`. -/
+private theorem eval_add_step (fc : FieldCompatible F) {locals : Environment F Nat}
+    {as bs : List (SourceValue F)} {i : Nat} {ai bi ci : Nat} {cin : String}
+    {h h' : Heap F} {r : SourceValue F}
+    (ha_l : locals.find? (·.1 == "a") = some ("a", .tuple as))
+    (hb_l : locals.find? (·.1 == "b") = some ("b", .tuple bs))
+    (hc_l : locals.find? (·.1 == cin) = some (cin, .field (ci : F)))
+    (hai_g : as[i]? = some (.field (ai : F)))
+    (hbi_g : bs[i]? = some (.field (bi : F)))
+    (hai : ai < 256) (hbi : bi < 256) (hci : ci < 2)
+    (ev : EvalExpr world [] locals (u64AddStepExpr i cin) h r h') :
+    let sum := ai + bi + ci
+    r = .tuple [.field ((sum % 256 : Nat) : F), .field ((sum / 256 : Nat) : F)] ∧ h' = h := by
+  obtain ⟨varg, _, evarg, hcal⟩ := evalExpr_call1_inv ev
+  obtain ⟨vl, vr, _, evl, evr, hadd2⟩ := evalExpr_binary_inv evarg
+  obtain ⟨rfl, rfl⟩ := eval_u8f_var lib hc_l evr
+  obtain ⟨va, vb, _, eva, evb, hadd1⟩ := evalExpr_binary_inv evl
+  obtain ⟨rfl, rfl⟩ := eval_u8f_idx lib ha_l hai_g eva
+  obtain ⟨rfl, rfl⟩ := eval_u8f_idx lib hb_l hbi_g evb
+  simp only [evalBinOp, Except.ok.injEq] at hadd1; subst hadd1
+  simp only [evalBinOp, Except.ok.injEq] at hadd2; subst hadd2
+  have hcast : ((ai : F) + (bi : F)) + (ci : F) = ((ai + bi + ci : Nat) : F) := by
+    push_cast; ring
+  rw [hcast] at hcal
+  exact u8_split_sum_spec lib fc (by omega) hcal
+
+theorem u64_add_spec (fc : FieldCompatible F)
+    (hAdd : WorldHasFn world "UInt64::add" ["a", "b"] u64AddBody)
+    {a b : Nat} {wa wb r : SourceValue F} {h h' : Heap F}
+    (hwa : isU64Val a wa) (hwb : isU64Val b wb)
+    (ev : EvalFn world "UInt64::add" [wa, wb] h r h') :
+    ∃ ws, isU64Val ((a + b) % U64.base) ws ∧
+      r = .tuple [ws, .field (((a + b) / U64.base : Nat) : F)] ∧ h' = h := by
+  obtain ⟨a0, a1, a2, a3, a4, a5, a6, a7, ha0, ha1, ha2, ha3, ha4, ha5, ha6, ha7, rfl, rfl⟩ := hwa
+  obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7, hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7, rfl, rfl⟩ := hwb
+  obtain ⟨_, body⟩ := evalFn_plain_inv hAdd (by rfl) ev
+  -- Step 0
+  obtain ⟨s0v, c1v, _, ev0, r1⟩ := evalExpr_let_tuple2_inv body
+  obtain ⟨varg0, _, evarg0, hcal0⟩ := evalExpr_call1_inv ev0
+  obtain ⟨va0, vb0, _, eva0, evb0, hadd0⟩ := evalExpr_binary_inv evarg0
+  obtain ⟨rfl, rfl⟩ := eval_u8f_idx lib (by simp; rfl) (by simp; rfl) eva0
+  obtain ⟨rfl, rfl⟩ := eval_u8f_idx lib (by simp; rfl) (by simp; rfl) evb0
+  simp only [evalBinOp, Except.ok.injEq] at hadd0; subst hadd0
+  have hcast0 : (a0 : F) + (b0 : F) = ((a0 + b0 : Nat) : F) := by push_cast; ring
+  rw [hcast0] at hcal0
+  obtain ⟨heq0, rfl⟩ := u8_split_sum_spec lib fc (by omega) hcal0
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq0
+  obtain ⟨rfl, rfl⟩ := heq0
+  set s0 := (a0 + b0) % 256
+  set c1 := (a0 + b0) / 256
+  have hs0 : s0 < 256 := Nat.mod_lt _ (by omega)
+  have hc1 : c1 < 2 := by omega
+  have he0 : a0 + b0 = s0 + 256 * c1 := (Nat.mod_add_div _ 256).symm
+  -- Step 1
+  obtain ⟨s1v, c2v, _, ev1, r2⟩ := evalExpr_let_tuple2_inv r1
+  obtain ⟨heq1, rfl⟩ := eval_add_step lib fc (by simp; rfl) (by simp; rfl) (by simp) (by simp) (by simp)
+    ha1 hb1 hc1 ev1
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq1
+  obtain ⟨rfl, rfl⟩ := heq1
+  set s1 := (a1 + b1 + c1) % 256
+  set c2 := (a1 + b1 + c1) / 256
+  have hs1 : s1 < 256 := Nat.mod_lt _ (by omega)
+  have hc2 : c2 < 2 := by omega
+  have he1 : a1 + b1 + c1 = s1 + 256 * c2 := (Nat.mod_add_div _ 256).symm
+  -- Step 2
+  obtain ⟨s2v, c3v, _, ev2, r3⟩ := evalExpr_let_tuple2_inv r2
+  obtain ⟨heq2, rfl⟩ := eval_add_step lib fc (by simp; rfl) (by simp; rfl) (by simp) (by simp) (by simp)
+    ha2 hb2 hc2 ev2
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq2
+  obtain ⟨rfl, rfl⟩ := heq2
+  set s2 := (a2 + b2 + c2) % 256
+  set c3 := (a2 + b2 + c2) / 256
+  have hs2 : s2 < 256 := Nat.mod_lt _ (by omega)
+  have hc3 : c3 < 2 := by omega
+  have he2 : a2 + b2 + c2 = s2 + 256 * c3 := (Nat.mod_add_div _ 256).symm
+  -- Step 3
+  obtain ⟨s3v, c4v, _, ev3, r4⟩ := evalExpr_let_tuple2_inv r3
+  obtain ⟨heq3, rfl⟩ := eval_add_step lib fc (by simp; rfl) (by simp; rfl) (by simp) (by simp) (by simp)
+    ha3 hb3 hc3 ev3
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq3
+  obtain ⟨rfl, rfl⟩ := heq3
+  set s3 := (a3 + b3 + c3) % 256
+  set c4 := (a3 + b3 + c3) / 256
+  have hs3 : s3 < 256 := Nat.mod_lt _ (by omega)
+  have hc4 : c4 < 2 := by omega
+  have he3 : a3 + b3 + c3 = s3 + 256 * c4 := (Nat.mod_add_div _ 256).symm
+  -- Step 4
+  obtain ⟨s4v, c5v, _, ev4, r5⟩ := evalExpr_let_tuple2_inv r4
+  obtain ⟨heq4, rfl⟩ := eval_add_step lib fc (by simp; rfl) (by simp; rfl) (by simp) (by simp) (by simp)
+    ha4 hb4 hc4 ev4
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq4
+  obtain ⟨rfl, rfl⟩ := heq4
+  set s4 := (a4 + b4 + c4) % 256
+  set c5 := (a4 + b4 + c4) / 256
+  have hs4 : s4 < 256 := Nat.mod_lt _ (by omega)
+  have hc5 : c5 < 2 := by omega
+  have he4 : a4 + b4 + c4 = s4 + 256 * c5 := (Nat.mod_add_div _ 256).symm
+  -- Step 5
+  obtain ⟨s5v, c6v, _, ev5, r6⟩ := evalExpr_let_tuple2_inv r5
+  obtain ⟨heq5, rfl⟩ := eval_add_step lib fc (by simp; rfl) (by simp; rfl) (by simp) (by simp) (by simp)
+    ha5 hb5 hc5 ev5
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq5
+  obtain ⟨rfl, rfl⟩ := heq5
+  set s5 := (a5 + b5 + c5) % 256
+  set c6 := (a5 + b5 + c5) / 256
+  have hs5 : s5 < 256 := Nat.mod_lt _ (by omega)
+  have hc6 : c6 < 2 := by omega
+  have he5 : a5 + b5 + c5 = s5 + 256 * c6 := (Nat.mod_add_div _ 256).symm
+  -- Step 6
+  obtain ⟨s6v, c7v, _, ev6, r7⟩ := evalExpr_let_tuple2_inv r6
+  obtain ⟨heq6, rfl⟩ := eval_add_step lib fc (by simp; rfl) (by simp; rfl) (by simp) (by simp) (by simp)
+    ha6 hb6 hc6 ev6
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq6
+  obtain ⟨rfl, rfl⟩ := heq6
+  set s6 := (a6 + b6 + c6) % 256
+  set c7 := (a6 + b6 + c6) / 256
+  have hs6 : s6 < 256 := Nat.mod_lt _ (by omega)
+  have hc7 : c7 < 2 := by omega
+  have he6 : a6 + b6 + c6 = s6 + 256 * c7 := (Nat.mod_add_div _ 256).symm
+  -- Step 7
+  obtain ⟨s7v, c8v, _, ev7, r8⟩ := evalExpr_let_tuple2_inv r7
+  obtain ⟨heq7, rfl⟩ := eval_add_step lib fc (by simp; rfl) (by simp; rfl) (by simp) (by simp) (by simp)
+    ha7 hb7 hc7 ev7
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at heq7
+  obtain ⟨rfl, rfl⟩ := heq7
+  set s7 := (a7 + b7 + c7) % 256
+  set c8 := (a7 + b7 + c7) / 256
+  have hs7 : s7 < 256 := Nat.mod_lt _ (by omega)
+  have he7 : a7 + b7 + c7 = s7 + 256 * c8 := (Nat.mod_add_div _ 256).symm
+  -- Final tuple
+  obtain ⟨vsum, vcar, _, evsum, evcar, rfl⟩ := evalExpr_tuple2_inv r8
+  obtain ⟨u0, u1, u2, u3, u4, u5, u6, u7, _, _, _, _, _, _, _,
+    eu0, eu1, eu2, eu3, eu4, eu5, eu6, eu7, rfl⟩ := evalExpr_array8_inv evsum
+  obtain ⟨l0, rfl⟩ := evalExpr_var_inv eu0
+  obtain ⟨l1, rfl⟩ := evalExpr_var_inv eu1
+  obtain ⟨l2, rfl⟩ := evalExpr_var_inv eu2
+  obtain ⟨l3, rfl⟩ := evalExpr_var_inv eu3
+  obtain ⟨l4, rfl⟩ := evalExpr_var_inv eu4
+  obtain ⟨l5, rfl⟩ := evalExpr_var_inv eu5
+  obtain ⟨l6, rfl⟩ := evalExpr_var_inv eu6
+  obtain ⟨l7, rfl⟩ := evalExpr_var_inv eu7
+  obtain ⟨lc8, rfl⟩ := evalExpr_var_inv evcar
+  simp at l0 l1 l2 l3 l4 l5 l6 l7 lc8
+  subst l0 l1 l2 l3 l4 l5 l6 l7 lc8
+  obtain ⟨hmod, hdiv, _⟩ := U64.add_sound
+    ha0 ha1 ha2 ha3 ha4 ha5 ha6 ha7 hb0 hb1 hb2 hb3 hb4 hb5 hb6 hb7
+    hs0 hs1 hs2 hs3 hs4 hs5 hs6 hs7 he0 he1 he2 he3 he4 he5 he6 he7
+  refine ⟨_, ⟨s0, s1, s2, s3, s4, s5, s6, s7, hs0, hs1, hs2, hs3, hs4, hs5, hs6, hs7,
+    hmod.symm, rfl⟩, ?_, rfl⟩
+  rw [← hdiv]
+
+omit lib in
+private theorem match_zero8_iff (x0 x1 x2 x3 x4 x5 x6 x7 : F) (h : Heap F) :
+    world.matchPattern [] h (.array (List.replicate 8 (.literal (0 : F))))
+      (.tuple [.field x0, .field x1, .field x2, .field x3,
+               .field x4, .field x5, .field x6, .field x7]) =
+    .ok (if x0 = 0 ∧ x1 = 0 ∧ x2 = 0 ∧ x3 = 0 ∧ x4 = 0 ∧ x5 = 0 ∧ x6 = 0 ∧ x7 = 0
+         then some [] else none) := by
+  have hm : ∀ x : F, world.matchPattern [] h (.literal (0 : F)) (.field x) =
+      .ok (if x = 0 then some [] else none) := by
+    intro x
+    simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings, pure, Except.pure]
+    by_cases hx : x = 0
+    · subst hx; simp
+    · simp [hx, Ne.symm hx]
+  have hpat : world.matchPattern [] h (.array (List.replicate 8 (.literal (0 : F))))
+      (.tuple [.field x0, .field x1, .field x2, .field x3,
+               .field x4, .field x5, .field x6, .field x7]) =
+      matchListWith (fun pat value => world.matchPattern [] h pat.val value)
+        (List.replicate 8 (.literal (0 : F))).attach
+        [.field x0, .field x1, .field x2, .field x3,
+         .field x4, .field x5, .field x6, .field x7] := by
+    simp [World.matchPattern, matchPatternWith, List.replicate]
+  rw [hpat]
+  simp only [List.replicate, List.attach, List.attachWith, List.pmap, matchListWith,
+    hm, bind, Except.bind, pure, Except.pure]
+  by_cases h0 : x0 = 0
+  · simp only [h0, ↓reduceIte, true_and]
+    by_cases h1 : x1 = 0
+    · simp only [h1, ↓reduceIte, true_and]
+      by_cases h2 : x2 = 0
+      · simp only [h2, ↓reduceIte, true_and]
+        by_cases h3 : x3 = 0
+        · simp only [h3, ↓reduceIte, true_and]
+          by_cases h4 : x4 = 0
+          · simp only [h4, ↓reduceIte, true_and]
+            by_cases h5 : x5 = 0
+            · simp only [h5, ↓reduceIte, true_and]
+              by_cases h6 : x6 = 0
+              · simp only [h6, ↓reduceIte, true_and]
+                by_cases h7 : x7 = 0 <;> simp [h7]
+              · simp [h6]
+            · simp [h5]
+          · simp [h4]
+        · simp [h3]
+      · simp [h2]
+    · simp [h1]
+  · simp [h0]
+
+omit lib in
+theorem u64_eq_spec_of_fns (fc : FieldCompatible F)
+    (hToField : WorldHasFn world "UInt8::to_field" ["byte"] u8ToFieldBody)
+    (hEq : WorldHasFn world "UInt64::eq" ["a", "b"] u64EqBody)
+    {a b : Nat} {wa wb r : SourceValue F} {h h' : Heap F}
+    (hwa : isU64Val a wa) (hwb : isU64Val b wb)
+    (ev : EvalFn world "UInt64::eq" [wa, wb] h r h') :
+    r = .field (if a = b then 1 else 0) ∧ h' = h := by
+  obtain ⟨a0, a1, a2, a3, a4, a5, a6, a7, ha0, ha1, ha2, ha3, ha4, ha5, ha6, ha7, rfl, rfl⟩ := hwa
+  obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7, hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7, rfl, rfl⟩ := hwb
+  obtain ⟨_, body⟩ := evalFn_plain_inv hEq (by rfl) ev
+  obtain ⟨va0, va1, va2, va3, va4, va5, va6, va7, _, eva, k1⟩ := evalExpr_let_array8_inv body
+  obtain ⟨la, rfl⟩ := evalExpr_var_inv eva
+  simp only [List.zip_cons_cons, List.zip_nil_right, List.find?_cons, beq_self_eq_true,
+    Option.some.injEq, Prod.mk.injEq, true_and, Value.tuple.injEq, List.cons.injEq, and_true] at la
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := la
+  obtain ⟨vb0, vb1, vb2, vb3, vb4, vb5, vb6, vb7, _, evb, k2⟩ := evalExpr_let_array8_inv k1
+  obtain ⟨lb, rfl⟩ := evalExpr_var_inv evb
+  simp at lb
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := lb
+  cases k2 with
+  | matchValue evScr hsel evArm =>
+    obtain ⟨d0, d1, d2, d3, d4, d5, d6, d7, _, _, _, _, _, _, _,
+      ed0, ed1, ed2, ed3, ed4, ed5, ed6, ed7, rfl⟩ := evalExpr_array8_inv evScr
+    have hu8f : ∀ {locals : Environment F Nat} {nm : String} {v : SourceValue F}
+        {h1 h2 : Heap F} {rv : SourceValue F},
+        locals.find? (·.1 == nm) = some (nm, v) →
+        EvalExpr world [] locals (u8f (.var nm)) h1 rv h2 →
+        rv = v ∧ h2 = h1 := by
+      intro locals nm v h1 h2 rv hlook e
+      obtain ⟨va, _, eva', hcal⟩ := evalExpr_call1_inv e
+      obtain ⟨hl, rfl⟩ := evalExpr_var_inv eva'
+      rw [hlook, Option.some.injEq, Prod.mk.injEq] at hl
+      obtain ⟨_, rfl⟩ := hl
+      obtain ⟨_, b⟩ := evalFn_plain_inv hToField (by rfl) hcal
+      obtain ⟨hlb, rfl⟩ := evalExpr_var_inv b
+      simp only [List.zip_cons_cons, List.zip_nil_right, List.find?_cons, beq_self_eq_true,
+        Option.some.injEq, Prod.mk.injEq, true_and] at hlb
+      exact ⟨hlb.symm, rfl⟩
+    have hsub : ∀ {locals : Environment F Nat} {na nb : String} {xa xb : Nat}
+        {h1 h2 : Heap F} {rv : SourceValue F},
+        locals.find? (·.1 == na) = some (na, .field (xa : F)) →
+        locals.find? (·.1 == nb) = some (nb, .field (xb : F)) →
+        EvalExpr world [] locals (.binary .sub (u8f (.var na)) (u8f (.var nb))) h1 rv h2 →
+        rv = .field ((xa : F) - (xb : F)) ∧ h2 = h1 := by
+      intro locals na nb xa xb h1 h2 rv hna hnb e
+      obtain ⟨vl, vr, _, evl, evr, hop⟩ := evalExpr_binary_inv e
+      obtain ⟨rfl, rfl⟩ := hu8f hna evl
+      obtain ⟨rfl, rfl⟩ := hu8f hnb evr
+      simp only [evalBinOp, Except.ok.injEq] at hop
+      exact ⟨hop.symm, rfl⟩
+    obtain ⟨rfl, rfl⟩ := hsub (by simp; rfl) (by simp; rfl) ed0
+    obtain ⟨rfl, rfl⟩ := hsub (by simp; rfl) (by simp; rfl) ed1
+    obtain ⟨rfl, rfl⟩ := hsub (by simp; rfl) (by simp; rfl) ed2
+    obtain ⟨rfl, rfl⟩ := hsub (by simp; rfl) (by simp; rfl) ed3
+    obtain ⟨rfl, rfl⟩ := hsub (by simp; rfl) (by simp; rfl) ed4
+    obtain ⟨rfl, rfl⟩ := hsub (by simp; rfl) (by simp; rfl) ed5
+    obtain ⟨rfl, rfl⟩ := hsub (by simp; rfl) (by simp; rfl) ed6
+    obtain ⟨rfl, rfl⟩ := hsub (by simp; rfl) (by simp; rfl) ed7
+    have hiff := U64.eq_sound fc.u64 ha0 ha1 ha2 ha3 ha4 ha5 ha6 ha7 hb0 hb1 hb2 hb3 hb4 hb5 hb6 hb7
+    by_cases hall : (a0 : F) - (b0 : F) = 0 ∧ (a1 : F) - (b1 : F) = 0 ∧
+                    (a2 : F) - (b2 : F) = 0 ∧ (a3 : F) - (b3 : F) = 0 ∧
+                    (a4 : F) - (b4 : F) = 0 ∧ (a5 : F) - (b5 : F) = 0 ∧
+                    (a6 : F) - (b6 : F) = 0 ∧ (a7 : F) - (b7 : F) = 0
+    · have heq := hiff.mp hall
+      unfold SourceSemantics.selectArm at hsel
+      rw [match_zero8_iff] at hsel
+      simp [hall] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evArm
+      exact ⟨by simp [heq], rfl⟩
+    · have hne : U64.pack a0 a1 a2 a3 a4 a5 a6 a7 ≠ U64.pack b0 b1 b2 b3 b4 b5 b6 b7 :=
+        fun heq => hall (hiff.mpr heq)
+      unfold SourceSemantics.selectArm at hsel
+      rw [match_zero8_iff] at hsel
+      simp [hall, SourceSemantics.selectArm, World.matchPattern, matchPatternWith] at hsel
+      obtain ⟨rfl, rfl⟩ := hsel
+      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv evArm
+      exact ⟨by simp [hne], rfl⟩
+
+theorem u64_eq_spec (fc : FieldCompatible F)
+    (hEq : WorldHasFn world "UInt64::eq" ["a", "b"] u64EqBody)
+    {a b : Nat} {wa wb r : SourceValue F} {h h' : Heap F}
+    (hwa : isU64Val a wa) (hwb : isU64Val b wb)
+    (ev : EvalFn world "UInt64::eq" [wa, wb] h r h') :
+    r = .field (if a = b then 1 else 0) ∧ h' = h :=
+  u64_eq_spec_of_fns fc lib.u8_to_field hEq hwa hwb ev
+
+/-- Complete contracts for `UInt64::{from_fields, add, eq}` from `U64LibraryWorld` + `U64ExtraWorld`. -/
+theorem U64ExtraContracts.ofLibraryWorld (extra : U64ExtraWorld world) (fc : FieldCompatible F) :
+    U64ExtraContracts world where
+  from_fields _ _ _ _ _ _ _ _ _ _ _ ev := u64_from_fields_spec lib extra.u64_from_fields ev
+  from_fields_any _ _ _ _ ev := u64_from_fields_any_spec lib extra.u64_from_fields ev
+  add _ _ _ _ _ _ _ hwa hwb ev := u64_add_spec lib fc extra.u64_add hwa hwb ev
+  eq _ _ _ _ _ _ _ hwa hwb ev := u64_eq_spec lib fc extra.u64_eq hwa hwb ev
+
 end U64Proofs
+
+/-! ### Direct Extraction from `checkU64Functions` -/
+
+omit [Field F] in
+private theorem worldHasFn_of_checkU64 (s : Generic.Source F) {name : String} {params : List String}
+    {body : Aiur.Generic.Expr F} (hname : name.toList.head? ≠ some '$')
+    (h : (match s.program.findFunction? name with
+          | some f => f.typeParams.isEmpty && (f.params.map Prod.fst == params) && (f.body == body)
+          | none => false) = true) :
+    WorldHasFn s.world name params body := by
+  cases hf : s.program.findFunction? name with
+  | none => rw [hf] at h; simp at h
+  | some f =>
+    rw [hf] at h
+    simp only [Bool.and_eq_true, beq_iff_eq, List.isEmpty_iff] at h
+    have hw := worldHasFn_of_findFunction? s hname hf h.1.1
+    rw [h.1.2, h.2] at hw
+    exact hw
+
+/-- Extracting `checkU64ExtraFunctions s = true` from `checkU64Functions s = true`. -/
+theorem checkU64ExtraFunctions_of_checkU64Functions {s : Generic.Source F}
+    (h : checkU64Functions s = true) : checkU64ExtraFunctions s = true := by
+  simp only [checkU64Functions, Bool.and_eq_true, and_assoc] at h
+  have h0 := h.1
+  cases hc : elaborateConst s.program "UInt8::BYTE_0" .field with
+  | error _ => rw [hc] at h0; simp at h0
+  | ok p =>
+    rw [hc] at h0
+    cases hok : checkU64ExtraFunctions s with
+    | true => rfl
+    | false => rw [hok] at h0; simp [beq_iff_eq] at h0
+
+/-- Extracting `U64ExtraWorld s.world` directly from `checkU64Functions s = true`. -/
+theorem u64ExtraWorld_of_checkU64Functions (s : Generic.Source F)
+    (h : checkU64Functions s = true) : U64ExtraWorld s.world := by
+  have he := checkU64ExtraFunctions_of_checkU64Functions h
+  simp only [checkU64ExtraFunctions, Bool.and_eq_true, and_assoc] at he
+  obtain ⟨hFF, hAdd, hEq⟩ := he
+  exact
+    { u64_from_fields := worldHasFn_of_checkU64 s (by decide) hFF
+      u64_add := worldHasFn_of_checkU64 s (by decide) hAdd
+      u64_eq := worldHasFn_of_checkU64 s (by decide) hEq }
+
+/-- Extracting `U64LibraryWorld s.world` directly from `U8TablesMatch s` and `checkU64Functions s = true`. -/
+theorem u64LibraryWorld_of_checkU64Functions (s : Generic.Source F) (tables : U8TablesMatch s)
+    (h : checkU64Functions s = true) : U64LibraryWorld s.world := by
+  simp only [checkU64Functions, Bool.and_eq_true, and_assoc] at h
+  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17⟩ := h
+  have byte0 : s.world.constant "UInt8::BYTE_0" .field = .ok (.literal (0 : F)) := by
+    cases hc : elaborateConst s.program "UInt8::BYTE_0" .field with
+    | error _ => rw [hc] at h0; simp at h0
+    | ok p =>
+      rw [hc] at h0
+      simp only [beq_iff_eq] at h0
+      simp [Generic.Source.world, sourceWorld, hc, h0, Except.mapError]
+  exact
+    { maps := u8MapSpec_of_source s tables
+      constDepth_pos := Nat.succ_pos _
+      const_byte0 := byte0
+      u8_to_field := worldHasFn_of_checkU64 s (by decide) h1
+      u8_from_fields := worldHasFn_of_checkU64 s (by decide) h2
+      u8_split_sum := worldHasFn_of_checkU64 s (by decide) h3
+      u8_raw_and := worldHasFn_of_checkU64 s (by decide) h4
+      u8_raw_or := worldHasFn_of_checkU64 s (by decide) h5
+      u8_and := worldHasFn_of_checkU64 s (by decide) h6
+      u8_or := worldHasFn_of_checkU64 s (by decide) h7
+      u8_xor := worldHasFn_of_checkU64 s (by decide) h8
+      u64_to_field := worldHasFn_of_checkU64 s (by decide) h9
+      u64_from_field := worldHasFn_of_checkU64 s (by decide) h10
+      u64_is_zero := worldHasFn_of_checkU64 s (by decide) h11
+      u64_sub_with_borrow := worldHasFn_of_checkU64 s (by decide) h12
+      u64_mul_column := worldHasFn_of_checkU64 s (by decide) h13
+      u64_mul := worldHasFn_of_checkU64 s (by decide) h14
+      u64_and := worldHasFn_of_checkU64 s (by decide) h15
+      u64_or := worldHasFn_of_checkU64 s (by decide) h16
+      u64_xor := worldHasFn_of_checkU64 s (by decide) h17 }
+
+/-- Direct operational `EvalFn` contract for `UInt64::from_fields` from `checkU64Functions`. -/
+theorem u64FromFields_of_checkU64Functions {s : Generic.Source F}
+    (tables : U8TablesMatch s) (h : checkU64Functions s = true)
+    {v0 v1 v2 v3 v4 v5 v6 v7 r : SourceValue F} {h0 h' : Heap F}
+    (ev : EvalFn s.world "UInt64::from_fields" [.tuple [v0, v1, v2, v3, v4, v5, v6, v7]] h0 r h') :
+    ∃ b0 b1 b2 b3 b4 b5 b6 b7 : Nat,
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 ∧
+      b4 < 256 ∧ b5 < 256 ∧ b6 < 256 ∧ b7 < 256 ∧
+      v0 = .field (b0 : F) ∧ v1 = .field (b1 : F) ∧
+      v2 = .field (b2 : F) ∧ v3 = .field (b3 : F) ∧
+      v4 = .field (b4 : F) ∧ v5 = .field (b5 : F) ∧
+      v6 = .field (b6 : F) ∧ v7 = .field (b7 : F) ∧
+      r = .tuple [v0, v1, v2, v3, v4, v5, v6, v7] ∧
+      isU64Val (U64.pack b0 b1 b2 b3 b4 b5 b6 b7) r ∧ h' = h0 :=
+  u64_from_fields_spec (u64LibraryWorld_of_checkU64Functions s tables h)
+    (u64ExtraWorld_of_checkU64Functions s h).u64_from_fields ev
+
+/-- Direct operational `EvalFn` contract for `UInt64::from_fields` on arbitrary `raw`
+from `checkU64Functions`. -/
+theorem u64FromFields_any_of_checkU64Functions {s : Generic.Source F}
+    (tables : U8TablesMatch s) (h : checkU64Functions s = true)
+    {raw r : SourceValue F} {h0 h' : Heap F}
+    (ev : EvalFn s.world "UInt64::from_fields" [raw] h0 r h') :
+    ∃ n, isU64Val n r ∧ h' = h0 :=
+  u64_from_fields_any_spec (u64LibraryWorld_of_checkU64Functions s tables h)
+    (u64ExtraWorld_of_checkU64Functions s h).u64_from_fields ev
+
+/-- Direct operational `EvalFn` contract for `UInt64::add` (64-bit modular addition with carry)
+from `checkU64Functions`. -/
+theorem u64Add_of_checkU64Functions (fc : FieldCompatible F) {s : Generic.Source F}
+    (tables : U8TablesMatch s) (h : checkU64Functions s = true)
+    {a b : Nat} {wa wb r : SourceValue F} {h0 h' : Heap F}
+    (hwa : isU64Val a wa) (hwb : isU64Val b wb)
+    (ev : EvalFn s.world "UInt64::add" [wa, wb] h0 r h') :
+    ∃ ws, isU64Val ((a + b) % U64.base) ws ∧
+      r = .tuple [ws, .field (((a + b) / U64.base : Nat) : F)] ∧ h' = h0 :=
+  u64_add_spec (u64LibraryWorld_of_checkU64Functions s tables h) fc
+    (u64ExtraWorld_of_checkU64Functions s h).u64_add hwa hwb ev
+
+/-- Direct operational `EvalFn` contract for `UInt64::eq` (`1` iff equal, `0` otherwise)
+from `checkU64Functions`. -/
+theorem u64Eq_of_checkU64Functions (fc : FieldCompatible F) {s : Generic.Source F}
+    (h : checkU64Functions s = true)
+    {a b : Nat} {wa wb r : SourceValue F} {h0 h' : Heap F}
+    (hwa : isU64Val a wa) (hwb : isU64Val b wb)
+    (ev : EvalFn s.world "UInt64::eq" [wa, wb] h0 r h') :
+    r = .field (if a = b then 1 else 0) ∧ h' = h0 := by
+  have hToField : WorldHasFn s.world "UInt8::to_field" ["byte"] u8ToFieldBody := by
+    have h' := h
+    simp only [checkU64Functions, Bool.and_eq_true, and_assoc] at h'
+    exact worldHasFn_of_checkU64 s (by decide) h'.2.1
+  exact u64_eq_spec_of_fns fc hToField (u64ExtraWorld_of_checkU64Functions s h).u64_eq hwa hwb ev
+
+/-- Complete extra `UInt64` operational contracts (`from_fields`, `add`, `eq`) directly from
+`U8TablesMatch s` and `checkU64Functions s = true`. -/
+theorem u64ExtraContracts_of_check (fc : FieldCompatible F) {s : Generic.Source F}
+    (tables : U8TablesMatch s) (h : checkU64Functions s = true) :
+    U64ExtraContracts s.world :=
+  U64ExtraContracts.ofLibraryWorld (u64LibraryWorld_of_checkU64Functions s tables h)
+    (u64ExtraWorld_of_checkU64Functions s h) fc
+
+/-- Negative control: if `checkU64ExtraFunctions s = false`, then `checkU64Functions s = false`. -/
+theorem checkU64Functions_false_of_extra_false {s : Generic.Source F}
+    (h : checkU64ExtraFunctions s = false) : checkU64Functions s = false := by
+  cases hc : checkU64Functions s with
+  | false => rfl
+  | true =>
+    have he := checkU64ExtraFunctions_of_checkU64Functions hc
+    rw [h] at he; cases he
+
+/-- Negative control: tampering with or omitting `UInt64::from_fields` makes
+`checkU64Functions` return `false`. -/
+theorem checkU64Functions_false_of_fromFields_ne {s : Generic.Source F}
+    (h : ∀ f, s.program.findFunction? "UInt64::from_fields" = some f → f.body ≠ u64FromFieldsBody) :
+    checkU64Functions s = false := by
+  apply checkU64Functions_false_of_extra_false
+  unfold checkU64ExtraFunctions
+  cases hf : s.program.findFunction? "UInt64::from_fields" with
+  | none => simp [hf]
+  | some f =>
+    have hne := h f hf
+    have hbeq : (f.body == u64FromFieldsBody) = false := by
+      cases hb : (f.body == u64FromFieldsBody) with
+      | false => rfl
+      | true => exact False.elim (hne (beq_iff_eq.mp hb))
+    simp [hf, hbeq]
+
+/-- Negative control: tampering with or omitting `UInt64::add` makes
+`checkU64Functions` return `false`. -/
+theorem checkU64Functions_false_of_add_ne {s : Generic.Source F}
+    (h : ∀ f, s.program.findFunction? "UInt64::add" = some f → f.body ≠ u64AddBody) :
+    checkU64Functions s = false := by
+  apply checkU64Functions_false_of_extra_false
+  unfold checkU64ExtraFunctions
+  cases hf : s.program.findFunction? "UInt64::add" with
+  | none => simp [hf]
+  | some f =>
+    have hne := h f hf
+    have hbeq : (f.body == u64AddBody) = false := by
+      cases hb : (f.body == u64AddBody) with
+      | false => rfl
+      | true => exact False.elim (hne (beq_iff_eq.mp hb))
+    simp [hf, hbeq]
+
+/-- Negative control: tampering with or omitting `UInt64::eq` makes
+`checkU64Functions` return `false`. -/
+theorem checkU64Functions_false_of_eq_ne {s : Generic.Source F}
+    (h : ∀ f, s.program.findFunction? "UInt64::eq" = some f → f.body ≠ u64EqBody) :
+    checkU64Functions s = false := by
+  apply checkU64Functions_false_of_extra_false
+  unfold checkU64ExtraFunctions
+  cases hf : s.program.findFunction? "UInt64::eq" with
+  | none => simp [hf]
+  | some f =>
+    have hne := h f hf
+    have hbeq : (f.body == u64EqBody) = false := by
+      cases hb : (f.body == u64EqBody) with
+      | false => rfl
+      | true => exact False.elim (hne (beq_iff_eq.mp hb))
+    simp [hf, hbeq]
 
 end U64Library
 

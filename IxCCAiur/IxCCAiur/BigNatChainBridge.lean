@@ -751,7 +751,7 @@ private theorem bigParamReps_empty_eq {P : Program} {cert : ShapeCert} {plan : B
       simp only [List.map_cons]
       refine congrArg₂ List.cons ?_ (ih (fun q hq => hr q (List.mem_cons_of_mem _ hq))
         (fun q hq => hnb q (List.mem_cons_of_mem _ hq)))
-      unfold varBigRep; rw [hr p List.mem_cons_self]
+      unfold BigNatWholeProof.varBigRep; rw [hr p List.mem_cons_self]
       cases repOf P cert (scanFeatures P) ((cert.fn f).var p) <;> simp [hnb p List.mem_cons_self]
   exact h1 (fd.params.map Prod.fst) (fun p hp => (hparamInfo p hp).1) hparamNotBig
 
@@ -764,7 +764,7 @@ private theorem bigRetRep_empty_eq {P : Program} {cert : ShapeCert} {plan : BigN
   have hpm := fastPtrMatch_of_bigCoreProgram_empty hbc hemp
   obtain ⟨_, _, _, hrepRet, _, _⟩ := bigCoreProgram_funInfo hbc hfun hsz
   obtain ⟨hretNotBig, _⟩ := fastPtrMatch_fun hpm hfun hsz
-  unfold retBigRep; rw [hrepRet]
+  unfold BigNatWholeProof.retBigRep; rw [hrepRet]
   cases repOf P cert (scanFeatures P) (cert.fn f).ret <;> simp [hretNotBig]
 
 omit [Field F] [DecidableEq F] in

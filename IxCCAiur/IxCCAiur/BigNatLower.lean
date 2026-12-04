@@ -1038,6 +1038,262 @@ def inferBigNatPlan (P : Program) (cert : ShapeCert) (feat : Features)
     (sched : CircuitSchedule := {}) : BigNatPlan :=
   inferBigNatPlanFast P cert sched (buildFastRepEnv P cert feat)
 
+/-! ### Sound Inference (`inferBigNatPlanAll`, `inferBigNatPlanSound`) (`S4-02`) -/
+
+private def addAllBigArgVars (env : FastRepEnv) (f : FunId) (fs : FunShapes)
+    (a : Arg) (s : Std.HashSet (FunId × Var)) : Std.HashSet (FunId × Var) :=
+  match a with
+  | .var x => if env.isUnboundedNat (fs.var x) then s.insert (f, x) else s
+  | _ => s
+
+private def addAllBigArgsVars (env : FastRepEnv) (f : FunId) (fs : FunShapes)
+    (as : List Arg) (s : Std.HashSet (FunId × Var)) : Std.HashSet (FunId × Var) :=
+  as.foldl (fun acc a => addAllBigArgVars env f fs a acc) s
+
+mutual
+
+private def collectAllBigVarsCode (env : FastRepEnv) (f : FunId) (fs : FunShapes) :
+    Code → Std.HashSet (FunId × Var) → Std.HashSet (FunId × Var)
+  | .bind y r k, s0 =>
+    let s1 := if env.isUnboundedNat (fs.var y) then s0.insert (f, y) else s0
+    let s2 := match r with
+      | .arg a => addAllBigArgVars env f fs a s1
+      | .ctor _ as | .prim _ as | .call _ as => addAllBigArgsVars env f fs as s1
+      | .proj z _ _ => addAllBigArgVars env f fs (.var z) s1
+    collectAllBigVarsCode env f fs k s2
+  | .jp _ ps _ b k, s0 =>
+    let s1 := ps.foldl (fun acc p =>
+      if env.isUnboundedNat (fs.var p) then acc.insert (f, p) else acc) s0
+    let s2 := collectAllBigVarsCode env f fs b s1
+    collectAllBigVarsCode env f fs k s2
+  | .jmp _ as, s0 => addAllBigArgsVars env f fs as s0
+  | .case x alts d, s0 =>
+    let s1 := addAllBigArgVars env f fs (.var x) s0
+    collectAllBigVarsOpt env f fs d (collectAllBigVarsAlts env f fs alts s1)
+  | .ret a, s0 => addAllBigArgVars env f fs a s0
+  | .tcall _ as, s0 => addAllBigArgsVars env f fs as s0
+  | .trap, s0 => s0
+
+private def collectAllBigVarsAlts (env : FastRepEnv) (f : FunId) (fs : FunShapes) :
+    List Alt → Std.HashSet (FunId × Var) → Std.HashSet (FunId × Var)
+  | [], s => s
+  | .mk _ b :: rest, s =>
+    collectAllBigVarsAlts env f fs rest (collectAllBigVarsCode env f fs b s)
+
+private def collectAllBigVarsOpt (env : FastRepEnv) (f : FunId) (fs : FunShapes) :
+    Option Code → Std.HashSet (FunId × Var) → Std.HashSet (FunId × Var)
+  | none, s => s
+  | some c, s => collectAllBigVarsCode env f fs c s
+
+end
+
+/-- `--all-bignat` plan: upgrades EVERY unbounded `Shape.nat` slot (all function parameters,
+locals, join-point parameters, return slots, and valid data constructor fields) to `.bigNat`. -/
+def inferBigNatPlanAll (P : Program) (cert : ShapeCert) : BigNatPlan := Id.run do
+  let feat := scanFeatures P
+  let env := buildFastRepEnv P cert feat
+  let mut bigVars : Std.HashSet (FunId × Var) := {}
+  let mut bigRets : Std.HashSet FunId := {}
+  let mut bigDataFields : Std.HashSet (Nat × Nat × Nat) := {}
+  for (f, fd) in P.funList do
+    let fs := cert.fn f
+    for (p, _) in fd.params do
+      if env.isUnboundedNat (fs.var p) then
+        bigVars := bigVars.insert (f, p)
+    bigVars := collectAllBigVarsCode env f fs fd.body bigVars
+    if env.isUnboundedNat fs.ret then
+      bigRets := bigRets.insert f
+  for (D, d) in cert.datas.zipIdx do
+    if env.validDataArr.getD d false then
+      for ((_, fl), ci) in D.ctors.zipIdx do
+        for (sh, fi) in fl.zipIdx do
+          if env.isUnboundedNat sh then
+            bigDataFields := bigDataFields.insert (d, ci, fi)
+  return { bigVars, bigRets, bigDataFields }
+
+private def soundArgBound? (env : FastRepEnv) (fs : FunShapes)
+    (st : InferSt) (f : FunId) : Arg → Option Nat
+  | .var z =>
+    if st.vars.contains (f, z) then none
+    else match env.repOf (fs.var z) with
+      | .nat b => some (min b natLimit)
+      | .w8 => some 256
+      | .w16 => some 65536
+      | _ => none
+  | .lit (.nat n) => if n < natLimit then some (n + 1) else none
+  | _ => none
+
+private def soundArgTainted (env : FastRepEnv) (fs : FunShapes)
+    (st : InferSt) (f : FunId) : Arg → Bool
+  | .var z => st.vars.contains (f, z) || env.isW64 (fs.var z) || env.isObj (fs.var z)
+  | .lit (.nat n) => decide (n ≥ natLimit)
+  | _ => false
+
+mutual
+
+private def inferSoundStepCode (P : Program) (cert : ShapeCert) (env : FastRepEnv)
+    (f : FunId) (fs : FunShapes) (jps : Std.HashMap JoinId (List Var)) :
+    Code → InferSt → InferSt
+  | .bind y r k, st0 =>
+    let st := Id.run do
+      let mut st := st0
+      let yCand := env.isUnboundedNat (fs.var y)
+      match r with
+      | .arg a =>
+        if yCand && soundArgTainted env fs st f a then
+          st := st.markVar f y
+      | .prim op as =>
+        if yCand then
+          match op, as with
+          | .natAdd, [a, b] =>
+            let safe :=
+              !soundArgTainted env fs st f a && !soundArgTainted env fs st f b &&
+              match soundArgBound? env fs st f a, soundArgBound? env fs st f b with
+              | some ba, some bb =>
+                ba + bb ≤ natLimit || TypedLower.isLitNat 0 a || TypedLower.isLitNat 0 b
+              | _, _ => false
+            if !safe then st := st.markVar f y
+          | .natMul, [a, b] =>
+            let safe :=
+              !soundArgTainted env fs st f a && !soundArgTainted env fs st f b &&
+              match soundArgBound? env fs st f a, soundArgBound? env fs st f b with
+              | some ba, some bb =>
+                ba * bb ≤ natLimit ||
+                TypedLower.isLitNat 0 a || TypedLower.isLitNat 0 b ||
+                TypedLower.isLitNat 1 a || TypedLower.isLitNat 1 b
+              | _, _ => false
+            if !safe then st := st.markVar f y
+          | .natPow, [a, b] =>
+            let safe :=
+              !soundArgTainted env fs st f a && !soundArgTainted env fs st f b &&
+              (TypedLower.isLitNat 0 b || TypedLower.isLitNat 0 a || TypedLower.isLitNat 1 a ||
+               (TypedLower.isLitNat 1 b && (soundArgBound? env fs st f a).isSome))
+            if !safe then st := st.markVar f y
+          | .natShl, [a, b] =>
+            let safe :=
+              !soundArgTainted env fs st f a && !soundArgTainted env fs st f b &&
+              match soundArgBound? env fs st f a, b with
+              | some ba, .lit (.nat k) =>
+                TypedLower.isLitNat 0 a || k == 0 || (k < 56 && ba * (2 ^ k) ≤ natLimit)
+              | some _, _ => TypedLower.isLitNat 0 a || TypedLower.isLitNat 0 b
+              | _, _ => false
+            if !safe then st := st.markVar f y
+          | .word .w64 .toNat, _ =>
+            st := st.markVar f y
+          | .word w wop, _ =>
+            if wordOutRep w wop == some .w64 then
+              st := st.markVar f y
+          | _, _ =>
+            if isNatArithPrim op && as.any (soundArgTainted env fs st f) then
+              st := st.markVar f y
+      | .call g as =>
+        if let some gfd := P.fun? g then
+          let gfs := cert.fn g
+          for ((gp, _), a) in gfd.params.zip as do
+            if env.isUnboundedNat (gfs.var gp) && soundArgTainted env fs st f a then
+              st := st.markVar g gp
+        let gRetTainted :=
+          st.rets.contains g || env.isW64 (cert.fn g).ret || env.isObj (cert.fn g).ret
+        if yCand && gRetTainted then
+          st := st.markVar f y
+      | .ctor c as =>
+        if let .data d := fs.var y then
+          if let some D := env.datasArr[d]? then
+            if let some (ci, fl) := dataCtorIdx D c.key then
+              for ((a, sh), idx) in (as.zip fl).zipIdx do
+                if env.isUnboundedNat sh && soundArgTainted env fs st f a then
+                  st := st.markField d ci idx
+        else if yCand && P.known.natSucc == some c.key then
+          let safe := match as with
+            | [a] =>
+              !soundArgTainted env fs st f a &&
+              match soundArgBound? env fs st f a with
+              | some ba => ba < natLimit
+              | none => false
+            | _ => false
+          if !safe then st := st.markVar f y
+      | .proj z c idx =>
+        if yCand then
+          match fs.var z with
+          | .data d =>
+            if let some D := env.datasArr[d]? then
+              if let some (ci, fl) := dataCtorIdx D c then
+                let fieldTainted := match fl[idx]? with
+                  | some sh => env.isW64 sh || env.isObj sh
+                  | none => false
+                if st.fields.contains (d, ci, idx) || fieldTainted then
+                  st := st.markVar f y
+          | _ =>
+            if soundArgTainted env fs st f (.var z) then
+              st := st.markVar f y
+      return st
+    inferSoundStepCode P cert env f fs jps k st
+  | .jp j ps _ b k, st0 =>
+    let jps' := jps.insert j ps
+    let st1 := inferSoundStepCode P cert env f fs jps' b st0
+    inferSoundStepCode P cert env f fs jps' k st1
+  | .jmp j as, st0 =>
+    Id.run do
+      let mut st := st0
+      if let some ps := jps[j]? then
+        for (p, a) in ps.zip as do
+          if env.isUnboundedNat (fs.var p) && soundArgTainted env fs st f a then
+            st := st.markVar f p
+      return st
+  | .case _ alts dflt, st0 =>
+    inferSoundStepOpt P cert env f fs jps dflt
+      (inferSoundStepAlts P cert env f fs jps alts st0)
+  | .ret a, st0 =>
+    if env.isUnboundedNat fs.ret && soundArgTainted env fs st0 f a then
+      st0.markRet f
+    else st0
+  | .tcall g as, st0 =>
+    Id.run do
+      let mut st := st0
+      if let some gfd := P.fun? g then
+        let gfs := cert.fn g
+        for ((gp, _), a) in gfd.params.zip as do
+          if env.isUnboundedNat (gfs.var gp) && soundArgTainted env fs st f a then
+            st := st.markVar g gp
+      let gRetTainted :=
+        st.rets.contains g || env.isW64 (cert.fn g).ret || env.isObj (cert.fn g).ret
+      if env.isUnboundedNat fs.ret && gRetTainted then
+        st := st.markRet f
+      return st
+  | .trap, st0 => st0
+
+private def inferSoundStepAlts (P : Program) (cert : ShapeCert) (env : FastRepEnv)
+    (f : FunId) (fs : FunShapes) (jps : Std.HashMap JoinId (List Var)) :
+    List Alt → InferSt → InferSt
+  | [], st => st
+  | .mk _ b :: rest, st =>
+    inferSoundStepAlts P cert env f fs jps rest
+      (inferSoundStepCode P cert env f fs jps b st)
+
+private def inferSoundStepOpt (P : Program) (cert : ShapeCert) (env : FastRepEnv)
+    (f : FunId) (fs : FunShapes) (jps : Std.HashMap JoinId (List Var)) :
+    Option Code → InferSt → InferSt
+  | none, st => st
+  | some c, st => inferSoundStepCode P cert env f fs jps c st
+
+end
+
+/-- Sound flow-selective `BigNatPlan` inference: upgrades EVERY potentially overflowing
+`natMul` (acyclic or cyclic), `natAdd` (cyclic or unbounded acyclic), `natPow`, `natShl`,
+literal `≥ 2^56`, and `.word .w64 .toNat`, propagating to fixed point up to
+`P.size * 8 + 64` rounds with no unsound narrowing bypasses. -/
+def inferBigNatPlanSound (P : Program) (cert : ShapeCert) : BigNatPlan := Id.run do
+  let feat := scanFeatures P
+  let env := buildFastRepEnv P cert feat
+  let mut st : InferSt := {}
+  let maxRounds := P.size * 8 + 64
+  for _ in [0:maxRounds] do
+    st := { st with changed := false }
+    for (f, fd) in P.funList do
+      st := inferSoundStepCode P cert env f (cert.fn f) {} fd.body st
+    if !st.changed then break
+  return { bigVars := st.vars, bigRets := st.rets, bigDataFields := st.fields }
+
 /-! ## 3. Context, Monad, Coercions, and Lowering -/
 
 structure BigCx where
@@ -2324,7 +2580,16 @@ def tCaseBigE (cx : BigCx) (nx : String) (rx retR : BigRep)
             [(.literal 0, sBody), (.wildcard, zBody)])
       return matchE (vE nx) (arms ++ [natArm, bigNatArm, erasedArm, strArm] ++ dfltArm)
   | .base .irr => bTrapE cx retR "case on erased value"
-  | _ => bLift (throw s!"case on unsupported rep {reprStr rx}")
+  | .base .w32 =>
+    let zBody ← pick cx.base.P.known.natZero
+    let sBody ← pick cx.base.P.known.natSucc
+    return matchE (callE "UInt32::compact_field" [callE "UInt32::compact" [vE nx]])
+      [(.literal 0, zBody), (.wildcard, sBody)]
+  | .base .w64 =>
+    bMark fun d => { d with needU64Bitwise := true }
+    let zBody ← pick cx.base.P.known.natZero
+    let sBody ← pick cx.base.P.known.natSucc
+    return matchE (callE "UInt64::is_zero" [vE nx]) [(.literal 1, zBody), (.wildcard, sBody)]
 
 private def freeArgNamesB (vm : BVarMap) (bound : List Var) : Arg → List String
   | .var x =>
@@ -2680,6 +2945,1045 @@ def lowerProgramWithBigNat (P : Program) (cert : ShapeCert)
     exportReps := entriesWithReps.map Prod.snd
     demand := d
     cert
+    exportIsBigNat := P.exports.map fun f => cx.retRep f == .bigNat
   }, bigPlan)
+
+/-! ## 4. Structured Limb Entrypoints (`tEntryBigLimbE`, `lowerProgramWithBigNatLimbEntry`) -/
+
+/-- Structured limb entry wrapper: accepts `Lists::List<UInt64::U64>` directly for `.bigNat`
+parameters (and `UInt64::U64`/`UInt32::U32` for `.w64`/`.w32` parameters) with NO `check_u56`
+trap on `x ≥ 2^56`, and validated `< 2^56` `Field` inputs for bounded `.base (.nat _)` params.
+Returns the exact `(Fn, BigRep)` preserving `.bigNat` return metadata! -/
+def tEntryBigLimbE (cx : BigCx) (i : Nat) (f : FunId) : BLowerM (Fn × BigRep) := do
+  let some fd := cx.base.P.fun? f | bLift (throw s!"export {i}: function {f} is missing")
+  unless f < cx.base.P.size do bLift (throw s!"export {i}: function {f} outside program size")
+  let paramReps := (fd.params.map (·.1)).map fun p => cx.varRep f p
+  let retR := cx.retRep f
+  markBigRep retR
+  let n := fd.params.length
+  let paramPairs ← ((List.range n).zip paramReps).mapM fun (j, pr) => do
+    let pName := entryParamName j
+    match pr with
+    | .bigNat =>
+      bMarkBigNat
+      return ((pName, limbsTy), vE pName)
+    | .base .w64 =>
+      bMark fun d => { d with needU64Bitwise := true }
+      return ((pName, u64Ty), vE pName)
+    | .base .w32 =>
+      return ((pName, u32Ty), vE pName)
+    | _ =>
+      bMark fun d => { d with needCheckU56 := true }
+      let checked := seqE (callE "check_u56" [vE pName]) (vE pName)
+      let ae ← coerceBigE cx (.base (.nat natLimit)) pr checked
+      return ((pName, (.field : Ty)), ae)
+  return ({
+    name := entryName i
+    params := paramPairs.map Prod.fst
+    result := cx.aiurTy retR
+    body := callE (funName f) (paramPairs.map Prod.snd)
+    isInline := false
+  }, retR)
+
+/-- Lower `(P, cert)` using an explicit `bigPlan` and structured limb entrypoints
+(`tEntryBigLimbE`), preserving exact `exportIsBigNat` return metadata for all exports. -/
+def lowerProgramWithBigNatPlanLimbEntry (P : Program) (cert : ShapeCert)
+    (bigPlan : BigNatPlan) (sched : CircuitSchedule := {}) :
+    Except String (LoweredProgram × BigNatPlan) := do
+  unless allDistinct (P.ctors.map (·.key)) do
+    throw "duplicate constructor key in constructor table"
+  unless allDistinct (objCtorNames P) do
+    throw "duplicate constructor name in constructor table"
+  let feat := scanFeatures P
+  let fast := buildFastRepEnv P cert feat
+  let cx : BigCx := { base := { P, cert, feat, sched }, bigPlan, fast }
+  let ptrEqCands := PtrEqReflect.discoverPtrEqCands P cert
+  let repDataId (s : Shape) : Option Nat :=
+    match fast.repOf s with | .data d => some d | _ => none
+  let repEnumId (s : Shape) : Option IxCC.Src.CId :=
+    match fast.repOf s with | .enum ind => some ind | _ => none
+  let ptrEqWraps := PtrEqReflect.buildPtrEqWraps P cert sched fast.isPtrData repDataId repEnumId ptrEqCands
+  let ((fns, entriesWithBigReps), st) ← (do
+    for entry in cx.base.cert.datas.zipIdx do
+      let D : IxCC.Shape.DataDecl CtorKey := entry.1
+      let d : Nat := entry.2
+      if cx.fast.validDataArr.getD d false then
+        for ((_, fl), ci) in D.ctors.zipIdx do
+          for (sh, fi) in fl.zipIdx do
+            markBigRep (cx.dataFieldRep d ci fi sh)
+    let fnGroups ← P.funList.mapM fun (f, fd) =>
+      tFunBigE cx f fd (ptrEqWraps.find? (·.fid == f))
+    let entries ← ((List.range P.exports.length).zip P.exports).mapM fun (i, f) => tEntryBigLimbE cx i f
+    pure (fnGroups.flatten, entries) : BLowerM _).run {}
+  let d := st.base.demand
+  let needBigNat := st.needBigNat
+  let usesRangeCheck :=
+    d.needCheckU56 || d.needCheckU16 || d.needCheckU24 || d.needSubBorrow56 ||
+    d.needMul56 || d.needDivMod56
+  let tier :=
+    if !sched.demandLink then .u64
+    else if d.needU64Bitwise || needBigNat then .u64
+    else tableTier feat sched usesRangeCheck
+  let usePair := tier == .u32 || tier == .u64
+  let objUnboxHelpers : List Fn :=
+    (if st.needKlimbsToObj || (d.needDataCoerce && needBigNat) then [klimbsSingleToObjFn, klimbsToObjFn] else []) ++
+    (if st.needU64ToObj || (d.needDataCoerce && needBigNat) then [u64ToObjFn] else []) ++
+    (if st.needObjToKlimbs || (d.needDataCoerce && needBigNat) then [objToKlimbsFn] else []) ++
+    (if st.needObjToField || (d.needDataCoerce && needBigNat) then [objToFieldFn] else []) ++
+    (if st.needObjToU32 || (d.needDataCoerce && needBigNat && d.needU32OfField) then [objToU32Fn] else []) ++
+    (if st.needObjToU64 || (d.needDataCoerce && needBigNat) then [objToU64Fn] else []) ++
+    (if st.needObjNatBeq then [objNatBeqFn] else []) ++
+    (if st.needObjNatBle then [objNatBleFn] else []) ++
+    (if st.needObjNatBlt then [objNatBltFn] else []) ++
+    (if st.needObjNatPred then [objNatPredFn] else []) ++
+    (if st.needObjNatAdd then [objAddNNFn, objNatAddFn] else []) ++
+    (if st.needObjNatSub then [objNatSubFn] else []) ++
+    (if st.needObjNatMul then [objMulU32Fn, objMulNNFn, objNatMulFn] else []) ++
+    (if st.needObjNatDiv then [objDivNNFn, objNatDivFn] else []) ++
+    (if st.needObjNatMod then [objModNNFn, objNatModFn] else []) ++
+    (if st.needObjNatGcd then [objNatGcdFn] else []) ++
+    (if st.needObjNatLand then [objNatBitFn "obj_nat_land" "UInt64::and" "KernelPrim::klimbs_land"] else []) ++
+    (if st.needObjNatLor then [objNatBitFn "obj_nat_lor" "UInt64::or" "KernelPrim::klimbs_lor"] else []) ++
+    (if st.needObjNatXor then [objNatBitFn "obj_nat_xor" "UInt64::xor" "KernelPrim::klimbs_xor"] else []) ++
+    (if st.needObjNatShr then [objNatShrFn] else []) ++
+    (if st.needObjLowU8 then [objLowU8Fn] else []) ++
+    (if st.needObjLowU16 then [objLowU16Fn] else []) ++
+    (if st.needObjLowU32 then [objLowU32Fn] else []) ++
+    (if st.needObjLowU64 then [objLowU64Fn] else [])
+  let helpers := demandedHelpers d usePair ++ objUnboxHelpers ++ bigDemandedDataCoerceFns cx needBigNat d
+  let enums :=
+    TypedLower.enumDecls cx.base ++
+    bigDataDecls cx ++
+    (if d.needBytes || d.needObj then [Lower.bytesEnumDecl] else []) ++
+    (if d.needObj then
+      [if needBigNat then objEnumDeclWithBigNat P else Lower.objEnumDecl P]
+     else [])
+  let fns := fns.map IxCC.AiurBackend.Peephole.rewriteFn
+  return ({
+    program := { functions := entriesWithBigReps.map Prod.fst ++ fns ++ helpers, enums }
+    tier
+    exportReps := entriesWithBigReps.map fun (_, r) => r.toBaseRep
+    demand := d
+    cert
+    exportIsBigNat := P.exports.map fun f => cx.retRep f == .bigNat
+  }, bigPlan)
+
+/-- Lower `(P, cert)` with sound `BigNatPlan` inference (defaulting to `inferBigNatPlanSound`,
+or an explicit override such as `some (inferBigNatPlanAll P cert)`) and structured limb
+entrypoints (`tEntryBigLimbE`). -/
+def lowerProgramWithBigNatLimbEntry (P : Program) (cert : ShapeCert)
+    (sched : CircuitSchedule := {}) (plan? : Option BigNatPlan := none) :
+    Except String (LoweredProgram × BigNatPlan) :=
+  lowerProgramWithBigNatPlanLimbEntry P cert (plan?.getD (inferBigNatPlanSound P cert)) sched
+
+/-! ## 5. Return Metadata Lemmas (`S4-06`) & Forward-Lowerability Checkers (`S4-02`) -/
+
+/-- Exact `BigRep` assigned to variable `x` of function `f` under `(P, cert, plan)`. -/
+def varBigRep (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (f : FunId) (x : Var) : BigRep :=
+  let fast := buildFastRepEnv P cert (scanFeatures P)
+  let r := fast.repOf ((cert.fn f).var x)
+  match r with
+  | .nat _ => if plan.isBigVar f x then .bigNat else .base r
+  | _ => .base r
+
+/-- Exact `BigRep` assigned to function `f`'s return value under `(P, cert, plan)`. -/
+def retBigRep (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (f : FunId) : BigRep :=
+  let fast := buildFastRepEnv P cert (scanFeatures P)
+  let r := fast.repOf (cert.fn f).ret
+  match r with
+  | .nat _ => if plan.isBigRet f then .bigNat else .base r
+  | _ => .base r
+
+theorem BigNatPlan.empty_isBigRet (f : FunId) : BigNatPlan.empty.isBigRet f = false := by
+  simp [BigNatPlan.empty, BigNatPlan.isBigRet]
+
+theorem retBigRep_empty_ne_bigNat (P : Program) (cert : ShapeCert) (f : FunId) :
+    retBigRep P cert .empty f ≠ .bigNat := by
+  unfold retBigRep
+  dsimp only
+  cases h : (buildFastRepEnv P cert (scanFeatures P)).repOf (cert.fn f).ret <;>
+    simp [BigNatPlan.empty_isBigRet]
+
+/-- On any non-empty `BigNatPlan`, `lowerProgramWithBigNat` populates `lp.exportIsBigNat`
+with exact length `P.exports.length`. -/
+theorem lowerProgramWithBigNat_exportIsBigNat_length
+    {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan}
+    (h : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    (hne : plan.isEmpty = false) :
+    lp.exportIsBigNat.length = P.exports.length := by
+  unfold lowerProgramWithBigNat at h
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  cases hE : (inferBigNatPlanFast P cert sched
+      (buildFastRepEnv P cert (scanFeatures P))).isEmpty with
+  | true =>
+    simp only [hE, ↓reduceIte] at h
+    cases htl : TypedLower.lowerProgram P cert sched with
+    | error _ => simp [htl] at h
+    | ok lp0 =>
+      simp only [htl, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨_, rfl⟩ := h
+      have hemp : BigNatPlan.empty.isEmpty = true := rfl
+      rw [hemp] at hne
+      cases hne
+  | false =>
+    simp only [hE, Bool.false_eq_true, ↓reduceIte] at h
+    repeat (split at h)
+    all_goals first
+      | (cases h; done)
+      | (simp only [Except.ok.injEq, Prod.mk.injEq] at h
+         obtain ⟨rfl, _⟩ := h
+         exact List.length_map _)
+
+/-- Exact per-export `.bigNat` return metadata for `lowerProgramWithBigNat` (both empty-plan
+fast path and non-empty `BigNat` path): `lp.exportIsBigNat[i]? = some true` iff
+`retBigRep P cert plan f = .bigNat`. -/
+theorem exportIsBigNat_getElem?_iff
+    {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan}
+    (h : lowerProgramWithBigNat P cert sched = .ok (lp, plan))
+    {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f) :
+    lp.exportIsBigNat[i]? = some true ↔ retBigRep P cert plan f = .bigNat := by
+  unfold lowerProgramWithBigNat at h
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  cases hE : (inferBigNatPlanFast P cert sched
+      (buildFastRepEnv P cert (scanFeatures P))).isEmpty with
+  | true =>
+    simp only [hE, ↓reduceIte] at h
+    cases htl : TypedLower.lowerProgram P cert sched with
+    | error _ => simp [htl] at h
+    | ok lp0 =>
+      simp only [htl, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      rw [TypedLower.lowerProgram_exportIsBigNat htl]
+      simp [retBigRep_empty_ne_bigNat]
+  | false =>
+    simp only [hE, Bool.false_eq_true, ↓reduceIte] at h
+    repeat (split at h)
+    all_goals first
+      | (cases h; done)
+      | (simp only [Except.ok.injEq, Prod.mk.injEq] at h
+         obtain ⟨rfl, rfl⟩ := h
+         simp only [List.getElem?_map, hexp, Option.map_some, Option.some.injEq, beq_iff_eq]
+         rfl)
+
+/-- Unconditional export metadata length for `lowerProgramWithBigNatLimbEntry`. -/
+theorem lowerProgramWithBigNatLimbEntry_exportIsBigNat_length
+    {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {plan? : Option BigNatPlan}
+    {lp : LoweredProgram} {plan : BigNatPlan}
+    (h : lowerProgramWithBigNatLimbEntry P cert sched plan? = .ok (lp, plan)) :
+    lp.exportIsBigNat.length = P.exports.length := by
+  unfold lowerProgramWithBigNatLimbEntry lowerProgramWithBigNatPlanLimbEntry at h
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  repeat (split at h)
+  all_goals first
+    | (cases h; done)
+    | (simp only [Except.ok.injEq, Prod.mk.injEq] at h
+       obtain ⟨rfl, _⟩ := h
+       exact List.length_map _)
+
+/-- Unconditional per-export `.bigNat` return metadata characterization for
+`lowerProgramWithBigNatLimbEntry`. -/
+theorem lowerProgramWithBigNatLimbEntry_exportIsBigNat_getElem?_iff
+    {P : Program} {cert : ShapeCert} {sched : CircuitSchedule} {plan? : Option BigNatPlan}
+    {lp : LoweredProgram} {plan : BigNatPlan}
+    (h : lowerProgramWithBigNatLimbEntry P cert sched plan? = .ok (lp, plan))
+    {i : Nat} {f : FunId} (hexp : P.exports[i]? = some f) :
+    lp.exportIsBigNat[i]? = some true ↔ retBigRep P cert plan f = .bigNat := by
+  unfold lowerProgramWithBigNatLimbEntry lowerProgramWithBigNatPlanLimbEntry at h
+  simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw] at h
+  repeat (split at h)
+  all_goals first
+    | (cases h; done)
+    | (simp only [Except.ok.injEq, Prod.mk.injEq] at h
+       obtain ⟨rfl, rfl⟩ := h
+       simp only [List.getElem?_map, hexp, Option.map_some, Option.some.injEq, beq_iff_eq]
+       rfl)
+
+/-! ### Decidable `overflowFree`, `noNarrowingCoerceBig`, and `forwardLowerable` -/
+
+private def bigArgRepOf (cx : BigCx) (f : FunId) : Arg → BigRep
+  | .var x => cx.varRep f x
+  | .lit (.nat n) => if n < natLimit then .base (.nat (n + 1)) else .bigNat
+  | .lit (.str _) => .base .obj
+  | .erased => .base .irr
+
+private def isBoolTargetBig : BigRep → Bool
+  | .base (.enum _) | .base .obj => true
+  | _ => false
+
+/-- Whether coercing `fromR` to `toR` via `coerceBigE` is guaranteed non-narrowing and
+non-trapping (ruling out `klimbs_to_field`/`klimbs_to_u32`/`klimbs_to_u64`, `check_u8`/`check_u16`
+narrowing, `UInt64::to_field` wraparound, and `obj_to_field`/`obj_to_u32`/`obj_to_u64`). -/
+def isSafeCoerceBig (fromR toR : BigRep) : Bool :=
+  if fromR == toR then true
+  else match fromR, toR with
+    | .bigNat, .base .obj => true
+    | .bigNat, _ => false
+    | .base (.nat _), .bigNat | .base .w8, .bigNat | .base .w16, .bigNat
+    | .base .w32, .bigNat | .base .w64, .bigNat | .base .obj, .bigNat => true
+    | .base (.nat a), .base (.nat b) => decide (min a natLimit ≤ min b natLimit)
+    | .base .w8, .base (.nat b) => decide (256 ≤ min b natLimit)
+    | .base .w16, .base (.nat b) => decide (65536 ≤ min b natLimit)
+    | .base .w32, .base (.nat b) => decide (2 ^ 32 ≤ min b natLimit)
+    | .base .w8, .base .w16 | .base .w8, .base .w32 | .base .w8, .base .w64
+    | .base .w16, .base .w32 | .base .w16, .base .w64
+    | .base .w32, .base .w64 => true
+    | .base (.nat a), .base .w8 => decide (min a natLimit ≤ 256)
+    | .base (.nat a), .base .w16 => decide (min a natLimit ≤ 65536)
+    | .base (.nat a), .base .w32 => decide (min a natLimit ≤ 2 ^ 32)
+    | .base (.nat _), .base .w64 => true
+    | .base .irr, .base .obj | .base (.nat _), .base .obj | .base .w8, .base .obj
+    | .base .w16, .base .obj | .base .w32, .base .obj | .base .w64, .base .obj
+    | .base (.enum _), .base .obj | .base (.data _), .base .obj => true
+    | .base .obj, .base .irr | .base .obj, .base (.enum _) | .base .obj, .base (.data _) => true
+    | _, _ => false
+
+private def isSafeArgCoerceBig (cx : BigCx) (f : FunId) (a : Arg) (target : BigRep) : Bool :=
+  match a, target with
+  | .lit (.nat _), .bigNat => true
+  | .lit (.nat n), .base .w64 => decide (n < 2 ^ 64)
+  | _, _ => isSafeCoerceBig (bigArgRepOf cx f a) target
+
+private def litFitsBigTarget (a : Arg) (target : BigRep) : Bool :=
+  match a, target with
+  | .lit (.nat _), .bigNat => true
+  | .lit (.nat n), .base .w64 => decide (n < 2 ^ 64)
+  | .lit (.nat n), .base .w32 => decide (n < 2 ^ 32)
+  | .lit (.nat n), .base .w16 => decide (n < 65536)
+  | .lit (.nat n), .base .w8 => decide (n < 256)
+  | .lit (.nat n), .base (.nat b) => decide (n < min b natLimit)
+  | .lit (.nat n), .base .obj => decide (n < natLimit)
+  | _, _ => true
+
+private def overflowFreePrim (cx : BigCx) (f : FunId) (op : Prim) (as : List Arg)
+    (target : BigRep) : Bool :=
+  let hasBigOrW64OrObj := as.any fun a =>
+    match bigArgRepOf cx f a with
+    | .bigNat | .base .w64 | .base .obj => true
+    | _ => false
+  match op with
+  | .natAdd =>
+    match as with
+    | [a, b] =>
+      if target == .bigNat then true
+      else if hasBigOrW64OrObj then false
+      else
+        let ra := bigArgRepOf cx f a
+        let rb := bigArgRepOf cx f b
+        ra.isFieldNat && rb.isFieldNat &&
+        (ra.fieldBound + rb.fieldBound ≤ natLimit ||
+         TypedLower.isLitNat 0 a || TypedLower.isLitNat 0 b)
+    | _ => false
+  | .natMul =>
+    match as with
+    | [a, b] =>
+      if target == .bigNat then true
+      else if hasBigOrW64OrObj then false
+      else
+        let ra := bigArgRepOf cx f a
+        let rb := bigArgRepOf cx f b
+        ra.isFieldNat && rb.isFieldNat &&
+        (ra.fieldBound * rb.fieldBound ≤ natLimit ||
+         TypedLower.isLitNat 0 a || TypedLower.isLitNat 0 b ||
+         TypedLower.isLitNat 1 a || TypedLower.isLitNat 1 b)
+    | _ => false
+  | .natPow =>
+    match as with
+    | [a, b] =>
+      if target == .bigNat then true
+      else if hasBigOrW64OrObj then false
+      else
+        let ra := bigArgRepOf cx f a
+        let rb := bigArgRepOf cx f b
+        ra.isFieldNat && rb.isFieldNat &&
+        (TypedLower.isLitNat 0 b || TypedLower.isLitNat 1 b ||
+         TypedLower.isLitNat 0 a || TypedLower.isLitNat 1 a)
+    | _ => false
+  | .natShl =>
+    match as with
+    | [a, b] =>
+      if target == .bigNat then true
+      else if hasBigOrW64OrObj then false
+      else
+        let ra := bigArgRepOf cx f a
+        let rb := bigArgRepOf cx f b
+        ra.isFieldNat && rb.isFieldNat &&
+        (TypedLower.isLitNat 0 a || TypedLower.isLitNat 0 b ||
+         match b with
+         | .lit (.nat k) => k < 56 && ra.fieldBound * (2 ^ k) ≤ natLimit
+         | _ => false)
+    | _ => false
+  | .natPred =>
+    match as with
+    | [a] =>
+      if target == .bigNat then true
+      else !hasBigOrW64OrObj && (bigArgRepOf cx f a).isFieldNat
+    | _ => false
+  | .natSub | .natDiv | .natMod | .natGcd | .natLand | .natLor | .natXor | .natShr =>
+    match as with
+    | [a, b] =>
+      if target == .bigNat then true
+      else !hasBigOrW64OrObj && (bigArgRepOf cx f a).isFieldNat && (bigArgRepOf cx f b).isFieldNat
+    | _ => false
+  | .natBeq | .natBle | .natBlt =>
+    match as with
+    | [_, _] => isBoolTargetBig target
+    | _ => false
+  | .word w wop =>
+    let wr : BigRep := .base (wordRepOf w)
+    match wop, as with
+    | .ofNat, [a] =>
+      match a with
+      | .lit (.nat _) => true
+      | _ =>
+        match bigArgRepOf cx f a with
+        | .bigNat | .base .w64 | .base .w32 | .base .w16 | .base .w8 | .base (.nat _) | .base .obj => true
+        | _ => false
+    | .toNat, [a] =>
+      litFitsBigTarget a wr &&
+      match w with
+      | .w64 => target == .bigNat || target == .base .w64 || target == .base .obj
+      | _ => true
+    | .convert w', [a] =>
+      litFitsBigTarget a wr &&
+      match w' with
+      | .w64 => target == .bigNat || target == .base .w64 || target == .base .obj
+      | _ => true
+    | _, _ =>
+      as.all (litFitsBigTarget · wr) &&
+      (if wop.isDecision then isBoolTargetBig target
+       else match w with
+         | .w64 => target == .bigNat || target == .base .w64 || target == .base .obj
+         | _ => true)
+  | .arr _ => false
+
+mutual
+
+private def overflowFreeCode (cx : BigCx) (f : FunId) (retR : BigRep)
+    (jps : List (JoinId × List Var)) : Code → Bool
+  | .bind y r k =>
+    let target := cx.varRep f y
+    let rhsOk : Bool := match r with
+      | .arg a =>
+        litFitsBigTarget a target &&
+        (match bigArgRepOf cx f a, target with
+         | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+         | _, _ => true)
+      | .prim op as => overflowFreePrim cx f op as target
+      | .ctor c as =>
+        match target with
+        | .base (.data d) =>
+          match cx.fast.datasArr[d]? with
+          | some D =>
+            match dataCtorIdx D c.key with
+            | some (ci, fl) =>
+              as.length == fl.length &&
+              ((as.zip fl).zipIdx).all fun ((a, sh), fi) =>
+                let fr := cx.dataFieldRep d ci fi sh
+                litFitsBigTarget a fr &&
+                (match bigArgRepOf cx f a, fr with
+                 | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+                 | _, _ => true)
+            | none => false
+          | none => false
+        | .base (.nat _) =>
+          if cx.base.P.known.natSucc == some c.key then
+            match as with
+            | [a] =>
+              let ra := bigArgRepOf cx f a
+              ra.isFieldNat && ra.fieldBound < natLimit
+            | _ => false
+          else true
+        | .base (.enum _) => as.isEmpty
+        | _ => as.all (litFitsBigTarget · (.base .obj))
+      | .proj z c i =>
+        match cx.varRep f z with
+        | .bigNat => target == .bigNat || target == .base .obj
+        | .base (.data d) =>
+          match cx.fast.datasArr[d]? with
+          | some D =>
+            match dataCtorIdx D c with
+            | some (ci, fl) =>
+              match fl[i]? with
+              | some sh =>
+                match cx.dataFieldRep d ci i sh, target with
+                | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+                | _, _ => true
+              | none => false
+            | none => false
+          | none => false
+        | _ => true
+      | .call g as =>
+        match cx.base.P.fun? g with
+        | some gfd =>
+          as.length == gfd.params.length &&
+          ((gfd.params.map (·.1)).zip as).all (fun (gp, a) =>
+            let pr := cx.varRep g gp
+            litFitsBigTarget a pr &&
+            (match bigArgRepOf cx f a, pr with
+             | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+             | _, _ => true)) &&
+          (match cx.retRep g, target with
+           | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+           | _, _ => true)
+        | none => false
+    rhsOk && overflowFreeCode cx f retR jps k
+  | .jp j ps _ b k =>
+    let jps' := (j, ps) :: jps
+    overflowFreeCode cx f retR jps' b && overflowFreeCode cx f retR jps' k
+  | .jmp j as =>
+    match jps.lookup j with
+    | some ps =>
+      as.length == ps.length &&
+      (ps.zip as).all fun (p, a) =>
+        let pr := cx.varRep f p
+        litFitsBigTarget a pr &&
+        (match bigArgRepOf cx f a, pr with
+         | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+         | _, _ => true)
+    | none => false
+  | .case _ alts d =>
+    overflowFreeAlts cx f retR jps alts && overflowFreeOpt cx f retR jps d
+  | .ret a =>
+    litFitsBigTarget a retR &&
+    (match bigArgRepOf cx f a, retR with
+     | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+     | _, _ => true)
+  | .tcall g as =>
+    match cx.base.P.fun? g with
+    | some gfd =>
+      as.length == gfd.params.length &&
+      ((gfd.params.map (·.1)).zip as).all (fun (gp, a) =>
+        let pr := cx.varRep g gp
+        litFitsBigTarget a pr &&
+        (match bigArgRepOf cx f a, pr with
+         | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+         | _, _ => true)) &&
+      (match cx.retRep g, retR with
+       | .bigNat, .base (.nat _) | .base .w64, .base (.nat _) => false
+       | _, _ => true)
+    | none => false
+  | .trap => true
+
+private def overflowFreeAlts (cx : BigCx) (f : FunId) (retR : BigRep)
+    (jps : List (JoinId × List Var)) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest =>
+    overflowFreeCode cx f retR jps b && overflowFreeAlts cx f retR jps rest
+
+private def overflowFreeOpt (cx : BigCx) (f : FunId) (retR : BigRep)
+    (jps : List (JoinId × List Var)) : Option Code → Bool
+  | none => true
+  | some c => overflowFreeCode cx f retR jps c
+
+end
+
+/-- Sound decidable overflow checker for `(P, cert, plan)`: verifies that NO `.base (.nat _)`
+slot can overflow `2^56` (`natLimit`) — every potentially overflowing `natAdd`/`natMul`/
+`natPow`/`natShl`, literal `≥ 2^56`, and `.word .w64 .toNat` is lowered as `.bigNat` (or
+statically bounded `< 2^56`). -/
+def overflowFree (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
+  let feat := scanFeatures P
+  let fast := buildFastRepEnv P cert feat
+  let cx : BigCx := { base := { P, cert, feat, sched := {} }, bigPlan := plan, fast }
+  P.funList.all fun (f, fd) => overflowFreeCode cx f (cx.retRep f) [] fd.body
+
+private def noNarrowPrimBig (cx : BigCx) (f : FunId) (op : Prim) (as : List Arg)
+    (target : BigRep) : Bool :=
+  let hasBig := as.any fun a => bigArgRepOf cx f a == .bigNat
+  let hasW64 := as.any fun a => bigArgRepOf cx f a == .base .w64
+  let hasObj := as.any fun a => bigArgRepOf cx f a == .base .obj
+  match op with
+  | .natPred | .natAdd | .natSub | .natMul | .natDiv | .natMod | .natPow | .natGcd
+  | .natLand | .natLor | .natXor | .natShl | .natShr =>
+    if target == .bigNat || hasBig || hasW64 ||
+       ((op == .natPow || op == .natShl) && hasObj) then
+      as.all (isSafeArgCoerceBig cx f · .bigNat) && isSafeCoerceBig .bigNat target
+    else if hasObj then
+      as.all (isSafeArgCoerceBig cx f · (.base .obj)) && isSafeCoerceBig (.base .obj) target
+    else
+      let outB : Nat := match op, as with
+        | .natPred, [a] => (bigArgRepOf cx f a).fieldBound
+        | .natSub, [a, _] | .natDiv, [a, _] | .natShr, [a, _] => (bigArgRepOf cx f a).fieldBound
+        | .natAdd, [a, b] =>
+          let ba := (bigArgRepOf cx f a).fieldBound
+          let bb := (bigArgRepOf cx f b).fieldBound
+          if ba + bb ≤ natLimit then ba + bb else natLimit
+        | .natMul, [a, b] =>
+          let ba := (bigArgRepOf cx f a).fieldBound
+          let bb := (bigArgRepOf cx f b).fieldBound
+          if ba * bb ≤ natLimit then ba * bb else natLimit
+        | .natLand, [a, b] | .natLor, [a, b] | .natXor, [a, b] =>
+          if (bigArgRepOf cx f a).fieldBound ≤ 256 && (bigArgRepOf cx f b).fieldBound ≤ 256 then
+            256
+          else natLimit
+        | _, _ => natLimit
+      as.all (isSafeArgCoerceBig cx f · (.base (.nat natLimit))) &&
+      isSafeCoerceBig (.base (.nat outB)) target
+  | .natBeq | .natBle | .natBlt =>
+    if hasBig then
+      as.all (isSafeArgCoerceBig cx f · .bigNat) && isBoolTargetBig target
+    else if hasObj then
+      as.all (isSafeArgCoerceBig cx f · (.base .obj)) && isBoolTargetBig target
+    else if hasW64 then
+      as.all (isSafeArgCoerceBig cx f · (.base .w64)) && isBoolTargetBig target
+    else
+      as.all (isSafeArgCoerceBig cx f · (.base (.nat natLimit))) && isBoolTargetBig target
+  | .word w wop =>
+    let wr : BigRep := .base (wordRepOf w)
+    match wop, as with
+    | .ofNat, [_] =>
+      -- Modular `word.w.ofNat` uses `klimbs_low_u*` on `.bigNat` and low-byte slice on `.w64`
+      -- (never trapping narrowing!); only check the output coercion to `target`.
+      isSafeCoerceBig wr target
+    | .toNat, [a] =>
+      isSafeArgCoerceBig cx f a wr && isSafeCoerceBig wr target
+    | .convert w', [a] =>
+      isSafeArgCoerceBig cx f a wr && isSafeCoerceBig (.base (wordRepOf w')) target
+    | _, _ =>
+      as.all (isSafeArgCoerceBig cx f · wr) &&
+      (if wop.isDecision then isBoolTargetBig target else isSafeCoerceBig wr target)
+  | .arr _ => false
+
+mutual
+
+private def noNarrowCodeBig (cx : BigCx) (f : FunId) (retR : BigRep)
+    (jps : List (JoinId × List Var)) : Code → Bool
+  | .bind y r k =>
+    let target := cx.varRep f y
+    let rhsOk : Bool := match r with
+      | .arg a => isSafeArgCoerceBig cx f a target
+      | .prim op as => noNarrowPrimBig cx f op as target
+      | .ctor c as =>
+        match target with
+        | .base (.enum _) => as.isEmpty
+        | .base (.data d) =>
+          match cx.fast.datasArr[d]? with
+          | some D =>
+            match dataCtorIdx D c.key with
+            | some (ci, fl) =>
+              as.length == fl.length &&
+              ((as.zip fl).zipIdx).all fun ((a, sh), fi) =>
+                isSafeArgCoerceBig cx f a (cx.dataFieldRep d ci fi sh)
+            | none => false
+          | none => false
+        | _ =>
+          as.all (isSafeArgCoerceBig cx f · (.base .obj)) &&
+          isSafeCoerceBig (.base .obj) target
+      | .proj z c i =>
+        match cx.varRep f z with
+        | .bigNat => isSafeCoerceBig .bigNat target
+        | .base (.nat b) => isSafeCoerceBig (.base (.nat (min b natLimit))) target
+        | .base .w8 => isSafeCoerceBig (.base (.nat 256)) target
+        | .base .w16 => isSafeCoerceBig (.base (.nat 65536)) target
+        | .base (.data d) =>
+          match cx.fast.datasArr[d]? with
+          | some D =>
+            match dataCtorIdx D c with
+            | some (ci, fl) =>
+              match fl[i]? with
+              | some sh => isSafeCoerceBig (cx.dataFieldRep d ci i sh) target
+              | none => false
+            | none => false
+          | none => false
+        | .base .obj => isSafeCoerceBig (.base .obj) target
+        | _ => false
+      | .call g as =>
+        match cx.base.P.fun? g with
+        | some gfd =>
+          as.length == gfd.params.length &&
+          ((gfd.params.map (·.1)).zip as).all (fun (gp, a) =>
+            isSafeArgCoerceBig cx f a (cx.varRep g gp)) &&
+          isSafeCoerceBig (cx.retRep g) target
+        | none => false
+    rhsOk && noNarrowCodeBig cx f retR jps k
+  | .jp j ps _ b k =>
+    let jps' := (j, ps) :: jps
+    noNarrowCodeBig cx f retR jps' b && noNarrowCodeBig cx f retR jps' k
+  | .jmp j as =>
+    match jps.lookup j with
+    | some ps =>
+      as.length == ps.length &&
+      (ps.zip as).all fun (p, a) => isSafeArgCoerceBig cx f a (cx.varRep f p)
+    | none => false
+  | .case _ alts d =>
+    noNarrowAltsBig cx f retR jps alts && noNarrowOptBig cx f retR jps d
+  | .ret a => isSafeArgCoerceBig cx f a retR
+  | .tcall g as =>
+    match cx.base.P.fun? g with
+    | some gfd =>
+      as.length == gfd.params.length &&
+      ((gfd.params.map (·.1)).zip as).all (fun (gp, a) =>
+        isSafeArgCoerceBig cx f a (cx.varRep g gp)) &&
+      isSafeCoerceBig (cx.retRep g) retR
+    | none => false
+  | .trap => true
+
+private def noNarrowAltsBig (cx : BigCx) (f : FunId) (retR : BigRep)
+    (jps : List (JoinId × List Var)) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest =>
+    noNarrowCodeBig cx f retR jps b && noNarrowAltsBig cx f retR jps rest
+
+private def noNarrowOptBig (cx : BigCx) (f : FunId) (retR : BigRep)
+    (jps : List (JoinId × List Var)) : Option Code → Bool
+  | none => true
+  | some c => noNarrowCodeBig cx f retR jps c
+
+end
+
+/-- Decidable check that `coerceBigE` never emits an unguarded trapping narrowing coercion
+(`.bigNat → .base (.nat _)/.w8/.w16/.w32/.w64`, `.w64 → .base (.nat _)/.w8/.w16/.w32`,
+`.obj → .base (.nat _)/.w8/.w16/.w32/.w64`, or narrowing field bounds) anywhere in `(P, cert, plan)`. -/
+def noNarrowingCoerceBig (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
+  let feat := scanFeatures P
+  let fast := buildFastRepEnv P cert feat
+  let cx : BigCx := { base := { P, cert, feat, sched := {} }, bigPlan := plan, fast }
+  P.funList.all fun (f, fd) => noNarrowCodeBig cx f (cx.retRep f) [] fd.body
+
+/-- Combined decidable forward-lowerability gate for `BigNatLower`:
+no `Prim.arr`, every valid inductive data type is inhabited by a terminating base constructor,
+no 56-bit `Field` overflow, and no trapping narrowing coercions. -/
+def forwardLowerable (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
+  TypedLower.typedNoArrPrims P &&
+  TypedLower.typedInhabitedDataOk P cert &&
+  overflowFree P cert plan &&
+  noNarrowingCoerceBig P cert plan
+
+/-- Alias for `forwardLowerable`. -/
+abbrev ForwardLowerable := forwardLowerable
+
+/-! ## 6. Unit Tests (`#guard`) for `S4-02` & `S4-06` -/
+
+section SemanticFixTests
+
+private def mkTestVars (vs : List (Var × Shape)) : IxCC.Src.NatMap Shape :=
+  vs.foldl (fun m (x, s) => m.insert x s) .leaf
+
+private def testKnownNat : IxCC.Lam.Known :=
+  { natZero := some (.src 0), natSucc := some (.src 1) }
+
+private def testNatCtors : List IxCC.Lam.CtorInfo :=
+  [{ key := .src 0, tag := 0, arity := 0 },
+   { key := .src 1, tag := 1, arity := 1 }]
+
+/-- Test 1: Acyclic `f(x) = x * x` (`natMul`). -/
+private def testSqProg : Program :=
+  let fd : Fun := {
+    key := .const 0 []
+    params := [(0, .tobj)]
+    body := .bind 1 (.prim .natMul [.var 0, .var 0]) (.ret (.var 1))
+    vars := 2
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testSqCert : ShapeCert :=
+  let fsh : FunShapes := { params := [.nat], ret := .nat, vars := mkTestVars [(0, .nat), (1, .nat)] }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
+
+#guard (inferBigNatPlanSound testSqProg testSqCert).isBigVar 0 1 == true
+#guard (inferBigNatPlanSound testSqProg testSqCert).isBigRet 0 == true
+#guard overflowFree testSqProg testSqCert (inferBigNatPlanSound testSqProg testSqCert) == true
+#guard noNarrowingCoerceBig testSqProg testSqCert (inferBigNatPlanSound testSqProg testSqCert) == true
+#guard forwardLowerable testSqProg testSqCert (inferBigNatPlanSound testSqProg testSqCert) == true
+#guard (inferBigNatPlanAll testSqProg testSqCert).isBigVar 0 0 == true
+#guard (inferBigNatPlanAll testSqProg testSqCert).isBigVar 0 1 == true
+#guard (inferBigNatPlanAll testSqProg testSqCert).isBigRet 0 == true
+#guard overflowFree testSqProg testSqCert (inferBigNatPlanAll testSqProg testSqCert) == true
+#guard forwardLowerable testSqProg testSqCert (inferBigNatPlanAll testSqProg testSqCert) == true
+-- Empty plan MUST fail `overflowFree` and `TypedLower.typedOverflowFree` on `x * x`!
+#guard overflowFree testSqProg testSqCert .empty == false
+#guard TypedLower.typedOverflowFree testSqProg testSqCert == false
+
+/-- Test 2: Cyclic `fib(n)` (`natAdd`). -/
+private def testFibProg : Program :=
+  let body : Code :=
+    .case 0
+      [.mk (.src 0) (.ret (.lit (.nat 0))),
+       .mk (.src 1)
+         (.bind 1 (.proj 0 (.src 1) 0) <|
+          .case 1
+            [.mk (.src 0) (.ret (.lit (.nat 1))),
+             .mk (.src 1)
+               (.bind 2 (.proj 1 (.src 1) 0) <|
+                .bind 3 (.call 0 [.var 1]) <|
+                .bind 4 (.call 0 [.var 2]) <|
+                .bind 5 (.prim .natAdd [.var 3, .var 4]) <|
+                .ret (.var 5))]
+            none)]
+      none
+  let fd : Fun := {
+    key := .const 1 []
+    params := [(0, .tobj)]
+    body := body
+    vars := 6
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testFibCert : ShapeCert :=
+  let fsh : FunShapes :=
+    { params := [.nat], ret := .nat
+      vars := mkTestVars [(0, .nat), (1, .nat), (2, .nat), (3, .nat), (4, .nat), (5, .nat)] }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
+
+#guard (inferBigNatPlanSound testFibProg testFibCert).isBigVar 0 5 == true
+#guard (inferBigNatPlanSound testFibProg testFibCert).isBigRet 0 == true
+#guard overflowFree testFibProg testFibCert (inferBigNatPlanSound testFibProg testFibCert) == true
+#guard noNarrowingCoerceBig testFibProg testFibCert (inferBigNatPlanSound testFibProg testFibCert) == true
+#guard forwardLowerable testFibProg testFibCert (inferBigNatPlanSound testFibProg testFibCert) == true
+#guard overflowFree testFibProg testFibCert (inferBigNatPlanAll testFibProg testFibCert) == true
+#guard forwardLowerable testFibProg testFibCert (inferBigNatPlanAll testFibProg testFibCert) == true
+#guard overflowFree testFibProg testFibCert .empty == false
+
+/-- Test 3: `tEntryBigLimbE` lowers `f(x : .bigNat) = x` with `Lists::List<UInt64::U64>`
+input and NO `check_u56`, and preserves `exportIsBigNat = [true]`. -/
+private def testIdBigProg : Program :=
+  let fd : Fun := {
+    key := .const 2 []
+    params := [(0, .tobj)]
+    body := .ret (.var 0)
+    vars := 1
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testIdBigCert : ShapeCert :=
+  let fsh : FunShapes := { params := [.nat], ret := .nat, vars := mkTestVars [(0, .nat)] }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
+
+private def testIdBigAllPlan : BigNatPlan := inferBigNatPlanAll testIdBigProg testIdBigCert
+
+private def testIdLimbEntryOk : Bool :=
+  let feat := scanFeatures testIdBigProg
+  let fast := buildFastRepEnv testIdBigProg testIdBigCert feat
+  let cx : BigCx := {
+    base := { P := testIdBigProg, cert := testIdBigCert, feat, sched := {} }
+    bigPlan := testIdBigAllPlan
+    fast
+  }
+  match (tEntryBigLimbE cx 0 0).run {} with
+  | .ok ((entryFn, retR), st) =>
+    entryFn.params == [(entryParamName 0, limbsTy)] &&
+    entryFn.result == limbsTy &&
+    entryFn.body == callE (funName 0) [vE (entryParamName 0)] &&
+    retR == .bigNat &&
+    !st.base.demand.needCheckU56
+  | .error _ => false
+
+#guard testIdLimbEntryOk == true
+
+private def testIdLimbLowerOk : Bool :=
+  match lowerProgramWithBigNatLimbEntry testIdBigProg testIdBigCert {} (some testIdBigAllPlan) with
+  | .ok (lp, _) => lp.exportIsBigNat == [true] && !lp.demand.needCheckU56
+  | .error _ => false
+
+#guard testIdLimbLowerOk == true
+
+/-- Narrowing coercion plan (`.bigNat` param returned as `.base (.nat _)`) is rejected. -/
+private def testBadNarrowPlan : BigNatPlan :=
+  { bigVars := ({} : Std.HashSet (FunId × Var)).insert (0, 0) }
+
+#guard noNarrowingCoerceBig testIdBigProg testIdBigCert testBadNarrowPlan == false
+#guard forwardLowerable testIdBigProg testIdBigCert testBadNarrowPlan == false
+
+/-- Test 4: `.w32` and `.w64` `case` lower cleanly without error in both `TypedLower`
+and `BigNatLower`. -/
+private def testWordCaseProg : Program :=
+  let fd : Fun := {
+    key := .const 3 []
+    params := [(0, .tobj)]
+    body := .case 0
+      [.mk (.src 0) (.ret (.lit (.nat 0))),
+       .mk (.src 1) (.ret (.lit (.nat 1)))]
+      none
+    vars := 1
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testWordCaseCert (w : IxCC.Src.Width) : ShapeCert :=
+  let fsh : FunShapes := { params := [.word w], ret := .nat, vars := mkTestVars [(0, .word w)] }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
+
+#guard (TypedLower.lowerProgram testWordCaseProg (testWordCaseCert .w32)).isOk == true
+#guard (TypedLower.lowerProgram testWordCaseProg (testWordCaseCert .w64)).isOk == true
+#guard (lowerProgramWithBigNatLimbEntry testWordCaseProg (testWordCaseCert .w32)).isOk == true
+#guard (lowerProgramWithBigNatLimbEntry testWordCaseProg (testWordCaseCert .w64)).isOk == true
+
+/-- Test 5: `.word .w64 .toNat` is upgraded by `inferBigNatPlanSound`, passes `overflowFree`,
+and fails `TypedLower.typedOverflowFree` / empty-plan `overflowFree`. -/
+private def testW64ToNatProg : Program :=
+  let fd : Fun := {
+    key := .const 4 []
+    params := [(0, .tobj)]
+    body := .bind 1 (.prim (.word .w64 .toNat) [.var 0]) (.ret (.var 1))
+    vars := 2
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testW64ToNatCert : ShapeCert :=
+  let fsh : FunShapes :=
+    { params := [.word .w64], ret := .nat, vars := mkTestVars [(0, .word .w64), (1, .nat)] }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
+
+#guard (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert).isBigVar 0 1 == true
+#guard (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert).isBigRet 0 == true
+#guard overflowFree testW64ToNatProg testW64ToNatCert (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert) == true
+#guard noNarrowingCoerceBig testW64ToNatProg testW64ToNatCert (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert) == true
+#guard forwardLowerable testW64ToNatProg testW64ToNatCert (inferBigNatPlanSound testW64ToNatProg testW64ToNatCert) == true
+#guard overflowFree testW64ToNatProg testW64ToNatCert .empty == false
+#guard TypedLower.typedOverflowFree testW64ToNatProg testW64ToNatCert == false
+
+/-- Test 6: `typedInhabitedDataOk` accepts inhabited data and rejects all-self-recursive data. -/
+private def testLoopDataCert : ShapeCert :=
+  { datas := [{ ind := 10, params := [], ctors := [(.src 1, [.data 0])], struct := false }] }
+
+private def testListDataCert : ShapeCert :=
+  { datas := [{ ind := 11, params := [], ctors := [(.src 0, []), (.src 1, [.data 0])], struct := false }] }
+
+#guard TypedLower.typedInhabitedDataOk testIdBigProg testLoopDataCert == false
+#guard TypedLower.typedInhabitedDataOk testIdBigProg testListDataCert == true
+
+/-- Test 7: `typedNoArrPrims` rejects programs containing `Prim.arr` and accepts scalar programs. -/
+private def testArrPrimProg : Program :=
+  let fd : Fun := {
+    key := .const 5 []
+    params := [(0, .tobj)]
+    body := .bind 1 (.prim (.arr .size) [.var 0]) (.ret (.var 1))
+    vars := 2
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors
+    known := testKnownNat }
+
+#guard TypedLower.typedNoArrPrims testArrPrimProg == false
+#guard TypedLower.typedNoArrPrims testSqProg == true
+#guard forwardLowerable testArrPrimProg testSqCert (inferBigNatPlanAll testArrPrimProg testSqCert) == false
+
+/-- Test 8: Safe modular `.word .w32 .ofNat` on a `.bigNat` intermediate passes both
+`overflowFree` and `noNarrowingCoerceBig`. -/
+private def testModU32Prog : Program :=
+  let fd : Fun := {
+    key := .const 6 []
+    params := [(0, .tobj)]
+    body :=
+      .bind 1 (.prim .natMul [.var 0, .var 0]) <|
+      .bind 2 (.prim (.word .w32 .ofNat) [.var 1]) <|
+      .ret (.var 2)
+    vars := 3
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testModU32Cert : ShapeCert :=
+  let fsh : FunShapes :=
+    { params := [.nat], ret := .word .w32
+      vars := mkTestVars [(0, .nat), (1, .nat), (2, .word .w32)] }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
+
+#guard (inferBigNatPlanSound testModU32Prog testModU32Cert).isBigVar 0 1 == true
+#guard overflowFree testModU32Prog testModU32Cert (inferBigNatPlanSound testModU32Prog testModU32Cert) == true
+#guard noNarrowingCoerceBig testModU32Prog testModU32Cert (inferBigNatPlanSound testModU32Prog testModU32Cert) == true
+#guard forwardLowerable testModU32Prog testModU32Cert (inferBigNatPlanSound testModU32Prog testModU32Cert) == true
+
+/-- Test 9: Statically bounded `natLt 1000` multiplication needs NO `BigNat` upgrade and passes
+both `TypedLower.typedOverflowFree` and empty-plan `forwardLowerable`. -/
+private def testBoundedSqCert : ShapeCert :=
+  let fsh : FunShapes :=
+    { params := [.natLt 1000], ret := .natLt 1000000
+      vars := mkTestVars [(0, .natLt 1000), (1, .natLt 1000000)] }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
+
+#guard (inferBigNatPlanSound testSqProg testBoundedSqCert).isEmpty == true
+#guard TypedLower.typedOverflowFree testSqProg testBoundedSqCert == true
+#guard forwardLowerable testSqProg testBoundedSqCert .empty == true
+
+/-- Test 10: Mixed-parameter `tEntryBigLimbE` accepts validated `Field` for bounded `.base (.nat _)`
+and `Lists::List<UInt64::U64>` directly for `.bigNat`. -/
+private def testMixedProg : Program :=
+  let fd : Fun := {
+    key := .const 7 []
+    params := [(0, .tobj), (1, .tobj)]
+    body := .ret (.var 1)
+    vars := 2
+  }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fd
+    size := 1
+    exports := [0]
+    ctors := testNatCtors
+    known := testKnownNat }
+
+private def testMixedCert : ShapeCert :=
+  let fsh : FunShapes :=
+    { params := [.natLt 100, .nat], ret := .nat
+      vars := mkTestVars [(0, .natLt 100), (1, .nat)] }
+  { funs := IxCC.Src.NatMap.leaf.insert 0 fsh }
+
+private def testMixedLimbOk : Bool :=
+  let plan := inferBigNatPlanAll testMixedProg testMixedCert
+  let feat := scanFeatures testMixedProg
+  let fast := buildFastRepEnv testMixedProg testMixedCert feat
+  let cx : BigCx := {
+    base := { P := testMixedProg, cert := testMixedCert, feat, sched := {} }
+    bigPlan := plan
+    fast
+  }
+  match (tEntryBigLimbE cx 0 0).run {} with
+  | .ok ((entryFn, retR), st) =>
+    entryFn.params == [(entryParamName 0, (.field : Ty)), (entryParamName 1, limbsTy)] &&
+    entryFn.result == limbsTy &&
+    retR == .bigNat &&
+    st.base.demand.needCheckU56
+  | .error _ => false
+
+#guard testMixedLimbOk == true
+
+end SemanticFixTests
+
+/-! ## Axiom Fences -/
+
+/-- info: 'IxCC.AiurBackend.TypedLower.lowerProgram_exportIsBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms IxCC.AiurBackend.TypedLower.lowerProgram_exportIsBigNat
+
+/-- info: 'IxCC.AiurBackend.BigNatLower.lowerProgramWithBigNat_exportIsBigNat_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerProgramWithBigNat_exportIsBigNat_length
+
+/-- info: 'IxCC.AiurBackend.BigNatLower.exportIsBigNat_getElem?_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms exportIsBigNat_getElem?_iff
+
+/-- info: 'IxCC.AiurBackend.BigNatLower.lowerProgramWithBigNatLimbEntry_exportIsBigNat_length' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerProgramWithBigNatLimbEntry_exportIsBigNat_length
+
+/-- info: 'IxCC.AiurBackend.BigNatLower.lowerProgramWithBigNatLimbEntry_exportIsBigNat_getElem?_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerProgramWithBigNatLimbEntry_exportIsBigNat_getElem?_iff
 
 end IxCC.AiurBackend.BigNatLower
