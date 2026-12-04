@@ -62,14 +62,14 @@ def collectTermsConsts : List Term → Nat → List CId → Option (Nat × List 
     let (b1, acc1) ← t.constsBudget b acc
     collectTermsConsts ts b1 acc1
 
-/-- A constant the axiom-closure walk may pass: in range, and a standard axiom
-if an axiom. A theorem ingress read by its statement (`Program.byStatement`)
-is refused: its proof is not in the program, so its closure cannot be
-walked. -/
+/-- A constant the axiom-closure walk may pass: in range, not read only by its
+statement (`Program.byStatement`), and a standard axiom if an axiom. A theorem
+ingress read by its statement (`Program.byStatement`) is refused: its proof is
+not in the program, so its closure cannot be walked. -/
 def declAxiomOk (p : Program) (c : CId) (d : Decl) : Bool :=
-  decide (c < p.size) && match d with
+  decide (c < p.size) && !p.byStatement.contains c && match d with
     | .axio .. => isStandardAxiom p c
-    | _ => !p.byStatement.contains c
+    | _ => true
 
 def checkAxiomWalk (p : Program) : Nat → List CId → List CId → Bool
   | 0, _ :: _, _ => false
@@ -91,32 +91,33 @@ def checkAxiomWalk (p : Program) : Nat → List CId → List CId → Bool
 
 /-- Verify that the transitive constant closure of `thm` in `p` contains no
 `Decl.axio` outside the standard Lean axioms (`propext`, `Quot.sound`,
-`Classical.choice`). The closure is the one `AxiomReach` defines;
+`Classical.choice`) and no constant read only by its statement
+(`Program.byStatement`). The closure is the one `AxiomReach` defines;
 `checkAxiomClosure_sound` proves the property for it.
 
 A theorem ingress read by its statement (`Program.byStatement`) is refused on
-both branches: its proof is not in `p`, so `p`'s closure of it says nothing
-about the axioms its proof uses. The walk refuses it at its first step
-(`declAxiomOk`); the shortcut (every axiom of `p` standard, so no walk) applies
-only to a theorem not so read. The shortcut does not look at the theorems
-`thm` reaches: that each of them was read with its proof is an invariant of
-`Ingress.reach` (everything a proof seed reaches is read with proofs; `checkEqn`
-and `checkCsimp` take only a theorem read with its proof), tested and not
-proved; the walk checks it on every constant it passes. -/
+both branches, both at `thm` itself and at every transitively reached constant:
+its proof is not in `p`, so `p`'s closure of it says nothing about the axioms
+its proof uses. The walk refuses any such constant via `declAxiomOk`; the
+shortcut (`allStandard`) applies only when every constant below `p.size` is
+outside `p.byStatement` and every axiom of `p` is standard. -/
 def checkAxiomClosure (p : Program) (thm : CId) : Except String Unit :=
   let allStandard := decide (thm < p.size) && !p.byStatement.contains thm &&
     (List.range p.size).all fun c =>
-    match p.decl? c with
-    | some (.axio ..) => isStandardAxiom p c
-    | _ => true
+      !p.byStatement.contains c &&
+      match p.decl? c with
+      | some (.axio ..) => isStandardAxiom p c
+      | _ => true
   if allStandard || checkAxiomWalk p (p.size * 2 + 16) [thm] [] then
     .ok ()
   else
     throw "theorem depends on a non-standard axiom or exceeds closure budget"
 
-/-- A constant in `p` is within bounds and, if an axiom, is a standard Lean axiom. -/
+/-- A constant in `p` is within bounds, was not read only by its statement
+(`Program.byStatement`), and, if an axiom, is a standard Lean axiom. -/
 def AxiomDeclOk (p : Program) (c : CId) : Prop :=
-  c < p.size ∧ (match p.decl? c with | some (.axio ..) => isStandardAxiom p c = true | _ => True)
+  c < p.size ∧ p.byStatement.contains c = false ∧
+    (match p.decl? c with | some (.axio ..) => isStandardAxiom p c = true | _ => True)
 
 theorem checkAxiomWalk_todo_sound {p : Program} :
     ∀ (fuel : Nat) (todo seen : List CId),
@@ -153,9 +154,12 @@ theorem checkAxiomWalk_todo_sound {p : Program} :
             rw [hcol] at h
             dsimp only at h
             unfold declAxiomOk at hok
-            obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.1 hok
+            obtain ⟨h12, h3⟩ := Bool.and_eq_true_iff.1 hok
+            obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.1 h12
+            have h2' : p.byStatement.contains x = false := by
+              cases hbs : p.byStatement.contains x <;> simp [hbs] at h2 ⊢
             have hxok : AxiomDeclOk p x := by
-              refine ⟨of_decide_eq_true h1, ?_⟩
+              refine ⟨of_decide_eq_true h1, h2', ?_⟩
               rw [hd]
               cases d <;> simp_all
             have hseen' : ∀ s ∈ x :: seen, AxiomDeclOk p s := by
@@ -171,7 +175,8 @@ theorem checkAxiomWalk_todo_sound {p : Program} :
 theorem checkAxiomWalk_head_sound {p : Program} {fuel : Nat} {c : CId} {rest : List CId}
     (h : checkAxiomWalk p fuel (c :: rest) [] = true) :
     c < p.size ∧ (match p.decl? c with | some (.axio ..) => isStandardAxiom p c = true | _ => True) :=
-  checkAxiomWalk_todo_sound fuel (c :: rest) [] h (fun _ hs => by cases hs) c List.mem_cons_self
+  let hok := checkAxiomWalk_todo_sound fuel (c :: rest) [] h (fun _ hs => by cases hs) c List.mem_cons_self
+  ⟨hok.1, hok.2.2⟩
 
 /-! ### The closure `checkAxiomWalk` follows -/
 
@@ -396,9 +401,12 @@ theorem checkAxiomWalk_closed {p : Program} :
             obtain ⟨hcol1, hcol2⟩ :=
               collectTermsConsts_sound _ _ _ bud refs hcol
             unfold declAxiomOk at hok
-            obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.1 hok
+            obtain ⟨h12, h3⟩ := Bool.and_eq_true_iff.1 hok
+            obtain ⟨h1, h2⟩ := Bool.and_eq_true_iff.1 h12
+            have h2' : p.byStatement.contains x = false := by
+              cases hbs : p.byStatement.contains x <;> simp [hbs] at h2 ⊢
             have hxok : AxiomDeclOk p x := by
-              refine ⟨of_decide_eq_true h1, ?_⟩
+              refine ⟨of_decide_eq_true h1, h2', ?_⟩
               rw [hd]
               cases d <;> simp_all
             let newRefs := refs.filter (fun r => !seen.contains r && !rest.contains r)
@@ -442,18 +450,20 @@ theorem axiomReach_mem_of_closed {p : Program} {root : CId} {S : List CId}
     · cases h
 
 /-- **Soundness of `checkAxiomClosure`.** If `checkAxiomClosure p thm` accepts,
-then `thm` is a constant of `p`, and no constant of `p` reachable from `thm`
+then `thm` is a constant of `p`, and every constant of `p` reachable from `thm`
 (`AxiomReach`: through the types, values and rule right-hand sides of the
 declarations on the way, and an inductive's constructors, a constructor's
-inductive and a recursor's inductive and rule constructors) is an axiom other
+inductive and a recursor's inductive and rule constructors) was not read only
+by its statement (`p.byStatement.contains c = false`) and is not an axiom other
 than `propext`, `Quot.sound` and `Classical.choice` (`AxiomDeclOk`).
 
 A `CId` at or above `p.size` names no constant of `p` (`Program`: `consts`
 holds exactly the keys below `size`, which ingress guarantees and the type does
 not), so the conclusion is stated for the reachable `c < p.size`. Both
-branches of the check are covered: the shortcut when every axiom of `p` is
-standard (and `thm` was not read by its statement), and the walk, which fails closed on an unknown constant, a body over
-`maxBodyNodes` and exhausted fuel. -/
+branches of the check are covered: the shortcut when no constant of `p` is in
+`p.byStatement` and every axiom of `p` is standard, and the walk, which fails
+closed on `byStatement`, an unknown constant, a body over `maxBodyNodes` and
+exhausted fuel. -/
 theorem checkAxiomClosure_sound {p : Program} {thm : CId}
     (h : checkAxiomClosure p thm = .ok ()) :
     thm < p.size ∧ ∀ c, AxiomReach p thm c → c < p.size → AxiomDeclOk p c := by
@@ -464,12 +474,16 @@ theorem checkAxiomClosure_sound {p : Program} {thm : CId}
     rcases Bool.or_eq_true_iff.1 hcond with hall | hwalk
     · obtain ⟨hlt', hrng⟩ := Bool.and_eq_true_iff.1 hall
       obtain ⟨hlt, -⟩ := Bool.and_eq_true_iff.1 hlt'
-      refine ⟨of_decide_eq_true hlt, fun c _ hc => ⟨hc, ?_⟩⟩
+      refine ⟨of_decide_eq_true hlt, fun c _ hc => ?_⟩
       have hstd := List.all_eq_true.1 hrng c (List.mem_range.2 hc)
+      obtain ⟨hbs, hax⟩ := Bool.and_eq_true_iff.1 hstd
+      have hbs' : p.byStatement.contains c = false := by
+        cases hb : p.byStatement.contains c <;> simp [hb] at hbs ⊢
+      refine ⟨hc, hbs', ?_⟩
       cases hd : p.decl? c with
       | none => trivial
       | some d =>
-        rw [hd] at hstd
+        rw [hd] at hax
         cases d <;> simp_all
     · have hinit : AxiomWalkClosed p [thm] [] := fun _ hs => by cases hs
       obtain ⟨S, hS1, _, hS3⟩ := checkAxiomWalk_closed _ [thm] [] hwalk hinit
@@ -477,6 +491,14 @@ theorem checkAxiomClosure_sound {p : Program} {thm : CId}
       refine ⟨(hS3 thm hthm).1.1, fun c hr _ => ?_⟩
       exact (hS3 c (axiomReach_mem_of_closed hS3 hthm hr)).1
   · cases h
+
+/-- No constant reachable from an accepted theorem was read only by its
+statement (`Program.byStatement`). -/
+theorem checkAxiomClosure_not_byStatement {p : Program} {thm : CId}
+    (h : checkAxiomClosure p thm = .ok ()) {c : CId}
+    (hr : AxiomReach p thm c) (hc : c < p.size) :
+    p.byStatement.contains c = false :=
+  ((checkAxiomClosure_sound h).2 c hr hc).2.1
 
 /-- `checkAxiomClosure` on every root (not called on the recheck path); a root
 that is a theorem read by its statement is refused, as `checkAxiomClosure`
