@@ -494,7 +494,9 @@ theorem parseIxvmKey_invariants {bytes : ByteArray} {pk : ParsedIxvmKey}
   obtain ⟨⟨_, q5⟩, _, hq5⟩ := except_bind_ok' hq4
   obtain ⟨⟨_, q6⟩, _, hq6⟩ := except_bind_ok' hq5
   obtain ⟨⟨_, q7⟩, _, hq7⟩ := except_bind_ok' hq6
-  obtain ⟨⟨n, q8⟩, _, hq8⟩ := except_bind_ok' hq7
+  obtain ⟨⟨_, q7b⟩, _, hq7b⟩ := except_bind_ok' hq7
+  obtain ⟨_, hq7c⟩ := except_unless_bool_ok hq7b
+  obtain ⟨⟨n, q8⟩, _, hq8⟩ := except_bind_ok' hq7c
   obtain ⟨⟨circuits, q9⟩, hcircs, hq9⟩ := except_bind_ok' hq8
   obtain ⟨⟨commit, q10⟩, hcom, hq10⟩ := except_bind_ok' hq9
   obtain ⟨⟨indices, q11⟩, hidx, hq11⟩ := except_bind_ok' hq10
@@ -761,7 +763,7 @@ theorem flatTables_sizes (pk : ParsedIxvmKey) (digestBytes : ByteArray) :
     let tbl := FlatIxvmTables.ofParsed pk digestBytes
     tbl.circuits.size = pk.circuits.size ∧
     tbl.circuitSpans.size = pk.circuits.size ∧
-    tbl.tlimbs.size = 18 + 7 * pk.circuits.size ∧
+    tbl.tlimbs.size = 19 + 7 * pk.circuits.size ∧
     tbl.digestWords.size = 8 ∧
     tbl.hasCommit = (if pk.preprocessedCommit.isSome then 1 else 0) ∧
     tbl.prepCap.size = (if pk.preprocessedCommit.isSome then 4 else 0) := by
@@ -772,7 +774,7 @@ theorem flatTables_sizes (pk : ParsedIxvmKey) (digestBytes : ByteArray) :
   have hlen : (zipCircuitsWithPrep pk.circuits.toList pk.preprocessedIndices.toList).length =
       pk.circuits.size := by
     rw [zipCircuitsWithPrep_length, Array.length_toList]
-  have htlimbs : (buildTlimbs pk).size = 18 + 7 * pk.circuits.size := by
+  have htlimbs : (buildTlimbs pk).size = 19 + 7 * pk.circuits.size := by
     unfold buildTlimbs
     have hflat : (pk.circuits.toList.flatMap circuitShapeLimbs).length = 7 * pk.circuits.size := by
       have hlen7 : ∀ cs : List SysCircuitData, (cs.flatMap circuitShapeLimbs).length = 7 * cs.length := by
@@ -1542,7 +1544,7 @@ theorem tabledSys_eq_readSystem {vkBytes : ByteArray} {pk : ParsedIxvmKey}
     (∀ i : Fin 8, ((tbl.digestWords.getD i.val 0 : Nat) : Fp) =
         packDigest8 (Address.blake3Pure vkBytes) i) ∧
     tbl.circuits.size = pk.circuits.size ∧
-    tbl.tlimbs.size = 18 + 7 * pk.circuits.size ∧
+    tbl.tlimbs.size = 19 + 7 * pk.circuits.size ∧
     pk.preprocessedIndices.size = pk.circuits.size ∧
     (∀ (ci : Nat) (hci : ci < pk.circuits.size),
       let c := pk.circuits[ci]

@@ -490,7 +490,13 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     let device = Some(rust.device);
     #[cfg(not(feature = "cuda"))]
     let device = None;
-    let (system, key) = build_system(inputs, &names, rust.parameters, device)?;
+    let (system, key) = build_system(
+      inputs,
+      &names,
+      rust.parameters,
+      device,
+      rust.system.config.stage_1_pinning(),
+    )?;
     let lookup_plans = system
       .circuits
       .iter()

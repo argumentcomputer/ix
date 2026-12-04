@@ -14,6 +14,7 @@ use crate::{
   field::{FieldBackend, NativeField, PrimeField},
 };
 use multi_stark::{
+  config::ProofConfig,
   expr::Expr,
   lookup::Lookup,
   p3_adapter::fri_batching::FriBatching,
@@ -338,6 +339,7 @@ fn build_system(
   names: &[String],
   parameters: Parameters,
   device: Option<i32>,
+  stage_1_pinning: bool,
 ) -> Result<
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
   String,
@@ -349,6 +351,7 @@ fn build_system(
     parameters.fri(),
     device,
     LookupGroupPolicy::FftDominance,
+    stage_1_pinning,
   )
 }
 
@@ -359,6 +362,7 @@ fn build_system_with_fri(
   fri: FriParameters,
   device: Option<i32>,
   lookup_group_policy: LookupGroupPolicy,
+  stage_1_pinning: bool,
 ) -> Result<
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
   String,
@@ -387,7 +391,8 @@ fn build_system_with_fri(
     fri,
     FriBatching::Tensor,
     device,
-  );
+  )
+  .with_stage_1_pinning(stage_1_pinning);
   let (mut system, key) = System::new(config, inputs);
   // Tune lookup group sizes against the configured cost policy within the
   // blowup budget before exposing the system, compiling lookup plans, or
@@ -719,7 +724,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       fri,
       FriBatching::Tensor,
       device,
-    );
+    )
+    .with_stage_1_pinning(self.system.config.stage_1_pinning());
     let mut circuits = Vec::with_capacity(self.system.circuits.len());
     for (i, circuit) in self.system.circuits.iter().enumerate() {
       if circuit.preprocessed_height > 0 && circuit.preprocessed.is_none() {
@@ -1147,6 +1153,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         fri,
         device,
         lookup_group_policy,
+        segmented_memory,
       )?
     } else {
       let config = GoldilocksBlake3V6Config::with_device(
@@ -1154,7 +1161,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         fri,
         FriBatching::Tensor,
         device,
-      );
+      )
+      .with_stage_1_pinning(segmented_memory);
       let (mut system, key) = Self::compile_system_without_commit(
         config,
         inputs,

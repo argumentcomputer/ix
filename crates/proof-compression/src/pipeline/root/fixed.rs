@@ -637,7 +637,7 @@ mod tests {
     };
     let channel = Val::from_u64(MEMSEG);
     let (system, pk) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [(8, 8), (1, 2)].into_iter().map(|(width, height)| CircuitInputs {
         main_width: width + 3,
         preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; height])),
@@ -667,7 +667,7 @@ mod tests {
     ))?;
     // Unrecognized ROM circuit width must fail closed in `memory_lanes`.
     let (bad_sys, _) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [CircuitInputs {
         main_width: 4,
         preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 8])),
@@ -809,7 +809,7 @@ mod tests {
     // 1. Non-ROM circuits whose main_width matches scalar (w + 3 = 4) and
     // vectorized (1 + 8*(1 + 2) = 25) ROM widths must be rejected.
     let (non_rom_sys, _) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [
         CircuitInputs {
           main_width: 4,
@@ -835,7 +835,7 @@ mod tests {
     // Swapping their circuit indices in FixedRoot must be rejected, while
     // matching indices succeed with distinct lane counts (8 vs 1).
     let (aliased_sys, _) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [
         CircuitInputs {
           main_width: 25,
@@ -864,7 +864,7 @@ mod tests {
 
     // 3. Duplicate <ROM:1> circuits in one verifying key must be rejected.
     let (dup_sys, _) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [
         CircuitInputs {
           main_width: 4,
@@ -886,7 +886,7 @@ mod tests {
 
     // 4. A circuit mixing distinct MEMSEG widths must be rejected.
     let (mixed_sys, _) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [CircuitInputs {
         main_width: 4,
         preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 4])),

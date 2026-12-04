@@ -157,6 +157,7 @@ structure StarkParams where
   numQueries : Nat
   commitPowBits : Nat
   queryPowBits : Nat
+  stage1Pinning : Nat := 1
   deriving DecidableEq, Repr, Inhabited
 
 def StarkParams.toCommitment (p : StarkParams) : Aiur.CommitmentParameters :=
@@ -673,14 +674,19 @@ def readStarkSystemRaw : DecodeM StarkSystem := do
   unless friBatching == 1 do
     throw s!"vk: unsupported fri_batching {friBatching}: Tensor (1) required"
   let vkDigest ← readBytes 32
+  let logBlowup ← readU16LE
+  let capHeight ← readU16LE
+  let logFinalPolyLen ← readU16LE
+  let maxLogArity ← readU16LE
+  let numQueries ← readU16LE
+  let commitPowBits ← readU16LE
+  let queryPowBits ← readU16LE
+  let stage1Pinning ← readU16LE
+  unless stage1Pinning == 0 || stage1Pinning == 1 do
+    throw s!"vk: invalid stage_1_pinning flag {stage1Pinning}: expected 0 or 1"
   let params : StarkParams := {
-    logBlowup := ← readU16LE
-    capHeight := ← readU16LE
-    logFinalPolyLen := ← readU16LE
-    maxLogArity := ← readU16LE
-    numQueries := ← readU16LE
-    commitPowBits := ← readU16LE
-    queryPowBits := ← readU16LE
+    logBlowup, capHeight, logFinalPolyLen, maxLogArity,
+    numQueries, commitPowBits, queryPowBits, stage1Pinning
   }
   let circuitCount ← readU16LE
   let circuits ← readArray circuitCount readSysCircuit
@@ -813,6 +819,8 @@ def checkSecurityFloor (p : StarkParams) : Except String Unit := do
 
 /-- Validate all structural and security-floor invariants of a decoded `StarkSystem`. -/
 def validateSystem (sys : StarkSystem) : Except String Unit := do
+  unless sys.params.stage1Pinning == 1 do
+    throw s!"vk: unsupported stage_1_pinning {sys.params.stage1Pinning}: production Protocol v6 keys require stage_1_pinning=1"
   checkSecurityFloor sys.params
   unless sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS do
     throw s!"vk: commit proof of work of {sys.params.commitPowBits} bits exceeds {MAX_PROOF_OF_WORK_BITS}"
@@ -912,6 +920,14 @@ theorem validateSystem_sound {sys : StarkSystem} (h : validateSystem sys = .ok (
     sys.vkDigest = computeVkDigest sys.circuits ∧
     ∀ c ∈ sys.circuits, c.Topological ∧ c.LookupsPlain ∧ c.quotientDegree ≤ 2 ^ sys.params.logBlowup := by
   unfold validateSystem at h
+  have hpin : (sys.params.stage1Pinning == 1) = true := by
+    cases hp : (sys.params.stage1Pinning == 1) with
+    | true => rfl
+    | false =>
+      simp only [hp, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw,
+        bind, Except.bind] at h
+      cases h
+  simp only [hpin, ↓reduceIte] at h
   obtain ⟨_, hfloor, h1⟩ := except_bind_ok h
   have hfl : Aiur.meetsSecurityFloor sys.params.toCommitment sys.params.toFri = true := by
     unfold checkSecurityFloor at hfloor
@@ -992,7 +1008,7 @@ def pushU16LE (buf : ByteArray) (n : Nat) : ByteArray :=
 /-- Construct a valid minimal Protocol `v6` verifying key with one constrained circuit
 (`main_width = 2`, `x * y - 1 = 0`, 1 lookup, `max_constraint_degree = 2`) and one
 preprocessed table circuit (`preprocessed_width = 1`, `preprocessed_height = 4`, ranked 0). -/
-def sampleValidV6Vk (numQueries : Nat := 128) : ByteArray := Id.run do
+def sampleValidV6Vk (numQueries : Nat := 128) (stage1Pinning : Nat := 1) : ByteArray := Id.run do
   let c0 : SysCircuit := {
     mainWidth := 2
     preprocessedWidth := 0
@@ -1034,6 +1050,7 @@ def sampleValidV6Vk (numQueries : Nat := 128) : ByteArray := Id.run do
   buf := pushU16LE buf numQueries -- num_queries
   buf := pushU16LE buf 0          -- commit_pow
   buf := pushU16LE buf 20         -- query_pow
+  buf := pushU16LE buf stage1Pinning -- stage_1_pinning
   buf := pushU16LE buf 2          -- circuit_count
   -- circuit 0
   buf := pushU16LE buf 2          -- main_width
@@ -1093,10 +1110,13 @@ def runSelfTests : Except String Unit := do
   let tamperedDigest := good.set! 6 (good.get! 6 ^^^ 0x01)
   if (validateV6 tamperedDigest).isOk then
     throw "accepted tampered vk_digest"
-  -- 4. Below Protocol v6 floor (v5 default 100 queries) must fail
+  -- 4. Below Protocol v6 floor (v5 default 100 queries) and unpinned (stage_1_pinning=0) must fail
   let belowFloor := sampleValidV6Vk 100
   if (validateV6 belowFloor).isOk then
     throw "accepted below-floor numQueries = 100"
+  let unpinned := sampleValidV6Vk 128 0
+  if (validateV6 unpinned).isOk then
+    throw "accepted unpinned stage_1_pinning = 0"
   -- 5. Trailing byte & truncated byte must fail
   if (validateV6 (good.push 0)).isOk then
     throw "accepted trailing byte"

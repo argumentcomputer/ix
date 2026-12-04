@@ -316,8 +316,11 @@ fn streamed_supplier_rejects_a_changed_second_round() {
     |_| {
       calls += 1;
       let mut traces = backend.generate_stage_1(&record, "root", &[3])?;
-      // Round one supplies shards one and zero; round two regenerates one.
-      if calls == 3 {
+      // Round one supplies shards one and zero; under stage-1 pinning, shard
+      // one is supplied for pinning (call 3) and then regenerated to prove
+      // (call 4). Tampering the proving regeneration must fail the header check.
+      let prove_call = if backend.system.config.stage_1_pinning() { 4 } else { 3 };
+      if calls == prove_call {
         traces[0].values[0] += Val::ONE;
       }
       Ok(traces)
@@ -660,17 +663,24 @@ fn pipelined_population_matches_serial_proofs() {
         prove_scheduled(&backend, &record, &layout, retention, true);
       let shards = layout.shards.len();
       // Shard zero's commitment carries over the barrier; the others are
-      // supplied again when regenerated.
-      let supplies = if matches!(retention, Retention::Retain) {
-        shards
-      } else {
-        2 * shards - 1
-      };
+      // supplied again when regenerated (twice under stage-1 pinning: once
+      // for pinning evaluation and once to prove).
+      let pinned = backend.system.config.stage_1_pinning();
+      let unretained =
+        if matches!(retention, Retention::Retain) { 0 } else { shards - 1 };
+      let supplies = shards + unretained * if pinned { 2 } else { 1 };
       assert_eq!(backend.supply_order(shards, retention).len(), supplies);
       assert_eq!(report.pipelined, supplies > 1);
       assert_eq!(pipelined, serial, "cap {rows}, {retention:?}");
       assert_eq!(report.shards.len(), supplies);
-      assert_eq!(report.rounds.len(), if supplies > shards { 2 } else { 1 });
+      let expected_rounds = if unretained == 0 {
+        1
+      } else if pinned {
+        3
+      } else {
+        2
+      };
+      assert_eq!(report.rounds.len(), expected_rounds);
       assert!(!report.top_circuits.is_empty());
     }
   }

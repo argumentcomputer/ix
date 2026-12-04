@@ -9,6 +9,7 @@
 //! or the underlying `Proof<SC>` verified by `System::verify_multiple_claims`.
 
 use multi_stark::{
+  batch::{BatchPreamble, BatchProof, ShardHeader},
   config::ProofConfig,
   expr::Source,
   p3_adapter::zk::{HidingMultiProof, ZK_LEAF_SALT_BYTES},
@@ -621,11 +622,101 @@ pub fn decode_v6(
   bytes: &[u8],
 ) -> Result<Proof<GoldilocksBlake3V6Config>, String> {
   let mut cur = Cursor::new(bytes);
+  let proof = decode_v6_from_cursor(system, &mut cur)?;
+  cur.finish()?;
+  Ok(proof)
+}
+
+/// Canonical fixed-shape compact encoding of a 1-shard transparent Protocol `v6`
+/// pinned `BatchProof` (proof followed by its fixed-shape `ShardPins`).
+pub fn encode_v6_pinned(
+  system: &System<GoldilocksBlake3V6Config>,
+  batch: &BatchProof<GoldilocksBlake3V6Config>,
+) -> Result<Vec<u8>, String> {
+  if batch.proofs.len() != 1
+    || batch.preamble.headers.len() != 1
+    || !batch.preamble.messages.is_empty()
+    || batch.pinned.len() != 1
+  {
+    return Err(
+      "compact codec: pinned v6 batch must have 1 shard and no messages".into(),
+    );
+  }
+  let proof = &batch.proofs[0];
+  let shard_pins = &batch.pinned[0];
+  let active_indices: Vec<usize> = proof
+    .active
+    .iter()
+    .enumerate()
+    .filter_map(|(ci, &a)| a.then_some(ci))
+    .collect();
+  if shard_pins.len() != active_indices.len() {
+    return Err("compact codec: pinned circuit count mismatch".into());
+  }
+  let mut out = encode_v6(system, proof)?;
+  for (&ci, row) in active_indices.iter().zip(shard_pins) {
+    let expected = system.pinned_width(ci);
+    if row.len() != expected {
+      return Err(format!(
+        "compact codec: circuit {ci} pinned width {} != expected {expected}",
+        row.len()
+      ));
+    }
+    for &val in row {
+      write_ext3(&mut out, val);
+    }
+  }
+  Ok(out)
+}
+
+/// Fail-closed canonical fixed-shape decoder for a 1-shard transparent Protocol
+/// `v6` pinned `BatchProof`. Reconstructs the single-shard preamble from the
+/// decoded proof header and the caller-supplied `claims`.
+pub fn decode_v6_pinned(
+  system: &System<GoldilocksBlake3V6Config>,
+  claims: &[Vec<Val>],
+  bytes: &[u8],
+) -> Result<BatchProof<GoldilocksBlake3V6Config>, String> {
+  let mut cur = Cursor::new(bytes);
+  let proof = decode_v6_from_cursor(system, &mut cur)?;
+  let active_indices: Vec<usize> = proof
+    .active
+    .iter()
+    .enumerate()
+    .filter_map(|(ci, &a)| a.then_some(ci))
+    .collect();
+  let mut shard_pins = Vec::with_capacity(active_indices.len());
+  for &ci in &active_indices {
+    let expected = system.pinned_width(ci);
+    let mut row = Vec::with_capacity(expected);
+    for _ in 0..expected {
+      row.push(cur.read_ext3()?);
+    }
+    shard_pins.push(row);
+  }
+  cur.finish()?;
+  let header = ShardHeader {
+    active: proof.active.clone(),
+    stage_1_trace: proof.commitments.stage_1_trace.clone(),
+    log_degrees: proof.log_degrees.clone(),
+    claims: claims.to_vec(),
+  };
+  Ok(BatchProof {
+    preamble: BatchPreamble { headers: vec![header], messages: Vec::new() },
+    proofs: vec![proof],
+    pinned: vec![shard_pins],
+  })
+}
+
+fn decode_v6_from_cursor(
+  system: &System<GoldilocksBlake3V6Config>,
+  cur: &mut Cursor<'_>,
+) -> Result<Proof<GoldilocksBlake3V6Config>, String> {
   let version = cur.read_u8()?;
   if version != CODEC_VERSION {
     return Err(format!("compact codec: unsupported version {version}"));
   }
-  let active = decode_active_bits(&mut cur, system.circuits.len())?;
+  let active = decode_active_bits(cur, system.circuits.len())?;
   let num_active = active.iter().filter(|&&a| a).count();
   let log_degrees = cur.take(num_active)?.to_vec();
   let layout = compute_layout(
@@ -686,7 +777,7 @@ pub fn decode_v6(
 
   let mut input_openings = Vec::with_capacity(layout.batch_widths.len());
   for widths in &layout.batch_widths {
-    let opened_values = read_input_rows(&mut cur, layout.num_queries, widths)?;
+    let opened_values = read_input_rows(cur, layout.num_queries, widths)?;
     let opening_proof = cur.read_pruned_hashes()?;
     input_openings.push(BatchMultiOpening { opened_values, opening_proof });
   }
@@ -710,7 +801,6 @@ pub fn decode_v6(
     });
   }
 
-  cur.finish()?;
   Ok(Proof {
     active,
     commitments,

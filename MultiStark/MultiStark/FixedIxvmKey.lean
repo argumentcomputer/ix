@@ -283,7 +283,10 @@ def parseIxvmKey (bytes : ByteArray) : Except String ParsedIxvmKey := do
   let (pp4, q5) ← readU16LE bytes q4
   let (pp5, q6) ← readU16LE bytes q5
   let (pp6, q7) ← readU16LE bytes q6
-  let (n, q8) ← readU16LE bytes q7
+  let (pp7, q7b) ← readU16LE bytes q7
+  unless pp7 == 1 do
+    .error s!"fixed ixvm vk: stage-1 pinning is required, got {pp7}"
+  let (n, q8) ← readU16LE bytes q7b
   let (circuits, q9) ← readCircuitsGo bytes q8 n (Array.mkEmpty n)
   let (preprocessedCommit, q10) ← readOptCommit bytes q9
   let (preprocessedIndices, q11) ← readOptIndicesGo bytes q10 0 preprocessedCommit.isSome n
@@ -385,7 +388,8 @@ def buildTlimbs (pk : ParsedIxvmKey) : Array (Array Nat) :=
     , u64Bytes pk.params.maxLogArity
     , u64Bytes pk.params.numQueries
     , u64Bytes pk.params.commitPowBits
-    , u64Bytes pk.params.queryPowBits ]
+    , u64Bytes pk.params.queryPowBits
+    , u64Bytes 1 ]
   let shapeHead : List (Array Nat) :=
     [ u64Bytes 3, u64Bytes 2 ] ++
       (digest32Limbs pk.vkDigestBytes).toList ++

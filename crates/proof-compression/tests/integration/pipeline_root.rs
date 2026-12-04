@@ -62,7 +62,7 @@ fn root_system_with(
   // A small relation carrying the same 18-word shape as an aggregate call.
   // Its trusted key accepts any values; the caller selects the expected claim.
   let (system, pk) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     [CircuitInputs {
       main_width: 19,
       preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 2])),

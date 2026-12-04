@@ -37,6 +37,7 @@ struct KeyData {
   vk_digest: [u8; 32],
   commitment: [usize; 2],
   fri: [usize; 5],
+  stage_1_pinning: bool,
   circuits: Vec<CircuitData>,
   preprocessing: Option<Commitment>,
   indices: Vec<Option<usize>>,
@@ -55,6 +56,7 @@ impl VerifierKey {
       "log_blowup": system.config.log_blowup(), "cap": system.config.cap_height(),
       "num_queries": fri.num_queries, "commit_pow": fri.commit_proof_of_work_bits,
       "query_pow": fri.query_proof_of_work_bits, "max_log_arity": fri.max_log_arity,
+      "stage_1_pinning": system.config.stage_1_pinning(),
       "circuits": system.circuits.iter().map(|c| serde_json::json!({
         "main": c.main_width, "pre": c.preprocessed_width, "height": c.preprocessed_height,
         "lookups": c.num_lookups, "stage2": c.stage_2_width, "group": c.lookup_group_size,
@@ -93,6 +95,7 @@ impl VerifierKey {
         fp.commit_proof_of_work_bits,
         fp.query_proof_of_work_bits,
       ],
+      stage_1_pinning: s.config.stage_1_pinning(),
       circuits: s
         .circuits
         .iter()
@@ -197,7 +200,8 @@ impl VerifierKey {
       return Err(VerifierError::Profile("vk digest mismatch"));
     }
     let key = Self::new(System {
-      config: GoldilocksBlake3V6Config::new(commitment, fri),
+      config: GoldilocksBlake3V6Config::new(commitment, fri)
+        .with_stage_1_pinning(data.stage_1_pinning),
       circuits,
       preprocessed_commit: data.preprocessing,
       preprocessed_indices: data.indices,

@@ -7,6 +7,8 @@ import Ix.Cert.MultiStark.Wire
 import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Preamble
 import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.StarkKey
+import Ix.Cert.MultiStark.PinnedVerifier
 
 /-! # Protocol v6 ($\mathbb{F}_{p^3}$) Aiur Recursive Verifier Cross-Language Fixture Tests
 
@@ -103,19 +105,33 @@ private def fixtures : List (String × System.FilePath × Bool) := [
   ("prep_first", "Tests/Fixtures/MultiStark/prep_first", false)
 ]
 
-/-- Every committed fixture key decodes under `StarkSystem.fromBytes` and satisfies the full
-production static check (`Ix.Cert.MultiStark.checkSystem`), matching the security floor and
-structural invariants enforced in-circuit by `MultiStark.recursionProgram`. -/
+/-- Strip the 2-byte `stage_1_pinning` field (offset 52..54) from a pinned Protocol `v6` key
+so legacy unpinned `StarkSystem.fromBytes` unit tests can exercise their structural invariants
+against the committed fixtures without duplicating fixture binaries. -/
+private def stripStage1Pinning (sys : ByteArray) : ByteArray :=
+  if sys.size ≥ 54 then
+    sys.extract 0 52 ++ sys.extract 54 sys.size
+  else
+    sys
+
+/-- Every committed fixture key validates under `StarkKey.validateV6` (enforcing `stage_1_pinning = 1`
+and the Release 0.5 security floor) and decodes under `CertiFri.P3.Wire.decodeKey`, matching the
+security floor and structural invariants enforced in-circuit by `MultiStark.recursionProgram`. -/
 def admissibilitySuite : IO (List TestSeq) := do
   let mut tests : TestSeq := .done
   for (name, dir, _) in fixtures do
     let sys ← IO.FS.readBinFile (dir / "system.bin")
-    match Ix.Cert.MultiStark.StarkSystem.fromBytes sys with
-    | .ok s =>
-      tests := tests ++ test s!"{name}: key decodes and satisfies checkSystem"
-        (Ix.Cert.MultiStark.checkSystem s)
+    match Ix.Cert.MultiStark.StarkKey.validateV6 sys with
+    | .ok _ =>
+      tests := tests ++ test s!"{name}: key passes StarkKey.validateV6 (stage_1_pinning = 1 + floor)" true
     | .error e =>
-      tests := tests ++ test s!"{name}: Lean decoder accepts the fixture key ({e})" false
+      tests := tests ++ test s!"{name}: StarkKey.validateV6 accepts the fixture key ({e})" false
+    match CertiFri.P3.Wire.decodeKey sys with
+    | some k =>
+      tests := tests ++ test s!"{name}: CertiFri.P3.Wire.decodeKey sets stage1Pinning = true"
+        k.params.stage1Pinning
+    | none =>
+      tests := tests ++ test s!"{name}: CertiFri.P3.Wire.decodeKey accepts the fixture key" false
   return [tests]
 
 section DecoderParity
@@ -218,17 +234,23 @@ static system validator (`checkSystem` / `checkSystemWithFloor`), transcript sha
 def decoderParitySuite : IO (List TestSeq) := do
   let mut tests : TestSeq := .done
 
-  -- 1. Positive checks on all 5 real Rust fixtures (including `prep_first`)
+  -- 1. Positive checks on all 5 real Rust pinned fixtures (including `prep_first`)
   for (name, dir, hasInactivePrep) in fixtures do
     let sysBytes ← IO.FS.readBinFile (dir / "system.bin")
     let clmBytes ← IO.FS.readBinFile (dir / "claims.bin")
     let prfBytes ← IO.FS.readBinFile (dir / "proof.bin")
-    match StarkSystem.fromBytes sysBytes with
+    tests := tests ++ test s!"{name}: PinnedVerifier.verifyBytesPinnedIx matches expected acceptance"
+      (Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx sysBytes clmBytes prfBytes true hasInactivePrep)
+    if hasInactivePrep then
+      tests := tests ++ test s!"{name}: PinnedVerifier strict active-preprocessed rejects inactive fixed table"
+        (!Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx sysBytes clmBytes prfBytes true false)
+    let unpinnedSysBytes := stripStage1Pinning sysBytes
+    match StarkSystem.fromBytes unpinnedSysBytes with
     | .error e =>
-      tests := tests ++ test s!"{name}: StarkSystem.fromBytes accepts fixture ({e})" false
+      tests := tests ++ test s!"{name}: StarkSystem.fromBytes accepts unpinned projection ({e})" false
     | .ok s =>
-      tests := tests ++ test s!"{name}: toBytes round-trips byte-identically"
-        (s.toBytes == sysBytes)
+      tests := tests ++ test s!"{name}: toBytes round-trips byte-identically on unpinned projection"
+        (s.toBytes == unpinnedSysBytes)
       tests := tests ++ test s!"{name}: vkDigest matches recomputed computeVkDigest"
         (s.vkDigest == computeVkDigest s.circuits)
       tests := tests ++ test s!"{name}: passes checkSystemWithFloor(allowBelowFloor=true)"
@@ -238,14 +260,10 @@ def decoderParitySuite : IO (List TestSeq) := do
       let sFloor := { s with params := floorParams }
       tests := tests ++ test s!"{name}: passes StarkSystem.fromBytes and checkSystem at production floor"
         (expectOkCheck sFloor.toBytes fun s2 => checkSystem s2 && s2 == sFloor)
-      tests := tests ++ test s!"{name}: verifyBatchBytesWithFloor matches expected acceptance"
-        (verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true hasInactivePrep)
-      if hasInactivePrep then
-        tests := tests ++ test s!"{name}: strict active-preprocessed rejects inactive fixed table"
-          (!verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true false)
 
   -- Load grouped_prep_1shard as base production-floor key for single-invariant mutations
-  let baseBytes ← IO.FS.readBinFile (System.FilePath.mk "Tests/Fixtures/MultiStark" / "system.bin")
+  let baseRawBytes ← IO.FS.readBinFile (System.FilePath.mk "Tests/Fixtures/MultiStark" / "system.bin")
+  let baseBytes := stripStage1Pinning baseRawBytes
   let .ok baseToy := StarkSystem.fromBytes baseBytes
     | return [tests ++ test "base fixture decode" false]
   let base := { baseToy with params := floorParams }
@@ -604,6 +622,10 @@ def suite : IO (List TestSeq) := do
       let hornerSys := setU16LE sys 4 0
       tests := tests ++ test s!"{name}: FriBatching::Horner downgrade rejected fail-closed"
         (!(← checkProof system hornerSys clm prf))
+      -- Negative control 7b: Stage-1 pinning downgrade (`stage_1_pinning = 0`) rejected fail-closed
+      let unpinnedSys := setU16LE sys 52 0
+      tests := tests ++ test s!"{name}: stage_1_pinning=0 downgrade rejected fail-closed"
+        (!(← checkProof system unpinnedSys clm prf))
   -- Negative control 8: a fixed table at a height other than its own is rejected.
   let pfDir : System.FilePath := "Tests/Fixtures/MultiStark/prep_first"
   let pfSys ← IO.FS.readBinFile (pfDir / "system.bin")
