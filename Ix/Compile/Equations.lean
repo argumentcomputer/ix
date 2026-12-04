@@ -123,11 +123,14 @@ holds, with its operation, and every theorem of a limb component named by statem
 (`WordEquations.statementPinned`) it holds with its function. -/
 def theorems (closed : List Lean.Name) : Array TheoremProposal :=
   let present : Lean.NameSet := closed.foldl (·.insert ·) {}
-  (Ix.Compile.WordEquations.all.filter (present.contains ·.theoremName)).toArray.map (fun e =>
-    { kind := "word", subject := e.operation, «theorem» := e.theoremName }) ++
-  (Ix.Compile.WordEquations.statementPinned.filter fun (f, thm) =>
-    present.contains f && present.contains thm).toArray.map fun (f, thm) =>
-    { kind := "word", subject := f, «theorem» := thm }
+  let words : Array TheoremProposal :=
+    (Ix.Compile.WordEquations.all.filter (present.contains ·.theoremName)).toArray.map fun e =>
+      { kind := "word", subject := e.operation, «theorem» := e.theoremName }
+  let statements : Array TheoremProposal :=
+    (Ix.Compile.WordEquations.statementPinned.filter fun (f, thm) =>
+      present.contains f && present.contains thm).toArray.map fun (f, thm) =>
+      { kind := "word", subject := f, «theorem» := thm }
+  words ++ statements
 
 /-- The associations as JSON (`ix/compile-equations/2`): the format name, the
 associations sorted by the definition's name, the theorem proposals sorted by

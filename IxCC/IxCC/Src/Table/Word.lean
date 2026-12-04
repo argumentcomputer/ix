@@ -3,7 +3,9 @@ import IxCC.Src.Table.Check
 /-! # Word entries of the unfolding table (stage W1)
 
 A `word w op thm` entry makes the constant pinned for the operation `op` at width `w` a special
-head of SrcEval (rule F6w), its meaning the stored theorem `thm`. The check (`checkWord`) asks:
+head of SrcEval (rule F6w), its meaning the stored theorem `thm`. (A limb component of
+`statementWordOps` is named by its statement instead of an address: the section "Limb components
+pinned by their statement" below.) The check (`checkWord`) asks:
 words are enabled (`Config.words`); `op` is one of the width's primitive operations; the constant
 is at the operation's pinned address; and `thm` is a safe, level-monomorphic theorem, read with its
 proof (a proposal's theorem is a proof seed of ingress once its subject is reached; one read by

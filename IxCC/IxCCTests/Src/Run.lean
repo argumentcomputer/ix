@@ -42,6 +42,11 @@ def main (args : List String) : IO UInt32 := do
     for line in ← WordRules.run a (verbose := true) do IO.println s!"    {line}"
     IO.println s!"tests-src --words: {← a.get} assertions passed"
     return 0
+  | ["--statement-words"] =>
+    let a ← IO.mkRef 0
+    for line in ← StatementWords.run a do IO.println s!"    {line}"
+    IO.println s!"tests-src --statement-words: {← a.get} assertions passed"
+    return 0
   | _ => pure ()
   let a ← IO.mkRef 0
   try

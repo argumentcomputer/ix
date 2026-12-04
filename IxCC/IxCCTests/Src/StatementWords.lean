@@ -16,7 +16,8 @@ proposals below added by name (no pin names the subjects, and `ix compile` propo
   (also at width 32); and, past the kernel at the Src level, the right statement for another
   function proved by a non-standard axiom (`checkAxiomClosure`), an axiom as the subject, and the
   theorem read by its statement.
-* **Meaning**: F6w on `mulWideHi` agrees with the subjects' own bodies run by SrcEval (no entry)
+* **Meaning**: F6w on `mulWideHi` agrees with the subjects' own bodies run by SrcEval (the closure
+  loaded again without the subjects' proposals, so that their bodies are annotated and admitted)
   on boundary words, and runs of the root agree with and without the entries; erasure emits the
   Lam word primitive. -/
 
@@ -51,27 +52,29 @@ def bnd : List Nat :=
   [0, 1, 2, 0xFFFFFFFF, 0x100000000, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000, m - 2, m - 1, m,
     2 ^ 65 + 3]
 
-/-- The fixture loaded with every proposal of `accepted` and `refused` added by name. -/
-def loadAll : IO (Loaded × Std.HashMap String Ixon.Address × Array Proposal) := do
+/-- The fixture loaded twice: with every proposal of `accepted` and `refused` added by name, and
+with `ix compile`'s proposals only (no entry for the subjects, whose bodies are then annotated and
+admitted, so that SrcEval runs them); the name map; `ix compile`'s proposals. -/
+def loadAll : IO (Loaded × Loaded × Std.HashMap String Ixon.Address × Array Proposal) := do
   let bytes ← IO.FS.readBinFile (dir / "statement-words.ixe")
   let json ← IO.ofExcept (Lean.Json.parse (← IO.FS.readFile (dir / "statement-words.equations.json")))
   let env ← IO.ofExcept (Ixon.V3.decodeAnonymousEnv bytes)
   let names ← IO.ofExcept (AutoHints.extractNamedMap env)
   let hints ← IO.ofExcept (AutoHints.ofCompileEquationsJson env json [root])
-  let addr := fun (n : String) => match names[n]? with
+  let addr : String → IO Ixon.Address := fun n => match names[n]? with
     | some a => pure a
     | none => throw (IO.userError s!"{n} is not in the fixture")
   let mut extra : Array Proposal := #[]
   for (s, t) in accepted ++ refused.map (fun (s, t, _) => (s, t)) do
     extra := extra.push { kind := .word, subject := ← addr s, theorem? := some (← addr t), name? := some s }
   let base := hints.proposals
-  let l ← match loadEnv {} env { hints with proposals := base ++ extra } with
+  let loadWith := fun (props : Array Proposal) => match loadEnv {} env { hints with proposals := props } with
     | .ok l => pure l
     | .error d => throw (IO.userError s!"statement-words: refused ({d.code}: {d.message})")
-  return (l, names, base)
+  return (← loadWith (base ++ extra), ← loadWith base, names, base)
 
 def run (a : Assert) : IO (List String) := do
-  let (l, names, base) ← loadAll
+  let (l, lOff, names, base) ← loadAll
   let p := l.program
   let index := Table.addrIndex p
   let idOf := fun (n : String) => (names[n]?).bind index.get?
@@ -155,29 +158,36 @@ def run (a : Assert) : IO (List String) := do
       | .error e => e.startsWith "word: the equation was read by its statement"
       | .ok () => false)
     "the theorem read by its statement is refused"
-  -- meaning: F6w against the subjects' bodies, run by SrcEval without word entries for them
-  let pOff := { p with table := (Table.build {} p base).1 }
-  let word := fun (n : Nat) => (p.mkWord? .w64 n).getD (.lit n)
+  -- meaning: F6w against the subjects' bodies, run by SrcEval in the program loaded without the
+  -- subjects' entries
+  let pOff := lOff.program
+  let indexOff := Table.addrIndex pOff
+  expect a ((List.range pOff.size).all fun c => !(pOff.table.resolveOf c matches
+      some (.word .w64 .mulWideHi _))) "without the proposals, no mulWideHi entry"
+  let word := fun (q : Program) (n : Nat) => (q.mkWord? .w64 n).getD (.lit n)
   let mut cases := 0
   for x in bnd.filter (· < m) do
     for y in bnd.filter (· < m) do
-      for c in [hiId, revId] do
+      for n in ["StatementWords.mulHi", "StatementWords.mulHiRev"] do
+        let some cOff := (names[n]?).bind indexOff.get? | throw (IO.userError s!"{n} not read")
         cases := cases + 1
-        let rule := p.wordValue .w64 .mulWideHi [word x, word y]
-        let body := WordRules.deltaRun pOff 100000 c [word x, word y]
+        let rule := p.wordValue .w64 .mulWideHi [word p x, word p y]
+        let body := WordRules.deltaRun pOff 100000 cOff [word pOff x, word pOff y]
         expect a (match rule, body with
-            | .ok v, .ok v' => WordRules.wordEq p v v' && p.asWord? .w64 v == some (x * y / m)
+            | .ok v, .ok v' => p.asWord? .w64 v == some (x * y / m) && pOff.asWord? .w64 v' == some (x * y / m)
             | _, _ => false)
-          s!"F6w and the body of c{c} agree on {x} {y}"
+          s!"F6w and the body of {n} agree on {x} {y}: {outcome rule}, {outcome body}"
   -- runs of the root, with and without the entries, against the formula
-  let rootId ← match p.roots.head? with
+  let rootOf : Program → IO CId := fun q => match q.roots.head? with
     | some (_, c) => pure c
     | none => throw (IO.userError "no root")
+  let rootId ← rootOf p
+  let rootOff ← rootOf pOff
   for x in bnd do
     for y in bnd do
       for op in [0, 1] do
         let rOn ← runRoot p 100000 rootId [op, x, y]
-        let rOff ← runRoot pOff 100000 rootId [op, x, y]
+        let rOff ← runRoot pOff 100000 rootOff [op, x, y]
         let expected := x % m * (y % m) / m
         expectEq a (natOf rOn) (some expected) s!"entry {op} {x} {y}, with the entries"
         expectEq a (natOf rOff) (some expected) s!"entry {op} {x} {y}, without"
