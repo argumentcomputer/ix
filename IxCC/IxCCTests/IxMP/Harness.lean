@@ -117,13 +117,13 @@ structure Opts where
   stack : Nat := 4294967296
   region : Nat := 68719476736
 
-def usage : String :=
-  "usage: tests-ixmp (build|check|time|dump|gate|all) [--fixture NAME] [--out DIR] [--ix PATH]\n\
-  \  [--ixcc PATH] [--lake-dir DIR] [--bignat-lib FILE] [--cc PATH] [--gmp-include DIR]\n\
-  \  [--gmp-lib DIR] [--gmp-bwl PREFIX] [--cpu N] [--jobs N] [--blocks N] [--target-ms N]\n\
-  \  [--timeout S] [--sizes N,N,...] [--ops NAME,...] [--perf] [--quick]\n\
-  Run from IxCC/ inside `nix develop`; `time` and the GMP twins need the comparisons shell\n\
-  (BENCH_GCC, BENCH_GMP_INCLUDE, BENCH_GMP_LIB are the defaults of --cc, --gmp-include, --gmp-lib)."
+def usage : String := "\n".intercalate [
+  "usage: tests-ixmp (build|check|time|dump|gate|all) [--fixture NAME] [--out DIR] [--ix PATH]",
+  "  [--ixcc PATH] [--lake-dir DIR] [--bignat-lib FILE] [--cc PATH] [--gmp-include DIR]",
+  "  [--gmp-lib DIR] [--gmp-bwl PREFIX] [--cpu N] [--jobs N] [--blocks N] [--target-ms N]",
+  "  [--timeout S] [--sizes N,N,...] [--ops NAME,...] [--perf] [--quick]",
+  "Run from IxCC/ inside `nix develop`; `time` and the GMP twins need the comparisons shell",
+  "(BENCH_GCC, BENCH_GMP_INCLUDE, BENCH_GMP_LIB are the defaults of --cc, --gmp-include, --gmp-lib)."]
 
 def natList (s : String) : Except String (List Nat) :=
   (s.splitOn ",").mapM fun t => match t.toNat? with
@@ -514,7 +514,7 @@ def CaseResult.verdict (r : CaseResult) : String :=
     | .failed _ => "subject-failed"
   | _ => "oracle-failed"
 
-def CaseResult.toJson (f : FixtureSpec) (r : CaseResult) : Json :=
+def CaseResult.json (f : FixtureSpec) (r : CaseResult) : Json :=
   Json.mkObj [("fixture", toJson f.name), ("op", toJson r.c.op.name), ("na", toJson r.c.na),
     ("nb", toJson r.c.nb), ("ka", toJson (r.c.kind / 8)), ("kb", toJson (r.c.kind % 8)),
     ("seed", toJson r.c.seed), ("verdict", toJson r.verdict),
@@ -539,7 +539,7 @@ def check (o : Opts) (f : FixtureSpec) : IO Bool := do
     let g ← if haveGmp then some <$> runOne o p.gmp c.args else pure none
     return ({ c, subject := s, oracle := r, gmp := g } : CaseResult)
   IO.FS.writeFile (p.out / "check.jsonl")
-    (String.join (results.toList.map fun r => (r.toJson f).compress ++ "\n"))
+    (String.join (results.toList.map fun r => (r.json f).compress ++ "\n"))
   let mut md := s!"# Differential test: {f.name}\n\nsubject `ixcc --rc on --opt --embed-cert` \
     (verify-exe {if verifyOk then "accepted" else "NOT accepted"}); oracle: the Nat twin compiled by \
     Lean; {if haveGmp then "GMP twin checked against the oracle" else "no GMP twin"}.\n\n\
@@ -569,6 +569,8 @@ structure Row where
   exe : FilePath
   code : OpSpec → Option Nat
   note : String
+
+instance : Inhabited Row := ⟨{ name := "", exe := "", code := fun _ => none, note := "" }⟩
 
 def rowsOf (p : Paths) : IO (List Row) := do
   let all : List Row := [
@@ -634,6 +636,9 @@ structure Sample where
   insOp : Option Float
   out : String
   error : Option String
+
+def Sample.failed (row e : String) : Sample :=
+  { row, reps := 0, ns := #[], cycOp := none, insOp := none, out := "", error := some e }
 
 def timeArgs (op : OpSpec) (code n reps : Nat) : List String :=
   let (na, nb, kind) := op.timeShape n
@@ -701,8 +706,7 @@ def time (o : Opts) (f : FixtureSpec) : IO Unit := do
         if let some code := r.code op then
           match ← calibrate o p r op code n with
           | .ok reps => plan := plan.push (r, code, reps)
-          | .error e => samples := samples.push { row := r.name, reps := 0, ns := #[], cycOp := none,
-              insOp := none, out := "", error := some e }
+          | .error e => samples := samples.push (Sample.failed r.name e)
       -- blocks, row order rotated per block
       let mut ns : Array (Array Float) := plan.map fun _ => #[]
       for b in [0:o.blocks] do
@@ -723,8 +727,8 @@ def time (o : Opts) (f : FixtureSpec) : IO Unit := do
             cyc := some ((cn - c1) / (reps - 1).toFloat)
             ins := some ((i_n - i1) / (reps - 1).toFloat)
           | _, _ => pure ()
-        samples := samples.push { row := r.name, reps, ns := ns[k]!, cycOp := cyc, insOp := ins,
-          out := "", error := none }
+        let s : Sample := { row := r.name, reps, ns := ns[k]!, cycOp := cyc, insOp := ins, out := "", error := none }
+        samples := samples.push s
       let get (name : String) : Option Sample := samples.find? (·.row == name)
       let nsOf (name : String) : Float := match get name with
         | some s => if s.ns.isEmpty then 0 / 0 else median s.ns
@@ -751,7 +755,7 @@ def time (o : Opts) (f : FixtureSpec) : IO Unit := do
         " | ".intercalate (rows.map fun r => fmt2 (cl r.name)) ++
         s!" | {fmt2 ixIns} | {fmt2 (nsOf "ixmp" / nsOf "gmp-mpn")} | {fmt2 (nsOf "ixmp" / nsOf "bwl-mpn")} | \
           {if agree then "agree" else "DIFFER"} |\n"
-      say s!"{op.name} n={n}: " ++ ", ".intercalate (rows.map fun r => s!"{r.name} {fmt1 (nsOf r.name)} ns")
+      say (s!"{op.name} n={n}: " ++ ", ".intercalate (rows.map fun r => s!"{r.name} {fmt1 (nsOf r.name)} ns"))
       IO.FS.writeFile (p.out / "time.jsonl") (String.join (lines.toList.map (· ++ "\n")))
       IO.FS.writeFile (p.out / "time.md") md
   say md
@@ -831,10 +835,10 @@ def dump (o : Opts) (f : FixtureSpec) : IO Unit := do
     let render := hot.toList.map fun (h, is) => h ++ "\n" ++ String.join (is.toList.map (s!"    {·}\n"))
     IO.FS.writeFile (d / "xl" / s!"{n}.hot.txt") (String.join render)
     let lirHot := match lirFns.find? (·.1 == n) with
-      | some (_, lls) => (hotBlocks lls).foldl (fun a (_, is) => a + is.size) 0
+      | some (_, lls) => (hotBlocks lls).foldl (fun (a : Nat) (x : String × Array String) => a + x.2.size) 0
       | none => 0
     let blocks := (ls.filter isBlockHead).size
-    let hotIns := hot.foldl (fun a (_, is) => a + is.size) 0
+    let hotIns := hot.foldl (fun (a : Nat) (x : String × Array String) => a + x.2.size) 0
     md := md ++ s!"| {n} | {blocks} | {hot.size} | {hotIns} | {lirHot} | `{(ls[0]?).getD ""}` |\n"
   IO.FS.writeFile (d / "summary.md") md
   say s!"dump {f.name}: {xlFns.size} functions, {d}/summary.md"
