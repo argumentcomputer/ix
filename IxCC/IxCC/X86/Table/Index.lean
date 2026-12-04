@@ -35,13 +35,13 @@ def EncDesc.opcodes (enc : EncDesc) : List UInt8 :=
 
 namespace Table
 
-/-- One decoder key: prefix, REX.W, map, opcode byte and digit (8: none). -/
-def key (p66 rexW : Bool) (map : OpMap) (opcode : UInt8) (digit : Nat) : Nat :=
-  ((((if p66 then 2 else 0) + (if rexW then 1 else 0)) * 2 + map.code) * 256 + opcode.toNat) * 9 + digit
+/-- One decoder key: legacy prefix, REX.W, map, opcode byte and digit (8: none). -/
+def key (lp : LegacyPrefix) (rexW : Bool) (map : OpMap) (opcode : UInt8) (digit : Nat) : Nat :=
+  ((((lp.code * 2 + (if rexW then 1 else 0)) * 2 + map.code) * 256 + opcode.toNat) * 9) + digit
 
 def rowKeys (o : Op) : List Nat :=
   let enc := (desc o).enc
-  enc.opcodes.map fun opcode => key enc.p66 enc.rexW enc.map opcode enc.digit
+  enc.opcodes.map fun opcode => key enc.lprefix enc.rexW enc.map opcode enc.digit
 
 /-- Every row under each of its keys. -/
 def index : List (Nat × Op) :=
@@ -57,20 +57,23 @@ def reachable (o : Op) : Bool :=
   enc.opcodes.all fun opcode =>
     match enc.modrm with
     | .digit value =>
-        decide (value < 8) && lookup (key enc.p66 enc.rexW enc.map opcode 8) == none &&
-          lookup (key enc.p66 enc.rexW enc.map opcode value) == some o
-    | .none | .reg => lookup (key enc.p66 enc.rexW enc.map opcode 8) == some o
+        decide (value < 8) && lookup (key enc.lprefix enc.rexW enc.map opcode 8) == none &&
+          lookup (key enc.lprefix enc.rexW enc.map opcode value) == some o
+    | .none | .reg => lookup (key enc.lprefix enc.rexW enc.map opcode 8) == some o
 
 /-- An opcode byte is not mistaken for a prefix or the two-byte escape. -/
 def opcodeClear (map : OpMap) (opcode : UInt8) : Bool :=
   match map with
   | .x0F => true
-  | .legacy => opcode != 0x66 && opcode != 0x0f && !(0x40 ≤ opcode.toNat && opcode.toNat < 0x50)
+  | .legacy =>
+      opcode != 0x66 && opcode != 0xf2 && opcode != 0xf3 &&
+      opcode != 0x0f && !(0x40 ≤ opcode.toNat && opcode.toNat < 0x50)
 
 def rmKinds (slot : Slot) : Bool :=
-  slot.kinds == [.reg, .mem] || slot.kinds == [.mem]
+  slot.kinds == [.reg, .mem] || slot.kinds == [.mem] || slot.kinds == [.xmm]
 
-def regKinds (slot : Slot) : Bool := slot.kinds == [.reg]
+def regKinds (slot : Slot) : Bool :=
+  slot.kinds == [.reg] || slot.kinds == [.xmm]
 
 def immKinds (kind : ImmKind) (slot : Slot) : Bool :=
   match kind with
@@ -113,7 +116,7 @@ def shaped (o : Op) : Bool :=
 SIB and disp32, and the immediate. -/
 def maxLength (o : Op) : Nat :=
   let enc := (desc o).enc
-  (if enc.p66 then 1 else 0) + 1 + (if enc.map == .x0F then 1 else 0) + 1 +
+  enc.lprefix.bytes.length + 1 + (if enc.map == .x0F then 1 else 0) + 1 +
     (if enc.modrm == .none then 0 else 6) + enc.imm.bytes
 
 end Table

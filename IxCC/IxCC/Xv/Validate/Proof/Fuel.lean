@@ -406,6 +406,11 @@ theorem execInst_ctl {regs : Regs} {fr : Frame} {mem : X86.Memory} {ctx : Word} 
       obtain ⟨-, rfl, -⟩ := h
       exact ⟨rfl, rfl⟩
     · simp at h
+  | vec16 op dst s1 s2 =>
+    simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff, pure, Option.some.injEq,
+      Prod.mk.injEq] at h
+    obtain ⟨_, -, _, -, _, -, _, -, -, rfl, -⟩ := h
+    exact ⟨rfl, rfl⟩
   | call g args rets => simp [execInst] at h
 
 /-- A frame's position: function, label, instruction. -/

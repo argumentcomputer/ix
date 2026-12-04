@@ -9,6 +9,21 @@ namespace IxCC.X86.Encode
       some register := by
   cases register <;> rfl
 
+@[simp] theorem xmmRegister_decode (register : XMM) :
+    Decode.xmmRegister (registerExtended (xmmCode register)) (registerLow (xmmCode register)) =
+      some register := by
+  cases register <;> rfl
+
+@[simp] theorem regOp_decode_gpr (register : GPR) :
+    Decode.regOp false (registerExtended (gprCode register)) (registerLow (gprCode register)) =
+      some (.gpr register) := by
+  cases register <;> rfl
+
+@[simp] theorem regOp_decode_xmm (register : XMM) :
+    Decode.regOp true (registerExtended (xmmCode register)) (registerLow (xmmCode register)) =
+      some (.xmm register) := by
+  cases register <;> rfl
+
 @[simp] theorem index_decode (register : IndexReg) :
     Decode.index (registerExtended (indexRegCode register)) (registerLow (indexRegCode register)) =
       some (some register) := by
@@ -66,6 +81,12 @@ theorem low_lt (code : UInt8) : registerLow code < 8 := Nat.mod_lt _ (by decide)
 @[simp] theorem rexByte_ne_escape (w r x b : Bool) : (rexByte w r x b == 0x66) = false := by
   cases w <;> cases r <;> cases x <;> cases b <;> rfl
 
+@[simp] theorem rexByte_ne_f2 (w r x b : Bool) : (rexByte w r x b == 0xf2) = false := by
+  cases w <;> cases r <;> cases x <;> cases b <;> rfl
+
+@[simp] theorem rexByte_ne_f3 (w r x b : Bool) : (rexByte w r x b == 0xf3) = false := by
+  cases w <;> cases r <;> cases x <;> cases b <;> rfl
+
 @[simp] theorem rex_escape : Decode.rex? 0x0f = none := rfl
 
 @[simp] theorem rex_rexByte_eta (rex : Decode.Rex) :
@@ -74,6 +95,12 @@ theorem low_lt (code : UInt8) : registerLow code < 8 := Nat.mod_lt _ (by decide)
   | mk w r x b => exact rex_rexByte w r x b
 
 @[simp] theorem rexByte_not_escape (w r x b : Bool) : rexByte w r x b ≠ 0x66 := by
+  cases w <;> cases r <;> cases x <;> cases b <;> decide
+
+@[simp] theorem rexByte_not_f2 (w r x b : Bool) : rexByte w r x b ≠ 0xf2 := by
+  cases w <;> cases r <;> cases x <;> cases b <;> decide
+
+@[simp] theorem rexByte_not_f3 (w r x b : Bool) : rexByte w r x b ≠ 0xf3 := by
   cases w <;> cases r <;> cases x <;> cases b <;> decide
 
 theorem registerLow_gpr (register : GPR) : registerLow (gprCode register) = (gprCode register).toNat % 8 := rfl

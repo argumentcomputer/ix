@@ -708,26 +708,27 @@ structure HeaderEquiv (s₁ s₂ : ByteEval.State) : Prop where
   rip : s₁.rip = s₂.rip
   flags : s₁.flags = s₂.flags
   regs : s₁.core.registers = s₂.core.registers
+  xmms : s₁.core.xmms = s₂.core.xmms
   bytes : ∀ a, ¬ HeaderAddr a → s₁.core.memory.bytes a = s₂.core.memory.bytes a
 
 theorem HeaderEquiv.refl (s : ByteEval.State) : HeaderEquiv s s :=
-  ⟨rfl, rfl, rfl, fun _ _ => rfl⟩
+  ⟨rfl, rfl, rfl, rfl, fun _ _ => rfl⟩
 
 theorem HeaderEquiv.symm {s₁ s₂ : ByteEval.State} (h : HeaderEquiv s₁ s₂) : HeaderEquiv s₂ s₁ :=
-  ⟨h.rip.symm, h.flags.symm, h.regs.symm, fun a ha => (h.bytes a ha).symm⟩
+  ⟨h.rip.symm, h.flags.symm, h.regs.symm, h.xmms.symm, fun a ha => (h.bytes a ha).symm⟩
 
 theorem HeaderEquiv.trans {s₁ s₂ s₃ : ByteEval.State} (h₁ : HeaderEquiv s₁ s₂) (h₂ : HeaderEquiv s₂ s₃) :
     HeaderEquiv s₁ s₃ :=
-  ⟨h₁.rip.trans h₂.rip, h₁.flags.trans h₂.flags, h₁.regs.trans h₂.regs,
+  ⟨h₁.rip.trans h₂.rip, h₁.flags.trans h₂.flags, h₁.regs.trans h₂.regs, h₁.xmms.trans h₂.xmms,
     fun a ha => (h₁.bytes a ha).trans (h₂.bytes a ha)⟩
 
 theorem HeaderEquiv.withPerms_left {s₁ s₂ : ByteEval.State} (h : HeaderEquiv s₁ s₂) (R W : Word → Bool) :
     HeaderEquiv (s₁.withPerms R W) s₂ :=
-  ⟨h.rip, h.flags, h.regs, h.bytes⟩
+  ⟨h.rip, h.flags, h.regs, h.xmms, h.bytes⟩
 
 theorem HeaderEquiv.withPerms_right {s₁ s₂ : ByteEval.State} (h : HeaderEquiv s₁ s₂) (R W : Word → Bool) :
     HeaderEquiv s₁ (s₂.withPerms R W) :=
-  ⟨h.rip, h.flags, h.regs, h.bytes⟩
+  ⟨h.rip, h.flags, h.regs, h.xmms, h.bytes⟩
 
 /-- Replace ONLY the 64-byte ELF64 header bytes `[fileBase .. fileBase + 64)` in
 `s` with those of `core`, leaving all other memory bytes, registers, `rip`,
@@ -742,7 +743,7 @@ def restoreHeaderState (core : ByteArray) (s : ByteEval.State) : ByteEval.State 
 
 theorem headerEquiv_restoreHeaderState (core : ByteArray) (s : ByteEval.State) :
     HeaderEquiv (restoreHeaderState core s) s :=
-  ⟨rfl, rfl, rfl, fun a ha => by simp [restoreHeaderState, ha]⟩
+  ⟨rfl, rfl, rfl, rfl, fun a ha => by simp [restoreHeaderState, ha]⟩
 
 theorem restoreHeaderState_file_bytes {core : ByteArray} {s : ByteEval.State}
     (hsz : core.size < 2 ^ 64 - fileBase)
@@ -860,8 +861,8 @@ theorem decodeAt_transfer {core img : ByteArray} (hag : ExecAgree core img)
 /-- The `syscall` opcode (`0F 05`) is never accepted by the byte decoder `Decode.one`,
 regardless of any following bytes (including `0xCC` trap-sled bytes). -/
 theorem one_syscall_none (rest : List UInt8) : Decode.one (0x0f :: 0x05 :: rest) = none := by
-  have htbl8 : Table.lookup (Table.key false false .x0F 0x05 8) = none := by decide
-  have htblD : ∀ d < 8, Table.lookup (Table.key false false .x0F 0x05 d) = none := by
+  have htbl8 : Table.lookup (Table.key .none false .x0F 0x05 8) = none := by decide
+  have htblD : ∀ d < 8, Table.lookup (Table.key .none false .x0F 0x05 d) = none := by
     intro d hd
     match d with
     | 0 => decide
@@ -872,7 +873,7 @@ theorem one_syscall_none (rest : List UInt8) : Decode.one (0x0f :: 0x05 :: rest)
     | 5 => decide
     | 6 => decide
     | 7 => decide
-  have hstep : Decode.one (0x0f :: 0x05 :: rest) = Decode.body false none .x0F 0x05 rest := rfl
+  have hstep : Decode.one (0x0f :: 0x05 :: rest) = Decode.body .none none .x0F 0x05 rest := rfl
   rw [hstep]
   unfold Decode.body
   have hrw : (Decode.Rex.bits none).w = false := rfl
@@ -982,6 +983,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
     intro c w arg v hl
     cases arg with
     | reg r => exact hl
+    | xmm r => exact hl
     | imm x => exact hl
     | mem ad => exact read_mono hl
   have store_mono : ∀ {before c c' : Core} {w : Width} {v : Word} {arg : Arg},
@@ -993,14 +995,143 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
       cases hs
       show Except.ok ((c.withPerms R₂ W₂).writeReg w r v) = Except.ok (((c.withPerms R₁ W₁).writeReg w r v).withPerms R₂ W₂)
       rw [ByteAgree.withPerms_writeReg, ByteAgree.withPerms_writeReg]; rfl
+    | xmm r => cases hs; rfl
     | imm x => cases hs; rfl
     | mem ad =>
       obtain ⟨m', hm, hc⟩ := ByteAgree.bind_ok hs
       cases hc
       unfold Arg.store; dsimp only [Core.withPerms] at hm ⊢
-      have heval : ad.eval { registers := before.registers, memory := before.memory.withPerms R₂ W₂ } =
-          ad.eval { registers := before.registers, memory := before.memory.withPerms R₁ W₁ } := rfl
+      have heval : ad.eval { registers := before.registers, memory := before.memory.withPerms R₂ W₂, xmms := before.xmms } =
+          ad.eval { registers := before.registers, memory := before.memory.withPerms R₁ W₁, xmms := before.xmms } := rfl
       rw [heval, except_bind_eq (write_mono hm)]; rfl
+  have read128_mono : ∀ {m : Memory} {a : Word} {v : Vec128},
+      (m.withPerms R₁ W₁).read128? a = .ok v → (m.withPerms R₂ W₂).read128? a = .ok v := by
+    intro m a v hr
+    unfold Memory.read128? at hr ⊢
+    simp only [Memory.withPerms] at hr ⊢
+    by_cases hra : Memory.rangeAllowed R₁ a 16 = true
+    · simp only [hra, ↓reduceIte] at hr
+      simp only [rangeAllowed_mono hR a _ hra, ↓reduceIte]
+      cases hr
+      unfold Memory.read128 Memory.read64 Memory.read
+      change Except.ok (Vec128.ofWords ((m.withPerms R₂ W₂).readLittle a _) ((m.withPerms R₂ W₂).readLittle (a + 8) _)) =
+        Except.ok (Vec128.ofWords ((m.withPerms R₁ W₁).readLittle a _) ((m.withPerms R₁ W₁).readLittle (a + 8) _))
+      rw [ByteAgree.readLittle_withPerms, ByteAgree.readLittle_withPerms,
+        ByteAgree.readLittle_withPerms, ByteAgree.readLittle_withPerms]
+    · simp only [hra] at hr; cases hr
+  have write128_mono : ∀ {m m' : Memory} {a : Word} {v : Vec128},
+      (m.withPerms R₁ W₁).write128? a v = .ok m' →
+      (m.withPerms R₂ W₂).write128? a v = .ok (m'.withPerms R₂ W₂) := by
+    intro m m' a v hw
+    unfold Memory.write128? at hw ⊢
+    simp only [Memory.withPerms] at hw ⊢
+    by_cases hwa : Memory.rangeAllowed W₁ a 16 = true
+    · simp only [hwa, ↓reduceIte] at hw
+      simp only [rangeAllowed_mono hW a _ hwa, ↓reduceIte]
+      cases hw
+      unfold Memory.write128 Memory.write64 Memory.write
+      change Except.ok (((m.withPerms R₂ W₂).writeLittle a v.lo _).writeLittle (a + 8) v.hi _) =
+        Except.ok ((((m.withPerms R₁ W₁).writeLittle a v.lo _).writeLittle (a + 8) v.hi _).withPerms R₂ W₂)
+      rw [ByteAgree.writeLittle_withPerms, ByteAgree.writeLittle_withPerms,
+        ByteAgree.writeLittle_withPerms, ByteAgree.writeLittle_withPerms]
+      rfl
+    · simp only [hwa] at hw; cases hw
+  have readVecSlots_mono : ∀ {c : Core} (slots : List Slot) (args : List Arg) {vs : List RegVal},
+      readVecSlots (c.withPerms R₁ W₁) slots args = .ok vs →
+      readVecSlots (c.withPerms R₂ W₂) slots args = .ok vs := by
+    intro c slots
+    induction slots with
+    | nil => intro args vs hr; cases args <;> exact hr
+    | cons slot slots ih =>
+      intro args vs hr
+      cases args with
+      | nil => exact hr
+      | cons arg args =>
+        have hlv : ∀ {v}, arg.loadVec (c.withPerms R₁ W₁) slot = .ok v → arg.loadVec (c.withPerms R₂ W₂) slot = .ok v := by
+          intro v hl
+          unfold Arg.loadVec at hl ⊢
+          cases arg with
+          | xmm r => exact hl
+          | reg r => exact hl
+          | imm x => exact hl
+          | mem ad =>
+            cases hb : slot.vec <;> simp only [hb, Bool.false_eq_true, ↓reduceIte] at hl ⊢
+            · obtain ⟨w, hw, hl⟩ := ByteAgree.bind_ok hl; cases hl
+              have hev : ad.eval (c.withPerms R₂ W₂) = ad.eval (c.withPerms R₁ W₁) := rfl
+              rw [hev]; dsimp only [Core.withPerms] at hw ⊢
+              rw [except_bind_eq (read_mono hw)]; rfl
+            · obtain ⟨w, hw, hl⟩ := ByteAgree.bind_ok hl; cases hl
+              have hev : ad.eval (c.withPerms R₂ W₂) = ad.eval (c.withPerms R₁ W₁) := rfl
+              rw [hev]; dsimp only [Core.withPerms] at hw ⊢
+              rw [except_bind_eq (read128_mono hw)]; rfl
+        unfold readVecSlots at hr ⊢
+        cases hrole : slot.role <;> simp only [hrole] at hr ⊢
+        · obtain ⟨v, hv, hr⟩ := ByteAgree.bind_ok hr
+          obtain ⟨vs', hvs, hr⟩ := ByteAgree.bind_ok hr
+          cases hr; rw [except_bind_eq (hlv hv), except_bind_eq (ih args hvs)]; rfl
+        · exact ih args hr
+        · obtain ⟨v, hv, hr⟩ := ByteAgree.bind_ok hr
+          obtain ⟨vs', hvs, hr⟩ := ByteAgree.bind_ok hr
+          cases hr; rw [except_bind_eq (hlv hv), except_bind_eq (ih args hvs)]; rfl
+        · obtain ⟨vs', hvs, hr⟩ := ByteAgree.bind_ok hr
+          cases hr; rw [except_bind_eq (ih args hvs)]; rfl
+  have writeVecSlots_mono : ∀ {before : Core} (slots : List Slot) (c : Core) (args : List Arg) (res : List RegVal) {c' : Core},
+      writeVecSlots (before.withPerms R₁ W₁) (c.withPerms R₁ W₁) slots args res = .ok c' →
+      writeVecSlots (before.withPerms R₂ W₂) (c.withPerms R₂ W₂) slots args res = .ok (c'.withPerms R₂ W₂) := by
+    intro before slots
+    induction slots with
+    | nil => intro c args res c' hw; cases hw; rfl
+    | cons slot slots ih =>
+      intro c args res c' hw
+      cases args with
+      | nil => cases hw; rfl
+      | cons arg args =>
+        have hsv : ∀ {v c₁}, arg.storeVec (before.withPerms R₁ W₁) slot v (c.withPerms R₁ W₁) = .ok c₁ →
+            arg.storeVec (before.withPerms R₂ W₂) slot v (c.withPerms R₂ W₂) = .ok (c₁.withPerms R₂ W₂) := by
+          intro v c₁ hs
+          unfold Arg.storeVec at hs ⊢
+          cases arg with
+          | xmm r => cases hs; rfl
+          | reg r =>
+            cases hs
+            show Except.ok ((c.withPerms R₂ W₂).writeReg slot.width r v.asWord) =
+              Except.ok (((c.withPerms R₁ W₁).writeReg slot.width r v.asWord).withPerms R₂ W₂)
+            rw [ByteAgree.withPerms_writeReg, ByteAgree.withPerms_writeReg]; rfl
+          | imm x => cases hs; rfl
+          | mem ad =>
+            cases hb : slot.vec <;> simp only [hb, Bool.false_eq_true, ↓reduceIte] at hs ⊢
+            · obtain ⟨m', hm, hc⟩ := ByteAgree.bind_ok hs; cases hc
+              have hev : ad.eval (before.withPerms R₂ W₂) = ad.eval (before.withPerms R₁ W₁) := rfl
+              rw [hev]; dsimp only [Core.withPerms] at hm ⊢
+              rw [except_bind_eq (write_mono hm)]; rfl
+            · obtain ⟨m', hm, hc⟩ := ByteAgree.bind_ok hs; cases hc
+              have hev : ad.eval (before.withPerms R₂ W₂) = ad.eval (before.withPerms R₁ W₁) := rfl
+              rw [hev]; dsimp only [Core.withPerms] at hm ⊢
+              rw [except_bind_eq (write128_mono hm)]; rfl
+        unfold writeVecSlots at hw ⊢
+        cases hrole : slot.role <;> simp only [hrole] at hw ⊢
+        · exact ih c args res hw
+        · obtain ⟨c₁, h₁, hw⟩ := ByteAgree.bind_ok hw
+          have h1eq : c₁ = c₁.withPerms R₁ W₁ := by
+            have hfr := ByteAgree.storeVec_frame h₁
+            cases c₁ with | mk regs mem xmms =>
+              cases mem with | mk b r w =>
+                simp only [Core.withPerms, Memory.withPerms]
+                have hr' : r = R₁ := hfr.readable; have hw' : w = W₁ := hfr.writable
+                subst hr'; subst hw'; rfl
+          rw [except_bind_eq (hsv h₁)]
+          exact ih c₁ args res.tail (by rw [← h1eq]; exact hw)
+        · obtain ⟨c₁, h₁, hw⟩ := ByteAgree.bind_ok hw
+          have h1eq : c₁ = c₁.withPerms R₁ W₁ := by
+            have hfr := ByteAgree.storeVec_frame h₁
+            cases c₁ with | mk regs mem xmms =>
+              cases mem with | mk b r w =>
+                simp only [Core.withPerms, Memory.withPerms]
+                have hr' : r = R₁ := hfr.readable; have hw' : w = W₁ := hfr.writable
+                subst hr'; subst hw'; rfl
+          rw [except_bind_eq (hsv h₁)]
+          exact ih c₁ args res.tail (by rw [← h1eq]; exact hw)
+        · exact ih c args res hw
   have readSlots_mono : ∀ {c : Core} (slots : List Slot) (args : List Arg) {vs : List Word},
       readSlots (c.withPerms R₁ W₁) slots args = .ok vs →
       readSlots (c.withPerms R₂ W₂) slots args = .ok vs := by
@@ -1044,7 +1175,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
           have h1m := store_mono h₁
           have h1eq : c₁ = c₁.withPerms R₁ W₁ := by
             have hfr := ByteAgree.store_frame h₁
-            cases c₁ with | mk regs mem =>
+            cases c₁ with | mk regs mem xmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = R₁ := hfr.readable
@@ -1056,7 +1187,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
           have h1m := store_mono h₁
           have h1eq : c₁ = c₁.withPerms R₁ W₁ := by
             have hfr := ByteAgree.store_frame h₁
-            cases c₁ with | mk regs mem =>
+            cases c₁ with | mk regs mem xmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = R₁ := hfr.readable
@@ -1077,7 +1208,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
         (s.rip + UInt64.ofNat len) = .ok m := ByteAgree.mapError_ok hm
     have hm' := write_mono hm0
     have hme : ((s.core.memory.withPerms R₂ W₂).write64?
-        (({ registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂ } : Core).readReg .rsp - 8)
+        (({ registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms } : Core).readReg .rsp - 8)
         (s.rip + UInt64.ofNat len)).mapError ByteEval.Fault.memory = .ok (m.withPerms R₂ W₂) := by
       unfold Memory.write64?
       change Except.mapError ByteEval.Fault.memory ((s.core.memory.withPerms R₂ W₂).write? .w64 (s.core.readReg .rsp - 8) (s.rip + UInt64.ofNat len)) = _
@@ -1095,7 +1226,7 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
       ByteAgree.mapError_ok ht
     have ht' := read_mono ht0
     have hte : ((s.core.memory.withPerms R₂ W₂).read64?
-        (({ registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂ } : Core).readReg .rsp)).mapError
+        (({ registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms } : Core).readReg .rsp)).mapError
         ByteEval.Fault.memory = .ok t := by
       unfold Memory.read64?
       change Except.mapError ByteEval.Fault.memory ((s.core.memory.withPerms R₂ W₂).read? .w64 (s.core.readReg .rsp)) = _
@@ -1110,69 +1241,91 @@ theorem execute_mono_perms {R₁ W₁ R₂ W₂ : Word → Bool}
     obtain ⟨⟨fin, out⟩, hrun, hex⟩ := ByteAgree.bind_ok he'
     cases hex
     unfold Op.run at hrun
-    obtain ⟨ins, hi, hrun⟩ := ByteAgree.bind_ok hrun
-    obtain ⟨out', ho, hrun⟩ := ByteAgree.bind_ok hrun
-    obtain ⟨st, hs, hrun⟩ := ByteAgree.bind_ok hrun
-    obtain ⟨fin', hf, hrun⟩ := ByteAgree.bind_ok hrun
-    cases hrun
-    have hi' : o.inputs args (s.core.withPerms R₂ W₂) = .ok ins := by
-      have hi0 := ByteAgree.mapError_ok hi
-      unfold Op.inputs at hi0 ⊢
-      obtain ⟨v₁, hv₁, hi0⟩ := ByteAgree.bind_ok hi0
-      rw [except_bind_eq (readSlots_mono _ _ hv₁)]
-      cases hsk : (desc o).stack <;> simp only [hsk] at hi0 ⊢
-      · exact hi0
-      · exact hi0
-      · obtain ⟨v, hv, hi0⟩ := ByteAgree.bind_ok hi0
-        cases hi0
-        have hv0 : (s.core.memory.withPerms R₁ W₁).read? .w64 (s.core.readReg .rsp) = .ok v := hv
-        have hv' : (s.core.withPerms R₂ W₂).memory.read64? ((s.core.withPerms R₂ W₂).readReg .rsp) = .ok v :=
-          read_mono hv0
-        rw [except_bind_eq hv']; rfl
-    have hs' : o.stage (s.core.withPerms R₂ W₂) out = .ok (st.withPerms R₂ W₂) := by
-      have hs0 := ByteAgree.mapError_ok hs
-      unfold Op.stage at hs0 ⊢
-      cases hsk : (desc o).stack <;> simp only [hsk] at hs0 ⊢
-      · cases hs0; rfl
-      · obtain ⟨m, hm, hs0⟩ := ByteAgree.bind_ok hs0
-        cases hs0
-        have hm0 : (s.core.memory.withPerms R₁ W₁).write? .w64 (s.core.readReg .rsp - 8) (out.results.headD 0) = .ok m := hm
-        have hm' : (s.core.withPerms R₂ W₂).memory.write64? ((s.core.withPerms R₂ W₂).readReg .rsp - 8)
-            (out.results.headD 0) = .ok (m.withPerms R₂ W₂) := write_mono hm0
-        rw [except_bind_eq hm']; rfl
-      · cases hs0; rfl
-    have hstEq : st = st.withPerms R₁ W₁ := by
-      have hfr := ByteAgree.stage_frame (ByteAgree.mapError_ok hs)
-      cases st with | mk regs mem =>
-        cases mem with | mk b r w =>
-          simp only [Core.withPerms, Memory.withPerms]
-          have hr' : r = R₁ := hfr.readable
-          have hw' : w = W₁ := hfr.writable
-          subst hr'; subst hw'; rfl
-    have hf' : writeSlots (s.core.withPerms R₂ W₂) (st.withPerms R₂ W₂) (desc o).slots args out.results =
-        .ok (fin'.withPerms R₂ W₂) :=
-      writeSlots_mono _ st _ _ (by rw [← hstEq]; exact ByteAgree.mapError_ok hf)
-    have hrun' : o.run args (s.core.withPerms R₂ W₂) (s.flags.restrict (desc o).flagsIn) =
-        .ok ((writeImplicits fin' (desc o).implicit out.implicit).withPerms R₂ W₂, out) := by
-      unfold Op.run
-      have h1 : (o.inputs args (s.core.withPerms R₂ W₂)).mapError ExecFault.memory = .ok ins := by rw [hi']; rfl
-      have h3 : (o.stage (s.core.withPerms R₂ W₂) out).mapError ExecFault.memory = .ok (st.withPerms R₂ W₂) := by rw [hs']; rfl
-      have h4 : (writeSlots (s.core.withPerms R₂ W₂) (st.withPerms R₂ W₂) (desc o).slots args out.results).mapError ExecFault.memory =
-          .ok (fin'.withPerms R₂ W₂) := by rw [hf']; rfl
-      rw [except_bind_eq h1, except_bind_eq ho, except_bind_eq h3, except_bind_eq h4]
-      rw [ByteAgree.writeImplicits_withPerms]; rfl
-    have hexec' : (o.exec args { registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂ } s.flags).mapError ByteEval.Fault.ofExec =
-        .ok ((writeImplicits fin' (desc o).implicit out.implicit).withPerms R₂ W₂,
-             s.flags.merge (desc o).flagsOut out.flags) := by
-      unfold Op.exec
-      dsimp only [Core.withPerms] at hrun'
-      rw [except_bind_eq hrun']; rfl
-    rw [except_bind_eq hexec']; rfl
+    cases hvec : (desc o).vecSem with
+    | some f =>
+      simp only [hvec] at hrun
+      obtain ⟨ins, hi, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨fin', hf, hrun⟩ := ByteAgree.bind_ok hrun
+      cases hrun
+      have hi' := readVecSlots_mono _ _ (ByteAgree.mapError_ok hi)
+      have hf' := writeVecSlots_mono _ s.core _ _ (ByteAgree.mapError_ok hf)
+      have hrun' : o.run args (s.core.withPerms R₂ W₂) (s.flags.restrict (desc o).flagsIn) =
+          .ok (c'.withPerms R₂ W₂, { results := [] }) := by
+        unfold Op.run; simp only [hvec]
+        have h1 : (readVecSlots (s.core.withPerms R₂ W₂) (desc o).slots args).mapError ExecFault.memory = .ok ins := by rw [hi']; rfl
+        have h2 : (writeVecSlots (s.core.withPerms R₂ W₂) (s.core.withPerms R₂ W₂) (desc o).slots args (f ins)).mapError ExecFault.memory =
+            .ok (c'.withPerms R₂ W₂) := by rw [hf']; rfl
+        rw [except_bind_eq h1, except_bind_eq h2]; rfl
+      have hexec' : (o.exec args { registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms } s.flags).mapError ByteEval.Fault.ofExec =
+          .ok (c'.withPerms R₂ W₂, s.flags.merge (desc o).flagsOut ({ results := [] } : SemOut).flags) := by
+        unfold Op.exec; dsimp only [Core.withPerms] at hrun'; rw [except_bind_eq hrun']; rfl
+      rw [except_bind_eq hexec']; rfl
+    | none =>
+      simp only [hvec] at hrun
+      obtain ⟨ins, hi, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨out', ho, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨st, hs, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨fin', hf, hrun⟩ := ByteAgree.bind_ok hrun
+      cases hrun
+      have hi' : o.inputs args (s.core.withPerms R₂ W₂) = .ok ins := by
+        have hi0 := ByteAgree.mapError_ok hi
+        unfold Op.inputs at hi0 ⊢
+        obtain ⟨v₁, hv₁, hi0⟩ := ByteAgree.bind_ok hi0
+        rw [except_bind_eq (readSlots_mono _ _ hv₁)]
+        cases hsk : (desc o).stack <;> simp only [hsk] at hi0 ⊢
+        · exact hi0
+        · exact hi0
+        · obtain ⟨v, hv, hi0⟩ := ByteAgree.bind_ok hi0
+          cases hi0
+          have hv0 : (s.core.memory.withPerms R₁ W₁).read? .w64 (s.core.readReg .rsp) = .ok v := hv
+          have hv' : (s.core.withPerms R₂ W₂).memory.read64? ((s.core.withPerms R₂ W₂).readReg .rsp) = .ok v :=
+            read_mono hv0
+          rw [except_bind_eq hv']; rfl
+      have hs' : o.stage (s.core.withPerms R₂ W₂) out = .ok (st.withPerms R₂ W₂) := by
+        have hs0 := ByteAgree.mapError_ok hs
+        unfold Op.stage at hs0 ⊢
+        cases hsk : (desc o).stack <;> simp only [hsk] at hs0 ⊢
+        · cases hs0; rfl
+        · obtain ⟨m, hm, hs0⟩ := ByteAgree.bind_ok hs0
+          cases hs0
+          have hm0 : (s.core.memory.withPerms R₁ W₁).write? .w64 (s.core.readReg .rsp - 8) (out.results.headD 0) = .ok m := hm
+          have hm' : (s.core.withPerms R₂ W₂).memory.write64? ((s.core.withPerms R₂ W₂).readReg .rsp - 8)
+              (out.results.headD 0) = .ok (m.withPerms R₂ W₂) := write_mono hm0
+          rw [except_bind_eq hm']; rfl
+        · cases hs0; rfl
+      have hstEq : st = st.withPerms R₁ W₁ := by
+        have hfr := ByteAgree.stage_frame (ByteAgree.mapError_ok hs)
+        cases st with | mk regs mem xmms =>
+          cases mem with | mk b r w =>
+            simp only [Core.withPerms, Memory.withPerms]
+            have hr' : r = R₁ := hfr.readable
+            have hw' : w = W₁ := hfr.writable
+            subst hr'; subst hw'; rfl
+      have hf' : writeSlots (s.core.withPerms R₂ W₂) (st.withPerms R₂ W₂) (desc o).slots args out.results =
+          .ok (fin'.withPerms R₂ W₂) :=
+        writeSlots_mono _ st _ _ (by rw [← hstEq]; exact ByteAgree.mapError_ok hf)
+      have hrun' : o.run args (s.core.withPerms R₂ W₂) (s.flags.restrict (desc o).flagsIn) =
+          .ok ((writeImplicits fin' (desc o).implicit out.implicit).withPerms R₂ W₂, out) := by
+        unfold Op.run; rw [hvec]
+        have h1 : (o.inputs args (s.core.withPerms R₂ W₂)).mapError ExecFault.memory = .ok ins := by rw [hi']; rfl
+        have h3 : (o.stage (s.core.withPerms R₂ W₂) out).mapError ExecFault.memory = .ok (st.withPerms R₂ W₂) := by rw [hs']; rfl
+        have h4 : (writeSlots (s.core.withPerms R₂ W₂) (st.withPerms R₂ W₂) (desc o).slots args out.results).mapError ExecFault.memory =
+            .ok (fin'.withPerms R₂ W₂) := by rw [hf']; rfl
+        rw [except_bind_eq h1, except_bind_eq ho, except_bind_eq h3, except_bind_eq h4]
+        rw [ByteAgree.writeImplicits_withPerms]; rfl
+      have hexec' : (o.exec args { registers := s.core.registers, memory := s.core.memory.withPerms R₂ W₂, xmms := s.core.xmms } s.flags).mapError ByteEval.Fault.ofExec =
+          .ok ((writeImplicits fin' (desc o).implicit out.implicit).withPerms R₂ W₂,
+               s.flags.merge (desc o).flagsOut out.flags) := by
+        unfold Op.exec
+        dsimp only [Core.withPerms] at hrun'
+        rw [except_bind_eq hrun']; rfl
+      rw [except_bind_eq hexec']; rfl
 
 /-! ### `HeaderEquiv` Congruence + `W`-Frame on `ByteEval.execute` -/
 
 private def CoreEquiv (c₁ c₂ : Core) : Prop :=
-  c₁.registers = c₂.registers ∧ ∀ a, ¬ HeaderAddr a → c₁.memory.bytes a = c₂.memory.bytes a
+  c₁.registers = c₂.registers ∧ c₁.xmms = c₂.xmms ∧
+    ∀ a, ¬ HeaderAddr a → c₁.memory.bytes a = c₂.memory.bytes a
 
 private def OkRel {α : Type} (R : α → α → Prop) : Except MemoryFault α → α → Prop
   | .ok x, v => R x v
@@ -1308,6 +1461,63 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
       ad.eval c₁ = ad.eval c₂ := by
     intro c₁ c₂ ad hr
     simp only [MemAddr.eval, Core.readReg, hr]
+  have read128_eq : ∀ {m₁ m₂ : Memory} {a : Word} {v : Vec128},
+      (∀ x, ¬ HeaderAddr x → m₁.bytes x = m₂.bytes x) →
+      (m₁.withPerms noHeaderR W).read128? a = .ok v →
+      OkRel Eq (m₂.read128? a) v := by
+    intro m₁ m₂ a v hbe hr
+    unfold Memory.read128? at hr ⊢
+    simp only [Memory.withPerms] at hr
+    by_cases hra : Memory.rangeAllowed noHeaderR a 16 = true
+    · simp only [hra, ↓reduceIte] at hr
+      cases hr
+      by_cases hra2 : Memory.rangeAllowed m₂.readable a 16 = true
+      · simp only [hra2, ↓reduceIte]
+        unfold Memory.read128 Memory.read64 Memory.read
+        change Vec128.ofWords (m₂.readLittle a 8) (m₂.readLittle (a + 8) 8) =
+          Vec128.ofWords ((m₁.withPerms noHeaderR W).readLittle a 8) ((m₁.withPerms noHeaderR W).readLittle (a + 8) 8)
+        rw [ByteAgree.readLittle_withPerms, ByteAgree.readLittle_withPerms]
+        have hlo := (Memory.readLittle_congr m₁ m₂ a 8 fun k hk =>
+          hbe _ (noHeaderR_true_iff.mp (rangeAllowed_forall 16 hra k (by omega)))).symm
+        have hhi := (Memory.readLittle_congr m₁ m₂ (a + 8) 8 fun k hk => by
+          have hadd : a + 8 + UInt64.ofNat k = a + UInt64.ofNat (8 + k) := by
+            rw [show (8 : Word) = UInt64.ofNat 8 from rfl, UInt64.add_assoc, ← UInt64.ofNat_add]
+          rw [hadd]
+          exact hbe _ (noHeaderR_true_iff.mp (rangeAllowed_forall 16 hra (8 + k) (by omega)))).symm
+        rw [hlo, hhi]
+      · simp only [hra2]; trivial
+    · simp only [hra] at hr; cases hr
+  have write128_eq : ∀ {m₁ m₂ m₁' : Memory} {a : Word} {v : Vec128},
+      (∀ x, ¬ HeaderAddr x → m₁.bytes x = m₂.bytes x) →
+      (m₁.withPerms noHeaderR W).write128? a v = .ok m₁' →
+      OkRel (fun m₂' m₁' => (∀ x, ¬ HeaderAddr x → m₁'.bytes x = m₂'.bytes x) ∧
+        ∀ x, W x = false → m₂'.bytes x = m₂.bytes x) (m₂.write128? a v) m₁' := by
+    intro m₁ m₂ m₁' a v hbe hw
+    unfold Memory.write128? at hw ⊢
+    simp only [Memory.withPerms] at hw
+    by_cases hwa : Memory.rangeAllowed W a 16 = true
+    · simp only [hwa, ↓reduceIte] at hw
+      cases hw
+      by_cases hwa2 : Memory.rangeAllowed m₂.writable a 16 = true
+      · simp only [hwa2, ↓reduceIte]
+        unfold Memory.write128 Memory.write64 Memory.write
+        have hwa1 : Memory.rangeAllowed W a 8 = true :=
+          Memory.rangeAllowed_of_forall W a 8 fun k hk => rangeAllowed_forall 16 hwa k (by omega)
+        have hwa2' : Memory.rangeAllowed W (a + 8) 8 = true :=
+          Memory.rangeAllowed_of_forall W (a + 8) 8 fun k hk => by
+            have hadd : a + 8 + UInt64.ofNat k = a + UInt64.ofNat (8 + k) := by
+              rw [show (8 : Word) = UInt64.ofNat 8 from rfl, UInt64.add_assoc, ← UInt64.ofNat_add]
+            rw [hadd]; exact rangeAllowed_forall 16 hwa (8 + k) (by omega)
+        exact ⟨fun x hx => by
+          change (((m₁.withPerms noHeaderR W).writeLittle a v.lo 8).writeLittle (a + 8) v.hi 8).bytes x =
+            ((m₂.writeLittle a v.lo 8).writeLittle (a + 8) v.hi 8).bytes x
+          rw [ByteAgree.writeLittle_withPerms, ByteAgree.writeLittle_withPerms]
+          exact writeLittle_equiv _ _ (a + 8) v.hi (writeLittle_equiv m₁ m₂ a v.lo hbe 8) 8 x hx,
+          fun x hx => by
+            change ((m₂.writeLittle a v.lo 8).writeLittle (a + 8) v.hi 8).bytes x = m₂.bytes x
+            rw [writeLittle_out_of_range _ (a + 8) v.hi hx 8 hwa2', writeLittle_out_of_range m₂ a v.lo hx 8 hwa1]⟩
+      · simp only [hwa2]; trivial
+    · simp only [hwa] at hw; cases hw
   have load_eq : ∀ {c₁ c₂ : Core} {w : Width} {arg : Arg} {v : Word},
       CoreEquiv c₁ c₂ → arg.load (c₁.withPerms noHeaderR W) w = .ok v →
       OkRel Eq (arg.load c₂ w) v := by
@@ -1317,11 +1527,12 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
       cases hl
       show c₂.readReg r = (c₁.withPerms noHeaderR W).readReg r
       simp [Core.readReg, Core.withPerms, hce.1]
+    | xmm r => cases hl; rfl
     | imm x => cases hl; rfl
     | mem ad =>
       unfold Arg.load at hl ⊢; dsimp only at hl ⊢
       rw [show ad.eval c₂ = ad.eval (c₁.withPerms noHeaderR W) from (eval_eq ad hce.1).symm]
-      exact read_eq hce.2 hl
+      exact read_eq hce.2.2 hl
   have store_eq : ∀ {b₁ b₂ c₁ c₂ c₁' : Core} {w : Width} {v : Word} {arg : Arg},
       b₁.registers = b₂.registers → CoreEquiv c₁ c₂ →
       arg.store (b₁.withPerms noHeaderR W) w v (c₁.withPerms noHeaderR W) = .ok c₁' →
@@ -1330,10 +1541,12 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
     cases arg with
     | reg r =>
       cases hs
-      refine ⟨⟨?_, fun a ha => by
-        rw [ByteAgree.writeReg_memory, ByteAgree.writeReg_memory]; exact hce.2 a ha⟩,
+      refine ⟨⟨?_, ?_, fun a ha => by
+        rw [ByteAgree.writeReg_memory, ByteAgree.writeReg_memory]; exact hce.2.2 a ha⟩,
         fun a _ => by rw [ByteAgree.writeReg_memory]⟩
-      cases w <;> simp [Core.writeReg, Core.setReg, Core.readReg, Core.withPerms, hce.1]
+      · cases w <;> simp [Core.writeReg, Core.setReg, Core.readReg, Core.withPerms, hce.1]
+      · cases w <;> simp [Core.writeReg, Core.setReg, Core.withPerms, hce.2.1]
+    | xmm r => cases hs; exact ⟨hce, fun _ _ => rfl⟩
     | imm x => cases hs; exact ⟨hce, fun _ _ => rfl⟩
     | mem ad =>
       obtain ⟨m₁', hm, hc⟩ := ByteAgree.bind_ok hs
@@ -1341,7 +1554,114 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
       have hev : ad.eval b₂ = ad.eval (b₁.withPerms noHeaderR W) := (eval_eq ad hbr).symm
       show OkRel _ (c₂.memory.write? w (ad.eval b₂) v >>= _) _
       rw [hev]
-      exact okRel_bind (write_eq hce.2 hm) (fun m₂' hm₂' => ⟨⟨hce.1, hm₂'.1⟩, hm₂'.2⟩)
+      exact okRel_bind (write_eq hce.2.2 hm) (fun m₂' hm₂' => ⟨⟨hce.1, hce.2.1, hm₂'.1⟩, hm₂'.2⟩)
+  have readVecSlots_eq : ∀ (slots : List Slot) {c₁ c₂ : Core} (args : List Arg) {vs : List RegVal},
+      CoreEquiv c₁ c₂ → readVecSlots (c₁.withPerms noHeaderR W) slots args = .ok vs →
+      OkRel Eq (readVecSlots c₂ slots args) vs := by
+    intro slots
+    induction slots with
+    | nil => intro c₁ c₂ args vs _ hr; cases args <;> (cases hr; rfl)
+    | cons slot slots ih =>
+      intro c₁ c₂ args vs hce hr
+      cases args with
+      | nil => cases hr; rfl
+      | cons arg args =>
+        have hlv : ∀ {v}, arg.loadVec (c₁.withPerms noHeaderR W) slot = .ok v → OkRel Eq (arg.loadVec c₂ slot) v := by
+          intro v hl
+          unfold Arg.loadVec at hl ⊢
+          cases arg with
+          | xmm r => cases hl; simp [OkRel, Core.readXmm, Core.withPerms, hce.2.1]
+          | reg r => cases hl; simp [OkRel, Core.readReg, Core.withPerms, hce.1]
+          | imm x => cases hl; rfl
+          | mem ad =>
+            dsimp only at hl ⊢
+            rw [show ad.eval c₂ = ad.eval (c₁.withPerms noHeaderR W) from (eval_eq ad hce.1).symm]
+            cases hb : slot.vec <;> simp only [hb, Bool.false_eq_true, ↓reduceIte] at hl ⊢
+            · obtain ⟨w, hw, hl⟩ := ByteAgree.bind_ok hl; cases hl
+              exact okRel_bind (read_eq hce.2.2 hw) fun w' hw' => by subst hw'; rfl
+            · obtain ⟨w, hw, hl⟩ := ByteAgree.bind_ok hl; cases hl
+              exact okRel_bind (read128_eq hce.2.2 hw) fun w' hw' => by subst hw'; rfl
+        unfold readVecSlots at hr ⊢
+        cases hrole : slot.role <;> simp only [hrole] at hr ⊢
+        · obtain ⟨v, hv, hr⟩ := ByteAgree.bind_ok hr
+          obtain ⟨vs', hvs, hr⟩ := ByteAgree.bind_ok hr
+          cases hr
+          exact okRel_bind (hlv hv) fun v' hv' =>
+            okRel_bind (ih args hce hvs) fun vs'' hvs'' => by subst hv' hvs''; rfl
+        · exact ih args hce hr
+        · obtain ⟨v, hv, hr⟩ := ByteAgree.bind_ok hr
+          obtain ⟨vs', hvs, hr⟩ := ByteAgree.bind_ok hr
+          cases hr
+          exact okRel_bind (hlv hv) fun v' hv' =>
+            okRel_bind (ih args hce hvs) fun vs'' hvs'' => by subst hv' hvs''; rfl
+        · obtain ⟨vs', hvs, hr⟩ := ByteAgree.bind_ok hr
+          cases hr
+          have haddr : arg.address c₂ = arg.address (c₁.withPerms noHeaderR W) := by
+            cases arg <;> simp [Arg.address, Core.readReg, Core.withPerms, MemAddr.eval, hce.1]
+          exact okRel_bind (ih args hce hvs) fun vs'' hvs'' => by subst hvs''; rw [haddr]; rfl
+  have writeVecSlots_eq : ∀ (slots : List Slot) {b₁ b₂ : Core} (c₁ c₂ : Core) (args : List Arg)
+      (res : List RegVal) {c₁' : Core},
+      b₁.registers = b₂.registers → CoreEquiv c₁ c₂ →
+      writeVecSlots (b₁.withPerms noHeaderR W) (c₁.withPerms noHeaderR W) slots args res = .ok c₁' →
+      OkRel (CoreStepRel W c₂) (writeVecSlots b₂ c₂ slots args res) c₁' := by
+    intro slots
+    induction slots with
+    | nil => intro b₁ b₂ c₁ c₂ args res c₁' _ hce hw; cases hw; exact ⟨hce, fun _ _ => rfl⟩
+    | cons slot slots ih =>
+      intro b₁ b₂ c₁ c₂ args res c₁' hbr hce hw
+      cases args with
+      | nil => cases hw; exact ⟨hce, fun _ _ => rfl⟩
+      | cons arg args =>
+        have hsv : ∀ {v c₁''}, arg.storeVec (b₁.withPerms noHeaderR W) slot v (c₁.withPerms noHeaderR W) = .ok c₁'' →
+            OkRel (CoreStepRel W c₂) (arg.storeVec b₂ slot v c₂) c₁'' := by
+          intro v c₁'' hs
+          unfold Arg.storeVec at hs ⊢
+          cases arg with
+          | xmm r =>
+            cases hs
+            exact ⟨⟨hce.1, by simp [Core.setXmm, Core.withPerms, hce.2.1], hce.2.2⟩, fun _ _ => rfl⟩
+          | reg r =>
+            cases hs
+            refine ⟨⟨?_, ?_, fun a ha => by
+              rw [ByteAgree.writeReg_memory, ByteAgree.writeReg_memory]; exact hce.2.2 a ha⟩,
+              fun a _ => by rw [ByteAgree.writeReg_memory]⟩
+            · cases slot.width <;> simp [Core.writeReg, Core.setReg, Core.readReg, Core.withPerms, hce.1]
+            · cases slot.width <;> simp [Core.writeReg, Core.setReg, Core.withPerms, hce.2.1]
+          | imm x => cases hs; exact ⟨hce, fun _ _ => rfl⟩
+          | mem ad =>
+            dsimp only at hs ⊢
+            rw [show ad.eval b₂ = ad.eval (b₁.withPerms noHeaderR W) from (eval_eq ad hbr).symm]
+            cases hb : slot.vec <;> simp only [hb, Bool.false_eq_true, ↓reduceIte] at hs ⊢
+            · obtain ⟨m₁', hm, hc⟩ := ByteAgree.bind_ok hs; cases hc
+              exact okRel_bind (write_eq hce.2.2 hm) (fun m₂' hm₂' => ⟨⟨hce.1, hce.2.1, hm₂'.1⟩, hm₂'.2⟩)
+            · obtain ⟨m₁', hm, hc⟩ := ByteAgree.bind_ok hs; cases hc
+              exact okRel_bind (write128_eq hce.2.2 hm) (fun m₂' hm₂' => ⟨⟨hce.1, hce.2.1, hm₂'.1⟩, hm₂'.2⟩)
+        unfold writeVecSlots at hw ⊢
+        cases hrole : slot.role <;> simp only [hrole] at hw ⊢
+        · exact ih c₁ c₂ args res hbr hce hw
+        · obtain ⟨mid, h₁, hw⟩ := ByteAgree.bind_ok hw
+          have hmidEq : mid = mid.withPerms noHeaderR W := by
+            have hfr := ByteAgree.storeVec_frame h₁
+            cases mid with | mk regs mem xmms =>
+              cases mem with | mk b r w =>
+                simp only [Core.withPerms, Memory.withPerms]
+                have hr' : r = noHeaderR := hfr.readable; have hw' : w = W := hfr.writable
+                subst hr'; subst hw'; rfl
+          exact okRel_bind (hsv h₁) fun mid₂ hmid₂ =>
+            have hrest := ih mid mid₂ args res.tail hbr hmid₂.1 (by rw [← hmidEq]; exact hw)
+            by cases hw2 : writeVecSlots b₂ mid₂ slots args res.tail with | error _ => trivial | ok fin₂ => rw [hw2] at hrest; exact coreStepRel_trans hmid₂ hrest
+        · obtain ⟨mid, h₁, hw⟩ := ByteAgree.bind_ok hw
+          have hmidEq : mid = mid.withPerms noHeaderR W := by
+            have hfr := ByteAgree.storeVec_frame h₁
+            cases mid with | mk regs mem xmms =>
+              cases mem with | mk b r w =>
+                simp only [Core.withPerms, Memory.withPerms]
+                have hr' : r = noHeaderR := hfr.readable; have hw' : w = W := hfr.writable
+                subst hr'; subst hw'; rfl
+          exact okRel_bind (hsv h₁) fun mid₂ hmid₂ =>
+            have hrest := ih mid mid₂ args res.tail hbr hmid₂.1 (by rw [← hmidEq]; exact hw)
+            by cases hw2 : writeVecSlots b₂ mid₂ slots args res.tail with | error _ => trivial | ok fin₂ => rw [hw2] at hrest; exact coreStepRel_trans hmid₂ hrest
+        · exact ih c₁ c₂ args res hbr hce hw
   have readSlots_eq : ∀ (slots : List Slot) {c₁ c₂ : Core} (args : List Arg) {vs : List Word},
       CoreEquiv c₁ c₂ → readSlots (c₁.withPerms noHeaderR W) slots args = .ok vs →
       OkRel Eq (readSlots c₂ slots args) vs := by
@@ -1390,7 +1710,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
         · obtain ⟨mid, h₁, hw⟩ := ByteAgree.bind_ok hw
           have hmidEq : mid = mid.withPerms noHeaderR W := by
             have hfr := ByteAgree.store_frame h₁
-            cases mid with | mk regs mem =>
+            cases mid with | mk regs mem xmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = noHeaderR := hfr.readable
@@ -1407,7 +1727,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
         · obtain ⟨mid, h₁, hw⟩ := ByteAgree.bind_ok hw
           have hmidEq : mid = mid.withPerms noHeaderR W := by
             have hfr := ByteAgree.store_frame h₁
-            cases mid with | mk regs mem =>
+            cases mid with | mk regs mem xmms =>
               cases mem with | mk b r w =>
                 simp only [Core.withPerms, Memory.withPerms]
                 have hr' : r = noHeaderR := hfr.readable
@@ -1432,10 +1752,11 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
       unfold writeImplicits
       split
       · apply ih
-        refine ⟨?_, fun a ha => by rw [ByteAgree.writeReg_memory, ByteAgree.writeReg_memory]; exact hce.2 a ha⟩
-        cases i.width <;> simp [Core.writeReg, Core.setReg, Core.readReg, hce.1]
+        refine ⟨?_, ?_, fun a ha => by rw [ByteAgree.writeReg_memory, ByteAgree.writeReg_memory]; exact hce.2.2 a ha⟩
+        · cases i.width <;> simp [Core.writeReg, Core.setReg, Core.readReg, hce.1]
+        · cases i.width <;> simp [Core.writeReg, Core.setReg, hce.2.1]
       · exact ih c₁ c₂ rs hce
-  have hce0 : CoreEquiv s₁.core s₂.core := ⟨hEq.regs, hEq.bytes⟩
+  have hce0 : CoreEquiv s₁.core s₂.core := ⟨hEq.regs, hEq.xmms, hEq.bytes⟩
   obtain ⟨⟨o, args⟩, len⟩ := d
   revert hOk
   unfold ByteEval.execute
@@ -1453,15 +1774,15 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
     unfold Memory.write64?
     rw [hsp, hrip]
     exact okRelF_bind hm_ok fun m₂' hm₂' => by
-      refine ⟨⟨by rw [hEq.rip], hEq.flags, by simp [Core.setReg, Core.readReg, hEq.regs], hm₂'.1⟩, hm₂'.2⟩
+      refine ⟨⟨by rw [hEq.rip], hEq.flags, by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hm₂'.1⟩, hm₂'.2⟩
   · intro hOk
     cases hOk
-    exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, hEq.bytes⟩, fun _ _ => rfl⟩
+    exact ⟨⟨by rw [hEq.rip], hEq.flags, hEq.regs, hEq.xmms, hEq.bytes⟩, fun _ _ => rfl⟩
   · intro hOk
     obtain ⟨out, ho, hOk⟩ := ByteAgree.bind_ok hOk
     cases hOk
     rw [← hEq.flags, except_bind_eq ho]
-    exact ⟨⟨by rw [hEq.rip], rfl, hEq.regs, hEq.bytes⟩, fun _ _ => rfl⟩
+    exact ⟨⟨by rw [hEq.rip], rfl, hEq.regs, hEq.xmms, hEq.bytes⟩, fun _ _ => rfl⟩
   · intro hOk
     obtain ⟨t, ht, hOk⟩ := ByteAgree.bind_ok hOk
     cases hOk
@@ -1474,7 +1795,7 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
     rw [hsp]
     exact okRelF_bind ht_ok fun t' ht' => by
       subst ht'
-      exact ⟨⟨rfl, hEq.flags, by simp [Core.setReg, Core.readReg, hEq.regs], hEq.bytes⟩, fun _ _ => rfl⟩
+      exact ⟨⟨rfl, hEq.flags, by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hEq.bytes⟩, fun _ _ => rfl⟩
   · rename_i args _ _ _ _ _ _
     intro hOk
     obtain ⟨⟨c₁', f₁'⟩, he, hOk⟩ := ByteAgree.bind_ok hOk
@@ -1484,82 +1805,106 @@ theorem execute_equiv_of_strict {W : Word → Bool} {d : Decode.Decoded} {s₁ s
     obtain ⟨⟨fin₁, out⟩, hrun, hex⟩ := ByteAgree.bind_ok he0
     cases hex
     unfold Op.run at hrun
-    obtain ⟨ins, hi, hrun⟩ := ByteAgree.bind_ok hrun
-    obtain ⟨out', ho, hrun⟩ := ByteAgree.bind_ok hrun
-    obtain ⟨st₁, hs, hrun⟩ := ByteAgree.bind_ok hrun
-    obtain ⟨fin₁', hf, hrun⟩ := ByteAgree.bind_ok hrun
-    cases hrun
-    have hi_ok : OkRel Eq (o.inputs args s₂.core) ins := by
-      have hi0 := ByteAgree.mapError_ok hi
-      unfold Op.inputs at hi0 ⊢
-      obtain ⟨v₁, hv₁, hi0⟩ := ByteAgree.bind_ok hi0
-      refine okRel_bind (readSlots_eq _ _ hce0 hv₁) fun v₂ hv₂ => ?_
-      subst hv₂
-      have himp : readImplicits s₂.core (desc o).implicit = readImplicits (s₁.core.withPerms noHeaderR W) (desc o).implicit := by
-        simp [readImplicits, Core.readReg, Core.withPerms, hEq.regs]
-      rw [himp]
-      cases hsk : (desc o).stack <;> simp only [hsk] at hi0 ⊢
-      · cases hi0; rfl
-      · cases hi0; rfl
-      · obtain ⟨v, hv, hi0⟩ := ByteAgree.bind_ok hi0
-        cases hi0
-        have hsp : s₂.core.readReg .rsp = s₁.core.readReg .rsp := by
-          simp [Core.readReg, hEq.regs]
-        have hv0 : (s₁.core.memory.withPerms noHeaderR W).read? .w64 (s₁.core.readReg .rsp) = .ok v := hv
-        unfold Memory.read64?
-        rw [hsp]
-        exact okRel_bind (read_eq hEq.bytes hv0) fun v' hv' => by subst hv'; rfl
-    have hs_ok : OkRel (CoreStepRel W s₂.core) (o.stage s₂.core out) st₁ := by
-      have hs0 := ByteAgree.mapError_ok hs
-      unfold Op.stage at hs0 ⊢
-      cases hsk : (desc o).stack <;> simp only [hsk] at hs0 ⊢
-      · cases hs0; exact ⟨hce0, fun _ _ => rfl⟩
-      · obtain ⟨m₁', hm, hs0⟩ := ByteAgree.bind_ok hs0
-        cases hs0
-        have hsp : s₂.core.readReg .rsp - 8 = s₁.core.readReg .rsp - 8 := by
-          simp [Core.readReg, hEq.regs]
-        have hm0 : (s₁.core.memory.withPerms noHeaderR W).write? .w64 (s₁.core.readReg .rsp - 8)
-            (out.results.headD 0) = .ok m₁' := hm
-        unfold Memory.write64?
-        rw [hsp]
-        exact okRel_bind (write_eq hEq.bytes hm0) fun m₂' hm₂' =>
-          ⟨⟨by simp [Core.setReg, Core.readReg, hEq.regs], hm₂'.1⟩, hm₂'.2⟩
-      · cases hs0
-        exact ⟨⟨by simp [Core.setReg, Core.readReg, hEq.regs], hEq.bytes⟩, fun _ _ => rfl⟩
-    have hstEq : st₁ = st₁.withPerms noHeaderR W := by
-      have hfr := ByteAgree.stage_frame (ByteAgree.mapError_ok hs)
-      cases st₁ with | mk regs mem =>
-        cases mem with | mk b r w =>
-          simp only [Core.withPerms, Memory.withPerms]
-          have hr' : r = noHeaderR := hfr.readable
-          have hw' : w = W := hfr.writable
-          subst hr'; subst hw'; rfl
-    have hrun_ok : OkRelE (fun p₂ p₁ => CoreStepRel W s₂.core p₂.1 p₁.1 ∧ p₂.2 = p₁.2)
-        (o.run args s₂.core (s₂.flags.restrict (desc o).flagsIn))
-        (writeImplicits fin₁' (desc o).implicit out.implicit, out) := by
-      unfold Op.run
-      refine okRelE_bind (okRel_mapError hi_ok) fun ins₂ hins₂ => ?_
-      subst hins₂
-      rw [← hEq.flags, except_bind_eq ho]
-      refine okRelE_bind (okRel_mapError hs_ok) fun st₂ hst₂ => ?_
-      have hws := writeSlots_eq _ st₁ st₂ args out.results hEq.regs hst₂.1 (by rw [← hstEq]; exact ByteAgree.mapError_ok hf)
-      refine okRelE_bind (okRel_mapError hws) fun fin₂' hfin₂' => ?_
-      have hcomb := coreStepRel_trans hst₂ hfin₂'
-      exact ⟨⟨writeImp_eq _ _ _ _ hcomb.1,
-        fun a ha => by rw [ByteAgree.writeImplicits_memory]; exact hcomb.2 a ha⟩, rfl⟩
-    have hexec_ok : OkRelE (fun p₂ p₁ => CoreStepRel W s₂.core p₂.1 p₁.1 ∧ p₂.2 = p₁.2)
-        (o.exec args s₂.core s₂.flags)
-        (writeImplicits fin₁' (desc o).implicit out.implicit, s₁.flags.merge (desc o).flagsOut out.flags) := by
-      unfold Op.exec
-      exact okRelE_bind hrun_ok fun p hp => by
-        rcases p with ⟨c₂, out₂⟩
-        rcases hp with ⟨hc₂, hout₂⟩
-        subst hout₂; exact ⟨hc₂, by rw [hEq.flags]⟩
-    exact okRelF_bind (okRelE_mapErrorF hexec_ok) fun p hp => by
-      rcases p with ⟨c₂, f₂⟩
-      rcases hp with ⟨hc₂, hf₂⟩
-      subst hf₂
-      exact ⟨⟨by rw [hEq.rip], rfl, hc₂.1.1, hc₂.1.2⟩, hc₂.2⟩
+    cases hvec : (desc o).vecSem with
+    | some f =>
+      simp only [hvec] at hrun
+      obtain ⟨ins, hi, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨fin₁', hf, hrun⟩ := ByteAgree.bind_ok hrun
+      cases hrun
+      have hi_ok := readVecSlots_eq _ args hce0 (ByteAgree.mapError_ok hi)
+      have hrun_ok : OkRelE (fun p₂ p₁ => CoreStepRel W s₂.core p₂.1 p₁.1 ∧ p₂.2 = p₁.2)
+          (o.run args s₂.core (s₂.flags.restrict (desc o).flagsIn)) (c₁', { results := [] }) := by
+        unfold Op.run; simp only [hvec]
+        refine okRelE_bind (okRel_mapError hi_ok) fun ins₂ hins₂ => ?_
+        subst hins₂
+        have hws := writeVecSlots_eq _ s₁.core s₂.core args (f ins₂) hEq.regs hce0 (ByteAgree.mapError_ok hf)
+        refine okRelE_bind (okRel_mapError hws) fun fin₂' hfin₂' => ⟨hfin₂', rfl⟩
+      have hexec_ok : OkRelE (fun p₂ p₁ => CoreStepRel W s₂.core p₂.1 p₁.1 ∧ p₂.2 = p₁.2)
+          (o.exec args s₂.core s₂.flags) (c₁', s₁.flags.merge (desc o).flagsOut ({ results := [] } : SemOut).flags) := by
+        unfold Op.exec
+        exact okRelE_bind hrun_ok fun p hp => by
+          rcases p with ⟨c₂, out₂⟩; rcases hp with ⟨hc₂, hout₂⟩; subst hout₂; exact ⟨hc₂, by rw [hEq.flags]⟩
+      exact okRelF_bind (okRelE_mapErrorF hexec_ok) fun p hp => by
+        rcases p with ⟨c₂, f₂⟩; rcases hp with ⟨hc₂, hf₂⟩; subst hf₂
+        exact ⟨⟨by rw [hEq.rip], rfl, hc₂.1.1, hc₂.1.2.1, hc₂.1.2.2⟩, hc₂.2⟩
+    | none =>
+      simp only [hvec] at hrun
+      obtain ⟨ins, hi, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨out', ho, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨st₁, hs, hrun⟩ := ByteAgree.bind_ok hrun
+      obtain ⟨fin₁', hf, hrun⟩ := ByteAgree.bind_ok hrun
+      cases hrun
+      have hi_ok : OkRel Eq (o.inputs args s₂.core) ins := by
+        have hi0 := ByteAgree.mapError_ok hi
+        unfold Op.inputs at hi0 ⊢
+        obtain ⟨v₁, hv₁, hi0⟩ := ByteAgree.bind_ok hi0
+        refine okRel_bind (readSlots_eq _ _ hce0 hv₁) fun v₂ hv₂ => ?_
+        subst hv₂
+        have himp : readImplicits s₂.core (desc o).implicit = readImplicits (s₁.core.withPerms noHeaderR W) (desc o).implicit := by
+          simp [readImplicits, Core.readReg, Core.withPerms, hEq.regs]
+        rw [himp]
+        cases hsk : (desc o).stack <;> simp only [hsk] at hi0 ⊢
+        · cases hi0; rfl
+        · cases hi0; rfl
+        · obtain ⟨v, hv, hi0⟩ := ByteAgree.bind_ok hi0
+          cases hi0
+          have hsp : s₂.core.readReg .rsp = s₁.core.readReg .rsp := by
+            simp [Core.readReg, hEq.regs]
+          have hv0 : (s₁.core.memory.withPerms noHeaderR W).read? .w64 (s₁.core.readReg .rsp) = .ok v := hv
+          unfold Memory.read64?
+          rw [hsp]
+          exact okRel_bind (read_eq hEq.bytes hv0) fun v' hv' => by subst hv'; rfl
+      have hs_ok : OkRel (CoreStepRel W s₂.core) (o.stage s₂.core out) st₁ := by
+        have hs0 := ByteAgree.mapError_ok hs
+        unfold Op.stage at hs0 ⊢
+        cases hsk : (desc o).stack <;> simp only [hsk] at hs0 ⊢
+        · cases hs0; exact ⟨hce0, fun _ _ => rfl⟩
+        · obtain ⟨m₁', hm, hs0⟩ := ByteAgree.bind_ok hs0
+          cases hs0
+          have hsp : s₂.core.readReg .rsp - 8 = s₁.core.readReg .rsp - 8 := by
+            simp [Core.readReg, hEq.regs]
+          have hm0 : (s₁.core.memory.withPerms noHeaderR W).write? .w64 (s₁.core.readReg .rsp - 8)
+              (out.results.headD 0) = .ok m₁' := hm
+          unfold Memory.write64?
+          rw [hsp]
+          exact okRel_bind (write_eq hEq.bytes hm0) fun m₂' hm₂' =>
+            ⟨⟨by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hm₂'.1⟩, hm₂'.2⟩
+        · cases hs0
+          exact ⟨⟨by simp [Core.setReg, Core.readReg, hEq.regs], hEq.xmms, hEq.bytes⟩, fun _ _ => rfl⟩
+      have hstEq : st₁ = st₁.withPerms noHeaderR W := by
+        have hfr := ByteAgree.stage_frame (ByteAgree.mapError_ok hs)
+        cases st₁ with | mk regs mem xmms =>
+          cases mem with | mk b r w =>
+            simp only [Core.withPerms, Memory.withPerms]
+            have hr' : r = noHeaderR := hfr.readable
+            have hw' : w = W := hfr.writable
+            subst hr'; subst hw'; rfl
+      have hrun_ok : OkRelE (fun p₂ p₁ => CoreStepRel W s₂.core p₂.1 p₁.1 ∧ p₂.2 = p₁.2)
+          (o.run args s₂.core (s₂.flags.restrict (desc o).flagsIn))
+          (writeImplicits fin₁' (desc o).implicit out.implicit, out) := by
+        unfold Op.run; rw [hvec]
+        refine okRelE_bind (okRel_mapError hi_ok) fun ins₂ hins₂ => ?_
+        subst hins₂
+        rw [← hEq.flags, except_bind_eq ho]
+        refine okRelE_bind (okRel_mapError hs_ok) fun st₂ hst₂ => ?_
+        have hws := writeSlots_eq _ st₁ st₂ args out.results hEq.regs hst₂.1 (by rw [← hstEq]; exact ByteAgree.mapError_ok hf)
+        refine okRelE_bind (okRel_mapError hws) fun fin₂' hfin₂' => ?_
+        have hcomb := coreStepRel_trans hst₂ hfin₂'
+        exact ⟨⟨writeImp_eq _ _ _ _ hcomb.1,
+          fun a ha => by rw [ByteAgree.writeImplicits_memory]; exact hcomb.2 a ha⟩, rfl⟩
+      have hexec_ok : OkRelE (fun p₂ p₁ => CoreStepRel W s₂.core p₂.1 p₁.1 ∧ p₂.2 = p₁.2)
+          (o.exec args s₂.core s₂.flags)
+          (writeImplicits fin₁' (desc o).implicit out.implicit, s₁.flags.merge (desc o).flagsOut out.flags) := by
+        unfold Op.exec
+        exact okRelE_bind hrun_ok fun p hp => by
+          rcases p with ⟨c₂, out₂⟩
+          rcases hp with ⟨hc₂, hout₂⟩
+          subst hout₂; exact ⟨hc₂, by rw [hEq.flags]⟩
+      exact okRelF_bind (okRelE_mapErrorF hexec_ok) fun p hp => by
+        rcases p with ⟨c₂, f₂⟩
+        rcases hp with ⟨hc₂, hf₂⟩
+        subst hf₂
+        exact ⟨⟨by rw [hEq.rip], rfl, hc₂.1.1, hc₂.1.2.1, hc₂.1.2.2⟩, hc₂.2⟩
 
 /-! ### All-Permissions States Never Memory-Fault -/
 
@@ -1579,8 +1924,83 @@ theorem execute_ne_memory_of_allPerms {d : Decode.Decoded} {s : ByteEval.State}
   have hload : ∀ w (arg : Arg), ∃ v, arg.load s.core w = .ok v := fun w arg => by
     cases arg with
     | reg r => exact ⟨_, rfl⟩
+    | xmm r => exact ⟨_, rfl⟩
     | imm x => exact ⟨_, rfl⟩
     | mem ad => exact hread w _
+  have hread128 : ∀ a, ∃ v, s.core.memory.read128? a = .ok v := fun a => by
+    unfold Memory.read128?; rw [hR, rangeAllowed_true]; exact ⟨_, rfl⟩
+  have hreadVecSlots : ∀ slots args, ∃ vs, readVecSlots s.core slots args = .ok vs := by
+    intro slots
+    induction slots with
+    | nil => intro args; cases args <;> exact ⟨[], rfl⟩
+    | cons sl sls ih =>
+      intro args
+      cases args with
+      | nil => exact ⟨[], rfl⟩
+      | cons arg args =>
+        have hlv : ∃ v, arg.loadVec s.core sl = .ok v := by
+          unfold Arg.loadVec
+          cases arg with
+          | xmm r => exact ⟨_, rfl⟩
+          | reg r => exact ⟨_, rfl⟩
+          | imm x => exact ⟨_, rfl⟩
+          | mem ad =>
+            dsimp only
+            cases hb : sl.vec <;> simp only [Bool.false_eq_true, ↓reduceIte]
+            · obtain ⟨w, hw⟩ := hread sl.width (ad.eval s.core); rw [except_bind_eq hw]; exact ⟨_, rfl⟩
+            · obtain ⟨w, hw⟩ := hread128 (ad.eval s.core); rw [except_bind_eq hw]; exact ⟨_, rfl⟩
+        unfold readVecSlots
+        cases sl.role
+        · obtain ⟨v, hv⟩ := hlv; obtain ⟨vs, hvs⟩ := ih args
+          exact ⟨v :: vs, by rw [except_bind_eq hv, except_bind_eq hvs]; rfl⟩
+        · exact ih args
+        · obtain ⟨v, hv⟩ := hlv; obtain ⟨vs, hvs⟩ := ih args
+          exact ⟨v :: vs, by rw [except_bind_eq hv, except_bind_eq hvs]; rfl⟩
+        · obtain ⟨vs, hvs⟩ := ih args
+          exact ⟨.word (arg.address s.core) :: vs, by rw [except_bind_eq hvs]; rfl⟩
+  have hwriteVecSlots : ∀ slots (c : Core) args res,
+      c.memory.readable = (fun _ => true) → c.memory.writable = (fun _ => true) →
+      ∃ c', writeVecSlots s.core c slots args res = .ok c' := by
+    intro slots
+    induction slots with
+    | nil => intro c args res _ _; exact ⟨c, rfl⟩
+    | cons sl sls ih =>
+      intro c args res hRc hWc
+      cases args with
+      | nil => exact ⟨c, rfl⟩
+      | cons arg args =>
+        have hst : ∀ v, ∃ c₁, arg.storeVec s.core sl v c = .ok c₁ ∧
+            c₁.memory.readable = (fun _ => true) ∧ c₁.memory.writable = (fun _ => true) := fun v => by
+          unfold Arg.storeVec
+          cases arg with
+          | xmm r => exact ⟨_, rfl, hRc, hWc⟩
+          | reg r => exact ⟨_, rfl, by rw [ByteAgree.writeReg_memory]; exact hRc, by rw [ByteAgree.writeReg_memory]; exact hWc⟩
+          | imm x => exact ⟨c, rfl, hRc, hWc⟩
+          | mem ad =>
+            dsimp only
+            cases hb : sl.vec <;> simp only [Bool.false_eq_true, ↓reduceIte]
+            · have hm : c.memory.write? sl.width (ad.eval s.core) v.asWord =
+                  .ok (c.memory.write sl.width (ad.eval s.core) v.asWord) := by
+                unfold Memory.write?; rw [hWc, rangeAllowed_true]; rfl
+              rw [except_bind_eq hm]
+              exact ⟨_, rfl, (ByteAgree.writeLittle_perms _ _ _ _).1.trans hRc,
+                (ByteAgree.writeLittle_perms _ _ _ _).2.trans hWc⟩
+            · have hm : c.memory.write128? (ad.eval s.core) v.asVec =
+                  .ok (c.memory.write128 (ad.eval s.core) v.asVec) := by
+                unfold Memory.write128?; rw [hWc, rangeAllowed_true]; rfl
+              rw [except_bind_eq hm]
+              have hfr := ByteAgree.write128?_frame hm
+              exact ⟨_, rfl, hfr.1.trans hRc, hfr.2.1.trans hWc⟩
+        unfold writeVecSlots
+        cases sl.role
+        · exact ih c args res hRc hWc
+        · obtain ⟨c₁, h₁, hr₁, hw₁⟩ := hst (res.headD (.vec 0))
+          obtain ⟨c₂, h₂⟩ := ih c₁ args res.tail hr₁ hw₁
+          exact ⟨c₂, by rw [except_bind_eq h₁, h₂]⟩
+        · obtain ⟨c₁, h₁, hr₁, hw₁⟩ := hst (res.headD (.vec 0))
+          obtain ⟨c₂, h₂⟩ := ih c₁ args res.tail hr₁ hw₁
+          exact ⟨c₂, by rw [except_bind_eq h₁, h₂]⟩
+        · exact ih c args res hRc hWc
   have hreadSlots : ∀ slots args, ∃ vs, readSlots s.core slots args = .ok vs := by
     intro slots
     induction slots with
@@ -1616,6 +2036,7 @@ theorem execute_ne_memory_of_allPerms {d : Decode.Decoded} {s : ByteEval.State}
             c₁.memory.readable = (fun _ => true) ∧ c₁.memory.writable = (fun _ => true) := fun v => by
           cases arg with
           | reg r => exact ⟨_, rfl, by rw [ByteAgree.writeReg_memory]; exact hRc, by rw [ByteAgree.writeReg_memory]; exact hWc⟩
+          | xmm r => exact ⟨c, rfl, hRc, hWc⟩
           | imm x => exact ⟨c, rfl, hRc, hWc⟩
           | mem ad =>
             unfold Arg.store; dsimp only
@@ -1660,40 +2081,51 @@ theorem execute_ne_memory_of_allPerms {d : Decode.Decoded} {s : ByteEval.State}
     intro h; cases h
   · rename_i args _ _ _ _ _ _
     unfold Op.exec Op.run
-    have hins : ∃ vs, o.inputs args s.core = .ok vs := by
-      unfold Op.inputs
-      obtain ⟨v₁, hv₁⟩ := hreadSlots (desc o).slots args
-      rw [except_bind_eq hv₁]
-      cases hsk : (desc o).stack <;> dsimp only
-      · exact ⟨_, rfl⟩
-      · exact ⟨_, rfl⟩
-      · obtain ⟨v, hv⟩ := hread .w64 (s.core.readReg .rsp)
-        unfold Memory.read64?
-        rw [except_bind_eq hv]
-        exact ⟨_, rfl⟩
-    obtain ⟨vs, hvs⟩ := hins
-    have h1 : (o.inputs args s.core).mapError ExecFault.memory = .ok vs := by rw [hvs]; rfl
-    rw [except_bind_eq h1]
-    cases hsem : (desc o).sem ⟨vs, s.flags.restrict (desc o).flagsIn⟩ with
-    | error sf =>
-      cases sf <;> (intro h; cases h)
-    | ok out =>
-      dsimp only [Except.mapError, bind, Except.bind]
-      have hstg : ∃ st, o.stage s.core out = .ok st ∧
-          st.memory.readable = (fun _ => true) ∧ st.memory.writable = (fun _ => true) := by
-        unfold Op.stage
-        cases hsk : (desc o).stack
-        · exact ⟨s.core, rfl, hR, hW⟩
-        · obtain ⟨m', hm', hr', hw'⟩ := hwrite .w64 (s.core.readReg .rsp - 8) (out.results.headD 0)
-          unfold Memory.write64?
-          rw [except_bind_eq hm']
-          exact ⟨_, rfl, hr', hw'⟩
-        · exact ⟨_, rfl, hR, hW⟩
-      obtain ⟨st, hst, hrst, hwst⟩ := hstg
-      obtain ⟨fin, hfin⟩ := hwriteSlots (desc o).slots st args out.results hrst hwst
-      rw [hst]; dsimp only
-      rw [hfin]; dsimp only
+    cases hvec : (desc o).vecSem with
+    | some fv =>
+      dsimp only
+      obtain ⟨vs, hvs⟩ := hreadVecSlots (desc o).slots args
+      obtain ⟨fin, hfin⟩ := hwriteVecSlots (desc o).slots s.core args (fv vs) hR hW
+      have h1 : (readVecSlots s.core (desc o).slots args).mapError ExecFault.memory = .ok vs := by rw [hvs]; rfl
+      have h2 : (writeVecSlots s.core s.core (desc o).slots args (fv vs)).mapError ExecFault.memory = .ok fin := by rw [hfin]; rfl
+      rw [except_bind_eq h1, except_bind_eq h2]
       intro h; cases h
+    | none =>
+      dsimp only
+      have hins : ∃ vs, o.inputs args s.core = .ok vs := by
+        unfold Op.inputs
+        obtain ⟨v₁, hv₁⟩ := hreadSlots (desc o).slots args
+        rw [except_bind_eq hv₁]
+        cases hsk : (desc o).stack <;> dsimp only
+        · exact ⟨_, rfl⟩
+        · exact ⟨_, rfl⟩
+        · obtain ⟨v, hv⟩ := hread .w64 (s.core.readReg .rsp)
+          unfold Memory.read64?
+          rw [except_bind_eq hv]
+          exact ⟨_, rfl⟩
+      obtain ⟨vs, hvs⟩ := hins
+      have h1 : (o.inputs args s.core).mapError ExecFault.memory = .ok vs := by rw [hvs]; rfl
+      rw [except_bind_eq h1]
+      cases hsem : (desc o).sem ⟨vs, s.flags.restrict (desc o).flagsIn⟩ with
+      | error sf =>
+        cases sf <;> (intro h; cases h)
+      | ok out =>
+        dsimp only [Except.mapError, bind, Except.bind]
+        have hstg : ∃ st, o.stage s.core out = .ok st ∧
+            st.memory.readable = (fun _ => true) ∧ st.memory.writable = (fun _ => true) := by
+          unfold Op.stage
+          cases hsk : (desc o).stack
+          · exact ⟨s.core, rfl, hR, hW⟩
+          · obtain ⟨m', hm', hr', hw'⟩ := hwrite .w64 (s.core.readReg .rsp - 8) (out.results.headD 0)
+            unfold Memory.write64?
+            rw [except_bind_eq hm']
+            exact ⟨_, rfl, hr', hw'⟩
+          · exact ⟨_, rfl, hR, hW⟩
+        obtain ⟨st, hst, hrst, hwst⟩ := hstg
+        obtain ⟨fin, hfin⟩ := hwriteSlots (desc o).slots st args out.results hrst hwst
+        rw [hst]; dsimp only
+        rw [hfin]; dsimp only
+        intro h; cases h
 
 theorem not_faultsWithin_allPerms {img : ByteArray} {s : ByteEval.State}
     (hR : s.core.memory.readable = fun _ => true) (hW : s.core.memory.writable = fun _ => true)
@@ -1943,6 +2375,7 @@ theorem syscall_headerEquiv_transfer {core img : ByteArray} (hag : ExecAgree cor
         HeaderEquiv (returned s_core r rcx r11 fl) (returned s_img r rcx r11 fl) := fun r rcx r11 fl =>
       ⟨by simp [returned, heq.rip], rfl,
        by simp [returned, Core.setReg, heq.regs],
+       by simp [returned, Core.setReg, heq.xmms],
        fun a ha => by simpa [returned, Core.setReg] using heq.bytes a ha⟩
     cases hsc with
     | write hax hcount =>
@@ -1987,11 +2420,11 @@ theorem syscall_headerEquiv_transfer {core img : ByteArray} (hag : ExecAgree cor
 `FaultsWithin` disjunct because `s.withPerms noHeaderR (inSegsW segs)` covers
 every byte in `D.mapped`). -/
 def SafeLifts (core : ByteArray) (segs : List (Nat × Nat)) (D : Driver) (bytes : Word → UInt8)
-    (s : ByteEval.State) (k : Nat) : Result (Word × Memory) → Prop
+    (s : ByteEval.State) (k : Nat) (exitXmms : XMMRegisters) : Result (Word × Memory) → Prop
   | .timeout => ∃ s', SafeByteRun core segs (k + 1) s s'
   | .stuck => True
   | .ok (w, mem) => ∃ m s', m ≤ k + 1 ∧ SafeByteRun core segs m s s' ∧ Returned D bytes 0 s' ∧
-      s'.core.readReg .rdx = w ∧ s'.core.memory.bytes = mem.bytes
+      s'.core.readReg .rdx = w ∧ s'.core.memory.bytes = mem.bytes ∧ s'.core.xmms = exitXmms
   | .resource f => ∃ m s', m ≤ k + 1 ∧ SafeByteRun core segs m s s' ∧
       Returned D bytes (ObjectEval.Resource.code f) s'
   | .trap => ∃ m s', m ≤ k + 1 ∧ SafeByteRun core segs m s s' ∧ Returned D bytes 4 s'
@@ -2080,14 +2513,15 @@ theorem call_lifts_safe {object core text : ByteArray} {segs : List (Nat × Nat)
     (hcall : CallsTo core s (D.base + UInt64.ofNat offset)) (hret : D.ret = s.rip + 5)
     (hregs : ∀ r, r ≠ .rsp → s.core.readReg r = (D.core args bytes).readReg r)
     (hrsp : s.core.readReg .rsp = D.sp + 8) (hbytes : s.core.memory.bytes = bytes)
-    (hflags : s.flags = D.flags) (k : Nat) :
-    SafeLifts core segs D bytes s k (ObjectEval.call object name D.base (D.core args bytes) D.flags k) := by
+    (hflags : s.flags = D.flags) (hxmms : s.core.xmms = D.otherXmm) (k : Nat) :
+    SafeLifts core segs D bytes s k (callExitXmms object name D args bytes k)
+      (ObjectEval.call object name D.base (D.core args bytes) D.flags k) := by
+  have hslot : (D.core args bytes).memory.read64? ((D.core args bytes).readReg .rsp) = .ok D.ret :=
+    mem_slot hD bytes
   have hmodel : ObjectEval.call object name D.base (D.core args bytes) D.flags k =
       match ObjectEval.runTo text D.base D.ret k ⟨D.core args bytes, D.base + UInt64.ofNat offset, D.flags⟩ with
       | .ok state => ObjectEval.finish (D.core args bytes) D.ret state
       | .error _ => .stuck := by
-    have hslot : (D.core args bytes).memory.read64? ((D.core args bytes).readReg .rsp) = .ok D.ret :=
-      mem_slot hD bytes
     unfold ObjectEval.call
     rw [htext, hsym, hslot]; rfl
   rw [hmodel]
@@ -2118,7 +2552,7 @@ theorem call_lifts_safe {object core text : ByteArray} {segs : List (Nat × Nat)
       .ok ((⟨D.core args bytes, D.base + UInt64.ofNat offset, D.flags⟩ : ByteEval.State).withPerms noHeaderR (inSegsW segs)) := by
     rw [hstep, hrsp8, show sStrict.rip + 5 = D.ret from hret.symm, hwr]
     dsimp only [sStrict, ByteEval.State.withPerms, Core.withPerms, Core.setReg, Driver.core]
-    rw [hregs', hflags]
+    rw [hregs', hflags, hxmms]
   cases hrun : ObjectEval.runTo text D.base D.ret k ⟨D.core args bytes, D.base + UInt64.ofNat offset, D.flags⟩ with
   | error _ => trivial
   | ok st =>
@@ -2155,7 +2589,11 @@ theorem call_lifts_safe {object core text : ByteArray} {segs : List (Nat × Nat)
         unfold ObjectEval.statusResult
         by_cases h0 : st.core.readReg .rax = 0
         · rw [ite_eq_left h0]
-          exact ⟨j + 1, st.withPerms noHeaderR (inSegsW segs), by omega, hsafeAll, ⟨hret', hsp, h0, hframe, hsaved⟩, rfl, rfl⟩
+          have hxmmsEq : (st.withPerms noHeaderR (inSegsW segs)).core.xmms =
+              callExitXmms object name D args bytes k := by
+            simp only [callExitXmms, htext, hsym, hslot, hrun]
+            rfl
+          exact ⟨j + 1, st.withPerms noHeaderR (inSegsW segs), by omega, hsafeAll, ⟨hret', hsp, h0, hframe, hsaved⟩, rfl, rfl, hxmmsEq⟩
         rw [ite_eq_right h0]
         by_cases h1 : st.core.readReg .rax = 1
         · rw [ite_eq_left h1]
@@ -2217,14 +2655,16 @@ theorem two_calls_safe {core text : ByteArray} {segs : List (Nat × Nat)} {textO
     {s₀ : ByteEval.State} (h64Init : 64 ≤ (s₀.rip - fetchBase).toNat)
     (hinit : AtCall core L.linked.object L.linked.init L.linked.driver
       [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.initBytes s₀)
-    {g : Nat}
+    {g : Nat} (k : Nat)
     (hglue : ∀ s₁, Returned L.linked.driver L.linked.driver.initBytes 0 s₁ →
+      s₁.core.xmms = callExitXmms L.linked.object L.linked.init L.linked.driver
+        [L.linked.driver.size, L.linked.driver.budget] L.linked.driver.initBytes k →
       ∃ s₂, SafeByteRun core segs g s₁ s₂ ∧ 64 ≤ (s₂.rip - fetchBase).toNat ∧
-        AtCall core L.linked.object r.symbol L.rootDriver (ns.map UInt64.ofNat) s₁.core.memory.bytes s₂)
-    (k : Nat) : SafeCallsLift core segs L r s₀ (k + 1 + g + (k + 1)) k (L.call r ns k) := by
+        AtCall core L.linked.object r.symbol L.rootDriver (ns.map UInt64.ofNat) s₁.core.memory.bytes s₂) :
+    SafeCallsLift core segs L r s₀ (k + 1 + g + (k + 1)) k (L.call r ns k) := by
   obtain ⟨off₁, hsym₁, hcall₁⟩ := hinit.lands
   have h₁ := call_lifts_safe h64Text htext hw hfit hsym₁ hD hMapR hMapW hbase h64Init
-    hcall₁ hinit.ret hinit.regs hinit.rsp hinit.bytes hinit.flags k
+    hcall₁ hinit.ret hinit.regs hinit.rsp hinit.bytes hinit.flags hinit.xmms k
   unfold LinkedAt.call
   rw [ite_eq_left hns]
   unfold Linked.initCall
@@ -2244,8 +2684,8 @@ theorem two_calls_safe {core text : ByteArray} {segs : List (Nat × Nat)} {textO
   | ok v =>
     obtain ⟨w₀, mem₀⟩ := v
     rw [hi] at h₁
-    obtain ⟨m₁, s₁, hm₁, hr₁, hret₁, -, hb₁⟩ := h₁
-    obtain ⟨s₂, hr₂, h64Root, hat⟩ := hglue s₁ hret₁
+    obtain ⟨m₁, s₁, hm₁, hr₁, hret₁, -, hb₁, hxmms₁⟩ := h₁
+    obtain ⟨s₂, hr₂, h64Root, hat⟩ := hglue s₁ hret₁ hxmms₁
     rw [hb₁] at hat
     obtain ⟨off₂, hsym₂, hcall₂⟩ := hat.lands
     have hMapR' : ∀ a, L.rootDriver.mapped a = true → noHeaderR a = true := fun a ha =>
@@ -2253,7 +2693,7 @@ theorem two_calls_safe {core text : ByteArray} {segs : List (Nat × Nat)} {textO
     have hMapW' : ∀ a, L.rootDriver.mapped a = true → inSegsW segs a = true := fun a ha =>
       hMapW a (by unfold LinkedAt.rootDriver at ha; simpa [Driver.withSite_mapped] using ha)
     have h₂ := call_lifts_safe h64Text htext hw hfit hsym₂ hD' hMapR' hMapW' hbase h64Root
-      hcall₂ hat.ret hat.regs hat.rsp hat.bytes hat.flags k
+      hcall₂ hat.ret hat.regs hat.rsp hat.bytes hat.flags hat.xmms k
     have hr₁₂ := hr₁.comp hr₂
     have hfr : ∀ (s' : ByteEval.State),
         (∀ a, L.rootDriver.mapped a = false → s'.core.memory.bytes a = mem₀.bytes a) →
@@ -2277,7 +2717,7 @@ theorem two_calls_safe {core text : ByteArray} {segs : List (Nat × Nat)} {textO
     | ok v' =>
       obtain ⟨w, mem⟩ := v'
       rw [hc] at h₂
-      obtain ⟨m₃, s₃, hm₃, hr₃, hret₃, hrdx, hbytes⟩ := h₂
+      obtain ⟨m₃, s₃, hm₃, hr₃, hret₃, hrdx, hbytes, -⟩ := h₂
       exact ⟨m₁ + g + m₃, s₃, w, mem, by omega, hr₁₂.comp hr₃,
         ⟨hret₃.rip, hret₃.rsp, hret₃.rax, hfr s₃ hret₃.frame, hret₃.saved⟩, hrdx, hbytes, rfl⟩
     | resource f =>
@@ -2933,7 +3373,7 @@ private theorem m_safe_load64 {b j : Nat} (hb : b < 47) {r : GPR} {A : MemAddr}
     m_strict_read? hrd
   refine m_safe_linear ce hb hi (ne_call_of_op ⟨_, _, rfl⟩) ?_
   rw [exec_load64]; dsimp only [ByteEval.State.withPerms, Core.withPerms]
-  have ha' : A.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments) } = a := ha
+  have ha' : A.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments), xmms := core.xmms } = a := ha
   rw [ha', hr]; rfl
 
 include ce in
@@ -2950,7 +3390,7 @@ private theorem m_safe_load8 {b j : Nat} (hb : b < 47) {r : GPR} {A : MemAddr}
       subst hi0; simpa using hrd)
   refine m_safe_linear ce hb hi (ne_call_of_op ⟨_, _, rfl⟩) ?_
   rw [exec_load8]; dsimp only [ByteEval.State.withPerms, Core.withPerms]
-  have ha' : A.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments) } = a := ha
+  have ha' : A.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments), xmms := core.xmms } = a := ha
   rw [ha', hr]; rfl
 
 include ce in
@@ -2966,8 +3406,8 @@ private theorem m_safe_store64 {b j : Nat} (hb : b < 47) {A : MemAddr} {r : GPR}
     m_strict_write? hwr
   refine m_safe_linear ce hb hi (ne_call_of_op ⟨_, _, rfl⟩) ?_
   rw [exec_store64]; dsimp only [ByteEval.State.withPerms, Core.withPerms]
-  have ha' : A.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments) } = a := ha
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments) } : Core).readReg r = core.readReg r := rfl
+  have ha' : A.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments), xmms := core.xmms } = a := ha
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments), xmms := core.xmms } : Core).readReg r = core.readReg r := rfl
   rw [ha', hrr, hw]
 
 include ce in
@@ -2985,8 +3425,8 @@ private theorem m_safe_store8 {b j : Nat} (hb : b < 47) {A : MemAddr} {r : GPR}
       subst hi0; simpa using hwr)
   refine m_safe_linear ce hb hi (ne_call_of_op ⟨_, _, rfl⟩) ?_
   rw [exec_store8]; dsimp only [ByteEval.State.withPerms, Core.withPerms]
-  have ha' : A.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments) } = a := ha
-  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments) } : Core).readReg r = core.readReg r := rfl
+  have ha' : A.eval { registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments), xmms := core.xmms } = a := ha
+  have hrr : ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments), xmms := core.xmms } : Core).readReg r = core.readReg r := rfl
   rw [ha', hrr, hw]
 
 include ce in
@@ -3028,7 +3468,7 @@ private theorem m_safe_call {b j t : Nat} (hb : b < 47) (ht : t < 47)
       .ok ((core.memory.write .w64 (core.readReg .rsp - 8) (maddr ce b (j + 1))).withPerms
         noHeaderR (inSegsW L.segments)) := m_strict_write? hwr
   dsimp only [ByteEval.State.withPerms, Core.withPerms] at hstep
-  rw [show ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments) } : Core).readReg .rsp =
+  rw [show ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments), xmms := core.xmms } : Core).readReg .rsp =
       core.readReg .rsp from rfl, hw] at hstep
   rw [UInt32.toNat_ofNat_of_lt' (by show t < 4294967296; omega)] at hstep
   exact ⟨_, ⟨m_addr_ge64 ce hfit, hstep⟩, rfl⟩
@@ -3053,7 +3493,7 @@ private theorem m_safe_ret {b j : Nat} (hb : b < 47)
   have hr : (core.memory.withPerms noHeaderR (inSegsW L.segments)).read64? (core.readReg .rsp) =
       .ok (core.memory.read64 (core.readReg .rsp)) := m_strict_read? hrd
   dsimp only [ByteEval.State.withPerms, Core.withPerms] at hstep
-  rw [show ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments) } : Core).readReg .rsp =
+  rw [show ({ registers := core.registers, memory := core.memory.withPerms noHeaderR (inSegsW L.segments), xmms := core.xmms } : Core).readReg .rsp =
       core.readReg .rsp from rfl, hr] at hstep
   exact ⟨_, ⟨m_addr_ge64 ce hfit, hstep⟩, rfl⟩
 
@@ -3788,7 +4228,7 @@ private theorem m_safe_head {s : ByteEval.State} (hrip : s.rip = maddr ce 6 0) :
     · cases hm
   refine ⟨s₀, e1 ⟫ e2 ⟫ e3 ⟫ e4 ⟫ e5 ⟫ e6 ⟫ e7 ⟫ e8 ⟫ e9 ⟫ e10 ⟫ e11, m_addr_ge64 ce hfit11, rfl,
     mcallsTo ce (b := 6) (j := 11) (by decide) (name := initSymbol) (by rw [block_loop] <;> rfl) (s := s₀) rfl,
-    ?_, ?_, ?_, ?_, rfl⟩
+    ?_, ?_, ?_, ?_, rfl, rfl⟩
   · exact (next_addr (p := shellOf ce.checked) (origin := ce.checked.plan.placement.shellOffset) (b := 6)
       (j := 11) (i := .callExport initSymbol)
       (by show (blockAt (shellOf ce.checked) 6).instructions[11]? = _; rw [block_loop]; rfl)).symm
@@ -3826,13 +4266,14 @@ private theorem m_safe_back {b j b' : Nat} (hb : b < 47) (hb' : b' < 47)
 
 set_option maxRecDepth 20000 in
 include ce in
-private theorem m_safe_glue {state event : Nat} {s₀ : ByteEval.State}
+private theorem m_safe_glue {state event : Nat} {s₀ : ByteEval.State} {xmms : XMMRegisters}
     (hst : wordOf (initDriverOf L ce s₀).initBytes (cTop L) = UInt64.ofNat state ∧
       wordOf (initDriverOf L ce s₀).initBytes (cTop L + 8) = UInt64.ofNat event)
-    (s₁ : ByteEval.State) (hret : Returned (initDriverOf L ce s₀) (initDriverOf L ce s₀).initBytes 0 s₁) :
+    (s₁ : ByteEval.State) (hret : Returned (initDriverOf L ce s₀) (initDriverOf L ce s₀).initBytes 0 s₁)
+    (hxmms : s₁.core.xmms = xmms) :
     ∃ s₂, SafeByteRun ce.checked.bytes L.segments glueSteps s₁ s₂ ∧
       64 ≤ (s₂.rip - fetchBase).toNat ∧
-      AtCall ce.checked.bytes object step ((initDriverOf L ce s₀).withSite (stepSite L ce s₀))
+      AtCall ce.checked.bytes object step ((initDriverOf L ce s₀).withSite (stepSite L ce s₀ xmms))
         ([state, event].map UInt64.ofNat) s₁.core.memory.bytes s₂ := by
   have hC := sp_add8 ce (shellAddr L step ce.checked Machine.B.loop 12) s₀.core.memory.bytes
   have hrsp1 : s₁.core.readReg .rsp = cTop L := hret.rsp.trans hC
@@ -3896,7 +4337,7 @@ private theorem m_safe_glue {state event : Nat} {s₀ : ByteEval.State}
     show ByteEval.aluFlags .and .w64 (s₁.core.readReg .rax) (s₁.core.readReg .rax) = _
     rw [hret.rax]
   refine ⟨s₂, eb ⟫ ez ⟫ e1 ⟫ e2 ⟫ e3 ⟫ e4 ⟫ e5 ⟫ e6 ⟫ e7 ⟫ e8 ⟫ e9, m_addr_ge64 ce hfit9,
-    ?_, ?_, ?_, ?_, rfl, hf2eq⟩
+    ?_, ?_, ?_, ?_, rfl, hf2eq, hxmms⟩
   · exact mcallsTo ce (b := 8) (j := 9) (by decide) (name := step) (by rw [block_callStep] <;> rfl) (s := s₂) rfl
   · exact (next_addr (p := shellOf ce.checked) (origin := ce.checked.plan.placement.shellOffset) (b := 8)
       (j := 9) (i := .callExport step)
@@ -3958,10 +4399,10 @@ private theorem m_safe_fail_dispatch {core : Core} {fl : ByteEval.Flags} (k : Na
 
 include ce in
 private theorem m_safe_returned_fail {img : ByteArray} (hag : ExecAgree ce.checked.bytes img)
-    {s₀ s' s_img t_img : ByteEval.State} {kCode : Nat} (hkCode : kCode < 4)
+    {s₀ s' s_img t_img : ByteEval.State} {kCode : Nat} {xmms : XMMRegisters} (hkCode : kCode < 4)
     {f : Machine.Failure} (hf : Machine.B.message f = 38 + kCode)
     (hret : Returned (initDriverOf L ce s₀) (initDriverOf L ce s₀).initBytes (UInt64.ofNat (kCode + 1)) s' ∨
-      Returned ((initDriverOf L ce s₀).withSite (stepSite L ce s₀)) (initDriverOf L ce s₀).initBytes
+      Returned ((initDriverOf L ce s₀).withSite (stepSite L ce s₀ xmms)) (initDriverOf L ce s₀).initBytes
         (UInt64.ofNat (kCode + 1)) s')
     {n : Nat} {σ : List Sys} (heq : HeaderEquiv s' s_img) (hr : Cert.RunN img n s_img σ t_img) :
     SafeRunResult ce.checked.bytes img L.segments s' s_img t_img σ := by
@@ -4142,24 +4583,24 @@ private theorem m_safe_loop {roots : List Linked.Root} {sig : Rt.Sig}
       · exact (hword 8 (by decide)).trans hevv
     obtain ⟨text, htext, hwt, hfitt⟩ := file_text ce
     have hMap := m_driver_mapped_safe ce s₀
-    have hrunEq : Sem.Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀))
+    have hrunEq : Sem.Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ (n - 11)))
         (0, [cfg.state, cfg.event]) (n - 11) =
-        (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀)).call
+        (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ (n - 11))).call
           { symbol := step, params := 2, ty := some (sig, .nat) } [cfg.state, cfg.event] (n - 11) := by
       show LinkedAt.run _ _ _ = _
       simp only [LinkedAt.run, linkedOf, hroot]
       exact Sem.entryRun_exact rfl (n - 11)
     have hcl := two_calls_safe (segs := L.segments) (textOffset := ce.checked.plan.placement.textOffset)
-      (L := linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀))
+      (L := linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ (n - 11)))
       (r := { symbol := step, params := 2, ty := some (sig, .nat) }) (g := glueSteps)
-      (m_offsets_ge64 ce).1 htext hwt hfitt (initDriver_ok ce s₀) (stepDriver_ok ce s₀)
-      hMap.1 hMap.2 rfl (by simp [hst, hev]) h64s₀ hat0 (m_safe_glue ce hst0) (n - 11)
+      (m_offsets_ge64 ce).1 htext hwt hfitt (initDriver_ok ce s₀) (stepDriver_ok ce s₀ _)
+      hMap.1 hMap.2 rfl (by simp [hst, hev]) h64s₀ hat0 (n - 11) (m_safe_glue ce hst0)
     rw [← hrunEq] at hcl
     have hcall : call cfg.state cfg.event
-        (Sem.Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀))
+        (Sem.Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ (n - 11)))
           (0, [cfg.state, cfg.event]) (n - 11)) :=
-      ⟨_, _, n - 11, initDriver_ok ce s₀, stepDriver_ok ce s₀, rfl⟩
-    generalize Sem.Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀))
+      ⟨_, _, n - 11, initDriver_ok ce s₀, stepDriver_ok ce s₀ _, rfl⟩
+    generalize Sem.Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ (n - 11)))
         (0, [cfg.state, cfg.event]) (n - 11) = res at hcl hcall
     cases res with
     | timeout =>
@@ -4183,8 +4624,8 @@ private theorem m_safe_loop {roots : List Linked.Root} {sig : Rt.Sig}
       rw [← ho, observe_value] at hcall
       refine safeRun_through_bytes hag hrun' heq0 hr0 fun s_img' heq' _ hle' hr' => ?_
       have hkept : Kept L s s'.core.memory := fun a ha => by
-        have hmap : ((linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀)).rootDriver).mapped a = false :=
-          (congrFun (Driver.withSite_mapped (initDriverOf L ce s₀) (stepSite L ce s₀)) a).trans (kept_unmapped ce s₀ ha)
+        have hmap : ((linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ (n - 11))).rootDriver).mapped a = false :=
+          (congrFun (Driver.withSite_mapped (initDriverOf L ce s₀) (stepSiteAt L ce s₀ (n - 11))) a).trans (kept_unmapped ce s₀ ha)
         rw [hret.frame a hmap]
         change (initDriverOf L ce s₀).initBytes a = s.core.memory.bytes a
         rw [← hinit, hmem0]

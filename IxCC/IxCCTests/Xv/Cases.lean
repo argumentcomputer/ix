@@ -482,6 +482,72 @@ defined, so a fused `sete` after it is not. -/
   | .stuck => true
   | _ => false
 
+/-! ## 16-byte SSE2 vectorization (`Vec16`) -/
+
+private def hasVec16Op (p : Lir.Program) (vop : X86.Vec16Op) : Bool :=
+  (selected p).any fun
+    | .vec16 o .. => o == vop
+    | _ => false
+
+private def vec16ZeroProg (w : Width) (disp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let stores := (List.range n).map fun k =>
+    Stmt.store w { base := some (.v 5), disp := disp + (k * w.bytes : Nat) } (i 0)
+  expr (#[heapBase] ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
+
+private def vec16CopyProg (w : Width) (srcDisp dstDisp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let loads := (List.range n).map fun k =>
+    Stmt.assign (10 + k) (.load w .zero { base := some (.v 5), disp := srcDisp + (k * w.bytes : Nat) })
+  let stores := (List.range n).map fun k =>
+    Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v (10 + k))
+  expr (#[heapBase] ++ loads.toArray ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
+
+private def vec16BinProg (w : Width) (op : BinOp) (s1Disp s2Disp dstDisp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let calc := (List.range n).flatMap fun k =>
+    let a := 10 + 3 * k
+    let b := 11 + 3 * k
+    let c := 12 + 3 * k
+    [Stmt.assign a (.load w .zero { base := some (.v 5), disp := s1Disp + (k * w.bytes : Nat) }),
+     Stmt.assign b (.load w .zero { base := some (.v 5), disp := s2Disp + (k * w.bytes : Nat) }),
+     Stmt.assign c (.bin op w (v a) (v b))]
+  let stores := (List.range n).map fun k =>
+    Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v (12 + 3 * k))
+  expr (#[heapBase] ++ calc.toArray ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
+
+#guard hasVec16Op (vec16ZeroProg .w64 0) .zero16
+#guard hasVec16Op (vec16ZeroProg .w32 0) .zero16
+#guard hasVec16Op (vec16ZeroProg .w8 0) .zero16
+#guard hasVec16Op (vec16CopyProg .w64 0 32) .copy16
+#guard hasVec16Op (vec16CopyProg .w32 0 32) .copy16
+#guard hasVec16Op (vec16CopyProg .w8 0 1) .copy16
+#guard hasVec16Op (vec16BinProg .w64 .xor 0 16 32) .xor16
+#guard hasVec16Op (vec16BinProg .w32 .and 0 16 32) .and16
+#guard hasVec16Op (vec16BinProg .w32 .or 0 16 32) .or16
+#guard hasVec16Op (vec16BinProg .w32 .add 0 16 32) .add32x4
+#guard hasVec16Op (vec16BinProg .w8 .xor 0 16 0) .xor16
+#guard hasVec16Op (vec16BinProg .w8 .add 0 16 32) .add8x16
+
+def sweepVec16 (_ : Unit) : Bool :=
+  let seeds : List UInt64 := [1, 42, 0xdeadbeef]
+  let zeros := [Width.w64, .w32, .w16, .w8].all fun w =>
+    let p := vec16ZeroProg w 16
+    hasVec16Op p .zero16 && seeds.all fun s => agrees p [0, 0] 100 s
+  let copies := [Width.w64, .w32, .w8].all fun w =>
+    [(0, 32), (0, 8), (0, 1), (16, 16)].all fun (sd, dd) =>
+      let p := vec16CopyProg w sd dd
+      hasVec16Op p .copy16 && seeds.all fun s => agrees p [0, 0] 100 s
+  let bins :=
+    [(Width.w64, BinOp.xor, X86.Vec16Op.xor16),
+     (.w64, .and, .and16), (.w64, .or, .or16),
+     (.w32, .xor, .xor16), (.w32, .and, .and16), (.w32, .or, .or16), (.w32, .add, .add32x4),
+     (.w8, .xor, .xor16), (.w8, .and, .and16), (.w8, .or, .or16), (.w8, .add, .add8x16)].all fun (w, op, vop) =>
+      [(0, 16, 32), (0, 16, 0), (0, 16, 4)].all fun (s1, s2, dd) =>
+        let p := vec16BinProg w op s1 s2 dd
+        hasVec16Op p vop && seeds.all fun s => agrees p [0, 0] 100 s
+  zeros && copies && bins
+
 /-- The edge-value sweeps: Lir against Xv at every width, operand shape and
 boundary value above. `check-xv-select` runs them compiled. -/
 def sweeps : List (String × (Unit → Bool)) :=
@@ -498,6 +564,7 @@ def sweeps : List (String × (Unit → Bool)) :=
    ("rule 12: division and remainder at every width", sweepDiv),
    ("narrow arithmetic at w8/w16", sweepNarrow),
    ("imul by imm8/imm32/register at each width", sweepImul),
-   ("loads at each width and extension", sweepLoads)]
+   ("loads at each width and extension", sweepLoads),
+   ("16-byte SSE2 vectorization (zero/copy/xor/and/or/add8x16/add32x4 + aliasing)", sweepVec16)]
 
 end IxCCTests.Xv.Cases

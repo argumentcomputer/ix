@@ -193,6 +193,61 @@ theorem write?_frame {m m' : Memory} {w : Width} {a v : Word} (h : m.write? w a 
     exact ⟨(writeLittle_perms m a v _).1, (writeLittle_perms m a v _).2, fun x hx => writeLittle_out m a v hx _ hr⟩
   · cases h
 
+theorem rangeAllowed_add (p : Word → Bool) (a : Word) (m : Nat) :
+    ∀ n, Memory.rangeAllowed p a (m + n) = (Memory.rangeAllowed p a m && Memory.rangeAllowed p (a + UInt64.ofNat m) n)
+  | 0 => by simp [Memory.rangeAllowed]
+  | n + 1 => by
+      have haddr : a + UInt64.ofNat (m + n) = a + UInt64.ofNat m + UInt64.ofNat n := by
+        rw [UInt64.ofNat_add, UInt64.add_assoc]
+      change Memory.rangeAllowed p a ((m + n) + 1) = _
+      simp only [Memory.rangeAllowed, rangeAllowed_add p a m n, haddr, Bool.and_assoc]
+
+theorem read128?_agree {m : Memory} {a : Word} {v : Vec128} (h : m.read128? a = .ok v) :
+    OkOr ((m.withPerms R W).read128? a) v := by
+  have hv : m.read128 a = v := by
+    unfold Memory.read128? at h
+    split at h
+    · cases h; rfl
+    · cases h
+  unfold Memory.read128?
+  split
+  · show Vec128.ofWords ((m.withPerms R W).readLittle a 8) ((m.withPerms R W).readLittle (a + 8) 8) = v
+    rw [readLittle_withPerms, readLittle_withPerms]; exact hv
+  · trivial
+
+theorem write128?_agree {m m' : Memory} {a : Word} {v : Vec128} (h : m.write128? a v = .ok m') :
+    OkOr ((m.withPerms R W).write128? a v) (m'.withPerms R W) := by
+  have hm : m.write128 a v = m' := by
+    unfold Memory.write128? at h
+    split at h
+    · cases h; rfl
+    · cases h
+  unfold Memory.write128?
+  split
+  · show (((m.withPerms R W).writeLittle a v.lo 8).writeLittle (a + 8) v.hi 8) = m'.withPerms R W
+    rw [writeLittle_withPerms, writeLittle_withPerms, ← hm]; rfl
+  · trivial
+
+theorem write128?_frame {m m' : Memory} {a : Word} {v : Vec128} (h : m.write128? a v = .ok m') :
+    m'.readable = m.readable ∧ m'.writable = m.writable ∧ ∀ x, m.writable x = false → m'.bytes x = m.bytes x := by
+  unfold Memory.write128? at h
+  split at h
+  · rename_i hr
+    cases h
+    have hsplit := rangeAllowed_add m.writable a 8 8
+    rw [show (8 + 8 : Nat) = 16 from rfl, hr] at hsplit
+    have h8 : Memory.rangeAllowed m.writable a 8 = true ∧ Memory.rangeAllowed m.writable (a + 8) 8 = true := by
+      simpa [Bool.and_eq_true] using hsplit.symm
+    have hp1 := writeLittle_perms m a v.lo 8
+    have hp2 := writeLittle_perms (m.writeLittle a v.lo 8) (a + 8) v.hi 8
+    refine ⟨hp2.1.trans hp1.1, hp2.2.trans hp1.2, fun x hx => ?_⟩
+    have hx1 : (m.writeLittle a v.lo 8).writable x = false := by rw [hp1.2]; exact hx
+    have h8' : Memory.rangeAllowed (m.writeLittle a v.lo 8).writable (a + 8) 8 = true := by
+      rw [hp1.2]; exact h8.2
+    rw [show m.write128 a v = (m.writeLittle a v.lo 8).writeLittle (a + 8) v.hi 8 from rfl]
+    rw [writeLittle_out _ (a + 8) v.hi hx1 8 h8', writeLittle_out m a v.lo hx 8 h8.1]
+  · cases h
+
 /-! ## Operands -/
 
 @[simp] theorem withPerms_readReg (c : Core) (r : GPR) : (c.withPerms R W).readReg r = c.readReg r := rfl
@@ -211,6 +266,7 @@ theorem load_agree {c : Core} {w : Width} {arg : Arg} {v : Word} (h : arg.load c
     OkOr (arg.load (c.withPerms R W) w) v := by
   cases arg with
   | reg r => cases h; rfl
+  | xmm r => cases h; rfl
   | mem ad => exact read?_agree (m := c.memory) h
   | imm x => cases h; rfl
 
@@ -219,6 +275,7 @@ theorem store_agree {before c c' : Core} {w : Width} {v : Word} {arg : Arg}
     OkOr (arg.store (before.withPerms R W) w v (c.withPerms R W)) (c'.withPerms R W) := by
   cases arg with
   | reg r => cases h; exact withPerms_writeReg c w r v
+  | xmm r => cases h; rfl
   | mem ad =>
     obtain ⟨m', hm, hc⟩ := bind_ok h
     cases hc
@@ -229,12 +286,116 @@ theorem store_frame {before c c' : Core} {w : Width} {v : Word} {arg : Arg}
     (h : arg.store before w v c = .ok c') : Frame c c' := by
   cases arg with
   | reg r => cases h; exact Frame.of_memory (writeReg_memory c w r v)
+  | xmm r => cases h; exact Frame.refl c
   | mem ad =>
     obtain ⟨m', hm, hc⟩ := bind_ok h
     cases hc
     obtain ⟨hr, hw, hb⟩ := write?_frame hm
     exact ⟨hr, hw, hb⟩
   | imm x => cases h; exact Frame.refl c
+
+theorem loadVec_agree {c : Core} {slot : Slot} {arg : Arg} {v : RegVal} (h : arg.loadVec c slot = .ok v) :
+    OkOr (arg.loadVec (c.withPerms R W) slot) v := by
+  cases arg with
+  | xmm r => cases h; rfl
+  | reg r => cases h; rfl
+  | imm x => cases h; rfl
+  | mem ad =>
+    simp only [Arg.loadVec] at h ⊢
+    cases hvec : slot.vec <;> simp only [hvec, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    · obtain ⟨val, hv, h⟩ := bind_ok h
+      cases h
+      exact OkOr.bind (read?_agree (m := c.memory) hv) rfl
+    · obtain ⟨val, hv, h⟩ := bind_ok h
+      cases h
+      exact OkOr.bind (read128?_agree (m := c.memory) hv) rfl
+
+theorem storeVec_agree {before c c' : Core} {slot : Slot} {v : RegVal} {arg : Arg}
+    (h : arg.storeVec before slot v c = .ok c') :
+    OkOr (arg.storeVec (before.withPerms R W) slot v (c.withPerms R W)) (c'.withPerms R W) := by
+  cases arg with
+  | xmm r => cases h; rfl
+  | reg r => cases h; exact withPerms_writeReg c slot.width r v.asWord
+  | imm x => cases h; rfl
+  | mem ad =>
+    simp only [Arg.storeVec] at h ⊢
+    cases hvec : slot.vec <;> simp only [hvec, Bool.false_eq_true, ↓reduceIte] at h ⊢
+    · obtain ⟨m', hm, hc⟩ := bind_ok h
+      cases hc
+      exact OkOr.bind (write?_agree (m := c.memory) hm) rfl
+    · obtain ⟨m', hm, hc⟩ := bind_ok h
+      cases hc
+      exact OkOr.bind (write128?_agree (m := c.memory) hm) rfl
+
+theorem storeVec_frame {before c c' : Core} {slot : Slot} {v : RegVal} {arg : Arg}
+    (h : arg.storeVec before slot v c = .ok c') : Frame c c' := by
+  cases arg with
+  | xmm r => cases h; exact Frame.of_memory rfl
+  | reg r => cases h; exact Frame.of_memory (writeReg_memory c slot.width r v.asWord)
+  | imm x => cases h; exact Frame.refl c
+  | mem ad =>
+    simp only [Arg.storeVec] at h
+    cases hvec : slot.vec <;> simp only [hvec, Bool.false_eq_true, ↓reduceIte] at h
+    · obtain ⟨m', hm, hc⟩ := bind_ok h
+      cases hc
+      obtain ⟨hr, hw, hb⟩ := write?_frame hm
+      exact ⟨hr, hw, hb⟩
+    · obtain ⟨m', hm, hc⟩ := bind_ok h
+      cases hc
+      obtain ⟨hr, hw, hb⟩ := write128?_frame hm
+      exact ⟨hr, hw, hb⟩
+
+theorem readVecSlots_agree {c : Core} :
+    ∀ (slots : List Slot) (args : List Arg) {vs : List RegVal},
+      readVecSlots c slots args = .ok vs → OkOr (readVecSlots (c.withPerms R W) slots args) vs
+  | [], _, _, h => by cases h; rfl
+  | _ :: _, [], _, h => by cases h; rfl
+  | slot :: slots, arg :: args, vs, h => by
+    unfold readVecSlots at h ⊢
+    cases hr : slot.role <;> simp only [hr] at h ⊢
+    · obtain ⟨v, hv, h⟩ := bind_ok h
+      obtain ⟨vs', hvs, h⟩ := bind_ok h
+      cases h
+      exact OkOr.bind (loadVec_agree hv) (OkOr.bind (readVecSlots_agree slots args hvs) rfl)
+    · exact readVecSlots_agree slots args h
+    · obtain ⟨v, hv, h⟩ := bind_ok h
+      obtain ⟨vs', hvs, h⟩ := bind_ok h
+      cases h
+      exact OkOr.bind (loadVec_agree hv) (OkOr.bind (readVecSlots_agree slots args hvs) rfl)
+    · obtain ⟨vs', hvs, h⟩ := bind_ok h
+      cases h
+      exact OkOr.bind (readVecSlots_agree slots args hvs) rfl
+
+theorem writeVecSlots_agree {before : Core} :
+    ∀ (c : Core) (slots : List Slot) (args : List Arg) (results : List RegVal) {c' : Core},
+      writeVecSlots before c slots args results = .ok c' →
+      OkOr (writeVecSlots (before.withPerms R W) (c.withPerms R W) slots args results) (c'.withPerms R W)
+  | _, [], _, _, _, h => by cases h; rfl
+  | _, _ :: _, [], _, _, h => by cases h; rfl
+  | c, slot :: slots, arg :: args, results, c', h => by
+    unfold writeVecSlots at h ⊢
+    cases hr : slot.role <;> simp only [hr] at h ⊢
+    · exact writeVecSlots_agree c slots args results h
+    · obtain ⟨c₁, h₁, h⟩ := bind_ok h
+      exact OkOr.bind (storeVec_agree h₁) (writeVecSlots_agree c₁ slots args results.tail h)
+    · obtain ⟨c₁, h₁, h⟩ := bind_ok h
+      exact OkOr.bind (storeVec_agree h₁) (writeVecSlots_agree c₁ slots args results.tail h)
+    · exact writeVecSlots_agree c slots args results h
+
+theorem writeVecSlots_frame {before : Core} :
+    ∀ (c : Core) (slots : List Slot) (args : List Arg) (results : List RegVal) {c' : Core},
+      writeVecSlots before c slots args results = .ok c' → Frame c c'
+  | c, [], _, _, _, h => by cases h; exact Frame.refl c
+  | c, _ :: _, [], _, _, h => by cases h; exact Frame.refl c
+  | c, slot :: slots, arg :: args, results, c', h => by
+    unfold writeVecSlots at h
+    cases hr : slot.role <;> simp only [hr] at h
+    · exact writeVecSlots_frame c slots args results h
+    · obtain ⟨c₁, h₁, h⟩ := bind_ok h
+      exact (storeVec_frame h₁).trans (writeVecSlots_frame c₁ slots args results.tail h)
+    · obtain ⟨c₁, h₁, h⟩ := bind_ok h
+      exact (storeVec_frame h₁).trans (writeVecSlots_frame c₁ slots args results.tail h)
+    · exact writeVecSlots_frame c slots args results h
 
 theorem readSlots_agree {c : Core} :
     ∀ (slots : List Slot) (args : List Arg) {vs : List Word},
@@ -349,29 +510,48 @@ theorem opRun_agree {o : Op} {args : List Arg} {c c' : Core} {obs : ByteEval.Fla
     (h : o.run args c obs = .ok (c', out)) :
     OkOrE (o.run args (c.withPerms R W) obs) (c'.withPerms R W, out) := by
   unfold Op.run at h ⊢
-  obtain ⟨ins, hi, h⟩ := bind_ok h
-  obtain ⟨out', ho, h⟩ := bind_ok h
-  obtain ⟨st, hs, h⟩ := bind_ok h
-  obtain ⟨fin, hf, h⟩ := bind_ok h
-  cases h
-  refine OkOrE.bind (OkOr.mapError (inputs_agree (mapError_ok hi))) ?_
-  rw [ho]
-  refine OkOrE.bind (a := out) rfl ?_
-  refine OkOrE.bind (OkOr.mapError (stage_agree (mapError_ok hs))) ?_
-  refine OkOrE.bind (OkOr.mapError (writeSlots_agree _ _ _ _ (mapError_ok hf))) ?_
-  show (writeImplicits (fin.withPerms R W) (desc o).implicit out.implicit, out) = _
-  rw [writeImplicits_withPerms]
+  cases hvec : (desc o).vecSem with
+  | some f =>
+    simp only [hvec] at h ⊢
+    obtain ⟨ins, hi, h⟩ := bind_ok h
+    obtain ⟨fin, hf, h⟩ := bind_ok h
+    cases h
+    refine OkOrE.bind (OkOr.mapError (readVecSlots_agree _ _ (mapError_ok hi))) ?_
+    exact OkOrE.bind (OkOr.mapError (writeVecSlots_agree _ _ _ _ (mapError_ok hf))) rfl
+  | none =>
+    simp only [hvec] at h ⊢
+    obtain ⟨ins, hi, h⟩ := bind_ok h
+    obtain ⟨out', ho, h⟩ := bind_ok h
+    obtain ⟨st, hs, h⟩ := bind_ok h
+    obtain ⟨fin, hf, h⟩ := bind_ok h
+    cases h
+    refine OkOrE.bind (OkOr.mapError (inputs_agree (mapError_ok hi))) ?_
+    rw [ho]
+    refine OkOrE.bind (a := out) rfl ?_
+    refine OkOrE.bind (OkOr.mapError (stage_agree (mapError_ok hs))) ?_
+    refine OkOrE.bind (OkOr.mapError (writeSlots_agree _ _ _ _ (mapError_ok hf))) ?_
+    show (writeImplicits (fin.withPerms R W) (desc o).implicit out.implicit, out) = _
+    rw [writeImplicits_withPerms]
 
 theorem opRun_frame {o : Op} {args : List Arg} {c c' : Core} {obs : ByteEval.Flags} {out : SemOut}
     (h : o.run args c obs = .ok (c', out)) : Frame c c' := by
   unfold Op.run at h
-  obtain ⟨ins, hi, h⟩ := bind_ok h
-  obtain ⟨out', ho, h⟩ := bind_ok h
-  obtain ⟨st, hs, h⟩ := bind_ok h
-  obtain ⟨fin, hf, h⟩ := bind_ok h
-  cases h
-  exact ((stage_frame (mapError_ok hs)).trans (writeSlots_frame _ _ _ _ (mapError_ok hf))).trans
-    (Frame.of_memory (writeImplicits_memory _ _ _))
+  cases hvec : (desc o).vecSem with
+  | some f =>
+    simp only [hvec] at h
+    obtain ⟨ins, hi, h⟩ := bind_ok h
+    obtain ⟨fin, hf, h⟩ := bind_ok h
+    cases h
+    exact writeVecSlots_frame _ _ _ _ (mapError_ok hf)
+  | none =>
+    simp only [hvec] at h
+    obtain ⟨ins, hi, h⟩ := bind_ok h
+    obtain ⟨out', ho, h⟩ := bind_ok h
+    obtain ⟨st, hs, h⟩ := bind_ok h
+    obtain ⟨fin, hf, h⟩ := bind_ok h
+    cases h
+    exact ((stage_frame (mapError_ok hs)).trans (writeSlots_frame _ _ _ _ (mapError_ok hf))).trans
+      (Frame.of_memory (writeImplicits_memory _ _ _))
 
 theorem exec_agree {o : Op} {args : List Arg} {c c' : Core} {f f' : ByteEval.Flags}
     (h : o.exec args c f = .ok (c', f')) :
@@ -495,13 +675,13 @@ end ByteAgree
 where the byte machine steps on memory `m₁`, it steps alike on a memory `m₂`
 with the same bytes and any permissions, or faults there on a memory access;
 the bytes it writes are the same and `m₂` keeps its permissions. -/
-theorem ByteEval.step_agree {text : ByteArray} {base : Word} {regs : Registers} {m₁ m₂ : Memory}
-    {rip : Word} {flags : ByteEval.Flags} {s₁ : ByteEval.State} (hb : m₁.bytes = m₂.bytes)
-    (h : ByteEval.step text base ⟨⟨regs, m₁⟩, rip, flags⟩ = .ok s₁) :
-    (∃ fault, ByteEval.step text base ⟨⟨regs, m₂⟩, rip, flags⟩ = .error (.memory fault)) ∨
-    ByteEval.step text base ⟨⟨regs, m₂⟩, rip, flags⟩ = .ok (s₁.withPerms m₂.readable m₂.writable) := by
-  have he : (⟨⟨regs, m₂⟩, rip, flags⟩ : ByteEval.State) =
-      (⟨⟨regs, m₁⟩, rip, flags⟩ : ByteEval.State).withPerms m₂.readable m₂.writable := by
+theorem ByteEval.step_agree {text : ByteArray} {base : Word} {regs : Registers} {xmms : XMMRegisters}
+    {m₁ m₂ : Memory} {rip : Word} {flags : ByteEval.Flags} {s₁ : ByteEval.State} (hb : m₁.bytes = m₂.bytes)
+    (h : ByteEval.step text base ⟨⟨regs, m₁, xmms⟩, rip, flags⟩ = .ok s₁) :
+    (∃ fault, ByteEval.step text base ⟨⟨regs, m₂, xmms⟩, rip, flags⟩ = .error (.memory fault)) ∨
+    ByteEval.step text base ⟨⟨regs, m₂, xmms⟩, rip, flags⟩ = .ok (s₁.withPerms m₂.readable m₂.writable) := by
+  have he : (⟨⟨regs, m₂, xmms⟩, rip, flags⟩ : ByteEval.State) =
+      (⟨⟨regs, m₁, xmms⟩, rip, flags⟩ : ByteEval.State).withPerms m₂.readable m₂.writable := by
     obtain ⟨b₂, r₂, w₂⟩ := m₂
     cases hb
     rfl

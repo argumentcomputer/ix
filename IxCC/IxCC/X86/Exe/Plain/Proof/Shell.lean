@@ -674,13 +674,14 @@ def plainGlueSteps : Nat := 16
 
 /-- Driver for `cx_init` at `paddr ce 8 9` (return address `paddr ce 8 10`). -/
 def plainInitDriver (s₀ : ByteEval.State) : Driver :=
-  input.layout.driverAt ce.plan.placement.textOffset (plainAddr ce 8 10)
-    s₀.core.memory.bytes s₀.flags s₀.core.registers
+  { input.layout.driverAt ce.plan.placement.textOffset (plainAddr ce 8 10)
+      s₀.core.memory.bytes s₀.flags s₀.core.registers with
+    otherXmm := s₀.core.xmms }
 
 /-- Site for `root` at `paddr ce 10 9` (return address `paddr ce 10 10`). -/
-def plainRootSite (s₀ : ByteEval.State) : Driver.Site :=
+def plainRootSite (s₀ : ByteEval.State) (xmms : XMMRegisters := s₀.core.xmms) : Driver.Site :=
   ⟨paddr ce 10 10, ByteEval.aluFlags .and .w64 0 0,
-    ((s₀.core.registers.set .rax 0).set .r10 0).set .r11 0⟩
+    ((s₀.core.registers.set .rax 0).set .r10 0).set .r11 0, xmms⟩
 
 private theorem plainInitDriver_ok (s₀ : ByteEval.State) :
     (plainInitDriver ce s₀).Ok ce.plan.placement.textSize := by
@@ -689,17 +690,18 @@ private theorem plainInitDriver_ok (s₀ : ByteEval.State) :
     unfold plainAddr; have := ff.textEnd; have := ff.dataEnd; omega
   have hhi : plainAddr ce 8 10 < dataBase :=
     plainAddr_below ce (plainAddr_term_in ce (b := 8) (by decide))
-  exact (input.layout.driverAt_canonicalOk ff.layoutCheck hlo hhi _ _ _).toOk
+  have h := (input.layout.driverAt_canonicalOk ff.layoutCheck hlo hhi s₀.core.memory.bytes s₀.flags s₀.core.registers).toOk
+  exact ⟨h.aligned, h.minSize, h.below, h.spAlign, h.spTop, h.budgetMin, h.spLow, h.apart, h.retOut⟩
 
-private theorem plainRootDriver_ok (s₀ : ByteEval.State) :
-    ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀)).Ok ce.plan.placement.textSize := by
+private theorem plainRootDriver_ok (s₀ : ByteEval.State) (xmms : XMMRegisters := s₀.core.xmms) :
+    ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀ xmms)).Ok ce.plan.placement.textSize := by
   have ff := plainFileFacts ce
   have hlo : fileBase + ce.plan.placement.textOffset + ce.plan.placement.textSize ≤ plainAddr ce 10 10 := by
     unfold plainAddr; have := ff.textEnd; have := ff.dataEnd; omega
   have hhi : plainAddr ce 10 10 < dataBase :=
     plainAddr_below ce (plainAddr_term_in ce (b := 10) (by decide))
   have h := (input.layout.driverAt_canonicalOk ff.layoutCheck hlo hhi s₀.core.memory.bytes
-    (plainRootSite ce s₀).flags (plainRootSite ce s₀).other).toOk
+    (plainRootSite ce s₀ xmms).flags (plainRootSite ce s₀ xmms).other).toOk
   exact ⟨h.aligned, h.minSize, h.below, h.spAlign, h.spTop, h.budgetMin, h.spLow, h.apart, h.retOut⟩
 
 private theorem plain_file_text :
@@ -735,19 +737,20 @@ private theorem plainInitDriver_ctx_sub48 (s₀ : ByteEval.State) :
 
 /-- Second half of `plain_glue`: block 10 instructions `1..8` from an opaque `k3`
 (after `mov rdi, r14`), avoiding `Core.setReg` term-size blowup. -/
-private theorem plain_glue_callRoot {ns : List Nat} {s₀ s₁ : ByteEval.State}
+private theorem plain_glue_callRoot {ns : List Nat} {s₀ s₁ : ByteEval.State} {xmms : XMMRegisters}
     {k3 : Core} {f2 : ByteEval.Flags}
     (hf2 : f2 = ByteEval.aluFlags .and .w64 0 0)
     (hk3mem : k3.memory = s₁.core.memory)
+    (hk3xmms : k3.xmms = xmms)
     (hk3rbp : k3.readReg .rbp = UInt64.ofNat input.layout.stackTop)
     (hk3r13 : k3.readReg .r13 = UInt64.ofNat input.layout.stackTop)
     (hk3regs : ∀ r, r ≠ .rsp → r ≠ .rsi → r ≠ .rdx → r ≠ .rcx → r ≠ .r8 → r ≠ .r9 → r ≠ .r10 → r ≠ .r11 →
-      k3.readReg r = ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀)).regs (ns.map UInt64.ofNat) r)
+      k3.readReg r = ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀ xmms)).regs (ns.map UInt64.ofNat) r)
     (hslot1 : ∀ k < 5, s₁.core.memory.read64
       (UInt64.ofNat input.layout.stackTop + UInt64.ofNat (8 * k)) = UInt64.ofNat (ns[k]?.getD 0)) :
     (∃ s₂, ByteEval.run ce.bytes fetchBase 8 ⟨k3, paddr ce 10 1, f2⟩ = .ok s₂ ∧
       AtCall ce.bytes input.object input.root
-        ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀))
+        ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀ xmms))
         (ns.map UInt64.ofNat) s₁.core.memory.bytes s₂) ∨
     FaultsWithin ce.bytes ⟨k3, paddr ce 10 1, f2⟩ 8 := by
   have hevalSlot : ∀ (c : Core) (d : Nat), c.readReg .rbp = UInt64.ofNat input.layout.stackTop →
@@ -811,7 +814,7 @@ private theorem plain_glue_callRoot {ns : List Nat} {s₀ s₁ : ByteEval.State}
             obtain ⟨off, hoff, hcalls⟩ := pcallsTo ce (b := 10) (j := 9) (by decide)
               (by rw [PB.block_callRoot]; rfl) (s := ⟨k11, paddr ce 10 9, f2⟩) rfl
             refine .inl ⟨⟨k11, paddr ce 10 9, f2⟩, hrun8, ?_⟩
-            refine ⟨⟨off, hoff, hcalls⟩, ?_, ?_, ?_, congrArg Memory.bytes hk3mem, hf2⟩
+            refine ⟨⟨off, hoff, hcalls⟩, ?_, ?_, ?_, congrArg Memory.bytes hk3mem, hf2, hk3xmms⟩
             · show UInt64.ofNat (plainAddr ce 10 10) = paddr ce 10 9 + 5
               exact (next_addr (p := plainShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 10)
                 (j := 9) (i := .callExport input.root) (by rw [PB.block_callRoot]; rfl)).symm
@@ -833,7 +836,7 @@ private theorem plain_glue_callRoot {ns : List Nat} {s₀ s₁ : ByteEval.State}
               | r13 => exact (show k11.readReg .r13 = k3.readReg .r13 from rfl).trans (hk3regs .r13 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
               | r14 => exact (show k11.readReg .r14 = k3.readReg .r14 from rfl).trans (hk3regs .r14 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
               | r15 => exact (show k11.readReg .r15 = k3.readReg .r15 from rfl).trans (hk3regs .r15 (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide) (by decide))
-            · show k11.readReg .rsp = ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀)).sp + 8
+            · show k11.readReg .rsp = ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀ xmms)).sp + 8
               simp [k11, Core.readReg, Core.setReg, Registers.set, Driver.withSite]
               exact (plain_sp_add8 ce s₀).symm
           · exact .inr ⟨4, by decide, _, f, run_comp (run_one e5) (run_comp (run_one e6) (run_comp (run_one e7) (run_one e8))), ef⟩
@@ -846,18 +849,20 @@ private theorem plain_glue_callRoot {ns : List Nat} {s₀ s₁ : ByteEval.State}
 the next 16 instructions reach `root`'s call site in `AtCall` for `plainRootSite`
 with `ns` loaded from `[L.stackTop .. L.stackTop + 40)`, or fault on memory. -/
 private theorem plain_glue {ns : List Nat} (_hnsLen : ns.length ≤ 5) {s₀ : ByteEval.State}
+    {xmms : XMMRegisters}
     (hrbp : s₀.core.readReg .rbp = UInt64.ofNat input.layout.stackTop)
     (hr13 : s₀.core.readReg .r13 = UInt64.ofNat input.layout.stackTop)
     (hr14 : s₀.core.readReg .r14 = UInt64.ofNat input.layout.regionStart)
     (hslots : ∀ k < 5, wordOf (plainInitDriver ce s₀).initBytes
       (UInt64.ofNat input.layout.stackTop + UInt64.ofNat (8 * k)) = UInt64.ofNat (ns[k]?.getD 0)) :
     ∀ s₁, Returned (plainInitDriver ce s₀) (plainInitDriver ce s₀).initBytes 0 s₁ →
+      s₁.core.xmms = xmms →
       (∃ s₂, ByteEval.run ce.bytes fetchBase plainGlueSteps s₁ = .ok s₂ ∧
         AtCall ce.bytes input.object input.root
-          ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀))
+          ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀ xmms))
           (ns.map UInt64.ofNat) s₁.core.memory.bytes s₂) ∨
       FaultsWithin ce.bytes s₁ plainGlueSteps := by
-  intro s₁ hr
+  intro s₁ hr hxmms1
   have hL := plainLayout_numbers ce
   have hd : dataBase = 268435456 := rfl
   have hrsp : s₁.core.readReg .rsp = UInt64.ofNat input.layout.stackTop := hr.rsp.trans (plain_sp_add8 ce s₀)
@@ -907,7 +912,7 @@ private theorem plain_glue {ns : List Nat} (_hnsLen : ns.length ≤ 5) {s₀ : B
   have hpre8 : ByteEval.run ce.bytes fetchBase 8 s₁ = .ok ⟨k3, paddr ce 10 1, f2⟩ :=
     run_comp e1' (run_comp (run_one e2) (run_comp e3 (run_one e4)))
   have hk3regs : ∀ r, r ≠ .rsp → r ≠ .rsi → r ≠ .rdx → r ≠ .rcx → r ≠ .r8 → r ≠ .r9 → r ≠ .r10 → r ≠ .r11 →
-      k3.readReg r = ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀)).regs (ns.map UInt64.ofNat) r := by
+      k3.readReg r = ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀ xmms)).regs (ns.map UInt64.ofNat) r := by
     intro r hsp hsi hdx hcx hr8 hr9 hr10 hr11
     have h0 : s₁.core.registers .rax = 0 := hrax
     have h1 : s₁.core.registers .rbx = s₀.core.registers .rbx := hsaved .rbx (by simp [SysV.calleeSaved])
@@ -933,19 +938,19 @@ private theorem plain_glue {ns : List Nat} (_hnsLen : ns.length ≤ 5) {s₀ : B
     | r13 => simp [k3, k2, Core.readReg, Core.setReg, Registers.set, Driver.withSite, Driver.regs, plainRootSite, h4]
     | r14 => simp [k3, k2, Core.readReg, Core.setReg, Registers.set, Driver.withSite, Driver.regs, plainRootSite, h5]
     | r15 => simp [k3, k2, Core.readReg, Core.setReg, Registers.set, Driver.withSite, Driver.regs, plainRootSite, h6]
-  rcases plain_glue_callRoot ce (ns := ns) (s₀ := s₀) (s₁ := s₁) (k3 := k3) (f2 := f2)
-      rfl rfl hrbp1 hr13_1 hk3regs hslot1 with ⟨s₂, hrun8, hAt⟩ | ⟨m, hm, sm, f, hr', hf⟩
+  rcases plain_glue_callRoot ce (ns := ns) (s₀ := s₀) (s₁ := s₁) (xmms := xmms) (k3 := k3) (f2 := f2)
+      rfl rfl hxmms1 hrbp1 hr13_1 hk3regs hslot1 with ⟨s₂, hrun8, hAt⟩ | ⟨m, hm, sm, f, hr', hf⟩
   · exact .inl ⟨s₂, run_comp hpre8 hrun8, hAt⟩
   · exact .inr ⟨8 + m, by unfold plainGlueSteps; omega, sm, f, run_comp hpre8 hr', hf⟩
 
 /-- Handle a nonzero-status return from either `cx_init` (at `paddr ce 8 10`) or
 `root` (at `paddr ce 10 10`): `cmp rsp, r13` (equal) → `initBack`/`rootBack` → `fail`. -/
-private theorem plain_returned_fail {s₀ s' : ByteEval.State} {status : Nat}
+private theorem plain_returned_fail {s₀ s' : ByteEval.State} {status : Nat} {xmms : XMMRegisters}
     (hst : status ≠ 0) (hstLt : status < 2 ^ 64)
     (hr13 : s₀.core.readReg .r13 = UInt64.ofNat input.layout.stackTop)
     (hfile : ∀ i < ce.bytes.size, s₀.core.memory.bytes (UInt64.ofNat (fileBase + i)) = ce.bytes[i]!)
     (hret : Returned (plainInitDriver ce s₀) (plainInitDriver ce s₀).initBytes (UInt64.ofNat status) s' ∨
-            Returned ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀)) (plainInitDriver ce s₀).initBytes (UInt64.ofNat status) s')
+            Returned ((plainInitDriver ce s₀).withSite (plainRootSite ce s₀ xmms)) (plainInitDriver ce s₀).initBytes (UInt64.ofNat status) s')
     {n : Nat} {σ : List Sys} (ht : TraceN ce.bytes n s' σ) :
     ReportsMsg input.arity (failMessage (UInt64.ofNat status)) σ := by
   have hL := plainLayout_numbers ce
@@ -963,8 +968,10 @@ private theorem plain_returned_fail {s₀ s' : ByteEval.State} {status : Nat}
     have hfr : s'.core.memory.bytes (UInt64.ofNat (fileBase + i)) =
         (plainInitDriver ce s₀).initBytes (UInt64.ofNat (fileBase + i)) := by
       rcases hret with hr | hr
-      · exact hr.frame _ (plain_file_unmapped ce _ _ _ _ hi)
-      · exact hr.frame _ (plain_file_unmapped ce _ _ _ _ hi)
+      · exact hr.frame _ (plain_file_unmapped ce (plainAddr ce 8 10) s₀.core.memory.bytes s₀.flags s₀.core.registers hi)
+      · exact hr.frame _ (by
+          rw [Driver.withSite_mapped]
+          exact plain_file_unmapped ce (plainAddr ce 8 10) s₀.core.memory.bytes s₀.flags s₀.core.registers hi)
     rw [hfr]
     have hinit : (plainInitDriver ce s₀).initBytes (UInt64.ofNat (fileBase + i)) =
         s₀.core.memory.bytes (UInt64.ofNat (fileBase + i)) := by
@@ -1138,18 +1145,22 @@ private theorem plain_from_initCall_at {roots : List Linked.Root} {r : Linked.Ro
     objPlainCall (linkedOf input.object roots) ce.plan.placement.textSize input.result ns .stuck := by
   have hff := plainFileFacts ce
   let D0 := plainInitDriver ce s₀
-  let L : LinkedAt := linkedOf input.object roots D0 (plainRootSite ce s₀)
+  let xmms1 := callExitXmms input.object
+    (linkedOf input.object roots D0 (plainRootSite ce s₀)).linked.init
+    D0 [D0.size, D0.budget] D0.initBytes k
+  let site := plainRootSite ce s₀ xmms1
+  let L : LinkedAt := linkedOf input.object roots D0 site
   have hD1 : D0.Ok ce.plan.placement.textSize := plainInitDriver_ok ce s₀
-  have hD2 : L.rootDriver.Ok ce.plan.placement.textSize := plainRootDriver_ok ce s₀
+  have hD2 : L.rootDriver.Ok ce.plan.placement.textSize := plainRootDriver_ok ce s₀ xmms1
   obtain ⟨text, htext, htw, hfit⟩ := plain_file_text ce
   have hnsAll : ns.all (· < 2 ^ 64) = true := List.all_eq_true.mpr fun x hx => decide_eq_true (hnsLt x hx)
-  have hglue := plain_glue ce (ns := ns) (by have := hff.arity; omega) (s₀ := s₀) hrbp hr13 hr14 hslots0
+  have hglue := plain_glue ce (ns := ns) (by have := hff.arity; omega) (s₀ := s₀) (xmms := xmms1) hrbp hr13 hr14 hslots0
   rw [← hrm.1] at hglue
   have hlift := two_calls (image := ce.bytes) (text := text) (textOffset := ce.plan.placement.textOffset)
-    (L := L) htext htw hfit hD1 hD2 rfl (r := r) (ns := ns) hnsAll hAtInit hglue k
+    (L := L) htext htw hfit hD1 hD2 rfl (r := r) (ns := ns) hnsAll hAtInit k hglue
   have hmk : ∀ out, PlainCallMatches input.result (L.call r ns k) out →
       objPlainCall (linkedOf input.object roots) ce.plan.placement.textSize input.result ns out :=
-    fun out hm => ⟨D0, plainRootSite ce s₀, r, k, hroot0, hD1, hD2, hm⟩
+    fun out hm => ⟨D0, site, r, k, hroot0, hD1, hD2, hm⟩
   cases hcall : L.call r ns k with
   | timeout =>
     rw [hcall] at hlift
@@ -1200,7 +1211,11 @@ private theorem plain_from_initCall_at {roots : List Linked.Root} {r : Linked.Ro
     rcases hlift with ⟨m', s', w, memRes, _, hr', hret, hrdx, hbytesRes, hobsEq⟩ | hf
     · have hfile' : ∀ i < ce.bytes.size, s'.core.memory.bytes (UInt64.ofNat (fileBase + i)) = ce.bytes[i]! := by
         intro i hi
-        rw [hret.frame _ (plain_file_unmapped ce _ _ _ _ hi)]
+        have hmap : L.rootDriver.mapped (UInt64.ofNat (fileBase + i)) = false := by
+          show (D0.withSite site).mapped (UInt64.ofNat (fileBase + i)) = false
+          rw [Driver.withSite_mapped]
+          exact plain_file_unmapped ce (plainAddr ce 8 10) s₀.core.memory.bytes s₀.flags s₀.core.registers hi
+        rw [hret.frame _ hmap]
         change D0.initBytes _ = _
         rw [hinitBytesEq]
         exact hfile0 i hi
@@ -1297,7 +1312,7 @@ private theorem plain_from_initCall_at {roots : List Linked.Root} {r : Linked.Ro
         exact .inr (.inl ⟨hmk .notValue (by rw [hcall]; exact hbadObs hv), hres⟩)
     · have hnil' := TraceN.nil_of_faults hf ht1
       subst hnil'
-      exact plain_callInit_nil ce hroot0 hrm D0 (plainRootSite ce s₀) hD1 hD2
+      exact plain_callInit_nil ce hroot0 hrm D0 site hD1 hD2
 
 /-- From `B.callInit` (block 8) with parsed `ns`, execute `cx_init` and `root`
 via `two_calls` and handle every outcome. -/
@@ -1404,7 +1419,7 @@ private theorem plain_from_callInit {roots : List Linked.Root} {r : Linked.Root}
     have hAtInit : AtCall ce.bytes input.object
         (linkedOf input.object roots D0 (plainRootSite ce s₀)).linked.init
         D0 [D0.size, D0.budget] D0.initBytes s₀ := by
-      refine ⟨⟨offInit, hoffInit, hcallsInit⟩, ?_, ?_, ?_, hinitBytesEq.symm, rfl⟩
+      refine ⟨⟨offInit, hoffInit, hcallsInit⟩, ?_, ?_, ?_, hinitBytesEq.symm, rfl, rfl⟩
       · show UInt64.ofNat (plainAddr ce 8 10) = paddr ce 8 9 + 5
         exact (next_addr (p := plainShellOf ce) (origin := ce.plan.placement.shellOffset) (b := 8)
           (j := 9) (i := .callExport initSymbol) (by rw [PB.block_callInit]; rfl)).symm

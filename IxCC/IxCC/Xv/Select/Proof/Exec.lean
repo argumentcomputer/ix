@@ -538,7 +538,7 @@ theorem exec_lea {ρ : Env} {mem : X86.Memory} {ctx : Word} {x : VReg} {am : Amo
     (hm : am.evalV ρ ctx = some addr) :
     Inst.exec ρ mem ctx (.op { mn := .lea, w := .w64, form := .RM } [x] [.m am]) = some (ρ.insert x addr, mem) := by
   obtain ⟨rx, m, core, hmem, hev, h⟩ := out_in_mem (o := { mn := .lea, w := .w64, form := .RM }) (ctx := ctx) (mem := mem) (x := x)
-    (s₁ := X86.Table.regSlot .w64 .write) (s₂ := ⟨[.mem], .w64, .address⟩) rfl hm
+    (s₁ := X86.Table.regSlot .w64 .write) (s₂ := ⟨[.mem], .w64, .address, false⟩) rfl hm
   rw [h]
   row_simp [hmem, hev]
 

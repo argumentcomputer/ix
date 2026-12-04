@@ -255,7 +255,7 @@ whose write keeps bits of whatever the location held before, except a
 fused consumer's slot, which Xl zeroes first (`zeroFirst`). `Xv.WellFormed`
 implies both, so selected code never fails this. -/
 def rowShapeOk (o : X86.Op) (defs : List VReg) (args : List (XArg VReg)) (zeroFirst : Bool) : Bool :=
-  (X86.desc o).stack == .none &&
+  (X86.desc o).stack == .none && (X86.desc o).vecSem.isNone &&
     (X86.desc o).implicit.all (fun i => i.role.reads || i.width == .w32 || i.width == .w64) &&
     match bindRow o defs args with
     | some bs => zeroFirst || !bs.any Bound.narrowOutput
@@ -278,7 +278,7 @@ def stepInst (c : Ctx) (a : AState) (inst : Inst VReg) (ls : List Loc) : Except 
       | [src, dst] => if src.isCell && dst.isCell then throw .cellMove
       | _ => pure ()
       stepOperands c a inst.operands ls false
-  | .zero _ => stepOperands c a inst.operands ls false
+  | .zero _ | .vec16 .. => stepOperands c a inst.operands ls false
   | .op o defs args => do
       unless rowShapeOk o defs args false do throw .constraint
       stepOperands c a inst.operands ls true
@@ -395,7 +395,7 @@ def stepInstT (c : Ctx) (a : Tracked) (inst : Inst VReg) (ls : List Loc) : Excep
       | [src, dst] => if src.isCell && dst.isCell then throw .cellMove
       | _ => pure ()
       stepOperandsT c a inst.operands ls false
-  | .zero _ => stepOperandsT c a inst.operands ls false
+  | .zero _ | .vec16 .. => stepOperandsT c a inst.operands ls false
   | .op o defs args => do
       unless rowShapeOk o defs args false do throw .constraint
       stepOperandsT c a inst.operands ls true

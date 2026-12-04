@@ -129,6 +129,17 @@ def execBound (parts : List (X86.Op × List (Bound VReg))) (ρ : Env) (mem : X86
 /-- The row of the zeroing idiom, `xor r32, r32`. -/
 def zeroRow : X86.Op := { mn := .xor, w := .w32, form := .MR }
 
+/-- Evaluate an Xv addressing mode in `ρ` with context word `ctx`. -/
+def evalAmode (ρ : Env) (ctx : Word) (a : Amode VReg) : Option Word := do
+  let base ← match a.base with
+    | none => some 0
+    | some .ctx => some ctx
+    | some (.r b) => ρ[b]?
+  let index ← match a.index with
+    | none => some 0
+    | some (x, s) => (· * s.word) <$> ρ[x]?
+  some (base + index + X86.signExtend32 a.disp.toUInt32)
+
 /-- One instruction other than a call. -/
 def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) : Inst VReg → Option (Env × X86.Memory)
   | .op o defs args => do
@@ -144,6 +155,12 @@ def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) : Inst VReg → Option 
   | .zero x => do
       let (core, _) ← execRows [(zeroRow, [.reg .rax, .reg .rax])] { registers := fun _ => 0, memory := mem }
       pure (ρ.insert x (core.readReg .rax), core.memory)
+  | .vec16 vop dst src1 src2 => do
+      let d ← evalAmode ρ ctx dst
+      let s1 ← src1.mapM (evalAmode ρ ctx)
+      let s2 ← src2.mapM (evalAmode ρ ctx)
+      let mem' ← vop.eval mem d s1 s2
+      pure (ρ, mem')
   | .call .. => none
 
 /-- A `jcc` terminator's producer and decision: the new environment and

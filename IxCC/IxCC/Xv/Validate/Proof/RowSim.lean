@@ -22,6 +22,7 @@ structure RowFacts (parts : List (X86.Op × List (Bound (VReg × Loc)))) (zf : B
     Prop where
   shape : ∀ q ∈ parts, ∃ defs args, bindRow q.1 defs args = some q.2
   stack : ∀ q ∈ parts, (X86.desc q.1).stack = .none
+  vec : ∀ q ∈ parts, (X86.desc q.1).vecSem = none
   wide : ∀ q ∈ parts, ∀ i ∈ (X86.desc q.1).implicit, i.role.reads = true ∨ Wide i.width
   narrow : ∀ q ∈ parts, ∀ b ∈ q.2, b.narrowOutput = true → zf = true ∧ parts.getLast? = some q
   onlyLast : ∀ q ∈ parts.dropLast, q.2.flatMap Bound.defs = []
@@ -227,7 +228,7 @@ theorem execBound_sim {parts : List (X86.Op × List (Bound (VReg × Loc)))} {zf 
         Xl.read regs' fr' l = Xl.read regs fr l) := by
   obtain ⟨aps, margs₁, core₁, core₁', hmap, hass, hargs₁, hrun₁, hcm, hmem', hctx₁, htk, htkS, huse₁,
     hout₁, hρ'⟩ := execBound_spec (f := Prod.fst) hxv
-  obtain ⟨hshape, hstack, hwide, hnarrow, honly, hplace, haddr, huseR, hdefOk, hdefLocs, hdefRegs,
+  obtain ⟨hshape, hstack, hvec, hwide, hnarrow, honly, hplace, haddr, huseR, hdefOk, hdefLocs, hdefRegs,
     hearly, hcells⟩ := hf
   -- The paired bounds and their assignment
   obtain ⟨AB, hAB⟩ : ∃ AB, aps.flatMap (fun q => q.2) = AB := ⟨_, rfl⟩
@@ -421,11 +422,11 @@ theorem execBound_sim {parts : List (X86.Op × List (Bound (VReg × Loc)))} {zf 
       have := huseR q.1 (List.mem_map_of_mem hq) q.2 hloc
       intro e; rw [e] at this; simp [Xl.reserved] at this
   -- The rows
-  have hsh : ∀ ap ∈ aps, PartShape ap ∧ (X86.desc ap.1).stack = .none ∧
+  have hsh : ∀ ap ∈ aps, PartShape ap ∧ (X86.desc ap.1).stack = .none ∧ (X86.desc ap.1).vecSem = none ∧
       ∀ i ∈ (X86.desc ap.1).implicit, i.role.reads = true ∨ Wide i.width := by
     intro ap hap
     obtain ⟨defs, args, hb⟩ := hshape _ (hpart ap hap)
-    exact ⟨PartShape.of_map rfl hb, hstack _ (hpart ap hap), hwide _ (hpart ap hap)⟩
+    exact ⟨PartShape.of_map rfl hb, hstack _ (hpart ap hap), hvec _ (hpart ap hap), hwide _ (hpart ap hap)⟩
   have hasg : ∀ ap ∈ aps, ∀ b ∈ ap.2, b.Assigned ∧ (b.reassign g).Assigned := fun ap hap b hb =>
     ⟨hass ap hap b hb, reassign_assigned (hplace' b (hAB ▸ List.mem_flatMap.2 ⟨ap, hap, hb⟩))⟩
   have hlast : ∀ ap ∈ aps.dropLast, ap.2.flatMap Bound.defs = [] := by
@@ -474,7 +475,7 @@ theorem execBound_sim {parts : List (X86.Op × List (Bound (VReg × Loc)))} {zf 
     exact Xl.rowRegisters_zeroed hr15 hrz
   rw [execRows_eq] at hrun₁
   obtain ⟨core₂', hrun₂, hmemc, hdefc⟩ := rows_corr (val := val) (g := g)
-    (c₂ := ⟨Xl.rowRegisters regs fr ctx (xlTable LB) zeroed, mem⟩) hargs₁ hmargs₂ hsh hasg hlast
+    (c₂ := { registers := Xl.rowRegisters regs fr ctx (xlTable LB) zeroed, memory := mem }) hargs₁ hmargs₂ hsh hasg hlast
     hcm (by rw [hctx₁]; exact (Xl.rowRegisters_r15 regs fr ctx (xlTable LB) zeroed).symm)
     (by
       rw [hAB]

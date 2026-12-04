@@ -153,6 +153,13 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
         obtain ⟨holes', m', hst, hm'⟩ := step_zero hm htop hpos hpc hx hexec
         exact .inr ⟨1, holes', m', _, a, ret, below, by simp, hst, hm'⟩
       · trivial
+    | vec16 op dst s1 s2 =>
+      dsimp only
+      split
+      · rename_i regs' fr'' mem' hexec
+        obtain ⟨n, holes', m', hst, hm'⟩ := step_vec16 hm htop hpos hpc hx hexec
+        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, hm'⟩
+      · trivial
   · -- The terminator
     rename_i hge
     have hend : fr.pos = b.body.size := by have := hpos.pos; omega

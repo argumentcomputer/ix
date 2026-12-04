@@ -96,6 +96,8 @@ def Inst.operands : Inst ρ → List (Operand ρ)
       | _, _ => []
   | .move dst src => [useAt .any src, defAt .any dst]
   | .zero x => [defAt .reg x]
+  | .vec16 _ dst s1 s2 =>
+      (dst.regs ++ (s1.map Amode.regs).getD [] ++ (s2.map Amode.regs).getD []).map (useAt .reg)
   | .call _ args rets => conUses Lir.Conv.argCon args ++ conDefs Lir.Conv.resultCon rets
 
 /-- Operands of a terminator; edge arguments excluded. -/
@@ -150,6 +152,13 @@ def substituteArgs : List (XArg ρ) → List σ → Option (List (XArg σ) × Li
       let (as, ls) ← substituteArgs as ls
       pure (a :: as, ls)
 
+def optAmodeSubstitute (m : Option (Amode ρ)) (ls : List σ) : Option (Option (Amode σ) × List σ) :=
+  match m with
+  | none => some (none, ls)
+  | some a => do
+      let (a', ls) ← a.substitute ls
+      pure (some a', ls)
+
 def Inst.substitute (ls : List σ) : Inst ρ → Option (Inst σ)
   | .op o defs args => do
       let (args, rest) ← substituteArgs args ls
@@ -168,6 +177,12 @@ def Inst.substitute (ls : List σ) : Inst ρ → Option (Inst σ)
       match ls with
       | [x] => some (.zero x)
       | _ => none
+  | .vec16 vop dst s1 s2 => do
+      let (dst', ls) ← dst.substitute ls
+      let (s1', ls) ← optAmodeSubstitute s1 ls
+      let (s2', ls) ← optAmodeSubstitute s2 ls
+      guard ls.isEmpty
+      pure (.vec16 vop dst' s1' s2')
   | .call f args rets =>
       if ls.length == args.length + rets.length then
         some (.call f (ls.take args.length) (ls.drop args.length))

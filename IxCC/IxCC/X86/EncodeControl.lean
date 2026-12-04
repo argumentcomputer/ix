@@ -8,6 +8,8 @@ typed instructions and terminators. -/
 
 namespace IxCC.X86.Encode
 
+attribute [local simp] LegacyPrefix.bytes
+
 theorem bytes_append (left right : List UInt8) : bytes left ++ bytes right = bytes (left ++ right) := by
   apply ByteArray.ext
   simp [bytes]

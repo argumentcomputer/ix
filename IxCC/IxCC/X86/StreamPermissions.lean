@@ -22,6 +22,9 @@ theorem store_permissions {before core after : Core} {width : Width} {value : Wo
   | reg register =>
       cases stored
       cases width <;> exact ⟨rfl, rfl⟩
+  | xmm register =>
+      cases stored
+      exact Permissions.refl _
   | imm immediate =>
       cases stored
       exact Permissions.refl _
@@ -31,6 +34,45 @@ theorem store_permissions {before core after : Core} {width : Width} {value : Wo
       · cases stored
         simp [Permissions, Memory.write]
       · cases stored
+
+theorem storeVec_permissions {before core after : Core} {slot : Slot} {value : RegVal} {arg : Arg}
+    (stored : arg.storeVec before slot value core = .ok after) : Permissions core after := by
+  cases arg with
+  | xmm register => cases stored; exact Permissions.refl _
+  | reg register => cases stored; cases slot.width <;> exact ⟨rfl, rfl⟩
+  | imm immediate => cases stored; exact Permissions.refl _
+  | mem address =>
+      simp only [Arg.storeVec] at stored
+      cases hvec : slot.vec <;> simp only [hvec, Bool.false_eq_true, ↓reduceIte] at stored
+      · simp only [Memory.write?] at stored
+        split at stored
+        · cases stored; simp [Permissions, Memory.write]
+        · cases stored
+      · simp only [Memory.write128?] at stored
+        split at stored
+        · cases stored; simp [Permissions, Memory.write128, Memory.write64, Memory.write]
+        · cases stored
+
+theorem writeVecSlots_permissions (before : Core) (slots : List Slot) (args : List Arg) (results : List RegVal) :
+    ∀ {core after : Core}, writeVecSlots before core slots args results = .ok after → Permissions core after := by
+  induction slots generalizing args results with
+  | nil =>
+      intro core after written
+      cases args <;> (cases written; exact Permissions.refl _)
+  | cons slot slots ih =>
+      intro core after written
+      cases args with
+      | nil => cases written; exact Permissions.refl _
+      | cons arg args =>
+          unfold writeVecSlots at written
+          cases hrole : slot.role <;> rw [hrole] at written
+          case read | address => exact ih args results written
+          all_goals
+            cases hstore : arg.storeVec before slot (results.headD (.vec 0)) core with
+            | error fault => rw [hstore] at written; cases written
+            | ok middle =>
+                rw [hstore] at written
+                exact (storeVec_permissions hstore).trans (ih args results.tail written)
 
 theorem write_permissions {memory after : Memory} {width : Width} {address value : Word}
     (written : memory.write? width address value = .ok after) :
@@ -96,22 +138,36 @@ theorem stage_permissions {o : Op} {core after : Core} {out : SemOut}
 theorem run_permissions_row {o : Op} {args : List Arg} {core after : Core} {observed : ByteEval.Flags}
     {out : SemOut} (ran : o.run args core observed = .ok (after, out)) : Permissions core after := by
   unfold Op.run at ran
-  cases hinputs : o.inputs args core with
-  | error fault => simp [hinputs, Except.mapError] at ran
-  | ok inputs =>
-    cases hsem : (desc o).sem ⟨inputs, observed⟩ with
-    | error fault => simp [hinputs, hsem, Except.mapError] at ran
-    | ok result =>
-      cases hstage : o.stage core result with
-      | error fault => simp [hinputs, hsem, hstage, Except.mapError] at ran
-      | ok staged =>
-        cases hwrite : writeSlots core staged (desc o).slots args result.results with
-        | error fault => simp [hinputs, hsem, hstage, hwrite, Except.mapError] at ran
-        | ok final =>
-          simp [hinputs, hsem, hstage, hwrite, Except.mapError] at ran
-          obtain ⟨rfl, rfl⟩ := ran
-          exact ((stage_permissions hstage).trans (writeSlots_permissions core _ args _ hwrite)).trans
-            (writeImplicits_permissions _ _ _)
+  cases hvec : (desc o).vecSem with
+  | some f =>
+    simp only [hvec] at ran
+    cases hinputs : readVecSlots core (desc o).slots args with
+    | error fault => simp [hinputs, Except.mapError] at ran
+    | ok inputs =>
+      cases hwrite : writeVecSlots core core (desc o).slots args (f inputs) with
+      | error fault => simp [hinputs, hwrite, Except.mapError] at ran
+      | ok final =>
+        simp [hinputs, hwrite, Except.mapError] at ran
+        obtain ⟨rfl, rfl⟩ := ran
+        exact writeVecSlots_permissions core _ args _ hwrite
+  | none =>
+    simp only [hvec] at ran
+    cases hinputs : o.inputs args core with
+    | error fault => simp [hinputs, Except.mapError] at ran
+    | ok inputs =>
+      cases hsem : (desc o).sem ⟨inputs, observed⟩ with
+      | error fault => simp [hinputs, hsem, Except.mapError] at ran
+      | ok result =>
+        cases hstage : o.stage core result with
+        | error fault => simp [hinputs, hsem, hstage, Except.mapError] at ran
+        | ok staged =>
+          cases hwrite : writeSlots core staged (desc o).slots args result.results with
+          | error fault => simp [hinputs, hsem, hstage, hwrite, Except.mapError] at ran
+          | ok final =>
+            simp [hinputs, hsem, hstage, hwrite, Except.mapError] at ran
+            obtain ⟨rfl, rfl⟩ := ran
+            exact ((stage_permissions hstage).trans (writeSlots_permissions core _ args _ hwrite)).trans
+              (writeImplicits_permissions _ _ _)
 
 theorem exec_ok {o : Op} {args : List Arg} {core after : Core} {flags flagsAfter : ByteEval.Flags}
     (executed : o.exec args core flags = .ok (after, flagsAfter)) :

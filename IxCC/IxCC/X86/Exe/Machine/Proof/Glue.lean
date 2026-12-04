@@ -63,12 +63,13 @@ is the instruction after the `loop` block's export call (its twelfth). -/
 def initDriverOf (L : Machine.Layout) (ce : Machine.Certified L step object) (s₀ : ByteEval.State) : Driver :=
   { L.driverWith ce.checked.plan.placement.textOffset (shellAddr L step ce.checked Machine.B.loop 12)
       s₀.core.memory.bytes with
-    flags := s₀.flags, other := s₀.core.registers }
+    flags := s₀.flags, other := s₀.core.registers, otherXmm := s₀.core.xmms }
 
 /-- The step's call site at an iteration (see the module note). -/
-def stepSite (L : Machine.Layout) (ce : Machine.Certified L step object) (s₀ : ByteEval.State) : Driver.Site :=
+def stepSite (L : Machine.Layout) (ce : Machine.Certified L step object) (s₀ : ByteEval.State)
+    (xmms : XMMRegisters := s₀.core.xmms) : Driver.Site :=
   ⟨UInt64.ofNat (shellAddr L step ce.checked Machine.B.callStep 10), ByteEval.aluFlags .and .w64 0 0,
-    ((s₀.core.registers.set .rax 0).set .r10 (UInt64.ofNat L.callTop)).set .r11 (UInt64.ofNat L.callTop)⟩
+    ((s₀.core.registers.set .rax 0).set .r10 (UInt64.ofNat L.callTop)).set .r11 (UInt64.ofNat L.callTop), xmms⟩
 
 /-- **The layout's numbers** a checked machine executable keeps. -/
 theorem layout_numbers (ce : Machine.Certified L step object) :
@@ -202,8 +203,9 @@ theorem initDriver_ok (ce : Machine.Certified L step object) (s₀ : ByteEval.St
   exact ⟨h.aligned, h.minSize, h.below, h.spAlign, h.spTop, h.budgetMin, h.spLow, h.apart, h.retOut⟩
 
 /-- The contract at the step's site. -/
-theorem stepDriver_ok (ce : Machine.Certified L step object) (s₀ : ByteEval.State) :
-    ((initDriverOf L ce s₀).withSite (stepSite L ce s₀)).Ok ce.checked.plan.placement.textSize := by
+theorem stepDriver_ok (ce : Machine.Certified L step object) (s₀ : ByteEval.State)
+    (xmms : XMMRegisters := s₀.core.xmms) :
+    ((initDriverOf L ce s₀).withSite (stepSite L ce s₀ xmms)).Ok ce.checked.plan.placement.textSize := by
   have hlo : fileBase + ce.checked.plan.placement.shellOffset ≤ shellAddr L step ce.checked Machine.B.callStep 10 := by
     unfold shellAddr; omega
   have h := driver_ok_at ce s₀.core.memory.bytes hlo (by have := shellAddr_below ce (step_ret_in ce); have hd : dataBase = 268435456 := rfl; omega)
@@ -216,15 +218,16 @@ with status 0 the shell's next 18 instructions reach the step's call in the stat
 driver (`rsi`, `rdx` the state and event loaded from `C`, `rdi` the region, `rcx`, `r8`, `r9`
 zero, `rsp` the call top, the rest the site's), or fault on a memory access. -/
 theorem glue_at (ce : Machine.Certified L step object) {state event : Nat} (_hs : state < 2 ^ 64)
-    (_he : event < 2 ^ 64) {s₀ : ByteEval.State}
+    (_he : event < 2 ^ 64) {s₀ : ByteEval.State} {xmms : XMMRegisters}
     (hst : wordOf (initDriverOf L ce s₀).initBytes (UInt64.ofNat L.callTop) = UInt64.ofNat state ∧
       wordOf (initDriverOf L ce s₀).initBytes (UInt64.ofNat L.callTop + 8) = UInt64.ofNat event) :
     ∀ s₁, Returned (initDriverOf L ce s₀) (initDriverOf L ce s₀).initBytes 0 s₁ →
+      s₁.core.xmms = xmms →
       (∃ s₂, ByteEval.run ce.checked.bytes fetchBase glueSteps s₁ = .ok s₂ ∧
-        AtCall ce.checked.bytes object step ((initDriverOf L ce s₀).withSite (stepSite L ce s₀))
+        AtCall ce.checked.bytes object step ((initDriverOf L ce s₀).withSite (stepSite L ce s₀ xmms))
           ([state, event].map UInt64.ofNat) s₁.core.memory.bytes s₂) ∨
       FaultsWithin ce.checked.bytes s₁ glueSteps := by
-  intro s₁ hr
+  intro s₁ hr hxmm₁
   -- the numbers and what the return gives
   have hC : (initDriverOf L ce s₀).sp + 8 = UInt64.ofNat L.callTop :=
     sp_add8 ce (shellAddr L step ce.checked Machine.B.loop 12) s₀.core.memory.bytes
@@ -372,7 +375,7 @@ theorem glue_at (ce : Machine.Certified L step object) {state event : Nat} (_hs 
         run_comp hpre (run_comp (run_one e7) (run_comp (run_one e8) (run_comp (run_one e9)
           (run_comp (run_one e10) (run_comp (run_one e11) (run_comp (run_one e12)
             (run_comp (run_one e13) (run_one e14))))))))
-      refine ⟨⟨k14, a 8 9, f2⟩, hrun, ?_, ?_, ?_, ?_, rfl, rfl⟩
+      refine ⟨⟨k14, a 8 9, f2⟩, hrun, ?_, ?_, ?_, ?_, rfl, rfl, hxmm₁⟩
       · exact mcallsTo ce (b := 8) (j := 9) (by decide) (name := step) (by rw [block_callStep]; rfl) rfl
       · show UInt64.ofNat (shellAddr L step ce.checked 8 10) = a 8 9 + 5
         exact (next_addr (p := shellOf ce.checked) (origin := ce.checked.plan.placement.shellOffset) (b := 8)
@@ -397,22 +400,29 @@ theorem glue_at (ce : Machine.Certified L step object) {state event : Nat} (_hs 
         simp [k14, k13, Core.readReg, Core.setReg, Registers.set, C]
 
 /-- **The glue**: `glue_at`, with the site left existential (the step's site is fixed before
-`cx_init` returns). -/
+`cx_init` returns, given the XMM bank `cx_init` leaves). -/
 theorem glue (ce : Machine.Certified L step object) {state event : Nat} (hs : state < 2 ^ 64) (he : event < 2 ^ 64)
-    {s₀ : ByteEval.State}
+    {s₀ : ByteEval.State} (xmms : XMMRegisters)
     (hst : wordOf (initDriverOf L ce s₀).initBytes (UInt64.ofNat L.callTop) = UInt64.ofNat state ∧
       wordOf (initDriverOf L ce s₀).initBytes (UInt64.ofNat L.callTop + 8) = UInt64.ofNat event) :
     ∃ site : Driver.Site, ((initDriverOf L ce s₀).withSite site).Ok ce.checked.plan.placement.textSize ∧
       ∀ s₁, Returned (initDriverOf L ce s₀) (initDriverOf L ce s₀).initBytes 0 s₁ →
+        s₁.core.xmms = xmms →
         (∃ s₂, ByteEval.run ce.checked.bytes fetchBase glueSteps s₁ = .ok s₂ ∧
           AtCall ce.checked.bytes object step ((initDriverOf L ce s₀).withSite site)
             ([state, event].map UInt64.ofNat) s₁.core.memory.bytes s₂) ∨
         FaultsWithin ce.checked.bytes s₁ glueSteps :=
-  ⟨stepSite L ce s₀, stepDriver_ok ce s₀, glue_at ce hs he hst⟩
+  ⟨stepSite L ce s₀ xmms, stepDriver_ok ce s₀ xmms, glue_at ce hs he hst⟩
+
+/-- The step's site at clock `k`, carrying the XMM bank `cx_init` leaves at `k`. -/
+def stepSiteAt (L : Machine.Layout) (ce : Machine.Certified L step object) (s₀ : ByteEval.State) (k : Nat) :
+    Driver.Site :=
+  stepSite L ce s₀ (callExitXmms object Rt.Procs.initSymbol (initDriverOf L ce s₀)
+    [(initDriverOf L ce s₀).size, (initDriverOf L ce s₀).budget] (initDriverOf L ce s₀).initBytes k)
 
 /-- **The iteration's calls at the step's site**: from the process at `cx_init`'s call site in the
 iteration's driver state, the session model's call on the state and event (`Lang.run` of
-`linkedOf` with the step's site `stepSite`, the observation `objCallAtOf` and the session theorem
+`linkedOf` with the step's site `stepSiteAt`, the observation `objCallAtOf` and the session theorem
 use) is lifted to the process (`two_calls`, with `glue_at` for the instructions between the
 calls). -/
 theorem iteration_calls_at (ce : Machine.Certified L step object)
@@ -424,21 +434,21 @@ theorem iteration_calls_at (ce : Machine.Certified L step object)
     (hst : wordOf (initDriverOf L ce s₀).initBytes (UInt64.ofNat L.callTop) = UInt64.ofNat state ∧
       wordOf (initDriverOf L ce s₀).initBytes (UInt64.ofNat L.callTop + 8) = UInt64.ofNat event)
     (k : Nat) :
-    CallsLift ce.checked.bytes (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀))
+    CallsLift ce.checked.bytes (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ k))
       { symbol := step, params := 2, ty := some (sig, .nat) } s₀ (k + 1 + glueSteps + (k + 1)) k
-      (Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀)) (0, [state, event]) k) := by
+      (Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ k)) (0, [state, event]) k) := by
   obtain ⟨text, htext, hw, hfit⟩ := file_text ce
-  have hrun : Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀)) (0, [state, event]) k =
-      (linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀)).call
+  have hrun : Lang.run (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ k)) (0, [state, event]) k =
+      (linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ k)).call
         { symbol := step, params := 2, ty := some (sig, .nat) } [state, event] k := by
     show LinkedAt.run _ _ k = _
     simp only [LinkedAt.run, linkedOf, hroot]
     exact Sem.entryRun_exact rfl k
   rw [hrun]
   have hns : [state, event].all (· < 2 ^ 64) = true := by simp [hs, he]
-  exact two_calls (L := linkedOf object roots (initDriverOf L ce s₀) (stepSite L ce s₀))
+  exact two_calls (L := linkedOf object roots (initDriverOf L ce s₀) (stepSiteAt L ce s₀ k))
     (r := { symbol := step, params := 2, ty := some (sig, .nat) }) (g := glueSteps) htext hw hfit
-    (initDriver_ok ce s₀) (stepDriver_ok ce s₀) rfl hns hat (glue_at ce hs he hst) k
+    (initDriver_ok ce s₀) (stepDriver_ok ce s₀ _) rfl hns hat k (glue_at ce hs he hst)
 
 /-- **The iteration's calls**: `iteration_calls_at`, with the site left existential. -/
 theorem iteration_calls (ce : Machine.Certified L step object)
@@ -455,7 +465,7 @@ theorem iteration_calls (ce : Machine.Certified L step object)
       CallsLift ce.checked.bytes (linkedOf object roots (initDriverOf L ce s₀) site)
         { symbol := step, params := 2, ty := some (sig, .nat) } s₀ (k + 1 + glueSteps + (k + 1)) k
         (Lang.run (linkedOf object roots (initDriverOf L ce s₀) site) (0, [state, event]) k) :=
-  ⟨stepSite L ce s₀, initDriver_ok ce s₀, stepDriver_ok ce s₀, iteration_calls_at ce hroot hs he hat hst k⟩
+  ⟨stepSiteAt L ce s₀ k, initDriver_ok ce s₀, stepDriver_ok ce s₀ _, iteration_calls_at ce hroot hs he hat hst k⟩
 
 end
 

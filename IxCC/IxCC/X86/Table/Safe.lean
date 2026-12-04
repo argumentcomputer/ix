@@ -188,5 +188,101 @@ theorem Op.safe_ok (o : Op) (input : SemIn) (safe : (desc o).safe input = true) 
   | jmp => simp only [desc, hmn, jmpDesc] at safe ⊢; exact ⟨_, rfl⟩
   | ret => simp only [desc, hmn, retDesc] at safe ⊢; exact ⟨_, rfl⟩
   | jcc => simp only [desc, hmn, jccDesc] at safe ⊢; exact jccSem_ok _ _ safe
+  | movdqu => cases hform : o.form <;> simp only [desc, hmn, hform, movdquDesc] at safe ⊢ <;> exact ⟨_, rfl⟩
+  | movdqa => simp only [desc, hmn, movdqaDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | pxor | por | pand | paddb | paddd => simp only [desc, hmn, vecBinDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | pslld | psrld => simp only [desc, hmn, vecShift32Desc] at safe ⊢; exact ⟨_, rfl⟩
+
+/-- Every scalar row (`vecSem = none`) has exclusively non-vector slots (`slot.vec = false`). -/
+theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
+    (desc o).slots.all (fun s => !s.vec) = true := by
+  cases hmn : o.mn with
+  | add | or | and | sub | xor | cmp =>
+      cases hform : o.form <;>
+        simp [desc, hmn, hform, Table.arithDesc, Table.rmSlot, Table.regSlot, Table.immSlot]
+  | adc =>
+      cases hform : o.form <;>
+        simp [desc, hmn, hform, Table.adcDesc, Table.carryArithDesc, Table.rmSlot, Table.regSlot, Table.immSlot]
+  | sbb =>
+      cases hform : o.form <;>
+        simp [desc, hmn, hform, Table.sbbDesc, Table.carryArithDesc, Table.rmSlot, Table.regSlot, Table.immSlot]
+  | test =>
+      cases hform : o.form <;>
+        simp [desc, hmn, hform, Table.testDesc, Table.rmSlot, Table.regSlot, Table.immSlot]
+  | not => simp [desc, hmn, Table.notDesc, Table.rmSlot]
+  | neg => simp [desc, hmn, Table.negDesc, Table.rmSlot]
+  | shl | shr | sar =>
+      cases hform : o.form <;>
+        simp [desc, hmn, hform, Table.shiftDesc, Table.rmSlot, Table.immSlot]
+  | rol | ror =>
+      cases hform : o.form <;>
+        simp [desc, hmn, hform, Table.rotateDesc, Table.rmSlot, Table.immSlot]
+  | bswap => simp [desc, hmn, Table.bswapDesc, Table.regSlot]
+  | bsr => simp [desc, hmn, Table.bsrDesc, Table.regSlot, Table.rmSlot]
+  | mov =>
+      cases hform : o.form <;>
+        simp [desc, hmn, hform, Table.movDesc, Table.rmSlot, Table.regSlot, Table.immSlot]
+  | movzx => simp [desc, hmn, Table.movzxDesc, Table.regSlot, Table.rmSlot]
+  | movsx => simp [desc, hmn, Table.movsxDesc, Table.regSlot, Table.rmSlot]
+  | movsxd => simp [desc, hmn, Table.movsxdDesc, Table.regSlot, Table.rmSlot]
+  | lea => simp [desc, hmn, Table.leaDesc, Table.regSlot]
+  | imul =>
+      cases hform : o.form <;>
+        simp [desc, hmn, hform, Table.imulDesc, Table.regSlot, Table.rmSlot, Table.immSlot]
+  | mul => simp [desc, hmn, Table.umulDesc, Table.rmSlot]
+  | div => simp [desc, hmn, Table.divDesc, Table.rmSlot]
+  | setcc => simp [desc, hmn, Table.setccDesc, Table.rmSlot]
+  | cmovcc => simp [desc, hmn, Table.cmovDesc, Table.regSlot, Table.rmSlot]
+  | push => simp [desc, hmn, Table.pushDesc, Table.regSlot]
+  | pop => simp [desc, hmn, Table.popDesc, Table.regSlot]
+  | call => simp [desc, hmn, Table.callDesc, Table.relSlot]
+  | jmp =>
+      cases hw : o.w <;> cases hs : o.src <;>
+        simp [desc, hmn, hw, hs, Table.jmpDesc, Table.relSlot, Table.rel8Slot, Table.rmSlot]
+  | ret => simp [desc, hmn, Table.retDesc]
+  | jcc =>
+      cases hw : o.w <;>
+        simp [desc, hmn, hw, Table.jccDesc, Table.relSlot, Table.rel8Slot]
+  | movdqu =>
+      cases hform : o.form <;> simp [desc, hmn, hform, Table.movdquDesc] at h
+  | movdqa => simp [desc, hmn, Table.movdqaDesc] at h
+  | pxor | por | pand | paddb | paddd => simp [desc, hmn, Table.vecBinDesc] at h
+  | pslld | psrld => simp [desc, hmn, Table.vecShift32Desc] at h
+
+/-- Every vector row (`vecSem = some _`) has no stack effect. -/
+theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).vecSem = some f) :
+    (desc o).stack = .none := by
+  cases hmn : o.mn with
+  | add | or | and | sub | xor | cmp =>
+      cases hform : o.form <;> simp [desc, hmn, hform, Table.arithDesc] at h
+  | adc => cases hform : o.form <;> simp [desc, hmn, hform, Table.adcDesc, Table.carryArithDesc] at h
+  | sbb => cases hform : o.form <;> simp [desc, hmn, hform, Table.sbbDesc, Table.carryArithDesc] at h
+  | test => cases hform : o.form <;> simp [desc, hmn, hform, Table.testDesc] at h
+  | not => simp [desc, hmn, Table.notDesc] at h
+  | neg => simp [desc, hmn, Table.negDesc] at h
+  | shl | shr | sar => cases hform : o.form <;> simp [desc, hmn, hform, Table.shiftDesc] at h
+  | rol | ror => cases hform : o.form <;> simp [desc, hmn, hform, Table.rotateDesc] at h
+  | bswap => simp [desc, hmn, Table.bswapDesc] at h
+  | bsr => simp [desc, hmn, Table.bsrDesc] at h
+  | mov => cases hform : o.form <;> simp [desc, hmn, hform, Table.movDesc] at h
+  | movzx => simp [desc, hmn, Table.movzxDesc] at h
+  | movsx => simp [desc, hmn, Table.movsxDesc] at h
+  | movsxd => simp [desc, hmn, Table.movsxdDesc] at h
+  | lea => simp [desc, hmn, Table.leaDesc] at h
+  | imul => cases hform : o.form <;> simp [desc, hmn, hform, Table.imulDesc] at h
+  | mul => simp [desc, hmn, Table.umulDesc] at h
+  | div => simp [desc, hmn, Table.divDesc] at h
+  | setcc => simp [desc, hmn, Table.setccDesc] at h
+  | cmovcc => simp [desc, hmn, Table.cmovDesc] at h
+  | push => simp [desc, hmn, Table.pushDesc] at h
+  | pop => simp [desc, hmn, Table.popDesc] at h
+  | call => simp [desc, hmn, Table.callDesc] at h
+  | jmp => simp [desc, hmn, Table.jmpDesc] at h
+  | ret => simp [desc, hmn, Table.retDesc] at h
+  | jcc => simp [desc, hmn, Table.jccDesc] at h
+  | movdqu => cases hform : o.form <;> simp [desc, hmn, hform, Table.movdquDesc]
+  | movdqa => simp [desc, hmn, Table.movdqaDesc]
+  | pxor | por | pand | paddb | paddd => simp [desc, hmn, Table.vecBinDesc]
+  | pslld | psrld => simp [desc, hmn, Table.vecShift32Desc]
 
 end IxCC.X86

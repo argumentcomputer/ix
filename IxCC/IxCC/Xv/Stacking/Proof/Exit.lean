@@ -143,7 +143,7 @@ theorem pop_footprint (r : GPR) (core : Core) :
     Stream.operationReads (Encode.instructionOperation (Instr.pop r)) core = [⟨core.readReg .rsp, 8⟩] ∧
       Stream.operationWrites (Encode.instructionOperation (Instr.pop r)) core = [] := by
   simp [Instr.pop, Encode.instructionOperation, Stream.operationReads, Stream.operationWrites, Op.reads,
-    Op.writes, Op.pops, Op.pushes, slotReads, slotWrites, desc, Table.popDesc, Table.regSlot, Arg.access]
+    Op.writes, Op.pops, Op.pushes, slotReads, slotWrites, desc, Table.popDesc, Table.regSlot, Arg.accessBytes]
 
 theorem readReg_setReg' (c : Core) (r r' : GPR) (v : Word) :
     (c.setReg r v).readReg r' = if r' = r then v else c.readReg r' := by

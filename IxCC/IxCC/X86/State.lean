@@ -13,6 +13,7 @@ return slots and spill accesses.
 namespace IxCC.X86
 
 abbrev Registers := GPR → Word
+abbrev XMMRegisters := XMM → Vec128
 
 inductive AccessKind where
   | read | write
@@ -39,6 +40,15 @@ def set (registers : Registers) (register : GPR) (value : Word) : Registers :=
   fun candidate => if candidate == register then value else registers candidate
 
 end Registers
+
+namespace XMMRegisters
+
+def zero : XMMRegisters := fun _ => 0
+
+def set (xmms : XMMRegisters) (register : XMM) (value : Vec128) : XMMRegisters :=
+  fun candidate => if candidate == register then value else xmms candidate
+
+end XMMRegisters
 
 namespace Memory
 
@@ -110,6 +120,27 @@ def write64? (memory : Memory) (address value : Word) :
     Except MemoryFault Memory :=
   memory.write? .w64 address value
 
+/-- Little-endian 128-bit memory read (unaligned; two 64-bit reads). -/
+def read128 (memory : Memory) (address : Word) : Vec128 :=
+  Vec128.ofWords (memory.read64 address) (memory.read64 (address + 8))
+
+/-- Little-endian 128-bit memory write (unaligned; two 64-bit writes). -/
+def write128 (memory : Memory) (address : Word) (value : Vec128) : Memory :=
+  (memory.write64 address value.lo).write64 (address + 8) value.hi
+
+def read128? (memory : Memory) (address : Word) : Except MemoryFault Vec128 :=
+  if Memory.rangeAllowed memory.readable address 16 then
+    .ok (memory.read128 address)
+  else
+    .error { access := .read, address, bytes := 16 }
+
+def write128? (memory : Memory) (address : Word) (value : Vec128) :
+    Except MemoryFault Memory :=
+  if Memory.rangeAllowed memory.writable address 16 then
+    .ok (memory.write128 address value)
+  else
+    .error { access := .write, address, bytes := 16 }
+
 end Memory
 
 def signExtend32 (value : Imm32) : Word :=
@@ -132,18 +163,26 @@ def Width.signedValue (width : Width) (value : Word) : Int :=
 structure Core where
   registers : Registers
   memory : Memory
+  xmms : XMMRegisters := XMMRegisters.zero
 
 namespace Core
 
 def empty (stackTop : Word := 0) : Core :=
   { registers := Registers.zero.set .rsp stackTop
-    memory := Memory.flat }
+    memory := Memory.flat
+    xmms := XMMRegisters.zero }
 
 def readReg (core : Core) (register : GPR) : Word :=
   core.registers register
 
 def setReg (core : Core) (register : GPR) (value : Word) : Core :=
   { core with registers := core.registers.set register value }
+
+def readXmm (core : Core) (register : XMM) : Vec128 :=
+  core.xmms register
+
+def setXmm (core : Core) (register : XMM) (value : Vec128) : Core :=
+  { core with xmms := core.xmms.set register value }
 
 /-- Architectural low-register writes: 32-bit destinations clear their upper
 half, while 8/16-bit destinations preserve it. -/

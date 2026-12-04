@@ -190,7 +190,7 @@ unless `narrowOk` (a fused consumer, whose destination is zeroed first), no
 8- or 16-bit write-only register destination. The validator's row checks
 (`Validate.rowShapeOk`) imply all of them for allocated code. -/
 def rowShape (o : X86.Op) (bs : List (Bound Loc)) (xs : List X86.Arg) (narrowOk : Bool) : Bool :=
-  (X86.desc o).stack == .none &&
+  (X86.desc o).stack == .none && (X86.desc o).vecSem.isNone &&
     (X86.desc o).implicit.all (fun i => i.role.reads || i.width == .w32 || i.width == .w64) &&
     decide (memArgs xs ≤ 1) && distinctLocs (bs.flatMap Bound.defs) &&
     (narrowOk || !bs.any Bound.narrowOutput)
@@ -227,6 +227,13 @@ def inst (c : FnCtx) : Inst Loc → Except String (List X86.Instr)
       pure (zeroes ++ [.fused p pxs q qxs])
   | .move dst src => c.move dst src
   | .zero x => do pure [zeroReg (← gpr x)]
+  | .vec16 op dst src1 src2 => do
+      let md ← amode dst
+      let ms1 ← src1.mapM amode
+      let ms2 ← src2.mapM amode
+      match op.emitRows md ms1 ms2 with
+      | some rows => pure (rows.map fun (o, xs) => .op o xs)
+      | none => throw "vec16 operand arity mismatch"
   | .call g args rets => do
       unless Xl.conventionArgs args && Xl.conventionResults rets do
         throw "call operands are off the convention"

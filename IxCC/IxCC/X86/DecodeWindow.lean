@@ -115,17 +115,19 @@ theorem immediate_stable (kind : ImmKind) : Stable (immediate kind) := by
   stable
   all_goals exact readLE_stable _
 
-theorem rmOperand_stable (rex : Rex) (modrm : UInt8) : Stable (rmOperand rex modrm) := by
+theorem rmOperand_stable (rmXmm : Bool) (rex : Rex) (modrm : UInt8) : Stable (rmOperand rmXmm rex modrm) := by
   unfold rmOperand
   stable
   all_goals exact memory_stable _ _
 
-theorem modrmFields_stable (use : ModRMUse) (rex : Rex) (modrm : UInt8) : Stable (modrmFields use rex modrm) := by
+theorem modrmFields_stable (regXmm rmXmm : Bool) (use : ModRMUse) (rex : Rex) (modrm : UInt8) :
+    Stable (modrmFields regXmm rmXmm use rex modrm) := by
   unfold modrmFields
   stable
-  all_goals exact rmOperand_stable _ _
+  all_goals exact rmOperand_stable _ _ _
 
-theorem opcodeFields_stable (emb : Emb) (rex : Rex) (opcode : UInt8) : Stable (opcodeFields emb rex opcode) := by
+theorem opcodeFields_stable (regXmm : Bool) (emb : Emb) (rex : Rex) (opcode : UInt8) :
+    Stable (opcodeFields regXmm emb rex opcode) := by
   unfold opcodeFields
   stable
 
@@ -134,23 +136,23 @@ theorem operands_stable (o : Op) (rexByte : Option Rex) (opcode : UInt8) (prerea
   unfold operands
   stable
   all_goals first
-    | exact opcodeFields_stable _ _ _
-    | exact modrmFields_stable _ _ _
+    | exact opcodeFields_stable _ _ _ _
+    | exact modrmFields_stable _ _ _ _ _
     | exact immediate_stable _
 
-theorem body_stable (p66 : Bool) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) :
-    Stable (body p66 rexByte map opcode) := by
+theorem body_stable (lp : LegacyPrefix) (rexByte : Option Rex) (map : OpMap) (opcode : UInt8) :
+    Stable (body lp rexByte map opcode) := by
   unfold body
   stable
   all_goals exact operands_stable _ _ _ _
 
-theorem opcodeStage_stable (p66 : Bool) (rexByte : Option Rex) (first : UInt8) :
-    Stable (opcodeStage p66 rexByte first) := by
+theorem opcodeStage_stable (lp : LegacyPrefix) (rexByte : Option Rex) (first : UInt8) :
+    Stable (opcodeStage lp rexByte first) := by
   unfold opcodeStage
   stable
   all_goals exact body_stable _ _ _ _
 
-theorem rexStage_stable (p66 : Bool) (first : UInt8) : Stable (rexStage p66 first) := by
+theorem rexStage_stable (lp : LegacyPrefix) (first : UInt8) : Stable (rexStage lp first) := by
   unfold rexStage
   stable
   all_goals first | exact opcodeStage_stable _ _ _ | exact body_stable _ _ _ _

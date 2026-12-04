@@ -301,6 +301,7 @@ def StatusRel : Status → Status → Prop
 /-- The laid-out machine beside the original under mask `holes`. -/
 structure LRel (p : Program) (order : List Nat) (holes : Holes) (m m' : Machine) : Prop where
   registers : m'.core.registers = m.core.registers
+  xmms : m'.core.xmms = m.core.xmms
   readable : m'.core.memory.readable = m.core.memory.readable
   writable : m'.core.memory.writable = m.core.memory.writable
   bytes : (∀ f, m.status ≠ .trapped f) → ∀ a, ¬holes a → m'.core.memory.bytes a = m.core.memory.bytes a
@@ -482,12 +483,14 @@ theorem PC.next?_block {pc n : PC} (h : pc.next? = some n) : n.block = pc.block 
 reads (registers, permissions, tokens) are kept. -/
 theorem LRel.ofTrapped {holes : Holes} {m m' : Machine} {f f' : Trap} (hs : m.status = .trapped f)
     (hs' : m'.status = .trapped f') (registers : m'.core.registers = m.core.registers)
+    (xmms : m'.core.xmms = m.core.xmms)
     (readable : m'.core.memory.readable = m.core.memory.readable)
     (writable : m'.core.memory.writable = m.core.memory.writable)
     (pc : m'.pc = ⟨renum order m.pc.block, m.pc.offset⟩) (placed : m.pc.block.toNat ∈ order)
     (returns : FramesRel order m.returns m'.returns) (tokens : TokensAt m'.core.memory m'.returns) :
     LRel p order holes m m' where
   registers := registers
+  xmms := xmms
   readable := readable
   writable := writable
   bytes h := absurd hs (h f)
@@ -500,7 +503,7 @@ theorem LRel.ofTrapped {holes : Holes} {m m' : Machine} {f f' : Trap} (hs : m.st
 
 theorem LRel.trap {holes holes' : Holes} {m m' : Machine} (rel : LRel p order holes m m') (f f' : Trap) :
     LRel p order holes' (m.trap f) (m'.trap f') :=
-  LRel.ofTrapped rfl rfl rel.registers rel.readable rel.writable rel.pc rel.placed rel.returns rel.tokens
+  LRel.ofTrapped rfl rfl rel.registers rel.xmms rel.readable rel.writable rel.pc rel.placed rel.returns rel.tokens
 
 /-- A row's outcome on related running machines. -/
 theorem afterRow_rel {holes holes' : Holes} {m m' : Machine} (rel : LRel p order holes m m')
@@ -520,7 +523,7 @@ theorem afterRow_rel {holes holes' : Holes} {m m' : Machine} (rel : LRel p order
       | ok res' =>
           obtain ⟨c, f⟩ := res
           obtain ⟨c', f'⟩ := res'
-          obtain ⟨-, regs, mem⟩ := pair
+          obtain ⟨-, regs, xmms, mem⟩ := pair
           simp only [Machine.afterRow, Machine.advanceWith]
           rw [rel.pc, PC.next?_rename]
           cases hn : m.pc.next? with
@@ -529,6 +532,7 @@ theorem afterRow_rel {holes holes' : Holes} {m m' : Machine} (rel : LRel p order
               have hb := PC.next?_block hn
               exact {
                 registers := regs
+                xmms := xmms
                 readable := mem.readable.symm
                 writable := mem.writable.symm
                 bytes := fun _ a ha => (mem.bytes a ha).symm
@@ -587,7 +591,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
   | trapped f =>
       obtain ⟨f', hs'⟩ := rel.trapped hs
       rw [step_of_not_running _ _ _ (by simp [hs]), step_of_not_running _ _ _ (by simp [hs'])]
-      exact LRel.ofTrapped hs hs' rel.registers rel.readable rel.writable rel.pc rel.placed rel.returns rel.tokens
+      exact LRel.ofTrapped hs hs' rel.registers rel.xmms rel.readable rel.writable rel.pc rel.placed rel.returns rel.tokens
   | running =>
   have hs' := rel.running hs
   have notTrapped : ∀ f, m.status ≠ .trapped f := by simp [hs]
@@ -608,7 +612,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
           simp [holeStep, found, hi, Encode.instructionOperation]
         rw [hh]
         simp only [linInstr, executeInstr]
-        refine afterRow_rel rel hs (exec_pair regs mem o args {} safe) ?_
+        refine afterRow_rel rel hs (exec_pair regs rel.xmms mem o args {} safe) ?_
         intro c f h
         exact TokensAt.exec rel.tokens h (OperationSafe.transfer safe regs rel.returns).2
     | fused producer pargs consumer cargs =>
@@ -617,7 +621,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
           simp [holeStep, found, hi]
         rw [hh]
         simp only [linInstr, executeInstr]
-        have pair := exec_pair regs mem producer pargs {} safe.1
+        have pair := exec_pair regs rel.xmms mem producer pargs {} safe.1
         rw [nextHoles_flagsOnly only] at pair
         cases hx : producer.exec pargs m.core {} with
         | error e =>
@@ -633,12 +637,12 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
                 obtain ⟨c, fl⟩ := res
                 obtain ⟨c', fl'⟩ := res'
                 simp only [hx, hx', ExecPair] at pair
-                obtain ⟨hfl, -, -⟩ := pair
+                obtain ⟨hfl, -, -, -⟩ := pair
                 subst fl'
                 have hc := exec_flagsOnly only hx
                 have hc' := exec_flagsOnly only hx'
                 subst hc hc'
-                refine afterRow_rel rel hs (exec_pair regs mem consumer cargs fl safe.2) ?_
+                refine afterRow_rel rel hs (exec_pair regs rel.xmms mem consumer cargs fl safe.2) ?_
                 intro c₁ f₁ h
                 exact TokensAt.exec rel.tokens h (OperationSafe.transfer safe.2 regs rel.returns).2
     | unwind source =>
@@ -646,7 +650,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
           simp [holeStep, found, hi, Encode.instructionOperation]
         rw [hh]
         simp only [linInstr, executeInstr]
-        have pair := exec_pair regs mem unwindRow [.reg .rsp, .mem source] {} safe
+        have pair := exec_pair regs rel.xmms mem unwindRow [.reg .rsp, .mem source] {} safe
         have safe' := OperationSafe.transfer safe regs rel.returns
         cases hx : unwindRow.exec [.reg .rsp, .mem source] m.core {} with
         | error e =>
@@ -662,7 +666,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
                 obtain ⟨c, fl⟩ := res
                 obtain ⟨c', fl'⟩ := res'
                 simp only [hx, hx', ExecPair] at pair
-                obtain ⟨-, regs₁, mem₁⟩ := pair
+                obtain ⟨-, regs₁, xmms₁, mem₁⟩ := pair
                 have tokens₁ := TokensAt.exec rel.tokens hx' safe'.2
                 have sp : c'.readReg .rsp = c.readReg .rsp := by simp [Core.readReg, regs₁]
                 simp only
@@ -676,12 +680,13 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
                   rw [rel.pc, PC.next?_rename]
                   cases hn : m.pc.next? with
                   | none =>
-                      exact LRel.ofTrapped rfl rfl rel.registers rel.readable rel.writable rel.pc rel.placed hrest
+                      exact LRel.ofTrapped rfl rfl rel.registers rel.xmms rel.readable rel.writable rel.pc rel.placed hrest
                         (rel.tokens.suffix suffix')
                   | some n =>
                       have hb := PC.next?_block hn
                       exact {
                         registers := regs₁
+                        xmms := xmms₁
                         readable := mem₁.readable.symm
                         writable := mem₁.writable.symm
                         bytes := fun _ a ha => (mem₁.bytes a ha).symm
@@ -716,6 +721,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
             dsimp only
             exact {
               registers := by simp [Core.setReg, regs]
+              xmms := rel.xmms
               readable := by simp [rel.readable]
               writable := by simp [rel.writable]
               bytes := fun _ a ha => by
@@ -776,6 +782,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
             simp only [hr']
             exact {
               registers := regs
+              xmms := rel.xmms
               readable := rel.readable
               writable := rel.writable
               bytes := fun _ => rel.bytes notTrapped
@@ -801,6 +808,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
               hread, hread', hmatch, hmatch', Bool.not_true]
             exact {
               registers := by simp [Core.setReg, regs]
+              xmms := rel.xmms
               readable := rel.readable
               writable := rel.writable
               bytes := fun _ => rel.bytes notTrapped
@@ -818,7 +826,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
         obtain ⟨c', yes', no', reach', he, choice⟩ := linTerm_branch (renum order) i producer args c yes no reach
         rw [he]
         simp only [executeTerminator]
-        have pair := exec_pair regs mem producer args {} tsafe
+        have pair := exec_pair regs rel.xmms mem producer args {} tsafe
         have safe' := OperationSafe.transfer tsafe regs rel.returns
         cases hx : producer.exec args m.core {} with
         | error e =>
@@ -834,7 +842,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
                 obtain ⟨c₁, fl⟩ := res
                 obtain ⟨c₁', fl'⟩ := res'
                 simp only [hx, hx', ExecPair] at pair
-                obtain ⟨hfl, regs₁, mem₁⟩ := pair
+                obtain ⟨hfl, regs₁, xmms₁, mem₁⟩ := pair
                 subst fl'
                 have tokens₁ := TokensAt.exec rel.tokens hx' safe'.2
                 simp only
@@ -846,6 +854,7 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
                     goto_valid (c := cq) (by rw [hq]; exact setup.hasBlock placedT)]
                   exact {
                     registers := regs₁
+                    xmms := xmms₁
                     readable := mem₁.readable.symm
                     writable := mem₁.writable.symm
                     bytes := fun _ a ha => (mem₁.bytes a ha).symm
@@ -901,6 +910,7 @@ theorem lin_initial {cp cq : Checked} (hp : cp.program = p) (hq : cq.program = q
     (entry : p.entry.toNat ∈ order) (core : Core) (holes : Holes) :
     LRel p order holes (Machine.initial cp core) (Machine.initial cq core) where
   registers := rfl
+  xmms := rfl
   readable := rfl
   writable := rfl
   bytes _ _ _ := rfl

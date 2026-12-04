@@ -45,6 +45,29 @@ def registerOrder : Array GPR :=
   #[.rax, .rcx, .rdx, .rbx, .rsp, .rbp, .rsi, .rdi,
     .r8, .r9, .r10, .r11, .r12, .r13, .r14, .r15]
 
+def xmmOrder : Array XMM :=
+  #[.xmm0, .xmm1, .xmm2, .xmm3, .xmm4, .xmm5, .xmm6, .xmm7,
+    .xmm8, .xmm9, .xmm10, .xmm11, .xmm12, .xmm13, .xmm14, .xmm15]
+
+/-- Deterministic initial XMM word matching `xmm_word` in `hw_diff_harness.c`. -/
+def xmmWord (seed : Word) (r half : Nat) : Word :=
+  if seed % 3 == 0 then
+    if r == 0 then if half == 0 then 0x00017f80feff00ff else 0xffffffff80000000
+    else if r == 1 then if half == 0 then 0x0101010101010101 else 0x0000000180000000
+    else
+      let x := seed ^^^ (UInt64.ofNat (r * 2 + half + 1) * 0x9e3779b97f4a7c15)
+      let x := x ^^^ (x >>> 29)
+      let x := x * 0xbf58476d1ce4e5b9
+      x ^^^ (x >>> 32)
+  else
+    let x := seed ^^^ (UInt64.ofNat (r * 2 + half + 1) * 0x9e3779b97f4a7c15)
+    let x := x ^^^ (x >>> 29)
+    let x := x * 0xbf58476d1ce4e5b9
+    x ^^^ (x >>> 32)
+
+def xmmInit (seed : Word) (r : Nat) : Vec128 :=
+  Vec128.ofWords (xmmWord seed r 0) (xmmWord seed r 1)
+
 structure Case where
   id : String
   code : ByteArray
@@ -68,6 +91,10 @@ def Case.initial (c : Case) : ByteEval.State :=
         match registerOrder.findIdx? (· == register) with
         | some i => c.registers[i]!
         | none => 0
+      xmms := fun register =>
+        match xmmOrder.findIdx? (· == register) with
+        | some i => xmmInit c.seed i
+        | none => 0
       memory := {
         bytes := pattern c.seed
         readable := mapped
@@ -77,11 +104,12 @@ def Case.initial (c : Case) : ByteEval.State :=
       carry := some (bit c.flags 0), zero := some (bit c.flags 6),
       sign := some (bit c.flags 7), overflow := some (bit c.flags 11) } }
 
-/-- Observations: exit, registers, the four modeled flags, and changed
+/-- Observations: exit, registers, XMM registers, the four modeled flags, and changed
 bytes (address, value). -/
 structure Observed where
   exit : Nat
   registers : Array Word
+  xmms : Array Vec128
   flags : ByteEval.Flags
   changed : Array (Word × UInt8)
 
@@ -118,6 +146,7 @@ def model (c : Case) : Except String Outcome := do
         pure (.observed {
           exit := if state.rip == takenAddress then 1 else 0
           registers := registerOrder.map state.core.readReg
+          xmms := xmmOrder.map state.core.readXmm
           flags := state.flags
           changed })
       else if state.rip < testAddress || finish < state.rip then
@@ -131,7 +160,7 @@ def model (c : Case) : Except String Outcome := do
   loop 32 c.initial
 
 /-- What the harness reports: a signal number, or the observations. -/
-abbrev Native := Except Nat (Nat × Array Word × Word × Array (Word × UInt8))
+abbrev Native := Except Nat (Nat × Array Word × Array Vec128 × Word × Array (Word × UInt8))
 
 /-- Parse one harness output line. -/
 def parseNative (line : String) : Except String (String × Native) := do
@@ -144,10 +173,13 @@ def parseNative (line : String) : Except String (String × Native) := do
       return bytes.data.foldl (fun acc b => (acc <<< 8) ||| b.toUInt64) 0
     let registers ← (rest.take 16).mapM hex
     let flags ← hex (rest.getD 16 "0")
-    let changed ← (rest.drop 18).mapM fun pair => do
+    let xmmWords ← ((rest.drop 17).take 32).mapM hex
+    let xmms := (Array.range 16).map fun i =>
+      Vec128.ofWords (xmmWords.getD (2 * i) 0) (xmmWords.getD (2 * i + 1) 0)
+    let changed ← (rest.drop 50).mapM fun pair => do
       let [address, value] := pair.splitOn "=" | throw s!"bad byte {pair}"
       return (← hex address, (← hex value).toUInt8)
-    return (id, .ok (exit.toNat!, registers.toArray, flags, changed.toArray))
+    return (id, .ok (exit.toNat!, registers.toArray, xmms, flags, changed.toArray))
   | _ => throw s!"unparsed harness line: {line}"
 
 /-- Compare one case; the result is the list of differences. -/
@@ -158,12 +190,15 @@ def compare (c : Case) (native : Native) : Except String (List String) := do
     return if kind.signals.contains signal then [] else [s!"model {repr kind} fault, processor signal {signal}"]
   | .fault kind, .ok _ => return [s!"model {repr kind} fault, processor does not fault"]
   | .observed _, .error signal => return [s!"processor signal {signal}, model does not fault"]
-  | .observed m, .ok (exit, registers, flags, changed) =>
+  | .observed m, .ok (exit, registers, xmms, flags, changed) =>
     let mut errors := []
     if m.exit != exit then errors := s!"exit model {m.exit} native {exit}" :: errors
     for i in [:16] do
       if m.registers[i]! != registers[i]! then
         errors := s!"{repr registerOrder[i]!}: model {hexNat m.registers[i]!.toNat} native {hexNat registers[i]!.toNat}" :: errors
+    for i in [:16] do
+      if m.xmms[i]! != xmms[i]! then
+        errors := s!"{repr xmmOrder[i]!}: model {hexNat m.xmms[i]!.hi.toNat}_{hexNat m.xmms[i]!.lo.toNat} native {hexNat xmms[i]!.hi.toNat}_{hexNat xmms[i]!.lo.toNat}" :: errors
     let check (label : String) (value : Option Bool) (index : Nat) : List String :=
       match value with
       | some v => if v != bit flags index then [s!"flag {label}: model {v}"] else []
@@ -287,6 +322,7 @@ def slotChoices (slot : Slot) : Array Arg :=
   slot.kinds.foldl (init := #[]) fun out kind =>
     out ++ match kind with
       | .reg => registerChoices.map Arg.reg
+      | .xmm => xmmOrder.map Arg.xmm
       | .mem => addresses.map Arg.mem
       | kind => (immediates kind).map Arg.imm
 
@@ -424,6 +460,14 @@ def cases : Array Case := Id.run do
             then (registersFor n).set! (registerIndex .rcx) (count ||| (next n.toUInt64 <<< 8))
             else registersFor n
           out := out.push (rowCase (rowName o ++ s!"-count{count}") n o args registers)
+  -- Packed SSE2 shifts (`pslld`/`psrld`): saturating counts `0..255` across low & extended XMM regs.
+  for o in Op.rows.filter fun o => o.mn == .pslld || o.mn == .psrld do
+    for count in ([0, 1, 2, 7, 8, 15, 16, 31, 32, 33, 63, 127, 128, 255] : List Word) do
+      for target in ([.xmm .xmm0, .xmm .xmm1, .xmm .xmm7, .xmm .xmm8, .xmm .xmm15] : List Arg) do
+        let args := [target, .imm (ImmKind.imm8.norm count)]
+        if o.argsOk args then
+          n := n + 1
+          out := out.push (rowCase (rowName o ++ s!"-count{count}") n o args (registersFor n))
   -- Division: zero divisors, quotient overflow and in-range quotients (#DE
   -- is SIGFPE), with the divisor in rax, rdx or elsewhere, or in memory.
   for o in Op.rows.filter (·.mn == .div) do
@@ -593,8 +637,10 @@ each (so lengths and boundaries agree), each row's `desc` mnemonic, and no
 invalid encodings. -/
 
 /-- LLVM prints a relative branch's rel32/rel8 field as a zero fixup, so control
-rows compare their length and opcode bytes; every other row compares all
-its bytes. -/
+rows compare their length and opcode bytes; `66 90` (`Op.nop2`) is lifted by
+`llvm-mc` to `X86::NOOP` and re-encoded as `[0x90]` while consuming both bytes
+(the trailing `ud2` separator still checks the 2-byte boundary); every other
+row compares all its bytes. -/
 def sameEncoding (operation : Decode.Operation) (bytes llvmBytes : List UInt8) : Bool :=
   match operation with
   | .op o _ =>
@@ -602,6 +648,8 @@ def sameEncoding (operation : Decode.Operation) (bytes llvmBytes : List UInt8) :
         bytes.length == llvmBytes.length && bytes.take (bytes.length - 4) == llvmBytes.take (bytes.length - 4)
       else if (o.mn == .jmp || match o.mn with | .jcc _ => true | _ => false) && o.w == .w8 then
         bytes.length == llvmBytes.length && bytes.take (bytes.length - 1) == llvmBytes.take (bytes.length - 1)
+      else if o == Op.nop2 then
+        bytes == [0x66, 0x90] && llvmBytes == [0x90]
       else bytes == llvmBytes
 
 /-- The mnemonic LLVM prints for a decoded row. -/

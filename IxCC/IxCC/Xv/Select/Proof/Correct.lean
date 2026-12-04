@@ -1,4 +1,5 @@
 import IxCC.Xv.Select.Proof.XvSteps
+import IxCC.Xv.Select.Proof.Vec16
 import IxCC.Lir.Proof.Relabel
 import IxCC.Xv.Validate.Proof.Diagram
 import IxCC.Xv.Validate.Proof.Fuel
@@ -688,13 +689,17 @@ on every input and at every clock, the selected program's outcome is the
 Lir program's unless that is stuck, timeouts included. -/
 theorem eval_eq {p : Lir.Program} {q : VProgram} (h : select p = .ok q) {k : Nat} {args : List Word}
     {mem : X86.Memory} {ctx : Word} (hk : Lir.eval p k args mem ctx ≠ .stuck) :
-    Xv.eval q k args mem ctx = Lir.eval p k args mem ctx :=
-  prog_eval_eq (select_spec h) hk
+    Xv.eval q k args mem ctx = Lir.eval p k args mem ctx := by
+  obtain ⟨q₀, rfl, hps⟩ := select_spec h
+  have h1 := prog_eval_eq hps hk
+  exact (Proof.Vec16.optProgram_eval_eq q₀ (h1 ▸ hk)).trans h1
 
 /-- A clocked simulation with the identity clock map and equal values. -/
 theorem sim {p : Lir.Program} {q : VProgram} (h : select p = .ok q) (args : List Word) (mem : X86.Memory)
-    (ctx : Word) : Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) :=
-  prog_sim (select_spec h) args mem ctx
+    (ctx : Word) : Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) := by
+  obtain ⟨q₀, rfl, hps⟩ := select_spec h
+  exact (prog_sim hps args mem ctx).comp (Lir.eval_mono p args mem ctx) (Xv.eval_mono q₀ args mem ctx)
+    (Proof.Vec16.optProgram_sim q₀ args mem ctx)
 
 /-- **`Select.correct`**: a selected program refines its Lir program. On
 every input, each behaviour of the Lir program other than a stuck one (a
@@ -715,13 +720,17 @@ theorem tsim {Env E : Type} {p : Lir.Program} {q : VProgram} (h : select p = .ok
 /-- `Select.run` (with the firing statistics) is correct per clock. -/
 theorem run_eval_eq {p : Lir.Program} {q : VProgram} {fired : Std.TreeMap String Nat compare}
     (h : run p = .ok (q, fired)) {k : Nat} {args : List Word} {mem : X86.Memory} {ctx : Word}
-    (hk : Lir.eval p k args mem ctx ≠ .stuck) : Xv.eval q k args mem ctx = Lir.eval p k args mem ctx :=
-  prog_eval_eq (run_spec h) hk
+    (hk : Lir.eval p k args mem ctx ≠ .stuck) : Xv.eval q k args mem ctx = Lir.eval p k args mem ctx := by
+  obtain ⟨q₀, rfl, hps⟩ := run_spec h
+  have h1 := prog_eval_eq hps hk
+  exact (Proof.Vec16.optProgram_eval_eq q₀ (h1 ▸ hk)).trans h1
 
 theorem run_sim {p : Lir.Program} {q : VProgram} {fired : Std.TreeMap String Nat compare}
     (h : run p = .ok (q, fired)) (args : List Word) (mem : X86.Memory) (ctx : Word) :
-    Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) :=
-  prog_sim (run_spec h) args mem ctx
+    Sem.Sim Eq id (fun k => Lir.eval p k args mem ctx) (fun k => Xv.eval q k args mem ctx) := by
+  obtain ⟨q₀, rfl, hps⟩ := run_spec h
+  exact (prog_sim hps args mem ctx).comp (Lir.eval_mono p args mem ctx) (Xv.eval_mono q₀ args mem ctx)
+    (Proof.Vec16.optProgram_sim q₀ args mem ctx)
 
 /-- `Select.run` refines its Lir program. -/
 theorem run_correct {p : Lir.Program} {q : VProgram} {fired : Std.TreeMap String Nat compare}

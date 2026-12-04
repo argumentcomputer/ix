@@ -16,9 +16,11 @@ namespace IxCC.X86
 
 namespace Table
 
-def rmSlot (width : Width) (role : Role) : Slot := ⟨[.reg, .mem], width, role⟩
-def regSlot (width : Width) (role : Role) : Slot := ⟨[.reg], width, role⟩
-def immSlot (kind : ArgKind) (width : Width) : Slot := ⟨[kind], width, .read⟩
+def rmSlot (width : Width) (role : Role) : Slot := ⟨[.reg, .mem], width, role, false⟩
+def regSlot (width : Width) (role : Role) : Slot := ⟨[.reg], width, role, false⟩
+def immSlot (kind : ArgKind) (width : Width) : Slot := ⟨[kind], width, .read, false⟩
+def xmmSlot (role : Role) : Slot := ⟨[.xmm], .w64, role, true⟩
+def mem128Slot (role : Role) : Slot := ⟨[.mem], .w64, role, true⟩
 
 def ImmKind.argKind : ImmKind → ArgKind
   | .imm8 => .imm8
@@ -42,7 +44,7 @@ def moveImm : Width → ImmKind
 
 /-- Operand-size prefix and REX.W from the width. -/
 def sized (width : Width) (enc : EncDesc) : EncDesc :=
-  { enc with p66 := width == .w16, rexW := width == .w64 }
+  { enc with lprefix := if width == .w16 then .p66 else .none, rexW := width == .w64 }
 
 /-! ## Semantic functions -/
 
@@ -447,7 +449,7 @@ def bswapDesc (width : Width) : OpDesc :=
 
 /-- `lea r, m` (8D); the memory slot contributes its address. -/
 def leaDesc (width : Width) : OpDesc :=
-  { slots := [regSlot width .write, ⟨[.mem], width, .address⟩]
+  { slots := [regSlot width .write, ⟨[.mem], width, .address, false⟩]
     sem := moveSem
     enc := sized width { opcode := 0x8d, modrm := .reg }
     mnemonic := "lea" }
@@ -596,8 +598,8 @@ def popDesc : OpDesc :=
     enc := { opcode := 0x58, emb := .regLow3 }
     mnemonic := "pop" }
 
-def relSlot : Slot := ⟨[.rel32], .w64, .read⟩
-def rel8Slot : Slot := ⟨[.imm8], .w64, .read⟩
+def relSlot : Slot := ⟨[.rel32], .w64, .read, false⟩
+def rel8Slot : Slot := ⟨[.imm8], .w64, .read, false⟩
 
 def callDesc : OpDesc :=
   { slots := [relSlot]
@@ -619,8 +621,8 @@ def jmpDesc (width src : Width) : OpDesc :=
     sem := controlSem
     enc := match width, src with
       | .w8, _ => { opcode := 0xeb, imm := .imm8 }
-      | .w16, .w16 => { p66 := true, map := .x0F, opcode := 0x1f, modrm := .digit 0 }
-      | .w16, _ => { p66 := true, opcode := 0x90 }
+      | .w16, .w16 => { lprefix := .p66, map := .x0F, opcode := 0x1f, modrm := .digit 0 }
+      | .w16, _ => { lprefix := .p66, opcode := 0x90 }
       | .w32, _ => { map := .x0F, opcode := 0x1f, modrm := .digit 0 }
       | .w64, _ => { opcode := 0xe9, imm := .imm32 }
     mnemonic := match width with
@@ -691,6 +693,112 @@ def cmovDesc (condition : Condition) (width : Width) : OpDesc :=
     enc := sized width { map := .x0F, opcode := 0x40 + condition.code, modrm := .reg }
     mnemonic := "cmov" ++ condition.suffix }
 
+/-! ## Baseline SSE2 (`x86-64-v1`) vector rows -/
+
+/-- Extract byte `i` (`0..15`) from a 128-bit little-endian vector. -/
+def vecByte (v : Vec128) (i : Nat) : UInt8 :=
+  UInt8.ofNat ((v >>> (8 * i)).toNat)
+
+/-- Extract 32-bit lane `i` (`0..3`) from a 128-bit little-endian vector. -/
+def vecLane32 (v : Vec128) (i : Nat) : UInt32 :=
+  UInt32.ofNat ((v >>> (32 * i)).toNat)
+
+/-- Assemble 4 little-endian 32-bit lanes into `Vec128`. -/
+def pack4U32 (l0 l1 l2 l3 : UInt32) : Vec128 :=
+  BitVec.ofNat 128
+    (l0.toNat + l1.toNat * 2 ^ 32 + l2.toNat * 2 ^ 64 + l3.toNat * 2 ^ 96)
+
+/-- Packed 16×`u8` wrapping addition (`PADDB`). -/
+def vecAdd8 (a b : Vec128) : Vec128 :=
+  let rec go : Nat → Nat → Nat
+    | 0, acc => acc
+    | k + 1, acc => go k (acc * 256 + (vecByte a k + vecByte b k).toNat)
+  BitVec.ofNat 128 (go 16 0)
+
+/-- Packed 4×`u32` wrapping addition (`PADDD`). -/
+def vecAdd32 (a b : Vec128) : Vec128 :=
+  pack4U32
+    (vecLane32 a 0 + vecLane32 b 0)
+    (vecLane32 a 1 + vecLane32 b 1)
+    (vecLane32 a 2 + vecLane32 b 2)
+    (vecLane32 a 3 + vecLane32 b 3)
+
+/-- Packed 4×`u32` logical left shift by unsigned `imm8` (`PSLLD`, saturating: `c ≥ 32 → 0`). -/
+def vecShl32 (a : Vec128) (imm : Word) : Vec128 :=
+  let c := imm.toUInt8.toNat
+  if 32 ≤ c then 0
+  else
+    let s := UInt32.ofNat c
+    pack4U32
+      (vecLane32 a 0 <<< s)
+      (vecLane32 a 1 <<< s)
+      (vecLane32 a 2 <<< s)
+      (vecLane32 a 3 <<< s)
+
+/-- Packed 4×`u32` logical right shift by unsigned `imm8` (`PSRLD`, saturating: `c ≥ 32 → 0`). -/
+def vecShr32 (a : Vec128) (imm : Word) : Vec128 :=
+  let c := imm.toUInt8.toNat
+  if 32 ≤ c then 0
+  else
+    let s := UInt32.ofNat c
+    pack4U32
+      (vecLane32 a 0 >>> s)
+      (vecLane32 a 1 >>> s)
+      (vecLane32 a 2 >>> s)
+      (vecLane32 a 3 >>> s)
+
+def vecMoveSem : List RegVal → List RegVal
+  | [.vec v] => [.vec v]
+  | _ => []
+
+def vecBinSem (f : Vec128 → Vec128 → Vec128) : List RegVal → List RegVal
+  | [.vec a, .vec b] => [.vec (f a b)]
+  | _ => []
+
+def vecShiftSem (f : Vec128 → Word → Vec128) : List RegVal → List RegVal
+  | [.vec a, .word imm] => [.vec (f a imm)]
+  | _ => []
+
+/-- Unaligned 128-bit load (`F3 0F 6F /r`) and store (`F3 0F 7F /r`). Zero
+alignment fault preconditions on x86-64. -/
+def movdquDesc : OpEn → OpDesc
+  | .RM =>
+      { slots := [xmmSlot .write, mem128Slot .read]
+        sem := controlSem
+        vecSem := some vecMoveSem
+        enc := { lprefix := .pF3, map := .x0F, opcode := 0x6f, modrm := .reg }
+        mnemonic := "movdqu" }
+  | _ =>
+      { slots := [mem128Slot .write, xmmSlot .read]
+        sem := controlSem
+        vecSem := some vecMoveSem
+        enc := { lprefix := .pF3, map := .x0F, opcode := 0x7f, modrm := .reg }
+        mnemonic := "movdqu" }
+
+/-- Register-only 128-bit XMM copy (`66 0F 6F /r`). -/
+def movdqaDesc : OpDesc :=
+  { slots := [xmmSlot .write, xmmSlot .read]
+    sem := controlSem
+    vecSem := some vecMoveSem
+    enc := { lprefix := .p66, map := .x0F, opcode := 0x6f, modrm := .reg }
+    mnemonic := "movdqa" }
+
+/-- Register-only 128-bit binary SSE2 op (`66 0F <op> /r`). -/
+def vecBinDesc (opcode : UInt8) (name : String) (f : Vec128 → Vec128 → Vec128) : OpDesc :=
+  { slots := [xmmSlot .readWrite, xmmSlot .read]
+    sem := controlSem
+    vecSem := some (vecBinSem f)
+    enc := { lprefix := .p66, map := .x0F, opcode, modrm := .reg }
+    mnemonic := name }
+
+/-- Register-only packed 4×`u32` immediate shift (`66 0F 72 /d ib`). -/
+def vecShift32Desc (digit : Nat) (name : String) (f : Vec128 → Word → Vec128) : OpDesc :=
+  { slots := [xmmSlot .readWrite, immSlot .imm8 .w8]
+    sem := controlSem
+    vecSem := some (vecShiftSem f)
+    enc := { lprefix := .p66, map := .x0F, opcode := 0x72, modrm := .digit digit, imm := .imm8 }
+    mnemonic := name }
+
 end Table
 
 
@@ -732,6 +840,15 @@ def desc (o : Op) : OpDesc :=
   | .jmp => jmpDesc o.w o.src
   | .jcc condition => jccDesc condition o.w
   | .ret => retDesc
+  | .movdqu => movdquDesc o.form
+  | .movdqa => movdqaDesc
+  | .pxor => vecBinDesc 0xef "pxor" (· ^^^ ·)
+  | .por => vecBinDesc 0xeb "por" (· ||| ·)
+  | .pand => vecBinDesc 0xdb "pand" (· &&& ·)
+  | .paddb => vecBinDesc 0xfc "paddb" vecAdd8
+  | .paddd => vecBinDesc 0xfe "paddd" vecAdd32
+  | .pslld => vecShift32Desc 6 "pslld" vecShl32
+  | .psrld => vecShift32Desc 2 "psrld" vecShr32
 
 def Condition.all : List Condition :=
   [.eq, .ne, .unsignedLt, .unsignedLe, .unsignedGt, .unsignedGe,
@@ -788,7 +905,29 @@ def Op.rows : List Op :=
   Condition.all.map (fun condition => { mn := .jcc condition, w := .w8, form := .D32 }) ++
   [{ mn := .jmp, w := .w16, form := .D32, src := .w8 },
     { mn := .jmp, w := .w32, form := .D32 },
-    { mn := .jmp, w := .w16, form := .D32 }]
+    { mn := .jmp, w := .w16, form := .D32 },
+    { mn := .movdqu, w := .w64, form := .RM },
+    { mn := .movdqu, w := .w64, form := .MR },
+    { mn := .movdqa, w := .w64, form := .RM },
+    { mn := .pxor, w := .w64, form := .RM },
+    { mn := .por, w := .w64, form := .RM },
+    { mn := .pand, w := .w64, form := .RM },
+    { mn := .paddb, w := .w64, form := .RM },
+    { mn := .paddd, w := .w64, form := .RM },
+    { mn := .pslld, w := .w64, form := .MI8 },
+    { mn := .psrld, w := .w64, form := .MI8 }]
+
+/-- Baseline SSE2 rows selected by name. -/
+def Op.movdquLoad : Op := { mn := .movdqu, w := .w64, form := .RM }
+def Op.movdquStore : Op := { mn := .movdqu, w := .w64, form := .MR }
+def Op.movdqaRR : Op := { mn := .movdqa, w := .w64, form := .RM }
+def Op.pxorRR : Op := { mn := .pxor, w := .w64, form := .RM }
+def Op.porRR : Op := { mn := .por, w := .w64, form := .RM }
+def Op.pandRR : Op := { mn := .pand, w := .w64, form := .RM }
+def Op.paddbRR : Op := { mn := .paddb, w := .w64, form := .RM }
+def Op.padddRR : Op := { mn := .paddd, w := .w64, form := .RM }
+def Op.pslldMI8 : Op := { mn := .pslld, w := .w64, form := .MI8 }
+def Op.psrldMI8 : Op := { mn := .psrld, w := .w64, form := .MI8 }
 
 /-- Control rows. -/
 def Op.callRel32 : Op := { mn := .call, w := .w64, form := .D32 }
@@ -832,5 +971,19 @@ def slotsAccept : List Slot → List Arg → Bool
 /-- The operands have the row's slot kinds, with canonical immediates and
 addresses. -/
 def Op.argsOk (o : Op) (args : List Arg) : Bool := slotsAccept (desc o).slots args
+
+/-- Whether a row's ModRM.reg / opcode-embedded register operand is an XMM register. -/
+def Op.regIsXmm (o : Op) : Bool :=
+  match o.form, (desc o).slots with
+  | .MR, [_, reg] => reg.isXmm
+  | .RM, [reg, _] | .OI, [reg, _] | .O, [reg] | .RMI, [reg, _, _] | .RMI8, [reg, _, _] => reg.isXmm
+  | _, _ => false
+
+/-- Whether a row's ModRM.rm register operand (when mod = 3) is an XMM register. -/
+def Op.rmIsXmm (o : Op) : Bool :=
+  match o.form, (desc o).slots with
+  | .RM, [_, rm] | .RMI, [_, rm, _] | .RMI8, [_, rm, _] => rm.isXmm
+  | .MR, [rm, _] | .MI, [rm, _] | .MI8, [rm, _] | .M, [rm] | .MC, [rm] | .D32, [rm] => rm.isXmm
+  | _, _ => false
 
 end IxCC.X86

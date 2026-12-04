@@ -216,6 +216,19 @@ def execBound (parts : List (X86.Op × List (Bound Loc))) (regs : Regs) (fr : Fr
   let (regs', fr') ← (bs.flatMap (Bound.readback place)).foldlM (init := (regs, fr)) (writeBack core)
   return (regs', fr', core.memory, flags)
 
+/-- Evaluate an Xl addressing mode: address registers must be non-reserved GPRs. -/
+def evalAmode (regs : Regs) (ctx : Word) (a : Amode Loc) : Option Word := do
+  let base ← match a.base with
+    | none => some 0
+    | some .ctx => some ctx
+    | some (.r (.reg r)) => if reserved r then none else regs.get r
+    | some (.r _) => none
+  let index ← match a.index with
+    | none => some 0
+    | some (.reg r, s) => if reserved r then none else (· * s.word) <$> regs.get r
+    | some (_, _) => none
+  some (base + index + X86.signExtend32 a.disp.toUInt32)
+
 def execInst (regs : Regs) (fr : Frame) (mem : X86.Memory) (ctx : Word) :
     Inst Loc → Option (Regs × Frame × X86.Memory)
   | .op o defs args => do
@@ -236,6 +249,12 @@ def execInst (regs : Regs) (fr : Frame) (mem : X86.Memory) (ctx : Word) :
       let (core, _) ← execRows [(zeroRow, [.reg r, .reg r])]
         { registers := fun q => (regs.get q).getD 0, memory := mem }
       pure (regs.set r (some (core.readReg r)), fr, core.memory)
+  | .vec16 op dst src1 src2 => do
+      let d ← evalAmode regs ctx dst
+      let s1 ← src1.mapM (evalAmode regs ctx)
+      let s2 ← src2.mapM (evalAmode regs ctx)
+      let mem' ← op.eval mem d s1 s2
+      pure (regs, fr, mem')
   | .call .. => none
 
 /-! ## Steps -/

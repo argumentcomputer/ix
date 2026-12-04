@@ -171,7 +171,7 @@ theorem execRow_eq (o : X86.Op) (args : List X86.Arg) (core : X86.Core) (flags :
 /-- One part, run on two cores whose operands correspond. -/
 theorem part_corr {val : α → Word} {g : α → GPR} {ap : APart α} {args₁ args₂ : List X86.Arg}
     {c₁ c₂ c₁' : X86.Core} {fl fl' : X86.ByteEval.Flags}
-    (hs : PartShape ap) (hstack : (X86.desc ap.1).stack = .none)
+    (hs : PartShape ap) (hstack : (X86.desc ap.1).stack = .none) (hvec : (X86.desc ap.1).vecSem = none)
     (hwide : ∀ i ∈ (X86.desc ap.1).implicit, i.role.reads = true ∨ Wide i.width)
     (ha₁ : ∀ b ∈ ap.2, b.Assigned) (ha₂ : ∀ b ∈ ap.2, (b.reassign g).Assigned)
     (hargs₁ : slotArgs some some (ap.2.map (Bound.map Prod.snd)) = some args₁)
@@ -286,7 +286,7 @@ theorem part_corr {val : α → Word} {g : α → GPR} {ap : APart α} {args₁ 
   | ok r =>
     simp only [hx, Option.some.injEq] at h
     subst h
-    obtain ⟨c₂', hx₂, hm', hwc, himpw, hfr₁, hfr₂⟩ := op_exec_corr hstack hmem hcorr himp
+    obtain ⟨c₂', hx₂, hm', hwc, himpw, hfr₁, hfr₂⟩ := op_exec_corr hstack hvec hmem hcorr himp
       (hrw₁ ▸ hw₁) (hrw₂ ▸ hw₂) hx
     refine ⟨c₂', by rw [hx₂], hm', ?_, fun r hr => hfr₁ r (hrw₁ ▸ hr), fun r hr => hfr₂ r (hrw₂ ▸ hr)⟩
     intro q hq

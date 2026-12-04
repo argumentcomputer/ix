@@ -79,8 +79,15 @@ theorem selectFuncs_conv {stats : Bool} :
 /-- Selection keeps each function's convention and parameters. -/
 theorem select_func {p : Lir.Program} {q : VProgram} (h : Select.select p = .ok q) {g : Lir.FunId} {f : Lir.Func}
     (hf : p.funcs[g]? = some f) : ∃ vf, q.funcs[g]? = some vf ∧ vf.conv = f.conv ∧ vf.params = f.params := by
-  obtain ⟨vf, D, hvf, hsel⟩ := (Select.Proof.select_spec h).func g f hf
-  refine ⟨vf, hvf, ?_, hsel.params⟩
+  obtain ⟨q₀, rfl, hps⟩ := Select.Proof.select_spec h
+  obtain ⟨vf₀, D, hvf₀, hsel⟩ := hps.func g f hf
+  have hlt : g < q₀.funcs.size := (Array.getElem?_eq_some_iff.mp hvf₀).1
+  have hval : q₀.funcs[g] = vf₀ := (Array.getElem?_eq_some_iff.mp hvf₀).2
+  have hvf : (Select.Vec16.optProgram q₀).funcs[g]? = some (Select.Vec16.optFunc vf₀) := by
+    simp only [Select.Vec16.optProgram, Array.getElem?_eq_getElem (by simp; omega), Array.getElem_toArray,
+      List.getElem_map, Array.getElem_toList, hval]
+  have hopt := Select.Proof.Vec16.optFunc_spec vf₀
+  refine ⟨Select.Vec16.optFunc vf₀, hvf, hopt.conv.trans ?_, hopt.params.trans hsel.params⟩
   unfold Select.select at h
   cases hr : (Select.selectFuncs false p.funcs.toList.zipIdx).run ∅ with
   | error e => rw [hr] at h; cases h
@@ -88,15 +95,21 @@ theorem select_func {p : Lir.Program} {q : VProgram} (h : Select.select p = .ok 
     obtain ⟨fs, fired⟩ := r
     rw [hr] at h
     simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq] at h
-    subst h
     have hk : p.funcs.toList.zipIdx[g]? = some (f, g) := by
       rw [List.getElem?_zipIdx, Array.getElem?_toList, hf]; simp
     obtain ⟨xf, hxf, hc⟩ := selectFuncs_conv hr g f g hk
-    have : xf = vf := by
-      simp only [List.getElem?_toArray] at hvf
-      rw [hxf] at hvf
-      exact Option.some.inj hvf
-    rw [← this]
+    have hq0 : (Select.Vec16.optProgram { funcs := fs.toArray, main := p.main }).funcs[g]? =
+        some (Select.Vec16.optFunc xf) := by
+      have hlt' : g < fs.length := (List.getElem?_eq_some_iff.mp hxf).1
+      have hval' : fs[g] = xf := (List.getElem?_eq_some_iff.mp hxf).2
+      simp only [Select.Vec16.optProgram, Array.getElem?_eq_getElem (by simp; omega), Array.getElem_toArray,
+        List.getElem_map, Array.toList_toArray, hval']
+    rw [h] at hq0
+    rw [hq0] at hvf
+    have heq := Option.some.inj hvf
+    have hconvEq := congrArg Func.conv heq
+    rw [hopt.conv, (Select.Proof.Vec16.optFunc_spec xf).conv] at hconvEq
+    rw [← hconvEq]
     exact hc
 
 /-- An allocation applied keeps the convention and the parameter count. -/

@@ -84,6 +84,9 @@ def Inst.text : Inst ρ → String
       s!"{defsText defs}fused {opText p} {commaSep (pargs.map XArg.text)}; {opText c} {commaSep (cargs.map XArg.text)}"
   | .move d s => s!"{OperandText.text d} = move {OperandText.text s}"
   | .zero x => s!"{OperandText.text x} = zero"
+  | .vec16 vop dst s1 s2 =>
+      let srcs := (s1.map Amode.text).toList ++ (s2.map Amode.text).toList
+      s!"vec16.{vop.text} {commaSep (dst.text :: srcs)}"
   | .call f args rets => s!"{defsText rets}call f{f}({commaSep (args.map OperandText.text)})"
 
 def Edge.text (e : Edge ρ) : String := s!"b{e.target}({commaSep (e.args.map OperandText.text)})"

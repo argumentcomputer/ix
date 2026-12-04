@@ -53,7 +53,7 @@ def Term.flagsOk {ρ : Type} : Term ρ → Bool
 /-- A row that may appear as an Xv `op` or producer: listed, linear (not
 control and not a flag consumer), with no stack traffic. -/
 def rowOk (o : X86.Op) : Bool :=
-  X86.Op.rows.contains o && o.linear && (X86.desc o).stack == .none
+  X86.Op.rows.contains o && o.linear && (X86.desc o).stack == .none && (X86.desc o).vecSem.isNone
 
 /-- Each operand has a kind its slot accepts; implicit operands are
 registers by construction. -/
@@ -101,6 +101,16 @@ def Inst.check (i : Inst VReg) : Except String Unit := do
       unless rowArgsOk p [] pargs do throw s!"operands do not fit producer {repr p}"
       unless rowArgsOk c defs cargs (narrowOk := true) do throw s!"operands do not fit consumer {repr c}"
       unless rowStoresOk c defs cargs do throw "store may reach the context's entrySp or stackLimit cell"
+  | .vec16 vop dst src1 src2 =>
+      let arityOk := match vop, src1, src2 with
+        | .zero16, none, none => true
+        | .copy16, some _, none => true
+        | .xor16, some _, some _ | .and16, some _, some _ | .or16, some _, some _
+        | .add8x16, some _, some _ | .add32x4, some _, some _ => true
+        | _, _, _ => false
+      unless arityOk do throw s!"vec16 {vop.text} operand arity mismatch"
+      if dst.hitsProtectedCtx 16 then
+        throw "vec16 store may reach the context's entrySp or stackLimit cell"
   | .move .. | .zero _ | .call .. => pure ()
 
 def Term.check (t : Term VReg) : Except String Unit := do

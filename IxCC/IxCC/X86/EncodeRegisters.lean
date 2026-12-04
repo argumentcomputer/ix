@@ -41,7 +41,7 @@ theorem rexView_bits (enc : EncDesc) (f : Fields) : Decode.Rex.bits (rexView enc
 def opcodeByte (enc : EncDesc) (f : Fields) : UInt8 :=
   match enc.emb with
   | .regLow3 => enc.opcode + UInt8.ofNat (match f.reg with
-      | some register => registerLow (gprCode register)
+      | some register => registerLow (regOpCode register)
       | none => 0)
   | .none => enc.opcode
 
@@ -50,22 +50,22 @@ theorem opcodeBytes_split (enc : EncDesc) (f : Fields) :
 
 theorem stages_decode (enc : EncDesc) (f : Fields) (after : List UInt8)
     (clear : Table.opcodeClear enc.map (opcodeByte enc f) = true) :
-    Decode.one ((if enc.p66 then [0x66] else []) ++ rexPrefix enc f ++ opcodeBytes enc f ++ after) =
-      Decode.body enc.p66 (rexView enc f) enc.map (opcodeByte enc f) after := by
+    Decode.one (enc.lprefix.bytes ++ rexPrefix enc f ++ opcodeBytes enc f ++ after) =
+      Decode.body enc.lprefix (rexView enc f) enc.map (opcodeByte enc f) after := by
   rw [rexPrefix_view, opcodeBytes_split]
   cases hmap : enc.map with
   | x0F =>
       cases hview : rexView enc f with
       | some rex =>
-          cases hp : enc.p66 <;>
-            simp [Decode.one, Decode.rexStage, Decode.opcodeStage]
+          cases hp : enc.lprefix <;>
+            simp [LegacyPrefix.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage]
       | none =>
-          cases hp : enc.p66 <;>
-            simp [Decode.one, Decode.rexStage, Decode.opcodeStage]
+          cases hp : enc.lprefix <;>
+            simp [LegacyPrefix.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage]
   | legacy =>
       simp only [Table.opcodeClear, hmap, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true',
         Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le, Nat.not_lt] at clear
-      obtain ⟨⟨notEscape, notMap⟩, notRex⟩ := clear
+      obtain ⟨⟨⟨⟨not66, notF2⟩, notF3⟩, notMap⟩, notRex⟩ := clear
       have noRex : Decode.rex? (opcodeByte enc f) = none := by
         unfold Decode.rex?
         split
@@ -73,23 +73,22 @@ theorem stages_decode (enc : EncDesc) (f : Fields) (after : List UInt8)
           simp only [Bool.and_eq_true, decide_eq_true_eq] at inside
           omega
         · rfl
-      have notEscape' : (opcodeByte enc f == 0x66) = false := by simpa using notEscape
-      have notMap' : (opcodeByte enc f == 0x0f) = false := by simpa using notMap
       cases hview : rexView enc f with
       | some rex =>
-          cases hp : enc.p66 <;>
-            simp [Decode.one, Decode.rexStage, Decode.opcodeStage, notMap]
+          cases hp : enc.lprefix <;>
+            simp [LegacyPrefix.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage, notMap]
       | none =>
-          cases hp : enc.p66 <;>
-            simp [Decode.one, Decode.rexStage, Decode.opcodeStage, noRex, notEscape, notMap]
+          cases hp : enc.lprefix <;>
+            simp [LegacyPrefix.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage,
+              noRex, not66, notF2, notF3, notMap]
 
 theorem body_plain {o : Op} (row : o ∈ Op.rows) (f : Fields) {opcode : UInt8}
     (member : opcode ∈ (desc o).enc.opcodes) (plain : ∀ digit, (desc o).enc.modrm ≠ .digit digit)
     (after : List UInt8) :
-    Decode.body (desc o).enc.p66 (rexView (desc o).enc f) (desc o).enc.map opcode after =
+    Decode.body (desc o).enc.lprefix (rexView (desc o).enc f) (desc o).enc.map opcode after =
       Decode.operands o (rexView (desc o).enc f) opcode none after := by
   have reach := List.all_eq_true.mp (Op.reachable_of_row row) opcode member
-  have found : Table.lookup (Table.key (desc o).enc.p66 (desc o).enc.rexW (desc o).enc.map opcode 8) = some o := by
+  have found : Table.lookup (Table.key (desc o).enc.lprefix (desc o).enc.rexW (desc o).enc.map opcode 8) = some o := by
     cases hmodrm : (desc o).enc.modrm with
     | digit digit => exact absurd hmodrm (plain digit)
     | none | reg => simpa [hmodrm] using reach
@@ -98,7 +97,7 @@ theorem body_plain {o : Op} (row : o ∈ Op.rows) (f : Fields) {opcode : UInt8}
 theorem body_group {o : Op} (row : o ∈ Op.rows) (f : Fields) {opcode : UInt8}
     (member : opcode ∈ (desc o).enc.opcodes) {digit : Nat} (group : (desc o).enc.modrm = .digit digit)
     (modrm : UInt8) (hdigit : Decode.modReg modrm = digit) (after : List UInt8) :
-    Decode.body (desc o).enc.p66 (rexView (desc o).enc f) (desc o).enc.map opcode (modrm :: after) =
+    Decode.body (desc o).enc.lprefix (rexView (desc o).enc f) (desc o).enc.map opcode (modrm :: after) =
       Decode.operands o (rexView (desc o).enc f) opcode (some modrm) after := by
   have reach := List.all_eq_true.mp (Op.reachable_of_row row) opcode member
   simp only [group, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at reach
@@ -119,22 +118,31 @@ theorem digit_lt {o : Op} (row : o ∈ Op.rows) {digit : Nat} (group : (desc o).
 
 /-! ## Operand fields -/
 
-/-- An r/m operand: a register or a canonical memory address. -/
-def RMArg : Arg → Prop
-  | .reg _ => True
+/-- An r/m operand: a register (GPR or XMM, matching `rmXmm`) or a canonical memory address. -/
+def RMArg (rmXmm : Bool) : Arg → Prop
+  | .reg _ => rmXmm = false
+  | .xmm _ => rmXmm = true
   | .mem address => address.canonical = true
   | .imm _ => False
 
-theorem rmOperand_decode (rex : Decode.Rex) (regField : Nat) (arg : Arg) (ok : RMArg arg)
+theorem rmOperand_decode (rmXmm : Bool) (rex : Decode.Rex) (regField : Nat) (arg : Arg) (ok : RMArg rmXmm arg)
     (hx : rex.x = (rmTail regField arg).rexX) (hb : rex.b = (rmTail regField arg).rexB)
     (rest : List UInt8) :
     ∃ modrm more, (rmTail regField arg).bytes = modrm :: more ∧ Decode.modReg modrm = regField % 8 ∧
-      Decode.rmOperand rex modrm (more ++ rest) = some (arg, rest) := by
+      Decode.rmOperand rmXmm rex modrm (more ++ rest) = some (arg, rest) := by
   cases arg with
   | reg register =>
+      simp only [RMArg] at ok
+      subst ok
       simp only [rmTail] at hx hb
       refine ⟨modRM 3 regField (registerLow (gprCode register)), [], rfl, by simp, ?_⟩
-      simp [Decode.rmOperand, hx, hb]
+      simp [Decode.rmOperand, hx, hb, RegOp.toArg]
+  | xmm register =>
+      simp only [RMArg] at ok
+      subst ok
+      simp only [rmTail] at hx hb
+      refine ⟨modRM 3 regField (registerLow (xmmCode register)), [], rfl, by simp, ?_⟩
+      simp [Decode.rmOperand, hx, hb, RegOp.toArg]
   | mem address =>
       obtain ⟨modrm, more, shape, notReg, field, parsed⟩ :=
         memoryTail_decode rex regField address ok hx hb rest
