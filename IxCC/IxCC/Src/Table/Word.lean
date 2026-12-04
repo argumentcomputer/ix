@@ -113,10 +113,75 @@ def wordEqnType (p : Program) (w : Width) (op : WordOp) : Option Term := do
     let body := eqT eqC (.const tyC' []) lhs (app (.const ofN' []) rhs)
     pure (if bin then pi1 (pi1 body) else pi1 body)
 
-/-- **Check `word w op thm` for constant `f`** (the module docstring). -/
+/-! ## Limb components pinned by their statement (IxMP, stage W-a)
+
+A limb component of `WordOp` (`WordOp.limbOps`) has no constant in Lean's `Init`, so it has no
+pinned address. A `word .w64 op thm` entry for one names whichever constant `f` its theorem is
+about: the stored statement, which the kernel checked and whose proof `checkAxiomClosure` walks,
+fixes what `f` computes on every word (every `UInt64` is `UInt64.ofNat` of a number), over the
+pinned `UInt64.ofNat` tower and `Nat`'s pinned operations, as it does for a pinned operation. The
+grounding reads only the statement too (`IxCCGrounding.WordCheck.wordStmtB`, whose formula for
+each of these operations is `IxCCGrounding.spec`). Stage W-a admits `mulWideHi`, the high word of
+the 128-bit product. -/
+
+/-- The limb components a `word` entry names by statement (stage W-a), all at width 64. -/
+def statementWordOps : List WordOp := [.mulWideHi]
+
+/-- **The statement a `word .w64 op` entry for constant `k` must have**, `op` in
+`statementWordOps`, over the program's pinned constants (the shape of `wordEqnType`'s binary
+operations): for `mulWideHi`,
+`∀ x y : Nat, k (ofNat x) (ofNat y) = ofNat (Nat.div (Nat.mul (Nat.mod x 2^64) (Nat.mod y 2^64)) 2^64)`,
+the size a raw literal. `none` for another operation or if a pinned constant is absent. -/
+def statementWordEqnType (p : Program) (op : WordOp) (k : CId) : Option Term := do
+  let natC ← p.known.nat
+  let eqC ← p.known.eq
+  let natT : Term := .const natC []
+  let ofN ← wordOpId p .w64 .ofNat
+  let tyC ← pinnedId p (p.known.pins.wordTypes.lookup .w64)
+  let nop := fun (o : PrimOp) (a b : Term) => do
+    let c ← natOpId p o
+    pure (app2 (.const c []) a b)
+  let m : Term := .natLit (Width.size .w64)
+  let xm ← nop .mod (.var 1) m
+  let ym ← nop .mod (.var 0) m
+  let rhs ← match op with
+    | .mulWideHi => do nop .div (← nop .mul xm ym) m
+    | _ => none
+  let lhs := app2 (.const k []) (app (.const ofN []) (.var 1)) (app (.const ofN []) (.var 0))
+  pure (Term.pi {} natT (Term.pi {} natT (eqT eqC (.const tyC []) lhs (app (.const ofN []) rhs))))
+
+/-- The operation of `statementWordOps` whose statement, for constant `f`, theorem `thm` states:
+how the table builder reads a `word` proposal whose subject has no pinned address. -/
+def statementWordOp? (p : Program) (f thm : CId) : Option WordOp := do
+  let some (.defn .thm .safe 0 ty _) := p.decl? thm | none
+  unless ty.nodesLe maxTermNodes do none
+  statementWordOps.find? fun op => (statementWordEqnType p op f).any (ty.eqv ·)
+
+/-- **Check `word .w64 op thm` for constant `f`, `op` named by statement**: `op` is in
+`statementWordOps`; `f` is a safe definition without universe parameters; and `thm` passes
+`checkWord`'s checks on the theorem against `statementWordEqnType` at `f`, in place of the address
+condition. -/
+def checkStatementWord (p : Program) (f : CId) (op : WordOp) (thm : CId) : Except String Unit := do
+  unless statementWordOps.contains op do
+    throw s!"word: {op.leanName .w64} is not an operation a statement names"
+  let some (0, _, _) := safeDefn? p f
+    | throw s!"word: the subject of {op.leanName .w64} is not a safe level-monomorphic definition"
+  let some expected := statementWordEqnType p op f
+    | throw s!"word: a constant the statement of {op.leanName .w64} names is absent"
+  let some (.defn .thm .safe 0 ty _) := p.decl? thm
+    | throw "word: the equation is not a safe level-monomorphic theorem"
+  if p.byStatement.contains thm then
+    throw "word: the equation was read by its statement; its proof is not in the program"
+  unless ty.nodesLe maxTermNodes do throw "word: the statement exceeds the node budget"
+  unless ty.eqv expected do throw s!"word: the theorem does not state {op.leanName .w64}'s equation"
+  checkAxiomClosure p thm
+
+/-- **Check `word w op thm` for constant `f`** (the module docstring; a limb component of
+`statementWordOps` at width 64 by `checkStatementWord`). -/
 def checkWord (cfg : Config) (p : Program) (f : CId) (w : Width) (op : WordOp) (thm : CId) :
     Except String Unit := do
   unless cfg.words do throw "word: fixed-width words are not enabled"
+  if w == .w64 && statementWordOps.contains op then return ← checkStatementWord p f op thm
   unless (WordOp.primitives w).contains op do
     throw s!"word: {op.leanName w} is not a primitive operation"
   unless some (Pinned.addrNat (p.addr f)) == p.known.pins.wordOp? w op do
