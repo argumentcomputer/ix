@@ -12,6 +12,7 @@ transitive project import closures of CI `leanchecker` roots and compiler/circui
 * `Tests/Fixtures/security-128-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/statement-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/aiur-compression-closure-manifest.txt` (required) → `refinement:` filter;
+* `Tests/Fixtures/release-05-closure-manifest.txt` (required) → `refinement:` filter;
 * `Tests/Fixtures/compile-correct-closure-manifest.txt` (checked when present) → `kernel:` filter;
 * `Tests/Fixtures/check-bytes-closure-manifest.txt` (checked when present) → `kernel:` filter;
 * `Tests/Fixtures/ixvm-c-closure-manifest.txt` (required) → `ixcc-aiur:` filter;
@@ -396,6 +397,11 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Aiur/c/execution.c", "formal"),
   ("Scripts/FriSecurity.lean", "host"),
   ("Scripts/FriSecurity.lean", "formal"),
+  ("Scripts/VerifyMultiStark.lean", "host"),
+  ("Scripts/VerifyMultiStark.lean", "formal"),
+  ("Tests/Fixtures/release-05-closure-manifest.txt", "formal"),
+  ("crates/stark-shrinker/tests/param_mirror.rs", "rust"),
+  ("crates/stark-shrinker/tests/param_mirror.rs", "formal"),
   ("Scripts/CheckFormalKeys.lean", "formal"),
   ("Scripts/CheckAiurCompressionFixtures.lean", "formal"),
   ("Scripts/KernelReplay.lean", "kernel"),
@@ -421,6 +427,7 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("Tests/Ix/Kernel/TrustSurface.lean", "kernel"),
   ("Tests/Ix/Kernel/TrustSurface.lean", "refinement"),
   ("Tests/Ix/Kernel/TrustSurface.lean", "host"),
+  ("Ix/Aiur/Parameters.lean", "rust"),
   ("Ix/Aiur/Parameters.lean", "formal"),
   ("Ix/Aiur/Parameters.lean", "refinement"),
   ("Ix/MultiStark/Wire.lean", "formal"),
@@ -616,7 +623,10 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.Security128ClosureManifest",
     "Ix.Cert.AiurCompression.Audit",
     "Ix.Cert.StatementClosureManifest",
-    "Ix.Cert.AiurCompressionClosureManifest"]),
+    "Ix.Cert.AiurCompressionClosureManifest",
+    "Ix.Cert.Release05.SecurityAudit",
+    "Ix.Cert.Release05.ParamBridge",
+    "Ix.Cert.Release05.ClosureManifest"]),
   ("formal leanchecker roots and formal-only modules", "formal", #[
     "Aiur.Audit",
     "Ix.IxVM.ConsistencyAudit",
@@ -634,6 +644,9 @@ def transitiveImportChecks : Array (String × String × Array String) := #[
     "Ix.Cert.AiurCompression.Audit",
     "Ix.Cert.StatementClosureManifest",
     "Ix.Cert.AiurCompressionClosureManifest",
+    "Ix.Cert.Release05.SecurityAudit",
+    "Ix.Cert.Release05.ParamBridge",
+    "Ix.Cert.Release05.ClosureManifest",
     "Tests.FormalPackageMain",
     "Tests.Ix.InstanceSymbols",
     "Tests.Ix.VMSource",
@@ -725,6 +738,7 @@ def manifestChecks : Array (String × String × Bool) := #[
   ("Tests/Fixtures/security-128-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/statement-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/aiur-compression-closure-manifest.txt", "refinement", true),
+  ("Tests/Fixtures/release-05-closure-manifest.txt", "refinement", true),
   ("Tests/Fixtures/compile-correct-closure-manifest.txt", "kernel", true),
   ("Tests/Fixtures/check-bytes-closure-manifest.txt", "kernel", true),
   ("Tests/Fixtures/ixvm-c-closure-manifest.txt", "ixcc-aiur", true)]

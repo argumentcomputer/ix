@@ -162,12 +162,13 @@ def main (args : List String) : IO UInt32 := do
       for p in sets do IO.println (if o.pq then pqReport source inst p else report source inst p)
     if let some minBits := o.requireMinBits then
       let mut failed := false
+      let modeTag := if o.pq then " PQ" else ""
       for p in sets do
-        match checkMinBits inst p o.regime minBits with
+        match checkMinBits inst p o.regime minBits o.pq with
         | .ok (rName, termName, bits) =>
           IO.println s!"[fri-security] PASS: ext Fp^{p.extensionDegree} digest {p.digestBytes}B \
             ({p.logBlowup},{p.queries},{p.commitPow},{p.queryPow}) \
-            regime '{o.regime.label}' ({rName}) = {fmt bits} bits (limited by {termName}) >= {minBits}"
+            regime '{o.regime.label}' ({rName}) = {fmt bits} bits{modeTag} (limited by {termName}) >= {minBits}"
         | .error msg =>
           IO.eprintln s!"[fri-security] FAIL: ext Fp^{p.extensionDegree} digest {p.digestBytes}B \
             ({p.logBlowup},{p.queries},{p.commitPow},{p.queryPow}): {msg}"

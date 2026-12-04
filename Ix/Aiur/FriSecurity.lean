@@ -692,6 +692,59 @@ def pqReport (source : String) (inst : Instance) (p : Parameters) : String := Id
     lines := lines.push s!"  {r.name}: {fmt bits} bits PQ (limited by {name})   {detail}"
   return "\n".intercalate lines.toList
 
+/-- Security regime targeted by `--require-min-bits` / `--regime`. -/
+inductive RegimeKind where
+  | proven
+  | provenJohnson
+  | johnson
+  | conjectured
+  deriving BEq, Repr
+
+def RegimeKind.parse? : String → Option RegimeKind
+  | "proven" => some .proven
+  | "proven-johnson" | "certifri-johnson" => some .provenJohnson
+  | "johnson" => some .johnson
+  | "conjectured" => some .conjectured
+  | _ => none
+
+def RegimeKind.label : RegimeKind → String
+  | .proven => "proven"
+  | .provenJohnson => "proven-johnson"
+  | .johnson => "johnson"
+  | .conjectured => "conjectured"
+
+/-- Conservative (weakest) security bound in bits for `kind` on `(inst, p)`,
+in classical ROM when `pq = false` or post-quantum QROM-Q1 when `pq = true`.
+Returns `(regimeName, limitingTerm, bits)`. -/
+def regimeSecurity (inst : Instance) (p : Parameters) (kind : RegimeKind) (pq : Bool := false) :
+    String × String × Float :=
+  let rs : Array Regime := if pq then pqTerms inst p else terms inst p
+  let selected : Array Regime := match pq, kind with
+    | false, .proven => rs.filter fun (r : Regime) => r.name == "CertiFRI proven UD"
+    | false, .provenJohnson => rs.filter fun (r : Regime) => r.name.startsWith "CertiFRI proven Johnson"
+    | false, .johnson => rs.filter fun (r : Regime) => r.name.startsWith "Johnson"
+    | false, .conjectured => rs.filter fun (r : Regime) => r.name.startsWith "conjectured"
+    | true, .proven => rs.filter fun (r : Regime) => r.name == "QROM-Q1 CertiFRI proven UD"
+    | true, .provenJohnson => rs.filter fun (r : Regime) => r.name.startsWith "QROM-Q1 CertiFRI proven Johnson"
+    | true, .johnson => rs.filter fun (r : Regime) => r.name.startsWith "QROM-Q1 Johnson"
+    | true, .conjectured => rs.filter fun (r : Regime) => r.name.startsWith "QROM-Q1 conjectured"
+  selected.foldl (init := ("none", "none", 1.0e300)) fun best (r : Regime) =>
+    let (termName, bits) := r.limit
+    if bits < best.2.2 then (r.name, termName, bits) else best
+
+/-- Check that `(inst, p)` achieves at least `minBits` in `kind`
+(classical ROM when `pq = false`, post-quantum QROM-Q1 when `pq = true`). -/
+def checkMinBits (inst : Instance) (p : Parameters) (kind : RegimeKind) (minBits : Nat)
+    (pq : Bool := false) : Except String (String × String × Float) :=
+  let (rName, termName, bits) := regimeSecurity inst p kind pq
+  let mode := if pq then "PQ " else ""
+  if rName == "none" then
+    .error s!"no matching {mode}regime for '{kind.label}'"
+  else if bits ≥ Float.ofNat minBits then
+    .ok (rName, termName, bits)
+  else
+    .error s!"{mode}regime '{kind.label}' ({rName}) yields {fmt bits} bits (limited by {termName}), below required {minBits} bits"
+
 /-- Self-test verifying Phase 0 invariants:
 1. Baseline `P0` (`Fp^3`, 32B BLAKE3-256, `(2,128,0,20)`) lands in ~65–71b Q1 PQ on representative IxVM scale.
 2. `BLAKE3-XOF48` (`digestBytes=48`, default `stateBits=256`) still caps at `< 86b` BHT.
@@ -723,54 +776,14 @@ def pqSelfTest : Except String String := do
   if !(p3Bits ≥ 128.0) then
     throw s!"P3 BCHKS25 Q1 expected ≥ 128b, got {fmt p3Bits} (limited by {p3Bchks.limit.1})"
   let p3Cert := ((pqTerms ixvmInst p3).find? (·.name.startsWith "QROM-Q1 CertiFRI proven Johnson")).get!
+  match checkMinBits ixvmInst p0 .johnson 64 true with
+  | .ok _ => pure ()
+  | .error e => throw s!"P0 PQ >= 64b gate unexpectedly failed: {e}"
+  match checkMinBits ixvmInst p0 .johnson 100 true with
+  | .error _ => pure ()
+  | .ok (_, _, bits) => throw s!"P0 PQ >= 100b gate unexpectedly passed ({fmt bits}b)"
   return s!"pqSelfTest PASS: P0(C1=1)={fmt p0Bits}b, XOF48_BHT={fmt xofCol}b, " ++
     s!"P3(C1=4,C2=27) BCHKS25={fmt p3Bits}b, CertiFRI_Johnson={fmt p3Cert.limit.2}b (lim={p3Cert.limit.1})"
-
-/-- Security regime targeted by `--require-min-bits` / `--regime`. -/
-inductive RegimeKind where
-  | proven
-  | provenJohnson
-  | johnson
-  | conjectured
-  deriving BEq, Repr
-
-def RegimeKind.parse? : String → Option RegimeKind
-  | "proven" => some .proven
-  | "proven-johnson" | "certifri-johnson" => some .provenJohnson
-  | "johnson" => some .johnson
-  | "conjectured" => some .conjectured
-  | _ => none
-
-def RegimeKind.label : RegimeKind → String
-  | .proven => "proven"
-  | .provenJohnson => "proven-johnson"
-  | .johnson => "johnson"
-  | .conjectured => "conjectured"
-
-/-- Conservative (weakest) security bound in bits for `kind` on `(inst, p)`.
-Returns `(regimeName, limitingTerm, bits)`. -/
-def regimeSecurity (inst : Instance) (p : Parameters) (kind : RegimeKind) :
-    String × String × Float :=
-  let rs : Array Regime := terms inst p
-  let selected : Array Regime := match kind with
-    | .proven => rs.filter fun (r : Regime) => r.name == "CertiFRI proven UD"
-    | .provenJohnson => rs.filter fun (r : Regime) => r.name.startsWith "CertiFRI proven Johnson"
-    | .johnson => rs.filter fun (r : Regime) => r.name.startsWith "Johnson"
-    | .conjectured => rs.filter fun (r : Regime) => r.name.startsWith "conjectured"
-  selected.foldl (init := ("none", "none", 1.0e300)) fun best (r : Regime) =>
-    let (termName, bits) := r.limit
-    if bits < best.2.2 then (r.name, termName, bits) else best
-
-/-- Check that `(inst, p)` achieves at least `minBits` in `kind`. -/
-def checkMinBits (inst : Instance) (p : Parameters) (kind : RegimeKind) (minBits : Nat) :
-    Except String (String × String × Float) :=
-  let (rName, termName, bits) := regimeSecurity inst p kind
-  if rName == "none" then
-    .error s!"no matching regime for '{kind.label}'"
-  else if bits ≥ Float.ofNat minBits then
-    .ok (rName, termName, bits)
-  else
-    .error s!"regime '{kind.label}' ({rName}) yields {fmt bits} bits (limited by {termName}), below required {minBits} bits"
 
 end Aiur.FriSecurity
 
