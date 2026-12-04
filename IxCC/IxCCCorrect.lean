@@ -19,6 +19,7 @@ import IxCCCorrect.CompileCertified
 import IxCCCorrect.CompileAdmitted
 import IxCCCorrect.GroundRoot
 import IxCCCorrect.GroundCheck
+import IxCCCorrect.GroundExt
 import IxCCCorrect.Compose
 import IxCCCorrect.ComposeExe
 import IxCCCorrect.GroundShape

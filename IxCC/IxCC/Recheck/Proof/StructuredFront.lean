@@ -13,20 +13,27 @@ recursive source constructors `.con (.src c)`).
 ## Key Components
 
 1. **First-order ANF middle-end refinement (`namespace IxCC.Anf`)**:
-   - `isFirstOrderVal` and `lamOfFO`,
-   - `Pipeline.Proof.run_refines_fo` (`Lam` → `Anf`, parameterized by `cap`),
-   - `Pipeline.Proof.closures_refines_fo` (`Anf` → `Anf`, on exact declared counts,
-     parameterized by `cap`).
+   - `isFirstOrderVal`, `lamOfFO`, and non-lossy `BoxObs` (`lamBoxObs`, `anfBoxObs`,
+     `firBoxObs`) retaining kept erased slots (`.box`/`.erased`) without collapsing
+     sibling constructor fields,
+   - `Pipeline.Proof.run_refines_fo_box` / `run_refines_fo` (`Lam` → `Anf`, parameterized by `cap`),
+   - `Pipeline.Proof.closures_refines_fo_box` / `closures_refines_fo` (`Anf` → `Anf`,
+     on exact declared counts, parameterized by `cap`).
 2. **Source uniqueness & readback (`namespace IxCC.Recheck`)**:
    - `src_run_unique` and `src_run_not_stuck` directly from `Src.run_mono`,
-   - `srcReadbackAll_eq_nat_iff` and `srcObs_of_readbackAll_nat`.
+   - `srcReadbackAll_eq_nat_iff`, `srcObs_of_readbackAll_nat`, and `FrontFir.srcBoxObs`.
 3. **Structured front-to-Fir theorems (`namespace IxCC.Recheck`)**:
-   - `StructuredVal` and `StructuredArgs` (with `.nil`, `.cons`, `.cons_nat`,
-     `.cons_str`, `.append`, `.ofNats`, `.length_eq`),
-   - `front_fir_structured`: behavioural refinement `Src` → `Fir` for any
-     `StructuredArgs`,
-   - `front_fir_structured_backward`: backward soundness from `Fir.run = .ok w`
-     (exact arity is discharged automatically from `Fir.run`),
+   - `StructuredVal`, `StructuredArgs`, and non-lossy `StructuredOutRel`
+     (with `vr_boxObs_injective`, `vr_preserves_siblings`, `StructuredOutRel.preserves_siblings`),
+   - `front_fir_exactDeclared_arity` (automatic `har` discharge via `closures_root_arity`),
+   - `front_fir_anf_to_fir_clocked` / `front_fir_anf_to_fir_clocked_exact` (exact clock
+     `kFir = kAnf` from `Fir.Proof.run_ok`),
+   - `front_fir_structured`, `front_fir_structured_forward`,
+     `front_fir_structured_forward_rel`, `front_fir_structured_forward_vr`,
+     `front_fir_structured_forward_vr_eq`, `front_fir_structured_forward_box_eq`,
+     `front_fir_structured_forward_vr_clocked`, `front_fir_structured_forward_vr_eq_clocked`,
+   - `front_fir_structured_backward`, `front_fir_structured_backward_safe`,
+     `front_fir_structured_backward_rel_safe`,
    - `verify_of_fir_run`, `verify_of_fir_run_one`, and `verify_of_fir_run_obs`:
      discharges the stuck-source disjunct via a total `Src.run` derivation
      (e.g. a translator soundness theorem) and concludes exact output equality.
@@ -140,9 +147,487 @@ theorem runAt_mono (P : Program) (idx : Nat) (xs : List Val) : ClockMono (runAt 
   | none => exact ClockMono.const _
   | some r => exact run_mono P r xs
 
+/-! ### Non-lossy First-Order Observation (`BoxObs`) -/
+
+/-- Non-lossy first-order observation retaining kept erased slots (`.box`/`.erased`)
+as `.erased` instead of collapsing enclosing constructors to `none`. -/
+inductive BoxObs where
+  | nat (n : Nat)
+  | bytes (bs : List UInt8)
+  | erased
+  | ctor (cid : Src.CId) (fields : List BoxObs)
+  deriving Repr
+
+mutual
+
+/-- Project a `BoxObs` down to `Sem.Obs` (collapsing `.erased` to `none`). -/
+def BoxObs.toObs : BoxObs → Option Obs
+  | .nat n => some (.nat n)
+  | .bytes bs => some (.bytes bs)
+  | .erased => none
+  | .ctor cid fs => (BoxObs.toObsList fs).map (.ctor cid)
+
+def BoxObs.toObsList : List BoxObs → Option (List Obs)
+  | [] => some []
+  | b :: bs =>
+    match BoxObs.toObs b, BoxObs.toObsList bs with
+    | some o, some os => some (o :: os)
+    | _, _ => none
+
+end
+
+mutual
+
+/-- Non-lossy observation of a `Lam.Val`: like `Lam.Erase.Proof.obsV`, but maps
+`.box` to `some .erased` so sibling constructor fields are preserved. -/
+def lamBoxObs : Lam.Val → Option BoxObs
+  | .lit (.nat n) => some (.nat n)
+  | .lit (.str s) => some (.bytes s.toUTF8.toList)
+  | .box => some .erased
+  | .con (.src c) fs => (lamBoxObsList fs).map (.ctor c)
+  | _ => none
+
+def lamBoxObsList : List Lam.Val → Option (List BoxObs)
+  | [] => some []
+  | v :: vs =>
+    match lamBoxObs v, lamBoxObsList vs with
+    | some o, some os => some (o :: os)
+    | _, _ => none
+
+end
+
+mutual
+
+/-- Non-lossy observation of an `Anf.Val`: like `Anf.obsV`, but maps `.box` to
+`some .erased` so sibling constructor fields are preserved. -/
+def anfBoxObs : Val → Option BoxObs
+  | .lit (.nat n) => some (.nat n)
+  | .lit (.str s) => some (.bytes s.toUTF8.toList)
+  | .box => some .erased
+  | .con (.src c) fs => (anfBoxObsList fs).map (.ctor c)
+  | _ => none
+
+def anfBoxObsList : List Val → Option (List BoxObs)
+  | [] => some []
+  | v :: vs =>
+    match anfBoxObs v, anfBoxObsList vs with
+    | some o, some os => some (o :: os)
+    | _, _ => none
+
+end
+
+mutual
+
+/-- Non-lossy observation of a `Fir.Val`: like `Fir.obsV`, but maps `.erased` to
+`some .erased` so sibling constructor fields are preserved. -/
+def firBoxObs : Fir.Val → Option BoxObs
+  | .lit (.nat n) => some (.nat n)
+  | .lit (.str s) => some (.bytes s.toUTF8.toList)
+  | .erased => some .erased
+  | .ctor info fs =>
+    match info.key with
+    | .src cid => (firBoxObsList fs).map (.ctor cid)
+    | _ => none
+
+def firBoxObsList : List Fir.Val → Option (List BoxObs)
+  | [] => some []
+  | v :: vs =>
+    match firBoxObs v, firBoxObsList vs with
+    | some o, some os => some (o :: os)
+    | _, _ => none
+
+end
+
+mutual
+
+theorem lamBoxObs_toObs : ∀ (v : Lam.Val), (lamBoxObs v).bind BoxObs.toObs = Lam.Erase.Proof.obsV v
+  | .lit (.nat _) => rfl
+  | .lit (.str _) => rfl
+  | .box => rfl
+  | .con (.src c) fs => by
+    simp only [lamBoxObs, Lam.Erase.Proof.obsV]
+    have ih := lamBoxObsList_toObs fs
+    cases h : lamBoxObsList fs with
+    | none => rw [h] at ih; simp only [Option.map_none, Option.bind_none]; rw [← ih]; rfl
+    | some bs =>
+      rw [h] at ih
+      simp only [Option.map_some, Option.bind_some, BoxObs.toObs]
+      rw [← ih]
+      rfl
+  | .con (.clo _ _) _ => rfl
+  | .con .arr _ => rfl
+  | .clos .. => rfl
+
+theorem lamBoxObsList_toObs : ∀ (fs : List Lam.Val),
+    (lamBoxObsList fs).bind BoxObs.toObsList = Lam.Erase.Proof.obsList fs
+  | [] => rfl
+  | v :: vs => by
+    rw [lamBoxObsList, Lam.Erase.Proof.obsList]
+    have ihv := lamBoxObs_toObs v
+    have ihvs := lamBoxObsList_toObs vs
+    cases hv : lamBoxObs v with
+    | none =>
+      rw [hv] at ihv
+      simp only [Option.bind_none] at ihv ⊢
+      rw [← ihv]
+    | some b =>
+      rw [hv] at ihv
+      simp only [Option.bind_some] at ihv
+      cases hvs : lamBoxObsList vs with
+      | none =>
+        rw [hvs] at ihvs
+        simp only [Option.bind_none] at ihvs ⊢
+        rw [← ihv, ← ihvs]
+        cases BoxObs.toObs b <;> rfl
+      | some bs =>
+        rw [hvs] at ihvs
+        simp only [Option.bind_some] at ihvs ⊢
+        rw [BoxObs.toObsList, ← ihv, ← ihvs]
+        rfl
+
+end
+
+mutual
+
+theorem anfBoxObs_toObs : ∀ (v : Val), (anfBoxObs v).bind BoxObs.toObs = obsV v
+  | .lit (.nat _) => rfl
+  | .lit (.str _) => rfl
+  | .box => rfl
+  | .con (.src c) fs => by
+    simp only [anfBoxObs, obsV]
+    have ih := anfBoxObsList_toObs fs
+    cases h : anfBoxObsList fs with
+    | none => rw [h] at ih; simp only [Option.map_none, Option.bind_none]; rw [← ih]; rfl
+    | some bs =>
+      rw [h] at ih
+      simp only [Option.map_some, Option.bind_some, BoxObs.toObs]
+      rw [← ih]
+      rfl
+  | .con (.clo _ _) _ => rfl
+  | .con .arr _ => rfl
+  | .clos .. => rfl
+
+theorem anfBoxObsList_toObs : ∀ (fs : List Val),
+    (anfBoxObsList fs).bind BoxObs.toObsList = obsList fs
+  | [] => rfl
+  | v :: vs => by
+    rw [anfBoxObsList, obsList]
+    have ihv := anfBoxObs_toObs v
+    have ihvs := anfBoxObsList_toObs vs
+    cases hv : anfBoxObs v with
+    | none =>
+      rw [hv] at ihv
+      simp only [Option.bind_none] at ihv ⊢
+      rw [← ihv]
+    | some b =>
+      rw [hv] at ihv
+      simp only [Option.bind_some] at ihv
+      cases hvs : anfBoxObsList vs with
+      | none =>
+        rw [hvs] at ihvs
+        simp only [Option.bind_none] at ihvs ⊢
+        rw [← ihv, ← ihvs]
+        cases BoxObs.toObs b <;> rfl
+      | some bs =>
+        rw [hvs] at ihvs
+        simp only [Option.bind_some] at ihvs ⊢
+        rw [BoxObs.toObsList, ← ihv, ← ihvs]
+        rfl
+
+end
+
+mutual
+
+theorem firBoxObs_toObs : ∀ (w : Fir.Val), (firBoxObs w).bind BoxObs.toObs = Fir.obsV w
+  | .lit (.nat _) => rfl
+  | .lit (.str _) => rfl
+  | .erased => rfl
+  | .ctor info fs => by
+    simp only [firBoxObs, Fir.obsV]
+    cases info.key with
+    | src cid =>
+      have ih := firBoxObsList_toObs fs
+      cases h : firBoxObsList fs with
+      | none => rw [h] at ih; simp only [Option.map_none, Option.bind_none]; rw [← ih]; rfl
+      | some bs =>
+        rw [h] at ih
+        simp only [Option.map_some, Option.bind_some, BoxObs.toObs]
+        rw [← ih]
+        rfl
+    | clo _ _ => rfl
+    | arr => rfl
+
+theorem firBoxObsList_toObs : ∀ (fs : List Fir.Val),
+    (firBoxObsList fs).bind BoxObs.toObsList = Fir.obsList fs
+  | [] => rfl
+  | v :: vs => by
+    rw [firBoxObsList, Fir.obsList]
+    have ihv := firBoxObs_toObs v
+    have ihvs := firBoxObsList_toObs vs
+    cases hv : firBoxObs v with
+    | none =>
+      rw [hv] at ihv
+      simp only [Option.bind_none] at ihv ⊢
+      rw [← ihv]
+    | some b =>
+      rw [hv] at ihv
+      simp only [Option.bind_some] at ihv
+      cases hvs : firBoxObsList vs with
+      | none =>
+        rw [hvs] at ihvs
+        simp only [Option.bind_none] at ihvs ⊢
+        rw [← ihv, ← ihvs]
+        cases BoxObs.toObs b <;> rfl
+      | some bs =>
+        rw [hvs] at ihvs
+        simp only [Option.bind_some] at ihvs ⊢
+        rw [BoxObs.toObsList, ← ihv, ← ihvs]
+        rfl
+
+end
+
+mutual
+
+theorem convertVR_boxObs {A : Convert.Arities} {G : Src.NatMap Lam.ModesOk.GInfo} :
+    ∀ {v : Lam.Val} {w : Val}, Convert.Proof.VR A G v w → lamBoxObs v = anfBoxObs w
+  | _, _, .lit (l := .nat _) => rfl
+  | _, _, .lit (l := .str _) => rfl
+  | _, _, .box => rfl
+  | _, _, .con (c := .src _) hvs => by
+    simp only [lamBoxObs, anfBoxObs, convertVRs_boxObs hvs]
+  | _, _, .con (c := .clo _ _) _ => rfl
+  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .clo (.mk _ _ _ _ _ _ _ _ rfl rfl) _ => rfl
+
+theorem convertVRs_boxObs {A : Convert.Arities} {G : Src.NatMap Lam.ModesOk.GInfo} :
+    ∀ {vs : List Lam.Val} {ws : List Val}, Convert.Proof.VRs A G vs ws →
+      lamBoxObsList vs = anfBoxObsList ws
+  | _, _, .nil => rfl
+  | _, _, .cons hvw hvs => by
+    rw [lamBoxObsList, anfBoxObsList, convertVR_boxObs hvw, convertVRs_boxObs hvs]
+
+end
+
+mutual
+
+theorem walkWV_boxObs {Q : Program} {Valid Xc} :
+    ∀ {v w : Val}, WalkProof.WV Q Valid Xc v w → anfBoxObs v = anfBoxObs w
+  | _, _, .lit (l := .nat _) => rfl
+  | _, _, .lit (l := .str _) => rfl
+  | _, _, .box => rfl
+  | _, _, .con (c := .src _) hvs => by
+    simp only [anfBoxObs, walkWVs_boxObs hvs]
+  | _, _, .con (c := .clo _ _) _ => rfl
+  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .idc .. => rfl
+  | _, _, .walkc .. => rfl
+  | _, _, .xc .. => rfl
+
+theorem walkWVs_boxObs {Q : Program} {Valid Xc} :
+    ∀ {vs ws : List Val}, WalkProof.WVs Q Valid Xc vs ws → anfBoxObsList vs = anfBoxObsList ws
+  | _, _, .nil => rfl
+  | _, _, .cons hvw hvs => by
+    rw [anfBoxObsList, anfBoxObsList, walkWV_boxObs hvw, walkWVs_boxObs hvs]
+
+end
+
+mutual
+
+theorem pruneRV_boxObs {X : Prune.Proof.Setting} :
+    ∀ {v w : Val}, Prune.Proof.RV X v w → anfBoxObs v = anfBoxObs w
+  | _, _, .lit (l := .nat _) => rfl
+  | _, _, .lit (l := .str _) => rfl
+  | _, _, .box => rfl
+  | _, _, .con (c := .src _) hvs => by
+    simp only [anfBoxObs, pruneRVs_boxObs hvs]
+  | _, _, .con (c := .clo _ _) _ => rfl
+  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .clos .. => rfl
+
+theorem pruneRVs_boxObs {X : Prune.Proof.Setting} :
+    ∀ {vs ws : List Val}, Prune.Proof.RVs X vs ws → anfBoxObsList vs = anfBoxObsList ws
+  | _, _, .nil => rfl
+  | _, _, .cons hvw hvs => by
+    rw [anfBoxObsList, anfBoxObsList, pruneRV_boxObs hvw, pruneRVs_boxObs hvs]
+
+end
+
+mutual
+
+theorem idV_boxObs : ∀ {v w : Val}, Rel.IdV v w → anfBoxObs v = anfBoxObs w
+  | _, _, .lit (l := .nat _) => rfl
+  | _, _, .lit (l := .str _) => rfl
+  | _, _, .box => rfl
+  | _, _, .con (c := .src _) hvs => by
+    simp only [anfBoxObs, idVs_boxObs hvs]
+  | _, _, .con (c := .clo _ _) _ => rfl
+  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .clos .. => rfl
+
+theorem idVs_boxObs : ∀ {vs ws : List Val}, Rel.IdVs vs ws → anfBoxObsList vs = anfBoxObsList ws
+  | _, _, .nil => rfl
+  | _, _, .cons hvw hvs => by
+    rw [anfBoxObsList, anfBoxObsList, idV_boxObs hvw, idVs_boxObs hvs]
+
+end
+
+mutual
+
+theorem defunDV_boxObs {X : Defun.Proof.Setting} :
+    ∀ {v w : Val}, Defun.Proof.DV X v w → anfBoxObs v = anfBoxObs w
+  | _, _, .lit (l := .nat _) => rfl
+  | _, _, .lit (l := .str _) => rfl
+  | _, _, .box => rfl
+  | _, _, .con (c := .src _) hvs => by
+    simp only [anfBoxObs, defunDVs_boxObs hvs]
+  | _, _, .con (c := .clo _ _) _ => rfl
+  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .lam .. => rfl
+  | _, _, .glob .. => rfl
+
+theorem defunDVs_boxObs {X : Defun.Proof.Setting} :
+    ∀ {vs ws : List Val}, Defun.Proof.DVs X vs ws → anfBoxObsList vs = anfBoxObsList ws
+  | _, _, .nil => rfl
+  | _, _, .cons hvw hvs => by
+    rw [anfBoxObsList, anfBoxObsList, defunDV_boxObs hvw, defunDVs_boxObs hvs]
+
+end
+
+mutual
+
+theorem deadParamDV_boxObs {X : DeadParam.Proof.Setting} :
+    ∀ {v w : Val}, DeadParam.Proof.DV X v w → anfBoxObs v = anfBoxObs w
+  | _, _, .lit (l := .nat _) => rfl
+  | _, _, .lit (l := .str _) => rfl
+  | _, _, .box => rfl
+  | _, _, .con (c := .src _) hvs => by
+    simp only [anfBoxObs, deadParamDVs_boxObs hvs]
+  | _, _, .con (c := .clo _ _) _ => rfl
+  | _, _, .con (c := .arr) _ => rfl
+  | _, _, .closId .. => rfl
+  | _, _, .closMask .. => rfl
+  | _, _, .wrap .. => rfl
+
+theorem deadParamDVs_boxObs {X : DeadParam.Proof.Setting} :
+    ∀ {vs ws : List Val}, DeadParam.Proof.DVs X vs ws → anfBoxObsList vs = anfBoxObsList ws
+  | _, _, .nil => rfl
+  | _, _, .cons hvw hvs => by
+    rw [anfBoxObsList, anfBoxObsList, deadParamDV_boxObs hvw, deadParamDVs_boxObs hvs]
+
+end
+
+mutual
+
+theorem firVR_boxObs {A : Program} :
+    ∀ {v : Val} {w : Fir.Val}, Fir.Proof.VR A v w → anfBoxObs v = firBoxObs w
+  | _, _, .lit (.nat _) => rfl
+  | _, _, .lit (.str _) => rfl
+  | _, _, .box => rfl
+  | .con c vs, .ctor info ws, .con hi hvs _ => by
+    have hk := Fir.Proof.ofKey_key hi
+    cases c with
+    | src cid => simp only [anfBoxObs, firBoxObs, hk, firVRs_boxObs hvs]
+    | clo _ _ => simp only [anfBoxObs, firBoxObs, hk]
+    | arr => simp only [anfBoxObs, firBoxObs, hk]
+
+theorem firVRs_boxObs {A : Program} :
+    ∀ {vs : List Val} {ws : List Fir.Val}, Fir.Proof.VRs A vs ws →
+      anfBoxObsList vs = firBoxObsList ws
+  | _, _, .nil => rfl
+  | _, _, .cons hvw hvs => by
+    rw [anfBoxObsList, firBoxObsList, firVR_boxObs hvw, firVRs_boxObs hvs]
+
+end
+
+mutual
+
+theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId → Prop} :
+    ∀ {v : Src.Value} {v' : Lam.Val}, Lam.Erase.Proof.VR I G v v' →
+      (Lam.Erase.eraseVal I v).bind lamBoxObs = lamBoxObs v'
+  | _, _, .lit => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, .str => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, .irr => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, .quot hd ha => by
+    rw [Lam.Erase.Proof.eraseVal_con, hd]
+    exact lamEraseVR_boxObs ha
+  | _, _, .unboxed hd _ hu hj ha _ => by
+    rw [Lam.Erase.Proof.eraseVal_con, hd]
+    dsimp only
+    rw [Lam.Erase.Input.unbox?_prof, hu]
+    dsimp only
+    rw [Lam.Erase.Proof.eraseNth_of_getElem? hj]
+    exact lamEraseVR_boxObs ha
+  | _, _, .con (c := c) (ls := ls) hd _ hu hk => by
+    rw [Lam.Erase.Proof.eraseVal_con, hd]
+    dsimp only
+    rw [Lam.Erase.Input.unbox?_prof, hu]
+    dsimp only
+    have ih := lamEraseKeptR_boxObs hk (q := Src.Profile.normalize (Src.profileOf ls) (I.lvls c))
+    cases he : Lam.Erase.eraseKept I c (Src.Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 _ with
+    | none =>
+      rw [he] at ih
+      simp only [Option.map_none, Option.bind_none, Lam.Erase.Input.ctorKey, lamBoxObs]
+      rw [← ih]
+      rfl
+    | some ws =>
+      rw [he] at ih
+      simp only [Option.map_some, Option.bind_some, Lam.Erase.Input.ctorKey, lamBoxObs]
+      rw [← ih]
+      rfl
+  | _, _, .clo .. => by rw [Lam.Erase.eraseVal]; rfl
+  | _, _, .pap .. => by rw [Lam.Erase.eraseVal]; rfl
+
+theorem lamEraseKeptR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId → Prop} :
+    ∀ {c : Src.CId} {i : Nat} {fs : List Src.Value} {fs' : List Lam.Val},
+      Lam.Erase.Proof.KeptR I G c i fs fs' → ∀ {q : Src.Profile},
+      (Lam.Erase.eraseKept I c q i fs).bind lamBoxObsList = lamBoxObsList fs'
+  | _, _, _, _, .nil, _ => by rw [Lam.Erase.eraseKept]; rfl
+  | c, i, _, _, .kept hk hv hr, q => by
+    rw [Lam.Erase.eraseKept]
+    have hk' : I.kept c q i = true := by rw [Lam.Erase.Input.kept_prof]; exact hk
+    have ih := lamEraseKeptR_boxObs hr (q := q)
+    have hvo := lamEraseVR_boxObs hv
+    rw [lamBoxObsList]
+    cases hrest : Lam.Erase.eraseKept I c q (i + 1) _ with
+    | none =>
+      rw [hrest] at ih
+      simp only [Option.bind_none] at ih ⊢
+      rw [← ih]
+      cases lamBoxObs _ <;> rfl
+    | some rest =>
+      rw [hrest] at ih
+      simp only [hk', ↓reduceIte]
+      cases hf : Lam.Erase.eraseVal I _ with
+      | none =>
+        rw [hf] at hvo
+        simp only [Option.bind_none] at hvo
+        rw [← hvo]
+        simp
+      | some w =>
+        rw [hf] at hvo
+        simp only [Option.bind_some] at hvo ih
+        rw [← hvo, ← ih]
+        simp [lamBoxObsList]
+  | c, i, _, _, .drop hk _ hr, q => by
+    rw [Lam.Erase.eraseKept]
+    have hk' : I.kept c q i = false := by rw [Lam.Erase.Input.kept_prof]; exact hk
+    have ih := lamEraseKeptR_boxObs hr (q := q)
+    cases hrest : Lam.Erase.eraseKept I c q (i + 1) _ with
+    | none => rw [hrest] at ih; simp only [Option.bind_none] at ih ⊢; exact ih
+    | some rest =>
+      rw [hrest] at ih
+      simp only [hk', Bool.false_eq_true, ↓reduceIte, Option.pure_def]
+      exact ih
+
+end
+
 /-- Observable behaviour of ANF program `P` at root `idx` on `xs`. -/
 noncomputable def behavAt (P : Program) (idx : Nat) (xs : List Val) : Behaviour (Option Obs) :=
   behaviour fun k => (runAt P idx xs k).map obsV
+
+/-- Non-lossy (`BoxObs`) observable behaviour of ANF program `P` at root `idx` on `xs`. -/
+noncomputable def behavBoxAt (P : Program) (idx : Nat) (xs : List Val) : Behaviour (Option BoxObs) :=
+  behaviour fun k => (runAt P idx xs k).map anfBoxObs
 
 /-- Run root `idx` of `Lam.Program` `L` on value arguments `xs`. -/
 def lamRunAt (L : Lam.Program) (idx : Nat) (xs : List Lam.Val) (k : Nat) : Result Lam.Val :=
@@ -162,9 +647,81 @@ noncomputable def lamBehavAt (L : Lam.Program) (idx : Nat) (xs : List Lam.Val) :
     Behaviour (Option Obs) :=
   behaviour fun k => (lamRunAt L idx xs k).map Lam.Erase.Proof.obsV
 
+/-- Non-lossy (`BoxObs`) observable behaviour of `Lam.Program` `L` at root `idx` on `xs`. -/
+noncomputable def lamBehavBoxAt (L : Lam.Program) (idx : Nat) (xs : List Lam.Val) :
+    Behaviour (Option BoxObs) :=
+  behaviour fun k => (lamRunAt L idx xs k).map lamBoxObs
+
 /-- Refinement between ANF programs at root `idx` on argument values `xs`. -/
 def RefinesFOAt (P Q : Program) (idx : Nat) (xs : List Val) : Prop :=
   Behaviour.Refines Eq (behavAt P idx xs) (behavAt Q idx xs)
+
+/-- Non-lossy (`BoxObs`) refinement between ANF programs at root `idx` on argument values `xs`. -/
+def RefinesFOBoxAt (P Q : Program) (idx : Nat) (xs : List Val) : Prop :=
+  Behaviour.Refines Eq (behavBoxAt P idx xs) (behavBoxAt Q idx xs)
+
+private theorem behaviour_map_refines {α β γ δ : Type}
+    {c₁ : Nat → Result α} {c₂ : Nat → Result β}
+    (hm₁ : ClockMono c₁) (hm₂ : ClockMono c₂)
+    {f₁ : α → γ} {f₂ : β → γ} (g : γ → δ)
+    (href : Behaviour.Refines Eq
+      (behaviour fun k => (c₁ k).map f₁)
+      (behaviour fun k => (c₂ k).map f₂)) :
+    Behaviour.Refines Eq
+      (behaviour fun k => (c₁ k).map (fun x => g (f₁ x)))
+      (behaviour fun k => (c₂ k).map (fun x => g (f₂ x))) := by
+  have hmf₁ : ClockMono (fun k => (c₁ k).map f₁) := ClockMono.bind hm₁ fun _ => ClockMono.const _
+  have hmf₂ : ClockMono (fun k => (c₂ k).map f₂) := ClockMono.bind hm₂ fun _ => ClockMono.const _
+  have hmg₁ : ClockMono (fun k => (c₁ k).map (fun x => g (f₁ x))) :=
+    ClockMono.bind hm₁ fun _ => ClockMono.const _
+  have hmg₂ : ClockMono (fun k => (c₂ k).map (fun x => g (f₂ x))) :=
+    ClockMono.bind hm₂ fun _ => ClockMono.const _
+  have hmap_ok : ∀ {τ υ : Type} (h : τ → υ) (r : Result τ) (u : υ),
+      r.map h = .ok u ↔ ∃ t, r = .ok t ∧ h t = u := by
+    intro τ υ h r u; cases r <;> simp [Result.map, Result.bind]
+  have hmap_tmo : ∀ {τ υ : Type} (h : τ → υ) (r : Result τ),
+      r.map h = .timeout ↔ r = .timeout := by
+    intro τ υ h r; cases r <;> simp [Result.map, Result.bind]
+  have hmap_trap : ∀ {τ υ : Type} (h : τ → υ) (r : Result τ),
+      r.map h = .trap ↔ r = .trap := by
+    intro τ υ h r; cases r <;> simp [Result.map, Result.bind]
+  have hmap_stuck : ∀ {τ υ : Type} (h : τ → υ) (r : Result τ),
+      r.map h = .stuck ↔ r = .stuck := by
+    intro τ υ h r; cases r <;> simp [Result.map, Result.bind]
+  have hmap_res : ∀ {τ υ : Type} (h : τ → υ) (r : Result τ) (fl : Sem.Resource),
+      r.map h = .resource fl ↔ r = .resource fl := by
+    intro τ υ h r fl; cases r <;> simp [Result.map, Result.bind]
+  generalize hb₁ : behaviour (fun k => (c₁ k).map f₁) = b₁ at href
+  generalize hb₂ : behaviour (fun k => (c₂ k).map f₂) = b₂ at href
+  cases href with
+  | terminates hEq =>
+    obtain ⟨k₁, hk₁⟩ := (Sem.behaviour_eq_terminates_iff hmf₁).1 hb₁
+    obtain ⟨a₁, ha₁, hfa₁⟩ := (hmap_ok f₁ (c₁ k₁) _).1 hk₁
+    obtain ⟨k₂, hk₂⟩ := (Sem.behaviour_eq_terminates_iff hmf₂).1 hb₂
+    obtain ⟨a₂, ha₂, hfa₂⟩ := (hmap_ok f₂ (c₂ k₂) _).1 hk₂
+    rw [(Sem.behaviour_eq_terminates_iff hmg₁).2 ⟨k₁, (hmap_ok _ _ _).2 ⟨a₁, ha₁, rfl⟩⟩,
+        (Sem.behaviour_eq_terminates_iff hmg₂).2 ⟨k₂, (hmap_ok _ _ _).2 ⟨a₂, ha₂, rfl⟩⟩]
+    exact .terminates (by rw [hfa₁, hfa₂, hEq])
+  | diverges =>
+    have hd₁ := (Sem.behaviour_eq_diverges_iff hmf₁).1 hb₁
+    have hd₂ := (Sem.behaviour_eq_diverges_iff hmf₂).1 hb₂
+    rw [(Sem.behaviour_eq_diverges_iff hmg₁).2 fun k => (hmap_tmo _ _).2 ((hmap_tmo _ _).1 (hd₁ k)),
+        (Sem.behaviour_eq_diverges_iff hmg₂).2 fun k => (hmap_tmo _ _).2 ((hmap_tmo _ _).1 (hd₂ k))]
+    exact .diverges
+  | trap =>
+    obtain ⟨k₁, hk₁⟩ := (Sem.behaviour_eq_trap_iff hmf₁).1 hb₁
+    obtain ⟨k₂, hk₂⟩ := (Sem.behaviour_eq_trap_iff hmf₂).1 hb₂
+    rw [(Sem.behaviour_eq_trap_iff hmg₁).2 ⟨k₁, (hmap_trap _ _).2 ((hmap_trap _ _).1 hk₁)⟩,
+        (Sem.behaviour_eq_trap_iff hmg₂).2 ⟨k₂, (hmap_trap _ _).2 ((hmap_trap _ _).1 hk₂)⟩]
+    exact .trap
+  | stuck =>
+    obtain ⟨k₁, hk₁⟩ := (Sem.behaviour_eq_stuck_iff hmf₁).1 hb₁
+    rw [(Sem.behaviour_eq_stuck_iff hmg₁).2 ⟨k₁, (hmap_stuck _ _).2 ((hmap_stuck _ _).1 hk₁)⟩]
+    exact .stuck
+  | resource fl =>
+    obtain ⟨k₂, hk₂⟩ := (Sem.behaviour_eq_resource_iff hmf₂).1 hb₂
+    rw [(Sem.behaviour_eq_resource_iff hmg₂).2 ⟨k₂, (hmap_res _ _ _).2 ((hmap_res _ _ _).1 hk₂)⟩]
+    exact .resource fl
 
 theorem RefinesFOAt.refl (P : Program) (idx : Nat) (xs : List Val) : RefinesFOAt P P idx xs :=
   Behaviour.Refines.refl (fun _ => rfl)
@@ -173,11 +730,57 @@ theorem RefinesFOAt.trans {P Q R : Program} {idx : Nat} {xs : List Val}
     (h1 : RefinesFOAt P Q idx xs) (h2 : RefinesFOAt Q R idx xs) : RefinesFOAt P R idx xs :=
   (Behaviour.Refines.trans h1 h2).mono fun _ _ ⟨_, h1', h2'⟩ => h1'.trans h2'
 
+theorem RefinesFOBoxAt.refl (P : Program) (idx : Nat) (xs : List Val) : RefinesFOBoxAt P P idx xs :=
+  Behaviour.Refines.refl (fun _ => rfl)
+
+theorem RefinesFOBoxAt.trans {P Q R : Program} {idx : Nat} {xs : List Val}
+    (h1 : RefinesFOBoxAt P Q idx xs) (h2 : RefinesFOBoxAt Q R idx xs) : RefinesFOBoxAt P R idx xs :=
+  (Behaviour.Refines.trans h1 h2).mono fun _ _ ⟨_, h1', h2'⟩ => h1'.trans h2'
+
+theorem RefinesFOBoxAt.toRefinesFOAt {P Q : Program} {idx : Nat} {xs : List Val}
+    (h : RefinesFOBoxAt P Q idx xs) : RefinesFOAt P Q idx xs := by
+  have hm := behaviour_map_refines (runAt_mono P idx xs) (runAt_mono Q idx xs)
+    (fun o => o.bind BoxObs.toObs) h
+  unfold RefinesFOAt behavAt
+  have heq₁ : (fun k => (runAt P idx xs k).map obsV) =
+      (fun k => (runAt P idx xs k).map (fun v => (anfBoxObs v).bind BoxObs.toObs)) := by
+    funext k; cases runAt P idx xs k <;> simp [Result.map, Result.bind, anfBoxObs_toObs]
+  have heq₂ : (fun k => (runAt Q idx xs k).map obsV) =
+      (fun k => (runAt Q idx xs k).map (fun v => (anfBoxObs v).bind BoxObs.toObs)) := by
+    funext k; cases runAt Q idx xs k <;> simp [Result.map, Result.bind, anfBoxObs_toObs]
+  rw [heq₁, heq₂]
+  exact hm
+
+theorem lamBehavBoxAt_refines_to_obs {L : Lam.Program} {Q : Program} {idx : Nat}
+    {lxs : List Lam.Val} {xs : List Val}
+    (h : Behaviour.Refines Eq (lamBehavBoxAt L idx lxs) (behavBoxAt Q idx xs)) :
+    Behaviour.Refines Eq (lamBehavAt L idx lxs) (behavAt Q idx xs) := by
+  have hm := behaviour_map_refines (lamRunAt_mono L idx lxs) (runAt_mono Q idx xs)
+    (fun o => o.bind BoxObs.toObs) h
+  unfold lamBehavAt behavAt
+  have heq₁ : (fun k => (lamRunAt L idx lxs k).map Lam.Erase.Proof.obsV) =
+      (fun k => (lamRunAt L idx lxs k).map (fun v => (lamBoxObs v).bind BoxObs.toObs)) := by
+    funext k; cases lamRunAt L idx lxs k <;> simp [Result.map, Result.bind, lamBoxObs_toObs]
+  have heq₂ : (fun k => (runAt Q idx xs k).map obsV) =
+      (fun k => (runAt Q idx xs k).map (fun v => (anfBoxObs v).bind BoxObs.toObs)) := by
+    funext k; cases runAt Q idx xs k <;> simp [Result.map, Result.bind, anfBoxObs_toObs]
+  rw [heq₁, heq₂]
+  exact hm
+
 theorem refinesFOAt_of_sim {P Q : Program} {idx : Nat} {xs : List Val}
     {R : Val → Val → Prop} {f : Nat → Nat}
     (hobs : ∀ v w, R v w → obsV v = obsV w)
     (hsim : Sim R f (runAt P idx xs) (runAt Q idx xs)) :
     RefinesFOAt P Q idx xs :=
+  (hsim.map_eq hobs).refines
+    (ClockMono.bind (runAt_mono P idx xs) fun _ => ClockMono.const _)
+    (ClockMono.bind (runAt_mono Q idx xs) fun _ => ClockMono.const _)
+
+theorem refinesFOBoxAt_of_sim {P Q : Program} {idx : Nat} {xs : List Val}
+    {R : Val → Val → Prop} {f : Nat → Nat}
+    (hobs : ∀ v w, R v w → anfBoxObs v = anfBoxObs w)
+    (hsim : Sim R f (runAt P idx xs) (runAt Q idx xs)) :
+    RefinesFOBoxAt P Q idx xs :=
   (hsim.map_eq hobs).refines
     (ClockMono.bind (runAt_mono P idx xs) fun _ => ClockMono.const _)
     (ClockMono.bind (runAt_mono Q idx xs) fun _ => ClockMono.const _)
@@ -189,9 +792,9 @@ private theorem sim_stuck {α β : Type} {R : α → β → Prop} {f : Nat → N
 
 /-! ### Conversion (`Anf.convert`) -/
 
-theorem convert_refines_fo {L : Lam.Program} {Q : Program} (h : convert L = .ok Q)
+theorem convert_refines_fo_box {L : Lam.Program} {Q : Program} (h : convert L = .ok Q)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Behaviour.Refines Eq (lamBehavAt L idx (xs.map lamOfFO)) (behavAt Q idx xs) := by
+    Behaviour.Refines Eq (lamBehavBoxAt L idx (xs.map lamOfFO)) (behavBoxAt Q idx xs) := by
   obtain ⟨S, rfl, rfl⟩ := Convert.Proof.Setting.exists h
   have hsim : Sim S.V (fun k => k + 1) (lamRunAt S.L idx (xs.map lamOfFO)) (runAt S.Q idx xs) := by
     unfold lamRunAt runAt
@@ -200,18 +803,23 @@ theorem convert_refines_fo {L : Lam.Program} {Q : Program} (h : convert L = .ok 
     | none => exact sim_stuck _
     | some g =>
       exact S.run_sim (List.mem_of_getElem? hr) (firstOrderVals_convertVRs hfo)
-  exact (hsim.map_eq fun _ _ hvw => Convert.Proof.vr_obs hvw).refines
+  exact (hsim.map_eq fun _ _ hvw => convertVR_boxObs hvw).refines
     (ClockMono.bind (lamRunAt_mono S.L idx (xs.map lamOfFO)) fun _ => ClockMono.const _)
     (ClockMono.bind (runAt_mono S.Q idx xs) fun _ => ClockMono.const _)
 
+theorem convert_refines_fo {L : Lam.Program} {Q : Program} (h : convert L = .ok Q)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    Behaviour.Refines Eq (lamBehavAt L idx (xs.map lamOfFO)) (behavAt Q idx xs) :=
+  lamBehavBoxAt_refines_to_obs (convert_refines_fo_box h idx xs hfo)
+
 /-! ### Walk-based Passes (`Shrink`, `Inline`, `Specialize`) -/
 
-theorem walkProof_refines_fo {P Q : Program} {Valid Xc}
+theorem walkProof_refines_fo_box {P Q : Program} {Valid Xc}
     (H : WalkProof.Hyp P Q Valid Xc) (hroots : Q.roots = P.roots)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    RefinesFOAt P Q idx xs := by
-  refine refinesFOAt_of_sim (R := WalkProof.WV Q Valid Xc) (f := id)
-    (fun _ _ h => WalkProof.obs h) ?_
+    RefinesFOBoxAt P Q idx xs := by
+  refine refinesFOBoxAt_of_sim (R := WalkProof.WV Q Valid Xc) (f := id)
+    (fun _ _ h => walkWV_boxObs h) ?_
   unfold runAt
   rw [hroots]
   cases P.roots[idx]? with
@@ -223,16 +831,27 @@ theorem walkProof_refines_fo {P Q : Program} {Valid Xc}
     exact SimUpTo.sim fun n =>
       Rel.run_simUpTo WalkProof.structural (WalkProof.levels H n).2.2.2 (WalkProof.levels H n).2.1 r hxs
 
+theorem walkProof_refines_fo {P Q : Program} {Valid Xc}
+    (H : WalkProof.Hyp P Q Valid Xc) (hroots : Q.roots = P.roots)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    RefinesFOAt P Q idx xs :=
+  (walkProof_refines_fo_box H hroots idx xs hfo).toRefinesFOAt
+
+theorem walkProg_refines_fo_box {P Q : Program} {Valid} (H : WalkProof.WalkProg P Q Valid)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    RefinesFOBoxAt P Q idx xs :=
+  walkProof_refines_fo_box H.hyp H.roots idx xs hfo
+
 theorem walkProg_refines_fo {P Q : Program} {Valid} (H : WalkProof.WalkProg P Q Valid)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
     RefinesFOAt P Q idx xs :=
-  walkProof_refines_fo H.hyp H.roots idx xs hfo
+  (walkProg_refines_fo_box H idx xs hfo).toRefinesFOAt
 
-theorem refines_of_globals_fo {P Q : Program} (hroots : Q.roots = P.roots)
+theorem refines_of_globals_fo_box {P Q : Program} (hroots : Q.roots = P.roots)
     (hknown : Q.known = P.known) (hg : ∀ g, Q.global? g = P.global? g)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    RefinesFOAt P Q idx xs :=
-  walkProg_refines_fo (Valid := fun _ _ _ _ => False)
+    RefinesFOBoxAt P Q idx xs :=
+  walkProg_refines_fo_box (Valid := fun _ _ _ _ => False)
     { roots := hroots, known := hknown
       globals := fun g gd h => ⟨gd, by rw [hg, h], rfl, .inl rfl⟩
       suffix := fun _ _ _ _ _ _ h _ _ => h, cknown := fun _ _ _ _ h => h.elim
@@ -240,23 +859,29 @@ theorem refines_of_globals_fo {P Q : Program} (hroots : Q.roots = P.roots)
       cdisp := fun _ _ _ _ h => h.elim, inl := fun _ _ _ _ _ h => h.elim
       noRed := fun _ _ _ _ h => h.elim } idx xs hfo
 
-private theorem shrink_stage_refines_fo {P0 : Program} {p : Shrink.Params}
+theorem refines_of_globals_fo {P Q : Program} (hroots : Q.roots = P.roots)
+    (hknown : Q.known = P.known) (hg : ∀ g, Q.global? g = P.global? g)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    RefinesFOAt P Q idx xs :=
+  (refines_of_globals_fo_box hroots hknown hg idx xs hfo).toRefinesFOAt
+
+private theorem shrink_stage_refines_fo_box {P0 : Program} {p : Shrink.Params}
     (h0 : P0.GlobalsBelow) {cert : Shrink.Cert} (idx : Nat) (xs : List Val)
     (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    ∀ i, RefinesFOAt P0 (Shrink.Proof.stage P0 p cert i) idx xs
-  | 0 => RefinesFOAt.refl _ _ _
+    ∀ i, RefinesFOBoxAt P0 (Shrink.Proof.stage P0 p cert i) idx xs
+  | 0 => RefinesFOBoxAt.refl _ _ _
   | i + 1 =>
-    (shrink_stage_refines_fo h0 idx xs hfo i).trans
-      (walkProg_refines_fo (Shrink.Proof.roundOn_walkProg (Shrink.Proof.stage_agree h0 i)) idx xs hfo)
+    (shrink_stage_refines_fo_box h0 idx xs hfo i).trans
+      (walkProg_refines_fo_box (Shrink.Proof.roundOn_walkProg (Shrink.Proof.stage_agree h0 i)) idx xs hfo)
 
-theorem shrink_run_refines_fo {P0 Q : Program} {p : Shrink.Params} {cert : Shrink.Cert}
+theorem shrink_run_refines_fo_box {P0 Q : Program} {p : Shrink.Params} {cert : Shrink.Cert}
     (h0 : P0.WF) (h : Shrink.run p cert P0 = .ok Q)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Q.WF ∧ RefinesFOAt P0 Q idx xs := by
+    Q.WF ∧ RefinesFOBoxAt P0 Q idx xs := by
   obtain ⟨hroots, hknown, hsize, hQ⟩ := Shrink.Proof.run_global h
   refine ⟨PassProof.wf_of_mapped hsize hQ h0,
-    (shrink_stage_refines_fo h0.1 idx xs hfo (cert.foldr max 0)).trans
-      (refines_of_globals_fo (P := Shrink.Proof.stage P0 p cert (cert.foldr max 0))
+    (shrink_stage_refines_fo_box h0.1 idx xs hfo (cert.foldr max 0)).trans
+      (refines_of_globals_fo_box (P := Shrink.Proof.stage P0 p cert (cert.foldr max 0))
         (by rw [hroots, (Shrink.Proof.stage_agree h0.1 _).roots])
         (by rw [hknown, (Shrink.Proof.stage_agree h0.1 _).known])
         (fun g => by
@@ -264,12 +889,19 @@ theorem shrink_run_refines_fo {P0 Q : Program} {p : Shrink.Params} {cert : Shrin
             Nat.min_eq_right (Shrink.Proof.getD_le_foldr cert g)])
         idx xs hfo)⟩
 
-theorem inline_round_refines_fo {P Q : Program} {r : Inline.Round} {f : Walk.Fires}
+theorem shrink_run_refines_fo {P0 Q : Program} {p : Shrink.Params} {cert : Shrink.Cert}
+    (h0 : P0.WF) (h : Shrink.run p cert P0 = .ok Q)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    Q.WF ∧ RefinesFOAt P0 Q idx xs :=
+  let ⟨hw, hr⟩ := shrink_run_refines_fo_box h0 h idx xs hfo
+  ⟨hw, hr.toRefinesFOAt⟩
+
+theorem inline_round_refines_fo_box {P Q : Program} {r : Inline.Round} {f : Walk.Fires}
     (h0 : P.WF) (h : Inline.round P r = .ok (Q, f))
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Q.WF ∧ RefinesFOAt P Q idx xs := by
+    Q.WF ∧ RefinesFOBoxAt P Q idx xs := by
   obtain ⟨hroots, hknown, hsize, hQ⟩ := Inline.Proof.round_global h
-  refine ⟨PassProof.wf_of_mapped hsize hQ h0, walkProg_refines_fo (Valid := Inline.Proof.V P)
+  refine ⟨PassProof.wf_of_mapped hsize hQ h0, walkProg_refines_fo_box (Valid := Inline.Proof.V P)
     { roots := hroots, known := hknown
       globals := fun g gd hg =>
         ⟨Inline.Proof.after P r g gd, by rw [hQ, ite_eq_left (h0.1 g gd hg), hg]; rfl,
@@ -282,19 +914,33 @@ theorem inline_round_refines_fo {P Q : Program} {r : Inline.Round} {f : Walk.Fir
       inl := fun _ _ _ _ _ hV => ⟨hV.1, rfl⟩
       noRed := fun _ _ _ _ hV => hV.2 } idx xs hfo⟩
 
+theorem inline_round_refines_fo {P Q : Program} {r : Inline.Round} {f : Walk.Fires}
+    (h0 : P.WF) (h : Inline.round P r = .ok (Q, f))
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    Q.WF ∧ RefinesFOAt P Q idx xs :=
+  let ⟨hw, hr⟩ := inline_round_refines_fo_box h0 h idx xs hfo
+  ⟨hw, hr.toRefinesFOAt⟩
+
+theorem spec_run_refines_fo_box {P Q : Program} {cert : Specialize.Cert}
+    (hw : P.WF) (h : Specialize.run cert P = .ok Q)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    Q.WF ∧ RefinesFOBoxAt P Q idx xs := by
+  obtain ⟨st, hi, hQ⟩ := Specialize.Proof.run_inv hw h
+  exact ⟨by rw [hQ]; exact hi.ok.1,
+    walkProof_refines_fo_box (Specialize.Proof.hyp hw hi hQ) (by rw [hQ]; exact hi.roots) idx xs hfo⟩
+
 theorem spec_run_refines_fo {P Q : Program} {cert : Specialize.Cert}
     (hw : P.WF) (h : Specialize.run cert P = .ok Q)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Q.WF ∧ RefinesFOAt P Q idx xs := by
-  obtain ⟨st, hi, hQ⟩ := Specialize.Proof.run_inv hw h
-  exact ⟨by rw [hQ]; exact hi.ok.1,
-    walkProof_refines_fo (Specialize.Proof.hyp hw hi hQ) (by rw [hQ]; exact hi.roots) idx xs hfo⟩
+    Q.WF ∧ RefinesFOAt P Q idx xs :=
+  let ⟨hw', hr⟩ := spec_run_refines_fo_box hw h idx xs hfo
+  ⟨hw', hr.toRefinesFOAt⟩
 
 /-! ### Pruning (`Prune.run`) -/
 
-theorem prune_run_refines_fo {P : Program} (hw : P.WF)
+theorem prune_run_refines_fo_box {P : Program} (hw : P.WF)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    (Prune.run P).WF ∧ RefinesFOAt P (Prune.run P) idx xs := by
+    (Prune.run P).WF ∧ RefinesFOBoxAt P (Prune.run P) idx xs := by
   refine ⟨(Prune.Proof.run_refines hw).1, ?_⟩
   let X := Prune.Proof.setting hw.1 hw.2
   have hroots : X.Q.roots = X.P.roots.map fun r => X.m.getD r r := by
@@ -302,8 +948,8 @@ theorem prune_run_refines_fo {P : Program} (hw : P.WF)
     rw [Prune.Proof.run_eq' P]; rfl
   have hS : ∀ r ∈ X.P.roots, X.S.contains r = true := fun r hr =>
     (Prune.Proof.run_seen hw.1).2 r hr
-  refine refinesFOAt_of_sim (R := Prune.Proof.RV X) (f := id)
-    (fun _ _ h => Prune.Proof.obs h) ?_
+  refine refinesFOBoxAt_of_sim (R := Prune.Proof.RV X) (f := id)
+    (fun _ _ h => pruneRV_boxObs h) ?_
   unfold runAt
   rw [show Prune.run P = X.Q from rfl, hroots, List.getElem?_map]
   cases hr : P.roots[idx]? with
@@ -322,64 +968,70 @@ theorem prune_run_refines_fo {P : Program} (hw : P.WF)
       ((hg r hrS).congr (fun k => evalBind_glob X.P k [] r) (fun k => evalBind_glob X.Q k [] _))
       fun _ _ hfg => ha hfg hxs).congr (fun k => run_eq X.P k r _) (fun k => run_eq X.Q k _ _)
 
+theorem prune_run_refines_fo {P : Program} (hw : P.WF)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    (Prune.run P).WF ∧ RefinesFOAt P (Prune.run P) idx xs :=
+  let ⟨hw', hr⟩ := prune_run_refines_fo_box hw idx xs hfo
+  ⟨hw', hr.toRefinesFOAt⟩
+
 /-! ### Middle-End Pipeline (`Anf.Pipeline.run`) -/
 
-private theorem checkReachable_refines_fo {cap : Nat} {P P1 Q : Program}
+private theorem checkReachable_refines_fo_box {cap : Nat} {P P1 Q : Program}
     {idx : Nat} {xs : List Val}
     (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
-    (h1 : P1.WF ∧ RefinesFOAt P P1 idx xs) (h : Pipeline.checkReachable P1 cap = .ok Q) :
-    Q.WF ∧ RefinesFOAt P Q idx xs := by
+    (h1 : P1.WF ∧ RefinesFOBoxAt P P1 idx xs) (h : Pipeline.checkReachable P1 cap = .ok Q) :
+    Q.WF ∧ RefinesFOBoxAt P Q idx xs := by
   rw [Pipeline.Proof.checkReachable_ok h]
-  obtain ⟨hw2, hr2⟩ := prune_run_refines_fo h1.1 idx xs hfo
+  obtain ⟨hw2, hr2⟩ := prune_run_refines_fo_box h1.1 idx xs hfo
   exact ⟨hw2, h1.2.trans hr2⟩
 
-private theorem step_refines_fo (p : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
+private theorem step_refines_fo_box (p : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
     (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
     ∀ (s : Pipeline.Step) (P Q : Program), P.WF → s.run p P cap = .ok Q →
-      Q.WF ∧ RefinesFOAt P Q idx xs
+      Q.WF ∧ RefinesFOBoxAt P Q idx xs
   | .shrink _, P, Q, hw, h => by
     simp only [Pipeline.Step.run] at h
     split at h
     · obtain ⟨_, hs, hc⟩ := Lam.ModesOk.bind_ok h
       cases Pipeline.Proof.checkGlobalNodes_ok hc
-      exact shrink_run_refines_fo hw hs idx xs hfo
+      exact shrink_run_refines_fo_box hw hs idx xs hfo
     · cases h
   | .inline _, P, Q, hw, h => by
     simp only [Pipeline.Step.run] at h
     split at h
     · obtain ⟨⟨_, _⟩, hr, hc⟩ := Lam.ModesOk.bind_ok h
-      exact checkReachable_refines_fo hfo (inline_round_refines_fo hw hr idx xs hfo) hc
+      exact checkReachable_refines_fo_box hfo (inline_round_refines_fo_box hw hr idx xs hfo) hc
     · cases h
   | .specialize _, P, Q, hw, h => by
     simp only [Pipeline.Step.run] at h
     obtain ⟨_, hspec, hc⟩ := Lam.ModesOk.bind_ok h
-    exact checkReachable_refines_fo hfo (spec_run_refines_fo hw hspec idx xs hfo) hc
+    exact checkReachable_refines_fo_box hfo (spec_run_refines_fo_box hw hspec idx xs hfo) hc
   | .prune, P, Q, hw, h => by
     simp only [Pipeline.Step.run] at h
     cases h
-    exact prune_run_refines_fo hw idx xs hfo
+    exact prune_run_refines_fo_box hw idx xs hfo
 
-private theorem steps_refines_fo (p : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
+private theorem steps_refines_fo_box (p : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
     (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
     ∀ (steps : List Pipeline.Step) (P Q : Program), P.WF →
       steps.foldlM (fun P s => s.run p P cap) P = .ok Q →
-      Q.WF ∧ RefinesFOAt P Q idx xs
+      Q.WF ∧ RefinesFOBoxAt P Q idx xs
   | [], P, Q, hw, h => by
     simp only [List.foldlM_nil] at h
     cases h
-    exact ⟨hw, RefinesFOAt.refl _ _ _⟩
+    exact ⟨hw, RefinesFOBoxAt.refl _ _ _⟩
   | s :: steps, P, Q, hw, h => by
     simp only [List.foldlM_cons] at h
     obtain ⟨P1, h1, h2⟩ := Lam.ModesOk.bind_ok h
-    obtain ⟨hw1, hr1⟩ := step_refines_fo p idx xs hfo s P P1 hw h1
-    obtain ⟨hw2, hr2⟩ := steps_refines_fo p idx xs hfo steps P1 Q hw1 h2
+    obtain ⟨hw1, hr1⟩ := step_refines_fo_box p idx xs hfo s P P1 hw h1
+    obtain ⟨hw2, hr2⟩ := steps_refines_fo_box p idx xs hfo steps P1 Q hw1 h2
     exact ⟨hw2, hr1.trans hr2⟩
 
-/-- **`Anf.Pipeline.run` refines on all first-order arguments**. -/
-theorem Pipeline.Proof.run_refines_fo {cert : Pipeline.Cert} {L : Lam.Program} {Q : Program}
+/-- **`Anf.Pipeline.run` refines on all first-order arguments** under non-lossy `BoxObs`. -/
+theorem Pipeline.Proof.run_refines_fo_box {cert : Pipeline.Cert} {L : Lam.Program} {Q : Program}
     {cap : Nat} (h : Pipeline.run cert L cap = .ok Q) (idx : Nat) (xs : List Val)
     (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Behaviour.Refines Eq (lamBehavAt L idx (xs.map lamOfFO)) (behavAt Q idx xs) := by
+    Behaviour.Refines Eq (lamBehavBoxAt L idx (xs.map lamOfFO)) (behavBoxAt Q idx xs) := by
   unfold Pipeline.run at h
   obtain ⟨P, h1, h2⟩ := Lam.ModesOk.bind_ok h
   obtain ⟨P0, h0, hc⟩ := Lam.ModesOk.bind_ok h1
@@ -387,24 +1039,31 @@ theorem Pipeline.Proof.run_refines_fo {cert : Pipeline.Cert} {L : Lam.Program} {
   rw [← Pipeline.Proof.checkLamNodes_ok hl] at h0
   have hP : P = P0 := Pipeline.Proof.checkGlobalNodes_ok hc
   rw [hP] at h2
-  have hconv := convert_refines_fo h0 idx xs hfo
-  have hst := (steps_refines_fo cert.shrink idx xs hfo cert.steps P0 Q
+  have hconv := convert_refines_fo_box h0 idx xs hfo
+  have hst := (steps_refines_fo_box cert.shrink idx xs hfo cert.steps P0 Q
     (Pipeline.Proof.convert_wf h0) h2).2
   exact (hconv.trans hst).mono fun _ _ ⟨_, h1', h2'⟩ => h1'.trans h2'
 
+/-- **`Anf.Pipeline.run` refines on all first-order arguments**. -/
+theorem Pipeline.Proof.run_refines_fo {cert : Pipeline.Cert} {L : Lam.Program} {Q : Program}
+    {cap : Nat} (h : Pipeline.run cert L cap = .ok Q) (idx : Nat) (xs : List Val)
+    (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    Behaviour.Refines Eq (lamBehavAt L idx (xs.map lamOfFO)) (behavAt Q idx xs) :=
+  lamBehavBoxAt_refines_to_obs (Pipeline.Proof.run_refines_fo_box h idx xs hfo)
+
 /-! ### Entries, Defunctionalization, Narrowing, Dead Parameters, and `Pipeline.closures` -/
 
-theorem entry_run_refines_fo {decl : List Nat} {P E : Program}
+theorem entry_run_refines_fo_box {decl : List Nat} {P E : Program}
     (hw : P.WF) (h : Entry.run decl P = .ok E)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
     (hdecl : ∀ n, decl[idx]? = some n → xs.length = n) :
-    RefinesFOAt P E idx xs := by
+    RefinesFOBoxAt P E idx xs := by
   have L := Rel.Ident.level_ext (Entry.Proof.run_extends hw h)
   have hxs := firstOrderVals_pw (R := Rel.IdV)
     Rel.Ident.structural.lit Rel.Ident.structural.box
     (fun c fs h => Rel.Ident.structural.con c fs fs h) hfo
-  refine refinesFOAt_of_sim (R := Rel.IdV) (f := id)
-    (fun _ _ h => Rel.Ident.obs h) (SimUpTo.sim fun N => ?_)
+  refine refinesFOBoxAt_of_sim (R := Rel.IdV) (f := id)
+    (fun _ _ h => idV_boxObs h) (SimUpTo.sim fun N => ?_)
   unfold runAt
   cases hr : E.roots[idx]? with
   | none =>
@@ -421,16 +1080,23 @@ theorem entry_run_refines_fo {decl : List Nat} {P E : Program}
     · exact (SimUpTo.laterR (run_mono E r _) hs).congr (fun _ => rfl)
         (fun k => Entry.Proof.run_entry he rfl (hdecl n hd) k)
 
-theorem defun_run_refines_fo {P Q : Program} {cap : Nat}
+theorem entry_run_refines_fo {decl : List Nat} {P E : Program}
+    (hw : P.WF) (h : Entry.run decl P = .ok E)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
+    (hdecl : ∀ n, decl[idx]? = some n → xs.length = n) :
+    RefinesFOAt P E idx xs :=
+  (entry_run_refines_fo_box hw h idx xs hfo hdecl).toRefinesFOAt
+
+theorem defun_run_refines_fo_box {P Q : Program} {cap : Nat}
     (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (h : Anf.defun P cap = .ok Q)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
     (har : ∀ r gd, P.roots[idx]? = some r → P.global? r = some gd → xs.length = gd.ps.length) :
-    RefinesFOAt P Q idx xs := by
+    RefinesFOBoxAt P Q idx xs := by
   obtain ⟨X, rfl, rfl, hX⟩ := Defun.Proof.run_valid hwf (Defun.Proof.defun_run h)
   have hxs : Pw (Defun.Proof.DV X) xs xs :=
     firstOrderVals_pw (fun _ => .lit) .box (fun _ _ h => .con (Defun.Proof.dvs_of_pw h)) hfo
-  refine refinesFOAt_of_sim (R := Defun.Proof.DV X) (f := id)
-    (fun _ _ h => Defun.Proof.dv_obs h) (SimUpTo.sim fun n => ?_)
+  refine refinesFOBoxAt_of_sim (R := Defun.Proof.DV X) (f := id)
+    (fun _ _ h => defunDV_boxObs h) (SimUpTo.sim fun n => ?_)
   unfold runAt
   rw [hX.roots]
   cases hr : X.P.roots[idx]? with
@@ -472,6 +1138,13 @@ theorem defun_run_refines_fo {P Q : Program} {cap : Nat}
           rw [Defun.Proof.globVal_fn hne', Result.bind_ok,
             Defun.Proof.applyN_exact (by rw [hxl, hps]) (by rw [hps]; exact hN)]
 
+theorem defun_run_refines_fo {P Q : Program} {cap : Nat}
+    (hwf : ∀ g gd, P.global? g = some gd → g < P.size) (h : Anf.defun P cap = .ok Q)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
+    (har : ∀ r gd, P.roots[idx]? = some r → P.global? r = some gd → xs.length = gd.ps.length) :
+    RefinesFOAt P Q idx xs :=
+  (defun_run_refines_fo_box hwf h idx xs hfo har).toRefinesFOAt
+
 private theorem firstOrderVal_closOk (a : Defun.Narrow.KAbs) :
     ∀ v, isFirstOrderVal v = true → Defun.Narrow.Proof.ClosOk a v
   | .lit l, _ => Defun.Narrow.Proof.ClosOk.lit a l
@@ -500,12 +1173,25 @@ where
       ∀ v ∈ fs, Defun.Narrow.Proof.ValOk dc v
     | _, h => h
 
-private theorem narrow_closed_refines_fo {P Q : Program}
+private theorem applyN_valOk_sim_box {P Q : Program} {dc : Defun.Narrow.DecCert}
+    {rflow : Defun.Narrow.KAbs} {n : Nat} {v w : Val}
+    (hvw : Defun.Narrow.Proof.ValRel dc rflow v w) (xs : List Val) :
+    SimUpTo (fun a b => anfBoxObs a = anfBoxObs b) n
+      (fun k => applyN P k v xs) (fun k => applyN Q k w xs) := by
+  obtain ⟨rfl, hv, _⟩ := hvw
+  cases xs with
+  | nil =>
+    exact (SimUpTo.ok (R := fun a b => anfBoxObs a = anfBoxObs b) (v := v) (w := v) rfl).congr
+      (fun k => applyN_nil' P k v) (fun k => applyN_nil' Q k v)
+  | cons x rest =>
+    refine (SimUpTo.stuck _).congr (fun k => applyN_not_clos P k v x rest hv.not_clos) (fun _ => rfl)
+
+private theorem narrow_closed_refines_fo_box {P Q : Program}
     {dc : Defun.Narrow.DecCert} {S : GlobalId → Prop}
     (hcl : Defun.Narrow.Proof.Closed P Q dc S) (hroots : Q.roots = P.roots)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    RefinesFOAt P Q idx xs := by
-  refine refinesFOAt_of_sim (R := fun a b => obsV a = obsV b) (f := id)
+    RefinesFOBoxAt P Q idx xs := by
+  refine refinesFOBoxAt_of_sim (R := fun a b => anfBoxObs a = anfBoxObs b) (f := id)
     (fun _ _ h => h) (SimUpTo.sim fun n => ?_)
   unfold runAt
   rw [hroots]
@@ -525,7 +1211,7 @@ private theorem narrow_closed_refines_fo {P Q : Program}
       | nil =>
         have hcaf := (hcall r gd hPr (.inr hSr)).1 hps []
         refine (SimUpTo.bind (evalBind_mono Q [] (.glob r)) (fun w => applyN_mono Q w xs) hcaf
-          fun v w hvw => Defun.Narrow.Proof.applyN_valOk_sim hvw xs).congr
+          fun v w hvw => applyN_valOk_sim_box hvw xs).congr
           (fun k => run_eq P k r xs) (fun k => run_eq Q k r xs)
       | cons bm bms =>
         have hQgd : ∃ gd', Q.global? r = some gd' ∧ gd'.ps.length = (bm :: bms).length := by
@@ -611,7 +1297,7 @@ private theorem narrow_closed_refines_fo {P Q : Program}
                 obtain ⟨rfl, hv, _⟩ := hvw
                 cases hdrop : dropVs with
                 | nil =>
-                  exact (SimUpTo.ok (R := fun a b => obsV a = obsV b) (v := v) (w := v) rfl).congr
+                  exact (SimUpTo.ok (R := fun a b => anfBoxObs a = anfBoxObs b) (v := v) (w := v) rfl).congr
                     (fun k => applyN_nil' P (k + 1) v)
                     (fun k => applyN_nil' Q (k + 1) v)
                 | cons d0 drest =>
@@ -626,26 +1312,32 @@ private theorem narrow_closed_refines_fo {P Q : Program}
                   applyN_clos, List.length_nil, Nat.zero_lt_succ, ↓reduceIte, Nat.zero_add,
                   Nat.add_lt_add_iff_right, hnlt', enter, List.nil_append, List.append_nil, htk', hdr']
 
+theorem narrow_run_refines_fo_box {c : Defun.Narrow.Cert} {P : Program} (hw : P.WF)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    (Defun.Narrow.run c P).WF ∧ RefinesFOBoxAt P (Defun.Narrow.run c P) idx xs := by
+  rcases Defun.Narrow.Proof.run_spec (c := c) hw with h | ⟨_, hw', _, hcl⟩
+  · rw [h]; exact ⟨hw, RefinesFOBoxAt.refl _ _ _⟩
+  · exact ⟨hw', narrow_closed_refines_fo_box hcl (Defun.Narrow.Proof.run_tables c P).2.2 idx xs hfo⟩
+
 theorem narrow_run_refines_fo {c : Defun.Narrow.Cert} {P : Program} (hw : P.WF)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    (Defun.Narrow.run c P).WF ∧ RefinesFOAt P (Defun.Narrow.run c P) idx xs := by
-  rcases Defun.Narrow.Proof.run_spec (c := c) hw with h | ⟨_, hw', _, hcl⟩
-  · rw [h]; exact ⟨hw, RefinesFOAt.refl _ _ _⟩
-  · exact ⟨hw', narrow_closed_refines_fo hcl (Defun.Narrow.Proof.run_tables c P).2.2 idx xs hfo⟩
+    (Defun.Narrow.run c P).WF ∧ RefinesFOAt P (Defun.Narrow.run c P) idx xs :=
+  let ⟨hw', hr⟩ := narrow_run_refines_fo_box hw idx xs hfo
+  ⟨hw', hr.toRefinesFOAt⟩
 
-theorem deadParam_run_refines_fo {P : Program} (hw : P.WF)
+theorem deadParam_run_refines_fo_box {P : Program} (hw : P.WF)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    (DeadParam.run P).WF ∧ RefinesFOAt P (DeadParam.run P) idx xs := by
+    (DeadParam.run P).WF ∧ RefinesFOBoxAt P (DeadParam.run P) idx xs := by
   rcases DeadParam.Proof.run_spec hw with h | ⟨hw', hglob, _, _, _⟩
-  · rw [h]; exact ⟨hw, RefinesFOAt.refl _ _ _⟩
+  · rw [h]; exact ⟨hw, RefinesFOBoxAt.refl _ _ _⟩
   · refine ⟨hw', ?_⟩
     let X : DeadParam.Proof.Setting :=
       { P, Q := DeadParam.run P, plan := _, known := (DeadParam.Proof.run_tables P).1, oldGlob := hglob }
     have hroots : X.Q.roots = X.P.roots := DeadParam.Proof.run_roots P
     have hxs : Pw (DeadParam.Proof.DV X) xs xs :=
       firstOrderVals_pw (fun _ => .lit) .box (fun _ _ h => .con (DeadParam.Proof.of_pw h)) hfo
-    refine refinesFOAt_of_sim (R := DeadParam.Proof.DV X) (f := id)
-      (fun _ _ h => DeadParam.Proof.dv_obs h) (SimUpTo.sim fun n => ?_)
+    refine refinesFOBoxAt_of_sim (R := DeadParam.Proof.DV X) (f := id)
+      (fun _ _ h => deadParamDV_boxObs h) (SimUpTo.sim fun n => ?_)
     unfold runAt
     rw [show DeadParam.run P = X.Q from rfl, hroots]
     cases X.P.roots[idx]? with
@@ -657,82 +1349,88 @@ theorem deadParam_run_refines_fo {P : Program} (hw : P.WF)
         fun _ _ hvw => (DeadParam.Proof.levels X n).2.1 hvw hxs).congr
         (fun k => run_eq X.P k r xs) (fun k => run_eq X.Q k r xs)
 
-private theorem postStep_refines_fo (prm : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
+theorem deadParam_run_refines_fo {P : Program} (hw : P.WF)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
+    (DeadParam.run P).WF ∧ RefinesFOAt P (DeadParam.run P) idx xs :=
+  let ⟨hw', hr⟩ := deadParam_run_refines_fo_box hw idx xs hfo
+  ⟨hw', hr.toRefinesFOAt⟩
+
+private theorem postStep_refines_fo_box (prm : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
     (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) (s : Pipeline.PostStep) (P Q : Program)
-    (hw : P.WF) (h : s.run prm P cap = .ok Q) : Q.WF ∧ RefinesFOAt P Q idx xs := by
+    (hw : P.WF) (h : s.run prm P cap = .ok Q) : Q.WF ∧ RefinesFOBoxAt P Q idx xs := by
   cases s with
   | shrink _ =>
     simp only [Pipeline.PostStep.run] at h
     split at h
     · obtain ⟨_, hs, hc⟩ := Lam.ModesOk.bind_ok h
       rw [Pipeline.Proof.checkGlobalNodes_ok hc]
-      exact shrink_run_refines_fo hw hs idx xs hfo
+      exact shrink_run_refines_fo_box hw hs idx xs hfo
     · cases h
   | inline _ =>
     simp only [Pipeline.PostStep.run] at h
     split at h
     · obtain ⟨⟨_, _⟩, hr, hc⟩ := Lam.ModesOk.bind_ok h
       rw [Pipeline.Proof.checkGlobalNodes_ok hc]
-      exact inline_round_refines_fo hw hr idx xs hfo
+      exact inline_round_refines_fo_box hw hr idx xs hfo
     · cases h
   | prune =>
     simp only [Pipeline.PostStep.run, pure, Except.pure, Except.ok.injEq] at h
     subst h
-    exact prune_run_refines_fo hw idx xs hfo
+    exact prune_run_refines_fo_box hw idx xs hfo
   | narrow _ =>
     simp only [Pipeline.PostStep.run] at h
     rw [Pipeline.Proof.checkGlobalNodes_ok h]
-    exact narrow_run_refines_fo hw idx xs hfo
+    exact narrow_run_refines_fo_box hw idx xs hfo
   | deadParam =>
     simp only [Pipeline.PostStep.run] at h
     rw [Pipeline.Proof.checkGlobalNodes_ok h]
-    exact deadParam_run_refines_fo hw idx xs hfo
+    exact deadParam_run_refines_fo_box hw idx xs hfo
 
-private theorem postSteps_refines_fo (prm : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
+private theorem postSteps_refines_fo_box (prm : Shrink.Params) {cap : Nat} (idx : Nat) (xs : List Val)
     (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
     ∀ (steps : List Pipeline.PostStep) (P Q : Program), P.WF →
       steps.foldlM (fun Q s => s.run prm Q cap) P = .ok Q →
-      Q.WF ∧ RefinesFOAt P Q idx xs
+      Q.WF ∧ RefinesFOBoxAt P Q idx xs
   | [], P, Q, hw, h => by
     simp only [List.foldlM_nil, pure, Except.pure, Except.ok.injEq] at h
-    subst h; exact ⟨hw, RefinesFOAt.refl _ _ _⟩
+    subst h; exact ⟨hw, RefinesFOBoxAt.refl _ _ _⟩
   | s :: rest, P, Q, hw, h => by
     simp only [List.foldlM_cons] at h
     obtain ⟨P1, h1, h2⟩ := Lam.ModesOk.bind_ok h
-    obtain ⟨hw1, hr1⟩ := postStep_refines_fo prm idx xs hfo s P P1 hw h1
-    obtain ⟨hw2, hr2⟩ := postSteps_refines_fo prm idx xs hfo rest P1 Q hw1 h2
+    obtain ⟨hw1, hr1⟩ := postStep_refines_fo_box prm idx xs hfo s P P1 hw h1
+    obtain ⟨hw2, hr2⟩ := postSteps_refines_fo_box prm idx xs hfo rest P1 Q hw1 h2
     exact ⟨hw2, hr1.trans hr2⟩
 
-private theorem runPost_refines_fo {pc : Pipeline.PostCert} {P Q : Program} {cap : Nat}
+private theorem runPost_refines_fo_box {pc : Pipeline.PostCert} {P Q : Program} {cap : Nat}
     (hw : P.WF) (h : Pipeline.runPost pc P cap = .ok Q)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true) :
-    Q.WF ∧ RefinesFOAt P Q idx xs := by
+    Q.WF ∧ RefinesFOBoxAt P Q idx xs := by
   unfold Pipeline.runPost at h
   cases hs : pc.steps with
   | nil =>
     rw [hs] at h
     rw [Pipeline.Proof.checkGlobalNodes_ok h]
-    exact ⟨hw, RefinesFOAt.refl _ _ _⟩
+    exact ⟨hw, RefinesFOBoxAt.refl _ _ _⟩
   | cons s rest =>
     rw [hs] at h
     obtain ⟨P1, h1, h2⟩ := Lam.ModesOk.bind_ok h
     split at h2
     · rw [Pipeline.Proof.checkGlobalNodes_ok h2]
-      exact postSteps_refines_fo pc.shrink idx xs hfo (s :: rest) P P1 hw h1
+      exact postSteps_refines_fo_box pc.shrink idx xs hfo (s :: rest) P P1 hw h1
     · cases h2
 
 /-- **`Anf.Pipeline.closures` refines on all first-order arguments** matching
-the root's declared parameter count. -/
-theorem Pipeline.Proof.closures_refines_fo {decl : List Nat} {P Q : Program}
+the root's declared parameter count, under non-lossy `BoxObs`. -/
+theorem Pipeline.Proof.closures_refines_fo_box {decl : List Nat} {P Q : Program}
     {post : Option Pipeline.PostCert} {cap : Nat}
     (hw : P.WF) (h : Pipeline.closures decl P post cap = .ok Q)
     (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
     (hdecl : ∀ n, decl[idx]? = some n → xs.length = n) :
-    RefinesFOAt P Q idx xs := by
+    RefinesFOBoxAt P Q idx xs := by
   rcases Pipeline.Proof.closures_cases h with ⟨-, rfl⟩ | ⟨E, Q8, pc, he, h8, hr⟩
-  · exact RefinesFOAt.refl _ _ _
+  · exact RefinesFOBoxAt.refl _ _ _
   · have hwE := Entry.Proof.run_wf hw he
-    have hE := entry_run_refines_fo hw he idx xs hfo hdecl
+    have hE := entry_run_refines_fo_box hw he idx xs hfo hdecl
     have har : ∀ r gd, E.roots[idx]? = some r → E.global? r = some gd → xs.length = gd.ps.length := by
       intro r gd hrE hgE
       obtain ⟨_, n, -, hd, hcase⟩ := Entry.Proof.run_root he hrE
@@ -743,10 +1441,20 @@ theorem Pipeline.Proof.closures_refines_fo {decl : List Nat} {P Q : Program}
         subst hgE; exact hn.symm
       · rw [hnew, Option.some.injEq] at hgE
         subst hgE; simp [Entry.entryDef]
-    have h8ref := defun_run_refines_fo hwE.1 h8 idx xs hfo har
+    have h8ref := defun_run_refines_fo_box hwE.1 h8 idx xs hfo har
     have hw8 := (Defun.Proof.step_correct hwE h8).1
-    have hpost := (runPost_refines_fo hw8 hr idx xs hfo).2
+    have hpost := (runPost_refines_fo_box hw8 hr idx xs hfo).2
     exact (hE.trans h8ref).trans hpost
+
+/-- **`Anf.Pipeline.closures` refines on all first-order arguments** matching
+the root's declared parameter count. -/
+theorem Pipeline.Proof.closures_refines_fo {decl : List Nat} {P Q : Program}
+    {post : Option Pipeline.PostCert} {cap : Nat}
+    (hw : P.WF) (h : Pipeline.closures decl P post cap = .ok Q)
+    (idx : Nat) (xs : List Val) (hfo : ∀ v ∈ xs, isFirstOrderVal v = true)
+    (hdecl : ∀ n, decl[idx]? = some n → xs.length = n) :
+    RefinesFOAt P Q idx xs :=
+  (Pipeline.Proof.closures_refines_fo_box hw h idx xs hfo hdecl).toRefinesFOAt
 
 end IxCC.Anf
 
@@ -816,6 +1524,18 @@ theorem srcReadbackAll_eq_bytes_iff {P : Src.Program} {v : Src.Value} {bs : List
 /-- Source observation through erasure for a `FrontFir` artifact's checked program. -/
 def FrontFir.srcObs (f : FrontFir) (v : Src.Value) : Option Obs :=
   (Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram f.src f.checked) v).bind Lam.Erase.Proof.obsV
+
+/-- Non-lossy source observation through erasure, preserving kept erased slots
+(`.irr`/`.box`) as `Anf.BoxObs.erased` instead of collapsing enclosing constructors to `none`. -/
+def FrontFir.srcBoxObs (f : FrontFir) (v : Src.Value) : Option Anf.BoxObs :=
+  (Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram f.src f.checked) v).bind Anf.lamBoxObs
+
+theorem FrontFir.srcBoxObs_toObs (f : FrontFir) (v : Src.Value) :
+    (f.srcBoxObs v).bind Anf.BoxObs.toObs = f.srcObs v := by
+  unfold FrontFir.srcBoxObs FrontFir.srcObs
+  cases Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram f.src f.checked) v with
+  | none => rfl
+  | some w => exact Anf.lamBoxObs_toObs w
 
 theorem srcObs_lit (f : FrontFir) (n : Nat) : f.srcObs (.lit n) = some (.nat n) := rfl
 
@@ -968,24 +1688,116 @@ private theorem forall2_getElem? {α β : Type} {R : α → β → Prop} {xs : L
       simp only [List.getElem?_cons_succ] at ha
       exact ih ha
 
+/-- Non-lossy (`BoxObs`) middle-end refinement (`anfOf`) on arbitrary first-order arguments `xs`. -/
+theorem anfOf_refines_fo_box {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program}
+    {cap : Nat} (h : anfOf c src lam cap = .ok A) (idx : Nat) (xs : List Anf.Val)
+    (hfo : ∀ v ∈ xs, Anf.isFirstOrderVal v = true)
+    (hcov : ExactDeclaredFO src idx xs.length ∨ Anf.Pipeline.run c.mid lam cap = .ok A) :
+    Behaviour.Refines Eq (Anf.lamBehavBoxAt lam idx (xs.map Anf.lamOfFO)) (Anf.behavBoxAt A idx xs) := by
+  rcases hcov with hexact | hunch
+  · obtain ⟨pre, hpre, hcl⟩ := anfOf_ok h
+    obtain ⟨decl, hdecl, hclos⟩ := closuresOf_ok hcl
+    have hLamPre := Anf.Pipeline.Proof.run_refines_fo_box hpre idx xs hfo
+    have hdeclIdx : ∀ n, decl[idx]? = some n → xs.length = n := by
+      intro n hn
+      obtain ⟨addr, root, hr, hd⟩ := declaredCounts_get hdecl hn
+      exact hexact addr root hr n hd
+    have hPreA := Anf.Pipeline.Proof.closures_refines_fo_box (Anf.Pipeline.Proof.run_wf hpre) hclos
+      idx xs hfo hdeclIdx
+    exact (hLamPre.trans hPreA).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  · exact Anf.Pipeline.Proof.run_refines_fo_box hunch idx xs hfo
+
 /-- Middle-end refinement (`anfOf`) on arbitrary first-order arguments `xs`. -/
 theorem anfOf_refines_fo {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program}
     {cap : Nat} (h : anfOf c src lam cap = .ok A) (idx : Nat) (xs : List Anf.Val)
     (hfo : ∀ v ∈ xs, Anf.isFirstOrderVal v = true)
     (hcov : ExactDeclaredFO src idx xs.length ∨ Anf.Pipeline.run c.mid lam cap = .ok A) :
-    Behaviour.Refines Eq (Anf.lamBehavAt lam idx (xs.map Anf.lamOfFO)) (Anf.behavAt A idx xs) := by
-  rcases hcov with hexact | hunch
-  · obtain ⟨pre, hpre, hcl⟩ := anfOf_ok h
-    obtain ⟨decl, hdecl, hclos⟩ := closuresOf_ok hcl
-    have hLamPre := Anf.Pipeline.Proof.run_refines_fo hpre idx xs hfo
-    have hdeclIdx : ∀ n, decl[idx]? = some n → xs.length = n := by
-      intro n hn
-      obtain ⟨addr, root, hr, hd⟩ := declaredCounts_get hdecl hn
-      exact hexact addr root hr n hd
-    have hPreA := Anf.Pipeline.Proof.closures_refines_fo (Anf.Pipeline.Proof.run_wf hpre) hclos
-      idx xs hfo hdeclIdx
-    exact (hLamPre.trans hPreA).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
-  · exact Anf.Pipeline.Proof.run_refines_fo hunch idx xs hfo
+    Behaviour.Refines Eq (Anf.lamBehavAt lam idx (xs.map Anf.lamOfFO)) (Anf.behavAt A idx xs) :=
+  Anf.lamBehavBoxAt_refines_to_obs (anfOf_refines_fo_box h idx xs hfo hcov)
+
+private theorem mapM_getElem?_some {α β : Type} {f : α → Option β} :
+    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys →
+      ∀ {idx : Nat} {x : α}, xs[idx]? = some x → ∃ y, ys[idx]? = some y ∧ f x = some y
+  | [], _, h, idx, x, hx => by simp at hx
+  | a :: rest, ys, h, idx, x, hx => by
+    simp only [List.mapM_cons, Option.bind_eq_bind, Option.pure_def] at h
+    cases hfa : f a with
+    | none => rw [hfa] at h; cases h
+    | some y =>
+      rw [hfa] at h
+      simp only [Option.bind_some] at h
+      cases hrest : rest.mapM f with
+      | none => rw [hrest] at h; cases h
+      | some ys' =>
+        rw [hrest] at h
+        simp only [Option.bind_some, Option.some.injEq] at h
+        subst h
+        cases idx with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
+          subst hx
+          exact ⟨y, rfl, hfa⟩
+        | succ idx' =>
+          simp only [List.getElem?_cons_succ] at hx ⊢
+          exact mapM_getElem?_some hrest hx
+
+/-- Automatic arity discharge for `runFir`: `ExactDeclaredFO f.src idx arity` implies
+every `Anf` global at export `g = f.fir.exports[idx]?` has `gd.ps.length = arity`,
+via `Anf.Pipeline.Proof.closures_root_arity`. -/
+theorem front_fir_exactDeclared_arity {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
+    (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {arity : Nat} (hexact : ExactDeclaredFO f.src idx arity) :
+    ∀ gd, f.anf.global? g = some gd → arity = gd.ps.length := by
+  obtain ⟨-, -, hanfOf, hfir⟩ := runFir_spec h
+  obtain ⟨pre, hpre, hcl⟩ := anfOf_ok hanfOf
+  obtain ⟨decl, hdecl, hclos⟩ := closuresOf_ok hcl
+  obtain ⟨n, hdeclIdx, hdeclRoot⟩ := mapM_getElem?_some hdecl hsrc
+  have harity : arity = n := hexact addr root hsrc n hdeclRoot
+  have hanfIdx : f.anf.roots[idx]? = some g := by
+    rw [← (Fir.Proof.lower_fields hfir).2.1]; exact hexp
+  intro gd hgd
+  exact harity.trans (Anf.Pipeline.Proof.closures_root_arity (Anf.Pipeline.Proof.run_wf hpre)
+    hclos hdeclIdx hanfIdx gd hgd).symm
+
+/-- Exact-clock `Anf` → `Fir` forward simulation (`kFir = kAnf`) exposed directly from
+`Fir.Proof.run_ok` for a `FrontFir` artifact. -/
+theorem front_fir_anf_to_fir_clocked {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
+    (h : runFir cfg P c = .ok f)
+    {idx : Nat} {g : Fir.FunId}
+    (hexp : f.fir.exports[idx]? = some g)
+    {anfArgs : List Anf.Val} {firArgs : List Fir.Val}
+    (hvs : Fir.Proof.VRs f.anf anfArgs firArgs)
+    (har : ∀ gd, f.anf.global? g = some gd → firArgs.length = gd.ps.length)
+    {kAnf : Nat} {vAnf : Anf.Val}
+    (hAnf : Anf.run f.anf kAnf g anfArgs = .ok vAnf) :
+    ∃ w, Fir.run f.fir kAnf g firArgs = .ok w ∧ Fir.Proof.VR f.anf vAnf w := by
+  obtain ⟨-, -, -, hfir⟩ := runFir_spec h
+  have hanfIdx : f.anf.roots[idx]? = some g := by
+    rw [← (Fir.Proof.lower_fields hfir).2.1]; exact hexp
+  have hgLt : g < f.anf.size := (Fir.Proof.lower_ok hfir).2.2.1 g (List.mem_of_getElem? hanfIdx)
+  obtain ⟨gd, hgd⟩ := Fir.Proof.lower_global hfir hgLt
+  have hlen : anfArgs.length = gd.ps.length :=
+    (semForall2_length hvs).trans (har gd hgd)
+  exact Fir.Proof.run_ok hfir hgLt hgd hvs hlen hAnf
+
+/-- Exact-clock `Anf` → `Fir` forward simulation with automatic `har` discharge from
+`ExactDeclaredFO`. -/
+theorem front_fir_anf_to_fir_clocked_exact {cfg : Config} {P : Src.Program} {c : Cert}
+    {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {anfArgs : List Anf.Val} {firArgs : List Fir.Val}
+    (hvs : Fir.Proof.VRs f.anf anfArgs firArgs)
+    (hexact : ExactDeclaredFO f.src idx firArgs.length)
+    {kAnf : Nat} {vAnf : Anf.Val}
+    (hAnf : Anf.run f.anf kAnf g anfArgs = .ok vAnf) :
+    ∃ w, Fir.run f.fir kAnf g firArgs = .ok w ∧ Fir.Proof.VR f.anf vAnf w :=
+  front_fir_anf_to_fir_clocked h hexp hvs
+    (front_fir_exactDeclared_arity h hsrc hexp hexact) hAnf
 
 /-- Any terminating `Fir.run` automatically implies the target function exists and
 received exactly `fd.params.length` arguments. -/
@@ -1305,6 +2117,504 @@ theorem front_fir_structured_forward {cfg : Config} {P : Src.Program} {c : Cert}
     obtain ⟨kFir, hkFir⟩ := (Sem.behaviour_eq_resource_iff hmonoFir).1 hbf
     exact False.elim (fir_run_ne_resource f.fir kFir g firArgs fl (result_map_eq_resource hkFir))
 
+/-! ### Non-lossy `StructuredOutRel`, `VR`-Retaining Forward, and Clocked/Safe Bridges -/
+
+/-- Non-lossy end-to-end value relation across `Src` → `Lam` → `Anf` → `Fir`,
+composed directly over `Lam.Erase.Proof.VR`, non-lossy `BoxObs` agreement across
+the `Lam`/`Anf` middle end, and `Fir.Proof.VR`. Kept erased slots (`.irr`/`.box`/`.erased`)
+map to `BoxObs.erased` and never collapse sibling constructor fields to `none = none`. -/
+def StructuredOutRel (f : FrontFir) (vSrc : Src.Value) (w : Fir.Val) : Prop :=
+  ∃ (vLam : Lam.Val) (vAnf : Anf.Val),
+    (∃ G, Lam.Erase.Proof.VR (Lam.Erase.Input.ofProgram f.src f.checked) G vSrc vLam) ∧
+    Anf.lamBoxObs vLam = Anf.anfBoxObs vAnf ∧
+    Fir.Proof.VR f.anf vAnf w
+
+theorem StructuredOutRel.vr {f : FrontFir} {vSrc : Src.Value} {w : Fir.Val}
+    (h : StructuredOutRel f vSrc w) : ∃ vAnf, Fir.Proof.VR f.anf vAnf w := by
+  obtain ⟨_, vAnf, -, -, hvr⟩ := h
+  exact ⟨vAnf, hvr⟩
+
+theorem StructuredOutRel.boxObs_eq {f : FrontFir} {vSrc : Src.Value} {w : Fir.Val}
+    (h : StructuredOutRel f vSrc w) : f.srcBoxObs vSrc = Anf.firBoxObs w := by
+  obtain ⟨vLam, vAnf, ⟨G, hvrLam⟩, hMid, hvrFir⟩ := h
+  exact (Anf.lamEraseVR_boxObs hvrLam).trans (hMid.trans (Anf.firVR_boxObs hvrFir))
+
+theorem StructuredOutRel.obs_eq {f : FrontFir} {vSrc : Src.Value} {w : Fir.Val}
+    (h : StructuredOutRel f vSrc w) : f.srcObs vSrc = Fir.obsV w := by
+  rw [← f.srcBoxObs_toObs vSrc, ← Anf.firBoxObs_toObs w, h.boxObs_eq]
+
+mutual
+
+/-- Non-lossy injectivity of `firBoxObs` under `Fir.Proof.VR`: even when constructors
+contain kept `.erased` fields, `VR` uniquely pins every `CtorInfo` and every field. -/
+theorem vr_boxObs_injective {A : Anf.Program} :
+    ∀ {v₁ v₂ : Anf.Val} {w₁ w₂ : Fir.Val} {b : Anf.BoxObs},
+      Fir.Proof.VR A v₁ w₁ → Fir.Proof.VR A v₂ w₂ →
+      Anf.firBoxObs w₁ = some b → Anf.firBoxObs w₂ = some b → w₁ = w₂
+  | _, _, _, _, _, .lit (.nat n₁), h₂, ho₁, ho₂ => by
+    simp only [Anf.firBoxObs, Option.some.injEq] at ho₁
+    subst ho₁
+    cases h₂ with
+    | lit l₂ =>
+      cases l₂ with
+      | nat n₂ =>
+        simp only [Anf.firBoxObs, Option.some.injEq, Anf.BoxObs.nat.injEq] at ho₂
+        subst ho₂; rfl
+      | str _ => simp [Anf.firBoxObs] at ho₂
+    | box => simp [Anf.firBoxObs] at ho₂
+    | @con c₂ _ _ ws₂ hi₂ _ _ =>
+      have hk₂ := Fir.Proof.ofKey_key hi₂
+      cases c₂ with
+      | src _ =>
+        simp only [Anf.firBoxObs, hk₂, Option.map_eq_some_iff] at ho₂
+        obtain ⟨_, _, hEq⟩ := ho₂
+        cases hEq
+      | clo _ _ | arr => simp [Anf.firBoxObs, hk₂] at ho₂
+  | _, _, _, _, _, .lit (.str s₁), h₂, ho₁, ho₂ => by
+    simp only [Anf.firBoxObs, Option.some.injEq] at ho₁
+    subst ho₁
+    cases h₂ with
+    | lit l₂ =>
+      cases l₂ with
+      | nat _ => simp [Anf.firBoxObs] at ho₂
+      | str s₂ =>
+        simp only [Anf.firBoxObs, Option.some.injEq, Anf.BoxObs.bytes.injEq] at ho₂
+        exact congrArg (fun s => Fir.Val.lit (.str s))
+          (Fir.Proof.string_toUTF8_toList_inj ho₂).symm
+    | box => simp [Anf.firBoxObs] at ho₂
+    | @con c₂ _ _ ws₂ hi₂ _ _ =>
+      have hk₂ := Fir.Proof.ofKey_key hi₂
+      cases c₂ with
+      | src _ =>
+        simp only [Anf.firBoxObs, hk₂, Option.map_eq_some_iff] at ho₂
+        obtain ⟨_, _, hEq⟩ := ho₂
+        cases hEq
+      | clo _ _ | arr => simp [Anf.firBoxObs, hk₂] at ho₂
+  | _, _, _, _, _, .box, h₂, ho₁, ho₂ => by
+    simp only [Anf.firBoxObs, Option.some.injEq] at ho₁
+    subst ho₁
+    cases h₂ with
+    | lit l₂ => cases l₂ <;> simp [Anf.firBoxObs] at ho₂
+    | box => rfl
+    | @con c₂ _ _ ws₂ hi₂ _ _ =>
+      have hk₂ := Fir.Proof.ofKey_key hi₂
+      cases c₂ with
+      | src _ =>
+        simp only [Anf.firBoxObs, hk₂, Option.map_eq_some_iff] at ho₂
+        obtain ⟨_, _, hEq⟩ := ho₂
+        cases hEq
+      | clo _ _ | arr => simp [Anf.firBoxObs, hk₂] at ho₂
+  | _, _, _, _, _, .con (c := c₁) hi₁ hvs₁ _, h₂, ho₁, ho₂ => by
+    have hk₁ := Fir.Proof.ofKey_key hi₁
+    cases c₁ with
+    | clo _ _ | arr => simp [Anf.firBoxObs, hk₁] at ho₁
+    | src cid₁ =>
+      simp only [Anf.firBoxObs, hk₁, Option.map_eq_some_iff] at ho₁
+      obtain ⟨bs₁, hbs₁, rfl⟩ := ho₁
+      cases h₂ with
+      | lit l₂ => cases l₂ <;> simp [Anf.firBoxObs] at ho₂
+      | box => simp [Anf.firBoxObs] at ho₂
+      | @con c₂ _ _ ws₂ hi₂ hvs₂ _ =>
+        have hk₂ := Fir.Proof.ofKey_key hi₂
+        cases c₂ with
+        | clo _ _ | arr => simp [Anf.firBoxObs, hk₂] at ho₂
+        | src cid₂ =>
+          simp only [Anf.firBoxObs, hk₂, Option.map_eq_some_iff] at ho₂
+          obtain ⟨bs₂, hbs₂, hEq⟩ := ho₂
+          injection hEq with hcid hbs
+          subst hcid hbs
+          rw [hi₁] at hi₂
+          injection hi₂ with hinfo
+          subst hinfo
+          rw [vrs_boxObsList_injective hvs₁ hvs₂ hbs₁ hbs₂]
+
+theorem vrs_boxObsList_injective {A : Anf.Program} :
+    ∀ {vs₁ vs₂ : List Anf.Val} {ws₁ ws₂ : List Fir.Val} {bs : List Anf.BoxObs},
+      Fir.Proof.VRs A vs₁ ws₁ → Fir.Proof.VRs A vs₂ ws₂ →
+      Anf.firBoxObsList ws₁ = some bs → Anf.firBoxObsList ws₂ = some bs → ws₁ = ws₂
+  | _, _, [], [], _, .nil, .nil, _, _ => rfl
+  | _, _, [], w₂ :: ws₂, _, .nil, .cons _ _, ho₁, ho₂ => by
+    simp only [Anf.firBoxObsList, Option.some.injEq] at ho₁
+    subst ho₁
+    simp only [Anf.firBoxObsList] at ho₂
+    cases h1 : Anf.firBoxObs w₂ <;> cases h2 : Anf.firBoxObsList ws₂ <;> simp [h1, h2] at ho₂
+  | _, _, w₁ :: ws₁, [], _, .cons _ _, .nil, ho₁, ho₂ => by
+    simp only [Anf.firBoxObsList, Option.some.injEq] at ho₂
+    subst ho₂
+    simp only [Anf.firBoxObsList] at ho₁
+    cases h1 : Anf.firBoxObs w₁ <;> cases h2 : Anf.firBoxObsList ws₁ <;> simp [h1, h2] at ho₁
+  | _, _, w₁ :: ws₁, w₂ :: ws₂, _, .cons h₁ h₁s, .cons h₂ h₂s, ho₁, ho₂ => by
+    simp only [Anf.firBoxObsList] at ho₁ ho₂
+    cases hv₁ : Anf.firBoxObs w₁ with
+    | none => simp [hv₁] at ho₁
+    | some b₁ =>
+      cases hvs₁ : Anf.firBoxObsList ws₁ with
+      | none => simp [hv₁, hvs₁] at ho₁
+      | some bs₁ =>
+        simp only [hv₁, hvs₁, Option.some.injEq] at ho₁
+        subst ho₁
+        cases hv₂ : Anf.firBoxObs w₂ with
+        | none => simp [hv₂] at ho₂
+        | some b₂ =>
+          cases hvs₂ : Anf.firBoxObsList ws₂ with
+          | none => simp [hv₂, hvs₂] at ho₂
+          | some bs₂ =>
+            simp only [hv₂, hvs₂, Option.some.injEq, List.cons.injEq] at ho₂
+            obtain ⟨rfl, rfl⟩ := ho₂
+            rw [vr_boxObs_injective h₁ h₂ hv₁ hv₂, vrs_boxObsList_injective h₁s h₂s hvs₁ hvs₂]
+
+end
+
+private theorem semForall2_getElem? {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    (h : IxCC.Sem.Forall2 R xs ys) :
+    ∀ {idx : Nat} {a : α}, xs[idx]? = some a → ∃ b, ys[idx]? = some b ∧ R a b := by
+  induction h with
+  | nil => intro idx a ha; simp at ha
+  | cons hab _ ih =>
+    intro idx a ha
+    cases idx with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at ha
+      subst ha
+      exact ⟨_, rfl, hab⟩
+    | succ idx' =>
+      simp only [List.getElem?_cons_succ] at ha
+      exact ih ha
+
+/-- Kept erased fields never erase sibling fields in `Fir.Proof.VR`: if `vs[j]? = some .box`,
+slot `j` lowers to `.erased` while EVERY sibling slot `i` preserves its own `Fir.Proof.VR`,
+`Fir.obsV`, and non-lossy `Anf.firBoxObs`. -/
+theorem vr_preserves_siblings {A : Anf.Program} {c : Key.CtorKey} {info : Fir.CtorInfo}
+    {vs : List Anf.Val} {ws : List Fir.Val}
+    (hvr : Fir.Proof.VR A (.con c vs) (.ctor info ws))
+    {j : Nat} (her : vs[j]? = some .box) :
+    ws[j]? = some .erased ∧
+      ∀ (i : Nat) v_i, vs[i]? = some v_i →
+        ∃ w_i, ws[i]? = some w_i ∧ Fir.Proof.VR A v_i w_i ∧
+          Anf.obsV v_i = Fir.obsV w_i ∧ Anf.anfBoxObs v_i = Anf.firBoxObs w_i := by
+  cases hvr with
+  | con _ hvs _ =>
+    obtain ⟨wj, hwj, hvrj⟩ := semForall2_getElem? hvs her
+    cases hvrj
+    refine ⟨hwj, fun i v_i hvi => ?_⟩
+    obtain ⟨w_i, hwi, hvri⟩ := semForall2_getElem? hvs hvi
+    exact ⟨w_i, hwi, hvri, Fir.Proof.vr_obs hvri, Anf.firVR_boxObs hvri⟩
+
+private theorem firBoxObsList_spec : ∀ {ws : List Fir.Val} {bs : List Anf.BoxObs},
+    Anf.firBoxObsList ws = some bs →
+    ws.length = bs.length ∧
+      ∀ (i : Nat) b_i, bs[i]? = some b_i → ∃ w_i, ws[i]? = some w_i ∧ Anf.firBoxObs w_i = some b_i
+  | [], bs, h => by
+    simp only [Anf.firBoxObsList, Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, fun _ _ hb => by simp at hb⟩
+  | w :: ws, bs, h => by
+    simp only [Anf.firBoxObsList] at h
+    cases hw : Anf.firBoxObs w with
+    | none => simp [hw] at h
+    | some b =>
+      cases hws : Anf.firBoxObsList ws with
+      | none => simp [hw, hws] at h
+      | some bs' =>
+        simp only [hw, hws, Option.some.injEq] at h
+        subst h
+        obtain ⟨hlen, hall⟩ := firBoxObsList_spec hws
+        refine ⟨by simp [hlen], fun i b_i hb => ?_⟩
+        cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hb
+          subst hb
+          exact ⟨w, rfl, hw⟩
+        | succ i' =>
+          simp only [List.getElem?_cons_succ] at hb ⊢
+          exact hall i' b_i hb
+
+/-- End-to-end sibling preservation under `StructuredOutRel`: when a source value
+observes to `some (.ctor cid bs)` (even if some slots in `bs` are `BoxObs.erased`),
+the related Fir value is `.ctor info ws` with canonical `CtorInfo` from `f.anf.ctors`,
+and every sibling field `i` retains `ws[i]? = some w_i` with `firBoxObs w_i = some b_i`. -/
+theorem StructuredOutRel.preserves_siblings {f : FrontFir} {vSrc : Src.Value} {w : Fir.Val}
+    (hrel : StructuredOutRel f vSrc w) {cid : Src.CId} {bs : List Anf.BoxObs}
+    (hb : f.srcBoxObs vSrc = some (.ctor cid bs)) :
+    ∃ info ws, w = .ctor info ws ∧
+      Fir.CtorInfo.ofKey f.anf.ctors (.src cid) = some info ∧
+      ws.length = bs.length ∧
+      ∀ (i : Nat) b_i, bs[i]? = some b_i →
+        ∃ w_i, ws[i]? = some w_i ∧ Anf.firBoxObs w_i = some b_i := by
+  have hfirB : Anf.firBoxObs w = some (.ctor cid bs) := hrel.boxObs_eq.symm.trans hb
+  obtain ⟨vAnf, hvr⟩ := hrel.vr
+  cases hvr with
+  | lit l => cases l <;> simp [Anf.firBoxObs] at hfirB
+  | box => simp [Anf.firBoxObs] at hfirB
+  | @con c info vs ws hi _ _ =>
+    have hk := Fir.Proof.ofKey_key hi
+    cases c with
+    | clo _ _ | arr => simp [Anf.firBoxObs, hk] at hfirB
+    | src cid' =>
+      simp only [Anf.firBoxObs, hk, Option.map_eq_some_iff] at hfirB
+      obtain ⟨bs', hbs', hEq⟩ := hfirB
+      injection hEq with hcid hbsEq
+      subst hcid hbsEq
+      obtain ⟨hlen, hall⟩ := firBoxObsList_spec hbs'
+      exact ⟨info, ws, rfl, hi, hlen, hall⟩
+
+/-- **Non-lossy structured forward simulation (`Src` → `Fir`)** (explicit `hcov` and `har`):
+any terminating `Src.run` yields a terminating `Fir.run` retaining the full non-lossy
+`StructuredOutRel f vSrc w` (including `Lam.Erase.Proof.VR`, `BoxObs` agreement, and
+`Fir.Proof.VR`) and `f.fir.ctors = f.anf.ctors`. -/
+theorem front_fir_structured_forward_rel_of_arity {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hcov : f.CoveredFO cfg c idx firArgs.length)
+    (har : ∀ gd, f.anf.global? g = some gd → firArgs.length = gd.ps.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc) :
+    ∃ kFir w, Fir.run f.fir kFir g firArgs = .ok w ∧
+      StructuredOutRel f vSrc w ∧ f.fir.ctors = f.anf.ctors := by
+  obtain ⟨-, ⟨_, herase⟩, hanfOf, hfir⟩ := runFir_spec h
+  obtain ⟨anfArgs, hfo, hsrcLam, hanfFir⟩ := hargs
+  have hlen2 : anfArgs.length = firArgs.length := semForall2_length hanfFir
+  -- 1. Src → Lam (retaining Lam.Erase.Proof.VR)
+  obtain ⟨G, hF2⟩ := Lam.Erase.Proof.erase_correct herase
+  have hmapIdx : (f.src.roots.map (·.2))[idx]? = some root := by simp [hsrc]
+  obtain ⟨gLam, hlamIdx, hsimLam⟩ := forall2_getElem? hF2 hmapIdx
+  have hSrcLamSim : Sem.Sim (Lam.Erase.Proof.VR (Lam.Erase.Input.ofProgram f.src f.checked) G) id
+      (fun k => Src.run f.src k root srcArgs)
+      (fun k => Lam.run f.lam k gLam (anfArgs.map Anf.lamOfFO)) :=
+    hsimLam srcArgs (anfArgs.map Anf.lamOfFO) (hsrcLam G)
+  -- 2. Lam → Anf (non-lossy BoxObs refinement)
+  have hcovAnf : ExactDeclaredFO f.src idx anfArgs.length ∨
+      Anf.Pipeline.run c.mid f.lam cfg.maxBackWork = .ok f.anf := by
+    rw [hlen2]; exact hcov
+  have hLamAnf := anfOf_refines_fo_box hanfOf idx anfArgs hfo hcovAnf
+  -- 3. Anf → Fir setup
+  have hanfIdx : f.anf.roots[idx]? = some g := by
+    rw [← (Fir.Proof.lower_fields hfir).2.1]; exact hexp
+  have hgLt : g < f.anf.size := (Fir.Proof.lower_ok hfir).2.2.1 g (List.mem_of_getElem? hanfIdx)
+  obtain ⟨gd, hgd⟩ := Fir.Proof.lower_global hfir hgLt
+  have hAnfLen : anfArgs.length = gd.ps.length := hlen2.trans (har gd hgd)
+  have hAnfFirSim := Fir.Proof.run_sim hfir hgLt hgd hanfFir hAnfLen
+  have hNoAnfRes : ∀ (kA : Nat) (fl : Sem.Resource),
+      Anf.run f.anf kA g anfArgs = .resource fl → False := by
+    intro kA fl hres
+    obtain ⟨kF, hkF⟩ := hAnfFirSim.forward kA (by rw [hres]; simp)
+    rw [hres] at hkF
+    obtain ⟨fl', hFirRes⟩ := hkF.of_resource
+    exact fir_run_ne_resource f.fir kF g firArgs fl' hFirRes
+  have hmonoLam : ClockMono (fun k => (Anf.lamRunAt f.lam idx (anfArgs.map Anf.lamOfFO) k).map Anf.lamBoxObs) :=
+    ClockMono.bind (Anf.lamRunAt_mono f.lam idx (anfArgs.map Anf.lamOfFO)) fun _ => ClockMono.const _
+  have hmonoAnf : ClockMono (fun k => (Anf.runAt f.anf idx anfArgs k).map Anf.anfBoxObs) :=
+    ClockMono.bind (Anf.runAt_mono f.anf idx anfArgs) fun _ => ClockMono.const _
+  -- Step Src → Lam at clock kSrc
+  obtain ⟨kLam, hkLam⟩ := hSrcLamSim.forward kSrc (by rw [hSrcRun]; simp)
+  rw [hSrcRun] at hkLam
+  generalize hLamRun : Lam.run f.lam kLam gLam (anfArgs.map Anf.lamOfFO) = rLam at hkLam
+  cases hkLam with
+  | @ok _ vLam hvrLam =>
+    -- Case Lam succeeded with vLam
+    have hbehLam : Anf.lamBehavBoxAt f.lam idx (anfArgs.map Anf.lamOfFO) =
+        .terminates (Anf.lamBoxObs vLam) := by
+      refine (Sem.behaviour_eq_terminates_iff hmonoLam).2 ⟨kLam, ?_⟩
+      simp [Anf.lamRunAt, hlamIdx, Result.map, hLamRun]
+    rw [hbehLam] at hLamAnf
+    generalize hba : Anf.behavBoxAt f.anf idx anfArgs = ba at hLamAnf
+    cases hLamAnf with
+    | terminates hBoxEq =>
+      obtain ⟨kAnf, hkAnf⟩ := (Sem.behaviour_eq_terminates_iff hmonoAnf).1 hba
+      obtain ⟨vAnf, hAnfAt, hAnfBox⟩ := result_map_eq_ok hkAnf
+      have hAnfOk : Anf.run f.anf kAnf g anfArgs = .ok vAnf := by
+        simpa [Anf.runAt, hanfIdx] using hAnfAt
+      obtain ⟨w, hFirOk, hvrFir⟩ := Fir.Proof.run_ok hfir hgLt hgd hanfFir hAnfLen hAnfOk
+      exact ⟨kAnf, w, hFirOk,
+        ⟨vLam, vAnf, ⟨G, hvrLam⟩, hBoxEq.trans hAnfBox.symm, hvrFir⟩,
+        (Fir.Proof.lower_fields hfir).2.2.1⟩
+    | resource fl =>
+      obtain ⟨kAnf, hkAnf⟩ := (Sem.behaviour_eq_resource_iff hmonoAnf).1 hba
+      have hAnfRes : Anf.run f.anf kAnf g anfArgs = .resource fl := by
+        simpa [Anf.runAt, hanfIdx] using result_map_eq_resource hkAnf
+      exact False.elim (hNoAnfRes kAnf fl hAnfRes)
+  | resource fl =>
+    -- Lam cannot return .resource because Anf → Fir never returns .resource
+    have hbehLam : Anf.lamBehavBoxAt f.lam idx (anfArgs.map Anf.lamOfFO) = .resource fl := by
+      refine (Sem.behaviour_eq_resource_iff hmonoLam).2 ⟨kLam, ?_⟩
+      simp [Anf.lamRunAt, hlamIdx, Result.map, Result.bind, hLamRun]
+    rw [hbehLam] at hLamAnf
+    generalize hba : Anf.behavBoxAt f.anf idx anfArgs = ba at hLamAnf
+    cases hLamAnf with
+    | resource fl' =>
+      obtain ⟨kAnf, hkAnf⟩ := (Sem.behaviour_eq_resource_iff hmonoAnf).1 hba
+      have hAnfRes : Anf.run f.anf kAnf g anfArgs = .resource fl' := by
+        simpa [Anf.runAt, hanfIdx] using result_map_eq_resource hkAnf
+      exact False.elim (hNoAnfRes kAnf fl' hAnfRes)
+
+/-- **Non-lossy structured forward simulation (`Src` → `Fir`)** with automatic `har` discharge
+from `ExactDeclaredFO` (via `Anf.Pipeline.Proof.closures_root_arity`). -/
+theorem front_fir_structured_forward_rel {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hexact : ExactDeclaredFO f.src idx firArgs.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc) :
+    ∃ kFir w, Fir.run f.fir kFir g firArgs = .ok w ∧
+      StructuredOutRel f vSrc w ∧ f.fir.ctors = f.anf.ctors :=
+  front_fir_structured_forward_rel_of_arity h hsrc hexp hargs (.inl hexact)
+    (front_fir_exactDeclared_arity h hsrc hexp hexact) hSrcRun
+
+/-- **`VR`-retaining structured forward simulation (`Src` → `Fir`)** (explicit `hcov` and `har`):
+retains `Fir.Proof.VR f.anf vAnf w` and `f.fir.ctors = f.anf.ctors` alongside `f.srcObs vSrc = Fir.obsV w`. -/
+theorem front_fir_structured_forward_vr_of_arity {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hcov : f.CoveredFO cfg c idx firArgs.length)
+    (har : ∀ gd, f.anf.global? g = some gd → firArgs.length = gd.ps.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc) :
+    ∃ kFir vAnf w, Fir.run f.fir kFir g firArgs = .ok w ∧
+      Fir.Proof.VR f.anf vAnf w ∧ f.srcObs vSrc = Fir.obsV w ∧ f.fir.ctors = f.anf.ctors := by
+  obtain ⟨kFir, w, hFirOk, hRel, hCtors⟩ :=
+    front_fir_structured_forward_rel_of_arity h hsrc hexp hargs hcov har hSrcRun
+  obtain ⟨vAnf, hvr⟩ := hRel.vr
+  exact ⟨kFir, vAnf, w, hFirOk, hvr, hRel.obs_eq, hCtors⟩
+
+/-- **`VR`-retaining structured forward simulation (`Src` → `Fir`)** with NO external `har`
+hypothesis: derives `har` automatically from `ExactDeclaredFO` via `closures_root_arity` and
+retains `Fir.Proof.VR f.anf vAnf w` and `f.fir.ctors = f.anf.ctors`. -/
+theorem front_fir_structured_forward_vr {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hexact : ExactDeclaredFO f.src idx firArgs.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc) :
+    ∃ kFir vAnf w, Fir.run f.fir kFir g firArgs = .ok w ∧
+      Fir.Proof.VR f.anf vAnf w ∧ f.srcObs vSrc = Fir.obsV w ∧ f.fir.ctors = f.anf.ctors :=
+  front_fir_structured_forward_vr_of_arity h hsrc hexp hargs (.inl hexact)
+    (front_fir_exactDeclared_arity h hsrc hexp hexact) hSrcRun
+
+/-- Direct `Fir.run ... = .ok v` forward bridge (explicit `hcov` and `har`): pins the exact
+`Fir.Val` `v` via `Fir.Proof.vr_obsV_injective`. -/
+theorem front_fir_structured_forward_vr_eq_of_arity {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hcov : f.CoveredFO cfg c idx firArgs.length)
+    (har : ∀ gd, f.anf.global? g = some gd → firArgs.length = gd.ps.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc)
+    {v : Fir.Val} {o : Obs}
+    (hv : ∃ vAnf0, Fir.Proof.VR f.anf vAnf0 v)
+    (hoSrc : f.srcObs vSrc = some o) (hoV : Fir.obsV v = some o) :
+    ∃ kFir, Fir.run f.fir kFir g firArgs = .ok v := by
+  obtain ⟨kFir, vAnf, w, hFirOk, hvrW, hObsEq, -⟩ :=
+    front_fir_structured_forward_vr_of_arity h hsrc hexp hargs hcov har hSrcRun
+  obtain ⟨vAnf0, hvrV⟩ := hv
+  have hoW : Fir.obsV w = some o := hObsEq.symm.trans hoSrc
+  have hwEq : w = v := Fir.Proof.vr_obsV_injective hvrW hvrV hoW hoV
+  exact ⟨kFir, hwEq ▸ hFirOk⟩
+
+/-- Direct `Fir.run ... = .ok v` forward bridge with NO external `har` hypothesis:
+when `v` has a `Fir.Proof.VR` witness and `f.srcObs vSrc = some o = Fir.obsV v`,
+concludes `∃ kFir, Fir.run f.fir kFir g firArgs = .ok v` directly. -/
+theorem front_fir_structured_forward_vr_eq {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hexact : ExactDeclaredFO f.src idx firArgs.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc)
+    {v : Fir.Val} {o : Obs}
+    (hv : ∃ vAnf0, Fir.Proof.VR f.anf vAnf0 v)
+    (hoSrc : f.srcObs vSrc = some o) (hoV : Fir.obsV v = some o) :
+    ∃ kFir, Fir.run f.fir kFir g firArgs = .ok v :=
+  front_fir_structured_forward_vr_eq_of_arity h hsrc hexp hargs (.inl hexact)
+    (front_fir_exactDeclared_arity h hsrc hexp hexact) hSrcRun hv hoSrc hoV
+
+/-- Non-lossy direct `Fir.run ... = .ok v` forward bridge via `BoxObs`:
+works even when `v` is a constructor containing kept `.erased` proof slots! -/
+theorem front_fir_structured_forward_box_eq {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hexact : ExactDeclaredFO f.src idx firArgs.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc)
+    {v : Fir.Val} {b : Anf.BoxObs}
+    (hv : ∃ vAnf0, Fir.Proof.VR f.anf vAnf0 v)
+    (hbSrc : f.srcBoxObs vSrc = some b) (hbV : Anf.firBoxObs v = some b) :
+    ∃ kFir, Fir.run f.fir kFir g firArgs = .ok v := by
+  obtain ⟨kFir, w, hFirOk, hRel, -⟩ :=
+    front_fir_structured_forward_rel h hsrc hexp hargs hexact hSrcRun
+  obtain ⟨vAnf, hvrW⟩ := hRel.vr
+  obtain ⟨vAnf0, hvrV⟩ := hv
+  have hbW : Anf.firBoxObs w = some b := hRel.boxObs_eq.symm.trans hbSrc
+  have hwEq : w = v := vr_boxObs_injective hvrW hvrV hbW hbV
+  exact ⟨kFir, hwEq ▸ hFirOk⟩
+
+/-- Clock-bounded `VR`-retaining structured forward simulation: upgrades
+`front_fir_structured_forward_vr` with any clock-bound witness `hClock` via `Fir.run_mono`. -/
+theorem front_fir_structured_forward_vr_clocked {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hexact : ExactDeclaredFO f.src idx firArgs.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc)
+    {bound : Nat} (hClock : ∃ kB wB, kB ≤ bound ∧ Fir.run f.fir kB g firArgs = .ok wB) :
+    ∃ kFir vAnf w, kFir ≤ bound ∧ Fir.run f.fir kFir g firArgs = .ok w ∧
+      Fir.Proof.VR f.anf vAnf w ∧ f.srcObs vSrc = Fir.obsV w ∧ f.fir.ctors = f.anf.ctors := by
+  obtain ⟨kUnb, vAnf, w, hRunUnb, hvr, hObs, hCtors⟩ :=
+    front_fir_structured_forward_vr h hsrc hexp hargs hexact hSrcRun
+  obtain ⟨kB, wB, hkB, hRunB⟩ := hClock
+  have hwEq : wB = w := by
+    have heq := (Fir.run_mono f.fir g firArgs).eq_of_ne_timeout (k := kB) (k' := kUnb)
+      (by rw [hRunB]; simp) (by rw [hRunUnb]; simp)
+    rw [hRunB, hRunUnb] at heq
+    exact Result.ok.inj heq
+  subst hwEq
+  exact ⟨kB, vAnf, wB, hkB, hRunB, hvr, hObs, hCtors⟩
+
+/-- Clock-bounded direct `Fir.run ... = .ok v` forward bridge with NO external `har`
+hypothesis: directly discharges clocked `BoundSound` obligations for structured values. -/
+theorem front_fir_structured_forward_vr_eq_clocked {cfg : Config} {P : Src.Program}
+    {c : Cert} {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hexact : ExactDeclaredFO f.src idx firArgs.length)
+    {kSrc : Nat} {vSrc : Src.Value} (hSrcRun : Src.run f.src kSrc root srcArgs = .ok vSrc)
+    {v : Fir.Val} {o : Obs}
+    (hv : ∃ vAnf0, Fir.Proof.VR f.anf vAnf0 v)
+    (hoSrc : f.srcObs vSrc = some o) (hoV : Fir.obsV v = some o)
+    {bound : Nat} (hClock : ∃ kB wB, kB ≤ bound ∧ Fir.run f.fir kB g firArgs = .ok wB) :
+    ∃ kFir, kFir ≤ bound ∧ Fir.run f.fir kFir g firArgs = .ok v := by
+  obtain ⟨kFir, vAnf, w, hkFir, hRun, hvrW, hObsEq, -⟩ :=
+    front_fir_structured_forward_vr_clocked h hsrc hexp hargs hexact hSrcRun hClock
+  obtain ⟨vAnf0, hvrV⟩ := hv
+  have hoW : Fir.obsV w = some o := hObsEq.symm.trans hoSrc
+  have hwEq : w = v := Fir.Proof.vr_obsV_injective hvrW hvrV hoW hoV
+  exact ⟨kFir, hkFir, hwEq ▸ hRun⟩
+
 /-- **Structured backward simulation (`Fir` → `Src`)**: any terminating `Fir.run` on
 structured first-order arguments comes from a terminating `Src.run` with equal observation,
 or a stuck `Src.run`. Exact arity is discharged automatically from `hrun`. -/
@@ -1347,6 +2657,64 @@ theorem front_fir_structured_backward {cfg : Config} {P : Src.Program} {c : Cert
     exact .inl ⟨k', v, hSrcOk, hObsV.trans hEq⟩
   · obtain ⟨k', hk'⟩ := (Sem.behaviour_eq_stuck_iff hmonoSrc).1 hst
     exact .inr ⟨k', result_map_eq_stuck hk'⟩
+
+/-- **Safe structured backward simulation (`Fir` → `Src`)**: eliminates the `.stuck`
+disjunct cleanly given a non-stuck source guarantee `hns`. -/
+theorem front_fir_structured_backward_safe {cfg : Config} {P : Src.Program} {c : Cert}
+    {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hcov : f.CoveredFO cfg c idx firArgs.length)
+    {k : Nat} {w : Fir.Val} (hrun : Fir.run f.fir k g firArgs = .ok w)
+    (hns : ∀ k', Src.run f.src k' root srcArgs ≠ .stuck) :
+    ∃ k' v, Src.run f.src k' root srcArgs = .ok v ∧ f.srcObs v = Fir.obsV w := by
+  rcases front_fir_structured_backward h hsrc hexp hargs hcov hrun with
+    ⟨k', v, hSrcOk, hObs⟩ | ⟨kStuck, hStuck⟩
+  · exact ⟨k', v, hSrcOk, hObs⟩
+  · exact False.elim (hns kStuck hStuck)
+
+/-- **Safe non-lossy structured backward simulation (`Fir` → `Src`)**: eliminates the
+`.stuck` disjunct via `hns` and retains the full non-lossy `StructuredOutRel f v w`
+(including `Fir.Proof.VR` and sibling-preserving `BoxObs` agreement). -/
+theorem front_fir_structured_backward_rel_safe {cfg : Config} {P : Src.Program} {c : Cert}
+    {f : FrontFir} (h : runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hcov : f.CoveredFO cfg c idx firArgs.length)
+    {k : Nat} {w : Fir.Val} (hrun : Fir.run f.fir k g firArgs = .ok w)
+    (hns : ∀ k', Src.run f.src k' root srcArgs ≠ .stuck) :
+    ∃ k' v, Src.run f.src k' root srcArgs = .ok v ∧
+      StructuredOutRel f v w ∧ f.srcObs v = Fir.obsV w := by
+  obtain ⟨-, -, -, hfir⟩ := runFir_spec h
+  obtain ⟨fd, hfd, hargLen⟩ := fir_run_ok_arity hrun
+  have hanfIdx : f.anf.roots[idx]? = some g := by
+    rw [← (Fir.Proof.lower_fields hfir).2.1]; exact hexp
+  have hgLt : g < f.anf.size := (Fir.Proof.lower_ok hfir).2.2.1 g (List.mem_of_getElem? hanfIdx)
+  have har : ∀ gd, f.anf.global? g = some gd → firArgs.length = gd.ps.length := by
+    intro gd hgd
+    obtain ⟨fd', hfd', hfun⟩ := Fir.Proof.lower_fun hfir hgd hgLt
+    rw [hfd, Option.some.injEq] at hfd'
+    subst hfd'
+    obtain ⟨_, _, hfp⟩ := Fir.Proof.function_ok hfun
+    rw [hargLen, hfp]
+    simp
+  obtain ⟨k', v, hSrcOk, hObs⟩ :=
+    front_fir_structured_backward_safe h hsrc hexp hargs hcov hrun hns
+  obtain ⟨kFir, w', hRun', hRel, -⟩ :=
+    front_fir_structured_forward_rel_of_arity h hsrc hexp hargs hcov har hSrcOk
+  have hwEq : w' = w := by
+    have heq := (Fir.run_mono f.fir g firArgs).eq_of_ne_timeout (k := kFir) (k' := k)
+      (by rw [hRun']; simp) (by rw [hrun]; simp)
+    rw [hRun', hrun] at heq
+    exact Result.ok.inj heq
+  subst hwEq
+  exact ⟨k', v, hSrcOk, hRel, hObs⟩
 
 /-- **Structured verification bridge (general observation):**
 combining `Recheck.runFir`, `StructuredArgs`, `CoveredFO`, a total `Src.run` proof
@@ -1437,5 +2805,53 @@ info: 'IxCC.Recheck.verify_of_fir_run' depends on axioms: [propext, Classical.ch
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_of_fir_run
+
+/--
+info: 'IxCC.Recheck.front_fir_structured_forward_rel' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms front_fir_structured_forward_rel
+
+/--
+info: 'IxCC.Recheck.front_fir_structured_forward_vr' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms front_fir_structured_forward_vr
+
+/--
+info: 'IxCC.Recheck.front_fir_structured_forward_vr_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms front_fir_structured_forward_vr_eq
+
+/--
+info: 'IxCC.Recheck.front_fir_structured_forward_box_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms front_fir_structured_forward_box_eq
+
+/--
+info: 'IxCC.Recheck.front_fir_structured_forward_vr_clocked' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms front_fir_structured_forward_vr_clocked
+
+/--
+info: 'IxCC.Recheck.front_fir_structured_backward_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms front_fir_structured_backward_safe
+
+/--
+info: 'IxCC.Recheck.front_fir_structured_backward_rel_safe' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms front_fir_structured_backward_rel_safe
+
+/--
+info: 'IxCC.Recheck.front_fir_anf_to_fir_clocked' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms front_fir_anf_to_fir_clocked
 
 end IxCC.Recheck

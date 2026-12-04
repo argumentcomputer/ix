@@ -503,4 +503,163 @@ def groundCheckWPP (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId �
     (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
   groundCheckWP p env κ lpsOf ann Sl && Sl.all (punitSortB p env κ)
 
+/-! ## `.csimp` + `Quot` widened Pc-Prop checks (`S1-06`, `S1-07`) -/
+
+/-- **Pc-Prop conjuncts widened for `.csimp` and `Quot`**: `checkPartsWP` with `"noCsimp"`
+replaced by `"csimpOk"` (`csimpOkAllB`), `"declOk"` replaced by `"declOkQuot"`
+(`declOkWithQuotB`), plus `"quotOk"` (`quotOkAllB`) and `"csimpOkClosed"` (`csimpOkClosedB`). -/
+def checkPartsWPCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  ((checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "noCsimp" then ("csimpOk", csimpOkAllB p env κ lpsOf Sl)
+    else if nb.1 = "declOk" then ("declOkQuot", Sl.all (declOkWithQuotB p env κ admittedClasses))
+    else nb) ++
+  [("quotOk", quotOkAllB p env κ lpsOf Sl),
+   ("csimpOkClosed", csimpOkClosedB p ann Sl)]
+
+/-- **Pc-Prop check widened for `.csimp` and `Quot`**, plus `punitSortB` on `Sl`. -/
+def groundCheckWPPCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
+  (checkPartsWPCsimpQuot p env κ lpsOf ann Sl).all (·.2) && Sl.all (punitSortB p env κ)
+
+/-- Level uniformity for `Quot.lift` / `Quot.mk` instances in `Inst`: every `Quot.mk` instance's
+single universe level agrees with every `Quot.lift` instance's `u` level parameter. -/
+def quotInstUniformB (p : Program) (Inst : List (CId × Levels)) : Bool :=
+  Inst.all fun x =>
+    match p.decl? x.1 with
+    | some (.quot .lift ..) =>
+      Inst.all fun y =>
+        match p.decl? y.1 with
+        | some (.quot .ctor ..) => y.2 == [x.2.getD 0 0]
+        | _ => true
+    | _ => true
+
+/-! ## Production `Denotes`-free `StrLit` and `BigNat` core checks (`S1-07`)
+
+Mirrors the pure Boolean checks of `IxCCGrounding.StrLit` and `IxCCGrounding.BigNatRoot` in
+production `IxCC` (zero imports of `IxCCGrounding` / `IxCCCorrect` / `IxCK.Kernel.Denotes`),
+with distinct names (`*PB` / `*WPPB` / `*CoreB`) so downstream `IxCCGrounding` modules have
+zero name collisions; exact equivalence is proved in `IxCCCorrect.GroundExt`. -/
+
+/-- Production check for `StrBasis`: `natBasisB` plus the kernel's `strLitSupported`. -/
+def strBasisPB (env : KEnv) : Bool :=
+  natBasisB env && strLitSupported env
+
+/-- Production mirror of `StrLit.corrStrSB`: widens `corrSB` to admit `.strLit s ↔ .lit (.strVal s)`. -/
+def corrStrSPB (κ : CId → KKey) (lps : List Nat) : Sig → Term → KExpr → Bool
+  | σ, .var i, e => match σ[i]? with | some (some e') => decide (e' = e) | _ => false
+  | _, .sort u, .sort l => univCorrB lps u l
+  | _, .const c us, .const k ls =>
+    decide (k = κ c) && us.length == ls.length && (us.zip ls).all fun ul => univCorrB lps ul.1 ul.2
+  | σ, .app f a _ _, .app f' a' => corrStrSPB κ lps σ f f' && corrStrSPB κ lps σ a a'
+  | σ, .lam _ d b, .lam d' b' _ => corrStrSPB κ lps σ d d' && corrStrSPB κ lps (liftσ σ) b b'
+  | σ, .pi _ d c, .forallE d' c' _ => corrStrSPB κ lps σ d d' && corrStrSPB κ lps (liftσ σ) c c'
+  | σ, .proj s i x, .proj k j x' => decide (k = κ s) && i == j && corrStrSPB κ lps σ x x'
+  | _, .natLit n, .lit (.natVal m) => n == m
+  | _, .strLit s, .lit (.strVal s') => s == s'
+  | σ, .letE _ _ _ _ v b, e =>
+    match zcopy b e with
+    | some v' =>
+      (if subAt0B v' e then corrStrSPB κ lps σ v v'
+        else if cloShapeB b e v' then
+          corrStrSPB κ lps (σ.map (·.map (Expr.liftLooseBVars 1 0))) v (v'.liftLooseBVars 1 0)
+        else
+          match witSite? b e with
+          | some (Δ, cp) => corrStrSPB κ lps (σ.map (·.map (Expr.liftLooseBVars Δ.length 0))) v cp
+          | none => false) &&
+        corrStrSPB κ lps (some v' :: σ) b e
+    | none => corrStrSPB κ lps (none :: σ) b e
+  | _, _, _ => false
+
+def eqnCorrStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (c : CId) : Bool :=
+  match p.table.resolveOf c with
+  | some (.eqn thm body) =>
+    match eqnData? env (κ c) (κ thm) with
+    | some d => corrStrSPB κ (lpsOf c) [] body d.body
+    | none => false
+  | _ => true
+
+def valueCorrStrPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (c : CId) : Bool :=
+  match p.table.resolveOf c, p.decl? c, env.find? (κ c) with
+  | none, some (.defn .defn .safe _ _ v), some (.defnInfo _ val _) =>
+    corrStrSPB κ (lpsOf c) [] v val
+  | _, _, _ => true
+
+/-- Production string-widened Pc-Prop conjuncts. -/
+def checkPartsStrWPPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  (checkPartsWP p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrPB p env κ lpsOf))
+    else if nb.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrPB p env κ lpsOf))
+    else nb
+
+/-- Production string-widened Pc-Prop check. -/
+def groundCheckStrWPPB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
+  (checkPartsStrWPPB p env κ lpsOf ann Sl).all (·.2) && Sl.all (punitSortB p env κ)
+
+/-- Production check that `List.nil` (1 param, 0 fields) and `List.cons` (1 param, 2 fields) are
+stored in `env`. -/
+def listCtorsPB (env : KEnv) : Bool :=
+  (match env.find? listNilName with
+   | some (.ctorInfo _ 1 0) => true
+   | _ => false) &&
+  (match env.find? listConsName with
+   | some (.ctorInfo _ 1 2) => true
+   | _ => false)
+
+/-- Production decidable check for `OkIn p ann Inst c ls`. -/
+def okInPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels))
+    (c : CId) (ls : Levels) : Bool :=
+  (ls.length == lvlsOf p c) &&
+  (match constClass ann c with
+   | some r => !r.irrAt ls
+   | none => false) &&
+  Inst.elem (c, ls)
+
+def optOkInPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels))
+    (oc : Option CId) (ls : Levels) : Bool :=
+  match oc with
+  | none => true
+  | some c => okInPB p ann Inst c ls
+
+/-- Production check for `OkIn` on `Array.mk`, `List.nil`, `List.cons` (at `[0]`) and `Prod.mk`
+(at `[0, 0]`). -/
+def bigNatOkPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels)) : Bool :=
+  optOkInPB p ann Inst p.known.arrayMk [0] &&
+  optOkInPB p ann Inst p.known.listNil [0] &&
+  optOkInPB p ann Inst p.known.listCons [0] &&
+  optOkInPB p ann Inst p.known.prodMk [0, 0]
+
+def caseShapeOkPPB (p : Program) (env : KEnv) (κ : CId → KKey) (ann : IxCC.Src.Relevance.Ann)
+    (c : CId) : Bool :=
+  (constClass ann c).isNone || caseShapePB p env κ c
+
+def caseProgOkPPB (p : Program) (env : KEnv) (κ : CId → KKey) (ann : IxCC.Src.Relevance.Ann)
+    (Sl : List CId) (c : CId) : Bool :=
+  (constClass ann c).isNone || caseProgOkB p env κ Sl c
+
+/-- Production BigNat core conjuncts (`checkPartsStrWPPB` with `"word"` narrowed to `wordBOnly`,
+`caseShapeP`/`caseProg` gated on reachable constants, plus `listCtorsPB`). -/
+def checkPartsBigNatCoreB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  ((checkPartsStrWPPB p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
+    else if nb.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann))
+    else if nb.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl))
+    else nb) ++
+  [("listCtors", listCtorsPB env)]
+
+/-- Production BigNat core check (`checkPartsBigNatCoreB` + `punitSortB`), parameterized by an
+optional array/limb checker callback so production stays `Denotes`-free. -/
+def groundCheckBigNatCoreB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId)
+    (arrLimbCheck : Program → KEnv → (CId → KKey) → (CId → List Nat) → List CId → Bool :=
+      fun _ _ _ _ _ => true) : Bool :=
+  (checkPartsBigNatCoreB p env κ lpsOf ann Sl).all (·.2) &&
+  arrLimbCheck p env κ lpsOf Sl &&
+  Sl.all (punitSortB p env κ)
+
 end IxCC.Grounding

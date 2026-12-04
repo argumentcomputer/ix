@@ -400,4 +400,217 @@ theorem rcRunShaped_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.
       exact rc_sound_of_neverWrong hrun D hD (r, ns) hi (rc_neverWrong_of_check hc.1 ns hn)
     · cases h
 
+/-! ## Structured arguments -/
+
+/-- **Structured arguments match their shapes**: pointwise `ValOk src sc.sig` along
+`args` and `argTys` (reducible to `ValsOk src sc.sig args argTys`, the pointwise
+equal-length relation on values and shapes). -/
+abbrev argsOk (src : Src.Program) (sc : Cert) (args : List Value) (argTys : List Shape) : Prop :=
+  ValsOk src sc.sig args argTys
+
+theorem argsOk_nil {src : Src.Program} {sc : Cert} : argsOk src sc [] [] := .nil
+
+theorem argsOk_cons {src : Src.Program} {sc : Cert} {v : Value} {vs : List Value}
+    {σ : Shape} {σs : List Shape} (hv : ValOk src sc.sig v σ) (hvs : argsOk src sc vs σs) :
+    argsOk src sc (v :: vs) (σ :: σs) :=
+  .cons hv hvs
+
+theorem argsOk_length {src : Src.Program} {sc : Cert} :
+    ∀ {args : List Value} {argTys : List Shape},
+      argsOk src sc args argTys → args.length = argTys.length
+  | [], [], .nil => rfl
+  | _ :: _, _ :: _, .cons _ hvs => by simp [argsOk_length hvs]
+
+theorem argsOk_append {src : Src.Program} {sc : Cert} :
+    ∀ {xs₁ xs₂ : List Value} {τs₁ τs₂ : List Shape},
+      argsOk src sc xs₁ τs₁ → argsOk src sc xs₂ τs₂ →
+      argsOk src sc (xs₁ ++ xs₂) (τs₁ ++ τs₂)
+  | [], _, [], _, .nil, h₂ => h₂
+  | _ :: _, _, _ :: _, _, .cons hv h₁, h₂ => .cons hv (argsOk_append h₁ h₂)
+
+theorem argsOk_lits {src : Src.Program} {sc : Cert} :
+    ∀ (ns : List Nat), argsOk src sc (ns.map Value.lit) (List.replicate ns.length .nat)
+  | [] => .nil
+  | _ :: ns => .cons .lit (argsOk_lits ns)
+
+theorem argsOk_iff_getElem? {src : Src.Program} {sc : Cert} :
+    ∀ {args : List Value} {argTys : List Shape},
+      argsOk src sc args argTys ↔
+        args.length = argTys.length ∧
+          ∀ (i : Nat) (v : Value) (σ : Shape),
+            args[i]? = some v → argTys[i]? = some σ → ValOk src sc.sig v σ
+  | [], [] => ⟨fun _ => ⟨rfl, fun _ _ _ h _ => by simp at h⟩, fun _ => .nil⟩
+  | [], _ :: _ => ⟨fun h => (by cases h), fun ⟨hlen, _⟩ => (by simp at hlen)⟩
+  | _ :: _, [] => ⟨fun h => (by cases h), fun ⟨hlen, _⟩ => (by simp at hlen)⟩
+  | v :: vs, σ :: σs => by
+    constructor
+    · intro h
+      cases h with
+      | cons hv hvs =>
+        obtain ⟨hlen, hall⟩ := (argsOk_iff_getElem? (args := vs) (argTys := σs)).1 hvs
+        refine ⟨by simp [hlen], fun i v' σ' hv' hσ' => ?_⟩
+        cases i with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at hv' hσ'
+          subst hv' hσ'
+          exact hv
+        | succ i =>
+          simp only [List.getElem?_cons_succ] at hv' hσ'
+          exact hall i v' σ' hv' hσ'
+    · rintro ⟨hlen, hall⟩
+      simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
+      refine .cons (hall 0 v σ rfl rfl) ?_
+      exact (argsOk_iff_getElem? (args := vs) (argTys := σs)).2
+        ⟨hlen, fun i v' σ' hv' hσ' => hall (i + 1) v' σ' hv' hσ'⟩
+
+theorem argsOk_of_getElem {src : Src.Program} {sc : Cert}
+    {args : List Value} {argTys : List Shape}
+    (hlen : args.length = argTys.length)
+    (h : ∀ (i : Nat) (h1 : i < args.length) (h2 : i < argTys.length),
+      ValOk src sc.sig args[i] argTys[i]) :
+    argsOk src sc args argTys := by
+  refine argsOk_iff_getElem?.2 ⟨hlen, fun i v σ hv hσ => ?_⟩
+  obtain ⟨h1, rfl⟩ := List.getElem?_eq_some_iff.1 hv
+  obtain ⟨h2, rfl⟩ := List.getElem?_eq_some_iff.1 hσ
+  exact h i h1 h2
+
+/-- **Structured progress with result shape.** On a program whose shape certificate checks,
+running a constant `c` whose certificate instance is `arrows argTys ρ` on shape-valid
+structured arguments `args` times out or returns a value of shape `ρ` at every clock `k`. -/
+theorem run_structured_ok {src : Src.Program} {sc : Cert} (h : certOk src sc = true)
+    {c : CId} {argTys : List Shape} {ρ : Shape}
+    (hc : (c, ([] : Levels), arrows argTys ρ) ∈ sc.insts)
+    {args : List Value} (hargs : argsOk src sc args argTys) (k : Nat) :
+    Src.run src k c args = .timeout ∨ ∃ v, Src.run src k c args = .ok v ∧ ValOk src sc.sig v ρ :=
+  run_ok_vals (sig := sc.sig) (sigOk_of_cert h) args argTys hargs hc k
+
+/-- **Never stuck and never a trap on structured arguments.** Generalizes
+`neverStuck_checked` from `Nat`-only arguments to arbitrary shape-valid `Value` lists. -/
+theorem neverStuck_structured_checked {src : Src.Program} {sc : Cert}
+    (h : certOk src sc = true) {c : CId} {argTys : List Shape} {ρ : Shape}
+    (hc : (c, ([] : Levels), arrows argTys ρ) ∈ sc.insts)
+    {args : List Value} (hargs : argsOk src sc args argTys) (k : Nat) :
+    Src.run src k c args ≠ .stuck ∧ Src.run src k c args ≠ .trap := by
+  rcases run_structured_ok h hc hargs k with hr | ⟨_, hr, _⟩
+  · rw [hr]
+    exact ⟨fun hw => (by cases hw), fun hw => (by cases hw)⟩
+  · rw [hr]
+    exact ⟨fun hw => (by cases hw), fun hw => (by cases hw)⟩
+
+/-- Structured runs of a checked constant never go wrong (`Result.GoesWrong`) at any clock. -/
+theorem not_goesWrong_structured_checked {src : Src.Program} {sc : Cert}
+    (h : certOk src sc = true) {c : CId} {argTys : List Shape} {ρ : Shape}
+    (hc : (c, ([] : Levels), arrows argTys ρ) ∈ sc.insts)
+    {args : List Value} (hargs : argsOk src sc args argTys) (k : Nat) :
+    ¬ (Src.run src k c args).GoesWrong := by
+  rcases run_structured_ok h hc hargs k with hr | ⟨_, hr, _⟩
+  · rw [hr]
+    exact Result.not_goesWrong_timeout
+  · rw [hr]
+    exact Result.not_goesWrong_ok _
+
+/-- **A structured root of the certificate**: root `r` resolves to some constant `c`
+that has the instance `arrows argTys retTy` at no universe levels in `sc.insts`. -/
+def structRootOk (src : Src.Program) (sc : Cert) (r : Nat) (argTys : List Shape)
+    (retTy : Shape) : Bool :=
+  match src.roots[r]? with
+  | some (_, c) => decide ((c, ([] : Levels), arrows argTys retTy) ∈ sc.insts)
+  | none => false
+
+/-- What `structRootOk = true` establishes: root `r` resolves to some `(addr, c)` whose
+certificate instance is `arrows argTys retTy`. -/
+theorem structRootOk_spec {src : Src.Program} {sc : Cert} {r : Nat}
+    {argTys : List Shape} {retTy : Shape}
+    (hr : structRootOk src sc r argTys retTy = true) :
+    ∃ addr c, src.roots[r]? = some (addr, c) ∧
+      (c, ([] : Levels), arrows argTys retTy) ∈ sc.insts := by
+  unfold structRootOk at hr
+  cases hroot : src.roots[r]? with
+  | none => simp [hroot] at hr
+  | some e =>
+    obtain ⟨addr, c⟩ := e
+    simp only [hroot, decide_eq_true_eq] at hr
+    exact ⟨addr, c, rfl, hr⟩
+
+/-- At a known root `(addr, c)`, `structRootOk` supplies the certificate instance. -/
+theorem structRootOk_inst {src : Src.Program} {sc : Cert} {r : Nat}
+    {addr : Ixon.Address} {c : CId} (hroot : src.roots[r]? = some (addr, c))
+    {argTys : List Shape} {retTy : Shape}
+    (hr : structRootOk src sc r argTys retTy = true) :
+    (c, ([] : Levels), arrows argTys retTy) ∈ sc.insts := by
+  unfold structRootOk at hr
+  simp only [hroot, decide_eq_true_eq] at hr
+  exact hr
+
+/-- Each root from `r` on is a structured root at its stated argument and result shapes. -/
+def structRootsOk (src : Src.Program) (sc : Cert) : Nat → List (List Shape × Shape) → Bool
+  | _, [] => true
+  | r, (argTys, retTy) :: rest =>
+    structRootOk src sc r argTys retTy && structRootsOk src sc (r + 1) rest
+
+theorem structRootsOk_get {src : Src.Program} {sc : Cert} :
+    ∀ (sigs : List (List Shape × Shape)) (r0 : Nat),
+      structRootsOk src sc r0 sigs = true →
+      ∀ (i : Nat) (argTys : List Shape) (retTy : Shape),
+        sigs[i]? = some (argTys, retTy) →
+        structRootOk src sc (r0 + i) argTys retTy = true
+  | [], _, _, _, _, _, hi => by simp at hi
+  | (_, _) :: rest, r0, h, i, argTys, retTy, hi => by
+    simp only [structRootsOk, Bool.and_eq_true] at h
+    cases i with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hi
+      obtain ⟨rfl, rfl⟩ := hi
+      exact h.1
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at hi
+      have := structRootsOk_get rest (r0 + 1) h.2 i argTys retTy hi
+      have e : r0 + (i + 1) = r0 + 1 + i := by omega
+      rw [e]
+      exact this
+
+/-- `natRootOk` is a special case of `structRootOk` at `List.replicate n .nat` and `.nat`. -/
+theorem natRootOk_imp_structRootOk {src : Src.Program} {sc : Cert} {r n : Nat}
+    (hn : natRootOk src sc r n = true) :
+    structRootOk src sc r (List.replicate n .nat) .nat = true := by
+  unfold natRootOk at hn
+  unfold structRootOk
+  cases hroot : src.roots[r]? with
+  | none => simp [hroot] at hn
+  | some e =>
+    simp only [hroot, Bool.and_eq_true] at hn ⊢
+    exact hn.1
+
+/-- **Structured progress with result shape, from the two Boolean checks (`certOk` and
+`structRootOk`).** -/
+theorem run_structured_of_check {src : Src.Program} {sc : Cert}
+    (h : certOk src sc = true) {r : Nat} {addr : Ixon.Address} {c : CId}
+    (hroot : src.roots[r]? = some (addr, c)) {argTys : List Shape} {retTy : Shape}
+    (hr : structRootOk src sc r argTys retTy = true)
+    {args : List Value} (hargs : argsOk src sc args argTys) (k : Nat) :
+    Src.run src k c args = .timeout ∨
+      ∃ v, Src.run src k c args = .ok v ∧ ValOk src sc.sig v retTy :=
+  run_structured_ok h (structRootOk_inst hroot hr) hargs k
+
+/-- **Never stuck and never a trap on structured arguments, from the two Boolean checks
+(`certOk` and `structRootOk`).** -/
+theorem neverStuck_structured_of_check {src : Src.Program} {sc : Cert}
+    (h : certOk src sc = true) {r : Nat} {addr : Ixon.Address} {c : CId}
+    (hroot : src.roots[r]? = some (addr, c)) {argTys : List Shape} {retTy : Shape}
+    (hr : structRootOk src sc r argTys retTy = true)
+    {args : List Value} (hargs : argsOk src sc args argTys) (k : Nat) :
+    Src.run src k c args ≠ .stuck ∧ Src.run src k c args ≠ .trap :=
+  neverStuck_structured_checked h (structRootOk_inst hroot hr) hargs k
+
+/-- Existential form of `neverStuck_structured_of_check`, when `src.roots[r]?` has not
+yet been destructured by the caller. -/
+theorem neverStuck_structured_of_check_exists {src : Src.Program} {sc : Cert}
+    (h : certOk src sc = true) {r : Nat} {argTys : List Shape} {retTy : Shape}
+    (hr : structRootOk src sc r argTys retTy = true)
+    {args : List Value} (hargs : argsOk src sc args argTys) :
+    ∃ addr c, src.roots[r]? = some (addr, c) ∧
+      ∀ k, Src.run src k c args ≠ .stuck ∧ Src.run src k c args ≠ .trap := by
+  obtain ⟨addr, c, hroot, hc⟩ := structRootOk_spec hr
+  exact ⟨addr, c, hroot, fun k => neverStuck_structured_checked h hc hargs k⟩
+
 end IxCC.SrcShape

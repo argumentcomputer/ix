@@ -1564,4 +1564,500 @@ theorem caseFacts_of_check {ann : IxCC.Src.Relevance.Ann}
 
 end Lemmas
 
+/-! ## Decidable `.csimp` checks (`S1-06`) -/
+
+section CsimpCheck
+
+/-- Follow `.csimp` redirects from `cur` for at most `fuel` steps; `false` if the chain revisits
+`start`, leaves `Sl`, or exhausts `fuel`. Mirrors `IxCC.Src.Table.csimpChainF`. -/
+def csimpChainB (p : Program) (Sl : List CId) (start : CId) : Nat → CId → Bool
+  | 0, _ => false
+  | fuel + 1, cur =>
+    match p.table.resolveOf cur with
+    | some (.csimp g _ _) =>
+      decide (g ∈ Sl) && (g != start) && csimpChainB p Sl start fuel g
+    | _ => true
+
+/-- Acyclicity of `.csimp` redirects from `start` within `Sl` (`Sl.length + 1` steps suffice for
+any acyclic chain inside `Sl`). Mirrors `IxCC.Src.Table.csimpAcyclic`. -/
+def csimpAcyclicB (p : Program) (Sl : List CId) (start : CId) : Bool :=
+  csimpChainB p Sl start (Sl.length + 1) start
+
+/-- **The checked shape of a `.csimp g us thm` entry at `f`**: `Eq` is stored with its basis,
+`f`, `g`, and `thm` are stored in `env` at their level parameters (`thm` sharing `f`'s level
+parameters), `thm`'s stored type is `@Eq.{u} T (@f (lpsOf f)) (@g lsG)`, and `us` corresponds
+pointwise to `lsG` under `lpsOf f`. -/
+structure CsimpShape (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (f g : CId) (us : List IxCC.Ixon.Univ) (thm : CId) : Prop where
+  eqBasis : EqBasis env
+  fStored : ∃ ciF : ConstantInfo .anon, env.find? (κ f) = some ciF ∧
+    ciF.toConstantVal.levelParams = lpsOf f
+  gStored : ∃ ciG : ConstantInfo .anon, env.find? (κ g) = some ciG ∧
+    ciG.toConstantVal.levelParams = lpsOf g
+  thmStored : ∃ (cvT : ConstantVal .anon) (pf : KExpr) (u : Level) (T : KExpr) (lsG : List Level),
+    env.find? (κ thm) = some (.thmInfo cvT pf) ∧
+    cvT.levelParams = lpsOf f ∧
+    cvT.type = Expr.mkAppN (.const eqName [u])
+      [T, .const (κ f) ((lpsOf f).map Level.param), .const (κ g) lsG] ∧
+    us.length = lsG.length ∧
+    lsG.length = (lpsOf g).length ∧
+    ∀ (i : Nat) (u' : IxCC.Ixon.Univ) (l' : Level),
+      us[i]? = some u' → lsG[i]? = some l' → UnivCorr (lpsOf f) u' l'
+
+/-- Decidable check for `CsimpShape`. -/
+def csimpStoredB (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (f g : CId) (us : List IxCC.Ixon.Univ) (thm : CId) : Bool :=
+  eqBasisB env &&
+  (match env.find? (κ f) with
+   | some ciF => ciF.toConstantVal.levelParams == lpsOf f
+   | none => false) &&
+  (match env.find? (κ g) with
+   | some ciG => ciG.toConstantVal.levelParams == lpsOf g
+   | none => false) &&
+  (match env.find? (κ thm) with
+   | some (.thmInfo cvT _) =>
+     cvT.levelParams == lpsOf f &&
+     match cvT.type with
+     | .app (.app (.app (.const kEq [_]) _) (.const kf lsF)) (.const kg lsG) =>
+       decide (kEq = eqName) &&
+       decide (kf = κ f) &&
+       decide (lsF = (lpsOf f).map Level.param) &&
+       decide (kg = κ g) &&
+       (us.length == lsG.length) &&
+       (lsG.length == (lpsOf g).length) &&
+       (us.zip lsG).all fun ul => univCorrB (lpsOf f) ul.1 ul.2
+     | _ => false
+   | _ => false)
+
+/-- Soundness of `csimpStoredB`. -/
+theorem csimpShape_of_check {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {f g : CId} {us : List IxCC.Ixon.Univ} {thm : CId}
+    (h : csimpStoredB env κ lpsOf f g us thm = true) :
+    CsimpShape env κ lpsOf f g us thm := by
+  unfold csimpStoredB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hEq, hF⟩, hG⟩, hT⟩ := h
+  refine ⟨eqBasis_of_check hEq, ?_, ?_, ?_⟩
+  · cases hf : env.find? (κ f) with
+    | none => rw [hf] at hF; cases hF
+    | some ciF => rw [hf] at hF; exact ⟨ciF, rfl, beq_iff_eq.mp hF⟩
+  · cases hg : env.find? (κ g) with
+    | none => rw [hg] at hG; cases hG
+    | some ciG => rw [hg] at hG; exact ⟨ciG, rfl, beq_iff_eq.mp hG⟩
+  · cases ht : env.find? (κ thm) with
+    | none => rw [ht] at hT; cases hT
+    | some ciT =>
+      rw [ht] at hT
+      cases ciT with
+      | thmInfo cvT pf =>
+        simp only [Bool.and_eq_true, beq_iff_eq] at hT
+        obtain ⟨hlpT, hty⟩ := hT
+        cases htyEq : cvT.type with
+        | app e1 e2 =>
+          rw [htyEq] at hty
+          cases e1 with
+          | app e11 e12 =>
+            cases e11 with
+            | app e111 T =>
+              cases e111 with
+              | const kEq usEq =>
+                cases usEq with
+                | cons u rest =>
+                  cases rest with
+                  | nil =>
+                    cases e12 with
+                    | const kf lsF =>
+                      cases e2 with
+                      | const kg lsG =>
+                        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq,
+                          List.all_eq_true] at hty
+                        obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hlen1⟩, hlen2⟩, hall⟩ := hty
+                        refine ⟨cvT, pf, u, T, lsG, rfl, hlpT, htyEq, hlen1, hlen2, ?_⟩
+                        intro i u' l' hu' hl'
+                        have hmem : (u', l') ∈ us.zip lsG :=
+                          List.mem_of_getElem? (List.getElem?_zip_eq_some.mpr ⟨hu', hl'⟩)
+                        exact univCorr_of_check u' l' (hall (u', l') hmem)
+                      | _ => simp at hty
+                    | _ => simp at hty
+                  | cons _ _ => simp at hty
+                | nil => simp at hty
+              | _ => simp at hty
+            | _ => simp at hty
+          | _ => simp at hty
+        | _ => rw [htyEq] at hty; cases hty
+      | _ => cases hT
+
+/-- Check one constant `c` for valid `.csimp` redirection: if `c` resolves to `.csimp g us thm`,
+then `g ∈ Sl`, `g ≠ c`, `lpsOf g` is duplicate-free, `thm` is stored with equation `@c = @g` at
+matching universes (`csimpStoredB`), and the `.csimp` chain from `c` inside `Sl` is acyclic
+(`csimpAcyclicB`). -/
+def csimpOkB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (Sl : List CId) (c : CId) : Bool :=
+  match p.table.resolveOf c with
+  | some (.csimp g us thm) =>
+    decide (g ∈ Sl) && (g != c) && nodupB lpsOf g &&
+    csimpStoredB env κ lpsOf c g us thm &&
+    csimpAcyclicB p Sl c
+  | _ => true
+
+/-- Check `.csimp` validity for every constant in `Sl`. -/
+def csimpOkAllB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (Sl : List CId) : Bool :=
+  Sl.all (csimpOkB p env κ lpsOf Sl)
+
+/-- Check `Ok`-closure across `.csimp` redirects in `Sl`: whenever `c ∈ Sl` resolves to
+`.csimp g us thm`, every relevant profile of `c` maps via `us` to a relevant profile of `g` of
+matching level count. -/
+def csimpOkClosedB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
+  Sl.all fun c =>
+    match p.table.resolveOf c with
+    | some (.csimp g us _) =>
+      (profiles (lvlsOf p c)).all fun prof =>
+        match constClass ann c with
+        | some r =>
+          r.irrP prof ||
+            ((us.length == lvlsOf p g) &&
+              match constClass ann g with
+              | some r' => !r'.irrWhen.holds (us.map (IxCC.Src.evalUniv (prof.map fun b => if b then 0 else 1)))
+              | none => false)
+        | none => true
+    | _ => true
+
+/-- Soundness of `csimpOkB` at one `.csimp` entry. -/
+theorem csimpOk_of_check {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {Sl : List CId} {c g thm : CId} {us : List IxCC.Ixon.Univ}
+    (h : csimpOkB p env κ lpsOf Sl c = true) (hr : p.table.resolveOf c = some (.csimp g us thm)) :
+    g ∈ Sl ∧ g ≠ c ∧ (lpsOf g).Nodup ∧ CsimpShape env κ lpsOf c g us thm ∧
+      csimpAcyclicB p Sl c = true := by
+  simp only [csimpOkB, hr, Bool.and_eq_true, decide_eq_true_eq, bne_iff_ne] at h
+  obtain ⟨⟨⟨⟨hmem, hne⟩, hnd⟩, hst⟩, hacyc⟩ := h
+  exact ⟨hmem, hne, of_decide_eq_true hnd, csimpShape_of_check hst, hacyc⟩
+
+end CsimpCheck
+
+/-! ## Decidable `Quot` checks (`S1-07`) -/
+
+section QuotCheck
+
+/-- The expected kernel role key for each `IxCC.Ixon.QuotKind`. -/
+def quotKindKey : IxCC.Ixon.QuotKind → KKey
+  | .type => quotName
+  | .ctor => quotMkName
+  | .lift => quotLiftName
+  | .ind  => quotIndName
+
+/-- `α → α → Prop` under binder `α : Sort u` (for given binder metas `mr1`, `mr2`). -/
+def quotRelK (mr1 mr2 : BinderMeta) : KExpr :=
+  .forallE (.bvar 0) (.forallE (.bvar 1) (.sort .zero) mr2) mr1
+
+/-- `∀ a b, r a b → @Eq.{v} β (f a) (f b)` inside `Quot.lift`'s telescope. -/
+def quotLiftHK (v : LevelParam) (mh1 mh2 mh3 : BinderMeta) : KExpr :=
+  .forallE (.bvar 3)
+    (.forallE (.bvar 4)
+      (.forallE (.app (.app (.bvar 4) (.bvar 1)) (.bvar 0))
+        (.app (.app (.app (.const eqName [.param v]) (.bvar 4))
+          (.app (.bvar 3) (.bvar 2))) (.app (.bvar 3) (.bvar 1))) mh3) mh2) mh1
+
+/-- `Quot` stored in `env` as an inductive at `quotName`. -/
+def QuotTypeStored (env : KEnv) : Prop :=
+  ∃ (cv : ConstantVal .anon) (caps : IndCaps .anon) (u : LevelParam)
+    (m1 m2 mr1 mr2 : BinderMeta),
+    env.find? quotName = some (.indInfo cv caps) ∧
+    cv.levelParams = [u] ∧
+    cv.type = .forallE (.sort (.param u)) (.forallE (quotRelK mr1 mr2) (.sort (.param u)) m2) m1
+
+/-- `Quot.mk` stored in `env` as a 2-param, 1-field constructor at `quotMkName`. -/
+def QuotMkStored (env : KEnv) : Prop :=
+  ∃ (cv : ConstantVal .anon) (u : LevelParam) (m1 m2 m3 mr1 mr2 : BinderMeta),
+    env.find? quotMkName = some (.ctorInfo cv 2 1) ∧
+    cv.levelParams = [u] ∧
+    mr1.pw = .never ∧ mr2.pw = .never ∧
+    cv.type = .forallE (.sort (.param u))
+      (.forallE (quotRelK mr1 mr2)
+        (.forallE (.bvar 1) (.app (.app (.const quotName [.param u]) (.bvar 2)) (.bvar 1)) m3) m2) m1
+
+/-- `Quot.lift` stored in `env` as a recursor at `quotLiftName` with its single parameter-blind
+`Quot.mk` computation rule `λ α r β f h a. f a`. -/
+def QuotLiftStored (env : KEnv) : Prop :=
+  ∃ (cv : ConstantVal .anon) (u v : LevelParam) (krl : RecRule .anon)
+    (m1 m2 m3 m4 m5 m6 mr1 mr2 mf mh1 mh2 mh3 : BinderMeta)
+    (bs : List (KExpr × BinderMeta)),
+    env.find? quotLiftName = some (.recInfo cv 5 5 [krl]) ∧
+    cv.levelParams = [u, v] ∧ u ≠ v ∧
+    cv.type =
+      .forallE (.sort (.param u))
+        (.forallE (quotRelK mr1 mr2)
+          (.forallE (.sort (.param v))
+            (.forallE (.forallE (.bvar 2) (.bvar 1) mf)
+              (.forallE (quotLiftHK v mh1 mh2 mh3)
+                (.forallE (.app (.app (.const quotName [.param u]) (.bvar 4)) (.bvar 3))
+                  (.bvar 3) m6) m5) m4) m3) m2) m1 ∧
+    mf.pw = m6.pw ∧
+    krl.ctor = quotMkName ∧ krl.nfields = 1 ∧ krl.compareParams = false ∧
+    krl.rhs = lamTele bs (.app (.bvar 2) (.bvar 0)) ∧
+    bs.length = 6 ∧
+    (∀ bm ∈ bs, bm.2.pw = m6.pw) ∧
+    bs[5]?.map Prod.fst = some (.bvar 4)
+
+/-- `Quot.ind` stored in `env` as a recursor at `quotIndName` with its single parameter-blind
+`Quot.mk` rule `λ α r β mk a. mk a`. -/
+def QuotIndStored (env : KEnv) : Prop :=
+  ∃ (cv : ConstantVal .anon) (u : LevelParam) (krl : RecRule .anon)
+    (m1 m2 m3 m4 m5 mr1 mr2 mm mmk : BinderMeta)
+    (bs : List (KExpr × BinderMeta)),
+    env.find? quotIndName = some (.recInfo cv 4 4 [krl]) ∧
+    cv.levelParams = [u] ∧
+    cv.type =
+      .forallE (.sort (.param u))
+        (.forallE (quotRelK mr1 mr2)
+          (.forallE (.forallE (.app (.app (.const quotName [.param u]) (.bvar 1)) (.bvar 0)) (.sort .zero) mm)
+            (.forallE (.forallE (.bvar 2)
+              (.app (.bvar 1) (.app (.app (.app (.const quotMkName [.param u]) (.bvar 3)) (.bvar 2)) (.bvar 0))) mmk)
+              (.forallE (.app (.app (.const quotName [.param u]) (.bvar 3)) (.bvar 2))
+                (.app (.bvar 2) (.bvar 0)) m5) m4) m3) m2) m1 ∧
+    krl.ctor = quotMkName ∧ krl.nfields = 1 ∧ krl.compareParams = false ∧
+    krl.rhs = lamTele bs (.app (.bvar 1) (.bvar 0)) ∧
+    bs.length = 5
+
+/-- The full `Quot` kernel basis stored in `env` (`Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`). -/
+structure QuotBasis (env : KEnv) : Prop where
+  quotTy : QuotTypeStored env
+  quotMk : QuotMkStored env
+  quotLift : QuotLiftStored env
+  quotInd : QuotIndStored env
+
+/-- Decidable check for `QuotTypeStored env`. -/
+def quotTypeStoredB (env : KEnv) : Bool :=
+  match env.find? quotName with
+  | some (.indInfo cv _) =>
+    match cv.levelParams, cv.type with
+    | [u], .forallE (.sort l1)
+        (.forallE (.forallE (.bvar 0) (.forallE (.bvar 1) (.sort .zero) _) _) (.sort l2) _) _ =>
+      decide (l1 = .param u ∧ l2 = .param u)
+    | _, _ => false
+  | _ => false
+
+/-- Decidable check for `QuotMkStored env`. -/
+def quotMkStoredB (env : KEnv) : Bool :=
+  match env.find? quotMkName with
+  | some (.ctorInfo cv 2 1) =>
+    match cv.levelParams, cv.type with
+    | [u], .forallE (.sort l1)
+        (.forallE (.forallE (.bvar 0) (.forallE (.bvar 1) (.sort .zero) mr2) mr1)
+          (.forallE (.bvar 1) (.app (.app (.const kQ [l2]) (.bvar 2)) (.bvar 1)) _) _) _ =>
+      decide (l1 = .param u ∧ kQ = quotName ∧ l2 = .param u ∧
+        mr1.pw = .never ∧ mr2.pw = .never)
+    | _, _ => false
+  | _ => false
+
+/-- Decidable check for `QuotLiftStored env`. -/
+def quotLiftStoredB (env : KEnv) : Bool :=
+  match env.find? quotLiftName with
+  | some (.recInfo cv 5 5 [krl]) =>
+    match cv.levelParams, cv.type with
+    | [u, v],
+      .forallE (.sort l1)
+        (.forallE (.forallE (.bvar 0) (.forallE (.bvar 1) (.sort .zero) _) _)
+          (.forallE (.sort l2)
+            (.forallE (.forallE (.bvar 2) (.bvar 1) mf)
+              (.forallE
+                (.forallE (.bvar 3)
+                  (.forallE (.bvar 4)
+                    (.forallE (.app (.app (.bvar 4) (.bvar 1)) (.bvar 0))
+                      (.app (.app (.app (.const kEq [lEq]) (.bvar 4))
+                        (.app (.bvar 3) (.bvar 2))) (.app (.bvar 3) (.bvar 1))) _) _) _)
+                (.forallE (.app (.app (.const kQ [lQ]) (.bvar 4)) (.bvar 3))
+                  (.bvar 3) m6) _) _) _) _) _ =>
+      decide (u ≠ v ∧ l1 = .param u ∧ l2 = .param v ∧ kEq = eqName ∧ lEq = .param v ∧
+        kQ = quotName ∧ lQ = .param u ∧ mf.pw = m6.pw ∧
+        krl.ctor = quotMkName ∧ krl.nfields = 1 ∧ krl.compareParams = false) &&
+      match lamSplit 6 krl.rhs with
+      | some (bs, body) =>
+        decide (body = .app (.bvar 2) (.bvar 0)) &&
+        bs.all (fun bm => decide (bm.2.pw = m6.pw)) &&
+        decide (bs[5]?.map Prod.fst = some (.bvar 4))
+      | none => false
+    | _, _ => false
+  | _ => false
+
+/-- Decidable check for `QuotIndStored env`. -/
+def quotIndStoredB (env : KEnv) : Bool :=
+  match env.find? quotIndName with
+  | some (.recInfo cv 4 4 [krl]) =>
+    match cv.levelParams, cv.type with
+    | [u],
+      .forallE (.sort l1)
+        (.forallE (.forallE (.bvar 0) (.forallE (.bvar 1) (.sort .zero) _) _)
+          (.forallE (.forallE (.app (.app (.const kQ1 [lQ1]) (.bvar 1)) (.bvar 0)) (.sort .zero) _)
+            (.forallE (.forallE (.bvar 2)
+              (.app (.bvar 1) (.app (.app (.app (.const kMk [lMk]) (.bvar 3)) (.bvar 2)) (.bvar 0))) _)
+              (.forallE (.app (.app (.const kQ2 [lQ2]) (.bvar 3)) (.bvar 2))
+                (.app (.bvar 2) (.bvar 0)) _) _) _) _) _ =>
+      decide (l1 = .param u ∧ kQ1 = quotName ∧ lQ1 = .param u ∧ kMk = quotMkName ∧
+        lMk = .param u ∧ kQ2 = quotName ∧ lQ2 = .param u ∧
+        krl.ctor = quotMkName ∧ krl.nfields = 1 ∧ krl.compareParams = false) &&
+      match lamSplit 5 krl.rhs with
+      | some (_, body) => decide (body = .app (.bvar 1) (.bvar 0))
+      | none => false
+    | _, _ => false
+  | _ => false
+
+/-- Decidable check for `QuotBasis env`. -/
+def quotBasisB (env : KEnv) : Bool :=
+  quotTypeStoredB env && quotMkStoredB env && quotLiftStoredB env && quotIndStoredB env
+
+theorem quotTypeStored_of_check {env : KEnv} (h : quotTypeStoredB env = true) :
+    QuotTypeStored env := by
+  unfold quotTypeStoredB at h
+  split at h
+  · rename_i cv caps hf
+    split at h
+    · rename_i u l1 mr2 mr1 l2 m2 m1 hlp hty
+      simp only [decide_eq_true_eq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨cv, caps, u, m1, m2, mr1, mr2, hf, hlp, hty⟩
+    · cases h
+  · cases h
+
+theorem quotMkStored_of_check {env : KEnv} (h : quotMkStoredB env = true) :
+    QuotMkStored env := by
+  unfold quotMkStoredB at h
+  split at h
+  · rename_i cv hf
+    split at h
+    · rename_i u l1 mr2 mr1 kQ l2 m3 m2 m1 hlp hty
+      simp only [decide_eq_true_eq] at h
+      obtain ⟨rfl, rfl, rfl, hmr1, hmr2⟩ := h
+      exact ⟨cv, u, m1, m2, m3, mr1, mr2, hf, hlp, hmr1, hmr2, hty⟩
+    · cases h
+  · cases h
+
+theorem quotLiftStored_of_check {env : KEnv} (h : quotLiftStoredB env = true) :
+    QuotLiftStored env := by
+  unfold quotLiftStoredB at h
+  split at h
+  · rename_i cv krl hf
+    split at h
+    · rename_i u v l1 mr2 mr1 l2 mf kEq lEq mh3 mh2 mh1 kQ lQ m6 m5 m4 m3 m2 m1 hlp hty
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨hne, rfl, rfl, rfl, rfl, rfl, rfl, hmf, hctor, hnf, hcmp⟩, hrhs⟩ := h
+      split at hrhs
+      · rename_i bs body hls
+        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at hrhs
+        obtain ⟨⟨rfl, hreg⟩, hbs5⟩ := hrhs
+        obtain ⟨hrhsEq, hlen⟩ := lamSplit_spec 6 krl.rhs bs _ hls
+        exact ⟨cv, u, v, krl, m1, m2, m3, m4, m5, m6, mr1, mr2, mf, mh1, mh2, mh3, bs,
+          hf, hlp, hne, hty, hmf, hctor, hnf, hcmp, hrhsEq, hlen, hreg, hbs5⟩
+      · cases hrhs
+    · cases h
+  · cases h
+
+theorem quotIndStored_of_check {env : KEnv} (h : quotIndStoredB env = true) :
+    QuotIndStored env := by
+  unfold quotIndStoredB at h
+  split at h
+  · rename_i cv krl hf
+    split at h
+    · rename_i u l1 mr2 mr1 kQ1 lQ1 mm kMk lMk mmk kQ2 lQ2 m5 m4 m3 m2 m1 hlp hty
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, hctor, hnf, hcmp⟩, hrhs⟩ := h
+      split at hrhs
+      · rename_i bs body hls
+        simp only [decide_eq_true_eq] at hrhs
+        subst hrhs
+        obtain ⟨hrhsEq, hlen⟩ := lamSplit_spec 5 krl.rhs bs _ hls
+        exact ⟨cv, u, krl, m1, m2, m3, m4, m5, mr1, mr2, mm, mmk, bs,
+          hf, hlp, hty, hctor, hnf, hcmp, hrhsEq, hlen⟩
+      · cases hrhs
+    · cases h
+  · cases h
+
+theorem quotBasis_of_check {env : KEnv} (h : quotBasisB env = true) : QuotBasis env := by
+  unfold quotBasisB at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := h
+  exact ⟨quotTypeStored_of_check h1, quotMkStored_of_check h2,
+    quotLiftStored_of_check h3, quotIndStored_of_check h4⟩
+
+/-- Semantic specification for `quotOkB`: any `.quot qk lvls ty` constant in `p` matches the
+kernel's `Quot`/`Quot.mk`/`Quot.lift`/`Quot.ind` declaration in `env`. -/
+def QuotDeclOk (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (c : CId) : Prop :=
+  ∀ qk lvls ty, p.decl? c = some (.quot qk lvls ty) →
+    κ c = quotKindKey qk ∧
+    (lpsOf c).length = lvls ∧
+    match qk with
+    | .type => lvls = 1 ∧ QuotTypeStored env
+    | .ctor => lvls = 1 ∧ QuotMkStored env
+    | .lift => lvls = 2 ∧ QuotLiftStored env
+    | .ind  => lvls = 1 ∧ QuotIndStored env
+
+/-- Decidable check verifying that any `.quot qk lvls ty` constant matches the kernel's
+`Quot`/`Quot.mk`/`Quot.lift`/`Quot.ind` declaration in `env`. -/
+def quotOkB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat) (c : CId) : Bool :=
+  match p.decl? c with
+  | some (.quot qk lvls _) =>
+    decide (κ c = quotKindKey qk) &&
+    ((lpsOf c).length == lvls) &&
+    match qk with
+    | .type => (lvls == 1) && quotTypeStoredB env
+    | .ctor => (lvls == 1) && quotMkStoredB env
+    | .lift => (lvls == 2) && quotLiftStoredB env
+    | .ind  => (lvls == 1) && quotIndStoredB env
+  | _ => true
+
+/-- Check `quotOkB` across all constants in `Sl`. -/
+def quotOkAllB (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (Sl : List CId) : Bool :=
+  Sl.all (quotOkB p env κ lpsOf)
+
+/-- Soundness of `quotOkB`. -/
+theorem quotDeclOk_of_check {p : Program} {env : KEnv} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {c : CId} (h : quotOkB p env κ lpsOf c = true) :
+    QuotDeclOk p env κ lpsOf c := by
+  intro qk lvls ty hd
+  simp only [quotOkB, hd, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  obtain ⟨⟨hk, hlen⟩, hq⟩ := h
+  refine ⟨hk, hlen, ?_⟩
+  cases qk with
+  | type =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at hq
+    exact ⟨hq.1, quotTypeStored_of_check hq.2⟩
+  | ctor =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at hq
+    exact ⟨hq.1, quotMkStored_of_check hq.2⟩
+  | lift =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at hq
+    exact ⟨hq.1, quotLiftStored_of_check hq.2⟩
+  | ind =>
+    simp only [Bool.and_eq_true, beq_iff_eq] at hq
+    exact ⟨hq.1, quotIndStored_of_check hq.2⟩
+
+/-- Widening of `declOkB` that admits `.quot` declarations (validated separately by `quotOkB`). -/
+def declOkWithQuotB (p : Program) (env : KEnv) (κ : CId → KKey) (adm : List RecClass)
+    (c : CId) : Bool :=
+  match p.decl? c with
+  | some (.recr ..) =>
+    match recClassB p env κ c with
+    | some k => adm.contains k
+    | none => false
+  | _ => true
+
+/-- **Conjuncts widened for `.csimp` and `Quot`**: `checkParts` with `"noCsimp"` replaced by
+`"csimpOk"` (`csimpOkAllB`), `"declOk"` replaced by `"declOkQuot"` (`declOkWithQuotB`), plus
+`"quotOk"` (`quotOkAllB`). Leaves `checkParts` and `groundCheck` untouched. -/
+def checkPartsCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : List (String × Bool) :=
+  ((checkParts p env κ lpsOf ann Sl).map fun nb =>
+    if nb.1 = "noCsimp" then ("csimpOk", csimpOkAllB p env κ lpsOf Sl)
+    else if nb.1 = "declOk" then ("declOkQuot", Sl.all (declOkWithQuotB p env κ admittedClasses))
+    else nb) ++ [("quotOk", quotOkAllB p env κ lpsOf Sl)]
+
+/-- **Check widened for `.csimp` and `Quot`.** -/
+def groundCheckCsimpQuot (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
+    (ann : IxCC.Src.Relevance.Ann) (Sl : List CId) : Bool :=
+  (checkPartsCsimpQuot p env κ lpsOf ann Sl).all (·.2)
+
+end QuotCheck
+
 end IxCC.Grounding

@@ -31,9 +31,44 @@ structure FrontFir where
   fir : Fir.Program
 
 /-- The inputs the theorems about a front half made up to Fir under
-certificate `c` cover (`Recheck.Covered`, as `Front.Covered`). -/
+configuration `cfg` and certificate `c` cover (`Recheck.CoveredAt` at
+`cfg.maxBackWork`, matching the middle-end work cap `runFir` passes to
+`anfOf`). -/
+def FrontFir.CoveredAt (f : FrontFir) (cfg : Config) (c : Cert) : Nat × List Nat → Prop :=
+  Recheck.CoveredAt c.mid f.src f.lam f.anf cfg.maxBackWork
+
+/-- The inputs the theorems about a front half made up to Fir under
+certificate `c` cover (`Recheck.Covered`, at the default `Anf.maxBackWork`
+budget, as `Front.Covered`). -/
 def FrontFir.Covered (f : FrontFir) (c : Cert) : Nat × List Nat → Prop :=
   Recheck.Covered c.mid f.src f.lam f.anf
+
+/-- When `cfg.maxBackWork = Anf.maxBackWork` (in particular for default
+`Config`), `FrontFir.Covered` implies `FrontFir.CoveredAt`. -/
+theorem FrontFir.Covered.toCoveredAt {f : FrontFir} {cfg : Config} {c : Cert}
+    {i : Nat × List Nat} (h : f.Covered c i) (hcap : cfg.maxBackWork = Anf.maxBackWork) :
+    f.CoveredAt cfg c i :=
+  Recheck.Covered.toCoveredAt h hcap
+
+/-- When `cfg.maxBackWork = Anf.maxBackWork`, `FrontFir.CoveredAt` implies
+`FrontFir.Covered`. -/
+theorem FrontFir.CoveredAt.toCovered {f : FrontFir} {cfg : Config} {c : Cert}
+    {i : Nat × List Nat} (h : f.CoveredAt cfg c i) (hcap : cfg.maxBackWork = Anf.maxBackWork) :
+    f.Covered c i :=
+  Recheck.CoveredAt.toCovered h hcap
+
+/-- Any input of the source root's declared parameter count is covered at every
+`cfg`. -/
+theorem FrontFir.CoveredAt.of_exact {f : FrontFir} {cfg : Config} {c : Cert}
+    {i : Nat × List Nat} (h : ExactDeclared f.src i) : f.CoveredAt cfg c i :=
+  .inl h
+
+/-- Every input is covered at `cfg` when the closures step left the
+certificate's middle-end program unchanged at `cfg.maxBackWork`. -/
+theorem FrontFir.CoveredAt.of_unchanged {f : FrontFir} {cfg : Config} {c : Cert}
+    (h : Anf.Pipeline.run c.mid f.lam cfg.maxBackWork = .ok f.anf)
+    (i : Nat × List Nat) : f.CoveredAt cfg c i :=
+  .inr h
 
 /-- The recheck path up to the Fir program: the front end, erasure, the
 middle end with the closures step, and `Fir.lower`. -/

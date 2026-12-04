@@ -90,6 +90,148 @@ theorem vrs_obs : ∀ {vs : List Anf.Val} {ws : List Val}, VRs A vs ws → Anf.o
 
 end
 
+private theorem byteArray_toList_loop (bs : ByteArray) :
+    ∀ (k i : Nat) (r : List UInt8), bs.size - i = k →
+      ByteArray.toList.loop bs i r = r.reverse ++ bs.data.toList.drop i
+  | 0, i, r, h => by
+    unfold ByteArray.toList.loop
+    have hge : ¬ i < bs.size := by omega
+    rw [ite_eq_right hge]
+    rw [List.drop_eq_nil_of_le (by rw [Array.length_toList]; change bs.size ≤ i; omega),
+      List.append_nil]
+  | k + 1, i, r, h => by
+    have hi : i < bs.size := by omega
+    unfold ByteArray.toList.loop
+    rw [ite_eq_left hi, byteArray_toList_loop bs k (i + 1) _ (by omega),
+      List.drop_eq_getElem_cons (i := i) (by rw [Array.length_toList]; exact hi)]
+    simp only [List.reverse_cons, List.append_assoc, List.cons_append, List.nil_append]
+    congr 2
+    simp [ByteArray.get!, getElem!_pos bs.data i hi]
+
+private theorem byteArray_toList_eq_data (bs : ByteArray) : bs.toList = bs.data.toList := by
+  unfold ByteArray.toList
+  rw [byteArray_toList_loop bs _ 0 [] rfl]
+  simp
+
+/-- `String.toUTF8.toList` is injective on `String`. -/
+theorem string_toUTF8_toList_inj {s₁ s₂ : String}
+    (h : s₁.toUTF8.toList = s₂.toUTF8.toList) : s₁ = s₂ := by
+  have h1 : s₁.toByteArray.data.toList = s₂.toByteArray.data.toList := by
+    simpa [String.toUTF8, byteArray_toList_eq_data] using h
+  exact String.toByteArray_inj.1 (ByteArray.ext (Array.ext' h1))
+
+mutual
+
+/-- `Fir.obsV` is injective on observable values related via `VR A`:
+`VR` uniquely pins `CtorInfo.ofKey A.ctors c = some info` for every constructor node,
+and `obsV` preserves literals, source constructor keys, and field lists. -/
+theorem vr_obsV_injective : ∀ {v₁ v₂ : Anf.Val} {w₁ w₂ : Val} {o : Sem.Obs},
+    VR A v₁ w₁ → VR A v₂ w₂ → obsV w₁ = some o → obsV w₂ = some o → w₁ = w₂
+  | _, _, _, _, _, .lit (.nat n₁), h₂, ho₁, ho₂ => by
+    simp only [obsV, Option.some.injEq] at ho₁
+    subst ho₁
+    cases h₂ with
+    | lit l₂ =>
+      cases l₂ with
+      | nat n₂ =>
+        simp only [obsV, Option.some.injEq, Sem.Obs.nat.injEq] at ho₂
+        subst ho₂; rfl
+      | str _ => simp [obsV] at ho₂
+    | box => simp [obsV] at ho₂
+    | @con c₂ _ _ ws₂ hi₂ _ _ =>
+      have hk₂ := ofKey_key hi₂
+      cases c₂ with
+      | src _ =>
+        simp only [obsV, hk₂, Option.map_eq_some_iff] at ho₂
+        obtain ⟨_, _, hEq⟩ := ho₂
+        cases hEq
+      | clo _ _ | arr => simp [obsV, hk₂] at ho₂
+  | _, _, _, _, _, .lit (.str s₁), h₂, ho₁, ho₂ => by
+    simp only [obsV, Option.some.injEq] at ho₁
+    subst ho₁
+    cases h₂ with
+    | lit l₂ =>
+      cases l₂ with
+      | nat _ => simp [obsV] at ho₂
+      | str s₂ =>
+        simp only [obsV, Option.some.injEq, Sem.Obs.bytes.injEq] at ho₂
+        exact congrArg (fun s => Val.lit (.str s)) (string_toUTF8_toList_inj ho₂).symm
+    | box => simp [obsV] at ho₂
+    | @con c₂ _ _ ws₂ hi₂ _ _ =>
+      have hk₂ := ofKey_key hi₂
+      cases c₂ with
+      | src _ =>
+        simp only [obsV, hk₂, Option.map_eq_some_iff] at ho₂
+        obtain ⟨_, _, hEq⟩ := ho₂
+        cases hEq
+      | clo _ _ | arr => simp [obsV, hk₂] at ho₂
+  | _, _, _, _, _, .box, _, ho₁, _ => by
+    simp [obsV] at ho₁
+  | _, _, _, _, _, .con (c := c₁) hi₁ hvs₁ _, h₂, ho₁, ho₂ => by
+    have hk₁ := ofKey_key hi₁
+    cases c₁ with
+    | clo _ _ | arr => simp [obsV, hk₁] at ho₁
+    | src cid₁ =>
+      simp only [obsV, hk₁, Option.map_eq_some_iff] at ho₁
+      obtain ⟨os₁, hos₁, rfl⟩ := ho₁
+      cases h₂ with
+      | lit l₂ => cases l₂ <;> simp [obsV] at ho₂
+      | box => simp [obsV] at ho₂
+      | @con c₂ _ _ ws₂ hi₂ hvs₂ _ =>
+        have hk₂ := ofKey_key hi₂
+        cases c₂ with
+        | clo _ _ | arr => simp [obsV, hk₂] at ho₂
+        | src cid₂ =>
+          simp only [obsV, hk₂, Option.map_eq_some_iff] at ho₂
+          obtain ⟨os₂, hos₂, hEq⟩ := ho₂
+          injection hEq with hcid hos
+          subst hcid hos
+          rw [hi₁] at hi₂
+          injection hi₂ with hinfo
+          subst hinfo
+          rw [vrs_obsList_injective hvs₁ hvs₂ hos₁ hos₂]
+
+theorem vrs_obsList_injective : ∀ {vs₁ vs₂ : List Anf.Val} {ws₁ ws₂ : List Val} {os : List Sem.Obs},
+    VRs A vs₁ ws₁ → VRs A vs₂ ws₂ → obsList ws₁ = some os → obsList ws₂ = some os → ws₁ = ws₂
+  | _, _, [], [], _, .nil, .nil, _, _ => rfl
+  | _, _, [], w₂ :: ws₂, _, .nil, .cons _ _, ho₁, ho₂ => by
+    simp only [obsList, Option.some.injEq] at ho₁
+    subst ho₁
+    simp only [obsList] at ho₂
+    cases h1 : obsV w₂ <;> cases h2 : obsList ws₂ <;> simp [h1, h2] at ho₂
+  | _, _, w₁ :: ws₁, [], _, .cons _ _, .nil, ho₁, ho₂ => by
+    simp only [obsList, Option.some.injEq] at ho₂
+    subst ho₂
+    simp only [obsList] at ho₁
+    cases h1 : obsV w₁ <;> cases h2 : obsList ws₁ <;> simp [h1, h2] at ho₁
+  | _, _, w₁ :: ws₁, w₂ :: ws₂, _, .cons h₁ h₁s, .cons h₂ h₂s, ho₁, ho₂ => by
+    simp only [obsList] at ho₁ ho₂
+    cases hv₁ : obsV w₁ with
+    | none => simp [hv₁] at ho₁
+    | some o₁ =>
+      cases hvs₁ : obsList ws₁ with
+      | none => simp [hv₁, hvs₁] at ho₁
+      | some os₁ =>
+        simp only [hv₁, hvs₁, Option.some.injEq] at ho₁
+        subst ho₁
+        cases hv₂ : obsV w₂ with
+        | none => simp [hv₂] at ho₂
+        | some o₂ =>
+          cases hvs₂ : obsList ws₂ with
+          | none => simp [hv₂, hvs₂] at ho₂
+          | some os₂ =>
+            simp only [hv₂, hvs₂, Option.some.injEq, List.cons.injEq] at ho₂
+            obtain ⟨rfl, rfl⟩ := ho₂
+            rw [vr_obsV_injective h₁ h₂ hv₁ hv₂, vrs_obsList_injective h₁s h₂s hvs₁ hvs₂]
+
+end
+
+/-- Corollary of `vr_obsV_injective` stated with `obsV w₁ = obsV w₂`. -/
+theorem vr_obsV_injective_eq {v₁ v₂ : Anf.Val} {w₁ w₂ : Val} {o : Sem.Obs}
+    (h₁ : VR A v₁ w₁) (h₂ : VR A v₂ w₂)
+    (ho : obsV w₁ = some o) (heq : obsV w₁ = obsV w₂) : w₁ = w₂ :=
+  vr_obsV_injective h₁ h₂ ho (heq.symm.trans ho)
+
 /-! ## Runs -/
 
 /-- An Anf run of a global on as many arguments as it has parameters enters

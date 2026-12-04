@@ -44,9 +44,12 @@ theorem anfOf_ok {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Pro
   | ok p => rw [hr] at hp; cases hp; rfl
 
 /-- **The middle end with the closures step refines** its Lam program on
-every covered input. -/
-theorem anfOf_refines {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program} {cap : Nat}
-    (h : anfOf c src lam cap = .ok A) : Sem.RefinesOn (Covered c.mid src lam A) lam A := by
+every input covered at any middle-end work cap `cap'`: on `ExactDeclared`
+inputs through `anfOf` at `cap`, and on unchanged-pipeline inputs directly
+through `Anf.Pipeline.Proof.run_correct` at `cap'`. -/
+theorem anfOf_refines_coveredAt {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program}
+    {cap cap' : Nat} (h : anfOf c src lam cap = .ok A) :
+    Sem.RefinesOn (CoveredAt c.mid src lam A cap') lam A := by
   obtain ⟨pre, hpre, hcl⟩ := anfOf_ok h
   obtain ⟨decl, hd, hc⟩ := closuresOf_ok hcl
   have hstep := (Anf.Pipeline.Proof.closures_correct (Anf.Pipeline.Proof.run_wf hpre) hc).2.2
@@ -56,6 +59,19 @@ theorem anfOf_refines {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : An
   rcases hi with hi | hu
   · exact hexact i hi
   · exact Anf.Pipeline.Proof.run_correct hu i
+
+/-- **The middle end with the closures step refines** its Lam program on
+every input covered at middle-end work cap `cap` (`CoveredAt ... cap`). -/
+theorem anfOf_refines_cap {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program}
+    {cap : Nat} (h : anfOf c src lam cap = .ok A) :
+    Sem.RefinesOn (CoveredAt c.mid src lam A cap) lam A :=
+  anfOf_refines_coveredAt h
+
+/-- **The middle end with the closures step refines** its Lam program on
+every covered input. -/
+theorem anfOf_refines {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program} {cap : Nat}
+    (h : anfOf c src lam cap = .ok A) : Sem.RefinesOn (Covered c.mid src lam A) lam A :=
+  anfOf_refines_coveredAt h
 
 /-- The output is first order. -/
 theorem anfOf_firstOrder {c : Cert} {src : Src.Program} {lam : Lam.Program} {A : Anf.Program} {cap : Nat}
@@ -81,11 +97,18 @@ theorem anfOf_of_lower {c : Cert} {src : Src.Program} {lam : Lam.Program} {pre :
   rw [hpre]
   simp only [Except.mapError, bind, Except.bind, hd, Anf.Pipeline.Proof.closures_of_lower hl hr]
 
+/-- Every input is covered at `cap` when the closures step left the
+certificate's program unchanged at budget `cap`. -/
+theorem coveredAt_of_unchanged {mid : Anf.Pipeline.Cert} {src : Src.Program} {lam : Lam.Program}
+    {anf : Anf.Program} {cap : Nat} (h : Anf.Pipeline.run mid lam cap = .ok anf) (i : Nat × List Nat) :
+    CoveredAt mid src lam anf cap i :=
+  .inr h
+
 /-- Every input is covered when the closures step left the certificate's
 program unchanged. -/
 theorem covered_of_unchanged {mid : Anf.Pipeline.Cert} {src : Src.Program} {lam : Lam.Program}
     {anf : Anf.Program} (h : Anf.Pipeline.run mid lam = .ok anf) (i : Nat × List Nat) :
     Covered mid src lam anf i :=
-  .inr h
+  coveredAt_of_unchanged h i
 
 end IxCC.Recheck

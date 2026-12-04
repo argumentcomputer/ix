@@ -1712,6 +1712,268 @@ theorem certifiedCutoverChecks_implies_hyps
 
 end S6CutoverGate
 
+/-! ## Section 4c: General (Non-`--params-entry`) Certified Build Gate (`S1-08` + `S1-01`) -/
+
+section GeneralCertifiedGate
+
+/-- Complete decidable certified-build gate report for general (non-`--params-entry`) builds
+without an IxVM-specific `CD3RootAgreement` proof (`S1-08` + `S1-01` + `S1-05` + `S1-12`):
+- `shapeCheckCanonOk`: canonical first-order shape check (`Driver.shapeCheckCanon fr.levels arity`),
+  ruling out both stuck sources (`NeverStuck`) and unboxed single-field wrapper spoofing (`S1-05`),
+- `noOpaqueOk`: no `opaqueByValue` entries on `fr.levels.src` (`S1-12`),
+- `noGuessesOk`: no unverified Tier-2 `guess` entries on `fr.levels.src`,
+- `noCsimpOk`: no `.csimp` resolve entries on `fr.levels.src` (matching `Ground.Check.noCsimpB`),
+- `noArrayLimbOk`: no native-only `.array`/`.limb` resolve entries on `fr.levels.src`,
+- `frontFirMatchesInputOk`: `Driver.firProgramEq fr.levels.fir l.firInput`,
+- `noConstFoldOk`: `Driver.firProgramEq l.firBase l.firWork` (no unproved constant folding),
+- `fuelEraseOk`, `deadFieldEraseOk`, `polyCloneOk`, `splitProgramOk`: all 4 `FirPassCompose.FirChain` stages,
+- `worldOk`: `TypedWorld.checkTypedWorld s l.lowered && (Driver.typedWorldReport l).ok`,
+- `unfusedOnlyOk`: `!inlineFuseEnabled`,
+- `unfusedBigLoweredWorldOk`: `l.loweredRaw? = some lpRaw` and `checkUnfusedBigLoweredWorld`,
+- `rootExportOk`: root 0 is exported in both `fr.levels.fir` and `l.firWork`. -/
+structure GeneralCertifiedReport where
+  shapeCheckCanonOk : Bool
+  noOpaqueOk : Bool
+  noGuessesOk : Bool
+  noCsimpOk : Bool
+  noArrayLimbOk : Bool
+  frontFirMatchesInputOk : Bool
+  noConstFoldOk : Bool
+  fuelEraseOk : Bool
+  deadFieldEraseOk : Bool
+  polyCloneOk : Bool
+  splitProgramOk : Bool
+  worldOk : Bool
+  unfusedOnlyOk : Bool
+  unfusedBigLoweredWorldOk : Bool
+  rootExportOk : Bool
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Fail-closed mandatory gate for general (non-`--params-entry`) `--certified-build` targets
+(`S1-08` + `S1-01`). -/
+def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
+  r.shapeCheckCanonOk &&
+  r.noOpaqueOk &&
+  r.noGuessesOk &&
+  r.noCsimpOk &&
+  r.noArrayLimbOk &&
+  r.frontFirMatchesInputOk &&
+  r.noConstFoldOk &&
+  r.fuelEraseOk &&
+  r.deadFieldEraseOk &&
+  r.polyCloneOk &&
+  r.splitProgramOk &&
+  r.worldOk &&
+  r.unfusedOnlyOk &&
+  r.unfusedBigLoweredWorldOk &&
+  r.rootExportOk
+
+/-- Human-readable list of failed mandatory general certified-build checks. -/
+def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List String :=
+  let checks : List (String × Bool) :=
+    [("shapeCheckCanon", r.shapeCheckCanonOk),
+     ("noOpaque", r.noOpaqueOk),
+     ("noGuesses", r.noGuessesOk),
+     ("noCsimp", r.noCsimpOk),
+     ("noArrayLimb", r.noArrayLimbOk),
+     ("frontFirEqInput", r.frontFirMatchesInputOk),
+     ("noConstFold", r.noConstFoldOk),
+     ("fuelErase", r.fuelEraseOk),
+     ("deadFieldErase", r.deadFieldEraseOk),
+     ("checkCloneProgram", r.polyCloneOk),
+     ("checkSplitProgram", r.splitProgramOk),
+     ("typedWorld", r.worldOk),
+     ("unfusedOnly(!inlineFuse)", r.unfusedOnlyOk),
+     ("checkUnfusedBigLoweredWorld(lpRaw)", r.unfusedBigLoweredWorldOk),
+     ("rootExport0", r.rootExportOk)]
+  (checks.filter (!·.2)).map Prod.fst
+
+/-- Evaluate every decidable general certified-build check on `(l, fr, arity)` (`S1-08` + `S1-01`). -/
+def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
+    (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
+    (inlineFuseEnabled : Bool := false) : GeneralCertifiedReport :=
+  let s := l.prepared.environment.source
+  let shapeCheckCanonOk := Driver.shapeCheckCanon fr.levels arity
+  let noOpaqueOk := fr.levels.src.table.opaqueByValue.toList.isEmpty
+  let noGuessesOk := fr.levels.src.table.guess.toList.isEmpty
+  let noCsimpOk := fr.levels.src.table.resolve.toList.all fun (_, r) =>
+    match r with | .csimp .. => false | _ => true
+  let noArrayLimbOk := fr.levels.src.table.resolve.toList.all fun (_, r) =>
+    Driver.aiurSupportedResolve r
+  let frontFirMatchesInputOk := Driver.firProgramEq fr.levels.fir l.firInput
+  let noConstFoldOk := Driver.firProgramEq l.firBase l.firWork
+  let fuelEraseOk :=
+    Driver.firProgramEq l.firInput l.fuelErase.program ||
+    match FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
+    | some P1 => Driver.firProgramEq P1 l.fuelErase.program
+    | none => false
+  let deadFieldEraseOk :=
+    Driver.firProgramEq l.fuelErase.program l.firDead ||
+    match DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead with
+    | some P2 => Driver.firProgramEq P2 l.firDead
+    | none => false
+  let polyCloneOk :=
+    Driver.firProgramEq l.firDead l.firPoly ||
+    PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf
+  let splitProgramOk :=
+    Driver.firProgramEq l.firPoly l.firBase ||
+    SplitFastpath.checkSplitProgram l.firPoly l.firBase
+  let worldOk := TypedWorld.checkTypedWorld s l.lowered && (Driver.typedWorldReport l).ok
+  let unfusedOnlyOk := !inlineFuseEnabled
+  let unfusedBigLoweredWorldOk := match l.loweredRaw? with
+    | some lpRaw => checkUnfusedBigLoweredWorld s lpRaw l.bigNatPlan l.boundFunIds
+    | none => false
+  let rootExportOk := fr.levels.fir.exports[0]?.isSome && l.firWork.exports[0]?.isSome
+  { shapeCheckCanonOk
+    noOpaqueOk
+    noGuessesOk
+    noCsimpOk
+    noArrayLimbOk
+    frontFirMatchesInputOk
+    noConstFoldOk
+    fuelEraseOk
+    deadFieldEraseOk
+    polyCloneOk
+    splitProgramOk
+    worldOk
+    unfusedOnlyOk
+    unfusedBigLoweredWorldOk
+    rootExportOk }
+
+/-- Bundle of decidable soundness hypotheses formally discharged whenever
+`(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
+(`S1-08` + `S1-01` + `S1-05` + `S1-12`). -/
+structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
+    (arity : Nat) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) : Prop where
+  shapeCheckCanon : Driver.shapeCheckCanon fr.levels arity = true
+  shapeCheck : Driver.shapeCheck fr.levels arity = true
+  shapeCanonSpec :
+    ∃ addr c,
+      fr.levels.src.roots[0]? = some (addr, c) ∧
+      (Progress.checkShapeCanonNat fr.levels.src (IxCC.SrcShape.Produce.produce fr.levels.src c) 0 arity = true ∨
+        ∃ D, Progress.checkShapeCanonEnum fr.levels.src (IxCC.SrcShape.Produce.produce fr.levels.src c) 0 arity D = true)
+  neverStuck :
+    ∀ ns : List Nat, ns.length = arity →
+      Compose.NeverStuck ⟨fr.levels.src, fr.levels.checked⟩ (0, ns)
+  noOpaque : ∀ c, fr.levels.src.table.isOpaqueByValue c = false
+  noOpaqueBounded : ∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false
+  validateNoOpaque : IxCC.Src.Table.validateNoOpaque fr.levels.src = .ok ()
+  noGuesses : ∀ c, fr.levels.src.table.guessOf c = none
+  noCsimp : ∀ c g us thm, fr.levels.src.table.resolveOf c ≠ some (.csimp g us thm)
+  noArrayLimb : ∀ c r, fr.levels.src.table.resolveOf c = some r → Driver.aiurSupportedResolve r = true
+  frontFirEq : fr.levels.fir = l.firInput
+  constFoldEq : l.firWork = l.firBase
+  firChain :
+    FirPassCompose.FirChain l.firInput l.fuelErase.program l.firDead l.firPoly l.firBase
+      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf
+  unfused : inlineFuseEnabled = false
+  typedWorld : TypedWorld.checkTypedWorld l.prepared.environment.source l.lowered = true
+  worldReport : (Driver.typedWorldReport l).ok = true
+  unfusedBigLoweredWorld :
+    ∃ lpRaw,
+      l.loweredRaw? = some lpRaw ∧
+      checkUnfusedBigLoweredWorld l.prepared.environment.source lpRaw l.bigNatPlan l.boundFunIds = true
+  rootExport : ∃ g0 g4, fr.levels.fir.exports[0]? = some g0 ∧ l.firWork.exports[0]? = some g4
+
+/-- **Soundness of the general (non-`--params-entry`) certified-build gate
+(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01`)**:
+passing `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
+formally proves canonical first-order shape progress (`shapeCheckCanon`, `NeverStuck`), absence of
+`opaqueByValue` / `.guess` / `.csimp` / `.array` / `.limb` entries, `FirChain`, `TypedWorld`, and
+unfused `BigLoweredWorld`. -/
+theorem generalCertifiedChecks_implies_hyps
+    (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
+    (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true) :
+    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled := by
+  unfold GeneralCertifiedReport.mandatoryOk evaluateGeneralCertifiedChecks at h
+  dsimp only at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
+    hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩, hRootExp⟩ := h
+  have hNoOpVal : IxCC.Src.Table.validateNoOpaque fr.levels.src = .ok () := by
+    unfold IxCC.Src.Table.validateNoOpaque
+    rw [List.isEmpty_iff.mp hNoOpaque]
+    rfl
+  have hNoOpAll : ∀ c, fr.levels.src.table.isOpaqueByValue c = false :=
+    IxCC.Src.Table.validateNoOpaque_spec hNoOpVal
+  have hNIF : inlineFuseEnabled = false := by
+    cases inlineFuseEnabled with
+    | false => rfl
+    | true => cases hUnfOnly
+  have hCF : l.firWork = l.firBase := (Driver.firProgramEq_eq hNoCF).symm
+  have hFuelChain :
+      l.fuelErase.program = l.firInput ∨
+      FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false =
+        some l.fuelErase.program := by
+    rcases (Bool.or_eq_true _ _).mp hFuel with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hfe : FuelErase.eraseProgram? l.firInput l.fuelErase.plan fuelEraseMin false with
+      | none => rw [hfe] at hOpt; cases hOpt
+      | some P1 =>
+        rw [hfe] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hDeadChain :
+      l.firDead = l.fuelErase.program ∨
+      DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead = some l.firDead := by
+    rcases (Bool.or_eq_true _ _).mp hDead with hEq | hOpt
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · cases hde : DeadFieldErase.eraseProgram? l.fuelErase.program l.deadIsDead with
+      | none => rw [hde] at hOpt; cases hOpt
+      | some P2 =>
+        rw [hde] at hOpt
+        exact Or.inr (congrArg some (Driver.firProgramEq_eq hOpt))
+  have hPolyChain :
+      l.firPoly = l.firDead ∨
+      PolyFunSpecialize.checkCloneProgram l.firDead l.firPoly l.polyOrigOf = true := by
+    rcases (Bool.or_eq_true _ _).mp hPoly with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  have hSplitChain :
+      l.firBase = l.firPoly ∨
+      SplitFastpath.checkSplitProgram l.firPoly l.firBase = true := by
+    rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
+    · exact Or.inl (Driver.firProgramEq_eq hEq).symm
+    · exact Or.inr hChk
+  simp only [Option.isSome_iff_exists] at hRootExp
+  obtain ⟨⟨g0, hg0⟩, ⟨g4, hg4⟩⟩ := hRootExp
+  refine
+    { shapeCheckCanon := hShapeCanon
+      shapeCheck := Driver.shapeCheckCanon_implies_shapeCheck hShapeCanon
+      shapeCanonSpec := Driver.shapeCheckCanon_spec hShapeCanon
+      neverStuck := fun ns hlen => Driver.shapeCheckCanon_neverStuck (hlen ▸ hShapeCanon)
+      noOpaque := hNoOpAll
+      noOpaqueBounded := fun c _ => hNoOpAll c
+      validateNoOpaque := hNoOpVal
+      noGuesses := fun c => by
+        cases hg : fr.levels.src.table.guessOf c with
+        | none => rfl
+        | some g =>
+          have hmem := IxCC.Src.Table.natMap_mem_toList_of_get? hg
+          rw [List.isEmpty_iff.mp hNoGuesses] at hmem
+          cases hmem
+      noCsimp := fun c g us thm hres => by
+        have hmem := IxCC.Src.Table.natMap_mem_toList_of_get? hres
+        have hok := List.all_eq_true.mp hNoCsimp (c, .csimp g us thm) hmem
+        cases hok
+      noArrayLimb := fun c r hres =>
+        List.all_eq_true.mp hNoArrayLimb (c, r) (IxCC.Src.Table.natMap_mem_toList_of_get? hres)
+      frontFirEq := Driver.firProgramEq_eq hFirEq
+      constFoldEq := hCF
+      firChain := ⟨hFuelChain, hDeadChain, hPolyChain, hSplitChain⟩
+      unfused := hNIF
+      typedWorld := hWorld.1
+      worldReport := hWorld.2
+      unfusedBigLoweredWorld := by
+        cases hRaw : l.loweredRaw? with
+        | none => rw [hRaw] at hUnfBig; cases hUnfBig
+        | some lpRaw =>
+          rw [hRaw] at hUnfBig
+          exact ⟨lpRaw, rfl, hUnfBig⟩
+      rootExport := ⟨g0, g4, hg0, hg4⟩ }
+
+end GeneralCertifiedGate
+
 /-! ## Section 5: Standard Axiom Fences -/
 
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedBuildChecks_implies_decidable_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -1741,5 +2003,9 @@ end S6CutoverGate
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_inlineFuse_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuel55_inlineFuse_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertifiedChecks_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertifiedChecks_implies_hyps
 
 end IxCC.AiurBackend.CertifiedBuild

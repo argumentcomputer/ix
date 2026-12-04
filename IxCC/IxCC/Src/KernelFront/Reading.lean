@@ -665,4 +665,268 @@ def pinsOfTable (t : Ix.Kernel.RoleTable) : Pins :=
     arrayMk := Pins.fixed.arrayMk, listNil := Pins.fixed.listNil
     listCons := Pins.fixed.listCons, prodMk := Pins.fixed.prodMk }
 
+/-! ## Strict & structurally verified auxiliary pins (`S1-12`)
+
+`pinsOfTableStrict` drops the hardcoded D12/DR4 `opaqueByValue` allowlist while
+retaining role-table pins and auxiliary candidates. `verifyAuxPinsInEnv` and
+`discoverAuxPinsFromEnv` structurally validate every non-`RoleTable` auxiliary
+pin against the admitted kernel environment `acc.env` (checking inductive/constructor
+arity, parameter counts, and universe-parameter counts, and preferring role-table
+bindings for `List.nil`/`List.cons` when present) so certified builds do not rely
+blindly on hardcoded Lean 4.34.1 content hashes. -/
+
+/-- Convert a 256-bit pin number back to a kernel address (`kaddr ∘ Pinned.addrOfNat`). -/
+def kaddrOfNat (n : Nat) : KAddr := kaddr (Pinned.addrOfNat n)
+
+/-- Look up an auxiliary pin `n` in the accepted kernel environment `env`: first
+under its content-address key `.id (kaddrOfNat n)`, and if `role?` is given and
+the constant was bound to a kernel role (such as `List.nil` or `List.cons`),
+under `.role r`. -/
+def envFindAux? (env : Ix.Kernel.Env .anon) (role? : Option Ix.Kernel.Role) (n : Nat) :
+    Option (Ix.Kernel.ConstantInfo .anon) :=
+  match env.find? (.id (kaddrOfNat n)) with
+  | some ci => some ci
+  | none => role?.bind fun r => env.find? (.role r)
+
+/-- Structural signature check for a fixed-width word type (`UInt8/16/32/64`):
+a level-monomorphic, 0-parameter, 1-constructor, 1-field inductive type. -/
+def wordTypeInfoOk : Ix.Kernel.ConstantInfo .anon → Bool
+  | .indInfo cv caps =>
+    cv.levelParams.isEmpty &&
+    cv.type.piSortTeleLen? == some 0 &&
+    caps.etaCtor.isSome &&
+    caps.etaParams == 0 &&
+    caps.etaFields == 1
+  | _ => false
+
+/-- Structural signature check for a constructor constant in `env` with expected
+parameter count `nP`, field count `nF`, and universe parameter count `nLvls`. -/
+def ctorInfoOk (nP nF nLvls : Nat) : Ix.Kernel.ConstantInfo .anon → Bool
+  | .ctorInfo cv np nf => np == nP && nf == nF && cv.levelParams.length == nLvls
+  | _ => false
+
+/-- Structural signature check for a fixed-width word operation definition in `env`:
+a level-monomorphic definition. -/
+def wordOpInfoOk : Ix.Kernel.ConstantInfo .anon → Bool
+  | .defnInfo cv _ _ => cv.levelParams.isEmpty
+  | _ => false
+
+/-- Check an auxiliary pin `n` against `pred` whenever it is present in `env`
+(pins absent from `env` pass, since a closure need not include every prelude auxiliary). -/
+def auxPinIfPresentOk (env : Ix.Kernel.Env .anon) (role? : Option Ix.Kernel.Role)
+    (pred : Ix.Kernel.ConstantInfo .anon → Bool) (n : Nat) : Bool :=
+  match envFindAux? env role? n with
+  | none => true
+  | some ci => pred ci
+
+/-- Check an optional auxiliary pin against `pred` whenever it is present in `env`. -/
+def optAuxPinOk (env : Ix.Kernel.Env .anon) (role? : Option Ix.Kernel.Role)
+    (pred : Ix.Kernel.ConstantInfo .anon → Bool) : Option Nat → Bool
+  | none => true
+  | some n => auxPinIfPresentOk env role? pred n
+
+/-- Require an auxiliary pin `n` to be present in `env` AND satisfy `pred`. -/
+def auxPinPresentAndOk (env : Ix.Kernel.Env .anon) (role? : Option Ix.Kernel.Role)
+    (pred : Ix.Kernel.ConstantInfo .anon → Bool) (n : Nat) : Bool :=
+  match envFindAux? env role? n with
+  | none => false
+  | some ci => pred ci
+
+/-- Filter an optional auxiliary pin against `env`, preferring a role-table binding
+when `role?` is bound in `t` and checking its structural signature in `env`. -/
+def filterOptAuxPin (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable)
+    (role? : Option Ix.Kernel.Role) (pred : Ix.Kernel.ConstantInfo .anon → Bool)
+    (fallback : Option Nat) : Option Nat :=
+  let cand : Option Nat :=
+    match role?.bind t.addressOf? with
+    | some a => some (addrNatK a)
+    | none => fallback
+  cand.filter (auxPinPresentAndOk env role? pred)
+
+/-- Strict pins from the admitted role table (`S1-12`): identical to `pinsOfTable`
+except `opaqueByValue := []` (no hardcoded D12/DR4 `opaqueByValue` pins). -/
+def pinsOfTableStrict (t : Ix.Kernel.RoleTable) : Pins :=
+  { pinsOfTable t with opaqueByValue := [] }
+
+theorem pinsOfTableStrict_opaque_empty (t : Ix.Kernel.RoleTable) :
+    (pinsOfTableStrict t).opaqueByValue = [] := rfl
+
+/-- Structurally verify every non-`RoleTable` auxiliary pin in `pins` that is
+present in the admitted kernel environment `env`, and require `opaqueByValue`
+to be empty (`S1-12`):
+- `opaqueByValue` is empty;
+- every present `wordTypes` pin (`UInt8/16/32/64`) is a 0-level, 0-param, 1-ctor, 1-field inductive;
+- every present `wordCtors` pin (`UIntN.ofBitVec`) is a 0-level, 0-param, 1-field constructor;
+- `bitVecOfFin` (if present) is a 0-level, 1-param, 1-field constructor;
+- `finMk` (if present) is a 0-level, 1-param, 2-field constructor;
+- every present `wordOps` pin is a 0-level definition;
+- `arrayMk` (if present) is a 1-level, 1-param, 1-field constructor;
+- `listNil` (if present) is a 1-level, 1-param, 0-field constructor;
+- `listCons` (if present) is a 1-level, 1-param, 2-field constructor;
+- `prodMk` (if present) is a 2-level, 2-param, 2-field constructor. -/
+def verifyAuxPinsInEnv (env : Ix.Kernel.Env .anon) (pins : Pins) : Bool :=
+  pins.opaqueByValue.isEmpty &&
+  pins.wordTypes.all (fun (_, n) => auxPinIfPresentOk env none wordTypeInfoOk n) &&
+  pins.wordCtors.all (fun (_, n) => auxPinIfPresentOk env none (ctorInfoOk 0 1 0) n) &&
+  optAuxPinOk env none (ctorInfoOk 1 1 0) pins.bitVecOfFin &&
+  optAuxPinOk env none (ctorInfoOk 1 2 0) pins.finMk &&
+  pins.wordOps.all (fun (_, n) => auxPinIfPresentOk env none wordOpInfoOk n) &&
+  optAuxPinOk env none (ctorInfoOk 1 1 1) pins.arrayMk &&
+  optAuxPinOk env (some .listNil) (ctorInfoOk 1 0 1) pins.listNil &&
+  optAuxPinOk env (some .listCons) (ctorInfoOk 1 2 1) pins.listCons &&
+  optAuxPinOk env none (ctorInfoOk 2 2 2) pins.prodMk
+
+/-- Discover and structurally filter non-`RoleTable` auxiliary pins from the
+admitted kernel environment `env` and role table `t` (`S1-12`): starts from
+`pinsOfTableStrict t` (`opaqueByValue := []`), prefers role-table bindings for
+`List.nil`/`List.cons` when present, and retains each auxiliary pin only if it
+is present in `env` and satisfies its structural signature check. -/
+def discoverAuxPinsFromEnv (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable) : Pins :=
+  let base := pinsOfTableStrict t
+  { base with
+    opaqueByValue := []
+    wordTypes := base.wordTypes.filter (fun (_, n) => auxPinPresentAndOk env none wordTypeInfoOk n)
+    wordCtors := base.wordCtors.filter (fun (_, n) => auxPinPresentAndOk env none (ctorInfoOk 0 1 0) n)
+    bitVecOfFin := filterOptAuxPin env t none (ctorInfoOk 1 1 0) base.bitVecOfFin
+    finMk := filterOptAuxPin env t none (ctorInfoOk 1 2 0) base.finMk
+    wordOps := base.wordOps.filter (fun (_, n) => auxPinPresentAndOk env none wordOpInfoOk n)
+    arrayMk := filterOptAuxPin env t none (ctorInfoOk 1 1 1) base.arrayMk
+    listNil := filterOptAuxPin env t (some .listNil) (ctorInfoOk 1 0 1) base.listNil
+    listCons := filterOptAuxPin env t (some .listCons) (ctorInfoOk 1 2 1) base.listCons
+    prodMk := filterOptAuxPin env t none (ctorInfoOk 2 2 2) base.prodMk }
+
+private theorem auxPinIfPresentOk_of_presentAndOk {env : Ix.Kernel.Env .anon}
+    {role? : Option Ix.Kernel.Role} {pred : Ix.Kernel.ConstantInfo .anon → Bool} {n : Nat}
+    (h : auxPinPresentAndOk env role? pred n = true) :
+    auxPinIfPresentOk env role? pred n = true := by
+  unfold auxPinPresentAndOk at h
+  unfold auxPinIfPresentOk
+  cases hf : envFindAux? env role? n with
+  | none => simp [hf] at h
+  | some ci => simp [hf] at h ⊢; exact h
+
+private theorem list_all_ifPresent_of_filter {α : Type} {env : Ix.Kernel.Env .anon}
+    {role? : Option Ix.Kernel.Role} {pred : Ix.Kernel.ConstantInfo .anon → Bool}
+    (xs : List (α × Nat)) :
+    (xs.filter (fun (_, n) => auxPinPresentAndOk env role? pred n)).all
+      (fun (_, n) => auxPinIfPresentOk env role? pred n) = true := by
+  rw [List.all_eq_true]
+  intro x hx
+  have hmem := (List.mem_filter.mp hx).2
+  exact auxPinIfPresentOk_of_presentAndOk hmem
+
+private theorem optAuxPinOk_filterOptAuxPin (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable)
+    (role? : Option Ix.Kernel.Role) (pred : Ix.Kernel.ConstantInfo .anon → Bool)
+    (fallback : Option Nat) :
+    optAuxPinOk env role? pred (filterOptAuxPin env t role? pred fallback) = true := by
+  unfold filterOptAuxPin
+  cases hcand : (match role?.bind t.addressOf? with | some a => some (addrNatK a) | none => fallback) with
+  | none => rfl
+  | some n =>
+    simp only [Option.filter]
+    cases hp : auxPinPresentAndOk env role? pred n with
+    | false => rfl
+    | true =>
+      simpa [optAuxPinOk] using auxPinIfPresentOk_of_presentAndOk hp
+
+theorem discoverAuxPinsFromEnv_opaque_empty (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable) :
+    (discoverAuxPinsFromEnv env t).opaqueByValue = [] := rfl
+
+/-- Every pin set produced by `discoverAuxPinsFromEnv` passes `verifyAuxPinsInEnv`. -/
+theorem discoverAuxPinsFromEnv_verified (env : Ix.Kernel.Env .anon) (t : Ix.Kernel.RoleTable) :
+    verifyAuxPinsInEnv env (discoverAuxPinsFromEnv env t) = true := by
+  unfold verifyAuxPinsInEnv discoverAuxPinsFromEnv
+  simp only [List.isEmpty_nil,
+    list_all_ifPresent_of_filter, optAuxPinOk_filterOptAuxPin, Bool.and_self]
+
+/-- `verifyAuxPinsInEnv` guarantees `opaqueByValue` is empty. -/
+theorem verifyAuxPinsInEnv_opaque_empty {env : Ix.Kernel.Env .anon} {pins : Pins}
+    (h : verifyAuxPinsInEnv env pins = true) : pins.opaqueByValue = [] := by
+  unfold verifyAuxPinsInEnv at h
+  simp only [Bool.and_eq_true] at h
+  exact List.isEmpty_iff.mp h.1.1.1.1.1.1.1.1.1
+
+/-- Every `wordTypes` pin retained by `discoverAuxPinsFromEnv` is present in `env`
+as a 0-level, 0-param, 1-ctor, 1-field inductive. -/
+theorem discoverAuxPinsFromEnv_wordTypes_present {env : Ix.Kernel.Env .anon}
+    {t : Ix.Kernel.RoleTable} {w : Width} {n : Nat}
+    (h : (w, n) ∈ (discoverAuxPinsFromEnv env t).wordTypes) :
+    ∃ ci, envFindAux? env none n = some ci ∧ wordTypeInfoOk ci = true := by
+  unfold discoverAuxPinsFromEnv at h
+  have hp : auxPinPresentAndOk env none wordTypeInfoOk n = true := (List.mem_filter.mp h).2
+  unfold auxPinPresentAndOk at hp
+  cases hf : envFindAux? env none n with
+  | none => simp [hf] at hp
+  | some ci => rw [hf] at hp; exact ⟨ci, rfl, hp⟩
+
+/-- Every `wordCtors` pin retained by `discoverAuxPinsFromEnv` is present in `env`
+as a 0-level, 0-param, 1-field constructor. -/
+theorem discoverAuxPinsFromEnv_wordCtors_present {env : Ix.Kernel.Env .anon}
+    {t : Ix.Kernel.RoleTable} {w : Width} {n : Nat}
+    (h : (w, n) ∈ (discoverAuxPinsFromEnv env t).wordCtors) :
+    ∃ ci, envFindAux? env none n = some ci ∧ ctorInfoOk 0 1 0 ci = true := by
+  unfold discoverAuxPinsFromEnv at h
+  have hp : auxPinPresentAndOk env none (ctorInfoOk 0 1 0) n = true := (List.mem_filter.mp h).2
+  unfold auxPinPresentAndOk at hp
+  cases hf : envFindAux? env none n with
+  | none => simp [hf] at hp
+  | some ci => rw [hf] at hp; exact ⟨ci, rfl, hp⟩
+
+private theorem filterOptAuxPin_present {env : Ix.Kernel.Env .anon} {t : Ix.Kernel.RoleTable}
+    {role? : Option Ix.Kernel.Role} {pred : Ix.Kernel.ConstantInfo .anon → Bool}
+    {fallback : Option Nat} {n : Nat}
+    (h : filterOptAuxPin env t role? pred fallback = some n) :
+    ∃ ci, envFindAux? env role? n = some ci ∧ pred ci = true := by
+  unfold filterOptAuxPin at h
+  cases hcand : (match role?.bind t.addressOf? with | some a => some (addrNatK a) | none => fallback) with
+  | none => simp [hcand] at h
+  | some m =>
+    rw [hcand] at h
+    simp only [Option.filter] at h
+    cases hp : auxPinPresentAndOk env role? pred m with
+    | false => simp [hp] at h
+    | true =>
+      simp only [hp, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      unfold auxPinPresentAndOk at hp
+      cases hf : envFindAux? env role? m with
+      | none => simp [hf] at hp
+      | some ci => rw [hf] at hp; exact ⟨ci, rfl, hp⟩
+
+/-- If `discoverAuxPinsFromEnv` retains `listNil = some n`, it is present in `env`
+as a 1-level, 1-param, 0-field constructor. -/
+theorem discoverAuxPinsFromEnv_listNil_present {env : Ix.Kernel.Env .anon}
+    {t : Ix.Kernel.RoleTable} {n : Nat}
+    (h : (discoverAuxPinsFromEnv env t).listNil = some n) :
+    ∃ ci, envFindAux? env (some .listNil) n = some ci ∧ ctorInfoOk 1 0 1 ci = true := by
+  dsimp only [discoverAuxPinsFromEnv] at h
+  exact filterOptAuxPin_present h
+
+/-- If `discoverAuxPinsFromEnv` retains `listCons = some n`, it is present in `env`
+as a 1-level, 1-param, 2-field constructor. -/
+theorem discoverAuxPinsFromEnv_listCons_present {env : Ix.Kernel.Env .anon}
+    {t : Ix.Kernel.RoleTable} {n : Nat}
+    (h : (discoverAuxPinsFromEnv env t).listCons = some n) :
+    ∃ ci, envFindAux? env (some .listCons) n = some ci ∧ ctorInfoOk 1 2 1 ci = true := by
+  dsimp only [discoverAuxPinsFromEnv] at h
+  exact filterOptAuxPin_present h
+
+/-- If `discoverAuxPinsFromEnv` retains `prodMk = some n`, it is present in `env`
+as a 2-level, 2-param, 2-field constructor. -/
+theorem discoverAuxPinsFromEnv_prodMk_present {env : Ix.Kernel.Env .anon}
+    {t : Ix.Kernel.RoleTable} {n : Nat}
+    (h : (discoverAuxPinsFromEnv env t).prodMk = some n) :
+    ∃ ci, envFindAux? env none n = some ci ∧ ctorInfoOk 2 2 2 ci = true := by
+  dsimp only [discoverAuxPinsFromEnv] at h
+  exact filterOptAuxPin_present h
+
+/-- If `discoverAuxPinsFromEnv` retains `arrayMk = some n`, it is present in `env`
+as a 1-level, 1-param, 1-field constructor. -/
+theorem discoverAuxPinsFromEnv_arrayMk_present {env : Ix.Kernel.Env .anon}
+    {t : Ix.Kernel.RoleTable} {n : Nat}
+    (h : (discoverAuxPinsFromEnv env t).arrayMk = some n) :
+    ∃ ci, envFindAux? env none n = some ci ∧ ctorInfoOk 1 1 1 ci = true := by
+  dsimp only [discoverAuxPinsFromEnv] at h
+  exact filterOptAuxPin_present h
+
 end IxCC.Src.KernelFront

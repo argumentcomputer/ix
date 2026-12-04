@@ -1,6 +1,8 @@
 import IxCCGrounding.RootCheck
 import IxCCGrounding.WordBridge
 import IxCCGrounding.StrLit
+import IxCCGrounding.PcProp
+import IxCCGrounding.ArrayFire
 
 /-!
 # Structured, Fixed-Width Word, and `ByteArray` First-Order Root ABI (`IxCCGrounding.RootCheckExt`)
@@ -1529,6 +1531,1536 @@ theorem foArgsExt_of_check : ∀ {ts : List FoTyExt} {xs : List Value} {es : Lis
 
 end CheckSound
 
+/-! ## Root Soundness for Extended First-Order ABI (`rootSoundExt_of_check`, S1-07)
+
+Connects `Fundamental.allPK` / `PcProp`'s `groundCheckWPP` check with `rootFactsExt_of_check`,
+`foArgsExt_of_check`, `foValExt_of_check`, and `foValExt_denotes` across all 7 `FoTyExt` shapes
+(`nat`, `enum`, `word`, `option`, `pair`, `list`, `byteArray`), **without `CtorCanon`**:
+
+- `.nat` and `.enum`: zero extra canonicalization hypotheses (`ExtArgCtorOk`, `ExtArgsSlotsOk`,
+  and `ExtResCanon` all collapse to `True`).
+- `.word w`: canonicalized via `WordCanon.relV_mkWord` / `WordCanon.tower_canon` + `foValExt_word_tow`.
+- `.pair a b`: canonicalized via `M.proj_law` (structure η + field extraction) and `M.proj_type`.
+- `.option t`: canonicalized via `paramsBlindIotaG` on `Option.rec` + stored `option_id_eq`.
+- `.list t`: canonicalized via `ArrayFire.list_canon`.
+- `.byteArray`: canonicalized via `RelV.con` on `ByteArray.mk` + `ArrayFire.array_canon` +
+  `WordCanon.tower_canon`. -/
+
+section RootSoundExt
+
+variable {V : Type w} [Ix.Kernel.SetTheory V] {env : KEnv}
+
+/-! ### Auxiliary structural helpers -/
+
+theorem foArgsExt_length {p : Program} {sch : ExtSchema} {κ : CId → KKey} :
+    ∀ {ts : List FoTyExt} {xs : List Value} {es : List KExpr},
+      FoArgsExt p sch κ ts xs es → xs.length = ts.length ∧ es.length = ts.length
+  | _, _, _, .nil => ⟨rfl, rfl⟩
+  | _, _, _, .cons _ hrest => by
+    obtain ⟨h1, h2⟩ := foArgsExt_length hrest
+    exact ⟨congrArg (· + 1) h1, congrArg (· + 1) h2⟩
+
+theorem asWord?_of_mkWord? {p : Program} {w : WordWidth} {n : Nat} {v : Value}
+    (hn : n < w.size) (hmk : p.mkWord? w n = some v) : p.asWord? w v = some n := by
+  unfold Program.mkWord? at hmk
+  cases hwc : p.wordCtor? w with
+  | none => simp [hwc] at hmk
+  | some c =>
+    cases hbv : p.known.bitVecOfFin with
+    | none => simp [hwc, hbv] at hmk
+    | some bv =>
+      cases hfin : p.known.finMk with
+      | none => simp [hwc, hbv, hfin] at hmk
+      | some fin =>
+        simp only [hwc, hbv, hfin, Option.bind_eq_bind, Option.bind_some, Option.pure_def,
+          Option.some.injEq] at hmk
+        subst hmk
+        simp [Program.asWord?, hwc, hbv, hfin, hn]
+
+/-! ### Stored canonicalization facts for extended shapes (ZERO `CtorCanon`) -/
+
+/-- Word canonicalization bundle for width `w`: links `FoValExt.word` with `WordCanon.relV_mkWord`
+and `WordCanon.tower_canon`. -/
+structure WordCanonFacts (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) (w : WordWidth) : Prop where
+  eqBasis : EqBasis env
+  stored : ∃ (tk : TowKeys) (ta : TowAux) (kThm kR kS : KKey),
+    BridgeStored env tk w.bits w.size kThm kR kS ∧
+    TowerStored env tk ta ∧
+    TowPins p κ w tk ∧
+    tk.ofNat = κ (sch.word w).ofNat
+  ctorsInS : ∀ c, (p.wordCtor? w = some c ∨ p.known.bitVecOfFin = some c ∨ p.known.finMk = some c) →
+    S c ∧ lpsOf c = []
+
+/-- Stored projection-table facts for `Prod.{u, v}` used to canonicalize `.pair a b` results via
+`M.proj_law` and `M.proj_type` (zero `CtorCanon`, zero stored equality theorem). -/
+structure PairResFacts (env : KEnv) (ps : PairSchema) (κ : CId → KKey) (lpsOf : CId → List Nat) :
+    Prop where
+  indInfo : ∃ (cvI : ConstantVal .anon) (capsI : IndCaps .anon),
+    env.find? (κ ps.ind) = some (.indInfo cvI capsI)
+  mkCtorInfo : ∃ (cvM : ConstantVal .anon) (u v : LevelParam),
+    env.find? (κ ps.mkCtor) = some (.ctorInfo cvM 2 2) ∧
+    cvM.levelParams = [u, v] ∧ lpsOf ps.mkCtor = [u, v]
+  proj0 : ∃ e0 : ProjEntry .anon,
+    env.findProj? (κ ps.ind) 0 = some e0 ∧
+    e0.ctor = κ ps.mkCtor ∧ e0.numParams = 2 ∧ e0.numFields = 2 ∧ e0.off ≤ 1 ∧
+    Level.eval (Level.substFn (fun _ => 0) e0.levelParams [.zero, .zero]) e0.structSort ≠ 0 ∧
+    e0.body = .bvar 2
+  proj1 : ∃ e1 : ProjEntry .anon,
+    env.findProj? (κ ps.ind) 1 = some e1 ∧
+    e1.ctor = κ ps.mkCtor ∧ e1.numParams = 2 ∧ e1.numFields = 2 ∧
+    (∃ e0, env.findProj? (κ ps.ind) 0 = some e0 ∧ e1.off = e0.off) ∧
+    Level.eval (Level.substFn (fun _ => 0) e1.levelParams [.zero, .zero]) e1.structSort ≠ 0 ∧
+    e1.body = .bvar 1
+
+/-- Keys for `Option.rec` and the stored universe-0 `option_id_eq` theorem. -/
+structure OptionCanonKeys where
+  optRec : KKey
+  optIdEq : KKey
+  deriving DecidableEq
+
+/-- Helper: `Option.{u} (#i)`. -/
+def optAppK (os : OptionSchema) (κ : CId → KKey) (u : Level) (i : Nat) : KExpr :=
+  .app (.const (κ os.ind) [u]) (.bvar i)
+
+/-- Helper: `Option.none.{u} (#i)`. -/
+def optNoneAppK (os : OptionSchema) (κ : CId → KKey) (u : Level) (i : Nat) : KExpr :=
+  .app (.const (κ os.noneCtor) [u]) (.bvar i)
+
+/-- Helper: `Option.some.{u} (#i) a`. -/
+def optSomeAppK (os : OptionSchema) (κ : CId → KKey) (u : Level) (i : Nat) (a : KExpr) : KExpr :=
+  .app (.app (.const (κ os.someCtor) [u]) (.bvar i)) a
+
+/-- Stored `Option.rec` (both rules `compareParams = false`) and `option_id_eq` theorem,
+used by `option_canon` without `CtorCanon`. -/
+structure OptionCanonStored (env : KEnv) (os : OptionSchema) (κ : CId → KKey)
+    (oc : OptionCanonKeys) : Prop where
+  recStored : ∃ (cvr : ConstantVal .anon) (uM uA : LevelParam)
+      (krlNone krlSome : RecRule .anon)
+      (m1 m2 m3 m4 m5 mm ms1 : BinderMeta)
+      (bsNone bsSome : List (KExpr × BinderMeta)),
+      env.find? oc.optRec = some (.recInfo cvr 4 4 [krlNone, krlSome]) ∧
+      cvr.levelParams = [uM, uA] ∧ uM ≠ uA ∧
+      cvr.type =
+        .forallE (.sort (.succ (.param uA)))
+          (.forallE (.forallE (optAppK os κ (.param uA) 0) (.sort (.param uM)) mm)
+            (.forallE (.app (.bvar 0) (optNoneAppK os κ (.param uA) 1))
+              (.forallE
+                (.forallE (.bvar 2)
+                  (.app (.bvar 2) (optSomeAppK os κ (.param uA) 3 (.bvar 0))) ms1)
+                (.forallE (optAppK os κ (.param uA) 3) (.app (.bvar 3) (.bvar 0)) m5)
+                m4) m3) m2) m1 ∧
+      krlNone.ctor = κ os.noneCtor ∧ krlNone.nfields = 0 ∧ krlNone.compareParams = false ∧
+      krlNone.rhs = lamTele bsNone (.bvar 1) ∧ bsNone.length = 4 ∧
+      (∀ bm ∈ bsNone, bm.2.pw.holds (fun q => if q == uM then 1 else 0) = false) ∧
+      krlSome.ctor = κ os.someCtor ∧ krlSome.nfields = 1 ∧ krlSome.compareParams = false ∧
+      krlSome.rhs = lamTele bsSome (.app (.bvar 1) (.bvar 0)) ∧
+      bsSome.length = 5 ∧
+      bsSome[4]?.map (·.1) = some (.bvar 3) ∧
+      (∀ bm ∈ bsSome, bm.2.pw.holds (fun q => if q == uM then 1 else 0) = false) ∧
+      mm.pw.holds (fun q => if q == uM then 1 else 0) = false ∧
+      ms1.pw.holds (fun q => if q == uM then 1 else 0) = false
+  idEq : ∃ (cv : ConstantVal .anon) (pf : KExpr) (m1 m2 mMot ms : BinderMeta),
+      env.find? oc.optIdEq = some (.thmInfo cv pf) ∧
+      cv.levelParams = [] ∧
+      mMot.pw = .never ∧ ms.pw = .never ∧
+      cv.type =
+        .forallE (.sort (.succ .zero))
+          (.forallE (optAppK os κ .zero 0)
+            (eqE (.succ .zero) (optAppK os κ .zero 1)
+              (Expr.mkAppN (.const oc.optRec [.succ .zero, .zero])
+                [.bvar 1,
+                 .lam (optAppK os κ .zero 1) (optAppK os κ .zero 2) mMot,
+                 optNoneAppK os κ .zero 1,
+                 .lam (.bvar 1) (optSomeAppK os κ .zero 2 (.bvar 0)) ms,
+                 .bvar 0])
+              (.bvar 0)) m2) m1
+
+/-- Result canonicalization bundle for `.option t`. -/
+structure OptionResFacts (env : KEnv) (os : OptionSchema) (κ : CId → KKey) (lpsOf : CId → List Nat) :
+    Prop where
+  eqBasis : EqBasis env
+  noneCtorInfo : ∃ (cv : ConstantVal .anon) (u : LevelParam),
+    env.find? (κ os.noneCtor) = some (.ctorInfo cv 1 0) ∧
+    cv.levelParams = [u] ∧ lpsOf os.noneCtor = [u]
+  someCtorInfo : ∃ (cv : ConstantVal .anon) (u : LevelParam),
+    env.find? (κ os.someCtor) = some (.ctorInfo cv 1 1) ∧
+    cv.levelParams = [u] ∧ lpsOf os.someCtor = [u]
+  canon : ∃ oc : OptionCanonKeys, OptionCanonStored env os κ oc
+
+/-- Result canonicalization bundle for `.list t` (reusing `ArrayFire.list_canon`). -/
+structure ListResFacts (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) : Prop where
+  eqBasis : EqBasis env
+  listBasis : ListBasis env
+  canon : ∃ lc : ListCanonKeys, ListCanonStored env lc
+  kInd : κ sch.list.ind = listName
+  kNil : κ sch.list.nilCtor = listNilName
+  kCons : κ sch.list.consCtor = listConsName
+  pNil : p.known.listNil = some sch.list.nilCtor
+  pCons : p.known.listCons = some sch.list.consCtor
+  nilPin : ∀ c, p.known.listNil = some c →
+    κ c = listNilName ∧ ∃ ci, env.find? listNilName = some ci ∧ lpsOf c = ci.toConstantVal.levelParams
+  consPin : ∀ c, p.known.listCons = some c →
+    κ c = listConsName ∧ ∃ ci, env.find? listConsName = some ci ∧ lpsOf c = ci.toConstantVal.levelParams
+
+/-- Result canonicalization bundle for `.byteArray` (reusing `ArrayFire.array_canon` +
+`WordCanon.tower_canon`). -/
+structure ByteArrayResFacts (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) : Prop where
+  w8 : WordCanonFacts p env sch κ lpsOf S .w8
+  list : ListResFacts p env sch κ lpsOf
+  arr : ∃ (ak : ArrayKeys) (lc : ListCanonKeys),
+    ArrayBasis env ak ∧ ListCanonStored env lc ∧ ArrayPinsOk p env κ lpsOf S ak ∧
+    κ sch.byteArray.arrayInd = ak.array ∧ κ sch.byteArray.arrayMkCtor = ak.arrayMk
+  pArrMk : p.known.arrayMk = some sch.byteArray.arrayMkCtor
+
+/-- Recursive result-canonicalization predicate across all 7 `FoTyExt` shapes.
+Collapses to `True` on `.nat` and `.enum`. -/
+def ExtResCanon (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) : FoTyExt → Prop
+  | .nat => True
+  | .enum _ => True
+  | .word w => WordCanonFacts p env sch κ lpsOf S w
+  | .option t => OptionResFacts env sch.opt κ lpsOf ∧ ExtResCanon p env sch κ lpsOf S t
+  | .pair a b => PairResFacts env sch.pair κ lpsOf ∧
+      ExtResCanon p env sch κ lpsOf S a ∧ ExtResCanon p env sch κ lpsOf S b
+  | .list t => ListResFacts p env sch κ lpsOf ∧ ExtResCanon p env sch κ lpsOf S t
+  | .byteArray => ByteArrayResFacts p env sch κ lpsOf S
+
+/-- Constructor pins for building `RelV.con` on extended input arguments.
+Collapses to `True` on `.nat` and `.enum`. -/
+def ExtArgCtorOk (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (S : CId → Prop) (Ok' : CId → Levels → Prop) : FoTyExt → Prop
+  | .nat => True
+  | .enum _ => True
+  | .word w => WordCanonFacts p env sch κ lpsOf S w
+  | .option t =>
+      S sch.opt.noneCtor ∧ Ok' sch.opt.noneCtor [0] ∧
+      (∃ (cv : ConstantVal .anon) (u : LevelParam),
+        env.find? (κ sch.opt.noneCtor) = some (.ctorInfo cv 1 0) ∧
+        cv.levelParams = [u] ∧ lpsOf sch.opt.noneCtor = [u]) ∧
+      S sch.opt.someCtor ∧ Ok' sch.opt.someCtor [0] ∧
+      (∃ (cv : ConstantVal .anon) (u : LevelParam),
+        env.find? (κ sch.opt.someCtor) = some (.ctorInfo cv 1 1) ∧
+        cv.levelParams = [u] ∧ lpsOf sch.opt.someCtor = [u]) ∧
+      ExtArgCtorOk p env sch κ lpsOf S Ok' t
+  | .pair a b =>
+      S sch.pair.mkCtor ∧ Ok' sch.pair.mkCtor [0, 0] ∧
+      (∃ (cv : ConstantVal .anon) (u v : LevelParam),
+        env.find? (κ sch.pair.mkCtor) = some (.ctorInfo cv 2 2) ∧
+        cv.levelParams = [u, v] ∧ lpsOf sch.pair.mkCtor = [u, v]) ∧
+      ExtArgCtorOk p env sch κ lpsOf S Ok' a ∧ ExtArgCtorOk p env sch κ lpsOf S Ok' b
+  | .list t =>
+      S sch.list.nilCtor ∧ Ok' sch.list.nilCtor [0] ∧
+      (∃ (cv : ConstantVal .anon) (u : LevelParam),
+        env.find? (κ sch.list.nilCtor) = some (.ctorInfo cv 1 0) ∧
+        cv.levelParams = [u] ∧ lpsOf sch.list.nilCtor = [u]) ∧
+      S sch.list.consCtor ∧ Ok' sch.list.consCtor [0] ∧
+      (∃ (cv : ConstantVal .anon) (u : LevelParam),
+        env.find? (κ sch.list.consCtor) = some (.ctorInfo cv 1 2) ∧
+        cv.levelParams = [u] ∧ lpsOf sch.list.consCtor = [u]) ∧
+      ExtArgCtorOk p env sch κ lpsOf S Ok' t
+  | .byteArray =>
+      S sch.byteArray.mkCtor ∧
+      (∃ cv : ConstantVal .anon,
+        env.find? (κ sch.byteArray.mkCtor) = some (.ctorInfo cv 0 1) ∧
+        cv.levelParams = [] ∧ lpsOf sch.byteArray.mkCtor = []) ∧
+      S sch.byteArray.arrayMkCtor ∧ Ok' sch.byteArray.arrayMkCtor [0] ∧
+      (∃ (cv : ConstantVal .anon) (u : LevelParam),
+        env.find? (κ sch.byteArray.arrayMkCtor) = some (.ctorInfo cv 1 1) ∧
+        cv.levelParams = [u] ∧ lpsOf sch.byteArray.arrayMkCtor = [u]) ∧
+      S sch.list.nilCtor ∧ Ok' sch.list.nilCtor [0] ∧
+      (∃ (cv : ConstantVal .anon) (u : LevelParam),
+        env.find? (κ sch.list.nilCtor) = some (.ctorInfo cv 1 0) ∧
+        cv.levelParams = [u] ∧ lpsOf sch.list.nilCtor = [u]) ∧
+      S sch.list.consCtor ∧ Ok' sch.list.consCtor [0] ∧
+      (∃ (cv : ConstantVal .anon) (u : LevelParam),
+        env.find? (κ sch.list.consCtor) = some (.ctorInfo cv 1 2) ∧
+        cv.levelParams = [u] ∧ lpsOf sch.list.consCtor = [u]) ∧
+      WordCanonFacts p env sch κ lpsOf S .w8
+
+/-- Purely syntactic (model- and environment-independent) correspondence on type-parameter slots of
+polymorphic container input values. Collapses to `True` on `.nat`, `.enum`, and `.word`. -/
+def ExtValSlotsOk (sch : ExtSchema) (κ : CId → KKey) : FoTyExt → Value → Prop
+  | .nat, _ => True
+  | .enum _, _ => True
+  | .word _, _ => True
+  | .option t, .con _ [0] [pα] [] =>
+      ∃ tSrc : Term, pα = .val (.irr (some tSrc) [] []) ∧ TermCorrS κ [] [] tSrc (t.kexpr sch κ)
+  | .option t, .con _ [0] [pα] [v] =>
+      (∃ tSrc : Term, pα = .val (.irr (some tSrc) [] []) ∧ TermCorrS κ [] [] tSrc (t.kexpr sch κ)) ∧
+      ExtValSlotsOk sch κ t v
+  | .pair a b, .con _ [0, 0] [pα, pβ] [va, vb] =>
+      (∃ tA : Term, pα = .val (.irr (some tA) [] []) ∧ TermCorrS κ [] [] tA (a.kexpr sch κ)) ∧
+      (∃ tB : Term, pβ = .val (.irr (some tB) [] []) ∧ TermCorrS κ [] [] tB (b.kexpr sch κ)) ∧
+      ExtValSlotsOk sch κ a va ∧ ExtValSlotsOk sch κ b vb
+  | .list t, .con _ [0] [pα] [] =>
+      ∃ tSrc : Term, pα = .val (.irr (some tSrc) [] []) ∧ TermCorrS κ [] [] tSrc (t.kexpr sch κ)
+  | .list t, .con _ [0] [pα] [vh, vt] =>
+      (∃ tSrc : Term, pα = .val (.irr (some tSrc) [] []) ∧ TermCorrS κ [] [] tSrc (t.kexpr sch κ)) ∧
+      ExtValSlotsOk sch κ t vh ∧ ExtValSlotsOk sch κ (.list t) vt
+  | .byteArray, .con _ [] [] [.con _ [0] [pα] [vList]] =>
+      (∃ tU8 : Term, pα = .val (.irr (some tU8) [] []) ∧
+        TermCorrS κ [] [] tU8 (.const (κ (sch.word .w8).ind) [])) ∧
+      ExtValSlotsOk sch κ (.list (.word .w8)) vList
+  | _, _ => False
+termination_by _ v => sizeOf v
+
+/-- List-lifted syntactic parameter-slot condition on argument values. -/
+def ExtArgsSlotsOk (sch : ExtSchema) (κ : CId → KKey) : List FoTyExt → List Value → Prop
+  | [], [] => True
+  | t :: ts, v :: vs => ExtValSlotsOk sch κ t v ∧ ExtArgsSlotsOk sch κ ts vs
+  | _, _ => False
+
+/-! ### Input argument `RelV` bridge (`foValExt_relV`) -/
+
+private theorem relSlot_of_irr_termCorr {M : Model V env} {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {S : CId → Prop} {Ok' : CId → Levels → Prop}
+    {φ : LevelParam → Nat} {ρ : BVarIdx → V} {pα : Slot} {e : KExpr} {T : V}
+    (hp : ∃ tSrc : Term, pα = .val (.irr (some tSrc) [] []) ∧ TermCorrS κ [] [] tSrc e)
+    (hD : Denotes M.cval env φ ρ e T) :
+    RelSlot M p κ lpsOf S Ok' pα T := by
+  obtain ⟨tSrc, rfl, htc⟩ := hp
+  exact .val (.irr (lps := []) (σ := []) (φ := φ) (ρk := ρ)
+    (fun _ _ h => nomatch h) .nil htc hD)
+
+private theorem lvAt_zero1 (u : LevelParam) : LvAt (fun _ => 0) [u] [0] := by
+  intro i q h
+  cases i with
+  | zero => simp at h ⊢
+  | succ i => simp at h
+
+private theorem lvAt_zero2 (u v : LevelParam) : LvAt (fun _ => 0) [u, v] [0, 0] := by
+  intro i q h
+  cases i with
+  | zero => simp at h ⊢
+  | succ i =>
+    cases i with
+    | zero => simp at h ⊢
+    | succ i => simp at h
+
+/-- **Input argument value relation (`foValExt_relV`)**: every `FoValExt` value `v` with kernel
+term `e` denoting `Y` satisfies `RelV M p κ lpsOf (· ∈ Sl) Ok' v Y`. -/
+theorem foValExt_relV {M : Model V env} (hL : LawsCore M)
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {Sl : List CId} {Ok' : CId → Levels → Prop} {R Wd : Prop} {Kd : CId → Prop}
+    (hF : FaithWithK R Wd Kd p env κ lpsOf (· ∈ Sl))
+    (hN : NatBasis env) (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
+    ∀ {t : FoTyExt} {v : Value} {e : KExpr} {Y : V},
+      ExtTypeStored p env sch κ (· ∈ Sl) t →
+      ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl) Ok' t →
+      FoValExt p sch κ t v e →
+      ExtValSlotsOk sch κ t v →
+      Denotes M.cval env φ ρ e Y →
+      RelV M p κ lpsOf (· ∈ Sl) Ok' v Y
+  | .nat, _, _, Y, _, _, .nat n, _, hY => by
+    have hF0 := natFacts M hN φ
+    rw [(lit_den M hF0 ρ n Y).mp hY]
+    exact relV_lit_intro hN φ n
+  | .enum D, _, _, Y, hSt, _, .enum hd hc, _, hY => by
+    obtain ⟨hrel, hden, _⟩ := enum_argWK (M := M) (Ok' := Ok') hF hSt.1 hd hc φ
+    rw [(hden ρ Y).mp hY]
+    exact hrel
+  | .word w, _, _, Y, hSt, hC, .word (n := n) hn hmk, _, hY => by
+    obtain ⟨tk, ta, kThm, kR, kS, hB, hT, hP, hof⟩ := hC.stored
+    have htow := foValExt_word_tow M hL.nat_accel hC.eqBasis hSt hB hof hn hmk φ ρ
+    rw [Denotes_functional hY htow]
+    exact relV_mkWord hL.nat_accel hN M.graded hB hT hP hC.ctorsInS hn hmk φ
+  | .option t, _, _, Y, hSt, hC, .optionNone pα, hP, hY => by
+    simp only [ExtValSlotsOk] at hP
+    obtain ⟨hOpt, htSt⟩ := hSt
+    obtain ⟨hSn, hOkn, ⟨cvN, uN, hfN, hlN, hlpN⟩, _, _, _, _⟩ := hC
+    obtain ⟨ciN, uN', mN, hfN', hlN', htyN⟩ := hOpt.noneCtor
+    rw [hfN] at hfN'; cases hfN'
+    simp only [ConstantInfo.toConstantVal, hlN, List.cons.injEq, and_true] at hlN'
+    subst hlN'
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hL.cval_params φ htSt
+    have hYD : Denotes M.cval env φ ρ (.app (.const (κ sch.opt.noneCtor) [.zero]) (t.kexpr sch κ))
+        (app (M.cval (κ sch.opt.noneCtor) (fun _ => 0)) T) :=
+      .app ((den_const_zero1 (p := uN) hL.cval_params hfN
+        (show (ConstantInfo.ctorInfo cvN 1 0).toConstantVal.levelParams = [uN] from hlN)).mpr rfl)
+        (hTD ρ)
+    rw [Denotes_functional hY hYD]
+    have hFit : Fits M.cval env (fun _ => 0) (fun _ => empty) cvN.type [T]
+        (push T (fun _ => empty)) (.app (.const (κ sch.opt.ind) [.param uN]) (.bvar 0)) := by
+      simp only [ConstantInfo.toConstantVal] at htyN
+      rw [htyN]
+      exact .cons (by rw [den_sort]; simp [Level.eval]) hTU .nil
+    have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := (· ∈ Sl)) (Ok := Ok')
+      (c := sch.opt.noneCtor) (ls := [0]) (ps := [pα]) (fs := []) (φ := fun _ => 0)
+      (cvC := cvN) (np := 1) (nf := 0) (Ps := [T]) (Fs := [])
+      hSn (by rw [hlpN]; exact lvAt_zero1 uN) hfN rfl rfl
+      (.cons (relSlot_of_irr_termCorr hP (hTD ρ)) .nil) .nil hFit (.inr hOkn)
+    simpa using hCon
+  | .option t, _, _, Y, hSt, hC, .optionSome pα hv, hP, hY => by
+    simp only [ExtValSlotsOk] at hP
+    obtain ⟨hOpt, htSt⟩ := hSt
+    obtain ⟨_, _, _, hSs, hOks, ⟨cvS, uS, hfS, hlS, hlpS⟩, hCt⟩ := hC
+    obtain ⟨ciS, uS', m1, m2, hfS', hlS', htyS⟩ := hOpt.someCtor
+    rw [hfS] at hfS'; cases hfS'
+    simp only [ConstantInfo.toConstantVal, hlS, List.cons.injEq, and_true] at hlS'
+    subst hlS'
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hL.cval_params φ htSt
+    obtain ⟨Xv, T', hXvD, hT'D, hXvMem⟩ := foValExt_denotes M hL.cval_params φ ρ htSt hv
+    have hTeq : T' = T := Denotes_functional hT'D (hTD ρ)
+    rw [hTeq] at hXvMem
+    have hRelV := foValExt_relV hL hF hN φ ρ htSt hCt hv hP.2 hXvD
+    have hYD : Denotes M.cval env φ ρ
+        (.app (.app (.const (κ sch.opt.someCtor) [.zero]) (t.kexpr sch κ)) _)
+        (app (app (M.cval (κ sch.opt.someCtor) (fun _ => 0)) T) Xv) :=
+      .app (.app ((den_const_zero1 (p := uS) hL.cval_params hfS
+        (show (ConstantInfo.ctorInfo cvS 1 1).toConstantVal.levelParams = [uS] from hlS)).mpr rfl)
+        (hTD ρ)) hXvD
+    rw [Denotes_functional hY hYD]
+    have hFit : Fits M.cval env (fun _ => 0) (fun _ => empty) cvS.type [T, Xv]
+        (push Xv (push T (fun _ => empty))) (.app (.const (κ sch.opt.ind) [.param uS]) (.bvar 1)) := by
+      simp only [ConstantInfo.toConstantVal] at htyS
+      rw [htyS]
+      exact .cons (by rw [den_sort]; simp [Level.eval]) hTU (.cons .bvar hXvMem .nil)
+    have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := (· ∈ Sl)) (Ok := Ok')
+      (c := sch.opt.someCtor) (ls := [0]) (ps := [pα]) (fs := [_]) (φ := fun _ => 0)
+      (cvC := cvS) (np := 1) (nf := 1) (Ps := [T]) (Fs := [Xv])
+      hSs (by rw [hlpS]; exact lvAt_zero1 uS) hfS rfl rfl
+      (.cons (relSlot_of_irr_termCorr hP.1 (hTD ρ)) .nil) (.cons hRelV .nil) hFit (.inr hOks)
+    simpa using hCon
+  | .pair a b, _, _, Y, hSt, hC, .pair pα pβ hva hvb, hP, hY => by
+    simp only [ExtValSlotsOk] at hP
+    obtain ⟨hPr, haSt, hbSt⟩ := hSt
+    obtain ⟨hSm, hOkm, ⟨cvM, uM, vM, hfM, hlM, hlpM⟩, hCa, hCb⟩ := hC
+    obtain ⟨ciM, uM', vM', _, _, _, _, hfM', hlM', htyM⟩ := hPr.mkCtor
+    rw [hfM] at hfM'; cases hfM'
+    simp only [ConstantInfo.toConstantVal, hlM, List.cons.injEq, and_true] at hlM'
+    obtain ⟨rfl, rfl⟩ := hlM'
+    obtain ⟨Ta, hTaD, hTaU⟩ := foTyExt_denotes M hL.cval_params φ haSt
+    obtain ⟨Tb, hTbD, hTbU⟩ := foTyExt_denotes M hL.cval_params φ hbSt
+    obtain ⟨Xa, Ta', hXaD, hTa'D, hXaMem⟩ := foValExt_denotes M hL.cval_params φ ρ haSt hva
+    obtain ⟨Xb, Tb', hXbD, hTb'D, hXbMem⟩ := foValExt_denotes M hL.cval_params φ ρ hbSt hvb
+    have hTaeq : Ta' = Ta := Denotes_functional hTa'D (hTaD ρ)
+    have hTbeq : Tb' = Tb := Denotes_functional hTb'D (hTbD ρ)
+    rw [hTaeq] at hXaMem
+    rw [hTbeq] at hXbMem
+    have hRelA := foValExt_relV hL hF hN φ ρ haSt hCa hva hP.2.2.1 hXaD
+    have hRelB := foValExt_relV hL hF hN φ ρ hbSt hCb hvb hP.2.2.2 hXbD
+    have hYD : Denotes M.cval env φ ρ
+        (.app (.app (.app (.app (.const (κ sch.pair.mkCtor) [.zero, .zero])
+          (a.kexpr sch κ)) (b.kexpr sch κ)) _) _)
+        (app (app (app (app (M.cval (κ sch.pair.mkCtor) (fun _ => 0)) Ta) Tb) Xa) Xb) :=
+      .app (.app (.app (.app ((den_const_zero2 (u := uM) (v := vM) hL.cval_params hfM
+        (show (ConstantInfo.ctorInfo cvM 2 2).toConstantVal.levelParams = [uM, vM] from hlM)).mpr rfl)
+        (hTaD ρ)) (hTbD ρ)) hXaD) hXbD
+    rw [Denotes_functional hY hYD]
+    have hFit : Fits M.cval env (fun _ => 0) (fun _ => empty) cvM.type [Ta, Tb, Xa, Xb]
+        (push Xb (push Xa (push Tb (push Ta (fun _ => empty)))))
+        (.app (.app (.const (κ sch.pair.ind) [.param uM, .param vM]) (.bvar 3)) (.bvar 2)) := by
+      simp only [ConstantInfo.toConstantVal] at htyM
+      rw [htyM]
+      exact .cons (by rw [den_sort]; simp [Level.eval]) hTaU
+        (.cons (by rw [den_sort]; simp [Level.eval]) hTbU
+          (.cons (den_bvar.mpr rfl) hXaMem (.cons (den_bvar.mpr rfl) hXbMem .nil)))
+    have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := (· ∈ Sl)) (Ok := Ok')
+      (c := sch.pair.mkCtor) (ls := [0, 0]) (ps := [pα, pβ]) (fs := [_, _]) (φ := fun _ => 0)
+      (cvC := cvM) (np := 2) (nf := 2) (Ps := [Ta, Tb]) (Fs := [Xa, Xb])
+      hSm (by rw [hlpM]; exact lvAt_zero2 uM vM) hfM rfl rfl
+      (.cons (relSlot_of_irr_termCorr hP.1 (hTaD ρ))
+        (.cons (relSlot_of_irr_termCorr hP.2.1 (hTbD ρ)) .nil))
+      (.cons hRelA (.cons hRelB .nil)) hFit (.inr hOkm)
+    simpa using hCon
+  | .list t, _, _, Y, hSt, hC, .listNil pα, hP, hY => by
+    simp only [ExtValSlotsOk] at hP
+    obtain ⟨hLs, htSt⟩ := hSt
+    obtain ⟨hSn, hOkn, ⟨cvN, uN, hfN, hlN, hlpN⟩, _, _, _, _⟩ := hC
+    obtain ⟨ciN, uN', _, hfN', hlN', htyN⟩ := hLs.nilCtor
+    rw [hfN] at hfN'; cases hfN'
+    simp only [ConstantInfo.toConstantVal, hlN, List.cons.injEq, and_true] at hlN'
+    subst hlN'
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hL.cval_params φ htSt
+    have hYD : Denotes M.cval env φ ρ (.app (.const (κ sch.list.nilCtor) [.zero]) (t.kexpr sch κ))
+        (app (M.cval (κ sch.list.nilCtor) (fun _ => 0)) T) :=
+      .app ((den_const_zero1 (p := uN) hL.cval_params hfN
+        (show (ConstantInfo.ctorInfo cvN 1 0).toConstantVal.levelParams = [uN] from hlN)).mpr rfl)
+        (hTD ρ)
+    rw [Denotes_functional hY hYD]
+    have hFit : Fits M.cval env (fun _ => 0) (fun _ => empty) cvN.type [T]
+        (push T (fun _ => empty)) (.app (.const (κ sch.list.ind) [.param uN]) (.bvar 0)) := by
+      simp only [ConstantInfo.toConstantVal] at htyN
+      rw [htyN]
+      exact .cons (by rw [den_sort]; simp [Level.eval]) hTU .nil
+    have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := (· ∈ Sl)) (Ok := Ok')
+      (c := sch.list.nilCtor) (ls := [0]) (ps := [pα]) (fs := []) (φ := fun _ => 0)
+      (cvC := cvN) (np := 1) (nf := 0) (Ps := [T]) (Fs := [])
+      hSn (by rw [hlpN]; exact lvAt_zero1 uN) hfN rfl rfl
+      (.cons (relSlot_of_irr_termCorr hP (hTD ρ)) .nil) .nil hFit (.inr hOkn)
+    simpa using hCon
+  | .list t, _, _, Y, hSt, hC, .listCons pα hvh hvt, hP, hY => by
+    simp only [ExtValSlotsOk] at hP
+    obtain ⟨hLs, htSt⟩ := hSt
+    have hListSt : ExtTypeStored p env sch κ (· ∈ Sl) (.list t) := ⟨hLs, htSt⟩
+    have hC0 := hC
+    obtain ⟨_, _, _, hSc, hOkc, ⟨cvC, uC, hfC, hlC, hlpC⟩, hCt⟩ := hC
+    obtain ⟨ciI, uI, _, hfI, hlI, _⟩ := hLs.ind
+    obtain ⟨ciC, uC', _, _, _, hfC', hlC', htyC⟩ := hLs.consCtor
+    rw [hfC] at hfC'; cases hfC'
+    simp only [ConstantInfo.toConstantVal, hlC, List.cons.injEq, and_true] at hlC'
+    subst hlC'
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hL.cval_params φ htSt
+    obtain ⟨Xh, T', hXhD, hT'D, hXhMem⟩ := foValExt_denotes M hL.cval_params φ ρ htSt hvh
+    obtain ⟨Xt, TL, hXtD, hTLD, hXtMem⟩ := foValExt_denotes M hL.cval_params φ ρ hListSt hvt
+    have hTeq : T' = T := Denotes_functional hT'D (hTD ρ)
+    rw [hTeq] at hXhMem
+    have hTL0 : Denotes M.cval env φ ρ (.app (.const (κ sch.list.ind) [.zero]) (t.kexpr sch κ))
+        (app (M.cval (κ sch.list.ind) (fun _ => 0)) T) :=
+      .app ((den_const_zero1 hL.cval_params hfI hlI).mpr rfl) (hTD ρ)
+    have hTLeq : TL = app (M.cval (κ sch.list.ind) (fun _ => 0)) T := Denotes_functional hTLD hTL0
+    rw [hTLeq] at hXtMem
+    have hRelH := foValExt_relV hL hF hN φ ρ htSt hCt hvh hP.2.1 hXhD
+    have hRelT := foValExt_relV hL hF hN φ ρ hListSt hC0 hvt hP.2.2 hXtD
+    have hYD : Denotes M.cval env φ ρ
+        (.app (.app (.app (.const (κ sch.list.consCtor) [.zero]) (t.kexpr sch κ)) _) _)
+        (app (app (app (M.cval (κ sch.list.consCtor) (fun _ => 0)) T) Xh) Xt) :=
+      .app (.app (.app ((den_const_zero1 (p := uC) hL.cval_params hfC
+        (show (ConstantInfo.ctorInfo cvC 1 2).toConstantVal.levelParams = [uC] from hlC)).mpr rfl)
+        (hTD ρ)) hXhD) hXtD
+    rw [Denotes_functional hY hYD]
+    have hFit : Fits M.cval env (fun _ => 0) (fun _ => empty) cvC.type [T, Xh, Xt]
+        (push Xt (push Xh (push T (fun _ => empty))))
+        (.app (.const (κ sch.list.ind) [.param uC]) (.bvar 2)) := by
+      simp only [ConstantInfo.toConstantVal] at htyC
+      rw [htyC]
+      refine .cons (by rw [den_sort]; simp [Level.eval]) hTU
+        (.cons .bvar hXhMem (.cons (.app (den_const_param1_zero hL.cval_params hfI hlI) .bvar)
+          hXtMem .nil))
+    have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := (· ∈ Sl)) (Ok := Ok')
+      (c := sch.list.consCtor) (ls := [0]) (ps := [pα]) (fs := [_, _]) (φ := fun _ => 0)
+      (cvC := cvC) (np := 1) (nf := 2) (Ps := [T]) (Fs := [Xh, Xt])
+      hSc (by rw [hlpC]; exact lvAt_zero1 uC) hfC rfl rfl
+      (.cons (relSlot_of_irr_termCorr hP.1 (hTD ρ)) .nil)
+      (.cons hRelH (.cons hRelT .nil)) hFit (.inr hOkc)
+    simpa using hCon
+  | .byteArray, _, _, Y, hSt, hC, @FoValExt.byteArray _ _ _ pα vList eList hList, hP, hY => by
+    simp only [ExtValSlotsOk] at hP
+    obtain ⟨hNat, hBA⟩ := hSt
+    have hListSt : ExtTypeStored p env sch κ (· ∈ Sl) (.list (.word .w8)) := ⟨hBA.list, ⟨hNat, hBA.u8⟩⟩
+    obtain ⟨hSbm, ⟨cvBM, hfBM, hlBM, hlpBM⟩, hSam, hOkam, ⟨cvAM, uAM, hfAM, hlAM, hlpAM⟩,
+      hSn, hOkn, hNilI, hSc, hOkc, hConsI, hW8⟩ := hC
+    have hCL : ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl) Ok' (.list (.word .w8)) :=
+      ⟨hSn, hOkn, hNilI, hSc, hOkc, hConsI, hW8⟩
+    obtain ⟨ciU8, hfU8, hlU8, htyU8⟩ := hBA.u8.ty
+    obtain ⟨ciLI, uLI, _, hfLI, hlLI, _⟩ := hBA.list.ind
+    obtain ⟨ciAI, uAI, _, hfAI, hlAI, _⟩ := hBA.arrayInd
+    obtain ⟨ciAM, uAM', _, _, hfAM', hlAM', htyAM⟩ := hBA.arrayMk
+    obtain ⟨ciBM, _, hfBM', hlBM', htyBM⟩ := hBA.baMk
+    rw [hfAM] at hfAM'; cases hfAM'
+    simp only [ConstantInfo.toConstantVal, hlAM, List.cons.injEq, and_true] at hlAM'
+    subst hlAM'
+    rw [hfBM] at hfBM'; cases hfBM'
+    obtain ⟨hU8D, hU8U⟩ := const0_mem_univ1 M hfU8 hlU8 htyU8 φ ρ
+    obtain ⟨XL, TL, hXLD, hTLD, hXLMem⟩ := foValExt_denotes M hL.cval_params φ ρ hListSt hList
+    have hTL0 : Denotes M.cval env φ ρ
+        (.app (.const (κ sch.list.ind) [.zero]) (.const (κ (sch.word .w8).ind) []))
+        (app (M.cval (κ sch.list.ind) (fun _ => 0)) (M.cval (κ (sch.word .w8).ind) φ)) :=
+      .app ((den_const_zero1 hL.cval_params hfLI hlLI).mpr rfl) hU8D
+    have hTLeq : TL = app (M.cval (κ sch.list.ind) (fun _ => 0)) (M.cval (κ (sch.word .w8).ind) φ) :=
+      Denotes_functional hTLD hTL0
+    rw [hTLeq] at hXLMem
+    have hRelL := foValExt_relV hL hF hN φ ρ hListSt hCL hList hP.2 hXLD
+    let U8S : V := M.cval (κ (sch.word .w8).ind) φ
+    let XArr : V := app (app (M.cval (κ sch.byteArray.arrayMkCtor) (fun _ => 0)) U8S) XL
+    have hYD : Denotes M.cval env φ ρ
+        (.app (.const (κ sch.byteArray.mkCtor) [])
+          (.app (.app (.const (κ sch.byteArray.arrayMkCtor) [.zero])
+            (.const (κ (sch.word .w8).ind) [])) eList))
+        (app (M.cval (κ sch.byteArray.mkCtor) φ) XArr) :=
+      .app ((den_const0 hfBM (show (ConstantInfo.ctorInfo cvBM 0 1).toConstantVal.levelParams = [] from hlBM)).mpr rfl)
+        (.app (.app ((den_const_zero1 (p := uAM) hL.cval_params hfAM
+          (show (ConstantInfo.ctorInfo cvAM 1 1).toConstantVal.levelParams = [uAM] from hlAM)).mpr rfl)
+          hU8D) hXLD)
+    rw [Denotes_functional hY hYD]
+    have hFitArr : Fits M.cval env (fun _ => 0) (fun _ => empty) cvAM.type [U8S, XL]
+        (push XL (push U8S (fun _ => empty)))
+        (.app (.const (κ sch.byteArray.arrayInd) [.param uAM]) (.bvar 1)) := by
+      simp only [ConstantInfo.toConstantVal] at htyAM
+      rw [htyAM]
+      exact .cons (by rw [den_sort]; simp [Level.eval]) hU8U
+        (.cons (.app (den_const_param1_zero hL.cval_params hfLI hlLI) .bvar) hXLMem .nil)
+    have hRelArr : RelV M p κ lpsOf (· ∈ Sl) Ok'
+        (.con sch.byteArray.arrayMkCtor [0] [pα] [vList]) XArr := by
+      have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := (· ∈ Sl)) (Ok := Ok')
+        (c := sch.byteArray.arrayMkCtor) (ls := [0]) (ps := [pα]) (fs := [vList]) (φ := fun _ => 0)
+        (cvC := cvAM) (np := 1) (nf := 1) (Ps := [U8S]) (Fs := [XL])
+        hSam (by rw [hlpAM]; exact lvAt_zero1 uAM) hfAM rfl rfl
+        (.cons (relSlot_of_irr_termCorr hP.1 hU8D) .nil) (.cons hRelL .nil) hFitArr (.inr hOkam)
+      simpa [XArr] using hCon
+    have hXArrMem : XArr ∈ˢ app (M.cval (κ sch.byteArray.arrayInd) (fun _ => 0)) U8S := by
+      obtain ⟨Tpi, hTpi, hm⟩ := mem_key M hfAM (fun _ => 0) (fun _ => empty)
+      obtain ⟨B, hB, hmem⟩ := fits_app_mem hFitArr hTpi hm
+      have hB' : Denotes M.cval env (fun _ => 0) (push XL (push U8S (fun _ => empty)))
+          (.app (.const (κ sch.byteArray.arrayInd) [.param uAM]) (.bvar 1))
+          (app (M.cval (κ sch.byteArray.arrayInd) (fun _ => 0)) U8S) :=
+        .app (den_const_param1_zero hL.cval_params hfAI hlAI) (den_bvar.mpr rfl)
+      rwa [Denotes_functional hB hB'] at hmem
+    have hFitBM : Fits M.cval env φ (fun _ => empty) cvBM.type [XArr]
+        (push XArr (fun _ => empty)) (.const (κ sch.byteArray.ind) []) := by
+      simp only [ConstantInfo.toConstantVal] at htyBM
+      rw [htyBM]
+      exact .cons (.app ((den_const_zero1 hL.cval_params hfAI hlAI).mpr rfl)
+        ((den_const0 hfU8 hlU8).mpr rfl)) hXArrMem .nil
+    have hCon := RelV.con (M := M) (p := p) (κ := κ) (lpsOf := lpsOf) (S := (· ∈ Sl)) (Ok := Ok')
+      (c := sch.byteArray.mkCtor) (ls := []) (ps := [])
+      (fs := [.con sch.byteArray.arrayMkCtor [0] [pα] [vList]]) (φ := φ)
+      (cvC := cvBM) (np := 0) (nf := 1) (Ps := []) (Fs := [XArr])
+      hSbm (by rw [hlpBM]; intro i q h; simp at h) hfBM rfl rfl
+      .nil (.cons hRelArr .nil) hFitBM (.inl hlpBM)
+    simpa using hCon
+
+/-! ### Output canonicalization lemmas (`pair_canon`, `option_canon`, `list` / `byteArray`) -/
+
+/-- **`pair_canon` without `CtorCanon`**: any `Prod.mk` value related to `X ∈ˢ Prod.{0,0} Ta Tb`
+equals `Prod.mk Ta Tb Xa Xb` for field values `Xa ∈ˢ Ta`, `Xb ∈ˢ Tb` related to `va, vb`,
+proved directly from `M.proj_law` and `M.proj_type`. -/
+theorem pair_canon {M : Model V env} (hL : LawsCore M)
+    {p : Program} {ps : PairSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {S : CId → Prop} {Ok' : CId → Levels → Prop}
+    (hPT : PairTypeStored env κ ps) (hPF : PairResFacts env ps κ lpsOf)
+    {Ta Tb : V} (hTaU : Ta ∈ˢ (univ 1 : V)) (hTbU : Tb ∈ˢ (univ 1 : V))
+    {pα pβ : Slot} {va vb : Value} {X : V}
+    (hRel : RelV M p κ lpsOf S Ok' (.con ps.mkCtor [0, 0] [pα, pβ] [va, vb]) X)
+    (hX : X ∈ˢ app (app (M.cval (κ ps.ind) (fun _ => 0)) Ta) Tb) :
+    ∃ Xa Xb : V,
+      X = app (app (app (app (M.cval (κ ps.mkCtor) (fun _ => 0)) Ta) Tb) Xa) Xb ∧
+      RelV M p κ lpsOf S Ok' va Xa ∧ RelV M p κ lpsOf S Ok' vb Xb ∧
+      Xa ∈ˢ Ta ∧ Xb ∈ˢ Tb := by
+  obtain ⟨ciI, uI, vI, _, _, hfI, hlI, htyI⟩ := hPT.ind
+  obtain ⟨ciM, uM, vM, _, _, _, _, hfM, hlM, htyM⟩ := hPT.mkCtor
+  obtain ⟨cvI, capsI, hfI'⟩ := hPF.indInfo
+  obtain ⟨cvM, uM', vM', hfM', hlM', hlpM⟩ := hPF.mkCtorInfo
+  obtain ⟨e0, hp0, hc0, hnp0, hnf0, hoff0, hss0, hbody0⟩ := hPF.proj0
+  obtain ⟨e1, hp1, hc1, hnp1, hnf1, ⟨e0', hp0', hoff1⟩, hss1, hbody1⟩ := hPF.proj1
+  rw [hp0] at hp0'; cases hp0'
+  rw [hfI] at hfI'; cases hfI'
+  rw [hfM] at hfM'; cases hfM'
+  simp only [ConstantInfo.toConstantVal] at hlI htyI hlM htyM
+  rw [hlM'] at hlM
+  simp only [List.cons.injEq, and_true] at hlM
+  obtain ⟨rfl, rfl⟩ := hlM
+  cases hRel with
+  | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc _ hlv hfC hPl hFl hPs hFs hFitC _ =>
+    rw [hfM] at hfC; cases hfC
+    cases hPs with
+    | @cons _ _ A' _ _ hPs1 =>
+      cases hPs1 with
+      | @cons _ _ B' _ _ hPsNil =>
+        cases hPsNil
+        cases hFs with
+        | @cons _ _ Xa _ hRelA hFs1 =>
+          cases hFs1 with
+          | @cons _ _ Xb _ hRelB hFsNil =>
+            cases hFsNil
+            have hψu : ψ uM' = 0 := by
+              have h := hlv 0 uM' (by rw [hlpM]; rfl)
+              simpa using h
+            have hψv : ψ vM' = 0 := by
+              have h := hlv 1 vM' (by rw [hlpM]; rfl)
+              simpa using h
+            have hCvM : M.cval (κ ps.mkCtor) ψ = M.cval (κ ps.mkCtor) (fun _ => 0) :=
+              hL.cval_params _ _ hfM ψ (fun _ => 0) fun q hq => by
+                simp only [ConstantInfo.toConstantVal, hlM', List.mem_cons, List.not_mem_nil,
+                  or_false] at hq
+                rcases hq with rfl | rfl
+                · exact hψu
+                · exact hψv
+            -- Unpack `M.proj_law` at fields 0 and 1
+            obtain ⟨hlp0, cvC0, hfC0, hlpC0, -, hlaw0⟩ := M.proj_law (κ ps.ind) 0 e0 cvI capsI hp0 hfI
+            obtain ⟨hlp1, cvC1, hfC1, hlpC1, -, hlaw1⟩ := M.proj_law (κ ps.ind) 1 e1 cvI capsI hp1 hfI
+            rw [hc0, hnp0, hnf0, hfM] at hfC0; cases hfC0
+            rw [hc1, hnp1, hnf1, hfM] at hfC1; cases hfC1
+            have hFT : Denotes M.cval env (fun _ => 0) (fun _ => empty)
+                (.const (κ ps.ind) [.zero, .zero]) (M.cval (κ ps.ind) (fun _ => 0)) :=
+              (den_const_zero2 (u := uI) (v := vI) hL.cval_params hfI
+                (by simpa [ConstantInfo.toConstantVal] using hlI)).mpr rfl
+            have hKC : Denotes M.cval env (fun _ => 0) (fun _ => empty)
+                (.const (κ ps.mkCtor) [.zero, .zero]) (M.cval (κ ps.mkCtor) (fun _ => 0)) :=
+              (den_const_zero2 (u := uM') (v := vM') hL.cval_params hfM
+                (by simpa [ConstantInfo.toConstantVal] using hlM')).mpr rfl
+            have hlen0 : ([Level.zero, Level.zero] : List Level).length = e0.levelParams.length := by
+              rw [← hlp0, hlI]; rfl
+            have hlen1 : ([Level.zero, Level.zero] : List Level).length = e1.levelParams.length := by
+              rw [← hlp1, hlI]; rfl
+            obtain ⟨hproj0, heta0⟩ := hlaw0 [.zero, .zero] (fun _ => 0) (fun _ => empty)
+              (M.cval (κ ps.ind) (fun _ => 0)) (M.cval (κ ps.mkCtor) (fun _ => 0))
+              hlen0 hFT (by rw [hc0]; exact hKC)
+            obtain ⟨hproj1, -⟩ := hlaw1 [.zero, .zero] (fun _ => 0) (fun _ => empty)
+              (M.cval (κ ps.ind) (fun _ => 0)) (M.cval (κ ps.mkCtor) (fun _ => 0))
+              hlen1 hFT (by rw [hc1]; exact hKC)
+            -- Move `hFitC` from `ψ` to `(fun _ => 0)` at `cvC.type.instantiateLevelParams [uM', vM'] [.zero, .zero]`
+            rw [htyM] at hFitC
+            cases hFitC with
+            | cons hSA hA' hF2 =>
+              cases hF2 with
+              | cons hSB hB' hF3 =>
+                cases hF3 with
+                | cons hDA hXa' hF4 =>
+                  cases hF4 with
+                  | cons hDB hXb' _ =>
+                    have hA'1 : A' ∈ˢ (univ 1 : V) := by
+                      rw [den_sort.mp hSA] at hA'
+                      simpa [Level.eval, hψu] using hA'
+                    have hB'1 : B' ∈ˢ (univ 1 : V) := by
+                      rw [den_sort.mp hSB] at hB'
+                      simpa [Level.eval, hψv] using hB'
+                    have hXaA' : Xa ∈ˢ A' := by
+                      rwa [den_bvar.mp hDA] at hXa'
+                    have hXbB' : Xb ∈ˢ B' := by
+                      rwa [den_bvar.mp hDB] at hXb'
+                    have hFitC0 : Fits M.cval env (fun _ => 0) (fun _ => empty)
+                        (cvM.type.instantiateLevelParams cvM.levelParams [.zero, .zero])
+                        [A', B', Xa, Xb]
+                        (push Xb (push Xa (push B' (push A' (fun _ => empty)))))
+                        (.app (.app (.const (κ ps.ind) [.zero, .zero]) (.bvar 3)) (.bvar 2)) := by
+                      rw [htyM, hlM']
+                      have hu : Level.subst [uM', vM'] [.zero, .zero] (.param uM') = .zero := by
+                        simp [Level.subst, Level.subst.go]
+                      have hv : Level.subst [uM', vM'] [.zero, .zero] (.param vM') = .zero := by
+                        by_cases hne : uM' = vM'
+                        · subst hne; simp [Level.subst, Level.subst.go]
+                        · simp [Level.subst, Level.subst.go, hne]
+                      have hu1 : Level.subst [uM', vM'] [.zero, .zero] (.succ (.param uM')) =
+                          .succ .zero := by simp [Level.subst, Level.subst.go]
+                      have hv1 : Level.subst [uM', vM'] [.zero, .zero] (.succ (.param vM')) =
+                          .succ .zero := by
+                        by_cases hne : uM' = vM'
+                        · subst hne; simp [Level.subst, Level.subst.go]
+                        · simp [Level.subst, Level.subst.go, hne]
+                      simp only [Expr.instantiateLevelParams, List.map_cons, List.map_nil,
+                        hu, hv, hu1, hv1]
+                      exact .cons (by rw [den_sort]; rfl) hA'1
+                        (.cons (by rw [den_sort]; rfl) hB'1
+                          (.cons (den_bvar.mpr rfl) hXaA' (.cons (den_bvar.mpr rfl) hXbB' .nil)))
+                    -- Projections of constructor give `Xa` and `Xb`
+                    let X0 : V := ([A', B', Xa, Xb] : List V).foldl app (M.cval (κ ps.mkCtor) (fun _ => 0))
+                    have hXeq0 : ([A', B'] ++ [Xa, Xb]).foldl app (M.cval (κ ps.mkCtor) ψ) = X0 := by
+                      simp [X0, hCvM]
+                    have hp0v : projVal M.cval (κ ps.ind) 0 e0 X0 = Xa := by
+                      have h := hproj0 (fun h => absurd h hss0) _ _ [A', B', Xa, Xb]
+                        (by rw [hnp0, hnf0]; rfl) hFitC0
+                      simpa [X0, hnp0] using h
+                    have hp1v : projVal M.cval (κ ps.ind) 1 e1 X0 = Xb := by
+                      have h := hproj1 (fun h => absurd h hss1) _ _ [A', B', Xa, Xb]
+                        (by rw [hnp1, hnf1]; rfl) hFitC0
+                      simpa [X0, hnp1] using h
+                    have hf0v : field (0 + e0.off) X0 = Xa := by
+                      simpa [projVal, hoff0] using hp0v
+                    have hf1v : field (1 + e0.off) X0 = Xb := by
+                      have h1 : projVal M.cval (κ ps.ind) 1 e1 X0 = field (1 + e0.off) X0 := by
+                        simp [projVal, hoff1, hoff0]
+                      rw [← h1, hp1v]
+                    -- Structure η at `(Ta, Tb)` rebuilds `X0` at `(Ta, Tb)`
+                    have hFitT0 : ∃ R, Fits M.cval env (fun _ => 0) (fun _ => empty)
+                        (cvI.type.instantiateLevelParams cvI.levelParams [.zero, .zero])
+                        [Ta, Tb] (push Tb (push Ta (fun _ => empty))) R := by
+                      rw [htyI, hlI]
+                      have hu1 : Level.subst [uI, vI] [.zero, .zero] (.succ (.param uI)) =
+                          .succ .zero := by simp [Level.subst, Level.subst.go]
+                      have hv1 : Level.subst [uI, vI] [.zero, .zero] (.succ (.param vI)) =
+                          .succ .zero := by
+                        by_cases hne : uI = vI
+                        · subst hne; simp [Level.subst, Level.subst.go]
+                        · simp [Level.subst, Level.subst.go, hne]
+                      simp only [Expr.instantiateLevelParams, hu1, hv1]
+                      exact ⟨_, .cons (by rw [den_sort]; rfl) hTaU
+                        (.cons (by rw [den_sort]; rfl) hTbU .nil)⟩
+                    have hX0mem : X0 ∈ˢ ([Ta, Tb] : List V).foldl app (M.cval (κ ps.ind) (fun _ => 0)) := by
+                      rw [← hXeq0]; simpa using hX
+                    obtain ⟨RT0, hFitT0'⟩ := hFitT0
+                    have hetaEq := heta0 hoff0 _ RT0 [Ta, Tb] X0 (by rw [hnp0]; rfl) hFitT0' hX0mem
+                    simp only [hnf0, List.range_succ, List.range_zero,
+                      List.map_cons, List.map_nil, List.cons_append,
+                      List.nil_append, List.foldl_cons, List.foldl_nil, hf0v, hf1v] at hetaEq
+                    -- `M.proj_type` puts `Xa ∈ˢ Ta` and `Xb ∈ˢ Tb`
+                    have hSpine : SpineOk (M.cval (κ ps.ind) (fun _ => 0)) [Ta, Tb] := by
+                      obtain ⟨Tpi, hTpi, hmI⟩ := mem_key M hfI (fun _ => 0) (fun _ => empty)
+                      simp only [ConstantInfo.toConstantVal, htyI] at hTpi
+                      obtain ⟨A1, B1, hA1, hB1, _, hpi1⟩ := den_pi.mp hTpi
+                      have hA1e : A1 = univ 1 := by simpa [Level.eval] using den_sort.mp hA1
+                      rw [hA1e] at hpi1
+                      have hB1d := hB1 Ta (hA1e ▸ hTaU)
+                      obtain ⟨A2, B2, hA2, _, _, hpi2⟩ := den_pi.mp hB1d
+                      have hA2e : A2 = univ 1 := by simpa [Level.eval] using den_sort.mp hA2
+                      rw [hA2e] at hpi2
+                      have hm1 : app (M.cval (κ ps.ind) (fun _ => 0)) Ta ∈ˢ B1 Ta := by
+                        obtain ⟨B', hB', hmem'⟩ := app_mem_den_pi hTpi hA1 hmI (hA1e ▸ hTaU)
+                        rwa [Denotes_functional hB' hB1d] at hmem'
+                      rw [hpi2] at hm1
+                      exact ⟨⟨_, _, _, hpi1 ▸ hmI, hTaU⟩, ⟨_, _, _, hm1, hTbU⟩, trivial⟩
+                    have hXaTa : Xa ∈ˢ Ta := by
+                      obtain ⟨B, hB, _, hm⟩ := M.proj_type (κ ps.ind) 0 e0 hp0 [.zero, .zero]
+                        (fun _ => 0) (fun _ => empty) (M.cval (κ ps.ind) (fun _ => 0)) [Ta, Tb] X0
+                        hlen0 hFT (fun h => absurd h hss0) (by rw [hnp0]; rfl) hSpine hX0mem
+                      rw [hp0v] at hm
+                      rw [hbody0, Expr.instantiateLevelParams] at hB
+                      have hBe : B = Ta := by
+                        simpa [pushVals, push] using den_bvar.mp hB
+                      rwa [hBe] at hm
+                    have hXbTb : Xb ∈ˢ Tb := by
+                      obtain ⟨B, hB, _, hm⟩ := M.proj_type (κ ps.ind) 1 e1 hp1 [.zero, .zero]
+                        (fun _ => 0) (fun _ => empty) (M.cval (κ ps.ind) (fun _ => 0)) [Ta, Tb] X0
+                        hlen1 hFT (fun h => absurd h hss1) (by rw [hnp1]; rfl) hSpine hX0mem
+                      rw [hp1v] at hm
+                      rw [hbody1, Expr.instantiateLevelParams] at hB
+                      have hBe : B = Tb := by
+                        simpa [pushVals, push] using den_bvar.mp hB
+                      rwa [hBe] at hm
+                    exact ⟨Xa, Xb, hXeq0.trans hetaEq, hRelA, hRelB, hXaTa, hXbTb⟩
+
+/-- **`option_canon` without `CtorCanon`**: any `Option.none` / `Option.some` value related to
+`X ∈ˢ Option.{0} A` equals the canonical constructor image at `A` (with `Xh ∈ˢ A` for `some`),
+using `paramsBlindIotaG` on `Option.rec` + stored `option_id_eq`. -/
+theorem option_canon {M : Model V env} (hL : LawsCore M)
+    {p : Program} {os : OptionSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {S : CId → Prop} {Ok' : CId → Levels → Prop}
+    (hOT : OptionTypeStored env κ os) (hOF : OptionResFacts env os κ lpsOf)
+    {A : V} (hA1 : A ∈ˢ (univ 1 : V)) :
+    (∀ {pα : Slot} {X : V},
+      RelV M p κ lpsOf S Ok' (.con os.noneCtor [0] [pα] []) X →
+      X ∈ˢ app (M.cval (κ os.ind) (fun _ => 0)) A →
+      X = app (M.cval (κ os.noneCtor) (fun _ => 0)) A) ∧
+    (∀ {pα : Slot} {vh : Value} {X : V},
+      RelV M p κ lpsOf S Ok' (.con os.someCtor [0] [pα] [vh]) X →
+      X ∈ˢ app (M.cval (κ os.ind) (fun _ => 0)) A →
+      ∃ Xh : V, X = app (app (M.cval (κ os.someCtor) (fun _ => 0)) A) Xh ∧
+        RelV M p κ lpsOf S Ok' vh Xh ∧ Xh ∈ˢ A) := by
+  obtain ⟨ciI, pI, _, hfI, hlpI, htyI⟩ := hOT.ind
+  obtain ⟨ciN, pN, _, hfN, hlpN, htyN⟩ := hOT.noneCtor
+  obtain ⟨ciS, pS, _, _, hfS, hlpS, htyS⟩ := hOT.someCtor
+  obtain ⟨cvN, uN, hfN', hlN', hlpN'⟩ := hOF.noneCtorInfo
+  obtain ⟨cvS, uS, hfS', hlS', hlpS'⟩ := hOF.someCtorInfo
+  obtain ⟨oc, hOC⟩ := hOF.canon
+  rw [hfN] at hfN'; cases hfN'
+  rw [hfS] at hfS'; cases hfS'
+  simp only [ConstantInfo.toConstantVal, hlN', List.cons.injEq, and_true] at hlpN
+  subst hlpN
+  simp only [ConstantInfo.toConstantVal, hlS', List.cons.injEq, and_true] at hlpS
+  subst hlpS
+  obtain ⟨cvr, uM, uA, krlNone, krlSome, m1, m2, m3, m4, m5, mm, ms1, bsNone, bsSome,
+    hfRec, hlpRec, hneMA, htyRec, hNoneCtor, hNoneNf, hNoneCmp, hNoneRhs, hNoneLen, hNoneReg,
+    hSomeCtor, hSomeNf, hSomeCmp, hSomeRhs, hSomeLen, hSome4, hSomeReg, hmmR, hms1R⟩ := hOC.recStored
+  obtain ⟨cvId, pfId, mid1, mid2, mMot, msi, hfId, hlpId, hmMotN, hmsiN, htyId⟩ := hOC.idEq
+  let φR : LevelParam → Nat := fun q => if q == uM then 1 else 0
+  have hφRM : φR uM = 1 := by simp [φR]
+  have hφRA : φR uA = 0 := by simp [φR, hneMA.symm]
+  have hreg_of : ∀ pw : PropWhen, pw.holds φR = false → regime φR pw = 1 := fun pw hp => by
+    simp [regime, hp]
+  let OptA : V := app (M.cval (κ os.ind) (fun _ => 0)) A
+  have hOptA1 : OptA ∈ˢ (univ 1 : V) := by
+    obtain ⟨Tpi, hTpi, hm⟩ := mem_key M hfI (fun _ => 0) (fun _ => empty)
+    rw [htyI] at hTpi
+    obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hTpi (by rw [den_sort]; simp [Level.eval]) hm hA1
+    have hBe : B = univ 1 := by simpa [Level.eval] using den_sort.mp hB
+    rwa [hBe] at hmem
+  let MotiveV : V := lamR 1 OptA (fun _ => OptA)
+  let NoneV : V := app (M.cval (κ os.noneCtor) (fun _ => 0)) A
+  let SomeV : V := lamR 1 A fun a => app (app (M.cval (κ os.someCtor) (fun _ => 0)) A) a
+  let idOpt : V → V := fun X => [A, MotiveV, NoneV, SomeV, X].foldl app (M.cval oc.optRec φR)
+  have hRecEq : M.cval oc.optRec (Level.substFn (fun _ => 0) cvr.levelParams [.succ .zero, .zero]) =
+      M.cval oc.optRec φR :=
+    hL.cval_params oc.optRec (.recInfo cvr 4 4 [krlNone, krlSome]) hfRec _ _ fun q hq => by
+      simp only [ConstantInfo.toConstantVal, hlpRec, List.mem_cons, List.mem_nil_iff,
+        or_false] at hq
+      rw [hlpRec]
+      rcases hq with rfl | rfl
+      · simp [Level.substFn, Level.eval, hφRM]
+      · simp [Level.substFn, Level.eval, hneMA, hφRA]
+  have hidEq : ∀ {X : V}, X ∈ˢ OptA → idOpt X = X := by
+    intro X hX
+    let ρ0 : BVarIdx → V := fun _ => empty
+    obtain ⟨T0, hT0, hm0⟩ := mem_key M hfId (fun _ => 0) ρ0
+    simp only [ConstantInfo.toConstantVal, htyId] at hT0
+    obtain ⟨B1, hB1, hm1⟩ := app_mem_den_pi hT0 (by rw [den_sort]; rfl) hm0 hA1
+    have hOptD0 : Denotes M.cval env (fun _ => 0) (push A ρ0) (optAppK os κ .zero 0) OptA :=
+      .app ((den_const_zero1 hL.cval_params hfI hlpI).mpr rfl) .bvar
+    obtain ⟨B2, hB2, hm2⟩ := app_mem_den_pi hB1 hOptD0 hm1 hX
+    obtain ⟨⟨v, hv1, hv2⟩, _⟩ := eq_of_inhabited_pt M hOF.eqBasis hB2 hm2
+    let ρ2 : BVarIdx → V := push X (push A ρ0)
+    have hMotD : Denotes M.cval env (fun _ => 0) ρ2
+        (.lam (optAppK os κ .zero 1) (optAppK os κ .zero 2) mMot) MotiveV := by
+      have hreg : regime (fun _ => 0) mMot.pw = 1 := by simp [regime, hmMotN]
+      refine den_lam.mpr ⟨OptA, fun _ => OptA,
+        .app ((den_const_zero1 hL.cval_params hfI hlpI).mpr rfl) .bvar,
+        fun _ _ => .app ((den_const_zero1 hL.cval_params hfI hlpI).mpr rfl) .bvar,
+        (fun h => by rw [hreg] at h; cases h), by rw [hreg]⟩
+    have hNoneD : Denotes M.cval env (fun _ => 0) ρ2 (optNoneAppK os κ .zero 1) NoneV :=
+      .app ((den_const_zero1 (p := uN) hL.cval_params hfN
+        (show (ConstantInfo.ctorInfo cvN 1 0).toConstantVal.levelParams = [uN] from hlN')).mpr rfl)
+        .bvar
+    have hSomeD : Denotes M.cval env (fun _ => 0) ρ2
+        (.lam (.bvar 1) (optSomeAppK os κ .zero 2 (.bvar 0)) msi) SomeV := by
+      have hr : regime (fun _ => 0) msi.pw = 1 := by simp [regime, hmsiN]
+      refine den_lam.mpr ⟨A, _, .bvar, fun a _ =>
+        .app (.app ((den_const_zero1 (p := uS) hL.cval_params hfS
+          (show (ConstantInfo.ctorInfo cvS 1 1).toConstantVal.levelParams = [uS] from hlS')).mpr rfl)
+          .bvar) .bvar,
+        (fun h => by rw [hr] at h; cases h), by rw [hr]; rfl⟩
+    have hRecD : Denotes M.cval env (fun _ => 0) ρ2
+        (.const oc.optRec [.succ .zero, .zero]) (M.cval oc.optRec φR) := by
+      have hc := Denotes.const (cval := M.cval) (env := env) (φ := fun _ => 0) (ρ := ρ2)
+        (us := [.succ .zero, .zero]) hfRec (by simp [ConstantInfo.toConstantVal, hlpRec])
+      simpa [ConstantInfo.toConstantVal, hRecEq] using hc
+    have hLhsD : Denotes M.cval env (fun _ => 0) ρ2
+        (Expr.mkAppN (.const oc.optRec [.succ .zero, .zero])
+          [.bvar 1, .lam (optAppK os κ .zero 1) (optAppK os κ .zero 2) mMot,
+           optNoneAppK os κ .zero 1,
+           .lam (.bvar 1) (optSomeAppK os κ .zero 2 (.bvar 0)) msi, .bvar 0])
+        (idOpt X) := by
+      simp only [Expr.mkAppN, idOpt, List.foldl_cons, List.foldl_nil]
+      exact .app (.app (.app (.app (.app hRecD .bvar) hMotD) hNoneD) hSomeD) .bvar
+    exact (Denotes_functional hLhsD hv1).trans (Denotes_functional hv2 .bvar)
+  have hNoneMem : NoneV ∈ˢ OptA := by
+    obtain ⟨Tpi, hTpi, hm⟩ := mem_key M hfN (fun _ => 0) (fun _ => empty)
+    rw [htyN] at hTpi
+    obtain ⟨B, hB, hmem⟩ := app_mem_den_pi hTpi (by rw [den_sort]; simp [Level.eval]) hm hA1
+    have hB' : Denotes M.cval env (fun _ => 0) (push A (fun _ => empty))
+        (.app (.const (κ os.ind) [.param uN]) (.bvar 0)) OptA :=
+      .app (den_const_param1_zero hL.cval_params hfI hlpI) .bvar
+    rwa [Denotes_functional hB hB'] at hmem
+  have hSomeMem : ∀ {a : V}, a ∈ˢ A →
+      app (app (M.cval (κ os.someCtor) (fun _ => 0)) A) a ∈ˢ OptA := by
+    intro a ha
+    obtain ⟨Tpi, hTpi, hm⟩ := mem_key M hfS (fun _ => 0) (fun _ => empty)
+    rw [htyS] at hTpi
+    obtain ⟨B1, hB1, hm1⟩ := app_mem_den_pi hTpi (by rw [den_sort]; simp [Level.eval]) hm hA1
+    obtain ⟨B2, hB2, hm2⟩ := app_mem_den_pi hB1 .bvar hm1 ha
+    have hB2' : Denotes M.cval env (fun _ => 0) (push a (push A (fun _ => empty)))
+        (.app (.const (κ os.ind) [.param uS]) (.bvar 1)) OptA :=
+      .app (den_const_param1_zero hL.cval_params hfI hlpI) (den_bvar.mpr rfl)
+    rwa [Denotes_functional hB2 hB2'] at hm2
+  have hRecFits : ∀ {X : V}, X ∈ˢ OptA →
+      ∃ σ R, Fits M.cval env φR (fun _ => empty) cvr.type [A, MotiveV, NoneV, SomeV, X] σ R := by
+    intro X hX
+    have hMotApp : ∀ {Y : V}, Y ∈ˢ OptA → app MotiveV Y = OptA :=
+      fun hY => app_lamR_pos (by decide) hY
+    have hOA : ∀ (i : Nat) (ρ' : BVarIdx → V), ρ' i = A →
+        Denotes M.cval env φR ρ' (optAppK os κ (.param uA) i) OptA := fun i ρ' hi =>
+      .app (den_const_paramA hL.cval_params hneMA hfI hlpI) (den_bvar.mpr hi.symm)
+    have hD1 : Denotes M.cval env φR (push A (fun _ => empty))
+        (.forallE (optAppK os κ (.param uA) 0) (.sort (.param uM)) mm)
+        (piR 1 OptA (fun _ => univ 1)) := by
+      have hr := hreg_of mm.pw hmmR
+      refine den_pi.mpr ⟨OptA, fun _ => univ 1, hOA 0 _ rfl,
+        fun _ _ => by rw [den_sort]; simp [Level.eval, hφRM],
+        (fun h => by rw [hr] at h; cases h), by rw [hr]⟩
+    have hD2 : Denotes M.cval env φR (push MotiveV (push A (fun _ => empty)))
+        (.app (.bvar 0) (optNoneAppK os κ (.param uA) 1)) (app MotiveV NoneV) :=
+      .app .bvar (.app (den_const_paramA hL.cval_params hneMA hfN
+        (show (ConstantInfo.ctorInfo cvN 1 0).toConstantVal.levelParams = [uN] from hlN')) .bvar)
+    have hD3 : Denotes M.cval env φR (push NoneV (push MotiveV (push A (fun _ => empty))))
+        (.forallE (.bvar 2) (.app (.bvar 2) (optSomeAppK os κ (.param uA) 3 (.bvar 0))) ms1)
+        (piR 1 A fun a => app MotiveV (app (app (M.cval (κ os.someCtor) (fun _ => 0)) A) a)) := by
+      have hr := hreg_of ms1.pw hms1R
+      refine den_pi.mpr ⟨A, _, .bvar, fun a _ =>
+        .app .bvar (.app (.app (den_const_paramA hL.cval_params hneMA hfS
+          (show (ConstantInfo.ctorInfo cvS 1 1).toConstantVal.levelParams = [uS] from hlS')) .bvar)
+          .bvar),
+        (fun h => by rw [hr] at h; cases h), by rw [hr]; rfl⟩
+    have hSomeM3 : SomeV ∈ˢ
+        (piR 1 A fun a => app MotiveV (app (app (M.cval (κ os.someCtor) (fun _ => 0)) A) a)) := by
+      refine lamR_mem fun a ha => ?_
+      rw [hMotApp (hSomeMem ha)]
+      exact hSomeMem ha
+    refine ⟨push X (push SomeV (push NoneV (push MotiveV (push A (fun _ => empty))))),
+      .app (.bvar 3) (.bvar 0), ?_⟩
+    rw [htyRec]
+    exact .cons (by rw [den_sort]; simp [Level.eval, hφRA]) hA1
+      (.cons hD1 (lamR_mem fun _ _ => hOptA1)
+        (.cons hD2 (by rw [hMotApp hNoneMem]; exact hNoneMem)
+          (.cons hD3 hSomeM3 (.cons (hOA 3 _ rfl) hX .nil))))
+  have hpbRec : piBody 4 cvr.type =
+      .forallE (optAppK os κ (.param uA) 3) (.app (.bvar 3) (.bvar 0)) m5 := by
+    rw [htyRec]; rfl
+  have hdomRec : (optAppK os κ (.param uA) 3).getAppFn = .const (κ os.ind) [.param uA] := rfl
+  constructor
+  · intro pα X hRel hX
+    cases hRel with
+    | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc _ hlv hfC hPl hFl hPs hFs hFitC _ =>
+      rw [hfN] at hfC; cases hfC
+      cases hPs with
+      | @cons _ _ A' _ _ hPsNil =>
+        cases hPsNil
+        cases hFs with
+        | nil =>
+          have hψ0 : ψ uN = 0 := by
+            have h := hlv 0 uN (by rw [hlpN']; rfl)
+            simpa using h
+          have hCvN : M.cval (κ os.noneCtor) ψ = M.cval (κ os.noneCtor) (fun _ => 0) :=
+            hL.cval_params _ _ hfN ψ (fun _ => 0) fun q hq => by
+              simp only [ConstantInfo.toConstantVal, hlN', List.mem_singleton] at hq
+              subst hq; exact hψ0
+          simp only [ConstantInfo.toConstantVal] at htyN
+          rw [htyN] at hFitC
+          cases hFitC with
+          | cons hS' hA' _ =>
+            have hA'1 : A' ∈ˢ (univ 1 : V) := by
+              rw [den_sort.mp hS'] at hA'
+              simpa [Level.eval, hψ0] using hA'
+            have hFitK : Fits M.cval env φR (fun _ => empty)
+                (cvN.type.instantiateLevelParams cvN.levelParams [.param uA]) [A']
+                (push A' (fun _ => empty)) (optAppK os κ (.param uA) 0) := by
+              rw [htyN, hlN']
+              have hsub : Level.subst [uN] [.param uA] (.param uN) = .param uA := by
+                simp [Level.subst, Level.subst.go]
+              have hsub1 : Level.subst [uN] [.param uA] (.succ (.param uN)) = .succ (.param uA) := by
+                simp [Level.subst, Level.subst.go]
+              simp only [Expr.instantiateLevelParams, List.map_cons, List.map_nil, hsub, hsub1]
+              exact .cons (by rw [den_sort]; simp [Level.eval, hφRA]) hA'1 .nil
+            obtain ⟨σR, RR, hFitR⟩ := hRecFits hX
+            have hKK : Denotes M.cval env φR (fun _ => empty) (.const krlNone.ctor [.param uA])
+                (M.cval (κ os.noneCtor) (fun _ => 0)) := by
+              rw [hNoneCtor]
+              exact den_const_paramA hL.cval_params hneMA hfN
+                (show (ConstantInfo.ctorInfo cvN 1 0).toConstantVal.levelParams = [uN] from hlN')
+            have hMaj : [A, MotiveV, NoneV, SomeV,
+                ([A'] ++ []).foldl app (M.cval (κ os.noneCtor) ψ)][4]? =
+                some ([A'].foldl app (M.cval (κ os.noneCtor) (fun _ => 0))) := by
+              simp [hCvN]
+            obtain ⟨_, Y, _, hY, hEqY, _⟩ := paramsBlindIotaG (nP := 1) (nF := 0) M hL.iota_rule
+              hfRec (List.mem_cons_self ..) hNoneCmp
+              (by rw [hNoneCtor]; exact hfN) hNoneRhs (by omega)
+              (fun bm hbm => by rw [hreg_of _ (hNoneReg bm hbm)]; decide)
+              hFitR rfl hpbRec hdomRec hKK hFitK rfl hMaj
+            have hYe : Y = NoneV := by
+              simpa [pushAll, push] using den_bvar.mp hY
+            rw [← hidEq hX]
+            simpa [idOpt, hYe] using hEqY
+  · intro pα vh X hRel hX
+    cases hRel with
+    | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc _ hlv hfC hPl hFl hPs hFs hFitC _ =>
+      rw [hfS] at hfC; cases hfC
+      cases hPs with
+      | @cons _ _ A' _ _ hPsNil =>
+        cases hPsNil
+        cases hFs with
+        | @cons _ _ Xh _ hRelH hFsNil =>
+          cases hFsNil
+          have hψ0 : ψ uS = 0 := by
+            have h := hlv 0 uS (by rw [hlpS']; rfl)
+            simpa using h
+          have hCvS : M.cval (κ os.someCtor) ψ = M.cval (κ os.someCtor) (fun _ => 0) :=
+            hL.cval_params _ _ hfS ψ (fun _ => 0) fun q hq => by
+              simp only [ConstantInfo.toConstantVal, hlS', List.mem_singleton] at hq
+              subst hq; exact hψ0
+          simp only [ConstantInfo.toConstantVal] at htyS
+          rw [htyS] at hFitC
+          cases hFitC with
+          | cons hS' hA' hF2 =>
+            cases hF2 with
+            | cons hA'D hXh' _ =>
+              have hA'1 : A' ∈ˢ (univ 1 : V) := by
+                rw [den_sort.mp hS'] at hA'
+                simpa [Level.eval, hψ0] using hA'
+              have hXhA' : Xh ∈ˢ A' := by
+                rwa [den_bvar.mp hA'D] at hXh'
+              have hFitK : Fits M.cval env φR (fun _ => empty)
+                  (cvS.type.instantiateLevelParams cvS.levelParams [.param uA]) [A', Xh]
+                  (push Xh (push A' (fun _ => empty))) (optAppK os κ (.param uA) 1) := by
+                rw [htyS, hlS']
+                have hsub : Level.subst [uS] [.param uA] (.param uS) = .param uA := by
+                  simp [Level.subst, Level.subst.go]
+                have hsub1 : Level.subst [uS] [.param uA] (.succ (.param uS)) = .succ (.param uA) := by
+                  simp [Level.subst, Level.subst.go]
+                simp only [Expr.instantiateLevelParams, List.map_cons, List.map_nil, hsub, hsub1]
+                exact .cons (by rw [den_sort]; simp [Level.eval, hφRA]) hA'1 (.cons .bvar hXhA' .nil)
+              obtain ⟨σR, RR, hFitR⟩ := hRecFits hX
+              have hKK : Denotes M.cval env φR (fun _ => empty) (.const krlSome.ctor [.param uA])
+                  (M.cval (κ os.someCtor) (fun _ => 0)) := by
+                rw [hSomeCtor]
+                exact den_const_paramA hL.cval_params hneMA hfS
+                  (show (ConstantInfo.ctorInfo cvS 1 1).toConstantVal.levelParams = [uS] from hlS')
+              have hMaj : [A, MotiveV, NoneV, SomeV,
+                  ([A'] ++ [Xh]).foldl app (M.cval (κ os.someCtor) ψ)][4]? =
+                  some ([A', Xh].foldl app (M.cval (κ os.someCtor) (fun _ => 0))) := by
+                simp [hCvS]
+              obtain ⟨_, Y, _, hY, hEqY, hFitsRule⟩ := paramsBlindIotaG (nP := 1) (nF := 1) M hL.iota_rule
+                hfRec (List.mem_cons_of_mem _ (List.mem_cons_self ..)) hSomeCmp
+                (by rw [hSomeCtor]; exact hfS) hSomeRhs (by omega)
+                (fun bm hbm => by rw [hreg_of _ (hSomeReg bm hbm)]; decide)
+                hFitR rfl hpbRec hdomRec hKK hFitK rfl hMaj
+              have hRuleF := hFitsRule (.sort .zero)
+              rcases bsSome with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, restB⟩⟩⟩⟩⟩
+              · simp at hSomeLen
+              · simp at hSomeLen
+              · simp at hSomeLen
+              · simp at hSomeLen
+              · simp at hSomeLen
+              · cases restB with
+                | cons _ _ => simp at hSomeLen
+                | nil =>
+                  simp only [List.getElem?_cons_succ, List.getElem?_cons_zero,
+                    Option.map_some, Option.some.injEq] at hSome4
+                  simp only [List.take_succ_cons, List.take_zero, List.drop_succ_cons,
+                    List.drop_zero, List.cons_append, List.nil_append, piTele] at hRuleF hY
+                  cases hRuleF with
+                  | cons _ _ hR1 =>
+                    cases hR1 with
+                    | cons _ _ hR2 =>
+                      cases hR2 with
+                      | cons _ _ hR3 =>
+                        cases hR3 with
+                        | cons _ _ hR4 =>
+                          cases hR4 with
+                          | cons hD4 hXhA _ =>
+                            rw [hSome4] at hD4
+                            have hXhMem : Xh ∈ˢ A := by
+                              rw [den_bvar.mp hD4] at hXhA
+                              simpa [push] using hXhA
+                            have hBodyD : Denotes M.cval env φR
+                                (pushAll [A, MotiveV, NoneV, SomeV, Xh] (fun _ => empty))
+                                (.app (.bvar 1) (.bvar 0)) (app SomeV Xh) := by
+                              simp only [pushAll_cons, pushAll_nil]
+                              exact .app .bvar .bvar
+                            have hYe : Y = app SomeV Xh := Denotes_functional hY hBodyD
+                            have hSomeApp : app SomeV Xh =
+                                app (app (M.cval (κ os.someCtor) (fun _ => 0)) A) Xh :=
+                              app_lamR_pos (by decide) hXhMem
+                            refine ⟨Xh, ?_, hRelH, hXhMem⟩
+                            rw [← hidEq hX]
+                            simpa [idOpt, hYe, hSomeApp] using hEqY
+
+/-- Read a `FoValExt` list value via `Program.asList?`. -/
+private theorem foValExt_asList? {p : Program} {sch : ExtSchema} {κ : CId → KKey}
+    (hNil : p.known.listNil = some sch.list.nilCtor)
+    (hCons : p.known.listCons = some sch.list.consCtor) {t : FoTyExt} :
+    ∀ {v : Value} {e : KExpr},
+      FoValExt p sch κ (.list t) v e →
+      ∃ vs : List Value, p.asList? v = some vs ∧
+        ∀ {M : Model V env} {lpsOf : CId → List Nat} {S : CId → Prop} {Ok' : CId → Levels → Prop}
+          {φ : LevelParam → Nat} {ρ : BVarIdx → V} {T : V} {Xs : List V},
+          (∀ {vh eh Xh}, FoValExt p sch κ t vh eh → RelV M p κ lpsOf S Ok' vh Xh →
+            Xh ∈ˢ T → Denotes M.cval env φ ρ eh Xh) →
+          RelVs M p κ lpsOf S Ok' vs Xs → (∀ x ∈ Xs, x ∈ˢ T) →
+          Denotes M.cval env φ ρ (t.kexpr sch κ) T →
+          (∀ ρ', Denotes M.cval env φ ρ' (.const (κ sch.list.nilCtor) [.zero])
+            (M.cval listNilName (fun _ => 0))) →
+          (∀ ρ', Denotes M.cval env φ ρ' (.const (κ sch.list.consCtor) [.zero])
+            (M.cval listConsName (fun _ => 0))) →
+          Denotes M.cval env φ ρ e (listSet M T Xs) := by
+  intro v e h
+  generalize ht : FoTyExt.list t = ty at h
+  induction h with
+  | listNil pα =>
+    cases ht
+    refine ⟨[], by simp [Program.asList?, hNil], ?_⟩
+    intro M _ _ _ _ ρ T Xs _ hRvs _ hTD hNilD _
+    cases hRvs with
+    | nil => exact .app (hNilD ρ) hTD
+  | @listCons _ pα vh vt _ _ hvh hvt _ ih =>
+    cases ht
+    obtain ⟨vs, hvs, hden⟩ := ih rfl
+    refine ⟨vh :: vs, by simp [Program.asList?, hCons, hvs], ?_⟩
+    intro M _ _ _ _ ρ T Xs hElem hRvs hXsMem hTD hNilD hConsD
+    cases hRvs with
+    | cons hRelH hRelT =>
+      have hHd : Denotes M.cval env _ ρ _ _ := hElem hvh hRelH (hXsMem _ (List.mem_cons_self ..))
+      have hTl := hden hElem hRelT (fun x hx => hXsMem x (List.mem_cons_of_mem _ hx)) hTD hNilD hConsD
+      exact .app (.app (.app (hConsD ρ) hTD) hHd) hTl
+  | nat _ | enum _ _ | word _ _ | optionNone _ | optionSome _ _ | pair _ _ _ _ | byteArray _ _ =>
+    cases ht
+
+private theorem relV_word_denotes {M : Model V env} (hL : LawsCore M)
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {S : CId → Prop} {Ok' : CId → Levels → Prop}
+    (hN : NatBasis env) (φ : LevelParam → Nat) (ρ : BVarIdx → V)
+    {w : Width} {v : Value} {eo : KExpr} {X : V}
+    (hSt : ExtTypeStored p env sch κ S (.word w))
+    (hC : ExtResCanon p env sch κ lpsOf S (.word w))
+    (hO : FoValExt p sch κ (.word w) v eo)
+    (hRel : RelV M p κ lpsOf S Ok' v X) :
+    Denotes M.cval env φ ρ eo X := by
+  cases hO with
+  | word hn hmk =>
+    obtain ⟨tk, ta, kThm, kR, kS, hB, hT, hP, hof⟩ := hC.stored
+    have hasW := asWord?_of_mkWord? hn hmk
+    have hXeq := tower_canon hL M.proj_law M.graded hN hB hT hP rfl hRel hasW φ
+    rw [hXeq]
+    exact foValExt_word_tow M hL.nat_accel hC.eqBasis hSt hB hof hn hmk φ ρ
+
+/-- **Output result denotation extraction (`relV_foValExt_denotes`)**: whenever `v` is related to
+`X ∈ˢ Tres` and matches `FoValExt p sch κ res v eo`, `eo` denotes `X` in `M`. -/
+theorem relV_foValExt_denotes {M : Model V env} (hL : LawsCore M)
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {S : CId → Prop} {Ok' : CId → Levels → Prop}
+    (hN : NatBasis env) (φ : LevelParam → Nat) (ρ : BVarIdx → V) :
+    ∀ {t : FoTyExt} {v : Value} {eo : KExpr} {X Tres : V},
+      ExtTypeStored p env sch κ S t →
+      ExtResCanon p env sch κ lpsOf S t →
+      FoValExt p sch κ t v eo →
+      RelV M p κ lpsOf S Ok' v X →
+      Denotes M.cval env φ ρ (t.kexpr sch κ) Tres →
+      X ∈ˢ Tres →
+      Denotes M.cval env φ ρ eo X
+  | .nat, _, _, X, _, _, _, .nat n, hRel, _, _ => by
+    have hF0 := natFacts M hN φ
+    rw [relV_lit_eq hL hN φ hRel]
+    exact (lit_den M hF0 ρ n _).mpr rfl
+  | .enum D, _, _, X, _, hSt, _, .enum (c := c) (i := i) hd hc, hRel, _, _ => by
+    obtain ⟨⟨_, _, cs', hd', _, hcs, _⟩, _⟩ := hSt
+    rw [hd] at hd'
+    injection hd' with hd''
+    injection hd'' with _ _ _ _ _ hcsEq
+    subst hcsEq
+    obtain ⟨_, -, cv, hfc, hlc, _⟩ := hcs i c hc
+    cases hRel with
+    | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc _ _ hfc' hPl hFl hPs hFs _ _ =>
+      rw [hfc] at hfc'; cases hfc'
+      cases hPs; cases hFs
+      simp only [List.nil_append, List.foldl_nil]
+      rw [hL.cval_params _ _ hfc ψ φ (by simp [ConstantInfo.toConstantVal, hlc])]
+      exact (den_const0 hfc (by simp [ConstantInfo.toConstantVal, hlc])).mpr rfl
+  | .word w, _, _, X, _, hSt, hC, hO, hRel, _, _ =>
+    relV_word_denotes hL hN φ ρ hSt hC hO hRel
+  | .option t, _, _, X, Tres, hSt, hC, hO, hRel, hTres, hXmem => by
+    obtain ⟨hOT, htSt⟩ := hSt
+    obtain ⟨hOF, hCt⟩ := hC
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hL.cval_params φ htSt
+    obtain ⟨ciI, uI, _, hfI, hlI, _⟩ := hOT.ind
+    have hTres' : Denotes M.cval env φ ρ (.app (.const (κ sch.opt.ind) [.zero]) (t.kexpr sch κ))
+        (app (M.cval (κ sch.opt.ind) (fun _ => 0)) T) :=
+      .app ((den_const_zero1 hL.cval_params hfI hlI).mpr rfl) (hTD ρ)
+    obtain rfl : Tres = app (M.cval (κ sch.opt.ind) (fun _ => 0)) T :=
+      Denotes_functional hTres hTres'
+    obtain ⟨hNoneC, hSomeC⟩ := option_canon hL hOT hOF hTU
+    cases hO with
+    | optionNone pα =>
+      obtain ⟨ciN, _, _, hfN, hlN, _⟩ := hOT.noneCtor
+      rw [hNoneC hRel hXmem]
+      exact .app ((den_const_zero1 hL.cval_params hfN hlN).mpr rfl) (hTD ρ)
+    | optionSome pα hv =>
+      obtain ⟨ciS, _, _, _, hfS, hlS, _⟩ := hOT.someCtor
+      obtain ⟨Xh, rfl, hRelH, hXhMem⟩ := hSomeC hRel hXmem
+      have hDh := relV_foValExt_denotes hL hN φ ρ htSt hCt hv hRelH (hTD ρ) hXhMem
+      exact .app (.app ((den_const_zero1 hL.cval_params hfS hlS).mpr rfl) (hTD ρ)) hDh
+  | .pair a b, _, _, X, Tres, hSt, hC, .pair pα pβ hva hvb, hRel, hTres, hXmem => by
+    obtain ⟨hPT, haSt, hbSt⟩ := hSt
+    obtain ⟨hPF, hCa, hCb⟩ := hC
+    obtain ⟨Ta, hTaD, hTaU⟩ := foTyExt_denotes M hL.cval_params φ haSt
+    obtain ⟨Tb, hTbD, hTbU⟩ := foTyExt_denotes M hL.cval_params φ hbSt
+    obtain ⟨ciI, uI, vI, _, _, hfI, hlI, _⟩ := hPT.ind
+    obtain ⟨ciM, uM, vM, _, _, _, _, hfM, hlM, _⟩ := hPT.mkCtor
+    have hTres' : Denotes M.cval env φ ρ
+        (.app (.app (.const (κ sch.pair.ind) [.zero, .zero]) (a.kexpr sch κ)) (b.kexpr sch κ))
+        (app (app (M.cval (κ sch.pair.ind) (fun _ => 0)) Ta) Tb) :=
+      .app (.app ((den_const_zero2 hL.cval_params hfI hlI).mpr rfl) (hTaD ρ)) (hTbD ρ)
+    obtain rfl : Tres = app (app (M.cval (κ sch.pair.ind) (fun _ => 0)) Ta) Tb :=
+      Denotes_functional hTres hTres'
+    obtain ⟨Xa, Xb, rfl, hRelA, hRelB, hXaTa, hXbTb⟩ :=
+      pair_canon hL hPT hPF hTaU hTbU hRel hXmem
+    have hDa := relV_foValExt_denotes hL hN φ ρ haSt hCa hva hRelA (hTaD ρ) hXaTa
+    have hDb := relV_foValExt_denotes hL hN φ ρ hbSt hCb hvb hRelB (hTbD ρ) hXbTb
+    exact .app (.app (.app (.app ((den_const_zero2 hL.cval_params hfM hlM).mpr rfl)
+      (hTaD ρ)) (hTbD ρ)) hDa) hDb
+  | .list t, _, _, X, Tres, hSt, hC, hO, hRel, hTres, hXmem => by
+    obtain ⟨hLT, htSt⟩ := hSt
+    obtain ⟨hLF, hCt⟩ := hC
+    obtain ⟨lc, hLC⟩ := hLF.canon
+    obtain ⟨T, hTD, hTU⟩ := foTyExt_denotes M hL.cval_params φ htSt
+    obtain ⟨ciI, _, _, hfI, hlI, _⟩ := hLT.ind
+    obtain ⟨ciN, _, _, hfN, hlN, _⟩ := hLT.nilCtor
+    obtain ⟨ciK, _, _, _, _, hfK, hlK, _⟩ := hLT.consCtor
+    have hTres' : Denotes M.cval env φ ρ (.app (.const (κ sch.list.ind) [.zero]) (t.kexpr sch κ))
+        (app (M.cval listName (fun _ => 0)) T) := by
+      rw [← hLF.kInd]
+      exact .app ((den_const_zero1 hL.cval_params hfI hlI).mpr rfl) (hTD ρ)
+    obtain rfl : Tres = app (M.cval listName (fun _ => 0)) T := Denotes_functional hTres hTres'
+    obtain ⟨vs, hasL, hDenList⟩ := foValExt_asList? (V := V) (env := env) hLF.pNil hLF.pCons hO
+    obtain ⟨Xs, rfl, hRelVs, hXsMem⟩ :=
+      list_canon hL hLF.eqBasis hLF.listBasis hLC hLF.nilPin hLF.consPin hTU hRel hasL hXmem
+    exact hDenList
+      (fun hvh hRelH hXhMem => relV_foValExt_denotes hL hN φ ρ htSt hCt hvh hRelH (hTD ρ) hXhMem)
+      hRelVs hXsMem (hTD ρ)
+      (fun ρ' => by
+        have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfN hlN).mpr rfl
+        rwa [hLF.kNil] at h ⊢)
+      (fun ρ' => by
+        have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfK hlK).mpr rfl
+        rwa [hLF.kCons] at h ⊢)
+  | .byteArray, _, _, X, _, hSt, hC, @FoValExt.byteArray _ _ _ pα vList eList hList, hRel, _, _ => by
+    obtain ⟨hNat, hBA⟩ := hSt
+    obtain ⟨ak, lc, hAB, hLC, hPins, hkArrInd, hkArrMk⟩ := hC.arr
+    obtain ⟨ciU8, hfU8, hlU8, htyU8⟩ := hBA.u8.ty
+    obtain ⟨ciAI, uAI, _, hfAI, hlAI, _⟩ := hBA.arrayInd
+    obtain ⟨ciAM, uAM, _, _, hfAM, hlAM, _⟩ := hBA.arrayMk
+    obtain ⟨ciBM, mbBM, hfBM, hlBM, htyBM⟩ := hBA.baMk
+    obtain ⟨ciN, _, _, hfN, hlN, _⟩ := hBA.list.nilCtor
+    obtain ⟨ciK, _, _, _, _, hfK, hlK, _⟩ := hBA.list.consCtor
+    obtain ⟨hU8D, hU8U⟩ := const0_mem_univ1 M hfU8 hlU8 htyU8 φ ρ
+    cases hRel with
+    | @con _ _ _ _ ψ cvC np nf Ps Fs ρc σc Rc _ _ hfC hPl hFl hPs hFs hFitC _ =>
+      rw [hfBM] at hfC
+      cases hfC
+      cases hPs with
+      | nil =>
+        cases hFs with
+        | @cons _ _ XArr _ hRelArr hFsNil =>
+          cases hFsNil
+          simp only [List.nil_append, List.foldl_cons, List.foldl_nil]
+          have hCvBM : M.cval (κ sch.byteArray.mkCtor) ψ = M.cval (κ sch.byteArray.mkCtor) φ :=
+            hL.cval_params _ _ hfBM ψ φ (fun q hq => by rw [hlBM] at hq; cases hq)
+          rw [hCvBM]
+          -- Extract `XArr ∈ˢ Array.{0} UInt8` from `hFitC`
+          simp only [ConstantInfo.toConstantVal] at htyBM
+          rw [htyBM] at hFitC
+          cases hFitC with
+          | cons hDomArr hXArrMem _ =>
+            have hDomArr' : Denotes M.cval env ψ ρc
+                (.app (.const (κ sch.byteArray.arrayInd) [.zero]) (.const (κ (sch.word .w8).ind) []))
+                (app (M.cval ak.array (fun _ => 0)) (M.cval (κ (sch.word .w8).ind) φ)) := by
+              have hU8eq : M.cval (κ (sch.word .w8).ind) ψ = M.cval (κ (sch.word .w8).ind) φ :=
+                hL.cval_params _ _ hfU8 ψ φ (fun q hq => by rw [hlU8] at hq; cases hq)
+              have h1 : Denotes M.cval env ψ ρc (.const (κ sch.byteArray.arrayInd) [.zero])
+                  (M.cval ak.array (fun _ => 0)) :=
+                (den_const_zero1 (M := M) (φ := ψ) (ρ := ρc) hL.cval_params hfAI hlAI).mpr
+                  (by rw [hkArrInd])
+              exact .app h1 (by rw [← hU8eq]; exact (den_const0 hfU8 hlU8).mpr rfl)
+            rw [Denotes_functional hDomArr hDomArr'] at hXArrMem
+            obtain ⟨vs, hasL, hDenList⟩ := foValExt_asList? (V := V) (env := env) hC.list.pNil hC.list.pCons hList
+            have hasArr : p.asArray? (.con sch.byteArray.arrayMkCtor [0] [pα] [vList]) = some vs := by
+              simp [Program.asArray?, hC.pArrMk, hasL]
+            obtain ⟨Xs, hXArrEq, hRelVs, hXsMem⟩ :=
+              array_canon hL hC.list.eqBasis hC.list.listBasis hAB hLC hPins hU8U hRelArr hasArr hXArrMem
+            have hListDen : Denotes M.cval env φ ρ eList
+                (listSet M (M.cval (κ (sch.word .w8).ind) φ) Xs) :=
+              hDenList
+                (fun hvh hRelH _ =>
+                  relV_word_denotes hL hN φ ρ ⟨hNat, hBA.u8⟩ hC.w8 hvh hRelH)
+                hRelVs hXsMem hU8D
+                (fun ρ' => by
+                  have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfN hlN).mpr rfl
+                  rwa [hC.list.kNil] at h ⊢)
+                (fun ρ' => by
+                  have h := (den_const_zero1 (M := M) (φ := φ) (ρ := ρ') hL.cval_params hfK hlK).mpr rfl
+                  rwa [hC.list.kCons] at h ⊢)
+            rw [hXArrEq, arraySet]
+            have hArrMkD : Denotes M.cval env φ ρ
+                (.const (κ sch.byteArray.arrayMkCtor) [.zero]) (M.cval ak.arrayMk (fun _ => 0)) :=
+              (den_const_zero1 (M := M) (φ := φ) (ρ := ρ) hL.cval_params hfAM hlAM).mpr
+                (by rw [hkArrMk])
+            exact .app ((den_const0 hfBM hlBM).mpr rfl) (.app (.app hArrMkD hU8D) hListDen)
+
+/-! ### Core and checked extended root soundness theorems (`rootSoundExt_of_check`) -/
+
+/-- **Core extended root soundness (`rootSoundExt_coreWK`)**: generalizes `Root.rootSound_coreWK`
+from `FoTy` (`{Nat, Enum}`) to all 7 `FoTyExt` shapes (`nat`, `enum`, `word`, `option`, `pair`,
+`list`, `byteArray`). -/
+theorem rootSoundExt_coreWK {M : Model V env} (hL : LawsCore M)
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt} {R Wd : Prop} {Kd : CId → Prop}
+    (hG : GroundFactsWithK R Wd Kd p env κ lpsOf ann (· ∈ Sl))
+    (hR : RootFactsExt p env sch κ ann (· ∈ Sl) root args res)
+    {Ok' : CId → Levels → Prop} (hAllK : ∀ k, AllP M p κ lpsOf (· ∈ Sl) Ok' k)
+    (hOkR : Ok' root [])
+    (hArgC : ∀ t ∈ args, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl) Ok' t)
+    (hResC : ExtResCanon p env sch κ lpsOf (· ∈ Sl) res)
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
+    (hA : FoArgsExt p sch κ args xs es)
+    (hPS : ExtArgsSlotsOk sch κ args xs)
+    (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hO : FoValExt p sch κ res v eo)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X := by
+  have hN := hG.natBasis
+  have hAll := hAllK k
+  obtain ⟨ci, hfr, hlr, htr⟩ := hR.stored
+  -- δ on the root
+  rw [IxCC.Src.run_eq] at hrun
+  obtain ⟨f, hf, happ⟩ := IxCC.Sem.Result.bind_eq_ok_iff.mp hrun
+  obtain ⟨ci2, hf2, hlps⟩ := hG.faith.stored root hR.mem
+  rw [hfr] at hf2
+  cases hf2
+  have hlv : LvAt φ (lpsOf root) [] := by rw [← hlps, hlr]; intro i q h; simp at h
+  have hrelf := hAll.evalConst [] root f φ hf hR.mem hOkR hlv
+  -- Arguments: `RelSlots` + `Fits` across all 7 `FoTyExt` shapes
+  obtain ⟨F, Es, hFd, hEs, rfl⟩ := (den_mkAppN es).mp hX
+  obtain rfl : F = M.cval (κ root) φ := (den_const0 hfr hlr).mp hFd
+  have hargs : ∀ {ts : List FoTyExt} {xs : List Value} {es : List KExpr} {Es : List V},
+      FoArgsExt p sch κ ts xs es →
+      (∀ t ∈ ts, ExtTypeStored p env sch κ (· ∈ Sl) t) →
+      (∀ t ∈ ts, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl) Ok' t) →
+      ExtArgsSlotsOk sch κ ts xs →
+      DenotesList M.cval env φ ρ es Es →
+      RelSlots M p κ lpsOf (· ∈ Sl) Ok' (xs.map .val) Es ∧
+        ∀ (E : BVarIdx → V), Fits M.cval env φ E
+          (piTele (ts.map fun t => (t.kexpr sch κ, { pw := PropWhen.never })) (res.kexpr sch κ)) Es
+          (pushAll Es E) (res.kexpr sch κ) := by
+    intro ts xs es Es hA' hSts hCs hPS' hEs'
+    induction hA' generalizing Es with
+    | nil => cases hEs'; exact ⟨.nil, fun E => by rw [pushAll_nil]; exact .nil⟩
+    | @cons t ts x xs e es hv _ ih =>
+      cases hEs' with
+      | @cons _ _ Y Ys hY hYs =>
+        have htSt := hSts t (List.mem_cons_self ..)
+        have htC := hCs t (List.mem_cons_self ..)
+        obtain ⟨ih1, ih2⟩ := ih
+          (fun t' ht' => hSts t' (List.mem_cons_of_mem _ ht'))
+          (fun t' ht' => hCs t' (List.mem_cons_of_mem _ ht'))
+          hPS'.2 hYs
+        have hRelY : RelV M p κ lpsOf (· ∈ Sl) Ok' x Y :=
+          foValExt_relV hL hG.faith hN φ ρ htSt htC hv hPS'.1 hY
+        obtain ⟨T, hTD, _⟩ := foTyExt_denotes M hL.cval_params φ htSt
+        obtain ⟨Y', T', hY'D, hT'D, hY'Mem⟩ := foValExt_denotes M hL.cval_params φ ρ htSt hv
+        have hYeq : Y' = Y := Denotes_functional hY'D hY
+        have hTeq : T' = T := Denotes_functional hT'D (hTD ρ)
+        rw [hYeq, hTeq] at hY'Mem
+        refine ⟨.cons (.val hRelY) ih1, fun E => ?_⟩
+        have h2 := ih2 (push Y E)
+        rw [← pushAll_cons] at h2
+        exact .cons (hTD E) hY'Mem (by simpa using h2)
+  obtain ⟨hrelEs, hfitEs⟩ := hargs hA hR.argTypes hArgC hPS hEs
+  -- Application chain + result membership in `Tres`
+  obtain ⟨TT, hTT, hmem⟩ := mem_key M hfr φ ρ
+  rw [htr] at hTT
+  have hchain : AppChain (M.cval (κ root) φ) Es :=
+    appChain_of_fits _ _ hTT hmem (hfitEs ρ) (by
+      have := denotesList_length hEs
+      have hl := (foArgsExt_length hA).2
+      simp; omega) (fun b hb => by
+        simp only [List.mem_map] at hb
+        obtain ⟨_, _, rfl⟩ := hb
+        simp [regime])
+  have hrelv := hAll.applyAll f (xs.map .val) v _ Es happ hrelf hrelEs hchain
+  obtain ⟨Tres, hTresD, hXmem⟩ := fits_app_mem (hfitEs ρ) hTT hmem
+  obtain ⟨Tres0, hTres0D, _⟩ := foTyExt_denotes M hL.cval_params φ hR.resType
+  obtain rfl : Tres = Tres0 := Denotes_functional hTresD (hTres0D (pushAll Es ρ))
+  exact relV_foValExt_denotes hL hN φ ρ hR.resType hResC hO hrelv (hTres0D ρ) hXmem
+
+/-- **Checked extended root soundness directly over `env` (`rootSoundExt_678AGWPP_of_check`)**,
+combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
+`foArgsExtB`, and `foValExtB`. -/
+theorem rootSoundExt_678AGWPP_of_check {M : Model V env}
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
+    (hchk : groundCheckWPP p env κ lpsOf ann Sl = true)
+    (hnc : noCanonAB p env κ Sl = true)
+    (hld : litDefsB env = true)
+    (hinst : instCheckB p env κ lpsOf [root] Inst = true)
+    (hhr : headRegimeSB p env κ lpsOf ann Sl = true)
+    (hrc : rootCheckExt p env sch κ Sl ann root args res = true)
+    (hArgC : ∀ t ∈ args, ExtArgCtorOk p env sch κ lpsOf (· ∈ Sl)
+      (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
+    (hResC : ExtResCanon p env sch κ lpsOf (· ∈ Sl) res)
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
+    (hA : foArgsExtB p sch κ args xs es = true)
+    (hPS : ExtArgsSlotsOk sch κ args xs)
+    (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hO : foValExtB p sch κ res v eo = true)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X := by
+  obtain ⟨hseeds, hI, hU⟩ := instFacts_of_check hinst
+  have hwp := groundCheckWP_of_WPP hchk
+  have hG := groundFactsWP_of_check hwp
+  have hC := caseFactsReadP_of_checkWP hwp
+  have hPU := punitPropFacts_of_checkWPP hchk
+  have hNC := noCanonA_of_check hnc
+  have hLD := litDefs_of_check hld
+  have hH := headRegimeS_of_sansK (sansK_of_checkWP hwp) hhr
+  have hR := rootFactsExt_of_check hrc
+  have hLN := lawsNoCanon_of_model M hLD
+  exact rootSoundExt_coreWK hLN.core hG hR
+    (allPK (fundHypsK_of_instWPP hLN.core (.inr hNC.recs) hG
+      (sitesOk_of_headRegime M.defn_value M.graded hH) hI hU
+      (caseFires_of_instWP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hG.natBasis hC
+        hNC hU)
+      (caseSubFires_of_instWPP hLN.defn_value hLN.iota_rule hLN.cval_params hG.faith hC hNC hPU)
+      (wordFires_of_facts hLN.core M.proj_law M.graded hG.natBasis hG.faith.words)))
+    ⟨hR.ok, hseeds root (List.mem_singleton_self _)⟩
+    hArgC hResC (foArgsExt_of_check hA) hPS hrun (foValExt_of_check hO) φ ρ X hX
+
+/-- **Extended root soundness theorem (`rootSoundExt_of_check`, S1-07)** on `selEnv`:
+combining `groundCheckWPP`, `noCanonAB`, `litDefsB`, `instCheckB`, `headRegimeSB`, `rootCheckExt`,
+`foArgsExtB`, and `foValExtB` on `selEnv p env κ Sl`, proves that whenever `Src.run p k root xs = .ok v`
+and `v` matches a `FoValExt` `eo` at the root's `FoTyExt` return type `res`,
+`Denotes M.cval env φ ρ (mkAppN (.const (κ root) []) es) X → Denotes M.cval env φ ρ eo X`
+directly in every `Ix.Kernel.Model V env`. -/
+theorem rootSoundExt_of_check {M : Model V env}
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTyExt} {res : FoTyExt} {Inst : List (CId × Levels)}
+    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
+    (hld : litDefsB (selEnv p env κ Sl) = true)
+    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
+    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root args res = true)
+    (hArgC : ∀ t ∈ args, ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
+      (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t)
+    (hResC : ExtResCanon p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) res)
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
+    (hA : foArgsExtB p sch κ args xs es = true)
+    (hPS : ExtArgsSlotsOk sch κ args xs)
+    (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hO : foValExtB p sch κ res v eo = true)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X := by
+  have hS := selRetype_selEnv p env κ Sl
+  obtain ⟨M', hc⟩ := model_selRetype M hS
+  have hden := denotes_selRetype hS M.cval φ
+  have h := rootSoundExt_678AGWPP_of_check (M := M') hchk hnc hld hinst hhr hrc hArgC hResC
+    hA hPS hrun hO φ ρ X (by rw [hc, hden]; exact hX)
+  rw [hc, hden] at h
+  exact h
+
+/-- Zero-extra-hypothesis specialization of `rootSoundExt_of_check` when all argument and return
+types are `Nat` or field-less enumerations (`FoTy.toExt`), matching `PcProp.rootSound_678AGpWPP_of_check`
+with no `ResultTag` obligation (since `FoValExt` carries the exact constructor `CId`). -/
+theorem rootSoundExt_natEnum_of_check {M : Model V env}
+    {p : Program} {sch : ExtSchema} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {root : CId}
+    {args : List FoTy} {res : FoTy} {Inst : List (CId × Levels)}
+    (hchk : groundCheckWPP p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hnc : noCanonAB p (selEnv p env κ Sl) κ Sl = true)
+    (hld : litDefsB (selEnv p env κ Sl) = true)
+    (hinst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true)
+    (hhr : headRegimeSB p (selEnv p env κ Sl) κ lpsOf ann Sl = true)
+    (hrc : rootCheckExt p (selEnv p env κ Sl) sch κ Sl ann root (args.map FoTy.toExt) res.toExt = true)
+    {k : Nat} {xs : List Value} {es : List KExpr} {v : Value} {eo : KExpr}
+    (hA : foArgsExtB p sch κ (args.map FoTy.toExt) xs es = true)
+    (hrun : IxCC.Src.run p k root xs = .ok v)
+    (hO : foValExtB p sch κ res.toExt v eo = true)
+    (φ : LevelParam → Nat) (ρ : BVarIdx → V) (X : V)
+    (hX : Denotes M.cval env φ ρ (Expr.mkAppN (.const (κ root) []) es) X) :
+    Denotes M.cval env φ ρ eo X := by
+  have hArgC : ∀ t ∈ args.map FoTy.toExt,
+      ExtArgCtorOk p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl)
+        (fun c ls => Ok p ann c ls ∧ (c, ls) ∈ Inst) t := by
+    intro t ht
+    obtain ⟨t0, _, rfl⟩ := List.mem_map.mp ht
+    cases t0 <;> trivial
+  have hResC : ExtResCanon p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) res.toExt := by
+    cases res <;> trivial
+  have hPS : ExtArgsSlotsOk sch κ (args.map FoTy.toExt) xs := by
+    have go : ∀ (ts : List FoTy) (ys : List Value), ys.length = ts.length →
+        ExtArgsSlotsOk sch κ (ts.map FoTy.toExt) ys := by
+      intro ts
+      induction ts with
+      | nil =>
+        intro ys hlen
+        cases ys with
+        | nil => trivial
+        | cons _ _ => simp at hlen
+      | cons t0 ts0 ih =>
+        intro ys hlen
+        cases ys with
+        | nil => simp at hlen
+        | cons y ys0 =>
+          refine ⟨?_, ih ys0 (by simpa using hlen)⟩
+          cases t0 <;> simp [FoTy.toExt, ExtValSlotsOk]
+    exact go args xs (by simpa using (foArgsExt_length (foArgsExt_of_check hA)).1)
+  exact rootSoundExt_of_check hchk hnc hld hinst hhr hrc hArgC hResC hA hPS hrun hO φ ρ X hX
+
+end RootSoundExt
+
 /-! ## Axiom Pins (`IxCCGrounding.RootCheckExt`) -/
 
 /-- info: 'IxCC.Grounding.foTyExt_kexpr_of_foTy' does not depend on any axioms -/
@@ -1566,5 +3098,17 @@ end CheckSound
 
 /-- info: 'IxCC.Grounding.rootFactsExt_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.rootFactsExt_of_check
+
+/-- info: 'IxCC.Grounding.rootSoundExt_coreWK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_coreWK
+
+/-- info: 'IxCC.Grounding.rootSoundExt_678AGWPP_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_678AGWPP_of_check
+
+/-- info: 'IxCC.Grounding.rootSoundExt_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_of_check
+
+/-- info: 'IxCC.Grounding.rootSoundExt_natEnum_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.rootSoundExt_natEnum_of_check
 
 end IxCC.Grounding

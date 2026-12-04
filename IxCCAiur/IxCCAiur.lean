@@ -59,4 +59,5 @@ import IxCCAiur.TypedWordBackward
 import IxCCAiur.CompiledCert
 import IxCCAiur.EvalAbi
 import IxCCAiur.Driver
+import IxCCAiur.GroundCompose
 import IxCCAiur.Audit

@@ -27,6 +27,7 @@ import IxCCAiur.FirPassCompose
 import IxCCAiur.InlineFuseCheck
 import IxCCAiur.PtrEqReflect
 import IxCCAiur.IxVM.Soundness
+import IxCCAiur.GroundCompose
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
 
@@ -4212,5 +4213,172 @@ info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_pruned_exis
 info: 'IxCC.AiurBackend.CompressionIntrinsicsProof.oracleBackwardSim_exists_store_or_collision' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompressionIntrinsicsProof.oracleBackwardSim_exists_store_or_collision
+
+/-! ## 15. End-to-End Grounded Composition, Extended Typed Claims, Byte-Level Driver, Resource-Mode Bridge, Pin Independence & Guess Completeness (`IxCCAiur.GroundCompose`) -/
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_nat
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_nat_defEq_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_nat_defEq_eq
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_enum' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_enum
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_enum_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_enum_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_accepted_nat
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_src_to_fir_forward_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_src_to_fir_forward_nat
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_src_to_fir_forward_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_src_to_fir_forward_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_ext_sameDenotation' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_ext_sameDenotation
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_word' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_word
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_word_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_word_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_natTuple' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_natTuple
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_natTuple_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_natTuple_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_optionNat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_optionNat
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_optionNat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_optionNat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_byteList' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_byteList
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_byteList_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_byteList_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_byteArray' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_byteArray
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_typed_accepted_byteArray_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_typed_accepted_byteArray_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontCertified_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_driver_frontCertified_nat
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontCertified_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_driver_frontCertified_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontAutoCertified_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_driver_frontAutoCertified_nat
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontAutoCertified_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_driver_frontAutoCertified_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.resourceModeCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.resourceModeCheck_sound
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.driver_frontCertified_resourceMode_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.driver_frontCertified_resourceMode_sound
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.driver_frontCertified_resourceMode_modeSafe_of_reads' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.driver_frontCertified_resourceMode_modeSafe_of_reads
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_pins_independent_of_source' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_pins_independent_of_source
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.pins_tcb_eliminated' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.pins_tcb_eliminated
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.groundCheck_independent_of_pins_source' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.groundCheck_independent_of_pins_source
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_guess_complete_of_cert' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_guess_complete_of_cert
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_guess_complete_of_cert_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_guess_complete_of_cert_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_guess_complete_to_fir' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_guess_complete_to_fir
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_guess_complete_to_fir_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_guess_complete_to_fir_VSet
 
 end IxCC.AiurBackend.Audit

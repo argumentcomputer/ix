@@ -18,9 +18,12 @@ Implements the specification-level chip link rule (`BoundSound`) for binding sel
    - `BoundSound P cert world g chip`: bundles `firSpec`, `chip_spec`, `body_spec`
      (`firSpec vs v → ∃ k, Fir.run P k g vs = .ok v`), and `redirect` (calls to
      `Prog::f<g>` evaluate via `chip`).
-   - `body_spec_of_front_fir_nat` and `body_spec_of_front_fir_obs`: discharge `body_spec`
-     directly from `IxCC.Recheck.front_fir_structured_forward` and any translator totality
-     theorem.
+   - `body_spec_of_front_fir_nat`, `body_spec_of_front_fir_obs`, `body_spec_of_front_fir_obs_of_vr`,
+     `body_spec_of_front_fir_rel`, `body_spec_of_front_fir_rel_of_vr`,
+     `body_spec_of_front_fir_clocked`, and `body_spec_of_front_fir_clocked_of_vr`:
+     discharge `body_spec` directly from `IxCC.Recheck.front_fir_structured_forward_vr` /
+     `front_fir_structured_forward_vr_eq` (`IxCC.Fir.Proof.vr_obsV_injective`) and any
+     translator totality theorem.
 2. **`BoundLoweredWorld` and world masking (`maskBoundWorld`)**:
    - `maskBoundWorld world boundFids` masks bound `Prog::f<g>` / `Prog::f<g>_slow` entries
      to `.error`, discharging `TypedLoweredWorld P cert sched lp (maskBoundWorld ...)`
@@ -244,8 +247,10 @@ theorem body_spec_of_front_fir_nat {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Pro
   exact ⟨kFir, hwEq ▸ hFirOk⟩
 
 /-- General observation-based `body_spec` generator: whenever `Fir.obsV` is injective on
-`v`'s observation (i.e. `Fir.obsV w = f.srcObs vSrc → w = v`), `front_fir_structured_forward`
-discharges `BoundSound.body_spec` for arbitrary structured return values (such as 8-word digests). -/
+`VR`-valid Fir values matching `v`'s observation
+(i.e. `(∃ vAnf, IxCC.Fir.Proof.VR f.anf vAnf w) → f.srcObs vSrc = IxCC.Fir.obsV w → w = v`),
+`front_fir_structured_forward_vr_of_arity` discharges `BoundSound.body_spec` for arbitrary
+structured return values (such as 8-word digests or `Bool` constructors). -/
 theorem body_spec_of_front_fir_obs {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
     {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
     (hf : IxCC.Recheck.runFir cfg P c = .ok f)
@@ -259,13 +264,91 @@ theorem body_spec_of_front_fir_obs {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Pro
         f.CoveredFO cfg c idx vs.length ∧
         (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
         IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
-        (∀ w, f.srcObs vSrc = IxCC.Fir.obsV w → w = v)) :
+        (∀ w, (∃ vAnf, IxCC.Fir.Proof.VR f.anf vAnf w) →
+          f.srcObs vSrc = IxCC.Fir.obsV w → w = v)) :
     ∀ vs v, firSpec vs v → ∃ k, IxCC.Fir.run f.fir k g vs = .ok v := by
   intro vs v hspec
   obtain ⟨srcArgs, kSrc, vSrc, hargs, hcov, har, hSrcRun, hinj⟩ := htrans vs v hspec
-  obtain ⟨kFir, w, hFirOk, hObs⟩ :=
-    IxCC.Recheck.front_fir_structured_forward hf hsrc hexp hargs hcov har hSrcRun
-  exact ⟨kFir, (hinj w hObs) ▸ hFirOk⟩
+  obtain ⟨kFir, vAnf, w, hFirOk, hvr, hObs, -⟩ :=
+    IxCC.Recheck.front_fir_structured_forward_vr_of_arity hf hsrc hexp hargs hcov har hSrcRun
+  exact ⟨kFir, (hinj w ⟨vAnf, hvr⟩ hObs) ▸ hFirOk⟩
+
+/-- Direct `VR`-injective `body_spec` generator with automatic arity discharge from
+`ExactDeclaredFO` (no external `har` hypothesis needed): derives `w = v` automatically from
+`∃ vAnf0, IxCC.Fir.Proof.VR f.anf vAnf0 v`, `f.srcObs vSrc = some o`, and
+`IxCC.Fir.obsV v = some o` via `IxCC.Recheck.front_fir_structured_forward_vr_eq`
+(`IxCC.Fir.Proof.vr_obsV_injective`). -/
+theorem body_spec_of_front_fir_obs_of_vr {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
+    {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (htrans : ∀ vs v, firSpec vs v →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value)
+        (o : IxCC.Sem.Obs),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        IxCC.Recheck.ExactDeclaredFO f.src idx vs.length ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∃ vAnf0, IxCC.Fir.Proof.VR f.anf vAnf0 v) ∧
+        f.srcObs vSrc = some o ∧
+        IxCC.Fir.obsV v = some o) :
+    ∀ vs v, firSpec vs v → ∃ k, IxCC.Fir.run f.fir k g vs = .ok v := by
+  intro vs v hspec
+  obtain ⟨srcArgs, kSrc, vSrc, o, hargs, hexact, hSrcRun, hvrV, hoSrc, hoV⟩ := htrans vs v hspec
+  exact IxCC.Recheck.front_fir_structured_forward_vr_eq hf hsrc hexp hargs hexact hSrcRun
+    hvrV hoSrc hoV
+
+/-- Generic `VR`-restricted injectivity discharger (`S2-2`): for any `VR`-valid Fir value `v`
+with observable `IxCC.Fir.obsV v = some o` (including structured multi-field constructors such
+as 8-word `DigestWords`), the `VR`-restricted injectivity premise of `body_spec_of_front_fir_obs`,
+`body_spec_of_front_fir_rel`, and `body_spec_of_front_fir_clocked` holds immediately via
+`IxCC.Fir.Proof.vr_obsV_injective`. -/
+theorem body_spec_vr_obs_inj {A : IxCC.Anf.Program} {v : IxCC.Fir.Val} {o : IxCC.Sem.Obs}
+    (hvrV : ∃ vAnf0, IxCC.Fir.Proof.VR A vAnf0 v)
+    (hobsV : IxCC.Fir.obsV v = some o) :
+    ∀ w, (∃ vAnf, IxCC.Fir.Proof.VR A vAnf w) →
+      some o = IxCC.Fir.obsV w → w = v := by
+  intro w ⟨vAnf, hvrW⟩ hobs
+  obtain ⟨vAnf0, hvr0⟩ := hvrV
+  exact IxCC.Fir.Proof.vr_obsV_injective hvrW hvr0 hobs.symm hobsV
+
+/-- Compile-time non-vacuity check (`S2-2`): for any real `VR`-valid nullary constructor value
+`v = Fir.Val.ctor ci []` (e.g., `Bool.true` with `CtorInfo.ofKey A.ctors (.src c) = some ci`
+and `ci.arity = 0`), the `VR`-restricted injectivity premise
+`∀ w, (∃ vAnf, IxCC.Fir.Proof.VR A vAnf w) → some (.ctor c []) = IxCC.Fir.obsV w → w = v`
+is provably inhabited via `IxCC.Fir.Proof.vr_obsV_injective`. -/
+theorem body_spec_ctor_nullary_obs_inj_nonvacuous
+    {A : IxCC.Anf.Program} {c : IxCC.Src.CId} {ci : CtorInfo}
+    (hci : CtorInfo.ofKey A.ctors (.src c) = some ci)
+    (harity : ci.arity = 0) :
+    ∀ w, (∃ vAnf, IxCC.Fir.Proof.VR A vAnf w) →
+      some (IxCC.Sem.Obs.ctor c []) = IxCC.Fir.obsV w →
+      w = IxCC.Fir.Val.ctor ci [] := by
+  have hvrV : ∃ vAnf0, IxCC.Fir.Proof.VR A vAnf0 (.ctor ci []) :=
+    ⟨.con (.src c) [], IxCC.Fir.Proof.VR.con hci .nil (by simp [harity])⟩
+  have hobsV : IxCC.Fir.obsV (.ctor ci []) = some (.ctor c []) := by
+    simp [IxCC.Fir.obsV, IxCC.Fir.Proof.ofKey_key hci, IxCC.Fir.obsList]
+  exact body_spec_vr_obs_inj hvrV hobsV
+
+/-- Concrete closed non-vacuity witness (`S2-2`): instantiates
+`body_spec_ctor_nullary_obs_inj_nonvacuous` for a concrete `Bool.true` constructor table row
+(`key = .src 1`, `tag = 1`, `arity = 0`), discharging `CtorInfo.ofKey` and `ci.arity = 0`
+definitionally (`rfl`). -/
+example :
+    let A : IxCC.Anf.Program := {
+      globals := .leaf
+      size := 0
+      roots := []
+      ctors := [{ key := .src 1, tag := 1, arity := 0 }]
+      known := {}
+    }
+    let ci : CtorInfo := { key := .src 1, tag := 1, nobj := 0, nscalar := 0, fieldKinds := [] }
+    ∀ w, (∃ vAnf, IxCC.Fir.Proof.VR A vAnf w) →
+      some (IxCC.Sem.Obs.ctor 1 []) = IxCC.Fir.obsV w →
+      w = IxCC.Fir.Val.ctor ci [] :=
+  body_spec_ctor_nullary_obs_inj_nonvacuous rfl rfl
 
 omit [Field F] [DecidableEq F] in
 /-- Observation injectivity for `Nat` literals (`Fir.obsV w = some (.nat n) → w = .lit (.nat n)`). -/
@@ -371,7 +454,7 @@ theorem body_spec_of_front_fir_prim_nat {cfg : IxCC.Recheck.Config} {P : IxCC.Sr
 /-- Concrete `body_spec` discharger for structured-return non-stub bindings (`ixvm.bytes.*`,
 `ixvm.codec.*`, `ixvm.map.*`, `ixvm.prim.*`, and `Blake3.Pure` once `H1` unifies on `PureVerify`),
 parameterized by the Lean specification function `fLean : α → β` and constructor/value encoder
-`encOut : β → IxCC.Fir.Val`. -/
+`encOut : β → IxCC.Fir.Val`, with `VR`-restricted observation injectivity. -/
 theorem body_spec_of_front_fir_rel {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
     {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
     (hf : IxCC.Recheck.runFir cfg P c = .ok f)
@@ -386,10 +469,40 @@ theorem body_spec_of_front_fir_rel {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Pro
         f.CoveredFO cfg c idx vs.length ∧
         (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
         IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
-        (∀ w, f.srcObs vSrc = IxCC.Fir.obsV w → w = encOut (fLean a))) :
+        (∀ w, (∃ vAnf, IxCC.Fir.Proof.VR f.anf vAnf w) →
+          f.srcObs vSrc = IxCC.Fir.obsV w → w = encOut (fLean a))) :
     ∀ vs a, encIn vs a → ∃ k, IxCC.Fir.run f.fir k g vs = .ok (encOut (fLean a)) := by
   intro vs a henc
   exact body_spec_of_front_fir_obs hf hsrc hexp
+    (firSpec := fun vs' v' => ∃ a', encIn vs' a' ∧ v' = encOut (fLean a'))
+    (fun vs' v' ⟨a', ha', hv'⟩ => by
+      subst hv'
+      exact htrans vs' a' ha')
+    vs (encOut (fLean a)) ⟨a, henc, rfl⟩
+
+/-- Direct `VR`-injective relational `body_spec` discharger for structured-return bindings with
+automatic arity discharge from `ExactDeclaredFO` (no external `har` hypothesis needed): derives
+`w = encOut (fLean a)` automatically via `IxCC.Fir.Proof.vr_obsV_injective`. -/
+theorem body_spec_of_front_fir_rel_of_vr {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program}
+    {c : IxCC.Recheck.Cert} {f : IxCC.Recheck.FrontFir}
+    (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {α β : Type} {encIn : List IxCC.Fir.Val → α → Prop} {encOut : β → IxCC.Fir.Val}
+    {fLean : α → β}
+    (htrans : ∀ vs a, encIn vs a →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value)
+        (o : IxCC.Sem.Obs),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        IxCC.Recheck.ExactDeclaredFO f.src idx vs.length ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∃ vAnf0, IxCC.Fir.Proof.VR f.anf vAnf0 (encOut (fLean a))) ∧
+        f.srcObs vSrc = some o ∧
+        IxCC.Fir.obsV (encOut (fLean a)) = some o) :
+    ∀ vs a, encIn vs a → ∃ k, IxCC.Fir.run f.fir k g vs = .ok (encOut (fLean a)) := by
+  intro vs a henc
+  exact body_spec_of_front_fir_obs_of_vr hf hsrc hexp
     (firSpec := fun vs' v' => ∃ a', encIn vs' a' ∧ v' = encOut (fLean a'))
     (fun vs' v' ⟨a', ha', hv'⟩ => by
       subst hv'
@@ -6057,9 +6170,10 @@ theorem body_spec_of_clock_fn {P : Program} {g : FunId}
   fun d' vs v hs => ⟨clockFn d' vs, hLe d' vs v hs, hRun d' vs v hs⟩
 
 /-- Upgrade an unbounded `FrontFir` forward simulation witness (`body_spec_of_front_fir_obs`,
-whose `IxCC.Recheck.front_fir_structured_forward` does not itself expose a Fir clock bound)
-to a depth-relative `hBody` witness once an explicit per-call clock bound `hClock` is given
-(discharging `Fir.run` agreement from `FrontFir` + monotonicity `IxCC.Fir.run_mono`). -/
+whose `IxCC.Recheck.front_fir_structured_forward_vr_of_arity` retains `VR` without exposing a
+Fir clock bound) to a depth-relative `hBody` witness once an explicit per-call clock bound
+`hClock` is given (discharging `Fir.run` agreement from `FrontFir` + monotonicity
+`IxCC.Fir.run_mono`). -/
 theorem body_spec_of_front_fir_clocked
     {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
     {f : IxCC.Recheck.FrontFir} (hf : IxCC.Recheck.runFir cfg P c = .ok f)
@@ -6073,7 +6187,8 @@ theorem body_spec_of_front_fir_clocked
         f.CoveredFO cfg c idx vs.length ∧
         (∀ gd, f.anf.global? g = some gd → vs.length = gd.ps.length) ∧
         IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
-        (∀ w, f.srcObs vSrc = IxCC.Fir.obsV w → w = v))
+        (∀ w, (∃ vAnf, IxCC.Fir.Proof.VR f.anf vAnf w) →
+          f.srcObs vSrc = IxCC.Fir.obsV w → w = v))
     (hClock : ∀ d' vs v, firSpec d' vs v →
       ∃ k w, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok w) :
     ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok v := by
@@ -6092,6 +6207,34 @@ theorem body_spec_of_front_fir_clocked
     rfl
   subst hwEq
   exact ⟨kB, hkB, hRunB⟩
+
+/-- Direct `VR`-injective clocked `body_spec` discharger with automatic arity discharge from
+`ExactDeclaredFO` (no external `har` hypothesis needed): combines
+`IxCC.Recheck.front_fir_structured_forward_vr_eq_clocked` (`IxCC.Fir.Proof.vr_obsV_injective`)
+with a per-call clock witness `hClock`. -/
+theorem body_spec_of_front_fir_clocked_of_vr
+    {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
+    {f : IxCC.Recheck.FrontFir} (hf : IxCC.Recheck.runFir cfg P c = .ok f)
+    {idx : Nat} {addr : IxCC.Ixon.Address} {root : IxCC.Src.CId} {g : FunId}
+    (hsrc : f.src.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {budget : Nat → Nat} {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
+    (htrans : ∀ d' vs v, firSpec d' vs v →
+      ∃ (srcArgs : List IxCC.Src.Value) (kSrc : Nat) (vSrc : IxCC.Src.Value)
+        (o : IxCC.Sem.Obs),
+        IxCC.Recheck.StructuredArgs f srcArgs vs ∧
+        IxCC.Recheck.ExactDeclaredFO f.src idx vs.length ∧
+        IxCC.Src.run f.src kSrc root srcArgs = .ok vSrc ∧
+        (∃ vAnf0, IxCC.Fir.Proof.VR f.anf vAnf0 v) ∧
+        f.srcObs vSrc = some o ∧
+        IxCC.Fir.obsV v = some o)
+    (hClock : ∀ d' vs v, firSpec d' vs v →
+      ∃ k w, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok w) :
+    ∀ d' vs v, firSpec d' vs v → ∃ k, k ≤ budget d' ∧ IxCC.Fir.run f.fir k g vs = .ok v := by
+  intro d' vs v hs
+  obtain ⟨srcArgs, kSrc, vSrc, o, hargs, hexact, hSrcRun, hvrV, hoSrc, hoV⟩ := htrans d' vs v hs
+  exact IxCC.Recheck.front_fir_structured_forward_vr_eq_clocked hf hsrc hexp hargs hexact
+    hSrcRun hvrV hoSrc hoV (hClock d' vs v hs)
 
 end ClockedRedirectHelpers
 
@@ -6124,6 +6267,30 @@ end ClockedRedirectHelpers
 /-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms body_spec_of_front_fir_rel
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_obs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_obs
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_obs_of_vr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_obs_of_vr
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_rel_of_vr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_rel_of_vr
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_clocked' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_clocked
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_of_front_fir_clocked_of_vr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_of_front_fir_clocked_of_vr
+
+/-- info: 'IxCC.AiurBackend.BoundLink.body_spec_ctor_nullary_obs_inj_nonvacuous' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms body_spec_ctor_nullary_obs_inj_nonvacuous
 
 /-- info: 'IxCC.AiurBackend.BoundLink.BoundSoundCallRel.evalFnN_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

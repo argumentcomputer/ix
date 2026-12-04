@@ -260,6 +260,25 @@ structure Front where
   cfg : Recheck.Config
   cert : Recheck.Cert
   levels : Recheck.FrontFir
+  /-- When temporary trailing roots (e.g. guess checkers) were appended during ingress,
+  records the original user root count so `levels` and `input` remain unmodified as
+  returned by `Recheck.runFir`. -/
+  origRootCount : Option Nat := none
+
+/-- User-requested root names (stripping any trailing temporary roots recorded by
+`origRootCount`). Definitionally `fr.input.names` when `origRootCount = none`. -/
+def Front.userNames (fr : Front) : List String :=
+  match fr.origRootCount with
+  | some n => fr.input.names.take n
+  | none => fr.input.names
+
+/-- `fr.levels.fir` with `exports` restricted to the user-requested roots when
+`origRootCount` is set. Definitionally `fr.levels.fir` when `origRootCount = none`.
+By `fir_run_withExports`, `Fir.run` is invariant under changing `exports`. -/
+def Front.userFir (fr : Front) : Fir.Program :=
+  match fr.origRootCount with
+  | some n => { fr.levels.fir with exports := fr.levels.fir.exports.take n }
+  | none => fr.levels.fir
 
 private def addNoInlineAddrs (cfg : Recheck.Config) (p : Src.Program)
     (addrs : List Ixon.Address) : Recheck.Config :=
@@ -1718,20 +1737,27 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
           | .error e2 =>
             .error { e2 with message := s!"{e2.message} (standard producer failed with: {e.message})" }
 
-/-- Run `produceFir`, canonical relevance check, and `Recheck.runFir` on an ingested
-input, retrying without `retryInline` on failure when `retryInline` is enabled. -/
-def frontOfInput (input : Recheck.Input)
-    (noInlineAddrs : List Ixon.Address := [])
-    (opts : FrontOptions := {}) : Except String Front := do
-  let baseCfg := applyFrontOptions (Recheck.Config.forInput {} input) input.program noInlineAddrs opts
+/-- Core front-end recheck runner on a prepared `(input, baseCfg)`: produces an adaptive
+FIR certificate, checks Stage A canonical relevance (`Recheck.checkCanonicalRelevance`),
+and runs `Recheck.runFir`, retrying without `retryInline` when enabled. -/
+private def frontOfCfg (input : Recheck.Input) (baseCfg : Recheck.Config)
+    (inlineAddrs : List Ixon.Address) (origRootCount : Option Nat := none) : Except String Front :=
   let attempt (cfg : Recheck.Config) : Except Recheck.Err Front := do
-    let cert ← produceFirAdaptive cfg input opts.inlineAddrs
+    let cert ← produceFirAdaptive cfg input inlineAddrs
     unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
       throw { stage := .relevance, code := "relevance-canonical"
               message := "certificate relevance annotation does not match canonical annotator output" }
     let levels ← Recheck.runFir cfg input.program cert
-    return { input, cfg, cert, levels }
+    return { input, cfg, cert, levels, origRootCount }
   (Compile.withRetry baseCfg attempt).mapError (·.render)
+
+/-- Run `produceFir`, canonical relevance check, and `Recheck.runFir` on an ingested
+input, retrying without `retryInline` on failure when `retryInline` is enabled. -/
+def frontOfInput (input : Recheck.Input)
+    (noInlineAddrs : List Ixon.Address := [])
+    (opts : FrontOptions := {}) : Except String Front :=
+  let baseCfg := applyFrontOptions (Recheck.Config.forInput {} input) input.program noInlineAddrs opts
+  frontOfCfg input baseCfg opts.inlineAddrs none
 
 /-- Ingress with an explicit `ixcc/k1-equations/1` or `ix/compile-equations/2` JSON sidecar,
 `produceFir`, and `runFir`. -/
@@ -1865,6 +1891,28 @@ def shapeCheck (f : Recheck.FrontFir) (n : Nat) : Bool :=
   match f.src.roots[0]? with
   | some (_, c) => Progress.checkShape f.src (SrcShape.Produce.produce f.src c) 0 n
   | none => false
+
+/-! ## Square 2 Aiur-supported source fragment -/
+
+/-- Whether a `Src.Resolve` unfolding-table entry is supported by the Aiur backend
+(forbids native-only `.array` and `.limb` entries). -/
+def aiurSupportedResolve : Src.Resolve → Bool
+  | .array .. | .limb .. => false
+  | _ => true
+
+/-- Decidable predicate characterizing the Aiur-supported Square 2 source fragment:
+1. Non-empty root list (`!P.roots.isEmpty`).
+2. First-order-friendly roots: every root has a declaration in `P` and takes no
+   relevant function/closure parameter (`Recheck.fnParam? P c == none`).
+3. No `.array` or `.limb` unfolding-table entries (`P.table.resolve`).
+4. No `opaqueByValue` entries (`P.table.opaqueByValue`).
+5. No unverified Tier-2 `guess` table entries (`P.table.guess`). -/
+def aiurSupportedFragment (P : Src.Program) : Bool :=
+  !P.roots.isEmpty &&
+  P.roots.all (fun (_, c) => (P.decl? c).isSome && (Recheck.fnParam? P c).isNone) &&
+  P.table.resolve.toList.all (fun (_, r) => aiurSupportedResolve r) &&
+  P.table.opaqueByValue.toList.isEmpty &&
+  P.table.guess.toList.isEmpty
 
 /-! ## The two evaluators -/
 
@@ -5247,7 +5295,19 @@ def typedChipStatsForField (target : FieldTarget)
 3. Adds every `guess` checker address as a temporary root and adds both guess subjects and
    checkers to `budgets.«inline».noInline` so `Lam.erase`, `Anf.Inline`, and `Fir.lower` keep
    both `f` and `c` intact as distinct `Fir` functions.
-4. Strips the extra checker exports back to the original user root count after `runFir`. -/
+4. Keeps `levels` and `input` unmodified as returned by `Recheck.runFir` (so
+   `frontWithGuesses_runFir` / `frontAutoWithGuesses_runFir` hold without post-hoc mutation)
+   and records `origRootCount := some origRootCount` on `Front` (accessed via `Front.userFir`
+   and `Front.userNames`). -/
+private def frontWithHintsSelectRoots (env : Ixon.V3.Env) (sidecar : Src.Hints)
+    (roots : List String) : Except String (Array (Ixon.Address × Option String)) :=
+  if !roots.isEmpty then
+    (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+  else if !sidecar.roots.isEmpty then
+    pure sidecar.roots
+  else
+    (Src.AutoHints.resolveRoots env []).mapError fun m => s!"cli: cli.root: {m}"
+
 private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
     (extraProposals : Array Src.Proposal) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits)
@@ -5258,13 +5318,7 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
   let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
     s!"ingress: mode-check: {r.report}"
   let pins := Src.KernelFront.pinsOfTable acc.table
-  let chosen : Array (Ixon.Address × Option String) ←
-    if !roots.isEmpty then
-      (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
-    else if !sidecar.roots.isEmpty then
-      pure sidecar.roots
-    else
-      (Src.AutoHints.resolveRoots env []).mapError fun m => s!"cli: cli.root: {m}"
+  let chosen ← frontWithHintsSelectRoots env sidecar roots
   let sidecarGuessSubjects : Array Ixon.Address :=
     sidecar.proposals.foldl (init := #[]) fun acc p =>
       if p.kind == .guess then acc.push p.subject else acc
@@ -5323,22 +5377,12 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
       }
     }
   }
-  let attempt (cfg : Recheck.Config) : Except Recheck.Err Front := do
-    let cert ← produceFirAdaptive cfg input opts.inlineAddrs
-    unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
-      throw { stage := .relevance, code := "relevance-canonical"
-              message := "certificate relevance annotation does not match canonical annotator output" }
-    let levels ← Recheck.runFir cfg input.program cert
-    let fir' := { levels.fir with exports := levels.fir.exports.take origRootCount }
-    let levels' := { levels with fir := fir' }
-    let input' := { input with names := input.names.take origRootCount }
-    return { input := input', cfg, cert, levels := levels' }
-  (Compile.withRetry baseCfg attempt).mapError (·.render)
+  frontOfCfg input baseCfg opts.inlineAddrs (some origRootCount)
 
 /-- Run the certified front-end on an `.ixe` closure + K1 equations/guesses JSON sidecar
 (optionally merged with Ixon §7 binary-embedded guesses), automatically adding every guess
-checker as a temporary FIR root (stripped from exports after lowering) and marking guess
-subjects/checkers `noInline`. -/
+checker as a temporary FIR root (tracked via `Front.origRootCount`, leaving `levels` unmodified
+for `Recheck.runFir`) and marking guess subjects/checkers `noInline`. -/
 def frontWithGuesses (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
     (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
     (noInlineAddrs : List Ixon.Address := [])
@@ -5854,8 +5898,8 @@ def uncertifiedTypeErasureIntrinsics : List String :=
   , "ixvm.codec." ]
 
 /-- Retain only `.word` proposals inside the `BigNatWholeProof.bigAllowedPrim` `UInt8` fragment
-(`ofNat`, `toNat`, `land`, `lor`, `xor`) and drop `.array`/`.limb` proposals, preserving all
-`.eqn`/`.csimp`/`.lazy`/`.inline`/`.case`/`.guess` proposals unchanged. Non-`w8` word ops
+(`ofNat`, `toNat`, `land`, `lor`, `xor`) and drop `.array`/`.limb`/`.guess` proposals, preserving
+`.eqn`/`.csimp`/`.lazy`/`.inline`/`.case` proposals unchanged. Non-`w8` word ops
 (`UInt32`/`UInt64`, e.g. inside `Blake3.Pure.hash`) therefore compile from their pure Lean
 `Nat` kernel bodies so `(TypedRep.scanFeatures P).usesW32 = false` and `bigCoreProgram = true`,
 while `blake3.hash_words` binds `blake3PureWords` to the verified `Blake3` chip. -/
@@ -5868,7 +5912,22 @@ def filterCertifiedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) 
       | some (.w8, .ofNat) | some (.w8, .toNat)
       | some (.w8, .land) | some (.w8, .lor) | some (.w8, .xor) => true
       | _ => false
-    | .array | .limb => false
+    | .array | .limb | .guess => false
+    | _ => true
+
+/-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
+retains only certified `UInt8` `.word` proposals and drops `.array`, `.limb`, `.guess`,
+and `.csimp` proposals, preserving `.eqn`/`.lazy`/`.inline`/`.case` proposals. -/
+def filterGroundedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) :
+    Array Src.Proposal :=
+  proposals.filter fun pr =>
+    match pr.kind with
+    | .word =>
+      match Src.Pinned.wordAt? pins pr.subject with
+      | some (.w8, .ofNat) | some (.w8, .toNat)
+      | some (.w8, .land) | some (.w8, .lor) | some (.w8, .xor) => true
+      | _ => false
+    | .array | .limb | .guess | .csimp => false
     | _ => true
 
 /-- Certified twin of `Driver.front`: ingests `Src.Program` from the exact unfiltered `hints`,
@@ -6276,13 +6335,16 @@ def linkTypedCertified (src : Src.Program) (P : Fir.Program) (i : Nat)
 
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) extending `pinJson` with
 complete certified-build provenance (`params_entry`, `inline_fuse`, `fuel_erase_min`,
-`chosen_max_degree`, `inlined_fn_count`, `max_expand_depth`, `root_address`). -/
+`chosen_max_degree`, `inlined_fn_count`, `max_expand_depth`, `root_address`, `shape_ok`,
+`shape_canon_ok`). -/
 def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
     (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
     (certifiedBuild : Bool := false) (constFold : Bool := true)
     (paramsEntry : Bool := false) (inlineFuse : Bool := false)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
-    (rootAddr? : Option Ixon.Address := none) : Lean.Json :=
+    (rootAddr? : Option Ixon.Address := none)
+    (shapeOk? : Option Bool := none)
+    (shapeCanonOk? : Option Bool := none) : Lean.Json :=
   Lean.Json.mkObj [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", blake3Hex closure),
@@ -6311,7 +6373,13 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     ("inlined_fn_count", c.inlinedFnCount),
     ("max_expand_depth", c.maxExpandDepth),
     ("vectorized", c.vectorizedCount != 0),
-    ("vectorized_count", c.vectorizedCount)]
+    ("vectorized_count", c.vectorizedCount),
+    ("shape_ok", match shapeOk? with
+      | some b => .bool b
+      | none => .null),
+    ("shape_canon_ok", match shapeCanonOk? with
+      | some b => .bool b
+      | none => .null)]
 
 /-! ## S7 Driver Discharge Lemmas (`hFront`, `hlow`, `hRaw`) -/
 
@@ -6344,69 +6412,447 @@ private theorem withRetry_eq_ok {α : Type} {cfg : Recheck.Config}
     | error _ => rw [h1] at h; exact Or.inr h
   · exact Or.inl h
 
-/-- Any `Front` returned by `Driver.frontOfInput` formally satisfies `Recheck.runFir`. -/
-theorem frontOfInput_runFir {input : Recheck.Input} {noInlineAddrs : List Ixon.Address}
-    {opts : FrontOptions} {fr : Front}
-    (h : frontOfInput input noInlineAddrs opts = .ok fr) :
+private theorem frontOfCfg_spec {input : Recheck.Input} {baseCfg : Recheck.Config}
+    {inlineAddrs : List Ixon.Address} {origRootCount : Option Nat} {fr : Front}
+    (h : frontOfCfg input baseCfg inlineAddrs origRootCount = .ok fr) :
+    fr.input = input ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
-  unfold frontOfInput at h
+  unfold frontOfCfg at h
   have h1 := except_mapError_eq_ok h
   have hAttempt : ∀ cfg,
       (do
-        let cert ← produceFirAdaptive cfg input opts.inlineAddrs
+        let cert ← produceFirAdaptive cfg input inlineAddrs
         unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
           throw ({ stage := .relevance, code := "relevance-canonical",
                    message := "certificate relevance annotation does not match canonical annotator output" } : Recheck.Err)
         let levels ← Recheck.runFir cfg input.program cert
-        return ({ input, cfg, cert, levels } : Front)) = .ok fr →
+        return ({ input, cfg, cert, levels, origRootCount } : Front)) = .ok fr →
+      fr.input = input ∧
+      Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
       Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
     intro cfg ha
     obtain ⟨cert, _, ha1⟩ := except_bind_eq_ok ha
     split at ha1
-    · obtain ⟨levels, hrun, ha3⟩ := except_bind_eq_ok ha1
+    · next hrel =>
+      obtain ⟨levels, hrun, ha3⟩ := except_bind_eq_ok ha1
       dsimp only [pure, Except.pure] at ha3
       cases ha3
-      exact hrun
+      exact ⟨rfl, hrel, hrun⟩
     · dsimp only [throw, throwThe, MonadExceptOf.throw] at ha1
       cases ha1
   rcases withRetry_eq_ok h1 with hTry | hTry
   · exact hAttempt _ hTry
   · exact hAttempt _ hTry
 
+/-- Any `Front` returned by `Driver.frontOfInput` preserves `fr.input = input`, passes Stage A
+canonical relevance checking (`Recheck.checkCanonicalRelevance`), and satisfies `Recheck.runFir`. -/
+theorem frontOfInput_spec {input : Recheck.Input} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontOfInput input noInlineAddrs opts = .ok fr) :
+    fr.input = input ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  frontOfCfg_spec h
+
+/-- Any `Front` returned by `Driver.frontOfInput` formally satisfies `Recheck.runFir`. -/
+theorem frontOfInput_runFir {input : Recheck.Input} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontOfInput input noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontOfInput_spec h).2.2
+
+/-- Full specification of `Driver.frontCertified` (`S1-06`): preserves Ixon decoding,
+kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`),
+kernel reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
+(`Recheck.checkCanonicalRelevance`), and `Recheck.runFir`. -/
+theorem frontCertified_spec {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontCertified at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  split at h
+  · cases h
+  · obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+    obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+    cases u
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+    obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec h
+    refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
+    · rw [hinp]; exact except_mapError_eq_ok hdec
+    · rw [hinp]; exact except_mapError_eq_ok hacc
+    · rw [hinp]; exact except_mapError_eq_ok hmode
+    · rw [hinp]; exact except_mapError_eq_ok hrd
+    · rw [hinp]
+
 /-- Any `Front` returned by `Driver.frontCertified` formally satisfies `Recheck.runFir` (`hFront`). -/
 theorem frontCertified_runFir {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
     {opts : FrontOptions} {fr : Front}
     (h : frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontCertified_spec h).2.2.2.2.2.2
+
+/-- Full specification of `Driver.frontAutoCertified` (`S1-06`): preserves Ixon decoding,
+kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`),
+kernel reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
+(`Recheck.checkCanonicalRelevance`), and `Recheck.runFir`. -/
+theorem frontAutoCertified_spec {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontAutoCertified bytes roots limits noInlineAddrs opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
-  unfold frontCertified at h
+  unfold frontAutoCertified at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+  obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+  cases u
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-  split at h
-  · cases h
-  · obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-    exact frontOfInput_runFir h
+  obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+  obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec h
+  refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
+  · rw [hinp]; exact except_mapError_eq_ok hdec
+  · rw [hinp]; exact except_mapError_eq_ok hacc
+  · rw [hinp]; exact except_mapError_eq_ok hmode
+  · rw [hinp]; exact except_mapError_eq_ok hrd
+  · rw [hinp]
 
 /-- Any `Front` returned by `Driver.frontAutoCertified` formally satisfies `Recheck.runFir` (`hFront`). -/
 theorem frontAutoCertified_runFir {bytes : ByteArray} {roots : List String}
     {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
     {opts : FrontOptions} {fr : Front}
     (h : frontAutoCertified bytes roots limits noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontAutoCertified_spec h).2.2.2.2.2.2
+
+/-- `filterCertifiedProposals` drops `.array`, `.limb`, and `.guess` proposals (`S1-11`). -/
+theorem filterCertifiedProposals_mem {pins : Src.Pins} {proposals : Array Src.Proposal}
+    {pr : Src.Proposal} (h : pr ∈ (filterCertifiedProposals pins proposals).toList) :
+    pr.kind ≠ .array ∧ pr.kind ≠ .limb ∧ pr.kind ≠ .guess := by
+  unfold filterCertifiedProposals at h
+  rw [Array.toList_filter, List.mem_filter] at h
+  have hp := h.2
+  cases hk : pr.kind <;> simp [hk] at hp ⊢
+
+/-- `filterGroundedProposals` drops `.array`, `.limb`, `.guess`, and `.csimp` proposals
+(matching `IxCC.Ground.Check.noCsimpB`). -/
+theorem filterGroundedProposals_mem {pins : Src.Pins} {proposals : Array Src.Proposal}
+    {pr : Src.Proposal} (h : pr ∈ (filterGroundedProposals pins proposals).toList) :
+    pr.kind ≠ .array ∧ pr.kind ≠ .limb ∧ pr.kind ≠ .guess ∧ pr.kind ≠ .csimp := by
+  unfold filterGroundedProposals at h
+  rw [Array.toList_filter, List.mem_filter] at h
+  have hp := h.2
+  cases hk : pr.kind <;> simp [hk] at hp ⊢
+
+private theorem evalRhs_withExports (P : Fir.Program) (es : List Fir.FunId)
+    (ρ : Fir.Env) (r : Fir.Rhs) :
+    Fir.evalRhs { P with exports := es } ρ r = Fir.evalRhs P ρ r := by
+  cases r <;> rfl
+
+private theorem eval_withExports_aux (P : Fir.Program) (es : List Fir.FunId) :
+    ∀ k : Nat,
+      (∀ ρ J c, Fir.eval { P with exports := es } k ρ J c = Fir.eval P k ρ J c) ∧
+      (∀ f vs, Fir.evalCall { P with exports := es } k f vs = Fir.evalCall P k f vs) := by
+  intro k
+  induction k using Nat.strongRecOn with
+  | ind k ihK =>
+    let P' : Fir.Program := { P with exports := es }
+    have hCall : ∀ f vs, Fir.evalCall P' k f vs = Fir.evalCall P k f vs := by
+      intro f vs
+      have hfunEq : P'.fun? f = P.fun? f := rfl
+      rw [Fir.evalCall.eq_def, Fir.evalCall.eq_def, hfunEq]
+      cases P.fun? f with
+      | none => rfl
+      | some fd =>
+        dsimp only
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte]
+          cases k with
+          | zero => rfl
+          | succ k' => exact (ihK k' (Nat.lt_succ_self k')).1 _ [] fd.body
+        · simp only [hlen, ↓reduceIte]
+    have hEvalM : ∀ m : Nat,
+        (∀ ρ J c, c.size + Fir.jweight J ≤ m →
+          Fir.eval P' k ρ J c = Fir.eval P k ρ J c) ∧
+        (∀ ρ J key alts d,
+          Fir.Code.altsSize alts + Fir.Code.optSize d + Fir.jweight J + 1 ≤ m →
+          Fir.evalAlts P' k ρ J key alts d = Fir.evalAlts P k ρ J key alts d) := by
+      intro m
+      induction m with
+      | zero =>
+        refine ⟨fun _ _ c hle => ?_, fun _ _ _ _ _ hle => by omega⟩
+        have := Fir.Code.size_pos c
+        omega
+      | succ m ihM =>
+        refine ⟨?_, ?_⟩
+        · intro ρ J c hle
+          cases c with
+          | bind x r c' =>
+            have hsz : c'.size + Fir.jweight J ≤ m := by
+              simp only [Fir.Code.size] at hle; omega
+            cases r with
+            | call f as =>
+              rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+              cases Fir.evalArgs ρ as with
+              | none => rfl
+              | some vs =>
+                dsimp only
+                rw [hCall f vs]
+                cases Fir.evalCall P k f vs with
+                | ok v => exact ihM.1 _ J c' hsz
+                | timeout | resource _ | trap | stuck => rfl
+            | arg _ | ctor _ _ | proj _ _ _ | prim _ _ =>
+              rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+              rw [evalRhs_withExports P es]
+              cases Fir.evalRhs P ρ _ with
+              | ok v => exact ihM.1 _ J c' hsz
+              | timeout | resource _ | trap | stuck => rfl
+          | jp j ps isRec b c' =>
+            rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+            have hsz : c'.size +
+                Fir.jweight ({ id := j, charged := false, env := ρ, params := ps, body := b, isRec } :: J) ≤ m := by
+              simp only [Fir.Code.size, Fir.jweight, Fir.JEntry.weight,
+                Bool.false_eq_true, ↓reduceIte] at hle ⊢
+              omega
+            exact ihM.1 ρ _ c' hsz
+          | jmp j as =>
+            cases hl : Fir.lookupJ j J with
+            | none =>
+              rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+              rw [hl]
+            | some er =>
+              rcases er with ⟨e, rest⟩
+              rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+              rw [hl]
+              cases Fir.evalArgs ρ as with
+              | none => rfl
+              | some vs =>
+                dsimp only
+                split
+                · split
+                  · cases k with
+                    | zero => rfl
+                    | succ k' => exact (ihK k' (Nat.lt_succ_self k')).1 _ _ e.body
+                  · rename_i hnc
+                    have hcf : e.charged = false := Bool.eq_false_iff.mpr hnc
+                    have hw := Fir.lookupJ_weight j hl
+                    have hsz : e.body.size + Fir.jweight (e.after rest) ≤ m := by
+                      rw [Fir.JEntry.jweight_after]
+                      simp only [Fir.JEntry.weight, hcf, Bool.false_eq_true, ↓reduceIte] at hw
+                      simp only [Fir.Code.size] at hle; omega
+                    exact ihM.1 _ _ e.body hsz
+                · rfl
+          | case x alts d =>
+            rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only [P']
+            cases ρ.get? x with
+            | none => rfl
+            | some v =>
+              dsimp only
+              cases v.asCtor P.known with
+              | none => rfl
+              | some kc =>
+                exact ihM.2 ρ J kc.1 alts d (by simp only [Fir.Code.size] at hle; omega)
+          | ret _ | trap =>
+            rw [Fir.eval.eq_def, Fir.eval.eq_def]
+          | tcall f as =>
+            rw [Fir.eval.eq_def, Fir.eval.eq_def]; dsimp only
+            cases Fir.evalArgs ρ as with
+            | none => rfl
+            | some vs => exact hCall f vs
+        · intro ρ J key alts d hle
+          cases alts with
+          | nil =>
+            rw [Fir.evalAlts.eq_def, Fir.evalAlts.eq_def]; dsimp only
+            cases d with
+            | none => rfl
+            | some c =>
+              exact ihM.1 ρ J c (by
+                simp only [Fir.Code.altsSize, Fir.Code.optSize] at hle; omega)
+          | cons hd tl =>
+            rcases hd with ⟨key', body⟩
+            rw [Fir.evalAlts.eq_def, Fir.evalAlts.eq_def]; dsimp only
+            split
+            · exact ihM.1 ρ J body (by
+                simp only [Fir.Code.altsSize] at hle; omega)
+            · exact ihM.2 ρ J key tl d (by
+                simp only [Fir.Code.altsSize] at hle
+                have := Fir.Code.size_pos body; omega)
+    exact ⟨fun ρ J c => (hEvalM (c.size + Fir.jweight J)).1 ρ J c (Nat.le_refl _), hCall⟩
+
+/-- `Fir.run` is invariant under replacing `P.exports` (`S2-8`). -/
+theorem fir_run_withExports (P : Fir.Program) (es : List Fir.FunId)
+    (k : Nat) (f : Fir.FunId) (args : List Fir.Val) :
+    Fir.run { P with exports := es } k f args = Fir.run P k f args :=
+  (eval_withExports_aux P es k).2 f args
+
+/-- `Front.userFir` has identical `Fir.run` semantics to `fr.levels.fir` (`S2-8`). -/
+theorem Front.userFir_run (fr : Front) (k : Nat) (f : Fir.FunId) (args : List Fir.Val) :
+    Fir.run fr.userFir k f args = Fir.run fr.levels.fir k f args := by
+  unfold Front.userFir
+  cases fr.origRootCount with
+  | none => rfl
+  | some n => exact fir_run_withExports fr.levels.fir (fr.levels.fir.exports.take n) k f args
+
+/-- `Front.userFir` agrees with `fr.levels.fir` on `Fir.firRun` at every user root index (`S2-8`). -/
+theorem Front.userFir_firRun (fr : Front) {i : Nat} (args : List Nat) (k : Nat)
+    (hi : ∀ n, fr.origRootCount = some n → i < n) :
+    Fir.firRun fr.userFir (i, args) k = Fir.firRun fr.levels.fir (i, args) k := by
+  unfold Front.userFir
+  cases horig : fr.origRootCount with
+  | none => rfl
+  | some n =>
+    have hlt : i < n := hi n horig
+    unfold Fir.firRun
+    simp only [List.getElem?_take_of_lt hlt]
+    cases fr.levels.fir.exports[i]? with
+    | none => rfl
+    | some f =>
+      dsimp only [Fir.Program.fun?]
+      cases fr.levels.fir.funs.get? f with
+      | none => rfl
+      | some fd =>
+        dsimp only
+        congr 1
+        funext ns k'
+        exact fir_run_withExports fr.levels.fir _ k' f (Fir.litArgs ns)
+
+private theorem frontWithHints_spec {env : Ixon.V3.Env} {sidecar : Src.Hints}
+    {extraProposals : Array Src.Proposal} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontWithHints env sidecar extraProposals roots limits noInlineAddrs opts = .ok fr) :
+    fr.input.env = env ∧
+    Src.KernelFront.accept env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
-  unfold frontAutoCertified at h
+  unfold frontWithHints at h
+  obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+  obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+  cases u
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+  obtain ⟨hinp, hrel, hrun⟩ := frontOfCfg_spec h
+  refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
+  · rw [hinp]
+  · rw [hinp]; exact except_mapError_eq_ok hacc
+  · rw [hinp]; exact except_mapError_eq_ok hmode
+  · rw [hinp]; exact except_mapError_eq_ok hrd
+  · rw [hinp]
+
+/-- Full specification of `Driver.frontWithGuesses` (`S2-8`): `levels` is never mutated
+post-`runFir`, so `Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels` holds. -/
+theorem frontWithGuesses_spec {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {extraProposals : Array Src.Proposal} {fr : Front}
+    (h : frontWithGuesses bytes equations roots limits noInlineAddrs opts extraProposals = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontWithGuesses at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
-  exact frontOfInput_runFir h
+  obtain ⟨henv, hacc, hmode, hrd, hfe, hrel, hrun⟩ := frontWithHints_spec h
+  rw [← henv] at hacc
+  exact ⟨henv ▸ except_mapError_eq_ok hdec, hacc, hmode, hrd, hfe, hrel, hrun⟩
+
+/-- Any `Front` returned by `Driver.frontWithGuesses` formally satisfies `Recheck.runFir` (`S2-8`). -/
+theorem frontWithGuesses_runFir {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {extraProposals : Array Src.Proposal} {fr : Front}
+    (h : frontWithGuesses bytes equations roots limits noInlineAddrs opts extraProposals = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontWithGuesses_spec h).2.2.2.2.2.2
+
+/-- Full specification of `Driver.frontAutoWithGuesses` (`S2-8`): `levels` is never mutated
+post-`runFir`, so `Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels` holds. -/
+theorem frontAutoWithGuesses_spec {bytes : ByteArray} {embeddedGuesses : Array Src.Proposal}
+    {roots : List String} {limits : Ix.Kernel.Admission.Limits}
+    {noInlineAddrs : List Ixon.Address} {opts : FrontOptions} {fr : Front}
+    (h : frontAutoWithGuesses bytes embeddedGuesses roots limits noInlineAddrs opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
+  unfold frontAutoWithGuesses at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨henv, hacc, hmode, hrd, hfe, hrel, hrun⟩ := frontWithHints_spec h
+  rw [← henv] at hacc
+  exact ⟨henv ▸ except_mapError_eq_ok hdec, hacc, hmode, hrd, hfe, hrel, hrun⟩
+
+/-- Any `Front` returned by `Driver.frontAutoWithGuesses` formally satisfies `Recheck.runFir` (`S2-8`). -/
+theorem frontAutoWithGuesses_runFir {bytes : ByteArray} {embeddedGuesses : Array Src.Proposal}
+    {roots : List String} {limits : Ix.Kernel.Admission.Limits}
+    {noInlineAddrs : List Ixon.Address} {opts : FrontOptions} {fr : Front}
+    (h : frontAutoWithGuesses bytes embeddedGuesses roots limits noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontAutoWithGuesses_spec h).2.2.2.2.2.2
+
+/-- Specification unpacking `aiurSupportedFragment` (`S2-7`): non-empty first-order roots,
+no `.array`/`.limb` resolve entries, no `opaqueByValue` entries, and no `guess` entries. -/
+theorem aiurSupportedFragment_spec {P : Src.Program} (h : aiurSupportedFragment P = true) :
+    P.roots ≠ [] ∧
+    (∀ addr c, (addr, c) ∈ P.roots → (P.decl? c).isSome ∧ Recheck.fnParam? P c = none) ∧
+    (∀ c r, P.table.resolveOf c = some r → aiurSupportedResolve r = true) ∧
+    (∀ c, P.table.isOpaqueByValue c = false) ∧
+    (∀ c, P.table.guessOf c = none) := by
+  unfold aiurSupportedFragment at h
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_eq_false_iff,
+    List.all_eq_true, Option.isNone_iff_eq_none] at h
+  obtain ⟨⟨⟨⟨hroots, hfo⟩, hres⟩, hopaq⟩, hguess⟩ := h
+  refine ⟨hroots, ?_, ?_, ?_, ?_⟩
+  · intro addr c hmem
+    exact hfo (addr, c) hmem
+  · intro c r hr
+    exact hres (c, r) (Src.Table.natMap_mem_toList_of_get? hr)
+  · intro c
+    unfold Src.Table.isOpaqueByValue Src.NatMap.contains
+    cases hg : P.table.opaqueByValue.get? c with
+    | none => rfl
+    | some u =>
+      have hmem := Src.Table.natMap_mem_toList_of_get? hg
+      cases htl : P.table.opaqueByValue.toList with
+      | nil => rw [htl] at hmem; cases hmem
+      | cons _ _ => simp [htl] at hopaq
+  · intro c
+    cases hg : P.table.guessOf c with
+    | none => rfl
+    | some g =>
+      have hmem := Src.Table.natMap_mem_toList_of_get? hg
+      cases htl : P.table.guess.toList with
+      | nil => rw [htl] at hmem; cases hmem
+      | cons _ _ => simp [htl] at hguess
 
 private theorem typedLower_lowerProgram_cert {P : Fir.Program} {cert : Fir.Shape.ShapeCert}
     {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
@@ -6553,6 +6999,450 @@ theorem linkTypedWithEnv_certified_low
   dsimp only [pure, Except.pure] at h3
   cases h3
   exact lowerTypedWithEnv_certified_low hRes
+
+/-! ## Square 1 Certified Front Alignment, Canonical Shape Checks & Grounded Front (`S1-04`, `S1-05`, `S1-06`, `S1-08`, `S1-12`) -/
+
+/-- Normalized front-end inputs for certified builds (`S1-04`): the schedule after stripping
+`uncertifiedTypeErasureIntrinsics` (plus any extra `--drop-intrinsics` prefixes), the exact
+dropped binding names and effective drop prefixes, the ANF `noInlineAddrs`, the effective
+`FrontOptions` (merging `inlineAddresses`), and the kernel admission `limits`. Shared verbatim
+by `Main.run` under `--certified-build` and `Translate.frontDriverCertified` so
+`ixcc-aiur --certified-build`, `ixvm-translate`, `ixvm-translate-check`, and
+`ixvm-translate-check-all` are definitionally aligned. -/
+structure CertifiedFrontInputs where
+  sched : Schedule.CircuitSchedule
+  droppedIntrinsics : List String
+  effectiveDropIntrinsics : List String
+  noInlineAddrs : List Ixon.Address
+  frontOpts : FrontOptions
+  limits : Ix.Kernel.Admission.Limits
+
+/-- Single shared computation of certified front-end inputs (`S1-04`):
+1. Resolves the raw schedule from `sched?` (`none` → `{}` with `loaded := false`,
+   `some s` → `s` with `loaded := true`).
+2. Strips `uncertifiedTypeErasureIntrinsics` (plus any `extraDropIntrinsics`) via `dropIntrinsics`.
+3. Computes `noInlineAddrs := (intrinsicAddresses sched ++ (if useFrontNoInline then noInlineAddresses sched else [])).eraseDups`
+   with `useFrontNoInline := frontNoInline?.getD loaded`.
+4. Merges `inlineAddresses sched` with `frontOpts.inlineAddrs`.
+5. Computes `limits := admissionLimitsFor effFrontOpts.maxIxeBytes`. -/
+def certifiedFrontInputs
+    (sched? : Option Schedule.CircuitSchedule := none)
+    (frontOpts : FrontOptions := {})
+    (extraDropIntrinsics : List String := [])
+    (frontNoInline? : Option Bool := none) : CertifiedFrontInputs :=
+  let (baseSched0, loaded) : Schedule.CircuitSchedule × Bool := match sched? with
+    | some s => (s, true)
+    | none => ({}, false)
+  let effectiveDropIntrinsics : List String :=
+    if extraDropIntrinsics.isEmpty then uncertifiedTypeErasureIntrinsics
+    else (extraDropIntrinsics ++ uncertifiedTypeErasureIntrinsics).eraseDups
+  let (sched, droppedIntrinsics) := dropIntrinsics effectiveDropIntrinsics baseSched0
+  let useFrontNoInline := frontNoInline?.getD loaded
+  let noInlineAddrs :=
+    (intrinsicAddresses sched ++
+      (if useFrontNoInline then noInlineAddresses sched else [])).eraseDups
+  let inlineAddrs :=
+    if frontOpts.inlineAddrs.isEmpty then inlineAddresses sched
+    else (inlineAddresses sched ++ frontOpts.inlineAddrs).eraseDups
+  let effFrontOpts : FrontOptions := { frontOpts with inlineAddrs }
+  let limits := admissionLimitsFor effFrontOpts.maxIxeBytes
+  { sched, droppedIntrinsics, effectiveDropIntrinsics, noInlineAddrs,
+    frontOpts := effFrontOpts, limits }
+
+private theorem noInlineAddresses_dropIntrinsics_empty (ps : List String) :
+    noInlineAddresses (dropIntrinsics ps {}).1 = [] := by
+  unfold dropIntrinsics
+  split <;> rfl
+
+/-- Passing `frontNoInline? := some true` (as `--preset ixvm --certified-build` does) is
+definitionally equal to passing `frontNoInline? := none` (as `Translate.frontDriverCertified`
+does) for every `sched?` (`S1-04`). -/
+theorem certifiedFrontInputs_frontNoInline_some_true
+    (sched? : Option Schedule.CircuitSchedule) (frontOpts : FrontOptions)
+    (extraDropIntrinsics : List String := []) :
+    certifiedFrontInputs sched? frontOpts extraDropIntrinsics (some true) =
+      certifiedFrontInputs sched? frontOpts extraDropIntrinsics none := by
+  cases sched? with
+  | some _ => rfl
+  | none =>
+    unfold certifiedFrontInputs
+    dsimp only [Option.getD]
+    rw [noInlineAddresses_dropIntrinsics_empty]
+    simp only [↓reduceIte, Bool.false_eq_true]
+
+/-- Canonical first-order shape decision at root `r` and `arity` `Nat` arguments on an explicit
+shape certificate `cert` (`S1-05` + `S1-08`): accepts iff `Progress.checkShapeCanonNat` or
+`Progress.checkShapeCanonEnum` holds (eliminating unboxed single-field structure spoofing). -/
+def shapeCheckCanonCert (src : Src.Program) (cert : SrcShape.Cert) (r arity : Nat) : Bool :=
+  Progress.checkShapeCanonNat src cert r arity ||
+  match src.roots[r]? with
+  | some (_, c) =>
+    match src.decl? c with
+    | some d =>
+      match (Src.Term.pis d.type).2 with
+      | .const D [] => Progress.checkShapeCanonEnum src cert r arity D
+      | _ => false
+    | none => false
+  | none => false
+
+/-- Canonical source-progress shape decision for root 0 at `arity` `Nat` arguments (`S1-05` + `S1-08`),
+using `SrcShape.Produce.produce` just like `shapeCheck`, checking `Progress.checkShapeCanonNat` or
+`Progress.checkShapeCanonEnum`. Where `true`, the source is never stuck on `arity` `Nat` arguments
+AND every terminating evaluation returns a canonical `Src.Value.lit` (`Nat`) or fieldless constructor
+of the declared result enum (never an unboxed single-field wrapper). -/
+def shapeCheckCanon (f : Recheck.FrontFir) (arity : Nat) : Bool :=
+  match f.src.roots[0]? with
+  | some (_, c) => shapeCheckCanonCert f.src (SrcShape.Produce.produce f.src c) 0 arity
+  | none => false
+
+/-- Single-pass evaluator returning `(shapeCheck f arity, shapeCheckCanon f arity)` while running
+`SrcShape.Produce.produce` only once. -/
+def shapeCheckBoth (f : Recheck.FrontFir) (arity : Nat) : Bool × Bool :=
+  match f.src.roots[0]? with
+  | some (_, c) =>
+    let cert := SrcShape.Produce.produce f.src c
+    (Progress.checkShape f.src cert 0 arity, shapeCheckCanonCert f.src cert 0 arity)
+  | none => (false, false)
+
+/-- Soundness of `shapeCheckCanonCert`: unpacks either `Progress.checkShapeCanonNat` or
+`Progress.checkShapeCanonEnum` (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanonCert_spec {src : Src.Program} {cert : SrcShape.Cert} {r arity : Nat}
+    (h : shapeCheckCanonCert src cert r arity = true) :
+    Progress.checkShapeCanonNat src cert r arity = true ∨
+    ∃ D, Progress.checkShapeCanonEnum src cert r arity D = true := by
+  unfold shapeCheckCanonCert at h
+  rcases (Bool.or_eq_true _ _).mp h with hnat | henum
+  · exact Or.inl hnat
+  · cases hr : src.roots[r]? with
+    | none => rw [hr] at henum; cases henum
+    | some ac =>
+      rcases ac with ⟨_, c⟩
+      rw [hr] at henum
+      dsimp only at henum
+      cases hd : src.decl? c with
+      | none => rw [hd] at henum; cases henum
+      | some d =>
+        rw [hd] at henum
+        dsimp only at henum
+        cases hp : (Src.Term.pis d.type).2 with
+        | const D us =>
+          cases us with
+          | nil =>
+            rw [hp] at henum
+            exact Or.inr ⟨D, henum⟩
+          | cons _ _ => rw [hp] at henum; cases henum
+        | _ => rw [hp] at henum; cases henum
+
+/-- `shapeCheckCanonCert` implies `Progress.checkShape` (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanonCert_implies_checkShape {src : Src.Program} {cert : SrcShape.Cert}
+    {r arity : Nat} (h : shapeCheckCanonCert src cert r arity = true) :
+    Progress.checkShape src cert r arity = true := by
+  rcases shapeCheckCanonCert_spec h with hnat | ⟨_, henum⟩
+  · exact Progress.checkShape_of_checkShapeCanonNat hnat
+  · exact Progress.checkShape_of_checkShapeCanonEnum henum
+
+/-- Soundness of `shapeCheckCanon`: root 0 exists and passes either `Progress.checkShapeCanonNat`
+or `Progress.checkShapeCanonEnum` (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanon_spec {f : Recheck.FrontFir} {arity : Nat}
+    (h : shapeCheckCanon f arity = true) :
+    ∃ addr c,
+      f.src.roots[0]? = some (addr, c) ∧
+      (Progress.checkShapeCanonNat f.src (SrcShape.Produce.produce f.src c) 0 arity = true ∨
+        ∃ D, Progress.checkShapeCanonEnum f.src (SrcShape.Produce.produce f.src c) 0 arity D = true) := by
+  unfold shapeCheckCanon at h
+  cases hr : f.src.roots[0]? with
+  | none => rw [hr] at h; cases h
+  | some ac =>
+    rcases ac with ⟨addr, c⟩
+    rw [hr] at h
+    exact ⟨addr, c, rfl, shapeCheckCanonCert_spec h⟩
+
+/-- `shapeCheckCanon` implies `shapeCheck` (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanon_implies_shapeCheck {f : Recheck.FrontFir} {arity : Nat}
+    (h : shapeCheckCanon f arity = true) :
+    shapeCheck f arity = true := by
+  unfold shapeCheckCanon at h
+  unfold shapeCheck
+  cases hr : f.src.roots[0]? with
+  | none => rw [hr] at h; cases h
+  | some _ =>
+    rw [hr] at h
+    exact shapeCheckCanonCert_implies_checkShape h
+
+/-- `shapeCheckCanon` implies source progress `Compose.NeverStuck` on any `arity` `Nat`
+arguments (`S1-05` + `S1-08`). -/
+theorem shapeCheckCanon_neverStuck {f : Recheck.FrontFir} {ns : List Nat}
+    (h : shapeCheckCanon f ns.length = true) :
+    Compose.NeverStuck ⟨f.src, f.checked⟩ (0, ns) := by
+  obtain ⟨_, _, _, hspec⟩ := shapeCheckCanon_spec h
+  rcases hspec with hnat | ⟨_, henum⟩
+  · exact Progress.neverStuck_of_checkShapeCanonNat hnat
+  · exact Progress.neverStuck_of_checkShapeCanonEnum henum
+
+/-- `shapeCheckBoth` computes `(shapeCheck f arity, shapeCheckCanon f arity)` in one pass. -/
+theorem shapeCheckBoth_eq (f : Recheck.FrontFir) (arity : Nat) :
+    shapeCheckBoth f arity = (shapeCheck f arity, shapeCheckCanon f arity) := by
+  unfold shapeCheckBoth shapeCheck shapeCheckCanon
+  cases f.src.roots[0]? <;> rfl
+
+/-- Whether a `Src.Resolve` unfolding-table entry is permitted on a grounded certified build
+(`S1-06` + `S1-12`): forbids `.csimp`, `.array`, `.limb`, and any `.word` entry outside the
+5 certified `UInt8` word primitives (matching `filterGroundedProposals`). -/
+def groundedResolveOk : Src.Resolve → Bool
+  | .csimp .. | .array .. | .limb .. => false
+  | .word .w8 .ofNat _ | .word .w8 .toNat _
+  | .word .w8 .land _ | .word .w8 .lor _ | .word .w8 .xor _ => true
+  | .word .. => false
+  | _ => true
+
+/-- Grounded post-check on a `Front` output (`S1-06` + `S1-12`):
+1. Rebuilds the pre-annotation table via `Src.Table.ofCert` and validates it with
+   `Src.Table.validateGrounded` (forbidding all `opaqueByValue` entries).
+2. Verifies `Src.Table.validateNoOpaque fr.levels.src` directly on the post-`Lazify` program.
+3. Forbids `.csimp`, `.array`, `.limb`, uncertified `.word`, and Tier-2 `.guess` entries on
+   `fr.levels.src.table`. -/
+def validateFrontGrounded (fr : Front) : Except String Front := do
+  let table ← (Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table).mapError fun m =>
+    s!"grounded: table: {m}"
+  let _ ← (Src.Table.validateGrounded fr.cfg.table { fr.input.program with table }).mapError fun m =>
+    s!"grounded: table: {m}"
+  let _ ← (Src.Table.validateNoOpaque fr.levels.src).mapError fun m =>
+    s!"grounded: table: {m}"
+  if !(fr.levels.src.table.resolve.toList.all fun (_, r) => groundedResolveOk r) then
+    .error "grounded: table contains forbidden .csimp, .array, .limb, or uncertified .word resolve entry"
+  else if !fr.levels.src.table.guess.toList.isEmpty then
+    .error "grounded: table contains forbidden Tier-2 .guess entry"
+  else
+    .ok fr
+
+/-- Grounded twin of `Driver.frontCertified` (`S1-06` + `S1-12`): filters proposals via
+`filterGroundedProposals` (dropping `.csimp`, `.guess`, `.array`, `.limb`, and non-certified
+`.word` proposals) and enforces `validateFrontGrounded` (`Src.Table.validateGrounded`, forbidding
+all `opaqueByValue`, `.csimp`, `.array`, `.limb`, and `.guess` entries). -/
+def frontGrounded (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
+    (noInlineAddrs : List Ixon.Address := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (opts : FrontOptions := {}) : Except String Front := do
+  let env ← (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let sidecar ← parseHintsForEnv env equations
+  let chosen ← frontCertifiedSelectRoots env sidecar roots
+  if chosen.isEmpty then
+    .error "ingress: roots: the sidecar names no root"
+  else do
+    let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+      s!"ingress: kernel: {r.report}"
+    let _ ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
+      s!"ingress: mode-check: {r.report}"
+    let pins := Src.KernelFront.pinsOfTable acc.table
+    let proposals := appendInlineProposals sidecar.proposals opts.inlineAddrs
+    let seedHints : Src.Hints := { roots := chosen, proposals }
+    let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+      s!"ingress: decode: {m}"
+    let p ← (Src.Ingress.readConsts env records (chosen.map (·.1))).mapError fun m =>
+      s!"ingress: ingress: {m}"
+    let p := { p with known := { pins } }
+    let p := { p with known := Src.Pinned.known p }
+    let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+      s!"ingress: faithful: {m}"
+    let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+    let groundedHints : Src.Hints :=
+      { roots := chosen, proposals := filterGroundedProposals pins proposals }
+    let input : Recheck.Input :=
+      { env, hints := groundedHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+    let fr ← frontOfInput input noInlineAddrs opts
+    validateFrontGrounded fr
+
+/-- Grounded twin of `Driver.frontAutoCertified` (`S1-06` + `S1-12`): filters auto-discovered
+proposals via `filterGroundedProposals` and enforces `validateFrontGrounded`
+(`Src.Table.validateGrounded`, forbidding all `opaqueByValue`, `.csimp`, `.array`, `.limb`, and
+`.guess` entries). -/
+def frontAutoGrounded (bytes : ByteArray) (roots : List String := [])
+    (limits : Ix.Kernel.Admission.Limits := admissionLimitsFor defaultMaxIxeBytes)
+    (noInlineAddrs : List Ixon.Address := [])
+    (opts : FrontOptions := {}) : Except String Front := do
+  let env ← (Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let chosen ← (Src.AutoHints.resolveRoots env roots).mapError fun m => s!"cli: cli.root: {m}"
+  let acc ← (Src.KernelFront.accept env limits).mapError fun r =>
+    s!"ingress: kernel: {r.report}"
+  let () ← (Src.KernelFront.defaultModeCheck acc).mapError fun r =>
+    s!"ingress: mode-check: {r.report}"
+  let pins := Src.KernelFront.pinsOfTable acc.table
+  let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
+  let namedRoots := chosen.zipIdx.map fun ((a, n), i) => (a, some (n.getD s!"root{i}"))
+  let baseProposals := Src.AutoHints.discover env pins
+  let proposals :=
+    if opts.inlineAddrs.isEmpty then baseProposals
+    else appendInlineProposals baseProposals opts.inlineAddrs
+  let seedHints : Src.Hints := { roots := namedRoots, proposals }
+  let records ← (Src.Ingress.reach env (Src.Ingress.Seeds.of seedHints pins) opts.maxObjectBytes opts.maxSharing).mapError fun m =>
+    s!"ingress: decode: {m}"
+  let p ← (Src.Ingress.readConsts env records (namedRoots.map (·.1))).mapError fun m =>
+    s!"ingress: ingress: {m}"
+  let p := { p with known := { pins } }
+  let p := { p with known := Src.Pinned.known p }
+  let rd ← (Src.KernelFront.Reading.build acc p).mapError fun m =>
+    s!"ingress: faithful: {m}"
+  let groundedHints : Src.Hints :=
+    { roots := namedRoots, proposals := filterGroundedProposals pins proposals }
+  let input : Recheck.Input :=
+    { env, hints := groundedHints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
+  let fr ← frontOfInput input noInlineAddrs opts
+  validateFrontGrounded fr
+
+/-- Specification of `validateFrontGrounded` (`S1-06` + `S1-12`): preserves `fr`, establishes
+`Src.Table.validateGrounded` on the pre-annotation table, rules out `isOpaqueByValue` for every
+constant (and `c < fr.levels.src.size`), and forbids `.csimp`, `.array`, `.limb`, uncertified
+`.word`, and `.guess` entries on `fr.levels.src.table`. -/
+theorem validateFrontGrounded_spec {fr fr' : Front}
+    (h : validateFrontGrounded fr = .ok fr') :
+    fr' = fr ∧
+    (∃ table,
+      Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+    (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
+    (∀ c, fr.levels.src.table.guessOf c = none) := by
+  unfold validateFrontGrounded at h
+  obtain ⟨table, htabErr, h⟩ := except_bind_eq_ok h
+  obtain ⟨u1, hvgErr, h⟩ := except_bind_eq_ok h
+  cases u1
+  obtain ⟨u2, hnoOpErr, h⟩ := except_bind_eq_ok h
+  cases u2
+  have htab := except_mapError_eq_ok htabErr
+  have hvg := except_mapError_eq_ok hvgErr
+  have hnoOp := except_mapError_eq_ok hnoOpErr
+  have hnoOpAll : ∀ c, fr.levels.src.table.isOpaqueByValue c = false :=
+    Src.Table.validateNoOpaque_spec hnoOp
+  cases hresB : (fr.levels.src.table.resolve.toList.all fun (_, r) => groundedResolveOk r) with
+  | false =>
+    simp only [hresB, Bool.not_false, ↓reduceIte] at h
+    cases h
+  | true =>
+    simp only [hresB, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+    cases hguessB : fr.levels.src.table.guess.toList.isEmpty with
+    | false =>
+      simp only [hguessB, Bool.not_false, ↓reduceIte] at h
+      cases h
+    | true =>
+      simp only [hguessB, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
+      refine ⟨h.symm, ⟨table, htab, hvg⟩, fun c _ => hnoOpAll c, hnoOpAll, ?_, ?_⟩
+      · intro c r hr
+        exact List.all_eq_true.mp hresB (c, r) (Src.Table.natMap_mem_toList_of_get? hr)
+      · intro c
+        cases hg : fr.levels.src.table.guessOf c with
+        | none => rfl
+        | some g =>
+          have hmem := Src.Table.natMap_mem_toList_of_get? hg
+          rw [List.isEmpty_iff.mp hguessB] at hmem
+          cases hmem
+
+/-- Full specification of `Driver.frontGrounded` (`S1-06` + `S1-12`): preserves Ixon decoding,
+kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`), kernel
+reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
+(`Recheck.checkCanonicalRelevance`), `Recheck.runFir`, grounded table validation
+(`Src.Table.validateGrounded`), `∀ c < fr.levels.src.size, fr.levels.src.table.isOpaqueByValue c = false`,
+and absence of `.csimp`, `.array`, `.limb`, uncertified `.word`, and `.guess` entries. -/
+theorem frontGrounded_spec {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontGrounded bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels ∧
+    (∃ table,
+      Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+    (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
+    (∀ c, fr.levels.src.table.guessOf c = none) := by
+  unfold frontGrounded at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  split at h
+  · cases h
+  · obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+    obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+    cases u
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+    obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+    obtain ⟨fr0, hfr0, hval⟩ := except_bind_eq_ok h
+    obtain ⟨rfl, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩ := validateFrontGrounded_spec hval
+    obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec hfr0
+    refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩
+    · rw [hinp]; exact except_mapError_eq_ok hdec
+    · rw [hinp]; exact except_mapError_eq_ok hacc
+    · rw [hinp]; exact except_mapError_eq_ok hmode
+    · rw [hinp]; exact except_mapError_eq_ok hrd
+    · rw [hinp]
+
+/-- Any `Front` returned by `Driver.frontGrounded` formally satisfies `Recheck.runFir`. -/
+theorem frontGrounded_runFir {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontGrounded bytes equations roots noInlineAddrs limits opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontGrounded_spec h).2.2.2.2.2.2.1
+
+/-- Full specification of `Driver.frontAutoGrounded` (`S1-06` + `S1-12`): preserves Ixon decoding,
+kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`), kernel
+reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
+(`Recheck.checkCanonicalRelevance`), `Recheck.runFir`, grounded table validation
+(`Src.Table.validateGrounded`), `∀ c < fr.levels.src.size, fr.levels.src.table.isOpaqueByValue c = false`,
+and absence of `.csimp`, `.array`, `.limb`, uncertified `.word`, and `.guess` entries. -/
+theorem frontAutoGrounded_spec {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes = .ok fr.input.env ∧
+    Src.KernelFront.accept fr.input.env limits = .ok fr.input.kernel.acc ∧
+    Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+    Src.KernelFront.Reading.build fr.input.kernel.acc fr.input.program = .ok fr.input.kernel.rd ∧
+    fr.input.kernel.fe = Ix.Kernel.mkFEnv fr.input.kernel.acc.env ∧
+    Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels ∧
+    (∃ table,
+      Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+    (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+    (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
+    (∀ c, fr.levels.src.table.guessOf c = none) := by
+  unfold frontAutoGrounded at h
+  obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨acc, hacc, h⟩ := except_bind_eq_ok h
+  obtain ⟨u, hmode, h⟩ := except_bind_eq_ok h
+  cases u
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
+  obtain ⟨fr0, hfr0, hval⟩ := except_bind_eq_ok h
+  obtain ⟨rfl, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩ := validateFrontGrounded_spec hval
+  obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec hfr0
+  refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩
+  · rw [hinp]; exact except_mapError_eq_ok hdec
+  · rw [hinp]; exact except_mapError_eq_ok hacc
+  · rw [hinp]; exact except_mapError_eq_ok hmode
+  · rw [hinp]; exact except_mapError_eq_ok hrd
+  · rw [hinp]
+
+/-- Any `Front` returned by `Driver.frontAutoGrounded` formally satisfies `Recheck.runFir`. -/
+theorem frontAutoGrounded_runFir {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : FrontOptions} {fr : Front}
+    (h : frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr) :
+    Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
+  (frontAutoGrounded_spec h).2.2.2.2.2.2.1
 
 end DriverDischarge
 

@@ -37,12 +37,43 @@ declaration. -/
 def declaredCounts (src : Src.Program) : Option (List Nat) :=
   src.roots.mapM fun r => declaredParams src r.2
 
+/-- **The inputs the end-to-end theorems cover at middle-end work cap `cap`**:
+those of exactly the source root's declared count, and every input when the
+closures step left the certificate's middle-end program unchanged at budget
+`cap`. -/
+def CoveredAt (mid : Anf.Pipeline.Cert) (src : Src.Program) (lam : Lam.Program) (anf : Anf.Program)
+    (cap : Nat) (i : Nat × List Nat) : Prop :=
+  ExactDeclared src i ∨ Anf.Pipeline.run mid lam cap = .ok anf
+
 /-- **The inputs the end-to-end theorems cover**: those of exactly the source
 root's declared count, and every input when the closures step left the
-certificate's middle-end program unchanged. -/
+certificate's middle-end program unchanged at the default `Anf.maxBackWork`
+budget (`CoveredAt ... Anf.maxBackWork`). -/
 def Covered (mid : Anf.Pipeline.Cert) (src : Src.Program) (lam : Lam.Program) (anf : Anf.Program)
     (i : Nat × List Nat) : Prop :=
-  ExactDeclared src i ∨ Anf.Pipeline.run mid lam = .ok anf
+  CoveredAt mid src lam anf Anf.maxBackWork i
+
+/-- `Covered` agrees with `CoveredAt` whenever `cap = Anf.maxBackWork`. -/
+theorem Covered.toCoveredAt {mid : Anf.Pipeline.Cert} {src : Src.Program} {lam : Lam.Program}
+    {anf : Anf.Program} {cap : Nat} {i : Nat × List Nat}
+    (h : Covered mid src lam anf i) (hcap : cap = Anf.maxBackWork) :
+    CoveredAt mid src lam anf cap i := by
+  subst hcap
+  exact h
+
+/-- `CoveredAt` at `cap = Anf.maxBackWork` is `Covered`. -/
+theorem CoveredAt.toCovered {mid : Anf.Pipeline.Cert} {src : Src.Program} {lam : Lam.Program}
+    {anf : Anf.Program} {cap : Nat} {i : Nat × List Nat}
+    (h : CoveredAt mid src lam anf cap i) (hcap : cap = Anf.maxBackWork) :
+    Covered mid src lam anf i := by
+  subst hcap
+  exact h
+
+/-- Any `ExactDeclared` input is covered at every work cap `cap`. -/
+theorem CoveredAt.of_exact {mid : Anf.Pipeline.Cert} {src : Src.Program} {lam : Lam.Program}
+    {anf : Anf.Program} {cap : Nat} {i : Nat × List Nat} (h : ExactDeclared src i) :
+    CoveredAt mid src lam anf cap i :=
+  .inl h
 
 theorem declaredCounts_get : ∀ {roots : List (Ixon.Address × Src.CId)} {src : Src.Program}
     {decl : List Nat}, roots.mapM (fun r => declaredParams src r.2) = some decl →

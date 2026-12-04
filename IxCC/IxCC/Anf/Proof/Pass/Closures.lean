@@ -288,4 +288,172 @@ theorem closures_of_lower {decl : List Nat} {P : Program} {post : Option PostCer
     closures decl P post cap = .ok P :=
   closures_of_plain (by simp only [plain, Bool.and_eq_true]; exact ⟨Fir.Proof.lower_ok_firstOrder hl, hr⟩)
 
+/-! ## Root arity preservation through `closures` -/
+
+private theorem shrink_iter_ps (P0 : Program) (p : Shrink.Params) (gd : GDef) :
+    ∀ j, (Shrink.Proof.iter P0 p gd j).ps = gd.ps
+  | 0 => rfl
+  | j + 1 => by
+    simp only [Shrink.Proof.iter, Shrink.Proof.roundOr_ps, shrink_iter_ps P0 p gd j]
+
+private theorem postStep_root_arity (prm : Shrink.Params) (s : PostStep) (P Q : Program)
+    {cap idx n : Nat} (hw : P.WF) (h : s.run prm P cap = .ok Q)
+    (har : ∀ g, P.roots[idx]? = some g → P.arity? g = some n) :
+    Q.WF ∧ ∀ g, Q.roots[idx]? = some g → Q.arity? g = some n := by
+  cases s with
+  | shrink c =>
+    simp only [PostStep.run] at h
+    split at h
+    · obtain ⟨P1, hs, hc⟩ := Lam.ModesOk.bind_ok h
+      rw [checkGlobalNodes_ok hc]
+      obtain ⟨hroots, -, -, hQ⟩ := Shrink.Proof.run_global hs
+      refine ⟨(Shrink.Proof.run_refines hw hs).1, fun g hr => ?_⟩
+      rw [hroots] at hr
+      obtain ⟨gd, hg, hn⟩ := Option.map_eq_some_iff.1 (har g hr)
+      have hlt := hw.1 g gd hg
+      simp only [Program.arity?, hQ g, hlt, ↓reduceIte, hg, Option.map_some, GDef.arity,
+        shrink_iter_ps]
+      exact congrArg some hn
+    · cases h
+  | inline r =>
+    simp only [PostStep.run] at h
+    split at h
+    · obtain ⟨⟨P1, f⟩, hround, hc⟩ := Lam.ModesOk.bind_ok h
+      rw [checkGlobalNodes_ok hc]
+      obtain ⟨hroots, -, -, hQ⟩ := Inline.Proof.round_global hround
+      refine ⟨(Inline.Proof.round_refines hw hround).1, fun g hr => ?_⟩
+      rw [hroots] at hr
+      obtain ⟨gd, hg, hn⟩ := Option.map_eq_some_iff.1 (har g hr)
+      have hlt := hw.1 g gd hg
+      simp only [Program.arity?, hQ g, hlt, ↓reduceIte, hg, Option.map_some, GDef.arity,
+        (Inline.Proof.after_walked g gd).1]
+      exact congrArg some hn
+    · cases h
+  | prune =>
+    simp only [PostStep.run, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    refine ⟨(Prune.Proof.run_refines hw).1, fun g' hr' => ?_⟩
+    have hroots : (Prune.run P).roots = P.roots.map fun r => (Prune.Proof.renOf P).getD r r := by
+      rw [Prune.Proof.run_eq' P]
+    rw [hroots, List.getElem?_map, Option.map_eq_some_iff] at hr'
+    obtain ⟨g, hrg, rfl⟩ := hr'
+    obtain ⟨gd, hg, hn⟩ := Option.map_eq_some_iff.1 (har g hrg)
+    have hS := (Prune.Proof.run_seen hw.1).2 g (List.mem_of_getElem? hrg)
+    have hglob : (Prune.run P).global? ((Prune.Proof.renOf P).getD g g) =
+        some { gd with body := _ } :=
+      (Prune.Proof.setting hw.1 hw.2).glob g gd hS hg
+    simp only [Program.arity?, hglob, Option.map_some, GDef.arity]
+    exact congrArg some hn
+  | narrow c =>
+    simp only [PostStep.run] at h
+    rw [checkGlobalNodes_ok h]
+    rcases Defun.Narrow.Proof.run_spec (c := c) hw with heq | ⟨-, hw', S, hcl⟩
+    · rw [heq]; exact ⟨hw, har⟩
+    · refine ⟨hw', fun g hr => ?_⟩
+      rw [(Defun.Narrow.Proof.run_tables c P).2.2] at hr
+      obtain ⟨gd, hg, hn⟩ := Option.map_eq_some_iff.1 (har g hr)
+      have hSg : S g := hcl.roots g (List.mem_of_getElem? hr)
+      cases hdk : Walk.isDispatchKey gd.key with
+      | false =>
+        obtain ⟨gd', -, hQg, hps', -, -⟩ := hcl.nonDisp g gd hg hdk
+        simp only [Program.arity?, hQg, Option.map_some, GDef.arity, hps']
+        exact congrArg some hn
+      | true =>
+        obtain ⟨hQg, -⟩ := hcl.disp g gd hSg hg hdk
+        simp only [Program.arity?, hQg, Option.map_some, GDef.arity]
+        exact congrArg some hn
+  | deadParam =>
+    simp only [PostStep.run] at h
+    rw [checkGlobalNodes_ok h]
+    rcases DeadParam.Proof.run_spec hw with heq | ⟨hw', -, harEq, -, -⟩
+    · rw [heq]; exact ⟨hw, har⟩
+    · refine ⟨hw', fun g hr => ?_⟩
+      rw [DeadParam.Proof.run_roots P] at hr
+      have hp := har g hr
+      obtain ⟨gd, hg, -⟩ := Option.map_eq_some_iff.1 hp
+      rw [harEq g (hw.1 g gd hg)]
+      exact hp
+
+private theorem postSteps_root_arity (prm : Shrink.Params) {cap idx n : Nat} :
+    ∀ (steps : List PostStep) (P Q : Program),
+      P.WF →
+      steps.foldlM (fun Q s => s.run prm Q cap) P = .ok Q →
+      (∀ g, P.roots[idx]? = some g → P.arity? g = some n) →
+      Q.WF ∧ ∀ g, Q.roots[idx]? = some g → Q.arity? g = some n
+  | [], P, Q, hw, h, har => by
+    simp only [List.foldlM_nil, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    exact ⟨hw, har⟩
+  | s :: rest, P, Q, hw, h, har => by
+    simp only [List.foldlM_cons] at h
+    obtain ⟨P1, h1, h2⟩ := Lam.ModesOk.bind_ok h
+    obtain ⟨hw1, har1⟩ := postStep_root_arity prm s P P1 hw h1 har
+    exact postSteps_root_arity prm rest P1 Q hw1 h2 har1
+
+private theorem runPost_root_arity {pc : PostCert} {P Q : Program} {cap idx n : Nat}
+    (hw : P.WF) (h : runPost pc P cap = .ok Q)
+    (har : ∀ g, P.roots[idx]? = some g → P.arity? g = some n) :
+    ∀ g, Q.roots[idx]? = some g → Q.arity? g = some n := by
+  unfold runPost at h
+  cases hs : pc.steps with
+  | nil =>
+    rw [hs] at h
+    rw [checkGlobalNodes_ok h]
+    exact har
+  | cons s rest =>
+    rw [hs] at h
+    obtain ⟨P1, h1, h2⟩ := Lam.ModesOk.bind_ok h
+    split at h2
+    · rw [checkGlobalNodes_ok h2]
+      exact (postSteps_root_arity pc.shrink (s :: rest) P P1 hw h1 har).2
+    · cases h2
+
+/-- Every root of `closures decl pre post cap = .ok A` has declared arity `some n`
+whenever `decl[idx]? = some n` and `A.roots[idx]? = some g`. -/
+theorem closures_root_arity? {decl : List Nat} {pre A : Program} {post : Option PostCert} {cap : Nat}
+    (hw : pre.WF) (h : closures decl pre post cap = .ok A)
+    {idx n : Nat} {g : GlobalId} (hd : decl[idx]? = some n) (hr : A.roots[idx]? = some g) :
+    A.arity? g = some n := by
+  rcases closures_cases h with ⟨hp, rfl⟩ | ⟨E, Q8, pc, he, h8, hpost⟩
+  · simp only [plain, rootsAgree, Bool.and_eq_true, beq_iff_eq, List.all_eq_true] at hp
+    have hzip : (A.roots.zip decl)[idx]? = some (g, n) := by
+      rw [List.getElem?_zip_eq_some]
+      exact ⟨hr, hd⟩
+    exact hp.2.2 (g, n) (List.mem_of_getElem? hzip)
+  · have hwE := Entry.Proof.run_wf hw he
+    have harE : ∀ gE, E.roots[idx]? = some gE → E.arity? gE = some n := by
+      intro gE hrE
+      obtain ⟨r, n', -, hdn', hcase⟩ := Entry.Proof.run_root he hrE
+      rw [hd, Option.some.injEq] at hdn'
+      subst hdn'
+      rcases hcase with ⟨ha, rfl⟩ | hnew
+      · obtain ⟨gd0, hg0, hn⟩ := Option.map_eq_some_iff.1 ha
+        simp only [Program.arity?, Entry.Proof.run_global_old hw he hg0, Option.map_some,
+          GDef.arity]
+        exact congrArg some hn
+      · simp only [Program.arity?, hnew, Option.map_some, GDef.arity, Entry.entryDef,
+          List.length_replicate]
+    have hw8 := (Defun.Proof.step_correct hwE h8).1
+    have har8 : ∀ g8, Q8.roots[idx]? = some g8 → Q8.arity? g8 = some n := by
+      obtain ⟨X, hXP, hXQ, hX⟩ := Defun.Proof.run_valid hwE.1 (Defun.Proof.defun_run h8)
+      subst hXP hXQ
+      intro g8 hr8
+      rw [hX.roots] at hr8
+      obtain ⟨gd, hg, hn⟩ := Option.map_eq_some_iff.1 (harE g8 hr8)
+      obtain ⟨gd', hq, hps, -⟩ := hX.old g8 gd hg
+      simp only [Program.arity?, hq, Option.map_some, GDef.arity, hps]
+      exact congrArg some hn
+    exact runPost_root_arity hw8 hpost har8 g hr
+
+/-- Every root of `closures decl pre post cap = .ok A` takes its declared parameter count
+from `decl`. -/
+theorem closures_root_arity {decl : List Nat} {pre A : Program} {post : Option PostCert} {cap : Nat}
+    (hw : pre.WF) (h : closures decl pre post cap = .ok A)
+    {idx n : Nat} {g : GlobalId} (hd : decl[idx]? = some n) (hr : A.roots[idx]? = some g) :
+    ∀ gd, A.global? g = some gd → gd.ps.length = n := by
+  intro gd hg
+  have ha := closures_root_arity? hw h hd hr
+  simp only [Program.arity?, hg, Option.map_some, GDef.arity, Option.some.injEq] at ha
+  exact ha
+
 end IxCC.Anf.Pipeline.Proof
