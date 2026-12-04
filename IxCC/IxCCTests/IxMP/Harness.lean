@@ -72,8 +72,10 @@ structure FixtureSpec where
   name : String
   /-- The subject module (`<subject>.lean`); the `Nat` twin is `<subject>Nat.lean`. -/
   subject : String
-  /-- The GMP twin's C file. -/
-  gmpTwin : String
+  /-- The GMP twin's C file, if the fixture has one. -/
+  gmpTwin : Option String
+  /-- `ix compile` needs the package's modules (`--lake-dir` defaults to `IxCC/` then). -/
+  importsPackage : Bool := false
   ops : List OpSpec
 
 def FixtureSpec.natTwin (f : FixtureSpec) : String := f.subject ++ "Nat"
@@ -83,12 +85,30 @@ two random `n`-limb operands; `a - b` with a random `(n+1)`-limb `a` and `n`-lim
 def ixmpAdd : FixtureSpec where
   name := "ixmp-add"
   subject := "IxmpAdd"
-  gmpTwin := "ixmp_add_gmp.c"
+  gmpTwin := some "ixmp_add_gmp.c"
   ops := [
     { code := 0, name := "add", timeShape := fun n => (n, n, 0), mpn := some 100 },
     { code := 1, name := "sub", timeShape := fun n => (n + 1, n, 0), mpn := some 101 }]
 
-def fixtures : List FixtureSpec := [ixmpAdd]
+/-- `ixmp-word`: lane P's word layer `IxMP.Word`, each function applied to `n` pairs of full-range
+limbs (`IxmpWord.lean`, which imports `IxMP.Word`); per-limb figures are per word operation. -/
+def ixmpWord : FixtureSpec where
+  name := "ixmp-word"
+  subject := "IxmpWord"
+  gmpTwin := none
+  importsPackage := true
+  ops := [
+    { code := 0, name := "addCarryLo", timeShape := fun n => (n, n, 0) },
+    { code := 1, name := "addCarryOut", timeShape := fun n => (n, n, 0) },
+    { code := 2, name := "subBorrowLo", timeShape := fun n => (n, n, 0) },
+    { code := 3, name := "subBorrowOut", timeShape := fun n => (n, n, 0) },
+    { code := 4, name := "mulWideLo", timeShape := fun n => (n, n, 0) },
+    { code := 5, name := "mulWideHi", timeShape := fun n => (n, n, 0) },
+    { code := 6, name := "divWideQ", timeShape := fun n => (n, n, 0) },
+    { code := 7, name := "divWideR", timeShape := fun n => (n, n, 0) },
+    { code := 8, name := "clz", timeShape := fun n => (n, n, 0) }]
+
+def fixtures : List FixtureSpec := [ixmpAdd, ixmpWord]
 
 /-! ## Options -/
 
@@ -262,12 +282,15 @@ def paths (o : Opts) (f : FixtureSpec) : IO Paths := do
 /-! ## Build (I5 (b)) -/
 
 /-- `ix compile` of `entry`'s closure with its equations sidecar. -/
-def freeze (o : Opts) (p : Paths) (m : String) : IO Unit := do
+def freeze (o : Opts) (p : Paths) (m : String) (pkg : Bool := false) : IO Unit := do
   let ix ← toolPath o.ix
   let args := ["compile", "--no-build", "--consts", "entry", "--equations", "--word-equations",
     "--out", (p.out / s!"{m}.ixe").toString,
     "--equations-out", (p.out / s!"{m}.equations.json").toString, s!"{m}.lean"]
-  let (cmd, args) := match o.lakeDir with
+  let lakeDir := match o.lakeDir with
+    | some d => some d
+    | none => if pkg then some p.root.toString else none
+  let (cmd, args) := match lakeDir with
     | some d => ("lake", ["-d", d, "env", ix] ++ args)
     | none => (ix, args)
   let r ← exec cmd args (cwd := some p.dir)
@@ -365,7 +388,7 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let (commit, dirty) ← gitHead p
   say s!"== build {f.name} at {commit}{if dirty then " (with uncommitted changes)" else ""} into {p.out}"
   -- the subject, certified
-  freeze o p f.subject
+  freeze o p f.subject f.importsPackage
   let r ← ixccCompile o p f.subject p.subject certifiedMode
   IO.FS.writeFile (p.out / "subject.compile.log") (r.stdout ++ r.stderr)
   unless r.exitCode == 0 do
@@ -396,19 +419,24 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let cc ← envOr o.cc "BENCH_GCC"
   let inc ← envOr o.gmpInclude "BENCH_GMP_INCLUDE"
   let lib ← envOr o.gmpLib "BENCH_GMP_LIB"
-  let twin := (p.dir / f.gmpTwin).toString
   let mut gmp := "not built (no --cc/--gmp-include/--gmp-lib)"
   let mut gmpBwl := "not built (no --gmp-bwl)"
   let mut launch := "not built (no --cc)"
   if let some cc := cc then
     let ls ← exec cc ["-O2", "-o", p.launch.toString, (p.root / "benchmarks" / "comparisons" / "launch.c").toString] (env := hard)
     launch := if ls.exitCode == 0 then "built" else s!"failed: {firstLines ls.stderr 3}"
-    if let (some inc, some lib) := (inc, lib) then
-      let g ← exec cc ["-O2", s!"-I{inc}", s!"-L{lib}", s!"-Wl,-rpath,{lib}", "-o", p.gmp.toString, twin, "-lgmp"] (env := hard)
-      gmp := if g.exitCode == 0 then s!"built ({cc} -O2, {lib})" else s!"failed: {firstLines g.stderr 3}"
-    if let some bwl := o.gmpBwl then
-      let g ← exec cc ["-O2", s!"-I{bwl}/include", "-o", p.gmpBwl.toString, twin, s!"{bwl}/lib/libgmp.a"] (env := hard)
-      gmpBwl := if g.exitCode == 0 then s!"built ({cc} -O2, {bwl}/lib/libgmp.a)" else s!"failed: {firstLines g.stderr 3}"
+    match f.gmpTwin with
+    | none =>
+      gmp := "the fixture has no GMP twin"
+      gmpBwl := "the fixture has no GMP twin"
+    | some t =>
+      let twin := (p.dir / t).toString
+      if let (some inc, some lib) := (inc, lib) then
+        let g ← exec cc ["-O2", s!"-I{inc}", s!"-L{lib}", s!"-Wl,-rpath,{lib}", "-o", p.gmp.toString, twin, "-lgmp"] (env := hard)
+        gmp := if g.exitCode == 0 then s!"built ({cc} -O2, {lib})" else s!"failed: {firstLines g.stderr 3}"
+      if let some bwl := o.gmpBwl then
+        let g ← exec cc ["-O2", s!"-I{bwl}/include", "-o", p.gmpBwl.toString, twin, s!"{bwl}/lib/libgmp.a"] (env := hard)
+        gmpBwl := if g.exitCode == 0 then s!"built ({cc} -O2, {bwl}/lib/libgmp.a)" else s!"failed: {firstLines g.stderr 3}"
   say s!"gmp: {gmp}\ngmp-bwl: {gmpBwl}\nlaunch: {launch}"
   let ixcc ← toolPath o.ixcc
   let ix ← toolPath o.ix
@@ -801,7 +829,7 @@ def dump (o : Opts) (f : FixtureSpec) : IO Unit := do
   IO.FS.createDirAll (d / "xl")
   IO.FS.createDirAll (d / "lir")
   IO.FS.createDirAll (d / "fir")
-  unless ← (p.out / s!"{f.subject}.ixe").pathExists do freeze o p f.subject
+  unless ← (p.out / s!"{f.subject}.ixe").pathExists do freeze o p f.subject f.importsPackage
   let ixcc ← toolPath o.ixcc
   let r ← exec ixcc ["compile", (p.out / s!"{f.subject}.ixe").toString,
     "--equations", (p.out / s!"{f.subject}.equations.json").toString, "--root", "entry",
