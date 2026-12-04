@@ -71,9 +71,9 @@ def adviceEntryName (fName : String) (usesOpaque : Bool) : String :=
 
 /-! ## Certified `Fir.Code` Oversized-Literal Comparison Pre-Pass -/
 
-/-- Whether a `Fir.Shape` denotes a `< natLimit` (`< 2^56`) natural under `TypedRep`. -/
+/-- Whether the source shape itself guarantees a natural below `natLimit`. A bare `Nat`
+can use the arbitrary-precision limb representation after this folding pass. -/
 def isSmallNatShape : Shape → Bool
-  | .nat => true
   | .natLt b => b ≤ natLimit
   | .word .w8 => true
   | .word .w16 => true
