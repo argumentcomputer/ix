@@ -18,9 +18,7 @@ formally proved soundness theorems:
      of `CertiFri`'s `v6` binary pinned classical ROM and 64-bit QROM theorems;
    - Endpoint 1 `balanced` (`ep1Balanced*`) = `CertiFri.FriParams.compact400KBBalanced` (`rfl`);
    - Endpoint 1 `compact` (`ep1Compact*`) = `CertiFri.FriParams.ultraCompact400KBZk` (`rfl`);
-   - Endpoint 1 `fast` (`ep1Fast*`) = exact 8-ary `(lb=4, lfp=8, mla=3, q=62, cpow=0, qpow=24)`
-     fields (ready to pin `= CertiFri.FriParams.compact400KBFast := rfl` once the `CertiFRI` pin
-     advances to include `compact400KBFast`).
+   - Endpoint 1 `fast` (`ep1Fast*`) = `CertiFri.FriParams.compact400KBFast` (`rfl`).
 3. **Production-Key Shape-Ceiling Bridge (`IxVm2p23_*ShShape`)**: ties `InnerV6ShapeCeiling`
    definitionally (`rfl`) to `IxVm2p23_64ShShape` and `IxVm2p23_4096ShShape` in
    `Ix.Cert.Release05.SecurityAudit`, and provides the pure executable shape-ceiling checker
@@ -114,24 +112,13 @@ theorem ep1Compact_toCertiFriParams_eq :
 theorem ep1Compact_capHeight_eq :
     Aiur.ep1CompactCommitmentParameters.capHeight = 0 := rfl
 
-/-- Exact `CertiFri.FriParams` record for shipped Endpoint 1 `fast`
-(`OuterFriParams::COMPACT_400KB_FAST` / `AIUR_FAST_PARAMS`).
-Matches `CertiFri.FriParams.compact400KBFast` once the `CertiFRI` pin is bumped. -/
-def ep1FastCertiFriParams : CertiFri.FriParams where
-  logBlowup := 4
-  logFinalPolyLen := 8
-  maxLogArity := 3
-  numQueries := 62
-  commitPowBits := 0
-  queryPowBits := 24
-
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `fast` profile
-(`OuterFriParams::COMPACT_400KB_FAST` / `AIUR_FAST_PARAMS`) equals `ep1FastCertiFriParams`
-field-for-field (`logBlowup = 4`, `logFinalPolyLen = 8`, `maxLogArity = 3`, `numQueries = 62`,
-`commitPowBits = 0`, `queryPowBits = 24`). -/
+(`OuterFriParams::COMPACT_400KB_FAST` / `AIUR_FAST_PARAMS`) equals
+`CertiFri.FriParams.compact400KBFast` (`logBlowup = 4`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
+`numQueries = 62`, `commitPowBits = 0`, `queryPowBits = 24`). -/
 theorem ep1Fast_toCertiFriParams_eq :
     toCertiFriParams Aiur.ep1FastCommitmentParameters Aiur.ep1FastFriParameters =
-      ep1FastCertiFriParams := rfl
+      CertiFri.FriParams.compact400KBFast := rfl
 
 /-- Definitional equality (`rfl`): shipped Endpoint 1 `fast` `capHeight = 0`. -/
 theorem ep1Fast_capHeight_eq :

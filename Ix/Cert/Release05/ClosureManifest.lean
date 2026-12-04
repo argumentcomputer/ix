@@ -54,6 +54,18 @@ def roots : Array Lean.Name := #[
   ``CertiFri.P3.GoldilocksExt3.verifyBytesPinned_soundness_v6_553_keyed_133,
   ``CertiFri.P3.GoldilocksExt3.verifyBytesPinned_soundness_v6_553_keyed_133_bounded,
   ``CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_checked,
+  ``CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Balanced_keyed_133_bounded,
+  ``CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Fast_keyed_133_bounded,
+  ``CertiFri.P3.VerifyBytesPinnedMultiKeyed.verifyBytesPinned_soundness_ep1Compact_keyed_133_bounded,
+  ``CertiFri.Qrom.stdQro_classicalVerifier_recording_bound,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_uncond_checked,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_uncond_checked,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Fast_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Fast_uncond_checked,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Compact_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Compact_uncond_checked,
   ``CertiFri.P3.GoldilocksExt3.qrom64_verifyBatchTensorPinned_v6,
   ``CertiFri.P3.GoldilocksExt3.qrom64_verifyBatchTensorPinned_v6_checked,
   ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6,
@@ -67,7 +79,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-05-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (populated on first build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`). -/
-def pinnedDigest : String := "5152a1554cf081b5edda33f045767e7d21e6cd13a04c3fe2da25eec57b4a8dc7"
+def pinnedDigest : String := "b12beb263b3cbcdf87f21eee917e87368fc9d44ec4179f4235e419d7dae832bc"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
