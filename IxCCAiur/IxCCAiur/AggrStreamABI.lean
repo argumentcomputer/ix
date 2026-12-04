@@ -134,9 +134,8 @@ def attach (entry : Entry) (p : Generic.Program Nat) (source : Fir.Program) (i :
   let d ← layoutFor p root entry.slots.length
   (functions entry d root i).foldlM RecursiveEntry.install p
 
-def infer (entry : Entry) (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fir.FunId) :
-    Except String (Fir.Shape.ShapeCert × String) := do
-  let names ← Src.AutoHints.extractNamedMap env
+def inferWithNames (entry : Entry) (names : Std.HashMap String Ixon.Address) (src : Src.Program)
+    (p : Fir.Program) (root : Fir.FunId) : Except String (Fir.Shape.ShapeCert × String) := do
   let expected? := names[entry.rootName]?.bind src.lookup
   let actual? := do
     let target ← p.fun? root
@@ -144,8 +143,13 @@ def infer (entry : Entry) (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Progr
     pure cid
   unless expected?.isSome && actual? == expected? do
     throw s!"aggregation entry {entry.publicName} requires the source root {entry.rootName}"
-  let some seed := RecursiveEntry.seedFor env src p root entry.slots.length
+  let some seed := RecursiveEntry.seedForNames names src p root entry.slots.length
     | throw s!"aggregation step requires two digests followed by {entry.slots.length} byte streams"
   StructuredEntry.inferWithSeed src p seed
+
+def infer (entry : Entry) (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fir.FunId) :
+    Except String (Fir.Shape.ShapeCert × String) := do
+  let names ← Src.AutoHints.extractNamedMap env
+  inferWithNames entry names src p root
 
 end IxCC.AiurBackend.AggrStreamABI

@@ -3619,8 +3619,10 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (deadFieldErase : Bool := true)
     (constFold : Bool := true)
     (partialEvalTargeted : Bool := false)
-    (paramsEnv? : Option Ixon.V3.Env := none) (recursiveEnv? : Option Ixon.V3.Env := none)
-    (rangeEnv? : Option Ixon.V3.Env := none) (aggrEntry : AggrStreamABI.Entry := .rangeLeaf) : Except String TypedLoweredResult := do
+    (paramsNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (recursiveNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (rangeNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (aggrEntry : AggrStreamABI.Entry := .rangeLeaf) : Except String TypedLoweredResult := do
   let resolvedSched := resolveSchedule src P sched
   let feRes : FuelErase.FuelEraseResult :=
     if fuelErase then FuelErase.runFuelErase src P resolvedSched fuelEraseMin false
@@ -3637,19 +3639,19 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
   let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
-  let (cert0, shapeAccepted0, shapeDiag) ← match paramsEnv?, recursiveEnv?, rangeEnv? with
+  let (cert0, shapeAccepted0, shapeDiag) ← match paramsNames?, recursiveNames?, rangeNames? with
     | none, none, none => pure (TypedRep.inferCheckedShapesWithDiag src PBase)
-    | none, none, some env => do
+    | none, none, some names => do
       let some root := PBase.exports[i]? | throw s!"aggregation range entry export {i} is missing"
-      let (cert, diag) ← AggrStreamABI.infer aggrEntry env src PBase root
+      let (cert, diag) ← AggrStreamABI.inferWithNames aggrEntry names src PBase root
       pure (cert, true, diag)
-    | none, some env, none => do
+    | none, some names, none => do
       let some root := PBase.exports[i]? | throw s!"recursive entry export {i} is missing"
-      let (cert, diag) ← RecursiveEntry.infer env src PBase root
+      let (cert, diag) ← RecursiveEntry.inferWithNames names src PBase root
       pure (cert, true, diag)
-    | some env, none, none => do
+    | some names, none, none => do
       let some root := PBase.exports[i]? | throw s!"params-entry: missing export {i}"
-      let (cert, diag) ← ParamsEntryShape.infer env src PBase root
+      let (cert, diag) ← ParamsEntryShape.inferWithNames names src PBase root
       pure (cert, true, diag)
     | _, _, _ => throw "choose one structured entry ABI"
   let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
@@ -3660,9 +3662,9 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       if ok then (folded, true, true) else (PBase, shapeAccepted0, false)
     else
       (PBase, shapeAccepted0, false)
-  let structured := paramsEnv?.isSome || recursiveEnv?.isSome || rangeEnv?.isSome
+  let structured := paramsNames?.isSome || recursiveNames?.isSome || rangeNames?.isSome
   let PWorkLower := if structured then { PWork with exports := [] } else PWork
-  let paramsEntry? ← match paramsEnv? with
+  let paramsEntry? ← match paramsNames? with
     | none => pure none
     | some _ => do
       let some root := PWork.exports[i]? | throw s!"params-entry: missing export {i}"
@@ -3683,19 +3685,19 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (if structured then PWork.exports[i]?.map funName else none)
   let lowered ← match paramsEntry? with
     | none =>
-      if recursiveEnv?.isSome then do
+      if recursiveNames?.isSome then do
         let program ← RecursiveEntry.attach optimized.program PWork i
         pure { optimized with program }
-      else if rangeEnv?.isSome then do
+      else if rangeNames?.isSome then do
         let program ← AggrStreamABI.attach aggrEntry optimized.program PWork i
         pure { optimized with program }
       else pure optimized
     | some (desc, root) => ParamsEntryShape.install PWorkLower cert resolvedSched optimized desc i root
-  if rangeEnv?.isSome then
+  if rangeNames?.isSome then
     if let some name := compression.entryName then
       unless aggrEntry.aliasAllowed name do
         throw "a specialized aggregation step cannot use another aggregation entry's reserved name"
-  let entryName? := if rangeEnv?.isSome then
+  let entryName? := if rangeNames?.isSome then
     compression.entryName.orElse (fun _ => some aggrEntry.publicName)
     else compression.entryName
   let aliasSpec ← CompressionIntrinsics.aliasEntry lowered.program i
@@ -3746,8 +3748,19 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (partialEvalTargeted : Bool := false)
     (paramsEnv? : Option Ixon.V3.Env := none) (recursiveEnv? : Option Ixon.V3.Env := none)
     (rangeEnv? : Option Ixon.V3.Env := none) (aggrEntry : AggrStreamABI.Entry := .rangeLeaf) : Except String TypedLinked := do
+  let (paramsNames?, recursiveNames?, rangeNames?) ← match paramsEnv?, recursiveEnv?, rangeEnv? with
+    | none, none, none => pure (none, none, none)
+    | some env, none, none =>
+      pure (some ((Src.AutoHints.extractNamedMap env).toOption.getD {}), none, none)
+    | none, some env, none =>
+      pure (none, some ((Src.AutoHints.extractNamedMap env).toOption.getD {}), none)
+    | none, none, some env => do
+      let names ← Src.AutoHints.extractNamedMap env
+      pure (none, none, some names)
+    | _, _, _ => throw "choose one structured entry ABI"
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
-    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted paramsEnv? recursiveEnv? rangeEnv? aggrEntry
+    fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted
+    paramsNames? recursiveNames? rangeNames? aggrEntry
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]

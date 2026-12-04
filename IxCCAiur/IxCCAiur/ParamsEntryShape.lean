@@ -16,9 +16,8 @@ namespace IxCC.AiurBackend.ParamsEntryShape
 open Lower (Fn Ty funName entryName)
 open ParamsEntry (ParamsDesc)
 
-private def paramsSeed? (env : Ixon.V3.Env) (src : Src.Program)
+private def paramsSeedWithNames? (named : Std.HashMap String Ixon.Address) (src : Src.Program)
     (P : Fir.Program) (root : Fir.FunId) : Option Fir.Fun := do
-  let named ← (Src.AutoHints.extractNamedMap env).toOption
   let lookupCi (nm : String) (arity : Nat) : Option Fir.CtorInfo := do
     let addr ← named[nm]?
     let cid ← src.lookup addr
@@ -53,13 +52,22 @@ private def paramsSeed? (env : Ixon.V3.Env) (src : Src.Program)
     .tcall root (.var 10 :: List.replicate 8 StructuredEntry.u32FieldSeed)
   pure { key := .const 0 [], params := [(0, .tobj)], body := seedBody, vars := 11, joins := 0 }
 
-/-- Infer the selected root's parameter shapes, then discard the synthetic caller and recheck. -/
-def infer (env : Ixon.V3.Env) (src : Src.Program) (P : Fir.Program) (root : Fir.FunId) :
+/-- Infer the selected root's parameter shapes from a pre-extracted name map, then discard the
+synthetic caller and recheck. -/
+def inferWithNames (named : Std.HashMap String Ixon.Address) (src : Src.Program)
+    (P : Fir.Program) (root : Fir.FunId) :
     Except String (Fir.Shape.ShapeCert × String) := do
-  let some seed := paramsSeed? env src P root
+  let some seed := paramsSeedWithNames? named src P root
     | throw "params-entry: expected the VerifyParams constructors and source signature VerifyParams → Nat⁸ → Nat"
   let (cert, diag) ← StructuredEntry.inferWithSeed src P seed
   return (cert, s!"VerifyParams seed checked ({diag})")
+
+/-- Infer the selected root's parameter shapes, then discard the synthetic caller and recheck. -/
+def infer (env : Ixon.V3.Env) (src : Src.Program) (P : Fir.Program) (root : Fir.FunId) :
+    Except String (Fir.Shape.ShapeCert × String) :=
+  match (Src.AutoHints.extractNamedMap env).toOption with
+  | some named => inferWithNames named src P root
+  | none => throw "params-entry: expected the VerifyParams constructors and source signature VerifyParams → Nat⁸ → Nat"
 
 private def layoutSummary (cert : Fir.Shape.ShapeCert) (root : Fir.FunId) : String := Id.run do
   let sig := cert.fn root

@@ -131,9 +131,8 @@ def attach (p : Generic.Program Nat) (source : Fir.Program) (exportIndex : Nat) 
 
 /-- The synthetic caller constrains inference to the Lean constructors used for this ABI.
 It only supplies shape information and never appears in the compiled program. -/
-def seedFor (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fir.FunId)
-    (streamCount : Nat) : Option Fir.Fun := do
-  let names ← (Src.AutoHints.extractNamedMap env).toOption
+def seedForNames (names : Std.HashMap String Ixon.Address) (src : Src.Program) (p : Fir.Program)
+    (root : Fir.FunId) (streamCount : Nat) : Option Fir.Fun := do
   let lookupCtor (name : String) (arity : Nat) : Option Fir.CtorInfo := do
     let address ← names[name]?
     let cid ← src.lookup address
@@ -163,10 +162,21 @@ def seedFor (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fi
     .tcall root (.var 3 :: .var 3 :: List.replicate streamCount (.var 2))
   pure { key := .const 0 [], params := [(0, .tobj)], vars := 4, body }
 
-def infer (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fir.FunId) :
-    Except String (Fir.Shape.ShapeCert × String) := do
-  let some caller := seedFor env src p root 3
+def seedFor (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fir.FunId)
+    (streamCount : Nat) : Option Fir.Fun := do
+  let names ← (Src.AutoHints.extractNamedMap env).toOption
+  seedForNames names src p root streamCount
+
+def inferWithNames (names : Std.HashMap String Ixon.Address) (src : Src.Program) (p : Fir.Program)
+    (root : Fir.FunId) : Except String (Fir.Shape.ShapeCert × String) := do
+  let some caller := seedForNames names src p root 3
     | throw "recursive entry requires the two StarkWire digests and three StarkWire byte streams"
   StructuredEntry.inferWithSeed src p caller
+
+def infer (env : Ixon.V3.Env) (src : Src.Program) (p : Fir.Program) (root : Fir.FunId) :
+    Except String (Fir.Shape.ShapeCert × String) :=
+  match (Src.AutoHints.extractNamedMap env).toOption with
+  | some names => inferWithNames names src p root
+  | none => throw "recursive entry requires the two StarkWire digests and three StarkWire byte streams"
 
 end IxCC.AiurBackend.RecursiveEntry
