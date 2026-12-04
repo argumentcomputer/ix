@@ -1,5 +1,6 @@
 import IxMP.Spec.Word
 import IxMP.Spec.Limbs
+import IxMP.Spec.Arith
 
 /-!
 # The word layer (`IxMP.Word`)
@@ -115,7 +116,7 @@ theorem addCarry_spec (a b c : UInt64) :
   | rw [sel_lt_neg c1, sel_lt_pos c2]
   | rw [sel_lt_neg c1, sel_lt_neg c2]
   all_goals
-    simp only [hr, UInt64.toNat_add, UInt64.toNat_ofNat, UInt64.toNat_one, UInt64.toNat_zero]
+    simp only [UInt64.toNat_add, UInt64.toNat_ofNat]
     omega
 
 theorem addCarryOut_le_one (a b c : UInt64) : (addCarryOut a b c).toNat ≤ 1 := by
@@ -178,7 +179,7 @@ theorem subBorrow_spec (a b c : UInt64) :
   | rw [sel_lt_neg c1, sel_lt_pos c2]
   | rw [sel_lt_neg c1, sel_lt_neg c2]
   all_goals
-    simp only [hr, UInt64.toNat_add, UInt64.toNat_ofNat, UInt64.toNat_one, UInt64.toNat_zero]
+    simp only [UInt64.toNat_add, UInt64.toNat_ofNat]
     omega
 
 theorem subBorrowOut_toNat (a b c : UInt64) :
@@ -300,6 +301,20 @@ theorem mulWideHi_toNat (a b : UInt64) : (mulWideHi a b).toNat = a.toNat * b.toN
     hi32_toNat (hi32 (lo32 a * lo32 b) + lo32 (lo32 a * hi32 b) + lo32 (hi32 a * lo32 b)),
     e01, e10, hmid]
   omega
+
+/-- **The pin equation of `mulWideHi`** (lane W, stage W-a): its statement is written term for term
+as the compiler's word-entry check reads it (applied `Nat.*` constants, raw `nat_lit` sizes, the
+words as `UInt64.ofNat` of naturals), and `ix compile` finds it by this name. Do not restate it in
+notation: the match is syntactic. -/
+theorem mulWideHi_eqn (x y : Nat) : mulWideHi (UInt64.ofNat x) (UInt64.ofNat y) =
+    UInt64.ofNat (Nat.div (Nat.mul (Nat.mod x (nat_lit 18446744073709551616))
+      (Nat.mod y (nat_lit 18446744073709551616))) (nat_lit 18446744073709551616)) := by
+  show mulWideHi (UInt64.ofNat x) (UInt64.ofNat y) =
+    UInt64.ofNat (x % 2 ^ 64 * (y % 2 ^ 64) / 2 ^ 64)
+  apply UInt64.toNat_inj.mp
+  rw [mulWideHi_toNat, uint64_toNat_ofNat, uint64_toNat_ofNat, uint64_toNat_ofNat]
+  exact (Nat.mod_eq_of_lt (mul_div_base_lt (Nat.mod_lt _ (by decide))
+    (Nat.mod_lt _ (by decide)))).symm
 
 /-- **The 64 × 64 → 128 product**: low word plus high word times `2^64`. -/
 theorem mulWide_spec (a b : UInt64) :

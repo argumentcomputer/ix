@@ -1,8 +1,8 @@
 import IxMP
 
-/-! Exact axiom fences for IxMP's specification, word layer and bridges (170 theorems):
+/-! Exact axiom fences for IxMP's specification, word layer and bridges (171 theorems):
 `IxMP.Spec` (limb readings, the operation table, the result checks, limb arithmetic, the limb
-functions' meanings: 94), `IxMP.Word` (the limb functions: 40) and `IxMP.Bridge` (the compiler's
+functions' meanings: 94), `IxMP.Word` (the limb functions and the pin equation of `mulWideHi`: 41) and `IxMP.Bridge` (the compiler's
 readings, primitives and limb operations equal IxMP's: 36). Every theorem depends strictly on a
 subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` or
 `Lean.trustCompiler`, no other axiom. Expected messages are preserved verbatim. The structural
@@ -414,7 +414,7 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 /-- info: 'IxMP.Spec.mulWide_sem' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Spec.mulWide_sem
 
-/-! ### `IxMP.Word` (40 fences) -/
+/-! ### `IxMP.Word` (41 fences) -/
 
 /-- info: 'IxMP.Word.toNat_shr' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxMP.Word.toNat_shr
@@ -487,6 +487,9 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 
 /-- info: 'IxMP.Word.mulWideHi_toNat' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Word.mulWideHi_toNat
+
+/-- info: 'IxMP.Word.mulWideHi_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Word.mulWideHi_eqn
 
 /-- info: 'IxMP.Word.mulWide_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Word.mulWide_spec
