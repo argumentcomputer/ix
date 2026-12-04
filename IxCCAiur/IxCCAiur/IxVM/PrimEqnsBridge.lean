@@ -1,4 +1,5 @@
 import IxCCAiur.IxVM.ClaimVerify
+import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.Soundness
 import IxCK.Kernel.Binding.BitVecEqns
 import IxCK.Kernel.Rules.Inversion
@@ -323,6 +324,77 @@ theorem runCertifiedKernelTrie_facts (V : Type w) [SetTheory V]
       simp only [hc] at h
       cases h
       exact checkDeclsTrieFinalWithFinal_facts V hc
+
+/-- Trie well-formedness (`ctx.trie.WF`) and `ctx.prim = PrimEnable.none` extracted from
+`checkDeclsTrieFinalFromWithFinal`. -/
+theorem checkDeclsTrieFinalFromWithFinal_trieWF_and_prim (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {env₀ env : Env .anon} {plannedNew : List (ConstantInfo .anon)}
+    {ds : List (Declaration .anon)} {ctx : FinalEnv .anon}
+    (h0 : EnvModelT V .verified env₀)
+    (h : checkDeclsTrieFinalFromWithFinal fuel pre ev env₀ plannedNew ds = .ok (ctx, env)) :
+    ctx.trie.WF ∧ ctx.prim = PrimEnable.none := by
+  unfold checkDeclsTrieFinalFromWithFinal at h
+  dsimp only at h
+  by_cases hrcOk :
+      addedRecCtorsOkIdx (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length env₀.consts = true
+  case neg => simp [hrcOk] at h
+  simp only [hrcOk, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+  cases hl : checkDeclsTrieFinalLoop fuel pre ev
+      (mkFinalEnv (mkFinalTrieFrom env₀ plannedNew) env₀.consts.length,
+        env₀.consts.length, env₀) ds with
+  | error _ => simp only [hl] at h; exact nomatch h
+  | ok st =>
+    obtain ⟨ctx1, limit1, env1⟩ := st
+    simp only [hl] at h
+    split at h
+    · rename_i hlim
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj h)
+      have hlimEq : limit1 = env₀.consts.length + plannedNew.length :=
+        Nat.eq_of_beq_eq_true hlim
+      have hinv := mkFinalTrieFrom_inv env₀ plannedNew
+      have hag0 := mkFinalTrieFrom_agree env₀ plannedNew
+      have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+      have hrc0 : RecCtorsResolved env₀ :=
+        RecCtorsResolved.of_added hag0 RecCtorsResolved.empty (List.append_nil _).symm
+          (fun _ hk => nomatch hk) hrcOk
+      have hnlaEnd : NoLateAux (mkFinalTrieFrom env₀ plannedNew) limit1 :=
+        NoLateAux.of_bound (fun _ _ _ hf =>
+          hlimEq ▸ mkFinalTrieFrom_bound env₀ plannedNew hf)
+      obtain ⟨htrie', hprimEq, _, _, _, _, _, _, _⟩ :=
+        checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0 hrc0
+          (PrimEnableValid.none env₀) h0 hl
+      exact ⟨htrie'.symm ▸ mkFinalTrieFrom_wf env₀ plannedNew, hprimEq⟩
+    · exact nomatch h
+
+/-- Trie well-formedness (`ctx.trie.WF`) and `ctx.prim = PrimEnable.none` extracted from
+`checkDeclsTrieFinalWithFinal` starting at `Env.empty`. -/
+theorem checkDeclsTrieFinalWithFinal_trieWF_and_prim (V : Type w) [SetTheory V]
+    {fuel : Nat} {pre : Bool} {ev : Evidences .anon}
+    {planned : List (ConstantInfo .anon)} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : checkDeclsTrieFinalWithFinal fuel pre ev planned ds = .ok (ctx, env)) :
+    ctx.trie.WF ∧ ctx.prim = PrimEnable.none :=
+  checkDeclsTrieFinalFromWithFinal_trieWF_and_prim V EnvModelT.empty h
+
+/-- Trie well-formedness (`ctx.trie.WF`) and `ctx.prim = PrimEnable.none` extracted from
+`ClaimVerify.runCertifiedKernelTrie`. -/
+theorem runCertifiedKernelTrie_trieWF_and_prim (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
+    ctx.trie.WF ∧ ctx.prim = PrimEnable.none := by
+  unfold runCertifiedKernelTrie at h
+  cases hp : planDeclsFinalFrom pre KeyTrie.empty Env.empty ds with
+  | none => simp only [hp] at h; cases h
+  | some planned =>
+    simp only [hp] at h
+    cases hc : checkDeclsTrieFinalWithFinal claimKernelFuel pre ev planned ds with
+    | error _ => simp only [hc] at h; cases h
+    | ok res =>
+      simp only [hc] at h
+      cases h
+      exact checkDeclsTrieFinalWithFinal_trieWF_and_prim V hc
 
 /-! ## Section 2: `roleEqnsSpec?` 108/108 parity and `checkRoleEquationsPure` unpacking -/
 
@@ -3090,6 +3162,679 @@ theorem primEqnEnv_of_runCertifiedKernelTrie_checked (V : Type w) [SetTheory V]
     PrimEqnEnv env := by
   obtain ⟨_, hfa, hfind, hwf, _, hrc, hnop, hm, hprim⟩ := runCertifiedKernelTrie_facts V hrun
   exact primEqnEnv_of_checkRoleEquationsStrict hm hfa hfind hwf hrc hnop hprim hstr hallB hmin hchk
+
+/-! ## Section 7b: 108-Role Bound Coverage, `PrimEqnEnv → PrimEnableValid`, and `verifyBindingStore` Semantic Bridge -/
+
+private theorem strictAscBindings_length_le :
+    ∀ (minNext : Nat) (bs : List WRoleBinding),
+      strictAscBindings minNext bs = true →
+      bs.length ≤ 108 - minNext
+  | _, [], _ => Nat.zero_le _
+  | minNext, b :: rest, h => by
+    unfold strictAscBindings Nat.blt at h
+    simp only [Bool.and_eq_true] at h
+    have hle : minNext ≤ b.roleIdx := Nat.le_of_ble_eq_true h.1.1
+    have hlt : Nat.succ b.roleIdx ≤ 108 := Nat.le_of_ble_eq_true h.1.2
+    have ih := strictAscBindings_length_le (Nat.succ b.roleIdx) rest h.2
+    simp only [List.length_cons]
+    omega
+
+private theorem strictAscBindings_surj :
+    ∀ (minNext : Nat) (bs : List WRoleBinding),
+      strictAscBindings minNext bs = true →
+      bs.length = 108 - minNext →
+      ∀ k, minNext ≤ k → k < 108 → ∃ b ∈ bs, b.roleIdx = k
+  | minNext, [], _, hlen, k, hk1, hk2 => by
+    simp only [List.length_nil] at hlen
+    omega
+  | minNext, b :: rest, h, hlen, k, hk1, hk2 => by
+    unfold strictAscBindings Nat.blt at h
+    simp only [Bool.and_eq_true] at h
+    have hle : minNext ≤ b.roleIdx := Nat.le_of_ble_eq_true h.1.1
+    have hlt : Nat.succ b.roleIdx ≤ 108 := Nat.le_of_ble_eq_true h.1.2
+    have hrestLe := strictAscBindings_length_le (Nat.succ b.roleIdx) rest h.2
+    simp only [List.length_cons] at hlen
+    have hbEq : b.roleIdx = minNext := by omega
+    have hrestLen : rest.length = 108 - Nat.succ b.roleIdx := by omega
+    by_cases hk : k = b.roleIdx
+    · exact ⟨b, List.Mem.head rest, hk.symm⟩
+    · have hk' : Nat.succ b.roleIdx ≤ k := by omega
+      obtain ⟨b', hb', hidx⟩ :=
+        strictAscBindings_surj (Nat.succ b.roleIdx) rest h.2 hrestLen k hk' hk2
+      exact ⟨b', List.Mem.tail b hb', hidx⟩
+
+private theorem roleIdx_lt_108 (r : Role) : roleIdx r < 108 := by
+  cases r <;> decide
+
+/-- `allRolesBoundB rt = true` guarantees every one of the 108 kernel roles `0..107` is
+present in `rt.bound`. -/
+theorem allRolesBoundB_all_roles {rt : WRoleTable} (h : allRolesBoundB rt = true) :
+    ∀ r : Role, ∃ b ∈ rt.bound, b.roleIdx = roleIdx r := by
+  unfold allRolesBoundB at h
+  simp only [Bool.and_eq_true] at h
+  have hlen : rt.bound.length = 108 - 0 := Nat.eq_of_beq_eq_true h.1
+  intro r
+  exact strictAscBindings_surj 0 rt.bound h.2 hlen (roleIdx r)
+    (Nat.zero_le _) (roleIdx_lt_108 r)
+
+/-- `allRolesBoundB rt = true` directly discharges `AllEqnsBound rt`. -/
+theorem allEqnsBound_of_allRolesBoundB {rt : WRoleTable} (h : allRolesBoundB rt = true) :
+    AllEqnsBound rt :=
+  fun r _ => allRolesBoundB_all_roles h r
+
+private theorem intLitExpr_eq (x : Int) :
+    Ix.Kernel.intLitExpr (md := .anon) x = Ix.Kernel.Binding.intLitExpr x := by
+  cases x <;> rfl
+
+/-- Convert `Ix.Kernel.Binding.PrimEqnEnv env` directly to `Ix.Kernel.IntPrimEqns env`. -/
+theorem intPrimEqns_of_primEqnEnv {env : Env .anon} (h : PrimEqnEnv env) :
+    Ix.Kernel.IntPrimEqns env where
+  intNeg := fun d x _ => by rw [intLitExpr_eq x, intLitExpr_eq (-x)]; exact h.intNeg d x
+  intNatAbs := fun d x _ => by rw [intLitExpr_eq x]; exact h.intNatAbs d x
+  intAdd := fun d x y _ => by
+    rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x + y)]; exact h.intAdd d x y
+  intSub := fun d x y _ => by
+    rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x - y)]; exact h.intSub d x y
+  intMul := fun d x y _ => by
+    rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x * y)]; exact h.intMul d x y
+  intEdiv := fun d x y _ => by
+    rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x.ediv y)]; exact h.intEdiv d x y
+  intEmod := fun d x y _ => by
+    rw [intLitExpr_eq x, intLitExpr_eq y, intLitExpr_eq (x.emod y)]; exact h.intEmod d x y
+  intPow := fun d x n hn _ => by
+    rw [intLitExpr_eq x, intLitExpr_eq (x ^ n)]
+    exact h.intPow d x n (Nat.le_trans hn (by decide))
+  intBmod := fun d x m _ => by
+    rw [intLitExpr_eq x, intLitExpr_eq (x.bmod m)]; exact h.intBmod d x m
+  intBdiv := fun d x m _ => by
+    rw [intLitExpr_eq x, intLitExpr_eq (x.bdiv m)]; exact h.intBdiv d x m
+
+/-- Convert `Ix.Kernel.Binding.PrimEqnEnv env` directly to `Ix.Kernel.BitVecPrimEqns env`. -/
+theorem bitVecPrimEqns_of_primEqnEnv {env : Env .anon} (h : PrimEqnEnv env) :
+    Ix.Kernel.BitVecPrimEqns env where
+  bitVecToNat := fun d w n hw _ => h.bitVecToNat d w n (Nat.le_trans hw (by decide))
+  bitVecUlt := fun d w n₁ n₂ hw _ => h.bitVecUlt d w n₁ n₂ (Nat.le_trans hw (by decide))
+
+/-- Convert `Ix.Kernel.Binding.PrimEqnEnv env` directly to `Ix.Kernel.StrPrimEqns env`. -/
+theorem strPrimEqns_of_primEqnEnv {env : Env .anon} (h : PrimEqnEnv env) :
+    Ix.Kernel.StrPrimEqns env where
+  charUtf8Size := fun d c _ => h.charUtf8Size d c
+  strUtf8ByteSize := fun d s _ => h.strUtf8ByteSize d s
+  strBack := fun d s _ => h.strBack d s
+  strToByteArrayEmpty := fun d _ => h.strToByteArrayEmpty d
+  strDecEqRefl := fun d s _ => h.strDecEqRefl d s
+  strAppend := fun d s₁ s₂ _ => h.strAppend d s₁ s₂
+
+/-- `Ix.Kernel.Binding.PrimEqnEnv env` discharges `Ix.Kernel.PrimEnableValid p env` for every
+`PrimEnable` configuration `p`. -/
+theorem primEnableValid_of_primEqnEnv {env : Env .anon} (h : PrimEqnEnv env) (p : PrimEnable) :
+    PrimEnableValid p env :=
+  ⟨fun _ => intPrimEqns_of_primEqnEnv h,
+   fun _ => bitVecPrimEqns_of_primEqnEnv h,
+   fun _ => strPrimEqns_of_primEqnEnv h⟩
+
+/-- Monotonicity across environment extensions: any environment `env'` extending a
+`PrimEqnEnv`-validated binding environment `env` satisfies `PrimEnableValid p env'`. -/
+theorem primEnableValid_of_primEqnEnv_weaken {env env' : Env .anon}
+    (h : PrimEqnEnv env) (hext : EnvExt env env') (p : PrimEnable) :
+    PrimEnableValid p env' :=
+  primEnableValid_of_primEqnEnv (h.weaken hext) p
+
+private theorem outerLamPwOkFO_eq (e : KExpr) (ℓ : KLevel) :
+    outerLamPwOkFO e ℓ = outerLamPwOk e ℓ := by
+  cases e <;> simp [outerLamPwOkFO, outerLamPwOk, pwEqFO_eq]
+
+private theorem checkOneRoleEqDefeqStrict_of_FO {ctx : FinalEnv .anon}
+    {params : List LevelParam} {eq : Equation .anon}
+    (h : checkOneRoleEqDefeqStrictFO ctx params eq = true) :
+    checkOneRoleEqDefeqStrict ctx params eq = true := by
+  unfold checkOneRoleEqDefeqStrictFO at h
+  unfold checkOneRoleEqDefeqStrict
+  cases h0 : eq.hyps with
+  | cons _ _ => rw [h0] at h; exact nomatch h
+  | nil =>
+    rw [h0] at h; dsimp only at h ⊢
+    cases h1 : guardClosedExpr ctx params (closeRoleTelescopePure true eq.vars eq.lhs) with
+    | false => rw [h1] at h; exact nomatch h
+    | true =>
+      rw [h1] at h; dsimp only at h ⊢
+      cases h2 : guardClosedExpr ctx params (closeRoleTelescopePure true eq.vars eq.rhs) with
+      | false => rw [h2] at h; exact nomatch h
+      | true =>
+        rw [h2] at h; dsimp only at h ⊢
+        cases h3 : annotateFinal claimKernelFuel ctx false 0
+            (closeRoleTelescopePure true eq.vars eq.lhs) with
+        | error _ => rw [h3] at h; exact nomatch h
+        | ok lA =>
+          rw [h3] at h; dsimp only at h ⊢
+          cases h4 : annotateFinal claimKernelFuel ctx false 0
+              (closeRoleTelescopePure true eq.vars eq.rhs) with
+          | error _ => rw [h4] at h; exact nomatch h
+          | ok rA =>
+            rw [h4] at h; dsimp only at h ⊢
+            cases h5 : inferFinal claimKernelFuel ctx 0 lA with
+            | error _ => rw [h5] at h; exact nomatch h
+            | ok lTy =>
+              rw [h5] at h; dsimp only at h ⊢
+              cases h6 : inferFinal claimKernelFuel ctx 0 rA with
+              | error _ => rw [h6] at h; exact nomatch h
+              | ok rTy =>
+                rw [h6] at h; dsimp only at h ⊢
+                cases h7 : isDefEqFinal claimKernelFuel ctx 0 lTy rTy with
+                | error _ => rw [h7] at h; exact nomatch h
+                | ok eqTy =>
+                  rw [h7] at h
+                  cases eqTy with
+                  | false => exact nomatch h
+                  | true =>
+                    dsimp only at h ⊢
+                    cases h8 : isDefEqFinal claimKernelFuel ctx 0 lA rA with
+                    | error _ => rw [h8] at h; exact nomatch h
+                    | ok eqVal =>
+                      rw [h8] at h
+                      cases eqVal with
+                      | false => exact nomatch h
+                      | true =>
+                        dsimp only at h ⊢
+                        cases hv : eq.vars with
+                        | nil => rw [hv] at h
+                        | cons _ _ =>
+                          rw [hv] at h; dsimp only at h ⊢
+                          simpa only [outerLamPwOkFO_eq] using h
+
+private theorem checkOneRoleEqProofDirect_of_FO {ctx : FinalEnv .anon}
+    {levels : Nat} {params : List LevelParam} {stmtA : KExpr}
+    {k : Key .anon} {val : KExpr}
+    (h : checkOneRoleEqProofDirectFO ctx levels params stmtA k val = true) :
+    checkOneRoleEqProofDirect ctx levels params stmtA k val = true := by
+  unfold checkOneRoleEqProofDirectFO at h
+  unfold checkOneRoleEqProofDirect
+  cases h1 : proofEvidenceConstVal? (finalFind? ctx.trie k) with
+  | none => rw [h1] at h; exact nomatch h
+  | some cv =>
+    rw [h1] at h; dsimp only at h ⊢
+    cases h2 : Nat.beq cv.levelParams.length levels with
+    | false => rw [h2] at h; exact nomatch h
+    | true =>
+      rw [h2] at h; dsimp only at h ⊢
+      cases h3 : annotateFinal claimKernelFuel ctx false 0
+          (exprInstLevelParamsFO cv.levelParams (levelParamsAsLevels params) val) with
+      | error _ => rw [h3] at h; exact nomatch h
+      | ok valA =>
+        rw [h3] at h; dsimp only at h ⊢
+        cases h4 : inferFinal claimKernelFuel ctx 0 valA with
+        | error _ => rw [h4] at h; exact nomatch h
+        | ok _ =>
+          rw [h4] at h; dsimp only at h ⊢
+          cases h5 : isDefEqFinal claimKernelFuel ctx 0
+              (exprInstLevelParamsFO cv.levelParams (levelParamsAsLevels params) cv.type) stmtA with
+          | error _ => rw [h5] at h; exact nomatch h
+          | ok eqTy =>
+            rw [h5] at h
+            cases eqTy with
+            | false => exact nomatch h
+            | true => rfl
+
+private theorem checkOneRoleEqPureStrict_of_FO {ctx : FinalEnv .anon}
+    {levels : Nat} {eq : Equation .anon} {ev : Evidence (Key .anon × KExpr)}
+    (h : checkOneRoleEqPureStrictFO ctx levels eq ev = true) :
+    checkOneRoleEqPureStrict ctx levels eq ev = true := by
+  unfold checkOneRoleEqPureStrictFO at h
+  unfold checkOneRoleEqPureStrict
+  dsimp only at h ⊢
+  cases h1 : guardClosedExpr ctx (levelParamsRange levels)
+      (closeRoleTelescopePure false (listAppendExpr eq.vars eq.hyps)
+        (.app (.app (.app (.const eqName [eq.level]) eq.carrier) eq.lhs) eq.rhs)) with
+  | false => rw [h1] at h; exact nomatch h
+  | true =>
+    rw [h1] at h; dsimp only at h ⊢
+    cases h2 : annotateFinal claimKernelFuel ctx false 0
+        (closeRoleTelescopePure false (listAppendExpr eq.vars eq.hyps)
+          (.app (.app (.app (.const eqName [eq.level]) eq.carrier) eq.lhs) eq.rhs)) with
+    | error _ => rw [h2] at h; exact nomatch h
+    | ok stmtA =>
+      rw [h2] at h; dsimp only at h ⊢
+      cases h3 : inferFinal claimKernelFuel ctx 0 stmtA with
+      | error _ => rw [h3] at h; exact nomatch h
+      | ok sTy =>
+        rw [h3] at h; dsimp only at h ⊢
+        cases h4 : ensureSortFinal claimKernelFuel ctx 0 sTy with
+        | error _ => rw [h4] at h; exact nomatch h
+        | ok _ =>
+          rw [h4] at h; dsimp only at h ⊢
+          cases ev with
+          | defeq => exact checkOneRoleEqDefeqStrict_of_FO h
+          | proof p => exact checkOneRoleEqProofDirect_of_FO h
+
+private theorem checkEqEvPairsStrict_of_FO {ctx : FinalEnv .anon} {levels : Nat} :
+    ∀ {eqs : List (Equation .anon)} {evs : List (Evidence (Key .anon × KExpr))},
+      checkEqEvPairsStrictFO ctx levels eqs evs = true →
+      checkEqEvPairsStrict ctx levels eqs evs = true
+  | [], [], _ => rfl
+  | [], _ :: _, h => nomatch h
+  | _ :: _, [], h => nomatch h
+  | eq :: eqs', e :: es', h => by
+    unfold checkEqEvPairsStrictFO at h
+    unfold checkEqEvPairsStrict
+    dsimp only at h ⊢
+    cases h1 : checkOneRoleEqPureStrictFO ctx levels eq e with
+    | false => rw [h1] at h; exact nomatch h
+    | true =>
+      rw [h1] at h; dsimp only at h
+      rw [checkOneRoleEqPureStrict_of_FO h1]
+      exact checkEqEvPairsStrict_of_FO h
+
+private theorem checkRoleEquationsAuxStrict_of_FO {ctx : FinalEnv .anon} {evs : Evidences .anon} :
+    ∀ {bs : List WRoleBinding},
+      checkRoleEquationsAuxStrictFO ctx evs bs = true →
+      checkRoleEquationsAuxStrict ctx evs bs = true
+  | [], _ => rfl
+  | b :: rest, h => by
+    unfold checkRoleEquationsAuxStrictFO at h
+    unfold checkRoleEquationsAuxStrict
+    dsimp only at h ⊢
+    cases hr : roleOfIdx? b.roleIdx with
+    | none => rw [hr] at h; exact nomatch h
+    | some r =>
+      rw [hr] at h; dsimp only at h ⊢
+      cases hs : roleEqnsSpec? b.roleIdx with
+      | none =>
+        rw [hs] at h; dsimp only at h ⊢
+        exact checkRoleEquationsAuxStrict_of_FO h
+      | some p =>
+        rw [hs] at h; dsimp only at h ⊢
+        cases hp : checkEqEvPairsStrictFO ctx p.1 p.2 (evidencesOfFO r evs) with
+        | false => rw [hp] at h; exact nomatch h
+        | true =>
+          rw [hp] at h; dsimp only at h
+          rw [checkEqEvPairsStrict_of_FO hp]
+          exact checkRoleEquationsAuxStrict_of_FO h
+
+/-- The first-order `ClaimVerify.checkRoleEquationsStrictFO` enforced by `verifyBindingStore`
+implies `PrimEqnsBridge.checkRoleEquationsStrict`. -/
+theorem checkRoleEquationsStrict_of_FO {ctx : FinalEnv .anon} {rt : WRoleTable}
+    {evs : Evidences .anon}
+    (h : checkRoleEquationsStrictFO ctx rt evs = true) :
+    checkRoleEquationsStrict ctx rt evs = true :=
+  checkRoleEquationsAuxStrict_of_FO h
+
+private theorem checkNatOpCodFinalFO_eq (ctx : FinalEnv .anon) (c : KKey) (e : KExpr) :
+    checkNatOpCodFinalFO ctx c e = checkNatOpCodFinal ctx c e := by
+  unfold checkNatOpCodFinalFO checkNatOpCodFinal
+  have hcond : (keyEqFO c natBeqName || keyEqFO c natBleName) =
+      (c = natBeqName || c = natBleName) := by
+    simp only [keyEqFO_eq]
+    by_cases h1 : c = natBeqName <;> by_cases h2 : c = natBleName <;> simp [h1, h2]
+  rw [hcond]
+  by_cases hcb : (c = natBeqName || c = natBleName) = true
+  · rw [hcb]
+    simp only [↓reduceIte, isConstNilFO_eq]
+    cases finalFind? ctx.trie boolName with
+    | none => rfl
+    | some ci =>
+      cases hlp : ci.toConstantVal.levelParams with
+      | nil => simp only [hlp, List.isEmpty_nil, Bool.true_and, isSortOneFO_eq]
+      | cons _ _ => simp only [hlp, List.isEmpty_cons, Bool.false_and]
+  · have hcbF : (c = natBeqName || c = natBleName) = false := Bool.eq_false_iff.mpr hcb
+    rw [hcbF]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    exact isConstNilFO_eq natName e
+
+private theorem checkNatOpTyPinnedFinalFO_eq (ctx : FinalEnv .anon) (c : KKey) (ty : KExpr) :
+    checkNatOpTyPinnedFinalFO ctx c ty = checkNatOpTyPinnedFinal ctx c ty := by
+  unfold checkNatOpTyPinnedFinalFO checkNatOpTyPinnedFinal
+  by_cases hp : c = natPredName
+  · have hkey : keyEqFO c natPredName = true := by rw [keyEqFO_eq]; exact beq_iff_eq.mpr hp
+    rw [hkey, ite_eq_left hp]
+    cases ty with
+    | forallE _ body _ => simp only [isConstNilFO_eq, checkNatOpCodFinalFO_eq]
+    | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+  · have hkey : keyEqFO c natPredName = false := by rw [keyEqFO_eq]; exact beq_false_of_ne hp
+    rw [hkey, ite_eq_right hp]
+    cases ty with
+    | forallE _ inner _ =>
+      cases inner with
+      | forallE _ body _ =>
+        simp only [isConstNilFO_eq, checkNatOpCodFinalFO_eq, Bool.and_assoc]
+      | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ =>
+        simp only [Bool.and_false]
+    | bvar _ | fvar _ _ | sort _ | const _ _ | app _ _ | lam _ _ _ | letE _ _ _ _ | lit _ | proj _ _ _ => rfl
+
+private theorem checkNatOpStoredOkFinalFO_eq (ctx : FinalEnv .anon) (n : KKey) :
+    checkNatOpStoredOkFinalFO ctx n = checkNatOpStoredOkFinal ctx n := by
+  unfold checkNatOpStoredOkFinalFO checkNatOpStoredOkFinal
+  cases finalFind? ctx.trie n with
+  | none => rfl
+  | some ci =>
+    cases ci with
+    | defnInfo cv _ _ =>
+      cases hlp : cv.levelParams with
+      | nil => simp only [hlp, List.isEmpty_nil, Bool.true_and, checkNatOpTyPinnedFinalFO_eq]
+      | cons _ _ => simp only [hlp, List.isEmpty_cons, Bool.false_and]
+    | axiomInfo _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ => rfl
+
+private theorem checkAllNatOpsStoredOkFO_sound {ctx : FinalEnv .anon}
+    (h : checkAllNatOpsStoredOkFO ctx = true) :
+    checkNatOpStoredOkFinal ctx natPredName = true ∧
+    Rules.natBinOpNames.all (checkNatOpStoredOkFinal ctx) = true := by
+  unfold checkAllNatOpsStoredOkFO at h
+  simp only [checkNatOpStoredOkFinalFO_eq, Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hPred, hAdd⟩, hSub⟩, hMul⟩, hPow⟩, hBeq⟩, hBle⟩, hDiv⟩, hMod⟩, hGcd⟩,
+    hLand⟩, hLor⟩, hXor⟩, hShl⟩, hShr⟩ := h
+  refine ⟨hPred, ?_⟩
+  simp only [Rules.natBinOpNames, natDivModNames, List.cons_append, List.nil_append,
+    List.all_cons, List.all_nil, Bool.and_true, Bool.and_eq_true]
+  exact ⟨hAdd, hSub, hMul, hPow, hBeq, hBle, hDiv, hMod, hGcd, hLand, hLor, hXor, hShl, hShr⟩
+
+private theorem checkBoolCtorsTypedFinalFO_eq (ctx : FinalEnv .anon) :
+    checkBoolCtorsTypedFinalFO ctx = checkBoolCtorsTypedFinal ctx := by
+  unfold checkBoolCtorsTypedFinalFO checkBoolCtorsTypedFinal
+  congr 1
+  · cases finalFind? ctx.trie boolTrueName with
+    | none => rfl
+    | some ci => exact isConstNilFO_eq boolName ci.toConstantVal.type
+  · cases finalFind? ctx.trie boolFalseName with
+    | none => rfl
+    | some ci => exact isConstNilFO_eq boolName ci.toConstantVal.type
+
+private theorem checkIffPinnedFinalFO_eq (ctx : FinalEnv .anon) :
+    checkIffPinnedFinalFO ctx = checkIffPinnedFinal ctx := by
+  unfold checkIffPinnedFinalFO checkIffPinnedFinal
+  congr 1
+  · congr 1
+    · cases finalFind? ctx.trie iffName with
+      | none => rfl
+      | some ci =>
+        cases ci with
+        | indInfo cvI _ => exact constantValMatchesPinFO_eq cvI iffA.toConstantVal
+        | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ => rfl
+    · cases finalFind? ctx.trie iffIntroName with
+      | none => rfl
+      | some ci =>
+        cases ci with
+        | ctorInfo cvIi _ _ => simp only [constantValMatchesPinFO_eq]
+        | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ | projInfo _ => rfl
+  · cases finalFind? ctx.trie iffRecName with
+    | none => rfl
+    | some ci =>
+      cases ci with
+      | recInfo cvIr _ _ _ => simp only [constantValMatchesPinFO_eq]
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ => rfl
+
+private theorem checkNonemptyPinnedFinalFO_eq (ctx : FinalEnv .anon) :
+    checkNonemptyPinnedFinalFO ctx = checkNonemptyPinnedFinal ctx := by
+  unfold checkNonemptyPinnedFinalFO checkNonemptyPinnedFinal
+  congr 1
+  · congr 1
+    · cases finalFind? ctx.trie nonemptyName with
+      | none => rfl
+      | some ci =>
+        cases ci with
+        | indInfo cvN _ => exact constantValMatchesPinFO_eq cvN nonemptyA.toConstantVal
+        | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | ctorInfo _ _ _ | recInfo _ _ _ _ | projInfo _ => rfl
+    · cases finalFind? ctx.trie nonemptyIntroName with
+      | none => rfl
+      | some ci =>
+        cases ci with
+        | ctorInfo cvNi _ _ => simp only [constantValMatchesPinFO_eq]
+        | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | recInfo _ _ _ _ | projInfo _ => rfl
+  · cases finalFind? ctx.trie nonemptyRecName with
+    | none => rfl
+    | some ci =>
+      cases ci with
+      | recInfo cvNr _ _ _ => simp only [constantValMatchesPinFO_eq]
+      | axiomInfo _ | defnInfo _ _ _ | thmInfo _ _ | indInfo _ _ | ctorInfo _ _ _ | projInfo _ => rfl
+
+private theorem roleExactTySpec?_eq (r : Role) :
+    (59 ≤ roleIdx r ∧ roleIdx r < 103) →
+    roleExactTySpec? (roleIdx r) =
+      match roleSpecLevels r, roleTypeExact r with
+      | some lv, some T₀ => some (lv, T₀)
+      | _, _ => none := by
+  cases r <;> intro h <;> first | rfl | (exfalso; revert h; decide)
+
+private theorem bindingRoleCheckRoles_idx_bounds (r : Role)
+    (hr : r ∈ bindingRoleCheckRoles) :
+    59 ≤ roleIdx r ∧ roleIdx r < 103 := by
+  have hall : bindingRoleCheckRoles.all
+      (fun ro => decide (59 ≤ roleIdx ro ∧ roleIdx ro < 103)) = true := by decide
+  exact of_decide_eq_true (List.all_eq_true.mp hall r hr)
+
+private theorem checkBindingRoleExactTysLoopFO_mem {ctx : FinalEnv .anon} :
+    ∀ (start n idx : Nat),
+      checkBindingRoleExactTysLoopFO ctx start n = true →
+      start ≤ idx → idx < start + n →
+      checkRoleExactTyFinalFO ctx idx = true
+  | _, 0, _, _, hlo, hhi => by omega
+  | start, n + 1, idx, h, hlo, hhi => by
+    unfold checkBindingRoleExactTysLoopFO at h
+    cases hc : checkRoleExactTyFinalFO ctx start with
+    | false => rw [hc] at h; exact nomatch h
+    | true =>
+      rw [hc] at h; dsimp only at h
+      by_cases heq : idx = start
+      · rw [heq]; exact hc
+      · exact checkBindingRoleExactTysLoopFO_mem (Nat.succ start) n idx h (by omega) (by omega)
+
+private theorem checkRoleExactTyFinal_of_FO {ctx : FinalEnv .anon} {r : Role}
+    (hb : 59 ≤ roleIdx r ∧ roleIdx r < 103)
+    (h : checkRoleExactTyFinalFO ctx (roleIdx r) = true) :
+    checkRoleExactTyFinal ctx r = true := by
+  unfold checkRoleExactTyFinalFO at h
+  rw [roleOfIdx?_roleIdx r, roleExactTySpec?_eq r hb] at h
+  dsimp only at h
+  unfold checkRoleExactTyFinal
+  cases hlv : roleSpecLevels r with
+  | none => rw [hlv] at h; exact nomatch h
+  | some lv =>
+    cases hrt : roleTypeExact r with
+    | none => rw [hlv, hrt] at h; exact nomatch h
+    | some T₀ =>
+      rw [hlv, hrt] at h
+      dsimp only at h
+      cases hf : finalFind? ctx.trie (.role r) with
+      | none => rw [hf] at h; exact nomatch h
+      | some ci =>
+        rw [hf] at h
+        dsimp only at h ⊢
+        cases hg : (Nat.beq ci.toConstantVal.levelParams.length lv && constsResolveFinal ctx T₀) with
+        | false => rw [hg] at h; exact nomatch h
+        | true =>
+          rw [hg] at h
+          dsimp only at h
+          simp only [↓reduceIte]
+          have hpos :
+              exprInstLevelParamsFO ci.toConstantVal.levelParams
+                (levelParamsAsLevels (levelParamsRange ci.toConstantVal.levelParams.length))
+                ci.toConstantVal.type =
+              posOf ci.toConstantVal.levelParams ci.toConstantVal.type := by
+            rw [exprInstLevelParamsFO_eq, levelParamsAsLevels_eq, levelParamsRange_eq]
+            rfl
+          rw [hpos] at h
+          cases hde : isDefEqFinal claimKernelFuel ctx 0
+              (posOf ci.toConstantVal.levelParams ci.toConstantVal.type) T₀ with
+          | error _ => rw [hde] at h; exact nomatch h
+          | ok b =>
+            rw [hde] at h
+            cases b with
+            | false => exact nomatch h
+            | true => rfl
+
+/-- The first-order `ClaimVerify.checkBindingRoleShapesFO` enforced by `verifyBindingStore`
+implies `PrimEqnsBridge.checkBindingRoleShapesMinFinal`. -/
+theorem checkBindingRoleShapesMinFinal_of_FO {ctx : FinalEnv .anon}
+    (h : checkBindingRoleShapesFO ctx = true) :
+    checkBindingRoleShapesMinFinal ctx = true := by
+  unfold checkBindingRoleShapesFO at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨⟨⟨hRefl, hNat⟩, hBool⟩, hIff⟩, hNonempty⟩, hLoop⟩ := h
+  obtain ⟨hPred, hBin⟩ := checkAllNatOpsStoredOkFO_sound hNat
+  have hRoles : bindingRoleCheckRoles.all (checkRoleExactTyFinal ctx) = true := by
+    apply List.all_eq_true.mpr
+    intro r hr
+    have hb := bindingRoleCheckRoles_idx_bounds r hr
+    exact checkRoleExactTyFinal_of_FO hb
+      (checkBindingRoleExactTysLoopFO_mem 59 44 (roleIdx r) hLoop hb.1 hb.2)
+  unfold checkBindingRoleShapesMinFinal
+  rw [← checkBoolCtorsTypedFinalFO_eq, ← checkIffPinnedFinalFO_eq, ← checkNonemptyPinnedFinalFO_eq]
+  simp only [hRefl, hPred, hBin, hBool, hIff, hNonempty, hRoles, Bool.and_self]
+
+/-- Unconditional `PureVerify.verifyBindingStore` semantic bridge: extracts `validator = 3`,
+exact spec digest, authenticated 108-role table `rt`, checked `(ctx, env)` with full kernel
+invariants, `BindingRoleShapes env`, `PrimEqnEnv env`, and `∀ pe, PrimEnableValid pe env`. -/
+theorem verifyBindingStore_semantic_bridge (V : Type w) [SetTheory V]
+    {s : IxCCAiur.IxVM.Store} {validator : Nat} {payload : ByteList}
+    (h : IxCCAiur.IxVM.verifyBindingStore s validator payload = 1) :
+    validator = 3 ∧
+    ∃ (pSpec pBind : ParseAddrWords) (rt : WRoleTable) (st : LoadedEnv)
+      (ds : List (Declaration .anon)) (ev : Evidences .anon) (preOk : Bool)
+      (ctx : FinalEnv .anon) (env : Env .anon),
+      parseAddrWords payload = pSpec ∧
+      pSpec.ok = true ∧
+      pSpec.addr = specDigestWords ∧
+      parseAddrWords pSpec.rest = pBind ∧
+      pBind.ok = true ∧
+      pBind.rest = .nil ∧
+      IxCCAiur.IxVM.loadRoleTableStore s pBind.addr = some rt ∧
+      allRolesBoundB rt = true ∧
+      (∀ r : Role, ∃ b ∈ rt.bound, b.roleIdx = roleIdx r) ∧
+      AllEqnsBound rt ∧
+      IxCCAiur.IxVM.collectStoreFuel s rt false false .empty .empty claimWalkFuel
+        (listAppendWorkItem (mkWorkItems false (bindingAddrs rt.bound))
+          (mkWorkItems false (collectEvProofAddrs rt.evidence)))
+        .empty default = some st ∧
+      buildDeclsFromLoaded rt IxCCAiur.IxVM.blake3PureWords st = some (ds, ev, preOk) ∧
+      runCertifiedKernelTrie preOk ev ds = some (ctx, env) ∧
+      FinalTrieInv ctx.trie ∧
+      ctx.trie.WF ∧
+      ctx.prim = PrimEnable.none ∧
+      FinalEnvAgree env ctx ∧
+      (∀ k, finalFind? ctx.trie k = env.find? k) ∧
+      EnvWF env ∧
+      StoreClosed env ∧
+      RecCtorsResolved env ∧
+      NatOpGuardInv env ∧
+      EnvModelT V .verified env ∧
+      PrimEnableValid ctx.prim env ∧
+      (checkRoleEquationsStrictFO ctx rt ev = true ∧
+       ctx.hasStr = true ∧
+       checkBindingRoleShapesFO ctx = true ∧
+       checkRoleEquationsStrict ctx rt ev = true ∧
+       checkBindingRoleShapesMinFinal ctx = true) ∧
+      seedsStored rt IxCCAiur.IxVM.blake3PureWords st ctx.trie (nonInertBindingAddrs rt.bound) = true ∧
+      BindingRoleShapes env ∧
+      PrimEqnEnv env ∧
+      (∀ pe : PrimEnable, PrimEnableValid pe env) := by
+  unfold IxCCAiur.IxVM.verifyBindingStore at h
+  cases hval : Nat.beq validator 3 with
+  | false => rw [hval] at h; exact nomatch h
+  | true =>
+    rw [hval] at h; dsimp only at h
+    have hvalEq : validator = 3 := Nat.eq_of_beq_eq_true hval
+    set pSpec := parseAddrWords payload with hpSpec
+    cases hsp : pSpec.ok && digestWordsEq pSpec.addr specDigestWords with
+    | false => rw [hsp] at h; exact nomatch h
+    | true =>
+      rw [hsp] at h; dsimp only at h
+      obtain ⟨hSpecOk, hSpecEq⟩ := (Bool.and_eq_true _ _).mp hsp
+      have hSpecAddr : pSpec.addr = specDigestWords := digestWordsEq_eq_true hSpecEq
+      set pBind := parseAddrWords pSpec.rest with hpBind
+      cases hbo : pBind.ok with
+      | false => rw [hbo] at h; exact nomatch h
+      | true =>
+        rw [hbo] at h; dsimp only at h
+        cases hbr : pBind.rest with
+        | cons _ _ => rw [hbr] at h; exact nomatch h
+        | nil =>
+          rw [hbr] at h; dsimp only at h
+          cases hrt : IxCCAiur.IxVM.loadRoleTableStore s pBind.addr with
+          | none => rw [hrt] at h; exact nomatch h
+          | some rt =>
+            rw [hrt] at h; dsimp only at h
+            cases hallB : allRolesBoundB rt with
+            | false => rw [hallB] at h; exact nomatch h
+            | true =>
+              rw [hallB] at h; dsimp only at h
+              cases hcol : IxCCAiur.IxVM.collectStoreFuel s rt false false .empty .empty claimWalkFuel
+                  (listAppendWorkItem (mkWorkItems false (bindingAddrs rt.bound))
+                    (mkWorkItems false (collectEvProofAddrs rt.evidence)))
+                  .empty default with
+              | none => rw [hcol] at h; exact nomatch h
+              | some st =>
+                rw [hcol] at h; dsimp only at h
+                cases hbd : buildDeclsFromLoaded rt IxCCAiur.IxVM.blake3PureWords st with
+                | none => rw [hbd] at h; exact nomatch h
+                | some bd =>
+                  obtain ⟨ds, ev, preOk⟩ := bd
+                  rw [hbd] at h; dsimp only at h
+                  cases hrun : runCertifiedKernelTrie preOk ev ds with
+                  | none => rw [hrun] at h; exact nomatch h
+                  | some res =>
+                    obtain ⟨ctx, env⟩ := res
+                    rw [hrun] at h; dsimp only at h
+                    cases hchkFO : checkRoleEquationsStrictFO ctx rt ev with
+                    | false => rw [hchkFO] at h; exact nomatch h
+                    | true =>
+                      rw [hchkFO] at h; dsimp only at h
+                      cases hstr : ctx.hasStr with
+                      | false => rw [hstr] at h; exact nomatch h
+                      | true =>
+                        rw [hstr] at h; dsimp only at h
+                        cases hshFO : checkBindingRoleShapesFO ctx with
+                        | false => rw [hshFO] at h; exact nomatch h
+                        | true =>
+                          rw [hshFO] at h; dsimp only at h
+                          cases hseeds : seedsStored rt IxCCAiur.IxVM.blake3PureWords st ctx.trie
+                              (nonInertBindingAddrs rt.bound) with
+                          | false => rw [hseeds] at h; exact nomatch h
+                          | true =>
+                            obtain ⟨htinv, hfa, hfind, hwf, hsc, hrc, hnop, hm, hprim⟩ :=
+                              runCertifiedKernelTrie_facts V hrun
+                            obtain ⟨hwfT, hprimNone⟩ :=
+                              runCertifiedKernelTrie_trieWF_and_prim V hrun
+                            have hallR := allRolesBoundB_all_roles hallB
+                            have hall : AllEqnsBound rt := allEqnsBound_of_allRolesBoundB hallB
+                            have hstrict : checkRoleEquationsStrict ctx rt ev = true :=
+                              checkRoleEquationsStrict_of_FO hchkFO
+                            have hmin : checkBindingRoleShapesMinFinal ctx = true :=
+                              checkBindingRoleShapesMinFinal_of_FO hshFO
+                            have heqA := eqStored_of_checkRoleEquationsStrict hm hfa hfind hall hstrict
+                            have hbrS :=
+                              bindingRoleShapes_of_checkMinFinal_with_eq hm hfa hfind hwf hrc hnop
+                                hprim hstr heqA hmin
+                            have hsup : strLitSupported env = true := hfa.hasStr.symm.trans hstr
+                            obtain ⟨_, hStrOk, hSolOk, hListOk, hNilOk, hConsOk, hCharOk, hConOk⟩ :=
+                              strLitSupported_unpack hsup
+                            have hshapes : Shapes (· < 77) env := {
+                              bool := fun _ => ⟨hbrS.boolPinned, hbrS.boolCtorsStored, hbrS.boolCtorsTyped⟩
+                              char := fun _ => hCharOk
+                              string := fun _ => hStrOk
+                              list := fun _ => ⟨hListOk, hNilOk, hConsOk⟩
+                              charOfNat := fun _ => hConOk
+                              stringOfList := fun _ => hSolOk
+                              iff := fun _ => hbrS.iffPinned
+                              nonempty := fun _ => hbrS.nonemptyPinned
+                              eqns := fun r h46 _ =>
+                                ⟨fun h5 => by
+                                  obtain ⟨hty, hanc⟩ := hbrS.eqnsRoleTys r h46 h5
+                                  obtain ⟨lv, ty, eqs, hspec⟩ := (roleSpecKindNat_eq_5_iff r).mp h5
+                                  have heqsR : eqnsOfRole r = eqs := by simp [eqnsOfRole, hspec]
+                                  refine ⟨hty, hanc, fun eq hmem => ?_⟩
+                                  rw [heqsR] at hmem
+                                  obtain ⟨ev', hev'⟩ :=
+                                    checkRoleEquationsAuxStrict_mem hstrict hspec (hall r h5) eq hmem
+                                  exact checkOneRoleEqPureStrict_sound hfa hfind hwf hrc hnop hprim
+                                    heqA hspec hmem hev',
+                                 fun h1 haw => hbrS.walkedAnchorTys r h46 h1 haw⟩
+                            }
+                            have hpe : PrimEqnEnv env :=
+                              primEqnEnv_of_shapes (baseKit_of_finalEnv hfa hwf hstr hbrS) hsup hshapes
+                            exact ⟨hvalEq, pSpec, pBind, rt, st, ds, ev, preOk, ctx, env,
+                              hpSpec.symm, hSpecOk, hSpecAddr, hpBind.symm, hbo, hbr, hrt, hallB,
+                              hallR, hall, hcol, hbd, hrun, htinv, hwfT, hprimNone, hfa, hfind,
+                              hwf, hsc, hrc, hnop, hm, hprim,
+                              ⟨hchkFO, hstr, hshFO, hstrict, hmin⟩, hseeds,
+                              hbrS, hpe, primEnableValid_of_primEqnEnv hpe⟩
 
 /-! ## Section 8: Axiom Audit Fences -/
 

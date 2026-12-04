@@ -220,6 +220,31 @@ def axiomsTreeOkStore (s : Store) (hasAxioms : Bool) (axiomsAddr : DigestWords) 
   | false => true
   | true => (loadAssumptionTreeStore s axiomsAddr).ok
 
+/-- Check trailing claim bytes after `optAsm`: validators `10`/`11` must carry a 32-byte
+`eval_root` before EOF whose `AssumptionTree` authenticates in `s.trees` with non-empty leaves;
+validators `3`/`4` must end immediately at EOF. -/
+def checkTrailingEvalRootStore (s : Store) (validator : Nat) (rest : ByteList) : Bool :=
+  match Nat.beq validator 10 || Nat.beq validator 11 with
+  | true =>
+    let pEval := parseAddrWords rest
+    match pEval.ok with
+    | false => false
+    | true =>
+      match pEval.rest with
+      | .cons _ _ => false
+      | .nil =>
+        let evalRes := loadAssumptionTreeStore s pEval.addr
+        match evalRes.ok with
+        | false => false
+        | true =>
+          match evalRes.leaves with
+          | .nil => false
+          | .cons _ _ => true
+  | false =>
+    match rest with
+    | .nil => true
+    | .cons _ _ => false
+
 /-- Load and authenticate a `RoleTable` from `s.roles`. -/
 def loadRoleTableStore (s : Store) (bindingAddr : DigestWords) : Option WRoleTable :=
   match s.readRole bindingAddr with
@@ -1424,7 +1449,7 @@ def prepareCheckStore (s : Store) (validator : Nat) (payload : ByteList) :
         match pAsm.ok with
         | false => none
         | true =>
-          match checkTrailingRest validator pAsm.rest with
+          match checkTrailingEvalRootStore s validator pAsm.rest with
           | false => none
           | true =>
             match axiomsTreeOkStore s pCtx.hasAxioms pCtx.axiomsAddr with
@@ -1527,7 +1552,7 @@ def prepareCheckEnvStore (s : Store) (validator : Nat) (payload : ByteList) :
         match pAsm.ok with
         | false => none
         | true =>
-          match checkTrailingRest validator pAsm.rest with
+          match checkTrailingEvalRootStore s validator pAsm.rest with
           | false => none
           | true =>
             match axiomsTreeOkStore s pCtx.hasAxioms pCtx.axiomsAddr with
@@ -2073,5 +2098,76 @@ theorem index_advice_mem {p : VerifyParams} {k : DigestWords} {bs : ByteList}
   rcases blobTrieOfList_lookup_mem p.advice .empty h with hIn | hEmpty
   · exact hIn
   · exact nomatch hEmpty
+
+/-- For validators `3` and `4`, `checkTrailingEvalRootStore` holds iff `rest = .nil`. -/
+theorem checkTrailingEvalRootStore_3_4 {s : Store} {v : Nat} {rest : ByteList}
+    (hv : v = 3 ∨ v = 4) :
+    checkTrailingEvalRootStore s v rest = true ↔ rest = .nil := by
+  rcases hv with rfl | rfl <;> (unfold checkTrailingEvalRootStore; cases rest <;> simp [Nat.beq])
+
+/-- For validators `10` and `11`, `checkTrailingEvalRootStore` holds iff `rest` parses to a
+32-byte `eval_root` at EOF whose `AssumptionTree` authenticates in `s.trees` with non-empty
+leaves. -/
+theorem checkTrailingEvalRootStore_10_11 {s : Store} {v : Nat} {rest : ByteList}
+    (hv : v = 10 ∨ v = 11) :
+    checkTrailingEvalRootStore s v rest = true ↔
+      ∃ (pEval : ParseAddrWords) (evalRes : ParseATreeLoad),
+        parseAddrWords rest = pEval ∧
+        pEval.ok = true ∧
+        pEval.rest = .nil ∧
+        loadAssumptionTreeStore s pEval.addr = evalRes ∧
+        evalRes.ok = true ∧
+        evalRes.leaves ≠ .nil := by
+  rcases hv with rfl | rfl <;>
+  · unfold checkTrailingEvalRootStore
+    dsimp only
+    constructor
+    · intro h
+      cases hp : parseAddrWords rest with
+      | mk ok addr r =>
+        rw [hp] at h; dsimp only at h
+        cases ok with
+        | false => exact nomatch h
+        | true =>
+          cases r with
+          | cons _ _ => exact nomatch h
+          | nil =>
+            dsimp only at h
+            cases he : loadAssumptionTreeStore s addr with
+            | mk eok leaves =>
+              rw [he] at h; dsimp only at h
+              cases eok with
+              | false => exact nomatch h
+              | true =>
+                cases leaves with
+                | nil => exact nomatch h
+                | cons a as =>
+                  exact ⟨⟨true, addr, .nil⟩, ⟨true, .cons a as⟩, rfl, rfl, rfl, he, rfl,
+                    by intro hc; cases hc⟩
+    · rintro ⟨pEval, evalRes, hp, hok, hr, he, heok, hne⟩
+      rw [hp, hok, hr]
+      dsimp only
+      rw [he, heok]
+      cases hl : evalRes.leaves with
+      | nil => exact absurd hl hne
+      | cons _ _ => rfl
+
+-- Negative control: validator 10 rejects an unauthenticated eval_root in an empty store.
+#guard checkTrailingEvalRootStore default 10 (digestWordsToByteList { w0 := 1, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }) == false
+
+-- Negative control: validator 10 rejects an authenticated empty AssumptionTree (0xE2 0x01).
+#guard
+  let emptyTree : ByteList := .cons 226 (.cons 1 .nil)
+  let root := zeroDigestWords
+  let p : VerifyParams := { claim := .nil, trees := [(root, emptyTree)] }
+  checkTrailingEvalRootStore p.index 10 (digestWordsToByteList root) == false
+
+-- Positive control: validator 10 accepts an authenticated 1-leaf eval_root tree.
+#guard
+  let leaf : DigestWords := { w0 := 42, w1 := 0, w2 := 0, w3 := 0, w4 := 0, w5 := 0, w6 := 0, w7 := 0 }
+  let treeBytes : ByteList := .cons 226 (.cons 0 (digestWordsToByteList leaf))
+  let root := hashLeaf33Pure leaf
+  let p : VerifyParams := { claim := .nil, trees := [(root, treeBytes)] }
+  checkTrailingEvalRootStore p.index 10 (digestWordsToByteList root) == true
 
 end IxCCAiur.IxVM
