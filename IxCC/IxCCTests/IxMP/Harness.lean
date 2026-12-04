@@ -108,7 +108,20 @@ def ixmpWord : FixtureSpec where
     { code := 7, name := "divWideR", timeShape := fun n => (n, n, 0) },
     { code := 8, name := "clz", timeShape := fun n => (n, n, 0) }]
 
-def fixtures : List FixtureSpec := [ixmpAdd, ixmpWord]
+/-- `ixmp-mul` (lane W): schoolbook multiplication whose high words come from `IxMP.Word.mulWideHi`,
+a limb component IxCC names by statement (`IxmpMul.lean`, which imports `IxMP.Word`). Timing
+shapes: `a * b` with two random `n`-limb operands (per-limb figures are per `n`, not per product);
+`a * b[0]` with a random `n`-limb `a` (per-limb figures are per limb product). -/
+def ixmpMul : FixtureSpec where
+  name := "ixmp-mul"
+  subject := "IxmpMul"
+  gmpTwin := none
+  importsPackage := true
+  ops := [
+    { code := 0, name := "mul", timeShape := fun n => (n, n, 0) },
+    { code := 1, name := "mul1", timeShape := fun n => (n, 1, 0) }]
+
+def fixtures : List FixtureSpec := [ixmpAdd, ixmpWord, ixmpMul]
 
 /-! ## Options -/
 
