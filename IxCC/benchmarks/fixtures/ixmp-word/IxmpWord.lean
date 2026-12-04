@@ -58,14 +58,15 @@ def mk (kind n : Nat) (s : UInt64) : Array UInt64 :=
 
 /-! ## The word functions under test -/
 
-/-- The carry in of pair `i`: `0`, `1` or the full word `x ^^^ y`, by `i % 3`, without a branch. -/
-@[inline] def carryIn (x y : UInt64) (i : Nat) : UInt64 :=
+/-- The carry in of pair `i`: `0`, `1` or the full word `z = x ^^^ y`, by `i % 3`, without a
+branch. -/
+@[inline] def carryIn (z : UInt64) (i : Nat) : UInt64 :=
   let t := UInt64.ofNat (i % 3)
-  ((x ^^^ y) &&& ((0 : UInt64) - (t >>> 1))) ||| (t &&& 1)
+  (z &&& ((0 : UInt64) - (t >>> 1))) ||| (t &&& 1)
 
-/-- Word function `op` on pair `i`. -/
-def apply (op : Nat) (x y : UInt64) (i : Nat) : UInt64 :=
-  let c := carryIn x y i
+/-- Word function `op` on pair `i` (`z = x ^^^ y`). -/
+def apply (op : Nat) (x y z : UInt64) (i : Nat) : UInt64 :=
+  let c := carryIn z i
   if op == 0 then IxMP.Word.addCarryLo x y c
   else if op == 1 then IxMP.Word.addCarryOut x y c
   else if op == 2 then IxMP.Word.subBorrowLo x y c
@@ -77,16 +78,20 @@ def apply (op : Nat) (x y : UInt64) (i : Nat) : UInt64 :=
     let d := y ||| 1
     let hi := x % d
     if h : hi < d then
-      if op == 6 then IxMP.Word.divWideQ hi (x ^^^ y) d h else IxMP.Word.divWideR hi (x ^^^ y) d h
+      if op == 6 then IxMP.Word.divWideQ hi z d h else IxMP.Word.divWideR hi z d h
     else 0
 
-/-- Fold word function `op` over the pairs `(a[i], b[i])`, `i < k`. -/
+/-- Fold word function `op` over the pairs `(a[i], b[i])`, `i < k`. Each load is read by the very
+next binding (rule R1: `y` by `x ^^^ y`; `x` is followed by the load of `y`). -/
 def foldLoop (op : Nat) (a b : Array UInt64) : Nat → Nat → UInt64 → UInt64
   | 0, _, h => h
   | k + 1, i, h =>
     if ha : i < a.size then
       if hb : i < b.size then
-        foldLoop op a b k (i + 1) ((h ^^^ apply op a[i] b[i] i) * 1099511628211)
+        let x := a[i]
+        let y := b[i]
+        let z := x ^^^ y
+        foldLoop op a b k (i + 1) ((h ^^^ apply op x y z i) * 1099511628211)
       else h
     else h
 
