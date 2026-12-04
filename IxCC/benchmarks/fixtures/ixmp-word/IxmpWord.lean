@@ -61,7 +61,7 @@ def mk (kind n : Nat) (s : UInt64) : Array UInt64 :=
 /-- The carry in of pair `i`: `0`, `1` or the full word `x ^^^ y`, by `i % 3`, without a branch. -/
 @[inline] def carryIn (x y : UInt64) (i : Nat) : UInt64 :=
   let t := UInt64.ofNat (i % 3)
-  ((x ^^^ y) &&& (0 - (t >>> 1))) ||| (t &&& 1)
+  ((x ^^^ y) &&& ((0 : UInt64) - (t >>> 1))) ||| (t &&& 1)
 
 /-- Word function `op` on pair `i`. -/
 def apply (op : Nat) (x y : UInt64) (i : Nat) : UInt64 :=
