@@ -118,6 +118,58 @@ theorem sem_shiftRight (a b : Nat) : shiftRight.sem [a, b] = some (.nat (a / 2 ^
   show some (NatResult.nat (a >>> b)) = some (.nat (a / 2 ^ b))
   rw [Nat.shiftRight_eq_div_pow]
 
+/-! ## The table over the pinned constants
+
+An entry's stored theorem states its equation over Lean's own constants applied directly
+(`∀ a b : Nat, entry a b = Nat.add a b`), the form the compiler's checks match syntactically. The
+table, read in that form: -/
+
+theorem beq_eq_natBeq (a b : Nat) : (a == b) = Nat.beq a b := by
+  cases h : Nat.beq a b
+  · exact beq_false_of_ne (Nat.ne_of_beq_eq_false h)
+  · exact beq_iff_eq.mpr (Nat.eq_of_beq_eq_true h)
+
+theorem decide_le_eq_natBle (a b : Nat) : decide (a ≤ b) = Nat.ble a b := by
+  cases h : Nat.ble a b
+  · apply decide_eq_false
+    intro hle
+    have h' := Nat.ble_eq_true_of_le hle
+    rw [h] at h'
+    cases h'
+  · exact decide_eq_true (Nat.le_of_ble_eq_true h)
+
+theorem decide_lt_eq_natBlt (a b : Nat) : decide (a < b) = Nat.blt a b :=
+  decide_le_eq_natBle (a + 1) b
+
+theorem sem_eq_add (a b : Nat) : add.sem [a, b] = some (.nat (Nat.add a b)) := rfl
+theorem sem_eq_sub (a b : Nat) : sub.sem [a, b] = some (.nat (Nat.sub a b)) := rfl
+theorem sem_eq_pred (a : Nat) : pred.sem [a] = some (.nat (Nat.pred a)) := rfl
+theorem sem_eq_mul (a b : Nat) : mul.sem [a, b] = some (.nat (Nat.mul a b)) := rfl
+theorem sem_eq_div (a b : Nat) : div.sem [a, b] = some (.nat (Nat.div a b)) := rfl
+theorem sem_eq_mod (a b : Nat) : mod.sem [a, b] = some (.nat (Nat.mod a b)) := rfl
+theorem sem_eq_pow (a b : Nat) : pow.sem [a, b] = some (.nat (Nat.pow a b)) := rfl
+theorem sem_eq_gcd (a b : Nat) : gcd.sem [a, b] = some (.nat (Nat.gcd a b)) := rfl
+theorem sem_eq_land (a b : Nat) : land.sem [a, b] = some (.nat (Nat.land a b)) := rfl
+theorem sem_eq_lor (a b : Nat) : lor.sem [a, b] = some (.nat (Nat.lor a b)) := rfl
+theorem sem_eq_xor (a b : Nat) : xor.sem [a, b] = some (.nat (Nat.xor a b)) := rfl
+theorem sem_eq_shiftLeft (a b : Nat) : shiftLeft.sem [a, b] = some (.nat (Nat.shiftLeft a b)) :=
+  rfl
+theorem sem_eq_shiftRight (a b : Nat) :
+    shiftRight.sem [a, b] = some (.nat (Nat.shiftRight a b)) := rfl
+theorem sem_eq_log2 (a : Nat) : log2.sem [a] = some (.nat (Nat.log2 a)) := rfl
+
+theorem sem_eq_beq (a b : Nat) : beq.sem [a, b] = some (.bool (Nat.beq a b)) := by
+  show some (NatResult.bool (a == b)) = _
+  rw [beq_eq_natBeq]
+
+theorem sem_eq_ble (a b : Nat) : ble.sem [a, b] = some (.bool (Nat.ble a b)) := by
+  show some (NatResult.bool (decide (a ≤ b))) = _
+  rw [decide_le_eq_natBle]
+
+theorem sem_eq_blt (a b : Nat) : blt.sem [a, b] = some (.bool (Nat.blt a b)) := by
+  show some (NatResult.bool (decide (a < b))) = _
+  rw [decide_lt_eq_natBlt]
+
 end NatOp
 
 end IxMP.Spec
