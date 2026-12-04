@@ -22,7 +22,10 @@ set_option autoImplicit false
 
 namespace IxMP.Mpn
 
-/-- The carry out of `x + y + c` for `c ∈ {0, 1}`: two unsigned compares (no branch once compiled). -/
+/-- The carry out of `x + y + c` for `c ∈ {0, 1}`: two unsigned compares. The loops write it as
+separate `let`s (`s := x + y`, `c1`, `r := s + c`, `c2`), which is this definitionally: written as a
+call of this helper, the backend materialized one compare as a `Bool` and branched on it
+(27 cycles per limb against 6 on random carries; `notes/mpn.md`). -/
 @[inline] def addHi (x y c : UInt64) : UInt64 :=
   (if x + y < x then 1 else 0) + (if x + y + c < x + y then 1 else 0)
 
@@ -33,8 +36,12 @@ def addNLoop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (
   if hi : i < n then
     let x := a[aOff + i]'(by omega)
     let y := b[bOff + i]'(by omega)
-    addNLoop (dst.set (dOff + i) (x + y + c) (by omega)) dOff a aOff b bOff n
-      (by rw [Array.size_set]; exact hd) ha hb (i + 1) (addHi x y c)
+    let s := x + y
+    let c1 : UInt64 := if s < x then 1 else 0
+    let r := s + c
+    let c2 : UInt64 := if r < s then 1 else 0
+    addNLoop (dst.set (dOff + i) r (by omega)) dOff a aOff b bOff n
+      (by rw [Array.size_set]; exact hd) ha hb (i + 1) (c1 + c2)
   else dst.set (dOff + n) c hd
 termination_by n - i
 
@@ -66,8 +73,12 @@ def addNInLoop (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bOff n m : 
   if hi : i < n then
     let x := dst[dOff + i]'(by omega)
     let y := b[bOff + i]'(by omega)
-    addNInLoop (dst.set (dOff + i) (x + y + c) (by omega)) dOff b bOff n m hnm
-      (by rw [Array.size_set]; exact hd) hb (i + 1) (addHi x y c)
+    let s := x + y
+    let c1 : UInt64 := if s < x then 1 else 0
+    let r := s + c
+    let c2 : UInt64 := if r < s then 1 else 0
+    addNInLoop (dst.set (dOff + i) r (by omega)) dOff b bOff n m hnm
+      (by rw [Array.size_set]; exact hd) hb (i + 1) (c1 + c2)
   else if c = 0 then dst
   else incLoop dst dOff m hd n
 termination_by n - i
