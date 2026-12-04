@@ -1,4 +1,6 @@
 import IxMP.Spec
+import IxMP.Word
+import IxMP.Bridge
 
 /-!
 # IxMP, the certified numeric library
