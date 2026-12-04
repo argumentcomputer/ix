@@ -17,7 +17,8 @@ subject on any test input as a coverage failure, with the operation and the oper
 ## A fixture
 
 `benchmarks/fixtures/<name>/` holds three programs with one interface,
-`entry op na nb kind seed reps` (all decimal naturals), printing one natural:
+`entry op na nb shape reps` (all decimal naturals; `shape = seed * 64 + ka * 8 + kb`, since an
+executable's root takes at most five parameters), printing one natural:
 
 * the subject (`<Subject>.lean`), the limb code under test, compiled on the certified route;
 * the `Nat` twin (`<Subject>Nat.lean`), the same computation over Lean's `Nat`, compiled by Lean
@@ -27,7 +28,7 @@ subject on any test input as a coverage failure, with the operation and the oper
   kernel codes for timing.
 
 `reps = 0` prints a checksum of the result of one operation on operands `a` (`na` limbs, limb kind
-`kind / 8`) and `b` (`nb` limbs, kind `kind % 8`) generated from `seed`; `reps > 0` prints an
+`ka`) and `b` (`nb` limbs, kind `kb`) generated from `seed`; `reps > 0` prints an
 accumulator over `reps` operations. A fixture is registered in `fixtures` below with its operations
 (`OpSpec`). To add an operation: a branch in each of the three programs, and an `OpSpec`.
 
@@ -431,8 +432,10 @@ structure Case where
   kind : Nat
   seed : Nat
 
+/-- The programs' arguments `OP NA NB SHAPE REPS`, `SHAPE = seed * 64 + ka * 8 + kb` (an
+executable's root takes at most five parameters). -/
 def Case.args (c : Case) (reps : Nat := 0) : List String :=
-  [toString c.op.code, toString c.na, toString c.nb, toString c.kind, toString c.seed, toString reps]
+  [toString c.op.code, toString c.na, toString c.nb, toString (c.seed * 64 + c.kind), toString reps]
 
 def Case.label (c : Case) : String :=
   s!"{c.op.name} na={c.na} nb={c.nb} kinds={c.kind / 8},{c.kind % 8} seed={c.seed}"
@@ -642,7 +645,7 @@ def Sample.failed (row e : String) : Sample :=
 
 def timeArgs (op : OpSpec) (code n reps : Nat) : List String :=
   let (na, nb, kind) := op.timeShape n
-  [toString code, toString na, toString nb, toString kind, "1", toString reps]
+  [toString code, toString na, toString nb, toString (64 + kind), toString reps]
 
 /-- Choose `N` so that `N` operations take about `--target-ms`; the side-path row is capped so its
 immortal arena stays below 16 GiB. -/

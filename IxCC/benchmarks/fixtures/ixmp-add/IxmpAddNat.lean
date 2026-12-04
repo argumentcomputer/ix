@@ -97,14 +97,16 @@ def benchLoop (op a a2 b : Nat) : Nat → Nat → Nat
 end IxmpAddNat
 
 /-- The harness entry: as `IxmpAdd.entry`, over `Nat`. -/
-def entry (op na nb kind seed reps : Nat) : Nat :=
+def entry (op na nb shape reps : Nat) : Nat :=
+  let seed := shape / 64
+  let kind := shape % 64
   let a := IxmpAddNat.mkNat (kind / 8) na (IxmpAddNat.stateOf seed 0)
   let b := IxmpAddNat.mkNat (kind % 8) nb (IxmpAddNat.stateOf seed 2)
   if reps == 0 then IxmpAddNat.checksum (IxmpAddNat.limbsOf (IxmpAddNat.run op a b))
   else IxmpAddNat.benchLoop op a (IxmpAddNat.mkNat (kind / 8) na (IxmpAddNat.stateOf seed 1)) b reps 0
 
 def main : List String → IO UInt32
-  | [op, na, nb, kind, seed, reps] => do
-    IO.println (toString (entry op.toNat! na.toNat! nb.toNat! kind.toNat! seed.toNat! reps.toNat!))
+  | [op, na, nb, shape, reps] => do
+    IO.println (toString (entry op.toNat! na.toNat! nb.toNat! shape.toNat! reps.toNat!))
     pure 0
-  | _ => do IO.eprintln "usage: ixmp-add-nat OP NA NB KIND SEED REPS"; pure 1
+  | _ => do IO.eprintln "usage: ixmp-add-nat OP NA NB SHAPE REPS"; pure 1

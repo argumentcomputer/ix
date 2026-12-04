@@ -7,10 +7,11 @@ harness (`IxCCTests.IxMP`, executable `tests-ixmp`) compiles it there, runs `ixc
 tests it against the `Nat` twin (`IxmpAddNat.lean`, compiled by Lean, whose arithmetic is Lean's
 `Nat`, i.e. GMP) and the GMP twin (`ixmp_add_gmp.c`), and times it against GMP.
 
-`entry op na nb kind seed reps`:
+`entry op na nb shape reps`, with `shape = seed * 64 + ka * 8 + kb` (an executable's root takes at
+most five parameters):
 
-* operand `a` has `na` limbs of limb kind `kind / 8`, operand `b` has `nb` limbs of kind
-  `kind % 8`, both generated from `seed` by `limbAt` (the twins carry the same generator);
+* operand `a` has `na` limbs of limb kind `ka`, operand `b` has `nb` limbs of kind `kb`, both
+  generated from `seed` by `limbAt` (the twins carry the same generator);
 * `reps = 0` returns `checksum (op a b)`, a 63-bit hash of the result's canonical limbs;
 * `reps > 0` applies the operation `reps` times, alternating `a` with a second operand `a2` of the
   same shape, and returns the sum of the low 16 bits of each result's least significant limb.
@@ -176,14 +177,16 @@ def benchLoop (op : Nat) (a a2 b : Array UInt64) : Nat → Nat → Nat
 end IxmpAdd
 
 /-- The harness entry (module docstring). -/
-def entry (op na nb kind seed reps : Nat) : Nat :=
+def entry (op na nb shape reps : Nat) : Nat :=
+  let seed := shape / 64
+  let kind := shape % 64
   let a := IxmpAdd.mk (kind / 8) na (IxmpAdd.stateOf seed 0)
   let b := IxmpAdd.mk (kind % 8) nb (IxmpAdd.stateOf seed 2)
   if reps == 0 then IxmpAdd.checksum (IxmpAdd.run op a b)
   else IxmpAdd.benchLoop op a (IxmpAdd.mk (kind / 8) na (IxmpAdd.stateOf seed 1)) b reps 0
 
 def main : List String → IO UInt32
-  | [op, na, nb, kind, seed, reps] => do
-    IO.println (toString (entry op.toNat! na.toNat! nb.toNat! kind.toNat! seed.toNat! reps.toNat!))
+  | [op, na, nb, shape, reps] => do
+    IO.println (toString (entry op.toNat! na.toNat! nb.toNat! shape.toNat! reps.toNat!))
     pure 0
-  | _ => do IO.eprintln "usage: ixmp-add OP NA NB KIND SEED REPS"; pure 1
+  | _ => do IO.eprintln "usage: ixmp-add OP NA NB SHAPE REPS"; pure 1

@@ -1,7 +1,7 @@
 /*
  * IxMP fixture `ixmp-add`: the GMP twin.
  *
- *     ixmp_add_gmp OP NA NB KIND SEED REPS
+ *     ixmp_add_gmp OP NA NB SHAPE REPS
  *
  * The same computation as IxmpAdd.lean and IxmpAddNat.lean (same operands, same output), with
  * GMP doing the arithmetic. OP 0 is mpz_add, OP 1 is mpz_sub truncated at zero (the `mpz` layer,
@@ -68,11 +68,11 @@ static void op_mpz(int op, mpz_t r, const mpz_t x, const mpz_t y) {
 static uint64_t low16(const mpz_t r) { return mpz_sgn(r) ? (mpz_getlimbn(r, 0) & 65535) : 0; }
 
 int main(int argc, char **argv) {
-  if (argc != 7) { fprintf(stderr, "usage: ixmp_add_gmp OP NA NB KIND SEED REPS\n"); return 1; }
+  if (argc != 6) { fprintf(stderr, "usage: ixmp_add_gmp OP NA NB SHAPE REPS\n"); return 1; }
   int op = atoi(argv[1]);
   uint64_t na = strtoull(argv[2], NULL, 10), nb = strtoull(argv[3], NULL, 10);
-  uint64_t kind = strtoull(argv[4], NULL, 10), seed = strtoull(argv[5], NULL, 10);
-  uint64_t reps = strtoull(argv[6], NULL, 10);
+  uint64_t shape = strtoull(argv[4], NULL, 10), kind = shape % 64, seed = shape / 64;
+  uint64_t reps = strtoull(argv[5], NULL, 10);
   uint64_t *a = mk(kind / 8, na, state_of(seed, 0));
   uint64_t *a2 = mk(kind / 8, na, state_of(seed, 1));
   uint64_t *b = mk(kind % 8, nb, state_of(seed, 2));
