@@ -34,7 +34,9 @@ public import Ix.Frontend.Elab.Term
 public import Ix.Frontend.Elab.Command
 public import Ix.Frontend.Merge
 public import Ix.Frontend.Format
+public import Ix.Frontend.Circuit.Wire
 public import Ix.Claim
+public import Ix.IxVM.ClaimHarness
 public import Ix.Ixon.ElabClaim
 public import Ix.GraphM
 public import Ix.CondenseM
@@ -151,29 +153,18 @@ def checkSourceResources (input : String)
 def hashSourceText (input : String) : Address :=
   Address.admissionHash input.toUTF8
 
-/-- Compute the canonical content address of a `Stx` tree (BLAKE3 Merkle hash). -/
-def hashSyntax : Stx → Address
-  | .missing =>
-    Address.admissionHash (ByteArray.mk #[0x00])
-  | .atom _ val =>
-    Address.admissionHash (ByteArray.mk #[0x01] ++ Sym.toByteArray val)
-  | .ident _ _ val =>
-    Address.admissionHash (ByteArray.mk #[0x02] ++ (Name.computeHash (FName.toIxName val)).hash)
-  | .node _ kind args =>
-    let header := ByteArray.mk #[0x03] ++ (Name.computeHash (FName.toIxName kind)).hash
-    let payload := hashSyntaxList args header
-    Address.admissionHash payload
-  | .snil | .scons .. =>
-    Address.admissionHash (ByteArray.mk #[0x00])
-where
-  hashSyntaxList : Stx → ByteArray → ByteArray
-    | .scons h t, acc => hashSyntaxList t (acc ++ (hashSyntax h).hash)
-    | _, acc => acc
+/-- Compute the canonical content address of a `Stx` tree
+    (unified with `Ix.Frontend.Circuit.Wire.hashSyntaxHost`). -/
+def hashSyntax (stx : Stx) : Address :=
+  Ix.Frontend.Circuit.Wire.hashSyntaxHost stx
 
-/-- Compute the canonical commitment address of a compiled `Ixon.Env` (BLAKE3 over `Ixon.serEnv`). -/
-def hashIxonEnv (ixonEnv : Ixon.Env) : Except String Address := do
-  let bytes ← Ixon.serEnv ixonEnv
-  return Address.admissionHash bytes
+/-- Compute the canonical commitment address of a compiled `Ixon.Env`:
+    the canonical `Ix.AssumptionTree` root (`IxVM.ClaimHarness.envCanonicalTree`)
+    matching `Ix.Claim.checkEnv`. -/
+def hashIxonEnv (ixonEnv : Ixon.Env) : Except String Address :=
+  match IxVM.ClaimHarness.envCanonicalTree ixonEnv with
+  | some tree => .ok tree.root
+  | none => .error "hashIxonEnv: no claimable constants in Ixon.Env"
 
 /-- Construct an `Ixon.ElabClaim` (`kind = .ixonEnv`) from a source string by running
     the pure Ix parser, elaborator, canonicalizer, and Ixon compiler. -/
@@ -205,7 +196,8 @@ def verifyElabClaimPure (claim : Ixon.ElabClaim) (input : String)
     (fileName : String := "<input>")
     (initElabEnv : IxElabEnv := IxElabEnv.empty)
     (initParserEnv : IxParserEnv := defaultParserEnv) : Except String Bool := do
-  if claim.kind != .ixonEnv || hashSourceText input != claim.sourceAddr then
+  if claim.kind != .ixonEnv || claim.importsAddr.isSome || claim.exportsAddr.isSome ||
+     hashSourceText input != claim.sourceAddr then
     return false
   let (stx, _pEnv) ← parseModuleWithEnv input fileName initParserEnv
   if let some expectedStx := claim.syntaxAddr then
@@ -223,7 +215,8 @@ def verifyElabClaimWithHintsPure (claim : Ixon.ElabClaim) (input : String)
     (fileName : String := "<input>")
     (initElabEnv : IxElabEnv := IxElabEnv.empty)
     (initParserEnv : IxParserEnv := defaultParserEnv) : Except String Bool := do
-  if claim.kind != .ixonEnv || hashSourceText input != claim.sourceAddr then
+  if claim.kind != .ixonEnv || claim.importsAddr.isSome || claim.exportsAddr.isSome ||
+     hashSourceText input != claim.sourceAddr then
     return false
   let (stx, _pEnv) ← parseModuleWithEnv input fileName initParserEnv
   if let some expectedStx := claim.syntaxAddr then

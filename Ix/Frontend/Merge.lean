@@ -39,6 +39,7 @@
 module
 
 public import Ix.Frontend.Elab.Command
+public import Ix.Frontend.Circuit.Wire
 
 @[expose] public section
 
@@ -132,25 +133,10 @@ def cmpSyntaxPure : Nat → Stx → Stx → Ordering
 def syntaxBeqPure (s1 s2 : Stx) (fuel : Nat := 256) : Bool :=
   cmpSyntaxPure fuel s1 s2 == .eq
 
-/-- Compute a deterministic, source-position-insensitive 32-byte BLAKE3 `Address`
-    for an `Stx` tree via `Address.admissionHash`. -/
-def hashSyntaxPure : Nat → Stx → Address
-  | 0, _ => Address.admissionHash (ByteArray.mk #[0])
-  | fuel + 1, stx =>
-    match stx with
-    | .missing =>
-      Address.admissionHash (ByteArray.mk #[1])
-    | .atom _ val =>
-      Address.admissionHash (ByteArray.mk #[2] ++ Sym.toByteArray val)
-    | .ident _ _ idF =>
-      Address.admissionHash (ByteArray.mk #[3] ++ (Name.computeHash (FName.toIxName idF)).hash)
-    | .node _ kindF args =>
-      let initBytes := ByteArray.mk #[4] ++ (Name.computeHash (FName.toIxName kindF)).hash
-      let allBytes := args.toList.foldl (fun acc child =>
-        acc ++ (hashSyntaxPure fuel child).hash) initBytes
-      Address.admissionHash allBytes
-    | .snil | .scons .. =>
-      Address.admissionHash (ByteArray.mk #[5])
+/-- Compute the canonical, source-position-insensitive 32-byte BLAKE3 `Address`
+    for an `Stx` tree, unified with `Ix.Frontend.Circuit.Wire.hashSyntaxHost`. -/
+def hashSyntaxPure (_fuel : Nat) (stx : Stx) : Address :=
+  Ix.Frontend.Circuit.Wire.hashSyntaxHost stx
 
 /-- Encode a `DeclKind` as a single tag byte for domain-separated hashing. -/
 def declKindTag : DeclKind → UInt8
@@ -907,6 +893,15 @@ def mergeStructInst3 (baseStx leftStx rightStx : Stx) : Option Stx :=
         | _ => none
       | none => none
 
+def spliceSyntax3Children (recFn : Stx → Stx → Stx → Option Stx) :
+    List Stx → List Stx → List Stx → Option (List Stx)
+  | [], [], [] => some []
+  | cb :: cbs, cl :: cls, cr :: crs =>
+    match recFn cb cl cr, spliceSyntax3Children recFn cbs cls crs with
+    | some c', some rest => some (c' :: rest)
+    | _, _ => none
+  | _, _, _ => none
+
 /-- Recursive 3-way AST splice on term/command `Syntax` nodes (`base`, `left`, `right`).
     Succeeds when changes in `left` and `right` relative to `base` occur in disjoint subtrees
     (including keyed `matchAlts` and `structInst` nodes). -/
@@ -928,14 +923,7 @@ def spliceSyntax3 : Nat → Stx → Stx → Stx → Option Stx
             if kb != kl || kb != kr || asB.size != asL.size || asB.size != asR.size then
               none
             else
-              let rec goChildren : List Stx → List Stx → List Stx → Option (List Stx)
-                | [], [], [] => some []
-                | cb :: cbs, cl :: cls, cr :: crs =>
-                  match spliceSyntax3 fuel cb cl cr, goChildren cbs cls crs with
-                  | some c', some rest => some (c' :: rest)
-                  | _, _ => none
-                | _, _, _ => none
-              match goChildren asB.toList asL.toList asR.toList with
+              match spliceSyntax3Children (spliceSyntax3 fuel) asB.toList asL.toList asR.toList with
               | some children' => some (.node info kl (Stx.ofList children'))
               | none => none
           | _, _, _ => none

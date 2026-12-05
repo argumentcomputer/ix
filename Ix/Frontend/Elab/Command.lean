@@ -1302,22 +1302,28 @@ def insertNameListSet (s : NameSet) : List Ix.Name → NameSet
   | [] => s
   | n :: rest => insertNameListSet (s.insert n) rest
 
-/-- Structurally recursive syntax scanner for auto-implicit candidates (zero closures). -/
+def scanAutoImplicitBindersWith (recScan : NameSet → Stx → List Ix.Name → List Ix.Name) :
+    NameSet → List Ix.Name → List Stx → NameSet × List Ix.Name
+  | bSet, a, [] => (bSet, a)
+  | bSet, a, bs :: rest =>
+    let g := decodeBinderNode bs
+    let a' := match g.typeStx? with
+      | some ts => recScan bSet ts a
+      | none => a
+    scanAutoImplicitBindersWith recScan (insertNameListSet bSet g.names.toList) a' rest
+
+def scanAutoImplicitArgsWith (recScan : NameSet → Stx → List Ix.Name → List Ix.Name)
+    (bound : NameSet) : List Ix.Name → List Stx → List Ix.Name
+  | a, [] => a
+  | a, child :: rest => scanAutoImplicitArgsWith recScan bound (recScan bound child a) rest
+
+/-- Structurally recursive syntax scanner for auto-implicit candidates (non-mutual `Nat.rec`,
+    zero `WellFounded.fix`, zero `Nat.brecOn`, O(1) kernel reduction). -/
 def scanAutoImplicitStx (scope : ScopeSnapshot) (modIdx : ModuleIndex)
     (env : IxElabEnv) : Nat → NameSet → Stx → List Ix.Name → List Ix.Name
   | 0, _, _, acc => acc
   | f + 1, bound, stx, acc =>
-    let rec scanBinders (bSet : NameSet) (a : List Ix.Name) : List Stx → NameSet × List Ix.Name
-      | [] => (bSet, a)
-      | bs :: rest =>
-        let g := decodeBinderNode bs
-        let a' := match g.typeStx? with
-          | some ts => scanAutoImplicitStx scope modIdx env f bSet ts a
-          | none => a
-        scanBinders (insertNameListSet bSet g.names.toList) a' rest
-    let rec scanArgs (a : List Ix.Name) : List Stx → List Ix.Name
-      | [] => a
-      | child :: rest => scanArgs (scanAutoImplicitStx scope modIdx env f bound child a) rest
+    let recScan := scanAutoImplicitStx scope modIdx env f
     match stx with
     | .ident _ _ idF =>
       let id := FName.toIxName idF
@@ -1333,7 +1339,7 @@ def scanAutoImplicitStx (scope : ScopeSnapshot) (modIdx : ModuleIndex)
       if k == SyntaxKind.typeTerm || k == SyntaxKind.sortTerm ||
          k == SyntaxKind.explicitTerm || k == SyntaxKind.projTerm then
         if k == SyntaxKind.projTerm then
-          scanAutoImplicitStx scope modIdx env f bound (args.getD 0 .missing) acc
+          recScan bound (args.getD 0 .missing) acc
         else acc
       else if k == SyntaxKind.forallTerm then
         let isKw := match args[0]? with
@@ -1341,13 +1347,13 @@ def scanAutoImplicitStx (scope : ScopeSnapshot) (modIdx : ModuleIndex)
           | _ => false
         let bNode := if isKw then args.getD 1 .missing else args.getD 0 .missing
         let body  := if isKw then args.getD 4 .missing else args.getD 3 .missing
-        let (bound', acc') := scanBinders bound acc (Syntax.getArgs bNode).toList
-        scanAutoImplicitStx scope modIdx env f bound' body acc'
+        let (bound', acc') := scanAutoImplicitBindersWith recScan bound acc (Syntax.getArgs bNode).toList
+        recScan bound' body acc'
       else if k == SyntaxKind.funTerm then
         let bNode := args.getD 1 .missing
         let body  := args.getD 3 .missing
-        let (bound', acc') := scanBinders bound acc (Syntax.getArgs bNode).toList
-        scanAutoImplicitStx scope modIdx env f bound' body acc'
+        let (bound', acc') := scanAutoImplicitBindersWith recScan bound acc (Syntax.getArgs bNode).toList
+        recScan bound' body acc'
       else if k == SyntaxKind.letTerm || k == SyntaxKind.letBorrowTerm || k == SyntaxKind.letRecTerm then
         let isLong := k != SyntaxKind.letTerm
         let idStx  := if isLong then args.getD 3 .missing else args.getD 2 .missing
@@ -1356,14 +1362,14 @@ def scanAutoImplicitStx (scope : ScopeSnapshot) (modIdx : ModuleIndex)
         let val    := if isLong then args.getD 7 .missing else args.getD 6 .missing
         let body   := if isLong then args.getD 9 .missing else args.getD 8 .missing
         let letId  := Syntax.getId idStx
-        let (boundB, acc1) := scanBinders bound acc (Syntax.getArgs bNode).toList
-        let acc2 := scanAutoImplicitStx scope modIdx env f boundB optTy acc1
+        let (boundB, acc1) := scanAutoImplicitBindersWith recScan bound acc (Syntax.getArgs bNode).toList
+        let acc2 := recScan boundB optTy acc1
         let boundVal := if k == SyntaxKind.letRecTerm && !Name.isAnonymous letId then boundB.insert letId else boundB
-        let acc3 := scanAutoImplicitStx scope modIdx env f boundVal val acc2
+        let acc3 := recScan boundVal val acc2
         let boundBody := if Name.isAnonymous letId then bound else bound.insert letId
-        scanAutoImplicitStx scope modIdx env f boundBody body acc3
+        recScan boundBody body acc3
       else
-        scanArgs acc args.toList
+        scanAutoImplicitArgsWith recScan bound acc args.toList
     | _ => acc
 
 /-- Scan `paramGroups` and `optTypeNode` for unbound auto-implicit candidates, returning
@@ -1470,6 +1476,9 @@ def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxEl
         let fullCtorTy ← mkForallFVars allFVars targetRet retContract
         let fullCtorTy ← instantiateMVars 32 fullCtorTy
         let fullCtorTy := defaultUnassignedExprLevelMVars fullCtorTy
+        if hasExprMVar fullCtorTy then
+          throwElabError (str% "unsolved metavariables in constructor type") (some ctorStx)
+        let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
         let ctxNow ← read
         let bcs : Array Ixon.BinderContract := allFVars.filterMap fun fv =>
           (ctxNow.lctx.findFVar? fv).map (·.contract)
@@ -1483,7 +1492,7 @@ def elabOneConstructorWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxEl
           cidx      := cidx
           numParams := paramFVars.size
           numFields := fieldFVars.size + extraFields
-          isUnsafe  := false
+          isUnsafe  := isUnsafe
         }
         return (cval, bcs, retContract)
 
@@ -1640,6 +1649,10 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
         let ctorTy ← mkForallFVars allFVars retTy
         let ctorTy ← instantiateMVars 32 ctorTy
         let ctorTy := defaultUnassignedExprLevelMVars ctorTy
+        if hasExprMVar ctorTy then
+          throwElabError (str% "unsolved metavariables in structure constructor type") (some decl.stx)
+        let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
+        let tpSafety : Lean.DefinitionSafety := if isUnsafe then .unsafe else .safe
         let ctxNow ← read
         let bcs : Array Ixon.BinderContract := allFVars.filterMap fun fv =>
           (ctxNow.lctx.findFVar? fv).map (·.contract)
@@ -1653,7 +1666,7 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
           cidx      := 0
           numParams := paramFVars.size
           numFields := fieldFVars.size
-          isUnsafe  := false
+          isUnsafe  := isUnsafe
         }
         let sInfo : StructInfo := {
           structName := decl.fullName
@@ -1688,7 +1701,7 @@ def elabStructureFieldsWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxE
               cnst := { name := toParentName, levelParams := lvlParams, type := tpTy }
               value := tpVal
               hints := .abbrev
-              safety := .safe
+              safety := tpSafety
               all := #[toParentName]
             }
             buildToParentDefs restPS (tpDef :: revOut)
@@ -1875,12 +1888,17 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
       IxElabM (Array (ModuleDecl × Nat × Nat × Array Ix.Name × Ix.Expr))
     | [], revH => pure (Array.mk revH.reverse)
     | decl :: rest, revH => do
+      let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
+      if isPartial then
+        throwElabError (str% "inductive/structure/class declaration cannot be 'partial'") (some decl.stx)
       let (nParams, nIndices, lvlParams, indType) ← elabInductiveHeaderWith elabTermFn decl fuel
+      if hasExprMVar indType then
+        throwElabError (str% "unsolved metavariables in inductive header type") (some decl.stx)
       let tempIndVal : Ix.InductiveVal := {
         cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
         numParams := nParams, numIndices := nIndices, all := allNames
         ctors := Array.mk decl.ctorNames, numNested := 0
-        isRec := false, isUnsafe := false, isReflexive := false
+        isRec := false, isUnsafe := isUnsafe, isReflexive := false
       }
       modifyEnv (·.addConst (.inductInfo tempIndVal))
       elabHeadersLoop rest ((decl, nParams, nIndices, lvlParams, indType) :: revH)
@@ -1907,6 +1925,7 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
     | (decl, nParams, nIndices, lvlParams, indType) :: rest, revRaw, revStructs => do
       let cmd := decl.stx
       let k := Syntax.getKind cmd
+      let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg cmd 0)
       let optTypeNode :=
         if k == SyntaxKind.inductiveDecl then Syntax.getArg cmd 6
         else Syntax.getArg cmd 7
@@ -1928,7 +1947,7 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
           cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
           numParams := nParams, numIndices := nIndices, all := allNames
           ctors := ctors.map (·.cnst.name), numNested := 0
-          isRec := isRec, isUnsafe := false, isReflexive := false
+          isRec := isRec, isUnsafe := isUnsafe, isReflexive := false
         }
         elabBodiesLoop rest ((indVal, ctors) :: revRaw) revStructs
       else
@@ -1947,7 +1966,7 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
             cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
             numParams := nParams, numIndices := nIndices, all := allNames
             ctors := ctors.map (·.cnst.name), numNested := 0
-            isRec := isRec, isUnsafe := false, isReflexive := false
+            isRec := isRec, isUnsafe := isUnsafe, isReflexive := false
           }
           if decl.kind == .cls then
             modifyEnv fun env => { env with classSet := env.classSet.insert decl.fullName }
@@ -1962,7 +1981,7 @@ def elabInductiveSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElab
             cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
             numParams := nParams, numIndices := nIndices, all := allNames
             ctors := #[cval.cnst.name], numNested := 0
-            isRec := false, isUnsafe := false, isReflexive := false
+            isRec := false, isUnsafe := isUnsafe, isReflexive := false
           }
           elabBodiesLoop rest ((indVal, #[cval]) :: revRaw) ((indVal, cval, sInfo, toParentDefs) :: revStructs)
 
@@ -2024,7 +2043,13 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
       let cmd := decl.stx
       let vPrefNode := Syntax.getArg cmd 5
       let retContract := (decodeContractPrefix vPrefNode).toValueContract
-      if !isRecursive && decls.size == 1 && Syntax.getKind cmd != SyntaxKind.axiomDecl then
+      let k := Syntax.getKind cmd
+      let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
+      if k == SyntaxKind.theoremDecl && (isUnsafe || isPartial) then
+        throwElabError (str% "theorem cannot be 'unsafe' or 'partial'") (some cmd)
+      if (k == SyntaxKind.axiomDecl || k == SyntaxKind.opaqueDecl) && isPartial then
+        throwElabError (str% "declaration cannot be 'partial'") (some cmd)
+      if !isRecursive && decls.size == 1 && k != SyntaxKind.axiomDecl then
         let initLvls := Array.mk (decl.univParams ++ decl.scope.levelNames).eraseDups
         elabSigsLoop rest ((decl, initLvls, Expr.mkProp, #[], retContract) :: revSigs)
       else
@@ -2066,7 +2091,7 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
         -- Pre-register temporary `.axiomInfo` header for recursive calls (or final `.axiomInfo` for `axiom`)
         let tempAx : Ix.AxiomVal := {
           cnst := { name := decl.fullName, levelParams := lvlParams, type := defaultUnassignedExprLevelMVars fullType }
-          isUnsafe := false
+          isUnsafe := isUnsafe
         }
         modifyEnv (·.addConst (.axiomInfo tempAx))
         elabSigsLoop rest ((decl, lvlParams, fullType, bcs, retContract) :: revSigs)
@@ -2078,13 +2103,15 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
       List (ModuleDecl × Array Ix.Name × Ix.Expr × Array Ixon.BinderContract × Ixon.ValueContract) →
       List Ix.Def → IxElabM (Array Ix.Def)
     | [], revDefs => pure (Array.mk revDefs.reverse)
-    | (decl, initLvlParams, _, _, retContract) :: rest, revDefs => do
+    | (decl, initLvlParams, sigFullType, _, retContract) :: rest, revDefs => do
       let cmd := decl.stx
       let k := Syntax.getKind cmd
       let attrs := extractDeclAttributes (Syntax.getArg cmd 0)
       if attrs.contains (Name.simple (str% "simp")) then
         modifyEnv (·.addInstance { instName := decl.fullName, className := Name.mkStr2 (str% "_Ix") (str% "simpLemma") })
       if k == SyntaxKind.axiomDecl then
+        if hasExprMVar sigFullType then
+          throwElabError (str% "unsolved metavariables in axiom type") (some cmd)
         elabValueBodiesLoop rest revDefs
       else
         modify fun st => match st with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, initLvlParams.toList, #[]⟩
@@ -2189,6 +2216,8 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
             let fullVal ← instantiateMVars 32 fullVal
             let fullTy := defaultUnassignedExprLevelMVars fullTy
             let fullVal := defaultUnassignedExprLevelMVars fullVal
+            if hasExprMVar fullTy || hasExprMVar fullVal then
+              throwElabError (str% "unsolved metavariables in declaration") (some cmd)
             let ctxNow ← read
             let bcs : Array Ixon.BinderContract := Array.mk <| allParamFVars.toList.filterMap fun fv =>
               (ctxNow.lctx.findFVar? fv).map (·.contract)
@@ -2219,6 +2248,11 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
           if decl.kind == .abbrev || attrs.contains (Name.simple (str% "reducible")) || attrs.contains (Name.simple (str% "inline")) then .abbrev
           else if decl.kind == .thm || decl.kind == .opaqueDecl || attrs.contains (Name.simple (str% "irreducible")) then .opaque
           else .regular 1
+        let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
+        let safety : Ix.DefinitionSafety :=
+          if isUnsafe then .unsaf
+          else if isPartial then .part
+          else .safe
         let dItem : Ix.Def := {
           name        := decl.fullName
           levelParams := finalLvls
@@ -2226,7 +2260,7 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
           kind        := defKind
           value       := finalVal
           hints       := hints
-          safety      := .safe
+          safety      := safety
           all         := #[decl.fullName]
         }
         elabValueBodiesLoop rest (dItem :: revDefs)
@@ -2249,14 +2283,14 @@ def elabValueSCCWith (elabTermFn : Nat → Stx → Option Ix.Expr → IxElabM Ix
           | .opaq => .opaqueInfo {
               cnst := { name := d.name, levelParams := d.levelParams, type := d.type }
               value := d.value
-              isUnsafe := false
+              isUnsafe := d.safety == .unsaf
               all := d.all
             }
           | .defn => .defnInfo {
               cnst := { name := d.name, levelParams := d.levelParams, type := d.type }
               value := d.value
               hints := d.hints
-              safety := .safe
+              safety := match d.safety with | .unsaf => .unsafe | .part => .partial | .safe => .safe
               all := d.all
             }
         modifyEnv (·.addConst ci)
@@ -2819,10 +2853,15 @@ def exprRefsConst : Nat → Ix.Name → Ix.Expr → Bool
 def applyVerifiedDeclHint (env : IxElabEnv) (decl : ModuleDecl) (hint : DeclHint) : IxElabEnv :=
   let cmd := decl.stx
   let k := Syntax.getKind cmd
+  let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
+  let safety : Lean.DefinitionSafety :=
+    if isUnsafe then .unsafe
+    else if isPartial then .partial
+    else .safe
   if k == SyntaxKind.axiomDecl then
     let ax : Ix.AxiomVal := {
       cnst := { name := hint.fullName, levelParams := hint.levelParams, type := hint.type }
-      isUnsafe := false
+      isUnsafe := isUnsafe
     }
     env.addConst (.axiomInfo ax)
   else
@@ -2854,14 +2893,14 @@ def applyVerifiedDeclHint (env : IxElabEnv) (decl : ModuleDecl) (hint : DeclHint
       | .opaq => .opaqueInfo {
           cnst     := { name := hint.fullName, levelParams := hint.levelParams, type := hint.type }
           value    := val
-          isUnsafe := false
+          isUnsafe := isUnsafe
           all      := #[hint.fullName]
         }
       | .defn => .defnInfo {
           cnst   := { name := hint.fullName, levelParams := hint.levelParams, type := hint.type }
           value  := val
           hints  := hint.hints
-          safety := .safe
+          safety := safety
           all    := #[hint.fullName]
         }
     env.addConst ci

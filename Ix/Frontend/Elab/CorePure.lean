@@ -743,7 +743,10 @@ def elabTermCoreGo :
           | .error e => .error e
           | .ok _ st3 =>
             let solved := instantiateMVarsPure st3.mctx 32 rootGoal
-            ensureHasTypePure ctx st3 fuel stx solved expectedType?
+            if !st3.mctx.isExprAssigned rootGoalId || hasExprMVar solved then
+              errPure ctx (str% "unsolved tactic goals") (some stx)
+            else
+              ensureHasTypePure ctx st3 fuel stx solved expectedType?
         -- 3.26. Function application `f a₁ ... aₙ`
         else if kind == SyntaxKind.appTerm then
           elabTermAppGo fuel ctx st stx expectedType?
@@ -1041,7 +1044,12 @@ def runCoreTacStepGo (fuel : Nat) (c0 : ElabContext) (s0 : ElabState) (tac : Stx
       match findAssump s0 gDecl.lctx.revDecls with
       | (some fv, s1) => .ok () (setMCtxPure s1 (s1.mctx.assignExpr goalId fv))
       | (none, _) => errPure c0 (str% "'assumption' failed") (some tac)
-    else if k == SyntaxKind.tacticDone then .ok () s0
+    else if k == SyntaxKind.tacticDone then
+      let solved := instantiateMVarsPure s0.mctx 32 (Expr.mkMVar goalId)
+      if !s0.mctx.isExprAssigned goalId || hasExprMVar solved then
+        errPure c0 (str% "tactic 'done' failed: unsolved goals remain") (some tac)
+      else
+        .ok () s0
     else errPure c0 (str% "tactic requires full tactic prover") (some tac)
 
 termination_by (fuel, 1, 0)
@@ -1759,15 +1767,19 @@ def elabOneConstructorCorePure (ctx : ElabContext) (st : ElabState) (decl : Modu
         let allFVars := paramFVars ++ fieldFVars
         let fullCtorTy := defaultUnassignedExprLevelMVars
           (instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctx3 allFVars targetRet retContract))
-        let bcs : Array Ixon.BinderContract := allFVars.filterMap fun fv =>
-          (ctx3.lctx.findFVar? fv).map (·.contract)
-        let cval : Ix.ConstructorVal := {
-          cnst := { name := fullCtorName, levelParams := lvlParams, type := fullCtorTy }
-          induct := decl.fullName, cidx := cidx
-          numParams := paramFVars.size, numFields := fieldFVars.size + extraFields
-          isUnsafe := false
-        }
-        .ok (cval, bcs, retContract) st3
+        if hasExprMVar fullCtorTy then
+          errPure ctx3 (str% "unsolved metavariables in constructor type") (some ctorStx)
+        else
+          let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
+          let bcs : Array Ixon.BinderContract := allFVars.filterMap fun fv =>
+            (ctx3.lctx.findFVar? fv).map (·.contract)
+          let cval : Ix.ConstructorVal := {
+            cnst := { name := fullCtorName, levelParams := lvlParams, type := fullCtorTy }
+            induct := decl.fullName, cidx := cidx
+            numParams := paramFVars.size, numFields := fieldFVars.size + extraFields
+            isUnsafe := isUnsafe
+          }
+          .ok (cval, bcs, retContract) st3
 
 def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : ModuleDecl)
     (lvlParams : Array Ix.Name) (paramGroups : List ParsedBinderGroup)
@@ -1898,13 +1910,18 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
         let allFVars := paramFVars ++ fieldFVars
         let ctorTy := defaultUnassignedExprLevelMVars
           (instantiateMVarsPure st3.mctx 32 (mkForallFVarsPure ctxAfterFields allFVars retTy))
+        if hasExprMVar ctorTy then
+          errPure ctxAfterFields (str% "unsolved metavariables in structure constructor type") (some decl.stx)
+        else
+        let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
+        let tpSafety : Lean.DefinitionSafety := if isUnsafe then .unsafe else .safe
         let bcs : Array Ixon.BinderContract := allFVars.filterMap fun fv =>
           (ctxAfterFields.lctx.findFVar? fv).map (·.contract)
         let cval : Ix.ConstructorVal := {
           cnst := { name := ctorFullName, levelParams := lvlParams, type := ctorTy }
           induct := decl.fullName, cidx := 0
           numParams := paramFVars.size, numFields := fieldFVars.size
-          isUnsafe := false
+          isUnsafe := isUnsafe
         }
         let sInfo : StructInfo := {
           structName := decl.fullName, ctorName := ctorFullName
@@ -1933,7 +1950,7 @@ def elabStructureFieldsCorePure (ctx : ElabContext) (st : ElabState) (decl : Mod
               (instantiateMVarsPure s1.mctx 32 (mkLambdaFVarsPure ctxSelf (paramFVars.push selfFvId) ctorCall))
             let tpDef : Ix.DefinitionVal := {
               cnst := { name := toParentName, levelParams := lvlParams, type := tpTy }
-              value := tpVal, hints := .abbrev, safety := .safe, all := #[toParentName]
+              value := tpVal, hints := .abbrev, safety := tpSafety, all := #[toParentName]
             }
             buildToParentDefs s1 restPS (tpDef :: revOut)
         let (toParentDefs, st4) := buildToParentDefs st3 parentSpecs.toList []
@@ -2117,14 +2134,21 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
       ElabRes (Array (ModuleDecl × Nat × Nat × Array Ix.Name × Ix.Expr))
     | [], revH => .ok (Array.mk revH.reverse) s0
     | decl :: rest, revH =>
+      let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg decl.stx 0)
+      if isPartial then
+        errPure ctx (str% "inductive/structure/class declaration cannot be 'partial'") (some decl.stx)
+      else
       match elabInductiveHeaderCorePure ctx s0 decl fuel with
       | .error e => .error e
       | .ok (nParams, nIndices, lvlParams, indType) s1 =>
+        if hasExprMVar indType then
+          errPure ctx (str% "unsolved metavariables in inductive header type") (some decl.stx)
+        else
         let tempIndVal : Ix.InductiveVal := {
           cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
           numParams := nParams, numIndices := nIndices, all := allNames
           ctors := Array.mk decl.ctorNames, numNested := 0
-          isRec := false, isUnsafe := false, isReflexive := false
+          isRec := false, isUnsafe := isUnsafe, isReflexive := false
         }
         elabHeadersLoop (setEnvPure s1 (s1.env.addConst (.inductInfo tempIndVal))) rest
           ((decl, nParams, nIndices, lvlParams, indType) :: revH)
@@ -2152,6 +2176,7 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
     | (decl, nParams, nIndices, lvlParams, indType) :: rest, revRaw, revStructs =>
       let cmd := decl.stx
       let k := Syntax.getKind cmd
+      let (isUnsafe, _) := extractSafetyModifiers (Syntax.getArg cmd 0)
       let optTypeNode :=
         if k == SyntaxKind.inductiveDecl then Syntax.getArg cmd 6
         else Syntax.getArg cmd 7
@@ -2172,7 +2197,7 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
             cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
             numParams := nParams, numIndices := nIndices, all := allNames
             ctors := ctors.map (·.cnst.name), numNested := 0
-            isRec := isRec, isUnsafe := false, isReflexive := false
+            isRec := isRec, isUnsafe := isUnsafe, isReflexive := false
           }
           elabBodiesLoop s1 rest ((indVal, ctors) :: revRaw) revStructs
       else
@@ -2193,7 +2218,7 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
               cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
               numParams := nParams, numIndices := nIndices, all := allNames
               ctors := ctors.map (·.cnst.name), numNested := 0
-              isRec := isRec, isUnsafe := false, isReflexive := false
+              isRec := isRec, isUnsafe := isUnsafe, isReflexive := false
             }
             let s2 :=
               if decl.kind == .cls then
@@ -2210,7 +2235,7 @@ def elabInductiveSCCCorePure (ctx : ElabContext) (st : ElabState)
               cnst := { name := decl.fullName, levelParams := lvlParams, type := indType }
               numParams := nParams, numIndices := nIndices, all := allNames
               ctors := #[cval.cnst.name], numNested := 0
-              isRec := false, isUnsafe := false, isReflexive := false
+              isRec := false, isUnsafe := isUnsafe, isReflexive := false
             }
             elabBodiesLoop (setEnvPure s1 env1) rest ((indVal, #[cval]) :: revRaw) ((indVal, cval, sInfo, toParentDefs) :: revStructs)
 
@@ -2263,6 +2288,12 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
       let s1 : ElabState := match s0 with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, [], #[]⟩
       let cmd := decl.stx
       let k := Syntax.getKind cmd
+      let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
+      if k == SyntaxKind.theoremDecl && (isUnsafe || isPartial) then
+        errPure ctx (str% "theorem cannot be 'unsafe' or 'partial'") (some cmd)
+      else if (k == SyntaxKind.axiomDecl || k == SyntaxKind.opaqueDecl) && isPartial then
+        errPure ctx (str% "declaration cannot be 'partial'") (some cmd)
+      else
       let varGroups := decl.scope.varBinders.toList.map decodeBinderNode
       let rawParamGroups := (Syntax.getArgs (Syntax.getArg cmd 4)).toList.map decodeBinderNode
       let vPrefNode := Syntax.getArg cmd 5
@@ -2298,9 +2329,8 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
           let lvlParams := Array.mk (decl.univParams ++ decl.scope.levelNames ++ s3.autoBoundUnivs).eraseDups
           let tempAx : Ix.AxiomVal := {
             cnst := { name := decl.fullName, levelParams := lvlParams, type := defaultUnassignedExprLevelMVars fullType }
-            isUnsafe := false
+            isUnsafe := isUnsafe
           }
-          let _ := k
           elabSigsLoop (setEnvPure s3 (s3.env.addConst (.axiomInfo tempAx))) rest
             ((decl, lvlParams, fullType, bcs, retContract) :: revSigs)
 
@@ -2308,7 +2338,7 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
       List (ModuleDecl × Array Ix.Name × Ix.Expr × Array Ixon.BinderContract × Ixon.ValueContract) →
       List Ix.Def → ElabRes (Array Ix.Def)
     | [], revDefs => .ok (Array.mk revDefs.reverse) s0
-    | (decl, initLvlParams, _, _, retContract) :: rest, revDefs =>
+    | (decl, initLvlParams, sigFullType, _, retContract) :: rest, revDefs =>
       let cmd := decl.stx
       let k := Syntax.getKind cmd
       let attrs := extractDeclAttributes (Syntax.getArg cmd 0)
@@ -2317,7 +2347,10 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
           setEnvPure s0 (s0.env.addInstance { instName := decl.fullName, className := Name.mkStr2 (str% "_Ix") (str% "simpLemma") })
         else s0
       if k == SyntaxKind.axiomDecl then
-        elabValueBodiesLoop s0' rest revDefs
+        if hasExprMVar sigFullType then
+          errPure ctx (str% "unsolved metavariables in axiom type") (some cmd)
+        else
+          elabValueBodiesLoop s0' rest revDefs
       else
         let s1 : ElabState := match s0' with | ⟨env, _, nextIdx, _, _⟩ => ⟨env, {}, nextIdx, initLvlParams.toList, #[]⟩
         let varGroups := decl.scope.varBinders.toList.map decodeBinderNode
@@ -2427,6 +2460,9 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
                 (instantiateMVarsPure s4.mctx 32 (mkForallFVarsPure ctx2 allParamFVars bodyRetTy retContract))
               let finalVal0 := defaultUnassignedExprLevelMVars
                 (instantiateMVarsPure s4.mctx 32 (mkLambdaFVarsPure ctx2 allParamFVars bodyExpr))
+              if hasExprMVar finalType || hasExprMVar finalVal0 then
+                errPure ctx2 (str% "unsolved metavariables in declaration") (some cmd)
+              else
               let finalBcs : Array Ixon.BinderContract := Array.mk <| allParamFVars.toList.filterMap fun fv =>
                 (ctx2.lctx.findFVar? fv).map (·.contract)
               let finalLvls := Array.mk (decl.univParams ++ decl.scope.levelNames ++ s4.autoBoundUnivs).eraseDups
@@ -2450,9 +2486,14 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
                 if decl.kind == .abbrev || attrs.contains (Name.simple (str% "reducible")) || attrs.contains (Name.simple (str% "inline")) then .abbrev
                 else if decl.kind == .thm || decl.kind == .opaqueDecl || attrs.contains (Name.simple (str% "irreducible")) then .opaque
                 else .regular 1
+              let (isUnsafe, isPartial) := extractSafetyModifiers (Syntax.getArg cmd 0)
+              let safety : Ix.DefinitionSafety :=
+                if isUnsafe then .unsaf
+                else if isPartial then .part
+                else .safe
               let dItem : Ix.Def := {
                 name := decl.fullName, levelParams := finalLvls, type := finalType
-                kind := defKind, value := finalVal, hints := hints, safety := .safe, all := #[decl.fullName]
+                kind := defKind, value := finalVal, hints := hints, safety := safety, all := #[decl.fullName]
               }
               elabValueBodiesLoop (setEnvPure s4 env2) rest (dItem :: revDefs)
 
@@ -2466,11 +2507,13 @@ def elabValueSCCCorePure (ctx : ElabContext) (st : ElabState)
           }
         | .opaq => .opaqueInfo {
             cnst := { name := d.name, levelParams := d.levelParams, type := d.type }
-            value := d.value, isUnsafe := false, all := d.all
+            value := d.value, isUnsafe := d.safety == .unsaf, all := d.all
           }
         | .defn => .defnInfo {
             cnst := { name := d.name, levelParams := d.levelParams, type := d.type }
-            value := d.value, hints := d.hints, safety := .safe, all := d.all
+            value := d.value, hints := d.hints,
+            safety := match d.safety with | .unsaf => .unsafe | .part => .partial | .safe => .safe,
+            all := d.all
           }
       addCanonDefs (env0.addConst ci) rest
 

@@ -384,6 +384,18 @@ def extractModifierFlags (modStx : Stx) : Bool × Bool :=
     let v := Syntax.getAtomVal atom
     (priv || v == (str% "private"), prot || v == (str% "protected"))) (false, false)
 
+/-- Extract safety modifier flags `(isUnsafe, isPartial)` from a `modifiersKind` syntax node
+    (pure first-order traversal directly over `Stx`/`Sym`, zero `String` allocation). -/
+def extractSafetyModifiers (modStx : Stx) : Bool × Bool :=
+  let rec go : Stx → Bool → Bool → Bool × Bool
+    | .scons (.atom _ val) rest, isU, isP =>
+      go rest (isU || Sym.beq val (s% "unsafe")) (isP || Sym.beq val (s% "partial"))
+    | .scons _ rest, isU, isP => go rest isU isP
+    | _, isU, isP => (isU, isP)
+  match modStx with
+  | .node _ _ args => go args false false
+  | _ => (false, false)
+
 /-- Extract explicit `.{u, v}` universe parameter names from a `univParamsKind` syntax node. -/
 def extractUnivParams (uStx : Stx) : List Ix.Name :=
   (Syntax.getArgs uStx).toList.map Syntax.getId |>.filter (!Name.isAnonymous ·)
@@ -471,11 +483,28 @@ def mkOpenDeclsFor (onlyIds : List Ix.Name) : List Ix.Name → List OpenDecl
     (if onlyIds.isEmpty then OpenDecl.simple ns [] else OpenDecl.simple ns onlyIds) ::
       mkOpenDeclsFor onlyIds rest
 
-/-- Process a single top-level command in Pass 1 (structurally recursive on `fuel` for `mutual ... end`).
-    100% first-order (zero `do` / `Except.bind` / `List.map` / `s!"..."`) for `IxCCAiur`. -/
-def processCommandPass1 : Nat → Stx → ScopePassState → Except String ScopePassState
-  | 0, _, st => .ok st
-  | fuel + 1, cmd, st =>
+def rewriteMergeArmCmd (arm : Stx) : Stx :=
+  let tagId := Syntax.getId (Syntax.getArg arm 1)
+  let tagStr := Name.toStringTotal tagId
+  let innerCmd := Syntax.getArg arm 3
+  match innerCmd with
+  | .node info ik iargs =>
+    match iargs.toList with
+    | a0 :: a1 :: a2 :: tail =>
+      let rawId := Syntax.getId a2
+      if !Name.isAnonymous rawId && !Name.isMergeConflict rawId then
+        let mergedId := Name.mkMergeVariant rawId tagStr
+        .node info ik (Stx.ofList (a0 :: a1 :: Syntax.mkSimpleIdent mergedId :: tail))
+      else innerCmd
+    | _ => innerCmd
+  | _ => innerCmd
+
+def mapRewriteMergeArms : List Stx → List Stx
+  | [] => []
+  | arm :: rest => rewriteMergeArmCmd arm :: mapRewriteMergeArms rest
+
+/-- Process a single non-container top-level command in Pass 1 (non-recursive, 100% first-order). -/
+def processLeafCommandPass1 (cmd : Stx) (st : ScopePassState) : Except String ScopePassState :=
     match st with
     | ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩ =>
       let k := Syntax.getKind cmd
@@ -564,40 +593,6 @@ def processCommandPass1 : Nat → Stx → ScopePassState → Except String Scope
           | none => []
         let newOpens := mkOpenDeclsFor onlyIds nss
         .ok ⟨{ currScope with openDecls := newOpens ++ currScope.openDecls }, frames, modIdx, revDecls, declCount, anonCount⟩
-      -- 10. `mutual cmd1 cmd2 ... end` (flattened into individual declarations!)
-      else if k == SyntaxKind.mutualDecl then
-        let innerCmds := Syntax.getArgs (Syntax.getArg cmd 1)
-        let rec runMutual (acc : ScopePassState) : List Stx → Except String ScopePassState
-          | [] => .ok acc
-          | c :: rest =>
-            match processCommandPass1 fuel c acc with
-            | .error e => .error e
-            | .ok acc' => runMutual acc' rest
-        runMutual ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩ innerCmds.toList
-      -- 10b. `#merge | tag1 => cmd1 | tag2 => cmd2 ... end` (first-class conflict block)
-      else if k == SyntaxKind.mergeConflictDecl then
-        let arms := Syntax.getArgs (Syntax.getArg cmd 1)
-        let rec runMerge (acc : ScopePassState) : List Stx → Except String ScopePassState
-          | [] => .ok acc
-          | arm :: rest =>
-            let tagId := Syntax.getId (Syntax.getArg arm 1)
-            let tagStr := Name.toStringTotal tagId
-            let innerCmd := Syntax.getArg arm 3
-            let innerCmd' := match innerCmd with
-              | .node info ik iargs =>
-                match iargs.toList with
-                | a0 :: a1 :: a2 :: tail =>
-                  let rawId := Syntax.getId a2
-                  if !Name.isAnonymous rawId && !Name.isMergeConflict rawId then
-                    let mergedId := Name.mkMergeVariant rawId tagStr
-                    .node info ik (Stx.ofList (a0 :: a1 :: Syntax.mkSimpleIdent mergedId :: tail))
-                  else innerCmd
-                | _ => innerCmd
-              | _ => innerCmd
-            match processCommandPass1 fuel innerCmd' acc with
-            | .error e => .error e
-            | .ok acc' => runMerge acc' rest
-        runMerge ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩ arms.toList
       -- 11. Top-level declarations (`def`, `abbrev`, `theorem`, `axiom`, `opaque`, `instance`, `inductive`, `structure`, `class`)
       else if k == SyntaxKind.defDecl || k == SyntaxKind.abbrevDecl || k == SyntaxKind.theoremDecl ||
               k == SyntaxKind.opaqueDecl || k == SyntaxKind.axiomDecl || k == SyntaxKind.instanceDecl ||
@@ -674,16 +669,34 @@ def processCommandPass1 : Nat → Stx → ScopePassState → Except String Scope
       else
         .ok ⟨currScope, frames, modIdx, revDecls, declCount, anonCount⟩
 
+/-- Process a queue of top-level commands in Pass 1 (strictly structural on `fuel : Nat`,
+    100% first-order, zero `WellFounded.fix` / `_mutual`, kernel-reducible!). -/
+def processCommandListPass1 : Nat → List Stx → ScopePassState → Except String ScopePassState
+  | _, [], st => .ok st
+  | 0, _ :: _, st => .ok st
+  | fuel + 1, cmd :: rest, st =>
+    let k := Syntax.getKind cmd
+    if k == SyntaxKind.mutualDecl then
+      let innerCmds := Syntax.getArgs (Syntax.getArg cmd 1)
+      processCommandListPass1 fuel (innerCmds.toList ++ rest) st
+    else if k == SyntaxKind.mergeConflictDecl then
+      let arms := Syntax.getArgs (Syntax.getArg cmd 1)
+      processCommandListPass1 fuel (mapRewriteMergeArms arms.toList ++ rest) st
+    else
+      match processLeafCommandPass1 cmd st with
+      | .error e => .error e
+      | .ok st' => processCommandListPass1 fuel rest st'
+
+/-- Process a single top-level command in Pass 1 (strictly structural on `fuel`). -/
+def processCommandPass1 (fuel : Nat) (cmd : Stx) (st : ScopePassState) :
+    Except String ScopePassState :=
+  processCommandListPass1 fuel [cmd] st
+
 /-- Run Pass 1 over a parsed module `Syntax` node (`SyntaxKind.moduleKind`) to build `ModuleIndex`. -/
 def buildModuleIndex (moduleStx : Stx) : Except String ModuleIndex :=
   let cmds := Syntax.getArgs moduleStx
-  let rec runCmds (st : ScopePassState) : List Stx → Except String ScopePassState
-    | [] => .ok st
-    | cmd :: rest =>
-      match processCommandPass1 64 cmd st with
-      | .error e => .error e
-      | .ok st' => runCmds st' rest
-  match runCmds {} cmds.toList with
+  let fuel := Nat.add (Stx.size moduleStx) 64
+  match processCommandListPass1 fuel cmds.toList {} with
   | .error e => .error e
   | .ok finalState =>
     match finalState.modIdx with

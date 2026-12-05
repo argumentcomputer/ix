@@ -338,7 +338,7 @@ attribute [circuit_group "ixfe_hot_enc_expr"]    Ix.Frontend.Circuit.Wire.encode
 attribute [circuit_group "ixfe_hot_enc_const"]   Ix.Frontend.Circuit.Wire.encodeConstantAcc
 attribute [circuit_group "ixfe_hot_dec_stx"]     Ix.Frontend.Circuit.Wire.decodeSyntaxFuel
 attribute [circuit_group "ixfe_hot_dec_fname"]   Ix.Frontend.Circuit.Wire.decodeFNameFuel
-attribute [circuit_group "ixfe_hot_dec_varnat"]  Ix.Frontend.Circuit.Wire.decodeVarNatFuel
+attribute [circuit_group "ixfe_hot_dec_varnat"]  Ix.Frontend.Circuit.Wire.decodeVarNatLoop
 attribute [circuit_group "ixfe_hot_dec_sym"]     Ix.Frontend.Circuit.Wire.decodeSymCharsRev
 attribute [circuit_group "ixfe_hot_name_cmp"]    Ix.Frontend.Name.cmpStruct
 attribute [circuit_group "ixfe_hot_name_beq"]    Ix.Frontend.Name.beqStruct

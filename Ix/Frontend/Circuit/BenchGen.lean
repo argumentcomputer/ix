@@ -82,10 +82,13 @@ def writeFixture (outDir name entryName source : String)
           throw (IO.userError s!"{name}: CorePure exportsAddr mismatch")
       pure (outA, expA, cs.length)
     | _ => throw (IO.userError "unsupported kind")
+  let claimSourceAddr :=
+    if includeStxStream then ⟨ByteArray.mk (Array.replicate 32 0)⟩
+    else sourceAddr
   let claim : Ixon.ElabClaim := {
     kind
     seedPrelude
-    sourceAddr
+    sourceAddr := claimSourceAddr
     outputAddr
     importsAddr := none
     syntaxAddr := if withSyntax then some syntaxAddr else none
@@ -97,7 +100,7 @@ def writeFixture (outDir name entryName source : String)
   if dec != claim then
     throw (IO.userError s!"{name}: ElabClaim round-trip mismatch")
   let parsed := parseElabClaim (byteListOfByteArray claimBytes)
-  if !parsed.ok || parsed.sourceAddr != digestWordsOfAddress sourceAddr ||
+  if !parsed.ok || parsed.sourceAddr != digestWordsOfAddress claimSourceAddr ||
      parsed.outputAddr != digestWordsOfAddress outputAddr then
     throw (IO.userError s!"{name}: circuit parseElabClaim mismatch")
   let claimAddr := claim.commit
