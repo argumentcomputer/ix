@@ -38,6 +38,13 @@ theorem addrBytes_length (a : Address) : (addrBytes a).length = 32 := rfl
 theorem digestBytesOnto_addrDB (a : Address) (l : List UInt8) :
     digestBytesOnto (addrDB a) (ofBytes l) = ofBytes (addrBytes a ++ l) := rfl
 
+private theorem stream_cons_step {h h1 : Heap F} {l : List UInt8} {b : UInt8} {s : SourceValue F}
+    (hs : Stream h l s)
+    (hm : h1 = h ++ [.construct Names.«Lists::Node<Field>» "Cons" [byteV b, s]]) :
+    Heap.Extends h h1 ∧ Stream h1 (b :: l) (.ptr (.enum Names.«Lists::Node<Field>») h.length) := by
+  subst hm
+  exact ⟨Heap.Extends.snoc _ _, stream_cons_snoc hs⟩
+
 /-- **`Aggregation::aggr_put_address(addr, rest)`** pushes the 32 bytes of `addr` onto the stream
 `rest`, in an extension of the heap. -/
 theorem put_address_refines {a : Address} {l : List UInt8} {x s r : SourceValue F}
@@ -48,12 +55,46 @@ theorem put_address_refines {a : Address} {l : List UInt8} {x s r : SourceValue 
   obtain ⟨v, m1, b31, m2, b30, m3, b29, m4, b28, m5, b27, m6, b26, m7, b25, m8, b24, m9, b23, m10, b22, m11, b21, m12, b20, m13, b19, m14, b18, m15, b17, m16, b16, m17, b15, m18, b14, m19, b13, m20, b12, m21, b11, m22, b10, m23, b9, m24, b8, m25, b7, m26, b6, m27, b5, m28, b4, m29, b3, m30, b2, m31, b1, b0, ld, hm1, p31, hm2, p30, hm3, p29, hm4, p28, hm5, p27, hm6, p26, hm7, p25, hm8, p24, hm9, p23, hm10, p22, hm11, p21, hm12, p20, hm13, p19, hm14, p18, hm15, p17, hm16, p16, hm17, p15, hm18, p14, hm19, p13, hm20, p12, hm21, p11, hm22, p10, hm23, p9, hm24, p8, hm25, p7, hm26, p6, hm27, p5, hm28, p4, hm29, p3, hm30, p2, hm31, p1, hr, hh, p0, -⟩ := «Aggregation::aggr_put_address».obs ob
   obtain rfl := IxVM.Refinement.Lib.load_addr ha _ ld
   simp (config := { maxSteps := 4000000 }) only [projectValue, IxVM.Refinement.Lib.addrCell,
-    List.getElem?_cons_succ, List.getElem?_cons_zero, pure, Except.pure, Except.ok.injEq] at  p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 p16 p17 p18 p19 p20 p21 p22 p23 p24 p25 p26 p27 p28 p29 p30 p31
-  subst  p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 p16 p17 p18 p19 p20 p21 p22 p23 p24 p25 p26 p27 p28 p29 p30 p31
-  subst  hm1 hm2 hm3 hm4 hm5 hm6 hm7 hm8 hm9 hm10 hm11 hm12 hm13 hm14 hm15 hm16 hm17 hm18 hm19 hm20 hm21 hm22 hm23 hm24 hm25 hm26 hm27 hm28 hm29 hm30 hm31 hh hr
-  refine ⟨?_, stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (stream_cons_snoc (hs))))))))))))))))))))))))))))))))⟩
-  simp only [List.append_assoc, List.singleton_append]
-  exact Heap.Extends.append_right _ _
+    List.getElem?_cons_succ, List.getElem?_cons_zero, pure, Except.pure, Except.ok.injEq] at p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 p16 p17 p18 p19 p20 p21 p22 p23 p24 p25 p26 p27 p28 p29 p30 p31
+  subst p0 p1 p2 p3 p4 p5 p6 p7 p8 p9 p10 p11 p12 p13 p14 p15 p16 p17 p18 p19 p20 p21 p22 p23 p24 p25 p26 p27 p28 p29 p30 p31
+  obtain ⟨e1, s1⟩ := stream_cons_step hs hm1
+  obtain ⟨e2, s2⟩ := stream_cons_step s1 hm2
+  obtain ⟨e3, s3⟩ := stream_cons_step s2 hm3
+  obtain ⟨e4, s4⟩ := stream_cons_step s3 hm4
+  obtain ⟨e5, s5⟩ := stream_cons_step s4 hm5
+  obtain ⟨e6, s6⟩ := stream_cons_step s5 hm6
+  obtain ⟨e7, s7⟩ := stream_cons_step s6 hm7
+  obtain ⟨e8, s8⟩ := stream_cons_step s7 hm8
+  obtain ⟨e9, s9⟩ := stream_cons_step s8 hm9
+  obtain ⟨e10, s10⟩ := stream_cons_step s9 hm10
+  obtain ⟨e11, s11⟩ := stream_cons_step s10 hm11
+  obtain ⟨e12, s12⟩ := stream_cons_step s11 hm12
+  obtain ⟨e13, s13⟩ := stream_cons_step s12 hm13
+  obtain ⟨e14, s14⟩ := stream_cons_step s13 hm14
+  obtain ⟨e15, s15⟩ := stream_cons_step s14 hm15
+  obtain ⟨e16, s16⟩ := stream_cons_step s15 hm16
+  obtain ⟨e17, s17⟩ := stream_cons_step s16 hm17
+  obtain ⟨e18, s18⟩ := stream_cons_step s17 hm18
+  obtain ⟨e19, s19⟩ := stream_cons_step s18 hm19
+  obtain ⟨e20, s20⟩ := stream_cons_step s19 hm20
+  obtain ⟨e21, s21⟩ := stream_cons_step s20 hm21
+  obtain ⟨e22, s22⟩ := stream_cons_step s21 hm22
+  obtain ⟨e23, s23⟩ := stream_cons_step s22 hm23
+  obtain ⟨e24, s24⟩ := stream_cons_step s23 hm24
+  obtain ⟨e25, s25⟩ := stream_cons_step s24 hm25
+  obtain ⟨e26, s26⟩ := stream_cons_step s25 hm26
+  obtain ⟨e27, s27⟩ := stream_cons_step s26 hm27
+  obtain ⟨e28, s28⟩ := stream_cons_step s27 hm28
+  obtain ⟨e29, s29⟩ := stream_cons_step s28 hm29
+  obtain ⟨e30, s30⟩ := stream_cons_step s29 hm30
+  obtain ⟨e31, s31⟩ := stream_cons_step s30 hm31
+  obtain ⟨e32, s32⟩ := stream_cons_step s31 hh
+  subst hr
+  exact ⟨e1.trans (e2.trans (e3.trans (e4.trans (e5.trans (e6.trans (e7.trans (e8.trans
+    (e9.trans (e10.trans (e11.trans (e12.trans (e13.trans (e14.trans (e15.trans (e16.trans
+    (e17.trans (e18.trans (e19.trans (e20.trans (e21.trans (e22.trans (e23.trans (e24.trans
+    (e25.trans (e26.trans (e27.trans (e28.trans (e29.trans (e30.trans (e31.trans e32)))))))))))))))))))))))))))))),
+    s32⟩
 
 /-- The bytes `BLAKE3` hashes for a leaf and a node. -/
 theorem leafBytes_eq (a : Address) :
@@ -183,7 +224,7 @@ theorem pairHashes_length : ∀ L : List DigestBytes,
 /-- The zero address the deployed pairing uses for an odd last node. -/
 theorem repAddr_zero (h : Heap F) :
     RepAddr (h ++ [.tuple (List.replicate 32 (.field 0))]) dummyDigestBytes
-      (.ptr (.tuple (List.map Value.type (List.replicate 32 (Value.field (0 : F))))) h.length) := by
+      (.ptr (.tuple (List.map Value.type (List.replicate 32 (Value.field (0 : F) : SourceValue F)))) h.length) := by
   refine ⟨Vector.replicate 32 0, addrDB_zero.symm, h.length, _, ?_, List.getElem?_concat_length, ?_⟩
   · simp [addrTy, Value.type]
   · simp [Aiur.Library.Bytes.RepAddress]
@@ -228,6 +269,15 @@ theorem pair_hashes_refines : ∀ (n : Nat) (L : List DigestBytes) {x r : Source
       simp only [ofL, aggrPairHashes, toL_cons]
       exact repAL_store_cons (h1.mono e2) h2
 
+private theorem aggrReduceHashesFuel_singleton (n : Nat) (a : DigestBytes) :
+    aggrReduceHashesFuel (n + 1) (.cons a .nil) = a := by
+  conv_lhs => unfold aggrReduceHashesFuel
+
+private theorem aggrReduceHashesFuel_cons_cons (n : Nat) (a b : DigestBytes) (t : DigestBytesList) :
+    aggrReduceHashesFuel (n + 1) (.cons a (.cons b t)) =
+      aggrReduceHashesFuel n (aggrPairHashes (.cons a (.cons b t))) := by
+  conv_lhs => unfold aggrReduceHashesFuel
+
 /-- **`Aggregation::aggr_reduce_hashes`** on a non-empty list is `aggrReduceHashesFuel` at every
 fuel at least the list length, in an extension of the heap. -/
 theorem reduce_hashes_refines : ∀ (n : Nat) (L : List DigestBytes) {x r : SourceValue F}
@@ -245,7 +295,9 @@ theorem reduce_hashes_refines : ∀ (n : Nat) (L : List DigestBytes) {x r : Sour
       ⟨root, rest, ld, lr, rfl, rfl, -⟩ | ⟨root, rest, v, cs1, w, m, cs2, ld, lr, hnil, ph, rec, -⟩
     · obtain ⟨d, D, rfl, hd, hD⟩ := repAL_cons hx ld
       obtain rfl := repAL_nil hD lr
-      exact ⟨Heap.Extends.refl _, by simpa [aggrReduceHashesFuel, ofL] using hd⟩
+      refine ⟨Heap.Extends.refl _, ?_⟩
+      rw [ofL, ofL, aggrReduceHashesFuel_singleton]
+      exact hd
     · obtain ⟨d, D, rfl, hd, hD⟩ := repAL_cons hx ld
       cases D with
       | nil =>
@@ -260,7 +312,8 @@ theorem reduce_hashes_refines : ∀ (n : Nat) (L : List DigestBytes) {x r : Sour
         obtain ⟨e2, h2⟩ := ih _ hP (by simp at hn hlen ⊢; omega) h1 rec
         refine ⟨e1.trans e2, ?_⟩
         simp only [ofL_toL] at h2
-        simpa [aggrReduceHashesFuel, ofL] using h2
+        rw [ofL, ofL, aggrReduceHashesFuel_cons_cons]
+        exact h2
 
 /-- **`Aggregation::aggr_canonical_root`** on a non-empty list is `aggrCanonicalRoot`, in an
 extension of the heap. -/
@@ -313,7 +366,8 @@ theorem assert_strict_sorted_refines : ∀ (L : List DigestBytes) {x r : SourceV
       have hord := order_eq_zero ho.symm
       obtain ⟨hrec, rfl⟩ := ih hD rec
       refine ⟨?_, rfl⟩
-      simp only [ofL] at hrec ⊢
-      simp [aggrAssertStrictSorted, hord, hrec]
+      unfold aggrAssertStrictSorted
+      simp only [ofL, hord]
+      exact hrec
 
 end Refine.Aggregation

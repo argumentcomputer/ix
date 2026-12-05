@@ -41,4 +41,12 @@ theorem children_weakAccepted {R : RepIface} (L : SliceLeaves R) (E : EntryLeave
           (childDec R cs i).2.1 (childDec R cs i).2.2 = true :=
   ix_aggr_children_weakAccepted (ix_aggr_good L E) W' ob hb
 
+/-- info: 'Refine.Aggr.children_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms children_accepted
+
+/-- info: 'Refine.Aggr.children_weakAccepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms children_weakAccepted
+
 end Refine.Aggr

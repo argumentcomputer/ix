@@ -26,24 +26,27 @@ def vsUd (lb : Nat) : Nat :=
   | _ => 912
 
 theorem vsk_val_lit (n : Nat) [n.AtLeastTwo] (hn : n < p) : (OfNat.ofNat n : F).val = n := by
-  rw [← Nat.cast_eq_ofNat]
+  have h : (OfNat.ofNat n : F) = (n : F) := (Nat.cast_ofNat (R := F) (n := n)).symm
+  rw [h]
   exact val_natCast hn
 
 theorem vsk_lt {a b : Nat} (hb : b < p) {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ha : a < p) (ob : ObsFn W "UInt32::less_than_fields" [natV a, natV b] h r h' cs)
     (e : r = .field 1) : a < b ∧ b < 2 ^ 32 ∧ h' = h := by
   obtain ⟨-, hb32, hr, hh⟩ := less_than_fields ob.erase
-  rw [val_natCast ha, val_natCast hb] at hr hb32
+  rw [val_natCast ha] at hr
+  rw [val_natCast hb] at hr hb32
   refine ⟨?_, hb32, hh⟩
   by_contra hn
-  rw [if_neg hn, e] at hr
+  rw [ite_eq_right hn, e] at hr
   exact absurd (Value.field.inj hr) one_ne_zero
 
 theorem vsk_natV_zero : (Value.field 0 : SourceValue F) = natV 0 := by simp [natV]
 
 theorem vsk_natV_lit (n : Nat) [n.AtLeastTwo] :
     (Value.field (OfNat.ofNat n : F) : SourceValue F) = natV n := by
-  simp [natV]
+  simp only [natV, Value.field.injEq]
+  exact (Nat.cast_ofNat (R := F) (n := n)).symm
 
 theorem vsk_mul (a b : Nat) {x : SourceValue F} (e : evalBinOp .mul (natV a) (natV b) = .ok x) :
     x = natV (a * b) := by
@@ -142,8 +145,8 @@ theorem vs_key_checks {lb nq cp qp : Nat} (clb : Canon lb) (cnq : Canon nq) (ccp
   have := vsk_add _ _ m2
   subst this
   rw [show (Value.field 219 : SourceValue F) = natV 219 by simp [natV]] at l6
-  obtain ⟨hfl, -, rfl⟩ := vsk_lt (by rw [p_eq]; omega)
-    (show lb * nq + qp < p by rw [p_eq]; nlinarith) l6 e6
+  obtain ⟨hfl, -, rfl⟩ := vsk_lt
+    (show lb * nq + qp < p by rw [p_eq]; nlinarith) (by rw [p_eq]; omega) l6 e6
   -- unique decoding
   subst hud
   have hud4 : vsUd lb ≤ 912 := by unfold vsUd; split <;> omega
@@ -155,8 +158,8 @@ theorem vs_key_checks {lb nq cp qp : Nat} (clb : Canon lb) (cnq : Canon nq) (ccp
   have := vsk_add _ _ m5
   subst this
   rw [show (Value.field 79999 : SourceValue F) = natV 79999 by simp [natV]] at l7
-  obtain ⟨hud, -, rfl⟩ := vsk_lt (by rw [p_eq]; omega)
-    (show vsUd lb * nq + 1000 * qp < p by rw [p_eq]; nlinarith) l7 e7
+  obtain ⟨hud, -, rfl⟩ := vsk_lt
+    (show vsUd lb * nq + 1000 * qp < p by rw [p_eq]; nlinarith) (by rw [p_eq]; omega) l7 e7
   -- Johnson
   rw [show (Value.field 500 : SourceValue F) = natV 500 by simp [natV]] at m6
   have := vsk_mul _ _ m6
@@ -172,8 +175,8 @@ theorem vs_key_checks {lb nq cp qp : Nat} (clb : Canon lb) (cnq : Canon nq) (ccp
   subst this
   rw [show (Value.field 127999 : SourceValue F) = natV 127999 by simp [natV]] at l8
   have hj : 500 * lb - 45 ≤ 2000 := by omega
-  obtain ⟨hjo, -, rfl⟩ := vsk_lt (by rw [p_eq]; omega)
-    (show (500 * lb - 45) * nq + 1000 * qp < p by rw [p_eq]; nlinarith) l8 e8
+  obtain ⟨hjo, -, rfl⟩ := vsk_lt
+    (show (500 * lb - 45) * nq + 1000 * qp < p by rw [p_eq]; nlinarith) (by rw [p_eq]; omega) l8 e8
   exact ⟨rfl, ⟨hlb0, hlb5, hnq0, hnq32, hcp, hqp, hfl, hud, hjo⟩⟩
 
 end Refine.StarkVerifier

@@ -1,6 +1,7 @@
 import Ix.Cert.ProgramBridge.OuterSourceSound
 import Ix.Cert.ProgramBridge.OuterLinkKey
 import Ix.Cert.ProgramBridge.OuterZkSourceSound
+import Ix.Cert.ProgramBridge.ClaimedTable
 
 set_option autoImplicit false
 
@@ -37,7 +38,14 @@ run_cmd do
     ``Ix.Cert.ProgramBridge.outerZkConsumerOf_fieldPlainFixedBaseZk,
     ``Ix.Cert.ProgramBridge.outerSourceHolds_of_zkStatement,
     ``Ix.Cert.ProgramBridge.outerZkAccept_facts,
-    ``Ix.Cert.ProgramBridge.outerVerify_zk_source_sound]
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_source_sound,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_source_sound_bits_123_7,
+    ``Ix.Cert.ProgramBridge.outerVerify_zk_source_sound_bits_123,
+    ``Ix.Cert.ProgramBridge.circuitSoundClaimedTableOf_of_sourceSoundOf,
+    ``Ix.Cert.ProgramBridge.consumerOf_fieldPlainBase_claimedTable,
+    ``Ix.Cert.ProgramBridge.consumerOf_fieldPlainBase_claimedTable_obs,
+    ``Ix.Cert.ProgramBridge.retained_ch_sample_of_retainedOkB_aggr,
+    ``Ix.Cert.ProgramBridge.retained_ch_sample_of_retainedOkB_rec]
   let allowed : List Name := [``propext, ``Classical.choice, ``Quot.sound]
   for r in roots do
     let axs ← Lean.collectAxioms r

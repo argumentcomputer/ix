@@ -80,10 +80,9 @@ theorem ix_aggr_children_weakAccepted {R : RepIface} (hG : IxAggrGood R) (W' : W
   rw [hargs] at hvb
   have hrest := W'.verify_batch_rest hvb hvbb hsys hrs hbok hrb k hk hkey
   refine WireBridge.verifyBatchBytesPinnedWeak_of_childAccepted (dV := keyDigest kb)
-    (dA := keyDigest kb) ⟨0, ?_⟩ (by simpa using hone) (by simp) hk hkey hbounds
+    (dA := keyDigest kb) ⟨0, ?_⟩ (by simpa using hone) rfl hk hkey hbounds
     (by simpa using hclaim) hrest
-  simp only [aggrVerifyChildBytes, beq_self_eq_true, ↓reduceIte, List.toList_toArray,
-    ofUInt8List_eq_ofBytes]
+  simp only [aggrVerifyChildBytes, beq_self_eq_true, ↓reduceIte, ofUInt8List_eq_ofBytes]
   rw [show packDigest (blake3HashBytes (WireBridge.ofBytes kb)) = keyDigest kb from rfl,
     digestWordsEqNat_self]
   simpa using hcore

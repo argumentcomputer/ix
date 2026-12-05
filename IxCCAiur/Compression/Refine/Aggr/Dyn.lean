@@ -13,6 +13,7 @@ good: the check accepts its child through the decode/verify core, and it is the 
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
+set_option maxHeartbeats 2000000
 
 namespace Refine.Aggr
 
@@ -38,10 +39,22 @@ theorem good_of_split' {R : RepIface} {dV dA : SourceValue F} {pre post : List (
       = k by omega] at hx
     exact (hpost k x hx hn).append_right
 
-theorem bytesToAddr_body (args : List (SourceValue F)) :
-    ∀ types locals expr, W.prepare "Blake3::bytes_to_addr" args = .ok (types, locals, expr) →
-      AllIn (· ∈ leafNames) (sourceCalls types expr) :=
-  body_of_check MultiStarkSource.Aggregate.Blake3.bytes_to_addr.lookup (by decide +kernel) args
+private def bytesToAddrClosedNames : List String :=
+  "Blake3::bytes_to_addr" :: "Blake3::digest_bytes" :: leafNames
+
+private theorem bytesToAddrClosedNames_check :
+    closedCheck MultiStarkSource.Aggregate.source bytesToAddrClosedNames = true := by
+  decide +kernel
+
+private theorem bytesToAddrClosedNames_closed :
+    Closed W (· ∈ bytesToAddrClosedNames) :=
+  closed_of_check bytesToAddrClosedNames_check
+
+private theorem not_mem_bytesToAddrClosedNames :
+    avcName ∉ bytesToAddrClosedNames ∧ loadSysName ∉ bytesToAddrClosedNames ∧
+      dynLinkName ∉ bytesToAddrClosedNames := by
+  dsimp only [avcName, loadSysName, dynLinkName]
+  decide +kernel
 
 theorem envelope_body (args : List (SourceValue F)) :
     ∀ types locals expr, W.prepare "Aggregation::aggr_assert_security_envelope" args =
@@ -87,9 +100,27 @@ theorem ext_good {R : RepIface} (L : SliceLeaves R) {dv da : SourceValue F}
   have hone := only_claim_ok evO hcrep
   have hinO : InnerSeg csO := InnerSeg.of_obs evO (by decide +kernel)
   have l1 := leaf_calls_mem (by decide +kernel) ev1
-  have l2 := obs_calls_mem_of_body leafNames_closed evA (bytesToAddr_body _)
+  have l2 : ∀ c ∈ cs2, c.name ∈ bytesToAddrClosedNames :=
+    obs_calls_mem_of_closed bytesToAddrClosedNames_closed evA (by decide +kernel)
   have l7 := obs_calls_mem_of_body leafNames_closed evS (readSystem_body _)
   have lE := obs_calls_mem_of_body leafNames_closed evE (envelope_body _)
+  have hsplit :
+      (⟨"Aggregation::aggr_dynamic_link", dargs, h0⟩ ::
+        ⟨"StarkIO::read_byte_stream", [.field 1, sidx, slen], h⟩ :: (cs1 ++
+        ⟨"Blake3::bytes_to_addr", [vb], m1⟩ :: (cs2 ++
+        ⟨"SystemDeserialize::read_system", [vb], m2⟩ :: (cs7 ++
+        ⟨"Aggregation::aggr_assert_security_envelope", [sys], m7⟩ :: (csE ++
+        ⟨"Aggregation::aggr_verify_child", [sys, .field 0], menv⟩ :: (csV ++
+        ⟨"Aggregation::aggr_only_claim", [vvc], mvc⟩ :: (csO ++ post))))))) =
+      (⟨"Aggregation::aggr_dynamic_link", dargs, h0⟩ ::
+        ⟨"StarkIO::read_byte_stream", [.field 1, sidx, slen], h⟩ :: (cs1 ++
+        ⟨"Blake3::bytes_to_addr", [vb], m1⟩ :: (cs2 ++
+        ⟨"SystemDeserialize::read_system", [vb], m2⟩ :: (cs7 ++
+        ⟨"Aggregation::aggr_assert_security_envelope", [sys], m7⟩ :: csE)))) ++
+      ⟨"Aggregation::aggr_verify_child", [sys, .field 0], menv⟩ ::
+        (csV ++ ⟨"Aggregation::aggr_only_claim", [vvc], mvc⟩ :: (csO ++ post)) := by
+    simp [List.append_assoc]
+  rw [hsplit]
   refine good_of_split' (pre := ⟨"Aggregation::aggr_dynamic_link", dargs, h0⟩ ::
       ⟨"StarkIO::read_byte_stream", [.field 1, sidx, slen], h⟩ :: (cs1 ++
       ⟨"Blake3::bytes_to_addr", [vb], m1⟩ :: (cs2 ++
@@ -103,12 +134,12 @@ theorem ext_good {R : RepIface} (L : SliceLeaves R) {dv da : SourceValue F}
     · simp [avcName]
     · exact (ne_of_leaf (l1 x hx)).1
     · simp [avcName]
-    · exact (ne_of_leaf (l2 x hx)).1
+    · exact fun he => not_mem_bytesToAddrClosedNames.1 (he ▸ l2 x hx)
     · simp [avcName]
     · exact (ne_of_leaf (l7 x hx)).1
     · simp [avcName]
     · exact (ne_of_leaf (lE x hx)).1
-  · exact (hinV.append (InnerSeg.cons (by dsimp only; decide +kernel) hinO)).good.append hpost
+  · exact hinV.good.append (Good.cons (by simp [avcName]) (hinO.good.append hpost))
   · refine ⟨⟨"SystemDeserialize::read_system", [vb], m2⟩, cC, cB, l, cb, B, ?_,
       by simp [streamArg, streamBytes_of_stream hs2], ?_, hcb, ?_, hbatch,
       ⟨verifyBatchBytesCore_of_steps hsys hcok (L.roundtrip hbok) hvok hasc, hone, hsys, hbok,
@@ -116,7 +147,10 @@ theorem ext_good {R : RepIface} (L : SliceLeaves R) {dv da : SourceValue F}
     · rw [lastCall_split]
       have hE := find?_reverse_none (p := (·.name == readSystemName))
         fun c hc => by simpa using (ne_of_leaf (lE c hc)).2.1
-      simp [List.reverse_append, List.find?_append, hE, readSystemName]
+      have h7 := find?_reverse_none (p := (·.name == readSystemName))
+        fun c hc => by simpa using (ne_of_leaf (l7 c hc)).2.1
+      simp only [List.reverse_append, List.reverse_cons, List.find?_append, List.find?_cons, hE, h7]
+      simp [readSystemName]
     · rw [nextCall_split]
       exact find?_append_some hC
     · rw [nextCall_split]
@@ -126,15 +160,23 @@ theorem ext_good {R : RepIface} (L : SliceLeaves R) {dv da : SourceValue F}
         fun c hc => by simpa using ⟨(ne_of_leaf (l1 c hc)).2.2.2.2.1,
           (ne_of_leaf (l1 c hc)).2.2.2.2.2⟩
       have n2 := find?_reverse_none (p := fun c => c.name == loadSysName || c.name == dynLinkName)
-        fun c hc => by simpa using ⟨(ne_of_leaf (l2 c hc)).2.2.2.2.1,
-          (ne_of_leaf (l2 c hc)).2.2.2.2.2⟩
+        fun c hc => by
+          simpa using ⟨fun he => not_mem_bytesToAddrClosedNames.2.1 (he ▸ l2 c hc),
+            fun he => not_mem_bytesToAddrClosedNames.2.2 (he ▸ l2 c hc)⟩
       have n7 := find?_reverse_none (p := fun c => c.name == loadSysName || c.name == dynLinkName)
         fun c hc => by simpa using ⟨(ne_of_leaf (l7 c hc)).2.2.2.2.1,
           (ne_of_leaf (l7 c hc)).2.2.2.2.2⟩
       have nE := find?_reverse_none (p := fun c => c.name == loadSysName || c.name == dynLinkName)
         fun c hc => by simpa using ⟨(ne_of_leaf (lE c hc)).2.2.2.2.1,
           (ne_of_leaf (lE c hc)).2.2.2.2.2⟩
-      simp [List.reverse_append, List.find?_append, n1, n2, n7, nE, loadSysName, dynLinkName]
+      simp only [List.reverse_append, List.reverse_cons, List.find?_append, List.find?_cons,
+        n1, n2, n7, nE]
+      simp [loadSysName, dynLinkName]
+
+private theorem good_of_fab_sub {R : RepIface} {dv da : SourceValue F} {sub cs : List (Call F)}
+    (hb : FieldArgsBounded cs callBound) (hsub : ∀ x ∈ sub, x ∈ cs)
+    (h : FieldArgsBounded sub callBound → Good R dv da sub) : Good R dv da sub :=
+  h (hb.mono hsub)
 
 /-- **`Aggregation::aggr_dynamic_link`**: its record followed by its calls is good. -/
 theorem dynamic_link_good {R : RepIface} (L : SliceLeaves R)
@@ -151,7 +193,16 @@ theorem dynamic_link_good {R : RepIface} (L : SliceLeaves R)
   | SomeBridge _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
       _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ev1 evA evS ld evE evV evO =>
     subst_vars
-    exact ext_good L ev1 evA evS ld evE evV evO (hb.mono fun x hx => by simp [hx])
-      (hb.mono fun x hx => by simp [hx]) (by good_seg L, hb)
+    refine ext_good L ev1 evA evS ld evE evV evO (hb.mono fun x hx => by simp [hx])
+      (hb.mono fun x hx => by simp [hx]) ?_
+    refine good_of_fab_sub hb
+      (fun _ hx => List.mem_cons_of_mem _ (List.mem_append_right _
+        (List.mem_cons_of_mem _ (List.mem_append_right _
+          (List.mem_cons_of_mem _ (List.mem_append_right _
+            (List.mem_cons_of_mem _ (List.mem_append_right _
+              (List.mem_cons_of_mem _ (List.mem_append_right _
+                (List.mem_cons_of_mem _ (List.mem_append_right _ hx))))))))))))
+      fun hpost => ?_
+    good_seg L, hpost
 
 end Refine.Aggr

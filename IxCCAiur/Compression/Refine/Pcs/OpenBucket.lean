@@ -65,8 +65,10 @@ theorem bucket_update_1pt_obs : ∀ (bs : BucketList) {lh : Nat} {px : U64List}
       · simp only [bucketUpdate1pt, hbeq, how0, hl0, ↓reduceIte, bne_self_eq_false,
           Bool.false_eq_true]
         exact bucketList_store_cons
-          (repBucket_mk (b := { height := b.height, openWs := ow1,
-            ro0 := extAdd b.ro0 (extMul w0 (roFold1pt px pz ws)), ro1 := b.ro1, ro2 := b.ro2 })
+          (repBucket_mk
+            (b := { height := b.height, openWs := ow1,
+                    ro0 := extAdd b.ro0 (extMul w0 (roFold1pt px pz ws)),
+                    ro1 := b.ro1, ro2 := b.ro2 })
             hbh how1 (extAdd_ok _ _) hr1 hr2) hbs'
     · obtain ⟨hbl, rfl⟩ := isZero_sub_ne hbh hlh ez hne
       obtain ⟨ext1, hok, hrec⟩ := bucket_update_1pt_obs bs' hbs' hlh hx hz hw erec
@@ -122,15 +124,18 @@ theorem bucket_update_2pt_obs : ∀ (bs : BucketList) {lh : Nat} {px : U64List}
       obtain ⟨rfl, rfl, -⟩ := eg3_add_refines eadd1.erase
       subst hr hh
       have hbeq : (b.height == lh) = true := by simp [hbl]
+      have hl01 : extGlListLen pz0 = extGlListLen pz1 := hl0.symm.trans hl1
       rw [how1'] at how0
       refine ⟨ext, ?_, ?_⟩
-      · simp [bucketUpdate2pt, hbeq, how0, hl0, hl1]
-      · simp only [bucketUpdate2pt, hbeq, how0, hl0, hl1, ↓reduceIte, bne_self_eq_false,
+      · simp [bucketUpdate2pt, hbeq, how0, hl0, hl01]
+      · simp only [bucketUpdate2pt, hbeq, how0, hl0, hl01, ↓reduceIte, bne_self_eq_false,
           Bool.false_eq_true, Bool.or_self]
         exact bucketList_store_cons
-          (repBucket_mk (b := { height := b.height, openWs := ow2,
-            ro0 := extAdd b.ro0 (extMul w0 (roFold2pt px pz0 pz1 ws).e0),
-            ro1 := extAdd b.ro1 (extMul w1 (roFold2pt px pz0 pz1 ws).e1), ro2 := b.ro2 })
+          (repBucket_mk
+            (b := { height := b.height, openWs := ow2,
+                    ro0 := extAdd b.ro0 (extMul w0 (roFold2pt px pz0 pz1 ws).e0),
+                    ro1 := extAdd b.ro1 (extMul w1 (roFold2pt px pz0 pz1 ws).e1),
+                    ro2 := b.ro2 })
             hbh how2 (extAdd_ok _ _) (extAdd_ok _ _) hr2) hbs'
     · obtain ⟨hbl, rfl⟩ := isZero_sub_ne hbh hlh ez hne
       obtain ⟨ext1, hok, hrec⟩ := bucket_update_2pt_obs bs' hbs' hlh hx hz0 hz1 hw erec

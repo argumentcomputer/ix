@@ -28,7 +28,8 @@ open Refine.ProofDes (headersL)
 /-! ## Word conversions on naturals -/
 
 theorem val_ofNat_lit (n : Nat) [n.AtLeastTwo] (hn : n < p) : (OfNat.ofNat n : F).val = n := by
-  rw [← Nat.cast_eq_ofNat]
+  have h : (OfNat.ofNat n : F) = (n : F) := (Nat.cast_ofNat (R := F) (n := n)).symm
+  rw [h]
   exact val_natCast hn
 
 theorem from_field_nat {n : Nat} (hn : n < p) {r : SourceValue F} {h h' : Heap F}
@@ -75,7 +76,7 @@ theorem u64_zero_V : (Value.tuple [.field 0, .field 0, .field 0, .field 0, .fiel
   simp [u64V, u64BytesOfNat, natV]
 
 /-- A product of `0`/`1` flags that is `1` in the field is `1`. -/
-theorem flag_one {x : Nat} (hx : x ≤ 1) (e : (natV x : SourceValue F) = .field 1) : x = 1 :=
+private theorem flag_one' {x : Nat} (hx : x ≤ 1) (e : (natV x : SourceValue F) = .field 1) : x = 1 :=
   natCast_inj (canon_of_lt (by omega)) (canon_of_lt (by omega)) (by simpa using Value.field.inj e)
 
 /-! ## Key facts -/
@@ -172,31 +173,31 @@ theorem assert_unpinned_shards_refines {P : SysParams} {C : SysCircuitList}
   simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hpar
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := hpar
   set lb := P.logBlowup with hlbdef
-  have arm : ∀ (k : Nat), k < 5 → (natV lb : SourceValue F) = .field (OfNat.ofNat k : F) →
+  have arm : ∀ (k : Nat), k < 5 → (natV lb : SourceValue F) = .field (k : F) →
       lb = k := fun k hk e =>
-    natCast_inj clb (canon_of_lt (by omega)) (by simpa using Value.field.inj e)
+    natCast_inj clb (canon_of_lt (by omega)) (Value.field.inj e)
   have s1 : (lb = 1 ∨ lb = 2 ∨ lb = 3 ∨ lb = 4) ∧ ud = natV (udOf lb) ∧ m1 = h := by
     rcases seg1 with ⟨e, hu, hm, -⟩ | ⟨-, e, hu, hm, -⟩ | ⟨-, -, e, hu, hm, -⟩ |
       ⟨-, -, -, e, hu, hm, -⟩
-    · have := arm 1 (by omega) e
+    · have := arm 1 (by omega) (by simpa using e)
       exact ⟨by omega, by simp [hu, this, udOf, natV], hm⟩
-    · have := arm 2 (by omega) e
+    · have := arm 2 (by omega) (by simpa using e)
       exact ⟨by omega, by simp [hu, this, udOf, natV], hm⟩
-    · have := arm 3 (by omega) e
+    · have := arm 3 (by omega) (by simpa using e)
       exact ⟨by omega, by simp [hu, this, udOf, natV], hm⟩
-    · have := arm 4 (by omega) e
+    · have := arm 4 (by omega) (by simpa using e)
       exact ⟨by omega, by simp [hu, this, udOf, natV], hm⟩
   obtain ⟨hlb, rfl, rfl⟩ := s1
   have s2 : rowsv = natV (unpinnedRows lb) ∧ m4 = m3 := by
     rcases seg2 with ⟨e, hu, hm, -⟩ | ⟨-, e, hu, hm, -⟩ | ⟨-, -, e, hu, hm, -⟩ |
       ⟨-, -, -, e, hu, hm, -⟩
-    · have := arm 1 (by omega) e
+    · have := arm 1 (by omega) (by simpa using e)
       exact ⟨by simp [hu, this, unpinnedRows, natV], hm⟩
-    · have := arm 2 (by omega) e
+    · have := arm 2 (by omega) (by simpa using e)
       exact ⟨by simp [hu, this, unpinnedRows, natV], hm⟩
-    · have := arm 3 (by omega) e
+    · have := arm 3 (by omega) (by simpa using e)
       exact ⟨by simp [hu, this, unpinnedRows, natV], hm⟩
-    · have := arm 4 (by omega) e
+    · have := arm 4 (by omega) (by simpa using e)
       exact ⟨by simp [hu, this, unpinnedRows, natV], hm⟩
   obtain ⟨rfl, rfl⟩ := s2
   have hud : udOf lb ≤ 912 := by unfold udOf; split_ifs <;> omega
@@ -244,7 +245,7 @@ theorem assert_unpinned_shards_refines {P : SysParams} {C : SysCircuitList}
   obtain ⟨rfl, rfl⟩ := from_field_lit 2 (by rw [p_eq]; omega) ff2.erase
   obtain ⟨rfl, e5⟩ := checked_mul_nat (u64AddChecked_fst_lt _ _) (by omega) cm3.erase
   obtain ⟨rfl, rfl⟩ := tuple2_inj e5
-  rw [field_natV] at fflen
+  unfold natV at fflen
   obtain ⟨-, rfl, rfl⟩ := from_field_nat (by rw [p_eq]; omega) fflen.erase
   obtain ⟨rfl, e6⟩ := checked_mul_nat (u64MulChecked_fst_lt _ _) (by omega) cm4.erase
   obtain ⟨rfl, rfl⟩ := tuple2_inj e6
@@ -259,7 +260,7 @@ theorem assert_unpinned_shards_refines {P : SysParams} {C : SysCircuitList}
   rw [natV_mul] at p7; cases p7
   rw [u64Nat_ofNat (u64MulChecked_fst_lt _ _), u64Nat_ofNat (u64MulChecked_fst_lt _ _)] at hfin
   have hU : unpinnedU64 (unpinnedRows lb) LT len = 1 := by
-    refine flag_one ?_ hfin
+    refine flag_one' ?_ hfin
     unfold unpinnedU64 unpinnedU64Of
     have hf : ∀ a b : Nat, a ≤ 1 → b ≤ 1 → a * b ≤ 1 := fun a b ha hb => by
       have := Nat.mul_le_mul ha hb
@@ -277,12 +278,13 @@ theorem assert_unpinned_shards_refines {P : SysParams} {C : SysCircuitList}
     split
     · rfl
     · simp only [hlbdef] at hq
-      simp [hq]
+      dsimp only
+      exact ite_eq_right hq
   refine ⟨hr, hh, ?_⟩
   unfold unpinnedShardsOk
-  rw [if_neg (by simp [hcp])]
+  rw [ite_eq_right (by simp [hcp])]
   dsimp only
-  rw [if_neg (by simpa using hrows.2)]
+  rw [ite_eq_right (by simpa using hrows.2)]
   exact hU
 
 /-! ## `assert_row_budget` -/
@@ -345,7 +347,7 @@ theorem assert_row_budget_refines {S : SysKey} {H : ShardHeaderList} {sv hv r : 
       intro e
       apply hne
       simp [e]
-    rw [← hp0] at unp
+    rw [← hp0, ← hpv'] at unp
     obtain ⟨rfl, rfl, hu⟩ := assert_unpinned_shards_refines hp hc hok.2.2.2.2.1
       hok.2.2.2.2.2.2.1 hok.2.2.2.2.2.2.2.2.1 hok.lookupCounts hok.lookupArgCounts unp
     refine ⟨rfl, rfl, ?_⟩
@@ -373,7 +375,7 @@ theorem assert_row_budget_refines {S : SysKey} {H : ShardHeaderList} {sv hv r : 
     obtain ⟨rfl, rfl⟩ := tuple2_inj e1
     rw [show (Value.field 2 : SourceValue F) = natV 2 by simp [natV], natV_mul] at mul2
     cases mul2
-    rw [field_natV] at fflen
+    unfold natV at fflen
     obtain ⟨-, rfl, rfl⟩ := from_field_nat (by rw [p_eq]; omega) fflen.erase
     obtain ⟨rfl, e2⟩ := checked_mul_nat (u64AddChecked_fst_lt _ _) (by omega) cm.erase
     obtain ⟨rfl, rfl⟩ := tuple2_inj e2
@@ -386,7 +388,7 @@ theorem assert_row_budget_refines {S : SysKey} {H : ShardHeaderList} {sv hv r : 
     rw [u64Nat_ofNat f1, u64Nat_ofNat (u64MulChecked_fst_lt _ _)] at hfin
     refine ⟨hr, hh', ?_⟩
     rw [rowBudgetOk_eq_u64 S H hpin]
-    refine flag_one ?_ hfin
+    refine flag_one' ?_ hfin
     have hf : ∀ a b : Nat, a ≤ 1 → b ≤ 1 → a * b ≤ 1 := fun a b ha hb => by
       have := Nat.mul_le_mul ha hb
       simpa using this
@@ -399,5 +401,9 @@ theorem assert_row_budget_refines {S : SysKey} {H : ShardHeaderList} {sv hv r : 
 theorem rowBudgetLeaf : RowBudgetLeaf := by
   intro S H sv hv r h h' cs hs hok hh hwf hbb ob _
   exact ⟨ob.heap_extends, fun _ => (assert_row_budget_refines hs hok hh hwf.1 hbb ob).2.2⟩
+
+/-- info: 'Refine.StarkVerifier.rowBudgetLeaf' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms rowBudgetLeaf
 
 end Refine.StarkVerifier

@@ -43,7 +43,7 @@ def ReadAddressLeaf : Prop :=
       r = .tuple [addr, rest] ∧ RepAddr h' d addr ∧ Stream h' l' rest
 
 theorem byte_eq_82 {b : UInt8} (e : byteV b = (.field 82 : SourceValue F)) : b.toNat = 82 :=
-  natCast_inj (lt_of_lt_of_le b.toNat_lt (by decide)) (by simp [Canon, p])
+  natCast_inj (lt_of_lt_of_le b.toNat_lt (by decide)) (by simp [Canon, p]; decide)
     (by simpa using Value.field.inj e)
 
 theorem glLtP_of_word {x : U64Bytes} (hx : U64Ok x) {r : SourceValue F} {h h' : Heap F}
@@ -80,19 +80,19 @@ theorem aggr_parse_range_refines (La : ReadAddressLeaf) {s : ByteList} {sp r : S
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hra
   obtain ⟨rfl, rfl⟩ := hra
   -- the five words
-  obtain ⟨rfl, o1, q1, hq1, u1, hs3⟩ := SysDes.read_u64_refines ⟨l2, rfl, hs2⟩ eu1.erase
+  obtain ⟨rfl, o1, q1, hq1, u1, hs3⟩ := ProofDeserialize.read_u64_refines ⟨l2, rfl, hs2⟩ eu1.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hq1
   obtain ⟨rfl, rfl⟩ := hq1
-  obtain ⟨rfl, o2, q2, hq2, u2, hs4⟩ := SysDes.read_u64_refines hs3 eu2.erase
+  obtain ⟨rfl, o2, q2, hq2, u2, hs4⟩ := ProofDeserialize.read_u64_refines hs3 eu2.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hq2
   obtain ⟨rfl, rfl⟩ := hq2
-  obtain ⟨rfl, o3, q3, hq3, u3, hs5⟩ := SysDes.read_u64_refines hs4 eu3.erase
+  obtain ⟨rfl, o3, q3, hq3, u3, hs5⟩ := ProofDeserialize.read_u64_refines hs4 eu3.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hq3
   obtain ⟨rfl, rfl⟩ := hq3
-  obtain ⟨rfl, o4, q4, hq4, u4, hs6⟩ := SysDes.read_u64_refines hs5 eu4.erase
+  obtain ⟨rfl, o4, q4, hq4, u4, hs6⟩ := ProofDeserialize.read_u64_refines hs5 eu4.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hq4
   obtain ⟨rfl, rfl⟩ := hq4
-  obtain ⟨rfl, o5, q5, hq5, u5, hs7⟩ := SysDes.read_u64_refines hs6 eu5.erase
+  obtain ⟨rfl, o5, q5, hq5, u5, hs7⟩ := ProofDeserialize.read_u64_refines hs6 eu5.erase
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hq5
   obtain ⟨rfl, rfl⟩ := hq5
   -- nothing after them
@@ -120,11 +120,11 @@ theorem aggr_parse_range_refines (La : ReadAddressLeaf) {s : ByteList} {sp r : S
                       c2 := glValBytes (readU64LE (readU64LE (readU64LE (readU64LE (readU64LE
                         (ofBytes l2)).rest).rest).rest).rest).val } } := by
     unfold aggrParseRange
-    simp [SysDes.readU8_cons, hb, hrd, o1, o2, o3, o4, o5, c1, c2, c3, c4, c5, e7, ofBytes]
+    rw [SysDes.readU8_cons]
+    simp [hb, hrd, o1, o2, o3, o4, o5, c1, c2, c3, c4, c5, e7, ofBytes]
   rw [hm]
-  refine ⟨x3, rfl, addr, ?_, haddr⟩
+  refine ⟨x3, rfl, xd, ?_, haddr⟩
   rw [hr]
   simp only [extV, natV, e3, e4, e5]
-  rfl
 
 end Refine.Range

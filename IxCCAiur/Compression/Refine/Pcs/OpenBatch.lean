@@ -9,6 +9,7 @@ circuits' log degrees, base rows and opened matrices together; each matrix holds
 canonical. -/
 
 set_option autoImplicit false
+set_option maxRecDepth 8000
 
 namespace Refine.Pcs
 

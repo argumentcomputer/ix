@@ -51,25 +51,44 @@ arithmetic, for `rows` rows per circuit, `lt` lookups in all and messages of at 
 elements. `1` when it accepts. -/
 def unpinnedU64 (rows lt len : Nat) : Nat := unpinnedU64Of (u64MulChecked rows lt) len
 
+private theorem unpinned_inner_lt (X G : Nat) :
+    (if X ≤ 13835058045618487300 then 1 else 0) * (if G ≤ 13835058045618487300 then 1 else 0) =
+      if (decide (X > 13835058045618487300) || decide (G > 13835058045618487300)) = true then 0 else 1 := by
+  by_cases h1 : X ≤ 13835058045618487300 <;> by_cases h2 : G ≤ 13835058045618487300
+  · simp [h1, h2, Nat.not_lt.mpr h1, Nat.not_lt.mpr h2]
+  · have h2' : G > 13835058045618487300 := Nat.lt_of_not_ge h2
+    simp [h1, h2, h2']
+  · have h1' : X > 13835058045618487300 := Nat.lt_of_not_ge h1
+    simp [h1, h2, h1']
+  · have h1' : X > 13835058045618487300 := Nat.lt_of_not_ge h1
+    simp [h1, h2, h1']
+
 theorem unpinnedU64Of_eq (P len : Nat) :
     unpinnedU64Of (if P < 2 ^ 64 then (P, 1) else (P % 2 ^ 64, 0)) len =
       if (65536 * (P + 1) + 131072) * 2 > shardRoundBudget ||
         (65536 * (P + 1) + 131072) * 2 * len > shardRoundBudget then 0 else 1 := by
+  have hc : 13835058045618487300 < 2 ^ 64 := by omega
   unfold unpinnedU64Of
   simp only [shardRoundBudget_eq, u64MulChecked, u64AddChecked]
   by_cases hB : (65536 * (P + 1) + 131072) * 2 < 2 ^ 64
-  · simp only [show P < 2 ^ 64 by omega, show P + 1 < 2 ^ 64 by omega,
-      show 65536 * (P + 1) < 2 ^ 64 by omega, show 65536 * (P + 1) + 131072 < 2 ^ 64 by omega,
-      hB, ↓reduceIte, Nat.one_mul]
+  · have h4 : 65536 * (P + 1) + 131072 < 2 ^ 64 :=
+      Nat.lt_of_le_of_lt (Nat.le_mul_of_pos_right _ (by decide)) hB
+    have h3 : 65536 * (P + 1) < 2 ^ 64 :=
+      Nat.lt_of_le_of_lt (Nat.le_add_right _ _) h4
+    have h2 : P + 1 < 2 ^ 64 :=
+      Nat.lt_of_le_of_lt (Nat.le_mul_of_pos_left _ (by decide)) h3
+    have h1 : P < 2 ^ 64 :=
+      Nat.lt_of_le_of_lt (Nat.le_succ P) h2
+    simp only [h1, h2, h3, h4, hB, ↓reduceIte, Nat.one_mul]
     by_cases hG : (65536 * (P + 1) + 131072) * 2 * len < 2 ^ 64
-    · simp only [hG, ↓reduceIte]
-      by_cases h1 : (65536 * (P + 1) + 131072) * 2 ≤ 13835058045618487300 <;>
-        by_cases h2 : (65536 * (P + 1) + 131072) * 2 * len ≤ 13835058045618487300 <;>
-        simp [h1, h2] <;> omega
-    · simp only [hG, ↓reduceIte, Nat.mul_zero, Nat.zero_mul]
-      have : (65536 * (P + 1) + 131072) * 2 * len > 13835058045618487300 := by omega
-      simp [this]
-  · have hgt : (65536 * (P + 1) + 131072) * 2 > 13835058045618487300 := by omega
+    · simp only [hG, ↓reduceIte, Nat.one_mul]
+      exact unpinned_inner_lt ((65536 * (P + 1) + 131072) * 2) ((65536 * (P + 1) + 131072) * 2 * len)
+    · simp only [hG, ↓reduceIte, Nat.zero_mul]
+      have hgtG : (65536 * (P + 1) + 131072) * 2 * len > 13835058045618487300 :=
+        Nat.lt_of_lt_of_le hc (Nat.le_of_not_lt hG)
+      simp [hgtG]
+  · have hgt : (65536 * (P + 1) + 131072) * 2 > 13835058045618487300 :=
+      Nat.lt_of_lt_of_le hc (Nat.le_of_not_lt hB)
     simp only [hgt, decide_true, Bool.true_or, ↓reduceIte]
     by_cases h1 : P < 2 ^ 64
     · by_cases h2 : P + 1 < 2 ^ 64

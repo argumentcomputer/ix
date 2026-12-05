@@ -30,7 +30,8 @@ namespace Ix.Cert.ProgramBridge
 open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.ZkKeyChecksSound
 open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
 open Encoding ByteOracle ByteLink ByteLinkHybrid CertiFri.P3.Wire GoldilocksExt3
-open VerifyBytesZkSingleSound VerifyBytesZkSingleImported VerifyBytesZkKeyed CompactZkTransfer
+open VerifyBytesZkSingleSound VerifyBytesZkSingleImported VerifyBytesZkSingleKeyed
+  VerifyBytesZkKeyed CompactZkTransfer
 open Ix.Cert.MultiStark.OuterCompact
 
 /-- **An accepted compact hiding proof is one shard of the key's circuits**: for a hiding key
@@ -146,5 +147,113 @@ theorem outerVerify_zk_source_sound {profile : String} {Pf : Profile} {pre : Hid
   obtain ⟨hdr, hpre', hmsgs, hact, hheights, hdeg⟩ :=
     outerZkAccept_facts hma hw hrw hml hck0 hks0 hv
   exact outerSourceHolds_of_zkStatement L hst hpre' hmsgs hact hheights hdeg
+
+/-- **123.7-bit classical soundness of `ix verify`'s hiding outer acceptance to `OuterSourceHolds`**:
+in total byte-level query work `M₀ = (NT + Q) + (NT + N)`, an adversary with at most `Q` oracle
+queries produces an accepted compact hiding proof whose decoded preamble violates `OuterSourceHolds`
+with probability at most `M₀ / 2 ^ 123.7`. -/
+theorem outerVerify_zk_source_sound_bits_123_7 {profile : String} {Pf : Profile}
+    {pre : HidingPreset}
+    (hP : outerProfile true profile = some Pf) (hpre : outerHidingPreset profile = some pre)
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterLink recursionSource recursionEntry key.key sys T recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
+    (hsys : key.toSystem = some sys) (hck : key.check = true) (hw : key.key.wireOk = true)
+    (hrw : key.randomizerWidth < 65536) (hml : key.minLogDegree < 65536)
+    (hroot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T])
+    (hkc : Pf.zkKeyChecksSingleImported pre (encodeZkKey key) T false true = true) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123.7 : ℝ) := by
+  intro N NT
+  have hdecK : decodeZkKey (encodeZkKey key) = some key :=
+    decodeZkKey_encodeZkKey_of_fixedRoot hw hrw hml hck hroot
+  obtain ⟨k', sys', hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hkc
+  have hk' : k' = key := Option.some.inj (hH.hdec.symm.trans hdecK)
+  subst k'
+  have hs' : sys' = sys := Option.some.inj (hH.hks.symm.trans hsys)
+  subst sys'
+  have hS1 : Pf.bounds.shards = 1 := outerProfile_shards_eq_one hP
+  have hNT : NT ≤ 2 ^ 34 := fixedRootQueriesZk_le_of_fixedTraceOkZk hH.hT
+  have hq : sys.fri.numQueries < 2 ^ 16 := by
+    rw [(KeyChecksProfile.zkToSystem_params hsys).2.2]
+    exact TightBound.numQueries_lt_of_wireOk hw
+  have hN48 : NT + (NT + N) ≤ 2 ^ 48 :=
+    TightBound.two_nt_add_byteBatchQueries_le_pow48 hNT (by omega) hq
+  have hSQ : shardQueriesPrunedSponge sys Pf.bounds.toBounds 32 ≤ 2 * (NT + (NT + N)) := by
+    have h1 := TightBound.unpinnedSQ_le_two_mul sys Pf.bounds NT (by omega)
+    simpa only [hS1, one_mul] using h1
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_source_sound hP hpre L hsys hck hw hrw hml hroot hkc
+  refine ⟨verifyM, hcomp, fun A adv Q hQ output => ?_⟩
+  have hb := hbound A adv Q hQ output
+  rw [outerZkBound_eq_cBoundE] at hb
+  exact TightBound.prob_le_of_min_le hb
+    (TightBound.cBound_bits_123_7 (ε := (3 / 4 : ℝ) / 2 ^ 128) 1 NT N
+      (shardQueriesPrunedSponge sys Pf.bounds.toBounds 32) Q
+      (by norm_num) (by norm_num) (by omega) hN48 hSQ)
+
+/-- **123-bit integer-power classical soundness of `ix verify`'s hiding outer acceptance to
+`OuterSourceHolds`**: same experiment as `outerVerify_zk_source_sound_bits_123_7`, bounded by
+`((NT + Q) + (NT + N)) / 2 ^ 123`. -/
+theorem outerVerify_zk_source_sound_bits_123 {profile : String} {Pf : Profile}
+    {pre : HidingPreset}
+    (hP : outerProfile true profile = some Pf) (hpre : outerHidingPreset profile = some pre)
+    {key : ZkKey} {sys : System Goldilocks Digest} {T : FixedTrace Goldilocks}
+    (L : OuterLink recursionSource recursionEntry key.key sys T recursionEntryIndex
+      (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8])))
+    (hsys : key.toSystem = some sys) (hck : key.check = true) (hw : key.key.wireOk = true)
+    (hrw : key.randomizerWidth < 65536) (hml : key.minLogDegree < 65536)
+    (hroot : key.key.preprocessedCommit = some #[KeygenZk.fixedRootZk sys T])
+    (hkc : Pf.zkKeyChecksSingleImported pre (encodeZkKey key) T false true = true) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+    let NT := fixedRootQueriesZk starkModel sys T
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterSourceHolds L
+                (compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                  (output out.1.2).1 (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversaryZk key sys T adv)
+              fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith key default).compactShape
+                (output p.2).1 (output p.2).2)) [] ≤
+            (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ (123 : ℝ) := by
+  obtain ⟨verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_source_sound_bits_123_7 hP hpre L hsys hck hw hrw hml hroot hkc
+  refine ⟨verifyM, hcomp, fun A adv Q hQ output => (hbound A adv Q hQ output).trans ?_⟩
+  have hpow : (2 : ℝ) ^ (123 : ℝ) ≤ (2 : ℝ) ^ (123.7 : ℝ) :=
+    Real.rpow_le_rpow_of_exponent_le (by norm_num) (by norm_num)
+  exact div_le_div_of_nonneg_left (Nat.cast_nonneg _) (Real.rpow_pos_of_pos (by norm_num) _) hpow
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_source_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_source_sound
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_source_sound_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_source_sound_bits_123_7
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_zk_source_sound_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_source_sound_bits_123
 
 end Ix.Cert.ProgramBridge

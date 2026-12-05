@@ -183,16 +183,16 @@ theorem consumerOf_fieldPlainBase_claimedTable_obs {source : Aiur.Generic.Source
 /-! ## The transcript samplers are retained -/
 
 theorem ch_sample_field_mem_retainedNamesAggr :
-    "Transcript::ch_sample_field" ∈ retainedNamesAggr := by decide
+    "Transcript::ch_sample_field" ∈ retainedNamesAggr := by decide +kernel
 
 theorem ch_sample_ext_mem_retainedNamesAggr :
-    "Transcript::ch_sample_ext" ∈ retainedNamesAggr := by decide
+    "Transcript::ch_sample_ext" ∈ retainedNamesAggr := by decide +kernel
 
 theorem ch_sample_field_mem_retainedNamesRec :
-    "Transcript::ch_sample_field" ∈ retainedNamesRec := by decide
+    "Transcript::ch_sample_field" ∈ retainedNamesRec := by decide +kernel
 
 theorem ch_sample_ext_mem_retainedNamesRec :
-    "Transcript::ch_sample_ext" ∈ retainedNamesRec := by decide
+    "Transcript::ch_sample_ext" ∈ retainedNamesRec := by decide +kernel
 
 /-- A certificate on which `retainedOkB retainedNamesAggr` passes retains both transcript
 samplers. -/

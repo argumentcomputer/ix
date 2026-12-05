@@ -76,8 +76,8 @@ theorem assert_axioms_merge_refines (rbs : ReadByteStreamLeaf) {l m o : OptAddr}
     (hy : RepOptAddr h m y) (hz : RepOptAddr h o z)
     (ob : ObsFn W "Aggregation::aggr_assert_axioms_merge" [x, y, z] h r h' cs)
     (hb : FieldArgsBounded cs callBound) :
-    Heap.Extends h h' ∧ ∃ tl tm to : List UInt8,
-      aggrAssertAxiomsMerge l m o (ofBytes tl) (ofBytes tm) (ofBytes to) = 1 := by
+    Heap.Extends h h' ∧ ∃ tl tm to_ : List UInt8,
+      aggrAssertAxiomsMerge l m o (ofBytes tl) (ofBytes tm) (ofBytes to_) = 1 := by
   rcases «Aggregation::aggr_assert_axioms_merge».obs ob with
     ⟨v, m1, cs1, ex, ev, hv, rfl, rfl, -⟩ |
     ⟨la, v, m1, cs1, -, ex, ey, ev, hv, rfl, rfl, -⟩ |
@@ -113,10 +113,10 @@ theorem assert_axioms_merge_refines (rbs : ReadByteStreamLeaf) {l m o : OptAddr}
       load_canonical_tree_refines rbs hd t1 (hb.mono fun y hy => by simp [hy])
     obtain ⟨e2, tm, M, hcm, hM⟩ :=
       load_canonical_tree_refines rbs (he.mono e1) t2 (hb.mono fun y hy => by simp [hy])
-    obtain ⟨e3, to, O, hco, hO⟩ :=
+    obtain ⟨e3, to_, O, hco, hO⟩ :=
       load_canonical_tree_refines rbs (hf.mono (e1.trans e2)) t3 (hb.mono fun y hy => by simp [hy])
     obtain ⟨hu, rfl⟩ := assert_union_refines' (repAL_mono (e2.trans e3) hL) (repAL_mono e3 hM) hO un
-    refine ⟨e1.trans (e2.trans e3), tl, tm, to, ?_⟩
+    refine ⟨e1.trans (e2.trans e3), tl, tm, to_, ?_⟩
     simp [aggrAssertAxiomsMerge, hde, hcl, hcm, hco, hu]
 
 end Refine.Aggregation
