@@ -120,10 +120,11 @@ def decisions (c : Anf.Specialize.Cert) : List (Nat × Nat × List Bool) :=
 /-- The producer's decisions on self-recursive callees, the ones the reference makes (its closure
 decisions on non-recursive callees, lane S's rule R11, are new and have no reference copy). -/
 def recursiveDecisions (P : Anf.Program) (c : Anf.Specialize.Cert) : List (Nat × Nat × List Bool) :=
-  decisions { c with decisions := c.decisions.filter fun d =>
+  let recursive := c.decisions.filter fun d =>
     match P.global? d.callee with
     | some gd => gd.body.sites.contains d.callee
-    | none => true }
+    | none => true
+  decisions { c with decisions := recursive }
 
 /-- The middle end's rewritten oracles (P2's certificate, P3's round, P4's
 decisions) give the reference's output on every program the default
@@ -265,6 +266,9 @@ def budgets (a : Assert) : IO (Array String) := do
   lines := lines.push s!"24 globals of 600 thunks: one shrink step leaves {left} globals with local functions, {steps.size} steps none, replayed alike"
   -- the closure round lists, per caller, the non-recursive callees it passes a known closure to
   let C := closureProgram
+  let specialized := decisions (Anf.Specialize.produce {} 0 C)
+  expect a (specialized.contains (2, 0, [true]))
+    s!"caller 2 passes a known closure to non-recursive callee 0: {specialized}"
   let rc := Anf.Inline.produceClosureRound {} C
   expect a (rc == [(2, [0])]) s!"the closure round: {rc}"
   expect a (Anf.Pipeline.closurePart [(2, [1])] rc).isEmpty "the closure part of a round without its callee"
