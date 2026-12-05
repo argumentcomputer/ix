@@ -2,6 +2,7 @@ import IxCCCorrect.VerifySound
 import IxCCCorrect.Trailer
 import IxCCCorrect.GroundArray
 import IxCCCorrect.GroundShapeT
+import IxCCCorrect.OptTiers
 
 /-! # End-to-end Shipped-File Soundness Verifier (`IxCCCorrect.VerifySoundShipped`)
 
@@ -634,6 +635,45 @@ theorem verifySoundShippedA_tier12Core
           ReturnsCanon full.artifact.front.src ns :=
         fun ns hns => returnsCanon_of_shapeT hcertOk hroot hres (hsr ns hns)
       exact Rc.tier12_shippedTS hrun hto hb hchkCe hok harity hcanon hp
+    | opt c =>
+      obtain ⟨a, hrun, rfl⟩ := replayOne_opt hrep
+      have harity : claim.abi.arity = inp'.arity := by
+        obtain ⟨-, root', -, hroot', -, -, hparams, -, -⟩ := hok
+        exact Opt.abi_arity hrun hb hroot' hparams
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, root', -, hroot', -, -, hparams, -, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]; exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverStuck a.front.source (0, ns) :=
+        fun ns hns => shipped_neverStuck_of_groundShapeS (a := a.toRecheckArtifact) hok hcertOk
+          hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shapeT hcertOk hroot hres (hsr ns hns)
+      exact Opt.tier12_shippedTS hrun hb hchkCe hok harity hcanon hp
+    | rcOpt c =>
+      obtain ⟨a, -, hrun, rfl⟩ := replayOne_rcOpt hrep
+      have harity : claim.abi.arity = inp'.arity := by
+        obtain ⟨-, root', -, hroot', -, -, hparams, -, -⟩ := hok
+        exact RcOpt.abi_arity hrun hb hroot' hparams
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, root', -, hroot', -, -, hparams, -, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]; exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverStuck a.front.source (0, ns) :=
+        fun ns hns => shipped_rc_neverStuck_of_groundShapeS
+          (rc := { front := a.front, backend := a.backend, roots := a.roots }) hok hcertOk
+          hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shapeT hcertOk hroot hres (hsr ns hns)
+      exact RcOpt.tier12_shippedTS hrun hb hchkCe hok harity hcanon hp
   exact ⟨hkey, htier12.1, htier12.2, hlay, hcoreHash, rfl, rep, hrep, hmetrics⟩
 
 /-- **What every accepting `verifySoundShipped` run has** (either route): the trailer, and a
@@ -743,6 +783,45 @@ private theorem verifySoundShippedBase_tier12Core
       have hout := plainExeOutcome_mono (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw) hout0
       exact tier1Clauses_of_outcomeR (view := full.artifact.front.view) hok
         (viewNat_treeViewOf _ _ 0) harity hcanon hout
+    | opt c =>
+      obtain ⟨a, hrun, rfl⟩ := replayOne_opt hrep
+      have harity : claim.abi.arity = inp'.arity := by
+        obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+        exact Opt.abi_arity hrun hb hroot' hparams
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]; exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => shipped_neverWrong_of_groundShapeR (a := a.toRecheckArtifact) hok hcertOk
+          hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      exact Opt.tier12_shipped hrun hb hchkCe hok harity hcanon hp
+    | rcOpt c =>
+      obtain ⟨a, -, hrun, rfl⟩ := replayOne_rcOpt hrep
+      have harity : claim.abi.arity = inp'.arity := by
+        obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+        exact RcOpt.abi_arity hrun hb hroot' hparams
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]; exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => shipped_rc_neverWrong_of_groundShapeR
+          (rc := { front := a.front, backend := a.backend, roots := a.roots }) hok hcertOk
+          hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      exact RcOpt.tier12_shipped hrun hb hchkCe hok harity hcanon hp
   exact ⟨hok.target_key, htier12.1, htier12.2, hlay, hcoreHash, rfl, rep, hrep, hmetrics⟩
 
 /-- **Reading-parametric shipped-file soundness** (covering BOTH `.zero` and
@@ -1046,6 +1125,45 @@ theorem verifySoundShippedExt_tier12Core
       have hout := plainExeOutcome_mono (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw) hout0
       exact tier1Clauses_of_outcomeR (view := full.artifact.front.view) hok
         (viewNat_treeViewOf _ _ 0) harity hcanon hout
+    | opt c =>
+      obtain ⟨a, hrun, rfl⟩ := replayOne_opt hrep
+      have harity : claim.abi.arity = inp'.arity := by
+        obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+        exact Opt.abi_arity hrun hb hroot' hparams
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]; exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => shipped_neverWrong_of_groundShapeR (a := a.toRecheckArtifact) hok hcertOk
+          hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      exact Opt.tier12_shipped hrun hb hchkCe hok harity hcanon hp
+    | rcOpt c =>
+      obtain ⟨a, -, hrun, rfl⟩ := replayOne_rcOpt hrep
+      have harity : claim.abi.arity = inp'.arity := by
+        obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+        exact RcOpt.abi_arity hrun hb hroot' hparams
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]; exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => shipped_rc_neverWrong_of_groundShapeR
+          (rc := { front := a.front, backend := a.backend, roots := a.roots }) hok hcertOk
+          hroot hres (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      exact RcOpt.tier12_shipped hrun hb hchkCe hok harity hcanon hp
   exact ⟨hok.target_key, htier12.1, htier12.2, hlay, hcoreHash, rfl,
     rep, hrep, hmetrics, root, res, hroot, hExt⟩
 
