@@ -380,6 +380,17 @@ def emitSpeculativeArm (armDefs : Src.NatSet) (off shiftMul : Nat) (arm : Diamon
             let orSt := Stmt.assign orReg (.bin .or .w64 curFlag (.v fReg))
             (acc ++ bodyShifted ++ [gSt, orSt], .v orReg, nextReg + 2)
 
+/-- Select-merge fold step for one join parameter pair `(at_, af_)`: collapses identical arms
+and constant-condition `select`s directly without emitting a `.select` statement. -/
+def selStep (c : Cond) (w : Width) (a bArg : Arg)
+    (acc : List Stmt × List Arg × VReg) (pair : Arg × Arg) : List Stmt × List Arg × VReg :=
+  let (ss, out, fr) := acc
+  let (at_, af_) := pair
+  if at_ == af_ then (ss, at_ :: out, fr)
+  else match a, bArg with
+    | .imm va, .imm vb => (ss, (if c.holds w va vb then at_ else af_) :: out, fr)
+    | _, _ => (ss ++ [.assign fr (.select c w a bArg at_ af_)], .v fr :: out, fr + 1)
+
 /-- Build the if-converted function for validated diamond `(b, armT, armF)`. -/
 def buildIfConvFunc (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg) : Func :=
   let blk := F.blocks[b]!
@@ -394,9 +405,7 @@ def buildIfConvFunc (F : Func) (b : Label) (armT armF : DiamondArm) (off : VReg)
       let argsT := armT.joinArgs.map (loopMapArg armTDefs off 1)
       let argsF := armF.joinArgs.map (loopMapArg armFDefs off 2)
       let (selStmts, selArgsRev, fr3) : List Stmt × List Arg × VReg :=
-        (argsT.zip argsF).foldl (init := ([], [], fr2)) fun (ss, out, fr) (at_, af_) =>
-          if at_ == af_ then (ss, at_ :: out, fr)
-          else (ss ++ [.assign fr (.select c w a bArg at_ af_)], .v fr :: out, fr + 1)
+        (argsT.zip argsF).foldl (selStep c w a bArg) ([], [], fr2)
       let selArgs := selArgsRev.reverse
       let commonRes? := armT.failRes?.orElse fun _ => armF.failRes?
       match commonRes? with

@@ -1933,13 +1933,20 @@ private def inferEdgeTarget (F G : Func) (loopHdrsG : Src.NatSet) (domDefs : Arr
         if loopHdrsG.contains e2.target then false
         else if !needBack then
           -- Hop through appended empty 1-succ exit-split trampolines (`e''.target < e2.target`),
-          -- or pure empty 0-param versioning guard hops targeting a parameterized merge block.
+          -- or pure empty 0-param versioning guard hops (`br .tz .w64 (.v _) 1` or parameterized merge guards).
           if isBackTrampoline G e2.target && !isBackTrampoline F e1.target then true
           else match F.blocks[e1.target]?, G.blocks[e2.target]? with
           | some fTgt, some b =>
-              e2.target != e1.target && b.params.isEmpty && b.body.isEmpty && !fTgt.params.isEmpty &&
+              b.params.isEmpty && b.body.isEmpty &&
               match b.term with
+              | .br c w (.v _) (.imm 1) t f =>
+                  t.target > e2.target && f.target > e2.target &&
+                  ((e2.target != e1.target && !fTgt.params.isEmpty &&
+                      (isBackTrampoline G t.target || isBackTrampoline G f.target)) ||
+                    (c == .tz && w == .w64 &&
+                      !(match fTgt.term with | .br .tz .w64 _ (.imm 1) _ _ => true | _ => false)))
               | .br _ _ _ _ t f =>
+                  e2.target != e1.target && !fTgt.params.isEmpty &&
                   t.target > e2.target && f.target > e2.target &&
                   (isBackTrampoline G t.target || isBackTrampoline G f.target)
               | _ => false

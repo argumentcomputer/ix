@@ -1330,11 +1330,19 @@ def condFromRanges (c : Cond) (ra rb : URange) : Option Bool :=
       else none
   | _ => none
 
-/-- Whether `ult.64 lo hi` is implied by an odd-tagged bounds check `ult.64 x (2*hi + 1)` in `facts`
-(either `lo = x >>> 1` with `parityOf facts x == .odd`, or `lo = .imm k` with `k < 2^63` and `x = 2*k+1`).
-Holds unconditionally modulo 2^64 with zero overflow assumption on `hi`! -/
+/-- Whether `ult.64 lo hi` is implied by a tagged/untagged bounds check in `facts`:
+- untagged `lo < ((hi <<< 1) + 1) >>> 1` or `lo < (hi <<< 1) >>> 1`,
+- tagged `x < (hi <<< 1) + 1` with `lo = x >>> 1` and `odd x`,
+- constant `2*k + 1 < (hi <<< 1) + 1` with `lo = .imm k` and `k < 2^63`.
+All cases hold unconditionally modulo 2^64 with zero overflow assumption on `hi`! -/
 def taggedUltFromFacts (facts : List PFact) (lo hi : SymExpr) : Bool :=
-  let tagHi := mkAdd64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)
+  let shlHi := mkBin .shl .w64 hi (.imm 1)
+  let tagHi := mkAdd64 shlHi (.imm 1)
+  let untagTagHi := mkBin .shr .w64 tagHi (.imm 1)
+  let untagShlHi := mkBin .shr .w64 shlHi (.imm 1)
+  facts.any (fun f =>
+    factMatches f .ult .w64 lo untagTagHi == some true ||
+    factMatches f .ult .w64 lo untagShlHi == some true) ||
   match lo with
   | .bin .shr .w64 x (.imm 1) =>
       parityOf facts x == .odd &&

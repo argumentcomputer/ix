@@ -122,6 +122,43 @@ private def tagTestsFrom (G : Func) (v : VReg) (from_ : Nat) : Nat :=
         | none => n
       | none => n
 
+/-- Straight-line call-free function whose entry tests `v1`'s pointer tag (`b0`), followed by
+repeated tag tests on `v0` and `v1` with stores into `v0`. -/
+private def straightLineArrays : Program :=
+  let blocks : Array Block := #[
+    { term := .br .tnz .w64 (.v 1) (.imm 1) ⟨1, []⟩ ⟨2, []⟩ },
+    { term := .jump ⟨3, [.imm 1]⟩ },
+    { body := #[.assign 2 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+      term := .jump ⟨3, [.v 2]⟩ },
+    { params := [3], term := .br .tnz .w64 (.v 0) (.imm 1) ⟨4, []⟩ ⟨5, []⟩ },
+    { term := .jump ⟨6, [.imm 0]⟩ },
+    { body := #[
+        .store .w32 { base := some (.v 0), disp := 24 } (.imm 7),
+        .assign 4 (.load .w32 .zero { base := some (.v 0), disp := 24 })]
+      term := .jump ⟨6, [.v 4]⟩ },
+    { params := [5], term := .br .tnz .w64 (.v 0) (.imm 1) ⟨7, []⟩ ⟨8, []⟩ },
+    { term := .jump ⟨9, [.imm 0]⟩ },
+    { body := #[
+        .store .w32 { base := some (.v 0), disp := 28 } (.imm 9),
+        .assign 6 (.load .w32 .zero { base := some (.v 0), disp := 28 })]
+      term := .jump ⟨9, [.v 6]⟩ },
+    { params := [7], term := .br .tnz .w64 (.v 0) (.imm 1) ⟨10, []⟩ ⟨11, []⟩ },
+    { term := .jump ⟨12, [.imm 0]⟩ },
+    { body := #[.assign 8 (.load .w32 .zero { base := some (.v 0), disp := 24 })]
+      term := .jump ⟨12, [.v 8]⟩ },
+    { params := [9], term := .br .tnz .w64 (.v 1) (.imm 1) ⟨13, []⟩ ⟨14, []⟩ },
+    { term := .jump ⟨15, [.imm 0]⟩ },
+    { body := #[.assign 10 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+      term := .jump ⟨15, [.v 10]⟩ },
+    { params := [11],
+      body := #[
+        .assign 12 (.bin .add .w64 (.v 3) (.v 5)),
+        .assign 13 (.bin .add .w64 (.v 12) (.v 7)),
+        .assign 14 (.bin .add .w64 (.v 13) (.v 9)),
+        .assign 15 (.bin .add .w64 (.v 14) (.v 11))]
+      term := .ret [.v 15] }]
+  { funcs := #[{ name := "straight_arrays", params := [0, 1], results := 1, blocks }], main := 0 }
+
 def run : IO Unit := do
   let p := sumLoop
   need p.wellFormed "the source loop is well formed"
@@ -176,5 +213,23 @@ def run : IO Unit := do
   need pXL.wellFormed "the very long loop is well formed"
   need (TagUnswitch.unswitchProgram pXL == pXL) "a loop over the hot-block cap is unchanged"
   IO.println "  [ok] a 44-block loop is unswitched (validator accepts, eval parity); a 74-block loop is left unchanged"
+  -- 5. straight-line entry pointer-tag unswitching + negative control
+  let pS := straightLineArrays
+  need pS.wellFormed "straight-line entry source is well formed"
+  let qS := TagUnswitch.unswitchProgram pS
+  let gS := qS.funcs[0]!
+  need (gS != pS.funcs[0]!) "straight-line entry unswitching fires"
+  need qS.wellFormed s!"straight-line entry result is well formed: {qS.check}"
+  need (Lir.Opt.check pS qS) "Lir.Opt.check accepts straight-line entry unswitching"
+  need ((Lir.Opt.validateCert pS qS).toOption.isSome) "validateCert accepts straight-line entry unswitching"
+  need (tagTestsFrom gS 0 (pS.funcs[0]!.blocks.size + 1) == 0) "straight-line fast copy drops v0 tag tests"
+  need (tagTestsFrom gS 1 (pS.funcs[0]!.blocks.size + 1) == 0) "straight-line fast copy drops v1 tag tests"
+  let sInputs : List (List Word) := [[heap, heap], [heap, heap + 64], [heap, 1], [1, heap], [1, 1]]
+  need (evalDigests pS sInputs == evalDigests qS sInputs) "Lir.eval parity on straight-line entry unswitching"
+  let sDropped := mutateGuard qS 1 fun t _ => .jump t
+  need (sDropped != qS) "straight-line guard-dropped mutant built"
+  need (!Lir.Opt.check pS sDropped) "validator rejects straight-line guard dropped"
+  need (evalDigests pS sInputs != evalDigests sDropped sInputs) "straight-line guard-dropped mutant wrong under eval"
+  IO.println "  [ok] straight-line entry unswitching: fast copy drops all tag tests, validator accepts, eval parity, mutant rejected"
 
 end IxCCTests.Lir.Opt.TagUnswitch

@@ -4079,6 +4079,32 @@ private theorem odd_ult_tagged_imp_shr_ult {x n : Word}
     omega
   · omega
 
+private theorem ult_untagTag_imp_ult {a n : Word}
+    (hult : Cond.ult.holds .w64 a (((n <<< 1) + 1) >>> 1) = true) :
+    a.toNat < n.toNat := by
+  simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at hult
+  have hn_lt : n.toNat < 2 ^ 64 := n.toNat_lt_size
+  rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), UInt64.toNat_add,
+    toNat_shl_word (by decide : (1 : Word).toNat < 64)] at hult
+  simp only [UInt64.toNat_one, Nat.pow_one] at hult
+  by_cases hn63 : n.toNat < 2 ^ 63
+  · rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)] at hult; omega
+  · have hmod : (n.toNat * 2 % 2 ^ 64 + 1) % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by omega)
+    omega
+
+private theorem ult_untagShl_imp_ult {a n : Word}
+    (hult : Cond.ult.holds .w64 a ((n <<< 1) >>> 1) = true) :
+    a.toNat < n.toNat := by
+  simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq, UInt64.lt_iff_toNat_lt] at hult
+  have hn_lt : n.toNat < 2 ^ 64 := n.toNat_lt_size
+  rw [toNat_shr_word (by decide : (1 : Word).toNat < 64),
+    toNat_shl_word (by decide : (1 : Word).toNat < 64)] at hult
+  simp only [UInt64.toNat_one, Nat.pow_one] at hult
+  by_cases hn63 : n.toNat < 2 ^ 63
+  · rw [Nat.mod_eq_of_lt (by omega)] at hult; omega
+  · have hmod : n.toNat * 2 % 2 ^ 64 < 2 ^ 64 := Nat.mod_lt _ (by omega)
+    omega
+
 theorem taggedUltFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {lo hi : SymExpr} {vlo vhi : Word}
     (hfacts : FactsHold ρ ctx snaps facts)
@@ -4087,41 +4113,52 @@ theorem taggedUltFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fac
     vlo.toNat < vhi.toNat := by
   unfold taggedUltFromFacts at ht
   dsimp only at ht
+  have hshlHi : (mkBin .shl .w64 hi (.imm 1)).eval ρ ctx snaps = some (vhi <<< 1) :=
+    mkBin_sound hhi rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
   have htagHi : (mkAdd64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)).eval ρ ctx snaps =
       some ((vhi <<< 1) + 1) :=
-    mkAdd64_sound
-      (mkBin_sound hhi rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl))
-      rfl
-  split at ht
-  · rename_i x
-    simp only [Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at ht
-    obtain ⟨hpar, f, hfmem, hfm⟩ := ht
-    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
-      Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hlo
-    obtain ⟨vx, hvx, _, rfl, rfl⟩ := hlo
-    have hodd : vx &&& 1 = 1 := by
-      have hp := parityOf_sound hfacts hvx; rw [hpar] at hp; exact hp
-    have hult := factMatches_sound (hfacts f hfmem) hfm hvx htagHi
-    exact odd_ult_tagged_imp_shr_ult hodd hult
-  · rename_i k
-    simp only [Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at ht
-    obtain ⟨hk63, f, hfmem, hfm⟩ := ht
-    simp only [SymExpr.eval, Option.some.injEq] at hlo; subst hlo
-    let tagK : Word := UInt64.ofNat (2 * k.toNat + 1)
-    have htagK_nat : tagK.toNat = 2 * k.toNat + 1 := by
-      simp only [tagK, UInt64.toNat_ofNat']
-      exact Nat.mod_eq_of_lt (by simp [UInt64.size]; omega)
-    have hodd : tagK &&& 1 = 1 := by
-      apply UInt64.toNat_inj.mp
-      rw [UInt64.toNat_and, show (1 : Word).toNat = 2 ^ 1 - 1 from rfl,
-        Nat.and_two_pow_sub_one_eq_mod, htagK_nat]
+    mkAdd64_sound hshlHi rfl
+  rcases Bool.or_eq_true_iff.mp ht with huntag | ht
+  · simp only [List.any_eq_true, Bool.or_eq_true, beq_iff_eq] at huntag
+    obtain ⟨f, hfmem, hfm | hfm⟩ := huntag
+    · have huntagEval : (mkBin .shr .w64 (mkAdd64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)) (.imm 1)).eval
+          ρ ctx snaps = some (((vhi <<< 1) + 1) >>> 1) :=
+        mkBin_sound htagHi rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
+      exact ult_untagTag_imp_ult (factMatches_sound (hfacts f hfmem) hfm hlo huntagEval)
+    · have huntagEval : (mkBin .shr .w64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)).eval
+          ρ ctx snaps = some ((vhi <<< 1) >>> 1) :=
+        mkBin_sound hshlHi rfl (by simp [BinOp.eval, X86.Encode.truncate64, shiftMask]; rfl)
+      exact ult_untagShl_imp_ult (factMatches_sound (hfacts f hfmem) hfm hlo huntagEval)
+  · split at ht
+    · rename_i x
+      simp only [Bool.and_eq_true, beq_iff_eq, List.any_eq_true] at ht
+      obtain ⟨hpar, f, hfmem, hfm⟩ := ht
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq, BinOp.eval, X86.Encode.truncate64, shiftMask] at hlo
+      obtain ⟨vx, hvx, _, rfl, rfl⟩ := hlo
+      have hodd : vx &&& 1 = 1 := by
+        have hp := parityOf_sound hfacts hvx; rw [hpar] at hp; exact hp
+      have hult := factMatches_sound (hfacts f hfmem) hfm hvx htagHi
+      exact odd_ult_tagged_imp_shr_ult hodd hult
+    · rename_i k _
+      simp only [Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at ht
+      obtain ⟨hk63, f, hfmem, hfm⟩ := ht
+      simp only [SymExpr.eval, Option.some.injEq] at hlo; subst hlo
+      let tagK : Word := UInt64.ofNat (2 * k.toNat + 1)
+      have htagK_nat : tagK.toNat = 2 * k.toNat + 1 := by
+        simp only [tagK, UInt64.toNat_ofNat']
+        exact Nat.mod_eq_of_lt (by omega)
+      have hodd : tagK &&& 1 = 1 := by
+        apply UInt64.toNat_inj.mp
+        rw [UInt64.toNat_and, show (1 : Word).toNat = 2 ^ 1 - 1 from rfl,
+          Nat.and_two_pow_sub_one_eq_mod, htagK_nat]
+        omega
+      have hult := factMatches_sound (hfacts f hfmem) hfm (rfl : (SymExpr.imm tagK).eval ρ ctx snaps = some tagK) htagHi
+      have hshr := odd_ult_tagged_imp_shr_ult hodd hult
+      rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), htagK_nat] at hshr
+      simp only [UInt64.toNat_one, Nat.pow_one] at hshr
       omega
-    have hult := factMatches_sound (hfacts f hfmem) hfm (rfl : (SymExpr.imm tagK).eval ρ ctx snaps = some tagK) htagHi
-    have hshr := odd_ult_tagged_imp_shr_ult hodd hult
-    rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), htagK_nat] at hshr
-    simp only [UInt64.toNat_one, Nat.pow_one] at hshr
-    omega
-  · cases ht
+    · cases ht
 
 theorem condFromFactsCore_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {c : Cond} {w : Width} {a' b' : SymExpr} {va vb : Word} {res : Bool}

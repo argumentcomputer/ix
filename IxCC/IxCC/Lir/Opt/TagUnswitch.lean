@@ -40,6 +40,7 @@ open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader sh
 def maxLoopBlocks : Nat := 64
 def maxRegionBlocks : Nat := 192
 def maxRegionTotal : Nat := 384
+def maxEntryBlocks : Nat := 1000
 def maxGuards : Nat := 4
 def maxGrowth : Nat := 160
 
@@ -248,13 +249,105 @@ def unswitchLoops (limit : Nat) (adj : Label → Label) : List Label → Func �
         unswitchLoops limit (fun l => let l' := adj l; if l' ≥ cut then l' + delta else l') rest G
       | none => unswitchLoops limit adj rest cur
 
-/-- Unswitch every qualifying loop of `F` (innermost first), fold the decided tests with
-`gvnFunc`, and keep the result only if the proved validator accepts it against `F`. -/
+/-- Blocks reachable from `start` in `F`, in ascending label order. -/
+def reachableFrom (F : Func) (start : Label) : List Label :=
+  let n := F.blocks.size
+  let rec go : Nat → List Label → Src.NatSet → Src.NatSet
+    | 0, _, seen => seen
+    | _, [], seen => seen
+    | fuel + 1, l :: work, seen =>
+        if l ≥ n || seen.contains l then go fuel work seen
+        else
+          let seen' := seen.insert l
+          let succs := match F.blocks[l]? with
+            | some blk => blk.term.edges.map Edge.target
+            | none => []
+          go fuel (succs ++ work) seen'
+  let seen := go (n * 4 + 1) [start] .leaf
+  (seen.toList.map Prod.fst).mergeSort (· ≤ ·)
+
+/-- Straight-line entry pointer-tag unswitching for call-free loop-free functions with repeated
+array parameter tag tests (`br tnz/tz arr, 1`) and at least one store into a guarded array.
+Inserts a `br tz arr, 1` guard chain at entry (`b0` if `jump`, or along `b0`'s even-pointer arm
+if `b0` already begins with `br tnz/tz a0, 1`) routing into a renamed clone of the reachable
+region where all guarded pointer-tag checks fold away under `gvnFunc`. -/
+def unswitchEntry (F : Func) : Option Func := do
+  let n := F.blocks.size
+  if n < 2 || n > maxEntryBlocks then failure
+  if F.blocks.any (fun blk => blk.body.any fun | .call .. => true | _ => false) then failure
+  let some b0 := F.blocks[0]? | failure
+  if b0.cold || !b0.body.isEmpty then failure
+  let (eEntry, alreadyEven?, isJump) ←
+    match b0.term with
+    | .jump e => some (e, none, true)
+    | .br .tnz .w64 (.v a0) (.imm 1) _ f => some (f, some a0, false)
+    | .br .tz .w64 (.v a0) (.imm 1) t _ => some (t, some a0, false)
+    | _ => none
+  let region := reachableFrom F eEntry.target
+  if region.isEmpty || region.contains 0 then failure
+  let regionBlocks := region.filterMap fun b => F.blocks[b]?
+  if regionBlocks.length != region.length then failure
+  let testCount (x : VReg) : Nat := regionBlocks.countP fun blk => tagTest? blk.term == some x
+  let accessed (x : VReg) : Bool := regionBlocks.any fun blk => blk.body.any (accessesBase x)
+  let candParams := F.params.eraseDups.filter fun p =>
+    alreadyEven? != some p && accessed p && testCount p ≥ 2
+  let ranked := candParams.mergeSort fun a b => testCount a ≥ testCount b
+  let arrs := ranked.take maxGuards
+  if arrs.isEmpty then failure
+  let allGuarded := match alreadyEven? with | some a0 => a0 :: arrs | none => arrs
+  let totalTests := allGuarded.foldl (fun acc x => acc + testCount x) 0
+  if totalTests < 4 then failure
+  if !(allGuarded.any fun a => regionBlocks.any fun blk => blk.body.any (storesToBase a)) then failure
+  let k := arrs.length
+  let cut : Label := 1
+  let delta : Nat := if isJump then k - 1 else k
+  let gLabel (i : Nat) : Label := if isJump then i else 1 + i
+  let shift (l : Label) : Label := if l ≥ cut then l + delta else l
+  let fastBase : Label := n + delta
+  let fastLab : Src.NatMap Label :=
+    region.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert (shift b) (fastBase + i)
+  let lab (l : Label) : Label := fastLab.getD l l
+  let defs := (regionBlocks.flatMap Block.defs).eraseDups
+  let (ren, _) := defs.foldl (init := ((Src.NatMap.leaf : Src.NatMap VReg), nextFreshVReg F))
+    fun (m, fr) v => (m.insert v fr, fr + 1)
+  let eEntry' : Edge := shiftEdgeTargets cut delta eEntry
+  let mkGuard (i : Nat) : Term :=
+    .br .tz .w64 (.v (arrs.getD i 0)) (.imm 1)
+      (if i + 1 < k then { target := gLabel (i + 1) } else { eEntry' with target := lab (shift eEntry.target) })
+      eEntry'
+  let b0' : Block :=
+    if isJump then { b0 with term := mkGuard 0 }
+    else match b0.term with
+      | .br .tnz .w64 (.v a0) (.imm 1) t _ =>
+          { b0 with term := .br .tnz .w64 (.v a0) (.imm 1) (shiftEdgeTargets cut delta t) { target := gLabel 0 } }
+      | .br .tz .w64 (.v a0) (.imm 1) _ f =>
+          { b0 with term := .br .tz .w64 (.v a0) (.imm 1) { target := gLabel 0 } (shiftEdgeTargets cut delta f) }
+      | _ => b0
+  let gBlocks : List Block :=
+    if isJump then
+      (List.range (k - 1)).map fun j =>
+        { params := [], body := #[], term := mkGuard (j + 1), cold := false }
+    else
+      (List.range k).map fun i =>
+        { params := [], body := #[], term := mkGuard i, cold := false }
+  let after : List Block := (List.range (n - 1)).filterMap fun d =>
+    F.blocks[1 + d]?.map fun blk => { blk with term := shiftTermTargets cut delta blk.term }
+  let fast : List Block := region.filterMap fun b => F.blocks[b]?.map fun blk =>
+    { params := blk.params.map (rv ren), body := blk.body.map (rStmt ren)
+      term := rTerm ren lab (shiftTermTargets cut delta blk.term), cold := blk.cold }
+  some { F with blocks := ([b0'] ++ gBlocks ++ after ++ fast).toArray }
+
+/-- Unswitch every qualifying loop of `F` (innermost first), or entry-unswitch a qualifying
+call-free straight-line function, fold the decided tests with `gvnFunc`, and keep the result only
+if the proved validator accepts it against `F`. -/
 def unswitchFunc (F : Func) : Func :=
   if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then F
   else
     let n := F.blocks.size
-    let G := unswitchLoops (2 * n + maxGrowth) id (loopHeaders F) F
+    let hs := loopHeaders F
+    let G :=
+      if hs.isEmpty then (unswitchEntry F).getD F
+      else unswitchLoops (2 * n + maxGrowth) id hs F
     if G == F then F
     else
       let G' := gvnFunc G

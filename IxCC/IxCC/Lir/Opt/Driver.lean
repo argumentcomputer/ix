@@ -36,9 +36,8 @@ open IxCC.Lir (FunId Label Func Program)
    forwarding/load CSE + DSE + DCE + prune unreachable.
 2. Natural-loop LICM + invariant block parameter substitution + invariant `.fail` guard hoisting.
 3. Second GVN + DSE + DCE + prune pass to clean up hoisted code and newly folded checks.
-The first stage sequence the validator accepts wins: the full pipeline, then GVN + LICM (whose
-loop-invariant hoisting is kept even when the second GVN's rewrite of a versioned loop is not
-provable), then GVN alone. -/
+Falls back to GVN alone (`F1`) if the full pipeline is rejected, avoiding uncleaned
+post-LICM duplicated/peeled loops. -/
 def optimizeFunc (F : Func) : Func :=
   let F1 := gvnFunc F
   let F2 := licmFunc F1
@@ -46,7 +45,6 @@ def optimizeFunc (F : Func) : Func :=
   let G := hoistLargeConstsFunc F3
   if G == F then F
   else if checkFuncWithPlan F G (inferFuncPlan F G) then G
-  else if F2 != G && F2 != F1 && checkFuncWithPlan F F2 (inferFuncPlan F F2) then F2
   else if F1 != G && checkFuncWithPlan F F1 (inferFuncPlan F F1) then F1
   else pruneUnreachable F
 

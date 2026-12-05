@@ -95,6 +95,75 @@ private def wrongStepLoop : Program := mkProg <| mkFunc [10, 11] 1 #[
   { term := .jump ⟨6, []⟩ },
   { term := .ret [.v 3] }]
 
+/-- Untagged bounds check `idx < ((2*len + 1) >>> 1)` before `br uge idx, len -> trap`,
+followed by an element load on the in-bounds arm and an empty fallback arm returning `0`. -/
+private def untaggedBceProg : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[
+      .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+      .assign 3 (.addr { base := some (.v 2), index := some (2, .one), disp := 1 }),
+      .assign 4 (.bin .shr .w64 (.v 3) (.imm 1))]
+    term := .br .ult .w64 (.v 1) (.v 4) ⟨1, []⟩ ⟨4, []⟩ },
+  { term := .br .uge .w64 (.v 1) (.v 2) ⟨2, []⟩ ⟨3, []⟩ },
+  { term := .trap, cold := true },
+  { body := #[.assign 5 (.load .w32 .zero { base := some (.v 0), index := some (1, .four), disp := 24 })]
+    term := .jump ⟨5, [.v 5]⟩ },
+  { term := .jump ⟨5, [.imm 0]⟩ },
+  { params := [6], term := .ret [.v 6] }]
+
+/-- Negative control: `untaggedBceProg` with the trap guard dropped when only `idx < len + 1` is tested. -/
+private def untaggedBceWeak : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[
+      .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+      .assign 3 (.bin .add .w64 (.v 2) (.imm 1))]
+    term := .br .ult .w64 (.v 1) (.v 3) ⟨1, []⟩ ⟨4, []⟩ },
+  { term := .br .uge .w64 (.v 1) (.v 2) ⟨2, []⟩ ⟨3, []⟩ },
+  { term := .trap, cold := true },
+  { body := #[.assign 5 (.load .w32 .zero { base := some (.v 0), index := some (1, .four), disp := 24 })]
+    term := .jump ⟨5, [.v 5]⟩ },
+  { term := .jump ⟨5, [.imm 0]⟩ },
+  { params := [6], term := .ret [.v 6] }]
+
+private def untaggedBceWeakDropTrap : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[
+      .assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+      .assign 3 (.bin .add .w64 (.v 2) (.imm 1))]
+    term := .br .ult .w64 (.v 1) (.v 3) ⟨1, []⟩ ⟨3, []⟩ },
+  { body := #[.assign 5 (.load .w32 .zero { base := some (.v 0), index := some (1, .four), disp := 24 })]
+    term := .jump ⟨4, [.v 5]⟩ },
+  { term := .trap, cold := true },
+  { term := .jump ⟨4, [.imm 0]⟩ },
+  { params := [6], term := .ret [.v 6] }]
+
+/-- Non-loop diamond with a disjoint store `[arr + 24]` on one arm and a header reload `[arr + 8]`
+at the merge. -/
+private def disjointMergeProg (storeDisp : Int) : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[.assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+    term := .br .eq .w64 (.v 1) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+  { body := #[.store .w32 { base := some (.v 0), disp := storeDisp } (.imm 42)]
+    term := .jump ⟨3, []⟩ },
+  { term := .jump ⟨3, []⟩ },
+  { body := #[
+      .assign 3 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+      .assign 4 (.bin .add .w64 (.v 2) (.v 3))]
+    term := .ret [.v 4] }]
+
+/-- Mutant that drops the header reload at `b3` even when `b1` overwrites `[arr + 8]`. -/
+private def aliasingMergeDropLoad : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[.assign 2 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+    term := .br .eq .w64 (.v 1) (.imm 0) ⟨1, []⟩ ⟨2, []⟩ },
+  { body := #[.store .w32 { base := some (.v 0), disp := 8 } (.imm 42)]
+    term := .jump ⟨3, []⟩ },
+  { term := .jump ⟨3, []⟩ },
+  { body := #[.assign 4 (.bin .add .w64 (.v 2) (.v 2))]
+    term := .ret [.v 4] }]
+
+/-- Diamond with a constant branch condition `br eq.64 lhs, 1`. -/
+private def constCondDiamond (lhs : Word) : Program := mkProg <| mkFunc [0] 1 #[
+  { term := .br .eq .w64 (.imm lhs) (.imm 1) ⟨1, []⟩ ⟨2, []⟩ },
+  { term := .jump ⟨3, [.v 0]⟩ },
+  { term := .jump ⟨3, [.imm 3]⟩ },
+  { params := [1], term := .ret [.v 1] }]
+
 def run : IO Unit := do
   -- 1. redundant store mask
   let p1 := maskStore 0xffffffff
@@ -113,6 +182,46 @@ def run : IO Unit := do
   need (q2.funcs[0]!.blocks[0]!.body.size ≥ 1) "licm-inv-param-alias-step: the step is hoisted into b0"
   need (!check invStepLoop wrongStepLoop) "licm-inv-param-alias-step: a wrong hoisted step is rejected"
   IO.println "  [ok] invariant header alias: step hoisted and accepted; a wrong hoisted step is rejected"
+  -- 3. untagged `lo < ((2*hi+1) >>> 1)` BCE + cold fallback arm marking
+  let q3 ← expectAccepted "untagged-tagged-bce" untaggedBceProg [[heap, 0], [heap, 1], [heap, 100]]
+  let traps3 := q3.funcs[0]!.blocks.toList.countP fun b => match b.term with | .trap => true | _ => false
+  need (traps3 == 0) "untagged-tagged-bce: redundant trap check eliminated"
+  let hasColdFallback3 := q3.funcs[0]!.blocks.toList.any fun b =>
+    b.cold && b.body.isEmpty && match b.term with | .jump e => e.args == [.imm 0] | _ => false
+  need hasColdFallback3 "untagged-tagged-bce: OOB fallback arm marked cold"
+  need (!check untaggedBceWeak untaggedBceWeakDropTrap)
+    "untagged-tagged-bce: dropping trap under weak `idx < len + 1` guard is rejected"
+  IO.println "  [ok] untagged tagged-bounds BCE eliminates trap and marks OOB fallback cold; weak guard rejected"
+  -- 4. disjoint-store memEq survival across non-loop merge (+ aliasing negative control)
+  let q4 ← expectAccepted "disjoint-store-merge-memeq" (disjointMergeProg 24) [[heap, 0], [heap, 1]]
+  let countLoads64 (p : Program) : Nat :=
+    p.funcs[0]!.blocks.toList.foldl (init := 0) fun acc b =>
+      acc + b.body.toList.countP fun | .assign _ (.load .w64 ..) => true | _ => false
+  need (countLoads64 q4 == 1) "disjoint-store-merge-memeq: header reload eliminated across disjoint store"
+  let q4Alias := runLocal (disjointMergeProg 8)
+  need (countLoads64 q4Alias == 2) "aliasing-store-merge-memeq: aliasing store preserves header reload"
+  need (!check (disjointMergeProg 8) aliasingMergeDropLoad)
+    "aliasing-store-merge-memeq: dropping header reload across aliasing store is rejected"
+  need (!evalSame (disjointMergeProg 8) aliasingMergeDropLoad [[heap, 0]])
+    "aliasing-store-merge-memeq: dropping header reload across aliasing store is wrong under Lir.eval"
+  IO.println "  [ok] disjoint-store merge CSE eliminates header reload; aliasing store keeps reload and rejects drop"
+  -- 5. constant-condition `select` folding in `ifConvDiamondSite`
+  for (lhs, expected) in ([(1, 77), (3, 3)] : List (Word × Word)) do
+    let p5 := constCondDiamond lhs
+    need p5.wellFormed s!"ifconv-const-cond({lhs}): source well formed"
+    match ifConvDiamondSite p5 0 0 with
+    | none => throw (IO.userError s!"ifconv-const-cond({lhs}): ifConvDiamondSite did not fire")
+    | some q5Raw =>
+        let selsRaw := q5Raw.funcs[0]!.blocks.toList.foldl (init := 0) fun acc b =>
+          acc + b.body.toList.countP fun | .assign _ (.select ..) => true | _ => false
+        need (selsRaw == 0) s!"ifconv-const-cond({lhs}): ifConvDiamondSite emits zero select statements"
+        need (evalSame p5 q5Raw [[77], [0]]) s!"ifconv-const-cond({lhs}): raw Lir.eval parity"
+        let (q5, ch5) := ifConvDiamondStep p5 0 0
+        need ch5 s!"ifconv-const-cond({lhs}): ifConvDiamondStep succeeded"
+        need q5.wellFormed s!"ifconv-const-cond({lhs}): result well formed"
+        need (digest (Lir.eval q5 2000 [77] flatMem IxCCTests.Lir.Region.ctx) ==
+              digest (.ok ([expected], flatMem))) s!"ifconv-const-cond({lhs}): expected result"
+  IO.println "  [ok] ifConvDiamondSite folds constant-condition selects directly (true & false)"
 
 end IxCCTests.Lir.Opt.Accept
 

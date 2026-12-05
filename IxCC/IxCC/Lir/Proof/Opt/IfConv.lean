@@ -1675,9 +1675,7 @@ private theorem exec_selStmts {c : Cond} {w : Width} {a bArg : Arg} {va vb : Wor
       ∀ (tailVals : List Word),
       evalArgs ρ0 (pairs.map fun p => if condVal then p.1 else p.2) = some tailVals →
       let (ssEnd, outEnd, frEnd) :=
-        pairs.foldl (init := (ss, outRev, fr)) fun (ss, out, fr) (at_, af_) =>
-          if at_ == af_ then (ss, at_ :: out, fr)
-          else (ss ++ [Stmt.assign fr (.select c w a bArg at_ af_)], Arg.v fr :: out, fr + 1)
+        pairs.foldl (selStep c w a bArg) (ss, outRev, fr)
       frStart ≤ frEnd ∧
       (∀ s ∈ ssEnd, s.isCall = false) ∧
       ∃ ρEnd, execList ρ0 mem ctx ssEnd = some (ρEnd, mem) ∧
@@ -1720,6 +1718,7 @@ private theorem exec_selStmts {c : Cond} {w : Width} {a bArg : Arg} {va vb : Wor
             simp only [evalArgs_cons, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def, Option.some.injEq] at h1
             obtain ⟨vy, hvy, vys, hvys, rfl⟩ := h1
             simp [evalArgs_cons, hvy, ihy x vys vx hvys h2]
+      simp only [selStep]
       by_cases hsame : (at_ == af_) = true
       · have hsame' : at_ = af_ := by simpa using hsame
         simp only [hsame, ↓reduceIte]
@@ -1737,55 +1736,92 @@ private theorem exec_selStmts {c : Cond} {w : Width} {a bArg : Arg} {va vb : Wor
         simpa [List.append_assoc] using hres
       · have hne : at_ ≠ af_ := by simpa using hsame
         simp only [hsame, Bool.false_eq_true, ↓reduceIte]
-        obtain ⟨⟨vt, hvt0⟩, ⟨vf, hvf0⟩⟩ := hdiff hne
-        have hvSel : (if condVal then vt else vf) = vChosen := by
-          cases condVal <;> simp only [↓reduceIte, Bool.false_eq_true] at hvChosen ⊢
-          · rw [hvf0] at hvChosen; exact Option.some.inj hvChosen
-          · rw [hvt0] at hvChosen; exact Option.some.inj hvChosen
-        let selSt := Stmt.assign fr (.select c w a bArg at_ af_)
-        let ρ1 := ρCur.insert fr vChosen
-        have hsel_exec : selSt.exec ρCur mem ctx = some (ρ1, mem) := by
-          simp only [selSt, Stmt.exec, Rhs.eval, Option.bind_eq_bind, haCur, hbCur,
-            hevAt vt hvt0, hevAf vf hvf0, Option.bind_some, hcond, hvSel, ρ1]
-        have hex1 : execList ρ0 mem ctx (ss ++ [selSt]) = some (ρ1, mem) :=
-          execList_append_ifconv hex (by simp [execList, hsel_exec])
-        have hpres1 : ∀ z, z < frStart → ρ1[z]? = ρ0[z]? := fun z hz => by
-          rw [env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hz hle))]; exact hpres z hz
-        have ha1 : a.eval ρ1 = some va := by
-          cases a with
-          | imm _ => exact haCur
-          | v u => rw [Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le (haLt u (by simp [Arg.uses, Arg.vreg?])) hle))]; exact haCur
-        have hb1 : bArg.eval ρ1 = some vb := by
-          cases bArg with
-          | imm _ => exact hbCur
-          | v u => rw [Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le (hbLt u (by simp [Arg.uses, Arg.vreg?])) hle))]; exact hbCur
-        have hevOld1 : evalArgs ρ1 outRev.reverse = some prevVals := by
-          have hagree : ∀ xs : List Arg, (∀ r ∈ xs, ∀ u ∈ r.uses, u < fr) → evalArgs ρ1 xs = evalArgs ρCur xs := by
-            intro xs
-            induction xs with
-            | nil => intro _; rfl
-            | cons x0 xs0 ihx =>
-                intro hlt
-                have hx0 : x0.eval ρ1 = x0.eval ρCur := by
-                  cases x0 with
-                  | imm _ => rfl
-                  | v u => rw [Arg.eval, Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (hlt (.v u) (by simp) u (by simp [Arg.uses, Arg.vreg?])))]
-                simp [evalArgs_cons, hx0, ihx (fun r hr => hlt r (by simp [hr]))]
-          rw [hagree outRev.reverse (fun r hr => houtLt r (by simpa using hr)), hev]
-        have hev1 : evalArgs ρ1 (Arg.v fr :: outRev).reverse = some (prevVals ++ [vChosen]) := by
-          rw [List.reverse_cons]
-          exact hevArgsAppend ρ1 outRev.reverse (.v fr) prevVals vChosen hevOld1 (by simp [Arg.eval, ρ1])
-        have hres := ih (ss ++ [selSt]) (.v fr :: outRev) (fr + 1) ρ0 ρ1 (prevVals ++ [vChosen])
-          (Nat.le_succ_of_le hle) ha1 hb1 hex1
-          (fun s hs => by simp only [List.mem_append, List.mem_singleton] at hs; rcases hs with h1 | rfl; exact hnc s h1; rfl)
-          hpres1
-          (fun r hr u hu => by
-            simp only [List.mem_cons] at hr
-            rcases hr with rfl | hr
-            · simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; exact Nat.lt_succ_self _
-            · exact Nat.lt_succ_of_lt (houtLt r hr u hu))
-          hev1 (fun p' hp' => hps p' (by simp [hp'])) restVals hrestVals
-        simpa [List.append_assoc] using hres
+        have hEmitSelect :
+            let selSt := Stmt.assign fr (.select c w a bArg at_ af_)
+            let (ssEnd, outEnd, frEnd) := rest.foldl (selStep c w a bArg) (ss ++ [selSt], Arg.v fr :: outRev, fr + 1)
+            frStart ≤ frEnd ∧ (∀ s ∈ ssEnd, s.isCall = false) ∧
+              ∃ ρEnd, execList ρ0 mem ctx ssEnd = some (ρEnd, mem) ∧
+                evalArgs ρEnd outEnd.reverse = some (prevVals ++ vChosen :: restVals) ∧
+                (∀ z, z < frStart → ρEnd[z]? = ρ0[z]?) := by
+          obtain ⟨⟨vt, hvt0⟩, ⟨vf, hvf0⟩⟩ := hdiff hne
+          have hvSel : (if condVal then vt else vf) = vChosen := by
+            cases condVal <;> simp only [↓reduceIte, Bool.false_eq_true] at hvChosen ⊢
+            · rw [hvf0] at hvChosen; exact Option.some.inj hvChosen
+            · rw [hvt0] at hvChosen; exact Option.some.inj hvChosen
+          let selSt := Stmt.assign fr (.select c w a bArg at_ af_)
+          let ρ1 := ρCur.insert fr vChosen
+          have hsel_exec : selSt.exec ρCur mem ctx = some (ρ1, mem) := by
+            simp only [selSt, Stmt.exec, Rhs.eval, Option.bind_eq_bind, haCur, hbCur,
+              hevAt vt hvt0, hevAf vf hvf0, Option.bind_some, hcond, hvSel, ρ1]
+          have hex1 : execList ρ0 mem ctx (ss ++ [selSt]) = some (ρ1, mem) :=
+            execList_append_ifconv hex (by simp [execList, hsel_exec])
+          have hpres1 : ∀ z, z < frStart → ρ1[z]? = ρ0[z]? := fun z hz => by
+            rw [env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hz hle))]; exact hpres z hz
+          have ha1 : a.eval ρ1 = some va := by
+            cases a with
+            | imm _ => exact haCur
+            | v u => rw [Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le (haLt u (by simp [Arg.uses, Arg.vreg?])) hle))]; exact haCur
+          have hb1 : bArg.eval ρ1 = some vb := by
+            cases bArg with
+            | imm _ => exact hbCur
+            | v u => rw [Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le (hbLt u (by simp [Arg.uses, Arg.vreg?])) hle))]; exact hbCur
+          have hevOld1 : evalArgs ρ1 outRev.reverse = some prevVals := by
+            have hagree : ∀ xs : List Arg, (∀ r ∈ xs, ∀ u ∈ r.uses, u < fr) → evalArgs ρ1 xs = evalArgs ρCur xs := by
+              intro xs
+              induction xs with
+              | nil => intro _; rfl
+              | cons x0 xs0 ihx =>
+                  intro hlt
+                  have hx0 : x0.eval ρ1 = x0.eval ρCur := by
+                    cases x0 with
+                    | imm _ => rfl
+                    | v u => rw [Arg.eval, Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (hlt (.v u) (by simp) u (by simp [Arg.uses, Arg.vreg?])))]
+                  simp [evalArgs_cons, hx0, ihx (fun r hr => hlt r (by simp [hr]))]
+            rw [hagree outRev.reverse (fun r hr => houtLt r (by simpa using hr)), hev]
+          have hev1 : evalArgs ρ1 (Arg.v fr :: outRev).reverse = some (prevVals ++ [vChosen]) := by
+            rw [List.reverse_cons]
+            exact hevArgsAppend ρ1 outRev.reverse (.v fr) prevVals vChosen hevOld1 (by simp [Arg.eval, ρ1])
+          have hres := ih (ss ++ [selSt]) (.v fr :: outRev) (fr + 1) ρ0 ρ1 (prevVals ++ [vChosen])
+            (Nat.le_succ_of_le hle) ha1 hb1 hex1
+            (fun s hs => by simp only [List.mem_append, List.mem_singleton] at hs; rcases hs with h1 | rfl; exact hnc s h1; rfl)
+            hpres1
+            (fun r hr u hu => by
+              simp only [List.mem_cons] at hr
+              rcases hr with rfl | hr
+              · simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hu; subst hu; exact Nat.lt_succ_self _
+              · exact Nat.lt_succ_of_lt (houtLt r hr u hu))
+            hev1 (fun p' hp' => hps p' (by simp [hp'])) restVals hrestVals
+          simpa [List.append_assoc] using hres
+        cases a with
+        | imm va0 =>
+            cases bArg with
+            | imm vb0 =>
+                dsimp only
+                simp only [Arg.eval, Option.some.injEq] at haCur hbCur
+                subst haCur; subst hbCur
+                rw [hcond]
+                have hvChosenCur : (if condVal then at_ else af_).eval ρCur = some vChosen := by
+                  cases condVal <;> simp only [↓reduceIte, Bool.false_eq_true] at hvChosen ⊢
+                  · exact hevAf vChosen hvChosen
+                  · exact hevAt vChosen hvChosen
+                have hchosenLt : ∀ u ∈ (if condVal then at_ else af_).uses, u < frStart := by
+                  cases condVal
+                  · exact hafLt
+                  · exact hatLt
+                have hev' : evalArgs ρCur ((if condVal then at_ else af_) :: outRev).reverse = some (prevVals ++ [vChosen]) := by
+                  rw [List.reverse_cons]
+                  exact hevArgsAppend ρCur outRev.reverse (if condVal then at_ else af_) prevVals vChosen hev hvChosenCur
+                have hres := ih ss ((if condVal then at_ else af_) :: outRev) fr ρ0 ρCur (prevVals ++ [vChosen])
+                  hle rfl rfl hex hnc hpres
+                  (fun r hr u hu => by
+                    simp only [List.mem_cons] at hr
+                    rcases hr with rfl | hr
+                    · exact Nat.lt_of_lt_of_le (hchosenLt u hu) hle
+                    · exact houtLt r hr u hu)
+                  hev' (fun p' hp' => hps p' (by simp [hp'])) restVals hrestVals
+                simpa [List.append_assoc] using hres
+            | v _ => exact hEmitSelect
+        | v _ => exact hEmitSelect
 
 /-! ## `buildIfConvFunc` block lookup lemmas -/
 
@@ -2851,9 +2887,7 @@ private theorem ifConv_G_blocks_b_shape1 {p q : Program} {fi : FunId} {b : Label
     let argsT := d.armT.joinArgs.map (loopMapArg d.armT.defs d.off 1)
     let argsF := d.armF.joinArgs.map (loopMapArg d.armF.defs d.off 2)
     let (selStmts, selArgsRev, _) :=
-      (argsT.zip argsF).foldl (init := ([], [], fr2)) fun (ss, out, fr) (at_, af_) =>
-        if at_ == af_ then (ss, at_ :: out, fr)
-        else (ss ++ [Stmt.assign fr (.select d.c d.w d.a d.bArg at_ af_)], Arg.v fr :: out, fr + 1)
+      (argsT.zip argsF).foldl (selStep d.c d.w d.a d.bArg) ([], [], fr2)
     d.G.blocks[b]? = some
       { d.blk with
         body := (d.blk.body.toList ++ stmtsT ++ stmtsF ++ selStmts).toArray
@@ -2873,9 +2907,7 @@ private theorem ifConv_G_blocks_shape2 {p q : Program} {fi : FunId} {b : Label}
     let argsT := d.armT.joinArgs.map (loopMapArg d.armT.defs d.off 1)
     let argsF := d.armF.joinArgs.map (loopMapArg d.armF.defs d.off 2)
     let (selStmts, selArgsRev, fr3) :=
-      (argsT.zip argsF).foldl (init := ([], [], fr2)) fun (ss, out, fr) (at_, af_) =>
-        if at_ == af_ then (ss, at_ :: out, fr)
-        else (ss ++ [Stmt.assign fr (.select d.c d.w d.a d.bArg at_ af_)], Arg.v fr :: out, fr + 1)
+      (argsT.zip argsF).foldl (selStep d.c d.w d.a d.bArg) ([], [], fr2)
     let predStmt := Stmt.assign fr3 (.select d.c d.w d.a d.bArg flagT flagF)
     d.G.blocks[b]? = some
       { d.blk with
@@ -3175,9 +3207,7 @@ private theorem exec_selStmts_total {c : Cond} {w : Width} {a bArg : Arg} {va vb
         (∀ u ∈ p.2.uses, u < frStart) ∧
         (p.1 ≠ p.2 → (∃ vt, p.1.eval ρ0 = some vt) ∧ (∃ vf, p.2.eval ρ0 = some vf))) →
       let (selStmts, _, frOut) :=
-        pairs.foldl (init := (ss, outRev, fr)) fun (ss, out, fr) (at_, af_) =>
-          if at_ == af_ then (ss, at_ :: out, fr)
-          else (ss ++ [Stmt.assign fr (.select c w a bArg at_ af_)], Arg.v fr :: out, fr + 1)
+        pairs.foldl (selStep c w a bArg) (ss, outRev, fr)
       frStart ≤ frOut ∧
       (∀ s ∈ selStmts, s.isCall = false) ∧
       ∃ ρEnd,
@@ -3191,7 +3221,7 @@ private theorem exec_selStmts_total {c : Cond} {w : Width} {a bArg : Arg} {va vb
   | cons p rest ih =>
       rcases p with ⟨at_, af_⟩
       intro ss outRev fr ρ0 ρCur hle haCur hbCur hex hnc hpres hps
-      simp only [List.foldl_cons]
+      simp only [List.foldl_cons, selStep]
       obtain ⟨hatLt, hafLt, hdiff⟩ := hps (at_, af_) (by simp)
       by_cases hsame : (at_ == af_) = true
       · simp only [hsame, ↓reduceIte]
@@ -3199,28 +3229,42 @@ private theorem exec_selStmts_total {c : Cond} {w : Width} {a bArg : Arg} {va vb
           (fun p' hp' => hps p' (by simp [hp']))
       · have hne : at_ ≠ af_ := by simpa using hsame
         simp only [hsame, Bool.false_eq_true, ↓reduceIte]
-        obtain ⟨⟨vt, hvt0⟩, ⟨vf, hvf0⟩⟩ := hdiff hne
-        have hevAt : at_.eval ρCur = some vt := by
-          cases at_ with | imm _ => exact hvt0 | v u => rw [Arg.eval, hpres u (hatLt u (by simp [Arg.uses, Arg.vreg?]))]; exact hvt0
-        have hevAf : af_.eval ρCur = some vf := by
-          cases af_ with | imm _ => exact hvf0 | v u => rw [Arg.eval, hpres u (hafLt u (by simp [Arg.uses, Arg.vreg?]))]; exact hvf0
-        let vSel := if c.holds w va vb then vt else vf
-        let selSt := Stmt.assign fr (.select c w a bArg at_ af_)
-        let ρ1 := ρCur.insert fr vSel
-        have hsel_exec : selSt.exec ρCur mem ctx = some (ρ1, mem) := by
-          simp only [selSt, Stmt.exec, Rhs.eval, Option.bind_eq_bind, haCur, hbCur,
-            hevAt, hevAf, Option.bind_some, vSel, ρ1]
-        have hex1 : execList ρ0 mem ctx (ss ++ [selSt]) = some (ρ1, mem) :=
-          execList_append_ifconv hex (by simp [execList, hsel_exec])
-        have hpres1 : ∀ z, z < frStart → ρ1[z]? = ρ0[z]? := fun z hz => by
-          rw [env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hz hle))]; exact hpres z hz
-        have ha1 : a.eval ρ1 = some va := by
-          cases a with | imm _ => exact haCur | v u => rw [Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le (haLt u (by simp [Arg.uses, Arg.vreg?])) hle))]; exact haCur
-        have hb1 : bArg.eval ρ1 = some vb := by
-          cases bArg with | imm _ => exact hbCur | v u => rw [Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le (hbLt u (by simp [Arg.uses, Arg.vreg?])) hle))]; exact hbCur
-        exact ih (ss ++ [selSt]) (.v fr :: outRev) (fr + 1) ρ0 ρ1 (Nat.le_succ_of_le hle) ha1 hb1 hex1
-          (fun s hs => by simp only [List.mem_append, List.mem_singleton] at hs; rcases hs with h1 | rfl; exact hnc s h1; rfl)
-          hpres1 (fun p' hp' => hps p' (by simp [hp']))
+        have hEmitSelect :
+            let selSt := Stmt.assign fr (.select c w a bArg at_ af_)
+            let (selStmts, _, frOut) := rest.foldl (selStep c w a bArg) (ss ++ [selSt], Arg.v fr :: outRev, fr + 1)
+            frStart ≤ frOut ∧ (∀ s ∈ selStmts, s.isCall = false) ∧
+              ∃ ρEnd, execList ρ0 mem ctx selStmts = some (ρEnd, mem) ∧
+                (∀ z, z < frStart → ρEnd[z]? = ρ0[z]?) := by
+          obtain ⟨⟨vt, hvt0⟩, ⟨vf, hvf0⟩⟩ := hdiff hne
+          have hevAt : at_.eval ρCur = some vt := by
+            cases at_ with | imm _ => exact hvt0 | v u => rw [Arg.eval, hpres u (hatLt u (by simp [Arg.uses, Arg.vreg?]))]; exact hvt0
+          have hevAf : af_.eval ρCur = some vf := by
+            cases af_ with | imm _ => exact hvf0 | v u => rw [Arg.eval, hpres u (hafLt u (by simp [Arg.uses, Arg.vreg?]))]; exact hvf0
+          let vSel := if c.holds w va vb then vt else vf
+          let selSt := Stmt.assign fr (.select c w a bArg at_ af_)
+          let ρ1 := ρCur.insert fr vSel
+          have hsel_exec : selSt.exec ρCur mem ctx = some (ρ1, mem) := by
+            simp only [selSt, Stmt.exec, Rhs.eval, Option.bind_eq_bind, haCur, hbCur,
+              hevAt, hevAf, Option.bind_some, vSel, ρ1]
+          have hex1 : execList ρ0 mem ctx (ss ++ [selSt]) = some (ρ1, mem) :=
+            execList_append_ifconv hex (by simp [execList, hsel_exec])
+          have hpres1 : ∀ z, z < frStart → ρ1[z]? = ρ0[z]? := fun z hz => by
+            rw [env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le hz hle))]; exact hpres z hz
+          have ha1 : a.eval ρ1 = some va := by
+            cases a with | imm _ => exact haCur | v u => rw [Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le (haLt u (by simp [Arg.uses, Arg.vreg?])) hle))]; exact haCur
+          have hb1 : bArg.eval ρ1 = some vb := by
+            cases bArg with | imm _ => exact hbCur | v u => rw [Arg.eval, env_insert_ne _ _ (Nat.ne_of_gt (Nat.lt_of_lt_of_le (hbLt u (by simp [Arg.uses, Arg.vreg?])) hle))]; exact hbCur
+          exact ih (ss ++ [selSt]) (.v fr :: outRev) (fr + 1) ρ0 ρ1 (Nat.le_succ_of_le hle) ha1 hb1 hex1
+            (fun s hs => by simp only [List.mem_append, List.mem_singleton] at hs; rcases hs with h1 | rfl; exact hnc s h1; rfl)
+            hpres1 (fun p' hp' => hps p' (by simp [hp']))
+        cases a with
+        | imm va0 =>
+            cases bArg with
+            | imm vb0 =>
+                exact ih ss ((if c.holds w va0 vb0 then at_ else af_) :: outRev) fr ρ0 ρCur hle haCur hbCur hex hnc hpres
+                  (fun p' hp' => hps p' (by simp [hp']))
+            | v _ => exact hEmitSelect
+        | v _ => exact hEmitSelect
 
 /-- Concrete execution of `runArmConcrete` only modifies registers in `armDefs`. -/
 private theorem runArmConcrete_preserves_nonDefs {armDefs : Src.NatSet} {mem : X86.Memory} {ctx : Word} :
@@ -3752,9 +3796,7 @@ private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
       have hblks2 := ifConv_G_blocks_shape2 d hcr
       rw [hresT] at hblks2; dsimp only at hblks2
       rw [hresF] at hblks2; dsimp only at hblks2
-      rcases hselRes : ((argsT.zip argsF).foldl (init := ([], [], fr2)) fun (ss, out, fr) (at_, af_) =>
-        if at_ == af_ then (ss, at_ :: out, fr)
-        else (ss ++ [Stmt.assign fr (.select d.c d.w d.a d.bArg at_ af_)], Arg.v fr :: out, fr + 1)) with ⟨selStmts, selArgsRev, fr3⟩
+      rcases hselRes : ((argsT.zip argsF).foldl (selStep d.c d.w d.a d.bArg) ([], [], fr2)) with ⟨selStmts, selArgsRev, fr3⟩
       rw [hselRes] at hblks2; dsimp only at hblks2
       obtain ⟨hGb, _, hGfail⟩ := hblks2
       have hselTot := exec_selStmts_total (c := d.c) (w := d.w) (a := d.a) (bArg := d.bArg)
@@ -3863,9 +3905,7 @@ private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
               obtain ⟨v0, hv0, ws0, hws0, rfl⟩ := h
               simp [evalArgs_cons, hm a0 (by simp) v0 hv0, iha ws0 (fun a' ha' => hm a' (by simp [ha'])) hws0]
         exact hgo _ vs hjoinMatch hvs
-      rcases hselRes : ((argsT.zip argsF).foldl (init := ([], [], fr2)) fun (ss, out, fr) (at_, af_) =>
-        if at_ == af_ then (ss, at_ :: out, fr)
-        else (ss ++ [Stmt.assign fr (.select d.c d.w d.a d.bArg at_ af_)], Arg.v fr :: out, fr + 1)) with ⟨selStmts, selArgsRev, fr3⟩
+      rcases hselRes : ((argsT.zip argsF).foldl (selStep d.c d.w d.a d.bArg) ([], [], fr2)) with ⟨selStmts, selArgsRev, fr3⟩
       have hsel := exec_selStmts (c := d.c) (w := d.w) (a := d.a) (bArg := d.bArg)
         (va := hia.va) (vb := hia.vb) (condVal := hia.condVal) (mem := mem) (ctx := ctx) (frStart := fr2)
         hia.hcond
@@ -4004,26 +4044,33 @@ private theorem ifConv_speculative_sync {p q : Program} {fi : FunId} {b : Label}
                   fr2 ≤ fr0 →
                   (∀ p0 ∈ ps, (∀ w0 ∈ p0.1.uses, w0 < fr2) ∧ (∀ w0 ∈ p0.2.uses, w0 < fr2)) →
                   (∀ a0 ∈ out0, ∀ x ∈ a0.uses, x < fr0) →
-                  let (_, out1, fr1') := ps.foldl (init := (ss0, out0, fr0)) fun (ss, out, fr) (at_, af_) =>
-                    if at_ == af_ then (ss, at_ :: out, fr)
-                    else (ss ++ [Stmt.assign fr (.select d.c d.w d.a d.bArg at_ af_)], Arg.v fr :: out, fr + 1)
+                  let (_, out1, fr1') := ps.foldl (selStep d.c d.w d.a d.bArg) (ss0, out0, fr0)
                   ∀ a0 ∈ out1, ∀ x ∈ a0.uses, x < fr1' := by
                 intro ps; induction ps with
                 | nil => intro _ _ _ _ _ hout; exact hout
                 | cons p0 rest0 ihp =>
                     rcases p0 with ⟨aT0, aF0⟩
                     intro ss0 out0 fr0 hle hps0 hout
-                    simp only [List.foldl_cons]
+                    simp only [List.foldl_cons, selStep]
                     split
                     · exact ihp ss0 (aT0 :: out0) fr0 hle (fun q hq => hps0 q (by simp [hq])) (fun a0 ha0 x hx => by
                         simp only [List.mem_cons] at ha0; rcases ha0 with rfl | hm
                         · exact Nat.lt_of_lt_of_le ((hps0 (a0, aF0) (by simp)).1 x hx) hle
                         · exact hout a0 hm x hx)
-                    · exact ihp _ (.v fr0 :: out0) (fr0 + 1) (Nat.le_trans hle (Nat.le_succ _)) (fun q hq => hps0 q (by simp [hq])) (fun a0 ha0 x hx => by
-                        simp only [List.mem_cons] at ha0; rcases ha0 with rfl | hm
-                        · simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hx
-                          subst hx; exact Nat.lt_succ_self x
-                        · exact Nat.lt_succ_of_lt (hout a0 hm x hx))
+                    · split
+                      · rename_i va0 vb0 _ _
+                        exact ihp ss0 ((if d.c.holds d.w va0 vb0 then aT0 else aF0) :: out0) fr0 hle
+                          (fun q hq => hps0 q (by simp [hq])) (fun a0 ha0 x hx => by
+                            simp only [List.mem_cons] at ha0; rcases ha0 with rfl | hm
+                            · cases hcv : d.c.holds d.w va0 vb0 <;> simp only [hcv, ↓reduceIte, Bool.false_eq_true] at hx
+                              · exact Nat.lt_of_lt_of_le ((hps0 (aT0, aF0) (by simp)).2 x hx) hle
+                              · exact Nat.lt_of_lt_of_le ((hps0 (aT0, aF0) (by simp)).1 x hx) hle
+                            · exact hout a0 hm x hx)
+                      · exact ihp _ (.v fr0 :: out0) (fr0 + 1) (Nat.le_trans hle (Nat.le_succ _)) (fun q hq => hps0 q (by simp [hq])) (fun a0 ha0 x hx => by
+                          simp only [List.mem_cons] at ha0; rcases ha0 with rfl | hm
+                          · simp only [Arg.uses, Arg.vreg?, Option.toList, List.mem_singleton] at hx
+                            subst hx; exact Nat.lt_succ_self x
+                          · exact Nat.lt_succ_of_lt (hout a0 hm x hx))
               have hlt := hfoldLt (argsT.zip argsF) [] [] fr2 (Nat.le_refl _)
                 (fun q hq => ⟨(hpairs_ok q hq).1, (hpairs_ok q hq).2.1⟩) (fun _ h => by cases h)
               rw [hselRes] at hlt
@@ -4229,10 +4276,8 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
         rcases hrF : emitSpeculativeArm d.armF.defs d.off 2 d.armF fr1 with ⟨sF, fF, fr2⟩
         rw [hrF] at hGb; dsimp only at hGb
         rcases hsRes : (((d.armT.joinArgs.map (loopMapArg d.armT.defs d.off 1)).zip
-          (d.armF.joinArgs.map (loopMapArg d.armF.defs d.off 2))).foldl (init := ([], [], fr2))
-          fun (ss, out, fr) (at_, af_) =>
-            if at_ == af_ then (ss, at_ :: out, fr)
-            else (ss ++ [Stmt.assign fr (.select d.c d.w d.a d.bArg at_ af_)], Arg.v fr :: out, fr + 1)) with ⟨sSel, sArgs, fr3⟩
+          (d.armF.joinArgs.map (loopMapArg d.armF.defs d.off 2))).foldl
+          (selStep d.c d.w d.a d.bArg) ([], [], fr2)) with ⟨sSel, sArgs, fr3⟩
         rw [hsRes] at hGb; dsimp only at hGb
         refine ⟨_, hGb, rfl, by simp [List.length_append], fun i hi => ?_⟩
         rw [List.getElem?_toArray, List.append_assoc, List.append_assoc,
@@ -4244,10 +4289,8 @@ private theorem ifConvDiamondSite_forward {p q : Program} {fi : FunId} {b : Labe
         rcases hrF : emitSpeculativeArm d.armF.defs d.off 2 d.armF fr1 with ⟨sF, fF, fr2⟩
         rw [hrF] at hblks2; dsimp only at hblks2
         rcases hsRes : (((d.armT.joinArgs.map (loopMapArg d.armT.defs d.off 1)).zip
-          (d.armF.joinArgs.map (loopMapArg d.armF.defs d.off 2))).foldl (init := ([], [], fr2))
-          fun (ss, out, fr) (at_, af_) =>
-            if at_ == af_ then (ss, at_ :: out, fr)
-            else (ss ++ [Stmt.assign fr (.select d.c d.w d.a d.bArg at_ af_)], Arg.v fr :: out, fr + 1)) with ⟨sSel, sArgs, fr3⟩
+          (d.armF.joinArgs.map (loopMapArg d.armF.defs d.off 2))).foldl
+          (selStep d.c d.w d.a d.bArg) ([], [], fr2)) with ⟨sSel, sArgs, fr3⟩
         rw [hsRes] at hblks2; dsimp only at hblks2
         obtain ⟨hGb, _, _⟩ := hblks2
         refine ⟨_, hGb, rfl, by simp [List.length_append], fun i hi => ?_⟩
