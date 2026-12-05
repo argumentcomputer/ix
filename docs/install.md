@@ -10,7 +10,7 @@ Ix ships three primary executables:
 
 ## 1. Prerequisites
 
-- **Operating system:** Linux x86-64 (primary target for proving, CUDA, and `ixcc`). macOS is supported for CPU-only Lean/Rust builds without networking (`net`).
+- **Operating system:** Linux (`x86_64-linux` primary target for proving, CUDA, `ixcc`, and the Nix flake; `aarch64-linux` supported for CPU builds). macOS is not currently supported.
 - **Lean toolchain:** `leanprover/lean4:v4.34.1` (pinned in [`lean-toolchain`](../lean-toolchain), managed by `elan`).
 - **Rust toolchain:** `1.98.1` (pinned in [`rust-toolchain.toml`](../rust-toolchain.toml), managed by `rustup`).
 - **System build dependencies:** `clang`, `libclang`, `pkg-config`, OpenSSL headers (`libssl-dev`), `zstd`, `git`, `curl`.
@@ -30,9 +30,10 @@ Ix ships three primary executables:
 From the repository root:
 
 ```sh
-# Build the CLI or certified x86-64 compiler via Nix
+# Build the CLI, standalone kernel checker, or certified x86-64 compiler via Nix
 nix build .#ix
-nix build .#ixcc
+nix build .#ixck
+nix build .#ixcc-cli
 
 # Or enter a dev shell with Lean, Rust, and system libraries on PATH
 nix develop

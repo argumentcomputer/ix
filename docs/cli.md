@@ -18,8 +18,9 @@ Ix 0.5 exposes two primary user executables — **`ixck`** (standalone certified
 | Command | Summary |
 |---|---|
 | `ix compile <Mod\|--file> [--out <file.ixe>]` | Compile Lean 4 declarations into a canonical, role-bound Ixon `.ixe` artifact using the certified compiler (`Ix.Cert.compileReport`). |
+| `ix elab <source.ix> [flags]` | Parse and elaborate a `.ix` frontend source file, emitting canonical `Ixon.ElabClaim` bytes (`--claim-out`), `.ixe` output (`--out`), `Stx` wire stream (`--stx-out`), or fail-closed verifying an existing `ElabClaim` (`--verify-claim`). |
 | `ix shard <file.ixe> --out <file.ixes> [--max-ram G]` | Partition a `.ixe` environment into prover shards sized for host RAM and GPU budgets. |
-| `ix claim <subcommand>` | Persist a canonical `Ix.Claim` in `~/.ix/store/` and print its 64-hex BLAKE3 digest. Subcommands: `check`, `check-env`, `contains`, `reveal`, `eval`, `catalog`, `binding`. |
+| `ix claim <subcommand>` | Persist a canonical `Ix.Claim` in `~/.ix/store/` and print its 64-hex BLAKE3 digest. Subcommands: `check`, `check-env`, `contains`, `reveal`, `eval`, `catalog` (use `ix prove-binding` for `Binding` claims). |
 | `ix tree <env\|canonical> ...` | Build and persist canonical Merkle trees (`Ix.AssumptionTree`) in `~/.ix/store/`. |
 | `ix margin <export\|prove\|verify>` | Curate ≤ 256-constant canonical export tables and generate/verify **257-byte** (`≤ 262 B`) Merkle inclusion proofs (see §3). |
 | `ix prove <claim\|--ixe ... --ixes ... --aggregate>` | Prove a single claim or prove and aggregate an entire sharded `.ixe`/`.ixes` environment (supports `--out-ixes`, `--assume-binding`, `--max-ram`, `--lanes`, `--jobs`, `--gpu-device`, `--compress stark\|stark-zk`). |
@@ -46,6 +47,7 @@ Ix 0.5 exposes two primary user executables — **`ixck`** (standalone certified
 ### Verifier backend selection
 - **Default:** Dual agreement of the Lean verifier (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`), pure-Lean production verifier (`PinnedVerifier.verifyBytesPinnedProduction`), and Rust verifier against keys pinned in [`tools/formal-aiur.keys`](../tools/formal-aiur.keys).
 - **`--ixvm-vk <vk>` / `--aggr-vk <vk>`:** Pure-Lean production path — loads no `.ixa` artifact and invokes **no Rust verifier** for batch verification (key must match `tools/formal-aiur.keys`).
+- **`--ixvm-compiled <path.ixa>` / `--ixvm-compiled-pin <pin.json>` / `--ixvm-compiled-digest <hex>` / `--ixvm-compiled-vk-digest <hex>`:** Verify direct `IXAIUR2` proofs against a certified `IxCCAiur`-compiled IxVM artifact (`ixcc-aiur --certified-build --preset ixvm`); enforces `<path>.pin.json` fail-closed (`row_cap`, `certified_build`, `certified_artifact`, `params_entry`, `fuel_erase_min >= 2^55`) and any pinned `ixvm-c` digests. May be paired with `--ixvm-vk` on the pure-Lean zero-FFI compiled path; pass `--allow-uncertified-ixvm` only to opt in to uncertified compiled artifacts.
 - **`--rust-verifier`:** Rust verifier alone (incompatible with `--ixvm-vk` / `--aggr-vk`).
 - **`--dev-keys`:** Accept unpinned development `IXSTARK6` v3 proofs (prints warning; not production-secure).
 

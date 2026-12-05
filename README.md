@@ -49,9 +49,12 @@ circuit compiler.
   85-bit post-quantum collision resistance with 32-byte BLAKE3); inner aggregate
   verification inside the outer circuit rests on the recursive-composition heuristic.
 - **Optional blinded STARK (`ix compress --stark-zk`):** Protocol `v6-zk`, blinded
-  by design. CertiFRI (`8adc945`) proves an honest-verifier zero-knowledge (HVZK)
-  theorem in the random-oracle model for a Lean model of `v6-zk`, while no hiding
-  property or soundness-bit bound is proved for the shipped Rust prover.
+  by design. `OuterCompact.outerVerify_zk_sound_bits_123_7` / `outerVerify_zk_sound_bits_123`
+  prove 123.7-bit / 123-bit classical ROM soundness on the outer circuit (inner
+  verification under the recursive-composition heuristic; QROM is out of 0.5 scope).
+  CertiFRI (`8adc945`) proves an honest-verifier zero-knowledge (HVZK) theorem in the
+  random-oracle model for a Lean model of `v6-zk`, while no hiding property is proved
+  for the shipped Rust prover.
 - **Legacy pairing demonstrations (not supported in production):** BN254 and
   BLS12-381 KZG/PLONK compression (`ix compress --aiur-stages`, `--aiur-gl`,
   `--aiur-chain`) and Solidity verifiers (`contracts/`) are retained as legacy

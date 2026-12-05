@@ -271,7 +271,7 @@ gives the commands.
 
 | Variable or flag | Meaning |
 |---|---|
-| `AIUR_TRACE_SHARD_MAX_CELLS` | Committed cells per trace shard the planner cuts to on CUDA, default `2000000000` (`2.0e9`, `planning.rs:23`, `lanes.rs:1495`), validated at ~84.4 GiB peak on a 96 GiB Blackwell device at `log_blowup = 2`. Set `1500000000` (`1.5e9`) for conservative 96 GiB headroom, or `600000000`–`750000000` on 48 GiB devices (see [hardware.md](hardware.md)). |
+| `AIUR_TRACE_SHARD_MAX_CELLS` | Committed cells per trace shard the planner cuts to on CUDA, default `1500000000` (`1.5e9`, `planning.rs:23`, `lanes.rs:1495`) for conservative 96 GiB VRAM headroom at `log_blowup = 2`. `2000000000` (`2.0e9`) is a validated opt-in on 96 GiB Blackwell GPUs (~84.4 GiB peak); use `600000000`–`750000000` on 48 GiB devices (see [hardware.md](hardware.md)). |
 | `--shard-rows N` | Maximum rows per circuit per trace shard (power of two). The default 0 lets the planner choose the largest shards that fit. Small caps multiply recursive verification work. |
 | `AIUR_GPU_TRACE` | Main-trace population (§4). |
 | `AIUR_TRACE_ONLY_LOOKUPS=0` | Host lookup buffers instead of device-derived lookups. |
