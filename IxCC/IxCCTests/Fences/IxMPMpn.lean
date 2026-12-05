@@ -319,3 +319,9 @@ estimate and add-back, and the one-limb lemmas) and for the explicit natural `Ix
 
 /-- info: 'IxMP.Natural.sub2_words' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.sub2_words
+
+/-- info: 'IxMP.Mpn.recipSlow_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.recipSlow_spec
+
+/-- info: 'IxMP.Mpn.recipOk_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.recipOk_spec
