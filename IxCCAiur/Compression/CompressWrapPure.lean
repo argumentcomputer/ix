@@ -3254,9 +3254,6 @@ over real Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ with:
   * `1`: 1 arity-4 (`log_arity = 2`) FRI round (`logFinalPolyLen = 0`),
   * `2`: 1 binary (`log_arity = 1`) FRI round + non-constant degree-1 Horner final polynomial (`logFinalPolyLen = 1`)! -/
 private def buildRealFixture (mode pin : Nat) : RealFixture :=
-  let vk : DigestBytes :=
-    { d0 := u64BytesOfU32 101, d1 := u64BytesOfU32 202
-      d2 := u64BytesOfU32 303, d3 := u64BytesOfU32 404 }
   let params : SysParams :=
     { logBlowup := 1
       capHeight := 0
@@ -3276,6 +3273,7 @@ private def buildRealFixture (mode pin : Nat) : RealFixture :=
     { nodes := nodes, nodeCount := 4, zeros := .cons 2 .nil, maxDegree := 2
       lookups := lks, lookupGroupSize := 1, mainWidth := 1, prepWidth := 0
       prepHeight := 0, stage2Width := 3 }
+  let vk := vkDigestOfMaterial 1 (vkCircuitOnto circ circ.nodeCount 1 .nil).bytes
   let keyBytes := encodeSystem vk params (.cons circ .nil) .noCommit (.cons .noIdx .nil)
   let claims : U64ListList := .cons (.cons (u64BytesOfNat 42) .nil) .nil
   let claimsBytes := encodeClaims claims
