@@ -34,8 +34,10 @@ def keyShortBigConst : List UInt8 :=
     -- no zeros, no lookups, no fixed commitment, no fixed index
     [0, 0, 0, 0, 0, 255, 255]
 
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 2000000 in
 theorem readSystem_accepts_short_big_const :
-    (readSystem (ofBytes keyShortBigConst)).ok = 1 := by decide
+    (readSystem (ofBytes keyShortBigConst)).ok = 1 := by decide +kernel
 
 theorem key_rejects_short_big_const :
     (runList key keyShortBigConst).isNone = true := by decide
