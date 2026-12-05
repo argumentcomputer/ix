@@ -2080,8 +2080,11 @@ private def inferBlockCalls (valOff : VReg) (inv : BlockInv) (liveOutF liveOutG 
 /-- Untrusted fixpoint inference of `FuncPlan` directly from `(F, G)`.
 Starts from entry `(0, 0)` with `entryInv = F.params`, iterates over RPO blocks until
 every `(srcL, tgtL)` block invariant reaches a fixpoint (supporting multi-version target
-blocks via `FuncPlan.extra`). -/
-def inferFuncPlan (F G : Func) : FuncPlan :=
+blocks via `FuncPlan.extra`). `domDefsOf F` gives, per source loop header, the only source
+registers an inferred invariant there may keep (`none`: no filter); see `inferFuncPlan` and
+`inferFuncPlanAllDefs`. -/
+def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Func)
+    (passes : Nat := 12) (sticky : Bool := false) : FuncPlan :=
   let n := F.blocks.size
   if n == 0 || G.blocks.size == 0 then { blocks := Array.replicate n none }
   else
@@ -2093,7 +2096,7 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
     let initPlans : Array (List BlockPlan) :=
       (Array.replicate n []).set! 0 [{ target := 0, entryInv, afterCalls := [] }]
     let valOff := funcRegBound F
-    let domDefs := entryDomDefs F
+    let domDefs := domDefsOf F
     let domsG := G.dominators
     let predsG := G.preds
     let loopHdrsG : Src.NatSet :=
@@ -2148,7 +2151,7 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
             let (rest', ch) := setAfterCalls rest tgt' ac
             (p :: rest', ch)
     let initInEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv))) := Array.replicate n []
-    let pass (plans : Array (List BlockPlan))
+    let pass (stk : Bool) (plans : Array (List BlockPlan))
         (inEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv)))) :
         Array (List BlockPlan) × Array (List (Label × List ((Label × Label × Nat) × BlockInv))) × Bool :=
       order.foldl (init := (plans, inEdges, false)) fun (cur, edges, changed) L =>
@@ -2171,11 +2174,25 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
                       let cur1 := if chAc then curA.set! L ps1 else curA
                       let ch1 := chA || chAc
                       let outs := (inferTermEdges F G loopHdrsG domDefs liveInF liveInG stFinal b1.term b2.term).zipIdx
+                      -- `sticky` passes: a pair whose terminator gives no edge while its invariant
+                      -- carries memory facts drops them and is retried (a source load reads a memory
+                      -- fact, a target load reads memory, so equal comparisons can look different)
+                      if stk && outs.isEmpty && !b1.term.edges.isEmpty && !bp.entryInv.memEq.isEmpty then
+                        let (psL, _) := upsertPlan cur1[L]! bp.target { bp.entryInv with memEq := [] }
+                        (cur1.set! L psL, edgesA, true)
+                      else
                       outs.foldl (init := (cur1, edgesA, ch1)) fun (c, es, ch) ((tgt, tgt', edgeInv), eIdx) =>
                         if tgt < c.size then
                           let (buckets', esTgt) := upsertInBucket es[tgt]! tgt' (L, bp.target, eIdx) edgeInv
                           let es' := es.set! tgt buckets'
-                          let merged := meetEdges esTgt
+                          let merged0 := meetEdges esTgt
+                          -- `sticky` (from the fifth pass on): a planned invariant only ever weakens (a
+                          -- descending chain; the first passes let the invariants reach their general form), so
+                          -- the passes reach a fixpoint even where range facts would oscillate
+                          let merged := if !stk then merged0 else
+                            match (c[tgt]!).find? (·.target == tgt') with
+                            | some p0 => meetInv p0.entryInv merged0
+                            | none => merged0
                           let (psTgt, chP) := upsertPlan c[tgt]! tgt' merged
                           (if chP then c.set! tgt psTgt else c, es', ch || chP)
                         else (c, es, ch)
@@ -2183,9 +2200,9 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
         Array (List (Label × List ((Label × Label × Nat) × BlockInv))) → Array (List BlockPlan)
       | 0, bs, _ => bs
       | fuel + 1, bs, es =>
-          let (bs', es', ch) := pass bs es
+          let (bs', es', ch) := pass (sticky && fuel + 1 + 4 ≤ min (8 * n + 8) passes) bs es
           if !ch then bs' else fix fuel bs' es'
-    let finalPlans := fix (min (8 * n + 8) 12) initPlans initInEdges
+    let finalPlans := fix (min (8 * n + 8) passes) initPlans initInEdges
     let blocks : Array (Option BlockPlan) := finalPlans.map List.head?
     let extra : List (Label × BlockPlan) :=
       (List.range n).flatMap fun L =>
@@ -2193,6 +2210,18 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
         | some (_ :: more) => more.map (L, ·)
         | _ => []
     { blocks, extra }
+
+/-- `inferFuncPlanWith` keeping, at a source loop header, only the registers defined in its
+strict dominators (`entryDomDefs`). The inference the pipeline and `check` use. -/
+def inferFuncPlan (F G : Func) : FuncPlan :=
+  inferFuncPlanWith entryDomDefs F G
+
+/-- `inferFuncPlanWith` with no filter at loop headers: an invariant keeps every source register
+defined on all incoming edges of its `(source, target)` pair (the meet over those edges decides).
+Needed where a target loop's invariant mentions a register the source loop defined in the
+previous iteration (`Lir.Opt.GuardPeel`). Untrusted like `inferFuncPlan`. -/
+def inferFuncPlanAllDefs (F G : Func) (passes : Nat := 12) : FuncPlan :=
+  inferFuncPlanWith (fun F => Array.replicate F.blocks.size none) F G passes (sticky := true)
 
 /-- Infer a `ProgPlan` for `(p, q)` (skipping unchanged functions in O(1)). -/
 def inferProgPlan (p q : Program) : ProgPlan :=
