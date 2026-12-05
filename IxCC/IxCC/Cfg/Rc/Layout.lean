@@ -94,7 +94,7 @@ def mkResetWrapper (isUniqueProc incProc decProc : Nat) (lay : Rt.Rc.CellLayout)
     results := 1
     blocks := ([b0, b1] ++ uniqueDecBlocks ++ [bUniqueRet] ++ sharedIncBlocks ++ [bSharedRet]).toArray }
 
-/-- Static `@unique` `reset` wrapper: unconditional in-place `resetShell` rewrite without `isUnique`
+/-- Static `@[unique]` `reset` wrapper: unconditional in-place `resetShell` rewrite without `isUnique`
 or a shared fallback path. -/
 def mkResetUWrapper (decProc : Nat) (lay : Rt.Rc.CellLayout) (cls : Nat) : Lir.Func :=
   let n := lay.nobj
@@ -142,7 +142,7 @@ def mkReuseWrapper (allocProc : Nat) (lay : Rt.Rc.CellLayout) (cls : Nat) : Lir.
       { body := reuseStores.toArray, term := .ret [.v 0] },
       { body := allocStores.toArray, term := .ret [.v (n + 1)], cold := true }] }
 
-/-- Static `@unique` `reuse` wrapper: unconditional in-place `writeCell` (zero branch, zero alloc). -/
+/-- Static `@[unique]` `reuse` wrapper: unconditional in-place `writeCell` (zero branch, zero alloc). -/
 def mkReuseUWrapper (lay : Rt.Rc.CellLayout) (cls : Nat) : Lir.Func :=
   let n := lay.nobj
   let hdr := Rt.Rc.dynamicHeader n cls lay.tag 1

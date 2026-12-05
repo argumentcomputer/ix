@@ -81,6 +81,7 @@ jobs:
               - 'rustfmt.toml'
               - '.github/valgrind.supp'
               - 'Tests/Fixtures/**'
+              - 'Ix/Aiur/Parameters.lean'
             contracts:
               - 'contracts/**'
               - 'crates/proof-compression/verifying-keys/**'
@@ -125,6 +126,7 @@ jobs:
               - 'Scripts/SourceHygiene.lean'
               - 'Scripts/CheckCiFilters.lean'
               - 'Scripts/FriSecurity.lean'
+              - 'Scripts/VerifyMultiStark.lean'
               - 'tools/formal-aiur.keys'
             kernel:
               - 'IxCK/**'
@@ -245,6 +247,7 @@ jobs:
               - 'Tests/Fixtures/security-128-closure-manifest.txt'
               - 'Tests/Fixtures/statement-closure-manifest.txt'
               - 'Tests/Fixtures/aiur-compression-closure-manifest.txt'
+              - 'Tests/Fixtures/release-05-closure-manifest.txt'
               - 'Tests/Ix/Kernel/TrustSurface.lean'
               - 'Tests/Ix/Kernel/KernelLayout.lean'
               - 'Scripts/KernelReplay.lean'
@@ -314,11 +317,13 @@ jobs:
               - 'Ix/Cli/CodegenCmd.lean'
               - 'Scripts/CheckFormal.lean'
               - 'Scripts/FriSecurity.lean'
+              - 'Scripts/VerifyMultiStark.lean'
               - 'Tests/Formal*.lean'
               - 'Tests/FormalChecks/**'
               - 'Tests/VerifyPath.lean'
               - 'Tests/Fixtures/MultiStark/**'
               - 'Tests/Fixtures/fri-security/**'
+              - 'Tests/Fixtures/release-05-closure-manifest.txt'
               - 'Tests/IxVMMain.lean'
               - 'Tests/Ix/IxVM/**'
               - 'Tests/Ix/MultiStarkVerifier.lean'
@@ -782,7 +787,7 @@ jobs:
           lake env lean --run Scripts/CheckCiFilters.lean --self-test
           lake env lean --run Scripts/CheckCiFilters.lean
       - name: Run primary IxTests
-        run: lake env .lake/build/bin/IxTests
+        run: lake env .lake/build/bin/IxTests -j 16
       - name: Test Ixon contracts and primitives
         run: |
           lake env .lake/build/bin/ixon-primitives
@@ -1145,7 +1150,7 @@ jobs:
       - name: Build formal packages, exporters and check drivers
         run: |
           lake build --wfail \
-            ix fri-security formal-aiur-tests formal-aggregate-tests formal-checks formal-package-tests \
+            ix fri-security verify-multistark formal-aiur-tests formal-aggregate-tests formal-checks formal-package-tests \
             aiur/Aiur ixvm/IxVM multiStark/MultiStark \
             aiur/aiur_tests aiur/execution_tests aiur/trace_tests \
             aiur/u32_tests aiur/library_tests aiur/grouping_example aiur/depth_example \
@@ -1242,16 +1247,18 @@ jobs:
         run: |
           if [ "$(cat .lake/formal-build-revision 2>/dev/null || true)" != "$EXPECTED_SHA" ]; then
             lake build --wfail \
-              fri-security aiur/Aiur aiur/axiom_sweep aiur/aiur_tests aiur/execution_tests \
+              fri-security verify-multistark aiur/Aiur aiur/axiom_sweep aiur/aiur_tests aiur/execution_tests \
               aiur/trace_tests aiur/u32_tests ixvm/ixvm
             cargo build --release --locked -p ixvm --features parallel --bin ixvm
           fi
-      - name: Check formal-only root modules and 128-bit fri-security gate
+      - name: Check formal-only root modules, 128-bit/PQ fri-security gate, pinned verifier and param mirrors
         run: |
           lake run check-formal-modules --wfail
           lake env lean --run Scripts/CheckFormal.lean --self-test
           lake env lean --run Scripts/CheckFormalKeys.lean --self-test
           lake env lean --run Scripts/CheckAiurCompressionFixtures.lean --self-test
+          lake env .lake/build/bin/verify-multistark --self-test
+          cargo test --locked -p stark-shrinker --test param_mirror
       - name: Run Aiur axiom sweep, unit tests and formal-package-tests
         run: |
           lake env Aiur/.lake/build/bin/axiom_sweep Aiur
@@ -1319,6 +1326,7 @@ jobs:
             Ix.Cert.MultiStark.Security128Audit Ix.Cert.Aggr.Security128Audit \
             Ix.Cert.Compression.Security128Audit Ix.Cert.Security128ClosureManifest \
             Ix.Cert.StatementClosureManifest Ix.Cert.AiurCompressionClosureManifest \
+            Ix.Cert.Release05.SecurityAudit Ix.Cert.Release05.ParamBridge Ix.Cert.Release05.ClosureManifest \
             Ix.Cert.RecordSectionsBridge"
           # shellcheck disable=SC2086
           lake build --wfail IxVMRefinement $roots
@@ -1344,6 +1352,9 @@ jobs:
             pinnedac=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/AiurCompressionClosureManifest.lean)
             test -n "$pinnedac"
             printf '%s  Tests/Fixtures/aiur-compression-closure-manifest.txt\n' "$pinnedac" | sha256sum -c -
+            pinnedr05=$(sed -n 's/^def pinnedDigest : String := "\([0-9a-f]\{64\}\)".*/\1/p' Ix/Cert/Release05/ClosureManifest.lean)
+            test -n "$pinnedr05"
+            printf '%s  Tests/Fixtures/release-05-closure-manifest.txt\n' "$pinnedr05" | sha256sum -c -
             lake env leanchecker \
               IxVM.CompiledCert \
               IxVMRefinement.Endpoint.ComposedResidual \
@@ -1371,6 +1382,7 @@ jobs:
               Ix.Cert.Security128ClosureManifest \
               Ix.Cert.StatementClosureManifest \
               Ix.Cert.AiurCompressionClosureManifest \
+              Ix.Cert.Release05 \
               Ix.Cert.RecordSectionsBridge
             tmp=$(mktemp -d)
             {

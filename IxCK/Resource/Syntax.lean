@@ -108,7 +108,7 @@ def admits : Skel → Skel → Bool
   | d, s => d.isDefault && s.isDefault
 
 /-- Like `admits`, except `.unknown` does not admit an `.arrow` (used where a
-value may be `onceOnly` or passed to a `@once` position). -/
+value may be `onceOnly` or passed to a `@[once]` position). -/
 def admitsNA : Skel → Skel → Bool
   | .unknown, .arrow .. | .arrow .., .unknown => false
   | .unknown, s => s.isDefault

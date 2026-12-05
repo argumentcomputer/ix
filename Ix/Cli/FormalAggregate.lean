@@ -480,12 +480,17 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
   runController p onRoot
 
 /-- Independently verify an Endpoint 1 `IXSTARK6\0` shrunk `Fp^3` STARK proof
-(`--stark-128` transparent `v6` or `--stark-128-zk` hiding `v6-zk`) against the
-pinned aggregate key and statement (v2 compact 1-circuit Plonkish `FixedRoot`
-envelope with zero `.ixa` artifact required, or v1 Aiur `.ixa` envelope for
-backwards compatibility and `Catalog` claims), then print the honest trust/ZK
-metadata banner and claim statement. Does not load or compile the IxVM system
-when `ctx?` is `none`. -/
+against the pinned aggregate key and statement, then print the honest trust/ZK
+metadata banner and claim statement:
+- **Transparent `--stark-128` (Protocol `v6`, `stage_1_pinning = 1`, `mode_tag = 1`)**:
+  verifies the `IXSTARK6\0` header, decodes `compact-v1` payloads in pure Lean, and
+  invokes **`CertiFri.Stark.Profile.verifyBytesPinned`** directly via `PureStarkVerifier`
+  with ZERO Rust STARK verification FFI (covering Plonkish v2/v3, Aiur v3, and Aiur v1).
+- **Hiding `--stark-128-zk` (Protocol `v6-zk`, `mode_tag = 2`)**:
+  hiding PCS (`v6-zk`) is out of Release 0.5 formal scope and is routed honestly to the
+  existing Rust ZK verifier.
+
+Does not load or compile the IxVM system when `ctx?` is `none`. -/
 def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (statement : String) (vctx? : Option VerifyContext := none) : IO UInt32 := do
   match wrapper.claim with
@@ -506,41 +511,96 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
       throw (IO.userError s!"unsupported IXSTARK6 envelope version {v} in shrunk STARK proof {addr} (expected 1, 2 or 3)")
     | none =>
       throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
+  let isZk ← match StarkShrinker.envelopeMode wrapper.proof with
+    | some 1 => pure false
+    | some 2 => pure true
+    | some m =>
+      throw (IO.userError s!"unsupported IXSTARK6 mode tag {m} in shrunk STARK proof {addr} (expected 1 for --stark-128 or 2 for --stark-128-zk)")
+    | none =>
+      throw (IO.userError s!"truncated or malformed IXSTARK6 envelope header in shrunk STARK proof {addr}")
   let isAiurV3 := ver == 3 && StarkShrinker.isAiurWideEnvelope wrapper.proof
   let vctx ← match vctx? with
     | some c => pure c
     | none => verifyContext p
   let stmtBytes := vctx.statementBytes wrapper.claim
-  let banner ← if isAiurV3 then
-      let verifierPath ← verifierArtifactPath p
-      let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
-      let expectedClaim := (Address.blake3 stmtBytes).hash
-      if p.hasFlag "dev-keys" then
-        let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
-        let (outerPath, hop1Path, hop1Layout) ←
-          StarkShrinker.resolveAiurArtifacts verifierPath twoHop
-        let root? ← try some <$> repoRoot catch _ => pure none
-        let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
-        StarkShrinker.verifyAiurRaw outerPath ByteArray.empty hop1Path hop1Layout
-          wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
-          StarkShrinker.pinText true
+  let banner ← if !isZk then
+      -- Transparent `--stark-128` (Protocol `v6`, `stage_1_pinning = 1`):
+      -- derive only the trusted outer verifying key & expected claims, then verify the
+      -- envelope and STARK proof 100% in pure Lean via `CertiFri.Stark.Profile.verifyBytesPinned`!
+      if isAiurV3 then
+        let verifierPath ← verifierArtifactPath p
+        let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
+        let expectedClaim := (Address.blake3 stmtBytes).hash
+        let keyBlob ← if p.hasFlag "dev-keys" then
+            let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
+            let (outerPath, hop1Path, hop1Layout) ←
+              StarkShrinker.resolveAiurArtifacts verifierPath twoHop
+            let root? ← try some <$> repoRoot catch _ => pure none
+            let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+            StarkShrinker.deriveAiurV6KeyRaw outerPath ByteArray.empty hop1Path hop1Layout
+              wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+              StarkShrinker.pinText true
+          else
+            StarkShrinker.noteIgnoredDevVariables
+            StarkShrinker.deriveAiurV6KeyRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
+              wrapper.proof expectedInnerVk expectedClaim "" ""
+              StarkShrinker.pinText false
+        let derived ← IO.ofExcept (StarkShrinker.decodeDerivedAiurV3V6Key keyBlob)
+        PureStarkVerifier.verifyEp1AiurV3 derived.outerVkBytes derived.expectedClaimsBytes
+          wrapper.proof derived.shrinkerVkDigest expectedInnerVk expectedClaim
+          derived.hops derived.lowering derived.keyPolicy derived.pinVerified derived.totalCircuits
+      else if ver == 2 || ver == 3 then
+        let actx ← aggrContext p
+        let layout ← Compression.releaseRootLayout actx.aggr.key
+        let keyBlob ← StarkShrinker.deriveFixedRootV6KeyWithSystemRaw actx.aggrSystem actx.aggr.key layout
+          wrapper.proof stmtBytes
+        let derived ← IO.ofExcept (StarkShrinker.decodeDerivedPlonkishV6Key keyBlob)
+        PureStarkVerifier.verifyEp1Plonkish derived.outerVkBytes derived.expectedClaimsBytes
+          wrapper.proof derived.shrinkerVkDigest derived.innerVkDigest derived.claimDigest
+          derived.blake3Air derived.compactEncoding derived.hops derived.outerCircuits
       else
-        StarkShrinker.noteIgnoredDevVariables
-        StarkShrinker.verifyAiurRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
-          wrapper.proof expectedInnerVk expectedClaim "" ""
-          StarkShrinker.pinText false
-    else if ver == 2 || ver == 3 then
-      let actx ← aggrContext p
-      let layout ← Compression.releaseRootLayout actx.aggr.key
-      StarkShrinker.verifyFixedRootWithSystemRaw actx.aggrSystem actx.aggr.key layout
-        wrapper.proof stmtBytes
+        let verifierPath ← verifierArtifactPath p
+        let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
+        let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
+        let expectedClaim := (Address.blake3 stmtBytes).hash
+        let keyBlob ← StarkShrinker.deriveV1V6KeyRaw verifierPath pinnedDigest wrapper.proof
+          expectedInnerVk expectedClaim
+        let derived ← IO.ofExcept (StarkShrinker.decodeDerivedV1V6Key keyBlob)
+        PureStarkVerifier.verifyEp1AiurV1 derived.outerVkBytes derived.expectedClaimsBytes
+          wrapper.proof derived.shrinkerVkDigest expectedInnerVk expectedClaim
     else
-      let verifierPath ← verifierArtifactPath p
-      let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
-      let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
-      let expectedClaim := (Address.blake3 stmtBytes).hash
-      StarkShrinker.verifyRaw verifierPath pinnedDigest wrapper.proof
-        expectedInnerVk expectedClaim
+      -- Hiding `--stark-128-zk` (Protocol `v6-zk`): hiding PCS is out of Release 0.5 formal
+      -- scope and stays routed to the Rust ZK verifier.
+      if isAiurV3 then
+        let verifierPath ← verifierArtifactPath p
+        let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
+        let expectedClaim := (Address.blake3 stmtBytes).hash
+        if p.hasFlag "dev-keys" then
+          let twoHop := StarkShrinker.aiurEnvelopeHops wrapper.proof == some 2
+          let (outerPath, hop1Path, hop1Layout) ←
+            StarkShrinker.resolveAiurArtifacts verifierPath twoHop
+          let root? ← try some <$> repoRoot catch _ => pure none
+          let (wideBin, wideCache) ← StarkShrinker.resolveWideExport root?
+          StarkShrinker.verifyAiurRaw outerPath ByteArray.empty hop1Path hop1Layout
+            wrapper.proof expectedInnerVk expectedClaim wideBin wideCache
+            StarkShrinker.pinText true
+        else
+          StarkShrinker.noteIgnoredDevVariables
+          StarkShrinker.verifyAiurRaw verifierPath (← StarkShrinker.pinnedVerifierDigest) "" ""
+            wrapper.proof expectedInnerVk expectedClaim "" ""
+            StarkShrinker.pinText false
+      else if ver == 2 || ver == 3 then
+        let actx ← aggrContext p
+        let layout ← Compression.releaseRootLayout actx.aggr.key
+        StarkShrinker.verifyFixedRootWithSystemRaw actx.aggrSystem actx.aggr.key layout
+          wrapper.proof stmtBytes
+      else
+        let verifierPath ← verifierArtifactPath p
+        let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
+        let expectedInnerVk := (Address.blake3 vctx.aggr.key).hash
+        let expectedClaim := (Address.blake3 stmtBytes).hash
+        StarkShrinker.verifyRaw verifierPath pinnedDigest wrapper.proof
+          expectedInnerVk expectedClaim
   IO.println s!"ok: shrunk Fp^3 STARK proof {addr} verifies claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
   IO.println banner
   IO.println statement

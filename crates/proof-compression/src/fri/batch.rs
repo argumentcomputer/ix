@@ -15,10 +15,11 @@ use super::PcsInputs;
 use super::TranscriptCommitments;
 use super::algebra::EXTENSION_DEGREE;
 use super::algebra::constrain_algebraic_checks_with_residual;
-use super::pcs::constrain_pcs;
+use super::pcs::{constrain_pcs, constrain_pinning_point_ok};
 use super::pcs_witness::expand_after_lookup;
 use multi_stark::batch::BatchMessage;
 use multi_stark::batch::BatchProof;
+use multi_stark::config::ProofConfig;
 use multi_stark::p3_adapter::fri_batching::FriBatching;
 use multi_stark::p3_field::PrimeCharacteristicRing;
 use multi_stark::plonkish::Circuit;
@@ -179,6 +180,30 @@ fn constrain_batch_queries(
     .collect();
   let commitments: Vec<_> =
     shapes.iter().map(|_| TranscriptCommitments::allocate(b, bytes)).collect();
+  let pinned_per_shard: Vec<Vec<Vec<E>>> = if system.config.stage_1_pinning() {
+    shapes
+      .iter()
+      .enumerate()
+      .map(|(shard, shape)| {
+        shape
+          .active
+          .iter()
+          .enumerate()
+          .filter_map(|(ci, &is_active)| is_active.then_some(ci))
+          .enumerate()
+          .map(|(pos, ci)| {
+            (0..system.pinned_width(ci))
+              .map(|col| {
+                E::input(b, &format!("shard[{shard}].pinned[{pos}][{col}]"))
+              })
+              .collect()
+          })
+          .collect()
+      })
+      .collect()
+  } else {
+    vec![Vec::new(); shapes.len()]
+  };
   let mut ch = Blake3Challenger::with_domain_and_retry_limit(
     b,
     bytes,
@@ -220,6 +245,19 @@ fn constrain_batch_queries(
       ch.observe_field(b, bytes, value);
     }
   }
+  let pin_point = if system.config.stage_1_pinning() {
+    let z0 = ch.sample_extension(b, bytes);
+    for shard_pins in &pinned_per_shard {
+      for row in shard_pins {
+        for &value in row {
+          ch.observe_extension(b, bytes, value);
+        }
+      }
+    }
+    Some(z0)
+  } else {
+    None
+  };
   let beta = ch.sample_extension(b, bytes);
   ch.observe_extension(b, bytes, beta);
   let gamma = ch.sample_extension(b, bytes);
@@ -243,8 +281,12 @@ fn constrain_batch_queries(
     .into_iter()
     .zip(algebra)
     .zip(commitments)
+    .zip(pinned_per_shard)
     .enumerate()
-    .map(|(index, ((shape, algebra), commitments))| {
+    .map(|(index, (((shape, algebra), commitments), shard_pins))| {
+      if let Some(z0) = pin_point {
+        constrain_pinning_point_ok(b, z0, &shape.log_degrees, shape.log_blowup);
+      }
       beta.assert_equal(b, algebra.challenges.beta);
       gamma.assert_equal(b, algebra.challenges.gamma);
       let mut shard_ch = ch.clone();
@@ -290,9 +332,17 @@ fn constrain_batch_queries(
         &algebra,
         &commitments,
         &pcs,
+        pin_point.map(|z0| (z0, shard_pins.as_slice())),
         shard_ch,
       );
-      FixedVerifierInputs { shape, algebra, commitments, pcs, query_bits }
+      FixedVerifierInputs {
+        shape,
+        algebra,
+        commitments,
+        pcs,
+        pinned: shard_pins,
+        query_bits,
+      }
     })
     .collect();
   if check_algebra {
@@ -358,7 +408,21 @@ pub fn expand_batch_witness(
       return Err("batch header differs from proof or profile".into());
     }
   }
-  let (challenger, beta, gamma) = system.batch_challenger(&batch.preamble);
+  let (challenger, pin_point, beta, gamma) =
+    if system.config.stage_1_pinning() {
+      if batch.pinned.len() != shapes.len() {
+        return Err("batch pinned shard count differs from profile".into());
+      }
+      let (ch, z0, beta, gamma) =
+        system.pinned_batch_challenger(&batch.preamble, &batch.pinned);
+      (ch, Some(z0), beta, gamma)
+    } else {
+      if !batch.pinned.is_empty() {
+        return Err("unexpected pinned values on unpinned system".into());
+      }
+      let (ch, beta, gamma) = system.batch_challenger(&batch.preamble);
+      (ch, None, beta, gamma)
+    };
   shapes
     .iter()
     .zip(&batch.preamble.headers)
@@ -368,7 +432,8 @@ pub fn expand_batch_witness(
       let mut ch = challenger.clone();
       ch.observe(Val::from_usize(index));
       let claims: Vec<_> = header.claims.iter().map(Vec::as_slice).collect();
-      expand_after_lookup(system, shape, proof, &claims, ch, beta, gamma)
+      let pin = pin_point.map(|z0| (z0, batch.pinned[index].as_slice()));
+      expand_after_lookup(system, shape, proof, &claims, ch, beta, gamma, pin)
     })
     .collect()
 }

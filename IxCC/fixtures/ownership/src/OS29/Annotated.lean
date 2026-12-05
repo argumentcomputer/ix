@@ -7,6 +7,6 @@ from probe `P12OnceClosure`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def applyOnce (@once k : Nat → Nat) (x : Nat) : Nat := k x
+def applyOnce (@[once] k : Nat → Nat) (x : Nat) : Nat := k x
 
 def useIt (n : Nat) : Nat := applyOnce (fun y => y + n) 3

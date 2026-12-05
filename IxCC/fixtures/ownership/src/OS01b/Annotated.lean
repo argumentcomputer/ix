@@ -8,6 +8,6 @@ IxCC (Apache-2.0 OR MIT). The pinned ix rejects it; its verdict is
 recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def predPos (n : Nat) (@erased _h : n > 0) : Nat := n - 1
+def predPos (n : Nat) (@[erased] _h : n > 0) : Nat := n - 1
 
 def entry (n : Nat) : Nat := predPos (n + 1) (Nat.succ_pos n)

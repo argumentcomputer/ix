@@ -343,8 +343,8 @@ private def setLamContracts : List Ixon.V3.AllMode → Src.Term → Src.Term
   | c :: cs, .lam b d body => .lam { b with mode := c } d (setLamContracts cs body)
   | _, t => t
 
-/-- Attach frontend binder modes (`@once` on `build`, `@unique` on `revAcc`,
-`@borrowed` on `sumL`) to the `OS16-plain`
+/-- Attach frontend binder modes (`@[once]` on `build`, `@[unique]` on `revAcc`,
+`@[borrowed]` on `sumL`) to the `OS16-plain`
 heap closure (`build` + `revAcc` + `sumL`) in memory: every producer entry point
 refuses it (the kernel annotator's correspondence: its modes are not the
 bytes'); with the certificate of the base program's annotation, `Recheck.run`,

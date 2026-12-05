@@ -20,7 +20,7 @@ import IxCC.Rt.Rc.Proof.SuccessTransport
 /-! # General Scalar-Tail Constructor Readiness (`CtorInfo.nscalar ≥ 0`)
 
 Generalizes physical allocation, payload publication, constructor-table invariants (`ScalarHeapCtorOk`),
-release (`Gen.dec`), `@unique` in-place reuse (`Gen.inPlace_ready`), and header/word readback to
+release (`Gen.dec`), `@[unique]` in-place reuse (`Gen.inPlace_ready`), and header/word readback to
 arbitrary `Rt.Rc.CellLayout`s with `nscalar ≥ 0`, including:
 * 1-scalar-word boxed `UInt64` cells (`⟨nobj := 0, nscalar := 1, tag := 0⟩`, `word-w2`'s `wordBoxCtor`),
 * mixed object+scalar-tail cells (`nobj > 0, nscalar > 0`), and
@@ -668,7 +668,7 @@ theorem ScalarHeapCtorOk.reuseCell {tables : Rt.Lower.Tables} {H : Heap}
     · rw [ite_eq_right hlk] at hcell
       exact before k refs mode body hcell
 
-/-! ## Release, `@unique` in-place reuse, and `word-w2` readback compatibility -/
+/-! ## Release, `@[unique]` in-place reuse, and `word-w2` readback compatibility -/
 
 /-- Releasing a live scalar-tail cell via `Rt.Rc.Gen.dec` executes completely, recycles it onto
 its class free list without scanning any scalar tail word, and preserves both `Gen.AllocatorReady`
@@ -694,7 +694,7 @@ theorem scalar_cell_release_ready {tables : Rt.Lower.Tables}
     ready.release_caller_ready word hw P decProc hdec caller callers hdsts
   exact ⟨H', mem', slots', lists', charges, hdrop, hcok.dropAll H [value] hdrop, hready', htrace⟩
 
-/-- Static `@unique` in-place `Gen.writeCell` reuse for general scalar-tail constructors (`nscalar ≥ 0`,
+/-- Static `@[unique]` in-place `Gen.writeCell` reuse for general scalar-tail constructors (`nscalar ≥ 0`,
 including boxed `UInt64` updates and mixed object+scalar FBIP rewrites) preserves both
 `Gen.AllocatorReady` and `ScalarHeapCtorOk`. -/
 theorem scalar_inPlace_reuse_ready {tables : Rt.Lower.Tables}

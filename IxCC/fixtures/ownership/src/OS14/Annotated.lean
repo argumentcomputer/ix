@@ -10,12 +10,12 @@ driver for `lean --run`: each stdin line `ROOT ARG…` prints that root's
 value on those arguments.
 -/
 
-def pred (@unique n : Nat) : Nat :=
+def pred (@[unique] n : Nat) : Nat :=
   match n with
   | 0 => 1
   | k+1 => k
 
-def entry (@unique n : Nat) : Nat := pred n
+def entry (@[unique] n : Nat) : Nat := pred n
 
 def main : IO Unit := do
   let input ← (← IO.getStdin).readToEnd

@@ -986,16 +986,27 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   /// The `(round, shard)` supplies of a streamed proof for an explicit
   /// per-shard retention mask. Round one always commits shards last to first
   /// (ending on shard zero so deferred host depth-range counts complete before
-  /// shard zero's fixed tables); round two re-supplies only unretained shards
-  /// in ascending shard order.
+  /// shard zero's fixed tables); under stage-1 pinning, unretained shards are
+  /// then supplied once in ascending shard order to evaluate their pinned
+  /// columns at `z₀` (round 1), and finally re-supplied in ascending shard
+  /// order to prove (round 2, or round 1 without pinning).
   pub(super) fn supply_order_with_retained(
     shards: usize,
     retained: &[bool],
+    stage_1_pinning: bool,
   ) -> Vec<(usize, usize)> {
     let mut order: Vec<_> = (0..shards).rev().map(|shard| (0, shard)).collect();
+    if stage_1_pinning {
+      for (shard, &keep) in retained.iter().enumerate() {
+        if !keep {
+          order.push((1, shard));
+        }
+      }
+    }
+    let prove_round = if stage_1_pinning { 2 } else { 1 };
     for (shard, &keep) in retained.iter().enumerate() {
       if !keep {
-        order.push((1, shard));
+        order.push((prove_round, shard));
       }
     }
     order
@@ -1005,8 +1016,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   /// prover takes them. Round one commits the shards last to first, so it
   /// ends on shard zero, which round two proves first: that commitment is
   /// kept across the barrier instead of being regenerated, at no cost in
-  /// peak memory, and only the other shards are supplied again. Commitment
-  /// order does not enter the transcript, which sees the headers by shard.
+  /// peak memory, and only the other shards are supplied again (twice when
+  /// stage-1 pinning is enabled: once for pinning and once to prove).
+  /// Commitment order does not enter the transcript, which sees the headers
+  /// by shard.
   pub(super) fn supply_order(
     &self,
     shards: usize,
@@ -1014,11 +1027,15 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
   ) -> Vec<(usize, usize)> {
     let retain = !self.requires_regeneration(shards)
       && matches!(retention, Retention::Retain);
-    let mut order: Vec<_> = (0..shards).rev().map(|shard| (0, shard)).collect();
-    if !retain {
-      order.extend((1..shards).map(|shard| (1, shard)));
+    let mut retained = vec![retain; shards];
+    if let Some(first) = retained.first_mut() {
+      *first = true;
     }
-    order
+    Self::supply_order_with_retained(
+      shards,
+      &retained,
+      self.system.config.stage_1_pinning(),
+    )
   }
 
   /// Fallible two-round streaming. The supplier may replay a record and keep
@@ -1266,8 +1283,26 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     let round1_seconds = round1_start.elapsed().as_secs_f64();
     let headers = headers.into_iter().map(Option::unwrap).collect();
     let preamble = multi_stark::batch::BatchPreamble { headers, messages };
-    let transcript = self.system.batch_transcript(&preamble);
-    let pins = multi_stark::pinning::BatchPins::default();
+    let (transcript, pins) = if self.system.config.stage_1_pinning() {
+      let pinning = self.system.pinning_transcript(&preamble);
+      let pins = self.system.batch_pins(
+        &self.key,
+        &preamble,
+        pinning.point(),
+        &retained,
+        |shard| {
+          let witness = supply(shard)?;
+          self.check_prepared_shape(&witness)?;
+          Ok::<_, String>(witness)
+        },
+      )?;
+      (pinning.absorb(pins.values()), pins)
+    } else {
+      (
+        self.system.batch_transcript(&preamble),
+        multi_stark::pinning::BatchPins::default(),
+      )
+    };
 
     let mut proofs: Vec<_> = (0..plan.shards).map(|_| None).collect();
     let mut s1_commit_r2_seconds = 0.0;
@@ -1344,7 +1379,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     }
     let round2_seconds = round2_start.elapsed().as_secs_f64();
     let proofs = proofs.into_iter().map(Option::unwrap).collect();
-    let proof = BatchProof { preamble, pinned: Vec::new(), proofs };
+    let proof = BatchProof { preamble, pinned: pins.into_values(), proofs };
     let verify_seconds = if schedule.verify {
       let verify_start = std::time::Instant::now();
       self.verify_batch(entry, args, output, &proof)?;
@@ -1457,7 +1492,11 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       plan.retention,
       schedule.retained,
     )?;
-    let order = Self::supply_order_with_retained(plan.shards, &retained_flags);
+    let order = Self::supply_order_with_retained(
+      plan.shards,
+      &retained_flags,
+      self.system.config.stage_1_pinning(),
+    );
     let schedule =
       StreamSchedule { retained: Some(&retained_flags), ..schedule };
     let Some(feed) = feed.filter(|_| Self::pipelines(&order, feed)) else {
@@ -1863,9 +1902,17 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     } else {
       retention
     };
-    // Shards are supplied in order, once per round: twice when regenerated.
-    // The source matrices remain resident until their last supply.
-    let supplies = if matches!(retention, Retention::Retain) { 1 } else { 2 };
+    // Shards are supplied in order, once per round: twice when regenerated
+    // without pinning, three times when regenerated with stage-1 pinning
+    // (commit, pin evaluation, prove). The source matrices remain resident
+    // until their last supply.
+    let supplies = if matches!(retention, Retention::Retain) {
+      1
+    } else if self.system.config.stage_1_pinning() {
+      3
+    } else {
+      2
+    };
     let mut supplied = vec![0u8; shards];
     let fixed_cells: Vec<_> = traces.iter().map(|t| t.values.len()).collect();
     let mut traces = traces;

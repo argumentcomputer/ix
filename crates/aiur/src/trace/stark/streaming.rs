@@ -2398,8 +2398,11 @@ impl<B: WitnessField> Backend<'_, '_, B> {
     // one, and its witness prefetches its device image: reserve that image
     // before the previous witness is handed over.
     #[cfg(feature = "cuda")]
-    let order =
-      Self::supply_order_with_retained(layout.shards.len(), &retained_mask);
+    let order = Self::supply_order_with_retained(
+      layout.shards.len(),
+      &retained_mask,
+      self.system.config.stage_1_pinning(),
+    );
     #[cfg(feature = "cuda")]
     let pipelined = Self::pipelines(&order, feed);
     let proving = Instant::now();
@@ -2426,8 +2429,10 @@ impl<B: WitnessField> Backend<'_, '_, B> {
         let deferred = prepared
           .deferred_host_ranges
           .then_some((&host_ranges, &final_counts));
+        let prove_round =
+          if self.system.config.stage_1_pinning() { 2 } else { 1 };
         let cached_host =
-          (round == 1).then(|| host_cache.take(shard)).flatten();
+          (round == prove_round).then(|| host_cache.take(shard)).flatten();
         let (witness, time) = self.timed_witness_inner(
           &prepared,
           &layout.shards[shard],

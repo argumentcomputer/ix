@@ -72,6 +72,10 @@ fn lean_mirror_matches() {
     field("maxProofOfWorkBits"),
     stark_key::security::MAX_PROOF_OF_WORK_BITS
   );
+  assert_eq!(
+    field("stage1PinningV6"),
+    stark_key::security::STAGE_1_PINNING_V6
+  );
 
   // Extract `| k => some v` tables from `def <fn_name>` in `Parameters.lean`.
   let table_entry = |fn_name: &str, key: usize| -> usize {

@@ -29,9 +29,10 @@
 //!   u16 LE       fri_batching = 1      (1 = Tensor; rejects Horner!)
 //!   32 bytes     vk_digest             (BLAKE3 derive_key("multi-stark/v6/vk"),
 //!                                       recomputed & checked on decode)
-//!   7 x u16 LE   commitment + FRI parameters (log_blowup, cap_height,
+//!   8 x u16 LE   commitment + FRI parameters (log_blowup, cap_height,
 //!                log_final_poly_len, max_log_arity, num_queries,
-//!                commit_proof_of_work_bits, query_proof_of_work_bits)
+//!                commit_proof_of_work_bits, query_proof_of_work_bits,
+//!                stage_1_pinning: 0 or 1; production keys require 1)
 //!   u16          circuit count
 //! PER-CIRCUIT RECORDS (circuit count times; no outer length prefix)
 //!   u16 main_width, u16 preprocessed_width, u32 preprocessed_height,
@@ -91,6 +92,8 @@ pub const PROTOCOL_VERSION: u16 = 6;
 pub const EXTENSION_DEGREE: u16 = 3;
 /// Wire FRI batching tag required by production Ix (`FriBatching::Tensor`).
 pub const FRI_BATCHING_TENSOR: u16 = 1;
+/// Wire stage-1 pinning flag required by production Ix (Release 0.5).
+pub const STAGE_1_PINNING_REQUIRED: u16 = 1;
 
 /// Sentinel for `None` in the preprocessed-index trailer.
 const NO_PREP_INDEX: u16 = u16::MAX;
@@ -606,6 +609,12 @@ pub fn try_to_bytes_named(
     "vk header",
     "query_proof_of_work_bits",
   )?;
+  push_u16(
+    &mut buf,
+    usize::from(system.config.stage_1_pinning()),
+    "vk header",
+    "stage_1_pinning",
+  )?;
   push_u16(&mut buf, system.circuits.len(), "vk header", "circuit_count")?;
   for (ci, circuit) in system.circuits.iter().enumerate() {
     let label = circuit_label(ci, circuit_names);
@@ -1085,7 +1094,22 @@ fn decode(
     commit_proof_of_work_bits: r.u16()? as usize,
     query_proof_of_work_bits: r.u16()? as usize,
   };
+  let stage_1_pinning = match r.u16()? {
+    0 => false,
+    1 => true,
+    v => {
+      return Err(format!(
+        "invalid stage_1_pinning flag {v}: expected 0 or 1"
+      ));
+    },
+  };
   if let Some(shape) = floor {
+    if !stage_1_pinning {
+      return Err(
+        "unsupported stage_1_pinning 0: production Protocol v6 keys require stage_1_pinning=1"
+          .into(),
+      );
+    }
     security::check_with_shape(&commitment_parameters, &fri_parameters, shape)?;
   } else {
     // The waiver lifts the security floor only. Proof-of-work counts above
@@ -1217,7 +1241,8 @@ fn decode(
   }
   r.done("vk")?;
   let system = System {
-    config: AiurConfig::new(commitment_parameters, fri_parameters),
+    config: AiurConfig::new(commitment_parameters, fri_parameters)
+      .with_stage_1_pinning(stage_1_pinning),
     circuits,
     preprocessed_commit,
     preprocessed_indices,
@@ -1275,7 +1300,7 @@ mod tests {
         ..Default::default()
       },
     ];
-    System::new(AiurConfig::new(cp, fp), inputs).0
+    System::new(AiurConfig::new(cp, fp).with_stage_1_pinning(true), inputs).0
   }
 
   fn encoded() -> Vec<u8> {
@@ -1463,6 +1488,7 @@ mod tests {
       fp.num_queries,
       fp.commit_proof_of_work_bits,
       fp.query_proof_of_work_bits,
+      usize::from(STAGE_1_PINNING_REQUIRED),
       1usize, // n_circuits
     ] {
       put_u16(&mut buf, v);
@@ -1746,6 +1772,8 @@ mod tests {
       (2, u16::MAX, "log_final_poly_len"),
       (3, 0, "max_log_arity"),
       (3, 2, "max_log_arity"),
+      (7, 0, "stage_1_pinning"),
+      (7, 2, "stage_1_pinning"),
     ] {
       let bytes = with_header(field, value);
       let err = from_bytes(&bytes)

@@ -247,7 +247,7 @@ def callResult (ifc : Iface) (avs : Array (Option AVal)) (w : String) : CM AVal 
       let d := destOf p lendPlain
       flowTo d p.skel a w
       -- a unique result drops the arguments' regions (`pure { base with own := .uniq }`), and
-      -- an extern (whose body is not checked) may retain a `.many` argument in a `@shared`
+      -- an extern (whose body is not checked) may retain a `.many` argument in a `@[shared]`
       -- field of a fresh unique cell (`ExternFieldVal` permits `p.mode = .many` arguments):
       -- any retained `val` argument must be unconfined (repair U; under finalized L1 a `leaf`
       -- is never confined, W6)
@@ -464,7 +464,7 @@ def anCtor (nP : Nat) (fields : Array Field) (avs : Array (Option AVal)) (c : Cl
       unless Skel.unknown.admits v.skel do refuseM "mode skeletons differ: a moded closure stored in a cell"
       regs := natUnion regs v.regs
       if f.fmode == .shared then
-        unless (v.regs.filter (· != 1)).isEmpty do refuseM "borrowEscape: a borrowed value stored in a @shared field"
+        unless (v.regs.filter (· != 1)).isEmpty do refuseM "borrowEscape: a borrowed value stored in a @[shared] field"
         flowTo .share v.skel v "a shared field"
       else if v.cls == .val then
         -- a once binding stored in a cell can be read out and called again (repair Q)
@@ -481,7 +481,7 @@ def anCtor (nP : Nat) (fields : Array Field) (avs : Array (Option AVal)) (c : Cl
 
 /-- A projection, as `runR`'s: an erased field is refused; a trivial wrapper is
 its field; a leaf is a counted value of its own; any other `.val` field (including
-`@shared`) aliases its container's deps and shares its confinement. -/
+`@[shared]`) aliases its container's deps and shares its confinement. -/
 def anProj (P : Prog) (s : Ref) (i : Nat) (v : AVal) (c : Cls) : CM AVal := do
   let fields : Array Field := match (P.ctorsOf s)[0]? with
     | some ctor => match P.ctorOf? ctor with
@@ -491,10 +491,10 @@ def anProj (P : Prog) (s : Ref) (i : Nat) (v : AVal) (c : Cls) : CM AVal := do
   let some f := fields[i]? | return { cls := c }
   if f.mode == .erased then refuseM "erasedRead: an erased field is projected"
   if f.cls == .irr || c == .irr then return { cls := .irr }
-  -- under L1 a leaf is never confined (whether read out of a cell, a `@shared` field, or a wrapper)
+  -- under L1 a leaf is never confined (whether read out of a cell, a `@[shared]` field, or a wrapper)
   if c == .imm || c == .leaf then return { cls := c }
   if v.cls != .val then return { v with cls := c, src := none }
-  -- a `@shared` field holds its value as it was stored, and a callee or an extern may have stored
+  -- a `@[shared]` field holds its value as it was stored, and a callee or an extern may have stored
   -- a confined or borrowed-arg-dependent value there (findings 18, 5; pre-proof fix 12): it keeps
   -- both the container's deps and its regions (repair P + fix 12)
   pure { cls := c, deps := v.deps, regs := v.regs, skel := .unknown }
@@ -791,7 +791,7 @@ first caller has open, with no region and no return rule of its own, and shares
 its value, which a caller's `anCall` takes as unconfined. So its result mode is
 `shared` (note 12 §4, B.15, V6): then the return rule below, at its region with
 no parameter, leaves its value confined to no region. As landed any result mode
-was read: a static with a `@borrowed` result could return a value its run
+was read: a static with a `@[borrowed]` result could return a value its run
 confines to its first caller's region. `readBody` gives a body without λs the
 result mode `shared`, so this refuses only programs built otherwise. -/
 def anDef (P : Prog) (fuel : Nat) (params : Array Param) (res : ResultMode) (rc : Cls) (rs : Skel)

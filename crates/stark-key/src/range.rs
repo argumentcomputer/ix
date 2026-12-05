@@ -20,13 +20,17 @@ type AiurProof = multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>;
 pub const RANGE_STATEMENT_TAG: u8 = 0x52;
 
 /// The batch preamble as the in-circuit stream readers expect it: the
-/// headers vector, then the messages vector — the prefix of the batch's
-/// own wire encoding.
+/// headers vector, then the messages vector, and (under stage-1 pinning) the
+/// claimed values at `z₀` (`pinned`). Hashing these bytes fixes `z₀`, `β`,
+/// `γ`, and every shard's pinned evaluations across range-sum recursion nodes.
 pub fn preamble_bytes(proof: &AiurProof) -> Result<Vec<u8>, String> {
-  encode_to_vec(
-    &proof.preamble,
-    bincode::config::standard().with_little_endian().with_fixed_int_encoding(),
-  )
+  let cfg =
+    bincode::config::standard().with_little_endian().with_fixed_int_encoding();
+  if proof.pinned.is_empty() {
+    encode_to_vec(&proof.preamble, cfg)
+  } else {
+    encode_to_vec((&proof.preamble, &proof.pinned), cfg)
+  }
   .map_err(|e| format!("batch preamble serialization failed: {e}"))
 }
 

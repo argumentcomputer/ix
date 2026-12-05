@@ -948,8 +948,111 @@ module StarkVerifier {
       }
     }
 
+  fn assert_pinning_point_ok_loop(z0: ProofDeserialize::Ext, unshifted: ProofDeserialize::Ext,
+        log_degrees: Lists::List<UInt8::U8>, log_blowup: Field) -> Field {
+      match (*(log_degrees)) {
+        Lists::Node::Nil => {  1 } ,
+        Lists::Node::Cons(ld, rest) => {
+          let k = UInt8::to_field(ld);
+          assert_eq!(Pcs::eg3_eq(ext_exp_pow2(z0, k), [1, 0, 0]), 0);
+          assert_eq!(Pcs::eg3_eq(ext_exp_pow2(unshifted, k + log_blowup), [1, 0, 0]), 0);
+          assert_pinning_point_ok_loop(z0, unshifted, rest, log_blowup) } ,
+      }
+    }
+
+  inline fn assert_pinning_point_ok(z0: ProofDeserialize::Ext,
+        log_degrees: Lists::List<UInt8::U8>, log_blowup: Field) -> Field {
+      assert_eq!(ext_is_zero(z0), 0);
+      let inv7 = Goldilocks::gl_inv_nonzero(7);
+      let unshifted = Pcs::eg3_mul(z0, [inv7, 0, 0]);
+      assert_pinning_point_ok_loop(z0, unshifted, log_degrees, log_blowup)
+    }
+
+  fn split_ext_n(row: Lists::List<ProofDeserialize::Ext>, n: Field)
+        -> (Lists::List<ProofDeserialize::Ext>, Lists::List<ProofDeserialize::Ext>) {
+      match n {
+        0 => {  ((&(Lists::Node::Nil)), row) } ,
+        _ => {
+          let &Lists::Node::Cons(x, rest) = row;
+          let (pre, suf) = split_ext_n(rest, n - 1);
+          ((&(Lists::Node::Cons(x, pre))), suf) } ,
+      }
+    }
+
+  fn split_shard_pins(acirc: Lists::List<SystemDeserialize::SysCircuit>,
+        aprep: Lists::List<SystemDeserialize::OptIdx>,
+        shard_pins: Lists::List<Lists::List<ProofDeserialize::Ext>>)
+        -> (Lists::List<Lists::List<ProofDeserialize::Ext>>, Lists::List<Lists::List<ProofDeserialize::Ext>>) {
+      match (*(acirc)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(aprep));
+          let Lists::Node::Nil = (*(shard_pins));
+          ((&(Lists::Node::Nil)), (&(Lists::Node::Nil))) } ,
+        Lists::Node::Cons(circ, crest) => {
+          let &Lists::Node::Cons(pi, prest) = aprep;
+          let &Lists::Node::Cons(prow, srest) = shard_pins;
+          let SystemDeserialize::SysCircuit::Mk(_nodes, _nc, _zeros, _md, _lks, _k, mw, pw, _ph, _s2w) = circ;
+          let (fixed_rest, main_rest) = split_shard_pins(crest, prest, srest);
+          match pi {
+            SystemDeserialize::OptIdx::NoIdx => {
+              assert_eq!(Lists::length(prow), mw);
+              (fixed_rest, (&(Lists::Node::Cons(prow, main_rest)))) } ,
+            SystemDeserialize::OptIdx::SomeIdx(_idx) => {
+              let (fp, mp) = split_ext_n(prow, pw);
+              assert_eq!(Lists::length(mp), mw);
+              ((&(Lists::Node::Cons(fp, fixed_rest))), (&(Lists::Node::Cons(mp, main_rest)))) } ,
+          } } ,
+      }
+    }
+
+  fn assert_shard_pins_shape(circuits: Lists::List<SystemDeserialize::SysCircuit>,
+        prep_indices: Lists::List<SystemDeserialize::OptIdx>,
+        active: Lists::List<Field>,
+        shard_pins: Lists::List<Lists::List<ProofDeserialize::Ext>>) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(prep_indices));
+          let Lists::Node::Nil = (*(active));
+          let Lists::Node::Nil = (*(shard_pins));
+          1 } ,
+        Lists::Node::Cons(circ, crest) => {
+          let &Lists::Node::Cons(pi, prest) = prep_indices;
+          let &Lists::Node::Cons(b, arest) = active;
+          assert_eq!(b * (b - 1), 0);
+          match b {
+            0 => {  assert_shard_pins_shape(crest, prest, arest, shard_pins) } ,
+            _ => {
+              let &Lists::Node::Cons(prow, srest) = shard_pins;
+              let SystemDeserialize::SysCircuit::Mk(_nodes, _nc, _zeros, _md, _lks, _k, mw, pw, _ph, _s2w) = circ;
+              let fw = match pi {
+                SystemDeserialize::OptIdx::NoIdx => {  0 } ,
+                SystemDeserialize::OptIdx::SomeIdx(_idx) => {  pw } ,
+              };
+              assert_eq!(Lists::length(prow), fw + mw);
+              assert_shard_pins_shape(crest, prest, arest, srest) } ,
+          } } ,
+      }
+    }
+
+  fn assert_batch_pins_shape(circuits: Lists::List<SystemDeserialize::SysCircuit>,
+        prep_indices: Lists::List<SystemDeserialize::OptIdx>,
+        headers: Lists::List<ProofDeserialize::ShardHeader>,
+        pinned: ProofDeserialize::OpenedRound) -> Field {
+      match (*(headers)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(pinned));
+          1 } ,
+        Lists::Node::Cons(h, hrest) => {
+          let &Lists::Node::Cons(sp, prest) = pinned;
+          let ProofDeserialize::ShardHeader::Mk(active, _cap, _lds, _claims) = h;
+          assert_eq!(assert_shard_pins_shape(circuits, prep_indices, active, sp), 1);
+          assert_batch_pins_shape(circuits, prep_indices, hrest, prest) } ,
+      }
+    }
+
   fn verify_shard(sys: SystemDeserialize::Sys, header: ProofDeserialize::ShardHeader, shard: Field, proof: ProofDeserialize::Proof,
-        input: Bytes::Stream, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext) -> ProofDeserialize::Ext {
+        input: Bytes::Stream, z0: ProofDeserialize::Ext, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext,
+        shard_pins: Lists::List<Lists::List<ProofDeserialize::Ext>>) -> ProofDeserialize::Ext {
       let SystemDeserialize::Sys::Mk(params, _tlimbs, circuits, commit, prep_indices) = sys;
       let SystemDeserialize::SysParams::Mk(log_blowup, cap_height, log_final_poly_len,
                        max_log_arity, num_queries, commit_pow_bits,
@@ -1014,6 +1117,8 @@ module StarkVerifier {
       assert_eq!(assert_same_u8s(h_lds, log_degrees), 1);
       assert_eq!(assert_log_degrees_ok(log_degrees), 1);
       assert_eq!(count_ones(active), Lists::length(log_degrees));
+      assert_eq!(assert_pinning_point_ok(z0, log_degrees, log_blowup), 1);
+      let (fixed_pins, main_pins) = split_shard_pins(acirc, aprep, shard_pins);
       let prep_cap = opt_commit_cap(commit);
       let _prep_match = match commit {
         SystemDeserialize::OptCommit::NoCommit => {
@@ -1029,22 +1134,25 @@ module StarkVerifier {
       let _ood = ood_loop(acirc, aprep, log_degrees, accs, stage1, stage2,
                prep_opt, q_opened, acc0, lch, fch, alpha, zeta);
       assert_eq!(Pcs::pcs_fri_verify(post_zeta_input, stage1, stage2, q_opened, prep_opt, opening,
-        s1c, s2c, qc, prep_cap, aprep, log_degrees, zeta,
+        s1c, s2c, qc, prep_cap, aprep, log_degrees, zeta, z0, main_pins, fixed_pins,
         num_circuits, log_blowup, num_queries, commit_pow_bits,
         query_pow_bits), 1);
       last_acc(accs)
     }
 
-  fn verify_shards(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>, proofs: Lists::List<ProofDeserialize::Proof>, shard: Field,
-        input: Bytes::Stream, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext, acc: ProofDeserialize::Ext) -> ProofDeserialize::Ext {
+  fn verify_shards(sys: SystemDeserialize::Sys, headers: Lists::List<ProofDeserialize::ShardHeader>, proofs: Lists::List<ProofDeserialize::Proof>,
+        pinned: ProofDeserialize::OpenedRound, shard: Field,
+        input: Bytes::Stream, z0: ProofDeserialize::Ext, lch: ProofDeserialize::Ext, fch: ProofDeserialize::Ext, acc: ProofDeserialize::Ext) -> ProofDeserialize::Ext {
       match (*(headers)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(proofs));
+          let Lists::Node::Nil = (*(pinned));
           acc } ,
         Lists::Node::Cons(h, hrest) => {
           let Lists::Node::Cons(p, prest) = (*(proofs));
-          let r = verify_shard(sys, h, shard, p, input, lch, fch);
-          verify_shards(sys, hrest, prest, shard + 1, input, lch, fch, Pcs::eg3_add(acc, r)) } ,
+          let Lists::Node::Cons(sp, sprest) = (*(pinned));
+          let r = verify_shard(sys, h, shard, p, input, z0, lch, fch, sp);
+          verify_shards(sys, hrest, prest, sprest, shard + 1, input, z0, lch, fch, Pcs::eg3_add(acc, r)) } ,
       }
     }
 
@@ -1058,17 +1166,18 @@ module StarkVerifier {
     }
 
   fn verify_batch(sys: SystemDeserialize::Sys, batch: ProofDeserialize::Batch) -> Lists::List<Lists::List<UInt64::U64>> {
-      let ProofDeserialize::Batch::Mk(headers, messages, proofs) = batch;
+      let ProofDeserialize::Batch::Mk(headers, messages, proofs, pinned) = batch;
       assert_eq!(assert_shard_count_ok(Lists::length(headers)), 1);
       assert_eq!(assert_batch_bounds(sys, headers), 1);
       assert_eq!(Lists::length(proofs), Lists::length(headers));
       assert_eq!(assert_closure_pairs(messages, 0, 0), 1);
-      let SystemDeserialize::Sys::Mk(_params, tlimbs, circuits, commit, _prep_indices) = sys;
+      let SystemDeserialize::Sys::Mk(_params, tlimbs, circuits, commit, prep_indices) = sys;
       assert_eq!(assert_closure_widths_ok(circuits, headers, messages), 1);
+      assert_eq!(assert_batch_pins_shape(circuits, prep_indices, headers, pinned), 1);
       let prep_cap = opt_commit_cap(commit);
-      let (lch, fch, input) = Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages);
+      let (z0, lch, fch, input) = Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages, pinned);
       let acc = messages_acc([0, 0, 0], messages, lch, fch);
-      let total = verify_shards(sys, headers, proofs, 0, input, lch, fch, acc);
+      let total = verify_shards(sys, headers, proofs, pinned, 0, input, z0, lch, fch, acc);
       assert_eq!(ext_is_zero(total), 1);
       batch_claims(headers)
     }

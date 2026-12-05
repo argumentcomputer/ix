@@ -349,8 +349,60 @@ def checkManifestAuditCompleteness (label : String) (manifestText : String)
     throw s!"{label}: roots drifted from audit #check pins (audited={audited.size}, roots={roots.size}, duplicates={dupRoots.size}, missing={missing.size}: {missing.toList.take 10}, extra={extra.size}: {extra.toList.take 10})"
   return roots.size
 
-/-- Verify root completeness of both `Ix/Cert/StatementClosureManifest.lean` and
-`Ix/Cert/AiurCompressionClosureManifest.lean` against every imported audit module (IX-51). -/
+/-- Extract every constant name pinned by `#print axioms <Name>` outside comments. -/
+def extractAuditAxiomNames (text : String) : Array String := Id.run do
+  let toks := splitWhitespace (stripLeanCommentsAndStrings text)
+  let mut out : Array String := #[]
+  let mut i := 0
+  while i < toks.size do
+    if toks[i]! == "#print" then
+      if h : i + 2 < toks.size then
+        if toks[i + 1]! == "axioms" then
+          let name := toks[i + 2]
+          if !name.isEmpty then
+            out := out.push name
+          i := i + 3
+        else
+          i := i + 1
+      else
+        i := i + 1
+    else
+      i := i + 1
+  return out
+
+/-- Verify that an axiom-audited closure manifest's `roots` (such as
+`Ix.Cert.Release05.ClosureManifest`) covers every `#print axioms <Name>` constant across its
+imported audit modules with zero duplicates and no untracked imports. -/
+def checkAxiomManifestCompleteness (label : String) (manifestText : String)
+    (audits : Array (String × String)) : Except String (Nat × Nat) := do
+  let trackedMods : Std.HashSet String :=
+    audits.foldl (fun s p => s.insert p.1) {}
+  for imp in extractDirectImports manifestText do
+    if imp != "IxCK.Kernel.Audit.ClosureManifest" &&
+        imp != "IxCK.Kernel.Audit.Axioms" &&
+        !trackedMods.contains imp then
+      throw s!"{label}: imported module '{imp}' is not covered by the manifest-completeness check"
+  let mut audited : Array String := #[]
+  for (_, auditText) in audits do
+    for name in extractAuditAxiomNames auditText do
+      audited := audited.push name
+  if audited.isEmpty then
+    throw s!"{label}: no `#print axioms` constants found in tracked audit module(s)"
+  let roots := extractManifestRoots manifestText
+  let mut rootSet : Std.HashSet String := {}
+  let mut dupRoots : Array String := #[]
+  for r in roots do
+    if rootSet.contains r then
+      dupRoots := dupRoots.push r
+    rootSet := rootSet.insert r
+  let missing := audited.filter (!rootSet.contains ·)
+  if !dupRoots.isEmpty || !missing.isEmpty then
+    throw s!"{label}: roots drifted from audit `#print axioms` pins (audited={audited.size}, roots={roots.size}, duplicates={dupRoots.size}: {dupRoots.toList.take 10}, missing={missing.size}: {missing.toList.take 10})"
+  return (audited.size, roots.size)
+
+/-- Verify root completeness of `Ix/Cert/StatementClosureManifest.lean`,
+`Ix/Cert/AiurCompressionClosureManifest.lean`, and `Ix/Cert/Release05/ClosureManifest.lean`
+against every imported audit module (IX-51). -/
 def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
   let specs : Array (String × FilePath × Array (String × FilePath)) := #[
     ("StatementClosureManifest",
@@ -383,19 +435,201 @@ def checkClosureManifestRoots (cwd : FilePath) : IO (Except String Unit) := do
       IO.println s!"[check-formal:manifests] OK: {label} covers all {count} audited #check constants."
     | .error e =>
       return .error e
+  let axiomSpecs : Array (String × FilePath × Array (String × FilePath)) := #[
+    ("Release05ClosureManifest",
+      "Ix/Cert/Release05/ClosureManifest.lean",
+      #[
+        ("Ix.Cert.Release05.SecurityAudit", "Ix/Cert/Release05/SecurityAudit.lean")
+      ])
+  ]
+  for (label, manifestRel, auditRels) in axiomSpecs do
+    let manifestText ← try IO.FS.readFile (cwd / manifestRel) catch e =>
+      return .error s!"{label}: cannot read {manifestRel}: {e}"
+    let mut audits : Array (String × String) := #[]
+    for (modName, auditRel) in auditRels do
+      let text ← try IO.FS.readFile (cwd / auditRel) catch e =>
+        return .error s!"{label}: cannot read {auditRel}: {e}"
+      audits := audits.push (modName, text)
+    match checkAxiomManifestCompleteness label manifestText audits with
+    | .ok (auditedCount, rootCount) =>
+      IO.println s!"[check-formal:manifests] OK: {label} covers all {auditedCount} audited `#print axioms` constants ({rootCount} total roots)."
+    | .error e =>
+      return .error e
   return .ok ()
 
-/-- The 128-bit `fri-security` gate's cases on the IxVM instance (`ixvmGateInstance`):
-`(label, expectPass, cliArgs)`. The shipped 32-byte BLAKE3 digest is hash-limited at
-127.71 bits (CertiFRI's collision bound `3N²/(2·2^256)`, `collisionBitsFor`): it must
-reach 127 bits and must not reach 128, so a return to a 4-bits-per-byte hash term fails
-the gate. The 128-bit profiles are checked with the 64-byte digest they require, and the
-sub-128-bit parameter sets and the quadratic extension must fail. -/
+/-- Concrete shape ceilings extracted from `abbrev <shapeName> := InnerV6ShapeBounds sys B ...`
+in `Ix/Cert/Release05/SecurityAudit.lean`. -/
+structure ShapeCeiling where
+  maxDeg : Nat
+  maxCircs : Nat
+  maxWidth : Nat
+  maxC : Nat
+  maxZ : Nat
+  maxCoset : Nat
+  maxRows : Nat
+  maxItems : Nat
+  maxLen : Nat
+  deriving BEq, Repr
+
+/-- Repository-relative path to the Release `0.5` security audit module whose concrete shape
+ceilings (`IxVm2p23_64ShShape`, `IxVm2p23_4096ShShape`) are verified against `ixvmGateInstance`. -/
+def release05AuditPath : String := "Ix/Cert/Release05/SecurityAudit.lean"
+
+/-- Parse the 9 concrete numeric ceilings of `abbrev <shapeName> ... := InnerV6ShapeBounds sys B ...`
+directly from `Ix/Cert/Release05/SecurityAudit.lean`. -/
+def parseInnerV6ShapeCeiling (auditText : String) (shapeName : String) :
+    Except String ShapeCeiling := do
+  let toks := splitWhitespace (stripLeanCommentsAndStrings auditText)
+  let mut i := 0
+  while i + 1 < toks.size do
+    if toks[i]! == "abbrev" && toks[i + 1]! == shapeName then
+      let mut j := i + 2
+      while j < toks.size && toks[j]! != "InnerV6ShapeBounds" do
+        j := j + 1
+      if j + 11 ≥ toks.size then
+        throw s!"{shapeName}: truncated InnerV6ShapeBounds arguments"
+      let parseNatAt (k : Nat) : Except String Nat :=
+        let tok := toks[k]!
+        match tok.toNat? with
+        | some n => .ok n
+        | none => .error s!"{shapeName}: expected Nat at token '{tok}'"
+      return {
+        maxDeg := ← parseNatAt (j + 3)
+        maxCircs := ← parseNatAt (j + 4)
+        maxWidth := ← parseNatAt (j + 5)
+        maxC := ← parseNatAt (j + 6)
+        maxZ := ← parseNatAt (j + 7)
+        maxCoset := ← parseNatAt (j + 8)
+        maxRows := ← parseNatAt (j + 9)
+        maxItems := ← parseNatAt (j + 10)
+        maxLen := ← parseNatAt (j + 11)
+      }
+    i := i + 1
+  throw s!"missing `abbrev {shapeName}` in {release05AuditPath}"
+
+private def tensorNumChallenges (count : Nat) : Nat :=
+  if count ≤ 1 then 0 else Nat.log2 (count - 1) + 1
+
+private def quotientChunks (maxDegree : Nat) : Nat :=
+  let n := max maxDegree 2 - 2
+  2 ^ (if n = 0 then 0 else Nat.log2 n + 1)
+
+private def lookupGroups (lookups groupSize : Nat) : Nat :=
+  let gs := max groupSize 1
+  max ((lookups + (gs - 1)) / gs) 1
+
+/-- Verify that a `fri-security` JSON fixture (e.g. `ixvm-2p23.json`) matches the shipped inner
+`v6` FRI parameters and satisfies every concrete shape ceiling (`maxDeg`, `maxCircs`, `maxWidth`,
+`maxC`, `maxZ`, `maxCoset`, `maxRows`, `maxItems`, `maxLen`, and `kCol + kOpen ≤ 26`) for
+`shards` shards (with `claimsPerShard = 64` and `batchMessages = 1024` headroom). -/
+def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : ShapeCeiling)
+    (shards : Nat) (claimsPerShard : Nat := 64) (batchMessages : Nat := 1024) :
+    Except String String := do
+  let j ← Lean.Json.parse jsonText
+  let logBlowup ← j.getObjValAs? Nat "log_blowup"
+  let cap ← j.getObjValAs? Nat "cap"
+  let numQueries ← j.getObjValAs? Nat "num_queries"
+  let queryPow ← j.getObjValAs? Nat "query_pow"
+  let commitPow ← j.getObjValAs? Nat "commit_pow"
+  let maxLogArity ← j.getObjValAs? Nat "max_log_arity"
+  let circuits ← j.getObjValAs? (Array Lean.Json) "circuits"
+  let mut maxHeight := 0
+  let mut maxWidth := 0
+  let mut maxC := 0
+  let mut maxZ := 0
+  let mut rows1 := 0
+  let mut lookupRows1 := 0
+  let mut maxLen := 0
+  for cj in circuits do
+    let h ← cj.getObjValAs? Nat "height"
+    if h > maxHeight then maxHeight := h
+  let maxLogDeg := Nat.log2 maxHeight
+  let d := 2 ^ maxLogDeg
+  for cj in circuits do
+    let mainW ← cj.getObjValAs? Nat "main"
+    let preW ← cj.getObjValAs? Nat "pre"
+    let stage2W ← cj.getObjValAs? Nat "stage2"
+    let height ← cj.getObjValAs? Nat "height"
+    let lookups ← cj.getObjValAs? Nat "lookups"
+    let group ← cj.getObjValAs? Nat "group"
+    let maxDeg ← cj.getObjValAs? Nat "max_degree"
+    let zeros ← cj.getObjValAs? Nat "zeros"
+    let maxLWidth ← cj.getObjValAs? Nat "max_lookup_width"
+    let q := quotientChunks maxDeg
+    let w := max (max mainW stage2W) (max (q * 3) preW)
+    if w > maxWidth then maxWidth := w
+    let cVal := zeros + lookupGroups lookups group * 3
+    if cVal > maxC then maxC := cVal
+    let zVal := max ((max group 1 + 1) * (maxDeg * d)) (d * q + d)
+    if zVal > maxZ then maxZ := zVal
+    rows1 := rows1 + height
+    lookupRows1 := lookupRows1 + height * lookups
+    if maxLWidth > maxLen then maxLen := maxLWidth
+  let numCircs := circuits.size
+  let cosetBound := 8 * numCircs * 2 ^ (maxLogDeg + logBlowup)
+  let rows := shards * rows1
+  let rowItems := shards * claimsPerShard + shards * lookupRows1 + batchMessages
+  let kTensor := tensorNumChallenges maxWidth + tensorNumChallenges (9 * numCircs)
+  let checks : List (String × Bool) := [
+    (s!"log_blowup={logBlowup} == 2", logBlowup == 2),
+    (s!"cap={cap} == 0", cap == 0),
+    (s!"num_queries={numQueries} >= 128", 128 ≤ numQueries),
+    (s!"query_pow={queryPow} == 20", queryPow == 20),
+    (s!"commit_pow={commitPow} == 0", commitPow == 0),
+    (s!"max_log_arity={maxLogArity} == 1", maxLogArity == 1),
+    (s!"maxLogDegree={maxLogDeg} <= {ceiling.maxDeg}", maxLogDeg ≤ ceiling.maxDeg),
+    (s!"circuits={numCircs} <= {ceiling.maxCircs}", numCircs ≤ ceiling.maxCircs),
+    (s!"maxWidth={maxWidth} <= {ceiling.maxWidth}", maxWidth ≤ ceiling.maxWidth),
+    (s!"maxC={maxC} <= {ceiling.maxC}", maxC ≤ ceiling.maxC),
+    (s!"maxZ={maxZ} <= {ceiling.maxZ}", maxZ ≤ ceiling.maxZ),
+    (s!"cosetBound={cosetBound} <= {ceiling.maxCoset}", cosetBound ≤ ceiling.maxCoset),
+    (s!"rows({shards}sh)={rows} <= {ceiling.maxRows}", rows ≤ ceiling.maxRows),
+    (s!"rowItems({shards}sh)={rowItems} <= {ceiling.maxItems}", rowItems ≤ ceiling.maxItems),
+    (s!"maxLen={maxLen} <= {ceiling.maxLen}", maxLen ≤ ceiling.maxLen),
+    (s!"kCol+kOpen={kTensor} <= 26", kTensor ≤ 26)
+  ]
+  let failed := checks.filterMap fun (msg, ok) => if ok then none else some msg
+  if failed.isEmpty then
+    return s!"{label}: deg={maxLogDeg} circs={numCircs} w={maxWidth} C={maxC} Z={maxZ} coset={cosetBound} rows({shards}sh)={rows} items={rowItems} len={maxLen} k={kTensor}<=26"
+  else
+    throw s!"{label}: shape ceiling mismatch ({", ".intercalate failed})"
+
+/-- Verify `Tests/Fixtures/fri-security/ixvm-2p23.json` against BOTH `IxVm2p23_64ShShape` and
+`IxVm2p23_4096ShShape` parsed directly from `Ix/Cert/Release05/SecurityAudit.lean`. -/
+def checkIxvmShapeCeilings (cwd : FilePath) : IO (Except String Unit) := do
+  let auditFile := cwd / release05AuditPath
+  let fixtureFile := cwd / ixvmGateInstance
+  let auditText ← try IO.FS.readFile auditFile catch e =>
+    return .error s!"cannot read {auditFile}: {e}"
+  let fixtureText ← try IO.FS.readFile fixtureFile catch e =>
+    return .error s!"cannot read {fixtureFile}: {e}"
+  for (shapeName, shards) in #[("IxVm2p23_64ShShape", 64), ("IxVm2p23_4096ShShape", 4096)] do
+    let ceiling ← match parseInnerV6ShapeCeiling auditText shapeName with
+      | .ok c => pure c
+      | .error e => return .error e
+    match checkFixtureAgainstCeiling shapeName fixtureText ceiling shards with
+    | .ok summary =>
+      IO.println s!"[check-formal:shapes] OK: {summary}"
+    | .error e =>
+      return .error e
+  return .ok ()
+
+/-- The 128-bit classical & Release `0.5` PQ (`--pq`) `fri-security` gate's cases on the IxVM
+instance (`ixvmGateInstance`): `(label, expectPass, cliArgs)`. The shipped 32-byte BLAKE3 digest
+is hash-limited at 127.71 bits classically (`collisionBitsFor`): it must reach 127 bits and must
+not reach 128, so a return to a 4-bits-per-byte hash term fails the gate. The 128-bit profiles
+are checked with the 64-byte digest they require, sub-128-bit parameter sets and `Fp^2` must fail,
+and the Release `0.5` `--pq` controls verify that shipped 32B `v6` (`Fp^3`) clears `>= 64b`
+QROM-Q1 while honestly failing `100b` QROM-Q1. -/
 def security128GateCases : Array (String × Bool × Array String) :=
   let st := ixvmGateInstance
   let run (ext digest : Nat) (params : String) (bits : Nat) (regime : String) : Array String :=
     #[st, "--extension-degree", toString ext, "--digest-bytes", toString digest,
       "--parameters", params, "--require-min-bits", toString bits, "--regime", regime]
+  let runPq (ext digest : Nat) (params : String) (bits : Nat) (regime : String) : Array String :=
+    #[st, "--extension-degree", toString ext, "--digest-bytes", toString digest,
+      "--parameters", params, "--stage1-pinning", "--pq",
+      "--require-min-bits", toString bits, "--regime", regime]
   #[
     ("IxVM Fp3 v6 default (2,128,0,20), shipped 32B: >= 127b johnson (hash-limited)", true,
       run 3 32 "2,128,0,20" 127 "johnson"),
@@ -418,7 +652,19 @@ def security128GateCases : Array (String × Bool × Array String) :=
     ("NEG: IxVM Fp3 deceptive (4,55,0,0) 64B rejected at 128b proven", false,
       run 3 64 "4,55,0,0" 128 "proven"),
     ("NEG: IxVM Fp3 deceptive (4,55,0,0) 64B rejected at 128b johnson", false,
-      run 3 64 "4,55,0,0" 128 "johnson")
+      run 3 64 "4,55,0,0" 128 "johnson"),
+    ("PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: >= 64b PQ proven-johnson", true,
+      runPq 3 32 "2,128,0,20" 64 "proven-johnson"),
+    ("PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: >= 64b PQ johnson", true,
+      runPq 3 32 "2,128,0,20" 64 "johnson"),
+    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: below 100b PQ proven-johnson", false,
+      runPq 3 32 "2,128,0,20" 100 "proven-johnson"),
+    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), shipped 32B + pinning: below 100b PQ johnson", false,
+      runPq 3 32 "2,128,0,20" 100 "johnson"),
+    ("NEG PQ: IxVM Fp3 v6 default (2,128,0,20), 64B + pinning: Fp3 below 100b PQ johnson", false,
+      runPq 3 64 "2,128,0,20" 100 "johnson"),
+    ("PQ: fri-security --pq-self-test", true,
+      #["--pq-self-test"])
   ]
 
 /-- Construct the full ordered command plan for the formal gate. -/
@@ -683,6 +929,11 @@ def runSecurity128Gate (cwd : FilePath) (sysroot : String)
     IO.eprintln s!"[check-formal:128b] PIN MISMATCH: {e}"
     return 1
   | .ok () => pure ()
+  match ← checkIxvmShapeCeilings cwd with
+  | .error e =>
+    IO.eprintln s!"[check-formal:shapes] CEILING MISMATCH: {e}"
+    return 1
+  | .ok () => pure ()
   let binPath := cwd / ".lake" / "build" / "bin" / "fri-security"
   let useBin ← binPath.pathExists
   let (cmd, baseArgs) :=
@@ -840,6 +1091,31 @@ def selfTest : IO Unit := do
     "import IxCK.Kernel.Audit.ClosureManifest\nimport Foo.Audit\ndef roots : Array Lean.Name := #[\n  ``Foo.bar,\n  ``Foo.baz,\n  ``Foo.stale\n]\n"
   ensure ((checkManifestAuditCompleteness "test-extra" sampleManifestExtra #[("Foo.Audit", sampleAuditOk)]).toOption.isNone)
     "checkManifestAuditCompleteness rejects stale extra root"
+  -- Release 0.5 axiom-manifest completeness unit & negative controls.
+  let sampleAxiomManifest :=
+    "import IxCK.Kernel.Audit.Axioms\nimport IxCK.Kernel.Audit.ClosureManifest\nimport Bar.Audit\ndef roots : Array Lean.Name := #[\n  ``Bar.thm1,\n  ``Bar.thm2,\n  ``Bar.extra\n]\n"
+  let sampleAxiomAuditOk :=
+    "/-- #print axioms Bar.ignored -/\n#print axioms Bar.thm1\n#print axioms Bar.thm2\n"
+  let sampleAxiomAuditMiss := sampleAxiomAuditOk ++ "#print axioms Bar.thm3\n"
+  ensure ((checkAxiomManifestCompleteness "ax-ok" sampleAxiomManifest #[("Bar.Audit", sampleAxiomAuditOk)]).toOption == some (2, 3))
+    "checkAxiomManifestCompleteness accepts superset of audited #print axioms constants"
+  ensure ((checkAxiomManifestCompleteness "ax-miss" sampleAxiomManifest #[("Bar.Audit", sampleAxiomAuditMiss)]).toOption.isNone)
+    "checkAxiomManifestCompleteness rejects missing #print axioms constant"
+  -- Release 0.5 shape-ceiling parser & negative controls.
+  let sampleAuditShape :=
+    "abbrev TinyShape (sys : System Goldilocks Digest) (B : Bounds) : Prop :=\n  InnerV6ShapeBounds sys B 4 2 16 10 256 1024 64 2048 8\n"
+  let sampleFixtureJson :=
+    "{\"cap\":0,\"commit_pow\":0,\"log_blowup\":2,\"max_log_arity\":1,\"num_queries\":128,\"query_pow\":20,\"circuits\":[{\"group\":1,\"height\":16,\"lookups\":2,\"main\":8,\"max_degree\":2,\"max_lookup_width\":8,\"pre\":0,\"stage2\":6,\"zeros\":3}]}"
+  match parseInnerV6ShapeCeiling sampleAuditShape "TinyShape" with
+  | .ok c =>
+    ensure ((checkFixtureAgainstCeiling "tiny-ok" sampleFixtureJson c 1 0 0).toOption.isSome)
+      "checkFixtureAgainstCeiling accepts fixture within ceiling"
+    ensure ((checkFixtureAgainstCeiling "tiny-over-circs" sampleFixtureJson { c with maxCircs := 0 } 1 0 0).toOption.isNone)
+      "checkFixtureAgainstCeiling rejects circuit count exceeding ceiling"
+    let weakFixture := sampleFixtureJson.replace "\"num_queries\":128" "\"num_queries\":100"
+    ensure ((checkFixtureAgainstCeiling "tiny-weak-q" weakFixture c 1 0 0).toOption.isNone)
+      "checkFixtureAgainstCeiling rejects num_queries below 128"
+  | .error e => throw <| IO.userError s!"parseInnerV6ShapeCeiling self-test failed: {e}"
   let repoRoot ← findRepoRoot (← IO.currentDir)
   match ← checkClosureManifestRoots repoRoot with
   | .ok () => pure ()

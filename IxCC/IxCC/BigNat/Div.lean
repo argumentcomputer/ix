@@ -27,7 +27,7 @@ matching Lean's `Nat.div`/`Nat.mod` total semantics (`n / 0 = 0`, `n % 0 = n`).
 
 - Monomorphic, first-order, tail-recursive loops; zero `Nat` literals `≥ 2^63`.
 - Quotient array `q` and working remainder `rem` are allocated once and mutated
-  `@unique` in place; input operands `u`, `v`, `vn` are `@borrowed`.
+  `@[unique]` in place; input operands `u`, `v`, `vn` are `@[borrowed]`.
 
 ## References
 
@@ -43,7 +43,7 @@ namespace IxCC.BigNat
 /-! ### Fast Single-Limb Division (`divMod1`) -/
 
 /-- Top-down single-limb division loop processing limbs `k - 1` down to `0`
-(`@borrowed a`, `@unique q`, erased proof `hrem : rem < d`). -/
+(`@[borrowed] a`, `@[unique] q`, erased proof `hrem : rem < d`). -/
 def divMod1Loop (a : Array UInt64) (d : UInt64) :
     (k : Nat) → (rem : UInt64) → (rem < d) → Array UInt64 → Array UInt64 × UInt64
   | 0, rem, _, q => (normalize q, rem)
@@ -137,7 +137,7 @@ def subMulShiftLoop (rem vn : Array UInt64) (j n k : Nat) (qhat mulCarry : UInt6
 termination_by n - k
 
 /-- Knuth D6 add-back in place: adds `vn[0 .. n-1]` into `rem[j .. j+n]`
-(`@unique rem`, `@borrowed vn`). -/
+(`@[unique] rem`, `@[borrowed] vn`). -/
 def addShiftLoop (rem vn : Array UInt64) (j n k : Nat) (carry : Bool) : Array UInt64 :=
   if _h : k < n then
     let (s, c') := addCarry64 (getLimb rem (j + k)) (getLimb vn k) carry
@@ -248,7 +248,7 @@ def divQuick1 (u v : Array UInt64) : Option (Array UInt64) :=
 
 /-- Total multi-precision Euclidean division returning `(u / v, u % v)`.
 Matches Lean's `Nat.div` / `Nat.mod` on zero divisor: `divMod u 0 = (0, normalize u)`.
-(`@borrowed u`, `@borrowed v`). -/
+(`@[borrowed] u`, `@[borrowed] v`). -/
 def divMod (u v : Array UInt64) : Array UInt64 × Array UInt64 :=
   let u' := normalize u
   let v' := normalize v
@@ -262,7 +262,7 @@ def divMod (u v : Array UInt64) : Array UInt64 × Array UInt64 :=
   else
     divModKnuth u' v'
 
-/-- Multi-precision quotient matching `Nat.div` (`@borrowed u`, `@borrowed v`).
+/-- Multi-precision quotient matching `Nat.div` (`@[borrowed] u`, `@[borrowed] v`).
 Uses O(1) `divQuick1` fast path and skips unnormalizing the discarded remainder. -/
 def div (u v : Array UInt64) : Array UInt64 :=
   let u' := normalize u
@@ -275,7 +275,7 @@ def div (u v : Array UInt64) : Array UInt64 :=
     | some q => q
     | none => normalize (divModKnuthRaw u' v').1
 
-/-- Multi-precision remainder matching `Nat.mod` (`@borrowed u`, `@borrowed v`). -/
+/-- Multi-precision remainder matching `Nat.mod` (`@[borrowed] u`, `@[borrowed] v`). -/
 @[inline] def mod (u v : Array UInt64) : Array UInt64 :=
   (divMod u v).2
 

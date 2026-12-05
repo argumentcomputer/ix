@@ -115,7 +115,7 @@ private def buildMixedFun : Fir.Fun :=
       none
     contracts := [.many, .once] }
 
-/-- `sumL (@borrowed xs : List Nat) (acc : Nat)`: `xs` carries `.borrowed`,
+/-- `sumL (@[borrowed] xs : List Nat) (acc : Nat)`: `xs` carries `.borrowed`,
 `acc` is unannotated `.many` scalar `Nat` threaded through a recursive join point. -/
 private def sumBorrowedScalarFun : Fir.Fun :=
   { key := .const 951 []
@@ -133,7 +133,7 @@ private def sumBorrowedScalarFun : Fir.Fun :=
     result := .borrowed
     contracts := [.borrowed, .many] }
 
-/-- `choose (b : Bool) (@unique xs : List Nat) (@unique ys : List Nat)`: `b` is unannotated
+/-- `choose (b : Bool) (@[unique] xs : List Nat) (@[unique] ys : List Nat)`: `b` is unannotated
 `.many` scalar `Bool`, `xs` and `ys` carry `.unique`. -/
 private def chooseBoolUniqueFun : Fir.Fun :=
   { key := .const 952 []
@@ -145,7 +145,7 @@ private def chooseBoolUniqueFun : Fir.Fun :=
     result := .unique
     contracts := [.many, .unique, .unique] }
 
-/-- `headOr (@once xs : List Nat) (dflt : Nat)`: `xs` carries `.once`,
+/-- `headOr (@[once] xs : List Nat) (dflt : Nat)`: `xs` carries `.once`,
 `dflt` is unannotated `.many` used affinely. -/
 private def affHeadDefaultFun : Fir.Fun :=
   { key := .const 953 []

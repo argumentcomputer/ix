@@ -12,7 +12,7 @@ is interpreted, as `Findings.lean` was. Jobs go through `run.sh MT-dt-*`, capped
   - `E`, two field-less constructors (imm);
   - `L` = List Nat, `LF` = List (Nat → Nat) (val, two constructors);
   - `B`, one inherited `L` field;
-  - `S`, one `@shared` `L` field;
+  - `S`, one `@[shared]` `L` field;
   - `K`, an erased `L` field and a `Nat` field;
   - `P`, two `Nat` fields;
   - `W`, a one-field wrapper of `Nat` (leaf);

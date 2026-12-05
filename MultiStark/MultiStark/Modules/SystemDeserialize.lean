@@ -321,11 +321,13 @@ module SystemDeserialize {
       let (p4, l4, j4) = read_vk_u16_limb(j3);
       let (p5, l5, j5) = read_vk_u16_limb(j4);
       let (p6, l6, j6) = read_vk_u16_limb(j5);
+      let (p7, l7, j7) = read_vk_u16_limb(j6);
+      assert_eq!(p7, 1, "vk: stage-1 pinning is required");
       (SysParams::Mk(p0, p1, p2, p3, p4, p5, p6),
        (&(Lists::Node::Cons(l0, (&(Lists::Node::Cons(l1, (&(Lists::Node::Cons(l2,
        (&(Lists::Node::Cons(l3, (&(Lists::Node::Cons(l4, (&(Lists::Node::Cons(l5,
-       (&(Lists::Node::Cons(l6, (&(Lists::Node::Nil))))))))))))))))))))))),
-       j6)
+       (&(Lists::Node::Cons(l6, (&(Lists::Node::Cons(l7, (&(Lists::Node::Nil)))))))))))))))))))))))))),
+       j7)
     }
 
   inline fn read_system(i: Bytes::Stream) -> (Sys, Bytes::Stream) {

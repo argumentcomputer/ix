@@ -208,7 +208,7 @@ theorem OwnTreeFull_of_sameLoc {P : Prog} {h : Heap} {v₁ v₂ : Val}
 /-! ## 1. Bridge 1 (`var_bridge`) & Bridge 2 (`proj_bridge`) -/
 
 /-- **Bridge 1 (`var_bridge`)**: simulates `ATerm.var` (`readVar` + class cast `c`) against
-`live b.val >>= fun _ => conform c b.val`, handling both active and spent `@once` bindings. -/
+`live b.val >>= fun _ => conform c b.val`, handling both active and spent `@[once]` bindings. -/
 theorem var_bridge {P : Prog} {ext : ExternOracle} {B : Nat} {st : St}
     {Frame NoKill NoSpend Scope : Nat → Prop}
     {env : List Bnd} {aenv : List ABnd} {σ σ₁ : AState} {I : Interp}
@@ -430,7 +430,7 @@ theorem var_bridge {P : Prog} {ext : ExternOracle} {B : Nat} {st : St}
         rcases hreach' l hr with hge | hr₁
         · exact Or.inl hge
         · exact Or.inr ⟨b, hbi, hr₁⟩
-  · -- Spent `@once` binding (`¬ ActiveVal σ (effVal ab)` with `ValidDeps σ (effVal ab).deps`)
+  · -- Spent `@[once]` binding (`¬ ActiveVal σ (effVal ab)` with `ValidDeps σ (effVal ab).deps`)
     have his : IsOnceSrc σ (effVal ab) :=
       Classical.byContradiction fun hnot => hact ⟨hvd, fun h => absurd h hnot⟩
     have hsp : SpentOnceSafe st.heap b.val := hvB.2.2.2.1 hvd his
@@ -4818,7 +4818,7 @@ private theorem caseField_basic {P : Prog} {k : CaseInfo} {fields : Array Field}
                     fun h => absurd h hnat, fun _ => ⟨herF.symm, fun h => absurd h hmodeNe⟩⟩
 
 /-- **Bridge 8 (`select_caseAltArgs_bridge`)**: simulates `Eval.select P k mv` against
-`ModeOk.caseAltArgs P k av_mv consuming cidx ca`, handling both active and spent `@once`
+`ModeOk.caseAltArgs P k av_mv consuming cidx ca`, handling both active and spent `@[once]`
 scrutinees across all 4 `select_spec` branches (`Nat`, all-`irr`, `wrapperCase`, `.ctor`),
 producing exact erased-flag parity and `ArgListOk` for the alternative's field arguments. -/
 theorem select_caseAltArgs_bridge {P : Prog} {ext : ExternOracle} {B : Nat}

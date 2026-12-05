@@ -7,4 +7,4 @@ from probe `N07LinearIntoTwoBranches`. Written for IxCC (Apache-2.0 OR MIT). The
 pinned ix rejects it; its verdict is recorded in `fixtures/ownership/verdicts.json`.
 -/
 
-def pickOne (b : Bool) (@once x : Nat) : Nat := if b then x else 0
+def pickOne (b : Bool) (@[once] x : Nat) : Nat := if b then x else 0

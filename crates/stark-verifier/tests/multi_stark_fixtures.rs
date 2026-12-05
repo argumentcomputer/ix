@@ -177,6 +177,14 @@ fn wire_verify_system(
   assert_eq!(c.read_u16_le()?, expected_fp.num_queries);
   assert_eq!(c.read_u16_le()?, expected_fp.commit_proof_of_work_bits);
   assert_eq!(c.read_u16_le()?, expected_fp.query_proof_of_work_bits);
+  assert_eq!(
+    c.read_u16_le()?,
+    usize::from(
+      <GoldilocksBlake3V6Config as multi_stark::config::ProofConfig>::stage_1_pinning(
+        &expected_system.config
+      )
+    )
+  );
 
   let circuit_count = c.read_u16_le()?;
   assert_eq!(circuit_count, expected_system.circuits.len());
@@ -449,6 +457,21 @@ fn wire_verify_batch_proof(
     assert_opened_round_eq(&s2_opened, &exp_p.stage_2_opened_values);
   }
 
+  if !expected.pinned.is_empty() {
+    let pinned = c.read_vec(|cur| {
+      cur.read_vec(|cur2| cur2.read_vec(WireCursor::read_ef))
+    })?;
+    assert_eq!(pinned.len(), expected.pinned.len());
+    for (got_shard, exp_shard) in pinned.iter().zip(&expected.pinned) {
+      assert_eq!(got_shard.len(), exp_shard.len());
+      for (got_row, exp_row) in got_shard.iter().zip(exp_shard) {
+        let exp_triples: Vec<[u64; 3]> =
+          exp_row.iter().copied().map(ef_to_triple).collect();
+        assert_eq!(got_row, &exp_triples);
+      }
+    }
+  }
+
   c.ensure_eof()?;
   Ok(())
 }
@@ -595,7 +618,10 @@ fn two_circuit_system_ordered(
   };
 
   let circuits = if prep_first { vec![c1, c0] } else { vec![c0, c1] };
-  System::new(GoldilocksBlake3V6Config::new(cp, fp), circuits)
+  System::new(
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    circuits,
+  )
 }
 
 fn c0_trace() -> RowMajorMatrix<Val> {
@@ -873,7 +899,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   let sel = Expr::main(2);
   let one = Expr::constant(Val::ONE);
   let (sys_np, pk_np) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     vec![CircuitInputs {
       main_width: 3,
       constraints: vec![
@@ -950,7 +976,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   let sel_low = Expr::main(2);
   let one_low = Expr::constant(Val::ONE);
   let (sys_low, pk_low) = System::new(
-    GoldilocksBlake3V6Config::new(cp_low, fp_low),
+    GoldilocksBlake3V6Config::new(cp_low, fp_low).with_stage_1_pinning(true),
     vec![CircuitInputs {
       main_width: 3,
       constraints: vec![
@@ -1021,7 +1047,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   let memseg = Expr::constant(Val::from_u64(16));
   let width_one = Expr::constant(Val::ONE);
   let (sys_ms, pk_ms) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     vec![CircuitInputs {
       main_width: 3,
       constraints: vec![

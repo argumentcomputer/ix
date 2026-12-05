@@ -727,9 +727,9 @@ def mapWithKeyAux {α β : Type} (f : Nat → α → β) : Nat → Nat → Src.N
   | k, w, .node v z o =>
     .node (v.map (f k)) (mapWithKeyAux f k (2 * w) z) (mapWithKeyAux f (k + w) (2 * w) o)
 
-/-! ## Track A4: Interprocedural `@unique` inference and FBIP `reset`/`reuse` placement -/
+/-! ## Track A4: Interprocedural `@[unique]` inference and FBIP `reset`/`reuse` placement -/
 
-/-- Clear param `idx`'s `@unique` flag for function `f` in `uniqs`. -/
+/-- Clear param `idx`'s `@[unique]` flag for function `f` in `uniqs`. -/
 def clearParamUniq (uniqs : UniqSigs) (f idx : Nat) : UniqSigs × Bool :=
   match uniqs.get? f with
   | none => (uniqs, false)
@@ -745,7 +745,7 @@ def clearRetUniq (uniqs : UniqSigs) (f : Nat) : UniqSigs × Bool :=
   | some (us, retU) =>
     if retU then (uniqs.insert f (us, false), true) else (uniqs, false)
 
-/-- Check call/tcall arguments against callee `g`'s `@unique` parameter mask, clearing any
+/-- Check call/tcall arguments against callee `g`'s `@[unique]` parameter mask, clearing any
 position that is not guaranteed uniquely moved (or immediate). Returns `(uniqs', changed, uniqVarsAfter)`. -/
 def checkCallArgsUniq (borrows : BorrowSigs) (g : FunId) (imm uniq : VSet)
     (keepAlive : VSet) (args : List Arg) (st : UniqSigs × Bool) : UniqSigs × Bool × VSet :=
@@ -771,7 +771,7 @@ def checkCallArgsUniq (borrows : BorrowSigs) (g : FunId) (imm uniq : VSet)
   (st'.1, st'.2, uniq')
 
 mutual
-/-- One pass over annotated `ACode` refining `uniqs` (`@unique` params and `retUnique`). -/
+/-- One pass over annotated `ACode` refining `uniqs` (`@[unique]` params and `retUnique`). -/
 def refineUniqCode (borrows : BorrowSigs) (f : FunId) (imm uniq : VSet)
     (st : UniqSigs × Bool) : ACode → UniqSigs × Bool
   | .bind x r k liveK =>
@@ -868,8 +868,8 @@ def uniqFixLoop (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap
     let (uniqs', changed) := refineUniqPass F borrows annotated uniqs
     if changed then uniqFixLoop F borrows annotated fuel uniqs' else uniqs'
 
-/-- Total fuel-bounded interprocedural `@unique` parameter and return uniqueness inference.
-Exported functions never assume `@unique` parameters; `@borrowed` parameters are never `@unique`. -/
+/-- Total fuel-bounded interprocedural `@[unique]` parameter and return uniqueness inference.
+Exported functions never assume `@[unique]` parameters; `@[borrowed]` parameters are never `@[unique]`. -/
 def inferUniqs (F : Fir.Program) (borrows : BorrowSigs) (annotated : Src.NatMap ACode) : UniqSigs :=
   let expSet := VSet.ofVars F.exports
   let init : UniqSigs := (List.range F.size).foldl (fun m f =>
@@ -1336,7 +1336,7 @@ end
 def sinkResets (c : Code) : Code :=
   (sinkResetsAux c (slotBound c)).1
 
-/-- Place `inc`/`dec`, `@borrowed`, `reset`/`reuse`/`dropSlot`, and static `@unique` on one body. -/
+/-- Place `inc`/`dec`, `@[borrowed]`, `reset`/`reuse`/`dropSlot`, and static `@[unique]` on one body. -/
 def liveBodyFull (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : BorrowSigs) (uniqs : UniqSigs)
     (selfBorrows selfUniqs : List Bool) (params : List Var) (ab : ACode) (lb : VSet) : Code :=
   let owned := VSet.ofVars (Ctx.entryOwned params selfBorrows)
@@ -1347,8 +1347,8 @@ def liveBodyFull (ctors : List Lam.CtorInfo) (known : Lam.Known) (borrows : Borr
   let uniq' := VSet.inter uniq owned'
   sinkResets (actionPrefix (decs dead) (placeFbip ctors known borrows uniqs .leaf owned' .leaf pbrw uniq' [] 0 ab).1)
 
-/-- Full Track A3+A4 ownership producer: liveness + interprocedural `@borrowed` + interprocedural
-`@unique` + FBIP `reset`/`reuse` placement. -/
+/-- Full Track A3+A4 ownership producer: liveness + interprocedural `@[borrowed]` + interprocedural
+`@[unique]` + FBIP `reset`/`reuse` placement. -/
 def liveMapFull (F : Fir.Program) : Src.NatMap Code × BorrowSigs × UniqSigs :=
   let borrows := inferBorrows F
   let annotatedPairs : Src.NatMap (ACode × VSet) := F.funs.map fun fd => annotate .leaf fd.body

@@ -31,7 +31,7 @@ use aiur::{
   trace::{
     TraceArtifact, TracePlan,
     stark::{
-      Backend, BatchProof, Parameters, Proof, VerifyingKey, ZkBackend, ZkProof,
+      Backend, BatchProof, Parameters, VerifyingKey, ZkBackend, ZkProof,
     },
   },
 };
@@ -51,13 +51,13 @@ pub use aiur_shrinker::{
   AiurEntrypoint, AiurKeyPolicy, AiurKeys, AiurPackages, AiurPin, AiurPins,
   AiurProveConfig, AiurShrinkEnvelope, AiurShrinkHeader, AiurShrinkOutput,
   AiurShrinkVerifyReport, AiurShrinkerOptions, AiurStarkShrinker,
-  AiurStarkShrinkerVerifier, AiurVkPreimage, Hop1Layout, Hop1Pin, InnerProof,
-  MAX_AIUR_HOPS, PIN_UPDATE_COMMAND, PINNED_HOPS, PINNED_LOWERING,
-  WideExportTool, admitted_aiur_profile, aiur_profile_name,
+  AiurStarkShrinkerVerifier, AiurVkPreimage, DerivedAiurV6Key, Hop1Layout,
+  Hop1Pin, InnerProof, MAX_AIUR_HOPS, PIN_UPDATE_COMMAND, PINNED_HOPS,
+  PINNED_LOWERING, WideExportTool, admitted_aiur_profile, aiur_profile_name,
   compute_aiur_shrinker_vk_digest, default_wide_capacities_log,
-  derive_aiur_pins, derive_hop1_pin, peek_aiur_header, read_package,
-  shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
-  verify_aiur_with_package,
+  derive_aiur_pins, derive_aiur_v6_key_with_package, derive_hop1_pin,
+  peek_aiur_header, read_package, shrink_aiur_1hop_with_package,
+  shrink_aiur_2hop_with_packages, verify_aiur_with_package,
 };
 pub use envelope::{
   AIUR_WIDE_ENVELOPE_VERSION, AiurLowering, COMPACT_PARAMS,
@@ -271,7 +271,7 @@ impl<'p, 'a> ShrinkerBackend<'p, 'a> {
     let zero_args = [Val::from_u64(0); 16];
     match mode {
       ShrinkMode::Stark128 => {
-        let backend = Backend::new_on_device(plan, params, device)?;
+        let backend = Backend::new_pinned_on_device(plan, params, device)?;
         let claim = backend.claim(ENTRYPOINT, &zero_args, &[])?;
         let entry_call_channel = claim[0].as_canonical_u64();
         let entry_function_index = claim[1].as_canonical_u64();
@@ -327,13 +327,16 @@ impl<'p, 'a> ShrinkerBackend<'p, 'a> {
     match self {
       Self::Transparent(backend) => {
         // Generate only stage-1 main traces, immediately drop the execution
-        // record, and prove via streaming lazy lookups to keep peak RAM low
-        // even when shrinking multi-megabyte aggregate root proofs.
+        // record, and prove a 1-shard Stage-1 pinned `BatchProof` (zero
+        // `MEMSEG` boundary messages, `stage_1_pinning = 1`).
         let traces = backend.generate_stage_1(&record, ENTRYPOINT, args)?;
         drop(record);
-        let proof = backend.prove_streaming(ENTRYPOINT, args, &[], traces)?;
-        backend.verify(ENTRYPOINT, args, &[], &proof)?;
-        proof.to_bytes().map_err(|e| format!("v6 proof encode failed: {e}"))
+        let batch =
+          backend.prove_one_shard_pinned_streaming(ENTRYPOINT, args, &[], traces)?;
+        backend.verify_one_shard_pinned(ENTRYPOINT, args, &[], &batch)?;
+        batch
+          .to_bytes()
+          .map_err(|e| format!("v6 pinned proof encode failed: {e}"))
       },
       Self::Zk(backend) => {
         let traces = backend.generate_stage_1(&record, ENTRYPOINT, args)?;
@@ -352,15 +355,15 @@ impl<'p, 'a> ShrinkerBackend<'p, 'a> {
   ) -> Result<(), String> {
     match self {
       Self::Transparent(backend) => {
-        let proof = Proof::from_bytes(proof_bytes)
-          .map_err(|e| format!("v6 proof decode failed: {e}"))?;
-        let canonical = proof
+        let batch = BatchProof::from_bytes(proof_bytes)
+          .map_err(|e| format!("v6 pinned proof decode failed: {e}"))?;
+        let canonical = batch
           .to_bytes()
-          .map_err(|e| format!("v6 proof re-encode failed: {e}"))?;
+          .map_err(|e| format!("v6 pinned proof re-encode failed: {e}"))?;
         if canonical != proof_bytes {
-          return Err("noncanonical or trailing v6 proof bytes".into());
+          return Err("noncanonical or trailing v6 pinned proof bytes".into());
         }
-        backend.verify(ENTRYPOINT, args, &[], &proof)
+        backend.verify_one_shard_pinned(ENTRYPOINT, args, &[], &batch)
       },
       Self::Zk(backend) => {
         let proof = ZkProof::from_bytes(proof_bytes)
@@ -448,6 +451,41 @@ impl<'p, 'a> StarkShrinker<'p, 'a> {
 
   pub const fn vk_digest(&self) -> &[u8; 32] {
     &self.vk_digest
+  }
+
+  /// Export the outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+  /// verifying key in canonical `stark-key` wire format for pure-Lean
+  /// verification (`CertiFri.Stark.Profile.verifyBytesPinned`).
+  pub fn outer_vk_bytes(&self) -> Result<Vec<u8>, String> {
+    match &self.backend {
+      ShrinkerBackend::Transparent(backend) => {
+        backend.pinned_verifying_key_bytes()
+      },
+      ShrinkerBackend::Zk(_) => Err(
+        "v6-zk outer verifying key is not covered by transparent stark-key wire format"
+          .into(),
+      ),
+    }
+  }
+
+  /// Materialize the canonical bincode `Vec<Vec<Val>>` claims bytes expected
+  /// by the outer transparent STARK system for `(inner_vk_digest, claim_digest)`.
+  pub fn expected_claims_bytes(
+    &self,
+    inner_vk_digest: &[u8; 32],
+    claim_digest: &[u8; 32],
+  ) -> Result<Vec<u8>, String> {
+    let args = public_args(inner_vk_digest, claim_digest);
+    match &self.backend {
+      ShrinkerBackend::Transparent(backend) => {
+        let claim = backend.claim(ENTRYPOINT, &args, &[])?;
+        Ok(stark_verifier::claims_bytes(&[claim]))
+      },
+      ShrinkerBackend::Zk(_) => Err(
+        "v6-zk outer claims are not covered by transparent pure-Lean verifier"
+          .into(),
+      ),
+    }
   }
 
   /// Shrink a valid Protocol `v6` (`Fp^3`) inner proof into a self-verified
@@ -568,6 +606,41 @@ impl<'p, 'a> StarkShrinkerVerifier<'p, 'a> {
 
   pub const fn vk_digest(&self) -> &[u8; 32] {
     &self.vk_digest
+  }
+
+  /// Export the outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+  /// verifying key in canonical `stark-key` wire format for pure-Lean
+  /// verification (`CertiFri.Stark.Profile.verifyBytesPinned`).
+  pub fn outer_vk_bytes(&self) -> Result<Vec<u8>, String> {
+    match &self.backend {
+      ShrinkerBackend::Transparent(backend) => {
+        backend.pinned_verifying_key_bytes()
+      },
+      ShrinkerBackend::Zk(_) => Err(
+        "v6-zk outer verifying key is not covered by transparent stark-key wire format"
+          .into(),
+      ),
+    }
+  }
+
+  /// Materialize the canonical bincode `Vec<Vec<Val>>` claims bytes expected
+  /// by the outer transparent STARK system for `(inner_vk_digest, claim_digest)`.
+  pub fn expected_claims_bytes(
+    &self,
+    inner_vk_digest: &[u8; 32],
+    claim_digest: &[u8; 32],
+  ) -> Result<Vec<u8>, String> {
+    let args = public_args(inner_vk_digest, claim_digest);
+    match &self.backend {
+      ShrinkerBackend::Transparent(backend) => {
+        let claim = backend.claim(ENTRYPOINT, &args, &[])?;
+        Ok(stark_verifier::claims_bytes(&[claim]))
+      },
+      ShrinkerBackend::Zk(_) => Err(
+        "v6-zk outer claims are not covered by transparent pure-Lean verifier"
+          .into(),
+      ),
+    }
   }
 
   /// Verify an envelope against this verifier's key, the caller's inner-key
@@ -715,6 +788,47 @@ pub fn verify_v1_pinned(
   )
 }
 
+/// Trusted outer verifying key and expected claims derived from a pinned
+/// `CompiledVerifier` for pure-Lean verification of a transparent `--stark-128`
+/// `IXSTARK6\0` v1 envelope via `CertiFri.Stark.Profile.verifyBytesPinned`.
+///
+/// No STARK proof verification is performed when building this struct.
+#[derive(Clone, Debug)]
+pub struct DerivedV1V6Key {
+  pub outer_vk_bytes: Vec<u8>,
+  pub expected_claims_bytes: Vec<u8>,
+  pub shrinker_vk_digest: [u8; 32],
+}
+
+/// Derive the trusted outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+/// verifying key and expected claims for a v1 `IXSTARK6\0` envelope without
+/// running Rust STARK verification.
+pub fn derive_v1_v6_key(
+  compiled: &CompiledVerifier,
+  envelope_bytes: &[u8],
+  expected_inner_vk_digest: &[u8; 32],
+  expected_claim_digest: &[u8; 32],
+) -> Result<DerivedV1V6Key, String> {
+  let header = peek_header(envelope_bytes)?;
+  if header.mode != ShrinkMode::Stark128 {
+    return Err(format!(
+      "derive_v1_v6_key requires transparent --stark-128 (got {})",
+      header.mode.cli_flag()
+    ));
+  }
+  let (mode, params) = admitted_v1_profile(&header, &V1_PROFILES)?;
+  let plan = compiled.trace_plan()?;
+  let verifier = StarkShrinkerVerifier::new(&plan, mode, params)?;
+  let outer_vk_bytes = verifier.outer_vk_bytes()?;
+  let expected_claims_bytes = verifier
+    .expected_claims_bytes(expected_inner_vk_digest, expected_claim_digest)?;
+  Ok(DerivedV1V6Key {
+    outer_vk_bytes,
+    expected_claims_bytes,
+    shrinker_vk_digest: *verifier.vk_digest(),
+  })
+}
+
 /// One-shot convenience API: verify a v1 `IXSTARK6\0` envelope with the
 /// compiled verifier package at `package_path`, which must hash to
 /// `expected_package_digest` (as the FFI entry requires), against the caller's
@@ -773,8 +887,10 @@ mod tests {
       )],
       ..Default::default()
     }];
-    let (system, pk) =
-      System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+    let (system, pk) = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
     let claims =
       vec![vec![Val::ONE, Val::ZERO, Val::from_u64(3), Val::from_u64(9)]];
     let witness = SystemWitness::from_stage_1(

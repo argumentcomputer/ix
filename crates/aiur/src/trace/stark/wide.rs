@@ -22,7 +22,7 @@ use super::{
 };
 use crate::trace::FunctionCircuit;
 use multi_stark::{
-  batch::ShardInput,
+  batch::{BatchPreamble, ShardInput},
   config::ProofConfig,
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
@@ -490,7 +490,13 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     let device = Some(rust.device);
     #[cfg(not(feature = "cuda"))]
     let device = None;
-    let (system, key) = build_system(inputs, &names, rust.parameters, device)?;
+    let (system, key) = build_system(
+      inputs,
+      &names,
+      rust.parameters,
+      device,
+      rust.system.config.stage_1_pinning(),
+    )?;
     let lookup_plans = system
       .circuits
       .iter()
@@ -1141,9 +1147,47 @@ impl WideOuterConfig {
 }
 
 /// Standalone outer proof produced by [`WideOuterBackend`].
+///
+/// Transparent Protocol `v6` proofs are 1-shard Stage-1 pinned `BatchProof`s
+/// (`stage_1_pinning = 1`, zero `MEMSEG` boundary messages), directly
+/// verifiable by pure-Lean `CertiFri.Stark.Profile.verifyBytesPinned`.
+/// Hiding `v6-zk` proofs remain unpinned single `ZkProof`s (out of Release 0.5
+/// formal scope).
+#[allow(clippy::large_enum_variant)]
 pub enum WideOuterProof {
-  Transparent(Proof),
+  Transparent(BatchProof),
   Zk(ZkProof),
+}
+
+fn prove_one_shard_pinned(
+  system: &System<GoldilocksBlake3V6Config>,
+  key: &ProverKey<GoldilocksBlake3V6Config>,
+  claims: &[&[Val]],
+  stage1: multi_stark::prover::Stage1<GoldilocksBlake3V6Config>,
+) -> Result<BatchProof, String> {
+  let header = stage1.header(claims);
+  let preamble = BatchPreamble { headers: vec![header], messages: Vec::new() };
+  let pinning = system.pinning_transcript(&preamble);
+  let retained = [Some(stage1)];
+  let pins = system
+    .batch_pins(
+      key,
+      &preamble,
+      pinning.point(),
+      &retained,
+      |_| -> Result<multi_stark::witness::PreparedWitness<Val>, String> {
+        unreachable!("shard 0 is retained")
+      },
+    )
+    .map_err(|e| format!("v6 pinned batch_pins failed: {e}"))?;
+  let transcript = pinning.absorb(pins.values());
+  let [Some(stage1)] = retained else {
+    unreachable!("shard 0 is retained")
+  };
+  let proof = system
+    .prove_batch_shard(key, stage1, claims, &transcript, &pins, 0)
+    .map_err(|e| format!("v6 pinned prove_batch_shard failed: {e:?}"))?;
+  Ok(BatchProof { preamble, proofs: vec![proof], pinned: pins.into_values() })
 }
 
 /// Pad a `Kind::Map` preprocessed matrix to `target_rows` by repeating valid
@@ -1266,7 +1310,8 @@ impl WideOuterSystem {
         config.fri,
         FriBatching::Tensor,
         device,
-      );
+      )
+      .with_stage_1_pinning(true);
       let (mut system, key) = System::new(sc, inputs);
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
@@ -1330,11 +1375,11 @@ impl WideOuterSystem {
         let key =
           key.as_ref().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
-        let proof = system.prove_committed(key, &[claim], stage1);
+        let batch = prove_one_shard_pinned(system, key, &[claim], stage1)?;
         system
-          .verify(claim, &proof)
-          .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
-        Ok(WideOuterProof::Transparent(proof))
+          .verify_one_shard(&[claim], &batch)
+          .map_err(|e| format!("v6 pinned outer STARK self-verify failed: {e:?}"))?;
+        Ok(WideOuterProof::Transparent(batch))
       },
       Self::Zk { system, key } => {
         let key =
@@ -1359,14 +1404,14 @@ impl WideOuterSystem {
         let key =
           key.take().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
-        let proof = system.prove_committed(&key, &[claim], stage1);
+        let batch = prove_one_shard_pinned(system, &key, &[claim], stage1)?;
         drop(key);
         #[cfg(feature = "cuda")]
         multi_stark::cuda::release_device_memory();
         system
-          .verify(claim, &proof)
-          .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
-        Ok(WideOuterProof::Transparent(proof))
+          .verify_one_shard(&[claim], &batch)
+          .map_err(|e| format!("v6 pinned outer STARK self-verify failed: {e:?}"))?;
+        Ok(WideOuterProof::Transparent(batch))
       },
       Self::Zk { system, key } => {
         let key =
@@ -1392,7 +1437,18 @@ impl WideOuterSystem {
     max_htensor_volume: u128,
   ) -> Result<(), String> {
     match (self, proof) {
-      (Self::Transparent { system, .. }, WideOuterProof::Transparent(p)) => {
+      (Self::Transparent { system, .. }, WideOuterProof::Transparent(batch)) => {
+        if batch.proofs.len() != 1
+          || batch.preamble.headers.len() != 1
+          || !batch.preamble.messages.is_empty()
+          || batch.pinned.len() != 1
+        {
+          return Err(
+            "v6 pinned outer proof must have 1 shard, 1 pin table, and no messages"
+              .into(),
+          );
+        }
+        let p = &batch.proofs[0];
         stark_key::security::check_shard_htensor_cap(
           system,
           &p.active,
@@ -1401,8 +1457,8 @@ impl WideOuterSystem {
           max_htensor_volume,
         )?;
         system
-          .verify(claim, p)
-          .map_err(|e| format!("v6 outer STARK verification failed: {e:?}"))
+          .verify_one_shard(&[claim], batch)
+          .map_err(|e| format!("v6 pinned outer STARK verification failed: {e:?}"))
       },
       (Self::Zk { system, .. }, WideOuterProof::Zk(p)) => {
         stark_key::security::check_shard_htensor_cap(
@@ -1842,6 +1898,26 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     self.system.circuits().len()
   }
 
+  /// Export the outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+  /// verifying key in canonical `stark-key` wire format for pure-Lean
+  /// verification (`CertiFri.Stark.Profile.verifyBytesPinned`).
+  pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
+    match &self.system {
+      WideOuterSystem::Transparent { system, .. } => {
+        stark_key::try_to_bytes_named(
+          system,
+          self.config.commitment,
+          self.config.fri,
+          Some(&self.names),
+        )
+      },
+      WideOuterSystem::Zk { .. } => Err(
+        "v6-zk outer verifying key is not covered by transparent stark-key wire format"
+          .into(),
+      ),
+    }
+  }
+
   pub const fn bound(&self) -> Option<u64> {
     match &self.rows {
       OuterRowGen::Exported { bound, .. } => Some(*bound),
@@ -2227,7 +2303,18 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
   ) -> Result<(), String> {
     self.check_request(claim)?;
     match proof {
-      WideOuterProof::Transparent(p) => {
+      WideOuterProof::Transparent(batch) => {
+        if batch.proofs.len() != 1
+          || batch.preamble.headers.len() != 1
+          || !batch.preamble.messages.is_empty()
+          || batch.pinned.len() != 1
+        {
+          return Err(
+            "v6 pinned outer proof must have 1 shard, 1 pin table, and no messages"
+              .into(),
+          );
+        }
+        let p = &batch.proofs[0];
         self.check_outer_shape(&p.active, &p.log_degrees)?;
       },
       WideOuterProof::Zk(p) => {

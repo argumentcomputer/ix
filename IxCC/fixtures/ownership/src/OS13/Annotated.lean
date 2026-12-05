@@ -10,7 +10,7 @@ driver for `lean --run`: each stdin line `ROOT ARG…` prints that root's
 value on those arguments.
 -/
 
-def linId (@once x : Nat) : Nat := x
+def linId (@[once] x : Nat) : Nat := x
 
 def entry (n : Nat) : Nat := linId n
 

@@ -244,7 +244,7 @@ theorem PreservesOnceShell.of_setObj_once {h : Heap} {loc : Nat} {o : Obj} {t₁
     rw [Array.set!_eq_setIfInBounds, Array.getElem?_setIfInBounds_ne (Ne.symm heq)]
     exact ho₁
 
-/-- Safe shell invariant for a (possibly spent) `@once` binding: either `.imm .irr` or a live
+/-- Safe shell invariant for a (possibly spent) `@[once]` binding: either `.imm .irr` or a live
 reference to a `.once` cell whose own capability still matches. -/
 def SpentOnceSafe (h : Heap) (v : Val) : Prop :=
   v = .imm .irr ∨
@@ -1679,16 +1679,16 @@ def ValidDeps (σ : AState) (deps : List Nat) : Prop :=
 def LiveDeps (σ : AState) (NoKill : Nat → Prop) (deps : List Nat) : Prop :=
   ∀ d ∈ deps, σ.st[d]? = some .live ∧ ¬ NoKill d
 
-/-- `av` was read directly from a `@once` binding. -/
+/-- `av` was read directly from a `@[once]` binding. -/
 def IsOnceSrc (σ : AState) (av : AVal) : Prop :=
   ∃ id, av.src = some id ∧ σ.once[id]? = some true
 
 /-- `av` is currently eligible for a unique transfer (`.val`, `.uniq`, not once-only or read from a
-`@once` binding, and all deps `.live` & killable). -/
+`@[once]` binding, and all deps `.live` & killable). -/
 def Transferable (σ : AState) (NoKill : Nat → Prop) (av : AVal) : Prop :=
   av.cls = .val ∧ av.own = .uniq ∧ av.onceOnly = false ∧ ¬ IsOnceSrc σ av ∧ LiveDeps σ NoKill av.deps
 
-/-- Every `@once` binding id in `deps` is still unspent. -/
+/-- Every `@[once]` binding id in `deps` is still unspent. -/
 def UnspentOnceDeps (σ : AState) (deps : List Nat) : Prop :=
   ∀ d ∈ deps, σ.once[d]? = some true → σ.spent[d]? = some false
 
@@ -1696,7 +1696,7 @@ def UnspentOnceDeps (σ : AState) (deps : List Nat) : Prop :=
 def effVal (ab : ABnd) : AVal :=
   { ab.val with deps := ab.id :: ab.val.deps.filter (· != ab.id), src := some ab.id }
 
-/-- Whether `av` is actively live (no `.dead` deps, and if read from a `@once` binding, still unspent). -/
+/-- Whether `av` is actively live (no `.dead` deps, and if read from a `@[once]` binding, still unspent). -/
 def ActiveVal (σ : AState) (av : AVal) : Prop :=
   ValidDeps σ av.deps ∧ (IsOnceSrc σ av → UnspentOnceDeps σ av.deps)
 

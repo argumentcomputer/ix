@@ -26,7 +26,8 @@ use stark_shrinker::{
   CacheMode, CompiledVerifier, DEFAULT_PARAMS, EP1_CACHE_MODE_ENV, Hop1Layout,
   InnerProof, MAX_PLONKISH_HOPS, OUTER_SHAPE_LIMITS, OuterFriParams,
   PlonkishCircuitVerifier, PlonkishOptions, StarkShrinker, WideExportTool,
-  decode_single_claim_bytes, derive_aiur_pins,
+  decode_single_claim_bytes, derive_aiur_pins, derive_aiur_v6_key_with_package,
+  derive_v1_v6_key,
   envelope::ShrinkMode,
   hash_publics, peek_plonkish_header,
   plonkish::{ENDPOINT1_PROFILES, admitted_profile},
@@ -360,6 +361,116 @@ extern "C" fn rs_stark_shrinker_verify_aiur(
   }
 }
 
+fn push_len_prefixed(out: &mut Vec<u8>, bytes: &[u8]) -> Result<(), String> {
+  let len = u32::try_from(bytes.len())
+    .map_err(|err| format!("derived key field exceeds u32: {err}"))?;
+  out.extend_from_slice(&len.to_le_bytes());
+  out.extend_from_slice(bytes);
+  Ok(())
+}
+
+/// Derive the trusted outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+/// verifying key and expected claims for an `IXSTARK6\0` v3 Aiur envelope
+/// WITHOUT running Rust STARK verification, so `ix verify` verifies the STARK
+/// proof directly via pure-Lean `CertiFri.Stark.Profile.verifyBytesPinned`.
+///
+/// Output wire layout:
+/// `tag(1B=2) || hops(1B) || lowering(1B) || key_policy(1B) || pin_verified(1B)`
+/// `|| total_circuits(u32 LE) || shrinker_vk_digest(32B)`
+/// `|| outer_vk_len(u32 LE) || outer_vk_bytes || claims_len(u32 LE) || claims_bytes`
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_derive_aiur_v6_key(
+  outer_artifact: LeanString<LeanBorrowed<'_>>,
+  expected_outer_digest: LeanByteArray<LeanBorrowed<'_>>,
+  hop1_artifact: LeanString<LeanBorrowed<'_>>,
+  hop1_layout_path: LeanString<LeanBorrowed<'_>>,
+  envelope: LeanByteArray<LeanBorrowed<'_>>,
+  expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
+  wide_export_bin: LeanString<LeanBorrowed<'_>>,
+  wide_export_cache: LeanString<LeanBorrowed<'_>>,
+  pins: LeanString<LeanBorrowed<'_>>,
+  dev_keys: bool,
+) -> LeanIOResult<LeanOwned> {
+  let result = (|| -> Result<Vec<u8>, String> {
+    let hop1_str = hop1_artifact.to_string();
+    let layout_str = hop1_layout_path.to_string();
+    let wide_bin = wide_export_bin.to_string();
+    let wide_cache = wide_export_cache.to_string();
+    require_dev_keys_for_custom_inputs(
+      dev_keys,
+      &[
+        ("Hop-1 artifact", &hop1_str),
+        ("Hop-1 layout", &layout_str),
+        ("wide_export binary", &wide_bin),
+        ("wide_export cache", &wide_cache),
+      ],
+    )?;
+    let pins = load_pins(&pins.to_string(), dev_keys)?;
+    let expected = Statement {
+      key_digest: parse_digest32(
+        "expected inner VK digest",
+        &expected_inner_vk_digest,
+      )?,
+      claims_digest: parse_digest32(
+        "expected claim digest",
+        &expected_claim_digest,
+      )?,
+    };
+    let outer = read_pinned_package(
+      "outer",
+      Path::new(&outer_artifact.to_string()),
+      expected_outer_digest.as_bytes(),
+      dev_keys,
+    )?;
+    let hop1 = if hop1_str.is_empty() {
+      None
+    } else {
+      Some(
+        read_package(Path::new(&hop1_str), None)
+          .map_err(|e| format!("Hop-1 artifact: {e}"))?,
+      )
+    };
+    let hop1_layout = load_hop1_layout(&layout_str)?;
+    let exporter_tool = if dev_keys {
+      resolve_wide_exporter(&wide_bin, &wide_cache)?
+    } else {
+      None
+    };
+    let derived = derive_aiur_v6_key_with_package(
+      AiurPackages {
+        outer: &outer,
+        hop1: hop1.as_deref(),
+        hop1_layout: hop1_layout.as_ref(),
+      },
+      envelope.as_bytes(),
+      &expected,
+      &AiurShrinkerOptions::default(),
+      exporter_tool.as_ref().map(|tool| tool as &dyn WideExporter),
+      keys_of(pins.as_ref()),
+    )?;
+    let total_circuits = u32::try_from(derived.total_circuits)
+      .map_err(|err| format!("total_circuits exceeds u32: {err}"))?;
+    let mut out = Vec::with_capacity(
+      49 + derived.outer_vk_bytes.len() + derived.expected_claims_bytes.len(),
+    );
+    out.push(2u8);
+    out.push(derived.hops);
+    out.push(derived.lowering.tag());
+    out.push(derived.key_policy.tag());
+    out.push(u8::from(derived.pin_verified));
+    out.extend_from_slice(&total_circuits.to_le_bytes());
+    out.extend_from_slice(&derived.shrinker_vk_digest);
+    push_len_prefixed(&mut out, &derived.outer_vk_bytes)?;
+    push_len_prefixed(&mut out, &derived.expected_claims_bytes)?;
+    Ok(out)
+  })();
+  match result {
+    Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
 /// The `shrinker` lines of `tools/formal-aiur.keys`: the key of the pinned
 /// shrinker configuration for every admitted profile, derived from
 /// `outer_artifact`, which must hash to `expected_outer_digest`. CPU-only;
@@ -465,6 +576,51 @@ extern "C" fn rs_stark_shrinker_verify(
   })();
   match result {
     Ok(banner) => LeanIOResult::ok(LeanString::new(&banner)),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
+/// Derive the trusted outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+/// verifying key and expected claims for a v1 `IXSTARK6\0` envelope WITHOUT
+/// running Rust STARK verification, so `ix verify` verifies the STARK proof
+/// directly via pure-Lean `CertiFri.Stark.Profile.verifyBytesPinned`.
+///
+/// Output wire layout:
+/// `tag(1B=3) || shrinker_vk_digest(32B)`
+/// `|| outer_vk_len(u32 LE) || outer_vk_bytes || claims_len(u32 LE) || claims_bytes`
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_derive_v1_v6_key(
+  verifier_artifact: LeanString<LeanBorrowed<'_>>,
+  expected_artifact_digest: LeanByteArray<LeanBorrowed<'_>>,
+  envelope: LeanByteArray<LeanBorrowed<'_>>,
+  expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  let result = (|| -> Result<Vec<u8>, String> {
+    let _purge = crate::ScopedPurgeDelay::new(100);
+    let expected_inner =
+      parse_digest32("expected inner VK digest", &expected_inner_vk_digest)?;
+    let expected_claim =
+      parse_digest32("expected claim digest", &expected_claim_digest)?;
+    let compiled =
+      load_pinned_verifier(&verifier_artifact, &expected_artifact_digest)?;
+    let derived = derive_v1_v6_key(
+      &compiled,
+      envelope.as_bytes(),
+      &expected_inner,
+      &expected_claim,
+    )?;
+    let mut out = Vec::with_capacity(
+      41 + derived.outer_vk_bytes.len() + derived.expected_claims_bytes.len(),
+    );
+    out.push(3u8);
+    out.extend_from_slice(&derived.shrinker_vk_digest);
+    push_len_prefixed(&mut out, &derived.outer_vk_bytes)?;
+    push_len_prefixed(&mut out, &derived.expected_claims_bytes)?;
+    Ok(out)
+  })();
+  match result {
+    Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
     Err(err) => LeanIOResult::error_string(&err),
   }
 }
@@ -875,6 +1031,119 @@ extern "C" fn rs_stark_shrinker_verify_fixed_root_with_system(
   }
 }
 
+/// Derive the trusted outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+/// verifying key and materialized claims for a compact 1-circuit Plonkish
+/// `IXSTARK6\0` v2 (`B3_All`) or v3 (`Blake3Air`) envelope WITHOUT running
+/// Rust STARK verification, so `ix verify` verifies the proof directly via
+/// pure-Lean `CertiFri.Stark.Profile.verifyBytesPinned`.
+///
+/// Output wire layout:
+/// `tag(1B=1) || blake3_air(1B) || compact_encoding(1B) || hops(1B)`
+/// `|| outer_circuits(u32 LE) || shrinker_vk_digest(32B)`
+/// `|| expected_inner_vk_digest(32B) || expected_claim_digest(32B)`
+/// `|| outer_vk_len(u32 LE) || outer_vk_bytes || claims_len(u32 LE) || claims_bytes`
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_derive_fixed_root_v6_key_with_system(
+  aggr: LeanExternal<crate::formal::FormalSystem, LeanBorrowed<'_>>,
+  inner_vk: LeanByteArray<LeanBorrowed<'_>>,
+  layout_bytes: LeanByteArray<LeanBorrowed<'_>>,
+  envelope: LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim: LeanByteArray<LeanBorrowed<'_>>,
+) -> LeanIOResult<LeanOwned> {
+  let result = (|| -> Result<Vec<u8>, String> {
+    let _purge = crate::ScopedPurgeDelay::new(100);
+    let cache_mode = parse_cache_mode_arg("")?;
+    let header = peek_plonkish_header(envelope.as_bytes())?;
+    if header.mode != ShrinkMode::Stark128 {
+      return Err(format!(
+        "derive_fixed_root_v6_key requires transparent --stark-128 (got {})",
+        header.mode.cli_flag()
+      ));
+    }
+    let (mode, params) = admitted_profile(&header, &ENDPOINT1_PROFILES)?;
+    if !(1..=MAX_PLONKISH_HOPS).contains(&header.hops) {
+      return Err(format!(
+        "FixedRoot Plonkish verifier expects 1..={MAX_PLONKISH_HOPS} hops (got {} hops)",
+        header.hops
+      ));
+    }
+    if !header.compact_encoding {
+      return Err(
+        "FixedRoot Plonkish verifier expects compact-v1 payload encoding"
+          .into(),
+      );
+    }
+    let standard_key = AiurVerifyingKey::from_bytes(inner_vk.as_bytes())
+      .map_err(|e| format!("inner verifying key rejected: {e}"))?;
+    let layout = FixedRoot::from_bytes(layout_bytes.as_bytes())
+      .map_err(|e| format!("fixed root layout rejected: {e}"))?;
+    let claim_vals = decode_single_claim_bytes(expected_claim.as_bytes())?;
+    let standard_id = layout.identity(&standard_key);
+    let (inner_key, expected_inner_vk) = if header.inner_vk_digest == standard_id
+    {
+      (standard_key, standard_id)
+    } else {
+      let mut matched = None;
+      for profile in ix_prover::aggregate::CompactRootProfile::ALL {
+        let compact_vk_bytes =
+          ix_prover::aggregate::compact_root_verifying_key_for_profile(
+            &aggr.get().0,
+            layout.log_heights(),
+            profile,
+          )?;
+        let compact_key = AiurVerifyingKey::from_bytes_with_shape(
+          &compact_vk_bytes,
+          OUTER_SHAPE_LIMITS,
+        )
+        .map_err(|e| format!("compact root verifying key rejected: {e}"))?;
+        let compact_id = layout.identity(&compact_key);
+        if header.inner_vk_digest == compact_id {
+          matched = Some((compact_key, compact_id));
+          break;
+        }
+      }
+      matched.ok_or_else(|| "inner VK digest mismatch".to_owned())?
+    };
+    let expected_claim_digest = hash_publics(&claim_vals);
+    let options = if header.blake3_air {
+      PlonkishOptions::blake3_air()
+    } else {
+      PlonkishOptions::default()
+    };
+    let verifier = PlonkishCircuitVerifier::derive_fixed_root_with_cache_mode(
+      &inner_key, &layout, mode, params, options, None, cache_mode,
+    )?;
+    if verifier.num_outer_circuits() != 1 {
+      return Err(format!(
+        "Endpoint 1 outer system must be one circuit (derived {})",
+        verifier.num_outer_circuits()
+      ));
+    }
+    let outer_vk_bytes = verifier.outer_vk_bytes()?;
+    let claims_bytes = verifier.claims_bytes(&claim_vals)?;
+    let outer_circuits = u32::try_from(verifier.num_outer_circuits())
+      .map_err(|err| format!("outer_circuits exceeds u32: {err}"))?;
+    let mut out = Vec::with_capacity(
+      112 + outer_vk_bytes.len() + claims_bytes.len(),
+    );
+    out.push(1u8);
+    out.push(u8::from(verifier.blake3_air()));
+    out.push(u8::from(verifier.compact_encoding()));
+    out.push(verifier.hops());
+    out.extend_from_slice(&outer_circuits.to_le_bytes());
+    out.extend_from_slice(verifier.vk_digest());
+    out.extend_from_slice(&expected_inner_vk);
+    out.extend_from_slice(&expected_claim_digest);
+    push_len_prefixed(&mut out, &outer_vk_bytes)?;
+    push_len_prefixed(&mut out, &claims_bytes)?;
+    Ok(out)
+  })();
+  match result {
+    Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -902,7 +1171,7 @@ mod tests {
     };
     let channel = Val::from_u64(MEMSEG);
     let (system, pk) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [(2usize, 4usize), (1, 2)].into_iter().map(|(width, height)| {
         CircuitInputs {
           main_width: width + 3,
@@ -1250,13 +1519,14 @@ mod tests {
       query_proof_of_work_bits: 20,
     };
     let (std_system, _) = System::new(
-      GoldilocksBlake3V6Config::new(std_cp, std_fp),
+      GoldilocksBlake3V6Config::new(std_cp, std_fp).with_stage_1_pinning(true),
       build_inputs(),
     );
     let std_vk_bytes = stark_key::to_bytes(&std_system, std_cp, std_fp);
 
     let (compact_system, compact_pk) = System::new(
-      GoldilocksBlake3V6Config::new(compact_cp, compact_fp),
+      GoldilocksBlake3V6Config::new(compact_cp, compact_fp)
+        .with_stage_1_pinning(true),
       build_inputs(),
     );
     let compact_vk_bytes =

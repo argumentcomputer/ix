@@ -60,7 +60,7 @@ theorem ResultRel.success {before : Heap} {external : Nat → Nat} {w : Fir.Val}
 
 /-- Strengthened result relation used internally by `Owned.Simulation`: additionally tracks
 private-frame preservation (`PrivPreserved`), non-aliasing of the returned value against private
-locations (`retNoPriv`), and `@unique` return guarantees (`UniqVal`). Projects directly to
+locations (`retNoPriv`), and `@[unique]` return guarantees (`UniqVal`). Projects directly to
 `ResultRel`. -/
 inductive ResultRelFull (before : Heap) (external : Nat → Nat) (priv : Nat → Prop)
     (ctors : List Lam.CtorInfo) (retUniq : Bool) :

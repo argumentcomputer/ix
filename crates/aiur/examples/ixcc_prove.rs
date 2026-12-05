@@ -81,7 +81,7 @@ const LIES: [(&str, Lie); 3] = [
 const USAGE: &str = "usage: ixcc_prove PACKAGE.ixa [PROOF.bin] [REPORT.json] \
                      [--batch] [--vk VK.bin] [--args N,N,...] \
                      [--ixvm-io INPUT.ixi] [--advice ADVICE.ixa] \
-                     [--tamper-hint CHANNEL] [--no-controls] [--pin PIN.json]";
+                     [--tamper-hint CHANNEL] [--no-controls] [--exec-only] [--pin PIN.json]";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Config {
@@ -94,6 +94,7 @@ struct Config {
   advice_path: Option<String>,
   tamper_hint: Option<String>,
   controls: bool,
+  exec_only: bool,
   pin_path: Option<String>,
   batch: bool,
 }
@@ -108,6 +109,7 @@ where
   let mut advice_path: Option<String> = None;
   let mut tamper_hint: Option<String> = None;
   let mut controls = true;
+  let mut exec_only = false;
   let mut pin_path: Option<String> = None;
   let mut vk_path: Option<String> = None;
   let mut batch = false;
@@ -135,6 +137,10 @@ where
           Some(raw.next().ok_or("--tamper-hint needs a channel name")?);
       },
       "--no-controls" => controls = false,
+      "--exec-only" => {
+        exec_only = true;
+        controls = false;
+      },
       "--pin" => pin_path = Some(raw.next().ok_or("--pin needs a file")?),
       "--batch" => batch = true,
       "--vk" => vk_path = Some(raw.next().ok_or("--vk needs a path")?),
@@ -155,6 +161,7 @@ where
     advice_path,
     tamper_hint,
     controls,
+    exec_only,
     pin_path,
     batch,
   })
@@ -183,7 +190,7 @@ fn register_ixvm_streams(
     "ixvm.io.info",
     &address_key,
     None,
-    |channel, _| [1, 2, 4, 6, 7].contains(&channel),
+    |channel, _| [1, 2, 4, 5, 6, 7].contains(&channel),
     false,
   )?;
   data.extend(advice.metadata(
@@ -315,6 +322,7 @@ fn check_pin(
 }
 
 enum ProvedEnvelope {
+  ExecOnly,
   Standalone {
     proof: Box<Proof>,
   },
@@ -358,6 +366,19 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   drop(raw_bytes);
   eprintln!("artifact {path} ({kind}): blake3 {digest}");
   let (program, trace) = package.traced()?;
+  let fn_meta: Vec<(String, String)> = program
+    .functions
+    .iter()
+    .map(|f| {
+      let chip = trace
+        .functions
+        .iter()
+        .find(|p| p.name == f.name)
+        .map(|p| p.chip.clone())
+        .unwrap_or_else(|| f.name.clone());
+      (f.name.clone(), chip)
+    })
+    .collect();
   let mut program = program.check_field::<multi_stark::types::Val>()?;
   program.track_depth(&trace)?;
   let field = program.field();
@@ -459,6 +480,20 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   let record = hints.execute(entry, address.clone())?;
   let execution_seconds = start.elapsed().as_secs_f64();
   let divmod64_calls = divmod64_counter.load(Ordering::Relaxed);
+  let mut fn_counts = vec![0_usize; fn_meta.len()];
+  for key in record.queries.keys() {
+    if let Some(count) = fn_counts.get_mut(key.function) {
+      *count += 1;
+    }
+  }
+  let function_rows: Vec<serde_json::Value> = fn_meta
+    .iter()
+    .enumerate()
+    .filter_map(|(i, (name, chip))| {
+      let rows = fn_counts[i];
+      (rows > 0).then(|| json!({ "name": name, "chip": chip, "rows": rows }))
+    })
+    .collect();
   let public_args = plan.public_args(&record, entry, &address)?;
 
   let start = Instant::now();
@@ -619,32 +654,52 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     let stage1_words: usize =
       witness.traces.iter().map(|t| t.values.len()).sum();
     drop(record);
-    eprintln!(
-      "Proving {active} active circuits ({rows} rows, {stage1_words} stage-1 words)..."
-    );
-    let start = Instant::now();
-    let proof = backend.prove(entry, &public_args, &output, witness)?;
-    let prove_seconds = start.elapsed().as_secs_f64();
-    let bytes = proof.to_bytes()?;
-    let proof = Proof::from_bytes(&bytes)?;
-    eprintln!("Verifying serialized proof ({} bytes)...", bytes.len());
-    let start = Instant::now();
-    backend.verify(entry, &public_args, &output, &proof)?;
-    let verify_seconds = start.elapsed().as_secs_f64();
-    (
-      circuits,
-      rows,
-      table_rows,
-      rom_rows,
-      program_rows,
-      active,
-      stage1_words,
-      witness_seconds,
-      prove_seconds,
-      verify_seconds,
-      bytes,
-      ProvedEnvelope::Standalone { proof: Box::new(proof) },
-    )
+    if config.exec_only {
+      eprintln!(
+        "Exec-only profile: {active} active circuits ({rows} rows, {program_rows} prog, {rom_rows} rom, {stage1_words} stage-1 words)"
+      );
+      (
+        circuits,
+        rows,
+        table_rows,
+        rom_rows,
+        program_rows,
+        active,
+        stage1_words,
+        witness_seconds,
+        0.0,
+        0.0,
+        Vec::new(),
+        ProvedEnvelope::ExecOnly,
+      )
+    } else {
+      eprintln!(
+        "Proving {active} active circuits ({rows} rows, {stage1_words} stage-1 words)..."
+      );
+      let start = Instant::now();
+      let proof = backend.prove(entry, &public_args, &output, witness)?;
+      let prove_seconds = start.elapsed().as_secs_f64();
+      let bytes = proof.to_bytes()?;
+      let proof = Proof::from_bytes(&bytes)?;
+      eprintln!("Verifying serialized proof ({} bytes)...", bytes.len());
+      let start = Instant::now();
+      backend.verify(entry, &public_args, &output, &proof)?;
+      let verify_seconds = start.elapsed().as_secs_f64();
+      (
+        circuits,
+        rows,
+        table_rows,
+        rom_rows,
+        program_rows,
+        active,
+        stage1_words,
+        witness_seconds,
+        prove_seconds,
+        verify_seconds,
+        bytes,
+        ProvedEnvelope::Standalone { proof: Box::new(proof) },
+      )
+    }
   };
   // What the run has cost up to here; the controls below are not part of it.
   let total_seconds = total.elapsed().as_secs_f64();
@@ -666,6 +721,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   for index in 0..checked_outputs {
     let wrong = flip(&output, index)?;
     match &envelope {
+      ProvedEnvelope::ExecOnly => {},
       ProvedEnvelope::Standalone { proof } => {
         match backend.verify(entry, &public_args, &wrong, proof) {
           Ok(()) => {
@@ -762,6 +818,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   for index in 0..checked_arguments {
     let wrong = flip(&public_args, index)?;
     match &envelope {
+      ProvedEnvelope::ExecOnly => {},
       ProvedEnvelope::Standalone { proof } => {
         match backend.verify(entry, &wrong, &output, proof) {
           Ok(()) => {
@@ -1000,6 +1057,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       (1u64, "tree_stream"),
       (2u64, "constant_stream"),
       (4u64, "blob_stream"),
+      (5u64, "syntax_stream"),
       (6u64, "role_stream"),
       (7u64, "model_stream"),
     ] {
@@ -1135,8 +1193,12 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     }
   }
 
-  if let Some(path) = &config.proof_path {
-    std::fs::write(path, &bytes)?;
+  if !config.exec_only {
+    if let Some(path) = &config.proof_path {
+      if path != "-" {
+        std::fs::write(path, &bytes)?;
+      }
+    }
   }
   if let (Some(path), ProvedEnvelope::Batch { vk_bytes, .. }) =
     (&config.vk_path, &envelope)
@@ -1144,7 +1206,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     std::fs::write(path, vk_bytes)?;
   }
   let mut report = json!({
-      "mode": if config.batch { "batch" } else { "standalone" },
+      "mode": if config.exec_only { "exec_only" } else if config.batch { "batch" } else { "standalone" },
       "artifact_blake3": digest.to_string(),
       "pin": pin,
       "advice_blake3": advice_digest.map(|d| d.to_string()),
@@ -1160,7 +1222,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       "program_rows": program_rows, "table_rows": table_rows,
       "rom_rows": rom_rows, "controls": controls,
       "stage1_words": stage1_words,
-      "verified": true, "rejected_wrong_claims": rejections.len(),
+      "verified": !config.exec_only, "rejected_wrong_claims": rejections.len(),
       "rejections": rejections,
       "divmod64_calls": divmod64_calls,
       "rejected_wrong_advice": advice_rejections.len(),
@@ -1173,6 +1235,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
         .count(),
       "stream_rejections": stream_rejections,
       "circuits": circuits,
+      "function_rows": function_rows,
   });
   if let ProvedEnvelope::Batch {
     vk_bytes,
@@ -1203,6 +1266,7 @@ fn main() -> Result<(), Box<dyn Error>> {
   let mut summary = run(&config)?;
   // Circuit details go in the report; stdout is a short summary.
   summary.as_object_mut().unwrap().remove("circuits");
+  summary.as_object_mut().unwrap().remove("function_rows");
   println!("{}", serde_json::to_string_pretty(&summary)?);
   Ok(())
 }
@@ -1277,6 +1341,7 @@ mod tests {
       advice_path: None,
       tamper_hint: None,
       controls: true,
+      exec_only: false,
       pin_path: None,
       batch: true,
     };
@@ -1327,6 +1392,7 @@ mod tests {
       advice_path: None,
       tamper_hint: None,
       controls: true,
+      exec_only: false,
       pin_path: None,
       batch: false,
     };

@@ -624,12 +624,12 @@ def mapBodies (f : Term → Term) (P : Prog) : Prog :=
       | .body ps res rc rs t => .body ps res rc rs (f t)
       | d => d) }
 
-/-- Finding 18's knockout: `SBox`'s field inherited instead of `@shared`. -/
+/-- Finding 18's knockout: `SBox`'s field inherited instead of `@[shared]`. -/
 def sboxInherited (P : Prog) : Prog :=
   { P with defs := P.defs.map fun (r, d) =>
       if r == sboxC then (r, .ctor sboxI 0 0 #[fieldOf .val]) else (r, d) }
 
-/-- Whether the term reads `SBox`'s `@shared` field (a projection or a case on it). -/
+/-- Whether the term reads `SBox`'s `@[shared]` field (a projection or a case on it). -/
 def readsShared (g : G) : Bool := match g with
   | .proj s _ _ _ => s == sboxI
   | .case k _ _ _ _ => k == .sbox
@@ -658,7 +658,7 @@ def recognise (gp : GProg) (seed : Ref) (h : Heap) (args : List Val) (k : Violat
   let labels : List (Bool × String) := [
     (ill, "F15 (ill-typed stream)"),
     (uses exStale && !violatesWith P (oracleFamilyWith true false) seed h args k, "F14 (stale capability from an extern)"),
-    (uses exBox && !violatesWith P (oracleFamilyWith false true) seed h args k, "F5 (extern stores a confined value in a @shared field)"),
+    (uses exBox && !violatesWith P (oracleFamilyWith false true) seed h args k, "F5 (extern stores a confined value in a @[shared] field)"),
     ((violation? top).isNone && (match top with | .value .. => true | _ => false), "F7 (violation only at some fuels)"),
     (refusesWith (fun p => p.cls == .leaf), "F1 (noLeaf at a Nat parameter)"),
     (refusesWith isArrow, "F2 (noLeaf at a function parameter)"),
@@ -678,7 +678,7 @@ def recognise (gp : GProg) (seed : Ref) (h : Heap) (args : List Val) (k : Violat
     (k == .revokedUse && anyDef gp (fun _ g => match g with
       | .call f args _ => isCtorRef f && (args.filterMap (resultVar 0)).length != ((args.filterMap (resultVar 0)).eraseDups).length
       | _ => false), "F8 (a unique value stored twice in one cell)"),
-    -- MU, after MR's `bad11b (@once f) := useBox ⟨f⟩` (open at 7e9d1c656): a once binding stored in
+    -- MU, after MR's `bad11b (@[once] f) := useBox ⟨f⟩` (open at 7e9d1c656): a once binding stored in
     -- a constructor's field (no constructor of this universe has a function field, so that route is
     -- out of the grammar) or captured by a closure that is passed on or let-bound (a case
     -- alternative's λ telescope binds fields and is not such a closure), then called through it
@@ -716,7 +716,7 @@ def recognise (gp : GProg) (seed : Ref) (h : Heap) (args : List Val) (k : Violat
       "F16 (a case's extra arguments at the case's class)"),
     (k == .revokedUse && anyDef gp (fun _ g => match g with | .appv _ args _ => args.length ≥ 2 | _ => false),
       "F13 (a function value of two arguments, one application at a time)"),
-    -- MU: SBox's field inherited makes the checker refuse, and the @shared field is read from a cell
+    -- MU: SBox's field inherited makes the checker refuse, and the @[shared] field is read from a cell
     -- a callee built (a call's result, or a cell built in another definition)
     (k == .borrowEscape && !(checkBodies {} (sboxInherited P) bodies).isAccept &&
       (anyDef gp (fun _ g => match g with
@@ -726,7 +726,7 @@ def recognise (gp : GProg) (seed : Ref) (h : Heap) (args : List Val) (k : Violat
        ((gp.defs ++ gp.inFns).any fun d1 => (gp.defs ++ gp.inFns).any fun d2 => d1.ref != d2.ref &&
          anyGE (fun _ g => match g with | .call f _ _ => f == sboxC | _ => false) [] d1.body &&
          anyGE (fun _ g => readsShared g) [] d2.body)),
-      "F18 (a @shared field built by a callee holds the caller's confined value)"),
+      "F18 (a @[shared] field built by a callee holds the caller's confined value)"),
     -- MU: candidate 19 (a borrowed leaf passed at a plain parameter keeps its confinement into a cell
     -- whose unique return transfers it): a unique result of class val somewhere, and with every borrowed
     -- mode on a leaf made plain the run no longer violates

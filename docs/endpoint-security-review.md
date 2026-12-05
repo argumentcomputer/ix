@@ -21,13 +21,14 @@ research on 2026-11-25 and is cited in [Sources](#sources).
 
 ## Summary
 
-- **Security level of each endpoint, taking the minimum over its components:**
+- **Security level of each endpoint, taking the minimum over its components (updated for Release `0.5` pinned Protocol `v6`):**
 
-  | Endpoint | Classical level | Limited by |
-  |---|---|---|
-  | Native STARK (`--stark-128`) | about 127.7 bits | 256-bit digest |
-  | BLS12-381 KZG | about 113.4 bits | Cheon's attack on the setup |
-  | BN254 KZG | about 100 bits | field sieve on the pairing target group |
+  | Endpoint | Classical level | Post-Quantum (QROM) | Limited by |
+  |---|---|---|---|
+  | Transparent Native STARK (`--stark-128`, pinned `v6`) | **≥ 127.71 bits** (certified ideal sponge + keyed byte-level) | **≥ 64 bits** (machine-checked Zhandry QROM-Q1) | 256-bit digest (classical); `ε_rbr ≤ (3/4)/2^133` over `Fp^3` (QROM) |
+  | Hiding Native STARK (`--stark-128-zk`, `v6-zk`) | ~127.7 bits (ROM HVZK + Johnson constraint) | Out of Release 0.5 QROM scope | Rejected by `Profile.verifyBytesPinned` (`zk = true`) |
+  | BLS12-381 KZG | about 113.4 bits | **0 bits** (Shor) | Cheon's attack on the setup |
+  | BN254 KZG | about 100 bits | **0 bits** (Shor) | field sieve on the pairing target group |
 
 - **Recommendation.** Make the native STARK endpoint the basis of the 128-bit
   claim and of the end-to-end formal argument. Label the two KZG endpoints as
@@ -393,7 +394,17 @@ In Ix, the Lean verifier model is proved to refine CertiFRI's tensor batch
 verifier under two explicit residual hypotheses, C1 (`shapeOk`) and C6 (the
 opening check) (`Ix/Cert/MultiStark/VerifierRefinement`).
 
-### Remaining gaps for a machine-checked 128-bit claim
+### Release `0.5` Resolution of the Gaps Above
+
+Release `0.5` (`ap/v6-qrom-0.5`, `CertiFRI` `14f7a315bf`, `Ix/Cert/Release05/{SecurityAudit,ClosureManifest}.lean`, and `Ix/Cert/MultiStark/PinnedVerifier.lean`) resolves gaps 1, 2, 4 (on the pure-Lean verification path), 5 (byte-level keyed RO for `Profile.verifyBytesPinned`), and 6 for **transparent Protocol `v6` + Stage-1 pinning**:
+
+1. **Multi-shard Johnson-regime integer LogUp balance is proved** via mandatory Stage-1 pinning (`stage_1_pinning = 1`) at tightened `ε_rbr ≤ (3/4)/2^133` for both inner binary `v6` (`(2, 128, 0, 20)`, `L = 7`) and transparent EP1 `compact400KBBalanced` (`(4, 58, 0, 28)`, 8-ary, `L = 13`).
+2. **Concrete system-size, degree, tensor-challenge-cap, and `< p` balance ceilings are kernel-discharged** across `ixvm-2p23` (64 & 4,096 shards), `aggr-2p22` (16 shards), `rec-2p22` (1 shard), and `ep1-v6-hop4` (1 shard, 8-ary) in `Ix/Cert/Release05/SecurityAudit.lean` (zero `native_decide`, strictly `[propext, Classical.choice, Quot.sound]`).
+3. **Pure-Lean `ix verify` and `verify-multistark` execute `CertiFri.Stark.Profile.verifyBytesPinned` directly** (zero Mathlib, zero Rust FFI) alongside Ix's `validate_preamble` policy (`MEMSEG = 16` closure pairs, `K`-lane `2^39` weighted row bound, `stage_1_pinning = 1`, security floor).
+4. **Unconditional 64-bit QROM post-quantum soundness is machine-checked** (Zhandry compressed oracle `ForgePinned ≤ ((Q+Nv)/2^64)^2` + Zhandry Lemma 5 standard-QRO equivalence `stdQro64_*`), matching/beating Ethereum LeanVM's `125b / 62b`.
+5. **Remaining honest scope boundaries:** 32-byte `BLAKE3-256` is hash-limited at `127.71b` classical (never `128.0b`) and `84.0b` BHT QROM; hiding `v6-zk` (`--stark-128-zk`) and pairing Endpoints 2 & 3 (`0b` PQ) remain outside Release `0.5` PQ scope; Rust provers/verifiers remain differential/CI tested rather than extracted from Lean.
+
+### Remaining gaps (historical `jcb/ixcc` baseline before Release `0.5`)
 
 In order of importance, from CertiFRI's `TODO.md` and Ix's own docs:
 

@@ -2,8 +2,8 @@
 
 The fixtures of MT.7 (phase 1 plan; design in the local note
 `plans/fixtures/ownership-suite.md`). Each fixture is a Lean program written
-with ix's contract syntax (`0` erased, `1` linear, `&` affine, `!` unique,
-`~` local, `let borrow`), paired with its plain twin. `lake exe tests-own`
+with ix's scoped `@[...]` mode syntax (`@[erased]`, `@[once]`, `@[unique]`,
+`@[borrowed]`, `let @[borrow]`), paired with its plain twin. `lake exe tests-own`
 runs them.
 
 In Phase 1 the compiler carries written contracts but never reads them
@@ -40,11 +40,11 @@ probes of the design note, renamed by fixture id.
 
 | ID | Annotated | ix | IxCC | Code against the twin |
 | --- | --- | --- | --- | --- |
-| OS-01 `erased-proof-arg` | `pick (@erased _h : True) (n : Nat)` | accepted | compiled | equal Fir, Cfg and object |
-| OS-03 `erased-data` | `ignoreFirst (@erased _n : Nat) (m : Nat)`, called with `n` | accepted | compiled (CX-1; `relevance-C0` before) | equal |
+| OS-01 `erased-proof-arg` | `pick (@[erased] _h : True) (n : Nat)` | accepted | compiled | equal Fir, Cfg and object |
+| OS-03 `erased-data` | `ignoreFirst (@[erased] _n : Nat) (m : Nat)`, called with `n` | accepted | compiled (CX-1; `relevance-C0` before) | equal |
 | OS-03b `erased-data-dead-work` | OS-03 called with `cube n` | accepted | compiled; no `natMul` in the code | equal |
-| OS-14 `unique-nat-match` | `pred (@unique n : Nat)` with `match`, caller `(@unique n)` | accepted | compiled | equal |
-| OS-22 `local-forward` | `localId (@borrowed x : Nat) : @borrowed Nat`, caller `(@borrowed n)` | accepted | compiled | equal |
+| OS-14 `unique-nat-match` | `pred (@[unique] n : Nat)` with `match`, caller `(@[unique] n)` | accepted | compiled | equal |
+| OS-22 `local-forward` | `localId (@[borrowed] x : Nat) : @[borrowed] Nat`, caller `(@[borrowed] n)` | accepted | compiled | equal |
 | OS-02 `subtype-decidable` | plain only | – | compiled; no allocation | – |
 | OS-16 `k0-reverse-plain` | plain only (its annotated twin OS-15 is rejected) | – | compiled; `2n` cells, `48n` bytes natively | – |
 

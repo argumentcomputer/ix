@@ -1,33 +1,27 @@
-import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.PinnedVerifier
 
-/-! # Standalone Mathlib-Free Native Lean Inner Aiur Protocol `v6` Verifier (`Scripts.VerifyMultiStark`)
+/-! # Standalone Mathlib-Free Native Lean Protocol `v6` Pinned Verifier (`Scripts.VerifyMultiStark`)
 
-Pure Lean 4 executable verifier for **inner Aiur Protocol `v6` batch proofs**
-(`Fp^3 = Fp[X] / (X^3 - X - 1)`, `FriBatching::Tensor`, BLAKE3 `derive_key` domain separation,
-`logFinalPolyLen = 0`, `maxLogArity = 1`). On its default production CLI path it calls
-`Ix.Cert.MultiStark.verifyBatchBytesTensorCapped` directly; when the explicit test-harness
-waivers `--allow-below-floor` or `--allow-inactive-prep` are passed, it routes through
-`verifyBatchWithFloor` while still enforcing `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`).
+Pure Lean 4 executable verifier for **Release 0.5 pinned Protocol `v6` batch proofs**
+(`Goldilocks^3`, 32-byte `BLAKE3-256`, `FriBatching::Tensor`, `stage_1_pinning = 1`), wired
+directly to `CertiFri.Stark.Profile.verifyBytesPinned` (`CertiFriP3/VerifyBytes.lean`) plus Ix's
+`validate_preamble` policy on `CertiFri.P3.Wire.pinnedBatchMessagesOf`.
+
+Supports both:
+- **Inner binary `v6`** (`maxLogArity = 1`, `logFinalPolyLen = 0`: IxVM, recursion, aggregation), and
+- **Multi-arity 8-ary EP1** (`maxLogArity = 3`, `logFinalPolyLen = 8`: transparent
+  `compact400KBBalanced` and `compact400KBCompact`).
 
 Imports **zero** Mathlib and calls **zero** Rust FFI (pure Lean BLAKE3 + Goldilocks +
-`CertiFri` verifier). In `Ix.Cert.MultiStark.VerifierRefinement`, `verifyBatch` /
-`verifyBatchBytes` are proved to refine `CertiFri.Stark.verifyBatchTensor` with **C1
-(`shapeOk`) and C6 (`verifyClaimsFromTensor`, `widthsOk`, `logMaxHeight ≤ 32`) discharged**
-(requiring only the explicit Tier-2 arithmetic challenge cap `kCol + kOpen ≤ 32`), and the
-capped wrappers `verifyBatchTensorCapped` / `verifyBatchBytesTensorCapped` refine
-`CertiFri.Stark.verifyBatchTensor` with **zero** residual hypotheses
-(`Ix.Cert.MultiStark.VerifierRefinement.Batch.verifyBatchBytesTensorCapped_refines_verifyBatchTensor`).
-
-Note: multi-arity Endpoint 1 shrunk proofs (`maxLogArity = 3`, `logFinalPolyLen = 8`) and
-`v6-zk` hiding-PCS proofs require the multi-arity verifier extension and are outside the scope
-of this binary Protocol `v6` batch verifier.
+`CertiFri` verifier). Note that hiding `v6-zk` proofs are rejected fail-closed (`zk := false`).
 
 Usage:
 - `verify-multistark <system.bin> <claims.bin> <proof.bin> [--allow-below-floor] [--allow-inactive-prep]`
-- `verify-multistark --self-test` (verifies all 5 committed Rust `v6` fixtures + tamper rejection)
+- `verify-multistark --self-test` (verifies all 5 committed Rust pinned `v6` fixtures + tamper rejection)
 -/
 
-open Ix.Cert.MultiStark
+open Ix.Cert.MultiStark.PinnedVerifier
+open CertiFri.P3.Wire
 
 private def usage : String :=
   "usage: verify-multistark <system.bin> <claims.bin> <proof.bin> [--allow-below-floor] [--allow-inactive-prep]\n" ++
@@ -39,32 +33,13 @@ private def flipByte (bs : ByteArray) (idx : Nat) : ByteArray :=
   else
     bs
 
-/-- Production default calls `verifyBatchBytesTensorCapped` directly (enforcing the
-128-bit security floor, active-preprocessed parity, and the zero-residual Tier-2 tensor
-challenge cap `kCol + kOpen ≤ 32`). Explicit test-harness waivers (`--allow-below-floor`,
-`--allow-inactive-prep`) relax only their named checks while retaining `shardTensorChallengeCapOk`. -/
-private def verifyBatchBytesTensorCappedWithFloor (vkBytes claimsBytes proofBytes : ByteArray)
-    (allowBelowFloor allowInactivePrep : Bool) : Bool :=
-  if !allowBelowFloor && !allowInactivePrep then
-    verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes none
-  else
-    match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
-    | .ok sys, .ok expectedClaims, .ok batch =>
-      if !batch.proofs.all (shardTensorChallengeCapOk sys) then false
-      else
-        let maxLog := 32 - sys.params.logBlowup
-        match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
-        | some foundClaims => foundClaims == expectedClaims
-        | none => false
-    | _, _, _ => false
-
 private def verifyOne (sysPath claimsPath proofPath : System.FilePath)
     (allowBelowFloor allowInactivePrep : Bool) : IO UInt32 := do
   let sysBytes ← IO.FS.readBinFile sysPath
   let claimsBytes ← IO.FS.readBinFile claimsPath
   let proofBytes ← IO.FS.readBinFile proofPath
   let t0 ← IO.monoMsNow
-  let ok := verifyBatchBytesTensorCappedWithFloor sysBytes claimsBytes proofBytes
+  let ok := verifyBytesPinnedIx sysBytes claimsBytes proofBytes
     allowBelowFloor allowInactivePrep
   let dt := (← IO.monoMsNow) - t0
   if ok then
@@ -90,17 +65,17 @@ private def runSelfTest : IO UInt32 := do
     let clmBytes ← IO.FS.readBinFile (dir / "claims.bin")
     let prfBytes ← IO.FS.readBinFile (dir / "proof.bin")
     let t0 ← IO.monoMsNow
-    let acc := verifyBatchBytesTensorCappedWithFloor sysBytes clmBytes prfBytes true hasInactivePrep
-    let rejPrf := !verifyBatchBytesTensorCappedWithFloor sysBytes clmBytes (flipByte prfBytes (prfBytes.size - 1))
-      true hasInactivePrep
-    let rejClm := !verifyBatchBytesTensorCappedWithFloor sysBytes (flipByte clmBytes (clmBytes.size - 1)) prfBytes
-      true hasInactivePrep
-    let rejVk := !verifyBatchBytesTensorCappedWithFloor (flipByte sysBytes 6) clmBytes prfBytes
-      true hasInactivePrep
+    let acc := verifyBytesPinnedIx sysBytes clmBytes prfBytes false hasInactivePrep
+    let rejPrf := !verifyBytesPinnedIx sysBytes clmBytes (flipByte prfBytes (prfBytes.size - 1))
+      false hasInactivePrep
+    let rejClm := !verifyBytesPinnedIx sysBytes (flipByte clmBytes (clmBytes.size - 1)) prfBytes
+      false hasInactivePrep
+    let rejVk := !verifyBytesPinnedIx (flipByte sysBytes 6) clmBytes prfBytes
+      false hasInactivePrep
     let strictOk := !hasInactivePrep ||
-      !verifyBatchBytesTensorCappedWithFloor sysBytes clmBytes prfBytes true false
-    let capOk := match StarkSystem.fromBytes sysBytes, BatchProof.fromBytes prfBytes with
-      | .ok sys, .ok batch => batch.proofs.all (shardTensorChallengeCapOk sys)
+      !verifyBytesPinnedIx sysBytes clmBytes prfBytes false false
+    let capOk := match decodeKey sysBytes, decodeBatchPinned prfBytes with
+      | some key, some pb => pb.batch.proofs.all (shardTensorChallengeCapOkPinned key)
       | _, _ => false
     let dt := (← IO.monoMsNow) - t0
     if acc && rejPrf && rejClm && rejVk && strictOk && capOk then
@@ -109,7 +84,26 @@ private def runSelfTest : IO UInt32 := do
     else
       failed := failed + 1
       IO.eprintln s!"[FAIL] {name}: acc={acc} rejPrf={rejPrf} rejClm={rejClm} rejVk={rejVk} strictOk={strictOk} capOk={capOk}"
-  IO.println s!"Native Lean Multi-STARK verifier self-test: {passed} passed, {failed} failed"
+  -- Negative control: below-floor fixture rejected by production default
+  let lowDir : System.FilePath := "Tests/Fixtures/MultiStark/single_no_prep/below_floor"
+  let lowSys ← IO.FS.readBinFile (lowDir / "system.bin")
+  let lowClm ← IO.FS.readBinFile (lowDir / "claims.bin")
+  let lowPrf ← IO.FS.readBinFile (lowDir / "proof.bin")
+  let rejBelowFloor := !verifyBytesPinnedIx lowSys lowClm lowPrf false false
+  let accBelowFloorWaiver := verifyBytesPinnedIx lowSys lowClm lowPrf true false
+  -- Negative control: non-zero commit PoW witness when commit_pow_bits == 0 rejected
+  let npDir : System.FilePath := "Tests/Fixtures/MultiStark/single_no_prep"
+  let npSys ← IO.FS.readBinFile (npDir / "system.bin")
+  let npClm ← IO.FS.readBinFile (npDir / "claims.bin")
+  let badCpowPrf ← IO.FS.readBinFile (npDir / "nonzero_cpow" / "proof.bin")
+  let rejNonzeroCpow := !verifyBytesPinnedIx npSys npClm badCpowPrf false false
+  if rejBelowFloor && accBelowFloorWaiver && rejNonzeroCpow then
+    passed := passed + 1
+    IO.println "[PASS] negative_controls: below_floor=reject (waiver=accept), nonzero_cpow=reject"
+  else
+    failed := failed + 1
+    IO.eprintln s!"[FAIL] negative_controls: rejBelowFloor={rejBelowFloor} accWaiver={accBelowFloorWaiver} rejNonzeroCpow={rejNonzeroCpow}"
+  IO.println s!"Native Lean Multi-STARK pinned verifier self-test: {passed} passed, {failed} failed"
   return if failed == 0 then 0 else 1
 
 def main (args : List String) : IO UInt32 := do

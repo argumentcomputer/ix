@@ -11,8 +11,8 @@ import IxCC.Fir.Proof.Unfold
 `owned_eval` inducts on the **Own** code (`inc`, `dec`, `reset`, and `dropSlot` stutter at the
 source clock, while `reuse` refines `bind x (.ctor ..)`), with the source code its erasure, under
 the lexicographic clock / code-and-join-stack measure of `Own.Plain.eval`. Calls and charged jumps
-use the hypothesis at smaller clocks (`AtClockOwned`), threading caller-backed `@borrowed`
-reachability, `@unique` parameter/return uniqueness, live reset slots, and caller-frame `priv`
+use the hypothesis at smaller clocks (`AtClockOwned`), threading caller-backed `@[borrowed]`
+reachability, `@[unique]` parameter/return uniqueness, live reset slots, and caller-frame `priv`
 isolation. -/
 
 set_option autoImplicit false
@@ -165,7 +165,7 @@ private theorem bindAll_leaf_mem :
       · exact absurd hy' htail
   | _, _ :: _, [], hl, _, _, _, _ => by simp at hl
 
-/-- Function entry with full `@borrowed`, `@unique`, and `priv` isolation invariants. -/
+/-- Function entry with full `@[borrowed]`, `@[unique]`, and `priv` isolation invariants. -/
 theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap) (external : Nat → Nat)
     (params : List Fir.Var) (bs us : List Bool) (vs : List RVal) (ws : List Fir.Val)
     (hd : Sem.Forall2 (Proof.Den H) vs ws) (hl : vs.length = params.length)
@@ -881,7 +881,7 @@ end
 
 end
 
-/-- **The milestone-1 induction** (generalised to arbitrary `@borrowed` and `@unique` signatures). -/
+/-- **The milestone-1 induction** (generalised to arbitrary `@[borrowed]` and `@[unique]` signatures). -/
 theorem owned_refines_of {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs}
     (domain : contractProgramDomain F = true) (pins : BoolPinsOk F)

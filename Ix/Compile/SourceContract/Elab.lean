@@ -6,7 +6,7 @@ public meta import Ix.Compile.SourceContract.Registry
 public meta import Ix.Compile.SourceContract.Syntax
 
 /-!
-# Scoped `@`-prefixed mode syntax elaboration
+# Scoped `@[...]` mode syntax elaboration
 
 Activates strictly under `open scoped Ix.Modes` (`namespace Ix.Modes`).
 Elaborates:
@@ -15,9 +15,9 @@ Elaborates:
 - Result modes (4) after `:` in `def`/`abbrev`/`opaque`/`axiom`, after `→`/`->`,
   and after `∀ ...,`
 - `let` and `do`-block `let` (8 modes, unparenthesized, optional `: T`,
-  including `let @borrow v := owner`)
-- `structure` and `inductive` field modes (`@shared` -> `FieldMode.shared`,
-  `@erased` -> constructor binder `.erased`)
+  including `let @[borrow] v := owner`)
+- `structure` and `inductive` field modes (`@[shared]` -> `FieldMode.shared`,
+  `@[erased]` -> constructor binder `.erased`)
 - Native scoped `DefAsserts` attributes (`@[no_rc]`, `@[no_alloc]`,
   `@[bounded_stack]`)
 -/
@@ -28,11 +28,15 @@ namespace Ix.Compile.SourceElab
 
 open Lean Elab Command Term
 
+private meta def modePrefixAtoms (modes : Syntax) : Array Syntax :=
+  modes[0].getArgs.foldl (init := #[]) fun acc attr =>
+    acc ++ attr[1].getSepArgs
+
 private meta def atomKeyword (atomNode : Syntax) : String :=
-  if atomNode.getNumArgs >= 2 && atomNode[1].isAtom then atomNode[1].getAtomVal else ""
+  if atomNode.getNumArgs >= 1 && atomNode[0].isAtom then atomNode[0].getAtomVal else ""
 
 private meta def decodeBinderPrefix (modes : Syntax) : TermElabM Ixon.BinderMode := do
-  let parts := modes[0].getArgs
+  let parts := modePrefixAtoms modes
   let mut hasBorrowed := false
   let mut hasUnique := false
   let mut hasOnce := false
@@ -41,25 +45,25 @@ private meta def decodeBinderPrefix (modes : Syntax) : TermElabM Ixon.BinderMode
     let kw := atomKeyword part
     match kw with
     | "borrowed" =>
-      if hasBorrowed then throwErrorAt part "duplicate @borrowed mode annotation"
+      if hasBorrowed then throwErrorAt part "duplicate @[borrowed] mode annotation"
       hasBorrowed := true
     | "unique" =>
-      if hasUnique then throwErrorAt part "duplicate @unique mode annotation"
+      if hasUnique then throwErrorAt part "duplicate @[unique] mode annotation"
       hasUnique := true
     | "once" =>
-      if hasOnce then throwErrorAt part "duplicate @once mode annotation"
+      if hasOnce then throwErrorAt part "duplicate @[once] mode annotation"
       hasOnce := true
     | "erased" =>
-      if hasErased then throwErrorAt part "duplicate @erased mode annotation"
+      if hasErased then throwErrorAt part "duplicate @[erased] mode annotation"
       hasErased := true
     | _ =>
-      throwErrorAt part "unsupported binder mode annotation '@{kw}'"
+      throwErrorAt part "unsupported binder mode annotation '@[{kw}]'"
   if hasErased then
     if hasBorrowed || hasUnique || hasOnce then
-      throwErrorAt modes "@erased cannot be combined with other mode annotations"
+      throwErrorAt modes "@[erased] cannot be combined with other mode annotations"
     return .erased
   if hasOnce && hasUnique then
-    throwErrorAt modes "@once cannot be combined with @unique"
+    throwErrorAt modes "@[once] cannot be combined with @[unique]"
   match hasUnique, hasOnce, hasBorrowed with
   | true, false, false => return .unique
   | true, false, true => return .uniqueBorrowed
@@ -69,24 +73,24 @@ private meta def decodeBinderPrefix (modes : Syntax) : TermElabM Ixon.BinderMode
   | _, _, _ => return .many
 
 private meta def decodeResultPrefix (modes : Syntax) : TermElabM Ixon.ResultMode := do
-  let parts := modes[0].getArgs
+  let parts := modePrefixAtoms modes
   let mut hasBorrowed := false
   let mut hasUnique := false
   for part in parts do
     let kw := atomKeyword part
     match kw with
     | "borrowed" =>
-      if hasBorrowed then throwErrorAt part "duplicate @borrowed mode annotation"
+      if hasBorrowed then throwErrorAt part "duplicate @[borrowed] mode annotation"
       hasBorrowed := true
     | "unique" =>
-      if hasUnique then throwErrorAt part "duplicate @unique mode annotation"
+      if hasUnique then throwErrorAt part "duplicate @[unique] mode annotation"
       hasUnique := true
     | "once" =>
-      throwErrorAt part "@once is not a valid result mode; result modes allow only @unique and @borrowed"
+      throwErrorAt part "@[once] is not a valid result mode; result modes allow only @[unique] and @[borrowed]"
     | "erased" =>
-      throwErrorAt part "@erased is not a valid result mode; result modes allow only @unique and @borrowed"
+      throwErrorAt part "@[erased] is not a valid result mode; result modes allow only @[unique] and @[borrowed]"
     | _ =>
-      throwErrorAt part "unsupported result mode annotation '@{kw}'"
+      throwErrorAt part "unsupported result mode annotation '@[{kw}]'"
   match hasUnique, hasBorrowed with
   | true, true => return .uniqueBorrowed
   | true, false => return .unique
@@ -94,7 +98,7 @@ private meta def decodeResultPrefix (modes : Syntax) : TermElabM Ixon.ResultMode
   | false, false => return .shared
 
 private meta def decodeLetPrefix (modes : Syntax) : TermElabM (Ixon.BinderMode × Bool) := do
-  let parts := modes[0].getArgs
+  let parts := modePrefixAtoms modes
   let mut hasBorrow := false
   let mut hasBorrowed := false
   let mut hasUnique := false
@@ -104,32 +108,32 @@ private meta def decodeLetPrefix (modes : Syntax) : TermElabM (Ixon.BinderMode �
     let kw := atomKeyword part
     match kw with
     | "borrow" =>
-      if hasBorrow then throwErrorAt part "duplicate @borrow mode annotation"
+      if hasBorrow then throwErrorAt part "duplicate @[borrow] mode annotation"
       hasBorrow := true
     | "borrowed" =>
-      if hasBorrowed then throwErrorAt part "duplicate @borrowed mode annotation"
+      if hasBorrowed then throwErrorAt part "duplicate @[borrowed] mode annotation"
       hasBorrowed := true
     | "unique" =>
-      if hasUnique then throwErrorAt part "duplicate @unique mode annotation"
+      if hasUnique then throwErrorAt part "duplicate @[unique] mode annotation"
       hasUnique := true
     | "once" =>
-      if hasOnce then throwErrorAt part "duplicate @once mode annotation"
+      if hasOnce then throwErrorAt part "duplicate @[once] mode annotation"
       hasOnce := true
     | "erased" =>
-      if hasErased then throwErrorAt part "duplicate @erased mode annotation"
+      if hasErased then throwErrorAt part "duplicate @[erased] mode annotation"
       hasErased := true
     | _ =>
-      throwErrorAt part "unsupported let mode annotation '@{kw}'"
+      throwErrorAt part "unsupported let mode annotation '@[{kw}]'"
   if hasBorrow then
     if hasBorrowed || hasUnique || hasOnce || hasErased then
-      throwErrorAt modes "@borrow cannot be combined with other mode annotations"
+      throwErrorAt modes "@[borrow] cannot be combined with other mode annotations"
     return (.borrowed, true)
   if hasErased then
     if hasBorrowed || hasUnique || hasOnce then
-      throwErrorAt modes "@erased cannot be combined with other mode annotations"
+      throwErrorAt modes "@[erased] cannot be combined with other mode annotations"
     return (.erased, false)
   if hasOnce && hasUnique then
-    throwErrorAt modes "@once cannot be combined with @unique"
+    throwErrorAt modes "@[once] cannot be combined with @[unique]"
   let mode : Ixon.BinderMode := match hasUnique, hasOnce, hasBorrowed with
     | true, false, false => .unique
     | true, false, true => .uniqueBorrowed
@@ -145,25 +149,25 @@ private meta inductive FieldAnnotation where
   deriving BEq, DecidableEq, Repr
 
 private meta def decodeFieldPrefix (modes : Syntax) : TermElabM FieldAnnotation := do
-  let parts := modes[0].getArgs
+  let parts := modePrefixAtoms modes
   let mut hasShared := false
   let mut hasErased := false
   for part in parts do
     let kw := atomKeyword part
     match kw with
     | "shared" =>
-      if hasShared then throwErrorAt part "duplicate @shared mode annotation"
+      if hasShared then throwErrorAt part "duplicate @[shared] mode annotation"
       hasShared := true
     | "erased" =>
-      if hasErased then throwErrorAt part "duplicate @erased mode annotation"
+      if hasErased then throwErrorAt part "duplicate @[erased] mode annotation"
       hasErased := true
     | _ =>
-      throwErrorAt part "@{kw} is not a valid field mode; structure and inductive fields only allow @shared or @erased"
+      throwErrorAt part "@[{kw}] is not a valid field mode; structure and inductive fields only allow @[shared] or @[erased]"
   if hasShared && hasErased then
-    throwErrorAt modes "@erased cannot be combined with @shared on a field"
+    throwErrorAt modes "@[erased] cannot be combined with @[shared] on a field"
   if hasShared then return .shared
   if hasErased then return .erased
-  throwErrorAt modes "expected @shared or @erased field mode"
+  throwErrorAt modes "expected @[shared] or @[erased] field mode"
 
 private meta def sourceOrigin (stx : Syntax) : Nat :=
   (stx.getPos?.map (·.byteIdx)).getD 0
@@ -547,7 +551,7 @@ meta def elabDeclaration : CommandElab := fun stx => do
       | .error error => throwErrorAt stx "{error}"
     setEnv env
 
-/-! ### Structure & inductive field elaborators (`@shared`, `@erased`) -/
+/-! ### Structure & inductive field elaborators (`@[shared]`, `@[erased]`) -/
 
 private meta def registerCtorFieldAnnotations (ref : Syntax) (ctorName : Lean.Name)
     (indexed : Array (Nat × FieldAnnotation)) : CommandElabM Unit := do
@@ -584,10 +588,12 @@ meta def elabAnnotatedStructure : CommandElab := fun stx => do
   for field in rawFields do
     let k := field.getKind
     if k == ``SourceSyntax.structAnnotatedSimpleField then
-      let ann ← liftTermElabM (decodeFieldPrefix field[1])
-      fieldAnns := fieldAnns.push (field[2].getId, ann)
+      let ann ← liftTermElabM (decodeFieldPrefix field[2])
+      fieldAnns := fieldAnns.push (field[3].getId, ann)
+      let declMods := (mkNode ``Parser.Command.declModifiers
+        #[field[0], mkNullNode, field[1], mkNullNode, mkNullNode, mkNullNode]).raw
       plainFields := plainFields.push <|
-        (mkNode ``Parser.Command.structSimpleBinder #[field[0], field[2], field[3], field[4]]).raw
+        (mkNode ``Parser.Command.structSimpleBinder #[declMods, field[3], field[4], field[5]]).raw
     else if k == ``SourceSyntax.structAnnotatedExplicitBinder then
       let ann ← liftTermElabM (decodeFieldPrefix field[2])
       for id in field[3].getArgs do

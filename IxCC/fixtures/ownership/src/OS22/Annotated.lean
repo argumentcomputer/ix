@@ -10,9 +10,9 @@ driver for `lean --run`: each stdin line `ROOT ARG…` prints that root's
 value on those arguments.
 -/
 
-def localId (@borrowed x : Nat) : @borrowed Nat := x
+def localId (@[borrowed] x : Nat) : @[borrowed] Nat := x
 
-def entry (@borrowed n : Nat) : @borrowed Nat := localId n
+def entry (@[borrowed] n : Nat) : @[borrowed] Nat := localId n
 
 def main : IO Unit := do
   let input ← (← IO.getStdin).readToEnd

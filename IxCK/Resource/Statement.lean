@@ -189,7 +189,7 @@ inductive OwnReach (P : Prog) (h : Heap) : Val → Nat → Prop
       OwnReach P h v l → OwnReach P h (.ref loc cap t) l
 
 /-- `v`'s ownership closure is a tree: no cell of it (a leaf excepted) is held
-by two owned slots in it, nor reachable through any non-owned (`@shared`) field
+by two owned slots in it, nor reachable through any non-owned (`@[shared]`) field
 of a constructor cell in it. -/
 def OwnTree (P : Prog) (h : Heap) (v : Val) : Prop :=
   (∀ (p₁ p₂ i₁ i₂ l c₁ c₂ : Nat) (o₁ o₂ : Obj) (t₁ t₂ : List Nat),

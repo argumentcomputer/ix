@@ -3293,7 +3293,7 @@ end
 private def extractLocalSig (m : MonoMeta) (st : LocalFlow) (fuel id : Nat) : SigTag :=
   st.uf.extractSig m fuel id
 
-private abbrev RetCache := Std.HashMap (FunId × String) SigTag
+private abbrev RetCache := Std.HashMap (FunId × String) (Nat × SigTag)
 
 private def extractLocalArgSig (m : MonoMeta) (st : LocalFlow) : Arg → SigTag
   | .var z => match st.slots[LocalSlot.var z]? with
@@ -3380,10 +3380,12 @@ private def finalizeLocalFlow (m : MonoMeta) (f : FunId) (fd : Fun)
 
 /-- Normalize call-site `argSigs` through `fd`'s intra-function variable/container flow
 and bounded memoized polymorphic callee return propagation, returning
-`(normalizedArgSigs, varSigMap, retSig, updatedRetCache)`. -/
-private def analyzePolyCallRec (P : Program) (m : MonoMeta)
+`(normalizedArgSigs, varSigMap, retSig, updatedRetCache)`.
+Tracks `active` call keys to break mutual recursion cycles and caches `(depth, retSig)`
+at every depth so repeated non-concrete calls never trigger exponential re-traversal. -/
+private def analyzePolyCallRecAux (P : Program) (m : MonoMeta)
     (smallPoly : Std.HashSet FunId) (monoFields : MonoFieldSigs)
-    (effRetSigs : Std.HashMap FunId SigTag) :
+    (effRetSigs : Std.HashMap FunId SigTag) (active : Std.HashSet (FunId × String)) :
     Nat → FunId → Fun → List SigTag → RetCache →
       List SigTag × Std.HashMap Var SigTag × SigTag × RetCache
   | 0, f, fd, argSigs, cache0 =>
@@ -3398,13 +3400,22 @@ private def analyzePolyCallRec (P : Program) (m : MonoMeta)
         | none => (.bot, c0)
         | some fdG =>
           let key := (g, SigTag.encodeList gArgSigs)
-          match c0[key]? with
-          | some cached => (cached, c0)
-          | none =>
-            let (_, _, rSig, c1) :=
-              analyzePolyCallRec P m smallPoly monoFields effRetSigs d g fdG gArgSigs c0
-            let c2 := if rSig.isConcrete 12 || decide (d ≥ 3) then c1.insert key rSig else c1
-            (rSig, c2)
+          if active.contains key then
+            (effRetSigs.getD g (m.shapeSeed (m.cert.fn g).ret), c0)
+          else
+            match c0[key]? with
+            | some (cd, cached) =>
+              if cached.isConcrete 12 || decide (cd ≥ d) then
+                (cached, c0)
+              else
+                let (_, _, rSig, c1) :=
+                  analyzePolyCallRecAux P m smallPoly monoFields effRetSigs (active.insert key) d g fdG gArgSigs c0
+                let bestSig := if rSig.isConcrete 12 then rSig else cached
+                (bestSig, c1.insert key (max cd d, bestSig))
+            | none =>
+              let (_, _, rSig, c1) :=
+                analyzePolyCallRecAux P m smallPoly monoFields effRetSigs (active.insert key) d g fdG gArgSigs c0
+              (rSig, c1.insert key (d, rSig))
       else
         (effRetSigs.getD g (m.shapeSeed (m.cert.fn g).ret), c0)
     let (st1, c1) := localCallPropCode m f onCallee fd.body (st0, cache0)
@@ -3415,6 +3426,15 @@ private def analyzePolyCallRec (P : Program) (m : MonoMeta)
     let st3' := localFieldCode m monoFields fd.body st3
     let (normSigs, varMap, retSig) := finalizeLocalFlow m f fd st3'
     (normSigs, varMap, retSig, c3)
+
+private def analyzePolyCallRec (P : Program) (m : MonoMeta)
+    (smallPoly : Std.HashSet FunId) (monoFields : MonoFieldSigs)
+    (effRetSigs : Std.HashMap FunId SigTag)
+    (depth : Nat) (f : FunId) (fd : Fun) (argSigs : List SigTag) (cache0 : RetCache) :
+    List SigTag × Std.HashMap Var SigTag × SigTag × RetCache :=
+  let key := (f, SigTag.encodeList argSigs)
+  analyzePolyCallRecAux P m smallPoly monoFields effRetSigs (({} : Std.HashSet (FunId × String)).insert key)
+    depth f fd argSigs cache0
 
 /-- Whether `normSigs` concretizes at least one polymorphic/polluted parameter of `g`. -/
 private def hasConcreteGain (m : MonoMeta) (g : FunId) (fd : Fun) (normSigs : List SigTag) : Bool :=

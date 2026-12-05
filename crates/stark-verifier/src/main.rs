@@ -78,7 +78,10 @@ fn fixture(
     lookups: vec![Lookup::pull(one, message)],
     ..Default::default()
   }];
-  let (system, pk) = System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+  let (system, pk) = System::new(
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    inputs,
+  );
   let x = Val::from_u64(3) * multiplier;
   let y = Val::from_u64(9) * multiplier;
   let mut claim = vec![Val::ONE, Val::ZERO, x, y];

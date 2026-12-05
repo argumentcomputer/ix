@@ -1423,12 +1423,16 @@ fn encode_outer_proof(
   proof: &WideOuterProof,
 ) -> Result<(Vec<u8>, ProofBreakdown), String> {
   match proof {
-    WideOuterProof::Transparent(p) => {
+    WideOuterProof::Transparent(batch) => {
       let system = backend
         .system_v6()
         .ok_or("internal error: transparent proof on ZK backend")?;
-      let wire = compact_codec::encode_v6(system, p)?;
-      let breakdown = breakdown::analyze_v6(p, wire.len())?;
+      let wire = compact_codec::encode_v6_pinned(system, batch)?;
+      let shard = batch
+        .proofs
+        .first()
+        .ok_or("internal error: pinned v6 batch has no shard proof")?;
+      let breakdown = breakdown::analyze_v6(shard, wire.len())?;
       Ok((wire, breakdown))
     },
     WideOuterProof::Zk(p) => {
@@ -1447,6 +1451,7 @@ fn encode_outer_proof(
 fn decode_outer_proof(
   backend: &WideOuterBackend<'_, '_, Field>,
   mode: ShrinkMode,
+  claim: &[Val],
   bytes: &[u8],
 ) -> Result<(WideOuterProof, usize), String> {
   match mode {
@@ -1454,14 +1459,22 @@ fn decode_outer_proof(
       let system = backend
         .system_v6()
         .ok_or("cross-mode replay: transparent proof on ZK verifier")?;
-      let proof = compact_codec::decode_v6(system, bytes)?;
-      if compact_codec::encode_v6(system, &proof)? != bytes {
+      let claims = [claim.to_vec()];
+      let batch = compact_codec::decode_v6_pinned(system, &claims, bytes)?;
+      if compact_codec::encode_v6_pinned(system, &batch)? != bytes {
         return Err(
-          "noncanonical compact-v1 encoding in v6 outer proof".into(),
+          "noncanonical compact-v1 encoding in v6 pinned outer proof".into(),
         );
       }
-      let active = proof.active.iter().filter(|&&a| a).count();
-      Ok((WideOuterProof::Transparent(proof), active))
+      let active = batch
+        .proofs
+        .first()
+        .ok_or("v6 pinned outer proof has no shard proof")?
+        .active
+        .iter()
+        .filter(|&&a| a)
+        .count();
+      Ok((WideOuterProof::Transparent(batch), active))
     },
     ShrinkMode::Stark128Zk => {
       let system = backend
@@ -1672,12 +1685,13 @@ impl AiurStarkShrinker {
     // Fail-closed self-verification of the serialized wire envelope before
     // returning it to any caller.
     let t_verify = Instant::now();
+    let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
     let (decoded_proof, active_circuits) = decode_outer_proof(
       backend,
       self.mode,
+      &expected_claim,
       &envelope_bytes[AIUR_WIDE_HEADER_LEN..],
     )?;
-    let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
     backend.verify_claim(&expected_claim, &decoded_proof)?;
     let verify_ms = t_verify.elapsed().as_secs_f64() * 1000.0;
 
@@ -1767,6 +1781,38 @@ impl AiurStarkShrinkerVerifier {
     self.outer.lowering
   }
 
+  pub fn num_circuits(&self) -> usize {
+    self.outer.backend.num_circuits()
+  }
+
+  /// Export the outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+  /// verifying key in canonical `stark-key` wire format for pure-Lean
+  /// verification (`CertiFri.Stark.Profile.verifyBytesPinned`).
+  pub fn outer_vk_bytes(&self) -> Result<Vec<u8>, String> {
+    self.outer.backend.verifying_key_bytes()
+  }
+
+  /// Materialize the canonical bincode `Vec<Vec<Val>>` claims bytes expected
+  /// by the outer transparent STARK system for `(inner_vk_digest, claim_digest)`.
+  pub fn expected_claims_bytes(
+    &self,
+    inner_vk_digest: &[u8; 32],
+    claim_digest: &[u8; 32],
+  ) -> Result<Vec<u8>, String> {
+    let verified = match self.hop1_pin {
+      None => Statement {
+        key_digest: *inner_vk_digest,
+        claims_digest: *claim_digest,
+      },
+      Some(pin) => pin.hop2_statement(*inner_vk_digest, *claim_digest),
+    };
+    let entrypoint = self.outer.entrypoint;
+    let args = entrypoint.args(&verified.key_digest, &verified.claims_digest);
+    let expected_claim =
+      self.outer.backend.claim(entrypoint.name(), &args, &[])?;
+    Ok(stark_verifier::claims_bytes(&[expected_claim]))
+  }
+
   /// Verify an `IXSTARK6\0` v3 envelope fail-closed against the pinned
   /// shrinker VK digest and the caller's independently authorized
   /// `expected_inner_vk_digest` and `expected_claim_digest`, both of which the
@@ -1805,8 +1851,12 @@ impl AiurStarkShrinkerVerifier {
     let backend = &self.outer.backend;
     let args = entrypoint.args(&verified.key_digest, &verified.claims_digest);
     let expected_claim = backend.claim(entrypoint.name(), &args, &[])?;
-    let (proof, active_circuits) =
-      decode_outer_proof(backend, self.mode, &envelope.proof_bytes)?;
+    let (proof, active_circuits) = decode_outer_proof(
+      backend,
+      self.mode,
+      &expected_claim,
+      &envelope.proof_bytes,
+    )?;
     backend.verify_claim(&expected_claim, &proof)?;
     let verify_ms = t0.elapsed().as_secs_f64() * 1000.0;
     Ok(AiurShrinkVerifyReport::build(
@@ -2163,6 +2213,90 @@ pub fn verify_aiur_with_package(
   )?;
   report.pin_verified = matches!(keys, AiurKeys::Pinned(_));
   Ok(report)
+}
+
+/// Trusted outer verifying key and expected header metadata derived from local
+/// `.ixa` packages for pure-Lean verification of a transparent `--stark-128`
+/// `IXSTARK6\0` v3 Aiur envelope via `CertiFri.Stark.Profile.verifyBytesPinned`.
+///
+/// No STARK proof verification is performed when building this struct.
+#[derive(Clone, Debug)]
+pub struct DerivedAiurV6Key {
+  pub outer_vk_bytes: Vec<u8>,
+  pub expected_claims_bytes: Vec<u8>,
+  pub shrinker_vk_digest: [u8; 32],
+  pub hops: u8,
+  pub lowering: AiurLowering,
+  pub key_policy: AiurKeyPolicy,
+  pub pin_verified: bool,
+  pub total_circuits: usize,
+}
+
+/// Derive the trusted outer transparent Protocol `v6` (`stage_1_pinning = 1`)
+/// verifying key and expected claims for an `IXSTARK6\0` v3 Aiur envelope
+/// without running Rust STARK verification, so the caller can verify the
+/// envelope purely in Lean via `CertiFri.Stark.Profile.verifyBytesPinned`.
+pub fn derive_aiur_v6_key_with_package(
+  packages: AiurPackages<'_>,
+  envelope_bytes: &[u8],
+  expected: &Statement,
+  options: &AiurShrinkerOptions,
+  exporter: Option<&dyn WideExporter>,
+  keys: AiurKeys<'_>,
+) -> Result<DerivedAiurV6Key, String> {
+  let header = peek_aiur_header(envelope_bytes)?;
+  if header.mode != ShrinkMode::Stark128 {
+    return Err(format!(
+      "derive_aiur_v6_key_with_package requires transparent --stark-128 (got {})",
+      header.mode.cli_flag()
+    ));
+  }
+  let (mode, params) = admitted_aiur_profile(&header, &AIUR_PROFILES)?;
+  keys.admit_header(&header)?;
+  let effective_exporter = match header.lowering {
+    AiurLowering::LeanWideV1 => Some(exporter.ok_or(
+      "IXSTARK6 v3 envelope uses lean-wide-v1 lowering, which requires wide_export (set IX_WIDE_EXPORT and IX_WIDE_EXPORT_CACHE)",
+    )?),
+    AiurLowering::CompiledTraceV1 => None,
+    AiurLowering::LeanTiling2V1 => {
+      return Err("lean-tiling2-v1 lowering is not enabled yet".into());
+    },
+  };
+
+  let hop1_pin = if header.hops == 2 {
+    let hop1_bytes = packages.hop1.unwrap_or(packages.outer);
+    Some(derive_hop1_pin(
+      Package::decode(hop1_bytes)?,
+      options.hop1_params,
+      packages.hop1_layout,
+      effective_exporter,
+    )?)
+  } else {
+    None
+  };
+
+  let verifier = AiurStarkShrinkerVerifier::new(
+    Package::decode(packages.outer)?,
+    (mode, params),
+    options,
+    hop1_pin,
+    effective_exporter,
+    header.key_policy,
+  )?;
+  keys.check_derived(mode, params, verifier.vk_digest())?;
+  let outer_vk_bytes = verifier.outer_vk_bytes()?;
+  let expected_claims_bytes = verifier
+    .expected_claims_bytes(&expected.key_digest, &expected.claims_digest)?;
+  Ok(DerivedAiurV6Key {
+    outer_vk_bytes,
+    expected_claims_bytes,
+    shrinker_vk_digest: *verifier.vk_digest(),
+    hops: verifier.hops(),
+    lowering: verifier.lowering(),
+    key_policy: verifier.key_policy(),
+    pin_verified: matches!(keys, AiurKeys::Pinned(_)),
+    total_circuits: verifier.num_circuits(),
+  })
 }
 
 /// The pins of the pinned configuration for every admitted profile, derived
@@ -2903,22 +3037,31 @@ mod tests {
     let bad_claim =
       vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(26)];
 
-    // 1. Transparent v6 with mla=3, lfp=8, compact-v1
+    // 1. Transparent Stage-1 pinned v6 with mla=3, lfp=8, compact-v1
     let (sys_v6, pk_v6) = System::new_without_preprocessed(
       GoldilocksBlake3V6Config::with_device(
         fast_cpu_128.commitment(),
         fast_cpu_128.fri(),
         FriBatching::Tensor,
         None,
-      ),
+      )
+      .with_stage_1_pinning(true),
       make_inputs(),
     );
-    let stage1_v6 =
-      sys_v6.prove_stage_1_streaming(build_traces(1 << c0_log, 1 << max_log));
-    let proof_v6 =
-      sys_v6.prove_committed(&pk_v6, &[claim.as_slice()], stage1_v6);
-    sys_v6.verify(&claim, &proof_v6).expect("v6 native verify");
-    assert!(sys_v6.verify(&bad_claim, &proof_v6).is_err());
+    let witness_v6 = SystemWitness::from_stage_1(
+      build_traces(1 << c0_log, 1 << max_log),
+      &sys_v6,
+    );
+    let batch_v6 = sys_v6.prove_batch(
+      &pk_v6,
+      vec![ShardInput { claims: vec![claim.clone()], witness: witness_v6 }],
+      vec![],
+    );
+    let proof_v6 = &batch_v6.proofs[0];
+    sys_v6
+      .verify_one_shard(&[claim.as_slice()], &batch_v6)
+      .expect("v6 pinned native verify");
+    assert!(sys_v6.verify_one_shard(&[bad_claim.as_slice()], &batch_v6).is_err());
     // Every FRI step must fold by 8-ary (no forced binary steps!).
     assert!(
       proof_v6
@@ -2928,10 +3071,25 @@ mod tests {
         .all(|s| s.log_arity == 3),
       "aligned heights must eliminate forced low-arity FRI rounds"
     );
-    let compact_v6 = compact_codec::encode_v6(&sys_v6, &proof_v6).unwrap();
-    let decoded_v6 = compact_codec::decode_v6(&sys_v6, &compact_v6).unwrap();
-    sys_v6.verify(&claim, &decoded_v6).expect("v6 compact verify");
-    let bd_v6 = breakdown::analyze_v6(&proof_v6, compact_v6.len()).unwrap();
+    let compact_v6 =
+      compact_codec::encode_v6_pinned(&sys_v6, &batch_v6).unwrap();
+    let decoded_v6 = compact_codec::decode_v6_pinned(
+      &sys_v6,
+      std::slice::from_ref(&claim),
+      &compact_v6,
+    )
+    .unwrap();
+    sys_v6
+      .verify_one_shard(&[claim.as_slice()], &decoded_v6)
+      .expect("v6 pinned compact verify");
+    // Unpinned compact-v1 payload (without ShardPins trailer) must be rejected by decode_v6_pinned.
+    let unpinned_v6 = compact_codec::encode_v6(&sys_v6, proof_v6).unwrap();
+    assert!(
+      compact_codec::decode_v6_pinned(&sys_v6, std::slice::from_ref(&claim), &unpinned_v6)
+        .is_err(),
+      "decode_v6_pinned must reject unpinned compact-v1 payloads"
+    );
+    let bd_v6 = breakdown::analyze_v6(proof_v6, compact_v6.len()).unwrap();
     assert!(bd_v6.total_compact_bytes < bd_v6.total_bincode_bytes);
 
     // 2. Hiding v6-zk with mla=3, lfp=8, compact-v1
@@ -2967,7 +3125,10 @@ mod tests {
 
     // 3. Cross-mode decode rejection & bit-flip rejection
     assert!(compact_codec::decode_v6_zk(&sys_zk, &compact_v6).is_err());
-    assert!(compact_codec::decode_v6(&sys_v6, &compact_zk).is_err());
+    assert!(
+      compact_codec::decode_v6_pinned(&sys_v6, std::slice::from_ref(&claim), &compact_zk)
+        .is_err()
+    );
     let mut corrupted = compact_zk.clone();
     let mid = corrupted.len() / 2;
     corrupted[mid] ^= 0x01;
@@ -3083,12 +3244,13 @@ mod tests {
     );
     admit(keys, &peek_aiur_header(&forged_as_v6).unwrap(), &pinned_v6).unwrap();
     assert!(
-      compact_codec::decode_v6(
+      compact_codec::decode_v6_pinned(
         &sys_v6,
+        &[claim],
         &AiurShrinkEnvelope::from_bytes(&forged_as_v6).unwrap().proof_bytes
       )
       .is_err(),
-      "v6 decoder accepted re-headered raw v6-zk compact-v1 proof"
+      "v6 pinned decoder accepted re-headered raw v6-zk compact-v1 proof"
     );
 
     // proof_len mismatch in envelope builder and wire bytes rejected.
@@ -3172,8 +3334,10 @@ mod tests {
       )],
       ..Default::default()
     }];
-    let (system, pk) =
-      System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+    let (system, pk) = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
     let claims =
       vec![vec![Val::ONE, Val::ZERO, Val::from_u64(3), Val::from_u64(9)]];
     let witness = SystemWitness::from_stage_1(

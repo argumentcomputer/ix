@@ -253,6 +253,7 @@ structure FrontOptions where
   anfInlineSize : Option Nat := none
   anfInlineRounds : Option Nat := none
   anfMaxSpecs : Option Nat := none
+  dictSpecFirst : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 /-- What the front half makes of a closure: the ingested program, the
 producer's certificate, and the levels down to Fir. -/
@@ -1675,7 +1676,7 @@ falling back to `produceAnfDictSpec` when `Anf.defun` or `Anf.maxBackWork` rejec
 unspecialized or large program, and annotating `relevance-S1` / admit / ANF failures
 with diagnostics. Runs `produceSource` and `Lam.erase` only once. -/
 private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
-    (inlineAddrs : List Ixon.Address := []) :
+    (inlineAddrs : List Ixon.Address := []) (dictSpecFirst : Bool := false) :
     Except Recheck.Err Recheck.Cert :=
   match Recheck.produceSource cfg input with
   | .error e =>
@@ -1714,7 +1715,11 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
           { e' with message := e'.message ++ diagnoseAnfFailure input src trace.cert.steps anf none cfg.maxBackWork }
         pure ({ table := Src.Table.TableCert.ofTable table, relevance := ann, mid := trace.cert }, fir,
           Anf.firstOrder pre)
-      match stdRes with
+      if dictSpecFirst then
+        match runDictSpec () with
+        | .ok (dictCert, _, _) => .ok dictCert
+        | .error e2 => .error e2
+      else match stdRes with
       | .ok (stdCert, stdFir, stdFo) =>
         -- If standard `produceAnf` already reached first-order (`Anf.firstOrder stdPre`), use it
         -- directly; if it relied on P8 defunctionalization (`!stdFo`), run `produceAnfDictSpec`
@@ -1742,9 +1747,10 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
 FIR certificate, checks Stage A canonical relevance (`Recheck.checkCanonicalRelevance`),
 and runs `Recheck.runFir`, retrying without `retryInline` when enabled. -/
 private def frontOfCfg (input : Recheck.Input) (baseCfg : Recheck.Config)
-    (inlineAddrs : List Ixon.Address) (origRootCount : Option Nat := none) : Except String Front :=
+    (inlineAddrs : List Ixon.Address) (origRootCount : Option Nat := none)
+    (dictSpecFirst : Bool := false) : Except String Front :=
   let attempt (cfg : Recheck.Config) : Except Recheck.Err Front := do
-    let cert ← produceFirAdaptive cfg input inlineAddrs
+    let cert ← produceFirAdaptive cfg input inlineAddrs dictSpecFirst
     unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
       throw { stage := .relevance, code := "relevance-canonical"
               message := "certificate relevance annotation does not match canonical annotator output" }
@@ -1758,7 +1764,7 @@ def frontOfInput (input : Recheck.Input)
     (noInlineAddrs : List Ixon.Address := [])
     (opts : FrontOptions := {}) : Except String Front :=
   let baseCfg := applyFrontOptions (Recheck.Config.forInput {} input) input.program noInlineAddrs opts
-  frontOfCfg input baseCfg opts.inlineAddrs none
+  frontOfCfg input baseCfg opts.inlineAddrs none opts.dictSpecFirst
 
 /-- Ingress with an explicit `ixcc/k1-equations/1` or `ix/compile-equations/2` JSON sidecar,
 `produceFir`, and `runFir`. -/
@@ -2907,6 +2913,172 @@ def buildAutoGroups (entries : List String)
       bucketShared + bucketPriv ≤ (135 * maxCols) / 100 + 16 then
     groups := groups ++ [(s!"Prog::c2_single_{singleIdx}", bucket.toList)]
   return groups
+
+/-- Bucket a sorted candidate list with parameterized width/lookup/node/row budgets. -/
+private def packAutoGroupBucket (grpPrefix singlePrefix : String)
+    (cands : Array (String × Nat × Nat × Nat))
+    (chipMetrics : Std.HashMap String ChipGroupMetrics)
+    (rowMap : Std.HashMap String Nat)
+    (maxMembers maxColsPerMember maxGroupNodes maxGroupZeros maxGroupLookups : Nat)
+    (widthPct estW1Pct maxEstW1 lkMult lkAdd maxGroupRows : Nat)
+    (useEffCap mergeDeg3 mergeZeroLk : Bool) : List (String × List String) := Id.run do
+  let mut groups : List (String × List String) := []
+  let mut bucket : Array String := #[]
+  let mut bucketDeg := 0
+  let mut minCols := 0
+  let mut maxCols := 0
+  let mut minLookups := 0
+  let mut maxLookups := 0
+  let mut bucketNodes := 0
+  let mut bucketZeros := 0
+  let mut bucketLookups := 0
+  let mut bucketShared := 0
+  let mut bucketPriv := 0
+  let mut bucketRows := 0
+  let mut grpIdx := 0
+  let mut singleIdx := 0
+  let normDeg (d : Nat) : Nat :=
+    if mergeDeg3 && d ≤ 3 then 0 else degClass d
+  for (nm, cols, calls, mem) in cands do
+    if cols > maxColsPerMember then continue
+    let lk := calls + mem
+    let cm := metricsOf chipMetrics nm cols
+    if cm.nodes > maxGroupNodes || cm.zeros > maxGroupZeros || lk > maxGroupLookups then
+      continue
+    let dc := normDeg cm.maxDeg
+    let r := rowMap.getD nm 0
+    let effCap := if useEffCap then effectiveGroupMemberCap maxMembers minCols else maxMembers
+    let nextMinLk := min minLookups lk
+    let nextMaxLk := max maxLookups lk
+    let nextMaxCols := max maxCols cols
+    let nextShared := max bucketShared cm.shared
+    let nextPriv := bucketPriv + cm.privLifted
+    let nextEstW1 := nextShared + nextPriv
+    let estW1Limit :=
+      let rel := (estW1Pct * nextMaxCols) / 100 + (if useEffCap then 16 else 64)
+      if maxEstW1 == 0 then rel
+      else min rel (max maxEstW1 ((150 * nextMaxCols) / 100 + 64))
+    let rowsOk := maxGroupRows == 0 || bucketRows + r ≤ maxGroupRows
+    let compatible :=
+      !bucket.isEmpty &&
+      bucket.size < effCap &&
+      bucketDeg == dc &&
+      (mergeZeroLk || ((minLookups == 0) == (lk == 0))) &&
+      cols ≤ (widthPct * minCols) / 100 + (if useEffCap then 16 else 64) &&
+      nextEstW1 ≤ estW1Limit &&
+      nextMaxLk ≤ lkMult * nextMinLk + lkAdd &&
+      rowsOk &&
+      bucketNodes + cm.nodes ≤ maxGroupNodes &&
+      bucketZeros + cm.zeros ≤ maxGroupZeros &&
+      bucketLookups + lk ≤ maxGroupLookups
+    if compatible then
+      bucket := bucket.push nm
+      maxCols := nextMaxCols
+      minLookups := nextMinLk
+      maxLookups := nextMaxLk
+      bucketNodes := bucketNodes + cm.nodes
+      bucketZeros := bucketZeros + cm.zeros
+      bucketLookups := bucketLookups + lk
+      bucketShared := nextShared
+      bucketPriv := nextPriv
+      bucketRows := bucketRows + r
+    else
+      if bucket.size ≥ 2 then
+        groups := groups ++ [(s!"{grpPrefix}_{grpIdx}", bucket.toList)]
+        grpIdx := grpIdx + 1
+      else if bucket.size == 1 && minLookups ≥ 2 &&
+          bucketShared + bucketPriv ≤ (estW1Pct * maxCols) / 100 + 16 then
+        groups := groups ++ [(s!"{singlePrefix}_{singleIdx}", bucket.toList)]
+        singleIdx := singleIdx + 1
+      bucket := #[nm]
+      bucketDeg := dc
+      minCols := cols
+      maxCols := cols
+      minLookups := lk
+      maxLookups := lk
+      bucketNodes := cm.nodes
+      bucketZeros := cm.zeros
+      bucketLookups := lk
+      bucketShared := cm.shared
+      bucketPriv := cm.privLifted
+      bucketRows := r
+  if bucket.size ≥ 2 then
+    groups := groups ++ [(s!"{grpPrefix}_{grpIdx}", bucket.toList)]
+  else if bucket.size == 1 && minLookups ≥ 2 &&
+      bucketShared + bucketPriv ≤ (estW1Pct * maxCols) / 100 + 16 then
+    groups := groups ++ [(s!"{singlePrefix}_{singleIdx}", bucket.toList)]
+  return groups
+
+/-- Profile-guided dense cold-chip auto-grouping (`--auto-group-dense`): keeps hot
+chips (`rows > coldRowCutoff`) in tight narrow groups to preserve FFT cost, packs
+active cold chips (`1 ≤ rows ≤ coldRowCutoff`) densely into fewer shared circuits
+(with row-sum and stage-1 width budgets so FFT stays low while FRI leaf openings
+and recursive verifier cost plummet), and isolates uninvoked chips (`rows == 0`)
+so they never widen active groups. Zero TCB: every emitted group is certified by
+`Aiur.Optimized.Grouping.preparePlan`. -/
+def buildDenseAutoGroups (entries : List String)
+    (chips : List (String × Nat × Nat × Nat))
+    (existing : List (String × List String))
+    (maxMembers : Nat := 64)
+    (chipMetrics : Std.HashMap String ChipGroupMetrics := {})
+    (pinnedSingletons : Std.HashSet String := {})
+    (maxMemberConstraintDeg : Nat := 5)
+    (profileRows : List (String × Nat) := [])
+    (coldRowCutoff : Nat := 64) : List (String × List String) := Id.run do
+  if maxMembers < 2 then return existing
+  let mut used : Std.HashSet String := pinnedSingletons
+  for e in entries do used := used.insert e
+  for (_, cs) in existing do
+    for c in cs do used := used.insert c
+  let eligible := chips.filter fun (nm, cols, _, _) =>
+    let cm := metricsOf chipMetrics nm cols
+    nm.startsWith "Prog::" && cm.maxDeg ≤ maxMemberConstraintDeg && !used.contains nm
+  let rowMap : Std.HashMap String Nat :=
+    profileRows.foldl (init := {}) fun m (nm, r) => m.insert nm (m.getD nm 0 + r)
+  let sortCands (xs : List (String × Nat × Nat × Nat)) (useBand mergeDeg3 useRowBand : Bool) :=
+    xs.toArray.qsort fun a b =>
+      let ma := metricsOf chipMetrics a.1 a.2.1
+      let mb := metricsOf chipMetrics b.1 b.2.1
+      let da := if mergeDeg3 && ma.maxDeg ≤ 3 then 0 else degClass ma.maxDeg
+      let db := if mergeDeg3 && mb.maxDeg ≤ 3 then 0 else degClass mb.maxDeg
+      let ra := if useRowBand then (if rowMap.getD a.1 0 ≤ 16 then 0 else 1) else 0
+      let rb := if useRowBand then (if rowMap.getD b.1 0 ≤ 16 then 0 else 1) else 0
+      let la := a.2.2.1 + a.2.2.2
+      let lb := b.2.2.1 + b.2.2.2
+      let za := if useBand then lookupBand la else 0
+      let zb := if useBand then lookupBand lb else 0
+      if ra != rb then ra < rb
+      else if da != db then da < db
+      else if za != zb then za < zb
+      else if a.2.1 != b.2.1 then a.2.1 < b.2.1
+      else if ma.privLifted != mb.privLifted then ma.privLifted < mb.privLifted
+      else if la != lb then la < lb
+      else a.1 < b.1
+  let denseCap := max maxMembers 64
+  if profileRows.isEmpty then
+    let sorted := sortCands eligible false true false
+    return existing ++ packAutoGroupBucket "Prog::dense_grp" "Prog::c2_single" sorted
+      chipMetrics rowMap denseCap 4500 26000 26000 1024 300 250 1800 16 64 0 false true true
+  else
+    let mut hot : List (String × Nat × Nat × Nat) := []
+    let mut cold : List (String × Nat × Nat × Nat) := []
+    let mut uninv : List (String × Nat × Nat × Nat) := []
+    for c in eligible do
+      let r := rowMap.getD c.1 0
+      if r == 0 then uninv := c :: uninv
+      else if r ≤ coldRowCutoff then cold := c :: cold
+      else hot := c :: hot
+    let maxColdRows := max 1024 (8 * coldRowCutoff)
+    let hotGrps := packAutoGroupBucket "Prog::hot_grp" "Prog::c2_hot"
+      (sortCands hot true false false) chipMetrics rowMap
+      (min maxMembers 24) 1024 24000 24000 512 150 135 0 2 4 0 true false false
+    let coldGrps := packAutoGroupBucket "Prog::cold_grp" "Prog::c2_cold"
+      (sortCands cold false true true) chipMetrics rowMap
+      denseCap 4500 26000 26000 1024 500 600 2000 32 128 maxColdRows false true true
+    let uninvGrps := packAutoGroupBucket "Prog::uninv_grp" "Prog::c2_uninv"
+      (sortCands uninv false true false) chipMetrics rowMap
+      denseCap 4500 26000 26000 1024 500 600 2000 32 128 0 false true true
+    return existing ++ hotGrps ++ coldGrps ++ uninvGrps
 
 /-- Collect lowered `Prog` function names marked `FnSchedule.isStatic == true`
 via `sched.byFun` / `sched.byAddress` for `PartialEval.PEConfig.staticFns`. -/
@@ -4805,7 +4977,9 @@ def compileTypedPackageIO (l : TypedLinked)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (vectorize : VectorizeOptions := {}) : IO Compiled := do
+    (vectorize : VectorizeOptions := {})
+    (autoGroupDense : Bool := false)
+    (autoGroupColdRows : Nat := 64) : IO Compiled := do
   let t0 ← IO.monoMsNow
   let cp ←
     Aiur.Trace.compileAndReplayParTimedIO l.prepared.environment.source l.prepared.entries
@@ -4856,9 +5030,16 @@ def compileTypedPackageIO (l : TypedLinked)
         if vecPinned.isEmpty then pinnedSingles0
         else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
           if vecPinned.contains nm then s.insert nm else s
-      pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-        (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-        (maxMemberConstraintDeg := maxPlanDeg)
+      pure (if autoGroup then
+        if autoGroupDense then
+          buildDenseAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+            (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+            (maxMemberConstraintDeg := maxPlanDeg)
+            (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows)
+        else
+          buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+            (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+            (maxMemberConstraintDeg := maxPlanDeg)
       else boundedGroups)
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
   let t3 ← IO.monoMsNow
@@ -4921,7 +5102,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (vectorize : VectorizeOptions := {}) : IO Compiled := do
+    (vectorize : VectorizeOptions := {})
+    (autoGroupDense : Bool := false)
+    (autoGroupColdRows : Nat := 64) : IO Compiled := do
   match maxDegree? with
   | none =>
     let t0 ← IO.monoMsNow
@@ -4981,9 +5164,16 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           if vecPinned.isEmpty then pinnedSingles0
           else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
             if vecPinned.contains nm then s.insert nm else s
-        pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-          (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-          (maxMemberConstraintDeg := maxPlanDeg)
+        pure (if autoGroup then
+          if autoGroupDense then
+            buildDenseAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+              (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+              (maxMemberConstraintDeg := maxPlanDeg)
+              (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows)
+          else
+            buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+              (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+              (maxMemberConstraintDeg := maxPlanDeg)
         else boundedGroups)
     let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
     let t3 ← IO.monoMsNow
@@ -5090,9 +5280,16 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           if vecPinned.isEmpty then pinnedSingles0
           else chips.foldl (init := pinnedSingles0) fun s (nm, _, _, _) =>
             if vecPinned.contains nm then s.insert nm else s
-        pure (if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
-          (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
-          (maxMemberConstraintDeg := maxPlanDeg)
+        pure (if autoGroup then
+          if autoGroupDense then
+            buildDenseAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+              (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+              (maxMemberConstraintDeg := maxPlanDeg)
+              (profileRows := vectorize.profileRows) (coldRowCutoff := autoGroupColdRows)
+          else
+            buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+              (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+              (maxMemberConstraintDeg := maxPlanDeg)
         else boundedGroups)
     let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
     let t4 ← IO.monoMsNow
@@ -5399,7 +5596,7 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
       }
     }
   }
-  frontOfCfg input baseCfg opts.inlineAddrs (some origRootCount)
+  frontOfCfg input baseCfg opts.inlineAddrs (some origRootCount) opts.dictSpecFirst
 
 /-- Run the certified front-end on an `.ixe` closure + K1 equations/guesses JSON sidecar
 (optionally merged with Ixon §7 binary-embedded guesses), automatically adding every guess
@@ -5701,7 +5898,8 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (deadFieldErase : Bool := true)
     (constFold : Bool := false)
-    (partialEvalTargeted : Bool := false) : IO TypedLinkedWithGuesses := do
+    (partialEvalTargeted : Bool := false)
+    (addrToName : Std.HashMap Ixon.Address String := {}) : IO TypedLinkedWithGuesses := do
   let logStage (msg : String) : IO Unit := do
     IO.println msg
     (← IO.getStdout).flush
@@ -5773,18 +5971,18 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
   if !anyParamFns.isEmpty then
     logStage s!"  any-param-fns: [{", ".intercalate (anyParamFns.take 12)}]"
   if let some dumpPath ← IO.getEnv "IXCC_DUMP_FIR_DIAG" then
-    let mut lines : Array String := #["fid\taddr\tgroup\tparams\tany_params\tpoly_size\tbase_size\twork_size\tin_line\tgkey"]
+    let mut lines : Array String := #["fid\taddr\tlean_name\tgroup\tparams\tany_params\tpoly_size\tbase_size\twork_size\tin_line\tgkey"]
     for ((fid, fd) : Fir.FunId × Fir.Fun) in PWork.funList do
       let fsh := cert.fn fid
       let anyCnt := (fd.params.filter fun p => fsh.var p.1 == .any).length
       let grp := (resolvedSched.forFun fid (funGroupAddress? src fd)).group.getD "-"
-      let addrHex := match funGroupAddress? src fd with
-        | some a => toString a
-        | none => "-"
+      let (addrHex, leanNm) := match funGroupAddress? src fd with
+        | some a => (toString a, addrToName.getD a "-")
+        | none => ("-", "-")
       let polySz := match PPoly.fun? fid with | some f => f.body.size | none => 0
       let baseSz := match PBase.fun? fid with | some f => f.body.size | none => 0
       let isInl := TypedRep.shouldInlineFun PWork resolvedSched fid fd
-      lines := lines.push s!"f{fid}\t{addrHex}\t{grp}\t{fd.params.length}\t{anyCnt}\t{polySz}\t{baseSz}\t{fd.body.size}\t{isInl}\t{reprStr fd.key}"
+      lines := lines.push s!"f{fid}\t{addrHex}\t{leanNm}\t{grp}\t{fd.params.length}\t{anyCnt}\t{polySz}\t{baseSz}\t{fd.body.size}\t{isInl}\t{reprStr fd.key}"
     IO.FS.writeFile dumpPath ("\n".intercalate lines.toList ++ "\n")
     logStage s!"  fir-diag: wrote {lines.size - 1} fns to {dumpPath}"
   let gl := GuessLower.applyGuesses src PWork lowered0

@@ -7,7 +7,7 @@ import IxCC.Cfg.Rc.Proof.Owned.Admission
 import IxCC.Cfg.Rc.Proof.Physical.PublicEntry
 import IxCC.Recheck.Rc.Proof.Replay
 
-/-! Exact axiom fences for Track A3: interprocedural `@borrowed` parameters,
+/-! Exact axiom fences for Track A3: interprocedural `@[borrowed]` parameters,
 `ReachablePreserved`, certificate v2 admission (`decodeWith` / `admit_of_with`),
 and physical simulation through `Cfg.Rc` and `Recheck.RcReplay`. -/
 

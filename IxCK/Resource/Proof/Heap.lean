@@ -683,7 +683,7 @@ def OpenUnder (openRegs allowed : List Nat) (v : Val) : Prop :=
 def DeepOpenUnder (h : Heap) (openRegs allowed : List Nat) (v : Val) : Prop :=
   ∀ w, HeldBy h v w → OpenUnder openRegs allowed w
 
-/-- Ownership tree with non-owned-slot (`@shared` `.ctor` field) disjointness (alias for
+/-- Ownership tree with non-owned-slot (`@[shared]` `.ctor` field) disjointness (alias for
 `Statement.lean`'s `OwnTree`, which already includes both clauses). -/
 abbrev OwnTreeFull (P : Prog) (h : Heap) (v : Val) : Prop :=
   OwnTree P h v
@@ -2010,7 +2010,7 @@ theorem OwnTree_disjoint_slots {P : Prog} {h : Heap} {loc cap i j x : Nat}
         exact ih p1 d2 hpp1 hpp2
 
 /-- If `w` is an owned slot disjoint from `svi`'s `OwnReach`, then `Reach h w` is
-    completely disjoint from `OwnReach P h svi` (using `OwnTreeFull` for `@shared` fields). -/
+    completely disjoint from `OwnReach P h svi` (using `OwnTreeFull` for `@[shared]` fields). -/
 theorem OwnTreeFull_reach_disjoint_of_ownReach_disjoint
     {P : Prog} {h : Heap} {v svi u : Val} {l : Nat}
     (ht : OwnTreeFull P h v)
@@ -2076,7 +2076,7 @@ theorem OwnTreeFull_reach_disjoint_of_ownReach_disjoint
         hrl
 
 /-- Under `OwnTreeFull` + `AcyclicFrom`, for any owned slot `i` (`slot? i = some svi`)
-    and any other value `w` held at slot `j ≠ i` (owned OR `@shared`), `Reach h w` is
+    and any other value `w` held at slot `j ≠ i` (owned OR `@[shared]`), `Reach h w` is
     completely disjoint from `OwnReach P h svi`. -/
 theorem OwnTreeFull_other_slot_disjoint {P : Prog} {h : Heap} {loc cap i j l : Nat}
     {t : List Nat} {o : Obj} {svi w : Val}

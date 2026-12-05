@@ -12,9 +12,9 @@ Key design points:
 1. **Invariant `Interp` (`I`)**: carrying `hIZero : ∀ r, σ.nextRegion ≤ r → I.reg r = []` keeps
    the **exact same `I`** across every term step, making `ArgListOk_push` compose with zero
    adapters and giving `RegUnique (I.extend s_a s_c) σ_body s_a s_c` in 4 lines.
-2. **Taint safety for spent `@once` bindings (`EnvTaintOk`)**: tracks
+2. **Taint safety for spent `@[once]` bindings (`EnvTaintOk`)**: tracks
    `(∀ c ∈ b.val.taint, c < st.nextRegion) ∧ OpenUnder st.regions (I.regsOf (effVal ab).regs) b.val`
-   for every non-erased binding in scope (even after `@once` spending), guaranteeing
+   for every non-erased binding in scope (even after `@[once]` spending), guaranteeing
    `confinedTo s_c rv = false` at `ATerm.letVal` exit without changing `VSim`/`Sim`.
 3. **Pure static monotonicity (`ATerm_state_le`)**: proves `AStateOk σ' ∧ AStateLe σ σ' ∧
    σ'.regions = σ.regions` ahead of time so `NoKillOk`/`NoSpendOk`/`BadDep` pull back cleanly
@@ -28,7 +28,7 @@ open IxCK.Resource Ixon
 /-! ## 1. `EnvTaintOk`, `Interp` Congruence, and Restriction Helpers -/
 
 /-- Taint-bounding and open-region confinement for every non-erased binding in scope
-(holds even after `@once` bindings become spent). -/
+(holds even after `@[once]` bindings become spent). -/
 def EnvTaintOk (Scope : Nat → Prop) (env : List Bnd) (aenv : List ABnd)
     (st : St) (I : Interp) : Prop :=
   ∀ (i : Nat) (b : Bnd) (ab : ABnd), Scope i → env[i]? = some b → aenv[i]? = some ab →

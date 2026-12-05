@@ -6,7 +6,7 @@ import IxCC.Own.Plain.Proof.Owned.State
 (`takeArgs`) or of each captured variable (`takeVars`) yields the arguments' values, their
 denotations, and the remaining tokens, with the consumed values' references split off
 (`SameRefs owned (vs ++ owned')`, an immediate counting for nothing). `takeOwnedUniqueArgs_call_sem`
-and `takeOwnedUniqueArgs_tail_sem` additionally verify `@borrowed` and `@unique` call arguments. -/
+and `takeOwnedUniqueArgs_tail_sem` additionally verify `@[borrowed]` and `@[unique]` call arguments. -/
 
 set_option autoImplicit false
 
@@ -236,7 +236,7 @@ def selectBorrowedVals (bs : List Bool) (vs : List RVal) : List RVal :=
     | false :: bs => selectBorrowedVals bs vs
 termination_by structural vs
 
-/-- Unique argument values selected by `(bs, us)` (owned and marked `@unique`). -/
+/-- Unique argument values selected by `(bs, us)` (owned and marked `@[unique]`). -/
 def selectUniqueVals (bs us : List Bool) (vs : List RVal) : List RVal :=
   match vs with
   | [] => []
@@ -855,7 +855,7 @@ theorem takeOwnedArgs_tail_sem {functions : Signatures} {H : Heap} {external : N
     have : u = v := Option.some.inj (hu.symm.trans hv); subst this
     exact hreach
 
-/-- Full non-tail call argument checking with `@borrowed` and `@unique` annotations, slot roots,
+/-- Full non-tail call argument checking with `@[borrowed]` and `@[unique]` annotations, slot roots,
 and private-frame preservation. -/
 theorem takeOwnedUniqueArgs_call_sem {functions : Signatures} {H : Heap} {external : Nat → Nat}
     {live : List Var} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
@@ -966,7 +966,7 @@ theorem takeOwnedUniqueArgs_call_sem {functions : Signatures} {H : Heap} {extern
         simp only [refsIn_append, hs' l]; omega
       exact ⟨b, hc, by simp only [holdRoots]; omega, hedge, by omega⟩
 
-/-- Full tail-call argument checking with `@borrowed` and `@unique` annotations. -/
+/-- Full tail-call argument checking with `@[borrowed]` and `@[unique]` annotations. -/
 theorem takeOwnedUniqueArgs_tail_sem {functions : Signatures} {H : Heap} {external : Nat → Nat}
     {live : List Var} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}

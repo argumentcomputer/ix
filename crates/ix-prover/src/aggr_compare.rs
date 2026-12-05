@@ -194,8 +194,10 @@ fn make_leaf(out_dir: &Path) -> Result<(), String> {
       lookups: vec![Lookup::pull(sel, message)],
       ..Default::default()
     }];
-    let (system, pk) =
-      StarkSystem::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+    let (system, pk) = StarkSystem::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
     let xv = Val::from_u64(3);
     let yv = Val::from_u64(9);
     let mut claim = vec![Val::ONE, Val::ZERO, xv, yv];

@@ -45,7 +45,7 @@ namespace IxCC.BigNat
   if r ≥ d then (q1 + 1, r - d) else (q1, r)
 
 /-- Normalized single-limb division loop (`d ≥ 2^63`, `v = invert21 d`), processing
-limbs `k - 1` down to `0` (`@borrowed a`, `@unique q`). -/
+limbs `k - 1` down to `0` (`@[borrowed] a`, `@[unique] q`). -/
 def divMod1NormLoop (a : Array UInt64) (d v : UInt64) :
     Nat → UInt64 → Array UInt64 → Array UInt64 × UInt64
   | 0, rem, q => (normalize q, rem)

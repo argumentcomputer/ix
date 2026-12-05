@@ -62,6 +62,11 @@ pub const EXTENSION_DEGREE_V6: usize = 3;
 /// Protocol version tag for the `v6` `Fp^3` + BLAKE3 `derive_key` profile.
 pub const PROTOCOL_VERSION_V6: usize = 6;
 
+/// Stage-1 pinning flag required for production Release 0.5 Protocol `v6` keys
+/// (`1` = enabled, pinning stage-1 & active preprocessed columns at `z0` before
+/// sampling lookup challenges `beta`, `gamma`).
+pub const STAGE_1_PINNING_V6: usize = 1;
+
 /// Target provable security floor (in bits) for the `v6` 128-bit profile
 /// (both unique-decoding and finite-`m` Johnson list-decoding regimes).
 pub const MIN_PROVABLE_SECURITY_BITS_128: usize = 128;

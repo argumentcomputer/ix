@@ -187,11 +187,11 @@ def run : IO Unit := do
   ensure (bindingBytes.size == 68) s!"expected Binding claim size 68 B, got {bindingBytes.size}"
   ensure ((← IO.ofExcept (Ix.Claim.de bindingBytes)) == bindingClaim) "Binding claim round-trip failed"
 
-  -- 7. ElabClaim (`0xE8 0x0B`, 68 B) + BoundedStatementElab (`propId` & `AnthropicFLT`)
+  -- 7. Unified ElabClaim (`0xE8 0x0B | 04 03`, 70 B minimal) + BoundedStatementElab (`propId` & `AnthropicFLT`)
   let (_, propElabClaim) ← IO.ofExcept
     (Ixon.BoundedStatementElab.elabPropIdStatement Ixon.BoundedStatementElab.propIdSource (some decProd))
   let propElabBytes := Ixon.ElabClaim.ser propElabClaim
-  ensure (propElabBytes.size == 68) s!"expected ElabClaim size 68 B, got {propElabBytes.size}"
+  ensure (propElabBytes.size == 70) s!"expected ElabClaim size 70 B, got {propElabBytes.size}"
   ensure ((← IO.ofExcept (Ixon.ElabClaim.de propElabBytes)) == propElabClaim) "ElabClaim round-trip failed"
   ensure ((Ix.Claim.de propElabBytes).isOk == false) "Ix.Claim.de must reject ElabClaim"
   -- Verify alpha-renaming invariance of bounded elaborator
@@ -205,13 +205,13 @@ def run : IO Unit := do
     (Ixon.BoundedStatementElab.mkFltElabClaim
       Ixon.BoundedStatementElab.fltStatementSource fltTargetPlaceholder)
   let fltElabBytes := Ixon.ElabClaim.ser fltElabClaim
-  ensure (fltElabBytes.size == 68) s!"expected FLT ElabClaim size 68 B, got {fltElabBytes.size}"
+  ensure (fltElabBytes.size == 70) s!"expected FLT ElabClaim size 70 B, got {fltElabBytes.size}"
   ensure ((← IO.ofExcept (Ixon.ElabClaim.de fltElabBytes)) == fltElabClaim) "FLT ElabClaim round-trip failed"
 
   -- 8. DynamicLinkStatement (`0xE8 0x0D`) & LinkedCircuitEntry (`0xE8 0x0F`) round-trip
   let sampleVk := Address.blake3Pure "ix-paper-eval-abi-vk".toUTF8
   let sampleCert := Address.blake3Pure "ix-paper-eval-abi-cert".toUTF8
-  let dlStmt := propElabClaim.toDynamicLinkStatement
+  let dlStmt := propElabClaim.toPairDynamicLinkStatement
     { vkDigest := sampleVk, entryIdx := 0 }
     (some { spec := specDig
             binding := sampleBinding

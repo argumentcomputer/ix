@@ -319,6 +319,7 @@ private structure PolyCx where
   widen : Bool
   f : FunId
   jps : Src.NatMap (List Var)
+  paramList : List Var := []
 
 private def fastClassify (srcKindMap : Std.HashMap IxCC.Src.CId IxCC.Fir.ShapeInfer.Kind) :
     IxCC.Key.CtorKey → IxCC.Fir.ShapeInfer.Kind
@@ -425,11 +426,34 @@ private def polyRhsShapeFast (cx : PolyCx) (w : PolyW) (lhs : Var) : Rhs → Opt
       if σ.le .nat && cx.base.P.known.natSucc == some c && i == 0 then (some .nat, w)
       else (some .any, w)
   | .prim op as =>
+    -- If a non-numeric shape (`.data`/`.enum`/`.irr`) reaches a numeric primitive
+    -- (e.g., in an unreachable arm of a defunctionalized `apply_k` dispatcher),
+    -- widen that operand (and matching function parameter) to `.any` so
+    -- `TypedLower` coerces through `.obj` instead of rejecting `.data -> .nat`.
+    let w1 := as.foldl (init := w) fun acc a =>
+      match a with
+      | .var v =>
+        match acc.vm.get? v with
+        | some (.data _) | some (.enum _) | some .irr =>
+          let (vm', ch1) := setVar cx.widen acc.vm v (some .any)
+          let st1 := acc.st.touch ch1
+          let st2 := match cx.paramList.findIdx? (· == v) with
+            | some idx =>
+              if hf : cx.f < st1.params.size then
+                let cur := st1.params[cx.f]
+                let next := cur.set idx (some .any)
+                if next == cur then st1
+                else { st1 with params := st1.params.set cx.f next, changed := true }
+              else st1
+            | none => st1
+          { vm := vm', st := st2 }
+        | _ => acc
+      | _ => acc
     if IxCC.Fir.Shape.isBoolPrim op then
       match cx.base.boolEnum with
-      | some ind => (some (.enum ind), w)
-      | none => (some .any, w)
-    else ((argShapes? w.vm as).map (IxCC.Fir.Shape.primShape op), w)
+      | some ind => (some (.enum ind), w1)
+      | none => (some .any, w1)
+    else ((argShapes? w1.vm as).map (IxCC.Fir.Shape.primShape op), w1)
   | .call g as =>
     let ret? := (w.st.rets[g]?).getD none
     (ret?, callArgsFast cx.widen w g as)
@@ -461,10 +485,11 @@ private def polyGoOptFast (cx : PolyCx) : Option Code → PolyW → PolyW
 end
 
 private def polyFunPassFast (cxBase : PolyCxBase) (widen : Bool) (st : PolySt) (fi : FunInfo) : PolySt :=
-  let cx : PolyCx := { base := cxBase, widen, f := fi.f, jps := fi.jps }
+  let paramList := fi.fd.params.map (·.1)
+  let cx : PolyCx := { base := cxBase, widen, f := fi.f, jps := fi.jps, paramList }
   let curVm := st.vars.getD fi.f .leaf
   let curPs := st.params.getD fi.f []
-  let (vm, ch) := paramVars widen (fi.fd.params.map (·.1)) curPs (curVm, false)
+  let (vm, ch) := paramVars widen paramList curPs (curVm, false)
   let w := polyGoCodeFast cx fi.fd.body { vm, st := st.touch ch }
   if hf : fi.f < w.st.vars.size then
     { w.st with vars := w.st.vars.set fi.f w.vm }

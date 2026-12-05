@@ -14,6 +14,7 @@ use crate::{
   field::{FieldBackend, NativeField, PrimeField},
 };
 use multi_stark::{
+  config::ProofConfig,
   expr::Expr,
   lookup::Lookup,
   p3_adapter::fri_batching::FriBatching,
@@ -338,6 +339,7 @@ fn build_system(
   names: &[String],
   parameters: Parameters,
   device: Option<i32>,
+  stage_1_pinning: bool,
 ) -> Result<
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
   String,
@@ -349,6 +351,7 @@ fn build_system(
     parameters.fri(),
     device,
     LookupGroupPolicy::FftDominance,
+    stage_1_pinning,
   )
 }
 
@@ -359,6 +362,7 @@ fn build_system_with_fri(
   fri: FriParameters,
   device: Option<i32>,
   lookup_group_policy: LookupGroupPolicy,
+  stage_1_pinning: bool,
 ) -> Result<
   (System<GoldilocksBlake3V6Config>, ProverKey<GoldilocksBlake3V6Config>),
   String,
@@ -387,7 +391,8 @@ fn build_system_with_fri(
     fri,
     FriBatching::Tensor,
     device,
-  );
+  )
+  .with_stage_1_pinning(stage_1_pinning);
   let (mut system, key) = System::new(config, inputs);
   // Tune lookup group sizes against the configured cost policy within the
   // blowup budget before exposing the system, compiling lookup plans, or
@@ -426,6 +431,39 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     device: Option<i32>,
   ) -> Result<Self, String> {
     Self::build(plan, parameters, false, RomLayout::Vectorized, device, true)
+  }
+
+  /// Standalone (non-segmented ROM, zero `MEMSEG` boundary messages) backend
+  /// with mandatory Stage-1 pinning (`stage_1_pinning = 1`) for 1-shard pinned
+  /// Protocol `v6` proofs (e.g. transparent Endpoint 1 `IXSTARK6` v1).
+  pub fn new_pinned_on_device(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    let gpu_lookup_only = device_lookups()?;
+    #[allow(unused_mut)]
+    let mut backend = Self::assemble_with_fri_and_pinning(
+      plan,
+      parameters.commitment(),
+      parameters.fri(),
+      false,
+      true,
+      RomLayout::Vectorized,
+      device,
+      gpu_lookup_only,
+      Some(stark_key::security::ShapeLimits::BINARY),
+      true,
+      LookupGroupPolicy::FftDominance,
+    )?;
+    #[cfg(feature = "cuda")]
+    {
+      backend.device_plans = gpu::DevicePlans::from_env(&backend)?;
+      if let Some(plans) = &backend.device_plans {
+        eprintln!("[aiur/gpu] {}", plans.summary(&backend));
+      }
+    }
+    Ok(backend)
   }
 
   pub fn new_with_rom_layout(
@@ -719,7 +757,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       fri,
       FriBatching::Tensor,
       device,
-    );
+    )
+    .with_stage_1_pinning(self.system.config.stage_1_pinning());
     let mut circuits = Vec::with_capacity(self.system.circuits.len());
     for (i, circuit) in self.system.circuits.iter().enumerate() {
       if circuit.preprocessed_height > 0 && circuit.preprocessed.is_none() {
@@ -1081,11 +1120,41 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )
   }
 
+  #[allow(clippy::too_many_arguments)]
   fn assemble_with_fri(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     commitment: CommitmentParameters,
     fri: FriParameters,
     segmented_memory: bool,
+    rom_layout: RomLayout,
+    device: Option<i32>,
+    gpu_lookup_only: bool,
+    floor: Option<stark_key::security::ShapeLimits>,
+    commit: bool,
+    lookup_group_policy: LookupGroupPolicy,
+  ) -> Result<Self, String> {
+    Self::assemble_with_fri_and_pinning(
+      plan,
+      commitment,
+      fri,
+      segmented_memory,
+      segmented_memory,
+      rom_layout,
+      device,
+      gpu_lookup_only,
+      floor,
+      commit,
+      lookup_group_policy,
+    )
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  fn assemble_with_fri_and_pinning(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    commitment: CommitmentParameters,
+    fri: FriParameters,
+    segmented_memory: bool,
+    stage_1_pinning: bool,
     rom_layout: RomLayout,
     device: Option<i32>,
     gpu_lookup_only: bool,
@@ -1147,6 +1216,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         fri,
         device,
         lookup_group_policy,
+        stage_1_pinning,
       )?
     } else {
       let config = GoldilocksBlake3V6Config::with_device(
@@ -1154,7 +1224,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         fri,
         FriBatching::Tensor,
         device,
-      );
+      )
+      .with_stage_1_pinning(stage_1_pinning);
       let (mut system, key) = Self::compile_system_without_commit(
         config,
         inputs,
@@ -1785,6 +1856,120 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       .system
       .verify(&claim, proof)
       .map_err(|e| format!("STARK verification failed: {e:?}"))
+  }
+
+  /// Export the canonical `stark-key` bytes for any committed Stage-1 pinned
+  /// backend (both segmented batch backends and standalone pinned backends such
+  /// as [`Self::new_pinned_on_device`]).
+  pub fn pinned_verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
+    self.require_committed()?;
+    if !self.system.config.stage_1_pinning() {
+      return Err(
+        "backend does not have stage_1_pinning enabled; cannot export production v6 key"
+          .into(),
+      );
+    }
+    stark_key::try_to_bytes_named(
+      &self.system,
+      self.parameters.commitment(),
+      self.fri_parameters,
+      Some(&self.names),
+    )
+  }
+
+  /// Prove a 1-shard Stage-1 pinned `BatchProof` (zero `MEMSEG` boundary
+  /// messages) directly from stage-one main traces on a standalone pinned
+  /// backend ([`Self::new_pinned_on_device`]).
+  pub fn prove_one_shard_pinned_streaming(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    traces: Vec<RowMajorMatrix<Val>>,
+  ) -> Result<BatchProof, String> {
+    self.require_committed()?;
+    if self.segmented_memory {
+      return Err("segmented memory requires a multi-shard batch proof".into());
+    }
+    if !self.system.config.stage_1_pinning() {
+      return Err("prove_one_shard_pinned_streaming requires stage_1_pinning".into());
+    }
+    let claim = self.claim(entry, args, output)?;
+    let (active, degrees) = self.trace_shape(&traces)?;
+    self.check_shape(&active, &degrees)?;
+    let claims = [claim.as_slice()];
+    let stage1 = self.system.prove_stage_1_streaming(traces);
+    let header = stage1.header(&claims);
+    let preamble = multi_stark::batch::BatchPreamble {
+      headers: vec![header],
+      messages: Vec::new(),
+    };
+    let pinning = self.system.pinning_transcript(&preamble);
+    let retained = [Some(stage1)];
+    let pins = self
+      .system
+      .batch_pins(
+        &self.key,
+        &preamble,
+        pinning.point(),
+        &retained,
+        |_| -> Result<multi_stark::witness::PreparedWitness<Val>, String> {
+          unreachable!("shard 0 is retained")
+        },
+      )
+      .map_err(|e| format!("v6 pinned batch_pins failed: {e}"))?;
+    let transcript = pinning.absorb(pins.values());
+    let [Some(stage1)] = retained else {
+      unreachable!("shard 0 is retained")
+    };
+    let proof = self
+      .system
+      .prove_batch_shard(&self.key, stage1, &claims, &transcript, &pins, 0)
+      .map_err(|e| format!("v6 pinned prove_batch_shard failed: {e:?}"))?;
+    Ok(BatchProof { preamble, proofs: vec![proof], pinned: pins.into_values() })
+  }
+
+  /// Verify a 1-shard Stage-1 pinned `BatchProof` (zero `MEMSEG` boundary
+  /// messages) on a standalone pinned backend ([`Self::new_pinned_on_device`]),
+  /// enforcing `check_shape` and `DEFAULT_HTENSOR_CAP`.
+  pub fn verify_one_shard_pinned(
+    &self,
+    entry: &str,
+    args: &[B::Element],
+    output: &[B::Element],
+    batch: &BatchProof,
+  ) -> Result<(), String> {
+    self.require_committed()?;
+    if self.segmented_memory {
+      return Err("segmented memory requires verify_batch".into());
+    }
+    if !self.system.config.stage_1_pinning() {
+      return Err("verify_one_shard_pinned requires stage_1_pinning".into());
+    }
+    if batch.proofs.len() != 1
+      || batch.preamble.headers.len() != 1
+      || !batch.preamble.messages.is_empty()
+      || batch.pinned.len() != 1
+    {
+      return Err(
+        "v6 pinned standalone proof must have 1 shard, 1 pin table, and no messages"
+          .into(),
+      );
+    }
+    let proof = &batch.proofs[0];
+    let claim = self.claim(entry, args, output)?;
+    self.check_shape(&proof.active, &proof.log_degrees)?;
+    stark_key::security::check_shard_htensor_cap(
+      &self.system,
+      &proof.active,
+      &proof.log_degrees,
+      self.parameters.log_blowup,
+      stark_key::security::DEFAULT_HTENSOR_CAP,
+    )?;
+    self
+      .system
+      .verify_one_shard(&[claim.as_slice()], batch)
+      .map_err(|e| format!("v6 pinned STARK verification failed: {e:?}"))
   }
 }
 

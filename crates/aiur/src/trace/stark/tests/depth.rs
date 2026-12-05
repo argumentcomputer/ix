@@ -459,7 +459,7 @@ fn unsegmented_vectorized_rom_row_weight_enforced() {
   let mut inputs = Vec::new();
   let mut names = Vec::new();
   rom_n.append_circuits(&mut inputs, &mut names, false).unwrap();
-  let (synthetic, _) = build_system(inputs, &names, params, None).unwrap();
+  let (synthetic, _) = build_system(inputs, &names, params, None, true).unwrap();
 
   let mut active_at = vec![true; at_bound + 1];
   active_at[at_bound] = false;

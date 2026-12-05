@@ -18,10 +18,10 @@
   "num_messages": 0,
   "num_queries": 77,
   "num_shards": 2,
-  "proof_bytes_len": 44570,
-  "proof_digest": "8a2702b929408fbc1d5c39dbdce0730b2c7c26d7cfa54427b4d454ee5f025b0e",
+  "proof_bytes_len": 44778,
+  "proof_digest": "9ce942e020335faa9610c869f2d24f35f06de333dd045436c987609a8e279359",
   "proof_of_work_bits": 10,
   "query_proof_of_work_bits": 10,
-  "system_bytes_len": 355,
-  "vk_digest": "0f5391dbf272a26e0f3b4269c94254abe431c6c205923797ac8f0c76aa45cf72"
+  "system_bytes_len": 357,
+  "vk_digest": "3985ae0ec5637c570a395bf768550756866eee4b667c19a3480f391aac5015d8"
 }

@@ -178,7 +178,7 @@ def runChecks : Array String := Id.run do
   let cap := firstJoinCaptured body
   if cap != some (List.range n) then
     errs := errs.push s!"live-unit/largeStress({n}): expected sorted captures [0..{n-1}], got {repr cap}"
-  -- Track A3: `@borrowed` inference, certificate v2 round-trip, and negative UAF controls.
+  -- Track A3: `@[borrowed]` inference, certificate v2 round-trip, and negative UAF controls.
   -- f0 (exported) calls read-only helper f1(xs) which sums a cons-list via tail recursion.
   let f1 : Fir.Fun :=
     { (default : Fir.Fun) with
@@ -257,7 +257,7 @@ def runChecks : Array String := Id.run do
       size := 2, exports := [0], ctors := [], known := {} }
   if checkOwned badConsumeProg badConsume aliasBorrows then
     errs := errs.push "borrow-unit/neg-consume: returning borrowed param without inc was accepted"
-  -- Track A4: dynamic `reset`/`reuse`, static `@unique` unconditional reuse, certificate v3
+  -- Track A4: dynamic `reset`/`reuse`, static `@[unique]` unconditional reuse, certificate v3
   -- (`encodeFull`/`decodeFull`), and negative safety controls.
   -- Positive 1: dynamic `reset`/`reuse` on tail-recursive list reverse (`revAux`).
   let revAux : Fir.Fun :=
@@ -296,7 +296,7 @@ def runChecks : Array String := Id.run do
     if !bodyMapEq backM revBodies || !sameBorrow || !sameUniq || !checkOwned revProg backM backB backU then
       errs := errs.push "reuse-unit/rev-v3-cert: round trip differs"
   | .error e => errs := errs.push s!"reuse-unit/rev-v3-cert: decodeFull failed: {e}"
-  -- Positive 2: static `@unique` unconditional reuse (fresh cons passed to swapUniq).
+  -- Positive 2: static `@[unique]` unconditional reuse (fresh cons passed to swapUniq).
   let swapUniq : Fir.Fun :=
     { (default : Fir.Fun) with
       params := [(0, .tobj)]
@@ -440,10 +440,10 @@ def runChecks : Array String := Id.run do
           (.reuse 3 0 consInfo [.var 2, .var 1] false (.ret (.var 3)))))
   if checkOwned noCaseProg (Src.NatMap.ofList [(0, noCaseBody)]) then
     errs := errs.push "reuse-unit/neg-no-ctorof: reset without case-refined ctor identity was accepted"
-  -- Neg 7: exported function with `@unique` parameter in `UniqSigs` must be refused.
+  -- Neg 7: exported function with `@[unique]` parameter in `UniqSigs` must be refused.
   let expUniq : UniqSigs := Src.NatMap.ofList [(0, ([true], false))]
   if checkOwned badStaticProg (Src.NatMap.ofList [(0, dynSwapBody)]) .leaf expUniq then
-    errs := errs.push "reuse-unit/neg-export-uniq: exported @unique param was accepted"
+    errs := errs.push "reuse-unit/neg-export-uniq: exported @[unique] param was accepted"
   return errs
 
 end LiveTests

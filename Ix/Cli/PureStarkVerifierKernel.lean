@@ -1,4 +1,6 @@
 import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.PinnedVerifier
+import Ix.Cert.MultiStark.Ep1PureVerifier
 import Ix.Cli.PureStarkVerifier
 
 /-! # Pure-Lean Protocol `v6` STARK Verifier Kernel Installer (`Ix.Cli.PureStarkVerifierKernel`)
@@ -138,22 +140,75 @@ def validateWeightedBatchRowsFull (sys : StarkSystem) (batch : BatchProof) : Boo
       if degPos != h.logDegrees.size then return false
     return true
 
-/-- Production byte-level verifier enforcing `validateWeightedBatchRowsFull` (full `K`-lane
-`CALL`-pull + segmented/unsegmented `<ROM:w>` row-weight parity against `2^39`) before
-delegating to `Ix.Cert.MultiStark.verifyBatchBytesTensorCapped`. -/
+/-- Production byte-level verifier routing directly through the formally certified
+`CertiFri.Stark.Profile.verifyBytesPinned` verifier with Ix's `validate_preamble` policy
+(`stage_1_pinning = 1`, Release 0.5 security floor, active-preprocessed parity, `MEMSEG = 16`
+closure pairs, full `K`-lane `CALL`-pull + `<ROM:w>` `2^39` weighted row bound, strict
+zero-PoW witness admissibility, and Tier-2 tensor challenge cap `kCol + kOpen ≤ 32`). -/
 def verifyBatchBytesFull (vkBytes claimsBytes proofBytes : ByteArray) : Bool :=
-  match StarkSystem.fromBytes vkBytes, BatchProof.fromBytes proofBytes with
-  | .ok sys, .ok batch =>
-    validateWeightedBatchRowsFull sys batch &&
-    Ix.Cert.MultiStark.verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes none
-  | _, _ => false
+  Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction vkBytes claimsBytes proofBytes
 
-/-- Production pure-Lean Protocol `v6` batch verifier backend enforcing the 128-bit
-security floor, active-preprocessed parity, full `K`-lane row-weight parity (`D1-6`),
-and Tier-2 tensor challenge cap (`kCol + kOpen ≤ 32`). -/
+/-- Production pure-Lean Protocol `v6` & transparent Endpoint 1 verifier backend routing
+directly through `CertiFri.Stark.Profile.verifyBytesPinned` (`PinnedVerifier` + `Ep1PureVerifier`),
+enforcing the Release 0.5 security floor, `stage_1_pinning = 1`, active-preprocessed parity,
+full `K`-lane row-weight parity (`D1-6`), and Tier-2 tensor challenge cap (`kCol + kOpen ≤ 32`). -/
 def backend : Ix.Cli.PureStarkVerifier.Backend where
   verifyBatchBytes vkBytes claimsBytes proofBytes :=
     verifyBatchBytesFull vkBytes claimsBytes proofBytes
+  verifyEp1Plonkish outerVkBytes claimsBytes envelope svk ivk clm blake3Air compact hops := do
+    let (hdr, active) ←
+      Ix.Cert.MultiStark.Ep1PureVerifier.verifyPlonkishEnvelope
+        outerVkBytes claimsBytes envelope svk ivk clm blake3Air compact hops
+    pure {
+      logBlowup := hdr.params.logBlowup
+      capHeight := hdr.params.capHeight
+      logFinalPolyLen := hdr.params.logFinalPolyLen
+      maxLogArity := hdr.params.maxLogArity
+      numQueries := hdr.params.numQueries
+      commitPowBits := hdr.params.commitPowBits
+      queryPowBits := hdr.params.queryPowBits
+      activeCircuits := active
+      shrinkerVkDigest := hdr.shrinkerVkDigest
+      innerVkDigest := hdr.innerVkDigest
+      claimDigest := hdr.claimDigest
+      proofBytes := hdr.proofLen
+    }
+  verifyEp1AiurV3 outerVkBytes claimsBytes envelope svk ivk clm hops lowering keyPolicy := do
+    let (hdr, active) ←
+      Ix.Cert.MultiStark.Ep1PureVerifier.verifyAiurV3Envelope
+        outerVkBytes claimsBytes envelope svk ivk clm hops lowering keyPolicy
+    pure {
+      logBlowup := hdr.params.logBlowup
+      capHeight := hdr.params.capHeight
+      logFinalPolyLen := hdr.params.logFinalPolyLen
+      maxLogArity := hdr.params.maxLogArity
+      numQueries := hdr.params.numQueries
+      commitPowBits := hdr.params.commitPowBits
+      queryPowBits := hdr.params.queryPowBits
+      activeCircuits := active
+      shrinkerVkDigest := hdr.shrinkerVkDigest
+      innerVkDigest := hdr.innerVkDigest
+      claimDigest := hdr.claimDigest
+      proofBytes := hdr.proofLen
+    }
+  verifyEp1AiurV1 outerVkBytes claimsBytes envelope svk ivk clm := do
+    let hdr ←
+      Ix.Cert.MultiStark.Ep1PureVerifier.verifyAiurV1Envelope
+        outerVkBytes claimsBytes envelope svk ivk clm
+    pure {
+      logBlowup := hdr.params.logBlowup
+      capHeight := hdr.params.capHeight
+      logFinalPolyLen := hdr.params.logFinalPolyLen
+      maxLogArity := hdr.params.maxLogArity
+      numQueries := hdr.params.numQueries
+      commitPowBits := hdr.params.commitPowBits
+      queryPowBits := hdr.params.queryPowBits
+      activeCircuits := 0
+      shrinkerVkDigest := hdr.shrinkerVkDigest
+      innerVkDigest := hdr.innerVkDigest
+      claimDigest := hdr.claimDigest
+      proofBytes := hdr.proofLen
+    }
 
 /-- Register the pure-Lean Protocol `v6` verifier backend with the CLI. -/
 def install : IO Unit := Ix.Cli.PureStarkVerifier.install backend

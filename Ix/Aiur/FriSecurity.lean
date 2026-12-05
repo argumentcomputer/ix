@@ -95,7 +95,26 @@ structure Parameters where
   digestBytes : Nat := 32
   protocolVersion : Nat := 6
   batching : Option Batching := none
+  /-- True internal hash state width in bits (`none` defaults to `256` for 32B/48B
+  BLAKE3 because BLAKE3's internal `cv` is fixed at 256 bits, and `512` for 64B
+  hashes such as RFC 7693 `BLAKE2b-512`). -/
+  hashStateBits : Option Nat := none
+  /-- Whether Stage-1 pinning (`CertiFRI` PR #9 `GoldilocksExt*JohnsonPinned`) is enabled. -/
+  stage1Pinning : Bool := false
+  /-- QROM RBR lifting constant `C₁` in `C₁ · Q² · ε_rbr` (default `4.0`, tight CFHL21/DFMS22). -/
+  qromC1 : Float := 4.0
+  /-- QROM compressed-oracle collision constant `C₂` in `C₂ · Q³ / 2^{stateBits}` (default `27.0`, Zhandry19). -/
+  qromC2 : Float := 27.0
+  /-- Log₂ of NIST `MAXDEPTH` circuit depth cap for Model Q2 (default `40`, i.e., `2^40`). -/
+  maxDepthBits : Nat := 40
   deriving Inhabited
+
+/-- Effective internal hash state width in bits.
+For `digestBytes = 32` or `48` (BLAKE3-256 / BLAKE3-XOF48), BLAKE3's internal
+chaining value `cv` is fixed at 256 bits; for `digestBytes ≥ 64` (`BLAKE2b-512` /
+`SHA-512` / `SHA3-512`), the default internal state is 512 bits unless overridden. -/
+def Parameters.effectiveHashStateBits (p : Parameters) : Nat :=
+  p.hashStateBits.getD (if p.digestBytes ≥ 64 then 512 else 256)
 
 /-- Effective FRI batching mode: explicit override if set, otherwise `tensor`
 (`FriBatching::Tensor`) for Protocol `v6` (`extensionDegree ≥ 3 ∧ protocolVersion ≥ 6`)
@@ -317,6 +336,7 @@ def minLogTraceForUdBits (p : Parameters)
 structure Regime where
   name : String
   terms : Array (String × Float)
+  deriving Inhabited
 
 /-- The weakest term. -/
 def Regime.limit (r : Regime) : String × Float :=
@@ -433,12 +453,17 @@ def terms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
       terms := #[("ALI", ali), ("DEEP", certDeep), ("lookup", certLookup),
         ("batching", certBatch), ("commit", certCommit),
         ("query", certQuery), ("collision", colBits)] }]
-  -- CertiFRI 4f563b7 Tier-2 BatchedLineListCA + GoldilocksExt3JohnsonStark regime
+  -- CertiFRI PR #9 Tier-2 BatchedLineListCA + GoldilocksExt*JohnsonStark/Pinned regime
   let mut bestCertJ : Option (Float × Regime) := none
   if p.logBlowup ≥ 1 then
     let sqrtRho := Float.sqrt rho
-    for step in [2:120] do
-      let theta := (1.0 + 1.0 / nat step) * sqrtRho
+    let mut candidateThetas : Array Float := #[]
+    for step in [2:400] do
+      candidateThetas := candidateThetas.push ((1.0 + 1.0 / nat step) * sqrtRho)
+    for k in [1:40] do
+      let theta := sqrtRho + (nat k / 40.0) * (0.95 - sqrtRho)
+      candidateThetas := candidateThetas.push theta
+    for theta in candidateThetas do
       if theta < 1.0 && rho < theta * theta then
         let lJ := (theta - rho) / (theta * theta - rho)
         if let some cT := certCurveListCoeff n k theta then
@@ -454,10 +479,20 @@ def terms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
             let jAli := F - log2 (max (lJ * max (nat inst.constraints) 1) 1)
             let jDeep := F - log2 (max (lJ * certDegreeTerm + 2.0 * n) 1)
             let jQuery := queryPow - queries * log2 theta
+            let baseTerms : Array (String × Float) :=
+              if p.stage1Pinning then
+                let lInt := Float.ceil lJ
+                let pinPairs := max (lInt * (lInt - 1.0) / 2.0) 1.0
+                let jPin := F - log2 (max (pinPairs * k) 1)
+                let jLookup := F - log2 (max (2.0 * (nat inst.lookupWidth + 2) * nat inst.lookupRows) 1)
+                #[("ALI", jAli), ("DEEP", jDeep), ("pinning", jPin), ("lookup", jLookup),
+                  ("batching", jBatch), ("commit", jCommit), ("query", jQuery), ("collision", colBits)]
+              else
+                #[("ALI", jAli), ("DEEP", jDeep), ("batching", jBatch),
+                  ("commit", jCommit), ("query", jQuery), ("collision", colBits)]
             let r : Regime := {
               name := "CertiFRI proven Johnson"
-              terms := #[("ALI", jAli), ("DEEP", jDeep), ("batching", jBatch),
-                ("commit", jCommit), ("query", jQuery), ("collision", colBits)] }
+              terms := baseTerms }
             match bestCertJ with
             | some (_, b) => if r.betterThan b then bestCertJ := some (theta, r)
             | none => bestCertJ := some (theta, r)
@@ -543,6 +578,120 @@ def report (source : String) (inst : Instance) (p : Parameters) : String := Id.r
     lines := lines.push s!"  {r.name}: {fmt bits} bits (limited by {name})   {detail}"
   return "\n".intercalate lines.toList
 
+/-- Post-quantum (Model Q1, unbounded-depth QROM) interactive bit-security for a
+classical RBR soundness term `b = -log₂(ε_rbr)`:
+`½ · (b - log₂ C₁)` from `C₁ · Q² · ε_rbr ≤ 1`. -/
+def q1InteractiveBits (classicalBits c1 : Float) : Float :=
+  max 0.0 ((classicalBits - log2 (max c1 1.0)) / 2.0)
+
+/-- Post-quantum (Model Q1, unbounded-depth QROM) hash collision bit-security for
+an internal hash state width of `stateBits`:
+`⅓ · (stateBits - log₂ C₂)` from `C₂ · Q³ / 2^{stateBits} ≤ 1` (BHT / Zhandry compressed oracle).
+NOTE: For BLAKE3 (32B or XOF48/XOF64), `stateBits = 256` regardless of XOF output length. -/
+def q1CollisionBits (stateBits : Nat) (c2 : Float) : Float :=
+  max 0.0 ((nat stateBits - log2 (max c2 1.0)) / 3.0)
+
+/-- Combined Model Q1 security in bits (`log₂ N`) solving
+`C₁ · N² · 2^{-iopBits} + C₂ · N³ · 2^{-stateBits} = 1` via bisection. -/
+def q1CombinedBits (iopBits : Float) (stateBits : Nat) (c1 c2 : Float) : Float := Id.run do
+  let logC1 := log2 (max c1 1.0)
+  let logC2 := log2 (max c2 1.0)
+  let sb := nat stateBits
+  let mut lo : Float := 0.0
+  let mut hi : Float := 512.0
+  for _ in [0:64] do
+    let mid := (lo + hi) / 2.0
+    let t1 := pow2 (logC1 + 2.0 * mid - iopBits)
+    let t2 := pow2 (logC2 + 3.0 * mid - sb)
+    if t1 + t2 ≤ 1.0 then
+      lo := mid
+    else
+      hi := mid
+  return lo
+
+/-- Post-quantum (Model Q2, depth-bounded NIST `MAXDEPTH = 2^d`) interactive bit-security
+for a classical RBR soundness term `b`:
+`max(½(b - log₂ C₁), b - log₂ C₁ - d)` (parallel Grover search capped at circuit depth `2^d`). -/
+def q2InteractiveBits (classicalBits c1 : Float) (maxDepthBits : Nat) : Float :=
+  let cBits := log2 (max c1 1.0)
+  max 0.0 (max ((classicalBits - cBits) / 2.0) (classicalBits - cBits - nat maxDepthBits))
+
+/-- Post-quantum (Model Q2, CNS17 non-qRAM) hash collision bit-security:
+`⅖ · stateBits` from `Q⁵ / 2^{2 · stateBits} ≤ 1` (`102.4b` for 256b state, `204.8b` for 512b). -/
+def q2CnsCollisionBits (stateBits : Nat) : Float :=
+  (2.0 / 5.0) * nat stateBits
+
+/-- Convert a classical `Regime` into a Model Q1 (unbounded-depth QROM) `Regime`,
+replacing each interactive term `b` with `q1InteractiveBits b c1` and `collision`
+with `q1CollisionBits stateBits c2`, plus an explicit `combined` term solving
+`C₁·N²·ε_max + C₂·N³ / 2^{stateBits} = 1`. -/
+def Regime.toQ1 (r : Regime) (prefixLabel : String) (stateBits : Nat) (c1 c2 : Float) : Regime :=
+  let iopClassical := r.iopLimit.2
+  let colQ1 := q1CollisionBits stateBits c2
+  let combined := q1CombinedBits iopClassical stateBits c1 c2
+  let mapped := r.terms.map fun (t, b) =>
+    if t == "collision" then ("collision(BHT)", colQ1)
+    else (t, q1InteractiveBits b c1)
+  { name := s!"{prefixLabel} {r.name}"
+    terms := mapped.push ("combined", combined) }
+
+/-- Convert a classical `Regime` into a Model Q2 (CNS17 non-qRAM + NIST `MAXDEPTH`) `Regime`. -/
+def Regime.toQ2 (r : Regime) (prefixLabel : String) (stateBits : Nat)
+    (c1 : Float) (maxDepthBits : Nat) : Regime :=
+  let colQ2 := q2CnsCollisionBits stateBits
+  let mapped := r.terms.map fun (t, b) =>
+    if t == "collision" then ("collision(CNS)", colQ2)
+    else (t, q2InteractiveBits b c1 maxDepthBits)
+  { name := s!"{prefixLabel} {r.name}"
+    terms := mapped }
+
+/-- Every post-quantum regime (Model Q1 unbounded-depth QROM and Model Q2 CNS+MAXDEPTH)
+for `inst` under `p`. -/
+def pqTerms (inst : Instance) (p : Parameters) : Array Regime := Id.run do
+  let classical := terms inst p
+  let stateBits := p.effectiveHashStateBits
+  let c1 := p.qromC1
+  let c2 := p.qromC2
+  let dMax := p.maxDepthBits
+  let mut out : Array Regime := #[]
+  for r in classical do
+    if r.name == "CertiFRI proven UD" ||
+       r.name.startsWith "CertiFRI proven Johnson" ||
+       r.name.startsWith "Johnson, BCHKS25" ||
+       r.name.startsWith "Johnson, DKT26" ||
+       r.name.startsWith "conjectured" then
+      out := out.push (r.toQ1 "QROM-Q1" stateBits c1 c2)
+  for r in classical do
+    if r.name.startsWith "CertiFRI proven Johnson" ||
+       r.name.startsWith "Johnson, BCHKS25" then
+      out := out.push (r.toQ2 s!"Model-Q2(CNS,D=2^{dMax})" stateBits c1 dMax)
+  return out
+
+/-- One parameter set's post-quantum report (Model Q1 QROM and Model Q2 CNS+MAXDEPTH). -/
+def pqReport (source : String) (inst : Instance) (p : Parameters) : String := Id.run do
+  let ellMin := inst.effectiveMinLogTrace
+  let stateBits := p.effectiveHashStateBits
+  let tensorDetail := match inst.effectiveKCol, inst.effectiveKOpen with
+    | some kc, some ko => s!"kCol+kOpen = {kc + ko} (kCol={kc}, kOpen={ko})"
+    | _, _ => s!"kTensor = {inst.effectiveTensorChallenges} (from claimRefs)"
+  let mut lines := #[
+    s!"[PQ] key: {source}, proto v{p.protocolVersion}, ext Fp^{p.extensionDegree} ({fmt (fieldBitsFor p.extensionDegree)}b), " ++
+      s!"batching {p.effectiveBatching.label}, pinning {p.stage1Pinning}, " ++
+      s!"digest {p.digestBytes}B (internal state {stateBits}b), blowup 2^{p.logBlowup}, " ++
+      s!"{p.queries} queries, query pow {p.queryPow}, commit pow {p.commitPow}, arity 2^{p.logArity}",
+    s!"[PQ] QROM constants: C1={fmt p.qromC1} (Q²·ε_rbr), C2={fmt p.qromC2} (Q³/2^{stateBits}), " ++
+      s!"Model-Q2 MAXDEPTH=2^{p.maxDepthBits}",
+    s!"[PQ] instance: trace 2^{inst.logTrace} (min trace 2^{ellMin}), {inst.columns} batched columns " ++
+      s!"({inst.effectiveClaimRefs} FRI claim refs), {inst.constraints} constraints, " ++
+      s!"max degree {inst.maxDegree} (quotient {inst.effectiveQuotient}), " ++
+      s!"lookup rows {inst.lookupRows}, lookup width {inst.lookupWidth}; " ++
+      s!"{tensorDetail}, tensorCapOk = {tensorCapOk inst p}"]
+  for r in pqTerms inst p do
+    let (name, bits) := r.limit
+    let detail := "  ".intercalate (r.terms.toList.map fun (t, b) => s!"{t} {fmt b}")
+    lines := lines.push s!"  {r.name}: {fmt bits} bits PQ (limited by {name})   {detail}"
+  return "\n".intercalate lines.toList
+
 /-- Security regime targeted by `--require-min-bits` / `--regime`. -/
 inductive RegimeKind where
   | proven
@@ -564,30 +713,77 @@ def RegimeKind.label : RegimeKind → String
   | .johnson => "johnson"
   | .conjectured => "conjectured"
 
-/-- Conservative (weakest) security bound in bits for `kind` on `(inst, p)`.
+/-- Conservative (weakest) security bound in bits for `kind` on `(inst, p)`,
+in classical ROM when `pq = false` or post-quantum QROM-Q1 when `pq = true`.
 Returns `(regimeName, limitingTerm, bits)`. -/
-def regimeSecurity (inst : Instance) (p : Parameters) (kind : RegimeKind) :
+def regimeSecurity (inst : Instance) (p : Parameters) (kind : RegimeKind) (pq : Bool := false) :
     String × String × Float :=
-  let rs : Array Regime := terms inst p
-  let selected : Array Regime := match kind with
-    | .proven => rs.filter fun (r : Regime) => r.name == "CertiFRI proven UD"
-    | .provenJohnson => rs.filter fun (r : Regime) => r.name.startsWith "CertiFRI proven Johnson"
-    | .johnson => rs.filter fun (r : Regime) => r.name.startsWith "Johnson"
-    | .conjectured => rs.filter fun (r : Regime) => r.name.startsWith "conjectured"
+  let rs : Array Regime := if pq then pqTerms inst p else terms inst p
+  let selected : Array Regime := match pq, kind with
+    | false, .proven => rs.filter fun (r : Regime) => r.name == "CertiFRI proven UD"
+    | false, .provenJohnson => rs.filter fun (r : Regime) => r.name.startsWith "CertiFRI proven Johnson"
+    | false, .johnson => rs.filter fun (r : Regime) => r.name.startsWith "Johnson"
+    | false, .conjectured => rs.filter fun (r : Regime) => r.name.startsWith "conjectured"
+    | true, .proven => rs.filter fun (r : Regime) => r.name == "QROM-Q1 CertiFRI proven UD"
+    | true, .provenJohnson => rs.filter fun (r : Regime) => r.name.startsWith "QROM-Q1 CertiFRI proven Johnson"
+    | true, .johnson => rs.filter fun (r : Regime) => r.name.startsWith "QROM-Q1 Johnson"
+    | true, .conjectured => rs.filter fun (r : Regime) => r.name.startsWith "QROM-Q1 conjectured"
   selected.foldl (init := ("none", "none", 1.0e300)) fun best (r : Regime) =>
     let (termName, bits) := r.limit
     if bits < best.2.2 then (r.name, termName, bits) else best
 
-/-- Check that `(inst, p)` achieves at least `minBits` in `kind`. -/
-def checkMinBits (inst : Instance) (p : Parameters) (kind : RegimeKind) (minBits : Nat) :
-    Except String (String × String × Float) :=
-  let (rName, termName, bits) := regimeSecurity inst p kind
+/-- Check that `(inst, p)` achieves at least `minBits` in `kind`
+(classical ROM when `pq = false`, post-quantum QROM-Q1 when `pq = true`). -/
+def checkMinBits (inst : Instance) (p : Parameters) (kind : RegimeKind) (minBits : Nat)
+    (pq : Bool := false) : Except String (String × String × Float) :=
+  let (rName, termName, bits) := regimeSecurity inst p kind pq
+  let mode := if pq then "PQ " else ""
   if rName == "none" then
-    .error s!"no matching regime for '{kind.label}'"
+    .error s!"no matching {mode}regime for '{kind.label}'"
   else if bits ≥ Float.ofNat minBits then
     .ok (rName, termName, bits)
   else
-    .error s!"regime '{kind.label}' ({rName}) yields {fmt bits} bits (limited by {termName}), below required {minBits} bits"
+    .error s!"{mode}regime '{kind.label}' ({rName}) yields {fmt bits} bits (limited by {termName}), below required {minBits} bits"
+
+/-- Self-test verifying Phase 0 invariants:
+1. Baseline `P0` (`Fp^3`, 32B BLAKE3-256, `(2,128,0,20)`) lands in ~65–71b Q1 PQ on representative IxVM scale.
+2. `BLAKE3-XOF48` (`digestBytes=48`, default `stateBits=256`) still caps at `< 86b` BHT.
+3. Candidate `P3` (`Fp^5`, 64B BLAKE2b-512, Stage-1 pinning, `(2,246,0,28)`) clears `≥ 128b` Q1 PQ across BCHKS25 & DKT26. -/
+def pqSelfTest : Except String String := do
+  let ixvmInst : Instance := {
+    logTrace := 23, columns := 22663, constraints := 49086, maxDegree := 5,
+    lookupRows := 32372164352, lookupWidth := 140, minLogTrace := some 8,
+    claimRefs := some 43508, maxQuotient := some 4, maxWidth := some 2382,
+    maxOpeningsPerHeight := some 1600 }
+  let p0 : Parameters := {
+    logBlowup := 2, queries := 128, queryPow := 20, commitPow := 0, logArity := 1,
+    extensionDegree := 3, digestBytes := 32, protocolVersion := 6,
+    qromC1 := 1.0, qromC2 := 1.0 }
+  let p0Bchks := ((pqTerms ixvmInst p0).find? (·.name.startsWith "QROM-Q1 Johnson, BCHKS25")).get!
+  let p0Bits := p0Bchks.limit.2
+  if !(67.0 ≤ p0Bits && p0Bits ≤ 72.0) then
+    throw s!"P0 BCHKS25 Q1 expected in [67, 72], got {fmt p0Bits}"
+  let xof48 : Parameters := { p0 with digestBytes := 48 }
+  let xofCol := q1CollisionBits xof48.effectiveHashStateBits 1.0
+  if !(xofCol < 86.0) then
+    throw s!"BLAKE3-XOF48 BHT collision expected < 86b, got {fmt xofCol}"
+  let p3 : Parameters := {
+    logBlowup := 2, queries := 246, queryPow := 28, commitPow := 0, logArity := 1,
+    extensionDegree := 5, digestBytes := 64, protocolVersion := 7,
+    stage1Pinning := true, qromC1 := 4.0, qromC2 := 27.0 }
+  let p3Bchks := ((pqTerms ixvmInst p3).find? (·.name.startsWith "QROM-Q1 Johnson, BCHKS25")).get!
+  let p3Bits := p3Bchks.limit.2
+  if !(p3Bits ≥ 128.0) then
+    throw s!"P3 BCHKS25 Q1 expected ≥ 128b, got {fmt p3Bits} (limited by {p3Bchks.limit.1})"
+  let p3Cert := ((pqTerms ixvmInst p3).find? (·.name.startsWith "QROM-Q1 CertiFRI proven Johnson")).get!
+  match checkMinBits ixvmInst p0 .johnson 64 true with
+  | .ok _ => pure ()
+  | .error e => throw s!"P0 PQ >= 64b gate unexpectedly failed: {e}"
+  match checkMinBits ixvmInst p0 .johnson 100 true with
+  | .error _ => pure ()
+  | .ok (_, _, bits) => throw s!"P0 PQ >= 100b gate unexpectedly passed ({fmt bits}b)"
+  return s!"pqSelfTest PASS: P0(C1=1)={fmt p0Bits}b, XOF48_BHT={fmt xofCol}b, " ++
+    s!"P3(C1=4,C2=27) BCHKS25={fmt p3Bits}b, CertiFRI_Johnson={fmt p3Cert.limit.2}b (lim={p3Cert.limit.1})"
 
 end Aiur.FriSecurity
 

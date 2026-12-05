@@ -146,6 +146,11 @@ def extensionDegreeV6 : Nat := 3
 /-- Protocol version tag for the `v6` `Fp^3` + BLAKE3 `derive_key` profile. -/
 def protocolVersionV6 : Nat := 6
 
+/-- Stage-1 pinning flag required for production Release 0.5 Protocol `v6` keys
+(`1` = enabled, pinning stage-1 & active preprocessed columns at `z0` before
+sampling lookup challenges `beta`, `gamma`). -/
+def stage1PinningV6 : Nat := 1
+
 /-- Target provable security floor (in bits) for the `v6` 128-bit profile. -/
 def minProvableSecurityBits128 : Nat := 128
 
@@ -253,6 +258,74 @@ theorem v6_128_rejects_high_blowup_4_55_0 :
       ⟨4, 0⟩ ⟨0, 1, 55, 0, 0⟩ = false ∧
     meetsSecurityFloor128Johnson extensionDegreeV6 protocolVersionV6
       ⟨4, 0⟩ ⟨0, 1, 55, 0, 0⟩ = false := by
+  decide
+
+/-! ## Release `0.5` Endpoint 1 Outer FRI Profiles (`crates/stark-shrinker/src/plonkish.rs`)
+
+Mirrors ALL THREE shipped transparent Endpoint 1 (`--stark-128`, 8-ary `maxLogArity = 3`,
+`logFinalPolyLen = 8`, `logBlowup = 4`, `capHeight = 0`) `OuterFriParams` profiles and the
+mandatory Stage-1 pinning flag (`ep1Stage1PinningV6 = 1`).
+Verified against Rust by `crates/stark-shrinker/tests/param_mirror.rs` and bridged to
+`CertiFri.FriParams` by `rfl` in `Ix/Cert/Release05/ParamBridge.lean`.
+Anonymous constructor syntax `⟨...⟩` is used intentionally so `aiur`'s `lean_mirror_matches`
+continues to see unique `field := value` assignments for `defaultCommitmentParameters` and
+`defaultFriParameters`. -/
+
+/-- Mandatory Stage-1 pinning flag for transparent Endpoint 1 Protocol `v6` proofs
+(`1` = enabled, matching `stark_key::security::STAGE_1_PINNING_V6`). -/
+def ep1Stage1PinningV6 : Nat := 1
+
+/-- Shipped Endpoint 1 `balanced` (`OuterFriParams::COMPACT_400KB_BALANCED` /
+`AIUR_DEFAULT_PARAMS`) commitment parameters (`logBlowup = 4, capHeight = 0`). -/
+def ep1BalancedCommitmentParameters : CommitmentParameters := ⟨4, 0⟩
+
+/-- Shipped Endpoint 1 `balanced` (`OuterFriParams::COMPACT_400KB_BALANCED` /
+`AIUR_DEFAULT_PARAMS`) FRI parameters
+(`logFinalPolyLen = 8, maxLogArity = 3, numQueries = 58, commitPow = 0, queryPow = 28`). -/
+def ep1BalancedFriParameters : FriParameters := ⟨8, 3, 58, 0, 28⟩
+
+/-- Shipped Endpoint 1 `fast` (`OuterFriParams::COMPACT_400KB_FAST` /
+`AIUR_FAST_PARAMS`) commitment parameters (`logBlowup = 4, capHeight = 0`). -/
+def ep1FastCommitmentParameters : CommitmentParameters := ⟨4, 0⟩
+
+/-- Shipped Endpoint 1 `fast` (`OuterFriParams::COMPACT_400KB_FAST` /
+`AIUR_FAST_PARAMS`) FRI parameters
+(`logFinalPolyLen = 8, maxLogArity = 3, numQueries = 62, commitPow = 0, queryPow = 24`). -/
+def ep1FastFriParameters : FriParameters := ⟨8, 3, 62, 0, 24⟩
+
+/-- Shipped Endpoint 1 `compact` (`OuterFriParams::ULTRA_COMPACT_400KB_ZK` /
+`AIUR_COMPACT_PARAMS`) commitment parameters (`logBlowup = 4, capHeight = 0`). -/
+def ep1CompactCommitmentParameters : CommitmentParameters := ⟨4, 0⟩
+
+/-- Shipped Endpoint 1 `compact` (`OuterFriParams::ULTRA_COMPACT_400KB_ZK` /
+`AIUR_COMPACT_PARAMS`) FRI parameters
+(`logFinalPolyLen = 8, maxLogArity = 3, numQueries = 55, commitPow = 0, queryPow = 30`). -/
+def ep1CompactFriParameters : FriParameters := ⟨8, 3, 55, 0, 30⟩
+
+theorem ep1Stage1PinningV6_eq : ep1Stage1PinningV6 = stage1PinningV6 := by
+  decide
+
+/-- Whether an Endpoint 1 multi-arity outer FRI profile meets the Release `0.5`
+query-phase security floors (`capHeight = 0`, `logFinalPolyLen = 8`, `maxLogArity = 3`,
+`logBlowup = 4`, PoW ceiling `32`, `≥ 220` conjectured, `≥ 80` provable UD, `≥ 128` Johnson). -/
+def meetsEp1SecurityFloor (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  commitment.capHeight == 0 &&
+    commitment.logBlowup == 4 &&
+    fri.logFinalPolyLen == 8 &&
+    fri.maxLogArity == 3 &&
+    0 < fri.numQueries &&
+    fri.commitProofOfWorkBits ≤ maxProofOfWorkBits &&
+    fri.queryProofOfWorkBits ≤ maxProofOfWorkBits &&
+    minConjecturedSecurityBits ≤ conjecturedSecurityBits commitment fri &&
+    (match provableUdMillibits commitment fri with
+      | some udMb => minProvableUdBits * 1000 ≤ udMb
+      | none => false) &&
+    minJohnsonBits * 1000 ≤ johnsonMillibits commitment fri
+
+theorem ep1_profiles_meet_security_floor :
+    meetsEp1SecurityFloor ep1BalancedCommitmentParameters ep1BalancedFriParameters = true ∧
+    meetsEp1SecurityFloor ep1FastCommitmentParameters ep1FastFriParameters = true ∧
+    meetsEp1SecurityFloor ep1CompactCommitmentParameters ep1CompactFriParameters = true := by
   decide
 
 end Aiur
