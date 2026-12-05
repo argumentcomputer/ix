@@ -1,4 +1,5 @@
 import LSpec
+import Tests.Ix.RecursiveKeyBinding
 import Blake3.Rust
 import MultiStark.Package
 import Ix.FormalProver
@@ -691,6 +692,8 @@ def suite : IO Spec := do
   let admissibility ← admissibilitySuite
   let decoderParity ← decoderParitySuite
   return do
+    it "the deployed key reader binds the canonical graph digest and lookup prefix" do
+      Tests.Ix.RecursiveKeyBinding.check
     for (name, hasInactivePrep, sys, prf, clm) in loaded do
       if hasInactivePrep then
         -- Strict active-preprocessed invariant: `select_active_prep` rejects shards that
