@@ -445,12 +445,19 @@ structure CheckCtx where
   /-- Optional pre-ANF `Lam.Program`, used to reject annotated definitions that
   were erased (inlined/pruned away) before `Cfg`. -/
   lam : Option Lam.Program := none
+  /-- The Cfg program the count and allocation checks read, when it differs from `cfg`
+  (`countCfg`: the certified RC array route's, with the count markers the lowering emits no
+  code for already replaced by what it emits). `cfg` stays the one the erasure check reads. -/
+  countCfg : Option Cfg.Program := none
+
+/-- The Cfg program the `@[no_rc]`/`@[no_alloc]` checks read. -/
+def CheckCtx.rcCfg (ctx : CheckCtx) : Cfg.Program := ctx.countCfg.getD ctx.cfg
 
 /-- Diagnostic only (messages): why `g` fails `funcHasRc` (and, with `alloc`, `funcHasAlloc`),
 named by the first predicate that holds. Never consulted by the checks. -/
 def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
   let actions := ctx.rcActions.bind (·.get? g)
-  let cfgFn := ctx.cfg.fun? g
+  let cfgFn := ctx.rcCfg.fun? g
   let rcCallees := match ctx.lir.funcs[g]? with
     | some fn => (callees fn).filter ctx.rcProcs.contains
     | none => []
@@ -461,7 +468,7 @@ def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
   else if ctx.rcProcs.contains g then s!"function {g} is a reference-counting procedure"
   else if (actions.map (fun t => !t.toList.isEmpty)).getD false then
     s!"function {g} has {(actions.map (·.toList.length)).getD 0} count action(s) (inc/dec) in Cfg"
-  else if (cfgFn.map fun fd => cfgHasRc ctx.cfg.size fd none).getD false then
+  else if (cfgFn.map fun fd => cfgHasRc ctx.rcCfg.size fd none).getD false then
     s!"function {g} has a reserved count or ensureUnique marker in Cfg"
   else if !rcCallees.isEmpty then s!"function {g} calls reference-counting procedure(s) {rcCallees}"
   else if !alloc then s!"function {g}"
@@ -478,8 +485,8 @@ def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
 
 /-- Diagnostic only: the first function of `reach` that fails the check, and why. -/
 def firstViolation (ctx : CheckCtx) (alloc : Bool) (reach : List Lir.FunId) : String :=
-  match reach.find? (fun g => funcHasRc ctx.cfg ctx.rcActions ctx.rcProcs ctx.lir g ||
-      (alloc && funcHasAlloc ctx.cfg ctx.allocProcs ctx.lir g)) with
+  match reach.find? (fun g => funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g ||
+      (alloc && funcHasAlloc ctx.rcCfg ctx.allocProcs ctx.lir g)) with
   | some g => violationReason ctx alloc g
   | none => "the call graph is not closed"
 
@@ -494,12 +501,12 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
   match a.alloc with
   | .unrestricted => pure ()
   | .noRc =>
-    unless checkNoRc ctx.cfg ctx.rcActions ctx.rcProcs ctx.lir f reach do
+    unless checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach do
       throw { stage := .rt, code := "assert.no_rc",
               message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
                 {firstViolation ctx false reach})" }
   | .noAlloc =>
-    unless checkNoAlloc ctx.cfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach do
+    unless checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach do
       throw { stage := .rt, code := "assert.no_alloc",
               message := s!"function {f}: @[no_alloc] violated (allocation or RC reachable in call graph: \
                 {firstViolation ctx true reach})" }
@@ -693,19 +700,61 @@ def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunI
          layout.reuseWrapper i, layout.reuseUWrapper i]
     (rcProcs, allocProcs)
 
+/-! ### Counts the certified RC array lowering emits no code for
+
+On the certified RC array route, `Cfg.Rc.ArrayNative.consume` rewrites the marker of an `inc 1` or
+a `dec` of a register that the verified raw layout (`ArrayNative.verifiedArrLayout`, the layout
+the lowering uses) proves to hold an untagged 64-bit word to `.bind dummy (.fir (.arg (.lit (.nat
+0))))`: no count operation is emitted for it. Such actions (a loaded limb's `inc`, a carry's `dec`)
+are in every IxMP kernel loop; the checks below read the program with them replaced by what the
+lowering emits, so `@[no_rc]`/`@[no_alloc]` judge the counts the code performs. -/
+
+/-- Whether count action `a` of source function `f` is one the array lowering emits no code for
+(`ArrayNative.consume`'s first case). -/
+def rawElided (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) : Cfg.Rc.Action → Bool
+  | .inc x n => n == 1 && (L.varWidth f x).isSome
+  | .dec x => (L.varWidth f x).isSome
+
+/-- An instruction of source function `f` as the array lowering emits it, for the count checks:
+an elided count marker becomes the binding `consume` emits; every other instruction is kept. -/
+def elideRawInstr (cfgSize : Nat) (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) (i : Cfg.Instr) :
+    Cfg.Instr :=
+  if Cfg.Rc.reserved cfgSize i then
+    match Cfg.Rc.decode cfgSize i with
+    | some (dummy, a) => if rawElided L f a then .bind dummy (.fir (.arg (.lit (.nat 0)))) else i
+    | none => i
+  else i
+
+/-- The Cfg program with every elided count marker replaced (`elideRawInstr`). -/
+def elideRawCfg (L : Cfg.Rc.Raw.ArrLayout) (cfg : Cfg.Program) : Cfg.Program :=
+  { cfg with funs := Src.NatMap.ofList (cfg.funList.map fun (f, fd) =>
+      (f, { fd with blocks := fd.blocks.map fun b =>
+        { b with body := b.body.map (elideRawInstr cfg.size L f) } })) }
+
+/-- The action tables without the elided actions. -/
+def elideRawActions (L : Cfg.Rc.Raw.ArrLayout) (actions : NatMap Cfg.Rc.ActionTable) :
+    NatMap Cfg.Rc.ActionTable :=
+  Src.NatMap.ofList (actions.toList.map fun (f, tbl) =>
+    (f, Src.NatMap.ofList (tbl.toList.filter fun (_, a) => !rawElided L f a)))
+
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Front` paired with a
 target `Lir.Program` (`front.lowered.program` or an optimized `optLir`) and
-frame layouts, dispatching on `front.fir.hasArrPrim` via `rcProcIds`. -/
+frame layouts, dispatching on `front.fir.hasArrPrim` via `rcProcIds`. On the array route the count
+checks read the Cfg program and action tables without the counts the lowering elides
+(`elideRawCfg`, `elideRawActions`). -/
 def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
     (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
   let (rcProcs, allocProcs) := rcProcIds front
+  let L := Cfg.Rc.ArrayNative.verifiedArrLayout front.fir
   { cfg := front.cfg.base
-    rcActions := some front.cfg.actions
+    rcActions := some (if front.fir.hasArrPrim then elideRawActions L front.cfg.actions
+      else front.cfg.actions)
     rcProcs
     allocProcs
     lir
     frames
-    lam := some front.lam }
+    lam := some front.lam
+    countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base) else none }
 
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
 frame layouts (identifying all RC, allocation, and array/reuse runtime
