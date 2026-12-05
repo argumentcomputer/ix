@@ -156,4 +156,44 @@ theorem vkCircuitOnto_size {s : ByteList} {c : SysCircuit} {lp : Nat} {lim : U64
   simp only [vkCircuitOnto, u64Length, u32Length]
   omega
 
+
+private theorem readCircuit_ok_one {s : ByteList} (h : (readSysCircuit s).ok ≠ 0) :
+    (readSysCircuit s).ok = 1 := by
+  unfold readSysCircuit at h ⊢
+  dsimp only at h ⊢
+  split_ifs at h ⊢ <;> simp_all
+
+/-- Accumulating the material of `n` dense circuit records adds at most
+`n * 2^36` bytes. A failed parse can only shorten the result. -/
+theorem readSysCircuitsN_material_size (s : ByteList) (n : Nat) :
+    byteListLen (readSysCircuitsN s n).material.bytes ≤ n * 2^36 := by
+  induction n generalizing s with
+  | zero => simp [readSysCircuitsN, byteListLen]
+  | succ n ih =>
+    simp only [readSysCircuitsN]
+    split
+    · simp [byteListLen]
+    · rename_i hn
+      simp only [beq_iff_eq] at hn
+      have h1 := readCircuit_ok_one hn
+      have he : readSysCircuit s = { ok := 1, val := (readSysCircuit s).val,
+          limbs := (readSysCircuit s).limbs, rest := (readSysCircuit s).rest,
+          prefixLen := (readSysCircuit s).prefixLen } := by
+        rw [← h1]
+      have ht := ih (readSysCircuit s).rest
+      have hc := vkCircuitOnto_size
+        (tail := (readSysCircuitsN (readSysCircuit s).rest n).material.bytes) he
+      simp only [Nat.succ_mul]
+      omega
+
+/-- The canonical prefix (extension degree, modulus tag and circuit count)
+adds 17 bytes. The wire's `u16` circuit count keeps the whole BLAKE3 input
+strictly below the native byte-length limit. -/
+theorem readSysCircuitsN_hash_input_size (s : ByteList) {n : Nat} (hn : n < 65536) :
+    byteListLen (vkU64Onto 3 (.cons 2 (vkU64Onto n (readSysCircuitsN s n).material.bytes))) <
+      2^64 := by
+  have h := readSysCircuitsN_material_size s n
+  simp only [u64Length, byteListLen]
+  omega
+
 end Refine.SysDes
