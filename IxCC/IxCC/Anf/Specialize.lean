@@ -699,7 +699,7 @@ def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
   let hoCallees : Src.NatSet :=
     P.globalList.foldl (init := .leaf) fun s (g, gd) =>
       if expHasApp gd.body then s.insert g else s
-  let ds := P.globalList.flatMap fun (f, gd) =>
+  let ds : List Decision := P.globalList.flatMap fun (f, gd) =>
     let callees := (gd.body.sites.foldl (init := (Src.NatSet.ofList [], ([] : List GlobalId)))
       fun (seen, acc) g => if seen.contains g then (seen, acc) else (seen.insert g, g :: acc)).2.reverse
     callees.filterMap fun g =>
