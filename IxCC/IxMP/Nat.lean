@@ -4,11 +4,13 @@ import IxMP.Nat.Sub
 import IxMP.Nat.Cmp
 import IxMP.Nat.Mul
 import IxMP.Nat.Decimal
+import IxMP.Nat.DivLimb
 import IxMP.Nat.Proof.Add
 import IxMP.Nat.Proof.Sub
 import IxMP.Nat.Proof.Cmp
 import IxMP.Nat.Proof.Mul
 import IxMP.Nat.Proof.Decimal
+import IxMP.Nat.Proof.DivLimb
 
 /-!
 # IxMP's operations on naturals (`IxMP.Nat`)

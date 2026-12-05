@@ -12,6 +12,7 @@ import IxMP.Mpn.Proof.Div
 import IxMP.Mpn.Proof.Push
 import IxMP.Mpn.Proof.Shift
 import IxMP.Nat.Proof.Decimal
+import IxMP.Nat.Proof.DivLimb
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
 `addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow`,
@@ -185,3 +186,18 @@ import IxMP.Nat.Proof.Decimal
 
 /-- info: 'IxMP.Mpn.rshiftPush_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.rshiftPush_spec
+
+/-- info: 'IxMP.Natural.divLimb_modLimb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divLimb_modLimb
+
+/-- info: 'IxMP.Natural.toNat_divLimb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divLimb
+
+/-- info: 'IxMP.Natural.toNat_modLimb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_modLimb
+
+/-- info: 'IxMP.Natural.natOfLimbs_addLimbsPush' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_addLimbsPush
+
+/-- info: 'IxMP.Natural.natOfLimbs_subLimbsPush' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_subLimbsPush
