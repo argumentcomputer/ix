@@ -56,9 +56,16 @@ private def setU64LE (bs : ByteArray) (off v : Nat) : ByteArray := Id.run do
 
 private def expectRefused (a : Assert) (label : String) (bytes : ByteArray)
     (extEnv? : Option ByteArray := none) (extEq? : Option ByteArray := none) : IO Unit := do
-  match verifyExeBytes bytes extEnv? extEq? with
+  match verifyExeBytesAny bytes extEnv? extEq? with
   | .error _ => expect a true s!"{label}: refused"
-  | .ok _ => expect a false s!"{label}: unexpectedly ACCEPTED by verifyExeBytes!"
+  | .ok _ => expect a false s!"{label}: unexpectedly ACCEPTED by verifyExeBytesAny!"
+
+private def runCheckedStdin (a : Assert) (label : String) (exe : FilePath) (args : List String)
+    (input : ByteArray) (code : UInt32) (stdout stderr : String) : IO Unit := do
+  let r ← IxCCTests.Exe.runStdin exe args input
+  expect a (r.code == code && r.stdout == stdout && r.stderr == stderr)
+    s!"{label}: exit {r.code}, stdout {repr r.stdout}, stderr {repr r.stderr}; expected exit {code}, \
+      stdout {repr stdout}, stderr {repr stderr}"
 
 private def expectTrailerRefused (a : Assert) (label : String) (bytes : ByteArray) : IO Unit := do
   match extractTrailer bytes with
@@ -644,6 +651,40 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runChecked a "fib_certified_default 25" fibCertExe ["25"] 0 "75025\n" ""
   out := out.push s!"S7-5 default grounded & anti-downgrade: Mode 01/02 & plain-RC grounded passed, \
     Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 11 anti-downgrade/usage controls refused"
+
+  -- Certified `--exe --stdin --embed-cert` (`fixtures/stdin/xor.ixe`, `XorZero.lean`)
+  let stdinDir := "fixtures/stdin"
+  let xorExe := work / "xor_stdin_cert"
+  let xorTarget := "40e444b54ffbecd5276f1cd5e62aa67be785e5869f8dec193fbc25e71109754f"
+  let cXor ← IxCC.Cli.main ["compile", s!"{stdinDir}/xor.ixe",
+    "--root", s!"entry={xorTarget}", "--exe", xorExe.toString, "--stdin", "--replay-only", "--embed-cert"]
+  expectEq a cXor 0 "ixcc compile --exe --stdin --replay-only --embed-cert (XorZero)"
+  let xorBytes ← IO.FS.readBinFile xorExe
+  let vXor ← match verifyExeBytesStdin xorBytes with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytesStdin (XorZero): {e.render}")
+  expect a (vXor.exeKind == .bytes) s!"XorZero verified exeKind == bytes (got {repr vXor.exeKind})"
+  expect a (vXor.claim.policy == .immortal || vXor.claim.policy == .zeroRc)
+    s!"XorZero verified policy is immortal/zeroRc (got {repr vXor.claim.policy})"
+  let vXorAny ← match verifyExeBytesAny xorBytes with
+    | .ok v => pure v
+    | .error e => throw (IO.userError s!"verifyExeBytesAny (XorZero): {e.render}")
+  expect a (vXorAny.claim == vXor.claim && vXorAny.exeKind == .bytes)
+    "verifyExeBytesAny agrees with verifyExeBytesStdin on XorZero"
+  checkHardenedLayout a "xor_stdin_cert" xorBytes vXor.coreSize
+  let vcXor ← IxCC.Cli.main ["verify-exe", xorExe.toString, "--replay-only"]
+  expectEq a vcXor 0 "ixcc verify-exe --replay-only (XorZero --stdin)"
+  let nXorTamper ← tamperControls a "xor_stdin_cert" xorBytes vXor
+  if o.run then
+    runCheckedStdin a "xor_stdin_cert empty" xorExe [] ByteArray.empty 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_cert 1-byte 0x41" xorExe [] (ByteArray.mk #[0x41]) 0 "#0\n" ""
+    runCheckedStdin a "xor_stdin_cert 1-byte 0x00" xorExe [] (ByteArray.mk #[0x00]) 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_cert 2-byte AA" xorExe [] (ByteArray.mk #[0x41, 0x41]) 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_cert 2-byte AB" xorExe [] (ByteArray.mk #[0x41, 0x42]) 0 "#0\n" ""
+    runCheckedStdin a "xor_stdin_cert 4-byte abc\\x60" xorExe [] (ByteArray.mk #[0x61, 0x62, 0x63, 0x60]) 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_cert wrong argc" xorExe ["extra"] ByteArray.empty 2 ""
+      "ixcc: expected no arguments; the input is read from standard input\n"
+  out := out.push s!"xor_stdin_cert (stdin): core {vXor.coreSize} B, total {xorBytes.size} B, {nXorTamper} tamper/smuggling controls refused"
   return out
 
 end IxCCTests.Exe.Cert

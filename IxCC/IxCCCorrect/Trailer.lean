@@ -514,10 +514,7 @@ theorem tier2_plain_core {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.C
     have hσ' : Trace ce.bytes s₀ σ := by unfold FileTrace at hσ; rwa [himg] at hσ
     have hout := plainExeOutcome_mono (fun ns hlen hgw => not_goesWrong_iff.mpr (hp ns hlen) hgw)
       (plain_exe_trailer_sound h hb hag hargs hcoreLoad hargNH heq hσ')
-    have hconv : claim.abi.sysAllowed = SysAllowed := by
-      cases claim.abi.convention; rfl
-    rw [hconv]
-    exact sysAllowed_of_outcome hout
+    exact fun e he => claim.abi.sysAllowed_of_sysAllowed (sysAllowed_of_outcome hout e he)
   · intro σ s hr
     have hr' : Run ce.bytes s₀ σ s := by unfold FileRun at hr; rwa [himg] at hr
     constructor
@@ -554,10 +551,7 @@ theorem Rc.tier2_plain_core {cfg : Recheck.Config} {P : Src.Program}
     have hσ' : Trace ce.bytes s₀ σ := by unfold FileTrace at hσ; rwa [himg] at hσ
     have hout := plainExeOutcome_mono (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw)
       (Rc.plain_exe_trailer_sound h hto hb hag hargs hcoreLoad hargNH heq hσ')
-    have hconv : claim.abi.sysAllowed = SysAllowed := by
-      cases claim.abi.convention; rfl
-    rw [hconv]
-    exact sysAllowed_of_outcome hout
+    exact fun e he => claim.abi.sysAllowed_of_sysAllowed (sysAllowed_of_outcome hout e he)
   · intro σ s hr
     have hr' : Run ce.bytes s₀ σ s := by unfold FileRun at hr; rwa [himg] at hr
     constructor
@@ -592,10 +586,7 @@ theorem tier2_plain_shipped {cfg : Recheck.Config} {P : Src.Program} {c : Rechec
       unfold FileTrace at hσ; rwa [himg] at hσ
     have hout := plainExeOutcome_mono (fun ns hlen hgw => not_goesWrong_iff.mpr (hp ns hlen) hgw)
       (plain_exe_trailer_sound h hb hag hargs hcoreLoad hargCore heq hσ')
-    have hconv : claim.abi.sysAllowed = SysAllowed := by
-      cases claim.abi.convention; rfl
-    rw [hconv]
-    exact sysAllowed_of_outcome hout
+    exact fun e he => claim.abi.sysAllowed_of_sysAllowed (sysAllowed_of_outcome hout e he)
   · intro σ s hr
     have hr' : Run (shipped.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ s := by
       unfold FileRun at hr; rwa [himg] at hr

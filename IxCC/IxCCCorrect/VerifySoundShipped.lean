@@ -96,10 +96,7 @@ theorem Rc.tier2_plain_shipped {cfg : Recheck.Config} {P : Src.Program}
       unfold FileTrace at hσ; rwa [himg] at hσ
     have hout := plainExeOutcome_mono (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw)
       (IxCC.Exe.Plain.Rc.plain_exe_trailer_sound h hto hb hag hargs hcoreLoad hargCore heq hσ')
-    have hconv : claim.abi.sysAllowed = SysAllowed := by
-      cases claim.abi.convention; rfl
-    rw [hconv]
-    exact sysAllowed_of_outcome hout
+    exact fun e he => claim.abi.sysAllowed_of_sysAllowed (sysAllowed_of_outcome hout e he)
   · intro σ s hr
     have hr' : Run (shipped.extract 0 (alignUp ce.bytes.size certPageSize)) s₀ σ s := by
       unfold FileRun at hr; rwa [himg] at hr

@@ -119,15 +119,41 @@ def Answer.renderFields : List Answer → List UInt8
   | a :: as => [32] ++ Answer.renderTree a ++ Answer.renderFields as
 end
 
-/-- How arguments reach the process and how the result leaves it. A byte-array
-convention (standard input to standard output) is a second constructor here and a
-second arm of `Abi.parse` and `Abi.render`; `Correct` itself does not change. -/
+/-- The constants a `ByteArray` literal is built from, by address in the committed
+environment: `ByteArray.mk (Array.mk (List.cons (UInt8.ofNat b₀) … List.nil))`, the
+`List` and `Array` constructors at the element type `UInt8` (the canonical term
+`IxCCGrounding.RootCheckExt.byteArrayE` builds). -/
+structure BytesAddrs where
+  /-- `ByteArray.mk`. -/
+  byteArrayMk : Ixon.Address
+  /-- `Array.mk`. -/
+  arrayMk : Ixon.Address
+  /-- `List.nil`. -/
+  listNil : Ixon.Address
+  /-- `List.cons`. -/
+  listCons : Ixon.Address
+  /-- The type `UInt8`. -/
+  uint8 : Ixon.Address
+  /-- `UInt8.ofNat`. -/
+  uint8OfNat : Ixon.Address
+  deriving DecidableEq, Repr, Inhabited
+
+/-- How arguments reach the process and how the result leaves it. The result leaves
+the same way under every convention (`Abi.render`); the arguments are `argv`'s
+(`Abi.parse`) and, under `stdinBytes`, standard input as well. -/
 inductive Convention where
   /-- Each argument is one element of `argv`, a decimal numeral. The result is
   written to standard output: a `Nat` as a decimal numeral and a newline, an
   enumeration as `#`, the constructor's index in decimal and a newline. Exit status
   0 is returned exactly for a result. -/
   | argvDecimal
+  /-- The root takes one `ByteArray`, the whole of standard input, read to its end
+  (`read(0, …)` returning 0); `argv` carries nothing (the claim's `params` has no
+  `nat` entry, so `Abi.parse` accepts exactly the empty argument list). The result
+  is written as under `argvDecimal`. The argument's kernel term is the `ByteArray`
+  literal of the bytes read, built from the constants `bytes` names
+  (`IxCC.Correct.bytesTerm`). -/
+  | stdinBytes (bytes : BytesAddrs)
   deriving DecidableEq, Repr, Inhabited
 
 /-- The application binary interface of the root. A field of the claim, read by

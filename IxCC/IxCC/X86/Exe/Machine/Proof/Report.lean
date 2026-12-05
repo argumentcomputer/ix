@@ -44,6 +44,7 @@ theorem syscall_write {s : ByteEval.State} {ev : Sys} {after : Option ByteEval.S
   | seccomp h _ _ => rw [hax] at h; exact absurd h (by decide)
   | write _ hc => exact ⟨_, _, _, _, rfl, rfl, hc⟩
   | exit h => rw [hax] at h; exact absurd h (by decide)
+  | read h _ _ => exact absurd (hax.symm.trans h) (by decide)
   | other h => exact absurd (.inr (.inr (.inl hax))) h
 
 theorem syscall_exit {s : ByteEval.State} {ev : Sys} {after : Option ByteEval.State} (h : Syscall s ev after)
@@ -53,6 +54,7 @@ theorem syscall_exit {s : ByteEval.State} {ev : Sys} {after : Option ByteEval.St
   | seccomp h _ _ => rw [hax] at h; exact absurd h (by decide)
   | write h _ => rw [hax] at h; exact absurd h (by decide)
   | exit _ => exact ⟨rfl, rfl⟩
+  | read h _ _ => exact absurd (hax.symm.trans h) (by decide)
   | other h => exact absurd (.inr (.inr (.inr hax))) h
 
 theorem syscall_prctl {s : ByteEval.State} {ev : Sys} {after : Option ByteEval.State} (h : Syscall s ev after)
@@ -64,6 +66,7 @@ theorem syscall_prctl {s : ByteEval.State} {ev : Sys} {after : Option ByteEval.S
   | seccomp h _ _ => rw [hax] at h; exact absurd h (by decide)
   | write h _ => rw [hax] at h; exact absurd h (by decide)
   | exit h => rw [hax] at h; exact absurd h (by decide)
+  | read h _ _ => exact absurd (hax.symm.trans h) (by decide)
   | other h => exact absurd (.inl ⟨hax, hdi⟩) h
 
 theorem syscall_seccomp {s : ByteEval.State} {ev : Sys} {after : Option ByteEval.State} (h : Syscall s ev after)
@@ -76,6 +79,7 @@ theorem syscall_seccomp {s : ByteEval.State} {ev : Sys} {after : Option ByteEval
   | seccomp _ _ _ => exact ⟨_, _, _, _, rfl, rfl⟩
   | write h _ => rw [hax] at h; exact absurd h (by decide)
   | exit h => rw [hax] at h; exact absurd h (by decide)
+  | read h _ _ => exact absurd (hax.symm.trans h) (by decide)
   | other h => exact absurd (.inr (.inl ⟨hax, hdi, hsi⟩)) h
 
 section

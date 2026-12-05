@@ -670,6 +670,7 @@ private theorem p_safe_write_loop {img : ByteArray} (hag : ExecAgree ce.bytes im
               cases hsy with
               | prctl h _ => change (1 : Word) = 157 at h; cases h
               | seccomp h _ _ => change (1 : Word) = 317 at h; cases h
+              | read h _ _ => change (1 : Word) = 0 at h; cases h
               | other hnd => exact absurd hsys.2.2.2.1 hnd
               | @write r rcx r11 flW _ _ =>
                 let uC := (returned ⟨c1.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce 19 1, f1⟩ r rcx r11 flW).core
@@ -1600,6 +1601,7 @@ private theorem p_safe_confine {img : ByteArray} (hag : ExecAgree ce.bytes img)
     cases hsy1 with
     | seccomp h _ _ => change (157 : Word) = 317 at h; cases h
     | write h _ => change (157 : Word) = 1 at h; cases h
+    | read h _ _ => change (157 : Word) = 0 at h; cases h
     | other hnd => exact absurd hsys0.2.2.2.1 hnd
     | @prctl r1 rcx1 r11_1 fl1 _ _ =>
       let cU1 := (returned ⟨k6.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce 0 6, fl⟩ r1 rcx1 r11_1 fl1).core
@@ -1635,6 +1637,7 @@ private theorem p_safe_confine {img : ByteArray} (hag : ExecAgree ce.bytes img)
           cases hsy2 with
           | prctl h _ => change (317 : Word) = 157 at h; cases h
           | write h _ => change (317 : Word) = 1 at h; cases h
+          | read h _ _ => change (317 : Word) = 0 at h; cases h
           | other hnd => exact absurd hsys1.2.2.2.1 hnd
           | @seccomp r2 rcx2 r11_2 fl2 _ _ _ =>
             let cU2 := (returned ⟨m4.withPerms noHeaderR (inSegsW (pSegs input)), paddr ce 1 4, f3⟩ r2 rcx2 r11_2 fl2).core

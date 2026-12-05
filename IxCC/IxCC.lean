@@ -627,6 +627,8 @@ import IxCC.X86.Exe.Plain.Proof.Report
 import IxCC.X86.Exe.Plain.Proof.Parse
 import IxCC.X86.Exe.Plain.Proof.Shell
 import IxCC.Exe.Plain.Exe
+import IxCC.X86.Exe.Bytes.Proof.Calls
+import IxCC.X86.Exe.Bytes.Proof.Main
 import IxCC.Lir.Opt.DivMagic
 import IxCC.Lir.Opt.Sym
 import IxCC.Lir.Opt.Check
@@ -658,6 +660,13 @@ import IxCC.Recheck.OptReplay
 import IxCC.Recheck.BigNatReplay
 import IxCC.Fir.PolyShape
 import IxCC.Fir.Proof.ArrayLower
+import IxCC.Recheck.Bytes
+import IxCC.Rt.Proof.LayList
+import IxCC.Recheck.Proof.ByteBack
+import IxCC.Anf.Proof.FirstOrderInput
+import IxCC.Recheck.Proof.ByteFront
+import IxCC.Exe.Bytes.Exe
+import IxCC.Shape.Src.ByteCheck
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and

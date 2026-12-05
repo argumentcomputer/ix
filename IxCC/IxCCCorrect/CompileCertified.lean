@@ -133,6 +133,7 @@ def paramsOf (kind : X86.Exe.Cert.ExeKind) (arity : Nat) : Nat :=
   match kind with
   | .plain => arity
   | .machine => 2
+  | .bytes => 1
 
 /-- **The certified route's compiler.** `Compile.check`, `Compile.build`, then the
 shape decision on the checked source at the executable's parameter count. -/
@@ -304,6 +305,7 @@ def ExecutableSound (kind : X86.Exe.Cert.ExeKind) (cfg : Recheck.Config) (P : Sr
       SourceMachineToday cfg P srcCall goesWrong ∧ (∀ s e, ¬ goesWrong s e) ∧
       ∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ → ∀ σ, FileTrace exe s₀ σ →
         Outcome srcCall (fun _ _ => False) data args σ
+  | .bytes => False
 
 /-- **`CompiledSound claim envBytes exe`**: `CompiledAs` (the input is `compile`'s
 ingress of `envBytes` for the claim's target at the claim's limits, the kernel accepted
@@ -363,6 +365,7 @@ theorem executable_sound {cfg : Recheck.Config} {P : Src.Program} {text : String
       rw [harity] at hw
       exact plainExeOutcome_mono (fun ns hlen hg => hw ns hlen hg)
         (plain_file_sound_rc hrun hto hb hargs hload hσ)
+  | bytes => simp [Compile.executable] at hx
   | machine =>
     show ∃ (srcCall : IxCC.Exe.Machine.Call) (goesWrong : Nat → Nat → Prop) (data : Nat),
       SourceMachineToday cfg P srcCall goesWrong ∧ (∀ s e, ¬ goesWrong s e) ∧
@@ -491,6 +494,7 @@ theorem executable_sound_of_checkShape {cfg : Recheck.Config} {P : Src.Program} 
       intro args hargs s₀ hload σ hσ
       rw [hbytes] at hload hσ
       exact outcome_noWrong hw (machine_file_sound_rc hrun hto hb hargs hload hσ)
+  | bytes => simp [Compile.executable] at hx
 
 /-- **Shipped production `IxCC.Compile.compileShaped` eliminates the stuck-source escape**:
 whenever `Compile.compileShaped envBytes target opts = .ok out`, `CompiledSound` holds
@@ -566,6 +570,7 @@ theorem compileCertifiedGrounded_sound.{u} {envBytes : ByteArray} {target : Ixon
   unfold Compile.groundHookTier1 Compile.checkGroundReplay at hground
   cases hkind : out.claim.options.kind with
   | machine => rw [hkind] at hground; cases hground
+  | bytes => rw [hkind] at hground; cases hground
   | plain =>
     cases hrep : c.replay with
     | zero cert a =>

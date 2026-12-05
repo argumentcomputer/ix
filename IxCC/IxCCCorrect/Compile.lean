@@ -139,6 +139,7 @@ def ExecutableToday (kind : X86.Exe.Cert.ExeKind) (cfg : Recheck.Config) (P : Sr
       SourceMachineToday cfg P srcCall goesWrong ∧
       ∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ → ∀ σ, FileTrace exe s₀ σ →
         Outcome srcCall goesWrong data args σ
+  | .bytes => False
 
 /-- **The source side of every statement about a compiled claim**, with what is
 said of the executable left as `X`.
@@ -307,6 +308,7 @@ theorem executable_today {cfg : Recheck.Config} {P : Src.Program} {text : String
       rw [hbytes] at hload hσ
       rw [harity, hresult]
       exact plain_file_sound_rc hrun hto hb hargs hload hσ
+  | bytes => simp [Compile.executable] at hx
   | machine =>
     show ∃ (srcCall : IxCC.Exe.Machine.Call) (goesWrong : Nat → Nat → Prop) (data : Nat),
       SourceMachineToday cfg P srcCall goesWrong ∧

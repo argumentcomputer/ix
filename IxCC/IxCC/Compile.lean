@@ -93,9 +93,10 @@ structure Options where
   object. The policy compiled under is a function of the request and the program
   (`Checked.policy`). -/
   rc : Rc := .off
-  /-- The executable's kind: `plain` (decimal arguments, the result printed) or
-  `machine` (a numeric state machine run by the generic shell). It selects the
-  shell written around the object. -/
+  /-- The executable's kind: `plain` (decimal arguments, the result printed),
+  `machine` (a numeric state machine run by the generic shell) or `bytes` (one
+  `ByteArray` argument, standard input; `X86/Exe/Bytes.lean`). It selects the shell
+  written around the object. -/
   kind : X86.Exe.Cert.ExeKind := .plain
   /-- The program stack and the heap region the file reserves, in bytes
   (`X86.Exe.Layout`). They are in the file's program headers and in the shell's
@@ -450,6 +451,8 @@ def executable (kind : X86.Exe.Cert.ExeKind) (layout : X86.Exe.Layout) (a : Rech
     match Exe.buildMachine a { stack := layout.stack, region := layout.region } with
     | .ok b => .ok { bytes := b.2.checked.bytes, arity := b.1.params, result := .nat }
     | .error e => .error e
+  | .bytes =>
+    .error (Exe.err "exe.kind" "a standard-input executable is built through Exe.buildBytes")
 
 /-- **Stage 2: the executable and the claim**, from what the checker accepted. -/
 def build (target : Ixon.Address) (opts : Options) (c : Checked) : Except Err Output := do
@@ -531,6 +534,7 @@ def paramsOf (kind : X86.Exe.Cert.ExeKind) (arity : Nat) : Nat :=
   match kind with
   | .plain => arity
   | .machine => 2
+  | .bytes => 1
 
 /-- Shape-refusal error in `Recheck.Err` (stage `.cert`, code `"shape.*"`). -/
 def shapeErr (code message : String) : Err :=
@@ -596,6 +600,9 @@ def checkGroundReplay (inp : Recheck.Input) (rep : Replay) (kind : X86.Exe.Cert.
   | .machine, _ =>
     .error { stage := .cert, code := "ground.kind",
              message := "grounding covers plain executables only (use --shape-only for machines)" }
+  | .bytes, _ =>
+    .error { stage := .cert, code := "ground.kind",
+             message := "stdin executables are grounded through the byte-root verifier" }
 
 /-- **HOOK (b): production kernel-meaning grounding hook** for `compileGrounded`.
 Runs `IxCC.Correct.groundShapeCheck` (zero-RC / immortal) or `groundShapeCheckRc`

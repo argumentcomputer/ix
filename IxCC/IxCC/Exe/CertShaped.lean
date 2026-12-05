@@ -40,7 +40,12 @@ untrusted producer's shape certificate with `SrcShape.certOk` and `SrcShape.root
 `checkArtifactShape_plainRc_checks`). -/
 def checkArtifactShape (policy : CompilePolicy) (kind : ExeKind) (arity : Nat)
     (a : Recheck.Artifact) : Except Err SrcShape.Cert :=
-  let n := match kind with | .plain => arity | .machine => 2
+  match kind with
+  | .bytes =>
+    .error { stage := .cert, code := "shape.kind",
+             message := "stdin executables use the byte-root shape verifier" }
+  | .plain | .machine =>
+  let n := match kind with | .plain => arity | .machine => 2 | .bytes => 1
   let sc := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
   if 4000 < sc.insts.length then
     .error { stage := .cert, code := "shape.large",
@@ -95,6 +100,9 @@ def checkArtifactGrounded (cfg : Recheck.Config) (inp : Recheck.Input)
   | .machine =>
     throw { stage := .cert, code := "ground.kind",
             message := "HOOK (b) grounding covers plain executables only (use --shape-only for machines)" }
+  | .bytes =>
+    throw { stage := .cert, code := "ground.kind",
+            message := "stdin executables use the byte-root grounding verifier" }
   | .plain =>
     if BigNatReplay.isBigNatCertText certText then
       throw (Exe.err "exe.cert.bignat"
@@ -456,7 +464,7 @@ def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
     pure { verified := vs.verified, enforcedLevel := .shaped,
            shapeCert? := some vs.shapeCert, abi? := none }
   | .replayOnly =>
-    let v ← verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust
+    let v ← verifyExeBytesAny exeBytes extEnv? extEq? limits bigNatTrust
     pure { verified := v, enforcedLevel := .replayOnly,
            shapeCert? := none, abi? := none }
 
@@ -497,8 +505,9 @@ theorem checkArtifactShape_immortal_checks {policy : CompilePolicy} {kind : ExeK
     (hpol : policy = .immortal ∨ policy = .zeroRc)
     (h : checkArtifactShape policy kind arity a = .ok sc) :
     SrcShape.certOk a.src sc = true ∧
-    SrcShape.rootOk a.front sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
+    SrcShape.rootOk a.front sc 0 (match kind with | .plain => arity | .machine => 2 | .bytes => 1) = true := by
   cases kind with
+  | bytes => simp [checkArtifactShape] at h
   | plain =>
     unfold checkArtifactShape at h
     dsimp only at h ⊢
@@ -542,8 +551,9 @@ theorem checkArtifactShape_plainRc_checks {kind : ExeKind}
     {arity : Nat} {a : Recheck.Artifact} {sc : SrcShape.Cert}
     (h : checkArtifactShape .plainRc kind arity a = .ok sc) :
     SrcShape.certOk a.src sc = true ∧
-    SrcShape.natRootOk a.src sc 0 (match kind with | .plain => arity | .machine => 2) = true := by
+    SrcShape.natRootOk a.src sc 0 (match kind with | .plain => arity | .machine => 2 | .bytes => 1) = true := by
   cases kind with
+  | bytes => simp [checkArtifactShape] at h
   | plain =>
     unfold checkArtifactShape at h
     dsimp only at h ⊢
@@ -583,7 +593,7 @@ theorem checkArtifactShape_immortal_notWrong {policy : CompilePolicy} {kind : Ex
     {arity : Nat} {a : Recheck.Artifact} {sc : SrcShape.Cert}
     (hpol : policy = .immortal ∨ policy = .zeroRc)
     (h : checkArtifactShape policy kind arity a = .ok sc)
-    (ns : List Nat) (hns : ns.length = match kind with | .plain => arity | .machine => 2) :
+    (ns : List Nat) (hns : ns.length = match kind with | .plain => arity | .machine => 2 | .bytes => 1) :
     ¬ a.front.GoesWrong (0, ns) := by
   obtain ⟨hc, hr⟩ := checkArtifactShape_immortal_checks hpol h
   rw [← hns] at hr
@@ -1109,6 +1119,7 @@ private theorem checkArtifactGrounded_spec {cfg : Recheck.Config} {inp : Recheck
   unfold checkArtifactGrounded at hg
   cases kind with
   | machine => cases hg
+  | bytes => cases hg
   | plain =>
     dsimp only at hg
     cases hbn : BigNatReplay.isBigNatCertText certText with
