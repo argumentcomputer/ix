@@ -617,6 +617,39 @@ def arrOpMutatesOrAllocs : Src.ArrOp → Bool
   | .empty | .size | .get => false
   | .replicate | .set | .push | .pop | .append | .extract | .copySlice | .ofList | .toList => true
 
+/-- Whether a static packed raw-ABI array wrapper performs a count operation (lane D): every
+mutating or allocating one except `replicate` and `extract`. `replicate` allocates a packed cell
+through `ops.alloc` and stores raw words (`packedReplicate_callees`, `packedAlloc_callees`: its call
+graph is `ops.alloc`, `classFor`, `classWords`); `extract` reads the size and copies raw words into a
+fresh cell (`packedExtract_callees`, `packedOpsExtract_callees`, `opsCopy_callees`: `size`,
+`Ops.extract`, `alloc`, `copy`). None of them reads, writes or tests a count; `alloc` writes the new
+cell's header. Both stay allocation procedures. -/
+def packedOpCounts (op : Src.ArrOp) : Bool :=
+  arrOpMutatesOrAllocs op && op != .replicate && op != .extract
+
+/-- The packed `replicate` wrapper's only callee is its kind's `ops.alloc` (lane D). -/
+theorem packedReplicate_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.wrapReplicateRawK t k) = [t.ops.alloc] := rfl
+
+/-- An array allocation's only callees are the size-class procedures (lane D). -/
+theorem packedAlloc_callees (t : Rt.Rc.Array.Ops.Fns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.Ops.alloc t k) = [t.classFor, t.classWords] := rfl
+
+/-- The static drop calls nothing (lane D). -/
+theorem freeLeaf_callees : callees Rt.Rc.Gen.freeLeaf = [] := rfl
+
+/-- The packed `extract` wrapper calls the size procedure and its kind's `Ops.extract` (lane D). -/
+theorem packedExtract_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.wrapExtractRawK t k) = [t.size, t.extract] := rfl
+
+/-- A packed `Ops.extract` allocates and copies: no element increment (`keepStmts` is empty for a
+packed kind), no count (lane D). -/
+theorem packedOpsExtract_callees (t : Rt.Rc.Array.Ops.Fns) (pw : X86.Width) :
+    callees (Rt.Rc.Array.Ops.extract t (.packed pw)) = [t.alloc, t.copy] := rfl
+
+/-- The element copy calls nothing (lane D). -/
+theorem opsCopy_callees (k : Rt.Rc.Array.ElemKind) : callees (Rt.Rc.Array.Ops.copy k) = [] := rfl
+
 /-- All packed widths in `Cfg.Rc.ArrayNative`'s layout order. -/
 def allPackedWidths : List X86.Width := [.w8, .w32, .w64, .w16]
 
@@ -648,6 +681,12 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     allPackedWidths.flatMap fun pw =>
       let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
       [pf.set, pf.push, pf.pop, pf.extract, pf.copySlice, pf.ofList, pf.toList]
+  -- Of those, the ones that count (lane D): all but `extract`, a fresh cell and a copy of raw words
+  -- (`packedOpsExtract_callees`, `opsCopy_callees`). It stays an allocation procedure.
+  let packedCountOps : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
+      [pf.set, pf.push, pf.pop, pf.copySlice, pf.ofList, pf.toList]
   let packedAllocOps : List Lir.FunId :=
     allPackedWidths.flatMap fun pw =>
       [(Cfg.Rc.ArrayNative.packedKindFns layout pw).ops.alloc]
@@ -655,6 +694,12 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
   let mutPackedWrappers : List Lir.FunId :=
     allPackedWidths.flatMap fun pw =>
       (Rt.Rc.Array.packedArrOps.filter arrOpMutatesOrAllocs).filterMap fun op =>
+        (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
+  -- Of those, the ones that count (lane D): all but `replicate`, whose packed wrapper allocates a
+  -- cell (`ops.alloc`) and stores raw words, with no count operation (`packedReplicate_callees`).
+  let countPackedWrappers : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      (Rt.Rc.Array.packedArrOps.filter packedOpCounts).filterMap fun op =>
         (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
   -- Pillar 3 uniqueness wrappers (`+107..116`):
   -- * `setUniqId layout .boxed` (`+107`) releases overwritten elements via `decProc` (RC only).
@@ -669,7 +714,7 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
      drop, ops.incs,
      wf.set, wf.push, wf.pop, wf.extract, wf.copySlice, wf.ofList, wf.toList] ++
-    mutArrWrappers ++ packedMutOps ++ mutPackedWrappers ++ setUniqRcWrappers ++ ensureUniqWrappers
+    mutArrWrappers ++ packedCountOps ++ countPackedWrappers ++ setUniqRcWrappers ++ ensureUniqWrappers
   let allocProcs :=
     (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
     [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
@@ -717,46 +762,63 @@ def rawElided (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) : Cfg.Rc.Action → Bool
   | .inc x n => n == 1 && (L.varWidth f x).isSome
   | .dec x => (L.varWidth f x).isSome
 
+/-- Whether count action `a` of source function `f` is one the array lowering emits no count
+operation for: a raw elision (`rawElided`), or a static drop (lane D: a release the classification
+`uniqSets.decs` proves unique, of a value of packed array shape, `ArrayNative.staticDrop`), which the
+lowering emits as a call of `Rt.Rc.Gen.freeLeaf`, a procedure that reads no count and is in neither
+list. `uniqSets` is the lowering's own classification, recomputed here from the replayed front
+(`DropUniq.collectAll`), never read from a certificate. -/
+def countElided (L : Cfg.Rc.Raw.ArrLayout) (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets) (f : Nat) :
+    Cfg.Rc.Action → Bool
+  | .inc x n => rawElided L f (.inc x n)
+  | .dec x => rawElided L f (.dec x) || Cfg.Rc.ArrayNative.staticDrop L uniqSets f x
+
 /-- An instruction of source function `f` as the array lowering emits it, for the count checks:
-an elided count marker becomes the binding `consume` emits; every other instruction is kept. -/
-def elideRawInstr (cfgSize : Nat) (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) (i : Cfg.Instr) :
-    Cfg.Instr :=
+an elided count marker becomes the binding `consume` emits for a raw elision (a static drop's call
+of the free is no count operation either); every other instruction is kept. -/
+def elideRawInstr (cfgSize : Nat) (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) (i : Cfg.Instr)
+    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : Cfg.Instr :=
   if Cfg.Rc.reserved cfgSize i then
     match Cfg.Rc.decode cfgSize i with
-    | some (dummy, a) => if rawElided L f a then .bind dummy (.fir (.arg (.lit (.nat 0)))) else i
+    | some (dummy, a) =>
+      if countElided L uniqSets f a then .bind dummy (.fir (.arg (.lit (.nat 0)))) else i
     | none => i
   else i
 
 /-- The Cfg program with every elided count marker replaced (`elideRawInstr`). -/
-def elideRawCfg (L : Cfg.Rc.Raw.ArrLayout) (cfg : Cfg.Program) : Cfg.Program :=
+def elideRawCfg (L : Cfg.Rc.Raw.ArrLayout) (cfg : Cfg.Program)
+    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : Cfg.Program :=
   { cfg with funs := Src.NatMap.ofList (cfg.funList.map fun (f, fd) =>
       (f, { fd with blocks := fd.blocks.map fun b =>
-        { b with body := b.body.map (elideRawInstr cfg.size L f) } })) }
+        { b with body := b.body.map (elideRawInstr cfg.size L f · uniqSets) } })) }
 
 /-- The action tables without the elided actions. -/
-def elideRawActions (L : Cfg.Rc.Raw.ArrLayout) (actions : NatMap Cfg.Rc.ActionTable) :
-    NatMap Cfg.Rc.ActionTable :=
+def elideRawActions (L : Cfg.Rc.Raw.ArrLayout) (actions : NatMap Cfg.Rc.ActionTable)
+    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : NatMap Cfg.Rc.ActionTable :=
   Src.NatMap.ofList (actions.toList.map fun (f, tbl) =>
-    (f, Src.NatMap.ofList (tbl.toList.filter fun (_, a) => !rawElided L f a)))
+    (f, Src.NatMap.ofList (tbl.toList.filter fun (_, a) => !countElided L uniqSets f a)))
 
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Front` paired with a
 target `Lir.Program` (`front.lowered.program` or an optimized `optLir`) and
 frame layouts, dispatching on `front.fir.hasArrPrim` via `rcProcIds`. On the array route the count
-checks read the Cfg program and action tables without the counts the lowering elides
-(`elideRawCfg`, `elideRawActions`). -/
+checks read the Cfg program and action tables without the counts the lowering elides or turns into
+static drops (`elideRawCfg`, `elideRawActions`, with the lowering's classification recomputed from
+the front's checked ownership bodies and signatures, `DropUniq.collectAll`). -/
 def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
     (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
   let (rcProcs, allocProcs) := rcProcIds front
   let L := Cfg.Rc.ArrayNative.verifiedArrLayout front.fir
+  let uniqSets := Cfg.Rc.DropUniq.collectAll front.fir front.own.bodies front.own.borrows
+    front.own.uniqs
   { cfg := front.cfg.base
-    rcActions := some (if front.fir.hasArrPrim then elideRawActions L front.cfg.actions
+    rcActions := some (if front.fir.hasArrPrim then elideRawActions L front.cfg.actions uniqSets
       else front.cfg.actions)
     rcProcs
     allocProcs
     lir
     frames
     lam := some front.lam
-    countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base) else none }
+    countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base uniqSets) else none }
 
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
 frame layouts (identifying all RC, allocation, and array/reuse runtime
