@@ -482,10 +482,14 @@ pub fn check_pin_bytes_with_policy(
         "static_hfuel_ok: expected true, pin {static_hfuel_ok:?}"
       ));
     }
-    if inlined_fn_count.is_none() {
-      mismatches.push(
+    match inlined_fn_count {
+      None => mismatches.push(
         "inlined_fn_count: missing required S8-04 clock-bound parameter".into(),
-      );
+      ),
+      Some(0) => mismatches.push(
+        "inlined_fn_count: must be >= 1 (0 zeroes the S8-04 clock slope)".into(),
+      ),
+      Some(_) => {},
     }
     if max_expand_depth.is_none() {
       mismatches.push(
@@ -1003,6 +1007,11 @@ mod tests {
       |v| {
         v.as_object_mut().unwrap().remove("inlined_fn_count");
       },
+      "inlined_fn_count",
+    );
+    push_case(
+      "inlined_fn_count=0",
+      |v| v["inlined_fn_count"] = json!(0),
       "inlined_fn_count",
     );
     push_case(

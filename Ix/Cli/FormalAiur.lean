@@ -306,8 +306,12 @@ def parseCompiledIxvmPinJson (pinPath pinText : String) (allowUncertified : Bool
     failures := failures.push s!"row_cap=none (required 1..={compiledIxvmMaxRowCap})"
   if staticHfuelOk? != some true then
     failures := failures.push s!"static_hfuel_ok={reprStr staticHfuelOk?} (required true)"
-  if inlinedFnCount?.isNone then
+  match inlinedFnCount? with
+  | none =>
     failures := failures.push "inlined_fn_count=none (required for S8-04 clock bound)"
+  | some 0 =>
+    failures := failures.push "inlined_fn_count=0 (must be >= 1; 0 zeroes the S8-04 clock slope)"
+  | some _ => pure ()
   if maxExpandDepth?.isNone then
     failures := failures.push "max_expand_depth=none (required for S8-04 clock bound)"
   if let (some rc, some mf, some ifc, some med) :=

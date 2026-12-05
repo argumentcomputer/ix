@@ -308,6 +308,7 @@ def run : IO UInt32 := do
       (mkPinJson [("row_cap", Lean.toJson (2 ^ 39 : Nat))])
     expectPinErr "omitted vectorized" "vectorized=none" (mkPinJson [("vectorized", .null)])
     expectPinErr "omitted vectorized_count" "vectorized_count=none" (mkPinJson [("vectorized_count", .null)])
+    expectPinErr "inlined_fn_count=0" "inlined_fn_count=0" (mkPinJson [("inlined_fn_count", Lean.toJson (0 : Nat))])
     expectPinErr "aggregation_pair_shape" "aggregation_pair_shape" (mkPinJson [("aggregation_pair_shape", Lean.toJson (1 : Nat))])
     expectPinErr "bignat_proof_fragment" "bignat_proof_fragment" (mkPinJson [("bignat_proof_fragment", Lean.toJson true)])
 
