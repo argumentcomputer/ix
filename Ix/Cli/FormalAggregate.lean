@@ -467,7 +467,7 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
   runController p onRoot
 
 /-- Independently verify an Endpoint 1 `IXSTARK6\0` shrunk `Fp^3` STARK proof
-(`--stark-128` transparent `v6` or `--stark-128-zk` hiding `v6-zk`, a v3
+(`--stark` transparent `v6` or `--stark-zk` hiding `v6-zk`, a v3
 Lean-compiled Aiur envelope) against the pinned aggregate key and statement,
 then print the honest trust/ZK metadata banner and claim statement. The outer
 proof is one unpinned shard: the Rust verifier accepts it first, then, in Lean
@@ -487,8 +487,8 @@ def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
     | some 3 => pure ()
     | some 2 =>
       throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v2 (Plonkish) envelope, \
-        which is no longer supported; shrink the aggregate root again with --stark-128 or \
-        --stark-128-zk")
+        which is no longer supported; shrink the aggregate root again with --stark or \
+        --stark-zk")
     | some 1 =>
       throw (IO.userError s!"shrunk STARK proof {addr} is an IXSTARK6 v1 (standalone shrinker) \
         envelope, which is no longer supported; shrink the aggregate root again")

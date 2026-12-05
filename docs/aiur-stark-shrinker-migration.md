@@ -1,7 +1,7 @@
 # Endpoint 1: the Lean-compiled Aiur STARK shrinker (`IXSTARK6\0` v3)
 
-`ix compress --stark-128` / `--stark-128-zk` shrink `CheckEnv` and `Catalog` roots
-with the Lean-compiled Aiur shrinker (`crates/stark-shrinker/src/aiur_shrinker.rs`)
+`ix compress --stark` / `--stark-zk` (aliases `--stark-128` / `--stark-128-zk`) shrink
+`CheckEnv` and `Catalog` roots with the Lean-compiled Aiur shrinker (`crates/stark-shrinker/src/aiur_shrinker.rs`)
 into `IXSTARK6\0` v3 envelopes, through the FFI pair `rs_stark_shrinker_shrink_aiur` /
 `rs_stark_shrinker_verify_aiur`. `Catalog` roots shrink only in the pinned
 configuration. `--aiur-shrinker` is accepted for compatibility,
@@ -11,6 +11,16 @@ prints a deprecation notice and changes nothing.
 proofs, binary folding, FRI parameters `(3, 78, 20)` and `(4, 66, 20)`), which had
 no Lean soundness theorem, and the Plonkish v2 shrinker are retired; `ix verify`
 refuses their envelopes as no longer supported.
+
+The transparent outer proof is one unpinned shard (`compact_codec::encode_v6`). `ix verify`
+checks it with the Rust verifier, then with CertiFRI's `verifyCompactSingleBytes` and its
+bundled key checker, whose soundness is proved at about 124 bits of hashing work
+(`OuterCompact.outerVerify_sound`; CertiFRI's
+`verifyCompactSingleBytes_soundness_ep1*_checked_plain_field_base_bits_124`); the hiding
+outer proof (`--stark-zk`) is checked with `verifyCompactZkBytes`, for which no soundness-bits
+theorem is stated. The inner aggregate proof is verified inside the outer circuit, under the
+recursive-composition heuristic. The stage-1 pinned outer form that
+`Ix.Cert.MultiStark.Ep1PureVerifier` reads is not produced by this shrinker.
 
 ## Pinned verifying keys
 

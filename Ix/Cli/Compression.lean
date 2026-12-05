@@ -25,7 +25,7 @@ ships with `ix`. -/
 def stagesRequired : String :=
   "KZG/SNARK compression runs through the Aiur compression stages and no released stage \
   manifest is bundled yet: pass --aiur-stages MANIFEST --aiur-stages-blake3 PIN \
-  (or the --aiur-gl / --aiur-chain flags), or --stark-128 / --stark-128-zk for a \
+  (or the --aiur-gl / --aiur-chain flags), or --stark / --stark-zk for a \
   transparent STARK"
 
 -- Reserve the family prefix, including unknown versions, so they fail closed.

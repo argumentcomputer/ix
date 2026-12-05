@@ -80,7 +80,7 @@ def proveCmd : Cli.Cmd := `[Cli|
     "aggr-artifact" : String; "Trusted formal aggregation artifact for --aggregate/--lanes; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
     "fixed-ixvm-vk"; "Use a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK deserialization (or IX_AGGR_FIXED_IXVM_VK=1)."
-    "verifier-artifact" : String; "Trusted formal recursive verifier artifact for --compress stark-128 / stark-128-zk; otherwise compile/cache local sources."
+    "verifier-artifact" : String; "Trusted formal recursive verifier artifact for --compress stark / stark-zk; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "direct-joins"; "With --aggregate/--lanes: accepted for compatibility; claims always join directly."
     "structural-above" : Nat; "With --aggregate/--lanes: use structural joins above N subject leaves (default 0: every join). Verify with the same value."
@@ -110,7 +110,7 @@ def proveCmd : Cli.Cmd := `[Cli|
     "plan-only";        "Aiur: print selected manifest leaves and RAM reservations without execution."
     "skip-proven";      "With --ixes: before executing a leaf, look its claim up in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>`); a recorded proof that decodes, bundles exactly that claim and verifies natively is reused — its address printed, nothing executed — instead of proving again. How a partially proved partition resumes after a refinement. Aggregation always resumes this way."
     "no-index";         "Neither read nor write the shard-proof index (every persisted proof is normally recorded there under its claim digest)."
-    "compress" : String; "With --ixe and --ixes: shrink the aggregate root into a transparent STARK, `stark-128` (v6) or `stark-128-zk` (hiding v6-zk), as `ix compress` does, and print the new proof's address after the root's. KZG/SNARK output (`kzg`, `plonk`, `groth16`) is refused: it needs `ix compress --aiur-stages` on the printed root."
+    "compress" : String; "With --ixe and --ixes: shrink the aggregate root into a transparent STARK, `stark` (v6) or `stark-zk` (hiding v6-zk; `stark-128` and `stark-128-zk` are accepted as aliases), as `ix compress` does, and print the new proof's address after the root's. KZG/SNARK output (`kzg`, `plonk`, `groth16`) is refused: it needs `ix compress --aiur-stages` on the printed root, a legacy pairing endpoint not supported in production."
     "dev-keys"; "With --compress: shrink with unpinned development keys, as `ix compress --dev-keys` does; only `ix verify --dev-keys` accepts the result."
     "max-ram" : Nat;    "Aiur: the whole process's RAM budget in GiB, across all --jobs or --lanes (default: MemTotal less 20%). Pass it only to prove under less, such as a harness's cgroup limit."
 

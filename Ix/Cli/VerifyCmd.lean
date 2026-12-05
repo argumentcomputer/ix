@@ -7,7 +7,9 @@
 
   Compressed aggregate roots verify as `IXSTARK6\0` v3 shrunk STARKs,
   `IXL3BN1`/`IXL3BL1` Aiur stage proofs (with `--l3-verifier`), or Aiur
-  `CompressGL`/chain proofs (with `--aggregate` and `--aiur-gl`/`--aiur-chain`).
+  `CompressGL`/chain proofs (with `--aggregate` and `--aiur-gl`/`--aiur-chain`); the last
+  two are the pairing endpoints, legacy demonstrations not supported in production
+  (`AiurCompression.legacyPairingNotice` is printed on acceptance).
   IxVM and aggregation batch proofs are accepted when the Lean verifier
   `Ix.Cert.MultiStark.verifyBatchBytes` accepts them and the Rust verifier
   agrees (`Ix.Cli.BatchVerifier`; `--rust-verifier`: the Rust verifier alone).
@@ -80,6 +82,7 @@ private def verifyL3Inputs (p : Cli.Parsed) : IO UInt32 := do
       | other =>
         throw <| IO.userError s!"unsupported L3 verification setup: {other}"
       IO.println BatchVerifier.rustOnlyNotice
+      IO.println AiurCompression.legacyPairingNotice
       IO.println statement
     return 0
   catch error =>
@@ -173,9 +176,9 @@ def verifyCmd : Cli.Cmd := `[Cli|
   "Verify proof(s) against their bundled claims, or a `.ixes` shard partition, and print each claim's kind, subject, the theorem that covers it (or that none does) and its conditions. By default only unconditional typing claims (check, check-env) under this build's specifications and the default role table, or a table the kernel's executable admission admits, are accepted; the --allow-* flags accept more. A catalog claim needs --aggregate --ixc."
 
   FLAGS:
-    "aiur-chain" : String; "Trusted GL-to-BN chain manifest; verification needs no proving powers."
+    "aiur-chain" : String; "Legacy pairing endpoint (BN254 KZG, not supported in production): trusted GL-to-BN chain manifest; verification needs no proving powers."
     "aiur-chain-blake3" : String; "Independent BLAKE3 pin for the exact --aiur-chain manifest bytes."
-    "aiur-gl" : String; "Use the Aiur CompressGL KZG stage with this independently trusted compiler artifact."
+    "aiur-gl" : String; "Legacy pairing endpoint (BN254 KZG, not supported in production): use the Aiur CompressGL KZG stage with this independently trusted compiler artifact."
     "aiur-gl-blake3" : String; "Independent BLAKE3 pin for --aiur-gl."
     "aiur-kzg-key" : String; "Independently trusted CompressGL KZG verifier key."
     "aiur-kzg-key-blake3" : String; "Independent BLAKE3 pin for --aiur-kzg-key."
@@ -193,7 +196,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Decide acceptance of IxVM and aggregation batch proofs with the Rust verifier alone. By default the Lean verifier (Ix.Cert.MultiStark.verifyBatchBytes), the verifier of the soundness statements, decides, and the Rust verifier must agree."
     "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."
-    "l3-verifier" : String; "Explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
+    "l3-verifier" : String; "Legacy pairing endpoint (BN254 or BLS12-381 PLONK, not supported in production): explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."
     "ixe"  : String; "Path to a serialized `.ixe` env (with --ixes). With no proof args and no --shard: verify the partition off-circuit (every constant owned by exactly one shard)."
     "ixes" : String; "Path to a `.ixes` shard manifest (with --ixe). For aggregate roots, reproduces the manifest-relative hybrid structural root."

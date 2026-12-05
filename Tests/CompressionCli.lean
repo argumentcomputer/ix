@@ -45,7 +45,10 @@ public def runHost : IO Unit := do
         && (help.stdout.splitOn "COMPACT_400KB_BALANCED").length > 1
         && (help.stdout.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
         && (help.stdout.splitOn "IXL3BN1/IXL3BL1").length > 1
-        && (help.stdout.splitOn "--l3-verifier").length > 1 do
+        && (help.stdout.splitOn "--l3-verifier").length > 1
+        -- the primary flag names, and the pairing endpoints labelled as legacy
+        && (help.stdout.splitOn "--stark-zk").length > 1
+        && (help.stdout.splitOn "legacy demonstrations, not supported in production").length > 1 do
       throw <| IO.userError s!"compress help failed: {help.stdout} {help.stderr}"
     let stagesHelp ← invoke home #["compress", "run-stages", "--help"]
     unless stagesHelp.exitCode == 0
@@ -55,17 +58,18 @@ public def runHost : IO Unit := do
     let verifyHelp ← invoke home #["verify", "--help"]
     unless verifyHelp.exitCode == 0
         && (verifyHelp.stdout.splitOn "--l3-verifier").length > 1
-        && (verifyHelp.stdout.splitOn "--l3-verifier-blake3").length > 1 do
+        && (verifyHelp.stdout.splitOn "--l3-verifier-blake3").length > 1
+        && (verifyHelp.stdout.splitOn "not supported in production").length > 1 do
       throw <| IO.userError s!"verify help failed: {verifyHelp.stdout} {verifyHelp.stderr}"
     -- Endpoint 1 STARK preflight descriptions and envelope version decoding
     let preV6 ← Ix.Cli.CompressCmd.preflight default { stark := some false }
     unless (preV6.splitOn "COMPACT_400KB_BALANCED").length > 1
         && (preV6.splitOn "NON-ZK").length > 1 do
-      throw <| IO.userError s!"unexpected --stark-128 preflight: {preV6}"
+      throw <| IO.userError s!"unexpected --stark preflight: {preV6}"
     let preZkCompact ← Ix.Cli.CompressCmd.preflight default { stark := some true, compact := true }
     unless (preZkCompact.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
         && (preZkCompact.splitOn "zero-knowledge").length > 1 do
-      throw <| IO.userError s!"unexpected --stark-128-zk --compact preflight: {preZkCompact}"
+      throw <| IO.userError s!"unexpected --stark-zk --compact preflight: {preZkCompact}"
     -- KZG output without an Aiur stage manifest or Aiur flags fails in preflight
     let kzgRefused ←
       try
@@ -104,14 +108,18 @@ public def runHost : IO Unit := do
       toString (Address.blake3 partialJson.compress.toUTF8)] "compression requires a final plonk stage"
     rejects home #["compress", toString old, "--stark-128", "--stark-128-zk"]
       "choose at most one"
+    rejects home #["compress", toString old, "--stark", "--stark-zk"]
+      "choose at most one"
+    rejects home #["compress", toString old, "--stark", "--stark-128-zk"]
+      "choose at most one"
     rejects home #["compress", toString old, "--bn254", "--bls12-381"]
       "choose at most one"
     rejects home #["compress", toString old, "--stark-128", "--bls12-381"]
-      "not used with --stark-128 / --stark-128-zk"
+      "not used with --stark / --stark-zk"
     rejects home #["compress", toString old, "--stark-128", "--dev-kzg-srs"]
-      "not used with --stark-128 / --stark-128-zk"
+      "not used with --stark / --stark-zk"
     rejects home #["compress", toString old, "--compact"]
-      "--compact requires --stark-128 or --stark-128-zk"
+      "--compact requires --stark or --stark-zk"
     rejects home #["compress", toString old, "--root-vk", "vk.bin"]
       "require --aiur-stages"
     let shrunk : Ixon.Proof := { claim, proof := "IXSTARK6\x00".toUTF8 }

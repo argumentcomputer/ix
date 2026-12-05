@@ -171,7 +171,8 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
       return f.as! String
     let manifest ← req "aiur-stages"
     let pin ← req "aiur-stages-blake3"
-    for flag in #["stark-128", "stark-128-zk", "compact", "aiur-shrinker", "dev-kzg-srs"] do
+    for flag in #["stark", "stark-zk", "stark-128", "stark-128-zk", "compact", "aiur-shrinker",
+        "dev-kzg-srs"] do
       if p.hasFlag flag then
         throw (IO.userError s!"--{flag} cannot be combined with --aiur-stages")
     if Ix.Cli.AiurCompression.selected p then
@@ -221,6 +222,7 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
         (l3.getObjValAs? String "verifier_bundle_path",
          l3.getObjValAs? String "verifier_bundle_blake3") then
       IO.eprintln s!"Verifier bundle from this run: {bPath} (BLAKE3 {bPin})."
+    IO.eprintln Ix.Cli.AiurCompression.legacyPairingNotice
     IO.println (toString proofAddr)
     return 0
   catch e =>
@@ -229,7 +231,7 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
 
 def runStagesCmd : Cli.Cmd := `[Cli|
   "run-stages" VIA runCmd;
-  "Run the compression stages of a manifest (ix-aiur-stages-v1) on a raw root in this process: every stage proves and verifies here, the Lean exporters run here, intermediate proofs pass in memory, and the terminal PLONK stage emits a self-checked IXL3BN1/IXL3BL1 envelope and ix-l3-verifier-v1 bundle."
+  "Legacy pairing endpoint (BN254 or BLS12-381, not supported in production): run the compression stages of a manifest (ix-aiur-stages-v1) on a raw root in this process: every stage proves and verifies here, the Lean exporters run here, intermediate proofs pass in memory, and the terminal PLONK stage emits a self-checked IXL3BN1/IXL3BL1 envelope and ix-l3-verifier-v1 bundle."
   FLAGS:
     "stages" : String; "Stages manifest (ix-aiur-stages-v1)."
     "stages-blake3" : String; "Independent BLAKE3 pin for the exact manifest bytes."

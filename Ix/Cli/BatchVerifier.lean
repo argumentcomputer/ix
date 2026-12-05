@@ -303,14 +303,20 @@ outer proof that the Rust verifier accepted first. -/
 def outerLeanNotice : String :=
   "  note: CertiFRI's Lean verifier `verifyCompactSingleBytes` accepted the outer proof, and \
   its bundled key checker the outer key and fixed traces the Rust shrinker derived from the \
-  pinned package"
+  pinned package. Proved level (`--stark`): about 124 bits of hashing work in the random-oracle \
+  model for BLAKE3, for the outer proof (OuterCompact.outerVerify_sound; \
+  CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}\
+  _checked_plain_field_base_bits_124); the inner aggregate proof is checked inside the outer \
+  circuit, which rests on the recursive-composition heuristic"
 
 /-- What `ix verify` prints after the Lean verifier and the Lean key check accepted a hiding outer
 proof that the Rust verifier accepted first. -/
 def outerZkNotice : String :=
   "  note: CertiFRI's Lean verifier `verifyCompactZkBytes` accepted the outer proof, and its \
   bundled checker of hiding keys the outer key and fixed traces the Rust shrinker derived from the \
-  pinned package"
+  pinned package. No soundness-bits theorem covers this hiding (`--stark-zk`) proof: \
+  OuterCompact.outerVerify_zk_sound states its soundness without a bit level, and no hiding \
+  property is proved for the shipped prover"
 
 /-- The outer key check whose answers the cache holds, as `fixedCheckVersion` is for batch
 keys. -/
