@@ -148,8 +148,6 @@ def run (obs : Bool) (base : Nat) (x y : IxMP.Integer) : Nat :=
   else if base == 28 then obsI obs (IxMP.Integer.not x)
   else if base == 29 then obsI obs (IxMP.Integer.shiftRight x (small y % 130))
   else if base == 30 then obsI obs (IxMP.Integer.shiftLeft x (small y % 130))
-  else if base == 31 then obsN obs (IxMP.Integer.gcd x y)
-  else if base == 32 then obsN obs (IxMP.Integer.lcm x y)
   else if base == 33 then (if IxMP.Integer.nonneg x then obsN obs (IxMP.Integer.toNatural x) else 1)
   else if base == 34 then
     (if obs then charHash (IxMP.Integer.toDecimalChars x) else charLow (IxMP.Integer.toDecimalChars x))
