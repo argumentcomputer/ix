@@ -235,6 +235,29 @@ private def checks : IO Nat := do
     let _ ← call #["verify-host", "bad-address", logical.toString] 2 "64 hexadecimal characters"
     let _ ← call #["verify-host", toString falseAddress, logical.toString,
       "--statement-file", (dir / "missing").toString] 1 ""
+    -- Deprecated `ix check-lean` and `ix verify-host` emit deprecation warnings to stderr,
+    -- while standalone `ixck` carries `check` and `verify-host` without deprecation noise.
+    let deprCheck ← call #["check-lean", logical.toString] 0 "accepted all"
+    ensure (deprCheck.stderr.contains "deprecated" && deprCheck.stderr.contains "ixck check")
+      s!"ix check-lean did not emit deprecation warning to stderr:\n{deprCheck.stderr}"
+    let ixck ← IO.FS.realPath ".lake/build/bin/ixck"
+    let callIxck := fun (args : Array String) (code : UInt32) (text : String) => do
+      calls.modify (· + 1)
+      let output ← IO.Process.output { cmd := ixck.toString, args, env := vars }
+      ensure (output.exitCode == code && (output.stdout ++ output.stderr).contains text)
+        s!"ixck CLI: expected {code}/{text}, got {output.exitCode}\n{output.stdout}\n{output.stderr}"
+      return output
+    let ixckHelp ← callIxck #["--help"] 0 "verify-host"
+    ensure (ixckHelp.stdout.contains "check") s!"ixck --help omitted `check`:\n{ixckHelp.stdout}"
+    let ixckStmt := dir / "ixck-statement.ixhc"
+    let ixckChecked ← callIxck #["check", logical.toString, "--host-out", ixckStmt.toString] 0
+      "host admission statement:"
+    ensure (!ixckChecked.stderr.contains "deprecated")
+      s!"ixck check unexpectedly printed deprecation warning:\n{ixckChecked.stderr}"
+    let ixckRaw ← IO.FS.readBinFile ixckStmt
+    let ixckAddr := Address.admissionHash ixckRaw
+    let _ ← callIxck #["verify-host", toString ixckAddr, logical.toString,
+      "--statement-file", ixckStmt.toString] 0 "logical admission replayed"
     let count ← calls.get
     IO.println s!"host admission CLI: {count} process controls passed"
     return count

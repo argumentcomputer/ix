@@ -39,7 +39,7 @@ lake env lean --run Scripts/CheckFormalKeys.lean --update
 (`key-parity pins` on a temporary copy); otherwise the committed file is left unchanged.
 
 Usage:
-  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help]`
+  `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help] [--binding-proof <64-hex>]`
 -/
 
 namespace CheckFormalKeys
@@ -49,8 +49,9 @@ open System
 def pinRelPath : FilePath := "tools" / "formal-aiur.keys"
 
 def usage : String :=
-  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help]\n\n" ++
-  "Verifying-key gate comparing `lake exe formal-keys` output against `tools/formal-aiur.keys`."
+  "usage: lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help] [--binding-proof <64-hex>]\n\n" ++
+  "Verifying-key gate comparing `lake exe formal-keys` output against `tools/formal-aiur.keys`.\n" ++
+  "Supports an optional pinned `binding <64-hex>` line for the default-table binding proof."
 
 inductive Mode where
   | check
@@ -59,12 +60,68 @@ inductive Mode where
   | help
   deriving BEq, Repr
 
-def parseArgs : List String → Except String Mode
-  | [] | ["--check"] => .ok .check
-  | ["--update"] => .ok .update
-  | ["--self-test"] => .ok .selfTest
-  | ["--help"] | ["-h"] => .ok .help
-  | other => .error s!"unexpected arguments: {" ".intercalate other}"
+structure Options where
+  mode : Mode := .check
+  bindingDigest? : Option String := none
+  deriving BEq, Repr
+
+private def isHexChar (c : Char) : Bool :=
+  ('0' ≤ c && c ≤ '9') || ('a' ≤ c && c ≤ 'f') || ('A' ≤ c && c ≤ 'F')
+
+def isHex64 (s : String) : Bool :=
+  s.length == 64 && s.toList.all isHexChar
+
+def parseOptions (args : List String) : Except String Options := go args none none
+where
+  go : List String → Option Mode → Option String → Except String Options
+    | [], mode?, binding? => .ok { mode := mode?.getD .check, bindingDigest? := binding? }
+    | "--check" :: rest, none, binding? => go rest (some .check) binding?
+    | "--update" :: rest, none, binding? => go rest (some .update) binding?
+    | "--self-test" :: rest, none, binding? => go rest (some .selfTest) binding?
+    | "--help" :: rest, none, binding? | "-h" :: rest, none, binding? =>
+      go rest (some .help) binding?
+    | "--binding-proof" :: digest :: rest, mode?, none =>
+      if isHex64 digest then
+        go rest mode? (some digest.toLower)
+      else
+        .error s!"--binding-proof expects a 64-character hex digest, got '{digest}'"
+    | "--binding-proof" :: [], _, _ =>
+      .error "--binding-proof requires a 64-character hex digest"
+    | "--binding-proof" :: _ :: _, _, some _ =>
+      .error "--binding-proof specified more than once"
+    | other, _, _ => .error s!"unexpected arguments: {" ".intercalate other}"
+
+def parseArgs (args : List String) : Except String Mode :=
+  (parseOptions args).map (·.mode)
+
+/-- Extract and validate the optional `binding <64-hex>` line from a pin file,
+returning `(bodyWithoutBinding, bindingDigest?)`. Refuses malformed or duplicate
+`binding` lines. -/
+def splitBindingLine (text : String) : Except String (String × Option String) := do
+  let mut kept : Array String := #[]
+  let mut found : Option String := none
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "binding " || trimmed == "binding" then
+      if found.isSome then
+        throw "binding proof is pinned twice"
+      match trimmed.splitOn " " with
+      | ["binding", digest] =>
+        unless isHex64 digest do
+          throw s!"malformed binding pin line `{trimmed}`"
+        found := some digest.toLower
+      | _ => throw s!"malformed binding pin line `{trimmed}`"
+    else
+      kept := kept.push raw
+  return ("\n".intercalate kept.toList, found)
+
+/-- Attach an optional `binding <64-hex>` line to rendered pin-file text. -/
+def withBindingLine (text : String) (binding? : Option String) : String :=
+  match binding? with
+  | none => text
+  | some digest =>
+    let base := if text.endsWith "\n" then text else text ++ "\n"
+    base ++ s!"binding {digest}\n"
 
 /-- Find the repository root from `dir` by walking up to `lakefile.lean`. -/
 partial def findRepoRoot (dir : FilePath) : IO FilePath := do
@@ -184,6 +241,21 @@ def selfTest : IO Unit := do
   ensure ((parseArgs ["-h"]).toOption == some .help) "-h mode"
   ensure ((parseArgs ["--bogus"]).toOption.isNone) "reject unknown flag"
   ensure ((parseArgs ["--check", "--update"]).toOption.isNone) "reject conflicting flags"
+  let hex64 := String.ofList (List.replicate 64 'a')
+  ensure ((parseOptions ["--update", "--binding-proof", hex64]).toOption ==
+    some { mode := .update, bindingDigest? := some hex64 }) "--update --binding-proof"
+  ensure ((parseOptions ["--check", "--binding-proof", "deadbeef"]).toOption.isNone)
+    "reject short --binding-proof digest"
+  let sample := "parameters log_blowup 2 num_queries 128\n"
+  ensure ((splitBindingLine sample).toOption == some (sample, none))
+    "splitBindingLine without binding line"
+  let withPin := withBindingLine sample (some hex64)
+  ensure ((splitBindingLine withPin).toOption == some (sample, some hex64))
+    "splitBindingLine round-trips valid binding line"
+  ensure ((splitBindingLine (sample ++ "binding short\n")).toOption.isNone)
+    "splitBindingLine rejects malformed binding line"
+  ensure ((splitBindingLine (withPin ++ s!"binding {hex64}\n")).toOption.isNone)
+    "splitBindingLine rejects duplicate binding lines"
   let diff := formatLineDiff "a\nb\nc\n" "a\nB\nc\n"
   ensure (diff == "- (line 2) b\n+ (line 2) B") s!"unexpected diff output: {diff}"
   ensure (formatLineDiff "same\n" "same\n" == "") "identical inputs yield empty diff"
@@ -208,6 +280,16 @@ def selfTest : IO Unit := do
   match splitOptionalCompiledPin (withPin ++ validLine ++ "\n") with
   | .error _ => pure ()
   | .ok _ => throw <| IO.userError "splitOptionalCompiledPin must reject duplicate ixvm-c lines"
+  let withBoth := withBindingLine (withOptionalCompiledPin sampleBase (some validLine)) (some hex64)
+  match splitOptionalCompiledPin withBoth with
+  | .ok (noCompiled, some extracted) =>
+    ensure (extracted == validLine) "combined pin preserves ixvm-c line"
+    match splitBindingLine noCompiled with
+    | .ok (body, some bDigest) =>
+      ensure (body == sampleBase) "combined pin restores base cleanly"
+      ensure (bDigest == hex64) "combined pin preserves binding line"
+    | _ => throw <| IO.userError "combined pin failed splitBindingLine"
+  | _ => throw <| IO.userError "combined pin failed splitOptionalCompiledPin"
   IO.println "[check-formal-keys] self-tests passed."
 
 /-- Require that the verifying keys Lean computes from the checkout's program sources
@@ -242,7 +324,8 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
       Lean computes from the program sources"
   return code
 
-def run (mode : Mode) : IO UInt32 := do
+def run (opts : Options) : IO UInt32 := do
+  let mode := opts.mode
   let repoRoot ← findRepoRoot (← IO.currentDir)
   let env ← lakeChildEnv
   let pinPath := repoRoot / pinRelPath
@@ -287,18 +370,31 @@ def run (mode : Mode) : IO UInt32 := do
       pure none
 
   if mode == .update then
-    let updated := withOptionalCompiledPin actual existingCompiled?
+    -- Preserve an existing valid `binding <digest>` line unless overridden via `--binding-proof`,
+    -- and preserve any existing validated optional `ixvm-c` pin line.
+    let preservedBinding? ← match opts.bindingDigest? with
+      | some d => pure (some d)
+      | none =>
+        if ← pinPath.pathExists then
+          let existing ← IO.FS.readFile pinPath
+          match splitBindingLine existing with
+          | .ok (_, b?) => pure b?
+          | .error e =>
+            IO.eprintln s!"[check-formal-keys] invalid binding line in {pinRelPath}: {e}"
+            return 1
+        else pure none
+    let candidateText := withBindingLine (withOptionalCompiledPin actual existingCompiled?) preservedBinding?
     -- Compare before writing: the keys Lean computes must be the candidate pins (checked on a
     -- temporary copy) before the committed file changes; a mismatch leaves it as it was.
     let leanCode ← IO.FS.withTempDir fun dir => do
       let candidate := dir / "formal-aiur.keys"
-      IO.FS.writeFile candidate updated
+      IO.FS.writeFile candidate candidateText
       checkLeanKeys repoRoot env candidate
     unless leanCode == 0 do
       IO.eprintln s!"{pinRelPath} left unchanged: the keys Lean computes differ from the \
         candidate pins"
       return leanCode
-    IO.FS.writeFile pinPath updated
+    IO.FS.writeFile pinPath candidateText
     IO.println s!"updated {pinRelPath}"
     IO.println "commit it on its own, after review, with the reason the circuits changed"
     return 0
@@ -308,12 +404,26 @@ def run (mode : Mode) : IO UInt32 := do
     return 1
 
   let committed ← IO.FS.readFile pinPath
-  let (committedBase, compiled?) ← match splitOptionalCompiledPin committed with
+  let (committedNoCompiled, compiled?) ← match splitOptionalCompiledPin committed with
     | .ok pair => pure pair
     | .error e =>
       IO.eprintln s!"INVALID COMPILED IXVM PIN in {pinRelPath}: {e}"
       return 1
-  if committedBase == actual then
+  let (committedBody, committedBinding?) ← match splitBindingLine committedNoCompiled with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID BINDING PIN in {pinRelPath}: {e}"
+      return 1
+  if let some expectedBinding := opts.bindingDigest? then
+    unless committedBinding? == some expectedBinding do
+      IO.eprintln s!"BINDING PIN MISMATCH: {pinRelPath} pins {committedBinding?}, expected {expectedBinding}"
+      return 1
+  let (actualBody, _) ← match splitBindingLine actual with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"[check-formal-keys] derived pin file has invalid binding line: {e}"
+      return 1
+  if committedBody == actualBody then
     if compiled?.isSome then
       IO.println s!"verifying keys match {pinRelPath} (preserving validated optional ixvm-c pin)"
     else
@@ -321,7 +431,7 @@ def run (mode : Mode) : IO UInt32 := do
     return ← checkLeanKeys repoRoot env
 
   IO.eprintln s!"VERIFYING KEYS CHANGED: the certified programs differ from {pinRelPath}"
-  let diffText := formatLineDiff committedBase actual
+  let diffText := formatLineDiff committedBody actualBody
   unless diffText.isEmpty do
     IO.eprintln diffText
   IO.eprintln ""
@@ -331,15 +441,17 @@ def run (mode : Mode) : IO UInt32 := do
 end CheckFormalKeys
 
 def main (args : List String) : IO UInt32 := do
-  match CheckFormalKeys.parseArgs args with
+  match CheckFormalKeys.parseOptions args with
   | .error e =>
     IO.eprintln s!"error: {e}\n{CheckFormalKeys.usage}"
     return 2
-  | .ok .help =>
-    IO.println CheckFormalKeys.usage
-    return 0
-  | .ok .selfTest =>
-    CheckFormalKeys.selfTest
-    return 0
-  | .ok mode =>
-    CheckFormalKeys.run mode
+  | .ok opts =>
+    match opts.mode with
+    | .help =>
+      IO.println CheckFormalKeys.usage
+      return 0
+    | .selfTest =>
+      CheckFormalKeys.selfTest
+      return 0
+    | _ =>
+      CheckFormalKeys.run opts

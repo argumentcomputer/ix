@@ -124,7 +124,69 @@ def run : IO UInt32 := do
       if ← directStorePath.pathExists then IO.FS.removeFile directStorePath
       if ← boundCheckStorePath.pathExists then IO.FS.removeFile boundCheckStorePath
 
-    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct & binding-proof negative controls verified)"
+    -- 4. Pinned default-table `binding <digest>` line support in `FormalKeys` and
+    --    once-per-key verification in `FormalAiur.verifyPinnedDefaultBinding`.
+    let samplePin := FormalKeys.render #[pin] ""
+    unless (FormalKeys.parseBinding samplePin).toOption == some none do
+      throw (IO.userError "formal-entry-pin: parseBinding without binding line did not return none")
+    let fakeBindDigest := Address.blake3 "formal-entry-pin-binding-proof".toUTF8
+    let sampleWithPin := FormalKeys.render #[pin] "" (some (toString fakeBindDigest))
+    unless (FormalKeys.parseBinding sampleWithPin).toOption == some (some fakeBindDigest) do
+      throw (IO.userError "formal-entry-pin: parseBinding failed to extract valid binding pin")
+    if (FormalKeys.parse (samplePin ++ "binding not-hex\n")).isOk then
+      throw (IO.userError "formal-entry-pin: FormalKeys.parse accepted malformed binding line")
+    if (FormalKeys.parse (sampleWithPin ++ s!"binding {fakeBindDigest}\n")).isOk then
+      throw (IO.userError "formal-entry-pin: FormalKeys.parse accepted duplicate binding lines")
+
+    IO.FS.withTempDir fun dir => do
+      let defaultBindingWrapper : Ixon.Proof :=
+        { claim := .binding spec defaultTable, proof := "IXAIUR2\x00default-binding-test".toUTF8 }
+      let defaultBindingBytes := Ixon.Proof.ser defaultBindingWrapper
+      let defaultBindingDigest := Address.blake3 defaultBindingBytes
+      let defaultBindingPath := dir / "default-binding.ixon-proof"
+      IO.FS.writeBinFile defaultBindingPath defaultBindingBytes
+
+      let verifyCalls ← IO.mkRef 0
+      pinnedBindingCheckedRef.set #[]
+      let keyA := "ixvm-vk-A".toUTF8
+      let keyB := "ixvm-vk-B".toUTF8
+      -- First call for keyA verifies the pinned binding proof once.
+      let r1 ← verifyPinnedDefaultBinding keyA ()
+        (fun _ _ => verifyCalls.modify (· + 1)) (some defaultBindingDigest)
+        (some defaultBindingPath.toString)
+      unless r1 == some defaultTable && (← verifyCalls.get) == 1 do
+        throw (IO.userError "formal-entry-pin: pinned binding proof did not verify once on first call")
+      -- Second call for the SAME keyA reuses the once-per-key check without re-verifying.
+      let r2 ← verifyPinnedDefaultBinding keyA ()
+        (fun _ _ => verifyCalls.modify (· + 1)) (some defaultBindingDigest)
+        (some defaultBindingPath.toString)
+      unless r2 == some defaultTable && (← verifyCalls.get) == 1 do
+        throw (IO.userError "formal-entry-pin: pinned binding proof re-verified for same key")
+      -- A DIFFERENT IxVM keyB MUST verify again!
+      let r3 ← verifyPinnedDefaultBinding keyB ()
+        (fun _ _ => verifyCalls.modify (· + 1)) (some defaultBindingDigest)
+        (some defaultBindingPath.toString)
+      unless r3 == some defaultTable && (← verifyCalls.get) == 2 do
+        throw (IO.userError "formal-entry-pin: pinned binding proof was not re-verified for new key")
+      -- Negative controls: digest mismatch, wrong claim, and verifier failure all fail closed!
+      let keyC := "ixvm-vk-C".toUTF8
+      expectFail "pinned binding digest mismatch" "digest mismatch"
+        (discard <| verifyPinnedDefaultBinding keyC () (fun _ _ => pure ())
+          (some fakeBindDigest) (some defaultBindingPath.toString))
+      let wrongClaimBytes := Ixon.Proof.ser
+        { claim := .binding spec customTable, proof := "IXAIUR2\x00wrong-table".toUTF8 }
+      let wrongClaimPath := dir / "wrong-claim.ixon-proof"
+      IO.FS.writeBinFile wrongClaimPath wrongClaimBytes
+      expectFail "pinned binding wrong table claim" "expected"
+        (discard <| verifyPinnedDefaultBinding keyC () (fun _ _ => pure ())
+          (some (Address.blake3 wrongClaimBytes)) (some wrongClaimPath.toString))
+      expectFail "pinned binding verifier rejects proof" "simulated proof reject"
+        (discard <| verifyPinnedDefaultBinding keyC ()
+          (fun _ _ => throw (IO.userError "simulated proof reject"))
+          (some defaultBindingDigest) (some defaultBindingPath.toString))
+      pinnedBindingCheckedRef.set #[]
+
+    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, and pinned default binding controls verified)"
     return 0
   catch e =>
     IO.eprintln s!"formal-entry-pin: {e}"

@@ -267,13 +267,16 @@ def kindRefusal (pol : Policy) : Ix.Claim → Option String
       with the IxCC certificate checker"
 
 /-- Why `pol` refuses `claim`, if it does. `bindingDischarged`: a binding proof
-for the claim's own role table was verified with it, which discharges an assumed
-binding; `assumptionsDischarged`: the proofs verified with it own every assumed
-leaf (a whole shard partition); `tableAdmitted`: the kernel admits the claim's
-role table (`Ix.Cli.TableAdmission.standing`), which a literal class never is. -/
+for the claim's own role table was verified with it, which discharges both an
+assumed binding and a custom role table (never a literal class);
+`assumptionsDischarged`: the proofs verified with it own every assumed leaf (a
+whole shard partition); `tableAdmitted`: whether the kernel's executable
+admission accepted the claim's role table (reported for diagnostics only; it
+does NOT relax `--allow-custom-binding`). -/
 def refusal (pol : Policy) (claim : Ix.Claim) (bindingDischarged : Bool := false)
     (assumptionsDischarged : Bool := false) (tableAdmitted : Bool := false) :
     Except String (Option String) := do
+  let _ := tableAdmitted
   let spec ← Ix.SpecDigest.specDigest
   if let some named := specOf? claim then
     if named != spec then
@@ -285,12 +288,15 @@ def refusal (pol : Policy) (claim : Ix.Claim) (bindingDischarged : Bool := false
         input's normal form is proved by no theorem); pass --allow-eval-claim to accept it"
   let some ctx := Ix.Claim.context? claim | return kindRefusal pol claim
   let default ← Ix.Kernel.Reader.defaultTableAddress
-  if !pol.customBinding && !(tableAdmitted && !ctx.literalClass) &&
+  if !pol.customBinding && !(bindingDischarged && !ctx.literalClass) &&
       (ctx.literalClass || ctx.binding != default) then
-    let what := if ctx.literalClass then s!"the literal class {ctx.binding}"
-      else s!"the role binding {ctx.binding}"
-    return some s!"the claim is relative to {what}, not the default role table {default}; \
-      pass --allow-custom-binding to accept it"
+    if ctx.literalClass then
+      return some s!"the claim is relative to the literal class {ctx.binding}, not the default \
+        role table {default}; pass --allow-custom-binding to accept it"
+    else
+      return some s!"the claim is relative to the role binding {ctx.binding}, not the default \
+        role table {default}; verify a binding proof for it (--binding-proof) or pass \
+        --allow-custom-binding to accept it"
   if !pol.axioms then
     if let some ax := ctx.axioms then
       return some s!"the claim depends on the user axioms {ax}; pass --allow-axioms to accept it"
@@ -335,8 +341,15 @@ def typingConditions (spec default : Address) (ctx : Ix.ClaimContext)
       s!"role table: any with the literal class {ctx.binding} (open; accepted under \
         --allow-custom-binding)"
     else if ctx.binding == default then s!"role table: {ctx.binding}, the default role table"
+    else if bindingDischarged then
+      if tableAdmitted then
+        s!"role table: {ctx.binding}, admitted by the kernel's executable admission and discharged \
+          by the verified binding proof for this table"
+      else
+        s!"role table: {ctx.binding}, discharged by the verified binding proof for this table"
     else if tableAdmitted then s!"role table: {ctx.binding}, admitted by the kernel's executable \
-      admission here (no theorem connects that admission to the table's validity under IxVM)"
+      admission here (no theorem connects that admission to the table's validity under IxVM; \
+      accepted under --allow-custom-binding)"
     else s!"role table: {ctx.binding}, not admitted here (open; accepted under \
       --allow-custom-binding)"
   let axioms := match ctx.axioms with
@@ -413,12 +426,19 @@ def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (rou
     match route with
     | .compiledDirect certified => compiledTypingScope certified ctx asm
     | .aggregate | .compressed =>
-      "theorem: none states an aggregation root: no theorem connects an accepted aggregation \
-        proof to its root claim" ++
-      (if route == .compressed then ", nor a compressed proof to the aggregation proof" else "") ++
-      ", and IxVM.Refinement.Endpoint.circuitComposed states single IxVM runs, each with an \
-        accepted binding run (Shape 18 Mode 2 equality-reflection roots use distinct validators \
-        14/15 and cannot produce a standard validator 3/4/5 root)"
+      "theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound (Ix.Cert.Aggr.\
+        aggregated_root_checkEnv_sound) proves CheckEnv soundness over an accepted 19-shape \
+        aggregation tree under the dependency acyclicity assumption (WellFounded Dep), paired \
+        with Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth under the \
+        ChildKnowledgeAfter recursive-composition assumption (heuristic per-level error); \
+        IxVM.Refinement.Endpoint.circuitComposed covers each leaf IxVM run paired with a binding \
+        proof (Shape 18 Mode 2 equality-reflection roots use distinct validators 14/15 and cannot \
+        produce a standard validator 3/4/5 root)" ++
+      (if route == .compressed then
+        "; a compressed/shrunk proof wraps the aggregation root through an outer STARK or legacy \
+          pairing layer whose end-to-end byte-level composition with the aggregation proof is \
+          stated separately"
+      else "")
     | .direct =>
       if ctx.axioms.isSome || asm.isSome || ctx.literalClass then
         "theorem: none; IxVM.Refinement.Endpoint.circuitComposed states only check and check-env \
@@ -504,10 +524,10 @@ def statement (claim : Ix.Claim) (bindingDischarged : Bool := false)
 
 /-- Refuse `claim` (an error) unless the command line's policy admits it, and
 return what it states (`statement`), to print once its proof verifies. A claim
-under a role table other than the default one is admitted without
-`--allow-custom-binding` when the kernel admits the table
-(`Ix.Cli.TableAdmission.standing`) over `envs` or the environment
-`--binding-env` names; the environments are read only if the table needs them.
+under a role table other than the default one requires either a verified
+`binding` proof for that table (`bindingProof`) or `--allow-custom-binding`;
+kernel executable admission (`Ix.Cli.TableAdmission.standing`) is reported for
+diagnostics only and does not relax `--allow-custom-binding`.
 `bindingProof`: the role table of a `binding` claim whose proof was verified with
 this one; it discharges the claim's binding only when it is the claim's own table.
 `route`: how the proof reaches the claim. -/
@@ -662,21 +682,25 @@ Refused by default unless exact `(stmt.circuit.vkDigest, stmt.circuit.entryIdx, 
 is allowlisted via `--allow-dynamic-circuit`, when `validatedVkDigests = some vks` the VK digest
 was backed by host-validated bytes (`validateExternalVkBytes`), and when bridged:
 - `bridge.spec` equals this build's spec,
-- `bridge.binding` is the default role table, kernel-admitted (`tableAdmitted`), or accepted via
-  `--allow-custom-binding`, and
+- `bridge.binding` is the default role table, discharged by a verified binding proof
+  (`bindingDischarged`), or accepted via `--allow-custom-binding` (kernel `tableAdmitted`
+  alone does NOT relax `--allow-custom-binding`), and
 - codec-specific public I/O arities hold (`ixonAddrPair`: `8 + 8`, `ixonAddrSingle`: `8 + 0`). -/
 def refusalDynamicLinkStatement (pol : Policy) (stmt : Ix.DynamicLink.DynamicLinkStatement)
     (tableAdmitted : Bool := false)
-    (validatedVkDigests : Option (Array Address) := none) :
+    (validatedVkDigests : Option (Array Address) := none)
+    (bindingDischarged : Bool := false) :
     Except String (Option String) := do
+  let _ := tableAdmitted
   if let some b := stmt.bridge? then
     let spec ← Ix.SpecDigest.specDigest
     if b.spec != spec then
       return some s!"the dynamic-link bridge names specification set {b.spec}, not this build's {spec}"
     let default ← Ix.Kernel.Reader.defaultTableAddress
-    if !pol.customBinding && !tableAdmitted && b.binding != default then
+    if !pol.customBinding && !bindingDischarged && b.binding != default then
       return some s!"the dynamic-link bridge is relative to role binding {b.binding}, \
-        not the default role table {default}; pass --allow-custom-binding to accept it"
+        not the default role table {default}; verify a binding proof for it or pass \
+        --allow-custom-binding to accept it"
     match b.codec with
     | .ixonAddrPair =>
       if stmt.pubInputs.size != 8 || stmt.pubOutputs.size != 8 then
@@ -729,7 +753,8 @@ def refusalDynamicBytes (pol : Policy) (bytes : ByteArray)
         | .ok ec => pure (some (refusalEvalAssumedClaim ec))
         | .error _ =>
           match Ix.DynamicLink.deDynamicLink bytes with
-          | .ok dl => refusalDynamicLinkStatement pol dl tableAdmitted validatedVkDigests
+          | .ok dl =>
+            refusalDynamicLinkStatement pol dl tableAdmitted validatedVkDigests bindingDischarged
           | .error _ => throw claimErr
 
 /-- CLI-facing admission over raw claim bytes covering standard `Ix.Claim`, Mode-2

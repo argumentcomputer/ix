@@ -14,10 +14,13 @@ import Ix.Cli.CompileCmd
 import Ix.Cli.DecompileCmd
 import Ix.Cli.DiffCmd
 import Ix.Cli.MergeCmd
+import Ix.Cli.MarginCmd
 import Ix.Cli.NameOfCmd
 import Ix.Cli.PackCmd
 import Ix.Cli.CompressCmd
 import Ix.Cli.AiurStages
+import Ix.Cli.LegacyCmd
+import Ix.Cli.DevCmd
 import Ix.Cli.ProveCmd
 import Ix.Cli.ProveBindingCmd
 import Ix.Cli.ShardCmd
@@ -48,7 +51,7 @@ def ixCmd : Cli.Cmd := `[Cli|
     decompileCmd;
     mergeCmd;
     checkCmd;
-    checkLeanCmd;
+    deprecatedCheckLeanCmd;
     compileLeanCmd;
     compileExportCmd;
     validateLeanCmd;
@@ -56,13 +59,16 @@ def ixCmd : Cli.Cmd := `[Cli|
     diffCmd;
     packCmd;
     treeCmd;
+    marginCmd;
     proveCmd;
     proveBindingCmd;
     Ix.Cli.AiurStages.compressCmd;
+    legacyCmd;
+    devCmd;
     shardCmd;
     codegenCmd;
     verifyCmd;
-    verifyHostCmd;
+    deprecatedVerifyHostCmd;
     addrOfCmd;
     nameOfCmd;
     serveCmd;

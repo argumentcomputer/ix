@@ -23,6 +23,10 @@ private def invoke (home : System.FilePath) (args : Array String) : IO IO.Proces
     ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
     ("IX_PARAMS_DIR", some (home / "params").toString)] }
 
+private def normalizeWs (s : String) : String :=
+  let flat := (((s.replace "\r" " ").replace "\n" " ").replace "\t" " ")
+  " ".intercalate ((flat.splitOn " ").filter (!·.isEmpty))
+
 private def rejects (home : System.FilePath) (args : Array String) (message : String) : IO Unit := do
   let out ← invoke home args
   unless out.exitCode != 0 && (out.stderr.splitOn message).length > 1 do
@@ -41,26 +45,42 @@ public def runHost : IO Unit := do
   let retired := "no longer supported"
   try
     let help ← invoke home #["compress", "--help"]
-    unless help.exitCode == 0 && (help.stdout.splitOn "--root-vk").length > 1
-        && (help.stdout.splitOn "COMPACT_400KB_BALANCED").length > 1
-        && (help.stdout.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
-        && (help.stdout.splitOn "IXL3BN1/IXL3BL1").length > 1
-        && (help.stdout.splitOn "--l3-verifier").length > 1
+    let helpNorm := normalizeWs help.stdout
+    unless help.exitCode == 0 && (helpNorm.splitOn "--root-vk").length > 1
+        && (helpNorm.splitOn "COMPACT_400KB_BALANCED").length > 1
+        && (helpNorm.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
+        && (helpNorm.splitOn "IXL3BN1/IXL3BL1").length > 1
+        && (helpNorm.splitOn "--l3-verifier").length > 1
         -- the primary flag names, and the pairing endpoints labelled as legacy
-        && (help.stdout.splitOn "--stark-zk").length > 1
-        && (help.stdout.splitOn "legacy demonstrations, not supported in production").length > 1 do
+        && (helpNorm.splitOn "--stark-zk").length > 1
+        && (helpNorm.splitOn "legacy demonstrations, not supported in production").length > 1
+        && (helpNorm.splitOn "~361-405 KiB").length == 1 do
       throw <| IO.userError s!"compress help failed: {help.stdout} {help.stderr}"
+    let setupHelp ← invoke home #["compress", "setup", "--help"]
+    let setupHelpNorm := normalizeWs setupHelp.stdout
+    unless setupHelp.exitCode == 0
+        && (setupHelpNorm.splitOn "not supported in production").length > 1
+        && (setupHelpNorm.splitOn "~113b classical (limited by Cheon on Filecoin setup)").length > 1
+        && (setupHelpNorm.splitOn "126").length == 1 do
+      throw <| IO.userError s!"compress setup help failed: {setupHelp.stdout} {setupHelp.stderr}"
     let stagesHelp ← invoke home #["compress", "run-stages", "--help"]
+    let stagesHelpNorm := normalizeWs stagesHelp.stdout
     unless stagesHelp.exitCode == 0
-        && (stagesHelp.stdout.splitOn "IXL3BN1/IXL3BL1").length > 1
-        && (stagesHelp.stdout.splitOn "ix-l3-verifier-v1").length > 1 do
+        && (stagesHelpNorm.splitOn "IXL3BN1/IXL3BL1").length > 1
+        && (stagesHelpNorm.splitOn "ix-l3-verifier-v1").length > 1 do
       throw <| IO.userError s!"compress run-stages help failed: {stagesHelp.stdout} {stagesHelp.stderr}"
     let verifyHelp ← invoke home #["verify", "--help"]
+    let verifyHelpNorm := normalizeWs verifyHelp.stdout
     unless verifyHelp.exitCode == 0
-        && (verifyHelp.stdout.splitOn "--l3-verifier").length > 1
-        && (verifyHelp.stdout.splitOn "--l3-verifier-blake3").length > 1
-        && (verifyHelp.stdout.splitOn "not supported in production").length > 1 do
+        && (verifyHelpNorm.splitOn "--allow-legacy").length > 1
+        && (verifyHelpNorm.splitOn "--l3-verifier").length > 1
+        && (verifyHelpNorm.splitOn "--l3-verifier-blake3").length > 1
+        && (verifyHelpNorm.splitOn "not supported in production").length > 1 do
       throw <| IO.userError s!"verify help failed: {verifyHelp.stdout} {verifyHelp.stderr}"
+    -- Pin the legacy pairing banner text directly
+    unless Ix.Cli.AiurCompression.legacyPairingNotice.contains "legacy demonstrations, not supported in production"
+        && Ix.Cli.AiurCompression.legacyPairingNotice.contains "ix compress --stark" do
+      throw <| IO.userError s!"unexpected legacyPairingNotice: {Ix.Cli.AiurCompression.legacyPairingNotice}"
     -- Endpoint 1 STARK preflight descriptions and envelope version decoding
     let preV6 ← Ix.Cli.CompressCmd.preflight default { stark := some false }
     unless (preV6.splitOn "COMPACT_400KB_BALANCED").length > 1
@@ -144,7 +164,14 @@ public def runHost : IO Unit := do
       throw <| IO.userError "verifyShrunkProof did not reject a v2 Plonkish envelope"
     rejects home #["compress", toString old, "--aiur-chain", "missing-chain.json",
       "--aiur-gl", "gl.ixa", "--dev-kzg-srs"] "cannot be combined"
+    -- Legacy pairing verification flags are refused by default unless --allow-legacy is passed
     rejects home #["verify", toString old, "--aiur-chain", "missing-chain.json"]
+      "--allow-legacy"
+    rejects home #["verify", "--aggregate", toString old, "--aiur-chain", "missing-chain.json"]
+      "--allow-legacy"
+    rejects home #["verify", "--aggregate", toString old, "--aiur-gl", "missing.ixa"]
+      "--allow-legacy"
+    rejects home #["verify", "--allow-legacy", toString old, "--aiur-chain", "missing-chain.json"]
       "requires --aggregate"
     rejects home #["prove", "--ixe", "missing.ixe", "--ixes", "missing.ixes",
       "--compress", "fri"] "unknown compression output"
@@ -174,13 +201,18 @@ public def runHost : IO Unit := do
       throw <| IO.userError "file input was imported into the store before validation"
     rejects home #["compress", toString addr] stagesError
     rejects home #["compress", toString addr, "--stark-128"] "already compressed"
-    -- Recursive-KZG proofs (IXCMP, IXBN) have no verifier
-    rejects home #["verify", toString addr] retired
+    -- Recursive-KZG proofs (IXCMP, IXBN) have no verifier and point users to --stark / --stark-zk
+    let ixcmpOut ← invoke home #["verify", toString addr]
+    unless ixcmpOut.exitCode != 0
+        && (ixcmpOut.stderr.splitOn retired).length > 1
+        && (ixcmpOut.stderr.splitOn "--stark or --stark-zk").length > 1
+        && (ixcmpOut.stderr.splitOn "--aiur-stages").length == 1 do
+      throw <| IO.userError s!"IXCMP rejection must point to --stark / --stark-zk, not --aiur-stages:\n{ixcmpOut.stderr}"
     rejects home #["verify", toString addr, "--dev-srs"] retired
     let unknownKey := ByteArray.mk #[73, 88, 66, 78, 0, 0, 0, 1] ++
       ByteArray.mk (Array.replicate 32 0)
     let unknownAddr ← putProof home (Ixon.Proof.ser { claim, proof := unknownKey })
-    rejects home #["verify", toString unknownAddr] retired
+    rejects home #["verify", toString unknownAddr] "--stark or --stark-zk"
     rejects home #["verify", toString unknownAddr, "--dev-srs"] retired
 
     -- Aiur L3 proof envelope (`IXL3BN1\0` / `IXL3BL1\0`) classification, pin enforcement,
@@ -256,11 +288,13 @@ public def runHost : IO Unit := do
     let l3File := home / "l3.ixon-proof"
     IO.FS.writeBinFile l3File l3Serialized
     rejects home #["compress", toString l3Addr, "--stark-128"] "already compressed or shrunk"
-    rejects home #["verify", toString l3Addr] "--l3-verifier"
-    rejects home #["verify", "--aggregate", toString l3Addr] "--l3-verifier"
+    rejects home #["verify", toString l3Addr] "--allow-legacy"
+    rejects home #["verify", "--aggregate", toString l3Addr] "--allow-legacy"
     rejects home #["verify", toString l3Addr, "--l3-verifier", "/missing"]
+      "--allow-legacy"
+    rejects home #["verify", "--allow-legacy", toString l3Addr, "--l3-verifier", "/missing"]
       "must be supplied together"
-    rejects home #["verify", toString l3Addr, "--l3-verifier-blake3",
+    rejects home #["verify", "--allow-legacy", toString l3Addr, "--l3-verifier-blake3",
       String.ofList (List.replicate 64 '0')] "must be supplied together"
     let hexOf (c : Char) (n : Nat) := String.ofList (List.replicate n c)
     let mkL3BundleJson (vkSha256Hex vkHex anchorsHex : String) : String :=
@@ -279,33 +313,36 @@ public def runHost : IO Unit := do
     let l3BundlePath := home / "l3-verifier.json"
     IO.FS.writeFile l3BundlePath l3BundleJson
     let l3BundlePin := toString (Address.blake3 l3BundleJson.toUTF8)
+    -- Without --allow-legacy, valid pinned L3 bundle flags are still refused
     rejects home #["verify", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
+      "--l3-verifier-blake3", l3BundlePin, "--dev-srs"] "--allow-legacy"
+    rejects home #["verify", "--allow-legacy", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
       "--l3-verifier-blake3", hexOf '0' 64, "--dev-srs"] "differs from pinned"
-    rejects home #["verify", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
+    rejects home #["verify", "--allow-legacy", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
       "--l3-verifier-blake3", l3BundlePin] "development setup"
-    rejects home #["verify", l3File.toString, "--l3-verifier", l3BundlePath.toString,
+    rejects home #["verify", "--allow-legacy", l3File.toString, "--l3-verifier", l3BundlePath.toString,
       "--l3-verifier-blake3", l3BundlePin] "development setup"
-    rejects home #["verify", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
+    rejects home #["verify", "--allow-legacy", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
       "--l3-verifier-blake3", l3BundlePin, "--aiur-gl", "/x"]
       "cannot be combined with --aiur-gl"
-    rejects home #["verify", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
+    rejects home #["verify", "--allow-legacy", toString l3Addr, "--l3-verifier", l3BundlePath.toString,
       "--l3-verifier-blake3", l3BundlePin, "--dev-srs"] "L3 bn254 PLONK verification failed"
     -- Eager bundle validation rejects malformed VK magic and mismatched setup anchors
-    -- even when `--dev-srs` is passed.
+    -- even when `--allow-legacy --dev-srs` is passed.
     let badVkJson := mkL3BundleJson
       "96ca1e8d176b8f0fb41dc5a66bdd553ba480489369abc337a7c5b397d3c8279d"
       (hexOf '4' 128) (hexOf '5' 640)
     let badVkPath := home / "l3-verifier-bad-vk.json"
     IO.FS.writeFile badVkPath badVkJson
     let badVkPin := toString (Address.blake3 badVkJson.toUTF8)
-    rejects home #["verify", toString l3Addr, "--l3-verifier", badVkPath.toString,
+    rejects home #["verify", "--allow-legacy", toString l3Addr, "--l3-verifier", badVkPath.toString,
       "--l3-verifier-blake3", badVkPin, "--dev-srs"] "L3 BN254 terminal VK decode failed"
     let badAnchorsJson := mkL3BundleJson l3VkSha256Hex l3VkHex
       ("01" ++ (l3AnchorsHex.drop 2).toString)
     let badAnchorsPath := home / "l3-verifier-bad-anchors.json"
     IO.FS.writeFile badAnchorsPath badAnchorsJson
     let badAnchorsPin := toString (Address.blake3 badAnchorsJson.toUTF8)
-    rejects home #["verify", toString l3Addr, "--l3-verifier", badAnchorsPath.toString,
+    rejects home #["verify", "--allow-legacy", toString l3Addr, "--l3-verifier", badAnchorsPath.toString,
       "--l3-verifier-blake3", badAnchorsPin, "--dev-srs"] "VK KZG setup anchors differ"
     IO.println "compression CLI: option and proof rejection checks passed"
   finally
@@ -402,7 +439,7 @@ public def runBlsRelease : IO Unit := do
     unless proof.claim == root.claim &&
         proof.proof.extract 0 8 == Ix.Cli.FormalAggregate.l3Bls12381ProofTag do
       throw <| IO.userError "compress produced the wrong claim or proof family"
-    let flags := #["--l3-verifier", verifier, "--l3-verifier-blake3", verifierPin]
+    let flags := #["--allow-legacy", "--l3-verifier", verifier, "--l3-verifier-blake3", verifierPin]
     let verified ← invoke consumer (#["verify", file.toString] ++ flags)
     requireOk verified
     unless verified.stdout.contains expected && verified.stdout.contains "Filecoin" do
@@ -411,7 +448,7 @@ public def runBlsRelease : IO Unit := do
     let wrongClaim := Ix.Claim.checkEnv ctx (Address.blake3 "different root".toUTF8) none
     let moved ← putProof consumer (Ixon.Proof.ser { proof with claim := wrongClaim })
     rejects consumer (#["verify", toString moved] ++ flags) "PLONK verification failed"
-    rejects consumer #["verify", file.toString, "--l3-verifier", verifier,
+    rejects consumer #["verify", "--allow-legacy", file.toString, "--l3-verifier", verifier,
       "--l3-verifier-blake3", String.ofList (List.replicate 64 '0')] "differs from pinned"
     let truncated ← putProof producer (Ixon.Proof.ser { root with proof := root.proof.extract 0 8 })
     let invalidOut := dir / "truncated-input"

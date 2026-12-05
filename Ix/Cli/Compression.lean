@@ -40,10 +40,11 @@ and Aiur `CompressGL`/chain proofs verify only under the `--aiur-gl` /
 def refuse (addr : Address) (proof : ByteArray) : IO Unit :=
   if proof.extract 0 5 == "IXCMP".toUTF8 || proof.extract 0 4 == "IXBN".toUTF8 then
     throw <| IO.userError s!"compressed proof {addr} is a recursive-KZG proof (IXCMP/IXBN), \
-      which is no longer supported; compress the aggregate root again with --aiur-stages"
+      which is no longer supported; compress the aggregate root again with --stark or --stark-zk"
   else
-    throw <| IO.userError s!"Aiur compressed proof {addr} verifies only with \
-      `ix verify --aggregate` and the --aiur-gl or --aiur-chain flags it was produced with"
+    throw <| IO.userError s!"Aiur compressed proof {addr} is a legacy pairing proof and verifies \
+      only with `ix verify --aggregate --allow-legacy` and the --aiur-gl or --aiur-chain flags \
+      it was produced with"
 
 def readProof (addr : Address) : IO Ixon.Proof := do
   let bytes ← StoreIO.toIO (Store.read addr)

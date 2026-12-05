@@ -4,6 +4,7 @@ import Tests.Ix.IxonRustParity
 import Tests.Ix.IxonSyntax
 import Tests.Ix.Claim
 import Tests.Ix.Merkle
+import Tests.Ix.Margin
 import Tests.Ix.AssumptionTree
 import Tests.Ix.Commit
 import Tests.Ix.RoleCompile
@@ -70,6 +71,7 @@ import Tests.AggrBindingReuse
 import Tests.AggrSemantics
 import Tests.Cli
 import Tests.CompressionCli
+import Tests.Ix.CliSurface
 import Tests.Ix.Ixes
 import Tests.Ix.EnvBody
 import Tests.Ix.MetaEnv
@@ -129,6 +131,7 @@ def registry : List Entry := [
   .suite "ixon-syntax" .primary Tests.IxonSyntax.suite,
   .suite "claim" .primary Tests.Claim.suite,
   .suite "merkle" .primary Tests.Merkle.suite,
+  .suite "margin" .primary Tests.Ix.Margin.suite,
   .suite "assumption-tree" .primary Tests.AssumptionTree.suite,
   .suite "commit" .primary Tests.Commit.suite,
   .suite "exact-sharing" .primary (do Tests.SharingExact.suite; Tests.SharingUniform.suite; Tests.SharingTiered.suite),
@@ -222,10 +225,12 @@ def registry : List Entry := [
   -- `ix verify` and `ix compress` refuse, through the `ix` binary, each claim the claim
   -- policy refuses by default (`Ix.Cli.ClaimPolicy`), and accept it under its flag
   .runner "claim-policy-cli" (.ci .cli) Tests.ClaimPolicyCli.run,
+  .runner "margin-cli" (.ci .cli) Tests.Ix.Margin.runCli,
   -- Host-only compression CLI setup and proof-rejection checks.
   .runner "compression-cli" (.ci .cli) (do
     Tests.CompressionCli.run
     return 0),
+  .runner "cli-surface" (.ci .cli) Tests.Ix.CliSurface.run,
 
   -- `ix prove-binding`, shard proofs that assume the binding, and their
   -- composition with the binding proof file and refusals without it, through
@@ -320,8 +325,11 @@ def required : List (String × String) := [
   ("artifact-compile-cli", "ci:cli"),
   ("host-admission-cli", "ci:cli"),
   ("compression-cli", "ci:cli"),
+  ("cli-surface", "ci:cli"),
   ("claim-policy", "primary"),
+  ("margin", "primary"),
   ("claim-policy-cli", "ci:cli"),
+  ("margin-cli", "ci:cli"),
   ("binding-proof-cli", "ci:binding-proof"),
   ("cert-evidence-agreement", "ci:compiler-closures"),
   ("canon-closure-aux", "ci:compiler-closures"),

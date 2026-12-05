@@ -1169,6 +1169,15 @@ def runCheckLeanCmd (p : Cli.Parsed) : IO UInt32 := do
     Ix.Cli.KernelLimits.onKernelThread (runOptions o)
   catch e => IO.eprintln s!"[check-lean] {e}"; return 1
 
+/-- Deprecation notice printed to stderr when invoked via the legacy `ix check-lean` alias. -/
+def deprecatedCheckLeanNotice : String :=
+  "warning: `ix check-lean` is deprecated and will be removed in a future release; use `ixck check` instead"
+
+/-- Legacy `ix check-lean` alias: prints a deprecation notice to stderr and runs `runCheckLeanCmd`. -/
+def runDeprecatedCheckLeanCmd (p : Cli.Parsed) : IO UInt32 := do
+  IO.eprintln deprecatedCheckLeanNotice
+  runCheckLeanCmd p
+
 end Ix.Cli.CheckLeanCmd
 
 open Ix.Cli.CheckLeanCmd in
@@ -1201,5 +1210,16 @@ def checkLeanCmd : Cli.Cmd := `[Cli|
   ARGS:
     path : String; "Path to a serialized .ixe environment"
 ]
+
+/-- Primary `ixck check` subcommand carrying the full IxCK checker surface. -/
+def ixckCheckCmd : Cli.Cmd :=
+  .init { checkLeanCmd.meta with name := "check" }
+    Ix.Cli.CheckLeanCmd.runCheckLeanCmd checkLeanCmd.subCmds checkLeanCmd.extension?
+
+/-- One-release deprecated `ix check-lean` alias pointing users to `ixck check`. -/
+def deprecatedCheckLeanCmd : Cli.Cmd :=
+  .init { checkLeanCmd.meta with
+    description := "DEPRECATED (use `ixck check` instead): " ++ checkLeanCmd.meta.description }
+    Ix.Cli.CheckLeanCmd.runDeprecatedCheckLeanCmd checkLeanCmd.subCmds checkLeanCmd.extension?
 
 end

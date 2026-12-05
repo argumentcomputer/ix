@@ -296,9 +296,17 @@ def testEnvProofOptions : LSpec.Spec := do
   itBool "whole-env proving is explicitly selected without constant rows"
     ((options ["--env", "Init", "--constants", "none", "--env-mode", "prove"]).any fun opts =>
       opts.mode == .prove && opts.hostArgs.isEmpty && !opts.development)
-  itBool "whole-env compression without an Aiur path is refused"
-    ((options ["--env-mode", "compress"]).isNone
-      && (options ["--env-mode", "compress", "--env-compression", "plonk"]).isNone
+  itBool "whole-env compression defaults to Endpoint 1 stark (not plonk) and supports stark-zk"
+    ((options ["--env-mode", "compress"]).any (fun opts =>
+        opts.mode == .compress && opts.compression == "stark" && opts.isStark &&
+        opts.compressArgs == #["--stark"])
+      && (options ["--env-mode", "compress", "--env-compression", "stark"]).any (fun opts =>
+        opts.compression == "stark" && opts.compressArgs == #["--stark"])
+      && (options ["--env-mode", "compress", "--env-compression", "stark-zk"]).any (fun opts =>
+        opts.compression == "stark-zk" && opts.isStark && opts.compressArgs == #["--stark-zk"])
+      && (options ["--env-mode", "compress", "--env-compression", "stark", "--env-dev-srs"]).isNone)
+  itBool "whole-env compression refuses plonk and kzg"
+    ((options ["--env-mode", "compress", "--env-compression", "plonk"]).isNone
       && (options ["--env-mode", "compress", "--env-compression", "kzg"]).isNone)
   itBool "GPU configuration reaches the prover"
     ((options ["--env-mode", "compress", "--env-compression", "aiur-bn",

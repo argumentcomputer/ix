@@ -148,9 +148,10 @@ def statementTests : LSpec.Spec := do
   itBool "a claim with assumed leaves is covered by no theorem"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") (some (addr "leaves"))) (assumptionsDischarged := true)
       ["theorem: none", "no theorem states the composition of a shard partition"])
-  itBool "nor an aggregation root"
+  itBool "an aggregation root states aggregated_root_checkEnv_sound, acyclicity, and ChildKnowledgeAfter"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .aggregate)
-      ["theorem: none states an aggregation root", "distinct validators 14/15"])
+      ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
+       "WellFounded Dep", "ChildKnowledgeAfter", "distinct validators 14/15"])
   itBool "Mode 2 EvalDischargedClaim (validators 14/15) is distinct from Ix.Claim.de and refused by default"
     (let dc : Ix.DynamicLink.EvalDischargedClaim := { ctx := mkCtx (), kind := .check (addr "c"), assumptions := none }
      let bytes := Ix.DynamicLink.serEvalDischargedClaim dc
@@ -158,9 +159,10 @@ def statementTests : LSpec.Spec := do
      (Ix.DynamicLink.deEvalDischargedClaim bytes).toOption == some dc &&
      (match refusalDynamicBytes {} bytes with | .ok (some _) => true | _ => false) &&
      (match refusalDynamicBytes { eval := true } bytes with | .ok none => true | _ => false))
-  itBool "  nor a compressed one"
+  itBool "  and a compressed one notes the outer wrap"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compressed)
-      ["nor a compressed proof to the aggregation proof"])
+      ["Ix.Cert.Aggr.EndToEnd.aggregated_root_checkEnv_sound",
+       "outer STARK or legacy pairing layer"])
   itBool "an eval names its input and output"
     (statementSays (.eval (mkCtx ()) (addr "in") (addr "out") none)
       ["kind: eval", s!"the constant {addr "in"}, evaluating to the constant {addr "out"}"])
@@ -221,15 +223,20 @@ def unitTests : LSpec.Spec := do
   itBool "a claim under another role table is refused" (!admits {} (mkOther ()))
   itBool "  and one under a literal class" (!admits {} (mkLiteral ()))
   itBool "  unless --allow-custom-binding" (admits { customBinding := true } (mkOther ()))
-  itBool "  or the kernel admits the table" (admits {} (mkOther ()) (tableAdmitted := true))
-  itBool "  which a literal class never is" (!admits {} (mkLiteral ()) (tableAdmitted := true))
+  itBool "  or a verified binding proof for that table"
+    (admits {} (mkOther ()) (bindingDischarged := true))
+  itBool "  but kernel table admission alone does NOT relax --allow-custom-binding"
+    (!admits {} (mkOther ()) (tableAdmitted := true))
+  itBool "  and a literal class is refused even with tableAdmitted or bindingDischarged"
+    (!admits {} (mkLiteral ()) (tableAdmitted := true)
+      && !admits {} (mkLiteral ()) (bindingDischarged := true))
   itBool "  and a binding proof never discharges a literal class's assumed binding"
     (!admits { customBinding := true }
       (.checkEnv { mkCtx () with literalClass := true, bindingAssumed := true } (addr "root") none)
       (bindingDischarged := true))
-  itBool "  and the admission relaxes no other condition"
+  itBool "  and a binding proof relaxes no other condition"
     (!admits {} (.checkEnv { mkCtx () with binding := addr "table", axioms := some (addr "axioms") }
-      (addr "root") none) (tableAdmitted := true))
+      (addr "root") none) (bindingDischarged := true) (tableAdmitted := true))
 
 /-- A standing's shape, for the tests. -/
 private def shape : Standing → String
@@ -258,6 +265,9 @@ def standingTests : IO Spec := do
            explain := fun _ _ => "the test checker refuses" }
   let dir ← IO.FS.createTempDir
   try
+    -- Default behavior: cache is OFF unless explicitly opted in.
+    cacheEnabledRef.set none
+    let defaultOff ← tableAdmissionCacheDisabled
     let s0 ← standing { here with binding := defaultTable } unread none (root? := dir)
     let s1 ← standing { here with literalClass := true } unread none (root? := dir)
     let s2 ← standing { here with spec := addr "another specification set" } unread none
@@ -267,6 +277,16 @@ def standingTests : IO Spec := do
     let s5 ← standing here (counted [carrying table]) none (root? := dir)
     let s6 ← standing here (counted [carrying table]) (checker false) (root? := dir)
     let recordedEarly ← cached dir spec table
+    -- With cache OFF (default), admitting does NOT write disk cache and ignores any disk entry.
+    cacheEnabledRef.set (some false)
+    let sNoCacheAdmit ← standing here (counted [carrying table]) (checker true) (root? := dir)
+    let recordedWhileOff ← cached dir spec table
+    record dir spec table
+    let sOffIgnoresDisk ← standing here (counted [carrying table]) (checker false) (root? := dir)
+    IO.FS.removeDirAll dir
+    IO.FS.createDirAll dir
+    -- With cache explicitly enabled (matching IX_TABLE_ADMISSION_CACHE=1):
+    cacheEnabledRef.set (some true)
     let s7 ← standing here (counted [carrying table]) (checker true) (root? := dir)
     let recorded ← cached dir spec table
     let s8 ← standing here unread (checker false) (root? := dir)
@@ -274,8 +294,10 @@ def standingTests : IO Spec := do
     -- an entry written by another checker version is a miss
     IO.FS.writeFile (dir / toString spec / toString table) "table-admission/0\n"
     let stale ← cached dir spec table
+    cacheEnabledRef.set none
     let readCount ← reads.get
     return do
+      itBool "the table-admission disk cache is off by default" defaultOff
       itBool "the default table needs no admission and reads no environment" (shape s0 == "default")
       itBool "a literal class is not admitted" (shape s1 == "unestablished")
       itBool "a claim under another specification set is not admitted" (shape s2 == "unestablished")
@@ -285,15 +307,20 @@ def standingTests : IO Spec := do
       itBool "a table the kernel refuses is not admitted, nor recorded"
         (shape s6 == "unestablished" && !recordedEarly)
       itBool "  and the refusal gives the refusing stage" (says s6 "the test checker refuses")
-      itBool "a table the kernel admits is admitted and recorded"
+      itBool "with cache off, admission does not write the disk cache"
+        (shape sNoCacheAdmit == "admitted false" && !recordedWhileOff)
+      itBool "with cache off, an existing disk cache file is ignored"
+        (shape sOffIgnoresDisk == "unestablished")
+      itBool "with cache explicitly enabled, admission is recorded"
         (shape s7 == "admitted false" && recorded)
       itBool "  and the record answers the next claim without an environment or a run"
         (shape s8 == "admitted true")
       itBool "  under its specification set only" (!otherSpec)
       itBool "  and this checker version only" (!stale)
-      itBool "the environments were read only where the table needed them" (readCount == 5)
+      itBool "the environments were read only where the table needed them" (readCount == 7)
   finally
-    IO.FS.removeDirAll dir
+    cacheEnabledRef.set none
+    if ← dir.pathExists then IO.FS.removeDirAll dir
 
 def suite : IO Spec := do
   let standing ← standingTests

@@ -598,7 +598,8 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
           || isL3Proof wrapper.proof
         then .compressed else .aggregate)
     if isL3Proof wrapper.proof then
-      throw (IO.userError s!"L3 compressed proof {addr} requires --l3-verifier <bundle> --l3-verifier-blake3 <pin>")
+      throw (IO.userError s!"L3 compressed proof {addr} is a legacy pairing proof and requires \
+        --allow-legacy --l3-verifier <bundle> --l3-verifier-blake3 <pin>")
     if AiurCompression.selected p && !AiurCompression.isCompressed wrapper.proof then
       throw (IO.userError "expected an Aiur compression envelope for the supplied verifier")
     if StarkShrinker.isShrunk wrapper.proof then
@@ -609,6 +610,8 @@ def verify (p : Cli.Parsed) : IO UInt32 := do
       let .checkEnv .. := wrapper.claim
         | throw (IO.userError s!"aggregate proof {addr} does not bundle a CheckEnv claim")
       if AiurCompression.isCompressed wrapper.proof then
+        unless p.hasFlag "allow-legacy" do
+          throw (IO.userError "refusing legacy pairing proof: pass --allow-legacy to verify")
         let opts ← AiurCompression.options p
         let vctx ← getVerifyCtx
         AiurCompression.verifyProof opts addr wrapper vctx.aggr.key (vctx.statementBytes wrapper.claim) (p.hasFlag "dev-srs") statement
