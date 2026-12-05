@@ -36,14 +36,14 @@ theorem get?_map {α β : Type} (f : α → β) : ∀ (m : NatMap α) (k : Nat),
 /-! ## Extension -/
 
 /-- `H'` extends `H`: the old cells are unchanged. -/
-def Ext (H H' : Heap) : Prop := H.size ≤ H'.size ∧ ∀ ℓ, ℓ < H.size → H'.cell? ℓ = H.cell? ℓ
+def Ext {nc : Bool} (H H' : Heap nc) : Prop := H.size ≤ H'.size ∧ ∀ ℓ, ℓ < H.size → H'.cell? ℓ = H.cell? ℓ
 
-theorem Ext.refl (H : Heap) : Ext H H := ⟨Nat.le_refl _, fun _ _ => rfl⟩
+theorem Ext.refl {nc : Bool} (H : Heap nc) : Ext H H := ⟨Nat.le_refl _, fun _ _ => rfl⟩
 
-theorem Ext.trans {H₁ H₂ H₃ : Heap} (h₁ : Ext H₁ H₂) (h₂ : Ext H₂ H₃) : Ext H₁ H₃ :=
+theorem Ext.trans {nc : Bool} {H₁ H₂ H₃ : Heap nc} (h₁ : Ext H₁ H₂) (h₂ : Ext H₂ H₃) : Ext H₁ H₃ :=
   ⟨Nat.le_trans h₁.1 h₂.1, fun ℓ hℓ => (h₂.2 ℓ (Nat.lt_of_lt_of_le hℓ h₁.1)).trans (h₁.2 ℓ hℓ)⟩
 
-theorem cell?_some {H : Heap} {ℓ : Nat} {c : Cell} (h : H.cell? ℓ = some c) : ℓ < H.size := by
+theorem cell?_some {nc : Bool} {H : Heap nc} {ℓ : Nat} {c : Cell} (h : H.cell? ℓ = some c) : ℓ < H.size := by
   simp only [Heap.cell?] at h
   rcases Nat.lt_or_ge ℓ H.size with hn | hn
   · exact hn
@@ -51,21 +51,21 @@ theorem cell?_some {H : Heap} {ℓ : Nat} {c : Cell} (h : H.cell? ℓ = some c) 
   cases h
 
 /-- An allocation extends the heap. -/
-theorem Ext.alloc (pol : AllocPol) (H : Heap) (b : Body) : Ext H (H.alloc pol b).2 := by
+theorem Ext.alloc {nc : Bool} (pol : AllocPol) (H : Heap nc) (b : Body) : Ext H (H.alloc pol b).2 := by
   refine ⟨by simp [Heap.alloc, Heap.size], fun ℓ hℓ => ?_⟩
   simp only [Heap.alloc, Heap.cell?]
   rw [Array.getElem?_push]
   have : ℓ ≠ H.cells.size := by simp only [Heap.size] at hℓ; omega
   simp [this]
 
-theorem alloc_cell (pol : AllocPol) (H : Heap) (b : Body) :
+theorem alloc_cell {nc : Bool} (pol : AllocPol) (H : Heap nc) (b : Body) :
     (H.alloc pol b).2.cell? H.size = some (.live 1 pol.mode b) := by
   simp [Heap.alloc, Heap.cell?, Heap.size]
 
-theorem alloc_size (pol : AllocPol) (H : Heap) (b : Body) : (H.alloc pol b).2.size = H.size + 1 := by
+theorem alloc_size {nc : Bool} (pol : AllocPol) (H : Heap nc) (b : Body) : (H.alloc pol b).2.size = H.size + 1 := by
   simp [Heap.alloc, Heap.size]
 
-theorem alloc_fst (pol : AllocPol) (H : Heap) (b : Body) : (H.alloc pol b).1 = .loc H.size := rfl
+theorem alloc_fst {nc : Bool} (pol : AllocPol) (H : Heap nc) (b : Body) : (H.alloc pol b).1 = .loc H.size := rfl
 
 /-! ## Denotation -/
 

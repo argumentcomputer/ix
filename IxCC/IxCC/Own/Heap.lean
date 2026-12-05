@@ -259,6 +259,76 @@ def Heap.value? {nc : Bool} (H : Heap nc) (v : RVal) : Option Fir.Val := toFir H
 /-- First-order readback, through the Fir value. -/
 def Heap.readback {nc : Bool} (H : Heap nc) (v : RVal) : Option Obs := (H.value? v).bind Fir.readback
 
+
+/-! ## The readers at a location, in either mode
+
+`natCellAt nc m b` is the natural a live cell holds as the mode `nc` reads it: never one in the
+default mode, `natCell?` in the big-`Nat` mode. Each reader's equation at a location is stated
+with it, once for both modes, so that a proof over `Heap nc` treats a cell uniformly. -/
+
+/-- The natural a live cell holds, as the mode reads it. -/
+def natCellAt : Bool → OMode → Body → Option Nat
+  | false, _, _ => none
+  | true, m, b => natCell? m b
+
+@[simp] theorem natCellAt_false (m : OMode) (b : Body) : natCellAt false m b = none := rfl
+
+@[simp] theorem natCellAt_true (m : OMode) (b : Body) : natCellAt true m b = natCell? m b := rfl
+
+/-- A natural's leaf cell, as either mode reads it, is counted, canonical and `natBody n`. -/
+theorem natCellAt_eq_some {nc : Bool} {m : OMode} {b : Body} {n : Nat}
+    (h : natCellAt nc m b = some n) : nc = true ∧ m = .dyn ∧ b = natBody n ∧ natCellMin ≤ n := by
+  cases nc with
+  | false => cases h
+  | true => exact ⟨rfl, natCell?_eq_some h⟩
+
+theorem natCellAt_of_ctor_ne {nc : Bool} {m : OMode} {b : Body} (h : b.ctor ≠ natInfo) :
+    natCellAt nc m b = none := by
+  cases nc <;> simp [natCell?_of_ctor_ne h]
+
+theorem natCellAt_of_table {nc : Bool} {ctors : List Lam.CtorInfo} {m : OMode} {b : Body}
+    (h : Fir.CtorInfo.ofKey ctors b.ctor.key = some b.ctor) : natCellAt nc m b = none := by
+  cases nc <;> simp [natCell?_of_table h]
+
+theorem natCellAt_static {nc : Bool} (b : Body) : natCellAt nc .static b = none := by
+  cases nc <;> simp
+
+/-- `asCtor` at a location, in either mode. -/
+theorem RVal.asCtor_loc (K : Lam.Known) {nc : Bool} (H : Heap nc) (ℓ : Nat) :
+    RVal.asCtor K H (.loc ℓ) =
+      match H.cell? ℓ with
+      | some (.live _ m b) =>
+        match natCellAt nc m b with
+        | some n => natPeel K n
+        | none => some (b.ctor.key, b.fields)
+      | _ => none := by
+  cases nc <;> (cases hc : H.cell? ℓ with
+    | none => simp [RVal.asCtor, hc]
+    | some c => cases c <;> simp [RVal.asCtor, natCellAt, hc])
+
+/-- `natIn` at a location, in either mode. -/
+theorem RVal.natIn_loc {nc : Bool} (H : Heap nc) (ℓ : Nat) :
+    RVal.natIn H (.loc ℓ) =
+      match H.cell? ℓ with
+      | some (.live _ m b) => natCellAt nc m b
+      | _ => none := by
+  cases nc <;> (cases hc : H.cell? ℓ with
+    | none => simp [RVal.natIn, hc]
+    | some c => cases c <;> simp [RVal.natIn, natCellAt, hc])
+
+/-- `toFir` at a location, in either mode. -/
+theorem toFir_succ_loc {nc : Bool} (H : Heap nc) (fuel ℓ : Nat) :
+    toFir H (fuel + 1) (.loc ℓ) =
+      match H.cell? ℓ with
+      | some (.live _ m b) =>
+        match natCellAt nc m b with
+        | some n => some (.lit (.nat n))
+        | none => (toFirList H fuel b.fields).map (.ctor b.ctor)
+      | _ => none := by
+  cases nc <;> (cases hc : H.cell? ℓ with
+    | none => simp [toFir, hc]
+    | some c => cases c <;> simp [toFir, natCellAt, hc])
+
 /-! ## The immortal invariant (`ImmortalHolds`) -/
 
 /-- Every cell is live and static, has as many fields as its constructor,
