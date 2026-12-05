@@ -9,6 +9,7 @@ import IxMP.Nat.DivLimb
 import IxMP.Nat.Bits
 import IxMP.Nat.Logic
 import IxMP.Nat.Div
+import IxMP.Nat.Lehmer
 import IxMP.Nat.Gcd
 import IxMP.Nat.Pow
 import IxMP.Nat.Proof.Small
@@ -21,6 +22,7 @@ import IxMP.Nat.Proof.DivLimb
 import IxMP.Nat.Proof.Bits
 import IxMP.Nat.Proof.Logic
 import IxMP.Nat.Proof.Div
+import IxMP.Nat.Proof.Lehmer
 import IxMP.Nat.Proof.Gcd
 import IxMP.Nat.Proof.Pow
 
@@ -31,5 +33,5 @@ import IxMP.Nat.Proof.Pow
 no side condition: `add`, `sub` (truncating), `mul` (schoolbook), `cmp`, `beq`, `blt`, `ble`, the
 in-place `addIn`, `subIn`, decimal printing `toDecimal` (equal to `Nat.repr`), division by a limb
 (`divLimb`, `modLimb`), shifts, `land`, `lor`, `xor`, `pred`, `log2`, `ofNat`, division with remainder
-(`div`, `mod`, stated through `IxMP.Spec.DivModOk`), `gcd` and `pow`.
+(`div`, `mod`, stated through `IxMP.Spec.DivModOk`), `gcd` (Lehmer's method with a result check) and `pow`.
 -/

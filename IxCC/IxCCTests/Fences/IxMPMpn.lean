@@ -18,6 +18,7 @@ import IxMP.Nat.Proof.Logic
 import IxMP.Mpn.Proof.DivRow
 import IxMP.Mpn.Proof.DivN
 import IxMP.Nat.Proof.Div
+import IxMP.Nat.Proof.Lehmer
 import IxMP.Nat.Proof.Gcd
 import IxMP.Nat.Proof.Pow
 import IxMP.Nat.Proof.Small
@@ -28,7 +29,8 @@ import IxMP.Nat.Proof.Small
 estimate and add-back, and the one-limb lemmas) and for the explicit natural `IxMP.Natural`
 (`normalize`, `ofLimbs`, `ofNat`, `add`, `addIn`, `sub`, `subIn`, `mul`, `cmp`, `beq`, `blt`, `ble`,
 `toDecimal`, `divLimb`, `modLimb`, `shiftLeft`, `shiftRight`, `pred`, `log2`, `land`, `lor`, `xor`, `div`,
-`mod`, `gcd`, `pow`, the straight-line `add11`, `sub11`, `sub22`, `sub21`, `mul11`). Every theorem depends on a subset of
+`mod`, `gcd` (with the pieces of its Lehmer step: `wordGcd`, `gcdLimb`, `mulLimbN`, `matOk`, the unimodular
+step), `pow`, the straight-line `add11`, `sub11`, `sub22`, `sub21`, `mul11`). Every theorem depends on a subset of
 `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
 `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
@@ -325,3 +327,42 @@ estimate and add-back, and the one-limb lemmas) and for the explicit natural `Ix
 
 /-- info: 'IxMP.Mpn.recipOk_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.recipOk_spec
+
+/-- info: 'IxMP.Natural.toNat_wordGcd_lt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_wordGcd_lt
+
+/-- info: 'IxMP.Natural.toNat_wordGcd' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_wordGcd
+
+/-- info: 'IxMP.Natural.toNat_push1' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_push1
+
+/-- info: 'IxMP.Natural.toNat_limb0' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_limb0
+
+/-- info: 'IxMP.Natural.size_le_one_of_lt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.size_le_one_of_lt
+
+/-- info: 'IxMP.Natural.toNat_gcdLimb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_gcdLimb
+
+/-- info: 'IxMP.Natural.toNat_mulLimbN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_mulLimbN
+
+/-- info: 'IxMP.Natural.matOk_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.matOk_spec
+
+/-- info: 'IxMP.Natural.gcd_unimodular' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.gcd_unimodular
+
+/-- info: 'IxMP.Natural.gcd_lehmer' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.gcd_lehmer
+
+/-- info: 'IxMP.Natural.lt_of_blt' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.lt_of_blt
+
+/-- info: 'IxMP.Natural.mod_lt_of_size' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.mod_lt_of_size
+
+/-- info: 'IxMP.Natural.toNat_gcd_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_gcd_lt
