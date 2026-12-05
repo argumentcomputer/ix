@@ -34,7 +34,8 @@ after which `x̂ < m01` or `ŷ < m10`. It stops near `x̂, ŷ ≈ 2^32`: about 3
 **Code shape.** No pair: the matrix is a four-limb array pushed from computed words (lane S's R2,
 R5). The loop's state is six words and a fuel counter. The leading words are built from limbs each
 read by the binding after its load (lane M finding 8), the shorter operand's missing limb by a
-separate branch rather than a join over a limb (finding 11). Decisions are single comparisons
+separate branch rather than a join over a limb (finding 11); every `let` is bound inside the branch that
+uses it (rule R13: the grounded verifier's value check). Decisions are single comparisons
 (rule R10).
 -/
 
@@ -112,19 +113,25 @@ def lehmerLoop (x y m00 m01 m10 m11 : UInt64) : Nat → Array UInt64
 /-- **A candidate cofactor matrix** for `a` (at least two limbs) and `b` (as many limbs, or one
 fewer): Euclid on their leading 64 bits at `a`'s top bit (unproved; `gcd` checks it). -/
 def lehmerMat (a b : Array UInt64) (h : 2 ≤ a.size) (hb : a.size ≤ b.size + 1) : Array UInt64 :=
-  let t := a[a.size - 1]
-  let s := IxMP.Word.clz t
-  let sh := 63 - s
-  let t2 := a[a.size - 2]
-  let lo := (t2 >>> 1) >>> sh
-  let xh := (t <<< s) + lo
   if h2 : a.size ≤ b.size then
+    let t := a[a.size - 1]
+    let s := IxMP.Word.clz t
+    let sh := 63 - s
+    let t2 := a[a.size - 2]
+    let lo := (t2 >>> 1) >>> sh
+    let xh := (t <<< s) + lo
     let u := b[a.size - 1]
     let uh := u <<< s
     let u2 := b[a.size - 2]
     let ulo := (u2 >>> 1) >>> sh
     lehmerLoop xh (uh + ulo) 1 0 0 1 128
   else
+    let t := a[a.size - 1]
+    let s := IxMP.Word.clz t
+    let sh := 63 - s
+    let t2 := a[a.size - 2]
+    let lo := (t2 >>> 1) >>> sh
+    let xh := (t <<< s) + lo
     let u2 := b[a.size - 2]
     let ulo := (u2 >>> 1) >>> sh
     lehmerLoop xh ulo 1 0 0 1 128
