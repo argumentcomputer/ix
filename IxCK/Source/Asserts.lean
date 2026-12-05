@@ -32,7 +32,11 @@ applied, and what it asserts. -/
 structure DefAssertsEntry where
   source : Lean.ConstantInfo
   asserts : Ixon.DefAsserts
-  deriving Repr, Inhabited
+
+/-- Shows the declaration's name and the assertions (`Lean.ConstantInfo` has no `Repr` in Lean
+core; the root package derives one in `Ix.Common`, which this package cannot import). -/
+instance : Repr DefAssertsEntry where
+  reprPrec e _ := "{ source := " ++ toString e.source.name ++ ", asserts := " ++ toString (repr e.asserts) ++ " }"
 
 abbrev DefAssertsRegistry := Std.HashMap Lean.Name (Array DefAssertsEntry)
 
@@ -99,12 +103,14 @@ def combineDefAsserts (name : Lean.Name) (a b : Ixon.DefAsserts) :
     throw (.conflicting name "duplicate @[bounded_stack] assertion")
   return { alloc, boundedStack := a.boundedStack || b.boundedStack }
 
-/-- Combine every registration on `actual` and check the target. -/
+/-- Combine every registration on `actual` and check the target. Whether each registration's
+source is still `actual` (staleness) is the export's check (`Ix.Compile.compileInputFromEnv`, in the
+root package, which compares whole declarations); within one environment, as when an attribute is
+applied, every registration's source is the declaration itself. -/
 def combineDefAssertsEntries (actual : Lean.ConstantInfo) (entries : Array DefAssertsEntry) :
     Except DefAssertsRefusal Ixon.DefAsserts := do
   let mut acc : Ixon.DefAsserts := {}
   for entry in entries do
-    if entry.source != actual then throw (.stale entry.source.name)
     acc ← combineDefAsserts actual.name acc entry.asserts
   checkDefAssertsTarget actual acc
   return acc
@@ -118,7 +124,6 @@ def addDefAssertsEntry (env : Lean.Environment) (entry : DefAssertsEntry) :
   let name := entry.source.name
   let lookupEnv := env.setExporting false
   let some actual := lookupEnv.find? name | throw (.missing name)
-  if entry.source != actual then throw (.stale name)
   if (lookupEnv.find? (name ++ `_unsafe_rec)).isSome then
     throw (.invalid name
       "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial or unsafe definitions")

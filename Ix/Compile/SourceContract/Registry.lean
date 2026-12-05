@@ -49,7 +49,9 @@ def mergeDefAsserts (name : Lean.Name) (a b : Ixon.DefAsserts) :
   (combineDefAsserts name a b).mapError SourceContractError.ofDefAssertsRefusal
 
 private def mergeDefAssertsEntries (actual : Lean.ConstantInfo) (entries : Array DefAssertsEntry) :
-    Except SourceContractError Ixon.DefAsserts :=
+    Except SourceContractError Ixon.DefAsserts := do
+  for entry in entries do
+    if entry.source != actual then throw (.staleSource entry.source.name)
   (combineDefAssertsEntries actual entries).mapError SourceContractError.ofDefAssertsRefusal
 
 private def mergeContracts (actual : Lean.ConstantInfo) (patches : Array SourceContract) :
@@ -80,7 +82,12 @@ def registerSourceContract (env : Lean.Environment) (contract : SourceContract) 
 duplicate or conflicting assertions and invalid targets (`theorem`, `partial`,
 `unsafe`, non-definitions) fail immediately. -/
 def registerDefAsserts (env : Lean.Environment) (entry : DefAssertsEntry) :
-    Except SourceContractError Lean.Environment :=
+    Except SourceContractError Lean.Environment := do
+  let name := entry.source.name
+  let some actual := (env.setExporting false).find? name | throw (.missingDeclaration name)
+  if entry.source != actual then throw (.staleSource name)
+  for previous in (sourceDefAssertsExtension.getState env)[name]?.getD #[] do
+    if previous.source != actual then throw (.staleSource previous.source.name)
   (addDefAssertsEntry env entry).mapError SourceContractError.ofDefAssertsRefusal
 
 def registerMeasureHint (env : Lean.Environment) (hint : MeasureHint) :
