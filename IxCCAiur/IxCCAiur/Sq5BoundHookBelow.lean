@@ -2205,14 +2205,11 @@ def demoBigCert : ShapeCert :=
     enums := [] }
 
 /-- Schedule marking `f2` as `.limbs 64 1` so `BigNatLower.lowerProgramWithBigNat` produces a
-genuine non-empty `BigNatPlan` (`demoBigPlan.isEmpty = false`), with `autoInline := false`
-and non-`ixvm.prim.*` intrinsic markers so `inferBigNatPlanFast` terminates on round 1. -/
+genuine non-empty `BigNatPlan` (`demoBigPlan.isEmpty = false`), with `autoInline := false`. -/
 def demoBigSched : CircuitSchedule :=
   { autoInline := false
     byFun :=
-      [ (0, { intrinsic := some "demo.f0" })
-      , (1, { intrinsic := some "demo.f1" })
-      , (2, { repr := some (.limbs 64 1), intrinsic := some "demo.f2" }) ] }
+      [ (2, { repr := some (.limbs 64 1) }) ] }
 
 /-- Explicit canonical non-empty `BigNatPlan` inferred for `(demoBigProg, demoBigCert, demoBigSched)`. -/
 def demoBigPlan : BigNatPlan :=
@@ -2240,10 +2237,19 @@ private theorem demoBig_bigFast_eq : bigFast demoBigProg demoBigCert = demoBigFa
   unfold bigFast BigNatLower.buildFastRepEnv demoBigFastVal
   simp [demoBigProg, demoBigCert]
 
-private theorem demoBig_forIn_range'_done {α : Type} (n : Nat) (s : α) (f : α → α) :
-    forIn (m := Id) (List.range' 0 (n + 1)) s (fun _ s' => pure (ForInStep.done (f s'))) = pure (f s) := by
-  rw [List.range'_succ]
-  rfl
+private theorem demoBig_decidable_rec_of_not {α : Type*} {p : Prop} {inst : Decidable p}
+    {f : ¬p → α} {t : p → α} (h : ¬p) :
+    Decidable.rec f t inst = f h := by
+  cases inst with
+  | isFalse hn => rfl
+  | isTrue hp => exact absurd hp h
+
+private theorem demoBig_decidable_rec_of_pos {α : Type*} {p : Prop} {inst : Decidable p}
+    {f : ¬p → α} {t : p → α} (h : p) :
+    Decidable.rec f t inst = t h := by
+  cases inst with
+  | isFalse hn => exact absurd h hn
+  | isTrue hp => rfl
 
 private theorem demoBig_inferPlan_eq :
     BigNatLower.inferBigNatPlanFast demoBigProg demoBigCert demoBigSched (bigFast demoBigProg demoBigCert) =
@@ -2253,10 +2259,34 @@ private theorem demoBig_inferPlan_eq :
   rw [demoBig_funList]
   simp [demoBig_cfn0, demoBig_cfn1, demoBig_cfn2, demoBigSched, CircuitSchedule.forFun,
     BigNatLower.FastRepEnv.isW64, BigNatLower.FastRepEnv.isUnboundedNat,
-    BigNatLower.FastRepEnv.repOf, demoBig_forIn_range'_done]
-  refine ⟨?_, ?_, ?_⟩ <;> (conv => lhs; arg 1; whnf) <;>
-    (generalize hb : (∅ : Std.HashSet Nat).contains 2 = b;
-     have hbf : b = false := hb ▸ Std.HashSet.contains_empty; subst hbf; rfl)
+    BigNatLower.FastRepEnv.repOf]
+  have hc1 : ((∅ : Std.HashSet Nat).insert 2).contains 1 = false := by simp
+  refine ⟨?_, ?_, ?_⟩ <;> (
+    conv => lhs; arg 1; whnf
+    conv => lhs; arg 1; arg 2; arg 3; whnf
+    rw [Std.HashSet.contains_empty]
+    conv => lhs; arg 1; arg 2; beta_reduce
+    conv => lhs; arg 1; arg 2; arg 1; whnf
+    conv => lhs; arg 1; arg 2; arg 1; arg 2; whnf
+    rw [demoBig_decidable_rec_of_pos (by
+      conv => lhs; arg 1; whnf
+      rw [demoBig_decidable_rec_of_not (by
+        intro h1
+        have h1' : (((∅ : Std.HashSet Nat).insert 2).contains 1 || false) = true := h1
+        rw [Bool.or_false, hc1] at h1'; cases h1')]
+      rfl)]
+    conv => lhs; arg 1; arg 2; arg 1; whnf
+    rw [demoBig_decidable_rec_of_not (by
+      intro h1
+      have h1' : (((∅ : Std.HashSet Nat).insert 2).contains 1 || false) = true := h1
+      rw [Bool.or_false, hc1] at h1'; cases h1')]
+    conv => lhs; arg 1; arg 2; whnf
+    rw [demoBig_decidable_rec_of_not (by
+      intro ⟨⟨_, hr⟩, _⟩
+      have hr' : ((∅ : Std.HashSet Nat).insert 2).isEmpty = true := hr
+      rw [Std.HashSet.isEmpty_insert] at hr'
+      cases hr')]
+    rfl)
 
 theorem demoBig_plan_nonempty : demoBigPlan.isEmpty = false := by
   simp [demoBigPlan, BigNatPlan.isEmpty]
