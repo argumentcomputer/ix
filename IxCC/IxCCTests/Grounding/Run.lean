@@ -470,7 +470,7 @@ def failingWith (adm : List RecClass) (i : Input) : List String :=
     if b then none else some n
 
 /-- Every recursor class. -/
-def allClasses : List RecClass := [.empty, .eqRec, .flat, .noParams, .ordinary]
+def allClasses : List RecClass := [.empty, .eqRec, .flat, .noParams, .ordinary, .noParamsRec]
 
 /-- The recursor of `Sl` the kernel stores under `Eq.rec`'s key. -/
 def eqRecOf? (i : Input) : Option CId :=
