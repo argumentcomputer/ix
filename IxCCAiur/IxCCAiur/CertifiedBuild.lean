@@ -2288,7 +2288,9 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     | some lpRaw => checkUnfusedBigLoweredWorld s lpRaw l.bigNatPlan l.boundFunIds
     | none => false
   let rootExportOk := fr.levels.fir.exports[0]?.isSome && l.firWork.exports[0]?.isSome
-  let ptrEqCtorBoundedOk := checkPtrEqCtorBounded l
+  let ptrEqCtorBoundedOk :=
+    checkPtrEqCtorBounded l &&
+    checkActivePtrEqCtorBounded l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan
   let guessesCompleteOk := checkGuessesComplete fr.levels.src
   let bigCoreOk := bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan
   let exportParamsOk := TypedBackward.exportParamsOk l.firWork l.lowered.cert
@@ -2316,9 +2318,58 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     emptyBindingsOk
     p4RootOk }
 
+/-- Aiur/`FrontFir` view for `IxCC.Correct.groundCheck` (definitionally equal to
+`GroundCompose.firView`, without importing the heavy proof/model modules). -/
+def firView (src : IxCC.Src.Program) : IxCC.Correct.View
+  | some (.nat n) => some (some (.nat n))
+  | some (.ctor cid []) =>
+    match src.roots.head? with
+    | some (_, root) =>
+      match (IxCC.Correct.resultCtors src root).idxOf? cid with
+      | some t => some (some (.ctor t []))
+      | none => some none
+    | none => some none
+  | _ => some none
+
+/-- Production `Denotes`-free pipeline grounding check on a `Driver.Front` artifact (`B-3`):
+runs `IxCC.Correct.groundCheck` at root 0 with `firView fr.levels.src`. -/
+def groundCheckFront (fr : Driver.Front) :
+    Except String (Ixon.Address × IxCC.Correct.Abi) :=
+  match fr.levels.src.roots.head? with
+  | none => .error "noRoot: root 0 missing from checked source"
+  | some (target, _) =>
+    match IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) target with
+    | .ok abi => .ok (target, abi)
+    | .error reason => .error reason
+
+/-- Specification of `groundCheckFront`: unpacks root 0's target address, root `CId`, and the
+successful `IxCC.Correct.groundCheck` witness at `firView fr.levels.src`. -/
+theorem groundCheckFront_spec {fr : Driver.Front} {target : Ixon.Address} {abi : IxCC.Correct.Abi}
+    (h : groundCheckFront fr = .ok (target, abi)) :
+    ∃ root : IxCC.Src.CId,
+      fr.levels.src.roots.head? = some (target, root) ∧
+      IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) target = .ok abi := by
+  unfold groundCheckFront at h
+  cases hhd : fr.levels.src.roots.head? with
+  | none => rw [hhd] at h; cases h
+  | some ar =>
+    rcases ar with ⟨addr, root⟩
+    rw [hhd] at h
+    dsimp only at h
+    cases hg : IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) addr with
+    | error _ => rw [hg] at h; cases h
+    | ok abi' =>
+      rw [hg] at h
+      simp only [Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact ⟨root, rfl, hg⟩
+
 /-- Bundle of decidable soundness hypotheses formally discharged whenever
 `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
-(`S1-08` + `S1-01` + `S1-05` + `S1-12`). -/
+(`S1-08` + `S1-01` + `S1-05` + `S1-12` + `B-4`). -/
 structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
     (arity : Nat) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) : Prop where
   shapeCheckCanon : Driver.shapeCheckCanon fr.levels arity = true
@@ -2345,6 +2396,9 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
   unfused : inlineFuseEnabled = false
   typedWorld : TypedWorld.checkTypedWorld l.prepared.environment.source l.lowered = true
   worldReport : (Driver.typedWorldReport l).ok = true
+  kernelPrimWorld :
+    l.bigNatPlan.isEmpty = false →
+    KernelPrimSpec.checkKernelPrimWorld l.prepared.environment.source = true
   unfusedBigLoweredWorld :
     ∃ lpRaw,
       l.loweredRaw? = some lpRaw ∧
@@ -2354,20 +2408,31 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
     l.ptrEqWrapFns = [] ∨
     PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
       (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true
+  ptrEqClockBudget :
+    BigNatWholeProof.BigPtrEqClockBudgetRelative l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan
+      (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
   guessesComplete : ∀ c g, fr.levels.src.table.guessOf c = some g → g.comp?.isSome = true
   bigCore : bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true
   exportParams : TypedBackward.exportParamsOk l.firWork l.lowered.cert = true
   emptyBindings : l.bigNatPlan.isEmpty = true → l.boundFunIds = []
   p4Root : checkP4Root l.firInput l.firWork l.fuelErase.plan 0 = true
+  rootInfo :
+    ∃ root fd,
+      l.firInput.exports[0]? = some root ∧
+      root ∈ l.firInput.exports ∧
+      l.firWork.fun? root = some fd ∧
+      root < l.firWork.size ∧
+      l.fuelErase.plan.get? root = none
 
 /-- **Soundness of the general (non-`--params-entry`) certified-build gate
-(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5`)**:
+(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5` + `B-4`)**:
 passing `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
 formally proves canonical first-order shape progress (`shapeCheckCanon`, `NeverStuck`), absence of
 `opaqueByValue` / `.guess` / `.csimp` / `.array` / `.limb` entries, `FirChain`, `TypedWorld`,
-unfused `BigLoweredWorld`, `ptrEqCtorBounded`, `guessesComplete`, and the decidable
-`BigNatClaim` headline hypotheses `bigCoreProgram`, `exportParamsOk`, empty bindings and
-`checkP4Root`. -/
+`KernelPrimWorld`, unfused `BigLoweredWorld`, `ptrEqCtorBounded`, `BigPtrEqClockBudgetRelative`,
+`guessesComplete`, and the decidable `BigNatClaim` headline hypotheses `bigCoreProgram`,
+`exportParamsOk`, empty bindings, `checkP4Root`, and `rootInfo`. -/
 theorem generalCertifiedChecks_implies_hyps
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
@@ -2379,6 +2444,9 @@ theorem generalCertifiedChecks_implies_hyps
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
     hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩,
     hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hBigCore⟩, hExpParams⟩, hEmptyB⟩, hP4Root⟩ := h
+  obtain ⟨hPtrWrap, hPtrActive⟩ := hPtrCtor
+  have hChkWork : IxCC.Fir.Shape.Checked l.firWork l.lowered.cert :=
+    BigNatWholeProof.bigCoreProgram_checked hBigCore
   have hNoOpVal : IxCC.Src.Table.validateNoOpaque fr.levels.src = .ok () := by
     unfold IxCC.Src.Table.validateNoOpaque
     rw [List.isEmpty_iff.mp hNoOpaque]
@@ -2425,6 +2493,24 @@ theorem generalCertifiedChecks_implies_hyps
     · exact Or.inr hChk
   simp only [Option.isSome_iff_exists] at hRootExp
   obtain ⟨⟨g0, hg0⟩, ⟨g4, hg4⟩⟩ := hRootExp
+  have hUnfEx :
+      ∃ lpRaw,
+        l.loweredRaw? = some lpRaw ∧
+        checkUnfusedBigLoweredWorld l.prepared.environment.source lpRaw l.bigNatPlan l.boundFunIds = true := by
+    cases hRaw : l.loweredRaw? with
+    | none => rw [hRaw] at hUnfBig; cases hUnfBig
+    | some lpRaw =>
+      rw [hRaw] at hUnfBig
+      exact ⟨lpRaw, rfl, hUnfBig⟩
+  have hKpWorld :
+      l.bigNatPlan.isEmpty = false →
+      KernelPrimSpec.checkKernelPrimWorld l.prepared.environment.source = true := by
+    intro hne
+    obtain ⟨lpRaw, _, hUnf⟩ := hUnfEx
+    simp only [checkUnfusedBigLoweredWorld, Bool.and_eq_true] at hUnf
+    have hKpB := hUnf.1.2
+    rw [hne, Bool.false_or] at hKpB
+    exact hKpB
   refine
     { shapeCheckCanon := hShapeCanon
       shapeCheck := Driver.shapeCheckCanon_implies_shapeCheck hShapeCanon
@@ -2452,14 +2538,11 @@ theorem generalCertifiedChecks_implies_hyps
       unfused := hNIF
       typedWorld := hWorld.1
       worldReport := hWorld.2
-      unfusedBigLoweredWorld := by
-        cases hRaw : l.loweredRaw? with
-        | none => rw [hRaw] at hUnfBig; cases hUnfBig
-        | some lpRaw =>
-          rw [hRaw] at hUnfBig
-          exact ⟨lpRaw, rfl, hUnfBig⟩
+      kernelPrimWorld := hKpWorld
+      unfusedBigLoweredWorld := hUnfEx
       rootExport := ⟨g0, g4, hg0, hg4⟩
-      ptrEqCtorBounded := checkPtrEqCtorBounded_sound hPtrCtor
+      ptrEqCtorBounded := checkPtrEqCtorBounded_sound hPtrWrap
+      ptrEqClockBudget := bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkWork hPtrActive
       guessesComplete := checkGuessesComplete_sound hGuessComp
       bigCore := hBigCore
       exportParams := hExpParams
@@ -2467,7 +2550,8 @@ theorem generalCertifiedChecks_implies_hyps
         rw [hE] at hEmptyB
         simp only [Bool.not_true, Bool.false_or] at hEmptyB
         exact List.isEmpty_iff.mp hEmptyB
-      p4Root := hP4Root }
+      p4Root := hP4Root
+      rootInfo := checkP4Root_sound hP4Root }
 
 end GeneralCertifiedGate
 
@@ -2512,6 +2596,10 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_implies_parametric' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuel55_implies_parametric
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.groundCheckFront_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms groundCheckFront_spec
 
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertifiedChecks_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

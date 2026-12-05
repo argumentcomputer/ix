@@ -1551,6 +1551,84 @@ theorem keyOfAddr_inj_of_authRoleTable {p : VerifyParams} {rAddr : DigestWords} 
           have hbEq : b1 = b2 := strictAscBindings_inj hasc hb1 hb2 (by omega)
           rw [← ha1, ← ha2, hbEq]
 
+/-- No role-bound address in `rt.bound` is remapped by channel-7 `modelKeys`. -/
+def ModelKeysNoRoleBound (rt : WRoleTable) (t : AddrModelTrie) : Prop :=
+  ∀ b ∈ rt.bound, addrModelLookup t b.addr = none
+
+theorem modelKeysNoRoleBound_empty (rt : WRoleTable) :
+    ModelKeysNoRoleBound rt .empty :=
+  fun _ _ => rfl
+
+theorem noRoleBoundInModelKeys_eq_true_iff {mk : AddrModelTrie} :
+    ∀ {bs : List WRoleBinding},
+      noRoleBoundInModelKeys mk bs = true ↔ ∀ b ∈ bs, addrModelLookup mk b.addr = none
+  | [] => Iff.intro (fun _ _ hm => nomatch hm) (fun _ => rfl)
+  | b :: rest => by
+    unfold noRoleBoundInModelKeys
+    cases hlk : addrModelLookup mk b.addr with
+    | some e =>
+      constructor
+      · intro h; exact nomatch h
+      · intro hall
+        have hnone := hall b List.mem_cons_self
+        rw [hlk] at hnone; exact nomatch hnone
+    | none =>
+      constructor
+      · intro h b' hm
+        cases hm with
+        | head => exact hlk
+        | tail _ htl => exact (noRoleBoundInModelKeys_eq_true_iff.mp h) b' htl
+      · intro hall
+        exact noRoleBoundInModelKeys_eq_true_iff.mpr
+          (fun b' htl => hall b' (List.mem_cons_of_mem b htl))
+
+/-- Under `AuthRoleTableIn p rAddr rt` and `ModelKeysNoRoleBound rt t`, no role-bound
+address (`lookupRoleByAddr rt a = some r`) can ever be remapped in `t` (`modelKeys`). -/
+theorem addrModelLookup_eq_none_of_role {p : VerifyParams} {rAddr a : DigestWords}
+    {rt : WRoleTable} {t : AddrModelTrie} {r : Role}
+    (hRT : AuthRoleTableIn p rAddr rt)
+    (hNoRole : ModelKeysNoRoleBound rt t)
+    (hRole : lookupRoleByAddr rt a = some r) :
+    addrModelLookup t a = none := by
+  obtain ⟨raw, _, _, hp, _⟩ := hRT
+  obtain ⟨_, hbyAddr⟩ := parseWRoleTableExact_byAddr_mem hp
+  unfold lookupRoleByAddr at hRole
+  cases hn : addrNatLookup rt.byAddr a with
+  | zero => rw [hn] at hRole; exact nomatch hRole
+  | succ idx =>
+    obtain ⟨b, hb, haEq, _⟩ := hbyAddr a idx hn
+    rw [← haEq]
+    exact hNoRole b hb
+
+/-- Under `AuthRoleTableIn p rAddr rt` and `ModelKeysNoRoleBound rt t`, `keyOfAddrWith`
+agrees unconditionally with `keyOfAddr` on every role-bound address. -/
+theorem keyOfAddrWith_eq_keyOfAddr_of_role {p : VerifyParams} {rAddr a : DigestWords}
+    {rt : WRoleTable} {t : AddrModelTrie} {r : Role}
+    (hRT : AuthRoleTableIn p rAddr rt)
+    (hNoRole : ModelKeysNoRoleBound rt t)
+    (hRole : lookupRoleByAddr rt a = some r) :
+    keyOfAddrWith rt t a = keyOfAddr rt a := by
+  unfold keyOfAddrWith
+  rw [addrModelLookup_eq_none_of_role hRT hNoRole hRole]
+
+/-- Under `AuthRoleTableIn p rAddr rt` and `ModelKeysNoRoleBound rt t`, whenever
+`keyOfAddr rt a = roleKey r` (in particular `falseName = roleKey .false`),
+`keyOfAddrWith rt t a = roleKey r` holds unconditionally for arbitrary `p.advice`. -/
+theorem keyOfAddrWith_eq_roleKey_of_keyOfAddr {p : VerifyParams} {rAddr a : DigestWords}
+    {rt : WRoleTable} {t : AddrModelTrie} {r : Role}
+    (hRT : AuthRoleTableIn p rAddr rt)
+    (hNoRole : ModelKeysNoRoleBound rt t)
+    (hKey : keyOfAddr rt a = roleKey r) :
+    keyOfAddrWith rt t a = roleKey r := by
+  unfold keyOfAddr at hKey
+  cases hRole : lookupRoleByAddr rt a with
+  | none => rw [hRole] at hKey; exact nomatch hKey
+  | some r' =>
+    rw [keyOfAddrWith_eq_keyOfAddr_of_role hRT hNoRole hRole]
+    unfold keyOfAddr
+    rw [hRole] at hKey ⊢
+    exact hKey
+
 /-- Two `AuthRoleTableIn` witnesses sharing the same role-table address `bindAddr` either
 decode the exact same `WRoleTable` or exhibit a concrete BLAKE3 collision between the role-table
 bytes in `pB.roles` and `pT.roles`. -/
@@ -1754,6 +1832,11 @@ private theorem recordLoadedConst_orderSet (lc : LoadedConst) (st : LoadedEnv) :
   unfold recordLoadedConst
   cases constTrieLookup st.consts lc.addr <;> rfl
 
+private theorem recordLoadedConst_modelKeys (lc : LoadedConst) (st : LoadedEnv) :
+    (recordLoadedConst lc st).modelKeys = st.modelKeys := by
+  unfold recordLoadedConst
+  cases constTrieLookup st.consts lc.addr <;> rfl
+
 private theorem recordLoadedConst_inv {s : Store} {lc : LoadedConst} {st : LoadedEnv}
     (hinv : LoadedEnvInv s st)
     (hlc : AuthConstStoreEq s lc.addr lc.c) :
@@ -1880,41 +1963,44 @@ private theorem loadOneEvDPrj_authStrict {s : Store} {rt : WRoleTable}
                        childDeps := listAppendDigestWords baseDeps (listAppendDigestWords bcDeps bLitDeps) })
           = r)
     (hinv1 : LoadedEnvInv s st1)
-    (hord1 : st1.orderSet = st.orderSet) :
-    LoadedEnvInv s r.st ∧ r.st.orderSet = st.orderSet := by
+    (hord1 : st1.orderSet = st.orderSet)
+    (hmk1 : st1.modelKeys = st.modelKeys) :
+    LoadedEnvInv s r.st ∧ r.st.orderSet = st.orderSet ∧ r.st.modelKeys = st.modelKeys := by
   dsimp only at hr
-  split at hr; · cases hr; exact ⟨hinv1, hord1⟩
+  split at hr; · cases hr; exact ⟨hinv1, hord1, hmk1⟩
   rename_i bpc blkCached hblkOpt
   have hblk' := loadOneEvOpt_sound hblkOpt
   clear hblkOpt
   rcases bpc with ⟨_, _, bRefsExact⟩
   cases bRefsExact <;> dsimp only at hr
   all_goals
-    split at hr; · cases hr; exact ⟨hinv1, hord1⟩
-    split at hr; · cases hr; exact ⟨hinv1, hord1⟩
-    split at hr; · cases hr; exact ⟨hinv1, hord1⟩
-    split at hr; · cases hr; exact ⟨hinv1, hord1⟩
+    split at hr; · cases hr; exact ⟨hinv1, hord1, hmk1⟩
+    split at hr; · cases hr; exact ⟨hinv1, hord1, hmk1⟩
+    split at hr; · cases hr; exact ⟨hinv1, hord1, hmk1⟩
+    split at hr; · cases hr; exact ⟨hinv1, hord1, hmk1⟩
     rename_i _ hblobs2
     cases hr
     rcases hblk' with rfl | hblkSelf
-    · exact ⟨loadedEnvInv_withBlobs hinv1 hblobs2, hord1⟩
+    · exact ⟨loadedEnvInv_withBlobs hinv1 hblobs2, hord1, hmk1⟩
     · cases blkCached
       · exact ⟨recordLoadedConst_mk_inv hinv1 hblobs2 hblkSelf,
-               (recordLoadedConst_orderSet _ _).trans hord1⟩
-      · exact ⟨loadedEnvInv_withBlobs hinv1 hblobs2, hord1⟩
+               (recordLoadedConst_orderSet _ _).trans hord1,
+               (recordLoadedConst_modelKeys _ _).trans hmk1⟩
+      · exact ⟨loadedEnvInv_withBlobs hinv1 hblobs2, hord1, hmk1⟩
 
 private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
     {addr : DigestWords} {st : LoadedEnv}
     (hinv : LoadedEnvInv s st) :
     LoadedEnvInv s (loadOneEvConstStore s rt addr st).st ∧
-    (loadOneEvConstStore s rt addr st).st.orderSet = st.orderSet := by
+    (loadOneEvConstStore s rt addr st).st.orderSet = st.orderSet ∧
+    (loadOneEvConstStore s rt addr st).st.modelKeys = st.modelKeys := by
   suffices ∀ res, loadOneEvConstStore s rt addr st = res →
-      LoadedEnvInv s res.st ∧ res.st.orderSet = st.orderSet from this _ rfl
+      LoadedEnvInv s res.st ∧ res.st.orderSet = st.orderSet ∧ res.st.modelKeys = st.modelKeys from this _ rfl
   intro res hres
   unfold loadOneEvConstStore at hres
   dsimp only at hres
   split at hres
-  · cases hres; exact ⟨hinv, rfl⟩
+  · cases hres; exact ⟨hinv, rfl, rfl⟩
   · rename_i pc alreadyCached hloaded
     have hloaded' := loadOneEvOpt_sound hloaded
     clear hloaded
@@ -1924,57 +2010,61 @@ private theorem loadOneEvConstStore_authStrict {s : Store} {rt : WRoleTable}
       · exact nomatch hfalse
       · cases refsExact <;> dsimp only at hres
         all_goals
-          split at hres; · cases hres; exact ⟨hinv, rfl⟩
-          split at hres; · cases hres; exact ⟨hinv, rfl⟩
-          split at hres; · cases hres; exact ⟨hinv, rfl⟩
-          split at hres; · cases hres; exact ⟨hinv, rfl⟩
+          split at hres; · cases hres; exact ⟨hinv, rfl, rfl⟩
+          split at hres; · cases hres; exact ⟨hinv, rfl, rfl⟩
+          split at hres; · cases hres; exact ⟨hinv, rfl, rfl⟩
+          split at hres; · cases hres; exact ⟨hinv, rfl, rfl⟩
           rename_i _ hblobs1
           split at hres
           · exact loadOneEvDPrj_authStrict hres
-              (recordLoadedConst_mk_inv hinv hblobs1 hself) (recordLoadedConst_orderSet _ _)
+              (recordLoadedConst_mk_inv hinv hblobs1 hself)
+              (recordLoadedConst_orderSet _ _) (recordLoadedConst_modelKeys _ _)
           all_goals
             cases hres
-            exact ⟨recordLoadedConst_mk_inv hinv hblobs1 hself, recordLoadedConst_orderSet _ _⟩
+            exact ⟨recordLoadedConst_mk_inv hinv hblobs1 hself,
+              recordLoadedConst_orderSet _ _, recordLoadedConst_modelKeys _ _⟩
     · clear hloaded'
       cases refsExact <;> dsimp only at hres
       all_goals
-        split at hres; · cases hres; exact ⟨hinv, rfl⟩
-        split at hres; · cases hres; exact ⟨hinv, rfl⟩
-        split at hres; · cases hres; exact ⟨hinv, rfl⟩
-        split at hres; · cases hres; exact ⟨hinv, rfl⟩
+        split at hres; · cases hres; exact ⟨hinv, rfl, rfl⟩
+        split at hres; · cases hres; exact ⟨hinv, rfl, rfl⟩
+        split at hres; · cases hres; exact ⟨hinv, rfl, rfl⟩
+        split at hres; · cases hres; exact ⟨hinv, rfl, rfl⟩
         rename_i blobs1 hblobs1
         have hinv1 := loadedEnvInv_withBlobs hinv hblobs1
         split at hres
-        · exact loadOneEvDPrj_authStrict (st1 := { st with blobs := blobs1 }) hres hinv1 rfl
+        · exact loadOneEvDPrj_authStrict (st1 := { st with blobs := blobs1 }) hres hinv1 rfl rfl
         all_goals
           cases hres
-          exact ⟨hinv1, rfl⟩
+          exact ⟨hinv1, rfl, rfl⟩
 
 private theorem loadEvProofsStore_authStrict {s : Store} {rt : WRoleTable} :
     ∀ (ps : List DigestWords) {st : LoadedEnv},
       LoadedEnvInv s st →
       LoadedEnvInv s (loadEvProofsStore s rt ps st).st ∧
-      (loadEvProofsStore s rt ps st).st.orderSet = st.orderSet
-  | [], _, hinv => ⟨hinv, rfl⟩
+      (loadEvProofsStore s rt ps st).st.orderSet = st.orderSet ∧
+      (loadEvProofsStore s rt ps st).st.modelKeys = st.modelKeys
+  | [], _, hinv => ⟨hinv, rfl, rfl⟩
   | pAddr :: rest, st, hinv => by
     unfold loadEvProofsStore
     dsimp only
-    obtain ⟨hinv1, hord1⟩ := loadOneEvConstStore_authStrict (s := s) (rt := rt) (addr := pAddr) hinv
+    obtain ⟨hinv1, hord1, hmk1⟩ := loadOneEvConstStore_authStrict (s := s) (rt := rt) (addr := pAddr) hinv
     cases hok1 : (loadOneEvConstStore s rt pAddr st).ok with
-    | false => exact ⟨hinv, rfl⟩
+    | false => exact ⟨hinv, rfl, rfl⟩
     | true =>
       dsimp only
-      obtain ⟨hinv2, hord2⟩ := loadEvProofsStore_authStrict rest hinv1
+      obtain ⟨hinv2, hord2, hmk2⟩ := loadEvProofsStore_authStrict rest hinv1
       cases hok2 : (loadEvProofsStore s rt rest (loadOneEvConstStore s rt pAddr st).st).ok with
-      | false => exact ⟨hinv, rfl⟩
-      | true => exact ⟨hinv2, hord2.trans hord1⟩
+      | false => exact ⟨hinv, rfl, rfl⟩
+      | true => exact ⟨hinv2, hord2.trans hord1, hmk2.trans hmk1⟩
 
 private theorem loadEvProofsStore_blobs_authStrict {s : Store} {rt : WRoleTable}
     {ps ds : List DigestWords} {st : LoadedEnv} {blobs' : BlobTrie}
     (hinv : LoadedEnvInv s st)
     (hb : loadBlobsStore s ds st.blobs = some blobs') :
     LoadedEnvInv s (loadEvProofsStore s rt ps { st with blobs := blobs' }).st ∧
-    (loadEvProofsStore s rt ps { st with blobs := blobs' }).st.orderSet = st.orderSet :=
+    (loadEvProofsStore s rt ps { st with blobs := blobs' }).st.orderSet = st.orderSet ∧
+    (loadEvProofsStore s rt ps { st with blobs := blobs' }).st.modelKeys = st.modelKeys :=
   @loadEvProofsStore_authStrict s rt ps { st with blobs := blobs' } (loadedEnvInv_withBlobs hinv hb)
 
 private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
@@ -2021,7 +2111,8 @@ private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
                         let rImpl := implicitDepsForConst rt recBlock rRefInfo.hasNatLit rRefInfo.hasStrLit
                         some (recC', st1', listAppendDigestWords rcDeps rImpl))
           = some (recC, st1, recDeps)) :
-    LoadedEnvInv s st1 ∧ st1.orderSet = st.orderSet ∧ AuthConstStoreEq s recBlock recC := by
+    LoadedEnvInv s st1 ∧ st1.orderSet = st.orderSet ∧ st1.modelKeys = st.modelKeys ∧
+    AuthConstStoreEq s recBlock recC := by
   cases hlk : constTrieLookup st.consts recBlock with
   | some existing =>
     rw [hlk] at h; dsimp only at h
@@ -2029,7 +2120,7 @@ private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
     all_goals
       split at h
       · exact nomatch h
-      · cases h; exact ⟨hinv, rfl, hinv.consts recBlock existing hlk⟩
+      · cases h; exact ⟨hinv, rfl, rfl, hinv.consts recBlock existing hlk⟩
   | none =>
     rw [hlk] at h; dsimp only at h
     cases hr : s.readConst recBlock with
@@ -2047,24 +2138,29 @@ private theorem loadModelRecLoad_sound {s : Store} {rt : WRoleTable}
         rename_i _ hblobs'
         cases h
         exact ⟨recordLoadedConst_mk_inv hinv hblobs' ⟨recBytes, recPC, hr, hp, rfl⟩,
-          recordLoadedConst_orderSet _ _, ⟨recBytes, recPC, hr, hp, rfl⟩⟩
+          recordLoadedConst_orderSet _ _, recordLoadedConst_modelKeys _ _,
+          ⟨recBytes, recPC, hr, hp, rfl⟩⟩
 
 private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
     {blockAddr : DigestWords} {st : LoadedEnv}
-    (hinv : LoadedEnvInv s st) :
+    (hinv : LoadedEnvInv s st)
+    (hnoRole : ModelKeysNoRoleBound rt st.modelKeys) :
     LoadedEnvInv s (loadModelAdviceStore s rt blockAddr st).st ∧
     (loadModelAdviceStore s rt blockAddr st).st.orderSet = st.orderSet ∧
+    ModelKeysNoRoleBound rt (loadModelAdviceStore s rt blockAddr st).st.modelKeys ∧
     (∀ a b, WorkItem.exit a b ∉ (loadModelAdviceStore s rt blockAddr st).nextWork) := by
   suffices ∀ res, loadModelAdviceStore s rt blockAddr st = res →
       LoadedEnvInv s res.st ∧
       res.st.orderSet = st.orderSet ∧
+      ModelKeysNoRoleBound rt res.st.modelKeys ∧
       (∀ a b, WorkItem.exit a b ∉ res.nextWork) from this _ rfl
   intro res hres
   unfold loadModelAdviceStore at hres
   dsimp only at hres
   have hfail : LoadedEnvInv s st ∧ st.orderSet = st.orderSet ∧
+      ModelKeysNoRoleBound rt st.modelKeys ∧
       (∀ a b, WorkItem.exit a b ∉ ([] : List WorkItem)) :=
-    ⟨hinv, rfl, fun _ _ h => nomatch h⟩
+    ⟨hinv, rfl, hnoRole, fun _ _ h => nomatch h⟩
   cases hlkBlk : constTrieLookup st.consts blockAddr with
   | none => rw [hlkBlk] at hres; cases hres; exact hfail
   | some lc =>
@@ -2091,7 +2187,8 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
               rw [hHeadOk] at hres; dsimp only at hres
               split at hres; · cases hres; exact hfail
               rename_i recC st1 recDeps hrecLoad
-              obtain ⟨hinv1, hord1, hrecAuth⟩ := loadModelRecLoad_sound hinv hrecLoad
+              obtain ⟨hinv1, hord1, hmk1Eq, hrecAuth⟩ := loadModelRecLoad_sound hinv hrecLoad
+              have hnoRole1 : ModelKeysNoRoleBound rt st1.modelKeys := hmk1Eq.symm ▸ hnoRole
               cases hFirst : findFirstIndc 0 ms with
               | none => rw [hFirst] at hres; cases hres; exact hfail
               | some firstPair =>
@@ -2123,51 +2220,65 @@ private theorem loadModelAdviceStore_authStrict {s : Store} {rt : WRoleTable}
                           | none => rw [hmk4] at hres; cases hres; exact hfail
                           | some mk4 =>
                             rw [hmk4] at hres; cases hres
-                            have hAux1 := insertSimpleModels_aux hinv1.modelKeysAux hmk1
-                            have hAux2 := insertSimpleModels_aux hAux1 hmk2
-                            have hAux3 := insertRecAndIotaModels_aux hAux2 hmk3
-                            have hAux4 := insertProjModelsIfPresent_aux hAux3 hmk4
                             have hNoAdv : s.advice = .empty → False := by
                               intro hemp
                               unfold Store.readAdvice at hreadAdv
                               rw [hemp] at hreadAdv
                               exact nomatch hreadAdv
-                            obtain ⟨blkRaw, blkPC, hReadBlk, hParseBlk, hBlkCEq⟩ := hinv.consts blockAddr lc hlkBlk
-                            obtain ⟨recRaw, recPC, hReadRec, hParseRec, hRecCEq⟩ := hrecAuth
-                            have hCounts : recBlockCounts? recPC.c = some (recMetas.length, sumModelRecRules recMetas) := by
-                              rw [hRecCEq]; exact collectRecBlockMeta_counts hMetas
-                            have hLens := collectBlockTypeAndCtorKeysAux_lengths rt blake3PureWords blockAddr 0 ms
-                            have hPTailEq : pTail = parseModelPayloadTail (mutsTypeAndCtorCounts ms).1
-                                (mutsTypeAndCtorCounts ms).2 recMetas.length (sumModelRecRules recMetas) pHead.tail := by
-                              dsimp only [pTail, tcKeys]
-                              rw [hLens.1, hLens.2]
-                            have hInPayload : ∀ a : DigestWords,
-                                (a ∈ pTail.typeModels ∨ a ∈ pTail.ctorModels ∨ a ∈ pTail.recModels ∨
-                                 a ∈ pTail.iotas ∨ a ∈ projModelAddrs lc.c ms pTail.tail) →
-                                AdviceRemapsAddrStore s a := by
-                              intro a ha
-                              refine ⟨blockAddr, blkRaw, .cons b bs, blkPC, ms, recRaw, recPC,
-                                recMetas.length, sumModelRecRules recMetas,
-                                hReadBlk, hParseBlk, hBlkCEq.symm ▸ hinfoBlk,
-                                hreadAdv, (fun h => nomatch h), hHeadOk, hReadRec, hParseRec, hCounts,
-                                hPTailEq ▸ hTailOk, ?_⟩
-                              rw [← hPTailEq, hBlkCEq]
-                              exact ha
-                            have hAdv1 := insertSimpleModels_preserves_pred hinv1.modelKeysFromAdvice
-                              (fun a ha => hInPayload a (Or.inl ha)) hmk1
-                            have hAdv2 := insertSimpleModels_preserves_pred hAdv1
-                              (fun a ha => hInPayload a (Or.inr (Or.inl ha))) hmk2
-                            have hAdv3 := insertRecAndIotaModels_preserves_pred hAdv2
-                              (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inl ha))))
-                              (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inr (Or.inl ha))))) hmk3
-                            have hAdv4 := insertProjModelsLoop_preserves_pred hAdv3
-                              (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inr (Or.inr ha))))) hmk4
-                            refine ⟨⟨hinv1.consts, hinv1.blobs, hinv1.recs, hAux4,
-                                     fun hemp => absurd hemp hNoAdv, hAdv4, hinv1.assumedEmpty⟩,
-                                    hord1, fun a b hmem => ?_⟩
-                            rcases mem_listAppendWorkItem.mp hmem with h1 | h2
-                            · exact not_exit_mem_mkWorkItems false _ a b h1
-                            · exact not_exit_mem_mkWorkItems false _ a b h2
+                            have hNoExit : ∀ a b, WorkItem.exit a b ∉
+                                listAppendWorkItem (mkWorkItems false recDeps) (mkWorkItems false pHead.advice) := by
+                              intro a b hmem
+                              rcases mem_listAppendWorkItem.mp hmem with h1 | h2
+                              · exact not_exit_mem_mkWorkItems false _ a b h1
+                              · exact not_exit_mem_mkWorkItems false _ a b h2
+                            cases hRS : noRoleBoundInModelKeys mk4 rt.bound with
+                            | false =>
+                              dsimp only
+                              rw [hRS]
+                              exact ⟨⟨hinv1.consts, hinv1.blobs, hinv1.recs, hinv1.modelKeysAux,
+                                       fun hemp => absurd hemp hNoAdv, hinv1.modelKeysFromAdvice,
+                                       hinv1.assumedEmpty⟩,
+                                     hord1, hnoRole1, hNoExit⟩
+                            | true =>
+                              dsimp only
+                              rw [hRS]
+                              have hAux1 := insertSimpleModels_aux hinv1.modelKeysAux hmk1
+                              have hAux2 := insertSimpleModels_aux hAux1 hmk2
+                              have hAux3 := insertRecAndIotaModels_aux hAux2 hmk3
+                              have hAux4 := insertProjModelsIfPresent_aux hAux3 hmk4
+                              obtain ⟨blkRaw, blkPC, hReadBlk, hParseBlk, hBlkCEq⟩ := hinv.consts blockAddr lc hlkBlk
+                              obtain ⟨recRaw, recPC, hReadRec, hParseRec, hRecCEq⟩ := hrecAuth
+                              have hCounts : recBlockCounts? recPC.c = some (recMetas.length, sumModelRecRules recMetas) := by
+                                rw [hRecCEq]; exact collectRecBlockMeta_counts hMetas
+                              have hLens := collectBlockTypeAndCtorKeysAux_lengths rt blake3PureWords blockAddr 0 ms
+                              have hPTailEq : pTail = parseModelPayloadTail (mutsTypeAndCtorCounts ms).1
+                                  (mutsTypeAndCtorCounts ms).2 recMetas.length (sumModelRecRules recMetas) pHead.tail := by
+                                dsimp only [pTail, tcKeys]
+                                rw [hLens.1, hLens.2]
+                              have hInPayload : ∀ a : DigestWords,
+                                  (a ∈ pTail.typeModels ∨ a ∈ pTail.ctorModels ∨ a ∈ pTail.recModels ∨
+                                   a ∈ pTail.iotas ∨ a ∈ projModelAddrs lc.c ms pTail.tail) →
+                                  AdviceRemapsAddrStore s a := by
+                                intro a ha
+                                refine ⟨blockAddr, blkRaw, .cons b bs, blkPC, ms, recRaw, recPC,
+                                  recMetas.length, sumModelRecRules recMetas,
+                                  hReadBlk, hParseBlk, hBlkCEq.symm ▸ hinfoBlk,
+                                  hreadAdv, (fun h => nomatch h), hHeadOk, hReadRec, hParseRec, hCounts,
+                                  hPTailEq ▸ hTailOk, ?_⟩
+                                rw [← hPTailEq, hBlkCEq]
+                                exact ha
+                              have hAdv1 := insertSimpleModels_preserves_pred hinv1.modelKeysFromAdvice
+                                (fun a ha => hInPayload a (Or.inl ha)) hmk1
+                              have hAdv2 := insertSimpleModels_preserves_pred hAdv1
+                                (fun a ha => hInPayload a (Or.inr (Or.inl ha))) hmk2
+                              have hAdv3 := insertRecAndIotaModels_preserves_pred hAdv2
+                                (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inl ha))))
+                                (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inr (Or.inl ha))))) hmk3
+                              have hAdv4 := insertProjModelsLoop_preserves_pred hAdv3
+                                (fun a ha => hInPayload a (Or.inr (Or.inr (Or.inr (Or.inr ha))))) hmk4
+                              exact ⟨⟨hinv1.consts, hinv1.blobs, hinv1.recs, hAux4,
+                                       fun hemp => absurd hemp hNoAdv, hAdv4, hinv1.assumedEmpty⟩,
+                                     hord1, noRoleBoundInModelKeys_eq_true_iff.mp hRS, hNoExit⟩
     | defn _ | axio _ | quot _ | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
       rw [hinfoBlk] at hres; cases hres; exact hfail
 
@@ -2182,6 +2293,7 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
     let step := collectOwnedNodeStore s rt false asmSet ownedSet addr pc alreadyCached childEnforce st todo
     LoadedEnvInv s step.st ∧
     step.st.orderSet = st.orderSet ∧
+    step.st.modelKeys = st.modelKeys ∧
     ExitAuthStrict s step.nextTodo ∧
     (∀ x ∈ todo, x ∈ step.nextTodo) := by
   suffices ∀ step,
@@ -2189,6 +2301,7 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
       step.ok = true →
       LoadedEnvInv s step.st ∧
       step.st.orderSet = st.orderSet ∧
+      step.st.modelKeys = st.modelKeys ∧
       ExitAuthStrict s step.nextTodo ∧
       (∀ x ∈ todo, x ∈ step.nextTodo) from this _ rfl hok
   rcases pc with ⟨c, _, refsExact⟩
@@ -2222,16 +2335,21 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
                   try (split at hstep <;> try dsimp only at hstep)
                 all_goals
                   cases hstep
-                  refine ⟨?_, ?_, ?_, ?_⟩
+                  refine ⟨?_, ?_, ?_, ?_, ?_⟩
                   · first
                     | exact (loadEvProofsStore_blobs_authStrict (rt := rt)
                         (ps := evProofAddrsForDivMod rt addr) (blobs' := blobs') hinv hblobs').1
                     | exact (loadEvProofsStore_authStrict _ (recordLoadedConst_mk_inv hinv hblobs' hself)).1
                   · first
                     | exact (loadEvProofsStore_blobs_authStrict (rt := rt)
-                        (ps := evProofAddrsForDivMod rt addr) (blobs' := blobs') hinv hblobs').2
-                    | exact (loadEvProofsStore_authStrict _ (recordLoadedConst_mk_inv hinv hblobs' hself)).2.trans
+                        (ps := evProofAddrsForDivMod rt addr) (blobs' := blobs') hinv hblobs').2.1
+                    | exact (loadEvProofsStore_authStrict _ (recordLoadedConst_mk_inv hinv hblobs' hself)).2.1.trans
                         (recordLoadedConst_orderSet _ _)
+                  · first
+                    | exact (loadEvProofsStore_blobs_authStrict (rt := rt)
+                        (ps := evProofAddrsForDivMod rt addr) (blobs' := blobs') hinv hblobs').2.2
+                    | exact (loadEvProofsStore_authStrict _ (recordLoadedConst_mk_inv hinv hblobs' hself)).2.2.trans
+                        (recordLoadedConst_modelKeys _ _)
                   · intro a b hmem
                     rcases mem_listAppendWorkItem.mp hmem with h1 | hrest1
                     · exact absurd h1 (not_exit_mem_mkWorkItems _ _ _ _)
@@ -2261,25 +2379,27 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
 
 /-- Self-contained (`useAssumed = false`) collector authentication & isolation invariant:
 establishes `LoadedEnvInv s st'` (all constants, blobs, recursors, model-key isolation,
-empty model keys when advice is empty, and empty `assumedSet`) AND authenticates every
-root `.enter a e false` item in `todo`. -/
+empty model keys when advice is empty, and empty `assumedSet`), `ModelKeysNoRoleBound rt st'.modelKeys`,
+AND authenticates every root `.enter a e false` item in `todo`. -/
 theorem collectStoreFuel_selfContained_authStrict
     {s : Store} {rt : WRoleTable} {strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} :
     ∀ (fuel : Nat) {todo : List WorkItem} {visiting : AddrNatTrie} {st st' : LoadedEnv},
       collectStoreFuel s rt false strictOwned asmSet ownedSet fuel todo visiting st = some st' →
       LoadedEnvInv s st →
+      ModelKeysNoRoleBound rt st.modelKeys →
       VisitedAuthStrict s visiting st →
       ExitAuthStrict s todo →
       LoadedEnvInv s st' ∧
+      ModelKeysNoRoleBound rt st'.modelKeys ∧
       (∀ a e, WorkItem.enter a e false ∈ todo → AuthConstStore s a)
-  | 0, _, _, _, _, h, _, _, _ => nomatch h
-  | _ + 1, [], _, _, _, h, hinv, _, _ => by
+  | 0, _, _, _, _, h, _, _, _, _ => nomatch h
+  | _ + 1, [], _, _, _, h, hinv, hnoRole, _, _ => by
     unfold collectStoreFuel at h
     cases h
     exact ⟨⟨hinv.consts, hinv.blobs, hinv.recs, hinv.modelKeysAux,
             hinv.modelKeysNoAdv, hinv.modelKeysFromAdvice, hinv.assumedEmpty⟩,
-           fun _ _ hm => nomatch hm⟩
-  | fuel + 1, item :: todo, visiting, st, st', h, hinv, hvis, hexit => by
+           hnoRole, fun _ _ hm => nomatch hm⟩
+  | fuel + 1, item :: todo, visiting, st, st', h, hinv, hnoRole, hvis, hexit => by
     unfold collectStoreFuel at h
     cases item with
     | exit addr isAssumed =>
@@ -2290,8 +2410,9 @@ theorem collectStoreFuel_selfContained_authStrict
       cases hord : addrSetContains st.orderSet addr with
       | true =>
         rw [hord] at h; dsimp only at h
-        obtain ⟨hinv', hent⟩ := collectStoreFuel_selfContained_authStrict fuel h hinv hvis hexit'
-        refine ⟨hinv', fun a e hm => ?_⟩
+        obtain ⟨hinv', hnoRole', hent⟩ :=
+          collectStoreFuel_selfContained_authStrict fuel h hinv hnoRole hvis hexit'
+        refine ⟨hinv', hnoRole', fun a e hm => ?_⟩
         cases hm with
         | tail _ htl => exact hent a e htl
       | false =>
@@ -2314,8 +2435,9 @@ theorem collectStoreFuel_selfContained_authStrict
             · exact haddr
             · exact hvis a (Or.inl hOld)
           · exact hvis a (Or.inr hv)
-        obtain ⟨hinv', hent⟩ := collectStoreFuel_selfContained_authStrict fuel h hinvNext hvis' hexit'
-        refine ⟨hinv', fun a e hm => ?_⟩
+        obtain ⟨hinv', hnoRole', hent⟩ :=
+          collectStoreFuel_selfContained_authStrict fuel h hinvNext hnoRole hvis' hexit'
+        refine ⟨hinv', hnoRole', fun a e hm => ?_⟩
         cases hm with
         | tail _ htl => exact hent a e htl
     | checkModel addr =>
@@ -2325,7 +2447,8 @@ theorem collectStoreFuel_selfContained_authStrict
       | false => rw [hmok] at h; exact nomatch h
       | true =>
         rw [hmok] at h; dsimp only at h
-        obtain ⟨hinv1, hord1, hnoExit⟩ := loadModelAdviceStore_authStrict (s := s) (rt := rt) (blockAddr := addr) hinv
+        obtain ⟨hinv1, hord1, hnoRole1, hnoExit⟩ :=
+          loadModelAdviceStore_authStrict (s := s) (rt := rt) (blockAddr := addr) hinv hnoRole
         have hvis1 : VisitedAuthStrict s visiting mStep.st := by
           intro a ha
           rw [hord1] at ha
@@ -2335,8 +2458,9 @@ theorem collectStoreFuel_selfContained_authStrict
           rcases mem_listAppendWorkItem.mp hm with h1 | h2
           · exact absurd h1 (hnoExit a b)
           · exact hexit a b (List.Mem.tail _ h2)
-        obtain ⟨hinv', hent⟩ := collectStoreFuel_selfContained_authStrict fuel h hinv1 hvis1 hexit1
-        refine ⟨hinv', fun a e hm => ?_⟩
+        obtain ⟨hinv', hnoRole', hent⟩ :=
+          collectStoreFuel_selfContained_authStrict fuel h hinv1 hnoRole1 hvis1 hexit1
+        refine ⟨hinv', hnoRole', fun a e hm => ?_⟩
         cases hm with
         | tail _ htl => exact hent a e (mem_listAppendWorkItem.mpr (Or.inr htl))
     | enter addr enforceOwned fromAssumed =>
@@ -2352,8 +2476,9 @@ theorem collectStoreFuel_selfContained_authStrict
             rcases (Bool.or_eq_true _ _).mp hseen with ho | hv
             · exact hvis addr (Or.inl ho)
             · exact hvis addr (Or.inr hv)
-          obtain ⟨hinv', hent⟩ := collectStoreFuel_selfContained_authStrict fuel h hinv hvis hexitTail
-          refine ⟨hinv', fun a e hm => ?_⟩
+          obtain ⟨hinv', hnoRole', hent⟩ :=
+            collectStoreFuel_selfContained_authStrict fuel h hinv hnoRole hvis hexitTail
+          refine ⟨hinv', hnoRole', fun a e hm => ?_⟩
           cases hm with
           | head => exact haddr
           | tail _ htl => exact hent a e htl
@@ -2369,6 +2494,7 @@ theorem collectStoreFuel_selfContained_authStrict
                  collectStoreFuel s rt false strictOwned asmSet ownedSet fuel
                    step.nextTodo (addrSetInsert visiting addr) step.st) = some st' →
               LoadedEnvInv s st' ∧
+              ModelKeysNoRoleBound rt st'.modelKeys ∧
               (∀ a e, WorkItem.enter a e false ∈ WorkItem.enter addr enforceOwned fromAssumed :: todo →
                 AuthConstStore s a) := by
             intro pc alreadyCached hself hgo
@@ -2379,8 +2505,9 @@ theorem collectStoreFuel_selfContained_authStrict
             | false => rw [hsok] at hgo; exact nomatch hgo
             | true =>
               rw [hsok] at hgo; dsimp only at hgo
-              obtain ⟨hinv1, hord1, hexit1, hsub1⟩ :=
+              obtain ⟨hinv1, hord1, hmk1, hexit1, hsub1⟩ :=
                 collectOwnedNodeStore_selfContained_authStrict hinv hself hexitTail hsok
+              have hnoRole1 : ModelKeysNoRoleBound rt step.st.modelKeys := hmk1.symm ▸ hnoRole
               have haddr : AuthConstStore s addr :=
                 let ⟨raw, pc', hr, hp, _⟩ := hself; ⟨raw, pc', hr, hp⟩
               have hvis1 : VisitedAuthStrict s (addrSetInsert visiting addr) step.st := by
@@ -2391,8 +2518,9 @@ theorem collectStoreFuel_selfContained_authStrict
                 · rcases addrSetContains_insert_mem visiting a addr hv with rfl | hOld
                   · exact haddr
                   · exact hvis a (Or.inr hOld)
-              obtain ⟨hinv', hent⟩ := collectStoreFuel_selfContained_authStrict fuel hgo hinv1 hvis1 hexit1
-              refine ⟨hinv', fun a e hm => ?_⟩
+              obtain ⟨hinv', hnoRole', hent⟩ :=
+                collectStoreFuel_selfContained_authStrict fuel hgo hinv1 hnoRole1 hvis1 hexit1
+              refine ⟨hinv', hnoRole', fun a e hm => ?_⟩
               cases hm with
               | head => exact haddr
               | tail _ htl => exact hent a e (hsub1 _ htl)
@@ -4555,6 +4683,7 @@ def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
     LoadedEnvInv p.index st ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
+    ModelKeysNoRoleBound rt st.modelKeys ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained `CheckEnv` claim
@@ -4599,6 +4728,7 @@ def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
     LoadedEnvInv p.index st ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
+    ModelKeysNoRoleBound rt st.modelKeys ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained `Eval` claim
@@ -4659,6 +4789,7 @@ def EvalSelfContainedSemantic (V : Type w) [SetTheory V]
     LoadedEnvInv p.index st ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
+    ModelKeysNoRoleBound rt st.modelKeys ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted `Binding` claim under
@@ -4713,6 +4844,7 @@ def BindingSemantic (V : Type w) [SetTheory V]
     LoadedEnvInv p.index st ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
+    ModelKeysNoRoleBound rt st.modelKeys ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Semantic conclusion for an accepted `Contains` claim under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
@@ -4845,8 +4977,9 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
                                           PrimEqnsBridge.runCertifiedKernelTrie_facts V hrun
                                         have hB := kernelModelBundle_of_envModelT V hEnv
                                         obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
-                                        obtain ⟨hInv, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+                                        obtain ⟨hInv, hNoRole, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
                                           (default_loadedEnv_inv p.index)
+                                          (modelKeysNoRoleBound_empty rt)
                                           (default_loadedEnv_visitedStrict p.index)
                                           (fun _ _ hm => by cases hm with | tail _ hm' => exact nomatch hm')
                                         have hTargetStored : SeedStoredInEnv rt p env pTarget.addr :=
@@ -4862,7 +4995,7 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
                                           hEnv, hB, hMod, hCons, hTargetStored,
                                           hInv, blobTrieAuthStrict_to_verifyParams hInv.blobs,
                                           fun hadv => hInv.modelKeysNoAdv (index_advice_empty hadv),
-                                          hOrig⟩
+                                          hNoRole, hOrig⟩
                                         · intro hByteOk hVal34
                                           have hEnd := (checkTrailingEvalRootStore_3_4 hVal34).mp htr
                                           have hDe := wireCheck_refines_claimDe hByteOk hhdr.symm hok hKind hVal34
@@ -4998,8 +5131,9 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                                               PrimEqnsBridge.runCertifiedKernelTrie_facts V hrun
                                             have hB := kernelModelBundle_of_envModelT V hEnv
                                             obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
-                                            obtain ⟨hInv, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+                                            obtain ⟨hInv, hNoRole, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
                                               (default_loadedEnv_inv p.index)
+                                              (modelKeysNoRoleBound_empty rt)
                                               (default_loadedEnv_visitedStrict p.index)
                                               (fun a b hm => absurd hm (not_exit_mem_mkWorkItems false ownedList a b))
                                             have hAuthTree : AuthATreeIn p pRoot.addr ownedList := by
@@ -5023,7 +5157,7 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                                               fun a ha => ⟨hAllNonInert a ha, hAllStored a ha⟩,
                                               hInv, blobTrieAuthStrict_to_verifyParams hInv.blobs,
                                               fun hadv => hInv.modelKeysNoAdv (index_advice_empty hadv),
-                                              hOrig⟩
+                                              hNoRole, hOrig⟩
                                             · intro hByteOk hVal34
                                               have hEnd := (checkTrailingEvalRootStore_3_4 hVal34).mp htr
                                               have hDe := wireCheckEnv_refines_claimDe hByteOk hhdr.symm hok hKind hVal34
@@ -5153,8 +5287,9 @@ theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
                                       obtain ⟨hsem⟩ := EvalSound.checkEvalEnvPair_sound_semantic
                                         hEnv hfa hfindEq hrc hprim hThmClosed h
                                       obtain ⟨hdef, hmodEq⟩ := hsem.defEq_and_model hEnv
-                                      obtain ⟨hInv, hEnt⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+                                      obtain ⟨hInv, hNoRole, hEnt⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
                                         (default_loadedEnv_inv p.index)
+                                        (modelKeysNoRoleBound_empty rt)
                                         (default_loadedEnv_visitedStrict p.index)
                                         (fun _ _ hm => by
                                           cases hm with
@@ -5177,7 +5312,7 @@ theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
                                         fun hlps => hsem.groundedEval_of_mono_uncond hTT hlps,
                                         hInv, blobTrieAuthStrict_to_verifyParams hInv.blobs,
                                         fun hadv => hInv.modelKeysNoAdv (index_advice_empty hadv),
-                                        hOrig⟩
+                                        hNoRole, hOrig⟩
                                       · intro hByteOk
                                         have hDe := wireEval_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
                                           hpCtx.symm hcok hpIn.symm hiok hpOut.symm hook hpAsm.symm haok hprest
@@ -5217,8 +5352,9 @@ theorem verify_binding_semantic (V : Type w) [SetTheory V]
         PrimEqnsBridge.verifyBindingStore_semantic_bridge V h
       have hB := kernelModelBundle_of_envModelT V hEnv
       obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
-      obtain ⟨hInv, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
+      obtain ⟨hInv, hNoRole, _⟩ := collectStoreFuel_selfContained_authStrict claimWalkFuel hcol
         (default_loadedEnv_inv p.index)
+        (modelKeysNoRoleBound_empty rt)
         (default_loadedEnv_visitedStrict p.index)
         (fun a b hm => by
           rcases mem_listAppendWorkItem.mp hm with h1 | h2
@@ -5237,7 +5373,7 @@ theorem verify_binding_semantic (V : Type w) [SetTheory V]
         hchk, hbrS, hpe, hpeE, hPVal, hPValND,
         hInv, blobTrieAuthStrict_to_verifyParams hInv.blobs,
         fun hadv => hInv.modelKeysNoAdv (index_advice_empty hadv),
-        hOrig⟩
+        hNoRole, hOrig⟩
       intro hByteOk
       have hSpecEq : digestWordsEq pSpec.addr specDigestWords = true := by
         rw [hSpecAddr]; exact digestWordsEq_refl specDigestWords
@@ -5377,18 +5513,18 @@ theorem verifySelfContainedSemantic_nonempty_env (V : Type w) [SetTheory V]
   cases h with
   | check hc =>
     obtain ⟨_, _, _, _, _, _, _, env, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-      hEnv, hB, hM, hC, hSeed, _, _, _, _⟩ := hc
+      hEnv, hB, hM, hC, hSeed, _, _, _, _, _⟩ := hc
     exact ⟨env, seedStoredInEnv_env_nonempty hSeed, hEnv, hB, hM, hC⟩
   | checkEnv hce =>
     obtain ⟨_, _, _, _, _, _, _, seeds, env, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-      hNe, hEnv, hB, hM, hC, hAll, _, _, _, _⟩ := hce
+      hNe, hEnv, hB, hM, hC, hAll, _, _, _, _, _⟩ := hce
     cases seeds with
     | nil => exact absurd rfl hNe
     | cons s0 _ =>
       exact ⟨env, seedStoredInEnv_env_nonempty (hAll s0 (List.Mem.head _)).2, hEnv, hB, hM, hC⟩
   | eval he =>
     obtain ⟨_, _, _, _, _, _, _, _, env, hsem, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-      hEnv, hB, hM, hC, _, _, _, _, _, _, _, _⟩ := he
+      hEnv, hB, hM, hC, _, _, _, _, _, _, _, _, _⟩ := he
     have hne : env.consts ≠ [] := by
       intro hemp
       cases env with
@@ -5399,7 +5535,7 @@ theorem verifySelfContainedSemantic_nonempty_env (V : Type w) [SetTheory V]
     exact ⟨env, hne, hEnv, hB, hM, hC⟩
   | binding hb =>
     obtain ⟨_, _, _, _, rt, _, _, env, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hallR, _,
-      _, _, _, _, _, _, _, hEnv, hB, hM, hC, hSeeds, _, _, _, _, _, _, _, _, _, _⟩ := hb
+      _, _, _, _, _, _, _, hEnv, hB, hM, hC, hSeeds, _, _, _, _, _, _, _, _, _, _, _⟩ := hb
     obtain ⟨bNat, hbNat, hidxNat⟩ := hallR .nat
     have hni : roleIdxIsNeverInstalled bNat.roleIdx = false := by
       rw [hidxNat]; decide
@@ -5595,7 +5731,7 @@ theorem verify_check_seeds_inhabited (V : Type w) [SetTheory V]
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
     (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
   obtain ⟨_, hdr, pCtx, pTarget, _, rt, st, env, hhdr, _, _, _, hpCtx, _, hpTarget, _,
-    _, _, _, _, _, hRT, _, _, _, _, hMod, hCons, hSeed, hInv, hBlobs, hNoAdvEq, hOrig⟩ :=
+    _, _, _, _, _, hRT, _, _, _, _, hMod, hCons, hSeed, hInv, hBlobs, hNoAdvEq, _, hOrig⟩ :=
     verify_check_selfContained_semantic V h hKind hNoAsm
   subst hhdr; subst hpCtx; subst hpTarget
   exact ⟨rt, st, env, hRT, hInv, hBlobs, hNoAdvEq, hMod, hCons,
@@ -5624,7 +5760,7 @@ theorem verify_checkEnv_seeds_inhabited (V : Type w) [SetTheory V]
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
     (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
   obtain ⟨_, hdr, pCtx, pRoot, _, rt, st, seeds, env, hhdr, _, _, _, hpCtx, _, hpRoot, _,
-    _, _, _, _, _, hRT, _, hAuthTree, hNe, _, _, hMod, hCons, hAll, hInv, hBlobs, hNoAdvEq, hOrig⟩ :=
+    _, _, _, _, _, hRT, _, hAuthTree, hNe, _, _, hMod, hCons, hAll, hInv, hBlobs, hNoAdvEq, _, hOrig⟩ :=
     verify_checkEnv_selfContained_semantic V h hKind hNoAsm
   subst hhdr; subst hpCtx; subst hpRoot
   exact ⟨rt, st, seeds, env, hRT, hAuthTree, hNe, hInv, hBlobs, hNoAdvEq, hMod, hCons,
@@ -5694,9 +5830,9 @@ theorem verify_binding_and_check_composed (V : Type w) [SetTheory V]
   refine ⟨hSemB, hSemT, ?_⟩
   obtain ⟨_, hdrB, pSpec, pBind, rtB, stB, _, envB, _, hhdrB, _, _, _, hpSpec, _, _,
     hpBind, _, _, _, hRTB, hallB, _, hallE, _, _, _, _, _, _, _, _, _, hModB, hConsB,
-    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, hOrigB⟩ := hSemB
+    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, _, hOrigB⟩ := hSemB
   obtain ⟨_, hdrT, pCtx, pTarget, _, rtT, stT, envT, hhdrT, _, _, _, hpCtx, _, hpTarget, _,
-    _, _, _, _, _, hRTT, _, _, _, _, hModT, hConsT, hSeedT, hInvT, _, _, hOrigT⟩ := hSemT
+    _, _, _, _, _, hRTT, _, _, _, _, hModT, hConsT, hSeedT, hInvT, _, _, _, hOrigT⟩ := hSemT
   subst hhdrB; subst hpSpec; subst hpBind; subst hhdrT; subst hpCtx; subst hpTarget
   rw [hBindEq] at hRTB
   rcases authRoleTableIn_unique_or_collision hRTB hRTT with rfl | hCol
@@ -5759,9 +5895,9 @@ theorem verify_binding_and_checkEnv_composed (V : Type w) [SetTheory V]
   refine ⟨hSemB, hSemT, ?_⟩
   obtain ⟨_, hdrB, pSpec, pBind, rtB, stB, _, envB, _, hhdrB, _, _, _, hpSpec, _, _,
     hpBind, _, _, _, hRTB, hallB, _, hallE, _, _, _, _, _, _, _, _, _, hModB, hConsB,
-    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, hOrigB⟩ := hSemB
+    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, _, hOrigB⟩ := hSemB
   obtain ⟨_, hdrT, pCtx, pRoot, _, rtT, stT, seeds, envT, hhdrT, _, _, _, hpCtx, _, hpRoot, _,
-    _, _, _, _, _, hRTT, _, hAuthTree, hNe, _, _, hModT, hConsT, hAllT, hInvT, _, _, hOrigT⟩ := hSemT
+    _, _, _, _, _, hRTT, _, hAuthTree, hNe, _, _, hModT, hConsT, hAllT, hInvT, _, _, _, hOrigT⟩ := hSemT
   subst hhdrB; subst hpSpec; subst hpBind; subst hhdrT; subst hpCtx; subst hpRoot
   rw [hBindEq] at hRTB
   rcases authRoleTableIn_unique_or_collision hRTB hRTT with rfl | hCol
@@ -5825,10 +5961,10 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
   refine ⟨hSemB, hSemT, ?_⟩
   obtain ⟨_, hdrB, pSpec, pBind, rtB, stB, _, envB, _, hhdrB, _, _, _, hpSpec, _, _,
     hpBind, _, _, _, hRTB, hallB, _, hallE, _, _, _, _, _, _, _, _, _, hModB, hConsB,
-    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, hOrigB⟩ := hSemB
+    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, _, hOrigB⟩ := hSemB
   obtain ⟨_, hdrT, pCtx, pIn, pOut, _, rtT, stT, envT, hsem, hhdrT, _, _, _, hpCtx, _,
     hpIn, _, hpOut, _, _, _, _, _, _, hRTT, _, _, _, _, _, hModT, hConsT, _, hdef, _, _,
-    hInvT, _, _, hOrigT⟩ := hSemT
+    hInvT, _, _, _, hOrigT⟩ := hSemT
   subst hhdrB; subst hpSpec; subst hpBind; subst hhdrT; subst hpCtx; subst hpIn; subst hpOut
   rw [hBindEq] at hRTB
   rcases authRoleTableIn_unique_or_collision hRTB hRTT with rfl | hCol

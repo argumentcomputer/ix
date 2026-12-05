@@ -1226,13 +1226,14 @@ theorem verifyClaim_selfContained_sound (V : Type w) [SetTheory V]
   verifyClaim_kernel_sound V d0 d1 d2 d3 d4 d5 d6 d7 h hKind
     (fun _ _ hsome => by rw [hNoAsm] at hsome; cases hsome)
 
-/-- **Concrete specialization to aliased full `Entry.verifyClaim` (compositional)**:
-accepted trace rows for an `AliasedTypedCert` (`--entry-name IxVM::verify_claim --assert-ok`)
-whose source corresponds to `Entry.verifyClaim` on any kernel-checked claim variant
-(`Eval`, `Check`, `CheckEnv`, or `Binding`), given `AssumedStepsSound V rt st` for any
-extracted assumption frontier (`ClaimVerify.claimFrontier`), directly imply
-`StrongModel V env`, `ValueClauses`, `no_proof_of_False`, and `no_proof_of_Empty` in every
-set theory `V` (zero `sorry`, standard Lean axioms only). -/
+/-- **DEPRECATED (legacy IO-stub `Entry.verifyClaim` bridge, retained solely while
+`IxCCAiur/Audit.lean:2038-2041` references its `#print axioms` fence; safe to delete together
+with `Audit.lean:2038-2041`):**
+concerns the legacy IO-stub `Entry.verifyClaim` (`ioReadAuthClaim` / placeholder `blake3Hash`)
+and its `hClaim` hypothesis, superseded by the single-source pure verifier
+`IxCCAiur.IxVM.PureVerify` + `IxCC.AiurBackend.IxVMCertChain.ixvmC_sound*` +
+`IxCC.AiurBackend.Translate.h10_ixvmC_sound_of_driverCertified` +
+`IxCCAiur.IxVM.ConsistencyCorollary`. -/
 theorem aliasedTypedCert_ixvm_verifyClaim_sound (V : Type w) [SetTheory V]
     {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
     {f : IxCC.Recheck.FrontFir} (hf : IxCC.Recheck.runFir cfg P c = .ok f)

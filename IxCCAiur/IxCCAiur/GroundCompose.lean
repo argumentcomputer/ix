@@ -3624,6 +3624,173 @@ theorem grounded_driver_frontAutoCertified_nat_VSet (hΩ : Ix.Kernel.VSet.OmegaU
   obtain ⟨sm⟩ := acceptedEnv_strongModel Ix.Kernel.VSet.{u} fr.input.kernel.acc
   exact ⟨hdec, hmode, hwit, sm, fun φ ρ => hsame Ix.Kernel.VSet.{u} sm.model φ ρ⟩
 
+/-- Byte-level end-to-end grounded theorem from `Driver.frontGrounded` (`S1-06` + `S1-12`):
+in addition to `grounded_driver_frontCertified_nat`, exposes the `Driver.frontGrounded` table
+grounding witnesses (`Src.Table.validateGrounded`, no opaque-by-value entries, only grounded
+`Resolve` entries, and no guess entries). -/
+theorem grounded_driver_frontGrounded_nat {bytes : ByteArray} {equations : Lean.Json}
+    {roots : List String} {noInlineAddrs : List Ixon.Address}
+    {limits : Ix.Kernel.Admission.Limits} {opts : Driver.FrontOptions} {fr : Driver.Front}
+    (hfr : Driver.frontGrounded bytes equations roots noInlineAddrs limits opts = .ok fr)
+    {cert : Fir.Shape.ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    (hnc : natCoreProgram fr.levels.fir cert = true)
+    (hlow : TypedLower.lowerProgram fr.levels.fir cert sched = .ok lp)
+    {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
+    (hw : checkTypedWorld prepared.environment.source lp = true)
+    {g : Fir.FunId} (hexp : fr.levels.fir.exports[0]? = some g)
+    {retR : Rep} (hret : lp.exportReps[0]? = some retR) (hfn : retR.isFieldNat = true)
+    {view : Correct.View} {target : Ixon.Address} {root : Src.CId} {abi : Correct.Abi}
+    (hg : Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked fr.cert.relevance
+      view target = .ok abi)
+    (hroot : fr.levels.src.roots.head? = some (target, root))
+    {as : List G} {y : G} (hlen : as.length = abi.arity)
+    (acc : Accepted prepared 0 (as.map Value.field) (.field y))
+    {shapes : SrcShape.Cert} (hshape : checkShapeCanonNat fr.levels.src shapes 0 as.length = true) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
+        .ok fr.input.env ∧
+      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      (∃ table,
+        Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+        Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+      (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+      (∀ c r, fr.levels.src.table.resolveOf c = some r → Driver.groundedResolveOk r = true) ∧
+      (∀ c, fr.levels.src.table.guessOf c = none) ∧
+      GroundedFrontWitness.{w} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+      Correct.keyOf fr.input.kernel.acc target = some (Correct.keyMap fr.input.kernel.rd root) ∧
+      Correct.SameDenotation.{w} fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (Correct.keyMap fr.input.kernel.rd root) [])
+          ((as.map ZMod.val).map fun n => (Grounding.litE n : Grounding.KExpr)))
+        (Grounding.litE y.val) := by
+  obtain ⟨hdec, hacc, hmode, hrd, -, hcanonRel, hrunFir, hvg, -, hnoOpAll, hresOk, hnoGuess⟩ :=
+    Driver.frontGrounded_spec hfr
+  obtain ⟨hwit, hkey, hsame⟩ :=
+    grounded_typed_accepted_nat.{w} hacc hrd hcanonRel hrunFir hnc hlow prepared hw hexp hret
+      hfn hg hroot hlen acc hshape
+  exact ⟨hdec, hmode, hvg, hnoOpAll, hresOk, hnoGuess, hwit, hkey, hsame⟩
+
+/-- Concrete `Ix.Kernel.VSet.{u}` specialization of `grounded_driver_frontGrounded_nat`. -/
+theorem grounded_driver_frontGrounded_nat_VSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {bytes : ByteArray} {equations : Lean.Json}
+    {roots : List String} {noInlineAddrs : List Ixon.Address}
+    {limits : Ix.Kernel.Admission.Limits} {opts : Driver.FrontOptions} {fr : Driver.Front}
+    (hfr : Driver.frontGrounded bytes equations roots noInlineAddrs limits opts = .ok fr)
+    {cert : Fir.Shape.ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    (hnc : natCoreProgram fr.levels.fir cert = true)
+    (hlow : TypedLower.lowerProgram fr.levels.fir cert sched = .ok lp)
+    {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
+    (hw : checkTypedWorld prepared.environment.source lp = true)
+    {g : Fir.FunId} (hexp : fr.levels.fir.exports[0]? = some g)
+    {retR : Rep} (hret : lp.exportReps[0]? = some retR) (hfn : retR.isFieldNat = true)
+    {view : Correct.View} {target : Ixon.Address} {root : Src.CId} {abi : Correct.Abi}
+    (hg : Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked fr.cert.relevance
+      view target = .ok abi)
+    (hroot : fr.levels.src.roots.head? = some (target, root))
+    {as : List G} {y : G} (hlen : as.length = abi.arity)
+    (acc : Accepted prepared 0 (as.map Value.field) (.field y))
+    {shapes : SrcShape.Cert} (hshape : checkShapeCanonNat fr.levels.src shapes 0 as.length = true) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
+        .ok fr.input.env ∧
+      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      (∃ table,
+        Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+        Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+      (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+      (∀ c r, fr.levels.src.table.resolveOf c = some r → Driver.groundedResolveOk r = true) ∧
+      (∀ c, fr.levels.src.table.guessOf c = none) ∧
+      GroundedFrontWitness.{u + 1} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+      StrongModelDenotesEqVSet hΩ fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (Correct.keyMap fr.input.kernel.rd root) [])
+          ((as.map ZMod.val).map fun n => (Grounding.litE n : Grounding.KExpr)))
+        (Grounding.litE y.val) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hdec, hmode, hvg, hnoOpAll, hresOk, hnoGuess, hwit, -, hsame⟩ :=
+    grounded_driver_frontGrounded_nat.{u + 1} hfr hnc hlow prepared hw hexp hret hfn hg hroot
+      hlen acc hshape
+  obtain ⟨sm⟩ := acceptedEnv_strongModel Ix.Kernel.VSet.{u} fr.input.kernel.acc
+  exact ⟨hdec, hmode, hvg, hnoOpAll, hresOk, hnoGuess, hwit, sm, fun φ ρ => hsame Ix.Kernel.VSet.{u} sm.model φ ρ⟩
+
+/-- Byte-level end-to-end grounded theorem from `Driver.frontAutoGrounded` (`S1-06` + `S1-12`). -/
+theorem grounded_driver_frontAutoGrounded_nat {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : Driver.FrontOptions} {fr : Driver.Front}
+    (hfr : Driver.frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr)
+    {cert : Fir.Shape.ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    (hnc : natCoreProgram fr.levels.fir cert = true)
+    (hlow : TypedLower.lowerProgram fr.levels.fir cert sched = .ok lp)
+    {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
+    (hw : checkTypedWorld prepared.environment.source lp = true)
+    {g : Fir.FunId} (hexp : fr.levels.fir.exports[0]? = some g)
+    {retR : Rep} (hret : lp.exportReps[0]? = some retR) (hfn : retR.isFieldNat = true)
+    {view : Correct.View} {target : Ixon.Address} {root : Src.CId} {abi : Correct.Abi}
+    (hg : Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked fr.cert.relevance
+      view target = .ok abi)
+    (hroot : fr.levels.src.roots.head? = some (target, root))
+    {as : List G} {y : G} (hlen : as.length = abi.arity)
+    (acc : Accepted prepared 0 (as.map Value.field) (.field y))
+    {shapes : SrcShape.Cert} (hshape : checkShapeCanonNat fr.levels.src shapes 0 as.length = true) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
+        .ok fr.input.env ∧
+      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      (∃ table,
+        Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+        Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+      (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+      (∀ c r, fr.levels.src.table.resolveOf c = some r → Driver.groundedResolveOk r = true) ∧
+      (∀ c, fr.levels.src.table.guessOf c = none) ∧
+      GroundedFrontWitness.{w} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+      Correct.keyOf fr.input.kernel.acc target = some (Correct.keyMap fr.input.kernel.rd root) ∧
+      Correct.SameDenotation.{w} fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (Correct.keyMap fr.input.kernel.rd root) [])
+          ((as.map ZMod.val).map fun n => (Grounding.litE n : Grounding.KExpr)))
+        (Grounding.litE y.val) := by
+  obtain ⟨hdec, hacc, hmode, hrd, -, hcanonRel, hrunFir, hvg, -, hnoOpAll, hresOk, hnoGuess⟩ :=
+    Driver.frontAutoGrounded_spec hfr
+  obtain ⟨hwit, hkey, hsame⟩ :=
+    grounded_typed_accepted_nat.{w} hacc hrd hcanonRel hrunFir hnc hlow prepared hw hexp hret
+      hfn hg hroot hlen acc hshape
+  exact ⟨hdec, hmode, hvg, hnoOpAll, hresOk, hnoGuess, hwit, hkey, hsame⟩
+
+/-- Concrete `Ix.Kernel.VSet.{u}` specialization of `grounded_driver_frontAutoGrounded_nat`. -/
+theorem grounded_driver_frontAutoGrounded_nat_VSet (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {opts : Driver.FrontOptions} {fr : Driver.Front}
+    (hfr : Driver.frontAutoGrounded bytes roots limits noInlineAddrs opts = .ok fr)
+    {cert : Fir.Shape.ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    (hnc : natCoreProgram fr.levels.fir cert = true)
+    (hlow : TypedLower.lowerProgram fr.levels.fir cert sched = .ok lp)
+    {moduleProg : Aiur.Modules.Program G} (prepared : Aiur.Modules.Prepared moduleProg)
+    (hw : checkTypedWorld prepared.environment.source lp = true)
+    {g : Fir.FunId} (hexp : fr.levels.fir.exports[0]? = some g)
+    {retR : Rep} (hret : lp.exportReps[0]? = some retR) (hfn : retR.isFieldNat = true)
+    {view : Correct.View} {target : Ixon.Address} {root : Src.CId} {abi : Correct.Abi}
+    (hg : Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked fr.cert.relevance
+      view target = .ok abi)
+    (hroot : fr.levels.src.roots.head? = some (target, root))
+    {as : List G} {y : G} (hlen : as.length = abi.arity)
+    (acc : Accepted prepared 0 (as.map Value.field) (.field y))
+    {shapes : SrcShape.Cert} (hshape : checkShapeCanonNat fr.levels.src shapes 0 as.length = true) :
+    Ixon.V3.decodeAnonymousEnv bytes opts.maxIxeBytes opts.maxIxeEntries opts.maxObjectBytes =
+        .ok fr.input.env ∧
+      Src.KernelFront.defaultModeCheck fr.input.kernel.acc = .ok () ∧
+      (∃ table,
+        Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+        Src.Table.validateGrounded fr.cfg.table { fr.input.program with table } = .ok ()) ∧
+      (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
+      (∀ c r, fr.levels.src.table.resolveOf c = some r → Driver.groundedResolveOk r = true) ∧
+      (∀ c, fr.levels.src.table.guessOf c = none) ∧
+      GroundedFrontWitness.{u + 1} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+      StrongModelDenotesEqVSet hΩ fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (Correct.keyMap fr.input.kernel.rd root) [])
+          ((as.map ZMod.val).map fun n => (Grounding.litE n : Grounding.KExpr)))
+        (Grounding.litE y.val) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hdec, hmode, hvg, hnoOpAll, hresOk, hnoGuess, hwit, -, hsame⟩ :=
+    grounded_driver_frontAutoGrounded_nat.{u + 1} hfr hnc hlow prepared hw hexp hret hfn hg hroot
+      hlen acc hshape
+  obtain ⟨sm⟩ := acceptedEnv_strongModel Ix.Kernel.VSet.{u} fr.input.kernel.acc
+  exact ⟨hdec, hmode, hvg, hnoOpAll, hresOk, hnoGuess, hwit, sm, fun φ ρ => hsame Ix.Kernel.VSet.{u} sm.model φ ρ⟩
+
 /-! ## 10. `resourceModeCheck` Semantic Bridge (`S1-10`) -/
 
 section ResourceModeBridge
@@ -4295,6 +4462,26 @@ info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontAutoCertified_nat' de
 info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontAutoCertified_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms grounded_driver_frontAutoCertified_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontGrounded_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms grounded_driver_frontGrounded_nat
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontGrounded_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms grounded_driver_frontGrounded_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontAutoGrounded_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms grounded_driver_frontAutoGrounded_nat
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontAutoGrounded_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms grounded_driver_frontAutoGrounded_nat_VSet
 
 /--
 info: 'IxCC.AiurBackend.GroundCompose.resourceModeCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
