@@ -943,7 +943,7 @@ end
 when field lowering is disabled, its inferred interface is non-scalar, or the modulus is a
 parameter. In the last case only calls with a known ambient modulus specialize. Limb promotions
 can change the choice of ABI during propagation. -/
-private def inferBody (env : FastRepEnv) (fieldLower : Bool) (intrinsic : Option String)
+def inferBody (env : FastRepEnv) (fieldLower : Bool) (intrinsic : Option String)
     (st : InferSt) (f : FunId) (fd : Fun) (fs : FunShapes) : Bool :=
   match intrinsic with
   | none => true
@@ -955,6 +955,13 @@ private def inferBody (env : FastRepEnv) (fieldLower : Bool) (intrinsic : Option
       let allFields := scalar fs.ret (st.rets.contains f) &&
         fd.params.all fun (p, _) => scalar (fs.var p) (st.vars.contains (f, p))
       !fieldLower || op.dropModulus? allFields fd.params.length != some false
+
+theorem inferBody_eq_false_of_nonField (env : FastRepEnv) (fieldLower : Bool) (name : String)
+    (st : InferSt) (f : FunId) (fd : Fun) (fs : FunShapes)
+    (h1 : FieldLower.FieldOp.ofIntrinsicName? name = none)
+    (h2 : name.startsWith "field." = false) :
+    inferBody env fieldLower (some name) st f fd fs = false := by
+  simp [inferBody, h1, h2]
 
 /-- Infer the minimal forward-closed `BigNatPlan` using a prebuilt `FastRepEnv`. -/
 def inferBigNatPlanFast (P : Program) (cert : ShapeCert)

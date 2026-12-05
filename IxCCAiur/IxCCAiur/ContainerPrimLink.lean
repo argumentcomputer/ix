@@ -1476,11 +1476,28 @@ def patOpaqueSafeList (specs : List OpaqueContainerSpec) : List Pat → Bool
 
 end
 
+/-- True iff pattern `p` can never match an unboxed opaque container enum value
+(`s.targetCoreTy = .enum s.targetCoreEnum` or `.enum (qualified s.enumName)`),
+i.e. `p` is a literal, tuple, array, or non-opaque constructor pattern (never `.wildcard` or `.bind`). -/
+def patRejectsOpaqueVal (specs : List OpaqueContainerSpec) : Pat → Bool
+  | .literal _ => true
+  | .tuple ps | .array ps => patOpaqueSafeList specs ps
+  | .construct ty _ ps =>
+    (match ty with
+     | .named nm _ => !isOpaqueEnumName specs nm
+     | _ => false) && patOpaqueSafeList specs ps
+  | _ => false
+
 mutual
 
-/-- Fail-closed expression safety predicate for opaque container type elimination:
+/-- Fail-closed expression safety predicate for opaque container type elimination (`S5-12`):
 permits arbitrary pointer passing/struct storage and `.store (.construct s.enumName (some []) s.emptyCtor [])`,
-while rejecting any other construction or pattern-match of an eliminated opaque container enum. -/
+while rejecting:
+- any non-empty construction or pattern-match of an eliminated opaque container enum,
+- any `.builtin .ptrEq` (whose heap-level pointer equality is not preserved by representation change),
+- any unguarded `.load` (only permitting `.load e` when immediately destructured by non-opaque
+  constructor/literal/tuple patterns via `match (.load e) { ... }` or `let x = .load e; match x { ... }`,
+  so no opaque container pointer can ever be dereferenced into an unboxed value or passed to `.assertEq`). -/
 def exprOpaqueSafe (specs : List OpaqueContainerSpec) : Expr → Bool
   | .store (.construct nm targs ctor xs) =>
     match specs.find? (·.enumName == nm) with
@@ -1488,11 +1505,20 @@ def exprOpaqueSafe (specs : List OpaqueContainerSpec) : Expr → Bool
     | none => !isOpaqueEnumName specs nm && exprOpaqueSafeList specs xs
   | .construct nm _ _ xs =>
     !isOpaqueEnumName specs nm && exprOpaqueSafeList specs xs
-  | .store e | .load e | .neg e | .repeat e _ | .index e _ | .slice e _ _
+  | .matchValue (.load e) arms =>
+    exprOpaqueSafe specs e && exprOpaqueSafeLoadArms specs arms
+  | .letValue (.bind x) (.load e) (.matchValue (.var y) arms) =>
+    x == y && exprOpaqueSafe specs e && exprOpaqueSafeLoadArms specs arms
+  | .load _ => false
+  | .store e | .neg e | .repeat e _ | .index e _ | .slice e _ _
   | .project e _ => exprOpaqueSafe specs e
   | .hint t e _ => tyOpaqueSafeForHint specs t && exprOpaqueSafe specs e
   | .binary _ l r => exprOpaqueSafe specs l && exprOpaqueSafe specs r
-  | .tuple xs | .array xs | .builtin _ xs | .call _ _ xs => exprOpaqueSafeList specs xs
+  | .builtin op xs =>
+    match op with
+    | .ptrEq => false
+    | .ascribe _ | .debug _ | .assertEq _ => exprOpaqueSafeList specs xs
+  | .tuple xs | .array xs | .call _ _ xs => exprOpaqueSafeList specs xs
   | .letValue p val body =>
     patOpaqueSafe specs p && exprOpaqueSafe specs val && exprOpaqueSafe specs body
   | .matchValue scrut arms =>
@@ -1509,6 +1535,11 @@ def exprOpaqueSafeArms (specs : List OpaqueContainerSpec) : List (Pat × Expr) �
   | [] => true
   | (p, b) :: rest =>
     patOpaqueSafe specs p && exprOpaqueSafe specs b && exprOpaqueSafeArms specs rest
+
+def exprOpaqueSafeLoadArms (specs : List OpaqueContainerSpec) : List (Pat × Expr) → Bool
+  | [] => true
+  | (p, b) :: rest =>
+    patRejectsOpaqueVal specs p && exprOpaqueSafe specs b && exprOpaqueSafeLoadArms specs rest
 
 end
 
@@ -1674,6 +1705,94 @@ def canElimOpaqueContainer (s : OpaqueContainerSpec) (prog : Aiur.Generic.Progra
      f.params.all (fun p => !tyHasUnboxedOpaque s.enumName p.2) &&
      exprOpaqueSafe [s] f.body))
 
+/-- Deduplicate opaque container specs by `targetCoreEnum` (preserving first occurrence),
+guaranteeing `((dedupTargetCoreEnums specs).map (·.targetCoreEnum)).Nodup` by construction (`S5-12`). -/
+def dedupTargetCoreEnums (specs : List OpaqueContainerSpec) : List OpaqueContainerSpec :=
+  let rec go (seen : List String) : List OpaqueContainerSpec → List OpaqueContainerSpec
+    | [] => []
+    | s :: rest =>
+      if seen.contains s.targetCoreEnum then go seen rest
+      else s :: go (s.targetCoreEnum :: seen) rest
+  go [] specs
+
+theorem dedupTargetCoreEnums_nodup (specs : List OpaqueContainerSpec) :
+    ((dedupTargetCoreEnums specs).map (·.targetCoreEnum)).Nodup := by
+  have hgo : ∀ (seen : List String) (xs : List OpaqueContainerSpec),
+      (∀ t ∈ (dedupTargetCoreEnums.go seen xs).map (·.targetCoreEnum), t ∉ seen) ∧
+      ((dedupTargetCoreEnums.go seen xs).map (·.targetCoreEnum)).Nodup := by
+    intro seen xs
+    induction xs generalizing seen with
+    | nil => simp [dedupTargetCoreEnums.go]
+    | cons s rest ih =>
+      unfold dedupTargetCoreEnums.go
+      cases hmem : seen.contains s.targetCoreEnum with
+      | true =>
+        simp only [↓reduceIte]
+        exact ih seen
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte, List.map_cons, List.nodup_cons]
+        have ⟨hNotSeen, hNd⟩ := ih (s.targetCoreEnum :: seen)
+        have hsNotIn : s.targetCoreEnum ∉ seen := by
+          intro h
+          have : seen.contains s.targetCoreEnum = true := by simp [h]
+          rw [this] at hmem
+          cases hmem
+        refine ⟨?_, ?_, hNd⟩
+        · intro t ht
+          rcases List.mem_cons.mp ht with rfl | htl
+          · exact hsNotIn
+          · exact fun h => hNotSeen t htl (List.mem_cons_of_mem _ h)
+        · intro h
+          exact hNotSeen s.targetCoreEnum h List.mem_cons_self
+  exact (hgo [] specs).2
+
+/-- Fixed-point preview filter for opaque container elimination (`S5-12`):
+iterates reachability-based `canElimOpaqueContainer` filtering and `targetCoreEnum` deduplication
+until the candidate set stabilizes, preventing dropping one spec from invalidating another spec
+and guaranteeing `targetCoreEnum` uniqueness by construction. -/
+def filterGoodOpaqueSpecs (active : List ContainerPrimBinding) (inlineOps : Bool)
+    (prog : Aiur.Generic.Program Nat) (effectiveRoots : List String)
+    (specs : List OpaqueContainerSpec) : List OpaqueContainerSpec :=
+  let boundNames := active.map (·.fnName)
+  let rec loop : Nat → List OpaqueContainerSpec → List OpaqueContainerSpec
+    | 0, _ => []
+    | _ + 1, [] => []
+    | fuel + 1, cur =>
+      let previewProg := rewriteContainerTypesProgram cur prog
+      let previewFns := previewProg.functions.map fun f =>
+        lowerContainerPrimFn active inlineOps f previewProg.enums
+      let reachNames := (pruneUnreachable effectiveRoots previewFns).map (·.name)
+      let reachOrigFns := prog.functions.filter fun f => reachNames.contains f.name
+      let next := dedupTargetCoreEnums (cur.filter fun s =>
+        canElimOpaqueContainer s prog reachOrigFns boundNames effectiveRoots)
+      if next.length == cur.length then next
+      else loop fuel next
+  loop (specs.length + 1) specs
+
+theorem filterGoodOpaqueSpecs_target_nodup (active : List ContainerPrimBinding) (inlineOps : Bool)
+    (prog : Aiur.Generic.Program Nat) (effectiveRoots : List String)
+    (specs : List OpaqueContainerSpec) :
+    ((filterGoodOpaqueSpecs active inlineOps prog effectiveRoots specs).map (·.targetCoreEnum)).Nodup := by
+  unfold filterGoodOpaqueSpecs
+  dsimp only
+  have hloop : ∀ (fuel : Nat) (cur : List OpaqueContainerSpec),
+      ((filterGoodOpaqueSpecs.loop active inlineOps prog effectiveRoots
+          (active.map (·.fnName)) fuel cur).map (·.targetCoreEnum)).Nodup := by
+    intro fuel
+    induction fuel with
+    | zero => intro _; simp [filterGoodOpaqueSpecs.loop]
+    | succ fuel ih =>
+      intro cur
+      cases cur with
+      | nil => simp [filterGoodOpaqueSpecs.loop]
+      | cons s rest =>
+        unfold filterGoodOpaqueSpecs.loop
+        dsimp only
+        split
+        · exact dedupTargetCoreEnums_nodup _
+        · exact ih _
+  exact hloop (specs.length + 1) specs
+
 /-- Apply `lowerContainerPrimOps` (with automatic opaque boxed-container elimination
 `&Prog::D<id> → &ContainerPrim::{RadixNode,Idx16Node}<V>` whenever eligible) to a
 `TypedLower.LoweredProgram` and recompute its minimal `TableTier`. -/
@@ -1693,15 +1812,7 @@ def lowerContainerPrimProgram (cfg : ContainerPrimConfig) (lp : LoweredProgram) 
           (List.range lp.exportReps.length).map Lower.entryName
     let goodSpecs :=
       if candSpecs.isEmpty || effectiveRoots.isEmpty then []
-      else
-        let previewProg := rewriteContainerTypesProgram candSpecs lp.program
-        let previewFns := previewProg.functions.map fun f =>
-          lowerContainerPrimFn active cfg'.inlineOps f previewProg.enums
-        let reachNames := (pruneUnreachable effectiveRoots previewFns).map (·.name)
-        let reachOrigFns := lp.program.functions.filter fun f => reachNames.contains f.name
-        let boundNames := active.map (·.fnName)
-        candSpecs.filter fun s =>
-          canElimOpaqueContainer s lp.program reachOrigFns boundNames effectiveRoots
+      else filterGoodOpaqueSpecs active cfg'.inlineOps lp.program effectiveRoots candSpecs
     if goodSpecs.isEmpty then
       let fns' := lowerContainerPrimOps cfg' lp.program.functions
       let tier' := FieldLower.computeTier fns'
@@ -3664,7 +3775,7 @@ private theorem qualifyName_head_ne_dollar {nm : String} (h : nm.toList.head? �
   · exact h
   · simp [qualified, moduleName, String.toList_append]
 
-private theorem constructorName_not_opaque {specs : List OpaqueContainerSpec}
+theorem constructorName_not_opaque {specs : List OpaqueContainerSpec}
     {nm : String} {targs : List Lower.Ty}
     (hSafe : isOpaqueEnumName specs nm = false) :
     ∀ s ∈ specs,
@@ -4422,6 +4533,129 @@ private theorem selectArm_opaque_backward {specs : List OpaqueContainerSpec}
         exact ⟨b, bsOrig, by simp only [List.cons.sizeOf_spec, Prod.mk.sizeOf_spec]; omega,
           hbSafe, rfl, rfl, hEnv⟩
 
+theorem patOpaqueSafe_of_rejectsOpaqueVal {specs : List OpaqueContainerSpec} {p : Pat}
+    (h : patRejectsOpaqueVal specs p = true) : patOpaqueSafe specs p = true := by
+  cases p with
+  | literal _ => rfl
+  | tuple _ | array _ => simp [patRejectsOpaqueVal, patOpaqueSafe] at h ⊢; exact h
+  | construct ty ctor ps => simp [patRejectsOpaqueVal, patOpaqueSafe] at h ⊢; exact h
+  | wildcard | bind _ | global _ _ | load _ | orElse _ _ _ | «repeat» _ _ | record _ _
+  | constructAs _ _ _ _ => simp [patRejectsOpaqueVal] at h
+
+theorem exprOpaqueSafeArms_of_loadArms {specs : List OpaqueContainerSpec} :
+    ∀ {arms : List (Pat × Expr)},
+      exprOpaqueSafeLoadArms specs arms = true → exprOpaqueSafeArms specs arms = true
+  | [], _ => rfl
+  | (p, b) :: rest, h => by
+    simp only [exprOpaqueSafeLoadArms, exprOpaqueSafeArms, Bool.and_eq_true] at h ⊢
+    exact ⟨⟨patOpaqueSafe_of_rejectsOpaqueVal h.1.1, h.1.2⟩,
+      exprOpaqueSafeArms_of_loadArms h.2⟩
+
+theorem exprOpaqueSafe_matchValue_inv {specs : List OpaqueContainerSpec}
+    {scrut : Expr} {arms : List (Pat × Expr)}
+    (h : exprOpaqueSafe specs (.matchValue scrut arms) = true) :
+    (exprOpaqueSafe specs scrut = true ∧ exprOpaqueSafeArms specs arms = true) ∨
+    (∃ e, scrut = .load e ∧ exprOpaqueSafe specs e = true ∧
+      exprOpaqueSafeLoadArms specs arms = true) := by
+  cases scrut with
+  | load e =>
+    unfold exprOpaqueSafe at h
+    simp only [Bool.and_eq_true] at h
+    exact Or.inr ⟨e, rfl, h.1, h.2⟩
+  | _ =>
+    unfold exprOpaqueSafe at h
+    simp only [Bool.and_eq_true] at h
+    exact Or.inl h
+
+theorem exprOpaqueSafe_letValue_inv {specs : List OpaqueContainerSpec}
+    {p : Pat} {val body : Expr}
+    (h : exprOpaqueSafe specs (.letValue p val body) = true) :
+    (patOpaqueSafe specs p = true ∧ exprOpaqueSafe specs val = true ∧ exprOpaqueSafe specs body = true) ∨
+    (∃ x e arms, p = .bind x ∧ val = .load e ∧ body = .matchValue (.var x) arms ∧
+      exprOpaqueSafe specs e = true ∧ exprOpaqueSafeLoadArms specs arms = true) := by
+  cases p with
+  | bind x =>
+    cases val with
+    | load e =>
+      cases body with
+      | matchValue scrut arms =>
+        cases scrut with
+        | var y =>
+          unfold exprOpaqueSafe at h
+          simp only [Bool.and_eq_true, beq_iff_eq] at h
+          rcases h with ⟨⟨rfl, he⟩, harms⟩
+          exact Or.inr ⟨x, e, arms, rfl, rfl, rfl, he, harms⟩
+        | _ =>
+          unfold exprOpaqueSafe at h
+          simp only [Bool.and_eq_true] at h
+          exact Or.inl ⟨h.1.1, h.1.2, h.2⟩
+      | _ =>
+        unfold exprOpaqueSafe at h
+        simp only [Bool.and_eq_true] at h
+        exact Or.inl ⟨h.1.1, h.1.2, h.2⟩
+    | _ =>
+      unfold exprOpaqueSafe at h
+      simp only [Bool.and_eq_true] at h
+      exact Or.inl ⟨h.1.1, h.1.2, h.2⟩
+  | _ =>
+    unfold exprOpaqueSafe at h
+    simp only [Bool.and_eq_true] at h
+    exact Or.inl ⟨h.1.1, h.1.2, h.2⟩
+
+theorem matchPattern_rejectsOpaqueVal_none {specs : List OpaqueContainerSpec}
+    {wOpt : World F} {hOpt : Heap F} {s : OpaqueContainerSpec} (hs : s ∈ specs)
+    {vOpt : SourceValue F} (hTy : vOpt.type = s.targetCoreTy)
+    {p : Pat} (hp : patRejectsOpaqueVal specs p = true) :
+    wOpt.matchPattern [] hOpt (qualifyPatF F p) vOpt = .ok none := by
+  cases vOpt with
+  | field _ | tuple _ | ptr _ _ =>
+    simp only [Value.type, OpaqueContainerSpec.targetCoreTy] at hTy
+    cases hTy
+  | construct en ctor vs =>
+    simp only [Value.type, OpaqueContainerSpec.targetCoreTy, Aiur.Ty.enum.injEq] at hTy
+    subst hTy
+    cases p with
+    | literal n =>
+      simp only [qualifyPatF, qualifyPat, Aiur.Generic.Pattern.map, World.matchPattern,
+        matchPatternWith, Aiur.Pattern.bindings, pure, Except.pure]
+    | tuple ps =>
+      simp only [qualifyPatF, qualifyPat, Aiur.Generic.Pattern.map, World.matchPattern,
+        matchPatternWith, pure, Except.pure]
+    | array ps =>
+      simp only [qualifyPatF, qualifyPat, Aiur.Generic.Pattern.map, World.matchPattern,
+        matchPatternWith, pure, Except.pure]
+    | construct ty ctor' ps =>
+      simp only [patRejectsOpaqueVal, Bool.and_eq_true] at hp
+      cases ty with
+      | field | tuple _ | array _ _ | ptr _ | param _ => simp at hp
+      | named nm targs =>
+        have hSafe : isOpaqueEnumName specs nm = false := by
+          simpa [Bool.not_eq_true'] using hp.1
+        have hne : (s.targetCoreEnum != constructorName [] (qualifyTy (.named nm targs))) = true :=
+          bne_iff_ne.mpr (constructorName_not_opaque (targs := targs) hSafe s hs).2.symm
+        simp only [qualifyPatF, qualifyPat, Aiur.Generic.Pattern.map, World.matchPattern,
+          matchPatternWith, hne, Bool.true_or, ↓reduceIte, pure, Except.pure]
+    | wildcard | bind _ | global _ _ | load _ | orElse _ _ _ | «repeat» _ _ | record _ _
+    | constructAs _ _ _ _ => simp [patRejectsOpaqueVal] at hp
+
+theorem selectArm_loadArms_opaque_false {specs : List OpaqueContainerSpec}
+    {wOpt : World F} {hOpt : Heap F} {s : OpaqueContainerSpec} (hs : s ∈ specs)
+    {vOpt : SourceValue F} (hTy : vOpt.type = s.targetCoreTy) :
+    ∀ {arms : List (Pat × Expr)},
+      exprOpaqueSafeLoadArms specs arms = true →
+      ∀ {bsOpt : Environment F Nat} {bodyOpt : Aiur.Generic.Expr F},
+        SourceSemantics.selectArm wOpt [] hOpt vOpt
+          ((rewriteOpaqueArms specs arms).map fun a => (qualifyPatF F a.1, qualifyExprF F a.2)) =
+          .ok (some (bsOpt, bodyOpt)) →
+        False
+  | [], _, _, _, hsel => by simp [rewriteOpaqueArms, SourceSemantics.selectArm] at hsel
+  | (p, b) :: rest, hsafe, bsOpt, bodyOpt, hsel => by
+    simp only [exprOpaqueSafeLoadArms, Bool.and_eq_true] at hsafe
+    simp only [rewriteOpaqueArms, List.map_cons, SourceSemantics.selectArm, bind,
+      Except.bind] at hsel
+    rw [matchPattern_rejectsOpaqueVal_none hs hTy hsafe.1.1] at hsel
+    exact selectArm_loadArms_opaque_false hs hTy hsafe.2 hsel
+
 /-- World bridge linking an opaque-container-eliminated execution world `wOpt` (for
 `rewriteContainerTypesProgram specs prog` with bound operations `boundNames`) back to
 the original world `wOrig` (for `prog`). -/
@@ -5079,27 +5313,7 @@ private theorem evalExprN_rewriteOpaque_backward_aux {prog : Aiur.Generic.Progra
           · exact extOpt.trans (Heap.Extends.snoc _ _)
           · exact extOrig.trans (Heap.Extends.snoc hOrig1 vOrig)
     | load e =>
-      simp only [exprOpaqueSafe] at hsafe
-      simp only [rewriteOpaqueExpr, qualifyExprF_load] at ev ⊢
-      cases ev with
-      | load evPtr hld =>
-        obtain ⟨pOrig, hOrig1, evOrig, extOpt, extOrig, hpRel⟩ :=
-          ihE e (by simp only [Aiur.Generic.Expr.load.sizeOf_spec] at hsz; omega) hsafe hEnv evPtr
-        cases hpRel with
-        | @ptr _ tyOrig1 _ aOrig1 _ vOrig1 _ hOptAt hOrigAt hOptTy hOrigTy hv =>
-          obtain rfl := loadValue_ptr_eq hOptAt hOptTy hld
-          have hldOrig : loadValue hOrig1 (.ptr tyOrig1 aOrig1) = .ok vOrig1 := by
-            simp [loadValue, hOrigAt, hOrigTy]
-          exact ⟨vOrig1, hOrig1, .load evOrig hldOrig, extOpt, extOrig, hv⟩
-        | @opaquePtr s hs _ aOrig1 _ vOrig1 hOptAt hOrigAt hOptTy hOrigTy hrel =>
-          obtain rfl := loadValue_ptr_eq hOptAt hOptTy hld
-          have hldOrig : loadValue hOrig1 (.ptr (.enum (qualified s.enumName)) aOrig1) = .ok vOrig1 := by
-            simp [loadValue, hOrigAt, hOrigTy]
-          exact ⟨vOrig1, hOrig1, .load evOrig hldOrig, extOpt, extOrig,
-            .opaqueVal s hs hOptAt hOrigAt hOptTy hOrigTy hrel⟩
-        | field _ | tuple _ _ | construct _ _ _ _ => simp [loadValue] at hld
-        | opaqueVal _ _ _ _ ht1 _ _ =>
-          exact False.elim (loadValue_enum_false ht1 hld)
+      simp [exprOpaqueSafe] at hsafe
     | hint t e ch =>
       simp only [exprOpaqueSafe, Bool.and_eq_true] at hsafe
       simp only [rewriteOpaqueExpr, qualifyExprF_hint] at ev ⊢
@@ -5112,43 +5326,126 @@ private theorem evalExprN_rewriteOpaque_backward_aux {prog : Aiur.Generic.Progra
         exact ⟨_, hOrig1, .hint evOrig (by simpa only [Aiur.Generic.Ty.subst_nil] using htyOrig),
           extOpt, extOrig, hConstRel hOpt' hOrig1⟩
     | builtin op xs =>
-      simp only [exprOpaqueSafe] at hsafe
+      have hSafeList : exprOpaqueSafeList specs xs = true := by
+        cases op <;> simp [exprOpaqueSafe] at hsafe <;> exact hsafe
       simp only [rewriteOpaqueExpr, qualifyExprF_builtin] at ev ⊢
       cases ev with
       | builtin ea happ =>
         obtain ⟨vsOrig, hOrig1, eaOrig, extOpt, extOrig, hvs⟩ :=
-          ihArgs xs (by simp only [Aiur.Generic.Expr.builtin.sizeOf_spec] at hsz; omega) hsafe hEnv ea
+          ihArgs xs (by simp only [Aiur.Generic.Expr.builtin.sizeOf_spec] at hsz; omega) hSafeList hEnv ea
         obtain ⟨rOrig, happOrig, hrRel⟩ := evalBuiltin_rewriteOpaque_backward hBridge hvs happ
         exact ⟨rOrig, hOrig1, .builtin eaOrig happOrig, extOpt, extOrig, hrRel⟩
     | letValue p val body =>
-      simp only [exprOpaqueSafe, Bool.and_eq_true] at hsafe
-      simp only [rewriteOpaqueExpr, qualifyExprF_letValue] at ev ⊢
-      rcases hsafe with ⟨⟨hpSafe, hValSafe⟩, hBodySafe⟩
-      cases ev with
-      | letValue evVal hm evBody =>
-        obtain ⟨vOrig, hOrig1, evValOrig, extOpt1, extOrig1, hvRel⟩ :=
-          ihE val (by simp only [Aiur.Generic.Expr.letValue.sizeOf_spec] at hsz; omega) hValSafe hEnv evVal
-        obtain ⟨bsOrig, hmOrig, hBsRel⟩ :=
-          matchPattern_opaque_backward (wOrig := wOrig) p hpSafe hvRel hm
-        have hEnv1 := envOpaqueRel_append hBsRel (envOpaqueRel_mono hBridge.rel_mono extOpt1 extOrig1 hEnv)
-        obtain ⟨rOrig, hOrig2, evBodyOrig, extOpt2, extOrig2, hrRel⟩ :=
-          ihE body (by simp only [Aiur.Generic.Expr.letValue.sizeOf_spec] at hsz; omega) hBodySafe hEnv1 evBody
-        exact ⟨rOrig, hOrig2, .letValue evValOrig hmOrig evBodyOrig,
-          extOpt1.trans extOpt2, extOrig1.trans extOrig2, hrRel⟩
+      rcases exprOpaqueSafe_letValue_inv hsafe with
+        ⟨hpSafe, hValSafe, hBodySafe⟩ | ⟨x, e, arms, rfl, rfl, rfl, heSafe, hLoadArms⟩
+      · simp only [rewriteOpaqueExpr, qualifyExprF_letValue] at ev ⊢
+        cases ev with
+        | letValue evVal hm evBody =>
+          obtain ⟨vOrig, hOrig1, evValOrig, extOpt1, extOrig1, hvRel⟩ :=
+            ihE val (by simp only [Aiur.Generic.Expr.letValue.sizeOf_spec] at hsz; omega) hValSafe hEnv evVal
+          obtain ⟨bsOrig, hmOrig, hBsRel⟩ :=
+            matchPattern_opaque_backward (wOrig := wOrig) p hpSafe hvRel hm
+          have hEnv1 := envOpaqueRel_append hBsRel (envOpaqueRel_mono hBridge.rel_mono extOpt1 extOrig1 hEnv)
+          obtain ⟨rOrig, hOrig2, evBodyOrig, extOpt2, extOrig2, hrRel⟩ :=
+            ihE body (by simp only [Aiur.Generic.Expr.letValue.sizeOf_spec] at hsz; omega) hBodySafe hEnv1 evBody
+          exact ⟨rOrig, hOrig2, .letValue evValOrig hmOrig evBodyOrig,
+            extOpt1.trans extOpt2, extOrig1.trans extOrig2, hrRel⟩
+      · simp only [rewriteOpaqueExpr, qualifyExprF_letValue, qualifyExprF_load,
+          qualifyExprF_matchValue, qualifyExprF_var] at ev ⊢
+        cases ev with
+        | letValue evVal hm evBody =>
+          cases evVal with
+          | load evPtr hld =>
+            obtain ⟨pOrig, hOrig1, evPtrOrig, extOpt1, extOrig1, hpRel⟩ :=
+              ihE e (by
+                simp only [Aiur.Generic.Expr.letValue.sizeOf_spec,
+                  Aiur.Generic.Expr.load.sizeOf_spec] at hsz; omega) heSafe hEnv evPtr
+            simp only [qualifyPatF, qualifyPat, Aiur.Generic.Pattern.map, World.matchPattern,
+              matchPatternWith, pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hm
+            subst hm
+            cases evBody with
+            | matchValue evVar hsel evArm =>
+              cases evVar with
+              | var hfind =>
+                simp only [List.cons_append, List.find?_cons, beq_self_eq_true,
+                  Option.some.injEq, Prod.mk.injEq] at hfind
+                obtain ⟨_, rfl⟩ := hfind
+                cases hpRel with
+                | @ptr _ tyOrig1 _ aOrig1 _ vOrig1 _ hOptAt hOrigAt hOptTy hOrigTy hv =>
+                  obtain rfl := loadValue_ptr_eq hOptAt hOptTy hld
+                  have hldOrig : loadValue hOrig1 (.ptr tyOrig1 aOrig1) = .ok vOrig1 := by
+                    simp [loadValue, hOrigAt, hOrigTy]
+                  have hArmsSafe := exprOpaqueSafeArms_of_loadArms hLoadArms
+                  obtain ⟨b, bsOrig, hszArm, hbSafe, rfl, hselOrig, hBsRel⟩ :=
+                    selectArm_opaque_backward (wOrig := wOrig) hv hArmsSafe hsel
+                  have hPair := (fun {v1} (h1 : OpaqueValRel specs rel _ hOrig1 v1 vOrig1) =>
+                    (⟨rfl, h1⟩ : (x, v1).1 = (x, vOrig1).1 ∧
+                      OpaqueValRel specs rel _ hOrig1 (x, v1).2 (x, vOrig1).2)) hv
+                  have hEnv1 : EnvOpaqueRel specs rel _ hOrig1 _ _ :=
+                    List.Forall₂.cons hPair
+                      (envOpaqueRel_mono hBridge.rel_mono extOpt1 extOrig1 hEnv)
+                  have hEnv2 := envOpaqueRel_append hBsRel hEnv1
+                  obtain ⟨rOrig, hOrig2, evArmOrig, extOpt2, extOrig2, hrRel⟩ :=
+                    ihE b (by
+                      simp only [Aiur.Generic.Expr.letValue.sizeOf_spec,
+                        Aiur.Generic.Expr.matchValue.sizeOf_spec] at hsz; omega) hbSafe hEnv2 evArm
+                  have hmOrig : wOrig.matchPattern [] hOrig1 (qualifyPatF F (.bind x)) vOrig1 =
+                      .ok (some [(x, vOrig1)]) := by
+                    simp [qualifyPatF, qualifyPat, Aiur.Generic.Pattern.map, World.matchPattern,
+                      matchPatternWith]
+                  exact ⟨rOrig, hOrig2,
+                    .letValue (.load evPtrOrig hldOrig) hmOrig
+                      (.matchValue (.var (by simp)) hselOrig evArmOrig),
+                    extOpt1.trans extOpt2, extOrig1.trans extOrig2, hrRel⟩
+                | @opaquePtr s hs _ _ _ _ hOptAt _ hOptTy _ _ =>
+                  obtain rfl := loadValue_ptr_eq hOptAt hOptTy hld
+                  exact False.elim (selectArm_loadArms_opaque_false hs hOptTy hLoadArms hsel)
+                | field _ | tuple _ _ | construct _ _ _ _ => simp [loadValue] at hld
+                | opaqueVal _ _ _ _ ht1 _ _ =>
+                  exact False.elim (loadValue_enum_false ht1 hld)
     | matchValue scrut arms =>
-      simp only [exprOpaqueSafe, Bool.and_eq_true] at hsafe
-      simp only [rewriteOpaqueExpr, qualifyExprF_matchValue] at ev ⊢
-      cases ev with
-      | matchValue evScr hsel evArm =>
-        obtain ⟨vOrig, hOrig1, evScrOrig, extOpt1, extOrig1, hvRel⟩ :=
-          ihE scrut (by simp only [Aiur.Generic.Expr.matchValue.sizeOf_spec] at hsz; omega) hsafe.1 hEnv evScr
-        obtain ⟨b, bsOrig, hszArm, hbSafe, rfl, hselOrig, hBsRel⟩ :=
-          selectArm_opaque_backward (wOrig := wOrig) hvRel hsafe.2 hsel
-        have hEnv1 := envOpaqueRel_append hBsRel (envOpaqueRel_mono hBridge.rel_mono extOpt1 extOrig1 hEnv)
-        obtain ⟨rOrig, hOrig2, evArmOrig, extOpt2, extOrig2, hrRel⟩ :=
-          ihE b (by simp only [Aiur.Generic.Expr.matchValue.sizeOf_spec] at hsz; omega) hbSafe hEnv1 evArm
-        exact ⟨rOrig, hOrig2, .matchValue evScrOrig hselOrig evArmOrig,
-          extOpt1.trans extOpt2, extOrig1.trans extOrig2, hrRel⟩
+      rcases exprOpaqueSafe_matchValue_inv hsafe with
+        ⟨hScrSafe, hArmsSafe⟩ | ⟨e, rfl, heSafe, hLoadArms⟩
+      · simp only [rewriteOpaqueExpr, qualifyExprF_matchValue] at ev ⊢
+        cases ev with
+        | matchValue evScr hsel evArm =>
+          obtain ⟨vOrig, hOrig1, evScrOrig, extOpt1, extOrig1, hvRel⟩ :=
+            ihE scrut (by simp only [Aiur.Generic.Expr.matchValue.sizeOf_spec] at hsz; omega) hScrSafe hEnv evScr
+          obtain ⟨b, bsOrig, hszArm, hbSafe, rfl, hselOrig, hBsRel⟩ :=
+            selectArm_opaque_backward (wOrig := wOrig) hvRel hArmsSafe hsel
+          have hEnv1 := envOpaqueRel_append hBsRel (envOpaqueRel_mono hBridge.rel_mono extOpt1 extOrig1 hEnv)
+          obtain ⟨rOrig, hOrig2, evArmOrig, extOpt2, extOrig2, hrRel⟩ :=
+            ihE b (by simp only [Aiur.Generic.Expr.matchValue.sizeOf_spec] at hsz; omega) hbSafe hEnv1 evArm
+          exact ⟨rOrig, hOrig2, .matchValue evScrOrig hselOrig evArmOrig,
+            extOpt1.trans extOpt2, extOrig1.trans extOrig2, hrRel⟩
+      · simp only [rewriteOpaqueExpr, qualifyExprF_matchValue, qualifyExprF_load] at ev ⊢
+        cases ev with
+        | matchValue evScr hsel evArm =>
+          cases evScr with
+          | load evPtr hld =>
+            obtain ⟨pOrig, hOrig1, evPtrOrig, extOpt1, extOrig1, hpRel⟩ :=
+              ihE e (by
+                simp only [Aiur.Generic.Expr.matchValue.sizeOf_spec,
+                  Aiur.Generic.Expr.load.sizeOf_spec] at hsz; omega) heSafe hEnv evPtr
+            cases hpRel with
+            | @ptr _ tyOrig1 _ aOrig1 _ vOrig1 _ hOptAt hOrigAt hOptTy hOrigTy hv =>
+              obtain rfl := loadValue_ptr_eq hOptAt hOptTy hld
+              have hldOrig : loadValue hOrig1 (.ptr tyOrig1 aOrig1) = .ok vOrig1 := by
+                simp [loadValue, hOrigAt, hOrigTy]
+              have hArmsSafe := exprOpaqueSafeArms_of_loadArms hLoadArms
+              obtain ⟨b, bsOrig, hszArm, hbSafe, rfl, hselOrig, hBsRel⟩ :=
+                selectArm_opaque_backward (wOrig := wOrig) hv hArmsSafe hsel
+              have hEnv1 := envOpaqueRel_append hBsRel (envOpaqueRel_mono hBridge.rel_mono extOpt1 extOrig1 hEnv)
+              obtain ⟨rOrig, hOrig2, evArmOrig, extOpt2, extOrig2, hrRel⟩ :=
+                ihE b (by simp only [Aiur.Generic.Expr.matchValue.sizeOf_spec] at hsz; omega) hbSafe hEnv1 evArm
+              exact ⟨rOrig, hOrig2, .matchValue (.load evPtrOrig hldOrig) hselOrig evArmOrig,
+                extOpt1.trans extOpt2, extOrig1.trans extOrig2, hrRel⟩
+            | @opaquePtr s hs _ _ _ _ hOptAt _ hOptTy _ _ =>
+              obtain rfl := loadValue_ptr_eq hOptAt hOptTy hld
+              exact False.elim (selectArm_loadArms_opaque_false hs hOptTy hLoadArms hsel)
+            | field _ | tuple _ _ | construct _ _ _ _ => simp [loadValue] at hld
+            | opaqueVal _ _ _ _ ht1 _ _ =>
+              exact False.elim (loadValue_enum_false ht1 hld)
     | call nm targs xs =>
       simp only [exprOpaqueSafe] at hsafe
       simp only [rewriteOpaqueExpr, qualifyExprF_call] at ev ⊢
@@ -5467,7 +5764,94 @@ def smokeCheckContainerPrimLink : String :=
 
 #guard smokeCheckContainerPrimLink == "ok"
 
+/-! ### Negative Controls for Opaque Container Safety (`S5-12`) -/
+
+private def negCtrlSpecA : OpaqueContainerSpec :=
+  { enumName := "TrieA", emptyCtor := "Empty", kind := .radixMap, valTy := .field }
+
+private def negCtrlSpecB : OpaqueContainerSpec :=
+  { enumName := "TrieB", emptyCtor := "Empty", kind := .radixMap, valTy := .field }
+
+-- 1. Standalone `.load` on an opaque container variable is rejected.
+#guard exprOpaqueSafe [negCtrlSpecA] (.load (vE "t")) == false
+
+-- 2. `.load` matched by a wildcard or variable bind is rejected (would expose unboxed opaque value).
+#guard exprOpaqueSafe [negCtrlSpecA]
+  (matchE (.load (vE "t")) [(.wildcard, litE 0)]) == false
+#guard exprOpaqueSafe [negCtrlSpecA]
+  (matchE (.load (vE "t")) [(.bind "v", litE 0)]) == false
+#guard exprOpaqueSafe [negCtrlSpecA]
+  (letE "v" (.load (vE "t")) (matchE (vE "v") [(.wildcard, litE 0)])) == false
+
+-- 3. `.builtin .ptrEq` and `.assertEq` over `.load` are rejected.
+#guard exprOpaqueSafe [negCtrlSpecA]
+  (.builtin .ptrEq [vE "t1", vE "t2"]) == false
+#guard exprOpaqueSafe [negCtrlSpecA]
+  (.builtin (.assertEq { message := some "eq" }) [.load (vE "t1"), .load (vE "t2")]) == false
+
+-- 4. Guarded `.load` immediately destructured by non-opaque constructors stays accepted.
+#guard exprOpaqueSafe [negCtrlSpecA]
+  (matchE (.load (vE "p"))
+    [(.construct (.named "Box" []) "Mk" [.bind "x"], vE "x")]) == true
+
+-- 5. Duplicate `targetCoreEnum` (`TrieA` and `TrieB` both targeting `RadixNode<Field>`) is deduplicated.
+#guard (dedupTargetCoreEnums [negCtrlSpecA, negCtrlSpecB]).length == 1
+#guard ((dedupTargetCoreEnums [negCtrlSpecA, negCtrlSpecB]).map (·.targetCoreEnum)).Nodup
+
+-- 6. Fixed-point preview filtering: dropping unsafe `TrieA` restores reachability of `helper`,
+--    which performs `.ptrEq` on `TrieB`, so `filterGoodOpaqueSpecs` rejects BOTH `TrieA` and `TrieB`.
+private def negCtrlFixpointRejected : Bool :=
+  let trieATy : Lower.Ty := .ptr (.named "TrieA" [])
+  let trieBTy : Lower.Ty := .ptr (.named "TrieB" [])
+  let enums : List Aiur.Generic.EnumDecl :=
+    [ { name := "Digest8", typeParams := []
+        constructors := [{ name := "Mk", fields := List.replicate 8 .field }] }
+    , { name := "TrieA", typeParams := []
+        constructors :=
+          [ { name := "Empty", fields := [] }
+          , { name := "Leaf", fields := [.named "Digest8" [], .field] } ] }
+    , { name := "TrieB", typeParams := []
+        constructors :=
+          [ { name := "Empty", fields := [] }
+          , { name := "Node", fields := [.field, trieBTy] } ] } ]
+  let fns : List Fn :=
+    [ { name := "unsafe_helper", params := [("b", trieBTy)], result := .field, isInline := false
+        body := .builtin .ptrEq [vE "b", vE "b"] }
+    , { name := "a_lookup", params := [("a", trieATy), ("k", .named "Digest8" [])]
+        result := .field, isInline := false
+        body := callE "unsafe_helper" [.store (.construct "TrieB" (some []) "Empty" [])] }
+    , { name := "b_get", params := [("b", trieBTy), ("i", .field)]
+        result := .field, isInline := false
+        body := litE 0 }
+    , { name := "main0", params := [("a", trieATy), ("k", .named "Digest8" [])]
+        result := .field, isInline := false
+        body :=
+          letE "b0" (.store (.construct "TrieB" (some []) "Empty" [])) <|
+          .binary .add (callE "a_lookup" [vE "a", vE "k"]) (callE "b_get" [vE "b0", litE 0]) } ]
+  let active : List ContainerPrimBinding :=
+    [ { fnName := "a_lookup", op := .addrFindOrDefault, valTy := .field, canInline := false }
+    , { fnName := "b_get", op := .idx16Get, valTy := .field, canInline := false } ]
+  let prog : Aiur.Generic.Program Nat := { enums, functions := fns }
+  let specA : OpaqueContainerSpec :=
+    { enumName := "TrieA", emptyCtor := "Empty", kind := .radixMap, valTy := .field }
+  let specB : OpaqueContainerSpec :=
+    { enumName := "TrieB", emptyCtor := "Empty", kind := .idx16Table, valTy := .field }
+  -- Under `[specA, specB]`, `a_lookup` is rewritten away so `unsafe_helper` is pruned and `specB`
+  -- looks safe, while `specA` fails because `main0` takes `a : &TrieA`.
+  -- Fixed-point re-filtering with `[specB]` restores `unsafe_helper`, catching `.ptrEq` on `TrieB`!
+  (filterGoodOpaqueSpecs active false prog ["main0"] [specA, specB]).isEmpty
+
+#guard negCtrlFixpointRejected == true
+
 section AxiomFences
+
+/-- info: 'IxCC.AiurBackend.ContainerPrimLink.dedupTargetCoreEnums_nodup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms dedupTargetCoreEnums_nodup
+
+/-- info: 'IxCC.AiurBackend.ContainerPrimLink.filterGoodOpaqueSpecs_target_nodup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms filterGoodOpaqueSpecs_target_nodup
 
 /-- info: 'IxCC.AiurBackend.ContainerPrimLink.eval_dataValListToList_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

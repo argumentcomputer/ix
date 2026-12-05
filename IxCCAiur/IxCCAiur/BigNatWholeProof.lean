@@ -19600,6 +19600,22 @@ theorem bigBoundHook_nil (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
     BigBoundHook P cert plan world [] oB :=
   fun _ h => nomatch h
 
+/-- Depth-capped counterpart of `BigBoundHook` (`S5-02`): requires the bound-function
+soundness contract only for calls at depth `d' < maxDepth` (matching
+`CodecBytesBoundSound.BigBoundHookBelow` definitionally!). -/
+def BigBoundHookCap (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
+    (boundFids : List FunId) (oB : Option (Nat × Nat)) (maxDepth : Nat) : Prop :=
+  ∀ f ∈ boundFids, ∀ (fd : Fun),
+    P.fun? f = some fd → f < P.size →
+    ∀ (d' : Nat), d' < maxDepth →
+    ∀ (vs : List Fir.Val) (ws : List (SourceValue F))
+      (h : Heap F) (r : SourceValue F) (h' : Heap F),
+      BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) f fd) vs ws →
+      ValsOk cert dummyEnc (cert.fn f).params vs →
+      EvalFnN world d' (qualified (funName f)) ws h r h' →
+      ∃ k v, RelClockBound oB (d' + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+        BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r
+
 /-- Depth-indexed BigNat-aware function soundness invariant (calls at depths `< d`) with
 optional ambient heap `oH` and relative Fir clock bound `oB`. -/
 def BFunSoundN (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv)
@@ -20136,21 +20152,22 @@ theorem evalFn_bigPtrEqWrapper_fwd
       hbtvr1 hbtvr2 hvsOk hcall hSlow
   exact ⟨r, h', hext, .intro hprep evBody, hbtvr⟩
 
-/-- Derive `BFunSoundN` at depth `d` from `∀ d' < d, BCodeSoundAt ... oH oB d'`, supporting
-ambient heap `oH`, relative Fir clock bounds `oB`, and external bound precompiles `boundFids` via `hBound`. -/
-theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+/-- Depth-capped counterpart of `bFunSoundN_of_bCodeSound` (`S5-02`): derives `BFunSoundN`
+at any depth `d ≤ maxDepth` from `BigBoundHookCap ... maxDepth` and `∀ d' < d, BCodeSoundAt ... d'`. -/
+theorem bFunSoundN_of_bCodeSound_cap {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
     (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true)
-    {oH : Option (Heap F)} {oB : Option (Nat × Nat)}
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {maxDepth : Nat}
     (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
-    (hBound : BigBoundHook P cert plan world boundFids oB) {d : Nat}
+    (hBound : BigBoundHookCap P cert plan world boundFids oB maxDepth) {d : Nat}
+    (hd : d ≤ maxDepth)
     (hCode : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oH oB d') :
     BFunSoundN P cert plan (bigFast P cert) world oH oB d := by
   intro d' hd' f fd hfun hsz vs ws h r h' hbtvrs hvsOk evFn hBelow
   by_cases hb : f ∈ boundFids
-  · exact hBound f hb fd hfun hsz d' vs ws h r h' hbtvrs hvsOk evFn
+  · exact hBound f hb fd hfun hsz d' (Nat.lt_of_lt_of_le hd' hd) vs ws h r h' hbtvrs hvsOk evFn
   · have hchk := bigCoreProgram_checked hbc
     have hfok := bigCoreProgram_fastOk hbc
     have hdn := fastRepEnvOk_dataCtorsNodup hfok
@@ -20302,18 +20319,32 @@ theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : Circu
             obtain ⟨k, v, hk, hcall, hbtvrRet⟩ := hRunBody d'' (Nat.lt_trans hd'' hd') evBody hBelow
             exact ⟨k, v, hk.mono_bound (by omega), hcall, hbtvrRet⟩
 
-/-- **Master Backward Simulation Theorem for `BigNatLower.tCodeBigE`** across all call depths `d`,
-parameterized by ambient heap `oH`, relative Fir clock bound `oB`, and external bound precompiles
-`boundFids`. -/
-theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+/-- Derive `BFunSoundN` at depth `d` from `∀ d' < d, BCodeSoundAt ... oH oB d'`, supporting
+ambient heap `oH`, relative Fir clock bounds `oB`, and external bound precompiles `boundFids` via `hBound`. -/
+theorem bFunSoundN_of_bCodeSound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
     {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
     (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
     (ps : BigProgramState P cert sched lp plan)
     (hbc : bigCoreProgram P cert plan = true)
     {oH : Option (Heap F)} {oB : Option (Nat × Nat)}
     (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
-    (hBound : BigBoundHook P cert plan world boundFids oB) :
-    ∀ d : Nat, BCodeSoundAt P cert sched lp plan world ps oH oB d := by
+    (hBound : BigBoundHook P cert plan world boundFids oB) {d : Nat}
+    (hCode : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oH oB d') :
+    BFunSoundN P cert plan (bigFast P cert) world oH oB d :=
+  bFunSoundN_of_bCodeSound_cap fc lw ps hbc hbud
+    (fun f hf fd hfun hsz d' _ => hBound f hf fd hfun hsz d') (Nat.le_refl d) hCode
+
+/-- Depth-capped master backward simulation theorem for `BigNatLower.tCodeBigE` (`S5-02`):
+holds for every call depth `d ≤ maxDepth` assuming only `BigBoundHookCap ... maxDepth`. -/
+theorem eval_tCodeBigE_sound_N_cap {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (ps : BigProgramState P cert sched lp plan)
+    (hbc : bigCoreProgram P cert plan = true)
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {maxDepth : Nat}
+    (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
+    (hBound : BigBoundHookCap P cert plan world boundFids oB maxDepth) :
+    ∀ d ≤ maxDepth, BCodeSoundAt P cert sched lp plan world ps oH oB d := by
   have hchk := bigCoreProgram_checked hbc
   have hwf := hchk.wf
   set feat := scanFeatures P
@@ -20321,9 +20352,12 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
   set cx : BigCx := { base := { P, cert, feat, sched }, bigPlan := plan, fast }
   intro d
   induction d using Nat.strongRecOn with
-  | _ d ihD =>
+  | _ d ihD0 =>
+    intro hd
+    have ihD : ∀ d' < d, BCodeSoundAt P cert sched lp plan world ps oH oB d' :=
+      fun d' hd' => ihD0 d' hd' (Nat.le_trans (Nat.le_of_lt hd') hd)
     have hFunSound : BFunSoundN P cert plan fast world oH oB d :=
-      bFunSoundN_of_bCodeSound fc lw ps hbc hbud hBound ihD
+      bFunSoundN_of_bCodeSound_cap fc lw ps hbc hbud hBound hd ihD
     have bySize : ∀ (n : Nat) (c : Code), c.size = n →
         ∀ fid retR vm jenv nz offs loaded st st' e ρ J locals h r h',
           retR = retBigRep cert plan fast fid →
@@ -21292,6 +21326,21 @@ theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : Circuit
     intro fid retR vm jenv nz offs loaded c st st' e ρ J locals h r h'
     exact bySize c.size c rfl fid retR vm jenv nz offs loaded st st' e ρ J locals h r h'
 
+/-- **Master Backward Simulation Theorem for `BigNatLower.tCodeBigE`** across all call depths `d`,
+parameterized by ambient heap `oH`, relative Fir clock bound `oB`, and external bound precompiles
+`boundFids`. -/
+theorem eval_tCodeBigE_sound_N {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (ps : BigProgramState P cert sched lp plan)
+    (hbc : bigCoreProgram P cert plan = true)
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)}
+    (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
+    (hBound : BigBoundHook P cert plan world boundFids oB) :
+    ∀ d : Nat, BCodeSoundAt P cert sched lp plan world ps oH oB d :=
+  fun d => eval_tCodeBigE_sound_N_cap fc lw ps hbc hbud
+    (fun f hf fd hfun hsz d' _ => hBound f hf fd hfun hsz d') d (Nat.le_refl d)
+
 end MainBigProof
 
 /-! ## Section 7: Headline Whole-Program & Certified Circuit Soundness + Axiom Fences -/
@@ -21563,6 +21612,33 @@ theorem typed_backward_sound_big_nonempty {P : Program} {cert : ShapeCert} {sche
       (fun d' _ => eval_tCodeBigE_sound_N fc lw ps hbc hbud hBound d')
       d (Nat.lt_succ_self d) f fd hfun hsz vs ws h r h' hbtvrs hvsOk evN (HeapBelow.none _)
   exact ⟨k, v, by rw [Fir.run_eq]; exact hcall, hbtvr⟩
+
+/-- **Depth-Capped Bound-Precompile BigNat Backward Simulation (`S5-02`):**
+For any non-empty `BigNatPlan` and any call depth `d < maxDepth`, composes
+`bFunSoundN_of_bCodeSound_cap` and `eval_tCodeBigE_sound_N_cap` under `BigBoundHookCap ... maxDepth`
+(definitionally equal to `CodecBytesBoundSound.BigBoundHookBelow`), yielding
+`RelClockBound oB (d + 1) k`, `Fir.evalCall P k f vs = .ok v`, and `BTVR` on the return value. -/
+theorem typed_backward_sound_big_bound_cap {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {lp : LoweredProgram} {plan : BigNatPlan} {world : World F} {boundFids : List FunId}
+    (fc : FieldCompatible64 F) (lw : BigLoweredWorld P cert sched lp plan world boundFids)
+    (hne : plan.isEmpty = false)
+    (hbc : bigCoreProgram P cert plan = true)
+    {oH : Option (Heap F)} {oB : Option (Nat × Nat)} {maxDepth d : Nat}
+    (hbud : BigPtrEqClockBudgetOn P cert sched plan oH oB)
+    (hBound : BigBoundHookCap P cert plan world boundFids oB maxDepth)
+    (hd : d < maxDepth)
+    {f : FunId} {fd : Fun} (hfun : P.fun? f = some fd) (hsz : f < P.size)
+    {vs : List Fir.Val} {ws : List (SourceValue F)} {h h' : Heap F} {r : SourceValue F}
+    (hBelow : HeapBelow oH h')
+    (hbtvrs : BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) f fd) vs ws)
+    (hvsOk : ValsOk cert dummyEnc (cert.fn f).params vs)
+    (evN : EvalFnN world d (qualified (funName f)) ws h r h') :
+    ∃ k v, RelClockBound oB (d + 1) k ∧ Fir.evalCall P k f vs = .ok v ∧
+      BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) f) v r := by
+  obtain ⟨ps⟩ := bigProgramState_of_lowered lw.lowered hne
+  exact bFunSoundN_of_bCodeSound_cap fc lw ps hbc hbud hBound (Nat.le_refl maxDepth)
+    (fun d' hd' => eval_tCodeBigE_sound_N_cap fc lw ps hbc hbud hBound d' (Nat.le_of_lt hd'))
+    d hd f fd hfun hsz vs ws h r h' hbtvrs hvsOk evN hBelow
 
 /-- **Unified BigNat Whole-Program Backward Simulation Theorem (Empty + Non-Empty Plans):**
 Covers both `plan.isEmpty = false` (direct BigNat simulation, no `exportParamsOk` required)
@@ -22095,5 +22171,9 @@ end BigHeadline
 /-- info: 'IxCC.AiurBackend.BigNatWholeProof.evalFn_bigPtrEqWrapper_fwd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalFn_bigPtrEqWrapper_fwd
+
+/-- info: 'IxCC.AiurBackend.BigNatWholeProof.typed_backward_sound_big_bound_cap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms typed_backward_sound_big_bound_cap
 
 end IxCC.AiurBackend.BigNatWholeProof
