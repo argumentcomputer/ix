@@ -8,6 +8,7 @@ use crate::{
 use serde_json::{Value as Json, json};
 mod depth;
 mod describe;
+mod fixed_tables;
 #[cfg(feature = "cuda")]
 mod gpu;
 mod memo_cycle;

@@ -32,6 +32,9 @@ import IxCCAiur.InlineFuseProof
 import IxCCAiur.InlineFuseCheck
 import IxCCAiur.TypedBackward
 import IxCCAiur.FirPassCompose
+import IxCCAiur.StructuredEntryProof
+import IxCCAiur.RecursiveEntrySound
+import IxCCAiur.AggrRangeABISound
 import IxCCAiur.TypedClaim
 import IxCCAiur.PolySpec
 import IxCCAiur.TypedClaimExt
@@ -51,12 +54,17 @@ import IxCCAiur.BytesPrimSpec
 import IxCCAiur.BytesPrimLink
 import IxCCAiur.CodecPrimSpec
 import IxCCAiur.CodecPrimLink
+import IxCCAiur.CodecAdapterWorld
+import IxCCAiur.DigestSourceFallbackProof
 import IxCCAiur.ContainerPrimSpec
 import IxCCAiur.ContainerPrimLink
 import IxCCAiur.BigNatLower
 import IxCCAiur.BigNatProof
+import IxCCAiur.BigNatGlMulProof
+import IxCCAiur.GoldilocksLimbMulSourceProof
 import IxCCAiur.TypedWordBackward
 import IxCCAiur.CompiledCert
+import IxCCAiur.ArtifactReplay
 import IxCCAiur.EvalAbi
 import IxCCAiur.Driver
 import IxCCAiur.GroundCompose

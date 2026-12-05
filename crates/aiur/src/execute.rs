@@ -575,7 +575,7 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
         host_population: Default::default(),
       },
     };
-    machine.run_query(root)?;
+    machine.run_query(root).inspect_err(|e| machine.print_backtrace(e))?;
     Ok(machine.record.output)
   }
 
@@ -678,7 +678,7 @@ impl<B: FieldBackend> PreparedHints<'_, B> {
         host_population: Default::default(),
       },
     };
-    machine.run_query(root)?;
+    machine.run_query(root).inspect_err(|e| machine.print_backtrace(e))?;
     machine.record.queries.drop_prefetched();
     machine.record.memory.drop_prefetched();
     if self.program.refs.is_some() {
@@ -741,22 +741,28 @@ impl<'a, B: FieldBackend> Machine<'a, '_, B> {
     }
   }
 
-  fn error(&self, message: impl Into<String>) -> ExecutionError {
-    if std::env::var_os("AIUR_BACKTRACE").is_some() {
-      for frame in self.frames.iter().rev() {
-        let name = self.program.callable_name(frame.function).unwrap_or("?");
-        let inputs = self.program.inputs[frame.function].width();
-        let frame_regs = &self.reg_stack[frame.reg_base..frame.reg_end];
-        let args: Vec<_> = frame_regs[..inputs.min(frame_regs.len())]
-          .iter()
-          .map(|v| self.program.field.to_word(*v))
-          .collect();
-        eprintln!(
-          "  at {name} pc {} query {} args {args:?}",
-          frame.pc, frame.query
-        );
-      }
+  #[cold]
+  fn print_backtrace(&self, error: &ExecutionError) {
+    if std::env::var_os("AIUR_BACKTRACE").is_none() {
+      return;
     }
+    for (index, frame) in self.frames.iter().rev().enumerate() {
+      let name = self.program.callable_name(frame.function).unwrap_or("?");
+      let pc = if index == 0 && name == error.function {
+        error.instruction
+      } else {
+        frame.pc.saturating_sub(1)
+      };
+      let args: Vec<_> = self.record.queries.tables[frame.function]
+        .input(frame.query)
+        .iter()
+        .map(|v| self.program.field.to_word(*v))
+        .collect();
+      eprintln!("  at {name} pc {pc} query {} args {args:?}", frame.query);
+    }
+  }
+
+  fn error(&self, message: impl Into<String>) -> ExecutionError {
     let (function, instruction) =
       self.frames.last().map_or(("<entry>".into(), 0), |f| {
         (

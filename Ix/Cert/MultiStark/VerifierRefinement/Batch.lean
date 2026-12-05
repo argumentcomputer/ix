@@ -456,31 +456,31 @@ theorem verifyBatch_refines_verifyBatchTensor {sys : StarkSystem} {batch : Batch
     rw [← Array.foldl_toList, hfold]
     exact hz
 
-/-- **Byte-level corollary.** If `verifyBatchBytes` accepts, the three byte strings decode to a
-system, a batch and the expected claims; the native verifier returns claims equal (`==`) to the
-expected ones; and, given only the arithmetic cap `shardTensorChallengeCapOk` (`kCol + kOpen ≤ 32`)
-per shard, CertiFRI's `verifyBatchTensor` accepts the decoded batch from `v6BatchInit sys`. -/
-theorem verifyBatchBytes_refines_verifyBatchTensor {vkBytes claimsBytes proofBytes : ByteArray}
-    {maxLogDeg? : Option Nat}
-    (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+/-- **Byte-level corollary.** If the unpinned byte verifier `verifyBatchBytesUnpinned` accepts
+(the verifier `verifyBatchBytes` runs on every key that `StarkSystem.fromBytes` accepts,
+`verifyBatchBytes_of_fromBytes_ok`), the three byte strings decode to a system, a batch and the
+expected claims; the native verifier returns claims equal (`==`) to the expected ones; the batch
+has one shard unless the parameters reach `128` unique-decoding bits and the key's lookup rounds
+hold (`unpinnedRoundsOk`); and, given only the arithmetic cap `shardTensorChallengeCapOk`
+(`kCol + kOpen ≤ 32`) per shard, CertiFRI's `verifyBatchTensor` accepts the decoded batch from
+`v6BatchInit sys`. -/
+theorem verifyBatchBytesUnpinned_refines_verifyBatchTensor
+    {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option Nat}
+    (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
     ∃ sys batch expected found, StarkSystem.fromBytes vkBytes = .ok sys ∧
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
-      verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
+      (batch.preamble.headers.size = 1 ∨
+        (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
       ((∀ p ∈ batch.proofs, shardTensorChallengeCapOk sys p = true) →
         CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
           (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
           sys.toCertiFri batch.toCertiFri = true) := by
-  unfold verifyBatchBytes verifyBatchBytesWithFloor at h
-  split at h
-  · rename_i sys expected batch hsys hcl hb
-    dsimp only at h
-    split at h
-    · rename_i found hfound
-      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h,
-        fun hcap => verifyBatch_refines_verifyBatchTensor hfound hcap⟩
-    · cases h
-  · cases h
+  obtain ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, heq, hshards⟩ :=
+    verifyBatchBytesUnpinned_eq_true h
+  exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, heq, hshards,
+    fun hcap => verifyBatch_refines_verifyBatchTensor hfound hcap⟩
 
 /-- **Zero-residual batch refinement.** If `verifyBatchTensorCapped` accepts (running
 `verifyBatch` plus the explicit `kCol + kOpen ≤ 32` Tier-2 tensor challenge cap per shard),
@@ -503,27 +503,33 @@ theorem verifyBatchTensorCapped_refines_verifyBatchTensor {sys : StarkSystem} {b
   · simp only [hc] at hv
     cases hv
 
-/-- **Zero-residual byte-level corollary.** If `verifyBatchBytesTensorCapped` accepts, the three
-byte strings decode to a system, a batch and the expected claims; the verifier returns claims
-equal (`==`) to the expected ones; and CertiFRI's `verifyBatchTensor` accepts the decoded batch
-from `v6BatchInit sys` with **zero** residual hypotheses. -/
-theorem verifyBatchBytesTensorCapped_refines_verifyBatchTensor
+/-- **Zero-residual byte-level corollary.** If `verifyBatchBytesTensorCappedUnpinned` accepts
+(the verifier `verifyBatchBytesTensorCapped` runs on every key that `StarkSystem.fromBytes`
+accepts), the three byte strings decode to a system, a batch and the expected claims; the
+verifier returns claims equal (`==`) to the expected ones; the batch has one shard unless the
+parameters reach `128` unique-decoding bits and the key's lookup rounds hold; and CertiFRI's
+`verifyBatchTensor` accepts the decoded batch from `v6BatchInit sys` with **zero** residual
+hypotheses. -/
+theorem verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor
     {vkBytes claimsBytes proofBytes : ByteArray} {maxLogDeg? : Option Nat}
-    (h : verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    (h : verifyBatchBytesTensorCappedUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
     ∃ sys batch expected found, StarkSystem.fromBytes vkBytes = .ok sys ∧
       decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
-      verifyBatchTensorCapped sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      verifyBatchTensorCapped sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
+      (batch.preamble.headers.size = 1 ∨
+        (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) ∧
       CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true := by
-  unfold verifyBatchBytesTensorCapped at h
+  unfold verifyBatchBytesTensorCappedUnpinned at h
   split at h
   · rename_i sys expected batch hsys hcl hb
     dsimp only at h
     split at h
     · rename_i found hfound
-      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h,
+      simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
+      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1, h.2.imp (fun h1 => beq_iff_eq.mp h1) id,
         verifyBatchTensorCapped_refines_verifyBatchTensor hfound⟩
     · cases h
   · cases h

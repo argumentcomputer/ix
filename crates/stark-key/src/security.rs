@@ -381,6 +381,68 @@ pub fn check_with_shape(
   Ok(())
 }
 
+/// The rule for a batch of `shards` shards under a key **without** stage-1
+/// pinning (`ProofConfig::stage_1_pinning`) with these `circuits`: exactly one
+/// shard, unless the parameters reach `MIN_PROVABLE_SECURITY_BITS_128`
+/// unique-decoding query bits and the key's two lookup rounds hold at
+/// `MAX_BATCH_SHARDS` shards with list size `1`
+/// ([`crate::admission::unpinned_lookup_rounds_ok`]).
+///
+/// Beyond the unique-decoding radius a committed stage-1 matrix may lie close
+/// to several codewords, and the shards of a batch fork after the lookup
+/// challenges `β`, `γ`. Without pinning a prover can choose, shard by shard
+/// and after `β`, `γ`, which codeword each shard follows and solve the one
+/// balance equation of the batch as a subset sum (CertiFRI
+/// `docs/multi-circuit-johnson-balance.md`). With one shard the stage-1
+/// Johnson ball of the whole batch is one list, and CertiFRI proves the
+/// unpinned batch sound (`soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`,
+/// `B.shards = 1`). Within the unique-decoding radius the codeword is unique,
+/// so the list size is `1`, and the `β`, `γ` rounds of `Admissible.numericOk`
+/// at that list size and the full Aiur bounds cover any number of shards. A
+/// pinned key needs no such rule: its batches are bounded by the row budgets
+/// instead ([`crate::admission::check_row_budget`]).
+///
+/// The in-circuit verifier (`StarkVerifier::assert_unpinned_shards`) and the
+/// Lean verifier (`Ix.Cert.MultiStark.unpinnedShardsOk`) enforce the same
+/// rule.
+pub fn check_unpinned_batch<F: multi_stark::traits::Field>(
+  circuits: &[multi_stark::system::Circuit<F>],
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shards: usize,
+) -> Result<(), String> {
+  if shards <= 1 {
+    return Ok(());
+  }
+  let ud_mb = provable_ud_millibits(commitment, fri).ok_or_else(|| {
+    format!("unsupported log_blowup {}", commitment.log_blowup)
+  })?;
+  if ud_mb < MIN_PROVABLE_SECURITY_BITS_128 * 1000 {
+    return Err(format!(
+      "batch of {shards} shards under a key without stage-1 pinning: \
+       log_blowup {}, {} queries, {} query PoW gives {}.{:03} UD bits, below \
+       the {MIN_PROVABLE_SECURITY_BITS_128}-bit floor that admits more than \
+       one unpinned shard",
+      commitment.log_blowup,
+      fri.num_queries,
+      fri.query_proof_of_work_bits,
+      ud_mb / 1000,
+      ud_mb % 1000
+    ));
+  }
+  if !crate::admission::unpinned_lookup_rounds_ok(
+    circuits,
+    commitment.log_blowup,
+  ) {
+    return Err(format!(
+      "batch of {shards} shards under a key without stage-1 pinning: the \
+       key's lookup rounds exceed the round budget at {} shards",
+      crate::admission::MAX_BATCH_SHARDS
+    ));
+  }
+  Ok(())
+}
+
 /// Reject parameters below the `v6` 128-bit provable unique-decoding security
 /// profile (`Fp^3`, protocol version `>= 6`, `>= 128.000` UD query bits).
 pub fn check_128_ud(
@@ -677,6 +739,11 @@ impl ShardTensorMetrics {
 /// Compute `ShardTensorMetrics` for one shard `(active, log_degrees)` against
 /// `system` at `log_blowup`, matching `multi-stark/src/verifier.rs` and
 /// `CertiFri.Fri.{maxWidth, maxOpeningsPerHeight, logMaxHeight}`.
+///
+/// Under stage-1 pinning (`ProofConfig::stage_1_pinning`) a batch shard opens
+/// every active main matrix and every active fixed matrix at `z₀` as well
+/// (`CertiFri.Stark.openingClaimsPinned`), one more point each; the count
+/// includes it.
 pub fn compute_shard_tensor_metrics<SC: ProofConfig>(
   system: &System<SC>,
   active: &[bool],
@@ -711,6 +778,7 @@ pub fn compute_shard_tensor_metrics<SC: ProofConfig>(
   let ext_d = extension_params::<SC>().degree;
   let use_zk_acc_mask = is_zk && num_active > 1;
   let q_col_mult = if is_zk { 2 * ext_d } else { ext_d };
+  let pin_pts = usize::from(system.config.stage_1_pinning());
 
   let mut max_width = 0usize;
   let mut log_max_height = 0usize;
@@ -744,7 +812,8 @@ pub fn compute_shard_tensor_metrics<SC: ProofConfig>(
       .and_then(|v| v.checked_add(log_blowup))
       .ok_or("htensor check: log height overflow")?;
 
-    let s1_pts = if system.opens_next_row(ci, Source::Main) { 2 } else { 1 };
+    let s1_pts =
+      if system.opens_next_row(ci, Source::Main) { 2 } else { 1 } + pin_pts;
     record(c.main_width, lh, s1_pts)?;
     record(c.stage_2_width, lh, 2)?;
     let q_width = c
@@ -803,7 +872,7 @@ pub fn compute_shard_tensor_metrics<SC: ProofConfig>(
               2
             } else {
               1
-            };
+            } + pin_pts;
             record(c.preprocessed_width, lh, pts)?;
           },
           None => {

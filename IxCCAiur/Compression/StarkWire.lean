@@ -13,20 +13,18 @@ Protocol `v6` Multi-STARK verifier over real Goldilocks $p_{\mathrm{GL}} = 2^{64
    binary parse-result structs (`ParseU8`, `ParseNat`, `ParseU64`, `ParseExt`, ...).
 2. **Exact Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ & Cubic Extension
    $\mathbb{F}_{p_{\mathrm{GL}}^3} = \mathbb{F}_{p_{\mathrm{GL}}}[X]/(X^3 - X - 1)$**:
-   * Base-field ops annotated with `@[circuit_intrinsic "field.{add,sub,mul,neg,inv,div,is_zero,eq}"]`
-     so `FieldLower` lowers them directly to zero-lookup native `Field` arithmetic
-     on Goldilocks (breaking the 56-bit ceiling!) AND `--emulate-goldilocks` lowers
-     the exact same source to `Goldilocks.Emulated` on BN254 / BLS12-381.
-   * All 64-bit Goldilocks constants (`glPrime`, `glInv2`, `glGen32`, `glW2Inv`,
-     `glW3Inv`) are assembled from `< 2^32` words so `TypedLower` never sees an
-     oversized `Nat` literal `≥ 2^56`.
+   * Base-field operations carry `field.*` intrinsic annotations. Goldilocks lowering
+     uses native arithmetic for scalar field signatures. Multi-limb natural signatures
+     evaluate the source arithmetic. `--emulate-goldilocks` supports BN254 / BLS12-381.
+   * The modulus is a full-width natural literal so the arbitrary-precision lowering can
+     represent it exactly. Field elements such as `glInv2` and `glGen32` are assembled
+     from 32-bit words.
    * 6-mul Karatsuba `extMul`, adjugate-norm `extInvDirect`, and Tier-2 `checked def extInv`
      with a zero-`sorry`, zero-Mathlib kernel-checked uniqueness proof directly over
      $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$.
 3. **Full Pure-Lean Multi-Block / Multi-Chunk Standard & Keyed BLAKE3 (`StarkHash`)**:
    * Peephole-fusible 7-round `UInt32` compression (`blake3Compress`) with full 64-bit
-     chunk counters, exact Merkle tree folding (`blake3HashBytesWithCv`), `@[circuit_intrinsic "blake3.hash"]`
-     entry `blake3HashBytes`, and exact Protocol `v6` `derive_key_context` CVs
+     chunk counters, exact Merkle tree folding (`blake3HashBytesWithCv`), and exact Protocol `v6` `derive_key_context` CVs
      (`v6MerkleLeafCv`, `v6MerkleCompressCv`, `v6TranscriptBatchCv`).
    * Exact `"ix/compress-wrap/v1\0"` (20 B) + `key_digest` (32 B) + `claims_digest` (32 B)
      84-byte statement preimage & little-endian `packDigest`, matching
@@ -312,17 +310,15 @@ termination_by structural xs => xs
 
 /-! ## Section 2: Exact Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ & Cubic Extension `ExtGl` -/
 
-/-- `2^k` as a `Nat` (structural recursion; prevents Lean/ANF from constant-folding
-`glPrime` into a `≥ 2^56` literal before `FieldLower` lowers `@[circuit_intrinsic "field.*"]`). -/
+/-- Powers of two by structural recursion, for bounds on the Euclidean worker. -/
 def pow2Nat : Nat → Nat
   | 0 => 1
   | k + 1 => 2 * pow2Nat k
 termination_by structural k => k
 
-/-- Exact Goldilocks prime $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1 = 18446744069414584321$,
-assembled via structural `pow2Nat 32` so `TypedLower` never sees a literal `≥ 2^56`. -/
-def glPrime : Nat :=
-  (pow2Nat 32 - 1) * pow2Nat 32 + 1
+/-- The Goldilocks field order as a natural. A literal retains its full width during lowering
+even when a modular arithmetic operation takes arbitrary-precision operands. -/
+def glPrime : Nat := 18446744069414584321
 
 /-- Pure-`Nat` structural-fuel extended Euclidean worker modulo `p`. -/
 def glEgcdStep (p : Nat) : Nat → Nat → Nat → Nat → Nat → Nat
@@ -1625,10 +1621,9 @@ def blake3HashBytesWithCv (keyCv : Digest32) (baseFlag : UInt32) (bytes : ByteLi
   let layer := blake3HashBlocksFuel keyCv baseFlag fuel bytes 0 0 0 keyCv .nil
   blake3CompressLayerFuel keyCv baseFlag (layerStackDepth layer + 1) layer
 
-/-- Standard BLAKE3 hash of an arbitrary byte stream (`Blake3::hash`).
-Annotated with `@[circuit_intrinsic "blake3.hash"]` so backends can either compile
-the pure-Lean 7-round implementation directly or substitute a dedicated BLAKE3 chip. -/
-@[circuit_intrinsic "blake3.hash"]
+/-- The byte-stream traversal and tree shape are part of the verifier program.
+Each call to `blake3Compress` consumes one 64-byte block. -/
+@[circuit_noinline]
 def blake3HashBytes (bytes : ByteList) : Digest32 :=
   blake3HashBytesWithCv blake3IV 0 bytes
 
@@ -1786,7 +1781,8 @@ inductive SysCircuitList where
   | cons (head : SysCircuit) (tail : SysCircuitList)
   deriving BEq, DecidableEq, Repr
 
-/-- Protocol `v6` FRI/STARK system parameters (`SystemDeserialize::SysParams`). -/
+/-- Protocol `v6` FRI/STARK system parameters (`SystemDeserialize::SysParams`).
+`pinning` is the stage-1 pinning flag (`0` or `1`). -/
 structure SysParams where
   logBlowup : Nat
   capHeight : Nat
@@ -1795,6 +1791,7 @@ structure SysParams where
   numQueries : Nat
   commitPowBits : Nat
   queryPowBits : Nat
+  pinning : Nat
   deriving BEq, DecidableEq, Repr
 
 inductive OptCommit where
@@ -1903,10 +1900,14 @@ inductive BatchMessageList where
   | cons (head : BatchMessage) (tail : BatchMessageList)
   deriving BEq, DecidableEq, Repr
 
+/-- A batch proof (`ProofDeserialize::Batch`). Under stage-1 pinning `pinned` holds the claimed
+values at `z₀`, by shard, active circuit and column (fixed columns, if any, then main columns);
+it is empty without pinning. -/
 structure BatchProof where
   headers : ShardHeaderList
   messages : BatchMessageList
   proofs : ShardProofList
+  pinned : OpenedRound
   deriving BEq, DecidableEq, Repr
 
 /-! ### Monomorphic Parse-Result Structs (Zero Polymorphic `Option`/`Except`) -/
@@ -2146,7 +2147,7 @@ def dummyDigestBytes : DigestBytes :=
 @[circuit_inline]
 def dummySysParams : SysParams :=
   { logBlowup := 0, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 0
-    numQueries := 0, commitPowBits := 0, queryPowBits := 0 }
+    numQueries := 0, commitPowBits := 0, queryPowBits := 0, pinning := 0 }
 
 @[circuit_inline]
 def dummySysKey : SysKey :=
@@ -2165,7 +2166,7 @@ def dummyFriProof : FriProof :=
 
 @[circuit_inline]
 def dummyBatchProof : BatchProof :=
-  { headers := .nil, messages := .nil, proofs := .nil }
+  { headers := .nil, messages := .nil, proofs := .nil, pinned := .nil }
 
 /-! ### Primitive Byte-Stream Readers -/
 
@@ -2490,6 +2491,54 @@ def readOptIdxN (s : ByteList) (hasCommit : Nat) : Nat → Nat → ParseOptIdxs
       { ok := 0, val := .nil, rest := .nil }
 termination_by structural n => n
 
+/-- The per-circuit trailer check of `SystemDeserialize::trailer_ranked`: a circuit has a
+preprocessed index exactly when it has a fixed trace (`prepHeight ≠ 0`), and there is one index
+per circuit. -/
+@[circuit_noinline]
+def trailerShapeOk (cs : SysCircuitList) (idxs : OptIdxList) : Nat :=
+  match cs with
+  | .nil =>
+    match idxs with
+    | .nil => 1
+    | .cons _ _ => 0
+  | .cons c rest =>
+    match idxs with
+    | .nil => 0
+    | .cons i irest =>
+      match i with
+      | .noIdx => if c.prepHeight == 0 then trailerShapeOk rest irest else 0
+      | .someIdx _ => if c.prepHeight == 0 then 0 else trailerShapeOk rest irest
+termination_by structural cs
+
+/-- The number of circuits with a preprocessed index (`SystemDeserialize::trailer_ranked`). -/
+@[circuit_noinline]
+def rankedCount (idxs : OptIdxList) : Nat :=
+  match idxs with
+  | .nil => 0
+  | .cons .noIdx rest => rankedCount rest
+  | .cons (.someIdx _) rest => rankedCount rest + 1
+termination_by structural idxs
+
+/-- The trailer checks `SystemDeserialize::read_system` makes after `read_opt_idx_n`
+(`trailer_ranked` and the commitment assertion): `trailerShapeOk`, and a present commitment has
+at least one circuit with a preprocessed index. `1` when they pass, `0` otherwise. -/
+@[circuit_noinline]
+def trailerOk (commit : OptCommit) (cs : SysCircuitList) (idxs : OptIdxList) : Nat :=
+  match commit with
+  | .noCommit => trailerShapeOk cs idxs
+  | .someCommit _ => if rankedCount idxs == 0 then 0 else trailerShapeOk cs idxs
+
+/-- The transcript seed limbs of the stage-1 pinning flag: the `u64` `1` under pinning, none
+without (`SystemDeserialize::read_sys_params`). -/
+@[circuit_inline]
+def pinningSeedLimbs (pinning : Nat) : U64List :=
+  if pinning == 1 then
+    .cons { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 } .nil
+  else .nil
+
+/-- Exact `SystemDeserialize::read_sys_params`: seven `u16` parameters, each with its transcript
+limb, then the stage-1 pinning flag, a `u16` that must be `0` or `1` and contributes
+`pinningSeedLimbs` to the seed. -/
 @[circuit_noinline]
 def readSysParams (s : ByteList) : ParseSysParams :=
   let bad : ParseSysParams := { ok := 0, val := dummySysParams, limbs := .nil, rest := .nil }
@@ -2500,21 +2549,24 @@ def readSysParams (s : ByteList) : ParseSysParams :=
   let r4 := readU16Limb r3.rest
   let r5 := readU16Limb r4.rest
   let r6 := readU16Limb r5.rest
-  let ok := r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok
+  let r7 := readU16LE r6.rest
+  let pinOk := if r7.val < 2 then 1 else 0
+  let ok := r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk
   if ok == 0 then bad
   else
     { ok := 1
       val :=
         { logBlowup := r0.val, capHeight := r1.val, logFinalPolyLen := r2.val
           maxLogArity := r3.val, numQueries := r4.val
-          commitPowBits := r5.val, queryPowBits := r6.val }
+          commitPowBits := r5.val, queryPowBits := r6.val, pinning := r7.val }
       limbs :=
         .cons r0.limb (.cons r1.limb (.cons r2.limb (.cons r3.limb
-          (.cons r4.limb (.cons r5.limb (.cons r6.limb .nil))))))
-      rest := r6.rest }
+          (.cons r4.limb (.cons r5.limb (.cons r6.limb (pinningSeedLimbs r7.val)))))))
+      rest := r7.rest }
 
 /-- Exact `SystemDeserialize::read_system` with trailing-byte rejection.
-Checks `proto_ver == 6`, `ext_deg == 3`, `fri_batching == 1`, constructs exact
+Checks the key layout `proto_ver == 7`, `ext_deg == 3`, `fri_batching == 1`, the trailer
+(`trailerOk`), constructs exact
 `seed_head ++ shape_body` transcript limbs, and rejects any trailing bytes. -/
 @[circuit_noinline]
 def readSystem (s : ByteList) : ParseSysKey :=
@@ -2526,7 +2578,7 @@ def readSystem (s : ByteList) : ParseSysKey :=
   let rParams := readSysParams rVk.rest
   let rn := readU16Limb rParams.rest
   let hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
-  if hdrOk == 0 || rProto.val != 6 || rExt.val != 3 || rBatch.val != 1 then bad
+  if hdrOk == 0 || rProto.val != 7 || rExt.val != 3 || rBatch.val != 1 then bad
   else
     let rCircs := readSysCircuitsN rn.rest rn.val
     let rCommit := readOptCommit rCircs.rest
@@ -2540,6 +2592,7 @@ def readSystem (s : ByteList) : ParseSysKey :=
       match rIdxs.rest with
       | .cons _ _ => bad
       | .nil =>
+        if trailerOk rCommit.val rCircs.val rIdxs.val == 0 then bad else
         let l0 := u64Zero
         let l1 : U64Bytes := { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
         let l2 : U64Bytes := { b0 := 2, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
@@ -2966,18 +3019,27 @@ def readBatchMessageVec (s : ByteList) : ParseBatchMessages :=
   if rn.ok == 0 then { ok := 0, val := .nil, rest := .nil }
   else readBatchMessageVecN rn.rest rn.val
 
-/-- Exact `ProofDeserialize::read_batch` with canonicality checks & trailing-byte rejection. -/
+/-- The claimed values at `z₀` that follow the shard proofs under stage-1 pinning (an
+`OpenedRound`); nothing is read without pinning. -/
+@[circuit_inline]
+def readPinnedValues (pinning : Nat) (s : ByteList) : ParseOpenedRound :=
+  if pinning == 1 then readOpenedRound s
+  else { ok := 1, val := .nil, rest := s }
+
+/-- Exact `ProofDeserialize::read_batch` with canonicality checks & trailing-byte rejection.
+`pinning` is the key's stage-1 pinning flag. -/
 @[circuit_noinline]
-def readBatchProof (s : ByteList) : ParseBatchProof :=
+def readBatchProof (pinning : Nat) (s : ByteList) : ParseBatchProof :=
   let bad : ParseBatchProof := { ok := 0, val := dummyBatchProof, rest := .nil }
   let r0 := readShardHeaderVec s;      if r0.ok == 0 then bad else
   let r1 := readBatchMessageVec r0.rest; if r1.ok == 0 then bad else
   let r2 := readShardProofVec r1.rest; if r2.ok == 0 then bad else
-  match r2.rest with
+  let r3 := readPinnedValues pinning r2.rest; if r3.ok == 0 then bad else
+  match r3.rest with
   | .cons _ _ => bad
   | .nil =>
     { ok := 1
-      val := { headers := r0.val, messages := r1.val, proofs := r2.val }
+      val := { headers := r0.val, messages := r1.val, proofs := r2.val, pinned := r3.val }
       rest := .nil }
 
 /-! ### Canonical Binary Wire Serializers (for Round-Trip & Witness Construction) -/
@@ -3092,11 +3154,12 @@ def encodeOptIdxsOnto (ois : OptIdxList) (tail : ByteList) : ByteList :=
     | .someIdx idx => encodeU16LEOnto idx (encodeOptIdxsOnto rest tail)
 termination_by structural ois
 
-/-- Canonical binary encoding of a Protocol `v6` `SysKey` (`proto_ver=6, ext_deg=3, fri_batching=1`). -/
+/-- Canonical binary encoding of a Protocol `v6` `SysKey` in key layout `7` (`proto_ver=7, ext_deg=3,
+fri_batching=1`). -/
 def encodeSystem (vkDigest : DigestBytes) (params : SysParams) (circuits : SysCircuitList)
     (commit : OptCommit) (prepIndices : OptIdxList) : ByteList :=
   let n := sysCircuitListLen circuits
-  encodeU16LEOnto 6
+  encodeU16LEOnto 7
     (encodeU16LEOnto 3
       (encodeU16LEOnto 1
         (digestBytesOnto vkDigest
@@ -3107,10 +3170,11 @@ def encodeSystem (vkDigest : DigestBytes) (params : SysParams) (circuits : SysCi
                   (encodeU16LEOnto params.numQueries
                     (encodeU16LEOnto params.commitPowBits
                       (encodeU16LEOnto params.queryPowBits
-                        (encodeU16LEOnto n
-                          (encodeSysCircuitsOnto circuits
-                            (encodeOptCommitOnto commit
-                              (encodeOptIdxsOnto prepIndices .nil))))))))))))))
+                        (encodeU16LEOnto params.pinning
+                          (encodeU16LEOnto n
+                            (encodeSysCircuitsOnto circuits
+                              (encodeOptCommitOnto commit
+                                (encodeOptIdxsOnto prepIndices .nil)))))))))))))))
 
 def encodeU64ListWithLenOnto (xs : U64List) (tail : ByteList) : ByteList :=
   encodeCountOnto (u64ListLen xs) (u64ListOnto xs tail)
@@ -3288,14 +3352,16 @@ def encodeShardProofsBodyOnto (ps : ShardProofList) (tail : ByteList) : ByteList
                           (encodeShardProofsBodyOnto rest tail)))))))))))
 termination_by structural ps
 
-/-- Canonical binary encoding of a `BatchProof` (`ProofDeserialize::read_batch`). -/
-def encodeBatchProof (b : BatchProof) : ByteList :=
+/-- Canonical binary encoding of a `BatchProof` (`ProofDeserialize::read_batch`) for a key with
+stage-1 pinning flag `pinning`: under pinning the claimed values at `z₀` follow the shard proofs. -/
+def encodeBatchProof (pinning : Nat) (b : BatchProof) : ByteList :=
+  let pins : ByteList := if pinning == 1 then encodeOpenedRoundOnto b.pinned .nil else .nil
   encodeCountOnto (shardHeaderListLen b.headers)
     (encodeHeadersBodyOnto b.headers
       (encodeCountOnto (batchMessageListLen b.messages)
         (encodeMessagesBodyOnto b.messages
           (encodeCountOnto (shardProofListLen b.proofs)
-            (encodeShardProofsBodyOnto b.proofs .nil)))))
+            (encodeShardProofsBodyOnto b.proofs pins)))))
 
 /-! ## Section 5: Pure-Lean Self-Checks (`#guard`) -/
 
@@ -3396,12 +3462,12 @@ private def official2049Digest : Digest32 :=
 #guard blake3HashBytes (seqBytesMod251 2049) == official2049Digest
 
 -- 5. Binary wire round-trip & negative rejection tests (`readSystem`, `readClaims`, `readBatchProof`)
-private def sampleSysBytes : ByteList :=
+private def mkPinTestSysBytes (pinning : Nat) : ByteList :=
   let vk : DigestBytes :=
     { d0 := u64BytesOfU32 11, d1 := u64BytesOfU32 22, d2 := u64BytesOfU32 33, d3 := u64BytesOfU32 44 }
   let params : SysParams :=
     { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
-      numQueries := 1, commitPowBits := 0, queryPowBits := 0 }
+      numQueries := 1, commitPowBits := 0, queryPowBits := 0, pinning := pinning }
   let nodes : SysNodeList :=
     .cons (.var 1 0 0) (.cons (.const (glPrime - 7)) (.cons (.sub 0 1) .nil))
   let circ : SysCircuit :=
@@ -3410,9 +3476,34 @@ private def sampleSysBytes : ByteList :=
       prepHeight := 0, stage2Width := 3 }
   encodeSystem vk params (.cons circ .nil) .noCommit (.cons .noIdx .nil)
 
+private def sampleSysBytes : ByteList := mkPinTestSysBytes 0
+
 #guard (readSystem sampleSysBytes).ok == 1
 #guard (readSystem (.cons 5 (match sampleSysBytes with | .nil => .nil | .cons _ t => t))).ok == 0  -- bad proto_ver
+#guard (readSystem (.cons 6 (match sampleSysBytes with | .nil => .nil | .cons _ t => t))).ok == 0  -- v6 key layout
 #guard (readSystem (byteListAppend sampleSysBytes (.cons 0 .nil))).ok == 0                          -- trailing byte
+
+-- Stage-1 pinning flag: `0` or `1` only; under pinning the seed carries one more limb, `1`
+#guard (readSystem (mkPinTestSysBytes 1)).ok == 1
+#guard (readSystem (mkPinTestSysBytes 1)).val.params.pinning == 1
+#guard (readSystem (mkPinTestSysBytes 2)).ok == 0
+#guard u64ListLen (readSystem (mkPinTestSysBytes 1)).val.transcriptLimbs ==
+  u64ListLen (readSystem sampleSysBytes).val.transcriptLimbs + 1
+#guard (readSysParams (encodeU16LEOnto 1 (encodeU16LEOnto 0 (encodeU16LEOnto 0 (encodeU16LEOnto 1
+  (encodeU16LEOnto 1 (encodeU16LEOnto 0 (encodeU16LEOnto 0 (encodeU16LEOnto 1 .nil))))))))).limbs ==
+  .cons (u64BytesOfU32 1) (.cons u64Zero (.cons u64Zero (.cons (u64BytesOfU32 1) (.cons (u64BytesOfU32 1)
+    (.cons u64Zero (.cons u64Zero (.cons (u64BytesOfU32 1) .nil)))))))
+
+-- Pinned values trail the shard proofs exactly when the key is pinned
+private def samplePinnedBatch : BatchProof :=
+  { headers := .nil, messages := .nil, proofs := .nil
+    pinned := .cons (.cons (.cons { c0 := 5, c1 := 6, c2 := glPrime - 1 } .nil) .nil) .nil }
+
+#guard (readBatchProof 1 (encodeBatchProof 1 samplePinnedBatch)).ok == 1
+#guard (readBatchProof 1 (encodeBatchProof 1 samplePinnedBatch)).val == samplePinnedBatch
+#guard (readBatchProof 0 (encodeBatchProof 1 samplePinnedBatch)).ok == 0  -- trailing pinned values
+#guard (readBatchProof 1 (encodeBatchProof 0 samplePinnedBatch)).ok == 0  -- missing pinned values
+#guard (readBatchProof 0 (encodeBatchProof 0 { samplePinnedBatch with pinned := .nil })).ok == 1
 
 -- Structural preprocessed invariants (`prepWidth == 0 <=> prepHeight == 0`, power-of-two `prepHeight`,
 -- and `NoCommit => NoIdx`)
@@ -3421,7 +3512,7 @@ private def mkPrepTestSysBytes (pw ph : Nat) (oc : OptCommit) (oi : OptIdx) : By
     { d0 := u64BytesOfU32 11, d1 := u64BytesOfU32 22, d2 := u64BytesOfU32 33, d3 := u64BytesOfU32 44 }
   let params : SysParams :=
     { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
-      numQueries := 1, commitPowBits := 0, queryPowBits := 0 }
+      numQueries := 1, commitPowBits := 0, queryPowBits := 0, pinning := 0 }
   let nodes : SysNodeList :=
     .cons (.var 1 0 0) (.cons (.const (glPrime - 7)) (.cons (.sub 0 1) .nil))
   let circ : SysCircuit :=
@@ -3438,6 +3529,10 @@ private def samplePrepCap : DigestBytesList :=
 #guard (readSystem (mkPrepTestSysBytes 1 3 (.someCommit samplePrepCap) (.someIdx 0))).ok == 0 -- non-pow2 prepHeight
 #guard (readSystem (mkPrepTestSysBytes 1 4 .noCommit (.someIdx 0))).ok == 0               -- SomeIdx without commit
 #guard (readSystem (mkPrepTestSysBytes 1 4 (.someCommit samplePrepCap) (.someIdx 0))).ok == 1 -- valid preprocessed key
+-- The trailer (`trailerOk`): a commitment with no circuit that has a fixed trace, and a fixed trace
+-- without a preprocessed index
+#guard (readSystem (mkPrepTestSysBytes 0 0 (.someCommit samplePrepCap) .noIdx)).ok == 0
+#guard (readSystem (mkPrepTestSysBytes 1 4 (.someCommit samplePrepCap) .noIdx)).ok == 0
 
 private def sampleClaimsBytes : ByteList :=
   encodeClaims (.cons (.cons (u64BytesOfNat 42) (.cons (u64BytesOfNat (glPrime - 1)) .nil)) .nil)

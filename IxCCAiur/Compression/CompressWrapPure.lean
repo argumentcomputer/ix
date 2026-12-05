@@ -89,6 +89,16 @@ structure BatchFsOut where
   input : ByteList
   deriving BEq, DecidableEq, Repr
 
+/-- The batch challenges: the pinning point `z₀` (zero without pinning), `β` (`lch`), `γ`
+(`fch`) and the transcript every shard forks from. -/
+structure BatchChOut where
+  ok : Nat
+  z0 : ExtGl
+  lch : ExtGl
+  fch : ExtGl
+  input : ByteList
+  deriving BEq, DecidableEq, Repr
+
 structure ShardFsOut where
   ok : Nat
   alpha : ExtGl
@@ -602,11 +612,14 @@ def mmcsVerifyMulti (cap : DigestBytesList) (rows : U64List3) (lhs : NatList)
 
 /-! ## Section 3: Exact Protocol `v6` PCS (DEEP + Multi-Arity FRI `log_arity ∈ {1,2,3}` + PoW + Horner) -/
 
+/-- A height, its remaining opening weights, and the reduced openings at `ζ`, at `ζ·g` and,
+under stage-1 pinning, at `z₀` (`Pcs::Bucket`). -/
 structure Bucket where
   height : Nat
   openWs : ExtGlList
   ro0 : ExtGl
   ro1 : ExtGl
+  ro2 : ExtGl
   deriving BEq, DecidableEq, Repr
 
 inductive BucketList where
@@ -857,35 +870,38 @@ def roundMaxWidth (round : OpenedRound) (acc : Nat) : Nat :=
     | .cons row0 _ => roundMaxWidth rest (max2Nat acc (extGlListLen row0))
 termination_by structural round
 
+/-- The (matrix, point) openings at height `targetH` (`Pcs::openings_at_height`): per active
+circuit, stage 1 at `ζ`, `ζ·g` (and `z₀` under pinning), stage 2 at `ζ`, `ζ·g`, the quotient at
+`ζ`, and a fixed trace at `ζ`, `ζ·g` (and `z₀`). -/
 @[circuit_noinline]
 def openingsAtHeight (targetH logBlowup : Nat) (logDegrees : NatList)
-    (prepOpt : PreprocessedOpt) (prepIndices : OptIdxList) : Nat :=
+    (prepOpt : PreprocessedOpt) (prepIndices : OptIdxList) (pinning : Nat) : Nat :=
   match logDegrees with
   | .nil => 0
   | .cons ld ldRest =>
     match prepIndices with
     | .nil => 0
     | .cons pi piRest =>
-      let rest := openingsAtHeight targetH logBlowup ldRest prepOpt piRest
+      let rest := openingsAtHeight targetH logBlowup ldRest prepOpt piRest pinning
       if ld + logBlowup == targetH then
         let pAdd := match prepOpt with
           | .noPreprocessed => 0
           | .somePreprocessed _ =>
             match pi with
             | .noIdx => 0
-            | .someIdx _ => 2
-        5 + pAdd + rest
+            | .someIdx _ => 2 + pinning
+        5 + pinning + pAdd + rest
       else rest
 termination_by structural logDegrees
 
 @[circuit_noinline]
 def maxOpeningsAcrossHeights (hs : NatList) (logBlowup : Nat) (logDegrees : NatList)
-    (prepOpt : PreprocessedOpt) (prepIndices : OptIdxList) (acc : Nat) : Nat :=
+    (prepOpt : PreprocessedOpt) (prepIndices : OptIdxList) (pinning acc : Nat) : Nat :=
   match hs with
   | .nil => acc
   | .cons h rest =>
-    let c := openingsAtHeight h logBlowup logDegrees prepOpt prepIndices
-    maxOpeningsAcrossHeights rest logBlowup logDegrees prepOpt prepIndices (max2Nat acc c)
+    let c := openingsAtHeight h logBlowup logDegrees prepOpt prepIndices pinning
+    maxOpeningsAcrossHeights rest logBlowup logDegrees prepOpt prepIndices pinning (max2Nat acc c)
 termination_by structural hs
 
 @[circuit_noinline]
@@ -980,6 +996,37 @@ def roFold2pt (px : U64List) (pz0 pz1 colWs : ExtGlList) : ExtPair :=
           let v := glValBytes lane
           { e0 := extAdd (extMul w { c0 := glSub z0.c0 v, c1 := z0.c1, c2 := z0.c2 }) s.e0
             e1 := extAdd (extMul w { c0 := glSub z1.c0 v, c1 := z1.c1, c2 := z1.c2 }) s.e1 }
+termination_by structural px
+
+structure ExtTriple3 where
+  e0 : ExtGl
+  e1 : ExtGl
+  e2 : ExtGl
+  deriving BEq, DecidableEq, Repr
+
+/-- Column-batched reduced openings of one matrix opened at three points (`Pcs::ro_fold_3pt`). -/
+@[circuit_noinline]
+def roFold3pt (px : U64List) (pz0 pz1 pz2 colWs : ExtGlList) : ExtTriple3 :=
+  match px with
+  | .nil => { e0 := extZero, e1 := extZero, e2 := extZero }
+  | .cons lane pxr =>
+    match pz0 with
+    | .nil => { e0 := extZero, e1 := extZero, e2 := extZero }
+    | .cons z0 r0 =>
+      match pz1 with
+      | .nil => { e0 := extZero, e1 := extZero, e2 := extZero }
+      | .cons z1 r1 =>
+        match pz2 with
+        | .nil => { e0 := extZero, e1 := extZero, e2 := extZero }
+        | .cons z2 r2 =>
+          match colWs with
+          | .nil => { e0 := extZero, e1 := extZero, e2 := extZero }
+          | .cons w wr =>
+            let s := roFold3pt pxr r0 r1 r2 wr
+            let v := glValBytes lane
+            { e0 := extAdd (extMul w { c0 := glSub z0.c0 v, c1 := z0.c1, c2 := z0.c2 }) s.e0
+              e1 := extAdd (extMul w { c0 := glSub z1.c0 v, c1 := z1.c1, c2 := z1.c2 }) s.e1
+              e2 := extAdd (extMul w { c0 := glSub z2.c0 v, c1 := z2.c1, c2 := z2.c2 }) s.e2 }
 termination_by structural px
 
 @[circuit_noinline]
@@ -1086,7 +1133,7 @@ def buildInitBuckets (hs : NatList) (openWs : ExtGlList) : BucketList :=
   match hs with
   | .nil => .nil
   | .cons h rest =>
-    .cons { height := h, openWs := openWs, ro0 := extZero, ro1 := extZero }
+    .cons { height := h, openWs := openWs, ro0 := extZero, ro1 := extZero, ro2 := extZero }
       (buildInitBuckets rest openWs)
 termination_by structural hs
 
@@ -1121,7 +1168,8 @@ def bucketUpdate2pt (buckets : BucketList) (lh : Nat) (px : U64List)
               { height := b.height
                 openWs := ow2
                 ro0 := extAdd b.ro0 (extMul w0 folded.e0)
-                ro1 := extAdd b.ro1 (extMul w1 folded.e1) }
+                ro1 := extAdd b.ro1 (extMul w1 folded.e1)
+                ro2 := b.ro2 }
             { ok := 1, buckets := .cons b' rest }
     else
       let r := bucketUpdate2pt rest lh px pz0 pz1 colWs
@@ -1145,18 +1193,49 @@ def bucketUpdate1pt (buckets : BucketList) (lh : Nat) (px : U64List)
             { height := b.height
               openWs := ow1
               ro0 := extAdd b.ro0 (extMul w0 s0)
-              ro1 := b.ro1 }
+              ro1 := b.ro1
+              ro2 := b.ro2 }
           { ok := 1, buckets := .cons b' rest }
     else
       let r := bucketUpdate1pt rest lh px pz0 colWs
       { ok := r.ok, buckets := .cons b r.buckets }
 termination_by structural buckets
 
+/-- A matrix opened at `ζ`, `ζ·g` and `z₀`: three consecutive opening weights of its height
+(`Pcs::bucket_update_3pt`). -/
+@[circuit_noinline]
+def bucketUpdate3pt (buckets : BucketList) (lh : Nat) (px : U64List)
+    (pz0 pz1 pz2 colWs : ExtGlList) : OpenBatchOut :=
+  match buckets with
+  | .nil => { ok := 0, buckets := .nil }
+  | .cons b rest =>
+    if b.height == lh then
+      match b.openWs with
+      | .cons w0 (.cons w1 (.cons w2 ow3)) =>
+        if u64ListLen px != extGlListLen pz0 || u64ListLen px != extGlListLen pz1 ||
+            u64ListLen px != extGlListLen pz2 then
+          { ok := 0, buckets := .nil }
+        else
+          let folded := roFold3pt px pz0 pz1 pz2 colWs
+          let b' : Bucket :=
+            { height := b.height
+              openWs := ow3
+              ro0 := extAdd b.ro0 (extMul w0 folded.e0)
+              ro1 := extAdd b.ro1 (extMul w1 folded.e1)
+              ro2 := extAdd b.ro2 (extMul w2 folded.e2) }
+          { ok := 1, buckets := .cons b' rest }
+      | _ => { ok := 0, buckets := .nil }
+    else
+      let r := bucketUpdate3pt rest lh px pz0 pz1 pz2 colWs
+      { ok := r.ok, buckets := .cons b r.buckets }
+termination_by structural buckets
+
 /-- Exact `Pcs::finalize_buckets`: computes DEEP quotients over Goldilocks `ExtGl`
-with `x = 7 · g_h^(rev bits_h)` and enforces `h == logBlowup → ro == 0`. -/
+with `x = 7 · g_h^(rev bits_h)` and enforces `h == logBlowup → ro == 0`. Under stage-1 pinning
+(`pinning = 1`) the openings at `z₀` add their quotient by `z₀ - x`. -/
 @[circuit_noinline]
 def finalizeBuckets (buckets : BucketList) (infos : HeightInfoList) (curBits : BitList)
-    (prevH logBlowup : Nat) (zeta : ExtGl) : FinalizeBucketsOut :=
+    (prevH logBlowup : Nat) (zeta : ExtGl) (pinning : Nat) (z0 : ExtGl) : FinalizeBucketsOut :=
   match buckets with
   | .nil =>
     match infos with
@@ -1170,13 +1249,16 @@ def finalizeBuckets (buckets : BucketList) (infos : HeightInfoList) (curBits : B
       let x := glMul glCosetShift (glExpByBits info.genH (bitListRevOnto bitsH .nil))
       let d0 := extSub zeta (extOfBase x)
       let d1 := extSub info.zetaNext (extOfBase x)
-      if extIsZero d0 == 1 || extIsZero d1 == 1 then { ok := 0, rollBuckets := .nil }
+      let d2 := extSub z0 (extOfBase x)
+      if extIsZero d0 == 1 || extIsZero d1 == 1 || (pinning == 1 && extIsZero d2 == 1) then
+        { ok := 0, rollBuckets := .nil }
       else
         let q0 := extInvDirect d0
         let q1 := extInvDirect d1
-        let ro := extAdd (extMul q0 b.ro0) (extMul q1 b.ro1)
+        let ro01 := extAdd (extMul q0 b.ro0) (extMul q1 b.ro1)
+        let ro := if pinning == 1 then extAdd ro01 (extMul (extInvDirect d2) b.ro2) else ro01
         let zeroOk := if b.height == logBlowup then extIsZero ro else 1
-        let tail := finalizeBuckets brest irest bitsH b.height logBlowup zeta
+        let tail := finalizeBuckets brest irest bitsH b.height logBlowup zeta pinning z0
         { ok := if zeroOk == 1 && tail.ok == 1 then 1 else 0
           rollBuckets := .cons { height := b.height, ro := ro } tail.rollBuckets }
 termination_by structural buckets
@@ -1197,6 +1279,27 @@ def openBatch2pt (buckets : BucketList) (logBlowup : Nat) (logDegrees : NatList)
         let r := bucketUpdate2pt buckets (ld + logBlowup) px pz0 pz1 colWs
         if r.ok == 0 then { ok := 0, buckets := .nil }
         else openBatch2pt r.buckets logBlowup ldRest brRest opRest colWs
+      | _ => { ok := 0, buckets := .nil }
+    | _, _ => { ok := 0, buckets := .nil }
+termination_by structural logDegrees
+
+/-- Every matrix of a round opened at `ζ`, `ζ·g` and `z₀` (`Pcs::open_batch_3pt`). -/
+@[circuit_noinline]
+def openBatch3pt (buckets : BucketList) (logBlowup : Nat) (logDegrees : NatList)
+    (baseRows : U64ListList) (opened : OpenedRound) (colWs : ExtGlList) : OpenBatchOut :=
+  match logDegrees with
+  | .nil =>
+    match baseRows, opened with
+    | .nil, .nil => { ok := 1, buckets := buckets }
+    | _, _ => { ok := 0, buckets := .nil }
+  | .cons ld ldRest =>
+    match baseRows, opened with
+    | .cons px brRest, .cons mat opRest =>
+      match mat with
+      | .cons pz0 (.cons pz1 (.cons pz2 .nil)) =>
+        let r := bucketUpdate3pt buckets (ld + logBlowup) px pz0 pz1 pz2 colWs
+        if r.ok == 0 then { ok := 0, buckets := .nil }
+        else openBatch3pt r.buckets logBlowup ldRest brRest opRest colWs
       | _ => { ok := 0, buckets := .nil }
     | _, _ => { ok := 0, buckets := .nil }
 termination_by structural logDegrees
@@ -1248,14 +1351,43 @@ def openPrep (buckets : BucketList) (logBlowup : Nat) (logDegrees : NatList)
         | _, _ => { ok := 0, buckets := .nil }
 termination_by structural logDegrees
 
+/-- The fixed matrices opened at `ζ`, `ζ·g` and `z₀` (`Pcs::open_prep_3pt`). -/
+@[circuit_noinline]
+def openPrep3pt (buckets : BucketList) (logBlowup : Nat) (logDegrees : NatList)
+    (prepIndices : OptIdxList) (baseRows : U64ListList) (prepRound : OpenedRound)
+    (colWs : ExtGlList) : OpenBatchOut :=
+  match logDegrees with
+  | .nil =>
+    match prepIndices, baseRows, prepRound with
+    | .nil, .nil, .nil => { ok := 1, buckets := buckets }
+    | _, _, _ => { ok := 0, buckets := .nil }
+  | .cons ld ldRest =>
+    match prepIndices with
+    | .nil => { ok := 0, buckets := .nil }
+    | .cons pi piRest =>
+      match pi with
+      | .noIdx => openPrep3pt buckets logBlowup ldRest piRest baseRows prepRound colWs
+      | .someIdx _ =>
+        match baseRows, prepRound with
+        | .cons px brRest, .cons mat prRest =>
+          match mat with
+          | .cons pz0 (.cons pz1 (.cons pz2 .nil)) =>
+            let r := bucketUpdate3pt buckets (ld + logBlowup) px pz0 pz1 pz2 colWs
+            if r.ok == 0 then { ok := 0, buckets := .nil }
+            else openPrep3pt r.buckets logBlowup ldRest piRest brRest prRest colWs
+          | _ => { ok := 0, buckets := .nil }
+        | _, _ => { ok := 0, buckets := .nil }
+termination_by structural logDegrees
+
 @[circuit_inline]
 def openPrepBatch (buckets : BucketList) (rowsP : U64ListList) (prepOpt : PreprocessedOpt)
     (prepIndices : OptIdxList) (logDegrees : NatList) (logBlowup : Nat)
-    (colWs : ExtGlList) : OpenBatchOut :=
+    (colWs : ExtGlList) (pinning : Nat) : OpenBatchOut :=
   match prepOpt with
   | .noPreprocessed => { ok := 1, buckets := buckets }
   | .somePreprocessed prepRound =>
-    openPrep buckets logBlowup logDegrees prepIndices rowsP prepRound colWs
+    if pinning == 1 then openPrep3pt buckets logBlowup logDegrees prepIndices rowsP prepRound colWs
+    else openPrep buckets logBlowup logDegrees prepIndices rowsP prepRound colWs
 
 @[circuit_noinline]
 def heightsAll (logDegrees : NatList) (logBlowup : Nat) : NatList :=
@@ -1412,18 +1544,19 @@ def verifyOneQuery (idxBits : BitList) (rowsS1 rowsS2 rowsQ rowsP : U64ListList)
     (heightInfos : HeightInfoList) (colWs : ExtGlList)
     (stage1 stage2 qOpened : OpenedRound) (prepOpt : PreprocessedOpt)
     (prepIndices : OptIdxList) (logDegrees : NatList) (zeta : ExtGl)
-    (logBlowup logGmax logFinal maxLogArity : Nat) (betas finalPoly : ExtGlList) :
-    VerifyQueryOut :=
+    (logBlowup logGmax logFinal maxLogArity : Nat) (betas finalPoly : ExtGlList)
+    (pinning : Nat) (z0 : ExtGl) : VerifyQueryOut :=
   let bad : VerifyQueryOut := { ok := 0, folded := extZero, remBits := .nil, rows := .nil }
-  let b1 := openBatch2pt initBuckets logBlowup logDegrees rowsS1 stage1 colWs
+  let b1 := if pinning == 1 then openBatch3pt initBuckets logBlowup logDegrees rowsS1 stage1 colWs
+    else openBatch2pt initBuckets logBlowup logDegrees rowsS1 stage1 colWs
   if b1.ok == 0 then bad else
   let b2 := openBatch2pt b1.buckets logBlowup logDegrees rowsS2 stage2 colWs
   if b2.ok == 0 then bad else
   let b3 := openQuotient b2.buckets logBlowup logDegrees rowsQ qOpened colWs
   if b3.ok == 0 then bad else
-  let b4 := openPrepBatch b3.buckets rowsP prepOpt prepIndices logDegrees logBlowup colWs
+  let b4 := openPrepBatch b3.buckets rowsP prepOpt prepIndices logDegrees logBlowup colWs pinning
   if b4.ok == 0 then bad else
-  let fin := finalizeBuckets b4.buckets heightInfos idxBits logGmax logBlowup zeta
+  let fin := finalizeBuckets b4.buckets heightInfos idxBits logGmax logBlowup zeta pinning z0
   if fin.ok == 0 then bad else
   match fin.rollBuckets with
   | .nil => bad
@@ -1454,8 +1587,8 @@ def queryLoop (indices : BitListList) (s1rows s2rows qrows prows : U64List3)
     (heightInfos : HeightInfoList) (colWs : ExtGlList)
     (stage1 stage2 qOpened : OpenedRound) (prepOpt : PreprocessedOpt)
     (prepIndices : OptIdxList) (logDegrees : NatList) (zeta : ExtGl)
-    (logBlowup logGmax logFinal maxLogArity : Nat) (betas finalPoly : ExtGlList) :
-    QueryLoopOut :=
+    (logBlowup logGmax logFinal maxLogArity : Nat) (betas finalPoly : ExtGlList)
+    (pinning : Nat) (z0 : ExtGl) : QueryLoopOut :=
   match indices with
   | .nil =>
     match s1rows, s2rows, qrows, prows with
@@ -1477,12 +1610,12 @@ def queryLoop (indices : BitListList) (s1rows s2rows qrows prows : U64List3)
         else
           let qOut := verifyOneQuery idxBits rS1 rS2 rQ ps.row peeled.qSibs arities initBuckets
             heightInfos colWs stage1 stage2 qOpened prepOpt prepIndices logDegrees zeta
-            logBlowup logGmax logFinal maxLogArity betas finalPoly
+            logBlowup logGmax logFinal maxLogArity betas finalPoly pinning z0
           if qOut.ok == 0 then { ok := 0, allRows := .nil }
           else
             let tail := queryLoop irest s1rest s2rest qrest ps.rest peeled.rem arities initBuckets
               heightInfos colWs stage1 stage2 qOpened prepOpt prepIndices logDegrees zeta
-              logBlowup logGmax logFinal maxLogArity betas finalPoly
+              logBlowup logGmax logFinal maxLogArity betas finalPoly pinning z0
             { ok := tail.ok, allRows := .cons qOut.rows tail.allRows }
     | _, _, _ => { ok := 0, allRows := .nil }
 termination_by structural indices
@@ -1545,13 +1678,17 @@ def pow2NatExact : Nat → Nat
   | k + 1 => 2 * pow2NatExact k
 termination_by structural k => k
 
-/-- Exact `Pcs::pcs_fri_verify` generalized to `maxLogArity ∈ {1, 2, 3}` and arbitrary `logFinalPolyLen`. -/
+/-- Exact `Pcs::pcs_fri_verify` generalized to `maxLogArity ∈ {1, 2, 3}` and arbitrary `logFinalPolyLen`.
+Under stage-1 pinning (`pinning = 1`) every matrix of `stage1` and of the fixed round carries its
+values at `z₀` as a third row (`pinnedOpenings`): they are observed with the other opened values,
+counted in the opening weights and reduced at `z₀`. -/
 @[circuit_noinline]
 def pcsFriVerify (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound)
     (prepOpt : PreprocessedOpt) (opening : FriProof)
     (s1c s2c qc prepCommit : DigestBytesList) (prepIndices : OptIdxList)
     (logDegrees : NatList) (zeta : ExtGl)
-    (logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits : Nat) : Nat :=
+    (logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits : Nat)
+    (pinning : Nat) (z0 : ExtGl) : Nat :=
   let numRounds := merkleCapListLen opening.commitPhaseCommits
   let prepCnt := match prepOpt with | .noPreprocessed => 0 | .somePreprocessed _ => 1
   if u64ListLen opening.commitPowWitnesses != numRounds then 0
@@ -1568,7 +1705,7 @@ def pcsFriVerify (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound
     let maxW := match prepOpt with
       | .noPreprocessed => maxW2
       | .somePreprocessed pr => roundMaxWidth pr maxW2
-    let maxOpen := maxOpeningsAcrossHeights distinctHs logBlowup logDegrees prepOpt prepIndices 0
+    let maxOpen := maxOpeningsAcrossHeights distinctHs logBlowup logDegrees prepOpt prepIndices pinning 0
     let kCol := tensorNumChallenges maxW
     let kOpen := tensorNumChallenges maxOpen
     let colRes := sampleExtN { input := inp0, output := .nil } kCol
@@ -1619,6 +1756,7 @@ def pcsFriVerify (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound
             let qLoop := queryLoop indices boS1.openedValues boS2.openedValues boQ.openedValues pCheck.rows
               stepSibs arities initBuckets heightInfos colWeights stage1 stage2 qOpened prepOpt
               prepIndices logDegrees zeta logBlowup logGmax logFinal maxLogArity betaRes.vals opening.finalPoly
+              pinning z0
             if qLoop.ok == 0 then 0
             else verifyCommitMulti opening.commitPhaseOpenings opening.commitPhaseCommits qLoop.allRows
               indices logGmax maxLogArity
@@ -2237,11 +2375,341 @@ def checkSecurityFloor (p : SysParams) : Nat :=
       if johnsonMillibits * p.numQueries + 1000 * p.queryPowBits < 128000 then 0
       else 1
 
+/-- A batch of several shards under a key without stage-1 pinning needs `128` unique-decoding
+query bits, `udMillibits(logBlowup) * numQueries + 1000 * queryPowBits ≥ 128000`
+(`stark_key::security::check_unpinned_batch`, `StarkVerifier::assert_unpinned_shards`); a
+pinned key passes. -/
+@[circuit_noinline]
+def checkPinningRule (p : SysParams) : Nat :=
+  if p.pinning == 1 then 1
+  else
+    let udMillibits :=
+      if p.logBlowup == 1 then 415
+      else if p.logBlowup == 2 then 678
+      else if p.logBlowup == 3 then 830
+      else 912
+    if udMillibits * p.numQueries + 1000 * p.queryPowBits < 128000 then 0 else 1
+
+/-! ### Stage-1 Pinning (`StarkVerifier::{pins_ok, split_pins, pinning_point_ok}`, `Pcs::append_pin_rows`) -/
+
+/-- Goldilocks `7⁻¹ = 2635249152773512046`, the inverse of the coset shift. -/
+@[circuit_inline]
+def glCosetShiftInv : Nat :=
+  glOfU32Pair 1840700270 613566756
+
+/-- The number of values claimed at `z₀` for an active circuit: its fixed width if it has a
+fixed trace, then its main width (`StarkVerifier::pinned_width`). -/
+@[circuit_inline]
+def pinnedWidth (circ : SysCircuit) (prep : OptIdx) : Nat :=
+  match prep with
+  | .noIdx => circ.mainWidth
+  | .someIdx _ => circ.prepWidth + circ.mainWidth
+
+/-- One shard's claimed values at `z₀` have one row per active circuit, in active order, of
+`pinnedWidth` values (`StarkVerifier::shard_pins_ok`). -/
+@[circuit_noinline]
+def shardPinsOk (circuits : SysCircuitList) (prepIndices : OptIdxList) (active : NatList)
+    (pins : ExtGlListList) : Nat :=
+  match circuits with
+  | .nil => match pins with | .nil => 1 | .cons _ _ => 0
+  | .cons circ crest =>
+    match prepIndices, active with
+    | .cons prep prest, .cons b arest =>
+      if b == 0 then shardPinsOk crest prest arest pins
+      else
+        match pins with
+        | .nil => 0
+        | .cons row rows =>
+          if extGlListLen row != pinnedWidth circ prep then 0
+          else shardPinsOk crest prest arest rows
+    | _, _ => 0
+termination_by structural circuits
+
+/-- The claimed values at `z₀` have one entry per shard with the layout its header fixes
+(`StarkVerifier::pins_ok`). -/
+@[circuit_noinline]
+def pinsOk (circuits : SysCircuitList) (prepIndices : OptIdxList) (headers : ShardHeaderList)
+    (pinned : OpenedRound) : Nat :=
+  match headers with
+  | .nil => match pinned with | .nil => 1 | .cons _ _ => 0
+  | .cons h hrest =>
+    match pinned with
+    | .nil => 0
+    | .cons pins prest =>
+      if shardPinsOk circuits prepIndices h.active pins == 0 then 0
+      else pinsOk circuits prepIndices hrest prest
+termination_by structural headers
+
+/-- Exact `Transcript::pinned_fiat_shamir`: the preamble as in `batchFiatShamir`, then `z₀` is
+squeezed and not absorbed back, then every claimed value at `z₀` is absorbed, then `β` and `γ`.
+With nothing to absorb, `β` continues the squeeze that drew `z₀`. -/
+@[circuit_noinline]
+def pinnedFiatShamir (tlimbs : U64List) (prep : DigestBytesList)
+    (headers : ShardHeaderList) (messages : BatchMessageList) (pinned : OpenedRound) : BatchChOut :=
+  let bad : BatchChOut := { ok := 0, z0 := extZero, lch := extZero, fch := extZero, input := .nil }
+  let inp0 := messagesOnto messages .nil
+  let inp1 := headersOnto headers inp0
+  let inp2 := countOnto (shardHeaderListLen headers) inp1
+  let inp3 := capOnto prep inp2
+  let inp4 := u64ListOnto tlimbs inp3
+  let inp5 := v6SeedTagOnto inp4
+  let sz := chSampleExt { input := inp5, output := .nil }
+  if sz.ok == 0 then bad
+  else
+    let pins := roundOnto pinned .nil
+    let st : ChallengerState := match pins with
+      | .nil => sz.state
+      | .cons _ _ => { input := byteListAppend sz.state.input pins, output := .nil }
+    let sl := chSampleExt st
+    if sl.ok == 0 then bad
+    else
+      let inp6 := byteListAppend sl.state.input
+        (u64BytesOnto sl.r0 (u64BytesOnto sl.r1 (u64BytesOnto sl.r2 .nil)))
+      let sf := chSampleExt { input := inp6, output := .nil }
+      if sf.ok == 0 then bad
+      else
+        let inp7 := byteListAppend sf.state.input
+          (u64BytesOnto sf.r0 (u64BytesOnto sf.r1 (u64BytesOnto sf.r2 .nil)))
+        { ok := 1, z0 := sz.val, lch := sl.val, fch := sf.val, input := inp7 }
+
+/-- The batch challenges (`StarkVerifier::batch_challenges`): under stage-1 pinning the claimed
+values at `z₀` must have the layout the headers fix (`pinsOk`) and the transcript is
+`pinnedFiatShamir`; without pinning there are no claimed values, `z₀` is zero and the transcript
+is `batchFiatShamir`. -/
+@[circuit_noinline]
+def batchChallenges (sys : SysKey) (headers : ShardHeaderList) (messages : BatchMessageList)
+    (pinned : OpenedRound) : BatchChOut :=
+  let bad : BatchChOut := { ok := 0, z0 := extZero, lch := extZero, fch := extZero, input := .nil }
+  let prepCap := optCommitCap sys.prepCommit
+  if sys.params.pinning == 1 then
+    if pinsOk sys.circuits sys.prepIndices headers pinned == 0 then bad
+    else pinnedFiatShamir sys.transcriptLimbs prepCap headers messages pinned
+  else
+    match pinned with
+    | .cons _ _ => bad
+    | .nil =>
+      let bfs := batchFiatShamir sys.transcriptLimbs prepCap headers messages
+      { ok := bfs.ok, z0 := extZero, lch := bfs.lch, fch := bfs.fch, input := bfs.input }
+
+/-- `z₀` is off every height (`StarkVerifier::pinning_heights_ok`): for every distinct log trace
+height `k` in `lds`, outside the trace domain (`z₀^(2^k) ≠ 1`) and outside the committed coset of
+`2^(k + logBlowup)` points with shift `7` (`(z₀/7)^(2^(k + logBlowup)) ≠ 1`). -/
+@[circuit_noinline]
+def pinningHeightsOk (z0 : ExtGl) (lds : NatList) (logBlowup : Nat) : Nat :=
+  match lds with
+  | .nil => 1
+  | .cons k rest =>
+    if extEq (extExpPow2 z0 k) extOne == 1 then 0
+    else if extEq (extExpPow2 (extScale z0 glCosetShiftInv) (k + logBlowup)) extOne == 1 then 0
+    else pinningHeightsOk z0 rest logBlowup
+termination_by structural lds
+
+/-- `z₀` is usable for a shard (`StarkVerifier::pinning_point_ok`, `pinningPointOk`): nonzero and
+off every trace domain and committed coset of its heights. -/
+@[circuit_noinline]
+def pinningPointOk (z0 : ExtGl) (logDegrees : NatList) (logBlowup : Nat) : Nat :=
+  if extIsZero z0 == 1 then 0
+  else pinningHeightsOk z0 (collectHeightsDesc logDegrees 0 .nil) logBlowup
+
+@[circuit_noinline]
+def extGlListDrop (n : Nat) (xs : ExtGlList) : ExtGlList :=
+  match n with
+  | 0 => xs
+  | n' + 1 =>
+    match xs with
+    | .nil => .nil
+    | .cons _ rest => extGlListDrop n' rest
+termination_by structural n
+
+structure SplitPinsOut where
+  ok : Nat
+  mains : ExtGlListList
+  fixeds : ExtGlListList
+  deriving BEq, DecidableEq, Repr
+
+/-- The values at `z₀` of the main matrices (one row per active circuit) and of the fixed
+matrices (one row per active circuit with a fixed trace), split off the claimed rows
+`fixed ‖ main` (`StarkVerifier::split_pins`). -/
+@[circuit_noinline]
+def splitPins (acirc : SysCircuitList) (aprep : OptIdxList) (pins : ExtGlListList) : SplitPinsOut :=
+  match acirc with
+  | .nil => { ok := 1, mains := .nil, fixeds := .nil }
+  | .cons circ crest =>
+    match aprep, pins with
+    | .cons prep prest, .cons row rows =>
+      let t := splitPins crest prest rows
+      match prep with
+      | .noIdx => { ok := t.ok, mains := .cons row t.mains, fixeds := t.fixeds }
+      | .someIdx _ =>
+        { ok := t.ok
+          mains := .cons (extGlListDrop circ.prepWidth row) t.mains
+          fixeds := .cons (takeExtList row circ.prepWidth) t.fixeds }
+    | _, _ => { ok := 0, mains := .nil, fixeds := .nil }
+termination_by structural acirc
+
+structure PinRowsOut where
+  ok : Nat
+  round : OpenedRound
+  deriving BEq, DecidableEq, Repr
+
+/-- Each matrix of `round` (opened at `ζ` and `ζ·g`) with its values at `z₀` as a third row, in
+matrix order (`Pcs::append_pin_rows`). -/
+@[circuit_noinline]
+def appendPinRows (round : OpenedRound) (pins : ExtGlListList) : PinRowsOut :=
+  match round with
+  | .nil => match pins with | .nil => { ok := 1, round := .nil } | .cons _ _ => { ok := 0, round := .nil }
+  | .cons mat rest =>
+    match pins, mat with
+    | .cons pin pinsRest, .cons r0 (.cons r1 .nil) =>
+      let t := appendPinRows rest pinsRest
+      { ok := t.ok, round := .cons (.cons r0 (.cons r1 (.cons pin .nil))) t.round }
+    | _, _ => { ok := 0, round := .nil }
+termination_by structural round
+
+structure PinnedOpeningsOut where
+  ok : Nat
+  stage1 : OpenedRound
+  prepOpt : PreprocessedOpt
+  deriving BEq, DecidableEq, Repr
+
+/-- The stage-1 and fixed rounds the PCS opens (`StarkVerifier::verify_shard` before
+`Pcs::pcs_fri_verify`): unchanged without pinning; under pinning `z₀` must be usable
+(`pinningPointOk`) and every active main and fixed matrix carries its claimed values at `z₀` as a
+third row. -/
+@[circuit_noinline]
+def pinnedOpenings (pinning : Nat) (z0 : ExtGl) (logDegrees : NatList) (logBlowup : Nat)
+    (acirc : SysCircuitList) (aprep : OptIdxList) (pins : ExtGlListList)
+    (stage1 : OpenedRound) (prepOpt : PreprocessedOpt) : PinnedOpeningsOut :=
+  let bad : PinnedOpeningsOut := { ok := 0, stage1 := .nil, prepOpt := .noPreprocessed }
+  if pinning != 1 then { ok := 1, stage1 := stage1, prepOpt := prepOpt }
+  else if pinningPointOk z0 logDegrees logBlowup == 0 then bad
+  else
+    let sp := splitPins acirc aprep pins
+    if sp.ok == 0 then bad
+    else
+      let s1 := appendPinRows stage1 sp.mains
+      if s1.ok == 0 then bad
+      else
+        match prepOpt with
+        | .noPreprocessed =>
+          match sp.fixeds with
+          | .nil => { ok := 1, stage1 := s1.round, prepOpt := .noPreprocessed }
+          | .cons _ _ => bad
+        | .somePreprocessed r =>
+          let pr := appendPinRows r sp.fixeds
+          if pr.ok == 0 then bad
+          else { ok := 1, stage1 := s1.round, prepOpt := .somePreprocessed pr.round }
+
+/-! ### Row budgets (`StarkVerifier::assert_row_budget`) -/
+
+/-- `ROUND_BUDGET = floor(3 p^3 / 2^130)` points per round (`Ix.Cert.MultiStark.roundBudget`). -/
+@[circuit_inline]
+def shardRoundBudget : Nat :=
+  glOfU32Pair 3221225476 3221225469
+
+@[circuit_noinline]
+def lookupsTotal (circuits : SysCircuitList) : Nat :=
+  match circuits with
+  | .nil => 0
+  | .cons c rest => sysLookupListLen c.lookups + lookupsTotal rest
+termination_by structural circuits
+
+@[circuit_noinline]
+def lookupArgsMax (lks : SysLookupList) (acc : Nat) : Nat :=
+  match lks with
+  | .nil => acc
+  | .cons lk rest => lookupArgsMax rest (max2Nat acc (natListLen lk.args))
+termination_by structural lks
+
+@[circuit_noinline]
+def messageLenMax (circuits : SysCircuitList) (acc : Nat) : Nat :=
+  match circuits with
+  | .nil => acc
+  | .cons c rest => messageLenMax rest (lookupArgsMax c.lookups acc)
+termination_by structural circuits
+
+/-- `floor(ROUND_BUDGET / 10) = 1383505804561848730`, the row budget of every pinned key
+(`StarkVerifier::rows_budget_le`, `Ix.Cert.MultiStark.rowsBudget`). -/
+@[circuit_inline]
+def rowsBudgetNat : Nat :=
+  glOfU32Pair 4187593114 322122546
+
+/-- The claims of `2^16` shards and the `2^17` closure messages, `2^16 + 2^17`
+(`Ix.Cert.MultiStark.fixedItems` of the Aiur size bounds). -/
+@[circuit_inline]
+def fixedItemsNat : Nat := 196608
+
+/-- The row sums of one shard (`StarkVerifier::shard_budget_rows`): `2^ld` and `2^ld · lookups`
+over the active circuits, exactly. The structure of the header (bits, one height per active
+circuit) is checked by `batchRowsOk` first, so the sums are only read for well-formed headers. -/
+@[circuit_noinline]
+def shardBudgetRows (circuits : SysCircuitList) (active lds : NatList) : NatPair :=
+  match circuits with
+  | .nil => { fst := 0, snd := 0 }
+  | .cons c rest =>
+    match active with
+    | .nil => { fst := 0, snd := 0 }
+    | .cons b arest =>
+      if b == 0 then shardBudgetRows rest arest lds
+      else
+        match lds with
+        | .nil => { fst := 0, snd := 0 }
+        | .cons ld lrest =>
+          let tail := shardBudgetRows rest arest lrest
+          let h := pow2NatExact ld
+          { fst := h + tail.fst, snd := h * sysLookupListLen c.lookups + tail.snd }
+termination_by structural circuits
+
+/-- The row sums of a batch (`StarkVerifier::batch_budget_rows`), over all of its headers. -/
+@[circuit_noinline]
+def batchBudgetRows (circuits : SysCircuitList) (headers : ShardHeaderList) : NatPair :=
+  match headers with
+  | .nil => { fst := 0, snd := 0 }
+  | .cons h rest =>
+    let s := shardBudgetRows circuits h.active h.logDegrees
+    let t := batchBudgetRows circuits rest
+    { fst := s.fst + t.fst, snd := s.snd + t.snd }
+termination_by structural headers
+
+/-- The row budgets of the key (`StarkVerifier::assert_row_budget`,
+`Ix.Cert.MultiStark.circuitBudgetOk`). Under pinning the row sums of the headers satisfy
+`rows ≤ rowsBudgetNat` and `(lookupRows + 2^16 + 2^17) · 2 · len ≤ shardRoundBudget`, `len ≥ 3`
+the longest message. Without pinning a batch of one shard passes; a batch of several shards needs
+`128` unique-decoding query bits (`checkPinningRule`) and the key's lookup rounds within the budget
+at `2^16` shards with `L = 1` (`StarkVerifier::assert_unpinned_shards`):
+`2 · (2^16 · a + 2^17)` and `2 · (2^16 · a + 2^17) · len` points, `a = 1 + rows · lookups`
+(`rows = 2^(32 - logBlowup)`). The program computes these in checked `u64` arithmetic;
+`RowBudgetSpec.rowBudgetOk_eq_u64` proves the two agree under pinning. -/
+@[circuit_noinline]
+def rowBudgetOk (sys : SysKey) (headers : ShardHeaderList) : Nat :=
+  let p := sys.params
+  let len := messageLenMax sys.circuits 3
+  if p.pinning == 1 then
+    let s := batchBudgetRows sys.circuits headers
+    if s.fst > rowsBudgetNat || (s.snd + fixedItemsNat) * (2 * len) > shardRoundBudget then 0
+    else 1
+  else if shardHeaderListLen headers == 1 then 1
+  else if checkPinningRule p == 0 then 0
+  else
+    let rows :=
+      if p.logBlowup == 1 then 2147483648
+      else if p.logBlowup == 2 then 1073741824
+      else if p.logBlowup == 3 then 536870912
+      else if p.logBlowup == 4 then 268435456
+      else 0
+    if rows == 0 then 0
+    else
+      let beta := (65536 * (rows * lookupsTotal sys.circuits + 1) + 131072) * 2
+      if beta > shardRoundBudget || beta * len > shardRoundBudget then 0 else 1
+
 /-- Exact `StarkVerifier::verify_shard` with configurable security-floor toggle
-(`enforceFloor = 1` for production; `enforceFloor = 0` strictly for tiny synthetic test harnesses). -/
+(`enforceFloor = 1` for production; `enforceFloor = 0` strictly for tiny synthetic test harnesses).
+`z0` is the batch's pinning point and `pins` this shard's claimed values at `z₀` (both unused
+without pinning). -/
 @[circuit_noinline]
 def verifyShardWithFloor (enforceFloor : Nat) (sys : SysKey) (header : ShardHeader) (shard : Nat)
-    (proof : ShardProof) (input : ByteList) (lch fch : ExtGl) : VerifyShardOut :=
+    (proof : ShardProof) (input : ByteList) (lch fch z0 : ExtGl) (pins : ExtGlListList) :
+    VerifyShardOut :=
   let bad : VerifyShardOut := { ok := 0, lastAcc := extZero }
   let p := sys.params
   if p.capHeight != 0 then bad
@@ -2281,24 +2749,43 @@ def verifyShardWithFloor (enforceFloor : Nat) (sys : SysKey) (header : ShardHead
             else if oodLoop ac.circuits ap.prepIndices proof.logDegrees proof.intermediateAccs
               proof.stage1Opened proof.stage2Opened proof.preprocessedOpened proof.quotientOpened
               acc0Res.lastAcc lch fch fs.alpha fs.zeta == 0 then bad
-            else if pcsFriVerify fs.postZetaInput proof.stage1Opened proof.stage2Opened
-              proof.quotientOpened proof.preprocessedOpened proof.openingProof
-              proof.commitments.stage1 proof.commitments.stage2 proof.commitments.quotient
-              (optCommitCap sys.prepCommit) ap.prepIndices proof.logDegrees fs.zeta
-              p.logBlowup p.logFinalPolyLen p.maxLogArity p.numQueries
-              p.commitPowBits p.queryPowBits == 0 then bad
-            else { ok := 1, lastAcc := lastAcc proof.intermediateAccs }
+            else
+              let po := pinnedOpenings p.pinning z0 proof.logDegrees p.logBlowup ac.circuits
+                ap.prepIndices pins proof.stage1Opened proof.preprocessedOpened
+              if po.ok == 0 then bad
+              else if pcsFriVerify fs.postZetaInput po.stage1 proof.stage2Opened
+                proof.quotientOpened po.prepOpt proof.openingProof
+                proof.commitments.stage1 proof.commitments.stage2 proof.commitments.quotient
+                (optCommitCap sys.prepCommit) ap.prepIndices proof.logDegrees fs.zeta
+                p.logBlowup p.logFinalPolyLen p.maxLogArity p.numQueries
+                p.commitPowBits p.queryPowBits p.pinning z0 == 0 then bad
+              else { ok := 1, lastAcc := lastAcc proof.intermediateAccs }
 
 /-- Exact production `StarkVerifier::verify_shard` (always enforces `checkSecurityFloor`). -/
 @[circuit_inline]
 def verifyShard (sys : SysKey) (header : ShardHeader) (shard : Nat) (proof : ShardProof)
-    (input : ByteList) (lch fch : ExtGl) : VerifyShardOut :=
-  verifyShardWithFloor 1 sys header shard proof input lch fch
+    (input : ByteList) (lch fch z0 : ExtGl) (pins : ExtGlListList) : VerifyShardOut :=
+  verifyShardWithFloor 1 sys header shard proof input lch fch z0 pins
+
+/-- The claimed values at `z₀` of the next shard (none once `pinned` is exhausted, in particular
+without pinning; `StarkVerifier::next_pins`). -/
+@[circuit_inline]
+def nextPins (pinned : OpenedRound) : ExtGlListList :=
+  match pinned with
+  | .nil => .nil
+  | .cons pins _ => pins
+
+/-- The claimed values at `z₀` of the shards after the next one (`StarkVerifier::next_pins`). -/
+@[circuit_inline]
+def restPins (pinned : OpenedRound) : OpenedRound :=
+  match pinned with
+  | .nil => .nil
+  | .cons _ rest => rest
 
 @[circuit_noinline]
 def verifyShardsWithFloor (enforceFloor : Nat) (sys : SysKey) (headers : ShardHeaderList)
-    (proofs : ShardProofList) (shard : Nat) (input : ByteList) (lch fch acc : ExtGl) :
-    VerifyShardOut :=
+    (proofs : ShardProofList) (pinned : OpenedRound) (shard : Nat) (input : ByteList)
+    (lch fch z0 acc : ExtGl) : VerifyShardOut :=
   match headers with
   | .nil =>
     match proofs with
@@ -2308,15 +2795,17 @@ def verifyShardsWithFloor (enforceFloor : Nat) (sys : SysKey) (headers : ShardHe
     match proofs with
     | .nil => { ok := 0, lastAcc := extZero }
     | .cons p prest =>
-      let r := verifyShardWithFloor enforceFloor sys h shard p input lch fch
+      let r := verifyShardWithFloor enforceFloor sys h shard p input lch fch z0 (nextPins pinned)
       if r.ok == 0 then { ok := 0, lastAcc := extZero }
-      else verifyShardsWithFloor enforceFloor sys hrest prest (shard + 1) input lch fch (extAdd acc r.lastAcc)
+      else verifyShardsWithFloor enforceFloor sys hrest prest (restPins pinned) (shard + 1) input
+        lch fch z0 (extAdd acc r.lastAcc)
 termination_by structural headers
 
 @[circuit_inline]
 def verifyShards (sys : SysKey) (headers : ShardHeaderList) (proofs : ShardProofList)
-    (shard : Nat) (input : ByteList) (lch fch acc : ExtGl) : VerifyShardOut :=
-  verifyShardsWithFloor 1 sys headers proofs shard input lch fch acc
+    (pinned : OpenedRound) (shard : Nat) (input : ByteList) (lch fch z0 acc : ExtGl) :
+    VerifyShardOut :=
+  verifyShardsWithFloor 1 sys headers proofs pinned shard input lch fch z0 acc
 
 @[circuit_noinline]
 def batchClaims (headers : ShardHeaderList) : U64ListList :=
@@ -2335,21 +2824,21 @@ def verifyBatchWithFloor (enforceFloor : Nat) (sys : SysKey) (batch : BatchProof
   else if shardProofListLen batch.proofs != numShards then bad
   else if lookupsCountOk sys.circuits == 0 then bad
   else if batchRowsOk (circuitRowWeights sys.circuits) batch.headers 0 == 0 then bad
+  else if rowBudgetOk sys batch.headers == 0 then bad
   else if assertClosurePairs batch.messages u64Zero u64Zero 0 == 0 then bad
   else
     let romWidths := systemRomWidths sys.circuits
     let cw := assertClosureWidthsLoop batch.messages romWidths 0
     if cw.fst == 0 || cw.snd > numShards * natListLen romWidths then bad
     else
-      let prepCap := optCommitCap sys.prepCommit
-      let bfs := batchFiatShamir sys.transcriptLimbs prepCap batch.headers batch.messages
-      if bfs.ok == 0 then bad
+      let bch := batchChallenges sys batch.headers batch.messages batch.pinned
+      if bch.ok == 0 then bad
       else
-        let mAcc := messagesAcc extZero batch.messages bfs.lch bfs.fch
+        let mAcc := messagesAcc extZero batch.messages bch.lch bch.fch
         if mAcc.ok == 0 then bad
         else
-          let total := verifyShardsWithFloor enforceFloor sys batch.headers batch.proofs 0
-            bfs.input bfs.lch bfs.fch mAcc.lastAcc
+          let total := verifyShardsWithFloor enforceFloor sys batch.headers batch.proofs
+            batch.pinned 0 bch.input bch.lch bch.fch bch.z0 mAcc.lastAcc
           if total.ok == 0 || extIsZero total.lastAcc == 0 then bad
           else { ok := 1, claims := batchClaims batch.headers }
 
@@ -2380,7 +2869,7 @@ def verifyRootBytesWithFloor (enforceFloor : Nat)
         let pClaims := readClaims claimsBytes
         if pClaims.ok == 0 then 0
         else
-          let pBatch := readBatchProof proofBytes
+          let pBatch := readBatchProof pSys.val.params.pinning proofBytes
           if pBatch.ok == 0 then 0
           else
             let vb := verifyBatchWithFloor enforceFloor pSys.val pBatch.val
@@ -2422,7 +2911,7 @@ Exercises ALL production components in one compact, live-provable invocation:
 6. Real Goldilocks `ExtGl` DEEP quotient (`extInvDirect`), `friFold2`, and final-polynomial
    Horner check (`evalFinalPoly` with full 64-bit `> 2^56` `finalVal`). -/
 
-/-- Compact serialized Protocol `v6` mini verifying key (89 bytes, 1 circuit with
+/-- Compact serialized Protocol `v6` mini verifying key (91 bytes, 1 circuit with
 4-node AIR DAG: `Var(1,0,0), Public(0), Sub(0,1), IsFirstRow`). -/
 @[circuit_noinline]
 def smokeKeyBytes : ByteList :=
@@ -2442,18 +2931,18 @@ def smokeKeyBytes : ByteList :=
     (.cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0
     (.cons 2 (.cons 0 (.cons 1 (.cons 4 (.cons 0 (.cons 4 (.cons 0 tailCirc))))))))))))))))
   let paramsAndRest : ByteList :=
-    -- SysParams (7 × u16 LE): logBlowup=1, capHeight=0, logFinalPolyLen=0, maxLogArity=1,
-    -- numQueries=1, commitPowBits=0, queryPowBits=0
+    -- SysParams (8 × u16 LE): logBlowup=1, capHeight=0, logFinalPolyLen=0, maxLogArity=1,
+    -- numQueries=1, commitPowBits=0, queryPowBits=0, pinning=0
     .cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 1 (.cons 0
-    (.cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 circHdr)))))))))))))
+    (.cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 circHdr)))))))))))))))
   let vkAndRest : ByteList :=
     -- vk_digest (32 bytes: [1,0..0, 2,0..0, 3,0..0, 4,0..0])
     u64BytesOnto (u64BytesOfU32 1)
       (u64BytesOnto (u64BytesOfU32 2)
         (u64BytesOnto (u64BytesOfU32 3)
           (u64BytesOnto (u64BytesOfU32 4) paramsAndRest)))
-  -- proto_ver=6, ext_deg=3, fri_batching=1
-  .cons 6 (.cons 0 (.cons 3 (.cons 0 (.cons 1 (.cons 0 vkAndRest)))))
+  -- proto_ver=7 (key layout), ext_deg=3, fri_batching=1
+  .cons 7 (.cons 0 (.cons 3 (.cons 0 (.cons 1 (.cons 0 vkAndRest)))))
 
 /-- Build canonical serialized `Claims` byte stream (`24` bytes = count `1`, len `1`,
 word `claimVal`) for `< 2^32` `claimVal`. -/
@@ -2721,7 +3210,7 @@ termination_by structural rem
 
 private def buildDeepLayer8 (s1Rows s2Rows qRows : U64ListList)
     (s1z0 s1z1 s2z0 s2z1 qz0 : ExtGlList) (colWs openWs : ExtGlList)
-    (zeta zetaNext : ExtGl) (rem idx : Nat) : ExtGlList :=
+    (zeta zetaNext : ExtGl) (pin : Nat) (z0 : ExtGl) (rem idx : Nat) : ExtGlList :=
   match rem with
   | 0 => .nil
   | rem' + 1 =>
@@ -2731,15 +3220,18 @@ private def buildDeepLayer8 (s1Rows s2Rows qRows : U64ListList)
     let fS1 := roFold2pt rS1 s1z0 s1z1 colWs
     let fS2 := roFold2pt rS2 s2z0 s2z1 colWs
     let fQ := roFold1pt rQ qz0 colWs
-    let w0 := extAt 0 openWs; let w1 := extAt 1 openWs
-    let w2 := extAt 2 openWs; let w3 := extAt 3 openWs; let w4 := extAt 4 openWs
+    -- Under pinning stage 1 takes three weights (its row at `z₀` is `s1z0`: the trace is constant).
+    let w0 := extAt 0 openWs; let w1 := extAt 1 openWs; let wP := extAt 2 openWs
+    let w2 := extAt (2 + pin) openWs; let w3 := extAt (3 + pin) openWs; let w4 := extAt (4 + pin) openWs
     let ro0 := extAdd (extAdd (extMul w0 fS1.e0) (extMul w2 fS2.e0)) (extMul w4 fQ)
     let ro1 := extAdd (extMul w1 fS1.e1) (extMul w3 fS2.e1)
+    let ro2 := extMul wP (roFold1pt rS1 s1z0 colWs)
     let x := cosetPoint 3 idx
     let d0 := extInvDirect (extSub zeta (extOfBase x))
     let d1 := extInvDirect (extSub zetaNext (extOfBase x))
-    let ro := extAdd (extMul d0 ro0) (extMul d1 ro1)
-    .cons ro (buildDeepLayer8 s1Rows s2Rows qRows s1z0 s1z1 s2z0 s2z1 qz0 colWs openWs zeta zetaNext rem' (idx + 1))
+    let ro01 := extAdd (extMul d0 ro0) (extMul d1 ro1)
+    let ro := if pin == 1 then extAdd ro01 (extMul (extInvDirect (extSub z0 (extOfBase x))) ro2) else ro01
+    .cons ro (buildDeepLayer8 s1Rows s2Rows qRows s1z0 s1z1 s2z0 s2z1 qz0 colWs openWs zeta zetaNext pin z0 rem' (idx + 1))
 termination_by structural rem
 
 /-- Real Goldilocks Protocol `v6` test fixture `(keyBytes, claimsBytes, proofBytes, stmtWords)`. -/
@@ -2761,7 +3253,7 @@ over real Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ with:
   * `0`: 2 binary (`log_arity = 1`) FRI rounds (`logFinalPolyLen = 0`),
   * `1`: 1 arity-4 (`log_arity = 2`) FRI round (`logFinalPolyLen = 0`),
   * `2`: 1 binary (`log_arity = 1`) FRI round + non-constant degree-1 Horner final polynomial (`logFinalPolyLen = 1`)! -/
-private def buildRealFixture (mode : Nat) : RealFixture :=
+private def buildRealFixture (mode pin : Nat) : RealFixture :=
   let vk : DigestBytes :=
     { d0 := u64BytesOfU32 101, d1 := u64BytesOfU32 202
       d2 := u64BytesOfU32 303, d3 := u64BytesOfU32 404 }
@@ -2772,7 +3264,8 @@ private def buildRealFixture (mode : Nat) : RealFixture :=
       maxLogArity := if mode == 1 then 2 else 1
       numQueries := 1
       commitPowBits := 0
-      queryPowBits := 1 }
+      queryPowBits := 1
+      pinning := pin }
   -- Nodes: 0=Var(1,0,0) [main0], 1=Const(42), 2=Sub(0,1) [zero root], 3=Const(-4⁻¹ mod p_GL) [lookup mult]
   let negInv4 := glNeg (glInv 4)
   let nodes : SysNodeList :=
@@ -2795,7 +3288,10 @@ private def buildRealFixture (mode : Nat) : RealFixture :=
   let header : ShardHeader :=
     { active := .cons 1 .nil, stage1 := s1Cap, logDegrees := .cons 2 .nil, claims := claims }
   let headers : ShardHeaderList := .cons header .nil
-  let bfs := batchFiatShamir sys.transcriptLimbs .nil headers .nil
+  -- Under pinning the one active circuit claims its single main column, constantly `42`, at `z₀`
+  let pinned : OpenedRound :=
+    if pin == 1 then .cons (.cons (.cons (extOfBase 42) .nil) .nil) .nil else .nil
+  let bfs := batchChallenges sys headers .nil pinned
   -- Compute exact `acc0 = (lch + 42)⁻¹`, and degree-3 `S2` polynomial interpolating
   -- `[0, -1/4·acc0, -2/4·acc0, -3/4·acc0]` on `H = {1, g2, g2^2, g2^3}`!
   let acc0 := extInvDirect (extAdd bfs.lch (extOfBase 42))
@@ -2835,14 +3331,16 @@ private def buildRealFixture (mode : Nat) : RealFixture :=
   let stage2Opened : OpenedRound := .cons (.cons s2z0 (.cons s2z1 .nil)) .nil
   let qOpened : OpenedRound := .cons (.cons qz0 .nil) .nil
   -- Tensor FRI batching weights
-  let obs := roundOnto stage1Opened (roundOnto stage2Opened (roundOnto qOpened .nil))
+  let stage1Pcs : OpenedRound :=
+    if pin == 1 then .cons (.cons s1z0 (.cons s1z1 (.cons s1z0 .nil))) .nil else stage1Opened
+  let obs := roundOnto stage1Pcs (roundOnto stage2Opened (roundOnto qOpened .nil))
   let inp0 := byteListAppend sfs.postZetaInput obs
   let colRes := sampleExtN { input := inp0, output := .nil } (tensorNumChallenges 3)
-  let openRes := sampleExtN colRes.state (tensorNumChallenges 5)
+  let openRes := sampleExtN colRes.state (tensorNumChallenges (5 + pin))
   let colWs := tensorWeights colRes.vals 3
-  let openWs := tensorWeights openRes.vals 5
+  let openWs := tensorWeights openRes.vals (5 + pin)
   -- DEEP quotient evaluations on the 8-point coset
-  let layer0 := buildDeepLayer8 s1Rows s2Rows qRows s1z0 s1z1 s2z0 s2z1 qz0 colWs openWs zeta zetaNext 8 0
+  let layer0 := buildDeepLayer8 s1Rows s2Rows qRows s1z0 s1z1 s2z0 s2z1 qz0 colWs openWs zeta zetaNext pin bfs.z0 8 0
   let friProof : FriProof :=
     if mode == 0 then
       -- 2 binary (`log_arity = 1`) FRI rounds: 8 -> 4 -> 2 (constant `final_poly`)
@@ -2961,14 +3459,15 @@ private def buildRealFixture (mode : Nat) : RealFixture :=
       preprocessedOpened := .noPreprocessed
       stage1Opened := stage1Opened
       stage2Opened := stage2Opened }
-  let batch : BatchProof := { headers := headers, messages := .nil, proofs := .cons sp .nil }
-  let proofBytes := encodeBatchProof batch
+  let batch : BatchProof := { headers := headers, messages := .nil, proofs := .cons sp .nil, pinned := pinned }
+  let proofBytes := encodeBatchProof pin batch
   let stmt := computeStatementDigest keyBytes claimsBytes
   { keyBytes := keyBytes, claimsBytes := claimsBytes, proofBytes := proofBytes, stmt := stmt, batch := batch }
 
-private def fxBinary : RealFixture := buildRealFixture 0
-private def fxArity4 : RealFixture := buildRealFixture 1
-private def fxDeg1FinalPoly : RealFixture := buildRealFixture 2
+private def fxBinary : RealFixture := buildRealFixture 0 0
+private def fxArity4 : RealFixture := buildRealFixture 1 0
+private def fxDeg1FinalPoly : RealFixture := buildRealFixture 2 0
+private def fxPinned : RealFixture := buildRealFixture 0 1
 
 private def runVerifyFixture (fx : RealFixture) : Nat :=
   verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -2980,6 +3479,35 @@ private def runVerifyFixture (fx : RealFixture) : Nat :=
 #guard runVerifyFixture fxBinary == 1
 #guard runVerifyFixture fxArity4 == 1
 #guard runVerifyFixture fxDeg1FinalPoly == 1
+#guard runVerifyFixture fxPinned == 1
+
+-- 1a. Stage-1 pinning: a changed value at `z₀`, a missing row of values, or a cleared pinning flag
+--     in the key all reject
+private def fxPinnedWith (pinned : OpenedRound) : RealFixture :=
+  let proofBytes := encodeBatchProof 1 { fxPinned.batch with pinned := pinned }
+  { fxPinned with proofBytes := proofBytes }
+
+#guard runVerifyFixture (fxPinnedWith (.cons (.cons (.cons (extOfBase 43) .nil) .nil) .nil)) == 0
+#guard runVerifyFixture (fxPinnedWith (.cons .nil .nil)) == 0
+#guard runVerifyFixture (fxPinnedWith .nil) == 0
+#guard runVerifyFixture { fxPinned with proofBytes := fxBinary.proofBytes } == 0
+#guard runVerifyFixture { fxBinary with proofBytes := encodeBatchProof 1 fxPinned.batch } == 0
+#guard (batchChallenges (readSystem fxPinned.keyBytes).val fxPinned.batch.headers .nil
+  fxPinned.batch.pinned).z0 != extZero
+#guard pinningPointOk extZero (.cons 2 .nil) 1 == 0
+#guard pinningPointOk extOne (.cons 2 .nil) 1 == 0
+#guard pinningPointOk (extOfBase glCosetShift) (.cons 2 .nil) 1 == 0
+#guard glMul glCosetShift glCosetShiftInv == 1
+
+-- 1b'. Row budgets: `shardRoundBudget = floor(3 p^3 / 2^130)`, `rowsBudgetNat = floor(shardRoundBudget / 10)`
+#guard shardRoundBudget == 3 * glPrime ^ 3 / 2 ^ 130
+#guard rowsBudgetNat == shardRoundBudget / 10
+#guard rowBudgetOk (readSystem fxBinary.keyBytes).val fxBinary.batch.headers == 1
+#guard rowBudgetOk (readSystem fxPinned.keyBytes).val fxPinned.batch.headers == 1
+#guard (batchBudgetRows (readSystem fxPinned.keyBytes).val.circuits fxPinned.batch.headers).fst > 0
+#guard checkPinningRule { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 0
+#guard checkPinningRule { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 1 } == 1
+#guard checkPinningRule { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 309, commitPowBits := 0, queryPowBits := 0, pinning := 0 } == 1
 
 -- 1b. Production `verifyRootBytes` (enforceFloor = 1) REJECTS below-floor synthetic fixtures!
 #guard verifyRootBytes 0 0 0 0 0 0 0 0
@@ -2988,18 +3516,18 @@ private def runVerifyFixture (fx : RealFixture) : Nat :=
   fxBinary.keyBytes fxBinary.claimsBytes fxBinary.proofBytes == 0
 
 -- 1c. `checkSecurityFloor` positive & boundary negative tests across all 8 floor bounds
-#guard checkSecurityFloor { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 282, commitPowBits := 0, queryPowBits := 0 } == 1
-#guard checkSecurityFloor { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 118, commitPowBits := 16, queryPowBits := 16 } == 1
-#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16 } == 1
-#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 71, commitPowBits := 16, queryPowBits := 16 } == 1
-#guard checkSecurityFloor { logBlowup := 0, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 300, commitPowBits := 0, queryPowBits := 32 } == 0
-#guard checkSecurityFloor { logBlowup := 5, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 100, commitPowBits := 0, queryPowBits := 16 } == 0
-#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 0, commitPowBits := 0, queryPowBits := 32 } == 0
-#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 80, commitPowBits := 33, queryPowBits := 16 } == 0
-#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 80, commitPowBits := 16, queryPowBits := 33 } == 0
-#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 67, commitPowBits := 0, queryPowBits := 18 } == 0 -- conjectured 219 < 220
-#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 65, commitPowBits := 0, queryPowBits := 20 } == 0 -- UD 79280 < 80000
-#guard checkSecurityFloor { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 281, commitPowBits := 0, queryPowBits := 0 } == 0 -- Johnson 127855 < 128000
+#guard checkSecurityFloor { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 282, commitPowBits := 0, queryPowBits := 0, pinning := 0 } == 1
+#guard checkSecurityFloor { logBlowup := 2, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 118, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 1
+#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 1
+#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 71, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 1
+#guard checkSecurityFloor { logBlowup := 0, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 300, commitPowBits := 0, queryPowBits := 32, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 5, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 100, commitPowBits := 0, queryPowBits := 16, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 0, commitPowBits := 0, queryPowBits := 32, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 80, commitPowBits := 33, queryPowBits := 16, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 80, commitPowBits := 16, queryPowBits := 33, pinning := 0 } == 0
+#guard checkSecurityFloor { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 67, commitPowBits := 0, queryPowBits := 18, pinning := 0 } == 0 -- conjectured 219 < 220
+#guard checkSecurityFloor { logBlowup := 4, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 65, commitPowBits := 0, queryPowBits := 20, pinning := 0 } == 0 -- UD 79280 < 80000
+#guard checkSecurityFloor { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 281, commitPowBits := 0, queryPowBits := 0, pinning := 0 } == 0 -- Johnson 127855 < 128000
 
 -- 2. Reserved words non-zero rejected
 #guard verifyRootBytesWithFloor 0 1 0 0 0 0 0 0 0
@@ -3013,9 +3541,10 @@ private def runVerifyFixture (fx : RealFixture) : Nat :=
   fxBinary.stmt.w4 fxBinary.stmt.w5 fxBinary.stmt.w6 fxBinary.stmt.w7
   fxBinary.keyBytes fxBinary.claimsBytes fxBinary.proofBytes == 0
 
--- 4. Bad magic (`proto_ver != 6`) rejected (even with recomputed statement digest!)
+-- 4. Bad magic (`proto_ver != 7`, here the v6 key layout) rejected (even with recomputed
+-- statement digest!)
 private def badMagicKey : ByteList :=
-  match fxBinary.keyBytes with | .nil => .nil | .cons _ rest => .cons 7 rest
+  match fxBinary.keyBytes with | .nil => .nil | .cons _ rest => .cons 6 rest
 private def badMagicStmt : Digest32Words := computeStatementDigest badMagicKey fxBinary.claimsBytes
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
   badMagicStmt.w0 badMagicStmt.w1 badMagicStmt.w2 badMagicStmt.w3
@@ -3056,7 +3585,7 @@ private def tamperMmcsProof : ByteList :=
         BatchMultiOpeningList.cons { boS1 with openingProof := p' } ioRest
       | .nil => .nil
     let sp' := { sp with openingProof := { op with inputOpenings := io' } }
-    encodeBatchProof { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3070,7 +3599,7 @@ private def tamperOodProof : ByteList :=
   | .cons sp rest =>
     let q' : OpenedRound := .cons (.cons (.cons extOne (.cons extZero (.cons extZero .nil))) .nil) .nil
     let sp' := { sp with quotientOpened := q' }
-    encodeBatchProof { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3094,7 +3623,7 @@ private def tamperPowNonCanonProof : ByteList :=
   | .cons sp rest =>
     let op := sp.openingProof
     let sp' := { sp with openingProof := { op with queryPowWitness := u64BytesOfNat glPrime } }
-    encodeBatchProof { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 private def tamperNonzeroCommitPowProof : ByteList :=
@@ -3105,7 +3634,7 @@ private def tamperNonzeroCommitPowProof : ByteList :=
       | .cons _ cpwRest => U64List.cons (u64BytesOfU32 1) cpwRest
       | .nil => .nil
     let sp' := { sp with openingProof := { op with commitPowWitnesses := cpw' } }
-    encodeBatchProof { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 private def tamperPowCanonBadProof : ByteList :=
@@ -3123,7 +3652,7 @@ private def tamperPowCanonBadProof : ByteList :=
     let inpA := obsLogArities inpF op.commitPhaseOpenings
     let badW := findBadPowWitness inpA 100 0
     let sp' := { sp with openingProof := { op with queryPowWitness := badW } }
-    encodeBatchProof { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3158,7 +3687,7 @@ private def tamperFriFoldProof : ByteList :=
         CommitPhaseMultiStepList.cons { st0 with siblingValues := sv' } stRest
       | .nil => .nil
     let sp' := { sp with openingProof := { op with commitPhaseOpenings := steps' } }
-    encodeBatchProof { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3175,7 +3704,7 @@ private def tamperFinalPolyProof : ByteList :=
       | .cons e0 fpRest => ExtGlList.cons { e0 with c0 := glAdd e0.c0 1 } fpRest
       | .nil => .nil
     let sp' := { sp with openingProof := { op with finalPoly := fp' } }
-    encodeBatchProof { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0

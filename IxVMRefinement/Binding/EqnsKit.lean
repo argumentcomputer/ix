@@ -3,6 +3,7 @@ import IxVMRefinement.RoleVal.GroupWalkLim
 import IxVMRefinement.RoleOps.Guards
 import IxCK.Kernel.Rules.Derived
 import IxCK.Kernel.Rules.Transport
+import IxCK.Kernel.Binding.EqnsKit
 
 /-! # Closed-equation reduction kit (`EqnsKit`)
 
@@ -1209,9 +1210,9 @@ private theorem piRed_toDefEq_aux {env : Ix.Kernel.Env .anon} :
 
 end
 
-theorem _root_.Ix.Kernel.Rules.PiRed.toDefEq {env : Ix.Kernel.Env .anon} {d : Nat} {a b : KExpr}
-    (h : PiRed env d a b) : DefEq env d a b :=
-  piRed_toDefEq_aux h
+-- `Ix.Kernel.Rules.PiRed.toDefEq` (`PiRed env d a b → DefEq env d a b`) comes from
+-- `IxCK.Kernel.Binding.EqnsKit`, which declares it with the same statement; a second
+-- declaration here would keep the two kits out of one environment.
 
 theorem wscopedB_of_hasFvar_false {d : Nat} :
     ∀ (e : KExpr), e.hasFvar = false → e.wscopedB d = true

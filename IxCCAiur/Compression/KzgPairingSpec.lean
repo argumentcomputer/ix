@@ -5,6 +5,7 @@ import Ix.Cert.AiurCompression.StatementBinding
 import Ix.Cert.AiurCompression.DeferredFold
 import Ix.Cert.AiurCompression.OuterRelation
 import IxCCAiur.CompressionIntrinsicsProof
+import Batteries.Tactic.OpenPrivate
 
 /-! # Pure-Lean Mathematical Soundness of `KzgWire`, `PairingPure`, and `KzgPackedPure`
 
@@ -5694,26 +5695,51 @@ private theorem blake3Hash_eq_prefix_binds (dom p₁ p₂ t₁ t₂ : ByteList)
     (hlen : byteLen p₁ = byteLen p₂)
     (h : blake3Hash (byteAppend dom (byteAppend p₁ t₁)) =
       blake3Hash (byteAppend dom (byteAppend p₂ t₂))) :
-    (∃ pre₁ pre₂ : ByteList, KzgBlake3Collision pre₁ pre₂) ∨
+    KzgBlake3Collision (byteAppend dom (byteAppend p₁ t₁)) (byteAppend dom (byteAppend p₂ t₂)) ∨
     (p₁ = p₂ ∧ byteAppend dom (byteAppend p₁ t₁) = byteAppend dom (byteAppend p₂ t₂)) := by
   by_cases hpre : byteAppend dom (byteAppend p₁ t₁) = byteAppend dom (byteAppend p₂ t₂)
   · exact Or.inr ⟨(byteAppend_inj_of_len hlen (byteAppend_inj_left hpre)).1, hpre⟩
-  · exact Or.inl ⟨_, _, hpre, h⟩
+  · exact Or.inl ⟨hpre, h⟩
+
+open private KzgWire.vkU64Onto KzgWire.prepIndicesNoneOnto KzgWire.prepIndicesSomeOnto
+  KzgWire.prepIndicesSharedOnto KzgWire.packedCommitKeyPartOnto from IxCCAiur.Compression.KzgWire
+
+/-- The byte string hashed by `computePackedKeyDigest`:
+`"ix/packed-shplonk/system-key/v1\0" ‖ vkDigest ‖ preprocessedIndices ‖ preprocessedCommit`. -/
+def packedKeyDigestPreimage (c : CurveParams) (circuits : CircuitList) (fixed : PackedFixed) :
+    ByteList :=
+  let nCircs := circuitListLen circuits
+  byteAppend packedSystemKeyDomainBytes
+    (byteAppend (digest32ToBytes (computeVkDigest circuits))
+      (match fixed with
+        | .none =>
+          KzgWire.vkU64Onto nCircs (KzgWire.prepIndicesNoneOnto nCircs (.cons 0 .nil))
+        | .some comm =>
+          KzgWire.vkU64Onto nCircs
+            (KzgWire.prepIndicesSomeOnto 0 circuits (KzgWire.packedCommitKeyPartOnto c comm .nil))
+        | .shared comm slots =>
+          KzgWire.vkU64Onto nCircs
+            (KzgWire.prepIndicesSharedOnto slots (KzgWire.packedCommitKeyPartOnto c comm .nil))))
+
+theorem computePackedKeyDigest_eq_blake3Hash (c : CurveParams) (circuits : CircuitList)
+    (fixed : PackedFixed) :
+    computePackedKeyDigest c circuits fixed =
+      blake3Hash (packedKeyDigestPreimage c circuits fixed) := by
+  cases fixed <;> rfl
 
 /-- **Key-Digest Binding Soundness (`computePackedKeyDigest_binds_vk_and_fixed`):**
-Equal `computePackedKeyDigest` values EITHER exhibit a concrete BLAKE3 collision on the
-domain-separated `"ix/packed-shplonk/system-key/v1\0" ‖ vkDigest ‖ preprocessedPart` preimages,
-OR force exact equality of `computeVkDigest cs₁ = computeVkDigest cs₂` AND the entire
-preprocessed commitment/slot byte serialization! -/
+Equal `computePackedKeyDigest` values EITHER are a BLAKE3 collision between the two hashed
+preimages `packedKeyDigestPreimage c cs₁ fx₁` and `packedKeyDigestPreimage c cs₂ fx₂`, OR force
+`computeVkDigest cs₁ = computeVkDigest cs₂` and equal key-binding seed suffixes. -/
 theorem computePackedKeyDigest_binds_vk_and_fixed (c : CurveParams)
     (cs₁ cs₂ : CircuitList) (fx₁ fx₂ : PackedFixed)
     (hdig : computePackedKeyDigest c cs₁ fx₁ = computePackedKeyDigest c cs₂ fx₂) :
-    (∃ pre₁ pre₂ : ByteList, KzgBlake3Collision pre₁ pre₂) ∨
+    KzgBlake3Collision (packedKeyDigestPreimage c cs₁ fx₁) (packedKeyDigestPreimage c cs₂ fx₂) ∨
     (computeVkDigest cs₁ = computeVkDigest cs₂ ∧
       packedKeySeedSuffix c cs₁ fx₁ = packedKeySeedSuffix c cs₂ fx₂) := by
-  have hdig' := hdig
-  unfold computePackedKeyDigest at hdig'
-  dsimp only at hdig'
+  have hdig' : blake3Hash (packedKeyDigestPreimage c cs₁ fx₁) =
+      blake3Hash (packedKeyDigestPreimage c cs₂ fx₂) := by
+    rw [← computePackedKeyDigest_eq_blake3Hash, ← computePackedKeyDigest_eq_blake3Hash, hdig]
   rcases blake3Hash_eq_prefix_binds _ _ _ _ _ (by simp) hdig' with hcol | ⟨hvkBytes, _⟩
   · exact Or.inl hcol
   · refine Or.inr ⟨digest32ToBytes_inj hvkBytes, ?_⟩

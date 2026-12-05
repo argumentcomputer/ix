@@ -2408,7 +2408,9 @@ private theorem evalExprN_wrapStore_var_inv {world : World F} {d : Nat}
 
 /-! ### `checkU32` Soundness -/
 
-private theorem checkU32_sound_N_core {world : World F} (hix : IxVMIOWorld world)
+/-- The checked range function preserves the heap and returns its UInt32 input.
+Its contract is independent of how the enclosing program reads witnesses. -/
+theorem checkU32_sound_N_core {world : World F} (hix : IxVMIOWorld world)
     (hU32 : WorldHasFn world (qualified checkU32Name) ["x"] (qualifyExprF F checkU32Body))
     {d : Nat} {vx r : SourceValue F} {h h' : Heap F}
     (ev : EvalFnN world d (qualified checkU32Name) [vx] h r h') :

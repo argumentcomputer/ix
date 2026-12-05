@@ -2,6 +2,8 @@ module
 
 public section
 
+namespace Ix.Benchmark
+
 /-!
 # ANSI terminal styling for benchmark output
 
@@ -54,5 +56,7 @@ def printEphemeral (s : CliStyle) (msg : String) : IO Unit := do
     IO.eprintln msg
 
 end CliStyle
+
+end Ix.Benchmark
 
 end

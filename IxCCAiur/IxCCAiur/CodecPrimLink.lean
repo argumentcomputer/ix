@@ -489,6 +489,36 @@ def codecStreamToDataByteListFn (d : MonoByteListDesc) : Fn :=
     isInline := false
     body := codecStreamToDataByteListBody d u8Ty }
 
+private def adapterTemplates? (enums : List Aiur.Generic.EnumDecl) (name : String) : Option (Fn × Fn) :=
+  if !name.startsWith "_codec_" then none else
+    enums.findSome? fun ed => do
+      let d ← findMonoByteListDesc [ed] (.named ed.name [])
+      if name == codecDataByteListToStreamName d then
+        let source := codecDataByteListToStreamFn d
+        return (source, { source with body := codecDataByteListToStreamBody d .field })
+      if name == codecStreamToDataByteListName d then
+        let source := codecStreamToDataByteListFn d
+        return (source, { source with body := codecStreamToDataByteListBody d .field })
+      none
+
+/-- Module typechecking requires `Lists::Node[UInt8::U8]` while elaboration resolves its byte
+argument to `Field`. Match both full templates before using the elaborated adapter contract. -/
+def expectedPreparedFn? (enums : List Aiur.Generic.EnumDecl) (f : Fn) : Option Fn :=
+  match adapterTemplates? enums f.name with
+  | some (source, prepared) => if f == source then some prepared else none
+  | none => some f
+
+def checkPreparedFunction {F : Type} [Field F] [DecidableEq F] (s : Aiur.Generic.Source F)
+    (enums : List Aiur.Generic.EnumDecl) (f : Fn) : Bool :=
+  (expectedPreparedFn? enums f).any (World.checkFunction s)
+
+theorem checkPreparedFunction_sound {F : Type} [Field F] [DecidableEq F] {s : Aiur.Generic.Source F}
+    {enums : List Aiur.Generic.EnumDecl} {f : Fn} (h : checkPreparedFunction s enums f = true) :
+    ∃ prepared, expectedPreparedFn? enums f = some prepared ∧ World.checkFunction s prepared = true := by
+  cases he : expectedPreparedFn? enums f with
+  | none => simp [checkPreparedFunction, he] at h
+  | some prepared => exact ⟨prepared, rfl, by simpa [checkPreparedFunction, he] using h⟩
+
 theorem isPlainExpr_codecDataByteListToStreamBody (d : MonoByteListDesc) (byteTy : Lower.Ty) :
     isPlainExpr (codecDataByteListToStreamBody d byteTy) = true := rfl
 
@@ -2979,8 +3009,17 @@ def smokeCheckCodecPrimLink : String :=
         | .error e => s!"prepare_error: {e}"
         | .ok prep =>
           let s := prep.environment.source
-          if checkCodecPrimBaseFns s && checkCodecPrimFunctions s then "ok"
-          else "fail: codecPrim checks"
+          let d : MonoByteListDesc := ⟨"D0", "Nil", "Cons"⟩
+          let adapters := [codecDataByteListToStreamFn d, codecStreamToDataByteListFn d]
+          let names := adapters.map fun f => qualified f.name
+          let changedFns := s.program.functions.map fun f =>
+            if names.contains f.name then { f with body := .tuple [] } else f
+          let changed := { s with program := { s.program with functions := changedFns } }
+          if !(checkCodecPrimBaseFns s && checkCodecPrimFunctions s) then "fail: codecPrim checks"
+          else if adapters.all fun f => checkPreparedFunction s enumsMono f &&
+              !checkPreparedFunction s enumsMono { f with body := .tuple [] } &&
+              !checkPreparedFunction changed enumsMono f then "ok"
+          else "fail: codec adapter bodies"
 
 #guard smokeCheckCodecPrimLink == "ok"
 

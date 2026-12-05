@@ -6561,7 +6561,7 @@ def toyTwoGaps :
       (mkToyGlSpec toyGlWords).source [MultiStark.CompressGL.entry]
       (mkToyNarrowSpec toyPolicyWords toyGlWords).source [compressNarrowFixedEntry]
       (mkToyFinalSpec toyTwoLimbs.1 toyTwoLimbs.2).source [compressFinalNarrowEntry]
-      toySem toyBatchClaim toyClaimsBindStmt (0 : ℝ) where
+      toySem toyBatchClaim toyClaimsBindStmt where
   manifest_pinned := toyManifest_pinned _
   finalCfg_validated := toyFinalCfg_validated
   finalCfg_matches_manifest := ⟨rfl, rfl⟩
@@ -6649,13 +6649,14 @@ def toyTwoGaps :
     exact ⟨toyWrapWitness⟩
   rootFriToAggr := by
     rintro rk _ ⟨_, _⟩
-    exact ⟨toyRootStmt, toyAggrTree, [], ⟨rfl, rfl⟩, rfl, fun _ h => absurd h List.not_mem_nil⟩
+    exact ⟨toyRootStmt, ⟨toyAggrTree⟩, rfl, rfl⟩
 
 /-- **Mandatory Non-Vacuity & Constructive Consistency Gate (Two-Layer Deployed Mode):**
 Constructively inhabits the ENTIRE hypothesis bundle of `aiur_compression_l3_bn254_sound`
 (`AiurScsOuterAccepted` + `Bn254AiurCompressionTcbGaps`) on a non-trivial bilinear pairing
 (`e(1, 1) ≠ 1`) with real kernel-compiled stage witnesses for ALL FOUR L3 stages, AND proves
-`¬ Bn254AiurEscape` so `aiur_compression_l3_bn254_sound` reaches the main non-escape soundness
+that no run satisfies `Bn254AiurEscape`, so `aiur_compression_l3_bn254_sound`
+reaches the main non-escape soundness
 branch! -/
 theorem bn254AiurCompression_consistent :
     ∃ (sha256 : List UInt8 → List UInt8)
@@ -6679,13 +6680,13 @@ theorem bn254AiurCompression_consistent :
       (claimsBindStmt : List UInt8 →
         _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
           Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
-      (ε : ℝ)
       (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
       (gaps : Bn254AiurCompressionTcbGaps sha256 manifest (.twoLayerWrap wp) rootClaimsBytes
         finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
         wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-        sem batchClaim claimsBindStmt ε),
-      (∃ P Q, bp.e P Q ≠ 1) ∧ ¬ Bn254AiurEscape acc gaps := by
+        sem batchClaim claimsBindStmt),
+      (∃ P Q, bp.e P Q ≠ 1) ∧
+        ∀ run : Bn254AiurRun acc gaps, ¬ Bn254AiurEscape run := by
   refine ⟨toySha256, toyManifest (aiurScsMagic ++ [0x01]), toyWrapPolicy, toyRootClaimsBytes,
     toyFinalCfg, toyFinalHeaders, toyPairing, toyTwoVk, toyPackedCodec,
     toyTwoLimbs.1, toyTwoLimbs.2,
@@ -6693,7 +6694,7 @@ theorem bn254AiurCompression_consistent :
     (mkToyGlSpec toyGlWords).source, [MultiStark.CompressGL.entry],
     (mkToyNarrowSpec toyPolicyWords toyGlWords).source, [compressNarrowFixedEntry],
     (mkToyFinalSpec toyTwoLimbs.1 toyTwoLimbs.2).source, [compressFinalNarrowEntry],
-    toySem, toyBatchClaim, toyClaimsBindStmt, (0 : ℝ),
+    toySem, toyBatchClaim, toyClaimsBindStmt,
     toyTwoAcc, toyTwoGaps, ⟨1, 1, toyPairing_nontrivial⟩, ?_⟩
   refine bn254AiurEscape_false_on_honest toyTwoAcc toyTwoGaps rfl rfl ?_ ?_ ?_
   · rintro v4 h4 fPol w2 pAcc c2 pWords _ ⟨_, _, _, hfPol, _, hpAcc, hc2, _⟩
@@ -6723,7 +6724,7 @@ def toyOneGaps :
       (mkToyGlSpec toyRootWords).source [MultiStark.CompressGL.entry]
       (mkToyNarrowSpec toyPolicyWords toyRootWords).source [compressNarrowFixedEntry]
       (mkToyFinalSpec toyOneLimbs.1 toyOneLimbs.2).source [compressFinalNarrowEntry]
-      toySem toyBatchClaim toyClaimsBindStmt (0 : ℝ) where
+      toySem toyBatchClaim toyClaimsBindStmt where
   manifest_pinned := toyManifest_pinned _
   finalCfg_validated := toyFinalCfg_validated
   finalCfg_matches_manifest := ⟨rfl, rfl⟩
@@ -6797,12 +6798,12 @@ def toyOneGaps :
   wrapFriToWideGoldilocks := trivial
   rootFriToAggr := by
     rintro rk _ ⟨_, _⟩
-    exact ⟨toyRootStmt, toyAggrTree, [], ⟨rfl, rfl⟩, rfl, fun _ h => absurd h List.not_mem_nil⟩
+    exact ⟨toyRootStmt, ⟨toyAggrTree⟩, rfl, rfl⟩
 
 /-- **Mandatory Non-Vacuity & Constructive Consistency Gate (Single-Layer Direct Mode):**
 Constructively inhabits the entire `StatementPolicy.singleLayerDirect` hypothesis bundle of
 `aiur_compression_l3_bn254_sound` on `toyPairing` (`e(1, 1) ≠ 1`) with real kernel-compiled
-stage witnesses and proves `¬ Bn254AiurEscape`! -/
+stage witnesses and proves that no run satisfies `Bn254AiurEscape`! -/
 theorem bn254AiurCompression_singleLayer_consistent :
     ∃ (sha256 : List UInt8 → List UInt8)
       (manifest : StageManifest)
@@ -6824,13 +6825,13 @@ theorem bn254AiurCompression_singleLayer_consistent :
       (claimsBindStmt : List UInt8 →
         _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
           Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
-      (ε : ℝ)
       (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
       (gaps : Bn254AiurCompressionTcbGaps sha256 manifest .singleLayerDirect rootClaimsBytes
         finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
         wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-        sem batchClaim claimsBindStmt ε),
-      (∃ P Q, bp.e P Q ≠ 1) ∧ ¬ Bn254AiurEscape acc gaps := by
+        sem batchClaim claimsBindStmt),
+      (∃ P Q, bp.e P Q ≠ 1) ∧
+        ∀ run : Bn254AiurRun acc gaps, ¬ Bn254AiurEscape run := by
   refine ⟨toySha256, toyManifest (aiurScsMagic ++ [0x02]), toyRootClaimsBytes,
     toyFinalCfg, toyFinalHeaders, toyPairing, toyOneVk, toyPackedCodec,
     toyOneLimbs.1, toyOneLimbs.2,
@@ -6838,7 +6839,7 @@ theorem bn254AiurCompression_singleLayer_consistent :
     (mkToyGlSpec toyRootWords).source, [MultiStark.CompressGL.entry],
     (mkToyNarrowSpec toyPolicyWords toyRootWords).source, [compressNarrowFixedEntry],
     (mkToyFinalSpec toyOneLimbs.1 toyOneLimbs.2).source, [compressFinalNarrowEntry],
-    toySem, toyBatchClaim, toyClaimsBindStmt, (0 : ℝ),
+    toySem, toyBatchClaim, toyClaimsBindStmt,
     toyOneAcc, toyOneGaps, ⟨1, 1, toyPairing_nontrivial⟩, ?_⟩
   refine bn254AiurEscape_false_on_honest toyOneAcc toyOneGaps rfl rfl ?_ ?_ ?_
   · rintro v4 h4 fPol w2 pAcc c2 pWords _ ⟨_, _, _, hfPol, _, hpAcc, hc2, _⟩

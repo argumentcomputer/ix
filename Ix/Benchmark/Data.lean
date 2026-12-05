@@ -3,6 +3,8 @@ public import Ix.Benchmark.Distribution
 
 public section
 
+namespace Ix.Benchmark
+
 structure Data where
   d : Array (Nat × Nat)
   deriving Repr, Inhabited, Lean.ToJson, Lean.FromJson
@@ -81,5 +83,7 @@ def Data.regression (data : Data) (config : Config) (gen : StdGen) :
   let estimate : Estimate := { confidenceInterval, pointEstimate, stdErr }
   let r2 := data.rSquared pointEstimate
   (distribution, estimate, r2)
+
+end Ix.Benchmark
 
 end

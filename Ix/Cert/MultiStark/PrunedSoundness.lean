@@ -998,8 +998,7 @@ noncomputable def unpruneAndVerifyM
     let dims := P.commitDims i
     let indices := Array.ofFn fun k : Fin P.queries => index k >>> (i + 1)
     let rows := Array.ofFn fun k : Fin P.queries =>
-      #[Compiled.encRow m.leafEnc
-        #[(P.commitRow basePf (msg 0) α β (index k) k i).1,
+      #[P.encRow #[(P.commitRow basePf (msg 0) α β (index k) k i).1,
           (P.commitRow basePf (msg 0) α β (index k) k i).2]]
     let pproof : PrunedPaths D :=
       match a.proof.commitPhaseOpenings[i]? with
@@ -1185,8 +1184,7 @@ theorem run_unpruneAndVerifyM_of_acceptsPruned
           (Array.ofFn fun k : Fin P.queries =>
             P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k) >>> (i + 1))
           (Array.ofFn fun k : Fin P.queries =>
-            #[Compiled.encRow m.leafEnc
-              #[(P.commitRow (baseModelProof m params shape a)
+            #[P.encRow #[(P.commitRow (baseModelProof m params shape a)
                   (Exec.view m params shape (Compiled.msgAt (PcsRbr.ungrind t) 0))
                   (PcsRbr.alphaOf (PcsRbr.ungrind t)) (PcsRbr.betasOf (PcsRbr.ungrind t))
                   (P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k)) k i).1,
@@ -1213,8 +1211,7 @@ theorem run_unpruneAndVerifyM_of_acceptsPruned
                 ((Exec.queryResult (F := F) params shape a.points a.values a.proof ch k.val).rows.getD i (0, 0)).2]]).map
             (fun r => r.map fun row => Compiled.encRow m.leafEnc (row.map m.ext.toModel)) =
           Array.ofFn fun k : Fin P.queries =>
-            #[Compiled.encRow m.leafEnc
-              #[(P.commitRow (baseModelProof m params shape a)
+            #[P.encRow #[(P.commitRow (baseModelProof m params shape a)
                   (Exec.view m params shape (Compiled.msgAt (PcsRbr.ungrind t) 0))
                   (PcsRbr.alphaOf (PcsRbr.ungrind t)) (PcsRbr.betasOf (PcsRbr.ungrind t))
                   (P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k)) k i).1,
@@ -1235,8 +1232,7 @@ theorem run_unpruneAndVerifyM_of_acceptsPruned
           (Array.ofFn fun k : Fin P.queries =>
             P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k) >>> (i + 1))
           (Array.ofFn fun k : Fin P.queries =>
-            #[Compiled.encRow m.leafEnc
-              #[(P.commitRow (baseModelProof m params shape a)
+            #[P.encRow #[(P.commitRow (baseModelProof m params shape a)
                   (Exec.view m params shape (Compiled.msgAt (PcsRbr.ungrind t) 0))
                   (PcsRbr.alphaOf (PcsRbr.ungrind t)) (PcsRbr.betasOf (PcsRbr.ungrind t))
                   (P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k)) k i).1,
@@ -1251,12 +1247,9 @@ theorem run_unpruneAndVerifyM_of_acceptsPruned
             (Array.ofFn (n := params.numQueries) fun k =>
               ch.indices.getD k.val 0 >>> (i + 1)) := by
           congr 1; funext k; rw [hag0.index k]
-        have hdims : P.commitDims i = (#[⟨2, Fri.logMaxHeight params.logBlowup shape - i - 1⟩]).map
-            (Exec.scaleWidth m.leafWidth) := by
-          simpa [P, Exec.modelParams] using Exec.Checks.commitDims_modelParams m params shape wf i
-        rw [← hrowsEq, hidx_eq, hdims]
+        rw [← hrowsEq, hidx_eq, Exec.Checks.commitDims_modelParams]
         simp only [Exec.Checks.getD_map_ofFn] at hrest
-        exact (CertiFri.Exec.Stark.restorePaths_friHasher m H _ _ _ o.openingProof).symm.trans hrest
+        exact (Exec.Stark.restorePaths_friHasher m H _ _ _ o.openingProof).symm.trans hrest
       have hver' : Merkle.verifyOpenings (Exec.friHasher m H) root #[⟨2, P.n - i - 1⟩]
           (Array.ofFn (n := params.numQueries) fun k => ch.indices.getD k.val 0 >>> (i + 1))
           (Array.ofFn (n := params.numQueries) fun k =>
@@ -1312,8 +1305,7 @@ theorem run_unpruneAndVerifyM_of_acceptsPruned
           (Array.ofFn fun k : Fin P.queries =>
             P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k) >>> (i + 1))
           (Array.ofFn fun k : Fin P.queries =>
-            #[Compiled.encRow m.leafEnc
-              #[(P.commitRow (baseModelProof m params shape a)
+            #[P.encRow #[(P.commitRow (baseModelProof m params shape a)
                   (Exec.view m params shape (Compiled.msgAt (PcsRbr.ungrind t) 0))
                   (PcsRbr.alphaOf (PcsRbr.ungrind t)) (PcsRbr.betasOf (PcsRbr.ungrind t))
                   (P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k)) k i).1,
@@ -1340,8 +1332,7 @@ theorem run_unpruneAndVerifyM_of_acceptsPruned
             (Array.ofFn fun k : Fin P.queries =>
               P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k) >>> (i.val + 1))
             (Array.ofFn fun k : Fin P.queries =>
-              #[Compiled.encRow m.leafEnc
-                #[(P.commitRow (baseModelProof m params shape a)
+              #[P.encRow #[(P.commitRow (baseModelProof m params shape a)
                     (Exec.view m params shape (Compiled.msgAt (PcsRbr.ungrind t) 0))
                     (PcsRbr.alphaOf (PcsRbr.ungrind t)) (PcsRbr.betasOf (PcsRbr.ungrind t))
                     (P.indexOf (PcsRbr.queriesOf (PcsRbr.ungrind t) k)) k i.val).1,

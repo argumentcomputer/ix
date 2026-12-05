@@ -650,12 +650,12 @@ structure LeafValid19 (sem : AggrSemantics α β γ δ ε κ ι)
   closed : ∀ x y, S x → sem.Dep x y → S y ∨ A y
 
 /-- A structural Merkle pair relation (`Shapes 6–9`, `Shape 15`): subjects are the
-union of the two children's subject sets (committed by `nodeHash(left_root, right_root)`
-with `left_root ≠ right_root`) and every discharged assumption has a valid Merkle path
-into the opposite child's subject tree. -/
+union of the two children's subject sets (committed by `nodeHash(left_root, right_root)`)
+and every discharged assumption has a valid Merkle path into the opposite child's subject
+tree. The circuit's check `left_root ≠ right_root` is on digests; it says nothing about the
+subject sets, so the relation does not ask for them to differ. -/
 structure StructuralJoinRel (SL AL SR AR Sout Aout : α → Prop) extends
-    JoinRel SL AL SR AR Sout Aout where
-  distinct_roots : ∃ x, (SL x ∧ ¬ SR x) ∨ (SR x ∧ ¬ SL x)
+    JoinRel SL AL SR AR Sout Aout
 
 /-- Uniform statement carried by any node in a 19-shape aggregation tree. -/
 inductive AggrNodeStmt (α β γ δ ε κ ι : Type) where

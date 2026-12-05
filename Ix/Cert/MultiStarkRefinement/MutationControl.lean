@@ -180,9 +180,6 @@ theorem mutated_drop_closure_pairs_unsound :
     ¬ DisjointIntervals (extractWidthIntervals 1 overlappingMemsegMessages.toList) := by
   constructor
   · unfold checkClosurePairs overlappingMemsegMessages
-    dsimp only [Id.run]
-    simp only [Array.size, List.length_cons, List.length_nil]
-    rw [Std.Legacy.Range.forIn_eq_forIn_range']
     decide
   · intro hdisj
     have hstep := hdisj.2 0 (by decide)

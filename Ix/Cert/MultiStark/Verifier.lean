@@ -3,6 +3,7 @@ import Ix.Cert.MultiStark.Wire
 import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Air
 import Ix.Cert.MultiStark.Preamble
+import Ix.Cert.MultiStark.PinnedVerifier
 import CertiFriP3.DomainSep
 import CertiFriP3.Pruned
 import CertiFri.TensorBatching
@@ -23,6 +24,10 @@ Entrypoints:
   bounds, `MEMSEG` closure pairs, every shard's AIR/LogUp OOD & FRI opening proof,
   global LogUp vanishing (`total == 0`), and returning the concatenated batch claims.
 - `verifyBatchBytes`: end-to-end byte verifier `(vkBytes, claimsBytes, proofBytes) → Bool`.
+  Keys without stage-1 pinning go through `verifyBatch` and the unpinned shard rule
+  (`unpinnedShardsOk`: one shard unless `128` unique-decoding bits and the key's lookup rounds
+  hold at `2^16` shards); keys with it through CertiFRI's pinned byte verifier
+  (`Ix.Cert.MultiStark.PinnedVerifier`).
 -/
 
 namespace Ix.Cert.MultiStark
@@ -335,7 +340,7 @@ on acceptance. When `allowBelowFloor = false` and `allowInactivePrep = false`
 (production defaults), enforces both the full Aiur 128-bit security floor and
 active-preprocessed-circuit parity; the waivers are strictly for test-harness fixtures. -/
 def verifyBatchWithFloor (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup)
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree)
     (allowBelowFloor : Bool := false)
     (allowInactivePrep : Bool := false) : Option (Array (Array F)) := do
   if !validatePreambleWithFloor sys batch maxLogDeg allowBelowFloor allowInactivePrep then none
@@ -354,27 +359,85 @@ def verifyBatchWithFloor (sys : StarkSystem) (batch : BatchProof)
 /-- Verify a full `BatchProof` against `sys` under production security-floor and
 active-preprocessed enforcement, returning the concatenated public claims on acceptance. -/
 def verifyBatch (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup) : Option (Array (Array F)) :=
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Option (Array (Array F)) :=
   verifyBatchWithFloor sys batch maxLogDeg false false
 
-/-- Byte-level Multi-STARK batch verifier with explicit test-harness waivers. -/
+/-- The parameters reach `128` provable unique-decoding query bits
+(`stark_key::security`, `Aiur.provableUdMillibits ≥ 128000`). -/
+def udBits128Ok (p : StarkParams) : Bool :=
+  match Aiur.provableUdMillibits ⟨p.logBlowup, p.capHeight⟩
+      ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩ with
+  | some mb => decide (Aiur.minProvableSecurityBits128 * 1000 ≤ mb)
+  | none => false
+
+/-- The lookups of all circuits of the key (`StarkVerifier::lookups_total`). -/
+def lookupsTotal (sys : StarkSystem) : Nat :=
+  sys.circuits.foldl (fun acc c => acc + c.lookups.size) 0
+
+/-- The longest lookup message of the key, at least `3` (`StarkVerifier::message_len_max`,
+`stark_key::admission`'s `max(3, longest lookup message)`). -/
+def messageLenMax (sys : StarkSystem) : Nat :=
+  sys.circuits.foldl (fun acc c => c.lookups.foldl (fun a l => max a l.args.size) acc) 3
+
+/-- The lookup messages of a batch of `MAX_BATCH_SHARDS` shards at the largest trace height
+`2^(31 - logBlowup)` (`StarkSystem.unpinnedMaxLogDegree`) with every circuit active, one claim per
+shard, and the `2 · MAX_CLOSURE_PAIRS` closure messages: `2^16 · (1 + 2^maxLogDegree · lookups) + 2^17`. -/
+def unpinnedItems (sys : StarkSystem) : Nat :=
+  MAX_BATCH_SHARDS * (1 + 2 ^ sys.unpinnedMaxLogDegree * lookupsTotal sys) +
+    2 * MAX_CLOSURE_PAIRS
+
+/-- The `β`, `γ` lookup rounds of CertiFRI's `Admissible.numericOk` at list size `1` and the
+Aiur bounds (`2^16` shards, one claim each, `2^17` messages, `messageLenMax`): `2 · items` and
+`2 · items · len` points, each at most `Pinned.roundBudget`
+(`StarkVerifier::assert_unpinned_shards`, `stark_key::admission::unpinned_lookup_rounds_ok`). -/
+def unpinnedRoundsOk (sys : StarkSystem) : Bool :=
+  decide (2 * unpinnedItems sys ≤ Pinned.roundBudget) &&
+    decide (2 * unpinnedItems sys * messageLenMax sys ≤ Pinned.roundBudget)
+
+/-- **The rule for batches without stage-1 pinning**: exactly one shard, unless the parameters
+reach `128` unique-decoding query bits and the key's lookup rounds hold at `2^16` shards with list
+size `1` (`unpinnedRoundsOk`). Beyond the unique-decoding radius a stage-1 matrix may be close to
+several codewords; without pinning a prover chooses, per shard and after the lookup challenges,
+which codeword each shard follows, so cross-shard lookup balance needs either one shard or the
+unique-decoding regime, where the list size is `1`. The in-circuit verifier
+(`StarkVerifier::assert_row_budget`, `assert_unpinned_shards`) and `stark_key`
+(`security::check_unpinned_batch`) enforce the same rule. -/
+def unpinnedShardsOk (sys : StarkSystem) (shards : Nat) : Bool :=
+  shards == 1 || (udBits128Ok sys.params && unpinnedRoundsOk sys)
+
+/-- Byte-level Multi-STARK batch verifier for keys without stage-1 pinning, with explicit
+test-harness waivers. A batch is accepted only under `unpinnedShardsOk`. -/
 def verifyBatchBytesWithFloor (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none)
     (allowBelowFloor : Bool := false)
     (allowInactivePrep : Bool := false) : Bool :=
   match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
   | .ok sys, .ok expectedClaims, .ok batch =>
-    let maxLog := maxLogDeg?.getD (32 - sys.params.logBlowup)
+    let maxLog := maxLogDeg?.getD sys.unpinnedMaxLogDegree
     match verifyBatchWithFloor sys batch maxLog allowBelowFloor allowInactivePrep with
-    | some foundClaims => foundClaims == expectedClaims
+    | some foundClaims =>
+      foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
     | none => false
   | _, _, _ => false
 
-/-- End-to-end production byte-level Multi-STARK batch verifier (`vkBytes`, `claimsBytes`, `proofBytes`),
-strictly enforcing the Aiur 128-bit security floor and rejecting inactive preprocessed circuits. -/
-def verifyBatchBytes (vkBytes claimsBytes proofBytes : ByteArray)
+/-- Production byte-level Multi-STARK batch verifier for keys without stage-1 pinning, strictly
+enforcing the Aiur 128-bit security floor, rejecting inactive preprocessed circuits, and
+accepting several shards only under `unpinnedShardsOk`. -/
+def verifyBatchBytesUnpinned (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none) : Bool :=
   verifyBatchBytesWithFloor vkBytes claimsBytes proofBytes maxLogDeg? false false
+
+/-- **End-to-end production byte-level Multi-STARK batch verifier** (`vkBytes`, `claimsBytes`,
+`proofBytes`). A key that `StarkSystem.fromBytes` accepts has the stage-1 pinning flag `0` and is
+verified by `verifyBatchBytesUnpinned`; every other key by the pinned verifier
+`Pinned.verifyBatchBytesPinned` (CertiFRI's `Profile.verifyBytesPinned` under the key's Aiur
+profile), which rejects every key without the flag. `maxLogDeg?` applies to the unpinned
+verifier only; the pinned one bounds trace heights by the key's system and row budgets. -/
+def verifyBatchBytes (vkBytes claimsBytes proofBytes : ByteArray)
+    (maxLogDeg? : Option Nat := none) : Bool :=
+  match StarkSystem.fromBytes vkBytes with
+  | .ok _ => verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg?
+  | .error _ => Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes
 
 /-- Compute the PCS `ClaimShape` of shard `p` under `sys` (independent of the OOD point `ζ`). -/
 def shardPcsShape (sys : StarkSystem) (p : ShardProof) : Fri.ClaimShape :=
@@ -414,23 +477,34 @@ def shardTensorChallengeCapOk (sys : StarkSystem) (p : ShardProof) : Bool :=
 /-- Production batch verifier with explicit Tier-2 tensor challenge cap enforcement
 (`kCol + kOpen ≤ 32` for every shard, matching `CertiFri.Stark.tensorCapOk`). -/
 def verifyBatchTensorCapped (sys : StarkSystem) (batch : BatchProof)
-    (maxLogDeg : Nat := 32 - sys.params.logBlowup) : Option (Array (Array F)) :=
+    (maxLogDeg : Nat := sys.unpinnedMaxLogDegree) : Option (Array (Array F)) :=
   if batch.proofs.all (shardTensorChallengeCapOk sys) then
     verifyBatch sys batch maxLogDeg
   else
     none
 
-/-- End-to-end production byte-level batch verifier with explicit Tier-2 tensor challenge
-cap enforcement (`kCol + kOpen ≤ 32` for every shard). -/
-def verifyBatchBytesTensorCapped (vkBytes claimsBytes proofBytes : ByteArray)
+/-- Byte-level batch verifier for keys without stage-1 pinning with explicit Tier-2 tensor
+challenge cap enforcement (`kCol + kOpen ≤ 32` for every shard) and the unpinned shard rule
+(`unpinnedShardsOk`). -/
+def verifyBatchBytesTensorCappedUnpinned (vkBytes claimsBytes proofBytes : ByteArray)
     (maxLogDeg? : Option Nat := none) : Bool :=
   match StarkSystem.fromBytes vkBytes, decodeClaims claimsBytes, BatchProof.fromBytes proofBytes with
   | .ok sys, .ok expectedClaims, .ok batch =>
-    let maxLog := maxLogDeg?.getD (32 - sys.params.logBlowup)
+    let maxLog := maxLogDeg?.getD sys.unpinnedMaxLogDegree
     match verifyBatchTensorCapped sys batch maxLog with
-    | some foundClaims => foundClaims == expectedClaims
+    | some foundClaims =>
+      foundClaims == expectedClaims && unpinnedShardsOk sys batch.preamble.headers.size
     | none => false
   | _, _, _ => false
+
+/-- End-to-end production byte-level batch verifier with explicit Tier-2 tensor challenge cap
+enforcement on keys without stage-1 pinning (`verifyBatchBytesTensorCappedUnpinned`), and the
+pinned verifier `Pinned.verifyBatchBytesPinned` on every other key, as in `verifyBatchBytes`. -/
+def verifyBatchBytesTensorCapped (vkBytes claimsBytes proofBytes : ByteArray)
+    (maxLogDeg? : Option Nat := none) : Bool :=
+  match StarkSystem.fromBytes vkBytes with
+  | .ok _ => verifyBatchBytesTensorCappedUnpinned vkBytes claimsBytes proofBytes maxLogDeg?
+  | .error _ => Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes
 
 private theorem option_bind_eq_some_v {α β : Type} {o : Option α} {f : α → Option β} {b : β}
     (h : o.bind f = some b) : ∃ a, o = some a ∧ f a = some b := by
@@ -754,5 +828,99 @@ theorem verifyFriTensorWith_eq_certifri_parts
     dsimp only
     rw [hros t]
   rw [hres]
+
+/-! ## Which verifier runs -/
+
+/-- On a key that `StarkSystem.fromBytes` accepts, `verifyBatchBytes` is the unpinned verifier. -/
+theorem verifyBatchBytes_of_fromBytes_ok {vkBytes : ByteArray} {sys : StarkSystem}
+    (hsys : StarkSystem.fromBytes vkBytes = .ok sys) (claimsBytes proofBytes : ByteArray)
+    (maxLogDeg? : Option Nat) :
+    verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? =
+      verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? := by
+  simp only [verifyBatchBytes, hsys]
+
+/-- **On a key with stage-1 pinning, `verifyBatchBytes` is the pinned verifier**: CertiFRI's key
+decoder and Ix's read the pinning flag at the same place (`Pinned.decodeKey_rawKeyFlagWord`), so
+`StarkSystem.fromBytes` rejects the key. -/
+theorem verifyBatchBytes_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
+    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+    (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat) :
+    verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? =
+      Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
+  unfold verifyBatchBytes
+  split
+  · rename_i sys hsys
+    exact absurd hsys (Pinned.fromBytes_error_of_pinned hk hpin sys)
+  · rfl
+
+/-- `verifyBatchBytesTensorCapped` is the pinned verifier on a key with stage-1 pinning. -/
+theorem verifyBatchBytesTensorCapped_of_pinned {vkBytes : ByteArray} {key : CertiFri.P3.Wire.Key}
+    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+    (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat) :
+    verifyBatchBytesTensorCapped vkBytes claimsBytes proofBytes maxLogDeg? =
+      Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes := by
+  unfold verifyBatchBytesTensorCapped
+  split
+  · rename_i sys hsys
+    exact absurd hsys (Pinned.fromBytes_error_of_pinned hk hpin sys)
+  · rfl
+
+/-- **What acceptance means**: either the key decodes under `StarkSystem.fromBytes` (so its
+pinning flag is `0`) and the unpinned verifier accepts, or it does not and the pinned verifier
+accepts (so CertiFRI's decoder accepts the key with the pinning flag set). -/
+theorem verifyBatchBytes_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
+    {maxLogDeg? : Option Nat}
+    (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    (∃ sys, StarkSystem.fromBytes vkBytes = .ok sys ∧
+        verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) ∨
+      ((∀ sys, StarkSystem.fromBytes vkBytes ≠ .ok sys) ∧
+        Pinned.verifyBatchBytesPinned vkBytes claimsBytes proofBytes = true) := by
+  unfold verifyBatchBytes at h
+  split at h
+  · rename_i sys hsys
+    exact Or.inl ⟨sys, hsys, h⟩
+  · rename_i e hsys
+    exact Or.inr ⟨fun sys hs => (by rw [hsys] at hs; cases hs), h⟩
+
+/-- **Acceptance without pinning**: the key, the claims and the batch decode, `verifyBatch`
+returns the expected claims, and the batch has exactly one shard unless the parameters reach
+`128` unique-decoding bits and the key's lookup rounds hold (`unpinnedRoundsOk`). -/
+theorem verifyBatchBytesUnpinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
+    {maxLogDeg? : Option Nat}
+    (h : verifyBatchBytesUnpinned vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    ∃ sys batch expected found, StarkSystem.fromBytes vkBytes = .ok sys ∧
+      decodeClaims claimsBytes = .ok expected ∧ BatchProof.fromBytes proofBytes = .ok batch ∧
+      verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
+      (found == expected) = true ∧
+      (batch.preamble.headers.size = 1 ∨
+        (udBits128Ok sys.params = true ∧ unpinnedRoundsOk sys = true)) := by
+  unfold verifyBatchBytesUnpinned verifyBatchBytesWithFloor at h
+  split at h
+  · rename_i sys expected batch hsys hcl hb
+    dsimp only at h
+    split at h
+    · rename_i found hfound
+      simp only [Bool.and_eq_true, unpinnedShardsOk, Bool.or_eq_true] at h
+      exact ⟨sys, batch, expected, found, hsys, hcl, hb, hfound, h.1, h.2.imp (fun h1 => beq_iff_eq.mp h1) id⟩
+    · cases h
+  · cases h
+
+/-- **Acceptance with pinning**: on a key with the pinning flag set, `verifyBatchBytes` accepts
+exactly when Ix's key checks hold, the messages the proof carries (`Pinned.proofMessagesBytes`)
+and the batch pass Ix's batch checks, and CertiFRI's pinned byte verifier accepts the claims and
+those messages under the key's Aiur profile. -/
+theorem verifyBatchBytes_pinned_eq_true {vkBytes claimsBytes proofBytes : ByteArray}
+    {maxLogDeg? : Option Nat} {key : CertiFri.P3.Wire.Key}
+    (hk : CertiFri.P3.Wire.decodeKey vkBytes = some key) (hpin : key.params.stage1Pinning = true)
+    (h : verifyBatchBytes vkBytes claimsBytes proofBytes maxLogDeg? = true) :
+    Pinned.keyOk key = true ∧
+      Pinned.batchPolicyOk key (Pinned.proofMessagesBytes proofBytes) proofBytes = true ∧
+      (Pinned.aiurProfile key).verifyBytesPinned vkBytes claimsBytes
+        (Pinned.proofMessagesBytes proofBytes) proofBytes = true := by
+  rw [verifyBatchBytes_of_pinned hk hpin] at h
+  obtain ⟨key', hk', hkey, hpol, hv⟩ := Pinned.verifyBatchBytesPinned_eq_true h
+  rw [hk] at hk'
+  cases hk'
+  exact ⟨hkey, hpol, hv⟩
 
 end Ix.Cert.MultiStark

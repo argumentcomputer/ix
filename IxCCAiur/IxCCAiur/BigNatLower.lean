@@ -1,4 +1,5 @@
 import IxCCAiur.TypedLower
+import IxCCAiur.FieldIntrinsic
 import Std.Data.HashMap
 import Std.Data.HashSet
 
@@ -692,6 +693,14 @@ private def demandStepCode (P : Program) (cert : ShapeCert) (env : FastRepEnv)
       | .arg (.var x) =>
         if (yDem || env.isObj (fs.var y)) && env.isUnboundedNat (fs.var x) then
           st := st.markVar f x
+      | .prim op args =>
+        -- Wide arithmetic consumes the full natural values of its operands. A bounded
+        -- temporary here would truncate a value produced by boxed arithmetic before reduction.
+        if yDem && isNatArithPrim op then
+          for arg in args do
+            if let .var x := arg then
+              if env.isUnboundedNat (fs.var x) then
+                st := st.markVar f x
       | .ctor c as =>
         if let .data d := fs.var y then
           if let some D := env.datasArr[d]? then
@@ -930,9 +939,26 @@ private def inferStepOpt (P : Program) (cert : ShapeCert) (env : FastRepEnv)
 
 end
 
+/-- Other linked intrinsics have placeholder bodies. A field intrinsic retains its body
+when field lowering is disabled, its inferred interface is non-scalar, or the modulus is a
+parameter. In the last case only calls with a known ambient modulus specialize. Limb promotions
+can change the choice of ABI during propagation. -/
+private def inferBody (env : FastRepEnv) (fieldLower : Bool) (intrinsic : Option String)
+    (st : InferSt) (f : FunId) (fd : Fun) (fs : FunShapes) : Bool :=
+  match intrinsic with
+  | none => true
+  | some name =>
+    match FieldLower.FieldOp.ofIntrinsicName? name with
+    | none => name.startsWith "field."
+    | some op =>
+      let scalar (sh : Shape) (limbs : Bool) := !limbs && (env.repOf sh).isFieldNat
+      let allFields := scalar fs.ret (st.rets.contains f) &&
+        fd.params.all fun (p, _) => scalar (fs.var p) (st.vars.contains (f, p))
+      !fieldLower || op.dropModulus? allFields fd.params.length != some false
+
 /-- Infer the minimal forward-closed `BigNatPlan` using a prebuilt `FastRepEnv`. -/
 def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
-    (sched : CircuitSchedule := {}) (env : FastRepEnv) : BigNatPlan := Id.run do
+    (sched : CircuitSchedule := {}) (env : FastRepEnv) (fieldLower : Bool := true) : BigNatPlan := Id.run do
   let cyclicMuls := cyclicNatMulSites P
   let mut smallRets : Std.HashSet FunId := {}
   for (f, fd) in P.funList do
@@ -996,47 +1022,40 @@ def inferBigNatPlanFast (P : Program) (cert : ShapeCert)
         for (p, _) in fd.params do
           st := markDataNatFields st (fs.var p)
     | none => ()
-  -- Strictly forward fixed-point propagation (bounded to 64 rounds).
-  -- Skip dummy placeholder bodies of `@[circuit_intrinsic "..."]` functions (replaced
-  -- downstream by `WitnessIO`/`CompressionIntrinsics`/`FieldLower`) so placeholder
-  -- expressions like `blake3HashWords` never inject phantom `BigNat` taint.
-  for _ in [0:64] do
-    st := { st with changed := false }
-    for (f, fd) in P.funList do
-      if (sched.forFun f).intrinsic.isSome then continue
-      let small := smallByFun.getD f {}
-      st := inferStepCode P cert env cyclicMuls smallRets f (cert.fn f) small {} fd.body st
-    if !st.changed then break
-  -- Backward demand-guided upgrade for `.obj`-operand `Nat` ops flowing into existing `.bigNat`
-  -- or `.obj` consumers (e.g., `reduceNatFast` → `Literal.natVal`), avoiding `obj_to_field` traps
-  -- on `Obj::BN` results without polluting small `Nat` / `ByteList` consumers.
-  if !st.vars.isEmpty || !st.rets.isEmpty || !st.fields.isEmpty then
-    let mut dem : DemandSt := { vars := st.vars, rets := st.rets }
-    for _ in [0:32] do
-      dem := { dem with changed := false }
-      for (f, fd) in P.funList do
-        if (sched.forFun f).intrinsic.isSome then continue
-        dem := demandStepCode P cert env st.fields f (cert.fn f) {} fd.body dem
+  -- Each changing pass adds a variable, function result, or data field; this bound
+  -- allows any call-chain length while unchanged passes finish immediately.
+  let functions := P.funList
+  let bound := functions.foldl (fun n (f, _) => n + (cert.fn f).vars.size + 1) 1 +
+    cert.datas.foldl (fun n data => data.ctors.foldl (fun m c => m + c.2.length) n) 0
+  for _ in [0:bound] do
+    for _ in [0:bound] do
+      st := {st with changed := false}
+      for (f, fd) in functions do
+        let fs := cert.fn f
+        if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs then
+          st := inferStepCode P cert env cyclicMuls smallRets f fs (smallByFun.getD f {}) {} fd.body st
+      if !st.changed then break
+    if st.vars.isEmpty && st.rets.isEmpty && st.fields.isEmpty then break
+    let mut dem : DemandSt := {vars := st.vars, rets := st.rets}
+    for _ in [0:bound] do
+      dem := {dem with changed := false}
+      for (f, fd) in functions do
+        let fs := cert.fn f
+        if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs then
+          dem := demandStepCode P cert env st.fields f fs {} fd.body dem
       if !dem.changed then break
-    let mut st2 := { st with changed := false }
-    for (f, fd) in P.funList do
-      if (sched.forFun f).intrinsic.isSome then continue
-      st2 := seedDemandedObjCode P env dem.vars f (cert.fn f) fd.body st2
-    st := st2
-    if st.changed then
-      for _ in [0:32] do
-        st := { st with changed := false }
-        for (f, fd) in P.funList do
-          if (sched.forFun f).intrinsic.isSome then continue
-          let small := smallByFun.getD f {}
-          st := inferStepCode P cert env cyclicMuls smallRets f (cert.fn f) small {} fd.body st
-        if !st.changed then break
+    st := {st with changed := false}
+    for (f, fd) in functions do
+      let fs := cert.fn f
+      if inferBody env fieldLower (sched.forFun f).intrinsic st f fd fs then
+        st := seedDemandedObjCode P env dem.vars f fs fd.body st
+    if !st.changed then break
   return { bigVars := st.vars, bigRets := st.rets, bigDataFields := st.fields }
 
 /-- Infer the minimal forward-closed `BigNatPlan` for `(P, cert, feat, sched)`. -/
 def inferBigNatPlan (P : Program) (cert : ShapeCert) (feat : Features)
-    (sched : CircuitSchedule := {}) : BigNatPlan :=
-  inferBigNatPlanFast P cert sched (buildFastRepEnv P cert feat)
+    (sched : CircuitSchedule := {}) (fieldLower : Bool := true) : BigNatPlan :=
+  inferBigNatPlanFast P cert sched (buildFastRepEnv P cert feat) fieldLower
 
 /-! ### Sound Inference (`inferBigNatPlanAll`, `inferBigNatPlanSound`) (`S4-02`) -/
 
@@ -2866,10 +2885,10 @@ def bigDataDecls (cx : BigCx) : List Aiur.Generic.EnumDecl :=
 upgrade. When `inferBigNatPlan` finds no unbounded-growth `Nat` slots, delegates
 directly to `TypedLower.lowerProgram` with zero overhead. -/
 def lowerProgramWithBigNat (P : Program) (cert : ShapeCert)
-    (sched : CircuitSchedule := {}) : Except String (LoweredProgram × BigNatPlan) := do
+    (sched : CircuitSchedule := {}) (fieldLower : Bool := true) : Except String (LoweredProgram × BigNatPlan) := do
   let feat := scanFeatures P
   let fast := buildFastRepEnv P cert feat
-  let bigPlan := inferBigNatPlanFast P cert sched fast
+  let bigPlan := inferBigNatPlanFast P cert sched fast fieldLower
   if bigPlan.isEmpty then
     return (← TypedLower.lowerProgram P cert sched, .empty)
   unless allDistinct (P.ctors.map (·.key)) do

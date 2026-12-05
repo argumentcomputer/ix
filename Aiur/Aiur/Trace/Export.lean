@@ -426,6 +426,43 @@ private def singletonC2Profitable [Field F] [DecidableEq F]
     qNew ≤ qOrig &&
       (layout.width + s2New + 3 * qNew) < (c.numVars + s2Orig + 3 * qOrig)
 
+/-- Serialize the supplied depth and grouping plan with the population replay and all
+exporter safety checks. The untrusted group selection has already finished at this point. -/
+def exportSelectedTrace [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat) (program : Program F) (artifact : Optimized.Artifact F)
+    (physical : Physical.Prepared artifact) (original : Execution.Bytecode F)
+    (cfg : Depth.Config) (measures : Depth.Structural.Plan) (bytecode : Execution.Bytecode F)
+    {id : String → Except String Nat} (plan : Grouping.Plan (Depth.system cfg physical.system) id)
+    (replays : Option (List (Except String (Replay F))) := none) : Except String ByteArray := do
+  let system := Depth.system cfg physical.system
+  let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  -- Enforce all executable exporter safety certificates (`PlanCertificate`, both
+  -- halves of the depth certificate, `cfg.bits ≤ 24`, `Plan.WellFormedActivation`,
+  -- callable/circuit/group name distinctness, and boolean lookup enables) before
+  -- emitting bytes.
+  unless Grouping.checkPlanCertificate system plan.singles plan.groups do
+    throw "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)"
+  unless exportSafetyOk program physical cfg measures callableNames system.chips plan do
+    throw (exportSafetyError program physical cfg measures callableNames system.chips plan)
+  let trace ← Ixon.run do
+    nat planVersion
+    encoding.putModulus modulus
+    nats cfg.limbs
+    withNodesWithEncoding encoding (modulus := some modulus) do
+      listP ((program.functions.zip artifact.layouts).zip original.functions).zipIdx
+          fun (((func, layout), code), index) => do
+        unless func.name == code.name do throw "trace bytecode function order mismatch"
+        let replay ← match replays with
+          | some replays => MonadExcept.ofExcept (replays[index]?.getD (throw "missing trace replay"))
+          | none => MonadExcept.ofExcept (replayFunction program artifact.config func
+              (artifact.entries.contains func.name))
+        putFunctionOf encode artifact.config func replay layout (physical.representative func.name) code
+      listP (system.chips.zip physical.system.chips) fun (chip, source) => do
+        putChip encode chip
+        putDepth cfg source
+      listP plan.groups fun p => putGroup encode p.checked.layout
+  return trace
+
 /-- The trace section for the depth configuration `cfg`, exempt-SCC measures
 `measures`, and the package bytecode `bytecode` (`exportBytecode`): population
 plans for every function of `original`, the activated depth circuits
@@ -472,32 +509,8 @@ def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
         return none
     | cs => return some (⟨cs, res⟩ : Grouping.Packed F id)
   let plan ← Grouping.preparePlan system id (packedOpt.filterMap _root_.id)
-  -- Enforce all executable exporter safety certificates (`PlanCertificate`, both
-  -- halves of the depth certificate, `cfg.bits ≤ 24`, `Plan.WellFormedActivation`,
-  -- callable/circuit/group name distinctness, and boolean lookup enables) before
-  -- emitting bytes.
-  unless Grouping.checkPlanCertificate system plan.singles plan.groups do
-    throw "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)"
-  unless exportSafetyOk program physical cfg measures callableNames system.chips plan do
-    throw (exportSafetyError program physical cfg measures callableNames system.chips plan)
-  let trace ← Ixon.run do
-    nat planVersion
-    encoding.putModulus modulus
-    nats cfg.limbs
-    withNodesWithEncoding encoding (modulus := some modulus) do
-      listP ((program.functions.zip artifact.layouts).zip original.functions).zipIdx
-          fun (((func, layout), code), index) => do
-        unless func.name == code.name do throw "trace bytecode function order mismatch"
-        let replay ← match replays with
-          | some replays => MonadExcept.ofExcept (replays[index]?.getD (throw "missing trace replay"))
-          | none => MonadExcept.ofExcept (replayFunction program artifact.config func
-              (artifact.entries.contains func.name))
-        putFunctionOf encode artifact.config func replay layout (physical.representative func.name) code
-      listP (system.chips.zip physical.system.chips) fun (chip, source) => do
-        putChip encode chip
-        putDepth cfg source
-      listP plan.groups fun p => putGroup encode p.checked.layout
-  return trace
+  exportSelectedTrace encoding modulus encode program artifact physical original cfg measures
+    bytecode plan replays
 
 /-- Timed `IO` mirror of `exportPreparedPlanWithEncoding` that runs the exact
 same pure steps, emits byte-identical output, and reports per-substep

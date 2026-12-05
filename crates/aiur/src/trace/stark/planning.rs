@@ -1147,9 +1147,12 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       } else {
         regenerated_peak
       };
-      // Halving rows also bounds what one shard keeps on the device.
+      // Halving rows also bounds what one shard keeps on the device. It never
+      // lowers the row sums of the batch, so a plan over the key's row
+      // budgets stops here.
+      let within = self.plan_within_budget(heights, rows, shards);
       let fits = generation.max(peak) <= u128::from(budget)
-        && shards <= 65536
+        && within
         && device_budget.is_none_or(|budget| device_peak <= u128::from(budget))
         && device_cells.is_none_or(|limit| shard_cells <= u128::from(limit));
       candidates.push(PlanCandidate {
@@ -1163,7 +1166,8 @@ impl<B: WitnessField> Backend<'_, '_, B> {
       });
       if fits
         || rows == 1
-        || shards >= 65536
+        || !within
+        || shards >= Self::MAX_SHARDS
         || generation > u128::from(budget)
         || device_budget.is_some_and(|budget| {
           self.device_peak(0, 0, device_record_bytes, 0) > u128::from(budget)

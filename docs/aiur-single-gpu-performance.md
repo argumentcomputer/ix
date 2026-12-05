@@ -310,7 +310,7 @@ The earlier [GPU guide](aiur-gpu-proving.md) reports only about 2% overall
 improvement from compiled population on Init; it is not a forecast for this
 binary or layout.
 
-The pinned multi-stark revision `bcf3fc8e902b1f7176254f6e87a1101ed785248f`
+The multi-stark revision Ix pinned when this was measured, `bcf3fc8e902b1f7176254f6e87a1101ed785248f`
 already includes sliding-window LDE overlap. Device-derived lookups and the
 bounded witness feed are also present. Further transfer overlap or CUDA
 Graphs should follow a timeline showing residual transfer or launch gaps.

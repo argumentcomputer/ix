@@ -120,6 +120,20 @@ private theorem boolCtorInfo?_spec {P : Program} {b : Bool} {cInfo : CtorInfo}
           exact ⟨by simp [boolVal, hk, hi], beq_iff_eq.mp har⟩
         · cases h
 
+open IxCC.Fir.Shape in
+/-- The smallness used in oversized literal folding follows from the FIR value's shape,
+regardless of whether lowering will select a scalar or multi-limb representation. -/
+theorem smallNatShape_bound {cert : ShapeCert} {enc : ArrEnc} {s : IxCC.Shape.Shape} {v : Fir.Val}
+    (hv : ValOk cert enc s v) (hs : isSmallNatShape s = true) :
+    ∃ n, n < natLimit ∧ v = .lit (.nat n) := by
+  cases hv with
+  | natLt h => exact ⟨_, h.trans_le (of_decide_eq_true hs), rfl⟩
+  | @word w n h =>
+    cases w <;> simp only [isSmallNatShape, Bool.false_eq_true] at hs
+    · exact ⟨n, h.trans_le (by decide), rfl⟩
+    · exact ⟨n, h.trans_le (by decide), rfl⟩
+  | _ => simp [isSmallNatShape] at hs
+
 private theorem smallNatArg_eval {fsh : FunShapes} {ρ : Env} {a : Arg}
     (hEnv : ∀ x, isSmallNatShape (fsh.var x) = true →
       ∃ n : Nat, n < natLimit ∧ ρ.get? x = some (.lit (.nat n)))

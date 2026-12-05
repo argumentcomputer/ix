@@ -1,10 +1,14 @@
 import IxCCAiur.Progress
 import IxCCAiur.CompiledCert
+import IxCCAiur.ParamsEntryShape
+import IxCCAiur.RecursiveEntry
+import IxCCAiur.AggrRangeABI
 import IxCCAiur.TypedWorld
 import IxCCAiur.InlineFuse
 import IxCCAiur.GuessLower
 import IxCCAiur.PartialEval
 import IxCCAiur.FieldLower
+import IxCCAiur.GoldilocksLimbMul
 import IxCCAiur.CompressionIntrinsics
 import IxCCAiur.KernelPrimLink
 import IxCCAiur.BytesPrimLink
@@ -13,6 +17,7 @@ import IxCCAiur.ContainerPrimLink
 import IxCCAiur.LinkPasses
 import IxCCAiur.BigNatLower
 import IxCCAiur.ParamsEntrySound
+import IxCCAiur.BigNatFragment
 import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
 import IxCCAiur.SplitFastpath
@@ -100,10 +105,13 @@ structure CompressionOptions where
   emulateGoldilocks : Bool := false
   linkBlake3 : Bool := false
   witnessIO : Bool := false
+  fastGoldilocksLimbs : Bool := false
+  fastGoldilocksAdd : Bool := false
+  bigNatProofFragment : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 
 def CompressionOptions.hasNonDefault (c : CompressionOptions) : Bool :=
-  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO
+  c.entryName.isSome || c.assertOk || c.emulateGoldilocks || c.linkBlake3 || c.witnessIO || c.fastGoldilocksLimbs || c.fastGoldilocksAdd || c.bigNatProofFragment
 
 def CompressionOptions.toLinkConfig (c : CompressionOptions)
     (aliasSpec? : Option CompressionIntrinsics.AliasSpec := none) :
@@ -254,6 +262,7 @@ structure FrontOptions where
   anfInlineRounds : Option Nat := none
   anfMaxSpecs : Option Nat := none
   dictSpecFirst : Bool := false
+  bigNatProofFragment : Bool := false
   deriving BEq, DecidableEq, Repr, Inhabited
 /-- What the front half makes of a closure: the ingested program, the
 producer's certificate, and the levels down to Fir. -/
@@ -1743,6 +1752,16 @@ private def produceFirAdaptive (cfg : Recheck.Config) (input : Recheck.Input)
           | .error e2 =>
             .error { e2 with message := s!"{e2.message} (standard producer failed with: {e.message})" }
 
+/-- Preserve the original source closure and kernel reading while changing the recheck's table
+proposals. Only `hints` is replaced, so `env`, `program`, `names` and `kernel` are those of
+`input` by definition. -/
+private def withFragmentHints (opts : FrontOptions) (input : Recheck.Input) : Recheck.Input :=
+  { input with
+    hints :=
+      if opts.bigNatProofFragment then
+        {input.hints with proposals := filterCertifiedProposals input.program.known.pins input.hints.proposals}
+      else input.hints }
+
 /-- Core front-end recheck runner on a prepared `(input, baseCfg)`: produces an adaptive
 FIR certificate, checks Stage A canonical relevance (`Recheck.checkCanonicalRelevance`),
 and runs `Recheck.runFir`, retrying without `retryInline` when enabled. -/
@@ -1805,7 +1824,7 @@ def front (bytes : ByteArray) (equations : Lean.Json) (roots : List String)
   let names := chosen.toList.zipIdx.map fun ((_, n), i) => n.getD s!"root{i}"
   let input : Recheck.Input :=
     { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
-  frontOfInput input noInlineAddrs opts
+  frontOfInput (withFragmentHints opts input) noInlineAddrs opts
 
 /-- Auto-discovered ingress (`Src.AutoHints.resolveRoots` + `Compile.ingressRoots`),
 `produceFir`, and `runFir`, requiring no external `EQUATIONS.json` sidecar. -/
@@ -1838,7 +1857,7 @@ def frontAuto (bytes : ByteArray) (roots : List String := [])
     s!"ingress: faithful: {m}"
   let input : Recheck.Input :=
     { env, hints, program := p, names, kernel := { acc, rd, fe := Ix.Kernel.mkFEnv acc.env } }
-  frontOfInput input noInlineAddrs opts
+  frontOfInput (withFragmentHints opts input) noInlineAddrs opts
 
 /-- A lowered program, linked with the `UInt64` library and prepared for the
 one entry `Prog::main<i>`. -/
@@ -3100,12 +3119,8 @@ def resolveIntrinsicBindings (src : Src.Program) (P : Fir.Program)
     let op ← FieldLower.FieldOp.ofIntrinsicName? intrName
     let nm := funName fid
     let fnDef ← fns.find? (·.name == nm)
-    if !FieldLower.allFieldParams fnDef then none
-    else if fnDef.params.length == op.arity then
-      some { fnName := nm, op, dropFirstParam := false }
-    else if fnDef.params.length == op.arity + 1 then
-      some { fnName := nm, op, dropFirstParam := true }
-    else none
+    let dropFirstParam ← op.dropModulus? (FieldLower.allFieldParams fnDef) fnDef.params.length
+    return { fnName := nm, op, dropFirstParam }
 
 private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (resolvedSched : Schedule.CircuitSchedule)
@@ -3116,8 +3131,16 @@ private def applyPostPrimOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     (fieldTarget : FieldTarget := .goldilocks)
     (forcePrune : Bool := false)
     (partialEvalTargeted : Bool := false)
-    (entryRootOverride? : Option String := none) : TypedLower.LoweredProgram :=
+    (entryRootOverride? : Option String := none) (fastGoldilocksLimbs : Bool := false)
+    (fastGoldilocksAdd : Bool := false) : TypedLower.LoweredProgram :=
   let entryRoot := entryRootOverride?.getD (entryName i)
+  let lpPre := if fieldLower && (fastGoldilocksLimbs || fastGoldilocksAdd) && fieldTarget == .goldilocks then
+    GoldilocksLimbMul.lowerProgram P
+      (fun id fd => fastGoldilocksLimbs &&
+        (resolvedSched.forFun id (funAddress? src fd)).intrinsic == some "field.mul") lpPre
+      (fun id fd => fastGoldilocksAdd &&
+        (resolvedSched.forFun id (funAddress? src fd)).intrinsic == some "field.add")
+    else lpPre
   let lp0 : TypedLower.LoweredProgram :=
     if fieldLower then
       let explicit := resolveIntrinsicBindings src P resolvedSched lpPre.program.functions
@@ -3236,6 +3259,8 @@ def applyTypedOpts (src : Src.Program) (P : Fir.Program) (i : Nat)
     else ContainerPrimLink.lowerContainerPrimProgram
       { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums } lpCod
   applyPostPrimOpts src P i resolvedSched lpC inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted
+    none (compression.fastGoldilocksLimbs && !compression.emulateGoldilocks)
+    (compression.fastGoldilocksAdd && !compression.emulateGoldilocks)
 
 mutual
 
@@ -3665,7 +3690,8 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     (diagTail : String := "")
     (partialEvalTargeted : Bool := false)
     (certifiedLink : Bool := false)
-    (paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) := none) :
+    (paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) := none)
+    (entryRoot? : Option String := none) :
     Except String TypedOptsTrace := do
   let inlineOps := !certifiedLink
   (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
@@ -3725,7 +3751,7 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
       else
         KernelPrimLink.lowerKernelPrimProgram kCfg lpComp
   (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
-    lpK.program.functions lpK.program.enums).mapError (· ++ diagTail)
+    lpK.program.functions lpK.program.enums (allowPinnedSource := entryRoot?.isSome)).mapError (· ++ diagTail)
   let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
     lpK.program.functions lpK.program.enums
   let lpB : TypedLower.LoweredProgram :=
@@ -3790,9 +3816,11 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     match paramsAppend? with
     | some (desc, entryLocal, root) =>
       (appendParamsEntryFns desc entryLocal root lpC, some entryLocal)
-    | none => (lpC, none)
+    | none => (lpC, entryRoot?)
   let lowered := applyPostPrimOpts src P i resolvedSched lpRun
     inlineFuse partialEval fieldLower fieldTarget forcePrune partialEvalTargeted entryRootOverride?
+    (compression.fastGoldilocksLimbs && !compression.emulateGoldilocks)
+    (compression.fastGoldilocksAdd && !compression.emulateGoldilocks)
   return {
     lowered
     loweredPreFuse := lpRun
@@ -3817,9 +3845,11 @@ private def applyTypedOptsChecked (src : Src.Program) (P : Fir.Program) (i : Nat
     (forcePrune : Bool := false)
     (compression : CompressionOptions := {})
     (diagTail : String := "")
-    (partialEvalTargeted : Bool := false) : Except String TypedLower.LoweredProgram := do
+    (partialEvalTargeted : Bool := false)
+    (entryRoot? : Option String := none) : Except String TypedLower.LoweredProgram := do
   let tr ← applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget forcePrune compression diagTail partialEvalTargeted
+    false none entryRoot?
   return tr.lowered
 
 /-- Field-agnostic result of typed lowering and optimization passes (before field linking). -/
@@ -3855,6 +3885,7 @@ structure TypedLoweredResult where
   paramsDesc? : Option ParamsEntry.ParamsDesc := none
   paramsEntryName? : Option String := none
   ptrEqWrapFns : List (Fir.FunId × String × Bool) := []
+  paramsEntry? : Option (ParamsEntry.ParamsDesc × Fir.FunId) := none
 
 mutual
 
@@ -4335,7 +4366,7 @@ private def refineFunLocalNatShapes (P : Fir.Program) (cert : Fir.Shape.ShapeCer
 in pattern matches) to `Shape.nat` when their `Src` declaration type is `Nat`, then
 propagate `.nat` to local projections, aliases, join-point parameters, and return shapes.
 Fail-closed gated by `Fir.Shape.check P cert'` (zero TCB expansion). -/
-private def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
+def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
     (cert : Fir.Shape.ShapeCert) : Fir.Shape.ShapeCert × Nat := Id.run do
   let mut constructed : Std.HashSet Src.CId := {}
   for ((_, fd) : Fir.FunId × Fir.Fun) in P.funList do
@@ -4424,7 +4455,14 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (constFold : Bool := false)
     (partialEvalTargeted : Bool := false)
     (certifiedLink : Bool := false)
-    (paramsEntry : Bool := false) : Except String TypedLoweredResult := do
+    (paramsEntry : Bool := false)
+    (paramsNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (recursiveNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (rangeNames? : Option (Std.HashMap String Ixon.Address) := none)
+    (aggrEntry : AggrStreamABI.Entry := .rangeLeaf) : Except String TypedLoweredResult := do
+  let structured := paramsNames?.isSome || recursiveNames?.isSome || rangeNames?.isSome
+  if paramsEntry && structured then
+    throw "params-entry: the VerifyParams entry (paramsEntry) and a structured entry ABI are exclusive"
   let resolvedSched := resolveSchedule src P sched
   let effFuelEraseMin := effectiveFuelEraseMin certifiedLink fuelEraseMin
   let effConstFold := if certifiedLink then false else constFold
@@ -4443,7 +4481,21 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
   let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
-  let (cert0, shapeAccepted0, shapeDiag) := TypedRep.inferCheckedShapesWithDiag src PBase
+  let (cert0, shapeAccepted0, shapeDiag) ← match paramsNames?, recursiveNames?, rangeNames? with
+    | none, none, none => pure (TypedRep.inferCheckedShapesWithDiag src PBase)
+    | none, none, some names => do
+      let some root := PBase.exports[i]? | throw s!"aggregation range entry export {i} is missing"
+      let (cert, diag) ← AggrStreamABI.inferWithNames aggrEntry names src PBase root
+      pure (cert, true, diag)
+    | none, some names, none => do
+      let some root := PBase.exports[i]? | throw s!"recursive entry export {i} is missing"
+      let (cert, diag) ← RecursiveEntry.inferWithNames names src PBase root
+      pure (cert, true, diag)
+    | some names, none, none => do
+      let some root := PBase.exports[i]? | throw s!"params-entry: missing export {i}"
+      let (cert, diag) ← ParamsEntryShape.inferWithNames names src PBase root
+      pure (cert, true, diag)
+    | _, _, _ => throw "choose one structured entry ABI"
   let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
   let (PWork, shapeAccepted, foldedOk) :=
     if effConstFold then
@@ -4454,8 +4506,20 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       (PBase, shapeAccepted0, false)
   let constFoldChangedFns :=
     if effConstFold && foldedOk then firProgramBodiesChanged PBase PWork else []
-  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
+  let PWorkLower := if structured then { PWork with exports := [] } else PWork
+  let paramsEntry? ← match paramsNames? with
+    | none => pure none
+    | some _ => do
+      let some root := PWork.exports[i]? | throw s!"params-entry: missing export {i}"
+      let desc ← ParamsEntryShape.descriptor PWorkLower cert root
+      pure (some (desc, root))
+  let shapeDiag := match paramsEntry? with
+    | none => shapeDiag
+    | some (desc, root) =>
+      s!"{shapeDiag}; checked f{root} params=D{desc.params.dataId}, digest=D{desc.digest.dataId}, bytes=D{desc.bytes.dataId}"
+  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWorkLower cert resolvedSched fieldLower).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  BigNatWholeProof.requireFragment compression.bigNatProofFragment PWorkLower cert bigNatPlan
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) ←
     if paramsEntry then
@@ -4473,17 +4537,34 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     s!"poly-clones={polyClones}; poly-shape: {shapeDiag}; big-nat: vars={bigNatPlan.bigVars.size},rets={bigNatPlan.bigRets.size},fields={bigNatPlan.bigDataFields.size}]"
   let optsTrace ← applyTypedOptsCheckedWithTrace src PWork i resolvedSched lowered0
     inlineFuse partialEval fieldLower fieldTarget false compression diagTail partialEvalTargeted
-    certifiedLink paramsAppend?
-  let lowered := optsTrace.lowered
+    certifiedLink paramsAppend? (if structured then PWork.exports[i]?.map funName else none)
+  let optimized := optsTrace.lowered
+  let lowered ← match paramsEntry? with
+    | none =>
+      if recursiveNames?.isSome then do
+        let program ← RecursiveEntry.attach optimized.program PWork i
+        pure { optimized with program }
+      else if rangeNames?.isSome then do
+        let program ← AggrStreamABI.attach aggrEntry optimized.program PWork i
+        pure { optimized with program }
+      else pure optimized
+    | some (desc, root) => ParamsEntryShape.install PWorkLower cert resolvedSched optimized desc i root
+  if rangeNames?.isSome then
+    if let some name := compression.entryName then
+      unless aggrEntry.aliasAllowed name do
+        throw "a specialized aggregation step cannot use another aggregation entry's reserved name"
+  let entryName? := if rangeNames?.isSome then
+    compression.entryName.orElse (fun _ => some aggrEntry.publicName)
+    else compression.entryName
   let aliasSpec ← match paramsEntryName? with
     | some pEntry =>
       LinkPasses.aliasEntryForName lowered.program pEntry compression.entryName false
     | none =>
       CompressionIntrinsics.aliasEntry lowered.program i
-        compression.entryName compression.assertOk
+        entryName? (!structured && compression.assertOk)
   let entry := aliasSpec.entry
   let aliasSpec? := if aliasSpec.hasWrapper then some aliasSpec else none
-  let exportRep := lowered.exportReps[i]?.getD .obj
+  let exportRep := if structured then .irr else lowered.exportReps[i]?.getD .obj
   let resolvedGroups := propagateGroupsToLiftedJps src PWork resolvedSched lowered.program.functions
   return {
     lowered, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?
@@ -4507,6 +4588,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     paramsDesc?
     paramsEntryName?
     ptrEqWrapFns
+    paramsEntry?
   }
 
 /-- A typed/unboxed lowered program, demand-linked and prepared over Goldilocks
@@ -4562,12 +4644,53 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     (constFold : Bool := false)
     (partialEvalTargeted : Bool := false)
     (certifiedLink : Bool := false)
-    (paramsEntry : Bool := false) : Except String TypedLinked := do
+    (paramsEntry : Bool := false)
+    (paramsEnv? : Option Ixon.V3.Env := none) (recursiveEnv? : Option Ixon.V3.Env := none)
+    (rangeEnv? : Option Ixon.V3.Env := none) (aggrEntry : AggrStreamABI.Entry := .rangeLeaf) : Except String TypedLinked := do
+  let (paramsNames?, recursiveNames?, rangeNames?) ← match paramsEnv?, recursiveEnv?, rangeEnv? with
+    | none, none, none => pure (none, none, none)
+    | some env, none, none =>
+      pure (some ((Src.AutoHints.extractNamedMap env).toOption.getD {}), none, none)
+    | none, some env, none =>
+      pure (none, some ((Src.AutoHints.extractNamedMap env).toOption.getD {}), none)
+    | none, none, some env => do
+      let names ← Src.AutoHints.extractNamedMap env
+      pure (none, none, some names)
+    | _, _, _ => throw "choose one structured entry ABI"
   let res ← lowerTyped src P i sched inlineFuse partialEval fieldLower .goldilocks compression
     fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted certifiedLink paramsEntry
+    paramsNames? recursiveNames? rangeNames? aggrEntry
   let program := linkedProgramWithAllPrims F
     (compression.toLinkConfig res.aliasSpec?) res.lowered
   let prepared ← Aiur.Modules.prepare program [res.entry]
+  if let some (desc, root) := res.paramsEntry? then
+    unless ParamsEntry.checkParamsReadersWorld prepared.environment.source desc &&
+        World.checkFunction prepared.environment.source
+          (ParamsEntry.paramsEntryFn desc (entryName i) (funName root)) do
+      throw "params-entry: prepared entry or parameter readers failed the body check"
+    if let some aliasSpec := res.aliasSpec? then
+      unless ParamsEntry.checkParamsAliasEntry prepared.environment.source aliasSpec.entry aliasSpec.targetEntry do
+        throw "params-entry: prepared public alias failed the body check"
+  if rangeEnv?.isSome then
+    let some root := res.firWork.exports[i]? | throw "aggregation step export missing"
+    let d ← AggrStreamABI.layoutFor res.lowered.program root aggrEntry.slots.length
+    let source := prepared.environment.source
+    unless (AggrStreamABI.functions aggrEntry d root i).all (World.checkFunction source) &&
+        WitnessIO.checkStarkIOFunctions source do
+      throw "aggregation step entry: prepared argument or byte reader body differs"
+    if let some aliasSpec := res.aliasSpec? then
+      unless CompressionIntrinsics.checkAliasEntry source aliasSpec do
+        throw "aggregation step entry: prepared public alias differs"
+  if recursiveEnv?.isSome then
+    let some root := res.firWork.exports[i]? | throw "recursive entry export missing"
+    let d ← RecursiveEntry.layout res.lowered.program root
+    let source := prepared.environment.source
+    unless [ParamsEntry.checkU32Fn, RecursiveEntry.byteConverter d,
+        RecursiveEntry.bridge d root, RecursiveEntry.wrapper i].all (World.checkFunction source) do
+      throw "recursive entry: prepared argument conversion or acceptance assertion differs"
+    if let some aliasSpec := res.aliasSpec? then
+      unless CompressionIntrinsics.checkAliasEntry source aliasSpec do
+        throw "recursive entry: prepared public alias differs"
   return {
     lowered := res.lowered
     shapeAccepted := res.shapeAccepted
@@ -4626,15 +4749,16 @@ def typedWorldReportOfSource {p : Nat} [Fact (Nat.Prime p)]
     FieldLower.checkFieldsIsZero s
   let compOk := checkAllPrimsLinkedWorld s lp aliasSpec?
   let libOk := u32Ok && u64Ok && fieldsOk && compOk
-  let fnsOk := World.checkFunctions s lp.program
+  let checkFn := CodecPrimLink.checkPreparedFunction s lp.program.enums
+  let failing := (lp.program.functions.filter fun f => !checkFn f).map (·.name)
   let refuses :=
-    !World.checkFunctions s changed &&
+    !changed.functions.all checkFn &&
     (match lp.tier with
      | .byte256 => !World.checkTable s "U8Byte::byte_units" []
      | .u32 | .u64 => !World.checkTable s "UInt8::pair_units" []
      | .none => true)
-  { tables := tablesOk, library := libOk, functions := fnsOk
-    failing := World.failing s lp.program, refuses }
+  { tables := tablesOk, library := libOk, functions := failing.isEmpty
+    failing, refuses }
 
 /-- Evaluate the tier-aware world check on a Goldilocks typed prepared source. -/
 def typedWorldReport (l : TypedLinked) : WorldReport :=
@@ -5585,6 +5709,7 @@ private def frontWithHints (env : Ixon.V3.Env) (sidecar : Src.Hints)
           | none => []
         sKeys ++ cKeys
       else []
+  let input := withFragmentHints opts input
   let baseCfg0 := applyFrontOptions (Recheck.Config.forInput {} input) p noInlineAddrs opts
   let baseCfg : Recheck.Config := {
     baseCfg0 with
@@ -5814,8 +5939,9 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
       (PBase, shapeAccepted0, false)
   let constFoldChangedFns :=
     if constFold && foldedOk then firProgramBodiesChanged PBase PWork else []
-  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
+  let (lowered0, bigNatPlan) ← (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched fieldLower).mapError fun e =>
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  BigNatWholeProof.requireFragment compression.bigNatProofFragment PWork cert bigNatPlan
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let gl := GuessLower.applyGuesses src PWork lowered0
   let advice ←
@@ -5940,8 +6066,9 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
   let t3 ← IO.monoMsNow
   logStage s!"  stage poly-shape+fold: {t3 - t2} ms (accepted={shapeAccepted}, datas={cert.datas.length}, unseenNat={unseenNatRefined}, foldChanged={constFoldChangedFns.length})"
   let (lowered0, bigNatPlan) ← IO.ofExcept <|
-    (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched).mapError fun e =>
+    (BigNatLower.lowerProgramWithBigNat PWork cert resolvedSched fieldLower).mapError fun e =>
       e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
+  IO.ofExcept (BigNatWholeProof.requireFragment compression.bigNatProofFragment PWork cert bigNatPlan)
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let t4 ← IO.monoMsNow
   let ptrEqWrapCount := (lowered0.program.functions.filter (·.name.endsWith "_slow")).length
@@ -6129,6 +6256,7 @@ def filterCertifiedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) 
     | .array | .limb | .guess => false
     | _ => true
 
+/-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
 /-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
 retains only certified `UInt8` `.word` proposals and drops `.array`, `.limb`, `.guess`,
 and `.csimp` proposals, preserving `.eqn`/`.lazy`/`.inline`/`.case` proposals. -/

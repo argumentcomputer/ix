@@ -1,3 +1,5 @@
+import IxCCAiur.BigNatFragment
+import IxCCAiur.BigNatBindingContracts
 import IxCCAiur.BigNatProof
 import IxCCAiur.TypedBackward
 import IxCCAiur.KernelPrimSpec
@@ -131,71 +133,8 @@ section BigValueRel
 theorem ctorNameOf_ne_BN (idx : Nat) (k : CtorKey) : ctorNameOf idx k ≠ "BN" := by
   cases k <;> intro h <;> have h' := congrArg String.toList h <;> simp [ctorNameOf] at h'
 
-/-- Per-`(d, ci, fi)` data field representation matching `BigCx.dataFieldRep`. -/
-def bigDataFieldRep (plan : BigNatPlan) (fast : FastRepEnv) (d ci fi : Nat) (sh : Shape) : BigRep :=
-  let r := fast.repOf sh
-  match r with
-  | .nat _ => if plan.isBigDataField d ci fi then .bigNat else .base r
-  | _ => .base r
-
-/-- Per-owner data field pointer-boxing predicate matching `BigCx.dataFieldNeedsPtr`. -/
-def bigDataFieldNeedsPtr (fast : FastRepEnv) (owner : Nat) : BigRep → Bool
-  | .bigNat => false
-  | .base r => fast.dataFieldNeedsPtr owner r
-
-/-- Parameter `BigRep` list for function `f` under `(P, cert, plan, fast)`. -/
-def paramBigReps (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv)
-    (f : FunId) (fd : Fun) : List BigRep :=
-  (fd.params.map Prod.fst).map fun p =>
-    let r := fast.repOf ((cert.fn f).var p)
-    match r with
-    | .nat _ => if plan.isBigVar f p then .bigNat else .base r
-    | _ => .base r
-
-/-- Return `BigRep` for function `f` under `(cert, plan, fast)`. -/
-def retBigRep (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv) (f : FunId) : BigRep :=
-  let r := fast.repOf (cert.fn f).ret
-  match r with
-  | .nat _ => if plan.isBigRet f then .bigNat else .base r
-  | _ => .base r
-
-/-- Canonical `FastRepEnv` built for `(P, cert)` from `scanFeatures P`. -/
-abbrev bigFast (P : Program) (cert : ShapeCert) : FastRepEnv :=
-  buildFastRepEnv P cert (scanFeatures P)
-
 variable {F : Type} [Field F]
 
-mutual
-
-/-- Extended `Obj` value relation supporting `Obj::BN(Lists::List<UInt64::U64>)` for
-arbitrary-precision `Nat` values alongside `Obj::N`, `Obj::S`, `Obj::E`, and `Obj::C<idx>`. -/
-inductive BVR (P : Program) (e be : String) (h : Heap F) : Fir.Val → SourceValue F → Prop where
-  | erased : BVR P e be h .erased (.construct e "E" [])
-  | nat {n : Nat} (hsmall : n < natLimit) :
-      BVR P e be h (.lit (.nat n)) (.construct e "N" [.field (n : F)])
-  | natBig {n : Nat} {p : SourceValue F} (hp : RepLimbs h n p) :
-      BVR P e be h (.lit (.nat n)) (.construct e "BN" [p])
-  | str {s : String} {v : SourceValue F} (hbs : BytesRep be h s.toUTF8.toList v) :
-      BVR P e be h (.lit (.str s)) (.construct e "S" [v])
-  | ctor {c : CtorInfo} {idx : Nat} {entry : Lam.CtorInfo}
-      {fs : List Fir.Val} {ps : List (SourceValue F)}
-      (atIdx : P.ctors[idx]? = some entry)
-      (keyEq : entry.key = c.key)
-      (arityEq : fs.length = entry.arity)
-      (fields : BVRs P e be h fs ps) :
-      BVR P e be h (.ctor c fs) (.construct e (ctorNameOf idx c.key) ps)
-
-inductive BVRs (P : Program) (e be : String) (h : Heap F) :
-    List Fir.Val → List (SourceValue F) → Prop where
-  | nil : BVRs P e be h [] []
-  | cons {v : Fir.Val} {vs : List Fir.Val} {addr : Nat} {w : SourceValue F}
-      {ps : List (SourceValue F)}
-      (atAddr : h[addr]? = some w)
-      (head : BVR P e be h v w)
-      (tail : BVRs P e be h vs ps) :
-      BVRs P e be h (v :: vs) (.ptr (.enum e) addr :: ps)
-
-end
 
 mutual
 
@@ -346,87 +285,6 @@ theorem BVR_ctor_inv {P : Program} {e be : String} {h : Heap F} {v : Fir.Val}
     subst hget'
     exact ⟨c, fs, rfl, hkeq.symm, har, hfs⟩
 
-mutual
-
-/-- BigNat-aware typed value relation connecting a Fir runtime value `v` to its lowered
-Aiur representation `w` on heap `h` at `br : BigRep`. -/
-inductive BTVR (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv) (h : Heap F) :
-    BigRep → Fir.Val → SourceValue F → Prop where
-  | bigNat {n : Nat} {p : SourceValue F} (hp : RepLimbs h n p) :
-      BTVR P cert plan fast h .bigNat (.lit (.nat n)) p
-  | irr :
-      BTVR P cert plan fast h (.base .irr) .erased (.tuple [])
-  | nat {b n : Nat} (hsmall : n < min b natLimit) :
-      BTVR P cert plan fast h (.base (.nat b)) (.lit (.nat n)) (.field (n : F))
-  | w8 {n : Nat} (hsmall : n < 256) :
-      BTVR P cert plan fast h (.base .w8) (.lit (.nat n)) (.field (n : F))
-  | w16 {n : Nat} (hsmall : n < 65536) :
-      BTVR P cert plan fast h (.base .w16) (.lit (.nat n)) (.field (n : F))
-  | w32 {n : Nat} {w : SourceValue F} (hw : isU32Val n w) :
-      BTVR P cert plan fast h (.base .w32) (.lit (.nat n)) w
-  | w64 {n : Nat} {w : SourceValue F} (hw : isU64Val n w) :
-      BTVR P cert plan fast h (.base .w64) (.lit (.nat n)) w
-  | enumVal {ind : Src.CId} {ks : List CtorKey} {c : CtorInfo} {idx : Nat} {entry : Lam.CtorInfo}
-      (henum : cert.enum? ind = some ks)
-      (hmem : c.key ∈ ks)
-      (atIdx : P.ctors[idx]? = some entry)
-      (keyEq : entry.key = c.key)
-      (harity : entry.arity = 0) :
-      BTVR P cert plan fast h (.base (.enum ind)) (.ctor c [])
-        (.construct (enumQName ind) (ctorNameOf idx c.key) [])
-  | dataVal {d ci : Nat} {D : DataDecl CtorKey} {c : CtorInfo}
-      {fl : List Shape} {idx : Nat} {entry : Lam.CtorInfo}
-      {fs : List Fir.Val} {ws : List (SourceValue F)}
-      (hnoPtr : fast.isPtrData d = false)
-      (hdata : cert.data? d = some D)
-      (hctor : D.ctors[ci]? = some (c.key, fl))
-      (atIdx : P.ctors[idx]? = some entry)
-      (keyEq : entry.key = c.key)
-      (arityEq : fs.length = entry.arity)
-      (flLen : fl.length = entry.arity)
-      (fields : BTVRDataFields P cert plan fast h d ci 0 fl fs ws) :
-      BTVR P cert plan fast h (.base (.data d)) (.ctor c fs)
-        (.construct (dataQName d) (ctorNameOf idx c.key) ws)
-  | dataPtrVal {d ci : Nat} {D : DataDecl CtorKey} {c : CtorInfo}
-      {fl : List Shape} {idx : Nat} {entry : Lam.CtorInfo}
-      {fs : List Fir.Val} {ws : List (SourceValue F)} {addr : Nat}
-      (hptr : fast.isPtrData d = true)
-      (atAddr : h[addr]? = some (.construct (dataQName d) (ctorNameOf idx c.key) ws))
-      (hdata : cert.data? d = some D)
-      (hctor : D.ctors[ci]? = some (c.key, fl))
-      (atIdx : P.ctors[idx]? = some entry)
-      (keyEq : entry.key = c.key)
-      (arityEq : fs.length = entry.arity)
-      (flLen : fl.length = entry.arity)
-      (fields : BTVRDataFields P cert plan fast h d ci 0 fl fs ws) :
-      BTVR P cert plan fast h (.base (.data d)) (.ctor c fs)
-        (.ptr (.enum (dataQName d)) addr)
-  | obj {v : Fir.Val} {w : SourceValue F}
-      (hbvr : BVR P objQName bytesQName h v w) :
-      BTVR P cert plan fast h (.base .obj) v w
-
-/-- Field-list relation for dedicated inductive enum `D<owner>`, constructor index `ci`,
-starting at field index `fi`. -/
-inductive BTVRDataFields (P : Program) (cert : ShapeCert) (plan : BigNatPlan)
-    (fast : FastRepEnv) (h : Heap F) :
-    Nat → Nat → Nat → List Shape → List Fir.Val → List (SourceValue F) → Prop where
-  | nil {owner ci fi : Nat} :
-      BTVRDataFields P cert plan fast h owner ci fi [] [] []
-  | consInline {owner ci fi : Nat} {sh : Shape} {fl : List Shape} {v : Fir.Val} {vs : List Fir.Val}
-      {w : SourceValue F} {ws : List (SourceValue F)}
-      (hnoPtr : bigDataFieldNeedsPtr fast owner (bigDataFieldRep plan fast owner ci fi sh) = false)
-      (head : BTVR P cert plan fast h (bigDataFieldRep plan fast owner ci fi sh) v w)
-      (tail : BTVRDataFields P cert plan fast h owner ci (fi + 1) fl vs ws) :
-      BTVRDataFields P cert plan fast h owner ci fi (sh :: fl) (v :: vs) (w :: ws)
-  | consPtr {owner ci fi : Nat} {sh : Shape} {fl : List Shape} {v : Fir.Val} {vs : List Fir.Val}
-      {addr : Nat} {w : SourceValue F} {ws : List (SourceValue F)}
-      (hptr : bigDataFieldNeedsPtr fast owner (bigDataFieldRep plan fast owner ci fi sh) = true)
-      (atAddr : h[addr]? = some w)
-      (head : BTVR P cert plan fast h (bigDataFieldRep plan fast owner ci fi sh) v w)
-      (tail : BTVRDataFields P cert plan fast h owner ci (fi + 1) fl vs ws) :
-      BTVRDataFields P cert plan fast h owner ci fi (sh :: fl) (v :: vs) (.ptr w.type addr :: ws)
-
-end
 
 mutual
 
@@ -503,12 +361,6 @@ theorem BTVRDataFields.getElem?_some {P : Program} {cert : ShapeCert} {plan : Bi
     simp only [List.getElem?_cons_succ] at hsh hws ⊢
     have hres := tl.getElem?_some hsh hws
     simpa [Nat.add_assoc, Nat.add_comm 1 i] using hres
-
-theorem BTVR_bigNat_inv {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
-    {h : Heap F} {v : Fir.Val} {w : SourceValue F}
-    (hr : BTVR P cert plan fast h .bigNat v w) :
-    ∃ n : Nat, v = .lit (.nat n) ∧ RepLimbs h n w := by
-  cases hr with | bigNat hp => exact ⟨_, rfl, hp⟩
 
 theorem BTVR_irr_inv {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
     {h : Heap F} {v : Fir.Val} {w : SourceValue F}
@@ -648,16 +500,6 @@ theorem BTVR.of_fieldNat {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {f
     | w16 => exact .w16 hlt
     | irr | w32 | w64 | «enum» _ | data _ | obj =>
       simp [BigRep.isFieldNat, Rep.isFieldNat] at hfn
-
-/-- List lifting of `BTVR` for function and join-point argument lists. -/
-inductive BTVRs (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (fast : FastRepEnv) (h : Heap F) :
-    List BigRep → List Fir.Val → List (SourceValue F) → Prop where
-  | nil : BTVRs P cert plan fast h [] [] []
-  | cons {r : BigRep} {rs : List BigRep} {v : Fir.Val} {vs : List Fir.Val}
-      {w : SourceValue F} {ws : List (SourceValue F)}
-      (head : BTVR P cert plan fast h r v w)
-      (tail : BTVRs P cert plan fast h rs vs ws) :
-      BTVRs P cert plan fast h (r :: rs) (v :: vs) (w :: ws)
 
 theorem BTVRs.extend {P : Program} {cert : ShapeCert} {plan : BigNatPlan} {fast : FastRepEnv}
     {h h' : Heap F} (ext : Heap.Extends h h') :
@@ -819,10 +661,6 @@ theorem BVRs_heapValueEq_inj (fc : FieldCompatible F) {P : Program} {e be : Stri
     exact .cons (BVR_heapValueEq_inj fc hnd hd₁ hd₂ hval) (BVRs_heapValueEq_inj fc hnd tl₁ tl₂ eRest)
 
 end
-
-/-- Every constructor key in each `DataDecl` of `cert` appears at most once. -/
-def dataCtorsNodup (cert : ShapeCert) : Bool :=
-  cert.datas.all fun D => allDistinct (D.ctors.map Prod.fst)
 
 omit [Field F] in
 theorem dataCtorsNodup_idx_eq {cert : ShapeCert} (hdn : dataCtorsNodup cert = true)
@@ -2109,115 +1947,6 @@ end HelperAccessors
 def isBigCoreRep : BigRep → Bool
   | .bigNat => true
   | .base r => isNatCoreRep r
-
-/-- Primitives accepted by `bigCoreProgram`: all 16 `Nat` primitives plus `UInt8.{ofNat,toNat,land,lor,xor}`. -/
-def bigAllowedPrim : Prim → Bool
-  | .word .w8 .ofNat | .word .w8 .toNat | .word .w8 .land | .word .w8 .lor | .word .w8 .xor => true
-  | .word _ _ => false
-  | .arr _ => false
-  | _ => true
-
-/-- Right-hand side check: allowed primitive (with `< 2^56` literal operands in `UInt8.{land,lor,xor}`
-when lowered through `TypedLower`) and `fast.ctorEntry?` matching `Lower.ctorEntry?`. -/
-def bigAllowedRhs (P : Program) (fast : FastRepEnv) : Rhs → Bool
-  | .prim (.word .w8 .land) as | .prim (.word .w8 .lor) as | .prim (.word .w8 .xor) as =>
-    as.all fun a => match a with | .lit (.nat n) => decide (n < natLimit) | _ => true
-  | .prim op _ => bigAllowedPrim op
-  | .ctor c _ => fast.ctorEntry? P c.key == ctorEntry? P c.key
-  | .proj _ c _ => fast.ctorEntry? P c == ctorEntry? P c
-  | .arg _ | .call _ _ => true
-
-mutual
-
-def codeBigOk (P : Program) (cert : ShapeCert) (feat : Features) (fast : FastRepEnv)
-    (fsh : FunShapes) : Code → Bool
-  | .bind x r k =>
-    bigAllowedRhs P fast r &&
-    (fast.repOf (fsh.var x) == repOf P cert feat (fsh.var x)) &&
-    isNatCoreRep (repOf P cert feat (fsh.var x)) &&
-    codeBigOk P cert feat fast fsh k
-  | .jp _ ps _ b k =>
-    ps.all (fun p =>
-      (fast.repOf (fsh.var p) == repOf P cert feat (fsh.var p)) &&
-      isNatCoreRep (repOf P cert feat (fsh.var p))) &&
-    codeBigOk P cert feat fast fsh b &&
-    codeBigOk P cert feat fast fsh k
-  | .case _ alts d =>
-    altsBigOk P cert feat fast fsh alts &&
-    optBigOk P cert feat fast fsh d
-  | .jmp _ _ | .ret _ | .tcall _ _ | .trap => true
-
-def altsBigOk (P : Program) (cert : ShapeCert) (feat : Features) (fast : FastRepEnv)
-    (fsh : FunShapes) : List Alt → Bool
-  | [] => true
-  | .mk k b :: rest =>
-    (fast.ctorEntry? P k == ctorEntry? P k) &&
-    codeBigOk P cert feat fast fsh b &&
-    altsBigOk P cert feat fast fsh rest
-
-def optBigOk (P : Program) (cert : ShapeCert) (feat : Features) (fast : FastRepEnv)
-    (fsh : FunShapes) : Option Code → Bool
-  | none => true
-  | some c => codeBigOk P cert feat fast fsh c
-
-end
-
-/-- Decidable check verifying that `fast := buildFastRepEnv P cert feat` agrees with
-`(P, cert, feat)` on `datasArr`, `validDataArr`, `ctorEntry?` across all data/enum keys,
-and `repOf` across all data fields. -/
-def fastRepEnvOk (P : Program) (cert : ShapeCert) (feat : Features) (fast : FastRepEnv) : Bool :=
-  (fast.datasArr.size == cert.datas.length) &&
-  ((List.range cert.datas.length).all fun d =>
-    (fast.validDataArr.getD d false == validData P cert d) &&
-    match fast.datasArr[d]?, cert.data? d with
-    | some D1, some D2 => D1.ctors == D2.ctors
-    | none, none => true
-    | _, _ => false) &&
-  (fast.validDataArr.size == cert.datas.length) &&
-  (cert.datas.all fun D =>
-    D.ctors.all fun (k, fl) =>
-      (fast.ctorEntry? P k == ctorEntry? P k) &&
-      fl.all fun sh =>
-        (fast.repOf sh == repOf P cert feat sh) &&
-        isNatCoreRep (repOf P cert feat sh)) &&
-  (cert.enums.all fun (_, ks) =>
-    ks.all fun k => fast.ctorEntry? P k == ctorEntry? P k) &&
-  dataCtorsNodup cert
-
-/-- Decidable check (used only on the empty-plan fast path) verifying `fast` matches
-`TypedRep.dataIsPtr`/`dataFieldNeedsPtr` and `plan` marks no data fields, vars, or rets. -/
-def fastPtrMatch (P : Program) (cert : ShapeCert) (feat : Features)
-    (plan : BigNatPlan) (fast : FastRepEnv) : Bool :=
-  ((List.range cert.datas.length).all fun d =>
-    fast.isPtrData d == dataIsPtr P cert feat d) &&
-  (cert.datas.zipIdx.all fun (D, d) =>
-    D.ctors.zipIdx.all fun ((_, fl), ci) =>
-      fl.zipIdx.all fun (sh, fi) =>
-        !plan.isBigDataField d ci fi &&
-        fast.dataFieldNeedsPtr d (fast.repOf sh) == dataFieldNeedsPtr P cert feat d (repOf P cert feat sh)) &&
-  (P.funList.all fun (f, fd) =>
-    !plan.isBigRet f &&
-    fd.params.all fun (p, _) => !plan.isBigVar f p)
-
-/-- Decidable fragment predicate for whole-program `BigNat` backward soundness (function-level;
-intentionally omits `exportParamsOk` so non-`Nat` parameter roots are covered directly). -/
-def bigCoreProgram (P : Program) (cert : ShapeCert) (plan : BigNatPlan) : Bool :=
-  let feat := scanFeatures P
-  let fast := buildFastRepEnv P cert feat
-  Fir.Shape.check P cert &&
-  paramsNodup P &&
-  natPinsDistinct P &&
-  !feat.usesW32 &&
-  fastRepEnvOk P cert feat fast &&
-  (P.funList.all fun (f, fd) =>
-    let fsh := cert.fn f
-    (fd.params.all fun (p, _) =>
-      (fast.repOf (fsh.var p) == repOf P cert feat (fsh.var p)) &&
-      isNatCoreRep (repOf P cert feat (fsh.var p))) &&
-    (fast.repOf fsh.ret == repOf P cert feat fsh.ret) &&
-    isNatCoreRep (repOf P cert feat fsh.ret) &&
-    codeBigOk P cert feat fast fsh fd.body) &&
-  (!plan.isEmpty || (noWordPrims P && fastPtrMatch P cert feat plan fast))
 
 /-! ### Projections from `bigCoreProgram` and `fastRepEnvOk` -/
 

@@ -10,18 +10,18 @@
 # Each `shrinker` line: mode, outer FRI profile, hop count, lowering and the
 # IXSTARK6 v3 shrinker_vk_digest the Endpoint 1 STARK shrinker derives from
 # the verifier program in that configuration. `ix compress --stark-128[-zk]`
-# (with `--aiur-shrinker`) and `ix verify` require the derived key to equal it
-# unless --dev-keys is given; a configuration without a line is refused.
+# and `ix verify` require the derived key to equal it unless --dev-keys is
+# given; a configuration without a line is refused.
 #
 # A change means the compiled circuits changed: review it, then regenerate
 # with `lake run check-formal-keys --update` in a commit of its own.
 parameters log_blowup 2 num_queries 128
-ixvm d3e932a73b0f3d1cabdba511bd5e313bbfcaa2f502dd4a17856bf70c1de18790 1a254ffcce6763d31d1b109afaaf438241af2bb2e7e14f88ec82243e0b928739 0
-verifier f52dffc93b751c3227f10736a3f5f16bc2ef4e99dcd8ef3f755e1d079a2f5ab0 d12856c30680d6635fbfaa300ea48f74c70aa38c4f0b208cdd18101c7e4d02f5
-aggregation 3bbd3a192240c8a9e5c9d1b84bd784db5279df00f4058f77cb034de3e0e81666 e43313f9b105462440338d8a90b76c0bb13f453f50e7f46d12366028f7471492 0
-shrinker stark-128 balanced 1 compiled-trace-v1 f53809f5c76afec50c302490fe125619ab362ef2e0e125e69355dfdc000dcc96
-shrinker stark-128 fast 1 compiled-trace-v1 f2df1a4abf873c9689b099125ebc8b140eb6a2daa65834bec2450fd992558e29
-shrinker stark-128 compact 1 compiled-trace-v1 f52d8dd48e9eee9369c21aabfd833b0e3c7a9b55d99d831e207dc366104ba392
-shrinker stark-128-zk balanced 1 compiled-trace-v1 afa61c853e23bc800286a2d74b31e8ef79c7eb7c28f4a8a2857cfd4d3a902800
-shrinker stark-128-zk fast 1 compiled-trace-v1 82a82b4962f21ad212a62e7896ef6c6bd47ba53804997b08cbfccf2484291b53
-shrinker stark-128-zk compact 1 compiled-trace-v1 0f9ea687b910965c5983001205d0b7563044ae6b7f351480d4848874b4f1bed7
+ixvm 6cf1a6f6caa9a2d13bc9d55fc42d6f80b938b9b22ad9b776904a8239b6792ed5 8e96c1d0de7b4679f190c33cf5a46b4f9abfde2fae28dd95e0cde149fab5fb77 0
+verifier 9819a39f0890ab0388c91704dee5f343c2a79c4bd340e7cb09ca3fee587918c8 1b9bfad9d6d99205b07485510c966efa258264adc6cf9c385090a027767b8152
+aggregation 4ac669be56dbcd71620bbc07c05faa73892a365bffa1c71626f1db9827ed5725 a34300af1285971979e0138856718185449dad38ddaa6796317d7dee51eca0ba 0
+shrinker stark-128 balanced 1 compiled-trace-v1 e6d9d5170fe56a70a1883d92a310c47c8c54a039c5a222fe2389e14915ff49ae
+shrinker stark-128 fast 1 compiled-trace-v1 702f2b10596160e0f711d715325427c71b4a9f3117a92cf1b7a272533430d1a3
+shrinker stark-128 compact 1 compiled-trace-v1 8dee3832c5f805e30676150a253d27b4e8219722f14ff4e0a377b45eea473c60
+shrinker stark-128-zk balanced 1 compiled-trace-v1 800d1cfa9084c4e08cf498dcb4d5d1798b25518556b33f4315e6d82728c1c4de
+shrinker stark-128-zk fast 1 compiled-trace-v1 eb60ca0483fc0044c425f46c7c5e662b4195fb7c17992b3d2ef120d056426155
+shrinker stark-128-zk compact 1 compiled-trace-v1 4e23fc556000a8f68880c13b5a1ab273aef767c47c3d0a9ea750ebee6adabcc7

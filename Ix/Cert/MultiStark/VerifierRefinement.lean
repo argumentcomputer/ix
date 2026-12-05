@@ -32,10 +32,10 @@ Protocol `v6` batch verifier.
   `shardFriChallenges` = `transcriptFromTensor`, `widthsOk` derived from `prunedMmcs` Merkle
   openings, and `logMaxHeight ≤ 32`).
 * `VerifierRefinement.Batch`:
-  - `verifyBatch_refines_verifyBatchTensor` and `verifyBatchBytes_refines_verifyBatchTensor`
+  - `verifyBatch_refines_verifyBatchTensor` and `verifyBatchBytesUnpinned_refines_verifyBatchTensor`
     (C1 and C6 PCS completely discharged; only the explicit 1-line arithmetic cap
     `shardTensorChallengeCapOk`, i.e. `kCol + kOpen ≤ 32`, remains because the closure-manifest-pinned
     `verifyBatch` definition is untouched);
   - `verifyBatchTensorCapped_refines_verifyBatchTensor` and
-    `verifyBatchBytesTensorCapped_refines_verifyBatchTensor` (**zero** residual hypotheses).
+    `verifyBatchBytesTensorCappedUnpinned_refines_verifyBatchTensor` (**zero** residual hypotheses).
 -/

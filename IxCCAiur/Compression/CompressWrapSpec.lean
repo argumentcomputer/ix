@@ -1,8 +1,5 @@
 import IxCCAiur.Compression.StarkWire
 import IxCCAiur.Compression.CompressWrapPure
-import Ix.Cert.MultiStark.Wire
-import Ix.Cert.MultiStark.Preamble
-import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Blake3Parity
 import Ix.Cert.AiurCompression.StatementBinding
 import IxCCAiur.Blake3KeyedSpec
@@ -13,7 +10,7 @@ import Ix.Aiur.Parameters
 
 Establishes pure mathematical soundness theorems for `IxCCAiur/Compression/StarkWire.lean`
 and `IxCCAiur/Compression/CompressWrapPure.lean`, linking them directly to
-`Ix.Cert.MultiStark.{Wire, Preamble, Transcript, Blake3Parity}`,
+`CertiFri.P3.{Wire, Challenger}`, `Ix.Cert.MultiStark.Blake3Parity`,
 `Ix.Cert.AiurCompression.StatementBinding`, `IxCC.AiurBackend.Blake3KeyedSpec`,
 and `IxCC.AiurBackend.CompressionIntrinsicsProof.CompressionCert`:
 
@@ -36,7 +33,7 @@ and `IxCC.AiurBackend.CompressionIntrinsicsProof.CompressionCert`:
      rootStatementWords, WrapPolicySpec}`, injective up to an explicit `Blake3Collision`.
    - Exact Protocol `v6` keyed BLAKE3 Fiat–Shamir challenger equivalence
      (`chSample8`, `chSampleGl`, `chSampleExt`, `chSampleBits`) against
-     `CertiFri.P3.ChallengerState` and `Ix.Cert.MultiStark.{Transcript, Blake3Parity}`.
+     `CertiFri.P3.ChallengerState` and `Ix.Cert.MultiStark.Blake3Parity`.
 3. **Security Floor, Zero-PoW Canonicalization, MMCS, FRI, AIR, LogUp & MEMSEG Soundness**:
    - All in-circuit security-floor assertions (`capHeight = 0`, `1 ≤ maxLogArity ≤ 3`,
      `1 ≤ logBlowup ≤ 4`, `1 ≤ numQueries`, `commitPowBits ≤ 32`, `queryPowBits ≤ 32`,
@@ -1427,7 +1424,7 @@ def SysNodesTopological (start : Nat) : SysNodeList → Prop
   | .cons nd rest => SysNodeWellFormed start nd ∧ SysNodesTopological (start + 1) rest
 
 /-- Structural verifying-key invariants enforced on every `SysCircuit` by `readSystem`,
-matching `Ix.Cert.MultiStark.Wire`:
+matching `CertiFri.P3.Wire`:
 1. `1 ≤ lookupGroupSize ≤ 8` (`MAX_LOOKUP_GROUP`),
 2. `sysNodeListLen nodes = nodeCount`,
 3. strict topological DAG order (`SysNodesTopological 0 nodes`),
@@ -1470,6 +1467,7 @@ structure SysKeyWellFormed (sys : SysKey) : Prop where
   noCommit_implies_noIdx : sys.prepCommit = .noCommit → OptIdxAllNone sys.prepIndices
   someCommit_cap_len : ∀ cap, sys.prepCommit = .someCommit cap → digestBytesListLen cap = 1
   prepIndices_ranked : OptIdxRanked 0 sys.prepIndices
+  trailer_ok : trailerOk sys.prepCommit sys.circuits sys.prepIndices ≠ 0
 
 private theorem prod_ne_zero {a b : Nat} (h : a * b ≠ 0) : a ≠ 0 ∧ b ≠ 0 :=
   not_or.mp (mt mul_eq_zero.mpr h)
@@ -2323,12 +2321,13 @@ private theorem readOptIdxN_append (s extra : ByteList) (hc n cnt : Nat)
 
 private theorem readSysParams_ok_zero_or_one (s : ByteList) :
     (readSysParams s).ok = 0 ∨ (readSysParams s).ok = 1 := by
-  simp only [readSysParams]; split; exact Or.inl rfl; exact Or.inr rfl
+  simp only [readSysParams]
+  repeat' (first | exact Or.inl rfl | exact Or.inr rfl | split)
 
 private theorem readSysParams_sound (s : ByteList) (hok : (readSysParams s).ok = 1) :
     let r := readSysParams s
     ∃ consumed : ByteList,
-      byteListLen consumed = 14 ∧ ValidBytes consumed ∧
+      byteListLen consumed = 16 ∧ ValidBytes consumed ∧
       s = byteListAppend consumed r.rest := by
   simp only [readSysParams] at hok ⊢
   set r0 := readU16Limb s
@@ -2338,11 +2337,16 @@ private theorem readSysParams_sound (s : ByteList) (hok : (readSysParams s).ok =
   set r4 := readU16Limb r3.rest
   set r5 := readU16Limb r4.rest
   set r6 := readU16Limb r5.rest
-  by_cases hz : r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok = 0
+  set r7 := readU16LE r6.rest
+  set pinOk := if r7.val < 2 then 1 else 0
+  by_cases hz : r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk = 0
   · simp [hz] at hok
-  · have hzb : (r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok == 0) = false := beq_false_of_ne hz
+  · have hzb : (r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk == 0) = false :=
+      beq_false_of_ne hz
     simp only [hzb, Bool.false_eq_true, ↓reduceIte]
-    have p6 := prod_ne_zero hz
+    have p8 := prod_ne_zero hz
+    have p7 := prod_ne_zero p8.1
+    have p6 := prod_ne_zero p7.1
     have p5 := prod_ne_zero p6.1
     have p4 := prod_ne_zero p5.1
     have p3 := prod_ne_zero p4.1
@@ -2355,12 +2359,14 @@ private theorem readSysParams_sound (s : ByteList) (hok : (readSysParams s).ok =
     obtain ⟨c4, l4, v4, s4, _, _, _, _, _⟩ := readU16Limb_sound r3.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p4.2)
     obtain ⟨c5, l5, v5, s5, _, _, _, _, _⟩ := readU16Limb_sound r4.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p5.2)
     obtain ⟨c6, l6, v6, s6, _, _, _, _, _⟩ := readU16Limb_sound r5.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p6.2)
+    obtain ⟨c7, l7, v7, s7, _, _, _⟩ := readU16LE_sound r6.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p7.2)
     refine ⟨byteListAppend c0 (byteListAppend c1 (byteListAppend c2 (byteListAppend c3
-      (byteListAppend c4 (byteListAppend c5 c6))))),
-      by simp [byteListLen_append, l0, l1, l2, l3, l4, l5, l6],
+      (byteListAppend c4 (byteListAppend c5 (byteListAppend c6 c7)))))),
+      by simp [byteListLen_append, l0, l1, l2, l3, l4, l5, l6, l7],
       validBytes_append.mpr ⟨v0, validBytes_append.mpr ⟨v1, validBytes_append.mpr ⟨v2,
-        validBytes_append.mpr ⟨v3, validBytes_append.mpr ⟨v4, validBytes_append.mpr ⟨v5, v6⟩⟩⟩⟩⟩⟩,
-      by simp only [byteListAppend_assoc]; rw [← s6, ← s5, ← s4, ← s3, ← s2, ← s1, ← s0]⟩
+        validBytes_append.mpr ⟨v3, validBytes_append.mpr ⟨v4, validBytes_append.mpr ⟨v5,
+          validBytes_append.mpr ⟨v6, v7⟩⟩⟩⟩⟩⟩⟩,
+      by simp only [byteListAppend_assoc]; rw [← s7, ← s6, ← s5, ← s4, ← s3, ← s2, ← s1, ← s0]⟩
 
 private theorem readSysParams_append (s extra : ByteList) (hok : (readSysParams s).ok = 1) :
     readSysParams (byteListAppend s extra) =
@@ -2373,10 +2379,13 @@ private theorem readSysParams_append (s extra : ByteList) (hok : (readSysParams 
   set r4 := readU16Limb r3.rest
   set r5 := readU16Limb r4.rest
   set r6 := readU16Limb r5.rest
-  by_cases hz : r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok = 0
+  set r7 := readU16LE r6.rest
+  set pinOk := if r7.val < 2 then 1 else 0
+  by_cases hz : r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk = 0
   · simp [hz] at hok
-  · have hzb : (r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok == 0) = false := beq_false_of_ne hz
-    have p6 := prod_ne_zero hz
+  · have p8 := prod_ne_zero hz
+    have p7 := prod_ne_zero p8.1
+    have p6 := prod_ne_zero p7.1
     have p5 := prod_ne_zero p6.1
     have p4 := prod_ne_zero p5.1
     have p3 := prod_ne_zero p4.1
@@ -2388,16 +2397,17 @@ private theorem readSysParams_append (s extra : ByteList) (hok : (readSysParams 
         readU16Limb_append r2.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p3.2),
         readU16Limb_append r3.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p4.2),
         readU16Limb_append r4.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p5.2),
-        readU16Limb_append r5.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p6.2)]
+        readU16Limb_append r5.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p6.2),
+        readU16LE_append r6.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p7.2)]
     dsimp only
-    have hzne : ¬((r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok == 0) = true) := by
+    have hzne : ¬((r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk == 0) = true) := by
       rw [beq_iff_eq]; exact hz
     rw [ite_eq_right hzne]
     rw [ite_eq_right hzne]
 
 /-- **Headline Wire & Structural VK Soundness (`readSystem`)**:
 acceptance implies complete consumption (`rest = .nil`), `< 256` validity of all bytes,
-exact Protocol `v6` / `ext_deg = 3` / `fri_batching = 1` magic header, full structural
+exact key layout `7` (Protocol `v6`) / `ext_deg = 3` / `fri_batching = 1` magic header, full structural
 verifying-key well-formedness (`SysKeyWellFormed`: `prepWidth = 0 ↔ prepHeight = 0`,
 power-of-two `prepHeight`, `1 ≤ lookupGroupSize ≤ 8`, DAG acyclicity, `NoCommit ⇒ NoIdx`,
 monotonic `OptIdx` ranking), automatic byte-length bound `≤ 1024 * 2^64`, and strict
@@ -2406,7 +2416,7 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
     let r := readSystem s
     r.rest = .nil ∧
     ValidBytes s ∧
-    (readU16LE s).val = 6 ∧
+    (readU16LE s).val = 7 ∧
     (readU16LE (readU16LE s).rest).val = 3 ∧
     (readU16LE (readU16LE (readU16LE s).rest).rest).val = 1 ∧
     SysKeyWellFormed r.val ∧
@@ -2428,12 +2438,12 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
     readLeNatAux_ok_zero_or_one 2 rParams.rest 1 0
   generalize hrN : readU16Limb rParams.rest = rn at hN01
   set hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
-  by_cases hbad1 : ((hdrOk == 0) || (rProto.val != 6) || (rExt.val != 3) || (rBatch.val != 1)) = true
+  by_cases hbad1 : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1)) = true
   · have hEq : (readSystem s).ok = 0 := by
       unfold readSystem; dsimp only
       rw [hrP, hrE, hrB, hrV, hrPa, hrN, ite_eq_left hbad1]
     rw [hEq] at hok; cases hok
-  · have hbad1F : ((hdrOk == 0) || (rProto.val != 6) || (rExt.val != 3) || (rBatch.val != 1)) = false :=
+  · have hbad1F : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1)) = false :=
       Bool.eq_false_iff.mpr hbad1
     have hbad1F' := hbad1F
     simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at hbad1F'
@@ -2477,6 +2487,16 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
             rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest]
         rw [hEq] at hok; cases hok
       | nil =>
+        have hbad3 : (trailerOk rCommit.val rCircs.val rIdxs.val == 0) = false := by
+          cases hb : (trailerOk rCommit.val rCircs.val rIdxs.val == 0)
+          · rfl
+          · have hEq : (readSystem s).ok = 0 := by
+              unfold readSystem; dsimp only
+              rw [hrP, hrE, hrB, hrV, hrPa, hrN, ite_eq_right hbad1, hrC, hrCo]
+              cases hcv : rCommit.val <;> simp only [hasCommit, hcv] at hrI hb ⊢ <;>
+                rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest] <;> dsimp only <;>
+                rw [ite_eq_left hb]
+            rw [hEq] at hok; cases hok
         have hSysEq : readSystem s =
             { ok := 1
               val :=
@@ -2497,8 +2517,9 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
               rest := .nil } := by
           unfold readSystem; dsimp only
           rw [hrP, hrE, hrB, hrV, hrPa, hrN, ite_eq_right hbad1, hrC, hrCo]
-          cases hcv : rCommit.val <;> simp only [hasCommit, hcv] at hrI ⊢ <;>
-            rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest]
+          cases hcv : rCommit.val <;> simp only [hasCommit, hcv] at hrI hbad3 ⊢ <;>
+            rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest] <;> dsimp only <;>
+            rw [ite_eq_right (by rw [hbad3]; decide)]
         obtain ⟨cP, lP, vP, sP, _, _, _⟩ := readU16LE_sound s hP1
         obtain ⟨cE, lE, vE, sE, _, _, _⟩ := readU16LE_sound rProto.rest hE1
         obtain ⟨cB, lB, vB, sB, _, _, _⟩ := readU16LE_sound rExt.rest hB1
@@ -2532,10 +2553,12 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
           omega
         have hwfKey : SysKeyWellFormed (readSystem s).val := by
           rw [hSysEq]
-          refine ⟨hCwf, by rw [hILen, hCLen], ?_, hCapLen, hIRank⟩
-          intro hnc
-          dsimp only at hnc
-          exact hINone (by dsimp only [hasCommit]; rw [hnc])
+          refine ⟨hCwf, by rw [hILen, hCLen], ?_, hCapLen, hIRank, ?_⟩
+          · intro hnc
+            dsimp only at hnc
+            exact hINone (by dsimp only [hasCommit]; rw [hnc])
+          · dsimp only
+            exact beq_eq_false_iff_ne.mp hbad3
         refine ⟨by rw [hSysEq], hvS, hProto6, hExt3, hBatch1, hwfKey, hlenS, ?_⟩
         intro extra hextra
         unfold readSystem; dsimp only
@@ -2635,6 +2658,7 @@ structure BatchProofDecodedWellFormed (b : BatchProof) : Prop where
   headers_wf : ShardHeadersDecodedWF b.headers
   messages_wf : BatchMessagesDecodedWF b.messages
   proofs_wf : ShardProofsDecodedWF b.proofs
+  pinned_canonical : CanonicalOpenedRound b.pinned
 
 private theorem u64ListAllLtP_canonical : ∀ {xs : U64List},
     ValidU64List xs → u64ListAllLtP xs = 1 → CanonicalU64List xs
@@ -3930,28 +3954,43 @@ private theorem readBatchMessageVec_props (s : ByteList) :
     rw [readCount_append s extra h1]
     simp only [h0b, Bool.false_eq_true, ↓reduceIte, happ1 extra]
 
+private theorem readPinnedValues_props (pinning : Nat) (s : ByteList) :
+    ((readPinnedValues pinning s).ok = 0 ∨ (readPinnedValues pinning s).ok = 1) ∧
+    ((readPinnedValues pinning s).ok = 1 →
+      (∃ c, ValidBytes c ∧ s = byteListAppend c (readPinnedValues pinning s).rest) ∧
+      CanonicalOpenedRound (readPinnedValues pinning s).val ∧
+      (∀ extra, readPinnedValues pinning (byteListAppend s extra) =
+        { (readPinnedValues pinning s) with
+          rest := byteListAppend (readPinnedValues pinning s).rest extra })) := by
+  unfold readPinnedValues
+  split
+  · exact readOpenedRound_props s
+  · exact ⟨Or.inr rfl, fun _ => ⟨⟨.nil, trivial, rfl⟩, trivial, fun _ => rfl⟩⟩
+
 /-- **Headline Wire Soundness (`readBatchProof`)**:
 acceptance implies complete consumption (`rest = .nil`), `< 256` validity of all bytes,
 full decoded well-formedness (`BatchProofDecodedWellFormed`: length-1 Merkle caps, canonical
-`< p_GL` header claims, batch messages, `ExtGl` openings/siblings/finalPoly), and strict
-canonical trailing-byte rejection on any non-empty suffix `extra`. -/
-theorem readBatchProof_sound (s : ByteList) (hok : (readBatchProof s).ok = 1) :
-    let r := readBatchProof s
+`< p_GL` header claims, batch messages, `ExtGl` openings/siblings/finalPoly and claimed values
+at `z₀`), and strict canonical trailing-byte rejection on any non-empty suffix `extra`. -/
+theorem readBatchProof_sound (pinning : Nat) (s : ByteList)
+    (hok : (readBatchProof pinning s).ok = 1) :
+    let r := readBatchProof pinning s
     r.rest = .nil ∧
     ValidBytes s ∧
     BatchProofDecodedWellFormed r.val ∧
-    (∀ extra : ByteList, extra ≠ .nil → (readBatchProof (byteListAppend s extra)).ok = 0) := by
+    (∀ extra : ByteList, extra ≠ .nil →
+      (readBatchProof pinning (byteListAppend s extra)).ok = 0) := by
   obtain ⟨h01_0, hs0⟩ := readShardHeaderVec_props s
   generalize hr0 : readShardHeaderVec s = r0 at h01_0 hs0
   by_cases h0 : r0.ok = 0
-  · have hEq : (readBatchProof s).ok = 0 := by
+  · have hEq : (readBatchProof pinning s).ok = 0 := by
       unfold readBatchProof; dsimp only; rw [hr0, ite_eq_left (beq_iff_eq.mpr h0)]
     rw [hEq] at hok; cases hok
   · have h0_1 := h01_0.resolve_left h0
     obtain ⟨h01_1, hs1⟩ := readBatchMessageVec_props r0.rest
     generalize hr1 : readBatchMessageVec r0.rest = r1 at h01_1 hs1
     by_cases h1 : r1.ok = 0
-    · have hEq : (readBatchProof s).ok = 0 := by
+    · have hEq : (readBatchProof pinning s).ok = 0 := by
         unfold readBatchProof; dsimp only
         rw [hr0, ite_eq_right (by rw [beq_iff_eq]; exact h0), hr1, ite_eq_left (beq_iff_eq.mpr h1)]
       rw [hEq] at hok; cases hok
@@ -3959,45 +3998,62 @@ theorem readBatchProof_sound (s : ByteList) (hok : (readBatchProof s).ok = 1) :
       obtain ⟨h01_2, hs2⟩ := readShardProofVec_props r1.rest
       generalize hr2 : readShardProofVec r1.rest = r2 at h01_2 hs2
       by_cases h2 : r2.ok = 0
-      · have hEq : (readBatchProof s).ok = 0 := by
+      · have hEq : (readBatchProof pinning s).ok = 0 := by
           unfold readBatchProof; dsimp only
           rw [hr0, ite_eq_right (by rw [beq_iff_eq]; exact h0), hr1,
               ite_eq_right (by rw [beq_iff_eq]; exact h1), hr2, ite_eq_left (beq_iff_eq.mpr h2)]
         rw [hEq] at hok; cases hok
       · have h2_1 := h01_2.resolve_left h2
-        cases hrest : r2.rest with
-        | cons _ _ =>
-          have hEq : (readBatchProof s).ok = 0 := by
+        obtain ⟨h01_3, hs3⟩ := readPinnedValues_props pinning r2.rest
+        generalize hr3 : readPinnedValues pinning r2.rest = r3 at h01_3 hs3
+        by_cases h3 : r3.ok = 0
+        · have hEq : (readBatchProof pinning s).ok = 0 := by
             unfold readBatchProof; dsimp only
             rw [hr0, ite_eq_right (by rw [beq_iff_eq]; exact h0), hr1,
                 ite_eq_right (by rw [beq_iff_eq]; exact h1), hr2,
-                ite_eq_right (by rw [beq_iff_eq]; exact h2), hrest]
+                ite_eq_right (by rw [beq_iff_eq]; exact h2), hr3, ite_eq_left (beq_iff_eq.mpr h3)]
           rw [hEq] at hok; cases hok
-        | nil =>
-          have hEq : readBatchProof s =
-              { ok := 1, val := { headers := r0.val, messages := r1.val, proofs := r2.val }, rest := .nil } := by
+        · have h3_1 := h01_3.resolve_left h3
+          cases hrest : r3.rest with
+          | cons _ _ =>
+            have hEq : (readBatchProof pinning s).ok = 0 := by
+              unfold readBatchProof; dsimp only
+              rw [hr0, ite_eq_right (by rw [beq_iff_eq]; exact h0), hr1,
+                  ite_eq_right (by rw [beq_iff_eq]; exact h1), hr2,
+                  ite_eq_right (by rw [beq_iff_eq]; exact h2), hr3,
+                  ite_eq_right (by rw [beq_iff_eq]; exact h3), hrest]
+            rw [hEq] at hok; cases hok
+          | nil =>
+            have hEq : readBatchProof pinning s =
+                { ok := 1
+                  val := { headers := r0.val, messages := r1.val, proofs := r2.val, pinned := r3.val }
+                  rest := .nil } := by
+              unfold readBatchProof; dsimp only
+              rw [hr0, ite_eq_right (by rw [beq_iff_eq]; exact h0), hr1,
+                  ite_eq_right (by rw [beq_iff_eq]; exact h1), hr2,
+                  ite_eq_right (by rw [beq_iff_eq]; exact h2), hr3,
+                  ite_eq_right (by rw [beq_iff_eq]; exact h3), hrest]
+            obtain ⟨⟨c0, v0, s0'⟩, hwfh, app0⟩ := hs0 h0_1
+            obtain ⟨⟨c1, v1, s1'⟩, hwfm, app1⟩ := hs1 h1_1
+            obtain ⟨⟨c2, v2, s2'⟩, hwfp, app2⟩ := hs2 h2_1
+            obtain ⟨⟨c3, v3, s3'⟩, hwfpin, app3⟩ := hs3 h3_1
+            rw [hrest, byteListAppend_nil_right] at s3'
+            have hsEq : s = byteListAppend c0 (byteListAppend c1 (byteListAppend c2 c3)) := by
+              rw [← s3', ← s2', ← s1', ← s0']
+            dsimp only
+            rw [hEq]
+            refine ⟨rfl, hsEq ▸ validBytes_append.mpr ⟨v0, validBytes_append.mpr ⟨v1,
+              validBytes_append.mpr ⟨v2, v3⟩⟩⟩, ⟨hwfh, hwfm, hwfp, hwfpin⟩, ?_⟩
+            intro extra hextra
             unfold readBatchProof; dsimp only
-            rw [hr0, ite_eq_right (by rw [beq_iff_eq]; exact h0), hr1,
-                ite_eq_right (by rw [beq_iff_eq]; exact h1), hr2,
-                ite_eq_right (by rw [beq_iff_eq]; exact h2), hrest]
-          obtain ⟨⟨c0, v0, s0'⟩, hwfh, app0⟩ := hs0 h0_1
-          obtain ⟨⟨c1, v1, s1'⟩, hwfm, app1⟩ := hs1 h1_1
-          obtain ⟨⟨c2, v2, s2'⟩, hwfp, app2⟩ := hs2 h2_1
-          rw [hrest, byteListAppend_nil_right] at s2'
-          have hsEq : s = byteListAppend c0 (byteListAppend c1 c2) := by
-            rw [← s2', ← s1', ← s0']
-          dsimp only
-          rw [hEq]
-          refine ⟨rfl, hsEq ▸ validBytes_append.mpr ⟨v0, validBytes_append.mpr ⟨v1, v2⟩⟩,
-            ⟨hwfh, hwfm, hwfp⟩, ?_⟩
-          intro extra hextra
-          unfold readBatchProof; dsimp only
-          rw [app0 extra]; dsimp only; rw [ite_eq_right (by rw [beq_iff_eq]; exact h0)]
-          rw [app1 extra]; dsimp only; rw [ite_eq_right (by rw [beq_iff_eq]; exact h1)]
-          rw [app2 extra]; dsimp only; rw [ite_eq_right (by rw [beq_iff_eq]; exact h2), hrest, byteListAppend]
-          cases extra with
-          | nil => exact absurd rfl hextra
-          | cons _ _ => rfl
+            rw [app0 extra]; dsimp only; rw [ite_eq_right (by rw [beq_iff_eq]; exact h0)]
+            rw [app1 extra]; dsimp only; rw [ite_eq_right (by rw [beq_iff_eq]; exact h1)]
+            rw [app2 extra]; dsimp only; rw [ite_eq_right (by rw [beq_iff_eq]; exact h2)]
+            rw [app3 extra]; dsimp only
+            rw [ite_eq_right (by rw [beq_iff_eq]; exact h3), hrest, byteListAppend]
+            cases extra with
+            | nil => exact absurd rfl hextra
+            | cons _ _ => rfl
 
 /-! ## Section 3: Pure Multi-Block / Multi-Chunk BLAKE3 Parity, Statement Binding & Protocol `v6` Challenger -/
 
@@ -5590,10 +5646,26 @@ theorem computeStatementDigest_eq_pure {keyBytes claimsBytes : ByteList}
         blake3HashBytes_eq_pure hvK hlK, blake3HashBytes_eq_pure hvC hlC]
   exact ⟨hmain, by rw [hmain]; exact Ix.Cert.AiurCompression.rootStatementWords_lt _ _⟩
 
+/-- A BLAKE3 collision among the byte strings hashed when computing
+`computeStatementDigest k₁ c₁` and `computeStatementDigest k₂ c₂`: the two 84-byte
+`"ix/compress-wrap/v1\0" ‖ keyDigest ‖ claimsDigest` preimages, the two key byte strings, or the
+two claims byte strings. -/
+def StatementDigestCollision (k₁ c₁ k₂ c₂ : ByteList) : Prop :=
+  Ix.Cert.AiurCompression.Blake3Collision
+    (Ix.Cert.AiurCompression.compressWrapPreimage
+      (Blake3.Pure.digest (byteListToUInt8List k₁)).toList
+      (Blake3.Pure.digest (byteListToUInt8List c₁)).toList)
+    (Ix.Cert.AiurCompression.compressWrapPreimage
+      (Blake3.Pure.digest (byteListToUInt8List k₂)).toList
+      (Blake3.Pure.digest (byteListToUInt8List c₂)).toList) ∨
+  Ix.Cert.AiurCompression.Blake3Collision (byteListToUInt8List k₁) (byteListToUInt8List k₂) ∨
+  Ix.Cert.AiurCompression.Blake3Collision (byteListToUInt8List c₁) (byteListToUInt8List c₂)
+
 /-- **Statement Digest Collision-Resistant Injectivity**:
 Two valid `(keyBytes, claimsBytes)` pairs that produce the same `computeStatementDigest`
-either are byte-for-byte identical OR yield a concrete BLAKE3 collision (at the 84-byte
-statement preimage, key bytes, or claims bytes). -/
+either are byte-for-byte identical OR the hashed values of these two pairs collide
+(`StatementDigestCollision`: at the 84-byte statement preimages, the key bytes, or the claims
+bytes). -/
 theorem computeStatementDigest_injective_or_collision
     {k₁ c₁ k₂ c₂ : ByteList}
     (hvk₁ : ValidBytes k₁) (hvc₁ : ValidBytes c₁)
@@ -5601,7 +5673,7 @@ theorem computeStatementDigest_injective_or_collision
     (hlk₁ : byteListLen k₁ ≤ 1024 * 2 ^ 64) (hlc₁ : byteListLen c₁ ≤ 1024 * 2 ^ 64)
     (hlk₂ : byteListLen k₂ ≤ 1024 * 2 ^ 64) (hlc₂ : byteListLen c₂ ≤ 1024 * 2 ^ 64)
     (heq : computeStatementDigest k₁ c₁ = computeStatementDigest k₂ c₂) :
-    (∃ a b, Ix.Cert.AiurCompression.Blake3Collision a b) ∨ (k₁ = k₂ ∧ c₁ = c₂) := by
+    StatementDigestCollision k₁ c₁ k₂ c₂ ∨ (k₁ = k₂ ∧ c₁ = c₂) := by
   have h1 := (computeStatementDigest_eq_pure hvk₁ hvc₁ hlk₁ hlc₁).1
   have h2 := (computeStatementDigest_eq_pure hvk₂ hvc₂ hlk₂ hlc₂).1
   have hwords :
@@ -5624,7 +5696,7 @@ theorem computeStatementDigest_injective_or_collision
       simpa [Vector.getElem?_toList, hi] using this
   rcases Ix.Cert.AiurCompression.compressWrap_statement_binds_root_or_collision (by simp) (by simp) hdig with
     hcol | ⟨hkDigList, hcDigList⟩
-  · exact Or.inl ⟨_, _, hcol⟩
+  · exact Or.inl (Or.inl hcol)
   · have hkDig : Blake3.Pure.digest (byteListToUInt8List k₁) = Blake3.Pure.digest (byteListToUInt8List k₂) :=
       Vector.ext fun i hi => by
         have := congrArg (fun l => l[i]?) hkDigList
@@ -5637,8 +5709,8 @@ theorem computeStatementDigest_injective_or_collision
     · by_cases hc : byteListToUInt8List c₁ = byteListToUInt8List c₂
       · exact Or.inr ⟨byteList_eq_of_toUInt8List_eq hvk₁ hvk₂ hk,
           byteList_eq_of_toUInt8List_eq hvc₁ hvc₂ hc⟩
-      · exact Or.inl ⟨byteListToUInt8List c₁, byteListToUInt8List c₂, hc, hcDig⟩
-    · exact Or.inl ⟨byteListToUInt8List k₁, byteListToUInt8List k₂, hk, hkDig⟩
+      · exact Or.inl (Or.inr (Or.inr ⟨hc, hcDig⟩))
+    · exact Or.inl (Or.inr (Or.inl ⟨hk, hkDig⟩))
 
 /-- Direct link between `computeStatementDigest` and `Ix.Cert.AiurCompression.StatementPolicy`:
 under any `pol : StatementPolicy` (`singleLayerDirect` or `twoLayerWrap wp`), mapping
@@ -5938,7 +6010,8 @@ theorem chSampleGlFuel_eq_sampleBaseStrict :
       ChallengerRel st s →
       (chSampleGlFuel k st).ok = 1 →
       ∃ (a : CertiFri.P3.Goldilocks) (s' : CertiFri.P3.ChallengerState),
-        Ix.Cert.MultiStark.sampleBaseStrict fuel s = some (a, s') ∧
+        CertiFri.P3.ChallengerState.sampleBaseWith (CertiFri.P3.blake3Transcript .v6Batch) fuel s =
+          some (a, s') ∧
         ValidU64Bytes (chSampleGlFuel k st).raw ∧
         (chSampleGlFuel k st).val = u64BytesToNat (chSampleGlFuel k st).raw ∧
         (chSampleGlFuel k st).val < glPrime ∧
@@ -5955,7 +6028,8 @@ theorem chSampleGlFuel_eq_sampleBaseStrict :
           u64BytesToNat (chSample8 st).word := by
       rw [← hwEq, UInt64.toNat_ofNat', Nat.mod_eq_of_lt hlt64]
     unfold chSampleGlFuel at hok ⊢
-    unfold Ix.Cert.MultiStark.sampleBaseStrict
+    unfold CertiFri.P3.ChallengerState.sampleBaseWith
+    simp only [hrel.notExhausted, Bool.false_eq_true, ↓reduceIte]
     by_cases hltP : glLtPBytes (chSample8 st).word = 1
     · have hltNat : u64BytesToNat (chSample8 st).word < glPrime :=
         (glLtPBytes_eq_one_iff hvW).mp hltP
@@ -5992,13 +6066,13 @@ theorem chSampleGlFuel_eq_sampleBaseStrict :
       exact chSampleGlFuel_eq_sampleBaseStrict k fuel' (by omega) hrel' hok
 
 /-- **Protocol `v6` Base-Field Rejection Sampling Equivalence (`CompressWrapPure.chSampleGl`)**:
-acceptance implies `Ix.Cert.MultiStark.sampleBaseStrict` succeeds with identical Goldilocks
+acceptance implies `CertiFri.P3.ChallengerState.sampleBase` succeeds with identical Goldilocks
 element and coupled challenger state. -/
 theorem chSampleGl_eq_sampleBaseStrict {st : CompressWrapPure.ChallengerState}
     {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleGl st).ok = 1) :
     ∃ (a : CertiFri.P3.Goldilocks) (s' : CertiFri.P3.ChallengerState),
-      Ix.Cert.MultiStark.sampleBaseStrict CertiFri.P3.ChallengerState.rejectionFuel s = some (a, s') ∧
+      CertiFri.P3.ChallengerState.sampleBase (CertiFri.P3.blake3Transcript .v6Batch) s = some (a, s') ∧
       ValidU64Bytes (chSampleGl st).raw ∧
       (chSampleGl st).val = u64BytesToNat (chSampleGl st).raw ∧
       (chSampleGl st).val < glPrime ∧
@@ -6008,13 +6082,14 @@ theorem chSampleGl_eq_sampleBaseStrict {st : CompressWrapPure.ChallengerState}
     (by decide) hrel hok
 
 /-- **Protocol `v6` Cubic-Extension Sampling Equivalence (`CompressWrapPure.chSampleExt`)**:
-acceptance implies `Ix.Cert.MultiStark.sampleExtStrict` succeeds with identical cubic extension
+acceptance implies `CertiFri.P3.ChallengerState.sampleExt3?` succeeds with identical cubic extension
 element `(c0, c1, c2)` and coupled challenger state. -/
 theorem chSampleExt_eq_sampleExtStrict {st : CompressWrapPure.ChallengerState}
     {s : CertiFri.P3.ChallengerState} (hrel : ChallengerRel st s)
     (hok : (chSampleExt st).ok = 1) :
     ∃ (e : CertiFri.P3.GoldilocksExt3) (s' : CertiFri.P3.ChallengerState),
-      Ix.Cert.MultiStark.sampleExtStrict s = some (e, s') ∧
+      CertiFri.P3.ChallengerState.sampleExt3? (CertiFri.P3.blake3Transcript .v6Batch) s =
+        some (e, s') ∧
       e.c0.val.toNat = (chSampleExt st).val.c0 ∧
       e.c1.val.toNat = (chSampleExt st).val.c1 ∧
       e.c2.val.toNat = (chSampleExt st).val.c2 ∧
@@ -6061,8 +6136,8 @@ theorem chSampleExt_eq_sampleExtStrict {st : CompressWrapPure.ChallengerState}
           chSampleGl_eq_sampleBaseStrict hrel2 (hs2.symm ▸ h2)
         rw [hs2] at hv2 hlt2 hrel3
         refine ⟨⟨a0, a1, a2⟩, st3, ?_, hv0, hv1, hv2, hlt0, hlt1, hlt2, hrel3⟩
-        unfold Ix.Cert.MultiStark.sampleExtStrict
-        simp only [he0, he1, he2, Bind.bind, Option.bind, Pure.pure]
+        unfold CertiFri.P3.ChallengerState.sampleExt3?
+        simp only [he0, he1, he2]
 
 private theorem bitsToNum_byteBitsOnto {b : Nat} (hb : b < 256) (tail : BitList) :
     bitsToNum (byteBitsOnto b tail) = b + 256 * bitsToNum tail := by
@@ -7294,8 +7369,9 @@ theorem verifyQueryMulti_sound :
               · have h3f : (la == 3) = false := beq_false_of_ne h3
                 simp [h3f] at hok
 
-/-- Per-bucket DEEP denominator non-zero & bottom-height vanishing postcondition. -/
-def FinalizeBucketsValid (logBlowup : Nat) (zeta : ExtGl) :
+/-- Per-bucket DEEP denominator non-zero (including `z₀ - x` under stage-1 pinning) & bottom-height
+vanishing postcondition. -/
+def FinalizeBucketsValid (logBlowup : Nat) (zeta : ExtGl) (pinning : Nat) (z0 : ExtGl) :
     BucketList → HeightInfoList → BitList → Nat → RollBucketList → Prop
   | .nil, .nil, _, _, .nil => True
   | .cons b br, .cons info ir, curBits, prevH, .cons rb rbr =>
@@ -7303,46 +7379,56 @@ def FinalizeBucketsValid (logBlowup : Nat) (zeta : ExtGl) :
     let x := glMul glCosetShift (glExpByBits info.genH (bitListRevOnto bitsH .nil))
     extGlToExtGL (extSub zeta (extOfBase x)) ≠ IxCC.AiurBackend.CompressionIntrinsicsProof.ExtGL.zero ∧
     extGlToExtGL (extSub info.zetaNext (extOfBase x)) ≠ IxCC.AiurBackend.CompressionIntrinsicsProof.ExtGL.zero ∧
+    (pinning = 1 →
+      extGlToExtGL (extSub z0 (extOfBase x)) ≠ IxCC.AiurBackend.CompressionIntrinsicsProof.ExtGL.zero) ∧
     rb.height = b.height ∧
     (b.height = logBlowup → extGlToExtGL rb.ro = IxCC.AiurBackend.CompressionIntrinsicsProof.ExtGL.zero) ∧
-    FinalizeBucketsValid logBlowup zeta br ir bitsH b.height rbr
+    FinalizeBucketsValid logBlowup zeta pinning z0 br ir bitsH b.height rbr
   | _, _, _, _, _ => False
 
 theorem finalizeBuckets_sound :
     ∀ (buckets : BucketList) (infos : HeightInfoList) (curBits : BitList)
-      (prevH logBlowup : Nat) (zeta : ExtGl),
-      (finalizeBuckets buckets infos curBits prevH logBlowup zeta).ok = 1 →
-      FinalizeBucketsValid logBlowup zeta buckets infos curBits prevH
-        (finalizeBuckets buckets infos curBits prevH logBlowup zeta).rollBuckets
-  | .nil, .nil, _, _, _, _, _ => trivial
-  | .nil, .cons _ _, _, _, _, _, hok => by simp [finalizeBuckets] at hok
-  | .cons _ _, .nil, _, _, _, _, hok => by simp [finalizeBuckets] at hok
-  | .cons b br, .cons info ir, curBits, prevH, logBlowup, zeta, hok => by
+      (prevH logBlowup : Nat) (zeta : ExtGl) (pinning : Nat) (z0 : ExtGl),
+      (finalizeBuckets buckets infos curBits prevH logBlowup zeta pinning z0).ok = 1 →
+      FinalizeBucketsValid logBlowup zeta pinning z0 buckets infos curBits prevH
+        (finalizeBuckets buckets infos curBits prevH logBlowup zeta pinning z0).rollBuckets
+  | .nil, .nil, _, _, _, _, _, _, _ => trivial
+  | .nil, .cons _ _, _, _, _, _, _, _, hok => by simp [finalizeBuckets] at hok
+  | .cons _ _, .nil, _, _, _, _, _, _, hok => by simp [finalizeBuckets] at hok
+  | .cons b br, .cons info ir, curBits, prevH, logBlowup, zeta, pinning, z0, hok => by
     unfold finalizeBuckets at hok ⊢
     dsimp only at hok ⊢
     set bitsH := bitListDrop (prevH - b.height) curBits
     set x := glMul glCosetShift (glExpByBits info.genH (bitListRevOnto bitsH .nil))
     by_cases hz : (extIsZero (extSub zeta (extOfBase x)) == 1 ||
-        extIsZero (extSub info.zetaNext (extOfBase x)) == 1) = true
+        extIsZero (extSub info.zetaNext (extOfBase x)) == 1 ||
+        (pinning == 1 && extIsZero (extSub z0 (extOfBase x)) == 1)) = true
     · simp [hz] at hok
     · simp only [hz, Bool.false_eq_true, ↓reduceIte] at hok ⊢
-      have hnz : extIsZero (extSub zeta (extOfBase x)) ≠ 1 ∧
-          extIsZero (extSub info.zetaNext (extOfBase x)) ≠ 1 := by
-        simp only [Bool.or_eq_true, beq_iff_eq, not_or] at hz; exact hz
-      set ro := extAdd (extMul (extInvDirect (extSub zeta (extOfBase x))) b.ro0)
-        (extMul (extInvDirect (extSub info.zetaNext (extOfBase x))) b.ro1)
+      have hnz : (extIsZero (extSub zeta (extOfBase x)) ≠ 1 ∧
+          extIsZero (extSub info.zetaNext (extOfBase x)) ≠ 1) ∧
+          (pinning = 1 → extIsZero (extSub z0 (extOfBase x)) ≠ 1) := by
+        simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, not_or, not_and] at hz; exact hz
+      set ro := if pinning == 1 then
+          extAdd (extAdd (extMul (extInvDirect (extSub zeta (extOfBase x))) b.ro0)
+            (extMul (extInvDirect (extSub info.zetaNext (extOfBase x))) b.ro1))
+            (extMul (extInvDirect (extSub z0 (extOfBase x))) b.ro2)
+        else extAdd (extMul (extInvDirect (extSub zeta (extOfBase x))) b.ro0)
+          (extMul (extInvDirect (extSub info.zetaNext (extOfBase x))) b.ro1)
       set zeroOk := if b.height == logBlowup then extIsZero ro else 1
-      generalize htailEq : finalizeBuckets br ir bitsH b.height logBlowup zeta = tail at hok ⊢
+      generalize htailEq : finalizeBuckets br ir bitsH b.height logBlowup zeta pinning z0 = tail at hok ⊢
       have hfl : zeroOk = 1 ∧ tail.ok = 1 := by
         by_cases h1 : zeroOk = 1
         · by_cases h2 : tail.ok = 1
           · exact ⟨h1, h2⟩
           · have h2f : (tail.ok == 1) = false := beq_false_of_ne h2; simp [h1, h2f] at hok
         · have h1f : (zeroOk == 1) = false := beq_false_of_ne h1; simp [h1f] at hok
-      have ih := finalizeBuckets_sound br ir bitsH b.height logBlowup zeta (htailEq.symm ▸ hfl.2)
+      have ih := finalizeBuckets_sound br ir bitsH b.height logBlowup zeta pinning z0
+        (htailEq.symm ▸ hfl.2)
       rw [htailEq] at ih
-      refine ⟨mt (extGlToExtGL_isZero_iff _).mpr hnz.1,
-        mt (extGlToExtGL_isZero_iff _).mpr hnz.2, rfl, ?_, ih⟩
+      refine ⟨mt (extGlToExtGL_isZero_iff _).mpr hnz.1.1,
+        mt (extGlToExtGL_isZero_iff _).mpr hnz.1.2,
+        fun hp => mt (extGlToExtGL_isZero_iff _).mpr (hnz.2 hp), rfl, ?_, ih⟩
       intro hbh
       have hz1 : extIsZero ro = 1 := by
         have := hfl.1; dsimp only [zeroOk] at this; rw [hbh] at this; simpa using this
@@ -7376,7 +7462,8 @@ structure PcsFriAccepted (postZetaInput : ByteList) (stage1 stage2 qOpened : Ope
     (prepOpt : PreprocessedOpt) (opening : FriProof)
     (s1c s2c qc prepCommit : DigestBytesList) (prepIndices : OptIdxList)
     (logDegrees : NatList) (zeta : ExtGl)
-    (logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits : Nat) : Prop where
+    (logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits : Nat)
+    (pinning : Nat) (z0 : ExtGl) : Prop where
   commitPow_count : u64ListLen opening.commitPowWitnesses = merkleCapListLen opening.commitPhaseCommits
   commitOpen_count : commitStepListLen opening.commitPhaseOpenings = merkleCapListLen opening.commitPhaseCommits
   finalPoly_len : extGlListLen opening.finalPoly = 2 ^ logFinalPolyLen
@@ -7391,7 +7478,7 @@ structure PcsFriAccepted (postZetaInput : ByteList) (stage1 stage2 qOpened : Ope
   input_q_cap_singleton : ∃ r, qc = .cons r .nil
   raw_accepted : pcsFriVerify postZetaInput stage1 stage2 qOpened prepOpt opening
     s1c s2c qc prepCommit prepIndices logDegrees zeta
-    logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits = 1
+    logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits pinning z0 = 1
 
 private theorem mmcsVerifyMulti_implies_singleton_cap {cap : DigestBytesList} {rows : U64List3}
     {lhs : NatList} {indices : BitListList} {proof : DigestBytesList} {logMax : Nat}
@@ -7430,12 +7517,13 @@ theorem pcsFriVerify_sound {postZetaInput : ByteList} {stage1 stage2 qOpened : O
     {s1c s2c qc prepCommit : DigestBytesList} {prepIndices : OptIdxList}
     {logDegrees : NatList} {zeta : ExtGl}
     {logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits : Nat}
+    {pinning : Nat} {z0 : ExtGl}
     (hok : pcsFriVerify postZetaInput stage1 stage2 qOpened prepOpt opening
       s1c s2c qc prepCommit prepIndices logDegrees zeta
-      logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits = 1) :
+      logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits pinning z0 = 1) :
     PcsFriAccepted postZetaInput stage1 stage2 qOpened prepOpt opening
       s1c s2c qc prepCommit prepIndices logDegrees zeta
-      logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits := by
+      logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits pinning z0 := by
   have hraw := hok
   unfold pcsFriVerify at hok
   dsimp only at hok
@@ -8240,13 +8328,14 @@ theorem pcsFriVerify_zero_or_one (postZetaInput : ByteList)
     (stage1 stage2 qOpened : OpenedRound) (prepOpt : PreprocessedOpt)
     (opening : FriProof) (s1c s2c qc prepCommit : DigestBytesList)
     (prepIndices : OptIdxList) (logDegrees : NatList) (zeta : ExtGl)
-    (logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits : Nat) :
+    (logBlowup logFinalPolyLen maxLogArity numQueries commitPowBits queryPowBits : Nat)
+    (pinning : Nat) (z0 : ExtGl) :
     pcsFriVerify postZetaInput stage1 stage2 qOpened prepOpt opening s1c s2c qc prepCommit
       prepIndices logDegrees zeta logBlowup logFinalPolyLen maxLogArity numQueries
-      commitPowBits queryPowBits = 0 ∨
+      commitPowBits queryPowBits pinning z0 = 0 ∨
     pcsFriVerify postZetaInput stage1 stage2 qOpened prepOpt opening s1c s2c qc prepCommit
       prepIndices logDegrees zeta logBlowup logFinalPolyLen maxLogArity numQueries
-      commitPowBits queryPowBits = 1 := by
+      commitPowBits queryPowBits pinning z0 = 1 := by
   unfold pcsFriVerify
   apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
   apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
@@ -8333,25 +8422,26 @@ theorem assertClosureWidthsLoop_fst_zero_or_one (romWidths : NatList) :
       (assertClosureWidthsLoop_fst_zero_or_one romWidths rest (pairs + 1)) (Or.inl rfl)
 
 theorem verifyShardWithFloor_ok_zero_or_one (ef : Nat) (sys : SysKey) (header : ShardHeader)
-    (shard : Nat) (proof : ShardProof) (input : ByteList) (lch fch : ExtGl) :
-    (verifyShardWithFloor ef sys header shard proof input lch fch).ok = 0 ∨
-    (verifyShardWithFloor ef sys header shard proof input lch fch).ok = 1 := by
+    (shard : Nat) (proof : ShardProof) (input : ByteList) (lch fch z0 : ExtGl)
+    (pins : ExtGlListList) :
+    (verifyShardWithFloor ef sys header shard proof input lch fch z0 pins).ok = 0 ∨
+    (verifyShardWithFloor ef sys header shard proof input lch fch z0 pins).ok = 1 := by
   unfold verifyShardWithFloor
   repeat apply ite_proj_zero_or_one _ VerifyShardOut.ok _ _ (Or.inl rfl)
   exact Or.inr rfl
 
 theorem verifyShardsWithFloor_ok_zero_or_one (ef : Nat) (sys : SysKey) :
-    ∀ (headers : ShardHeaderList) (proofs : ShardProofList) (shard : Nat)
-      (input : ByteList) (lch fch acc : ExtGl),
-      (verifyShardsWithFloor ef sys headers proofs shard input lch fch acc).ok = 0 ∨
-      (verifyShardsWithFloor ef sys headers proofs shard input lch fch acc).ok = 1
-  | .nil, .nil, _, _, _, _, _ => Or.inr rfl
-  | .nil, .cons _ _, _, _, _, _, _ => Or.inl rfl
-  | .cons _ _, .nil, _, _, _, _, _ => Or.inl rfl
-  | .cons h hrest, .cons p prest, shard, input, lch, fch, acc => by
+    ∀ (headers : ShardHeaderList) (proofs : ShardProofList) (pinned : OpenedRound) (shard : Nat)
+      (input : ByteList) (lch fch z0 acc : ExtGl),
+      (verifyShardsWithFloor ef sys headers proofs pinned shard input lch fch z0 acc).ok = 0 ∨
+      (verifyShardsWithFloor ef sys headers proofs pinned shard input lch fch z0 acc).ok = 1
+  | .nil, .nil, _, _, _, _, _, _, _ => Or.inr rfl
+  | .nil, .cons _ _, _, _, _, _, _, _, _ => Or.inl rfl
+  | .cons _ _, .nil, _, _, _, _, _, _, _ => Or.inl rfl
+  | .cons h hrest, .cons p prest, pinned, shard, input, lch, fch, z0, acc => by
     unfold verifyShardsWithFloor; dsimp only
     exact ite_proj_zero_or_one _ VerifyShardOut.ok _ _ (Or.inl rfl)
-      (verifyShardsWithFloor_ok_zero_or_one ef sys hrest prest (shard + 1) input lch fch _)
+      (verifyShardsWithFloor_ok_zero_or_one ef sys hrest prest _ (shard + 1) input lch fch z0 _)
 
 theorem readSystem_ok_zero_or_one (s : ByteList) :
     (readSystem s).ok = 0 ∨ (readSystem s).ok = 1 := by
@@ -8360,7 +8450,9 @@ theorem readSystem_ok_zero_or_one (s : ByteList) :
   apply ite_proj_zero_or_one _ ParseSysKey.ok _ _ (Or.inl rfl)
   cases (readOptIdxN _ _ _ _).rest with
   | cons _ _ => exact Or.inl rfl
-  | nil => exact Or.inr rfl
+  | nil =>
+    dsimp only
+    exact ite_proj_zero_or_one _ ParseSysKey.ok _ _ (Or.inl rfl) (Or.inr rfl)
 
 theorem readClaims_ok_zero_or_one (s : ByteList) :
     (readClaims s).ok = 0 ∨ (readClaims s).ok = 1 := by
@@ -8371,13 +8463,15 @@ theorem readClaims_ok_zero_or_one (s : ByteList) :
   | nil => exact readClaimsN_ok_zero_or_one _ _
   | cons _ _ => exact Or.inl rfl
 
-theorem readBatchProof_ok_zero_or_one (s : ByteList) :
-    (readBatchProof s).ok = 0 ∨ (readBatchProof s).ok = 1 := by
+theorem readBatchProof_ok_zero_or_one (pinning : Nat) (s : ByteList) :
+    (readBatchProof pinning s).ok = 0 ∨ (readBatchProof pinning s).ok = 1 := by
   unfold readBatchProof
   apply ite_proj_zero_or_one _ ParseBatchProof.ok _ _ (Or.inl rfl)
   apply ite_proj_zero_or_one _ ParseBatchProof.ok _ _ (Or.inl rfl)
   apply ite_proj_zero_or_one _ ParseBatchProof.ok _ _ (Or.inl rfl)
-  cases (readShardProofVec (readBatchMessageVec (readShardHeaderVec s).rest).rest).rest with
+  apply ite_proj_zero_or_one _ ParseBatchProof.ok _ _ (Or.inl rfl)
+  cases (readPinnedValues pinning
+      (readShardProofVec (readBatchMessageVec (readShardHeaderVec s).rest).rest).rest).rest with
   | cons _ _ => exact Or.inl rfl
   | nil => exact Or.inr rfl
 
@@ -8389,9 +8483,62 @@ theorem verifyBatchWithFloor_ok_zero_or_one (ef : Nat) (sys : SysKey) (batch : B
 
 /-! ### Complete Production `verifyShard`, `verifyBatch` & `verifyRootBytes` Soundness -/
 
+theorem checkPinningRule_zero_or_one (p : SysParams) :
+    checkPinningRule p = 0 ∨ checkPinningRule p = 1 := by
+  unfold checkPinningRule
+  split
+  · exact Or.inr rfl
+  · dsimp only
+    exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
+
+theorem rowBudgetOk_zero_or_one (sys : SysKey) (headers : ShardHeaderList) :
+    rowBudgetOk sys headers = 0 ∨ rowBudgetOk sys headers = 1 := by
+  unfold rowBudgetOk
+  dsimp only
+  split
+  · exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
+  · split
+    · exact Or.inr rfl
+    · split
+      · exact Or.inl rfl
+      · apply ite_nat_zero_or_one _ _ _ (Or.inl rfl)
+        exact ite_nat_zero_or_one _ _ _ (Or.inl rfl) (Or.inr rfl)
+
+theorem pinnedOpenings_ok_zero_or_one (pinning : Nat) (z0 : ExtGl) (logDegrees : NatList)
+    (logBlowup : Nat) (acirc : SysCircuitList) (aprep : OptIdxList) (pins : ExtGlListList)
+    (stage1 : OpenedRound) (prepOpt : PreprocessedOpt) :
+    (pinnedOpenings pinning z0 logDegrees logBlowup acirc aprep pins stage1 prepOpt).ok = 0 ∨
+    (pinnedOpenings pinning z0 logDegrees logBlowup acirc aprep pins stage1 prepOpt).ok = 1 := by
+  unfold pinnedOpenings
+  dsimp only
+  repeat' (first | exact Or.inl rfl | exact Or.inr rfl | split)
+
+theorem pinnedFiatShamir_ok_zero_or_one (tLimbs : U64List) (prepCap : DigestBytesList)
+    (headers : ShardHeaderList) (messages : BatchMessageList) (pinned : OpenedRound) :
+    (pinnedFiatShamir tLimbs prepCap headers messages pinned).ok = 0 ∨
+    (pinnedFiatShamir tLimbs prepCap headers messages pinned).ok = 1 := by
+  unfold pinnedFiatShamir
+  apply ite_proj_zero_or_one _ BatchChOut.ok _ _ (Or.inl rfl)
+  apply ite_proj_zero_or_one _ BatchChOut.ok _ _ (Or.inl rfl)
+  exact ite_proj_zero_or_one _ BatchChOut.ok _ _ (Or.inl rfl) (Or.inr rfl)
+
+theorem batchChallenges_ok_zero_or_one (sys : SysKey) (headers : ShardHeaderList)
+    (messages : BatchMessageList) (pinned : OpenedRound) :
+    (batchChallenges sys headers messages pinned).ok = 0 ∨
+    (batchChallenges sys headers messages pinned).ok = 1 := by
+  unfold batchChallenges
+  dsimp only
+  split
+  · split
+    · exact Or.inl rfl
+    · exact pinnedFiatShamir_ok_zero_or_one _ _ _ _ _
+  · split
+    · exact Or.inl rfl
+    · exact batchFiatShamir_ok_zero_or_one _ _ _ _
+
 /-- Complete verification postcondition for a single production shard (`verifyShard`). -/
 structure ShardAccepted (sys : SysKey) (header : ShardHeader) (shard : Nat) (proof : ShardProof)
-    (input : ByteList) (lch fch : ExtGl) : Prop where
+    (input : ByteList) (lch fch z0 : ExtGl) (pins : ExtGlListList) : Prop where
   capHeight_zero : sys.params.capHeight = 0
   maxLogArity_bounds : 1 ≤ sys.params.maxLogArity ∧ sys.params.maxLogArity ≤ 3
   securityFloor : SecurityFloorHolds sys.params
@@ -8421,17 +8568,26 @@ structure ShardAccepted (sys : SysKey) (header : ShardHeader) (shard : Nat) (pro
     OodLoopValid ac.circuits ap.prepIndices proof.logDegrees proof.intermediateAccs
       proof.stage1Opened proof.stage2Opened proof.preprocessedOpened proof.quotientOpened
       acc0Res.lastAcc lch fch fs.alpha fs.zeta
+  pinned_openings_ok :
+    (pinnedOpenings sys.params.pinning z0 proof.logDegrees sys.params.logBlowup
+      (selectActiveCircuits sys.circuits proof.active).circuits
+      (selectActivePrep sys.prepIndices proof.active).prepIndices pins
+      proof.stage1Opened proof.preprocessedOpened).ok = 1
   pcs_accepted :
+    let ac := selectActiveCircuits sys.circuits proof.active
     let ap := selectActivePrep sys.prepIndices proof.active
     let fs := shardFiatShamir input shard proof.commitments.stage2 proof.commitments.quotient
       proof.intermediateAccs
-    PcsFriAccepted fs.postZetaInput proof.stage1Opened proof.stage2Opened
-      proof.quotientOpened proof.preprocessedOpened proof.openingProof
+    let po := pinnedOpenings sys.params.pinning z0 proof.logDegrees sys.params.logBlowup
+      ac.circuits ap.prepIndices pins proof.stage1Opened proof.preprocessedOpened
+    PcsFriAccepted fs.postZetaInput po.stage1 proof.stage2Opened
+      proof.quotientOpened po.prepOpt proof.openingProof
       proof.commitments.stage1 proof.commitments.stage2 proof.commitments.quotient
       (optCommitCap sys.prepCommit) ap.prepIndices proof.logDegrees fs.zeta
       sys.params.logBlowup sys.params.logFinalPolyLen sys.params.maxLogArity
       sys.params.numQueries sys.params.commitPowBits sys.params.queryPowBits
-  lastAcc_eq : (verifyShard sys header shard proof input lch fch).lastAcc = lastAcc proof.intermediateAccs
+      sys.params.pinning z0
+  lastAcc_eq : (verifyShard sys header shard proof input lch fch z0 pins).lastAcc = lastAcc proof.intermediateAccs
 
 /-- **Headline Production Single-Shard Soundness (`verifyShard`)**:
 acceptance (`ok = 1`) implies all in-circuit security-floor assertions, active-circuit /
@@ -8439,9 +8595,9 @@ preprocessed-commitment consistency, non-zero OOD challenge `zeta`, per-circuit 
 quotient & LogUp checks (`OodLoopValid`), full batched MMCS + multi-arity FRI + zero-PoW
 canonicalized PCS acceptance (`PcsFriAccepted`), and exact `lastAcc` return value. -/
 theorem verifyShard_sound {sys : SysKey} {header : ShardHeader} {shard : Nat}
-    {proof : ShardProof} {input : ByteList} {lch fch : ExtGl}
-    (hok : (verifyShard sys header shard proof input lch fch).ok = 1) :
-    ShardAccepted sys header shard proof input lch fch := by
+    {proof : ShardProof} {input : ByteList} {lch fch z0 : ExtGl} {pins : ExtGlListList}
+    (hok : (verifyShard sys header shard proof input lch fch z0 pins).ok = 1) :
+    ShardAccepted sys header shard proof input lch fch z0 pins := by
   unfold verifyShard verifyShardWithFloor at hok
   obtain ⟨hcap, hok⟩ := ite_verifyShard_ok hok
   obtain ⟨har, hok⟩ := ite_verifyShard_ok hok
@@ -8469,6 +8625,9 @@ theorem verifyShard_sound {sys : SysKey} {header : ShardHeader} {shard : Nat}
   generalize hacc0 : claimsAcc extZero header.claims lch fch = acc0Res at hok
   obtain ⟨hacc0Ok, hok⟩ := ite_verifyShard_ok hok
   obtain ⟨hood, hok⟩ := ite_verifyShard_ok hok
+  generalize hpo : pinnedOpenings sys.params.pinning z0 proof.logDegrees sys.params.logBlowup
+    ac.circuits ap.prepIndices pins proof.stage1Opened proof.preprocessedOpened = po at hok
+  obtain ⟨hpoRaw, hok⟩ := ite_verifyShard_ok hok
   obtain ⟨hpcs, _⟩ := ite_verifyShard_ok hok
   have hcap0 : sys.params.capHeight = 0 := by simpa [bne_iff_ne] using hcap
   have har' : 1 ≤ sys.params.maxLogArity ∧ sys.params.maxLogArity ≤ 3 := by
@@ -8477,6 +8636,11 @@ theorem verifyShard_sound {sys : SysKey} {header : ShardHeader} {shard : Nat}
     have hfl' := hfl
     simp only [bne_iff_ne, beq_iff_eq, Bool.and_eq_true, not_and] at hfl'
     exact (checkSecurityFloor_zero_or_one sys.params).resolve_left (hfl' (by decide))
+  have hpo1 : po.ok = 1 := by
+    have h01 := pinnedOpenings_ok_zero_or_one sys.params.pinning z0 proof.logDegrees
+      sys.params.logBlowup ac.circuits ap.prepIndices pins proof.stage1Opened proof.preprocessedOpened
+    rw [hpo] at h01
+    exact h01.resolve_left (by simpa [beq_iff_eq] using hpoRaw)
   have hnc0 : extGlListLen proof.intermediateAccs ≠ 0 := by simpa [beq_iff_eq] using hnc
   have hbits1 : assertBits proof.active = 1 :=
     (assertBits_zero_or_one proof.active).resolve_left (by simpa [beq_iff_eq] using hbits)
@@ -8523,17 +8687,17 @@ theorem verifyShard_sound {sys : SysKey} {header : ShardHeader} {shard : Nat}
       acc0Res.lastAcc lch fch fs.alpha fs.zeta = 1 :=
     (oodLoop_zero_or_one _ _ _ _ _ _ _ _ _ _ _ _ _).resolve_left
       (by simpa [beq_iff_eq] using hood)
-  have hpcs1 : pcsFriVerify fs.postZetaInput proof.stage1Opened
-      proof.stage2Opened proof.quotientOpened proof.preprocessedOpened
+  have hpcs1 : pcsFriVerify fs.postZetaInput po.stage1
+      proof.stage2Opened proof.quotientOpened po.prepOpt
       proof.openingProof proof.commitments.stage1 proof.commitments.stage2
       proof.commitments.quotient (optCommitCap sys.prepCommit)
       ap.prepIndices proof.logDegrees fs.zeta sys.params.logBlowup
       sys.params.logFinalPolyLen sys.params.maxLogArity
       sys.params.numQueries sys.params.commitPowBits
-      sys.params.queryPowBits = 1 :=
-    (pcsFriVerify_zero_or_one _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _).resolve_left
+      sys.params.queryPowBits sys.params.pinning z0 = 1 :=
+    (pcsFriVerify_zero_or_one _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _).resolve_left
       (by simpa [beq_iff_eq] using hpcs)
-  have hlastEq : (verifyShard sys header shard proof input lch fch).lastAcc =
+  have hlastEq : (verifyShard sys header shard proof input lch fch z0 pins).lastAcc =
       lastAcc proof.intermediateAccs := by
     unfold verifyShard verifyShardWithFloor
     rw [ite_eq_right hcap, ite_eq_right har, ite_eq_right hpar, ite_eq_right hfl,
@@ -8542,7 +8706,7 @@ theorem verifyShard_sound {sys : SysKey} {header : ShardHeader} {shard : Nat}
         ite_eq_right hacp, ite_eq_right hacl, ite_eq_right hactEq, ite_eq_right hs1Eq,
         ite_eq_right hldEq, ite_eq_right hldOk, ite_eq_right hco, ite_eq_right hpm,
         hfs, ite_eq_right hfsRaw, hacc0, ite_eq_right hacc0Ok,
-        ite_eq_right hood, ite_eq_right hpcs]
+        ite_eq_right hood, hpo, ite_eq_right hpoRaw, ite_eq_right hpcs]
   exact
     { capHeight_zero := hcap0
       maxLogArity_bounds := har'
@@ -8563,9 +8727,10 @@ theorem verifyShard_sound {sys : SysKey} {header : ShardHeader} {shard : Nat}
         dsimp only
         rw [hac, hap, hfs, hacc0]
         exact oodLoop_sound _ _ _ _ _ _ _ _ _ _ _ _ _ hood1
+      pinned_openings_ok := by rw [hac, hap, hpo]; exact hpo1
       pcs_accepted := by
         dsimp only
-        rw [hap, hfs]
+        rw [hac, hap, hfs, hpo]
         exact pcsFriVerify_sound hpcs1
       lastAcc_eq := hlastEq }
 
@@ -8576,39 +8741,39 @@ def foldShardAccs (acc : ExtGl) : ShardProofList → ExtGl
 
 /-- Every `(header, proof)` pair in `(headers, proofs)` passes full production `ShardAccepted`. -/
 def ShardsAllAccepted (sys : SysKey) :
-    ShardHeaderList → ShardProofList → Nat → ByteList → ExtGl → ExtGl → Prop
-  | .nil, .nil, _, _, _, _ => True
-  | .cons h hrest, .cons p prest, shard, input, lch, fch =>
-    ShardAccepted sys h shard p input lch fch ∧
-    ShardsAllAccepted sys hrest prest (shard + 1) input lch fch
-  | _, _, _, _, _, _ => False
+    ShardHeaderList → ShardProofList → OpenedRound → Nat → ByteList → ExtGl → ExtGl → ExtGl → Prop
+  | .nil, .nil, _, _, _, _, _, _ => True
+  | .cons h hrest, .cons p prest, pinned, shard, input, lch, fch, z0 =>
+    ShardAccepted sys h shard p input lch fch z0 (nextPins pinned) ∧
+    ShardsAllAccepted sys hrest prest (restPins pinned) (shard + 1) input lch fch z0
+  | _, _, _, _, _, _, _, _ => False
 
 theorem verifyShards_sound (sys : SysKey) :
-    ∀ (headers : ShardHeaderList) (proofs : ShardProofList) (shard : Nat)
-      (input : ByteList) (lch fch acc : ExtGl),
-      (verifyShards sys headers proofs shard input lch fch acc).ok = 1 →
-      ShardsAllAccepted sys headers proofs shard input lch fch ∧
-      (verifyShards sys headers proofs shard input lch fch acc).lastAcc =
+    ∀ (headers : ShardHeaderList) (proofs : ShardProofList) (pinned : OpenedRound) (shard : Nat)
+      (input : ByteList) (lch fch z0 acc : ExtGl),
+      (verifyShards sys headers proofs pinned shard input lch fch z0 acc).ok = 1 →
+      ShardsAllAccepted sys headers proofs pinned shard input lch fch z0 ∧
+      (verifyShards sys headers proofs pinned shard input lch fch z0 acc).lastAcc =
         foldShardAccs acc proofs
-  | .nil, .nil, _, _, _, _, acc, _ =>
+  | .nil, .nil, _, _, _, _, _, _, acc, _ =>
     ⟨trivial, rfl⟩
-  | .nil, .cons _ _, _, _, _, _, _, hok => by simp [verifyShards, verifyShardsWithFloor] at hok
-  | .cons _ _, .nil, _, _, _, _, _, hok => by simp [verifyShards, verifyShardsWithFloor] at hok
-  | .cons h hrest, .cons p prest, shard, input, lch, fch, acc, hok => by
+  | .nil, .cons _ _, _, _, _, _, _, _, _, hok => by simp [verifyShards, verifyShardsWithFloor] at hok
+  | .cons _ _, .nil, _, _, _, _, _, _, _, hok => by simp [verifyShards, verifyShardsWithFloor] at hok
+  | .cons h hrest, .cons p prest, pinned, shard, input, lch, fch, z0, acc, hok => by
     unfold verifyShards verifyShardsWithFloor at hok ⊢
     dsimp only at hok ⊢
-    by_cases hr0 : (verifyShardWithFloor 1 sys h shard p input lch fch).ok = 0
+    by_cases hr0 : (verifyShardWithFloor 1 sys h shard p input lch fch z0 (nextPins pinned)).ok = 0
     · rw [ite_eq_left (beq_iff_eq.mpr hr0)] at hok; cases hok
-    · have hr1 : (verifyShard sys h shard p input lch fch).ok = 1 :=
-        (verifyShardWithFloor_ok_zero_or_one 1 sys h shard p input lch fch).resolve_left hr0
+    · have hr1 : (verifyShard sys h shard p input lch fch z0 (nextPins pinned)).ok = 1 :=
+        (verifyShardWithFloor_ok_zero_or_one 1 sys h shard p input lch fch z0 (nextPins pinned)).resolve_left hr0
       rw [ite_eq_right (by rw [beq_iff_eq]; exact hr0)] at hok ⊢
       have hsa := verifyShard_sound hr1
-      obtain ⟨hrestAcc, hrestLast⟩ := verifyShards_sound sys hrest prest (shard + 1) input lch fch
-        (extAdd acc (verifyShardWithFloor 1 sys h shard p input lch fch).lastAcc) hok
+      obtain ⟨hrestAcc, hrestLast⟩ := verifyShards_sound sys hrest prest (restPins pinned) (shard + 1) input lch fch z0
+        (extAdd acc (verifyShardWithFloor 1 sys h shard p input lch fch z0 (nextPins pinned)).lastAcc) hok
       refine ⟨⟨hsa, hrestAcc⟩, ?_⟩
       unfold verifyShards at hrestLast
       rw [hrestLast]
-      have hl : (verifyShardWithFloor 1 sys h shard p input lch fch).lastAcc = lastAcc p.intermediateAccs :=
+      have hl : (verifyShardWithFloor 1 sys h shard p input lch fch z0 (nextPins pinned)).lastAcc = lastAcc p.intermediateAccs :=
         hsa.lastAcc_eq
       rw [hl]; rfl
 
@@ -8622,25 +8787,22 @@ structure BatchAccepted (sys : SysKey) (batch : BatchProof) : Prop where
   lookups_bounded : LookupsBounded sys.circuits
   batchRows_bounded :
     totalBatchWeightedRows (circuitRowWeights sys.circuits) batch.headers ≤ maxBatchRows
+  row_budget_ok : rowBudgetOk sys batch.headers = 1
   memseg_pairs_valid : MemsegPairsValid u64Zero u64Zero 0 batch.messages
   closure_widths_valid : ClosureWidthsValid (systemRomWidths sys.circuits) batch.messages
   closure_pairs_bounded :
     batchMessagePairCount batch.messages ≤
       shardHeaderListLen batch.headers * natListLen (systemRomWidths sys.circuits)
   batchFs_ok :
-    (batchFiatShamir sys.transcriptLimbs (optCommitCap sys.prepCommit)
-      batch.headers batch.messages).ok = 1
+    (batchChallenges sys batch.headers batch.messages batch.pinned).ok = 1
   messagesAcc_ok :
-    let bfs := batchFiatShamir sys.transcriptLimbs (optCommitCap sys.prepCommit)
-      batch.headers batch.messages
+    let bfs := batchChallenges sys batch.headers batch.messages batch.pinned
     (messagesAcc extZero batch.messages bfs.lch bfs.fch).ok = 1
   shards_accepted :
-    let bfs := batchFiatShamir sys.transcriptLimbs (optCommitCap sys.prepCommit)
-      batch.headers batch.messages
-    ShardsAllAccepted sys batch.headers batch.proofs 0 bfs.input bfs.lch bfs.fch
+    let bfs := batchChallenges sys batch.headers batch.messages batch.pinned
+    ShardsAllAccepted sys batch.headers batch.proofs batch.pinned 0 bfs.input bfs.lch bfs.fch bfs.z0
   logup_global_closure :
-    let bfs := batchFiatShamir sys.transcriptLimbs (optCommitCap sys.prepCommit)
-      batch.headers batch.messages
+    let bfs := batchChallenges sys batch.headers batch.messages batch.pinned
     let mAcc := messagesAcc extZero batch.messages bfs.lch bfs.fch
     extGlToExtGL (foldShardAccs mAcc.lastAcc batch.proofs) =
       IxCC.AiurBackend.CompressionIntrinsicsProof.ExtGL.zero
@@ -8662,16 +8824,16 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
   obtain ⟨hplen, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hlk, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hbr, hok⟩ := ite_verifyBatch_ok hok
+  obtain ⟨hadm, hok⟩ := ite_verifyBatch_ok hok
   obtain ⟨hcp, hok⟩ := ite_verifyBatch_ok hok
   generalize hcw : assertClosureWidthsLoop batch.messages (systemRomWidths sys.circuits) 0 = cw at hok
   obtain ⟨hcwRaw, hok⟩ := ite_verifyBatch_ok hok
-  generalize hbfs : batchFiatShamir sys.transcriptLimbs (optCommitCap sys.prepCommit)
-    batch.headers batch.messages = bfs at hok
+  generalize hbfs : batchChallenges sys batch.headers batch.messages batch.pinned = bfs at hok
   obtain ⟨hbfsOk, hok⟩ := ite_verifyBatch_ok hok
   generalize hmAcc : messagesAcc extZero batch.messages bfs.lch bfs.fch = mAcc at hok
   obtain ⟨hmAccOk, hok⟩ := ite_verifyBatch_ok hok
-  generalize htot : verifyShardsWithFloor 1 sys batch.headers batch.proofs 0
-    bfs.input bfs.lch bfs.fch mAcc.lastAcc = total at hok
+  generalize htot : verifyShardsWithFloor 1 sys batch.headers batch.proofs batch.pinned 0
+    bfs.input bfs.lch bfs.fch bfs.z0 mAcc.lastAcc = total at hok
   obtain ⟨htotRaw, _⟩ := ite_verifyBatch_ok hok
   have hnsB : 1 ≤ shardHeaderListLen batch.headers ∧ shardHeaderListLen batch.headers ≤ 65536 := by
     simp only [Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq, not_or] at hns; omega
@@ -8695,8 +8857,7 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
     batch.messages 0 (by rw [hcw]; exact hcw1)
   rw [hcw, Nat.zero_add] at hcwCnt
   have hbfs1 : bfs.ok = 1 := by
-    have h01 := batchFiatShamir_ok_zero_or_one sys.transcriptLimbs (optCommitCap sys.prepCommit)
-      batch.headers batch.messages
+    have h01 := batchChallenges_ok_zero_or_one sys batch.headers batch.messages batch.pinned
     rw [hbfs] at h01
     exact h01.resolve_left (by simpa [beq_iff_eq] using hbfsOk)
   have hmAcc1 : mAcc.ok = 1 := by
@@ -8706,14 +8867,15 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
   have htotOk : total.ok ≠ 0 ∧ extIsZero total.lastAcc ≠ 0 := by
     simpa [Bool.or_eq_true, beq_iff_eq, not_or] using htotRaw
   have htot1 : total.ok = 1 := by
-    have h01 := verifyShardsWithFloor_ok_zero_or_one 1 sys batch.headers batch.proofs 0
-      bfs.input bfs.lch bfs.fch mAcc.lastAcc
+    have h01 := verifyShardsWithFloor_ok_zero_or_one 1 sys batch.headers batch.proofs batch.pinned 0
+      bfs.input bfs.lch bfs.fch bfs.z0 mAcc.lastAcc
     rw [htot] at h01
     exact h01.resolve_left htotOk.1
   have hzero1 : extIsZero total.lastAcc = 1 :=
     (extIsZero_zero_or_one total.lastAcc).resolve_left htotOk.2
-  obtain ⟨hShards, hLastEq⟩ := verifyShards_sound sys batch.headers batch.proofs 0
-    bfs.input bfs.lch bfs.fch mAcc.lastAcc (by change (verifyShardsWithFloor 1 _ _ _ _ _ _ _ _).ok = 1; rw [htot]; exact htot1)
+  obtain ⟨hShards, hLastEq⟩ := verifyShards_sound sys batch.headers batch.proofs batch.pinned 0
+    bfs.input bfs.lch bfs.fch bfs.z0 mAcc.lastAcc
+    (by change (verifyShardsWithFloor 1 _ _ _ _ _ _ _ _ _ _).ok = 1; rw [htot]; exact htot1)
   have htotLast : total.lastAcc = foldShardAccs mAcc.lastAcc batch.proofs := by
     rw [← htot]; exact hLastEq
   have hfirst : sys.params.capHeight = 0 ∧
@@ -8730,7 +8892,7 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
   have hclaimsEq : (verifyBatch sys batch).claims = batchClaims batch.headers := by
     unfold verifyBatch verifyBatchWithFloor
     dsimp only
-    rw [ite_eq_right hns, ite_eq_right hplen, ite_eq_right hlk, ite_eq_right hbr,
+    rw [ite_eq_right hns, ite_eq_right hplen, ite_eq_right hlk, ite_eq_right hbr, ite_eq_right hadm,
         ite_eq_right hcp, hcw, ite_eq_right hcwRaw, hbfs, ite_eq_right hbfsOk,
         hmAcc, ite_eq_right hmAccOk, htot, ite_eq_right htotRaw]
   exact
@@ -8742,6 +8904,8 @@ theorem verifyBatch_sound {sys : SysKey} {batch : BatchProof}
       lookups_bounded := lookupsCountOk_sound sys.circuits hlk1
       batchRows_bounded := by
         simpa using batchRowsOk_sound (circuitRowWeights sys.circuits) batch.headers 0 (Nat.zero_le _) hbr1
+      row_budget_ok := (rowBudgetOk_zero_or_one sys _).resolve_left
+        (by simpa [beq_iff_eq] using hadm)
       memseg_pairs_valid := assertClosurePairs_sound batch.messages u64Zero u64Zero 0 hcp1
       closure_widths_valid := hcwValid
       closure_pairs_bounded := by rw [← hcwCnt]; exact hcwSnd
@@ -8785,7 +8949,7 @@ structure CompressWrapAccepted
   sys_ok : (readSystem keyBytes).ok = 1
   sys_rest_nil : (readSystem keyBytes).rest = .nil
   sys_header_pin :
-    (readU16LE keyBytes).val = 6 ∧
+    (readU16LE keyBytes).val = 7 ∧
     (readU16LE (readU16LE keyBytes).rest).val = 3 ∧
     (readU16LE (readU16LE (readU16LE keyBytes).rest).rest).val = 1
   sys_wf : SysKeyWellFormed (readSystem keyBytes).val
@@ -8796,13 +8960,13 @@ structure CompressWrapAccepted
   claims_canonical : CanonicalClaims (readClaims claimsBytes).val
   claims_no_trailing :
     ∀ extra : ByteList, extra ≠ .nil → (readClaims (byteListAppend claimsBytes extra)).ok = 0
-  batch_ok : (readBatchProof proofBytes).ok = 1
-  batch_rest_nil : (readBatchProof proofBytes).rest = .nil
-  batch_wf : BatchProofDecodedWellFormed (readBatchProof proofBytes).val
+  batch_ok : (readBatchProof (readSystem keyBytes).val.params.pinning proofBytes).ok = 1
+  batch_rest_nil : (readBatchProof (readSystem keyBytes).val.params.pinning proofBytes).rest = .nil
+  batch_wf : BatchProofDecodedWellFormed (readBatchProof (readSystem keyBytes).val.params.pinning proofBytes).val
   batch_no_trailing :
-    ∀ extra : ByteList, extra ≠ .nil → (readBatchProof (byteListAppend proofBytes extra)).ok = 0
-  batch_accepted : BatchAccepted (readSystem keyBytes).val (readBatchProof proofBytes).val
-  claims_match : batchClaims (readBatchProof proofBytes).val.headers = (readClaims claimsBytes).val
+    ∀ extra : ByteList, extra ≠ .nil → (readBatchProof (readSystem keyBytes).val.params.pinning (byteListAppend proofBytes extra)).ok = 0
+  batch_accepted : BatchAccepted (readSystem keyBytes).val (readBatchProof (readSystem keyBytes).val.params.pinning proofBytes).val
+  claims_match : batchClaims (readBatchProof (readSystem keyBytes).val.params.pinning proofBytes).val.headers = (readClaims claimsBytes).val
 
 /-- **Headline Pure-Lean Functional Correctness of `CompressWrapPure.verifyRootBytes`**
 (zero side hypotheses — byte validity and BLAKE3 counter ceiling are proved automatically from
@@ -8824,7 +8988,7 @@ theorem verifyRootBytes_sound
   obtain ⟨hsys0, hok⟩ := ite_nat_zero_eq_one hok
   generalize hpClaims : readClaims claimsBytes = pClaims at hok
   obtain ⟨hcl0, hok⟩ := ite_nat_zero_eq_one hok
-  generalize hpBatch : readBatchProof proofBytes = pBatch at hok
+  generalize hpBatch : readBatchProof pSys.val.params.pinning proofBytes = pBatch at hok
   obtain ⟨hba0, hok⟩ := ite_nat_zero_eq_one hok
   generalize hvb : verifyBatchWithFloor 1 pSys.val pBatch.val = vb at hok
   obtain ⟨hvb0, hok⟩ := ite_nat_zero_eq_one hok
@@ -8843,8 +9007,8 @@ theorem verifyRootBytes_sound
     rw [hpClaims] at h01
     rw [hpClaims]
     exact h01.resolve_left (by simpa [beq_iff_eq] using hcl0)
-  have hba1 : (readBatchProof proofBytes).ok = 1 := by
-    have h01 := readBatchProof_ok_zero_or_one proofBytes
+  have hba1 : (readBatchProof pSys.val.params.pinning proofBytes).ok = 1 := by
+    have h01 := readBatchProof_ok_zero_or_one pSys.val.params.pinning proofBytes
     rw [hpBatch] at h01
     rw [hpBatch]
     exact h01.resolve_left (by simpa [beq_iff_eq] using hba0)
@@ -8861,7 +9025,7 @@ theorem verifyRootBytes_sound
   obtain ⟨hclRest, hclV, hclCan, hclLen, hclNoTr⟩ :=
     readClaims_sound claimsBytes hcl1
   obtain ⟨hbaRest, hbaV, hbaWf, hbaNoTr⟩ :=
-    readBatchProof_sound proofBytes hba1
+    readBatchProof_sound _ proofBytes hba1
   obtain ⟨hstmtPure, hstmtLt⟩ := computeStatementDigest_eq_pure hsysV hclV hsysLen hclLen
   have hwordsEq : digest32WordsToList (computeStatementDigest keyBytes claimsBytes) =
       [s0, s1, s2, s3, s4, s5, s6, s7] := by
@@ -8891,24 +9055,24 @@ theorem verifyRootBytes_sound
       claims_rest_nil := hclRest
       claims_canonical := hclCan
       claims_no_trailing := hclNoTr
-      batch_ok := hba1
-      batch_rest_nil := hbaRest
-      batch_wf := hbaWf
-      batch_no_trailing := hbaNoTr
+      batch_ok := by rw [hpSys]; exact hba1
+      batch_rest_nil := by rw [hpSys]; exact hbaRest
+      batch_wf := by rw [hpSys]; exact hbaWf
+      batch_no_trailing := by rw [hpSys]; exact hbaNoTr
       batch_accepted := by rw [hpSys, hpBatch]; exact hbatchAcc
-      claims_match := by rw [hpBatch, hpClaims]; exact hclaimsMatch }
+      claims_match := by rw [hpSys, hpBatch, hpClaims]; exact hclaimsMatch }
 
 /-- **Collision-Resistant Statement Uniqueness for `CompressWrapAccepted`**:
 Any two accepted `CompressWrap` executions sharing the same 8 public statement words
 `s0..s7` must have byte-for-byte identical `(keyBytes, claimsBytes)` (and therefore identical
-decoded verifying key `SysKey` and public `Claims`) — or else exhibit an explicit BLAKE3
-collision! -/
+decoded verifying key `SysKey` and public `Claims`) — or else the byte strings the two executions
+hashed collide (`StatementDigestCollision k₁ c₁ k₂ c₂`). -/
 theorem compressWrapAccepted_statement_unique_or_collision
     {r0 r1 r2 r3 r4 r5 r6 r7 r0' r1' r2' r3' r4' r5' r6' r7' s0 s1 s2 s3 s4 s5 s6 s7 : Nat}
     {k₁ c₁ p₁ k₂ c₂ p₂ : ByteList}
     (h₁ : CompressWrapAccepted r0 r1 r2 r3 r4 r5 r6 r7 s0 s1 s2 s3 s4 s5 s6 s7 k₁ c₁ p₁)
     (h₂ : CompressWrapAccepted r0' r1' r2' r3' r4' r5' r6' r7' s0 s1 s2 s3 s4 s5 s6 s7 k₂ c₂ p₂) :
-    (∃ a b, Ix.Cert.AiurCompression.Blake3Collision a b) ∨
+    StatementDigestCollision k₁ c₁ k₂ c₂ ∨
     (k₁ = k₂ ∧ c₁ = c₂ ∧
       (readSystem k₁).val = (readSystem k₂).val ∧
       (readClaims c₁).val = (readClaims c₂).val) := by

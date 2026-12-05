@@ -908,15 +908,15 @@ section BackwardSoundness
 
 variable {p : Nat} [Fact (Nat.Prime p)]
 
-/-- Specification of a single bound ambient-field function `b` in the reference
-world `wOrig`: calling `Prog::<b.fnName>` on field arguments evaluates cleanly to
-`b.op.eval` with unchanged heap. -/
+/-- A bound helper implements its field operation in the reference world.
+For a helper with a modulus parameter this is needed only when the caller
+supplies the ambient modulus literal, evaluated in `ZMod p`. -/
 def FieldBindingSpec (wOrig : World (ZMod p)) (b : FieldBinding) : Prop :=
   hasDoubleColon b.fnName.toList = false ∧
   if b.dropFirstParam then
-    ∀ (pVal : SourceValue (ZMod p)) (xs : List (ZMod p)) (res : ZMod p) (h : Heap (ZMod p)),
+    ∀ (xs : List (ZMod p)) (res : ZMod p) (h : Heap (ZMod p)),
       b.op.eval xs = some res →
-      EvalFn wOrig (qualified b.fnName) (pVal :: xs.map .field) h (.field res) h
+      EvalFn wOrig (qualified b.fnName) (.field (p : ZMod p) :: xs.map .field) h (.field res) h
   else
     ∀ (xs : List (ZMod p)) (res : ZMod p) (h : Heap (ZMod p)),
       b.op.eval xs = some res →
@@ -1039,7 +1039,7 @@ private theorem evalExpr_lowerCall_backward {wOrig : World (ZMod p)}
         EvalExpr wOrig [] locals (qualifyExprF (ZMod p) x) h r h') xs xs')
     {h h' : Heap (ZMod p)} {r : SourceValue (ZMod p)}
     (ev : EvalExpr wOrig [] locals
-      (qualifyExprF (ZMod p) (lowerCall bindings inlineFieldOps foldConst nm targs xs xs')) h r h') :
+      (qualifyExprF (ZMod p) (lowerCall p bindings inlineFieldOps foldConst nm targs xs xs')) h r h') :
     EvalExpr wOrig [] locals (qualifyExprF (ZMod p) (.call nm targs xs)) h r h' := by
   have hfallback :
       EvalExpr wOrig [] locals (qualifyExprF (ZMod p) (.call nm targs xs')) h r h' →
@@ -1093,22 +1093,28 @@ private theorem evalExpr_lowerCall_backward {wOrig : World (ZMod p)}
           | cons _hhd htl =>
             rename_i hd hd' tl rest'
             cases hd with
-            | literal n =>
+            | literal m =>
               dsimp only at ev
-              cases hop : fieldOpExpr b.op rest' with
-              | none =>
-                rw [hop] at ev
+              by_cases hm : (m == p) = true
+              · simp only [hm, ↓reduceIte] at ev
+                cases hop : fieldOpExpr b.op rest' with
+                | none =>
+                  rw [hop] at ev
+                  exact hfallback ev
+                | some e =>
+                  rw [hop] at ev
+                  obtain ⟨vs, res, evaRest', hev, rfl⟩ :=
+                    evalExpr_fieldOpExpr_inv hspec.fieldsIsZero hop ev
+                  have evaRest := evalArgs_of_forall2 htl evaRest'
+                  have hfn := hbSpec.2
+                  simp only [hdrop, ↓reduceIte] at hfn
+                  simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
+                    List.map, map_qualifyExprF, hqn]
+                  have heq : m = p := beq_iff_eq.mp hm
+                  subst m
+                  exact .call (.cons .literal evaRest) (hfn vs res h' hev)
+              · simp only [hm] at ev
                 exact hfallback ev
-              | some e =>
-                rw [hop] at ev
-                obtain ⟨vs, res, evaRest', hev, rfl⟩ :=
-                  evalExpr_fieldOpExpr_inv hspec.fieldsIsZero hop ev
-                have evaRest := evalArgs_of_forall2 htl evaRest'
-                have hfn := hbSpec.2
-                simp only [hdrop, ↓reduceIte] at hfn
-                simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
-                  List.map, map_qualifyExprF, hqn]
-                exact .call (.cons .literal evaRest) (hfn (.field (n : ZMod p)) vs res h' hev)
             | _ =>
               dsimp only at ev
               exact hfallback ev
@@ -1616,10 +1622,9 @@ theorem evalExpr_lowerFieldFn_backward {wOrig : World (ZMod p)}
   | some b =>
     rw [hfind] at ev
     dsimp only at ev
-    by_cases hsig : (allFieldParams f && (f.params.length == b.paramCount)) = true
+    by_cases hsig : (allFieldParams f && (f.params.length == b.paramCount) && !b.dropFirstParam) = true
     · simp only [hsig, ↓reduceIte] at ev
-      cases hbody : fieldOpBody b.op
-          (if b.dropFirstParam then (f.params.map Prod.fst).drop 1 else f.params.map Prod.fst) with
+      cases hbody : fieldOpBody b.op (f.params.map Prod.fst) with
       | none =>
         rw [hbody] at ev
         exact evalExpr_lowerFieldExpr_backward hspec f.body _ h h' r ev
@@ -1627,7 +1632,7 @@ theorem evalExpr_lowerFieldFn_backward {wOrig : World (ZMod p)}
         rw [hbody] at ev
         have hlen' : args.length = (f.params.map Prod.fst).length := by simpa using hlen
         obtain ⟨xs, res, hargs, heval, rfl, rfl⟩ :=
-          evalExpr_fieldOpBody_inv hspec.fieldsIsZero hnd hlen' hbody ev
+          evalExpr_fieldOpBody_inv (dropFirst := false) hspec.fieldsIsZero hnd hlen' hbody ev
         have hbMem : b ∈ bindings := List.mem_of_find?_eq_some hfind
         have hbNm : b.fnName = f.name := by
           have := List.find?_some hfind
@@ -1635,14 +1640,15 @@ theorem evalExpr_lowerFieldFn_backward {wOrig : World (ZMod p)}
         have hbSpec := hspec.bindings_ok b hbMem
         have hfnOrig : SourceSemantics.EvalFn wOrig (qualified f.name) args h' (.field res) h' := by
           rw [← hbNm]
+          have hdrop : b.dropFirstParam = false := by
+            cases hd : b.dropFirstParam
+            · rfl
+            · simp [hd] at hsig
           have h2 := hbSpec.2
-          cases hdrop : b.dropFirstParam
-          · simp only [hdrop, Bool.false_eq_true, ↓reduceIte] at hargs h2
-            rw [hargs]
-            exact h2 xs res h' heval
-          · simp only [hdrop, ↓reduceIte] at hargs h2
-            obtain ⟨pVal, rfl⟩ := hargs
-            exact h2 pVal xs res h' heval
+          simp only [hdrop, Bool.false_eq_true, ↓reduceIte] at h2
+          change args = xs.map .field at hargs
+          rw [hargs]
+          exact h2 xs res h' heval
         have hplainQ : isPlainExpr (qualifyExprF (ZMod p) f.body) = true := by
           rw [isPlainExpr_qualifyExprF]; exact hOrigPlain
         exact (evalFn_plain_inv hOrigHas hplainQ hfnOrig).2

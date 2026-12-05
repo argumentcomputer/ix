@@ -4064,6 +4064,7 @@ version = "0.1.0"
 dependencies = [
  "aiur",
  "blake3",
+ "ixon",
  "ixvm",
  "libc",
  "multi-stark",

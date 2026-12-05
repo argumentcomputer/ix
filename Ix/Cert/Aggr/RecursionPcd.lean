@@ -1,0 +1,285 @@
+import Ix.Cert.Aggr.RecursionKeys
+
+set_option autoImplicit false
+
+/-! # The recursive-composition assumption (`Ix.Cert.Aggr.RecursionPcd`)
+
+The root of an aggregation tree is a proof verified against the random oracle, and its knowledge
+soundness is a theorem (CertiFRI's keyed bound). The root's witness is an execution of a circuit
+that verifies child proofs with a concrete hash (keyed BLAKE3). No argument in the random-oracle
+model reaches those children: a circuit cannot compute a random oracle, so the child proofs inside
+a valid witness are Fiat–Shamir proofs for the concrete hash, which an honest prover computes
+without any oracle query. Their soundness is the **recursive-composition (PCD) assumption**: the
+deployed verifier, instantiated with the concrete hash, is a sound (for leaves) or knowledge-sound
+(for inner nodes) non-interactive argument for proofs produced by an adversary that also holds the
+random oracle used for the root. It is a heuristic, not provable in the random-oracle model, of
+the same kind every deployed recursive STARK relies on. This file states it as two probability
+statements over the experiment and composes them.
+
+* `ChildSoundAfter setup R Holds κ` (soundness form): the probability that the root is accepted,
+  its extracted witness is valid, and some child that witness carries has a false statement
+  (`¬ Holds`) is at most `κ Q`.
+* `ChildKnowledgeAfter …` (knowledge form): for every adversary there is an extractor, possibly
+  depending on the adversary (non-black-box), described by the validity `Valid` of the witnesses
+  it returns and the children `children` they carry; leaves with valid witnesses hold, inner nodes
+  with valid witnesses are witnessed by an execution carrying those children (`Witnessed`), the
+  root's valid extracted witness is a valid one; and for every level `k`, the probability that all
+  nodes at depth at most `k` are valid while some node at depth `k + 1` is not is at most `κ k Q`.
+* `childSound_of_forall` (satisfiable): when every child of every valid witness holds, the
+  soundness form holds with `κ = 0`. `not_childSound_acceptAll` (refutable): for a verifier that
+  accepts everything and a valid witness with a false child, it fails at `κ = 0`.
+  `not_childSound_all_of_constant`: for the class of all adversaries it fails below error `1` as
+  soon as a query-free adversary outputs a valid witness with a false child, so a meaningful class
+  excludes such constant adversaries.
+  `ChildSoundAfter.mono`, `ChildKnowledgeAfter.mono`: monotone in the error.
+* `prob_children_not_holds_le` (depth one): Pr[root accepted ∧ some child of the root's extracted
+  witness has a false statement] ≤ the root's knowledge error + `κ Q`.
+* `prob_leaves_not_holds_le` (any depth `d`): Pr[root accepted ∧ some leaf at depth `1 … d` of the
+  extracted tree has a false statement] ≤ the root's knowledge error + `∑ k < d, κ k Q`. One error
+  per level, not per node. The extractor of level `k` runs on the adversary composed with the
+  extractors of the levels above it: the usual caveat of knowledge-based recursive composition, by
+  which extraction cost (and the error `κ k`) can grow with the level, applies; the theorem has
+  no depth restriction of its own, and the cost of each level is in its `κ k`.
+-/
+
+namespace Ix.Cert.Aggr.Recursion
+
+open CertiFri.Oracle CertiFri.Oracle.OracleComp
+
+variable {X : Type} {Y : X → Type} [DecidableEq X] {Node : Type} [∀ x, Fintype (Y x)]
+  [∀ x, Nonempty (Y x)]
+
+/-- **An adversary class**: which adversaries (running after a setup with result `K`, returning
+`A`, with root map `root`) an assumption speaks about. For a fixed hash function, "no adversary
+outputs an accepting proof of a false statement" is false: such a proof exists by counting, and the
+adversary that has it built in outputs it with probability one. A computational assumption on a
+fixed hash is therefore a statement about a class of adversaries that excludes those (uniform,
+efficient adversaries, closed under composition with the extractor of the root and with lazy
+simulation of the random oracle); the class is a parameter, and the assumption is only as
+meaningful as the class is broad. -/
+abbrev AdversaryClass (Y : X → Type) (K Node : Type) : Type 1 :=
+  ∀ A : Type, (K → OracleComp Y A) → (K × A → Node) → Prop
+
+/-- The class of all adversaries. -/
+def allAdversaries (K Node : Type) : AdversaryClass Y K Node := fun _ _ _ => True
+
+/-! ## The assumption, soundness form -/
+
+/-- **The recursive-composition assumption, soundness form.** For every adversary of the class
+`Class` that runs after `setup`, reads its result and makes at most `Q` queries,
+the probability that the verifier
+accepts the root, the root's extracted witness is valid, and some child that witness carries has
+a false statement is at most `κ Q`. A heuristic for a circuit computing a concrete hash, not a
+statement provable in the random-oracle model. -/
+def ChildSoundAfter {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Node)
+    (Class : AdversaryClass Y K Node) (Holds : Node → Prop) (κ : ℕ → ℝ) : Prop :=
+  ∀ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ), (∀ k, (adv k).QueryBound Q) →
+    ∀ root : K × A → Node, Class A adv root →
+      prob (fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
+          ∃ c ∈ R.children l (root r.1), ¬ Holds c)
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤ κ Q
+
+omit [∀ x, Nonempty (Y x)] in
+theorem ChildSoundAfter.mono {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class Class' : AdversaryClass Y K Node} {Holds : Node → Prop} {κ κ' : ℕ → ℝ}
+    (h : ChildSoundAfter setup R Class Holds κ) (hle : ∀ Q, κ Q ≤ κ' Q)
+    (hc : ∀ A adv root, Class' A adv root → Class A adv root) :
+    ChildSoundAfter setup R Class' Holds κ' :=
+  fun A adv Q hQ root hcl => (h A adv Q hQ root (hc A adv root hcl)).trans (hle Q)
+
+/-- **Satisfiable.** If every child of every valid witness holds, the soundness form holds with
+error `0`. -/
+theorem childSound_of_forall {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Node)
+    (Class : AdversaryClass Y K Node) (Holds : Node → Prop)
+    (h : ∀ l n, R.Good l n → ∀ c ∈ R.children l n, Holds c) :
+    ChildSoundAfter setup R Class Holds fun _ => 0 :=
+  fun _ _ _ _ _ _ => (prob_eq_zero_of_outcome fun _ _ _ ⟨_, hG, c, hc, hn⟩ =>
+    hn (h _ _ hG c hc)).le
+
+/-! ## The assumption, knowledge form -/
+
+/-- **The recursive-composition assumption, knowledge form.** For every adversary of the class
+`Class` that runs after `setup`, reads its result, makes at most `Q` queries and outputs `root`,
+there is an extractor,
+given by the validity `Valid` of the witnesses it returns and their children `children`, such that
+
+* a leaf (`Leaf`) with a valid witness has a true statement (`Holds`);
+* an inner node with a valid witness is witnessed by an execution carrying those children
+  (`Witnessed`);
+* a node whose witness extracted from the log is valid (`Good`) has a valid witness, with the
+  children of the extracted one;
+* for every level `k`, the probability that the root is accepted with a valid extracted witness,
+  every node at depth at most `k` is valid, and some node at depth `k + 1` is not, is at most
+  `κ k Q`.
+
+A heuristic for a circuit computing a concrete hash, not a statement provable in the random-oracle
+model. -/
+def ChildKnowledgeAfter {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Node)
+    (Class : AdversaryClass Y K Node) (Leaf : Node → Prop) (Holds : Node → Prop)
+    (Witnessed : Node → List Node → Prop)
+    (κ : ℕ → ℕ → ℝ) : Prop :=
+  ∀ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ), (∀ k, (adv k).QueryBound Q) →
+    ∀ root : K × A → Node, Class A adv root →
+      ∃ (Valid : Log Y → Node → Prop) (children : Log Y → Node → List Node),
+        (∀ l n, Valid l n → Leaf n → Holds n) ∧
+        (∀ l n, Valid l n → ¬ Leaf n → Witnessed n (children l n)) ∧
+        (∀ l n, R.Good l n → Valid l n ∧ children l n = R.children l n) ∧
+        ∀ k : ℕ,
+          prob (fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
+              (∀ p : List ℕ, p.length ≤ k → ∀ m, nodeAt children l (root r.1) p = some m →
+                Valid l m) ∧
+              ∃ p : List ℕ, p.length = k + 1 ∧ ∃ m, nodeAt children l (root r.1) p = some m ∧
+                ¬ Valid l m)
+            (experiment R.verifier (afterSetup setup adv) root) [] ≤ κ k Q
+
+omit [∀ x, Nonempty (Y x)] in
+theorem ChildKnowledgeAfter.mono {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} {κ κ' : ℕ → ℕ → ℝ}
+    (h : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ)
+    (hle : ∀ k Q, κ k Q ≤ κ' k Q) : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ' := by
+  intro A adv Q hQ root hcl
+  obtain ⟨V, ch, h1, h2, h3, h4⟩ := h A adv Q hQ root hcl
+  exact ⟨V, ch, h1, h2, h3, fun k => (h4 k).trans (hle k Q)⟩
+
+/-! ## Composition -/
+
+/-- The root's knowledge error: the probability that the verifier accepts the root while its
+witness extracted from the log is not valid. -/
+def RootKnowledgeAfter {K : Type} (setup : OracleComp Y K) (R : RecSystem Y Node)
+    (κ₀ : ℕ → ℝ) : Prop :=
+  ∀ (A : Type) (adv : K → OracleComp Y A) (Q : ℕ), (∀ k, (adv k).QueryBound Q) →
+    ∀ root : K × A → Node,
+      prob (fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤ κ₀ Q
+
+/-- **The root's knowledge error from knowledge soundness after the setup**: if the verifier of
+`R` is knowledge-sound after `setup` (at most `NS` queries) with error `κ`, the root's knowledge
+error at `Q` adversary queries is `κ (NS + (Q + N))`, `N` the verifier's query bound. -/
+theorem rootKnowledgeAfter_of_knowledgeSoundAfter {K : Type} {setup : OracleComp Y K} {NS : ℕ}
+    (hS : setup.QueryBound NS) {R : RecSystem Y Node} {κ : ℕ → ℝ}
+    (h : KnowledgeSoundAfter setup R.verifier R.Good κ) :
+    RootKnowledgeAfter setup R fun Q => κ (NS + (Q + R.verifier.queries)) :=
+  fun _ adv _ hQ root => prob_root_not_good_le_after R.verifier hS h adv hQ root
+
+omit [∀ x, Nonempty (Y x)] in
+/-- **Depth one.** Under the root's knowledge error `κ₀` and the soundness form with error `κ`,
+the probability that the root is accepted while some child of its extracted witness has a false
+statement is at most `κ₀ Q + κ Q`. -/
+theorem prob_children_not_holds_le {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Holds : Node → Prop} {κ₀ κ : ℕ → ℝ}
+    (h₀ : RootKnowledgeAfter setup R κ₀) (hC : ChildSoundAfter setup R Class Holds κ) {A : Type}
+    (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q) (root : K × A → Node)
+    (hcl : Class A adv root) :
+    prob (fun r l => r.2 = true ∧ ∃ c ∈ R.children l (root r.1), ¬ Holds c)
+      (experiment R.verifier (afterSetup setup adv) root) [] ≤ κ₀ Q + κ Q := by
+  refine (prob_le_add_of_outcome (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+    (E₂ := fun r l => r.2 = true ∧ R.Good l (root r.1) ∧
+      ∃ c ∈ R.children l (root r.1), ¬ Holds c) fun r l _ ⟨hacc, hc⟩ => ?_).trans
+    (add_le_add (h₀ A adv Q hQ root) (hC A adv Q hQ root hcl))
+  by_cases hG : R.Good l (root r.1)
+  · exact Or.inr ⟨hacc, hG, hc⟩
+  · exact Or.inl ⟨hacc, hG⟩
+
+omit [DecidableEq X] [∀ x, Fintype (Y x)] [∀ x, Nonempty (Y x)] in
+/-- Every node on paths of length at most `k` is valid, and no level below `k` up to `d` fails:
+then every node on paths of length at most `d` is valid. -/
+theorem valid_of_levels {children : Log Y → Node → List Node} {Valid : Log Y → Node → Prop}
+    {l : Log Y} {n₀ : Node} {d : ℕ}
+    (h₀ : Valid l n₀)
+    (hlev : ∀ k < d, ¬ ((∀ p : List ℕ, p.length ≤ k → ∀ m, nodeAt children l n₀ p = some m →
+        Valid l m) ∧ ∃ p : List ℕ, p.length = k + 1 ∧ ∃ m, nodeAt children l n₀ p = some m ∧
+          ¬ Valid l m)) :
+    ∀ p : List ℕ, p.length ≤ d → ∀ m, nodeAt children l n₀ p = some m → Valid l m := by
+  induction d with
+  | zero =>
+    intro p hp m hm
+    have hp0 : p = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hp0
+    simp only [nodeAt, Option.some.injEq] at hm
+    exact hm ▸ h₀
+  | succ k ih =>
+    have hk : ∀ p : List ℕ, p.length ≤ k → ∀ m, nodeAt children l n₀ p = some m → Valid l m :=
+      ih fun j hj => hlev j (by omega)
+    intro p hp m hm
+    rcases Nat.lt_or_ge p.length (k + 1) with hlt | hge
+    · exact hk p (by omega) m hm
+    · by_contra hv
+      exact hlev k (by omega) ⟨hk, p, by omega, m, hm, hv⟩
+
+/-- **Any depth.** Under the root's knowledge error `κ₀` and the knowledge form with errors `κ k`:
+for every adversary there is an extractor (`Valid`, `children`) of the kind the knowledge form
+gives, such that the probability that the root is accepted while some leaf at depth `1 … d` of the
+extracted tree has a false statement is at most `κ₀ Q + ∑ k < d, κ k Q`. -/
+theorem prob_leaves_not_holds_le {K : Type} {setup : OracleComp Y K} {R : RecSystem Y Node}
+    {Class : AdversaryClass Y K Node} {Leaf Holds : Node → Prop}
+    {Witnessed : Node → List Node → Prop} {κ₀ : ℕ → ℝ} {κ : ℕ → ℕ → ℝ}
+    (h₀ : RootKnowledgeAfter setup R κ₀)
+    (hK : ChildKnowledgeAfter setup R Class Leaf Holds Witnessed κ)
+    {A : Type} (adv : K → OracleComp Y A) {Q : ℕ} (hQ : ∀ k, (adv k).QueryBound Q)
+    (root : K × A → Node) (hcl : Class A adv root) (d : ℕ) :
+    ∃ (Valid : Log Y → Node → Prop) (children : Log Y → Node → List Node),
+      (∀ l n, Valid l n → ¬ Leaf n → Witnessed n (children l n)) ∧
+      (∀ l n, R.Good l n → children l n = R.children l n) ∧
+      prob (fun r l => r.2 = true ∧ ∃ p : List ℕ, p ≠ [] ∧ p.length ≤ d ∧
+          ∃ m, nodeAt children l (root r.1) p = some m ∧ Leaf m ∧ ¬ Holds m)
+        (experiment R.verifier (afterSetup setup adv) root) [] ≤
+        κ₀ Q + ∑ k : Fin d, κ k Q := by
+  obtain ⟨Valid, ch, hleaf, hwit, hgood, hlev⟩ := hK A adv Q hQ root hcl
+  refine ⟨Valid, ch, hwit, fun l n h => (hgood l n h).2, ?_⟩
+  refine (prob_le_add_of_outcome (E₁ := fun r l => r.2 = true ∧ ¬ R.Good l (root r.1))
+    (E₂ := fun r l => ∃ k : Fin d, r.2 = true ∧ R.Good l (root r.1) ∧
+      (∀ p : List ℕ, p.length ≤ k.1 → ∀ m, nodeAt ch l (root r.1) p = some m → Valid l m) ∧
+      ∃ p : List ℕ, p.length = k.1 + 1 ∧ ∃ m, nodeAt ch l (root r.1) p = some m ∧
+        ¬ Valid l m) fun r l _ ⟨hacc, p, _, hp, m, hm, hL, hH⟩ => ?_).trans
+    (add_le_add (h₀ A adv Q hQ root)
+      (prob_exists_key_le _ _ _ fun k => hlev k.1))
+  by_cases hG : R.Good l (root r.1)
+  · refine Or.inr ?_
+    by_contra hno
+    have hall := valid_of_levels (children := ch) (Valid := Valid) (hgood l _ hG).1
+      (d := d) fun k hk hk' => hno ⟨⟨k, hk⟩, hacc, hG, hk'⟩
+    exact hH (hleaf l m (hall p hp m hm) hL)
+  · exact Or.inl ⟨hacc, hG⟩
+
+/-! ## Controls -/
+
+/-- The recursive system whose verifier accepts everything, every witness is valid, and the one
+child of every node is `false`. -/
+def falseChild : RecSystem BitAns Bool where
+  verifier := acceptAll Bool
+  Good _ _ := True
+  children _ _ := [false]
+  calls _ _ _ := []
+
+/-- **Refutable.** For a verifier that accepts everything and a valid witness whose one child has
+a false statement, the soundness form fails at error `0`: the adversary that outputs a node
+without a query violates it with probability one. -/
+theorem not_childSound_acceptAll :
+    ¬ ChildSoundAfter (.pure () : OracleComp BitAns Unit) falseChild (allAdversaries Unit Bool)
+      (fun b => b = true) fun _ => 0 := by
+  intro h
+  have hb := h Unit (fun _ => .pure ()) 0 (fun _ => trivial) (fun _ => true) trivial
+  rw [prob_eq_one_of_outcome] at hb
+  · norm_num at hb
+  · intro r l hr
+    obtain ⟨rfl, rfl⟩ := hr
+    exact ⟨rfl, trivial, false, by simp [falseChild], by simp⟩
+
+/-- **The class must exclude constant adversaries.** For a fixed hash, an accepting proof of a
+false statement exists by counting; the adversary that has it built in returns it without a
+query. If some query-free adversary `fun _ => .pure a` makes every outcome of the experiment an
+accepted root with a valid witness carrying a child with a false statement, the soundness form
+for the class of all adversaries fails at every error with `κ Q < 1`. -/
+theorem not_childSound_all_of_constant {K : Type} {setup : OracleComp Y K}
+    {R : RecSystem Y Node} {Holds : Node → Prop} {κ : ℕ → ℝ} {A : Type} (a : A) {Q : ℕ}
+    (hκ : κ Q < 1) (root : K × A → Node)
+    (hev : ∀ r l, Outcome (experiment R.verifier (afterSetup setup fun _ => .pure a) root) [] r l →
+      r.2 = true ∧ R.Good l (root r.1) ∧ ∃ c ∈ R.children l (root r.1), ¬ Holds c) :
+    ¬ ChildSoundAfter setup R (allAdversaries K Node) Holds κ := by
+  intro h
+  have hb := h A (fun _ => .pure a) Q (fun _ => trivial) root trivial
+  rw [prob_eq_one_of_outcome hev] at hb
+  linarith
+
+end Ix.Cert.Aggr.Recursion

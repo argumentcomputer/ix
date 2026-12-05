@@ -45,18 +45,20 @@ module Pcs {
       Goldilocks::eg_eq(a, b)
     }
 
-  enum FrontierNode { Mk(Field, Lists::List<Field>, Lists::List<Lists::List<UInt64::U64>>, &[UInt32::U32; 8]) }
+  enum FrontierNode { Mk(Field, Lists::List<Field>, Lists::List<Lists::List<UInt64::U64>>, ProofDeserialize::DigestP) }
 
+  -- A height, its remaining opening weights, and the reduced openings at
+  -- `ζ`, at `ζ·g` and, under stage-1 pinning, at `z₀`.
   enum Bucket { Mk(Field, Lists::List<ProofDeserialize::Ext>, ProofDeserialize::Ext, ProofDeserialize::Ext, ProofDeserialize::Ext) }
 
   enum RollBucket { Mk(Field, ProofDeserialize::Ext) }
 
-  enum HeightInfo { Mk(Field, ProofDeserialize::Ext, Goldilocks::Goldilocks, ProofDeserialize::Ext, ProofDeserialize::Ext, ProofDeserialize::Ext) }
+  enum HeightInfo { Mk(Field, ProofDeserialize::Ext, Goldilocks::Goldilocks) }
 
-  fn compress_ordered(bit: Field, d: &[UInt32::U32; 8], s: ProofDeserialize::DigestP) -> &[UInt32::U32; 8] {
+  fn compress_ordered(bit: Field, d: ProofDeserialize::DigestP, s: ProofDeserialize::DigestP) -> ProofDeserialize::DigestP {
       match bit {
-        0 => {  Mmcs::mmcs_compress_sib_r(d, s) } ,
-        _ => {  Mmcs::mmcs_compress_sib_l(s, d) } ,
+        0 => {  Mmcs::mmcs_compress(d, s) } ,
+        _ => {  Mmcs::mmcs_compress(s, d) } ,
       }
     }
 
@@ -113,12 +115,12 @@ module Pcs {
       }
     }
 
-  fn leaf_hash_at(rows: Lists::List<Lists::List<UInt64::U64>>, lhs: Lists::List<Field>, target: Field) -> &[UInt32::U32; 8] {
-      (&(StarkHash::b3_rows(select_rows(rows, lhs, target))))
+  fn leaf_hash_at(rows: Lists::List<Lists::List<UInt64::U64>>, lhs: Lists::List<Field>, target: Field) -> ProofDeserialize::DigestP {
+      (&(StarkHash::b3_to_digest(StarkHash::b3_rows(select_rows(rows, lhs, target)))))
     }
 
-  fn inject_maybe(rows: Lists::List<Lists::List<UInt64::U64>>, lhs: Lists::List<Field>, lh: Field, has_lh: Field, d: &[UInt32::U32; 8]) -> &[UInt32::U32; 8] {
-      match has_lh {
+  fn inject_maybe(rows: Lists::List<Lists::List<UInt64::U64>>, lhs: Lists::List<Field>, lh: Field, d: ProofDeserialize::DigestP) -> ProofDeserialize::DigestP {
+      match has_height(lhs, lh) {
         0 => {  d } ,
         _ => {  Mmcs::mmcs_compress(d, leaf_hash_at(rows, lhs, lh)) } ,
       }
@@ -180,16 +182,19 @@ module Pcs {
       }
     }
 
+  -- The (matrix, point) openings at height `target_h`: per active circuit,
+  -- stage 1 at `ζ`, `ζ·g` (and `z₀` under pinning), stage 2 at `ζ`, `ζ·g`,
+  -- the quotient at `ζ`, and a fixed trace at `ζ`, `ζ·g` (and `z₀`).
   fn openings_at_height(target_h: Field, log_blowup: Field,
         log_degrees: Lists::List<UInt8::U8>, prep_opt: ProofDeserialize::PreprocessedOpt,
-        prep_indices: Lists::List<SystemDeserialize::OptIdx>) -> Field {
+        prep_indices: Lists::List<SystemDeserialize::OptIdx>, pinning: Field) -> Field {
       match (*(log_degrees)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(prep_indices));
           0 } ,
         Lists::Node::Cons(ld, ld_rest) => {
           let &Lists::Node::Cons(pi, pi_rest) = prep_indices;
-          let rest = openings_at_height(target_h, log_blowup, ld_rest, prep_opt, pi_rest);
+          let rest = openings_at_height(target_h, log_blowup, ld_rest, prep_opt, pi_rest, pinning);
           match Fields::is_zero(UInt8::to_field(ld) + log_blowup - target_h) {
             1 => {
               let p_add = match prep_opt {
@@ -197,10 +202,10 @@ module Pcs {
                 ProofDeserialize::PreprocessedOpt::SomePreprocessed(_r) => {
                   match pi {
                     SystemDeserialize::OptIdx::NoIdx => { 0 } ,
-                    SystemDeserialize::OptIdx::SomeIdx(_j) => { 3 } ,
+                    SystemDeserialize::OptIdx::SomeIdx(_j) => { 2 + pinning } ,
                   } } ,
               };
-              6 + p_add + rest } ,
+              5 + pinning + p_add + rest } ,
             _ => { rest } ,
           } } ,
       }
@@ -208,12 +213,12 @@ module Pcs {
 
   fn max_openings_across_heights(hs: Lists::List<Field>, log_blowup: Field,
         log_degrees: Lists::List<UInt8::U8>, prep_opt: ProofDeserialize::PreprocessedOpt,
-        prep_indices: Lists::List<SystemDeserialize::OptIdx>, acc: Field) -> Field {
+        prep_indices: Lists::List<SystemDeserialize::OptIdx>, pinning: Field, acc: Field) -> Field {
       match (*(hs)) {
         Lists::Node::Nil => { acc } ,
         Lists::Node::Cons(h, rest) => {
-          let c = openings_at_height(h, log_blowup, log_degrees, prep_opt, prep_indices);
-          max_openings_across_heights(rest, log_blowup, log_degrees, prep_opt, prep_indices, max2(acc, c)) } ,
+          let c = openings_at_height(h, log_blowup, log_degrees, prep_opt, prep_indices, pinning);
+          max_openings_across_heights(rest, log_blowup, log_degrees, prep_opt, prep_indices, pinning, max2(acc, c)) } ,
       }
     }
 
@@ -279,79 +284,37 @@ module Pcs {
       }
     }
 
-  -- Query-side base×ext dot product: computes `Σ_j v_j * w_j` while enforcing
-  -- `length(p_x) == rem` (matching the precomputed OOD row width). Used for both
-  -- 1-point and 2-point openings inside `query_loop`.
-  fn ro_fold_1pt(p_x: Lists::List<UInt64::U64>, col_ws: Lists::List<ProofDeserialize::Ext>,
-        rem: Field) -> ProofDeserialize::Ext {
+  fn ro_fold_1pt(p_x: Lists::List<UInt64::U64>, p_z: Lists::List<ProofDeserialize::Ext>,
+        col_ws: Lists::List<ProofDeserialize::Ext>) -> ProofDeserialize::Ext {
       match (*(p_x)) {
         Lists::Node::Nil => {
-          assert_eq!(rem, 0);
+          let Lists::Node::Nil = (*(p_z));
           [0, 0, 0] } ,
         Lists::Node::Cons(lane, pxr) => {
+          let &Lists::Node::Cons(pz, pzr) = p_z;
           let &Lists::Node::Cons(w, wr) = col_ws;
-          let s = ro_fold_1pt(pxr, wr, rem - 1);
+          let s = ro_fold_1pt(pxr, pzr, wr);
           let v = ProofDeserialize::limb_to_field(lane);
-          eg3_add([Goldilocks::gl_mul(w[0], v), Goldilocks::gl_mul(w[1], v), Goldilocks::gl_mul(w[2], v)], s) } ,
+          eg3_add(eg3_mul(w, [Goldilocks::gl_sub(pz[0], v), pz[1], pz[2]]), s) } ,
       }
     }
 
-  -- Precomputation-side 2-point OOD dot product: computes `(Σ w_j * z0_j, Σ w_j * z1_j, len)`
-  -- once per matrix outside `query_loop`, enforcing `length(pz0) == length(pz1)`.
-  fn ro_fold_2pt(pz0: Lists::List<ProofDeserialize::Ext>, pz1: Lists::List<ProofDeserialize::Ext>,
-        col_ws: Lists::List<ProofDeserialize::Ext>)
-        -> (ProofDeserialize::Ext, ProofDeserialize::Ext, Field) {
-      match (*(pz0)) {
+  fn ro_fold_2pt(p_x: Lists::List<UInt64::U64>, pz0: Lists::List<ProofDeserialize::Ext>,
+        pz1: Lists::List<ProofDeserialize::Ext>, col_ws: Lists::List<ProofDeserialize::Ext>)
+        -> (ProofDeserialize::Ext, ProofDeserialize::Ext) {
+      match (*(p_x)) {
         Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(pz0));
           let Lists::Node::Nil = (*(pz1));
-          ([0, 0, 0], [0, 0, 0], 0) } ,
-        Lists::Node::Cons(z0, r0) => {
+          ([0, 0, 0], [0, 0, 0]) } ,
+        Lists::Node::Cons(lane, pxr) => {
+          let &Lists::Node::Cons(z0, r0) = pz0;
           let &Lists::Node::Cons(z1, r1) = pz1;
           let &Lists::Node::Cons(w, wr) = col_ws;
-          let (s0, s1, len) = ro_fold_2pt(r0, r1, wr);
-          (eg3_add(eg3_mul(w, z0), s0),
-           eg3_add(eg3_mul(w, z1), s1),
-           len + 1) } ,
-      }
-    }
-
-  -- Precomputation-side 3-point OOD dot product (`zeta`, `zeta*g`, `z0`):
-  -- computes `(Σ w_j * z0_j, Σ w_j * z1_j, Σ w_j * z2_j, len)` once per matrix
-  -- outside `query_loop`, enforcing equal row lengths.
-  fn ro_fold_3pt(pz0: Lists::List<ProofDeserialize::Ext>, pz1: Lists::List<ProofDeserialize::Ext>,
-        pz2: Lists::List<ProofDeserialize::Ext>, col_ws: Lists::List<ProofDeserialize::Ext>)
-        -> (ProofDeserialize::Ext, ProofDeserialize::Ext, ProofDeserialize::Ext, Field) {
-      match (*(pz0)) {
-        Lists::Node::Nil => {
-          let Lists::Node::Nil = (*(pz1));
-          let Lists::Node::Nil = (*(pz2));
-          ([0, 0, 0], [0, 0, 0], [0, 0, 0], 0) } ,
-        Lists::Node::Cons(z0, r0) => {
-          let &Lists::Node::Cons(z1, r1) = pz1;
-          let &Lists::Node::Cons(z2, r2) = pz2;
-          let &Lists::Node::Cons(w, wr) = col_ws;
-          let (s0, s1, s2, len) = ro_fold_3pt(r0, r1, r2, wr);
-          (eg3_add(eg3_mul(w, z0), s0),
-           eg3_add(eg3_mul(w, z1), s1),
-           eg3_add(eg3_mul(w, z2), s2),
-           len + 1) } ,
-      }
-    }
-
-  fn append_pin_rows(round: ProofDeserialize::OpenedRound,
-        pin_rows: Lists::List<Lists::List<ProofDeserialize::Ext>>) -> ProofDeserialize::OpenedRound {
-      match (*(round)) {
-        Lists::Node::Nil => {
-          let Lists::Node::Nil = (*(pin_rows));
-          (&(Lists::Node::Nil)) } ,
-        Lists::Node::Cons(mat, rrest) => {
-          let &Lists::Node::Cons(prow, prest) = pin_rows;
-          let &Lists::Node::Cons(p0, m1) = mat;
-          let &Lists::Node::Cons(p1, m2) = m1;
-          let Lists::Node::Nil = (*(m2));
-          let mat3 = (&(Lists::Node::Cons(p0, (&(Lists::Node::Cons(p1,
-            (&(Lists::Node::Cons(prow, (&(Lists::Node::Nil)))))))))));
-          (&(Lists::Node::Cons(mat3, append_pin_rows(rrest, prest)))) } ,
+          let (s0, s1) = ro_fold_2pt(pxr, r0, r1, wr);
+          let v = ProofDeserialize::limb_to_field(lane);
+          (eg3_add(eg3_mul(w, [Goldilocks::gl_sub(z0[0], v), z0[1], z0[2]]), s0),
+           eg3_add(eg3_mul(w, [Goldilocks::gl_sub(z1[0], v), z1[1], z1[2]]), s1)) } ,
       }
     }
 
@@ -397,7 +360,11 @@ module Pcs {
   fn pcs_check_witness(input: Bytes::Stream, witness: UInt64::U64, bits: Field) -> (Bytes::Stream, Bytes::Stream) {
       assert_eq!(Goldilocks::gl_lt_p(witness), 1);
       match bits {
-        0 => {  (input, (&(Lists::Node::Nil))) } ,
+        0 => {
+          -- At zero bits the witness is neither absorbed nor checked: only `0`, what grinding
+          -- returns, is a canonical encoding (multi-stark `pow_witnesses_admissible`).
+          assert_eq!(UInt64::is_zero(witness), 1);
+          (input, (&(Lists::Node::Nil))) } ,
         _ => {
           let (pbits, i1, o1) = Transcript::ch_sample_bits(StarkVerifier::snoc_b8(input, witness), (&(Lists::Node::Nil)), bits);
           assert_eq!(bits_to_num(pbits), 0);
@@ -460,19 +427,75 @@ module Pcs {
       }
     }
 
-  fn build_height_infos(ood_buckets: Lists::List<Bucket>, log_blowup: Field, zeta: ProofDeserialize::Ext) -> Lists::List<HeightInfo> {
-      match (*(ood_buckets)) {
+  fn build_height_infos(hs: Lists::List<Field>, log_blowup: Field, zeta: ProofDeserialize::Ext) -> Lists::List<HeightInfo> {
+      match (*(hs)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
-        Lists::Node::Cons(b, rest) => {
-          let Bucket::Mk(h, _open_ws, ood0, ood1, ood2) = b;
+        Lists::Node::Cons(h, rest) => {
           let zn = eg3_mul(zeta, [StarkVerifier::two_adic_gen(h - log_blowup), 0, 0]);
           let g_h = StarkVerifier::two_adic_gen(h);
-          (&(Lists::Node::Cons(HeightInfo::Mk(h, zn, g_h, ood0, ood1, ood2), build_height_infos(rest, log_blowup, zeta)))) } ,
+          (&(Lists::Node::Cons(HeightInfo::Mk(h, zn, g_h), build_height_infos(rest, log_blowup, zeta)))) } ,
       }
     }
 
-  fn bucket_update_3pt(buckets: Lists::List<Bucket>, lh: Field,
-        s0: ProofDeserialize::Ext, s1: ProofDeserialize::Ext, s2: ProofDeserialize::Ext) -> Lists::List<Bucket> {
+  fn bucket_update_2pt(buckets: Lists::List<Bucket>, lh: Field, p_x: Lists::List<UInt64::U64>,
+        pz0: Lists::List<ProofDeserialize::Ext>, pz1: Lists::List<ProofDeserialize::Ext>,
+        col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
+      let &Lists::Node::Cons(b, rest) = buckets;
+      let Bucket::Mk(h, open_ws, ro0, ro1, ro2) = b;
+      match Fields::is_zero(h - lh) {
+        1 => {
+          let &Lists::Node::Cons(w0, ow1) = open_ws;
+          let &Lists::Node::Cons(w1, ow2) = ow1;
+          let (s0, s1) = ro_fold_2pt(p_x, pz0, pz1, col_ws);
+          let ro0_2 = eg3_add(ro0, eg3_mul(w0, s0));
+          let ro1_2 = eg3_add(ro1, eg3_mul(w1, s1));
+          (&(Lists::Node::Cons(Bucket::Mk(h, ow2, ro0_2, ro1_2, ro2), rest))) } ,
+        _ => {  (&(Lists::Node::Cons(b, bucket_update_2pt(rest, lh, p_x, pz0, pz1, col_ws)))) } ,
+      }
+    }
+
+  fn bucket_update_1pt(buckets: Lists::List<Bucket>, lh: Field, p_x: Lists::List<UInt64::U64>,
+        pz0: Lists::List<ProofDeserialize::Ext>, col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
+      let &Lists::Node::Cons(b, rest) = buckets;
+      let Bucket::Mk(h, open_ws, ro0, ro1, ro2) = b;
+      match Fields::is_zero(h - lh) {
+        1 => {
+          let &Lists::Node::Cons(w0, ow1) = open_ws;
+          let s0 = ro_fold_1pt(p_x, pz0, col_ws);
+          let ro0_2 = eg3_add(ro0, eg3_mul(w0, s0));
+          (&(Lists::Node::Cons(Bucket::Mk(h, ow1, ro0_2, ro1, ro2), rest))) } ,
+        _ => {  (&(Lists::Node::Cons(b, bucket_update_1pt(rest, lh, p_x, pz0, col_ws)))) } ,
+      }
+    }
+
+  fn ro_fold_3pt(p_x: Lists::List<UInt64::U64>, pz0: Lists::List<ProofDeserialize::Ext>,
+        pz1: Lists::List<ProofDeserialize::Ext>, pz2: Lists::List<ProofDeserialize::Ext>,
+        col_ws: Lists::List<ProofDeserialize::Ext>)
+        -> (ProofDeserialize::Ext, ProofDeserialize::Ext, ProofDeserialize::Ext) {
+      match (*(p_x)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(pz0));
+          let Lists::Node::Nil = (*(pz1));
+          let Lists::Node::Nil = (*(pz2));
+          ([0, 0, 0], [0, 0, 0], [0, 0, 0]) } ,
+        Lists::Node::Cons(lane, pxr) => {
+          let &Lists::Node::Cons(z0, r0) = pz0;
+          let &Lists::Node::Cons(z1, r1) = pz1;
+          let &Lists::Node::Cons(z2, r2) = pz2;
+          let &Lists::Node::Cons(w, wr) = col_ws;
+          let (s0, s1, s2) = ro_fold_3pt(pxr, r0, r1, r2, wr);
+          let v = ProofDeserialize::limb_to_field(lane);
+          (eg3_add(eg3_mul(w, [Goldilocks::gl_sub(z0[0], v), z0[1], z0[2]]), s0),
+           eg3_add(eg3_mul(w, [Goldilocks::gl_sub(z1[0], v), z1[1], z1[2]]), s1),
+           eg3_add(eg3_mul(w, [Goldilocks::gl_sub(z2[0], v), z2[1], z2[2]]), s2)) } ,
+      }
+    }
+
+  -- A matrix opened at `ζ`, `ζ·g` and `z₀`: three consecutive opening
+  -- weights of its height.
+  fn bucket_update_3pt(buckets: Lists::List<Bucket>, lh: Field, p_x: Lists::List<UInt64::U64>,
+        pz0: Lists::List<ProofDeserialize::Ext>, pz1: Lists::List<ProofDeserialize::Ext>,
+        pz2: Lists::List<ProofDeserialize::Ext>, col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
       let &Lists::Node::Cons(b, rest) = buckets;
       let Bucket::Mk(h, open_ws, ro0, ro1, ro2) = b;
       match Fields::is_zero(h - lh) {
@@ -480,71 +503,43 @@ module Pcs {
           let &Lists::Node::Cons(w0, ow1) = open_ws;
           let &Lists::Node::Cons(w1, ow2) = ow1;
           let &Lists::Node::Cons(w2, ow3) = ow2;
+          let (s0, s1, s2) = ro_fold_3pt(p_x, pz0, pz1, pz2, col_ws);
           let ro0_2 = eg3_add(ro0, eg3_mul(w0, s0));
           let ro1_2 = eg3_add(ro1, eg3_mul(w1, s1));
           let ro2_2 = eg3_add(ro2, eg3_mul(w2, s2));
           (&(Lists::Node::Cons(Bucket::Mk(h, ow3, ro0_2, ro1_2, ro2_2), rest))) } ,
-        _ => {  (&(Lists::Node::Cons(b, bucket_update_3pt(rest, lh, s0, s1, s2)))) } ,
-      }
-    }
-
-  fn bucket_update_2pt(buckets: Lists::List<Bucket>, lh: Field,
-        s0: ProofDeserialize::Ext, s1: ProofDeserialize::Ext) -> Lists::List<Bucket> {
-      let &Lists::Node::Cons(b, rest) = buckets;
-      let Bucket::Mk(h, open_ws, ro0, ro1, ro2) = b;
-      match Fields::is_zero(h - lh) {
-        1 => {
-          let &Lists::Node::Cons(w0, ow1) = open_ws;
-          let &Lists::Node::Cons(w1, ow2) = ow1;
-          let ro0_2 = eg3_add(ro0, eg3_mul(w0, s0));
-          let ro1_2 = eg3_add(ro1, eg3_mul(w1, s1));
-          (&(Lists::Node::Cons(Bucket::Mk(h, ow2, ro0_2, ro1_2, ro2), rest))) } ,
-        _ => {  (&(Lists::Node::Cons(b, bucket_update_2pt(rest, lh, s0, s1)))) } ,
-      }
-    }
-
-  fn bucket_update_1pt(buckets: Lists::List<Bucket>, lh: Field,
-        s0: ProofDeserialize::Ext) -> Lists::List<Bucket> {
-      let &Lists::Node::Cons(b, rest) = buckets;
-      let Bucket::Mk(h, open_ws, ro0, ro1, ro2) = b;
-      match Fields::is_zero(h - lh) {
-        1 => {
-          let &Lists::Node::Cons(w0, ow1) = open_ws;
-          let ro0_2 = eg3_add(ro0, eg3_mul(w0, s0));
-          (&(Lists::Node::Cons(Bucket::Mk(h, ow1, ro0_2, ro1, ro2), rest))) } ,
-        _ => {  (&(Lists::Node::Cons(b, bucket_update_1pt(rest, lh, s0)))) } ,
+        _ => {  (&(Lists::Node::Cons(b, bucket_update_3pt(rest, lh, p_x, pz0, pz1, pz2, col_ws)))) } ,
       }
     }
 
   fn finalize_buckets(buckets: Lists::List<Bucket>, infos: Lists::List<HeightInfo>,
         cur_bits: Lists::List<Field>, prev_h: Field, log_blowup: Field,
-        zeta: ProofDeserialize::Ext, z0: ProofDeserialize::Ext) -> Lists::List<RollBucket> {
+        zeta: ProofDeserialize::Ext, pinning: Field, z0: ProofDeserialize::Ext) -> Lists::List<RollBucket> {
       match (*(buckets)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(infos));
           (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(b, brest) => {
           let &Lists::Node::Cons(info, irest) = infos;
-          let Bucket::Mk(h, _open_ws, rx0, rx1, rx2) = b;
-          let HeightInfo::Mk(_hi_h, zn, g_h, ood0, ood1, ood2) = info;
-          let ro0 = eg3_sub(ood0, rx0);
-          let ro1 = eg3_sub(ood1, rx1);
-          let ro2 = eg3_sub(ood2, rx2);
+          let Bucket::Mk(h, _open_ws, ro0, ro1, ro2) = b;
+          let HeightInfo::Mk(_hi_h, zn, g_h) = info;
           let bits_h = Lists::drop(cur_bits, prev_h - h);
           let x = Goldilocks::gl_mul(7, exp_by_bits(g_h, glist_rev(bits_h, (&(Lists::Node::Nil)))));
           let d0 = eg3_sub(zeta, [x, 0, 0]);
           let d1 = eg3_sub(zn, [x, 0, 0]);
-          let d2 = eg3_sub(z0, [x, 0, 0]);
           let q0 = eg3_inv_nonzero(d0);
           let q1 = eg3_inv_nonzero(d1);
-          let q2 = eg3_inv_nonzero(d2);
-          let ro = eg3_add(eg3_add(eg3_mul(q0, ro0), eg3_mul(q1, ro1)), eg3_mul(q2, ro2));
+          let ro01 = eg3_add(eg3_mul(q0, ro0), eg3_mul(q1, ro1));
+          let ro = match pinning {
+            0 => {  ro01 } ,
+            1 => {  eg3_add(ro01, eg3_mul(eg3_inv_nonzero(eg3_sub(z0, [x, 0, 0])), ro2)) } ,
+          };
           let _z = match Fields::is_zero(h - log_blowup) {
             1 => {  assert_eq!(eg3_eq(ro, [0, 0, 0]), 1); 1 } ,
             _ => {  1 } ,
           };
           (&(Lists::Node::Cons(RollBucket::Mk(h, ro),
-            finalize_buckets(brest, irest, bits_h, h, log_blowup, zeta, z0)))) } ,
+            finalize_buckets(brest, irest, bits_h, h, log_blowup, zeta, pinning, z0)))) } ,
       }
     }
 
@@ -555,86 +550,148 @@ module Pcs {
       }
     }
 
-  fn open_prep(buckets: Lists::List<Bucket>, hs: Lists::List<Field>,
-        opened: ProofDeserialize::OpenedRound, col_ws: Lists::List<ProofDeserialize::Ext>,
-        mode: Field) -> (Lists::List<Bucket>, Lists::List<Field>) {
-      match (*(hs)) {
+  fn open_batch_2pt(buckets: Lists::List<Bucket>, log_blowup: Field,
+        log_degrees: Lists::List<UInt8::U8>, base_rows: Lists::List<Lists::List<UInt64::U64>>,
+        opened: ProofDeserialize::OpenedRound, col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
+      match (*(log_degrees)) {
         Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(base_rows));
           let Lists::Node::Nil = (*(opened));
-          (buckets, (&(Lists::Node::Nil))) } ,
-        Lists::Node::Cons(lh, h_rest) => {
+          buckets } ,
+        Lists::Node::Cons(ld, ld_rest) => {
+          let &Lists::Node::Cons(p_x, br_rest) = base_rows;
           let &Lists::Node::Cons(mat, op_rest) = opened;
           let &Lists::Node::Cons(pz0, mat1) = mat;
-          let (b, w) = match mode {
-            0 => {
-              let Lists::Node::Nil = (*(mat1));
-              let (ood0, _ood1, w) = ro_fold_2pt(pz0, pz0, col_ws);
-              (bucket_update_1pt(buckets, lh, ood0), w) } ,
-            1 => {
+          let &Lists::Node::Cons(pz1, mat2) = mat1;
+          let Lists::Node::Nil = (*(mat2));
+          let b = bucket_update_2pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, pz1, col_ws);
+          open_batch_2pt(b, log_blowup, ld_rest, br_rest, op_rest, col_ws) } ,
+      }
+    }
+
+  fn open_batch_3pt(buckets: Lists::List<Bucket>, log_blowup: Field,
+        log_degrees: Lists::List<UInt8::U8>, base_rows: Lists::List<Lists::List<UInt64::U64>>,
+        opened: ProofDeserialize::OpenedRound, col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
+      match (*(log_degrees)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(base_rows));
+          let Lists::Node::Nil = (*(opened));
+          buckets } ,
+        Lists::Node::Cons(ld, ld_rest) => {
+          let &Lists::Node::Cons(p_x, br_rest) = base_rows;
+          let &Lists::Node::Cons(mat, op_rest) = opened;
+          let &Lists::Node::Cons(pz0, mat1) = mat;
+          let &Lists::Node::Cons(pz1, mat2) = mat1;
+          let &Lists::Node::Cons(pz2, mat3) = mat2;
+          let Lists::Node::Nil = (*(mat3));
+          let b = bucket_update_3pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, pz1, pz2, col_ws);
+          open_batch_3pt(b, log_blowup, ld_rest, br_rest, op_rest, col_ws) } ,
+      }
+    }
+
+  -- Under stage-1 pinning, each matrix of `round` (opened at `ζ` and `ζ·g`)
+  -- with its claimed values at `z₀` as a third row, in matrix order.
+  fn append_pin_rows(round: ProofDeserialize::OpenedRound, pins: Lists::List<Lists::List<ProofDeserialize::Ext>>)
+        -> ProofDeserialize::OpenedRound {
+      match (*(round)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(pins));
+          round } ,
+        Lists::Node::Cons(mat, rest) => {
+          let &Lists::Node::Cons(pin, pins_rest) = pins;
+          let &Lists::Node::Cons(r0, mat1) = mat;
+          let &Lists::Node::Cons(r1, mat2) = mat1;
+          let Lists::Node::Nil = (*(mat2));
+          (&(Lists::Node::Cons(
+            (&(Lists::Node::Cons(r0, (&(Lists::Node::Cons(r1, (&(Lists::Node::Cons(pin, (&(Lists::Node::Nil))))))))))),
+            append_pin_rows(rest, pins_rest)))) } ,
+      }
+    }
+
+  fn open_quotient(buckets: Lists::List<Bucket>, log_blowup: Field,
+        log_degrees: Lists::List<UInt8::U8>, base_rows: Lists::List<Lists::List<UInt64::U64>>,
+        q_opened: ProofDeserialize::OpenedRound, col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
+      match (*(log_degrees)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(base_rows));
+          let Lists::Node::Nil = (*(q_opened));
+          buckets } ,
+        Lists::Node::Cons(ld, ld_rest) => {
+          let &Lists::Node::Cons(p_x, br_rest) = base_rows;
+          let &Lists::Node::Cons(qmat, qo_rest) = q_opened;
+          let &Lists::Node::Cons(pz0, qmat_rest) = qmat;
+          let Lists::Node::Nil = (*(qmat_rest));
+          let b = bucket_update_1pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, col_ws);
+          open_quotient(b, log_blowup, ld_rest, br_rest, qo_rest, col_ws) } ,
+      }
+    }
+
+  fn open_prep(buckets: Lists::List<Bucket>, log_blowup: Field,
+        log_degrees: Lists::List<UInt8::U8>, prep_indices: Lists::List<SystemDeserialize::OptIdx>,
+        base_rows: Lists::List<Lists::List<UInt64::U64>>, prep_round: ProofDeserialize::OpenedRound,
+        col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
+      match (*(log_degrees)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(prep_indices));
+          let Lists::Node::Nil = (*(base_rows));
+          let Lists::Node::Nil = (*(prep_round));
+          buckets } ,
+        Lists::Node::Cons(ld, ld_rest) => {
+          let &Lists::Node::Cons(pi, pi_rest) = prep_indices;
+          match pi {
+            SystemDeserialize::OptIdx::NoIdx => {
+              open_prep(buckets, log_blowup, ld_rest, pi_rest, base_rows, prep_round, col_ws) } ,
+            SystemDeserialize::OptIdx::SomeIdx(_j) => {
+              let &Lists::Node::Cons(p_x, br_rest) = base_rows;
+              let &Lists::Node::Cons(mat, pr_rest) = prep_round;
+              let &Lists::Node::Cons(pz0, mat1) = mat;
               let &Lists::Node::Cons(pz1, mat2) = mat1;
               let Lists::Node::Nil = (*(mat2));
-              let (ood0, ood1, w) = ro_fold_2pt(pz0, pz1, col_ws);
-              (bucket_update_2pt(buckets, lh, ood0, ood1), w) } ,
-            _ => {
+              let b = bucket_update_2pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, pz1, col_ws);
+              open_prep(b, log_blowup, ld_rest, pi_rest, br_rest, pr_rest, col_ws) } ,
+          } } ,
+      }
+    }
+
+  fn open_prep_3pt(buckets: Lists::List<Bucket>, log_blowup: Field,
+        log_degrees: Lists::List<UInt8::U8>, prep_indices: Lists::List<SystemDeserialize::OptIdx>,
+        base_rows: Lists::List<Lists::List<UInt64::U64>>, prep_round: ProofDeserialize::OpenedRound,
+        col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
+      match (*(log_degrees)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(prep_indices));
+          let Lists::Node::Nil = (*(base_rows));
+          let Lists::Node::Nil = (*(prep_round));
+          buckets } ,
+        Lists::Node::Cons(ld, ld_rest) => {
+          let &Lists::Node::Cons(pi, pi_rest) = prep_indices;
+          match pi {
+            SystemDeserialize::OptIdx::NoIdx => {
+              open_prep_3pt(buckets, log_blowup, ld_rest, pi_rest, base_rows, prep_round, col_ws) } ,
+            SystemDeserialize::OptIdx::SomeIdx(_j) => {
+              let &Lists::Node::Cons(p_x, br_rest) = base_rows;
+              let &Lists::Node::Cons(mat, pr_rest) = prep_round;
+              let &Lists::Node::Cons(pz0, mat1) = mat;
               let &Lists::Node::Cons(pz1, mat2) = mat1;
               let &Lists::Node::Cons(pz2, mat3) = mat2;
               let Lists::Node::Nil = (*(mat3));
-              let (ood0, ood1, ood2, w) = ro_fold_3pt(pz0, pz1, pz2, col_ws);
-              (bucket_update_3pt(buckets, lh, ood0, ood1, ood2), w) } ,
-          };
-          let (b2, ws) = open_prep(b, h_rest, op_rest, col_ws, mode);
-          (b2, (&(Lists::Node::Cons(w, ws)))) } ,
+              let b = bucket_update_3pt(buckets, UInt8::to_field(ld) + log_blowup, p_x, pz0, pz1, pz2, col_ws);
+              open_prep_3pt(b, log_blowup, ld_rest, pi_rest, br_rest, pr_rest, col_ws) } ,
+          } } ,
       }
     }
 
-  fn open_batch_3pt(buckets: Lists::List<Bucket>, hs: Lists::List<Field>,
-        base_rows: Lists::List<Lists::List<UInt64::U64>>, widths: Lists::List<Field>,
-        col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
-      match (*(hs)) {
-        Lists::Node::Nil => {
-          let Lists::Node::Nil = (*(base_rows));
-          let Lists::Node::Nil = (*(widths));
-          buckets } ,
-        Lists::Node::Cons(lh, h_rest) => {
-          let &Lists::Node::Cons(p_x, br_rest) = base_rows;
-          let &Lists::Node::Cons(w, w_rest) = widths;
-          let sx = ro_fold_1pt(p_x, col_ws, w);
-          let b = bucket_update_3pt(buckets, lh, sx, sx, sx);
-          open_batch_3pt(b, h_rest, br_rest, w_rest, col_ws) } ,
-      }
-    }
-
-  fn open_batch_2pt(buckets: Lists::List<Bucket>, hs: Lists::List<Field>,
-        base_rows: Lists::List<Lists::List<UInt64::U64>>, widths: Lists::List<Field>,
-        col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
-      match (*(hs)) {
-        Lists::Node::Nil => {
-          let Lists::Node::Nil = (*(base_rows));
-          let Lists::Node::Nil = (*(widths));
-          buckets } ,
-        Lists::Node::Cons(lh, h_rest) => {
-          let &Lists::Node::Cons(p_x, br_rest) = base_rows;
-          let &Lists::Node::Cons(w, w_rest) = widths;
-          let sx = ro_fold_1pt(p_x, col_ws, w);
-          let b = bucket_update_2pt(buckets, lh, sx, sx);
-          open_batch_2pt(b, h_rest, br_rest, w_rest, col_ws) } ,
-      }
-    }
-
-  fn open_quotient(buckets: Lists::List<Bucket>, hs: Lists::List<Field>,
-        base_rows: Lists::List<Lists::List<UInt64::U64>>, widths: Lists::List<Field>,
-        col_ws: Lists::List<ProofDeserialize::Ext>) -> Lists::List<Bucket> {
-      match (*(hs)) {
-        Lists::Node::Nil => {
-          let Lists::Node::Nil = (*(base_rows));
-          let Lists::Node::Nil = (*(widths));
-          buckets } ,
-        Lists::Node::Cons(lh, h_rest) => {
-          let &Lists::Node::Cons(p_x, br_rest) = base_rows;
-          let &Lists::Node::Cons(w, w_rest) = widths;
-          let sx = ro_fold_1pt(p_x, col_ws, w);
-          let b = bucket_update_1pt(buckets, lh, sx);
-          open_quotient(b, h_rest, br_rest, w_rest, col_ws) } ,
+  inline fn open_prep_batch(buckets: Lists::List<Bucket>, rows_p: Lists::List<Lists::List<UInt64::U64>>,
+        prep_opt: ProofDeserialize::PreprocessedOpt, prep_indices: Lists::List<SystemDeserialize::OptIdx>,
+        log_degrees: Lists::List<UInt8::U8>, log_blowup: Field, col_ws: Lists::List<ProofDeserialize::Ext>,
+        pinning: Field) -> Lists::List<Bucket> {
+      match prep_opt {
+        ProofDeserialize::PreprocessedOpt::NoPreprocessed => {  buckets } ,
+        ProofDeserialize::PreprocessedOpt::SomePreprocessed(prep_round) => {
+          match pinning {
+            0 => {  open_prep(buckets, log_blowup, log_degrees, prep_indices, rows_p, prep_round, col_ws) } ,
+            1 => {  open_prep_3pt(buckets, log_blowup, log_degrees, prep_indices, rows_p, prep_round, col_ws) } ,
+          } } ,
       }
     }
 
@@ -659,19 +716,17 @@ module Pcs {
     }
 
   fn heights_prep(log_degrees: Lists::List<UInt8::U8>, log_blowup: Field,
-        prep_indices: Lists::List<SystemDeserialize::OptIdx>) -> (Lists::List<Field>, Lists::List<Field>) {
+        prep_indices: Lists::List<SystemDeserialize::OptIdx>) -> Lists::List<Field> {
       match (*(log_degrees)) {
         Lists::Node::Nil => {
           let Lists::Node::Nil = (*(prep_indices));
-          ((&(Lists::Node::Nil)), (&(Lists::Node::Nil))) } ,
+          (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(ld, ld_rest) => {
           let &Lists::Node::Cons(pi, pi_rest) = prep_indices;
-          let (ph_rest, dph_rest) = heights_prep(ld_rest, log_blowup, pi_rest);
           match pi {
-            SystemDeserialize::OptIdx::NoIdx => {  (ph_rest, dph_rest) } ,
+            SystemDeserialize::OptIdx::NoIdx => {  heights_prep(ld_rest, log_blowup, pi_rest) } ,
             SystemDeserialize::OptIdx::SomeIdx(_j) => {
-              let lh = UInt8::to_field(ld) + log_blowup;
-              ((&(Lists::Node::Cons(lh, ph_rest))), insert_height_desc(dph_rest, lh)) } ,
+              (&(Lists::Node::Cons(UInt8::to_field(ld) + log_blowup, heights_prep(ld_rest, log_blowup, pi_rest)))) } ,
           } } ,
       }
     }
@@ -730,16 +785,20 @@ module Pcs {
         rows_s2: Lists::List<Lists::List<UInt64::U64>>, rows_q: Lists::List<Lists::List<UInt64::U64>>,
         rows_p: Lists::List<Lists::List<UInt64::U64>>, q_sibs: Lists::List<Lists::List<ProofDeserialize::Ext>>,
         init_buckets: Lists::List<Bucket>, height_infos: Lists::List<HeightInfo>,
-        col_ws: Lists::List<ProofDeserialize::Ext>, hall: Lists::List<Field>, ph: Lists::List<Field>,
-        widths_s1: Lists::List<Field>, widths_s2: Lists::List<Field>, widths_q: Lists::List<Field>,
-        widths_p: Lists::List<Field>, zeta: ProofDeserialize::Ext, z0: ProofDeserialize::Ext,
-        log_blowup: Field, log_gmax: Field,
-        betas: Lists::List<ProofDeserialize::Ext>, final_eval: ProofDeserialize::Ext) -> Lists::List<Lists::List<UInt64::U64>> {
-      let buckets = open_batch_3pt(init_buckets, hall, rows_s1, widths_s1, col_ws);
-      let buckets = open_batch_2pt(buckets, hall, rows_s2, widths_s2, col_ws);
-      let buckets = open_quotient(buckets, hall, rows_q, widths_q, col_ws);
-      let buckets = open_batch_3pt(buckets, ph, rows_p, widths_p, col_ws);
-      let roll_buckets = finalize_buckets(buckets, height_infos, idxbits, log_gmax, log_blowup, zeta, z0);
+        col_ws: Lists::List<ProofDeserialize::Ext>, stage1: ProofDeserialize::OpenedRound, stage2: ProofDeserialize::OpenedRound,
+        q_opened: ProofDeserialize::OpenedRound, prep_opt: ProofDeserialize::PreprocessedOpt,
+        prep_indices: Lists::List<SystemDeserialize::OptIdx>, log_degrees: Lists::List<UInt8::U8>,
+        zeta: ProofDeserialize::Ext, log_blowup: Field, log_gmax: Field,
+        betas: Lists::List<ProofDeserialize::Ext>, final_eval: ProofDeserialize::Ext,
+        pinning: Field, z0: ProofDeserialize::Ext) -> Lists::List<Lists::List<UInt64::U64>> {
+      let buckets = match pinning {
+        0 => {  open_batch_2pt(init_buckets, log_blowup, log_degrees, rows_s1, stage1, col_ws) } ,
+        1 => {  open_batch_3pt(init_buckets, log_blowup, log_degrees, rows_s1, stage1, col_ws) } ,
+      };
+      let buckets = open_batch_2pt(buckets, log_blowup, log_degrees, rows_s2, stage2, col_ws);
+      let buckets = open_quotient(buckets, log_blowup, log_degrees, rows_q, q_opened, col_ws);
+      let buckets = open_prep_batch(buckets, rows_p, prep_opt, prep_indices, log_degrees, log_blowup, col_ws, pinning);
+      let roll_buckets = finalize_buckets(buckets, height_infos, idxbits, log_gmax, log_blowup, zeta, pinning, z0);
 
       let &Lists::Node::Cons(b0, ro_rest) = roll_buckets;
       let RollBucket::Mk(h0, folded_start) = b0;
@@ -778,11 +837,12 @@ module Pcs {
         prows: Lists::List<Lists::List<Lists::List<UInt64::U64>>>,
         step_sibs: Lists::List<Lists::List<Lists::List<ProofDeserialize::Ext>>>,
         init_buckets: Lists::List<Bucket>, height_infos: Lists::List<HeightInfo>,
-        col_ws: Lists::List<ProofDeserialize::Ext>, hall: Lists::List<Field>, ph: Lists::List<Field>,
-        widths_s1: Lists::List<Field>, widths_s2: Lists::List<Field>, widths_q: Lists::List<Field>,
-        widths_p: Lists::List<Field>, has_prep: Field,
-        zeta: ProofDeserialize::Ext, z0: ProofDeserialize::Ext, log_blowup: Field, log_gmax: Field,
-        betas: Lists::List<ProofDeserialize::Ext>, final_eval: ProofDeserialize::Ext)
+        col_ws: Lists::List<ProofDeserialize::Ext>, stage1: ProofDeserialize::OpenedRound, stage2: ProofDeserialize::OpenedRound,
+        q_opened: ProofDeserialize::OpenedRound, prep_opt: ProofDeserialize::PreprocessedOpt,
+        prep_indices: Lists::List<SystemDeserialize::OptIdx>, log_degrees: Lists::List<UInt8::U8>,
+        zeta: ProofDeserialize::Ext, log_blowup: Field, log_gmax: Field,
+        betas: Lists::List<ProofDeserialize::Ext>, final_eval: ProofDeserialize::Ext,
+        pinning: Field, z0: ProofDeserialize::Ext)
         -> Lists::List<Lists::List<Lists::List<UInt64::U64>>> {
       match (*(indices)) {
         Lists::Node::Nil => {
@@ -795,19 +855,19 @@ module Pcs {
           let &Lists::Node::Cons(rows_s1, s1rest) = s1rows;
           let &Lists::Node::Cons(rows_s2, s2rest) = s2rows;
           let &Lists::Node::Cons(rows_q, qrest) = qrows;
-          let (rows_p, prest) = match has_prep {
-            0 => {  ((&(Lists::Node::Nil)), prows) } ,
-            _ => {
+          let (rows_p, prest) = match prep_opt {
+            ProofDeserialize::PreprocessedOpt::NoPreprocessed => {  ((&(Lists::Node::Nil)), prows) } ,
+            ProofDeserialize::PreprocessedOpt::SomePreprocessed(_r) => {
               let &Lists::Node::Cons(rp, rpr) = prows;
               (rp, rpr) } ,
           };
           let (q_sibs, next_step_sibs) = peel_step_sibs(step_sibs);
           let qrows_out = verify_one_query(idxbits, rows_s1, rows_s2, rows_q, rows_p, q_sibs,
-            init_buckets, height_infos, col_ws, hall, ph, widths_s1, widths_s2, widths_q, widths_p,
-            zeta, z0, log_blowup, log_gmax, betas, final_eval);
+            init_buckets, height_infos, col_ws, stage1, stage2, q_opened, prep_opt,
+            prep_indices, log_degrees, zeta, log_blowup, log_gmax, betas, final_eval, pinning, z0);
           (&(Lists::Node::Cons(qrows_out, query_loop(irest, s1rest, s2rest, qrest, prest, next_step_sibs,
-            init_buckets, height_infos, col_ws, hall, ph, widths_s1, widths_s2, widths_q, widths_p,
-            has_prep, zeta, z0, log_blowup, log_gmax, betas, final_eval)))) } ,
+            init_buckets, height_infos, col_ws, stage1, stage2, q_opened, prep_opt,
+            prep_indices, log_degrees, zeta, log_blowup, log_gmax, betas, final_eval, pinning, z0)))) } ,
       }
     }
 
@@ -854,9 +914,8 @@ module Pcs {
           let next_indices = drop_index_bits(indices, 1);
           let lh = log_cur - 1;
           let (round_rows, rem_rows) = peel_round_rows(all_rows);
-          let lh_list = (&(Lists::Node::Cons(lh, (&(Lists::Node::Nil)))));
           assert_eq!(Mmcs::mmcs_verify_multi(c, round_rows,
-            lh_list, lh_list, next_indices, proof, lh), 1);
+            (&(Lists::Node::Cons(lh, (&(Lists::Node::Nil))))), next_indices, proof, lh), 1);
           verify_commit_multi(srest, crest, rem_rows, next_indices, lh) } ,
       }
     }
@@ -865,46 +924,51 @@ module Pcs {
         q_opened: ProofDeserialize::OpenedRound, prep_opt: ProofDeserialize::PreprocessedOpt, opening: ProofDeserialize::FriProof,
         s1c: ProofDeserialize::MerkleCap, s2c: ProofDeserialize::MerkleCap, qc: ProofDeserialize::MerkleCap, prep_commit: ProofDeserialize::MerkleCap,
         prep_indices: Lists::List<SystemDeserialize::OptIdx>, log_degrees: Lists::List<UInt8::U8>,
-        zeta: ProofDeserialize::Ext, z0: ProofDeserialize::Ext,
-        main_pins: Lists::List<Lists::List<ProofDeserialize::Ext>>, fixed_pins: Lists::List<Lists::List<ProofDeserialize::Ext>>,
-        num_circuits: Field, log_blowup: Field, num_queries: Field, commit_pow_bits: Field,
-        query_pow_bits: Field) -> Field {
+        zeta: ProofDeserialize::Ext, num_circuits: Field, log_blowup: Field, num_queries: Field, commit_pow_bits: Field,
+        query_pow_bits: Field, pinning: Field, z0: ProofDeserialize::Ext,
+        main_pins: Lists::List<Lists::List<ProofDeserialize::Ext>>,
+        fixed_pins: Lists::List<Lists::List<ProofDeserialize::Ext>>) -> Field {
       let ProofDeserialize::FriProof::Mk(commit_phase_commits, pw, input_openings, commit_phase_openings,
         final_poly, qpw) = opening;
+      -- Under stage-1 pinning the main matrices and the fixed matrices are
+      -- opened at `z₀` as well, with the claimed values as their third rows:
+      -- they are absorbed with the other opened values and reduced at `z₀`.
+      let (stage1, prep_opt) = match pinning {
+        0 => {  (stage1, prep_opt) } ,
+        1 => {
+          let prep_pinned = match prep_opt {
+            ProofDeserialize::PreprocessedOpt::NoPreprocessed => {
+              let Lists::Node::Nil = (*(fixed_pins));
+              prep_opt } ,
+            ProofDeserialize::PreprocessedOpt::SomePreprocessed(round) => {
+              ProofDeserialize::PreprocessedOpt::SomePreprocessed(append_pin_rows(round, fixed_pins)) } ,
+          };
+          (append_pin_rows(stage1, main_pins), prep_pinned) } ,
+      };
       let num_rounds = Lists::length(commit_phase_commits);
-      let has_prep = prep_count(prep_opt);
 
       assert_eq!(Fields::is_zero(Lists::length(pw) - num_rounds), 1);
-      assert_eq!(Lists::length(input_openings), 3 + has_prep);
+      assert_eq!(Lists::length(input_openings), 3 + prep_count(prep_opt));
       assert_eq!(Fields::is_zero(Lists::length(commit_phase_openings) - num_rounds), 1);
       let &Lists::Node::Cons(final_eval, fp_nil) = final_poly;
       let Lists::Node::Nil = (*(fp_nil));
 
-      let stage1_pinned = append_pin_rows(stage1, main_pins);
-      let prep_opt_pinned = match prep_opt {
-        ProofDeserialize::PreprocessedOpt::NoPreprocessed => {
-          let Lists::Node::Nil = (*(fixed_pins));
-          ProofDeserialize::PreprocessedOpt::NoPreprocessed } ,
-        ProofDeserialize::PreprocessedOpt::SomePreprocessed(pr) => {
-          ProofDeserialize::PreprocessedOpt::SomePreprocessed(append_pin_rows(pr, fixed_pins)) } ,
-      };
-
-      let obs = round_onto(stage1_pinned, round_onto(stage2, round_onto(q_opened,
-        prep_onto(prep_opt_pinned, (&(Lists::Node::Nil))))));
+      let obs = round_onto(stage1, round_onto(stage2, round_onto(q_opened,
+        prep_onto(prep_opt, (&(Lists::Node::Nil))))));
       let input = Lists::concat(post_zeta_input, obs);
 
       -- FriBatching::Tensor: derive max_width and max_openings_per_height from the
       -- authenticated opening structure, then sample col_challenges and open_challenges
       -- consecutively while threading challenger output buffer state across all calls.
       let distinct_hs = collect_heights_desc(log_degrees, log_blowup, (&(Lists::Node::Nil)));
-      let max_w = round_max_width(stage1_pinned, 0);
+      let max_w = round_max_width(stage1, 0);
       let max_w = round_max_width(stage2, max_w);
       let max_w = round_max_width(q_opened, max_w);
-      let max_w = match prep_opt_pinned {
+      let max_w = match prep_opt {
         ProofDeserialize::PreprocessedOpt::NoPreprocessed => { max_w } ,
         ProofDeserialize::PreprocessedOpt::SomePreprocessed(pr) => { round_max_width(pr, max_w) } ,
       };
-      let max_open = max_openings_across_heights(distinct_hs, log_blowup, log_degrees, prep_opt_pinned, prep_indices, 0);
+      let max_open = max_openings_across_heights(distinct_hs, log_blowup, log_degrees, prep_opt, prep_indices, pinning, 0);
       let k_col = tensor_num_challenges(max_w);
       let k_open = tensor_num_challenges(max_open);
       let (col_chals, input, output) = sample_ext_n(input, (&(Lists::Node::Nil)), k_col);
@@ -930,33 +994,29 @@ module Pcs {
       let ProofDeserialize::BatchMultiOpening::Mk(s2rows, s2proof) = bo_s2;
       let ProofDeserialize::BatchMultiOpening::Mk(qrows, qproof) = bo_q;
       let hall = heights_all(log_degrees, log_blowup);
-      assert_eq!(Mmcs::mmcs_verify_multi(s1c, s1rows, hall, distinct_hs, indices, s1proof, log_gmax), 1);
-      assert_eq!(Mmcs::mmcs_verify_multi(s2c, s2rows, hall, distinct_hs, indices, s2proof, log_gmax), 1);
-      assert_eq!(Mmcs::mmcs_verify_multi(qc, qrows, hall, distinct_hs, indices, qproof, log_gmax), 1);
-      let init_buckets = build_init_buckets(distinct_hs, open_weights);
-      let (ood_b1, widths_s1) = open_prep(init_buckets, hall, stage1_pinned, col_weights, 2);
-      let (ood_b2, widths_s2) = open_prep(ood_b1, hall, stage2, col_weights, 1);
-      let (ood_b3, widths_q) = open_prep(ood_b2, hall, q_opened, col_weights, 0);
-      let (prows, ph, widths_p, ood_buckets) = match prep_opt_pinned {
+      assert_eq!(Mmcs::mmcs_verify_multi(s1c, s1rows, hall, indices, s1proof, log_gmax), 1);
+      assert_eq!(Mmcs::mmcs_verify_multi(s2c, s2rows, hall, indices, s2proof, log_gmax), 1);
+      assert_eq!(Mmcs::mmcs_verify_multi(qc, qrows, hall, indices, qproof, log_gmax), 1);
+      let prows = match prep_opt {
         ProofDeserialize::PreprocessedOpt::NoPreprocessed => {
           let Lists::Node::Nil = (*(io3));
-          ((&(Lists::Node::Nil)), (&(Lists::Node::Nil)), (&(Lists::Node::Nil)), ood_b3) } ,
-        ProofDeserialize::PreprocessedOpt::SomePreprocessed(prep_round) => {
+          (&(Lists::Node::Nil)) } ,
+        ProofDeserialize::PreprocessedOpt::SomePreprocessed(_round) => {
           let &Lists::Node::Cons(bo_p, io4) = io3;
           let Lists::Node::Nil = (*(io4));
           let ProofDeserialize::BatchMultiOpening::Mk(pr, pproof) = bo_p;
-          let (ph, distinct_ph) = heights_prep(log_degrees, log_blowup, prep_indices);
-          let lp = heights_max(distinct_ph);
+          let ph = heights_prep(log_degrees, log_blowup, prep_indices);
+          let lp = heights_max(ph);
           let pindices = drop_index_bits(indices, log_gmax - lp);
-          assert_eq!(Mmcs::mmcs_verify_multi(prep_commit, pr, ph, distinct_ph, pindices, pproof, lp), 1);
-          let (ood_b4, wp) = open_prep(ood_b3, ph, prep_round, col_weights, 2);
-          (pr, ph, wp, ood_b4) } ,
+          assert_eq!(Mmcs::mmcs_verify_multi(prep_commit, pr, ph, pindices, pproof, lp), 1);
+          pr } ,
       };
-      let height_infos = build_height_infos(ood_buckets, log_blowup, zeta);
+      let init_buckets = build_init_buckets(distinct_hs, open_weights);
+      let height_infos = build_height_infos(distinct_hs, log_blowup, zeta);
       let step_sibs = extract_step_sibs(commit_phase_openings);
       let fri_rows = query_loop(indices, s1rows, s2rows, qrows, prows, step_sibs,
-        init_buckets, height_infos, col_weights, hall, ph, widths_s1, widths_s2, widths_q, widths_p,
-        has_prep, zeta, z0, log_blowup, log_gmax, betas, final_eval);
+        init_buckets, height_infos, col_weights, stage1, stage2, q_opened, prep_opt,
+        prep_indices, log_degrees, zeta, log_blowup, log_gmax, betas, final_eval, pinning, z0);
       verify_commit_multi(commit_phase_openings, commit_phase_commits, fri_rows, indices, log_gmax)
     }
 }

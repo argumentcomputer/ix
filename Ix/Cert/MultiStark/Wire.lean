@@ -5,8 +5,11 @@ import CertiFriP3.DomainSep
 /-! # Multi-STARK Binary Wire Decoders (`Ix.Cert.MultiStark.Wire`)
 
 Exact, Mathlib-free binary decoders matching Protocol `v6` (`Fp^3`, `FriBatching::Tensor`):
-1. `StarkSystem.fromBytes` — full parity with `crates/stark-key/src/lib.rs` (v6 dense format):
-   - strict `proto_ver == 6`, `ext_deg == 3`, `fri_batching == 1`, exact EOF;
+1. `StarkSystem.fromBytes` — full parity with `crates/stark-key/src/lib.rs` (v6 dense format)
+   for keys without stage-1 pinning:
+   - strict key layout `proto_ver == 7`, `ext_deg == 3`, `fri_batching == 1`, exact EOF;
+   - the eighth header parameter, the stage-1 pinning flag, is `0` (`rawKeyFlagWord`); keys with
+     the flag set are verified by `Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinned`;
    - canonical `ConstSmall`/`ConstBig` field encodings (rejecting `ConstBig ≤ 0xFFFF` and `≥ p`);
    - preprocessed width/height consistency and power-of-two height;
    - `1 ≤ lookupGroupSize ≤ MAX_LOOKUP_GROUP` (`8`);
@@ -34,6 +37,17 @@ def MAX_PROOF_OF_WORK_BITS : Nat := 32
 /-- Maximum per-node degree multiple matching `recompute_degrees`'s `u32` arithmetic
 (`crates/stark-key/src/lib.rs`). -/
 def MAX_NODE_DEGREE : Nat := 0xFFFFFFFF
+
+/-- Offset of the stage-1 pinning flag in a dense `v6` key: the protocol version, the extension
+degree and the batching tag (`u16` each), the 32-byte `vk_digest`, then seven `u16` parameters. -/
+def KEY_FLAG_OFFSET : Nat := 52
+
+/-- The eighth header parameter of a dense `v6` key, the stage-1 pinning flag, read as a
+little-endian `u16` at `KEY_FLAG_OFFSET`; `none` for a key too short to have one. -/
+def rawKeyFlagWord (bytes : ByteArray) : Option Nat :=
+  match bytes.data.toList.drop KEY_FLAG_OFFSET with
+  | b0 :: b1 :: _ => some (b0.toNat + 256 * b1.toNat)
+  | _ => none
 
 /-- Simple immutable byte-slice cursor. -/
 private structure Cursor where
@@ -589,8 +603,8 @@ private def readSysCircuit : DecodeM SysCircuit := do
 
 private def readStarkSystemRaw : DecodeM StarkSystem := do
   let protoVer ← readU16LE
-  unless protoVer == 6 do
-    throw s!"vk: only Protocol v6 is accepted, got {protoVer}"
+  unless protoVer == 7 do
+    throw s!"vk: only key layout 7 (Protocol v6 with the pinning flag) is accepted, got {protoVer}"
   let extDeg ← readU16LE
   unless extDeg == 3 do
     throw s!"vk: only Fp^3 cubic extension (degree 3) is accepted, got {extDeg}"
@@ -607,6 +621,9 @@ private def readStarkSystemRaw : DecodeM StarkSystem := do
     commitPowBits := ← readU16LE
     queryPowBits := ← readU16LE
   }
+  let stage1Pinning ← readU16LE
+  unless stage1Pinning == 0 do
+    throw s!"vk: stage-1 pinning flag {stage1Pinning}; only keys without pinning are accepted here"
   let circuitCount ← readU16LE
   let circuits ← readArray circuitCount readSysCircuit
   let preprocessedCommit ← match ← readU8 with
@@ -627,10 +644,20 @@ private def readStarkSystemRaw : DecodeM StarkSystem := do
 /-- Decode a Protocol `v6` Multi-STARK verifying key (`crates/stark-key/src/lib.rs`,
 `SystemDeserialize.lean:319-348`), enforcing every structural invariant, compiler context,
 derived degree, blowup budget, canonical `vk_digest`, and preprocessed trailer check. -/
-def StarkSystem.fromBytes (bytes : ByteArray) : Except String StarkSystem := do
-  let (sys, _) ← readStarkSystemRaw.run { bytes, pos := 0 }
-  validateStarkSystemStructural sys
-  pure sys
+def StarkSystem.fromBytes (bytes : ByteArray) : Except String StarkSystem :=
+  if rawKeyFlagWord bytes = some 0 then do
+    let (sys, _) ← readStarkSystemRaw.run { bytes, pos := 0 }
+    validateStarkSystemStructural sys
+    pure sys
+  else .error "vk: the stage-1 pinning flag is not 0"
+
+/-- A key accepted by `StarkSystem.fromBytes` has the stage-1 pinning flag `0`. -/
+theorem StarkSystem.fromBytes_rawKeyFlag {bytes : ByteArray} {sys : StarkSystem}
+    (h : StarkSystem.fromBytes bytes = .ok sys) : rawKeyFlagWord bytes = some 0 := by
+  unfold StarkSystem.fromBytes at h
+  split at h
+  · assumption
+  · cases h
 
 /-- Soundness of `StarkSystem.fromBytes`: any successfully decoded key has a verified canonical
 `vk_digest` and every circuit in it satisfies `Topological`, `checkLookupsPlain`, `LookupsPlain`,
@@ -642,17 +669,19 @@ theorem StarkSystem.fromBytes_sound {bytes : ByteArray} {sys : StarkSystem}
         c.Topological ∧ checkLookupsPlain c = true ∧ c.LookupsPlain ∧
           c.quotientDegree ≤ 2 ^ sys.params.logBlowup := by
   unfold StarkSystem.fromBytes at h
+  split at h
+  case isFalse => cases h
   obtain ⟨⟨s, _⟩, _, h1⟩ := except_bind_ok h
   obtain ⟨_, hv, h2⟩ := except_bind_ok h1
   simp only [pure, Except.pure, Except.ok.injEq] at h2
   subst h2
   exact validateStarkSystemStructural_sound hv
 
-/-- Serialize a `StarkSystem` in the Protocol `v6` dense verifying-key wire format
+/-- Serialize a `StarkSystem` in the Protocol `v6` dense verifying-key wire format, key layout `7`
 (`crates/stark-key/src/lib.rs`, `to_bytes`). -/
 def StarkSystem.toBytes (sys : StarkSystem) : ByteArray := Id.run do
   let mut buf := ByteArray.empty
-  buf := pushU16LE buf 6
+  buf := pushU16LE buf 7
   buf := pushU16LE buf 3
   buf := pushU16LE buf 1
   buf := buf ++ sys.vkDigest.toBytes
@@ -663,6 +692,7 @@ def StarkSystem.toBytes (sys : StarkSystem) : ByteArray := Id.run do
   buf := pushU16LE buf sys.params.numQueries
   buf := pushU16LE buf sys.params.commitPowBits
   buf := pushU16LE buf sys.params.queryPowBits
+  buf := pushU16LE buf 0
   buf := pushU16LE buf sys.circuits.size
   for c in sys.circuits do
     buf := pushU16LE buf c.mainWidth
@@ -765,6 +795,15 @@ private def readFriProof : DecodeM (FriProof F EF D (PrunedPaths D) (PrunedPaths
     queryPowWitness
   }
 
+/-- The opened values of the fixed traces: absent, or present with at least one matrix. A present
+round of no matrices would be a second encoding of the absent one; multi-stark's verifier rejects
+it (`None` exactly when the key has no fixed traces), and so does CertiFRI's decoder
+(`Wire.preprocessedRound`). -/
+private def readPreprocessedRound : DecodeM (Option OpenedRound) := do
+  match ← readOption readOpenedRound with
+  | some r => if r.isEmpty then throw "proof: empty fixed-trace openings" else pure (some r)
+  | none => pure none
+
 private def readShardProof : DecodeM ShardProof := do
   let active ← readVec readBool
   let stage1Trace ← readMerkleCap
@@ -775,7 +814,7 @@ private def readShardProof : DecodeM ShardProof := do
   let logDegrees := (← readVec readU8).map UInt8.toNat
   let openingProof ← readFriProof
   let quotientOpenedValues ← readOpenedRound
-  let preprocessedOpenedValues ← readOption readOpenedRound
+  let preprocessedOpenedValues ← readPreprocessedRound
   let stage1OpenedValues ← readOpenedRound
   let stage2OpenedValues ← readOpenedRound
   pure {

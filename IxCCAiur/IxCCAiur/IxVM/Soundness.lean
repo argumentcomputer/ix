@@ -1415,15 +1415,172 @@ info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound' depends 
 -/
 #guard_msgs (whitespace := lax) in #print axioms aliasedTypedCert_ixvm_verifyClaim_sound
 
-/-- Minimal existential `Check` wrapper on `verifyCheckStore` (backward-compatibility helper).
-For the full non-vacuous claim-tied semantic conclusion (decoded `Ix.Claim.de`, authenticated
-role table, and `SeedStoredInEnv` proving `env.consts ≠ []`), see
-`IxCCAiur.IxVM.VerifySemantics.verify_check_selfContained_semantic`. -/
+private theorem runCertifiedKernelTrie_findEq (V : Type w) [SetTheory V]
+    {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}
+    {ctx : FinalEnv .anon} {env : Env .anon}
+    (h : ClaimVerify.runCertifiedKernelTrie pre ev ds = some (ctx, env)) :
+    ∀ k, finalFind? ctx.trie k = env.find? k := by
+  unfold ClaimVerify.runCertifiedKernelTrie at h
+  cases hplan : ClaimVerify.planDeclsFinalFrom pre KeyTrie.empty Env.empty ds with
+  | none => rw [hplan] at h; cases h
+  | some planned =>
+    rw [hplan] at h; dsimp only at h
+    cases hchk : checkDeclsTrieFinalWithFinal ClaimVerify.claimKernelFuel pre ev planned ds with
+    | error _ => rw [hchk] at h; cases h
+    | ok res =>
+      rw [hchk] at h
+      obtain rfl := Option.some.inj h
+      unfold checkDeclsTrieFinalWithFinal checkDeclsTrieFinalFromWithFinal at hchk
+      dsimp only at hchk
+      have htriEq : mkFinalTrieFrom (md := .anon) Env.empty planned = mkFinalTrie planned := rfl
+      have hlenEmpty : (Env.empty (md := .anon)).consts.length = 0 := rfl
+      have hcEmpty : (Env.empty (md := .anon)).consts = [] := rfl
+      rw [htriEq, hlenEmpty, hcEmpty] at hchk
+      simp only [addedRecCtorsOkIdx, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        Nat.zero_add] at hchk
+      cases hloop : checkDeclsTrieFinalLoop ClaimVerify.claimKernelFuel pre ev
+          (mkFinalEnv (mkFinalTrie planned) 0, 0, Env.empty) ds with
+      | error _ => rw [hloop] at hchk; cases hchk
+      | ok fin =>
+        obtain ⟨ctx', limit', env'⟩ := fin
+        rw [hloop] at hchk; dsimp only at hchk
+        cases hlim : Nat.beq limit' planned.length with
+        | false => rw [hlim] at hchk; simp at hchk
+        | true =>
+          rw [hlim] at hchk
+          simp only [↓reduceIte] at hchk
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj (SilentM.ok.inj hchk)
+          have hlimEq : limit' = planned.length := (natBeq_eq_true limit' planned.length).mp hlim
+          subst hlimEq
+          have hinv := mkFinalTrie_inv planned
+          have hag0 := mkFinalTrie_agree planned
+          have hcaps0 := FinalCapsMatch.mkFinalEnv hag0
+          have hnlaEnd : NoLateAux (mkFinalTrie planned) planned.length :=
+            NoLateAux.of_bound (fun _ _ _ hf => mkFinalTrie_bound planned hf)
+          obtain ⟨htEq, _, _, hag', _, _, _, _, _⟩ :=
+            checkDeclsTrieFinalLoop_envModelT (V := V) hinv hag0 hnlaEnd hcaps0
+              RecCtorsResolved.empty (PrimEnableValid.none _) EnvModelT.empty hloop
+          intro k
+          rw [htEq]
+          have hidx := hag' k
+          rw [← hidx]
+          unfold finalFind? indexedFind?
+          dsimp only [mkFinalEnv]
+          cases hf : (mkFinalTrie planned).find? k with
+          | none => rfl
+          | some p =>
+            obtain ⟨c, _⟩ := p
+            have hle : c ≤ planned.length := mkFinalTrie_bound planned hf
+            simp [hle]
+
+private theorem env_nonempty_of_finalFind?_isSome {ctx : FinalEnv .anon} {env : Env .anon}
+    {k : Key .anon} (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (h : (finalFind? ctx.trie k).isSome = true) : env.consts ≠ [] := by
+  rw [hfind k] at h
+  intro hemp
+  cases env with
+  | mk consts =>
+    dsimp only at hemp
+    subst hemp
+    simp [Env.find?] at h
+
+private theorem seedStored_env_nonempty {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv}
+    {ctx : FinalEnv .anon} {env : Env .anon} {addr : Wire.DigestWords}
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (hseed : ClaimVerify.seedStored rt blake3PureWords st ctx.trie addr = true) :
+    env.consts ≠ [] := by
+  unfold ClaimVerify.seedStored at hseed
+  cases hlk : ClaimVerify.constTrieLookup st.consts addr with
+  | none => rw [hlk] at hseed; exact nomatch hseed
+  | some lc =>
+    rw [hlk] at hseed; dsimp only at hseed
+    cases hinfo : lc.c.info with
+    | muts ms =>
+      rw [hinfo] at hseed
+      cases ms with
+      | nil => exact nomatch hseed
+      | cons m rest =>
+        unfold ClaimVerify.seedMutsStored at hseed
+        dsimp only at hseed
+        cases hs : (finalFind? ctx.trie
+            (IxonWire.keyOfAddr rt (ClaimVerify.mutMemberProjAddr blake3PureWords addr 0 m))).isSome with
+        | false => rw [hs] at hseed; exact nomatch hseed
+        | true => exact env_nonempty_of_finalFind?_isSome hfind hs
+    | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>
+      rw [hinfo] at hseed
+      exact env_nonempty_of_finalFind?_isSome hfind hseed
+
+private theorem seedsStored_cons_env_nonempty {rt : IxonWire.WRoleTable}
+    {st : ClaimVerify.LoadedEnv} {ctx : FinalEnv .anon} {env : Env .anon}
+    {a : Wire.DigestWords} {rest : List Wire.DigestWords}
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (hseeds : ClaimVerify.seedsStored rt blake3PureWords st ctx.trie (a :: rest) = true) :
+    env.consts ≠ [] := by
+  unfold ClaimVerify.seedsStored at hseeds
+  cases h1 : ClaimVerify.seedStored rt blake3PureWords st ctx.trie a with
+  | false => rw [h1] at hseeds; exact nomatch hseeds
+  | true => exact seedStored_env_nonempty hfind h1
+
+private theorem prepareCheckStore_selfContained_seeds_ne_nil
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {seeds : List Wire.DigestWords}
+    {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
+    (hp : prepareCheckStore s validator payload =
+      some (.selfContained rt st seeds ds ev preOk)) :
+    seeds ≠ [] := by
+  unfold prepareCheckStore at hp
+  repeat any_goals (first | split at hp | (dsimp only at hp; split at hp))
+  all_goals cases hp
+  simp
+
+private theorem prepareCheckEnvStore_selfContained_seeds_ne_nil
+    {s : Store} {validator : Nat} {payload : Wire.ByteList}
+    {rt : IxonWire.WRoleTable} {st : ClaimVerify.LoadedEnv} {seeds : List Wire.DigestWords}
+    {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
+    (hp : prepareCheckEnvStore s validator payload =
+      some (.selfContained rt st seeds ds ev preOk)) :
+    seeds ≠ [] := by
+  unfold prepareCheckEnvStore at hp
+  repeat any_goals (first | split at hp | (dsimp only at hp; split at hp))
+  all_goals cases hp
+  have hne : ∀ xs : Wire.DigestWordsList, xs ≠ .nil → Wire.digestWordsListToList xs ≠ [] := by
+    intro xs hx
+    cases xs with
+    | nil => exact absurd rfl hx
+    | cons _ _ => simp [Wire.digestWordsListToList]
+  exact hne _ ‹_ ≠ Wire.DigestWordsList.nil›
+
+private theorem checkEvalEnvPair_env_nonempty {ctx : FinalEnv .anon} {env : Env .anon}
+    {inKey outKey : Key .anon}
+    (hfind : ∀ k, finalFind? ctx.trie k = env.find? k)
+    (h : ClaimVerify.checkEvalEnvPair ctx inKey outKey = 1) :
+    env.consts ≠ [] := by
+  unfold ClaimVerify.checkEvalEnvPair at h
+  cases hin : finalFind? ctx.trie inKey with
+  | none =>
+    rw [hin] at h
+    dsimp only [ClaimVerify.evalInputConst?] at h
+    exact absurd_zero_eq_one h
+  | some _ =>
+    exact env_nonempty_of_finalFind?_isSome hfind (by rw [hin]; rfl)
+
+private theorem strLitSupported_env_nonempty {env : Env .anon}
+    (h : strLitSupported env = true) : env.consts ≠ [] := by
+  intro hemp
+  cases env with
+  | mk consts =>
+    dsimp only at hemp
+    subst hemp
+    simp [strLitSupported, natLitSupported, natIndOk, Env.find?] at h
+
+/-- Self-contained `Check` soundness over pure `Store`: delivers a strictly non-empty
+certified kernel environment (`env.consts ≠ []`) satisfying `KernelModelBundle V env`.
+For full claim-decoded, seed-authenticated soundness, see `VerifySemantics`. -/
 theorem verifyCheckStore_selfContained_sound (V : Type w) [SetTheory V]
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
     (h : verifyCheckStore s validator payload = 1)
     (hNoAsm : checkStoreFrontier s validator payload = none) :
-    ∃ env, KernelModelBundle V env := by
+    ∃ env, env.consts ≠ [] ∧ KernelModelBundle V env := by
   unfold verifyCheckStore at h
   cases hp : prepareCheckStore s validator payload with
   | none => rw [hp] at h; exact absurd_zero_eq_one h
@@ -1431,24 +1588,32 @@ theorem verifyCheckStore_selfContained_sound (V : Type w) [SetTheory V]
     cases p with
     | selfContained rt st seeds ds ev preOk =>
       rw [hp] at h; dsimp only at h
-      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
-      | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res =>
-        rw [hk] at h; dsimp only at h
-        cases hs : ClaimVerify.seedsStored rt blake3PureWords st res.1.trie seeds with
-        | false => rw [hs] at h; exact absurd_zero_eq_one h
-        | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+      have hne := prepareCheckStore_selfContained_seeds_ne_nil hp
+      cases seeds with
+      | nil => exact absurd rfl hne
+      | cons a rest =>
+        cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+        | none => rw [hk] at h; exact absurd_zero_eq_one h
+        | some res =>
+          obtain ⟨ctx, env⟩ := res
+          rw [hk] at h; dsimp only at h
+          cases hs : ClaimVerify.seedsStored rt blake3PureWords st ctx.trie (a :: rest) with
+          | false => rw [hs] at h; exact absurd_zero_eq_one h
+          | true =>
+            exact ⟨env, seedsStored_cons_env_nonempty (runCertifiedKernelTrie_findEq V hk) hs,
+              runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st _ =>
       have hsome : checkStoreFrontier s validator payload = some (rt, st) := by
         unfold checkStoreFrontier; rw [hp]
       rw [hNoAsm] at hsome; cases hsome
 
-/-- **Self-contained pure `Store` `CheckEnv` soundness (`verifyCheckEnvStore`)**. -/
+/-- Self-contained `CheckEnv` soundness over pure `Store`: delivers a strictly non-empty
+certified kernel environment (`env.consts ≠ []`) satisfying `KernelModelBundle V env`. -/
 theorem verifyCheckEnvStore_selfContained_sound (V : Type w) [SetTheory V]
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
     (h : verifyCheckEnvStore s validator payload = 1)
     (hNoAsm : checkEnvStoreFrontier s validator payload = none) :
-    ∃ env, KernelModelBundle V env := by
+    ∃ env, env.consts ≠ [] ∧ KernelModelBundle V env := by
   unfold verifyCheckEnvStore at h
   cases hp : prepareCheckEnvStore s validator payload with
   | none => rw [hp] at h; exact absurd_zero_eq_one h
@@ -1456,24 +1621,32 @@ theorem verifyCheckEnvStore_selfContained_sound (V : Type w) [SetTheory V]
     cases p with
     | selfContained rt st seeds ds ev preOk =>
       rw [hp] at h; dsimp only at h
-      cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
-      | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res =>
-        rw [hk] at h; dsimp only at h
-        cases hs : ClaimVerify.seedsStored rt blake3PureWords st res.1.trie seeds with
-        | false => rw [hs] at h; exact absurd_zero_eq_one h
-        | true => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+      have hne := prepareCheckEnvStore_selfContained_seeds_ne_nil hp
+      cases seeds with
+      | nil => exact absurd rfl hne
+      | cons a rest =>
+        cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
+        | none => rw [hk] at h; exact absurd_zero_eq_one h
+        | some res =>
+          obtain ⟨ctx, env⟩ := res
+          rw [hk] at h; dsimp only at h
+          cases hs : ClaimVerify.seedsStored rt blake3PureWords st ctx.trie (a :: rest) with
+          | false => rw [hs] at h; exact absurd_zero_eq_one h
+          | true =>
+            exact ⟨env, seedsStored_cons_env_nonempty (runCertifiedKernelTrie_findEq V hk) hs,
+              runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st _ =>
       have hsome : checkEnvStoreFrontier s validator payload = some (rt, st) := by
         unfold checkEnvStoreFrontier; rw [hp]
       rw [hNoAsm] at hsome; cases hsome
 
-/-- **Self-contained pure `Store` `Eval` soundness (`verifyEvalStore`)**. -/
+/-- Self-contained `Eval` soundness over pure `Store`: delivers a strictly non-empty
+certified kernel environment (`env.consts ≠ []`) satisfying `KernelModelBundle V env`. -/
 theorem verifyEvalStore_selfContained_sound (V : Type w) [SetTheory V]
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
     (h : verifyEvalStore s validator payload = 1)
     (hNoAsm : evalStoreFrontier s validator payload = none) :
-    ∃ env, KernelModelBundle V env := by
+    ∃ env, env.consts ≠ [] ∧ KernelModelBundle V env := by
   unfold verifyEvalStore at h
   cases hp : prepareEvalStore s validator payload with
   | none => rw [hp] at h; exact absurd_zero_eq_one h
@@ -1484,27 +1657,35 @@ theorem verifyEvalStore_selfContained_sound (V : Type w) [SetTheory V]
       rw [hk0] at h; dsimp only at h
       cases hk : ClaimVerify.runCertifiedKernelTrie preOk ev ds with
       | none => rw [hk] at h; exact absurd_zero_eq_one h
-      | some res => exact ⟨res.2, runCertifiedKernelTrie_bundle V hk⟩
+      | some res =>
+        obtain ⟨ctx, env⟩ := res
+        rw [hk] at h; dsimp only at h
+        exact ⟨env, checkEvalEnvPair_env_nonempty (runCertifiedKernelTrie_findEq V hk) h,
+          runCertifiedKernelTrie_bundle V hk⟩
     | compositional rt st _ =>
       have hsome : evalStoreFrontier s validator payload = some (rt, st) := by
         unfold evalStoreFrontier; rw [hp]; dsimp only; rw [hk0]
       rw [hNoAsm] at hsome; cases hsome
 
-/-- **Pure `Store` `Binding` soundness (`verifyBindingStore`)**. -/
+/-- `Binding` soundness over pure `Store`: delivers a strictly non-empty certified kernel
+environment (`env.consts ≠ []`, via `hasStr = true`) satisfying `KernelModelBundle V env`. -/
 theorem verifyBindingStore_sound (V : Type w) [SetTheory V]
     {s : Store} {validator : Nat} {payload : Wire.ByteList}
     (h : verifyBindingStore s validator payload = 1) :
-    ∃ env, KernelModelBundle V env := by
+    ∃ env, env.consts ≠ [] ∧ KernelModelBundle V env := by
   unfold verifyBindingStore at h
   repeat any_goals (first | split at h | exact absurd_zero_eq_one h | (dsimp only at h; split at h))
-  all_goals exact ⟨_, runCertifiedKernelTrie_bundle V ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›⟩
+  all_goals
+    have hrun := ‹ClaimVerify.runCertifiedKernelTrie _ _ _ = some _›
+    have hstr := ‹FinalEnv.hasStr _ = true›
+    have hEm := runCertifiedKernelTrie_envModelT V hrun
+    have hStr : strLitSupported _ = true := hEm.2.1.hasStr.symm.trans hstr
+    exact ⟨_, strLitSupported_env_nonempty hStr, kernelModelBundle_of_envModelT V hEm.2.2.2⟩
 
-/-- Minimal existential wrapper on `IxCCAiur.IxVM.verify` (backward-compatibility helper; note
-that `∃ env, KernelModelBundle V env` alone is satisfied by `Env.empty`). For the full
-non-vacuous claim-tied semantic conclusion across `Check`, `CheckEnv`, `Eval`, and `Binding`
-(decoded `Ix.Claim.de`, authenticated role table & records, `SeedStoredInEnv`, `EvalPairSemantic`
-with `DefEq` & model equality, 108-role `allRolesBoundB`, and `PrimEqnEnv → PrimEnableValid`),
-see `IxCCAiur.IxVM.VerifySemantics.verify_selfContained_semantic`. -/
+/-- Self-contained accepted kernel claims authenticate their claim bytes and header and yield
+a strictly non-empty (`env.consts ≠ []`) certified kernel environment satisfying
+`KernelModelBundle V env` (never satisfied by `Env.empty`). For full claim-decoded,
+seed-authenticated, and sharded soundness, see `VerifySemantics` and `ConditionalSound`. -/
 theorem verify_selfContained_kernel_sound (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
@@ -1514,7 +1695,7 @@ theorem verify_selfContained_kernel_sound (V : Type w) [SetTheory V]
     (hNoAsm : claimStoreFrontier p.index d0 d1 d2 d3 d4 d5 d6 d7 = none) :
     blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ ∧
     (Wire.parseClaimHeader p.claim).ok = true ∧
-    ∃ env, KernelModelBundle V env := by
+    ∃ env, env.consts ≠ [] ∧ KernelModelBundle V env := by
   unfold IxCCAiur.IxVM.verify verifyClaimStore at h
   cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
   | none => rw [hrc] at h; exact absurd_zero_eq_one h

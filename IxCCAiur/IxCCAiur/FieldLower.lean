@@ -1,3 +1,4 @@
+import IxCCAiur.FieldIntrinsic
 import IxCCAiur.InlineFuse
 import IxCCAiur.TypedLower
 import IxCCAiur.TypedWorld
@@ -68,46 +69,6 @@ abbrev bn254Modulus : Nat := Aiur.Library.Field.BN254.modulus
 abbrev bls12381Modulus : Nat := Aiur.Library.Field.BLS12381.modulus
 
 /-! ## Native Ambient-Field Operations & Bindings -/
-
-/-- Native ambient prime-field operations lowered to Formal Aiur `Field` ops. -/
-inductive FieldOp where
-  | add
-  | sub
-  | mul
-  | neg
-  | inv
-  | div
-  | isZero
-  | eq
-  deriving BEq, DecidableEq, Repr, Inhabited
-
-/-- Parse an `@[circuit_intrinsic "..."]` name into a native `FieldOp`. -/
-def FieldOp.ofIntrinsicName? : String → Option FieldOp
-  | "field.add" => some .add
-  | "field.sub" => some .sub
-  | "field.mul" => some .mul
-  | "field.neg" => some .neg
-  | "field.inv" => some .inv
-  | "field.div" => some .div
-  | "field.is_zero" => some .isZero
-  | "field.eq" => some .eq
-  | _ => none
-
-/-- Canonical `@[circuit_intrinsic "..."]` name of a `FieldOp`. -/
-def FieldOp.intrinsicName : FieldOp → String
-  | .add => "field.add"
-  | .sub => "field.sub"
-  | .mul => "field.mul"
-  | .neg => "field.neg"
-  | .inv => "field.inv"
-  | .div => "field.div"
-  | .isZero => "field.is_zero"
-  | .eq => "field.eq"
-
-/-- Operand arity of a `FieldOp` (excluding an optional leading modulus parameter). -/
-def FieldOp.arity : FieldOp → Nat
-  | .add | .sub | .mul | .div | .eq => 2
-  | .neg | .inv | .isZero => 1
 
 /-- Semantic denotation of a `FieldOp` in an arbitrary field `F` (with Lean's
 total inverse convention `0⁻¹ = 0` and `a / 0 = 0`). -/
@@ -566,18 +527,16 @@ def lowerFieldArms (ambientModulus : Nat) (bindings : List FieldBinding)
 
 end
 
-/-- Lower a single `Lower.Fn`: if `f` is bound to a native `FieldOp` with
-matching signature (all `.field` params and `.field` result), replace its body
-with the native `FieldOp` body and mark `isInline := true`; otherwise lower its
-body via `lowerFieldExpr`. -/
+/-- Replace a monomorphic field helper with its native body when the modulus is
+fixed by the definition. A helper with a modulus parameter keeps its general
+body because it can also be called with another modulus. `lowerCall` specializes
+individual calls whose first argument is the ambient modulus literal. -/
 def lowerFieldFn (ambientModulus : Nat) (bindings : List FieldBinding)
     (inlineFieldOps stripCheckU56 foldConst : Bool) (f : Fn) : Fn :=
   match bindings.find? (·.fnName == f.name) with
   | some b =>
-    if allFieldParams f && f.params.length == b.paramCount then
-      let pNames := f.params.map Prod.fst
-      let opParams := if b.dropFirstParam then pNames.drop 1 else pNames
-      match fieldOpBody b.op opParams with
+    if allFieldParams f && f.params.length == b.paramCount && !b.dropFirstParam then
+      match fieldOpBody b.op (f.params.map Prod.fst) with
       | some nativeBody => { f with body := nativeBody, isInline := true }
       | none =>
         { f with body := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body }
@@ -1080,9 +1039,9 @@ theorem isPlainExpr_lowerFieldFn (ambientModulus : Nat) (bindings : List FieldBi
     exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
   | some b =>
     dsimp only
-    by_cases hsig : (allFieldParams f && (f.params.length == b.paramCount)) = true
+    by_cases hsig : (allFieldParams f && (f.params.length == b.paramCount) && !b.dropFirstParam) = true
     · simp only [hsig, ↓reduceIte]
-      cases hbody : fieldOpBody b.op (if b.dropFirstParam then (f.params.map Prod.fst).drop 1 else f.params.map Prod.fst) with
+      cases hbody : fieldOpBody b.op (f.params.map Prod.fst) with
       | some nativeBody => exact isPlainExpr_fieldOpBody hbody
       | none => exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
     · simp only [hsig]

@@ -15,7 +15,9 @@ execution package):
   `Physical.Prepared.checkDepthPlan_sound`);
 * the selected entry resolves to `Prog::main<i>`;
 * `artifactDigest = Ixon.Address.blake3Pure artifactBytes` pins the exact
-  serialized `.ixa` bytes.
+  supplied `.ixa` bytes. For reusable programs, `TypedCert.checkProgramBytes` in
+  `IxCCAiur.ArtifactReplay` additionally checks that those bytes encode the certificate's
+  optimized program, depth configuration, and grouping plan.
 
 Any trace rows accepted by `plan.checkMemo` for the certified artifact
 immediately discharge `Claim.Accepted`, and compose directly with
