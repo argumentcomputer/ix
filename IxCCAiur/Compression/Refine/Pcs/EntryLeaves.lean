@@ -31,6 +31,11 @@ every input opening have fewer than `2^61` words in all. -/
 def PcsRowsNative (opening : FriProof) : Prop :=
   ∀ bo ∈ opening.inputOpenings.toL, ∀ q ∈ bo.openedValues.toL, Refine.Mmcs.LeafNative q
 
+/-- Bucket heights are weakly descending from `prevH`. -/
+def BucketsDesc (prevH : Nat) : BucketList → Prop
+  | .nil => True
+  | .cons b rest => b.height ≤ prevH ∧ BucketsDesc b.height rest
+
 def QueryLoopLeaf' : Prop :=
   ∀ {indices : BitListList} {s1rows s2rows qrows prows : U64List3} {stepSibs : OpenedRound}
     {arities : NatList} {initBuckets : BucketList} {heightInfos : HeightInfoList}
@@ -49,6 +54,7 @@ def QueryLoopLeaf' : Prop :=
     (∀ a ∈ arities.toL, a = 1) → natListLen arities = extGlListLen betas →
     openedRoundLen stepSibs = extGlListLen betas →
     logGmax ≤ 32 → logGmax = logBlowup + extGlListLen betas →
+    BucketsDesc logGmax initBuckets →
     ObsFn W "Pcs::query_loop"
       [v1, v2, v3, v4, v5, v6, v7, v8, v9, v10, v11, v12, v13, v14, v15, extV zeta,
         natV logBlowup, natV logGmax, v16, extV finalEval, natV pinning, extV z0] h r h' cs →
