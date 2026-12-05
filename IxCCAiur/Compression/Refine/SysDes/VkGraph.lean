@@ -74,7 +74,7 @@ theorem nodes_onto : ∀ (ns : SysNodeList) {ds : NatList} {idx lp : Nat} {t : B
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
       obtain ⟨rfl, rfl⟩ := hr
       obtain ⟨grow, packed⟩ := node_onto (repSysNode_mono (ext.trans rec.heap_extends) hrNd) hb pack
-      simpa only [vkNodesOnto, valid, Bool.false_eq_true, ↓reduceIte] using
-        ⟨hok, _, _, rfl, packed, repNatList_mono grow hds', hsmall'⟩
+      simp only [vkNodesOnto, valid, Bool.false_eq_true, ↓reduceIte]
+      exact ⟨hok, _, _, rfl, packed, repNatList_mono grow hds', hsmall'⟩
 
 end Refine.VkDigest
