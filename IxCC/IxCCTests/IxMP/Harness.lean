@@ -351,9 +351,56 @@ def ixmpInt : FixtureSpec where
     { code := 25, name := "bdiv", timeShape := fun n => (2 * n, n, 0) },
     { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) }]
 
-def fixtures : List FixtureSpec :=
+/-- A rule probe (lane S's code-shape rules, kept as tests by lane W): `ixmp-add`'s interface and
+operations, or `ixmp-mul`'s, with one shape that broke a rule before lane W's fixes. -/
+def ruleProbe (name subject : String) (mul : Bool := false) : FixtureSpec where
+  name := name
+  subject := subject
+  gmpTwin := none
+  importsPackage := mul
+  ops := if mul then ixmpMul.ops else [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 1, name := "sub", timeShape := fun n => (n + 1, n, 0) }]
+
+/-- A rule probe on `ixmp-nat`'s interface and operations (`IxMP.Natural`). -/
+def ruleProbeNat (name subject : String) (extra : List OpSpec := []) : FixtureSpec :=
+  { ixmpNat with name, subject, gmpTwin := none, ops := ixmpNat.ops ++ extra }
+
+/-- Lane M's first `log2` and `ofNat` alone (`RuleLog2.lean`, as its probe `BitsO`). -/
+def ruleProbeLog2 : FixtureSpec where
+  name := "ixmp-rule-log2"
+  subject := "RuleLog2"
+  gmpTwin := none
+  importsPackage := true
+  ops := [{ code := 0, name := "log2Old", timeShape := fun n => (n, n, 0) }]
+
+/-- R1 (b), a load through a join point (`getLimb`); R6 and R1 (a), a pure binding between a load
+and its use (the carry helper as a tail-call argument), and R1 (a) before a comparison; R2, an
+`Array UInt64 × Bool` pair elsewhere in the program; R5, an array filled with literal limbs
+elsewhere in the program, and the multiply's destination allocated as literal zeros (pushed, or
+`Array.replicate`), then written with `set`; lane M's finding 10, an empty subtrahend (`#[]`)
+passed to a kernel elsewhere in the program (`natpred`), its first `ofNat` and `log2` run in
+`ixmp-nat`'s program (`natofnat`) and alone, as in its probe `BitsO` (`log2`). -/
+def ruleProbes : List FixtureSpec := [
+  ruleProbe "ixmp-rule-getlimb" "RuleGetLimb",
+  ruleProbe "ixmp-rule-helper" "RuleHelper",
+  ruleProbe "ixmp-rule-cmp" "RuleCmp",
+  ruleProbe "ixmp-rule-pairbool" "RulePairBool",
+  ruleProbe "ixmp-rule-literal" "RuleLiteral",
+  ruleProbeNat "ixmp-rule-natpred" "RuleNatPred",
+  ruleProbeNat "ixmp-rule-natofnat" "RuleNatOfNat"
+    [{ code := 9, name := "ofNatOld", timeShape := fun n => (n, n, 0) },
+     { code := 10, name := "log2Old", timeShape := fun n => (n, n, 0) }],
+  ruleProbeLog2,
+  ruleProbe "ixmp-rule-zeros" "RuleZeros" (mul := true),
+  ruleProbe "ixmp-rule-replicate" "RuleReplicate" (mul := true)]
+
+/-- The fixtures of the gate (IxMP operations); `ruleProbes`, the rule-probe group, follow. -/
+def ixmpFixtures : List FixtureSpec :=
   [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs, ixmpNdivmod,
     ixmpNsmall, ixmpInt]
+
+def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes
 
 /-! ## Options -/
 
