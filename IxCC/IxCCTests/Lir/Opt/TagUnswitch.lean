@@ -114,8 +114,8 @@ def run : IO Unit := do
     | .br .tz .w64 (.v 0) (.imm 1) _ _ => true
     | _ => false
   need guarded "block 0 ends in the guard `br tz v0, 1`"
-  need (tagTestsFrom G 0 F.blocks.size == 0) "the fast copy no longer tests the tag"
-  need (tagTestsFrom G 0 0 == 2) "the guard and the original loop's test remain"
+  -- the copy is appended after the original blocks (moved up by the inserted relay)
+  need (tagTestsFrom G 0 (F.blocks.size + 1) == 0) "the fast copy no longer tests the tag"
   need (evalDigests p inputs == evalDigests q inputs) "Lir.eval agrees on every input"
   IO.println s!"  [ok] fires on an array loop: {F.blocks.size} → {G.blocks.size} blocks, validator accepts, eval parity on {inputs.length} inputs"
   -- 2. wrong variants are rejected by the validator

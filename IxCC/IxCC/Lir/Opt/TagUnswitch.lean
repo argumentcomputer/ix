@@ -32,8 +32,8 @@ set_option autoImplicit false
 namespace IxCC.Lir.Opt.TagUnswitch
 
 open IxCC.Lir (VReg Label Arg Addr Base Rhs LimbOp Stmt Edge Term Block Func Program)
-open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader gvnFunc
-  checkFuncWithPlan inferFuncPlan isTrivialStub maxLocalOptBlocks)
+open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader shiftEdgeTargets
+  shiftTermTargets gvnFunc checkFuncWithPlan inferFuncPlan isTrivialStub maxLocalOptBlocks)
 
 def maxLoopBlocks : Nat := 32
 def maxRegionBlocks : Nat := 96
@@ -117,10 +117,10 @@ def loopHeaders (F : Func) : List Label :=
   ((List.range n).filter fun h =>
     h > 0 && (preds[h]?.getD []).any fun b => Lir.Func.dominates doms h b).reverse
 
-/-- Unswitch the loop at header `h`, which must have a dedicated preheader. Errors: `some
-loopNodes` when the loop qualifies but has no dedicated preheader, `none` when it does not
-qualify. Blocks are only appended, except the preheader's terminator. -/
-def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) Func := do
+/-- Unswitch the loop at header `h`, which must have a dedicated preheader `ph`. Returns the new
+function with `(cut, delta)`: every old label `≥ cut` moved up by `delta`. Errors: `some loopNodes`
+when the loop qualifies but has no dedicated preheader, `none` when it does not qualify. -/
+def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) (Func × Nat × Nat) := do
   let n := F.blocks.size
   if h == 0 || h ≥ n then throw none
   let doms := F.dominators
@@ -162,46 +162,70 @@ def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) Func := do
     let some phBlk := F.blocks[ph]? | throw none
     let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
     if region.length > maxRegionBlocks then throw none
+    -- Layout (labels after the change): the guard chain and the hops back into the original
+    -- loop are inserted right after `ph`, so every entry into the original loop stays a forward
+    -- edge (`inferFuncPlan` follows only forward relays into a loop header); everything from
+    -- `ph + 1` on moves up by `delta`. The hop into the copy and the copy are appended.
     let k := arrs.length
-    let gLabel (i : Nat) : Label := if i == 0 then ph else n + i - 1
-    let hopOrig (i : Nat) : Label := n + k - 1 + i
-    let hopFast : Label := n + 2 * k - 1
-    let fastBase : Label := n + 2 * k
+    let cut := ph + 1
+    let delta := 2 * k - 1
+    let shift (l : Label) : Label := if l ≥ cut then l + delta else l
+    let gLabel (i : Nat) : Label := if i == 0 then ph else cut + i - 1
+    let hopOrig (i : Nat) : Label := cut + (k - 1) + i
+    let hopFast : Label := n + delta
+    let fastBase : Label := n + delta + 1
     let fastLab : Src.NatMap Label :=
-      region.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert b (fastBase + i)
+      region.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert (shift b) (fastBase + i)
     let lab (l : Label) : Label := fastLab.getD l l
     let defs := (region.flatMap fun b => match F.blocks[b]? with
       | some blk => blk.defs
       | none => []).eraseDups
     let (ren, _) := defs.foldl (init := ((Src.NatMap.leaf : Src.NatMap VReg), nextFreshVReg F))
       fun (m, fr) v => (m.insert v fr, fr + 1)
+    let eToH' : Edge := shiftEdgeTargets cut delta eToH
     let guard (i : Nat) : Term :=
       .br .tz .w64 (.v (arrs.getD i 0)) (.imm 1)
         { target := if i + 1 < k then gLabel (i + 1) else hopFast }
         { target := hopOrig i }
-    let ph' : Block := { phBlk with term := guard 0 }
+    let shifted (blk : Block) : Block := { blk with term := shiftTermTargets cut delta blk.term }
+    let before : List Block := (List.range cut).filterMap fun b =>
+      if b == ph then some { phBlk with term := guard 0 } else F.blocks[b]?.map shifted
     let gBlocks : List Block := (List.range (k - 1)).map fun j =>
       { params := [], body := #[], term := guard (j + 1), cold := phBlk.cold }
     let oBlocks : List Block := (List.range k).map fun _ =>
-      { params := [], body := #[], term := .jump eToH, cold := true }
+      { params := [], body := #[], term := .jump eToH', cold := true }
+    let after : List Block := (List.range (n - cut)).filterMap fun d => F.blocks[cut + d]?.map shifted
     let fBlock : Block :=
-      { params := [], body := #[], term := .jump { eToH with target := lab h }, cold := phBlk.cold }
+      { params := [], body := #[], term := .jump { eToH' with target := lab (shift h) },
+        cold := phBlk.cold }
     let fast : List Block := region.filterMap fun b => F.blocks[b]?.map fun blk =>
       { params := blk.params.map (rv ren), body := blk.body.map (rStmt ren)
-        term := rTerm ren lab blk.term, cold := blk.cold }
-    return { F with blocks := (F.blocks.set! ph ph') ++ gBlocks.toArray ++ oBlocks.toArray ++
-      #[fBlock] ++ fast.toArray }
+        term := rTerm ren lab (shiftTermTargets cut delta blk.term), cold := blk.cold }
+    return ({ F with blocks := (before ++ gBlocks ++ oBlocks ++ after ++ [fBlock] ++ fast).toArray },
+      cut, delta)
 
 /-- `unswitchCore`, inserting a dedicated preheader first when the loop qualifies but lacks one. -/
-def unswitchAt (F : Func) (h : Label) : Option Func :=
+def unswitchAt (F : Func) (h : Label) : Option (Func × Nat × Nat) :=
   match unswitchCore F h with
-  | .ok G => some G
+  | .ok r => some r
   | .error none => none
   | .error (some loopNodes) =>
+    -- `insertPreheader` moves every label `≥ h` up by one; the core's own move follows.
     let (F', _) := insertPreheader F h loopNodes
     match unswitchCore F' (h + 1) with
-    | .ok G => some G
+    | .ok r => some r
     | .error _ => none
+
+/-- The loops at `hs` (labels of `cur`, innermost first), each unswitched once; later labels are
+moved with the blocks. -/
+def unswitchLoops (limit : Nat) : List Label → Func → Func
+  | [], cur => cur
+  | h :: rest, cur =>
+    if cur.blocks.size > limit then cur
+    else match unswitchAt cur h with
+      | some (G, cut, delta) =>
+        unswitchLoops limit (rest.map fun l => if l ≥ cut then l + delta else l) G
+      | none => unswitchLoops limit rest cur
 
 /-- Unswitch every qualifying loop of `F` (innermost first), fold the decided tests with
 `gvnFunc`, and keep the result only if the proved validator accepts it against `F`. -/
@@ -209,8 +233,7 @@ def unswitchFunc (F : Func) : Func :=
   if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then F
   else
     let n := F.blocks.size
-    let G := (loopHeaders F).foldl (init := F) fun cur h =>
-      if cur.blocks.size > 2 * n + maxGrowth then cur else (unswitchAt cur h).getD cur
+    let G := unswitchLoops (2 * n + maxGrowth) (loopHeaders F) F
     if G == F then F
     else
       let G' := gvnFunc G
