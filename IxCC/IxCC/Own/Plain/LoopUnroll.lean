@@ -71,6 +71,17 @@ def varBoundFun (fd : Fun) : Nat :=
   max (varBoundList (fd.params.map (·.1))) (varBoundCode fd.body)
 
 mutual
+def joinBoundCode : Code → Nat
+  | .bind _ _ k => joinBoundCode k
+  | .jp j _ _ b k => max (j + 1) (max (joinBoundCode b) (joinBoundCode k))
+  | .jmp j _ => j + 1
+  | .case _ alts d => max (joinBoundAlts alts) (joinBoundOpt d)
+  | .ret _ | .tcall .. | .trap => 0
+def joinBoundAlts : List Alt → Nat | [] => 0 | .mk _ b :: r => max (joinBoundCode b) (joinBoundAlts r)
+def joinBoundOpt : Option Code → Nat | none => 0 | some c => joinBoundCode c
+end
+
+mutual
 def codeSize : Code → Nat
   | .bind _ _ k => 1 + codeSize k
   | .jp _ _ _ b k => 1 + codeSize b + codeSize k
@@ -578,12 +589,14 @@ def unrollFun (P : Program) (f : FunId) (fd : Fun) : Fun :=
                 match unrollIters f pVars iIdx kTrue guards maxSpecFuel stepBody retArg N 0 initArgs vBase with
                 | none => fd
                 | some (fastCode, v1) =>
-                  let (guarded, v2) := wrapGuards pVars kTrue kFalse fd.body guards fastCode v1
+                  let jSlow := max fd.joins (joinBoundCode fd.body)
+                  let (guarded, v2) := wrapGuards pVars kTrue kFalse (.jmp jSlow []) guards fastCode v1
                   let vZ := v2
                   let newBody :=
-                    .bind vZ (.prim .natBeq [.var pi, .lit (.nat 0)])
-                      (.case vZ [ .mk kTrue guarded, .mk kFalse fd.body ] none)
-                  { fd with body := newBody, vars := v2 + 1 }
+                    .jp jSlow [] false fd.body
+                      (.bind vZ (.prim .natBeq [.var pi, .lit (.nat 0)])
+                        (.case vZ [ .mk kTrue guarded, .mk kFalse (.jmp jSlow []) ] none))
+                  { fd with body := newBody, vars := v2 + 1, joins := jSlow + 1 }
           | _, _, _ => fd
 
 def mapFunsIdx (f : FunId → Fun → Fun) : Nat → Nat → Src.NatMap Fun → Src.NatMap Fun

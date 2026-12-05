@@ -1,6 +1,7 @@
 import IxCC.Own.Plain.Check
 import IxCC.Own.Plain.FirOpt
 import IxCC.Own.Plain.Live
+import IxCC.Fir.ShapeInfer
 
 /-! Focused canonical-transfer controls. Expected action sequences are written
 independently; mutants exercise the safety obligations the later refinement
@@ -1347,6 +1348,7 @@ private def hasCasePrefix : Fir.Code → Bool
 
 private def extractFastPath (kT : Key.CtorKey) : Nat → Fir.Code → Option Fir.Code
   | 0, c => some c
+  | n + 1, .jp _ [] false _ k => extractFastPath kT n k
   | n + 1, .bind x r k =>
     if hasCasePrefix k then extractFastPath kT n k else some (.bind x r k)
   | n + 1, .case _ alts d =>
@@ -1356,7 +1358,7 @@ private def extractFastPath (kT : Key.CtorKey) : Nat → Fir.Code → Option Fir
   | _, c => some c
 
 private def startsWithZeroGuard : Fir.Code → Bool
-  | .bind _ (.prim .natBeq [_, .lit (.nat 0)]) (.case _ _ none) => true
+  | .jp _ [] false _ (.bind _ (.prim .natBeq [_, .lit (.nat 0)]) (.case _ _ none)) => true
   | _ => false
 
 -- (a) Positive control: 4-iteration constant-bound `arrGet` loop unrolls into a straight-line
@@ -1498,6 +1500,98 @@ private def loopTooBigProg : Fir.Program :=
 
 #guard match loopTooBigProg.fun? 0, (LoopUnroll.run loopTooBigProg).fun? 0 with
   | some orig, some after => !startsWithZeroGuard after.body && after.vars == orig.vars
+  | _, _ => false
+
+-- (d) Regression control: a counted loop whose body contains an inner non-recursive `jp j0`
+-- (e.g. a conditional byte-unpack + `arrPush` loop) must NOT duplicate `jp j0` across guard
+-- fallback branches, preserving distinct join IDs and packed `u8` array shape inference under
+-- `FirOpt.run` + `Fir.ShapeInfer.run`.
+mutual
+private def collectJpIds : Fir.Code → List Fir.JoinId
+  | .bind _ _ k => collectJpIds k
+  | .jp j _ _ b k => j :: collectJpIds b ++ collectJpIds k
+  | .case _ alts d => collectJpIdsAlts alts ++ collectJpIdsOpt d
+  | .jmp .. | .ret _ | .tcall .. | .trap => []
+
+private def collectJpIdsAlts : List Fir.Alt → List Fir.JoinId
+  | [] => []
+  | .mk _ b :: rest => collectJpIds b ++ collectJpIdsAlts rest
+
+private def collectJpIdsOpt : Option Fir.Code → List Fir.JoinId
+  | none => []
+  | some c => collectJpIds c
+end
+
+private def allDistinctIds : List Nat → Bool
+  | [] => true
+  | x :: xs => !xs.contains x && allDistinctIds xs
+
+private def loopInnerJpU8Prog : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1008 [], params := [(0, .tobj), (1, .tobj)], vars := 12
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.var 1, .lit (.nat 305)])
+        (.bind 3 (.prim (.arr .empty) [.lit (.nat 0)])
+          (.bind 4 (.call 1 [.var 2, .var 3, .var 0]) (.ret (.var 4))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1009 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 25, joins := 1
+    body :=
+      .bind 3 (.prim .natBlt [.var 2, .lit (.nat 4)])
+        (.case 3
+          [ .mk boolFalseKey (.ret (.var 1))
+          , .mk boolTrueKey
+              (.bind 4 (.prim (.arr .size) [.var 0])
+                (.bind 5 (.prim .natBlt [.var 2, .var 4])
+                  (.jp 0 [6] false
+                    (.bind 7 (.prim (.word .w32 (.convert .w8)) [.var 6])
+                      (.bind 8 (.prim (.arr .push) [.var 1, .var 7])
+                        (.bind 9 (.prim .natAdd [.var 2, .lit (.nat 1)])
+                          (.tcall 1 [.var 0, .var 8, .var 9]))))
+                    (.case 5
+                      [ .mk boolTrueKey
+                          (.bind 10 (.prim (.arr .get) [.var 0, .var 2])
+                            (.jmp 0 [.var 10]))
+                      , .mk boolFalseKey (.jmp 0 [.lit (.nat 0)]) ]
+                      none)))) ]
+          none)
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (LoopUnroll.run loopInnerJpU8Prog).fun? 1 with
+  | some fd1 =>
+    startsWithZeroGuard fd1.body &&
+    allDistinctIds (collectJpIds fd1.body) &&
+    match extractFastPath boolTrueKey 40 fd1.body with
+    | some fast => countCallsTo 1 fast == 0 && countArrOpCode .push fast == 4
+    | none => false
+  | none => false
+
+#guard
+  let optP := FirOpt.run loopInnerJpU8Prog
+  let (cert, ok) := Fir.ShapeInfer.run optP
+  let allJpsDistinct := (optP.funs.toList).all fun (_, fd) => allDistinctIds (collectJpIds fd.body)
+  let retPackedU8 := match (cert.fn 0).ret with
+    | .arr (.word .w8) _ => true
+    | .arr (.natLt b) _ => b ≤ 256
+    | _ => false
+  ok && allJpsDistinct && retPackedU8
+
+-- In-bounds fast path, OOB fallback, and non-zero start fallback all preserve exact `Fir.run` parity.
+#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 6)],
+             Fir.run (FirOpt.run loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 0), .lit (.nat 2)],
+             Fir.run (FirOpt.run loopInnerJpU8Prog) 40 0 [.lit (.nat 0), .lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+#guard match Fir.run loopInnerJpU8Prog 40 0 [.lit (.nat 2), .lit (.nat 6)],
+             Fir.run (FirOpt.run loopInnerJpU8Prog) 40 0 [.lit (.nat 2), .lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
 
 end IxCCTests.Own.Plain.PlainTests

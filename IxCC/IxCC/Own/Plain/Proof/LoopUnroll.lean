@@ -2885,23 +2885,23 @@ private theorem eval_wrapGuards_cases {P : Program} {kT kF : Key.CtorKey}
     (hb : BoolKeysOk P kT kF) {pVars : List Var} {initVals : List Val}
     (hdist : allDistinct pVars = true) (hLenV : initVals.length = pVars.length) :
     ∀ {gs : List ArrGuard} {fastCode slowCode guarded : Code} {nextV nextVOut : Nat}
-      (k : Nat) (ρ₀ ρ : Env),
+      (k : Nat) (ρ₀ ρ : Env) (J : List JEntry),
       wrapGuards pVars kT kF slowCode gs fastCode nextV = (guarded, nextVOut) →
       varBoundList pVars ≤ nextV →
-      varBoundCode slowCode ≤ nextV →
+      (∀ ρ', eval P k ρ' J slowCode = eval P k ρ₀ J slowCode) →
       EnvAgreeBelow nextV ρ₀ ρ →
       (∀ (i : Nat) p v, pVars[i]? = some p → initVals[i]? = some v → ρ₀.get? p = some v) →
       (∀ g ∈ gs, guardArrIdx g < pVars.length ∧ ∀ a o B, g = .offBound a o B → o < pVars.length) →
       nextV ≤ nextVOut ∧
       ((GuardsHoldPrefix gs initVals gs.length ∧
-          ∃ ρ_f, EnvAgreeBelow nextV ρ₀ ρ_f ∧ eval P k ρ [] guarded = eval P k ρ_f [] fastCode) ∨
-       (eval P k ρ [] guarded = eval P k ρ₀ [] slowCode) ∨
+          ∃ ρ_f, EnvAgreeBelow nextV ρ₀ ρ_f ∧ eval P k ρ J guarded = eval P k ρ_f J fastCode) ∨
+       (eval P k ρ J guarded = eval P k ρ₀ J slowCode) ∨
        (∃ m g, m < gs.length ∧ gs[m]? = some g ∧ GuardsHoldPrefix gs initVals m ∧
-          GuardStuckAt g initVals ∧ eval P k ρ [] guarded = .stuck))
-  | [], fastCode, slowCode, guarded, nextV, nextVOut, k, ρ₀, ρ, hw, _, _, hAg, _, _ => by
+          GuardStuckAt g initVals ∧ eval P k ρ J guarded = .stuck))
+  | [], fastCode, slowCode, guarded, nextV, nextVOut, k, ρ₀, ρ, J, hw, _, _, hAg, _, _ => by
     simp only [wrapGuards, Prod.mk.injEq] at hw; obtain ⟨rfl, rfl⟩ := hw
     exact ⟨Nat.le_refl _, Or.inl ⟨fun _ h _ _ => by simp at h, ⟨ρ, hAg, rfl⟩⟩⟩
-  | g :: rest, fastCode, slowCode, guarded, nextV, nextVOut, k, ρ₀, ρ, hw, hBp, hBs, hAg, hInit, hBounds => by
+  | g :: rest, fastCode, slowCode, guarded, nextV, nextVOut, k, ρ₀, ρ, J, hw, hBp, hSlowEq, hAg, hInit, hBounds => by
     simp only [wrapGuards] at hw
     cases hRec : wrapGuards pVars kT kF slowCode rest fastCode nextV with
     | mk inner nextV1 =>
@@ -2909,7 +2909,7 @@ private theorem eval_wrapGuards_cases {P : Program} {kT kF : Key.CtorKey}
       have hRestB : ∀ g' ∈ rest, guardArrIdx g' < pVars.length ∧ ∀ a o B, g' = .offBound a o B → o < pVars.length :=
         fun g' hm => hBounds g' (List.mem_cons_of_mem _ hm)
       have hG0B := hBounds g (List.mem_cons_self ..)
-      have hRecStep := eval_wrapGuards_cases hb hdist hLenV k ρ₀ ρ hRec hBp hBs hAg hInit hRestB
+      have hRecStep := eval_wrapGuards_cases hb hdist hLenV k ρ₀ ρ J hRec hBp hSlowEq hAg hInit hRestB
       have hLe1 : nextV ≤ nextV1 := hRecStep.1
       have hGetInit : ∀ idx, idx < pVars.length → ∃ p v, pVars[idx]? = some p ∧ initVals[idx]? = some v ∧ ρ.get? p = some v := by
         intro idx hlt
@@ -2938,7 +2938,7 @@ private theorem eval_wrapGuards_cases {P : Program} {kT kF : Key.CtorKey}
             rw [evalAlts]; simp only [↓reduceIte]
             have hAg2 : EnvAgreeBelow nextV ρ₀ ((ρ.insert nextV1 (.lit (.nat xs.length))).insert (nextV1 + 1) (.ctor hb.ciT [])) :=
               (hAg.insert_above hLe1 _).insert_above (by omega) _
-            have hSub := eval_wrapGuards_cases hb hdist hLenV k ρ₀ _ hRec hBp hBs hAg2 hInit hRestB
+            have hSub := eval_wrapGuards_cases hb hdist hLenV k ρ₀ _ J hRec hBp hSlowEq hAg2 hInit hRestB
             rcases hSub.2 with ⟨hRestH, ρ_f, hAgf, hEvF⟩ | hSlow | ⟨m, gm, hmLt, hgm, hPre, hStk, hEvS⟩
             · left; refine ⟨fun i hi gi hgi => ?_, ρ_f, hAgf, hEvF⟩
               cases i with
@@ -2960,9 +2960,7 @@ private theorem eval_wrapGuards_cases {P : Program} {kT kF : Key.CtorKey}
             rw [evalAlts]; simp only [hb.hNe, ↓reduceIte]
             rw [evalAlts]; simp only [↓reduceIte]
             right; left
-            have hAg2 : EnvAgreeBelow nextV ρ₀ ((ρ.insert nextV1 (.lit (.nat xs.length))).insert (nextV1 + 1) (.ctor hb.ciF [])) :=
-              (hAg.insert_above hLe1 _).insert_above (by omega) _
-            exact (eval_agree k slowCode ρ₀ _ hBs hAg2).symm
+            exact hSlowEq _
         · have hNonArr : ∀ c xs, c.key = .arr → va ≠ .ctor c xs := fun c xs hck heq => hArr ⟨c, xs, hck, heq⟩
           rw [evalPrim_arrSize_nonArr P va hNonArr]; dsimp only
           right; right
@@ -3012,7 +3010,7 @@ private theorem eval_wrapGuards_cases {P : Program} {kT kF : Key.CtorKey}
                     ((((ρ.insert nextV1 (.lit (.nat xs.length))).insert (nextV1 + 1) (.ctor hb.ciT [])).insert (nextV1 + 2)
                       (.lit (.nat (xs.length - B)))).insert (nextV1 + 3) (.ctor hb.ciT [])) :=
                   (((hAg.insert_above hLe1 _).insert_above (by omega) _).insert_above (by omega) _).insert_above (by omega) _
-                have hSub := eval_wrapGuards_cases hb hdist hLenV k ρ₀ _ hRec hBp hBs hAg4 hInit hRestB
+                have hSub := eval_wrapGuards_cases hb hdist hLenV k ρ₀ _ J hRec hBp hSlowEq hAg4 hInit hRestB
                 rcases hSub.2 with ⟨hRestH, ρ_f, hAgf, hEvF⟩ | hSlow | ⟨m', gm, hmLt, hgm, hPre, hStk, hEvS⟩
                 · left; refine ⟨fun i hi gi hgi => ?_, ρ_f, hAgf, hEvF⟩
                   cases i with
@@ -3034,11 +3032,7 @@ private theorem eval_wrapGuards_cases {P : Program} {kT kF : Key.CtorKey}
                 rw [evalAlts]; simp only [hb.hNe, ↓reduceIte]
                 rw [evalAlts]; simp only [↓reduceIte]
                 right; left
-                have hAg4 : EnvAgreeBelow nextV ρ₀
-                    ((((ρ.insert nextV1 (.lit (.nat xs.length))).insert (nextV1 + 1) (.ctor hb.ciT [])).insert (nextV1 + 2)
-                      (.lit (.nat (xs.length - B)))).insert (nextV1 + 3) (.ctor hb.ciF [])) :=
-                  (((hAg.insert_above hLe1 _).insert_above (by omega) _).insert_above (by omega) _).insert_above (by omega) _
-                exact (eval_agree k slowCode ρ₀ _ hBs hAg4).symm
+                exact hSlowEq _
             · have hNonNat : ∀ n, vo ≠ .lit (.nat n) := fun n heq => hNat ⟨n, heq⟩
               rw [evalPrim_natBin_nonNat P rfl (Or.inl hNonNat)]
               right; right
@@ -3050,9 +3044,7 @@ private theorem eval_wrapGuards_cases {P : Program} {kT kF : Key.CtorKey}
             rw [evalAlts]; simp only [hb.hNe, ↓reduceIte]
             rw [evalAlts]; simp only [↓reduceIte]
             right; left
-            have hAg2 : EnvAgreeBelow nextV ρ₀ ((ρ.insert nextV1 (.lit (.nat xs.length))).insert (nextV1 + 1) (.ctor hb.ciF [])) :=
-              (hAg.insert_above hLe1 _).insert_above (by omega) _
-            exact (eval_agree k slowCode ρ₀ _ hBs hAg2).symm
+            exact hSlowEq _
         · have hNonArr : ∀ c xs, c.key = .arr → va ≠ .ctor c xs := fun c xs hck heq => hArr ⟨c, xs, hck, heq⟩
           rw [evalPrim_arrSize_nonArr P va hNonArr]; dsimp only
           right; right
@@ -3103,16 +3095,16 @@ private theorem wrapGuards_nextV_le {pVars : List Var} {kT kF : Key.CtorKey} {sc
 
 private theorem unrollIters_eval_run {P : Program} {f : FunId} {pVars : List Var} {iIdx : Nat}
     {kT : Key.CtorKey} {guards : List ArrGuard} {sf : Nat} {stepBody : Code} {retArg : Arg} (kTgt : Nat) :
-    ∀ {r0 it0 nv0 nvOut0 : Nat} {ca0 : List Arg} {fc0 : Code} (ρ : Env),
+    ∀ {r0 it0 nv0 nvOut0 : Nat} {ca0 : List Arg} {fc0 : Code} (ρ : Env) (J : List JEntry),
       unrollIters f pVars iIdx kT guards sf stepBody retArg r0 it0 ca0 nv0 = some (fc0, nvOut0) →
-      eval (run P) kTgt ρ [] fc0 = eval P kTgt ρ [] fc0
-  | 0, _, nv0, nvOut0, ca0, _, ρ, hu => by
+      eval (run P) kTgt ρ J fc0 = eval P kTgt ρ [] fc0
+  | 0, _, nv0, nvOut0, ca0, _, ρ, J, hu => by
     unfold unrollIters at hu; dsimp only at hu
     split at hu
     · simp only [Option.some.injEq, Prod.mk.injEq] at hu
       rw [← hu.1]; simp only [eval]
     · cases hu
-  | r1 + 1, it0, nv0, nvOut0, ca0, _, ρ, hu => by
+  | r1 + 1, it0, nv0, nvOut0, ca0, _, ρ, J, hu => by
     unfold unrollIters at hu; dsimp only at hu
     split at hu
     · cases hu
@@ -3127,9 +3119,9 @@ private theorem unrollIters_eval_run {P : Program} {f : FunId} {pVars : List Var
           have hnc0 := (specStep_no_call hs0 (fun _ h => nomatch h)).1
           have hWrapEq : ∀ (bs : List (Var × Rhs)) (ρ' : Env),
               (∀ xr ∈ bs, ∀ g as, xr.2 ≠ .call g as) →
-              eval (run P) kTgt ρ' [] (wrapBinds bs tc0) = eval P kTgt ρ' [] (wrapBinds bs tc0) := by
+              eval (run P) kTgt ρ' J (wrapBinds bs tc0) = eval P kTgt ρ' [] (wrapBinds bs tc0) := by
             intro bs; induction bs with
-            | nil => intro ρ' _; exact unrollIters_eval_run kTgt ρ' ht0
+            | nil => intro ρ' _; exact unrollIters_eval_run kTgt ρ' J ht0
             | cons xr rbs ihb =>
               obtain ⟨x0, r0'⟩ := xr; intro ρ' hncb
               simp only [wrapBinds]
@@ -3211,15 +3203,14 @@ private theorem eval_unrollFun_body {P : Program} {fid : FunId} {fd : Fun} {vs :
                       | none => left; rfl
                       | some pU =>
                         obtain ⟨fastCode, v1⟩ := pU
-                        cases hWG : wrapGuards pVars kT kF fd.body guards fastCode v1 with
+                        let jSlow := max fd.joins (joinBoundCode fd.body)
+                        cases hWG : wrapGuards pVars kT kF (.jmp jSlow []) guards fastCode v1 with
                                             | mk guarded v2 =>
                                               dsimp only
-                                              rw [show wrapGuards (fd.params.map (·.1)) kT kF fd.body (proposeGuards (fd.params.map (·.1)) iIdx N stepBody) fastCode v1 = (guarded, v2) from hWG]
+                                              rw [show wrapGuards (fd.params.map (·.1)) kT kF (.jmp jSlow []) (proposeGuards (fd.params.map (·.1)) iIdx N stepBody) fastCode v1 = (guarded, v2) from hWG]
                                               dsimp only
                                               have hVBaseP : varBoundList pVars ≤ vBase :=
                                                 Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _)
-                                              have hVBaseB : varBoundCode fd.body ≤ vBase :=
-                                                Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_right _ _)
                                               have hInitArgsSpec : initArgs.length = pVars.length ∧ varBoundArgs initArgs ≤ vBase := by
                                                 have hL : initArgs.length = pVars.length := by simp [initArgs]
                                                 have hBnd : varBoundArgs initArgs ≤ vBase := by
@@ -3250,6 +3241,18 @@ private theorem eval_unrollFun_body {P : Program} {fid : FunId} {fd : Fun} {vs :
                                               rcases hPiVal with ⟨vPi, hvPi⟩
                                               have hPiρ : ρ₀.get? pi = some vPi :=
                                                 bindAll_get?_of_distinct hdist hLenP hPi hvPi
+                                              -- Unfold outer non-recursive `.jp jSlow [] false fd.body (...)`
+                                              rw [eval]
+                                              let J₁ : List JEntry := [{ id := jSlow, charged := false, env := ρ₀, params := [], body := fd.body, isRec := false }]
+                                              have hJmpSlow : ∀ ρ', eval (run P) kTgt ρ' J₁ (.jmp jSlow []) = eval (run P) kTgt ρ₀ [] fd.body := by
+                                                intro ρ'
+                                                rw [eval]; simp only [evalArgs]
+                                                cases hl : lookupJ jSlow J₁ with
+                                                | none => simp [J₁, lookupJ] at hl
+                                                | some p =>
+                                                  simp only [J₁, lookupJ, ↓reduceIte, Option.some.injEq] at hl
+                                                  subst hl
+                                                  simp [bindAll, JEntry.after]
                                               -- Evaluate outermost `natBeq pi 0`
                                               rw [eval_bind_nonCall (by intro _ _ h; cases h)]
                                               rw [evalRhs_run]
@@ -3271,8 +3274,9 @@ private theorem eval_unrollFun_body {P : Program} {fid : FunId} {fd : Fun} {vs :
                                                     obtain ⟨gi, hgi⟩ := List.mem_iff_getElem?.mp hm
                                                     exact ⟨(hGs.1 gi g hgi).1, fun a o B heq => ((hGs.1 gi g hgi).2.2 a o B heq).1⟩
                                                   have hWG0 := eval_wrapGuards_cases (P := run P) (pVars := pVars) (initVals := vs)
-                                                    hb.run hdist hLenP kTgt ρ₀ (ρ₀.insert v2 (.ctor hb.ciT [])) hWG
-                                                    (Nat.le_trans hVBaseP hVBaseLeV1) (Nat.le_trans hVBaseB hVBaseLeV1)
+                                                    hb.run hdist hLenP kTgt ρ₀ (ρ₀.insert v2 (.ctor hb.ciT [])) J₁ hWG
+                                                    (Nat.le_trans hVBaseP hVBaseLeV1)
+                                                    (fun ρ' => by rw [hJmpSlow ρ', hJmpSlow ρ₀])
                                                     ((EnvAgreeBelow.refl v1 ρ₀).insert_above hV1LeV2 _)
                                                     (fun i p v hp hv => bindAll_get?_of_distinct hdist hLenP hp hv) hBoundsG
                                                   rcases hWG0.2 with ⟨hAllG, ρ_f, hAgf, hEvFast⟩ | hSlow | ⟨m, gm, hmLt, hgm, hPreG, hStkG, hEvStuck⟩
@@ -3317,9 +3321,9 @@ private theorem eval_unrollFun_body {P : Program} {fid : FunId} {fd : Fun} {vs :
                                                       (Nat.zero_add N) hUnr hInitArgsSpec.1 hInitArgsSpec.2 hEvInitArgs hvPi
                                                       (fun i hi g hg => hAllG i hi g hg)
                                                       (fun _ _ _ _ _ => rfl)
-                                                    rw [hEvFast, unrollIters_eval_run kTgt ρ_f hUnr, ← hFast.2.1]
+                                                    rw [hEvFast, unrollIters_eval_run kTgt ρ_f J₁ hUnr, ← hFast.2.1]
                                                     exact ⟨rfl, hFast.2.1.symm ▸ hFast.2.2⟩
-                                                  · left; exact hSlow
+                                                  · left; rw [hSlow, hJmpSlow]
                                                   · right; right
                                                     refine ⟨hEvStuck, fun kS => ?_⟩
                                                     have hNpos : ∃ N', N = N' + 1 := ⟨N - 1, by omega⟩
@@ -3357,10 +3361,7 @@ private theorem eval_unrollFun_body {P : Program} {fid : FunId} {fd : Fun} {vs :
                                                   rw [evalAlts]; simp only [hb.hNe, ↓reduceIte]
                                                   rw [evalAlts]; simp only [↓reduceIte]
                                                   left
-                                                  have hVBaseLeV1 : vBase ≤ v1 := unrollIters_nextV_le hUnr
-                                                  have hV1LeV2 : v1 ≤ v2 := wrapGuards_nextV_le hWG
-                                                  exact (eval_agree kTgt fd.body ρ₀ (ρ₀.insert v2 (.ctor hb.ciF []))
-                                                    hVBaseB ((EnvAgreeBelow.refl vBase ρ₀).insert_above (Nat.le_trans hVBaseLeV1 hV1LeV2) _)).symm
+                                                  exact hJmpSlow _
                                               · have hNonNat : ∀ n, vPi ≠ .lit (.nat n) := fun n heq => hPiNat ⟨n, heq⟩
                                                 rw [evalPrim_natBin_nonNat P (p := .natBeq) rfl (Or.inl hNonNat)]
                                                 right; right
