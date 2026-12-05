@@ -8,7 +8,7 @@ Schematic Lean model of flat degree-2 Plonkish circuits and sharded Multi-STARK 
 inspired by — **not** a formalization of — `multi_stark::plonkish::Circuit<F>` and the
 hand-written Rust compression pipeline (`crates/proof-compression/src/pipeline/lowering.rs`,
 the circuits behind the 0.6 `recursive-vk.bin`). That Rust code was removed (`ab8827bcc0`,
-owner decision 2026-12-04), so this model describes no shipped code; it stays because the
+2026-12-04), so this model describes no shipped code; it stays because the
 pairing-endpoint chain statements (legacy demonstrations) import it. Contents:
 1. Core Plonkish IR types (`Wire`, `Gate`, `TableSpec`, `LookupConstraint`,
    `Blake3Constraint`, `Circuit`) and satisfaction predicate `Satisfies`.

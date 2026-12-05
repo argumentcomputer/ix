@@ -155,7 +155,7 @@
   ],
   "installed_srs_count": {
     "path": "/tmp/ix.aiur-compression-stages/target/compress-wrap/params/bn254-ignition-main-197/srs.bin",
-    "resolved_path": "/home/sam/repos/ix.ci-merge-tests/target/aiur-compression-stages-run/params/bn254-ignition-main-197/srs.bin",
+    "resolved_path": "target/aiur-compression-stages-run/params/bn254-ignition-main-197/srs.bin",
     "g1_powers_in_header": 67108864,
     "file_bytes": 4295001412,
     "write_raw_to_length_matches": true,

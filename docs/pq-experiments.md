@@ -59,7 +59,7 @@ A critical requirement of CMS19 / DFMS22 QROM Fiat–Shamir lifting is clean rou
    - **Why this wins:** On 64-byte `BLAKE2b-512`, a single counter squeeze yields $8 \times \texttt{u64}$ — enough for an entire $\mathbb{F}_{p^5}$ element ($5 \times \texttt{u64}$) in **1 compression call** (zero multi-squeeze chaining!), keeps $O(1)$ incremental hashing in Aiur, makes every absorb and squeeze call domain- and round-disjoint by construction, and matches CMS19's exact BCS state-chaining model.
 
 ### 2.3 `FriSecurity.lean` `--pq` Upgrade Verification
-Updated [Ix/Aiur/FriSecurity.lean](file:///home/arthur/ix/Ix/Aiur/FriSecurity.lean) and [Scripts/FriSecurity.lean](file:///home/arthur/ix/Scripts/FriSecurity.lean) with `--pq`, `--hash-state-bits`, `--stage1-pinning`, `--qrom-c1`, `--qrom-c2`, `--max-depth-bits`, and `--pq-self-test`:
+Updated [Ix/Aiur/FriSecurity.lean](../Ix/Aiur/FriSecurity.lean) and [Scripts/FriSecurity.lean](../Scripts/FriSecurity.lean) with `--pq`, `--hash-state-bits`, `--stage1-pinning`, `--qrom-c1`, `--qrom-c2`, `--max-depth-bits`, and `--pq-self-test`:
 ```bash
 lake build Ix.Aiur.FriSecurity
 lake env lean --run Scripts/FriSecurity.lean --pq-self-test
@@ -126,8 +126,8 @@ Prototype built in scratch copy of `CertiFRI` `7712efe9ea` (`ExtVal5 = BinomialE
 
 Command executed:
 ```bash
-MULTI_STARK_PHASE_TIMERS=1 /home/arthur/ix/target/release/pq-bench
-MULTI_STARK_PHASE_TIMERS=1 /home/arthur/ix/target/release/pq-bench --ixvm-only
+MULTI_STARK_PHASE_TIMERS=1 target/release/pq-bench
+MULTI_STARK_PHASE_TIMERS=1 target/release/pq-bench --ixvm-only
 ```
 
 ### 4.1 E3a: Standalone CPU Merkle Tree Build (32 Goldilocks cols = 256B/row)

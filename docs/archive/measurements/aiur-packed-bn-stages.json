@@ -8,7 +8,7 @@
  "grouping_policy": "target/commitment-reuse/agent4/p6.policy.json with CompressBN::step_v1 replaced by CompressBNPacked::{step_v1,predecessor} and KzgPackedVerifier::verify in KzgGroup_reuse (target/packed-bn-stages/p6-packed.policy.json)",
  "setup": {
   "class": "ignition",
-  "srs": "/home/sam/repos/ix.ci-merge-tests/target/aiur-compression-stages-run/params/bn254-ignition-main-197/srs.bin (2^26 powers, SHA-256 06db33d8aa83291237aec6b8fa74752d3d4a516db0bb1221f4a554e8f8510a93)",
+  "srs": "target/aiur-compression-stages-run/params/bn254-ignition-main-197/srs.bin (2^26 powers, SHA-256 06db33d8aa83291237aec6b8fa74752d3d4a516db0bb1221f4a554e8f8510a93)",
   "loader": "SetupConfig::from_env -> for_stage -> gnark::load, anchors checked against the released Ignition parameters",
   "capacity": {
    "log_cap": 26,

@@ -31,7 +31,9 @@ The script also checks that the 4.35.0 certificate variant is still
 `Certs.lean` under the substitution `certificateVariant` describes, so the two
 cannot drift apart.
 Lean 4.29 omits the final `String.back` certificate section and its three
-export roots; all other role and certificate roots remain requested.
+export roots; Lean 4.36.0 omits the five removed compiler-trust roles
+(`Lean.trustCompiler`, `Lean.reduceBool`, `Lean.reduceNat`, `Lean.ofReduceBool`,
+`Lean.ofReduceNat`); all other role and certificate roots remain requested.
 -/
 
 /-- A fixture toolchain: its release version, the `lean4export` commit that
@@ -43,6 +45,7 @@ structure Toolchain where
   exporterCommit : String
   certificates : System.FilePath := "IxCK/Kernel/PinGen/Certs.lean"
   omitStringBack : Bool := false
+  omitCompilerTrust : Bool := false
 
 def fixtureDir : System.FilePath := "Tests/Fixtures/toolchains"
 
@@ -57,7 +60,13 @@ def toolchains : List Toolchain := [
   -- `Decidable` became a structure: the certificate proofs case on it differently.
   { version := "4.35.0", exporterTag := "v4.35.0"
     exporterCommit := "5a9a355dc6c5fd82b69058d433e2ae2e8dfbf8fe"
-    certificates := fixtureDir / "Certs-4.35.0.lean" }]
+    certificates := fixtureDir / "Certs-4.35.0.lean" },
+  -- Lean 4.36.0 removed the five `Lean.trustCompiler` / `reduce{Bool,Nat}` / `ofReduce{Bool,Nat}`
+  -- constants from `Init`; all other roles and the 4.35.0 certificate variant remain intact.
+  { version := "4.36.0", exporterTag := "v4.36.0-rc1"
+    exporterCommit := "df81913eee5519d5a88ae5b0fd701b5298cc29ab"
+    certificates := fixtureDir / "Certs-4.35.0.lean"
+    omitCompilerTrust := true }]
 
 /-- The roles' constants (`Ix.Kernel.Role.all`). -/
 def roleNames : List String :=
@@ -105,12 +114,19 @@ def literalFactNames : List String :=
 def roots : List String := roleNames ++ certificateNames ++ libraryNames ++ literalFactNames
 
 /-- Lean 4.29 keeps `String.back` unbound: its implementation needs different
-certificate proofs. The other roles and their certificates remain requested. -/
+certificate proofs. Lean 4.36.0 removed the five compiler-trust roles from
+`Init` (`Lean.trustCompiler`, `Lean.reduceBool`, `Lean.reduceNat`,
+`Lean.ofReduceBool`, `Lean.ofReduceNat`). All other roles and certificates
+remain requested. -/
 def rootsFor (t : Toolchain) : List String :=
-  if t.omitStringBack then roots.filter fun name =>
-    !["String.back", "Ix.Kernel.PinGen.stringBackOneCert",
-      "Ix.Kernel.PinGen.stringBackConsCert"].contains name
-  else roots
+  let r := if t.omitStringBack then roots.filter fun name =>
+      !["String.back", "Ix.Kernel.PinGen.stringBackOneCert",
+        "Ix.Kernel.PinGen.stringBackConsCert"].contains name
+    else roots
+  if t.omitCompilerTrust then r.filter fun name =>
+    !["Lean.trustCompiler", "Lean.reduceBool", "Lean.reduceNat",
+      "Lean.ofReduceBool", "Lean.ofReduceNat"].contains name
+  else r
 
 /-- Omit exactly the final helper and two `String.back` certificates for the
 older toolchain. Refuse a changed source layout instead of dropping other

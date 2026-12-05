@@ -1,7 +1,7 @@
 {
   "format": "ix-ignition-prefix-extension-v1",
   "date_utc": "2026-11-13",
-  "source": "/home/sam/repos/ix.ci-merge-tests/target/aiur-compression-stages-run/params/bn254-ignition-main-197/srs.bin",
+  "source": "target/aiur-compression-stages-run/params/bn254-ignition-main-197/srs.bin",
   "source_sha256": "06db33d8aa83291237aec6b8fa74752d3d4a516db0bb1221f4a554e8f8510a93",
   "source_powers": 67108864,
   "output": "/tmp/ix.aiur-compression-stages/target/ignition-n-plus-three/srs.bin",

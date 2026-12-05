@@ -3,8 +3,8 @@
  "date_utc": "2026-11-14",
  "scope": "Existing aggregate root -> packed CompressGL (SHPLONK) -> 5x CompressBNPacked::chain_v1, CUDA, Ignition 2^26 prefix. Native verification per stage; no terminal/PLONK.",
  "command": "IX_KZG_SRS=<ignition srs.bin> IX_KZG_CUDA_SRS_CACHE=1 LD_PRELOAD=libcuda.so.1 LD_LIBRARY_PATH=<multi-stark cuda out> target/cuda/release/examples/compress_gl_packed_chain target/compress-gl/compress-gl.ixa target/compress-wrap/init-raw-root 55f0b8b0... target/packed-bn-stages/gl-chain/chain.ixa 26 5 target/e2e-packed/init --lookup-budget 4 --quotient-degree 4 --streaming --gl-shards 2 --shards 2 --shard-profile target/packed-bn-stages/i3-shard2/stage-3/report.json",
- "worktree": "/home/sam/repos/ix.aiur-compression-active (HEAD 4e27c5fcd + uncommitted WIP); binary up to date (cargo build: no recompilation)",
- "srs": "/home/sam/repos/ix.ci-merge-tests/target/aiur-compression-stages-run/params/bn254-ignition-main-197/srs.bin (4,295,001,412 B)",
+ "worktree": "ix.aiur-compression-active (HEAD 4e27c5fcd + uncommitted WIP); binary up to date (cargo build: no recompilation)",
+ "srs": "target/aiur-compression-stages-run/params/bn254-ignition-main-197/srs.bin (4,295,001,412 B)",
  "artifacts": {
   "compress_gl": {
    "path": "target/compress-gl/compress-gl.ixa",
@@ -71,7 +71,7 @@
  },
  "roots": {
   "init": {
-   "dir": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root",
+   "dir": "target/compress-wrap/init-raw-root",
    "format": "ix-raw-root-export-v1 (export_root extract)",
    "aggr_artifact_blake3": "7d687ca0a7815bb5c4a68b94276fe797bb3a9f909b2da795267ac8ec9184c4d1",
    "ixvm_artifact_blake3": "5bce5f797cd03bf76f6e70404f046baf7ecb90f7b9a76995b6ee8c62d31a1b08",
@@ -97,12 +97,12 @@
     "target/ of ix.aiur-compression-active, ix.aiur-compression-stages, ix.ci-merge-tests, ix and other ix.* worktrees",
     "~/.ix/cache (aggregate: 3 Init-era entries, 15-22 MB, Nov 12)",
     "/opt/dlami/nvme/ixbench{,-cimt} (Init/InitStd/nat only)",
-    "/home/sam/nvme-save"
+    "<home>/nvme-save"
    ],
    "closest": "Mathlib root 67965d94... proven 2026-11-05 at rev fadec3d64 (nvme-save/results/pr678-int/mathlib-stack): 2:04:27 wall, 205.1 GB peak RSS (MemoryMax 235G), verify 4:44; its proof cache was not kept and it predates the current aggr artifact. Hand-written compress of that root: 297 s, 160.7 GB peak RSS.",
    "inputs_available": {
-    "ixe": "/home/sam/nvme-save/inputs/mathlib/mathlib.ixe (2,349,530,307 B, compiled 2026-11-04, 783,115 constants)",
-    "ixes": "/home/sam/nvme-save/inputs/mathlib/mathlib-230.ixes (38,867,866 B)"
+    "ixe": "<nvme-data>/inputs/mathlib/mathlib.ixe (2,349,530,307 B, compiled 2026-11-04, 783,115 constants)",
+    "ixes": "<nvme-data>/inputs/mathlib/mathlib-230.ixes (38,867,866 B)"
    },
    "to_produce": [
     "(if the Ixon format changed since 2026-11-04) recompile: ix compile Benchmarks/Compile/CompileMathlib.lean (~9 min, 66 GB RSS) and ix shard --max-ram 230",

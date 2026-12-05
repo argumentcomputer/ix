@@ -49,7 +49,7 @@
       "command": [
         "target/release/examples/aiur_terminal_profile",
         "target/terminal-gadget/compress-final-accumulator.ixa",
-        "/home/sam/repos/ix.aiur-compression-stages/target/full-terminal-plonk/gadget-compiled",
+        "target/full-terminal-plonk/gadget-compiled",
         "--compile-plonk"
       ],
       "exit_code": 0,

@@ -1,7 +1,7 @@
 # Proving on GPUs: multi-GPU scheduling, device traces, and how to benchmark them
 
 Everything in this document builds on prover-level trace sharding
-([aiur-trace-sharding.md](aiur-trace-sharding.md)): one execution of a
+([archive/aiur-trace-sharding.md](archive/aiur-trace-sharding.md)): one execution of a
 claim is proven as a batch of trace shards that each fit a device, and the
 aggregation tree joins the claims' proofs into one root. This document
 covers what the CUDA build adds: proving several claims at once on several
@@ -271,7 +271,7 @@ gives the commands.
 
 | Variable or flag | Meaning |
 |---|---|
-| `AIUR_TRACE_SHARD_MAX_CELLS` | Committed cells per trace shard the planner cuts to on CUDA, default `1500000000`. That fits a 96 GB device at `log_blowup = 2`; the sizing rule is §7.1 of the trace-sharding document. |
+| `AIUR_TRACE_SHARD_MAX_CELLS` | Committed cells per trace shard the planner cuts to on CUDA, default `2000000000` (`2.0e9`, `planning.rs:23`, `lanes.rs:1495`), validated at ~84.4 GiB peak on a 96 GiB Blackwell device at `log_blowup = 2`. Set `1500000000` (`1.5e9`) for conservative 96 GiB headroom, or `600000000`–`750000000` on 48 GiB devices (see [hardware.md](hardware.md)). |
 | `--shard-rows N` | Maximum rows per circuit per trace shard (power of two). The default 0 lets the planner choose the largest shards that fit. Small caps multiply recursive verification work. |
 | `AIUR_GPU_TRACE` | Main-trace population (§4). |
 | `AIUR_TRACE_ONLY_LOOKUPS=0` | Host lookup buffers instead of device-derived lookups. |
@@ -284,8 +284,8 @@ gives the commands.
 
 Every proof uses the production Protocol `v6` (`Fp^3`) STARK parameters: `log_blowup` 2, 128 FRI
 queries and 20-bit query proof of work (`Parameters::DEFAULT` in
-`crates/aiur/src/trace/stark.rs`), which meet the enforced 128-bit Johnson security floor
-([stark-parameters.md](stark-parameters.md)). The aggregate cache key includes
+`crates/aiur/src/trace/stark.rs`), which meet the enforced Protocol `v6` security floor
+([security.md](security.md), [stark-parameters.md](stark-parameters.md)). The aggregate cache key includes
 them, so a parameter change never reuses a cached proof.
 
 ## 6. Benchmarking a multi-GPU run
@@ -296,9 +296,10 @@ provenance, samples the devices, runs the one command under the cap, and
 keeps the exit status.
 
 Set `RUNS_DIR` to fast local storage for this script's outputs and proof cache.
-For subsequent KZG compression, see
-[the compression guide](../crates/proof-compression/README.md#proving-and-verification)
-for output and cache placement. `RUNS_DIR` does not configure KZG cache paths.
+For subsequent transparent Endpoint 1 STARK shrinking, use `ix compress --stark`
+or `--stark-zk` (see [quickstart.md](quickstart.md)); legacy KZG/PLONK compression
+is unsupported in production ([legacy-pairing.md](legacy-pairing.md)). `RUNS_DIR`
+does not configure legacy KZG cache paths.
 
 ```sh
 #!/bin/bash
