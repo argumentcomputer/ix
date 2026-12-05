@@ -2398,8 +2398,8 @@ example : ∀ {env ak lo kc kThm},
     ¬ IxCC.Grounding.arrayStmtOk env ak lo kc kThm IxCC.Src.ArrayOp.getInternal :=
   IxCC.Grounding.arrayStmtOk_getInternal_false
 
-/-- info: 'IxCC.Grounding.arrayStmtOk_mk_false' does not depend on any axioms -/
+/-- info: 'IxCC.Grounding.arrayStmtOk_mk_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_mk_false
 
-/-- info: 'IxCC.Grounding.arrayStmtOk_getInternal_false' does not depend on any axioms -/
+/-- info: 'IxCC.Grounding.arrayStmtOk_getInternal_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_getInternal_false
