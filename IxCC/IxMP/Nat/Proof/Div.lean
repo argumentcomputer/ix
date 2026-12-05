@@ -1,5 +1,6 @@
 import IxMP.Nat.Div
 import IxMP.Nat.Proof.DivSmall
+import IxMP.Nat.Proof.Div22
 import IxMP.Mpn.Proof.DivN
 
 /-!
@@ -14,7 +15,10 @@ working array holds `Q` above `R` with `Q (B P) + R = A P` and `R < B P`, so `Q 
 `R / P < B` (`div_scaled`). The steps: the shifted divisor has `b.size` limbs (its carry limb is `0`)
 with top limb `v ≥ 2^63`, built in the code by word operations from `b`'s top two limbs
 (`limbAt_lshiftPush`); the shifted numerator's top `b.size` limbs are below the shifted divisor;
-`IxMP.Mpn.divLoop_post` does the rest.
+`IxMP.Mpn.divLoop_post` does the rest (`divN_ok`).
+
+Two limbs by two limbs (`toNat_div22`, `toNat_mod22`): whatever the estimate, an accepted check gives
+`q y + r = x` with `r < y` (`IxMP.Nat.Proof.Div22`), and a refused one runs the long division.
 -/
 
 set_option autoImplicit false
@@ -266,6 +270,163 @@ theorem toNat_zeroOf (a : Array UInt64) :
     List.drop_of_length_le (by rw [Array.length_toList]; omega), List.append_nil]
   rfl
 
+/-- **The long division** (`divLimbsN`, `modLimbsN`) is Lean's division with remainder, for
+`2 ≤ y.limbs.size ≤ x.limbs.size`. -/
+theorem divN_ok (x y : Natural) (hy2 : 2 ≤ y.limbs.size) (hab : y.limbs.size ≤ x.limbs.size) :
+    DivModOk x.toNat y.toNat (ofLimbs (divLimbsN x.limbs y.limbs)).toNat
+      (ofLimbs (modLimbsN x.limbs y.limbs)).toNat := by
+  have hyge := le_natOfLimbs_of_canonical y.limbs y.canonical (by omega)
+  have hypos : 0 < y.toNat := by
+    have : 0 < (2 ^ 64) ^ (y.limbs.size - 1) := Nat.pow_pos (by decide)
+    unfold toNat
+    omega
+  obtain ⟨hsz, hval, hrem⟩ := divModCore_spec x.limbs y.limbs hy2 hab y.canonical
+  have hP : 0 < 2 ^ (IxMP.Word.clz (limbAt y.limbs (y.limbs.size - 1))).toNat :=
+    Nat.pow_pos (by decide)
+  obtain ⟨e1, e2⟩ := div_scaled _ _ _ _ _ hP hval hrem
+  right
+  refine ⟨hypos, ?_, ?_⟩
+  · rw [toNat_ofLimbs, toNat_ofLimbs, natOfLimbs_divLimbsN,
+      natOfLimbs_modLimbsN x.limbs y.limbs hy2 hab y.canonical, hsz]
+    exact e1
+  · rw [toNat_ofLimbs, natOfLimbs_modLimbsN x.limbs y.limbs hy2 hab y.canonical]
+    exact e2
+
+/-! ## Two limbs by two limbs -/
+
+/-- The value of a two-limb natural. -/
+theorem toNat_limbs2 (x : Natural) (h : x.limbs.size = 2) :
+    x.toNat = (x.limbs[0]'(by omega)).toNat + 2 ^ 64 * (x.limbs[1]'(by omega)).toNat := by
+  unfold toNat
+  rw [natOfLimbs_size2 x.limbs h, limbAt_of_lt (show 0 < x.limbs.size by omega),
+    limbAt_of_lt (show 1 < x.limbs.size by omega)]
+
+theorem toNat_push2 (u v : UInt64) :
+    (ofLimbs (((Array.emptyWithCapacity 2).push u).push v)).toNat = u.toNat + 2 ^ 64 * v.toNat := by
+  rw [toNat_ofLimbs, toList_push2, natOfLimbs_cons, natOfLimbs_cons, natOfLimbs_nil, Nat.mul_zero,
+    Nat.add_zero]
+
+/-- **`div22` is `x / y`** for `2 ≤ y.limbs.size ≤ x.limbs.size` (the check accepts or the long
+division runs). -/
+theorem toNat_div22 (x y : Natural) (hy2 : 2 ≤ y.limbs.size) (hab : y.limbs.size ≤ x.limbs.size) :
+    (div22 x y).toNat = x.toNat / y.toNat := by
+  have hN := (divModOk_iff.mp (divN_ok x y hy2 hab)).1
+  unfold div22
+  by_cases hx : x.limbs.size = 2
+  · have hy : y.limbs.size = 2 := by omega
+    rw [dite_eq_left hx, dite_eq_left hy]
+    have ex := toNat_limbs2 x hx
+    have ey := toNat_limbs2 y hy
+    dsimp only
+    generalize x.limbs[1]'(by omega) = x1 at ex ⊢
+    generalize x.limbs[0]'(by omega) = x0 at ex ⊢
+    generalize y.limbs[1]'(by omega) = y1 at ey ⊢
+    generalize y.limbs[0]'(by omega) = y0 at ey ⊢
+    generalize est22 x1 x0 y1 y0 = q
+    generalize hp0 : IxMP.Word.mulWideLo q y0 = p0
+    generalize hc0 : IxMP.Word.mulWideHi q y0 = c0
+    generalize hm1 : IxMP.Word.mulWideLo q y1 = m1
+    generalize hp2 : IxMP.Word.mulWideHi q y1 = p2
+    generalize hp1 : IxMP.Word.addCarryLo m1 c0 0 = p1
+    generalize hk : IxMP.Word.addCarryOut m1 c0 0 = k
+    generalize hr0 : IxMP.Word.subBorrowLo x0 p0 0 = r0
+    generalize hb0 : IxMP.Word.subBorrowOut x0 p0 0 = b0
+    generalize hr1 : IxMP.Word.subBorrowLo x1 p1 b0 = r1
+    generalize hb1 : IxMP.Word.subBorrowOut x1 p1 b0 = b1
+    have e := check22 hp0 hc0 hm1 hp2 hp1 hk hr0 hb0 hr1 hb1
+    rw [← ex, ← ey] at e
+    have hR : r0.toNat + 2 ^ 64 * r1.toNat < 2 ^ 128 := by
+      have := UInt64.toNat_lt r0
+      have := UInt64.toNat_lt r1
+      omega
+    generalize p2 + k + b1 = o at e ⊢
+    by_cases h0 : o = 0
+    · rw [ite_eq_left h0]
+      by_cases hl : IxMP.Word.subBorrowOut r1 y1 (IxMP.Word.subBorrowOut r0 y0 0) = 1
+      · rw [ite_eq_left hl, toNat_push1]
+        have hlt := lt22 hl
+        rw [← ey] at hlt
+        rw [h0, UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero] at e
+        exact (divMod_of_check _ _ _ _ e hlt).1
+      · rw [ite_eq_right hl]
+        exact hN
+    · rw [ite_eq_right h0]
+      by_cases h1 : o = 1
+      · rw [ite_eq_left h1]
+        by_cases hkc : IxMP.Word.addCarryOut r1 y1 (IxMP.Word.addCarryOut r0 y0 0) = 1
+        · rw [ite_eq_left hkc, toNat_push1]
+          have hS := carry22 hkc
+          rw [← ey] at hS
+          rw [h1, UInt64.toNat_one, Nat.mul_one] at e
+          obtain ⟨hq1, hq, _⟩ := divMod_of_check1 _ _ _ _ _ e hR hS
+          rw [toNat_word_sub_one q hq1]
+          exact hq
+        · rw [ite_eq_right hkc]
+          exact hN
+      · rw [ite_eq_right h1]
+        exact hN
+  · rw [dite_eq_right hx]
+    exact hN
+
+/-- **`mod22` is `x % y`** for `2 ≤ y.limbs.size ≤ x.limbs.size`. -/
+theorem toNat_mod22 (x y : Natural) (hy2 : 2 ≤ y.limbs.size) (hab : y.limbs.size ≤ x.limbs.size) :
+    (mod22 x y).toNat = x.toNat % y.toNat := by
+  have hN := (divModOk_iff.mp (divN_ok x y hy2 hab)).2
+  unfold mod22
+  by_cases hx : x.limbs.size = 2
+  · have hy : y.limbs.size = 2 := by omega
+    rw [dite_eq_left hx, dite_eq_left hy]
+    have ex := toNat_limbs2 x hx
+    have ey := toNat_limbs2 y hy
+    dsimp only
+    generalize x.limbs[1]'(by omega) = x1 at ex ⊢
+    generalize x.limbs[0]'(by omega) = x0 at ex ⊢
+    generalize y.limbs[1]'(by omega) = y1 at ey ⊢
+    generalize y.limbs[0]'(by omega) = y0 at ey ⊢
+    generalize est22 x1 x0 y1 y0 = q
+    generalize hp0 : IxMP.Word.mulWideLo q y0 = p0
+    generalize hc0 : IxMP.Word.mulWideHi q y0 = c0
+    generalize hm1 : IxMP.Word.mulWideLo q y1 = m1
+    generalize hp2 : IxMP.Word.mulWideHi q y1 = p2
+    generalize hp1 : IxMP.Word.addCarryLo m1 c0 0 = p1
+    generalize hk : IxMP.Word.addCarryOut m1 c0 0 = k
+    generalize hr0 : IxMP.Word.subBorrowLo x0 p0 0 = r0
+    generalize hb0 : IxMP.Word.subBorrowOut x0 p0 0 = b0
+    generalize hr1 : IxMP.Word.subBorrowLo x1 p1 b0 = r1
+    generalize hb1 : IxMP.Word.subBorrowOut x1 p1 b0 = b1
+    have e := check22 hp0 hc0 hm1 hp2 hp1 hk hr0 hb0 hr1 hb1
+    rw [← ex, ← ey] at e
+    have hR : r0.toNat + 2 ^ 64 * r1.toNat < 2 ^ 128 := by
+      have := UInt64.toNat_lt r0
+      have := UInt64.toNat_lt r1
+      omega
+    generalize p2 + k + b1 = o at e ⊢
+    by_cases h0 : o = 0
+    · rw [ite_eq_left h0]
+      by_cases hl : IxMP.Word.subBorrowOut r1 y1 (IxMP.Word.subBorrowOut r0 y0 0) = 1
+      · rw [ite_eq_left hl, toNat_push2]
+        have hlt := lt22 hl
+        rw [← ey] at hlt
+        rw [h0, UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero] at e
+        exact (divMod_of_check _ _ _ _ e hlt).2
+      · rw [ite_eq_right hl]
+        exact hN
+    · rw [ite_eq_right h0]
+      by_cases h1 : o = 1
+      · rw [ite_eq_left h1]
+        by_cases hkc : IxMP.Word.addCarryOut r1 y1 (IxMP.Word.addCarryOut r0 y0 0) = 1
+        · rw [ite_eq_left hkc, toNat_push2]
+          have hS := carry22 hkc
+          rw [← ey] at hS
+          rw [h1, UInt64.toNat_one, Nat.mul_one] at e
+          exact (divMod_of_check1 _ _ _ _ _ e hR hS).2.2
+        · rw [ite_eq_right hkc]
+          exact hN
+      · rw [ite_eq_right h1]
+        exact hN
+  · rw [dite_eq_right hx]
+    exact hN
+
 /-- **Division of naturals is Lean's division with remainder**, the divisor `0` included. -/
 theorem div_mod_ok (x y : Natural) :
     DivModOk x.toNat y.toNat (div x y).toNat (mod x y).toNat := by
@@ -309,17 +470,11 @@ theorem div_mod_ok (x y : Natural) :
         omega
       · rw [ite_eq_right hlt, ite_eq_right hlt]
         have hab : y.limbs.size ≤ x.limbs.size := by omega
-        obtain ⟨hsz, hval, hrem⟩ := divModCore_spec x.limbs y.limbs hy2 hab y.canonical
-        have hP : 0 < 2 ^ (IxMP.Word.clz (limbAt y.limbs (y.limbs.size - 1))).toNat :=
-          Nat.pow_pos (by decide)
-        obtain ⟨e1, e2⟩ := div_scaled _ _ _ _ _ hP hval hrem
-        right
-        refine ⟨hypos, ?_, ?_⟩
-        · rw [toNat_ofLimbs, toNat_ofLimbs, natOfLimbs_divLimbsN,
-            natOfLimbs_modLimbsN x.limbs y.limbs hy2 hab y.canonical, hsz]
-          exact e1
-        · rw [toNat_ofLimbs, natOfLimbs_modLimbsN x.limbs y.limbs hy2 hab y.canonical]
-          exact e2
+        by_cases hx2 : x.limbs.size = 2
+        · rw [ite_eq_left hx2, ite_eq_left hx2]
+          exact divModOk_iff.mpr ⟨toNat_div22 x y hy2 hab, toNat_mod22 x y hy2 hab⟩
+        · rw [ite_eq_right hx2, ite_eq_right hx2]
+          exact divN_ok x y hy2 hab
 
 theorem toNat_div (x y : Natural) : (div x y).toNat = x.toNat / y.toNat :=
   (divModOk_iff.mp (div_mod_ok x y)).1
@@ -330,5 +485,48 @@ theorem toNat_mod (x y : Natural) : (mod x y).toNat = x.toNat % y.toNat :=
 theorem toNat_hDiv (x y : Natural) : (x / y).toNat = x.toNat / y.toNat := toNat_div x y
 
 theorem toNat_hMod (x y : Natural) : (x % y).toNat = x.toNat % y.toNat := toNat_mod x y
+
+/-- **`divMod` is Lean's division with remainder** (one long division gives both). -/
+theorem divMod_ok (x y : Natural) :
+    DivModOk x.toNat y.toNat (divMod x y).1.toNat (divMod x y).2.toNat := by
+  have hdm := div_mod_ok x y
+  unfold div mod at hdm
+  unfold divMod
+  by_cases h0 : y.limbs.size = 0
+  · rw [dite_eq_left h0, dite_eq_left h0] at hdm
+    rw [dite_eq_left h0]
+    exact hdm
+  · rw [dite_eq_right h0, dite_eq_right h0] at hdm
+    rw [dite_eq_right h0]
+    by_cases h1 : y.limbs.size = 1
+    · rw [dite_eq_left h1, dite_eq_left h1] at hdm
+      rw [dite_eq_left h1]
+      exact hdm
+    · rw [dite_eq_right h1, dite_eq_right h1] at hdm
+      rw [dite_eq_right h1]
+      by_cases hlt : x.limbs.size < y.limbs.size
+      · rw [ite_eq_left hlt, ite_eq_left hlt] at hdm
+        rw [ite_eq_left hlt]
+        exact hdm
+      · rw [ite_eq_right hlt, ite_eq_right hlt] at hdm
+        rw [ite_eq_right hlt]
+        by_cases hx2 : x.limbs.size = 2
+        · rw [ite_eq_left hx2, ite_eq_left hx2] at hdm
+          rw [ite_eq_left hx2]
+          exact hdm
+        · rw [ite_eq_right hx2, ite_eq_right hx2] at hdm
+          rw [ite_eq_right hx2]
+          have e : modLimbsN x.limbs y.limbs = Mpn.rshiftPush (popTo (divModCore x.limbs y.limbs)
+              y.limbs.size) (IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega))) := by
+            unfold modLimbsN
+            rw [dite_eq_left (show 0 < y.limbs.size by omega)]
+          rw [e] at hdm
+          exact hdm
+
+theorem toNat_divMod_fst (x y : Natural) : (divMod x y).1.toNat = x.toNat / y.toNat :=
+  (divModOk_iff.mp (divMod_ok x y)).1
+
+theorem toNat_divMod_snd (x y : Natural) : (divMod x y).2.toNat = x.toNat % y.toNat :=
+  (divModOk_iff.mp (divMod_ok x y)).2
 
 end IxMP.Natural

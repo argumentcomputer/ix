@@ -24,6 +24,7 @@ import IxMP.Nat.Proof.DivSmall
 import IxMP.Nat.Proof.Bits
 import IxMP.Nat.Proof.Logic
 import IxMP.Nat.Proof.Div
+import IxMP.Nat.Proof.Div22
 import IxMP.Nat.Proof.Lehmer
 import IxMP.Nat.Proof.Gcd
 import IxMP.Nat.Proof.Pow

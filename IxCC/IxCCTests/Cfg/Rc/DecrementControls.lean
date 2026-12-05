@@ -20,6 +20,6 @@ def tests : IO Unit := do
   expect "missing variable refuses" (decide
     (Plain.evalAction env (heap 1) (.dec 2) = .stuck))
   expect "dead-cell stale variable refuses" (decide
-    (Plain.evalAction env { cells := #[.dead] } (.dec 0) = .stuck))
+    (Plain.evalAction env ({ cells := #[.dead] } : Heap) (.dec 0) = .stuck))
   expect "alias multiplicity not deduplicated" (Rc.refsIn 0 [.loc 0, .loc 0] == 2)
 end IxCCTests.Cfg.Rc.DecrementControls

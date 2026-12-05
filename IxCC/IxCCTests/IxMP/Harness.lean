@@ -288,9 +288,11 @@ def ixmpNdivmod : FixtureSpec where
 /-- `ixmp-nsmall` (lane M): the live `Natural.add`, `sub`, `mul` (straight-line paths for results of
 one or two limbs: `add11`, `sub11`, `sub2x`, `mul11`) against their general paths, each operation in
 its own timing loop; ops 6 and 7 are the borrowed push forms of `add` and `sub` (`addLimbsPush`,
-`subLimbsPush`), for the choice of the live general form; ops 8 to 13 the small divisions (live `div`,
-`mod` against their general paths: one-limb divisor at sizes 1, 2; `div` n by n). Timing shapes: `add`, `mul` two random n-limb operands; `sub` an all-ones n-limb
-`a` (so `a ≥ b`) minus a random n-limb `b` (kind 16). Time at sizes 1 and 2. -/
+`subLimbsPush`), for the choice of the live general form; ops 8 to 15 the small divisions (live `div`,
+`mod` against their general paths: one-limb divisor; `div`, `mod` n by n, `div22`/`mod22` at 2); ops 16, 17
+`x / y + x % y` from one long division (`divMod`, a pair of naturals) and from `div` then `mod` (timed 2n by
+n); ops 18 to 21 `log2` and `ofNat` against lane M's first forms. Timing shapes: `add`, `mul` two random
+n-limb operands; `sub` an all-ones n-limb `a` (so `a ≥ b`) minus a random n-limb `b` (kind 16). -/
 def ixmpNsmall : FixtureSpec where
   name := "ixmp-nsmall"
   subject := "IxmpNsmall"
@@ -310,7 +312,15 @@ def ixmpNsmall : FixtureSpec where
     { code := 10, name := "mod1", timeShape := fun n => (n, 1, 0), mpn := none },
     { code := 11, name := "mod1Gen", timeShape := fun n => (n, 1, 0), mpn := none },
     { code := 12, name := "divNN", timeShape := fun n => (n, n, 0), mpn := none },
-    { code := 13, name := "divNNGen", timeShape := fun n => (n, n, 0), mpn := none }]
+    { code := 13, name := "divNNGen", timeShape := fun n => (n, n, 0), mpn := none },
+    { code := 14, name := "modNN", timeShape := fun n => (n, n, 0), mpn := none },
+    { code := 15, name := "modNNGen", timeShape := fun n => (n, n, 0), mpn := none },
+    { code := 16, name := "divModSum", timeShape := fun n => (2 * n, n, 0), mpn := none },
+    { code := 17, name := "divModSumSep", timeShape := fun n => (2 * n, n, 0), mpn := none },
+    { code := 18, name := "log2", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 19, name := "log2Old", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 20, name := "ofNat", timeShape := fun _ => (1, 1, 0), mpn := none },
+    { code := 21, name := "ofNatOld", timeShape := fun _ => (1, 1, 0), mpn := none }]
 
 /-- `ixmp-int` (lane A): IxMP's integers `IxMP.Integer` (`IxmpInt.lean`, which imports `IxMP.Int.Pow`)
 against Lean's own `Int` (the twin) and GMP's `mpz`. `op = 16 * s + base`: `s = 0` takes the operand

@@ -18,6 +18,7 @@ import IxMP.Nat.Proof.Logic
 import IxMP.Mpn.Proof.DivRow
 import IxMP.Mpn.Proof.DivN
 import IxMP.Nat.Proof.Div
+import IxMP.Nat.Proof.Div22
 import IxMP.Nat.Proof.DivSmall
 import IxMP.Nat.Proof.Lehmer
 import IxMP.Nat.Proof.Gcd
@@ -820,3 +821,52 @@ on a subset of
 
 /-- info: 'IxMP.Natural.toNat_modW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_modW
+
+/-! ## Two limbs by two limbs (`IxMP.Nat.Div`: `div22`, `mod22`; `IxMP.Nat.Proof.Div22`) -/
+
+/-- info: 'IxMP.Natural.zero_word_le_one' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.zero_word_le_one
+
+/-- info: 'IxMP.Natural.check22' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.check22
+
+/-- info: 'IxMP.Natural.lt22' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.lt22
+
+/-- info: 'IxMP.Natural.carry22' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.carry22
+
+/-- info: 'IxMP.Natural.divMod_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divMod_of_check
+
+/-- info: 'IxMP.Natural.divMod_of_check1' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divMod_of_check1
+
+/-- info: 'IxMP.Natural.toNat_word_sub_one' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_word_sub_one
+
+/-- info: 'IxMP.Natural.divN_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divN_ok
+
+/-- info: 'IxMP.Natural.toNat_limbs2' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_limbs2
+
+/-- info: 'IxMP.Natural.toNat_push2' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_push2
+
+/-- info: 'IxMP.Natural.toNat_div22' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_div22
+
+/-- info: 'IxMP.Natural.toNat_mod22' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_mod22
+
+/-! ## Quotient and remainder from one long division (`IxMP.Natural.divMod`) -/
+
+/-- info: 'IxMP.Natural.divMod_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divMod_ok
+
+/-- info: 'IxMP.Natural.toNat_divMod_fst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divMod_fst
+
+/-- info: 'IxMP.Natural.toNat_divMod_snd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divMod_snd
