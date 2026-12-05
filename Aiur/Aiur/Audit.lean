@@ -6656,6 +6656,10 @@ set_option pp.deepTerms true in
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridgeForward.sq7_ptrEq_depth_grouped_multistark_nonvacuous
 
+/-- info: 'Aiur.MultiStarkBridgeForward.sq7_ptrEq_forward_backward_roundtrip_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.sq7_ptrEq_forward_backward_roundtrip_nonvacuous
+
 /-- info: 'Aiur.MultiStarkBridgeForward.sq7_recursive_gap_depth_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridgeForward.sq7_recursive_gap_depth_nonvacuous

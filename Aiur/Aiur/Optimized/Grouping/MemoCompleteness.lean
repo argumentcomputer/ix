@@ -413,10 +413,17 @@ theorem GenericArtifact.depth_grouped_checkMemo_complete_exact
     (encode : Nat → F)
     (distinct : ∀ i j, i < heap.length → j < heap.length → encode i = encode j → i = j)
     {N : Nat}
-    (hbudget : ∀ {wrom : WidthROM F} {m : Message F},
-      Derives physical.system (Erasure.rawROM wrom) m →
-      ∃ tree : Derivation physical.system (Erasure.rawROM wrom) m,
-        tree.height ≤ 2 ^ cfg.bits ∧ tree.rows.length ≤ N) :
+    (hbudget :
+      let wrom := WidthROM.ofHeapEncode heap encode specialized.program.enums
+      ∀ {wires : List (WireValue F)} {output : WireValue F},
+        DecodesValues compiled.system.enums wires (entryValues args) →
+        output.decode compiled.system.enums = some (value.mapAddress encode) →
+        Erasure.Signed compiled.system ⟨name, wires, output⟩ →
+        Derives physical.system (Erasure.rawROM wrom)
+          (Erasure.message compiled.system ⟨name, wires, output⟩) →
+        ∃ tree : Derivation physical.system (Erasure.rawROM wrom)
+            (Erasure.message compiled.system ⟨name, wires, output⟩),
+          tree.height ≤ 2 ^ cfg.bits ∧ tree.rows.length ≤ N) :
     let wrom := WidthROM.ofHeapEncode heap encode specialized.program.enums
     let decodedRom := ((ROM.ofHeap heap encode).encode specialized.program.enums).decode
       specialized.program.enums
@@ -461,7 +468,7 @@ theorem GenericArtifact.depth_grouped_checkMemo_complete_exact
     have hpName := System.findChip_name hfoundP
     rw [← hpName]
     exact facts.chipName _ (List.mem_of_find?_eq_some hfoundP)
-  obtain ⟨tree, hheight, hrowsLe⟩ := hbudget hphysDer
+  obtain ⟨tree, hheight, hrowsLe⟩ := hbudget hargs hdec hsigned hphysDer
   obtain ⟨d, _, wrows, hwLen, hnn, hchk⟩ :=
     Depth.plan_checkMemo_complete_structural physical.system_wellFormed facts honest plan
       activated names hmsgWf hmsgPub (Erasure.rawROM_valid hwromValid) tree hheight
@@ -487,10 +494,18 @@ theorem ModulesArtifact.depth_grouped_checkMemo_complete_exact
     (encode : Nat → F)
     (distinct : ∀ i j, i < heap.length → j < heap.length → encode i = encode j → i = j)
     {N : Nat}
-    (hbudget : ∀ {wrom : WidthROM F} {m : Message F},
-      Derives physical.system (Erasure.rawROM wrom) m →
-      ∃ tree : Derivation physical.system (Erasure.rawROM wrom) m,
-        tree.height ≤ 2 ^ cfg.bits ∧ tree.rows.length ≤ N) :
+    (hbudget :
+      let wrom := WidthROM.ofHeapEncode heap encode compiled.specialized.program.enums
+      ∀ {entry} (_ : prepared.find? external = some entry)
+        {wires : List (WireValue F)} {output : WireValue F},
+        DecodesValues compiled.circuit.system.enums wires (entryValues args) →
+        output.decode compiled.circuit.system.enums = some (value.mapAddress encode) →
+        Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩ →
+        Derives physical.system (Erasure.rawROM wrom)
+          (Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩) →
+        ∃ tree : Derivation physical.system (Erasure.rawROM wrom)
+            (Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩),
+          tree.height ≤ 2 ^ cfg.bits ∧ tree.rows.length ≤ N) :
     let wrom := WidthROM.ofHeapEncode heap encode compiled.specialized.program.enums
     let decodedRom := ((ROM.ofHeap heap encode).encode compiled.specialized.program.enums).decode
       compiled.specialized.program.enums
@@ -511,7 +526,7 @@ theorem ModulesArtifact.depth_grouped_checkMemo_complete_exact
   obtain ⟨entry, hfind, heval⟩ := evaluated
   exact ⟨entry, hfind,
     compiled.circuit.depth_grouped_checkMemo_complete_exact physical facts honest plan activated
-      names (Modules.Prepared.entry_mem hfind) heval encode distinct hbudget⟩
+      names (Modules.Prepared.entry_mem hfind) heval encode distinct (hbudget hfind)⟩
 
 end Aiur.Optimized
 

@@ -2093,6 +2093,7 @@ private theorem build_single_rom_trace (w K H : Nat) (hK : 0 < K) (segmented : B
     (hpayLen : ∀ idx, (payloadOf idx).length = w) :
     let inp := lowerKLaneRomCircuit (F := F) w K segmented
     ∃ tr : CircuitTrace F,
+      tr.height ≤ H ∧
       CircuitAirSatisfied (compileRetune logBlowup extDegree inp) tr ∧
       circuitLedger (compileRetune logBlowup extDegree inp) tr +
         (if segmented then
@@ -2109,7 +2110,7 @@ private theorem build_single_rom_trace (w K H : Nat) (hK : 0 < K) (segmented : B
       simp [lowerKLaneRomCircuit, hK1]
     rw [hinp]
     let tr : CircuitTrace F := ⟨H, scalarRomMainRow countOf payloadOf, fun _ _ => 0⟩
-    refine ⟨tr, ?_, ?_⟩
+    refine ⟨tr, le_rfl, ?_, ?_⟩
     · intro r hr
       rw [circuitRowSatisfied_retune_compile_iff]
       intro e he
@@ -2248,8 +2249,21 @@ private theorem build_single_rom_trace (w K H : Nat) (hK : 0 < K) (segmented : B
           exact this.trans (Nat.mul_div_le (H + K - 1) K)
         have h2 : K * (r + 1) = K * r + K := by rw [Nat.mul_add, Nat.mul_one]
         omega
+    have hheightLe : height ≤ H := by
+      dsimp only [height]
+      by_cases hH0 : H = 0
+      · simp [hH0]
+      · simp only [hH0, ↓reduceIte]
+        have hH1 : 1 ≤ H := Nat.pos_of_ne_zero hH0
+        have hmul : H + K - 1 ≤ K * H := by
+          have hKH : K * H = K * (H - 1) + K := by
+            conv_lhs => rw [← Nat.sub_add_cancel hH1]
+            rw [Nat.mul_add, Nat.mul_one]
+          have hle : H - 1 ≤ K * (H - 1) := Nat.le_mul_of_pos_left _ hK
+          omega
+        exact Nat.div_le_of_le_mul hmul
     let tr : CircuitTrace F := ⟨height, vecRomMainRow w K H countOf payloadOf, fun _ _ => 0⟩
-    refine ⟨tr, ?_, ?_⟩
+    refine ⟨tr, hheightLe, ?_, ?_⟩
     · -- AIR constraints for `K`-lane vectorized ROM
       intro r hr
       rw [circuitRowSatisfied_retune_compile_iff]
@@ -2599,6 +2613,7 @@ private theorem build_rom_traces (rom : WidthROM F) (hromValid : rom.Valid)
     let romInps := lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout
     ∃ romTraces : List (CircuitTrace F),
       romTraces.length = romInps.length ∧
+      (∀ tr ∈ romTraces, tr.height ≤ H) ∧
       List.Forall₂ CircuitAirSatisfied (romInps.map (compileRetune logBlowup extDegree)) romTraces ∧
       (List.zipWith circuitLedger (romInps.map (compileRetune logBlowup extDegree)) romTraces).sum +
         romBoundaryLedger romWidths H segmented =
@@ -2610,6 +2625,7 @@ private theorem build_rom_traces (rom : WidthROM F) (hromValid : rom.Valid)
     ((romDemands.filter fun e => decide (e.2.words.length = w ∧ e.1 = (idx : F))).length : F)
   have hone : ∀ w ∈ romWidths,
       ∃ tr : CircuitTrace F,
+        tr.height ≤ H ∧
         CircuitAirSatisfied
           (compileRetune logBlowup extDegree (lowerKLaneRomCircuit w (romLayoutLanes romLayout w) segmented))
           tr ∧
@@ -2633,13 +2649,17 @@ private theorem build_rom_traces (rom : WidthROM F) (hromValid : rom.Valid)
   have hinpEq : romInps = romWidths.map fun w =>
       lowerKLaneRomCircuit w (romLayoutLanes romLayout w) segmented :=
     lowerRomCircuitsWithLayout_eq romWidths segmented romLayout
-  refine ⟨romTraces, by simp [romTraces, hinpEq], ?_, ?_⟩
+  refine ⟨romTraces, by simp [romTraces, hinpEq], ?_, ?_, ?_⟩
+  · intro tr htr
+    obtain ⟨w, hw, rfl⟩ := List.mem_map.mp htr
+    simp only [trOf, hw, ↓reduceDIte]
+    exact (Classical.choose_spec (hone w hw)).1
   · rw [hinpEq, List.map_map, forall₂_iff_getElem]
     refine ⟨by simp [romTraces], fun i hi1 hi2 => ?_⟩
     have hi : i < romWidths.length := by simpa using hi1
     simp only [List.getElem_map, romTraces, Function.comp_apply, trOf,
       List.getElem_mem hi, ↓reduceDIte]
-    exact (Classical.choose_spec (hone (romWidths[i]'hi) (List.getElem_mem hi))).1
+    exact (Classical.choose_spec (hone (romWidths[i]'hi) (List.getElem_mem hi))).2.1
   · -- Sum over all `w ∈ romWidths` and `idx < H` matches `-(romDemands.map ...).sum`
     have hzip :
         (List.zipWith circuitLedger (romInps.map (compileRetune logBlowup extDegree)) romTraces).sum +
@@ -2693,7 +2713,7 @@ private theorem build_rom_traces (rom : WidthROM F) (hromValid : rom.Valid)
       apply List.map_congr_left
       intro w hw
       simp only [trOf, hw, ↓reduceDIte]
-      exact (Classical.choose_spec (hone w hw)).2
+      exact (Classical.choose_spec (hone w hw)).2.2
     rw [hzip]
     -- Every `(w, idx)` bucket in `romWidths × range H` matches its filtered `romDemands`
     let allKeys : List (Nat × Nat) :=
@@ -2839,6 +2859,7 @@ theorem lowerFullSystem_forward_of_checkMemo
     (hchk : plan.checkMemo (Erasure.rawROM rom) root wrows = .ok ()) :
     ∃ traces : List (CircuitTrace F),
       totalRows (fnTracesOf callableId plan traces) = wrows.length ∧
+      (∀ tr ∈ romTracesOf callableId plan fixedMaps logBlowup traces, tr.height ≤ H) ∧
       LoweredSystemSatisfied callableId plan fixedMaps romWidths logBlowup segmented
         extDegree romLayout root (romBoundaryLedger romWidths H segmented) traces := by
   -- 1. Invert `plan.checkMemo`
@@ -3111,7 +3132,7 @@ theorem lowerFullSystem_forward_of_checkMemo
           -- 4. Build fixed-table traces & ROM traces
           obtain ⟨tblTraces, htblLen, htblAir, htblValid, htblLedger⟩ :=
             build_fixed_traces callableId fixedMaps logBlowup extDegree hfixed staticDemands hstaticMem
-          obtain ⟨romTraces, hromLen, hromAir, hromLedger⟩ :=
+          obtain ⟨romTraces, hromLen, hromH, hromAir, hromLedger⟩ :=
             build_rom_traces rom hromValid romWidths H hidx logBlowup extDegree segmented romLayout
               romDemands hromMem
           let traces := fnTraces ++ tblTraces ++ romTraces
@@ -3127,7 +3148,15 @@ theorem lowerFullSystem_forward_of_checkMemo
               simp [fnTraces, fnInps]
             rw [show traces = fnTraces ++ (tblTraces ++ romTraces) from List.append_assoc _ _ _,
               ← h1, List.drop_left, ← htblLen, List.take_left]
-          refine ⟨traces, by rw [hfnSlice]; exact hfnTotal, ?_⟩
+          have hromSlice : romTracesOf callableId plan fixedMaps logBlowup traces = romTraces := by
+            unfold romTracesOf
+            have h1 : (fnTraces ++ tblTraces).length =
+                (lowerPlanFunctionsOrdered callableId plan).length +
+                (lowerFixedTables (F := F) fixedMaps logBlowup).length := by
+              simp [fnTraces, fnInps, htblLen]
+            rw [← h1]
+            exact List.drop_left
+          refine ⟨traces, by rw [hfnSlice]; exact hfnTotal, by rw [hromSlice]; exact hromH, ?_⟩
           refine ⟨?_, ?_, enablesOk, romBoundaryLedger_ok romWidths H segmented, ?_⟩
           · -- `airOk`
             rw [lowerFullSystem_eq_map (extDegree := extDegree) (romLayout := romLayout),
@@ -3193,13 +3222,14 @@ theorem lowerFullSystemWithPolicy_forward_of_checkMemo
     (hchk : plan.checkMemo (Erasure.rawROM rom) root wrows = .ok ()) :
     ∃ traces : List (CircuitTrace F),
       totalRows (fnTracesOf callableId plan traces) = wrows.length ∧
+      (∀ tr ∈ romTracesOf callableId plan fixedMaps logBlowup traces, tr.height ≤ H) ∧
       LoweredSystemSatisfiedWithPolicy callableId plan fixedMaps romWidths logBlowup segmented
         extDegree romLayout isZk numQueries policy root
         (romBoundaryLedger romWidths H segmented) traces := by
-  obtain ⟨traces, hrows, hsat⟩ :=
+  obtain ⟨traces, hrows, hromH, hsat⟩ :=
     lowerFullSystem_forward_of_checkMemo callableId idOk plan names hdisj enablesOk fixedMaps
       romWidths logBlowup segmented extDegree romLayout hfixed rom hromValid H hidx root wrows hchk
-  exact ⟨traces, hrows,
+  exact ⟨traces, hrows, hromH,
     (loweredSystemSatisfiedWithPolicy_iff callableId plan fixedMaps romWidths logBlowup segmented
       extDegree romLayout isZk numQueries policy root
       (romBoundaryLedger romWidths H segmented) traces).mpr hsat⟩
@@ -3228,6 +3258,7 @@ theorem lowerFullSystemWithPolicy_stage2_forward_of_checkMemo
     let boundary := romBoundaryLedger (F := F) romWidths H segmented
     ∃ traces : List (CircuitTrace F),
       totalRows (fnTracesOf callableId plan traces) = wrows.length ∧
+      (∀ tr ∈ romTracesOf callableId plan fixedMaps logBlowup traces, tr.height ≤ H) ∧
       ∃ hsat : LoweredSystemSatisfiedWithPolicy callableId plan fixedMaps romWidths logBlowup
         segmented extDegree romLayout isZk numQueries policy root boundary traces,
       ∀ (β γ : K),
@@ -3247,11 +3278,11 @@ theorem lowerFullSystemWithPolicy_stage2_forward_of_checkMemo
             (fingerprint β γ ((encode callableId root).map embed))⁻¹ +
             ledgerLogUpSum embed β γ boundary = 0 := by
   dsimp only
-  obtain ⟨traces, hrows, hsat⟩ :=
+  obtain ⟨traces, hrows, hromH, hsat⟩ :=
     lowerFullSystemWithPolicy_forward_of_checkMemo callableId idOk plan names hdisj enablesOk
       fixedMaps romWidths logBlowup segmented extDegree romLayout isZk numQueries policy
       hfixed rom hromValid H hidx root wrows hchk
-  exact ⟨traces, hrows, hsat, fun β γ hne =>
+  exact ⟨traces, hrows, hromH, hsat, fun β γ hne =>
     batch_stage2_of_loweredSystemSatisfiedWithPolicy embed β γ callableId plan fixedMaps romWidths
       logBlowup segmented extDegree romLayout isZk numQueries policy root
       (romBoundaryLedger romWidths H segmented) traces hsat hne⟩
@@ -3286,10 +3317,17 @@ theorem generic_exactEvalFn_to_multiStark_forward
     (hwidthsCov : ∀ p ∈ (WidthROM.ofHeapEncode heap (fun (i : Nat) => (i : F)) specialized.program.enums).entries,
       p.2.length ∈ romWidths)
     {N : Nat}
-    (hbudget : ∀ {wrom : WidthROM F} {m : Message F},
-      Derives physical.system (Erasure.rawROM wrom) m →
-      ∃ tree : Derivation physical.system (Erasure.rawROM wrom) m,
-        tree.height ≤ 2 ^ cfg.bits ∧ tree.rows.length ≤ N) :
+    (hbudget :
+      let wrom := WidthROM.ofHeapEncode heap (fun (i : Nat) => (i : F)) specialized.program.enums
+      ∀ {wires : List (WireValue F)} {output : WireValue F},
+        DecodesValues compiled.system.enums wires (entryValues args) →
+        output.decode compiled.system.enums = some (value.mapAddress (fun (i : Nat) => (i : F))) →
+        Erasure.Signed compiled.system ⟨name, wires, output⟩ →
+        Derives physical.system (Erasure.rawROM wrom)
+          (Erasure.message compiled.system ⟨name, wires, output⟩) →
+        ∃ tree : Derivation physical.system (Erasure.rawROM wrom)
+            (Erasure.message compiled.system ⟨name, wires, output⟩),
+          tree.height ≤ 2 ^ cfg.bits ∧ tree.rows.length ≤ N) :
     let wrom := WidthROM.ofHeapEncode heap (fun (i : Nat) => (i : F)) specialized.program.enums
     let decodedRom := ((ROM.ofHeap heap (fun (i : Nat) => (i : F))).encode specialized.program.enums).decode
       specialized.program.enums
@@ -3304,6 +3342,7 @@ theorem generic_exactEvalFn_to_multiStark_forward
       Depth.erase cfg root' = Erasure.message compiled.system ⟨name, wires, output⟩ ∧
       root'.channel ∉ cfg.names ∧
       totalRows (fnTracesOf callableId plan traces) ≤ N ∧
+      (∀ tr ∈ romTracesOf callableId plan fixedMaps logBlowup traces, tr.height ≤ heap.length) ∧
       HeapCells decodedRom (fun (i : Nat) => (i : F)) heap ∧
       Represents decodedRom heap value (value.mapAddress (fun (i : Nat) => (i : F))) ∧
       ∃ hsat : LoweredSystemSatisfiedWithPolicy callableId plan fixedMaps romWidths logBlowup
@@ -3343,12 +3382,12 @@ theorem generic_exactEvalFn_to_multiStark_forward
     obtain ⟨wv, _, hEq⟩ := Option.map_eq_some_iff.mp hsome
     subst hEq
     exact ⟨idx.1, idx.2, rfl⟩
-  obtain ⟨traces, htrRows, hsat, hstage2⟩ :=
+  obtain ⟨traces, htrRows, hromH, hsat, hstage2⟩ :=
     lowerFullSystemWithPolicy_stage2_forward_of_checkMemo embed callableId idOk plan names hdisj
       enablesOk fixedMaps romWidths logBlowup segmented extDegree romLayout isZk numQueries policy
       hfixed _ hwromValid heap.length hromIdx root' wrows hchk
   exact ⟨wires, output, root', traces, hargs, hdec, hwromValid, hsigned, herase, houtside,
-    htrRows ▸ hwLen, hcells, hrep, hsat, hstage2⟩
+    htrRows ▸ hwLen, hromH, hcells, hrep, hsat, hstage2⟩
 
 /-- **End-to-End Square 6 → Square 7 Forward Completeness (`ModulesArtifact`, `S7-03`):**
 Module-level counterpart of `generic_exactEvalFn_to_multiStark_forward`. -/
@@ -3376,10 +3415,18 @@ theorem modules_exactEvalFn_to_multiStark_forward
     (hwidthsCov : ∀ p ∈ (WidthROM.ofHeapEncode heap (fun (i : Nat) => (i : F)) compiled.specialized.program.enums).entries,
       p.2.length ∈ romWidths)
     {N : Nat}
-    (hbudget : ∀ {wrom : WidthROM F} {m : Message F},
-      Derives physical.system (Erasure.rawROM wrom) m →
-      ∃ tree : Derivation physical.system (Erasure.rawROM wrom) m,
-        tree.height ≤ 2 ^ cfg.bits ∧ tree.rows.length ≤ N) :
+    (hbudget :
+      let wrom := WidthROM.ofHeapEncode heap (fun (i : Nat) => (i : F)) compiled.specialized.program.enums
+      ∀ {entry} (_ : prepared.find? external = some entry)
+        {wires : List (WireValue F)} {output : WireValue F},
+        DecodesValues compiled.circuit.system.enums wires (entryValues args) →
+        output.decode compiled.circuit.system.enums = some (value.mapAddress (fun (i : Nat) => (i : F))) →
+        Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩ →
+        Derives physical.system (Erasure.rawROM wrom)
+          (Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩) →
+        ∃ tree : Derivation physical.system (Erasure.rawROM wrom)
+            (Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩),
+          tree.height ≤ 2 ^ cfg.bits ∧ tree.rows.length ≤ N) :
     let wrom := WidthROM.ofHeapEncode heap (fun (i : Nat) => (i : F)) compiled.specialized.program.enums
     let decodedRom := ((ROM.ofHeap heap (fun (i : Nat) => (i : F))).encode compiled.specialized.program.enums).decode
       compiled.specialized.program.enums
@@ -3396,6 +3443,7 @@ theorem modules_exactEvalFn_to_multiStark_forward
           Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩ ∧
         root'.channel ∉ cfg.names ∧
         totalRows (fnTracesOf callableId plan traces) ≤ N ∧
+        (∀ tr ∈ romTracesOf callableId plan fixedMaps logBlowup traces, tr.height ≤ heap.length) ∧
         HeapCells decodedRom (fun (i : Nat) => (i : F)) heap ∧
         Represents decodedRom heap value (value.mapAddress (fun (i : Nat) => (i : F))) ∧
         ∃ hsat : LoweredSystemSatisfiedWithPolicy callableId plan fixedMaps romWidths logBlowup
@@ -3421,7 +3469,7 @@ theorem modules_exactEvalFn_to_multiStark_forward
     generic_exactEvalFn_to_multiStark_forward embed compiled.circuit physical callableId idOk
       facts honest plan activated names hdisj enablesOk fixedMaps romWidths logBlowup segmented
       extDegree romLayout isZk numQueries policy hfixed (Modules.Prepared.entry_mem hfind) heval
-      haddrInj hwidthsNd hwidthsCov hbudget⟩
+      haddrInj hwidthsNd hwidthsCov (hbudget hfind)⟩
 
 end TraceConstruction
 
@@ -3603,6 +3651,7 @@ theorem sq7_ptrEq_depth_grouped_multistark_nonvacuous (segmented : Bool) :
         Circuit.Erasure.message sq6PtrEqGenericArtifact.system ⟨"A::f", wires, output⟩ ∧
       root'.channel ∉ sq7PtrEqDepthConfig.names ∧
       totalRows (fnTracesOf (fun _ => 0) sq7PtrEqPlan traces) ≤ 1 ∧
+      (∀ tr ∈ romTracesOf (fun _ => 0) sq7PtrEqPlan [] 1 traces, tr.height ≤ 1) ∧
       HeapCells decodedRom (fun (i : Nat) => (i : WitnessGF)) [.field 42] ∧
       Represents decodedRom [.field 42] (.ptr .field 0) (.ptr .field 0) ∧
       ∃ hsat : LoweredSystemSatisfiedWithPolicy (fun _ => 0) sq7PtrEqPlan [] [1] 1 segmented 2
@@ -3658,17 +3707,466 @@ theorem sq7_ptrEq_depth_grouped_multistark_nonvacuous (segmented : Bool) :
     subst hwv0
     simp
   obtain ⟨wires, output, root', traces, hargs, hdec, hvalid, hsigned, herase, houtside, hrows,
-    hcells, hrep, hsat, hstage2⟩ :=
+    hromH, hcells, hrep, hsat, hstage2⟩ :=
     generic_exactEvalFn_to_multiStark_forward (RingHom.id WitnessGF)
       sq6PtrEqGenericArtifact sq6PtrEqPhysical (fun _ => 0) (fun _ _ h => (Except.ok.inj h).symm)
       sq7_ptrEq_depth_facts sq7_ptrEq_depth_honest sq7PtrEqPlan sq7_ptrEq_plan_activated
       sq7_ptrEq_plan_names (planDisjoint_of_groups_nil sq7PtrEqPlan rfl)
       sq7_ptrEq_plan_enables [] [1] 1 segmented 2 .vectorized true 100 .friAware hfixed
-      (by simp) hEval haddrInj hwidthsNd hwidthsCov sq7_ptrEq_budget
+      (by simp) hEval haddrInj hwidthsNd hwidthsCov (fun _ _ _ hder => sq7_ptrEq_budget hder)
   simp only [Value.mapAddress, Nat.cast_zero] at hdec hrep
   exact ⟨sq6_ptrEq_ptrEqFree_false, sq6_ptrEq_physical_prepare_ok, sq6_ptrEq_source_run_ok,
     wires, output, root', traces, hargs, hdec, hvalid, hsigned, herase, houtside, hrows,
-    hcells, hrep, hsat, hstage2⟩
+    hromH, hcells, hrep, hsat, hstage2⟩
+
+private theorem exists_beta_avoiding_lookups
+    {F K : Type} [Ring F] [Field K] [Fintype K] [DecidableEq K]
+    (embed : F →+* K) (γ : K)
+    (circuits : List (CompiledCircuit F)) (traces : List (CircuitTrace F))
+    (hlen : traces.length = circuits.length)
+    (hcard : systemLookupBudget circuits traces ≤ Fintype.card K) :
+    ∃ β : K,
+      ∀ (i : Nat) (hi : i < circuits.length),
+        let c := circuits[i]'hi
+        let tr := traces[i]'(hlen.symm ▸ hi)
+        ∀ r < tr.height, ∀ l ∈ c.lookups,
+          (evalLookup embed β γ (tr.mainRow r) (tr.nextRow r) (tr.prepRow r)
+            (if r = 0 then 1 else 0) (if r + 1 = tr.height then 1 else 0)
+            (if r + 1 < tr.height then 1 else 0) l).2 ≠ 0 := by
+  let perCircuit : CompiledCircuit F → CircuitTrace F → List K := fun c tr =>
+    (List.range tr.height).flatMap fun r =>
+      c.lookups.map fun l =>
+        -((l.args.map fun a => embed (a.eval (tr.mainRow r) (tr.nextRow r) (tr.prepRow r)
+          (if r = 0 then 1 else 0) (if r + 1 = tr.height then 1 else 0)
+          (if r + 1 < tr.height then 1 else 0))).foldr (fun a acc => acc * γ + a) 0)
+  let bads : List K := (List.zipWith perCircuit circuits traces).flatten
+  have hperLen : ∀ c tr, (perCircuit c tr).length = tr.height * c.lookups.length := by
+    intro c tr
+    dsimp only [perCircuit]
+    rw [List.length_flatMap]
+    have hconst : ((List.range tr.height).map fun r =>
+        (c.lookups.map fun l =>
+          -((l.args.map fun a => embed (a.eval (tr.mainRow r) (tr.nextRow r) (tr.prepRow r)
+            (if r = 0 then 1 else 0) (if r + 1 = tr.height then 1 else 0)
+            (if r + 1 < tr.height then 1 else 0))).foldr (fun a acc => acc * γ + a) 0)).length) =
+        List.replicate tr.height c.lookups.length := by
+      apply List.ext_getElem
+      · simp
+      · intro r hr1 _
+        simp
+    rw [hconst, List.sum_replicate, smul_eq_mul]
+  have hbadsLen : bads.length =
+      (List.zipWith (fun c tr => tr.height * c.lookups.length) circuits traces).sum := by
+    dsimp only [bads]
+    rw [List.length_flatten]
+    congr 1
+    apply List.ext_getElem
+    · simp [hlen]
+    · intro i hi1 hi2
+      have hi : i < circuits.length := by simpa [hlen] using hi1
+      simp [hi, hlen, hperLen]
+  have hlt : bads.toFinset.card < (Finset.univ : Finset K).card := by
+    calc
+      bads.toFinset.card ≤ bads.length := List.toFinset_card_le bads
+      _ = (List.zipWith (fun c tr => tr.height * c.lookups.length) circuits traces).sum := hbadsLen
+      _ < systemLookupBudget circuits traces := by unfold systemLookupBudget; omega
+      _ ≤ Fintype.card K := hcard
+      _ = (Finset.univ : Finset K).card := Finset.card_univ.symm
+  obtain ⟨β, _, hnotMem⟩ := Finset.exists_mem_notMem_of_card_lt_card hlt
+  refine ⟨β, fun i hi r hr l hl hzero => hnotMem (List.mem_toFinset.mpr ?_)⟩
+  apply List.mem_flatten.mpr
+  refine ⟨perCircuit (circuits[i]'hi) (traces[i]'(hlen.symm ▸ hi)), ?_, ?_⟩
+  · apply List.mem_iff_getElem.mpr
+    refine ⟨i, by simp [hlen, hi], by simp⟩
+  · apply List.mem_flatMap.mpr
+    refine ⟨r, List.mem_range.mpr hr, List.mem_map.mpr ⟨l, hl, ?_⟩⟩
+    unfold evalLookup fingerprint at hzero
+    dsimp only at hzero
+    linear_combination -hzero
+
+private theorem klaneRomEntries_length_le {F : Type} [Field F] [DecidableEq F]
+    (w K : Nat) (tr : CircuitTrace F) :
+    (klaneRomEntries w K tr).length ≤ max K 1 * tr.height := by
+  unfold klaneRomEntries
+  split_ifs with hK
+  · unfold scalarRomTraceEntries
+    rw [List.length_flatMap]
+    have hle : ∀ r ∈ (List.range tr.height).map tr.mainRow, (scalarRomRowEntries w r).length ≤ 1 := by
+      intro r _; unfold scalarRomRowEntries; split_ifs <;> simp
+    have hsum : ∀ (rows : List (Nat → F)),
+        (∀ r ∈ rows, (scalarRomRowEntries w r).length ≤ 1) →
+        (rows.map fun r => (scalarRomRowEntries w r).length).sum ≤ rows.length := by
+      intro rows
+      induction rows with
+      | nil => intro _; simp
+      | cons x xs ih =>
+          intro h
+          have hx := h x List.mem_cons_self
+          have hxs := ih (fun y hy => h y (List.mem_cons_of_mem _ hy))
+          simp only [List.map_cons, List.sum_cons, List.length_cons]
+          omega
+    have h1 := hsum ((List.range tr.height).map tr.mainRow) hle
+    have h2 : ((List.range tr.height).map tr.mainRow).length = tr.height := by simp
+    rw [h2] at h1
+    have h3 : tr.height ≤ max K 1 * tr.height := by
+      have : 1 ≤ max K 1 := le_max_right K 1
+      simpa [Nat.one_mul] using Nat.mul_le_mul_right tr.height this
+    omega
+  · unfold vecTraceEntries
+    rw [List.length_flatMap]
+    have hle : ∀ r ∈ (List.range tr.height).map tr.mainRow, (vecRowEntries w K r).length ≤ K := by
+      intro r _
+      unfold vecRowEntries
+      rw [List.length_map, List.length_range]
+      unfold vecRowActiveCount
+      exact (List.length_filter_le _ _).trans (by rw [List.length_range])
+    have hsum : ∀ (rows : List (Nat → F)),
+        (∀ r ∈ rows, (vecRowEntries w K r).length ≤ K) →
+        (rows.map fun r => (vecRowEntries w K r).length).sum ≤ K * rows.length := by
+      intro rows
+      induction rows with
+      | nil => intro _; simp
+      | cons x xs ih =>
+          intro h
+          have hx := h x List.mem_cons_self
+          have hxs := ih (fun y hy => h y (List.mem_cons_of_mem _ hy))
+          simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.mul_succ]
+          omega
+    have h1 := hsum ((List.range tr.height).map tr.mainRow) hle
+    have h2 : ((List.range tr.height).map tr.mainRow).length = tr.height := by simp
+    rw [h2] at h1
+    have h3 : K ≤ max K 1 := le_max_left K 1
+    exact h1.trans (Nat.mul_le_mul_right tr.height h3)
+
+/-- **Forward-to-Backward Goldilocks Round-Trip Anti-Vacuity Witness
+(`sq7_ptrEq_forward_backward_roundtrip_nonvacuous`):**
+Takes the concrete lowered traces and Stage-2 grouped LogUp accumulators produced by
+`sq7_ptrEq_depth_grouped_multistark_nonvacuous true` (`S7-03`, under `LookupGroupPolicy.friAware`,
+`isZk = true`, `numQueries = 100`, `RomLayout.vectorized`, `segmented = true`), selects a
+concrete Goldilocks challenge `(β, 0)` avoiding all lookup denominators, and feeds the resulting
+Stage-2 proof back into the production backward headline
+`lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks`
+(`S7-05` + `S7-08` + `S7-11`, `rowCap = 1`), recovering `rom.Valid`, a call-depth-bounded
+evaluation `prepared.EvalFnBounded`, and `Represents ... heap value (.ptr .field 0)`. -/
+theorem sq7_ptrEq_forward_backward_roundtrip_nonvacuous
+    (hprep : Generic.prepare sq6PtrEqAssembly.program = .ok sq6PtrEqSource)
+    (hclosed : sq6PtrEqAssembly.instances.contains (.mk "A" []) = true) :
+    let prepared : Modules.Prepared sq6PtrEqProgram :=
+      ⟨⟨sq6PtrEqAssembly, sq6PtrEqSource, hprep⟩, [sq6PtrEqSelection hclosed]⟩
+    let compiled : ModulesArtifact prepared :=
+      ⟨sq6PtrEqSpecialized, sq6PtrEqGenericArtifact⟩
+    let physical : Physical.Prepared compiled.circuit.artifact := sq6PtrEqPhysical
+    ∃ traces : List (CircuitTrace WitnessGF),
+      let rom := extractWidthROM [1] .vectorized
+        (romTracesOf (fun _ => 0) sq7PtrEqPlan [] 1 traces)
+      rom.Valid ∧
+      ∃ value heap,
+        prepared.EvalFnBounded
+          ((1 * compiled.circuit.inlined.program.functions.length) *
+              (compiled.circuit.inlined.maxExpandDepth + 1) +
+            compiled.circuit.inlined.maxExpandDepth)
+          "A::f" [] value heap ∧
+        Represents ((Erasure.typedROM compiled.circuit.system rom).decode
+          compiled.specialized.program.enums) heap value (.ptr .field 0) := by
+  intro prepared compiled physical
+  obtain ⟨_, _, _, wires, output, root', traces, hargs, hdec, _, hsigned, herase, houtside,
+    hrows, hromH, _, _, hsat, hstage2⟩ :=
+    sq7_ptrEq_depth_grouped_multistark_nonvacuous true
+  -- Pin concrete `wires`, `output`, and `root'`
+  have hwiresNil : wires = [] := by
+    cases wires with
+    | nil => rfl
+    | cons _ _ => simp [DecodesValues] at hargs
+  have houtEq : output = ⟨.ptr .field, [0]⟩ := by
+    rcases output with ⟨ty, ws⟩
+    have hdec' := hdec
+    unfold WireValue.decode at hdec'
+    simp only [bind, Option.bind, pure] at hdec'
+    cases hlay : sq6PtrEqGenericArtifact.system.enums.layout ty with
+    | error _ => simp [hlay, Except.toOption] at hdec'
+    | ok lay =>
+        simp only [hlay, Except.toOption] at hdec'
+        cases hld : lay.decode ws with
+        | none => simp [hld] at hdec'
+        | some v =>
+            simp only [hld] at hdec'
+            split_ifs at hdec' with hty
+            have hvEq : v = .ptr .field 0 := Option.some.inj hdec'
+            subst hvEq
+            have htyEq : ty = .ptr .field := by
+              simp only [Value.hasType, Value.type, Bool.and_eq_true, decide_eq_true_eq] at hty
+              exact hty.1.symm
+            subst htyEq
+            have hlayEq : lay = .ptr .field := by
+              have : sq6PtrEqGenericArtifact.system.enums.layout (.ptr .field) = .ok (.ptr .field) := by
+                simp [Declarations.layout, Declarations.expand, Ty.checkNames, Ty.layoutWith,
+                  bind, Except.bind, pure, Except.pure]
+              rw [this] at hlay
+              exact (Except.ok.inj hlay).symm
+            subst hlayEq
+            cases ws with
+            | nil => simp [Layout.decode] at hld
+            | cons x xs =>
+                cases xs with
+                | nil =>
+                    simp only [Layout.decode, Option.some.injEq] at hld
+                    injection hld with _ hx
+                    subst hx
+                    rfl
+                | cons _ _ => simp [Layout.decode] at hld
+  have hrootEq : root' = Erasure.flatten ⟨"A::f", [], ⟨.ptr .field, [0]⟩⟩ := by
+    have herase' := herase
+    rw [hwiresNil, houtEq] at herase'
+    have hdyn : Erasure.dynamic sq6PtrEqGenericArtifact.system "A::f" = true := by decide
+    have hmsgEq : Erasure.message sq6PtrEqGenericArtifact.system ⟨"A::f", [], ⟨.ptr .field, [0]⟩⟩ =
+        Erasure.flatten ⟨"A::f", [], ⟨.ptr .field, [0]⟩⟩ := by
+      simp [Erasure.message, hdyn]
+    rw [hmsgEq] at herase'
+    have hch : root'.channel = "A::f" := by
+      have h1 := congrArg Circuit.Message.channel herase'
+      have h2 : (Depth.erase sq7PtrEqDepthConfig root').channel = root'.channel := by
+        unfold Depth.erase; split_ifs <;> rfl
+      exact h2.symm.trans h1
+    have hnr : sq7PtrEqDepthConfig.recursive root'.channel = false := by
+      rw [hch]; rfl
+    unfold Depth.erase at herase'
+    simpa [hnr] using herase'
+  -- Verify `checkDepthPlan`, `DisjointIntervalsP`, `Shaped.check`, `checkContext`
+  have hcertOK : physical.checkDepthPlan compiled.circuit.inlined.program sq7PtrEqDepthConfig [] sq7PtrEqPlan = true := by
+    rw [Physical.Prepared.checkDepthPlan_iff]
+    refine ⟨⟨sq7_ptrEq_depth_cert, ?_⟩, by decide, sq7_ptrEq_plan_activated⟩
+    have hchk : Depth.Structural.check sq7PtrEqDepthConfig sq6PtrEqGenericArtifact.inlined.program
+        sq6PtrEqPhysical.representative [] = true := by
+      unfold Depth.Structural.check
+      have hlen : sq6PtrEqGenericArtifact.inlined.program.functions.length ≤ 65536 := by decide
+      simpa [sq7PtrEqDepthConfig] using hlen
+    exact hchk
+  have hselected : prepared.find? "A::f" = some (sq6PtrEqSelection hclosed) := rfl
+  have hdisjIvls : ∀ w ∈ ([1] : List Nat), DisjointIntervalsP Library.U32.Goldilocks.modulus [(0, 1)] := by
+    intro w _
+    refine ⟨fun iv hiv => ?_, fun i hi => by simp at hi⟩
+    simp only [List.mem_singleton] at hiv; subst hiv
+    exact ⟨by omega, by decide⟩
+  have hshaped : Aiur.Tiling.Bridge.Shaped.check (Depth.system sq7PtrEqDepthConfig sq6PtrEqPhysical.system)
+      (allChips sq7PtrEqPlan) (fun _ => 0) root' (2 ^ 63) = true := by
+    rw [hrootEq]
+    unfold Aiur.Tiling.Bridge.Shaped.check
+    have hmaps : (Depth.system sq7PtrEqDepthConfig sq6PtrEqPhysical.system).mapClaims = [] := by
+      have h1 : (Depth.system sq7PtrEqDepthConfig sq6PtrEqPhysical.system).maps = [] := rfl
+      simp [System.mapClaims, h1]
+    have hchAll : ∀ x ∈ Aiur.Tiling.Bridge.channels
+        (Depth.system sq7PtrEqDepthConfig sq6PtrEqPhysical.system) (allChips sq7PtrEqPlan)
+        (Erasure.flatten ⟨"A::f", [], ⟨.ptr .field, [0]⟩⟩), x = "A::f" := by
+      intro x hx
+      unfold Aiur.Tiling.Bridge.channels at hx
+      rw [hmaps] at hx
+      have hchEq : (allChips sq7PtrEqPlan).map Chip.name = ["A::f"] := by decide
+      have hsendsNil : (allChips sq7PtrEqPlan).flatMap (fun c => c.sends.map (·.channel)) = [] := by decide
+      simp [hchEq, hsendsNil, Erasure.flatten] at hx
+      exact hx
+    have hsends : ∀ c ∈ allChips sq7PtrEqPlan, c.sends = [] := by decide
+    have hrootSh : ∀ c ∈ allChips sq7PtrEqPlan,
+        Erasure.messageShape (Erasure.flatten (⟨"A::f", [], ⟨.ptr .field, [0]⟩⟩ : Circuit.Message WitnessGF)) =
+          Erasure.signature c := by
+      intro c hc
+      have h1 : (allChips sq7PtrEqPlan).map Erasure.signature =
+          [([(.tuple [], 0)], (.tuple [.field], 1))] := rfl
+      have hmem : Erasure.signature c ∈ (allChips sq7PtrEqPlan).map Erasure.signature :=
+        List.mem_map.mpr ⟨c, hc, rfl⟩
+      rw [h1, List.mem_singleton] at hmem
+      rw [hmem]
+      rfl
+    have hmemSh : ∀ c ∈ allChips sq7PtrEqPlan, ∀ m ∈ c.memory,
+        m.value.type = .tuple (List.replicate m.value.words.length .field) := by
+      intro c hc m hm
+      have hc' : c ∈ (Depth.system sq7PtrEqDepthConfig sq6PtrEqPhysical.system).chips := by
+        simpa [allChips, sq7PtrEqPlan] using hc
+      obtain ⟨c1, hc1, rfl⟩ := List.mem_map.mp hc'
+      have hc1' : c1 ∈ (Erasure.system sq6PtrEqGenericArtifact.system).chips := hc1
+      obtain ⟨c0, _, rfl⟩ := List.mem_map.mp hc1'
+      obtain ⟨m0, _, rfl⟩ := List.mem_map.mp hm
+      rfl
+    simp only [hmaps, List.all_nil, Bool.and_true, Bool.and_eq_true, List.all_eq_true,
+      Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq]
+    refine ⟨⟨⟨⟨⟨?_, ?_⟩, ?_⟩, ?_⟩, ?_⟩, ?_⟩
+    · intro c hc s hs; rw [hsends c hc] at hs; cases hs
+    · intro c hc s hs; rw [hsends c hc] at hs; cases hs
+    · intro c hc; exact Or.inr (hrootSh c hc)
+    · intro c hc m hm; exact hmemSh c hc m hm
+    · intro x hx y hy; exact Or.inr ((hchAll x hx).trans (hchAll y hy).symm)
+    · intro _ _; decide
+  have hctxEmpty : (Depth.system sq7PtrEqDepthConfig sq6PtrEqPhysical.system).checkContext
+      (Erasure.rawROM ⟨[]⟩) root' = .ok () := by
+    have hfindChip : (sq6PtrEqGenericArtifact.system.findChip? "A::f").isSome = true := by decide
+    obtain ⟨orig, horig⟩ := Option.isSome_iff_exists.mp hfindChip
+    have hrootAsMsg : root' = Erasure.message sq6PtrEqGenericArtifact.system ⟨"A::f", wires, output⟩ := by
+      have hch : root'.channel = "A::f" := by rw [hrootEq]; rfl
+      have hnr : sq7PtrEqDepthConfig.recursive root'.channel = false := by rw [hch]; rfl
+      unfold Depth.erase at herase
+      simpa [hnr] using herase
+    rw [hrootAsMsg]
+    apply System.checkContext_iff.mpr
+    refine ⟨Erasure.message_wellFormed_of_findChip sq6PtrEqGenericArtifact.system _ horig,
+      Erasure.message_publicArguments_of_findChip sq6PtrEqGenericArtifact.system _ horig,
+      fun _ ha => (by cases ha),
+      Depth.system_wellFormed sq6PtrEqPhysical.system_wellFormed sq7_ptrEq_depth_facts⟩
+  -- Compute exact `systemLookupBudget < 2 ^ 63` and `hromCnt`
+  set circuits := lowerFullSystemWithPolicy (fun _ => 0) sq7PtrEqPlan [] [1] 1 true 2
+    .vectorized true 100 .friAware
+  have hcircMap : circuits =
+      (lowerPlanFunctionsOrdered (fun _ => 0) sq7PtrEqPlan ++
+        lowerFixedTables (F := WitnessGF) [] 1 ++
+        lowerRomCircuitsWithLayout (F := WitnessGF) [1] true .vectorized).map
+        (compileRetuneWithPolicy 1 2 true 100 .friAware) :=
+    lowerFullSystemWithPolicy_eq_map (fun _ => 0) sq7PtrEqPlan [] [1] 1 true 2 .vectorized true 100 .friAware
+  have hfnInpLen : (lowerPlanFunctionsOrdered (fun _ => 0) sq7PtrEqPlan).length = 1 := rfl
+  have htblInpLen : (lowerFixedTables (F := WitnessGF) [] 1).length = 0 := rfl
+  have hromInpLen : (lowerRomCircuitsWithLayout (F := WitnessGF) [1] true .vectorized).length = 1 := rfl
+  have hcircLen : circuits.length = 2 := by
+    rw [hcircMap, List.length_map, List.length_append, List.length_append,
+      hfnInpLen, htblInpLen, hromInpLen]
+  have htrLen : traces.length = 2 := hsat.airOk.length_eq.symm.trans hcircLen
+  have hlookLen : ∀ (inp : CircuitInput WitnessGF),
+      (compileRetuneWithPolicy 1 2 true 100 .friAware inp).lookups.length = inp.lookups.length := by
+    intro inp
+    have h1 := (compileRetuneWithPolicy_lookups_perm 1 2 true 100 .friAware inp).length_eq
+    have h2 := (retune_lookups_perm (compileCircuit inp 2) (2 ^ 1) 2).1.length_eq
+    exact h1.trans h2
+  have hbudget : systemLookupBudget circuits traces < 2 ^ 63 := by
+    cases htrEq : traces with
+    | nil => simp [htrEq] at htrLen
+    | cons tr0 rest =>
+        cases rest with
+        | nil => simp [htrEq] at htrLen
+        | cons tr1 rest2 =>
+            cases rest2 with
+            | cons _ _ => simp [htrEq] at htrLen
+            | nil =>
+                have htr0H : tr0.height ≤ 1 := by
+                  have hfn : fnTracesOf (fun _ => 0) sq7PtrEqPlan [tr0, tr1] = [tr0] := by
+                    simp [fnTracesOf, hfnInpLen]
+                  rw [htrEq, hfn] at hrows
+                  simpa [totalRows] using hrows
+                have htr1H : tr1.height ≤ 1 := by
+                  have hrom : romTracesOf (fun _ => 0) sq7PtrEqPlan [] 1 [tr0, tr1] = [tr1] := by
+                    simp [romTracesOf, hfnInpLen, htblInpLen]
+                  rw [htrEq, hrom] at hromH
+                  exact hromH tr1 List.mem_cons_self
+                cases hfn1 : lowerPlanFunctionsOrdered (fun _ => 0) sq7PtrEqPlan with
+                | nil => simp [hfn1] at hfnInpLen
+                | cons fnInp fnTl =>
+                    cases fnTl with
+                    | cons _ _ => simp [hfn1] at hfnInpLen
+                    | nil =>
+                        cases hrom1 : lowerRomCircuitsWithLayout (F := WitnessGF) [1] true .vectorized with
+                        | nil => simp [hrom1] at hromInpLen
+                        | cons romInp romTl =>
+                            cases romTl with
+                            | cons _ _ => simp [hrom1] at hromInpLen
+                            | nil =>
+                                have htbl0 : lowerFixedTables (F := WitnessGF) [] 1 = [] :=
+                                  List.eq_nil_of_length_eq_zero htblInpLen
+                                have hcircPair : circuits =
+                                    [compileRetuneWithPolicy 1 2 true 100 .friAware fnInp,
+                                     compileRetuneWithPolicy 1 2 true 100 .friAware romInp] := by
+                                  rw [hcircMap, hfn1, htbl0, hrom1]; rfl
+                                have hc0Len : fnInp.lookups.length ≤ 100 := by
+                                  have hAll : ∀ inp ∈ lowerPlanFunctionsOrdered (fun _ => 0) sq7PtrEqPlan,
+                                      inp.lookups.length ≤ 100 := by decide
+                                  exact hAll fnInp (hfn1 ▸ List.mem_cons_self)
+                                have hc1Len : romInp.lookups.length ≤ 100 := by
+                                  have hAll : ∀ inp ∈ lowerRomCircuitsWithLayout (F := WitnessGF) [1] true .vectorized,
+                                      inp.lookups.length ≤ 100 := by decide
+                                  exact hAll romInp (hrom1 ▸ List.mem_cons_self)
+                                unfold systemLookupBudget
+                                rw [hcircPair]
+                                simp only [List.zipWith_cons_cons, List.zipWith_nil_left, List.sum_cons, List.sum_nil,
+                                  add_zero, hlookLen]
+                                have hmul0 : tr0.height * fnInp.lookups.length ≤ 100 := by nlinarith
+                                have hmul1 : tr1.height * romInp.lookups.length ≤ 100 := by nlinarith
+                                omega
+  have hromCnt : List.Forall₂ (fun w tr => (extractRomEntries w .vectorized tr).length + 1 <
+      Library.U32.Goldilocks.modulus) [1]
+      (romTracesOf (fun _ => 0) sq7PtrEqPlan [] 1 traces) := by
+    have hromLen : (romTracesOf (fun _ => 0) sq7PtrEqPlan [] 1 traces).length = 1 := by
+      simp [romTracesOf, htrLen, hfnInpLen, htblInpLen]
+    cases hrt : romTracesOf (fun _ => 0) sq7PtrEqPlan [] 1 traces with
+    | nil => simp [hrt] at hromLen
+    | cons trR tail =>
+        cases tail with
+        | cons _ _ => simp [hrt] at hromLen
+        | nil =>
+            refine List.Forall₂.cons ?_ List.Forall₂.nil
+            have htrH : trR.height ≤ 1 := hromH trR (hrt ▸ List.mem_cons_self)
+            have hle := klaneRomEntries_length_le 1 (MultiStarkBridge.romLayoutLanes .vectorized 1) trR
+            have hlanes : max (MultiStarkBridge.romLayoutLanes .vectorized 1) 1 ≤ 16 := by decide
+            have hmod : 17 < Library.U32.Goldilocks.modulus := by decide
+            unfold extractRomEntries
+            have : max (MultiStarkBridge.romLayoutLanes .vectorized 1) 1 * trR.height ≤ 16 := by nlinarith
+            omega
+  -- Choose Goldilocks challenge `β` avoiding all lookup denominators, with `γ = 0`
+  have hcard : systemLookupBudget circuits traces ≤ Fintype.card WitnessGF := by
+    have hmod : 2 ^ 63 ≤ Fintype.card WitnessGF := by
+      simp [WitnessGF, Library.U32.Goldilocks.F, ZMod.card, Library.U32.Goldilocks.modulus]
+    omega
+  obtain ⟨β, hne⟩ := exists_beta_avoiding_lookups (RingHom.id WitnessGF) 0 circuits traces
+    hsat.airOk.length_eq.symm hcard
+  obtain ⟨acc, accInitial, accFinal, hst2, hclose⟩ := hstage2 β 0 hne
+  have hbndEq : romBoundaryLedger (F := WitnessGF) [1] 1 true =
+      memsegPreambleLedger [1] (fun _ => [(0, 1)]) := rfl
+  have hbal0 : Finsupp.mapDomain trimZeros
+      ((List.zipWith circuitLedger circuits traces).sum +
+        Finsupp.single (encode (fun _ => 0) root') 1 +
+        memsegPreambleLedger [1] (fun _ => [(0, 1)])) = 0 := by
+    simpa [hbndEq] using hsat.logupBalanced
+  have hden : ∀ k ∈ (Finsupp.mapDomain trimZeros
+      ((List.zipWith circuitLedger circuits traces).sum +
+        Finsupp.single (encode (fun _ => 0) root') 1 +
+        memsegPreambleLedger [1] (fun _ => [(0, 1)]))).support,
+      fingerprint β 0 (k.map (RingHom.id WitnessGF)) ≠ 0 := by
+    rw [hbal0]; simp
+  have hsep : ∀ k ∈ (Finsupp.mapDomain trimZeros
+      ((List.zipWith circuitLedger circuits traces).sum +
+        Finsupp.single (encode (fun _ => 0) root') 1 +
+        memsegPreambleLedger [1] (fun _ => [(0, 1)]))).support,
+      ∀ k' ∈ (Finsupp.mapDomain trimZeros
+        ((List.zipWith circuitLedger circuits traces).sum +
+          Finsupp.single (encode (fun _ => 0) root') 1 +
+          memsegPreambleLedger [1] (fun _ => [(0, 1)]))).support,
+      k' ≠ k → rlcEval (0 : WitnessGF) (k'.map (RingHom.id WitnessGF)) ≠
+        rlcEval (0 : WitnessGF) (k.map (RingHom.id WitnessGF)) := by
+    rw [hbal0]; simp
+  have hnonroot :
+      let L := Finsupp.mapDomain trimZeros
+        ((List.zipWith circuitLedger circuits traces).sum +
+          Finsupp.single (encode (fun _ => 0) root') 1 +
+          memsegPreambleLedger [1] (fun _ => [(0, 1)]))
+      let Q := logupClearedPoly L.support (fun k => rlcEval (0 : WitnessGF) (k.map (RingHom.id WitnessGF)))
+        (fun k => (RingHom.id WitnessGF) (L k))
+      Q ≠ 0 → Q.eval β ≠ 0 := by
+    intro L Q hQ
+    have hL : L = 0 := hbal0
+    have hQ0 : Q = 0 := by simp [Q, hL, logupClearedPoly]
+    exact absurd hQ0 hQ
+  have hmemW : ∀ c ∈ allChips sq7PtrEqPlan, ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63 := by
+    intro c hc m hm
+    have h1 : ∀ c ∈ allChips sq7PtrEqPlan, ∀ m ∈ c.memory, m.value.words.length < 2 ^ 63 := by
+      decide
+    exact h1 c hc m hm
+  have henums : sq6PtrEqGenericArtifact.system.enums = sq6PtrEqSpecialized.program.enums := rfl
+  have hargsM : DecodesValues compiled.specialized.program.enums wires (entryValues ([] : List (SourceValue WitnessGF))) := by
+    simpa only [compiled, henums, entryValues, List.map_nil] using hargs
+  have hdecM : output.decode compiled.specialized.program.enums = some (.ptr .field 0) := by
+    simpa only [compiled, henums] using hdec
+  exact ⟨traces,
+    lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+      (RingHom.id WitnessGF) β 0 prepared compiled physical sq7PtrEqPlan hcertOK hselected
+      hsigned herase houtside hargsM hdecM (fun _ => 0) (fun _ _ h => (Except.ok.inj h).symm)
+      sq7_ptrEq_plan_names [] [1] (List.nodup_singleton 1) 1 2 .vectorized true 100 .friAware
+      (fun _ => [(0, 1)]) hdisjIvls traces hsat.airOk hsat.fixedValid sq7_ptrEq_plan_enables
+      acc accInitial accFinal hst2 (by simpa [hbndEq] using hclose) hden hsep hnonroot
+      hrows (by decide) hbudget hromCnt (by intro w hw; simp at hw; subst hw; decide)
+      hmemW hshaped hctxEmpty⟩
 
 /-- Minimal recursive Goldilocks chip (`"rec"`) with a `.gap` self-call slot exercising
 mixed-radix gap decomposition (`limbs = [4]`) and `Depth::range4` `MapClaim` discharge. -/
@@ -3710,7 +4208,7 @@ Constructs a concrete height-2 recursive Goldilocks derivation (`rec(1) → rec(
 1. `Depth.Structural.certify sq7RecConfig sq7RecSystem = true`,
 2. `(Depth.system sq7RecConfig sq7RecSystem).MapClaim (Depth.rangeMessage 4 (0 : WitnessGF))`,
 3. `Depth.derivation_complete_structural` produces a height-2, 2-row derivation in `Depth.system`,
-4. `Depth.plan_checkMemo_complete_structural` produces 2 non-negative weighted rows accepted by
+4. `sq7RecPlan.checkMemo_complete_of_derivation` produces 2 non-negative weighted rows accepted by
    `sq7RecPlan.checkMemo`. -/
 theorem sq7_recursive_gap_depth_nonvacuous :
     let root1 : Circuit.Message WitnessGF := ⟨"rec", [⟨.field, [1]⟩], ⟨.tuple [], []⟩⟩
@@ -3865,6 +4363,10 @@ section MultiStarkBridgeForwardAxioms
 /-- info: 'Aiur.MultiStarkBridgeForward.sq7_ptrEq_depth_grouped_multistark_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridgeForward.sq7_ptrEq_depth_grouped_multistark_nonvacuous
+
+/-- info: 'Aiur.MultiStarkBridgeForward.sq7_ptrEq_forward_backward_roundtrip_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.sq7_ptrEq_forward_backward_roundtrip_nonvacuous
 
 /-- info: 'Aiur.MultiStarkBridgeForward.sq7_recursive_gap_depth_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
