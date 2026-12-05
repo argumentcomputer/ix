@@ -74,7 +74,9 @@ theorem selected_of_data? {lp : TypedLower.LoweredProgram} {dataId : Nat} {d : M
     [⟨"C14", []⟩, ⟨"C21", [.field, .ptr (.named "D4" [])]⟩] }
   let a := codecDataByteListToStreamFn d
   let b := codecStreamToDataByteListFn d
-  let mk := fun fs : List Fn => (⟨{ enums := [e], functions := fs }, .none, [], {}, default⟩ : TypedLower.LoweredProgram)
+  let mk (fs : List Fn) : TypedLower.LoweredProgram :=
+    { program := { enums := [e], functions := fs }, tier := .none,
+      exportReps := [], demand := {}, cert := default }
   return selectData? (mk [a, b]) 4 == some d &&
     (selectData? (mk [a]) 4).isNone &&
     (selectData? (mk [a, { b with body := .tuple [] }]) 4).isNone
