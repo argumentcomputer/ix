@@ -1519,6 +1519,7 @@ fn unpinned<'p, 'a>(
     preprocessed_commit,
     preprocessed_indices,
     vk_digest,
+    vk_digest_64,
     ..
   } = prover.system;
   prover.system = System {
@@ -1527,6 +1528,7 @@ fn unpinned<'p, 'a>(
     preprocessed_commit,
     preprocessed_indices,
     vk_digest,
+    vk_digest_64,
   };
   prover
 }
