@@ -269,6 +269,7 @@ jobs:
               - 'Tests/IxVMMain.lean'
               - 'Tests/Ix/IxVM/**'
               - 'Tests/Ix/MultiStarkVerifier.lean'
+              - 'Tests/Ix/RecursiveKeyBinding.lean'
               - 'Tests/Ix/FixedTables.lean'
               - 'Tests/Ix/InstanceSymbols.lean'
               - 'Tests/Ix/VMSource.lean'
