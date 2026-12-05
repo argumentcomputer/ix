@@ -64,7 +64,7 @@ The 17-byte prefix encodes extension degree 3, the field modulus tag 2, and the 
 theorem assert_digest_refines {d : DigestBytes} {n : Nat} {material : ByteList}
     {mp r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (hd : DigestOk d) (hn : Canon n) (hm : RepBytes h material mp)
-    (hlen : 17 + byteListLen material < 2 ^ 64)
+    (hlen : byteListLen (vkU64Onto 3 (.cons 2 (vkU64Onto n material))) < 2 ^ 64)
     (ev : ObsFn W "VkDigest::assert_digest" [digestV d, natV n, mp] h r h' cs) :
     Heap.Extends h h' ∧ digestBytesEq d (vkDigestOfMaterial n material) = 1 := by
   obtain ⟨input, h3, _, h2, counted, h1, _, out, h5, _, cv, h4, _, hkey, key, hk, _,
@@ -81,11 +81,8 @@ theorem assert_digest_refines {d : DigestBytes} {n : Nat} {material : ByteList}
   obtain ⟨et, rt⟩ := u64_onto (n := 3) (by decide +kernel) pref ot
   obtain ⟨rfl, rfl⟩ := context_cv okey
   subst hkp
-  let bytes := vkU64Onto 3 (.cons 2 (vkU64Onto n material))
-  have blen : byteListLen bytes < 2 ^ 64 := by
-    simp only [bytes, vkU64Onto, CompressWrapSpec.byteListLen_u64BytesOnto, byteListLen]
-    omega
-  obtain ⟨eh, hcv⟩ := hash_material blen (loadValue_snoc _ _) (rt.mono (Heap.Extends.snoc _ _)) ohash
+  obtain ⟨eh, hcv⟩ := hash_material hlen (loadValue_snoc _ _)
+    (RepBytes.mono (Heap.Extends.snoc _ _) rt) ohash
   rw [hcv] at oconv
   obtain ⟨hout, rfl⟩ := MultiStarkSource.Aggregate.Mmcs.b3_to_digest_spec oconv.erase
   have eqOut : out = digestV (vkDigestOfMaterial n material) := hout.trans (digestV_of_words _).symm
