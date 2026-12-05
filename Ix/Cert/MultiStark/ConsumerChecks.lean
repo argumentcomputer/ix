@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.Verifier
-import Ix.Cert.MultiStark.FixedTables
+import Ix.Cert.MultiStark.FixedTablesCore
 
 /-! # What `ix verify` checks of a pinned batch (`Ix.Cert.MultiStark.ConsumerChecks`)
 
@@ -94,11 +94,22 @@ theorem ixVerify_hypotheses {vkBytes claimsBytes proofBytes sourceBytes : ByteAr
   obtain ⟨key, hk, hv, hkey, -⟩ := ixVerifyAccepts_spec h
   obtain ⟨hpin, -⟩ := keyOk_checks hkey
   refine ⟨key, hk, hv, hpin, ?_⟩
-  obtain ⟨key', hk', hcase⟩ := FixedTables.programKeyCheck_spec hf
-  rw [hk] at hk'
-  cases hk'
-  rcases hcase with ⟨hn, hnf⟩ | ⟨hn, sys, src, hsrc, hs, himp⟩
-  · exact Or.inl ⟨hn, hnf⟩
-  · exact Or.inr ⟨hn, sys, src, hsrc, hs, himp⟩
+  have hcore := ((Bool.and_eq_true _ _).mp hf).1
+  unfold FixedTables.programKeyCheckCore at hcore
+  rw [hk] at hcore
+  by_cases hnf : noFixedOk key = true
+  · simp only [hnf, ↓reduceIte] at hcore
+    exact Or.inl ⟨hnf, hcore⟩
+  · simp only [hnf, Bool.false_eq_true, ↓reduceIte] at hcore
+    right
+    refine ⟨by simpa using hnf, ?_⟩
+    cases hs : key.toPinnedSystem with
+    | none => simp [hs] at hcore
+    | some sys =>
+      cases hsrc : FixedTables.Source.ofBytes sourceBytes with
+      | none => simp [hs, hsrc] at hcore
+      | some src =>
+        simp only [hs, hsrc] at hcore
+        exact ⟨sys, src, rfl, rfl, hcore⟩
 
 end Ix.Cert.MultiStark.Pinned

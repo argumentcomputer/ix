@@ -199,11 +199,15 @@ def static (a : Assert) : IO Unit := do
     [.mk natZ 0 (lit 0), .mk natS 1 (.app (.app (v 2) (v 0) .strict) ih .name)] none))
   expect a (modes [(recK, natStar), (k 1, call goodMinor)])
     "ModesOk: a minor forwarded by name with its own dispatch"
-  -- Another global that only forwards a minor has no dispatch of its own.
+  -- Another global that forwards a minor to `rstar` inherits its dispatch signature
+  -- (`ModesOk.propagateSigs`), accepting matching minors and rejecting mismatched ones.
   let forward := Term.lam .name .many (.lam .strict .many
     (.app (.app (.glob 0) (v 1) .name) (v 0) .strict))
-  expect a (!modes [(recK, rstar), (.recStar 8 [], forward)])
-    "ModesOk: a forwarded minor with another dispatch (mutual recursors are declined)"
+  let callForward := fun (minor : Term) => Term.app (.app (.glob 1) minor .name) (lit 3) .strict
+  expect a (modes [(recK, rstar), (.recStar 8 [], forward), (k 1, callForward goodMinor)])
+    "ModesOk: a forwarded minor across mutual/nested recStar inherits its dispatch"
+  expect a (!modes [(recK, rstar), (.recStar 8 [], forward), (k 1, callForward badMinor)])
+    "ModesOk: a forwarded minor called with mismatched modes is declined"
 
 def run (a : Assert) : IO Unit := do
   rules a

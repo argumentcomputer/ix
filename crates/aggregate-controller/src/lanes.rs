@@ -1492,7 +1492,7 @@ fn plan_pass<B: Backend>(
       .ok()
       .filter(|&n| n > 0)
       .ok_or("AIUR_TRACE_SHARD_MAX_CELLS must be a positive integer")?,
-    Err(std::env::VarError::NotPresent) => 2_000_000_000,
+    Err(std::env::VarError::NotPresent) => 1_500_000_000,
     Err(error) => return Err(format!("AIUR_TRACE_SHARD_MAX_CELLS: {error}")),
   };
   // The verifying keys must not depend on the device: every cache key and

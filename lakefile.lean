@@ -49,11 +49,9 @@ The Rust static libraries use `target` + `moreLinkObjs` instead of `extern_lib` 
 - Other application targets inherit `ix_rs` (`parallel`, plus opt-in `cuda`)
   from the `Ix` `lean_lib`.
 
-Compression runs inside `ix`. Its final backends (`plonk`, `groth16`) are
-compiled into `ix_rs_net` only, so other executables never build Go. With
-`cuda`, the native libraries (multi-stark's, the BN254 KZG/PLONK library and,
-for Groth16, ICICLE) are copied to `.lake/build/lib` and found through
-`$ORIGIN/../lib`; each Rust archive target links them itself.
+Compression runs inside `ix`. With `cuda`, the native libraries (multi-stark's
+and the KZG/PLONK CUDA libraries) are copied to `.lake/build/lib` and found
+through `$ORIGIN/../lib`; each Rust archive target links them itself.
 
 Each Rust staticlib target traces its Rust sources, manifests and build env
 vars via Lake so Cargo only runs when inputs change. Every feature selection
@@ -100,14 +98,10 @@ def nativeExecutors : Bool := true
 IX_NO_PAR=1 disables parallel; `cudaEnabled` enables CUDA. `native` links the
 generated native executors (`formal_generated`), and with
 IX_FORMAL_COMPILED_TRACE=1 also the generated CUDA trace writers of formal
-IxVM (`AIUR_GPU_TRACE=compiled`). For `net` (the `ix` CLI), IX_PLONK and
-IX_GROTH16 add those final compression backends, which otherwise end at the
-recursive KZG proof; with CUDA, Groth16 links an installed ICICLE library. -/
+IxVM (`AIUR_GPU_TRACE=compiled`). -/
 def cargoFeatures (testFfi : Bool := false) (net : Bool := false) (native : Bool := false) :
     IO (Array String) := do
   let mut features := #[]
-  if net && (← enabled "IX_PLONK") then features := features.push "plonk"
-  if net && (← enabled "IX_GROTH16") then features := features.push "groth16"
   if (← IO.getEnv "IX_NO_PAR") != some "1" then features := features.push "parallel"
   if ← cudaEnabled then features := features.push "cuda"
   if native then
@@ -213,7 +207,7 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
   let deps := crates.zipWith (fun _ _ => ()) manifests
   let envVars := #["RUSTFLAGS", "CARGO_BUILD_RUSTFLAGS", "MULTI_STARK_CUDA_ARCHS",
     "LEAN_SYSROOT", "LIBCLANG_PATH", "CLANG_PATH", "IX_CUDA", "IX_NO_PAR",
-    "IX_PLONK", "IX_GROTH16", "IX_FORMAL_COMPILED_TRACE"]
+    "IX_FORMAL_COMPILED_TRACE"]
   let envVals ← envVars.mapM fun k => do return s!"{k}={(← IO.getEnv k).getD ""}"
   let envKey := s!"features={",".intercalate features.toList};target={System.Platform.target};" ++
     ";".intercalate envVals.toList

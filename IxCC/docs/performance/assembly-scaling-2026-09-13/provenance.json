@@ -256,7 +256,7 @@
       "--keep-going"
     ],
     "completed_utc": "2026-09-13T12:05:01.055799+00:00",
-    "cwd": "/home/jcb/projects/ix/IxCC",
+    "cwd": "<REPO>/IxCC",
     "existing_modular_golden_and_rebuilt_baseline_bytes_exact": true,
     "exit_code": 0,
     "fence_sha256": "4fb65b9c4e6a237786cc283cc0bf62fc3c92a7320f709266dd29388d81f13e02",

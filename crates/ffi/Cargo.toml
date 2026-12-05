@@ -51,10 +51,6 @@ native-executors = ["ix-prover/native"]
 # and sources generated for a CUDA build.
 formal-compiled-trace = ["cuda", "native-executors", "ix-prover/compiled-trace"]
 cuda-trace-codegen = ["cuda"]
-# Feature markers forwarded to ix-proof-compression; the lakefile enables them
-# under IX_PLONK / IX_GROTH16.
-plonk = ["ix-proof-compression/plonk"]
-groth16 = ["ix-proof-compression/groth16"]
 test-ffi = []
 net = ["tokio", "iroh", "n0-error", "getrandom", "bincode"]
 

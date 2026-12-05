@@ -18,12 +18,10 @@ use multi_stark::{
 };
 use serde_json::Value;
 
-/// The system of `inputs`, where `shared[i] = Some(j)` makes circuit `i` read
-/// circuit `j`'s fixed matrix. Sharing needs the multi-stark fork's
-/// `System::new_shared` (feature `shared-fixed`, built with the fork patched
-/// over the pinned multi-stark). Without any shared slot this is the pinned
-/// multi-stark's `System::new` (`new_without_preprocessed` unless `retain`),
-/// which gives the same system and transcript as the fork does for it.
+/// The system of `inputs` without shared fixed slots (`shared` must be all
+/// `None`): builds `System::new` when `retain` is true, or
+/// `System::new_without_preprocessed` otherwise, and binds the system key
+/// digest.
 pub fn system_with_slots<
   SC: crate::kzg::config::BindSystemKeyDigest + 'static,
 >(
@@ -36,14 +34,7 @@ where
   multi_stark::config::PcsData<SC>: 'static,
 {
   let (mut system, pk) = if shared.iter().any(Option::is_some) {
-    #[cfg(feature = "shared-fixed")]
-    {
-      System::new_shared(config, inputs, shared, retain)
-    }
-    #[cfg(not(feature = "shared-fixed"))]
-    {
-      return Err("shared fixed slots need the `shared-fixed` feature and the multi-stark fork".into());
-    }
+    return Err("shared fixed slots are not supported on pinned multi-stark".into());
   } else if retain {
     System::new(config, inputs)
   } else {
@@ -53,13 +44,9 @@ where
   Ok((system, pk))
 }
 
-/// Committed fixed matrices of `system`: its slots when slots are shared,
-/// otherwise one per circuit with a fixed matrix.
+/// Committed fixed matrices of `system`: one per circuit with a fixed matrix.
 pub fn fixed_slots<SC: ProofConfig>(system: &System<SC>) -> usize {
-  #[cfg(feature = "shared-fixed")]
-  return system.preprocessed_slots();
-  #[cfg(not(feature = "shared-fixed"))]
-  return system.circuits.iter().filter(|c| c.preprocessed_height != 0).count();
+  system.circuits.iter().filter(|c| c.preprocessed_height != 0).count()
 }
 
 pub(super) const CALL: u64 = 1;

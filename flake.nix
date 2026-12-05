@@ -212,7 +212,6 @@
                   "importGraph"
                   "aesop"
                   "Qq"
-                  "certifri"
                   "certifri-proofs"
                   "«certifri-proofs»"
                 ]
@@ -221,7 +220,19 @@
                     runHook preBuild
                     runHook postBuild
                   '';
-                });
+                })
+              // {
+                # CertiFRI's `certifri` package is Mathlib-free and exposes
+                # `CertiFri` and `CertiFriP3` (lean4-nix would guess `Certifri`).
+                certifri = {
+                  buildLibrary = false;
+                  buildPhase = ''
+                    runHook preBuild
+                    lake build CertiFri CertiFriP3
+                    runHook postBuild
+                  '';
+                };
+              };
             depOverrideDeriv.Blake3 = blake3Lake;
           }) (map (p: p.name) (builtins.filter (p: p.type == "path") lakeManifest.packages));
           lakePackageOverrides = pkgs.writers.writeJSON "lake-package-overrides.json" (
@@ -254,7 +265,9 @@
               substituteInPlace lakefile.lean \
                 --replace-fail 'def nativeExecutors : Bool := true' 'def nativeExecutors : Bool := false'
               substituteInPlace Main.lean \
-                --replace-fail 'import Ix.FormalCompiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)'
+                --replace-fail 'import Ix.FormalCompiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)' \
+                --replace-fail 'import Ix.Cli.AiurStages' '-- omitted in Mathlib-free Nix build (legacy pairing stage exporters need Mathlib)' \
+                --replace-fail 'Ix.Cli.AiurStages.compressCmd;' 'compressCmd;'
             '';
             # Preserve workspace-relative paths instead of shadowing local packages.
             preConfigure = ''

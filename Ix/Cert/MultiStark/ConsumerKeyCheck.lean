@@ -1,5 +1,5 @@
-import Ix.Cert.MultiStark.FixedTables
-import Ix.Cert.MultiStark.KeyBounds
+import Ix.Cert.MultiStark.FixedTablesCore
+import Ix.Cert.MultiStark.KeyBoundsCore
 
 /-! # The key check of a consumer (`Ix.Cert.MultiStark.ConsumerKeyCheck`)
 
@@ -44,6 +44,6 @@ theorem consumerKeyCheck_spec {claimLength : Nat} {keyBytes sourceBytes : ByteAr
   | none => simp [hk] at h2
   | some key =>
     rw [hk] at h2
-    exact ⟨key, rfl, KeyBounds.claimLenOk_spec h2⟩
+    exact ⟨key, rfl, of_decide_eq_true h2⟩
 
 end Ix.Cert.MultiStark.ConsumerKeyCheck

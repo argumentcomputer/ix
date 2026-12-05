@@ -114,7 +114,7 @@ jobs:
           use-github-cache: false
           use-mathlib-cache: true
 
-      - name: Run Rust CUDA+PLONK unit tests
+      - name: Run Rust CUDA unit tests
         if: inputs.suite == 'all' || inputs.suite == 'plonk-tests'
         timeout-minutes: 60
         env:
@@ -122,16 +122,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p bench-results
-          cargo test --release --locked --features "parallel,plonk,cuda" -p ix-proof-compression --lib aiur_backend:: | tee bench-results/rust-aiur-backend.log
-          cargo test --release --locked --features "parallel,plonk,cuda" -p ix-proof-compression --test bls12_381_e2e | tee bench-results/rust-bls12-381-e2e.log
-          cargo test --release --locked --features "parallel,plonk,cuda" -p ix-ffi --lib | tee bench-results/rust-ffi.log
+          cargo test --release --locked --features "parallel,cuda" -p ix-proof-compression --lib aiur_backend:: | tee bench-results/rust-aiur-backend.log
+          cargo test --release --locked --features "parallel,cuda" -p ix-proof-compression --test bls12_381_e2e | tee bench-results/rust-bls12-381-e2e.log
+          cargo test --release --locked --features "parallel,cuda" -p ix-ffi --lib | tee bench-results/rust-ffi.log
 
-      - name: Build CUDA+PLONK ix CLI and Lean exporters
+      - name: Build CUDA ix CLI and Lean exporters
         if: inputs.suite == 'all' || inputs.suite == 'stark'
         timeout-minutes: 90
         env:
           IX_CUDA: "1"
-          IX_PLONK: "1"
           MULTI_STARK_CUDA_ARCHS: ${{ steps.gpu.outputs.cuda_arch }}
         run: |
           lake build ix \
@@ -150,7 +149,7 @@ jobs:
           mkdir -p .lake/aiur bench-results
           lake env MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/compress-wrap.ixa --compress-wrap
           lake env MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/stark-shrink.ixa --stark-shrink
-          lake env MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/compress-gl-bls.ixa --compress-gl-bls12-381
+          lake env MultiStark/.lake/build/bin/stark-export export-trace .lake/aiur/compress-gl-bls.ixa --compress-gl --curve bls12-381
           ls -lh .lake/aiur/*.ixa | tee bench-results/exported-artifacts.log
 
       - name: Compile, shard, and prove target aggregate root on GPU
@@ -225,10 +224,10 @@ jobs:
             local fast_pow="$3"
             local mode_flag="$4"
             local log_base="bench-results/stark-${label}"
-            echo "=== ${label} (${mode_flag} --aiur-shrinker, ${pow_label}) ==="
+            echo "=== ${label} (${mode_flag} --dev-keys, ${pow_label}) ==="
             local t0 t1 prove_s verify_s shrunk_addr
             t0=$(date +%s.%N)
-            if ! shrunk_addr=$(IX_AIUR_SHRINK_FAST_POW="$fast_pow" lake env "$IX_BIN" compress "$mode_flag" --aiur-shrinker --gpu-device 0 "$ROOT_ADDR" 2>"${log_base}.prove.log" | tail -n 1 | tr -d '[:space:]'); then
+            if ! shrunk_addr=$(IX_AIUR_SHRINK_FAST_POW="$fast_pow" lake env "$IX_BIN" compress "$mode_flag" --dev-keys --gpu-device 0 "$ROOT_ADDR" 2>"${log_base}.prove.log" | tail -n 1 | tr -d '[:space:]'); then
               cat "${log_base}.prove.log" >&2
               exit 1
             fi
@@ -237,19 +236,19 @@ jobs:
             cat "${log_base}.prove.log"
 
             t0=$(date +%s.%N)
-            lake env "$IX_BIN" verify --aggregate "$shrunk_addr" 2>&1 | tee "${log_base}.verify.log"
+            lake env "$IX_BIN" verify --aggregate --dev-keys "$shrunk_addr" 2>&1 | tee "${log_base}.verify.log"
             t1=$(date +%s.%N)
             verify_s=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", b - a }')
 
             echo "| \`${label}\` | ${pow_label} | ${prove_s} | ${verify_s} | \`${shrunk_addr}\` |" >> "$RESULTS"
           }
 
-          run_case "v6-fast" "qpow=24" "1" "--stark-128"
-          run_case "v6-zk-fast" "qpow=24" "1" "--stark-128-zk"
+          run_case "v6-fast" "qpow=24" "1" "--stark"
+          run_case "v6-zk-fast" "qpow=24" "1" "--stark-zk"
 
           if [ "$RUN_BALANCED" = "true" ]; then
-            run_case "v6-balanced" "qpow=28" "0" "--stark-128"
-            run_case "v6-zk-balanced" "qpow=28" "0" "--stark-128-zk"
+            run_case "v6-balanced" "qpow=28" "0" "--stark"
+            run_case "v6-zk-balanced" "qpow=28" "0" "--stark-zk"
           fi
 
           cat "$RESULTS"
@@ -278,7 +277,7 @@ jobs:
             fi
             echo ""
             if [ -f bench-results/stark-summary.md ]; then
-              echo "### Aiur STARK shrinker (\`--aiur-shrinker\`)"
+              echo "### Aiur STARK shrinker (\`--stark\` / \`--stark-zk\`)"
               echo ""
               cat bench-results/stark-summary.md
             fi

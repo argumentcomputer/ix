@@ -17,10 +17,9 @@ pub enum RetentionPolicy {
 
 /// Committed cells (stage-one, stage-two and quotient columns over padded
 /// rows) per trace shard that a CUDA prover plans to unless told otherwise
-/// (override with `AIUR_TRACE_SHARD_MAX_CELLS`; validated at 84.4 GiB peak /
-/// 11.2 GiB free headroom on 96 GiB Blackwell with zero spill and -31% total
-/// trace shards on full `Init+Std` aggregation).
-pub const DEFAULT_DEVICE_CELLS: u64 = 2_000_000_000;
+/// (override with `AIUR_TRACE_SHARD_MAX_CELLS`; 1.5e9 matches CLI help & docs
+/// and leaves headroom for Mathlib and 32–96 GiB hosts without OOM).
+pub const DEFAULT_DEVICE_CELLS: u64 = 1_500_000_000;
 
 /// Rows per circuit per trace shard that a cell-bounded plan stays within
 /// unless `max_rows` says otherwise. Of two layouts with the same committed

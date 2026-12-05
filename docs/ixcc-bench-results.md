@@ -3,13 +3,13 @@
 > **How to read this table:**
 > - **Baseline paired run (Wave 5 `29dc8d8cf`):** All **34 benchmarks × 10 compilers** were measured side-by-side in the same paired blocks (`/tmp/ixcc-bench-w5/out/report.md`, **351/351** built, **702/702** oracle & cert checks passed, **0 failures**, **0 disturbed attempts**).
 > - **Latest K4 checkpoint (Pillars 1–3 + grounded K4 passes, portable scalar x86-64 — zero SSE2/AVX2/AES-NI):** Measured across all 6 K4 fixtures with `verify-exe` / `check-cert` + exact oracle parity (**6/6 PASS**), giving **`1.71×` K4 geomean speedup** and **`−43%` `.text` size** vs Wave 5. See the **Wave 5 → K4 Pillars 1–3 Checkpoint** table below.
-> - Every peer cell shows the **actual measured median runtime** followed by the **speed comparison vs certified `IxCC` (`ixcc-rc-opt`, or `ixcc-bignat-opt` for Bignums)**:
->   - **`IxCC N× faster`** means certified IxCC ran `N×` faster than that compiler.
->   - **`IxCC N× slower`** means certified IxCC ran `N×` slower than that compiler.
+> - Every peer cell shows the **actual measured median runtime** followed by the **speed comparison vs `IxCC` (`ixcc-rc-opt`, end-to-end certified with `provenanceCovered = true`; or `ixcc-bignat-opt` for Bignums, which uses lib-pinned partial replay with `uncertifiedPolicyBit` set while `lowerRepBig` refinement remains unproved)**:
+>   - **`IxCC N× faster`** means IxCC ran `N×` faster than that compiler.
+>   - **`IxCC N× slower`** means IxCC ran `N×` slower than that compiler.
 > - **Environment & caveat:** AMD Ryzen 9 7900 (pinned to CPU 2, Linux x86-64). Measurements are **shared-host directional (non-clean-room)**, paired per block to control for host load.
-> - **Formal Certification:** **100% of built certified IxCC binaries** pass `ixcc verify-exe` (standalone ELFs) or `ixcc check-cert` (`.o`-harnessed), with **0 `sorry`, 0 custom axioms, 0 `@[extern]` / 0 unexpected `@[implemented_by]`, 0 native Blake3 symbols linked** (`check-build-graph`: `1,278` production modules, `8,357` proof + `609` grounding + `289` target axiom assertions; `check-trusted-externs --hygiene` & `--linked`: PASS).
+> - **Formal Certification:** **100% of built RC IxCC binaries** (all 28 non-bignum workloads) carry `provenanceCovered = true` and pass `ixcc verify-exe` (standalone ELFs) or `ixcc check-cert` (`.o`-harnessed), with **0 `sorry`, 0 custom axioms, 0 `@[extern]` / 0 unexpected `@[implemented_by]`, 0 native Blake3 symbols linked** (`check-build-graph`: `1,278` production modules, `8,357` proof + `609` grounding + `289` target axiom assertions; `check-trusted-externs --hygiene` & `--linked`: PASS). The 6 Bignum workloads (`--bignat`) use `BigNatReplay` (`ixcc/bignat-cert/1`, lib-pinned partial replay with `provenanceCovered = false`, `uncertifiedPolicyBit` set until `Fir/Cfg → Lir` `lowerRepBig` refinement is proved; `verify-exe`/`check-cert` require an explicit `--bignat-lib` / `--bignat-lib-digest` trust anchor).
 > - **Compiler versions & flags (portable baseline x86-64 — zero AVX2/AVX-512/AES-NI):**
->   - **IxCC:** `ixcc compile --rc on --opt --embed-cert` (Bignums: `--rc off --bignat --opt`)
+>   - **IxCC:** `ixcc compile --rc on --opt --embed-cert` (certified RC; Bignums: `--rc off --bignat --opt`, lib-pinned partial replay)
 >   - **Lean 4:** `4.34.1` (`lean -c; leanc -O3 -DNDEBUG`)
 >   - **CompCert:** `3.16` (`ccomp -O -fstruct-passing`, pure C99 intrusive-RC twins on lists/trees)
 >   - **CakeML:** `v3479` (`--gc=simple`)

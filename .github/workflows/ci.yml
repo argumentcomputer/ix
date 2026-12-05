@@ -716,10 +716,12 @@ jobs:
           forge test --root contracts/plonk -vv
           forge test --root contracts/groth16 -vv
 
-  # Build all non-Mathlib host targets ONCE on a 32-vCPU runner and snapshot the
-  # `ci-host` sticky disk so downstream test and lint jobs fan out in parallel.
+  # Build host targets (including `ix`, which links `Ix.FormalCompiler` and
+  # `Ix.Cli.AiurStages` and therefore pulls in the Mathlib cache) ONCE on a
+  # 32-vCPU runner and snapshot the `ci-host` sticky disk so downstream test and
+  # lint jobs fan out in parallel.
   host-build:
-    name: Host build (no Mathlib)
+    name: Host build
     needs: changes
     if: needs.changes.outputs.run_host_build == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-build-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
@@ -1646,9 +1648,11 @@ jobs:
           use-github-cache: false
           use-mathlib-cache: true
       - name: Build IxCCAiur library, IxVM fixtures & schedule, compression specs, examples, audit and driver
+        # All IxCCAiur* libraries already set `leanOptions = { warningAsError = true }` in
+        # `IxCCAiur/lakefile.toml`; passing `--wfail` here would fail on replayed warnings
+        # from upstream `IxCC.*` dependencies on fresh runs.
         run: |
-          lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.GeneralDriverSound
-          lake -d IxCCAiur build --wfail IxCCAiurExamples
+          lake -d IxCCAiur build IxCCAiur IxCCAiur.BigNatWord32Shift IxCCAiur.RawVerifierBody IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd IxCCAiur.IxVM.CompiledDriverBridge IxCCAiur.GeneralDriverSound
       - name: Exercise the general certified-build gate
         run: bash IxCCAiur/tests/general-certified-gate.sh
       - name: Exercise the certified compiled-IxVM gate

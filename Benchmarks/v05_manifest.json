@@ -3,7 +3,7 @@
   "generated_utc": "2026-11-30T18:15:00Z",
   "hardware": {
     "cpu_box": {
-      "host": "ip-172-31-37-174 (AWS r8i.16xlarge)",
+      "host": "AWS r8i.16xlarge",
       "cpu": "Intel(R) Xeon(R) 6975P-C",
       "physical_cores": 32,
       "logical_threads": 64,
@@ -37,7 +37,7 @@
     "lean_host_toolchain": "leanprover/lean4:v4.34.1",
     "foundry_forge_version": "1.10.0 (083e229941)",
     "tier2_updates": {
-      "t2_ixcc_cli": "landed (ix f6de97a5f: unified 12/12 RcReplay.runUnified + certified --bignat + retired --uncertified)",
+      "t2_ixcc_cli": "landed (ix f6de97a5f: unified 12/12 RcReplay.runUnified + lib-pinned partial-replay --bignat with uncertifiedPolicyBit + retired --uncertified)",
       "t2_certifri_ref": "landed (CertiFRI 2baa404 + ix VerifierRefinement a7778f71a)",
       "t2_bls12381": "landed (ix 4c64217da)",
       "t2_link_elab": "landed (ix f11f21fc0)",
@@ -46,7 +46,7 @@
   },
   "groth16_flt_plonk_wrapper_e2e": {
     "status": "shipped+measured",
-    "repro_command": "cargo run --release -p ix-proof-compression --features parallel --example groth16_flt_plonk_wrap -- --ignition-srs /home/john/runs/autoaudit/params/bn254-ignition-main-197/srs.bin --ignition-domain 8388608 --prove-iters 3 --verify-iters 25",
+    "repro_command": "cargo run --release -p ix-proof-compression --features parallel --example groth16_flt_plonk_wrap -- --ignition-srs <IGNITION_SRS_PATH> --ignition-domain 8388608 --prove-iters 3 --verify-iters 25",
     "claim_provenance": "Exact 101-byte Ixon v5 Check claim (e4 04 03, erased-lean-v2, unconditional, standard 3 axioms) for pinned Anthropic FLT passing constant control-6303d6c017f7 (Cases.lean, commit aa2d8b34692b16c70f699536de0d8e75b9a3e9ef) under Ix.SpecDigest.specDigest (7c894b82...) and Lean 4.33.1 role binding (042bd6c2...)",
     "inner_plonk_provenance": "Real terminal NativeProof<Bn254> (PLONK + BSB22, 2 publics, 1 BSB22 commitment) bound to the pinned FLT Check claim digest; compact BSB22 inner circuit exercising the exact production BN254 PLONK verifier R1CS shape (full GPU whole-library FLT STARK root not present on CPU-only host)",
     "setup_provenance": "Aztec Ignition Phase-1 SRS G1 prefix (16,777,215 points) loaded & pairing-validated against release Ignition anchors; Groth16 proving key built with local DEV/UNSAFE Phase-1 + cryptographically verified 2-contributor Bowe-Gabizon-Miers Phase-2 transcript (is_production_ceremony = false; tagged DEV_INSECURE)",
@@ -506,6 +506,8 @@
     ],
     "bignat_cert_theorem": "IxCC.Exe.Cert.verifyExeBytes_bignat_sound",
     "bignat_cert_format": "ixcc/bignat-cert/1",
+    "bignat_cert_provenance_covered": false,
+    "bignat_cert_note": "lib-pinned partial replay (front+back replayed and zero-natOverflow proved; Fir/Cfg->Lir lowerRepBig refinement unproved, uncertifiedPolicyBit set)",
     "uncertified_flag_status": "retired (fails closed with exit 2; 0 hits in IxCC/benchmarks/)",
     "ci_coverage_exact_axioms": 8349,
     "production_modules": 1246,

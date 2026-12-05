@@ -2070,13 +2070,12 @@ private def lookupCtorFieldRep (namedMap : Std.HashMap String String) (src : Src
 
 /-! ### Stage 1: Targeted ANF Helper Inlining for `BigNat.Entry` -/
 
-/-- Run up to `fuel` ANF shrink rounds until fixpoint. -/
+/-- Run up to `fuel` ANF shrink rounds until fixpoint (using `shrinkChecked`, never `produce`). -/
 private def shrinkAnfFix : Nat → Anf.Program → Anf.Program
   | 0, P => P
   | fuel + 1, P =>
-    match Anf.Shrink.produce {} P with
-    | .ok (c, P', _) => if c.all (· == 0) then P else shrinkAnfFix fuel P'
-    | .error _ => P
+    let (c, P') := Anf.Shrink.shrinkChecked {} ({} : Anf.Shrink.Budgets).rounds P
+    if c.all (· == 0) then P else shrinkAnfFix fuel P'
 
 /-- Try applying one `Anf.Inline.Round`, shrinking (WITHOUT pruning yet so `GlobalId`s stay
 stable across greedy per-callee iterations), lowering to `Fir`, and validating

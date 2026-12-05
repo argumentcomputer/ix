@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate `/home/jcb/projects/ix-paper/numbers.tex` from `Benchmarks/v05_manifest.json`."""
+"""Generate `numbers.tex` from `Benchmarks/v05_manifest.json`."""
 
 from __future__ import annotations
 
@@ -189,12 +189,12 @@ def main() -> int:
     ap.add_argument(
         "--manifest",
         type=Path,
-        default=Path("/home/jcb/projects/ix-remediation/t2-track7-bench/Benchmarks/v05_manifest.json"),
+        default=Path(__file__).resolve().parent / "v05_manifest.json",
     )
     ap.add_argument(
         "--out",
         type=Path,
-        default=Path("/home/jcb/projects/ix-paper/numbers.tex"),
+        default=Path("numbers.tex"),
     )
     args = ap.parse_args()
     m = json.loads(args.manifest.read_text(encoding="utf-8"))
