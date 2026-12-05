@@ -24,6 +24,9 @@ private def passing : GeneralCertifiedReport where
   exportParamsOk := true
   emptyBindingsOk := true
   p4RootOk := true
+  entrySelectedOk := true
+  groundCheckOk := true
+  allRelTermsOk := true
 
 private def refused (r : GeneralCertifiedReport) (reason : String) : Bool :=
   !r.mandatoryOk && r.failedMandatory == [reason]
@@ -33,3 +36,6 @@ private def refused (r : GeneralCertifiedReport) (reason : String) : Bool :=
 #guard refused { passing with exportParamsOk := false } "exportParamsOk"
 #guard refused { passing with emptyBindingsOk := false } "emptyBindings"
 #guard refused { passing with p4RootOk := false } "p4Root"
+#guard refused { passing with entrySelectedOk := false } "entrySelected"
+#guard refused { passing with groundCheckOk := false } "groundCheck"
+#guard refused { passing with allRelTermsOk := false } "allRelTerms"

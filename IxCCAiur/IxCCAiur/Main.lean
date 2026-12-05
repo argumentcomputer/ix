@@ -6,20 +6,41 @@ import IxCCAiur.IxonSchedule
 /-! # `ixcc-aiur`
 
 ```text
-ixcc-aiur CLOSURE.ixe EQUATIONS.json [--root NAME] [--args N,N,…] [-o PACKAGE.ixa] [--stats]
+ixcc-aiur CLOSURE.ixe [--equations EQUATIONS.json | EQUATIONS.json] [--root NAME] [--args N,N,…] [-o PACKAGE.ixa] [--stats]
 ```
 
-Takes one root of a closure through the front half (`Recheck.runFir`), the
-lowering and Formal Aiur's preparation; evaluates the world check on the
-prepared source (`World.checkWorld`, the hypothesis of the theorems in
-`IxCCAiur.Claim`); evaluates the root on the `Nat` arguments at Fir and on
-Aiur's evaluator; and, when the check holds and the two observations agree,
-writes the execution package for that invocation (`Driver.package`).
-`--stats` prints the compiled chips. With several roots, `--root` selects
-one; the entry is export 0 of what is selected.
+Compiles one root of an anonymous Ixon v3 closure through the certified `IxCC` front half
+(`Recheck.runFir`), typed `BigNat`-capable lowering, Formal Aiur preparation, and `Aiur.Optimized`
+compilation, writing a v3 `.ixa` package and `PACKAGE.ixa.pin.json` (`"ixcc-aiur-pin/1"`).
 
-It proves nothing itself: the package goes to the Rust host
-(`cargo run --release -p aiur --features parallel --example ixcc_prove`). -/
+## Default Certified Mode (`B-3` / `B-4` / `B-5`)
+
+`ixcc-aiur` runs in **fail-closed certified mode by default** (`certifiedBuild = true`):
+- General (non-`--params-entry`) builds default to the grounded front path
+  (`Driver.frontGrounded` / `Driver.frontAutoGrounded`), which enforces `Src.Table.validateGrounded`,
+  forbids `opaqueByValue`/`.csimp`/`.guess`/`.array`/`.limb`/uncertified `.word` entries, and runs
+  `IxCC.Ground.Pipeline`'s decidable `IxCC.Correct.groundCheck` (`groundOkB`) on root 0 before
+  evaluating the 24-check `CertifiedBuild.evaluateGeneralCertifiedChecks` gate and compiling with
+  `Aiur.Trace.compileAndReplayParCertified` (`ArtifactValid`) + `checkStaticHfuel55`.
+- When all checks pass, the emitted package is connected to source and kernel semantics by
+  `CertifiedBuild.generalCertified_driver_end_to_end_{nat,bigNat,auto_nat}[_VSet]` (no
+  undischarged `FrontTableRefines` hypothesis).
+- Pass `--uncertified` explicitly to opt out for benchmarks, wide fields (`bn254`, `bls12-381`),
+  `--inline-fuse`, `--const-fold`, `--enable-guesses`, `--field-lower`, `--partial-eval`, or
+  experimental structured stream entries; uncertified pins are stamped `"certified_build": false`.
+
+## Trust Boundary Note: Rust `.ixa` → Verifying-Key Lowering (`B-9`)
+
+It proves nothing itself: the package goes to the Rust host (`aiur`, `ixvm-proof`, `ix-prover`).
+For general `ixcc-aiur` outputs, **Rust `.ixa` → multi-stark circuit and verifying-key lowering**
+(`crates/aiur/src/artifact.rs`, `crates/aiur/src/trace/stark.rs`, `crates/ixvm/src/lib.rs`,
+`crates/ix-prover/src/system.rs`) is **DECLARED TRUSTED** (outside the Lean proof boundary):
+`PACKAGE.ixa.pin.json` binds `package_blake3`, `program_blake3`, `certified_build`,
+`certified_artifact`, `grounded_front`, and `ground_check_ok`, and `--dynamic-vk` validates key
+invariants via `stark_key::from_bytes`, not formal equivalence between Lean's `.ixa` AST and the
+Rust-derived verifying key. Only fixed release keys in `tools/formal-aiur.keys` (hand-written
+`IxVM`, recursive `verifier`, `aggregation`, `shrinker`) are cross-checked against Lean's
+`programKeyCheckCore` by `lake exe key-parity`. -/
 
 open IxCC IxCC.AiurBackend
 
@@ -33,7 +54,7 @@ structure Options where
   out : Option String := none
   adviceOut : Option String := none
   execPackage : Bool := false
-  typed : Bool := false
+  typed : Bool := true
   inlineFuse : Bool := false
   partialEval : Bool := false
   partialEvalTargeted : Bool := false
@@ -79,19 +100,22 @@ structure Options where
   anfMaxSpecs : Option Nat := none
   dictSpecFirst : Bool := false
   fuelErase : Bool := true
-  fuelEraseMin : Nat := FuelErase.depthRowBound
+  fuelEraseMin : Nat := FuelErase.minFuel55Bound
   fuelEraseMinExplicit : Bool := false
   deadFieldErase : Bool := true
   constFold : Bool := false
   embeddedMeta : Bool := true
-  certifiedCompile : Bool := false
-  certifiedBuild : Bool := false
+  certifiedCompile : Bool := true
+  certifiedCompileExplicit : Bool := false
+  certifiedBuild : Bool := true
   uncertified : Bool := false
-  certifiedLink : Bool := false
+  certifiedLink : Bool := true
   paramsEntry : Bool := false
   paramsEntryExplicit : Bool := false
   groundedFront : Bool := false
-  certifiedWordPrimsOnly : Bool := false
+  groundedFrontExplicit : Bool := false
+  certifiedWordPrimsOnly : Bool := true
+  presetIxvm : Bool := false
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
   autoVectorize : Bool := false
@@ -126,7 +150,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
+[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--no-grounded-front] [--params-entry] [--no-params-entry] \
 [--params-stream-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
@@ -136,24 +160,25 @@ def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlot
   | _ => none
 
 /-- Apply a named CLI option preset.
-- `ixvm`: standard compiled-`IxVM` performance preset (`--typed --inline-fuse --degree-budget
-  --log-blowup 2 --link-blake3 --witness-io --entry-name IxVM::verify_claim --assert-ok
-  --front-noinline`), explicitly labelled `UNCERTIFIED` (`certified_build: false`) unless
-  combined with `--certified-build`. When `--certified-build` is active (before or after
-  `--preset ixvm`), enforces the airtight fail-closed certified pipeline (`--params-entry`,
+- `ixvm`: standard compiled-`IxVM` preset. Because certified builds are enabled by default (`B-3`),
+  `--preset ixvm` enforces the airtight fail-closed certified pipeline (`--params-entry`,
   `--fuel-erase-min >= 2^55`, unfused, `constFold=false`, `certifiedWordPrimsOnly=true`,
-  passthrough `IxVM::verify_claim` alias). -/
+  passthrough `IxVM::verify_claim` alias) unless `--uncertified` is explicitly passed (before or
+  after `--preset ixvm`), in which case it selects the uncertified performance preset
+  (`--inline-fuse --const-fold --assert-ok`, stamped `certified_build: false`). -/
 def applyPreset (name : String) (o : Options) : Except String Options :=
   match name with
   | "ixvm" =>
     if o.certifiedBuild && !o.uncertified then
       .ok {
         o with
+        presetIxvm := true
         typed := true
         certifiedBuild := true
         certifiedCompile := true
         certifiedLink := true
         paramsEntry := true
+        groundedFront := if o.groundedFrontExplicit then o.groundedFront else false
         constFold := false
         inlineFuse := false
         certifiedWordPrimsOnly := true
@@ -168,12 +193,14 @@ def applyPreset (name : String) (o : Options) : Except String Options :=
     else
       .ok {
         o with
+        presetIxvm := true
         typed := true
         inlineFuse := true
         constFold := true
         certifiedBuild := false
         certifiedLink := false
         certifiedWordPrimsOnly := false
+        groundedFront := if o.groundedFrontExplicit then o.groundedFront else false
         degreeBudget := true
         certifiedCompile := true
         linkBlake3 := true
@@ -190,21 +217,24 @@ def parseNats (s : String) : Except String (List Nat) :=
     | some n => .ok n
     | none => .error s!"not a natural number: {w}"
 
-/-- Resolve post-parse certified-build defaults so `--certified-build --no-params-entry` and
-`--no-params-entry --certified-build` behave identically: IxVM `--params-entry` builds keep the
-canonical `IxVM::verify_claim` + `Blake3` + `WitnessIO` defaults, while general non-`--params-entry`
-certified builds automatically enforce `requireShapeCheck := true` (`S1-08`) without injecting
-non-explicit IxVM defaults. -/
+/-- Resolve post-parse certified-build defaults so default invocations,
+`--certified-build --no-params-entry`, and `--no-params-entry --certified-build` behave
+identically: IxVM `--params-entry` builds keep the canonical `IxVM::verify_claim` + `Blake3` +
+`WitnessIO` defaults, while general non-`--params-entry` certified builds automatically enforce
+`requireShapeCheck := true` (`S1-08`) and `groundedFront := true` (`B-5`, invoking
+`IxCC.Ground.Pipeline.groundCheck`/`groundOkB`) unless explicitly overridden. -/
 def finalizeOptions (o : Options) : Options :=
   if o.certifiedBuild then
     if o.paramsEntry then
       { o with
+        groundedFront := if o.groundedFrontExplicit then o.groundedFront else false
         linkBlake3 := true
         witnessIO := true
         entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim") }
     else
       { o with
         requireShapeCheck := true
+        groundedFront := if o.groundedFrontExplicit then o.groundedFront else true
         linkBlake3 := if o.linkBlake3Explicit then o.linkBlake3 else false
         witnessIO := if o.witnessIOExplicit then o.witnessIO else false
         entryName := if o.entryNameExplicit then o.entryName else none }
@@ -323,7 +353,8 @@ def parse : List String → Options → Except String Options
   | "--const-fold" :: rest, o => parse rest { o with constFold := true }
   | "--no-const-fold" :: rest, o => parse rest { o with constFold := false }
   | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
-  | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true }
+  | "--certified-compile" :: rest, o =>
+    parse rest { o with certifiedCompile := true, certifiedCompileExplicit := true }
   | "--certified-build" :: rest, o =>
     parse rest {
       o with
@@ -340,22 +371,37 @@ def parse : List String → Options → Except String Options
       assertOk := false
     }
   | "--uncertified" :: rest, o =>
-    parse rest {
-      o with
-      uncertified := true
-      certifiedBuild := false
-      certifiedLink := false
-      constFold := true
-      inlineFuse := true
-      paramsEntry := false
-      certifiedWordPrimsOnly := false
-      assertOk := true
-      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound
-    }
+    if o.presetIxvm then
+      parse rest {
+        o with
+        uncertified := true
+        certifiedBuild := false
+        certifiedLink := false
+        constFold := true
+        inlineFuse := true
+        paramsEntry := false
+        certifiedWordPrimsOnly := false
+        groundedFront := if o.groundedFrontExplicit then o.groundedFront else false
+        assertOk := true
+        fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound
+      }
+    else
+      parse rest {
+        o with
+        uncertified := true
+        certifiedBuild := false
+        certifiedCompile := if o.certifiedCompileExplicit then o.certifiedCompile else false
+        certifiedLink := false
+        paramsEntry := if o.paramsEntryExplicit then o.paramsEntry else false
+        certifiedWordPrimsOnly := false
+        groundedFront := if o.groundedFrontExplicit then o.groundedFront else false
+        fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound
+      }
   | "--certified-link" :: rest, o => parse rest { o with certifiedLink := true }
   | "--certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := true }
   | "--no-certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := false }
-  | "--grounded-front" :: rest, o => parse rest { o with groundedFront := true }
+  | "--grounded-front" :: rest, o => parse rest { o with groundedFront := true, groundedFrontExplicit := true }
+  | "--no-grounded-front" :: rest, o => parse rest { o with groundedFront := false, groundedFrontExplicit := true }
   | "--params-entry" :: rest, o => parse rest { o with paramsEntry := true, paramsEntryExplicit := true, typed := true }
   | "--no-params-entry" :: rest, o => parse rest { o with paramsEntry := false, paramsEntryExplicit := true }
   | "--max-degree" :: nStr :: rest, o =>
@@ -456,7 +502,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (shapeOk? : Option Bool := none)
     (shapeCanonOk? : Option Bool := none)
     (paramsStreamEntry : Bool := false) (recursiveEntry : Bool := false)
-    (aggrEntry? : Option AggrStreamABI.Entry := none) (bigNatProofFragment : Bool := false) : IO Unit := do
+    (aggrEntry? : Option AggrStreamABI.Entry := none) (bigNatProofFragment : Bool := false)
+    (groundedFront : Bool := false) (groundCheckOk? : Option Bool := none) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -468,6 +515,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJsonWithProvenance closureBytes equationsBytes? roots exportIdx entry args compiled
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
+    groundedFront groundCheckOk?
   let pin := if paramsStreamEntry then pin.setObjVal! "params_stream_entry" true else pin
   let pin := if recursiveEntry then pin.setObjVal! "recursive_entry" true else pin
   let pin := if bigNatProofFragment then pin.setObjVal! "bignat_proof_fragment" true else pin
@@ -488,7 +536,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
     const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
-    fuel_erase_min {fuelEraseMin}, shape_ok {showOptBool shapeOk?}, \
+    fuel_erase_min {fuelEraseMin}, grounded_front {groundedFront}, \
+    ground_check_ok {showOptBool groundCheckOk?}, shape_ok {showOptBool shapeOk?}, \
     shape_canon_ok {showOptBool shapeCanonOk?}, vectorized {compiled.vectorizedCount != 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
@@ -810,6 +859,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if !o.paramsEntry && o.skipShapeCheck then
       IO.eprintln "ixcc-aiur: --certified-build without --params-entry forbids --skip-shape-check"
       return 1
+    if !o.paramsEntry && !o.groundedFront then
+      IO.eprintln "ixcc-aiur: --certified-build (general) requires --grounded-front (IxCC.Ground.Pipeline.groundCheck); pass --uncertified to opt out; no package written"
+      return 1
     if !o.certifiedWordPrimsOnly then
       IO.eprintln "ixcc-aiur: --certified-build requires --certified-word-prims"
       return 1
@@ -974,6 +1026,23 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       match ← checkRootShape o front arity with
       | .ok r => pure r
       | .error code => return code
+  let groundCheckOk? : Option Bool ←
+    if o.groundedFront || (o.certifiedBuild && !o.paramsEntry) then
+      match Driver.groundCheckFront front with
+      | .ok abi =>
+        let arityMatch := abi.arity == arity
+        IO.println s!"ground-check: ok=true (IxCC.Correct.groundCheck / groundOkB, abi.arity={abi.arity}, expected={arity}, match={arityMatch})"
+        if o.certifiedBuild && !o.paramsEntry && !arityMatch then
+          IO.eprintln s!"ixcc-aiur: ground-check arity mismatch (abi.arity={abi.arity}, expected={arity}); no package written"
+          return 1
+        pure (some arityMatch)
+      | .error msg =>
+        IO.println s!"ground-check: ok=false ({msg})"
+        if o.certifiedBuild && !o.paramsEntry then
+          IO.eprintln s!"ixcc-aiur: ground-check failed closed ({msg}); no package written"
+          return 1
+        pure (some false)
+    else pure none
   if o.certifiedBuild && !o.paramsEntry then
     let genRep := CertifiedBuild.evaluateGeneralCertifiedChecks linked front arity o.fuelEraseMin o.inlineFuse
     IO.println s!"general-certified-checks: mandatoryOk={genRep.mandatoryOk}, \
@@ -987,7 +1056,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       rootExport={genRep.rootExportOk}, ptrEqCtorBounded={genRep.ptrEqCtorBoundedOk}, \
       guessesComplete={genRep.guessesCompleteOk}, bigCore={genRep.bigCoreOk}, \
       exportParams={genRep.exportParamsOk}, emptyBindings={genRep.emptyBindingsOk}, \
-      p4Root={genRep.p4RootOk}"
+      p4Root={genRep.p4RootOk}, entrySelected={genRep.entrySelectedOk}, \
+      groundCheck={genRep.groundCheckOk}, allRelTerms={genRep.allRelTermsOk}"
     if !genRep.bigCoreOk then
       IO.println s!"bigCore-diag: {CertifiedBuild.diagnoseBigCoreProgram linked.firWork linked.lowered.cert linked.bigNatPlan}"
     unless genRep.mandatoryOk do
@@ -1092,6 +1162,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
       o.paramsStreamEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment
+      o.groundedFront groundCheckOk?
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes
@@ -1108,6 +1179,9 @@ def run (o : Options) : IO UInt32 := do
     | IO.eprintln usage; return 2
   if o.certifiedBuild && !o.paramsEntry && o.skipShapeCheck then
     IO.eprintln "ixcc-aiur: --certified-build without --params-entry forbids --skip-shape-check"
+    return 1
+  if o.certifiedBuild && !o.paramsEntry && !o.groundedFront then
+    IO.eprintln "ixcc-aiur: --certified-build (general) requires --grounded-front (IxCC.Ground.Pipeline.groundCheck); pass --uncertified to opt out; no package written"
     return 1
   if o.requireShapeCheck && o.skipShapeCheck then
     IO.eprintln "ixcc-aiur: --require-shape-check conflicts with --skip-shape-check"
@@ -1185,31 +1259,43 @@ def run (o : Options) : IO UInt32 := do
     IO.println s!"ixon-meta: auto-loaded §7 binary metadata (byAddress {baseSched.byAddress.length}, \
       byFun {baseSched.byFun.length}, groups {baseSched.groups.length}, guesses {embeddedGuesses.length})"
   let start ← IO.monoMsNow
-  let (front, equationsBytes?) ← match o.equations with
+  let frontRes : Except String (Driver.Front × Option ByteArray) ← match o.equations with
     | some eqPath =>
       let text ← IO.FS.readFile eqPath
-      let json ← IO.ofExcept (Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text)
-      let f ← if o.enableGuesses then
-        IO.ofExcept (Driver.frontWithGuesses bytes json o.root.toList limits noInlineAddrs frontOpts
-          embeddedGuesses.toArray)
-      else if o.groundedFront then
-        IO.ofExcept (Driver.frontGrounded bytes json o.root.toList noInlineAddrs limits frontOpts)
-      else if o.certifiedWordPrimsOnly then
-        IO.ofExcept (Driver.frontCertified bytes json o.root.toList noInlineAddrs limits frontOpts)
-      else
-        IO.ofExcept (Driver.front bytes json o.root.toList noInlineAddrs limits frontOpts)
-      pure (f, some text.toUTF8)
+      match Src.Hints.checkJsonText text >>= fun () => Lean.Json.parse text with
+      | .error e => pure (.error e)
+      | .ok json =>
+        let fRes :=
+          if o.enableGuesses then
+            Driver.frontWithGuesses bytes json o.root.toList limits noInlineAddrs frontOpts
+              embeddedGuesses.toArray
+          else if o.groundedFront then
+            Driver.frontGrounded bytes json o.root.toList noInlineAddrs limits frontOpts
+          else if o.certifiedWordPrimsOnly then
+            Driver.frontCertified bytes json o.root.toList noInlineAddrs limits frontOpts
+          else
+            Driver.front bytes json o.root.toList noInlineAddrs limits frontOpts
+        pure (fRes.map fun f => (f, some text.toUTF8))
     | none =>
-      let f ← if !embeddedGuesses.isEmpty then
-        IO.ofExcept (Driver.frontAutoWithGuesses bytes embeddedGuesses.toArray o.root.toList limits
-          noInlineAddrs frontOpts)
-      else if o.groundedFront then
-        IO.ofExcept (Driver.frontAutoGrounded bytes o.root.toList limits noInlineAddrs frontOpts)
-      else if o.certifiedWordPrimsOnly then
-        IO.ofExcept (Driver.frontAutoCertified bytes o.root.toList limits noInlineAddrs frontOpts)
+      let fRes :=
+        if !embeddedGuesses.isEmpty then
+          Driver.frontAutoWithGuesses bytes embeddedGuesses.toArray o.root.toList limits
+            noInlineAddrs frontOpts
+        else if o.groundedFront then
+          Driver.frontAutoGrounded bytes o.root.toList limits noInlineAddrs frontOpts
+        else if o.certifiedWordPrimsOnly then
+          Driver.frontAutoCertified bytes o.root.toList limits noInlineAddrs frontOpts
+        else
+          Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts
+      pure (fRes.map fun f => (f, none))
+  let (front, equationsBytes?) ← match frontRes with
+    | .ok r => pure r
+    | .error msg =>
+      if o.groundedFront || o.certifiedBuild then
+        IO.eprintln s!"ixcc-aiur: grounded front check failed ({msg}); no package written"
+        return 1
       else
-        IO.ofExcept (Driver.frontAuto bytes o.root.toList limits noInlineAddrs frontOpts)
-      pure (f, none)
+        IO.ofExcept (.error msg)
   let fir := front.userFir
   IO.println s!"front: roots {front.userNames}, fir functions {fir.funList.length}, \
     constructors {fir.ctors.length}, exports {fir.exports.length} ({(← IO.monoMsNow) - start} ms)"
