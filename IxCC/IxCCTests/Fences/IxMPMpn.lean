@@ -896,3 +896,8 @@ on a subset of
 
 /-- info: 'IxMP.Natural.decTop_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.decTop_eq
+
+/-! ## Rule R15: `decLoop` by a step bound -/
+
+/-- info: 'IxMP.Natural.decLoopF_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.decLoopF_eq

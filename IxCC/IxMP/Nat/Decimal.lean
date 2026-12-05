@@ -15,8 +15,9 @@ one without leading zeros (`wordDigits`). Above it, `decTop` and `decPad` split 
 `10^(19·2^k)` (section "Divide and conquer"). The digits are built as a list from the least
 significant end, so each chunk is prepended once.
 
-`decLoop` recurses on the value of the window, which each division lowers; its termination proof
-uses `IxMP.Mpn.divRem1N_spec`, so this module imports the kernel's proofs.
+`decLoop` runs at most `2 len + 2` steps (`decLoopF`, structural on that bound: no correctness theorem
+in the termination argument, rule R15); `decLoop_decreasing` (each division lowers the window's value) is
+kept as a lemma.
 -/
 
 set_option autoImplicit false
@@ -111,19 +112,25 @@ def padDigits : Nat → UInt64 → List Char → List Char
   | 0, _, acc => acc
   | k + 1, x, acc => padDigits k (x / 10) (Nat.digitChar (x % 10).toNat :: acc)
 
+/-- `decLoop` with a bound `fuel` on its steps: structural recursion, so its termination refers to no
+correctness theorem (rule R15). `decLoop` passes `2 len + 2`, which `decLoop_eq` proves enough (each step
+divides the value by `10^19 > 2^63`); the case `0` (`wordDigits 0`) is never reached. -/
+def decLoopF : Nat → Array UInt64 → Nat → List Char → List Char
+  | 0, _, _, acc => wordDigits 0 acc
+  | fuel + 1, buf, len, acc =>
+    let n := trimLen buf len
+    if h1 : n ≤ 1 then
+      wordDigits (if h0 : 0 < n then (if hb : 0 < buf.size then buf[0] else 0) else 0) acc
+    else if hs : n < buf.size then
+      let q := Mpn.divRem1N buf n chunk
+      let r := if h : 0 < q.size then q[q.size - 1] else 0
+      decLoopF fuel q n (padDigits 19 r acc)
+    else acc
+
 /-- The decimal digits of `buf[0, len)`, prepended to `acc`, for `len < buf.size` (the last limb of
 `buf` is scratch for the remainders). -/
 def decLoop (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
-  let n := trimLen buf len
-  if h1 : n ≤ 1 then
-    wordDigits (if h0 : 0 < n then (if hb : 0 < buf.size then buf[0] else 0) else 0) acc
-  else if hs : n < buf.size then
-    let q := Mpn.divRem1N buf n chunk
-    let r := if h : 0 < q.size then q[q.size - 1] else 0
-    decLoop q n (padDigits 19 r acc)
-  else acc
-termination_by natOfWindow buf 0 len
-decreasing_by exact decLoop_decreasing buf len h1 hs
+  decLoopF (2 * len + 2) buf len acc
 
 /-! ## Divide and conquer
 
