@@ -167,6 +167,24 @@ def mod (x y : Natural) : Natural :=
   else if x.limbs.size = 2 then mod22 x y
   else ofLimbs (modLimbsN x.limbs y.limbs)
 
+/-- **`(x / y, x % y)`** with one long division for a divisor of two or more limbs (the quotient and
+the remainder read from the same working array); the other cases as `div` and `mod`. -/
+def divMod (x y : Natural) : Natural × Natural :=
+  if h0 : y.limbs.size = 0 then
+    (ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size), x)
+  else if h1 : y.limbs.size = 1 then
+    (divW x (y.limbs[0]'(by omega)), modW x (y.limbs[0]'(by omega)))
+  else if x.limbs.size < y.limbs.size then
+    (ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size), x)
+  else if x.limbs.size = 2 then (div22 x y, mod22 x y)
+  else
+    let w := divModCore x.limbs y.limbs
+    let q := appendFrom (Array.emptyWithCapacity (x.limbs.size + 1 - y.limbs.size)) w y.limbs.size
+    let t := y.limbs[y.limbs.size - 1]'(by omega)
+    let s := IxMP.Word.clz t
+    let r := Mpn.rshiftPush (popTo w y.limbs.size) s
+    (ofLimbs q, ofLimbs r)
+
 instance : Div Natural := ⟨div⟩
 instance : Mod Natural := ⟨mod⟩
 
