@@ -14,7 +14,7 @@ the BLAKE3 digest of the verifying key under the default STARK parameters.
 `accept`) embed the pins and reject keys that differ, and aggregate proofs commit
 to the pinned IxVM and aggregation keys. The file also pins the Endpoint 1 STARK
 shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one per admitted
-mode and outer FRI profile), which `ix compress --stark-128[-zk]` and
+mode and outer FRI profile), which `ix compress --stark[-zk]` and
 `ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
 (`Tests/FormalKeys.lean`) derives the pin file from the checkout's programs,
 compiling any missing from the compiled-program cache, and this script compares
@@ -34,6 +34,9 @@ pins on their own, stating why the circuits changed. Regenerate them with:
 ```sh
 lake env lean --run Scripts/CheckFormalKeys.lean --update
 ```
+
+`--update` writes the pin file only after the keys Lean computes match the new pins
+(`key-parity pins` on a temporary copy); otherwise the committed file is left unchanged.
 
 Usage:
   `lake env lean --run Scripts/CheckFormalKeys.lean [--check | --update | --self-test | --help]`
@@ -104,6 +107,7 @@ def scrubbedEnvVars : Array String := #[
   "IX_VERIFIER_ARTIFACT_DIGEST",
   "IX_AGGR_ARTIFACT",
   "IX_AGGR_ARTIFACT_DIGEST",
+  "IX_AGGR_FIXED_IXVM_VK",
   "IX_FORMAL_KEYS"
 ]
 
@@ -142,7 +146,8 @@ def selfTest : IO Unit := do
 key digest of `tools/formal-aiur.keys` (`Tests/Ix/KeyParity.lean`, mode `pins`). The pins then
 certify keys Lean computed, not only keys the Rust backend derived. It runs the compiled
 `key-parity` executable. -/
-def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String)) : IO UInt32 := do
+def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String))
+    (pinFile : FilePath := pinRelPath) : IO UInt32 := do
   let buildOut ← IO.Process.output {
     cmd := "lake"
     args := #["build", "key-parity"]
@@ -156,7 +161,7 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String)) 
     return buildOut.exitCode
   let child ← IO.Process.spawn {
     cmd := "lake"
-    args := #["exe", "key-parity", "pins", pinRelPath.toString]
+    args := #["exe", "key-parity", "pins", pinFile.toString]
     cwd := some repoRoot
     env
   }
@@ -164,7 +169,7 @@ def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String)) 
   if code == 0 then
     IO.println s!"the verifying keys computed in Lean are the pinned ones"
   else
-    IO.eprintln s!"LEAN VERIFYING KEYS DIFFER from {pinRelPath}: the pins are not the keys \
+    IO.eprintln s!"LEAN VERIFYING KEYS DIFFER from {pinFile}: the pins are not the keys \
       Lean computes from the program sources"
   return code
 
@@ -202,10 +207,18 @@ def run (mode : Mode) : IO UInt32 := do
     return exeCode
 
   if mode == .update then
+    -- Compare before writing: the keys Lean computes must be the candidate pins (checked on a
+    -- temporary copy) before the committed file changes; a mismatch leaves it as it was.
+    let leanCode ← IO.FS.withTempDir fun dir => do
+      let candidate := dir / "formal-aiur.keys"
+      IO.FS.writeFile candidate actual
+      checkLeanKeys repoRoot env candidate
+    unless leanCode == 0 do
+      IO.eprintln s!"{pinRelPath} left unchanged: the keys Lean computes differ from the \
+        candidate pins"
+      return leanCode
     IO.FS.writeFile pinPath actual
     IO.println s!"updated {pinRelPath}"
-    let leanCode ← checkLeanKeys repoRoot env
-    unless leanCode == 0 do return leanCode
     IO.println "commit it on its own, after review, with the reason the circuits changed"
     return 0
 
