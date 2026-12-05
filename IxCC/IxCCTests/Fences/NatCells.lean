@@ -1,4 +1,5 @@
 import IxCC.Exe.Cert.NatCells
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -44,3 +45,14 @@ example : IxCC.Own.Plain.Certificate.formatNatCells ≠ IxCC.Own.Plain.Certifica
     IxCC.Own.Plain.Certificate.formatNatCells ≠ IxCC.Own.Plain.Certificate.formatV2 ∧
     IxCC.Own.Plain.Certificate.formatNatCells ≠ IxCC.Own.Plain.Certificate.formatV3 := by
   decide
+
+/-! R-2b-1: no natural's cell in the counted heap (`Cfg/Rc/Proof/Physical/Bridge/NoNatCell.lean`). -/
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.noNatCell_default' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.noNatCell_default
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.noNatCell_empty' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.noNatCell_empty
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.HeapCtorOk.noNatCell' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.HeapCtorOk.noNatCell
