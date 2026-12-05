@@ -348,29 +348,38 @@ end
 /-- Lane M's natural division meets the interface (`div_mod_ok`). -/
 theorem natDivModOk : NatDivModOk Natural.div Natural.mod := fun a b => Natural.div_mod_ok a b
 
+theorem ediv_eq_with (x y : Integer) : ediv x y = edivWith Natural.div Natural.mod x y := rfl
+theorem emod_eq_with (x y : Integer) : emod x y = emodWith Natural.mod x y := rfl
+theorem tdiv_eq_with (x y : Integer) : tdiv x y = tdivWith Natural.div x y := rfl
+theorem tmod_eq_with (x y : Integer) : tmod x y = tmodWith Natural.mod x y := rfl
+theorem fdiv_eq_with (x y : Integer) : fdiv x y = fdivWith Natural.div Natural.mod x y := rfl
+theorem fmod_eq_with (x y : Integer) : fmod x y = fmodWith Natural.mod x y := rfl
+theorem bmod_eq_with (x : Integer) (m : Natural) : bmod x m = bmodWith Natural.mod x m := rfl
+theorem bdiv_eq_with (x : Integer) (m : Natural) : bdiv x m = bdivWith Natural.div Natural.mod x m := rfl
+
 theorem toInt_ediv (x y : Integer) : (ediv x y).toInt = x.toInt / y.toInt :=
-  toInt_edivWith _ _ natDivModOk x y
+  (congrArg toInt (ediv_eq_with x y)).trans (toInt_edivWith _ _ natDivModOk x y)
 
 theorem toInt_emod (x y : Integer) : (emod x y).toInt = x.toInt % y.toInt :=
-  toInt_emodWith _ _ natDivModOk x y
+  (congrArg toInt (emod_eq_with x y)).trans (toInt_emodWith _ _ natDivModOk x y)
 
 theorem toInt_tdiv (x y : Integer) : (tdiv x y).toInt = x.toInt.tdiv y.toInt :=
-  toInt_tdivWith _ _ natDivModOk x y
+  (congrArg toInt (tdiv_eq_with x y)).trans (toInt_tdivWith _ _ natDivModOk x y)
 
 theorem toInt_tmod (x y : Integer) : (tmod x y).toInt = x.toInt.tmod y.toInt :=
-  toInt_tmodWith _ _ natDivModOk x y
+  (congrArg toInt (tmod_eq_with x y)).trans (toInt_tmodWith _ _ natDivModOk x y)
 
 theorem toInt_fdiv (x y : Integer) : (fdiv x y).toInt = x.toInt.fdiv y.toInt :=
-  toInt_fdivWith _ _ natDivModOk x y
+  (congrArg toInt (fdiv_eq_with x y)).trans (toInt_fdivWith _ _ natDivModOk x y)
 
 theorem toInt_fmod (x y : Integer) : (fmod x y).toInt = x.toInt.fmod y.toInt :=
-  toInt_fmodWith _ _ natDivModOk x y
+  (congrArg toInt (fmod_eq_with x y)).trans (toInt_fmodWith _ _ natDivModOk x y)
 
 theorem toInt_bdiv (x : Integer) (m : Natural) : (bdiv x m).toInt = x.toInt.bdiv m.toNat :=
-  toInt_bdivWith _ _ natDivModOk x m
+  (congrArg toInt (bdiv_eq_with x m)).trans (toInt_bdivWith _ _ natDivModOk x m)
 
 theorem toInt_bmod (x : Integer) (m : Natural) : (bmod x m).toInt = x.toInt.bmod m.toNat :=
-  toInt_bmodWith _ _ natDivModOk x m
+  (congrArg toInt (bmod_eq_with x m)).trans (toInt_bmodWith _ _ natDivModOk x m)
 
 theorem toInt_hDiv (x y : Integer) : (x / y).toInt = x.toInt / y.toInt := toInt_ediv x y
 
