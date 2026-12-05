@@ -7096,11 +7096,11 @@ private theorem frontWithHints_spec {env : Ixon.V3.Env} {sidecar : Src.Hints}
   obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
   obtain ⟨hinp, hrel, hrun⟩ := frontOfCfg_spec h
   refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun⟩
-  · rw [hinp]
+  · rw [hinp]; rfl
   · rw [hinp]; exact except_mapError_eq_ok hacc
   · rw [hinp]; exact except_mapError_eq_ok hmode
   · rw [hinp]; exact except_mapError_eq_ok hrd
-  · rw [hinp]
+  · rw [hinp]; rfl
 
 /-- Full specification of `Driver.frontWithGuesses` (`S2-8`): `levels` is never mutated
 post-`runFir`, so `Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels` holds. -/
