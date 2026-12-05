@@ -163,7 +163,7 @@ def readSystemOpen (s : ByteList) : ParseSysKey :=
   let rParams := readSysParams rVk.rest
   let rn := readU16Limb rParams.rest
   let hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
-  if hdrOk == 0 || rProto.val != 7 || rExt.val != 3 || rBatch.val != 1 then bad
+  if hdrOk == 0 || rProto.val != 7 || rExt.val != 3 || rBatch.val != 1 || rParams.val.pinning != 1 then bad
   else
     let rCircs := readSysCircuitsN rn.rest rn.val
     let rCommit := readOptCommit rCircs.rest

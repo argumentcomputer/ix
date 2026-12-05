@@ -2438,16 +2438,18 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
     readLeNatAux_ok_zero_or_one 2 rParams.rest 1 0
   generalize hrN : readU16Limb rParams.rest = rn at hN01
   set hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
-  by_cases hbad1 : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1)) = true
+  by_cases hbad1 : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1) ||
+      (rParams.val.pinning != 1)) = true
   · have hEq : (readSystem s).ok = 0 := by
       unfold readSystem; dsimp only
       rw [hrP, hrE, hrB, hrV, hrPa, hrN, ite_eq_left hbad1]
     rw [hEq] at hok; cases hok
-  · have hbad1F : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1)) = false :=
+  · have hbad1F : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1) ||
+      (rParams.val.pinning != 1)) = false :=
       Bool.eq_false_iff.mpr hbad1
     have hbad1F' := hbad1F
     simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at hbad1F'
-    obtain ⟨⟨⟨hhdr, hProto6⟩, hExt3⟩, hBatch1⟩ := hbad1F'
+    obtain ⟨⟨⟨⟨hhdr, hProto6⟩, hExt3⟩, hBatch1⟩, _⟩ := hbad1F'
     have p5 := prod_ne_zero hhdr
     have p4 := prod_ne_zero p5.1
     have p3 := prod_ne_zero p4.1

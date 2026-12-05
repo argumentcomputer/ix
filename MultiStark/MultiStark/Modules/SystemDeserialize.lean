@@ -345,11 +345,10 @@ module SystemDeserialize {
       let (p4, l4, j4) = read_vk_u16_limb(j3);
       let (p5, l5, j5) = read_vk_u16_limb(j4);
       let (p6, l6, j6) = read_vk_u16_limb(j5);
-      -- The stage-1 pinning flag (`0` or `1`). Under pinning the seed carries
-      -- one more `u64`, `1`, after the seven parameters.
+      -- A recursive key must pin stage 1. The matching arm binds the flag and
+      -- contributes its u64 limb to the Fiat-Shamir seed.
       let (p7, j7) = read_vk_u16(j6);
       let pin_limbs = match p7 {
-        0 => {  (&(Lists::Node::Nil)) } ,
         1 => {
           (&(Lists::Node::Cons([UInt8::BYTE_1, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0,
             UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Nil))))) } ,

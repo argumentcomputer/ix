@@ -205,7 +205,7 @@ def render (pins : Array Pin) (shrinker : String := "") : String :=
     "#",
     "# Each `shrinker` line: mode, outer FRI profile, hop count, lowering and the",
     "# IXSTARK6 v3 shrinker_vk_digest the Endpoint 1 STARK shrinker derives from",
-    "# the verifier program in that configuration. `ix compress --stark-128[-zk]`",
+    "# the verifier program in that configuration. `ix compress --stark[-zk]`",
     "# (with `--aiur-shrinker`) and `ix verify` require the derived key to equal it",
     "# unless --dev-keys is given; a configuration without a line is refused.",
     "#",

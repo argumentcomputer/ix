@@ -1,6 +1,6 @@
 //! The `IXSTARK6\0` envelope prefix, its schema version, and the constants and
-//! modes of Endpoint 1 native `Fp^3` STARK shrinking (`--stark-128` /
-//! `--stark-128-zk`).
+//! modes of Endpoint 1 native `Fp^3` STARK shrinking (`--stark` /
+//! `--stark-zk`).
 
 use multi_stark::p3_adapter::zk::ZK_RANDOMIZER_WIDTH;
 use stark_key::security::min_zk_log_degree_for_arity;
@@ -78,9 +78,9 @@ impl AiurLowering {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ShrinkMode {
-  /// `--stark-128`: transparent Protocol `v6` (`GoldilocksBlake3V6Config`, NON-ZK).
+  /// `--stark`: transparent Protocol `v6` (`GoldilocksBlake3V6Config`, NON-ZK).
   Stark128 = 1,
-  /// `--stark-128-zk`: hiding Protocol `v6-zk` (`GoldilocksBlake3V6ZkConfig`, 128-bit ZK).
+  /// `--stark-zk`: hiding Protocol `v6-zk` (`GoldilocksBlake3V6ZkConfig`).
   Stark128Zk = 2,
 }
 
@@ -94,7 +94,7 @@ impl ShrinkMode {
       1 => Ok(Self::Stark128),
       2 => Ok(Self::Stark128Zk),
       other => Err(format!(
-        "unsupported IXSTARK6 mode tag {other} (expected 1 for --stark-128 or 2 for --stark-128-zk)"
+        "unsupported IXSTARK6 mode tag {other} (expected 1 for --stark or 2 for --stark-zk)"
       )),
     }
   }
@@ -105,8 +105,8 @@ impl ShrinkMode {
 
   pub const fn cli_flag(self) -> &'static str {
     match self {
-      Self::Stark128 => "--stark-128",
-      Self::Stark128Zk => "--stark-128-zk",
+      Self::Stark128 => "--stark",
+      Self::Stark128Zk => "--stark-zk",
     }
   }
 

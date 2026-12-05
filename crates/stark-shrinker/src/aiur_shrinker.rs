@@ -42,7 +42,7 @@
 //! - **Shape disclosure**: unless `AiurShrinkerOptions::fixed_outer_shape` is
 //!   set (it is off by default), the outer proof's active-circuit set and
 //!   per-circuit heights depend on the witness and are visible in the proof,
-//!   including under `--stark-128-zk`. The verifier does not require a fixed
+//!   including under `--stark-zk`. The verifier does not require a fixed
 //!   shape.
 
 use crate::{
@@ -98,7 +98,7 @@ const AIUR_SHRINKER_VK_CONTEXT: &str = "ix/stark-shrinker/aiur-wide/v3/vk";
 /// Maximum supported recursion hops for the v3 Aiur STARK shrinker.
 pub const MAX_AIUR_HOPS: u8 = 2;
 
-/// Default outer FRI parameters for `ix compress --stark-128` / `--stark-128-zk`
+/// Default outer FRI parameters for `ix compress --stark` / `--stark-zk`
 /// (`lb=4, q=58, qpow=28, mla=3, lfp=8`: 141.39b Johnson, 80.90b UD, 260b conj).
 pub const AIUR_DEFAULT_PARAMS: OuterFriParams =
   OuterFriParams::COMPACT_400KB_BALANCED;
@@ -220,14 +220,7 @@ pub struct AiurPins {
 /// Leading word of a shrinker pin line.
 const PIN_LINE_KIND: &str = "shrinker";
 
-fn mode_name(mode: ShrinkMode) -> &'static str {
-  match mode {
-    ShrinkMode::Stark128 => "stark-128",
-    ShrinkMode::Stark128Zk => "stark-128-zk",
-  }
-}
-
-/// `--stark-128 balanced, 1-hop compiled-trace-v1`.
+/// `--stark balanced, 1-hop compiled-trace-v1`.
 fn configuration_label(mode: ShrinkMode, params: OuterFriParams) -> String {
   format!(
     "{} {}, {PINNED_HOPS}-hop {}",
@@ -309,8 +302,8 @@ impl AiurPins {
         return Err(format!("malformed shrinker pin line `{line}`"));
       };
       let mode = match mode {
-        "stark-128" => ShrinkMode::Stark128,
-        "stark-128-zk" => ShrinkMode::Stark128Zk,
+        "stark" | "stark-128" => ShrinkMode::Stark128,
+        "stark-zk" | "stark-128-zk" => ShrinkMode::Stark128Zk,
         other => {
           return Err(format!("unknown shrinker mode `{other}` in `{line}`"));
         },
@@ -346,7 +339,7 @@ impl AiurPins {
       {
         out.push_str(&format!(
           "{PIN_LINE_KIND} {} {profile} {PINNED_HOPS} {} {}\n",
-          mode_name(mode),
+          mode.cli_flag().trim_start_matches("--"),
           PINNED_LOWERING.as_str(),
           hex_digest(digest)
         ));
@@ -888,7 +881,7 @@ pub fn peek_aiur_header(bytes: &[u8]) -> Result<AiurShrinkHeader, String> {
     ShrinkMode::Stark128 => {
       if zk_randomizer_width != 0 || min_log_degree != 0 {
         return Err(format!(
-          "transparent --stark-128 v3 envelope must have zk_randomizer_width=0 and min_log_degree=0 (got {zk_randomizer_width}, {min_log_degree})"
+          "transparent --stark v3 envelope must have zk_randomizer_width=0 and min_log_degree=0 (got {zk_randomizer_width}, {min_log_degree})"
         ));
       }
     },
@@ -2508,7 +2501,7 @@ mod tests {
     let lines = pins.render();
     assert_eq!(lines.lines().count(), AIUR_PROFILES.len());
     assert!(
-      lines.starts_with("shrinker stark-128 balanced 1 compiled-trace-v1 "),
+      lines.starts_with("shrinker stark balanced 1 compiled-trace-v1 "),
       "{lines}"
     );
     let file = format!(
@@ -2517,6 +2510,11 @@ mod tests {
       "1".repeat(64)
     );
     assert_eq!(AiurPins::parse(&file).unwrap(), pins);
+    let legacy = lines
+      .replace("shrinker stark-zk ", "shrinker stark-128-zk ")
+      .replace("shrinker stark ", "shrinker stark-128 ");
+    assert_eq!(AiurPins::parse(&legacy).unwrap(), pins);
+    assert!(AiurPins::parse(&format!("{lines}{legacy}")).is_err());
     assert!(AiurPins::parse("# no shrinker lines\n").unwrap().is_empty());
 
     let digest = "ab".repeat(32);
@@ -2563,7 +2561,7 @@ mod tests {
     let other = synthetic_key(mode, params, AiurKeyPolicy::Pinned, &[0x56; 32]);
     let err = admit(keys, &header, &other).unwrap_err();
     for needle in [
-      "--stark-128-zk balanced, 1-hop compiled-trace-v1",
+      "--stark-zk balanced, 1-hop compiled-trace-v1",
       &hex_digest(&key),
       &hex_digest(&other),
       PIN_UPDATE_COMMAND,
@@ -2777,8 +2775,9 @@ mod tests {
       1,
       AiurLowering::LeanWideV1,
     );
-    for (slot, word) in bad[20..34].chunks_exact_mut(2).zip([2u16, 0, 0, 1, 128, 0, 20]) {
-      slot.copy_from_slice(&word.to_le_bytes());
+    let (header_params, _) = bad[20..34].as_chunks_mut::<2>();
+    for (slot, word) in header_params.iter_mut().zip([2u16, 0, 0, 1, 128, 0, 20]) {
+      *slot = word.to_le_bytes();
     }
     let mld_q128 = min_zk_log_degree_for_arity(128, EXTENSION_DEGREE as usize, 1);
     bad[36..38]

@@ -72,16 +72,16 @@ impl V7EnvelopeHeader {
     out[0..8].copy_from_slice(&V7_ENVELOPE_MAGIC);
     out[8] = if self.zk { V7_MODE_ZK } else { V7_MODE_TRANSPARENT };
     out[9] = u8::try_from(self.params.log_blowup)
-      .map_err(|_| "log_blowup exceeds u8".to_string())?;
+      .map_err(|error| format!("log_blowup exceeds u8: {error}"))?;
     let q_u16 = u16::try_from(self.params.num_queries)
-      .map_err(|_| "num_queries exceeds u16".to_string())?;
+      .map_err(|error| format!("num_queries exceeds u16: {error}"))?;
     out[10..12].copy_from_slice(&q_u16.to_le_bytes());
     out[12] = u8::try_from(self.params.query_proof_of_work_bits)
-      .map_err(|_| "query_proof_of_work_bits exceeds u8".to_string())?;
+      .map_err(|error| format!("query_proof_of_work_bits exceeds u8: {error}"))?;
     out[13] = u8::try_from(self.params.max_log_arity)
-      .map_err(|_| "max_log_arity exceeds u8".to_string())?;
+      .map_err(|error| format!("max_log_arity exceeds u8: {error}"))?;
     out[14] = u8::try_from(self.params.log_final_poly_len)
-      .map_err(|_| "log_final_poly_len exceeds u8".to_string())?;
+      .map_err(|error| format!("log_final_poly_len exceeds u8: {error}"))?;
     out[15] = 0;
     out[16..80].copy_from_slice(&self.shrinker_vk_digest_64);
     out[80..144].copy_from_slice(&self.claim_digest_64);

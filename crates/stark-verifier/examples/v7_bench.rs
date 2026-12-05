@@ -31,12 +31,11 @@ fn peak_rss_mib() -> f64 {
     return 0.0;
   };
   for line in status.lines() {
-    if let Some(rest) = line.strip_prefix("VmHWM:") {
-      if let Some(kb_str) = rest.split_whitespace().next() {
-        if let Ok(kb) = kb_str.parse::<f64>() {
-          return kb / 1024.0;
-        }
-      }
+    if let Some(rest) = line.strip_prefix("VmHWM:")
+      && let Some(kb_str) = rest.split_whitespace().next()
+      && let Ok(kb) = kb_str.parse::<f64>()
+    {
+      return kb / 1024.0;
     }
   }
   0.0
@@ -178,10 +177,16 @@ fn main() -> Result<(), Box<dyn Error>> {
     other => return Err(format!("unknown mode: {other}").into()),
   };
 
+  // Round the KiB display to two decimal places, including ties to even.
+  let scaled_fraction = (proof_bytes % 1024) * 100;
+  let hundredths = (proof_bytes / 1024) * 100 + scaled_fraction / 1024;
+  let remainder = scaled_fraction % 1024;
+  let round_up = remainder > 512 || (remainder == 512 && hundredths % 2 == 1);
+  let hundredths = hundredths + usize::from(round_up);
+  let proof_kib = format!("{}.{:02}", hundredths / 100, hundredths % 100);
   let rss_mib = peak_rss_mib();
   println!(
-    "{workload} | {mode:<14} | setup={setup_s:6.3}s | wit={witness_s:6.3}s | prove={prove_s:6.3}s | verify={verify_ms:7.2}ms | proof={:8.2} KiB ({proof_bytes} B) | rss={rss_mib:7.1} MiB",
-    proof_bytes as f64 / 1024.0
+    "{workload} | {mode:<14} | setup={setup_s:6.3}s | wit={witness_s:6.3}s | prove={prove_s:6.3}s | verify={verify_ms:7.2}ms | proof={proof_kib:>8} KiB ({proof_bytes} B) | rss={rss_mib:7.1} MiB"
   );
   Ok(())
 }

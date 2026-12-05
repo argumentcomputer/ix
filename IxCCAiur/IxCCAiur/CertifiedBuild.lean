@@ -400,6 +400,44 @@ theorem checkResolvedGuessesComplete_sound {specs : List GuessLower.ResolvedGues
     ∀ g ∈ specs, g.compCId?.isSome = true :=
   (GuessLower.allGuessesComplete_iff specs).mp h
 
+/-- Decidable certified-build gate checking the exact preconditions of
+`InlineFuseDriverBridge.u32WorldSpecBounded_of_check` (`S4-05` + `S4-07`):
+`checkTypedTier s .u32`, `checkU32ExtraTables s`, `checkU32LibTyped s`, and
+`checkU32ProgHelpers s`. -/
+def checkU32WorldSpecBoundedOk {F : Type} [Field F] [DecidableEq F]
+    (s : Generic.Source F) : Bool :=
+  InlineFuseDriverBridge.checkU32WorldSpec s
+
+/-- Decidable gate checking the exact preconditions of
+`InlineFuseDriverBridge.u32WorldSpecBounded_unfusedWorld_of_check` (`S4-05` + `S4-07`)
+for constructing `U32WorldSpecBounded (unfusedWorld s.world fns) u32SpecDepth`. -/
+def checkU32WorldSpecUnfusedOk {F : Type} [Field F] [DecidableEq F]
+    (s : Generic.Source F) (fns : List Fn) : Bool :=
+  checkTypedTier s .u32 &&
+  InlineFuseDriverBridge.checkU32ExtraTables s &&
+  InlineFuseDriverBridge.checkU32LibTyped s &&
+  checkLibNoProgCalls s &&
+  decide (fns.map (·.name)).Nodup &&
+  InlineFuseDriverBridge.checkU32HelpersInFns fns
+
+/-- Decidable gate checking the exact preconditions of
+`InlineFuseDriverBridge.u32WorldSpecBounded_unfusedWorldExcept_of_check` (`S4-05` + `S4-07`)
+for constructing `U32WorldSpecBounded (unfusedWorldExcept skip s.world fns) u32SpecDepth`. -/
+def checkU32WorldSpecUnfusedExceptOk {F : Type} [Field F] [DecidableEq F]
+    (skip : List String) (s : Generic.Source F) (fns : List Fn) : Bool :=
+  skip.all (fun nm => !InlineFuseDriverBridge.isU32LibQName nm) &&
+  checkTypedTier s .u32 &&
+  InlineFuseDriverBridge.checkU32ExtraTables s &&
+  InlineFuseDriverBridge.checkU32LibTyped s &&
+  checkLibNoProgCallsExcept skip s &&
+  decide (fns.map (·.name)).Nodup &&
+  InlineFuseDriverBridge.checkU32HelpersInFns fns
+
+/-- Decidable certified-build flag guard (`S4-07`): refuses all uncertified pass flags
+(`fieldLower`, `partialEval`, `enableGuesses`, `constFold`). -/
+def checkNoUncertifiedPasses (fieldLower partialEval enableGuesses constFold : Bool) : Bool :=
+  !fieldLower && !partialEval && !enableGuesses && !constFold
+
 end Helpers
 
 /-! ## Section 2: Exact `hfuel` Clock Bounds & Static `2^55` Discharge (`C2b-4`) -/
@@ -1973,8 +2011,8 @@ structure GeneralCertifiedReport where
   /-- Decidable `S3-4` gate: every Tier-2 guess entry in `fr.levels.src.table.guess` has `comp?.isSome`. -/
   guessesCompleteOk : Bool
   /-- `BigNatWholeProof.bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan`: the `hbc`
-  hypothesis of the `BigNatClaim` headlines for the lowering the link uses. Among other things
-  it refuses `.w32`/`.w64` representations, whose `case` arms no theorem covers. -/
+  hypothesis of the `BigNatClaim` headlines for the lowering the link uses. This fragment
+  excludes `.w32`/`.w64` cases. The word-capable proof uses `bigWordCoreProgram`. -/
   bigCoreOk : Bool
   /-- `TypedBackward.exportParamsOk l.firWork l.lowered.cert` (the headlines' `hexpOk`). -/
   exportParamsOk : Bool
