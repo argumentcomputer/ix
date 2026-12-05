@@ -233,7 +233,7 @@ module SystemDeserialize {
       bits[0] + bits[1] + bits[2] + bits[3] + bits[4] + bits[5] + bits[6] + bits[7]
     }
 
-  inline fn read_sys_circuit(base: Bytes::Stream) -> (SysCircuit, [UInt64::U64; 7], Bytes::Stream) {
+  inline fn read_sys_circuit(base: Bytes::Stream) -> (SysCircuit, [UInt64::U64; 7], Bytes::Stream, Field) {
       let (mw, mwl, c1) = read_vk_u16_limb(base);
       let (pw, pwl, c2) = read_vk_u16_limb(c1);
       let (ph, phl, c3) = read_vk_u32_limb(c2);
@@ -264,7 +264,7 @@ module SystemDeserialize {
       let s2wl = Goldilocks::gl_to_bytes(s2w);
       let kl = Goldilocks::gl_to_bytes(k);
       (SysCircuit::Mk(nodes, ncount, zeros, md, lks, k, mw, pw, ph, s2w),
-       [ccl, mdl, phl, pwl, mwl, s2wl, kl], c10)
+       [ccl, mdl, phl, pwl, mwl, s2wl, kl], c10, lplen)
     }
 
   inline fn cons_shape7(l: [UInt64::U64; 7], tail: Lists::List<UInt64::U64>) -> Lists::List<UInt64::U64> {
@@ -273,13 +273,13 @@ module SystemDeserialize {
       (&(Lists::Node::Cons(l[6], tail)))))))))))))))))))))
     }
 
-  fn read_sys_circuits_n(i: Bytes::Stream, n: Field) -> (Lists::List<SysCircuit>, Lists::List<UInt64::U64>, Bytes::Stream) {
+  fn read_sys_circuits_n(i: Bytes::Stream, n: Field) -> (Lists::List<SysCircuit>, Lists::List<UInt64::U64>, Bytes::Stream, Bytes::Stream) {
       match n {
-        0 => {  ((&(Lists::Node::Nil)), (&(Lists::Node::Nil)), i) } ,
+        0 => {  ((&(Lists::Node::Nil)), (&(Lists::Node::Nil)), i, (&(Lists::Node::Nil))) } ,
         _ => {
-          let (x, xl, j) = read_sys_circuit(i);
-          let (rest, lrest, j2) = read_sys_circuits_n(j, n - 1);
-          ((&(Lists::Node::Cons(x, rest))), cons_shape7(xl, lrest), j2) } ,
+          let (x, xl, j, lp) = read_sys_circuit(i);
+          let (rest, lrest, j2, tail) = read_sys_circuits_n(j, n - 1);
+          ((&(Lists::Node::Cons(x, rest))), cons_shape7(xl, lrest), j2, VkDigest::circuit_onto(x, lp, tail)) } ,
       }
     }
 
@@ -371,7 +371,8 @@ module SystemDeserialize {
       let (vk_digest, i3) = read_vk_digest(i2);
       let (params, plimbs, j) = read_sys_params(i3);
       let (n, nlimb, j1) = read_vk_u16_limb(j);
-      let (circuits, climbs, j2) = read_sys_circuits_n(j1, n);
+      let (circuits, climbs, j2, material) = read_sys_circuits_n(j1, n);
+      VkDigest::assert_digest(vk_digest, n, material);
       let (commit, j3) = read_opt_commit(j2);
       let has_commit = match commit {
         OptCommit::NoCommit => {  0 } ,

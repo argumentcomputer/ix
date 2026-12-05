@@ -500,7 +500,7 @@ def aggregateSourceFixedTemplate : Modules.Program Nat :=
 
 -- Elaboration-time type checks of the template and node-constructor table.
 #aiur_check MultiStark.libraries.append
-  ([Source.proofDeserialize, Source.systemDeserialize, Source.sysNodeTemplates].foldl
+  ([Source.proofDeserialize, Source.systemDeserialize, Source.vkDigest, Source.starkHash, Source.sysNodeTemplates].foldl
     Modules.Program.append {})
 #aiur_check MultiStark.libraries.append aggregateSourceFixedTemplate
 
