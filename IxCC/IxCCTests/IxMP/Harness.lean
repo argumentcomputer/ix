@@ -176,8 +176,10 @@ def ixmpNmul : FixtureSpec where
 
 /-- `ixmp-ndiv` (lane M): IxMP's division by a limb (`IxMP.Mpn.divRem1N`), decimal printing
 (`IxMP.Natural.toDecimalChars`, `Nat.toDigits 10`), and `Natural.add`/`addIn`/`sub`/`subIn` with
-operands kept across repetitions (rule R8: the borrowed forms read them; the in-place forms copy one
-each repetition). The reading and the consuming operations are timed in separate loops. -/
+operands kept across repetitions (rule R8: the in-place forms, and since `024520ee4f` `add`/`sub`
+(copy-on-share), copy one each repetition), and the borrowed forms `addLimbsPush`/`subLimbsPush`
+(`add-push`, `sub-push`, lane S), which only read them. Reading and consuming operations are timed
+in separate loops. -/
 def ixmpNdiv : FixtureSpec where
   name := "ixmp-ndiv"
   subject := "IxmpNdiv"
@@ -189,7 +191,165 @@ def ixmpNdiv : FixtureSpec where
     { code := 2, name := "add", timeShape := fun n => (n, n, 0), mpn := some 122 },
     { code := 3, name := "addIn", timeShape := fun n => (n, n, 0), mpn := some 122 },
     { code := 4, name := "sub", timeShape := fun n => (n + 1, n, 0), mpn := some 123 },
-    { code := 5, name := "subIn", timeShape := fun n => (n + 1, n, 0), mpn := some 123 }]
+    { code := 5, name := "subIn", timeShape := fun n => (n + 1, n, 0), mpn := some 123 },
+    { code := 6, name := "add-push", timeShape := fun n => (n, n, 0), mpn := some 122 },
+    { code := 7, name := "sub-push", timeShape := fun n => (n + 1, n, 0), mpn := some 123 }]
+
+/-- `ixmp-nbits` (lane M, adopted by lane S): Lean's `Nat` primitives on `IxMP.Natural` beyond the
+arithmetic (`IxmpNbits.lean`, which imports `IxMP.Nat`): shifts by a bit count `k = b mod 4096`
+(`shiftLeft`, `shiftRight`, over `IxMP.Mpn.lshiftPush`/`rshiftPush`), `land`, `lor`, `xor`, `pred`,
+`log2`, division by the limb `b mod 2^64` (`divLimb`, `modLimb`), and `ofNat` of `(a mod 2^64) / 2`
+(lane S; timed at one limb). GMP rows: the `mpz` layer only. -/
+def ixmpNbits : FixtureSpec where
+  name := "ixmp-nbits"
+  subject := "IxmpNbits"
+  gmpTwin := some "ixmp_nbits_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "shiftLeft", timeShape := fun n => (n, 1, 0) },
+    { code := 1, name := "shiftRight", timeShape := fun n => (n, 1, 0) },
+    { code := 2, name := "land", timeShape := fun n => (n, n, 0) },
+    { code := 3, name := "lor", timeShape := fun n => (n, n, 0) },
+    { code := 4, name := "xor", timeShape := fun n => (n, n, 0) },
+    { code := 5, name := "pred", timeShape := fun n => (n, 1, 0) },
+    { code := 6, name := "log2", timeShape := fun n => (n, 1, 0) },
+    { code := 7, name := "divLimb", timeShape := fun n => (n, 1, 0) },
+    { code := 8, name := "modLimb", timeShape := fun n => (n, 1, 0) },
+    { code := 9, name := "ofNat", timeShape := fun _ => (1, 0, 0) }]
+
+/-- The recursion thresholds `ixmp-algs` registers for its scans (`kT`, `sT`). -/
+def algsThresholds : List Nat := [2, 3, 5, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 128]
+
+/-- The scan operation `base + t` of `ixmp-algs`, named `pre` followed by `t`. -/
+def algsScanOp (base : Nat) (pre : String) (mpn t : Nat) : OpSpec :=
+  { code := base + t, name := s!"{pre}{t}", timeShape := fun n => (n, n, 0), mpn := some mpn }
+
+/-- `ixmp-algs` (lane A, adopted by lane S): IxMP's subquadratic multiplication (`IxmpAlgs.lean`,
+which imports `IxMP.Nat.MulFast`): `Natural.mulFast` (Toom-3 from `toom3Threshold` and Karatsuba in
+one work buffer) at the balanced shape and three unbalanced ones (`mul-2to1`, `mul-4to1`, `mul-3to2`
+differ from `mul` only in their timing shapes), lane M's schoolbook `Natural.mul` beside it
+(`mul-school`), `mulFastWith 0 T` (`kT`: the work buffer from two limbs, Karatsuba down to `T` limbs;
+`k2`, `k3`, `k5` reach every node shape in the differential test), `mulFastWith3 0 T T` (`ttT`: Toom-3
+and Karatsuba down to `T` limbs, every Toom node shape) and `mulFastWith3 0 K T` (`tT`: the Toom-3
+threshold scan), the squarings `sqrFast` (`sqr`), `sqrFastWith 0 T` (`sT`) beside `Natural.mul a a`
+(`sqr-school`), the work buffer's schoolbook product `IxMP.Mpn.mulBaseW` (`mul-basebuf`) and its
+setup alone (`setup`, computing `a + B^na b`). Ops `sqr`, `sqr-school`, `sT` compute `a * a`. GMP
+rows: `mpn_mul` (`mpn_sqr` for the squarings) and, as `alt`, GMP's own basecase
+`__gmpn_mul_basecase` (`__gmpn_sqr_basecase`, which fails above 32 limbs in the distribution
+build). -/
+def ixmpAlgs : FixtureSpec where
+  name := "ixmp-algs"
+  subject := "IxmpAlgs"
+  gmpTwin := some "ixmp_algs_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "mul", timeShape := fun n => (n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 1, name := "mul-school", timeShape := fun n => (n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 2, name := "mul-2to1", timeShape := fun n => (2 * n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 3, name := "mul-4to1", timeShape := fun n => (4 * n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 4, name := "mul-3to2", timeShape := fun n => (n + n / 2, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 5, name := "sqr", timeShape := fun n => (n, n, 0), mpn := some 115,
+      alt := some ("basecase", 116) },
+    { code := 6, name := "sqr-school", timeShape := fun n => (n, n, 0), mpn := some 115,
+      alt := some ("basecase", 116) },
+    { code := 7, name := "mul-basebuf", timeShape := fun n => (n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 8, name := "setup", timeShape := fun n => (n, n, 0) }] ++
+  algsThresholds.map (algsScanOp 1000 "k" 110) ++ algsThresholds.map (algsScanOp 2000 "s" 115) ++
+  [3, 5, 9].map (algsScanOp 5000 "tt" 110) ++
+  [48, 96, 128, 192, 256, 384, 512].map (algsScanOp 7000 "t" 110)
+
+
+/-- `ixmp-ndivmod` (lane M): IxMP's division with remainder by a natural of any size
+(`IxMP.Natural.div`, `mod`: schoolbook long division, `IxMP.Mpn.divLoop`), `gcd` (Euclid on `mod`) and
+`pow` (binary powering on `mul`, exponent `b mod 8`). Timing shapes: `div` and `mod` are 2n by n limbs
+(about n² limb products: divide the per-limb figures by n again for a figure per limb product), with
+`mpn_tdiv_qr` as the `mpn` row; `gcd` of two n-limb operands; `pow` an n-limb base to the power 7
+(kind 2: `b` all ones). -/
+def ixmpNdivmod : FixtureSpec where
+  name := "ixmp-ndivmod"
+  subject := "IxmpNdivmod"
+  gmpTwin := some "ixmp_ndivmod_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "div", timeShape := fun n => (2 * n, n, 0), mpn := some 130 },
+    { code := 1, name := "mod", timeShape := fun n => (2 * n, n, 0), mpn := some 131 },
+    { code := 2, name := "gcd", timeShape := fun n => (n, n, 0) },
+    { code := 3, name := "pow", timeShape := fun n => (n, 1, 2) }]
+
+
+/-- `ixmp-nsmall` (lane M): the live `Natural.add`, `sub`, `mul` (straight-line paths for results of
+one or two limbs: `add11`, `sub11`, `sub2x`, `mul11`) against their general paths, each operation in
+its own timing loop; ops 6 and 7 are the borrowed push forms of `add` and `sub` (`addLimbsPush`,
+`subLimbsPush`), for the choice of the live general form. Timing shapes: `add`, `mul` two random n-limb operands; `sub` an all-ones n-limb
+`a` (so `a ≥ b`) minus a random n-limb `b` (kind 16). Time at sizes 1 and 2. -/
+def ixmpNsmall : FixtureSpec where
+  name := "ixmp-nsmall"
+  subject := "IxmpNsmall"
+  gmpTwin := some "ixmp_nsmall_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0), mpn := some 140 },
+    { code := 1, name := "addGen", timeShape := fun n => (n, n, 0), mpn := some 140 },
+    { code := 2, name := "sub", timeShape := fun n => (n, n, 16), mpn := some 141 },
+    { code := 3, name := "subGen", timeShape := fun n => (n, n, 16), mpn := some 141 },
+    { code := 4, name := "mul", timeShape := fun n => (n, n, 0), mpn := some 142 },
+    { code := 5, name := "mulGen", timeShape := fun n => (n, n, 0), mpn := some 142 },
+    { code := 6, name := "addPush", timeShape := fun n => (n, n, 0), mpn := some 140 },
+    { code := 7, name := "subPush", timeShape := fun n => (n, n, 16), mpn := some 141 }]
+
+/-- `ixmp-int` (lane A): IxMP's integers `IxMP.Integer` (`IxmpInt.lean`, which imports `IxMP.Int.Pow`)
+against Lean's own `Int` (the twin) and GMP's `mpz`. `op = 16 * s + base`: `s = 0` takes the operand
+signs from the shape (every sign pair over the matrix), `s = 1 … 4` fixes them (`++`, `+-`, `-+`, `--`).
+Timing ops name their signs (`add-pp`: two non-negative operands); `nat-add`, `nat-mul` time the
+magnitudes' `Natural.add`, `Natural.mulFast` alone, so the integer layer's own cost is the
+difference. -/
+def ixmpInt : FixtureSpec where
+  name := "ixmp-int"
+  subject := "IxmpInt"
+  gmpTwin := some "ixmp_int_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 1, name := "sub", timeShape := fun n => (n, n, 0) },
+    { code := 2, name := "mul", timeShape := fun n => (n, n, 0) },
+    { code := 3, name := "neg", timeShape := fun n => (n, n, 0) },
+    { code := 4, name := "natAbs", timeShape := fun n => (n, n, 0) },
+    { code := 5, name := "cmp", timeShape := fun n => (n, n, 0) },
+    { code := 6, name := "beq", timeShape := fun n => (n, n, 0) },
+    { code := 7, name := "blt", timeShape := fun n => (n, n, 0) },
+    { code := 8, name := "ble", timeShape := fun n => (n, n, 0) },
+    { code := 9, name := "ofNat", timeShape := fun n => (n, n, 0) },
+    { code := 10, name := "negSucc", timeShape := fun n => (n, n, 0) },
+    { code := 11, name := "toNat", timeShape := fun n => (n, n, 0) },
+    { code := 12, name := "nonneg", timeShape := fun n => (n, n, 0) },
+    { code := 32, name := "add-pp", timeShape := fun n => (n, n, 0) },
+    { code := 64, name := "add-pn", timeShape := fun n => (n, n, 0) },
+    { code := 33, name := "sub-pp", timeShape := fun n => (n, n, 0) },
+    { code := 66, name := "mul-pn", timeShape := fun n => (n, n, 0) },
+    { code := 37, name := "cmp-pp", timeShape := fun n => (n, n, 0) },
+    { code := 13, name := "nat-add", timeShape := fun n => (n, n, 0) },
+    { code := 14, name := "nat-mul", timeShape := fun n => (n, n, 0) },
+    { code := 15, name := "add-gen", timeShape := fun n => (n, n, 0) },
+    { code := 16, name := "sub-gen", timeShape := fun n => (n, n, 0) },
+    { code := 17, name := "mul-gen", timeShape := fun n => (n, n, 0) },
+    { code := 47, name := "add-gen-pp", timeShape := fun n => (n, n, 0) },
+    { code := 79, name := "add-gen-pn", timeShape := fun n => (n, n, 0) },
+    { code := 81, name := "mul-gen-pn", timeShape := fun n => (n, n, 0) },
+    { code := 18, name := "pow", timeShape := fun n => (n, 1, 0) },
+    { code := 19, name := "ediv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 20, name := "emod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 21, name := "tdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 22, name := "tmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 23, name := "fdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 24, name := "fmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 25, name := "bdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) }]
 
 /-- A rule probe (lane S's code-shape rules, kept as tests by lane W): `ixmp-add`'s interface and
 operations, or `ixmp-mul`'s, with one shape that broke a rule before lane W's fixes. -/
@@ -235,8 +395,28 @@ def ruleProbes : List FixtureSpec := [
   ruleProbe "ixmp-rule-zeros" "RuleZeros" (mul := true),
   ruleProbe "ixmp-rule-replicate" "RuleReplicate" (mul := true)]
 
-def fixtures : List FixtureSpec :=
-  [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv] ++ ruleProbes
+/-- The fixtures of the gate (IxMP operations); `ruleProbes`, the rule-probe group, follow. -/
+def ixmpFixtures : List FixtureSpec :=
+  [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs, ixmpNdivmod,
+    ixmpNsmall, ixmpInt]
+
+/-- The R11 probe that stops (lane S, 2026-12-05): `ixmp-int`'s program and operations with one definition,
+`bdiv`, in lane A's generic form `bdivWith Natural.div Natural.mod` (not inlined, so its function values become
+closures and a dispatcher), against `ixmp-int`'s twin (copied). -/
+def ruleProbeClosureInt : FixtureSpec :=
+  { ixmpInt with name := "ixmp-rule-closure-int", subject := "RuleClosureInt", gmpTwin := none }
+
+/-- Probes for rule R11 (lane S; lane A's finding: a function value that takes or returns a limb array):
+`ixmp-rule-closure-arr`, `ixmp-add`'s program plus a function value over limb arrays on an array that never
+meets `add`'s and `sub`'s; `ixmp-rule-closure-nat`, `ixmp-nat`'s program plus function values over `Nat`,
+`Bool` and `UInt64` only. Their expected results (a rule still in force) are recorded in `notes/slice.md`, R11;
+they are run apart from `ruleProbes`, whose every probe must pass. -/
+def ruleProbesOpen : List FixtureSpec := [
+  ruleProbe "ixmp-rule-closure-arr" "RuleClosureArr",
+  ruleProbeNat "ixmp-rule-closure-nat" "RuleClosureNat",
+  ruleProbeClosureInt]
+
+def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes ++ ruleProbesOpen
 
 /-! ## Options -/
 

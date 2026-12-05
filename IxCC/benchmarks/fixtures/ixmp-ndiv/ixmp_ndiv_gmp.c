@@ -6,8 +6,8 @@
  * The same computation as IxmpNdiv.lean and IxmpNdivNat.lean (same operands, same output). With
  * d = (b mod 2^64) | 2^63: OP 0 the NA quotient limbs of a / d then the remainder (mpn_divrem_1),
  * OP 1 the decimal digits of a (mpz_get_str; a 63-bit hash of the character codes, per repetition
- * the number of digits plus the code of the last one), OP 2 and 3 a + b (mpz_add), OP 4 and 5 a - b
- * truncated at 0 (mpz_sub). Raw kernels for timing (REPS > 0 only): OP 120 mpn_divrem_1,
+ * the number of digits plus the code of the last one), OP 2, 3 and 6 a + b (mpz_add), OP 4, 5 and 7
+ * a - b truncated at 0 (mpz_sub). Raw kernels for timing (REPS > 0 only): OP 120 mpn_divrem_1,
  * 121 mpn_get_str (on a copy), 122 mpn_add (NA >= NB), 123 mpn_sub (NA >= NB).
  * REPS = 0 prints the checksum of the result's canonical limbs (op 1: the hash); REPS > 0 prints the
  * sum over REPS operations, alternating a with a2, of the low 16 bits of the result's least
@@ -106,7 +106,7 @@ int main(int argc, char **argv) {
     printf("%llu\n", (unsigned long long)acc);
     return 0;
   }
-  if (op >= 1 && op <= 5) {
+  if (op >= 1 && op <= 7) {
     mpz_t x, x2, y, r;
     mpz_inits(x, x2, y, r, NULL);
     to_mpz(x, a, na); to_mpz(x2, a2, na); to_mpz(y, b, nb);
@@ -116,7 +116,7 @@ int main(int argc, char **argv) {
         printf("%llu\n", (unsigned long long)char_hash(s));
         return 0;
       }
-      if (op <= 3) mpz_add(r, x, y);
+      if (op <= 3 || op == 6) mpz_add(r, x, y);
       else { mpz_sub(r, x, y); if (mpz_sgn(r) < 0) mpz_set_ui(r, 0); }
       printf("%llu\n", (unsigned long long)mpz_checksum(r));
       return 0;
@@ -129,7 +129,7 @@ int main(int argc, char **argv) {
         free(s);
         continue;
       }
-      if (op <= 3) mpz_add(r, xi, y);
+      if (op <= 3 || op == 6) mpz_add(r, xi, y);
       else { mpz_sub(r, xi, y); if (mpz_sgn(r) < 0) mpz_set_ui(r, 0); }
       acc += mpz_sgn(r) ? (mpz_getlimbn(r, 0) & 65535) : 0;
     }
