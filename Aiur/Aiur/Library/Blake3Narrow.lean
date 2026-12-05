@@ -330,6 +330,9 @@ module Blake3 {
     let CHUNK_END = 2;
     let ROOT = 8;
     match (block_index, chunk_index) {
+      (255, _) => {
+        let () = g_channel_carrier();
+        layer },
       (0, 0) => {
         match *(chunk_count) {
           [UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0] => {
@@ -372,6 +375,19 @@ module Blake3 {
         let block_digest = compress_init(*(block_digest), block, *(chunk_count), 64, flags);
         compress_chunks(input, &(Lists::Node::Nil), 0, chunk_index + 1, chunk_count, &(block_digest), layer) },
     }
+  }
+
+  -- Zero-capacity channel carrier for `Periodic.mixed_heap_sound` (`Option B`):
+  -- keeps all `UInt32::add{,3}_xor_rotr*` channels present in the `.ixa`
+  -- outside `Blake3::g_function` so `tiling_export2`'s `chooseCarriers` can
+  -- attach it at `cap = 0` (zero runtime rows) when `g_function` is laid out wide.
+  fn g_channel_carrier() -> () {
+    let z = UInt32::ZERO;
+    let (a, d) = UInt32::add3_xor_rotr16(z, z, z, z);
+    let (c, b) = UInt32::add_xor_rotr12(z, d, z);
+    let (a, d) = UInt32::add3_xor_rotr8(a, b, z, d);
+    let (_c, _b) = UInt32::add_xor_rotr7(c, d, b);
+    ()
   }
 
   -- Non-inline quarter-round unit so `Periodic.mixed_heap_sound` can keep
