@@ -15,7 +15,7 @@ quotient slicing, tensor span bound) and Boolean guardrail predicates. No soundn
 of the shipped `v6-zk` shrinker is stated here.
 
 **Zero-knowledge scope:** No simulator, view or hiding statement is defined in this module.
-Separately, `CertiFRI` (`4f563b7`, `Proofs/CertiFriProofs/Exec/Zk/V6ZkHvzk.lean`) proves an
+Separately, `CertiFRI` (`e815d47`, `Proofs/CertiFriProofs/Exec/Zk/V6ZkHvzk.lean`) proves an
 honest-verifier zero-knowledge (HVZK) bound in the ROM (`v6Zk_hvzk`,
 `|Real − Sim| ≤ N_RO · L_unopened / |Salt|`, for `Salt16` and `Salt32`) for a Lean algebraic
 model of `v6-zk`; no hiding or zero-knowledge theorem covers the shipped Rust `stark-shrinker`
