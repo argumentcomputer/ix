@@ -45,6 +45,23 @@ open IxCC.AiurBackend.Progress
 
 /-! ## 1. Soundness of `TypedRep.inferCheckedShapes` -/
 
+/-- `Fir.ShapeInfer.run` reports success only for a certificate `Fir.Shape.check` accepts: the
+inferred one, or the one `settleFlows` repairs, each also passing the array-flow check. -/
+private theorem check_of_shapeInferRun {P : Fir.Program} {cfg : Fir.ShapeInfer.Config}
+    {cert : Fir.Shape.ShapeCert} (h : Fir.ShapeInfer.run P cfg = (cert, true)) :
+    Fir.Shape.check P cert = true := by
+  unfold Fir.ShapeInfer.run at h
+  dsimp only at h
+  split at h
+  · next h1 =>
+    obtain ⟨rfl, -⟩ := Prod.mk.inj h
+    exact (Bool.and_eq_true_iff.1 h1).1
+  · split at h
+    · next h2 =>
+      obtain ⟨rfl, -⟩ := Prod.mk.inj h
+      exact (Bool.and_eq_true_iff.1 h2).1
+    · exact absurd (Prod.mk.inj h).2 (by decide)
+
 /-- Whenever `TypedRep.inferCheckedShapes src P` accepts a certificate `(cert, true)`,
 the Boolean shape checker `Fir.Shape.check P cert` succeeded. -/
 theorem check_of_inferCheckedShapes {src : Src.Program} {P : Fir.Program}
@@ -63,15 +80,12 @@ theorem check_of_inferCheckedShapes {src : Src.Program} {P : Fir.Program}
     exact h.1 ▸ hchk
   | false =>
     simp only [hchk, Bool.false_eq_true, ↓reduceIte] at h
-    unfold Fir.ShapeInfer.run at h
-    dsimp only at h
-    cases hchk2 : Fir.Shape.check P (Fir.ShapeInfer.infer P (TypedRep.shapeInferConfig src)) with
-    | true =>
-      simp only [hchk2, ↓reduceIte, Prod.mk.injEq] at h
-      exact h.1 ▸ hchk2
-    | false =>
-      simp only [hchk2, Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h
-      cases h.2
+    have hr : Fir.ShapeInfer.run P (TypedRep.shapeInferConfig src) = (cert, true) := by
+      revert h
+      rcases Fir.ShapeInfer.run P (TypedRep.shapeInferConfig src) with ⟨c1, b1⟩
+      intro h
+      simpa using h
+    exact check_of_shapeInferRun hr
 
 /-- Whenever `TypedRep.inferCheckedShapes src P = (cert, true)`, `cert` satisfies the
 semantic `Fir.Shape.Checked P cert` judgment. -/
