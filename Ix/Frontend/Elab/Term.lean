@@ -14,7 +14,7 @@
 -/
 module
 
-public import Ix.Frontend.AuxGen
+public import Ix.Frontend.AuxDecls
 public import Ix.Frontend.Elab.Tactic
 
 @[expose] public section
@@ -23,7 +23,7 @@ namespace Ix.Frontend.Elab
 
 open Ix.Frontend
 open Ix.Frontend.Parser
-open Ix.Frontend.AuxGen
+open Ix.Frontend.AuxDecls
 
 /-! ## Universe Level Elaboration -/
 

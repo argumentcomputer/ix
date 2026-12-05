@@ -6,7 +6,7 @@
   2. Substructural `@[...]` mode contracts (`@[unique]`, `@[erased]`, `@[once]`, `@[borrowed]`, `let @[borrow]`)
   3. Order-free & `mutual`-free declarations via Tarjan SCC (`SccPass.lean`)
   4. In-elaborator block & constructor canonicalization (with source-order tie-breaking for α-identical ctors)
-  5. Surgery-free `AuxGen` (`.rec`, `.recOn`, `.casesOn`, `._ctorIdx`, structure projections)
+  5. Surgery-free `AuxDecls` (`.rec`, `.recOn`, `.casesOn`, `._ctorIdx`, structure projections)
   6. Structural recursion (`recOn`), tactics, and `String`/`Nat` acceleration
   7. Programmable module mapping (`map Name := #<hash>`) & `ElabClaim` verification
   8. Kernel-level `rfl` reductions (`lexer`, `tarjan`, `parseSource`, `buildModuleIndex`, `elabModuleSyntax`)
@@ -184,9 +184,9 @@ def testConstructorCanonicalization : Bool :=
       | _ => false
     revZeroOk && revSuccOk && revIndOk && boolFalseOk && boolTrueOk
 
-/-! ## 5. Surgery-Free `AuxGen` & Structure Projections -/
+/-! ## 5. Surgery-Free `AuxDecls` & Structure Projections -/
 
-def testAuxGenAndStructures : Bool :=
+def testAuxDeclsAndStructures : Bool :=
   let src := "
     structure PairNat : Type where
       fst : Nat
@@ -1881,7 +1881,7 @@ def Tests.Ix.Frontend.suite : LSpec.Spec := do
   itBool "2. Substructural @[...] mode contracts (@[unique], @[erased], @[once], @[borrowed], let @[borrow])" testSubstructuralContracts
   itBool "3. Order-free & mutual-free declarations via Tarjan SCC" testOrderFreeAndMutualFree
   itBool "4. In-elaborator constructor canonicalization & tie-breaking" testConstructorCanonicalization
-  itBool "5. Surgery-free AuxGen & structure projections" testAuxGenAndStructures
+  itBool "5. Surgery-free AuxDecls & structure projections" testAuxDeclsAndStructures
   itBool "6. Structural recursion (recOn), tactics & String/Nat acceleration" testStructuralRecursionAndTactics
   itBool "6b. Pure Tactic Engine (induction, rw, cases, combinators, simp)" testPureTacticEngine
   itBool "7. Programmable module import mapping & ElabClaim verification" testImportMapAndElabClaim
@@ -1927,8 +1927,8 @@ run_meta do
     throwError "testOrderFreeAndMutualFree failed"
   unless testConstructorCanonicalization do
     throwError "testConstructorCanonicalization failed"
-  unless testAuxGenAndStructures do
-    throwError "testAuxGenAndStructures failed"
+  unless testAuxDeclsAndStructures do
+    throwError "testAuxDeclsAndStructures failed"
   unless testStructuralRecursionAndTactics do
     throwError "testStructuralRecursionAndTactics failed"
   match testPureTacticEngineResult with

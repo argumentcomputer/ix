@@ -8,7 +8,7 @@
     topological order (callees before callers):
     1. Inductive / Structure / Class SCCs (`elabInductiveSCC`), followed immediately by
        in-elaborator constructor & block canonicalization (`Ix.Frontend.CanonBlock`) and
-       surgery-free auxiliary generation (`Ix.Frontend.AuxGen`).
+       surgery-free auxiliary generation (`Ix.Frontend.AuxDecls`).
     2. Value declaration SCCs (`def`, `abbrev`, `theorem`, `opaque`, `axiom`, `instance`),
        with automatic structural-recursion lowering to `<Ind>.recOn` for `ι`-reducible
        definitions and post-elaboration minimal SCC splitting & canonicalization.
@@ -24,7 +24,7 @@ namespace Ix.Frontend.Elab
 open Ix.Frontend
 open Ix.Frontend.Parser
 open Ix.Frontend.Canon
-open Ix.Frontend.AuxGen
+open Ix.Frontend.AuxDecls
 
 /-! ## Core Prelude Seeding (for Standalone `.ix` Modules) -/
 

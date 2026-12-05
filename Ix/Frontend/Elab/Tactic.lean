@@ -22,7 +22,7 @@
 module
 
 public import Ix.Frontend.Elab.Meta
-public import Ix.Frontend.AuxGen
+public import Ix.Frontend.AuxDecls
 public import Ix.Frontend.Parser.Term
 
 @[expose] public section
@@ -31,7 +31,7 @@ namespace Ix.Frontend.Elab
 
 open Ix.Frontend
 open Ix.Frontend.Parser
-open Ix.Frontend.AuxGen
+open Ix.Frontend.AuxDecls
 
 /-! ## `TacticState` & `TacticM` Monad -/
 

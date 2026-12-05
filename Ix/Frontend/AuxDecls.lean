@@ -1,5 +1,5 @@
 /-
-  Ix.Frontend.AuxGen: Surgery-Free Auxiliary Definition Generator for the Ix Frontend.
+  Ix.Frontend.AuxDecls: Surgery-Free Auxiliary Definition Generator for the Ix Frontend.
 
   Because the Ix Frontend canonicalizes mutual inductive blocks and constructor
   orders BEFORE generating recursors and auxiliary definitions (`Ix.Frontend.CanonBlock`),
@@ -8,7 +8,7 @@
   zero post-hoc environment surgery!
 
   Written with pure structural recursion (zero `Id.run do`, `for ... in`, `let mut`,
-  or `Array.forIn'`) so `IxCC` compiles `AuxGen` cleanly with zero higher-order
+  or `Array.forIn'`) so `IxCC` compiles `AuxDecls` cleanly with zero higher-order
   `ForIn`/`StateT` monomorphization overhead.
 -/
 module
@@ -17,7 +17,7 @@ public import Ix.Frontend.CanonBlock
 
 @[expose] public section
 
-namespace Ix.Frontend.AuxGen
+namespace Ix.Frontend.AuxDecls
 
 open Ix.Frontend
 open Ix.Frontend.Elab
@@ -47,7 +47,7 @@ def natToStrAux : Nat → Nat → String → String
 def natToStrPure (n : Nat) : String :=
   if n == 0 then str% "0" else natToStrAux 16 n (str% "")
 
-/-- A local binder declaration in pure FVar space for `AuxGen`. -/
+/-- A local binder declaration in pure FVar space for `AuxDecls`. -/
 structure AuxLocalDecl where
   fvarId     : Ix.Name
   binderName : Ix.Name
@@ -701,4 +701,4 @@ def registerCanonicalInductiveBlock (env : IxElabEnv)
   let env1 := addIndsAndCtorsLoop itemsList env
   addAuxsLoop canonItems itemsList 0 env1
 
-end Ix.Frontend.AuxGen
+end Ix.Frontend.AuxDecls
