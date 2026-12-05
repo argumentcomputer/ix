@@ -138,7 +138,19 @@ def ixmpNat : FixtureSpec where
     { code := 4, name := "addN", timeShape := fun n => (n, n, 0), mpn := some 100 },
     { code := 5, name := "subN", timeShape := fun n => (n, n, 0), mpn := some 101 }]
 
-def fixtures : List FixtureSpec := [ixmpAdd, ixmpWord, ixmpMul, ixmpNat]
+/-- `ixmp-addw` (lane W): `ixmp-add`'s addition and subtraction with each limb's sum and carry from
+`IxMP.Word.addCarryLo/Out` and `subBorrowLo/Out`, limb components IxCC names by statement
+(`IxmpAddW.lean`, which imports `IxMP.Word`). Timing shapes as `ixmp-add`'s. -/
+def ixmpAddW : FixtureSpec where
+  name := "ixmp-addw"
+  subject := "IxmpAddW"
+  gmpTwin := none
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 1, name := "sub", timeShape := fun n => (n + 1, n, 0) }]
+
+def fixtures : List FixtureSpec := [ixmpAdd, ixmpWord, ixmpMul, ixmpNat, ixmpAddW]
 
 /-! ## Options -/
 
