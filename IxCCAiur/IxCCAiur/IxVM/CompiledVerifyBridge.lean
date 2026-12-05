@@ -2,15 +2,18 @@ import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.WireLift
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.BigNatBoundChain
+import IxCCAiur.BigNatChainBridge
+import IxCCAiur.CertifiedBuild
+import IxCCAiur.IxVMCertChain
 import IxCCAiur.Driver
 import IxCCAiur.Blake3Spec
 import IxCC.Recheck.Proof.StructuredFront
 
 /-! # Compiler-to-PureVerify Bridge for Compiled IxVM (`IxCCAiur.IxVM.CompiledVerifyBridge`)
 
-Bridges the IxCC-to-Aiur compiler backend (`ParamsEntrySound`, `BigNatBoundChain`, `Driver`,
-`IxCC.Recheck.Proof.StructuredFront`) directly to the pure certified IxVM verifier
-`IxCCAiur.IxVM.verify`:
+Bridges the IxCC-to-Aiur compiler backend (`ParamsEntrySound`, `BigNatBoundChain`,
+`BigNatChainBridge`, `CertifiedBuild`, `Driver`, `IxCC.Recheck.Proof.StructuredFront`) directly to
+the pure certified IxVM verifier `IxCCAiur.IxVM.verify`:
 
 1. **Parameter & Digest Bridges:**
    - `toPureVerifyParams`, `byteListOk_toPureVerifyParams_claim`, and
@@ -18,19 +21,23 @@ Bridges the IxCC-to-Aiur compiler backend (`ParamsEntrySound`, `BigNatBoundChain
      `toPureVerifyParams p`, matching `PartitionGlue.ParamsByteListOk` definitionally).
    - `digestWordsOfFields8` and `digestWords_eq_of_digestToFields` (decoding 8 Goldilocks
      public input words into `Wire.DigestWords`).
-2. **`ParamsEntry` + `BigNatBoundChain` + `FirChain` Backward Bridge:**
+2. **`ParamsEntry` + `BigNatBoundChain` + `FirChain` Backward Bridge & Static ROM Depth Bound:**
    - `paramsDataIds`, `dataIdsBigClean`, `paramsBigRepClean`, `btvr_of_tvr_closed`,
-     `paramsAndDigest_to_btvrs_valsOk`, and `paramsEntry_backward_big_bound_firChain`
-     (discharging `FuelErase` from depth-bounded `EvalFnN` via `BigPtrEqClockBudgetRelative`
-     and `BigBoundSoundRelative`, with zero unbounded clock hypotheses).
-3. **Whole-Entry Certified IxVM Pipeline (`IxVMBuildOptions`, `FrontRootAgreement`, `CertifiedIxVMLinked`):**
+     `paramsAndDigest_to_btvrs_valsOk`, and `paramsEntry_backward_big_bound_firChain`.
+   - `staticRomValDepthBound` & `romValDepthBound_decodedTraceROM_le_static`: purely compile-time
+     upper bound on `BigNatChainBridge.romValDepthBound` for any valid `WidthROM` of length
+     `≤ romCap`, eliminating trace-dependent `rom` from fuel arithmetic.
+3. **Whole-Entry Certified `--params-entry` IxVM Pipeline (`IxVMBuildOptions`, `FrontRootAgreement`,
+   `CertifiedIxVMLinked`):**
    - `checkIxVMCertifiedLinked` enforces the certified-build policy (`bigNatProofFragment = true`,
      `fastGoldilocksAdd = false`, `constFold = false`, non-empty `BigNatPlan`, `bigCoreProgram = true`,
      and checked runtime worlds).
-   - `CertifiedIxVMLinked.verify_eq_one_bounded` lifts any accepted `EvalFn` on the single-digest
-     entry `[.tuple (List.ofFn fun i => .field (d8 i))]` (definitionally `[digest8Value d8]`)
-     directly to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d.w0..d.w7 = 1` with all-channel
-     `ByteListOk`, ready to instantiate `CompiledChain.VerifiedIxVMProgram`. -/
+   - `CertifiedIxVMLinked` targets the real `--params-entry` 8-scalar-field ABI
+     `((List.ofFn d8).map .field)` (either directly or through a thin passthrough alias such as
+     `"IxVM::verify_claim"`), discharges `BigPtrEqClockBudgetRelative` automatically from
+     `CertifiedBuild.checkActivePtrEqCtorBounded = true`, and lifts any trace-bounded
+     `EvalFnBounded` + `HeapInROM` directly to `IxCCAiur.IxVM.verify (toPureVerifyParams p) d = 1`
+     with ZERO universal `hDepth` hypothesis and ZERO `hEntryTransfer`. -/
 
 set_option autoImplicit false
 
@@ -565,6 +572,306 @@ theorem paramsEntry_backward_big_bound_firChain [DecidableEq F]
 
 end BigParamsBridge
 
+/-! ## Section 2b: Static Compile-Time ROM Pigeonhole Depth Bound -/
+
+section StaticRomBound
+
+mutual
+
+/-- Maximum inline `.construct` nesting depth of any `Aiur.Value` decoded from `layout`. -/
+def layoutInlineDepth : Aiur.Layout → Nat
+  | .field => 0
+  | .ptr _ => 0
+  | .tuple ls => layoutListInlineDepth ls
+  | .enum _ cs => 1 + layoutCtorsInlineDepth cs
+termination_by layout => sizeOf layout
+
+/-- Maximum inline constructor depth across a list of `Aiur.Layout`s. -/
+def layoutListInlineDepth : List Aiur.Layout → Nat
+  | [] => 0
+  | l :: ls => Nat.max (layoutInlineDepth l) (layoutListInlineDepth ls)
+termination_by ls => sizeOf ls
+
+/-- Maximum inline constructor depth across the payloads of an enum's constructors. -/
+def layoutCtorsInlineDepth : List (String × Aiur.Layout) → Nat
+  | [] => 0
+  | (_, l) :: rest => Nat.max (layoutInlineDepth l) (layoutCtorsInlineDepth rest)
+termination_by cs => sizeOf cs
+
+end
+
+mutual
+
+private theorem aiurValInlineDepth_le_layoutInlineDepth
+    {F : Type} [NatCast F] [Zero F] [DecidableEq F] :
+    ∀ (layout : Aiur.Layout) (ws : List F) (v : Aiur.Value F),
+      layout.decode ws = some v →
+      IxCC.AiurBackend.BigNatChainBridge.aiurValInlineDepth v ≤ layoutInlineDepth layout
+  | .field, ws, v, h => by
+    cases ws with
+    | nil => simp [Aiur.Layout.decode] at h
+    | cons x rest =>
+      cases rest with
+      | nil =>
+        simp [Aiur.Layout.decode] at h
+        subst h
+        simp [IxCC.AiurBackend.BigNatChainBridge.aiurValInlineDepth, layoutInlineDepth]
+      | cons _ _ => simp [Aiur.Layout.decode] at h
+  | .ptr target, ws, v, h => by
+    cases ws with
+    | nil => simp [Aiur.Layout.decode] at h
+    | cons x rest =>
+      cases rest with
+      | nil =>
+        simp [Aiur.Layout.decode] at h
+        subst h
+        simp [IxCC.AiurBackend.BigNatChainBridge.aiurValInlineDepth, layoutInlineDepth]
+      | cons _ _ => simp [Aiur.Layout.decode] at h
+  | .tuple ls, ws, v, h => by
+    rw [Aiur.Layout.decode] at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨vs, hdec, rfl⟩ := h
+    simp only [IxCC.AiurBackend.BigNatChainBridge.aiurValInlineDepth, layoutInlineDepth]
+    exact aiurValListInlineDepth_le_layoutListInlineDepth ls ws vs hdec
+  | .enum name cs, ws, v, h => by
+    rw [Aiur.Layout.decode] at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def] at h
+    obtain ⟨⟨tag, payload⟩, _, hif⟩ := h
+    split at hif
+    · obtain ⟨⟨ctor, args⟩, hctor, hv⟩ := Option.bind_eq_some_iff.mp hif
+      injection hv with hvEq
+      subst hvEq
+      simp only [IxCC.AiurBackend.BigNatChainBridge.aiurValInlineDepth, layoutInlineDepth]
+      exact Nat.add_le_add_left
+        (aiurValListInlineDepth_le_decodeConstructor cs tag payload 0 ctor args hctor) 1
+    · cases hif
+termination_by layout _ _ _ => sizeOf layout
+
+private theorem aiurValListInlineDepth_le_layoutListInlineDepth
+    {F : Type} [NatCast F] [Zero F] [DecidableEq F] :
+    ∀ (ls : List Aiur.Layout) (ws : List F) (vs : List (Aiur.Value F)),
+      Aiur.Layout.decodeList ls ws = some vs →
+      IxCC.AiurBackend.BigNatChainBridge.aiurValListInlineDepth vs ≤ layoutListInlineDepth ls
+  | [], ws, vs, h => by
+    cases ws with
+    | nil =>
+      simp [Aiur.Layout.decodeList] at h
+      subst h
+      simp [IxCC.AiurBackend.BigNatChainBridge.aiurValListInlineDepth, layoutListInlineDepth]
+    | cons _ _ => simp [Aiur.Layout.decodeList] at h
+  | l :: ls, ws, vs, h => by
+    rw [Aiur.Layout.decodeList] at h
+    simp only [Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
+      Option.some.injEq] at h
+    obtain ⟨v, hv, rest, hrest, rfl⟩ := h
+    simp only [IxCC.AiurBackend.BigNatChainBridge.aiurValListInlineDepth, layoutListInlineDepth]
+    exact Nat.max_le.mpr
+      ⟨Nat.le_trans (aiurValInlineDepth_le_layoutInlineDepth l _ v hv) (Nat.le_max_left _ _),
+       Nat.le_trans (aiurValListInlineDepth_le_layoutListInlineDepth ls _ rest hrest)
+         (Nat.le_max_right _ _)⟩
+termination_by ls _ _ _ => sizeOf ls
+
+private theorem aiurValListInlineDepth_le_decodeConstructor
+    {F : Type} [NatCast F] [Zero F] [DecidableEq F] :
+    ∀ (cs : List (String × Aiur.Layout)) (tag : F) (payload : List F) (idx : Nat)
+      (ctor : String) (args : List (Aiur.Value F)),
+      Aiur.Layout.decodeConstructor cs tag payload idx = some (ctor, args) →
+      IxCC.AiurBackend.BigNatChainBridge.aiurValListInlineDepth args ≤ layoutCtorsInlineDepth cs
+  | [], _, _, _, _, _, h => by simp [Aiur.Layout.decodeConstructor] at h
+  | (cname, l) :: rest, tag, payload, idx, ctor, args, h => by
+    rw [Aiur.Layout.decodeConstructor] at h
+    split at h
+    · cases hdec : l.decode (payload.take l.width) with
+      | none => simp [hdec] at h
+      | some v =>
+        rw [hdec] at h
+        cases v with
+        | tuple args' =>
+          simp only [Option.bind_eq_bind, Option.bind_some] at h
+          split at h
+          · simp only [Option.pure_def, Option.some.injEq, Prod.mk.injEq] at h
+            obtain ⟨_, rfl⟩ := h
+            have hle := aiurValInlineDepth_le_layoutInlineDepth l _ (.tuple args') hdec
+            simp only [IxCC.AiurBackend.BigNatChainBridge.aiurValInlineDepth] at hle
+            simp only [layoutCtorsInlineDepth]
+            exact Nat.le_trans hle (Nat.le_max_left _ _)
+          · cases h
+        | field _ | ptr _ _ | construct _ _ _ => simp [Option.bind_eq_bind] at h
+    · simp only [layoutCtorsInlineDepth]
+      exact Nat.le_trans
+        (aiurValListInlineDepth_le_decodeConstructor rest tag payload (idx + 1) ctor args h)
+        (Nat.le_max_right _ _)
+termination_by cs _ _ _ _ _ _ => sizeOf cs
+
+end
+
+/-- Static inline constructor depth of an `Aiur.Ty` under `decls`. -/
+def tyInlineDepth (decls : Aiur.Declarations) (t : Aiur.Ty) : Nat :=
+  match (decls.layout t).toOption with
+  | none => 0
+  | some l => layoutInlineDepth l
+
+/-- Static compile-time upper bound on `romMaxInlineDepth` across all memory types `types`. -/
+def staticRomMaxInlineDepth (decls : Aiur.Declarations) (types : List Aiur.Ty) : Nat :=
+  types.foldl (fun acc t => Nat.max acc (tyInlineDepth decls t)) 0
+
+/-- Static compile-time upper bound on the number of entries in `types` sharing any single
+wire width under `decls`. -/
+def staticWidthMultiplicity (decls : Aiur.Declarations) (types : List Aiur.Ty) : Nat :=
+  types.foldl (fun acc t =>
+    match (decls.layout t).toOption with
+    | none => acc
+    | some l =>
+      Nat.max acc
+        (types.filter fun t' => (decls.layout t').toOption.map Aiur.Layout.width == some l.width).length) 0
+
+/-- Purely static compile-time upper bound on `BigNatChainBridge.romValDepthBound` for any
+valid `WidthROM` of at most `romCap` entries decoded under `(decls, sys)`. -/
+def staticRomValDepthBound (decls : Aiur.Declarations) (sys : Aiur.Circuit.System Fp)
+    (romCap : Nat) : Nat :=
+  (romCap * staticWidthMultiplicity sys.enums (Aiur.Circuit.Erasure.memoryTypes sys)) *
+    staticRomMaxInlineDepth decls (Aiur.Circuit.Erasure.memoryTypes sys)
+
+private theorem foldl_max_le_bound {α : Type} (f : α → Nat) (B : Nat) :
+    ∀ (xs : List α) (init : Nat),
+      init ≤ B → (∀ x ∈ xs, f x ≤ B) →
+      xs.foldl (fun acc x => Nat.max acc (f x)) init ≤ B
+  | [], _, hinit, _ => hinit
+  | x :: xs, init, hinit, hall =>
+    foldl_max_le_bound f B xs (Nat.max init (f x))
+      (Nat.max_le.mpr ⟨hinit, hall x List.mem_cons_self⟩)
+      (fun y hy => hall y (List.mem_cons_of_mem x hy))
+
+private theorem foldl_max_ge_init_s {α : Type} (f : α → Nat) :
+    ∀ (xs : List α) (init : Nat), init ≤ xs.foldl (fun acc x => Nat.max acc (f x)) init
+  | [], _ => Nat.le_refl _
+  | _ :: xs, _ => Nat.le_trans (Nat.le_max_left _ _) (foldl_max_ge_init_s f xs _)
+
+private theorem foldl_max_ge_mem_s {α : Type} (f : α → Nat) :
+    ∀ {xs : List α} (init : Nat) {x : α}, x ∈ xs →
+      f x ≤ xs.foldl (fun acc y => Nat.max acc (f y)) init
+  | [], _, _, h => nomatch h
+  | _ :: ys, init, x, hx => by
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hx with rfl | hmem
+    · exact Nat.le_trans (Nat.le_max_right _ _) (foldl_max_ge_init_s f ys _)
+    · exact foldl_max_ge_mem_s f _ hmem
+
+private theorem foldl_widthMult_ge_init (decls : Aiur.Declarations) (types : List Aiur.Ty) :
+    ∀ (xs : List Aiur.Ty) (init : Nat),
+      init ≤ xs.foldl (fun acc t =>
+        match (decls.layout t).toOption with
+        | none => acc
+        | some l =>
+          Nat.max acc
+            (types.filter fun t' => (decls.layout t').toOption.map Aiur.Layout.width == some l.width).length) init
+  | [], _ => Nat.le_refl _
+  | t :: xs, init => by
+    simp only [List.foldl_cons]
+    cases (decls.layout t).toOption with
+    | none => exact foldl_widthMult_ge_init decls types xs init
+    | some l =>
+      exact Nat.le_trans (Nat.le_max_left _ _) (foldl_widthMult_ge_init decls types xs _)
+
+private theorem foldl_widthMult_ge_mem (decls : Aiur.Declarations) (types : List Aiur.Ty) :
+    ∀ {xs : List Aiur.Ty} (init : Nat) {t : Aiur.Ty} {l : Aiur.Layout},
+      t ∈ xs → (decls.layout t).toOption = some l →
+      (types.filter fun t' => (decls.layout t').toOption.map Aiur.Layout.width == some l.width).length ≤
+        xs.foldl (fun acc t0 =>
+          match (decls.layout t0).toOption with
+          | none => acc
+          | some l0 =>
+            Nat.max acc
+              (types.filter fun t' => (decls.layout t').toOption.map Aiur.Layout.width == some l0.width).length) init
+  | [], _, _, _, h, _ => nomatch h
+  | t0 :: ys, init, t, l, ht, hl => by
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp ht with rfl | hmem
+    · rw [hl]
+      exact Nat.le_trans (Nat.le_max_right _ _) (foldl_widthMult_ge_init decls types ys _)
+    · exact foldl_widthMult_ge_mem decls types _ hmem hl
+
+private theorem length_flatMap_le_mul {α β : Type} (f : α → List β) (B : Nat) :
+    ∀ (xs : List α), (∀ x ∈ xs, (f x).length ≤ B) →
+      (xs.flatMap f).length ≤ xs.length * B
+  | [], _ => by simp
+  | x :: xs, hall => by
+    simp only [List.flatMap_cons, List.length_append, List.length_cons]
+    have hx := hall x List.mem_cons_self
+    have hxs := length_flatMap_le_mul f B xs (fun y hy => hall y (List.mem_cons_of_mem x hy))
+    rw [Nat.add_mul, Nat.one_mul, Nat.add_comm (xs.length * B) B]
+    exact Nat.add_le_add hx hxs
+
+/-- **Static Trace-Independent ROM Depth Bound:**
+for any `WidthROM` of at most `romCap` entries, `romValDepthBound` of its typed decoded ROM is
+bounded unconditionally by the compile-time constant `staticRomValDepthBound decls sys romCap`. -/
+theorem romValDepthBound_decodedTraceROM_le_static
+    (decls : Aiur.Declarations) (sys : Aiur.Circuit.System Fp)
+    {rom : Aiur.WidthROM Fp} {romCap : Nat}
+    (hromLen : rom.entries.length ≤ romCap) :
+    IxCC.AiurBackend.BigNatChainBridge.romValDepthBound
+      ((Aiur.Circuit.Erasure.typedROM sys rom).decode decls) ≤
+      staticRomValDepthBound decls sys romCap := by
+  unfold IxCC.AiurBackend.BigNatChainBridge.romValDepthBound staticRomValDepthBound
+  set types := Aiur.Circuit.Erasure.memoryTypes sys
+  have hlen1 : ((Aiur.Circuit.Erasure.typedROM sys rom).decode decls).entries.length ≤
+      (Aiur.Circuit.Erasure.typedROM sys rom).entries.length := by
+    unfold Aiur.WireROM.decode
+    exact List.length_filterMap_le _ _
+  have hlen2 : (Aiur.Circuit.Erasure.typedROM sys rom).entries.length ≤
+      rom.entries.length * staticWidthMultiplicity sys.enums types := by
+    unfold Aiur.Circuit.Erasure.typedROM Aiur.WidthROM.toWireROM
+    refine length_flatMap_le_mul _ _ rom.entries (fun p _ => ?_)
+    rw [List.length_map]
+    cases hfilt : types.filter (fun type => (sys.enums.layout type).toOption.map Aiur.Layout.width == some p.2.length) with
+    | nil => exact Nat.zero_le _
+    | cons t0 rest =>
+      have ht0Mem : t0 ∈ types.filter (fun type =>
+          (sys.enums.layout type).toOption.map Aiur.Layout.width == some p.2.length) := by
+        rw [hfilt]; exact List.mem_cons_self
+      obtain ⟨ht0Types, ht0Width⟩ := List.mem_filter.mp ht0Mem
+      rw [beq_iff_eq] at ht0Width
+      obtain ⟨l0, hl0, hl0w⟩ := Option.map_eq_some_iff.mp ht0Width
+      rw [← hfilt, ← hl0w]
+      exact foldl_widthMult_ge_mem sys.enums types 0 ht0Types hl0
+  have hlen : ((Aiur.Circuit.Erasure.typedROM sys rom).decode decls).entries.length ≤
+      romCap * staticWidthMultiplicity sys.enums types :=
+    Nat.le_trans hlen1 (Nat.le_trans hlen2 (Nat.mul_le_mul_right _ hromLen))
+  have hdep : IxCC.AiurBackend.BigNatChainBridge.romMaxInlineDepth
+      ((Aiur.Circuit.Erasure.typedROM sys rom).decode decls) ≤
+      staticRomMaxInlineDepth decls types := by
+    unfold IxCC.AiurBackend.BigNatChainBridge.romMaxInlineDepth
+    refine foldl_max_le_bound (fun p : Fp × Aiur.Value Fp =>
+      IxCC.AiurBackend.BigNatChainBridge.aiurValInlineDepth p.2) _ _ 0 (Nat.zero_le _) ?_
+    intro ⟨addr, v⟩ hmem
+    obtain ⟨wire, hwireMem, hdec⟩ := Aiur.WireROM.mem_decode.mp hmem
+    obtain ⟨_, htyMem, _⟩ := Aiur.WidthROM.mem_toWireROM.mp hwireMem
+    unfold Aiur.WireValue.decode at hdec
+    simp only [Option.bind_eq_bind] at hdec
+    cases hlay : (decls.layout wire.type).toOption with
+    | none => simp [hlay] at hdec
+    | some layout =>
+      rw [hlay] at hdec
+      simp only [Option.bind_some] at hdec
+      cases hld : layout.decode wire.words with
+      | none => simp [hld] at hdec
+      | some v' =>
+        rw [hld] at hdec
+        simp only [Option.bind_some] at hdec
+        split at hdec
+        · injection hdec with hvEq
+          subst hvEq
+          have h1 := aiurValInlineDepth_le_layoutInlineDepth layout wire.words v' hld
+          have h2 : layoutInlineDepth layout = tyInlineDepth decls wire.type := by
+            simp [tyInlineDepth, hlay]
+          rw [h2] at h1
+          exact Nat.le_trans h1 (foldl_max_ge_mem_s (tyInlineDepth decls) 0 htyMem)
+        · cases hdec
+  exact Nat.mul_le_mul hlen hdep
+
+end StaticRomBound
+
 /-! ## Section 3: Translator Agreement (`FrontRootAgreement`) & Whole-Entry `CertifiedIxVMLinked` -/
 
 /-- Translator agreement contract linking `IxCC.Recheck.FrontFir` back to the pure Lean
@@ -661,7 +968,11 @@ theorem checkIxVMCertifiedLinked_spec {l : IxCC.AiurBackend.Driver.TypedLinked}
   simp only [checkIxVMCertifiedLinked, Bool.and_eq_true, Bool.not_eq_true'] at h
   exact ⟨h.1.1.1.1.1.1, h.1.1.1.1.1.2, h.1.1.1.1.2, h.1.1.1.2, h.1.1.2, h.1.2, h.2⟩
 
-/-- Whole-entry certified IxVM compiler certificate over a `Driver.TypedLinked` artifact. -/
+/-- Whole-entry certified `--params-entry` IxVM compiler certificate over a `Driver.TypedLinked`
+artifact. Targets the real `--params-entry` 8-scalar-field ABI `(d0..d7 : Field) -> ()`
+(either directly or through a thin passthrough alias such as `"IxVM::verify_claim"`), discharges
+`BigPtrEqClockBudgetRelative` automatically from `CertifiedBuild.checkActivePtrEqCtorBounded`,
+and lifts trace-bounded `EvalFnBounded` + `HeapInROM` with ZERO `hDepth` and ZERO `hEntryTransfer`. -/
 structure CertifiedIxVMLinked (front : IxCC.AiurBackend.Driver.Front) (idx : Nat) where
   linked : IxCC.AiurBackend.Driver.TypedLinked
   opts : IxVMBuildOptions
@@ -688,56 +999,68 @@ structure CertifiedIxVMLinked (front : IxCC.AiurBackend.Driver.Front) (idx : Nat
   sched : CircuitSchedule
   lp : LoweredProgram
   bindings : List (FunId × String)
-  wBig : World Fp
   bindSlope : Nat
   bindSlack : Nat
   hGate : checkIxVMCertifiedLinked linked opts (functionsOnly P4) shape = true
+  hPtrEqCtorBounded : IxCC.AiurBackend.CertifiedBuild.checkActivePtrEqCtorBounded
+    (functionsOnly P4) shape sched linked.bigNatPlan = true
   hLow : BigLoweredWorld (functionsOnly P4) shape sched lp linked.bigNatPlan
-    wBig (bindings.map Prod.fst)
+    linked.prepared.environment.source.world (bindings.map Prod.fst)
   hBound : ∀ g chip, (g, chip) ∈ bindings →
-    BigBoundSoundRelative (functionsOnly P4) shape linked.bigNatPlan wBig
-      g chip bindSlope bindSlack
+    BigBoundSoundRelative (functionsOnly P4) shape linked.bigNatPlan
+      linked.prepared.environment.source.world g chip bindSlope bindSlack
   fd : Fun
   hFun : (functionsOnly P4).fun? root = some fd
   hSz : root < (functionsOnly P4).size
   desc : ParamsDesc
   hDesc : desc.matches (functionsOnly P4) shape root = true
   hClean : paramsBigRepClean (functionsOnly P4) shape linked.bigNatPlan desc root = true
-  hIxIO : IxVMIOWorld wBig
-  hReaders : ParamsReadersWorld wBig desc
-  hParamsEntry : WorldHasFn wBig paramsEntry paramsEntryParamNames
+  hIxIO : IxVMIOWorld linked.prepared.environment.source.world
+  hReaders : ParamsReadersWorld linked.prepared.environment.source.world desc
+  hParamsEntry : WorldHasFn linked.prepared.environment.source.world paramsEntry paramsEntryParamNames
     (IxCC.AiurBackend.Lower.qualifyExprF Fp (paramsEntryBody desc (funName root)))
-  hEntryTransfer : ∀ (d : Fields8) (h' : Heap Fp),
-    EvalFn linked.prepared.environment.source.world publicEntry
-      [.tuple (List.ofFn fun i => .field (d i))] [] (.tuple []) h' →
-    ∃ hBig', EvalFn wBig paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig'
+  hPublicEntry :
+    publicEntry = paramsEntry ∨
+    WorldHasFn linked.prepared.environment.source.world publicEntry paramsEntryParamNames
+      (.call paramsEntry (some []) (paramsEntryParamNames.map .var))
   hFrontAgree : FrontRootAgreement front.cfg front.input.program front.cert levels idx srcRoot desc
     (functionsOnly P4)
 
-/-- Extract `IxCCAiur.IxVM.verify = 1` (with all-channel `ByteListOk` and `< 2^32` / `< 2^56`
-bounds) from any accepted `EvalFn` on `c.publicEntry [.tuple (List.ofFn fun i => .field (d8 i))]`
-under a depth-bounded `ptrEq` clock budget. -/
-theorem CertifiedIxVMLinked.verify_eq_one_bounded
+/-- Static `ptrSlope` discharged automatically from `c.hPtrEqCtorBounded`. -/
+def CertifiedIxVMLinked.ptrSlope {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    (c : CertifiedIxVMLinked front idx) : Nat :=
+  IxCC.AiurBackend.CertifiedBuild.activePtrEqSlope
+    (functionsOnly c.P4) c.shape c.sched c.linked.bigNatPlan
+
+/-- Static `ptrSlack` discharged automatically from `c.hPtrEqCtorBounded`. -/
+def CertifiedIxVMLinked.ptrSlack {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
+    (c : CertifiedIxVMLinked front idx) : Nat :=
+  IxCC.AiurBackend.CertifiedBuild.activePtrEqSlack
+    (functionsOnly c.P4) c.shape c.sched c.linked.bigNatPlan
+
+private theorem paramsEntryParamNames_nodup : paramsEntryParamNames.Nodup := by
+  decide
+
+/-- **Trace-Bounded `--params-entry` Soundness (ZERO `hDepth`, ZERO `hbud`, ZERO `hEntryTransfer`):**
+lifts any trace-bounded `EvalFnBounded` on the real `--params-entry` 8-scalar-field ABI
+`((List.ofFn d8).map .field)` together with its `HeapInROM` witness and purely static compile-time
+fuel inequality (`staticRomValDepthBound`) directly to `IxCCAiur.IxVM.verify = 1` with all-channel
+`ByteListOk`. -/
+theorem CertifiedIxVMLinked.verify_eq_one_of_evalFnBounded_rom
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinked front idx)
-    {ptrSlope ptrSlack valCap : Nat}
-    (hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4)
-      c.shape c.sched c.linked.bigNatPlan ptrSlope ptrSlack)
-    (hDepth : ∀ (d : Fields8) (hBig' : Heap Fp),
-      EvalFn c.wBig c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig' →
-      ∃ (depth : Nat) (H : Heap Fp),
-        Heap.Extends hBig' H ∧
-        (∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue Fp),
-          (bigFast (functionsOnly c.P4) c.shape).isPtrData dId = true →
-          BTVR (functionsOnly c.P4) c.shape c.linked.bigNatPlan
-            (bigFast (functionsOnly c.P4) c.shape) H
-            (.base (.data dId)) v w →
-          firValCtorDepth v ≤ valCap) ∧
-        (c.bindSlope + 1) * depth + Nat.max c.bindSlack (ptrSlope * valCap + ptrSlack) ≤ c.minFuel ∧
-        EvalFnN c.wBig depth c.paramsEntry ((List.ofFn d).map .field) [] (.tuple []) hBig')
+    {decls : Aiur.Declarations} {sys : Aiur.Circuit.System Fp}
+    {rom : Aiur.WidthROM Fp} {romCap callDepth : Nat}
+    (hromLen : rom.entries.length ≤ romCap)
     {d8 : Fields8} {h' : Heap Fp}
-    (ev : EvalFn c.linked.prepared.environment.source.world
-      c.publicEntry [.tuple (List.ofFn fun i => .field (d8 i))] [] (.tuple []) h') :
+    (hromValid : ((Aiur.Circuit.Erasure.typedROM sys rom).decode decls).Valid)
+    (hcells : Aiur.HeapInROM ((Aiur.Circuit.Erasure.typedROM sys rom).decode decls) h')
+    (ev : Aiur.Generic.OpenSource.EvalFnBounded c.linked.prepared.environment.source.world
+      callDepth c.publicEntry ((List.ofFn d8).map .field) [] (.tuple []) h')
+    (hfuelStatic :
+      (c.bindSlope + 1) * callDepth +
+        Nat.max c.bindSlack (c.ptrSlope * staticRomValDepthBound decls sys romCap + c.ptrSlack) ≤
+      c.minFuel) :
     ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
       let d := digestWordsOfFields8 d8
       let p' := toPureVerifyParams p
@@ -752,13 +1075,42 @@ theorem CertifiedIxVMLinked.verify_eq_one_bounded
         (∀ kv ∈ p'.advice, WireLift.ByteListOk kv.2)) ∧
       IxCCAiur.IxVM.verify p' d.w0 d.w1 d.w2 d.w3 d.w4 d.w5 d.w6 d.w7 = 1 := by
   obtain ⟨_, _, hne, hbc, _, _, _⟩ := checkIxVMCertifiedLinked_spec c.hGate
-  obtain ⟨hBig', evBig⟩ := c.hEntryTransfer d8 h' ev
-  obtain ⟨depth, H, hExt, hcap, hfuel, evN⟩ := hDepth d8 hBig' evBig
+  have hbud : BigPtrEqClockBudgetRelative (functionsOnly c.P4) c.shape c.sched c.linked.bigNatPlan
+      c.ptrSlope c.ptrSlack :=
+    IxCC.AiurBackend.CertifiedBuild.bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
+      (bigCoreProgram_checked hbc) c.hPtrEqCtorBounded
+  have evN0 : EvalFnN c.linked.prepared.environment.source.world callDepth c.publicEntry
+      ((List.ofFn d8).map .field) [] (.tuple []) h' :=
+    EvalFnN.ofEvalFnBounded ev
+  have hpeel : ∃ dP, dP ≤ callDepth ∧
+      EvalFnN c.linked.prepared.environment.source.world dP c.paramsEntry
+        ((List.ofFn d8).map .field) [] (.tuple []) h' := by
+    rcases c.hPublicEntry with hEq | hAlias
+    · exact ⟨callDepth, Nat.le_refl _, hEq ▸ evN0⟩
+    · obtain ⟨d', hlt, ev'⟩ :=
+        IxCC.AiurBackend.IxVMCertChain.evalFnN_alias_step paramsEntryParamNames_nodup hAlias evN0
+      exact ⟨d', Nat.le_of_lt hlt, ev'⟩
+  obtain ⟨dP, hdPle, evP⟩ := hpeel
+  have hcap : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue Fp),
+      (bigFast (functionsOnly c.P4) c.shape).isPtrData dId = true →
+      BTVR (functionsOnly c.P4) c.shape c.linked.bigNatPlan
+        (bigFast (functionsOnly c.P4) c.shape) h' (.base (.data dId)) v w →
+      firValCtorDepth v ≤ staticRomValDepthBound decls sys romCap := by
+    intro dId v w hptr hbtvr
+    exact Nat.le_trans
+      (IxCC.AiurBackend.BigNatChainBridge.btvr_firValCtorDepth_le_romValDepthBound
+        hromValid hcells hptr hbtvr)
+      (romValDepthBound_decodedTraceROM_le_static decls sys hromLen)
+  have hfuel :
+      (c.bindSlope + 1) * dP +
+        Nat.max c.bindSlack (c.ptrSlope * staticRomValDepthBound decls sys romCap + c.ptrSlack) ≤
+      c.minFuel :=
+    Nat.le_trans (Nat.add_le_add_right (Nat.mul_le_mul_left _ hdPle) _) hfuelStatic
   have hexp0 : c.root ∈ c.levels.fir.exports := List.mem_of_getElem? c.hFirExport
   obtain ⟨p, d, k, _, hds, hdLt, hKeys, hHints, hrun0⟩ :=
     paramsEntry_backward_big_bound_firChain c.firChain fieldCompatible64_goldilocks c.hLow
       hne hbc c.hIxIO c.hFun c.hSz c.hRetained hexp0 c.desc c.hDesc c.hClean
-      c.hParamsEntry c.hReaders hExt hbud c.hBound hcap evN hfuel
+      c.hParamsEntry c.hReaders (Heap.Extends.refl h') hbud c.hBound hcap evP hfuel
   have hdEq : d = digestWordsOfFields8 d8 := digestWords_eq_of_digestToFields hds hdLt
   subst hdEq
   have hv := verify_eq_one_of_fir_run_one c.hRunFir c.hSrcRoot c.hFirExport c.hFrontAgree
@@ -774,12 +1126,16 @@ theorem CertifiedIxVMLinked.verify_eq_one_bounded
           compression := { (IxVMBuildOptions.productionCertified none).compression with
             fastGoldilocksAdd := true } }).ok == false
 
+/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.romValDepthBound_decodedTraceROM_le_static' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms romValDepthBound_decodedTraceROM_le_static
+
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.paramsEntry_backward_big_bound_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms paramsEntry_backward_big_bound_firChain
 
-/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinked.verify_eq_one_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinked.verify_eq_one_of_evalFnBounded_rom' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
-#print axioms CertifiedIxVMLinked.verify_eq_one_bounded
+#print axioms CertifiedIxVMLinked.verify_eq_one_of_evalFnBounded_rom
 
 end IxCCAiur.IxVM.CompiledVerifyBridge
