@@ -299,6 +299,12 @@ opaque System.verify (system : @& System) (entry : @& String) (args : @& Array U
 @[extern "rs_formal_system_key"]
 opaque System.key (system : @& System) : IO ByteArray
 
+/-- The fixed data of a system's program, from which its fixed traces are built
+(`Ix.Cert.MultiStark.FixedTables.Source.ofBytes`): little-endian `u64`s, the table count, per
+table its row count, row width and rows, the map count, per map its input and output table. -/
+@[extern "rs_formal_system_fixed_source"]
+opaque System.fixedSource (system : @& System) : IO ByteArray
+
 /-- A system's verifying key, function index and call channel. -/
 @[extern "rs_formal_system_identity"]
 opaque System.identity (system : @& System) (recursive : Bool) : IO (ByteArray × Nat × Nat)

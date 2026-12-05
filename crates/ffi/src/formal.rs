@@ -320,6 +320,43 @@ extern "C" fn rs_formal_system_verify(
   })
 }
 
+
+/// `Ix.FormalProver.System.fixedSource : @& System → IO ByteArray`: the fixed
+/// data of the system's program, from which its fixed traces are built, as
+/// little-endian `u64`s: the table count; per table its row count, row width
+/// and rows; the map count; per map its input and output table.
+#[unsafe(no_mangle)]
+extern "C" fn rs_formal_system_fixed_source(
+  system: Borrowed<'_, FormalSystem>,
+) -> LeanIOResult<LeanOwned> {
+  fn push(out: &mut Vec<u8>, v: u64) {
+    out.extend_from_slice(&v.to_le_bytes());
+  }
+  io(|| {
+    let program = system.get().0.program().checked().program();
+    let mut out = Vec::new();
+    push(&mut out, program.tables.len() as u64);
+    for table in &program.tables {
+      let width = table.rows.first().map_or(0, Vec::len);
+      push(&mut out, table.rows.len() as u64);
+      push(&mut out, width as u64);
+      for row in &table.rows {
+        if row.len() != width {
+          return Err(format!("table {} has rows of several widths", table.name));
+        }
+        for &value in row {
+          push(&mut out, value);
+        }
+      }
+    }
+    push(&mut out, program.maps.len() as u64);
+    for map in &program.maps {
+      push(&mut out, map.input as u64);
+      push(&mut out, map.output as u64);
+    }
+    Ok(LeanByteArray::from_bytes(&out))
+  })
+}
 /// `Ix.FormalProver.System.key : @& System → IO ByteArray`
 #[unsafe(no_mangle)]
 extern "C" fn rs_formal_system_key(

@@ -287,12 +287,8 @@ def recursionCoreFunctions : List (String × String) :=
   , ("Pcs", "fri_fold2")
   , ("Pcs", "ro_fold_1pt")
   , ("Pcs", "ro_fold_2pt")
-  , ("Pcs", "ro_fold_3pt")
-  , ("Pcs", "append_pin_rows")
   , ("Pcs", "bucket_update_1pt")
   , ("Pcs", "bucket_update_2pt")
-  , ("Pcs", "bucket_update_3pt")
-  , ("Pcs", "open_batch_3pt")
   , ("Pcs", "finalize_buckets")
   , ("Pcs", "pcs_fri_verify")
   , ("StarkVerifier", "ext_is_zero")
@@ -304,6 +300,18 @@ def recursionCoreFunctions : List (String × String) :=
   , ("StarkVerifier", "claims_acc")
   , ("StarkVerifier", "messages_acc")
   , ("StarkVerifier", "assert_shard_count_ok")
+  , ("StarkVerifier", "assert_row_budget")
+  , ("StarkVerifier", "rows_budget_le")
+  , ("StarkVerifier", "shard_budget_rows")
+  , ("StarkVerifier", "batch_budget_rows")
+  , ("StarkVerifier", "budget_le")
+  , ("StarkVerifier", "checked_mul")
+  , ("StarkVerifier", "checked_add")
+  , ("StarkVerifier", "assert_unpinned_shards")
+  , ("StarkVerifier", "pins_ok")
+  , ("StarkVerifier", "pinning_point_ok")
+  , ("StarkVerifier", "split_pins")
+  , ("Transcript", "pinned_fiat_shamir")
   , ("StarkVerifier", "at_most_row_bound")
   , ("StarkVerifier", "rom_lanes_of")
   , ("StarkVerifier", "circuit_memseg_width")
@@ -318,12 +326,6 @@ def recursionCoreFunctions : List (String × String) :=
   , ("StarkVerifier", "assert_closure_widths_loop")
   , ("StarkVerifier", "assert_closure_widths_ok")
   , ("StarkVerifier", "assert_u64s_zero")
-  , ("StarkVerifier", "assert_pinning_point_ok_loop")
-  , ("StarkVerifier", "assert_pinning_point_ok")
-  , ("StarkVerifier", "split_ext_n")
-  , ("StarkVerifier", "split_shard_pins")
-  , ("StarkVerifier", "assert_shard_pins_shape")
-  , ("StarkVerifier", "assert_batch_pins_shape")
   , ("StarkVerifier", "verify_shard")
   , ("StarkVerifier", "verify_shards")
   , ("StarkVerifier", "verify_batch")
@@ -372,15 +374,37 @@ def entryRequiredCalls : List String :=
 
 /-- Required calls inside `StarkVerifier::verify_batch`. -/
 def verifyBatchRequiredCalls : List String :=
-  ["assert_shard_count_ok", "assert_batch_bounds", "assert_closure_pairs",
-   "assert_closure_widths_ok", "assert_batch_pins_shape", "Transcript::batch_fiat_shamir",
-   "messages_acc", "verify_shards", "ext_is_zero", "batch_claims"]
+  ["assert_shard_count_ok", "assert_batch_bounds", "assert_row_budget",
+   "assert_closure_pairs", "assert_closure_widths_ok", "sys_pinning",
+   "Transcript::batch_fiat_shamir", "pins_ok", "Transcript::pinned_fiat_shamir", "messages_acc",
+   "verify_shards", "ext_is_zero", "batch_claims"]
 
 /-- Required calls inside `StarkVerifier::verify_shard`. -/
 def verifyShardRequiredCalls : List String :=
   ["UInt32::less_than_fields", "assert_u64s_zero", "UInt64::is_zero",
-   "assert_pinning_point_ok", "split_shard_pins",
-   "Transcript::shard_fiat_shamir", "claims_acc", "ood_loop", "Pcs::pcs_fri_verify", "last_acc"]
+   "Transcript::shard_fiat_shamir", "claims_acc", "ood_loop", "pinning_point_ok", "split_pins",
+   "Pcs::pcs_fri_verify", "last_acc"]
+
+/-- Required calls inside `StarkVerifier::assert_row_budget`: under pinning, the checked `u64` row
+sums of the headers compared with the row and round budgets; without pinning, the rule for a batch
+of several shards (`assert_unpinned_shards`). -/
+def rowBudgetRequiredCalls : List String :=
+  ["checked_mul", "checked_add", "message_len_max", "batch_budget_rows",
+   "rows_budget_le", "budget_le", "assert_unpinned_shards"]
+
+/-- Required calls inside `StarkVerifier::assert_unpinned_shards`: the 128-bit unique-decoding
+floor and the checked products of the key's lookup rounds at `2^16` shards. -/
+def unpinnedShardsRequiredCalls : List String :=
+  ["UInt32::less_than_fields", "checked_mul", "checked_add", "lookups_total", "message_len_max",
+   "budget_le"]
+
+/-- Required calls inside `StarkVerifier::budget_le`. -/
+def budgetLeRequiredCalls : List String :=
+  ["UInt64::sub_with_borrow"]
+
+/-- Required calls inside `StarkVerifier::checked_mul`. -/
+def checkedMulRequiredCalls : List String :=
+  ["UInt64::mul", "UInt64::is_zero"]
 
 /-- Required calls inside `SystemDeserialize::read_sys_circuit` (structural fixed-table invariants:
 `preprocessed_width == 0 ↔ preprocessed_height == 0` and `preprocessed_height` zero or a power of two). -/
@@ -420,13 +444,19 @@ def oodLoopRequiredCalls : List String :=
 its security-floor and zero-bit PoW canonicalization checks), `assert_closure_pairs_n`,
 `assert_closure_widths_ok`, `Pcs::eg3_inv_nonzero`, `Pcs::rows_pop`, `Pcs::finalize_buckets`, and
 `StarkVerifier::ood_loop` (whose ten assertions include the fixed-table height binding,
-`OodLoopBindsFixedHeights`) retain all mandatory subcalls and `assert_eq!` constraints. -/
+`OodLoopBindsFixedHeights`), the stage-1 pinning functions (`pins_ok`,
+`Transcript::pinned_fiat_shamir`, `pinning_point_ok`, `split_pins`) and the row-budget check
+`assert_row_budget` retain all mandatory subcalls and `assert_eq!` constraints. -/
 def RecursionVerifierAstPinned {α : Type} (prog : Modules.Program α) : Bool :=
   fnHasCallsAndAsserts prog "MultiStark" "verify_multi_stark_proof" entryRequiredCalls 3 &&
   fnHasCallsAndAsserts prog "SystemDeserialize" "read_sys_circuit" readSysCircuitRequiredCalls 5 &&
   fnHasCallsAndAsserts prog "SystemDeserialize" "read_opt_idx_n" readOptIdxNRequiredCalls 2 &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6 &&
-  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 27 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 8 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "assert_row_budget" rowBudgetRequiredCalls 1 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "assert_unpinned_shards" unpinnedShardsRequiredCalls 2 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "budget_le" budgetLeRequiredCalls 0 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "checked_mul" checkedMulRequiredCalls 0 &&
+  fnHasCallsAndAsserts prog "StarkVerifier" "verify_shard" verifyShardRequiredCalls 28 &&
   fnHasCallsAndAsserts prog "StarkVerifier" "assert_closure_pairs_n" closurePairsNRequiredCalls 16 &&
   fnHasCallsAndAsserts prog "StarkVerifier" "assert_closure_widths_ok" closureWidthsOkRequiredCalls 1 &&
   fnHasCallsAndAsserts prog "Pcs" "eg3_inv_nonzero" ["Goldilocks::eg_inv_nonzero"] 0 &&
@@ -562,6 +592,10 @@ theorem recursionProgram_ast_pinned :
   rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
   rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
   rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
+  rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
+  rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
+  rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
+  rw [findModuleFunction?_append_right _ _ "StarkVerifier" _ hdisj.2.2.1]
   rw [findModuleFunction?_append_right _ _ "Pcs" _ hdisj.2.2.2]
   rw [findModuleFunction?_append_right _ _ "Pcs" _ hdisj.2.2.2]
   rw [findModuleFunction?_append_right _ _ "Pcs" _ hdisj.2.2.2]
@@ -575,9 +609,17 @@ theorem recursionProgram_ast_pinned :
   have h1b := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
     "SystemDeserialize" "read_opt_idx_n" readOptIdxNRequiredCalls 2
   have h2 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
-    "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 6
+    "StarkVerifier" "verify_batch" verifyBatchRequiredCalls 8
+  have h2a := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
+    "StarkVerifier" "assert_row_budget" rowBudgetRequiredCalls 1
+  have h2d := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
+    "StarkVerifier" "assert_unpinned_shards" unpinnedShardsRequiredCalls 2
+  have h2b := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
+    "StarkVerifier" "budget_le" budgetLeRequiredCalls 0
+  have h2c := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
+    "StarkVerifier" "checked_mul" checkedMulRequiredCalls 0
   have h3 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
-    "StarkVerifier" "verify_shard" verifyShardRequiredCalls 27
+    "StarkVerifier" "verify_shard" verifyShardRequiredCalls 28
   have h4 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
     "StarkVerifier" "assert_closure_pairs_n" closurePairsNRequiredCalls 16
   have h5 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
@@ -590,9 +632,9 @@ theorem recursionProgram_ast_pinned :
     "Pcs" "finalize_buckets" finalizeBucketsRequiredCalls 1
   have h9 := fnHasCallsAndAsserts_map (Nat.cast : Nat → Fp) MultiStark.recursionSource
     "StarkVerifier" "ood_loop" oodLoopRequiredCalls 10
-  unfold fnHasCallsAndAsserts at h1 h1a h1b h2 h3 h4 h5 h6 h7 h8 h9
+  unfold fnHasCallsAndAsserts at h1 h1a h1b h2 h2a h2d h2b h2c h3 h4 h5 h6 h7 h8 h9
   unfold Modules.Program.toField
-  rw [h1, h1a, h1b, h2, h3, h4, h5, h6, h7, h8, h9]
+  rw [h1, h1a, h1b, h2, h2a, h2d, h2b, h2c, h3, h4, h5, h6, h7, h8, h9]
   exact hsrc
 
 /-! ## 4. Public Digest Packing, Value Representations, and BLAKE3 Escape -/

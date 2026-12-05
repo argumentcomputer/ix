@@ -11,77 +11,68 @@ import IxCK.Kernel.Verify.Inductives.StructWF
 
 /-! # Non-Vacuous Byte-Tied End-to-End Semantic Soundness of `IxCCAiur.IxVM.verify` (`IxCCAiur.IxVM.VerifySemantics`)
 
-Closes Audit Findings `H2`, `M1`, `M2`, `M3`, `A2-F1`, `A2-F2`, `A2-F3`, `A2-F7`, `B2-1`,
-`B2-3`, `B2-4`, plus Wave 5 R2 findings `§3.2` (`A2 N1`), `§3.4` (`B2b-1`, `B2b-2`, `B2b-8`,
-`A2 N2`, `A2 N3`, `A2 N6`), and `A2 N5` by proving non-vacuous, **byte-tied** semantic
-theorems directly about the shipped pure verifier `IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1`
-(with zero IO placeholders and zero vacuous `∃ env, KernelModelBundle V env` conclusions
-satisfiable by `Env.empty`).
+Proves non-vacuous, byte-tied semantic theorems directly about the pure verifier
+`IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1` (with zero IO placeholders and zero
+vacuous `∃ env, KernelModelBundle V env` conclusions satisfiable by `Env.empty`).
 
 ## Structure
 1. **Radix-trie membership, model-key isolation, and role-table key injectivity**:
    - `constTrieLookup_insert_mem`, `addrSetContains_insert_mem`, `addrNatLookup_insert_mem`,
      `addrModelLookup_insert_mem`, `recsTrieLookup_cons_mem`.
    - `ModelKeysOnlyAux`: proves every channel-7 model-advice key override has `isAux = true`
-     (hence can NEVER shadow any non-auxiliary `keyOfAddr rt a`), and when `p.advice = []`,
+     (hence can never shadow any non-auxiliary `keyOfAddr rt a`), and when `p.advice = []`,
      `st.modelKeys = .empty`.
    - `digestWordsOk_blake3PureWords`, `addressOfDigestWords_inj`, and
      `keyOfAddr_inj_of_authRoleTable`: distinct `DigestWordsOk` addresses never collide under
      `keyOfAddr rt` for any `AuthRoleTableIn`-authenticated role table.
 2. **Store authentication & full self-contained collector invariants (`LoadedEnvInv`)**:
    - `AuthRoleTableIn`, `AuthATreeIn`, `AuthConstStrictIn`, `BlobTrieAuthIn`, `RecsTrieAuthStrict`.
-   - `collectStoreFuel_selfContained_inv`: proves `st.consts`, `st.blobs`, `st.recsByMajor`,
+   - `collectStoreFuel_selfContained_authStrict`: proves `st.consts`, `st.blobs`, `st.recsByMajor`,
      `st.modelKeys` (`ModelKeysOnlyAux` + empty when `p.advice = []`), `st.assumedSet = .empty`,
      and root worklist authentication in one unified pass.
-3. **Byte-tied Kept-In provenance (`§3.2` / `A2 N1`)**:
+3. **Byte-tied Kept-In provenance**:
    - `PinnedBasis`, `Blake3CollisionAt`, `StoredFromDecl`, `DeclFromLoaded`, `ConstOriginInLoaded`,
      `DeclMatchesSingleton`.
    - `runCertifiedKernelTrie_keptIn`: every `ci ∈ env.consts` comes from `StoredFromDecl d ci`
      for some `d ∈ ds` (`Rules.Annot 0 declTy ci.toConstantVal.type` on every singleton decl).
-   - `buildDeclsFromLoaded_decl_source` & **`singleton_keptIn_of_origin`**: for any singleton
+   - `buildDeclsFromLoaded_decl_source` & `singleton_keptIn_of_origin`: for any singleton
      `.defn` (`.defn`/`.thm`/`.opaq`) or `.axio` constant `(addr, raw) ∈ p.consts` stored at
-     `env.find? (keyOfAddr rt addr) = some ci`, EITHER `DeclMatchesSingleton` holds (exact
-     byte-tied kind, `levelParams`, and `Rules.Annot 0 declTy ci.toConstantVal.type`), OR
-     `reservedBasisNames.contains (keyOfAddr rt addr) = true` (the 19 pinned basis roles), OR
+     `env.find? (keyOfAddr rt addr) = some ci`, either `DeclMatchesSingleton` holds (exact
+     byte-tied kind, `levelParams`, and `Rules.Annot 0 declTy ci.toConstantVal.type`), or
+     `reservedBasisNames.contains (keyOfAddr rt addr) = true` (the 19 pinned basis roles), or
      `Blake3CollisionAt raw` (`∃ raw', raw' ≠ raw ∧ blake3PureWords raw' = blake3PureWords raw`).
-4. **Non-vacuous stored-seed & claim-bytes frontier semantics (`SeedStoredInEnv`, `A2 N5`)**:
+4. **Non-vacuous stored-seed & claim-bytes frontier semantics (`SeedStoredInEnv`)**:
    - `SeedStoredInEnv`, `not_seedStoredInEnv_empty`, `seedStoredInEnv_env_nonempty`.
    - `ClaimBytesSelfContained` & `claimStoreFrontier_eq_none_of_claimBytes`: discharges
      `claimStoreFrontier p.index d0..d7 = none` purely from `p.claim` bytes without inspecting
      `p.index`.
 5. **Per-variant semantic soundness directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`**:
    - `verify_check_selfContained_semantic`, `verify_checkEnv_selfContained_semantic`,
-     `verify_eval_selfContained_semantic`, `verify_binding_semantic` (now delivering
-     **unconditional** `BindingRoleShapes`, `PrimEqnEnv env`, `PrimEqnEnv env.eraseThmVals`,
-     `∀ pe, PrimEnableValid pe env`, and `∀ pe, PrimEnableValidND pe env`), and
+     `verify_eval_selfContained_semantic`, `verify_binding_semantic` (delivering
+     `BindingRoleShapes`, `PrimEqnEnv env`, and `∀ pe, PrimEnableValid pe env`), and
      `verify_contains_semantic`.
    - Byte-tied `no-False`, `SeedsInhabited`, and alias `def P := False; thm t : P` refutations
      (`verify_check_no_False_bytes`, `verify_checkEnv_no_False_bytes`,
-     `verify_check_seeds_inhabited`, `verify_alias_False_refutation`).
-6. **Binding + Typing composition (`§3.4` / `A2 N3` / `B2b-2`) & Unified Dispatch**:
+     `verify_check_seeds_inhabited`, `verify_checkEnv_no_alias_False_bytes`).
+6. **Binding + Typing composition & Unified Dispatch**:
    - `authRoleTableIn_unique_or_collision`, `verify_binding_and_check_composed`,
      `verify_binding_and_checkEnv_composed`, `verify_binding_and_eval_composed`: composes an
      accepted `Binding` proof with an accepted `Check`/`CheckEnv`/`Eval` proof sharing
      `bindingAddr` (either a concrete role-table BLAKE3 collision or identical 108-role `rt`
-     + full byte-tied `KeptIn` + unconditional `PrimEnableValid` / `PrimEnableValidND` transport
-     across any `EnvExt` or `EnvExtThmBlind` extension `X`, with zero `PrimOpsPreserved` needed).
+     + full byte-tied `KeptIn` + unconditional `PrimEnableValid` transport across any `EnvExt` extension `X`).
    - `VerifySelfContainedSemantic`, `verify_selfContained_semantic`, and
      `verifySelfContainedSemantic_nonempty_env`.
 
-## Honest Scope Note (`A2c-1`, `A2c-3`, `A2c-4`, `A2c-7`, `A2d-3`, `A2d-6`)
+## Scope Notes
 - `Blake3CollisionAt` and `RoleTableCollisionAt` in this module compare raw `Wire.ByteList`s
-  (whose entries are unbounded `Nat`s while `blake3PureWords` hashes `UInt8.ofNat`, mod 256,
-  making `Blake3CollisionAt` trivially provable on any non-empty `ByteList`). Those internal
-  `ByteList` lemmas are retired as consumer-facing headlines; for **run-hashed `ByteArray`
-  collision escapes** (`ClaimBytesCollision`, `RoleTableBytesCollision`, `ConstBytesCollision`
-  with finite `BlockProjImageIn`, `GenuineRoleTableCollisionAt`) and run-authenticated channel-7
-  model-advice provenance (`ModelAdviceRemapsAddr`) under `PartitionGlue.ParamsByteListOk p`
-  (discharged automatically at the compiled-circuit level by `IxVMCertChain.paramsByteListOk_toPureVerifyParams`),
-  see **`IxCCAiur.IxVM.AxiomsTreeSemantics`** and **`IxCCAiur.IxVM.ConsistencyCorollary`**.
+  (whose entries are unbounded `Nat`s while `blake3PureWords` hashes `UInt8.ofNat`, mod 256).
+  For run-hashed `ByteArray` collision escapes (`ClaimBytesCollision`, `RoleTableBytesCollision`,
+  `ConstBytesCollision` with finite `BlockProjImageIn`, `GenuineRoleTableCollisionAt`) and
+  run-authenticated channel-7 model-advice provenance (`ModelAdviceRemapsAddr`) under
+  `AxiomsTreeSemantics.ParamsByteListOk p`, see `IxCCAiur.IxVM.AxiomsTreeSemantics`.
 - `DeclMatchesSingleton` ties singleton `.defn` (`.defn`/`.thm`/`.opaq`) and `.axio` constants
   at the `Rules.Annot` level; inductive/mutual blocks are tied by name, kind, and authenticated
-  block projection provenance (`IndBlockMemberOrigin` / `LoadedBlockProjOrigin`), not by full
-  type/constructor body equality (`A2c-4` / `V1-8`). -/
+  block projection provenance (`IndBlockMemberOrigin` / `LoadedBlockProjOrigin`). -/
 
 set_option autoImplicit false
 
@@ -1040,7 +1031,7 @@ def projModelAddrs (c : WConstant) : List WMutConst → ByteList → List Digest
     | .defn _ => projModelAddrs c restMs tail
     | .recr _ => projModelAddrs c restMs tail
 
-/-- **Run-authenticated channel-7 model-advice remap predicate on `Store` (`A2d-2`, `V1-2`, `A2d-6`):**
+/-- **Run-authenticated channel-7 model-advice remap predicate on `Store`:**
 `targetAddr` is explicitly listed as a model override address inside a valid channel-7 advice
 payload `(blockAddr, payloadBytes)` in `s.advice` (`payloadBytes ≠ .nil`) for an authenticated
 `.muts ms` block `blockAddr` in `s.consts` (with authenticated `pHead.recBlock` in `s.consts`). -/
@@ -1516,7 +1507,7 @@ def AuthRoleTableIn (p : VerifyParams) (addr : DigestWords) (rt : WRoleTable) : 
     parseWRoleTableExact raw = some rt ∧
     checkWRoleTable rt = true
 
-/-- **Role-table key injectivity (`§3.2`):** for any authenticated role table `rt`, distinct
+/-- **Role-table key injectivity:** for any authenticated role table `rt`, distinct
 `DigestWordsOk` addresses (in particular any BLAKE3 digests) never map to the same kernel key. -/
 theorem keyOfAddr_inj_of_authRoleTable {p : VerifyParams} {rAddr : DigestWords} {rt : WRoleTable}
     (hRT : AuthRoleTableIn p rAddr rt)
@@ -2267,7 +2258,7 @@ private theorem collectOwnedNodeStore_selfContained_authStrict
 establishes `LoadedEnvInv s st'` (all constants, blobs, recursors, model-key isolation,
 empty model keys when advice is empty, and empty `assumedSet`) AND authenticates every
 root `.enter a e false` item in `todo`. -/
-private theorem collectStoreFuel_selfContained_authStrict
+theorem collectStoreFuel_selfContained_authStrict
     {s : Store} {rt : WRoleTable} {strictOwned : Bool} {asmSet ownedSet : AddrNatTrie} :
     ∀ (fuel : Nat) {todo : List WorkItem} {visiting : AddrNatTrie} {st st' : LoadedEnv},
       collectStoreFuel s rt false strictOwned asmSet ownedSet fuel todo visiting st = some st' →
@@ -2594,7 +2585,7 @@ private theorem seedStored_sound {rt : WRoleTable} {p : VerifyParams} {st : Load
       rw [hfind] at hseed
       exact Option.isSome_iff_exists.mp hseed
 
-private theorem seedsStored_sound {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv}
+theorem seedsStored_sound {rt : WRoleTable} {p : VerifyParams} {st : LoadedEnv}
     {trie : FinalTrie .anon} {env : Env .anon}
     (hauth : ConstTrieAuthStrict p.index st.consts)
     (hfind : ∀ k, finalFind? trie k = env.find? k) :
@@ -2667,13 +2658,13 @@ theorem checkTrailingRest_eq_nil {validator : Nat} {rest : ByteList}
   rcases hval with rfl | rfl <;>
     (unfold checkTrailingRest at ht; cases rest <;> first | rfl | exact nomatch ht)
 
-private theorem model_and_consistent_of_bundle (V : Type w) [SetTheory V]
+theorem model_and_consistent_of_bundle (V : Type w) [SetTheory V]
     {env : Env .anon} (hb : KernelModelBundle V env) :
     Nonempty (Ix.Kernel.Model V env) ∧ Ix.Kernel.Consistent env := by
   obtain ⟨_, ⟨M, _⟩, _, _⟩ := hb
   exact ⟨⟨M⟩, Ix.Kernel.consistent_of_model V ⟨M⟩⟩
 
-/-! ## Section 3B: Byte-Tied Kept-In Provenance (`§3.2` / `A2 N1`) & Claim-Bytes Frontier (`A2 N5`) -/
+/-! ## Section 3B: Byte-Tied Kept-In Provenance & Claim-Bytes Frontier -/
 
 /-- Concrete BLAKE3 collision witness against byte string `raw`: a distinct byte string `raw'`
 whose pure BLAKE3-256 digest equals `blake3PureWords raw`. -/
@@ -3151,7 +3142,7 @@ private theorem checkDeclsTrieFinalFromWithFinal_keptIn (V : Type w) [SetTheory 
         hrc0 (PrimEnableValid.none env₀) h0 hl
     · exact nomatch h
 
-/-- **Kernel backward provenance (`§3.2`):** every constant `ci ∈ env.consts` installed by an
+/-- **Kernel backward provenance:** every constant `ci ∈ env.consts` installed by an
 accepted `runCertifiedKernelTrie pre ev ds = some (ctx, env)` comes from `StoredFromDecl d ci`
 for some declaration `d ∈ ds`. -/
 theorem runCertifiedKernelTrie_keptIn (V : Type w) [SetTheory V]
@@ -3810,7 +3801,7 @@ private theorem rewriteMutsDefnDecls_origin {rt : WRoleTable} {st : LoadedEnv}
         | head => exact hhd
         | tail _ hrest => exact hih d hrest
 
-/-- **Builder backward provenance (`§3.2`):** every `Declaration .anon` emitted by
+/-- **Builder backward provenance:** every `Declaration .anon` emitted by
 `buildDeclsFromLoaded rt blake3PureWords st` satisfies `DeclFromLoaded rt st d`. -/
 theorem buildDeclsFromLoaded_decl_source {rt : WRoleTable} {st : LoadedEnv}
     {ds : List (Declaration .anon)} {ev : Evidences .anon} {preOk : Bool}
@@ -4181,7 +4172,7 @@ theorem wSingletonToDeclPreWith_decl_name {rt : WRoleTable} {mk : AddrModelTrie}
   | recr _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ | muts _ =>
     rw [hinfo] at h; exact nomatch h
 
-/-- **Master Byte-Tied Kept-In Theorem (`§3.2` / `A2 N1`):**
+/-- **Master Byte-Tied Kept-In Theorem:**
 for ANY singleton `.defn` (`.defn`/`.thm`/`.opaq`) or `.axio` constant `(addr, raw)` with
 `blake3PureWords raw = addr` and `parseWConstantWithRefs raw = some pc` that is stored at
 `env.find? (keyOfAddr rt addr) = some ci` in a verified environment with `ConstOriginInLoaded`:
@@ -4426,7 +4417,7 @@ theorem declMatchesSingleton_defn_annot {rt : WRoleTable} {mk : AddrModelTrie} {
   obtain ⟨type', val', rfl, hAnnTy, hAnnVal⟩ := hStored
   exact ⟨hintTag, pre1, cv₀, val₀, type', val', hsing, rfl, hAnnTy, hAnnVal⟩
 
-/-! ### Claim-Bytes Self-Contained Frontier Discharge (`A2 N5`) -/
+/-! ### Claim-Bytes Self-Contained Frontier Discharge -/
 
 /-- Purely syntactic claim-byte predicate asserting that a claim carries no assumption tree
 (`optAsm = none` for `Check`/`CheckEnv`/`Eval`, or `Binding`/`Reveal`/`Contains`).
@@ -4445,7 +4436,7 @@ def ClaimBytesSelfContained (claim : ByteList) : Prop :=
     (parseOptAddrWords pOut.rest).hasAddr = false
   | .binding | .reveal | .contains | .retired | .unknown => True
 
-/-- **Claim-bytes discharge of `claimStoreFrontier = none` (`A2 N5`):**
+/-- **Claim-bytes discharge of `claimStoreFrontier = none`:**
 any verifier consumer holding ONLY the claim bytes with `ClaimBytesSelfContained p.claim`
 (i.e. `optAsm = none`, or a `Binding`/`Reveal`/`Contains` claim) unconditionally gets
 `claimStoreFrontier p.index d0..d7 = none` without inspecting `p.index`. -/
@@ -4520,7 +4511,7 @@ theorem claimStoreFrontier_eq_none_of_binding {p : VerifyParams}
 /-! ## Section 4: Direct Per-Variant Semantic Soundness of `IxCCAiur.IxVM.verify` -/
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained `Check` claim
-under `IxCCAiur.IxVM.verify p d0..d7 = 1` (`H2` + `M1` + `§3.2`). -/
+under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
 def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
   blake3PureWords p.claim = d ∧
@@ -4537,7 +4528,7 @@ def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
     parseOptAddrWords pTarget.rest = pAsm ∧
     pAsm.ok = true ∧
     pAsm.hasAddr = false ∧
-    checkTrailingRest hdr.validator pAsm.rest = true ∧
+    checkTrailingEvalRootStore p.index hdr.validator pAsm.rest = true ∧
     (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.check
@@ -4562,7 +4553,7 @@ def CheckSelfContainedSemantic (V : Type w) [SetTheory V]
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained `CheckEnv` claim
-under `IxCCAiur.IxVM.verify p d0..d7 = 1` (`H2` + `M1` + `§3.2`). -/
+under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
 def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
   blake3PureWords p.claim = d ∧
@@ -4580,7 +4571,7 @@ def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
     parseOptAddrWords pRoot.rest = pAsm ∧
     pAsm.ok = true ∧
     pAsm.hasAddr = false ∧
-    checkTrailingRest hdr.validator pAsm.rest = true ∧
+    checkTrailingEvalRootStore p.index hdr.validator pAsm.rest = true ∧
     (ByteListOk p.claim → (hdr.validator = 3 ∨ hdr.validator = 4) →
       Ix.Claim.de (byteArrayOfByteList p.claim) =
         .ok (.checkEnv
@@ -4606,7 +4597,7 @@ def CheckEnvSelfContainedSemantic (V : Type w) [SetTheory V]
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted self-contained `Eval` claim
-under `IxCCAiur.IxVM.verify p d0..d7 = 1` (`M2` + `A2-F7` + `B2-4` + `§3.2`). -/
+under `IxCCAiur.IxVM.verify p d0..d7 = 1`. -/
 def EvalSelfContainedSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
   blake3PureWords p.claim = d ∧
@@ -4666,10 +4657,9 @@ def EvalSelfContainedSemantic (V : Type w) [SetTheory V]
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
 
 /-- Full non-vacuous semantic conclusion for an accepted `Binding` claim under
-`IxCCAiur.IxVM.verify p d0..d7 = 1` (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`): unconditionally
-delivers `BindingRoleShapes env`, `PrimEqnEnv env`, `PrimEqnEnv env.eraseThmVals`,
-`∀ pe, PrimEnableValid pe env`, and `∀ pe, PrimEnableValidND pe env` alongside full
-`LoadedEnvInv` and `ConstOriginInLoaded` provenance. -/
+`IxCCAiur.IxVM.verify p d0..d7 = 1`: unconditionally delivers `BindingRoleShapes env`,
+`PrimEqnEnv env`, and `∀ pe, PrimEnableValid pe env` alongside full `LoadedEnvInv` and
+`ConstOriginInLoaded` provenance. -/
 def BindingSemantic (V : Type w) [SetTheory V]
     (p : VerifyParams) (d : DigestWords) : Prop :=
   blake3PureWords p.claim = d ∧
@@ -4711,9 +4701,7 @@ def BindingSemantic (V : Type w) [SetTheory V]
      PrimEqnsBridge.checkBindingRoleShapesMinFinal ctx = true) ∧
     PrimEqnsBridge.BindingRoleShapes env ∧
     Ix.Kernel.Binding.PrimEqnEnv env ∧
-    Ix.Kernel.Binding.PrimEqnEnv env.eraseThmVals ∧
     (∀ pe : PrimEnable, PrimEnableValid pe env) ∧
-    (∀ pe : PrimEnable, PrimEnableValidND pe env) ∧
     LoadedEnvInv p.index st ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
@@ -4738,7 +4726,7 @@ def ContainsSemantic (p : VerifyParams) (d : DigestWords) : Prop :=
     AuthATreeIn p pTree.addr leaves ∧
     pTarget.addr ∈ leaves
 
-/-- **Headline Theorem 1 (`H2` + `M1`): Self-contained `Check` semantic soundness directly on
+/-- **Headline Theorem 1: Self-contained `Check` semantic soundness directly on
 `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
 theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
@@ -4806,7 +4794,7 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
                     | false => rw [haok] at hprep; exact nomatch hprep
                     | true =>
                       rw [haok] at hprep; dsimp only at hprep
-                      cases htr : checkTrailingRest hdr.validator pAsm.rest with
+                      cases htr : checkTrailingEvalRootStore p.index hdr.validator pAsm.rest with
                       | false => rw [htr] at hprep; exact nomatch hprep
                       | true =>
                         rw [htr] at hprep; dsimp only at hprep
@@ -4868,7 +4856,7 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
                                           fun hadv => hInv.modelKeysNoAdv (index_advice_empty hadv),
                                           hOrig⟩
                                         · intro hByteOk hVal34
-                                          have hEnd := checkTrailingRest_eq_nil hVal34 htr
+                                          have hEnd := (checkTrailingEvalRootStore_3_4 hVal34).mp htr
                                           have hDe := wireCheck_refines_claimDe hByteOk hhdr.symm hok hKind hVal34
                                             hpCtx.symm hcok hpTarget.symm htok hpAsm.symm haok hEnd
                                           simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
@@ -4876,7 +4864,7 @@ theorem verify_check_selfContained_semantic (V : Type w) [SetTheory V]
                                           rw [hhasAx] at hax
                                           exact axiomsTreeOkStore_sound hax
 
-/-- **Headline Theorem 2 (`H2` + `M1`): Self-contained `CheckEnv` semantic soundness directly on
+/-- **Headline Theorem 2: Self-contained `CheckEnv` semantic soundness directly on
 `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
 theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
@@ -4944,7 +4932,7 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                     | false => rw [haok] at hprep; exact nomatch hprep
                     | true =>
                       rw [haok] at hprep; dsimp only at hprep
-                      cases htr : checkTrailingRest hdr.validator pAsm.rest with
+                      cases htr : checkTrailingEvalRootStore p.index hdr.validator pAsm.rest with
                       | false => rw [htr] at hprep; exact nomatch hprep
                       | true =>
                         rw [htr] at hprep; dsimp only at hprep
@@ -5029,7 +5017,7 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                                               fun hadv => hInv.modelKeysNoAdv (index_advice_empty hadv),
                                               hOrig⟩
                                             · intro hByteOk hVal34
-                                              have hEnd := checkTrailingRest_eq_nil hVal34 htr
+                                              have hEnd := (checkTrailingEvalRootStore_3_4 hVal34).mp htr
                                               have hDe := wireCheckEnv_refines_claimDe hByteOk hhdr.symm hok hKind hVal34
                                                 hpCtx.symm hcok hpRoot.symm hrok hpAsm.symm haok hEnd
                                               simpa only [hasm, Bool.false_eq_true, ↓reduceIte] using hDe
@@ -5037,7 +5025,7 @@ theorem verify_checkEnv_selfContained_semantic (V : Type w) [SetTheory V]
                                               rw [hhasAx] at hax
                                               exact axiomsTreeOkStore_sound hax
 
-/-- **Headline Theorem 3 (`M2` + `A2-F7` + `B2-4`): Self-contained `Eval` semantic soundness
+/-- **Headline Theorem 3: Self-contained `Eval` semantic soundness
 directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
 theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
@@ -5190,10 +5178,9 @@ theorem verify_eval_selfContained_semantic (V : Type w) [SetTheory V]
                                         rw [hhasAx] at hax
                                         exact axiomsTreeOkStore_sound hax
 
-/-- **Headline Theorem 4 (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`): `Binding` semantic soundness
-directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`.** Unconditionally delivers `BindingRoleShapes env`,
-`PrimEqnEnv env`, `PrimEqnEnv env.eraseThmVals`, `∀ pe, PrimEnableValid pe env`, and
-`∀ pe, PrimEnableValidND pe env` alongside full `LoadedEnvInv` and `ConstOriginInLoaded`. -/
+/-- Semantic soundness of `Binding` claims directly on `IxCCAiur.IxVM.verify p d0..d7 = 1`.
+Unconditionally delivers `BindingRoleShapes env`, `PrimEqnEnv env`, and `∀ pe, PrimEnableValid pe env`
+alongside full `LoadedEnvInv` and `ConstOriginInLoaded`. -/
 theorem verify_binding_semantic (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
@@ -5217,7 +5204,7 @@ theorem verify_binding_semantic (V : Type w) [SetTheory V]
       obtain ⟨hvalEq, pSpec, pBind, rt, st, _, ev, _, ctx, env,
         hpSpec, hSpecOk, hSpecAddr, hpBind, hBindOk, hBindRest, hrt, hallB,
         hallR, hallE, hcol, hbd, hrun, _, hwfT, hprimNone, hfa, hfind, hwf, _, hrcEnv, hnop,
-        hEnv, _, hchk, hseeds, hbrS, hpe, hpeE, hPVal, hPValND⟩ :=
+        hEnv, _, hchk, hseeds, hbrS, hpe, hPVal⟩ :=
         PrimEqnsBridge.verifyBindingStore_semantic_bridge V h
       have hB := kernelModelBundle_of_envModelT V hEnv
       obtain ⟨hMod, hCons⟩ := model_and_consistent_of_bundle V hB
@@ -5238,7 +5225,7 @@ theorem verify_binding_semantic (V : Type w) [SetTheory V]
         hpBind, hBindOk, hBindRest, ?_, loadRoleTableStore_sound hrt, hallB,
         hallR, hallE, hwfT, hprimNone, hfa, hfind, hwf, hrcEnv, hnop, hEnv, hB, hMod, hCons,
         fun b hb hni => hAllSeeds b.addr (mem_nonInertBindingAddrs hb hni),
-        hchk, hbrS, hpe, hpeE, hPVal, hPValND,
+        hchk, hbrS, hpe, hPVal,
         hInv, blobTrieAuthStrict_to_verifyParams hInv.blobs,
         fun hadv => hInv.modelKeysNoAdv (index_advice_empty hadv),
         hOrig⟩
@@ -5248,32 +5235,13 @@ theorem verify_binding_semantic (V : Type w) [SetTheory V]
       exact wireBinding_refines_claimDe hByteOk hhdr.symm hok hKind hvalEq
         hpSpec hSpecOk hSpecEq hpBind hBindOk hBindRest
 
-/-- Downstream composition (`M3` / `B2-3`): any verified typing environment `envT` extending a
-`PrimEqnEnv`-certified Binding environment `envB` (`EnvExt envB envT`) inherits
-`Ix.Kernel.PrimEnableValid pe envT` for every `PrimEnable` configuration `pe`. -/
+/-- Any verified typing environment `envT` extending a `PrimEqnEnv`-certified Binding
+environment `envB` (`EnvExt envB envT`) inherits `Ix.Kernel.PrimEnableValid pe envT`. -/
 theorem verify_binding_primEnableValid_weaken {envB envT : Env .anon}
     (hpe : Ix.Kernel.Binding.PrimEqnEnv envB)
     (hext : EnvExt envB envT) (pe : PrimEnable) :
     PrimEnableValid pe envT :=
   PrimEqnsBridge.primEnableValid_of_primEqnEnv_weaken hpe hext pe
-
-/-- Theorem-value-blind (`Red.deltaThm`-free) downstream composition (`B2b-2` / `A2 N3`):
-any environment `envT` extending `envB` up to `EnvExtThmBlind envB envT` (zero `PrimOpsPreserved`!)
-inherits `Ix.Kernel.PrimEnableValidND pe envT` for every `PrimEnable` configuration `pe`. -/
-theorem verify_binding_primEnableValidND_weaken {envB envT : Env .anon}
-    (hpeE : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals)
-    (hext : EnvExtThmBlind envB envT) (pe : PrimEnable) :
-    PrimEnableValidND pe envT :=
-  PrimEqnsBridge.primEnableValidND_of_primEqnEnv_erase_weaken hpeE hext pe
-
-/-- Theorem-value-blind downstream composition for standard `PrimEnableValid` (`B2b-2` / `A2 N3`):
-any environment `envT` extending `envB` up to `EnvExtThmBlind envB envT` (zero `PrimOpsPreserved`!)
-inherits `Ix.Kernel.PrimEnableValid pe envT` for every `PrimEnable` configuration `pe`. -/
-theorem verify_binding_primEnableValid_thmBlind_weaken {envB envT : Env .anon}
-    (hpeE : Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals)
-    (hext : EnvExtThmBlind envB envT) (pe : PrimEnable) :
-    PrimEnableValid pe envT :=
-  PrimEqnsBridge.primEnableValid_of_primEqnEnv_erase_weaken hpeE hext pe
 
 /-- **Headline Theorem 5: `Contains` semantic soundness directly on
 `IxCCAiur.IxVM.verify p d0..d7 = 1`.** -/
@@ -5347,7 +5315,7 @@ inductive VerifySelfContainedSemantic (V : Type w) [SetTheory V]
   | eval : EvalSelfContainedSemantic V p d → VerifySelfContainedSemantic V p d
   | binding : BindingSemantic V p d → VerifySelfContainedSemantic V p d
 
-/-- **Unified Non-Vacuous Headline Theorem (`H2` + `M1` + `M2` + `M3`):**
+/-- **Unified Non-Vacuous Headline Theorem:**
 whenever `IxCCAiur.IxVM.verify p d0..d7 = 1` on a self-contained kernel-checked claim
 (`Eval`, `Check`, `CheckEnv`, or `Binding`) with `claimStoreFrontier = none`, the full
 claim-tied semantic conclusion `VerifySelfContainedSemantic V p ⟨d0..d7⟩` holds in every
@@ -5366,7 +5334,7 @@ theorem verify_selfContained_semantic (V : Type w) [SetTheory V]
   · exact .checkEnv (verify_checkEnv_selfContained_semantic V h hk hNoAsm)
   · exact .binding (verify_binding_semantic V h hk)
 
-/-- **Formal Anti-Vacuity Certification (`A2-F1`):**
+/-- **Formal Anti-Vacuity Certification:**
 every case of `VerifySelfContainedSemantic V p d` yields a certified environment `env` that is
 strictly non-empty (`env.consts ≠ []`), proving `Env.empty` can never witness any accepted
 self-contained `Check`, `CheckEnv`, `Eval`, or `Binding` claim. -/
@@ -5404,13 +5372,13 @@ theorem verifySelfContainedSemantic_nonempty_env (V : Type w) [SetTheory V]
     exact ⟨env, hne, hEnv, hB, hM, hC⟩
   | binding hb =>
     obtain ⟨_, _, _, _, rt, _, _, env, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hallR, _,
-      _, _, _, _, _, _, _, hEnv, hB, hM, hC, hSeeds, _, _, _, _, _, _, _, _, _, _⟩ := hb
+      _, _, _, _, _, _, _, hEnv, hB, hM, hC, hSeeds, _, _, _, _, _, _, _, _⟩ := hb
     obtain ⟨bNat, hbNat, hidxNat⟩ := hallR .nat
     have hni : roleIdxIsNeverInstalled bNat.roleIdx = false := by
       rw [hidxNat]; decide
     exact ⟨env, seedStoredInEnv_env_nonempty (hSeeds bNat hbNat hni), hEnv, hB, hM, hC⟩
 
-/-! ## Section 5B: Byte-Tied `no-False`, `SeedsInhabited`, and Alias-`False` Refutations (`§3.2`, `A2 N1/N5`) -/
+/-! ## Section 5B: Byte-Tied `no-False`, `SeedsInhabited`, and Alias-`False` Refutations -/
 
 /-- **Anti-vacuity (aliased `P := False; t : P`):** no `Ix.Kernel.Model V env` exists in any
 `SetTheory V` for an environment that defines `P := False` (zero level parameters) and contains
@@ -5577,7 +5545,7 @@ private theorem wSingletonToDeclPre_defn_lps_nil {rt : WRoleTable} {addr : Diges
   split at h; · exact nomatch h
   cases h; rfl
 
-/-- **Byte-Tied `Check` `no-False` Refutation (arbitrary `p.advice`, `§3.2` / `A2 N1` + `N5`):**
+/-- **Byte-Tied `Check` `no-False` Refutation (arbitrary `p.advice`):**
 if `IxCCAiur.IxVM.verify p d0..d7 = 1` accepts a self-contained `Check` claim (`ClaimBytesSelfContained p.claim`)
 whose target address matches raw singleton bytes `raw` (non-reserved key, declaring type `False`
 under any auxiliary model-key table and authenticated blob trie), then `Blake3CollisionAt raw`. -/
@@ -5618,7 +5586,7 @@ theorem verify_check_no_False_bytes_anyAdvice (V : Type w) [SetTheory V]
           (hRawHash.symm ▸ hsing))
   · exact hCol
 
-/-- **Byte-Tied `Check` `no-False` Refutation (`§3.2` / `A2 N1` + `N5`):**
+/-- **Byte-Tied `Check` `no-False` Refutation:**
 for any accepted self-contained `Check` claim (`ClaimBytesSelfContained p.claim`, `p.advice = []`)
 targeting `raw` (a non-reserved singleton `.defn`/`.thm`/`.opaq`/`.axio` declaring type `False`
 under plain `wSingletonToDeclPre`), `Blake3CollisionAt raw` holds. -/
@@ -5660,7 +5628,7 @@ theorem verify_check_no_False_bytes (V : Type w) [SetTheory V]
         exact hTypeFalse rt st.blobs hintTag d₀ pre1 hRT hBlobs (hRawHash.symm ▸ hsing))
   · exact hCol
 
-/-- **Byte-Tied `CheckEnv` `no-False` Refutation (`§3.2` / `A2 N1` + `N5`):**
+/-- **Byte-Tied `CheckEnv` `no-False` Refutation:**
 for any accepted self-contained `CheckEnv` claim (`ClaimBytesSelfContained p.claim`, `p.advice = []`)
 whose authenticated seed tree includes `blake3PureWords raw` (a non-reserved singleton
 `.defn`/`.thm`/`.opaq`/`.axio` declaring type `False`), `Blake3CollisionAt raw` holds. -/
@@ -5704,7 +5672,7 @@ theorem verify_checkEnv_no_False_bytes (V : Type w) [SetTheory V]
         exact hTypeFalse rt st.blobs hintTag d₀ pre1 hRT hBlobs hsing)
   · exact hCol
 
-/-- **Byte-Tied `Check` `SeedsInhabited` Theorem (`§3.2` / `A2 N1` + `N5`):**
+/-- **Byte-Tied `Check` `SeedsInhabited` Theorem:**
 every accepted self-contained `Check` claim yields an authenticated role table `rt`, collector
 state `st`, and verified environment `env` with `Nonempty (Ix.Kernel.Model V env)`,
 `Ix.Kernel.Consistent env`, and `SeedAllInhabited V rt p st env targetAddr` (storing every
@@ -5733,7 +5701,7 @@ theorem verify_check_seeds_inhabited (V : Type w) [SetTheory V]
   exact ⟨rt, st, env, hRT, hInv, hBlobs, hNoAdvEq, hMod, hCons,
     seedAllInhabited_of_stored V hSeed hOrig⟩
 
-/-- **Byte-Tied `CheckEnv` `SeedsInhabited` Theorem (`§3.2` / `A2 N1` + `N5`):**
+/-- **Byte-Tied `CheckEnv` `SeedsInhabited` Theorem:**
 every accepted self-contained `CheckEnv` claim yields an authenticated role table `rt`, collector
 state `st`, non-empty authenticated seed list `seeds`, and verified environment `env` with
 `Nonempty (Ix.Kernel.Model V env)`, `Ix.Kernel.Consistent env`, and `SeedAllInhabited V rt p st env a`
@@ -5762,7 +5730,7 @@ theorem verify_checkEnv_seeds_inhabited (V : Type w) [SetTheory V]
   exact ⟨rt, st, seeds, env, hRT, hAuthTree, hNe, hInv, hBlobs, hNoAdvEq, hMod, hCons,
     fun a ha => seedAllInhabited_of_stored V (hAll a ha).2 hOrig⟩
 
-/-- **Byte-Tied Alias-`False` Refutation (`def P : Prop := False; t : P`) on `IxCCAiur.IxVM.verify` (`§3.2`):**
+/-- **Byte-Tied Alias-`False` Refutation (`def P : Prop := False; t : P`) on `IxCCAiur.IxVM.verify`:**
 if `IxCCAiur.IxVM.verify p d0..d7 = 1` accepts a self-contained `CheckEnv` claim (`p.advice = []`)
 whose authenticated seed tree covers both a zero-level safe non-projection definition `P := False`
 (`rawP`, non-reserved) and a singleton constant `t : P` (`rawT`, non-reserved), then
@@ -5851,7 +5819,7 @@ theorem verify_checkEnv_no_alias_False_bytes (V : Type w) [SetTheory V]
     · exact Or.inr hColT
   · exact Or.inl hColP
 
-/-! ## Section 6: Binding + Typing Composition (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`) -/
+/-! ## Section 6: Binding + Typing Composition -/
 
 /-- Concrete role-table BLAKE3 collision between a `Binding` run `pB` and a typing run `pT`
 sharing the role-table address `bindAddr`. -/
@@ -5863,12 +5831,10 @@ def RoleTableCollisionAt (pB pT : VerifyParams) (bindAddr : DigestWords) : Prop 
     blake3PureWords rawB = bindAddr ∧
     blake3PureWords rawT = bindAddr
 
-/-- **Binding + Self-Contained `Check` Composition (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`):**
-given an accepted `Binding` run `(pB, dB)` and an accepted self-contained `Check` run `(pT, dT)`
-sharing `bindAddr`, EITHER `RoleTableCollisionAt pB pT bindAddr` OR both runs share the EXACT same
-108-role table `rt`, with unconditional `BindingRoleShapes envB`, `PrimEqnEnv envB`,
-`PrimEqnEnv envB.eraseThmVals`, native-op validity transport across BOTH `EnvExt envB X` AND
-`EnvExtThmBlind envB X` (zero `PrimOpsPreserved`!), full models & consistency for both `envB` and
+/-- Binding + self-contained `Check` composition: given an accepted `Binding` run `(pB, dB)` and
+an accepted self-contained `Check` run `(pT, dT)` sharing `bindAddr`, either `RoleTableCollisionAt`
+or both runs share the same 108-role table `rt`, with `BindingRoleShapes envB`, `PrimEqnEnv envB`,
+`PrimEnableValid` transport across any `EnvExt envB X`, models and consistency for `envB` and
 `envT`, and byte-tied `ConstOriginInLoaded` + `SeedStoredInEnv` for `Check`'s target. -/
 theorem verify_binding_and_check_composed (V : Type w) [SetTheory V]
     {pB pT : VerifyParams}
@@ -5894,11 +5860,8 @@ theorem verify_binding_and_check_composed (V : Type w) [SetTheory V]
         PrimEqnsBridge.AllEqnsBound rt ∧
         PrimEqnsBridge.BindingRoleShapes envB ∧
         Ix.Kernel.Binding.PrimEqnEnv envB ∧
-        Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals ∧
-        (∀ pe : PrimEnable, PrimEnableValid pe envB ∧ PrimEnableValidND pe envB) ∧
+        (∀ pe : PrimEnable, PrimEnableValid pe envB) ∧
         (∀ X : Env .anon, EnvExt envB X → ∀ pe : PrimEnable, PrimEnableValid pe X) ∧
-        (∀ X : Env .anon, EnvExtThmBlind envB X →
-          ∀ pe : PrimEnable, PrimEnableValid pe X ∧ PrimEnableValidND pe X) ∧
         Nonempty (Ix.Kernel.Model V envB) ∧
         Ix.Kernel.Consistent envB ∧
         Nonempty (Ix.Kernel.Model V envT) ∧
@@ -5915,24 +5878,21 @@ theorem verify_binding_and_check_composed (V : Type w) [SetTheory V]
   refine ⟨hSemB, hSemT, ?_⟩
   obtain ⟨_, hdrB, pSpec, pBind, rtB, stB, _, envB, _, hhdrB, _, _, _, hpSpec, _, _,
     hpBind, _, _, _, hRTB, hallB, _, hallE, _, _, _, _, _, _, _, _, _, hModB, hConsB,
-    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, hOrigB⟩ := hSemB
+    _, _, hbrS, hpe, hPVal, hInvB, _, _, hOrigB⟩ := hSemB
   obtain ⟨_, hdrT, pCtx, pTarget, _, rtT, stT, envT, hhdrT, _, _, _, hpCtx, _, hpTarget, _,
     _, _, _, _, _, hRTT, _, _, _, _, hModT, hConsT, hSeedT, hInvT, _, _, hOrigT⟩ := hSemT
   subst hhdrB; subst hpSpec; subst hpBind; subst hhdrT; subst hpCtx; subst hpTarget
   rw [hBindEq] at hRTB
   rcases authRoleTableIn_unique_or_collision hRTB hRTT with rfl | hCol
-  · exact Or.inr ⟨rtB, stB, stT, envB, envT, hRTB, hRTT, hallB, hallE, hbrS, hpe, hpeE,
-      fun pe => ⟨hPVal pe, hPValND pe⟩,
+  · exact Or.inr ⟨rtB, stB, stT, envB, envT, hRTB, hRTT, hallB, hallE, hbrS, hpe,
+      hPVal,
       fun _ hext pe => verify_binding_primEnableValid_weaken hpe hext pe,
-      fun _ hext pe => ⟨verify_binding_primEnableValid_thmBlind_weaken hpeE hext pe,
-        verify_binding_primEnableValidND_weaken hpeE hext pe⟩,
       hModB, hConsB, hModT, hConsT, hInvB, hInvT, hOrigB, hOrigT, hSeedT⟩
   · exact Or.inl hCol
 
-/-- **Binding + Self-Contained `CheckEnv` Composition (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`):**
-shared-`bindAddr` composition of an accepted `Binding` run and an accepted self-contained
-`CheckEnv` run with unconditional native-op transport across `EnvExt` and `EnvExtThmBlind` and
-byte-tied provenance for every seed in `seeds`. -/
+/-- Binding + self-contained `CheckEnv` composition: shared-`bindAddr` composition of an accepted
+`Binding` run and an accepted self-contained `CheckEnv` run with `PrimEnableValid` transport
+across `EnvExt` and byte-tied provenance for every seed in `seeds`. -/
 theorem verify_binding_and_checkEnv_composed (V : Type w) [SetTheory V]
     {pB pT : VerifyParams}
     {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
@@ -5959,11 +5919,8 @@ theorem verify_binding_and_checkEnv_composed (V : Type w) [SetTheory V]
         PrimEqnsBridge.AllEqnsBound rt ∧
         PrimEqnsBridge.BindingRoleShapes envB ∧
         Ix.Kernel.Binding.PrimEqnEnv envB ∧
-        Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals ∧
-        (∀ pe : PrimEnable, PrimEnableValid pe envB ∧ PrimEnableValidND pe envB) ∧
+        (∀ pe : PrimEnable, PrimEnableValid pe envB) ∧
         (∀ X : Env .anon, EnvExt envB X → ∀ pe : PrimEnable, PrimEnableValid pe X) ∧
-        (∀ X : Env .anon, EnvExtThmBlind envB X →
-          ∀ pe : PrimEnable, PrimEnableValid pe X ∧ PrimEnableValidND pe X) ∧
         Nonempty (Ix.Kernel.Model V envB) ∧
         Ix.Kernel.Consistent envB ∧
         Nonempty (Ix.Kernel.Model V envT) ∧
@@ -5980,25 +5937,22 @@ theorem verify_binding_and_checkEnv_composed (V : Type w) [SetTheory V]
   refine ⟨hSemB, hSemT, ?_⟩
   obtain ⟨_, hdrB, pSpec, pBind, rtB, stB, _, envB, _, hhdrB, _, _, _, hpSpec, _, _,
     hpBind, _, _, _, hRTB, hallB, _, hallE, _, _, _, _, _, _, _, _, _, hModB, hConsB,
-    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, hOrigB⟩ := hSemB
+    _, _, hbrS, hpe, hPVal, hInvB, _, _, hOrigB⟩ := hSemB
   obtain ⟨_, hdrT, pCtx, pRoot, _, rtT, stT, seeds, envT, hhdrT, _, _, _, hpCtx, _, hpRoot, _,
     _, _, _, _, _, hRTT, _, hAuthTree, hNe, _, _, hModT, hConsT, hAllT, hInvT, _, _, hOrigT⟩ := hSemT
   subst hhdrB; subst hpSpec; subst hpBind; subst hhdrT; subst hpCtx; subst hpRoot
   rw [hBindEq] at hRTB
   rcases authRoleTableIn_unique_or_collision hRTB hRTT with rfl | hCol
   · exact Or.inr ⟨rtB, stB, stT, seeds, envB, envT, hRTB, hRTT, hAuthTree, hNe, hallB, hallE,
-      hbrS, hpe, hpeE,
-      fun pe => ⟨hPVal pe, hPValND pe⟩,
+      hbrS, hpe,
+      hPVal,
       fun _ hext pe => verify_binding_primEnableValid_weaken hpe hext pe,
-      fun _ hext pe => ⟨verify_binding_primEnableValid_thmBlind_weaken hpeE hext pe,
-        verify_binding_primEnableValidND_weaken hpeE hext pe⟩,
       hModB, hConsB, hModT, hConsT, hInvB, hInvT, hOrigB, hOrigT, fun a ha => (hAllT a ha).2⟩
   · exact Or.inl hCol
 
-/-- **Binding + Self-Contained `Eval` Composition (`§3.4`, `B2b-1`, `B2b-2`, `A2 N2/N3`):**
-shared-`bindAddr` composition of an accepted `Binding` run and an accepted self-contained `Eval`
-run with unconditional native-op transport across `EnvExt` and `EnvExtThmBlind`, `DefEq`, model
-equality, and monomorphic `GroundedEval`. -/
+/-- Binding + self-contained `Eval` composition: shared-`bindAddr` composition of an accepted
+`Binding` run and an accepted self-contained `Eval` run with `PrimEnableValid` transport across
+`EnvExt`, `DefEq`, model equality, and monomorphic `GroundedEval`. -/
 theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
     {pB pT : VerifyParams}
     {dB0 dB1 dB2 dB3 dB4 dB5 dB6 dB7 : Nat}
@@ -6025,11 +5979,8 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
         PrimEqnsBridge.AllEqnsBound rt ∧
         PrimEqnsBridge.BindingRoleShapes envB ∧
         Ix.Kernel.Binding.PrimEqnEnv envB ∧
-        Ix.Kernel.Binding.PrimEqnEnv envB.eraseThmVals ∧
-        (∀ pe : PrimEnable, PrimEnableValid pe envB ∧ PrimEnableValidND pe envB) ∧
+        (∀ pe : PrimEnable, PrimEnableValid pe envB) ∧
         (∀ X : Env .anon, EnvExt envB X → ∀ pe : PrimEnable, PrimEnableValid pe X) ∧
-        (∀ X : Env .anon, EnvExtThmBlind envB X →
-          ∀ pe : PrimEnable, PrimEnableValid pe X ∧ PrimEnableValidND pe X) ∧
         Nonempty (Ix.Kernel.Model V envB) ∧
         Ix.Kernel.Consistent envB ∧
         Nonempty (Ix.Kernel.Model V envT) ∧
@@ -6046,18 +5997,16 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
   refine ⟨hSemB, hSemT, ?_⟩
   obtain ⟨_, hdrB, pSpec, pBind, rtB, stB, _, envB, _, hhdrB, _, _, _, hpSpec, _, _,
     hpBind, _, _, _, hRTB, hallB, _, hallE, _, _, _, _, _, _, _, _, _, hModB, hConsB,
-    _, _, hbrS, hpe, hpeE, hPVal, hPValND, hInvB, _, _, hOrigB⟩ := hSemB
+    _, _, hbrS, hpe, hPVal, hInvB, _, _, hOrigB⟩ := hSemB
   obtain ⟨_, hdrT, pCtx, pIn, pOut, _, rtT, stT, envT, hsem, hhdrT, _, _, _, hpCtx, _,
     hpIn, _, hpOut, _, _, _, _, _, _, hRTT, _, _, _, _, _, hModT, hConsT, _, hdef, _, _,
     hInvT, _, _, hOrigT⟩ := hSemT
   subst hhdrB; subst hpSpec; subst hpBind; subst hhdrT; subst hpCtx; subst hpIn; subst hpOut
   rw [hBindEq] at hRTB
   rcases authRoleTableIn_unique_or_collision hRTB hRTT with rfl | hCol
-  · exact Or.inr ⟨rtB, stB, stT, envB, envT, hsem, hRTB, hRTT, hallB, hallE, hbrS, hpe, hpeE,
-      fun pe => ⟨hPVal pe, hPValND pe⟩,
+  · exact Or.inr ⟨rtB, stB, stT, envB, envT, hsem, hRTB, hRTT, hallB, hallE, hbrS, hpe,
+      hPVal,
       fun _ hext pe => verify_binding_primEnableValid_weaken hpe hext pe,
-      fun _ hext pe => ⟨verify_binding_primEnableValid_thmBlind_weaken hpeE hext pe,
-        verify_binding_primEnableValidND_weaken hpeE hext pe⟩,
       hModB, hConsB, hModT, hConsT, hdef, hInvB, hInvT, hOrigB, hOrigT⟩
   · exact Or.inl hCol
 
@@ -6098,14 +6047,6 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
 /-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_binding_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_binding_semantic
-
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_binding_primEnableValidND_weaken' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms verify_binding_primEnableValidND_weaken
-
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_binding_primEnableValid_thmBlind_weaken' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms verify_binding_primEnableValid_thmBlind_weaken
 
 /-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_contains_semantic' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

@@ -1,4 +1,4 @@
-import Ix.Cert.MultiStark.PinnedVerifier
+import Ix.Cert.MultiStark.PinnedProductionVerifier
 
 /-! # Pure-Lean Endpoint 1 Transparent `IXSTARK6` Verifier (`Ix.Cert.MultiStark.Ep1PureVerifier`)
 

@@ -3,6 +3,8 @@ public import Lean.Data.Json
 
 public section
 
+namespace Ix.Benchmark
+
 structure ConfidenceInterval where
   confidenceLevel : Float
   lowerBound : Float
@@ -28,5 +30,7 @@ structure PointEstimates where
   median : Float
   medianAbsDev : Float
   stdDev : Float
+
+end Ix.Benchmark
 
 end

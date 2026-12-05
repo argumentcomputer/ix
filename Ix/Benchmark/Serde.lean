@@ -5,6 +5,8 @@ public import Ix.Benchmark.OneShot
 
 public section
 
+namespace Ix.Benchmark
+
 open Ixon
 
 -- Local Serialize instances for benchmark data types (ephemeral format)
@@ -316,5 +318,7 @@ def loadFile [Lean.FromJson α] [Serialize α] (format : SerdeFormat) (path : Sy
   match format with
   | .json => loadJson path
   | .ixon => loadIxon path
+
+end Ix.Benchmark
 
 end

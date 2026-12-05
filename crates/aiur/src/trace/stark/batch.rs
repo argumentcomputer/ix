@@ -495,8 +495,10 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
         continue;
       }
       let log = *degrees.next().ok_or("missing trace height")?;
-      if usize::from(log) + log_blowup > 32 {
-        return Err("trace domain exceeds Goldilocks capacity".into());
+      // The configuration caps trace heights: `32 - log_blowup` with stage-1
+      // pinning, `31 - log_blowup` without (`v6_max_log_degree`).
+      if usize::from(log) > system.config.max_log_degree() {
+        return Err("trace height exceeds the configuration's height cap".into());
       }
       let height = 1u128 << log;
       if circuit.preprocessed_height != 0
@@ -521,6 +523,12 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
       return Err("extra trace heights".into());
     }
   }
+  // A pinned key's acceptance and row budgets, an unpinned key's one-shard
+  // rule ([`stark_key::admission::check_batch`]).
+  stark_key::admission::check_batch(
+    system,
+    headers.iter().map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+  )?;
   let messages = &preamble.messages;
   if !messages.len().is_multiple_of(2) {
     return Err("unpaired memory boundaries".into());
@@ -624,8 +632,13 @@ pub(super) fn verify_with_htensor_cap(
     )
     .map_err(|e| format!("shard {shard_idx}: {e}"))?;
   }
+  // The batch messages are the `MEMSEG` closure pairs of the memory segments
+  // the execution used: no caller can compute their boundaries, so the
+  // statement takes the proof's own messages once `validate_preamble_with`
+  // has admitted them, and the batch is balanced against exactly those.
+  let claims: Vec<&[Val]> = claims.iter().map(Vec::as_slice).collect();
   system
-    .verify_batch(proof)
+    .verify_batch_statement(&claims, &proof.preamble.messages, proof)
     .map_err(|e| format!("STARK batch verification failed: {e:?}"))
 }
 
@@ -1098,9 +1111,11 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     mut supply: impl FnMut(usize) -> Result<PreparedWitness<Val>, String>,
   ) -> Result<(BatchProof, PhaseTimings), String> {
     self.require_committed()?;
-    if !self.segmented_memory || !(1..=65536).contains(&plan.shards) {
+    if !self.segmented_memory || !(1..=Self::MAX_SHARDS).contains(&plan.shards)
+    {
       return Err("invalid streamed batch".into());
     }
+    self.unpinned_shards(plan.shards)?;
     let claim = self.claim(entry, args, output)?;
     plan.memory_intervals.sort_unstable();
     let mut previous = None;
@@ -1281,7 +1296,10 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       }
     }
     let round1_seconds = round1_start.elapsed().as_secs_f64();
-    let headers = headers.into_iter().map(Option::unwrap).collect();
+    let headers: Vec<_> = headers.into_iter().map(Option::unwrap).collect();
+    self.shapes_within_budget(
+      headers.iter().map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+    )?;
     let preamble = multi_stark::batch::BatchPreamble { headers, messages };
     let (transcript, pins) = if self.system.config.stage_1_pinning() {
       let pinning = self.system.pinning_transcript(&preamble);
@@ -1868,13 +1886,18 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       .max()
       .unwrap_or(1)
       .max(1);
+    let heights: Vec<_> = (0..stage.traces.len())
+      .map(|ci| stage.height(ci, &device_heights))
+      .collect();
+    if !self.plan_within_budget(&heights, max_rows, shards) {
+      return Err(
+        "too many trace shards or rows for the key's row budget".into(),
+      );
+    }
     #[cfg(feature = "cuda")]
     let StageOne { traces, device } = stage;
     #[cfg(not(feature = "cuda"))]
     let StageOne { traces } = stage;
-    if shards > 65536 {
-      return Err("too many trace shards".into());
-    }
     let memory_start = self.members.len() + self.tables.len();
     let mut messages = Vec::new();
     for (i, trace) in traces[memory_start..].iter().enumerate() {

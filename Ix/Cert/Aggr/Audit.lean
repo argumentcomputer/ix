@@ -15,8 +15,12 @@ They pair those tree-level invariants with `AggregateProgramAstPinned` on
 `MultiStark.aggregateProgram`, `RecursionVerifierAstPinned` on
 `MultiStark.recursionProgram`, `SecurityEnvelopeOk` (query-phase floors), and explicit
 `LinkedCircuitEntry` preservation for Shape 18 Mode 3a. Per-child `verifyBatchBytes`
-acceptance in `AcceptedAggrTree` comes from the assumed `VerifiedChildProof` witness
-(and `verifyBatchBytes` itself has no soundness theorem; all `hi - lo` shard proofs verified
+acceptance in `AcceptedAggrTree` comes from the assumed `VerifiedChildProof` witness, and is an
+existence statement (`∃ proofBytes, verifyBatchBytes … = true`) against BLAKE3 that does not
+imply the child's statement. `verifyBatchBytes` on pinned keys has random-oracle soundness
+theorems (`Ix.Cert.MultiStark.Pinned`); composing them through the recursive circuit needs the
+recursive-composition assumption (`Ix.Cert.Aggr.RecursionPcd`, `docs/recursion-soundness.md`). All `hi - lo`
+shard proofs verified
 by every Shape 10 range leaf are carried in `AcceptedAggrTree.rangeLeaf` and included in
 `t.childProofs` and `t.verificationCount`). Sharded `CheckEnv` roots built from closed
 conditional-shard DAG partitions compose to a set-theoretic `Ix.Kernel.Model W` via
@@ -254,10 +258,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
     Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address Ix.Cert.MultiStark.K
       Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
   (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim stmt),
-  Aggr.AggrDerivation19 sem batchClaim stmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs,
-        ∃ proofBytes, Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) -/
+  Aggr.AggrDerivation19 sem batchClaim stmt -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19
 /-- info: @Ix.Cert.Aggr.acceptedAggrTree_unlinked_zero_dynamicLinkDischarges : ∀
   {sem :
@@ -369,10 +370,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                                                           Address Ix.Cert.MultiStark.K
                                                           Ix.DynamicLink.DynamicLinkStatement
                                                           Ix.DynamicLink.LinkedCircuitEntry}
-                                                      (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt)
-                                                      (nodeProbs : List ℝ) {ε : ℝ},
-                                                      nodeProbs.length = t.verificationCount →
-                                                        (∀ p ∈ nodeProbs, p ≤ ε) →
+                                                      (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim rootStmt),
                                                           Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned
                                                                 MultiStark.recursionProgram =
                                                               true ∧
@@ -390,14 +388,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                                                                         result ∧
                                                                       Aiur.Generic.SourceSemantics.CallsInROM
                                                                         (compiled.traceROM rom) calls) ∧
-                                                                nodeProbs.sum ≤ ↑t.verificationCount * ε ∧
-                                                                  Aggr.AggrNodeHolds sem rootStmt ∧
-                                                                    (t.HasTreeCollision ∨
-                                                                      ∀ vp ∈ t.childProofs,
-                                                                        ∃ proofBytes,
-                                                                          Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes
-                                                                              vp.claimsBytes proofBytes =
-                                                                            true) -/
+                                                                  Aggr.AggrNodeHolds sem rootStmt -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregated_root_sound
 /-- info: @Ix.Cert.Aggr.aggregated_root_checkEnv_sound : ∀
   {sem :
@@ -419,10 +410,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
               Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim
                 (Aggr.AggrNodeStmt.checkEnv mode S (fun x => False) Ax (fun x => False) fun x => False)),
             (∀ (x : Address), S x → Valid mode.bindingOf Ax x) ∧
-              t.dynamicLinkDischarges = 0 ∧
-                (t.HasTreeCollision ∨
-                  ∀ vp ∈ t.childProofs,
-                    ∃ proofBytes, Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) -/
+              t.dynamicLinkDischarges = 0 -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregated_root_checkEnv_sound
 /-- info: Ix.Cert.Aggr.aggregated_root_checkEnv_no_axioms_model : ∀ (W : Type u_1) [Ix.Kernel.SetTheory W]
   {sem :
@@ -459,12 +447,6 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                                   (∀ (x y : Address), S x → sem.Dep x y → S y) ∧
                                     (∀ (x : Address), S x ↔ x ∈ seeds) ∧
                                       t.dynamicLinkDischarges = 0 ∧
-                                        (t.HasTreeCollision ∨
-                                            ∀ vp ∈ t.childProofs,
-                                              ∃ proofBytes,
-                                                Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes
-                                                    proofBytes =
-                                                  true) ∧
                                           (V.HashedCollision (bytesA :: bytesB :: IxVM.Consistency.committedFootprint)
                                               (callsA ++ callsB) ∨
                                             IxVM.Consistency.ComposedWith
@@ -487,11 +469,8 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
       ∀ {b : Address} {S Ax : Address → Prop} {Linked : Ix.DynamicLink.LinkedCircuitEntry → Prop}
         (t :
           Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim
-            (Aggr.AggrNodeStmt.checkEnv (Aggr.ValidatorMode.linked b) S (fun x => False) Ax (fun x => False) Linked)),
-        (∀ (x : Address), S x → Valid b Ax Linked x) ∧
-          (t.HasTreeCollision ∨
-            ∀ vp ∈ t.childProofs,
-              ∃ proofBytes, Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) -/
+            (Aggr.AggrNodeStmt.checkEnv (Aggr.ValidatorMode.linked b) S (fun x => False) Ax (fun x => False) Linked))
+        (x : Address), S x → Valid b Ax Linked x -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregated_root_linked_checkEnv_sound
 /-- info: @Ix.Cert.Aggr.aggregated_root_catalog_sound : ∀
   {sem :
@@ -507,11 +486,8 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
         sem.Checked b Ax (fun x => False) (fun x => False) x →
           (∀ (y : Address), sem.Dep x y → Valid b Ax y) → Valid b Ax x) →
       ∀ {members : Address × (Address → Prop) × (Address → Prop) → Prop}
-        (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim (Aggr.AggrNodeStmt.catalogStmt members)),
-        (∀ (b : Address) (S Ax : Address → Prop), members (b, S, Ax) → ∀ (x : Address), S x → Valid b Ax x) ∧
-          (t.HasTreeCollision ∨
-            ∀ vp ∈ t.childProofs,
-              ∃ proofBytes, Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) -/
+        (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim (Aggr.AggrNodeStmt.catalogStmt members))
+        (b : Address) (S Ax : Address → Prop), members (b, S, Ax) → ∀ (x : Address), S x → Valid b Ax x -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregated_root_catalog_sound
 /-- info: @Ix.Cert.Aggr.aggregated_root_dynamicLink_sound : ∀ {α β : Type} {accepts : Ix.DynamicLink.TraceRelation}
   {sem :
@@ -527,10 +503,7 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
       encode x y = s.expectedMultiStarkClaim →
         Ix.DynamicLink.EvalSound accepts s.circuit.vkDigest s.circuit.entryIdx encode R →
           ∀ (t : Ix.Cert.Aggr.AcceptedAggrTree sem batchClaim (Aggr.AggrNodeStmt.dynamicLinkStmt s)),
-            R x y ∧
-              (t.HasTreeCollision ∨
-                ∀ vp ∈ t.childProofs,
-                  ∃ proofBytes, Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) -/
+            R x y -/
 #guard_msgs (whitespace := lax) in #check @Ix.Cert.Aggr.aggregated_root_dynamicLink_sound
 /-- info: 'Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19
@@ -707,10 +680,6 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                       (∀ (x y : Address), S x → sem.Dep x y → S y) ∧
                         (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) ∧
                           t.dynamicLinkDischarges = 0 ∧
-                            (t.HasTreeCollision ∨
-                                ∀ vp ∈ t.childProofs,
-                                  ∃ proofBytes,
-                                    Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
                               (V.HashedCollision
                                   (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries ++
                                     bytesB :: IxVM.Consistency.committedFootprint)
@@ -751,10 +720,6 @@ Full observation-level lowering of each individual `Aggregation::*` Aiur body in
                       (∀ (x y : Address), S x → sem.Dep x y → S y) ∧
                         (∀ (x : Address), S x ↔ x ∈ Ix.Cert.Aggr.ShardClaimEntry.allSeeds entries) ∧
                           t.dynamicLinkDischarges = 0 ∧
-                            (t.HasTreeCollision ∨
-                                ∀ vp ∈ t.childProofs,
-                                  ∃ proofBytes,
-                                    Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
                               (V.HashedCollision
                                   (Ix.Cert.Aggr.ShardClaimEntry.allBytes entries ++
                                     bytesB :: IxVM.Consistency.committedFootprint)

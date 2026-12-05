@@ -22,6 +22,7 @@
   "proof_digest": "9ce942e020335faa9610c869f2d24f35f06de333dd045436c987609a8e279359",
   "proof_of_work_bits": 10,
   "query_proof_of_work_bits": 10,
+  "stage_1_pinning": true,
   "system_bytes_len": 357,
-  "vk_digest": "3985ae0ec5637c570a395bf768550756866eee4b667c19a3480f391aac5015d8"
+  "vk_digest": "98b02ff6843f34f042b73f0e716b0d13a161a77da35d25fe7ea12c53665e3a0c"
 }

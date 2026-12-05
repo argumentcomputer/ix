@@ -400,144 +400,6 @@ info: @Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch : ∀
 #check @Ix.Cert.MultiStarkRefinement.recursion_obs_refines_verifyBatch
 
 /--
-info: Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify : ∀
-  (prepared : Aiur.Modules.Prepared MultiStark.recursionProgram),
-  Ix.Cert.MultiStarkRefinement.RecursionSourceSound prepared →
-    ∀ (compiled : Aiur.Optimized.ModulesArtifact prepared)
-      (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact) {cfg : Aiur.Optimized.Depth.Config},
-      Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical cfg →
-        cfg.bits ≤ 24 →
-          ∀ {id : String → Except String ℕ}
-            (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id),
-            plan.WellFormedActivation →
-              ∀ {entry : Aiur.Modules.Selection MultiStark.recursionProgram prepared.environment.assembly.instances},
-                prepared.find? Ix.Cert.MultiStarkRefinement.verifyMultiStarkEntry = some entry →
-                  ∀ {rom : Aiur.WidthROM Ix.Cert.MultiStark.Fp} (ivlsOf : ℕ → List (ℕ × ℕ)),
-                    (∀ (w : ℕ), Ix.Cert.MultiStark.DisjointIntervals (ivlsOf w)) →
-                      (∀ (w : ℕ),
-                          ∑ x, (List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length + 1 <
-                            CertiFri.P3.Goldilocks.order) →
-                        (∀ (w : ℕ) (x : Ix.Cert.MultiStark.Fp),
-                            ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x)) rom.entries).length -
-                                  ↑(List.filter (fun e => decide (e.2.length = w ∧ e.1 = x - 1)) rom.entries).length +
-                                Ix.Cert.MultiStark.memsegBoundary (ivlsOf w) x =
-                              0) →
-                          ∀ (vkBytes claimsBytes : ByteArray),
-                            Ix.Cert.MultiStarkRefinement.AdmissibleInnerKey vkBytes →
-                              ∀ {result : Aiur.Value Ix.Cert.MultiStark.Fp}
-                                {wires : List (Aiur.WireValue Ix.Cert.MultiStark.Fp)}
-                                {output : Aiur.WireValue Ix.Cert.MultiStark.Fp},
-                                Aiur.Circuit.Erasure.Signed compiled.circuit.system
-                                    { channel := entry.resolved.name, args := wires, result := output } →
-                                  ∀ {root : Aiur.Circuit.Message Ix.Cert.MultiStark.Fp},
-                                    Aiur.Optimized.Depth.erase cfg root =
-                                        Aiur.Circuit.Erasure.message compiled.circuit.system
-                                          { channel := entry.resolved.name, args := wires, result := output } →
-                                      root.channel ∉ cfg.names →
-                                        ∀ (rows : List (Aiur.Circuit.Row Ix.Cert.MultiStark.Fp)),
-                                          rows.length ≤ 2 ^ 39 →
-                                            ∀
-                                              (inspected :
-                                                List
-                                                  (Option
-                                                    (Aiur.Circuit.RuleClaims
-                                                      (Aiur.Circuit.Message Ix.Cert.MultiStark.Fp)))),
-                                              (Aiur.Optimized.Depth.system cfg physical.system).checkContext
-                                                    (Aiur.Circuit.Erasure.rawROM rom) root =
-                                                  Except.ok () →
-                                                List.mapM (plan.inspectRow (Aiur.Circuit.Erasure.rawROM rom)) rows =
-                                                    Except.ok inspected →
-                                                  (Aiur.Circuit.Balance.required
-                                                          (fun c =>
-                                                            decide
-                                                              ((Aiur.Optimized.Depth.system cfg
-                                                                    physical.system).MapClaim
-                                                                c))
-                                                          root (Aiur.Optimized.Grouping.activeRules inspected)).length <
-                                                      CertiFri.P3.Goldilocks.order →
-                                                    ∀
-                                                      (provWeight :
-                                                        Aiur.Circuit.RuleClaims
-                                                            (Aiur.Circuit.Message Ix.Cert.MultiStark.Fp) →
-                                                          Ix.Cert.MultiStark.Fp),
-                                                      (∀
-                                                          claim ∈
-                                                            Aiur.Circuit.Balance.required
-                                                              (fun c =>
-                                                                decide
-                                                                  ((Aiur.Optimized.Depth.system cfg
-                                                                        physical.system).MapClaim
-                                                                    c))
-                                                              root (Aiur.Optimized.Grouping.activeRules inspected),
-                                                          (List.map provWeight
-                                                                (List.filter (fun r => decide (r.1 = claim))
-                                                                  (Aiur.Optimized.Grouping.activeRules
-                                                                    inspected))).sum =
-                                                            ↑(List.countP (fun x => decide (x = claim))
-                                                                (Aiur.Circuit.Balance.required
-                                                                  (fun c =>
-                                                                    decide
-                                                                      ((Aiur.Optimized.Depth.system cfg
-                                                                            physical.system).MapClaim
-                                                                        c))
-                                                                  root
-                                                                  (Aiur.Optimized.Grouping.activeRules inspected)))) →
-                                                        Aiur.DecodesValues compiled.specialized.program.enums wires
-                                                            (Aiur.entryValues
-                                                              [Ix.Cert.MultiStarkRefinement.digest8SourceValue
-                                                                  (Ix.Cert.MultiStarkRefinement.packDigest8
-                                                                    (Address.blake3Pure vkBytes)),
-                                                                Ix.Cert.MultiStarkRefinement.digest8SourceValue
-                                                                  (Ix.Cert.MultiStarkRefinement.packDigest8
-                                                                    (Address.blake3Pure claimsBytes))]) →
-                                                          Aiur.WireValue.decode compiled.specialized.program.enums
-                                                                output =
-                                                              some result →
-                                                            Ix.Cert.MultiStarkRefinement.RecursionVerifierAstPinned
-                                                                  MultiStark.recursionProgram =
-                                                                true ∧
-                                                              ∃ value heap calls,
-                                                                prepared.ObsFn
-                                                                    Ix.Cert.MultiStarkRefinement.verifyMultiStarkEntry
-                                                                    [Ix.Cert.MultiStarkRefinement.digest8SourceValue
-                                                                        (Ix.Cert.MultiStarkRefinement.packDigest8
-                                                                          (Address.blake3Pure vkBytes)),
-                                                                      Ix.Cert.MultiStarkRefinement.digest8SourceValue
-                                                                        (Ix.Cert.MultiStarkRefinement.packDigest8
-                                                                          (Address.blake3Pure claimsBytes))]
-                                                                    value heap calls ∧
-                                                                  Aiur.Represents (compiled.traceROM rom) heap value
-                                                                      result ∧
-                                                                    Aiur.Generic.SourceSemantics.CallsInROM
-                                                                        (compiled.traceROM rom) calls ∧
-                                                                      (Ix.Cert.MultiStarkRefinement.MultiStarkCollision
-                                                                          [vkBytes, claimsBytes] calls ∨
-                                                                        ∃ proofBytes sys expectedClaims batch,
-                                                                          Ix.Cert.MultiStark.StarkSystem.fromBytes
-                                                                                vkBytes =
-                                                                              Except.ok sys ∧
-                                                                            Ix.Cert.MultiStark.decodeClaims
-                                                                                  claimsBytes =
-                                                                                Except.ok expectedClaims ∧
-                                                                              Ix.Cert.MultiStark.BatchProof.fromBytes
-                                                                                    proofBytes =
-                                                                                  Except.ok batch ∧
-                                                                                Ix.Cert.MultiStark.verifyBatch sys
-                                                                                      batch =
-                                                                                    some expectedClaims ∧
-                                                                                  Ix.Cert.MultiStark.verifyBatchBytes
-                                                                                        vkBytes claimsBytes proofBytes =
-                                                                                      true ∧
-                                                                                    ∀ (w : ℕ),
-                                                                                      Ix.Cert.MultiStark.DisjointIntervals
-                                                                                        (Ix.Cert.MultiStarkRefinement.extractWidthIntervals
-                                                                                          w
-                                                                                          batch.preamble.messages.toList))
--/
-#guard_msgs (whitespace := lax) in
-#check @Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify
-
-/--
 info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
   {callsOuter : List (Aiur.Generic.SourceSemantics.Call Ix.Cert.MultiStark.Fp)} {vkBytes claimsBytes : ByteArray}
   (hOuter :
@@ -639,8 +501,6 @@ info: @Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound : ∀
 
 /-- info: 'Ix.Cert.MultiStarkRefinement.prepared_obs_of_extracted_trace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.prepared_obs_of_extracted_trace
-/-- info: 'Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.recursionProgram_refines_multiStark_verify
 /-- info: 'Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.recursive_step_to_ixvm_circuit_sound
 
@@ -708,7 +568,7 @@ info: Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound : Ix.Cert.
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_fails_pin
 /-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_ext_is_zero_unsound
-/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in #print axioms Ix.Cert.MultiStarkRefinement.mutated_drop_closure_pairs_unsound
 
 -- 6. Strict nonzero-inverse guards, strict closure-pair inequality, and vectorized ROM lanes

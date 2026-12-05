@@ -1,5 +1,5 @@
 import Ix.Cert.MultiStark.Verifier
-import Ix.Cert.MultiStark.PinnedVerifier
+import Ix.Cert.MultiStark.PinnedProductionVerifier
 import Ix.Cert.MultiStark.Ep1PureVerifier
 import Ix.Cli.PureStarkVerifier
 

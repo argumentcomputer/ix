@@ -28,7 +28,7 @@ module SystemDeserialize {
 
   enum SysCircuit { Mk(Lists::List<SysNode>, Field, Lists::List<Field>, Field, Lists::List<SysLookup>, Field, Field, Field, Field, Field) }
 
-  enum SysParams { Mk(Field, Field, Field, Field, Field, Field, Field) }
+  enum SysParams { Mk(Field, Field, Field, Field, Field, Field, Field, Field) }
 
   enum OptCommit { NoCommit, SomeCommit(ProofDeserialize::MerkleCap) }
 
@@ -313,6 +313,30 @@ module SystemDeserialize {
       }
     }
 
+  -- The number of circuits with a preprocessed index. A circuit has one exactly when it has a
+  -- fixed trace (`preprocessed_height > 0`), as `stark-key`, `StarkSystem.fromBytes` and
+  -- CertiFRI's `Key.trailerOk` require.
+  fn trailer_ranked(circuits: Lists::List<SysCircuit>, indices: Lists::List<OptIdx>) -> Field {
+      match (*(circuits)) {
+        Lists::Node::Nil => {
+          let Lists::Node::Nil = (*(indices));
+          0 } ,
+        Lists::Node::Cons(circ, crest) => {
+          let &Lists::Node::Cons(oi, irest) = indices;
+          let SysCircuit::Mk(_nodes, _nc, _zeros, _md, _lks, _k, _mw, _pw, ph, _s2w) = circ;
+          match oi {
+            OptIdx::NoIdx => {
+              assert_eq!(Fields::is_zero(ph), 1,
+                "vk: a circuit with a fixed trace has no preprocessed index");
+              trailer_ranked(crest, irest) } ,
+            OptIdx::SomeIdx(_v) => {
+              assert_eq!(Fields::is_zero(ph), 0,
+                "vk: a preprocessed index on a circuit without a fixed trace");
+              1 + trailer_ranked(crest, irest) } ,
+          } } ,
+      }
+    }
+
   inline fn read_sys_params(i: Bytes::Stream) -> (SysParams, Lists::List<UInt64::U64>, Bytes::Stream) {
       let (p0, l0, j0) = read_vk_u16_limb(i);
       let (p1, l1, j1) = read_vk_u16_limb(j0);
@@ -321,18 +345,25 @@ module SystemDeserialize {
       let (p4, l4, j4) = read_vk_u16_limb(j3);
       let (p5, l5, j5) = read_vk_u16_limb(j4);
       let (p6, l6, j6) = read_vk_u16_limb(j5);
-      let (p7, l7, j7) = read_vk_u16_limb(j6);
-      assert_eq!(p7, 1, "vk: stage-1 pinning is required");
-      (SysParams::Mk(p0, p1, p2, p3, p4, p5, p6),
+      -- The stage-1 pinning flag (`0` or `1`). Under pinning the seed carries
+      -- one more `u64`, `1`, after the seven parameters.
+      let (p7, j7) = read_vk_u16(j6);
+      let pin_limbs = match p7 {
+        0 => {  (&(Lists::Node::Nil)) } ,
+        1 => {
+          (&(Lists::Node::Cons([UInt8::BYTE_1, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0,
+            UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0], (&(Lists::Node::Nil))))) } ,
+      };
+      (SysParams::Mk(p0, p1, p2, p3, p4, p5, p6, p7),
        (&(Lists::Node::Cons(l0, (&(Lists::Node::Cons(l1, (&(Lists::Node::Cons(l2,
        (&(Lists::Node::Cons(l3, (&(Lists::Node::Cons(l4, (&(Lists::Node::Cons(l5,
-       (&(Lists::Node::Cons(l6, (&(Lists::Node::Cons(l7, (&(Lists::Node::Nil)))))))))))))))))))))))))),
+       (&(Lists::Node::Cons(l6, pin_limbs))))))))))))))))))))),
        j7)
     }
 
   inline fn read_system(i: Bytes::Stream) -> (Sys, Bytes::Stream) {
       let (proto_ver, i0) = read_vk_u16(i);
-      assert_eq!(proto_ver, 6, "vk: only Protocol v6 is accepted");
+      assert_eq!(proto_ver, 7, "vk: only key layout 7 (Protocol v6 with the pinning flag) is accepted");
       let (ext_deg, i1) = read_vk_u16(i0);
       assert_eq!(ext_deg, 3, "vk: only Fp^3 cubic extension (degree 3) is accepted");
       let (fri_batching, i2) = read_vk_u16(i1);
@@ -347,11 +378,15 @@ module SystemDeserialize {
         OptCommit::SomeCommit(_c) => {  1 } ,
       };
       let (indices, j4) = read_opt_idx_n(j3, n, 0, has_commit);
+      let ranked = trailer_ranked(circuits, indices);
+      assert_eq!(has_commit * Fields::is_zero(ranked), 0,
+        "vk: preprocessed commitment present with no preprocessed circuits");
       let l_zero = [UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
       let l_one = [UInt8::BYTE_1, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
       let l_two = [UInt8::BYTE_2, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
       let l_three = [UInt8::BYTE_3, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0, UInt8::BYTE_0];
-      -- Transcript limbs matching `build_v6_challenger_seed` (11 u64s) followed by
+      -- Transcript limbs matching `build_v6_challenger_seed` (11 u64s, 12 under
+      -- stage-1 pinning) followed by
       -- `observe_shape` (D=3, modulus_tag=2, vk_digest 32B = 4 u64s, n, 7 u64s per circuit).
       let seed_head = (&(Lists::Node::Cons(l_three, (&(Lists::Node::Cons(l_two,
         (&(Lists::Node::Cons(l_zero, (&(Lists::Node::Cons(l_one, plimbs))))))))))));

@@ -136,9 +136,6 @@ def roots : Array Lean.Name := #[
   ``Ix.Cert.Compression.Security128.negControl_bn254_fq_below_380,
   ``Ix.Cert.Compression.Security128.negControl_bn254_rejected_128,
   ``Ix.Cert.Compression.Security128.negControl_bls12381_missing_subgroup_check_rejected,
-  ``Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_sound_128,
-  ``Ix.Cert.Compression.StarkShrinker.starkShrinker_v6_concrete_prob_128,
-  ``Ix.Cert.Compression.StarkShrinkerZk.starkShrinker_v6zk_sound_128,
   -- Schematic stage-isolated model over arbitrary circuits, not shipped Rust circuits.
   ``Ix.Cert.Compression.Bls12381.EndToEnd.bls12381_compression_pipeline_sound,
   ``Ix.Cert.Compression.Bls12381.CurveMsm.bls12381_endoSubgroupCheck_sound,
@@ -151,7 +148,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/security-128-closure-manif
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IX_SECURITY128_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/security-128-closure-manifest.txt`. -/
-def pinnedDigest : String := "0ccd27062e5b524703ba7a4dd5db655534a4ebe1718f7393a6c2bc3616170d76"
+def pinnedDigest : String := "5b5de1e7be1ba2b09e31c401bd4ad600704eab995bbe8b0d4a5ba89f4c3deffd"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

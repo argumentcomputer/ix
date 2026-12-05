@@ -14,7 +14,7 @@ use crate::{
   field::{FieldBackend, NativeField, PrimeField},
 };
 use multi_stark::{
-  config::ProofConfig,
+  config::{BatchRowBudget, ProofConfig},
   expr::Expr,
   lookup::Lookup,
   p3_adapter::fri_batching::FriBatching,
@@ -174,7 +174,68 @@ impl Parameters {
   pub fn check(self) -> Result<(), String> {
     stark_key::security::check(&self.commitment(), &self.fri())
   }
+  /// The multi-stark configuration of an Aiur system under these parameters,
+  /// on an optional CUDA device, with tensor FRI batching; `pinned` turns on
+  /// stage-1 pinning.
+  ///
+  /// A batch backend's system is proved in batches of many circuits and
+  /// shards. Beyond the unique-decoding radius, lookup balance across shards
+  /// needs the stage-1 columns pinned at an out-of-domain point before the
+  /// lookup challenges ([`stark_key::security::check_unpinned_batch`]); the
+  /// flag enters the verifying key and the challenger seed. A standalone
+  /// system is proved in one shard and stays unpinned, except on the explicit
+  /// pinned standalone backend ([`Backend::new_pinned_on_device`]).
+  pub fn config(
+    self,
+    device: Option<i32>,
+    pinned: bool,
+  ) -> GoldilocksBlake3V6Config {
+    GoldilocksBlake3V6Config::with_device(
+      self.commitment(),
+      self.fri(),
+      FriBatching::Tensor,
+      device,
+    )
+    .with_stage_1_pinning(pinned)
+  }
 }
+
+/// `system` with its row budgets ([`stark_key::admission::row_budget`]) in its
+/// configuration when it is pinned, so that its own batch verifier rejects a
+/// batch over them, as a verifier of its decoded key does.
+fn with_row_budget(
+  system: System<GoldilocksBlake3V6Config>,
+) -> System<GoldilocksBlake3V6Config> {
+  let budget = system
+    .config
+    .stage_1_pinning()
+    .then(|| stark_key::admission::row_budget(&system.circuits));
+  map_config(system, |config| config.with_batch_row_budget(budget))
+}
+
+/// `system` with its configuration replaced by `f` of it.
+fn map_config(
+  system: System<GoldilocksBlake3V6Config>,
+  f: impl FnOnce(GoldilocksBlake3V6Config) -> GoldilocksBlake3V6Config,
+) -> System<GoldilocksBlake3V6Config> {
+  let System {
+    config,
+    circuits,
+    preprocessed_commit,
+    preprocessed_indices,
+    vk_digest,
+    vk_digest_64,
+  } = system;
+  System {
+    config: f(config),
+    circuits,
+    preprocessed_commit,
+    preprocessed_indices,
+    vk_digest,
+    vk_digest_64,
+  }
+}
+
 impl Default for Parameters {
   fn default() -> Self {
     Self::DEFAULT
@@ -287,7 +348,6 @@ fn degree(e: &Expr<Val>) -> usize {
 /// every active matrix, including height 1.
 fn check_system_shape(
   system: &System<GoldilocksBlake3V6Config>,
-  parameters: Parameters,
   active: &[bool],
   degrees: &[u8],
 ) -> Result<(), String> {
@@ -305,9 +365,10 @@ fn check_system_shape(
       continue;
     }
     let log = *degrees.next().ok_or("missing trace height")?;
-    // Goldilocks has 2-adicity 32. Include the commitment blowup.
-    if usize::from(log) + parameters.log_blowup > 32 {
-      return Err("trace domain exceeds Goldilocks capacity".into());
+    // The configuration caps trace heights: `32 - log_blowup` with stage-1
+    // pinning, `31 - log_blowup` without (`v6_max_log_degree`).
+    if usize::from(log) > system.config.max_log_degree() {
+      return Err("trace domain exceeds the configuration's height cap".into());
     }
     let height = 1u64 << log;
     if circuit.preprocessed_height != 0
@@ -417,7 +478,7 @@ fn build_system_with_fri(
   // Retuning lookup_group_size updates stage_2_width/constraint_count/max_constraint_degree
   // on circuits, so recompute vk_digest to match the finalized circuits.
   system.vk_digest = compute_vk_digest::<Val, ExtVal3>(&system.circuits);
-  Ok((system, key))
+  Ok((with_row_budget(system), key))
 }
 
 impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
@@ -683,6 +744,25 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )
   }
 
+  /// A batch backend for batches of **one shard** (the normalized roots of a
+  /// compression hop, [`Self::prove_normalized`]): segmented memory, as
+  /// [`Self::for_batch_on_device`], without stage-1 pinning. A batch of one
+  /// shard needs no pinning ([`stark_key::security::check_unpinned_batch`]),
+  /// so its key and proofs stay those of the unpinned protocol; every
+  /// verifier of the key rejects a batch of several shards below 128
+  /// unique-decoding bits, and so does this backend's prover.
+  pub fn for_one_shard_batch_on_device(
+    plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
+    parameters: Parameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
+    let mut backend = Self::for_batch_on_device(plan, parameters, device)?;
+    backend.system = map_config(backend.system, |_| {
+      parameters.config(device, false)
+    });
+    Ok(backend)
+  }
+
   /// Like [`Self::for_batch_on_device`], with an explicit [`LookupGroupPolicy`].
   /// Changing the policy changes circuit lookup grouping and thus verifying keys.
   pub fn for_batch_on_device_with_lookup_group_policy(
@@ -762,7 +842,8 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       FriBatching::Tensor,
       device,
     )
-    .with_stage_1_pinning(self.system.config.stage_1_pinning());
+    .with_stage_1_pinning(self.system.config.stage_1_pinning())
+    .with_batch_row_budget(self.system.config.batch_row_budget());
     let mut circuits = Vec::with_capacity(self.system.circuits.len());
     for (i, circuit) in self.system.circuits.iter().enumerate() {
       if circuit.preprocessed_height > 0 && circuit.preprocessed.is_none() {
@@ -1252,7 +1333,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
         );
       }
       system.vk_digest = compute_vk_digest::<Val, ExtVal3>(&system.circuits);
-      (system, key)
+      (with_row_budget(system), key)
     };
     let lookup_plans = if commit {
       system
@@ -1398,6 +1479,106 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       vk_digest_64: [0u8; 64],
     };
     Ok((system, ProverKey { preprocessed_data: None }))
+  }
+
+  /// The most shards a batch may have
+  /// ([`stark_key::admission::MAX_BATCH_SHARDS`]).
+  pub const MAX_SHARDS: usize = 1 << 16;
+
+  /// The row budgets of a pinned system ([`stark_key::admission::row_budget`]):
+  /// the largest sums of trace heights, and of trace heights times lookups,
+  /// over the pairs (shard, active circuit) of a batch at which the rounds of
+  /// the pinned verifier stay within the per-query budget. Every verifier
+  /// rejects a batch over them, so the prover never plans one. `None` for an
+  /// unpinned system, whose batches have one shard.
+  pub fn row_budget(&self) -> Option<BatchRowBudget> {
+    self.system.config.batch_row_budget()
+  }
+
+  /// The row sums `(Σ 2^k, Σ 2^k · lookups)` of a batch of `shards` shards
+  /// that slices every circuit of height `heights[ci]` into pieces of at most
+  /// `rows` rows, each padded to a power of two, and repeats every fixed
+  /// table in every shard. Exact for power-of-two heights and `rows`, an
+  /// upper bound otherwise.
+  pub(super) fn planned_row_sums(
+    &self,
+    heights: &[usize],
+    rows: usize,
+    shards: usize,
+  ) -> (u128, u128) {
+    let rows = rows.max(1);
+    heights.iter().zip(&self.system.circuits).fold(
+      (0u128, 0u128),
+      |(total, lookups), (&height, circuit)| {
+        let sum = if circuit.preprocessed_height != 0 {
+          circuit.preprocessed_height as u128 * shards as u128
+        } else if height == 0 {
+          0
+        } else {
+          height.min(rows).next_power_of_two() as u128
+            * height.div_ceil(rows) as u128
+        };
+        (
+          total.saturating_add(sum),
+          lookups.saturating_add(
+            sum.saturating_mul(circuit.graph.lookups.len() as u128),
+          ),
+        )
+      },
+    )
+  }
+
+  /// Whether a planned batch ([`Self::planned_row_sums`]) has at most
+  /// [`Self::MAX_SHARDS`] shards and is within the system's row budgets
+  /// ([`Self::row_budget`]).
+  pub(super) fn plan_within_budget(
+    &self,
+    heights: &[usize],
+    rows: usize,
+    shards: usize,
+  ) -> bool {
+    shards <= Self::MAX_SHARDS
+      && self.unpinned_shards(shards).is_ok()
+      && self.row_budget().is_none_or(|budget| {
+        let (total, lookups) = self.planned_row_sums(heights, rows, shards);
+        total <= budget.rows && lookups <= budget.lookup_rows
+      })
+  }
+
+  /// The rule for `shards` shards of an unpinned system
+  /// ([`stark_key::security::check_unpinned_batch`]); any number for a
+  /// pinned one.
+  pub(super) fn unpinned_shards(&self, shards: usize) -> Result<(), String> {
+    if self.system.config.stage_1_pinning() {
+      return Ok(());
+    }
+    stark_key::security::check_unpinned_batch(
+      &self.system.circuits,
+      &self.parameters.commitment(),
+      &self.fri_parameters,
+      shards,
+    )
+  }
+
+  /// Whether batches of shards with these `(active, log_degrees)` shapes are
+  /// within the system's row budgets ([`Self::row_budget`]).
+  pub(super) fn shapes_within_budget<'h>(
+    &self,
+    shapes: impl IntoIterator<Item = (&'h [bool], &'h [u8])>,
+  ) -> Result<(), String> {
+    let Some(budget) = self.row_budget() else {
+      return Ok(());
+    };
+    let (total, lookups) =
+      stark_key::admission::row_sums(&self.system.circuits, shapes);
+    if total > budget.rows || lookups > budget.lookup_rows {
+      return Err(format!(
+        "batch exceeds the key's row budget: rows {total} (budget {}), \
+         lookup rows {lookups} (budget {})",
+        budget.rows, budget.lookup_rows
+      ));
+    }
+    Ok(())
   }
 
   fn require_committed(&self) -> Result<(), String> {
@@ -1772,7 +1953,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
 
   /// [`check_system_shape`] of this backend's system.
   fn check_shape(&self, active: &[bool], degrees: &[u8]) -> Result<(), String> {
-    check_system_shape(&self.system, self.parameters, active, degrees)
+    check_system_shape(&self.system, active, degrees)
   }
 
   /// Prove an already prepared witness. A malformed witness may produce an
@@ -1787,6 +1968,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     self.require_committed()?;
     if self.segmented_memory {
       return Err("segmented memory requires a batch proof".into());
+    }
+    if self.system.config.stage_1_pinning() {
+      return Err("a system with stage-1 pinning is proved in batches".into());
     }
     let claim = self.claim(entry, args, output)?;
     let (active, degrees) = self.trace_shape(&witness.traces)?;
@@ -1809,6 +1993,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     self.require_committed()?;
     if self.segmented_memory {
       return Err("segmented memory requires a batch proof".into());
+    }
+    if self.system.config.stage_1_pinning() {
+      return Err("a system with stage-1 pinning is proved in batches".into());
     }
     let claim = self.claim(entry, args, output)?;
     let (active, degrees) = self.trace_shape(&traces)?;
@@ -2081,8 +2268,7 @@ fn trace_shape_for(
 
 fn check_shape_for(
   circuits: &[multi_stark::system::Circuit<Val>],
-  log_blowup: usize,
-  extra_blowup_bits: usize,
+  max_log_degree: usize,
   min_log_degree: usize,
   active: &[bool],
   degrees: &[u8],
@@ -2106,10 +2292,10 @@ fn check_shape_for(
         "circuit {ci} log degree {log} is below minimum {min_log_degree}"
       ));
     }
-    // Goldilocks has 2-adicity 32. Include the commitment blowup (plus 1 for
-    // v6-zk's 2x odd-coset hiding PCS).
-    if usize::from(log) + extra_blowup_bits + log_blowup > 32 {
-      return Err("trace domain exceeds Goldilocks capacity".into());
+    if usize::from(log) > max_log_degree {
+      return Err(format!(
+        "circuit {ci} log degree {log} exceeds the height cap {max_log_degree}"
+      ));
     }
     let height = 1u64 << log;
     if circuit.preprocessed_height != 0

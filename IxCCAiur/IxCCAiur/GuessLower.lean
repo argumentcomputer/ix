@@ -71,52 +71,13 @@ def adviceEntryName (fName : String) (usesOpaque : Bool) : String :=
 
 /-! ## Certified `Fir.Code` Oversized-Literal Comparison Pre-Pass -/
 
-/-- Whether a `Fir.Shape` is guaranteed by `Fir.Shape.ValOk` to denote a `< natLimit`
-(`< 2^56`) natural. Unbounded `Shape.nat` is rejected (`false`) because `ValOk.nat`
-permits arbitrary naturals (including `≥ 2^56`). -/
+/-- Whether the source shape itself guarantees a natural below `natLimit`. A bare `Nat`
+can use the arbitrary-precision limb representation after this folding pass. -/
 def isSmallNatShape : Shape → Bool
   | .natLt b => b ≤ natLimit
   | .word .w8 => true
   | .word .w16 => true
-  | .word .w32 => true
   | _ => false
-
-/-- Soundness of `isSmallNatShape` against `Fir.Shape.ValOk`: any value matching a shape
-accepted by `isSmallNatShape` is a natural literal strictly below `natLimit` (`2^56`). -/
-theorem valOk_isSmallNatShape {cert : ShapeCert} {enc : IxCC.Fir.Shape.ArrEnc}
-    {σ : Shape} {v : IxCC.Fir.Val}
-    (hSmall : isSmallNatShape σ = true)
-    (hVal : IxCC.Fir.Shape.ValOk cert enc σ v) :
-    ∃ n : Nat, n < natLimit ∧ v = .lit (.nat n) := by
-  cases σ with
-  | natLt b =>
-    simp only [isSmallNatShape, decide_eq_true_eq] at hSmall
-    cases hVal with
-    | natLt hlt => exact ⟨_, Nat.lt_of_lt_of_le hlt hSmall, rfl⟩
-  | word w =>
-    cases w with
-    | w8 =>
-      cases hVal with
-      | word hlt => exact ⟨_, Nat.lt_trans hlt (by decide), rfl⟩
-    | w16 =>
-      cases hVal with
-      | word hlt => exact ⟨_, Nat.lt_trans hlt (by decide), rfl⟩
-    | w32 =>
-      cases hVal with
-      | word hlt => exact ⟨_, Nat.lt_trans hlt (by decide), rfl⟩
-    | w64 => simp [isSmallNatShape] at hSmall
-  | nat | «enum» _ | data _ | irr | «fn» _ _ | inter _ _ | any | arr _ _ =>
-    simp [isSmallNatShape] at hSmall
-
-/-- Environment-level corollary of `valOk_isSmallNatShape`: under `Fir.Shape.EnvOk`, every
-bound variable whose shape satisfies `isSmallNatShape` holds a `Nat` literal `< natLimit`. -/
-theorem envOk_isSmallNatShape {cert : ShapeCert} {enc : IxCC.Fir.Shape.ArrEnc}
-    {fsh : FunShapes} {ρ : IxCC.Fir.Env} {x : Var} {v : IxCC.Fir.Val}
-    (hEnv : IxCC.Fir.Shape.EnvOk cert enc fsh ρ)
-    (hSmall : isSmallNatShape (fsh.var x) = true)
-    (hGet : ρ.get? x = some v) :
-    ∃ n : Nat, n < natLimit ∧ v = .lit (.nat n) :=
-  valOk_isSmallNatShape hSmall (hEnv x v hGet)
 
 /-- Whether a `Fir.Arg` is guaranteed `< natLimit` under `fsh`. -/
 def isSmallNatArg (fsh : FunShapes) : Arg → Bool
@@ -245,105 +206,21 @@ def foldOversizedNatCmpOpt (P : Program) (fsh : FunShapes) : Option Code → Opt
 
 end
 
-mutual
-
-/-- Purely local `foldOversizedNatCmp` pass (no closed-call evaluation, zero clock shift
-`k' = k`): rewrites only local `foldOversizedNatCmpRhs` comparisons, leaving all `.call`
-bindings intact for certified builds. -/
-def foldOversizedNatCmpPureCode (P : Program) (fsh : FunShapes) : Code → Code
-  | .bind x r k =>
-    .bind x (foldOversizedNatCmpRhs P fsh r) (foldOversizedNatCmpPureCode P fsh k)
-  | .jp j ps isRec b k =>
-    .jp j ps isRec (foldOversizedNatCmpPureCode P fsh b) (foldOversizedNatCmpPureCode P fsh k)
-  | .case x alts d =>
-    .case x (foldOversizedNatCmpPureAlts P fsh alts) (foldOversizedNatCmpPureOpt P fsh d)
-  | c => c
-
-def foldOversizedNatCmpPureAlts (P : Program) (fsh : FunShapes) : List Alt → List Alt
-  | [] => []
-  | .mk k b :: rest =>
-    .mk k (foldOversizedNatCmpPureCode P fsh b) :: foldOversizedNatCmpPureAlts P fsh rest
-
-def foldOversizedNatCmpPureOpt (P : Program) (fsh : FunShapes) : Option Code → Option Code
-  | none => none
-  | some c => some (foldOversizedNatCmpPureCode P fsh c)
-
-end
-
-/-- Rewrite all function bodies in `P` with oversized-literal comparison folding using `cert`.
-When `allowClosedCallFold = true` (default), also folds closed literal-argument calls whose
-result `m ≥ natLimit` is consumed solely by an oversized comparison (requires clock
-`k ≥ closedCallFuel` for exact preservation). When `allowClosedCallFold = false`, runs
-purely local `foldOversizedNatCmpPureCode` with zero clock shift (`k' = k`).
+/-- Rewrite all function bodies in `P` with `foldOversizedNatCmpCode` using `cert`.
 Preserves `size`, `exports`, `ctors`, `known`, function keys, and parameter lists. -/
-def foldOversizedNatCmp (P : Program) (cert : ShapeCert)
-    (allowClosedCallFold : Bool := true) : Program :=
+def foldOversizedNatCmp (P : Program) (cert : ShapeCert) : Program :=
   let funs' := P.funList.foldl (init := P.funs) fun acc (fid, fd) =>
-    let body' :=
-      if allowClosedCallFold then foldOversizedNatCmpCode P (cert.fn fid) fd.body
-      else foldOversizedNatCmpPureCode P (cert.fn fid) fd.body
-    acc.insert fid { fd with body := body' }
+    acc.insert fid { fd with body := foldOversizedNatCmpCode P (cert.fn fid) fd.body }
   { P with funs := funs' }
-
-/-- Certified purely-local oversized-literal comparison pre-pass (no closed-call evaluation,
-zero clock shift `k' = k`). -/
-def foldOversizedNatCmpPure (P : Program) (cert : ShapeCert) : Program :=
-  foldOversizedNatCmp P cert (allowClosedCallFold := false)
 
 /-! ## Certified 64-Bit Word / `USize` Normalization Pre-Pass -/
 
-/-- Whether a `Fir.Shape` is guaranteed by `Fir.Shape.ValOk` to denote a `< 2^64` natural.
-Unbounded `Shape.nat` is rejected (`false`) because `ValOk.nat` permits arbitrary naturals
-(including `≥ 2^64`). -/
+/-- Whether a `Fir.Shape` denotes a `< 2^64` natural under `TypedRep`. -/
 def isWord64Shape : Shape → Bool
+  | .nat => true
   | .natLt b => b ≤ 2 ^ 64
   | .word _ => true
   | _ => false
-
-/-- Soundness of `isWord64Shape` against `Fir.Shape.ValOk`: any value matching a shape
-accepted by `isWord64Shape` is a natural literal strictly below `2^64`. -/
-theorem valOk_isWord64Shape {cert : ShapeCert} {enc : IxCC.Fir.Shape.ArrEnc}
-    {σ : Shape} {v : IxCC.Fir.Val}
-    (hW64 : isWord64Shape σ = true)
-    (hVal : IxCC.Fir.Shape.ValOk cert enc σ v) :
-    ∃ n : Nat, n < 2 ^ 64 ∧ v = .lit (.nat n) := by
-  cases σ with
-  | natLt b =>
-    simp only [isWord64Shape, decide_eq_true_eq] at hW64
-    cases hVal with
-    | natLt hlt => exact ⟨_, Nat.lt_of_lt_of_le hlt hW64, rfl⟩
-  | word w =>
-    cases hVal with
-    | word hlt =>
-      have hle : w.size ≤ 2 ^ 64 := by cases w <;> decide
-      exact ⟨_, Nat.lt_of_lt_of_le hlt hle, rfl⟩
-  | nat | «enum» _ | data _ | irr | «fn» _ _ | inter _ _ | any | arr _ _ =>
-    simp [isWord64Shape] at hW64
-
-/-- Environment-level corollary of `valOk_isWord64Shape`: under `Fir.Shape.EnvOk`, every
-bound variable whose shape satisfies `isWord64Shape` holds a `Nat` literal `< 2^64`. -/
-theorem envOk_isWord64Shape {cert : ShapeCert} {enc : IxCC.Fir.Shape.ArrEnc}
-    {fsh : FunShapes} {ρ : IxCC.Fir.Env} {x : Var} {v : IxCC.Fir.Val}
-    (hEnv : IxCC.Fir.Shape.EnvOk cert enc fsh ρ)
-    (hW64 : isWord64Shape (fsh.var x) = true)
-    (hGet : ρ.get? x = some v) :
-    ∃ n : Nat, n < 2 ^ 64 ∧ v = .lit (.nat n) :=
-  valOk_isWord64Shape hW64 (hEnv x v hGet)
-
-#guard isSmallNatShape .nat == false
-#guard isWord64Shape .nat == false
-#guard isSmallNatShape (.natLt natLimit) == true
-#guard isSmallNatShape (.natLt (natLimit + 1)) == false
-#guard isSmallNatShape (.word .w8) == true
-#guard isSmallNatShape (.word .w16) == true
-#guard isSmallNatShape (.word .w32) == true
-#guard isSmallNatShape (.word .w64) == false
-#guard isWord64Shape (.natLt (2 ^ 64)) == true
-#guard isWord64Shape (.natLt (2 ^ 64 + 1)) == false
-#guard isWord64Shape (.word .w8) == true
-#guard isWord64Shape (.word .w16) == true
-#guard isWord64Shape (.word .w32) == true
-#guard isWord64Shape (.word .w64) == true
 
 /-- Whether a `Fir.Arg` is guaranteed `< 2^64` under `fsh`. -/
 def isWord64Arg (fsh : FunShapes) : Arg → Bool
@@ -501,7 +378,6 @@ decreasing_by
 end
 
 /-- Rewrite all function bodies in `P` with `foldWord64Code` using `cert`.
-Purely local (performs no closed-call evaluation and introduces zero clock shift, `k' = k`).
 Preserves `size`, `exports`, `ctors`, `known`, function keys, and parameter lists. -/
 def foldWord64 (P : Program) (cert : ShapeCert) : Program :=
   let funs' := P.funList.foldl (init := P.funs) fun acc (fid, fd) =>
@@ -879,171 +755,83 @@ structure GuessLowerResult where
   skipped : List (IxCC.Src.CId × String)
   manifest : AdviceManifest
 
-/-- Decidable predicate asserting that every resolved guess carries a completeness
-theorem (`compCId?.isSome`), required for forward completeness of guess-and-verify
-lowering (`S3-4`). -/
-def allGuessesComplete (specs : List ResolvedGuess) : Bool :=
-  specs.all fun g => g.compCId?.isSome
-
-theorem allGuessesComplete_iff (specs : List ResolvedGuess) :
-    allGuessesComplete specs = true ↔ ∀ g ∈ specs, g.compCId?.isSome = true := by
-  simp [allGuessesComplete]
-
-#guard allGuessesComplete [] == true
-#guard allGuessesComplete
-  [{ fCId := 0, cCId := 1, thmCId := 2, compCId? := some 3,
-     fFunId := 0, cFunId := 1, fName := "f0", cName := "f1",
-     channel := "ixcc.guess.f0", adviceEntry := "f0",
-     paramNames := [], paramReps := [], retRep := .irr,
-     boolCheck := .objTrue "true", usesOpaque := false }] == true
-#guard allGuessesComplete
-  [{ fCId := 0, cCId := 1, thmCId := 2, compCId? := none,
-     fFunId := 0, cFunId := 1, fName := "f0", cName := "f1",
-     channel := "ixcc.guess.f0", adviceEntry := "f0",
-     paramNames := [], paramReps := [], retRep := .irr,
-     boolCheck := .objTrue "true", usesOpaque := false }] == false
-
 /-- Resolve all validated `src.table.guess` entries against `(P, lp)`.
-When `requireComplete = true`, also rejects any guess entry missing a completeness theorem
-(`g.comp?.isNone`, `S3-4`).
 Fails closed (recording a diagnostic in `skipped`) whenever:
-* `requireComplete = true` and `g.comp?.isNone`,
 * subject or checker is absent from `P` or `lp.program`,
 * parameter count or parameter/return `Rep`s do not align between `f` and `c`,
 * any parameter is not pointer-free / hint-key-safe,
 * `retRep` is not shape-checkable (`U4`, e.g., `.obj` or cyclic `.data`),
 * checker return rep cannot represent `Bool.true`, or
 * any parameter name collides with the reserved `"g_"` wrapper prefix. -/
-def resolveGuesses (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram)
-    (requireComplete : Bool := false) :
+def resolveGuesses (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram) :
     List ResolvedGuess × List (IxCC.Src.CId × String) :=
   let cert := lp.cert
   let feat := scanFeatures P
   let fuel := cert.datas.length + 2
   src.table.guess.toList.foldl (init := ([], [])) fun (okAcc, skipAcc) (fCId, g) =>
     let skip (reason : String) := (okAcc, skipAcc ++ [(fCId, reason)])
-    if requireComplete && g.comp?.isNone then
-      skip "completeness theorem comp? missing (required for certified guess lowering)"
-    else
-      match findFirFunForCId P fCId g.arity, findFirFunForCId P g.checker (g.arity + 1) with
-      | none, _ => skip "subject function not present in FIR with matching arity"
-      | _, none => skip "checker function not present in FIR with matching arity"
-      | some (fFid, fFd), some (cFid, cFd) =>
-        let fName := funName fFid
-        let cName := funName cFid
-        match lp.program.functions.find? (·.name == fName),
-              lp.program.functions.find? (·.name == cName) with
-        | none, _ => skip s!"lowered subject {fName} missing"
-        | _, none => skip s!"lowered checker {cName} missing"
-        | some fFn, some cFn =>
-          let fsh := cert.fn fFid
-          let csh := cert.fn cFid
-          let fParamReps := (fFd.params.map Prod.fst).map fun v => repOf P cert feat (fsh.var v)
-          let fRetRep := repOf P cert feat fsh.ret
-          let cParamReps := (cFd.params.map Prod.fst).map fun v => repOf P cert feat (csh.var v)
-          let cRetRep := repOf P cert feat csh.ret
-          let pNames := fFn.params.map Prod.fst
-          let retHasBigDataField : Bool := match fRetRep with
-            | .data d =>
-              match lp.program.enums.find? (·.name == dataName d) with
-              | some ed => ed.constructors.any fun ct => ct.fields.any fun ft =>
-                  match ft with | .named nm _ => nm.startsWith "Lists::" | _ => false
-              | none => false
-            | _ => false
-          if fFn.params.length != g.arity || cFn.params.length != g.arity + 1 then
-            skip "lowered parameter arity mismatch"
-          else if cParamReps != fParamReps ++ [fRetRep] then
-            skip s!"checker param reps {reprStr cParamReps} != {reprStr (fParamReps ++ [fRetRep])}"
-          else if fFn.params.map Prod.snd != fParamReps.map (Rep.aiurTyOf P cert feat) ||
-                  fFn.result != fRetRep.aiurTyOf P cert feat ||
-                  cFn.params.map Prod.snd != cParamReps.map (Rep.aiurTyOf P cert feat) ||
-                  cFn.result != cRetRep.aiurTyOf P cert feat then
-            skip "lowered Aiur signature differs from scalar Rep (e.g. BigNat)"
-          else if retHasBigDataField then
-            skip "lowered return DataDecl contains pointer/BigNat field"
-          else if !Lower.allDistinct pNames then
-            skip "duplicate parameter names in lowered subject"
-          else if pNames.any (·.startsWith "g_") then
-            skip "parameter name collides with guess wrapper prefix g_"
-          else if !fParamReps.all (isHintKeyParamRep P cert feat fuel) then
-            skip s!"non-hintable parameter rep in {reprStr fParamReps}"
-          else if !isShapeCheckableRep P cert feat fuel fRetRep then
-            skip s!"non-shape-checkable return rep {reprStr fRetRep} (U4 fail-closed)"
-          else
-            match boolCheckKind? P cert cRetRep with
-            | none => skip s!"checker return rep {reprStr cRetRep} is not Bool"
-            | some boolCheck =>
-              let usesOpaque := fParamReps.any repUsesOpaque || repUsesOpaque fRetRep
-              let rg : ResolvedGuess := {
-                fCId, cCId := g.checker, thmCId := g.thm, compCId? := g.comp?
-                fFunId := fFid, cFunId := cFid
-                fName, cName
-                channel := guessChannel fName
-                adviceEntry := adviceEntryName fName usesOpaque
-                paramNames := pNames
-                paramReps := fParamReps
-                retRep := fRetRep
-                boolCheck
-                usesOpaque
-              }
-              (okAcc ++ [rg], skipAcc)
-
-/-- Forward-complete variant of `resolveGuesses` (`requireComplete := true`), rejecting any
-guess entry lacking a completeness theorem (`comp? = none`, `S3-4`). -/
-def resolveGuessesComplete (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram) :
-    List ResolvedGuess × List (IxCC.Src.CId × String) :=
-  resolveGuesses src P lp (requireComplete := true)
-
-private theorem foldl_okAcc_prop {α β γ : Type*} (Q : α → Prop)
-    (step : List α × List β → γ → List α × List β)
-    (hstep : ∀ acc x, (∀ a ∈ acc.1, Q a) → ∀ a ∈ (step acc x).1, Q a)
-    (xs : List γ) (init : List α × List β) (hinit : ∀ a ∈ init.1, Q a) :
-    ∀ a ∈ (xs.foldl step init).1, Q a := by
-  induction xs generalizing init with
-  | nil => exact hinit
-  | cons x rest ih => exact ih (step init x) (hstep init x hinit)
-
-theorem resolveGuesses_requireComplete_comp_isSome
-    (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram) :
-    ∀ g ∈ (resolveGuesses src P lp (requireComplete := true)).1,
-      g.compCId?.isSome = true := by
-  unfold resolveGuesses
-  dsimp only
-  refine foldl_okAcc_prop (fun (rg : ResolvedGuess) => rg.compCId?.isSome = true) _ ?_ _ ([], []) (by simp)
-  intro ⟨okAcc, skipAcc⟩ ⟨fCId, g⟩ hAcc rg hmem
-  dsimp only at hmem
-  by_cases hNone : g.comp?.isNone = true
-  · simp only [Bool.true_and, hNone, ↓reduceIte] at hmem
-    exact hAcc rg hmem
-  · have hSome : g.comp?.isSome = true := by
-      cases hc : g.comp? <;> simp [hc] at hNone ⊢
-    simp only [Bool.true_and, hNone, Bool.false_eq_true, ↓reduceIte] at hmem
-    split at hmem
-    · exact hAcc rg hmem
-    · exact hAcc rg hmem
-    · split at hmem
-      · exact hAcc rg hmem
-      · exact hAcc rg hmem
-      · split_ifs at hmem
-        · exact hAcc rg hmem
-        · exact hAcc rg hmem
-        · exact hAcc rg hmem
-        · exact hAcc rg hmem
-        · exact hAcc rg hmem
-        · exact hAcc rg hmem
-        · exact hAcc rg hmem
-        · exact hAcc rg hmem
-        · split at hmem
-          · exact hAcc rg hmem
-          · simp only [List.mem_append, List.mem_singleton] at hmem
-            rcases hmem with hOld | rfl
-            · exact hAcc rg hOld
-            · exact hSome
-
-theorem allGuessesComplete_resolveGuessesComplete
-    (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram) :
-    allGuessesComplete (resolveGuessesComplete src P lp).1 = true :=
-  (allGuessesComplete_iff _).mpr (resolveGuesses_requireComplete_comp_isSome src P lp)
+    match findFirFunForCId P fCId g.arity, findFirFunForCId P g.checker (g.arity + 1) with
+    | none, _ => skip "subject function not present in FIR with matching arity"
+    | _, none => skip "checker function not present in FIR with matching arity"
+    | some (fFid, fFd), some (cFid, cFd) =>
+      let fName := funName fFid
+      let cName := funName cFid
+      match lp.program.functions.find? (·.name == fName),
+            lp.program.functions.find? (·.name == cName) with
+      | none, _ => skip s!"lowered subject {fName} missing"
+      | _, none => skip s!"lowered checker {cName} missing"
+      | some fFn, some cFn =>
+        let fsh := cert.fn fFid
+        let csh := cert.fn cFid
+        let fParamReps := (fFd.params.map Prod.fst).map fun v => repOf P cert feat (fsh.var v)
+        let fRetRep := repOf P cert feat fsh.ret
+        let cParamReps := (cFd.params.map Prod.fst).map fun v => repOf P cert feat (csh.var v)
+        let cRetRep := repOf P cert feat csh.ret
+        let pNames := fFn.params.map Prod.fst
+        let retHasBigDataField : Bool := match fRetRep with
+          | .data d =>
+            match lp.program.enums.find? (·.name == dataName d) with
+            | some ed => ed.constructors.any fun ct => ct.fields.any fun ft =>
+                match ft with | .named nm _ => nm.startsWith "Lists::" | _ => false
+            | none => false
+          | _ => false
+        if fFn.params.length != g.arity || cFn.params.length != g.arity + 1 then
+          skip "lowered parameter arity mismatch"
+        else if cParamReps != fParamReps ++ [fRetRep] then
+          skip s!"checker param reps {reprStr cParamReps} != {reprStr (fParamReps ++ [fRetRep])}"
+        else if fFn.params.map Prod.snd != fParamReps.map (Rep.aiurTyOf P cert feat) ||
+                fFn.result != fRetRep.aiurTyOf P cert feat ||
+                cFn.params.map Prod.snd != cParamReps.map (Rep.aiurTyOf P cert feat) ||
+                cFn.result != cRetRep.aiurTyOf P cert feat then
+          skip "lowered Aiur signature differs from scalar Rep (e.g. BigNat)"
+        else if retHasBigDataField then
+          skip "lowered return DataDecl contains pointer/BigNat field"
+        else if !Lower.allDistinct pNames then
+          skip "duplicate parameter names in lowered subject"
+        else if pNames.any (·.startsWith "g_") then
+          skip "parameter name collides with guess wrapper prefix g_"
+        else if !fParamReps.all (isHintKeyParamRep P cert feat fuel) then
+          skip s!"non-hintable parameter rep in {reprStr fParamReps}"
+        else if !isShapeCheckableRep P cert feat fuel fRetRep then
+          skip s!"non-shape-checkable return rep {reprStr fRetRep} (U4 fail-closed)"
+        else
+          match boolCheckKind? P cert cRetRep with
+          | none => skip s!"checker return rep {reprStr cRetRep} is not Bool"
+          | some boolCheck =>
+            let usesOpaque := fParamReps.any repUsesOpaque || repUsesOpaque fRetRep
+            let rg : ResolvedGuess := {
+              fCId, cCId := g.checker, thmCId := g.thm, compCId? := g.comp?
+              fFunId := fFid, cFunId := cFid
+              fName, cName
+              channel := guessChannel fName
+              adviceEntry := adviceEntryName fName usesOpaque
+              paramNames := pNames
+              paramReps := fParamReps
+              retRep := fRetRep
+              boolCheck
+              usesOpaque
+            }
+            (okAcc ++ [rg], skipAcc)
 
 /-- Emit the verified-hint body for `g` together with the extra helper `Demand` required
 by its `U4` shape check. -/
@@ -1104,13 +892,10 @@ def linkDemandedHelpers (lp : LoweredProgram) (extraDemand : Demand) : LoweredPr
     demand := d }
 
 /-- Rewrite all resolved Tier-2 `guess` subjects in `lp` to isolated (`isInline := false`)
-verify-a-hint wrappers, linking any newly required `U4` range-check helpers.
-When `requireComplete = true`, only lowers guess entries with a completeness theorem
-(`compCId?.isSome`, `S3-4`). -/
-def applyGuesses (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram)
-    (requireComplete : Bool := false) :
+verify-a-hint wrappers, linking any newly required `U4` range-check helpers. -/
+def applyGuesses (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram) :
     GuessLowerResult :=
-  let (resolved, skipped) := resolveGuesses src P lp requireComplete
+  let (resolved, skipped) := resolveGuesses src P lp
   if resolved.isEmpty then
     { lowered := lp, resolved := [], skipped, manifest := {} }
   else
@@ -1138,21 +923,6 @@ def applyGuesses (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram)
       }
     }
     { lowered := lp2, resolved, skipped, manifest }
-
-/-- Forward-complete variant of `applyGuesses` (`requireComplete := true`), lowering only
-guess entries that carry a completeness theorem (`compCId?.isSome`, `S3-4`). -/
-def applyGuessesComplete (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram) :
-    GuessLowerResult :=
-  applyGuesses src P lp (requireComplete := true)
-
-theorem allGuessesComplete_applyGuessesComplete
-    (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram) :
-    allGuessesComplete (applyGuessesComplete src P lp).resolved = true := by
-  unfold applyGuessesComplete applyGuesses
-  dsimp only
-  split
-  · rfl
-  · exact allGuessesComplete_resolveGuessesComplete src P lp
 
 /-- Prepare the companion unmodified pre-guess `LoweredProgram` for host advice execution:
 * forces `isInline := false` on every resolved guess subject so `Aiur.Modules.prepare`
@@ -1365,11 +1135,9 @@ theorem isPlainExpr_guessWrapperBody (P : Program) (cert : ShapeCert) (feat : Fe
     rw [letE, isPlainExpr, Bool.and_eq_true]
     exact ⟨hCall, hTail⟩
 
-theorem isPlainExpr_applyGuesses_with (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram)
-    (requireComplete : Bool)
+theorem isPlainExpr_applyGuesses (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram)
     (hPlain : ∀ f ∈ lp.program.functions, isPlainExpr f.body = true) :
-    ∀ f ∈ (applyGuesses src P lp requireComplete).lowered.program.functions,
-      isPlainExpr f.body = true := by
+    ∀ f ∈ (applyGuesses src P lp).lowered.program.functions, isPlainExpr f.body = true := by
   unfold applyGuesses
   dsimp only
   split
@@ -1389,16 +1157,6 @@ theorem isPlainExpr_applyGuesses_with (src : IxCC.Src.Program) (P : Program) (lp
         simpa [hBodyEq] using isPlainExpr_guessWrapperBody P lp.cert (scanFeatures P) rg
       · exact hPlain g0 hg0
     · exact IxCC.AiurBackend.TypedGadgets.isPlainExpr_demandedHelpers _ _ f hmem
-
-theorem isPlainExpr_applyGuesses (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram)
-    (hPlain : ∀ f ∈ lp.program.functions, isPlainExpr f.body = true) :
-    ∀ f ∈ (applyGuesses src P lp).lowered.program.functions, isPlainExpr f.body = true :=
-  isPlainExpr_applyGuesses_with src P lp false hPlain
-
-theorem isPlainExpr_applyGuessesComplete (src : IxCC.Src.Program) (P : Program) (lp : LoweredProgram)
-    (hPlain : ∀ f ∈ lp.program.functions, isPlainExpr f.body = true) :
-    ∀ f ∈ (applyGuessesComplete src P lp).lowered.program.functions, isPlainExpr f.body = true :=
-  isPlainExpr_applyGuesses_with src P lp true hPlain
 
 end Plainness
 

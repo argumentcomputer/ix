@@ -8,7 +8,7 @@ import Ix.Cert.MultiStark.Transcript
 import Ix.Cert.MultiStark.Preamble
 import Ix.Cert.MultiStark.Verifier
 import Ix.Cert.MultiStark.StarkKey
-import Ix.Cert.MultiStark.PinnedVerifier
+import Ix.Cert.MultiStark.PinnedProductionVerifier
 
 /-! # Protocol v6 ($\mathbb{F}_{p^3}$) Aiur Recursive Verifier Cross-Language Fixture Tests
 
@@ -24,8 +24,11 @@ BLAKE3 `derive_key`, `FriBatching::Tensor`, `vk_digest`) binary fixtures coverin
    its fixed table at another height, each rejected
 
 For every accepted fixture, verifies genuine proof acceptance AND rejection of tampered
-proof tail, tampered proof header, tampered claims, truncated proof, and Protocol `v5` /
-$\mathbb{F}_{p^2}$ / `FriBatching::Horner` header downgrade attacks.
+proof tail, tampered proof header, tampered claims, truncated proof, the `v6` key layout, Protocol `v5` /
+$\mathbb{F}_{p^2}$ / `FriBatching::Horner` header downgrade attacks, and a stage-1 pinning flag
+other than `0` or `1`. Every fixture but `single_no_prep` is stage-1 pinned; for those the
+verifier also rejects a changed value at `z₀`, the key with its pinning flag cleared, and the
+proof with its values at `z₀` stripped (under either flag).
 -/
 
 open LSpec
@@ -46,6 +49,65 @@ private def setU16LE (bs : ByteArray) (offset : Nat) (val : UInt16) : ByteArray 
     (bs.set! offset b0).set! (offset + 1) b1
   else
     bs
+
+/-- Offset of the stage-1 pinning flag (the eighth `u16` header parameter) in a dense `v6` key. -/
+private def pinFlagOffset : Nat := 52
+
+private def pinFlag (sys : ByteArray) : Nat :=
+  (sys.get! pinFlagOffset).toNat ||| ((sys.get! (pinFlagOffset + 1)).toNat <<< 8)
+
+/-- The key with its stage-1 pinning flag replaced by `flag`. -/
+private def withPinFlag (sys : ByteArray) (flag : UInt16) : ByteArray :=
+  setU16LE sys pinFlagOffset flag
+
+/-- The key in the layout of version `6`: version `6` and seven parameters, without the pinning
+flag, as keys were written before layout `7`. -/
+private def legacyV6Layout (sys : ByteArray) : ByteArray :=
+  let v6 := setU16LE sys 0 6
+  v6.extract 0 pinFlagOffset ++ v6.extract (pinFlagOffset + 2) v6.size
+
+/-- The circuit count of a key (the `u16` after the eight parameters). -/
+private def circuitCount (sys : ByteArray) : Nat :=
+  (sys.get! (pinFlagOffset + 2)).toNat ||| ((sys.get! (pinFlagOffset + 3)).toNat <<< 8)
+
+/-- The offset of the fixed-trace commitment's tag, before one `u16` index per circuit. -/
+private def commitTagOffset (sys : ByteArray) : Nat := sys.size - 2 * circuitCount sys - 1
+
+/-- Whether the key has no fixed-trace commitment (its commitment tag is `0`). -/
+private def hasNoCommit (sys : ByteArray) : Bool := sys.get! (commitTagOffset sys) == 0
+
+/-- A key without fixed traces given a one-root fixed-trace commitment: no circuit has a fixed
+trace, so the commitment opens nothing. -/
+private def withEmptyCommit (sys : ByteArray) : ByteArray :=
+  let t := commitTagOffset sys
+  sys.extract 0 t ++ ⟨#[1, 1, 0]⟩ ++ ⟨Array.replicate 32 7⟩ ++ sys.extract (t + 1) sys.size
+
+private def readU64At (bs : ByteArray) (i : Nat) : Option Nat :=
+  if i + 8 ≤ bs.size then
+    some <| (List.range 8).foldl (fun acc k => acc ||| ((bs.get! (i + k)).toNat <<< (8 * k))) 0
+  else none
+
+/-- The end of a `Vec<Vec<Vec<EF>>>` of claimed values at `z₀` (bincode, `u64` lengths, an
+extension element as three `u64`s) of `shards` shards starting at `i`, if it parses. -/
+private def pinnedEnd (bs : ByteArray) (i shards : Nat) : Option Nat := do
+  let n ← readU64At bs i
+  guard (n == shards)
+  let mut j := i + 8
+  for _ in [0:n] do
+    let m ← readU64At bs j
+    guard (m ≤ 1024)
+    j := j + 8
+    for _ in [0:m] do
+      let w ← readU64At bs j
+      guard (w ≤ 1 <<< 16)
+      j := j + 8 + 24 * w
+  pure j
+
+/-- Where the claimed values at `z₀` start in a pinned batch proof: the first offset from which
+they parse to the end of the proof, with one entry per shard. -/
+private def pinnedStart (prf : ByteArray) : Option Nat := do
+  let shards ← readU64At prf 0
+  (List.range prf.size).find? fun i => pinnedEnd prf i shards == some prf.size
 
 private def pushUInt64LE (acc : ByteArray) (n : UInt64) : ByteArray := Id.run do
   let mut out := acc
@@ -105,35 +167,39 @@ private def fixtures : List (String × System.FilePath × Bool) := [
   ("prep_first", "Tests/Fixtures/MultiStark/prep_first", false)
 ]
 
-/-- Strip the 2-byte `stage_1_pinning` field (offset 52..54) from a pinned Protocol `v6` key
-so legacy unpinned `StarkSystem.fromBytes` unit tests can exercise their structural invariants
-against the committed fixtures without duplicating fixture binaries. -/
-private def stripStage1Pinning (sys : ByteArray) : ByteArray :=
-  if sys.size ≥ 54 then
-    sys.extract 0 52 ++ sys.extract 54 sys.size
-  else
-    sys
-
-/-- Every committed fixture key validates under `StarkKey.validateV6` (enforcing `stage_1_pinning = 1`
-and the Release 0.5 security floor) and decodes under `CertiFri.P3.Wire.decodeKey`, matching the
-security floor and structural invariants enforced in-circuit by `MultiStark.recursionProgram`. -/
+/-- Every committed fixture key, with its stage-1 pinning flag cleared, decodes under
+`StarkSystem.fromBytes` and satisfies the full production static check
+(`Ix.Cert.MultiStark.checkSystem`), matching the security floor and structural invariants
+enforced in-circuit by `MultiStark.recursionProgram`. `StarkSystem.fromBytes` itself rejects a
+key with the flag set. Every pinned fixture key also validates under `StarkKey.validateV6`
+(enforcing `stage_1_pinning = 1` and the Release 0.5 security floor) and decodes under
+`CertiFri.P3.Wire.decodeKey` with `stage1Pinning = true`. -/
 def admissibilitySuite : IO Spec := do
   let loaded ← fixtures.mapM fun (name, dir, _) => do
     let sys ← IO.FS.readBinFile (dir / "system.bin")
     return (name, sys)
   return do
     for (name, sys) in loaded do
-      match Ix.Cert.MultiStark.StarkKey.validateV6 sys with
-      | .ok _ =>
-        itBool s!"{name}: key passes StarkKey.validateV6 (stage_1_pinning = 1 + floor)" true
+      if pinFlag sys != 0 then
+        itBool s!"{name}: StarkSystem.fromBytes rejects the pinned key"
+          (Ix.Cert.MultiStark.StarkSystem.fromBytes sys).toBool.not
+        match Ix.Cert.MultiStark.StarkKey.validateV6 sys with
+        | .ok _ =>
+          itBool s!"{name}: key passes StarkKey.validateV6 (stage_1_pinning = 1 + floor)" true
+        | .error e =>
+          itBool s!"{name}: StarkKey.validateV6 accepts the fixture key ({e})" false
+        match CertiFri.P3.Wire.decodeKey sys with
+        | some k =>
+          itBool s!"{name}: CertiFri.P3.Wire.decodeKey sets stage1Pinning = true"
+            k.params.stage1Pinning
+        | none =>
+          itBool s!"{name}: CertiFri.P3.Wire.decodeKey accepts the fixture key" false
+      match Ix.Cert.MultiStark.StarkSystem.fromBytes (withPinFlag sys 0) with
+      | .ok s =>
+        itBool s!"{name}: key decodes and satisfies checkSystem"
+          (Ix.Cert.MultiStark.checkSystem s)
       | .error e =>
-        itBool s!"{name}: StarkKey.validateV6 accepts the fixture key ({e})" false
-      match CertiFri.P3.Wire.decodeKey sys with
-      | some k =>
-        itBool s!"{name}: CertiFri.P3.Wire.decodeKey sets stage1Pinning = true"
-          k.params.stage1Pinning
-      | none =>
-        itBool s!"{name}: CertiFri.P3.Wire.decodeKey accepts the fixture key" false
+        itBool s!"{name}: StarkSystem.fromBytes accepts the key with the flag cleared ({e})" false
 
 section DecoderParity
 
@@ -193,7 +259,7 @@ private def rawSingleNodeConstBigKey (rawVal : Nat) (canonicalVk : Bool) : ByteA
     else
       default
   let mut buf := ByteArray.empty
-  buf := pushU16LE buf 6
+  buf := pushU16LE buf 7 -- key layout
   buf := pushU16LE buf 3
   buf := pushU16LE buf 1
   buf := buf ++ digest.toBytes
@@ -204,6 +270,7 @@ private def rawSingleNodeConstBigKey (rawVal : Nat) (canonicalVk : Bool) : ByteA
   buf := pushU16LE buf floorParams.numQueries
   buf := pushU16LE buf floorParams.commitPowBits
   buf := pushU16LE buf floorParams.queryPowBits
+  buf := pushU16LE buf 0 -- stage-1 pinning flag
   buf := pushU16LE buf 1 -- circuit count
   buf := pushU16LE buf 1 -- mainWidth
   buf := pushU16LE buf 0 -- preprocessedWidth
@@ -239,22 +306,33 @@ def decoderParitySuite : IO Spec := do
     let prfBytes ← IO.FS.readBinFile (dir / "proof.bin")
     return (name, hasInactivePrep, sysBytes, clmBytes, prfBytes)
   let baseRawBytes ← IO.FS.readBinFile (System.FilePath.mk "Tests/Fixtures/MultiStark" / "system.bin")
-  let baseBytes := stripStage1Pinning baseRawBytes
+  let baseBytes := withPinFlag baseRawBytes 0
   return do
-    -- 1. Positive checks on all 5 real Rust pinned fixtures (including `prep_first`)
-    for (name, hasInactivePrep, sysBytes, clmBytes, prfBytes) in fixtureData do
-      itBool s!"{name}: PinnedVerifier.verifyBytesPinnedIx matches expected acceptance"
-        (Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx sysBytes clmBytes prfBytes true hasInactivePrep)
-      if hasInactivePrep then
-        itBool s!"{name}: PinnedVerifier strict active-preprocessed rejects inactive fixed table"
-          (!Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx sysBytes clmBytes prfBytes true false)
-      let unpinnedSysBytes := stripStage1Pinning sysBytes
-      match StarkSystem.fromBytes unpinnedSysBytes with
+    -- 1. Positive checks on all 5 real Rust fixtures (including `prep_first`). Pinned keys run
+    -- through the profile verifier (`PinnedVerifier.verifyBytesPinnedIx`, module
+    -- `PinnedProductionVerifier`); `verifyBatchBytesWithFloor` runs on unpinned keys. The decoder
+    -- checks read a key with its pinning flag cleared.
+    for (name, hasInactivePrep, rawSys, clmBytes, prfBytes) in fixtureData do
+      let pinned := pinFlag rawSys != 0
+      if pinned then
+        itBool s!"{name}: PinnedVerifier.verifyBytesPinnedIx matches expected acceptance"
+          (Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx rawSys clmBytes prfBytes true hasInactivePrep)
+        if hasInactivePrep then
+          itBool s!"{name}: PinnedVerifier strict active-preprocessed rejects inactive fixed table"
+            (!Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedIx rawSys clmBytes prfBytes true false)
+      let sysBytes := withPinFlag rawSys 0
+      if !pinned then
+        itBool s!"{name}: verifyBatchBytesWithFloor matches expected acceptance"
+          (verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true hasInactivePrep)
+        if hasInactivePrep then
+          itBool s!"{name}: strict active-preprocessed rejects inactive fixed table"
+            (!verifyBatchBytesWithFloor sysBytes clmBytes prfBytes none true false)
+      match StarkSystem.fromBytes sysBytes with
       | .error e =>
-        itBool s!"{name}: StarkSystem.fromBytes accepts unpinned projection ({e})" false
+        itBool s!"{name}: StarkSystem.fromBytes accepts the key with the flag cleared ({e})" false
       | .ok s =>
-        itBool s!"{name}: toBytes round-trips byte-identically on unpinned projection"
-          (s.toBytes == unpinnedSysBytes)
+        itBool s!"{name}: toBytes round-trips byte-identically with the flag cleared"
+          (s.toBytes == sysBytes)
         itBool s!"{name}: vkDigest matches recomputed computeVkDigest"
           (s.vkDigest == computeVkDigest s.circuits)
         itBool s!"{name}: passes checkSystemWithFloor(allowBelowFloor=true)"
@@ -278,6 +356,11 @@ def decoderParitySuite : IO Spec := do
       -- 2. Header downgrades, vk_digest mismatch, and transcript binding
       itBool "negative: Protocol v5 header rejected by fromBytes"
         (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 0 5)) "Protocol v6")
+      itBool "negative: v6 key layout (no pinning flag) rejected by fromBytes"
+        (expectErr (StarkSystem.fromBytes (legacyV6Layout baseFloorBytes)) "key layout 7")
+      itBool "negative: fixed-trace commitment with no fixed trace rejected by fromBytes"
+        (expectErr (StarkSystem.fromBytes (withEmptyCommit baseFloorBytes))
+          "commitment present with no preprocessed circuits")
       itBool "negative: Fp^2 extension_degree rejected by fromBytes"
         (expectErr (StarkSystem.fromBytes (setU16LE baseFloorBytes 2 2)) "cubic extension")
       itBool "negative: FriBatching::Horner tag rejected by fromBytes"
@@ -601,6 +684,10 @@ def suite : IO Spec := do
   let lowSys ← IO.FS.readBinFile (lowDir / "system.bin")
   let lowClm ← IO.FS.readBinFile (lowDir / "claims.bin")
   let lowPrf ← IO.FS.readBinFile (lowDir / "proof.bin")
+  let upDir : System.FilePath := "Tests/Fixtures/MultiStark/unpinned_two_shard"
+  let upSys ← IO.FS.readBinFile (upDir / "system.bin")
+  let upClm ← IO.FS.readBinFile (upDir / "claims.bin")
+  let upPrf ← IO.FS.readBinFile (upDir / "proof.bin")
   let admissibility ← admissibilitySuite
   let decoderParity ← decoderParitySuite
   return do
@@ -633,6 +720,13 @@ def suite : IO Spec := do
         it s!"{name}: Protocol v5 downgrade rejected fail-closed" do
           let v5Sys := setU16LE sys 0 5
           expectFalse (← checkProof system v5Sys clm prf)
+        -- Negative control 5b: a key in the v6 layout, without the pinning flag, rejected
+        it s!"{name}: v6 key layout rejected fail-closed" do
+          expectFalse (← checkProof system (legacyV6Layout sys) clm prf)
+        -- Negative control 5c: a fixed-trace commitment on a key with no fixed trace
+        if hasNoCommit sys then
+          it s!"{name}: fixed-trace commitment with no fixed trace rejected" do
+            expectFalse (← checkProof system (withEmptyCommit sys) clm prf)
         -- Negative control 6: Fp^2 (extension_degree = 2) header downgrade rejected fail-closed
         it s!"{name}: Fp^2 (ext_degree=2) downgrade rejected fail-closed" do
           let fp2Sys := setU16LE sys 2 2
@@ -641,18 +735,37 @@ def suite : IO Spec := do
         it s!"{name}: FriBatching::Horner downgrade rejected fail-closed" do
           let hornerSys := setU16LE sys 4 0
           expectFalse (← checkProof system hornerSys clm prf)
-        -- Negative control 7b: Stage-1 pinning downgrade (`stage_1_pinning = 0`) rejected fail-closed
-        it s!"{name}: stage_1_pinning=0 downgrade rejected fail-closed" do
-          let unpinnedSys := setU16LE sys 52 0
-          expectFalse (← checkProof system unpinnedSys clm prf)
-    -- Negative control 8: a fixed table at a height other than its own is rejected.
+        -- Negative control 8: an eighth key parameter other than 0 or 1 is rejected.
+        it s!"{name}: stage-1 pinning flag 2 rejected" do
+          expectFalse (← checkProof system (withPinFlag sys 2) clm prf)
+        if pinFlag sys != 0 then
+          -- Negative controls 9-11 (stage-1 pinning): the claimed values at `z₀` close the
+          -- proof. Clearing the flag (`stage_1_pinning = 0` downgrade) is rejected fail-closed.
+          it s!"{name}: changed value at z0 rejected" do
+            expectFalse (← checkProof system sys clm (flipByte prf (prf.size - 24)))
+          it s!"{name}: cleared stage-1 pinning flag rejected" do
+            expectFalse (← checkProof system (withPinFlag sys 0) clm prf)
+          match pinnedStart prf with
+          | none =>
+            itBool s!"{name}: claimed values at z0 located in the proof" false
+          | some start =>
+            it s!"{name}: stripped values at z0 rejected" do
+              expectFalse (← checkProof system sys clm (prf.extract 0 start))
+            it s!"{name}: stripped values at z0 rejected with the flag cleared" do
+              expectFalse (← checkProof system (withPinFlag sys 0) clm (prf.extract 0 start))
+    -- Negative control 12: a fixed table at a height other than its own is rejected.
     for (ld, bad) in pfMutants do
       it s!"prep_first: fixed table of 4 rows at log degree {ld} rejected (height binding)" do
         expectFalse (← checkProof system pfSys pfClm bad)
-    -- Negative control 9: non-zero commit PoW witness when commit_pow_bits == 0 is rejected.
+    -- Negative control 13: non-zero commit PoW witness when commit_pow_bits == 0 is rejected.
     it "single_no_prep: nonzero commit PoW witness when commit_pow_bits == 0 rejected" do
       expectFalse (← checkProof system npSys npClm badCpowPrf)
-    -- Negative control 10: natively valid below-floor proof rejected in-circuit.
+    -- Negative control 15: a batch of two shards under a key without stage-1 pinning and below
+    -- 128 unique-decoding query bits is rejected (`StarkVerifier::assert_unpinned_shards`).
+    itBool "unpinned_two_shard: key without pinning flag set" (pinFlag upSys == 0)
+    it "unpinned_two_shard: two shards without stage-1 pinning rejected" do
+      expectFalse (← checkProof system upSys upClm upPrf)
+    -- Negative control 14: natively valid below-floor proof rejected in-circuit.
     it "single_no_prep/below_floor: natively valid below-floor proof rejected in-circuit" do
       expectFalse (← checkProof system lowSys lowClm lowPrf)
     admissibility

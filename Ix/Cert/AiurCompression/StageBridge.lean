@@ -475,8 +475,10 @@ theorem PlonkSharedTerminalWitness.eval_sound
 
 /-- Root `ix_aggr` certification payload derived from `(rootKeyBytes, rootClaimsBytes)`:
 binds `rootStmt` directly to `rootClaimsBytes` via `claimsBindStmt`, pins `rootKeyBytes` to
-`rootKeyPin`, and carries the ROM tree error bound, `AggrNodeHolds`, and child verification
-disjunction from `Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19`. -/
+`rootKeyPin`, and carries `AggrNodeHolds` from `Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19`.
+The probabilistic composition over the child proofs of `t` is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 structure RootAggrCertified (rootKeyPin : Vector UInt8 32)
     (rootKeyBytes rootClaimsBytes : List UInt8)
     {sem : _root_.Aggr.AggrSemantics Address Address Ix.DynamicLink.EvalAssumption Address K
@@ -488,15 +490,10 @@ structure RootAggrCertified (rootKeyPin : Vector UInt8 32)
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
     (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
       Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-    (t : AcceptedAggrTree sem batchClaim rootStmt) (nodeProbs : List ℝ) (ε : ℝ) : Prop where
+    (t : AcceptedAggrTree sem batchClaim rootStmt) : Prop where
   rootKey_pinned : Blake3.Pure.digest rootKeyBytes = rootKeyPin
   claims_bind_stmt : claimsBindStmt rootClaimsBytes rootStmt
-  node_err_bound : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε
   root_holds : _root_.Aggr.AggrNodeHolds sem rootStmt
-  children_verified_or_collision :
-    t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true
 
 /-! ## 4. Execution-Indexed, Satisfiable TCB-Gap Bundle for L3 BN254 Aiur Compression -/
 
@@ -553,7 +550,7 @@ chain and a single-layer direct fixed-wrapper chain):
 - **5 execution-indexed cryptographic extraction bridges:** `outerToFinalScs`,
   `narrowKzgToTiling`, `glKzgToGroupedWide`, `wrapFriToWideGoldilocks`, `rootFriToAggr`.
   (`rootFriToAggr` is quantified ONLY over root keys matching `manifest.rootKeyPin` and
-  existentially produces `(rootStmt, t, nodeProbs)` tied to `rootClaimsBytes` via `claimsBindStmt`.)
+  existentially produces `(rootStmt, t)` tied to `rootClaimsBytes` via `claimsBindStmt`.)
 
 Constructively proved satisfiable (with non-trivial pairing, compiled stage witnesses, and
 provably false escape predicate) in `Ix.Cert.AiurCompression.Consistency`. -/
@@ -578,8 +575,7 @@ structure Bn254AiurCompressionTcbGaps
       (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
     (claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop)
-    (ε : ℝ) where
+        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop) where
   -- Manifest, configuration, and outer VK binding
   manifest_pinned : ManifestPinned sha256 manifest
   finalCfg_validated : validateFinalNarrowConfig finalCfg finalHeaders = .ok ()
@@ -737,11 +733,8 @@ structure Bn254AiurCompressionTcbGaps
       Blake3.Pure.digest rootKeyBytes = manifest.rootKeyPin →
       RootFriAccepted rootKeyBytes rootClaimsBytes →
       ∃ (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-        (t : AcceptedAggrTree sem batchClaim rootStmt)
-        (nodeProbs : List ℝ),
-        claimsBindStmt rootClaimsBytes rootStmt ∧
-        nodeProbs.length = t.verificationCount ∧
-        (∀ p ∈ nodeProbs, p ≤ ε)
+          Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry),
+        Nonempty (AcceptedAggrTree sem batchClaim rootStmt) ∧
+        claimsBindStmt rootClaimsBytes rootStmt
 
 end Ix.Cert.AiurCompression

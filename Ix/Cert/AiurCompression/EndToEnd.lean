@@ -19,6 +19,12 @@ TCB gap bundle `Bn254AiurCompressionTcbGaps`:
     → Stage 0: `ix_aggr` root (`RootAggrCertified` tied directly to `rootClaimsBytes`)
 ```
 
+**Superseded.** The extraction bridges of `Bn254AiurCompressionTcbGaps` state that every accepted
+stage proof has a witness, which is false for any computationally sound but not perfectly
+knowledge-sound argument; `aiur_compression_l3_bn254_sound` therefore describes the toy models of
+`Consistency` only. The chain's soundness statement is
+`IxCCAiur.Compression.RunChain.l3_run_chain_sound_bn254`.
+
 **Terminal Status & Scope Honesty (post-`32a819797` / C-1):**
 - `OuterRelation` and Stage 4 here model the **deferred-output**
   `CompressFinalNarrow::verify_accumulator_v1` external-pairing contract (18 output wires carrying
@@ -43,7 +49,7 @@ Key architectural properties proved for this model:
    from each execution's returned `SourceValue`. Accumulator handoff (`prevAcc = acc₁`) is
    **proved** via `represents_field_tuple`, not assumed globally. Constructive satisfiability
    (inhabiting every hypothesis on a non-trivial pairing and compiled toy stage witnesses while
-   proving `¬ Bn254AiurEscape`) is proved in `Ix.Cert.AiurCompression.Consistency`.
+   proving `Bn254AiurEscape` false for every run) is proved in `Ix.Cert.AiurCompression.Consistency`.
 2. **Real `StatementPolicy` support:** uniformly handles both the deployed two-layer
    `--aiur-stages` statement chain (`StatementPolicy.twoLayerWrap wp`, matching
    `WrapPolicy::statement_for`) and the single-layer fixed-wrapper policy
@@ -77,104 +83,290 @@ private theorem vector32_eq_of_list_eq {v₁ v₂ : Vector UInt8 32} (h : v₁.t
     have := congrArg (fun l => l[i]?) h
     simpa [Vector.getElem?_toList, hi] using this
 
-/-! ## 2. Execution-Indexed Cryptographic Escape Predicate -/
+/-! ## 2. Run-Indexed Cryptographic Escape Predicate -/
 
-/-- Explicit, execution-indexed cryptographic escape disjunction for the L3 BN254 Aiur
-compression chain:
-1. Concrete SHA-256 collision on the `ix-aiur-scs-v1` SCS file bytes;
-2. Concrete SHA-256 collision on the terminal pairing configuration bytes;
-3. Concrete BLAKE3 collision between a Stage 4 executed `"IXAUKG01"` policy and `manifest.policy`;
-4. Concrete BLAKE3 collision between a Stage 3 executed `"IXAUKG01"` policy and `manifest.policy`;
-5. Concrete BLAKE3 collision on a Stage 2 / Stage 1 executed `"ix/compress-wrap/v1\0"` preimage
-   or serialized claims bytes relative to the public `(stmtPolicy, manifest.rootKeyPin, rootClaimsBytes)`;
-6. An actual Stage 4 execution whose fold challenge `w₂` satisfied the folded pairing check while
-   landing in an algebraic bad set of size `≤ 1` out of `bn254FrModulus` (`≤ 2^{-253}`). -/
-def Bn254AiurEscape
-    {sha256 : List UInt8 → List UInt8}
-    {manifest : StageManifest}
-    {stmtPolicy : StatementPolicy}
-    {rootClaimsBytes : List UInt8}
-    {finalCfg : _root_.MultiStark.Final.Configuration}
-    {finalHeaders : List NarrowClaimHeader}
-    {bp : BilinearPairing}
-    {vk : AiurScsVerifyingKey bp sha256}
-    {packedCodec : Bn254PackedAccCodec bp}
-    {stmtLow stmtHigh : Nat}
-    {wrapSrc : Generic.Source _root_.MultiStark.F} {wrapEntries : List String}
-    {glSrc : Generic.Source BN254Fr} {glEntries : List String}
-    {narrowSrc : Generic.Source BN254Fr} {narrowEntries : List String}
-    {finalSrc : Generic.Source BN254Fr} {finalEntries : List String}
-    {sem : _root_.Aggr.AggrSemantics Address Address Ix.DynamicLink.EvalAssumption Address K
-      Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
-    {batchClaim : Nat → _root_.Aggr.ValidatorMode Address → (Address → Prop) → (Address → Prop) →
-      (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-    {claimsBindStmt : List UInt8 →
-      _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
-        Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
+/-- The collision a Stage 2 (`CompressGL`) execution with inner key/claims bytes
+`(innerKeyBytes, innerClaimsBytes)` would need to escape the statement binding under
+`stmtPolicy`: its `"ix/compress-wrap/v1\0"` statement preimage collides with the preimage of the
+statement the chain expects, or its claims bytes collide with the expected claims bytes. -/
+def glStatementCollision (stmtPolicy : StatementPolicy) (rootKeyPin : Vector UInt8 32)
+    (rootClaimsBytes innerKeyBytes innerClaimsBytes : List UInt8) : Prop :=
+  match stmtPolicy with
+  | .twoLayerWrap wp =>
+    Blake3Collision
+      (compressWrapPreimage (Blake3.Pure.digest innerKeyBytes).toList
+        (Blake3.Pure.digest innerClaimsBytes).toList)
+      (compressWrapPreimage wp.wrapKeyDigest.toList
+        (Blake3.Pure.digest (wp.claimsBytes (rootStatementWords rootKeyPin rootClaimsBytes))).toList) ∨
+    Blake3Collision innerClaimsBytes (wp.claimsBytes (rootStatementWords rootKeyPin rootClaimsBytes))
+  | .singleLayerDirect =>
+    Blake3Collision
+      (compressWrapPreimage (Blake3.Pure.digest innerKeyBytes).toList
+        (Blake3.Pure.digest innerClaimsBytes).toList)
+      (compressWrapPreimage rootKeyPin.toList (Blake3.Pure.digest rootClaimsBytes).toList) ∨
+    Blake3Collision innerClaimsBytes rootClaimsBytes
+
+/-- The collision a Stage 1 (`CompressWrap`) execution with root key/claims bytes
+`(rootKeyBytes', rootClaimsBytes')` would need to escape the root statement binding: its
+statement preimage collides with the root statement preimage, or its claims bytes collide with
+`rootClaimsBytes`. -/
+def rootStatementCollision (rootKeyPin : Vector UInt8 32)
+    (rootClaimsBytes rootKeyBytes' rootClaimsBytes' : List UInt8) : Prop :=
+  Blake3Collision
+    (compressWrapPreimage (Blake3.Pure.digest rootKeyBytes').toList
+      (Blake3.Pure.digest rootClaimsBytes').toList)
+    (compressWrapPreimage rootKeyPin.toList (Blake3.Pure.digest rootClaimsBytes).toList) ∨
+  Blake3Collision rootClaimsBytes' rootClaimsBytes
+
+section Run
+
+variable {sha256 : List UInt8 → List UInt8} {manifest : StageManifest}
+  {stmtPolicy : StatementPolicy} {rootClaimsBytes : List UInt8}
+  {finalCfg : _root_.MultiStark.Final.Configuration} {finalHeaders : List NarrowClaimHeader}
+  {bp : BilinearPairing} {vk : AiurScsVerifyingKey bp sha256}
+  {packedCodec : Bn254PackedAccCodec bp} {stmtLow stmtHigh : Nat}
+  {wrapSrc : Generic.Source _root_.MultiStark.F} {wrapEntries : List String}
+  {glSrc : Generic.Source BN254Fr} {glEntries : List String}
+  {narrowSrc : Generic.Source BN254Fr} {narrowEntries : List String}
+  {finalSrc : Generic.Source BN254Fr} {finalEntries : List String}
+  {sem : _root_.Aggr.AggrSemantics Address Address Ix.DynamicLink.EvalAssumption Address K
+    Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
+  {batchClaim : Nat → _root_.Aggr.ValidatorMode Address → (Address → Prop) → (Address → Prop) →
+    (Address → Prop) → (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+  {claimsBindStmt : List UInt8 →
+    _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
+      Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
+
+/-- A Stage 4 (`CompressFinalNarrow`) execution on `(stmtLow, stmtHigh)` whose returned value is
+the tuple of outer output wires `outWords`, together with the values `gaps.FinalExecRel` assigns
+to it. -/
+structure Bn254FinalRun
+    (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
+      finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
+      wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
+      sem batchClaim claimsBindStmt)
+    (outWords : List BN254Fr) where
+  value : Aiur.SourceValue BN254Fr
+  heap : Aiur.Heap BN254Fr
+  policy : PackedPolicy
+  w₂ : BN254Fr
+  prevAcc : bp.G1 × bp.G1
+  cur₂ : bp.G1 × bp.G1
+  prevAccWords : List BN254Fr
+  eval : Generic.SourceSemantics.EvalFn finalSrc.world compressFinalNarrowEntry
+    (compressFinalArgs BN254Fr stmtLow stmtHigh) [] value heap
+  rel : gaps.FinalExecRel stmtLow stmtHigh value heap policy w₂ prevAcc cur₂ prevAccWords
+  value_eq : value = .tuple (outWords.map Aiur.Value.field)
+
+/-- A Stage 3 (`CompressNarrowFixed`) execution on `(policyDigest, 1, glStmtWords)` whose
+returned value is the tuple `accWords` (the packed accumulator Stage 4 consumed), together with
+the values `gaps.NarrowExecRel` assigns to it. -/
+structure Bn254NarrowRun
+    (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
+      finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
+      wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
+      sem batchClaim claimsBindStmt)
+    (accWords : List BN254Fr) where
+  value : Aiur.SourceValue BN254Fr
+  heap : Aiur.Heap BN254Fr
+  policy : PackedPolicy
+  w₁ : BN254Fr
+  cur₁ : bp.G1 × bp.G1
+  eval : Generic.SourceSemantics.EvalFn narrowSrc.world compressNarrowFixedEntry
+    (compressNarrowArgs BN254Fr finalCfg.policyDigest 1
+      (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes)) [] value heap
+  rel : gaps.NarrowExecRel finalCfg.policyDigest
+    (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes)
+    value heap policy w₁ cur₁
+  value_eq : value = .tuple (accWords.map Aiur.Value.field)
+
+/-- A Stage 2 (`CompressGL`) execution on `glStmtWords`, together with the inner key/claims
+bytes `gaps.GlExecRel` assigns to it. -/
+structure Bn254GlRun
+    (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
+      finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
+      wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
+      sem batchClaim claimsBindStmt) where
+  value : Aiur.SourceValue BN254Fr
+  heap : Aiur.Heap BN254Fr
+  innerKeyBytes : List UInt8
+  innerClaimsBytes : List UInt8
+  eval : Generic.SourceSemantics.EvalFn glSrc.world MultiStark.CompressGL.entry
+    (compressGLArgs BN254Fr (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes))
+    [] value heap
+  rel : gaps.GlExecRel (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes)
+    value heap innerKeyBytes innerClaimsBytes
+
+/-- A Stage 1 (`CompressWrap`) execution on the root statement words, together with the root
+key/claims bytes `gaps.WrapExecRel` assigns to it. -/
+structure Bn254WrapRun
+    (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
+      finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
+      wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
+      sem batchClaim claimsBindStmt) where
+  value : Aiur.SourceValue _root_.MultiStark.F
+  heap : Aiur.Heap _root_.MultiStark.F
+  keyBytes : List UInt8
+  claimsBytes : List UInt8
+  eval : Generic.SourceSemantics.EvalFn wrapSrc.world compressWrapEntry
+    (compressWrapArgs (rootStatementWords manifest.rootKeyPin rootClaimsBytes)) [] value heap
+  rel : gaps.WrapExecRel (rootStatementWords manifest.rootKeyPin rootClaimsBytes)
+    value heap keyBytes claimsBytes
+
+/-- **One run of the L3 BN254 chain behind an accepted outer witness `acc`:** the stage
+executions extracted from `acc`, each present once the checks it depends on have passed:
+- `final`: the Stage 4 execution whose output is `acc`'s output wires (when the proven SCS and
+  pairing files are the pinned ones);
+- `narrow`: the Stage 3 execution whose output is the accumulator Stage 4 consumed (when `cur₂`
+  passes the pairing check);
+- `gl`: a Stage 2 execution (when `cur₁` passes the pairing check);
+- `wrap`: in two-layer mode, a Stage 1 execution (when Stage 2's inner key and claims are the
+  wrap policy's).
+`Bn254AiurRun.nonempty` shows every accepted `acc` has a run. -/
+structure Bn254AiurRun
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε) : Prop :=
-  let glStmtWords := stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes
-  let rootWords := rootStatementWords manifest.rootKeyPin rootClaimsBytes
+      sem batchClaim claimsBindStmt) where
+  final : acc.provenScsBytes = vk.scsBytes → acc.provenPairingBytes = vk.pairingBytes →
+    Bn254FinalRun gaps (vk.expectedSpec.outputWires.map acc.wireAssignment)
+  narrow : ∀ hScs hPair,
+    bn254DeferredVal bp vk.expectedSpec.anchors (final hScs hPair).cur₂ = 1 →
+    Bn254NarrowRun gaps (final hScs hPair).prevAccWords
+  gl : ∀ hScs hPair hCur₂,
+    bn254DeferredVal bp vk.expectedSpec.anchors (narrow hScs hPair hCur₂).cur₁ = 1 →
+    Bn254GlRun gaps
+  wrap : ∀ wp : WrapPolicySpec, stmtPolicy = .twoLayerWrap wp → ∀ hScs hPair hCur₂ hCur₁,
+    Blake3.Pure.digest (gl hScs hPair hCur₂ hCur₁).innerKeyBytes = wp.wrapKeyDigest →
+    (gl hScs hPair hCur₂ hCur₁).innerClaimsBytes =
+      wp.claimsBytes (rootStatementWords manifest.rootKeyPin rootClaimsBytes) →
+    Bn254WrapRun gaps
+
+/-- Every accepted outer witness has a run: the extraction bridges and semantic contracts of
+`gaps` produce each stage execution once the checks it depends on have passed. -/
+theorem Bn254AiurRun.nonempty
+    (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
+    (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
+      finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
+      wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
+      sem batchClaim claimsBindStmt) :
+    Nonempty (Bn254AiurRun acc gaps) := by
+  have hCfgValid := validateFinalNarrowConfig_ok_spec gaps.finalCfg_validated
+  have hPolCanon : CanonicalU32Digest8 finalCfg.policyDigest :=
+    ⟨hCfgValid.policyDigest_len, hCfgValid.policyDigest_u32⟩
+  have hGlCanon : CanonicalU32Digest8
+      (stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes) :=
+    canonicalU32Digest8_terminalStatementWords stmtPolicy manifest.rootKeyPin rootClaimsBytes
+  have hRootCanon : CanonicalU32Digest8 (rootStatementWords manifest.rootKeyPin rootClaimsBytes) :=
+    canonicalU32Digest8_rootStatementWords manifest.rootKeyPin rootClaimsBytes
+  have hUnpack : unpackLimbsToU32Words stmtLow stmtHigh =
+      stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes := by
+    have hLow : stmtLow = (stmtPolicy.terminalLimbs manifest.rootKeyPin rootClaimsBytes).1 :=
+      congrArg Prod.fst gaps.public_statement_eq
+    have hHigh : stmtHigh = (stmtPolicy.terminalLimbs manifest.rootKeyPin rootClaimsBytes).2 :=
+      congrArg Prod.snd gaps.public_statement_eq
+    rw [hLow, hHigh, stmtPolicy.unpack_terminalLimbs]
+  have hFinal : acc.provenScsBytes = vk.scsBytes → acc.provenPairingBytes = vk.pairingBytes →
+      Nonempty (Bn254FinalRun gaps (vk.expectedSpec.outputWires.map acc.wireAssignment)) := by
+    intro hScs hPair
+    obtain ⟨w₄, hRes₄⟩ :=
+      gaps.outerToFinalScs acc.wireAssignment acc.commitOracle (acc.scsSat hScs hPair)
+    obtain ⟨_, value₄, heap₄, hEval₄, hRep₄⟩ := w₄.eval_sound
+    rw [hRes₄] at hRep₄
+    obtain ⟨finalPolicy, w₂, prevAcc, cur₂, prevAccWords, hRel₄⟩ :=
+      gaps.finalSemantic stmtLow stmtHigh value₄ heap₄ acc.stmtLow_lt acc.stmtHigh_lt hEval₄
+    exact ⟨⟨value₄, heap₄, finalPolicy, w₂, prevAcc, cur₂, prevAccWords, hEval₄, hRel₄,
+      DepthBridge.represents_field_tuple hRep₄⟩⟩
+  have hNarrow : ∀ f : Bn254FinalRun gaps (vk.expectedSpec.outputWires.map acc.wireAssignment),
+      bn254DeferredVal bp vk.expectedSpec.anchors f.cur₂ = 1 →
+      Nonempty (Bn254NarrowRun gaps f.prevAccWords) := by
+    intro f hCur
+    obtain ⟨w₃, hRes₃⟩ := gaps.narrowKzgToTiling stmtLow stmtHigh f.value f.heap f.policy f.w₂
+      f.prevAcc f.cur₂ f.prevAccWords acc.stmtLow_lt acc.stmtHigh_lt f.eval f.rel hCur
+    obtain ⟨_, value₃, heap₃, hEval₃, hRep₃⟩ := w₃.eval_sound
+    rw [hUnpack] at hEval₃
+    rw [hRes₃] at hRep₃
+    obtain ⟨narrowPolicy, w₁, cur₁, hRel₃⟩ :=
+      gaps.narrowSemantic finalCfg.policyDigest _ value₃ heap₃ hPolCanon hGlCanon hEval₃
+    exact ⟨⟨value₃, heap₃, narrowPolicy, w₁, cur₁, hEval₃, hRel₃,
+      DepthBridge.represents_field_tuple hRep₃⟩⟩
+  have hGl : ∀ {accWords : List BN254Fr} (n : Bn254NarrowRun gaps accWords),
+      bn254DeferredVal bp vk.expectedSpec.anchors n.cur₁ = 1 → Nonempty (Bn254GlRun gaps) := by
+    intro _ n hCur
+    obtain ⟨w₂Stage⟩ :=
+      gaps.glKzgToGroupedWide _ n.value n.heap n.policy n.w₁ n.cur₁ hGlCanon n.eval n.rel hCur
+    obtain ⟨_, value₂, heap₂, hEval₂, _⟩ := w₂Stage.eval_sound
+    obtain ⟨innerKeyBytes, innerClaimsBytes, hRel₂⟩ :=
+      gaps.glSemantic _ value₂ heap₂ hGlCanon hEval₂
+    exact ⟨⟨value₂, heap₂, innerKeyBytes, innerClaimsBytes, hEval₂, hRel₂⟩⟩
+  have hWrap : ∀ wp : WrapPolicySpec, stmtPolicy = .twoLayerWrap wp → ∀ g : Bn254GlRun gaps,
+      Blake3.Pure.digest g.innerKeyBytes = wp.wrapKeyDigest →
+      g.innerClaimsBytes = wp.claimsBytes (rootStatementWords manifest.rootKeyPin rootClaimsBytes) →
+      Nonempty (Bn254WrapRun gaps) := by
+    intro wp hwp g hKey hClaims
+    subst hwp
+    obtain ⟨_, hGlAcc⟩ := gaps.glExecRel_spec _ g.value g.heap g.innerKeyBytes g.innerClaimsBytes
+      hGlCanon g.eval g.rel
+    rw [hClaims] at hGlAcc
+    obtain ⟨w₁Stage⟩ := gaps.wrapFriToWideGoldilocks g.innerKeyBytes _ hRootCanon hKey hGlAcc
+    obtain ⟨_, value₁, heap₁, hEval₁, _⟩ := w₁Stage.eval_sound
+    obtain ⟨rootKeyBytes', rootClaimsBytes', hRel₁⟩ :=
+      gaps.wrapSemantic _ value₁ heap₁ hRootCanon hEval₁
+    exact ⟨⟨value₁, heap₁, rootKeyBytes', rootClaimsBytes', hEval₁, hRel₁⟩⟩
+  exact ⟨{ final := fun hScs hPair => Classical.choice (hFinal hScs hPair)
+           narrow := fun _ _ hCur => Classical.choice (hNarrow _ hCur)
+           gl := fun _ _ _ hCur => Classical.choice (hGl _ hCur)
+           wrap := fun wp hwp _ _ _ _ hKey hClaims => Classical.choice (hWrap wp hwp _ hKey hClaims) }⟩
+
+/-- **Run-indexed cryptographic escape predicate** for the L3 BN254 Aiur compression chain:
+every disjunct is a collision or a challenge hit on values of the run `run`:
+1. SHA-256 collision between the proven SCS file bytes and the pinned SCS bytes;
+2. SHA-256 collision between the proven pairing configuration bytes and the pinned bytes;
+3. BLAKE3 collision between the run's Stage 4 `"IXAUKG01"` policy and `manifest.policy`;
+4. BLAKE3 collision between the run's Stage 3 `"IXAUKG01"` policy and `manifest.policy`;
+5. the run's Stage 2 inner key/claims bytes collide with the expected statement
+   (`glStatementCollision`);
+6. in two-layer mode, the run's Stage 1 root key/claims bytes collide with the root statement
+   (`rootStatementCollision`);
+7. the run's Stage 4 fold challenge `w₂` satisfied the folded pairing check while landing in an
+   algebraic bad set of size `≤ 1` out of `bn254FrModulus`. -/
+def Bn254AiurEscape
+    {acc : AiurScsOuterAccepted vk stmtLow stmtHigh}
+    {gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
+      finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
+      wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
+      sem batchClaim claimsBindStmt}
+    (run : Bn254AiurRun acc gaps) : Prop :=
   Sha256Collision sha256 acc.provenScsBytes vk.scsBytes ∨
   Sha256Collision sha256 acc.provenPairingBytes vk.pairingBytes ∨
-  (∃ value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords,
-    Generic.SourceSemantics.EvalFn finalSrc.world compressFinalNarrowEntry
-      (compressFinalArgs BN254Fr stmtLow stmtHigh) [] value₄ heap₄ ∧
-    gaps.FinalExecRel stmtLow stmtHigh value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords ∧
-    Blake3Collision finalPolicy.encode manifest.policy.encode) ∨
-  (∃ value₃ heap₃ narrowPolicy w₁ cur₁,
-    Generic.SourceSemantics.EvalFn narrowSrc.world compressNarrowFixedEntry
-      (compressNarrowArgs BN254Fr finalCfg.policyDigest 1 glStmtWords) [] value₃ heap₃ ∧
-    gaps.NarrowExecRel finalCfg.policyDigest glStmtWords value₃ heap₃ narrowPolicy w₁ cur₁ ∧
-    Blake3Collision narrowPolicy.encode manifest.policy.encode) ∨
-  (match stmtPolicy with
-   | .twoLayerWrap wp =>
-     (∃ value₂ heap₂ innerKeyBytes innerClaimsBytes,
-       Generic.SourceSemantics.EvalFn glSrc.world MultiStark.CompressGL.entry
-         (compressGLArgs BN254Fr glStmtWords) [] value₂ heap₂ ∧
-       gaps.GlExecRel glStmtWords value₂ heap₂ innerKeyBytes innerClaimsBytes ∧
-       (Blake3Collision
-          (compressWrapPreimage (Blake3.Pure.digest innerKeyBytes).toList
-            (Blake3.Pure.digest innerClaimsBytes).toList)
-          (compressWrapPreimage wp.wrapKeyDigest.toList
-            (Blake3.Pure.digest (wp.claimsBytes rootWords)).toList) ∨
-        Blake3Collision innerClaimsBytes (wp.claimsBytes rootWords))) ∨
-     (∃ value₁ heap₁ rootKeyBytes' rootClaimsBytes',
-       Generic.SourceSemantics.EvalFn wrapSrc.world compressWrapEntry
-         (compressWrapArgs rootWords) [] value₁ heap₁ ∧
-       gaps.WrapExecRel rootWords value₁ heap₁ rootKeyBytes' rootClaimsBytes' ∧
-       (Blake3Collision
-          (compressWrapPreimage (Blake3.Pure.digest rootKeyBytes').toList
-            (Blake3.Pure.digest rootClaimsBytes').toList)
-          (compressWrapPreimage manifest.rootKeyPin.toList
-            (Blake3.Pure.digest rootClaimsBytes).toList) ∨
-        Blake3Collision rootClaimsBytes' rootClaimsBytes))
-   | .singleLayerDirect =>
-     ∃ value₂ heap₂ innerKeyBytes innerClaimsBytes,
-       Generic.SourceSemantics.EvalFn glSrc.world MultiStark.CompressGL.entry
-         (compressGLArgs BN254Fr glStmtWords) [] value₂ heap₂ ∧
-       gaps.GlExecRel glStmtWords value₂ heap₂ innerKeyBytes innerClaimsBytes ∧
-       (Blake3Collision
-          (compressWrapPreimage (Blake3.Pure.digest innerKeyBytes).toList
-            (Blake3.Pure.digest innerClaimsBytes).toList)
-          (compressWrapPreimage manifest.rootKeyPin.toList
-            (Blake3.Pure.digest rootClaimsBytes).toList) ∨
-        Blake3Collision innerClaimsBytes rootClaimsBytes)) ∨
-  (∃ value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords,
-    Generic.SourceSemantics.EvalFn finalSrc.world compressFinalNarrowEntry
-      (compressFinalArgs BN254Fr stmtLow stmtHigh) [] value₄ heap₄ ∧
-    gaps.FinalExecRel stmtLow stmtHigh value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords ∧
-    bn254DeferredVal bp vk.expectedSpec.anchors (bn254FoldStep bp w₂ prevAcc cur₂) = 1 ∧
+  (∃ hScs hPair, Blake3Collision (run.final hScs hPair).policy.encode manifest.policy.encode) ∨
+  (∃ hScs hPair hCur₂,
+    Blake3Collision (run.narrow hScs hPair hCur₂).policy.encode manifest.policy.encode) ∨
+  (∃ hScs hPair hCur₂ hCur₁,
+    glStatementCollision stmtPolicy manifest.rootKeyPin rootClaimsBytes
+      (run.gl hScs hPair hCur₂ hCur₁).innerKeyBytes
+      (run.gl hScs hPair hCur₂ hCur₁).innerClaimsBytes) ∨
+  (∃ wp hwp hScs hPair hCur₂ hCur₁ hKey hClaims,
+    rootStatementCollision manifest.rootKeyPin rootClaimsBytes
+      (run.wrap wp hwp hScs hPair hCur₂ hCur₁ hKey hClaims).keyBytes
+      (run.wrap wp hwp hScs hPair hCur₂ hCur₁ hKey hClaims).claimsBytes) ∨
+  (∃ hScs hPair,
+    bn254DeferredVal bp vk.expectedSpec.anchors
+      (bn254FoldStep bp (run.final hScs hPair).w₂ (run.final hScs hPair).prevAcc
+        (run.final hScs hPair).cur₂) = 1 ∧
     (Finset.univ.filter fun w' : BN254Fr =>
-      bn254DeferredVal bp vk.expectedSpec.anchors (bn254FoldStep bp w' prevAcc cur₂) = 1).card ≤ 1)
+      bn254DeferredVal bp vk.expectedSpec.anchors
+        (bn254FoldStep bp w' (run.final hScs hPair).prevAcc (run.final hScs hPair).cur₂) = 1).card
+      ≤ 1)
+
+end Run
+
 
 /-- **Escape Predicate Is Provably False on Honest Non-Colliding Runs (`bn254AiurEscape_false_on_honest`):**
-Proves that `Bn254AiurEscape` cannot hold whenever the outer SCS/pairing files match the pinned
-bytes, executed stage policies equal `manifest.policy`, executed inner keys/claims agree with the
+Proves that `Bn254AiurEscape run` holds for no run `run` whenever the outer SCS/pairing files
+match the pinned bytes, executed stage policies equal `manifest.policy`, executed inner
+keys/claims agree with the
 public statement, and Stage 4's deferred operands pass honestly (or fail the folded check). -/
 theorem bn254AiurEscape_false_on_honest
     {sha256 : List UInt8 → List UInt8}
@@ -198,12 +390,11 @@ theorem bn254AiurEscape_false_on_honest
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε)
+      sem batchClaim claimsBindStmt)
     (hScs : acc.provenScsBytes = vk.scsBytes)
     (hPair : acc.provenPairingBytes = vk.pairingBytes)
     (hFinalHonest : ∀ value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords,
@@ -252,34 +443,56 @@ theorem bn254AiurEscape_false_on_honest
             value₂ heap₂ innerKeyBytes innerClaimsBytes →
           Blake3.Pure.digest innerKeyBytes = manifest.rootKeyPin ∧
           innerClaimsBytes = rootClaimsBytes) :
-    ¬ Bn254AiurEscape acc gaps := by
-  rintro (hColScs | hColPair | ⟨v4, h4, fPol, w2, prevAcc, cur2, pWords, hEv4, hRel4, hColPol4⟩ |
-    ⟨v3, h3, nPol, w1, cur1, hEv3, hRel3, hColPol3⟩ | hStmtCol |
-    ⟨v4, h4, fPol, w2, prevAcc, cur2, pWords, hEv4, hRel4, hFoldEq, hCard⟩)
+    ∀ run : Bn254AiurRun acc gaps, ¬ Bn254AiurEscape run := by
+  intro run
+  rintro (hColScs | hColPair | ⟨hS, hP, hColPol4⟩ | ⟨hS, hP, hC2, hColPol3⟩ |
+    ⟨hS, hP, hC2, hC1, hStmtCol⟩ | ⟨wp, hwp, hS, hP, hC2, hC1, hK, hCl, hRootCol⟩ |
+    ⟨hS, hP, hFoldEq, hCard⟩)
   · exact hColScs.1 hScs
   · exact hColPair.1 hPair
-  · exact hColPol4.1 (congrArg PackedPolicy.encode (hFinalHonest _ _ _ _ _ _ _ hEv4 hRel4).1)
-  · exact hColPol3.1 (congrArg PackedPolicy.encode (hNarrowHonest _ _ _ _ _ hEv3 hRel3))
-  · cases stmtPolicy with
+  · exact hColPol4.1 (congrArg PackedPolicy.encode
+      (hFinalHonest _ _ _ _ _ _ _ (run.final hS hP).eval (run.final hS hP).rel).1)
+  · exact hColPol3.1 (congrArg PackedPolicy.encode
+      (hNarrowHonest _ _ _ _ _ (run.narrow hS hP hC2).eval (run.narrow hS hP hC2).rel))
+  · have hEv2 := (run.gl hS hP hC2 hC1).eval
+    have hRel2 := (run.gl hS hP hC2 hC1).rel
+    revert hStmtCol hEv2 hRel2
+    generalize (run.gl hS hP hC2 hC1).innerKeyBytes = ik
+    generalize (run.gl hS hP hC2 hC1).innerClaimsBytes = ic
+    generalize (run.gl hS hP hC2 hC1).value = v2
+    generalize (run.gl hS hP hC2 hC1).heap = h2
+    intro hStmtCol hEv2 hRel2
+    cases stmtPolicy with
     | twoLayerWrap wp =>
-      rcases hStmtCol with
-        ⟨v2, h2, ik, ic, hEv2, hRel2, hColPre | hColCl⟩ |
-        ⟨v1, h1, rk, rc, hEv1, hRel1, hColPre | hColCl⟩
+      rcases hStmtCol with hColPre | hColCl
       · obtain ⟨hk, hc⟩ := hStmtHonest.1 _ _ _ _ hEv2 hRel2
         exact hColPre.1 (by rw [hk, hc])
-      · obtain ⟨_, hc⟩ := hStmtHonest.1 _ _ _ _ hEv2 hRel2
-        exact hColCl.1 hc
-      · obtain ⟨hk, hc⟩ := hStmtHonest.2 _ _ _ _ hEv1 hRel1
-        exact hColPre.1 (by rw [hk, hc])
-      · obtain ⟨_, hc⟩ := hStmtHonest.2 _ _ _ _ hEv1 hRel1
-        exact hColCl.1 hc
+      · exact hColCl.1 (hStmtHonest.1 _ _ _ _ hEv2 hRel2).2
     | singleLayerDirect =>
-      rcases hStmtCol with ⟨v2, h2, ik, ic, hEv2, hRel2, hColPre | hColCl⟩
+      rcases hStmtCol with hColPre | hColCl
       · obtain ⟨hk, hc⟩ := hStmtHonest _ _ _ _ hEv2 hRel2
         exact hColPre.1 (by rw [hk, hc])
-      · obtain ⟨_, hc⟩ := hStmtHonest _ _ _ _ hEv2 hRel2
-        exact hColCl.1 hc
-  · rcases (hFinalHonest _ _ _ _ _ _ _ hEv4 hRel4).2 with ⟨hPrev, hCur2⟩ | hNe
+      · exact hColCl.1 (hStmtHonest _ _ _ _ hEv2 hRel2).2
+  · have hEv1 := (run.wrap wp hwp hS hP hC2 hC1 hK hCl).eval
+    have hRel1 := (run.wrap wp hwp hS hP hC2 hC1 hK hCl).rel
+    revert hRootCol hEv1 hRel1
+    generalize (run.wrap wp hwp hS hP hC2 hC1 hK hCl).keyBytes = rk
+    generalize (run.wrap wp hwp hS hP hC2 hC1 hK hCl).claimsBytes = rc
+    generalize (run.wrap wp hwp hS hP hC2 hC1 hK hCl).value = v1
+    generalize (run.wrap wp hwp hS hP hC2 hC1 hK hCl).heap = h1
+    intro hRootCol hEv1 hRel1
+    subst hwp
+    rcases hRootCol with hColPre | hColCl
+    · obtain ⟨hk, hc⟩ := hStmtHonest.2 _ _ _ _ hEv1 hRel1
+      exact hColPre.1 (by rw [hk, hc])
+    · exact hColCl.1 (hStmtHonest.2 _ _ _ _ hEv1 hRel1).2
+  · have hHon := (hFinalHonest _ _ _ _ _ _ _ (run.final hS hP).eval (run.final hS hP).rel).2
+    revert hFoldEq hCard hHon
+    generalize (run.final hS hP).w₂ = w2
+    generalize (run.final hS hP).prevAcc = prevAcc
+    generalize (run.final hS hP).cur₂ = cur2
+    intro hFoldEq hCard hHon
+    rcases hHon with ⟨hPrev, hCur2⟩ | hNe
     · have hmem : ∀ w' : BN254Fr, w' ∈ Finset.univ.filter fun w' : BN254Fr =>
           bn254DeferredVal bp vk.expectedSpec.anchors (bn254FoldStep bp w' prevAcc cur2) = 1 := by
         intro w'
@@ -301,10 +514,12 @@ and defaults to self-contained `CompressFinal::verify_v1`) and the execution-ind
 `stmtPolicy : StatementPolicy`, supporting both the deployed two-layer `WrapPolicy::statement_for` /
 `IxL3PlonkVerifier.sol` statement chain and a single-layer direct fixed-wrapper chain):
 
-Then EITHER an explicit cryptographic escape event occurred (`Bn254AiurEscape acc gaps`: a
-concrete SHA-256 collision on the SCS/pairing files, a concrete execution-indexed BLAKE3
-collision on policy/statement/claims bytes, or a Stage 4 bad folding challenge `w₂` in a set
-of cardinality `≤ 1` out of `bn254FrModulus`), OR:
+For every run `run` of the chain behind `acc` (`Bn254AiurRun`, which exists by
+`Bn254AiurRun.nonempty`), EITHER an escape event occurred on that run's values
+(`Bn254AiurEscape run`: a SHA-256 collision between the proven and pinned SCS/pairing files, a
+BLAKE3 collision between the run's policy/statement/claims bytes and the pinned or expected
+ones, or the run's Stage 4 folding challenge `w₂` in a bad set of cardinality `≤ 1` out of
+`bn254FrModulus`), OR:
 1. Export-time narrow configuration `finalCfg` / `finalHeaders` is valid (`FinalNarrowConfigValid`)
    and all stage pairing anchors match `manifest.outerPairingAnchors`;
 2. Stage 4 (`CompressFinalNarrow`) executed on `(stmtLow, stmtHigh)` with `finalPolicy = manifest.policy`,
@@ -317,7 +532,17 @@ of cardinality `≤ 1` out of `bn254FrModulus`), OR:
 4. Stage 2 (`CompressGL`) executed on `glStmtWords` (and in `twoLayerWrap` mode, Stage 1
    `CompressWrap` also executed on `rootStatementWords manifest.rootKeyPin rootClaimsBytes`); and
 5. Stage 0 (`ix_aggr`) is certified (`RootAggrCertified`) for `rootClaimsBytes` under
-   `manifest.rootKeyPin`, tying `rootStmt` directly to `rootClaimsBytes` via `claimsBindStmt`! -/
+   `manifest.rootKeyPin`, tying `rootStmt` directly to `rootClaimsBytes` via `claimsBindStmt`.
+
+**Superseded; not a soundness statement for the deployed system.** The bundle
+`Bn254AiurCompressionTcbGaps` contains fields (`outerToFinalScs`, `narrowKzgToTiling`,
+`glKzgToGroupedWide`, `wrapFriToWideGoldilocks`, `rootFriToAggr`) stating that every accepted
+proof of a stage has a witness. Those hypotheses are false for any computationally sound but not
+perfectly knowledge-sound argument, which every deployed stage argument is: such an argument has
+accepted proofs of false statements, found only by infeasible computation
+(`IxCCAiur.Compression.ChainAudit.perfectExtraction_false_of_computationally_sound`). The theorem
+is kept as a statement about the toy models of `Ix.Cert.AiurCompression.Consistency` only. The
+soundness statement of the chain is `IxCCAiur.Compression.RunChain.l3_run_chain_sound_bn254`. -/
 theorem aiur_compression_l3_bn254_sound
     {sha256 : List UInt8 → List UInt8}
     {manifest : StageManifest}
@@ -340,13 +565,13 @@ theorem aiur_compression_l3_bn254_sound
     {claimsBindStmt : List UInt8 →
       _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
         Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry → Prop}
-    {ε : ℝ}
     (acc : AiurScsOuterAccepted vk stmtLow stmtHigh)
     (gaps : Bn254AiurCompressionTcbGaps sha256 manifest stmtPolicy rootClaimsBytes
       finalCfg finalHeaders bp vk packedCodec stmtLow stmtHigh
       wrapSrc wrapEntries glSrc glEntries narrowSrc narrowEntries finalSrc finalEntries
-      sem batchClaim claimsBindStmt ε) :
-    Bn254AiurEscape acc gaps ∨
+      sem batchClaim claimsBindStmt)
+    (run : Bn254AiurRun acc gaps) :
+    Bn254AiurEscape run ∨
       (FinalNarrowConfigValid finalCfg finalHeaders ∧
        manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
        manifest.narrowKeyAnchors = manifest.outerPairingAnchors ∧
@@ -384,26 +609,27 @@ theorem aiur_compression_l3_bn254_sound
            ∃ (rootKeyBytes : List UInt8)
              (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
                Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-             (t : AcceptedAggrTree sem batchClaim rootStmt)
-             (nodeProbs : List ℝ),
+             (t : AcceptedAggrTree sem batchClaim rootStmt),
              RootAggrCertified manifest.rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-               rootStmt t nodeProbs ε) := by
+               rootStmt t) := by
   -- Step 1: Outer `ix-aiur-scs-v1` soundness
-  rcases aiur_scs_outer_sound acc with hColScs | hColPair | ⟨hSat, _, _, d0, d1, hDecOuter, hPairOuter⟩
+  rcases aiur_scs_outer_sound acc with hColScs | hColPair | ⟨_, _, _, d0, d1, hDecOuter, hPairOuter⟩
   · exact Or.inl (Or.inl hColScs)
   · exact Or.inl (Or.inr (Or.inl hColPair))
-  -- Step 2: Outer SCS → Stage 4 (`CompressFinalNarrow`) execution & 18-word output decoding
+  by_cases hScs : acc.provenScsBytes = vk.scsBytes
+  swap
+  · exact Or.inl (Or.inl ⟨hScs, acc.provenScs_pin.trans vk.scs_pin_ok.symm⟩)
+  by_cases hPair : acc.provenPairingBytes = vk.pairingBytes
+  swap
+  · exact Or.inl (Or.inr (Or.inl ⟨hPair, acc.provenPairing_pin.trans vk.pairing_pin_ok.symm⟩))
+  -- Step 2: the run's Stage 4 (`CompressFinalNarrow`) execution & 18-word output decoding
   have hCfgValid := validateFinalNarrowConfig_ok_spec gaps.finalCfg_validated
   have hChain := manifestPinned_chain_integrity gaps.manifest_pinned
-  obtain ⟨w₄, hRes₄⟩ := gaps.outerToFinalScs acc.wireAssignment acc.commitOracle hSat
-  obtain ⟨_, value₄, heap₄, hEval₄, hRep₄⟩ := w₄.eval_sound
-  rw [hRes₄] at hRep₄
-  have hVal₄ := DepthBridge.represents_field_tuple hRep₄
+  rcases hf : run.final hScs hPair with
+    ⟨value₄, heap₄, finalPolicy, w₂, prevAcc, cur₂, prevAccWords, hEval₄, hRel₄, hVal₄⟩
   have hDecVal₄ : decodeFinalSourceValue vk.expectedSpec.affineCodec value₄ = some (d0, d1) := by
     rw [hVal₄, decodeFinalSourceValue_fieldTuple, hDecOuter]
   -- Step 3: Stage 4 semantic contract, policy digest check, and deferred fold soundness
-  obtain ⟨finalPolicy, w₂, prevAcc, cur₂, prevAccWords, hRel₄⟩ :=
-    gaps.finalSemantic stmtLow stmtHigh value₄ heap₄ acc.stmtLow_lt acc.stmtHigh_lt hEval₄
   obtain ⟨hPolWf₄, hPolDig₄, _, _, hDecPrev, hDecFold₄⟩ :=
     gaps.finalExecRel_spec stmtLow stmtHigh value₄ heap₄ finalPolicy w₂ prevAcc cur₂ prevAccWords
       acc.stmtLow_lt acc.stmtHigh_lt hEval₄ hRel₄
@@ -414,37 +640,27 @@ theorem aiur_compression_l3_bn254_sound
     vector32_eq_of_list_eq (packBytes32ToU32Words_injective (by simp) (by simp) hPolWordsEq₄)
   rcases packedPolicy_digest_binds_or_collision hPolWf₄ gaps.manifest_pinned.policy_wf hPolDigEq₄ with
     hColPol₄ | hPolEq₄
-  · exact Or.inl (Or.inr (Or.inr (Or.inl ⟨value₄, heap₄, finalPolicy, w₂, prevAcc, cur₂,
-      prevAccWords, hEval₄, hRel₄, hColPol₄⟩)))
+  · exact Or.inl (Or.inr (Or.inr (Or.inl ⟨hScs, hPair, by rw [hf]; exact hColPol₄⟩)))
   have hPairEq : (d0, d1) = bn254FoldStep bp w₂ prevAcc cur₂ :=
     Option.some.inj (hDecVal₄.symm.trans hDecFold₄)
   have hFoldOne : bn254DeferredVal bp vk.expectedSpec.anchors (bn254FoldStep bp w₂ prevAcc cur₂) = 1 :=
     hPairEq ▸ hPairOuter
   rcases bn254_foldStep_sound bp vk.expectedSpec.anchors w₂ prevAcc cur₂ hFoldOne with
     ⟨hCur2One, hPrevOne⟩ | hBadW2
-  · -- Step 4: Stage 4 → Stage 3 (`CompressNarrowFixed`) execution & 4-word output decoding
+  · -- Step 4: the run's Stage 3 (`CompressNarrowFixed`) execution & 4-word output decoding
     set glStmtWords := stmtPolicy.terminalStatementWords manifest.rootKeyPin rootClaimsBytes
-    have hUnpack : unpackLimbsToU32Words stmtLow stmtHigh = glStmtWords := by
-      have hLow : stmtLow = (stmtPolicy.terminalLimbs manifest.rootKeyPin rootClaimsBytes).1 :=
-        congrArg Prod.fst gaps.public_statement_eq
-      have hHigh : stmtHigh = (stmtPolicy.terminalLimbs manifest.rootKeyPin rootClaimsBytes).2 :=
-        congrArg Prod.snd gaps.public_statement_eq
-      rw [hLow, hHigh, stmtPolicy.unpack_terminalLimbs]
     have hPolCanon : CanonicalU32Digest8 finalCfg.policyDigest :=
       ⟨hCfgValid.policyDigest_len, hCfgValid.policyDigest_u32⟩
     have hGlCanon : CanonicalU32Digest8 glStmtWords :=
       canonicalU32Digest8_terminalStatementWords stmtPolicy manifest.rootKeyPin rootClaimsBytes
-    obtain ⟨w₃, hRes₃⟩ := gaps.narrowKzgToTiling stmtLow stmtHigh value₄ heap₄ finalPolicy w₂
-      prevAcc cur₂ prevAccWords acc.stmtLow_lt acc.stmtHigh_lt hEval₄ hRel₄ hCur2One
-    obtain ⟨_, value₃, heap₃, hEval₃, hRep₃⟩ := w₃.eval_sound
-    rw [hUnpack] at hEval₃
-    rw [hRes₃] at hRep₃
-    have hVal₃ := DepthBridge.represents_field_tuple hRep₃
+    have hCur2' : bn254DeferredVal bp vk.expectedSpec.anchors (run.final hScs hPair).cur₂ = 1 := by
+      rw [hf]; exact hCur2One
+    rcases hn : run.narrow hScs hPair hCur2' with
+      ⟨value₃, heap₃, narrowPolicy, w₁, cur₁, hEval₃, hRel₃, hVal₃⟩
+    simp only [hf] at hVal₃
     have hDecVal₃ : decodeNarrowSourceValue packedCodec value₃ = some prevAcc := by
       rw [hVal₃, decodeNarrowSourceValue_fieldTuple, hDecPrev]
     -- Step 5: Stage 3 semantic contract, policy check, PROVED `prevAcc = acc₁`, and `cur₁` check
-    obtain ⟨narrowPolicy, w₁, cur₁, hRel₃⟩ :=
-      gaps.narrowSemantic finalCfg.policyDigest glStmtWords value₃ heap₃ hPolCanon hGlCanon hEval₃
     obtain ⟨hPolWf₃, hPolDig₃, _, _, hDecFold₃⟩ :=
       gaps.narrowExecRel_spec finalCfg.policyDigest glStmtWords value₃ heap₃ narrowPolicy w₁ cur₁
         hPolCanon hGlCanon hEval₃ hRel₃
@@ -455,20 +671,20 @@ theorem aiur_compression_l3_bn254_sound
       vector32_eq_of_list_eq (packBytes32ToU32Words_injective (by simp) (by simp) hPolWordsEq₃)
     rcases packedPolicy_digest_binds_or_collision hPolWf₃ gaps.manifest_pinned.policy_wf hPolDigEq₃ with
       hColPol₃ | hPolEq₃
-    · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inl ⟨value₃, heap₃, narrowPolicy, w₁, cur₁,
-        hEval₃, hRel₃, hColPol₃⟩))))
+    · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inl
+        ⟨hScs, hPair, hCur2', by rw [hn]; exact hColPol₃⟩))))
     have hPrevEqAcc1 : prevAcc = bn254FoldStep bp w₁ (0, 0) cur₁ :=
       Option.some.inj (hDecVal₃.symm.trans hDecFold₃)
     have hCur1One : bn254DeferredVal bp vk.expectedSpec.anchors cur₁ = 1 := by
       have h1 := hPrevOne
       rw [hPrevEqAcc1, bn254DeferredVal_foldStep, bn254DeferredVal_zero, one_pow, mul_one] at h1
       exact h1
-    -- Step 6: Stage 3 → Stage 2 (`CompressGL`) execution
-    obtain ⟨w₂Stage⟩ := gaps.glKzgToGroupedWide glStmtWords value₃ heap₃ narrowPolicy w₁ cur₁
-      hGlCanon hEval₃ hRel₃ hCur1One
-    obtain ⟨_, value₂, heap₂, hEval₂, _⟩ := w₂Stage.eval_sound
-    obtain ⟨innerKeyBytes, innerClaimsBytes, hRel₂⟩ :=
-      gaps.glSemantic glStmtWords value₂ heap₂ hGlCanon hEval₂
+    -- Step 6: the run's Stage 2 (`CompressGL`) execution
+    have hCur1' : bn254DeferredVal bp vk.expectedSpec.anchors
+        (run.narrow hScs hPair hCur2').cur₁ = 1 := by
+      rw [hn]; exact hCur1One
+    rcases hg : run.gl hScs hPair hCur2' hCur1' with
+      ⟨value₂, heap₂, innerKeyBytes, innerClaimsBytes, hEval₂, hRel₂⟩
     obtain ⟨hGlStmtEq, hGlAcc⟩ :=
       gaps.glExecRel_spec glStmtWords value₂ heap₂ innerKeyBytes innerClaimsBytes
         hGlCanon hEval₂ hRel₂
@@ -487,19 +703,14 @@ theorem aiur_compression_l3_bn254_sound
           ∃ (rootKeyBytes' : List UInt8)
             (rootStmt : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption Address K
               Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry)
-            (t : AcceptedAggrTree sem batchClaim rootStmt)
-            (nodeProbs : List ℝ),
+            (t : AcceptedAggrTree sem batchClaim rootStmt),
             RootAggrCertified manifest.rootKeyPin rootKeyBytes' rootClaimsBytes claimsBindStmt
-              rootStmt t nodeProbs ε := by
+              rootStmt t := by
       intro _ rootKeyBytes hRkPin hRkAcc
-      obtain ⟨rootStmt, t, nodeProbs, hBind, hLenP, hBoundP⟩ :=
-        gaps.rootFriToAggr rootKeyBytes hRkPin hRkAcc
-      obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-      have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-        rw [← hLenP]
-        exact tree_rom_error_bound nodeProbs hBoundP
-      exact ⟨rootKeyBytes, rootStmt, t, nodeProbs,
-        ⟨hRkPin, hBind, hErr, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩⟩
+      obtain ⟨rootStmt, ⟨t⟩, hBind⟩ := gaps.rootFriToAggr rootKeyBytes hRkPin hRkAcc
+      exact ⟨rootKeyBytes, rootStmt, t,
+        ⟨hRkPin, hBind,
+          _root_.Aggr.aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩⟩
     cases stmtPolicy with
     | singleLayerDirect =>
       simp only [glStmtWords, StatementPolicy.terminalStatementWords,
@@ -512,8 +723,8 @@ theorem aiur_compression_l3_bn254_sound
       have hDig := vector32_eq_of_list_eq hDigList
       rcases compressWrap_statement_binds_root_or_collision (by simp) (by simp) hDig with
         hColPre | ⟨hKeyList, hClDigList⟩
-      · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨value₂, heap₂, innerKeyBytes,
-          innerClaimsBytes, hEval₂, hRel₂, Or.inl hColPre⟩)))))
+      · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+          ⟨hScs, hPair, hCur2', hCur1', by rw [hg]; exact Or.inl hColPre⟩)))))
       · have hRkPin : Blake3.Pure.digest innerKeyBytes = manifest.rootKeyPin :=
           vector32_eq_of_list_eq hKeyList
         have hClDig : Blake3.Pure.digest innerClaimsBytes = Blake3.Pure.digest rootClaimsBytes :=
@@ -527,8 +738,8 @@ theorem aiur_compression_l3_bn254_sound
             hEval₃, hRel₃, hPolEq₃, hPrevEqAcc1, hCur1One,
             ⟨value₂, heap₂, hEval₂⟩, trivial,
             hFinish trivial innerKeyBytes hRkPin hGlAcc⟩
-        · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨value₂, heap₂, innerKeyBytes,
-            innerClaimsBytes, hEval₂, hRel₂, Or.inr ⟨hClEq, hClDig⟩⟩)))))
+        · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+            ⟨hScs, hPair, hCur2', hCur1', by rw [hg]; exact Or.inr ⟨hClEq, hClDig⟩⟩)))))
     | twoLayerWrap wp =>
       set rootWords := rootStatementWords manifest.rootKeyPin rootClaimsBytes
       simp only [glStmtWords, StatementPolicy.terminalStatementWords,
@@ -541,8 +752,8 @@ theorem aiur_compression_l3_bn254_sound
       have hOuterDig := vector32_eq_of_list_eq hOuterDigList
       rcases compressWrap_statement_binds_root_or_collision (by simp) (by simp) hOuterDig with
         hColOuterPre | ⟨hWkList, hWcDigList⟩
-      · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl (Or.inl ⟨value₂, heap₂,
-          innerKeyBytes, innerClaimsBytes, hEval₂, hRel₂, Or.inl hColOuterPre⟩))))))
+      · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+          ⟨hScs, hPair, hCur2', hCur1', by rw [hg]; exact Or.inl hColOuterPre⟩)))))
       · have hWkPin : Blake3.Pure.digest innerKeyBytes = wp.wrapKeyDigest :=
           vector32_eq_of_list_eq hWkList
         have hWcDig : Blake3.Pure.digest innerClaimsBytes =
@@ -550,13 +761,16 @@ theorem aiur_compression_l3_bn254_sound
           vector32_eq_of_list_eq hWcDigList
         by_cases hWcEq : innerClaimsBytes = wp.claimsBytes rootWords
         · rw [hWcEq] at hGlAcc
+          have hKey' : Blake3.Pure.digest (run.gl hScs hPair hCur2' hCur1').innerKeyBytes =
+              wp.wrapKeyDigest := by
+            rw [hg]; exact hWkPin
+          have hClaims' : (run.gl hScs hPair hCur2' hCur1').innerClaimsBytes =
+              wp.claimsBytes rootWords := by
+            rw [hg]; exact hWcEq
+          rcases hw : run.wrap wp rfl hScs hPair hCur2' hCur1' hKey' hClaims' with
+            ⟨value₁, heap₁, rootKeyBytes', rootClaimsBytes', hEval₁, hRel₁⟩
           have hRootCanon : CanonicalU32Digest8 rootWords :=
             canonicalU32Digest8_rootStatementWords manifest.rootKeyPin rootClaimsBytes
-          obtain ⟨w₁Stage⟩ := gaps.wrapFriToWideGoldilocks innerKeyBytes rootWords
-            hRootCanon hWkPin hGlAcc
-          obtain ⟨_, value₁, heap₁, hEval₁, _⟩ := w₁Stage.eval_sound
-          obtain ⟨rootKeyBytes', rootClaimsBytes', hRel₁⟩ :=
-            gaps.wrapSemantic rootWords value₁ heap₁ hRootCanon hEval₁
           obtain ⟨hWrapStmtEq, hRootAcc⟩ :=
             gaps.wrapExecRel_spec rootWords value₁ heap₁ rootKeyBytes' rootClaimsBytes'
               hRootCanon hEval₁ hRel₁
@@ -569,8 +783,9 @@ theorem aiur_compression_l3_bn254_sound
           have hInnerDig := vector32_eq_of_list_eq hInnerDigList
           rcases compressWrap_statement_binds_root_or_collision (by simp) (by simp) hInnerDig with
             hColInnerPre | ⟨hRkList, hRcDigList⟩
-          · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl (Or.inr ⟨value₁, heap₁,
-              rootKeyBytes', rootClaimsBytes', hEval₁, hRel₁, Or.inl hColInnerPre⟩))))))
+          · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+              ⟨wp, rfl, hScs, hPair, hCur2', hCur1', hKey', hClaims',
+                by rw [hw]; exact Or.inl hColInnerPre⟩))))))
           · have hRkPin : Blake3.Pure.digest rootKeyBytes' = manifest.rootKeyPin :=
               vector32_eq_of_list_eq hRkList
             have hRcDig : Blake3.Pure.digest rootClaimsBytes' = Blake3.Pure.digest rootClaimsBytes :=
@@ -584,12 +799,13 @@ theorem aiur_compression_l3_bn254_sound
                 hEval₃, hRel₃, hPolEq₃, hPrevEqAcc1, hCur1One,
                 ⟨value₂, heap₂, hEval₂⟩, ⟨value₁, heap₁, hEval₁⟩,
                 hFinish ⟨value₁, heap₁, hEval₁⟩ rootKeyBytes' hRkPin hRootAcc⟩
-            · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl (Or.inr ⟨value₁, heap₁,
-                rootKeyBytes', rootClaimsBytes', hEval₁, hRel₁, Or.inr ⟨hRcEq, hRcDig⟩⟩))))))
-        · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl (Or.inl ⟨value₂, heap₂,
-            innerKeyBytes, innerClaimsBytes, hEval₂, hRel₂, Or.inr ⟨hWcEq, hWcDig⟩⟩))))))
-  · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨value₄, heap₄, finalPolicy, w₂,
-      prevAcc, cur₂, prevAccWords, hEval₄, hRel₄, hBadW2⟩)))))
+            · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+                ⟨wp, rfl, hScs, hPair, hCur2', hCur1', hKey', hClaims',
+                  by rw [hw]; exact Or.inr ⟨hRcEq, hRcDig⟩⟩))))))
+        · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl
+            ⟨hScs, hPair, hCur2', hCur1', by rw [hg]; exact Or.inr ⟨hWcEq, hWcDig⟩⟩)))))
+  · exact Or.inl (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr
+      ⟨hScs, hPair, by rw [hf]; exact hBadW2⟩))))))
 
 /-! ## 4. Cross-Pipeline Statement-Binding Uniqueness (`StatementPolicy`) -/
 
@@ -742,16 +958,15 @@ theorem negControl_root_claims_bytes_bind_stmt
     {rootStmt₁ rootStmt₂ : _root_.Aggr.AggrNodeStmt Address Address Ix.DynamicLink.EvalAssumption
       Address K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
     (t₁ : AcceptedAggrTree sem batchClaim rootStmt₁)
-    (t₂ : AcceptedAggrTree sem batchClaim rootStmt₂)
-    (nodeProbs₁ nodeProbs₂ : List ℝ) (ε₁ ε₂ : ℝ) :
+    (t₂ : AcceptedAggrTree sem batchClaim rootStmt₂) :
     (¬ claimsBindStmt rootClaimsBytes rootStmt₁ →
       ¬ RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-          rootStmt₁ t₁ nodeProbs₁ ε₁) ∧
+          rootStmt₁ t₁) ∧
     ((∀ bs s₁ s₂, claimsBindStmt bs s₁ → claimsBindStmt bs s₂ → s₁ = s₂) →
       RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-        rootStmt₁ t₁ nodeProbs₁ ε₁ →
+        rootStmt₁ t₁ →
       RootAggrCertified rootKeyPin rootKeyBytes rootClaimsBytes claimsBindStmt
-        rootStmt₂ t₂ nodeProbs₂ ε₂ →
+        rootStmt₂ t₂ →
       rootStmt₁ = rootStmt₂) :=
   ⟨fun hnot hcert => hnot hcert.claims_bind_stmt,
    fun hfun h₁ h₂ => hfun rootClaimsBytes rootStmt₁ rootStmt₂ h₁.claims_bind_stmt h₂.claims_bind_stmt⟩

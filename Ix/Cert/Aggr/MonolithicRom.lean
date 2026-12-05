@@ -6,9 +6,24 @@ import Ix.Cert.Aggr.Shapes
 
 /-! # Monolithic Single-Oracle ROM Extraction for Multi-Node Aggregation (`Ix.Cert.Aggr.MonolithicRom`)
 
-Eliminates the `-log₂ M` union-bound penalty of `Ix.Cert.Aggr.tree_rom_error_bound`
-(`M * Q * ε_max`) by modeling straight-line single-oracle extraction over ONE shared
-random-oracle log `l` (no rewinding, directly within `CertiFri.Oracle.OracleComp`):
+## Scope
+
+Every forgery bound here is conditional on the hypothesis `hExtract`: on an outcome where some
+node forges and no hash bad event occurred, the shared log supports a transcript of some
+instance that starts doomed and ends not doomed. That hypothesis is the extraction argument
+itself; nothing here derives it from a verifier, from an accepted aggregation proof, or from the
+in-circuit verifier, and `NodeForges` is an arbitrary predicate. All nodes are verified against
+one oracle, which identifies the recursive circuit's hash evaluations with oracle queries
+without stating it. The `starkTensor` instance also needs `shards ≤ 2` (at most three digests per
+sponge step). The composition with neither `hExtract` nor a shard limit is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`: CertiFRI's knowledge
+bound for the root and the recursive-composition assumption for the children; see
+`docs/recursion-soundness.md`.
+
+## Content
+
+Models straight-line single-oracle extraction over ONE shared random-oracle log `l` (no
+rewinding, directly within `CertiFri.Oracle.OracleComp`), under `hExtract`:
 
 1. **Unique Instance Prefixing (`ProofInstance`, `MultiQuery`, `MultiAnswer`):**
    Every challenge query `.chal inst t m` pins a unique `(vkDigest, claims, commitments)`
@@ -22,9 +37,10 @@ random-oracle log `l` (no rewinding, directly within `CertiFri.Oracle.OracleComp
    multi-node forgery probability satisfies:
    $$\Pr[\exists k \in \mathrm{Fin}\; M,\; \text{node } k \text{ forges}] \le
      (Q + M_{\text{verif}}) \cdot \varepsilon_{\max} + \frac{c \cdot N^2}{|D|}$$
-   (with NO `M * Q` factor!).
+   (no `M * Q` factor), under `hExtract`.
 3. **Composition with 19-Shape Aggregation (`monolithic_aggrTree_rom_sound`):**
-   Upgrades `AcceptedAggrTree` soundness with the monolithic single-oracle bound.
+   Conjoins that conditional bound with the derivation invariants of `AcceptedAggrTree`; the
+   two conjuncts share no hypothesis linking `NodeForges` to the tree.
 4. **Concrete `GoldilocksExt3` (`|F| ≥ 2^191`) Classical ROM Bounds (`c = 3/2`) with
    64-Byte RFC 7693 `BLAKE2b-512` (`|D| = 2^512`) and 32-Byte `BLAKE3-256` (`|D| = 2^256`):**
    - `monolithic_goldilocksExt3_blake2b512_rate_128`: literal classical rate `≤ N / 2^128` for
@@ -45,8 +61,9 @@ random-oracle log `l` (no rewinding, directly within `CertiFri.Oracle.OracleComp
      `MultiSpongeInterpFlips` over `CertiFri.Oracle.SpongeMerkleAnswer` and `JointHit` (`c = 3/2`,
      exact parity with `CertiFriProofs.Theory.Oracle.SpongeCommitted`).
    - `monolithic_sponge_multiNode_rom_sound`, `monolithic_sponge_aggrTree_rom_sound`, and
-     `monolithic_sponge_starkTensor_rom_sound` instantiate directly on `CertiFRI`'s concrete
-     `sdoomedTensor` / `rbrSound_sdoomedTensor` without an abstract RBR gap!
+     `monolithic_sponge_starkTensor_rom_sound` instantiate the round-by-round part on
+     `CertiFRI`'s `sdoomedTensor` / `rbrSound_sdoomedTensor`; the link from a forgery to a
+     supported, non-doomed transcript remains the hypothesis `hExtract`.
 
 Zero `sorry`, zero custom `axiom`, zero `native_decide`, zero `bv_decide`,
 strictly `[propext, Classical.choice, Quot.sound]`.
@@ -211,7 +228,7 @@ oracle:
 
 Then the probability that **ANY** node `k : Fin M` forges is bounded by:
 $$(Q + M_{\text{verif}}) \cdot \varepsilon_{\max} + \frac{c \cdot ((Q : \mathbb{R}) + M_{\text{verif}})^2}{|D|}$$
-with **NO `M * Q` factor** (completely eliminating the `-log₂ M` union-bound penalty!). -/
+with no `M * Q` factor. The bound holds under `hExtract`, which is assumed, not derived. -/
 theorem monolithic_multiNode_rom_sound
     [DecidableEq Inst] [DecidableEq Msg] [∀ i, DecidableEq (Chal i)] [DecidableEq X']
     [∀ i, Fintype (Chal i)] [∀ i, Nonempty (Chal i)]
@@ -339,10 +356,12 @@ end MonolithicExtraction
 /-! ## 3. Composition with 19-Shape Aggregation (`AcceptedAggrTree`) -/
 
 /-- **Monolithic ROM Upgrade for `AcceptedAggrTree` (`monolithic_aggrTree_rom_sound`):**
-Replaces the per-node union bound `tree_rom_error_bound` (`M * Q * ε`) in `Ix.Cert.Aggr.EndToEnd`
-with the monolithic single-oracle extraction bound `(Q + M_verif) * εmax + c * N^2 / |D|`,
-while preserving full 19-shape derivation soundness (`AggrNodeHolds sem rootStmt`) and
-verified child proof witness extraction. -/
+Conjoins the conditional single-oracle bound `(Q + M_verif) * εmax + c * N^2 / |D|` of
+`monolithic_multiNode_rom_sound` (under `hExtract`) with the 19-shape derivation invariant
+(`AggrNodeHolds sem rootStmt`) of `acceptedAggrTree_refines_derivation19`. `NodeForges` is not
+related to `t`; the probabilistic composition over the child proofs of `t` is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 theorem monolithic_aggrTree_rom_sound
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
@@ -380,13 +399,10 @@ theorem monolithic_aggrTree_rom_sound
     prob (fun b l' => ∃ k : Fin t.verificationCount, NodeForges b k l') (adv.bind verifyAll) [] ≤
       ((Q + M_verif : ℕ) : ℝ) * εmax +
         c * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (Fintype.card D : ℝ) ∧
-    _root_.Aggr.AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
+    _root_.Aggr.AggrNodeHolds sem rootStmt := by
   exact ⟨monolithic_multiNode_rom_sound hsound hε h0 hc0 hashBad hHashBad adv hadv verifyAll hver
-    NodeForges hExtract, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩
+    NodeForges hExtract,
+    _root_.Aggr.aggrDerivation19_invariant (Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t)⟩
 
 /-! ## 4. Concrete `GoldilocksExt3` + RFC 7693 `BLAKE2b-512` (`c = 3 / 2`) Classical 128-Bit ROM Instantiation -/
 
@@ -419,7 +435,7 @@ For ANY `M_verif ≤ 2^20` total verifier queries and `Q ≤ 2^128` adversary qu
 `εmax ≤ (1 / 2) / 2^128`:
 $$\mathrm{monolithicRomBound}\; Q\; M_{\text{verif}}\; \varepsilon_{\max}\; (3/2)\; 2^{512} \le
   \frac{Q + M_{\text{verif}}}{2^{128}}$$
-(full 128-bit ROM security `t / ε ≥ 2^128`, with ZERO `-log₂ M` penalty!). -/
+(arithmetic on `monolithicRomBound`; as a security level it inherits `hExtract`). -/
 theorem monolithic_goldilocksExt3_blake2b512_rate_128
     (Q M_verif : ℕ) (_hM : M_verif ≤ 2 ^ 20) (hN : Q + M_verif ≤ 2 ^ 128)
     {εmax : ℝ} (hε : εmax ≤ (1 / 2 : ℝ) / (2 : ℝ) ^ 128) :
@@ -746,7 +762,7 @@ theorem Transcript.msgs_mapIdx_pair (inst : Inst) :
 /-- **Log-interpreted multi-instance flip predicate (`MultiSpongeInterpFlips`):**
 A sponge query `.chal i prev (inst, m)` pins BOTH the unique proof instance `inst` AND
 (via `prev`) at most one supported transcript `t` of `inst` in `l`, so its bad answer
-fraction is at most `ε inst i ≤ εmax` — completely eliminating the `-log₂ M` factor! -/
+fraction is at most `ε inst i ≤ εmax`, independent of the number of nodes. -/
 def MultiSpongeInterpFlips (s₀ : D) (r : Inst → ℕ)
     (doomed : Inst → ∀ i, Transcript Msg₂ Chal i → Prop)
     (interp : Log (SpongeAnswer (Msg := Inst × Msg) Chal D Y') → ℕ → Inst × Msg → Msg₂)
@@ -896,7 +912,7 @@ commitments (`spongeCommittedRow`) + incremental sponge chaining (`SpongeCommitt
 exact prefactor **`c = 3 / 2`** whenever each step absorbs `M_dig ≤ 3` digests, e.g. `M_dig = 1`
 for single-root absorption or single-shard STARKs!).
 
-Completely eliminates the `-log₂ M` union-bound penalty across all `M` nodes:
+Under `hExtract`, with no factor in the number `M` of nodes:
 $$\Pr[\exists k \in \mathrm{Fin}\; M,\; \text{node } k \text{ forges}] \le
   (Q + M_{\text{verif}}) \cdot \varepsilon_{\max} +
   \frac{3 \cdot (Q + M_{\text{verif}})^2}{2 \cdot |D|}.$$ -/
@@ -969,7 +985,10 @@ theorem monolithic_sponge_multiNode_rom_sound
 /-- **Monolithic Incremental-Sponge ROM Upgrade for `AcceptedAggrTree` (`c = 3 / 2`):**
 Composes `monolithic_sponge_multiNode_rom_sound` directly with 19-shape aggregation
 (`AcceptedAggrTree`), yielding log-interpreted `SpongeCommitted` extraction (`c = 3 / 2`)
-with zero `-log₂ M` penalty alongside `AggrNodeHolds sem rootStmt` and child verification! -/
+with zero `-log₂ M` penalty alongside `AggrNodeHolds sem rootStmt`. `NodeForges` is not related
+to `t`; the probabilistic composition over the child proofs of `t` is
+`Ix.Cert.Aggr.RecursionPcdDepth.ix_aggregation_consumer_sound_pcd_depth`, under the
+recursive-composition assumption (`docs/recursion-soundness.md`). -/
 theorem monolithic_sponge_aggrTree_rom_sound
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement Ix.DynamicLink.LinkedCircuitEntry}
@@ -1009,13 +1028,10 @@ theorem monolithic_sponge_aggrTree_rom_sound
     prob (fun b l' => ∃ k : Fin t.verificationCount, NodeForges b k l') (adv.bind verifyAll) [] ≤
       ((Q + M_verif : ℕ) : ℝ) * εmax +
         3 * ((Q + M_verif : ℕ) : ℝ) ^ 2 / (2 * (Fintype.card D : ℝ)) ∧
-    _root_.Aggr.AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
-  obtain ⟨hDeriv, hChildOk⟩ := Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t
+    _root_.Aggr.AggrNodeHolds sem rootStmt := by
   exact ⟨monolithic_sponge_multiNode_rom_sound hrMax hsound hε h0 hM3 hM hread adv hadv verifyAll
-    hver NodeForges hExtract, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩
+    hver NodeForges hExtract,
+    _root_.Aggr.aggrDerivation19_invariant (Ix.Cert.Aggr.acceptedAggrTree_refines_derivation19 t)⟩
 
 /-- **Direct `CertiFRI` STARK Instantiation (`monolithic_sponge_starkTensor_rom_sound`, `c = 3 / 2`):**
 Instantiates `monolithic_sponge_multiNode_rom_sound` DIRECTLY on `CertiFRI`'s concrete
@@ -1025,8 +1041,8 @@ from `spongeCommittedRow l'`!
 
 Whenever every node instance `inst` has `(B inst).shards ≤ 2` (in particular single-shard
 `B.shards = 1` as in `StarkShrinker` and `ix_aggr` recursive nodes), each sponge step absorbs
-at most `3` digests (`digestsOf (B inst) m`), yielding exact `c = 3 / 2` with ZERO `-log₂ M`
-factor and ZERO abstract RBR gap! -/
+at most `3` digests (`digestsOf (B inst) m`), giving `c = 3 / 2`. The round-by-round soundness
+is CertiFRI's; the link from a forgery to a supported, non-doomed transcript is `hExtract`. -/
 theorem monolithic_sponge_starkTensor_rom_sound
     {F EF D K : Type} [CertiFri.FieldOps F] [CertiFri.FieldOps EF]
     [CertiFri.TwoAdicOps F] [CertiFri.ExtensionOps F EF]

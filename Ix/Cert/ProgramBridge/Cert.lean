@@ -1,0 +1,200 @@
+import Ix.Cert.MultiStark.IxVMKey
+
+set_option autoImplicit false
+
+/-! # Certified compilations of a Goldilocks Aiur program at one entry, and their keys
+
+For a checked source `source : Generic.Source Fp` and an entry function `entry`:
+
+* `CompiledCertOf source entry id` is a compilation of `source` specialized for `[entry]`
+  (`Generic.Specialized`, `GenericArtifact`, `Physical.Prepared`, a depth configuration) with a
+  grouping plan over the depth system, certified by the two runnable checkers
+  `checkPlanCertificate` and `Physical.Prepared.checkDepthPlan`. Its fields are those of
+  `IxVM.CompiledCert`, which fixes `source := IxVM.source` and `entry := IxVM.entry` and also
+  carries artifact pins.
+* `buildExportedOf source entry groups` builds one with the exporter's grouping plan
+  (`exportSelection`, `singletonC2Profitable`, `Grouping.preparePlan`), as
+  `FormalKey.buildExported` does for IxVM, failing closed unless both checkers pass.
+* `formalKeyOfCertOf cert ex entryIdx` is the verifying key of the batch backend for
+  `cert.plan` (`keyOfPlan`), with the callable numbering of the depth bytecode of the execution
+  export `ex`, failing closed unless `entry` has number `entryIdx` and the key commits to fixed
+  traces.
+-/
+
+namespace Ix.Cert.ProgramBridge
+
+open Aiur Aiur.Circuit Aiur.Execution Aiur.Optimized Aiur.Optimized.Depth
+open Aiur.Optimized.Grouping Aiur.MultiStarkSpec
+open Ix.Cert.MultiStark (Fp)
+open Ix.Cert.MultiStark.FormalKey
+open CertiFri.P3.Wire (Key)
+
+/-- The modulus of the Goldilocks field the programs are compiled over. -/
+abbrev modulus : Nat := Aiur.Library.U32.Goldilocks.modulus
+
+/-- **A certified compilation of `source` at `[entry]`**: the specialization, the optimized
+artifact, its physical deduplication, a depth configuration with the measures of its depth
+pass, and a grouping plan of the depth system, both checkers accepting. -/
+structure CompiledCertOf (source : Generic.Source Fp) (entry : String)
+    (id : String → Except String Nat) where
+  specialized : Generic.Specialized source [entry]
+  compiled : Optimized.GenericArtifact specialized
+  prepared : Physical.Prepared compiled.artifact
+  cfg : Depth.Config
+  measures : Depth.Structural.Plan
+  singles : List (Chip Fp)
+  groups : List (Grouping.Packed Fp id)
+  planCertChecked :
+    checkPlanCertificate (Depth.system cfg prepared.system) singles groups = true
+  depthPlanChecked :
+    prepared.checkDepthPlan compiled.inlined.program cfg measures
+      (⟨singles, groups, checkPlanCertificate_sound planCertChecked⟩ :
+        Grouping.Plan (Depth.system cfg prepared.system) id) = true
+
+namespace CompiledCertOf
+
+variable {source : Generic.Source Fp} {entry : String} {id : String → Except String Nat}
+
+/-- The certified grouped plan over `Depth.system cert.cfg cert.prepared.system`. -/
+def plan (cert : CompiledCertOf source entry id) :
+    Grouping.Plan (Depth.system cert.cfg cert.prepared.system) id :=
+  ⟨cert.singles, cert.groups, checkPlanCertificate_sound cert.planCertChecked⟩
+
+/-- The depth certificate, the gap-word bound and well-formed activation, from
+`checkDepthPlan_sound`. -/
+theorem safety (cert : CompiledCertOf source entry id) :
+    Physical.Prepared.DepthCertified cert.compiled cert.prepared cert.cfg ∧
+      cert.cfg.bits ≤ 24 ∧ cert.plan.WellFormedActivation :=
+  Physical.Prepared.checkDepthPlan_sound cert.depthPlanChecked
+
+theorem depthCertified (cert : CompiledCertOf source entry id) :
+    Physical.Prepared.DepthCertified cert.compiled cert.prepared cert.cfg :=
+  cert.safety.1
+
+theorem bitsLe24 (cert : CompiledCertOf source entry id) : cert.cfg.bits ≤ 24 :=
+  cert.safety.2.1
+
+theorem wellFormedActivation (cert : CompiledCertOf source entry id) :
+    cert.plan.WellFormedActivation :=
+  cert.safety.2.2
+
+end CompiledCertOf
+
+/-- Construct the depth and grouping certificate using the bytecode from an execution export. -/
+def buildFromExport (source : Generic.Source Fp) (entry : String)
+    (groups : List (String × List String)) (exported : Execution.Export Fp) :
+    Except String (Σ id : String → Except String Nat, CompiledCertOf source entry id) := do
+  let specialized ← Generic.specialize source [entry]
+  let compiled ← specialized.compileOptimized {}
+  let prepared ← Physical.prepare compiled.artifact
+  let (cfg, measures) ← Trace.depthConfig modulus compiled.inlined.program prepared
+  let bytecode := Trace.depthBytecode cfg exported.bytecode
+  let system := Depth.system cfg prepared.system
+  let id : String → Except String Nat := buildIdOf bytecode
+  let selected := exportSelection system prepared.representative compiled.artifact.entries groups
+  let packedOpt ← selected.mapM fun (name, chips) => do
+    let res ← Grouping.compile name id chips (maxDegree := compiled.artifact.config.maxDegree)
+    match chips, res with
+    | [c], res =>
+      if singletonC2Profitable c res.layout then
+        return some (⟨[c], res⟩ : Grouping.Packed Fp id)
+      else
+        return none
+    | cs, res => return some (⟨cs, res⟩ : Grouping.Packed Fp id)
+  let plan ← Grouping.preparePlan system id (packedOpt.filterMap fun p => p)
+  if hPlan : checkPlanCertificate system plan.singles plan.groups = true then
+    if hDepth : prepared.checkDepthPlan compiled.inlined.program cfg measures
+        (⟨plan.singles, plan.groups, checkPlanCertificate_sound hPlan⟩ :
+          Grouping.Plan system id) = true then
+      return ⟨id, {
+        specialized, compiled, prepared, cfg, measures
+        singles := plan.singles
+        groups := plan.groups
+        planCertChecked := hPlan
+        depthPlanChecked := hDepth }⟩
+    else
+      throw "buildExportedOf: Physical.Prepared.checkDepthPlan failed"
+  else
+    throw "buildExportedOf: checkPlanCertificate failed"
+
+/-- **A certificate of `source` at `entry` with the exporter's grouping plan**: the groups
+`exportSelection` chooses, each compiled with the artifact's degree bound, one-chip groups kept
+only when `singletonC2Profitable`, the remaining chips single. Fails closed unless
+`checkPlanCertificate` and `Physical.Prepared.checkDepthPlan` pass. -/
+def buildExportedOf (source : Generic.Source Fp) (entry : String)
+    (groups : List (String × List String)) :
+    Except String (Σ id : String → Except String Nat, CompiledCertOf source entry id) := do
+  let exported ← source.exportExecution [entry]
+  buildFromExport source entry groups exported
+
+/-- The bytecode a certificate numbers callables by: the depth bytecode of the execution
+export `ex`. -/
+def certBytecodeOf {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Execution.Export Fp) : Bytecode Fp :=
+  Trace.depthBytecode cert.cfg ex.bytecode
+
+/-- **The verifying key of a compiled certificate**, failing closed unless `entry` has callable
+number `entryIdx`, `keyOfPlan` succeeds, and the key commits to fixed traces. -/
+def formalKeyOfCertOf {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Execution.Export Fp) (entryIdx : Nat) : Except String Key :=
+  let bc := certBytecodeOf cert ex
+  if callableIndexOf bc entry = entryIdx then
+    match keyOfPlan bc (callableIndexOf bc) cert.plan with
+    | .ok key =>
+      if key.preprocessedCommit.isSome then .ok key
+      else .error "the key commits to no fixed traces"
+    | .error e => .error e
+  else .error s!"{entry} is not callable {entryIdx}"
+
+/-- What `formalKeyOfCertOf` checks: the entry number, the key `keyOfPlan` computes, and its
+commitment to fixed traces. -/
+theorem formalKeyOfCertOf_ok {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    {ex : Execution.Export Fp} {entryIdx : Nat} {key : Key}
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key) :
+    callableIndexOf (certBytecodeOf cert ex) entry = entryIdx ∧
+      keyOfPlan (certBytecodeOf cert ex) (callableIndexOf (certBytecodeOf cert ex)) cert.plan =
+        .ok key ∧
+      key.preprocessedCommit.isSome = true := by
+  unfold formalKeyOfCertOf at hk
+  dsimp only at hk
+  split at hk
+  · rename_i hentry
+    split at hk
+    · rename_i k hkp
+      split at hk
+      · rename_i hc
+        cases hk
+        exact ⟨hentry, hkp, hc⟩
+      · cases hk
+    · cases hk
+  · cases hk
+
+/-- The circuit inputs `formalKeyOfCertOf` keys (`planInputs`). -/
+def certInputsOf {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Execution.Export Fp) : Except String (List (CircuitInput Fp)) :=
+  let bc := certBytecodeOf cert ex
+  planInputs bc (callableIndexOf bc) cert.plan
+
+/-- The callable numbering of a certificate built by `buildExportedOf` is `buildIdOf` of the
+depth bytecode of the execution export. -/
+theorem buildExportedOf_id {source : Generic.Source Fp} {entry : String}
+    {groups : List (String × List String)}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    (h : buildExportedOf source entry groups = .ok ⟨id, cert⟩) :
+    ∃ ex, source.exportExecution [entry] = .ok ex ∧ id = buildIdOf (certBytecodeOf cert ex) := by
+  unfold buildExportedOf at h
+  simp only [bind, Except.bind] at h
+  split at h
+  · cases h
+  rename_i ex hex
+  refine ⟨ex, hex, ?_⟩
+  unfold buildFromExport at h
+  simp only [bind, Except.bind] at h
+  repeat (split at h <;> (try (cases h; done)))
+  all_goals (cases h; rfl)
+
+end Ix.Cert.ProgramBridge

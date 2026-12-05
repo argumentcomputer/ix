@@ -48,7 +48,18 @@ leanOptions = { warningAsError = true }
 name = "IxCCAiurCompression"
 srcDir = ".."
 roots = ["IxCCAiur.Compression"]
-globs = ["IxCCAiur.Compression.+"]
+# Every module of `IxCCAiur/Compression/` except `Refine/`, whose refinement proofs of the
+# deployed MultiStark programs are the library `IxCCAiurRefine` below, built on request.
+globs = ["IxCCAiur.Compression.AggrRangeEntry", "IxCCAiur.Compression.AggrRangeEntrySound", "IxCCAiur.Compression.AggrWrapEntry", "IxCCAiur.Compression.AggrWrapEntrySound", "IxCCAiur.Compression.AggregatePure", "IxCCAiur.Compression.AggrEnvelope", "IxCCAiur.Compression.AggrEnvelopeSound", "IxCCAiur.Compression.AggregateSpec", "IxCCAiur.Compression.ChainAudit", "IxCCAiur.Compression.ChainModels", "IxCCAiur.Compression.CompressWrapPure", "IxCCAiur.Compression.CompressWrapSpec", "IxCCAiur.Compression.EndToEndChain", "IxCCAiur.Compression.Groth16X86", "IxCCAiur.Compression.KzgPackedPure", "IxCCAiur.Compression.KzgPairingSpec", "IxCCAiur.Compression.KzgWire", "IxCCAiur.Compression.PairingBilinear", "IxCCAiur.Compression.PairingPure", "IxCCAiur.Compression.PipelineAudit", "IxCCAiur.Compression.PipelineClosureManifest", "IxCCAiur.Compression.PipelineConsumer", "IxCCAiur.Compression.PlonkTranscript", "IxCCAiur.Compression.PlonkVerifier", "IxCCAiur.Compression.PlonkVerifierNative", "IxCCAiur.Compression.PlonkVerifierNativeTest", "IxCCAiur.Compression.PlonkVerifierPairing", "IxCCAiur.Compression.PlonkVerifierTest", "IxCCAiur.Compression.RecursionEntryPure", "IxCCAiur.Compression.VerifierEntries", "IxCCAiur.Compression.RowBudgetSpec", "IxCCAiur.Compression.RunChainBls", "IxCCAiur.Compression.RunChainChildren", "IxCCAiur.Compression.RunChain", "IxCCAiur.Compression.Sha256Pure", "IxCCAiur.Compression.ShplonkAgm", "IxCCAiur.Compression.ShplonkStageKs", "IxCCAiur.Compression.ShplonkTerms", "IxCCAiur.Compression.StarkWire", "IxCCAiur.Compression.TerminalChain", "IxCCAiur.Compression.WireBridgeAudit", "IxCCAiur.Compression.WireBridge", "IxCCAiur.Compression.WireBridge.+"]
+leanOptions = { warningAsError = true }
+
+# The refinement of the deployed MultiStark Aiur programs to the pure mirror
+# (`docs/recursion-soundness.md` §7). Not a default target: build it with
+# `lake -d IxCCAiur build IxCCAiurRefine` or by module.
+[[lean_lib]]
+name = "IxCCAiurRefine"
+srcDir = ".."
+globs = ["IxCCAiur.Compression.Refine.+"]
 leanOptions = { warningAsError = true }
 
 [[lean_lib]]

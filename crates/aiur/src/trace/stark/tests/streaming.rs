@@ -303,30 +303,34 @@ fn streamed_supplier_rejects_a_changed_second_round() {
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
   let backend = host_lookups(&plan);
   let record = program.execute("root", vec![3]).unwrap();
-  let mut calls = 0;
-  let result = backend.prove_streamed_stage_1(
-    "root",
-    &[3],
-    &record.output,
-    StreamPlan {
-      shards: 2,
-      memory_intervals: backend.record_shape(&record).unwrap().memory_intervals,
-      retention: Retention::Regenerate,
-    },
-    |_| {
-      calls += 1;
-      let mut traces = backend.generate_stage_1(&record, "root", &[3])?;
-      // Round one supplies shards one and zero; under stage-1 pinning, shard
-      // one is supplied for pinning (call 3) and then regenerated to prove
-      // (call 4). Tampering the proving regeneration must fail the header check.
-      let prove_call = if backend.system.config.stage_1_pinning() { 4 } else { 3 };
-      if calls == prove_call {
-        traces[0].values[0] += Val::ONE;
-      }
-      Ok(traces)
-    },
-  );
-  assert!(result.err().unwrap().contains("changed between rounds"));
+  // Round one supplies shards one and zero; shard one is supplied again to
+  // evaluate it at `z₀` (call 3) and to prove it (call 4).
+  for (changed, error) in [(3, "z0"), (4, "changed between rounds")] {
+    let mut calls = 0;
+    let result = backend.prove_streamed_stage_1(
+      "root",
+      &[3],
+      &record.output,
+      StreamPlan {
+        shards: 2,
+        memory_intervals: backend
+          .record_shape(&record)
+          .unwrap()
+          .memory_intervals,
+        retention: Retention::Regenerate,
+      },
+      |_| {
+        calls += 1;
+        let mut traces = backend.generate_stage_1(&record, "root", &[3])?;
+        if calls == changed {
+          traces[0].values[0] += Val::ONE;
+        }
+        Ok(traces)
+      },
+    );
+    let message = result.err().unwrap();
+    assert!(message.contains(error), "call {changed}: {message}");
+  }
 }
 
 #[test]
@@ -1502,4 +1506,97 @@ fn host_trace_cache_enforces_budget_and_roundtrips() {
   let disabled = HostTraceCache::new(2, 0);
   assert!(!disabled.insert(0, vec![Some(m1)]));
   assert!(disabled.take(0).is_none());
+}
+
+/// `backend`'s system and key without stage-1 pinning: the same circuits and
+/// fixed tables under the unpinned configuration of its parameters.
+fn unpinned<'p, 'a>(
+  backend: &Backend<'p, 'a, PrimeField>,
+) -> Backend<'p, 'a, PrimeField> {
+  let mut prover = backend.to_prover_on_device(None).unwrap();
+  let System {
+    circuits,
+    preprocessed_commit,
+    preprocessed_indices,
+    vk_digest,
+    ..
+  } = prover.system;
+  prover.system = System {
+    config: prover.parameters.config(None, false),
+    circuits,
+    preprocessed_commit,
+    preprocessed_indices,
+    vk_digest,
+  };
+  prover
+}
+
+#[test]
+fn pinned_batches_bind_their_values_at_z0() {
+  use multi_stark::p3_field::PrimeCharacteristicRing as _;
+  let (program, artifact) = grouped();
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let backend = host_lookups(&plan);
+  assert!(backend.system.config.stage_1_pinning());
+  assert!(backend.row_budget().is_some());
+  let record = program.execute("Grouped::run", vec![3]).unwrap();
+  let output = record.output.clone();
+  let layout = backend.uniform_layout(&record, 1).unwrap();
+  assert!(layout.shards.len() > 1);
+  let prove = |backend: &Backend<'_, '_, PrimeField>, layout: &BatchLayout| {
+    backend.prove_incremental(
+      &record,
+      "Grouped::run",
+      &[3],
+      &output,
+      layout,
+      Retention::Retain,
+    )
+  };
+  let proof = prove(&backend, &layout).unwrap();
+  assert_eq!(proof.pinned.len(), proof.proofs.len());
+  let bytes = proof.to_bytes().unwrap();
+  let proof = BatchProof::from_bytes(&bytes).unwrap();
+  assert_eq!(proof.to_bytes().unwrap(), bytes);
+  backend.verify_batch("Grouped::run", &[3], &output, &proof).unwrap();
+
+  let key_bytes = backend.verifying_key_bytes().unwrap();
+  let key = VerifyingKey::from_bytes_below_floor(&key_bytes).unwrap();
+  assert!(key.system().config.stage_1_pinning());
+  assert_eq!(key.system().config.batch_row_budget(), backend.row_budget());
+  let claims = [backend.claim("Grouped::run", &[3], &output).unwrap()];
+  key.verify(&claims, &proof).unwrap();
+
+  let mut changed = proof.clone();
+  changed.pinned[1][0][0] += ExtVal3::ONE;
+  assert!(backend.verify_batch("Grouped::run", &[3], &output, &changed).is_err());
+  assert!(key.verify(&claims, &changed).is_err());
+
+  let mut stripped = proof.clone();
+  stripped.pinned.clear();
+  assert!(backend.verify_batch("Grouped::run", &[3], &output, &stripped).is_err());
+  assert!(key.verify(&claims, &stripped).is_err());
+
+  // The flag follows the seven parameters after the version header and the
+  // key digest; a key with it cleared seeds another transcript and expects
+  // no values at `z₀`.
+  let mut cleared = key_bytes.clone();
+  let flag = 38 + 2 * 7;
+  assert_eq!(cleared[flag..flag + 2], [1, 0]);
+  cleared[flag] = 0;
+  let unpinned_key = VerifyingKey::from_bytes_below_floor(&cleared).unwrap();
+  assert!(unpinned_key.verify(&claims, &proof).is_err());
+  assert!(unpinned_key.verify(&claims, &stripped).is_err());
+
+  // Under the unpinned key of the same circuits a batch of one shard is
+  // accepted, one of several shards is not.
+  let plain = unpinned(&backend);
+  assert_eq!(plain.verifying_key_bytes().unwrap(), cleared);
+  let one = backend.uniform_layout(&record, 1 << 20).unwrap();
+  assert_eq!(one.shards.len(), 1);
+  let single = prove(&plain, &one).unwrap();
+  assert!(single.pinned.is_empty());
+  unpinned_key.verify(&claims, &single).unwrap();
+  let error = prove(&plain, &layout).err().unwrap();
+  assert!(error.contains("without stage-1 pinning"), "{error}");
 }

@@ -3691,9 +3691,6 @@ theorem aggregated_root_sharded_checkEnv_model_unconditional (W : Type u) [Ix.Ke
         (∀ x y, S x → sem.Dep x y → S y) ∧
         (∀ x, S x ↔ x ∈ ShardClaimEntry.allSeeds entries) ∧
         t.dynamicLinkDischarges = 0 ∧
-        (t.HasTreeCollision ∨
-          ∀ vp ∈ t.childProofs, ∃ proofBytes,
-            Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
         (V.HashedCollision (ShardClaimEntry.allBytes entries ++ bytesB :: committedFootprint)
             (shardCalls.flatten ++ callsB) ∨
           ComposedWith.{u}

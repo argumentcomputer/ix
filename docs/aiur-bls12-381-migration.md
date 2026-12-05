@@ -2,7 +2,7 @@
 
 ## 1. Overview
 
-Endpoint 2 (`--bls12-381`, ~126–128-bit classical / 0-bit post-quantum
+Endpoint 2 (`--bls12-381`, ~113-bit classical (Cheon on the Filecoin setup; field sieve about 126 bits) / 0-bit post-quantum
 security, EIP-2537 PLONK verifier, Filecoin `challenge_19` SRS) uses the same
 narrow/tall stage architecture as the BN254 endpoint, with every stage relation
 written in Lean and compiled to Aiur. The stage programs exist and are

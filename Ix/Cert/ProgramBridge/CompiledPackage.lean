@@ -1,0 +1,251 @@
+import Ix.Cert.ProgramBridge.RootFacts
+import Ix.Cert.MultiStark.ConsumerKeyCheck
+import Aiur.Artifact
+import Blake3.Pure
+
+set_option autoImplicit false
+
+/-! # Serialized `.ixa` Package and Pinned-Key Binding for Compiled IxVM
+
+Binds a serialized `.ixa` program package (`packageBytes`), its verifying key (`vkBytes`),
+and its fixed-table source (`sourceBytes`) to a certified `ProgramBridge.CompiledCertOf` over
+a prepared `Aiur.Generic.Source Fp` for the single-digest (`[Field; 8]`, claim length `10`)
+compiled IxVM entry ABI:
+
+* `tuplePubOfDigest8`, `digest8Value`, and `ProgramLink.toDigest8` transport a `TuplePub [8]`
+  `ProgramLink` onto `Ix.Cert.IxVMBridge.Digest8`, matching `IxVM.Refinement.digestValue`
+  (`fun d => [.tuple (List.ofFn fun i => .field (d i))]`) definitionally.
+* `encodeCompiledIxVMPackage` / `checkCompiledIxVMPackageBytes` reconstructs the canonical
+  `.ixa` artifact via `Aiur.Artifact.package` from `(cert, ex)` after checking depth metadata,
+  callable IDs, and narrow trace export, and verifies byte-for-byte equality with `packageBytes`.
+* `checkCompiledIxVMKeyPin` checks exact `.ixa` package encoding, pure-Lean BLAKE3 digest pins
+  for both `packageBytes` and `vkBytes`, `FixedTables.Source.ofBytes` agreement with
+  `FormalKey.fixedSourceOf` of the certificate's depth bytecode, and
+  `ConsumerKeyCheck.consumerKeyCheck ConsumerKeyCheck.ixvmClaimLength` (claim length `10`).
+* `compiledIxVMLink_of_checks` instantiates `ProgramBridge.programLink_unit_of_checks` at
+  `widths = [8]` and delivers `IxVMKeyPinFacts` together with a `ProgramLink` over `Digest8`
+  with `L.result = .tuple []`, `keyChecksPinnedImported = true`, and
+  `preprocessedCommit = some #[fixedRoot sys T]`.
+-/
+
+namespace Ix.Cert.ProgramBridge
+
+open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
+open CertiFri CertiFri.P3 CertiFri.P3.Wire
+open Ix.Cert.MultiStark
+open Ix.Cert.MultiStark.FormalKey (fixedSourceOf)
+open Ix.Cert.IxVMBridge (Digest8 callableIndexFast)
+
+/-! ## `Digest8` ↔ `TuplePub [8]` Transport -/
+
+/-- Embed an 8-word Goldilocks digest as a `TuplePub [8]` public input. -/
+def tuplePubOfDigest8 (d : Digest8) : TuplePub [8] :=
+  ⟨[List.ofFn d], by simp⟩
+
+/-- The source value of a `[Field; 8]` digest argument, definitionally equal to
+`IxVM.Refinement.digestValue`. -/
+def digest8Value (d : Digest8) : SourceValue Fp :=
+  .tuple (List.ofFn fun i => .field (d i))
+
+theorem tupleArgs_tuplePubOfDigest8 (d : Digest8) :
+    tupleArgs (tuplePubOfDigest8 d) = [digest8Value d] := by
+  simp [tupleArgs, tuplePubOfDigest8, digest8Value]
+
+theorem tupleWords_tuplePubOfDigest8 (d : Digest8) :
+    tupleWords (tuplePubOfDigest8 d) = List.ofFn d := by
+  simp [tupleWords, tuplePubOfDigest8]
+
+/-- Pull back a `ProgramLink` over `TuplePub [8]` to `Digest8` using `[digest8Value d]`. -/
+def ProgramLink.toDigest8 {source : Generic.Source Fp} {entry : String}
+    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {T : CertiFri.Exec.Stark.FixedTrace Goldilocks} {idx : ℕ}
+    (L : ProgramLink source entry key sys T idx
+      (tupleArgs (widths := [8])) (tupleWords (widths := [8]))) :
+    ProgramLink source entry key sys T idx (fun d => [digest8Value d]) (fun d => List.ofFn d) where
+  id := L.id
+  cert := L.cert
+  callableId := L.callableId
+  idOk := L.idOk
+  fixedMaps := L.fixedMaps
+  romWidths := L.romWidths
+  names := L.names
+  romNodup := L.romNodup
+  romWidthsLt := L.romWidthsLt
+  memWidth := L.memWidth
+  enables := L.enables
+  keyRom := L.keyRom
+  sem := L.sem
+  fixedSem := L.fixedSem
+  romLanes := L.romLanes
+  rootOf d := L.rootOf (tuplePubOfDigest8 d)
+  wiresOf d := L.wiresOf (tuplePubOfDigest8 d)
+  output := L.output
+  result := L.result
+  signed d := L.signed (tuplePubOfDigest8 d)
+  rooted d := L.rooted (tuplePubOfDigest8 d)
+  outside d := L.outside (tuplePubOfDigest8 d)
+  arguments d := by
+    rw [← tupleArgs_tuplePubOfDigest8]
+    exact L.arguments (tuplePubOfDigest8 d)
+  decoded := L.decoded
+  rootEncode d := by
+    rw [← tupleWords_tuplePubOfDigest8]
+    exact L.rootEncode (tuplePubOfDigest8 d)
+  shaped d := L.shaped (tuplePubOfDigest8 d)
+  ctxEmpty d := L.ctxEmpty (tuplePubOfDigest8 d)
+
+/-! ## Serialized `.ixa` Package & Pinned-Key Checks -/
+
+/-- Reconstruct the canonical serialized `.ixa` program package bytes from a `CompiledCertOf` and
+its execution export, checking depth metadata and callable ID agreement. -/
+def encodeCompiledIxVMPackage {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Aiur.Execution.Export Fp) : Except String ByteArray := do
+  let code := cert.compiled.inlined.program
+  let modulus := Aiur.Library.U32.Goldilocks.modulus
+  let (derived, structural, bytecode) ←
+    Aiur.Trace.exportBytecode modulus code cert.compiled.artifact cert.prepared ex
+  unless derived == cert.cfg && structural == cert.measures do
+    throw "compiled IxVM package depth metadata differs"
+  let names := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  unless names.zipIdx.all (fun (nm, pos) => id nm == .ok pos) do
+    throw "compiled IxVM package callable IDs differ"
+  let trace ← Aiur.Trace.exportSelectedTrace .narrow modulus ZMod.val code cert.compiled.artifact
+    cert.prepared ex.bytecode cert.cfg cert.measures bytecode cert.plan
+  Aiur.Artifact.package { ex with bytecode } modulus ZMod.val (some trace)
+
+/-- Byte-for-byte check that `packageBytes` equals the canonical serialized `.ixa` package of
+`(cert, ex)`. -/
+def checkCompiledIxVMPackageBytes {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Aiur.Execution.Export Fp) (packageBytes : ByteArray) : Bool :=
+  match encodeCompiledIxVMPackage cert ex with
+  | .ok expected => expected.data == packageBytes.data
+  | .error _ => false
+
+theorem checkCompiledIxVMPackageBytes_iff {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Aiur.Execution.Export Fp) (packageBytes : ByteArray) :
+    checkCompiledIxVMPackageBytes cert ex packageBytes = true ↔
+      encodeCompiledIxVMPackage cert ex = .ok packageBytes := by
+  unfold checkCompiledIxVMPackageBytes
+  cases h : encodeCompiledIxVMPackage cert ex with
+  | error _ => simp
+  | ok expected => cases expected; cases packageBytes; simp
+
+private def ixvmSourceEqB (a b : FixedTables.Source) : Bool :=
+  a.tables == b.tables && a.maps == b.maps
+
+private theorem ixvmSourceEqB_iff (a b : FixedTables.Source) :
+    ixvmSourceEqB a b = true ↔ a = b := by
+  cases a; cases b
+  simp [ixvmSourceEqB]
+
+private theorem byteArray_eq_of_data_eq {a b : ByteArray} (h : a.data = b.data) : a = b := by
+  cases a; cases b; cases h; rfl
+
+/-- Decidable check binding a compiled IxVM `.ixa` package, its verifying key, and its
+fixed-table source to `(cert, ex)`, pinned pure-Lean BLAKE3 digests for both `.ixa` and verifying
+key, and `consumerKeyCheck` at `ixvmClaimLength = 10`. -/
+def checkCompiledIxVMKeyPin {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Aiur.Execution.Export Fp)
+    (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) : Bool :=
+  checkCompiledIxVMPackageBytes cert ex packageBytes &&
+  ((Blake3.Pure.hash packageBytes).val.data == pinnedPkgDigest.data) &&
+  ((Blake3.Pure.hash vkBytes).val.data == pinnedVkDigest.data) &&
+  (match FixedTables.Source.ofBytes sourceBytes with
+   | some src => ixvmSourceEqB src (fixedSourceOf ZMod.val (certBytecodeOf cert ex))
+   | none => false) &&
+  ConsumerKeyCheck.consumerKeyCheck ConsumerKeyCheck.ixvmClaimLength vkBytes sourceBytes
+
+/-- Unpacked guarantees of `checkCompiledIxVMKeyPin`. -/
+structure IxVMKeyPinFacts {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} (cert : CompiledCertOf source entry id)
+    (ex : Aiur.Execution.Export Fp)
+    (packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray) : Prop where
+  packageEncoded : encodeCompiledIxVMPackage cert ex = .ok packageBytes
+  pkgDigestEq : (Blake3.Pure.hash packageBytes).val = pinnedPkgDigest
+  vkDigestEq : (Blake3.Pure.hash vkBytes).val = pinnedVkDigest
+  sourceDecoded : FixedTables.Source.ofBytes sourceBytes =
+    some (fixedSourceOf ZMod.val (certBytecodeOf cert ex))
+  consumerChecked : ConsumerKeyCheck.consumerKeyCheck
+    ConsumerKeyCheck.ixvmClaimLength vkBytes sourceBytes = true
+
+theorem checkCompiledIxVMKeyPin_spec {source : Generic.Source Fp} {entry : String}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    {ex : Aiur.Execution.Export Fp}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (h : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest := by
+  unfold checkCompiledIxVMKeyPin at h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨⟨⟨⟨hpkg, hdp⟩, hdv⟩, hsrc⟩, hcons⟩ := h
+  have hsrcEq : FixedTables.Source.ofBytes sourceBytes =
+      some (fixedSourceOf ZMod.val (certBytecodeOf cert ex)) := by
+    cases hs : FixedTables.Source.ofBytes sourceBytes with
+    | none => simp [hs] at hsrc
+    | some src =>
+      simp only [hs, ixvmSourceEqB_iff] at hsrc
+      rw [hsrc]
+  exact ⟨(checkCompiledIxVMPackageBytes_iff cert ex packageBytes).mp hpkg,
+    byteArray_eq_of_data_eq hdp, byteArray_eq_of_data_eq hdv, hsrcEq, hcons⟩
+
+/-- **Compiled IxVM Package & Key-Pin to `ProgramLink` Theorem**:
+from runnable compilation, root, package-pin, and consumer key checks over a prepared
+`source : Generic.Source Fp` (such as `prepared.environment.source`), establishes:
+- exact `.ixa` serialization and pure-Lean BLAKE3 digest pins for both `.ixa` and verifying key;
+- fixed-table source parity with `fixedSourceOf` of the certificate's depth bytecode;
+- consumer claim-length check (`10 ≤ max 3 (maxLookupLen key)`);
+- CertiFRI imported pinned key check `keyChecksPinnedImported` on the fixed trace `T`;
+- `key.preprocessedCommit = some #[fixedRoot sys T]`;
+- a `ProgramLink` over `Digest8` (with argument encoding `[digest8Value d]`) and unit result
+  `L.result = .tuple []`, ready to plug directly into
+  `Ix.Cert.IxVMBridge.compiled_ixvm_two_run_soundness_bounded`. -/
+theorem compiledIxVMLink_of_checks
+    {source : Generic.Source Fp} {entry : String} {groups : List (String × List String)}
+    {id : String → Except String Nat} {cert : CompiledCertOf source entry id}
+    {ex : Aiur.Execution.Export Fp} {entryIdx : Nat}
+    {key : Key} {sys : CertiFri.Stark.System Goldilocks Digest}
+    {packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest : ByteArray}
+    (hb : buildExportedOf source entry groups = .ok ⟨id, cert⟩)
+    (hex : source.exportExecution [entry] = .ok ex)
+    (hk : formalKeyOfCertOf cert ex entryIdx = .ok key)
+    (hsys : key.toPinnedSystem = some sys)
+    (hdec : decodeKey vkBytes = some key)
+    (hfixed : Pinned.noFixedOk key = false)
+    (hroot : rootChecksOfB cert [8] (callableIndexFast (certBytecodeOf cert ex)) entryIdx = true)
+    (hpin : checkCompiledIxVMKeyPin cert ex packageBytes vkBytes sourceBytes
+      pinnedPkgDigest pinnedVkDigest = true) :
+    let T := FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables
+    IxVMKeyPinFacts cert ex packageBytes vkBytes sourceBytes pinnedPkgDigest pinnedVkDigest ∧
+    ConsumerKeyCheck.ixvmClaimLength ≤ max 3 (Pinned.maxLookupLen key) ∧
+    (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes T false true = true ∧
+    key.preprocessedCommit = some #[CertiFri.P3.FixedKeygen.fixedRoot sys T] ∧
+    ∃ L : ProgramLink source entry key sys T entryIdx (fun d => [digest8Value d]) (fun d => List.ofFn d),
+      L.result = .tuple [] := by
+  have hfacts := checkCompiledIxVMKeyPin_spec hpin
+  obtain ⟨hprogKey, key', hdec', hclaimLen⟩ :=
+    ConsumerKeyCheck.consumerKeyCheck_spec hfacts.consumerChecked
+  have hkeyEq : key' = key := Option.some.inj (hdec'.symm.trans hdec)
+  subst key'
+  obtain ⟨key'', hdec'', hbranch⟩ := FixedTables.programKeyCheck_spec hprogKey
+  have hkeyEq2 : key'' = key := Option.some.inj (hdec''.symm.trans hdec)
+  subst key''
+  have himported :
+      (Pinned.aiurProfile key).keyChecksPinnedImported .binary vkBytes
+        (FixedTables.fixedTrace sys (fixedSourceOf ZMod.val (certBytecodeOf cert ex)).fixedTables)
+        false true = true := by
+    rcases hbranch with ⟨hnf, _⟩ | ⟨_, sys', src', hsrc', hsys', himp⟩
+    · rw [hfixed] at hnf; cases hnf
+    · have hsysEq : sys' = sys := Option.some.inj (hsys'.symm.trans hsys)
+      subst hsysEq
+      have hsrcEq : src' = fixedSourceOf ZMod.val (certBytecodeOf cert ex) :=
+        Option.some.inj (hsrc'.symm.trans hfacts.sourceDecoded)
+      subst hsrcEq
+      exact himp
+  obtain ⟨hcommit, L, hunit⟩ := programLink_unit_of_checks hb hex hk hsys hroot
+  exact ⟨hfacts, hclaimLen, himported, hcommit, ⟨L.toDigest8, hunit⟩⟩
+
+end Ix.Cert.ProgramBridge

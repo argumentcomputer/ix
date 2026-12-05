@@ -3,6 +3,8 @@ public import Ix.Benchmark.Data
 
 public section
 
+namespace Ix.Benchmark
+
 -- TODO: Use in `MeasurementData` and save outliers in `tukey.json`
 structure LabeledSample where
   data : Array Float
@@ -38,7 +40,7 @@ def tScore (xs ys : Distribution) : Float :=
   let den := (s2X / nX + s2Y / nY).sqrt
   if den == 0 then 0.0 else num / den
 
-def Array.splitAt {α} (a : Array α) (n : Nat) : Array α × Array α :=
+def _root_.Array.splitAt {α} (a : Array α) (n : Nat) : Array α × Array α :=
   (a.extract 0 n, a.extract n a.size)
 
 /-- Performs a mixed two-sample bootstrap -/
@@ -83,5 +85,7 @@ def changeEstimates (newAvgTimes baseAvgTimes : Distribution) (config : Config) 
   let (mean, median) := changeStats newAvgTimes baseAvgTimes
   let changeEstimates := buildChangeEstimates changeDistributions mean median config.confidenceLevel
   (changeEstimates, changeDistributions)
+
+end Ix.Benchmark
 
 end

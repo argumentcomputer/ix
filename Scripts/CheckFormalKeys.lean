@@ -12,16 +12,18 @@ programs, the program identity (the content digest of the compiled artifact) and
 the BLAKE3 digest of the verifying key under the default STARK parameters.
 `ix verify` and the aggregate acceptance check (`Ix.Cli.FormalAggregate.context`,
 `accept`) embed the pins and reject keys that differ, and aggregate proofs commit
-to the pinned IxVM and aggregation keys. The file can also pin the Endpoint 1
-Lean-compiled Aiur STARK shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker`
-lines, one per admitted mode and outer FRI profile), which
-`ix compress --stark-128[-zk] --aiur-shrinker` and `ix verify` require unless
-`--dev-keys` is given. `lake exe formal-keys` (`Tests/FormalKeys.lean`) derives
-the pin file from the checkout's programs, compiling any missing from the
-compiled-program cache, and this script compares it with the committed file.
-Deriving the shrinker keys builds the outer STARK system of each profile
-(including the preprocessed commitments of its fixed tables) on the CPU, without
-proving.
+to the pinned IxVM and aggregation keys. The file also pins the Endpoint 1 STARK
+shrinker's `IXSTARK6\0` v3 verifying keys (`shrinker` lines, one per admitted
+mode and outer FRI profile), which `ix compress --stark-128[-zk]` and
+`ix verify` require unless `--dev-keys` is given. `lake exe formal-keys`
+(`Tests/FormalKeys.lean`) derives the pin file from the checkout's programs,
+compiling any missing from the compiled-program cache, and this script compares
+it with the committed file. It then requires the keys Lean computes from the
+program sources (`Ix.FormalKeyLean`, through `Tests/Ix/KeyParity.lean pins`) to
+have the pinned BLAKE3 digests, so each pin certifies a key computed in Lean,
+not only the Rust backend's. Deriving the shrinker keys builds the outer STARK
+system of each profile (including the preprocessed commitments of its fixed
+tables) on the CPU, without proving.
 
 ## Updating the pins
 
@@ -102,7 +104,6 @@ def scrubbedEnvVars : Array String := #[
   "IX_VERIFIER_ARTIFACT_DIGEST",
   "IX_AGGR_ARTIFACT",
   "IX_AGGR_ARTIFACT_DIGEST",
-  "IX_AGGR_FIXED_IXVM_VK",
   "IX_FORMAL_KEYS"
 ]
 
@@ -135,6 +136,37 @@ def selfTest : IO Unit := do
   for k in #["IX_AIUR_ARTIFACT", "IX_VERIFIER_ARTIFACT", "IX_AGGR_ARTIFACT", "IX_FORMAL_KEYS"] do
     ensure (childEnv.any fun (name, val) => name == k && val.isNone) s!"lakeChildEnv must scrub {k}"
   IO.println "[check-formal-keys] self-tests passed."
+
+/-- Require that the verifying keys Lean computes from the checkout's program sources
+(`Ix.FormalKeyLean.formalKey`) are the pinned ones: BLAKE3 of `encodeKey` of each equals the
+key digest of `tools/formal-aiur.keys` (`Tests/Ix/KeyParity.lean`, mode `pins`). The pins then
+certify keys Lean computed, not only keys the Rust backend derived. It runs the compiled
+`key-parity` executable. -/
+def checkLeanKeys (repoRoot : FilePath) (env : Array (String × Option String)) : IO UInt32 := do
+  let buildOut ← IO.Process.output {
+    cmd := "lake"
+    args := #["build", "key-parity"]
+    cwd := some repoRoot
+    env
+  }
+  unless buildOut.exitCode == 0 do
+    if !buildOut.stdout.isEmpty then IO.eprint buildOut.stdout
+    if !buildOut.stderr.isEmpty then IO.eprint buildOut.stderr
+    IO.eprintln s!"[check-formal-keys] `lake build key-parity` failed"
+    return buildOut.exitCode
+  let child ← IO.Process.spawn {
+    cmd := "lake"
+    args := #["exe", "key-parity", "pins", pinRelPath.toString]
+    cwd := some repoRoot
+    env
+  }
+  let code ← child.wait
+  if code == 0 then
+    IO.println s!"the verifying keys computed in Lean are the pinned ones"
+  else
+    IO.eprintln s!"LEAN VERIFYING KEYS DIFFER from {pinRelPath}: the pins are not the keys \
+      Lean computes from the program sources"
+  return code
 
 def run (mode : Mode) : IO UInt32 := do
   let repoRoot ← findRepoRoot (← IO.currentDir)
@@ -172,6 +204,8 @@ def run (mode : Mode) : IO UInt32 := do
   if mode == .update then
     IO.FS.writeFile pinPath actual
     IO.println s!"updated {pinRelPath}"
+    let leanCode ← checkLeanKeys repoRoot env
+    unless leanCode == 0 do return leanCode
     IO.println "commit it on its own, after review, with the reason the circuits changed"
     return 0
 
@@ -182,7 +216,7 @@ def run (mode : Mode) : IO UInt32 := do
   let committed ← IO.FS.readFile pinPath
   if committed == actual then
     IO.println s!"verifying keys match {pinRelPath}"
-    return 0
+    return ← checkLeanKeys repoRoot env
 
   IO.eprintln s!"VERIFYING KEYS CHANGED: the certified programs differ from {pinRelPath}"
   let diffText := formatLineDiff committed actual

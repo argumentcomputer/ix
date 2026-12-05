@@ -3,6 +3,7 @@ import Tests.Ix.InstanceSymbols
 import Tests.Ix.VMSource
 import Tests.Ix.IxVM.SafeReferencesWalk
 import Tests.Ix.MultiStarkVerifier
+import Tests.Ix.FixedTables
 
 /-!
 Test driver for suites that import the formal `Aiur`/`IxVM`/`MultiStark`
@@ -11,7 +12,7 @@ packages (and therefore Mathlib). Kept separate from `IxTests`
 free of Mathlib.
 
 With no arguments, runs the CI checks (`instance-symbols`, `ixvm-source`,
-`multistark-verifier`). Named arguments select individual entries (including
+`multistark-verifier`, `fixed-tables`). Named arguments select individual entries (including
 `ixvm-export-safe-walk`).
 -/
 
@@ -24,6 +25,7 @@ private def runNamed (getEnv : IO Lean.Environment) (name : String) : IO UInt32 
       let spec ← Tests.Ix.MultiStarkVerifier.suite
       LSpec.lspecMain (LSpec.describe "multistark-verifier" spec) []
     | "ixvm-export-safe-walk" => Tests.Ix.IxVM.SafeReferencesWalk.exportWalkArtifact
+    | "fixed-tables" => Tests.Ix.FixedTables.run
     | other =>
       IO.eprintln s!"[formal-package-tests] unknown entry: {other}"
       return 2
@@ -35,8 +37,10 @@ private def runNamed (getEnv : IO Lean.Environment) (name : String) : IO UInt32 
   return code
 
 def main (args : List String) : IO UInt32 := do
-  let selected := if args.isEmpty then ["instance-symbols", "ixvm-source", "multistark-verifier"] else args
-  if selected.any (fun n => n != "instance-symbols" && n != "ixvm-export-safe-walk" && n != "multistark-verifier") then
+  let selected := if args.isEmpty then
+      ["instance-symbols", "ixvm-source", "multistark-verifier", "fixed-tables"] else args
+  if selected.any (fun n => n != "instance-symbols" && n != "ixvm-export-safe-walk" &&
+      n != "multistark-verifier" && n != "fixed-tables") then
     initLeanSearchPath
   let envRef ← IO.mkRef (none : Option Lean.Environment)
   let getEnv : IO Lean.Environment := do

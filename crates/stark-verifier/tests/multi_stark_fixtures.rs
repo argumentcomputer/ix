@@ -8,6 +8,7 @@
 
 use multi_stark::{
   batch::{BatchMessage, BatchProof, ShardInput},
+  config::ProofConfig,
   expr::{ColRef, Expr, RowOffset, Source},
   graph::Node,
   lookup::Lookup,
@@ -166,7 +167,7 @@ fn wire_verify_system(
   expected_fp: FriParameters,
 ) -> Result<(), String> {
   let mut c = WireCursor::new(bytes);
-  assert_eq!(c.read_u16_le()?, usize::from(stark_key::PROTOCOL_VERSION));
+  assert_eq!(c.read_u16_le()?, usize::from(stark_key::KEY_LAYOUT_VERSION));
   assert_eq!(c.read_u16_le()?, usize::from(stark_key::EXTENSION_DEGREE));
   assert_eq!(c.read_u16_le()?, usize::from(stark_key::FRI_BATCHING_TENSOR));
   assert_eq!(c.read_digest()?, expected_system.vk_digest);
@@ -179,11 +180,7 @@ fn wire_verify_system(
   assert_eq!(c.read_u16_le()?, expected_fp.query_proof_of_work_bits);
   assert_eq!(
     c.read_u16_le()?,
-    usize::from(
-      <GoldilocksBlake3V6Config as multi_stark::config::ProofConfig>::stage_1_pinning(
-        &expected_system.config
-      )
-    )
+    usize::from(expected_system.config.stage_1_pinning())
   );
 
   let circuit_count = c.read_u16_le()?;
@@ -457,19 +454,23 @@ fn wire_verify_batch_proof(
     assert_opened_round_eq(&s2_opened, &exp_p.stage_2_opened_values);
   }
 
+  // Under stage-1 pinning, the claimed values at z0 by shard, active circuit
+  // and column; nothing without it.
   if !expected.pinned.is_empty() {
     let pinned = c.read_vec(|cur| {
-      cur.read_vec(|cur2| cur2.read_vec(WireCursor::read_ef))
+      cur.read_vec(|cur| cur.read_vec(WireCursor::read_ef))
     })?;
-    assert_eq!(pinned.len(), expected.pinned.len());
-    for (got_shard, exp_shard) in pinned.iter().zip(&expected.pinned) {
-      assert_eq!(got_shard.len(), exp_shard.len());
-      for (got_row, exp_row) in got_shard.iter().zip(exp_shard) {
-        let exp_triples: Vec<[u64; 3]> =
-          exp_row.iter().copied().map(ef_to_triple).collect();
-        assert_eq!(got_row, &exp_triples);
-      }
-    }
+    let exp_pinned: Vec<Vec<Vec<[u64; 3]>>> = expected
+      .pinned
+      .iter()
+      .map(|shard| {
+        shard
+          .iter()
+          .map(|row| row.iter().copied().map(ef_to_triple).collect())
+          .collect()
+      })
+      .collect();
+    assert_eq!(pinned, exp_pinned);
   }
 
   c.ensure_eof()?;
@@ -532,7 +533,7 @@ fn two_circuit_system(
   System<GoldilocksBlake3V6Config>,
   multi_stark::system::ProverKey<GoldilocksBlake3V6Config>,
 ) {
-  two_circuit_system_ordered(cp, fp, false)
+  two_circuit_system_ordered(cp, fp, false, true)
 }
 
 /// The same two circuits, with the fixed-table circuit (Circuit 1 above) first
@@ -541,6 +542,7 @@ fn two_circuit_system_ordered(
   cp: CommitmentParameters,
   fp: FriParameters,
   prep_first: bool,
+  pinned: bool,
 ) -> (
   System<GoldilocksBlake3V6Config>,
   multi_stark::system::ProverKey<GoldilocksBlake3V6Config>,
@@ -619,7 +621,7 @@ fn two_circuit_system_ordered(
 
   let circuits = if prep_first { vec![c1, c0] } else { vec![c0, c1] };
   System::new(
-    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(pinned),
     circuits,
   )
 }
@@ -704,6 +706,21 @@ fn dump_and_verify_fixture(
   decoded_sys
     .verify_batch(&decoded_proof)
     .expect("decoded system verifies decoded proof");
+  // The size rule of the key: row budgets under pinning, one shard without.
+  stark_key::admission::check_batch(
+    &decoded_sys,
+    proof
+      .preamble
+      .headers
+      .iter()
+      .map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+  )
+  .unwrap_or_else(|e| panic!("{description}: batch size rule: {e}"));
+  assert_eq!(
+    proof.pinned.is_empty(),
+    !system.config.stage_1_pinning(),
+    "{description}: values at z0 exactly under pinning"
+  );
 
   // Strict byte-for-byte mirror of `Ix/Cert/MultiStark/Wire.lean`
   wire_verify_system(&system_bytes, system, cp, fp).unwrap_or_else(|e| {
@@ -737,6 +754,16 @@ fn dump_and_verify_fixture(
   let mut bad_proof = proof.clone();
   bad_proof.proofs[0].stage_1_opened_values[0][0][0] += ExtVal3::ONE;
   assert!(system.verify_batch(&bad_proof).is_err());
+  if !proof.pinned.is_empty() {
+    // A changed value at z0, or values stripped from a pinned batch.
+    let mut changed = proof.clone();
+    *changed.pinned.last_mut().unwrap()[0].last_mut().unwrap() += ExtVal3::ONE;
+    assert!(system.verify_batch(&changed).is_err());
+    let mut stripped = proof.clone();
+    stripped.pinned.clear();
+    assert!(system.verify_batch(&stripped).is_err());
+    assert!(decoded_sys.verify_batch(&stripped).is_err());
+  }
 
   let claims_u64: Vec<Vec<u64>> = all_claims
     .iter()
@@ -760,6 +787,7 @@ fn dump_and_verify_fixture(
     "num_shards": proof.proofs.len(),
     "num_circuits": system.circuits.len(),
     "num_messages": proof.preamble.messages.len(),
+    "stage_1_pinning": system.config.stage_1_pinning(),
     "vk_digest": vk_digest,
     "proof_digest": proof_digest,
     "claims_digest": claims_digest,
@@ -891,6 +919,60 @@ fn generate_and_verify_multi_stark_fixtures() {
   );
 
   // -------------------------------------------------------------------------
+  // 2b. Rejected fixture (`unpinned_two_shard/`): the same two shards under
+  //     the unpinned key of the same circuits. multi-stark accepts the batch;
+  //     the size rule of a key without pinning (one shard below 128
+  //     unique-decoding bits) rejects it, and so must every Aiur verifier.
+  // -------------------------------------------------------------------------
+  let (sys_up, pk_up) = two_circuit_system_ordered(cp, fp, false, false);
+  let proof_up = sys_up.prove_batch(
+    &pk_up,
+    vec![
+      ShardInput {
+        claims: claims.clone(),
+        witness: SystemWitness::from_stage_1(
+          vec![c0_trace(), empty_trace(2)],
+          &sys_up,
+        ),
+      },
+      ShardInput {
+        claims: vec![],
+        witness: SystemWitness::from_stage_1(
+          vec![empty_trace(3), c1_trace()],
+          &sys_up,
+        ),
+      },
+    ],
+    vec![],
+  );
+  assert!(proof_up.pinned.is_empty());
+  sys_up.verify_batch(&proof_up).expect("multi-stark accepts the batch");
+  let up_sys_bytes = stark_key::to_bytes(&sys_up, cp, fp);
+  let (decoded_up, _, _) = stark_key::from_bytes(&up_sys_bytes).unwrap();
+  assert!(
+    stark_key::admission::check_batch(
+      &decoded_up,
+      proof_up
+        .preamble
+        .headers
+        .iter()
+        .map(|h| (h.active.as_slice(), h.log_degrees.as_slice())),
+    )
+    .is_err(),
+    "an unpinned batch of two shards passed the size rule"
+  );
+  let up_dir = root.join("unpinned_two_shard");
+  write_or_compare_fixture(&up_dir.join("system.bin"), &up_sys_bytes);
+  write_or_compare_fixture(
+    &up_dir.join("proof.bin"),
+    &proof_up.to_bytes().unwrap(),
+  );
+  write_or_compare_fixture(
+    &up_dir.join("claims.bin"),
+    &stark_verifier::claims_bytes(&claims),
+  );
+
+  // -------------------------------------------------------------------------
   // 3. Single-circuit no-preprocessed fixture (`single_no_prep/`): exercises
   //    `preprocessedCommit = none` and `preprocessedOpenedValues = none`.
   // -------------------------------------------------------------------------
@@ -899,7 +981,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   let sel = Expr::main(2);
   let one = Expr::constant(Val::ONE);
   let (sys_np, pk_np) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+    GoldilocksBlake3V6Config::new(cp, fp),
     vec![CircuitInputs {
       main_width: 3,
       constraints: vec![
@@ -1140,7 +1222,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   //    meets its height assertion (`StarkVerifier::ood_loop`) before any other
   //    circuit's out-of-domain check. Native verification rejects every mutant.
   // -------------------------------------------------------------------------
-  let (sys_pf, pk_pf) = two_circuit_system_ordered(cp, fp, true);
+  let (sys_pf, pk_pf) = two_circuit_system_ordered(cp, fp, true, true);
   let witness_pf =
     SystemWitness::from_stage_1(vec![c1_trace(), c0_trace()], &sys_pf);
   let proof_pf = sys_pf.prove_batch(
