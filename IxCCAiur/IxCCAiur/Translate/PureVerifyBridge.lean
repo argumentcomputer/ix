@@ -1490,21 +1490,24 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).rest).addr)
     (hFalseConst : IxCCAiur.IxVM.AxiomsTreeSemantics.IsRefFalseConst rt refConstBytes falseAddr) :
     ∃ p : ParamsEntry.VerifyParams,
-      IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
-      IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
-        (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-          (IxCCAiur.IxVM.Wire.parseClaimHeader
-            (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
-        refRoleBytes ∨
-      IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
-      IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr := by
+      @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
+        (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p
+        (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+      (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
+       IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
+         (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+           (IxCCAiur.IxVM.Wire.parseClaimHeader
+             (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
+         refRoleBytes ∨
+       IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
+       IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨p, hConc⟩ :=
     ixvmC_sound_alias.{u + 1} Ix.Kernel.VSet.{u} hc prepared lw hbc hix compiled physical certified
       bits groupPlan activated selected hAlias hfun hsz hplan hexp0 desc hdesc hclean hentry hreaders
       hFront hP0 hsrc hexpFront hCD3 valid signed rooted outside hrows checked arguments decoded
       hbud hBound hEmpty hfuel
-  exact ⟨p,
+  exact ⟨p, hConc,
     IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc
       hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
 
@@ -1932,21 +1935,24 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
-          (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-            (IxCCAiur.IxVM.Wire.parseClaimHeader
-              (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
-          refRoleBytes ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr := by
+        @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
+          (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p
+          (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+        (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
+           (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+             (IxCCAiur.IxVM.Wire.parseClaimHeader
+               (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
+           refRoleBytes ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hValid, _, p, hConc⟩ :=
     h10_ixvmC_sound_of_certifiedCutover.{u + 1} Ix.Kernel.VSet.{u} l fr fuelEraseMin rootIdx
       hCut hRaw hlow hRoot hCIds hFront hRun hcomp physical certified bits
       groupPlan activated hBindFids valid signed rooted outside hrows checked
       arguments decoded hbud hBound hfuel
-  exact ⟨hValid, p,
+  exact ⟨hValid, p, hConc,
     IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc
       hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
 
@@ -2058,20 +2064,23 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
     Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
         compiled.circuit.artifact ∧
       ∃ p : ParamsEntry.VerifyParams,
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
-          (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-            (IxCCAiur.IxVM.Wire.parseClaimHeader
-              (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
-          refRoleBytes ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr := by
+        @IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
+          (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p
+          (IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+        (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision (IxVMCertChain.toPureVerifyParams p) refClaim ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision (IxVMCertChain.toPureVerifyParams p)
+           (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+             (IxCCAiur.IxVM.Wire.parseClaimHeader
+               (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
+           refRoleBytes ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hValid, _, p, hConc⟩ :=
     h10_ixvmC_sound_of_driverCertified_translator.{u + 1} Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv
       hGate hBind hRunTrans hcomp physical certified bits groupPlan activated hBindFids valid
       signed rooted outside hrows checked arguments decoded hbud hBound hStatic55
-  exact ⟨hValid, p,
+  exact ⟨hValid, p, hConc,
     IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet hΩ hRef hConc
       hKind hSC hRoleHash hRoleParse hConstHash hFalseConst⟩
 

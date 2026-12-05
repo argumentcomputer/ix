@@ -383,18 +383,21 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
     Aiur.Optimized.ArtifactValid compiled.circuit.inlined.program l.prepared.entries
         compiled.circuit.artifact ∧
       ∃ p : IxCC.AiurBackend.ParamsEntry.VerifyParams,
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision
-          (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) refClaim ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision
-          (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p)
-          (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
-            (IxCCAiur.IxVM.Wire.parseClaimHeader
-              (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
-          refRoleBytes ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision
-          (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
-        IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr
-          (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) falseAddr :=
+        @IxCC.AiurBackend.IxVMCertChain.IxVMKernelConclusion.{u + 1} Ix.Kernel.VSet.{u}
+          (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) p
+          (IxCC.AiurBackend.IxVMCertChain.goldilocksDigestWords d0 d1 d2 d3 d4 d5 d6 d7) ∧
+        (IxCCAiur.IxVM.AxiomsTreeSemantics.ClaimBytesCollision
+           (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) refClaim ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.RoleTableBytesCollision
+           (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p)
+           (IxCCAiur.IxVM.ClaimVerify.parseClaimContext
+             (IxCCAiur.IxVM.Wire.parseClaimHeader
+               (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
+           refRoleBytes ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision
+           (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
+         IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr
+           (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) falseAddr) :=
   IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified.{u} hΩ
     hFrontDrv hLinkDrv hGate hBind (verify_run_of_agrees fr.levels.src hag) hcomp physical
     certified bits groupPlan activated hBindFids valid signed rooted outside hrows checked
