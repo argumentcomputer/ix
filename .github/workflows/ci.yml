@@ -361,6 +361,8 @@ jobs:
               - 'IxCC/IxCC.lean'
               - 'IxCC/IxCCTranslate/**'
               - 'IxCC/IxCCTranslate.lean'
+              - 'IxCC/IxCCCorrect/**'
+              - 'IxCC/IxCCGrounding/**'
               - 'IxCC/IxCCTests/Recheck/Artifacts/**'
               - 'IxCC/IxCCTests/Fixtures/K1.lean'
               - 'IxCC/lakefile.lean'
