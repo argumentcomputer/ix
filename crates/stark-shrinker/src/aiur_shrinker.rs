@@ -166,15 +166,34 @@ pub fn aiur_profile_name(params: OuterFriParams) -> Option<&'static str> {
   AIUR_PROFILE_NAMES.iter().find(|(_, p)| *p == params).map(|&(name, _)| name)
 }
 
-/// Hop count of the one shrinker configuration whose verifying keys are
-/// pinned: the outer circuit verifies the inner proof directly.
+/// Hop count of the 1-hop pinned shrinker configuration: the outer circuit
+/// verifies the inner proof directly.
 pub const PINNED_HOPS: u8 = 1;
 
-/// Lowering of the one shrinker configuration whose verifying keys are
-/// pinned. `compiled-trace-v1` is a function of the outer package and this
-/// crate alone; `lean-wide-v1` would also depend on a separately built Lean
-/// exporter and its on-disk cache.
+/// Lowering of the 1-hop pinned shrinker configuration. `compiled-trace-v1` is
+/// a function of the outer package and this crate alone; `lean-wide-v1` would
+/// also depend on a separately built Lean exporter and its on-disk cache.
 pub const PINNED_LOWERING: AiurLowering = AiurLowering::CompiledTraceV1;
+
+/// Hop count of the 4-hop `LeanTiling2V1` pinned shrinker configuration.
+pub const PINNED_TILING2_HOPS: u8 = 4;
+
+/// Lowering of the 4-hop `LeanTiling2V1` pinned shrinker configuration.
+pub const PINNED_TILING2_LOWERING: AiurLowering = AiurLowering::LeanTiling2V1;
+
+/// All `(hops, lowering)` configurations that `tools/formal-aiur.keys` may pin.
+pub const PINNED_CONFIGS: [(u8, AiurLowering); 2] = [
+  (PINNED_HOPS, PINNED_LOWERING),
+  (PINNED_TILING2_HOPS, PINNED_TILING2_LOWERING),
+];
+
+/// Whether `(hops, lowering)` is a configuration admitted for key pinning in
+/// `tools/formal-aiur.keys` (`1 compiled-trace-v1` or `4 lean-tiling2-v1`).
+pub const fn is_pinned_configuration(hops: u8, lowering: AiurLowering) -> bool {
+  (hops == PINNED_HOPS && matches!(lowering, AiurLowering::CompiledTraceV1))
+    || (hops == PINNED_TILING2_HOPS
+      && matches!(lowering, AiurLowering::LeanTiling2V1))
+}
 
 /// Command that regenerates (and, without `--update`, checks) the pins in
 /// `tools/formal-aiur.keys`.
@@ -214,12 +233,47 @@ impl AiurKeyPolicy {
 }
 
 /// One committed shrinker verifying-key pin: the v3 `shrinker_vk_digest` of
-/// the pinned configuration under `(mode, params)`.
+/// a pinned `(mode, params, hops, lowering)` configuration (`1 compiled-trace-v1`
+/// or `4 lean-tiling2-v1`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AiurPin {
   pub mode: ShrinkMode,
   pub params: OuterFriParams,
+  pub hops: u8,
+  pub lowering: AiurLowering,
   pub digest: [u8; 32],
+}
+
+impl AiurPin {
+  /// Construct a 1-hop `compiled-trace-v1` shrinker pin.
+  pub const fn compiled_1hop(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    digest: [u8; 32],
+  ) -> Self {
+    Self {
+      mode,
+      params,
+      hops: PINNED_HOPS,
+      lowering: PINNED_LOWERING,
+      digest,
+    }
+  }
+
+  /// Construct a 4-hop `lean-tiling2-v1` shrinker pin.
+  pub const fn tiling2_4hop(
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    digest: [u8; 32],
+  ) -> Self {
+    Self {
+      mode,
+      params,
+      hops: PINNED_TILING2_HOPS,
+      lowering: PINNED_TILING2_LOWERING,
+      digest,
+    }
+  }
 }
 
 /// The shrinker pins of `tools/formal-aiur.keys` (its `shrinker` lines).
@@ -231,13 +285,18 @@ pub struct AiurPins {
 /// Leading word of a shrinker pin line.
 const PIN_LINE_KIND: &str = "shrinker";
 
-/// `--stark balanced, 1-hop compiled-trace-v1`.
-fn configuration_label(mode: ShrinkMode, params: OuterFriParams) -> String {
+/// `--stark balanced, 1-hop compiled-trace-v1` (or `4-hop lean-tiling2-v1`).
+fn configuration_label_for(
+  mode: ShrinkMode,
+  params: OuterFriParams,
+  hops: u8,
+  lowering: AiurLowering,
+) -> String {
   format!(
-    "{} {}, {PINNED_HOPS}-hop {}",
+    "{} {}, {hops}-hop {}",
     mode.cli_flag(),
     aiur_profile_name(params).unwrap_or("(unadmitted profile)"),
-    PINNED_LOWERING.as_str()
+    lowering.as_str()
   )
 }
 
@@ -270,26 +329,51 @@ impl AiurPins {
         pin.params
       ));
     }
-    if self.get(pin.mode, pin.params).is_some() {
+    if !is_pinned_configuration(pin.hops, pin.lowering) {
+      return Err(format!(
+        "shrinker configuration {} is not pinnable: only {PINNED_HOPS}-hop {} or {PINNED_TILING2_HOPS}-hop {} keys are pinned",
+        configuration_label_for(pin.mode, pin.params, pin.hops, pin.lowering),
+        PINNED_LOWERING.as_str(),
+        PINNED_TILING2_LOWERING.as_str(),
+      ));
+    }
+    if self.get_for(pin.mode, pin.params, pin.hops, pin.lowering).is_some() {
       return Err(format!(
         "shrinker configuration {} is pinned twice",
-        configuration_label(pin.mode, pin.params)
+        configuration_label_for(pin.mode, pin.params, pin.hops, pin.lowering)
       ));
     }
     self.pins.push(pin);
     Ok(())
   }
 
-  /// The pinned digest of the pinned configuration under `(mode, params)`.
+  /// The pinned digest of the 1-hop `compiled-trace-v1` configuration under
+  /// `(mode, params)`.
   pub fn get(
     &self,
     mode: ShrinkMode,
     params: OuterFriParams,
   ) -> Option<&[u8; 32]> {
+    self.get_for(mode, params, PINNED_HOPS, PINNED_LOWERING)
+  }
+
+  /// The pinned digest of `(mode, params, hops, lowering)`.
+  pub fn get_for(
+    &self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    hops: u8,
+    lowering: AiurLowering,
+  ) -> Option<&[u8; 32]> {
     self
       .pins
       .iter()
-      .find(|p| p.mode == mode && p.params == params)
+      .find(|p| {
+        p.mode == mode
+          && p.params == params
+          && p.hops == hops
+          && p.lowering == lowering
+      })
       .map(|p| &p.digest)
   }
 
@@ -299,7 +383,8 @@ impl AiurPins {
 
   /// The `shrinker` lines of a pin file; every other line is skipped.
   /// A line is `shrinker <mode> <profile> <hops> <lowering> <digest>`, and
-  /// must state the pinned hop count and lowering.
+  /// must state an admitted pinnable configuration (`1 compiled-trace-v1` or
+  /// `4 lean-tiling2-v1`).
   pub fn parse(text: &str) -> Result<Self, String> {
     let mut out = Self::default();
     for raw in text.lines() {
@@ -309,7 +394,7 @@ impl AiurPins {
         continue;
       }
       let words: Vec<&str> = words.collect();
-      let [mode, profile, hops, lowering, digest] = words[..] else {
+      let [mode, profile, hops_str, lowering_str, digest] = words[..] else {
         return Err(format!("malformed shrinker pin line `{line}`"));
       };
       let mode = match mode {
@@ -326,34 +411,53 @@ impl AiurPins {
           "unknown shrinker profile `{profile}` in `{line}`"
         ));
       };
-      if hops != PINNED_HOPS.to_string() || lowering != PINNED_LOWERING.as_str()
-      {
+      let Ok(hops) = hops_str.parse::<u8>() else {
         return Err(format!(
-          "`{line}` pins a {hops}-hop {lowering} shrinker; only {PINNED_HOPS}-hop {} keys are pinned",
-          PINNED_LOWERING.as_str()
+          "malformed shrinker hop count `{hops_str}` in `{line}`"
+        ));
+      };
+      let lowering = match lowering_str {
+        "compiled-trace-v1" => AiurLowering::CompiledTraceV1,
+        "lean-tiling2-v1" => AiurLowering::LeanTiling2V1,
+        "lean-wide-v1" => AiurLowering::LeanWideV1,
+        other => {
+          return Err(format!(
+            "unknown shrinker lowering `{other}` in `{line}`"
+          ));
+        },
+      };
+      if !is_pinned_configuration(hops, lowering) {
+        return Err(format!(
+          "`{line}` pins a {hops}-hop {} shrinker; only {PINNED_HOPS}-hop {} or {PINNED_TILING2_HOPS}-hop {} keys are pinned",
+          lowering.as_str(),
+          PINNED_LOWERING.as_str(),
+          PINNED_TILING2_LOWERING.as_str()
         ));
       }
       let Some(digest) = parse_hex32(digest) else {
         return Err(format!("malformed shrinker key digest in `{line}`"));
       };
-      out.insert(AiurPin { mode, params, digest })?;
+      out.insert(AiurPin { mode, params, hops, lowering, digest })?;
     }
     Ok(out)
   }
 
-  /// The `shrinker` lines stating these pins, in [`AIUR_PROFILES`] order.
+  /// The `shrinker` lines stating these pins, in [`PINNED_CONFIGS`] then
+  /// [`AIUR_PROFILES`] order.
   pub fn render(&self) -> String {
     let mut out = String::new();
-    for (mode, params) in AIUR_PROFILES {
-      if let (Some(digest), Some(profile)) =
-        (self.get(mode, params), aiur_profile_name(params))
-      {
-        out.push_str(&format!(
-          "{PIN_LINE_KIND} {} {profile} {PINNED_HOPS} {} {}\n",
-          mode.cli_flag().trim_start_matches("--"),
-          PINNED_LOWERING.as_str(),
-          hex_digest(digest)
-        ));
+    for (hops, lowering) in PINNED_CONFIGS {
+      for (mode, params) in AIUR_PROFILES {
+        if let (Some(digest), Some(profile)) =
+          (self.get_for(mode, params, hops, lowering), aiur_profile_name(params))
+        {
+          out.push_str(&format!(
+            "{PIN_LINE_KIND} {} {profile} {hops} {} {}\n",
+            mode.cli_flag().trim_start_matches("--"),
+            lowering.as_str(),
+            hex_digest(digest)
+          ));
+        }
       }
     }
     out
@@ -363,7 +467,8 @@ impl AiurPins {
 /// Which shrinker verifying keys a prover or verifier accepts.
 #[derive(Clone, Copy, Debug)]
 pub enum AiurKeys<'a> {
-  /// Only the pinned configuration, and only keys equal to its pins.
+  /// Only a pinned configuration (`1 compiled-trace-v1` or `4 lean-tiling2-v1`),
+  /// and only keys equal to its pins.
   Pinned(&'a AiurPins),
   /// Development mode (`--dev-keys`): any configuration, keys unchecked;
   /// proofs are marked [`AiurKeyPolicy::Development`].
@@ -379,7 +484,7 @@ impl AiurKeys<'_> {
     }
   }
 
-  /// Require `(hops, lowering)` to be the pinned configuration when keys are
+  /// Require `(hops, lowering)` to be a pinned configuration when keys are
   /// pinned.
   pub fn require_configuration(
     self,
@@ -387,51 +492,80 @@ impl AiurKeys<'_> {
     lowering: AiurLowering,
   ) -> Result<(), String> {
     if matches!(self, Self::Pinned(_))
-      && (hops != PINNED_HOPS || lowering != PINNED_LOWERING)
+      && !is_pinned_configuration(hops, lowering)
     {
       return Err(format!(
-        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
+        "a {hops}-hop {} shrinker has no pinned verifying key: only {PINNED_HOPS}-hop {} or {PINNED_TILING2_HOPS}-hop {} keys are pinned in tools/formal-aiur.keys. Pass --dev-keys to use unpinned development keys",
         lowering.as_str(),
-        PINNED_LOWERING.as_str()
+        PINNED_LOWERING.as_str(),
+        PINNED_TILING2_LOWERING.as_str()
       ));
     }
     Ok(())
   }
 
-  /// The pinned digest for `(mode, params)`; `None` in development mode.
-  /// Fails when keys are pinned and the configuration has no pin.
+  /// The pinned digest for the 1-hop `compiled-trace-v1` `(mode, params)`
+  /// configuration; `None` in development mode.
   pub fn pinned_digest(
     self,
     mode: ShrinkMode,
     params: OuterFriParams,
   ) -> Result<Option<[u8; 32]>, String> {
+    self.pinned_digest_for(mode, params, PINNED_HOPS, PINNED_LOWERING)
+  }
+
+  /// The pinned digest for `(mode, params, hops, lowering)`; `None` in
+  /// development mode. Fails when keys are pinned and the configuration has no
+  /// pin.
+  pub fn pinned_digest_for(
+    self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    hops: u8,
+    lowering: AiurLowering,
+  ) -> Result<Option<[u8; 32]>, String> {
     match self {
       Self::Development => Ok(None),
-      Self::Pinned(pins) => pins.get(mode, params).copied().map(Some).ok_or_else(
-        || {
+      Self::Pinned(pins) => pins
+        .get_for(mode, params, hops, lowering)
+        .copied()
+        .map(Some)
+        .ok_or_else(|| {
           format!(
             "tools/formal-aiur.keys pins no shrinker verifying key for {}: the file has no `shrinker` line for this configuration. To pin the keys, run `{PIN_UPDATE_COMMAND}` (it rebuilds the formal programs; see \"Regenerating the pins\" in docs/aiur-stark-shrinker-migration.md), review the diff of tools/formal-aiur.keys and commit it. To verify without pins, pass --dev-keys (unpinned development keys)",
-            configuration_label(mode, params)
+            configuration_label_for(mode, params, hops, lowering)
           )
-        },
-      ),
+        }),
     }
   }
 
-  /// Require `derived`, the key derived from the local artifacts for
-  /// `(mode, params)`, to be the pinned one when keys are pinned.
+  /// Require `derived`, the key derived from the local artifacts for the 1-hop
+  /// `compiled-trace-v1` `(mode, params)` configuration, to equal its pin.
   pub fn check_derived(
     self,
     mode: ShrinkMode,
     params: OuterFriParams,
     derived: &[u8; 32],
   ) -> Result<(), String> {
-    if let Some(pin) = self.pinned_digest(mode, params)?
+    self.check_derived_for(mode, params, PINNED_HOPS, PINNED_LOWERING, derived)
+  }
+
+  /// Require `derived`, the key derived from the local artifacts for
+  /// `(mode, params, hops, lowering)`, to equal its pin when keys are pinned.
+  pub fn check_derived_for(
+    self,
+    mode: ShrinkMode,
+    params: OuterFriParams,
+    hops: u8,
+    lowering: AiurLowering,
+    derived: &[u8; 32],
+  ) -> Result<(), String> {
+    if let Some(pin) = self.pinned_digest_for(mode, params, hops, lowering)?
       && &pin != derived
     {
       return Err(format!(
         "the shrinker verifying key for {} is not the pinned one: tools/formal-aiur.keys pins {}, the local artifacts derive {}. If the circuits changed on purpose, regenerate the pins with `{PIN_UPDATE_COMMAND}`; pass --dev-keys to use unpinned development keys",
-        configuration_label(mode, params),
+        configuration_label_for(mode, params, hops, lowering),
         hex_digest(&pin),
         hex_digest(derived)
       ));
@@ -440,8 +574,9 @@ impl AiurKeys<'_> {
   }
 
   /// Admit an envelope header before any outer system is built: with pinned
-  /// keys, the envelope must not be a development proof, must use the
-  /// pinned configuration, and must carry the pinned key.
+  /// keys, the envelope must not be a development proof, must use a pinned
+  /// configuration (`1 compiled-trace-v1` or `4 lean-tiling2-v1`), and must
+  /// carry the pinned key.
   pub fn admit_header(self, header: &AiurShrinkHeader) -> Result<(), String> {
     if matches!(self, Self::Development) {
       return Ok(());
@@ -453,13 +588,22 @@ impl AiurKeys<'_> {
       );
     }
     self.require_configuration(header.hops, header.lowering)?;
-    if let Some(pin) = self.pinned_digest(header.mode, header.params)?
-      && pin != header.shrinker_vk_digest
+    if let Some(pin) = self.pinned_digest_for(
+      header.mode,
+      header.params,
+      header.hops,
+      header.lowering,
+    )? && pin != header.shrinker_vk_digest
     {
       return Err(format!(
         "the envelope's shrinker verifying key {} is not the one tools/formal-aiur.keys pins for {} ({})",
         hex_digest(&header.shrinker_vk_digest),
-        configuration_label(header.mode, header.params),
+        configuration_label_for(
+          header.mode,
+          header.params,
+          header.hops,
+          header.lowering
+        ),
         hex_digest(&pin)
       ));
     }
@@ -1917,6 +2061,10 @@ impl AiurStarkShrinkerVerifier {
     let t0 = Instant::now();
     let envelope = AiurShrinkEnvelope::from_bytes(envelope_bytes)?;
     let h = &envelope.header;
+    let expected_rw = u16::try_from(self.outer.backend.zk_randomizer_width())
+      .map_err(|e| format!("verifier zk_randomizer_width exceeds u16: {e}"))?;
+    let expected_mld = u16::try_from(self.outer.backend.min_log_degree())
+      .map_err(|e| format!("verifier min_log_degree exceeds u16: {e}"))?;
     check_header_against(
       h,
       &ExpectedHeader {
@@ -1925,6 +2073,8 @@ impl AiurStarkShrinkerVerifier {
         hops: self.hops,
         lowering: self.outer.lowering,
         key_policy: self.outer.key_policy,
+        zk_randomizer_width: expected_rw,
+        min_log_degree: expected_mld,
         shrinker_vk_digest: &self.outer.vk_digest,
         inner_vk_digest: expected_inner_vk_digest,
         claim_digest: expected_claim_digest,
@@ -2043,6 +2193,8 @@ struct ExpectedHeader<'a> {
   hops: u8,
   lowering: AiurLowering,
   key_policy: AiurKeyPolicy,
+  zk_randomizer_width: u16,
+  min_log_degree: u16,
   shrinker_vk_digest: &'a [u8; 32],
   inner_vk_digest: &'a [u8; 32],
   claim_digest: &'a [u8; 32],
@@ -2082,6 +2234,18 @@ fn check_header_against(
     return Err(format!(
       "key policy mismatch: verifier expects {:?} keys, envelope claims {:?}",
       expected.key_policy, h.key_policy
+    ));
+  }
+  if h.zk_randomizer_width != expected.zk_randomizer_width {
+    return Err(format!(
+      "zk_randomizer_width mismatch: verifier expects {}, envelope claims {}",
+      expected.zk_randomizer_width, h.zk_randomizer_width
+    ));
+  }
+  if h.min_log_degree != expected.min_log_degree {
+    return Err(format!(
+      "min_log_degree mismatch: verifier expects {}, envelope claims {}",
+      expected.min_log_degree, h.min_log_degree
     ));
   }
   if &h.shrinker_vk_digest != expected.shrinker_vk_digest {
@@ -2423,7 +2587,7 @@ pub fn derive_aiur_pins(
       None,
       AiurKeyPolicy::Pinned,
     )?;
-    pins.push(AiurPin { mode, params, digest: *verifier.vk_digest() });
+    pins.push(AiurPin::compiled_1hop(mode, params, *verifier.vk_digest()));
   }
   AiurPins::new(pins)
 }
@@ -2579,7 +2743,7 @@ impl AiurTiling2Shrinker {
         )
       })?;
     keys.require_configuration(hops, AiurLowering::LeanTiling2V1)?;
-    keys.pinned_digest(mode, params)?;
+    keys.pinned_digest_for(mode, params, hops, AiurLowering::LeanTiling2V1)?;
 
     let layout = Tiling2Layout::parse(artifacts.layout_json)?;
     verify_tiling2_artifact_pin(&layout, artifacts.outer_package)?;
@@ -2632,7 +2796,13 @@ impl AiurTiling2Shrinker {
       },
       &hop_pins,
     )?;
-    keys.check_derived(mode, params, &vk_digest)?;
+    keys.check_derived_for(
+      mode,
+      params,
+      hops,
+      AiurLowering::LeanTiling2V1,
+      &vk_digest,
+    )?;
 
     Ok(Self {
       program,
@@ -3179,6 +3349,18 @@ impl AiurTiling2Verifier {
     let t0 = Instant::now();
     let envelope = AiurShrinkEnvelope::from_bytes(envelope_bytes)?;
     let h = &envelope.header;
+    let (verifier_rw, verifier_mld) = match &self.core {
+      Tiling2VerifierCore::PinnedVk(v) => {
+        (v.zk_randomizer_width(), v.min_log_degree())
+      },
+      Tiling2VerifierCore::FullBackend { backend, .. } => {
+        (backend.zk_randomizer_width(), backend.min_log_degree())
+      },
+    };
+    let expected_rw = u16::try_from(verifier_rw)
+      .map_err(|e| format!("verifier zk_randomizer_width exceeds u16: {e}"))?;
+    let expected_mld = u16::try_from(verifier_mld)
+      .map_err(|e| format!("verifier min_log_degree exceeds u16: {e}"))?;
     check_header_against(
       h,
       &ExpectedHeader {
@@ -3187,6 +3369,8 @@ impl AiurTiling2Verifier {
         hops: self.hops,
         lowering: AiurLowering::LeanTiling2V1,
         key_policy: self.key_policy,
+        zk_randomizer_width: expected_rw,
+        min_log_degree: expected_mld,
         shrinker_vk_digest: &self.vk_digest,
         inner_vk_digest: expected_inner_vk_digest,
         claim_digest: expected_claim_digest,
@@ -3237,7 +3421,15 @@ impl AiurTiling2Verifier {
 }
 
 /// Verify a `LeanTiling2V1` envelope directly from compact pinned outer VK
-/// bytes (`Tiling2PinnedVkArtifact`, zero fixed-trace LDE rebuild).
+/// bytes (`Tiling2PinnedVkArtifact`, zero fixed-trace LDE rebuild), gated by
+/// [`AiurKeys`].
+///
+/// With [`AiurKeys::Pinned`], rejects `AiurKeyPolicy::Development` (`--dev-keys`)
+/// envelopes, requires a pinnable configuration (`4 lean-tiling2-v1`), checks
+/// both the envelope header and derived `shrinker_vk_digest` against
+/// `tools/formal-aiur.keys`, and sets `report.pin_verified = true`.
+/// With [`AiurKeys::Development`], skips pin lookup and sets
+/// `report.pin_verified = false`.
 pub fn verify_aiur_tiling2_pinned(
   pinned: Tiling2PinnedVkArtifact<'_>,
   hop_pins: &[HopPin],
@@ -3245,6 +3437,7 @@ pub fn verify_aiur_tiling2_pinned(
   expected_mode: Option<ShrinkMode>,
   expected: &Statement,
   enforce_security_floor: bool,
+  keys: AiurKeys<'_>,
 ) -> Result<AiurShrinkVerifyReport, String> {
   verify_aiur_tiling2_pinned_inputs(
     pinned,
@@ -3253,6 +3446,7 @@ pub fn verify_aiur_tiling2_pinned(
     expected_mode,
     expected,
     enforce_security_floor,
+    keys,
   )
   .map(|(report, _)| report)
 }
@@ -3266,6 +3460,7 @@ pub fn verify_aiur_tiling2_pinned_inputs(
   expected_mode: Option<ShrinkMode>,
   expected: &Statement,
   enforce_security_floor: bool,
+  keys: AiurKeys<'_>,
 ) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
   let header = peek_aiur_header(envelope_bytes)?;
   if let Some(mode) = expected_mode
@@ -3284,18 +3479,32 @@ pub fn verify_aiur_tiling2_pinned_inputs(
     ));
   }
   let (mode, params) = admitted_aiur_profile(&header, &AIUR_PROFILES)?;
+  keys.admit_header(&header)?;
+  let verifier_policy = match keys {
+    AiurKeys::Pinned(_) => AiurKeyPolicy::Pinned,
+    AiurKeys::Development => header.key_policy,
+  };
   let verifier = AiurTiling2Verifier::from_pinned_vk(
     pinned,
     (mode, params),
     hop_pins.to_vec(),
-    header.key_policy,
+    verifier_policy,
     enforce_security_floor,
   )?;
-  verifier.verify_with_inputs(
+  keys.check_derived_for(
+    mode,
+    params,
+    verifier.hops(),
+    AiurLowering::LeanTiling2V1,
+    verifier.vk_digest(),
+  )?;
+  let (mut report, inputs) = verifier.verify_with_inputs(
     envelope_bytes,
     &expected.key_digest,
     &expected.claims_digest,
-  )
+  )?;
+  report.pin_verified = matches!(keys, AiurKeys::Pinned(_));
+  Ok((report, inputs))
 }
 
 #[cfg(test)]
@@ -3426,6 +3635,8 @@ mod tests {
         hops: PINNED_HOPS,
         lowering: PINNED_LOWERING,
         key_policy: header.key_policy,
+        zk_randomizer_width: header.zk_randomizer_width,
+        min_log_degree: header.min_log_degree,
         shrinker_vk_digest: derived,
         inner_vk_digest: &[0x22; 32],
         claim_digest: &[0x33; 32],
@@ -3439,10 +3650,12 @@ mod tests {
     let pins = AiurPins::new(
       AIUR_PROFILES
         .iter()
-        .map(|&(mode, params)| AiurPin {
-          mode,
-          params,
-          digest: synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system),
+        .map(|&(mode, params)| {
+          AiurPin::compiled_1hop(
+            mode,
+            params,
+            synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system),
+          )
         })
         .collect(),
     )
@@ -3466,6 +3679,39 @@ mod tests {
     assert!(AiurPins::parse(&format!("{lines}{legacy}")).is_err());
     assert!(AiurPins::parse("# no shrinker lines\n").unwrap().is_empty());
 
+    // 4-hop lean-tiling2-v1 lines parse cleanly alongside 1-hop compiled-trace-v1.
+    let tiling_digest_v6 = [0x91; 32];
+    let tiling_digest_zk = [0x92; 32];
+    let mixed_text = format!(
+      "{lines}shrinker stark fast 4 lean-tiling2-v1 {}\nshrinker stark-zk fast 4 lean-tiling2-v1 {}\n",
+      hex_digest(&tiling_digest_v6),
+      hex_digest(&tiling_digest_zk),
+    );
+    let mixed = AiurPins::parse(&mixed_text).unwrap();
+    assert_eq!(
+      mixed.get_for(
+        ShrinkMode::Stark128,
+        AIUR_FAST_PARAMS,
+        PINNED_TILING2_HOPS,
+        PINNED_TILING2_LOWERING,
+      ),
+      Some(&tiling_digest_v6)
+    );
+    assert_eq!(
+      mixed.get_for(
+        ShrinkMode::Stark128Zk,
+        AIUR_FAST_PARAMS,
+        PINNED_TILING2_HOPS,
+        PINNED_TILING2_LOWERING,
+      ),
+      Some(&tiling_digest_zk)
+    );
+    assert_eq!(
+      mixed.get(ShrinkMode::Stark128, AIUR_FAST_PARAMS),
+      pins.get(ShrinkMode::Stark128, AIUR_FAST_PARAMS)
+    );
+    assert_eq!(AiurPins::parse(&mixed.render()).unwrap(), mixed);
+
     let digest = "ab".repeat(32);
     for bad in [
       format!("shrinker stark-128 balanced 1 compiled-trace-v1 {digest} x"),
@@ -3474,6 +3720,9 @@ mod tests {
       format!("shrinker stark-128 turbo 1 compiled-trace-v1 {digest}"),
       format!("shrinker stark-128 balanced 2 compiled-trace-v1 {digest}"),
       format!("shrinker stark-128 balanced 1 lean-wide-v1 {digest}"),
+      format!("shrinker stark-128 balanced 1 lean-tiling2-v1 {digest}"),
+      format!("shrinker stark-128 balanced 2 lean-tiling2-v1 {digest}"),
+      format!("shrinker stark-128 balanced 3 lean-tiling2-v1 {digest}"),
       format!(
         "shrinker stark-128 balanced 1 compiled-trace-v1 {}",
         "AB".repeat(32)
@@ -3484,6 +3733,9 @@ mod tests {
       ),
       format!(
         "shrinker stark-128 fast 1 compiled-trace-v1 {digest}\nshrinker stark-128 fast 1 compiled-trace-v1 {digest}"
+      ),
+      format!(
+        "shrinker stark fast 4 lean-tiling2-v1 {digest}\nshrinker stark fast 4 lean-tiling2-v1 {digest}"
       ),
     ] {
       assert!(AiurPins::parse(&bad).is_err(), "{bad}");
@@ -3496,7 +3748,7 @@ mod tests {
     let system = [0x55; 32];
     let key = synthetic_key(mode, params, AiurKeyPolicy::Pinned, &system);
     let pins =
-      AiurPins::new(vec![AiurPin { mode, params, digest: key }]).unwrap();
+      AiurPins::new(vec![AiurPin::compiled_1hop(mode, params, key)]).unwrap();
     let keys = AiurKeys::Pinned(&pins);
     let header = synthetic_header(mode, params, AiurKeyPolicy::Pinned, key);
 
@@ -3522,7 +3774,7 @@ mod tests {
     // Wrong pin: the committed pin differs from the key the envelope carries
     // and the artifacts derive.
     let wrong =
-      AiurPins::new(vec![AiurPin { mode, params, digest: other }]).unwrap();
+      AiurPins::new(vec![AiurPin::compiled_1hop(mode, params, other)]).unwrap();
     let err = admit(AiurKeys::Pinned(&wrong), &header, &key).unwrap_err();
     assert!(err.contains("not the one tools/formal-aiur.keys pins"), "{err}");
 
@@ -3532,16 +3784,19 @@ mod tests {
     assert!(err.contains("pins no shrinker verifying key"), "{err}");
     assert!(err.contains(PIN_UPDATE_COMMAND), "{err}");
 
-    // Configurations other than the pinned one are refused with pinned
+    // Configurations other than the pinned ones are refused with pinned
     // keys, before any system is built, and allowed in development mode.
     for (hops, lowering) in [
       (2, AiurLowering::LeanWideV1),
       (1, AiurLowering::LeanWideV1),
       (2, AiurLowering::CompiledTraceV1),
+      (2, AiurLowering::LeanTiling2V1),
     ] {
       assert!(keys.require_configuration(hops, lowering).is_err());
       AiurKeys::Development.require_configuration(hops, lowering).unwrap();
     }
+    // 4-hop lean-tiling2-v1 is an admitted pinnable configuration.
+    keys.require_configuration(4, AiurLowering::LeanTiling2V1).unwrap();
   }
 
   #[test]
@@ -3553,7 +3808,8 @@ mod tests {
     // The same circuits give a different key under each policy.
     assert_ne!(pinned, dev);
     let pins =
-      AiurPins::new(vec![AiurPin { mode, params, digest: pinned }]).unwrap();
+      AiurPins::new(vec![AiurPin::compiled_1hop(mode, params, pinned)])
+        .unwrap();
     let keys = AiurKeys::Pinned(&pins);
     let header =
       synthetic_header(mode, params, AiurKeyPolicy::Development, dev);
@@ -3879,13 +4135,15 @@ mod tests {
       hops: 1,
       lowering: AiurLowering::CompiledTraceV1,
       key_policy: AiurKeyPolicy::Pinned,
+      zk_randomizer_width: header.zk_randomizer_width,
+      min_log_degree: header.min_log_degree,
       shrinker_vk_digest: &[0x11; 32],
       inner_vk_digest: &[0x22; 32],
       claim_digest: &[0x33; 32],
     };
     check_header_against(&header, &expected).unwrap();
 
-    let cases: [(&str, ExpectedHeader<'_>); 8] = [
+    let cases: [(&str, ExpectedHeader<'_>); 10] = [
       (
         "key policy",
         ExpectedHeader { key_policy: AiurKeyPolicy::Development, ..expected },
@@ -3899,6 +4157,20 @@ mod tests {
       (
         "lowering",
         ExpectedHeader { lowering: AiurLowering::LeanWideV1, ..expected },
+      ),
+      (
+        "zk_randomizer_width",
+        ExpectedHeader {
+          zk_randomizer_width: header.zk_randomizer_width + 1,
+          ..expected
+        },
+      ),
+      (
+        "min_log_degree",
+        ExpectedHeader {
+          min_log_degree: header.min_log_degree + 1,
+          ..expected
+        },
       ),
       (
         "shrinker VK",
@@ -4135,16 +4407,12 @@ mod tests {
     );
     assert_ne!(pinned_v6, pinned_zk);
     let pins = AiurPins::new(vec![
-      AiurPin {
-        mode: ShrinkMode::Stark128,
-        params: AIUR_FAST_PARAMS,
-        digest: pinned_v6,
-      },
-      AiurPin {
-        mode: ShrinkMode::Stark128Zk,
-        params: AIUR_FAST_PARAMS,
-        digest: pinned_zk,
-      },
+      AiurPin::compiled_1hop(ShrinkMode::Stark128, AIUR_FAST_PARAMS, pinned_v6),
+      AiurPin::compiled_1hop(
+        ShrinkMode::Stark128Zk,
+        AIUR_FAST_PARAMS,
+        pinned_zk,
+      ),
     ])
     .unwrap();
     let keys = AiurKeys::Pinned(&pins);
@@ -4969,7 +5237,54 @@ mod tests {
         key_policy: AiurKeyPolicy::Development,
         proof_len: u64::try_from(proof_bytes.len()).unwrap(),
       };
-      let env = AiurShrinkEnvelope { header, proof_bytes }.to_bytes().unwrap();
+      let env = AiurShrinkEnvelope { header, proof_bytes: proof_bytes.clone() }
+        .to_bytes()
+        .unwrap();
+
+      let svk_pinned = compute_aiur_shrinker_vk_digest_with_hops(
+        &AiurVkPreimage {
+          mode,
+          params: fast,
+          hops: 4,
+          lowering: AiurLowering::LeanTiling2V1,
+          key_policy: AiurKeyPolicy::Pinned,
+          zk_randomizer_width: rw,
+          min_log_degree: mld,
+          entry_call_channel: c_chan,
+          entry_function_index: c_fn,
+          hop1_pin: hop_pins.first(),
+          system_vk_digest: &sys_vk_digest,
+          preprocessed_roots: prep_roots.as_deref(),
+        },
+        &hop_pins,
+      )
+      .unwrap();
+      assert_ne!(svk, svk_pinned);
+      let pinned_header = AiurShrinkHeader {
+        mode,
+        params: fast,
+        hops: 4,
+        lowering: AiurLowering::LeanTiling2V1,
+        zk_randomizer_width: u16::try_from(rw).unwrap(),
+        min_log_degree: u16::try_from(mld).unwrap(),
+        shrinker_vk_digest: svk_pinned,
+        inner_vk_digest: root_vk,
+        claim_digest: root_claims,
+        key_policy: AiurKeyPolicy::Pinned,
+        proof_len: u64::try_from(proof_bytes.len()).unwrap(),
+      };
+      let env_pinned = AiurShrinkEnvelope { header: pinned_header, proof_bytes }
+        .to_bytes()
+        .unwrap();
+      let matching_pins =
+        AiurPins::new(vec![AiurPin::tiling2_4hop(mode, fast, svk_pinned)])
+          .unwrap();
+      let mut wrong_digest = svk_pinned;
+      wrong_digest[0] ^= 0xff;
+      let wrong_pins =
+        AiurPins::new(vec![AiurPin::tiling2_4hop(mode, fast, wrong_digest)])
+          .unwrap();
+      let empty_pins = AiurPins::default();
 
       let pinned = Tiling2PinnedVkArtifact {
         vk_bytes: &vk_bytes,
@@ -4978,6 +5293,8 @@ mod tests {
       };
       let expected_stmt =
         Statement { key_digest: root_vk, claims_digest: root_claims };
+
+      // Development envelope succeeds under AiurKeys::Development with pin_verified=false.
       let (rep, inputs) = verify_aiur_tiling2_pinned_inputs(
         pinned,
         &hop_pins,
@@ -4985,17 +5302,112 @@ mod tests {
         Some(mode),
         &expected_stmt,
         true,
+        AiurKeys::Development,
       )
-      .expect("pinned-VK LeanTiling2V1 4-hop verification must succeed");
+      .expect("pinned-VK LeanTiling2V1 4-hop dev verification must succeed");
       assert_eq!(rep.hops, 4);
       assert_eq!(rep.lowering, AiurLowering::LeanTiling2V1);
       assert_eq!(rep.mode, mode);
       assert_eq!(rep.active_circuits, 1);
+      assert!(!rep.pin_verified, "dev mode must report pin_verified=false");
       assert!(
         inputs.fixed_bytes.is_empty(),
         "pinned-VK verifier must emit empty fixed_bytes (Decision #7)"
       );
       assert_eq!(inputs.key_bytes, vk_bytes);
+
+      // P0 #4 negative controls: Development envelope MUST be rejected in pinned mode!
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &env,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&matching_pins),
+      )
+      .unwrap_err();
+      assert!(err.contains("unpinned development keys"), "{err}");
+
+      // Flipping key_policy byte (Development -> Pinned) fails closed under both modes.
+      let mut stripped_dev = env.clone();
+      stripped_dev[KEY_POLICY_OFFSET] = AiurKeyPolicy::Pinned.tag();
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &stripped_dev,
+          Some(mode),
+          &expected_stmt,
+          true,
+          AiurKeys::Pinned(&matching_pins),
+        )
+        .is_err()
+      );
+      assert!(
+        verify_aiur_tiling2_pinned(
+          pinned,
+          &hop_pins,
+          &stripped_dev,
+          Some(mode),
+          &expected_stmt,
+          true,
+          AiurKeys::Development,
+        )
+        .is_err()
+      );
+
+      // Pinned 4-hop envelope succeeds under matching AiurKeys::Pinned with pin_verified=true!
+      let (pinned_rep, _) = verify_aiur_tiling2_pinned_inputs(
+        pinned,
+        &hop_pins,
+        &env_pinned,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&matching_pins),
+      )
+      .expect("pinned 4-hop LeanTiling2V1 verification must succeed");
+      assert!(
+        pinned_rep.pin_verified,
+        "pinned mode must honestly report pin_verified=true"
+      );
+
+      // Unpinned (empty pins) and wrong-pin VKs fail closed under AiurKeys::Pinned!
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &env_pinned,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&empty_pins),
+      )
+      .unwrap_err();
+      assert!(err.contains("pins no shrinker verifying key"), "{err}");
+      let err = verify_aiur_tiling2_pinned(
+        pinned,
+        &hop_pins,
+        &env_pinned,
+        Some(mode),
+        &expected_stmt,
+        true,
+        AiurKeys::Pinned(&wrong_pins),
+      )
+      .unwrap_err();
+      assert!(err.contains("not the one tools/formal-aiur.keys pins"), "{err}");
+
+      // For hiding v6-zk, decode_outer_vk_v6_zk must reject randomizer_width != ZK_RANDOMIZER_WIDTH.
+      if mode.is_zk() {
+        // v6-zk header: ver(2)+ext(2)+batch(2)+vk_digest(32)+cp(4)+fp(10) = offset 52 is randomizer_width u16.
+        let mut bad_rw_vk = vk_bytes.clone();
+        bad_rw_vk[52] ^= 0x01;
+        let err = crate::tiling2_backend::decode_outer_vk_v6_zk(&bad_rw_vk)
+          .err()
+          .expect("decode_outer_vk_v6_zk must reject bad randomizer_width");
+        assert!(err.contains("randomizer_width"), "{err}");
+      }
+
       let (kib_whole, kib_tenth) = breakdown::kib_tenths(env.len());
       eprintln!(
         "[LeanTiling2V1 4-hop {}] envelope={} B ({kib_whole}.{kib_tenth} KiB), payload={} B, vk={} B, verify={:.2} ms",
@@ -5018,6 +5430,7 @@ mod tests {
           Some(mode),
           &expected_stmt,
           true,
+          AiurKeys::Development,
         )
         .is_err(),
         "flipped payload byte must be rejected"
@@ -5034,6 +5447,7 @@ mod tests {
           Some(mode),
           &bad_claim,
           true,
+          AiurKeys::Development,
         )
         .is_err()
       );
@@ -5049,6 +5463,7 @@ mod tests {
           Some(mode),
           &bad_vk,
           true,
+          AiurKeys::Development,
         )
         .is_err()
       );
@@ -5064,6 +5479,7 @@ mod tests {
           Some(mode),
           &expected_stmt,
           true,
+          AiurKeys::Development,
         )
         .is_err()
       );
@@ -5077,6 +5493,7 @@ mod tests {
           Some(mode),
           &expected_stmt,
           true,
+          AiurKeys::Development,
         )
         .is_err()
       );
@@ -5092,6 +5509,7 @@ mod tests {
           Some(mode),
           &expected_stmt,
           true,
+          AiurKeys::Development,
         )
         .is_err()
       );
@@ -5116,6 +5534,7 @@ mod tests {
         Some(ShrinkMode::Stark128Zk),
         &expected_stmt,
         true,
+        AiurKeys::Development,
       )
       .is_err()
     );
@@ -5131,6 +5550,7 @@ mod tests {
         Some(ShrinkMode::Stark128),
         &expected_stmt,
         true,
+        AiurKeys::Development,
       )
       .is_err()
     );

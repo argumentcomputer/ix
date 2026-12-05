@@ -82,6 +82,11 @@ theorem outerTiling2Profile_false_false (profile : String) :
   unfold outerTiling2Profile outerProfile
   split <;> rfl
 
+theorem outerProfileStrict_eq_outerTiling2Profile (profile : String) :
+    outerProfileStrict false profile = outerTiling2Profile false true profile := by
+  unfold outerProfileStrict outerTiling2Profile outerProfile
+  split <;> rfl
+
 theorem outerTiling2Profile_multiArity {balance rejectInactive : Bool} {profile : String}
     {P : Profile} (hP : outerTiling2Profile balance rejectInactive profile = some P) :
     P.multiArity = true := by
@@ -468,15 +473,17 @@ structure HopPin where
 envelope version `3`, mode `--stark-128` (tag `1`), protocol `6`, extension degree `3`, tensor
 batching (`1`), `compact-v1` codec (`1`), `hops` (`1..=4`), `lean-tiling2-v1` lowering (tag `3`),
 pinned key policy (tag `0`); commitment and FRI parameters plus `zk_randomizer_width = 0` and
-`min_log_degree = 0`; entry channel `1` and `entryIdx`; ordered `hopPins` (length `hops - 1`);
-and the final outer key's digest and fixed-trace roots. -/
-def outerTiling2ShrinkerVkPreimage (k : Key) (entryIdx hops : Nat)
+`min_log_degree = 0`; the primary claim header words `(entryWord0, entryWord1)` matching Rust
+`Tiling2ClaimShape::entry_header_words()` (`(bus_code_0, root_key)` chunked, or `(bus_code_0, 0)`
+unchunked); ordered `hopPins` (length `hops - 1`); and the final outer key's digest and
+fixed-trace roots. -/
+def outerTiling2ShrinkerVkPreimage (k : Key) (entryWord0 entryWord1 hops : Nat)
     (hopPins : List HopPin) : List UInt8 :=
   encU16 3 ++ encU8 1 ++ encU16 6 ++ encU16 3 ++ encU8 1 ++ encU8 1 ++ encU8 hops ++ encU8 3 ++
     encU8 0 ++
     ([k.params.logBlowup, k.params.capHeight, k.params.logFinalPolyLen, k.params.maxLogArity,
       k.params.numQueries, k.params.commitPowBits, k.params.queryPowBits, 0, 0].flatMap encU16) ++
-    encU64 1 ++ encU64 entryIdx ++ encU8 hopPins.length ++
+    encU64 entryWord0 ++ encU64 entryWord1 ++ encU8 hopPins.length ++
     hopPins.flatMap (fun p => encDigest p.vkDigest ++ encU64 p.entryCallChannel ++ encU64 p.entryFnIndex) ++
     encDigest k.vkDigest ++
     (match k.preprocessedCommit with
@@ -484,9 +491,9 @@ def outerTiling2ShrinkerVkPreimage (k : Key) (entryIdx hops : Nat)
       | some roots => encU8 1 ++ encU16 roots.size ++ roots.toList.flatMap encDigest)
 
 /-- **The `shrinker_vk_digest` of a transparent `LeanTiling2V1` outer key.** -/
-def outerTiling2ShrinkerVkDigest (k : Key) (entryIdx hops : Nat)
+def outerTiling2ShrinkerVkDigest (k : Key) (entryWord0 entryWord1 hops : Nat)
     (hopPins : List HopPin) : Digest :=
-  Blake3.deriveKey shrinkerVkContext ⟨(outerTiling2ShrinkerVkPreimage k entryIdx hops hopPins).toArray⟩
+  Blake3.deriveKey shrinkerVkContext ⟨(outerTiling2ShrinkerVkPreimage k entryWord0 entryWord1 hops hopPins).toArray⟩
 
 /-! ## Axiom audit -/
 

@@ -10,12 +10,15 @@ use lean_ffi::object::{
   LeanBorrowed, LeanByteArray, LeanIOResult, LeanOwned, LeanString,
 };
 use stark_shrinker::{
-  AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AiurKeys,
-  AiurPackages, AiurPins, AiurProveConfig, AiurShrinkVerifyReport,
-  AiurShrinkerOptions, Hop1Layout, InnerProof, OuterFriParams,
-  OuterProofInputs, WideExportTool, derive_aiur_pins, envelope::ShrinkMode,
+  AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AiurEntrypoint,
+  AiurKeys, AiurPackages, AiurPins, AiurProveConfig, AiurShrinkVerifyReport,
+  AiurShrinkerOptions, COMPRESS_WRAP_ENTRYPOINT, FIXED_HOP_PINNED_ENTRYPOINT,
+  FIXED_HOP_ROOT_ENTRYPOINT, Hop1Layout, HopPin, InnerProof, OuterFriParams,
+  OuterProofInputs, Tiling2ClaimShape, Tiling2PinnedVkArtifact, WideExportTool,
+  derive_aiur_pins,
+  envelope::{ENTRYPOINT, ShrinkMode},
   read_package, shrink_aiur_1hop_with_package, shrink_aiur_2hop_with_packages,
-  verify_aiur_with_package_inputs,
+  verify_aiur_tiling2_pinned_inputs, verify_aiur_with_package_inputs,
 };
 use stark_verifier::compress_wrap::{LayoutConfig, Statement, WideExporter};
 use std::path::{Path, PathBuf};
@@ -442,6 +445,204 @@ extern "C" fn rs_stark_shrinker_aiur_pins(
   }
 }
 
+#[derive(serde::Deserialize)]
+struct Tiling2HopPinJson {
+  vk_digest: String,
+  entry_call_channel: u64,
+  entry_fn_index: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct Tiling2PinnedMetaJson {
+  entrypoint: String,
+  shard_width: usize,
+  request_template: Vec<Vec<u64>>,
+  #[serde(default)]
+  hop_pins: Vec<Tiling2HopPinJson>,
+}
+
+fn parse_hex32_str(label: &str, hex: &str) -> Result<[u8; 32], String> {
+  if hex.len() != 64
+    || !hex.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+  {
+    return Err(format!("{label}: expected 64 lowercase hex digits"));
+  }
+  let mut out = [0u8; 32];
+  for (byte, pair) in out.iter_mut().zip(hex.as_bytes().chunks(2)) {
+    let s = std::str::from_utf8(pair)
+      .map_err(|e| format!("{label}: invalid utf-8 hex: {e}"))?;
+    *byte = u8::from_str_radix(s, 16)
+      .map_err(|e| format!("{label}: invalid hex byte {s:?}: {e}"))?;
+  }
+  Ok(out)
+}
+
+fn parse_tiling2_entrypoint(name: &str) -> Result<AiurEntrypoint, String> {
+  match name {
+    COMPRESS_WRAP_ENTRYPOINT => Ok(AiurEntrypoint::CompressWrapVerifyRoot),
+    ENTRYPOINT => Ok(AiurEntrypoint::VerifyMultiStarkProof),
+    FIXED_HOP_ROOT_ENTRYPOINT => Ok(AiurEntrypoint::FixedHopVerifyRoot),
+    FIXED_HOP_PINNED_ENTRYPOINT => Ok(AiurEntrypoint::FixedHopVerifyPinned),
+    other => Err(format!(
+      "unknown lean-tiling2-v1 entrypoint `{other}` (expected one of `{COMPRESS_WRAP_ENTRYPOINT}`, `{ENTRYPOINT}`, `{FIXED_HOP_ROOT_ENTRYPOINT}`, `{FIXED_HOP_PINNED_ENTRYPOINT}`)"
+    )),
+  }
+}
+
+fn parse_tiling2_pinned_meta(
+  meta_json: &str,
+) -> Result<(AiurEntrypoint, Tiling2ClaimShape, Vec<HopPin>), String> {
+  let meta: Tiling2PinnedMetaJson = serde_json::from_str(meta_json)
+    .map_err(|e| format!("invalid lean-tiling2-v1 pinned metadata JSON: {e}"))?;
+  let entrypoint = parse_tiling2_entrypoint(&meta.entrypoint)?;
+  if meta.request_template.is_empty() {
+    return Err(
+      "lean-tiling2-v1 pinned metadata request_template must be non-empty"
+        .into(),
+    );
+  }
+  let claim_shape = Tiling2ClaimShape {
+    shard_width: meta.shard_width,
+    request_template: meta.request_template,
+  };
+  let mut hop_pins = Vec::with_capacity(meta.hop_pins.len());
+  for (i, hp) in meta.hop_pins.iter().enumerate() {
+    hop_pins.push(HopPin {
+      vk_digest: parse_hex32_str(
+        &format!("hop_pins[{i}].vk_digest"),
+        &hp.vk_digest,
+      )?,
+      entry_call_channel: hp.entry_call_channel,
+      entry_fn_index: hp.entry_fn_index,
+    });
+  }
+  Ok((entrypoint, claim_shape, hop_pins))
+}
+
+fn verify_aiur_tiling2_pinned_ffi(
+  outer_vk_bytes: &[u8],
+  expected_outer_vk_digest: &[u8],
+  meta_json: &str,
+  envelope: &[u8],
+  expected_inner_vk_digest: &[u8],
+  expected_claim_digest: &[u8],
+  pins_text: &str,
+  dev_keys: bool,
+) -> Result<(AiurShrinkVerifyReport, OuterProofInputs), String> {
+  if !(expected_outer_vk_digest.is_empty() && dev_keys) {
+    let want: [u8; 32] = expected_outer_vk_digest.try_into().map_err(|err| {
+      format!(
+        "outer VK digest must be 32 bytes (got {}): {err}",
+        expected_outer_vk_digest.len()
+      )
+    })?;
+    let got = *blake3::hash(outer_vk_bytes).as_bytes();
+    if got != want {
+      return Err("outer VK bytes do not match expected BLAKE3 digest".into());
+    }
+  }
+  let pins = load_pins(pins_text, dev_keys)?;
+  let (entrypoint, claim_shape, hop_pins) =
+    parse_tiling2_pinned_meta(meta_json)?;
+  let expected = Statement {
+    key_digest: expected_inner_vk_digest.try_into().map_err(|err| {
+      format!(
+        "expected inner VK digest must be exactly 32 bytes (got {}): {err}",
+        expected_inner_vk_digest.len()
+      )
+    })?,
+    claims_digest: expected_claim_digest.try_into().map_err(|err| {
+      format!(
+        "expected claim digest must be exactly 32 bytes (got {}): {err}",
+        expected_claim_digest.len()
+      )
+    })?,
+  };
+  let pinned = Tiling2PinnedVkArtifact {
+    vk_bytes: outer_vk_bytes,
+    claim_shape: &claim_shape,
+    entrypoint,
+  };
+  verify_aiur_tiling2_pinned_inputs(
+    pinned,
+    &hop_pins,
+    envelope,
+    None,
+    &expected,
+    true,
+    keys_of(pins.as_ref()),
+  )
+}
+
+/// Independently verify a `lean-tiling2-v1` `IXSTARK6\0` v3 envelope directly
+/// from compact pinned outer VK bytes and JSON claim-shape/hop-pin metadata,
+/// gated by `tools/formal-aiur.keys` (`4 lean-tiling2-v1` pins) unless
+/// `dev_keys` is explicitly set.
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_verify_aiur_tiling2_pinned(
+  outer_vk_bytes: LeanByteArray<LeanBorrowed<'_>>,
+  expected_outer_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
+  meta_json: LeanString<LeanBorrowed<'_>>,
+  envelope: LeanByteArray<LeanBorrowed<'_>>,
+  expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
+  pins: LeanString<LeanBorrowed<'_>>,
+  dev_keys: bool,
+) -> LeanIOResult<LeanOwned> {
+  match verify_aiur_tiling2_pinned_ffi(
+    outer_vk_bytes.as_bytes(),
+    expected_outer_vk_digest.as_bytes(),
+    &meta_json.to_string(),
+    envelope.as_bytes(),
+    expected_inner_vk_digest.as_bytes(),
+    expected_claim_digest.as_bytes(),
+    &pins.to_string(),
+    dev_keys,
+  ) {
+    Ok((report, _)) => LeanIOResult::ok(LeanString::new(&report.banner())),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
+/// [`rs_stark_shrinker_verify_aiur_tiling2_pinned`], returning the banner and
+/// [`OuterProofInputs::to_bytes`] (with empty `fixed_bytes` for Lean Decision
+/// #7 pinned-VK structural checking).
+#[unsafe(no_mangle)]
+extern "C" fn rs_stark_shrinker_verify_aiur_tiling2_pinned_inputs(
+  outer_vk_bytes: LeanByteArray<LeanBorrowed<'_>>,
+  expected_outer_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
+  meta_json: LeanString<LeanBorrowed<'_>>,
+  envelope: LeanByteArray<LeanBorrowed<'_>>,
+  expected_inner_vk_digest: LeanByteArray<LeanBorrowed<'_>>,
+  expected_claim_digest: LeanByteArray<LeanBorrowed<'_>>,
+  pins: LeanString<LeanBorrowed<'_>>,
+  dev_keys: bool,
+) -> LeanIOResult<LeanOwned> {
+  let result = verify_aiur_tiling2_pinned_ffi(
+    outer_vk_bytes.as_bytes(),
+    expected_outer_vk_digest.as_bytes(),
+    &meta_json.to_string(),
+    envelope.as_bytes(),
+    expected_inner_vk_digest.as_bytes(),
+    expected_claim_digest.as_bytes(),
+    &pins.to_string(),
+    dev_keys,
+  )
+  .and_then(|(report, inputs)| {
+    let banner = report.banner();
+    let len = u32::try_from(banner.len())
+      .map_err(|e| format!("banner too long: {e}"))?;
+    let mut out = len.to_le_bytes().to_vec();
+    out.extend_from_slice(banner.as_bytes());
+    out.extend_from_slice(&inputs.to_bytes()?);
+    Ok(out)
+  });
+  match result {
+    Ok(bytes) => LeanIOResult::ok(LeanByteArray::from_bytes(bytes.as_slice())),
+    Err(err) => LeanIOResult::error_string(&err),
+  }
+}
+
 /// Validate a raw Protocol `v6` Multi-STARK external verifying key on the host
 /// via `stark_key::from_bytes` (structural DAG, derived degrees, blowup budget,
 /// `lookup_prefix_len`, `Stage2` isolation, canonical `vk_digest`, preprocessed
@@ -536,6 +737,152 @@ mod tests {
     assert!(pins.is_empty());
     assert!(matches!(keys_of(Some(&pins)), AiurKeys::Pinned(_)));
     assert!(matches!(keys_of(None), AiurKeys::Development));
+
+    // P0 #4: load_pins cleanly parses 4-hop lean-tiling2-v1 alongside 1-hop compiled-trace-v1.
+    let d1 = "11".repeat(32);
+    let d4 = "44".repeat(32);
+    let mixed_pins = format!(
+      "parameters log_blowup 2 num_queries 128\n\
+       shrinker stark balanced 1 compiled-trace-v1 {d1}\n\
+       shrinker stark fast 4 lean-tiling2-v1 {d4}\n"
+    );
+    let parsed = load_pins(&mixed_pins, false).unwrap().unwrap();
+    assert!(parsed.get(ShrinkMode::Stark128, AIUR_DEFAULT_PARAMS).is_some());
+    assert!(
+      parsed
+        .get_for(
+          ShrinkMode::Stark128,
+          AIUR_FAST_PARAMS,
+          stark_shrinker::PINNED_TILING2_HOPS,
+          stark_shrinker::PINNED_TILING2_LOWERING,
+        )
+        .is_some()
+    );
+  }
+
+  #[test]
+  fn tiling2_pinned_ffi_enforces_vk_digest_and_pin_policy() {
+    let vk_bytes = b"dummy-outer-vk";
+    let vk_digest = *blake3::hash(vk_bytes).as_bytes();
+    let mut wrong_vk_digest = vk_digest;
+    wrong_vk_digest[0] ^= 0x01;
+    let meta = serde_json::json!({
+      "entrypoint": COMPRESS_WRAP_ENTRYPOINT,
+      "shard_width": 8,
+      "request_template": [
+        [100, 7, 0, 0, 0, 0, 0, 0],
+        [101, 7, 0, 0, 0, 0, 0, 0],
+        [102, 7, 0, 0, 0, 0, 0, 0]
+      ],
+      "hop_pins": [
+        { "vk_digest": "11".repeat(32), "entry_call_channel": 1, "entry_fn_index": 0 },
+        { "vk_digest": "22".repeat(32), "entry_call_channel": 1, "entry_fn_index": 0 },
+        { "vk_digest": "33".repeat(32), "entry_call_channel": 1, "entry_fn_index": 0 }
+      ]
+    })
+    .to_string();
+    let inner_vk = [0x22u8; 32];
+    let claim = [0x33u8; 32];
+
+    // Mismatched outer VK digest rejected even before touching envelope.
+    let err = verify_aiur_tiling2_pinned_ffi(
+      vk_bytes,
+      &wrong_vk_digest,
+      &meta,
+      &[],
+      &inner_vk,
+      &claim,
+      "",
+      false,
+    )
+    .err()
+    .expect("mismatched outer VK digest must fail");
+    assert!(err.contains("expected BLAKE3 digest"), "{err}");
+
+    // Empty outer VK digest rejected when dev_keys=false.
+    let err = verify_aiur_tiling2_pinned_ffi(
+      vk_bytes,
+      &[],
+      &meta,
+      &[],
+      &inner_vk,
+      &claim,
+      "",
+      false,
+    )
+    .err()
+    .expect("empty outer VK digest must fail when dev_keys=false");
+    assert!(err.contains("must be 32 bytes"), "{err}");
+
+    // Development-policy 4-hop lean-tiling2-v1 envelope rejected when dev_keys=false.
+    let dev_env = stark_shrinker::AiurShrinkEnvelope {
+      header: stark_shrinker::AiurShrinkHeader {
+        mode: ShrinkMode::Stark128,
+        params: AIUR_FAST_PARAMS,
+        hops: 4,
+        lowering: stark_shrinker::AiurLowering::LeanTiling2V1,
+        zk_randomizer_width: 0,
+        min_log_degree: 0,
+        shrinker_vk_digest: [0x55; 32],
+        inner_vk_digest: inner_vk,
+        claim_digest: claim,
+        key_policy: stark_shrinker::AiurKeyPolicy::Development,
+        proof_len: 4,
+      },
+      proof_bytes: vec![1, 2, 3, 4],
+    }
+    .to_bytes()
+    .unwrap();
+    let pins_text = format!(
+      "shrinker stark fast 4 lean-tiling2-v1 {}\n",
+      "55".repeat(32)
+    );
+    let err = verify_aiur_tiling2_pinned_ffi(
+      vk_bytes,
+      &vk_digest,
+      &meta,
+      &dev_env,
+      &inner_vk,
+      &claim,
+      &pins_text,
+      false,
+    )
+    .err()
+    .expect("dev-policy 4-hop envelope must be rejected without dev_keys");
+    assert!(err.contains("unpinned development keys"), "{err}");
+
+    // Pinned-policy 4-hop envelope rejected when pin file lacks a matching 4-hop pin.
+    let pinned_env = stark_shrinker::AiurShrinkEnvelope {
+      header: stark_shrinker::AiurShrinkHeader {
+        mode: ShrinkMode::Stark128,
+        params: AIUR_FAST_PARAMS,
+        hops: 4,
+        lowering: stark_shrinker::AiurLowering::LeanTiling2V1,
+        zk_randomizer_width: 0,
+        min_log_degree: 0,
+        shrinker_vk_digest: [0x55; 32],
+        inner_vk_digest: inner_vk,
+        claim_digest: claim,
+        key_policy: stark_shrinker::AiurKeyPolicy::Pinned,
+        proof_len: 4,
+      },
+      proof_bytes: vec![1, 2, 3, 4],
+    }
+    .to_bytes()
+    .unwrap();
+    let err = verify_aiur_tiling2_pinned_ffi(
+      vk_bytes,
+      &vk_digest,
+      &meta,
+      &pinned_env,
+      &inner_vk,
+      &claim,
+      "# no tiling2 pin\n",
+      false,
+    )
+    .err()
+    .expect("unpinned 4-hop envelope must fail closed when dev_keys=false");
+    assert!(err.contains("pins no shrinker verifying key"), "{err}");
   }
 
   #[test]
