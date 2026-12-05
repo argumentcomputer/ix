@@ -2622,7 +2622,7 @@ def pinnedOpenings (pinning : Nat) (z0 : ExtGl) (logDegrees : NatList) (logBlowu
 /-- `ROUND_BUDGET = floor(3 p^3 / 2^130)` points per round (`Ix.Cert.MultiStark.roundBudget`). -/
 @[circuit_inline]
 def shardRoundBudget : Nat :=
-  glOfU32Pair 3221225476 3221225469
+  13835058045618487300
 
 @[circuit_noinline]
 def lookupsTotal (circuits : SysCircuitList) : Nat :=
@@ -2649,7 +2649,7 @@ termination_by structural circuits
 (`StarkVerifier::rows_budget_le`, `Ix.Cert.MultiStark.rowsBudget`). -/
 @[circuit_inline]
 def rowsBudgetNat : Nat :=
-  glOfU32Pair 4187593114 322122546
+  1383505804561848730
 
 /-- The claims of `2^16` shards and the `2^17` closure messages, `2^16 + 2^17`
 (`Ix.Cert.MultiStark.fixedItems` of the Aiur size bounds). -/
