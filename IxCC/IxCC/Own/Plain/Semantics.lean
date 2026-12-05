@@ -88,72 +88,50 @@ def evalReuseVal (ρ : Own.Env) (H : Own.Heap nc) (sv : Own.RVal) (ctor : Fir.Ct
 def evalDropVal (H : Own.Heap nc) (sv : Own.RVal) : Result (Own.Heap nc) :=
   Result.ofOption (Rc.dropAll H [sv])
 
-/-- The `ensureUnique` step in either mode, by its body (`evalEnsureUnique` is it, case by case on
-the mode: `evalEnsureUnique_def`). -/
-def evalEnsureUniqueG (ρ : Own.Env) (H : Own.Heap nc) (src : Var) :
+/-- The copy that `ensureUnique` makes of a shared (`rc > 1`) or static cell `l` with body `b`:
+every field incremented (`incList`), a fresh unique copy allocated, one reference on the old cell
+dropped. The mode is the first pattern, so that in the default mode the body and its `match`es
+are today's, at `Heap` (a proof that restates them unifies); in either mode it is `evalClone_eq`. -/
+def evalClone : {nc : Bool} → Own.Heap nc → Nat → Own.Body → Result (Own.RVal × Own.Heap nc)
+  | false, H, l, b =>
+    match incList H b.fields with
+    | some H₁ =>
+      let (r, H₂) := H₁.alloc .rc b
+      Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
+    | none => .stuck
+  | true, H, l, b =>
+    match incList H b.fields with
+    | some H₁ =>
+      let (r, H₂) := H₁.alloc .rc b
+      Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
+    | none => .stuck
+
+/-- `evalClone` in either mode. -/
+theorem evalClone_eq (H : Own.Heap nc) (l : Nat) (b : Own.Body) :
+    evalClone H l b =
+      match incList H b.fields with
+      | some H₁ =>
+        let (r, H₂) := H₁.alloc .rc b
+        Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
+      | none => .stuck := by
+  cases nc <;> (simp only [evalClone]; cases incList H b.fields <;> rfl)
+
+/-- Execute `ensureUnique` on variable `src`: pure no-op on already-unique dynamic cells
+(`live 1 .dyn`) or immediates (including empty arrays `.ctor0 (Fir.arrInfo 0)`); on shared
+(`rc > 1`) or immortal (`.rodata`) cells, increments all fields via `incList`, allocates a fresh
+unique copy cell `(.live 1 .dyn b)`, and drops one reference on the old cell via `Rc.dropAll`
+(`evalClone`). -/
+def evalEnsureUnique (ρ : Own.Env) (H : Own.Heap nc) (src : Var) :
     Result (Own.RVal × Own.Heap nc) :=
   match ρ.get? src with
   | none => .stuck
   | some (.loc l) =>
     match H.cell? l with
     | some (.live 1 .dyn _) => .ok (.loc l, H)
-    | some (.live _ _ b) =>
-      match incList H b.fields with
-      | some H₁ =>
-        let (r, H₂) := H₁.alloc .rc b
-        Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
-      | none => .stuck
+    | some (.live _ _ b) => evalClone H l b
     | _ => .stuck
   | some v => .ok (v, H)
 
-/-- Execute `ensureUnique` on variable `src`: pure no-op on already-unique dynamic cells
-(`live 1 .dyn`) or immediates (including empty arrays `.ctor0 (Fir.arrInfo 0)`); on shared
-(`rc > 1`) or immortal (`.rodata`) cells, increments all fields via `incList`, allocates a fresh
-unique copy cell `(.live 1 .dyn b)`, and drops one reference on the old cell via `Rc.dropAll`.
-The mode is the first pattern, so that in the default mode the body (and its `match`es) is
-today's, at `Heap`; in either mode it is `evalEnsureUniqueG` (`evalEnsureUnique_def`). -/
-def evalEnsureUnique : {nc : Bool} → (ρ : Own.Env) → (H : Own.Heap nc) → (src : Var) →
-    Result (Own.RVal × Own.Heap nc)
-  | false, ρ, H, src =>
-    match ρ.get? src with
-    | none => .stuck
-    | some (.loc l) =>
-      match H.cell? l with
-      | some (.live 1 .dyn _) => .ok (.loc l, H)
-      | some (.live _ _ b) =>
-        match incList H b.fields with
-        | some H₁ =>
-          let (r, H₂) := H₁.alloc .rc b
-          Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
-        | none => .stuck
-      | _ => .stuck
-    | some v => .ok (v, H)
-  | true, ρ, H, src => evalEnsureUniqueG ρ H src
-
-/-- `evalEnsureUnique` in either mode is its body. -/
-theorem evalEnsureUnique_def (ρ : Own.Env) (H : Own.Heap nc) (src : Var) :
-    evalEnsureUnique ρ H src = evalEnsureUniqueG ρ H src := by
-  cases nc with
-  | true => rfl
-  | false =>
-    simp only [evalEnsureUnique, evalEnsureUniqueG]
-    cases ρ.get? src with
-    | none => rfl
-    | some v =>
-      cases v with
-      | loc l =>
-        try dsimp only
-        cases H.cell? l with
-        | none => rfl
-        | some c =>
-          cases c with
-          | dead => rfl
-          | live rc m b =>
-            rcases rc with _ | _ | rc <;> cases m <;> (try simp only) <;>
-              cases incList H b.fields <;> rfl
-      | lit _ => rfl
-      | ctor0 _ => rfl
-      | erased => rfl
 
 
 def evalAction (ρ : Own.Env) (H : Own.Heap nc) : Action → Result (Own.Heap nc)

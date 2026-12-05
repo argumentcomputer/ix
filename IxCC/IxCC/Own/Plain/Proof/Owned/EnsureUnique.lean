@@ -29,14 +29,14 @@ private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap nc} {src l rc
         Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
       | none => .stuck := by
   cases rc with
-  | zero => simp only [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl]; cases incList H b.fields <;> rfl
+  | zero => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
   | succ rc' =>
     cases rc' with
     | zero =>
       cases m with
       | dyn => exact absurd ⟨rfl, rfl⟩ hnu
-      | static => simp only [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl]; cases incList H b.fields <;> rfl
-    | succ _ => simp only [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl]; cases incList H b.fields <;> rfl
+      | static => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
+    | succ _ => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
 
 /-! ## Ownership simulation step (`ensureUnique_step`) -/
 
@@ -100,7 +100,7 @@ theorem ensureUnique_step {F : Fir.Program}
     have hev : evalEnsureUnique ρo H src = .ok (v', H) := by
       cases v' with
       | loc l => exact absurd rfl (himmV l)
-      | lit _ | ctor0 _ | erased => simp [evalEnsureUnique_def, evalEnsureUniqueG, hvo]
+      | lit _ | ctor0 _ | erased => simp [evalEnsureUnique, hvo]
     refine ⟨w, v', H, owned, hfir, hev, ?_, ReachablePreserved.refl H external,
       PrivPreserved.refl st.privNoEdge⟩
     cases hu : Γ.isUniq src with
@@ -140,7 +140,7 @@ theorem ensureUnique_step {F : Fir.Program}
     cases v with
     | lit litv =>
       have hev : evalEnsureUnique ρo H src = .ok (.lit litv, H) := by
-        simp [evalEnsureUnique_def, evalEnsureUniqueG, hvo]
+        simp [evalEnsureUnique, hvo]
       have hbal₁ : Balance H external ((.lit litv :: owned₁) ++ slotVals) := by
         simpa [List.cons_append] using hbal₀
       refine ⟨w, .lit litv, H, .lit litv :: owned₁, hfir, hev,
@@ -148,7 +148,7 @@ theorem ensureUnique_step {F : Fir.Program}
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
     | erased =>
       have hev : evalEnsureUnique ρo H src = .ok (.erased, H) := by
-        simp [evalEnsureUnique_def, evalEnsureUniqueG, hvo]
+        simp [evalEnsureUnique, hvo]
       have hbal₁ : Balance H external ((.erased :: owned₁) ++ slotVals) := by
         simpa [List.cons_append] using hbal₀
       refine ⟨w, .erased, H, .erased :: owned₁, hfir, hev,
@@ -156,7 +156,7 @@ theorem ensureUnique_step {F : Fir.Program}
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
     | ctor0 c =>
       have hev : evalEnsureUnique ρo H src = .ok (.ctor0 c, H) := by
-        simp [evalEnsureUnique_def, evalEnsureUniqueG, hvo]
+        simp [evalEnsureUnique, hvo]
       have hbal₁ : Balance H external ((.ctor0 c :: owned₁) ++ slotVals) := by
         simpa [List.cons_append] using hbal₀
       have hvu : UniqVal F.ctors H external ((.ctor0 c :: owned₁) ++ slotVals) (.ctor0 c) false :=
@@ -170,7 +170,7 @@ theorem ensureUnique_step {F : Fir.Program}
       · -- Subcase 2a: already unique (`live 1 .dyn b`) — pure no-op!
         obtain ⟨rfl, rfl⟩ := hisU
         have hev : evalEnsureUnique ρo H src = .ok (.loc l, H) := by
-          simp [evalEnsureUnique_def, evalEnsureUniqueG, hvo, hcl]
+          simp [evalEnsureUnique, hvo, hcl]
         have hbal₁ : Balance H external ((.loc l :: owned₁) ++ slotVals) := by
           simpa [List.cons_append] using hbal₀
         have hd1 := hbal₁ l

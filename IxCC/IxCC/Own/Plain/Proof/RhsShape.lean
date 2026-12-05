@@ -204,38 +204,38 @@ private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap nc}
         Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
       | none => .stuck := by
   cases rc with
-  | zero => simp only [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl]; cases incList H b.fields <;> rfl
+  | zero => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
   | succ rc' =>
     cases rc' with
     | zero =>
       cases m with
       | dyn => exact absurd ⟨rfl, rfl⟩ hnu
-      | static => simp only [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl]; cases incList H b.fields <;> rfl
-    | succ _ => simp only [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl]; cases incList H b.fields <;> rfl
+      | static => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
+    | succ _ => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
 
 theorem evalEnsureUnique_shape {H H' : Heap nc} {ρ : Own.Env}
     {src : Fir.Var} {v : RVal} (hh : HeapOk H) (henv : EnvBounded H.size ρ)
     (hop : evalEnsureUnique ρ H src = .ok (v, H')) :
     HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by
   cases hget : ρ.get? src with
-  | none => simp [evalEnsureUnique_def, evalEnsureUniqueG, hget] at hop
+  | none => simp [evalEnsureUnique, hget] at hop
   | some u =>
     have hbu : Bounded H.size u := henv src u hget
     cases u with
     | lit _ | ctor0 _ | erased =>
-      simp only [evalEnsureUnique_def, evalEnsureUniqueG, hget, Result.ok.injEq, Prod.mk.injEq] at hop
+      simp only [evalEnsureUnique, hget, Result.ok.injEq, Prod.mk.injEq] at hop
       obtain ⟨rfl, rfl⟩ := hop
       exact ⟨hh, Nat.le_refl _, hbu⟩
     | loc l =>
       cases hcl : H.cell? l with
-      | none => simp [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl] at hop
+      | none => simp [evalEnsureUnique, hget, hcl] at hop
       | some cell =>
         cases cell with
-        | dead => simp [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl] at hop
+        | dead => simp [evalEnsureUnique, hget, hcl] at hop
         | live rc m b =>
           by_cases hu : rc = 1 ∧ m = .dyn
           · obtain ⟨rfl, rfl⟩ := hu
-            simp only [evalEnsureUnique_def, evalEnsureUniqueG, hget, hcl, Result.ok.injEq, Prod.mk.injEq] at hop
+            simp only [evalEnsureUnique, hget, hcl, Result.ok.injEq, Prod.mk.injEq] at hop
             obtain ⟨rfl, rfl⟩ := hop
             exact ⟨hh, Nat.le_refl _, hbu⟩
           · rw [evalEnsureUnique_clone_eq hget hcl hu] at hop
