@@ -2766,7 +2766,7 @@ theorem arr_call_result
                   (!Own.Plain.mapHasEnsureUnique bodies) :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
-                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
                 (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs
@@ -2808,7 +2808,7 @@ theorem arr_call_result
                   (!Own.Plain.mapHasEnsureUnique bodies) :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
-                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
                 (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs

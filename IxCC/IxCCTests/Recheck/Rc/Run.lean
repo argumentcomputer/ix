@@ -121,9 +121,9 @@ def verifyContractsAndPolicy : IO Unit := do
   let lay := arrFront.layout
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
-  unless nArrProcs == 117 do
-    throw (IO.userError s!"M-1: expected 117 arrayProcs (+0..116), got {nArrProcs}")
-  -- Exhaustively verify EVERY proc ID in `arrBase + 0 .. arrBase + 116`!
+  unless nArrProcs == 126 do
+    throw (IO.userError s!"M-1: expected 126 arrayProcs (+0..125), got {nArrProcs}")
+  -- Exhaustively verify EVERY proc ID in `arrBase + 0 .. arrBase + 125`!
   let expectedClass (off : Nat) : Bool × Bool :=
     if off == 0 || off == 1 || off == 3 || off == 5 || off == 6 then (false, false)
     else if off == 2 || off == 13 then (false, true)
@@ -134,15 +134,19 @@ def verifyContractsAndPolicy : IO Unit := do
       if idx == 0 || idx == 2 || idx == 3 then (false, false) else (true, true)
     else if off < 67 then
       let rel := (off - 27) % 10
-      if rel == 0 then (false, true)
+      if rel == 0 || rel == 6 then (false, true)
       else if rel == 1 || rel == 2 then (false, false)
       else (true, true)
     else if off < 107 then
       let rel := (off - 67) % 10
-      if rel == 1 then (false, false) else (true, true)
+      if rel == 1 then (false, false)
+      else if rel == 0 || rel == 6 then (false, true)
+      else (true, true)
     else if off == 107 then (true, false)
     else if off < 112 then (false, false)
-    else (true, true)
+    else if off < 117 then (true, true)
+    else if off == 117 then (false, false)
+    else (false, true)
   for off in List.range nArrProcs do
     let pid := arrBase + off
     let got := (arrRcProcs.contains pid, arrAllocProcs.contains pid)
@@ -187,23 +191,28 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
     if idx == 0 || idx == 2 || idx == 3 then (false, false) else (true, true)
   else if off < 67 then
     let rel := (off - 27) % 10
-    if rel == 0 then (false, true)
+    if rel == 0 || rel == 6 then (false, true)
     else if rel == 1 || rel == 2 then (false, false)
     else (true, true)
   else if off < 107 then
     let rel := (off - 67) % 10
-    if rel == 1 then (false, false) else (true, true)
+    if rel == 1 then (false, false)
+    else if rel == 0 || rel == 6 then (false, true)
+    else (true, true)
   else if off == 107 then (true, false)
   else if off < 112 then (false, false)
-  else (true, true)
+  else if off < 117 then (true, true)
+  else if off == 117 then (false, false)
+  else (false, true)
 
--- Compile-time exhaustive `#guard` over all 117 `ArrayNative.arrayProcs` offsets (`+0..116`).
+-- Compile-time exhaustive `#guard` over all 126 `ArrayNative.arrayProcs` offsets (`+0..125`): lane D's
+-- static drop (`+117`, neither list) and count-free push (`+118..125`, allocation only) included.
 #guard
   let lay : Cfg.Rc.Native.Layout := { sourceCount := 4, ctors := [] }
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
   let (rcProcs, allocProcs) := Recheck.DefAsserts.arrayRcProcIds lay (arrBase + nArrProcs)
-  nArrProcs == 117 &&
+  nArrProcs == 126 &&
     (List.range nArrProcs).all fun off =>
       let pid := arrBase + off
       (rcProcs.contains pid, allocProcs.contains pid) == expectedArrProcClass off
