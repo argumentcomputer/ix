@@ -190,7 +190,8 @@ inductive PrimOk : Lam.Prim → List Shape → Shape → Prop
 
 `ArrOk` is the statement module's (`IxCCDesign.OnePipeline.ShapeCert.ArrOk`): the twelve
 operations, typed rules that keep the element shape and track a static length, each with an
-untyped fallback. It is sound at Fir's reader (`Fir.Proof.Shape.arrOkSound_fir`, from
+untyped fallback; and the two representation primitives of `Nat` (`toLimbs` gives an array of
+64-bit words, `ofLimbs` a natural, which the array fallback `arrAny` therefore excludes). It is sound at Fir's reader (`Fir.Proof.Shape.arrOkSound_fir`, from
 `arrOk_sound` in any model whose arrays the reader reads back), and it is a rule of `RhsOk`
 (`RhsOk.arr`), decided by `arrOk` (`arrShape` beside `primShape`, and the element shape of a fresh
 `empty` or `replicate` read from the target). The soundness theorems are stated at `arrEnc` (an
@@ -212,9 +213,13 @@ inductive ArrOk : Src.ArrOp → List Shape → Shape → Prop
   | extract {e σ τ : Shape} {n : Option Nat} : ArrOk .extract [.arr e n, σ, τ] (.arr e none)
   | copySlice {e σ τ υ : Shape} {n m : Option Nat} :
       ArrOk .copySlice [.arr e n, σ, .arr e m, τ, υ] (.arr e none)
+  /-- the canonical limbs of a natural are 64-bit words -/
+  | toLimbs {σ : Shape} : ArrOk .toLimbs [σ] (.arr (.natLt (2 ^ 64)) none)
+  /-- the natural some limbs denote -/
+  | ofLimbs {σ : Shape} : ArrOk .ofLimbs [σ] .nat
   /-- whatever the operands, an operation that returns an array returns an array -/
   | arrAny {op : Src.ArrOp} {σs : List Shape} :
-      op ≠ .size → op ≠ .get → op ≠ .toList → ArrOk op σs (.arr .any none)
+      op ≠ .size → op ≠ .get → op ≠ .toList → op ≠ .ofLimbs → ArrOk op σs (.arr .any none)
   | any {op : Src.ArrOp} {σs : List Shape} : ArrOk op σs .any
 
 /-- Whether a primitive returns a pinned `Bool` constructor (`natBeq`, `natBle`, `natBlt`). -/
@@ -489,16 +494,26 @@ def arrShape (op : Src.ArrOp) (σs : List Shape) : Shape :=
     | _ => .arr .any none
   | .ofList => .arr .any none
   | .toList => .any
+  | .toLimbs =>
+    match σs with
+    | [_] => .arr (.natLt (2 ^ 64)) none
+    | _ => .arr .any none
+  | .ofLimbs =>
+    match σs with
+    | [_] => .nat
+    | _ => .any
 
 /-- Decides the array rules at a target shape: `arrShape` weakens to it, or a fresh `empty` or
-`replicate` takes its element shape from it. -/
+`replicate` takes its element shape from it. The two representation primitives of `Nat` are
+refused (`Src.ArrOp.isRep`) until their native procedures are proved (IxMP track 2, stage R-3);
+their rules (`ArrOk.toLimbs`, `ArrOk.ofLimbs`) are sound and stated for that stage. -/
 def arrOk (op : Src.ArrOp) (σs : List Shape) (τ : Shape) : Bool :=
-  (arrShape op σs).le τ ||
+  !op.isRep && ((arrShape op σs).le τ ||
     match op, σs, τ with
     | .empty, [_], .arr _ (some 0) => true
     | .empty, [_], .arr _ none => true
     | .replicate, [_, ν], .arr e none => ν.le e
-    | _, _, _ => false
+    | _, _, _ => false)
 
 /-- Decides a primitive's rules at a target shape: an array primitive by `arrOk`, any other by
 `primShape`. -/

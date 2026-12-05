@@ -304,7 +304,8 @@ theorem inPlace_spec {H : Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op
           · cases he
     | [], hin, _ | _ :: _ :: _, hin, _ => simp [inPlace] at hin
     | [.lit _], hin, _ | [.ctor0 _], hin, _ | [.erased], hin, _ => simp [inPlace] at hin
-  | empty | replicate | size | get | append | extract | copySlice | ofList | toList =>
+  | empty | replicate | size | get | append | extract | copySlice | ofList | toList | toLimbs
+  | ofLimbs =>
     simp [inPlace] at hin
 
 /-- The values of a primitive's arguments avoid a location no available variable holds. -/
@@ -709,7 +710,7 @@ theorem arr_step {F : Fir.Program}
     have hd : Proof.Den H u wf := by cases hp with | val h => exact h
     have hev : evalArr H op vs lc = .ok (u, H) := by
       rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
-    rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, _, rfl⟩ | ⟨rfl, a, _, fs, hfs, hmem⟩
+    rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, _, rfl⟩ | ⟨rfl, a, _, fs, hfs, hmem⟩ | ⟨rfl, n, rfl⟩
     · -- `size`: an immediate
       have sound : (primSig F.ctors (.arr .size) args.length).PureSound F.ctors vs
           (.lit (.nat n)) :=
@@ -739,6 +740,16 @@ theorem arr_step {F : Fir.Program}
       exact ⟨wf, u, H, owned, rfl, hev,
         st.pre.bindBorrow hx hd (asArr_borrowVal hfs hmem) st.counts,
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
+    · -- `ofLimbs`: an immediate `Nat`
+      have sound : (primSig F.ctors (.arr .ofLimbs) args.length).PureSound F.ctors vs
+          (.lit (.nat n)) :=
+        ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .ofLimbs),
+         fun _ _ hi _ => by
+           have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf] at this,
+         ⟨(fun _ h => by cases h), trivial⟩⟩
+      obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hd sound
+      exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
+        PrivPreserved.refl st.privNoEdge⟩
   | list ps =>
     obtain ⟨rfl, hlcSome, us, rfl, horig⟩ := eval_list_vals ht
     cases hp with
@@ -755,10 +766,11 @@ theorem arr_step {F : Fir.Program}
         rw [hconsNil, List.nil_append] at hbal₀
         exact (SameRefs.imm_cons (fun _ h => by cases h) _).symm.balance hbal₀
       have hbrwUs : ∀ u, u ∈ us.reverse → BorrowVal H u := fun u hu => by
-        rcases horig u (List.mem_reverse.mp hu) with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩
+        rcases horig u (List.mem_reverse.mp hu) with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩ | ⟨_, rfl⟩
         · rw [hconsNil] at hcm; cases hcm
         · exact asArr_borrowVal hfs hm
         · exact asList_borrowVal hfs hm
+        · trivial
       have husLoc : ∀ l, pre₁.localPriv l → refsIn l us.reverse = 0 := fun l hl =>
         refsIn_zero_of_avoid (fun u hu hEq' => by
           subst hEq'
@@ -793,25 +805,28 @@ theorem arr_step {F : Fir.Program}
     have helemHeld : ∀ u, u ∈ us →
         u ∈ consumedVals (arrSig op).args vs ++ (owned₁ ++ slotVals) ∨ BorrowVal H u :=
       fun u hu => by
-        rcases horig u hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩
+        rcases horig u hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩ | ⟨_, rfl⟩
         · exact Or.inl (List.mem_append_left _ hcm)
         · exact Or.inr (asArr_borrowVal hfs hm)
         · exact Or.inr (asList_borrowVal hfs hm)
+        · exact Or.inr trivial
     have helemLoc : ∀ l, pre₁.localPriv l → refsIn l us = 0 := fun l hl =>
       refsIn_zero_of_avoid (fun u hu hEq => by
         subst hEq
-        rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩
+        rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩ | ⟨_, hlit⟩
         · have h1 := hconsLoc l hl; have h2 := refsIn_pos hcm; omega
         · have h1 : 0 < edgeCount H l := asArr_borrowVal hfs hm
           have h2 := (pre₁.localPriv_facts hl).2; omega
         · have h1 : 0 < edgeCount H l := asList_borrowVal hfs hm
-          have h2 := (pre₁.localPriv_facts hl).2; omega)
+          have h2 := (pre₁.localPriv_facts hl).2; omega
+        · cases hlit)
     have hfreshUs : refsIn H.size us = 0 := refsIn_zero_of_avoid (fun u hu hEq => by
       subst hEq
-      rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩
+      rcases horig _ hu with hcm | ⟨_, _, _, hfs, hm⟩ | ⟨_, _, _, _, _, _, hfs, hm⟩ | ⟨_, hlit⟩
       · have := refsIn_pos hcm; omega
       · have h1 : 0 < edgeCount H H.size := asArr_borrowVal hfs hm; omega
-      · have h1 : 0 < edgeCount H H.size := asList_borrowVal hfs hm; omega)
+      · have h1 : 0 < edgeCount H H.size := asList_borrowVal hfs hm; omega
+      · cases hlit)
     have hlocLt : ∀ l, pre₁.localPriv l → l < H.size := fun l hl => (pre₁.localPriv_facts hl).1
     cases us with
     | nil =>

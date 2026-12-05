@@ -372,7 +372,7 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap}
     ArrHeapCtorOk tables H' ∧ ArrValueCtorOk tables res := by
   have horigOk : ∀ u, Own.Plain.ElemOrigin H lc op vs u → ArrValueCtorOk tables u := by
     intro u hor
-    rcases hor with hcons | ⟨a, ha, fs, has, hu⟩ | ⟨nilC, consC, _, l, _, fs, has, hu⟩
+    rcases hor with hcons | ⟨a, ha, fs, has, hu⟩ | ⟨nilC, consC, _, l, _, fs, has, hu⟩ | ⟨_, rfl⟩
     · exact hvs u (Own.Plain.mem_consumedVals hcons)
     · cases a with
       | loc l =>
@@ -394,6 +394,7 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap}
         · simp at has
       | lit _ | erased => simp [Own.RVal.asArr] at has
     · exact before.asListAux (H.size + 1) has u hu
+    · trivial
   unfold Own.Plain.evalArr at he
   cases hop : op.eval (Own.pmodel H lc) (vs.map .val) with
   | trap | stuck | timeout | resource _ => simp [hop] at he
@@ -410,10 +411,11 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap}
           Prod.mk.injEq] at he
         obtain ⟨rfl, rfl⟩ := he
         refine ⟨before.dropAll H _ hd, ?_⟩
-        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩
+        rcases hvalOrig with ⟨_, n, rfl⟩ | ⟨_, _, rfl⟩ | ⟨_, a, ha, fs, has, hu⟩ | ⟨_, n, rfl⟩
         · trivial
         · trivial
         · exact horigOk u (Or.inr (Or.inl ⟨a, ha, fs, has, hu⟩))
+        · trivial
     | list ps =>
       obtain ⟨hopEq, hlcSome, us, rfl, husOrig⟩ := Own.Plain.eval_list_vals hop
       cases hlcEq : lc with
@@ -924,8 +926,9 @@ theorem arrRaw_wrapperOk {l : Layout} {funcs : List Lir.Func} (hlen : funcs.leng
     · exact (arrRaw_arrayProc hlen main 46 (by omega) ll).trans rfl
     · exact (arrRaw_arrayProc hlen main 56 (by omega) ll).trans rfl
   wrapperBoxed := by
-    intro op _
+    intro op hsup
     cases op with
+    | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
     | empty => exact ⟨ArrayNative.arrOpWrapperId l 0, wrapEmpty, rfl, rfl,
         (arrRaw_arrayProc hlen main 15 (by omega) ll).trans rfl⟩
     | replicate => exact ⟨ArrayNative.arrOpWrapperId l 1, wrapReplicate (ArrayNative.staticFns l).boxed, rfl, rfl,
@@ -953,6 +956,7 @@ theorem arrRaw_wrapperOk {l : Layout} {funcs : List Lir.Func} (hlen : funcs.leng
   wrapperPacked := fun pw op => by
     cases op with
     | empty | size => rfl
+    | toLimbs | ofLimbs => trivial
     | replicate =>
       cases pw
       · exact ⟨ArrayNative.arrPackedWrapperId l .w8 0, _, rfl, rfl, (arrRaw_arrayProc hlen main 67 (by omega) ll).trans rfl⟩
@@ -1344,7 +1348,8 @@ theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x 
     by_cases har : (args.length == op.arity) = true
     · simp only [har, ↓reduceIte, bind, Except.bind, pure, Except.pure, Except.ok.injEq] at hc
       have hsup : supportedArrOp op = true := by
-        cases op <;> simp [ArrayNative.arrStaticOpId, supportedArrOp] at hcid ⊢
+        cases op <;> simp [ArrayNative.arrStaticOpId, supportedArrOp, arrOpIndex, packedOpIndex] at hcid ⊢
+        all_goals (split at hcid <;> simp at hcid)
       exact ⟨callee, hcid, hsup, beq_iff_eq.mp har, hc.symm⟩
     · simp [har, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at hc
 

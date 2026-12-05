@@ -1016,18 +1016,20 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
   | boxed =>
     have hge : P.base.size ≤ callee := by
       cases op <;> simp only [ArrayNative.arrStaticOpId, arrOpIndex, ArrayNative.arrOpWrapperId,
-        Option.map_some, Option.some.injEq] at hcid <;> omega
+        Option.map_some, Option.map_none, reduceCtorEq, Option.some.injEq] at hcid <;> omega
     have hlt : ¬ (ArrayNative.arrBase (layoutOf P) + 67 ≤ callee) := by
       cases op <;> simp only [ArrayNative.arrStaticOpId, arrOpIndex, ArrayNative.arrOpWrapperId,
-        Option.map_some, Option.some.injEq] at hcid <;> omega
+        Option.map_some, Option.map_none, reduceCtorEq, Option.some.injEq] at hcid <;> omega
     have hlt2 : ¬ (ArrayUniq.setUniqBase (layoutOf P) + 1 ≤ callee) := by
       cases op <;> simp only [ArrayNative.arrStaticOpId, arrOpIndex, ArrayNative.arrOpWrapperId,
-        ArrayUniq.setUniqBase, ArrayNative.arrBase, Lir.FunId, Option.map_some, Option.some.injEq] at hcid ⊢ <;> omega
+        ArrayUniq.setUniqBase, ArrayNative.arrBase, Lir.FunId, Option.map_some, Option.map_none,
+        reduceCtorEq, Option.some.injEq] at hcid ⊢ <;> omega
     rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge]
     simp [ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth, ArrayUniq.uniqRuntimeParamWidths,
       arrOpRetWidth, hlt, hlt2]
   | packed pw =>
     cases op with
+    | toLimbs | ofLimbs => simp [ArrayNative.arrStaticOpId, packedOpIndex] at hcid
     | empty =>
       simp only [ArrayNative.arrStaticOpId, Option.some.injEq] at hcid; subst callee
       have hge : P.base.size ≤ ArrayNative.arrOpWrapperId (layoutOf P) 0 := by
@@ -5102,7 +5104,7 @@ private theorem arr_eval_nonStuck_asNat {H : Own.Heap} {lc : Option (Fir.CtorInf
     | .toList, [va] => va.asArr H ≠ none
     | _, _ => True := by
   cases op with
-  | empty | size | ofList => trivial
+  | empty | size | ofList | toLimbs | ofLimbs => trivial
   | replicate =>
     rcases vs with _ | ⟨vn, _ | ⟨vv, _ | ⟨_, _⟩⟩⟩
     all_goals try trivial
@@ -5318,7 +5320,7 @@ private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (
     cases op with
     | empty | size =>
       rw [habi] at hsw; simp at hsw
-    | pop | append | ofList | toList =>
+    | pop | append | ofList | toList | toLimbs | ofLimbs =>
       rw [habi] at hsw
       cases i <;> simp [arrOpParamWidths] at hsw
       all_goals rename_i j; cases j <;> simp [arrOpParamWidths] at hsw
@@ -5538,7 +5540,7 @@ private theorem liveArrKind_of_valRepOk_eq {F : Fir.Program} {H : Own.Heap}
 
 private theorem rhsOk_arr_dst_shape {F : Fir.Program} {cert : Fir.Shape.ShapeCert}
     {fs : Fir.Shape.FunShapes} {op : Src.ArrOp} {args : List Fir.Arg}
-    (h1 : op ≠ .size) (h2 : op ≠ .get) (h3 : op ≠ .toList) :
+    (h1 : op ≠ .size) (h2 : op ≠ .get) (h3 : op ≠ .toList) (h4 : op ≠ .ofLimbs) :
     ∀ {τ}, Fir.Shape.RhsOk F cert fs (.prim (.arr op) args) τ →
       τ = .any ∨ ∃ e len, τ = .arr e len := by
   have rec_s : ∀ {r τ}, Fir.Shape.RhsOk F cert fs r τ → r = .prim (.arr op) args →
@@ -5554,10 +5556,12 @@ private theorem rhsOk_arr_dst_shape {F : Fir.Program} {cert : Fir.Shape.ShapeCer
     | arr _ harr =>
       cases hEq
       cases harr with
-      | empty | replicate | set | push | pop | append | extract | copySlice | arrAny _ _ _ =>
+      | empty | replicate | set | push | pop | append | extract | copySlice | toLimbs
+      | arrAny _ _ _ _ =>
         exact .inr ⟨_, _, rfl⟩
       | sizeKnown | size => exact absurd rfl h1
       | get => exact absurd rfl h2
+      | ofLimbs => exact absurd rfl h4
       | any => exact .inl rfl
     | arrOfList _ _ _ _ _ => cases hEq; exact .inr ⟨_, _, rfl⟩
     | arrToList _ _ _ _ _ => cases hEq; exact absurd rfl h3
@@ -5607,7 +5611,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     exact arrShape_arg_valRepOk hshape hev (fun y hy => by
       subst hy; exact havail y (List.mem_of_getElem? ha))
   cases op with
-  | empty | replicate | size => trivial
+  | empty | replicate | size | toLimbs | ofLimbs => trivial
   | get =>
     rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
@@ -5650,7 +5654,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     rw [← hc.1]
     exact liveArrKind_of_valRepOk_eq hready hHok hparts
-      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1.2 hc.1 hv0 hnonStuck.1
+      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1.2 hc.1 hv0 hnonStuck.1
   | push =>
     rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
@@ -5661,7 +5665,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     rw [← hc.1]
     exact liveArrKind_of_valRepOk_eq hready hHok hparts
-      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1.2 hc.1 hv0 hnonStuck
+      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1.2 hc.1 hv0 hnonStuck
   | pop =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen
@@ -5672,7 +5676,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     rw [← hc]
     exact liveArrKind_of_valRepOk_eq hready hHok hparts
-      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1 hc hv0 hnonStuck
+      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1 hc hv0 hnonStuck
   | extract =>
     rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨_, _⟩⟩⟩⟩ <;> simp at hlen
@@ -5683,7 +5687,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     rw [← hc]
     exact liveArrKind_of_valRepOk_eq hready hHok hparts
-      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1 hc hv0 hnonStuck.1
+      (rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk) hr0 hfl.1 hc hv0 hnonStuck.1
   | append =>
     rcases args with _ | ⟨a0, _ | ⟨a1, _ | ⟨_, _⟩⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨v1, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen
@@ -5691,7 +5695,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     have hr1 := hargRep 1 a1 v1 rfl rfl
     have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
     have hc := harrC.1
-    have hdst := rhsOk_arr_dst_shape (by decide) (by decide) (by decide) hrhsOk
+    have hdst := rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     exact ⟨fun l hv0 => by
         rw [← hc.1]
@@ -5707,7 +5711,7 @@ private theorem arr_prim_inputsKindOk {F : Fir.Program} {H : Own.Heap}
     have hr2 := hargRep 2 a2 v2 rfl rfl
     have hfl := hflows.1; dsimp only at hfl; simp only [Bool.and_eq_true] at hfl
     have hc := harrC.1
-    have hdst := rhsOk_arr_dst_shape (by decide) (by decide) (by decide) hrhsOk
+    have hdst := rhsOk_arr_dst_shape (by decide) (by decide) (by decide) (by decide) hrhsOk
     simp only [ArrayNative.arrOpKind, Raw.ArrLayout.arrKind]
     exact ⟨fun l hv0 => by
         rw [← hc.1]
@@ -6068,9 +6072,12 @@ private theorem arr_prim_resValRepOk {F : Fir.Program} {H H' : Own.Heap}
           · cases hasA
   -- Helper: shape of `dst` from `RhsOk` for any array-producing op (`op ≠ .size, .get, .toList`)
   have hdstArrShape : op ≠ .size → op ≠ .get → op ≠ .toList → dst = .any ∨ ∃ e len, dst = .arr e len :=
-    fun h1 h2 h3 => rhsOk_arr_dst_shape h1 h2 h3 hrhsOk
-  -- Now dispatch cleanly on all 12 `Src.ArrOp`s!
+    fun h1 h2 h3 => rhsOk_arr_dst_shape h1 h2 h3 (by
+      rintro rfl; rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC) hrhsOk
+  -- Now dispatch cleanly on all 12 `Src.ArrOp`s (the representation primitives have no wrapper)!
   cases op with
+  | toLimbs | ofLimbs =>
+    rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
   | empty =>
     rcases args with _ | ⟨a0, _ | ⟨_, _⟩⟩ <;> simp [Raw.arrPrimConsistent] at harrC
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩ <;> simp at hlen

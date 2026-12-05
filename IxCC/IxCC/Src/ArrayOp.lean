@@ -1,5 +1,6 @@
 import IxCC.Src.ArraySpec
 import IxCC.Sem.Result
+import IxCC.Nat.Rep
 
 /-!
 # The array primitives: the operation set and its meaning (`IxCC.Src.ArrOp`)
@@ -7,7 +8,7 @@ import IxCC.Sem.Result
 Design note: `plans/ONE-PIPELINE.md`, section 1.
 
 **One value.** An `Array`, a `ByteArray` and a `String` have one mathematical value at every level
-of the pipeline: a list of values. The twelve operations below are primitives of every evaluator,
+of the pipeline: a list of values. The twelve list operations below are primitives of every evaluator,
 bound to Lean constants by family at the source (`Array`, `ByteArray`, `String` differ only in
 which tower the source evaluator reads) and one from erasure on.
 
@@ -28,6 +29,17 @@ No operation fails for a resource or times out (`ArrOp.eval_ne_timeout`, `eval_n
 
 **Bulk operations.** `append`, `extract` and `copySlice` are definable from the others; they are
 primitives because their reference bodies cost a push per element.
+
+**The two representation primitives of arbitrary-precision `Nat`** (design note section 4.3,
+decision D4) are operations of this set too, since their meaning is the same kind of function of
+a value model: `toLimbs` builds the array of the canonical 64-bit limbs of a natural
+(`IxCC.NatRep.limbsOf`, each limb a `Nat` literal: a 64-bit word is its number from erasure on),
+and `ofLimbs` reads an array whose every element is a `Nat` below `2^64` as the natural it
+denotes (`IxCC.NatRep.natOfLimbs`), and is stuck on any other array. They are the only operations
+that read or build elements as numbers; that is still parametric, since a value relation reads
+literals to equal literals (`Sem.ModelRel.nat`, `asNat`). Natively each is constant time on a limb
+cell with one reference and a copy otherwise; the library's entries over `Nat`
+(`IxCC.BigNat.NatEntry`) are written over them.
 
 This module is distinct from `Src.ArrayOp`/`ByteArrayOp`/`StringOp` (`Src/ArraySpec.lean`), the
 inventories of pinned source constants of the three families.
@@ -87,18 +99,25 @@ inductive ArrOp where
   | ofList
   /-- `[a] ↦` the `List` value of an array (`Array.toList`, from erasure on). -/
   | toList
+  /-- `[n] ↦` the array of the canonical little-endian 64-bit limbs of `n`
+  (`IxCC.NatRep.limbsOf`; `#[]` for `0`): the representation primitive `IxCC.NatRep.toLimbs`. -/
+  | toLimbs
+  /-- `[a] ↦` the natural the limbs of `a` denote (`IxCC.NatRep.natOfLimbs`), canonical or not;
+  stuck unless every element is a `Nat` below `2^64`: the representation primitive
+  `IxCC.NatRep.ofLimbs`. -/
+  | ofLimbs
   deriving DecidableEq, Repr, Inhabited, Hashable
 
 namespace ArrOp
 
 def all : List ArrOp :=
   [.empty, .replicate, .size, .get, .set, .push, .pop, .append, .extract, .copySlice, .ofList,
-   .toList]
+   .toList, .toLimbs, .ofLimbs]
 
 /-- The number of value arguments (types and proofs are not arguments below the source
 evaluator). -/
 def arity : ArrOp → Nat
-  | .empty | .size | .pop | .ofList | .toList => 1
+  | .empty | .size | .pop | .ofList | .toList | .toLimbs | .ofLimbs => 1
   | .replicate | .get | .push | .append => 2
   | .set | .extract => 3
   | .copySlice => 5
@@ -109,12 +128,29 @@ def mayTrap : ArrOp → Bool
   | .get | .set => true
   | _ => false
 
+/-- Whether the operation is one of the two representation primitives of `Nat` (`toLimbs`,
+`ofLimbs`). Until their native procedures are proved (IxMP track 2, stage R-3), the shape check
+refuses them (`Fir.Shape.arrOk`) and the reference-counted lowering has no wrapper for them. -/
+def isRep : ArrOp → Bool
+  | .toLimbs | .ofLimbs => true
+  | _ => false
+
 /-- A stable name, for printing and serialisation. -/
 def name : ArrOp → String
   | .empty => "arrEmpty" | .replicate => "arrReplicate" | .size => "arrSize" | .get => "arrGet"
   | .set => "arrSet" | .push => "arrPush" | .pop => "arrPop" | .append => "arrAppend"
   | .extract => "arrExtract" | .copySlice => "arrCopySlice" | .ofList => "arrOfList"
-  | .toList => "arrToList"
+  | .toList => "arrToList" | .toLimbs => "natToLimbs" | .ofLimbs => "natOfLimbs"
+
+/-- The elements of an array read as 64-bit limbs by a model's `asNat`: every one a `Nat` below
+`2^64`, else `none` (`ofLimbs`). It takes the reader only, so two models with the same `asNat`
+read the same limbs by definition. -/
+def limbVals {V : Type} (asNat : V → Option Nat) : List V → Option (List Nat)
+  | [] => some []
+  | x :: xs =>
+    match asNat x, limbVals asNat xs with
+    | some n, some ns => if n < NatRep.limbBase then some (n :: ns) else none
+    | _, _ => none
 
 /-- **The meaning of every array primitive**, in any value model. -/
 def eval {V : Type} (M : ValModel V) (op : ArrOp) (args : List V) : Result V :=
@@ -170,6 +206,17 @@ def eval {V : Type} (M : ValModel V) (op : ArrOp) (args : List V) : Result V :=
   | .toList, [a] =>
     match M.asArr a with
     | some xs => .ok (M.list xs)
+    | none => .stuck
+  | .toLimbs, [n] =>
+    match M.asNat n with
+    | some n => .ok (M.arr ((NatRep.limbsOf n).map M.nat))
+    | none => .stuck
+  | .ofLimbs, [a] =>
+    match M.asArr a with
+    | some xs =>
+      match limbVals M.asNat xs with
+      | some ls => .ok (M.nat (NatRep.natOfLimbs ls))
+      | none => .stuck
     | none => .stuck
   | _, _ => .stuck
 
