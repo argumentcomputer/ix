@@ -40,6 +40,7 @@ private def instructionIndexed (program : Program) (layout : Index) (text : Byte
       let size := (Encode.encodeOp producer pargs).size
       decodesIndexed text offset (.op producer pargs) size &&
         decodesIndexed text (offset + size) (.op consumer cargs) (Encode.encodeOp consumer cargs).size
+  | .chain first rest => rowsMatch decodesIndexed text offset (first :: rest)
   | _ => decodesIndexed text offset (Encode.instructionOperation instruction) (instructionSize instruction)
 
 private def terminatorIndexed (program : Program) (layout : Index) (text : ByteArray) (offset : Nat) : Terminator → Bool
@@ -101,10 +102,15 @@ private theorem targetsIndexed_eq :
   · simp [targetsIndexed, targets, buildIndex_start program bound, decodesIndexed_eq]
   · simp [targetsIndexed, targets, bound]
 
+private theorem rowsMatch_indexed (offset : Nat) (parts : List (Op × List Arg)) :
+    rowsMatch decodesIndexed text offset parts = rowsMatch decodes text offset parts :=
+  rowsMatch_congr (fun t o op l => decodesIndexed_eq (text := t) (offset := o) (operation := op) (length := l))
+    text offset parts
+
 private theorem instructionIndexed_eq :
     instructionIndexed program (buildIndex program) text externals offset instruction =
       instructionMatches program text externals offset instruction := by
-  cases instruction <;> simp [instructionIndexed, instructionMatches, targetsIndexed_eq, decodesIndexed_eq] <;> rfl
+  cases instruction <;> simp [instructionIndexed, instructionMatches, targetsIndexed_eq, decodesIndexed_eq, rowsMatch_indexed] <;> rfl
 
 private theorem fallsIndexed_eq :
     fallsIndexed program (buildIndex program) offset target = falls program offset target := by

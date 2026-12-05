@@ -385,6 +385,12 @@ theorem execInst_ctl {regs : Regs} {fr : Frame} {mem : X86.Memory} {ctx : Word} 
     simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨-, rfl, -⟩ := h
     exact execBound_ctl hx
+  | chain parts =>
+    simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+    obtain ⟨_, -, ⟨r₁, f₁, m₁, fl₁⟩, hx, h⟩ := h
+    simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+    obtain ⟨-, rfl, -⟩ := h
+    exact execBound_ctl hx
   | fused p pargs c defs cargs =>
     simp only [execInst, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
     obtain ⟨_, -, _, -, ⟨r₁, f₁, m₁, fl₁⟩, hx, h⟩ := h

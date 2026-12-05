@@ -15,7 +15,7 @@ attribute [local simp] pure Except.pure Functor.map Except.map bind Except.bind
 control laws. -/
 def linearInstruction : Instr → Bool
   | .op o _ => o.linear && (desc o).flagsIn.isEmpty
-  | .fused .. | .call _ | .callRuntime _ | .unwind _ => false
+  | .fused .. | .chain .. | .call _ | .callRuntime _ | .unwind _ => false
 
 theorem single_of_linear {instruction : Instr} (linear : linearInstruction instruction = true) :
     instruction.single = true := by
@@ -45,6 +45,7 @@ theorem table_flagsFree : Op.rows.all (fun o => !o.linear || (desc o).flagsIn.is
 theorem linear_of_wellFormed {instruction : Instr} (wf : instruction.wellFormed = true)
     (notCall : ∀ target, instruction ≠ .call target) (notRuntime : ∀ intrinsic, instruction ≠ .callRuntime intrinsic)
     (notFused : ∀ producer pargs consumer cargs, instruction ≠ .fused producer pargs consumer cargs)
+    (notChain : ∀ first rest, instruction ≠ .chain first rest)
     (notUnwind : ∀ source, instruction ≠ .unwind source) :
     linearInstruction instruction = true := by
   cases instruction with
@@ -54,6 +55,7 @@ theorem linear_of_wellFormed {instruction : Instr} (wf : instruction.wellFormed 
       simp only [linear, Bool.not_true, Bool.false_or] at free
       simp [linearInstruction, linear, free]
   | fused producer pargs consumer cargs => exact absurd rfl (notFused producer pargs consumer cargs)
+  | chain first rest => exact absurd rfl (notChain first rest)
   | unwind source => exact absurd rfl (notUnwind source)
   | call target => exact absurd rfl (notCall target)
   | callRuntime intrinsic => exact absurd rfl (notRuntime intrinsic)
@@ -198,6 +200,117 @@ theorem fused_execution {producer consumer : Op} {pargs cargs : List Arg}
               simp only [Except.map, Except.ok.injEq] at same
               simp only [Machine.afterRow, LinearAgreement, same]
 
+/-! ## Flag chains -/
+
+/-- Decoded rows run on the byte machine, one step per row, each with its
+encoded length. -/
+def executeRows : List ((Op × List Arg) × Nat) → ByteEval.State → Except ByteEval.Fault ByteEval.State
+  | [], state => .ok state
+  | (part, length) :: rest, state =>
+      match ByteEval.execute ⟨.op part.1 part.2, length⟩ state with
+      | .ok next => executeRows rest next
+      | .error fault => .error fault
+
+/-- The byte machine's rows end on the core and flags the rows compute, or with
+their fault. -/
+def RowsAgree : Except ExecFault (Core × ByteEval.Flags) → Except ByteEval.Fault ByteEval.State → Prop
+  | .ok (core, flags), .ok state => state.core = core ∧ state.flags = flags
+  | .error fault, .error fault' => fault' = ByteEval.Fault.ofExec fault
+  | _, _ => False
+
+/-- The same on the core alone. -/
+def CoreAgree : Except ExecFault (Core × ByteEval.Flags) → Except ByteEval.Fault ByteEval.State → Prop
+  | .ok (core, _), .ok state => state.core = core
+  | .error fault, .error fault' => fault' = ByteEval.Fault.ofExec fault
+  | _, _ => False
+
+theorem executeRows_agree : ∀ (parts : List (Op × List Arg)) (lengths : List Nat),
+    lengths.length = parts.length → (∀ part ∈ parts, part.1.control = false) →
+    ∀ (core : Core) (rip : Word) (flags : ByteEval.Flags),
+      RowsAgree (execChain parts core flags) (executeRows (parts.zip lengths) ⟨core, rip, flags⟩)
+  | [], [], _, _, core, rip, flags => by simp [RowsAgree, executeRows]
+  | [], _ :: _, same, _, _, _, _ => by simp at same
+  | _ :: _, [], same, _, _, _, _ => by simp at same
+  | part :: parts, length :: lengths, same, controls, core, rip, flags => by
+      simp only [List.length_cons, Nat.add_right_cancel_iff] at same
+      have tail := executeRows_agree parts lengths same (fun part member => controls part (List.mem_cons_of_mem _ member))
+      simp only [List.zip_cons_cons, executeRows, execChain_cons]
+      rw [execute_row (controls part List.mem_cons_self)]
+      dsimp only
+      cases part.1.exec part.2 core flags with
+      | error fault => exact rfl
+      | ok value =>
+          obtain ⟨core', flags'⟩ := value
+          exact tail core' _ flags'
+
+theorem coreAgree_of {x y : Except ExecFault (Core × ByteEval.Flags)} {z : Except ByteEval.Fault ByteEval.State}
+    (rows : RowsAgree x z) (same : x.map (·.1) = y.map (·.1)) : CoreAgree y z := by
+  cases x with
+  | ok a =>
+      obtain ⟨c, f⟩ := a
+      cases y with
+      | ok b =>
+          obtain ⟨c', f'⟩ := b
+          simp only [Except.map, Except.ok.injEq] at same
+          cases z with
+          | ok s =>
+              have r : s.core = c ∧ s.flags = f := rows
+              show s.core = c'
+              exact r.1.trans same
+          | error e => exact (show False from rows).elim
+      | error e => simp [Except.map] at same
+  | error e =>
+      cases y with
+      | ok b => simp [Except.map] at same
+      | error e' =>
+          simp only [Except.map, Except.error.injEq] at same
+          cases z with
+          | ok s => exact (show False from rows).elim
+          | error e'' =>
+              have r : e'' = ByteEval.Fault.ofExec e := rows
+              show e'' = ByteEval.Fault.ofExec e'
+              rw [r, same]
+
+theorem linearAgreement_of_core {machine : Machine} {result : Except ExecFault (Core × ByteEval.Flags)}
+    {bytes : Except ByteEval.Fault ByteEval.State} (agree : CoreAgree result bytes) :
+    LinearAgreement machine (machine.afterRow result) bytes := by
+  cases result with
+  | ok a =>
+      obtain ⟨c, f⟩ := a
+      cases bytes with
+      | ok s =>
+          have h : s.core = c := agree
+          simp only [Machine.afterRow, LinearAgreement, h]
+      | error e => exact (show False from agree).elim
+  | error e =>
+      cases bytes with
+      | ok s => exact (show False from agree).elim
+      | error e' =>
+          have h : e' = ByteEval.Fault.ofExec e := agree
+          subst h
+          cases e with
+          | memory fault => rfl
+          | semantic fault => cases fault <;> rfl
+
+/-- E1 for flag chains: the byte machine's steps, one per row, each on the
+flags the earlier rows left, agree with the typed chain's one step on the core,
+or raise the same fault, from any earlier flags. Each row reads only flags an
+earlier row defined (`chainFlagsOk`), so the byte machine's flags before the
+chain do not matter. -/
+theorem chain_execution {first : Op × List Arg} {rest : List (Op × List Arg)}
+    (wf : (Instr.chain first rest).wellFormed = true) (runtime : Runtime) (checked : Checked)
+    (machine : Machine) (rip : Word) (flags : ByteEval.Flags) (lengths : List Nat)
+    (lengthsOk : lengths.length = (first :: rest).length) :
+    LinearAgreement machine (executeInstr runtime checked (.chain first rest) machine)
+      (executeRows ((first :: rest).zip lengths) ⟨machine.core, rip, flags⟩) := by
+  obtain ⟨_, _, rows, flagsOk⟩ := wellFormed_chain wf
+  have controls : ∀ part ∈ first :: rest, part.1.control = false := fun part member =>
+    (chainRowOk_facts (rows part member)).2.1
+  have byteRun := executeRows_agree (first :: rest) lengths lengthsOk controls machine.core rip flags
+  have same := execChain_agree flagsOk (Flags.agreeOn_nil {} flags) machine.core
+  simp only [executeInstr]
+  exact linearAgreement_of_core (coreAgree_of byteRun same.symm)
+
 theorem instruction_execution (instruction : Instr) (linear : linearInstruction instruction = true)
     (runtime : Runtime) (checked : Checked) (machine : Machine)
     (rip : Word) (flags : ByteEval.Flags) (length : Nat) :
@@ -207,7 +320,7 @@ theorem instruction_execution (instruction : Instr) (linear : linearInstruction 
   | op o args =>
       simp only [linearInstruction, Bool.and_eq_true, List.isEmpty_iff] at linear
       exact row_execution linear.1 linear.2 args runtime checked machine rip flags length
-  | fused | call | callRuntime | unwind => simp [linearInstruction] at linear
+  | fused | chain | call | callRuntime | unwind => simp [linearInstruction] at linear
 
 /-- The execution theorem consumes the actual encoder bytes, surrounded by
 arbitrary bytes. The explicit boundary is a premise for this local E1 result. -/

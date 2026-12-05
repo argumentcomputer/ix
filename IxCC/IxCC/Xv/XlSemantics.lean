@@ -227,6 +227,10 @@ def execInst (regs : Regs) (fr : Frame) (mem : X86.Memory) (ctx : Word) :
       let cb ← bindRow c defs cargs
       let (regs, fr, mem, _) ← execBound [(p, pb), (c, cb)] regs fr mem ctx (zeroFirst := true)
       pure (regs, fr, mem)
+  | .chain parts => do
+      let bss ← bindParts parts
+      let (regs, fr, mem, _) ← execBound bss regs fr mem ctx (zeroFirst := true)
+      pure (regs, fr, mem)
   | .move dst src => do
       let (regs, fr) ← write regs fr dst (← read regs fr src)
       pure (regs, fr, mem)

@@ -15,6 +15,7 @@ def holeStep (program : Program) (machine : Machine) (holes : Holes) : Holes :=
       match block.instructions[machine.pc.offset.toNat]? with
       | some (.call _) => addRange holes (machine.core.readReg .rsp - 8) 8
       | some (.fused _ _ consumer cargs) => nextHoles holes (.op consumer cargs) machine.core
+      | some (.chain _ _) => holes
       | some instruction => nextHoles holes (Encode.instructionOperation instruction) machine.core
       | none => terminatorHoles holes block.terminator machine.core
 
@@ -31,6 +32,7 @@ def SafeAt (program : Program) (holes : Holes) (machine : Machine) : Prop :=
       | some (.fused producer pargs consumer cargs) =>
           OperationSafe holes machine.returns (.op producer pargs) machine.core ∧
             OperationSafe holes machine.returns (.op consumer cargs) machine.core
+      | some (.chain _ _) => True
       | some instruction => OperationSafe holes machine.returns (Encode.instructionOperation instruction) machine.core
       | none =>
           machine.pc.offset.toNat = block.instructions.size ∧
@@ -87,6 +89,13 @@ theorem safe_progress {checked : Checked} {output : Encode.Output} {externals : 
           obtain ⟨after, executed, next⟩ := fused_progress valid runtime machine base holes state related
             found foundInstruction safe.1 safe.2 nextRunning
           refine ⟨2, after, by decide, by decide, executed, ?_⟩
+          simpa only [holeStep, found, foundInstruction] using next
+        case chain first rest =>
+          have wf := checked_instruction_wf found foundInstruction
+          obtain ⟨_, short, _, _⟩ := Encode.wellFormed_chain wf
+          obtain ⟨after, executed, next⟩ := chain_progress valid runtime machine base holes state related
+            found foundInstruction nextRunning
+          refine ⟨(first :: rest).length, after, by simp, by simpa [maxChain] using short, executed, ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case unwind source =>
           simp only [SafeAt, found, foundInstruction] at safe
