@@ -2565,7 +2565,7 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
             have guards := hbad3
             simp only [Bool.or_eq_false_iff] at guards
             apply beq_eq_false_iff_ne.mp
-            first | exact guards.1.1 | exact guards.1
+            exact guards.1.1
         refine ⟨by rw [hSysEq], hvS, hProto6, hExt3, hBatch1, hwfKey, hlenS, ?_⟩
         intro extra hextra
         unfold readSystem; dsimp only
