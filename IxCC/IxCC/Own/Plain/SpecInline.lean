@@ -288,12 +288,179 @@ def simpOptFV (P : Program) (cenv : Src.NatMap CtorInfo) : Option Code → Optio
     (some c', cFV)
 end
 
-/-- Transform one function of `P`. -/
+/-- Transform one function of `P` via known-ctor dispatch reduction and dead-binding cleanup. -/
 def simpFun (P : Program) (fd : Fun) : Fun :=
   { fd with body := (simpCodeFV P .leaf fd.body).1 }
 
-/-- Run `SpecInline` over all functions of `P`. -/
-def run (P : Program) : Program :=
+/-- Run known-ctor dispatch reduction and dead-binding cleanup over all functions of `P`. -/
+def simpProg (P : Program) : Program :=
   { P with funs := P.funs.map (simpFun P) }
+
+/-! ## Exact-clock constructor reconstruction elision (`elideCtorProg`) -/
+
+mutual
+/-- Whether variable `v` is never bound (by `bind` or `jp` parameters) anywhere in `c`. -/
+def varNotBound (v : Var) : Code → Bool
+  | .bind x _ k => (x != v) && varNotBound v k
+  | .jp _ ps _ b k => !ps.contains v && varNotBound v b && varNotBound v k
+  | .case _ alts d => varNotBoundAlts v alts && varNotBoundOpt v d
+  | .jmp .. | .ret _ | .tcall .. | .trap => true
+
+def varNotBoundAlts (v : Var) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => varNotBound v b && varNotBoundAlts v rest
+
+def varNotBoundOpt (v : Var) : Option Code → Bool
+  | none => true
+  | some c => varNotBound v c
+end
+
+/-- Substitute variable-to-variable aliases in an `Arg`. -/
+def substVarArg (al : Src.NatMap Var) : Arg → Arg
+  | .var x => .var (al.getD x x)
+  | a => a
+
+def substVarArgs (al : Src.NatMap Var) : List Arg → List Arg
+  | [] => []
+  | a :: rest => substVarArg al a :: substVarArgs al rest
+
+def substVarRhs (al : Src.NatMap Var) : Rhs → Rhs
+  | .arg a => .arg (substVarArg al a)
+  | .ctor c as => .ctor c (substVarArgs al as)
+  | .proj y ck i => .proj (al.getD y y) ck i
+  | .prim op as => .prim op (substVarArgs al as)
+  | .call g as => .call g (substVarArgs al as)
+
+def eraseAllVar (al : Src.NatMap Var) : List Var → Src.NatMap Var
+  | [] => al
+  | x :: xs => eraseAllVar (al.erase x) xs
+
+/-- Whether constructor metadata `c` matches the program's constructor table (or is `.arr`). -/
+def ctorCanonical (P : Program) (c : CtorInfo) : Bool :=
+  c.key == .arr || P.ctorInfo? c.key == some c
+
+mutual
+def codeCtorsCanonical (P : Program) : Code → Bool
+  | .bind _ (.ctor c _) k => ctorCanonical P c && codeCtorsCanonical P k
+  | .bind _ _ k => codeCtorsCanonical P k
+  | .jp _ _ _ b k => codeCtorsCanonical P b && codeCtorsCanonical P k
+  | .case _ alts d => altsCtorsCanonical P alts && optCtorsCanonical P d
+  | .jmp .. | .ret _ | .tcall .. | .trap => true
+
+def altsCtorsCanonical (P : Program) : List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest => codeCtorsCanonical P b && altsCtorsCanonical P rest
+
+def optCtorsCanonical (P : Program) : Option Code → Bool
+  | none => true
+  | some c => codeCtorsCanonical P c
+end
+
+def funsCtorsCanonical (P : Program) : Src.NatMap Fun → Bool
+  | .leaf => true
+  | .node v z o =>
+    (match v with | none => true | some fd => codeCtorsCanonical P fd.body) &&
+    funsCtorsCanonical P z && funsCtorsCanonical P o
+
+/-- Whole-program canonicality check ensuring every `Val.ctor` produced at runtime has
+table-consistent `CtorInfo` metadata and arity. -/
+def allCtorsCanonical (P : Program) : Bool :=
+  (match P.known.boolTrue.bind P.ctorInfo? with | some c => c.arity == 0 | none => true) &&
+  (match P.known.boolFalse.bind P.ctorInfo? with | some c => c.arity == 0 | none => true) &&
+  funsCtorsCanonical P P.funs
+
+abbrev ProjEnv := List (Var × Var × Key.CtorKey × Nat)
+
+def lookupProj (z : Var) : ProjEnv → Option (Var × Key.CtorKey × Nat)
+  | [] => none
+  | (w, y, ck, j) :: rest => if w == z then some (y, ck, j) else lookupProj z rest
+
+def penvKill (penv : ProjEnv) (x : Var) : ProjEnv :=
+  penv.filter fun (w, y, _, _) => w != x && y != x
+
+def penvKillAll (penv : ProjEnv) (ps : List Var) : ProjEnv :=
+  penv.filter fun (w, y, _, _) => !ps.contains w && !ps.contains y
+
+def matchReconstructArgs (penv : ProjEnv) (y : Var) (ck : Key.CtorKey) : Nat → List Arg → Bool
+  | _, [] => true
+  | idx, .var z :: rest =>
+    match lookupProj z penv with
+    | some (y', ck', j') =>
+      y' == y && ck' == ck && j' == idx && matchReconstructArgs penv y ck (idx + 1) rest
+    | none => false
+  | _, _ :: _ => false
+
+/-- Recognize a constructor application `ctor ci [z_0, ..., z_{k-1}]` (`k ≥ 1`) whose arguments
+are all live field projections `z_j := y.ci.j` from the same canonical non-`Nat` value `y`. -/
+def matchReconstruct (P : Program) (penv : ProjEnv) (ci : CtorInfo) (as : List Arg) : Option Var :=
+  if ci.arity ≥ 1 && as.length == ci.arity && ci.key != .arr &&
+      isNonNatCtor P.known ci && P.ctorInfo? ci.key == some ci then
+    match as with
+    | .var z0 :: rest =>
+      match lookupProj z0 penv with
+      | some (y, ck, 0) =>
+        if ck == ci.key && matchReconstructArgs penv y ci.key 1 rest then some y else none
+      | _ => none
+    | _ => none
+  else none
+
+mutual
+/-- Elide redundant constructor reconstructions `x := ctor ci [y.ci.0 .. y.ci.(k-1)]`, replacing
+`x` with `y` (directly aliased when `y` is never rebound in the continuation, else bound via
+`x := y`). -/
+def elideCtorCode (P : Program) (penv : ProjEnv) (al : Src.NatMap Var) : Code → Code
+  | .bind x (.ctor ci as) k =>
+    let as' := substVarArgs al as
+    match matchReconstruct P penv ci as' with
+    | some y =>
+      if varNotBound y k then
+        elideCtorCode P penv (al.insert x y) k
+      else
+        .bind x (.arg (.var y)) (elideCtorCode P (penvKill penv x) (al.erase x) k)
+    | none =>
+      .bind x (.ctor ci as') (elideCtorCode P (penvKill penv x) (al.erase x) k)
+  | .bind x (.proj y ck idx) k =>
+    let y' := al.getD y y
+    let penv1 := penvKill penv x
+    let penv2 :=
+      if x != y' && ck != .arr && P.known.natZero != some ck && P.known.natSucc != some ck then
+        (x, y', ck, idx) :: penv1
+      else penv1
+    .bind x (.proj y' ck idx) (elideCtorCode P penv2 (al.erase x) k)
+  | .bind x r k =>
+    .bind x (substVarRhs al r) (elideCtorCode P (penvKill penv x) (al.erase x) k)
+  | .jp j ps rec b k =>
+    .jp j ps rec
+      (elideCtorCode P (penvKillAll penv ps) (eraseAllVar al ps) b)
+      (elideCtorCode P penv al k)
+  | .jmp j as => .jmp j (substVarArgs al as)
+  | .case s alts d =>
+    .case (al.getD s s) (elideCtorAlts P penv al alts) (elideCtorOpt P penv al d)
+  | .ret a => .ret (substVarArg al a)
+  | .tcall g as => .tcall g (substVarArgs al as)
+  | .trap => .trap
+
+def elideCtorAlts (P : Program) (penv : ProjEnv) (al : Src.NatMap Var) : List Alt → List Alt
+  | [] => []
+  | .mk k b :: rest => .mk k (elideCtorCode P penv al b) :: elideCtorAlts P penv al rest
+
+def elideCtorOpt (P : Program) (penv : ProjEnv) (al : Src.NatMap Var) : Option Code → Option Code
+  | none => none
+  | some c => some (elideCtorCode P penv al c)
+end
+
+def elideCtorFun (P : Program) (fd : Fun) : Fun :=
+  { fd with body := elideCtorCode P [] .leaf fd.body }
+
+/-- Run constructor reconstruction elision over `P` whenever `allCtorsCanonical P` holds. -/
+def elideCtorProg (P : Program) : Program :=
+  if allCtorsCanonical P then
+    { P with funs := P.funs.map (elideCtorFun P) }
+  else P
+
+/-- Run `SpecInline` (known-ctor dispatch reduction, dead pure binding cleanup, and constructor
+reconstruction elision) over all functions of `P`. -/
+def run (P : Program) : Program :=
+  elideCtorProg (simpProg P)
 
 end IxCC.Own.Plain.SpecInline

@@ -252,14 +252,14 @@ private theorem simpFun_eq (P : Program) (fd : Fun) :
 
 /-! ## Structural preservation -/
 
-theorem run_size (P : Program) : (run P).size = P.size := rfl
-theorem run_exports (P : Program) : (run P).exports = P.exports := rfl
-theorem run_ctors (P : Program) : (run P).ctors = P.ctors := rfl
-theorem run_known (P : Program) : (run P).known = P.known := rfl
+theorem simpProg_size (P : Program) : (simpProg P).size = P.size := rfl
+theorem simpProg_exports (P : Program) : (simpProg P).exports = P.exports := rfl
+theorem simpProg_ctors (P : Program) : (simpProg P).ctors = P.ctors := rfl
+theorem simpProg_known (P : Program) : (simpProg P).known = P.known := rfl
 
-theorem run_fun? (P : Program) (f : FunId) :
-    (run P).fun? f = (P.fun? f).map (simpFun P) := by
-  unfold run Program.fun?; exact nm_map_get? (simpFun P) P.funs f
+theorem simpProg_fun? (P : Program) (f : FunId) :
+    (simpProg P).fun? f = (P.fun? f).map (simpFun P) := by
+  unfold simpProg Program.fun?; exact nm_map_get? (simpFun P) P.funs f
 
 /-! ## Parameter substitution lemmas -/
 
@@ -1155,12 +1155,12 @@ private theorem droppable_result (P : Program) (ρ : Env) {r : Rhs} (hd : isDrop
   | proj _ _ _ => simp [isDroppableRhs] at hd
   | call _ _ => simp [isDroppableRhs] at hd
 
-private theorem evalRhs_run (P : Program) (ρ : Env) (r : Rhs) :
-    evalRhs (run P) ρ r = evalRhs P ρ r := by
+private theorem evalRhs_simpProg (P : Program) (ρ : Env) (r : Rhs) :
+    evalRhs (simpProg P) ρ r = evalRhs P ρ r := by
   cases r with
   | prim op as =>
-    simp only [evalRhs, primResult, boolVal, run_ctors, run_known, Program.ctorInfo?]
-  | _ => simp [evalRhs, run_known]
+    simp only [evalRhs, primResult, boolVal, simpProg_ctors, simpProg_known, Program.ctorInfo?]
+  | _ => simp [evalRhs, simpProg_known]
 
 private theorem evalPrim_ne_resource (P : Program) (op : Lam.Prim) (vs : List Val) (res : Sem.Resource) :
     primResult P op vs ≠ .resource res := by
@@ -1419,7 +1419,7 @@ private theorem refines_drop_rhs (P : Program) (k : Nat) (ρ : Env) (J₁ J₂ :
     (hu : usesVar x body' = false)
     (hbind : ∀ v, evalRhs P ρ r' = .ok v →
       eval P k (ρ.insert x v) J₁ body ≠ .timeout →
-      Result.Refines Eq (eval P k (ρ.insert x v) J₁ body) (eval (run P) k (ρ.insert x v) J₂ body'))
+      Result.Refines Eq (eval P k (ρ.insert x v) J₁ body) (eval (simpProg P) k (ρ.insert x v) J₂ body'))
     (hnt : (match evalRhs P ρ r' with
       | .ok v => eval P k (ρ.insert x v) J₁ body
       | .timeout => .timeout
@@ -1433,11 +1433,11 @@ private theorem refines_drop_rhs (P : Program) (k : Nat) (ρ : Env) (J₁ J₂ :
        | .resource r => .resource r
        | .trap => .trap
        | .stuck => .stuck)
-      (eval (run P) k ρ J₂ body') := by
+      (eval (simpProg P) k ρ J₂ body') := by
   rcases droppable_result P ρ hd with hst | ⟨v, hok⟩
   · rw [hst]; exact .stuck
   · rw [hok] at hnt ⊢
-    rw [← eval_unused (run P) k ρ J₂ x v body' hu]
+    rw [← eval_unused (simpProg P) k ρ J₂ x v body' hu]
     exact hbind v hok hnt
 
 private theorem evalCall_refines_mono (P : Program) {k₁ k₂ : Nat} (hle : k₁ ≤ k₂)
@@ -1465,19 +1465,19 @@ private theorem evalCall_refines_mono (P : Program) {k₁ k₂ : Nat} (hle : k�
 
 private theorem eval_forward_step (P : Program) (k : Nat)
     (hCallLe : ∀ k' ≤ k, ∀ g vs, evalCall P k' g vs ≠ .timeout →
-      Result.Refines Eq (evalCall P k' g vs) (evalCall (run P) k' g vs))
+      Result.Refines Eq (evalCall P k' g vs) (evalCall (simpProg P) k' g vs))
     (hSmall : ∀ k0, k = k0 + 1 →
       ∀ (cenv : Src.NatMap CtorInfo) (c : Code) (ρ : Env) (J₁ J₂ : List JEntry),
         CEnvOk cenv ρ →
         Forall2 (SimpJRel P) J₁ J₂ →
         eval P k0 ρ J₁ c ≠ .timeout →
-        Result.Refines Eq (eval P k0 ρ J₁ c) (eval (run P) k0 ρ J₂ (simpCode P cenv c))) :
+        Result.Refines Eq (eval P k0 ρ J₁ c) (eval (simpProg P) k0 ρ J₂ (simpCode P cenv c))) :
     ∀ (m : Nat) (cenv : Src.NatMap CtorInfo) (c : Code) (ρ : Env) (J₁ J₂ : List JEntry),
       c.size + jweight J₁ ≤ m →
       CEnvOk cenv ρ →
       Forall2 (SimpJRel P) J₁ J₂ →
       eval P k ρ J₁ c ≠ .timeout →
-      Result.Refines Eq (eval P k ρ J₁ c) (eval (run P) k ρ J₂ (simpCode P cenv c)) := by
+      Result.Refines Eq (eval P k ρ J₁ c) (eval (simpProg P) k ρ J₂ (simpCode P cenv c)) := by
   intro m; induction m with
   | zero => intro _ c _ J₁ _ hm; cases c <;> simp [Code.size] at hm
   | succ m ih =>
@@ -1542,7 +1542,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                     exact refines_drop_rhs P k ρ J₁ J₂ x (.prim op pargs) body _ hdrop.1 hdrop.2
                       (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
                         (cenvOk_erase hcenv x v) hJ hbn) hnt
-                  · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+                  · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg]
                     exact refines_of_ne_timeout_bind hnt
                       (fun _ => Result.Refines.refl (fun _ => rfl))
                       (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
@@ -1555,7 +1555,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                     exact refines_drop_rhs P k ρ J₁ J₂ x (.arg a') body _ hdrop.1 hdrop.2
                       (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
                         (cenvOk_erase hcenv x v) hJ hbn) hnt
-                  · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+                  · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg]
                     exact refines_of_ne_timeout_bind hnt
                       (fun _ => Result.Refines.refl (fun _ => rfl))
                       (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
@@ -1569,7 +1569,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                   | some vs' =>
                     rw [hev'] at hnt; dsimp only at hnt ⊢
                     exact refines_of_ne_timeout_bind hnt
-                      (fun hcn => evalCall_refines_mono (run P) (by omega) (hCallLe (k - d) (by omega) h vs' hcn) hcn)
+                      (fun hcn => evalCall_refines_mono (simpProg P) (by omega) (hCallLe (k - d) (by omega) h vs' hcn) hcn)
                       (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
                         (cenvOk_erase hcenv x v) hJ hbn)
                 | ctor ci cargs =>
@@ -1580,7 +1580,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                     exact refines_drop_rhs P k ρ J₁ J₂ x (.ctor ci cargs) body _ hdrop.1 hdrop.2
                       (fun v hok hbn => ih (cenv.insert x ci) body (ρ.insert x v) J₁ J₂ hbodySz
                         (hCtorNext ci cargs v hok) hJ hbn) hnt
-                  · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+                  · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg]
                     exact refines_of_ne_timeout_bind hnt
                       (fun _ => Result.Refines.refl (fun _ => rfl))
                       (fun v hok hbn => ih (cenv.insert x ci) body (ρ.insert x v) J₁ J₂ hbodySz
@@ -1596,7 +1596,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
           exact refines_drop_rhs P k ρ J₁ J₂ x (.ctor ci as) body _ hdrop.1 hdrop.2
             (fun v hok hbn => ih (cenv.insert x ci) body (ρ.insert x v) J₁ J₂ hbodySz
               (hCtorNext ci as v hok) hJ hbn) hnt
-        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg]
           exact refines_of_ne_timeout_bind hnt
             (fun _ => Result.Refines.refl (fun _ => rfl))
             (fun v hok hbn => ih (cenv.insert x ci) body (ρ.insert x v) J₁ J₂ hbodySz
@@ -1610,7 +1610,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
           exact refines_drop_rhs P k ρ J₁ J₂ x (.arg a) body _ hdrop.1 hdrop.2
             (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
               (cenvOk_erase hcenv x v) hJ hbn) hnt
-        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg]
           exact refines_of_ne_timeout_bind hnt
             (fun _ => Result.Refines.refl (fun _ => rfl))
             (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
@@ -1624,13 +1624,13 @@ private theorem eval_forward_step (P : Program) (k : Nat)
           exact refines_drop_rhs P k ρ J₁ J₂ x (.prim op as) body _ hdrop.1 hdrop.2
             (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
               (cenvOk_erase hcenv x v) hJ hbn) hnt
-        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg]
           exact refines_of_ne_timeout_bind hnt
             (fun _ => Result.Refines.refl (fun _ => rfl))
             (fun v _ hbn => ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
               (cenvOk_erase hcenv x v) hJ hbn)
       | proj y ck i =>
-        simp only [simpCode, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run]
+        simp only [simpCode, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg]
         simp only [eval] at hnt
         exact refines_of_ne_timeout_bind hnt
           (fun _ => Result.Refines.refl (fun _ => rfl))
@@ -1689,7 +1689,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                   (cenvOk_eraseAll_bindAll hcenvJ) (simpJRel_after hje hr) hnt
             · simp only [hlen, ↓reduceIte]; exact .stuck
     | case s alts d =>
-      simp only [simpCode, eval, run_known] at hnt ⊢
+      simp only [simpCode, eval, simpProg_known] at hnt ⊢
       cases hs : ρ.get? s with
       | none => exact .stuck
       | some v =>
@@ -1702,7 +1702,7 @@ private theorem eval_forward_step (P : Program) (k : Nat)
               Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
               evalAlts P k ρ J₁ key as' d ≠ .timeout →
               Result.Refines Eq (evalAlts P k ρ J₁ key as' d)
-                (evalAlts (run P) k ρ J₂ key (simpAlts P cenv as') (simpOpt P cenv d)) := by
+                (evalAlts (simpProg P) k ρ J₂ key (simpAlts P cenv as') (simpOpt P cenv d)) := by
             intro as'; induction as' with
             | nil =>
               intro hsz hnt'
@@ -1757,14 +1757,14 @@ private theorem eval_forward_step (P : Program) (k : Nat)
                 | none => exact .stuck
                 | some vs' =>
                   rw [hspec, hev'] at hnt; dsimp only at hnt ⊢
-                  exact evalCall_refines_mono (run P) (by omega) (hCallLe (k - d) (by omega) h vs' hnt) hnt
+                  exact evalCall_refines_mono (simpProg P) (by omega) (hCallLe (k - d) (by omega) h vs' hnt) hnt
               | arg a' =>
                 dsimp only at hspec
                 simp only [eval, hev]; rw [hspec]; simp only [evalRhs]
                 exact Result.Refines.refl (fun _ => rfl)
               | prim op pargs =>
                 dsimp only at hspec
-                simp only [eval, hev, evalRhs_run]; rw [hspec]
+                simp only [eval, hev, evalRhs_simpProg]; rw [hspec]
                 cases evalRhs P ρ (.prim op pargs) with
                 | ok v => simp [Arg.eval, nm_get?_insert_self, Result.ofOption]; exact .ok rfl
                 | stuck => exact .stuck
@@ -1781,15 +1781,15 @@ private theorem eval_forward_step (P : Program) (k : Nat)
 private theorem eval_and_call_forward (P : Program) :
     ∀ k,
       (∀ g vs, evalCall P k g vs ≠ .timeout →
-        Result.Refines Eq (evalCall P k g vs) (evalCall (run P) k g vs)) ∧
+        Result.Refines Eq (evalCall P k g vs) (evalCall (simpProg P) k g vs)) ∧
       (∀ cenv c ρ J₁ J₂, CEnvOk cenv ρ → Forall2 (SimpJRel P) J₁ J₂ →
         eval P k ρ J₁ c ≠ .timeout →
-        Result.Refines Eq (eval P k ρ J₁ c) (eval (run P) k ρ J₂ (simpCode P cenv c))) := by
+        Result.Refines Eq (eval P k ρ J₁ c) (eval (simpProg P) k ρ J₂ (simpCode P cenv c))) := by
   intro k
   induction k using Nat.strongRecOn with
   | ind k ihk =>
     have hCall : ∀ g vs, evalCall P k g vs ≠ .timeout →
-        Result.Refines Eq (evalCall P k g vs) (evalCall (run P) k g vs) := by
+        Result.Refines Eq (evalCall P k g vs) (evalCall (simpProg P) k g vs) := by
       intro g vs hnt
       cases k with
       | zero =>
@@ -1797,7 +1797,7 @@ private theorem eval_and_call_forward (P : Program) :
         · exact absurd h hnt
         · rw [h]; exact .stuck
       | succ k0 =>
-        simp only [evalCall, run_fun?] at hnt ⊢
+        simp only [evalCall, simpProg_fun?] at hnt ⊢
         cases hf : P.fun? g with
         | none => exact .stuck
         | some fd =>
@@ -1809,7 +1809,7 @@ private theorem eval_and_call_forward (P : Program) :
               [] [] (cenvOk_leaf _) .nil hnt
           · simp only [hlen, ↓reduceIte]; exact .stuck
     have hCallLe : ∀ k' ≤ k, ∀ g vs, evalCall P k' g vs ≠ .timeout →
-        Result.Refines Eq (evalCall P k' g vs) (evalCall (run P) k' g vs) := by
+        Result.Refines Eq (evalCall P k' g vs) (evalCall (simpProg P) k' g vs) := by
       intro k' hk'
       by_cases hlt : k' < k
       · exact (ihk k' hlt).1
@@ -1909,7 +1909,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
         Forall2 (SimpJRel P) J₁ J₂ →
         c.size + jweight J₁ ≤ maxBodySz P →
         JBounded (maxBodySz P) J₁ →
-        eval (run P) k0 ρ J₂ (simpCode P cenv c) ≠ .timeout →
+        eval (simpProg P) k0 ρ J₂ (simpCode P cenv c) ≠ .timeout →
         eval P (stepMul P * k0 + (maxSteps + 1) * (c.size + jweight J₁)) ρ J₁ c ≠ .timeout) :
     ∀ (m : Nat) (cenv : Src.NatMap CtorInfo) (c : Code) (ρ : Env) (J₁ J₂ : List JEntry),
       c.size + jweight J₁ ≤ m →
@@ -1917,7 +1917,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
       Forall2 (SimpJRel P) J₁ J₂ →
       c.size + jweight J₁ ≤ maxBodySz P →
       JBounded (maxBodySz P) J₁ →
-      eval (run P) k ρ J₂ (simpCode P cenv c) ≠ .timeout →
+      eval (simpProg P) k ρ J₂ (simpCode P cenv c) ≠ .timeout →
       eval P (stepMul P * k + (maxSteps + 1) * (c.size + jweight J₁)) ρ J₁ c ≠ .timeout := by
   intro m; induction m with
   | zero => intro _ c _ J₁ _ hm; cases c <;> simp [Code.size] at hm
@@ -1948,7 +1948,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
           isDroppableRhs r' = true →
           usesVar x (simpCode P cenv' body) = false →
           (∀ v, evalRhs P ρ r' = .ok v → CEnvOk cenv' (ρ.insert x v)) →
-          eval (run P) k ρ J₂ (simpCode P cenv' body) ≠ .timeout →
+          eval (simpProg P) k ρ J₂ (simpCode P cenv' body) ≠ .timeout →
           (match evalRhs P ρ r' with
            | .ok v => eval P s (ρ.insert x v) J₁ body
            | .timeout => .timeout
@@ -1959,8 +1959,8 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
         rcases droppable_result P ρ hd with hst | ⟨v, hok⟩
         · rw [hst]; intro hc; cases hc
         · rw [hok]
-          have hnt2 : eval (run P) k (ρ.insert x v) J₂ (simpCode P cenv' body) ≠ .timeout := by
-            rwa [eval_unused (run P) k ρ J₂ x v _ hu]
+          have hnt2 : eval (simpProg P) k (ρ.insert x v) J₂ (simpCode P cenv' body) ≠ .timeout := by
+            rwa [eval_unused (simpProg P) k ρ J₂ x v _ hu]
           exact eval_ne_timeout_mono P (ρ.insert x v) J₁ body hsBodyLe
             (ih cenv' body (ρ.insert x v) J₁ J₂ hbodySz (hc' v hok) hJ hbodyBm hJb hnt2)
       cases r with
@@ -1975,13 +1975,13 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
           | none =>
             simp only [hsimp, Option.getD_none, isDroppableRhs, Bool.false_and, Bool.false_eq_true,
               ↓reduceIte, eval, hev] at hnt
-            have hcn : evalCall (run P) k g vs ≠ .timeout := by
+            have hcn : evalCall (simpProg P) k g vs ≠ .timeout := by
               intro hto; rw [hto] at hnt; exact hnt rfl
             cases k with
             | zero =>
-              rcases evalCall_zero_timeout_or_stuck (run P) g vs with h | h
+              rcases evalCall_zero_timeout_or_stuck (simpProg P) g vs with h | h
               · exact absurd h hcn
-              · simp only [evalCall, run_fun?] at h
+              · simp only [evalCall, simpProg_fun?] at h
                 cases hf : P.fun? g with
                 | none => simp [evalCall, hf]
                 | some fd =>
@@ -1990,7 +1990,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                   · simp [hlen] at h
                   · simp [evalCall, hf, hlen]
             | succ k0 =>
-              simp only [evalCall, run_fun?] at hcn hnt
+              simp only [evalCall, simpProg_fun?] at hcn hnt
               cases hf : P.fun? g with
               | none => simp [evalCall, hf]
               | some fd =>
@@ -2021,25 +2021,25 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                   | ok v =>
                     have hfwd := (eval_and_call_forward P s).1 g vs hsrcCallN
                     rw [hcg] at hfwd
-                    generalize htc : evalCall (run P) s g vs = tr at hfwd
+                    generalize htc : evalCall (simpProg P) s g vs = tr at hfwd
                     cases hfwd with
                     | ok hvEq =>
                       subst hvEq
-                      have hmono := evalCall_mono (P := run P) g vs
-                      have hne1 : evalCall (run P) (k0 + 1) g vs ≠ .timeout := by
-                        simp [evalCall, run_fun?, hf, simpFun_eq, hlen, hcn]
-                      have hne2 : evalCall (run P) s g vs ≠ .timeout := by rw [htc]; intro hc; cases hc
-                      have htarget : evalCall (run P) (k0 + 1) g vs = .ok v := by
+                      have hmono := evalCall_mono (P := simpProg P) g vs
+                      have hne1 : evalCall (simpProg P) (k0 + 1) g vs ≠ .timeout := by
+                        simp [evalCall, simpProg_fun?, hf, simpFun_eq, hlen, hcn]
+                      have hne2 : evalCall (simpProg P) s g vs ≠ .timeout := by rw [htc]; intro hc; cases hc
+                      have htarget : evalCall (simpProg P) (k0 + 1) g vs = .ok v := by
                         rw [hmono.eq_of_ne_timeout hne1 hne2, htc]
-                      have hbdEq : eval (run P) k0 (bindAll .leaf (fd.params.map (·.1)) vs) []
+                      have hbdEq : eval (simpProg P) k0 (bindAll .leaf (fd.params.map (·.1)) vs) []
                           (simpCode P .leaf fd.body) = .ok v := by
-                        simpa [evalCall, run_fun?, hf, simpFun_eq, hlen] using htarget
+                        simpa [evalCall, simpProg_fun?, hf, simpFun_eq, hlen] using htarget
                       rw [hbdEq] at hnt
                       exact eval_ne_timeout_mono P (ρ.insert x v) J₁ body hsBodyLe
                         (ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
                           (cenvOk_erase hcenv x v) hJ hbodyBm hJb hnt)
                     | resource f =>
-                      exact absurd htc ((eval_and_call_ne_resource (run P) f s).1 g vs)
+                      exact absurd htc ((eval_and_call_ne_resource (simpProg P) f s).1 g vs)
                 · simp [evalCall, hf, hlen]
           | some rhs' =>
             simp only [hsimp, Option.getD_some] at hnt
@@ -2060,7 +2060,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
                   exact hDropHelp (.prim op pargs) (cenv.erase x) hdrop.1 hdrop.2
                     (fun v _ => cenvOk_erase hcenv x v) hnt
-                · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+                · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg] at hnt
                   cases hpr : evalRhs P ρ (.prim op pargs) with
                   | ok v =>
                     rw [hpr] at hnt
@@ -2076,7 +2076,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
                   exact hDropHelp (.arg a') (cenv.erase x) hdrop.1 hdrop.2
                     (fun v _ => cenvOk_erase hcenv x v) hnt
-                · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+                · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg] at hnt
                   cases hpr : evalRhs P ρ (.arg a') with
                   | ok v =>
                     rw [hpr] at hnt
@@ -2093,13 +2093,13 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                 | none => intro hc; cases hc
                 | some vs' =>
                   rw [hev'] at hnt; dsimp only at hnt ⊢
-                  have hcn : evalCall (run P) k h vs' ≠ .timeout := by
+                  have hcn : evalCall (simpProg P) k h vs' ≠ .timeout := by
                     intro hto; rw [hto] at hnt; exact hnt rfl
                   cases k with
                   | zero =>
-                    rcases evalCall_zero_timeout_or_stuck (run P) h vs' with hz | hz
+                    rcases evalCall_zero_timeout_or_stuck (simpProg P) h vs' with hz | hz
                     · exact absurd hz hcn
-                    · simp only [evalCall, run_fun?] at hz
+                    · simp only [evalCall, simpProg_fun?] at hz
                       cases hf : P.fun? h with
                       | none => simp [evalCall, hf]
                       | some fd =>
@@ -2108,7 +2108,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                         · simp [hlen] at hz
                         · simp [evalCall, hf, hlen]
                   | succ k0 =>
-                    simp only [evalCall, run_fun?] at hcn hnt
+                    simp only [evalCall, simpProg_fun?] at hcn hnt
                     cases hf : P.fun? h with
                     | none => simp [evalCall, hf]
                     | some fd =>
@@ -2141,25 +2141,25 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                         | ok v =>
                           have hfwd := (eval_and_call_forward P (s - d)).1 h vs' hsrcCallN
                           rw [hch] at hfwd
-                          generalize htc : evalCall (run P) (s - d) h vs' = tr at hfwd
+                          generalize htc : evalCall (simpProg P) (s - d) h vs' = tr at hfwd
                           cases hfwd with
                           | ok hvEq =>
                             subst hvEq
-                            have hmono := evalCall_mono (P := run P) h vs'
-                            have hne1 : evalCall (run P) (k0 + 1) h vs' ≠ .timeout := by
-                              simp [evalCall, run_fun?, hf, simpFun_eq, hlen, hcn]
-                            have hne2 : evalCall (run P) (s - d) h vs' ≠ .timeout := by rw [htc]; intro hc; cases hc
-                            have htarget : evalCall (run P) (k0 + 1) h vs' = .ok v := by
+                            have hmono := evalCall_mono (P := simpProg P) h vs'
+                            have hne1 : evalCall (simpProg P) (k0 + 1) h vs' ≠ .timeout := by
+                              simp [evalCall, simpProg_fun?, hf, simpFun_eq, hlen, hcn]
+                            have hne2 : evalCall (simpProg P) (s - d) h vs' ≠ .timeout := by rw [htc]; intro hc; cases hc
+                            have htarget : evalCall (simpProg P) (k0 + 1) h vs' = .ok v := by
                               rw [hmono.eq_of_ne_timeout hne1 hne2, htc]
-                            have hbdEq : eval (run P) k0 (bindAll .leaf (fd.params.map (·.1)) vs') []
+                            have hbdEq : eval (simpProg P) k0 (bindAll .leaf (fd.params.map (·.1)) vs') []
                                 (simpCode P .leaf fd.body) = .ok v := by
-                              simpa [evalCall, run_fun?, hf, simpFun_eq, hlen] using htarget
+                              simpa [evalCall, simpProg_fun?, hf, simpFun_eq, hlen] using htarget
                             rw [hbdEq] at hnt
                             exact eval_ne_timeout_mono P (ρ.insert x v) J₁ body hsBodyLe
                               (ih (cenv.erase x) body (ρ.insert x v) J₁ J₂ hbodySz
                                 (cenvOk_erase hcenv x v) hJ hbodyBm hJb hnt)
                           | resource f =>
-                            exact absurd htc ((eval_and_call_ne_resource (run P) f (s - d)).1 h vs')
+                            exact absurd htc ((eval_and_call_ne_resource (simpProg P) f (s - d)).1 h vs')
                       · simp [evalCall, hf, hlen]
               | ctor ci cargs =>
                 dsimp only at hspec; rw [hspec]
@@ -2167,7 +2167,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                 · simp only [hdrop, ↓reduceIte] at hnt
                   simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
                   exact hDropHelp (.ctor ci cargs) (cenv.insert x ci) hdrop.1 hdrop.2 (hCtorNext ci cargs) hnt
-                · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+                · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg] at hnt
                   cases hpr : evalRhs P ρ (.ctor ci cargs) with
                   | ok v =>
                     rw [hpr] at hnt
@@ -2184,7 +2184,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
         · simp only [hdrop, ↓reduceIte] at hnt
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
           exact hDropHelp (.ctor ci as) (cenv.insert x ci) hdrop.1 hdrop.2 (hCtorNext ci as) hnt
-        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg] at hnt
           cases hr : evalRhs P ρ (.ctor ci as) with
           | ok v =>
             rw [hr] at hnt
@@ -2200,7 +2200,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
         · simp only [hdrop, ↓reduceIte] at hnt
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
           exact hDropHelp (.arg a) (cenv.erase x) hdrop.1 hdrop.2 (fun v _ => cenvOk_erase hcenv x v) hnt
-        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg] at hnt
           cases hr : evalRhs P ρ (.arg a) with
           | ok v =>
             rw [hr] at hnt
@@ -2216,7 +2216,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
         · simp only [hdrop, ↓reduceIte] at hnt
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hdrop
           exact hDropHelp (.prim op as) (cenv.erase x) hdrop.1 hdrop.2 (fun v _ => cenvOk_erase hcenv x v) hnt
-        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+        · simp only [hdrop, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg] at hnt
           cases hr : evalRhs P ρ (.prim op as) with
           | ok v =>
             rw [hr] at hnt
@@ -2226,7 +2226,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
           | stuck | trap | resource _ => intro hc; cases hc
           | timeout => rw [hr] at hnt; exact absurd rfl hnt
       | proj y ck i =>
-        simp only [simpCode, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_run] at hnt
+        simp only [simpCode, isDroppableRhs, Bool.false_and, Bool.false_eq_true, ↓reduceIte, eval, evalRhs_simpProg] at hnt
         simp only [eval]
         cases hr : evalRhs P ρ (.proj y ck i) with
         | ok v =>
@@ -2315,7 +2315,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                     (cenvOk_eraseAll_bindAll hcenvJ) (simpJRel_after hje hr) hjbl.1 hjbl.2 hnt)
             · simp only [hlen, ↓reduceIte]; intro hc; cases hc
     | case s' alts d =>
-      simp only [simpCode, eval, run_known] at hnt ⊢
+      simp only [simpCode, eval, simpProg_known] at hnt ⊢
       cases hs : ρ.get? s' with
       | none => intro hc; cases hc
       | some v =>
@@ -2328,7 +2328,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
               Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
               Code.altsSize as' + Code.optSize d + jweight J₁ ≤ maxBodySz P →
               Code.altsSize as' + Code.optSize d + jweight J₁ ≤ (Code.case s' alts d).size + jweight J₁ →
-              evalAlts (run P) k ρ J₂ key (simpAlts P cenv as') (simpOpt P cenv d) ≠ .timeout →
+              evalAlts (simpProg P) k ρ J₂ key (simpAlts P cenv as') (simpOpt P cenv d) ≠ .timeout →
               evalAlts P s ρ J₁ key as' d ≠ .timeout := by
             intro as'; induction as' with
             | nil =>
@@ -2380,9 +2380,9 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
           simp only [hsimp, eval, hev] at hnt
           cases k with
           | zero =>
-            rcases evalCall_zero_timeout_or_stuck (run P) g vs with hz | hz
+            rcases evalCall_zero_timeout_or_stuck (simpProg P) g vs with hz | hz
             · exact absurd hz hnt
-            · simp only [evalCall, run_fun?] at hz
+            · simp only [evalCall, simpProg_fun?] at hz
               cases hf : P.fun? g with
               | none => simp [evalCall, hf]
               | some fd =>
@@ -2391,7 +2391,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                 · simp [hlen] at hz
                 · simp [evalCall, hf, hlen]
           | succ k0 =>
-            simp only [evalCall, run_fun?] at hnt
+            simp only [evalCall, simpProg_fun?] at hnt
             cases hf : P.fun? g with
             | none => simp [evalCall, hf]
             | some fd =>
@@ -2438,9 +2438,9 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                 rw [hev'] at hnt; dsimp only at hnt ⊢
                 cases k with
                 | zero =>
-                  rcases evalCall_zero_timeout_or_stuck (run P) h vs' with hz | hz
+                  rcases evalCall_zero_timeout_or_stuck (simpProg P) h vs' with hz | hz
                   · exact absurd hz hnt
-                  · simp only [evalCall, run_fun?] at hz
+                  · simp only [evalCall, simpProg_fun?] at hz
                     cases hf : P.fun? h with
                     | none => simp [evalCall, hf]
                     | some fd =>
@@ -2449,7 +2449,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
                       · simp [hlen] at hz
                       · simp [evalCall, hf, hlen]
                 | succ k0 =>
-                  simp only [evalCall, run_fun?] at hnt
+                  simp only [evalCall, simpProg_fun?] at hnt
                   cases hf : P.fun? h with
                   | none => simp [evalCall, hf]
                   | some fd =>
@@ -2482,7 +2482,7 @@ private theorem eval_not_timeout_step (P : Program) (k : Nat)
               cases Arg.eval ρ a' <;> intro hc <;> cases hc
             | prim op pargs =>
               dsimp only at hspec
-              simp only [eval, evalRhs_run] at hnt
+              simp only [eval, evalRhs_simpProg] at hnt
               rw [hspec]
               cases hpr : evalRhs P ρ (.prim op pargs) with
               | timeout => rw [hpr] at hnt; exact absurd rfl hnt
@@ -2503,7 +2503,7 @@ private theorem eval_not_timeout (P : Program) :
       Forall2 (SimpJRel P) J₁ J₂ →
       c.size + jweight J₁ ≤ maxBodySz P →
       JBounded (maxBodySz P) J₁ →
-      eval (run P) k ρ J₂ (simpCode P cenv c) ≠ .timeout →
+      eval (simpProg P) k ρ J₂ (simpCode P cenv c) ≠ .timeout →
       eval P (stepMul P * k + (maxSteps + 1) * (c.size + jweight J₁)) ρ J₁ c ≠ .timeout := by
   intro k; induction k with
   | zero =>
@@ -2516,13 +2516,13 @@ private theorem eval_not_timeout (P : Program) :
       cenv c ρ J₁ J₂ (Nat.le_refl _) hcenv hJ hbm hJb hnt
 
 private theorem evalCall_not_timeout (P : Program) (k : Nat) (g : FunId) (vs : List Val)
-    (hnt : evalCall (run P) k g vs ≠ .timeout) :
+    (hnt : evalCall (simpProg P) k g vs ≠ .timeout) :
     evalCall P (clockMap P k) g vs ≠ .timeout := by
   cases k with
   | zero =>
-    rcases evalCall_zero_timeout_or_stuck (run P) g vs with hz | hz
+    rcases evalCall_zero_timeout_or_stuck (simpProg P) g vs with hz | hz
     · exact absurd hz hnt
-    · simp only [evalCall, run_fun?] at hz
+    · simp only [evalCall, simpProg_fun?] at hz
       cases hf : P.fun? g with
       | none =>
         cases hc : clockMap P 0 with
@@ -2534,7 +2534,7 @@ private theorem evalCall_not_timeout (P : Program) (k : Nat) (g : FunId) (vs : L
         · simp [hlen] at hz
         · simp [evalCall, hf, hlen]
   | succ k0 =>
-    simp only [evalCall, run_fun?] at hnt
+    simp only [evalCall, simpProg_fun?] at hnt
     cases hf : P.fun? g with
     | none => simp [evalCall, hf]
     | some fd =>
@@ -2558,21 +2558,21 @@ private theorem evalCall_not_timeout (P : Program) (k : Nat) (g : FunId) (vs : L
           exact eval_ne_timeout_mono P _ [] fd.body hle hsub
         · simp only [hlen, ↓reduceIte]; intro h; cases h
 
-private theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
-    Sim Eq (clockMap P) (fun k => evalCall P k f args) (fun k => evalCall (run P) k f args) where
+private theorem simpProg_call_sim (P : Program) (f : FunId) (args : List Val) :
+    Sim Eq (clockMap P) (fun k => evalCall P k f args) (fun k => evalCall (simpProg P) k f args) where
   forward k hk := ⟨k, (eval_and_call_forward P k).1 f args hk⟩
   timeout k hto := by
     left
-    by_cases hnt : evalCall (run P) k f args = .timeout
+    by_cases hnt : evalCall (simpProg P) k f args = .timeout
     · exact hnt
     · exact absurd hto (evalCall_not_timeout P k f args hnt)
 
-theorem run_sim (P : Program) (i : Nat × List Nat) :
-    Sim Eq (clockMap P) (firRun P i) (firRun (run P) i) := by
+theorem simpProg_sim (P : Program) (i : Nat × List Nat) :
+    Sim Eq (clockMap P) (firRun P i) (firRun (simpProg P) i) := by
   obtain ⟨r, ns⟩ := i
-  show Sim Eq (clockMap P) (firRun P (r, ns)) (firRun (run P) (r, ns))
+  show Sim Eq (clockMap P) (firRun P (r, ns)) (firRun (simpProg P) (r, ns))
   unfold firRun
-  rw [run_exports]
+  rw [simpProg_exports]
   cases P.exports[r]? with
   | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
   | some f =>
@@ -2583,11 +2583,11 @@ theorem run_sim (P : Program) (i : Nat × List Nat) :
       exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
     | some fd =>
       dsimp only
-      rw [run_fun?, hfd, Option.map_some]
+      rw [simpProg_fun?, hfd, Option.map_some]
       simp only [simpFun_eq]
       by_cases he : ns.length = fd.params.length
       · simp only [Sem.entryRun, he, ↓reduceIte]
-        exact run_call_sim P f (litArgs ns)
+        exact simpProg_call_sim P f (litArgs ns)
       · by_cases hlt : ns.length < fd.params.length
         · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
           by_cases hn : ns = []
@@ -2598,8 +2598,1457 @@ theorem run_sim (P : Program) (i : Nat × List Nat) :
               | zero => rfl
               | succ _ => simp only [clockMap, stepMul, maxSteps] at hk; omega)
         · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
-          exact Sim.bindStuck (run_call_sim P f (litArgs (ns.take fd.params.length)))
+          exact Sim.bindStuck (simpProg_call_sim P f (litArgs (ns.take fd.params.length)))
             fun _ _ _ => rfl
+
+/-! ## Soundness of exact-clock constructor reconstruction elision (`elideCtorProg`) -/
+
+theorem elideCtorProg_size (P : Program) : (elideCtorProg P).size = P.size := by
+  unfold elideCtorProg; split <;> rfl
+
+theorem elideCtorProg_exports (P : Program) : (elideCtorProg P).exports = P.exports := by
+  unfold elideCtorProg; split <;> rfl
+
+theorem elideCtorProg_ctors (P : Program) : (elideCtorProg P).ctors = P.ctors := by
+  unfold elideCtorProg; split <;> rfl
+
+theorem elideCtorProg_known (P : Program) : (elideCtorProg P).known = P.known := by
+  unfold elideCtorProg; split <;> rfl
+
+private theorem elideCtorProg_fun? {P : Program} (hcan : allCtorsCanonical P = true) (f : FunId) :
+    (elideCtorProg P).fun? f = (P.fun? f).map (elideCtorFun P) := by
+  unfold elideCtorProg Program.fun?
+  simp only [hcan, ↓reduceIte]
+  exact nm_map_get? (elideCtorFun P) P.funs f
+
+private theorem ctorInfo?_key {P : Program} {k : Key.CtorKey} {ci : CtorInfo}
+    (h : P.ctorInfo? k = some ci) : ci.key = k := by
+  unfold Program.ctorInfo? CtorInfo.ofKey at h
+  cases hf : P.ctors.find? (·.key == k) with
+  | none => simp [hf] at h
+  | some r =>
+    simp only [hf, Option.map_some, Option.some.injEq] at h
+    rw [← h]
+
+private inductive ValCanonical (P : Program) : Val → Prop
+  | lit (l : Lam.Lit) : ValCanonical P (.lit l)
+  | erased : ValCanonical P .erased
+  | ctor {c : CtorInfo} {fs : List Val} :
+      fs.length = c.arity →
+      (c.key = .arr ∨ P.ctorInfo? c.key = some c) →
+      (∀ f ∈ fs, ValCanonical P f) →
+      ValCanonical P (.ctor c fs)
+
+private def EnvCanonical (P : Program) (ρ : Env) : Prop :=
+  ∀ x v, ρ.get? x = some v → ValCanonical P v
+
+private def ArgsCanonical (P : Program) (vs : List Val) : Prop :=
+  ∀ v ∈ vs, ValCanonical P v
+
+private theorem envCanonical_leaf (P : Program) : EnvCanonical P .leaf := by
+  intro x v h; simp [Src.NatMap.get?] at h
+
+private theorem envCanonical_insert {P : Program} {ρ : Env} {x : Var} {v : Val}
+    (hρ : EnvCanonical P ρ) (hv : ValCanonical P v) : EnvCanonical P (ρ.insert x v) := by
+  intro z w h
+  by_cases hzx : z = x
+  · subst hzx; rw [nm_get?_insert_self] at h; cases h; exact hv
+  · rw [nm_get?_insert_ne hzx] at h; exact hρ z w h
+
+private theorem bindAll_canonical {P : Program} :
+    ∀ {ps : List Var} {vs : List Val} {ρ : Env},
+      EnvCanonical P ρ → ArgsCanonical P vs → EnvCanonical P (bindAll ρ ps vs)
+  | [], _, _, hρ, _ => hρ
+  | _ :: _, [], _, hρ, _ => hρ
+  | p :: ps, v :: vs, ρ, hρ, hvs => by
+    simp only [bindAll]
+    exact bindAll_canonical
+      (envCanonical_insert hρ (hvs v List.mem_cons_self))
+      (fun w hw => hvs w (List.mem_cons_of_mem _ hw))
+
+private theorem evalArg_canonical {P : Program} {ρ : Env} (hρ : EnvCanonical P ρ)
+    {a : Arg} {v : Val} (h : a.eval ρ = some v) : ValCanonical P v := by
+  cases a with
+  | var x => exact hρ x v h
+  | lit l => simp only [Arg.eval, Option.some.injEq] at h; subst h; exact .lit l
+  | erased => simp only [Arg.eval, Option.some.injEq] at h; subst h; exact .erased
+
+private theorem evalArgs_canonical {P : Program} {ρ : Env} (hρ : EnvCanonical P ρ) :
+    ∀ {as : List Arg} {vs : List Val}, evalArgs ρ as = some vs → ArgsCanonical P vs
+  | [], vs, h => by
+    simp only [evalArgs, Option.some.injEq] at h; subst h; intro _ hm; cases hm
+  | a :: rest, vs, h => by
+    simp only [evalArgs] at h
+    cases ha : a.eval ρ with
+    | none => simp [ha] at h
+    | some v0 =>
+      cases hr : evalArgs ρ rest with
+      | none => simp [ha, hr] at h
+      | some vr =>
+        simp only [ha, hr, Option.some.injEq] at h; subst h
+        intro w hw
+        rcases List.mem_cons.mp hw with rfl | htail
+        · exact evalArg_canonical hρ ha
+        · exact evalArgs_canonical hρ hr w htail
+
+private theorem litArgs_canonical (P : Program) : ∀ ns : List Nat, ArgsCanonical P (litArgs ns)
+  | [], _, hm => nomatch hm
+  | _ :: ns, v, hm => by
+    rcases List.mem_cons.mp hm with rfl | htail
+    · exact .lit _
+    · exact litArgs_canonical P ns v htail
+
+private theorem mem_set_of {α : Type} :
+    ∀ {xs : List α} {i : Nat} {v x : α}, x ∈ xs.set i v → x = v ∨ x ∈ xs
+  | [], _, _, _, h => by simp at h
+  | _ :: _, 0, _, _, h => by
+    simp only [List.set_cons_zero, List.mem_cons] at h
+    rcases h with rfl | ht
+    · exact Or.inl rfl
+    · exact Or.inr (List.mem_cons_of_mem _ ht)
+  | a :: rest, i + 1, v, x, h => by
+    simp only [List.set_cons_succ, List.mem_cons] at h
+    rcases h with rfl | ht
+    · exact Or.inr List.mem_cons_self
+    · rcases mem_set_of ht with rfl | hr
+      · exact Or.inl rfl
+      · exact Or.inr (List.mem_cons_of_mem _ hr)
+
+private theorem mem_dropLast_of {α : Type} :
+    ∀ {xs : List α} {x : α}, x ∈ xs.dropLast → x ∈ xs
+  | [], _, h => by simp at h
+  | [_], _, h => by simp at h
+  | a :: b :: rest, x, h => by
+    simp only [List.dropLast, List.mem_cons] at h
+    rcases h with rfl | ht
+    · exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (mem_dropLast_of ht)
+
+private theorem mem_extractList_of {α : Type} {xs : List α} {s e : Nat} {x : α}
+    (h : x ∈ Src.ArraySpec.extractList xs s e) : x ∈ xs :=
+  List.mem_of_mem_drop (List.mem_of_mem_take h)
+
+private theorem mem_copySliceList_of {α : Type} {src dest : List α} {so doff len : Nat} {x : α}
+    (h : x ∈ Src.ArraySpec.copySliceList src so dest doff len) : x ∈ src ∨ x ∈ dest := by
+  unfold Src.ArraySpec.copySliceList at h
+  simp only [List.mem_append] at h
+  rcases h with (h1 | h2) | h3
+  · exact Or.inr (mem_extractList_of h1)
+  · exact Or.inl (mem_extractList_of h2)
+  · exact Or.inr (mem_extractList_of h3)
+
+private theorem asList_canonical {P : Program} {nilC consC : CtorInfo} :
+    ∀ {v : Val} {xs : List Val}, ValCanonical P v →
+      Val.asList nilC consC v = some xs → ArgsCanonical P xs
+  | .lit _, _, _, h => by simp [Val.asList] at h
+  | .erased, _, _, h => by simp [Val.asList] at h
+  | .ctor c [], xs, _, h => by
+    simp only [Val.asList] at h
+    split at h
+    · cases h; intro _ hm; cases hm
+    · cases h
+  | .ctor c [hd, tl], xs, hv, h => by
+    simp only [Val.asList] at h
+    split at h
+    · cases htl : Val.asList nilC consC tl with
+      | none => simp [htl] at h
+      | some rest =>
+        simp only [htl, Option.map_some, Option.some.injEq] at h
+        subst h
+        cases hv with
+        | ctor _ _ hfs =>
+          have hhd : ValCanonical P hd := hfs hd (List.mem_cons_self)
+          have htlc : ValCanonical P tl := hfs tl (List.mem_cons_of_mem _ List.mem_cons_self)
+          have hrest := asList_canonical htlc htl
+          intro w hw
+          rcases List.mem_cons.mp hw with rfl | ht
+          · exact hhd
+          · exact hrest w ht
+    · cases h
+  | .ctor c [_], _, _, h => by simp [Val.asList] at h
+  | .ctor c (_ :: _ :: _ :: _), _, _, h => by simp [Val.asList] at h
+
+private theorem ofList_canonical {P : Program} {nilC consC : CtorInfo}
+    (hspec : listCtors P.ctors P.known = some (nilC, consC)) :
+    ∀ {xs : List Val}, ArgsCanonical P xs → ValCanonical P (Val.ofList nilC consC xs)
+  | [], _ => by
+    obtain ⟨hnAr, _, _, _, hnKey, _⟩ := listCtors_spec hspec
+    exact .ctor (by simpa using hnAr.symm) (Or.inr hnKey) (fun _ hm => nomatch hm)
+  | x :: rest, hxs => by
+    obtain ⟨_, hcAr, _, _, _, hcKey⟩ := listCtors_spec hspec
+    have hx : ValCanonical P x := hxs x List.mem_cons_self
+    have hr := ofList_canonical hspec (fun w hw => hxs w (List.mem_cons_of_mem _ hw))
+    refine .ctor (by simpa using hcAr.symm) (Or.inr hcKey) ?_
+    intro f hf
+    rcases List.mem_cons.mp hf with rfl | hf1
+    · exact hx
+    · rcases List.mem_cons.mp hf1 with rfl | hf2
+      · exact hr
+      · cases hf2
+
+private theorem arrInfo_arity (n : Nat) : (arrInfo n).arity = n := by
+  simp [arrInfo, CtorInfo.arity]
+
+private theorem mkArr_canonical {P : Program} {xs : List Val} (hxs : ArgsCanonical P xs) :
+    ValCanonical P (.ctor (arrInfo xs.length) xs) :=
+  .ctor (arrInfo_arity xs.length).symm (Or.inl rfl) hxs
+
+private theorem asArr_canonical {P : Program} {v : Val} {xs : List Val}
+    (hv : ValCanonical P v) (h : Val.asArr v = some xs) : ArgsCanonical P xs := by
+  cases v with
+  | lit _ | erased => simp [Val.asArr] at h
+  | ctor c fs =>
+    simp only [Val.asArr] at h
+    split at h
+    · cases h
+      cases hv with
+      | ctor _ _ hfs => exact hfs
+    · cases h
+
+private theorem boolVal_canonical {P : Program} (hcan : allCtorsCanonical P = true) (b : Bool)
+    {v : Val} (h : boolVal P b = some v) : ValCanonical P v := by
+  simp only [allCtorsCanonical, Bool.and_eq_true] at hcan
+  unfold boolVal at h
+  cases b with
+  | true =>
+    simp only [↓reduceIte] at h
+    cases hk : P.known.boolTrue with
+    | none => simp [hk] at h
+    | some k =>
+      rw [hk] at h
+      cases hc : P.ctorInfo? k with
+      | none => simp [hc] at h
+      | some ci =>
+        simp only [hc, Option.map_some, Option.some.injEq] at h
+        subst h
+        have har : ci.arity = 0 := by
+          have hb := hcan.1.1
+          simp only [hk, Option.bind_some, hc, beq_iff_eq] at hb
+          exact hb
+        have hkey := ctorInfo?_key hc
+        exact .ctor (by simpa using har.symm) (Or.inr (by rwa [hkey])) (fun _ hm => nomatch hm)
+  | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    cases hk : P.known.boolFalse with
+    | none => simp [hk] at h
+    | some k =>
+      rw [hk] at h
+      cases hc : P.ctorInfo? k with
+      | none => simp [hc] at h
+      | some ci =>
+        simp only [hc, Option.map_some, Option.some.injEq] at h
+        subst h
+        have har : ci.arity = 0 := by
+          have hb := hcan.1.2
+          simp only [hk, Option.bind_some, hc, beq_iff_eq] at hb
+          exact hb
+        have hkey := ctorInfo?_key hc
+        exact .ctor (by simpa using har.symm) (Or.inr (by rwa [hkey])) (fun _ hm => nomatch hm)
+
+private theorem arrResult_canonical {P : Program} {p : Lam.Prim} {vs : List Val} {v : Val}
+    (hvs : ArgsCanonical P vs) (h : arrResult (listCtors P.ctors P.known) p vs = .ok v) :
+    ValCanonical P v := by
+  cases p with
+  | arr op =>
+    simp only [arrResult, Src.ArrOp.eval, modelOf] at h
+    cases op with
+    | empty =>
+      cases vs with
+      | cons c rest =>
+        cases rest with
+        | nil =>
+          cases hc : Val.asNat c with
+          | none => simp [hc] at h
+          | some _ =>
+            simp only [hc, Result.ok.injEq] at h; subst h
+            exact mkArr_canonical (fun _ hm => nomatch hm)
+        | cons _ _ => simp at h
+      | nil => simp at h
+    | replicate =>
+      cases vs with
+      | cons n rest =>
+        cases rest with
+        | cons val rest2 =>
+          cases rest2 with
+          | nil =>
+            cases hn : Val.asNat n with
+            | none => simp [hn] at h
+            | some k =>
+              simp only [hn, Result.ok.injEq] at h; subst h
+              refine mkArr_canonical (fun w hw => ?_)
+              have heq : w = val := (List.mem_replicate.mp hw).2
+              rw [heq]
+              exact hvs val (List.mem_cons_of_mem _ List.mem_cons_self)
+          | cons _ _ => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | size =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | nil =>
+          cases ha : Val.asArr a with
+          | none => simp [ha] at h
+          | some xs => simp only [ha, Result.ok.injEq] at h; subst h; exact .lit _
+        | cons _ _ => simp at h
+      | nil => simp at h
+    | get =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons idx rest2 =>
+          cases rest2 with
+          | nil =>
+            cases ha : Val.asArr a with
+            | none => simp [ha] at h
+            | some xs =>
+              cases hi : Val.asNat idx with
+              | none => simp [ha, hi] at h
+              | some i =>
+                simp only [ha, hi] at h
+                cases hxi : xs[i]? with
+                | none => simp [hxi] at h
+                | some x =>
+                  simp only [hxi, Result.ok.injEq] at h; subst h
+                  exact asArr_canonical (hvs a List.mem_cons_self) ha x (List.mem_of_getElem? hxi)
+          | cons _ _ => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | set =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons idx rest2 =>
+          cases rest2 with
+          | cons val rest3 =>
+            cases rest3 with
+            | nil =>
+              cases ha : Val.asArr a with
+              | none => simp [ha] at h
+              | some xs =>
+                cases hi : Val.asNat idx with
+                | none => simp [ha, hi] at h
+                | some i =>
+                  simp only [ha, hi] at h
+                  split at h
+                  · simp only [Result.ok.injEq] at h; subst h
+                    refine mkArr_canonical (fun w hw => ?_)
+                    rcases mem_set_of hw with hEq | hmem
+                    · rw [hEq]
+                      exact hvs val (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))
+                    · exact asArr_canonical (hvs a List.mem_cons_self) ha w hmem
+                  · cases h
+            | cons _ _ => simp at h
+          | nil => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | push =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons val rest2 =>
+          cases rest2 with
+          | nil =>
+            cases ha : Val.asArr a with
+            | none => simp [ha] at h
+            | some xs =>
+              simp only [ha, Result.ok.injEq] at h; subst h
+              refine mkArr_canonical (fun w hw => ?_)
+              simp only [List.mem_append, List.mem_singleton] at hw
+              rcases hw with hxs | hEq
+              · exact asArr_canonical (hvs a List.mem_cons_self) ha w hxs
+              · rw [hEq]
+                exact hvs val (List.mem_cons_of_mem _ List.mem_cons_self)
+          | cons _ _ => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | pop =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | nil =>
+          cases ha : Val.asArr a with
+          | none => simp [ha] at h
+          | some xs =>
+            simp only [ha, Result.ok.injEq] at h; subst h
+            exact mkArr_canonical (fun w hw =>
+              asArr_canonical (hvs a List.mem_cons_self) ha w (mem_dropLast_of hw))
+        | cons _ _ => simp at h
+      | nil => simp at h
+    | append =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons b rest2 =>
+          cases rest2 with
+          | nil =>
+            cases ha : Val.asArr a with
+            | none => simp [ha] at h
+            | some xs =>
+              cases hb : Val.asArr b with
+              | none => simp [ha, hb] at h
+              | some ys =>
+                simp only [ha, hb, Result.ok.injEq] at h; subst h
+                refine mkArr_canonical (fun w hw => ?_)
+                rcases List.mem_append.mp hw with h1 | h2
+                · exact asArr_canonical (hvs a List.mem_cons_self) ha w h1
+                · exact asArr_canonical (hvs b (List.mem_cons_of_mem _ List.mem_cons_self)) hb w h2
+          | cons _ _ => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | extract =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons st rest2 =>
+          cases rest2 with
+          | cons sp rest3 =>
+            cases rest3 with
+            | nil =>
+              cases ha : Val.asArr a with
+              | none => simp [ha] at h
+              | some xs =>
+                cases hst : Val.asNat st with
+                | none => simp [ha, hst] at h
+                | some s =>
+                  cases hsp : Val.asNat sp with
+                  | none => simp [ha, hst, hsp] at h
+                  | some e =>
+                    simp only [ha, hst, hsp, Result.ok.injEq] at h; subst h
+                    exact mkArr_canonical (fun w hw =>
+                      asArr_canonical (hvs a List.mem_cons_self) ha w (mem_extractList_of hw))
+            | cons _ _ => simp at h
+          | nil => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | copySlice =>
+      cases vs with
+      | cons src rest =>
+        cases rest with
+        | cons so rest2 =>
+          cases rest2 with
+          | cons dst rest3 =>
+            cases rest3 with
+            | cons doff rest4 =>
+              cases rest4 with
+              | cons len rest5 =>
+                cases rest5 with
+                | nil =>
+                  cases hs : Val.asArr src with
+                  | none => simp [hs] at h
+                  | some xs =>
+                    cases hso : Val.asNat so with
+                    | none => simp [hs, hso] at h
+                    | some so' =>
+                      cases hd : Val.asArr dst with
+                      | none => simp [hs, hso, hd] at h
+                      | some ys =>
+                        cases hdo : Val.asNat doff with
+                        | none => simp [hs, hso, hd, hdo] at h
+                        | some do' =>
+                          cases hl : Val.asNat len with
+                          | none => simp [hs, hso, hd, hdo, hl] at h
+                          | some l' =>
+                            simp only [hs, hso, hd, hdo, hl, Result.ok.injEq] at h; subst h
+                            refine mkArr_canonical (fun w hw => ?_)
+                            rcases mem_copySliceList_of hw with h1 | h2
+                            · exact asArr_canonical (hvs src List.mem_cons_self) hs w h1
+                            · exact asArr_canonical (hvs dst (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ List.mem_cons_self))) hd w h2
+                | cons _ _ => simp at h
+              | nil => simp at h
+            | nil => simp at h
+          | nil => simp at h
+        | nil => simp at h
+      | nil => simp at h
+    | ofList =>
+      cases vs with
+      | cons l rest =>
+        cases rest with
+        | nil =>
+          cases hlc : listCtors P.ctors P.known with
+          | none => simp [hlc] at h
+          | some nc =>
+            obtain ⟨nilC, consC⟩ := nc
+            simp only [hlc] at h
+            cases hal : Val.asList nilC consC l with
+            | none => simp [hal] at h
+            | some xs =>
+              simp only [hal, Result.ok.injEq] at h; subst h
+              exact mkArr_canonical (asList_canonical (hvs l List.mem_cons_self) hal)
+        | cons _ _ => simp at h
+      | nil => simp at h
+    | toList =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | nil =>
+          cases ha : Val.asArr a with
+          | none => simp [ha] at h
+          | some xs =>
+            simp only [ha, Result.ok.injEq] at h; subst h
+            cases hlc : listCtors P.ctors P.known with
+            | none => exact .erased
+            | some nc =>
+              obtain ⟨nilC, consC⟩ := nc
+              exact ofList_canonical hlc (asArr_canonical (hvs a List.mem_cons_self) ha)
+        | cons _ _ => simp at h
+      | nil => simp at h
+    | toLimbs =>
+      cases vs with
+      | cons n rest =>
+        cases rest with
+        | nil =>
+          cases hn : Val.asNat n with
+          | none => simp [hn] at h
+          | some k =>
+            simp only [hn, Result.ok.injEq] at h; subst h
+            refine mkArr_canonical (fun w hw => ?_)
+            obtain ⟨_, _, rfl⟩ := List.mem_map.mp hw
+            exact .lit _
+        | cons _ _ => simp at h
+      | nil => simp at h
+    | ofLimbs =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | nil =>
+          cases ha : Val.asArr a with
+          | none => simp [ha] at h
+          | some xs =>
+            simp only [ha] at h
+            cases hlv : Src.ArrOp.limbVals Val.asNat xs with
+            | none => simp [hlv] at h
+            | some ls => simp only [hlv, Result.ok.injEq] at h; subst h; exact .lit _
+        | cons _ _ => simp at h
+      | nil => simp at h
+  | _ => simp [arrResult] at h
+
+private theorem primResult_canonical {P : Program} (hcan : allCtorsCanonical P = true)
+    {op : Lam.Prim} {vs : List Val} {v : Val}
+    (hvs : ArgsCanonical P vs) (h : primResult P op vs = .ok v) : ValCanonical P v := by
+  unfold primResult at h
+  cases hna : natArgs vs with
+  | none => simp only [hna] at h; exact arrResult_canonical hvs h
+  | some ns =>
+    simp only [hna] at h
+    cases hsem : op.sem ns with
+    | none => simp only [hsem] at h; exact arrResult_canonical hvs h
+    | some sv =>
+      simp only [hsem] at h
+      cases sv with
+      | nat n => simp only [Result.ok.injEq] at h; subst h; exact .lit _
+      | bool b =>
+        simp only [Result.ofOption] at h
+        cases hbv : boolVal P b with
+        | none => simp [hbv] at h
+        | some bv =>
+          simp only [hbv, Result.ok.injEq] at h; subst h
+          exact boolVal_canonical hcan b hbv
+
+private theorem evalRhs_canonical {P : Program} (hcan : allCtorsCanonical P = true)
+    {ρ : Env} (hρ : EnvCanonical P ρ) {r : Rhs}
+    (hrc : ∀ c as, r = .ctor c as → ctorCanonical P c = true)
+    {v : Val} (hev : evalRhs P ρ r = .ok v) : ValCanonical P v := by
+  cases r with
+  | arg a =>
+    simp only [evalRhs, Result.ofOption] at hev
+    cases ha : a.eval ρ with
+    | none => simp [ha] at hev
+    | some w => simp only [ha, Result.ok.injEq] at hev; subst hev; exact evalArg_canonical hρ ha
+  | ctor c as =>
+    simp only [evalRhs] at hev
+    cases has : evalArgs ρ as with
+    | none => simp [has] at hev
+    | some vs =>
+      simp only [has] at hev
+      split at hev
+      · next hlen =>
+        simp only [Result.ok.injEq] at hev; subst hev
+        have hcc := hrc c as rfl
+        simp only [ctorCanonical, Bool.or_eq_true, beq_iff_eq] at hcc
+        exact .ctor hlen hcc (evalArgs_canonical hρ has)
+      · cases hev
+  | proj y ck idx =>
+    simp only [evalRhs] at hev
+    cases hy : ρ.get? y with
+    | none => simp [hy] at hev
+    | some vy =>
+      simp only [hy] at hev
+      cases vy with
+      | lit l =>
+        cases l with
+        | str _ => simp [Val.asCtor] at hev
+        | nat n =>
+          cases n with
+          | zero =>
+            simp only [Val.asCtor] at hev
+            cases hnz : P.known.natZero with
+            | none => simp [hnz] at hev
+            | some zk =>
+              simp only [hnz, Option.map_some] at hev
+              split at hev <;> simp [Result.ofOption] at hev
+          | succ n' =>
+            simp only [Val.asCtor] at hev
+            cases hns : P.known.natSucc with
+            | none => simp [hns] at hev
+            | some sk =>
+              simp only [hns, Option.map_some] at hev
+              split at hev
+              · cases idx with
+                | zero => simp only [List.getElem?_cons_zero, Result.ofOption, Result.ok.injEq] at hev; subst hev; exact .lit _
+                | succ _ => simp [Result.ofOption] at hev
+              · cases hev
+      | erased => simp [Val.asCtor] at hev
+      | ctor cy fs =>
+        simp only [Val.asCtor] at hev
+        split at hev
+        · simp only [Result.ofOption] at hev
+          cases hf : fs[idx]? with
+          | none => simp [hf] at hev
+          | some w =>
+            simp only [hf, Result.ok.injEq] at hev; subst hev
+            have hvc := hρ y (.ctor cy fs) hy
+            cases hvc with
+            | ctor _ _ hfs => exact hfs w (List.mem_of_getElem? hf)
+        · cases hev
+  | prim op as =>
+    simp only [evalRhs] at hev
+    cases has : evalArgs ρ as with
+    | none => simp [has] at hev
+    | some vs =>
+      simp only [has] at hev
+      exact primResult_canonical hcan (evalArgs_canonical hρ has) hev
+  | call _ _ => simp [evalRhs] at hev
+
+private theorem funsCtorsCanonical_get? {P : Program} :
+    ∀ {m : Src.NatMap Fun} {f : FunId} {fd : Fun},
+      funsCtorsCanonical P m = true → m.get? f = some fd → codeCtorsCanonical P fd.body = true
+  | .leaf, _, _, _, h => by simp [Src.NatMap.get?] at h
+  | .node v z o, f, fd, hcan, hget => by
+    simp only [funsCtorsCanonical, Bool.and_eq_true] at hcan
+    simp only [Src.NatMap.get?] at hget
+    split at hget
+    · rw [hget] at hcan; exact hcan.1.1
+    · split at hget
+      · exact funsCtorsCanonical_get? hcan.1.2 hget
+      · exact funsCtorsCanonical_get? hcan.2 hget
+
+private def PEnvOk (P : Program) (penv : ProjEnv) (ρ₂ : Env) : Prop :=
+  ∀ z y ck j, (z, y, ck, j) ∈ penv →
+    ∃ cy fs v,
+      ρ₂.get? y = some (.ctor cy fs) ∧
+      cy.key = ck ∧
+      fs.length = cy.arity ∧
+      P.ctorInfo? ck = some cy ∧
+      ck ≠ .arr ∧
+      isNonNatCtor P.known cy = true ∧
+      fs[j]? = some v ∧
+      ρ₂.get? z = some v
+
+private theorem lookupProj_mem {z y : Var} {ck : Key.CtorKey} {j : Nat} {penv : ProjEnv}
+    (h : lookupProj z penv = some (y, ck, j)) : (z, y, ck, j) ∈ penv := by
+  induction penv with
+  | nil => simp [lookupProj] at h
+  | cons e rest ih =>
+    obtain ⟨w, y0, ck0, j0⟩ := e
+    simp only [lookupProj] at h
+    by_cases hwz : w = z
+    · subst hwz; simp at h; obtain ⟨rfl, rfl, rfl⟩ := h; exact List.mem_cons_self
+    · have hbf : (w == z) = false := beq_false_of_ne hwz
+      rw [hbf] at h; exact List.mem_cons_of_mem _ (ih h)
+
+private theorem penvOk_kill {P : Program} {penv : ProjEnv} {ρ₂ : Env}
+    (h : PEnvOk P penv ρ₂) (x : Var) (v : Val) :
+    PEnvOk P (penvKill penv x) (ρ₂.insert x v) := by
+  intro z y ck j hm
+  simp only [penvKill, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hm
+  obtain ⟨hmem, hzx, hyx⟩ := hm
+  obtain ⟨cy, fs, w, hρy, hkey, hlen, hci, hneArr, hnn, hfj, hρz⟩ := h z y ck j hmem
+  exact ⟨cy, fs, w, by rwa [nm_get?_insert_ne hyx], hkey, hlen, hci, hneArr, hnn, hfj,
+    by rwa [nm_get?_insert_ne hzx]⟩
+
+private theorem penvOk_killAll_bindAll {P : Program} {penv : ProjEnv} :
+    ∀ {ps : List Var} {vs : List Val} {ρ₂ : Env},
+      PEnvOk P penv ρ₂ → PEnvOk P (penvKillAll penv ps) (bindAll ρ₂ ps vs)
+  | [], _, _, h => fun z y ck j hm => by
+    simp only [penvKillAll, List.mem_filter] at hm
+    cases ‹List Val› <;> exact h z y ck j hm.1
+  | _ :: _, [], _, h => fun z y ck j hm => by
+    simp only [penvKillAll, List.mem_filter] at hm
+    exact h z y ck j hm.1
+  | p :: ps, v :: vs, ρ₂, h => by
+    intro z y ck j hm
+    simp only [penvKillAll, List.mem_filter, List.contains_cons, Bool.and_eq_true,
+      Bool.not_eq_true', Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hm
+    obtain ⟨hmem, ⟨hzp, hzp'⟩, ⟨hyp, hyp'⟩⟩ := hm
+    have h1 : PEnvOk P (penvKill penv p) (ρ₂.insert p v) := penvOk_kill h p v
+    have h2 := penvOk_killAll_bindAll (ps := ps) (vs := vs) h1
+    simp only [bindAll]
+    exact h2 z y ck j (by
+      simp only [penvKillAll, penvKill, List.mem_filter, Bool.and_eq_true, bne_iff_ne,
+        Bool.not_eq_true']
+      exact ⟨⟨hmem, hzp, hyp⟩, hzp', hyp'⟩)
+
+private def AlOk (al : Src.NatMap Var) (ρ₁ ρ₂ : Env) : Prop :=
+  ∀ x, ρ₁.get? x = ρ₂.get? (al.getD x x)
+
+private def AlTargetsFresh (al : Src.NatMap Var) (c : Code) : Prop :=
+  ∀ w t, al.get? w = some t → varNotBound t c = true
+
+private theorem alOk_arg {al : Src.NatMap Var} {ρ₁ ρ₂ : Env} (h : AlOk al ρ₁ ρ₂) (a : Arg) :
+    (substVarArg al a).eval ρ₂ = a.eval ρ₁ := by
+  cases a with
+  | var x => exact (h x).symm
+  | lit _ | erased => rfl
+
+private theorem alOk_args {al : Src.NatMap Var} {ρ₁ ρ₂ : Env} (h : AlOk al ρ₁ ρ₂) :
+    ∀ as : List Arg, evalArgs ρ₂ (substVarArgs al as) = evalArgs ρ₁ as
+  | [] => rfl
+  | a :: rest => by simp only [substVarArgs, evalArgs, alOk_arg h a, alOk_args h rest]
+
+private theorem alOk_rhs {P : Program} {al : Src.NatMap Var} {ρ₁ ρ₂ : Env}
+    (h : AlOk al ρ₁ ρ₂) (r : Rhs) :
+    evalRhs (elideCtorProg P) ρ₂ (substVarRhs al r) = evalRhs P ρ₁ r := by
+  cases r with
+  | arg a => simp only [substVarRhs, evalRhs, alOk_arg h a]
+  | ctor c as => simp only [substVarRhs, evalRhs, alOk_args h as]
+  | proj y ck i => simp only [substVarRhs, evalRhs, elideCtorProg_known, h y]
+  | prim op as =>
+    simp only [substVarRhs, evalRhs, alOk_args h as, primResult, boolVal,
+      elideCtorProg_ctors, elideCtorProg_known, Program.ctorInfo?]
+  | call _ _ => rfl
+
+private theorem alOk_bind_same {al : Src.NatMap Var} {ρ₁ ρ₂ : Env} {x : Var} {r : Rhs} {k : Code}
+    (hal : AlOk al ρ₁ ρ₂) (hfr : AlTargetsFresh al (.bind x r k)) (v : Val) :
+    AlOk (al.erase x) (ρ₁.insert x v) (ρ₂.insert x v) := by
+  intro z
+  by_cases hzx : z = x
+  · subst hzx
+    have hgd : (al.erase z).getD z z = z := by simp [Src.NatMap.getD, nm_get?_erase_self]
+    rw [hgd, nm_get?_insert_self, nm_get?_insert_self]
+  · have hgd : (al.erase x).getD z z = al.getD z z := by
+      simp [Src.NatMap.getD, nm_get?_erase_ne hzx]
+    rw [hgd, nm_get?_insert_ne hzx]
+    have hne : al.getD z z ≠ x := by
+      unfold Src.NatMap.getD
+      cases hget : al.get? z with
+      | none => exact hzx
+      | some t =>
+        have hnb := hfr z t hget
+        simp only [varNotBound, Bool.and_eq_true, bne_iff_ne] at hnb
+        exact Ne.symm hnb.1
+    rw [nm_get?_insert_ne hne]
+    exact hal z
+
+private theorem eraseAllVar_get?_mem :
+    ∀ {ps : List Var} {al : Src.NatMap Var} {z : Var},
+      z ∈ ps → (eraseAllVar al ps).get? z = none
+  | [], _, _, h => nomatch h
+  | p :: ps, al, z, h => by
+    simp only [eraseAllVar]
+    rcases List.mem_cons.mp h with rfl | ht
+    · by_cases hm : z ∈ ps
+      · exact eraseAllVar_get?_mem hm
+      · have hnot : ∀ {qs : List Var} {m : Src.NatMap Var}, z ∉ qs → (eraseAllVar m qs).get? z = m.get? z := by
+          intro qs; induction qs with
+          | nil => intro _ _; rfl
+          | cons q qr ih =>
+            intro m hnq
+            have hzq : z ≠ q := fun h => hnq (h ▸ List.mem_cons_self)
+            rw [eraseAllVar, ih (fun h => hnq (List.mem_cons_of_mem _ h)), nm_get?_erase_ne hzq]
+        rw [hnot hm, nm_get?_erase_self]
+    · exact eraseAllVar_get?_mem ht
+
+private theorem eraseAllVar_get?_not_mem :
+    ∀ {ps : List Var} {al : Src.NatMap Var} {z : Var},
+      z ∉ ps → (eraseAllVar al ps).get? z = al.get? z
+  | [], _, _, _ => rfl
+  | p :: ps, al, z, h => by
+    have hzp : z ≠ p := fun heq => h (heq ▸ List.mem_cons_self)
+    have hnot : z ∉ ps := fun hm => h (List.mem_cons_of_mem _ hm)
+    rw [eraseAllVar, eraseAllVar_get?_not_mem hnot, nm_get?_erase_ne hzp]
+
+private theorem bindAll_get?_mem_eq :
+    ∀ {ps : List Var} {vs : List Val} {ρ₁ ρ₂ : Env} {z : Var},
+      vs.length = ps.length → z ∈ ps →
+      (bindAll ρ₁ ps vs).get? z = (bindAll ρ₂ ps vs).get? z
+  | [], _, _, _, _, _, h => nomatch h
+  | _ :: _, [], _, _, _, hlen, _ => by simp at hlen
+  | p :: ps, v :: vs, ρ₁, ρ₂, z, hlen, h => by
+    by_cases hm : z ∈ ps
+    · rw [bindAll, bindAll]
+      exact bindAll_get?_mem_eq (by simp at hlen; omega) hm
+    · have hzp : z = p := by
+        rcases List.mem_cons.mp h with rfl | ht
+        · rfl
+        · exact absurd ht hm
+      subst hzp
+      rw [bindAll, bindAll, bindAll_get?_of_not_mem hm, bindAll_get?_of_not_mem hm,
+        nm_get?_insert_self, nm_get?_insert_self]
+
+private theorem alOk_jp_body {al : Src.NatMap Var} {ρ₁ ρ₂ : Env} {j : JoinId} {ps : List Var}
+    {rec : Bool} {b k : Code} {vs : List Val}
+    (hal : AlOk al ρ₁ ρ₂) (hfr : AlTargetsFresh al (.jp j ps rec b k))
+    (hlen : vs.length = ps.length) :
+    AlOk (eraseAllVar al ps) (bindAll ρ₁ ps vs) (bindAll ρ₂ ps vs) := by
+  intro z
+  by_cases hm : z ∈ ps
+  · have hgd : (eraseAllVar al ps).getD z z = z := by
+      simp [Src.NatMap.getD, eraseAllVar_get?_mem hm]
+    rw [hgd]
+    exact bindAll_get?_mem_eq hlen hm
+  · have hgd : (eraseAllVar al ps).getD z z = al.getD z z := by
+      simp [Src.NatMap.getD, eraseAllVar_get?_not_mem hm]
+    rw [hgd, bindAll_get?_of_not_mem hm]
+    have htnot : al.getD z z ∉ ps := by
+      unfold Src.NatMap.getD
+      cases hget : al.get? z with
+      | none => exact hm
+      | some t =>
+        have hnb := hfr z t hget
+        simp only [varNotBound, Bool.and_eq_true, Bool.not_eq_true'] at hnb
+        exact not_mem_of_contains_false hnb.1.1
+    rw [bindAll_get?_of_not_mem htnot]
+    exact hal z
+
+private theorem matchReconstructArgs_spec {P : Program} {penv : ProjEnv} {ρ₂ : Env}
+    (hpenv : PEnvOk P penv ρ₂) {y : Var} {ci : CtorInfo} {fs : List Val}
+    (hρy : ρ₂.get? y = some (.ctor ci fs)) :
+    ∀ (idx : Nat) (as : List Arg),
+      matchReconstructArgs penv y ci.key idx as = true →
+      idx + as.length = fs.length →
+      evalArgs ρ₂ as = some (fs.drop idx)
+  | idx, [], _, hlen => by
+    have hge : fs.length ≤ idx := by simp at hlen; omega
+    rw [List.drop_of_length_le hge]; rfl
+  | idx, a :: rest, hm, hlen => by
+    cases a with
+    | lit _ | erased => simp [matchReconstructArgs] at hm
+    | var z =>
+      simp only [matchReconstructArgs] at hm
+      cases hlu : lookupProj z penv with
+      | none => simp [hlu] at hm
+      | some t =>
+        obtain ⟨y', ck', j'⟩ := t
+        rw [hlu] at hm
+        simp only [Bool.and_eq_true, beq_iff_eq] at hm
+        obtain ⟨⟨⟨hyEq, hckEq⟩, hjEq⟩, hrest⟩ := hm
+        rw [hyEq, hckEq, hjEq] at hlu
+        obtain ⟨cy, fs', v, hρy', _, _, _, _, _, hfj, hρz⟩ :=
+          hpenv z y ci.key idx (lookupProj_mem hlu)
+        rw [hρy] at hρy'
+        simp only [Option.some.injEq, Val.ctor.injEq] at hρy'
+        obtain ⟨_, rfl⟩ := hρy'
+        have hih := matchReconstructArgs_spec hpenv hρy (idx + 1) rest hrest
+          (by simp at hlen; omega)
+        have hlt : idx < fs.length := by simp at hlen; omega
+        have hvEq : fs[idx]'hlt = v := by
+          rw [List.getElem?_eq_getElem hlt, Option.some.injEq] at hfj; exact hfj
+        have hdrop : fs.drop idx = v :: fs.drop (idx + 1) := by
+          rw [← hvEq]; exact List.drop_eq_getElem_cons hlt
+        simp only [evalArgs, Arg.eval, hρz, hih, hdrop]
+
+private theorem matchReconstruct_spec {P : Program} {penv : ProjEnv} {ρ₂ : Env}
+    (hpenv : PEnvOk P penv ρ₂) {ci : CtorInfo} {as : List Arg} {y : Var}
+    (hm : matchReconstruct P penv ci as = some y) :
+    ∃ fs, ρ₂.get? y = some (.ctor ci fs) ∧ fs.length = ci.arity ∧ evalArgs ρ₂ as = some fs := by
+  unfold matchReconstruct at hm
+  split at hm
+  · next hcond =>
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, bne_iff_ne] at hcond
+    obtain ⟨⟨⟨⟨har, hasLen⟩, _⟩, _⟩, hciTable⟩ := hcond
+    cases as with
+    | nil => cases hm
+    | cons a0 rest =>
+      cases a0 with
+      | lit _ | erased => cases hm
+      | var z0 =>
+        dsimp only at hm
+        cases hlu : lookupProj z0 penv with
+        | none => simp [hlu] at hm
+        | some t =>
+          obtain ⟨y0, ck0, j0⟩ := t
+          simp only [hlu] at hm
+          cases j0 with
+          | succ _ => cases hm
+          | zero =>
+            simp only at hm
+            split at hm
+            · next hok =>
+              simp only [Option.some.injEq] at hm
+              simp only [Bool.and_eq_true, beq_iff_eq] at hok
+              obtain ⟨hck, hrest⟩ := hok
+              rw [hm, hck] at hlu
+              obtain ⟨cy, fs, v0, hρy, hcyKey, hfsLen, hcyTable, _, _, hf0, hρz0⟩ :=
+                hpenv z0 y ci.key 0 (lookupProj_mem hlu)
+              rw [hciTable] at hcyTable
+              simp only [Option.some.injEq] at hcyTable
+              subst hcyTable
+              have hrestEv := matchReconstructArgs_spec hpenv hρy 1 rest (hm ▸ hrest)
+                (by simp at hasLen; omega)
+              have hpos : 0 < fs.length := by omega
+              have hv0Eq : fs[0]'hpos = v0 := by
+                rw [List.getElem?_eq_getElem hpos, Option.some.injEq] at hf0; exact hf0
+              have hfsEq : v0 :: fs.drop 1 = fs := by
+                rw [← hv0Eq]; exact (List.drop_eq_getElem_cons hpos).symm
+              refine ⟨fs, hρy, hfsLen, ?_⟩
+              simp only [evalArgs, Arg.eval, hρz0, hrestEv, hfsEq]
+            · cases hm
+  · cases hm
+
+private structure ElideJRel (P : Program) (e₁ e₂ : JEntry) : Prop where
+  id_eq : e₁.id = e₂.id
+  charged_eq : e₁.charged = e₂.charged
+  params_eq : e₁.params = e₂.params
+  isRec_eq : e₁.isRec = e₂.isRec
+  env_can : EnvCanonical P e₁.env
+  body_can : codeCtorsCanonical P e₁.body = true
+  body_rel : ∃ penv al,
+    PEnvOk P penv e₂.env ∧
+    AlOk al e₁.env e₂.env ∧
+    AlTargetsFresh al (.jp e₁.id e₁.params e₁.isRec e₁.body .trap) ∧
+    elideCtorCode P (penvKillAll penv e₁.params) (eraseAllVar al e₁.params) e₁.body = e₂.body
+
+private theorem elideJRel_lookup {P : Program} (jid : JoinId) :
+    ∀ {J₁ J₂ : List JEntry}, Forall2 (ElideJRel P) J₁ J₂ →
+      match lookupJ jid J₁, lookupJ jid J₂ with
+      | none, none => True
+      | some (e₁, r₁), some (e₂, r₂) => ElideJRel P e₁ e₂ ∧ Forall2 (ElideJRel P) r₁ r₂
+      | _, _ => False
+  | [], [], .nil => trivial
+  | e₁ :: r₁, e₂ :: r₂, .cons he hr => by
+    simp only [lookupJ, he.id_eq]
+    by_cases h : e₂.id = jid
+    · simp only [h, ↓reduceIte]; exact ⟨he, hr⟩
+    · simp only [h, ↓reduceIte]; exact elideJRel_lookup jid hr
+
+private theorem elideJRel_after {P : Program} {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry}
+    (he : ElideJRel P e₁ e₂) (hr : Forall2 (ElideJRel P) r₁ r₂) :
+    Forall2 (ElideJRel P) (e₁.after r₁) (e₂.after r₂) := by
+  unfold JEntry.after
+  rw [he.isRec_eq]
+  cases e₂.isRec with
+  | true => exact .cons ⟨he.id_eq, rfl, he.params_eq, rfl, he.env_can, he.body_can, he.body_rel⟩ hr
+  | false => exact hr
+
+private theorem alTargetsFresh_bind_tail {al : Src.NatMap Var} {x : Var} {r : Rhs} {k : Code}
+    (h : AlTargetsFresh al (.bind x r k)) : AlTargetsFresh (al.erase x) k := by
+  intro w t hget
+  by_cases hwx : w = x
+  · subst hwx; rw [nm_get?_erase_self] at hget; cases hget
+  · rw [nm_get?_erase_ne hwx] at hget
+    have hnb := h w t hget
+    simp only [varNotBound, Bool.and_eq_true] at hnb
+    exact hnb.2
+
+private theorem alTargetsFresh_insert {al : Src.NatMap Var} {x y : Var} {r : Rhs} {k : Code}
+    (h : AlTargetsFresh al (.bind x r k)) (hnbY : varNotBound y k = true) :
+    AlTargetsFresh (al.insert x y) k := by
+  intro w t hget
+  by_cases hwx : w = x
+  · subst hwx; rw [nm_get?_insert_self] at hget; cases hget; exact hnbY
+  · rw [nm_get?_insert_ne hwx] at hget
+    have hnb := h w t hget
+    simp only [varNotBound, Bool.and_eq_true] at hnb
+    exact hnb.2
+
+private theorem alTargetsFresh_jp_body {al : Src.NatMap Var} {j : JoinId} {ps : List Var}
+    {rec : Bool} {b k : Code} (h : AlTargetsFresh al (.jp j ps rec b k)) :
+    AlTargetsFresh (eraseAllVar al ps) b := by
+  intro w t hget
+  by_cases hm : w ∈ ps
+  · rw [eraseAllVar_get?_mem hm] at hget; cases hget
+  · rw [eraseAllVar_get?_not_mem hm] at hget
+    have hnb := h w t hget
+    simp only [varNotBound, Bool.and_eq_true] at hnb
+    exact hnb.1.2
+
+private theorem alTargetsFresh_jp_cont {al : Src.NatMap Var} {j : JoinId} {ps : List Var}
+    {rec : Bool} {b k : Code} (h : AlTargetsFresh al (.jp j ps rec b k)) :
+    AlTargetsFresh al k := by
+  intro w t hget
+  have hnb := h w t hget
+  simp only [varNotBound, Bool.and_eq_true] at hnb
+  exact hnb.2
+
+private theorem eval_elideCtor_step (P : Program) (hcan : allCtorsCanonical P = true) (k : Nat)
+    (hCall : ∀ g vs, ArgsCanonical P vs →
+      Result.Refines Eq (evalCall P k g vs) (evalCall (elideCtorProg P) k g vs) ∧
+      (∀ v, evalCall P k g vs = .ok v → ValCanonical P v))
+    (hSmall : ∀ k', k' + 1 = k → ∀ penv al ρ₁ ρ₂ J₁ J₂ code,
+      EnvCanonical P ρ₁ → codeCtorsCanonical P code = true →
+      PEnvOk P penv ρ₂ → AlOk al ρ₁ ρ₂ → AlTargetsFresh al code →
+      Forall2 (ElideJRel P) J₁ J₂ →
+      Result.Refines Eq (eval P k' ρ₁ J₁ code)
+        (eval (elideCtorProg P) k' ρ₂ J₂ (elideCtorCode P penv al code)) ∧
+      (∀ v, eval P k' ρ₁ J₁ code = .ok v → ValCanonical P v)) :
+    ∀ m (code : Code) penv al ρ₁ ρ₂ J₁ J₂,
+      code.size + jweight J₁ ≤ m →
+      EnvCanonical P ρ₁ → codeCtorsCanonical P code = true →
+      PEnvOk P penv ρ₂ → AlOk al ρ₁ ρ₂ → AlTargetsFresh al code →
+      Forall2 (ElideJRel P) J₁ J₂ →
+      Result.Refines Eq (eval P k ρ₁ J₁ code)
+        (eval (elideCtorProg P) k ρ₂ J₂ (elideCtorCode P penv al code)) ∧
+      (∀ v, eval P k ρ₁ J₁ code = .ok v → ValCanonical P v) := by
+  let R := elideCtorProg P
+  intro m; induction m with
+  | zero => intro code _ _ _ _ _ _ hm; have := code.size_pos; omega
+  | succ m ih =>
+    intro code penv al ρ₁ ρ₂ J₁ J₂ hm hρcan hccan hpenv hal hfr hJ
+    cases code with
+    | bind x r rest =>
+      cases r with
+      | call g as =>
+        simp only [codeCtorsCanonical] at hccan
+        simp only [elideCtorCode, substVarRhs, eval, alOk_args hal as]
+        cases has : evalArgs ρ₁ as with
+        | none => exact ⟨.stuck, fun _ h => nomatch h⟩
+        | some vs =>
+          dsimp only
+          have ⟨hCref, hCcan⟩ := hCall g vs (evalArgs_canonical hρcan has)
+          generalize hsrc : evalCall P k g vs = r1 at hCref ⊢
+          generalize htgt : evalCall R k g vs = r2 at hCref ⊢
+          cases hCref with
+          | ok hEq =>
+            subst hEq
+            dsimp only
+            exact ih rest (penvKill penv x) (al.erase x) (ρ₁.insert x _) (ρ₂.insert x _) J₁ J₂
+              (by simp [Code.size] at hm; omega)
+              (envCanonical_insert hρcan (hCcan _ hsrc)) hccan
+              (penvOk_kill hpenv x _) (alOk_bind_same hal hfr _) (alTargetsFresh_bind_tail hfr) hJ
+          | timeout => exact ⟨.timeout, fun _ h => by cases h⟩
+          | resource e =>
+            refine ⟨.resource e, fun w hw => ?_⟩
+            cases r1 with
+            | ok v => exact (ih rest (penvKill penv x) (al.erase x) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂
+                (by simp [Code.size] at hm; omega)
+                (envCanonical_insert hρcan (hCcan v hsrc)) hccan
+                (penvOk_kill hpenv x v) (alOk_bind_same hal hfr v) (alTargetsFresh_bind_tail hfr) hJ).2 w hw
+            | timeout | resource _ | trap | stuck => cases hw
+          | trap => exact ⟨.trap, fun _ h => by cases h⟩
+          | stuck => exact ⟨.stuck, fun _ h => by cases h⟩
+      | ctor ci as =>
+        simp only [codeCtorsCanonical, Bool.and_eq_true] at hccan
+        obtain ⟨hcc, hckRest⟩ := hccan
+        simp only [elideCtorCode]
+        cases hmr : matchReconstruct P penv ci (substVarArgs al as) with
+        | none =>
+          simp only [eval]
+          have hrEq : evalRhs R ρ₂ (.ctor ci (substVarArgs al as)) = evalRhs P ρ₁ (.ctor ci as) :=
+            alOk_rhs hal (.ctor ci as)
+          rw [hrEq]
+          cases hev : evalRhs P ρ₁ (.ctor ci as) with
+          | ok v =>
+            have hvcan := evalRhs_canonical hcan hρcan (fun _ _ h => by cases h; exact hcc) hev
+            exact ih rest (penvKill penv x) (al.erase x) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂
+              (by simp [Code.size] at hm; omega)
+              (envCanonical_insert hρcan hvcan) hckRest
+              (penvOk_kill hpenv x v) (alOk_bind_same hal hfr v) (alTargetsFresh_bind_tail hfr) hJ
+          | timeout => exact ⟨.timeout, fun _ h => nomatch h⟩
+          | resource e => exact ⟨.resource e, fun _ h => nomatch h⟩
+          | trap => exact ⟨.trap, fun _ h => nomatch h⟩
+          | stuck => exact ⟨.stuck, fun _ h => nomatch h⟩
+        | some y =>
+          obtain ⟨fs, hρy, hfsLen, hargsEq⟩ := matchReconstruct_spec hpenv hmr
+          have hargs1 : evalArgs ρ₁ as = some fs := by rw [← alOk_args hal as, hargsEq]
+          have hr1 : evalRhs P ρ₁ (.ctor ci as) = .ok (.ctor ci fs) := by
+            simp only [evalRhs, hargs1, hfsLen, ↓reduceIte]
+          have hvcan := evalRhs_canonical hcan hρcan (fun _ _ h => by cases h; exact hcc) hr1
+          by_cases hnb : varNotBound y rest = true
+          · simp only [hnb, ↓reduceIte, eval, hr1]
+            have hal' : AlOk (al.insert x y) (ρ₁.insert x (.ctor ci fs)) ρ₂ := by
+              intro z
+              by_cases hzx : z = x
+              · subst hzx
+                have hgd : (al.insert z y).getD z z = y := by simp [Src.NatMap.getD, nm_get?_insert_self]
+                rw [hgd, nm_get?_insert_self, hρy]
+              · have hgd : (al.insert x y).getD z z = al.getD z z := by
+                  simp [Src.NatMap.getD, nm_get?_insert_ne hzx]
+                rw [hgd, nm_get?_insert_ne hzx]; exact hal z
+            exact ih rest penv (al.insert x y) (ρ₁.insert x (.ctor ci fs)) ρ₂ J₁ J₂
+              (by simp [Code.size] at hm; omega)
+              (envCanonical_insert hρcan hvcan) hckRest hpenv hal'
+              (alTargetsFresh_insert hfr hnb) hJ
+          · simp only [hnb, Bool.false_eq_true, ↓reduceIte, eval, hr1]
+            have hr2 : evalRhs R ρ₂ (.arg (.var y)) = .ok (.ctor ci fs) := by
+              simp only [evalRhs, Arg.eval, hρy, Result.ofOption]
+            rw [hr2]
+            exact ih rest (penvKill penv x) (al.erase x) (ρ₁.insert x (.ctor ci fs))
+              (ρ₂.insert x (.ctor ci fs)) J₁ J₂
+              (by simp [Code.size] at hm; omega)
+              (envCanonical_insert hρcan hvcan) hckRest
+              (penvOk_kill hpenv x (.ctor ci fs)) (alOk_bind_same hal hfr (.ctor ci fs))
+              (alTargetsFresh_bind_tail hfr) hJ
+      | proj y ck idx =>
+        simp only [codeCtorsCanonical] at hccan
+        simp only [elideCtorCode, eval]
+        have hrEq : evalRhs R ρ₂ (.proj (al.getD y y) ck idx) = evalRhs P ρ₁ (.proj y ck idx) :=
+          alOk_rhs hal (.proj y ck idx)
+        rw [hrEq]
+        cases hev : evalRhs P ρ₁ (.proj y ck idx) with
+        | ok v =>
+          have hvcan := evalRhs_canonical hcan hρcan (fun _ _ h => by cases h) hev
+          have hpenv' : PEnvOk P
+              (if x != al.getD y y && ck != .arr && P.known.natZero != some ck && P.known.natSucc != some ck then
+                (x, al.getD y y, ck, idx) :: penvKill penv x
+              else penvKill penv x) (ρ₂.insert x v) := by
+            split
+            · next hcond =>
+              simp only [Bool.and_eq_true, bne_iff_ne] at hcond
+              obtain ⟨⟨⟨hxy, hneArr⟩, hnz⟩, hns⟩ := hcond
+              intro z w ck' j' hm'
+              rcases List.mem_cons.mp hm' with heq | htail
+              · cases heq
+                simp only [evalRhs] at hev
+                cases hy1 : ρ₁.get? y with
+                | none => simp [hy1] at hev
+                | some vy =>
+                  rw [hy1] at hev
+                  have hvyCan := hρcan y vy hy1
+                  have hρ2y : ρ₂.get? (al.getD y y) = some vy := by rw [← hal y, hy1]
+                  cases vy with
+                  | lit l =>
+                    cases l with
+                    | str _ => simp [Val.asCtor] at hev
+                    | nat n =>
+                      cases n with
+                      | zero =>
+                        simp only [Val.asCtor] at hev
+                        cases hkz : P.known.natZero with
+                        | none => simp [hkz] at hev
+                        | some zk =>
+                          simp only [hkz, Option.map_some] at hev
+                          split at hev
+                          · next hkeq => exact absurd (by rw [hkz, hkeq]) hnz
+                          · cases hev
+                      | succ n' =>
+                        simp only [Val.asCtor] at hev
+                        cases hks : P.known.natSucc with
+                        | none => simp [hks] at hev
+                        | some sk =>
+                          simp only [hks, Option.map_some] at hev
+                          split at hev
+                          · next hkeq => exact absurd (by rw [hks, hkeq]) hns
+                          · cases hev
+                  | erased => simp [Val.asCtor] at hev
+                  | ctor cy fs =>
+                    simp only [Val.asCtor] at hev
+                    split at hev
+                    · next hkeq =>
+                      simp only [Result.ofOption] at hev
+                      cases hf : fs[idx]? with
+                      | none => simp [hf] at hev
+                      | some fv =>
+                        simp only [hf, Result.ok.injEq] at hev; subst hev
+                        cases hvyCan with
+                        | ctor hlen hci _ =>
+                          have hciSome : P.ctorInfo? ck = some cy := by
+                            rcases hci with harr | hsome
+                            · exact absurd (hkeq.symm.trans harr) hneArr
+                            · rwa [← hkeq]
+                          have hnn : isNonNatCtor P.known cy = true := by
+                            simp only [isNonNatCtor, Bool.and_eq_true, bne_iff_ne, hkeq]
+                            exact ⟨hnz, hns⟩
+                          exact ⟨cy, fs, fv, by rw [nm_get?_insert_ne (Ne.symm hxy), hρ2y],
+                            hkeq, hlen, hciSome, hneArr, hnn, hf, nm_get?_insert_self _ _ _⟩
+                    · cases hev
+              · exact penvOk_kill hpenv x v z w ck' j' htail
+            · exact penvOk_kill hpenv x v
+          exact ih rest _ (al.erase x) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂
+            (by simp [Code.size] at hm; omega)
+            (envCanonical_insert hρcan hvcan) hccan
+            hpenv' (alOk_bind_same hal hfr v) (alTargetsFresh_bind_tail hfr) hJ
+        | timeout => exact ⟨.timeout, fun _ h => nomatch h⟩
+        | resource e => exact ⟨.resource e, fun _ h => nomatch h⟩
+        | trap => exact ⟨.trap, fun _ h => nomatch h⟩
+        | stuck => exact ⟨.stuck, fun _ h => nomatch h⟩
+      | arg a =>
+        simp only [codeCtorsCanonical] at hccan
+        simp only [elideCtorCode, substVarRhs, eval]
+        have hrEq : evalRhs R ρ₂ (.arg (substVarArg al a)) = evalRhs P ρ₁ (.arg a) :=
+          alOk_rhs hal (.arg a)
+        rw [hrEq]
+        cases hev : evalRhs P ρ₁ (.arg a) with
+        | ok v =>
+          have hvcan := evalRhs_canonical hcan hρcan (fun _ _ h => by cases h) hev
+          exact ih rest (penvKill penv x) (al.erase x) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂
+            (by simp [Code.size] at hm; omega)
+            (envCanonical_insert hρcan hvcan) hccan
+            (penvOk_kill hpenv x v) (alOk_bind_same hal hfr v) (alTargetsFresh_bind_tail hfr) hJ
+        | timeout => exact ⟨.timeout, fun _ h => nomatch h⟩
+        | resource e => exact ⟨.resource e, fun _ h => nomatch h⟩
+        | trap => exact ⟨.trap, fun _ h => nomatch h⟩
+        | stuck => exact ⟨.stuck, fun _ h => nomatch h⟩
+      | prim op as =>
+        simp only [codeCtorsCanonical] at hccan
+        simp only [elideCtorCode, substVarRhs, eval]
+        have hrEq : evalRhs R ρ₂ (.prim op (substVarArgs al as)) = evalRhs P ρ₁ (.prim op as) :=
+          alOk_rhs hal (.prim op as)
+        rw [hrEq]
+        cases hev : evalRhs P ρ₁ (.prim op as) with
+        | ok v =>
+          have hvcan := evalRhs_canonical hcan hρcan (fun _ _ h => by cases h) hev
+          exact ih rest (penvKill penv x) (al.erase x) (ρ₁.insert x v) (ρ₂.insert x v) J₁ J₂
+            (by simp [Code.size] at hm; omega)
+            (envCanonical_insert hρcan hvcan) hccan
+            (penvOk_kill hpenv x v) (alOk_bind_same hal hfr v) (alTargetsFresh_bind_tail hfr) hJ
+        | timeout => exact ⟨.timeout, fun _ h => nomatch h⟩
+        | resource e => exact ⟨.resource e, fun _ h => nomatch h⟩
+        | trap => exact ⟨.trap, fun _ h => nomatch h⟩
+        | stuck => exact ⟨.stuck, fun _ h => nomatch h⟩
+    | jp jid ps rec b rest =>
+      simp only [codeCtorsCanonical, Bool.and_eq_true] at hccan
+      simp only [elideCtorCode, eval]
+      have hfrTrap : AlTargetsFresh al (.jp jid ps rec b .trap) := by
+        intro w t hget
+        have hnb := hfr w t hget
+        simp only [varNotBound, Bool.and_eq_true] at hnb ⊢
+        exact ⟨hnb.1, trivial⟩
+      have hje : ElideJRel P
+          { id := jid, charged := false, env := ρ₁, params := ps, body := b, isRec := rec }
+          { id := jid, charged := false, env := ρ₂, params := ps,
+            body := elideCtorCode P (penvKillAll penv ps) (eraseAllVar al ps) b, isRec := rec } :=
+        ⟨rfl, rfl, rfl, rfl, hρcan, hccan.1, ⟨penv, al, hpenv, hal, hfrTrap, rfl⟩⟩
+      exact ih rest penv al ρ₁ ρ₂ _ _
+        (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega)
+        hρcan hccan.2 hpenv hal (alTargetsFresh_jp_cont hfr) (.cons hje hJ)
+    | jmp jid as =>
+      simp only [elideCtorCode, eval, alOk_args hal as]
+      have hlu := elideJRel_lookup jid hJ
+      cases hl1 : lookupJ jid J₁ with
+      | none =>
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => exact ⟨.stuck, fun _ h => nomatch h⟩
+        | some _ => rw [hl2] at hlu; exact False.elim hlu
+      | some p1 =>
+        obtain ⟨e₁, r₁⟩ := p1
+        rw [hl1] at hlu
+        cases hl2 : lookupJ jid J₂ with
+        | none => rw [hl2] at hlu; exact False.elim hlu
+        | some p2 =>
+          obtain ⟨e₂, r₂⟩ := p2
+          rw [hl2] at hlu
+          obtain ⟨hje, hr⟩ := hlu
+          cases has : evalArgs ρ₁ as with
+          | none => exact ⟨.stuck, fun _ h => nomatch h⟩
+          | some vs =>
+            dsimp only
+            simp only [hje.params_eq, hje.charged_eq]
+            by_cases hlen : vs.length = e₂.params.length
+            · simp only [hlen, ↓reduceIte]
+              have hlen1 : vs.length = e₁.params.length := hlen.trans (congrArg List.length hje.params_eq.symm)
+              obtain ⟨penvJ, alJ, hpenvJ, halJ, hfrJ, hbodyEq⟩ := hje.body_rel
+              rw [← hbodyEq]
+              have hρcan' := bindAll_canonical (ps := e₁.params) hje.env_can (evalArgs_canonical hρcan has)
+              have hpenv' := penvOk_killAll_bindAll (ps := e₁.params) (vs := vs) hpenvJ
+              have hal' := alOk_jp_body halJ hfrJ hlen1
+              have hfr' := alTargetsFresh_jp_body hfrJ
+              cases hch : e₂.charged with
+              | true =>
+                cases k with
+                | zero => exact ⟨.timeout, fun _ h => nomatch h⟩
+                | succ k0 =>
+                  rw [← hje.params_eq]
+                  exact hSmall k0 rfl _ _ (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                    (e₁.after r₁) (e₂.after r₂) e₁.body hρcan' hje.body_can hpenv' hal' hfr'
+                    (elideJRel_after hje hr)
+              | false =>
+                have hch1 : e₁.charged = false := hje.charged_eq.trans hch
+                have hw := lookupJ_weight jid hl1
+                have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
+                rw [← hje.params_eq]
+                exact ih e₁.body _ _ (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                  (e₁.after r₁) (e₂.after r₂)
+                  (by simp [Code.size, JEntry.weight, hch1] at hm hw ⊢; omega)
+                  hρcan' hje.body_can hpenv' hal' hfr' (elideJRel_after hje hr)
+            · simp only [hlen, ↓reduceIte]; exact ⟨.stuck, fun _ h => nomatch h⟩
+    | case s alts d =>
+      simp only [codeCtorsCanonical, Bool.and_eq_true] at hccan
+      simp only [elideCtorCode, eval, elideCtorProg_known, ← hal s]
+      cases ρ₁.get? s with
+      | none => exact ⟨.stuck, fun _ h => nomatch h⟩
+      | some v =>
+        dsimp only
+        cases v.asCtor P.known with
+        | none => exact ⟨.stuck, fun _ h => nomatch h⟩
+        | some kv =>
+          obtain ⟨key, _⟩ := kv
+          dsimp only
+          have hA : ∀ (as' : List Alt),
+              altsCtorsCanonical P as' = true →
+              optCtorsCanonical P d = true →
+              (∀ w t, al.get? w = some t → varNotBoundAlts t as' = true ∧ varNotBoundOpt t d = true) →
+              Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
+              Result.Refines Eq (evalAlts P k ρ₁ J₁ key as' d)
+                (evalAlts R k ρ₂ J₂ key (elideCtorAlts P penv al as') (elideCtorOpt P penv al d)) ∧
+              (∀ v, evalAlts P k ρ₁ J₁ key as' d = .ok v → ValCanonical P v) := by
+            intro as'; induction as' with
+            | nil =>
+              intro _ hcd hfrA hsz
+              simp only [elideCtorAlts]
+              cases d with
+              | none => simp only [elideCtorOpt, evalAlts]; exact ⟨.stuck, fun _ h => nomatch h⟩
+              | some dc =>
+                simp only [elideCtorOpt, evalAlts]
+                exact ih dc penv al ρ₁ ρ₂ J₁ J₂ (by simp [Code.optSize] at hsz; omega)
+                  hρcan hcd hpenv hal (fun w t hg => (hfrA w t hg).2) hJ
+            | cons alt rA ihA =>
+              cases alt with
+              | mk ak ab =>
+                intro hca hcd hfrA hsz
+                simp only [altsCtorsCanonical, Bool.and_eq_true] at hca
+                simp only [elideCtorAlts, evalAlts]
+                by_cases hkeq : ak = key
+                · simp only [hkeq, ↓reduceIte]
+                  exact ih ab penv al ρ₁ ρ₂ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)
+                    hρcan hca.1 hpenv hal
+                    (fun w t hg => by
+                      have h1 := (hfrA w t hg).1
+                      simp only [varNotBoundAlts, Bool.and_eq_true] at h1
+                      exact h1.1) hJ
+                · simp only [hkeq, ↓reduceIte]
+                  exact ihA hca.2 hcd
+                    (fun w t hg => by
+                      have ⟨h1, h2⟩ := hfrA w t hg
+                      simp only [varNotBoundAlts, Bool.and_eq_true] at h1
+                      exact ⟨h1.2, h2⟩)
+                    (by simp [Code.altsSize] at hsz; omega)
+          exact hA alts hccan.1 hccan.2
+            (fun w t hg => by
+              have hnb := hfr w t hg
+              simp only [varNotBound, Bool.and_eq_true] at hnb
+              exact hnb)
+            (by simp [Code.size] at hm; omega)
+    | ret a =>
+      simp only [elideCtorCode, eval, alOk_arg hal a]
+      refine ⟨Result.Refines.refl (fun _ => rfl), fun v hv => ?_⟩
+      simp only [Result.ofOption] at hv
+      cases ha : a.eval ρ₁ with
+      | none => simp [ha] at hv
+      | some w => simp only [ha, Result.ok.injEq] at hv; subst hv; exact evalArg_canonical hρcan ha
+    | tcall g as =>
+      simp only [elideCtorCode, eval, alOk_args hal as]
+      cases has : evalArgs ρ₁ as with
+      | none => exact ⟨.stuck, fun _ h => nomatch h⟩
+      | some vs => exact hCall g vs (evalArgs_canonical hρcan has)
+    | trap => simp only [elideCtorCode, eval]; exact ⟨.trap, fun _ h => nomatch h⟩
+
+private theorem elideCtorProg_ind (P : Program) (hcan : allCtorsCanonical P = true) :
+    ∀ k : Nat,
+      (∀ g vs, ArgsCanonical P vs →
+        Result.Refines Eq (evalCall P k g vs) (evalCall (elideCtorProg P) k g vs) ∧
+        (∀ v, evalCall P k g vs = .ok v → ValCanonical P v)) ∧
+      (∀ penv al ρ₁ ρ₂ J₁ J₂ c,
+        EnvCanonical P ρ₁ → codeCtorsCanonical P c = true →
+        PEnvOk P penv ρ₂ → AlOk al ρ₁ ρ₂ → AlTargetsFresh al c →
+        Forall2 (ElideJRel P) J₁ J₂ →
+        Result.Refines Eq (eval P k ρ₁ J₁ c)
+          (eval (elideCtorProg P) k ρ₂ J₂ (elideCtorCode P penv al c)) ∧
+        (∀ v, eval P k ρ₁ J₁ c = .ok v → ValCanonical P v)) := by
+  have hFunsCan : funsCtorsCanonical P P.funs = true :=
+    (Bool.and_eq_true .. |>.mp hcan).2
+  intro k; induction k with
+  | zero =>
+    have hCall0 : ∀ g vs, ArgsCanonical P vs →
+        Result.Refines Eq (evalCall P 0 g vs) (evalCall (elideCtorProg P) 0 g vs) ∧
+        (∀ v, evalCall P 0 g vs = .ok v → ValCanonical P v) := by
+      intro g vs _; simp only [evalCall, elideCtorProg_fun? hcan]
+      cases hfd : P.fun? g with
+      | none => exact ⟨.stuck, fun _ h => nomatch h⟩
+      | some fd =>
+        simp only [Option.map_some, elideCtorFun]
+        by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
+        · exact .timeout
+        · exact .stuck
+    exact ⟨hCall0, fun penv al ρ₁ ρ₂ J₁ J₂ c hρcan hccan hpenv hal hfr hJ =>
+      eval_elideCtor_step P hcan 0 hCall0 (fun _ h => nomatch h)
+        (c.size + jweight J₁) c penv al ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hρcan hccan hpenv hal hfr hJ⟩
+  | succ k0 ih =>
+    have hCallS : ∀ g vs, ArgsCanonical P vs →
+        Result.Refines Eq (evalCall P (k0 + 1) g vs) (evalCall (elideCtorProg P) (k0 + 1) g vs) ∧
+        (∀ v, evalCall P (k0 + 1) g vs = .ok v → ValCanonical P v) := by
+      intro g vs hvs; simp only [evalCall, elideCtorProg_fun? hcan]
+      cases hfd : P.fun? g with
+      | none => exact ⟨.stuck, fun _ h => nomatch h⟩
+      | some fd =>
+        simp only [Option.map_some, elideCtorFun]
+        by_cases hlen : vs.length = fd.params.length
+        · simp only [hlen, ↓reduceIte]
+          have hBodyCan := funsCtorsCanonical_get? hFunsCan hfd
+          have hρcan := bindAll_canonical (ps := fd.params.map (·.1)) (envCanonical_leaf P) hvs
+          exact ih.2 [] .leaf _ _ [] [] fd.body hρcan hBodyCan
+            (fun _ _ _ _ hm => nomatch hm) (fun _ => rfl)
+            (fun _ _ h => by simp [Src.NatMap.get?] at h) .nil
+        · simp only [hlen, ↓reduceIte]; exact ⟨.stuck, fun _ h => nomatch h⟩
+    exact ⟨hCallS, fun penv al ρ₁ ρ₂ J₁ J₂ c hρcan hccan hpenv hal hfr hJ =>
+      eval_elideCtor_step P hcan (k0 + 1) hCallS (fun k' hk => by cases hk; exact ih.2)
+        (c.size + jweight J₁) c penv al ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hρcan hccan hpenv hal hfr hJ⟩
+
+private theorem elideCtorProg_call_sim {P : Program} (hcan : allCtorsCanonical P = true)
+    (f : FunId) (vs : List Val) (hvs : ArgsCanonical P vs) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (elideCtorProg P) k f vs) where
+  forward k _ := ⟨k, (elideCtorProg_ind P hcan k).1 f vs hvs |>.1⟩
+  timeout k h := by
+    have hr := (elideCtorProg_ind P hcan k).1 f vs hvs |>.1
+    change evalCall P k f vs = .timeout at h
+    rw [h] at hr
+    exact Result.Refines.timeout_iff.mp hr
+
+theorem elideCtorProg_sim (P : Program) (i : Nat × List Nat) :
+    Sim Eq id (firRun P i) (firRun (elideCtorProg P) i) := by
+  by_cases hcan : allCtorsCanonical P = true
+  · obtain ⟨r, ns⟩ := i
+    show Sim Eq id (firRun P (r, ns)) (firRun (elideCtorProg P) (r, ns))
+    unfold firRun
+    rw [elideCtorProg_exports]
+    cases P.exports[r]? with
+    | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
+    | some f =>
+      dsimp only
+      cases hfd : P.fun? f with
+      | none =>
+        dsimp only
+        exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
+      | some fd =>
+        dsimp only
+        rw [elideCtorProg_fun? hcan, hfd]
+        dsimp only [Option.map_some, elideCtorFun]
+        by_cases he : ns.length = fd.params.length
+        · simp only [Sem.entryRun, he, ↓reduceIte]
+          exact elideCtorProg_call_sim hcan f (litArgs ns) (litArgs_canonical P ns)
+        · by_cases hlt : ns.length < fd.params.length
+          · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
+            by_cases hn : ns = []
+            · simp only [hn, ↓reduceIte]; exact Sim.okConst rfl
+            · simp only [hn, ↓reduceIte]; exact Sim.laterConst rfl (fun k h => h)
+          · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
+            exact Sim.bindStuck
+              (elideCtorProg_call_sim hcan f (litArgs (ns.take fd.params.length))
+                (litArgs_canonical P _))
+              fun _ _ _ => rfl
+  · have heq : elideCtorProg P = P := by unfold elideCtorProg; simp [hcan]
+    rw [heq]
+    exact { forward := fun k _ => ⟨k, Result.Refines.refl (fun _ => rfl)⟩, timeout := fun _ h => Or.inl h }
+
+/-! ## Combined structural & semantic preservation for `SpecInline.run` -/
+
+theorem run_size (P : Program) : (run P).size = P.size := by
+  unfold run; rw [elideCtorProg_size, simpProg_size]
+
+theorem run_exports (P : Program) : (run P).exports = P.exports := by
+  unfold run; rw [elideCtorProg_exports, simpProg_exports]
+
+theorem run_ctors (P : Program) : (run P).ctors = P.ctors := by
+  unfold run; rw [elideCtorProg_ctors, simpProg_ctors]
+
+theorem run_known (P : Program) : (run P).known = P.known := by
+  unfold run; rw [elideCtorProg_known, simpProg_known]
+
+theorem run_sim (P : Program) (i : Nat × List Nat) :
+    Sim Eq (clockMap P) (firRun P i) (firRun (run P) i) :=
+  (Sim.comp (Lang.mono (run P) i) (simpProg_sim P i) (elideCtorProg_sim (simpProg P) i)).mono
+    fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
 
 theorem run_retained (P : Program) (i : Nat × List Nat) :
     Sem.Behaviour.Refines Eq (Lang.behaviour P i) (Lang.behaviour (run P) i) :=

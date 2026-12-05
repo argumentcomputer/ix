@@ -264,14 +264,24 @@ theorem retStep_ctors (P : Program) : (retStep P).ctors = P.ctors := by
 theorem retStep_known (P : Program) : (retStep P).known = P.known := by
   unfold retStep; dsimp only; split <;> rfl
 
+theorem splitEmptyProgWith_size (ep : Src.NatMap (List (Nat × Nat))) (P : Program) :
+    (splitEmptyProgWith ep P).size = P.size := rfl
+theorem splitEmptyProgWith_exports (ep : Src.NatMap (List (Nat × Nat))) (P : Program) :
+    (splitEmptyProgWith ep P).exports = P.exports := rfl
+theorem splitEmptyProgWith_ctors (ep : Src.NatMap (List (Nat × Nat))) (P : Program) :
+    (splitEmptyProgWith ep P).ctors = P.ctors := rfl
+theorem splitEmptyProgWith_known (ep : Src.NatMap (List (Nat × Nat))) (P : Program) :
+    (splitEmptyProgWith ep P).known = P.known := rfl
+
+theorem splitEmptyProgWith_fun? (ep : Src.NatMap (List (Nat × Nat))) (P : Program) (f : FunId) :
+    (splitEmptyProgWith ep P).fun? f = (P.fun? f).map (splitEmptyFunWith ep f) := by
+  simpa [splitEmptyProgWith, Program.fun?] using
+    CafHoist.mapWithKeyAux_get? (splitEmptyFunWith ep) P.funs 0 1 f
+
 theorem splitEmptyProg_size (P : Program) : (splitEmptyProg P).size = P.size := rfl
 theorem splitEmptyProg_exports (P : Program) : (splitEmptyProg P).exports = P.exports := rfl
 theorem splitEmptyProg_ctors (P : Program) : (splitEmptyProg P).ctors = P.ctors := rfl
 theorem splitEmptyProg_known (P : Program) : (splitEmptyProg P).known = P.known := rfl
-
-theorem splitEmptyProg_fun? (P : Program) (f : FunId) :
-    (splitEmptyProg P).fun? f = (P.fun? f).map splitEmptyFun :=
-  natMap_get?_map _ P.funs f
 
 theorem run_size_le (P : Program) : P.size ≤ (run P).size := by
   unfold run; rw [splitEmptyProg_size]
@@ -3887,12 +3897,13 @@ private theorem splitArgs_headD_spec {B : Nat} {empties : List (Var × Nat)} {ρ
     cases ha1 : a'.eval (bindEmpties ρ₂ binds) <;> cases ha2 : a.eval ρ₁ <;> simp_all
 
 private theorem splitRhs_spec {B : Nat} {empties : List (Var × Nat)} {ρ₁ ρ₂ : Env}
-    (P : Program) (hemp : EmptyEnvOk empties ρ₁) (hag : ∀ v < B, ρ₁.get? v = ρ₂.get? v)
+    (ep : Src.NatMap (List (Nat × Nat))) (P : Program)
+    (hemp : EmptyEnvOk empties ρ₁) (hag : ∀ v < B, ρ₁.get? v = ρ₂.get? v)
     {nv nv' : Nat} {r r' : Rhs} {binds : List (Var × Nat)}
     (hB : B ≤ nv) (hmax : maxRhsVar r < B)
     (hsp : splitRhs empties nv r = (r', binds, nv')) :
     nv ≤ nv' ∧ (∀ p ∈ binds, nv ≤ p.1) ∧
-      evalRhs (splitEmptyProg P) (bindEmpties ρ₂ binds) r' = evalRhs P ρ₁ r := by
+      evalRhs (splitEmptyProgWith ep P) (bindEmpties ρ₂ binds) r' = evalRhs P ρ₁ r := by
   cases r with
   | arg a =>
     simp only [splitRhs] at hsp
@@ -3910,7 +3921,7 @@ private theorem splitRhs_spec {B : Nat} {empties : List (Var × Nat)} {ρ₁ ρ�
     simp only [splitRhs, Prod.mk.injEq] at hsp
     obtain ⟨rfl, rfl, rfl⟩ := hsp
     have hyB : y < B := by simpa [maxRhsVar] using hmax
-    exact ⟨Nat.le_refl _, (fun _ h => nomatch h), by simp [bindEmpties, evalRhs, splitEmptyProg_known, hag y hyB]⟩
+    exact ⟨Nat.le_refl _, (fun _ h => nomatch h), by simp [bindEmpties, evalRhs, splitEmptyProgWith_known, hag y hyB]⟩
   | prim op as =>
     simp only [splitRhs] at hsp
     generalize hsa : splitArgs empties nv as = p at hsp
@@ -3999,7 +4010,234 @@ private theorem splitEmptyOpt_nv_le (empties : List (Var × Nat)) (nv : Nat) :
 termination_by o => sizeOf o
 end
 
-private structure SplitJRel (B : Nat) (e₁ e₂ : JEntry) : Prop where
+private def EmptyArgsOk (ep : Src.NatMap (List (Nat × Nat))) (g : FunId) (vs : List Val) : Prop :=
+  ∀ idx cap, (idx, cap) ∈ ep.getD g [] → vs[idx]? = some (.ctor (arrInfo 0) [])
+
+private theorem evalArgs_getElem? {ρ : Env} :
+    ∀ {as : List Arg} {vs : List Val}, evalArgs ρ as = some vs →
+      ∀ {idx : Nat} {a : Arg}, as[idx]? = some a →
+        ∃ v, vs[idx]? = some v ∧ a.eval ρ = some v
+  | [], _, _, _, _, ha => by simp at ha
+  | a0 :: rest, vs, hev, idx, a, ha => by
+    simp only [evalArgs] at hev
+    cases ha0 : a0.eval ρ with
+    | none => simp [ha0] at hev
+    | some v0 =>
+      cases hr : evalArgs ρ rest with
+      | none => simp [ha0, hr] at hev
+      | some vr =>
+        simp only [ha0, hr, Option.some.injEq] at hev
+        subst hev
+        cases idx with
+        | zero =>
+          simp only [List.getElem?_cons_zero, Option.some.injEq] at ha
+          subst ha
+          exact ⟨v0, rfl, ha0⟩
+        | succ i =>
+          simp only [List.getElem?_cons_succ] at ha ⊢
+          exact evalArgs_getElem? hr ha
+
+private theorem bindAll_get?_not_mem :
+    ∀ {ps : List Var} {vs : List Val} {ρ : Env} {q : Var},
+      q ∉ ps → (bindAll ρ ps vs).get? q = ρ.get? q
+  | [], _, _, _, _ => rfl
+  | _ :: _, [], _, _, _ => rfl
+  | p :: ps, v :: vs, ρ, q, hnot => by
+    have hqp : q ≠ p := fun h => hnot (h ▸ List.mem_cons_self ..)
+    have hnot' : q ∉ ps := fun h => hnot (List.mem_cons_of_mem _ h)
+    simp only [bindAll, bindAll_get?_not_mem hnot', nm_get?_insert_ne hqp]
+
+private theorem bindAll_getElem?_distinct :
+    ∀ {ps : List Var} {vs : List Val} {ρ : Env},
+      allDistinct ps = true → vs.length = ps.length →
+      ∀ {idx : Nat} {p : Var}, ps[idx]? = some p →
+        (bindAll ρ ps vs).get? p = vs[idx]?
+  | [], _, _, _, _, _, _, hp => by simp at hp
+  | q :: qs, [], _, _, hlen, _, _, _ => by simp at hlen
+  | q :: qs, v :: vr, ρ, hdist, hlen, idx, p, hp => by
+    obtain ⟨hqnot, hdist'⟩ := allDistinct_cons hdist
+    cases idx with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at hp ⊢
+      subst hp
+      rw [bindAll, bindAll_get?_not_mem hqnot, nm_get?_insert_self]
+    | succ i =>
+      simp only [List.getElem?_cons_succ] at hp ⊢
+      exact bindAll_getElem?_distinct hdist' (by simp at hlen; omega) hp
+
+private theorem seedEmpties_envOk {ep : Src.NatMap (List (Nat × Nat))} {g : FunId} {fd : Fun}
+    {vs : List Val} (hdist : allDistinct (fd.params.map (·.1)) = true)
+    (hlen : vs.length = fd.params.length) (hargs : EmptyArgsOk ep g vs) :
+    EmptyEnvOk (seedEmpties fd (ep.getD g [])) (bindAll .leaf (fd.params.map (·.1)) vs) := by
+  have hgen : ∀ (specs : List (Nat × Nat)),
+      (∀ idx cap, (idx, cap) ∈ specs → vs[idx]? = some (.ctor (arrInfo 0) [])) →
+      EmptyEnvOk (seedEmpties fd specs) (bindAll .leaf (fd.params.map (·.1)) vs) := by
+    intro specs
+    induction specs with
+    | nil => intro _ _ _ hm; cases hm
+    | cons s rest ih =>
+      obtain ⟨idx, cap⟩ := s
+      intro hall y c hm
+      simp only [seedEmpties] at hm
+      cases hpi : fd.params[idx]? with
+      | none =>
+        rw [hpi] at hm
+        exact ih (fun i cp h => hall i cp (List.mem_cons_of_mem _ h)) y c hm
+      | some pp =>
+        rw [hpi] at hm
+        rcases List.mem_cons.mp hm with heq | htail
+        · cases heq
+          have hmap : (fd.params.map (·.1))[idx]? = some pp.1 := by
+            rw [List.getElem?_map, hpi]; rfl
+          rw [bindAll_getElem?_distinct hdist (by simpa using hlen) hmap]
+          exact hall idx cap (List.mem_cons_self ..)
+        · exact ih (fun i cp h => hall i cp (List.mem_cons_of_mem _ h)) y c htail
+  exact hgen (ep.getD g []) hargs
+
+private theorem checkEmptyCallArgs_spec {ep : Src.NatMap (List (Nat × Nat))}
+    {envEmpty : List (Var × Nat)} {ρ : Env} {g : FunId} {as : List Arg} {vs : List Val}
+    (hchk : checkEmptyCallArgs ep envEmpty g as = true)
+    (hemp : EmptyEnvOk envEmpty ρ) (hev : evalArgs ρ as = some vs) :
+    EmptyArgsOk ep g vs := by
+  intro idx cap hmem
+  have hall := List.all_eq_true.mp hchk (idx, cap) hmem
+  dsimp only at hall
+  cases ha : as[idx]? with
+  | none => simp [ha] at hall
+  | some a =>
+    rw [ha] at hall
+    cases a with
+    | lit _ | erased => simp at hall
+    | var y =>
+      simp only [beq_iff_eq] at hall
+      have hρy : ρ.get? y = some (.ctor (arrInfo 0) []) := hemp y cap (lookupEmpty_mem hall)
+      obtain ⟨v, hvs, heva⟩ := evalArgs_getElem? hev ha
+      simp only [Arg.eval, hρy, Option.some.injEq] at heva
+      rw [hvs, heva]
+
+private theorem checkEmptyCallArgs_leaf (envEmpty : List (Var × Nat)) (g : FunId) (as : List Arg) :
+    checkEmptyCallArgs .leaf envEmpty g as = true := by
+  simp [checkEmptyCallArgs, Src.NatMap.getD, Src.NatMap.get?]
+
+mutual
+private theorem checkEmptyCalls_leaf (envEmpty : List (Var × Nat)) :
+    ∀ (c : Code), checkEmptyCalls .leaf envEmpty c = true
+  | .bind x r k => by
+    cases r with
+    | prim op as =>
+      cases op with
+      | arr aop =>
+        cases aop with
+        | empty =>
+          cases as with
+          | cons a tail =>
+            cases a with
+            | lit l =>
+              cases l with
+              | nat cap =>
+                cases tail with
+                | nil => exact checkEmptyCalls_leaf _ k
+                | cons _ _ => exact checkEmptyCalls_leaf _ k
+              | str _ => exact checkEmptyCalls_leaf _ k
+            | var _ | erased => exact checkEmptyCalls_leaf _ k
+          | nil => exact checkEmptyCalls_leaf _ k
+        | _ => exact checkEmptyCalls_leaf _ k
+      | _ => exact checkEmptyCalls_leaf _ k
+    | arg a =>
+      cases a with
+      | var _ => exact checkEmptyCalls_leaf _ k
+      | lit _ | erased => exact checkEmptyCalls_leaf _ k
+    | call g as =>
+      simp only [checkEmptyCalls, checkEmptyCallArgs_leaf, Bool.true_and]
+      exact checkEmptyCalls_leaf _ k
+    | ctor _ _ | proj _ _ _ => exact checkEmptyCalls_leaf _ k
+  | .jp _ ps _ b k => by
+    simp only [checkEmptyCalls, checkEmptyCalls_leaf _ b, checkEmptyCalls_leaf _ k, Bool.and_self]
+  | .jmp _ _ => rfl
+  | .case _ alts d => by
+    simp only [checkEmptyCalls, checkEmptyCallsAlts_leaf envEmpty alts,
+      checkEmptyCallsOpt_leaf envEmpty d, Bool.and_self]
+  | .ret _ => rfl
+  | .tcall g as => checkEmptyCallArgs_leaf envEmpty g as
+  | .trap => rfl
+termination_by c => sizeOf c
+
+private theorem checkEmptyCallsAlts_leaf (envEmpty : List (Var × Nat)) :
+    ∀ (as : List Alt), checkEmptyCallsAlts .leaf envEmpty as = true
+  | [] => rfl
+  | .mk _ b :: rest => by
+    simp only [checkEmptyCallsAlts, checkEmptyCalls_leaf envEmpty b,
+      checkEmptyCallsAlts_leaf envEmpty rest, Bool.and_self]
+termination_by as => sizeOf as
+
+private theorem checkEmptyCallsOpt_leaf (envEmpty : List (Var × Nat)) :
+    ∀ (o : Option Code), checkEmptyCallsOpt .leaf envEmpty o = true
+  | none => rfl
+  | some c => checkEmptyCalls_leaf envEmpty c
+termination_by o => sizeOf o
+end
+
+private theorem checkEmptyFunsMap_leaf :
+    ∀ (k w : Nat) (m : Src.NatMap Fun), checkEmptyFunsMap .leaf k w m = true
+  | _, _, .leaf => rfl
+  | k, w, .node v z o => by
+    simp only [checkEmptyFunsMap, checkEmptyFunsMap_leaf k (2 * w) z,
+      checkEmptyFunsMap_leaf (k + w) (2 * w) o, Bool.and_true]
+    cases v with
+    | none => rfl
+    | some fd =>
+      have hget : (Src.NatMap.leaf : Src.NatMap (List (Nat × Nat))).getD k [] = [] := rfl
+      simp only [hget, List.isEmpty_nil, Bool.true_or, Bool.true_and, checkEmptyCalls_leaf]
+
+private theorem emptyParamsValid_leaf (P : Program) : emptyParamsValid P .leaf = true := by
+  simp only [emptyParamsValid, checkEmptyFunsMap_leaf, Bool.and_true, List.all_eq_true]
+  intro e _
+  rfl
+
+private theorem checkEmptyFunsMap_get? (ep : Src.NatMap (List (Nat × Nat))) :
+    ∀ (m : Src.NatMap Fun) (k w n : Nat) {fd : Fun},
+      checkEmptyFunsMap ep k w m = true → m.get? n = some fd →
+      (ep.getD (k + w * n) [] = [] ∨
+        (allDistinct (fd.params.map (·.1)) = true ∧
+          ∀ p ∈ ep.getD (k + w * n) [], p.1 < fd.params.length)) ∧
+      checkEmptyCalls ep (seedEmpties fd (ep.getD (k + w * n) [])) fd.body = true
+  | .leaf, _, _, _, _, _, hget => by simp [Src.NatMap.get?] at hget
+  | .node v z o, k, w, n, fd, hchk, hget => by
+    simp only [checkEmptyFunsMap, Bool.and_eq_true] at hchk
+    obtain ⟨⟨hv, hz⟩, ho⟩ := hchk
+    cases n with
+    | zero =>
+      simp only [Src.NatMap.get?, beq_self_eq_true, ↓reduceIte] at hget
+      simp only [Nat.mul_zero, Nat.add_zero]
+      rw [hget] at hv
+      simp only [Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff, List.all_eq_true,
+        decide_eq_true_eq] at hv
+      exact hv
+    | succ n' =>
+      have hne0 : (n' + 1 == 0) = false := by simp
+      simp only [Src.NatMap.get?, hne0, Bool.false_eq_true, ↓reduceIte] at hget
+      by_cases hmod : (n' + 1) % 2 = 0
+      · have hmodb : ((n' + 1) % 2 == 0) = true := beq_iff_eq.mpr hmod
+        simp only [hmodb, ↓reduceIte] at hget
+        have hdiv : 2 * ((n' + 1) / 2) = n' + 1 := by omega
+        have heq : k + 2 * w * ((n' + 1) / 2) = k + w * (n' + 1) := by
+          rw [Nat.mul_assoc, Nat.mul_comm w, ← Nat.mul_assoc, hdiv, Nat.mul_comm]
+        have := checkEmptyFunsMap_get? ep z k (2 * w) ((n' + 1) / 2) hz hget
+        rwa [heq] at this
+      · have hmodb : ((n' + 1) % 2 == 0) = false := beq_false_of_ne hmod
+        simp only [hmodb, Bool.false_eq_true, ↓reduceIte] at hget
+        have hdiv : 2 * ((n' + 1) / 2) + 1 = n' + 1 := by omega
+        have heq : k + w + 2 * w * ((n' + 1) / 2) = k + w * (n' + 1) := by
+          calc k + w + 2 * w * ((n' + 1) / 2)
+              = k + (w * (2 * ((n' + 1) / 2)) + w * 1) := by
+                  rw [Nat.mul_one, Nat.mul_assoc 2, Nat.mul_comm 2, Nat.mul_assoc w,
+                    Nat.mul_comm ((n' + 1) / 2) 2]; omega
+            _ = k + w * (2 * ((n' + 1) / 2) + 1) := by rw [← Nat.mul_add]
+            _ = k + w * (n' + 1) := by rw [hdiv]
+        have := checkEmptyFunsMap_get? ep o (k + w) (2 * w) ((n' + 1) / 2) ho hget
+        rwa [heq] at this
+
+private structure SplitJRel (ep : Src.NatMap (List (Nat × Nat))) (B : Nat) (e₁ e₂ : JEntry) : Prop where
   id_eq : e₁.id = e₂.id
   charged_eq : e₁.charged = e₂.charged
   params_eq : e₁.params = e₂.params
@@ -4009,12 +4247,14 @@ private structure SplitJRel (B : Nat) (e₁ e₂ : JEntry) : Prop where
   env_ag : ∀ v < B, e₁.env.get? v = e₂.env.get? v
   body_rel : ∃ empties nv, B ≤ nv ∧ EmptyEnvOk empties e₁.env ∧
     (splitEmptyCode (empties.filter fun e => !e₁.params.contains e.1) nv e₁.body).1 = e₂.body
+  check_ok : ∃ envEmpty, EmptyEnvOk envEmpty e₁.env ∧
+    checkEmptyCalls ep (envEmpty.filter fun e => !e₁.params.contains e.1) e₁.body = true
 
-private theorem splitJRel_lookup {B : Nat} (jid : JoinId) :
-    ∀ {J₁ J₂ : List JEntry}, Forall2 (SplitJRel B) J₁ J₂ →
+private theorem splitJRel_lookup {ep : Src.NatMap (List (Nat × Nat))} {B : Nat} (jid : JoinId) :
+    ∀ {J₁ J₂ : List JEntry}, Forall2 (SplitJRel ep B) J₁ J₂ →
       match lookupJ jid J₁, lookupJ jid J₂ with
       | none, none => True
-      | some (e₁, r₁), some (e₂, r₂) => SplitJRel B e₁ e₂ ∧ Forall2 (SplitJRel B) r₁ r₂
+      | some (e₁, r₁), some (e₂, r₂) => SplitJRel ep B e₁ e₂ ∧ Forall2 (SplitJRel ep B) r₁ r₂
       | _, _ => False
   | [], [], .nil => trivial
   | e₁ :: r₁, e₂ :: r₂, .cons he hr => by
@@ -4023,13 +4263,14 @@ private theorem splitJRel_lookup {B : Nat} (jid : JoinId) :
     · simp only [h, ↓reduceIte]; exact ⟨he, hr⟩
     · simp only [h, ↓reduceIte]; exact splitJRel_lookup jid hr
 
-private theorem splitJRel_after {B : Nat} {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry}
-    (he : SplitJRel B e₁ e₂) (hr : Forall2 (SplitJRel B) r₁ r₂) :
-    Forall2 (SplitJRel B) (e₁.after r₁) (e₂.after r₂) := by
+private theorem splitJRel_after {ep : Src.NatMap (List (Nat × Nat))} {B : Nat}
+    {e₁ e₂ : JEntry} {r₁ r₂ : List JEntry}
+    (he : SplitJRel ep B e₁ e₂) (hr : Forall2 (SplitJRel ep B) r₁ r₂) :
+    Forall2 (SplitJRel ep B) (e₁.after r₁) (e₂.after r₂) := by
   unfold JEntry.after
   rw [he.isRec_eq]
   cases e₂.isRec with
-  | true => exact .cons ⟨he.id_eq, rfl, he.params_eq, rfl, he.max_lt, he.params_lt, he.env_ag, he.body_rel⟩ hr
+  | true => exact .cons ⟨he.id_eq, rfl, he.params_eq, rfl, he.max_lt, he.params_lt, he.env_ag, he.body_rel, he.check_ok⟩ hr
   | false => exact hr
 
 private theorem bindAll_agree_lt {B : Nat} :
@@ -4238,54 +4479,62 @@ private theorem eval_agree_free (R : Program) :
     exact eval_agree_free_step R (k0 + 1) (fun k' hk => by cases hk; exact ih)
       (c.size + jweight J₁) c ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hag hJ
 
-private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
-    (hCallId : ∀ g vs, Result.Refines Eq (evalCall P k g vs) (evalCall (splitEmptyProg P) k g vs))
-    (hSmall : ∀ k', k' + 1 = k → ∀ empties nv ρ₁ ρ₂ J₁ J₂ code,
-      B ≤ nv → maxCodeVar code < B → EmptyEnvOk empties ρ₁ →
+private theorem eval_splitEmpty_step (ep : Src.NatMap (List (Nat × Nat)))
+    (P : Program) (B : Nat) (k : Nat)
+    (hCallId : ∀ g vs, EmptyArgsOk ep g vs →
+      Result.Refines Eq (evalCall P k g vs) (evalCall (splitEmptyProgWith ep P) k g vs))
+    (hSmall : ∀ k', k' + 1 = k → ∀ empties envEmpty nv ρ₁ ρ₂ J₁ J₂ code,
+      B ≤ nv → maxCodeVar code < B → EmptyEnvOk empties ρ₁ → EmptyEnvOk envEmpty ρ₁ →
+      checkEmptyCalls ep envEmpty code = true →
       (∀ v < B, ρ₁.get? v = ρ₂.get? v) →
-      Forall2 (SplitJRel B) J₁ J₂ →
+      Forall2 (SplitJRel ep B) J₁ J₂ →
       Result.Refines Eq (eval P k' ρ₁ J₁ code)
-        (eval (splitEmptyProg P) k' ρ₂ J₂ (splitEmptyCode empties nv code).1)) :
-    ∀ m (code : Code) empties nv ρ₁ ρ₂ J₁ J₂,
+        (eval (splitEmptyProgWith ep P) k' ρ₂ J₂ (splitEmptyCode empties nv code).1)) :
+    ∀ m (code : Code) empties envEmpty nv ρ₁ ρ₂ J₁ J₂,
       code.size + jweight J₁ ≤ m →
-      B ≤ nv → maxCodeVar code < B → EmptyEnvOk empties ρ₁ →
+      B ≤ nv → maxCodeVar code < B → EmptyEnvOk empties ρ₁ → EmptyEnvOk envEmpty ρ₁ →
+      checkEmptyCalls ep envEmpty code = true →
       (∀ v < B, ρ₁.get? v = ρ₂.get? v) →
-      Forall2 (SplitJRel B) J₁ J₂ →
+      Forall2 (SplitJRel ep B) J₁ J₂ →
       Result.Refines Eq (eval P k ρ₁ J₁ code)
-        (eval (splitEmptyProg P) k ρ₂ J₂ (splitEmptyCode empties nv code).1) := by
-  let R := splitEmptyProg P
+        (eval (splitEmptyProgWith ep P) k ρ₂ J₂ (splitEmptyCode empties nv code).1) := by
+  let R := splitEmptyProgWith ep P
   intro m; induction m with
-  | zero => intro code _ _ _ _ _ _ hm; have := code.size_pos; omega
+  | zero => intro code _ _ _ _ _ _ _ hm; have := code.size_pos; omega
   | succ m ih =>
-    intro code empties nv ρ₁ ρ₂ J₁ J₂ hm hB hmax hemp hag hJ
+    intro code empties envEmpty nv ρ₁ ρ₂ J₁ J₂ hm hB hmax hemp hempE hchk hag hJ
     cases code with
     | bind x r rest =>
       have hmaxR : maxRhsVar r < B := by simp [maxCodeVar] at hmax; omega
       have hmaxK : maxCodeVar rest < B := by simp [maxCodeVar] at hmax; omega
       have hGeneric : ∀ (r' : Rhs) (binds : List (Var × Nat)) (nv1 : Nat),
           splitRhs empties nv r = (r', binds, nv1) →
+          (∀ v, evalRhs P ρ₁ r = .ok v → ∃ envE', EmptyEnvOk envE' (ρ₁.insert x v) ∧ checkEmptyCalls ep envE' rest = true) →
+          (∀ g as, r = .call g as → checkEmptyCallArgs ep envEmpty g as = true ∧ checkEmptyCalls ep (envEmpty.filter (·.1 != x)) rest = true) →
           Result.Refines Eq (eval P k ρ₁ J₁ (.bind x r rest))
             (eval R k ρ₂ J₂ (wrapEmpties binds (.bind x r' (splitEmptyCode (empties.filter (·.1 != x)) nv1 rest).1))) := by
-        intro r' binds nv1 hsr
+        intro r' binds nv1 hsr hNext hCallChk
         rw [eval_wrapEmpties]
-        obtain ⟨hle1, hge1, hrEq⟩ := splitRhs_spec P hemp hag hB hmaxR hsr
+        obtain ⟨hle1, hge1, hrEq⟩ := splitRhs_spec ep P hemp hag hB hmaxR hsr
         have hagB : ∀ v < B, ρ₁.get? v = (bindEmpties ρ₂ binds).get? v := fun v hv => by
           rw [bindEmpties_get?_lt (fun p hp => Nat.le_trans hB (hge1 p hp)) v hv]; exact hag v hv
         cases r with
         | call g as =>
+          obtain ⟨hca, hckR⟩ := hCallChk g as rfl
           simp only [splitRhs] at hsr
           generalize hsa : splitArgs empties nv as = p at hsr
           obtain ⟨as', bds', nv1'⟩ := p; simp at hsr; obtain ⟨rfl, rfl, rfl⟩ := hsr
           obtain ⟨_, _, hargsEq⟩ := splitArgs_spec hemp hag hB (by simpa [maxRhsVar] using hmaxR) hsa
           simp only [eval, hargsEq]
-          cases evalArgs ρ₁ as with
+          cases hevAs : evalArgs ρ₁ as with
           | none => exact .stuck
           | some vs =>
-            apply refines_match (hCallId g vs)
+            have hArgsOk : EmptyArgsOk ep g vs := checkEmptyCallArgs_spec hca hempE hevAs
+            apply refines_match (hCallId g vs hArgsOk)
             intro v _ _
-            exact ih rest (empties.filter (·.1 != x)) nv1' (ρ₁.insert x v)
-              ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
-              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v)
+            exact ih rest (empties.filter (·.1 != x)) (envEmpty.filter (·.1 != x)) nv1'
+              (ρ₁.insert x v) ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
+              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v) (emptyEnvOk_filter hempE x v) hckR
               (fun z hz => by
                 by_cases hzx : z = x
                 · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
@@ -4296,11 +4545,12 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
           obtain ⟨as', bds', nv1'⟩ := p; simp at hsr; obtain ⟨rfl, rfl, rfl⟩ := hsr
           simp only [eval]
           rw [hrEq]
-          cases evalRhs P ρ₁ (.arg a) with
+          cases hev : evalRhs P ρ₁ (.arg a) with
           | ok v =>
-            exact ih rest (empties.filter (·.1 != x)) nv1' (ρ₁.insert x v)
+            obtain ⟨envE', hempE', hckR⟩ := hNext v hev
+            exact ih rest (empties.filter (·.1 != x)) envE' nv1' (ρ₁.insert x v)
               ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
-              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v)
+              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v) hempE' hckR
               (fun z hz => by
                 by_cases hzx : z = x
                 · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
@@ -4315,11 +4565,12 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
           obtain ⟨as', bds', nv1'⟩ := p; simp at hsr; obtain ⟨rfl, rfl, rfl⟩ := hsr
           simp only [eval]
           rw [hrEq]
-          cases evalRhs P ρ₁ (.ctor c as) with
+          cases hev : evalRhs P ρ₁ (.ctor c as) with
           | ok v =>
-            exact ih rest (empties.filter (·.1 != x)) nv1' (ρ₁.insert x v)
+            obtain ⟨envE', hempE', hckR⟩ := hNext v hev
+            exact ih rest (empties.filter (·.1 != x)) envE' nv1' (ρ₁.insert x v)
               ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
-              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v)
+              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v) hempE' hckR
               (fun z hz => by
                 by_cases hzx : z = x
                 · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
@@ -4333,11 +4584,12 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
           obtain ⟨rfl, rfl, rfl⟩ := hsr
           simp only [eval]
           rw [hrEq]
-          cases evalRhs P ρ₁ (.proj y ck i) with
+          cases hev : evalRhs P ρ₁ (.proj y ck i) with
           | ok v =>
-            exact ih rest (empties.filter (·.1 != x)) nv (ρ₁.insert x v)
+            obtain ⟨envE', hempE', hckR⟩ := hNext v hev
+            exact ih rest (empties.filter (·.1 != x)) envE' nv (ρ₁.insert x v)
               ((bindEmpties ρ₂ []).insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
-              hB hmaxK (emptyEnvOk_filter hemp x v)
+              hB hmaxK (emptyEnvOk_filter hemp x v) hempE' hckR
               (fun z hz => by
                 by_cases hzx : z = x
                 · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
@@ -4352,11 +4604,12 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
           obtain ⟨as', bds', nv1'⟩ := p; simp at hsr; obtain ⟨rfl, rfl, rfl⟩ := hsr
           simp only [eval]
           rw [hrEq]
-          cases evalRhs P ρ₁ (.prim op as) with
+          cases hev : evalRhs P ρ₁ (.prim op as) with
           | ok v =>
-            exact ih rest (empties.filter (·.1 != x)) nv1' (ρ₁.insert x v)
+            obtain ⟨envE', hempE', hckR⟩ := hNext v hev
+            exact ih rest (empties.filter (·.1 != x)) envE' nv1' (ρ₁.insert x v)
               ((bindEmpties ρ₂ bds').insert x v) J₁ J₂ (by simp [Code.size] at hm; omega)
-              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v)
+              (Nat.le_trans hB hle1) hmaxK (emptyEnvOk_filter hemp x v) hempE' hckR
               (fun z hz => by
                 by_cases hzx : z = x
                 · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
@@ -4380,6 +4633,13 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
                 | nat cap =>
                   cases tail with
                   | nil =>
+                    simp only [checkEmptyCalls] at hchk
+                    have hempE' : EmptyEnvOk ((x, cap) :: envEmpty.filter (·.1 != x))
+                        (ρ₁.insert x (.ctor (arrInfo 0) [])) := by
+                      intro y c' hmem
+                      rcases List.mem_cons.mp hmem with heq | htail
+                      · cases heq; exact nm_get?_insert_self _ _ _
+                      · exact emptyEnvOk_filter hempE x (.ctor (arrInfo 0) []) y c' htail
                     simp only [splitEmptyCode]
                     by_cases hcnt : countUsesCode x rest ≥ 2
                     · simp only [hcnt, ↓reduceIte]
@@ -4393,10 +4653,10 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
                       · simp only [hfree, ↓reduceIte]
                         simp only [Bool.not_eq_true'] at hfree
                         simp only [eval, evalRhs_arrEmpty_lit]
-                        -- Need `eval R k ρ₂ J₂ k' = eval R k (ρ₂.insert x v) J₂ k'` since `freeInCode x k' = false`!
-                        have hdrop := ih rest ((x, cap) :: empties.filter (·.1 != x)) nv
+                        have hdrop := ih rest ((x, cap) :: empties.filter (·.1 != x))
+                          ((x, cap) :: envEmpty.filter (·.1 != x)) nv
                           (ρ₁.insert x (.ctor (arrInfo 0) [])) (ρ₂.insert x (.ctor (arrInfo 0) [])) J₁ J₂
-                          (by simp [Code.size] at hm; omega) hB hmaxK hemp'
+                          (by simp [Code.size] at hm; omega) hB hmaxK hemp' hempE' hchk
                           (fun z hz => by
                             by_cases hzx : z = x
                             · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
@@ -4408,30 +4668,65 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
                         exact hdrop
                       · simp only [hfree, Bool.false_eq_true, ↓reduceIte]
                         simp only [eval, evalRhs_arrEmpty_lit]
-                        exact ih rest ((x, cap) :: empties.filter (·.1 != x)) nv
+                        exact ih rest ((x, cap) :: empties.filter (·.1 != x))
+                          ((x, cap) :: envEmpty.filter (·.1 != x)) nv
                           (ρ₁.insert x (.ctor (arrInfo 0) [])) (ρ₂.insert x (.ctor (arrInfo 0) [])) J₁ J₂
-                          (by simp [Code.size] at hm; omega) hB hmaxK hemp'
+                          (by simp [Code.size] at hm; omega) hB hmaxK hemp' hempE' hchk
                           (fun z hz => by
                             by_cases hzx : z = x
                             · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
                             · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hag z hz) hJ
                     · simp only [hcnt, ↓reduceIte]
                       simp only [eval, evalRhs_arrEmpty_lit]
-                      exact ih rest (empties.filter (·.1 != x)) nv
+                      exact ih rest (empties.filter (·.1 != x))
+                        ((x, cap) :: envEmpty.filter (·.1 != x)) nv
                         (ρ₁.insert x (.ctor (arrInfo 0) [])) (ρ₂.insert x (.ctor (arrInfo 0) [])) J₁ J₂
                         (by simp [Code.size] at hm; omega) hB hmaxK
-                        (emptyEnvOk_filter hemp x (.ctor (arrInfo 0) []))
+                        (emptyEnvOk_filter hemp x (.ctor (arrInfo 0) [])) hempE' hchk
                         (fun z hz => by
                           by_cases hzx : z = x
                           · subst hzx; rw [nm_get?_insert_self, nm_get?_insert_self]
                           · rw [nm_get?_insert_ne hzx, nm_get?_insert_ne hzx]; exact hag z hz) hJ
-                  | cons _ _ => exact hGeneric _ _ _ rfl
-                | str _ => exact hGeneric _ _ _ rfl
-              | var _ | erased => exact hGeneric _ _ _ rfl
-            | nil => exact hGeneric _ _ _ rfl
-          | _ => exact hGeneric _ _ _ rfl
-        | _ => exact hGeneric _ _ _ rfl
-      | arg _ | ctor _ _ | proj _ _ _ | call _ _ => exact hGeneric _ _ _ rfl
+                  | cons _ _ =>
+                    exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk⟩) (fun _ _ h => nomatch h)
+                | str _ =>
+                  exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk⟩) (fun _ _ h => nomatch h)
+              | var _ | erased =>
+                exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk⟩) (fun _ _ h => nomatch h)
+            | nil =>
+              exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk⟩) (fun _ _ h => nomatch h)
+          | _ =>
+            exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk⟩) (fun _ _ h => nomatch h)
+        | _ =>
+          exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk⟩) (fun _ _ h => nomatch h)
+      | arg a =>
+        cases a with
+        | var y =>
+          simp only [checkEmptyCalls] at hchk
+          exact hGeneric _ _ _ rfl (fun v hev => by
+            cases hlu : lookupEmpty y envEmpty with
+            | none =>
+              rw [hlu] at hchk
+              exact ⟨envEmpty.filter (·.1 != x), emptyEnvOk_filter hempE x v, hchk⟩
+            | some cap =>
+              rw [hlu] at hchk
+              have hρy : ρ₁.get? y = some (.ctor (arrInfo 0) []) := hempE y cap (lookupEmpty_mem hlu)
+              simp only [evalRhs, Arg.eval, hρy, Result.ofOption, Result.ok.injEq] at hev
+              subst hev
+              refine ⟨(x, cap) :: envEmpty.filter (·.1 != x), ?_, hchk⟩
+              intro z c' hmem
+              rcases List.mem_cons.mp hmem with heq | htail
+              · cases heq; exact nm_get?_insert_self _ _ _
+              · exact emptyEnvOk_filter hempE x (.ctor (arrInfo 0) []) z c' htail)
+            (fun _ _ h => nomatch h)
+        | lit _ | erased =>
+          exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk⟩) (fun _ _ h => nomatch h)
+      | call g as =>
+        simp only [checkEmptyCalls, Bool.and_eq_true] at hchk
+        exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk.2⟩)
+          (fun g' as' h => by cases h; exact hchk)
+      | ctor _ _ | proj _ _ _ =>
+        exact hGeneric _ _ _ rfl (fun v _ => ⟨_, emptyEnvOk_filter hempE x v, hchk⟩) (fun _ _ h => nomatch h)
     | jp jid ps rec b rest =>
       have hmaxB : maxCodeVar b < B := by simp only [maxCodeVar, Nat.max_lt] at hmax; exact hmax.2.1
       have hmaxK : maxCodeVar rest < B := by simp only [maxCodeVar, Nat.max_lt] at hmax; exact hmax.2.2
@@ -4440,15 +4735,16 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
         have h1 : p ≤ ps.foldl max 0 := foldl_max_mem hp
         have h2 : ps.foldl max 0 < B := by simp only [maxCodeVar, Nat.max_lt] at hmax; exact hmax.1
         exact Nat.lt_of_le_of_lt h1 h2
+      simp only [checkEmptyCalls, Bool.and_eq_true] at hchk
       simp only [splitEmptyCode, eval]
-      have hje : SplitJRel B
+      have hje : SplitJRel ep B
           { id := jid, charged := false, env := ρ₁, params := ps, body := b, isRec := rec }
           { id := jid, charged := false, env := ρ₂, params := ps,
             body := (splitEmptyCode (empties.filter fun e => !ps.contains e.1) nv b).1, isRec := rec } :=
-        ⟨rfl, rfl, rfl, rfl, hmaxB, hpsLt, hag, ⟨empties, nv, hB, hemp, rfl⟩⟩
-      exact ih rest empties (splitEmptyCode (empties.filter fun e => !ps.contains e.1) nv b).2 ρ₁ ρ₂ _ _
+        ⟨rfl, rfl, rfl, rfl, hmaxB, hpsLt, hag, ⟨empties, nv, hB, hemp, rfl⟩, ⟨envEmpty, hempE, hchk.1⟩⟩
+      exact ih rest empties envEmpty (splitEmptyCode (empties.filter fun e => !ps.contains e.1) nv b).2 ρ₁ ρ₂ _ _
         (by simp [Code.size, jweight, JEntry.weight] at hm ⊢; omega)
-        (Nat.le_trans hB (splitEmptyCode_nv_le _ nv b)) hmaxK hemp hag (.cons hje hJ)
+        (Nat.le_trans hB (splitEmptyCode_nv_le _ nv b)) hmaxK hemp hempE hchk.2 hag (.cons hje hJ)
     | jmp jid as =>
       have hmaxA : maxArgsVar as < B := by simpa [maxCodeVar] using hmax
       simp only [splitEmptyCode]
@@ -4481,8 +4777,10 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
             by_cases hlen : vs.length = e₂.params.length
             · simp only [hlen, ↓reduceIte]
               obtain ⟨empJ, nvJ, hBJ, hempJ, hbodyEq⟩ := hje.body_rel
+              obtain ⟨envEJ, hempEJ, hchkJ⟩ := hje.check_ok
               rw [← hbodyEq]
               have hemp' := emptyEnvOk_filter_bindAll (ps := e₁.params) (vs := vs) hempJ
+              have hempE' := emptyEnvOk_filter_bindAll (ps := e₁.params) (vs := vs) hempEJ
               have hag' := bindAll_agree_lt (ps := e₁.params) (vs := vs) hje.env_ag
               cases hch : e₂.charged with
               | true =>
@@ -4490,22 +4788,23 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
                 | zero => exact .timeout
                 | succ k0 =>
                   rw [← hje.params_eq]
-                  exact hSmall k0 rfl _ nvJ (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
-                    (e₁.after r₁) (e₂.after r₂) e₁.body hBJ hje.max_lt hemp' hag'
+                  exact hSmall k0 rfl _ _ nvJ (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                    (e₁.after r₁) (e₂.after r₂) e₁.body hBJ hje.max_lt hemp' hempE' hchkJ hag'
                     (splitJRel_after hje hr)
               | false =>
                 have hch1 : e₁.charged = false := hje.charged_eq.trans hch
                 have hw := lookupJ_weight jid hl1
                 have hwa : jweight (e₁.after r₁) = jweight r₁ := e₁.jweight_after r₁
                 rw [← hje.params_eq]
-                exact ih e₁.body _ nvJ (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
+                exact ih e₁.body _ _ nvJ (bindAll e₁.env e₁.params vs) (bindAll e₂.env e₁.params vs)
                   (e₁.after r₁) (e₂.after r₂)
                   (by simp [Code.size, JEntry.weight, hch1] at hm hw ⊢; omega)
-                  hBJ hje.max_lt hemp' hag' (splitJRel_after hje hr)
+                  hBJ hje.max_lt hemp' hempE' hchkJ hag' (splitJRel_after hje hr)
             · simp only [hlen, ↓reduceIte]; exact .stuck
     | case s alts d =>
       have hsB : s < B := by simp only [maxCodeVar, Nat.max_lt] at hmax; exact hmax.1
-      simp only [splitEmptyCode, eval, splitEmptyProg_known, hag s hsB]
+      simp only [checkEmptyCalls, Bool.and_eq_true] at hchk
+      simp only [splitEmptyCode, eval, splitEmptyProgWith_known, hag s hsB]
       cases ρ₂.get? s with
       | none => exact .stuck
       | some v =>
@@ -4517,38 +4816,41 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
           dsimp only
           have hA : ∀ (as' : List Alt) (nv0 : Nat), B ≤ nv0 →
               maxAltsVar as' < B → maxOptVar d < B →
+              checkEmptyCallsAlts ep envEmpty as' = true →
+              checkEmptyCallsOpt ep envEmpty d = true →
               Code.altsSize as' + Code.optSize d + jweight J₁ ≤ m →
               Result.Refines Eq (evalAlts P k ρ₁ J₁ key as' d)
                 (evalAlts R k ρ₂ J₂ key (splitEmptyAlts empties nv0 as').1
                   (splitEmptyOpt empties (splitEmptyAlts empties nv0 as').2 d).1) := by
             intro as'; induction as' with
             | nil =>
-              intro nv0 hB0 _ hmaxD hsz
+              intro nv0 hB0 _ hmaxD _ hchkD hsz
               simp only [splitEmptyAlts]
               cases d with
               | none => simp only [splitEmptyOpt, evalAlts]; exact .stuck
               | some dc =>
                 simp only [splitEmptyOpt, evalAlts]
-                exact ih dc empties nv0 ρ₁ ρ₂ J₁ J₂ (by simp [Code.optSize] at hsz; omega)
-                  hB0 (by simpa [maxOptVar] using hmaxD) hemp hag hJ
+                exact ih dc empties envEmpty nv0 ρ₁ ρ₂ J₁ J₂ (by simp [Code.optSize] at hsz; omega)
+                  hB0 (by simpa [maxOptVar] using hmaxD) hemp hempE hchkD hag hJ
             | cons alt rA ihA =>
               cases alt with
               | mk ak ab =>
-                intro nv0 hB0 hmaxA hmaxD hsz
+                intro nv0 hB0 hmaxA hmaxD hchkA hchkD hsz
                 have hmaxAb : maxCodeVar ab < B := by simp [maxAltsVar] at hmaxA; omega
                 have hmaxRa : maxAltsVar rA < B := by simp [maxAltsVar] at hmaxA; omega
+                simp only [checkEmptyCallsAlts, Bool.and_eq_true] at hchkA
                 simp only [splitEmptyAlts, evalAlts]
                 by_cases hkeq : ak = key
                 · simp only [hkeq, ↓reduceIte]
-                  exact ih ab empties nv0 ρ₁ ρ₂ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)
-                    hB0 hmaxAb hemp hag hJ
+                  exact ih ab empties envEmpty nv0 ρ₁ ρ₂ J₁ J₂ (by simp [Code.altsSize] at hsz; omega)
+                    hB0 hmaxAb hemp hempE hchkA.1 hag hJ
                 · simp only [hkeq, ↓reduceIte]
                   exact ihA (splitEmptyCode empties nv0 ab).2
                     (Nat.le_trans hB0 (splitEmptyCode_nv_le empties nv0 ab)) hmaxRa hmaxD
-                    (by simp [Code.altsSize] at hsz; omega)
+                    hchkA.2 hchkD (by simp [Code.altsSize] at hsz; omega)
           have hmaxAlts : maxAltsVar alts < B := by simp [maxCodeVar] at hmax; omega
           have hmaxD : maxOptVar d < B := by simp [maxCodeVar] at hmax; omega
-          exact hA alts nv hB hmaxAlts hmaxD (by simp [Code.size] at hm; omega)
+          exact hA alts nv hB hmaxAlts hmaxD hchk.1 hchk.2 (by simp [Code.size] at hm; omega)
     | ret a =>
       have hmaxA : maxArgVar a < B := by simpa [maxCodeVar] using hmax
       simp only [splitEmptyCode]
@@ -4561,75 +4863,107 @@ private theorem eval_splitEmpty_step (P : Program) (B : Nat) (k : Nat)
       exact Result.Refines.refl (fun _ => rfl)
     | tcall g as =>
       have hmaxA : maxArgsVar as < B := by simpa [maxCodeVar] using hmax
+      simp only [checkEmptyCalls] at hchk
       simp only [splitEmptyCode]
       generalize hsa : splitArgs empties nv as = p
       obtain ⟨as', binds, nv1⟩ := p
       rw [eval_wrapEmpties]
       obtain ⟨_, _, hargsEq⟩ := splitArgs_spec hemp hag hB hmaxA hsa
       simp only [eval, hargsEq]
-      cases evalArgs ρ₁ as with
+      cases hevAs : evalArgs ρ₁ as with
       | none => exact .stuck
-      | some vs => exact hCallId g vs
+      | some vs => exact hCallId g vs (checkEmptyCallArgs_spec hchk hempE hevAs)
     | trap => simp only [splitEmptyCode, eval]; exact .trap
 
-private theorem splitEmptyProg_ind (P : Program) :
+private theorem splitEmptyProgWith_ind (ep : Src.NatMap (List (Nat × Nat))) (P : Program)
+    (hvalid : emptyParamsValid P ep = true) :
     ∀ k : Nat,
-      (∀ g vs, Result.Refines Eq (evalCall P k g vs) (evalCall (splitEmptyProg P) k g vs)) ∧
-      (∀ B empties nv ρ₁ ρ₂ J₁ J₂ c,
-        B ≤ nv → maxCodeVar c < B → EmptyEnvOk empties ρ₁ →
+      (∀ g vs, EmptyArgsOk ep g vs →
+        Result.Refines Eq (evalCall P k g vs) (evalCall (splitEmptyProgWith ep P) k g vs)) ∧
+      (∀ B empties envEmpty nv ρ₁ ρ₂ J₁ J₂ c,
+        B ≤ nv → maxCodeVar c < B → EmptyEnvOk empties ρ₁ → EmptyEnvOk envEmpty ρ₁ →
+        checkEmptyCalls ep envEmpty c = true →
         (∀ v < B, ρ₁.get? v = ρ₂.get? v) →
-        Forall2 (SplitJRel B) J₁ J₂ →
+        Forall2 (SplitJRel ep B) J₁ J₂ →
         Result.Refines Eq (eval P k ρ₁ J₁ c)
-          (eval (splitEmptyProg P) k ρ₂ J₂ (splitEmptyCode empties nv c).1)) := by
+          (eval (splitEmptyProgWith ep P) k ρ₂ J₂ (splitEmptyCode empties nv c).1)) := by
+  have hFuns : checkEmptyFunsMap ep 0 1 P.funs = true :=
+    (Bool.and_eq_true .. |>.mp hvalid).2
   intro k; induction k with
   | zero =>
-    have hCall0 : ∀ g vs, Result.Refines Eq (evalCall P 0 g vs) (evalCall (splitEmptyProg P) 0 g vs) := by
-      intro g vs; simp only [evalCall, splitEmptyProg_fun?]
+    have hCall0 : ∀ g vs, EmptyArgsOk ep g vs →
+        Result.Refines Eq (evalCall P 0 g vs) (evalCall (splitEmptyProgWith ep P) 0 g vs) := by
+      intro g vs _; simp only [evalCall, splitEmptyProgWith_fun?]
       cases hfd : P.fun? g with
       | none => exact .stuck
       | some fd =>
-        simp only [Option.map_some, splitEmptyFun]
+        simp only [Option.map_some, splitEmptyFunWith]
         by_cases hlen : vs.length = fd.params.length <;> simp [hlen]
         · exact .timeout
         · exact .stuck
-    exact ⟨hCall0, fun B empties nv ρ₁ ρ₂ J₁ J₂ c hB hmax hemp hag hJ =>
-      eval_splitEmpty_step P B 0 hCall0 (fun _ h => nomatch h)
-        (c.size + jweight J₁) c empties nv ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hB hmax hemp hag hJ⟩
+    exact ⟨hCall0, fun B empties envEmpty nv ρ₁ ρ₂ J₁ J₂ c hB hmax hemp hempE hchk hag hJ =>
+      eval_splitEmpty_step ep P B 0 hCall0 (fun _ h => nomatch h)
+        (c.size + jweight J₁) c empties envEmpty nv ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hB hmax hemp hempE hchk hag hJ⟩
   | succ k0 ih =>
-    have hCallS : ∀ g vs, Result.Refines Eq (evalCall P (k0 + 1) g vs)
-        (evalCall (splitEmptyProg P) (k0 + 1) g vs) := by
-      intro g vs; simp only [evalCall, splitEmptyProg_fun?]
+    have hCallS : ∀ g vs, EmptyArgsOk ep g vs →
+        Result.Refines Eq (evalCall P (k0 + 1) g vs)
+          (evalCall (splitEmptyProgWith ep P) (k0 + 1) g vs) := by
+      intro g vs hArgsOk; simp only [evalCall, splitEmptyProgWith_fun?]
       cases hfd : P.fun? g with
       | none => exact .stuck
       | some fd =>
-        simp only [Option.map_some, splitEmptyFun]
+        simp only [Option.map_some, splitEmptyFunWith]
         by_cases hlen : vs.length = fd.params.length
         · simp only [hlen, ↓reduceIte]
-          exact ih.2 (freshBase fd) [] (freshBase fd) _ _ [] [] fd.body (Nat.le_refl _)
-            (freshBase_gt_body fd) (fun _ _ h => nomatch h) (fun _ _ => rfl) .nil
+          have hfSpec := checkEmptyFunsMap_get? ep P.funs 0 1 g hFuns hfd
+          simp only [Nat.one_mul, Nat.zero_add] at hfSpec
+          obtain ⟨hSpecsOk, hBodyChk⟩ := hfSpec
+          have hempInit : EmptyEnvOk (seedEmpties fd (ep.getD g []))
+              (bindAll .leaf (fd.params.map (·.1)) vs) := by
+            rcases hSpecsOk with hempty | ⟨hdist, _⟩
+            · rw [hempty]; intro _ _ hm; cases hm
+            · exact seedEmpties_envOk hdist hlen hArgsOk
+          exact ih.2 (freshBase fd) (seedEmpties fd (ep.getD g [])) (seedEmpties fd (ep.getD g []))
+            (freshBase fd) _ _ [] [] fd.body (Nat.le_refl _)
+            (freshBase_gt_body fd) hempInit hempInit hBodyChk (fun _ _ => rfl) .nil
         · simp only [hlen, ↓reduceIte]; exact .stuck
-    exact ⟨hCallS, fun B empties nv ρ₁ ρ₂ J₁ J₂ c hB hmax hemp hag hJ =>
-      eval_splitEmpty_step P B (k0 + 1) hCallS (fun k' hk => by cases hk; exact ih.2 B)
-        (c.size + jweight J₁) c empties nv ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hB hmax hemp hag hJ⟩
+    exact ⟨hCallS, fun B empties envEmpty nv ρ₁ ρ₂ J₁ J₂ c hB hmax hemp hempE hchk hag hJ =>
+      eval_splitEmpty_step ep P B (k0 + 1) hCallS (fun k' hk => by cases hk; exact ih.2 B)
+        (c.size + jweight J₁) c empties envEmpty nv ρ₁ ρ₂ J₁ J₂ (Nat.le_refl _) hB hmax hemp hempE hchk hag hJ⟩
 
-theorem splitEmptyProg_call_sim (P : Program) (f : FunId) (vs : List Val) :
-    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (splitEmptyProg P) k f vs) where
-  forward k _ := ⟨k, (splitEmptyProg_ind P k).1 f vs⟩
+theorem splitEmptyProgWith_call_sim (ep : Src.NatMap (List (Nat × Nat))) (P : Program)
+    (hvalid : emptyParamsValid P ep = true) (f : FunId) (vs : List Val)
+    (hArgsOk : EmptyArgsOk ep f vs) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (splitEmptyProgWith ep P) k f vs) where
+  forward k _ := ⟨k, (splitEmptyProgWith_ind ep P hvalid k).1 f vs hArgsOk⟩
   timeout k h := by
-    have hr := (splitEmptyProg_ind P k).1 f vs
+    have hr := (splitEmptyProgWith_ind ep P hvalid k).1 f vs hArgsOk
     change evalCall P k f vs = .timeout at h
     rw [h] at hr
     exact Result.Refines.timeout_iff.mp hr
 
 theorem splitEmptyProg_sim (P : Program) (i : Nat × List Nat) :
     Sim Eq id (firRun P i) (firRun (splitEmptyProg P) i) := by
+  let ep := if emptyParamsValid P (inferEmptyParams P) then inferEmptyParams P else .leaf
+  have hvalid : emptyParamsValid P ep = true := by
+    dsimp only [ep]
+    split
+    · assumption
+    · exact emptyParamsValid_leaf P
+  have hExpEmpty : ∀ f ∈ P.exports, ep.getD f [] = [] := by
+    have hExp := (Bool.and_eq_true .. |>.mp hvalid).1
+    intro f hf
+    exact List.isEmpty_iff.mp (List.all_eq_true.mp hExp f hf)
   obtain ⟨r, ns⟩ := i
-  show Sim Eq id (firRun P (r, ns)) (firRun (splitEmptyProg P) (r, ns))
+  show Sim Eq id (firRun P (r, ns)) (firRun (splitEmptyProgWith ep P) (r, ns))
   unfold firRun
-  rw [splitEmptyProg_exports]
-  cases P.exports[r]? with
+  rw [splitEmptyProgWith_exports]
+  cases hexp : P.exports[r]? with
   | none => exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
   | some f =>
+    have hfMem : f ∈ P.exports := List.mem_of_getElem? hexp
+    have hfEmpty : ep.getD f [] = [] := hExpEmpty f hfMem
+    have hArgsAny : ∀ vs, EmptyArgsOk ep f vs := fun _ _ _ hm => by rw [hfEmpty] at hm; cases hm
     dsimp only
     cases hfd : P.fun? f with
     | none =>
@@ -4637,18 +4971,19 @@ theorem splitEmptyProg_sim (P : Program) (i : Nat × List Nat) :
       exact { forward := fun _ _ => ⟨0, .stuck⟩, timeout := fun _ h => nomatch h }
     | some fd =>
       dsimp only
-      rw [splitEmptyProg_fun?, hfd]
-      dsimp only [Option.map_some, splitEmptyFun]
+      rw [splitEmptyProgWith_fun?, hfd]
+      dsimp only [Option.map_some, splitEmptyFunWith]
       by_cases he : ns.length = fd.params.length
       · simp only [Sem.entryRun, he, ↓reduceIte]
-        exact splitEmptyProg_call_sim P f (litArgs ns)
+        exact splitEmptyProgWith_call_sim ep P hvalid f (litArgs ns) (hArgsAny _)
       · by_cases hlt : ns.length < fd.params.length
         · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
           by_cases hn : ns = []
           · simp only [hn, ↓reduceIte]; exact Sim.okConst rfl
           · simp only [hn, ↓reduceIte]; exact Sim.laterConst rfl (fun k h => h)
         · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
-          exact Sim.bindStuck (splitEmptyProg_call_sim P f (litArgs (ns.take fd.params.length)))
+          exact Sim.bindStuck
+            (splitEmptyProgWith_call_sim ep P hvalid f (litArgs (ns.take fd.params.length)) (hArgsAny _))
             fun _ _ _ => rfl
 
 theorem run_sim (P : Program) (i : Nat × List Nat) :

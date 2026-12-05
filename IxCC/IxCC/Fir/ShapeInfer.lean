@@ -352,6 +352,7 @@ that array boxed, and with it every array it flows to (rule R2, lane W's B3). -/
 inductive FieldTag where
   | other
   | arr (k : ElemKind)
+  | arrNested (k : ElemKind)
   | data (d : Nat)
   | enum
   deriving BEq, Inhabited
@@ -522,6 +523,7 @@ def joinFields (cx : Cx) (w : W) (d ci : Nat) (as : List Arg) : W :=
 
 def fieldSigOf (s : Option Shape) : FieldTag :=
   match s with
+  | some (.arr (.arr e' _) _) => if e' == emptyElem then .other else .arrNested e'.elemKind
   | some (.arr e _) => if e == emptyElem then .other else .arr e.elemKind
   | some (.data d) => .data d
   | some (.enum _) => .enum
@@ -530,6 +532,7 @@ def fieldSigOf (s : Option Shape) : FieldTag :=
 private def hasUnresolvedDynArg (t : Tables) : List (Option Shape) → Bool
   | [] => false
   | none :: _ => true
+  | some (.arr (.arr e' _) _) :: rest => e' == emptyElem || hasUnresolvedDynArg t rest
   | some (.arr e _) :: rest => e == emptyElem || hasUnresolvedDynArg t rest
   | some (.data d) :: rest => isListData t d == some 5 || hasUnresolvedDynArg t rest
   | _ :: rest => hasUnresolvedDynArg t rest

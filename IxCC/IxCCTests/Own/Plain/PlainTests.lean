@@ -759,4 +759,242 @@ private def fuseInterleavedProg : Fir.Program := mkArrFuseProg fuseInterleavedBo
   | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
 
+/-! ## Cross-Function Constant `arrEmpty` Parameter Unsharing (`UnboxProd.splitEmptyProg`) -/
+
+-- (a) Positive control: non-exported helper receiving `arrEmpty 0` at every call site (including
+-- transitive forwarding to a second helper) materializes fresh `arrEmpty 0` at each use site
+-- and preserves exact `Fir.run` semantics.
+private def emptyParamPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 970 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .empty) [.lit (.nat 0)])
+        (.bind 2 (.call 1 [.var 0, .var 1]) (.ret (.var 2)))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 971 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.prim (.arr .push) [.var 1, .var 0])
+        (.bind 3 (.call 2 [.var 1, .var 2]) (.ret (.var 3)))
+  }
+  let f2 : Fir.Fun := {
+    key := .const 972 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.prim (.arr .push) [.var 0, .lit (.nat 7)])
+        (.bind 3 (.prim (.arr .size) [.var 2])
+          (.bind 4 (.prim (.arr .size) [.var 1])
+            (.bind 5 (.prim .natAdd [.var 3, .var 4]) (.ret (.var 5)))))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1, f2], size := 3, exports := [0],
+    ctors := listCtors, known := arrFuseKnown }
+
+#guard match (UnboxProd.splitEmptyProg emptyParamPosProg).fun? 1,
+             (UnboxProd.splitEmptyProg emptyParamPosProg).fun? 2 with
+  | some fd1, some fd2 =>
+    countArrOpCode .empty fd1.body == 2 &&
+    countArrOpCode .empty fd2.body == 1
+  | _, _ => false
+
+#guard match Fir.run emptyParamPosProg 20 0 [.lit (.nat 42)],
+             Fir.run (UnboxProd.splitEmptyProg emptyParamPosProg) 20 0 [.lit (.nat 42)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 2)
+  | _, _ => false
+
+-- (b) Negative control: mixed-capacity callers (`arrEmpty 0` vs `arrEmpty 16`) must NOT split.
+private def emptyParamMixedCapProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 973 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .empty) [.lit (.nat 0)])
+        (.bind 2 (.prim (.arr .empty) [.lit (.nat 16)])
+          (.bind 3 (.call 1 [.var 1])
+            (.bind 4 (.call 1 [.var 2])
+              (.bind 5 (.prim .natAdd [.var 3, .var 4]) (.ret (.var 5))))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 974 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .push) [.var 0, .lit (.nat 1)])
+        (.bind 2 (.prim (.arr .push) [.var 0, .lit (.nat 2)])
+          (.bind 3 (.prim (.arr .size) [.var 1])
+            (.bind 4 (.prim (.arr .size) [.var 2])
+              (.bind 5 (.prim .natAdd [.var 3, .var 4]) (.ret (.var 5))))))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := listCtors, known := arrFuseKnown }
+
+#guard match (UnboxProd.splitEmptyProg emptyParamMixedCapProg).fun? 1 with
+  | some fd1 => countArrOpCode .empty fd1.body == 0
+  | none => false
+
+#guard match Fir.run emptyParamMixedCapProg 20 0 [.lit (.nat 0)],
+             Fir.run (UnboxProd.splitEmptyProg emptyParamMixedCapProg) 20 0 [.lit (.nat 0)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 4)
+  | _, _ => false
+
+-- (c) Negative control: shadowed parameter before recursive self-call must NOT split.
+private def emptyParamShadowedProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 975 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.prim (.arr .empty) [.lit (.nat 0)])
+        (.bind 2 (.call 1 [.var 0, .var 1]) (.ret (.var 2)))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 976 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .case 0
+        [ .mk natZeroKey (.bind 3 (.prim (.arr .size) [.var 1]) (.ret (.var 3)))
+        , .mk natSuccKey
+            (.bind 4 (.proj 0 natSuccKey 0)
+              (.bind 1 (.prim (.arr .push) [.var 1, .var 0])
+                (.tcall 1 [.var 4, .var 1]))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := listCtors, known := arrFuseKnown }
+
+#guard match (UnboxProd.splitEmptyProg emptyParamShadowedProg).fun? 1 with
+  | some fd1 => countArrOpCode .empty fd1.body == 0
+  | none => false
+
+#guard match Fir.run emptyParamShadowedProg 20 0 [.lit (.nat 3)],
+             Fir.run (UnboxProd.splitEmptyProg emptyParamShadowedProg) 20 0 [.lit (.nat 3)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 3)
+  | _, _ => false
+
+/-! ## Exact-Clock Constructor Reconstruction Elision (`SpecInline.elideCtorProg`) -/
+
+private def pairKeyE : Key.CtorKey := .src 980
+private def pairInfoE : Fir.CtorInfo :=
+  { key := pairKeyE, tag := 0, nobj := 2, fieldKinds := [.shared, .shared] }
+private def elideCtors : List Lam.CtorInfo :=
+  { key := pairKeyE, tag := 0, arity := 2 } :: listCtors
+
+-- (a) Positive control: destructuring a 2-field constructor and reconstructing it with the same
+-- projected fields elides the reconstruction (0 `pairKeyE` ctors in the helper).
+private def elidePosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 981 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.call 1 [.var 2])
+          (.bind 4 (.proj 3 pairKeyE 0)
+            (.bind 5 (.proj 3 pairKeyE 1)
+              (.bind 6 (.prim .natAdd [.var 4, .var 5]) (.ret (.var 6))))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 982 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.proj 0 pairKeyE 0)
+        (.bind 2 (.proj 0 pairKeyE 1)
+          (.bind 3 (.ctor pairInfoE [.var 1, .var 2]) (.ret (.var 3))))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.elideCtorProg elidePosProg).fun? 1 with
+  | some fd1 => countCtorKeyCode pairKeyE fd1.body == 0
+  | none => false
+
+#guard match Fir.run elidePosProg 20 0 [.lit (.nat 11), .lit (.nat 31)],
+             Fir.run (SpecInline.run elidePosProg) 20 0 [.lit (.nat 11), .lit (.nat 31)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 42)
+  | _, _ => false
+
+-- (b) Negative control: shadowed field variable before reconstruction must NOT elide.
+private def elideShadowFieldProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 983 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.call 1 [.var 2])
+          (.bind 4 (.proj 3 pairKeyE 0)
+            (.bind 5 (.proj 3 pairKeyE 1)
+              (.bind 6 (.prim .natAdd [.var 4, .var 5]) (.ret (.var 6))))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 984 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.proj 0 pairKeyE 0)
+        (.bind 2 (.proj 0 pairKeyE 1)
+          (.bind 1 (.prim .natAdd [.var 1, .lit (.nat 5)])
+            (.bind 3 (.ctor pairInfoE [.var 1, .var 2]) (.ret (.var 3)))))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.elideCtorProg elideShadowFieldProg).fun? 1 with
+  | some fd1 => countCtorKeyCode pairKeyE fd1.body == 1
+  | none => false
+
+#guard match Fir.run elideShadowFieldProg 20 0 [.lit (.nat 10), .lit (.nat 20)],
+             Fir.run (SpecInline.run elideShadowFieldProg) 20 0 [.lit (.nat 10), .lit (.nat 20)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 35)
+  | _, _ => false
+
+-- (c) Negative control: parent variable shadowed AFTER reconstruction keeps sound value via `x := y`.
+private def elideShadowAfterProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 985 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.call 1 [.var 2])
+          (.bind 4 (.proj 3 pairKeyE 0)
+            (.bind 5 (.proj 3 pairKeyE 1)
+              (.bind 6 (.prim .natAdd [.var 4, .var 5]) (.ret (.var 6))))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 986 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.proj 0 pairKeyE 0)
+        (.bind 2 (.proj 0 pairKeyE 1)
+          (.bind 3 (.ctor pairInfoE [.var 1, .var 2])
+            (.bind 0 (.ctor pairInfoE [.lit (.nat 99), .lit (.nat 99)])
+              (.ret (.var 3)))))
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.elideCtorProg elideShadowAfterProg).fun? 1 with
+  | some fd1 => countCtorKeyCode pairKeyE fd1.body == 1
+  | none => false
+
+#guard match Fir.run elideShadowAfterProg 20 0 [.lit (.nat 3), .lit (.nat 4)],
+             Fir.run (SpecInline.run elideShadowAfterProg) 20 0 [.lit (.nat 3), .lit (.nat 4)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
+  | _, _ => false
+
+-- (d) Recursive `jp` control: reconstruction inside a recursive `jp` preserves exact semantics
+-- while safely clearing projected entries shadowed by `jp` parameters.
+private def elideRecJpProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 987 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .bind 1 (.ctor pairInfoE [.var 0, .lit (.nat 0)])
+        (.jp 0 [2, 3] true
+          (.bind 4 (.proj 3 pairKeyE 0)
+            (.bind 5 (.proj 3 pairKeyE 1)
+              (.case 2
+                [ .mk natZeroKey (.bind 7 (.ctor pairInfoE [.var 4, .var 5]) (.ret (.var 7)))
+                , .mk natSuccKey
+                    (.bind 8 (.proj 2 natSuccKey 0)
+                      (.bind 9 (.prim .natAdd [.var 5, .lit (.nat 1)])
+                        (.bind 10 (.ctor pairInfoE [.var 4, .var 9])
+                          (.jmp 0 [.var 8, .var 10])))) ]
+                none)))
+          (.jmp 0 [.var 0, .var 1]))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.elideCtorProg elideRecJpProg).fun? 0 with
+  | some fd0 => countCtorKeyCode pairKeyE fd0.body == 2
+  | none => false
+
+#guard match Fir.run elideRecJpProg 30 0 [.lit (.nat 4)],
+             Fir.run (SpecInline.run elideRecJpProg) 30 0 [.lit (.nat 4)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
 end IxCCTests.Own.Plain.PlainTests
