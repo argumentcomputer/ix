@@ -12,6 +12,7 @@ import IxCC.Rt.Rc.Gen.Proof.InPlace
 import IxCC.Rt.Rc.Gen.Proof.UniqueTest
 import IxCC.Rt.Rc.Gen.Proof.ReadyOperations
 import IxCC.Own.Plain.Proof.Owned.Reset
+import IxCC.Cfg.Rc.Proof.CheckN
 
 /-! # Concrete physical wrapper proofs for `reset` and `reuse` (Track A4)
 
@@ -343,15 +344,15 @@ theorem testBit_tagged_mask {mask j : Nat} (hm : mask < 2 ^ 61) (hj : j < 61) :
 
 /-! ## `consume` inversion and runtime-function lookups for `reset` and `reuse` -/
 
-theorem layout_ctor_at_index {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+theorem layout_ctor_at_indexN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {ctor : Fir.CtorInfo} (hof : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor)
     (hpos : 0 < ctor.arity) :
     ∃ row, (layoutOf P).ctors[heapCtorIndex F.ctors ctor.key]? = some row ∧
       row.tag = ctor.tag ∧ row.arity = ctor.arity := by
   have hctors : P.base.ctors = F.ctors :=
-    generate_ctors (checkProgram_parts (checkScopedProgram_parts checked).1).2
+    generate_ctors (checkScopedProgramN_generate checked)
   have hofP : Fir.CtorInfo.ofKey P.base.ctors ctor.key = some ctor := by rwa [hctors]
   obtain ⟨expected, hfind, _, harity, _⟩ := table_row hofP
   have hmem : expected ∈ (layoutOf P).ctors :=
@@ -378,6 +379,15 @@ theorem layout_ctor_at_index {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
       rfl
     obtain ⟨row, hrow, htag', harity', _⟩ := ctorIndex_binding hofP hpos hci
     exact ⟨row, by rwa [hhi], htag', harity'⟩
+
+theorem layout_ctor_at_index {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {ctor : Fir.CtorInfo} (hof : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor)
+    (hpos : 0 < ctor.arity) :
+    ∃ row, (layoutOf P).ctors[heapCtorIndex F.ctors ctor.key]? = some row ∧
+      row.tag = ctor.tag ∧ row.arity = ctor.arity :=
+  layout_ctor_at_indexN checked hof hpos
 
 theorem consume_reset_of {P : Program} {slotReg x ci mask : Nat} {uniq : Bool}
     {row : Lam.CtorInfo} (hrow : (layoutOf P).ctors[ci]? = some row)

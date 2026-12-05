@@ -9,14 +9,14 @@ open IxCC.Rt.Rc.Procs
 including its heap, source denotation, exact memory, and complete-tree
 readback interface. -/
 def ReturnedOutput (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
-    (origin : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
+    {nc : Bool} (origin : Own.Heap nc) (addresses : AddressMap) (external : Nat → Nat)
     (context base limit : Lir.Word) (regionBytes : Nat) (logical : Fir.Val)
     (output : List Lir.Word × X86.Memory) : Prop :=
   ∃ returned : Returned P pairs lp origin addresses external context base limit regionBytes logical,
     output = ([returned.word], returned.memory)
 
 variable {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-  {origin : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
+  {nc : Bool} {origin : Own.Heap nc} {addresses : AddressMap} {external : Nat → Nat}
   {context base limit : Lir.Word} {regionBytes : Nat}
   {words : List Lir.Word} {memory : X86.Memory} {initial : Lir.State}
 

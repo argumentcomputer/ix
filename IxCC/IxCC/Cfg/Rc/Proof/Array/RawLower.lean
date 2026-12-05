@@ -30,6 +30,8 @@ set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.Proof.Array
 
+variable {nc : Bool}
+
 open IxCC IxCC.Rt IxCC.Rt.Lower IxCC.Rt.Proof IxCC.Rt.Rc.Procs IxCC.Rt.Rc.Array
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Cfg.Rc.Proof.Physical.Bridge.RawW
 open IxCC.Lir (Word)
@@ -2854,7 +2856,7 @@ theorem cellShapeElemKind_of_liveArrKind {addresses : AddressMap} {mem : X86.Mem
 * Empty array `.ctor0 (Fir.arrInfo 0)` has `none` kind (polymorphic across all `ElemKind`s);
 * Non-empty live array cell `.loc l` has `some (cellShapeElemKind addresses mem l)` and its fields;
 * Non-array constructors report `(c.key, fields)` in `asCtor`. -/
-def arrRepModel (H : Own.Heap) (addresses : AddressMap) (mem : X86.Memory) :
+def arrRepModel (H : Own.Heap nc) (addresses : AddressMap) (mem : X86.Memory) :
     RawW.RepModel Own.RVal where
   asArr
     | .ctor0 c => if c == Fir.arrInfo 0 then some (none, []) else none
@@ -2963,7 +2965,7 @@ theorem ValRepOk_allBoxed_liveArrKind {H : Own.Heap}
         | atom hNo _ => rw [hAsArr] at hNo; cases hNo
       · exact absurd rfl has
 
-private theorem toFirList_mem_den {H : Own.Heap} :
+private theorem toFirList_mem_den {H : Own.Heap nc} :
     ∀ {fuel : Nat} {vs : List Own.RVal} {ws : List Fir.Val},
       fuel ≤ H.size + 1 →
       Own.toFirList H fuel vs = some ws →

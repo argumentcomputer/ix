@@ -23,6 +23,8 @@ set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.Proof.Array
 
+variable {nc : Bool}
+
 open IxCC IxCC.Cfg.Rc IxCC.Cfg.Rc.Native IxCC.Cfg.Rc.Native.Spec
 open IxCC.Cfg.Rc.Proof.Physical.Bridge
 open IxCC.Rt IxCC.Rt.Proof IxCC.Rt.Rc IxCC.Rt.Rc.Procs IxCC.Rt.Rc.Array
@@ -48,7 +50,7 @@ def ArrBodyCtorOk (tables : RTables) (body : Body) : Prop :=
   ∀ value ∈ body.fields, ArrValueCtorOk tables value
 
 /-- Heap compatibility for the certified RC array route. -/
-def ArrHeapCtorOk (tables : RTables) (heap : Heap) : Prop :=
+def ArrHeapCtorOk (tables : RTables) (heap : Heap nc) : Prop :=
   ∀ location refs mode body, heap.cell? location = some (.live refs mode body) →
     ArrBodyCtorOk tables body
 
@@ -132,10 +134,10 @@ theorem ArrFusedCtorOk.restrict {tables : RTables} {F : Nat → Prop} {env₁ en
     ArrFusedCtorOk tables F env₁ :=
   fun x v hx hnf => h x v (hsub x v hx) hnf
 
-theorem arrHeapCtorOk_empty (tables : RTables) : ArrHeapCtorOk tables {} := by
+theorem arrHeapCtorOk_empty (tables : RTables) : ArrHeapCtorOk tables ({} : Heap nc) := by
   intro l rc m b h; simp [Heap.cell?] at h
 
-theorem ArrHeapCtorOk.sameBodies {tables : RTables} {H H' : Heap}
+theorem ArrHeapCtorOk.sameBodies {tables : RTables} {H H' : Heap nc}
     (before : ArrHeapCtorOk tables H) (same : SameBodies H H') : ArrHeapCtorOk tables H' := by
   intro l rc m b cell
   have equal := same.2 l
@@ -150,12 +152,12 @@ theorem ArrHeapCtorOk.sameBodies {tables : RTables} {H H' : Heap}
       subst body
       exact before l refs mode b old
 
-theorem ArrHeapCtorOk.changeCount {tables : RTables} {H H' : Heap}
+theorem ArrHeapCtorOk.changeCount {tables : RTables} {H H' : Heap nc}
     (before : ArrHeapCtorOk tables H) {f : Nat → Option Nat} {value : RVal}
     (effect : changeCount f H value = some H') : ArrHeapCtorOk tables H' :=
   before.sameBodies (changeCount_sameBodies effect)
 
-theorem ArrHeapCtorOk.free {tables : RTables} {H : Heap}
+theorem ArrHeapCtorOk.free {tables : RTables} {H : Heap nc}
     (before : ArrHeapCtorOk tables H) {l : Nat} (bound : l < H.size) :
     ArrHeapCtorOk tables (setCell H l .dead) := by
   intro k refs mode body cell
@@ -165,7 +167,7 @@ theorem ArrHeapCtorOk.free {tables : RTables} {H : Heap}
   · rw [ite_eq_right equal] at cell
     exact before k refs mode body cell
 
-theorem ArrHeapCtorOk.alloc {tables : RTables} {H : Heap} {body : Body}
+theorem ArrHeapCtorOk.alloc {tables : RTables} {H : Heap nc} {body : Body}
     (before : ArrHeapCtorOk tables H) (compatible : ArrBodyCtorOk tables body) :
     ArrHeapCtorOk tables (H.alloc .rc body).2 := by
   intro l refs mode b cell
@@ -181,7 +183,7 @@ theorem ArrHeapCtorOk.alloc {tables : RTables} {H : Heap} {body : Body}
     rcases cell with ⟨rfl, rfl, rfl⟩
     exact compatible
 
-theorem ArrHeapCtorOk.releaseOne {tables : RTables} {H H' : Heap}
+theorem ArrHeapCtorOk.releaseOne {tables : RTables} {H H' : Heap nc}
     {value : RVal} {pending pending' : List RVal} (before : ArrHeapCtorOk tables H)
     (effect : Own.Rc.releaseOne H value pending = some (H', pending')) : ArrHeapCtorOk tables H' := by
   cases value with
@@ -213,7 +215,7 @@ theorem ArrHeapCtorOk.releaseOne {tables : RTables} {H H' : Heap}
     simp only [Own.Rc.releaseOne, Option.some.injEq, Prod.mk.injEq] at effect
     rcases effect with ⟨rfl, rfl⟩; exact before
 
-theorem ArrHeapCtorOk.dropAll {tables : RTables} (H : Heap) (pending : List RVal) {H' : Heap}
+theorem ArrHeapCtorOk.dropAll {tables : RTables} (H : Heap nc) (pending : List RVal) {H' : Heap nc}
     (before : ArrHeapCtorOk tables H) (hd : Own.Rc.dropAll H pending = some H') :
     ArrHeapCtorOk tables H' := by
   match pending with
@@ -228,7 +230,7 @@ theorem ArrHeapCtorOk.dropAll {tables : RTables} (H : Heap) (pending : List RVal
 termination_by (Own.Rc.mass H, pending.length)
 decreasing_by exact Own.Rc.releaseOne_decreases hr
 
-theorem ArrHeapCtorOk.incList {tables : RTables} {H H' : Heap} {vs : List RVal}
+theorem ArrHeapCtorOk.incList {tables : RTables} {H H' : Heap nc} {vs : List RVal}
     (before : ArrHeapCtorOk tables H) (hi : Own.Plain.incList H vs = some H') :
     ArrHeapCtorOk tables H' := by
   induction vs generalizing H with
@@ -239,7 +241,7 @@ theorem ArrHeapCtorOk.incList {tables : RTables} {H H' : Heap} {vs : List RVal}
     | none => simp [h1] at hi
     | some H₁ => rw [h1] at hi; exact ih (before.changeCount h1) hi
 
-theorem ArrHeapCtorOk.reuseCell {tables : RTables} {H H' : Heap} {l : Nat} {b : Body} {r : RVal}
+theorem ArrHeapCtorOk.reuseCell {tables : RTables} {H H' : Heap nc} {l : Nat} {b : Body} {r : RVal}
     (before : ArrHeapCtorOk tables H) (hb : ArrBodyCtorOk tables b)
     (hre : Own.Rc.reuseCell H l b = some (r, H')) : ArrHeapCtorOk tables H' := by
   unfold Own.Rc.reuseCell at hre
@@ -265,7 +267,7 @@ theorem ArrHeapCtorOk.reuseCell {tables : RTables} {H H' : Heap} {l : Nat} {b : 
             | zero => exact absurd rfl h1
             | succ _ => simp [hc] at hre
 
-theorem ArrHeapCtorOk.evalAction {tables : RTables} {ρ : Own.Env} {H H' : Heap}
+theorem ArrHeapCtorOk.evalAction {tables : RTables} {ρ : Own.Env} {H H' : Heap nc}
     {a : Own.Plain.Action} (before : ArrHeapCtorOk tables H)
     (he : Own.Plain.evalAction ρ H a = .ok H') : ArrHeapCtorOk tables H' := by
   cases a with
@@ -292,7 +294,7 @@ theorem ArrHeapCtorOk.evalAction {tables : RTables} {ρ : Own.Env} {H H' : Heap}
         simp only [hd, Sem.Result.ofOption, Sem.Result.ok.injEq] at he
         subst he; exact before.dropAll H [v] hd
 
-theorem ArrHeapCtorOk.asListAux {tables : RTables} {H : Heap} (before : ArrHeapCtorOk tables H)
+theorem ArrHeapCtorOk.asListAux {tables : RTables} {H : Heap nc} (before : ArrHeapCtorOk tables H)
     {nilC consC : Fir.CtorInfo} :
     ∀ (fuel : Nat) {v : RVal} {fs : List RVal},
       RVal.asListAux nilC consC H fuel v = some fs → ∀ u ∈ fs, ArrValueCtorOk tables u
@@ -335,7 +337,7 @@ theorem ArrHeapCtorOk.asListAux {tables : RTables} {H : Heap} (before : ArrHeapC
 
 theorem ArrHeapCtorOk.allocListStep {tables : RTables} {consC : Fir.CtorInfo}
     (hcons : CtorOk tables consC ∧ consC.fieldless = false) :
-    ∀ {xs : List RVal} {H H' : Heap} {acc r : RVal},
+    ∀ {xs : List RVal} {H H' : Heap nc} {acc r : RVal},
       ArrHeapCtorOk tables H → ArrValueCtorOk tables acc →
       (∀ u ∈ xs, ArrValueCtorOk tables u) →
       Own.Plain.allocListStep consC H acc xs = some (r, H') →
@@ -362,7 +364,7 @@ theorem ArrHeapCtorOk.allocListStep {tables : RTables} {consC : Fir.CtorInfo}
         (fun u hu => hxs u (List.mem_cons_of_mem _ hu)) h
 
 /-- Every `Own.Plain.evalArr` preserves `ArrHeapCtorOk` and returns an `ArrValueCtorOk` value. -/
-theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap}
+theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap nc}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     (hlc : ∀ nilC consC, lc = some (nilC, consC) →
       (CtorOk tables nilC ∧ nilC.fieldless = true) ∧
@@ -377,13 +379,14 @@ theorem ArrHeapCtorOk.evalArr {tables : RTables} {H H' : Heap}
     · exact hvs u (Own.Plain.mem_consumedVals hcons)
     · cases a with
       | loc l =>
+        rw [Own.RVal.asArr_loc] at has
         cases hcl : H.cell? l with
-        | none => simp [Own.RVal.asArr, hcl] at has
+        | none => simp [hcl] at has
         | some c =>
           cases c with
-          | dead => simp [Own.RVal.asArr, hcl] at has
+          | dead => simp [hcl] at has
           | live rc m bd =>
-            simp only [Own.RVal.asArr, hcl] at has
+            simp only [hcl] at has
             split at has
             · simp only [Option.some.injEq] at has; subst has
               exact (before l rc m bd hcl).2 u hu
@@ -1871,20 +1874,20 @@ theorem arr_inlined_eval_sim {config : Rt.Config} {F : Fir.Program}
 
 /-- Monotone live-cell pullback across a heap transition `H₀ → H₁`: the heap only grows, and any
 location `< H₀.size` still live in `H₁` was already live with the exact same mode and body in `H₀`. -/
-def LiveBack (H₀ H₁ : Own.Heap) : Prop :=
+def LiveBack (H₀ H₁ : Own.Heap nc) : Prop :=
   H₀.size ≤ H₁.size ∧
   ∀ l r m b, l < H₀.size → H₁.cell? l = some (.live r m b) → ∃ r0, H₀.cell? l = some (.live r0 m b)
 
-theorem LiveBack.refl (H : Own.Heap) : LiveBack H H :=
+theorem LiveBack.refl (H : Own.Heap nc) : LiveBack H H :=
   ⟨Nat.le_refl _, fun _ r _ _ _ h => ⟨r, h⟩⟩
 
-theorem LiveBack.trans {H₀ H₁ H₂ : Own.Heap} (h01 : LiveBack H₀ H₁) (h12 : LiveBack H₁ H₂) :
+theorem LiveBack.trans {H₀ H₁ H₂ : Own.Heap nc} (h01 : LiveBack H₀ H₁) (h12 : LiveBack H₁ H₂) :
     LiveBack H₀ H₂ :=
   ⟨Nat.le_trans h01.1 h12.1, fun l r m b hl hc2 => by
     obtain ⟨r1, hc1⟩ := h12.2 l r m b (Nat.lt_of_lt_of_le hl h01.1) hc2
     exact h01.2 l r1 m b hl hc1⟩
 
-theorem LiveBack.of_inc {H H' : Own.Heap} {v : Own.RVal} {n : Nat}
+theorem LiveBack.of_inc {H H' : Own.Heap nc} {v : Own.RVal} {n : Nat}
     (h : Own.Rc.inc H v n = some H') : LiveBack H H' := by
   cases v with
   | lit _ | ctor0 _ | erased =>
@@ -1917,7 +1920,7 @@ theorem LiveBack.of_inc {H H' : Own.Heap} {v : Own.RVal} {n : Nat}
                 obtain ⟨_, rfl, rfl⟩ := hc'; exact ⟨r, hc⟩
               · simp only [heq, ↓reduceIte] at hc'; exact ⟨r', hc'⟩
 
-theorem LiveBack.of_alloc (H : Own.Heap) (pol : Own.AllocPol) (b : Own.Body) :
+theorem LiveBack.of_alloc (H : Own.Heap nc) (pol : Own.AllocPol) (b : Own.Body) :
     LiveBack H (H.alloc pol b).2 := by
   refine ⟨by rw [Own.Proof.alloc_size]; omega, fun l r m b' hl hc => ?_⟩
   have hne : l ≠ H.size := Nat.ne_of_lt hl
@@ -1927,7 +1930,7 @@ theorem LiveBack.of_alloc (H : Own.Heap) (pol : Own.AllocPol) (b : Own.Body) :
   rw [hcell] at hc
   exact ⟨r, hc⟩
 
-theorem LiveBack.of_setCell_dead (H : Own.Heap) (k : Nat) (hk : k < H.size) :
+theorem LiveBack.of_setCell_dead (H : Own.Heap nc) (k : Nat) (hk : k < H.size) :
     LiveBack H (Own.Rc.setCell H k .dead) := by
   refine ⟨by simp [Own.Rc.setCell_size], fun l r m b hl hc => ?_⟩
   rw [Own.Rc.setCell_cell H k _ hk l] at hc
@@ -1935,7 +1938,7 @@ theorem LiveBack.of_setCell_dead (H : Own.Heap) (k : Nat) (hk : k < H.size) :
   · subst heq; simp at hc
   · simp only [heq, ↓reduceIte] at hc; exact ⟨r, hc⟩
 
-theorem LiveBack.of_dec_cell {H : Own.Heap} {k r : Nat} {b : Own.Body}
+theorem LiveBack.of_dec_cell {H : Own.Heap nc} {k r : Nat} {b : Own.Body}
     (hc0 : H.cell? k = some (.live r .dyn b)) (r' : Nat) :
     LiveBack H (Own.Rc.setCell H k (.live r' .dyn b)) := by
   have hk : k < H.size := Own.Proof.cell?_some hc0
@@ -1946,7 +1949,7 @@ theorem LiveBack.of_dec_cell {H : Own.Heap} {k r : Nat} {b : Own.Body}
     obtain ⟨_, rfl, rfl⟩ := hc; exact ⟨r, hc0⟩
   · simp only [heq, ↓reduceIte] at hc; exact ⟨r1, hc⟩
 
-theorem LiveBack.of_releaseOne {H H' : Own.Heap} {v : Own.RVal} {ps ps' : List Own.RVal}
+theorem LiveBack.of_releaseOne {H H' : Own.Heap nc} {v : Own.RVal} {ps ps' : List Own.RVal}
     (h : Own.Rc.releaseOne H v ps = some (H', ps')) : LiveBack H H' := by
   cases v with
   | lit _ | ctor0 _ | erased =>
@@ -1977,7 +1980,7 @@ theorem LiveBack.of_releaseOne {H H' : Own.Heap} {v : Own.RVal} {ps ps' : List O
               simp only [Option.some.injEq, Prod.mk.injEq] at h
               rw [← h.1]; exact .of_dec_cell hc (r'' + 1)
 
-theorem LiveBack.of_dropAll (H : Own.Heap) (pending : List Own.RVal) {H' : Own.Heap}
+theorem LiveBack.of_dropAll (H : Own.Heap nc) (pending : List Own.RVal) {H' : Own.Heap nc}
     (h : Own.Rc.dropAll H pending = some H') : LiveBack H H' := by
   match pending with
   | [] =>
@@ -1993,7 +1996,7 @@ theorem LiveBack.of_dropAll (H : Own.Heap) (pending : List Own.RVal) {H' : Own.H
 termination_by (Own.Rc.mass H, pending.length)
 decreasing_by exact Own.Rc.releaseOne_decreases hr
 
-theorem LiveBack.of_incList : ∀ {H H' : Own.Heap} {vs : List Own.RVal},
+theorem LiveBack.of_incList : ∀ {H H' : Own.Heap nc} {vs : List Own.RVal},
     Own.Plain.incList H vs = some H' → LiveBack H H'
   | H, H', [], h => by simp only [Own.Plain.incList, Option.some.injEq] at h; rw [← h]; exact .refl H
   | H, H', v :: vs, h => by
@@ -2004,7 +2007,7 @@ theorem LiveBack.of_incList : ∀ {H H' : Own.Heap} {vs : List Own.RVal},
       simp only [hi] at h
       exact (LiveBack.of_inc hi).trans (LiveBack.of_incList h)
 
-theorem LiveBack.of_reuseCell {H H' : Own.Heap} {l : Nat} {r : Own.RVal} {b : Own.Body}
+theorem LiveBack.of_reuseCell {H H' : Own.Heap nc} {l : Nat} {r : Own.RVal} {b : Own.Body}
     (h : Own.Rc.reuseCell H l b = some (r, H')) : LiveBack H H' := by
   unfold Own.Rc.reuseCell at h
   cases hc : H.cell? l with
@@ -2029,7 +2032,7 @@ theorem LiveBack.of_reuseCell {H H' : Own.Heap} {l : Nat} {r : Own.RVal} {b : Ow
           | succ _ => simp [hc] at h
 
 theorem LiveBack.of_allocListStep {consC : Fir.CtorInfo} :
-    ∀ {H H' : Own.Heap} {xs : List Own.RVal} {acc res : Own.RVal},
+    ∀ {H H' : Own.Heap nc} {xs : List Own.RVal} {acc res : Own.RVal},
       Own.Plain.allocListStep consC H acc xs = some (res, H') → LiveBack H H'
   | H, H', [], _, _, h => by
     simp only [Own.Plain.allocListStep, Option.some.injEq, Prod.mk.injEq] at h
@@ -2043,12 +2046,12 @@ theorem LiveBack.of_allocListStep {consC : Fir.CtorInfo} :
       exact ((LiveBack.of_inc hi).trans (LiveBack.of_alloc H₁ .rc _)).trans
         (LiveBack.of_allocListStep h)
 
-theorem LiveBack.of_allocList {nilC consC : Fir.CtorInfo} {H H' : Own.Heap}
+theorem LiveBack.of_allocList {nilC consC : Fir.CtorInfo} {H H' : Own.Heap nc}
     {vs : List Own.RVal} {res : Own.RVal}
     (h : Own.Plain.allocList nilC consC H vs = some (res, H')) : LiveBack H H' :=
   LiveBack.of_allocListStep h
 
-theorem LiveBack.of_evalArr {H H' : Own.Heap} {op : Src.ArrOp} {vs : List Own.RVal}
+theorem LiveBack.of_evalArr {H H' : Own.Heap nc} {op : Src.ArrOp} {vs : List Own.RVal}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {res : Own.RVal}
     (he : Own.Plain.evalArr H op vs lc = .ok (res, H')) : LiveBack H H' := by
   unfold Own.Plain.evalArr at he
@@ -2126,11 +2129,11 @@ theorem LiveBack.of_evalArr {H H' : Own.Heap} {op : Src.ArrOp} {vs : List Own.RV
                 exact ((LiveBack.of_incList hi).trans (LiveBack.of_alloc H₁ .rc _)).trans
                   (LiveBack.of_dropAll _ _ hd)
 
-theorem arrKindsPreserved_refl (H : Own.Heap) (addresses : AddressMap) (mem : X86.Memory) :
+theorem arrKindsPreserved_refl (H : Own.Heap nc) (addresses : AddressMap) (mem : X86.Memory) :
     ArrKindsPreserved H H addresses addresses mem mem :=
   fun _ _ _ _ _ _ _ hk => hk
 
-theorem arrKindsPreserved_trans {H₀ H₁ H₂ : Own.Heap} {a₀ a₁ a₂ : AddressMap}
+theorem arrKindsPreserved_trans {H₀ H₁ H₂ : Own.Heap nc} {a₀ a₁ a₂ : AddressMap}
     {m₀ m₁ m₂ : X86.Memory}
     (h01 : ArrKindsPreserved H₀ H₁ a₀ a₁ m₀ m₁)
     (h12 : ArrKindsPreserved H₁ H₂ a₁ a₂ m₁ m₂)
@@ -2141,7 +2144,7 @@ theorem arrKindsPreserved_trans {H₀ H₁ H₂ : Own.Heap} {a₀ a₁ a₂ : Ad
   obtain ⟨r1, hc1⟩ := hlb12.2 l r m b hl1 hc2
   exact h12 l r m b k hl1 hc2 (h01 l r1 m b k hl hc1 hk0)
 
-theorem arrRepModel_imm_eq {H₁ H₂ : Own.Heap} {a₁ a₂ : AddressMap} {m₁ m₂ : X86.Memory}
+theorem arrRepModel_imm_eq {H₁ H₂ : Own.Heap nc} {a₁ a₂ : AddressMap} {m₁ m₂ : X86.Memory}
     {v : Own.RVal} (himm : Own.Plain.ImmVal v) :
     (arrRepModel H₁ a₁ m₁).asArr v = (arrRepModel H₂ a₂ m₂).asArr v ∧
     (arrRepModel H₁ a₁ m₁).asCtor v = (arrRepModel H₂ a₂ m₂).asCtor v := by
@@ -2149,7 +2152,7 @@ theorem arrRepModel_imm_eq {H₁ H₂ : Own.Heap} {a₁ a₂ : AddressMap} {m₁
   | lit _ | ctor0 _ | erased => exact ⟨rfl, rfl⟩
   | loc l => exact absurd rfl (himm l)
 
-theorem AllBoxed_imm_irrel {H₁ H₂ : Own.Heap} {a₁ a₂ : AddressMap} {m₁ m₂ : X86.Memory}
+theorem AllBoxed_imm_irrel {H₁ H₂ : Own.Heap nc} {a₁ a₂ : AddressMap} {m₁ m₂ : X86.Memory}
     {v : Own.RVal} (himm : Own.Plain.ImmVal v)
     (h : RawW.AllBoxed (arrRepModel H₁ a₁ m₁) v) :
     RawW.AllBoxed (arrRepModel H₂ a₂ m₂) v := by
@@ -2175,7 +2178,7 @@ theorem AllBoxed_imm_irrel {H₁ H₂ : Own.Heap} {a₁ a₂ : AddressMap} {m₁
   | atom hNoArr hNoCtor =>
     exact .atom (hA.symm.trans hNoArr) (hC.symm.trans hNoCtor)
 
-theorem ValRepOk_imm_irrel {cert : Fir.Shape.ShapeCert} {H₁ H₂ : Own.Heap}
+theorem ValRepOk_imm_irrel {cert : Fir.Shape.ShapeCert} {H₁ H₂ : Own.Heap nc}
     {a₁ a₂ : AddressMap} {m₁ m₂ : X86.Memory} {σ : Shape.Shape} {v : Own.RVal}
     (himm : Own.Plain.ImmVal v)
     (h : RawW.ValRepOk cert (arrRepModel H₁ a₁ m₁) σ v) :
@@ -2412,7 +2415,7 @@ theorem ArrFrameState.placeFresh {F : Fir.Program} {P : Program} {pairs : List (
 
 /-- Unified heap invariant shared across activations and callers on the certified RC array route. -/
 structure ArrHeapState (P : Program) (pairs : List (Nat × Cfg.Fun))
-    (H : Own.Heap) (addresses : AddressMap) (mem : X86.Memory)
+    (H : Own.Heap nc) (addresses : AddressMap) (mem : X86.Memory)
     (external : Nat → Nat) (roots : List Own.RVal)
     (context base bump limit : Lir.Word) (regionBytes : Nat)
     (slots : List Slot) (lists : Nat → List Lir.Word) : Prop where
@@ -2423,7 +2426,7 @@ structure ArrHeapState (P : Program) (pairs : List (Nat × Cfg.Fun))
   extent : limit.toNat - base.toNat ≤ regionBytes
 
 /-- Certified shape & static array-representation invariant for an activation on the array route. -/
-structure ArrShapeState (F : Fir.Program) (H : Own.Heap) (addresses : AddressMap)
+structure ArrShapeState (F : Fir.Program) (H : Own.Heap nc) (addresses : AddressMap)
     (memory : X86.Memory) (f : Nat) (Γ : Ctx) (sourceEnv : Fir.Env) (ownedEnv : Own.Env)
     (sourceJoins : List Fir.JEntry) (ownedJoins : List Own.Plain.JEntry)
     (code : Own.Plain.Code) : Prop where
@@ -2546,7 +2549,7 @@ theorem lookupJ_hasToList {j : Fir.JoinId} {js : List Fir.JEntry} {entry : Fir.J
 
 /-- Combined source/native activation invariant for the certified RC array route. -/
 structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
-    (lp : Lir.Program) (H : Own.Heap) (addresses : AddressMap) (memory : X86.Memory)
+    (lp : Lir.Program) (H : Own.Heap nc) (addresses : AddressMap) (memory : X86.Memory)
     (external : Nat → Nat)
     (live : List Fir.Var) (Γ : Ctx) (Δ : JCtx) (sourceEnv : Fir.Env) (ownedEnv : Own.Env)
     (roots : List Own.RVal) (lex : Own.Plain.Joins) (sourceJoins : List Fir.JEntry)
@@ -2565,7 +2568,7 @@ structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
   owned : Own.Plain.OwnedState (Own.Plain.signatures F) H external live Γ sourceEnv ownedEnv roots
     lex Δ sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known priv rslots slotVals
     jUniqs strictCtor0
-  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 = .ok ()
+  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 nc = .ok ()
   layout : At F P source ownedEnv ownedJoins code rslots
   frame : ArrFrameState F P pairs lp addresses H.size bound function source target uniqSets
   shape : ArrShapeState F H addresses memory source.fn Γ sourceEnv ownedEnv sourceJoins ownedJoins code
@@ -2590,7 +2593,7 @@ structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
       (ArrayUniq.joinEntryUniq je.params (jUniqs.getD je.id [])) je.body
 
 theorem ArrActivation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
-    {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {memory : X86.Memory}
+    {lp : Lir.Program} {H : Own.Heap nc} {addresses : AddressMap} {memory : X86.Memory}
     {external : Nat → Nat}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {roots : List Own.RVal} {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry}
@@ -2617,7 +2620,7 @@ theorem ArrActivation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat
     before.frame.compatible.restrict sub⟩
 
 theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
-    {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {memory : X86.Memory}
+    {lp : Lir.Program} {H : Own.Heap nc} {addresses : AddressMap} {memory : X86.Memory}
     {external : Nat → Nat}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {roots : List Own.RVal} {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry}
@@ -2697,7 +2700,7 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
 Defaulted trailing parameters `retW := none`, `originMem := none`, `retShape := none` preserve
 exact definitional compatibility with `UnifiedSound.lean`'s `arrReturned_observe` / `arrReturned_view`. -/
 structure ArrReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
-    (origin : Own.Heap) (originAddresses : AddressMap) (external : Nat → Nat)
+    (origin : Own.Heap nc) (originAddresses : AddressMap) (external : Nat → Nat)
     (context base limit : Lir.Word) (regionBytes : Nat) (logical : Fir.Val)
     (ctors : List Lam.CtorInfo := []) (retUniq : Bool := false)
     (priv : Nat → Prop := fun _ => False)
@@ -2705,7 +2708,7 @@ structure ArrReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Pr
     (originMem : Option X86.Memory := none)
     (retShape : Option (Fir.Shape.ShapeCert × Shape.Shape) := none)
     (strictCtor0 : Bool := true) where
-  heap : Own.Heap
+  heap : Own.Heap nc
   addresses : AddressMap
   memory : X86.Memory
   bump : Lir.Word
@@ -2740,7 +2743,7 @@ structure ArrReturned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Pr
     | some (cert, σ) => RawW.ValRepOk cert (arrRepModel heap addresses memory) σ value
 
 def ArrReturned.preheap {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {H₀ H₁ : Own.Heap} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
+    {H₀ H₁ : Own.Heap nc} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
     {context base limit : Lir.Word} {regionBytes : Nat} {logical : Fir.Val}
     {ctors : List Lam.CtorInfo} {retUniq : Bool} {priv : Nat → Prop}
     {retW : Option Src.Width} {originMem₀ originMem₁ : Option X86.Memory}
@@ -2780,7 +2783,7 @@ def ArrReturned.preheap {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.
   retRepOk := after.retRepOk }
 
 def ArrReturned.weaken {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {H₀ : Own.Heap} {addresses₀ : AddressMap} {external : Nat → Nat}
+    {H₀ : Own.Heap nc} {addresses₀ : AddressMap} {external : Nat → Nat}
     {context base limit : Lir.Word} {regionBytes : Nat} {logical : Fir.Val}
     {ctors ctors' : List Lam.CtorInfo} {retUniq retUniq' : Bool} {priv priv' : Nat → Prop}
     {retW : Option Src.Width} {originMem originMem' : Option X86.Memory}
@@ -2819,7 +2822,7 @@ def ArrReturned.weaken {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.P
 
 /-- Result relation for the physical whole-code induction on the certified RC array route. -/
 def ArrResultAt (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
-    (origin : Own.Heap) (originAddresses : AddressMap) (external : Nat → Nat)
+    (origin : Own.Heap nc) (originAddresses : AddressMap) (external : Nat → Nat)
     (context base limit : Lir.Word) (regionBytes clock : Nat)
     (initial : Lir.State) (callers : List Lir.Frame) (result : Sem.Result Fir.Val)
     (ctors : List Lam.CtorInfo := []) (retUniq : Bool := false)
@@ -2843,7 +2846,7 @@ def ArrResultAt (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
   | .stuck => True
 
 theorem ArrResultAt.of_fails {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {H₀ : Own.Heap} {addresses₀ : AddressMap} {external : Nat → Nat}
+    {H₀ : Own.Heap nc} {addresses₀ : AddressMap} {external : Nat → Nat}
     {context base limit : Lir.Word} {regionBytes clock : Nat}
     {initial : Lir.State} {callers : List Lir.Frame} {result : Sem.Result Fir.Val}
     {ctors : List Lam.CtorInfo} {retUniq : Bool} {priv : Nat → Prop}
@@ -2859,7 +2862,7 @@ theorem ArrResultAt.of_fails {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp :
   | stuck => trivial
 
 theorem ArrResultAt.weaken {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {H₀ : Own.Heap} {addresses₀ : AddressMap} {external : Nat → Nat}
+    {H₀ : Own.Heap nc} {addresses₀ : AddressMap} {external : Nat → Nat}
     {context base limit : Lir.Word} {regionBytes clock : Nat}
     {initial : Lir.State} {callers : List Lir.Frame} {result : Sem.Result Fir.Val}
     {ctors ctors' : List Lam.CtorInfo} {retUniq retUniq' : Bool} {priv priv' : Nat → Prop}
@@ -2881,7 +2884,7 @@ theorem ArrResultAt.weaken {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
   | trap | timeout | resource _ | stuck => exact execution
 
 theorem ArrResultAt.prefix {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {H₀ H₁ : Own.Heap} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
+    {H₀ H₁ : Own.Heap nc} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
     {context base limit : Lir.Word} {regionBytes clock₀ clock₁ cost : Nat}
     {initial middle : Lir.State} {callers : List Lir.Frame} {result : Sem.Result Fir.Val}
     {ctors : List Lam.CtorInfo} {retUniq : Bool} {priv : Nat → Prop}
@@ -2916,7 +2919,7 @@ theorem ArrResultAt.prefix {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : L
   | stuck => trivial
 
 theorem ArrResultAt.charge {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-    {H₀ H₁ : Own.Heap} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
+    {H₀ H₁ : Own.Heap nc} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
     {context base limit : Lir.Word} {regionBytes clock cost : Nat}
     {initial middle : Lir.State} {callers : List Lir.Frame}
     {body : Nat → Sem.Result Fir.Val}
@@ -2987,9 +2990,10 @@ def ArrPhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
     (pairs : List (Nat × Cfg.Fun)) (main clock : Nat)
     (borrows : Own.Plain.BorrowSigs := .leaf)
     (bodies : Src.NatMap Own.Plain.Code := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {}) : Prop :=
+    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {})
+    (natCells : Bool := false) : Prop :=
   ∀ (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code)
-    (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
+    (H : Own.Heap natCells) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
     (jUniqs : Own.Plain.JUniq) (uniqVars : Src.NatSet)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
@@ -3021,8 +3025,9 @@ def ArrPhysicalCode (F : Fir.Program) (P : Program) (config : Rt.Config)
     (code : Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs := .leaf)
     (bodies : Src.NatMap Own.Plain.Code := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {}) : Prop :=
-  ∀ (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
+    (uniqs : Own.Plain.UniqSigs := .leaf) (ll : ListLayout := {})
+    (natCells : Bool := false) : Prop :=
+  ∀ (H : Own.Heap natCells) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
     (jUniqs : Own.Plain.JUniq) (uniqVars : Src.NatSet)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)

@@ -12,6 +12,7 @@ import IxCC.Own.Plain.Proof.Owned.Rhs
 import IxCC.Own.Plain.Proof.Owned.Inversion
 import IxCC.Own.Plain.Proof.NonCall
 import IxCC.Fir.Proof.Unfold
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
 
 /-! A field-less constructor and a projection over the typing context. `x := C` binds an
 immediate. `x := y.i` is the native load (or the `Nat` successor view) alone: the field is
@@ -90,13 +91,23 @@ private theorem proj_asCtor_field_noPriv {H : Own.Heap} {K : Lam.Known} {priv : 
     rw [← hbf] at hm; simp at hm
   | erased => simp [Own.RVal.asCtor] at hc
 
+/-- `proj_asCtor_field_noPriv` in either mode, on a heap with no natural's cell (its default
+reading). -/
+private theorem proj_asCtor_field_noPrivN {nc : Bool} {H : Own.Heap nc} (hno : Own.NoNatCell H)
+    {K : Lam.Known} {priv : Nat → Prop}
+    (he : ∀ l, priv l → Own.Rc.edgeCount H l = 0) {parent v : Own.RVal} {key : Key.CtorKey}
+    {fields : List Own.RVal} (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
+    ∀ l, priv l → v ≠ .loc l :=
+  proj_asCtor_field_noPriv (H := H.toDefault) he (by rw [← hno.asCtor_eq]; exact hc) hm
+
 /-- **`x := C`**, a constructor without fields: an immediate. -/
-theorem fieldless_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem fieldless_resultN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     {x : Fir.Var} (ctor : Fir.CtorInfo) (args : List Fir.Arg) (zero : ctor.arity = 0)
     {k : Own.Plain.Code}
-    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
     PhysicalCode F P config pairs main clock sourceJoins (.bind x (.ctor ctor args) k)
-      borrows bodies uniqs := by
+      borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -120,7 +131,7 @@ theorem fieldless_result (admission : CodeAdmission F bodies P config pairs func
     have logicalEqual : Fir.Val.ctor ctor [] = logical := by
       simpa [Fir.evalRhs, Fir.evalArgs, zero] using evaluation
     subst logical
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+    obtain ⟨Γ', hbind, typed⟩ := checkCode_bindN before.typed (by intro _ _ h; cases h)
     have hΓ : (if Own.Plain.ctor0Valid F.ctors ctor then Γ.setImmUniq x else Γ.setImm x) = Γ' := by
       simpa [Own.Plain.bindCtx, zero] using hbind
     subst hΓ
@@ -141,10 +152,10 @@ theorem fieldless_result (admission : CodeAdmission F bodies P config pairs func
     have fieldless : ctor.fieldless = true := by simp [Fir.CtorInfo.fieldless, zero]
     obtain ⟨tail, head, continuation⟩ := before.layout.bind_continuation
     have pureRhs : PureRhs (Own.immRhs (.ctor ctor [])) := fieldless
-    have effect : Own.evalRhs .rc P.base.tables source.env H (Own.immRhs (.ctor ctor [])) =
-        .ok (.ctor0 ctor, H) := by
+    have effect : Own.evalRhs .rc P.base.tables source.env H.toDefault (Own.immRhs (.ctor ctor [])) =
+        .ok (.ctor0 ctor, H.toDefault) := by
       simp [Own.immRhs, Own.evalRhs, Own.evalArgs, zero, fieldless]
-    obtain ⟨supply, real⟩ := checked_binding_bounds admission.scopedProgram admission.consuming
+    obtain ⟨supply, real⟩ := checked_binding_boundsN admission.gate admission.consuming
       sourceLookup before.frame.lookup before.layout pureRhs
     obtain ⟨pow, gcd⟩ := source_stage_scalar_runtime P pairs (Public.Spec.rawSource config P pairs) main
     rcases (frame_step admission.consuming admission.rawOk pow gcd before.frame supply head pureRhs real effect before.running
@@ -171,12 +182,21 @@ theorem fieldless_result (admission : CodeAdmission F bodies P config pairs func
           base bump limit regionBytes slots lists callers sourceLookup activation heap)
     · exact ResultAt.of_fails failed
 
-/-- **`x := y.i`**: borrowed, caller-backed borrowed (`pbrw`), or immediate. -/
-theorem projection_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
-    {x : Fir.Var} (y : Fir.Var) (key : Key.CtorKey) (i : Nat) {k : Own.Plain.Code}
+theorem fieldless_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {x : Fir.Var} (ctor : Fir.CtorInfo) (args : List Fir.Arg) (zero : ctor.arity = 0)
+    {k : Own.Plain.Code}
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.bind x (.ctor ctor args) k)
+      borrows bodies uniqs :=
+  fieldless_resultN admission ctor args zero next
+
+/-- **`x := y.i`**: borrowed, caller-backed borrowed (`pbrw`), or immediate. -/
+theorem projection_resultN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
+    {x : Fir.Var} (y : Fir.Var) (key : Key.CtorKey) (i : Nat) {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
     PhysicalCode F P config pairs main clock sourceJoins (.bind x (.proj y key i) k)
-      borrows bodies uniqs := by
+      borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -194,7 +214,7 @@ theorem projection_result (admission : CodeAdmission F bodies P config pairs fun
         and_assoc] using before.scope
     obtain ⟨fresh, hyLive, bodyScope⟩ := scope
     have hyx : y ≠ x := fun h => fresh (h ▸ hyLive)
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+    obtain ⟨Γ', hbind, typed⟩ := checkCode_bindN before.typed (by intro _ _ h; cases h)
     obtain ⟨u, hneed, hΓ⟩ := Own.Plain.except_bind_ok hbind
     have hΓ := Own.Plain.except_pure_ok hΓ
     subst hΓ
@@ -218,11 +238,13 @@ theorem projection_result (admission : CodeAdmission F bodies P config pairs fun
             ownedEnv H (.proj y key' i) = .ok (value, H) := by
           simp [Own.evalRhs, hvy, hview, hget, Sem.Result.ofOption, Sem.Result.map]
         have sub := before.lexical.1
-        have fullEffect : Own.evalRhs .rc P.base.tables source.env H (.proj y key' i) = .ok (value, H) := by
-          rw [generate_tables (checkProgram_parts (checkScopedProgram_parts admission.scopedProgram).1).2]
-          exact Cfg.Proof.evalRhs_sub_ok sub sourceEffect
+        have fullEffect : Own.evalRhs .rc P.base.tables source.env H.toDefault (.proj y key' i) =
+            .ok (value, H.toDefault) := by
+          rw [generate_tables (checkScopedProgramN_generate admission.gate)]
+          exact Cfg.Proof.evalRhs_sub_ok sub
+            (heap.compatible.noNatCell.evalRhs_toDefault sourceEffect)
         obtain ⟨tail, head, continuation⟩ := before.layout.bind_continuation
-        have real := checked_bind_real admission.scopedProgram before.layout sourceLookup (by rfl) (by rfl)
+        have real := checked_bind_realN admission.gate before.layout sourceLookup (by rfl) (by rfl)
         have hxlive : x ∈ live ++ [x] := List.mem_append_right _ (List.mem_singleton_self _)
         have hylive' : y ∈ live ++ [x] := List.mem_append_left _ hyLive
         have hvy' : (ownedEnv.insert x value).get? y = some vy := by
@@ -251,16 +273,18 @@ theorem projection_result (admission : CodeAdmission F bodies P config pairs fun
               obtain ⟨parent, parentLookup, hreach⟩ := before.owned.pbrwOk y pbrwY
               have : parent = vy := Option.some.inj (parentLookup.symm.trans hvy); subst this
               exact (before.owned.pre.bindPbrw fresh den (hreach.asCtor_field hview hm)
-                before.owned.counts (proj_asCtor_field_noPriv before.owned.privNoEdge hview hm)).setProj
+                before.owned.counts
+                (proj_asCtor_field_noPrivN heap.compatible.noNatCell before.owned.privNoEdge hview hm)).setProj
                 hxlive hylive' hvy' hview hget hvx'
             | false =>
               simp only [Bool.false_eq_true, ↓reduceIte]
               exact (before.owned.pre.bindBorrow fresh den
                 (Own.Plain.BorrowVal.asCtor_field hview hm) before.owned.counts).setProj
                 hxlive hylive' hvy' hview hget hvx'
-        rcases projection_frame admission.consuming admission.rawOk before.frame heap.ready.idle.live
-            heap.compatible heap.ordered head real
-            fullEffect before.running context callers with projected | failed
+        rcases projection_frame admission.consuming admission.rawOk before.frame
+            heap.ready.idle.live.toDefault heap.compatible.toDefault heap.ordered.toDefault head real
+            fullEffect before.running context callers
+            with projected | failed
         · obtain ⟨after, running, trace, frame, fused⟩ := projected
           have activation : Activation F P pairs
               (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H addresses
@@ -280,6 +304,13 @@ theorem projection_result (admission : CodeAdmission F bodies P config pairs fun
               activation heap)
         · exact ResultAt.of_fails failed
       · simp only [hk, ↓reduceIte] at evF; cases evF
+
+theorem projection_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {x : Fir.Var} (y : Fir.Var) (key : Key.CtorKey) (i : Nat) {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.bind x (.proj y key i) k)
+      borrows bodies uniqs :=
+  projection_resultN admission y key i next
 
 end
 
