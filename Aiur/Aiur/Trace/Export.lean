@@ -1807,18 +1807,14 @@ theorem exportTraceSection_safety [Field F] [DecidableEq F]
   obtain ⟨_, _, h⟩ := except_bind_ok.mp h
   obtain ⟨plan, _, h⟩ := except_bind_ok.mp h
   unfold exportSelectedTrace at h
-  split at h
-  case isFalse =>
-    obtain ⟨_, h, _⟩ := except_bind_ok.mp h
-    cases h
-  rename_i hcert
-  obtain ⟨_, _, h⟩ := except_bind_ok.mp h
-  split at h
-  case isFalse =>
-    obtain ⟨_, h, _⟩ := except_bind_ok.mp h
-    cases h
-  rename_i hsafety
-  exact ⟨plan, hcert, hsafety⟩
+  dsimp only at h
+  cases hcert : Grouping.checkPlanCertificate (Depth.system cfg physical.system) plan.singles plan.groups
+  · simp [hcert, bind, Except.bind, pure, Except.pure] at h
+  · simp only [hcert, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h
+    cases hsafety : exportSafetyOk modulus program physical cfg measures
+        (buildCallableLookup bytecode).1 (Depth.system cfg physical.system).chips plan
+    · simp [hsafety, buildCallableLookup] at h
+    · exact ⟨plan, rfl, rfl⟩
 
 /-- **Pure Exporter Safety Theorem (`S7-07`, `S7-09`):** whenever
 `exportPreparedPlanWithEncoding` succeeds with `.ok (exp, trace)`, the exported bytecode,

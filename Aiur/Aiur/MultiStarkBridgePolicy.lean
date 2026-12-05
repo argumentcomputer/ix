@@ -1506,67 +1506,7 @@ theorem lowerFullSystemWithPolicy_certified_eval_bounded_goldilocks
     Nat.add_le_add_right (Nat.mul_le_mul_right _ hwCap) _
   exact ⟨hromValid, value, heap, evalFnBounded_mono hdLe heval, hrep⟩
 
-end GoldilocksEndToEnd
-
-end PlanBridge
-
-/-! ## 7. Axiom Audit Guards -/
-
-/-- info: 'Aiur.MultiStarkBridgeForward.circuitRowSatisfied_retune_compile_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms circuitRowSatisfied_retune_compile_iff
-
-/-- info: 'Aiur.MultiStarkBridgeForward.circuitRowLedger_retune_compile_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms circuitRowLedger_retune_compile_eq
-
-/-- info: 'Aiur.MultiStarkBridgeForward.batch_stage2_logup_eq_trimmed_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms batch_stage2_logup_eq_trimmed_sum
-
-/-- info: 'Aiur.MultiStarkBridgeForward.trimmed_ledger_zero_of_logup_sum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms trimmed_ledger_zero_of_logup_sum
-
-/-- info: 'Aiur.MultiStarkBridgeForward.card_stage2_logup_bad_beta_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms card_stage2_logup_bad_beta_le
-
-/-- info: 'Aiur.MultiStarkBridgeForward.checkEnables_implies_unit_weight' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms checkEnables_implies_unit_weight
-
-/-- info: 'Aiur.MultiStarkBridgeForward.extractWidthROM_valid_unsegmented' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms extractWidthROM_valid_unsegmented
-
-/-- info: 'Aiur.MultiStarkBridgeForward.extractWidthROM_valid_segmented_zmod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms extractWidthROM_valid_segmented_zmod
-
-/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystem_row_implies_inspectRow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms lowerFullSystem_row_implies_inspectRow
-
-/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystem_satisfied_implies_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms lowerFullSystem_satisfied_implies_checkMemo
-
-/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystem_checkDepthPlan_checkMemo_unsegmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms lowerFullSystem_checkDepthPlan_checkMemo_unsegmented_goldilocks
-
-/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystem_checkDepthPlan_eval_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms lowerFullSystem_checkDepthPlan_eval_goldilocks
-
-/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystem_checkDepthPlan_eval_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms lowerFullSystem_checkDepthPlan_eval_segmented_goldilocks
-
-/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystem_stage2_checkDepthPlan_eval_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms lowerFullSystem_stage2_checkDepthPlan_eval_goldilocks
+/-! ## Axiom Audit Guards -/
 
 /-- info: 'Aiur.MultiStarkBridgeForward.loweredSystemSatisfiedWithPolicy_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

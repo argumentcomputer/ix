@@ -3566,7 +3566,7 @@ theorem mem_lowerVectorizedPlanFunctionsOrdered {source : Circuit.System F}
                 have hlanesE : vplan.lanesOf e.orig.name = e.lanes := by
                   simp [VectorizedPlan.lanesOf, hve]
                 rw [hlanesE] at hx'
-                exact Or.inr (Or.inr ⟨e, heMem, hsingle, heSpec.1.1.1.1.1, hlanesE, hx'⟩)
+                exact Or.inr (Or.inr ⟨e, heMem, hsingle, heSpec.1.1.1.1.1.1, hlanesE, hx'⟩)
 
 /-- A physical function row extracted from `lowerVectorizedPlanFunctionsOrdered`:
 either a scalar/grouped `FnRow` (logical weight `1`) or a `K`-lane vectorized physical row
@@ -7325,7 +7325,7 @@ theorem modulesArtifact_depth_grouped_multistark_complete_exact
       (Erasure.rawROM (WidthROM.ofHeapEncode heap (fun i : Nat => (i : F))
         compiled.specialized.program.enums)))
     (hdepthCap : ∀ {entry} (_ : prepared.find? name = some entry)
-      {wires : List (Circuit.WireValue F)} {output : Circuit.WireValue F},
+      {wires : List (WireValue F)} {output : WireValue F},
       DecodesValues compiled.circuit.system.enums wires (entryValues args) →
       output.decode compiled.circuit.system.enums =
         some (value.mapAddress (fun i : Nat => (i : F))) →

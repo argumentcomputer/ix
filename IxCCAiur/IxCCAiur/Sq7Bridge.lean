@@ -139,7 +139,7 @@ theorem modulesArtifact_depth_grouped_checkMemo_complete_exact
     (capacity : heap.length ≤ Fintype.card F)
     (hexcl : ∀ rom : WireROM F, Depth.ExactExclusive cfg physical.system rom)
     (hdepthCap : ∀ {entry} (_ : prepared.find? name = some entry)
-      (encode : Nat → F) {wires : List (Circuit.WireValue F)} {output : Circuit.WireValue F},
+      (encode : Nat → F) {wires : List (WireValue F)} {output : WireValue F},
       DecodesValues compiled.circuit.system.enums wires (entryValues args) →
       output.decode compiled.circuit.system.enums = some (value.mapAddress encode) →
       Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩ →
@@ -277,7 +277,7 @@ theorem ix_to_aiur_forward_sq1_to_sq7_checkMemo (V : Type w) [Ix.Kernel.SetTheor
     (hdepthCap : ∀ w h',
       SourceSemantics.ExactEvalFn prepared.environment.source.world (qualified (entryName 0))
         (ns.map fun (m : Nat) => .field (m : F)) [] w h' →
-      ∀ (encode : Nat → F) {wires : List (Circuit.WireValue F)} {output : Circuit.WireValue F},
+      ∀ (encode : Nat → F) {wires : List (WireValue F)} {output : WireValue F},
         DecodesValues compiled.circuit.system.enums wires
           (entryValues (ns.map fun (m : Nat) => (.field (m : F) : SourceValue F))) →
         output.decode compiled.circuit.system.enums = some (w.mapAddress encode) →
@@ -407,7 +407,7 @@ theorem ix_to_aiur_forward_sq1_to_sq7_checkMemo_VSet (hΩ : Ix.Kernel.VSet.Omega
     (hdepthCap : ∀ w h',
       SourceSemantics.ExactEvalFn prepared.environment.source.world (qualified (entryName 0))
         (ns.map fun (m : Nat) => .field (m : F)) [] w h' →
-      ∀ (encode : Nat → F) {wires : List (Circuit.WireValue F)} {output : Circuit.WireValue F},
+      ∀ (encode : Nat → F) {wires : List (WireValue F)} {output : WireValue F},
         DecodesValues compiled.circuit.system.enums wires
           (entryValues (ns.map fun (m : Nat) => (.field (m : F) : SourceValue F))) →
         output.decode compiled.circuit.system.enums = some (w.mapAddress encode) →
@@ -543,7 +543,7 @@ theorem ix_to_aiur_forward_sq1_to_sq7_multistark (V : Type w) [Ix.Kernel.SetTheo
     (hdepthCap : ∀ w h',
       SourceSemantics.ExactEvalFn prepared.environment.source.world (qualified (entryName 0))
         (ns.map fun (m : Nat) => .field (m : F)) [] w h' →
-      ∀ {wires : List (Circuit.WireValue F)} {output : Circuit.WireValue F},
+      ∀ {wires : List (WireValue F)} {output : WireValue F},
         DecodesValues compiled.circuit.system.enums wires
           (entryValues (ns.map fun (m : Nat) => (.field (m : F) : SourceValue F))) →
         output.decode compiled.circuit.system.enums =
@@ -711,7 +711,7 @@ theorem ix_to_aiur_forward_sq1_to_sq7_multistark_VSet (hΩ : Ix.Kernel.VSet.Omeg
     (hdepthCap : ∀ w h',
       SourceSemantics.ExactEvalFn prepared.environment.source.world (qualified (entryName 0))
         (ns.map fun (m : Nat) => .field (m : F)) [] w h' →
-      ∀ {wires : List (Circuit.WireValue F)} {output : Circuit.WireValue F},
+      ∀ {wires : List (WireValue F)} {output : WireValue F},
         DecodesValues compiled.circuit.system.enums wires
           (entryValues (ns.map fun (m : Nat) => (.field (m : F) : SourceValue F))) →
         output.decode compiled.circuit.system.enums =
