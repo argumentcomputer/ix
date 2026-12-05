@@ -16,7 +16,7 @@ theorem drop_sim_linked {cfg : Config} {P : Src.Program} {c : Cert} {a : Artifac
     {word : Lir.Word} {bytes : Lir.Word → UInt8} {memory : X86.Memory}
     (entry : EntryBase (driver.core [word] bytes) driver.ret memory driver.ctx) :
     Sem.Sim (X86.ObjectEval.Lifted Backend.StackFinal)
-      (fun clock => (a.backend.stacked.program.blocks.size + 1) * (clock + 1))
+      (fun clock => (a.backend.stacked.program.blocks.size + 1) * (2 * clock + 1))
       (fun clock => Lir.eval {a.front.lowered.program with main := a.front.drop}
         clock [word] memory driver.ctx)
       (X86.ObjectEval.call a.backend.object "cx_drop" driver.base

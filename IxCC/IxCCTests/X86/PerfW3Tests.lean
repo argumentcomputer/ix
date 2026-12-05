@@ -590,6 +590,151 @@ private def runTamperControls (inp : Recheck.Input) (optCert : OptReplayCert)
 
   printlnFlush "  All 14 negative/tamper controls passed (rejected as expected)."
 
+/-! ## Part 4: Zero-byte Jump Fallthrough (`BlockEnc.jmpFall`) Compile-Time Checks -/
+
+private def addRaxRdi : X86.Instr :=
+  .op { mn := .add, w := .w64, form := .MR } [.reg .rax, .reg .rdi]
+
+private def jmpFallProg : X86.Program := {
+  entry := 0
+  blocks := #[
+    { instructions := #[addRaxRdi], terminator := .jump 1 },
+    { instructions := #[addRaxRdi], terminator := .ret }
+  ]
+}
+
+private def jmpFallEmptyProg : X86.Program := {
+  entry := 0
+  blocks := #[
+    { instructions := #[], terminator := .jump 1 },
+    { instructions := #[addRaxRdi], terminator := .ret }
+  ]
+}
+
+private def jmpFallNonAdjProg : X86.Program := {
+  entry := 0
+  blocks := #[
+    { instructions := #[addRaxRdi], terminator := .jump 2 },
+    { instructions := #[addRaxRdi], terminator := .ret },
+    { instructions := #[addRaxRdi], terminator := .ret }
+  ]
+}
+
+private def jmpFallUnalignedOk : Bool :=
+  let opts : X86.Layout.LayoutOpts := { relaxShort := true }
+  let plan := X86.Layout.planCompact jmpFallProg (fun _ => false) opts
+  let planK := X86.Layout.planCompactK jmpFallProg (fun _ => false) opts
+  plan == planK &&
+  (plan.at 0).jmpFall && !(plan.at 0).jmpShort && (plan.at 1).padBefore == 0 &&
+  match jmpFallProg.checkK with
+  | .error _ => false
+  | .ok checked =>
+    match X86.StreamCompact.encodeWith checked plan, X86.StreamCompact.encodeKWith checked planK with
+    | .ok c1, .ok c2 =>
+      let instrBytes := X86.Stream.instructionSize addRaxRdi
+      let expectedSize := instrBytes + instrBytes + 1
+      let text := c1.output.text
+      -- 0 bytes for `.jump 1`: total text is instr0 + instr1 + ret (no `eb 00`).
+      c1.output.text == c2.output.text && c1.output.blockOffsets == c2.output.blockOffsets &&
+      c1.output.relocations == c2.output.relocations && text.size == expectedSize &&
+      X86.StreamCompact.checkWith jmpFallProg plan c1.output &&
+      X86.StreamCompact.checkWithIndexed jmpFallProg plan c1.output &&
+      X86.StreamCompact.checkWithK jmpFallProg plan c1.output &&
+      X86.StreamCompact.checkWithStreamK jmpFallProg plan c1.output &&
+      (let retAddr : X86.Word := 0x9000
+       let base : X86.Word := 0x1000
+       let rsp0 : X86.Word := 0x4000
+       let mem0 : X86.Memory :=
+         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } : X86.Memory).write64 rsp0 retAddr
+       let core0 : X86.Core :=
+         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg .rsp rsp0
+           |>.setReg .rax 10 |>.setReg .rdi 7)
+       let typed := X86.runFrom X86.Runtime.rejecting checked 16 core0
+       let bytes := X86.ByteEval.run text base 3 ⟨core0, base, {}⟩
+       match typed.status, bytes with
+       | .halted v, .ok st =>
+         v == 24 && st.rip == retAddr && st.core.readReg .rax == 24 &&
+         st.core.readReg .rsp == rsp0 + 8
+       | _, _ => false)
+    | _, _ => false
+
+private def jmpFallAlignedOk : Bool :=
+  let opts : X86.Layout.LayoutOpts := { relaxShort := true, alignLoops := true, alignBytes := 16 }
+  let aligned : Nat → Bool := fun i => i == 1
+  let plan := X86.Layout.planCompact jmpFallProg aligned opts
+  let planK := X86.Layout.planCompactK jmpFallProg aligned opts
+  let pad1 := (plan.at 1).padBefore
+  plan == planK &&
+  (plan.at 0).jmpFall && !(plan.at 0).jmpShort &&
+  pad1 > 0 && pad1 != 1 &&
+  X86.Compact.blockStartWith jmpFallProg plan 1 % 16 == 0 &&
+  match jmpFallProg.checkK with
+  | .error _ => false
+  | .ok checked =>
+    match X86.StreamCompact.encodeWith checked plan, X86.StreamCompact.encodeKWith checked planK with
+    | .ok c1, .ok c2 =>
+      let text := c1.output.text
+      let padSteps := (X86.Compact.nopLengths pad1).length
+      c1.output.text == c2.output.text && c1.output.blockOffsets == c2.output.blockOffsets &&
+      c1.output.relocations == c2.output.relocations &&
+      X86.StreamCompact.checkWithStreamK jmpFallProg plan c1.output &&
+      (let retAddr : X86.Word := 0x9000
+       let base : X86.Word := 0x1000
+       let rsp0 : X86.Word := 0x4000
+       let mem0 : X86.Memory :=
+         ({ bytes := fun _ => 0, readable := fun _ => true, writable := fun _ => true } : X86.Memory).write64 rsp0 retAddr
+       let core0 : X86.Core :=
+         (({ registers := fun _ => 0, xmms := fun _ => 0, memory := mem0 } : X86.Core).setReg .rsp rsp0
+           |>.setReg .rax 10 |>.setReg .rdi 7)
+       let typed := X86.runFrom X86.Runtime.rejecting checked 16 core0
+       let bytes := X86.ByteEval.run text base (3 + padSteps) ⟨core0, base, {}⟩
+       match typed.status, bytes with
+       | .halted v, .ok st =>
+         v == 24 && st.rip == retAddr && st.core.readReg .rax == 24 &&
+         st.core.readReg .rsp == rsp0 + 8
+       | _, _ => false)
+    | _, _ => false
+
+private def jmpFallNegativeControlsOk : Bool :=
+  let opts : X86.Layout.LayoutOpts := { relaxShort := true }
+  -- 1. Empty block ending in `.jump 1`: planner must NOT set `jmpFall`, and all validators reject forged `jmpFall := true`.
+  let emptyPlan := X86.Layout.planCompact jmpFallEmptyProg (fun _ => false) opts
+  let emptyPlanK := X86.Layout.planCompactK jmpFallEmptyProg (fun _ => false) opts
+  let emptyPlannerSafe := !(emptyPlan.at 0).jmpFall && !(emptyPlanK.at 0).jmpFall
+  let forgedEmptyPlan : X86.Compact.EncodingPlan := { blocks := #[{ jmpFall := true }, {}] }
+  let emptyRejected :=
+    match jmpFallEmptyProg.checkK with
+    | .error _ => false
+    | .ok checked =>
+      match X86.EncodeCompact.encodeKWith checked forgedEmptyPlan with
+      | .error _ => true
+      | .ok out =>
+        !X86.StreamCompact.checkWith jmpFallEmptyProg forgedEmptyPlan out &&
+        !X86.StreamCompact.checkWithIndexed jmpFallEmptyProg forgedEmptyPlan out &&
+        !X86.StreamCompact.checkWithK jmpFallEmptyProg forgedEmptyPlan out &&
+        !X86.StreamCompact.checkWithStreamK jmpFallEmptyProg forgedEmptyPlan out
+  -- 2. Non-adjacent target (`.jump 2` from block 0): planner must NOT set `jmpFall`, and all validators reject forged `jmpFall := true`.
+  let nonAdjPlan := X86.Layout.planCompact jmpFallNonAdjProg (fun _ => false) opts
+  let nonAdjPlanK := X86.Layout.planCompactK jmpFallNonAdjProg (fun _ => false) opts
+  let nonAdjPlannerSafe := !(nonAdjPlan.at 0).jmpFall && !(nonAdjPlanK.at 0).jmpFall
+  let forgedNonAdjPlan : X86.Compact.EncodingPlan := { blocks := #[{ jmpFall := true }, {}, {}] }
+  let nonAdjRejected :=
+    match jmpFallNonAdjProg.checkK with
+    | .error _ => false
+    | .ok checked =>
+      match X86.EncodeCompact.encodeKWith checked forgedNonAdjPlan with
+      | .error _ => true
+      | .ok out =>
+        !X86.StreamCompact.checkWith jmpFallNonAdjProg forgedNonAdjPlan out &&
+        !X86.StreamCompact.checkWithIndexed jmpFallNonAdjProg forgedNonAdjPlan out &&
+        !X86.StreamCompact.checkWithK jmpFallNonAdjProg forgedNonAdjPlan out &&
+        !X86.StreamCompact.checkWithStreamK jmpFallNonAdjProg forgedNonAdjPlan out
+  emptyPlannerSafe && emptyRejected && nonAdjPlannerSafe && nonAdjRejected
+
+#guard jmpFallUnalignedOk = true
+#guard jmpFallAlignedOk = true
+#guard jmpFallNegativeControlsOk = true
+
 def runAll : IO Unit := do
   let work : FilePath := "/tmp/ixcc-perfw3-work"
   IO.FS.createDirAll work

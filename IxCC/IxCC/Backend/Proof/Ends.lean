@@ -84,7 +84,7 @@ theorem compile_sim_main {p : Lir.Program} {cfg : Config} {art : Artifact} (h : 
         (flags : X86.ByteEval.Flags),
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →
         art.encoded.text.size ≤ (retAddr - base).toNat →
-        Sem.Sim (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (k + 1))
+        Sem.Sim (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (2 * k + 1))
           (fun k => Lir.eval p k args mem ctx) (exec art.object art.exportName base core₀ flags) := by
   obtain ⟨q, fired, r, hs, ha, he, hsim⟩ := compile_sim h
   obtain ⟨input, em⟩ := emit_parts he
@@ -115,7 +115,7 @@ theorem compile_tsim_main {Env E : Type} {p : Lir.Program} {cfg : Config} {art :
         (flags : X86.ByteEval.Flags),
         Stacking.Proof.EntryInv r.program cfg.reps core₀ retAddr args mem ctx →
         art.encoded.text.size ≤ (retAddr - base).toNat →
-        Sem.TSim (Env := Env) (E := E) (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (k + 1))
+        Sem.TSim (Env := Env) (E := E) (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (2 * k + 1))
           (fun _ k => Sem.Traced.lift (Lir.eval p k args mem ctx))
           (fun _ k => Sem.Traced.lift (exec art.object art.exportName base core₀ flags k)) := by
   obtain ⟨q, fired, r, hs, ha, he, hsim⟩ := compile_sim_main h

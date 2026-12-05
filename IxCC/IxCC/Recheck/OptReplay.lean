@@ -162,7 +162,7 @@ theorem call_sim_export_opt {p optLir q : Lir.Program} {optPlan : Option Lir.Opt
     (core₀ : X86.Core) (base retAddr : X86.Word) (flags : X86.ByteEval.Flags)
     (inv : EntryInv { xl with main := g } bcfg.reps core₀ retAddr args mem ctx)
     (hout : art.encoded.text.size ≤ (retAddr - base).toNat) :
-    Sim (Lifted Backend.StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (k + 1))
+    Sim (Lifted Backend.StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (2 * k + 1))
       (fun k => Lir.eval { p with main := g } k args mem ctx)
       (call art.object sym base core₀ flags) := by
   have h1 := checkOptCert_sim_at ho g args mem ctx
@@ -228,7 +228,7 @@ theorem call_sim_export_opt_run {p optLir q : Lir.Program} {optPlan : Option Lir
     (inv : EntryInv { xl with main := g } bcfg.reps core₀ retAddr args mem ctx)
     (hout : art.encoded.text.size ≤ (retAddr - base).toNat) :
     Sim (Lifted Backend.StackFinal)
-      (fun k => Lir.Opt.runClock ((art.stacked.program.blocks.size + 1) * (k + 1)))
+      (fun k => Lir.Opt.runClock ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun k => Lir.eval { p with main := g } k args mem ctx)
       (call art.object sym base core₀ flags) := by
   have h1 := checkOptCert_run_sim_at ho hg args mem ctx
@@ -368,7 +368,7 @@ theorem runOpt_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : OptRe
     (hsite : (D.withSite s).Ok a.backend.encoded.text.size)
     {r fn : Nat} {sym : String} (hr : a.front.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = Recheck.cfgParams a.front.cfg fn) :
-    Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)))
+    Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (2 * k + 1)))
       (fun k => (a.front.loaded (Recheck.model D)).call (optEntryOf a r fn) ns k)
       (fun k => (a.linkedAt D s).call (optRootOf a r fn sym) ns k) := by
   obtain ⟨hf, ho, hs, hv, he, hapart⟩ := runOpt_parts h
@@ -507,7 +507,7 @@ theorem runOpt_back_refines_at {cfg : Config} {P : Src.Program} {cert : OptRepla
     (hD : D.Ok a.backend.encoded.text.size) {s : Driver.Site}
     (hsite : (D.withSite s).Ok a.backend.encoded.text.size) :
     Sem.Refines (a.front.loaded (Recheck.model D)) (a.linkedAt D s) := by
-  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)), ?_⟩
+  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => Lir.Opt.runClock ((a.blocks + 1) * (2 * k + 1)), ?_⟩
   show Sim Eq _ ((a.front.loaded (Recheck.model D)).run (r, ns)) ((a.linkedAt D s).run (r, ns))
   unfold Rt.Loaded.run X86.LinkedAt.run
   have hl : (a.front.loaded (Recheck.model D)).entries[r]? = (a.front.lowered.roots[r]?).map fun p => optEntryOf a r p.1 := by
@@ -534,8 +534,8 @@ theorem runOpt_back_refines_at {cfg : Config} {P : Src.Program} {cert : OptRepla
         · simp only [hn, ↓reduceIte]; exact Sim.okConst rfl
         · simp only [hn, ↓reduceIte]
           exact Sim.laterConst rfl fun k hk => by
-            have hge := Lir.Opt.runClock_ge ((a.blocks + 1) * (k + 1))
-            have hpos : 0 < (a.blocks + 1) * (k + 1) := Nat.mul_pos (Nat.succ_pos _) (Nat.succ_pos _)
+            have hge := Lir.Opt.runClock_ge ((a.blocks + 1) * (2 * k + 1))
+            have hpos : 0 < (a.blocks + 1) * (2 * k + 1) := Nat.mul_pos (Nat.succ_pos _) (Nat.succ_pos _)
             omega
       · simp only [he, hlt, ↓reduceIte]
         exact Sim.bindStuck (hcs (ns.take (Recheck.cfgParams a.front.cfg fn)) (by simp only [List.length_take]; omega))
@@ -824,7 +824,7 @@ theorem runOptRc_call_sim_linked_at {cfg : Config} {P : Src.Program} {cert : RcO
     (hsite : (D.withSite s).Ok a.backend.encoded.text.size)
     {r fn : Nat} {sym : String} (hr : a.front.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = Recheck.cfgParams a.front.cfg.base fn) :
-    Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)))
+    Sim Eq (fun k => Lir.Opt.runClock ((a.blocks + 1) * (2 * k + 1)))
       (fun k => (a.front.loaded (Recheck.model D)).call (rcOptEntryOf a r fn) ns k)
       (fun k => (a.linkedAt D s).call (rcOptRootOf a r fn sym) ns k) := by
   obtain ⟨hf, ho, hs, hv, he, hapart⟩ := runOptRc_parts h
@@ -963,7 +963,7 @@ theorem runOptRc_back_refines_at {cfg : Config} {P : Src.Program} {cert : RcOptR
     (hD : D.Ok a.backend.encoded.text.size) {s : Driver.Site}
     (hsite : (D.withSite s).Ok a.backend.encoded.text.size) :
     Sem.Refines (a.front.loaded (Recheck.model D)) (a.linkedAt D s) := by
-  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => Lir.Opt.runClock ((a.blocks + 1) * (k + 1)), ?_⟩
+  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => Lir.Opt.runClock ((a.blocks + 1) * (2 * k + 1)), ?_⟩
   show Sim Eq _ ((a.front.loaded (Recheck.model D)).run (r, ns)) ((a.linkedAt D s).run (r, ns))
   unfold Rt.Loaded.run X86.LinkedAt.run
   have hl : (a.front.loaded (Recheck.model D)).entries[r]? = (a.front.lowered.roots[r]?).map fun p => rcOptEntryOf a r p.1 := by
@@ -990,8 +990,8 @@ theorem runOptRc_back_refines_at {cfg : Config} {P : Src.Program} {cert : RcOptR
         · simp only [hn, ↓reduceIte]; exact Sim.okConst rfl
         · simp only [hn, ↓reduceIte]
           exact Sim.laterConst rfl fun k hk => by
-            have hge := Lir.Opt.runClock_ge ((a.blocks + 1) * (k + 1))
-            have hpos : 0 < (a.blocks + 1) * (k + 1) := Nat.mul_pos (Nat.succ_pos _) (Nat.succ_pos _)
+            have hge := Lir.Opt.runClock_ge ((a.blocks + 1) * (2 * k + 1))
+            have hpos : 0 < (a.blocks + 1) * (2 * k + 1) := Nat.mul_pos (Nat.succ_pos _) (Nat.succ_pos _)
             omega
       · simp only [he, hlt, ↓reduceIte]
         exact Sim.bindStuck (hcs (ns.take (Recheck.cfgParams a.front.cfg.base fn)) (by simp only [List.length_take]; omega))

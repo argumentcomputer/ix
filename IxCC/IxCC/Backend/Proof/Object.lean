@@ -59,7 +59,7 @@ theorem object_sim_compact (hs : Select.run p = .ok (q, fired)) (hv : Validate.r
     (stream : X86.StreamCompact.Valid x.program plan input.encoded) (object : X86.ELF.Valid input bytes)
     (entry : input.entryBlock = x.program.entry) (flags : X86.ByteEval.Flags)
     (hret : core₀.memory.read64? (core₀.readReg .rsp) = .ok retAddr)
-    (hout : input.encoded.text.size ≤ (retAddr - base).toNat) (hb : ∀ k, k + 1 ≤ b (f k))
+    (hout : input.encoded.text.size ≤ (retAddr - base).toNat) (hb : ∀ k, 2 * k + 1 ≤ b (f k))
     (hends : ∀ k, Xl.eval l env k args mem ctx ≠ .stuck →
       Ends x core₀ retAddr Final (b k) (Xl.eval l env k args mem ctx)) :
     Sem.Sim (Lifted Final) f (fun k => Lir.eval p k args mem ctx)
@@ -76,7 +76,7 @@ theorem compile_sim {cfg : Config} {art : Artifact} (h : compile p cfg = .ok art
         (flags : X86.ByteEval.Flags)
         {Final : (List Word × X86.Memory) → Word → X86.Memory → X86.Stream.Holes → Prop} {b f : Nat → Nat},
         core₀.memory.read64? (core₀.readReg .rsp) = .ok retAddr →
-        art.encoded.text.size ≤ (retAddr - base).toNat → (∀ k, k + 1 ≤ b (f k)) →
+        art.encoded.text.size ≤ (retAddr - base).toNat → (∀ k, 2 * k + 1 ≤ b (f k)) →
         (∀ k, Xl.eval r.program cfg.env k args mem ctx ≠ .stuck →
           Ends art.checked core₀ retAddr Final (b k) (Xl.eval r.program cfg.env k args mem ctx)) →
         Sem.Sim (Lifted Final) f (fun k => Lir.eval p k args mem ctx)

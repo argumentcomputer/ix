@@ -764,7 +764,7 @@ theorem call_sim_export {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
     (inv : EntryInv { a.xl with main := g } (bigNatBackendConfig cfg a.front cert).reps
       core₀ retAddr args mem ctx)
     (hout : a.backend.encoded.text.size ≤ (retAddr - base).toNat) :
-    Sim (Lifted Backend.StackFinal) (fun k => (a.blocks + 1) * (k + 1))
+    Sim (Lifted Backend.StackFinal) (fun k => (a.blocks + 1) * (2 * k + 1))
       (fun k => Lir.eval { a.front.lowered.program with main := g } k args mem ctx)
       (call a.object sym base core₀ flags) := by
   obtain ⟨-, ho, hs, hv, he, hapart⟩ := run_parts h
@@ -818,7 +818,7 @@ theorem run_sound {cfg : Config} {lib : Rt.BigNat.CompiledBigNatLib}
       EntryInv { a.xl with main := g } (bigNatBackendConfig cfg a.front cert).reps
         core₀ retAddr args mem ctx →
       a.backend.encoded.text.size ≤ (retAddr - base).toNat →
-      Sim (Lifted Backend.StackFinal) (fun k => (a.blocks + 1) * (k + 1))
+      Sim (Lifted Backend.StackFinal) (fun k => (a.blocks + 1) * (2 * k + 1))
         (fun k => Lir.eval { a.front.lowered.program with main := g } k args mem ctx)
         (call a.object sym base core₀ flags)) := by
   obtain ⟨hf, -, -, -, -, -⟩ := run_parts h

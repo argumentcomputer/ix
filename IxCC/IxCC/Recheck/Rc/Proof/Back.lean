@@ -36,7 +36,7 @@ Lir program's, with the clock map `k ↦ (B + 1)(k + 1)`. -/
 theorem call_sim_linked_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backend.encoded.text.size)
     {r fn : Nat} {sym : String} (hr : a.front.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = cfgParams a.front.cfg.base fn) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1))
       (fun k => (a.front.loaded (model D)).call (entryOf a r fn) ns k)
       (fun k => (a.linkedAt D s).call (rootOf a r fn sym) ns k) := by
   obtain ⟨hf, xv, xl, hs, hv, he, hapart⟩ := run_parts h
@@ -167,7 +167,7 @@ include h hD in
 /-- **An exact call of a root**: `call_sim_linked_at` at the driver's own site. -/
 theorem call_sim_linked {r fn : Nat} {sym : String} (hr : a.front.lowered.roots[r]? = some (fn, sym))
     (ns : List Nat) (hns : ns.length = cfgParams a.front.cfg.base fn) :
-    Sim Eq (fun k => (a.blocks + 1) * (k + 1))
+    Sim Eq (fun k => (a.blocks + 1) * (2 * k + 1))
       (fun k => (a.front.loaded (model D)).call (entryOf a r fn) ns k)
       (fun k => (a.linked D).call (rootOf a r fn sym) ns k) :=
   call_sim_linked_at h hD (s := D.site) hD hr ns hns
@@ -179,7 +179,7 @@ which it is kept too refines the lowered Lir program loaded into `D`'s
 region. -/
 theorem back_refines_at {s : Driver.Site} (hsite : (D.withSite s).Ok a.backend.encoded.text.size) :
     Sem.Refines (a.front.loaded (model D)) (a.linkedAt D s) := by
-  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => (a.blocks + 1) * (k + 1), ?_⟩
+  refine Sem.Refines.of_sim (R := Eq) (fun _ _ h => h) fun ⟨r, ns⟩ => ⟨fun k => (a.blocks + 1) * (2 * k + 1), ?_⟩
   show Sim Eq _ ((a.front.loaded (model D)).run (r, ns)) ((a.linkedAt D s).run (r, ns))
   unfold Rt.Loaded.run X86.LinkedAt.run
   have hl : (a.front.loaded (model D)).entries[r]? = (a.front.lowered.roots[r]?).map fun p => entryOf a r p.1 := by

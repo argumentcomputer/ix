@@ -212,14 +212,24 @@ def shrinkStepNoAlignGo (program : Program) (plan : EncodingPlan) (idx : Compact
     let termOff := start + bodyBytes
     let enc' : BlockEnc :=
       match block.terminator with
-      | .jump target | .tailCall target =>
+      | .jump target =>
+          let jmpF := !block.instructions.isEmpty && target.toNat == i + 1 && target.toNat < program.blocks.size
+          let jmpS :=
+            if jmpF then false
+            else if enc.jmpShort then true
+            else
+              match idx.starts[target.toNat]? with
+              | some tgt => fits8At (termOff + 2) tgt
+              | none => false
+          { jccShort := false, jmpShort := jmpS, jmpFall := jmpF, padBefore := 0 }
+      | .tailCall target =>
           let jmpS :=
             if enc.jmpShort then true
             else
               match idx.starts[target.toNat]? with
               | some tgt => fits8At (termOff + 2) tgt
               | none => false
-          { jccShort := false, jmpShort := jmpS, padBefore := 0 }
+          { jccShort := false, jmpShort := jmpS, jmpFall := false, padBefore := 0 }
       | .branch producer args _ yes no .rel32 =>
           let pSize := (Encode.encodeOp producer args).size
           let jccS :=
@@ -285,12 +295,21 @@ def relaxStepGeneral (program : Program) (plan : EncodingPlan) : EncodingPlan ×
       let termOff := start + bodyBytes
       let enc' : BlockEnc :=
         match block.terminator with
-        | .jump target | .tailCall target =>
+        | .jump target =>
+            let jmpF := !block.instructions.isEmpty && target.toNat == i + 1 && target.toNat < program.blocks.size
+            let jmpS :=
+              if jmpF then false
+              else
+                match idx.starts[target.toNat]? with
+                | some tgt => fits8At (termOff + 2) tgt
+                | none => false
+            { enc with jccShort := false, jmpShort := jmpS, jmpFall := jmpF }
+        | .tailCall target =>
             let jmpS :=
               match idx.starts[target.toNat]? with
               | some tgt => fits8At (termOff + 2) tgt
               | none => false
-            { enc with jccShort := false, jmpShort := jmpS }
+            { enc with jccShort := false, jmpShort := jmpS, jmpFall := false }
         | .branch producer args _ yes no .rel32 =>
             let pSize := (Encode.encodeOp producer args).size
             let jccS :=
@@ -331,7 +350,15 @@ def widenStep (program : Program) (plan : EncodingPlan) : EncodingPlan × Bool :
       let termOff := start + bodyBytes
       let enc' : BlockEnc :=
         match block.terminator with
-        | .jump target | .tailCall target =>
+        | .jump target =>
+            if enc.jmpFall then enc
+            else
+              let jmpS := enc.jmpShort &&
+                match idx.starts[target.toNat]? with
+                | some tgt => fits8At (termOff + 2) tgt
+                | none => false
+              { enc with jmpShort := jmpS }
+        | .tailCall target =>
             let jmpS := enc.jmpShort &&
               match idx.starts[target.toNat]? with
               | some tgt => fits8At (termOff + 2) tgt

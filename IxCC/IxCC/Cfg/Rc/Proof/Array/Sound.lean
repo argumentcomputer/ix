@@ -661,7 +661,7 @@ theorem arr_object_call_sound
         ArrReturnedOutput P pairs raw H addresses external context base limit regionBytes lv lirOut ∧
         X86.ObjectEval.Lifted Backend.StackFinal lirOut objOut)
       (fun k => ArrayInline.arrInlineEntryClock lowered.runtime.program
-        ((art.stacked.program.blocks.size + 1) * (k + 1)))
+        ((art.stacked.program.blocks.size + 1) * (2 * k + 1)))
       (fun clock => Fir.run F clock root logical)
       (X86.ObjectEval.call art.object sym baseAddr core₀ flags) := by
   have hfront := arr_public_entry_eval_sim admission accepted exported sourceLookup den balance hbrw huniq

@@ -59,9 +59,10 @@ theorem runWith_default_plan {p q : Program} {s : Shape} {o : Order}
 
 theorem terminatorSizeWith_le (enc : BlockEnc) (terminator : Terminator) :
     terminatorSizeWith enc terminator ≤ Stream.terminatorSize terminator := by
-  rcases enc with ⟨jccShort, jmpShort, padBefore⟩
+  rcases enc with ⟨jccShort, jmpShort, jmpFall, padBefore⟩
   cases terminator with
-  | jump _ | tailCall _ => cases jmpShort <;> simp [terminatorSizeWith, Stream.terminatorSize]
+  | jump _ => cases jmpFall <;> cases jmpShort <;> simp [terminatorSizeWith, Stream.terminatorSize]
+  | tailCall _ => cases jmpShort <;> simp [terminatorSizeWith, Stream.terminatorSize]
   | ret => simp [terminatorSizeWith, Stream.terminatorSize]
   | branch _ _ _ _ _ reach =>
     cases reach <;> cases jccShort <;> cases jmpShort <;>

@@ -31,30 +31,37 @@ private structure BlockMetaK where
   bodySize : Nat
   term : Terminator
   prodSize : Nat
+  canFall : Bool
 
 private def termProdSizeK : Terminator → Nat
   | .branch producer args _ _ _ _ => (Encode.encodeList producer args).length
   | _ => 0
 
 private def terminatorSizeFastK (enc : BlockEnc) (prodSize : Nat) : Terminator → Nat
-  | .jump _ | .tailCall _ => if enc.jmpShort then 2 else 5
+  | .jump _ => if enc.jmpFall then 0 else if enc.jmpShort then 2 else 5
+  | .tailCall _ => if enc.jmpShort then 2 else 5
   | .branch _ _ _ _ _ .rel32 =>
       prodSize + (if enc.jccShort then 2 else 6) + (if enc.jmpShort then 2 else 5)
   | .branch _ _ _ _ _ .fall =>
       prodSize + (if enc.jccShort then 2 else 6)
   | .ret => 1
 
-private def precomputeMetaKAux : List Block → List BlockMetaK → List BlockMetaK
-  | [], accRev => accRev.reverse
-  | b :: bs, accRev =>
+private def precomputeMetaKAux (n : Nat) : Nat → List Block → List BlockMetaK → List BlockMetaK
+  | _, [], accRev => accRev.reverse
+  | i, b :: bs, accRev =>
+      let canFall :=
+        match b.terminator with
+        | .jump target => !b.instructions.isEmpty && target.toNat == i + 1 && target.toNat < n
+        | _ => false
       let m : BlockMetaK :=
         { bodySize := blockBodySizeK b
           term := b.terminator
-          prodSize := termProdSizeK b.terminator }
-      precomputeMetaKAux bs (m :: accRev)
+          prodSize := termProdSizeK b.terminator
+          canFall }
+      precomputeMetaKAux n (i + 1) bs (m :: accRev)
 
 private def precomputeMetaK (blocks : List Block) : List BlockMetaK :=
-  precomputeMetaKAux blocks []
+  precomputeMetaKAux blocks.length 0 blocks []
 
 private def defaultEncsKAux : Nat → List BlockEnc → List BlockEnc
   | 0, acc => acc
@@ -77,14 +84,24 @@ private def shrinkBlockNoAlignK (startTree : OffsetTree) (m : BlockMetaK) (enc :
     (start : Nat) : BlockEnc :=
   let termOff := start + m.bodySize
   match m.term with
-  | .jump target | .tailCall target =>
+  | .jump target =>
+      let jmpF := m.canFall
+      let jmpS :=
+        if jmpF then false
+        else if enc.jmpShort then true
+        else
+          match startTree.get? target.toNat with
+          | some tgt => fits8AtK (termOff + 2) tgt
+          | none => false
+      { jccShort := false, jmpShort := jmpS, jmpFall := jmpF, padBefore := 0 }
+  | .tailCall target =>
       let jmpS :=
         if enc.jmpShort then true
         else
           match startTree.get? target.toNat with
           | some tgt => fits8AtK (termOff + 2) tgt
           | none => false
-      { jccShort := false, jmpShort := jmpS, padBefore := 0 }
+      { jccShort := false, jmpShort := jmpS, jmpFall := false, padBefore := 0 }
   | .branch _ _ _ yes no .rel32 =>
       let pSize := m.prodSize
       let jccS :=
@@ -194,11 +211,20 @@ private def relaxBlockGeneralK (startTree : OffsetTree) (m : BlockMetaK) (enc : 
     (start : Nat) : BlockEnc :=
   let termOff := start + m.bodySize
   match m.term with
-  | .jump target | .tailCall target =>
+  | .jump target =>
+      let jmpF := m.canFall
+      let jmpS :=
+        if jmpF then false
+        else
+          match startTree.get? target.toNat with
+          | some tgt => fits8AtK (termOff + 2) tgt
+          | none => false
+      { enc with jccShort := false, jmpShort := jmpS, jmpFall := jmpF }
+  | .tailCall target =>
       let jmpS := match startTree.get? target.toNat with
         | some tgt => fits8AtK (termOff + 2) tgt
         | none => false
-      { enc with jccShort := false, jmpShort := jmpS }
+      { enc with jccShort := false, jmpShort := jmpS, jmpFall := false }
   | .branch _ _ _ yes no .rel32 =>
       let pSize := m.prodSize
       let jccS := match startTree.get? yes.toNat with
@@ -229,7 +255,14 @@ private def widenBlockK (startTree : OffsetTree) (m : BlockMetaK) (enc : BlockEn
     (start : Nat) : BlockEnc :=
   let termOff := start + m.bodySize
   match m.term with
-  | .jump target | .tailCall target =>
+  | .jump target =>
+      if enc.jmpFall then enc
+      else
+        let jmpS := enc.jmpShort && match startTree.get? target.toNat with
+          | some tgt => fits8AtK (termOff + 2) tgt
+          | none => false
+        { enc with jmpShort := jmpS }
+  | .tailCall target =>
       let jmpS := enc.jmpShort && match startTree.get? target.toNat with
         | some tgt => fits8AtK (termOff + 2) tgt
         | none => false

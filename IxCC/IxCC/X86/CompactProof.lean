@@ -362,9 +362,11 @@ theorem Valid.of_stream {program : Program} {n : Nat} {output : Encode.Output}
     by simpa [textSizeWith_default] using valid.textLength,
     by simpa [blockOffsetsWith_default] using valid.offsets,
     by rw [expectedRelocationsWith_default]; exact valid.relocations,
-    ?_, ?_, ?_⟩
+    ?_, ?_, ?_, ?_⟩
   · intro bi _
     simp [nopPadMatches, nopLengthsMatch]
+  · intro bi _ _ hfall
+    simp at hfall
   · intro bi block found idx instr foundInstr
     rw [blockStartWith_default, instructionMatchesWith_default]
     exact valid.instruction bi block found idx instr foundInstr
@@ -596,7 +598,7 @@ theorem branch_compact_at {program : Program} {plan : EncodingPlan} {output : En
       obtain ⟨noBound, noSlot⟩ := fallsWith_sound noFalls
       have hpad := valid.pad no.toNat noBound
       have hnoBlock : program.blocks[no.toNat]? = some program.blocks[no.toNat] := Array.getElem?_eq_getElem noBound
-      have hstartLt := blockStartWith_lt (plan := plan) hnoBlock
+      have hstartLt := valid.blockStartWith_lt hnoBlock
       have hpadSteps := maxPadSteps_ge plan no.toNat
       let afterJcc : ByteEval.State := { middle with rip := base + UInt64.ofNat (slotOffsetWith program plan no.toNat) }
       have hpadRun := nopPad_run (base := base) (state := afterJcc) hpad rfl
@@ -623,9 +625,10 @@ theorem AtPCWith.offset {program : Program} {plan : EncodingPlan} {base rip : Wo
   subst offset
   exact address
 
-theorem AtPCWith.small {program : Program} {plan : EncodingPlan} {pc : PC} {offset : Nat}
-    (bound : textSizeWith program plan < UInt64.size) (mapped : pcOffsetWith? program plan pc = some offset) :
-    offset < UInt64.size := Nat.lt_trans (pcOffsetWith_small mapped) bound
+theorem AtPCWith.small {program : Program} {plan : EncodingPlan} {output : Encode.Output}
+    {externals : ExternalTargets} (valid : Valid program plan output externals)
+    {pc : PC} {offset : Nat} (mapped : pcOffsetWith? program plan pc = some offset) :
+    offset < UInt64.size := Nat.lt_trans (valid.pcOffsetWith_small mapped) valid.textBound
 
 theorem target_entry_with {program : Program} {plan : EncodingPlan} {target : BlockId}
     (bound : target.toNat < program.blocks.size) :
@@ -657,7 +660,7 @@ theorem fetch_linear_with {checked : Checked} {plan : EncodingPlan} {output : En
   have mapped : pcOffsetWith? checked.program plan pc =
       some (blockStartWith checked.program plan pc.block.toNat + instructionOffset block pc.offset.toNat) := by
     simp [pcOffsetWith?, found, show pc.offset.toNat ≤ block.instructions.size by omega]
-  rw [address, rip_offset _ _ (AtPCWith.small valid.textBound mapped)]
+  rw [address, rip_offset _ _ (AtPCWith.small valid mapped)]
   exact valid.decode_linear found foundInstruction linear
 
 def LinearResultWith (program : Program) (plan : EncodingPlan) (base : Word) (before after : Machine) :
@@ -750,7 +753,9 @@ theorem control_progress_with {checked : Checked} {plan : EncodingPlan} {output 
     {block : Block} (found : checked.program.blocks[machine.pc.block.toNat]? = some block)
     (position : machine.pc.offset.toNat = block.instructions.size)
     (nextRunning : (step runtime checked machine).status = .running) :
-    ∃ count after, 0 < count ∧ count ≤ 3 + maxPadSteps plan ∧
+    ∃ count after,
+      (0 < count ∨ (0 < machine.pc.offset.toNat ∧ (step runtime checked machine).pc.offset.toNat = 0)) ∧
+      count ≤ 3 + maxPadSteps plan ∧
       ByteEval.run output.text base count state = .ok after ∧
       RunningAtWith checked.program plan base (step runtime checked machine) after := by
   have sourceStep := source_terminator runtime machine related.running found position
@@ -762,10 +767,52 @@ theorem control_progress_with {checked : Checked} {plan : EncodingPlan} {output 
   cases term : block.terminator with
   | ret =>
       simp [sourceStep, term, executeTerminator, related.returns] at nextRunning
-  | jump target | tailCall target =>
+  | jump target =>
       rw [term] at accepted bound
-      have hpos := terminatorSizeWith_pos (plan.at machine.pc.block.toNat) block.terminator
-      rw [term] at hpos
+      cases hfall : (plan.at machine.pc.block.toNat).jmpFall with
+      | true =>
+          simp only [terminatorMatchesWith, hfall, ↓reduceIte] at accepted
+          obtain ⟨targetBound, targetSlot⟩ := fallsWith_sound accepted
+          have hpad := valid.pad target.toNat targetBound
+          have htargetBlock : checked.program.blocks[target.toNat]? = some checked.program.blocks[target.toNat] :=
+            Array.getElem?_eq_getElem targetBound
+          have hstartLt := valid.blockStartWith_lt htargetBlock
+          have hpadSteps := maxPadSteps_ge plan target.toNat
+          have hnonEmpty := valid.jmpFallNonEmpty machine.pc.block.toNat block found hfall
+          have goEqual : step runtime checked machine = { machine with pc := ⟨target, 0⟩ } := by
+            simp [sourceStep, term, executeTerminator, Machine.goto, hasBlock_of_bound targetBound]
+          have hpadRun := nopPad_run (base := base) (state := state) hpad
+            (by simpa [targetSlot] using address)
+            (by unfold blockStartWith at hstartLt; omega)
+          refine ⟨(nopLengths (plan.at target.toNat).padBefore).length,
+            { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) },
+            .inr ⟨by omega, by rw [goEqual]; rfl⟩, by omega,
+            by simpa [blockStartWith] using hpadRun, ?_⟩
+          rw [goEqual]
+          exact ⟨related.core, related.running, related.returns, _, target_entry_with targetBound, rfl⟩
+      | false =>
+          have hpos := terminatorSizeWith_pos_of_ne_fall (plan.at machine.pc.block.toNat) (.jump target) (.inl hfall)
+          have ⟨targetBound, jumped⟩ :
+              target.toNat < checked.program.blocks.size ∧
+                ByteEval.step output.text base state =
+                  .ok { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) } := by
+            cases hjp : (plan.at machine.pc.block.toNat).jmpShort with
+            | true =>
+              simp only [terminatorMatchesWith, hfall, hjp, Bool.false_eq_true, ↓reduceIte] at accepted
+              exact ⟨(targets8_sound accepted).1, jump8_compact_at accepted base state address (by omega)⟩
+            | false =>
+              simp only [terminatorMatchesWith, hfall, hjp, Bool.false_eq_true, ↓reduceIte] at accepted
+              exact ⟨(targets32_sound accepted).1, jump32_compact_at accepted base state address (by omega)⟩
+          have goEqual : step runtime checked machine = { machine with pc := ⟨target, 0⟩ } := by
+            simp [sourceStep, term, executeTerminator, Machine.goto, hasBlock_of_bound targetBound]
+          refine ⟨1, { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) },
+            .inl (by omega), by omega, by simp [ByteEval.run, jumped], ?_⟩
+          rw [goEqual]
+          exact ⟨related.core, related.running, related.returns, _, target_entry_with targetBound, rfl⟩
+  | tailCall target =>
+      rw [term] at accepted bound
+      have hpos := terminatorSizeWith_pos_of_ne_fall (plan.at machine.pc.block.toNat) (.tailCall target)
+        (.inr (by intro _; simp))
       have ⟨targetBound, jumped⟩ :
           target.toNat < checked.program.blocks.size ∧
             ByteEval.step output.text base state =
@@ -780,7 +827,7 @@ theorem control_progress_with {checked : Checked} {plan : EncodingPlan} {output 
       have goEqual : step runtime checked machine = { machine with pc := ⟨target, 0⟩ } := by
         simp [sourceStep, term, executeTerminator, Machine.goto, hasBlock_of_bound targetBound]
       refine ⟨1, { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) },
-        by omega, by omega, by simp [ByteEval.run, jumped], ?_⟩
+        .inl (by omega), by omega, by simp [ByteEval.run, jumped], ?_⟩
       rw [goEqual]
       exact ⟨related.core, related.running, related.returns, _, target_entry_with targetBound, rfl⟩
   | branch producer args condition yes no reach =>
@@ -795,7 +842,7 @@ theorem control_progress_with {checked : Checked} {plan : EncodingPlan} {output 
       rw [← related.core] at produced
       obtain ⟨count, hpos, hle, branched⟩ :=
         branch_compact_at valid accepted linear base state address bound produced (sameTest.trans tested)
-      refine ⟨count, _, hpos, hle, branched, ?_⟩
+      refine ⟨count, _, .inl hpos, hle, branched, ?_⟩
       rw [sourceStep, goEqual]
       exact ⟨rfl, related.running, related.returns, _, target_entry_with targetBound, rfl⟩
 
@@ -804,7 +851,9 @@ theorem running_progress_with {checked : Checked} {plan : EncodingPlan} {output 
     (free : CallFree checked.program) (runtime : Runtime) (machine : Machine)
     (base : Word) (state : ByteEval.State) (related : RunningAtWith checked.program plan base machine state)
     (nextRunning : (step runtime checked machine).status = .running) :
-    ∃ count after, 0 < count ∧ count ≤ 3 + maxPadSteps plan ∧
+    ∃ count after,
+      (0 < count ∨ (0 < machine.pc.offset.toNat ∧ (step runtime checked machine).pc.offset.toNat = 0)) ∧
+      count ≤ 3 + maxPadSteps plan ∧
       ByteEval.run output.text base count state = .ok after ∧
       RunningAtWith checked.program plan base (step runtime checked machine) after := by
   obtain ⟨offset, mapped, _⟩ := related.pc
@@ -813,7 +862,7 @@ theorem running_progress_with {checked : Checked} {plan : EncodingPlan} {output 
   | some instruction =>
       obtain ⟨after, evaluated, next⟩ := linear_progress_with valid runtime machine base state related found
         foundInstruction (free _ _ found _ _ foundInstruction) nextRunning
-      exact ⟨1, after, by omega, by omega, by simp [ByteEval.run, evaluated], next⟩
+      exact ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, evaluated], next⟩
   | none =>
       have position : machine.pc.offset.toNat = block.instructions.size := by
         have missing := Array.getElem?_eq_none_iff.mp foundInstruction
@@ -857,7 +906,7 @@ theorem halting_ret_with {checked : Checked} {plan : EncodingPlan} {output : Enc
           · simp [sourceStep, term, executeTerminator, related.returns]
           · have address := related.pc.offset found bound
             rw [position] at address
-            have small := AtPCWith.small valid.textBound mapped
+            have small := AtPCWith.small valid mapped
             rw [offsetEqual, position] at small
             rw [address, rip_offset _ _ small]
             simpa [term, terminatorMatchesWith, decodes, beq_iff_eq] using accepted
@@ -1341,7 +1390,9 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
     (position : machine.pc.offset.toNat = block.instructions.size) (notRet : block.terminator ≠ .ret)
     (safe : TerminatorSafe holes machine.returns block.terminator machine.core)
     (nextRunning : (step runtime checked machine).status = .running) :
-    ∃ count after, 0 < count ∧ count ≤ 3 + maxPadSteps plan ∧
+    ∃ count after,
+      (0 < count ∨ (0 < machine.pc.offset.toNat ∧ (step runtime checked machine).pc.offset.toNat = 0)) ∧
+      count ≤ 3 + maxPadSteps plan ∧
       ByteEval.run output.text base count state = .ok after ∧
       RelatedWith checked.program plan base (terminatorHoles holes block.terminator machine.core)
         (step runtime checked machine) after := by
@@ -1354,10 +1405,52 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
   have wf := checked_terminator_wf found
   cases term : block.terminator with
   | ret => exact False.elim (notRet term)
-  | jump target | tailCall target =>
+  | jump target =>
       rw [term] at accepted bound
-      have hpos := terminatorSizeWith_pos (plan.at machine.pc.block.toNat) block.terminator
-      rw [term] at hpos
+      cases hfall : (plan.at machine.pc.block.toNat).jmpFall with
+      | true =>
+          simp only [terminatorMatchesWith, hfall, ↓reduceIte] at accepted
+          obtain ⟨targetBound, targetSlot⟩ := fallsWith_sound accepted
+          have hpad := valid.pad target.toNat targetBound
+          have htargetBlock : checked.program.blocks[target.toNat]? = some checked.program.blocks[target.toNat] :=
+            Array.getElem?_eq_getElem targetBound
+          have hstartLt := valid.blockStartWith_lt htargetBlock
+          have hpadSteps := maxPadSteps_ge plan target.toNat
+          have hnonEmpty := valid.jmpFallNonEmpty machine.pc.block.toNat block found hfall
+          have goEqual : step runtime checked machine = { machine with pc := ⟨target, 0⟩ } := by
+            simp [sourceStep, term, executeTerminator, Machine.goto, hasBlock_of_bound targetBound]
+          have hpadRun := nopPad_run (base := base) (state := state) hpad
+            (by simpa [targetSlot] using address)
+            (by unfold blockStartWith at hstartLt; omega)
+          refine ⟨(nopLengths (plan.at target.toNat).padBefore).length,
+            { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) },
+            .inr ⟨by omega, by rw [goEqual]; rfl⟩, by omega,
+            by simpa [blockStartWith] using hpadRun, ?_⟩
+          rw [goEqual]
+          exact ⟨related.core, related.running, _, target_entry_with targetBound, rfl⟩
+      | false =>
+          have hpos := terminatorSizeWith_pos_of_ne_fall (plan.at machine.pc.block.toNat) (.jump target) (.inl hfall)
+          have ⟨targetBound, jumped⟩ :
+              target.toNat < checked.program.blocks.size ∧
+                ByteEval.step output.text base state =
+                  .ok { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) } := by
+            cases hjp : (plan.at machine.pc.block.toNat).jmpShort with
+            | true =>
+              simp only [terminatorMatchesWith, hfall, hjp, Bool.false_eq_true, ↓reduceIte] at accepted
+              exact ⟨(targets8_sound accepted).1, jump8_compact_at accepted base state address (by omega)⟩
+            | false =>
+              simp only [terminatorMatchesWith, hfall, hjp, Bool.false_eq_true, ↓reduceIte] at accepted
+              exact ⟨(targets32_sound accepted).1, jump32_compact_at accepted base state address (by omega)⟩
+          have goEqual : step runtime checked machine = { machine with pc := ⟨target, 0⟩ } := by
+            simp [sourceStep, term, executeTerminator, Machine.goto, hasBlock_of_bound targetBound]
+          refine ⟨1, { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) },
+            .inl (by omega), by omega, by simp [ByteEval.run, jumped], ?_⟩
+          rw [goEqual]
+          exact ⟨related.core, related.running, _, target_entry_with targetBound, rfl⟩
+  | tailCall target =>
+      rw [term] at accepted bound
+      have hpos := terminatorSizeWith_pos_of_ne_fall (plan.at machine.pc.block.toNat) (.tailCall target)
+        (.inr (by intro _; simp))
       have ⟨targetBound, jumped⟩ :
           target.toNat < checked.program.blocks.size ∧
             ByteEval.step output.text base state =
@@ -1372,7 +1465,7 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
       have goEqual : step runtime checked machine = { machine with pc := ⟨target, 0⟩ } := by
         simp [sourceStep, term, executeTerminator, Machine.goto, hasBlock_of_bound targetBound]
       refine ⟨1, { state with rip := base + UInt64.ofNat (blockStartWith checked.program plan target.toNat) },
-        by omega, by omega, by simp [ByteEval.run, jumped], ?_⟩
+        .inl (by omega), by omega, by simp [ByteEval.run, jumped], ?_⟩
       rw [goEqual]
       exact ⟨related.core, related.running, _, target_entry_with targetBound, rfl⟩
   | branch producer args condition yes no reach =>
@@ -1400,7 +1493,7 @@ theorem paired_control_progress_with {checked : Checked} {plan : EncodingPlan} {
               state.flags {} out.flags, ← typedFlags, tested]
           obtain ⟨count, hpos, hle, branched⟩ :=
             branch_compact_at valid accepted linear base state address bound produced byteTest
-          refine ⟨count, _, hpos, hle, branched, ?_⟩
+          refine ⟨count, _, .inl hpos, hle, branched, ?_⟩
           rw [sourceStep, goEqual]
           exact ⟨coresRelated, related.running, _, target_entry_with targetBound, rfl⟩
 
@@ -1471,7 +1564,7 @@ theorem fused_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
         have nextSmall : blockStartWith checked.program plan machine.pc.block.toNat +
             instructionOffset block machine.pc.offset.toNat +
             instructionSize (.fused producer pargs consumer cargs) < UInt64.size :=
-          AtPCWith.small valid.textBound nextMapped
+          AtPCWith.small valid nextMapped
         have step1Fetch := step_decoded address (by omega) pDecoded
         let midFlags := state.flags.merge (desc producer).flagsOut outP.flags
         let midState : ByteEval.State :=
@@ -1543,7 +1636,7 @@ theorem chain_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
   have indexBound := (Array.getElem?_eq_some_iff.mp foundInstruction).1
   have address := related.pc.offset found (by omega)
   have nextMapped := pcOffsetWith_next (plan := plan) found foundInstruction
-  have nextSmall := AtPCWith.small valid.textBound nextMapped
+  have nextSmall := AtPCWith.small valid nextMapped
   rw [instructionSize_chain] at nextMapped nextSmall
   obtain ⟨final, ran, related', rip'⟩ := chainRows_run (fun o args observed noMem stack related =>
       runRel_coreRelatedWith o args observed noMem stack related) (first :: rest) _ state machine.core {} []
@@ -1586,7 +1679,7 @@ theorem unwind_progress_with {checked : Checked} {plan : EncodingPlan} {output :
           some (blockStartWith checked.program plan machine.pc.block.toNat +
             instructionOffset block machine.pc.offset.toNat) := by
         simp [pcOffsetWith?, found, show machine.pc.offset.toNat ≤ block.instructions.size by omega]
-      have small := AtPCWith.small valid.textBound mapped
+      have small := AtPCWith.small valid mapped
       have sameAddr : source.eval state.core = source.eval machine.core := by
         simp [MemAddr.eval, related.core.readReg]
       have physicalRead : state.core.memory.read64? (source.eval state.core) = .ok sp := by
@@ -1624,7 +1717,7 @@ theorem call_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
   have mapped : pcOffsetWith? checked.program plan machine.pc =
       some (blockStartWith checked.program plan machine.pc.block.toNat + instructionOffset block machine.pc.offset.toNat) := by
     simp [pcOffsetWith?, found, show machine.pc.offset.toNat ≤ block.instructions.size by omega]
-  have physicalFetch := step_decoded address (AtPCWith.small valid.textBound mapped) fetched
+  have physicalFetch := step_decoded address (AtPCWith.small valid mapped) fetched
   have next := pc_next found foundInstruction
   have continuation := pcOffsetWith_next (plan := plan) found foundInstruction
   have size : instructionSize (.call target) = 5 := rfl
@@ -1720,7 +1813,9 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
     (related : RelatedWith checked.program plan base holes machine state)
     (safe : SafeAt checked.program holes machine)
     (nextRunning : (step runtime checked machine).status = .running) :
-    ∃ count after, 0 < count ∧ count ≤ 3 + maxPadSteps plan ∧
+    ∃ count after,
+      (0 < count ∨ (0 < machine.pc.offset.toNat ∧ (step runtime checked machine).pc.offset.toNat = 0)) ∧
+      count ≤ 3 + maxPadSteps plan ∧
       ByteEval.run output.text base count state = .ok after ∧
       RelatedWith checked.program plan base (holeStep checked.program machine holes)
         (step runtime checked machine) after := by
@@ -1736,28 +1831,28 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
           cases instruction <;> simp_all [holeStep, Encode.linearInstruction]
         obtain ⟨after, executed, next⟩ := paired_linear_progress_with valid runtime machine base holes state related
           found foundInstruction linear access nextRunning
-        exact ⟨1, after, by omega, by omega, by simp [ByteEval.run, executed], changed.symm ▸ next⟩
+        exact ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, executed], changed.symm ▸ next⟩
       · cases instruction
         case op o args => exact absurd (checked_linear found foundInstruction) linear
         case call target =>
           simp only [SafeAt, found, foundInstruction] at safe
           obtain ⟨after, executed, next⟩ := call_progress_with valid runtime machine base holes state related
             found foundInstruction safe.1 safe.2.1 safe.2.2
-          refine ⟨1, after, by omega, by omega, by simp [ByteEval.run, executed], ?_⟩
+          refine ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, executed], ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case callRuntime intrinsic => simp [SafeAt, found, foundInstruction] at safe
         case fused producer pargs consumer cargs =>
           simp only [SafeAt, found, foundInstruction] at safe
           obtain ⟨after, executed, next⟩ := fused_progress_with valid runtime machine base holes state related
             found foundInstruction safe.1 safe.2 nextRunning
-          refine ⟨2, after, by omega, by omega, executed, ?_⟩
+          refine ⟨2, after, .inl (by omega), by omega, executed, ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case chain first rest =>
           have wf := checked_instruction_wf found foundInstruction
           obtain ⟨_, short, _, _⟩ := Encode.wellFormed_chain wf
           obtain ⟨after, executed, next⟩ := chain_progress_with valid runtime machine base holes state related
             found foundInstruction nextRunning
-          refine ⟨(first :: rest).length, after, by simp, by simp only [List.length_cons, maxChain] at short ⊢; omega,
+          refine ⟨(first :: rest).length, after, .inl (by simp), by simp only [List.length_cons, maxChain] at short ⊢; omega,
             executed, ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case unwind source =>
@@ -1766,7 +1861,7 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
             safe.1 ⟨source.eval machine.core, 8⟩ (by simp)
           obtain ⟨after, executed, next⟩ := unwind_progress_with valid runtime machine base holes state related
             found foundInstruction data nextRunning
-          refine ⟨1, after, by omega, by omega, by simp [ByteEval.run, executed], ?_⟩
+          refine ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, executed], ?_⟩
           have unchanged : holeStep checked.program machine holes = holes := by
             simp [holeStep, found, foundInstruction, nextHoles, clearAccesses]
           rwa [unchanged]
@@ -1783,7 +1878,7 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
             simp only [returns] at access
             obtain ⟨after, executed, next⟩ := ret_progress_with valid runtime machine base holes state related
               found safe.1 term frame rest returns access.1 access.2.1 access.2.2
-            refine ⟨1, after, by omega, by omega, by simp [ByteEval.run, executed], ?_⟩
+            refine ⟨1, after, .inl (by omega), by omega, by simp [ByteEval.run, executed], ?_⟩
             simpa only [holeStep, found, foundInstruction, term, terminatorHoles] using next
       · have access : TerminatorSafe holes machine.returns block.terminator machine.core := by
           have terminatorSafe := safe.2

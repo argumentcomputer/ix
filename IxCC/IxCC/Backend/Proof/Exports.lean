@@ -261,7 +261,7 @@ theorem call_sim_export (hs : Select.select p = .ok q) (hv : Validate.run cfg.en
     (base retAddr : Word) (flags : X86.ByteEval.Flags)
     (inv : Stacking.Proof.EntryInv { l with main := g } cfg.reps core₀ retAddr args mem ctx)
     (hout : art.encoded.text.size ≤ (retAddr - base).toNat) :
-    Sem.Sim (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (k + 1))
+    Sem.Sim (Lifted StackFinal) (fun k => (art.stacked.program.blocks.size + 1) * (2 * k + 1))
       (fun k => Lir.eval { p with main := g } k args mem ctx) (call art.object sym base core₀ flags) := by
   obtain ⟨cq, stream, htext, hsym, hends, -⟩ := emitted_call_ends he hapart hf hconv
   have hcall := X86.ObjectEval.call_sim_of_ends_compact stream htext hsym inv.slot hout (flags := flags)
