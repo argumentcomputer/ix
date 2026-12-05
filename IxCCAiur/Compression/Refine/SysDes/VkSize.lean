@@ -176,9 +176,8 @@ theorem readSysCircuitsN_material_size (s : ByteList) (n : Nat) :
     · rename_i hn
       simp only [beq_iff_eq] at hn
       have h1 := readCircuit_ok_one hn
-      have he : readSysCircuit s = { ok := 1, val := (readSysCircuit s).val,
-          limbs := (readSysCircuit s).limbs, rest := (readSysCircuit s).rest,
-          prefixLen := (readSysCircuit s).prefixLen } := by
+      have he : readSysCircuit s = ParseCircuit.mk 1 (readSysCircuit s).val
+          (readSysCircuit s).limbs (readSysCircuit s).rest (readSysCircuit s).prefixLen := by
         rw [← h1]
       have ht := ih (readSysCircuit s).rest
       have hc := vkCircuitOnto_size
