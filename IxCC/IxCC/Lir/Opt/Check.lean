@@ -222,6 +222,20 @@ def memFactFromWrites (facts : List PFact) (w : Width) (a v : SymExpr) : List Me
         memFactFromWrites facts w a v rest
       else false
 
+/-- Final-memory equivalence of two normalized write logs under dominating `facts`: entry by entry,
+the same width, fact-equivalent addresses (`exprEquivFacts`) and fact-equivalent stored values
+(`exprEquivFactsEx`, which also sees through a redundant low-width mask `x &&& 0xffffffff` when
+`x ≤ 0xffffffff` is implied). Extends `symMemEquiv` (plain `exprEquiv`) to stores whose value an
+optimizer simplified using a range fact. -/
+def writesEquivFacts (facts : List PFact) : List MemWrite → List MemWrite → Bool
+  | [], [] => true
+  | w1 :: r1, w2 :: r2 =>
+      w1.width == w2.width &&
+      exprEquivFacts facts w1.addr w2.addr &&
+      exprEquivFactsEx facts w1.val w2.val &&
+      writesEquivFacts facts r1 r2
+  | _, _ => false
+
 /-- Verification plan for a whole program `p → q` (`none` means the function is identical). -/
 structure ProgPlan where
   funcs : Array (Option FuncPlan)
@@ -678,7 +692,8 @@ def checkSeg (valOff : VReg) (inv : BlockInv) (seg1 seg2 : List Stmt) : Option S
   let st0 := { SegState.ofInv inv with valOff }
   let st1 := stepSrcList st0 seg1
   let st2 ← stepTgtList st1 seg2
-  if symMemEquiv st2.smem1 st2.smem2 then some st2 else none
+  if symMemEquiv st2.smem1 st2.smem2 || writesEquivFacts st2.facts st2.smem1 st2.smem2 then some st2
+  else none
 
 /-! ## Checking arguments, calls, entailment, edges, and terminators -/
 
@@ -1291,8 +1306,17 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (L : L
   -- Map normalized symbolic expression (including loaded values!) back to a canonical source register `x ∈ srcDef1`
   let exprToSrc : List (SymExpr × VReg) :=
     defList.map fun x => ((srcLookup srcEnv1 x).norm, x)
+  -- A register that still holds its own entry value (`srcEnv1[z] = .reg z`) is the canonical name
+  -- of `.reg z`: prefer it to any alias `x` with `srcEnv1[x] = .reg z` (an invariant loop-header
+  -- parameter, say). Otherwise the name chosen inside a loop body (the alias, by ascending order)
+  -- differs from the one chosen on the preheader edge (`z`), the loop-header meet drops both the
+  -- alias equality and every target binding expressed through `z` (a hoisted `z - 1`, say), and
+  -- the plan for the loop body cannot express the target's hoisted values.
+  let isSelf (z : VReg) : Bool := srcDef1.contains z && (srcLookup srcEnv1 z).norm == .reg z
   let findSrcReg (e : SymExpr) : Option VReg :=
-    (exprToSrc.find? fun (se, _) => se == e).map (·.2)
+    match e with
+    | .reg z => if isSelf z then some z else (exprToSrc.find? fun (se, _) => se == e).map (·.2)
+    | _ => (exprToSrc.find? fun (se, _) => se == e).map (·.2)
   let isFixed (x : VReg) : Bool :=
     srcDef1.contains x && (srcLookup srcEnv1 x) == .reg x &&
     findSrcReg (.reg x) == some x
@@ -1397,7 +1421,12 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (L : L
         | _, _ => a < b
   let orderedDefs := defList.mergeSort ltOrder
   let findRep (e : SymExpr) (x : VReg) : Option VReg :=
-    orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == e
+    -- a self-holding register is its own representative, and the representative of its aliases
+    if isSelf x && e == .reg x then none
+    else match e with
+      | .reg z => if z != x && isSelf z then some z
+          else orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == e
+      | _ => orderedDefs.find? fun x0 => ltOrder x0 x && (srcLookup srcEnv1 x0).norm == e
   let tgtRegOf : List (SymExpr × VReg) :=
     defList.filterMap fun y =>
       if (tgtEnv1.get? y).isSome then some ((srcLookup srcEnv1 y).norm, y) else none
@@ -1496,6 +1525,12 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (L : L
                 | some b' => some (x, SymExpr.bin .shr .w64 b' (.imm k))
                 | none => rewriteElim x sx
             | _ => rewriteElim x sx
+  -- Never keep both directions of a register alias (`x ↦ z` and `z ↦ x`): a 2-cycle makes
+  -- `SegState.ofInv` swap the two names, so facts stated over one name stop matching the other.
+  let srcEq0 := srcEq0.filter fun (x, e) =>
+    match e with
+    | .reg z => !(z < x && srcEq0.contains (z, .reg x))
+    | _ => true
   let flatStep (xs : List (VReg × SymExpr)) : List (VReg × SymExpr) :=
     let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
     xs.map fun (x, e) =>
@@ -1807,6 +1842,12 @@ private def buildAfterCallInv (st : SegState) (rs : List VReg)
                     else rewriteElim x sx
                 | _, _, _, _ => rewriteElim x sx
             | _ => rewriteElim x sx
+  -- Never keep both directions of a register alias (`x ↦ z` and `z ↦ x`): a 2-cycle makes
+  -- `SegState.ofInv` swap the two names, so facts stated over one name stop matching the other.
+  let srcEq0 := srcEq0.filter fun (x, e) =>
+    match e with
+    | .reg z => !(z < x && srcEq0.contains (z, .reg x))
+    | _ => true
   let flatStep (xs : List (VReg × SymExpr)) : List (VReg × SymExpr) :=
     let m := Src.NatMap.ofList (xs.map fun (x, e) => (x, e.norm))
     xs.map fun (x, e) =>
@@ -2077,6 +2118,12 @@ private def inferBlockCalls (valOff : VReg) (inv : BlockInv) (liveOutF liveOutG 
   | some st2 => go st2 [] calls1 calls2
   | none => none
 
+/-- Pass budget of `inferFuncPlan`'s fixpoint (it stops at the first pass that changes nothing).
+Functions with several versioned/peeled copies of a loop nest need more than a dozen passes for the
+loop-header invariants to weaken to their fixpoint; a plan cut off earlier carries stale
+first-iteration equalities and the checker rejects the whole function. -/
+def inferPlanMaxPasses : Nat := 48
+
 /-- Untrusted fixpoint inference of `FuncPlan` directly from `(F, G)`.
 Starts from entry `(0, 0)` with `entryInv = F.params`, iterates over RPO blocks until
 every `(srcL, tgtL)` block invariant reaches a fixpoint (supporting multi-version target
@@ -2185,7 +2232,7 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
       | fuel + 1, bs, es =>
           let (bs', es', ch) := pass bs es
           if !ch then bs' else fix fuel bs' es'
-    let finalPlans := fix (min (8 * n + 8) 12) initPlans initInEdges
+    let finalPlans := fix (min (8 * n + 8) inferPlanMaxPasses) initPlans initInEdges
     let blocks : Array (Option BlockPlan) := finalPlans.map List.head?
     let extra : List (Label × BlockPlan) :=
       (List.range n).flatMap fun L =>

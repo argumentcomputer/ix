@@ -3520,6 +3520,30 @@ theorem stepTotalTgtList_sound {ρ₁₀ : Env} {mem : X86.Memory} {ctx : Word} 
       · exact hnc1
       · exact hnc2 s' hs'
 
+/-- `writesEquivFacts` soundness: under facts that hold, two write logs it relates produce the same
+memory (same widths, equal addresses and equal stored words, entry by entry). -/
+theorem writesEquivFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {mem₀ : X86.Memory}
+    {facts : List PFact} (hfacts : FactsHold ρ ctx snaps facts) :
+    ∀ {ws1 ws2 : List MemWrite} {m1 m2 : X86.Memory},
+      writesEquivFacts facts ws1 ws2 = true →
+      applyWrites ρ ctx snaps mem₀ ws1 = some m1 →
+      applyWrites ρ ctx snaps mem₀ ws2 = some m2 →
+      m1 = m2
+  | [], [], m1, m2, _, h1, h2 => by
+      simp only [applyWrites, Option.some.injEq] at h1 h2; rw [← h1, ← h2]
+  | w1 :: r1, w2 :: r2, m1, m2, heq, h1, h2 => by
+      simp only [writesEquivFacts, Bool.and_eq_true, beq_iff_eq] at heq
+      obtain ⟨⟨⟨hw, ha⟩, hv⟩, hr⟩ := heq
+      simp only [applyWrites, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at h1 h2
+      obtain ⟨m1', hm1', a1, ha1, v1, hv1, rfl⟩ := h1
+      obtain ⟨m2', hm2', a2, ha2, v2, hv2, rfl⟩ := h2
+      have hm := writesEquivFacts_sound hfacts hr hm1' hm2'
+      have ha_eq := exprEquivFacts_sound hfacts ha ha1 ha2
+      have hv_eq := exprEquivFactsEx_sound hfacts hv hv1 hv2
+      rw [hm, hw, ha_eq, hv_eq]
+  | [], _ :: _, _, _, heq, _, _ => by cases heq
+  | _ :: _, [], _, _, heq, _, _ => by cases heq
+
 /-! ## Master segment theorem (`checkSeg_sound`) -/
 
 /-- **Segment soundness:** if `checkSeg inv seg1 seg2 = some st` and `seg1` runs from
@@ -3543,7 +3567,10 @@ theorem checkSeg_sound {valOff : VReg} {inv : BlockInv} {seg1 seg2 : List Stmt} 
     have h0 := segInv_ofInvWith hfresh hinv
     obtain ⟨ρ₁₀1, snaps1, h1⟩ := stepSrcList_sound h0 hx1
     obtain ⟨ρ_sym, ρ₂', mem₂', snaps2, hx2, h2⟩ := stepTgtList_sound h1 htgt
-    have heq_mem : mem₁ = mem₂' := writesEquiv_sound hmeq h2.smem1Ok h2.smem2Ok
+    have heq_mem : mem₁ = mem₂' := by
+      rcases Bool.or_eq_true_iff.mp hmeq with h | h
+      · exact writesEquiv_sound h h2.smem1Ok h2.smem2Ok
+      · exact writesEquivFacts_sound h2.factsHold h h2.smem1Ok h2.smem2Ok
     subst heq_mem
     exact ⟨ρ_sym, ρ₂', snaps2, hx2, h2⟩
   · cases hmem

@@ -22,8 +22,10 @@ replay of `Lir.Opt.run` with the proved validator (`checkOptCert`, i.e. `checkPr
 This file is not replayed and carries no proof. It keeps a function only where
 `checkFuncWithPlan` already accepts the result, so the certificate it produces is accepted.
 
-Limits: call-free loops of at most `maxLoopBlocks` blocks whose header region has at most
-`maxRegionBlocks` blocks, at most `maxGuards` arrays per loop, and a function grows to at most
+Limits: call-free loops of at most `maxLoopBlocks` hot blocks whose header region has at most
+`maxRegionBlocks` hot blocks (cold blocks, the trap relays and slow paths each array access brings,
+are not counted: they add copy size but never run on the fast path), with at most
+`maxRegionTotal` blocks in all, at most `maxGuards` arrays per loop, and a function grows to at most
 `2 · size + maxGrowth` blocks.
 -/
 
@@ -35,8 +37,9 @@ open IxCC.Lir (VReg Label Arg Addr Base Rhs LimbOp Stmt Edge Term Block Func Pro
 open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader shiftEdgeTargets
   shiftTermTargets gvnFunc checkFuncWithPlan inferFuncPlan isTrivialStub maxLocalOptBlocks)
 
-def maxLoopBlocks : Nat := 32
-def maxRegionBlocks : Nat := 96
+def maxLoopBlocks : Nat := 64
+def maxRegionBlocks : Nat := 192
+def maxRegionTotal : Nat := 384
 def maxGuards : Nat := 4
 def maxGrowth : Nat := 160
 
@@ -137,7 +140,11 @@ def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) (Func × Na
   if backSrcs.isEmpty then throw none
   let loopNodes := naturalLoopNodes n preds h backSrcs
   let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
-  if loopList.length > maxLoopBlocks then throw none
+  let hotCount (bs : List Label) : Nat :=
+    bs.countP fun b => match F.blocks[b]? with
+      | some blk => !blk.cold
+      | none => true
+  if hotCount loopList > maxLoopBlocks || loopList.length > maxRegionTotal then throw none
   let some hdr := F.blocks[h]? | throw none
   if hdr.cold then throw none
   let blocksOf : List Block := loopList.filterMap fun b => F.blocks[b]?
@@ -174,7 +181,7 @@ def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) (Func × Na
   | some (ph, eToH) =>
     let some phBlk := F.blocks[ph]? | throw none
     let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
-    if region.length > maxRegionBlocks then throw none
+    if hotCount region > maxRegionBlocks || region.length > maxRegionTotal then throw none
     -- Layout (labels after the change): the guard chain and the hops back into the original
     -- loop are inserted right after `ph`, so every entry into the original loop stays a forward
     -- edge (`inferFuncPlan` follows only forward relays into a loop header); everything from

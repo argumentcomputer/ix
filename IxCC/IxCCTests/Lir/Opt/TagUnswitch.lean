@@ -62,6 +62,21 @@ def sumLoop : Program := arrayLoop true
 /-- The read-only loop (a search-like loop: the producer leaves it). -/
 def scanLoop : Program := arrayLoop false
 
+/-- The writing loop with `k ≥ 1` extra hot relay blocks on its back path (a loop of `4 + k`
+blocks; the two trap relays are cold and outside the loop). -/
+def longArrayLoop (k : Nat) : Program :=
+  match (arrayLoop true).funcs[0]? with
+  | none => arrayLoop true
+  | some F =>
+    let n := F.blocks.size
+    let relay (i : Nat) : Block :=
+      { term := if i + 1 < k then .jump ⟨n + i + 1, []⟩ else .jump ⟨1, [.v 7, .v 6]⟩ }
+    match F.blocks[6]? with
+    | none => arrayLoop true
+    | some b6 =>
+      mkProg { F with blocks :=
+        (F.blocks.set! 6 { b6 with term := .jump ⟨n, []⟩ }) ++ ((List.range k).map relay).toArray }
+
 /-- The same loop without the empty-array test (nothing to unswitch). -/
 def plainLoop : Program := mkProg
   { name := "plainLoop", params := [0, 1], results := 1, blocks := #[
@@ -149,5 +164,17 @@ def run : IO Unit := do
   need p3.wellFormed "the read-only loop is well formed"
   need (TagUnswitch.unswitchProgram p3 == p3) "a read-only array loop is unchanged (profitability)"
   IO.println "  [ok] a read-only array loop (no store into a guarded array) is left unchanged"
+  -- 4. a loop longer than 32 blocks but within the hot-block cap qualifies; one beyond it does not
+  let pL := longArrayLoop 40
+  need pL.wellFormed "the long loop is well formed"
+  let qL := TagUnswitch.unswitchProgram pL
+  need (qL != pL) "the producer fires on a 44-block loop"
+  need qL.wellFormed "the unswitched long loop is well formed"
+  need (Lir.Opt.check pL qL) "Lir.Opt.check accepts the unswitched long loop"
+  need (evalDigests pL inputs == evalDigests qL inputs) "Lir.eval agrees on the long loop"
+  let pXL := longArrayLoop 70
+  need pXL.wellFormed "the very long loop is well formed"
+  need (TagUnswitch.unswitchProgram pXL == pXL) "a loop over the hot-block cap is unchanged"
+  IO.println "  [ok] a 44-block loop is unswitched (validator accepts, eval parity); a 74-block loop is left unchanged"
 
 end IxCCTests.Lir.Opt.TagUnswitch
