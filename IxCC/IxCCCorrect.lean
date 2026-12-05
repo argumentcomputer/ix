@@ -35,6 +35,7 @@ import IxCCCorrect.Fence
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
 import IxCCCorrect.TrapTiers
+import IxCCCorrect.GroundArray
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC

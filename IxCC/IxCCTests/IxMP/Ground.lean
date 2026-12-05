@@ -1,4 +1,5 @@
 import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.GroundArray
 import IxCCCorrect.CompileCertified
 import IxCCCorrect.GroundCheck
 import IxCCCorrect.GroundShape
@@ -53,6 +54,82 @@ def kindOf : Option Src.Resolve → String
   | some (.array op _) => s!"array {repr op}"
   | some (.limb op _) => s!"limb {op.leanName}"
   | none => "body"
+
+/-- Which of the array clause's keys `arrayAuxOf?` finds (diagnostic). -/
+def arrayKeysReport (r : EnvReading) : String :=
+  let pins := Src.Table.ArrayPins.fixed
+  let key := fun (n : Option Nat) => n.bind fun n => r.keyAt (Src.Pinned.addrOfNat n)
+  let pinned := [("Array", pins.arrayType), ("Array.mk", pins.arrayMk), ("Array.toList", pins.arrayToList),
+    ("List.length", pins.listLength), ("List.concat", pins.listConcat),
+    ("List.dropLast", pins.listDropLast), ("List.set", pins.listSet), ("List.getD", pins.listGetD)]
+  let missingPins := (pinned.filter fun (_, n) => (key n).isNone).map (·.1)
+  let listRec := (r.kenv.consts.find? fun ci =>
+    match ci with
+    | .recInfo _ 4 4 [r0, _] => r0.ctor == Ix.Kernel.listNilName
+    | _ => false).map (·.name)
+  let idEq := listRec.bind fun k => (thm0Keys r.kenv).find? fun t =>
+    IxCC.Grounding.listCanonB r.kenv { listRec := k, listIdEq := t }
+  let ops := match key pins.listLength, key pins.listConcat, key pins.listDropLast, key pins.listSet,
+      key pins.listGetD with
+    | some a, some b, some c, some d, some e => (listOpsKeysOf? r.kenv a b c d e).isSome
+    | _, _, _, _, _ => false
+  s!"pinned keys missing {missingPins}, List.rec {listRec.isSome}, list_id_eq {idEq.isSome}, \
+    List helpers {ops}"
+
+/-- The array family's grounding (`groundPredA`, E1) on the closure, with its parts (diagnostic). -/
+def arrayFamilyNotes (claim : Claim) (r : EnvReading) (κ : Src.NatMap IxCC.Grounding.KKey)
+    (Sl : List Src.CId) (Inst : List (Src.CId × Src.Levels)) (src : Src.Program)
+    (checked : Src.Relevance.Checked) (ann : Src.Relevance.Ann)
+    (view0 : Option Sem.Obs → Option (Option Sem.Obs)) (target : Ixon.Address) (root : Src.CId)
+    (res : IxCC.Grounding.FoTy) : List String :=
+  let InstA := instWithArrays src Inst
+  let Sl := slWithArrays src Sl
+  let κFn := keyFnOfMap κ
+  let tab := IxCC.Grounding.KTab.of r.kenv
+  let lpsOf := lpsMapK tab κFn
+  let env' := IxCC.Grounding.selEnv src r.kenv κFn Sl
+  let I := Lam.Erase.Input.ofProgram src checked
+  let predA := groundPredA claim r κ Sl Inst src checked ann view0
+  match arrayAuxOf? r with
+  | none => [s!"array family (E1): groundPredA {predA}; keys not found: {arrayKeysReport r}"]
+  | some aux =>
+    let parts := IxCC.Grounding.checkPartsBigNat src env' κFn lpsOf ann Sl aux limbAuxNone
+    let badArr := Sl.filter fun c => match src.table.resolveOf c with
+      | some (.array op thm) =>
+        !(IxCC.Grounding.arrayHeadB env' (κFn c) op &&
+          (IxCC.Grounding.arrayStmtOkB env' aux.ak aux.lo (κFn c) (κFn thm) op ||
+            IxCC.Grounding.arrayMkOkB aux.ak (κFn c) op))
+      | _ => false
+    let gA := groundOkBA src ann I view0 r.keyAt claim.target target root res κFn lpsOf Sl env'
+      InstA aux limbAuxNone
+    let rootOk := IxCC.Grounding.rootCheck src env' κFn Sl ann root
+      (List.replicate (arityOf src root) IxCC.Grounding.FoTy.nat) res
+    let falseParts := (parts.filter (!·.2)).map (·.1)
+    let punit := Sl.all (IxCC.Grounding.punitSortB src env' κFn)
+    let noCanon := IxCC.Grounding.noCanonAB src env' κFn Sl
+    let litDefs := IxCC.Grounding.litDefsB env'
+    let instOk := IxCC.Grounding.instCheckB src env' κFn lpsOf [root] InstA
+    let headOk := IxCC.Grounding.headRegimeSB src env' κFn lpsOf ann Sl
+    let bigOk := arrOkB src ann InstA
+    let resOk := resultOkB src I view0 r.keyAt κFn res
+    let pinNotes := [("Array.mk", src.known.arrayMk, ([0] : Src.Levels)),
+        ("List.nil", src.known.listNil, [0]), ("List.cons", src.known.listCons, [0]),
+        ("Prod.mk", src.known.prodMk, [0, 0])].map fun (n, oc, ls) =>
+      match oc with
+      | none => s!"{n} not pinned"
+      | some c => s!"{n}: in Sl {Sl.contains c}, class {(IxCC.Grounding.constClass ann c).isSome}, \
+          okIn {IxCC.Grounding.okInB src ann InstA c ls}"
+    let common := [("eqBasis", IxCC.Grounding.eqBasisB env'), ("listBasis", IxCC.Grounding.listBasisB env'),
+      ("arrayBasis", IxCC.Grounding.arrayBasisB env' aux.ak),
+      ("listCanon", IxCC.Grounding.listCanonB env' aux.lc),
+      ("listOpsStored", IxCC.Grounding.listOpsStoredB env' aux.lo),
+      ("arrayPinsOk", IxCC.Grounding.arrayPinsOkB src env' κFn lpsOf Sl aux.ak)]
+    let commonFalse := (common.filter (!·.2)).map (·.1)
+    [s!"array family (E1): groundPredA {predA}; groundOkBA {gA}; rootCheck {rootOk}, false parts \
+        {falseParts}, punitSort {punit}, noCanonAB {noCanon}, litDefs {litDefs}, instCheck {instOk}, \
+        headRegime {headOk}, arrOk {bigOk}, noLimb {noLimbB src Sl}, result {resOk}"] ++
+      [s!"array family: false common parts {commonFalse}; pins {pinNotes}"] ++
+      (badArr.take 12).map fun c => s!"array family: arrayB refuses the entry {c} ({kindOf (src.table.resolveOf c)})"
 
 /-- What the tool found. -/
 structure Verdict where
@@ -204,6 +281,7 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
       notes := notes ++ (badProj.take 8).map fun c =>
         s!"ground: proj refuses {nameOf names src c}"
       notes := notes ++ wordNotes
+      notes := notes ++ arrayFamilyNotes claim r κ Sl Inst src srcChecked ann view0 target root res
       if !budget then first := first <|> some ("ground", "budget")
       if !gok then first := first <|> some ("ground", s!"groundOkB: {refusal}")
       if !sroot then first := first <|> some ("ground", "shapeRoot")

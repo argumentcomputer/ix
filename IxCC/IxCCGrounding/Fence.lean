@@ -2429,3 +2429,11 @@ end ConclusionsW3
 
 /-- info: 'IxCC.Grounding.wordFactsOnly_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.wordFactsOnly_of_check
+
+/-! IxMP lane R, E1: `getInternal` and `Array.mk` in the array clause (`ArrayFire`). -/
+
+/-- info: 'IxCC.Grounding.relVs_getElem?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.relVs_getElem?
+
+/-- info: 'IxCC.Grounding.arrayMkOk_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayMkOk_of_check
