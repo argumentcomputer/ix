@@ -12,7 +12,8 @@ replacing the `rs_stark_key_validate_v6` Rust FFI shim (`crates/ffi/src/shrinker
 `crates/stark-key/src/lib.rs`, `crates/stark-key/src/security.rs`).
 
 Enforces every structural and cryptographic invariant:
-1. Strict global header (`protocol_version == 6`, `extension_degree == 3`,
+1. Strict global header (key layout version `7`: Protocol `v6` with the stage-1 pinning
+   flag as an eighth parameter, `stark_key::KEY_LAYOUT_VERSION`; `extension_degree == 3`,
    `fri_batching == 1`) and exact EOF with zero trailing bytes.
 2. Full Protocol `v6` 128-bit security floor (`Aiur.meetsSecurityFloor` matching
    `stark_key::security::check`: `cap_height = 0`, `log_final_poly_len = 0`,
@@ -665,8 +666,8 @@ def readSysCircuit : DecodeM SysCircuit := do
 
 def readStarkSystemRaw : DecodeM StarkSystem := do
   let protoVer ← readU16LE
-  unless protoVer == 6 do
-    throw s!"vk: unsupported protocol_version {protoVer}: Protocol v6 (Fp^3) required"
+  unless protoVer == 7 do
+    throw s!"vk: unsupported key layout version {protoVer}: layout 7 (Protocol v6, Fp^3, pinning flag) required"
   let extDeg ← readU16LE
   unless extDeg == 3 do
     throw s!"vk: unsupported extension_degree {extDeg}: Fp^3 required"
@@ -992,12 +993,16 @@ theorem validateV6_rejects_v5_header :
     (validateV6 ⟨#[5, 0, 3, 0, 1, 0]⟩).isOk = false := by
   decide
 
+theorem validateV6_rejects_layout6_header :
+    (validateV6 ⟨#[6, 0, 3, 0, 1, 0]⟩).isOk = false := by
+  decide
+
 theorem validateV6_rejects_fp2_header :
-    (validateV6 ⟨#[6, 0, 2, 0, 1, 0]⟩).isOk = false := by
+    (validateV6 ⟨#[7, 0, 2, 0, 1, 0]⟩).isOk = false := by
   decide
 
 theorem validateV6_rejects_horner_header :
-    (validateV6 ⟨#[6, 0, 3, 0, 0, 0]⟩).isOk = false := by
+    (validateV6 ⟨#[7, 0, 3, 0, 0, 0]⟩).isOk = false := by
   decide
 
 /-! ## 9. Self-Contained Positive & Tamper Vector Suite -/
@@ -1039,7 +1044,7 @@ def sampleValidV6Vk (numQueries : Nat := 128) (stage1Pinning : Nat := 1) : ByteA
   }
   let vkDigest := computeVkDigest #[c0, c1]
   let mut buf := ByteArray.empty
-  buf := pushU16LE buf 6          -- protocol_version
+  buf := pushU16LE buf 7          -- key layout version
   buf := pushU16LE buf 3          -- extension_degree
   buf := pushU16LE buf 1          -- fri_batching = Tensor
   buf := buf ++ vkDigest          -- 32-byte vk_digest
