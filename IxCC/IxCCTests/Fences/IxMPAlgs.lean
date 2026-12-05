@@ -8,13 +8,13 @@ import IxMP.Nat.Proof.MulFast
 /-! Exact axiom fences for IxMP's subquadratic multiplication (lane A): the work-buffer kernels
 (`IxMP.Mpn.Work`: `copyW`, `addW`, `subW`, `addCW`, `subCW`, `incW`, `decW`, `addInW`, `subInW`,
 `isZeroW`, `ltUnW`, `absDiffW`, `mulRowW`, `addMulRowW`, `addRowsW`, `mulBaseW`), Karatsuba in one work
-buffer (`IxMP.Mpn.mulKW_spec`, every threshold), Toom-3 (`IxMP.Mpn.mulTW_spec`, with the shifts and the exact
-division by 3 of `IxMP.Mpn.WorkShift`), squaring (`IxMP.Mpn.sqrKW_spec`, `sqrBaseW_spec`) and the
-explicit natural's `mulFast`, `sqrFast`
-(`IxMP.Natural.toNat_mulFast`, `toNat_mulFastWith`, `toNat_sqrFast`, `toNat_sqrFastWith`, no side
-condition). Every theorem depends on a
-subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
-`Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
+buffer (`IxMP.Mpn.mulKW_spec`, every threshold), Toom-3 (`IxMP.Mpn.mulTW_spec`, every pair of
+thresholds, with the shifts and the exact division by 3 of `IxMP.Mpn.WorkShift`), squaring
+(`IxMP.Mpn.sqrKW_spec`, `sqrBaseW_spec`) and the explicit natural's `mulFast`, `sqrFast`
+(`IxMP.Natural.toNat_mulFast`, `toNat_mulFastWith`, `toNat_mulFastWith3`, `toNat_sqrFast`,
+`toNat_sqrFastWith`, no side condition). Every theorem depends on a subset of `[propext,
+Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` / `Lean.trustCompiler`, no custom
+axiom. Expected messages are verbatim. -/
 
 /-- info: 'IxMP.Natural.limbAt_appendFrom' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.limbAt_appendFrom
