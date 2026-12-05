@@ -1,12 +1,15 @@
 import IxMP.Mpn.Proof.Work
 import IxMP.Mpn.Proof.Karatsuba
 import IxMP.Mpn.Proof.Sqr
+import IxMP.Mpn.Proof.WorkShift
+import IxMP.Mpn.Proof.Toom3
 import IxMP.Nat.Proof.MulFast
 
 /-! Exact axiom fences for IxMP's subquadratic multiplication (lane A): the work-buffer kernels
 (`IxMP.Mpn.Work`: `copyW`, `addW`, `subW`, `addCW`, `subCW`, `incW`, `decW`, `addInW`, `subInW`,
 `isZeroW`, `ltUnW`, `absDiffW`, `mulRowW`, `addMulRowW`, `addRowsW`, `mulBaseW`), Karatsuba in one work
-buffer (`IxMP.Mpn.mulKW_spec`, every threshold), squaring (`IxMP.Mpn.sqrKW_spec`, `sqrBaseW_spec`) and the
+buffer (`IxMP.Mpn.mulKW_spec`, every threshold), Toom-3 (`IxMP.Mpn.mulTW_spec`, with the shifts and the exact
+division by 3 of `IxMP.Mpn.WorkShift`), squaring (`IxMP.Mpn.sqrKW_spec`, `sqrBaseW_spec`) and the
 explicit natural's `mulFast`, `sqrFast`
 (`IxMP.Natural.toNat_mulFast`, `toNat_mulFastWith`, `toNat_sqrFast`, `toNat_sqrFastWith`, no side
 condition). Every theorem depends on a
@@ -231,3 +234,90 @@ subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofRe
 
 /-- info: 'IxMP.Natural.toNat_sqrFast' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_sqrFast
+
+/-- info: 'IxMP.Mpn.addInW_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addInW_exact
+
+/-- info: 'IxMP.Mpn.subInW_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subInW_exact
+
+/-- info: 'IxMP.Mpn.lshW_exact' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.lshW_exact
+
+/-- info: 'IxMP.Mpn.toom_ident' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toom_ident
+
+/-- info: 'IxMP.Mpn.toomEval_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toomEval_spec
+
+/-- info: 'IxMP.Mpn.toomInterp_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toomInterp_spec
+
+/-- info: 'IxMP.Mpn.toomCombine_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toomCombine_spec
+
+/-- info: 'IxMP.Mpn.toomEval_spec'' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toomEval_spec'
+
+/-- info: 'IxMP.Mpn.natOfWindow_three' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.natOfWindow_three
+
+/-- info: 'IxMP.Mpn.lt_nine' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.lt_nine
+
+/-- info: 'IxMP.Mpn.toomNode_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.toomNode_post
+
+/-- info: 'IxMP.Mpn.mulTW_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.mulTW_post
+
+/-- info: 'IxMP.Mpn.mulTW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.mulTW_spec
+
+/-- info: 'IxMP.Mpn.lshW_step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.lshW_step
+
+/-- info: 'IxMP.Mpn.lshW_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.lshW_spec
+
+/-- info: 'IxMP.Mpn.rshInLoop_step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.rshInLoop_step
+
+/-- info: 'IxMP.Mpn.rshInLoop_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.rshInLoop_spec
+
+/-- info: 'IxMP.Mpn.rshInW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.rshInW_spec
+
+/-- info: 'IxMP.Mpn.divExact3Loop_step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.divExact3Loop_step
+
+/-- info: 'IxMP.Mpn.divExact3_limb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.divExact3_limb
+
+/-- info: 'IxMP.Mpn.divExact3Loop_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.divExact3Loop_spec
+
+/-- info: 'IxMP.Mpn.pow_base_mod_three' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxMP.Mpn.pow_base_mod_three
+
+/-- info: 'IxMP.Mpn.divExact3InW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.divExact3InW_spec
+
+/-- info: 'IxMP.Natural.size_toomBuffer' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.size_toomBuffer
+
+/-- info: 'IxMP.Natural.toomBuffer_operands' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toomBuffer_operands
+
+/-- info: 'IxMP.Natural.natOfLimbs_mulFastLimbs3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_mulFastLimbs3
+
+/-- info: 'IxMP.Natural.toNat_mulFastWith3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_mulFastWith3
+
+/-- info: 'IxMP.Mpn.mul_lt_sq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Mpn.mul_lt_sq
+
+/-- info: 'IxMP.Mpn.inv3_mul_three' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Mpn.inv3_mul_three

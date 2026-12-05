@@ -1,9 +1,13 @@
 import IxMP.Mpn.Work
 import IxMP.Mpn.Karatsuba
+import IxMP.Mpn.WorkShift
+import IxMP.Mpn.Toom3
 import IxMP.Mpn.Sqr
 import IxMP.Nat.MulFast
 import IxMP.Mpn.Proof.Work
 import IxMP.Mpn.Proof.Karatsuba
+import IxMP.Mpn.Proof.WorkShift
+import IxMP.Mpn.Proof.Toom3
 import IxMP.Mpn.Proof.Sqr
 import IxMP.Nat.Proof.MulFast
 
