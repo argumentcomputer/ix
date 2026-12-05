@@ -96,12 +96,12 @@ theorem evalPrim_of_primResult {T : Own.Tables} {H : Heap nc} (hno : NoNatCell H
         simp only [hs, Sem.Result.ok.injEq] at hr ⊢
         subst v
         cases hw : op.isWord with
-        | true => exact .inl ⟨by simp [hw], fun _ _ => .inr rfl⟩
+        | true => exact .inl ⟨by simp, fun _ _ => .inr rfl⟩
         | false =>
           by_cases hlt : n < natCellMin
-          · refine .inl ⟨by simp [hw, placeNat, hlt], fun m hm => ?_⟩
+          · refine .inl ⟨by simp [placeNat, hlt], fun m hm => ?_⟩
             cases hm; exact .inl hlt
-          · exact .inr ⟨n, rfl, by omega, rfl, by simp [hw, placeNat, hlt]⟩
+          · exact .inr ⟨n, rfl, by omega, rfl, by simp [placeNat, hlt]⟩
       | bool b =>
         simp only [hs] at hr ⊢
         cases hc : (if b then T.known.boolTrue else T.known.boolFalse) with
