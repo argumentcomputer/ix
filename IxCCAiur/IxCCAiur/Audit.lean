@@ -49,6 +49,8 @@ import IxCCAiur.Sq5BoundAndAdapters
 import IxCCAiur.Sq5PrimLinkBridges
 import IxCCAiur.Sq5BoundHookBelow
 import IxCCAiur.Sq5Forward
+import IxCCAiur.GeneralDriverSound
+import IxCCAiur.IxVM.CompiledDriverBridge
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
 
@@ -2034,11 +2036,6 @@ info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_stream_cons2_sound' depends on axioms: 
 info: 'IxCC.AiurBackend.WitnessIO.ixvmIo_stream_cons4_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms WitnessIO.ixvmIo_stream_cons4_sound
-
-/--
-info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound
 
 /--
 info: 'IxCC.AiurBackend.BigNatProof.evalExprN_bigNatLit_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
@@ -4802,5 +4799,107 @@ info: 'IxCC.AiurBackend.Sq5Forward.ix_to_aiur_forward_sq1_to_sq5' depends on axi
 info: 'IxCC.AiurBackend.Sq5Forward.sq5_forward_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms Sq5Forward.sq5_forward_nonvacuous
+
+/-! ## 19. Compiled IxVM Driver-Discharged Byte-ROM E2E, Pure 3-Way `no-False`, `FrontTableRefines` & General Certified Driver Headlines -/
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_soundness' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_soundness
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_no_False_prob' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_no_False_prob
+
+/--
+info: 'IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_no_False_prob_strict' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_no_False_prob_strict
+
+/--
+info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_no_False_runHashed_anyAdvice' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_no_False_runHashed_anyAdvice
+
+/--
+info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice
+
+/--
+info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_check_no_False_runHashed_anyAdvice' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_check_no_False_runHashed_anyAdvice
+
+/--
+info: 'IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_checkEnv_no_False_runHashed_anyAdvice' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_checkEnv_no_False_runHashed_anyAdvice
+
+/--
+info: 'IxCC.AiurBackend.Compose.frontTableRefines_of_empty_resolve' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Compose.frontTableRefines_of_empty_resolve
+
+/--
+info: 'IxCC.AiurBackend.Compose.frontTableRefines_of_validated_tableCert' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Compose.frontTableRefines_of_validated_tableCert
+
+/--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_input_structured_sound_firChain_validatedTable_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Compose.typed_circuit_input_structured_sound_firChain_validatedTable_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontGrounded_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_driver_frontGrounded_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GeneralDriverSound.generalCertified_big_accepted_nat
+
+/--
+info: 'IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_nat_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GeneralDriverSound.generalCertified_big_accepted_nat_firChain
+
+/--
+info: 'IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GeneralDriverSound.generalCertified_big_accepted_grounded_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet
+
+/--
+info: 'IxCC.AiurBackend.GeneralDriverSound.generalCertified_frontGrounded_big_accepted_nat_firChain_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GeneralDriverSound.generalCertified_frontGrounded_big_accepted_nat_firChain_VSet
+
+/--
+info: 'IxCC.AiurBackend.GeneralDriverSound.generalCertified_forward_sq1_to_sq5_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GeneralDriverSound.generalCertified_forward_sq1_to_sq5_VSet
+
+/--
+info: 'IxCC.AiurBackend.GeneralDriverSound.generalCertified_forward_sq1_to_sq5_checkRunSub' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms GeneralDriverSound.generalCertified_forward_sq1_to_sq5_checkRunSub
 
 end IxCC.AiurBackend.Audit

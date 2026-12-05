@@ -306,11 +306,10 @@ def IsFalseCheckClaimFor (d8 : Digest8)
 /-- Run-tied `no-False` conclusion for an accepted compiled IxVM execution on `d8`:
 exhibits a witness `p` accepted by `IxCCAiur.IxVM.verify` at `digestWordsOfDigest8 d8`
 (with `ParamsByteListOk p` and `blake3PureWords p.claim = digestWordsOfDigest8 d8`) together
-with a run-hashed BLAKE3 collision against `(refClaim, refRoleBytes, refConstBytes)` or a
-channel-7 model-advice remapping of `falseAddr`. -/
+with a pure 3-way run-hashed BLAKE3 collision against `(refClaim, refRoleBytes, refConstBytes)`
+(for arbitrary `p.advice`, zero `ModelAdviceRemapsAddr` escape). -/
 def IxVMNoFalseRunCollision (d8 : Digest8)
-    (refClaim refRoleBytes refConstBytes : ByteArray)
-    (falseAddr : DigestWords) : Prop :=
+    (refClaim refRoleBytes refConstBytes : ByteArray) : Prop :=
   let d := digestWordsOfDigest8 d8
   ∃ p : IxCCAiur.IxVM.VerifyParams,
     ParamsByteListOk p ∧
@@ -320,8 +319,7 @@ def IxVMNoFalseRunCollision (d8 : Digest8)
      RoleTableBytesCollision p
        (parseClaimContext (Wire.parseClaimHeader (Wire.byteListOfByteArray refClaim)).rest).bindingAddr
        refRoleBytes ∨
-     ConstBytesCollision p refConstBytes ∨
-     ModelAdviceRemapsAddr p falseAddr)
+     ConstBytesCollision p refConstBytes)
 
 /-- Under `Ix.Kernel.VSet.OmegaUniverses.{u}`, any accepted `IxVMCompiledConclusion VSet.{u} d8`
 for a self-contained `False`-typed `Check` claim implies `IxVMNoFalseRunCollision`. -/
@@ -332,7 +330,7 @@ theorem ixvmNoFalseRunCollision_of_compiledConclusion_VSet
     (hConc : @IxVMCompiledConclusion.{u + 1} Ix.Kernel.VSet.{u}
       (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) d8)
     (hFalse : IsFalseCheckClaimFor d8 refClaim refRoleBytes refConstBytes rt falseAddr) :
-    IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes falseAddr := by
+    IxVMNoFalseRunCollision d8 refClaim refRoleBytes refConstBytes := by
   obtain ⟨p, hOk, hv, hHash, _⟩ := hConc
   obtain ⟨hRef, hKind, hSC, hRoleHash, hRoleParse, hConstHash, hFalseConst⟩ := hFalse
   let d := digestWordsOfDigest8 d8
@@ -1845,7 +1843,7 @@ theorem compiled_ixvm_single_run_no_False_prob
                 (rt : WRoleTable) (falseAddr : DigestWords),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
-                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes falseAddr)
+                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) := by
@@ -1907,7 +1905,7 @@ theorem compiled_ixvm_fields8_single_run_no_False_prob
                 (rt : WRoleTable) (falseAddr : DigestWords),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
-                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes falseAddr)
+                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) := by
@@ -1975,7 +1973,7 @@ theorem compiled_ixvm_two_run_no_False_prob
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
                     (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
-                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes falseAddr))
+                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes))
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
@@ -2042,7 +2040,7 @@ theorem compiled_ixvm_fields8_two_run_no_False_prob
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
                     (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
-                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes falseAddr))
+                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes))
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))

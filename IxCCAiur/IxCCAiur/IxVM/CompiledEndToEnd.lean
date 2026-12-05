@@ -546,7 +546,7 @@ theorem compiled_ixvm_certified_single_run_no_False_prob
                 (rt : WRoleTable) (falseAddr : DigestWords),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
-                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes falseAddr)
+                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
@@ -625,7 +625,7 @@ theorem compiled_ixvm_certified_two_run_no_False_prob
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
                     (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
-                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes falseAddr))
+                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes))
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
@@ -990,7 +990,7 @@ theorem compiled_ixvm_certified_fields8_single_run_no_False_prob
                 (rt : WRoleTable) (falseAddr : DigestWords),
                 ClaimsFor entryIdx d (out r.1.2).1 ∧
                 IsFalseCheckClaimFor d refClaim refRoleBytes refConstBytes rt falseAddr ∧
-                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes falseAddr)
+                ¬ IxVMNoFalseRunCollision d refClaim refRoleBytes refConstBytes)
             (byteExperiment verifyM (keyedAdversary key sys T adv)
               fun p => (p.1, pinnedBatchOf (out p.2).2.2)) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) :=
@@ -1069,7 +1069,7 @@ theorem compiled_ixvm_certified_fields8_two_run_no_False_prob
                 IsFalseCheckClaimFor dA refClaim refRoleBytes refConstBytes rt falseAddr ∧
                 ¬ (@IxVMTwoRunConclusion.{u + 1} Ix.Kernel.VSet.{u}
                     (Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ) dA dB ∧
-                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes falseAddr))
+                   IxVMNoFalseRunCollision dA refClaim refRoleBytes refConstBytes))
             (twoBatchExperiment verifyM key sys T adv outB outA) [] ≤
             min 1 (tightBound prof.bounds.shards NT N SQ Q W) +
               min 1 (tightBound prof.bounds.shards NT N SQ (Q + (NT + N))
