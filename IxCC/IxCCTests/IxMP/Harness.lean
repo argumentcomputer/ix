@@ -124,7 +124,8 @@ def ixmpMul : FixtureSpec where
 /-- `ixmp-nat` (lane M): IxMP's explicit natural `IxMP.Natural` (`IxmpNat.lean`, which imports
 `IxMP.Nat`): `add`, `sub` (truncating), `cmp` of two random operands (decided at the top limb),
 `cmp-full` (`a` against `a` with bit 0 flipped: a full scan), and the kernels `IxMP.Mpn.addN`,
-`subN` into a fresh destination whose extra top limb takes the carry (borrow). -/
+`subN` into a fresh destination whose extra top limb takes the carry (borrow), and `beq`, `blt`, `ble`
+(lane S: the result 0 or 1). -/
 def ixmpNat : FixtureSpec where
   name := "ixmp-nat"
   subject := "IxmpNat"
@@ -136,7 +137,10 @@ def ixmpNat : FixtureSpec where
     { code := 2, name := "cmp", timeShape := fun n => (n, n, 0), mpn := some 102 },
     { code := 3, name := "cmp-full", timeShape := fun n => (n, n, 0), mpn := some 103 },
     { code := 4, name := "addN", timeShape := fun n => (n, n, 0), mpn := some 100 },
-    { code := 5, name := "subN", timeShape := fun n => (n, n, 0), mpn := some 101 }]
+    { code := 5, name := "subN", timeShape := fun n => (n, n, 0), mpn := some 101 },
+    { code := 6, name := "beq", timeShape := fun n => (n, n, 0), mpn := some 102 },
+    { code := 7, name := "blt", timeShape := fun n => (n, n, 0), mpn := some 102 },
+    { code := 8, name := "ble", timeShape := fun n => (n, n, 0), mpn := some 102 }]
 
 /-- `ixmp-addw` (lane W): `ixmp-add`'s addition and subtraction with each limb's sum and carry from
 `IxMP.Word.addCarryLo/Out` and `subBorrowLo/Out`, limb components IxCC names by statement
@@ -150,7 +154,7 @@ def ixmpAddW : FixtureSpec where
     { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
     { code := 1, name := "sub", timeShape := fun n => (n + 1, n, 0) }]
 
-def fixtures : List FixtureSpec := [ixmpAdd, ixmpWord, ixmpMul, ixmpNat, ixmpAddW]
+def fixtures : List FixtureSpec := [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat]
 
 /-! ## Options -/
 
@@ -177,6 +181,8 @@ structure Opts where
   quick : Bool := false
   sizes : List Nat := [1, 2, 4, 8, 16, 32, 64, 128, 256, 1000, 10000, 100000]
   ops : Option (List String) := none
+  /-- `time` only: the rows to time (default: every row whose executable was built). -/
+  rows : Option (List String) := none
   stack : Nat := 4294967296
   region : Nat := 68719476736
 
@@ -184,7 +190,7 @@ def usage : String := "\n".intercalate [
   "usage: tests-ixmp (build|check|time|dump|gate|all) [--fixture NAME] [--out DIR] [--ix PATH]",
   "  [--ixcc PATH] [--lake-dir DIR] [--bignat-lib FILE] [--cc PATH] [--gmp-include DIR]",
   "  [--gmp-lib DIR] [--gmp-bwl PREFIX] [--cpu N] [--jobs N] [--blocks N] [--target-ms N]",
-  "  [--timeout S] [--sizes N,N,...] [--ops NAME,...] [--perf] [--quick]",
+  "  [--timeout S] [--sizes N,N,...] [--ops NAME,...] [--rows NAME,...] [--perf] [--quick]",
   "Run from IxCC/ inside `nix develop`; `time` and the GMP twins need the comparisons shell",
   "(BENCH_GCC, BENCH_GMP_INCLUDE, BENCH_GMP_LIB are the defaults of --cc, --gmp-include, --gmp-lib)."]
 
@@ -217,6 +223,7 @@ def parseArgs : Opts → List String → Except String Opts
   | o, "--timeout" :: v :: rest => do parseArgs { o with timeoutS := ← natArg "--timeout" v } rest
   | o, "--sizes" :: v :: rest => do parseArgs { o with sizes := ← natList v } rest
   | o, "--ops" :: v :: rest => parseArgs { o with ops := some (v.splitOn ",") } rest
+  | o, "--rows" :: v :: rest => parseArgs { o with rows := some (v.splitOn ",") } rest
   | o, "--perf" :: rest => parseArgs { o with perf := true } rest
   | o, "--quick" :: rest => parseArgs { o with quick := true } rest
   | o, a :: rest =>
@@ -748,7 +755,7 @@ def calibrate (o : Opts) (p : Paths) (row : Row) (op : OpSpec) (code n : Nat) :
 def time (o : Opts) (f : FixtureSpec) : IO Unit := do
   let p ← paths o f
   unless ← p.launch.pathExists do throw (IO.userError "no launcher: run `build` with --cc")
-  let rows ← rowsOf p
+  let rows := (← rowsOf p).filter fun r => (o.rows.map (·.contains r.name)).getD true
   let (commit, dirty) ← gitHead p
   say s!"== time {f.name} on CPU {o.cpu}: rows {", ".intercalate (rows.map (·.name))}"
   let mut lines : Array String := #[]

@@ -110,7 +110,9 @@ def kernelOp (sub : Bool) (a b : Nat) : Nat :=
 def run (op a b : Nat) : Nat :=
   if op == 0 then a + b else if op == 1 then a - b
   else if op == 2 then code (compare a b) else if op == 3 then code (compare a (flipLow a))
-  else if op == 4 then kernelOp false a b else if op == 5 then kernelOp true a b else 0
+  else if op == 4 then kernelOp false a b else if op == 5 then kernelOp true a b
+  else if op == 6 then (if a == b then 1 else 0) else if op == 7 then (if a < b then 1 else 0)
+  else if op == 8 then (if a ≤ b then 1 else 0) else 0
 
 def benchLoop (op a a2 b : Nat) : Nat → Nat → Nat
   | 0, acc => acc
