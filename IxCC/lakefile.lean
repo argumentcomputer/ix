@@ -338,6 +338,11 @@ lean_exe «tests-bignat-nativediff» where
 lean_exe «tests-ixmp» where
   root := `IxCCTests.IxMP.Main
 
+/- The grounded verifier's verdict (`verifySound`/`verifySoundShipped`, Tier1 ∧ Tier2) on one
+compiled closure, for the IxMP harness's coverage table (lane R; `IxCCTests.IxMP.Ground`). -/
+lean_exe «ixmp-ground» where
+  root := `IxCCTests.IxMP.GroundMain
+
 /- DR1 .rodata statics, DR3 contiguous Array/ByteArray/LimbArray runtime, readback, and native Xeon controls. -/
 lean_exe «tests-array» where
   root := `IxCCTests.Array.Main
