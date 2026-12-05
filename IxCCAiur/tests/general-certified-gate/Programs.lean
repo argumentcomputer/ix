@@ -6,8 +6,8 @@ equation sidecars next to it (commands in `README.md`).
 * `natCase`: a `case` on a `Nat`; the general certified build must accept it.
 * `wordCase64`, `wordCase32`: a `case` on `(UInt64.ofNat n).toNat` / `(UInt32.ofNat n).toNat`,
   whose shape `natLt 2^64` / `natLt 2^32` `TypedRep.repOf` represents as `.w64` / `.w32`; their
-  `case` arms (`TypedLower.tCaseE`, `BigNatLower.tCaseBigE`) are covered by no theorem, and
-  `bigCoreProgram` (a hypothesis of the `BigNatClaim` headlines) excludes those representations.
+  `case` arms fall outside the `bigCoreProgram` hypothesis checked on this certified route.
+  `BigNatWordBackward` treats word cases under its own word-mode hypotheses.
 * `wordId64`, `wordCase64b`: word operations without a `Nat` `case` on the word.
 
 The general certified build must refuse all four word programs. Today the root shape check

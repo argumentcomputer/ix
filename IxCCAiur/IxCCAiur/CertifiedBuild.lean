@@ -2011,8 +2011,8 @@ structure GeneralCertifiedReport where
   /-- Decidable `S3-4` gate: every Tier-2 guess entry in `fr.levels.src.table.guess` has `comp?.isSome`. -/
   guessesCompleteOk : Bool
   /-- `BigNatWholeProof.bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan`: the `hbc`
-  hypothesis of the `BigNatClaim` headlines for the lowering the link uses. Among other things
-  it refuses `.w32`/`.w64` representations, whose `case` arms no theorem covers. -/
+  hypothesis of the `BigNatClaim` headlines for the lowering the link uses. This fragment
+  excludes `.w32`/`.w64` cases. The word-capable proof uses `bigWordCoreProgram`. -/
   bigCoreOk : Bool
   /-- `TypedBackward.exportParamsOk l.firWork l.lowered.cert` (the headlines' `hexpOk`). -/
   exportParamsOk : Bool
