@@ -26,6 +26,9 @@ import IxCCCorrect.SpineIota
 import IxCCCorrect.Unique
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.VerifySoundStdin
+import IxCCCorrect.VerifySoundStdinA
+import IxCCCorrect.Ep1Bridge
 
 /-! # The target statements' axiom fence: every theorem `IxCCCorrect` proves uses at most the
 three standard axioms. Building the library checks it (`#guard_msgs`), in the required check
@@ -979,3 +982,124 @@ routes and the progress targets are definitions and have no fence. -/
 
 /-- info: 'IxCC.Correct.Closure.refsInL_of_constsResolve' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Correct.Closure.refsInL_of_constsResolve
+
+/-! ## `IxCCCorrect.VerifySoundStdin` & `IxCCCorrect.VerifySoundStdinA` -/
+
+/-- info: 'IxCC.Correct.verifySoundStdin_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundStdin_sound
+
+/-- info: 'IxCC.Correct.verifySoundStdin_tier1Of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundStdin_tier1Of
+
+/-- info: 'IxCC.Correct.verifySoundStdinA_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundStdinA_sound
+
+/-- info: 'IxCC.Correct.verifySoundStdinA_tier1Of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.verifySoundStdinA_tier1Of
+
+/-! ## `IxCCCorrect.Ep1Bridge` (the EP1 bridge, Route D; `docs/ep1-bridge.md`) -/
+
+/-- info: 'IxCC.Correct.Ep1Bridge.denotes_monoL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.denotes_monoL
+
+/-- info: 'IxCC.Correct.Ep1Bridge.denotesList_monoL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.denotesList_monoL
+
+/-- info: 'IxCC.Correct.Ep1Bridge.fits_monoL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.fits_monoL
+
+/-- info: 'IxCC.Correct.Ep1Bridge.gradedBy_monoL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.gradedBy_monoL
+
+/-- info: 'IxCC.Correct.Ep1Bridge.find?_name' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.find?_name
+
+/-- info: 'IxCC.Correct.Ep1Bridge.denotes_pi_inv' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.denotes_pi_inv
+
+/-- info: 'IxCC.Correct.Ep1Bridge.holds_of_stored_impl' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.holds_of_stored_impl
+
+/-- info: 'IxCC.Correct.Ep1Bridge.pt_mem_eq_of_same' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.pt_mem_eq_of_same
+
+/-- info: 'IxCC.Correct.Ep1Bridge.holds_of_verifier_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.holds_of_verifier_true
+
+/-- info: 'IxCC.Correct.Ep1Bridge.verifierRecords_of_B' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.verifierRecords_of_B
+
+/-- info: 'IxCC.Correct.Ep1Bridge.holds_of_stored_true' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.holds_of_stored_true
+
+/-- info: 'IxCC.Correct.Ep1Bridge.subReading_of_B' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.subReading_of_B
+
+/-- info: 'IxCC.Correct.Ep1Bridge.find?_self_of_nodup' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.find?_self_of_nodup
+
+/-- info: 'IxCC.Correct.Ep1Bridge.find?_agree' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.find?_agree
+
+/-- info: 'IxCC.Correct.Ep1Bridge.findProj?_agree' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.findProj?_agree
+
+/-- info: 'IxCC.Correct.Ep1Bridge.natKeys_of_subReading' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.natKeys_of_subReading
+
+/-- info: 'IxCC.Correct.Ep1Bridge.transfers_of_subReading' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.transfers_of_subReading
+
+/-- info: 'IxCC.Correct.Ep1Bridge.agrees_true_of_render' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.agrees_true_of_render
+
+/-- info: 'IxCC.Correct.Ep1Bridge.tier1_true_of_exit' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.tier1_true_of_exit
+
+/-- info: 'IxCC.Correct.Ep1Bridge.parse_one' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.parse_one
+
+/-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_of
+
+/-- info: 'IxCC.Correct.Ep1Bridge.natArg_of_basis' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.natArg_of_basis
+
+/-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_nat_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_nat_of
+
+/-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_nat_of_decided' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_nat_of_decided
+
+/-- info: 'IxCC.Correct.Ep1Bridge.reading_eq_of_admits' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.reading_eq_of_admits
+
+/-- info: 'IxCC.Correct.Ep1Bridge.answer_true_of_render' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.answer_true_of_render
+
+/-- info: 'IxCC.Correct.Ep1Bridge.refsInL_bytesList' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.refsInL_bytesList
+
+/-- info: 'IxCC.Correct.Ep1Bridge.refsInL_bytesTerm' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.refsInL_bytesTerm
+
+/-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_bytes_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_bytes_of
+
+/-- info: 'IxCC.Correct.Ep1Bridge.bytesHeld_of_B' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.bytesHeld_of_B
+
+/-- info: 'IxCC.Correct.Ep1Bridge.hasModel_of_subReading' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.hasModel_of_subReading
+
+/-- info: 'IxCC.Correct.Ep1Bridge.bytesArg_of_stored' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.bytesArg_of_stored
+
+/-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_bytes_of_verifySoundStdin' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_bytes_of_verifySoundStdin
+
+/-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_bytes_of_verifySoundStdinA' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_bytes_of_verifySoundStdinA
+
+/-- info: 'IxCC.Correct.Ep1Bridge.endToEnd_bytes_of_decided' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Correct.Ep1Bridge.endToEnd_bytes_of_decided
