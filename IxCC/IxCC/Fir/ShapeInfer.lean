@@ -1017,7 +1017,10 @@ one it updates; the `List` an array is made from or turned into, through its ele
 specialized entry) form classes; where a class has two packed kinds, or a packed kind and an
 array that never receives an element (an empty subtrahend, an empty result), and the join is still
 packed, every member is raised to the join (a byte of `0` is a valid limb; an empty array has no element to
-fit), and the forward rounds run again from there. Raising a shape only weakens it, so the
+fit); a class of arrays that never receive an element (an empty subtrahend passed to a kernel, and
+the kernel's parameter) is given 64-bit words, the widest packed kind, since any kind fits no
+element and a value read from it then has a word's shape instead of none. The forward rounds then
+run again from there. Raising a shape only weakens it, so the
 certificate stays a forward fixed point; the checker decides it as before. A class whose join is
 not packed is left to the demotion. -/
 
@@ -1099,7 +1102,8 @@ private def classOf (adj : Std.HashMap APos (List APos)) (start : APos) (fuel : 
 
 /-- For each class with two packed element kinds, or one packed kind and an array that never
 receives an element (`emptyElem`, which the certificate would read as `any`, boxed), whose join is
-packed: its members, each with the raised shape. -/
+packed, or only arrays that never receive an element (given 64-bit words): its members, each with
+the raised shape. -/
 private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (APos × Shape) :=
   let fiMap : Src.NatMap FunInfo := funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
   let edges := funs.foldl (init := []) fun acc fi => arrEdgesCode fiMap fi fi.fd.body acc
@@ -1128,9 +1132,16 @@ private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (A
         let kinds := elems.foldl (init := ([] : List ElemKind)) fun ks e =>
           if ks.contains e.elemKind then ks else ks ++ [e.elemKind]
         let hasEmpty := members.any fun q => elemAt q == some none
-        if kinds.isEmpty || kinds.contains .boxed || (kinds.length < 2 && !hasEmpty) then (done, out)
-        else
-          let j := elems.foldl (join true) emptyElem
+        -- the element to raise the class to: the join of its packed kinds; for a class of arrays
+        -- that never receive an element, the widest packed kind (any is sound: there is no element)
+        let j? : Option Shape :=
+          if kinds.contains .boxed then none
+          else if kinds.isEmpty then (if hasEmpty then some (.natLt (2 ^ 64)) else none)
+          else if kinds.length < 2 && !hasEmpty then none
+          else some (elems.foldl (join true) emptyElem)
+        match j? with
+        | none => (done, out)
+        | some j =>
           match j.elemKind with
           | .packed _ =>
             let raised (q : APos) : Shape := match posShape st q, t.listBase with
