@@ -645,14 +645,25 @@ section BoundWorld
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- Whether a qualified Aiur symbol belongs to a compiled Fir user function (`Prog::f*`)
-or lifted join point (`Prog::j*`). No standard-library or arithmetic/coercion helper
-starts with `"Prog::f"` or `"Prog::j"`. -/
+/-- Whether a qualified Aiur symbol belongs to a generated entrypoint wrapper
+(`Prog::main*`, `Prog::params_main*`, or `IxVM::verify_claim`) that dispatches
+directly to compiled Fir user functions. -/
+def isEntryQName (nm : String) : Bool :=
+  match nm.toList with
+  | 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: 'm' :: 'a' :: 'i' :: 'n' :: _ => true
+  | 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: 'p' :: 'a' :: 'r' :: 'a' :: 'm' :: 's' :: '_' :: 'm' :: 'a' :: 'i' :: 'n' :: _ => true
+  | 'I' :: 'x' :: 'V' :: 'M' :: ':' :: ':' :: 'v' :: 'e' :: 'r' :: 'i' :: 'f' :: 'y' :: '_' :: 'c' :: 'l' :: 'a' :: 'i' :: 'm' :: [] => true
+  | _ => false
+
+/-- Whether a qualified Aiur symbol belongs to a compiled Fir user function (`Prog::f*`),
+lifted join point (`Prog::j*`), or generated entrypoint wrapper (`Prog::main*`,
+`Prog::params_main*`, `IxVM::verify_claim`). No standard-library or arithmetic/coercion
+helper has one of these names. -/
 def isUserFunQName (nm : String) : Bool :=
   match nm.toList with
   | 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: 'f' :: _ => true
   | 'P' :: 'r' :: 'o' :: 'g' :: ':' :: ':' :: 'j' :: _ => true
-  | _ => false
+  | _ => isEntryQName nm
 
 /-- Whether an Aiur symbol (either plain `Prog::f*`/`Prog::j*` or a `$`-mangled
 generic instance of one) refers to a compiled Fir user function or join point. -/
@@ -713,6 +724,11 @@ theorem isUserFunQName_jpFunName (fid uid : Nat) :
   simp [isUserFunQName, qualified, moduleName, jpFunName, String.toList_append, String.toList_ofList]
 
 omit [Field F] [DecidableEq F] in
+theorem isUserFunQName_entryName (i : Nat) :
+    isUserFunQName (qualified (entryName i)) = true := by
+  simp [isUserFunQName, isEntryQName, qualified, moduleName, entryName, String.toList_append, String.toList_ofList]
+
+omit [Field F] [DecidableEq F] in
 theorem isUserFunSymbol_of_noDollar {nm : String} (h : nm.toList.head? ≠ some '$') :
     isUserFunSymbol nm = isUserFunQName nm := by
   unfold isUserFunSymbol
@@ -741,6 +757,12 @@ theorem isUserFunSymbol_jpFunName (fid uid : Nat) :
     isUserFunSymbol (qualified (jpFunName fid uid)) = true := by
   rw [isUserFunSymbol_of_noDollar (by simp [qualified, moduleName, String.toList_append])]
   exact isUserFunQName_jpFunName fid uid
+
+omit [Field F] [DecidableEq F] in
+theorem isUserFunSymbol_entryName (i : Nat) :
+    isUserFunSymbol (qualified (entryName i)) = true := by
+  rw [isUserFunSymbol_of_noDollar (by simp [qualified, moduleName, String.toList_append])]
+  exact isUserFunQName_entryName i
 
 omit [Field F] [DecidableEq F] in
 theorem isBoundFunQName_false_of_not_user (boundFids : List FunId) {nm : String}
@@ -1277,12 +1299,13 @@ private theorem exprCallsBool_of_noUserCalls {e : Lower.Expr} (h : noUserCallsEx
 omit [Field F] [DecidableEq F] in
 theorem noUserCallName_of_first_char {nm : String} {c : Char} {rest : List Char}
     (hl : nm.toList = c :: rest)
-    (h1 : c ≠ 'f') (h2 : c ≠ 'j') (h3 : c ≠ 'P') (h4 : c ≠ '$') :
+    (h1 : c ≠ 'f') (h2 : c ≠ 'j') (h3 : c ≠ 'P') (h4 : c ≠ '$')
+    (h5 : c ≠ 'm' := by decide) (h6 : c ≠ 'p' := by decide) (h7 : c ≠ 'I' := by decide) :
     noUserCallName nm = true := by
   unfold noUserCallName qualifyName
   split
-  · simp [isUserFunQName, hl, h3, h4]
-  · simp [isUserFunQName, qualified, moduleName, String.toList_append, hl, h1, h2]
+  · simp [isUserFunQName, isEntryQName, hl, h3, h4, h7]
+  · simp [isUserFunQName, isEntryQName, qualified, moduleName, String.toList_append, hl, h1, h2, h5, h6]
 
 omit [Field F] [DecidableEq F] in
 private theorem noUserCallName_dataToObjFnName (d : Nat) :

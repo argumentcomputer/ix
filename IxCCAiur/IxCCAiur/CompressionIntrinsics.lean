@@ -695,6 +695,9 @@ structure CompressionConfig where
   enableWitnessIO : Bool := true
   /-- Inline direct call sites whose argument count matches `compressionOpExpr`. -/
   inlineOps : Bool := true
+  /-- Ambient prime modulus used to guard parametric-modulus `field.*` (`dropFirstParam = true`)
+  lowering in `lowerCompressionProgram` / `*ForModulus` entry points. -/
+  ambientModulus : Nat := FieldLower.goldilocksModulus
   /-- Optional roots for dead-helper pruning via `InlineFuse.pruneUnreachable`. -/
   pruneRoots : Option (List String) := none
   deriving BEq, Repr, Inhabited
@@ -708,6 +711,8 @@ def compressionOpEnabled (cfg : CompressionConfig) : CompressionOp → Bool
 
 private def extArrayTy : Lower.Ty := .array .field 3
 private def extTupleTy : Lower.Ty := .tuple [.field, .field, .field]
+/-- Exact return type `[UInt32::U32; 8]` of `Aiur.Library.Blake3`'s `Blake3::hash`. -/
+private def blake3DigestTy : Lower.Ty := .array (.named "UInt32::U32" []) 8
 
 /-- Inline Formal Aiur expression for a `CompressionOp` given operand expressions.
 Delegates `.field` to `FieldLower.fieldOpExpr`, and lowers direct `.goldilocks`,
@@ -793,12 +798,11 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
               [callE "Blake3::digest_bytes" [callE "Blake3::hash" [bsStream]]])
             outExpr
       | _, _ =>
-        if bsTy == WitnessIO.byteStreamTy && resultTy == WitnessIO.byteStreamTy then
-          if byteListAsStream then
-            some (callE "IxVMIO::address_to_stream"
-              [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE bs]]])
-          else
-            some (callE "Blake3::hash" [vE bs])
+        if byteListAsStream && bsTy == WitnessIO.byteStreamTy && resultTy == WitnessIO.byteStreamTy then
+          some (callE "IxVMIO::address_to_stream"
+            [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE bs]]])
+        else if bsTy == WitnessIO.byteStreamTy && resultTy == blake3DigestTy then
+          some (callE "Blake3::hash" [vE bs])
         else none
     | .hashWords, [(bs, bsTy)] =>
       let bsStream? : Option Expr :=
@@ -913,9 +917,12 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
 /-- Local call-site rewriter for bound compression intrinsics.
 Only inlines non-ext ops with `canInline = true` directly at call sites;
 ext wrappers and `ByteList`/`DigestWords`-adapted `ixvm.io.*`/`blake3.*` wrappers
-keep their body rewritten while call sites remain `.call nm`. -/
+keep their body rewritten while call sites remain `.call nm`.
+When `ambientModulus? = some p`, dropping a leading modulus parameter (`b.dropFirstParam = true`)
+is guarded by an explicit `m == p` equality check (failing closed on non-matching or dynamic moduli). -/
 def lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
-    (nm : String) (targs : Option (List Lower.Ty)) (xs xs' : List Expr) : Expr :=
+    (nm : String) (targs : Option (List Lower.Ty)) (xs xs' : List Expr)
+    (ambientModulus? : Option Nat := none) : Expr :=
   if inlineOps && targs == some [] then
     match bindings.find? (·.fnName == nm) with
     | some b =>
@@ -930,8 +937,13 @@ def lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
             (compressionOpExpr b.op xs').getD (.call nm targs xs')
           else
             match xs, xs' with
-            | .literal _ :: _, _ :: rest' =>
-              (compressionOpExpr b.op rest').getD (.call nm targs xs')
+            | .literal m :: _, _ :: rest' =>
+              match ambientModulus? with
+              | some p =>
+                if m == p then (compressionOpExpr b.op rest').getD (.call nm targs xs')
+                else .call nm targs xs'
+              | none =>
+                (compressionOpExpr b.op rest').getD (.call nm targs xs')
             | _, _ => .call nm targs xs'
         | _ => (compressionOpExpr b.op xs').getD (.call nm targs xs')
     | none => .call nm targs xs'
@@ -940,74 +952,89 @@ def lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
 mutual
 
 /-- Strictly structural bottom-up compression-intrinsic expression rewriter. -/
-def lowerCompressionExpr (bindings : List CompressionBinding) (inlineOps : Bool) : Expr → Expr
+def lowerCompressionExpr (bindings : List CompressionBinding) (inlineOps : Bool) (e : Expr)
+    (ambientModulus? : Option Nat := none) : Expr :=
+  match e with
   | .call nm targs xs =>
-    let xs' := lowerCompressionExprList bindings inlineOps xs
-    lowerCompressionCall bindings inlineOps nm targs xs xs'
-  | .tuple xs => .tuple (lowerCompressionExprList bindings inlineOps xs)
-  | .array xs => .array (lowerCompressionExprList bindings inlineOps xs)
+    let xs' := lowerCompressionExprList bindings inlineOps xs ambientModulus?
+    lowerCompressionCall bindings inlineOps nm targs xs xs' ambientModulus?
+  | .tuple xs => .tuple (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
+  | .array xs => .array (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
   | .construct ty targs nm xs =>
-    .construct ty targs nm (lowerCompressionExprList bindings inlineOps xs)
+    .construct ty targs nm (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
   | .constructAs ty targs nm xs =>
-    .constructAs ty targs nm (lowerCompressionExprList bindings inlineOps xs)
-  | .record ty fs => .record ty (lowerCompressionExprList bindings inlineOps fs)
-  | .update ty fs => .update ty (lowerCompressionExprList bindings inlineOps fs)
-  | .builtin op xs => .builtin op (lowerCompressionExprList bindings inlineOps xs)
-  | .repeat x n => .repeat (lowerCompressionExpr bindings inlineOps x) n
-  | .index x i => .index (lowerCompressionExpr bindings inlineOps x) i
-  | .slice x a b => .slice (lowerCompressionExpr bindings inlineOps x) a b
-  | .member x f => .member (lowerCompressionExpr bindings inlineOps x) f
-  | .project x i => .project (lowerCompressionExpr bindings inlineOps x) i
-  | .store x => .store (lowerCompressionExpr bindings inlineOps x)
-  | .load x => .load (lowerCompressionExpr bindings inlineOps x)
-  | .hint ty x ch => .hint ty (lowerCompressionExpr bindings inlineOps x) ch
-  | .neg x => .neg (lowerCompressionExpr bindings inlineOps x)
+    .constructAs ty targs nm (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
+  | .record ty fs => .record ty (lowerCompressionExprList bindings inlineOps fs ambientModulus?)
+  | .update ty fs => .update ty (lowerCompressionExprList bindings inlineOps fs ambientModulus?)
+  | .builtin op xs => .builtin op (lowerCompressionExprList bindings inlineOps xs ambientModulus?)
+  | .repeat x n => .repeat (lowerCompressionExpr bindings inlineOps x ambientModulus?) n
+  | .index x i => .index (lowerCompressionExpr bindings inlineOps x ambientModulus?) i
+  | .slice x a b => .slice (lowerCompressionExpr bindings inlineOps x ambientModulus?) a b
+  | .member x f => .member (lowerCompressionExpr bindings inlineOps x ambientModulus?) f
+  | .project x i => .project (lowerCompressionExpr bindings inlineOps x ambientModulus?) i
+  | .store x => .store (lowerCompressionExpr bindings inlineOps x ambientModulus?)
+  | .load x => .load (lowerCompressionExpr bindings inlineOps x ambientModulus?)
+  | .hint ty x ch => .hint ty (lowerCompressionExpr bindings inlineOps x ambientModulus?) ch
+  | .neg x => .neg (lowerCompressionExpr bindings inlineOps x ambientModulus?)
   | .binary op x y =>
-    .binary op (lowerCompressionExpr bindings inlineOps x)
-      (lowerCompressionExpr bindings inlineOps y)
+    .binary op (lowerCompressionExpr bindings inlineOps x ambientModulus?)
+      (lowerCompressionExpr bindings inlineOps y ambientModulus?)
   | .letValue p x b =>
-    .letValue p (lowerCompressionExpr bindings inlineOps x)
-      (lowerCompressionExpr bindings inlineOps b)
+    .letValue p (lowerCompressionExpr bindings inlineOps x ambientModulus?)
+      (lowerCompressionExpr bindings inlineOps b ambientModulus?)
   | .matchValue s arms =>
-    .matchValue (lowerCompressionExpr bindings inlineOps s)
-      (lowerCompressionArms bindings inlineOps arms)
+    .matchValue (lowerCompressionExpr bindings inlineOps s ambientModulus?)
+      (lowerCompressionArms bindings inlineOps arms ambientModulus?)
   | .literal n => .literal n
   | .var x => .var x
   | .global nm targs => .global nm targs
   | .control c e => .control c e
 
-def lowerCompressionExprList (bindings : List CompressionBinding) (inlineOps : Bool) :
-    List Expr → List Expr
+def lowerCompressionExprList (bindings : List CompressionBinding) (inlineOps : Bool)
+    (xs : List Expr) (ambientModulus? : Option Nat := none) : List Expr :=
+  match xs with
   | [] => []
   | x :: xs =>
-    lowerCompressionExpr bindings inlineOps x :: lowerCompressionExprList bindings inlineOps xs
+    lowerCompressionExpr bindings inlineOps x ambientModulus? ::
+      lowerCompressionExprList bindings inlineOps xs ambientModulus?
 
-def lowerCompressionArms (bindings : List CompressionBinding) (inlineOps : Bool) :
-    List (Pat × Expr) → List (Pat × Expr)
+def lowerCompressionArms (bindings : List CompressionBinding) (inlineOps : Bool)
+    (arms : List (Pat × Expr)) (ambientModulus? : Option Nat := none) : List (Pat × Expr) :=
+  match arms with
   | [] => []
   | (p, b) :: rest =>
-    (p, lowerCompressionExpr bindings inlineOps b) :: lowerCompressionArms bindings inlineOps rest
+    (p, lowerCompressionExpr bindings inlineOps b ambientModulus?) ::
+      lowerCompressionArms bindings inlineOps rest ambientModulus?
 
 end
 
 /-- Lower a single `Lower.Fn`: if `f` is bound to an enabled `CompressionOp` with a
 matching typed signature, replace its body with the library intrinsic call (marking
-`isInline := b.canInline`); otherwise rewrite its body via `lowerCompressionExpr`. -/
+`isInline := b.canInline`); otherwise rewrite its body via `lowerCompressionExpr`.
+When `ambientModulus? = some _`, refuses to drop a leading modulus parameter
+(`b.dropFirstParam = true`) in the function body so callers with non-matching moduli
+are never silently miscompiled. -/
 def lowerCompressionFn (bindings : List CompressionBinding) (inlineOps : Bool) (f : Fn)
     (enums : List Aiur.Generic.EnumDecl := [])
     (objByteList? : Option WitnessIO.DataByteListDesc := none)
-    (byteListAsStream : Bool := false) : Fn :=
+    (byteListAsStream : Bool := false)
+    (ambientModulus? : Option Nat := none) : Fn :=
   match bindings.find? (·.fnName == f.name) with
   | some b =>
     if f.typeParams.isEmpty then
       let opParams := if b.dropFirstParam then f.params.drop 1 else f.params
-      match compressionOpBody b.op opParams f.result enums objByteList? byteListAsStream with
+      match (match ambientModulus? with
+             | some _ =>
+               if b.dropFirstParam then none
+               else compressionOpBody b.op opParams f.result enums objByteList? byteListAsStream
+             | none =>
+               compressionOpBody b.op opParams f.result enums objByteList? byteListAsStream) with
       | some body' => { f with body := body', isInline := b.canInline }
-      | none => { f with body := lowerCompressionExpr bindings inlineOps f.body }
+      | none => { f with body := lowerCompressionExpr bindings inlineOps f.body ambientModulus? }
     else
-      { f with body := lowerCompressionExpr bindings inlineOps f.body }
+      { f with body := lowerCompressionExpr bindings inlineOps f.body ambientModulus? }
   | none =>
-    { f with body := lowerCompressionExpr bindings inlineOps f.body }
+    { f with body := lowerCompressionExpr bindings inlineOps f.body ambientModulus? }
 
 /-- Adapter helper functions demanded by a single lowered binding `(b, f)` against `enums`. -/
 def adaptersForFn (enums : List Aiur.Generic.EnumDecl) (b : CompressionBinding) (f : Fn)
@@ -1113,6 +1140,36 @@ def lowerCompressionOpsCore (cfg : CompressionConfig) (fns : List Fn) : List Fn 
 /-- Full compression-intrinsic lowering pass (with optional `pruneUnreachable`). -/
 def lowerCompressionOps (cfg : CompressionConfig) (fns : List Fn) : List Fn :=
   let lowered := lowerCompressionOpsCore cfg fns
+  match cfg.pruneRoots with
+  | some roots => pruneUnreachable roots lowered
+  | none => lowered
+
+/-- Modulus-guarded `lowerCompressionOpsCoreWith`: enforces `m == ambientModulus` at
+`dropFirstParam = true` call sites and refuses to drop parameter 0 in function bodies. -/
+def lowerCompressionOpsCoreWithForModulus (ambientModulus : Nat) (cfg : CompressionConfig)
+    (fns : List Fn) (objBL : Option WitnessIO.DataByteListDesc) (byteListAsStream : Bool) : List Fn :=
+  let active := cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)
+  if active.isEmpty then fns
+  else
+    let adapters := demandedAdapterFns cfg.enums active fns objBL
+    fns.map (fun f => lowerCompressionFn active cfg.inlineOps f cfg.enums objBL byteListAsStream
+      (some ambientModulus)) ++ adapters
+
+/-- Modulus-guarded `lowerCompressionOpsCore`. -/
+def lowerCompressionOpsCoreForModulus (ambientModulus : Nat) (cfg : CompressionConfig)
+    (fns : List Fn) : List Fn :=
+  let active := cfg.bindings.filter (fun b => compressionOpEnabled cfg b.op)
+  if active.isEmpty then fns
+  else
+    let objBL := inferObjByteListDesc? cfg.enums fns (active.map fun b => (b.fnName, b.op))
+    let adapters := demandedAdapterFns cfg.enums active fns objBL
+    fns.map (fun f => lowerCompressionFn active cfg.inlineOps f cfg.enums objBL false
+      (some ambientModulus)) ++ adapters
+
+/-- Modulus-guarded `lowerCompressionOps`. -/
+def lowerCompressionOpsForModulus (ambientModulus : Nat) (cfg : CompressionConfig)
+    (fns : List Fn) : List Fn :=
+  let lowered := lowerCompressionOpsCoreForModulus ambientModulus cfg fns
   match cfg.pruneRoots with
   | some roots => pruneUnreachable roots lowered
   | none => lowered
@@ -1279,21 +1336,69 @@ def armsMatchByteList (d : WitnessIO.DataByteListDesc) (arms : List (Pat × Expr
 
 mutual
 
-/-- True iff `t` is a pointer-free, monomorphic, non-`ByteList`, non-`Bytes::Stream` type
-safe as a `.hint` result type during zero-copy `ByteList` elimination (covers `.field`,
-tuples/arrays, and flat unboxed `GuessLower` enum result types such as `QuotRem`/`Option`). -/
-def isHintSafeTy (d : WitnessIO.DataByteListDesc) : Lower.Ty → Bool
+private def isHintSafeTyStep (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) (recEnum : Lower.Ty → Bool) : Lower.Ty → Bool
   | .field => true
-  | .tuple ts => isHintSafeTyList d ts
-  | .array t _ => isHintSafeTy d t
+  | .tuple ts => isHintSafeTyStepList enums d recEnum ts
+  | .array t _ => isHintSafeTyStep enums d recEnum t
   | .named nm [] =>
-    nm != d.enumName && nm != Lower.qualified d.enumName &&
-    !nm.toList.contains '$' && nm != "Bytes::Stream"
+    if nm == d.enumName || nm == Lower.qualified d.enumName ||
+       nm.toList.contains '$' || nm == "Bytes::Stream" then false
+    else
+      match enums.find? (·.name == nm) with
+      | none => true
+      | some ed =>
+        ed.constructors.all fun c => c.fields.all recEnum
   | .ptr _ | .param _ | .named _ (_ :: _) => false
 
-def isHintSafeTyList (d : WitnessIO.DataByteListDesc) : List Lower.Ty → Bool
+private def isHintSafeTyStepList (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) (recEnum : Lower.Ty → Bool) : List Lower.Ty → Bool
   | [] => true
-  | t :: ts => isHintSafeTy d t && isHintSafeTyList d ts
+  | t :: ts => isHintSafeTyStep enums d recEnum t && isHintSafeTyStepList enums d recEnum ts
+
+end
+
+/-- Fuel-bounded transitive check that `t` is pointer-free, monomorphic, non-`ByteList`,
+non-`Bytes::Stream`, and does not transitively contain `d.enumName` (or pointers/`Bytes::Stream`)
+through any enum declaration in `enums` (failing closed when `fuel` runs out on cyclic enums). -/
+def isHintSafeTyFuel (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) : Nat → Lower.Ty → Bool
+  | 0, _ => false
+  | fuel + 1, t => isHintSafeTyStep enums d (isHintSafeTyFuel enums d fuel) t
+
+/-- Transitive `.hint` type safety check against the program's enum table `enums`:
+rejects `d.enumName`, pointers, `Bytes::Stream`, cyclic enums, and any enum whose
+constructors directly or transitively contain `d.enumName`. -/
+def isHintSafeTyTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) (t : Lower.Ty) : Bool :=
+  isHintSafeTyFuel enums d (enums.length + 1) t
+
+mutual
+
+/-- True iff `t` is a pointer-free, monomorphic, non-`ByteList`, non-`Bytes::Stream` type
+safe as a `.hint` result type during zero-copy `ByteList` elimination (covers `.field`,
+tuples/arrays, and flat unboxed `GuessLower` enum result types such as `QuotRem`/`Option`).
+When an enum declaration table `enums` is passed, transitively rejects enums containing
+`d.enumName` via `isHintSafeTyTransitive`. -/
+def isHintSafeTy (d : WitnessIO.DataByteListDesc) (t : Lower.Ty)
+    (enums : List Aiur.Generic.EnumDecl := []) : Bool :=
+  if enums.isEmpty then
+    match t with
+    | .field => true
+    | .tuple ts => isHintSafeTyList d ts
+    | .array t _ => isHintSafeTy d t
+    | .named nm [] =>
+      nm != d.enumName && nm != Lower.qualified d.enumName &&
+      !nm.toList.contains '$' && nm != "Bytes::Stream"
+    | .ptr _ | .param _ | .named _ (_ :: _) => false
+  else
+    isHintSafeTyTransitive enums d t
+
+def isHintSafeTyList (d : WitnessIO.DataByteListDesc) (ts : List Lower.Ty)
+    (enums : List Aiur.Generic.EnumDecl := []) : Bool :=
+  match ts with
+  | [] => true
+  | t :: ts => isHintSafeTy d t enums && isHintSafeTyList d ts enums
 
 end
 
@@ -1364,6 +1469,42 @@ def armsSafeForByteListElim (d : WitnessIO.DataByteListDesc) : List (Pat × Expr
   | (_, b) :: rest => exprSafeForByteListElim d b && armsSafeForByteListElim d rest
 
 end
+
+mutual
+
+/-- Verify that every `.hint t k _` inside `e` satisfies transitive enum safety
+`isHintSafeTyTransitive enums d t` (rejecting enums that directly or transitively wrap `d`). -/
+def exprHintsSafeTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) : Expr → Bool
+  | .hint t k _ => isHintSafeTyTransitive enums d t && exprHintsSafeTransitive enums d k
+  | .literal _ | .var _ | .global _ _ => true
+  | .control _ e | .repeat e _ | .index e _ | .slice e _ _ | .member e _
+  | .project e _ | .store e | .load e | .neg e => exprHintsSafeTransitive enums d e
+  | .binary _ l r | .letValue _ l r =>
+    exprHintsSafeTransitive enums d l && exprHintsSafeTransitive enums d r
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs | .call _ _ xs =>
+    exprListHintsSafeTransitive enums d xs
+  | .matchValue s arms =>
+    exprHintsSafeTransitive enums d s && armsHintsSafeTransitive enums d arms
+
+def exprListHintsSafeTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) : List Expr → Bool
+  | [] => true
+  | x :: xs => exprHintsSafeTransitive enums d x && exprListHintsSafeTransitive enums d xs
+
+def armsHintsSafeTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) : List (Pat × Expr) → Bool
+  | [] => true
+  | (_, b) :: rest => exprHintsSafeTransitive enums d b && armsHintsSafeTransitive enums d rest
+
+end
+
+/-- Strengthened `exprSafeForByteListElim` that also transitively checks all `.hint` types
+against `enums` via `isHintSafeTyTransitive`. -/
+def exprSafeForByteListElimTransitive (enums : List Aiur.Generic.EnumDecl)
+    (d : WitnessIO.DataByteListDesc) (e : Expr) : Bool :=
+  exprSafeForByteListElim d e && exprHintsSafeTransitive enums d e
 
 /-- Coarse abstract type used by `canElimByteList` to certify that `ByteList` (`d.enumName`)
 is never dereferenced by `.load` or compared by `.ptrEq`, and that every `D::Cons` tail has
@@ -1643,7 +1784,8 @@ def canElimByteList (d : WitnessIO.DataByteListDesc) (prog : Aiur.Generic.Progra
   prog.enums.all (fun ed =>
     !Lower.hasDoubleColon ed.name.toList && !ed.name.toList.contains '$' &&
     namesNodup (ed.constructors.map (·.name))) &&
-  namesNodup (prog.functions.map (·.name)) &&
+  (namesNodup (prog.functions.map (·.name)) &&
+    prog.functions.all (fun f => exprSafeForByteListElimTransitive prog.enums d f.body)) &&
   prog.functions.all fun f =>
     !Lower.hasDoubleColon f.name.toList &&
     f.typeParams.isEmpty &&
@@ -2163,7 +2305,7 @@ def lowerCompressionProgram (cfg : CompressionConfig) (lp : LoweredProgram) : Lo
       | _ => b
     let cfg1 : CompressionConfig :=
       { cfg' with bindings := active1, enums := prog1.enums }
-    let fns1 := lowerCompressionOpsCoreWith cfg1 prog1.functions objBL true
+    let fns1 := lowerCompressionOpsCoreWithForModulus cfg1.ambientModulus cfg1 prog1.functions objBL true
     let fns' := match cfg1.pruneRoots with
       | some roots => pruneUnreachable roots fns1
       | none => fns1
@@ -2172,7 +2314,7 @@ def lowerCompressionProgram (cfg : CompressionConfig) (lp : LoweredProgram) : Lo
       program := { prog1 with functions := fns' }
       tier := tier' }
   | none =>
-    let fns' := lowerCompressionOps cfg' lp.program.functions
+    let fns' := lowerCompressionOpsForModulus cfg'.ambientModulus cfg' lp.program.functions
     let tier' := FieldLower.computeTier fns'
     { lp with
       program := { lp.program with functions := fns' }
@@ -2192,7 +2334,8 @@ private def funAddress? (src : IxCC.Src.Program) (fd : IxCC.Fir.Fun) :
 against the lowered `Prog` functions `fns` and enum declarations `enums`. -/
 def resolveCompressionBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
     (resolvedSched : Schedule.CircuitSchedule) (fns : List Fn)
-    (enums : List Aiur.Generic.EnumDecl := []) : List CompressionBinding :=
+    (enums : List Aiur.Generic.EnumDecl := [])
+    (allowParamMod : Bool := false) : List CompressionBinding :=
   let candidatePairs : List (String × CompressionOp) :=
     P.funList.filterMap fun (fid, fd) => do
       let fs := resolvedSched.forFun fid (funAddress? src fd)
@@ -2213,7 +2356,7 @@ def resolveCompressionBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
         if !allFieldParams fnDef then none
         else if fnDef.params.length == fop.arity then
           some { fnName := nm, op, dropFirstParam := false, canInline := true }
-        else if fnDef.params.length == fop.arity + 1 then
+        else if allowParamMod && fnDef.params.length == fop.arity + 1 then
           some { fnName := nm, op, dropFirstParam := true, canInline := true }
         else none
       | _ =>
@@ -2223,7 +2366,7 @@ def resolveCompressionBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
             | .blake3 .hash =>
               match fnDef.params with
               | [(_, bsTy)] =>
-                bsTy == WitnessIO.byteStreamTy && fnDef.result == WitnessIO.byteStreamTy
+                bsTy == WitnessIO.byteStreamTy && fnDef.result == blake3DigestTy
               | _ => false
             | .witness wop => !wop.isIxvm
             | _ => true
@@ -2711,13 +2854,17 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
             | none =>
               simp only [hs, ho] at h
               split at h
-              · split at h <;> (injection h with h; subst h; rfl)
-              · cases h
+              · injection h with h; subst h; rfl
+              · split at h
+                · injection h with h; subst h; rfl
+                · cases h
           | none =>
             simp only [hs] at h
             split at h
-            · split at h <;> (injection h with h; subst h; rfl)
-            · cases h
+            · injection h with h; subst h; rfl
+            · split at h
+              · injection h with h; subst h; rfl
+              · cases h
         | cons _ _ => cases h
       | nil => cases h
     | hashWords =>
@@ -2967,10 +3114,11 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
         simp [callE, isPlainExpr, isPlainList_paramVars]
       · cases h
 
-theorem isPlainExpr_lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
+theorem isPlainExpr_lowerCompressionCall_mod (bindings : List CompressionBinding) (inlineOps : Bool)
     (nm : String) (targs : Option (List Lower.Ty)) (xs : List Expr) {xs' : List Expr}
+    (ambientModulus? : Option Nat)
     (hxs : isPlainList xs' = true) :
-    isPlainExpr (lowerCompressionCall bindings inlineOps nm targs xs xs') = true := by
+    isPlainExpr (lowerCompressionCall bindings inlineOps nm targs xs xs' ambientModulus?) = true := by
   unfold lowerCompressionCall
   split
   · split
@@ -2994,9 +3142,19 @@ theorem isPlainExpr_lowerCompressionCall (bindings : List CompressionBinding) (i
           · split
             · next _ _ hd' rest' =>
               simp only [isPlainList, Bool.and_eq_true] at hxs
-              cases he : compressionOpExpr (.field fop) rest' with
-              | none => simp [Option.getD, isPlainExpr, isPlainList, hxs.1, hxs.2]
-              | some e => exact compressionOp_plain he hxs.2
+              cases ambientModulus? with
+              | none =>
+                dsimp only
+                cases he : compressionOpExpr (.field fop) rest' with
+                | none => simp [Option.getD, isPlainExpr, isPlainList, hxs.1, hxs.2]
+                | some e => exact compressionOp_plain he hxs.2
+              | some p =>
+                dsimp only
+                split
+                · cases he : compressionOpExpr (.field fop) rest' with
+                  | none => simp [Option.getD, isPlainExpr, isPlainList, hxs.1, hxs.2]
+                  | some e => exact compressionOp_plain he hxs.2
+                · simp [isPlainExpr, isPlainList, hxs.1, hxs.2]
             · simp [isPlainExpr, hxs]
         | blake3 bop =>
           dsimp only
@@ -3011,59 +3169,83 @@ theorem isPlainExpr_lowerCompressionCall (bindings : List CompressionBinding) (i
     · simp [isPlainExpr, hxs]
   · simp [isPlainExpr, hxs]
 
+theorem isPlainExpr_lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
+    (nm : String) (targs : Option (List Lower.Ty)) (xs : List Expr) {xs' : List Expr}
+    (hxs : isPlainList xs' = true) :
+    isPlainExpr (lowerCompressionCall bindings inlineOps nm targs xs xs') = true :=
+  isPlainExpr_lowerCompressionCall_mod bindings inlineOps nm targs xs none hxs
+
 mutual
 
-/-- `lowerCompressionExpr` preserves `Lower.isPlainExpr = true` on every expression. -/
-theorem lowerCompressionExpr_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+theorem lowerCompressionExpr_plain_mod (bindings : List CompressionBinding) (inlineOps : Bool)
+    (ambientModulus? : Option Nat) :
     ∀ (e : Expr), isPlainExpr e = true →
-      isPlainExpr (lowerCompressionExpr bindings inlineOps e) = true
+      isPlainExpr (lowerCompressionExpr bindings inlineOps e ambientModulus?) = true
   | .call nm targs xs, h =>
-    isPlainExpr_lowerCompressionCall bindings inlineOps nm targs xs
-      (lowerCompressionExprList_plain bindings inlineOps xs h)
+    isPlainExpr_lowerCompressionCall_mod bindings inlineOps nm targs xs ambientModulus?
+      (lowerCompressionExprList_plain_mod bindings inlineOps ambientModulus? xs h)
   | .tuple xs, h | .array xs, h | .construct _ _ _ xs, h | .constructAs _ _ _ xs, h
   | .record _ xs, h | .update _ xs, h | .builtin _ xs, h =>
-    lowerCompressionExprList_plain bindings inlineOps xs h
+    lowerCompressionExprList_plain_mod bindings inlineOps ambientModulus? xs h
   | .repeat x _, h | .index x _, h | .slice x _ _, h | .member x _, h
   | .project x _, h | .store x, h | .load x, h | .hint _ x _, h | .neg x, h =>
-    lowerCompressionExpr_plain bindings inlineOps x h
+    lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? x h
   | .binary _ x y, h | .letValue _ x y, h => by
     simp only [isPlainExpr, Bool.and_eq_true] at h
     simp only [lowerCompressionExpr, isPlainExpr,
-      lowerCompressionExpr_plain bindings inlineOps x h.1,
-      lowerCompressionExpr_plain bindings inlineOps y h.2,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? x h.1,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? y h.2,
       Bool.and_self]
   | .matchValue s arms, h => by
     simp only [isPlainExpr, Bool.and_eq_true] at h
     simp only [lowerCompressionExpr, isPlainExpr,
-      lowerCompressionExpr_plain bindings inlineOps s h.1,
-      lowerCompressionArms_plain bindings inlineOps arms h.2,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? s h.1,
+      lowerCompressionArms_plain_mod bindings inlineOps ambientModulus? arms h.2,
       Bool.and_self]
   | .literal _, _ | .var _, _ => rfl
   | .global _ _, h | .control _ _, h => by simp [isPlainExpr] at h
 
-theorem lowerCompressionExprList_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+theorem lowerCompressionExprList_plain_mod (bindings : List CompressionBinding) (inlineOps : Bool)
+    (ambientModulus? : Option Nat) :
     ∀ (xs : List Expr), isPlainList xs = true →
-      isPlainList (lowerCompressionExprList bindings inlineOps xs) = true
+      isPlainList (lowerCompressionExprList bindings inlineOps xs ambientModulus?) = true
   | [], _ => rfl
   | x :: xs, h => by
     simp only [isPlainList, Bool.and_eq_true] at h
     simp only [lowerCompressionExprList, isPlainList,
-      lowerCompressionExpr_plain bindings inlineOps x h.1,
-      lowerCompressionExprList_plain bindings inlineOps xs h.2,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? x h.1,
+      lowerCompressionExprList_plain_mod bindings inlineOps ambientModulus? xs h.2,
       Bool.and_self]
 
-theorem lowerCompressionArms_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+theorem lowerCompressionArms_plain_mod (bindings : List CompressionBinding) (inlineOps : Bool)
+    (ambientModulus? : Option Nat) :
     ∀ (arms : List (Pat × Expr)), isPlainArms arms = true →
-      isPlainArms (lowerCompressionArms bindings inlineOps arms) = true
+      isPlainArms (lowerCompressionArms bindings inlineOps arms ambientModulus?) = true
   | [], _ => rfl
   | (_, b) :: rest, h => by
     simp only [isPlainArms, Bool.and_eq_true] at h
     simp only [lowerCompressionArms, isPlainArms,
-      lowerCompressionExpr_plain bindings inlineOps b h.1,
-      lowerCompressionArms_plain bindings inlineOps rest h.2,
+      lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? b h.1,
+      lowerCompressionArms_plain_mod bindings inlineOps ambientModulus? rest h.2,
       Bool.and_self]
 
 end
+
+/-- `lowerCompressionExpr` preserves `Lower.isPlainExpr = true` on every expression. -/
+theorem lowerCompressionExpr_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+    ∀ (e : Expr), isPlainExpr e = true →
+      isPlainExpr (lowerCompressionExpr bindings inlineOps e) = true :=
+  lowerCompressionExpr_plain_mod bindings inlineOps none
+
+theorem lowerCompressionExprList_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+    ∀ (xs : List Expr), isPlainList xs = true →
+      isPlainList (lowerCompressionExprList bindings inlineOps xs) = true :=
+  lowerCompressionExprList_plain_mod bindings inlineOps none
+
+theorem lowerCompressionArms_plain (bindings : List CompressionBinding) (inlineOps : Bool) :
+    ∀ (arms : List (Pat × Expr)), isPlainArms arms = true →
+      isPlainArms (lowerCompressionArms bindings inlineOps arms) = true :=
+  lowerCompressionArms_plain_mod bindings inlineOps none
 
 private theorem mem_dedupFnsByName {seen : List String} :
     ∀ {xs : List Fn} {f : Fn}, f ∈ dedupFnsByName seen xs → f ∈ xs
@@ -3094,27 +3276,42 @@ private theorem adaptersForFn_plain (enums : List Aiur.Generic.EnumDecl)
        · exact byteListToAddr32Adapters_plain _ _ _ g h1
        · exact streamToByteListAdapters_plain _ _ _ g h2)
 
-/-- `lowerCompressionFn` preserves `Lower.isPlainExpr = true`. -/
+/-- `lowerCompressionFn` preserves `Lower.isPlainExpr = true` (including modulus-guarded mode). -/
 theorem lowerCompressionFn_plain (bindings : List CompressionBinding) (inlineOps : Bool) {f : Fn}
     (enums : List Aiur.Generic.EnumDecl := [])
     (objByteList? : Option WitnessIO.DataByteListDesc := none)
     (hf : isPlainExpr f.body = true)
-    (byteListAsStream : Bool := false) :
-    isPlainExpr (lowerCompressionFn bindings inlineOps f enums objByteList? byteListAsStream).body = true := by
+    (byteListAsStream : Bool := false)
+    (ambientModulus? : Option Nat := none) :
+    isPlainExpr (lowerCompressionFn bindings inlineOps f enums objByteList? byteListAsStream ambientModulus?).body = true := by
   unfold lowerCompressionFn
   cases bindings.find? (·.fnName == f.name) with
-  | none => exact lowerCompressionExpr_plain bindings inlineOps f.body hf
+  | none => exact lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? f.body hf
   | some b =>
     dsimp only
     cases htp : f.typeParams.isEmpty with
     | true =>
       simp only
-      cases hbody : compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
-          f.result enums objByteList? byteListAsStream with
-      | some body' => exact compressionOpBody_plain hbody
-      | none => exact lowerCompressionExpr_plain bindings inlineOps f.body hf
+      cases ambientModulus? with
+      | none =>
+        dsimp only
+        cases hbody : compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
+            f.result enums objByteList? byteListAsStream with
+        | some body' => exact compressionOpBody_plain hbody
+        | none => exact lowerCompressionExpr_plain_mod bindings inlineOps none f.body hf
+      | some p =>
+        simp only [↓reduceIte]
+        cases b.dropFirstParam with
+        | true =>
+          simp only [↓reduceIte]
+          exact lowerCompressionExpr_plain_mod bindings inlineOps (some p) f.body hf
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte]
+          cases hbody : compressionOpBody b.op f.params f.result enums objByteList? byteListAsStream with
+          | some body' => exact compressionOpBody_plain hbody
+          | none => exact lowerCompressionExpr_plain_mod bindings inlineOps (some p) f.body hf
     | false =>
-      exact lowerCompressionExpr_plain bindings inlineOps f.body hf
+      exact lowerCompressionExpr_plain_mod bindings inlineOps ambientModulus? f.body hf
 
 /-- `lowerCompressionOpsCoreWith` preserves `Lower.isPlainExpr = true` on every function body. -/
 theorem lowerCompressionOpsCoreWith_plain (cfg : CompressionConfig) {fns : List Fn}
@@ -3644,7 +3841,7 @@ theorem lowerCompressionOpsCore_nil_enums {cfg : CompressionConfig} (h : cfg.enu
   simp only [h, inferObjByteListDesc?_nil, demandedAdapterFns_nil, List.append_nil]
 
 /-- When `enums = []` and `objByteList? = none`, `compressionOpBody (.blake3 .hash)` lowers
-only the direct `Bytes::Stream → Bytes::Stream` signature to `Blake3::hash`. -/
+only the exact `Bytes::Stream → [UInt32::U32; 8]` signature to `Blake3::hash`. -/
 theorem compressionOpBody_blake3_hash_nil (params : List (String × Lower.Ty))
     (resultTy : Lower.Ty) {body' : Expr}
     (h : compressionOpBody (.blake3 .hash) params resultTy = some body') :
@@ -3657,7 +3854,7 @@ theorem compressionOpBody_blake3_hash_nil (params : List (String × Lower.Ty))
     | nil =>
       rcases p with ⟨bs, bsTy⟩
       simp only [compressionOpBody, findDataByteListSpec_nil, none_orElse_none,
-        Option.map_none, byteListToStreamCall?_nil, Bool.false_eq_true, ↓reduceIte] at h
+        Option.map_none, byteListToStreamCall?_nil, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
       split at h
       · injection h with he; exact ⟨rfl, he.symm⟩
       · cases h
@@ -4639,6 +4836,59 @@ def smokeCheckZeroCopyByteList : String :=
       else "ok"
 
 #guard smokeCheckZeroCopyByteList == "ok"
+
+/-! ### Soundness Regression & Negative-Control `#guard` Checks (`S5-06`, `S5-14`) -/
+
+-- 1. Guarded `dropFirstParam` rejects non-matching/dynamic moduli at call sites & bodies.
+#guard lowerCompressionCall
+    [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+    true "addMod" (some []) [litE 97, vE "a", vE "b"] [litE 97, vE "a", vE "b"]
+    (some FieldLower.goldilocksModulus) ==
+  callE "addMod" [litE 97, vE "a", vE "b"]
+#guard lowerCompressionCall
+    [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+    true "addMod" (some []) [litE FieldLower.goldilocksModulus, vE "a", vE "b"]
+    [litE FieldLower.goldilocksModulus, vE "a", vE "b"]
+    (some FieldLower.goldilocksModulus) ==
+  FieldLower.fieldAddE (vE "a") (vE "b")
+#guard (lowerCompressionFn
+    [{ fnName := "addMod", op := .field .add, dropFirstParam := true, canInline := true }]
+    true
+    { name := "addMod", params := [("m", .field), ("a", .field), ("b", .field)],
+      result := .field, body := vE "m" }
+    [] none false (some FieldLower.goldilocksModulus)).body == vE "m"
+
+-- 2. Bare `Blake3::hash` return-type check: rejects `Bytes::Stream → Bytes::Stream` when
+-- `byteListAsStream = false`, accepts `Bytes::Stream → [UInt32::U32; 8]`, and wraps with
+-- `IxVMIO::address_to_stream(Blake3::digest_bytes(Blake3::hash(_)))` when `byteListAsStream = true`.
+#guard compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+    WitnessIO.byteStreamTy [] none false == none
+#guard compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+    blake3DigestTy [] none false == some (callE "Blake3::hash" [vE "bs"])
+#guard compressionOpBody (.blake3 .hash) [("bs", WitnessIO.byteStreamTy)]
+    WitnessIO.byteStreamTy [] none true ==
+  some (callE "IxVMIO::address_to_stream"
+    [callE "Blake3::digest_bytes" [callE "Blake3::hash" [vE "bs"]]])
+
+-- 3. Transitive `isHintSafeTy` / `isHintSafeTyTransitive`: rejects enums directly,
+-- transitively, or cyclically wrapping `DataByteListDesc`, while accepting flat enums.
+private def testHintEnums : List Aiur.Generic.EnumDecl :=
+  [ { name := "D5", constructors :=
+        [{ name := "Nil", fields := [] }, { name := "Cons", fields := [.field, .ptr (.named "D5" [])] }] }
+  , { name := "Wrap", constructors := [{ name := "mk", fields := [.named "D5" []] }] }
+  , { name := "Outer", constructors := [{ name := "mk", fields := [.tuple [.field, .named "Wrap" []]] }] }
+  , { name := "Loop", constructors := [{ name := "mk", fields := [.named "Loop" []] }] }
+  , { name := "FlatDW", constructors := [{ name := "mk", fields := List.replicate 8 .field }] } ]
+
+private def testHintDesc : WitnessIO.DataByteListDesc :=
+  { enumName := "D5", nilCtor := "Nil", consCtor := "Cons" }
+
+#guard isHintSafeTyTransitive testHintEnums testHintDesc (.named "Wrap" []) == false
+#guard isHintSafeTyTransitive testHintEnums testHintDesc (.named "Outer" []) == false
+#guard isHintSafeTy testHintDesc (.named "Outer" []) testHintEnums == false
+#guard isHintSafeTyTransitive testHintEnums testHintDesc (.named "Loop" []) == false
+#guard isHintSafeTyTransitive testHintEnums testHintDesc (.named "FlatDW" []) == true
+#guard isHintSafeTy testHintDesc (.named "FlatDW" []) testHintEnums == true
 
 end IxCC.AiurBackend.CompressionIntrinsics
 

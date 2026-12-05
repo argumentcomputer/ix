@@ -26,6 +26,11 @@ import Aiur.Library.Blake3.Goldilocks
 import Aiur.Library.Blake3.BlockLoop
 import Aiur.MultiStarkSpec
 import Aiur.MultiStarkBridge
+import Aiur.Generic.ExactSemantics
+import Aiur.Generic.ExactCompleteness
+import Aiur.Inlining.ExactCompleteness
+import Aiur.Memory.WidthBridge
+import Aiur.Optimized.ExactCompleteness
 
 /-!
 # Frozen Certification Audit for Aiur
@@ -109,7 +114,15 @@ bounds the sum itself (`check_shape`, `validate_preamble`); the in-circuit
 verifiers check that every circuit has fewer than `2^24` lookups, which with the
 `2^39` row bound keeps the sum below `2^63` plus the claims, under `p`. Also
 trusted: multi-stark's STARK, FRI and LogUp soundness; the `aiur⟦ … ⟧` and
-`aiur_library%` elaborators; and the artifact exporter. The library
+`aiur_library%` elaborators together with `Aiur.Generic.elaborate`
+(`Aiur/Aiur/Generic/Elaborate.lean`) for standalone `Aiur.Modules.Program`
+inputs (whereas `IxCCAiur` discharges both `aiur_library%` and
+`Generic.elaborate` post-hoc via `LawfulBEq`-backed AST checks on
+`prepared.environment.source`); and the artifact exporter. Forward compilation
+totality (`Modules.prepare`, `Generic.specialize`, `Inlining.prepare`,
+`Optimized.compile`, and `Physical.prepare` returning `.ok`) is treated as a
+verified per-program side condition rather than a universal totality theorem.
+The library
 `Correctness` theorems prove hand-written Lean models of the library functions
 (their byte and limb arithmetic) against Lean specifications such as
 `Blake3.Pure.digest`; `Blake3.hash_model_spec` proves the model of
@@ -6380,5 +6393,111 @@ set_option pp.deepTerms true in
 /-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_goldilocks
+
+/-! ### Square 6: Exact `ptr_eq` Completeness, `Represents`/`HeapCells`, and `WidthROM`/`Physical` Bridges -/
+
+/-- info: 'Aiur.compiler_heap_complete_represents' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.compiler_heap_complete_represents
+
+/-- info: 'Aiur.Circuit.System.ProvenanceModel.heap_complete_represents' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Circuit.System.ProvenanceModel.heap_complete_represents
+
+/-- info: 'Aiur.checker_heap_complete_represents' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.checker_heap_complete_represents
+
+/-- info: 'Aiur.checkerMemo_heap_complete_represents' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.checkerMemo_heap_complete_represents
+
+/-- info: 'Aiur.checker_run_complete_of_compiled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.checker_run_complete_of_compiled
+
+/-- info: 'Aiur.checkerMemo_run_complete_of_compiled' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.checkerMemo_run_complete_of_compiled
+
+/-- info: 'Aiur.Generic.Source.run_spec_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Generic.Source.run_spec_exact
+
+/-- info: 'Aiur.Modules.Prepared.run_exact_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Modules.Prepared.run_exact_spec
+
+/-- info: 'Aiur.Generic.lowering_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Generic.lowering_complete_exact
+
+/-- info: 'Aiur.Generic.Specialized.native_core_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Generic.Specialized.native_core_complete_exact
+
+/-- info: 'Aiur.Inlining.Prepared.entry_exact_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Inlining.Prepared.entry_exact_complete
+
+/-- info: 'Aiur.WidthROM.ofHeapEncode_valid' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.WidthROM.ofHeapEncode_valid
+
+/-- info: 'Aiur.Circuit.Erasure.derives_of_ofHeap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Circuit.Erasure.derives_of_ofHeap
+
+/-- info: 'Aiur.Optimized.Physical.Prepared.derives_forward' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Physical.Prepared.derives_forward
+
+/-- info: 'Aiur.Optimized.Physical.Prepared.checkMemo_of_ofHeap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Physical.Prepared.checkMemo_of_ofHeap
+
+/-- info: 'Aiur.Modules.Compiled.run_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Modules.Compiled.run_complete_exact
+
+/-- info: 'Aiur.Modules.Compiled.runMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Modules.Compiled.runMemo_complete_exact
+
+/-- info: 'Aiur.Optimized.ModulesArtifact.checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.ModulesArtifact.checkMemo_complete_exact
+
+/-- info: 'Aiur.Optimized.ModulesArtifact.runMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.ModulesArtifact.runMemo_complete_exact
+
+/-- info: 'Aiur.Optimized.ModulesArtifact.physical_checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.ModulesArtifact.physical_checkMemo_complete_exact
+
+/-- info: 'Aiur.Optimized.ModulesArtifact.physical_run_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.ModulesArtifact.physical_run_complete_exact
+
+/-- info: 'Aiur.Optimized.ModulesArtifact.grouped_heap_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.ModulesArtifact.grouped_heap_complete_exact
+
+/-- info: 'Aiur.Optimized.DegreeBudget.compileQuotientAware_checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.DegreeBudget.compileQuotientAware_checkMemo_complete_exact
+
+/-- info: 'Aiur.Optimized.DegreeBudget.compileQuotientAware_physical_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.DegreeBudget.compileQuotientAware_physical_complete_exact
+
+/-- info: 'Aiur.Optimized.sq6_ptrEq_physical_complete_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.sq6_ptrEq_physical_complete_nonvacuous
+
+/-- info: 'Aiur.Optimized.sq6_ptrEq_modules_physical_complete_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.sq6_ptrEq_modules_physical_complete_nonvacuous
 
 end Aiur.Audit

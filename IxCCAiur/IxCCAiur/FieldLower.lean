@@ -169,16 +169,20 @@ def fieldOpExpr : FieldOp → List Expr → Option Expr
 /-! ## Canonical Mod-`p` Helper Recognition (`recognizeFieldOpFn`) -/
 
 /-- Lightweight symbolic view of straight-line `TypedLower` arithmetic bodies,
-used strictly for read-only recognition of canonical mod-`p` helpers. -/
+used strictly for read-only recognition of canonical mod-`p` helpers.
+Distinguishes exact subtraction (`.sub`, where `a - b = 0 ↔ a = b`) from truncated /
+saturating `Nat` subtraction (`sub_borrow_56(a, b).0`, `.satSub`, where `a -ₙ b = 0 ↔ a ≤ b`). -/
 private inductive SymExpr where
   | var (name : String)
   | lit (n : Nat)
   | add (a b : SymExpr)
   | sub (a b : SymExpr)
+  | satSub (a b : SymExpr)
   | mul (a b : SymExpr)
   | mod (a m : SymExpr)
   | eqZero (a : SymExpr)
   | eqNat (a b : SymExpr)
+  | leNat (a b : SymExpr)
   | ite (c t e : SymExpr)
   | ctor (name : String)
   | other
@@ -193,7 +197,7 @@ private def toSymExpr (env : List (String × SymExpr)) : Expr → SymExpr
   | .binary .mul a b => .mul (toSymExpr env a) (toSymExpr env b)
   | .call "mul_56" (some []) [a, b] => .mul (toSymExpr env a) (toSymExpr env b)
   | .project (.call "sub_borrow_56" (some []) [a, b]) 0 =>
-    .sub (toSymExpr env a) (toSymExpr env b)
+    .satSub (toSymExpr env a) (toSymExpr env b)
   | .project (.call "divmod_56" (some []) [a, m]) 1 =>
     .mod (toSymExpr env a) (toSymExpr env m)
   | .letValue .wildcard (.call "check_u56" (some []) [_]) b =>
@@ -212,6 +216,8 @@ private def toSymExpr (env : List (String × SymExpr)) : Expr → SymExpr
       match s with
       | .sub a (.lit 0) => .ite (.eqZero a) t f
       | .sub a b => .ite (.eqNat a b) t f
+      | .satSub a (.lit 0) => .ite (.eqZero a) t f
+      | .satSub a b => .ite (.leNat a b) t f
       | _ => .ite (.eqZero s) t f
   | .matchValue scrut [(.construct _ c1 [], e1), (.construct _ c2 [], e2)] =>
     match toSymExpr env scrut with
@@ -246,16 +252,16 @@ private def classifyMod2 (m a b : SymExpr) (s : SymExpr) : Option FieldOp :=
     else if matchAddSym a b inner then some .add
     else if matchMulSym a b inner then some .mul
     else match inner with
-      | .sub lhs b' =>
+      | .sub lhs b' | .satSub lhs b' =>
         if b' == b && matchAddSym a m lhs then some .sub else none
       | _ => none
   | _ => none
 
 private def classifyMod1 (m a : SymExpr) (s : SymExpr) : Option FieldOp :=
   match s with
-  | .mod (.sub m1 a1) m2 =>
+  | .mod (.sub m1 a1) m2 | .mod (.satSub m1 a1) m2 =>
     if m1 == m && m2 == m && a1 == a then some .neg else none
-  | .ite cond (.lit 0) (.sub m1 a1) =>
+  | .ite cond (.lit 0) (.sub m1 a1) | .ite cond (.lit 0) (.satSub m1 a1) =>
     if matchEqZeroSym a cond && m1 == m && a1 == a then some .neg else none
   | _ => none
 
@@ -332,10 +338,8 @@ structure Config where
   recognizeParamMod : Bool := false
   /-- Inline bound field-op calls directly into callers (`a + b`, `a * b`, …). -/
   inlineFieldOps : Bool := true
-  /-- Strip redundant `check_u56` wrappers inside pure ambient-field expressions.
-  Default `false`: stripping `check_u56` unconditionally is unsound unless every
-  stripped value is independently proved `< 2^56` (e.g. entry arguments and arithmetic
-  overflow guards must retain their range checks). -/
+  /-- Legacy flag retained for API compatibility; variable `check_u56` stripping is
+  disabled (fail-closed) so range checks are never dropped unsoundly. -/
   stripCheckU56 : Bool := false
   /-- Constant-fold literal `check_u56` / `sub_borrow_56` / `mul_56` / `divmod_56` calls. -/
   foldConstHelpers : Bool := true
@@ -377,9 +381,11 @@ def foldConstCall (foldConst : Bool) (nm : String) (targs : Option (List Ty))
   else none
 
 /-- Local call-site rewriter: constant-folds literal 56-bit helpers (matching original
-literal arguments for direct backward simulation) and inlines bound native `FieldOp` calls
-(requiring the dropped modulus literal to equal `ambientModulus` when `dropFirstParam = true`). -/
-def lowerCall (ambientModulus : Nat) (bindings : List FieldBinding) (inlineFieldOps foldConst : Bool)
+literal arguments for direct backward simulation) and inlines bound native `FieldOp` calls.
+When `b.dropFirstParam = true`, inlining is guarded by an explicit `m == ambientModulus`
+equality check on argument 0 (failing closed on non-matching or dynamic moduli). -/
+def lowerCall (ambientModulus : Nat) (bindings : List FieldBinding)
+    (inlineFieldOps foldConst : Bool)
     (nm : String) (targs : Option (List Ty)) (xs xs' : List Expr) : Expr :=
   match foldConstCall foldConst nm targs xs with
   | some e => e
@@ -392,7 +398,8 @@ def lowerCall (ambientModulus : Nat) (bindings : List FieldBinding) (inlineField
         else
           match xs, xs' with
           | .literal m :: _, _ :: rest' =>
-            if m == ambientModulus then (fieldOpExpr b.op rest').getD (.call nm targs xs')
+            if m == ambientModulus then
+              (fieldOpExpr b.op rest').getD (.call nm targs xs')
             else .call nm targs xs'
           | _, _ => .call nm targs xs'
       | none => .call nm targs xs'
@@ -416,27 +423,19 @@ def lowerProject (foldConst : Bool) (x x' : Expr) (i : Nat) : Expr :=
     | _, _ => .project x' i
   else .project x' i
 
-/-- Local `letValue` rewriter: strips redundant `check_u56` wrappers and eta-reduces
-trivial `let v := rhs'; v` bindings. -/
+/-- Local `letValue` rewriter: collapses constant-folded `check_u56(lit n)` (`n < natLimit`),
+dead unit `let _ := (); body`, and trivial eta `let v := rhs'; v` bindings.
+Variable `check_u56(var v)` wrappers are NEVER stripped (fail-closed soundness). -/
 def lowerLetValue (stripCheckU56 foldConst : Bool) (p : Pat) (x x' b' : Expr) : Expr :=
   match p, x, x', b' with
-  | .wildcard, .call "check_u56" (some []) [.var v], _, .var v' =>
-    if stripCheckU56 && v == v' then .var v
-    else .letValue p x' b'
   | .wildcard, .call "check_u56" (some []) [.literal n], _, body =>
-    if (stripCheckU56 || foldConst) && n < natLimit then body
+    if foldConst && n < natLimit then body
     else .letValue p x' b'
   | .wildcard, .tuple [], _, body =>
     if stripCheckU56 || foldConst then body
     else .letValue p x' b'
-  | .bind v, _, rhs, .letValue .wildcard (.call "check_u56" (some []) [.var v']) body =>
-    if stripCheckU56 && v == v' then
-      match body with
-      | .var w => if w == v then rhs else .letValue (.bind v) rhs body
-      | _ => .letValue (.bind v) rhs body
-    else .letValue p x' b'
   | .bind v, _, rhs, .var w =>
-    if stripCheckU56 && v == w then rhs
+    if (stripCheckU56 || foldConst) && v == w then rhs
     else .letValue p x' b'
   | _, _, _, _ => .letValue p x' b'
 
@@ -533,16 +532,19 @@ def lowerFieldArms (ambientModulus : Nat) (bindings : List FieldBinding)
 
 end
 
-/-- Replace a monomorphic field helper with its native body when the modulus is
-fixed by the definition. A helper with a modulus parameter keeps its general
-body because it can also be called with another modulus. `lowerCall` specializes
-individual calls whose first argument is the ambient modulus literal. -/
+/-- Lower a single `Lower.Fn`: if `f` is bound to a native `FieldOp` with
+matching signature (all `.field` params and `.field` result) and NO dropped
+modulus parameter (`!b.dropFirstParam`), replace its body with the native
+`FieldOp` body and mark `isInline := true`; otherwise lower its body via
+`lowerFieldExpr` (failing closed for parametric-modulus bodies so callers with
+`m ≠ ambientModulus` are never silently miscompiled). -/
 def lowerFieldFn (ambientModulus : Nat) (bindings : List FieldBinding)
     (inlineFieldOps stripCheckU56 foldConst : Bool) (f : Fn) : Fn :=
   match bindings.find? (·.fnName == f.name) with
   | some b =>
-    if allFieldParams f && f.params.length == b.paramCount && !b.dropFirstParam then
-      match fieldOpBody b.op (f.params.map Prod.fst) with
+    if !b.dropFirstParam && allFieldParams f && f.params.length == b.paramCount then
+      let pNames := f.params.map Prod.fst
+      match fieldOpBody b.op pNames with
       | some nativeBody => { f with body := nativeBody, isInline := true }
       | none =>
         { f with body := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body }
@@ -936,22 +938,11 @@ theorem isPlainExpr_lowerLetValue (stripCheckU56 foldConst : Bool) (p : Pat) (x 
   unfold lowerLetValue
   split
   · split
-    · rfl
-    · simp [isPlainExpr, hx]
-  · split
     · exact hb
     · simp [isPlainExpr, hx, hb]
   · split
     · exact hb
     · simp [isPlainExpr, hx, hb]
-  · simp only [isPlainExpr, isPlainList, Bool.and_true, Bool.true_and] at hb
-    split
-    · split
-      · split
-        · exact hx
-        · simp [isPlainExpr, hx]
-      · simp [isPlainExpr, hx, hb]
-    · simp [isPlainExpr, isPlainList, hx, hb]
   · split
     · exact hx
     · simp [isPlainExpr, hx]
@@ -1048,12 +1039,12 @@ theorem isPlainExpr_lowerFieldFn (ambientModulus : Nat) (bindings : List FieldBi
     exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
   | some b =>
     dsimp only
-    by_cases hsig : (allFieldParams f && (f.params.length == b.paramCount) && !b.dropFirstParam) = true
+    by_cases hsig : ((!b.dropFirstParam && allFieldParams f) && (f.params.length == b.paramCount)) = true
     · simp only [hsig, ↓reduceIte]
       cases hbody : fieldOpBody b.op (f.params.map Prod.fst) with
       | some nativeBody => exact isPlainExpr_fieldOpBody hbody
       | none => exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
-    · simp only [hsig]
+    · simp only [hsig, Bool.false_eq_true, ↓reduceIte]
       exact isPlainExpr_lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst f.body hf
 
 /-- `lowerFieldOps` (including optional `pruneUnreachable`) preserves `Lower.isPlainExpr = true`
@@ -1072,5 +1063,55 @@ theorem isPlainExpr_lowerFieldOps (cfg : Config) {fns : List Fn}
     unfold pruneUnreachable at hf
     exact hcore f (List.mem_filter.mp hf).1
   · exact hcore
+
+/-! ## Soundness Regression & Negative-Control `#guard` Checks (`S5-05`) -/
+
+-- 1. Default `Config.stripCheckU56` is `false` and variable `check_u56` is never stripped.
+#guard ({} : Config).stripCheckU56 == false
+#guard lowerLetValue true true .wildcard (callE "check_u56" [vE "x"]) (callE "check_u56" [vE "x"]) (vE "x") ==
+  .letValue .wildcard (callE "check_u56" [vE "x"]) (vE "x")
+
+-- 2. Negative control: `match sub_borrow_56(a, b).0 { 0 => t, _ => f }` is saturating
+-- subtraction (`a ≤ b`), NEVER `.eqNat a b` and NEVER recognized as `FieldOp.eq`!
+#guard toSymExpr []
+    (matchE (.project (callE "sub_borrow_56" [vE "a", vE "b"]) 0)
+      [(.literal 0, vE "t"), (.wildcard, vE "f")]) !=
+  .ite (.eqNat (.var "a") (.var "b")) (.var "t") (.var "f")
+#guard toSymExpr []
+    (matchE (.project (callE "sub_borrow_56" [vE "a", vE "b"]) 0)
+      [(.literal 0, vE "t"), (.wildcard, vE "f")]) ==
+  .ite (.leNat (.var "a") (.var "b")) (.var "t") (.var "f")
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "nat_le", params := [("a", .field), ("b", .field)], result := .field,
+      body := matchE (.project (callE "sub_borrow_56" [vE "a", vE "b"]) 0)
+        [(.literal 0, litE 1), (.wildcard, litE 0)] } == none
+
+-- Positive control: exact field subtraction `match (a - b) { 0 => 1, _ => 0 }` is still `FieldOp.eq`.
+#guard recognizeFieldOpFn goldilocksModulus true false
+    { name := "nat_eq", params := [("a", .field), ("b", .field)], result := .field,
+      body := matchE (.binary .sub (vE "a") (vE "b"))
+        [(.literal 0, litE 1), (.wildcard, litE 0)] } ==
+  some { fnName := "nat_eq", op := .eq, dropFirstParam := false }
+
+-- 3. Negative & positive controls for `dropFirstParam` modulus guard at call sites and bodies.
+#guard lowerCall goldilocksModulus
+    [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false
+    "addMod" (some []) [litE 97, vE "a", vE "b"] [litE 97, vE "a", vE "b"] ==
+  callE "addMod" [litE 97, vE "a", vE "b"]
+#guard lowerCall goldilocksModulus
+    [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false
+    "addMod" (some []) [vE "m", vE "a", vE "b"] [vE "m", vE "a", vE "b"] ==
+  callE "addMod" [vE "m", vE "a", vE "b"]
+#guard lowerCall goldilocksModulus
+    [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false
+    "addMod" (some []) [litE goldilocksModulus, vE "a", vE "b"]
+    [litE goldilocksModulus, vE "a", vE "b"] ==
+  fieldAddE (vE "a") (vE "b")
+#guard (lowerFieldFn goldilocksModulus
+    [{ fnName := "addMod", op := .add, dropFirstParam := true }] true false false
+    { name := "addMod", params := [("m", .field), ("a", .field), ("b", .field)],
+      result := .field,
+      body := .project (callE "divmod_56" [.binary .add (vE "a") (vE "b"), vE "m"]) 1 }).body ==
+  .project (callE "divmod_56" [.binary .add (vE "a") (vE "b"), vE "m"]) 1
 
 end IxCC.AiurBackend.FieldLower
