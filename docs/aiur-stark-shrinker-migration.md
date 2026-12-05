@@ -29,7 +29,7 @@ The v3 verifier rebuilds the outer proof system from local inputs and derives
 `tools/formal-aiur.keys`, one `shrinker` line per admitted `(mode, profile)`:
 
 ```text
-shrinker <stark-128|stark-128-zk> <balanced|fast|compact> 1 compiled-trace-v1 <digest>
+shrinker <stark|stark-zk> <balanced|fast|compact> 1 compiled-trace-v1 <digest>
 ```
 
 Keys are pinned for one configuration only (`PINNED_HOPS`,
@@ -84,7 +84,7 @@ the CPU) and is the maintainer's to start. Checklist:
 2. Run `lake env lean --run Scripts/CheckFormalKeys.lean --update`. It
    rewrites every line of `tools/formal-aiur.keys`: the `parameters` line, the
    `ixvm`, `verifier` and `aggregation` identities and keys, and one `shrinker`
-   line per `(mode, profile)`: `stark-128` and `stark-128-zk`, each `balanced`,
+   line per `(mode, profile)`: `stark` and `stark-zk`, each `balanced`,
    `fast` and `compact`, all `1 compiled-trace-v1`.
 3. Review `git diff tools/formal-aiur.keys`: six new `shrinker` lines, and a
    changed identity or key only where a program changed on purpose.
