@@ -1143,8 +1143,7 @@ mod tests {
       curve: Curve::Bn254,
       setup: SetupClass::Ignition,
       root_vk_blake3: release_root_vk,
-      root_statement_prefix:
-        crate::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: sample_wrap_policy(0x22),
       terminal_vk_sha256: vk_sha256,
       terminal_vk: vk.clone(),
@@ -1383,11 +1382,9 @@ mod tests {
     setup_class: SetupClass,
   ) {
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
-    let root_vk = parse_hex_32(
-      crate::statement::RELEASE_ROOT_VK_BLAKE3,
-      "root_vk",
-    )
-    .unwrap();
+    let root_vk =
+      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
     let rogue_root_vk =
       parse_hex_32(fx::ROGUE_ROOT_KEY_HEX, "rogue_root_vk").unwrap();
     let wrap_policy = WrapPolicy {
@@ -1405,8 +1402,7 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix:
-        crate::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy: wrap_policy.clone(),
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),
@@ -1592,11 +1588,9 @@ mod tests {
     use ark_ec::{CurveGroup, PrimeGroup};
 
     let fixture = fx::NativeL3Fixture::<C>::new(srs);
-    let root_vk = parse_hex_32(
-      crate::statement::RELEASE_ROOT_VK_BLAKE3,
-      "root_vk",
-    )
-    .unwrap();
+    let root_vk =
+      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
     let wrap_policy = WrapPolicy {
       artifact_blake3: encode_hex(&[0x11; 32]),
       key_blake3: fx::WRAP_KEY_HEX.to_owned(),
@@ -1607,8 +1601,7 @@ mod tests {
       curve: C::CURVE,
       setup: setup_class,
       root_vk_blake3: root_vk,
-      root_statement_prefix:
-        crate::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy,
       terminal_vk_sha256: fixture.vk_sha256,
       terminal_vk: fixture.vk_bytes.clone(),
@@ -1774,11 +1767,9 @@ mod tests {
     // envelope) and BLS12-381 torsion point `(0, 2)` rejected fail-closed.
     let bn_fx = fx::NativeL3Fixture::<Bn254Curve>::new(&bn_srs);
     let bls_fx = fx::NativeL3Fixture::<Bls12381Curve>::new(&bls_srs);
-    let root_vk = parse_hex_32(
-      crate::statement::RELEASE_ROOT_VK_BLAKE3,
-      "root_vk",
-    )
-    .unwrap();
+    let root_vk =
+      parse_hex_32(crate::statement::RELEASE_ROOT_VK_BLAKE3, "root_vk")
+        .unwrap();
     let wrap_policy = WrapPolicy {
       artifact_blake3: encode_hex(&[0x11; 32]),
       key_blake3: fx::WRAP_KEY_HEX.to_owned(),
@@ -1789,8 +1780,7 @@ mod tests {
       curve: Curve::Bls12381,
       setup: SetupClass::Filecoin,
       root_vk_blake3: root_vk,
-      root_statement_prefix:
-        crate::statement::RELEASE_STATEMENT_PREFIX,
+      root_statement_prefix: crate::statement::RELEASE_STATEMENT_PREFIX,
       wrap_policy,
       terminal_vk_sha256: bls_fx.vk_sha256,
       terminal_vk: bls_fx.vk_bytes.clone(),

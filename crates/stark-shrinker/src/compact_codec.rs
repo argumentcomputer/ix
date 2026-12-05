@@ -1608,14 +1608,12 @@ mod tests {
     let mut noncanon_pin = wire.clone();
     let last_word = noncanon_pin.len() - 8;
     noncanon_pin[last_word..].copy_from_slice(&Val::ORDER_U64.to_le_bytes());
-    let err = match decode_v6_pinned(
-      &sys,
-      std::slice::from_ref(&claim),
-      &noncanon_pin,
-    ) {
-      Ok(_) => panic!("expected noncanonical error"),
-      Err(e) => e,
-    };
+    let err =
+      match decode_v6_pinned(&sys, std::slice::from_ref(&claim), &noncanon_pin)
+      {
+        Ok(_) => panic!("expected noncanonical error"),
+        Err(e) => e,
+      };
     assert!(err.contains("noncanonical"), "{err}");
 
     // 1-bit flip in the pinned trailer must fail verification.
@@ -1637,9 +1635,7 @@ mod tests {
     let decoded_wrong =
       decode_v6_pinned(&sys, &[wrong_claim.clone()], &wire).unwrap();
     assert!(
-      sys
-        .verify_one_shard(&[wrong_claim.as_slice()], &decoded_wrong)
-        .is_err()
+      sys.verify_one_shard(&[wrong_claim.as_slice()], &decoded_wrong).is_err()
     );
   }
 }

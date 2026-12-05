@@ -320,7 +320,6 @@ extern "C" fn rs_formal_system_verify(
   })
 }
 
-
 /// `Ix.FormalProver.System.fixedSource : @& System → IO ByteArray`: the fixed
 /// data of the system's program, from which its fixed traces are built, as
 /// little-endian `u64`s: the table count; per table its row count, row width
@@ -342,7 +341,10 @@ extern "C" fn rs_formal_system_fixed_source(
       push(&mut out, width as u64);
       for row in &table.rows {
         if row.len() != width {
-          return Err(format!("table {} has rows of several widths", table.name));
+          return Err(format!(
+            "table {} has rows of several widths",
+            table.name
+          ));
         }
         for &value in row {
           push(&mut out, value);
