@@ -22,16 +22,9 @@ module VkDigest {
       StarkHash::b3_w4_onto(UInt32::from_field(x), tail)
     }
 
-  fn u64_onto(x: Field, tail: Bytes::Stream) -> Bytes::Stream {
-      let b = Goldilocks::gl_to_bytes(x);
-      (&(Lists::Node::Cons(b[0], (&(Lists::Node::Cons(b[1], (&(Lists::Node::Cons(b[2],
-      (&(Lists::Node::Cons(b[3], (&(Lists::Node::Cons(b[4], (&(Lists::Node::Cons(b[5],
-      (&(Lists::Node::Cons(b[6], (&(Lists::Node::Cons(b[7], tail))))))))))))))))))))))))
-    }
-
   fn node_onto(nd: SystemDeserialize::SysNode, tail: Bytes::Stream) -> Bytes::Stream {
       match nd {
-        SystemDeserialize::SysNode::Const(v) => (&(Lists::Node::Cons(UInt8::BYTE_0, u64_onto(v, tail)))),
+        SystemDeserialize::SysNode::Const(v) => (&(Lists::Node::Cons(UInt8::BYTE_0, StarkVerifier::count_onto(v, tail)))),
         SystemDeserialize::SysNode::Var(src, off, col) => {
           let ob = (&(Lists::Node::Cons(UInt8::from_field(off), u32_onto(col, tail))));
           let sb = (&(Lists::Node::Cons(UInt8::from_field(src), ob)));
@@ -48,10 +41,6 @@ module VkDigest {
           (&(Lists::Node::Cons(UInt8::BYTE_8, u32_onto(a, u32_onto(b, tail))))),
         SystemDeserialize::SysNode::Neg(a) => (&(Lists::Node::Cons(UInt8::BYTE_9, u32_onto(a, tail)))),
       }
-    }
-
-  inline fn max_degree(a: Field, b: Field) -> Field {
-      a + UInt32::less_than_fields(a, b) * (b - a)
     }
 
   -- Prior degrees are stored newest first. The dense reader already requires each
@@ -75,10 +64,12 @@ module VkDigest {
           assert_eq!(in_prefix, 0, "vk: row selector in lookup prefix"); 1 },
         SystemDeserialize::SysNode::IsTransition => {
           assert_eq!(in_prefix, 0, "vk: row selector in lookup prefix"); 0 },
-        SystemDeserialize::SysNode::Add(a, b) => max_degree(prior(ds, n, a), prior(ds, n, b)),
-        SystemDeserialize::SysNode::Sub(a, b) => max_degree(prior(ds, n, a), prior(ds, n, b)),
-        SystemDeserialize::SysNode::Mul(a, b) =>
-          UInt32::compact_field(UInt32::compact_from_field(prior(ds, n, a) + prior(ds, n, b))),
+        SystemDeserialize::SysNode::Add(a, b) => StarkVerifier::field_max(prior(ds, n, a), prior(ds, n, b)),
+        SystemDeserialize::SysNode::Sub(a, b) => StarkVerifier::field_max(prior(ds, n, a), prior(ds, n, b)),
+        SystemDeserialize::SysNode::Mul(a, b) => {
+          let d = prior(ds, n, a) + prior(ds, n, b);
+          UInt32::from_field(d);
+          d },
         SystemDeserialize::SysNode::Neg(a) => prior(ds, n, a),
       }
     }
@@ -111,7 +102,7 @@ module VkDigest {
           let SystemDeserialize::SysLookup::Mk(m, args) = l;
           assert_eq!(UInt32::less_than_fields(m, lp), 1, "vk: multiplicity outside lookup prefix");
           let next = lookups_onto(rest, lp, tail);
-          u32_onto(m, u64_onto(Lists::length(args), ids_onto(args, lp, next))) },
+          u32_onto(m, StarkVerifier::count_onto(Lists::length(args), ids_onto(args, lp, next))) },
       }
     }
 
@@ -119,7 +110,7 @@ module VkDigest {
         largest: Field) -> Field {
       match *zeros {
         Lists::Node::Nil => largest,
-        Lists::Node::Cons(z, rest) => zero_degree(rest, ds, n, max_degree(largest, prior(ds, n, z))),
+        Lists::Node::Cons(z, rest) => zero_degree(rest, ds, n, StarkVerifier::field_max(largest, prior(ds, n, z))),
       }
     }
 
@@ -127,17 +118,17 @@ module VkDigest {
       let SystemDeserialize::SysCircuit::Mk(nodes, n, zeros, md, ls, k, mw, pw, ph, s2w) = c;
       let nl = Lists::length(ls);
       let nz = Lists::length(zeros);
-      let lookup_bytes = u64_onto(nl, lookups_onto(ls, lp, tail));
-      let zero_bytes = u64_onto(nz, ids_onto(zeros, n, lookup_bytes));
+      let lookup_bytes = StarkVerifier::count_onto(nl, lookups_onto(ls, lp, tail));
+      let zero_bytes = StarkVerifier::count_onto(nz, ids_onto(zeros, n, lookup_bytes));
       let (node_bytes, degrees) = nodes_onto(nodes, (&(Lists::Node::Nil)), 0, lp, zero_bytes);
-      let graph = u32_onto(zero_degree(zeros, degrees, n, 0), u64_onto(n, node_bytes));
-      let metadata = u64_onto(nz + s2w, u64_onto(md, u64_onto(lp, graph)));
-      u64_onto(mw, u64_onto(pw, u64_onto(ph, u64_onto(nl,
-        u64_onto(s2w, u64_onto(12, u64_onto(k, metadata)))))))
+      let graph = u32_onto(zero_degree(zeros, degrees, n, 0), StarkVerifier::count_onto(n, node_bytes));
+      let metadata = StarkVerifier::count_onto(nz + s2w, StarkVerifier::count_onto(md, StarkVerifier::count_onto(lp, graph)));
+      StarkVerifier::count_onto(mw, StarkVerifier::count_onto(pw, StarkVerifier::count_onto(ph, StarkVerifier::count_onto(nl,
+        StarkVerifier::count_onto(s2w, StarkVerifier::count_onto(12, StarkVerifier::count_onto(k, metadata)))))))
     }
 
   fn assert_digest(header: ProofDeserialize::Digest, n: Field, circuits: Bytes::Stream) -> () {
-      let material = u64_onto(3, (&(Lists::Node::Cons(UInt8::BYTE_2, u64_onto(n, circuits)))));
+      let material = StarkVerifier::count_onto(3, (&(Lists::Node::Cons(UInt8::BYTE_2, StarkVerifier::count_onto(n, circuits)))));
       let digest = StarkHash::b3_to_digest(StarkHash::b3_dk_hash((&(context_cv())), material));
       assert_eq!(StarkHash::digest_eq((&(header)), (&(digest))), 1, "vk: canonical circuit digest mismatch");
     }

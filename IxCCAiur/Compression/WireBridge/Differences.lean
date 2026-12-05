@@ -21,10 +21,15 @@ namespace WireBridge
 open StarkWire
 open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
 
-/-- A dense `v6` key (layout `7`): zero digest and parameters, no pinning, one circuit of one
+/-- A dense `v6` key (layout `7`): canonical graph digest and zero parameters, no pinning, one circuit of one
 node, the constant `5` written with the large-constant tag `1`, no fixed trace. -/
 def keyShortBigConst : List UInt8 :=
-  [7, 0, 3, 0, 1, 0] ++ List.replicate 32 0 ++ List.replicate 16 0 ++ [1, 0] ++
+  let c : StarkWire.SysCircuit :=
+    { nodes := .cons (.const 5) .nil, nodeCount := 1, zeros := .nil, maxDegree := 0
+      lookups := .nil, lookupGroupSize := 1, mainWidth := 0, prepWidth := 0, prepHeight := 0, stage2Width := 3 }
+  let digest := vkDigestOfMaterial 1 (vkCircuitOnto c 0 0 .nil).bytes
+  let header := (CompressWrapSpec.byteListToList (digestBytesOnto digest .nil)).map UInt8.ofNat
+  [7, 0, 3, 0, 1, 0] ++ header ++ List.replicate 16 0 ++ [1, 0] ++
     -- main width, fixed width, fixed height, degree, group size, node count, prefix length
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0] ++
     -- node 0: tag 1, value 5 as a `u64`
