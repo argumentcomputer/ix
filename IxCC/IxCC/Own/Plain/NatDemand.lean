@@ -16,11 +16,13 @@ and marks `x` as an immediate (`immArgs`) before `jmp`, eliminating the wasted 7
 (and unnecessary join captures) on every `arr[i]!` across all K4 benchmarks, while `Lir.Opt` DCE
 eliminates the unused `v_fresh` binding.
 
-Only a `Nat` arithmetic or bitwise primitive counts as a demand (`demandsTagged`); a word
-primitive (`Lam.Prim.word`) and a comparison (`natBeq`, `natBle`, `natBlt`, to which `UInt64`'s
-`==`, `≤`, `<` erase) do not. Their operand can be a raw machine word (a limb loaded from a packed
-`UInt64` array), which they read as it is, while the guard, a `Nat` primitive, is lowered with a
-check that the word is below `2^63` and stops on a full limb. An arithmetic `Nat` primitive needs its
+A 64-bit word primitive (`Lam.Prim.word .w64`), a word `ofNat` and a comparison (`natBeq`, `natBle`,
+`natBlt`, to which `UInt64`'s `==`, `≤`, `<` erase) do not count as a demand (`demandsTagged`). Their
+operand can be a raw 64-bit word (a limb loaded from a packed `UInt64` array), which they read as it
+is, while the guard, a `Nat` primitive, is lowered with a check that the word is below `2^63` and
+stops on a full limb. A narrower word primitive (8, 16 or 32 bits) other than `ofNat` still counts:
+its operands are below `2^32` whenever it proceeds (`Lam.wordSem`), so the guard never stops there and
+keeps its immediate marking (BLAKE3's `UInt32` loads). An arithmetic `Nat` primitive needs its
 operand as a tagged `Nat` anyway, so the guard there only moves that check earlier. Counting fewer
 demands only removes guards, so `demandsNat_stuck` keeps its statement.
 
@@ -102,10 +104,11 @@ def rhsIsBorrow : Rhs → Bool
   | _ => false
 
 /-- Whether a primitive reading a value demands it as a tagged `Nat`: a `Nat` arithmetic or bitwise
-operation. A word operation and a comparison read a raw machine word as it is; an array operation
-is not a scalar demand. -/
+operation, or a word operation narrower than 64 bits other than `ofNat` (its operands are then below
+`2^32`). A 64-bit word operation, `ofNat` (whose operand is any `Nat`) and a comparison read a raw
+64-bit word as it is; an array operation is not a scalar demand. -/
 def demandsTagged : Lam.Prim → Bool
-  | .word .. | .arr .. | .natBeq | .natBle | .natBlt => false
+  | .word .w64 _ | .word _ .ofNat | .arr .. | .natBeq | .natBle | .natBlt => false
   | _ => true
 
 /-- Whether position `i` with `mask[i] = true` receives `.var x` in `as`. -/

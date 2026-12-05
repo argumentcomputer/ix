@@ -318,9 +318,9 @@ private def testAnfFoldArr (c : IO.Ref Nat) : IO Unit := do
     "foldArr arrGet (arrOfList [10,20,30]) 3 does not fold OOB"
 
 /-- Test 6 (lane W, B2): `NatDemand` counts only `Nat` arithmetic and bitwise primitives as a
-demand. A load read by a word operation or a comparison after a pure binding (rule R1 (a)), or a
-join parameter read by a word operation after one (R1 (b)), gets no `natLor` guard; the same
-shapes read by `natAdd` keep theirs. -/
+demand. A load read by a 64-bit word operation or a comparison after a pure binding (rule R1 (a)),
+or a join parameter read by a 64-bit word operation after one (R1 (b)), gets no `natLor` guard; the
+same shapes read by `natAdd` or a 32-bit word operation keep theirs. -/
 private def testNatDemandWords (c : IO.Ref Nat) : IO Unit := do
   let wadd (a b : Arg) : Rhs := .prim (.word .w64 .add) [a, b]
   -- f0 (arr, i) = let x := get arr i; let j := natAdd i 1; let z := use x x; ret z
@@ -344,6 +344,8 @@ private def testNatDemandWords (c : IO.Ref Nat) : IO Unit := do
     hasPrimOp .natLor (((Own.Plain.NatDemand.run P).fun? 0).map (·.body) |>.getD .trap)
   assertTrue c (!guarded (afterLoad wadd)) "natDemand: no guard on a load read by a word operation"
   assertTrue c (!guarded (afterLoad (natOp .natBlt))) "natDemand: no guard on a load read by a comparison"
+  assertTrue c (guarded (afterLoad (fun a b => .prim (.word .w32 .add) [a, b])))
+    "natDemand: a guard on a load read by a 32-bit word operation"
   assertTrue c (guarded (afterLoad (natOp .natAdd))) "natDemand: a guard on a load read by natAdd"
   assertTrue c (!guarded (atJoin wadd)) "natDemand: no guard on a join parameter read by a word operation"
   assertTrue c (guarded (atJoin (natOp .natAdd))) "natDemand: a guard on a join parameter read by natAdd"
