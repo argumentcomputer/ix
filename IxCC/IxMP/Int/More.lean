@@ -7,8 +7,11 @@ import IxMP.Nat.Decimal
 
 On `IxMP.Integer`: `sign`, the two's complement operations `not`, `shiftLeft`, `shiftRight` (Lean's
 `Int.not`, `<<<`, `>>>`: the integer as an infinite two's complement bit string), `gcd`, `lcm` (naturals,
-Lean's `Int.gcd`, `Int.lcm`), `toNatOpt` (Lean's `Int.toNat?`), `toDecimalChars`/`toDecimal` (Lean's
+Lean's `Int.gcd`, `Int.lcm`), `toDecimalChars`/`toDecimal` (Lean's
 `Int.repr`), `divExact` (Lean's `Int.divExact`: the Euclidean quotient). Proved in `IxMP.Int.Proof.More`.
+Lean's `Int.toNat?` has no executable counterpart returning `Option Natural`: an `Option` holding a limb
+array boxes every limb array of the program (measured, `notes/algs.md`); `toNat?_eq` states it through
+`nonneg` and `toNatural` instead.
 
 Negative integers in two's complement: `x = -(m)` with `m > 0` is `negSucc (m - 1)`, so `not x = m - 1`,
 `x >>> s = -(((m - 1) >>> s) + 1)` and `x <<< s = -(m <<< s)`; the magnitudes go through lane M's
@@ -38,12 +41,9 @@ def shiftLeft (x : Integer) (s : Nat) : Integer := mk' x.isNeg (Natural.shiftLef
 
 /-- **The greatest common divisor** of the absolute values (Lean's `Int.gcd`, a natural). -/
 def gcd (x y : Integer) : Natural := Natural.gcd x.mag y.mag
-
 /-- **The least common multiple** of the absolute values (Lean's `Int.lcm`: `|x| * |y| / gcd`). -/
 def lcm (x y : Integer) : Natural := Natural.div (Natural.mulFast x.mag y.mag) (Natural.gcd x.mag y.mag)
 
-/-- **The integer as a natural, if it is not negative** (Lean's `Int.toNat?`). -/
-def toNatOpt (x : Integer) : Option Natural := if x.isNeg then none else some x.mag
 
 /-- **The decimal digits**, a minus sign first for a negative integer (the characters of Lean's
 `Int.repr`). -/

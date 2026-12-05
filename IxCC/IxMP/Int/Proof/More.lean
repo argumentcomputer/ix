@@ -8,7 +8,7 @@ import IxMP.Nat.Proof.Bits
 # The rest of the `Int` table is Lean's (`IxMP.Int.Proof.More`)
 
 `toInt_sign`, `toInt_not`, `toInt_shiftRight`, `toInt_shiftLeft`, `toNat_gcd`, `toNat_lcm`,
-`toNatOpt_eq`, `toDecimalChars_eq`, `toDecimal_eq_repr`, `toInt_divExact`: each equal to Lean's `Int`
+`toNat?_eq`, `toDecimalChars_eq`, `toDecimal_eq_repr`, `toInt_divExact`: each equal to Lean's `Int`
 function, no side condition (`divExact`: Lean's hypothesis `y ∣ x` only to state `Int.divExact`).
 -/
 
@@ -92,15 +92,15 @@ theorem toNat_lcm (x y : Integer) : (lcm x y).toNat = Int.lcm x.toInt y.toInt :=
     ← natAbs_toInt y]
   rfl
 
-/-- **`toNatOpt`** is `Int.toNat?`. -/
-theorem toNatOpt_eq (x : Integer) : (toNatOpt x).map Natural.toNat = x.toInt.toNat? := by
-  unfold toNatOpt
+/-- **`Int.toNat?`** through `nonneg` and `toNatural` (no executable `Option Natural`: see `IxMP.Int.More`). -/
+theorem toNat?_eq (x : Integer) :
+    x.toInt.toNat? = if nonneg x then some (toNatural x).toNat else none := by
+  unfold nonneg toNatural
   rw [toInt_def x]
   cases hs : x.isNeg
-  · rw [ite_eq_right Bool.false_ne_true, signed_false]
+  · show (signed false x.mag.toNat).toNat? = if (!false) = true then some x.mag.toNat else none
     rfl
-  · rw [ite_eq_left rfl]
-    obtain ⟨k, hk⟩ := exists_succ_of_pos (pos_of_isNeg hs)
+  · obtain ⟨k, hk⟩ := exists_succ_of_pos (pos_of_isNeg hs)
     rw [hk, signed_true, neg_natCast_succ]
     rfl
 

@@ -14,7 +14,7 @@ import IxMP.Int.Proof.More
 meaning (`NatDivModOk`: `toInt_edivWith`, `toInt_emodWith`, `toInt_tdivWith`, `toInt_tmodWith`,
 `toInt_fdivWith`, `toInt_fmodWith`, `toInt_bdivWith`, `toInt_bmodWith`) and on lane M's `Natural.div`/`mod`
 (`toInt_ediv` … `toInt_bmod`, `toInt_hDiv`, `toInt_hMod`), and the rest of the table (`toInt_sign`, `toInt_not`,
-`toInt_shiftRight`, `toInt_shiftLeft`, `toNat_gcd`, `toNat_lcm`, `toNatOpt_eq`, `toDecimal_eq_repr`,
+`toInt_shiftRight`, `toInt_shiftLeft`, `toNat_gcd`, `toNat_lcm`, `toNat?_eq`, `toDecimal_eq_repr`,
 `toInt_divExact`). Every theorem depends on a
 subset of `[propext, Classical.choice, Quot.sound]`: no
 `sorryAx`, no `Lean.ofReduceBool` / `Lean.trustCompiler`, no custom axiom. Expected messages are
@@ -425,8 +425,8 @@ verbatim. -/
 /-- info: 'IxMP.Integer.toNat_lcm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.toNat_lcm
 
-/-- info: 'IxMP.Integer.toNatOpt_eq' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxMP.Integer.toNatOpt_eq
+/-- info: 'IxMP.Integer.toNat?_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toNat?_eq
 
 /-- info: 'IxMP.Integer.toDecimalChars_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.toDecimalChars_eq
