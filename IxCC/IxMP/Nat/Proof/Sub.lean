@@ -114,15 +114,16 @@ theorem natOfLimbs_subLimbs (a b : Array UInt64) (ha : Canonical a.toList)
     natOfLimbs (subLimbs a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
   unfold subLimbs
   split
-  · rename_i h
-    exact natOfLimbs_sub11 a b h.1 h.2
   · split
-    · rename_i _ h
-      exact natOfLimbs_sub22 a b h.1 h.2
+    · exact natOfLimbs_sub11 a b (by assumption) (by assumption)
+    · exact natOfLimbs_subLimbsIn a b ha hb
+  · split
     · split
-      · rename_i _ _ h
-        exact natOfLimbs_sub21 a b h.1 h.2
-      · exact natOfLimbs_subLimbsIn a b ha hb
+      · exact natOfLimbs_sub22 a b (by assumption) (by assumption)
+      · split
+        · exact natOfLimbs_sub21 a b (by assumption) (by assumption)
+        · exact natOfLimbs_subLimbsIn a b ha hb
+    · exact natOfLimbs_subLimbsIn a b ha hb
 
 /-- **`sub` is Lean's truncating subtraction.** -/
 theorem toNat_sub (x y : Natural) : (sub x y).toNat = x.toNat - y.toNat := by

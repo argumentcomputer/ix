@@ -52,7 +52,7 @@ theorem natOfLimbs_add11 (a b : Array UInt64) (ha : a.size = 1) (hb : b.size = 1
     natOfLimbs (add11 a b).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
   have h : 0 < a.size ∧ 0 < b.size := ⟨by omega, by omega⟩
   unfold add11
-  rw [dite_eq_left h]
+  rw [dite_eq_left h.1, dite_eq_left h.2]
   dsimp only
   rw [← limbAt_of_lt (show 0 < a.size by omega), ← limbAt_of_lt (show 0 < b.size by omega),
     toList_push2, natOfLimbs_cons, natOfLimbs_cons, natOfLimbs_nil, natOfLimbs_size1 a ha,
@@ -66,7 +66,7 @@ theorem natOfLimbs_sub11 (a b : Array UInt64) (ha : a.size = 1) (hb : b.size = 1
     natOfLimbs (sub11 a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
   have h : 0 < a.size ∧ 0 < b.size := ⟨by omega, by omega⟩
   unfold sub11
-  rw [dite_eq_left h]
+  rw [dite_eq_left h.1, dite_eq_left h.2]
   dsimp only
   rw [← limbAt_of_lt (show 0 < a.size by omega), ← limbAt_of_lt (show 0 < b.size by omega),
     toList_push1, natOfLimbs_cons, natOfLimbs_nil, natOfLimbs_size1 a ha, natOfLimbs_size1 b hb]
@@ -97,7 +97,7 @@ theorem natOfLimbs_sub22 (a b : Array UInt64) (ha : a.size = 2) (hb : b.size = 2
     natOfLimbs (sub22 a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
   have h : 1 < a.size ∧ 1 < b.size := ⟨by omega, by omega⟩
   unfold sub22
-  rw [dite_eq_left h]
+  rw [dite_eq_left h.1, dite_eq_left h.2]
   dsimp only
   rw [← limbAt_of_lt (show 0 < a.size by omega), ← limbAt_of_lt (show 0 < b.size by omega),
     ← limbAt_of_lt (show 1 < a.size by omega), ← limbAt_of_lt (show 1 < b.size by omega),
@@ -110,7 +110,7 @@ theorem natOfLimbs_sub21 (a b : Array UInt64) (ha : a.size = 2) (hb : b.size = 1
     natOfLimbs (sub21 a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
   have h : 1 < a.size ∧ 0 < b.size := ⟨by omega, by omega⟩
   unfold sub21
-  rw [dite_eq_left h]
+  rw [dite_eq_left h.1, dite_eq_left h.2]
   dsimp only
   rw [← limbAt_of_lt (show 0 < a.size by omega), ← limbAt_of_lt (show 0 < b.size by omega),
     ← limbAt_of_lt (show 1 < a.size by omega), toList_push2, natOfLimbs_cons, natOfLimbs_cons,
@@ -124,7 +124,7 @@ theorem natOfLimbs_mul11 (a b : Array UInt64) (ha : a.size = 1) (hb : b.size = 1
     natOfLimbs (mul11 a b).toList = natOfLimbs a.toList * natOfLimbs b.toList := by
   have h : 0 < a.size ∧ 0 < b.size := ⟨by omega, by omega⟩
   unfold mul11
-  rw [dite_eq_left h]
+  rw [dite_eq_left h.1, dite_eq_left h.2]
   dsimp only
   rw [← limbAt_of_lt (show 0 < a.size by omega), ← limbAt_of_lt (show 0 < b.size by omega),
     toList_push2, natOfLimbs_cons, natOfLimbs_cons, natOfLimbs_nil, natOfLimbs_size1 a ha,

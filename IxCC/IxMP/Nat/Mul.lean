@@ -42,11 +42,11 @@ def mulLimbs (a b : Array UInt64) : Array UInt64 :=
   if hb : 0 < b.size then mulRows a b (Mpn.mulRow (initAcc a b) a b[0]) 1
   else #[]
 
-/-- **Multiplication** (one limb by one limb straight-line, `mul11`; otherwise schoolbook, the rows
-over the shorter operand). -/
+/-- **Multiplication** (schoolbook; the rows run over the shorter operand). The straight-line `mul11`
+(`IxMP.Nat.Small`) measured no faster at one limb (138 against 130 cycles, `ixmp-nsmall`), so it is not
+dispatched. -/
 def mul (x y : Natural) : Natural :=
-  if x.limbs.size = 1 ∧ y.limbs.size = 1 then ofLimbs (mul11 x.limbs y.limbs)
-  else if y.limbs.size ≤ x.limbs.size then ofLimbs (mulLimbs x.limbs y.limbs)
+  if y.limbs.size ≤ x.limbs.size then ofLimbs (mulLimbs x.limbs y.limbs)
   else ofLimbs (mulLimbs y.limbs x.limbs)
 
 instance : Mul Natural := ⟨mul⟩

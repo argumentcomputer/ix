@@ -44,9 +44,12 @@ def subLimbsIn (a b : Array UInt64) : Array UInt64 :=
 straight-line `sub11`, `sub22`, `sub21`, others by `subLimbsIn` (as for `addLimbs`; the switch is the last
 branch). -/
 def subLimbs (a b : Array UInt64) : Array UInt64 :=
-  if a.size = 1 ∧ b.size = 1 then sub11 a b
-  else if a.size = 2 ∧ b.size = 2 then sub22 a b
-  else if a.size = 2 ∧ b.size = 1 then sub21 a b
+  if a.size = 1 then
+    if b.size = 1 then sub11 a b else subLimbsIn a b
+  else if a.size = 2 then
+    if b.size = 2 then sub22 a b
+    else if b.size = 1 then sub21 a b
+    else subLimbsIn a b
   else subLimbsIn a b
 
 /-- **Truncating subtraction** (`x - y = 0` when `x ≤ y`, as Lean's `Nat`; the operands are only

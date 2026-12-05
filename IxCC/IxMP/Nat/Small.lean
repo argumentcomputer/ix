@@ -28,61 +28,71 @@ namespace IxMP.Natural
 
 /-- `a + b` for one-limb `a`, `b`: two limbs. -/
 def add11 (a b : Array UInt64) : Array UInt64 :=
-  if h : 0 < a.size ∧ 0 < b.size then
-    let x := a[0]
-    let y := b[0]
-    let s := IxMP.Word.addCarryLo x y 0
-    let c := IxMP.Word.addCarryOut x y 0
-    ((Array.emptyWithCapacity 2).push s).push c
+  if ha : 0 < a.size then
+    if hb : 0 < b.size then
+      let x := a[0]
+      let y := b[0]
+      let s := IxMP.Word.addCarryLo x y 0
+      let c := IxMP.Word.addCarryOut x y 0
+      ((Array.emptyWithCapacity 2).push s).push c
+    else a
   else a
 
 /-- `a - b` (truncated at `0`) for one-limb `a`, `b`: one limb. -/
 def sub11 (a b : Array UInt64) : Array UInt64 :=
-  if h : 0 < a.size ∧ 0 < b.size then
-    let x := a[0]
-    let y := b[0]
-    let d := IxMP.Word.subBorrowLo x y 0
-    let br := IxMP.Word.subBorrowOut x y 0
-    (Array.emptyWithCapacity 1).push (d * (1 - br))
+  if ha : 0 < a.size then
+    if hb : 0 < b.size then
+      let x := a[0]
+      let y := b[0]
+      let d := IxMP.Word.subBorrowLo x y 0
+      let br := IxMP.Word.subBorrowOut x y 0
+      (Array.emptyWithCapacity 1).push (d * (1 - br))
+    else a
   else a
 
 /-- `a - b` (truncated at `0`) for two-limb `a`, `b`: two limbs. -/
 def sub22 (a b : Array UInt64) : Array UInt64 :=
-  if h : 1 < a.size ∧ 1 < b.size then
-    let x0 := a[0]
-    let y0 := b[0]
-    let d0 := IxMP.Word.subBorrowLo x0 y0 0
-    let b0 := IxMP.Word.subBorrowOut x0 y0 0
-    let x1 := a[1]
-    let y1 := b[1]
-    let d1 := IxMP.Word.subBorrowLo x1 y1 b0
-    let br := IxMP.Word.subBorrowOut x1 y1 b0
-    let m := 1 - br
-    ((Array.emptyWithCapacity 2).push (d0 * m)).push (d1 * m)
+  if ha : 1 < a.size then
+    if hb : 1 < b.size then
+      let x0 := a[0]
+      let y0 := b[0]
+      let d0 := IxMP.Word.subBorrowLo x0 y0 0
+      let b0 := IxMP.Word.subBorrowOut x0 y0 0
+      let x1 := a[1]
+      let y1 := b[1]
+      let d1 := IxMP.Word.subBorrowLo x1 y1 b0
+      let br := IxMP.Word.subBorrowOut x1 y1 b0
+      let m := 1 - br
+      ((Array.emptyWithCapacity 2).push (d0 * m)).push (d1 * m)
+    else a
   else a
 
 /-- `a - b` (truncated at `0`) for a two-limb `a` and a one-limb `b`: two limbs. -/
 def sub21 (a b : Array UInt64) : Array UInt64 :=
-  if h : 1 < a.size ∧ 0 < b.size then
-    let x0 := a[0]
-    let y0 := b[0]
-    let d0 := IxMP.Word.subBorrowLo x0 y0 0
-    let b0 := IxMP.Word.subBorrowOut x0 y0 0
-    let x1 := a[1]
-    let d1 := IxMP.Word.subBorrowLo x1 0 b0
-    let br := IxMP.Word.subBorrowOut x1 0 b0
-    let m := 1 - br
-    ((Array.emptyWithCapacity 2).push (d0 * m)).push (d1 * m)
+  if ha : 1 < a.size then
+    if hb : 0 < b.size then
+      let x0 := a[0]
+      let y0 := b[0]
+      let d0 := IxMP.Word.subBorrowLo x0 y0 0
+      let b0 := IxMP.Word.subBorrowOut x0 y0 0
+      let x1 := a[1]
+      let d1 := IxMP.Word.subBorrowLo x1 0 b0
+      let br := IxMP.Word.subBorrowOut x1 0 b0
+      let m := 1 - br
+      ((Array.emptyWithCapacity 2).push (d0 * m)).push (d1 * m)
+    else a
   else a
 
 /-- `a * b` for one-limb `a`, `b`: two limbs. -/
 def mul11 (a b : Array UInt64) : Array UInt64 :=
-  if h : 0 < a.size ∧ 0 < b.size then
-    let x := a[0]
-    let y := b[0]
-    let hw := IxMP.Word.mulWideHi x y
-    let lw := IxMP.Word.mulWideLo x y
-    ((Array.emptyWithCapacity 2).push lw).push hw
+  if ha : 0 < a.size then
+    if hb : 0 < b.size then
+      let x := a[0]
+      let y := b[0]
+      let hw := IxMP.Word.mulWideHi x y
+      let lw := IxMP.Word.mulWideLo x y
+      ((Array.emptyWithCapacity 2).push lw).push hw
+    else a
   else a
 
 end IxMP.Natural

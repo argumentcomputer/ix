@@ -36,11 +36,11 @@ def addCore (a b : Array UInt64) (h : b.size ≤ a.size) : Array UInt64 :=
 def addLimbsIn (a b : Array UInt64) : Array UInt64 :=
   if h : b.size ≤ a.size then addCore a b h else addCore b a (by omega)
 
-/-- **The limbs of `a + b`**, the live form: one-limb operands by the straight-line `add11`, others
-by the fastest general form measured at the integrated head (see the module docstring); the switch
-is the last branch (`addLimbsPush a b` or `addLimbsIn a b`). -/
-def addLimbs (a b : Array UInt64) : Array UInt64 :=
-  if a.size = 1 ∧ b.size = 1 then add11 a b else addLimbsIn a b
+/-- **The limbs of `a + b`**, the live form: the fastest measured at the integrated head (see the
+module docstring); the switch is this one line (`addLimbsPush a b` or `addLimbsIn a b`). The
+straight-line `add11` (`IxMP.Nat.Small`) measured no faster than `addLimbsIn` at one limb (98 against
+89 cycles, `ixmp-nsmall`), so it is not dispatched. -/
+def addLimbs (a b : Array UInt64) : Array UInt64 := addLimbsIn a b
 
 /-- **Addition** (the operands are only read). -/
 def add (x y : Natural) : Natural := ofLimbs (addLimbs x.limbs y.limbs)

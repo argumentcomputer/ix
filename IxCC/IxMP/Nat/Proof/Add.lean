@@ -70,10 +70,7 @@ theorem natOfLimbs_addLimbsIn (a b : Array UInt64) :
 theorem natOfLimbs_addLimbs (a b : Array UInt64) :
     natOfLimbs (addLimbs a b).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
   unfold addLimbs
-  split
-  · rename_i h
-    exact natOfLimbs_add11 a b h.1 h.2
-  · exact natOfLimbs_addLimbsIn a b
+  exact natOfLimbs_addLimbsIn a b
 
 /-- **`add` is addition.** -/
 theorem toNat_add (x y : Natural) : (add x y).toNat = x.toNat + y.toNat := by

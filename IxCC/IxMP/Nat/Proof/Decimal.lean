@@ -89,11 +89,11 @@ theorem decLoop_eq (buf : Array UInt64) (len : Nat) (acc : List Char) (hs : len 
   by_cases h1 : trimLen buf len ≤ 1
   · rw [dite_eq_left h1, wordDigits_eq, ← ht2]
     rcases (show trimLen buf len = 0 ∨ trimLen buf len = 1 by omega) with h0 | h0
-    · rw [dite_eq_right (show ¬ (0 < trimLen buf len ∧ 0 < buf.size) by omega), h0,
+    · rw [dite_eq_right (show ¬ (0 < trimLen buf len) by omega), h0,
         natOfWindow_zero]
       rfl
     · have hb : 0 < buf.size := by omega
-      rw [dite_eq_left (show 0 < trimLen buf len ∧ 0 < buf.size by omega),
+      rw [dite_eq_left (show 0 < trimLen buf len by omega), dite_eq_left hb,
         show natOfWindow buf 0 (trimLen buf len) = natOfWindow buf 0 (0 + 1) by rw [h0],
         natOfWindow_succ, natOfWindow_zero, Nat.mul_zero, Nat.add_zero, limbAt_of_lt hb]
   · have hs' : trimLen buf len < buf.size := by omega
