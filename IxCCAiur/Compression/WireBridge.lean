@@ -102,7 +102,7 @@ namespace WireBridge
 #guard_msgs (whitespace := lax) in
 #print axioms verifyRootBytesWithFloor_decoders
 
-/-- info: 'WireBridge.readSystem_accepts_short_big_const' does not depend on any axioms -/
+/-- info: 'WireBridge.readSystem_accepts_short_big_const' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms readSystem_accepts_short_big_const
 
