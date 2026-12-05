@@ -118,11 +118,11 @@ theorem toInt_subGen (x y : Integer) : (subGen x y).toInt = x.toInt - y.toInt :=
       omega
     · have := Nat.compare_eq_eq.mp h
       rw [toInt_mk', Natural.toNat_sub]
-      simp only [signed_true, signed_false]
+      simp only [signed_false]
       omega
     · have := Nat.compare_eq_gt.mp h
       rw [toInt_mk', Natural.toNat_sub]
-      simp only [signed_true, signed_false]
+      simp only [signed_false]
       omega
   · show (mk' false (Natural.add x.mag y.mag)).toInt = _
     rw [toInt_mk', Natural.toNat_add]
@@ -143,11 +143,11 @@ theorem toInt_subGen (x y : Integer) : (subGen x y).toInt = x.toInt - y.toInt :=
       omega
     · have := Nat.compare_eq_eq.mp h
       rw [toInt_mk', Natural.toNat_sub]
-      simp only [signed_true, signed_false]
+      simp only [signed_true]
       omega
     · have := Nat.compare_eq_gt.mp h
       rw [toInt_mk', Natural.toNat_sub]
-      simp only [signed_true, signed_false]
+      simp only [signed_true]
       omega
 
 /-- The general multiplication is `Int.mul`. -/
