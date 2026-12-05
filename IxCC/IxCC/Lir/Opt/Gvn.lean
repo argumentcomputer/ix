@@ -1092,10 +1092,27 @@ private def loopSurvivingMemEq (sc : GvnScope) (headerParities : List PFact)
             parityOf sc.facts limSym == .even
           parityOk && condFromFacts sc.facts cmp .w64 limShr lim58 == some true
         else false
+  let loopFacts : List PFact :=
+    match info.upper? with
+    | none => headerParities ++ sc.facts
+    | some (ivReg, limArg, isStrict) =>
+        let limSym := (argToSym (symOf sc) limArg).norm
+        let cmp : Cond := if isStrict then .ult else .ule
+        let fIv : PFact := { cond := cmp, width := .w64, lhs := .reg ivReg, rhs := limSym, result := true }
+        let limShr := mkBin .shr .w64 limSym (.imm 1)
+        let parityOk := !isStrict ||
+          parityOf (headerParities ++ sc.facts) (.reg ivReg) == .odd ||
+          parityOf sc.facts limSym == .even
+        let fShrs : List PFact :=
+          if parityOk then
+            info.ivShr1.toList.map fun (r, _) =>
+              { cond := .ult, width := .w64, lhs := .reg r, rhs := limShr, result := true }
+          else []
+        fIv :: fShrs ++ headerParities ++ sc.facts
   sc.memEq.filter fun mf =>
     info.stores.all fun (sw, sm) =>
       let sa := (addrToSym (symOf sc) sm).norm
-      symAddrDisjointEx sc.facts mf.width mf.addr sw sa ||
+      symAddrDisjointEx loopFacts mf.width mf.addr sw sa ||
       let (b1, d1) := splitAddrOff mf.addr
       d1 + mf.width.bytes ≤ 24 && sm.disp ≥ 24 &&
       (match sm.base with
@@ -1235,7 +1252,18 @@ def gvnPassFunc (F : Func) : Func :=
                     let keptMem := match loopStores[ch]?.join with
                       | some info => loopSurvivingMemEq sc1 (blockParities[ch]?.getD []) info
                       | none => mergeSurvivingMemEq F doms predsList sc1 b ch
-                    let scM := { sc1 with memEq := keptMem }
+                    let entryFacts : List PFact :=
+                      let ps := predsList[ch]?.getD []
+                      let nonBack := ps.filter fun p => !Lir.Func.dominates doms ch p
+                      if nonBack == [b] then
+                        match edgeInfos.filter (fun (t, _, _) => t == ch) with
+                        | [(_, pfs, _)] => pfs
+                        | _ => []
+                      else []
+                    let scM :=
+                      { sc1 with
+                        memEq := keptMem
+                        facts := if entryFacts.isEmpty then sc1.facts else entryFacts ++ sc1.facts }
                     let identPs := identicalMergeParams F doms defMap predsList sc1.copyMap ch
                     identPs.foldl (init := scM) fun s (p, a) =>
                       let ea := (argToSym (symOf sc1) a).norm
@@ -1582,58 +1610,8 @@ def elimRedundantMasksFunc (F : Func) : Func :=
     | s => s
   { F with blocks := F.blocks.map fun blk => { blk with body := blk.body.map rewriteStmt } }
 
-/-- Mark trivial single-predecessor empty-body forward-jump out-of-bounds / empty-array fallback
-arms as `cold := true` (non-semantic hint for downstream block layout and hot-block budgets). -/
-private def markOobArmsCold (F : Func) : Func :=
-  let n := F.blocks.size
-  let preds := F.predCounts
-  let isTrivialFallback (l : Label) : Bool :=
-    preds[l]?.getD 0 == 1 &&
-    match F.blocks[l]? with
-    | some b =>
-        !b.cold && b.params.isEmpty && b.body.isEmpty &&
-        match b.term with
-        | .jump e => e.target > l && e.args.all (fun | .imm _ => true | _ => false)
-        | _ => false
-    | none => false
-  let rec reachesMemOp : Nat → Label → Bool
-    | 0, _ => false
-    | fuel + 1, l =>
-        match F.blocks[l]? with
-        | none => false
-        | some b =>
-            if b.body.any (fun | .assign _ (.load ..) | .store .. => true | _ => false) then true
-            else match b.term with
-            | .jump e => e.target > l && reachesMemOp fuel e.target
-            | .br _ _ _ _ t f =>
-                (t.target > l && !(F.blocks[t.target]?.map Block.cold |>.getD true) && reachesMemOp fuel t.target) ||
-                (f.target > l && !(F.blocks[f.target]?.map Block.cold |>.getD true) && reachesMemOp fuel f.target)
-            | _ => false
-  let coldMarks : Src.NatSet :=
-    (List.range n).foldl (init := .leaf) fun acc b =>
-      match F.blocks[b]? with
-      | none => acc
-      | some blk =>
-          let cand? : Option (Label × Label) :=
-            match blk.term with
-            | .br .tnz .w64 (.v _) (.imm 1) t f => some (t.target, f.target)
-            | .br .tz .w64 (.v _) (.imm 1) t f => some (f.target, t.target)
-            | .br .ult .w64 _ _ t f | .br .ule .w64 _ _ t f => some (f.target, t.target)
-            | .br .ugt .w64 _ _ t f | .br .uge .w64 _ _ t f => some (t.target, f.target)
-            | _ => none
-          match cand? with
-          | some (fall, hot) =>
-              if isTrivialFallback fall && reachesMemOp 4 hot then acc.insert fall else acc
-          | none => acc
-  if coldMarks == .leaf then F
-  else
-    { F with blocks := (List.range n).toArray.map fun i =>
-        match F.blocks[i]? with
-        | none => default
-        | some blk => if coldMarks.contains i then { blk with cold := true } else blk }
-
-/-- Combined mask-narrowing + GVN + DSE + DCE + `mulAddCarry64` fusion + cold fallback marking +
-unreachable-block pruning pass on one function.
+/-- Combined mask-narrowing + GVN + DSE + DCE + `mulAddCarry64` fusion + unreachable-block pruning
+pass on one function.
 Repeats `gvnPassFunc + pruneUnreachable` up to 3 times whenever dead arms were pruned, so newly
 exposed single-predecessor blocks immediately receive full fact/copy/memory forwarding. -/
 def gvnFunc (F : Func) : Func :=
@@ -1647,6 +1625,6 @@ def gvnFunc (F : Func) : Func :=
   let F2 := gvnIter 3 F0
   let F3 := dseFunc F2
   let F4 := dceFunc F3
-  markOobArmsCold (fuseMulAddCarryFunc F4)
+  fuseMulAddCarryFunc F4
 
 end IxCC.Lir.Opt

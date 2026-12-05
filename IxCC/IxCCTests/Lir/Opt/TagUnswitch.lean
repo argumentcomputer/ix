@@ -159,6 +159,48 @@ private def straightLineArrays : Program :=
       term := .ret [.v 15] }]
   { funcs := #[{ name := "straight_arrays", params := [0, 1], results := 1, blocks }], main := 0 }
 
+/-- Three-array odd-IV limb-addition kernel (`dst[i] = src1[i] + src2[i]` for `i < n`), matching
+the post-`Lir.Opt.run` shape with per-iteration tag checks, `[arr + 8]` header reloads, raw trap
+bounds checks on `src1`/`src2`, and tagged store-bounds check on `dst`. -/
+private def threeArrayAddLoop : Program :=
+  -- params: v0=dst, v1=src1, v2=src2, v3=taggedN (odd), v4=initI (odd)
+  let blocks : Array Block := #[
+    { body := #[.assign 20 (.bin .and .w64 (.v 3) (.v 4))]
+      term := .br .tnz .w64 (.v 20) (.imm 1) ⟨2, []⟩ ⟨1, []⟩ },
+    { term := .ret [.v 0] },
+    { term := .jump ⟨3, [.v 4, .imm 0]⟩ },
+    { params := [5, 6], term := .br .ult .w64 (.v 5) (.v 3) ⟨5, []⟩ ⟨4, []⟩ },
+    { term := .ret [.v 6] },
+    { body := #[.assign 7 (.bin .shr .w64 (.v 5) (.imm 1))]
+      term := .br .tnz .w64 (.v 1) (.imm 1) ⟨6, []⟩ ⟨7, []⟩ },
+    { term := .trap, cold := true },
+    { body := #[.assign 8 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+      term := .br .uge .w64 (.v 7) (.v 8) ⟨8, []⟩ ⟨9, []⟩ },
+    { term := .trap, cold := true },
+    { term := .br .tnz .w64 (.v 2) (.imm 1) ⟨10, []⟩ ⟨11, []⟩ },
+    { term := .trap, cold := true },
+    { body := #[.assign 9 (.load .w64 .zero { base := some (.v 2), disp := 8 })]
+      term := .br .uge .w64 (.v 7) (.v 9) ⟨12, []⟩ ⟨13, []⟩ },
+    { term := .trap, cold := true },
+    { body := #[
+        .assign 10 (.load .w64 .zero { base := some (.v 1), index := some (7, .eight), disp := 24 }),
+        .assign 11 (.load .w64 .zero { base := some (.v 2), index := some (7, .eight), disp := 24 }),
+        .limb 12 13 (.addCarry64 (.v 10) (.v 11) (.v 6))]
+      term := .br .tnz .w64 (.v 0) (.imm 1) ⟨14, []⟩ ⟨15, []⟩ },
+    { term := .jump ⟨16, [.imm 1]⟩ },
+    { body := #[
+        .assign 14 (.load .w64 .zero { base := some (.v 0), disp := 8 }),
+        .assign 15 (.addr { base := some (.v 14), index := some (14, .one), disp := 1 })]
+      term := .jump ⟨16, [.v 15]⟩ },
+    { params := [16], term := .br .ult .w64 (.v 5) (.v 16) ⟨17, []⟩ ⟨18, []⟩ },
+    { body := #[
+        .store .w64 { base := some (.v 0), index := some (7, .eight), disp := 24 } (.v 12),
+        .assign 17 (.bin .add .w64 (.v 5) (.imm 2))]
+      term := .jump ⟨3, [.v 17, .v 13]⟩ },
+    { body := #[.assign 18 (.bin .add .w64 (.v 5) (.imm 2))]
+      term := .jump ⟨3, [.v 18, .v 13]⟩ }]
+  { funcs := #[{ name := "three_arr_add", params := [0, 1, 2, 3, 4], results := 1, blocks }], main := 0 }
+
 def run : IO Unit := do
   let p := sumLoop
   need p.wellFormed "the source loop is well formed"
@@ -213,7 +255,7 @@ def run : IO Unit := do
   need pXL.wellFormed "the very long loop is well formed"
   need (TagUnswitch.unswitchProgram pXL == pXL) "a loop over the hot-block cap is unchanged"
   IO.println "  [ok] a 44-block loop is unswitched (validator accepts, eval parity); a 74-block loop is left unchanged"
-  -- 5. straight-line entry pointer-tag unswitching + negative control
+  -- 5. straight-line entry pointer-tag + base-disjointness unswitching + negative control
   let pS := straightLineArrays
   need pS.wellFormed "straight-line entry source is well formed"
   let qS := TagUnswitch.unswitchProgram pS
@@ -222,14 +264,63 @@ def run : IO Unit := do
   need qS.wellFormed s!"straight-line entry result is well formed: {qS.check}"
   need (Lir.Opt.check pS qS) "Lir.Opt.check accepts straight-line entry unswitching"
   need ((Lir.Opt.validateCert pS qS).toOption.isSome) "validateCert accepts straight-line entry unswitching"
-  need (tagTestsFrom gS 0 (pS.funcs[0]!.blocks.size + 1) == 0) "straight-line fast copy drops v0 tag tests"
-  need (tagTestsFrom gS 1 (pS.funcs[0]!.blocks.size + 1) == 0) "straight-line fast copy drops v1 tag tests"
+  let fastFromS := pS.funcs[0]!.blocks.size + 6
+  need (tagTestsFrom gS 0 fastFromS == 0) "straight-line fast copy drops v0 tag tests"
+  need (tagTestsFrom gS 1 fastFromS == 0) "straight-line fast copy drops v1 tag tests"
+  let hdrLoadsFastS := (gS.blocks.toList.drop fastFromS).foldl (init := 0) fun acc blk =>
+    acc + blk.body.toList.countP fun
+      | .assign _ (.load .w64 .zero { base := some (.v 1), index := none, disp := 8 }) => true
+      | _ => false
+  need (hdrLoadsFastS == 1) s!"straight-line fast copy eliminates second [v1+8] reload (got {hdrLoadsFastS})"
   let sInputs : List (List Word) := [[heap, heap], [heap, heap + 64], [heap, 1], [1, heap], [1, 1]]
   need (evalDigests pS sInputs == evalDigests qS sInputs) "Lir.eval parity on straight-line entry unswitching"
   let sDropped := mutateGuard qS 1 fun t _ => .jump t
   need (sDropped != qS) "straight-line guard-dropped mutant built"
   need (!Lir.Opt.check pS sDropped) "validator rejects straight-line guard dropped"
   need (evalDigests pS sInputs != evalDigests sDropped sInputs) "straight-line guard-dropped mutant wrong under eval"
-  IO.println "  [ok] straight-line entry unswitching: fast copy drops all tag tests, validator accepts, eval parity, mutant rejected"
+  IO.println "  [ok] straight-line entry unswitching + disjointness: fast copy drops all tag tests & duplicate header loads"
+  -- 6. 3-array limb loop: tag unswitching + iter-0 peel + disjointness/BCE versioning end-to-end
+  let p3A := threeArrayAddLoop
+  need p3A.wellFormed s!"3-array loop source well formed ({p3A.check})"
+  let q3A := TagUnswitch.unswitchProgram p3A
+  let g3A := q3A.funcs[0]!
+  need (g3A != p3A.funcs[0]!) "3-array loop unswitching + peeling fires"
+  need q3A.wellFormed s!"3-array loop result well formed ({q3A.check})"
+  need (Lir.Opt.check p3A q3A) "Lir.Opt.check accepts 3-array peeled+BCE loop against unoptimized source"
+  need ((Lir.Opt.validateCert p3A q3A).toOption.isSome) "validateCert accepts 3-array peeled+BCE loop"
+  -- Confirm the innermost peeled fast loop has 0 header loads and 0 traps!
+  let hs3A := TagUnswitch.loopHeaders g3A
+  let hasCleanFastLoop := hs3A.any fun h =>
+    let doms := g3A.dominators
+    let preds := g3A.preds
+    let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+    let lnodes := Lir.Opt.naturalLoopNodes g3A.blocks.size preds h backs
+    let lblks := (lnodes.toList.map Prod.fst).filterMap fun b => g3A.blocks[b]?
+    let hasHdr := lblks.any fun blk => blk.body.any fun
+      | .assign _ (.load .w64 .zero { base := some (.v _), index := none, disp := 8 }) => true
+      | _ => false
+    let hasTrap := lblks.any fun blk => match blk.term with | .trap => true | _ => false
+    let hasTag := lblks.any fun blk => (TagUnswitch.tagTest? blk.term).isSome
+    !hasHdr && !hasTrap && !hasTag
+  need hasCleanFastLoop "3-array fast loop has 0 header reloads, 0 traps, and 0 tag tests"
+  -- Parity on distinct arrays, aliased arrays, zero-trip, 1-trip, and multi-trip
+  let a0 : Word := heap
+  let a1 : Word := heap + 128
+  let a2 : Word := heap + 256
+  let w64 (m : X86.Memory) (a v : Word) : X86.Memory :=
+    match m.write? .w64 a v with | .ok m' => m' | .error _ => m
+  let m3A : X86.Memory :=
+    let m0 := IxCCTests.Lir.Region.initial 0
+    let m1 := w64 (w64 (w64 m0 (a0 + 8) 4) (a1 + 8) 4) (a2 + 8) 4
+    let m2 := w64 (w64 (w64 m1 (a1 + 24) 10) (a1 + 32) 20) (a1 + 40) 30
+    w64 (w64 (w64 m2 (a2 + 24) 1) (a2 + 32) 2) (a2 + 40) 3
+  let evalWith (p : Program) (args : List Word) :=
+    digest (Lir.eval p 4000 args m3A IxCCTests.Lir.Region.ctx)
+  let aInputs : List (List Word) :=
+    [[a0, a1, a2, 7, 1], [a0, a1, a2, 3, 1], [a0, a1, a2, 1, 1],
+     [a0, a0, a2, 7, 1], [a0, a1, a0, 7, 1], [1, a1, a2, 7, 1]]
+  need (aInputs.all fun args => evalWith p3A args == evalWith q3A args)
+    "3-array loop Lir.eval parity on distinct, aliased, 0-trip, 1-trip, and empty inputs"
+  IO.println s!"  [ok] 3-array limb loop: {p3A.funcs[0]!.blocks.size} → {g3A.blocks.size} blocks, fast loop has 0 hdr loads/0 traps/0 tag checks, validator accepts, eval parity"
 
 end IxCCTests.Lir.Opt.TagUnswitch

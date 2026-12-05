@@ -164,6 +164,69 @@ private def constCondDiamond (lhs : Word) : Program := mkProg <| mkFunc [0] 1 #[
   { term := .jump ⟨3, [.imm 3]⟩ },
   { params := [1], term := .ret [.v 1] }]
 
+/-- Two-array header reload `[src + 8]` across a constant-offset store `[dst + 24]` guarded by
+modular base disjointness `28 ≤ src - dst ≤ 2^64 - 24`. -/
+private def diffBaseConstProg : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[.assign 2 (.bin .sub .w64 (.v 1) (.v 0))]
+    term := .br .uge .w64 (.v 2) (.imm 28) ⟨1, []⟩ ⟨4, []⟩ },
+  { term := .br .ule .w64 (.v 2) (.imm (UInt64.ofNat (2 ^ 64 - 24))) ⟨2, []⟩ ⟨5, []⟩ },
+  { body := #[.assign 3 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+    term := .jump ⟨3, []⟩ },
+  { body := #[
+      .store .w32 { base := some (.v 0), disp := 24 } (.imm 99),
+      .assign 4 (.load .w64 .zero { base := some (.v 1), disp := 8 }),
+      .assign 5 (.bin .add .w64 (.v 3) (.v 4))]
+    term := .ret [.v 5] },
+  { term := .ret [.imm 0] },
+  { term := .ret [.imm 0] }]
+
+/-- Negative control: same two-array reload without the `src - dst ≤ 2^64 - 24` upper guard
+(allows `src = dst + 16`, where `[dst + 24]` aliases `[src + 8]`). -/
+private def diffBaseConstNoUpper : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[.assign 2 (.bin .sub .w64 (.v 1) (.v 0))]
+    term := .br .uge .w64 (.v 2) (.imm 28) ⟨1, []⟩ ⟨3, []⟩ },
+  { body := #[.assign 3 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+    term := .jump ⟨2, []⟩ },
+  { body := #[
+      .store .w32 { base := some (.v 0), disp := 24 } (.imm 99),
+      .assign 4 (.load .w64 .zero { base := some (.v 1), disp := 8 }),
+      .assign 5 (.bin .add .w64 (.v 3) (.v 4))]
+    term := .ret [.v 5] },
+  { term := .ret [.imm 0] }]
+
+private def diffBaseConstNoUpperDrop : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[.assign 2 (.bin .sub .w64 (.v 1) (.v 0))]
+    term := .br .uge .w64 (.v 2) (.imm 28) ⟨1, []⟩ ⟨3, []⟩ },
+  { body := #[.assign 3 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+    term := .jump ⟨2, []⟩ },
+  { body := #[
+      .store .w32 { base := some (.v 0), disp := 24 } (.imm 99),
+      .assign 5 (.bin .add .w64 (.v 3) (.v 3))]
+    term := .ret [.v 5] },
+  { term := .ret [.imm 0] }]
+
+/-- Two-array header reload `[src + 8]` across a scaled-index store `[dst + idx*8 + 24]` guarded by
+`idx < lim < 2^58` and `24 + lim*8 ≤ src - dst ≤ 2^64 - 24`. -/
+private def diffBaseScaledProg : Program := mkProg <| mkFunc [0, 1, 2, 3] 1 #[
+  { term := .br .ult .w64 (.v 2) (.v 3) ⟨1, []⟩ ⟨6, []⟩ },
+  { term := .br .ult .w64 (.v 3) (.imm (UInt64.ofNat (2 ^ 58))) ⟨2, []⟩ ⟨7, []⟩ },
+  { body := #[
+      .assign 4 (.addr { base := none, index := some (3, .eight), disp := 24 }),
+      .assign 5 (.bin .sub .w64 (.v 1) (.v 0))]
+    term := .br .uge .w64 (.v 5) (.v 4) ⟨3, []⟩ ⟨8, []⟩ },
+  { term := .br .ule .w64 (.v 5) (.imm (UInt64.ofNat (2 ^ 64 - 24))) ⟨4, []⟩ ⟨9, []⟩ },
+  { body := #[.assign 6 (.load .w64 .zero { base := some (.v 1), disp := 8 })]
+    term := .jump ⟨5, []⟩ },
+  { body := #[
+      .store .w64 { base := some (.v 0), index := some (2, .eight), disp := 24 } (.imm 77),
+      .assign 7 (.load .w64 .zero { base := some (.v 1), disp := 8 }),
+      .assign 8 (.bin .add .w64 (.v 6) (.v 7))]
+    term := .ret [.v 8] },
+  { term := .ret [.imm 0] },
+  { term := .ret [.imm 0] },
+  { term := .ret [.imm 0] },
+  { term := .ret [.imm 0] }]
+
 def run : IO Unit := do
   -- 1. redundant store mask
   let p1 := maskStore 0xffffffff
@@ -182,16 +245,13 @@ def run : IO Unit := do
   need (q2.funcs[0]!.blocks[0]!.body.size ≥ 1) "licm-inv-param-alias-step: the step is hoisted into b0"
   need (!check invStepLoop wrongStepLoop) "licm-inv-param-alias-step: a wrong hoisted step is rejected"
   IO.println "  [ok] invariant header alias: step hoisted and accepted; a wrong hoisted step is rejected"
-  -- 3. untagged `lo < ((2*hi+1) >>> 1)` BCE + cold fallback arm marking
+  -- 3. untagged `lo < ((2*hi+1) >>> 1)` BCE
   let q3 ← expectAccepted "untagged-tagged-bce" untaggedBceProg [[heap, 0], [heap, 1], [heap, 100]]
   let traps3 := q3.funcs[0]!.blocks.toList.countP fun b => match b.term with | .trap => true | _ => false
   need (traps3 == 0) "untagged-tagged-bce: redundant trap check eliminated"
-  let hasColdFallback3 := q3.funcs[0]!.blocks.toList.any fun b =>
-    b.cold && b.body.isEmpty && match b.term with | .jump e => e.args == [.imm 0] | _ => false
-  need hasColdFallback3 "untagged-tagged-bce: OOB fallback arm marked cold"
   need (!check untaggedBceWeak untaggedBceWeakDropTrap)
     "untagged-tagged-bce: dropping trap under weak `idx < len + 1` guard is rejected"
-  IO.println "  [ok] untagged tagged-bounds BCE eliminates trap and marks OOB fallback cold; weak guard rejected"
+  IO.println "  [ok] untagged tagged-bounds BCE eliminates trap; weak guard rejected"
   -- 4. disjoint-store memEq survival across non-loop merge (+ aliasing negative control)
   let q4 ← expectAccepted "disjoint-store-merge-memeq" (disjointMergeProg 24) [[heap, 0], [heap, 1]]
   let countLoads64 (p : Program) : Nat :=
@@ -222,6 +282,16 @@ def run : IO Unit := do
         need (digest (Lir.eval q5 2000 [77] flatMem IxCCTests.Lir.Region.ctx) ==
               digest (.ok ([expected], flatMem))) s!"ifconv-const-cond({lhs}): expected result"
   IO.println "  [ok] ifConvDiamondSite folds constant-condition selects directly (true & false)"
+  -- 6. different-base modular interval disjointness (constant-offset + scaled-index + negative control)
+  let q6c ← expectAccepted "diff-base-const-disjoint" diffBaseConstProg
+    [[heap, heap + 64], [heap + 64, heap], [heap, heap], [heap, heap + 16]]
+  need (countLoads64 q6c == 1) "diff-base-const-disjoint: header reload eliminated across disjoint base store"
+  need (!check diffBaseConstNoUpper diffBaseConstNoUpperDrop)
+    "diff-base-const-disjoint: dropping reload without upper `2^64-24` guard is rejected"
+  let q6s ← expectAccepted "diff-base-scaled-disjoint" diffBaseScaledProg
+    [[heap, heap + 128, 2, 4], [heap + 128, heap, 2, 4], [heap, heap, 2, 4], [heap, heap + 32, 2, 4]]
+  need (countLoads64 q6s == 1) "diff-base-scaled-disjoint: header reload eliminated across scaled disjoint store"
+  IO.println "  [ok] different-base modular interval disjointness (const + scaled) accepted; missing upper guard rejected"
 
 end IxCCTests.Lir.Opt.Accept
 

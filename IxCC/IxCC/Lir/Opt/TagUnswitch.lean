@@ -35,7 +35,7 @@ namespace IxCC.Lir.Opt.TagUnswitch
 
 open IxCC.Lir (VReg Label Arg Addr Base Rhs LimbOp Stmt Edge Term Block Func Program)
 open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader shiftEdgeTargets
-  shiftTermTargets gvnFunc checkFuncWithPlan inferFuncPlan isTrivialStub maxLocalOptBlocks)
+  shiftTermTargets findLoopUpper gvnFunc checkFuncWithPlan inferFuncPlan isTrivialStub maxLocalOptBlocks)
 
 def maxLoopBlocks : Nat := 64
 def maxRegionBlocks : Nat := 192
@@ -266,11 +266,12 @@ def reachableFrom (F : Func) (start : Label) : List Label :=
   let seen := go (n * 4 + 1) [start] .leaf
   (seen.toList.map Prod.fst).mergeSort (· ≤ ·)
 
-/-- Straight-line entry pointer-tag unswitching for call-free loop-free functions with repeated
-array parameter tag tests (`br tnz/tz arr, 1`) and at least one store into a guarded array.
-Inserts a `br tz arr, 1` guard chain at entry (`b0` if `jump`, or along `b0`'s even-pointer arm
-if `b0` already begins with `br tnz/tz a0, 1`) routing into a renamed clone of the reachable
-region where all guarded pointer-tag checks fold away under `gvnFunc`. -/
+/-- Straight-line entry pointer-tag (and constant-offset base-disjointness) unswitching for
+call-free loop-free functions with repeated array parameter tag tests (`br tnz/tz arr, 1`) and
+at least one store into a guarded array. Inserts `br tz arr, 1` guards (plus `src - dst` modular
+interval disjointness guards when one guarded array receives only constant-offset element stores)
+at entry, routing into a renamed clone of the reachable region where tag checks, disjoint header
+reloads, and redundant traps fold away under `gvnFunc`. -/
 def unswitchEntry (F : Func) : Option Func := do
   let n := F.blocks.size
   if n < 2 || n > maxEntryBlocks then failure
@@ -297,26 +298,75 @@ def unswitchEntry (F : Func) : Option Func := do
   let allGuarded := match alreadyEven? with | some a0 => a0 :: arrs | none => arrs
   let totalTests := allGuarded.foldl (fun acc x => acc + testCount x) 0
   if totalTests < 4 then failure
-  if !(allGuarded.any fun a => regionBlocks.any fun blk => blk.body.any (storesToBase a)) then failure
+  let storedGuarded := allGuarded.filter fun a =>
+    regionBlocks.any fun blk => blk.body.any (storesToBase a)
+  if storedGuarded.isEmpty then failure
+  -- Collect constant-offset disjointness pairs `(src, dst, maxEnd)` when a unique guarded array
+  -- `dst` is stored into exclusively at constant offsets `disp ≥ 24`.
+  let disjPairs : List (VReg × VReg × Nat) :=
+    match storedGuarded with
+    | [dst] =>
+        let allStores := regionBlocks.flatMap fun blk =>
+          blk.body.toList.filterMap fun | .store w m _ => some (w, m) | _ => none
+        let constRange? : Option Nat :=
+          allStores.foldl (init := some 0) fun acc (w, m) =>
+            match acc, m.base, m.index with
+            | some mx, some (.v b), none =>
+                if b == dst && m.disp ≥ 24 then
+                  let endOff := m.disp.toNat + w.bytes
+                  if endOff < 2 ^ 31 then some (max mx endOff) else none
+                else none
+            | _, _, _ => none
+        match constRange? with
+        | some maxEnd =>
+            if maxEnd ≥ 24 then
+              let hasHdrLoad (src : VReg) : Bool :=
+                regionBlocks.any fun blk => blk.body.any fun
+                  | .assign _ (.load .w64 .zero { base := some (.v a), index := none, disp := 8 }) => a == src
+                  | _ => false
+              let maxPairs := (7 - arrs.length) / 2
+              (allGuarded.filter fun s => s != dst && hasHdrLoad s).take maxPairs |>.map fun s => (s, dst, maxEnd)
+            else []
+        | none => []
+    | _ => []
   let k := arrs.length
+  let totalG := k + 2 * disjPairs.length
   let cut : Label := 1
-  let delta : Nat := if isJump then k - 1 else k
+  -- Insert `gBlocks` followed by `totalG` cold relay blocks `oBlocks` (`jump eEntry'`) so no guard
+  -- creates a critical edge into `shift eEntry.target`.
+  let delta : Nat := if isJump then 2 * totalG - 1 else 2 * totalG
   let gLabel (i : Nat) : Label := if isJump then i else 1 + i
+  let hopOrig (i : Nat) : Label := (if isJump then totalG else 1 + totalG) + i
   let shift (l : Label) : Label := if l ≥ cut then l + delta else l
   let fastBase : Label := n + delta
   let fastLab : Src.NatMap Label :=
     region.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert (shift b) (fastBase + i)
   let lab (l : Label) : Label := fastLab.getD l l
   let defs := (regionBlocks.flatMap Block.defs).eraseDups
-  let (ren, _) := defs.foldl (init := ((Src.NatMap.leaf : Src.NatMap VReg), nextFreshVReg F))
+  let (ren, frAfterRen) := defs.foldl (init := ((Src.NatMap.leaf : Src.NatMap VReg), nextFreshVReg F))
     fun (m, fr) v => (m.insert v fr, fr + 1)
   let eEntry' : Edge := shiftEdgeTargets cut delta eEntry
-  let mkGuard (i : Nat) : Term :=
-    .br .tz .w64 (.v (arrs.getD i 0)) (.imm 1)
-      (if i + 1 < k then { target := gLabel (i + 1) } else { eEntry' with target := lab (shift eEntry.target) })
-      eEntry'
+  let nextOf (i : Nat) : Edge :=
+    if i + 1 < totalG then { target := gLabel (i + 1) } else { eEntry' with target := lab (shift eEntry.target) }
+  let tagGuards : List (Array Stmt × Term) :=
+    arrs.zipIdx.map fun (a, i) =>
+      (#[], .br .tz .w64 (.v a) (.imm 1) (nextOf i) { target := hopOrig i })
+  let hi24 : IxCC.Lir.Word := UInt64.ofNat (2 ^ 64 - 24)
+  let disjGuards : List (Array Stmt × Term) :=
+    disjPairs.zipIdx.flatMap fun ((src, dst, maxEnd), j) =>
+      let idxA := k + 2 * j
+      let idxB := k + 2 * j + 1
+      let dReg := frAfterRen + j
+      [(#[.assign dReg (.bin .sub .w64 (.v src) (.v dst))],
+        .br .uge .w64 (.v dReg) (.imm (UInt64.ofNat maxEnd)) (nextOf idxA) { target := hopOrig idxA }),
+       (#[],
+        .br .ule .w64 (.v dReg) (.imm hi24) (nextOf idxB) { target := hopOrig idxB })]
+  let allGuards := tagGuards ++ disjGuards
   let b0' : Block :=
-    if isJump then { b0 with term := mkGuard 0 }
+    if isJump then
+      match allGuards with
+      | (gb, gt) :: _ => { b0 with body := gb, term := gt }
+      | [] => b0
     else match b0.term with
       | .br .tnz .w64 (.v a0) (.imm 1) t _ =>
           { b0 with term := .br .tnz .w64 (.v a0) (.imm 1) (shiftEdgeTargets cut delta t) { target := gLabel 0 } }
@@ -324,22 +374,336 @@ def unswitchEntry (F : Func) : Option Func := do
           { b0 with term := .br .tz .w64 (.v a0) (.imm 1) { target := gLabel 0 } (shiftEdgeTargets cut delta f) }
       | _ => b0
   let gBlocks : List Block :=
-    if isJump then
-      (List.range (k - 1)).map fun j =>
-        { params := [], body := #[], term := mkGuard (j + 1), cold := false }
-    else
-      (List.range k).map fun i =>
-        { params := [], body := #[], term := mkGuard i, cold := false }
+    (if isJump then allGuards.drop 1 else allGuards).map fun (gb, gt) =>
+      { params := [], body := gb, term := gt, cold := false }
+  let oBlocks : List Block :=
+    (List.range totalG).map fun _ =>
+      { params := [], body := #[], term := .jump eEntry', cold := true }
   let after : List Block := (List.range (n - 1)).filterMap fun d =>
     F.blocks[1 + d]?.map fun blk => { blk with term := shiftTermTargets cut delta blk.term }
   let fast : List Block := region.filterMap fun b => F.blocks[b]?.map fun blk =>
     { params := blk.params.map (rv ren), body := blk.body.map (rStmt ren)
       term := rTerm ren lab (shiftTermTargets cut delta blk.term), cold := blk.cold }
-  some { F with blocks := ([b0'] ++ gBlocks ++ after ++ fast).toArray }
+  some { F with blocks := ([b0'] ++ gBlocks ++ oBlocks ++ after ++ fast).toArray }
+
+/-- Peel iteration 0 of an already tag-unswitched fast loop `h` (with dedicated preheader `ph`),
+guarding `lim >>> 1 < 2^58` and modular base-disjointness `src - dst ∈ [24 + (lim >>> 1)*scale, 2^64 - 24]`
+in `ph`, non-speculatively loading `[arr + 8]` in the peeled iteration (`h_peel`, placed after
+`h_fast` so backedges charge the clock), and guarding `lim >>> 1 ≤ len` / `lim ≤ 2*len + 1` on
+the store-performing backedge into `h_fast` so all header reloads and bounds checks fold away
+inside `h_fast` under `gvnFunc`. -/
+def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
+  let n := F.blocks.size
+  if h == 0 || h ≥ n then failure
+  let doms := F.dominators
+  let preds := F.preds
+  let backSrcs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+  if backSrcs.isEmpty then failure
+  let loopNodes := naturalLoopNodes n preds h backSrcs
+  let loopList := (loopNodes.toList.map Prod.fst).mergeSort (· ≤ ·)
+  if loopList.length > maxLoopBlocks then failure
+  let some hdr := F.blocks[h]? | failure
+  if hdr.cold || hdr.params.isEmpty then failure
+  let loopBlocks := loopList.filterMap fun b => F.blocks[b]?
+  if loopBlocks.length != loopList.length then failure
+  -- Only target call-free, already tag-unswitched loops
+  if loopBlocks.any (fun blk => blk.body.any fun | .call .. => true | _ => false) then failure
+  if loopBlocks.any (fun blk => (tagTest? blk.term).isSome) then failure
+  -- Require dedicated empty 0-param preheader `ph < h` ending in `jump h`
+  let outside := ((preds[h]?.getD []).filter fun p => !loopNodes.contains p).eraseDups
+  let (ph, eToH) ← match outside with
+    | [ph] =>
+        match F.blocks[ph]? with
+        | some phBlk =>
+            if ph < h && phBlk.params.isEmpty && phBlk.body.isEmpty then
+              match phBlk.term with
+              | .jump e => if e.target == h then some (ph, e) else none
+              | _ => none
+            else none
+        | none => none
+    | _ => none
+  let region := (List.range n).filter fun b => Lir.Func.dominates doms h b
+  if region.isEmpty || region.length > maxRegionBlocks then failure
+  if n + 2 * region.length + 16 > maxLocalOptBlocks then failure
+  let defMap := defBlockMap F
+  let domStrictH (x : VReg) : Bool :=
+    match defMap.get? x with
+    | some db => db != h && Lir.Func.dominates doms db h
+    | none => false
+  let domStrictHArg : Arg → Bool
+    | .imm _ => true
+    | .v x => domStrictH x
+  -- Find strict upper bound `iv < lim` on a loop-header parameter `iv`
+  let (_, ivReg, limArg, isStrict) ← findLoopUpper F preds loopNodes domStrictHArg h 3
+  if !isStrict then failure
+  let some ivIdx := hdr.params.idxOf? ivReg | failure
+  let some ivInit := eToH.args[ivIdx]? | failure
+  -- Confirm `iv` is odd (odd init + every backedge steps `iv` by `+2`)
+  let initOdd : Bool := match ivInit with
+    | .imm k => (k &&& 1) == 1
+    | .v initV =>
+        let andSources : List VReg := (List.range n).flatMap fun b =>
+          if Lir.Func.dominates doms b h then
+            match F.blocks[b]? with
+            | some blk => blk.body.toList.filterMap fun
+                | .assign r (.bin .and .w64 (.v a) (.v b')) =>
+                    if a == initV || b' == initV then some r else none
+                | _ => none
+            | none => []
+          else []
+        (List.range n).any fun b =>
+          if b != h && Lir.Func.dominates doms b h then
+            match F.blocks[b]? with
+            | some blk =>
+                match blk.term with
+                | .br .tnz .w64 (.v t) (.imm 1) tE _ =>
+                    (t == initV || andSources.contains t) && Lir.Func.dominates doms tE.target h
+                | _ => false
+            | none => false
+          else false
+  if !initOdd then failure
+  let isStep2 (b : Label) (arg : Arg) : Bool :=
+    match arg, F.blocks[b]? with
+    | .v nxt, some blk =>
+        blk.body.any fun
+          | .assign r (.bin .add .w64 (.v x) (.imm 2))
+          | .assign r (.bin .add .w64 (.imm 2) (.v x)) => r == nxt && x == ivReg
+          | _ => false
+    | _, _ => false
+  let backStepOk := backSrcs.all fun b =>
+    match F.blocks[b]? with
+    | some blk =>
+        match blk.term with
+        | .jump e =>
+            e.target == h &&
+            match e.args[ivIdx]? with
+            | some a => isStep2 b a
+            | none => false
+        | _ => false
+    | none => false
+  if !backStepOk then failure
+  -- Collect `ivShr1s` (`r = iv >>> 1`)
+  let ivShr1s : Src.NatSet := loopBlocks.foldl (init := .leaf) fun acc blk =>
+    blk.body.foldl (init := acc) fun s st =>
+      match st with
+      | .assign r (.bin .shr .w64 (.v x) (.imm 1)) => if x == ivReg then s.insert r else s
+      | _ => s
+  if ivShr1s == .leaf then failure
+  -- Collect all stores in the loop; require a single `dst` array and single scale with `disp = 24`,
+  -- index in `ivShr1s`, and `w.bytes ≤ scale.word.toNat`.
+  let allStores := loopBlocks.flatMap fun blk =>
+    blk.body.toList.filterMap fun | .store w m _ => some (w, m) | _ => none
+  if allStores.isEmpty then failure
+  let (dst, scale) ← allStores.foldl (init := (none : Option (VReg × X86.Scale))) fun acc (w, m) =>
+    match m.base, m.index with
+    | some (.v d), some (idx, sc) =>
+        if domStrictH d && m.disp == 24 && ivShr1s.contains idx && w.bytes ≤ sc.word.toNat then
+          match acc with
+          | none => some (d, sc)
+          | some (d0, sc0) => if d == d0 && sc == sc0 then some (d0, sc0) else none
+        else none
+    | _, _ => none
+  -- Identify store-performing hot backedge blocks
+  let hotBacks := backSrcs.filter fun b =>
+    match F.blocks[b]? with
+    | some blk => blk.body.any fun | .store .. => true | _ => false
+    | none => false
+  if hotBacks.isEmpty then failure
+  -- Collect invariant header loads `lenReg = load.64 [arr + 8]` dominating all `hotBacks`,
+  -- and any tagged lengths `tagReg = addr [lenReg + lenReg*1 + 1]` dominating all `hotBacks`.
+  let domAllHot (b : Label) : Bool := hotBacks.all fun hb => Lir.Func.dominates doms b hb
+  let hdrLoads : List (VReg × VReg) :=
+    (loopList.flatMap fun b =>
+      if !domAllHot b then []
+      else match F.blocks[b]? with
+        | none => []
+        | some blk => blk.body.toList.filterMap fun
+            | .assign lenR (.load .w64 .zero { base := some (.v arr), index := none, disp := 8 }) =>
+                if domStrictH arr then some (arr, lenR) else none
+            | _ => none).foldl (init := []) fun acc (arr, lenR) =>
+      if acc.any (fun (a, _) => a == arr) then acc else acc ++ [(arr, lenR)]
+  if hdrLoads.isEmpty || hdrLoads.length > 3 then failure
+  let tagOfLen : Src.NatMap VReg := loopList.foldl (init := .leaf) fun acc b =>
+    if !domAllHot b then acc
+    else match F.blocks[b]? with
+      | none => acc
+      | some blk => blk.body.foldl (init := acc) fun m st =>
+          match st with
+          | .assign tR (.addr { base := some (.v l1), index := some (l2, .one), disp := 1 }) =>
+              if l1 == l2 then m.insert l1 tR else m
+          | _ => m
+  -- Collect bounds guards needed on hot backedges:
+  -- `(isRaw, targetReg)` where `isRaw = true` means `ule limShr, lenR`, `false` means `ule limArg, tagR`.
+  let rawNeeded : List VReg :=
+    hdrLoads.filterMap fun (_, lenR) =>
+      let hasRaw := loopBlocks.any fun blk =>
+        match blk.term with
+        | .br .uge .w64 (.v idx) (.v lr) _ _ | .br .ult .w64 (.v idx) (.v lr) _ _ =>
+            ivShr1s.contains idx && lr == lenR
+        | _ => false
+      if hasRaw then some lenR else none
+  let tagNeeded : List VReg :=
+    hdrLoads.filterMap fun (_, lenR) =>
+      match tagOfLen.get? lenR with
+      | none => none
+      | some tagR =>
+          let hasTag := loopBlocks.any fun blk =>
+            match blk.term with
+            | .br .ult .w64 (.v iv) (.v tr) _ _ | .br .uge .w64 (.v iv) (.v tr) _ _ =>
+                iv == ivReg && tr == tagR
+            | _ => false
+          if hasTag then some tagR else none
+  let postGuardsSpec : List (Bool × VReg) :=
+    (rawNeeded.map (true, ·)) ++ (tagNeeded.map (false, ·))
+  if postGuardsSpec.isEmpty || postGuardsSpec.length > 4 then failure
+  let readArrs : List VReg :=
+    (hdrLoads.map Prod.fst).filter (· != dst)
+  if readArrs.length > 2 then failure
+  -- Layout:
+  --   `ph .. ph + mPre - 1`: preheader guards (`limShr < 2^58` + `src - dst ∈ [endOff, hi24]`)
+  --   `cut + delta .. n - 1 + delta`: shifted original blocks (so `shift h` is fallback `h_even`)
+  --   `fastBase .. fastBase + rLen - 1`: `h_fast` clone of `region`
+  --   `peelBase .. peelBase + rLen - 1`: `h_peel` clone of `region`
+  --   `peelBase + rLen ..`: extra post-peel bounds-guard blocks for each hot backedge
+  let mPre := 1 + 2 * readArrs.length
+  let cut : Label := ph + 1
+  -- `ph .. ph + mPre - 1`: preheader guards; `ph + mPre .. ph + 2*mPre - 1`: cold fallback relays
+  -- (`jump eToH'`, avoiding critical edges into `shift h`).
+  let delta : Nat := 2 * mPre - 1
+  let shift (l : Label) : Label := if l ≥ cut then l + delta else l
+  let rLen := region.length
+  let fastBase : Label := n + delta
+  let peelBase : Label := fastBase + rLen
+  let fastLab : Src.NatMap Label :=
+    region.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert (shift b) (fastBase + i)
+  let peelLab : Src.NatMap Label :=
+    region.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert (shift b) (peelBase + i)
+  let labFast (l : Label) : Label := fastLab.getD l l
+  let labPeel (l : Label) : Label := peelLab.getD l l
+  let regionBlocks := region.filterMap fun b => F.blocks[b]?
+  let defs := (regionBlocks.flatMap Block.defs).eraseDups
+  let fr0 := nextFreshVReg F
+  let limShrReg := fr0
+  let endOffReg := fr0 + 1
+  let diffBase := fr0 + 2
+  let fr1 := diffBase + readArrs.length
+  let (renFast, fr2) := defs.foldl (init := ((Src.NatMap.leaf : Src.NatMap VReg), fr1))
+    fun (m, fr) v => (m.insert v fr, fr + 1)
+  let (renPeel, _) := defs.foldl (init := ((Src.NatMap.leaf : Src.NatMap VReg), fr2))
+    fun (m, fr) v => (m.insert v fr, fr + 1)
+  let eToH' : Edge := shiftEdgeTargets cut delta eToH
+  let hFast := labFast (shift h)
+  let hPeel := labPeel (shift h)
+  let eToPeel : Edge := { eToH' with target := hPeel }
+  let gLbl (i : Nat) : Label := ph + i
+  let preHopLbl (i : Nat) : Label := ph + mPre + i
+  let nextPre (i : Nat) : Edge :=
+    if i + 1 < mPre then { target := gLbl (i + 1) } else eToPeel
+  let hi24 : IxCC.Lir.Word := UInt64.ofNat (2 ^ 64 - 24)
+  let lim58 : IxCC.Lir.Word := UInt64.ofNat (2 ^ 58)
+  let phBody : Array Stmt :=
+    if readArrs.isEmpty then
+      #[.assign limShrReg (.bin .shr .w64 limArg (.imm 1))]
+    else
+      #[.assign limShrReg (.bin .shr .w64 limArg (.imm 1)),
+        .assign endOffReg (.addr { base := none, index := some (limShrReg, scale), disp := 24 })]
+  let phBlk' : Block :=
+    { params := [], body := phBody
+      term := .br .ult .w64 (.v limShrReg) (.imm lim58) (nextPre 0) { target := preHopLbl 0 }
+      cold := false }
+  let preGuards : List Block :=
+    readArrs.zipIdx.flatMap fun (src, j) =>
+      let idxA := 1 + 2 * j
+      let idxB := 2 + 2 * j
+      let dReg := diffBase + j
+      [{ params := [], body := #[.assign dReg (.bin .sub .w64 (.v src) (.v dst))],
+         term := .br .uge .w64 (.v dReg) (.v endOffReg) (nextPre idxA) { target := preHopLbl idxA }, cold := false },
+       { params := [], body := #[],
+         term := .br .ule .w64 (.v dReg) (.imm hi24) (nextPre idxB) { target := preHopLbl idxB }, cold := false }]
+  let preHops : List Block :=
+    (List.range mPre).map fun _ =>
+      { params := [], body := #[], term := .jump eToH', cold := true }
+  let shifted (blk : Block) : Block := { blk with term := shiftTermTargets cut delta blk.term }
+  let before : List Block := (List.range cut).filterMap fun b =>
+    if b == ph then some phBlk' else F.blocks[b]?.map shifted
+  let after : List Block := (List.range (n - cut)).filterMap fun d => F.blocks[cut + d]?.map shifted
+  let fastBlks : List Block := region.filterMap fun b => F.blocks[b]?.map fun blk =>
+    { params := blk.params.map (rv renFast), body := blk.body.map (rStmt renFast)
+      term := rTerm renFast labFast (shiftTermTargets cut delta blk.term), cold := blk.cold }
+  let mPost := postGuardsSpec.length
+  let extraPostStart := peelBase + rLen
+  -- Build `h_peel` blocks + extra post-peel guard blocks and 1-pred relays (`fastHop` & `postHops`)
+  -- so no post-peel guard introduces a critical edge into `hFast` or `shift h`.
+  let (peelBlksRev, extraPost) := region.foldl (init := (([] : List Block), ([] : List Block)))
+    fun (acc, ex) b =>
+      match F.blocks[b]? with
+      | none => (acc, ex)
+      | some blk =>
+          let isHotBack := hotBacks.contains b
+          let isColdBack := !isHotBack && backSrcs.contains b
+          let baseParams := blk.params.map (rv renPeel)
+          let baseBody := blk.body.map (rStmt renPeel)
+          if isHotBack then
+            match blk.term with
+            | .jump eBack =>
+                let eBackRen : Edge := { target := shift h, args := eBack.args.map (rArg renPeel) }
+                let eBackFast : Edge := { target := hFast, args := eBackRen.args }
+                let extraStart := extraPostStart + ex.length
+                -- Layout of appended blocks for this hot backedge:
+                --   `extraStart .. extraStart + (mPost - 1) - 1`: tail guards `bg 1 .. bg (mPost - 1)`
+                --   `fastHopLbl := extraStart + (mPost - 1)`: `jump eBackFast`
+                --   `postHopLbl i := fastHopLbl + 1 + i`: cold `jump eBackRen` for `bg i`
+                let fastHopLbl : Label := extraStart + (mPost - 1)
+                let postHopLbl (idx : Nat) : Label := fastHopLbl + 1 + idx
+                let mkPostTerm (idx : Nat) (nextE : Edge) : Term :=
+                  match postGuardsSpec[idx]? with
+                  | some (true, lenR) =>
+                      .br .ule .w64 (.v limShrReg) (.v (rv renPeel lenR)) nextE { target := postHopLbl idx }
+                  | some (false, tagR) =>
+                      .br .ule .w64 limArg (.v (rv renPeel tagR)) nextE { target := postHopLbl idx }
+                  | none => .jump { target := fastHopLbl }
+                let firstNext : Edge := if mPost == 1 then { target := fastHopLbl } else { target := extraStart }
+                let pBlk : Block := { params := baseParams, body := baseBody, term := mkPostTerm 0 firstNext, cold := blk.cold }
+                let tailGuards : List Block := (List.range (mPost - 1)).map fun j =>
+                  let idx := j + 1
+                  let nxt := if idx + 1 < mPost then { target := extraStart + j + 1 } else { target := fastHopLbl }
+                  { params := [], body := #[], term := mkPostTerm idx nxt, cold := false }
+                let fastHopBlk : Block :=
+                  { params := [], body := #[], term := .jump eBackFast, cold := false }
+                let postHops : List Block := (List.range mPost).map fun _ =>
+                  { params := [], body := #[], term := .jump eBackRen, cold := true }
+                (pBlk :: acc, ex ++ tailGuards ++ [fastHopBlk] ++ postHops)
+            | _ =>
+                let pBlk : Block := { params := baseParams, body := baseBody, term := rTerm renPeel labPeel (shiftTermTargets cut delta blk.term), cold := blk.cold }
+                (pBlk :: acc, ex)
+          else if isColdBack then
+            match blk.term with
+            | .jump eBack =>
+                let eBackRen : Edge := { target := shift h, args := eBack.args.map (rArg renPeel) }
+                let pBlk : Block := { params := baseParams, body := baseBody, term := .jump eBackRen, cold := blk.cold }
+                (pBlk :: acc, ex)
+            | _ =>
+                let pBlk : Block := { params := baseParams, body := baseBody, term := rTerm renPeel labPeel (shiftTermTargets cut delta blk.term), cold := blk.cold }
+                (pBlk :: acc, ex)
+          else
+            let pBlk : Block := { params := baseParams, body := baseBody, term := rTerm renPeel labPeel (shiftTermTargets cut delta blk.term), cold := blk.cold }
+            (pBlk :: acc, ex)
+  some { F with blocks := (before ++ preGuards ++ preHops ++ after ++ fastBlks ++ peelBlksRev.reverse ++ extraPost).toArray }
+
+/-- Apply `peelAndBceOneLoop` to the first qualifying tag-unswitched fast loop of `G` (up to 2 loops). -/
+def peelAndBceFastLoops (G : Func) : Func :=
+  let rec go : Nat → Func → Func
+    | 0, cur => cur
+    | fuel + 1, cur =>
+        match (loopHeaders cur).findSome? (peelAndBceOneLoop cur) with
+        | some cur' => go fuel (gvnFunc cur')
+        | none => cur
+  go 2 G
 
 /-- Unswitch every qualifying loop of `F` (innermost first), or entry-unswitch a qualifying
-call-free straight-line function, fold the decided tests with `gvnFunc`, and keep the result only
-if the proved validator accepts it against `F`. -/
+call-free straight-line function, fold the decided tests with `gvnFunc`, optionally peel and
+bounds-version already-unswitched fast loops, and keep the result only if the proved validator
+accepts it against `F`. -/
 def unswitchFunc (F : Func) : Func :=
   if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then F
   else
@@ -350,9 +714,15 @@ def unswitchFunc (F : Func) : Func :=
       else unswitchLoops (2 * n + maxGrowth) id hs F
     if G == F then F
     else
-      let G' := gvnFunc G
-      if G'.blocks.size ≤ maxLocalOptBlocks && checkFuncWithPlan F G' (inferFuncPlan F G') then G'
-      else F
+      let G1 := gvnFunc G
+      let ok1 := G1.blocks.size ≤ maxLocalOptBlocks && checkFuncWithPlan F G1 (inferFuncPlan F G1)
+      if !ok1 then F
+      else if hs.isEmpty then G1
+      else
+        let G2 := peelAndBceFastLoops G1
+        if G2 != G1 && G2.blocks.size ≤ maxLocalOptBlocks &&
+           checkFuncWithPlan F G2 (inferFuncPlan F G2) then G2
+        else G1
 
 /-- `unswitchFunc` on every function of `p` (the output of `Lir.Opt.run`), each kept only if it is
 also well formed in `p`. The plain-RC `--opt` certificate producer's `optLir`. -/
