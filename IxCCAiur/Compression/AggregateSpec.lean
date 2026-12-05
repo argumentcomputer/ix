@@ -7021,7 +7021,7 @@ theorem acceptedAggrTree_compiledLeaf_vkPinned_yields_kernel_model (W : Type u) 
           IxVM.Consistency.AllBound tRole ∧
           (∀ s, S s → SeedStoredAt tRole (bindBlobs ++ entryBlobs.flatten) env s) ∧
           Nonempty (Ix.Kernel.Model W env) ∧
-          Ix.Kernel.Consistent env)) := by
+          Ix.Kernel.Consistent env)) :=
   compiledLeaf_aggregated_root_sharded_model W hDis hLeaf hPart hCoh hS t
 
 end ConcreteKernelModelSemantics
