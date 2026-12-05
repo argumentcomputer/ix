@@ -114,7 +114,7 @@ def depthLimit (r : IO.Ref Nat) (work : FilePath) : IO (Array String) := do
   let dir : FilePath := "fixtures/rc/deep"
   let base := [(dir / "anonymous.ixe").toString, "--equations", (dir / "consumer.equations.json").toString]
   let mut out := #[]
-  let reason := "JSON nesting depth 726 exceeds maximum 512"
+  let reason := "JSON nesting depth 728 exceeds maximum 512"
   -- deep240 under --rc on: declined with the limit's reason, nothing written
   let obj := work / "deep240.on.o"
   let cert := work / "deep240.on.cert"

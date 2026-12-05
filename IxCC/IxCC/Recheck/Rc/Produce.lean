@@ -461,15 +461,29 @@ structure Produced where
 
 /-- Fast pre-check that an encoded ownership certificate fits within the JSON
 text/depth/number limits (`Src.Hints.checkJsonText`), accounting for one enclosing
-array level of the `ixcc/rc-cert/2` envelope before lowering to the backend. -/
-def ownJsonFitsLimits (ownJson : Lean.Json) : Bool :=
+array level of the `ixcc/rc-cert/2` envelope before lowering to the backend.
+Reports the same limit and measured-value diagnostics as `Cert.parse`. -/
+def checkOwnJsonLimits (ownJson : Lean.Json) : Except Err Unit :=
   let text := ownJson.compress
-  if text.utf8ByteSize > Src.Hints.maxJsonTextBytes then false
+  if text.utf8ByteSize > Src.Hints.maxJsonTextBytes then
+    .error { stage := .cert, code := "cert.parse",
+             message := s!"JSON text size {text.utf8ByteSize} exceeds maximum {Src.Hints.maxJsonTextBytes}" }
   else
     let scan := Src.Hints.scanJson text
-    scan.maxDepth + 1 ≤ Src.Hints.maxJsonDepth &&
-      scan.maxDigits ≤ Src.Hints.maxJsonDigits &&
-      !scan.expOrFrac
+    if scan.maxDepth + 1 > Src.Hints.maxJsonDepth then
+      .error { stage := .cert, code := "cert.parse",
+               message := s!"JSON nesting depth {scan.maxDepth + 1} exceeds maximum {Src.Hints.maxJsonDepth}" }
+    else if scan.maxDigits > Src.Hints.maxJsonDigits then
+      .error { stage := .cert, code := "cert.parse",
+               message := s!"JSON number token of {scan.maxDigits} digits exceeds maximum {Src.Hints.maxJsonDigits}" }
+    else if scan.expOrFrac then
+      .error { stage := .cert, code := "cert.parse",
+               message := "scientific or fractional number" }
+    else .ok ()
+
+/-- Boolean wrapper around `checkOwnJsonLimits`. -/
+def ownJsonFitsLimits (ownJson : Lean.Json) : Bool :=
+  (checkOwnJsonLimits ownJson).isOk
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate from an already-produced
 `ProducedFir` and a proposed `Own.Plain.Program`, passing through `Certificate.admit`
@@ -679,9 +693,7 @@ private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Produced := do
   (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork own.bodies).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
-  unless ownJsonFitsLimits ownJson do
-    throw { stage := .cert, code := "cert.parse",
-            message := "array ownership exceeds certificate text/depth limits" }
+  checkOwnJsonLimits ownJson
   let admittedOwn ← (Own.Plain.Certificate.admit front.fir ownJson).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate := Cfg.Rc.generate front.fir admittedOwn.bodies |
@@ -755,9 +767,7 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
     (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork fbipOwn.bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
     let ownJson := Own.Plain.Certificate.encodeFull front.fir fbipOwn.bodies fbipOwn.borrows fbipOwn.uniqs
-    unless ownJsonFitsLimits ownJson do
-      throw { stage := .cert, code := "cert.parse",
-              message := "FBIP ownership exceeds certificate text/depth limits" }
+    checkOwnJsonLimits ownJson
     finishPlainRcWith cfg front fbipOwn (some ownJson)
   match fbipAttempt with
   | .ok produced => pure produced
@@ -768,9 +778,7 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
       (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork borrowOwn.bodies).mapError fun message =>
         { stage := .cert, code := "own.plain", message }
       let ownJson := Own.Plain.Certificate.encodeWith borrowOwn.bodies borrowOwn.borrows
-      unless ownJsonFitsLimits ownJson do
-        throw { stage := .cert, code := "cert.parse",
-                message := "borrowed liveness ownership exceeds certificate text/depth limits" }
+      checkOwnJsonLimits ownJson
       finishPlainRcWith cfg front borrowOwn (some ownJson)
     match borrowAttempt with
     | .ok produced => pure produced
@@ -781,9 +789,7 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
         (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork liveOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
         let ownJson := Own.Plain.Certificate.encode liveOwn.bodies
-        unless ownJsonFitsLimits ownJson do
-          throw { stage := .cert, code := "cert.parse",
-                  message := "liveness ownership exceeds certificate text/depth limits" }
+        checkOwnJsonLimits ownJson
         finishPlainRcWith cfg front liveOwn (some ownJson)
       match liveAttempt with
       | .ok produced => pure produced
@@ -794,9 +800,7 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
         (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
           { stage := .cert, code := "own.plain", message }
         let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
-        unless ownJsonFitsLimits ownJson do
-          throw { stage := .cert, code := "cert.parse",
-                  message := "canonical ownership exceeds certificate text/depth limits" }
+        checkOwnJsonLimits ownJson
         finishPlainRcWith cfg front canonicalOwn (some ownJson)
 
 /-- Single-pass RC certificate producer with allocation outcomes and contract-aware

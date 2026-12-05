@@ -69,7 +69,7 @@
       "name": "OS01-annotated",
       "source": {
         "path": "OS01/Annotated.lean",
-        "sha256": "c9347ba9dcbfb19f131d32a66d5f4c86dc452cc100f859a8f7cddc1388d1f893",
+        "sha256": "13752deb591c7db3c2b1ec3a426aed8802c140a29c1dc9cd78018c6da73cd0c0",
         "license": "Apache-2.0 OR MIT",
         "variant": "annotated",
         "origins": []
@@ -514,7 +514,7 @@
       "name": "OS03-annotated",
       "source": {
         "path": "OS03/Annotated.lean",
-        "sha256": "14fdc052528186d4661560f188b96a859552b4de7c9b9c19be9b09962dc996df",
+        "sha256": "391f502063c51ed2a82b2f4462cdb5525453f5fab162da492ee0fa89cd1e4efd",
         "license": "Apache-2.0 OR MIT",
         "variant": "annotated",
         "origins": []
@@ -808,7 +808,7 @@
       "name": "OS03b-annotated",
       "source": {
         "path": "OS03b/Annotated.lean",
-        "sha256": "3e06f0fd8e82a44cfd597a584a719764f9b4bbffc623c92937dd887780b7ab43",
+        "sha256": "f1a54abf920dcac3daabb455a9aeea41e205a1bcdae9f94e6b9d0d357cbfbf2f",
         "license": "Apache-2.0 OR MIT",
         "variant": "annotated",
         "origins": []
@@ -1102,7 +1102,7 @@
       "name": "OS14-annotated",
       "source": {
         "path": "OS14/Annotated.lean",
-        "sha256": "43dcc5fb65a656c9d84c7cfccc913bfe14ad5c2e2cbca45e978bfa4d5b97ac4c",
+        "sha256": "a79d2adbec341eaf77216717bfe6e1c19fdeee881261960a924702e4cae8604f",
         "license": "Apache-2.0 OR MIT",
         "variant": "annotated",
         "origins": []
@@ -1467,7 +1467,7 @@
       "name": "OS22-annotated",
       "source": {
         "path": "OS22/Annotated.lean",
-        "sha256": "d7a099d91212b5ca49d813f7a8982717f95d76e451cfc9ac58951c993058ef6d",
+        "sha256": "abfa2893a41904ac1d7861e152eb24f8fd8705bf8e0cc7e7926f963652c5e77c",
         "license": "Apache-2.0 OR MIT",
         "variant": "annotated",
         "origins": []

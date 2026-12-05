@@ -119,6 +119,19 @@ partial def evalI (P : Program) (budget : Nat) (ρ : Env) (J : List JEntry) (H :
     let some sv := rslots.get? s | throw s!"dropSlot of unbound slot {s}"
     let H' ← dropCounted H [sv]
     evalI P budget ρ J H' (rslots.erase s) c
+  | .ensureUnique dst src c => do
+    tick budget
+    event 19 dst
+    let before := H.size
+    match evalEnsureUnique ρ H src with
+    | .ok (v, H') =>
+      if H'.size > before then
+        heapEvent 5 (.loc before)
+        modify fun s => let live := s.live + 1
+          { s with allocs := s.allocs + 1, live, peak := max s.peak live }
+      evalI P budget (ρ.insert dst v) J H' rslots c
+    | .trap => throw "ensureUnique trap"
+    | _ => throw "ensureUnique stuck"
   | .bind x (.call f args) c => do
     tick budget
     event 12 x

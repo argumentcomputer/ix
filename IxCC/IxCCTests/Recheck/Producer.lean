@@ -138,10 +138,20 @@ def middleSame (a : Assert) (count : Nat) (extra : List (String × Lam.Program))
         expect a (Anf.Inline.produce {} P == refRound)
           s!"{label} after {step}: P3's oracle differs from the reference"
         for inv in [0:3] do
-          let refDs := ((ProducerRef.specializeProduce {} inv P).decisions.filter
-            (·.mask.length ≤ Anf.Specialize.maxCertMask)).take Anf.Specialize.maxCertDecisions
-          expect a (decisions (Anf.Specialize.produce {} inv P) == decisions { inv, decisions := refDs })
-            s!"{label} after {step}: P4's oracle differs from the reference"
+          let refEligible := (ProducerRef.specializeProduce {} inv P).decisions.filter
+            (·.mask.length ≤ Anf.Specialize.maxCertMask)
+          let got := Anf.Specialize.produce {} inv P
+          let cap := min ({} : Anf.Specialize.Budgets).maxSpecs Anf.Specialize.maxCertDecisions
+          if refEligible.length ≤ cap then
+            expect a (decisions got == decisions { inv, decisions := refEligible })
+              s!"{label} after {step}: P4's oracle differs from the reference"
+          else
+            -- When eligible candidates exceed the certificate cap, `Specialize.produce` filters
+            -- out no-op and duplicate-key decisions before capping to `cap`.
+            let refKeys := decisions { inv, decisions := refEligible }
+            let gotKeys := decisions got
+            expect a (gotKeys.length ≤ cap && gotKeys.all refKeys.contains)
+              s!"{label} after {step}: P4's over-cap selection is not a valid capped subset of the reference"
         -- shrink: the reference's certificate wherever the re-run accepts it;
         -- elsewhere one the re-run accepts
         match Anf.Shrink.produce {} P with
@@ -216,10 +226,11 @@ def budgets (a : Assert) : IO (Array String) := do
     lines := lines.push s!"20 globals of 2,000 nested constructors: refused at P1 ({m})"
   -- `deep 1000`'s first shrink round passes a walk's work budget: the producer
   -- used to fail there; it now records no round for that global and the
-  -- checker accepts the certificate. `tree`, `dag` and `wide` at depth 10 are
-  -- past the depth budget at P1: refused there, with the re-run's message.
-  for (shape, n, accepted) in [("deep", 1000, true), ("tree", 10, false), ("dag", 10, false),
-      ("wide", 10, false)] do
+  -- checker accepts the certificate. Since `Anf.maxDepth` was raised to 5120,
+  -- `tree`, `dag` and `wide` at depth 10 now compile and replay cleanly, while
+  -- at depth 11 they exceed `Anf.maxGlobalNodes` at P1 and are refused there.
+  for (shape, n, accepted) in [("deep", 1000, true), ("tree", 10, true), ("dag", 10, true),
+      ("wide", 10, true), ("tree", 11, false), ("dag", 11, false), ("wide", 11, false)] do
     let (e, main) ← IO.ofExcept (Perf.shapeEnv (← IxCCTests.Support.Bound.loadBase) shape n)
     let inp ← IO.ofExcept ((Recheck.ingress (Hostile.bytes e)
       (Hostile.sidecar [("main", main)]) []).mapError (·.render))
@@ -227,10 +238,11 @@ def budgets (a : Assert) : IO (Array String) := do
     match Recheck.produce cfg inp, accepted with
     | .error e, true => expect a false s!"{shape} {n}: the producer refuses: {e.render}"
     | .error e, false =>
-      expect a (e.code == "anf.produce" && (e.message.splitOn "depth budget").length > 1)
-        s!"{shape} {n}: refused, but not at P1's depth budget: {e.render}"
+      expect a (e.code == "anf.produce" &&
+          ((e.message.splitOn "node budget").length > 1 || (e.message.splitOn "depth budget").length > 1))
+        s!"{shape} {n}: refused, but not at P1's node/depth budget: {e.render}"
       lines := lines.push s!"{shape} {n}: refused ({e.render})"
-    | .ok _, false => expect a false s!"{shape} {n}: a certificate past the depth budget"
+    | .ok _, false => expect a false s!"{shape} {n}: a certificate past the node/depth budget"
     | .ok c, true =>
       expect a (c.mid.steps.length ≤ Anf.Pipeline.maxSteps) s!"{shape} {n}: {c.mid.steps.length} steps"
       match Recheck.run cfg inp.program c with
