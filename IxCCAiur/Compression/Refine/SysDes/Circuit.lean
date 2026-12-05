@@ -37,7 +37,10 @@ theorem read_sys_circuits_n_obs : ∀ (c : Nat) {l : List UInt8} {s r : SourceVa
       have e2 := Heap.Extends.snoc (h ++ [.construct
         MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<SystemDeserialize::SysCircuit>» "Nil" []])
         (.construct MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<[Field; 8]>» "Nil" [])
-      have e3 := Heap.Extends.snoc _ (.construct MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<Field>» "Nil" [])
+      have e3 := Heap.Extends.snoc
+        (h ++ [.construct MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<SystemDeserialize::SysCircuit>» "Nil" []] ++
+          [.construct MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<[Field; 8]>» "Nil" []])
+        (.construct MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<Field>» "Nil" [])
       refine ⟨e1.trans (e2.trans e3), .nil, .nil, l, _, _, s, .nil, _,
         rfl, rfl, ?_, ?_, stream_mono (e1.trans (e2.trans e3)) hs, ?_⟩
       · unfold RepSysCircuitList
