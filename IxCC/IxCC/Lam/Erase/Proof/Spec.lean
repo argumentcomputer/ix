@@ -68,6 +68,71 @@ def WordUnboxAt (w : Src.Width) : Prop :=
   (∃ c, I.known.bitVecOfFin = some c ∧ UnboxesAt0 I c 1) ∧
   (∃ c, I.known.finMk = some c ∧ UnboxesAt0 I c 2)
 
+/-- **The array/list/bool pin facts** (erasure decides them, `Input.arrayPinsOkB`): `Array.mk`,
+`List.nil`, `List.cons`, `Bool.false`, and `Bool.true` are pinned with their canonical constructor
+signatures, kept fields, non-unboxed inductives, disjoint non-aliased keys, and `Array.mk` resolved
+through `.array .mk`. -/
+structure ArrayPinsOk : Prop where
+  hMk : I.known.arrayMk = some (I.known.arrayMk.getD 0)
+  hNil : I.known.listNil = some (I.known.listNil.getD 0)
+  hCons : I.known.listCons = some (I.known.listCons.getD 0)
+  hBf : I.known.boolFalse = some (I.known.boolFalse.getD 0)
+  hBt : I.known.boolTrue = some (I.known.boolTrue.getD 0)
+  dMk : ∃ sf lv ty, I.decl? (I.known.arrayMk.getD 0) =
+    some (.ctor sf lv (match I.decl? (I.known.arrayMk.getD 0) with
+      | some (.ctor _ _ ind _ _ _ _) => ind | _ => 0) 0 1 1 ty)
+  dNil : ∃ sf lv ty, I.decl? (I.known.listNil.getD 0) =
+    some (.ctor sf lv (match I.decl? (I.known.listNil.getD 0) with
+      | some (.ctor _ _ ind _ _ _ _) => ind | _ => 0) 0 1 0 ty)
+  dCons : ∃ sf lv ty, I.decl? (I.known.listCons.getD 0) =
+    some (.ctor sf lv (match I.decl? (I.known.listNil.getD 0) with
+      | some (.ctor _ _ ind _ _ _ _) => ind | _ => 0) 1 1 2 ty)
+  dBf : ∃ sf lv indB ty, I.decl? (I.known.boolFalse.getD 0) = some (.ctor sf lv indB 0 0 0 ty)
+  dBt : ∃ sf lv indB ty, I.decl? (I.known.boolTrue.getD 0) = some (.ctor sf lv indB 1 0 0 ty)
+  ctorsArr : I.ctorsOf (match I.decl? (I.known.arrayMk.getD 0) with
+      | some (.ctor _ _ ind _ _ _ _) => ind | _ => 0) = [I.known.arrayMk.getD 0]
+  noUnboxArr : I.unbox? (match I.decl? (I.known.arrayMk.getD 0) with
+      | some (.ctor _ _ ind _ _ _ _) => ind | _ => 0) [] = none
+  noUnboxList : I.unbox? (match I.decl? (I.known.listNil.getD 0) with
+      | some (.ctor _ _ ind _ _ _ _) => ind | _ => 0) [] = none
+  keptMk : I.kept (I.known.arrayMk.getD 0) [] 0 = true
+  keptCons0 : I.kept (I.known.listCons.getD 0) [] 0 = true
+  keptCons1 : I.kept (I.known.listCons.getD 0) [] 1 = true
+  aliasMk : I.alias (I.known.arrayMk.getD 0) = I.known.arrayMk.getD 0
+  aliasNil : I.alias (I.known.listNil.getD 0) = I.known.listNil.getD 0
+  aliasCons : I.alias (I.known.listCons.getD 0) = I.known.listCons.getD 0
+  neMkNil : I.known.arrayMk.getD 0 ≠ I.known.listNil.getD 0
+  neMkCons : I.known.arrayMk.getD 0 ≠ I.known.listCons.getD 0
+  neNilCons : I.known.listNil.getD 0 ≠ I.known.listCons.getD 0
+  neZeroMk : I.known.natZero ≠ some (I.known.arrayMk.getD 0)
+  neSuccMk : I.known.natSucc ≠ some (I.known.arrayMk.getD 0)
+  neZeroNil : I.known.natZero ≠ some (I.known.listNil.getD 0)
+  neSuccNil : I.known.natSucc ≠ some (I.known.listNil.getD 0)
+  neZeroCons : I.known.natZero ≠ some (I.known.listCons.getD 0)
+  neSuccCons : I.known.natSucc ≠ some (I.known.listCons.getD 0)
+  neBfMk : I.known.boolFalse ≠ some (I.known.arrayMk.getD 0)
+  neBtMk : I.known.boolTrue ≠ some (I.known.arrayMk.getD 0)
+  neBfNil : I.known.boolFalse ≠ some (I.known.listNil.getD 0)
+  neBtNil : I.known.boolTrue ≠ some (I.known.listNil.getD 0)
+  neBfCons : I.known.boolFalse ≠ some (I.known.listCons.getD 0)
+  neBtCons : I.known.boolTrue ≠ some (I.known.listCons.getD 0)
+  neZeroBf : I.known.natZero ≠ some (I.known.boolFalse.getD 0)
+  neSuccBf : I.known.natSucc ≠ some (I.known.boolFalse.getD 0)
+  neZeroBt : I.known.natZero ≠ some (I.known.boolTrue.getD 0)
+  neSuccBt : I.known.natSucc ≠ some (I.known.boolTrue.getD 0)
+  neBfBt : I.known.boolFalse.getD 0 ≠ I.known.boolTrue.getD 0
+  resMk : ∃ thm, I.resolve.get? (I.known.arrayMk.getD 0) = some (.array .mk thm)
+
+abbrev ArrayPinsOk.cMk {I : Input} (_ : ArrayPinsOk I) : CId := I.known.arrayMk.getD 0
+abbrev ArrayPinsOk.cNil {I : Input} (_ : ArrayPinsOk I) : CId := I.known.listNil.getD 0
+abbrev ArrayPinsOk.cCons {I : Input} (_ : ArrayPinsOk I) : CId := I.known.listCons.getD 0
+abbrev ArrayPinsOk.bf {I : Input} (_ : ArrayPinsOk I) : CId := I.known.boolFalse.getD 0
+abbrev ArrayPinsOk.bt {I : Input} (_ : ArrayPinsOk I) : CId := I.known.boolTrue.getD 0
+abbrev ArrayPinsOk.indArr {I : Input} (_ : ArrayPinsOk I) : CId :=
+  match I.decl? (I.known.arrayMk.getD 0) with | some (.ctor _ _ ind _ _ _ _) => ind | _ => 0
+abbrev ArrayPinsOk.indList {I : Input} (_ : ArrayPinsOk I) : CId :=
+  match I.decl? (I.known.listNil.getD 0) with | some (.ctor _ _ ind _ _ _ _) => ind | _ => 0
+
 /-- A wrapper's argument class for position `i` (`wrapperBody`). -/
 def wrapClass (h : Head) (c : CId) (i : Nat) : Src.Rel :=
   if headReads I h i then .rel else (I.params c).getD i .rel
@@ -96,6 +161,12 @@ inductive TR : Cx → Src.Term → Term → Prop
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields → fields[i]? = some cls →
       cls.dropP [] = true → TR cx (.proj s i e) (.letE letC e' .box)
+  | projArr {cx : Cx} {s : Nat} {e : Src.Term} {e' : Term} {k : CId}
+      {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
+      TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields → fields[0]? = some cls →
+      cls.dropP [] = false → I.hasArray = true → I.known.arrayMk = some k →
+      ArrayPinsOk I →
+      TR cx (.proj s 0 e) (.prim (.arr .toList) [e'])
   | projUnbox {cx : Cx} {s i : Nat} {e : Src.Term} {e' : Term} {k : CId}
       {fields : List Src.Relevance.FieldClass} {cls : Src.Relevance.FieldClass} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields → fields[i]? = some cls →
@@ -105,6 +176,7 @@ inductive TR : Cx → Src.Term → Term → Prop
       {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
       TR cx e e' → I.ctorsOf s = [k] → I.fields? k = some fields → fields[i]? = some cls →
       cls.dropP [] = false → I.unbox? s [] = none →
+      (I.hasArray = true → I.known.arrayMk = some k → i ≠ 0) →
       I.decl? k = some (.ctor sf lv ind cidx np nf ty) →
       TR cx (.proj s i e) (.proj (I.ctorKey k) (I.rank k [] i) e')
   /-- A spine whose head is not a constant: the head, then its arguments. -/
@@ -203,6 +275,15 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       {args' : List (Term × Mode)} :
       WordUnboxAt I w → WordUnboxAt I (op.resultWidth w) →
       ArgsR cx args args' → SatR cx (.word w op) q args (.prim (.word w op) (args'.map (·.1)))
+  | array {cx cx' : Cx} {op : Src.ArrayOp} {q : Profile} {args : List Src.Term.Arg}
+      {lets : List Term} {refs : List Ref} {bt bf : CId} {v1 v2 v3 body : Term} :
+      I.hasArray = true → ArrayPinsOk I →
+      I.known.boolFalse = some bf → I.known.boolTrue = some bt →
+      BindR cx (args.map (·, false)) lets refs cx' →
+      RefR cx' (refs.getD 1 .box) v1 → RefR cx' (refs.getD 2 .box) v2 →
+      RefR cx' (refs.getD 3 .box) v3 →
+      arrayPrimTerm bt bf op v1 v2 v3 = some body →
+      SatR cx (.array op) q args (wrapLets lets body)
   | natZero {cx : Cx} {c : CId} {q : Profile} {args : List Src.Term.Arg}
       {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
       I.decl? c = some (.ctor sf lv ind cidx np nf ty) → I.known.natZero = some c →
@@ -227,6 +308,7 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       {lets : List Term} {refs : List Ref} {fields : List Term} :
       I.decl? c = some (.ctor sf lv ind cidx np nf ty) → I.known.natZero ≠ some c →
       I.known.natSucc ≠ some c →
+      (I.hasArray = true → I.known.arrayMk ≠ some c) →
       BindR cx ((args.take np).map (·, false)) lets refs cx' →
       FieldsR cx cx' c q 0 (args.drop np) fields → I.unbox? ind q = none →
       SatR cx (.ctor c) q args (wrapLets lets (.con (I.ctorKey c) fields))
@@ -271,6 +353,18 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       MinorR cx' (refs.getD (np + 1 + ni + 1 + 0) .box)
         ((List.range (unboxFields I ind)).map fun i => if i == j then some l else none) body →
       SatR cx (.cases c) q args (wrapLets lets (.tick body))
+  | casesArr {cx cx' : Cx} {c r : CId} {q : Profile} {args : List Src.Term.Arg}
+      {sf k : Bool} {lv np nmot nmin ni : Nat} {ind : CId} {rules : List Src.Rule}
+      {ty : Src.Term} {lets : List Term} {refs : List Ref} {l : Nat} {body : Term} :
+      I.resolve.get? c = some (.case r) →
+      I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty) →
+      BindR cx (args.zipIdx.map fun (a, i) => (a, decide (np + 1 + ni + 1 ≤ i))) lets refs cx' →
+      I.kindAt r q = some .ordinary → refs.getD (np + 1 + ni) .box = .lvl l →
+      I.unbox? ind q = none →
+      I.hasArray = true → I.isArrayInd ind = true → ArrayPinsOk I →
+      MinorR (cx'.extra 1) (refs.getD (np + 1 + ni + 1 + 0) .box) [some cx'.depth] body →
+      SatR cx (.cases c) q args
+        (wrapLets lets (.tick (.letE letC (.prim (.arr .toList) [cx'.lvl l]) body)))
   | casesOrd {cx cx' : Cx} {c r : CId} {q : Profile} {args : List Src.Term.Arg}
       {sf k : Bool} {lv np nmot nmin ni : Nat} {ind : CId} {rules : List Src.Rule}
       {ty : Src.Term} {lets : List Term} {refs : List Ref} {l : Nat} {alts : List Alt} :
@@ -279,6 +373,7 @@ inductive SatR : Cx → Head → Profile → List Src.Term.Arg → Term → Prop
       BindR cx (args.zipIdx.map fun (a, i) => (a, decide (np + 1 + ni + 1 ≤ i))) lets refs cx' →
       I.kindAt r q = some .ordinary → refs.getD (np + 1 + ni) .box = .lvl l →
       I.unbox? ind q = none →
+      ¬ (I.hasArray = true ∧ I.isArrayInd ind = true) →
       AltsR cx' r q ind refs (np + 1 + ni + 1) 0 rules alts →
       SatR cx (.cases c) q args (wrapLets lets (.tick (.case (cx'.lvl l) alts none)))
   | recr {cx cx' : Cx} {r : CId} {q : Profile} {args : List Src.Term.Arg}
@@ -456,10 +551,22 @@ inductive RecStarR (r : CId) (q : Profile) : Term → Prop
           | .index i => some (np + nmot + nmin + i)
           | .proof => none) body →
       RecStarR r q (Term.lams (recModes I r q np nmot nmin ni) body)
+  | arr {sf k : Bool} {lv np nmot nmin ni : Nat} {ind cMk : CId} {rules : List Src.Rule}
+      {ty : Src.Term} {rule : Src.Rule} {body : Term} :
+      I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty) →
+      I.kindAt r q = some .ordinary → I.unbox? ind q = none →
+      I.hasArray = true → I.isArrayInd ind = true → ArrayPinsOk I →
+      I.known.arrayMk = some cMk → rules.head? = some rule →
+      rule.ctor = cMk → rule.fields = 1 →
+      RuleBodyR I G r q (np + nmot + nmin) (np + nmot + nmin + ni + 1 + 1)
+        (recMinors I r q np nmot nmin ni) rule [some (np + nmot + nmin + ni + 1)] body →
+      RecStarR r q (Term.lams (recModes I r q np nmot nmin ni)
+        (.letE letC (.prim (.arr .toList) [.var 0]) body))
   | ord {sf k : Bool} {lv np nmot nmin ni : Nat} {ind : CId} {rules : List Src.Rule}
       {ty : Src.Term} {alts : List Alt} :
       I.decl? r = some (.recr sf k lv np nmot nmin ni ind rules ty) →
       I.kindAt r q = some .ordinary → I.unbox? ind q = none →
+      ¬ (I.hasArray = true ∧ I.isArrayInd ind = true) →
       RecAltsR I G r q (np + nmot + nmin) (np + nmot + nmin + ni + 1)
         (recMinors I r q np nmot nmin ni) ind 0 rules alts →
       RecStarR r q (Term.lams (recModes I r q np nmot nmin ni) (.case (.var 0) alts none))
@@ -482,6 +589,14 @@ inductive WrapR (h : Head) (q : Profile) : Term → Prop
       WrapR h q (Term.lams (List.replicate (headArity I h) .strict)
         (.prim (.word w op) ((List.range (headArity I h)).map fun i =>
           (wrapCx q (headArity I h)).lvl i)))
+  | array {op : Src.ArrayOp} {bt bf : CId} {body : Term} :
+      h = .array op → I.hasArray = true → ArrayPinsOk I →
+      I.known.boolFalse = some bf → I.known.boolTrue = some bt →
+      arrayPrimTerm bt bf op
+        (if 1 < headArity I h then (wrapCx q (headArity I h)).lvl 1 else .box)
+        (if 2 < headArity I h then (wrapCx q (headArity I h)).lvl 2 else .box)
+        (if 3 < headArity I h then (wrapCx q (headArity I h)).lvl 3 else .box) = some body →
+      WrapR h q (Term.lams (List.replicate (headArity I h) .strict) body)
   | other {c : CId} {body : Term} :
       (h = .ctor c ∨ h = .quotMk c ∨ h = .quotLift c ∨ h = .recr c ∨ h = .cases c) →
       I.headOf c = some h →

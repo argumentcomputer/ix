@@ -20,6 +20,13 @@ theorem pure_nonReuse (limit x : Nat) {rhs : Own.Rhs} (pureRhs : PureRhs rhs) :
   | .fir (.call ..), impossible | .fir (.ctor ..), impossible | .fir (.proj ..), impossible
   | .proj .., impossible => exact False.elim impossible
 
+theorem pure_nonEnsureUniq (limit x : Nat) {rhs : Own.Rhs} (pureRhs : PureRhs rhs) :
+    isEnsureUniqOp limit (.bind x rhs) = false := by
+  match rhs, pureRhs with
+  | .fir (.arg _), _ | .fir (.prim ..), _ | .alloc .., _ => rfl
+  | .fir (.call ..), impossible | .fir (.ctor ..), impossible | .fir (.proj ..), impossible
+  | .proj .., impossible => exact False.elim impossible
+
 /-- Both destination and temporary bounds follow from actual checked source
 layout and the consuming receipt, including unused original variables. -/
 theorem checked_binding_bounds {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
@@ -53,7 +60,8 @@ theorem checked_binding_bounds {F : Fir.Program} {bodies : Src.NatMap Own.Plain.
   have binding := List.all_eq_true.mp bound.2.1 _ member
   have ordinary := pure_unreserved P.base.size x pureRhs
   have nonReuse := pure_nonReuse P.base.size x pureRhs
-  simp only [instrBound, ordinary, nonReuse, Bool.false_eq_true, ↓reduceIte,
+  have nonEnsureUniq := pure_nonEnsureUniq P.base.size x pureRhs
+  simp only [instrBound, ordinary, nonReuse, nonEnsureUniq, Bool.false_eq_true, ↓reduceIte,
     Bool.and_eq_true, decide_eq_true_eq] at binding
   exact binding.1
 

@@ -102,6 +102,14 @@ theorem eval_reach {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : P
       · rw [effect, Result.bind_ok]
         obtain ⟨after, step, frame⟩ := stateRel.dropSlot checked hslot effect
         exact Reach.free step (eval_reach checked clock ihClock after ρ saved afterHeap body (slots.erase s) stk frame)
+  | ensureUnique dst src body =>
+    rw [codeEq] at stateRel
+    rw [Own.Plain.eval_ensureUnique]
+    rcases ensureUnique_outcome ρ H src with effect | ⟨res, effect⟩
+    · rw [effect]; exact Reach.stuck
+    · rw [effect, Result.bind_ok]
+      obtain ⟨after, step, frame⟩ := stateRel.ensureUnique effect
+      exact Reach.free step (eval_reach checked clock ihClock after (ρ.insert dst res.1) saved res.2 body slots stk frame)
   | jp j ps captured rec body cont =>
     rw [codeEq] at stateRel
     rw [Own.Plain.eval_jp]

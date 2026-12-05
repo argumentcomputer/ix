@@ -119,21 +119,37 @@ def verifyContractsAndPolicy : IO Unit := do
   let arrFront : Recheck.RcReplay.Front := { art14.front with fir := arrFir }
   let (arrRcProcs, arrAllocProcs) := Recheck.DefAsserts.rcProcIds arrFront
   let lay := arrFront.layout
-  let ops := Cfg.Rc.ArrayNative.opsFns lay
-  let wf := Cfg.Rc.ArrayNative.wrapperFns lay
-  let pureIds : List Lir.FunId :=
-    [ops.classFor, ops.classWords, ops.copy, wf.size, wf.get,
-     Cfg.Rc.ArrayNative.arrOpWrapperId lay 0,
-     Cfg.Rc.ArrayNative.arrOpWrapperId lay 2,
-     Cfg.Rc.ArrayNative.arrOpWrapperId lay 3]
-  for pid in pureIds do
-    if arrRcProcs.contains pid || arrAllocProcs.contains pid then
-      throw (IO.userError s!"M-1: pure array helper FunId {pid} misclassified in rcProcs/allocProcs")
-  unless arrRcProcs.contains ops.incs && arrRcProcs.contains wf.set &&
-      arrAllocProcs.contains ops.alloc && arrAllocProcs.contains wf.consCell &&
-      arrAllocProcs.contains wf.push do
-    throw (IO.userError "M-1: mutating/allocating array procs missing from rcProcIds")
-  IO.println "PASS M-1: DefAsserts.rcProcIds separates pure vs RC/alloc ArrayNative FunIds cleanly"
+  let arrBase := Cfg.Rc.ArrayNative.arrBase lay
+  let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
+  unless nArrProcs == 117 do
+    throw (IO.userError s!"M-1: expected 117 arrayProcs (+0..116), got {nArrProcs}")
+  -- Exhaustively verify EVERY proc ID in `arrBase + 0 .. arrBase + 116`!
+  let expectedClass (off : Nat) : Bool × Bool :=
+    if off == 0 || off == 1 || off == 3 || off == 5 || off == 6 then (false, false)
+    else if off == 2 || off == 13 then (false, true)
+    else if off == 4 then (true, false)
+    else if off < 15 then (true, true)
+    else if off < 27 then
+      let idx := off - 15
+      if idx == 0 || idx == 2 || idx == 3 then (false, false) else (true, true)
+    else if off < 67 then
+      let rel := (off - 27) % 10
+      if rel == 0 then (false, true)
+      else if rel == 1 || rel == 2 then (false, false)
+      else (true, true)
+    else if off < 107 then
+      let rel := (off - 67) % 10
+      if rel == 1 then (false, false) else (true, true)
+    else if off == 107 then (true, false)
+    else if off < 112 then (false, false)
+    else (true, true)
+  for off in List.range nArrProcs do
+    let pid := arrBase + off
+    let got := (arrRcProcs.contains pid, arrAllocProcs.contains pid)
+    let want := expectedClass off
+    unless got == want do
+      throw (IO.userError s!"M-1: arrBase+{off} (FunId {pid}) classified as {got}, expected {want}")
+  IO.println s!"PASS M-1: DefAsserts.rcProcIds exhaustively verified across all {nArrProcs} ArrayNative FunIds (+0..{nArrProcs - 1})"
 
 def run (args : List String) : IO Unit := do
   Fixtures.verify
@@ -160,5 +176,36 @@ def run (args : List String) : IO Unit := do
     | _, _ => throw (IO.userError "expected codec/replay write/read BUNDLE LOGDIR")
   | _ => throw (IO.userError "expected [--native], fresh LOGDIR, or codec/replay write/read BUNDLE LOGDIR")
   Fixtures.verify
+
+private def expectedArrProcClass (off : Nat) : Bool × Bool :=
+  if off == 0 || off == 1 || off == 3 || off == 5 || off == 6 then (false, false)
+  else if off == 2 || off == 13 then (false, true)
+  else if off == 4 then (true, false)
+  else if off < 15 then (true, true)
+  else if off < 27 then
+    let idx := off - 15
+    if idx == 0 || idx == 2 || idx == 3 then (false, false) else (true, true)
+  else if off < 67 then
+    let rel := (off - 27) % 10
+    if rel == 0 then (false, true)
+    else if rel == 1 || rel == 2 then (false, false)
+    else (true, true)
+  else if off < 107 then
+    let rel := (off - 67) % 10
+    if rel == 1 then (false, false) else (true, true)
+  else if off == 107 then (true, false)
+  else if off < 112 then (false, false)
+  else (true, true)
+
+-- Compile-time exhaustive `#guard` over all 117 `ArrayNative.arrayProcs` offsets (`+0..116`).
+#guard
+  let lay : Cfg.Rc.Native.Layout := { sourceCount := 4, ctors := [] }
+  let arrBase := Cfg.Rc.ArrayNative.arrBase lay
+  let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
+  let (rcProcs, allocProcs) := Recheck.DefAsserts.arrayRcProcIds lay (arrBase + nArrProcs)
+  nArrProcs == 117 &&
+    (List.range nArrProcs).all fun off =>
+      let pid := arrBase + off
+      (rcProcs.contains pid, allocProcs.contains pid) == expectedArrProcClass off
 
 end IxCCTests.Recheck.Rc

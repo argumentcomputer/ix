@@ -4,6 +4,8 @@ import IxCC.Lir.Opt.Licm
 import IxCC.Lir.Opt.Inline
 import IxCC.Lir.Opt.Unroll
 import IxCC.Lir.Opt.IfConv
+import IxCC.Lir.Opt.MergeJump
+import IxCC.Lir.Opt.SinkLoad
 import IxCC.Lir.WellFormed
 
 /-!
@@ -37,53 +39,137 @@ open IxCC.Lir (FunId Label Func Program)
 def optimizeFunc (F : Func) : Func :=
   let F1 := gvnFunc F
   let F2 := licmFunc F1
-  gvnFunc F2
+  let F3 := gvnFunc F2
+  let G := hoistLargeConstsFunc F3
+  if G == F then F
+  else if checkFuncWithPlan F G (inferFuncPlan F G) then G
+  else if F1 != G && checkFuncWithPlan F F1 (inferFuncPlan F F1) then F1
+  else pruneUnreachable F
 
 /-- Untrusted optimization pipeline on a whole program. -/
 def optimize (p : Program) : Program :=
   { p with funcs := p.funcs.map optimizeFunc }
 
-/-- Validated per-function local optimization: optimizes each function independently,
-keeping the optimized function only if it passes `checkFuncWithPlan` and well-formedness,
-and gates the final program with `check p cand` (plus `cand.wellFormed` whenever `p` is
-well-formed). -/
+/-- Maximum block count for local SSA optimization (`gvnFunc → licmFunc → gvnFunc`),
+keeping giant generated pattern-match / table-builder functions O(1) while optimizing
+hot loops and large functions up to 2,500 blocks. -/
+def maxLocalOptBlocks : Nat := 2500
+
+/-- Skip trivial 0-block or empty-body 1-block stubs (such as pruned RC runtime stubs), as well
+as huge 0-arg startup CAF initializers (> 400 blocks, e.g. 256-entry S-box table builders) that
+run once at startup. -/
+def isTrivialStub (F : Func) : Bool :=
+  F.blocks.size == 0 || (F.blocks.size == 1 && F.blocks[0]!.body.isEmpty) ||
+  (F.params.isEmpty && F.blocks.size > 400)
+
+/-- Single-function well-formedness check (`O(|F|)` instead of whole-program `Program.check`).
+Sound whenever `p.wellFormed` held before updating function `fi` with an interface-preserving body. -/
+def checkFuncWf (p : Program) (fi : FunId) : Bool :=
+  match p.funcs[fi]? with
+  | none => false
+  | some F => (F.checkShape p fi).toBool && (F.checkSsa fi).toBool
+
+/-- Accept an interface-preserving single-function transform at `fi` if `checkFuncWf q fi` holds. -/
+def acceptFuncStep (p : Program) (fi : FunId) (q? : Option Program) : Program × Bool :=
+  match q? with
+  | none => (p, false)
+  | some q => if checkFuncWf q fi then (q, true) else (p, false)
+
+/-- Validated per-function local optimization: optimizes each non-trivial function within
+`maxLocalOptBlocks` independently, reusing its inferred `FuncPlan` in a single
+`checkProgramWithPlan` pass and verifying per-function shape/SSA without redundant whole-program
+re-checks. -/
 def runLocal (p : Program) : Program :=
-  let candFuncs := (List.range p.funcs.size).toArray.map fun fi =>
+  let pairs : Array (Func × Option FuncPlan) := (List.range p.funcs.size).toArray.map fun fi =>
     match p.funcs[fi]? with
-    | none => default
+    | none => (default, none)
     | some F =>
-        let G := optimizeFunc F
-        if checkFuncWithPlan F G (inferFuncPlan F G) &&
-           (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then G
-        else F
-  let cand : Program := { p with funcs := candFuncs }
-  if check p cand && (!p.wellFormed || cand.wellFormed) then cand else p
+        if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then (F, none)
+        else
+          let G := optimizeFunc F
+          if G == F then (F, none)
+          else
+            let pl := inferFuncPlan F G
+            if checkFuncWithPlan F G pl &&
+               (G.checkShape p fi).toBool && (G.checkSsa fi).toBool then (G, some pl)
+            else (F, none)
+  let cand : Program := { p with funcs := pairs.map Prod.fst }
+  let plan : ProgPlan := { funcs := pairs.map Prod.snd }
+  if checkProgramWithPlan p cand plan then cand else p
 
 /-- Validated single-function local optimization: optimizes only function `fi` and
-validates it with a singleton `ProgPlan` (O(1) on all untouched functions, avoiding
-O(N²) work across large `--bignat` programs). -/
+validates it with a singleton `ProgPlan` + `checkFuncWf` (`O(|F|)` on all untouched functions,
+avoiding `O(N²)` work across large RC/`--bignat` programs). -/
 def runLocalAt (p : Program) (fi : FunId) : Program :=
   match p.funcs[fi]? with
   | none => p
   | some F =>
-      let G := optimizeFunc F
-      if G == F then p
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
       else
-        let cand : Program := { p with funcs := p.funcs.set! fi G }
-        let plan : ProgPlan :=
-          { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
-        if checkProgramWithPlan p cand plan && (!p.wellFormed || cand.wellFormed) then cand else p
+        let G := optimizeFunc F
+        if G == F then p
+        else
+          let cand : Program := { p with funcs := p.funcs.set! fi G }
+          let plan : ProgPlan :=
+            { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
+          if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
+
+/-- Validated single-function VReg compaction: when `F.defBound > 2048` (e.g. after repeated
+`IfConv`/`Unroll` shifts), renumbers sparse high VRegs into dense unused slots as a pure
+bijection validated by `checkProgramWithPlan`, capping `defBound` linearly. -/
+def runCompactAt (p : Program) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if F.defBound ≤ 2048 then p
+      else
+        let G := compactVRegs F
+        if G == F then p
+        else
+          let cand : Program := { p with funcs := p.funcs.set! fi G }
+          let plan : ProgPlan :=
+            { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
+          if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
 
 /-! ## Bounded structural pass drivers -/
 
 /-- Fuel bounds for structural optimization passes. -/
+def versionOddFuncFuel : Nat := 16
+def mergeJumpFuel : Nat := 128
+def mergeJumpPassFuel : Nat := 96
 def tailInlineFuel : Nat := 4
 def helperInlineFuel : Nat := 8
 def versionOddFuel : Nat := 6
-def ifConvFuel : Nat := 6
-def selfInlineFuel : Nat := 6
+def ifConvFuel : Nat := 128
+def selfInlineFuel : Nat := 16
 def unrollFuel : Nat := 4
+def sinkLoadFuel : Nat := 64
+def sinkLoadPassFuel : Nat := 96
 def selfInlineMaxBlocks : Nat := 96
+
+def findNextVersionOddFuncSite (doneFns : Src.NatSet) (p : Program) :
+    Option (FunId × List Lir.VReg) :=
+  (List.range p.funcs.size).findSome? fun fi =>
+    if doneFns.contains fi then none
+    else match p.funcs[fi]? with
+    | none => none
+    | some F => (findVersionOddFuncSite F).map fun ps => (fi, ps)
+
+def findNextMergeJumpFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
+  (List.range p.funcs.size).findSome? fun fi =>
+    if doneFns.contains fi then none
+    else match p.funcs[fi]? with
+    | none => none
+    | some F =>
+        if F.blocks.size ≤ 1000 && (findMergeJumpSite F).isSome then some fi else none
+
+def findNextSinkLoadFunc (doneFns : Src.NatSet) (p : Program) : Option FunId :=
+  (List.range p.funcs.size).findSome? fun fi =>
+    if doneFns.contains fi then none
+    else match p.funcs[fi]? with
+    | none => none
+    | some F =>
+        if F.blocks.size ≤ 1000 && (findSinkLoadSite F).isSome then some fi else none
 
 def findNextTailHelperSite (p : Program) : Option (FunId × Label) :=
   (List.range p.funcs.size).findSome? fun fi =>
@@ -93,9 +179,9 @@ def findNextHelperSite (p : Program) : Option (FunId × Nat × Nat) :=
   (List.range p.funcs.size).findSome? fun fi =>
     (findHelperCallSite p fi).map fun (b, pos) => (fi, b, pos)
 
-def findNextSelfSite (p : Program) (pickLast : Bool := false) : Option (FunId × Nat × Nat) :=
+def findNextSelfSite (counts : Src.NatMap Nat) (p : Program) : Option (FunId × Nat × Nat) :=
   (List.range p.funcs.size).findSome? fun fi =>
-    (findSelfCallSite p fi selfInlineMaxBlocks pickLast).map fun (b, pos) => (fi, b, pos)
+    (findSelfCallSite p fi selfInlineMaxBlocks (counts.getD fi 0)).map fun (b, pos) => (fi, b, pos)
 
 def findNextVersionOddSite (doneFns : Src.NatSet) (p : Program) :
     Option (FunId × Label × List Nat × List Lir.VReg) :=
@@ -105,9 +191,10 @@ def findNextVersionOddSite (doneFns : Src.NatSet) (p : Program) :
     | none => none
     | some F => (findVersionOddLoopSite F).map fun (h, idxs, outers) => (fi, h, idxs, outers)
 
-def findNextIfConvSite (p : Program) : Option (FunId × Label) :=
+def findNextIfConvSite (skipFns : Src.NatSet) (p : Program) : Option (FunId × Label) :=
   (List.range p.funcs.size).findSome? fun fi =>
-    match p.funcs[fi]? with
+    if skipFns.contains fi then none
+    else match p.funcs[fi]? with
     | none => none
     | some F => (findIfConvDiamondSite F).map fun b => (fi, b)
 
@@ -119,70 +206,160 @@ def findNextUnrollSite (doneFns : Src.NatSet) (p : Program) :
     | none => none
     | some F => (findUnrollLoopSite F).map fun (h, U) => (fi, h, U)
 
+/-- Iterated forward jump-block coalescing on a single function `fi`, collapsing empty jump chains
+left by folded RC/tag branches. Dead stub blocks created by sole-predecessor merges are pruned
+by `runLocalAt` in `mergeJumpAt`. -/
+def mergeJumpFuncLoop : Nat → Program → FunId → Program
+  | 0, p, _ => p
+  | fuel + 1, p, fi =>
+      match p.funcs[fi]? with
+      | none => p
+      | some F =>
+          match findMergeJumpSite F with
+          | none => p
+          | some (a, b) =>
+              match mergeJumpSite p fi a b with
+              | none => p
+              | some p1 => mergeJumpFuncLoop fuel p1 fi
+
+/-- Split critical edges in function `fi` only (preserving exact clock and interface). -/
+def splitCriticalEdgesAt (p : Program) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F => { p with funcs := p.funcs.set! fi F.splitCriticalEdges }
+
+/-- Coalesce forward jump chains (and thread constant args into empty forward `.br` blocks)
+in function `fi`, split any temporary critical edges, fold newly exposed branches/bounds-checks
+via `runLocalAt`, coalesce newly sole-pred blocks, and gate on `checkFuncWf`. `O(|F|)` on all
+untouched functions. -/
+def mergeJumpAt (p : Program) (fi : FunId) : Program :=
+  let q0 := mergeJumpFuncLoop mergeJumpFuel p fi
+  if q0 == p then p
+  else
+    let q1 := if checkFuncWf q0 fi then q0 else splitCriticalEdgesAt q0 fi
+    let q2 := runLocalAt q1 fi
+    if checkFuncWf q2 fi then q2 else p
+
+/-- Coalesce forward jump chains across small functions (`≤ 256` blocks) to eliminate `jmp +0`
+hops left by branch folding and RC inlining. -/
+def mergeJumpPassLoop : Nat → Src.NatSet → Program → Program
+  | 0, _, p => p
+  | fuel + 1, doneFns, p =>
+      match findNextMergeJumpFunc doneFns p with
+      | none => p
+      | some fi => mergeJumpPassLoop fuel (doneFns.insert fi) (mergeJumpAt p fi)
+
+/-- Iterated dead-load sinking on a single function `fi`, pushing loads that are dead on one
+branch (or cascading through a branch relay) into the target block(s) that actually use them. -/
+def sinkLoadFuncLoop : Nat → Program → FunId → Program
+  | 0, p, _ => p
+  | fuel + 1, p, fi =>
+      match p.funcs[fi]? with
+      | none => p
+      | some F =>
+          match findSinkLoadSite F with
+          | none => p
+          | some (b, pos, x, w, ext, addr, t1, inSub1, t2?, inSub2) =>
+              match sinkLoadSite p fi b pos x w ext addr t1 inSub1 t2? inSub2 with
+              | none => p
+              | some p1 => sinkLoadFuncLoop fuel p1 fi
+
+/-- Sink dead loads in function `fi`, clean up newly exposed CSE/DSE via `runLocalAt`,
+and gate on `checkFuncWf`. `O(|F|)` on all untouched functions. -/
+def sinkLoadAt (p : Program) (fi : FunId) : Program :=
+  let q0 := sinkLoadFuncLoop sinkLoadFuel p fi
+  if q0 == p then p
+  else
+    let q1 := runLocalAt q0 fi
+    if checkFuncWf q1 fi then q1 else p
+
+/-- Sink dead loads across functions (`≤ 1000` blocks) to shorten hot-path live ranges and
+eliminate dead field loads before RC/tag/key branches. -/
+def sinkLoadPassLoop : Nat → Src.NatSet → Program → Program
+  | 0, _, p => p
+  | fuel + 1, doneFns, p =>
+      match findNextSinkLoadFunc doneFns p with
+      | none => p
+      | some fi => sinkLoadPassLoop fuel (doneFns.insert fi) (sinkLoadAt p fi)
+
+/-- Iterated odd-fixnum entry function versioning (at most once per function),
+cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step so scalar RC
+tag checks, dead heap/drop branches, and empty jump chains vanish before inlining and unrolling. -/
+def versionOddFuncLoop : Nat → Src.NatSet → Program → Program
+  | 0, _, p => p
+  | fuel + 1, doneFns, p =>
+      match findNextVersionOddFuncSite doneFns p with
+      | none => p
+      | some (fi, oddParams) =>
+          let (p1, ch) := acceptFuncStep p fi (versionOddFuncSite p fi oddParams)
+          if ch then versionOddFuncLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
+
 /-- Iterated bounded tail-helper inlining (e.g. entry wrapper `f0(v0): tail f1(v0, 1, 1)`),
-cleaning up the modified function with `runLocalAt` after each step. -/
+cleaning up the modified function with `runLocalAt` + `mergeJumpAt` after each step. -/
 def inlineTailLoop : Nat → Program → Program
   | 0, p => p
   | fuel + 1, p =>
       match findNextTailHelperSite p with
       | none => p
       | some (fi, blk) =>
-          let (p1, ch) := inlineTailSiteChecked p fi blk
-          if ch then inlineTailLoop fuel (runLocalAt p1 fi) else p
+          let (p1, ch) := acceptFuncStep p fi (inlineTailSite p fi blk)
+          if ch then inlineTailLoop fuel (mergeJumpAt (runLocalAt p1 fi) fi) else p
 
-/-- Iterated bounded helper-call inlining, cleaning up with `runLocalAt` after each step. -/
+/-- Iterated bounded helper-call inlining, cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
 def inlineHelpersLoop : Nat → Program → Program
   | 0, p => p
   | fuel + 1, p =>
       match findNextHelperSite p with
       | none => p
       | some (fi, blk, pos) =>
-          let (p1, ch) := inlineCallSiteChecked p fi blk pos
-          if ch then inlineHelpersLoop fuel (runLocalAt p1 fi) else p
+          let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
+          if ch then inlineHelpersLoop fuel (mergeJumpAt (runLocalAt p1 fi) fi) else p
 
 /-- Iterated odd-fixnum loop versioning (at most one loop per function),
-cleaning up with `runLocalAt` after each step. -/
+cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
 def versionOddLoop : Nat → Src.NatSet → Program → Program
   | 0, _, p => p
   | fuel + 1, doneFns, p =>
       match findNextVersionOddSite doneFns p with
       | none => p
       | some (fi, h, idxs, outers) =>
-          let (p1, ch) := versionOddLoopSiteChecked p fi h idxs outers
-          if ch then versionOddLoop fuel (doneFns.insert fi) (runLocalAt p1 fi) else p
+          let (p1, ch) := acceptFuncStep p fi (versionOddLoopSite p fi h idxs outers)
+          if ch then versionOddLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
 
-/-- Apply `ifConvDiamondSite` followed by `runLocalAt` (which prunes the newly unreachable
-diamond arm blocks and validates the cleanup via `checkProgramWithPlan`), gating on `wellFormed`. -/
+/-- Apply `ifConvDiamondSite` followed by `runLocalAt` + `mergeJumpAt` + `runCompactAt`, gating on `checkFuncWf`. -/
 def ifConvDiamondStep (p : Program) (fi : FunId) (b : Label) : Program × Bool :=
   match ifConvDiamondSite p fi b with
   | none => (p, false)
   | some q0 =>
-      let q1 := runLocalAt q0 fi
-      if !p.wellFormed || q1.wellFormed then (q1, true) else (p, false)
+      let q1 := runCompactAt (mergeJumpAt (runLocalAt q0 fi) fi) fi
+      if checkFuncWf q1 fi then (q1, true) else (p, false)
 
-/-- Iterated branchless diamond if-conversion, cleaning up with `runLocalAt` after each step. -/
-def ifConvLoop : Nat → Program → Program
-  | 0, p => p
-  | fuel + 1, p =>
-      match findNextIfConvSite p with
+/-- Iterated branchless diamond if-conversion, cleaning up with `runLocalAt` + `mergeJumpAt` after each step.
+Functions whose site fails `ifConvDiamondStep` are recorded in `skipFns` so remaining functions still convert. -/
+def ifConvLoop : Nat → Src.NatSet → Program → Program
+  | 0, _, p => p
+  | fuel + 1, skipFns, p =>
+      match findNextIfConvSite skipFns p with
       | none => p
       | some (fi, b) =>
           let (p1, ch) := ifConvDiamondStep p fi b
-          if ch then ifConvLoop fuel p1 else p
+          if ch then ifConvLoop fuel skipFns p1 else ifConvLoop fuel (skipFns.insert fi) p
 
-/-- Iterated bounded self-recursive inlining/peeling (alternating first/last call site for
-balanced 2-call peeling on `fib`), cleaning up with `runLocalAt` after each step. -/
-def inlineSelfLoop : Nat → Program → Program
-  | 0, p => p
-  | fuel + 1, p =>
-      match findNextSelfSite p (fuel % 2 == 0) with
+/-- Iterated bounded self-recursive inlining/peeling with per-function peel budgets and balanced
+arm peeling, cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
+def inlineSelfLoop : Nat → Src.NatMap Nat → Program → Program
+  | 0, _, p => p
+  | fuel + 1, counts, p =>
+      match findNextSelfSite counts p with
       | none => p
       | some (fi, blk, pos) =>
-          let (p1, ch) := inlineCallSiteChecked p fi blk pos
-          if ch then inlineSelfLoop fuel (runLocalAt p1 fi) else p
+          let (p1, ch) := acceptFuncStep p fi (inlineCallSite p fi blk pos)
+          if ch then
+            inlineSelfLoop fuel (counts.insert fi (counts.getD fi 0 + 1)) (mergeJumpAt (runLocalAt p1 fi) fi)
+          else p
 
 /-- Iterated bounded hot-loop unrolling (`1 ≤ U ≤ 4`, at most one loop per function),
-cleaning up with `runLocalAt` after each step. -/
+cleaning up with `runLocalAt` + `mergeJumpAt` after each step. -/
 def unrollLoop : Nat → Src.NatSet → Program → Program
   | 0, _, p => p
   | fuel + 1, doneFns, p =>
@@ -190,8 +367,8 @@ def unrollLoop : Nat → Src.NatSet → Program → Program
       | none => p
       | some (fi, h, U) =>
           if 1 ≤ U && U ≤ 4 then
-            let (p1, ch) := unrollLoopSiteChecked p fi h U
-            if ch then unrollLoop fuel (doneFns.insert fi) (runLocalAt p1 fi) else p
+            let (p1, ch) := acceptFuncStep p fi (unrollLoopSite p fi h U)
+            if ch then unrollLoop fuel (doneFns.insert fi) (mergeJumpAt (runLocalAt p1 fi) fi) else p
           else p
 
 /-- Clock scaling for `n` inlining steps (`k ↦ 2k + 1` iterated `n` times). -/
@@ -211,20 +388,25 @@ def runClock (k : Nat) : Nat :=
 
 /-- Full verified Lir SSA + structural optimizer (`--opt`):
 1. Local validated SSA opt (`runLocal`: GVN/CSE, algebraic/parity/rotate/LEA simp, LICM, DSE, DCE)
-2. Entry/tail helper inlining (`inlineTailLoop`)
-3. Non-recursive helper call inlining (`inlineHelpersLoop`)
-4. Multi-operand odd-fixnum loop versioning (`versionOddLoop`)
-5. Branchless diamond if-conversion (`ifConvLoop`)
-6. Bounded self-recursive peeling (`inlineSelfLoop`)
-7. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`) -/
+2. Forward jump-block coalescing (`mergeJumpPassLoop`)
+3. Odd-fixnum entry function versioning (`versionOddFuncLoop`)
+4. Entry/tail helper inlining (`inlineTailLoop`)
+5. Non-recursive helper call inlining (`inlineHelpersLoop`)
+6. Multi-operand odd-fixnum loop versioning (`versionOddLoop`)
+7. Branchless diamond if-conversion (`ifConvLoop`)
+8. Bounded self-recursive peeling (`inlineSelfLoop`)
+9. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`) -/
 def run (p : Program) : Program :=
   let p1 := runLocal p
-  let p2 := inlineTailLoop tailInlineFuel p1
+  let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1
+  let p1v := versionOddFuncLoop versionOddFuncFuel .leaf p1m
+  let p2 := inlineTailLoop tailInlineFuel p1v
   let p3 := inlineHelpersLoop helperInlineFuel p2
   let p4 := versionOddLoop versionOddFuel .leaf p3
-  let p5 := ifConvLoop ifConvFuel p4
-  let p6 := inlineSelfLoop selfInlineFuel p5
-  unrollLoop unrollFuel .leaf p6
+  let p5 := ifConvLoop ifConvFuel .leaf p4
+  let p6 := inlineSelfLoop selfInlineFuel .leaf p5
+  let p7 := unrollLoop unrollFuel .leaf p6
+  sinkLoadPassLoop sinkLoadPassFuel .leaf p7
 
 /-- Validate an externally supplied optimized `Lir.Program` certificate `cert`
 against source program `p`, requiring both semantic equivalence (`check p cert`)

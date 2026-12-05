@@ -360,7 +360,31 @@ def classifyLoopExits (F : Func) (h : Label) :
     let backSrcs := (preds[h]!).filter fun b => Lir.Func.dominates doms h b
     if backSrcs.isEmpty then none
     else
-      let nodeSet := naturalLoopNodes n preds h backSrcs
+      let nodeSet0 := naturalLoopNodes n preds h backSrcs
+      let nodes0 := (List.range n).filter nodeSet0.contains
+      let maxNode0 := nodes0.getLastD h
+      let cut0 := maxNode0 + 1
+      -- Absorb internal forward-only exit DAG blocks `t ∈ (h, cut0)` (e.g. `brOvf -> ret, fail`)
+      -- whose predecessors are all inside `nodeSet` and whose outgoing edges are strictly forward
+      -- (`t < e.target`), so their terminal leaves (`ret`/`fail`/`trap`) classify cleanly as `leafExits`.
+      let absorbOnce (ns : Src.NatSet) : Src.NatSet :=
+        (List.range cut0).foldl (init := ns) fun s t =>
+          if t ≤ h || s.contains t then s
+          else match F.blocks[t]? with
+          | none => s
+          | some blk =>
+              let ps := preds[t]!
+              if !blk.term.edges.isEmpty && !ps.isEmpty &&
+                 ps.all (fun p => s.contains p) &&
+                 blk.term.edges.all (fun e => decide (t < e.target)) then
+                s.insert t
+              else s
+      let rec absorbLoop : Nat → Src.NatSet → Src.NatSet
+        | 0, s => s
+        | fuel + 1, s =>
+            let s' := absorbOnce s
+            if s'.toList == s.toList then s else absorbLoop fuel s'
+      let nodeSet := absorbLoop 8 nodeSet0
       let nodes := (List.range n).filter nodeSet.contains
       let maxNode := nodes.getLastD h
       let cut := maxNode + 1
@@ -568,35 +592,307 @@ def versionOddLoopSiteChecked (p : Program) (fi : FunId) (h : Label)
   | none => (p, false)
   | some q => if !p.wellFormed || q.wellFormed then (q, true) else (p, false)
 
+/-! ## 3. Odd-fixnum entry function versioning (`versionOddFuncSite`) -/
+
+/-- Shift non-parameter registers `< off` to `off + x`, keeping function parameters fixed. -/
+def fastMapReg (paramSet : Src.NatSet) (off : Nat) (x : VReg) : VReg :=
+  if paramSet.contains x then x else off + x
+
+def fastMapArg (paramSet : Src.NatSet) (off : Nat) : Arg → Arg
+  | .v x => .v (fastMapReg paramSet off x)
+  | .imm w => .imm w
+
+def fastMapBase (paramSet : Src.NatSet) (off : Nat) : Base → Base
+  | .v x => .v (fastMapReg paramSet off x)
+  | .ctx => .ctx
+
+def fastMapAddr (paramSet : Src.NatSet) (off : Nat) (m : Addr) : Addr :=
+  { m with
+    base := m.base.map (fastMapBase paramSet off)
+    index := m.index.map fun (x, s) => (fastMapReg paramSet off x, s) }
+
+def fastMapRhs (paramSet : Src.NatSet) (off : Nat) : Rhs → Rhs
+  | .arg a => .arg (fastMapArg paramSet off a)
+  | .bin o w a b => .bin o w (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+  | .load w e m => .load w e (fastMapAddr paramSet off m)
+  | .addr m => .addr (fastMapAddr paramSet off m)
+  | .select cond w a b t f =>
+      .select cond w (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+        (fastMapArg paramSet off t) (fastMapArg paramSet off f)
+  | .test cond w a b =>
+      .test cond w (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+  | .bsr64 a => .bsr64 (fastMapArg paramSet off a)
+
+def fastMapLimb (paramSet : Src.NatSet) (off : Nat) : LimbOp → LimbOp
+  | .mulWide64 a b => .mulWide64 (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+  | .divWide64 hi lo d =>
+      .divWide64 (fastMapArg paramSet off hi) (fastMapArg paramSet off lo)
+        (fastMapArg paramSet off d)
+  | .addCarry64 a b cin =>
+      .addCarry64 (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+        (fastMapArg paramSet off cin)
+  | .subBorrow64 a b bin =>
+      .subBorrow64 (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+        (fastMapArg paramSet off bin)
+  | .mulAddCarry64 a b acc carry =>
+      .mulAddCarry64 (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+        (fastMapArg paramSet off acc) (fastMapArg paramSet off carry)
+
+def fastMapStmt (paramSet : Src.NatSet) (off : Nat) : Stmt → Stmt
+  | .assign x r => .assign (fastMapReg paramSet off x) (fastMapRhs paramSet off r)
+  | .limb r1 r2 op =>
+      .limb (fastMapReg paramSet off r1) (fastMapReg paramSet off r2)
+        (fastMapLimb paramSet off op)
+  | .store w m a =>
+      .store w (fastMapAddr paramSet off m) (fastMapArg paramSet off a)
+  | .call rs f as =>
+      .call (rs.map (fastMapReg paramSet off)) f (as.map (fastMapArg paramSet off))
+
+def fastMapTerm (paramSet : Src.NatSet) (off lblShift : Nat) : Term → Term
+  | .jump e =>
+      .jump { target := e.target + lblShift, args := e.args.map (fastMapArg paramSet off) }
+  | .br cond w a b t f =>
+      .br cond w (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+        { target := t.target + lblShift, args := t.args.map (fastMapArg paramSet off) }
+        { target := f.target + lblShift, args := f.args.map (fastMapArg paramSet off) }
+  | .brOvf o x a b ok ovf =>
+      .brOvf o (fastMapReg paramSet off x) (fastMapArg paramSet off a) (fastMapArg paramSet off b)
+        { target := ok.target + lblShift, args := ok.args.map (fastMapArg paramSet off) }
+        { target := ovf.target + lblShift, args := ovf.args.map (fastMapArg paramSet off) }
+  | .ret as => .ret (as.map (fastMapArg paramSet off))
+  | .tail f as => .tail f (as.map (fastMapArg paramSet off))
+  | .fail r => .fail r
+  | .trap => .trap
+
+/-- Decidable soundness check for odd-entry function versioning (`versionOddFuncSite`). -/
+def versionOddFuncOk (F : Func) (oddParams : List VReg) (off : VReg) : Bool :=
+  let M := F.blocks.size
+  let paramSet := Src.NatSet.ofList F.params
+  0 < M &&
+  !oddParams.isEmpty &&
+  (match F.blocks[0]? with | some b0 => b0.params.isEmpty | none => false) &&
+  funcRegsLt F off &&
+  oddParams.all (fun r => F.params.contains r) &&
+  F.blocks.toList.all (fun b =>
+    b.params.all (fun x => !paramSet.contains x) &&
+    b.body.toList.all (fun s => s.defs.all (fun x => !paramSet.contains x)) &&
+    b.term.defs.all (fun x => !paramSet.contains x) &&
+    b.term.edges.all (fun e => decide (0 < e.target) && decide (e.target < M)))
+
+/-- Build the odd-entry versioned function for `F`:
+- Block `0`: entry dispatch computing bitwise-AND of `oddParams` (in fresh regs `≥ 2 * off`)
+  and branching `br .tnz testReg, 1 -> M + 1 (fast), 1 (slow)`.
+- Blocks `[1 .. M]`: cold original body (`target ↦ target + 1`).
+- Blocks `[M + 1 .. 2 * M]`: cloned hot body (`fastMapReg`, `target ↦ target + M + 1`) where
+  every parameter in `oddParams` is provably odd on entry so `runLocalAt` eliminates all RC
+  scalar tag checks and dead heap/drop branches! -/
+def buildVersionedOddFuncEntry (F : Func) (oddParams : List VReg) (off : VReg) : Func :=
+  let M := F.blocks.size
+  let paramSet := Src.NatSet.ofList F.params
+  let (dispBody, testReg) := buildDispAndChain oddParams (2 * off)
+  let dispBlk : Block :=
+    { params := []
+      body := dispBody.toArray
+      term := .br .tnz .w64 (.v testReg) (.imm 1)
+        { target := M + 1, args := [] } { target := 1, args := [] }
+      cold := false }
+  let slowBlks : List Block :=
+    F.blocks.toList.map fun blk =>
+      { blk with
+        term := blk.term.setEdges (blk.term.edges.map fun e => { e with target := e.target + 1 })
+        cold := true }
+  let fastBlks : List Block :=
+    F.blocks.toList.map fun blk =>
+      { params := blk.params.map (fastMapReg paramSet off)
+        body := blk.body.map (fastMapStmt paramSet off)
+        term := fastMapTerm paramSet off (M + 1) blk.term
+        cold := blk.cold }
+  { F with blocks := (dispBlk :: slowBlks ++ fastBlks).toArray }
+
+/-- Specialize function `fi` on `oddParams` being odd at function entry. -/
+def versionOddFuncSite (p : Program) (fi : FunId) (oddParams : List VReg) : Option Program :=
+  match p.funcs[fi]? with
+  | none => none
+  | some F =>
+      let off := nextFreshVReg F
+      if versionOddFuncOk F oddParams off then
+        let F' := buildVersionedOddFuncEntry F oddParams off
+        some { p with funcs := p.funcs.set! fi F' }
+      else none
+
+/-- Checked single-site odd-entry function versioning preserving `WellFormed`. -/
+def versionOddFuncSiteChecked (p : Program) (fi : FunId) (oddParams : List VReg) : Program × Bool :=
+  match versionOddFuncSite p fi oddParams with
+  | none => (p, false)
+  | some q => if !p.wellFormed || q.wellFormed then (q, true) else (p, false)
+
 /-! ## Heuristic site pickers -/
 
-/-- Whether a loop body contains a tag test (`br .tz/.tnz _ 1`) on parameter `p` (or `p &&& _` / `_ &&& p`),
-indicating a `--bignat` scalar loop that benefits from odd-fixnum versioning! -/
-private def loopTestsTagOnParam (F : Func) (nodes : List Label) (p : VReg) : Bool :=
-  let andOfP : Src.NatSet := nodes.foldl (init := Src.NatSet.ofList [p]) fun acc b =>
-    match F.blocks[b]? with
-    | none => acc
-    | some blk =>
-        blk.body.foldl (init := acc) fun s st =>
-          match st with
-          | .assign x (.bin .and .w64 (.v a) (.v b')) =>
-              if s.contains a || s.contains b' then s.insert x else s
-          | _ => s
-  nodes.any fun b =>
+/-- Compute the set of registers whose parity flows from `p` through copies, even/constant
+shifts (`add`/`sub`/`xor`/`addr`), and block-parameter edges inside blocks `lbls`. -/
+private def parityFlowSet (F : Func) (lbls : List Label) (p : VReg) : Src.NatSet :=
+  let stepOnce (s0 : Src.NatSet) : Src.NatSet :=
+    lbls.foldl (init := s0) fun acc b =>
+      match F.blocks[b]? with
+      | none => acc
+      | some blk =>
+          let acc1 := blk.body.foldl (init := acc) fun s st =>
+            match st with
+            | .assign x (.arg (.v a)) =>
+                if s.contains a then s.insert x else s
+            | .assign x (.bin .add .w64 (.v a) (.imm _))
+            | .assign x (.bin .add .w64 (.imm _) (.v a))
+            | .assign x (.bin .sub .w64 (.v a) (.imm _))
+            | .assign x (.bin .xor .w64 (.v a) (.imm _))
+            | .assign x (.bin .xor .w64 (.imm _) (.v a)) =>
+                if s.contains a then s.insert x else s
+            | .assign x (.addr m) =>
+                match m.base, m.index with
+                | some (.v a), none => if s.contains a then s.insert x else s
+                | _, _ => s
+            | _ => s
+          let acc2 := match blk.term with
+            | .brOvf .addC x (.v a) (.imm _) _ _
+            | .brOvf .addC x (.imm _) (.v a) _ _
+            | .brOvf .subB x (.v a) (.imm _) _ _ =>
+                if acc1.contains a then acc1.insert x else acc1
+            | _ => acc1
+          blk.term.edges.foldl (init := acc2) fun s e =>
+            match F.blocks[e.target]? with
+            | none => s
+            | some tBlk =>
+                (tBlk.params.zip e.args).foldl (init := s) fun s' (tp, arg) =>
+                  match arg with
+                  | .v a => if s'.contains a then s'.insert tp else s'
+                  | .imm _ => s'
+  let rec loop : Nat → Src.NatSet → Src.NatSet
+    | 0, s => s
+    | fuel + 1, s =>
+        let s' := stepOnce s
+        if s'.toList == s.toList then s else loop fuel s'
+  loop 4 (Src.NatSet.ofList [p])
+
+/-- Whether any register in `flowSet` is used as the base of a non-RC heap load/store
+(displacement `≠ 4`), distinguishing heap-cell pointers (`List`/`Tree`) from tagged scalars (`Nat`). -/
+private def flowHasNonRcDeref (F : Func) (lbls : List Label) (flowSet : Src.NatSet) : Bool :=
+  lbls.any fun b =>
     match F.blocks[b]? with
     | none => false
     | some blk =>
-        match blk.term with
-        | .br .tz .w64 (.v r) (.imm 1) _ _ | .br .tnz .w64 (.v r) (.imm 1) _ _
-        | .br .tz .w64 (.imm 1) (.v r) _ _ | .br .tnz .w64 (.imm 1) (.v r) _ _ =>
-            andOfP.contains r
-        | _ => false
+        blk.body.any fun st =>
+          match st with
+          | .assign _ (.load _ _ m) | .store _ m _ =>
+              match m.base with
+              | some (.v r) => flowSet.contains r && m.disp != 4
+              | _ => false
+          | _ => false
+
+/-- Whether a function parameter `p` is a tagged scalar (`Nat`) tested by RC/tag checks
+(`br .tz/.tnz _ 1`), used in scalar arithmetic/ordering, and never dereferenced as a heap cell. -/
+private def funcParamNeedsOddVersion (F : Func) (p : VReg) : Bool :=
+  let allLbls := List.range F.blocks.size
+  let flowSet := parityFlowSet F allLbls p
+  if flowHasNonRcDeref F allLbls flowSet then false
+  else
+    let andOfFlow : Src.NatSet := allLbls.foldl (init := flowSet) fun acc b =>
+      match F.blocks[b]? with
+      | none => acc
+      | some blk =>
+          blk.body.foldl (init := acc) fun s st =>
+            match st with
+            | .assign x (.bin .and .w64 (.v a) (.v b')) =>
+                if s.contains a || s.contains b' then s.insert x else s
+            | _ => s
+    let hasTagTest := allLbls.any fun b =>
+      match F.blocks[b]? with
+      | none => false
+      | some blk =>
+          !blk.cold &&
+          match blk.term with
+          | .br .tz .w64 (.v r) (.imm 1) _ _ | .br .tnz .w64 (.v r) (.imm 1) _ _
+          | .br .tz .w64 (.imm 1) (.v r) _ _ | .br .tnz .w64 (.imm 1) (.v r) _ _ =>
+              andOfFlow.contains r
+          | _ => false
+    let argInFlow : Arg → Bool
+      | .v r => flowSet.contains r
+      | .imm _ => false
+    let hasScalarArith := allLbls.any fun b =>
+      match F.blocks[b]? with
+      | none => false
+      | some blk =>
+          !blk.cold &&
+          (blk.body.any (fun st =>
+            match st with
+            | .assign _ (.bin o .w64 a b') =>
+                (o == .add || o == .sub || o == .mul || o == .shr || o == .udiv || o == .urem) &&
+                (argInFlow a || argInFlow b')
+            | .assign _ (.addr m) =>
+                m.disp != 0 &&
+                match m.base with
+                | some (.v r) => flowSet.contains r
+                | _ => false
+            | _ => false) ||
+          match blk.term with
+          | .brOvf _ _ a b' _ _ => argInFlow a || argInFlow b'
+          | .br c .w64 a b' _ _ =>
+              (c == .ult || c == .ule || c == .ugt || c == .uge) &&
+              (argInFlow a || argInFlow b')
+          | _ => false)
+    let hasTaggedIdxUse := allLbls.any fun b =>
+      match F.blocks[b]? with
+      | none => false
+      | some blk =>
+          !blk.cold &&
+          blk.body.any fun st =>
+            match st with
+            | .assign _ (.bin .shr .w64 (.v r) (.imm 1))
+            | .assign _ (.bin .sub .w64 (.v r) (.imm 1)) => flowSet.contains r
+            | _ => false
+    (hasTagTest || hasTaggedIdxUse) && hasScalarArith
+
+/-- Find an eligible function `F` and its odd-scalar parameters for entry-level odd versioning. -/
+def findVersionOddFuncSite (F : Func) : Option (List VReg) :=
+  let n := F.blocks.size
+  if n ≤ 1 || n > 100 || F.params.isEmpty || F.params.length > 6 then none
+  else
+    let oddParams := (F.params.filter (funcParamNeedsOddVersion F)).eraseDups
+    if oddParams.isEmpty then none
+    else
+      let off := nextFreshVReg F
+      if versionOddFuncOk F oddParams off then some oddParams else none
+
+/-- Whether a loop body contains a tag test (`br .tz/.tnz _ 1`) on parameter `p` (or a parity-derived
+or `&&&`-combined register), and `p` is not dereferenced as a heap cell (`disp ≠ 4`). -/
+private def loopTestsTagOnParam (F : Func) (nodes : List Label) (p : VReg) : Bool :=
+  let flowSet := parityFlowSet F nodes p
+  if flowHasNonRcDeref F nodes flowSet then false
+  else
+    let andOfP : Src.NatSet := nodes.foldl (init := flowSet) fun acc b =>
+      match F.blocks[b]? with
+      | none => acc
+      | some blk =>
+          blk.body.foldl (init := acc) fun s st =>
+            match st with
+            | .assign x (.bin .and .w64 (.v a) (.v b')) =>
+                if s.contains a || s.contains b' then s.insert x else s
+            | _ => s
+    nodes.any fun b =>
+      match F.blocks[b]? with
+      | none => false
+      | some blk =>
+          !blk.cold &&
+          match blk.term with
+          | .br .tz .w64 (.v r) (.imm 1) _ _ | .br .tnz .w64 (.v r) (.imm 1) _ _
+          | .br .tz .w64 (.imm 1) (.v r) _ _ | .br .tnz .w64 (.imm 1) (.v r) _ _ =>
+              andOfP.contains r
+          | _ => false
 
 /-- Find an eligible natural loop `(h, testParamIdxs, outerTestRegs)` in `F` for odd-fixnum versioning.
-Tests ALL header parameters and function parameters involved in `--bignat` tag checks inside the loop! -/
+Tests ALL header parameters and function parameters involved in `--bignat` or RC scalar tag checks
+inside the loop! -/
 def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 80 then none
+  if n ≤ 1 || n > 180 then none
   else
     -- Prefer innermost hot loops first (including tight array/limb loops with stores)
     (List.range n).reverse.findSome? fun h =>
@@ -604,7 +900,7 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
       | none => none
       | some (nodes, leafExits, nonLeafExits) =>
           let loopStmts := nodes.foldl (fun acc b => acc + (F.blocks[b]?.map (·.body.size)).getD 0) 0
-          if nodes.length > 24 || loopStmts > 64 then none
+          if nodes.length > 48 || loopStmts > 128 then none
           else
             let off := nextFreshVReg F
             let availMap := computeLoopAvail F h nodes leafExits
@@ -627,7 +923,7 @@ def findVersionOddLoopSite (F : Func) : Option (Label × List Nat × List VReg) 
 (including tight array and BigNat limb loops containing `.store`). -/
 def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
   let n := F.blocks.size
-  if n ≤ 1 || n > 100 then none
+  if n ≤ 1 || n > 180 then none
   else
     -- Prefer innermost hot loops (descending header index)
     (List.range n).reverse.findSome? fun h =>
@@ -648,7 +944,7 @@ def findUnrollLoopSite (F : Func) : Option (Label × Nat) :=
                 else
                   let U := if nodes.length ≤ 5 && loopStmts ≤ 12 then 4 else 2
                   let extra := nonLeafExits.length + (U - 1) * (nodes.length + leafExits.length + nonLeafExits.length)
-                  if n + extra > 120 then none
+                  if n + extra > 200 then none
                   else
                     let off := nextFreshVReg F
                     let availMap := computeLoopAvail F h nodes leafExits

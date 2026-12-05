@@ -52,6 +52,7 @@ theorem step_ordinary {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)}
     {i : Instr} {rest : List Instr} (hr : fr.rest = i :: rest)
     (ho : reserved P.base.size i = false)
     (hnr : isReuseOp P.base.size i = false)
+    (hneu : isEnsureUniqOp P.base.size i = false := by rfl)
     (hna : isArrInstr i = false := by rfl) :
     step P (.run fr stk H) = Cfg.step .rc P.base (.run fr stk H) := by
   cases i with
@@ -62,9 +63,9 @@ theorem step_ordinary {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)}
       | prim op args =>
         cases op with
         | arr _ => simp [isArrInstr] at hna
-        | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
-      | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
-    | _ => simp only [step, hr, ho, hnr, Bool.false_eq_true, ↓reduceIte]
+        | _ => simp only [step, hr, ho, hnr, hneu, Bool.false_eq_true, ↓reduceIte]
+      | _ => simp only [step, hr, ho, hnr, hneu, Bool.false_eq_true, ↓reduceIte]
+    | _ => simp only [step, hr, ho, hnr, hneu, Bool.false_eq_true, ↓reduceIte]
 
 theorem step_arr_ok {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H H' : Heap}
     {x : Fir.Var} {op : Src.ArrOp} {args : List Fir.Arg} {rest : List Instr}
@@ -73,7 +74,7 @@ theorem step_arr_ok {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {
     (hargs : Own.evalArgs fr.env args = some vs)
     (he : Own.Plain.evalArr H op vs (Fir.listCtors P.base.ctors P.base.known) = .ok (v, H')) :
     step P (.run fr stk H) = .next (.run { fr with rest, env := fr.env.insert x v } stk H') false := by
-  simp only [step, hr, reserved, isReuseOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
+  simp only [step, hr, reserved, isReuseOp, isEnsureUniqOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
 
 theorem step_arr_trap {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H : Heap}
     {x : Fir.Var} {op : Src.ArrOp} {args : List Fir.Arg} {rest : List Instr}
@@ -82,7 +83,7 @@ theorem step_arr_trap {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)}
     (hargs : Own.evalArgs fr.env args = some vs)
     (he : Own.Plain.evalArr H op vs (Fir.listCtors P.base.ctors P.base.known) = .trap) :
     step P (.run fr stk H) = .trap := by
-  simp only [step, hr, reserved, isReuseOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
+  simp only [step, hr, reserved, isReuseOp, isEnsureUniqOp, Bool.false_eq_true, ↓reduceIte, hargs, he]
 
 theorem step_reset {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H H' : Heap}
     {slotReg x ctorIdx mask : Nat} {uniq : Bool} {rest : List Instr}
@@ -104,5 +105,14 @@ theorem step_reuse {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H
     step P (.run fr stk H) = .next (.run { fr with rest, env := fr.env.insert dst v } stk H') false := by
   simp only [step, hr, reserved_reuseMarker, isReuseOp_reuseMarker, Bool.false_eq_true, ↓reduceIte,
     decodeReset_reuseMarker, decodeReuse_reuseMarker, hctor, hsv, he]
+
+theorem step_ensureUnique {P : Program} {fr : Frame} {stk : List (Frame × Fir.Var)} {H H' : Heap}
+    {dst src : Nat} {rest : List Instr} {v : RVal}
+    (hr : fr.rest = ensureUniqMarker P.base.size dst src :: rest)
+    (he : Own.Plain.evalEnsureUnique fr.env H src = .ok (v, H')) :
+    step P (.run fr stk H) = .next (.run { fr with rest, env := fr.env.insert dst v } stk H') false := by
+  simp only [step, hr, reserved_ensureUniqMarker, isReuseOp_ensureUniqMarker,
+    isEnsureUniqOp_ensureUniqMarker, Bool.false_eq_true, ↓reduceIte,
+    decodeEnsureUniq_ensureUniqMarker, he]
 
 end IxCC.Cfg.Rc

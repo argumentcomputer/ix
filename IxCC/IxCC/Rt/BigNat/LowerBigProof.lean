@@ -2026,6 +2026,50 @@ theorem arrayPrimFuncBig_noNatOverflow {arrBase : FunId} {f : FunId} {fd : Cfg.F
     · simp [hrc, throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at h
 
 /-- **Every user function lowered by `functionRepBig` has ZERO `.fail .natOverflow` blocks.** -/
+private theorem appendEdgeArgToB1_noNatOverflow (extraArg : VReg) {t : Lir.Term}
+    (ht : LirBlockNoOvf { term := t }) :
+    LirBlockNoOvf { term := appendEdgeArgToB1 extraArg t } := by
+  cases t <;> exact ht
+
+theorem addTailLoopCompaction_noNatOverflow (checkId stageId commitId : FunId)
+    (isBoxed : List Bool) {F : Lir.Func} (hF : LirFuncNoOvf F) :
+    LirFuncNoOvf (addTailLoopCompaction checkId stageId commitId isBoxed F) := by
+  unfold addTailLoopCompaction
+  split
+  · exact hF
+  · dsimp only
+    split
+    · exact hF
+    · intro b hb
+      simp only [Array.toList_append, List.mem_append] at hb
+      rcases hb with ((((((hb | hb) | hb) | hb) | hb) | hb) | hb)
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+        rcases hb with rfl | rfl <;> trivial
+      · rw [Array.mem_toList_iff, Array.mem_ofFn] at hb
+        obtain ⟨i, rfl⟩ := hb
+        have hbi : LirBlockNoOvf F.blocks[i.val + 2] :=
+          hF _ (Array.mem_toList_iff.mpr (Array.getElem_mem _))
+        exact appendEdgeArgToB1_noNatOverflow _ hbi
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+        rcases hb with rfl | rfl | rfl
+        · have hb1 : LirBlockNoOvf F.blocks[1] :=
+            hF _ (Array.mem_toList_iff.mpr (Array.getElem_mem _))
+          exact appendEdgeArgToB1_noNatOverflow _ hb1
+        · trivial
+        · trivial
+      · simp only [List.mem_flatMap] at hb
+        obtain ⟨_, _, hm⟩ := hb
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+        rcases hm with rfl | rfl <;> trivial
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+        rcases hb with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> trivial
+      · simp only [List.mem_flatMap] at hb
+        obtain ⟨_, _, hm⟩ := hb
+        simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+        rcases hm with rfl | rfl | rfl <;> trivial
+      · simp only [List.mem_cons, List.not_mem_nil, or_false] at hb
+        subst hb; trivial
+
 theorem functionRepBig_noNatOverflow {T : Tables} {procs : BigNatProcs}
     {cert : Fir.Rep.Cert} {f : FunId} {fd : Cfg.Fun} {conv : Lir.Conv}
     {sc : StrCtx} {bc : BigNatLitCtx} {rc : RcCtx} {lf : Lir.Func}
@@ -2067,13 +2111,24 @@ theorem functionRepBig_noNatOverflow {T : Tables} {procs : BigNatProcs}
               resolveChunks_noNatOverflow (fun c hc =>
                 chunksRepBig_noNatOverflow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hcs c.1 (mem_of_mem_zipIdx hc)) hres
             intro lb hlb
-            rcases List.mem_append.mp hlb with hentry | hbdy
-            · split at hentry
-              · cases hentry
-              · cases hentry with
-                | head => trivial
-                | tail _ hm' => cases hm'
-            · exact hbody lb hbdy
+            dsimp only at hlb
+            split at hlb
+            · exact addTailLoopCompaction_noNatOverflow _ _ _ _
+                (fun x hx => by
+                  rcases List.mem_append.mp hx with hentry | hbdy
+                  · split at hentry
+                    · cases hentry
+                    · cases hentry with
+                      | head => trivial
+                      | tail _ hm' => cases hm'
+                  · exact hbody x hbdy) lb hlb
+            · rcases List.mem_append.mp hlb with hentry | hbdy
+              · split at hentry
+                · cases hentry
+                · cases hentry with
+                  | head => trivial
+                  | tail _ hm' => cases hm'
+              · exact hbody lb hbdy
       · simp [hrc, throw, throwThe, MonadExceptOf.throw] at hm
   by_cases hrcEn : rc.enabled = true
   · simp only [hrcEn, ↓reduceIte] at h
@@ -2333,42 +2388,113 @@ private theorem buildWrapperFunc_noNatOverflow {name : String} {params : List VR
       | tail _ hm => cases hm) hres
   · simp [hrc, throw, throwThe, MonadExceptOf.throw, Functor.map, Except.map] at h
 
+theorem emitSlowNatToNatValCompact_noNatOverflow (smallTag : Nat) (smallFieldRep : Fir.Rep)
+    (compactId? : Option FunId) (mark out sn : VReg) :
+    PreservesNoOvf (emitSlowNatToNatValCompact smallTag smallFieldRep compactId? mark out sn) := by
+  unfold emitSlowNatToNatValCompact
+  refine preserves_bind (preserves_temp _) fun _ =>
+    preserves_bind preserves_newLabel fun smallBlk =>
+    preserves_bind preserves_newLabel fun bigBlk =>
+    preserves_bind preserves_newLabel fun joinBlk =>
+    preserves_bind (preserves_close (by trivial)) fun _ =>
+    preserves_bind (preserves_openAt _ _) fun _ =>
+    preserves_bind preserves_freshReg fun f =>
+    preserves_bind (preserves_assign _ _) fun _ => ?_
+  have htail : PreservesNoOvf (do
+      openAt bigBlk
+      let lp ← freshReg
+      assign lp (.load .w64 .zero (mem sn (fieldOffset 0)))
+      match compactId? with
+      | some cid =>
+        let res ← freshReg
+        emit (.call [res] cid [.v mark, .v lp, .imm (UInt64.ofNat immortalRc)])
+        close (.jump ⟨.loc joinBlk, [.v res]⟩)
+      | none =>
+        let rc ← temp (.load .w32 .zero (mem lp 4))
+        let setRcBlk ← newLabel
+        let keepRcBlk ← newLabel
+        close (.br .eq rc (.imm 0) (loc setRcBlk) (loc keepRcBlk))
+        openAt setRcBlk
+        emit (.store .w32 (mem lp 4) (.imm 1))
+        close (.jump ⟨.loc joinBlk, [.v lp]⟩)
+        openAt keepRcBlk
+        close (.jump ⟨.loc joinBlk, [.v lp]⟩)
+      openAt joinBlk [out]) := by
+    cases compactId? <;> solve_no_ovf_step
+  dsimp only
+  split
+  · refine preserves_bind (preserves_temp _) fun _ => ?_
+    cases compactId? with
+    | none =>
+      exact preserves_bind (preserves_close (by trivial)) fun _ => htail
+    | some _ =>
+      exact preserves_bind preserves_freshReg fun _ =>
+        preserves_bind (preserves_emit _) fun _ =>
+        preserves_bind (preserves_close (by trivial)) fun _ => htail
+  · refine preserves_bind preserves_newLabel fun _ =>
+      preserves_bind preserves_newLabel fun _ =>
+      preserves_bind (preserves_close (by trivial)) fun _ =>
+      preserves_bind (preserves_openAt _ _) fun _ => ?_
+    cases compactId? with
+    | none =>
+      exact preserves_bind (preserves_close (by trivial)) fun _ =>
+        preserves_bind (preserves_openAt _ _) fun _ =>
+        preserves_bind (preserves_temp _) fun _ =>
+        preserves_bind (preserves_temp _) fun _ =>
+        preserves_bind (preserves_close (by trivial)) fun _ => htail
+    | some _ =>
+      exact preserves_bind preserves_freshReg fun _ =>
+        preserves_bind (preserves_emit _) fun _ =>
+        preserves_bind (preserves_close (by trivial)) fun _ =>
+        preserves_bind (preserves_openAt _ _) fun _ =>
+        preserves_bind (preserves_temp _) fun _ =>
+        preserves_bind (preserves_temp _) fun _ =>
+        preserves_bind preserves_freshReg fun _ =>
+        preserves_bind (preserves_emit _) fun _ =>
+        preserves_bind (preserves_close (by trivial)) fun _ => htail
+
 theorem mkBinNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
-    {callee : FunId} {conv : Lir.Conv} {lf : Lir.Func}
-    (h : mkBinNatWrapper lib name callee conv = .ok lf) : LirFuncNoOvf lf := by
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkBinNatWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
   unfold mkBinNatWrapper at h
   refine buildWrapperFunc_noNatOverflow ?_ h
   exact preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (preserves_emit _) fun _ =>
-    preserves_bind (emitSlowNatToNatVal_noNatOverflow ..) fun _ =>
+    preserves_bind (emitSlowNatToNatValCompact_noNatOverflow ..) fun _ =>
     preserves_close (by trivial)
 
 theorem mkUnNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
-    {callee : FunId} {conv : Lir.Conv} {lf : Lir.Func}
-    (h : mkUnNatWrapper lib name callee conv = .ok lf) : LirFuncNoOvf lf := by
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkUnNatWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
   unfold mkUnNatWrapper at h
   refine buildWrapperFunc_noNatOverflow ?_ h
   exact preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (preserves_emit _) fun _ =>
-    preserves_bind (emitSlowNatToNatVal_noNatOverflow ..) fun _ =>
+    preserves_bind (emitSlowNatToNatValCompact_noNatOverflow ..) fun _ =>
     preserves_close (by trivial)
 
 theorem mkOptBinNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
-    {callee : FunId} {conv : Lir.Conv} {lf : Lir.Func}
-    (h : mkOptBinNatWrapper lib name callee conv = .ok lf) : LirFuncNoOvf lf := by
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkOptBinNatWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
   unfold mkOptBinNatWrapper at h
   refine buildWrapperFunc_noNatOverflow ?_ h
   exact preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
     preserves_bind (preserves_emit _) fun _ =>
@@ -2380,23 +2506,31 @@ theorem mkOptBinNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : Strin
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind (preserves_assign _ _) fun _ =>
     preserves_bind preserves_freshReg fun _ =>
-    preserves_bind (emitSlowNatToNatVal_noNatOverflow ..) fun _ =>
+    preserves_bind (emitSlowNatToNatValCompact_noNatOverflow ..) fun _ =>
     preserves_close (by trivial)
 
 theorem mkCmpNatWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
-    {callee : FunId} {tWord fWord : Word} {conv : Lir.Conv} {lf : Lir.Func}
-    (h : mkCmpNatWrapper lib name callee tWord fWord conv = .ok lf) : LirFuncNoOvf lf := by
+    {callee : FunId} {tWord fWord : Word} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkCmpNatWrapper lib name callee tWord fWord conv compactId? = .ok lf) : LirFuncNoOvf lf := by
   unfold mkCmpNatWrapper at h
   refine buildWrapperFunc_noNatOverflow ?_ h
-  exact preserves_bind preserves_freshReg fun _ =>
+  refine preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
     preserves_bind preserves_freshReg fun _ =>
-    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
-    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
-    preserves_bind (preserves_emit _) fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
     preserves_bind (preserves_assign _ _) fun _ =>
-    preserves_close (by trivial)
+    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
+    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
+    preserves_bind (preserves_emit _) fun _ => ?_
+  cases compactId? with
+  | none =>
+    exact preserves_bind (preserves_assign _ _) fun _ => preserves_close (by trivial)
+  | some _ =>
+    exact preserves_bind preserves_freshReg fun _ =>
+      preserves_bind (preserves_emit _) fun _ =>
+      preserves_bind (preserves_assign _ _) fun _ =>
+      preserves_close (by trivial)
 
 theorem mkToDecimalWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
     {callee : FunId} {conv : Lir.Conv} {lf : Lir.Func}
@@ -2427,6 +2561,221 @@ theorem mkOfDecimalWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : Strin
     preserves_bind (emitSlowNatToNatVal_noNatOverflow ..) fun _ =>
     preserves_close (by trivial)
 
+macro "solve_fast_prim_no_ovf" : tactic =>
+  `(tactic| repeat (first
+    | (with_reducible refine preserves_bind ?_ fun _ => ?_)
+    | (with_reducible exact preserves_pure _)
+    | (with_reducible exact preserves_throw _)
+    | (with_reducible exact preserves_get)
+    | (with_reducible exact preserves_freshReg)
+    | (with_reducible exact preserves_newLabel)
+    | (with_reducible exact preserves_openAt _ _)
+    | (with_reducible exact preserves_emit _)
+    | (with_reducible exact preserves_assign _ _)
+    | (with_reducible exact preserves_temp _)
+    | (with_reducible exact preserves_bin _ _ _)
+    | (with_reducible exact preserves_untag _)
+    | ((with_reducible refine preserves_put ?_); trivial)
+    | ((with_reducible refine preserves_close ?_); trivial)
+    | ((with_reducible refine preserves_coldBlock ?_); trivial)))
+
+theorem emitBumpLimbCell1_noNatOverflow (out : VReg) (w : Lir.Arg) :
+    PreservesNoOvf (emitBumpLimbCell1 out w) := by
+  unfold emitBumpLimbCell1; solve_fast_prim_no_ovf
+
+theorem emitBumpLimbCell2_noNatOverflow (out : VReg) (lo hi : Lir.Arg) :
+    PreservesNoOvf (emitBumpLimbCell2 out lo hi) := by
+  unfold emitBumpLimbCell2; solve_fast_prim_no_ovf
+
+theorem emitBumpLimbReserve_noNatOverflow (out nLimbs : VReg) :
+    PreservesNoOvf (emitBumpLimbReserve out nLimbs) := by
+  unfold emitBumpLimbReserve; solve_fast_prim_no_ovf
+
+theorem emitCommitLimbCell_noNatOverflow (out finalSize : VReg) :
+    PreservesNoOvf (emitCommitLimbCell out finalSize) := by
+  unfold emitCommitLimbCell; solve_fast_prim_no_ovf
+
+theorem emitDemoteOrCommitRet_noNatOverflow (out finalSize : VReg) :
+    PreservesNoOvf (emitDemoteOrCommitRet out finalSize) := by
+  unfold emitDemoteOrCommitRet
+  repeat (first
+    | (with_reducible refine preserves_bind ?_ fun _ => ?_)
+    | (with_reducible exact emitCommitLimbCell_noNatOverflow ..)
+    | (with_reducible exact preserves_pure _)
+    | (with_reducible exact preserves_freshReg)
+    | (with_reducible exact preserves_newLabel)
+    | (with_reducible exact preserves_openAt _ _)
+    | (with_reducible exact preserves_emit _)
+    | (with_reducible exact preserves_assign _ _)
+    | (with_reducible exact preserves_temp _)
+    | (with_reducible exact preserves_bin _ _ _)
+    | (with_reducible exact preserves_untag _)
+    | ((with_reducible refine preserves_put ?_); trivial)
+    | ((with_reducible refine preserves_close ?_); trivial)
+    | ((with_reducible refine preserves_coldBlock ?_); trivial))
+
+theorem emitNormalizeOutLen_noNatOverflow (out initLen outLen : VReg) :
+    PreservesNoOvf (emitNormalizeOutLen out initLen outLen) := by
+  unfold emitNormalizeOutLen; solve_fast_prim_no_ovf
+
+theorem emitCopyLimbs4_noNatOverflow (dst src startIdx n : VReg) :
+    PreservesNoOvf (emitCopyLimbs4 dst src startIdx n) := by
+  unfold emitCopyLimbs4; solve_fast_prim_no_ovf
+
+theorem emitZeroLimbs4_noNatOverflow (dst n : VReg) :
+    PreservesNoOvf (emitZeroLimbs4 dst n) := by
+  unfold emitZeroLimbs4; solve_fast_prim_no_ovf
+
+theorem emitBinSlowFallback_noNatOverflow (lib : CompiledBigNatLib) (callee : FunId)
+    (compactId? : Option FunId) (a b : VReg) :
+    PreservesNoOvf (emitBinSlowFallback lib callee compactId? a b) := by
+  unfold emitBinSlowFallback
+  exact preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
+    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
+    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
+    preserves_bind (preserves_emit _) fun _ =>
+    preserves_bind (emitSlowNatToNatValCompact_noNatOverflow ..) fun _ =>
+    preserves_close (by trivial)
+
+theorem emitOptBinSlowFallback_noNatOverflow (lib : CompiledBigNatLib) (callee : FunId)
+    (compactId? : Option FunId) (a b : VReg) :
+    PreservesNoOvf (emitOptBinSlowFallback lib callee compactId? a b) := by
+  unfold emitOptBinSlowFallback
+  exact preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
+    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
+    preserves_bind (emitNatValToSlowNat_noNatOverflow ..) fun _ =>
+    preserves_bind (preserves_emit _) fun _ =>
+    preserves_bind preserves_newLabel fun _ =>
+    preserves_bind preserves_newLabel fun _ =>
+    preserves_bind (preserves_close (by trivial)) fun _ =>
+    preserves_bind (preserves_put (by trivial)) fun _ =>
+    preserves_bind (preserves_openAt _ _) fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (preserves_assign _ _) fun _ =>
+    preserves_bind preserves_freshReg fun _ =>
+    preserves_bind (emitSlowNatToNatValCompact_noNatOverflow ..) fun _ =>
+    preserves_close (by trivial)
+
+macro "solve_fast_no_ovf" : tactic =>
+  `(tactic| repeat (first
+    | (with_reducible refine preserves_bind ?_ fun _ => ?_)
+    | (with_reducible exact emitBumpLimbCell1_noNatOverflow ..)
+    | (with_reducible exact emitBumpLimbCell2_noNatOverflow ..)
+    | (with_reducible exact emitBumpLimbReserve_noNatOverflow ..)
+    | (with_reducible exact emitCommitLimbCell_noNatOverflow ..)
+    | (with_reducible exact emitDemoteOrCommitRet_noNatOverflow ..)
+    | (with_reducible exact emitNormalizeOutLen_noNatOverflow ..)
+    | (with_reducible exact emitCopyLimbs4_noNatOverflow ..)
+    | (with_reducible exact emitZeroLimbs4_noNatOverflow ..)
+    | (with_reducible exact emitBinSlowFallback_noNatOverflow ..)
+    | (with_reducible exact emitOptBinSlowFallback_noNatOverflow ..)
+    | (with_reducible exact preserves_pure _)
+    | (with_reducible exact preserves_throw _)
+    | (with_reducible exact preserves_get)
+    | (with_reducible exact preserves_freshReg)
+    | (with_reducible exact preserves_newLabel)
+    | (with_reducible exact preserves_openAt _ _)
+    | (with_reducible exact preserves_emit _)
+    | (with_reducible exact preserves_assign _ _)
+    | (with_reducible exact preserves_temp _)
+    | (with_reducible exact preserves_bin _ _ _)
+    | (with_reducible exact preserves_untag _)
+    | ((with_reducible refine preserves_put ?_); trivial)
+    | ((with_reducible refine preserves_close ?_); trivial)
+    | ((with_reducible refine preserves_coldBlock ?_); trivial)))
+
+theorem mkFastMulWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkFastMulWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastMulWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastAddWrapper_noNatOverflow {name : String} {conv : Lir.Conv} {lf : Lir.Func}
+    (h : mkFastAddWrapper name conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastAddWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastSubWrapper_noNatOverflow {name : String} {conv : Lir.Conv} {lf : Lir.Func}
+    (h : mkFastSubWrapper name conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastSubWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastCmpWrapper_noNatOverflow {name : String} {eqW ltW gtW : Word}
+    {conv : Lir.Conv} {lf : Lir.Func}
+    (h : mkFastCmpWrapper name eqW ltW gtW conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastCmpWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastDivWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkFastDivWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastDivWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastModWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkFastModWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastModWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastLandWrapper_noNatOverflow {name : String} {conv : Lir.Conv} {lf : Lir.Func}
+    (h : mkFastLandWrapper name conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastLandWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastOrXorWrapper_noNatOverflow {op : Lir.BinOp} {name : String} {conv : Lir.Conv}
+    {lf : Lir.Func} (h : mkFastOrXorWrapper op name conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastOrXorWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastShrWrapper_noNatOverflow {name : String} {conv : Lir.Conv} {lf : Lir.Func}
+    (h : mkFastShrWrapper name conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastShrWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkFastShlWrapper_noNatOverflow {lib : CompiledBigNatLib} {name : String}
+    {callee : FunId} {conv : Lir.Conv} {compactId? : Option FunId} {lf : Lir.Func}
+    (h : mkFastShlWrapper lib name callee conv compactId? = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkFastShlWrapper at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkLoopCheckLimbFunc_noNatOverflow {name : String} {conv : Lir.Conv} {lf : Lir.Func}
+    (h : mkLoopCheckLimbFunc name conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkLoopCheckLimbFunc at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkLoopStageLimbFunc_noNatOverflow {name : String} {conv : Lir.Conv} {lf : Lir.Func}
+    (h : mkLoopStageLimbFunc name conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkLoopStageLimbFunc at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
+theorem mkLoopCommitStageFunc_noNatOverflow {name : String} {conv : Lir.Conv} {lf : Lir.Func}
+    (h : mkLoopCommitStageFunc name conv = .ok lf) : LirFuncNoOvf lf := by
+  unfold mkLoopCommitStageFunc at h
+  refine buildWrapperFunc_noNatOverflow ?_ h
+  solve_fast_no_ovf
+
 theorem buildCoreWrappers_noNatOverflow {lib : CompiledBigNatLib}
     {libBase wrapBase natPowId natGcdId : FunId} {bools : Option (Word × Word)}
     {wrappers : List Lir.Func} {procs : BigNatProcs} {sp sg : FunId}
@@ -2450,27 +2799,33 @@ theorem buildCoreWrappers_noNatOverflow {lib : CompiledBigNatLib}
   obtain ⟨_, _, h⟩ := except_bind_ok h; obtain ⟨fXor, hXor, h⟩ := except_bind_ok h
   obtain ⟨_, _, h⟩ := except_bind_ok h; obtain ⟨fShl, hShl, h⟩ := except_bind_ok h
   obtain ⟨_, _, h⟩ := except_bind_ok h; obtain ⟨fShr, hShr, h⟩ := except_bind_ok h
+  obtain ⟨fLoopCheck, hLoopCheck, h⟩ := except_bind_ok h
+  obtain ⟨fLoopStage, hLoopStage, h⟩ := except_bind_ok h
+  obtain ⟨fLoopCommit, hLoopCommit, h⟩ := except_bind_ok h
   simp only [pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at h
   obtain ⟨rfl, _, _, _⟩ := h
   intro lf hmem
   simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
-  rcases hmem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
-  · exact mkBinNatWrapper_noNatOverflow hAdd
-  · exact mkBinNatWrapper_noNatOverflow hSub
+  rcases hmem with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  · exact mkFastAddWrapper_noNatOverflow hAdd
+  · exact mkFastSubWrapper_noNatOverflow hSub
   · exact mkUnNatWrapper_noNatOverflow hPred
-  · exact mkBinNatWrapper_noNatOverflow hMul
-  · exact mkBinNatWrapper_noNatOverflow hDiv
-  · exact mkBinNatWrapper_noNatOverflow hMod
+  · exact mkFastMulWrapper_noNatOverflow hMul
+  · exact mkFastDivWrapper_noNatOverflow hDiv
+  · exact mkFastModWrapper_noNatOverflow hMod
   · exact mkOptBinNatWrapper_noNatOverflow hPow
   · exact mkBinNatWrapper_noNatOverflow hGcd
-  · exact mkCmpNatWrapper_noNatOverflow hBeq
-  · exact mkCmpNatWrapper_noNatOverflow hBle
-  · exact mkCmpNatWrapper_noNatOverflow hBlt
-  · exact mkBinNatWrapper_noNatOverflow hLand
-  · exact mkBinNatWrapper_noNatOverflow hLor
-  · exact mkBinNatWrapper_noNatOverflow hXor
-  · exact mkOptBinNatWrapper_noNatOverflow hShl
-  · exact mkBinNatWrapper_noNatOverflow hShr
+  · exact mkFastCmpWrapper_noNatOverflow hBeq
+  · exact mkFastCmpWrapper_noNatOverflow hBle
+  · exact mkFastCmpWrapper_noNatOverflow hBlt
+  · exact mkFastLandWrapper_noNatOverflow hLand
+  · exact mkFastOrXorWrapper_noNatOverflow hLor
+  · exact mkFastOrXorWrapper_noNatOverflow hXor
+  · exact mkFastShlWrapper_noNatOverflow hShl
+  · exact mkFastShrWrapper_noNatOverflow hShr
+  · exact mkLoopCheckLimbFunc_noNatOverflow hLoopCheck
+  · exact mkLoopStageLimbFunc_noNatOverflow hLoopStage
+  · exact mkLoopCommitStageFunc_noNatOverflow hLoopCommit
 
 theorem buildLiteralContexts_litProcs_noNatOverflow (cfg : Config)
     (strs : List String) (nats : List Nat) (litBase : FunId) :

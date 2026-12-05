@@ -209,5 +209,39 @@ theorem At.dropSlot {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : 
     lo, slotBase, lookup, range, impl_after_dropSlot layout, rfl, env, below, loSlot,
     slotSub.erase s, scopedNames, vb, rc, joins⟩
 
+theorem At.ensureUnique {F : Fir.Program} {P : Program}
+    {fr : Frame} {ρ : Own.Env} {saved : List Own.Plain.JEntry}
+    {dst src : Fir.Var} {k : Own.Plain.Code} {slots : Src.NatMap Own.RVal}
+    (stateRel : At F P fr ρ saved (.ensureUnique dst src k) slots)
+    {stk : List (Frame × Fir.Var)} {H H' : Own.Heap} {v : Own.RVal}
+    (effect : Own.Plain.evalEnsureUnique ρ H src = .ok (v, H')) :
+    ∃ after, step P (.run fr stk H) = .next (.run after stk H') false ∧
+      At F P after (ρ.insert dst v) saved k slots := by
+  obtain ⟨fd, scope, params, acc, next, first, lo, slotBase, lookup, range, layout, cursor,
+    env, below, loSlot, slotSub, scopedNames, vb, rc, joins⟩ := stateRel
+  simp only [names, Bool.and_eq_true, decide_eq_true_eq] at scopedNames
+  simp only [varsBelow, Bool.and_eq_true, decide_eq_true_eq] at vb
+  change reuseCtorsOk F.ctors k = true at rc
+  let ins := ensureUniqMarker P.base.size dst src
+  change Impl fd.block? fr.fn scope fr.blk params (ins :: acc) next
+    (skeleton P.base.size first k F.ctors slotBase) at layout
+  change fr.rest = ins :: spine (skeleton P.base.size first k F.ctors slotBase) at cursor
+  let after : Frame := {
+    fr with
+    rest := spine (skeleton P.base.size first k F.ctors slotBase)
+    env := fr.env.insert dst v }
+  refine ⟨after, step_ensureUnique cursor (evalEnsureUnique_sub env effect), ?_⟩
+  refine ⟨fd, scope, params, ins :: acc, next, first, dst + 1, slotBase,
+    lookup, range, layout, rfl, Cfg.Proof.Sub.insert env dst v, ?_, vb.1,
+    slotSub.insert_var vb.1 v, scopedNames.2, vb.2, rc, ?_⟩
+  · intro y value hy
+    by_cases eq : y = dst
+    · subst y; exact Nat.lt_succ_self dst
+    · rw [Src.NatMap.get?_insert_ne _ _ eq] at hy
+      exact Nat.lt_of_lt_of_le (below y value hy) (by omega)
+  · apply (joins.agree ?_).mono (show lo ≤ dst + 1 by omega)
+    intro y hy
+    exact Src.NatMap.get?_insert_ne _ _ (by omega : y ≠ dst)
+
 
 end IxCC.Cfg.Rc

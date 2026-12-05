@@ -736,12 +736,24 @@ private def pfactJson? (j : Json) : Dec Lir.Opt.PFact := do
              result := ← getBool res }
   | _ => throw s!"bad PFact: {j.compress}"
 
+private def memFactJson (m : Lir.Opt.MemFact) : Json :=
+  arr [widthJson m.width, symExprJson m.addr, symExprJson m.val]
+
+private def memFactJson? (j : Json) : Dec Lir.Opt.MemFact := do
+  match ← getArr j with
+  | [w, addr, val] =>
+    return { width := ← widthJson? w
+             addr := ← symExprJson? maxDecodeDepth addr
+             val := ← symExprJson? maxDecodeDepth val }
+  | _ => throw s!"bad MemFact: {j.compress}"
+
 private def blockInvJson (inv : Lir.Opt.BlockInv) : Json :=
-  arr [
-    arr (inv.srcDef.map nat),
-    arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
-    arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
-    arr (inv.facts.map pfactJson)]
+  let base :=
+    [arr (inv.srcDef.map nat),
+     arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
+     arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
+     arr (inv.facts.map pfactJson)]
+  arr (if inv.memEq.isEmpty then base else base ++ [arr (inv.memEq.map memFactJson)])
 
 private def blockInvJson? (j : Json) : Dec Lir.Opt.BlockInv := do
   match ← getArr j with
@@ -749,7 +761,14 @@ private def blockInvJson? (j : Json) : Dec Lir.Opt.BlockInv := do
     return { srcDef := ← nats sd
              tgtOf := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) to_
              srcEq := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) se
-             facts := ← listOf pfactJson? fs }
+             facts := ← listOf pfactJson? fs
+             memEq := [] }
+  | [sd, to_, se, fs, me] =>
+    return { srcDef := ← nats sd
+             tgtOf := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) to_
+             srcEq := ← listOf (pair getNat (symExprJson? maxDecodeDepth)) se
+             facts := ← listOf pfactJson? fs
+             memEq := ← listOf memFactJson? me }
   | _ => throw s!"bad BlockInv: {j.compress}"
 
 private def blockPlanJson (bp : Lir.Opt.BlockPlan) : Json :=
@@ -1062,11 +1081,17 @@ def produceWith (cfg : Config) (lib : Rt.BigNat.CompiledBigNatLib) (inp : Rechec
   let checked := ps.checked
   let (lam0, _, info0) ← (Lam.Erase.Array.eraseWithArrays src checked .fixed [] none).mapError Err.ofErase
   let budgets0 := Recheck.withAssertedNoInline inp.kernel.rd src cfg.budgets
-  let (trace0, _, fir0, rep0) ← Recheck.produceArrayFir src lam0 info0 budgets0 Fir.lowerArr
+  let hasAnyArrInfo := !info0.ops.isEmpty || info0.arrayMkKey.isSome || info0.byteArrayMkKey.isSome
+  let arrRes ←
+    if hasAnyArrInfo then do
+      let (trace0, _, fir0, rep0) ← Recheck.produceArrayFir src lam0 info0 budgets0 Fir.lowerArr
+      pure (if rep0.hasArrays then some (trace0, fir0, rep0) else none)
+    else
+      pure none
   let (trace, fir, rep) ←
-    if rep0.hasArrays then
-      pure (trace0, fir0, rep0)
-    else do
+    match arrRes with
+    | some r => pure r
+    | none => do
       let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
       let trace ← Recheck.produceAnf budgets0 lam
       let (anf, _) ← Recheck.produceClosures src trace

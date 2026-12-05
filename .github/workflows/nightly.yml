@@ -2,8 +2,9 @@ name: Nightly Sweeps
 
 on:
   schedule:
-    # 06:00 UTC daily on main: runs the heavy full adversarial sweeps and
-    # unfiltered Nix check demoted from the PR critical path.
+    # 06:00 UTC daily on main: runs the heavy full adversarial sweeps, the
+    # unfiltered Nix check and the CUDA build of `ix`, all demoted from the PR
+    # critical path.
     - cron: "0 6 * * *"
   workflow_dispatch:
 
@@ -18,6 +19,7 @@ jobs:
   nightly-sweeps:
     name: Nightly full IxVM & BLAKE3 sweeps
     runs-on: runs-on=${{ github.run_id }}-nightly-sweeps-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-formal-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -79,6 +81,7 @@ jobs:
     env:
       RUSTFLAGS: -Ctarget-cpu=x86-64-v4 -Ctarget-feature=+avx512vbmi2,+gfni
     runs-on: runs-on=${{ github.run_id }}-nightly-nix-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=150gb/sticky=nix-x86-64-v4:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,3 +104,74 @@ jobs:
       - uses: $/.github/actions/authenticate-github-fetches
       - name: Run full sandboxed Nix flake check
         run: nix flake check --print-build-logs --accept-flake-config
+
+  # The pull-request CUDA job links only `ffi-tests`; this is where the `ix`
+  # executable itself is built for CUDA. No GPU is involved: it checks that
+  # the CUDA sources compile and that `ix` links against them.
+  nightly-cuda:
+    name: Nightly CUDA build of ix
+    runs-on: runs-on=${{ github.run_id }}-nightly-cuda-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/extras=s3-cache
+    timeout-minutes: 60
+    container:
+      image: nvidia/cuda:13.3.1-devel-ubuntu26.04
+    env:
+      MULTI_STARK_CUDA_ARCHS: "80"
+    steps:
+      - uses: runs-on/action@13fbb6a39310a0dac9ab4716da2c4e74a3326dfc # v2.7.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain bootstrap dependencies
+        run: |
+          apt-get update
+          apt-get install --yes --no-install-recommends \
+            build-essential ca-certificates curl git libclang-dev sudo
+      - uses: $/.github/actions/setup-rust-toolchain
+        with:
+          codegen: portable
+          cache-key: cuda-13.3.1-ubuntu26
+      # Aiur, IxVM and MultiStark are path packages with their own build
+      # directories, so all four are cached. The key carries the toolchain,
+      # which invalidates every olean, but not the manifest: after a
+      # dependency bump Lake rebuilds from the previous night's products.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: lake-cache
+        with:
+          path: |
+            .lake
+            Aiur/.lake
+            IxVM/.lake
+            MultiStark/.lake
+          key: lake-cuda-nightly-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain') }}-${{ github.sha }}
+          restore-keys: lake-cuda-nightly-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain') }}-
+      # `ix` imports the Mathlib-backed Aiur proofs, so fetch Mathlib's
+      # oleans rather than elaborating it.
+      - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
+        with:
+          auto-config: false
+          use-github-cache: false
+          use-mathlib-cache: true
+      - name: Compile CUDA Rust targets
+        run: cargo check --release --locked --workspace --all-targets --features ix-ffi/parallel,ix-ffi/cuda,ix-proof-compression/cuda,ixvm/cuda,stark-verifier/cuda,ix-prover/cuda,stark-shrinker/cuda
+      - name: Link separate Aiur CUDA hosts
+        run: cargo build --release --locked -p ixvm -p stark-verifier -p ix-prover --features parallel,cuda --bin ixvm-proof --bin stark-verifier --bin ix-prover
+      - name: Build ix for CUDA
+        run: IX_CUDA=1 lake build ix
+      # Saved before the next build so the cache holds the products of the
+      # IX_CUDA configuration, which the step above then finds up to date, and
+      # so a failure in the trace writers cannot keep the cache from updating.
+      - name: Save Lean cache
+        if: steps.lake-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .lake
+            Aiur/.lake
+            IxVM/.lake
+            MultiStark/.lake
+          key: lake-cuda-nightly-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain') }}-${{ github.sha }}
+      # IX_FORMAL_COMPILED_TRACE=1 adds the `formal-compiled-trace` feature,
+      # the only configuration that compiles the CUDA trace writers
+      # `formal-codegen --cuda` generates.
+      - name: Build ix with the compiled CUDA trace writers
+        run: IX_FORMAL_COMPILED_TRACE=1 lake build ix

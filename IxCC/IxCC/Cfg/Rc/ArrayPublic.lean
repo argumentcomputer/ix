@@ -23,11 +23,12 @@ def Layout.arrClobbers (l : Layout) (base : Xv.Xl.Env) (fn : Lir.FunId) : List X
   if fn == b + 0 then [.rax, .rcx, .rdx, .rsi, .rdi]           -- arrClassFor (leaf, bsr + shl cl)
   else if fn == b + 1 then [.rax, .rcx, .rdx, .rsi]            -- arrClassWords (leaf, shl cl)
   else if fn == b + 5 then [.rax]                              -- Ops.size (1-load leaf)
-  else if fn == b + 6 then [.rax, .rcx, .rdx]                  -- Ops.get (bounds-checked load leaf)
+  else if fn == b + 6 then [.rax, .rcx, .rdx]                  -- Ops.get .boxed (bounds-checked load leaf)
   else if fn == b + 13 then [.rax, .rcx, .rdx]                 -- Ops.allocCell (leaf allocator)
+  else if fn == b + 29 then [.rax, .rcx, .rdx]                 -- Ops.get .w8 (bounds-checked load leaf)
+  else if fn == b + 39 then [.rax, .rcx, .rdx]                 -- Ops.get .w32 (bounds-checked load leaf)
   else if fn == ArrayNative.arrOpWrapperId l 0 then [.rax]     -- wrapEmpty
   else if fn == ArrayNative.arrOpWrapperId l 2 then [.rax, .rcx, .r11] -- wrapSize
-  else if fn == ArrayNative.arrOpWrapperId l 3 then [.rax, .rcx, .rdx, .rsi, .r11] -- wrapGet
   else l.clobbers base fn
 
 /-- Clobber environment for the certified RC array route. -/

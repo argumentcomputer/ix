@@ -67,15 +67,37 @@ def countArmUses (x : Var) (alts : List Alt) (dflt : Option Code) : Nat :=
 def numArms (alts : List Alt) (dflt : Option Code) : Nat :=
   alts.length + if dflt.isSome then 1 else 0
 
+/-- Whether `r` is a pure non-call, non-array RHS that a constructor binding can sink past. -/
+def isPureSinkable : Rhs → Bool
+  | .arg _ => true
+  | .proj _ _ _ => true
+  | .ctor c _ => c.arity == 0
+  | .prim op _ => !op.isArr
+  | .call _ _ => false
+
+/-- Whether sinking `x := ctor c args` through zero or more pure bindings reaches a multi-arm
+`case` where `x` is free in exactly one arm. -/
+def canSinkToCase (x : Var) (args : List Arg) : Code → Bool
+  | .case s alts dflt =>
+    s != x && numArms alts dflt ≥ 2 && countArmUses x alts dflt == 1
+  | .bind y r k =>
+    isPureSinkable r && y != x && !rhsHas x r && !argsHas y args && canSinkToCase x args k
+  | _ => false
+
 mutual
-/-- Sink `.bind x (.ctor c args)` into the unique arm of a multi-arm `case`
-where `x` occurs free, recursing into nested `case`s inside that arm. -/
+/-- Sink `.bind x (.ctor c args)` through pure non-dependent bindings and into the unique arm
+of a multi-arm `case` where `x` occurs free, recursing into nested `case`s inside that arm. -/
 def sinkBind (x : Var) (c : CtorInfo) (args : List Arg) : Code → Code
   | .case s alts dflt =>
     if s != x && numArms alts dflt ≥ 2 && countArmUses x alts dflt == 1 then
       .case s (sinkBindAlts x c args alts) (sinkBindOpt x c args dflt)
     else
       .bind x (.ctor c args) (.case s alts dflt)
+  | .bind y r k =>
+    if isPureSinkable r && y != x && !rhsHas x r && !argsHas y args && canSinkToCase x args k then
+      .bind y r (sinkBind x c args k)
+    else
+      .bind x (.ctor c args) (.bind y r k)
   | k => .bind x (.ctor c args) k
 
 def sinkBindAlts (x : Var) (c : CtorInfo) (args : List Arg) : List Alt → List Alt

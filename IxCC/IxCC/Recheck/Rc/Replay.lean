@@ -1,5 +1,6 @@
 import IxCC.Own.Plain.Certificate
 import IxCC.Own.Plain.Sink
+import IxCC.Own.Plain.FirOpt
 import IxCC.Cfg.Rc.Public
 import IxCC.Cfg.Rc.ArrayPublic
 import IxCC.Cfg.Rc.Scoped
@@ -76,7 +77,7 @@ def runFront (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Front := d
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
   let anf ← Recheck.anfOf c.base src lam
   let rawFir ← (Fir.lower anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |
@@ -129,8 +130,10 @@ def run (cfg : Config) (P : Src.Program) (c : Cert) : Except Err Artifact := do
 Extends the plain-RC replay with array-aware dispatch (`Cfg.Rc.Public.lowerUnified`):
 * Array-free programs execute the exact unchanged `Cfg.Rc.Public.lower` + `Layout.env` path
   (100% byte-identical);
-* Array-using programs lower through `Cfg.Rc.ArrayPublic.lower` (tagged registers, unified
-  `Gen.decArr`, boxed array runtime procedures, and full caller-saved clobbers `cfg.env`). -/
+* Array-using programs lower through `Cfg.Rc.ArrayPublic.lower` (verified static `ElemKind` +
+  width-parametric raw scalar registers via `Cfg.Rc.ArrayNative.verifiedArrLayout` and
+  `Rt.LowerRaw`, unified `Gen.decArr`, static boxed/packed array runtime procedures, and tight
+  per-procedure clobbers `layout.arrEnv`). -/
 
 /-- Certificate for direct FIR-level certified RC compilation (including array primitives). -/
 structure ArrFirCert where
@@ -218,7 +221,7 @@ def runFrontUnified (cfg : Config) (P : Src.Program) (c : Cert)
   let (lam, _) ← (Lam.erase src checked).mapError Err.ofErase
   let anf ← Recheck.anfOf c.base src lam
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   let own ← (Own.Plain.Certificate.admit fir c.own).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
   let some candidate₀ := Cfg.Rc.generate fir own.bodies |

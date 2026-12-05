@@ -33,12 +33,12 @@ theorem argument_result (admission : CodeAdmission F bodies P config pairs funct
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.bind x (.arg arg) k)
       borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.arg arg) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   rw [Fir.eval_bind_arg]
   rcases Own.Plain.fir_rhs_pure F sourceEnv (.arg arg) with stuck | ⟨logical, evaluation⟩
   · rw [stuck]; trivial
@@ -71,7 +71,7 @@ theorem argument_result (admission : CodeAdmission F bodies P config pairs funct
           external (live ++ [x]) Γ' Δ (sourceEnv.insert x logical) (ownedEnv.insert x value) owned'
           lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
           {source with rest := tail, env := source.env.insert x value} after
-          borrows uniqs retUniq priv rslots slotVals :=
+          borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
         ⟨state, typed, continuation value, frame, bodyScope, running, fused⟩
       have refsAll : Own.Plain.SameRefs (owned' ++ slotVals) (roots ++ slotVals) :=
         Own.Plain.SameRefs.append refs (Own.Plain.SameRefs.refl slotVals)
@@ -82,7 +82,7 @@ theorem argument_result (admission : CodeAdmission F bodies P config pairs funct
       exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
         (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
         (HeapHistory.refl _ _) (by omega)
-        (next H addresses external retUniq priv rslots slotVals (live ++ [x]) Γ' Δ
+        (next H addresses external retUniq priv rslots slotVals jUniqs (live ++ [x]) Γ' Δ
           (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex ownedJoins
           sourceFunction function {source with rest := tail, env := source.env.insert x value}
           after memory context base bump limit regionBytes slots lists callers sourceLookup
@@ -97,12 +97,12 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.bind x (.prim op args) k)
       borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.prim op args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   rw [Fir.eval_bind_prim]
   have scope : x ∉ live ∧ Own.Plain.rhsIn (Own.Plain.signatures F) live (.prim op args) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (live ++ [x])
@@ -139,7 +139,9 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
         exact ⟨v, hv, argsImmediate v (Own.Plain.evalArgs_mem arguments hy hv)⟩)
     have refsAll : Own.Plain.SameRefs (roots ++ slotVals) (owned' ++ slotVals) :=
       Own.Plain.SameRefs.append refs (Own.Plain.SameRefs.refl slotVals)
-    have state := pre'.bindImmUniq fresh den immediate (refsAll.balance before.owned.counts)
+    have immediate' : Own.Plain.ImmUniq F.ctors value (!Own.Plain.mapHasEnsureUnique bodies) :=
+      ⟨immediate.1, by cases value with | ctor0 _ => exact fun _ => immediate.2 rfl | _ => trivial⟩
+    have state := pre'.bindImmUniq fresh den immediate' (refsAll.balance before.owned.counts)
     have lexicalEffect : Own.evalRhs .rc ({ctors := F.ctors, known := F.known} : Own.Tables)
         ownedEnv H (.fir (.prim op args)) = .ok (value, H) := by
       simp [Own.evalRhs, arguments, result, Sem.Result.map]
@@ -161,7 +163,7 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
           (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex sourceJoins ownedJoins k
           (funcFirst bodies source.fn sourceFunction) function
           {source with rest := tail, env := source.env.insert x value}
-          after borrows uniqs retUniq priv rslots slotVals :=
+          after borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
         ⟨state, typed, continuation value, frame, bodyScope, running, fused⟩
       have heap' : HeapState P pairs H addresses memory external (owned' ++ slotVals)
           context base bump limit regionBytes slots lists :=
@@ -170,7 +172,7 @@ theorem primitive_result (admission : CodeAdmission F bodies P config pairs func
       exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
         (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
         (HeapHistory.refl _ _) (by omega)
-        (next H addresses external retUniq priv rslots slotVals (live ++ [x])
+        (next H addresses external retUniq priv rslots slotVals jUniqs (live ++ [x])
           ((Ctx.immArgs Γ (Own.Plain.primImmArgs op args.length) args).setImmUniq x) Δ
           (sourceEnv.insert x logical) (ownedEnv.insert x value) owned' lex ownedJoins
           sourceFunction function {source with rest := tail, env := source.env.insert x value}

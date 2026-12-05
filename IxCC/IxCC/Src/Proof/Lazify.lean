@@ -1698,6 +1698,22 @@ theorem arrayForceSlots_modeLazifies {op : ArrayOp} {args args' : List Slot}
           | nil => simp [Program.arrayForceSlots] at h
         | nil => simp [Program.arrayForceSlots] at h
       | nil => simp [Program.arrayForceSlots] at h
+    | getInternal =>
+      cases hrest with
+      | cons ha h2 =>
+        cases h2 with
+        | cons hi h3 =>
+          cases h3 with
+          | cons _ h4 =>
+            cases h4 with
+            | nil =>
+              simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact ⟨_, _, rfl, h1, .cons ha (.cons hi .nil)⟩
+            | cons _ _ => simp [Program.arrayForceSlots] at h
+          | nil => simp [Program.arrayForceSlots] at h
+        | nil => simp [Program.arrayForceSlots] at h
+      | nil => simp [Program.arrayForceSlots] at h
     | _ =>
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
@@ -1713,6 +1729,25 @@ theorem arrayValue_modeLazifies (hPQ : Program.ModeLazifies p q) {op : ArrayOp} 
   · simp only [ite_pos_eq hls] at ha; cases ha
   · simp only [ite_neg_eq hls] at ha ⊢
     cases op with
+    | mk =>
+      cases hvs with
+      | @cons v1 v1' _ _ h1 hnil =>
+        cases hnil with
+        | nil =>
+          cases hl : p.asList? v1 with
+          | none => simp [hl] at ha
+          | some xs =>
+            simp only [hl] at ha
+            cases hmk : p.mkArray? sα xs with
+            | none => simp [hmk, IxCC.Sem.Result.ofOption] at ha
+            | some w =>
+              simp only [hmk, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.ok.injEq] at ha
+              subst ha
+              obtain ⟨xs', hxs', hxsSim⟩ := asList?_modeLazifies hPQ h1 hl
+              obtain ⟨w', hw', hww'⟩ := mkArray?_modeLazifies hPQ hsα hxsSim hmk
+              exact ⟨w', by simp [hxs', hw', IxCC.Sem.Result.ofOption], hww'⟩
+        | cons _ _ => simp at ha
+      | nil => simp at ha
     | emptyWithCapacity =>
       cases hvs with
       | cons h1 hnil =>
@@ -1867,7 +1902,32 @@ theorem arrayValue_modeLazifies (hPQ : Program.ModeLazifies p q) {op : ArrayOp} 
           | nil => simp at ha
         | nil => simp at ha
       | nil => simp at ha
-    | getInternal | extract | copySlice | swap =>
+    | getInternal =>
+      cases hvs with
+      | @cons v1 v1' _ _ h1 h2 =>
+        cases h2 with
+        | cons hidx hnil =>
+          cases hnil with
+          | nil =>
+            cases hidx with
+            | lit i =>
+              cases has : p.asArray? v1 with
+              | none => simp [has] at ha
+              | some xs =>
+                simp only [has] at ha
+                cases hx : xs[i]? with
+                | none => simp [hx] at ha
+                | some x =>
+                  simp only [hx, IxCC.Sem.Result.ok.injEq] at ha
+                  subst ha
+                  obtain ⟨xs', hxs', hxsSim⟩ := asArray?_modeLazifies hPQ h1 has
+                  obtain ⟨x', hx', hxx'⟩ := hxsSim.getElem?_some hx
+                  exact ⟨x', by simp [hxs', hx'], hxx'⟩
+            | _ => simp at ha
+          | cons _ _ => simp at ha
+        | nil => simp at ha
+      | nil => simp at ha
+    | extract | copySlice | swap =>
       simp at ha
 
 theorem limbForceSlots_modeLazifies {op : LimbOp} {args args' : List Slot}
@@ -2928,7 +2988,7 @@ private theorem arrayValue_ne_resource (p : Program) (op : ArrayOp) (ls : Levels
   · simp
   · split <;> first
       | exact result_ofOption_ne_resource _ fl
-      | (split <;> first | exact result_ofOption_ne_resource _ fl | simp)
+      | (split <;> first | exact result_ofOption_ne_resource _ fl | (split <;> simp) | simp)
       | simp
 
 private theorem limbValue_ne_resource (p : Program) (op : LimbOp) (vs : List Value)

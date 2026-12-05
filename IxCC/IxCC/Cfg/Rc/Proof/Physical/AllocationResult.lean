@@ -79,12 +79,12 @@ theorem allocation_result (admission : CodeAdmission F bodies P config pairs fun
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.bind x (.ctor ctor args) k)
       borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] at scopeFacts
   obtain ⟨freshBool, rhsScope, bodyScope⟩ := scopeFacts
@@ -205,7 +205,7 @@ theorem allocation_result (admission : CodeAdmission F bodies P config pairs fun
     have hfreshSplit : refsIn H.size fields + refsIn H.size owned₁ + refsIn H.size slotVals = 0 := by
       rw [refsIn_append, refs H.size, refsIn_append] at hfreshOwned; omega
     have hvU : Own.Plain.UniqVal F.ctors allocated.2 external ((allocated.1 :: owned₁) ++ slotVals)
-        allocated.1 := by
+        allocated.1 (!Own.Plain.mapHasEnsureUnique bodies) := by
       show ∃ b', allocated.2.cell? H.size = some (.live 1 .dyn b') ∧
         external H.size = 0 ∧
         edgeCount allocated.2 H.size = 0 ∧
@@ -228,7 +228,7 @@ theorem allocation_result (admission : CodeAdmission F bodies P config pairs fun
         (funcFirst bodies source.fn sourceFunction) function
         {source with rest := tail, env := source.env.insert x allocated.1}
         {target with pos := target.pos+1, env := target.env.insert x address, dsts := []}
-        borrows uniqs retUniq priv rslots slotVals :=
+        borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
       ⟨state, typed, actualLayout, frame, bodyScope, rfl, fused⟩
     have fieldBounds := before.frame.bounded.args args frameArgs
     have bodyOk : BodyOk H.size {ctor, fields} := by
@@ -248,7 +248,7 @@ theorem allocation_result (admission : CodeAdmission F bodies P config pairs fun
     exact ResultAt.prefix trace hreach (hprivLoc.mono (fun _ h => Or.inl h)) history
       (by omega)
       (next allocated.2 (placeFresh addresses H.size address) external retUniq priv rslots slotVals
-        (live ++ [x]) (Γ₁.addUniqOwn x) Δ
+        jUniqs (live ++ [x]) (Γ₁.addUniqOwn x) Δ
         (sourceEnv.insert x (.ctor ctor logical)) (ownedEnv.insert x allocated.1)
         (allocated.1 :: owned₁) lex ownedJoins sourceFunction function
         {source with rest := tail, env := source.env.insert x allocated.1}

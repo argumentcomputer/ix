@@ -413,11 +413,22 @@ def pfact? (j : Json) : Dec Lir.Opt.PFact := do
              result := ← getBool res }
   | _ => throw s!"bad Lir.Opt.PFact {j.compress}"
 
+def memFactJson (m : Lir.Opt.MemFact) : Json :=
+  arr [widthJson m.width, symExprJson m.addr, symExprJson m.val]
+
+def memFact? (j : Json) : Dec Lir.Opt.MemFact := do
+  match ← getArr j with
+  | [w, addr, val] =>
+    return { width := ← width? w, addr := ← symExpr? addr, val := ← symExpr? val }
+  | _ => throw s!"bad Lir.Opt.MemFact {j.compress}"
+
 def blockInvJson (inv : Lir.Opt.BlockInv) : Json :=
-  arr [arr (inv.srcDef.map nat),
-       arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
-       arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
-       arr (inv.facts.map pfactJson)]
+  let base :=
+    [arr (inv.srcDef.map nat),
+     arr (inv.tgtOf.map fun (y, e) => arr [nat y, symExprJson e]),
+     arr (inv.srcEq.map fun (x, e) => arr [nat x, symExprJson e]),
+     arr (inv.facts.map pfactJson)]
+  arr (if inv.memEq.isEmpty then base else base ++ [arr (inv.memEq.map memFactJson)])
 
 def blockInv? (j : Json) : Dec Lir.Opt.BlockInv := do
   match ← getArr j with
@@ -425,7 +436,14 @@ def blockInv? (j : Json) : Dec Lir.Opt.BlockInv := do
     return { srcDef := ← nats srcDef
              tgtOf := ← listOf (pair getNat symExpr?) tgtOf
              srcEq := ← listOf (pair getNat symExpr?) srcEq
-             facts := ← listOf pfact? facts }
+             facts := ← listOf pfact? facts
+             memEq := [] }
+  | [srcDef, tgtOf, srcEq, facts, memEq] =>
+    return { srcDef := ← nats srcDef
+             tgtOf := ← listOf (pair getNat symExpr?) tgtOf
+             srcEq := ← listOf (pair getNat symExpr?) srcEq
+             facts := ← listOf pfact? facts
+             memEq := ← listOf memFact? memEq }
   | _ => throw s!"bad Lir.Opt.BlockInv {j.compress}"
 
 def blockPlanJson (bp : Lir.Opt.BlockPlan) : Json :=
@@ -440,10 +458,19 @@ def blockPlan? (j : Json) : Dec Lir.Opt.BlockPlan := do
   | _ => throw s!"bad Lir.Opt.BlockPlan {j.compress}"
 
 def funcPlanJson (fp : Lir.Opt.FuncPlan) : Json :=
-  arr (fp.blocks.toList.map (optJson blockPlanJson))
+  let blocksJ := arr (fp.blocks.toList.map (optJson blockPlanJson))
+  if fp.extra.isEmpty then blocksJ
+  else
+    let extraJ := arr (fp.extra.map fun (lbl, bp) => arr [nat lbl, blockPlanJson bp])
+    arr [str "v2", blocksJ, extraJ]
 
 def funcPlan? (j : Json) : Dec Lir.Opt.FuncPlan := do
-  return { blocks := (← listOf (opt? blockPlan?) j).toArray }
+  match ← getArr j with
+  | [.str "v2", blocksJ, extraJ] =>
+    return { blocks := (← listOf (opt? blockPlan?) blocksJ).toArray
+             extra := ← listOf (pair getNat blockPlan?) extraJ }
+  | _ =>
+    return { blocks := (← listOf (opt? blockPlan?) j).toArray }
 
 def progPlanJson (pp : Lir.Opt.ProgPlan) : Json :=
   arr (pp.funcs.toList.map (optJson funcPlanJson))
@@ -885,11 +912,10 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan
             message := "own.cert.check: ownership proposal or source domain refused" }
   let enriched := Own.Plain.enrichFirContracts front.src front.fir
   if front.fir.hasArrPrim then
-    let bodies := RcReplay.ArrLive.placeArrMap front.fir
-    let arrOwn : Own.Plain.Program := { source := enriched, bodies }
+    let (bodies, borrows, uniqs, ownJson) := RcReplay.ArrLive.proposeArrOwn front.fir
+    let arrOwn : Own.Plain.Program := { source := enriched, bodies, borrows, uniqs }
     (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bodies).mapError fun message =>
       { stage := .cert, code := "own.plain", message }
-    let ownJson := Own.Plain.Certificate.encode bodies
     unless RcReplay.ownJsonFitsLimits ownJson do
       throw { stage := .cert, code := "cert.parse",
               message := "array ownership exceeds certificate text/depth limits" }
@@ -938,7 +964,13 @@ def finishPlainRcOptCert (cfg : Config) (front : RcReplay.ProducedFir) (withPlan
         let canonicalOwn : Own.Plain.Program :=
           { source := enriched
             bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-        finishPlainRcOptWith cfg front canonicalOwn none withPlan
+        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
+          { stage := .cert, code := "own.plain", message }
+        let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
+        unless RcReplay.ownJsonFitsLimits ownJson do
+          throw { stage := .cert, code := "cert.parse",
+                  message := "canonical ownership exceeds certificate text/depth limits" }
+        finishPlainRcOptWith cfg front canonicalOwn (some ownJson) withPlan
 
 /-- Untrusted producer for plain-RC certified `--opt` replay, returning the read-back
 certificate text, front-end witness, and allocation outcomes. -/
@@ -1006,6 +1038,14 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) 
         }
         afterCalls := [{ srcDef := [7], tgtOf := [(7, .reg 7)] }]
       }, none]
+      extra := [(1, {
+        target := 2
+        entryInv := {
+          srcDef := [0]
+          tgtOf := [(0, .reg 0)]
+          facts := [{ cond := .ult, width := .w64, lhs := .reg 0, rhs := .imm 16, result := true }]
+        }
+      })]
     }]
   }
   let cert : OptReplayCert := { base := {}, optLir := p, optPlan := some plan }
@@ -1015,5 +1055,9 @@ def compileOptRc (cfg : Config) (inp : Recheck.Input) (withPlan : Bool := true) 
 
 #guard (OptJson.word? (CertJson.nat (2 ^ 64))).isOk == false
 #guard (OptJson.word? (CertJson.nat (2 ^ 64 - 1))).toOption == some (UInt64.ofNat (2 ^ 64 - 1))
+#guard
+  let fpEmpty : Lir.Opt.FuncPlan := { blocks := #[none] }
+  let j := OptJson.funcPlanJson fpEmpty
+  j == CertJson.arr [Lean.Json.null] && (OptJson.funcPlan? j).toOption == some fpEmpty
 
 end IxCC.Recheck.OptReplay

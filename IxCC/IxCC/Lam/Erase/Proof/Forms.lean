@@ -86,6 +86,10 @@ theorem vr_quot_inv {c : CId} {ls : Levels} {ps : List Src.Slot} {a : Src.Value}
   | quot _ ha => exact ha
   | unboxed hd => rw [hq] at hd; cases hd
   | con hd => rw [hq] at hd; cases hd
+  | arr _ hp hmk =>
+    rw [hp.hMk] at hmk; cases hmk
+    obtain ⟨_, _, _, hd⟩ := hp.dMk
+    rw [hq] at hd; cases hd
 
 /-- `Quot.mk α r a`: its element. -/
 theorem quotMk_form {m : Nat} {c : CId} {lv : Nat} {ty : Src.Term}
@@ -233,7 +237,11 @@ theorem vr_bool {c : CId} (hc : S.I.known.boolFalse = some c ∨ S.I.known.boolT
     exact (wf.decOther (d := c) hdd (match hc with | .inl h => .inl h | .inr h => .inr (.inl h))
       hdecl hd).symm
   rw [← hk]
-  exact VR.con hd rfl hu .nil
+  refine VR.con hd rfl hu (fun ha hmk => ?_) .nil
+  have hp := S.arrayPins ha
+  rcases hc with h | h
+  · exact hp.neBfMk (by change S.I.known.boolFalse = some (S.I.known.arrayMk.getD 0); rw [h, hmk]; rfl)
+  · exact hp.neBtMk (by change S.I.known.boolTrue = some (S.I.known.arrayMk.getD 0); rw [h, hmk]; rfl)
 
 omit wf in
 /-- Literal arguments of related values are the same numbers. -/

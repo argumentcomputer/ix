@@ -380,6 +380,12 @@ def selectMulWide (i : Nat) (lo hi : VReg) (a b : Lir.Arg) : SelM (List (Inst VR
   fire "limb.mulWide"
   return preA ++ preB ++ [.op (X86.Op.mulM .w64) [lo, hi] [.r b', .r a']]
 
+def addCarryImmDisp? : Lir.Arg → Option Int32
+  | .imm kb =>
+      let d := Int32.ofInt (Select.signed64 (kb.toNat : Int))
+      if X86.signExtend32 d.toUInt32 == kb then some d else none
+  | .v _ => none
+
 def selectLimb (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
   | .mulWide64 a b => selectMulWide i r1 r2 a b
   | .divWide64 hi lo d => do
@@ -401,23 +407,41 @@ def selectLimb (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
       match c with
       | .imm k =>
           let (a', preA) ← argReg a
-          let (b', preB) ← argReg b
           if k == 0 then
-            if a' != r1 then
-              fire "limb.addCarry"
-              return preA ++ preB ++ [
-                .op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one) }],
-                .fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []]
-            else
-              let s1 ← fresh
-              let c1 ← fresh
-              fire "limb.addCarry"
-              return preA ++ preB ++ [
-                .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
-                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] [],
-                .move r1 s1,
-                .move r2 c1]
+            match addCarryImmDisp? b with
+            | some d =>
+                if a' != r1 then
+                  fire "limb.addCarry"
+                  return preA ++ [
+                    .op leaRow [r1] [.m { base := some (.r a'), disp := d }],
+                    .fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []]
+                else
+                  let s1 ← fresh
+                  let c1 ← fresh
+                  fire "limb.addCarry"
+                  return preA ++ [
+                    .op leaRow [s1] [.m { base := some (.r a'), disp := d }],
+                    .fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] [],
+                    .move r1 s1,
+                    .move r2 c1]
+            | none =>
+                let (b', preB) ← argReg b
+                if a' != r1 then
+                  fire "limb.addCarry"
+                  return preA ++ preB ++ [
+                    .op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one) }],
+                    .fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []]
+                else
+                  let s1 ← fresh
+                  let c1 ← fresh
+                  fire "limb.addCarry"
+                  return preA ++ preB ++ [
+                    .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
+                    .fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] [],
+                    .move r1 s1,
+                    .move r2 c1]
           else
+            let (b', preB) ← argReg b
             if a' != r1 then
               fire "limb.addCarry"
               return preA ++ preB ++ [

@@ -289,6 +289,21 @@ theorem sound_registerBool (I : Input) : Sound (registerBool I) fun _ _ => True 
     · exact Sound.bind (sound_registerCtor _ _ _) fun _ => Sound.pure fun _ _ => trivial
     · exact Sound.pure fun _ => trivial
 
+theorem sound_registerArrayPins (I : Input) : Sound (registerArrayPins I) fun _ _ => True := by
+  unfold registerArrayPins
+  refine Sound.bind (sound_registerBool I) fun _ => ?_
+  refine Sound.bind (Q₁ := fun _ _ => True) ?_ fun _ => ?_
+  · split
+    · split
+      · exact (sound_registerCtor _ _ _).imp fun _ _ _ => trivial
+      · exact Sound.pure fun _ => trivial
+    · exact Sound.pure fun _ => trivial
+  · split
+    · split
+      · exact (sound_registerCtor _ _ _).imp fun _ _ _ _ _ => trivial
+      · exact Sound.pure fun _ _ _ => trivial
+    · exact Sound.pure fun _ _ _ => trivial
+
 /-! ## Registering the rows a root's result needs -/
 
 /-- A step that changes only the constructor table. -/
@@ -351,5 +366,57 @@ theorem registerRows_ctorsOnly (I : Input) : ∀ {ks : List CId} {s s' : St} {u 
     simp only [registerRows] at e
     obtain ⟨_, s₁, e₁, e₂⟩ := Sound.bind_run e
     exact (registerResultRow_ctorsOnly I e₁).trans (registerRows_ctorsOnly I e₂)
+
+private theorem forIn_ctorsOnly {α : Type} {f : α → Unit → M (ForInStep Unit)}
+    (hf : ∀ x s s' r, (f x ()).run s = .ok (r, s') → CtorsOnly s s') :
+    ∀ {xs : List α} {s s' : St} {u : Unit}, (forIn xs () f).run s = .ok (u, s') → CtorsOnly s s'
+  | [], s, s', u, e => by
+    simp only [List.forIn_nil, StateT.run_pure] at e; cases e; exact CtorsOnly.refl s
+  | x :: xs, s, s', u, e => by
+    rw [List.forIn_cons] at e
+    obtain ⟨r, s₁, e₁, e₂⟩ := Sound.bind_run e
+    have h₁ := hf x s s₁ r e₁
+    cases r with
+    | done b =>
+      simp only [StateT.run_pure] at e₂; cases e₂; exact h₁
+    | yield b =>
+      cases b
+      exact h₁.trans (forIn_ctorsOnly hf e₂)
+
+theorem registerBool_ctorsOnly (I : Input) {s s' : St} {u : Unit}
+    (e : (registerBool I).run s = .ok (u, s')) : CtorsOnly s s' := by
+  unfold registerBool at e
+  obtain ⟨_, s₁, e₁, e₂⟩ := Sound.bind_run e
+  simp only [StateT.run_pure] at e₂; cases e₂
+  refine forIn_ctorsOnly (fun x s₀ s₂ r er => ?_) e₁
+  cases x with
+  | none => simp only [StateT.run_pure] at er; cases er; exact CtorsOnly.refl s₀
+  | some c =>
+    dsimp only at er
+    split at er
+    · obtain ⟨_, s₃, e₃, e₄⟩ := Sound.bind_run er
+      simp only [StateT.run_pure] at e₄; cases e₄
+      exact registerCtor_ctorsOnly e₃
+    · simp only [StateT.run_pure] at er; cases er; exact CtorsOnly.refl s₀
+
+theorem registerArrayPins_ctorsOnly (I : Input) {s s' : St} {u : Unit}
+    (e : (registerArrayPins I).run s = .ok (u, s')) : CtorsOnly s s' := by
+  unfold registerArrayPins at e
+  obtain ⟨_, s₁, e₁, e₂⟩ := Sound.bind_run e
+  obtain ⟨_, s₂, e₃, e₄⟩ := Sound.bind_run e₂
+  have h₁ := registerBool_ctorsOnly I e₁
+  have h₂ : CtorsOnly s₁ s₂ := by
+    split at e₃
+    · split at e₃
+      · exact registerCtor_ctorsOnly e₃
+      · simp only [StateT.run_pure] at e₃; cases e₃; exact CtorsOnly.refl s₁
+    · simp only [StateT.run_pure] at e₃; cases e₃; exact CtorsOnly.refl s₁
+  have h₃ : CtorsOnly s₂ s' := by
+    split at e₄
+    · split at e₄
+      · exact registerCtor_ctorsOnly e₄
+      · simp only [StateT.run_pure] at e₄; cases e₄; exact CtorsOnly.refl _
+    · simp only [StateT.run_pure] at e₄; cases e₄; exact CtorsOnly.refl _
+  exact (h₁.trans h₂).trans h₃
 
 end IxCC.Lam.Erase.Proof

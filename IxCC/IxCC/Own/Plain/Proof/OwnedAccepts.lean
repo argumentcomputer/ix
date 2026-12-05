@@ -709,6 +709,7 @@ theorem erases_self : ∀ c : Code, erases c (eraseCode c) = true
   | .reset _ _ _ _ _ k => by simp only [eraseCode, erases]; exact erases_self k
   | .reuse x _ c args _ k => by simp [eraseCode, erases, erases_self k]
   | .dropSlot _ k => by simp only [eraseCode, erases]; exact erases_self k
+  | .ensureUnique dst src k => by simp [eraseCode, erases, erases_self k]
   | .jp j ps _ rec b k => by simp [eraseCode, erases, erases_self b, erases_self k]
   | .jmp j args => by simp [eraseCode, erases]
   | .case x alts d => by simp [eraseCode, erases, erasesAlts_self alts, erasesOpt_self d]
@@ -730,7 +731,10 @@ theorem checkBodyE_of {fd : Fir.Fun} {body : Code} {ctors : List Lam.CtorInfo} {
   unfold checkBodyE
   simp only [he, ↓reduceIte, pure_bind]
   rw [Ctx.entryWith_all_false _ [] rfl]
-  exact hc
+  cases checkCode .leaf (Ctx.entry (fd.params.map (·.1))) body .leaf .leaf false ctors known
+      (inferJUniq (Ctx.entry (fd.params.map (·.1))) body .leaf .leaf ctors known) with
+  | ok u => cases u; rfl
+  | error _ => simp [hc]
 
 theorem checkFuns_of {F : Fir.Program} {candidate : Src.NatMap Code} :
     ∀ (fs : List Fir.FunId), (∀ f, f ∈ fs → ∃ fd body, F.fun? f = some fd ∧
@@ -750,13 +754,67 @@ theorem sameShape_map (g : Fir.Fun → Code) : ∀ m : Src.NatMap Fir.Fun, sameS
       Bool.and_eq_true]
     exact ⟨sameShape_map g z, sameShape_map g o⟩
 
+private theorem hasEnsureUnique_actionPrefix (as : List Action) (k : Code) :
+    hasEnsureUnique (actionPrefix as k) = hasEnsureUnique k := by
+  induction as with
+  | nil => rfl
+  | cons a rest ih => simpa [actionPrefix, hasEnsureUnique] using ih
+
+mutual
+private theorem hasEnsureUnique_lowerCode (live : List Var) (joins : Joins) :
+    ∀ (c : Fir.Code) (imm : List Var), hasEnsureUnique (lowerCode live joins c imm) = false
+  | .bind x r k, imm => by
+    cases r with
+    | proj y _ _ =>
+      dsimp only [lowerCode]
+      cases imm.contains y <;> simp [hasEnsureUnique, hasEnsureUnique_lowerCode]
+    | _ =>
+      simp [lowerCode, hasEnsureUnique_actionPrefix, hasEnsureUnique, hasEnsureUnique_lowerCode]
+  | .jp j ps rec body k, imm => by
+    simp [lowerCode, hasEnsureUnique, hasEnsureUnique_lowerCode]
+  | .jmp j args, imm => by
+    simp [lowerCode, transfer, hasEnsureUnique_actionPrefix, hasEnsureUnique]
+  | .case x alts d, imm => by
+    simp [lowerCode, hasEnsureUnique, hasEnsureUnique_lowerAlts, hasEnsureUnique_lowerOpt]
+  | .ret a, imm => by
+    simp [lowerCode, transfer, hasEnsureUnique_actionPrefix, hasEnsureUnique]
+  | .tcall f args, imm => by
+    simp [lowerCode, transfer, hasEnsureUnique_actionPrefix, hasEnsureUnique]
+  | .trap, imm => by
+    simp [lowerCode, transfer, hasEnsureUnique_actionPrefix, hasEnsureUnique]
+
+private theorem hasEnsureUnique_lowerAlts (live : List Var) (joins : Joins) :
+    ∀ (alts : List Fir.Alt) (imm : List Var), hasEnsureUniqueAlts (lowerAlts live joins alts imm) = false
+  | [], _ => rfl
+  | .mk _ b :: rest, imm => by
+    simp [lowerAlts, hasEnsureUniqueAlts, hasEnsureUnique_lowerCode, hasEnsureUnique_lowerAlts]
+
+private theorem hasEnsureUnique_lowerOpt (live : List Var) (joins : Joins) :
+    ∀ (d : Option Fir.Code) (imm : List Var), hasEnsureUniqueOpt (lowerOpt live joins d imm) = false
+  | none, _ => rfl
+  | some c, imm => by
+    simp [lowerOpt, hasEnsureUniqueOpt, hasEnsureUnique_lowerCode]
+end
+
+private theorem mapHasEnsureUnique_map_false {α : Type} (g : α → Code)
+    (hg : ∀ a, hasEnsureUnique (g a) = false) :
+    ∀ m : Src.NatMap α, mapHasEnsureUnique (m.map g) = false
+  | .leaf => rfl
+  | .node v z o => by
+    cases v with
+    | none => simp [Src.NatMap.map, mapHasEnsureUnique, hasEnsureUniqueOpt, mapHasEnsureUnique_map_false g hg]
+    | some a => simp [Src.NatMap.map, mapHasEnsureUnique, hasEnsureUniqueOpt, hg a, mapHasEnsureUnique_map_false g hg]
+
 /-- **The canonical map passes the ownership checker's map check** (every numbered function in
 the domain: fresh parameters, scoped body). -/
 theorem canonical_checkMapE {F : Fir.Program} (domain : contractProgramDomain F = true)
     (free : programArrFree F = true) :
     checkMapE F (Program.canonical F).bodies = .ok () := by
   unfold checkMapE
-  simp only [Program.canonical, sameShape_map, ↓reduceIte, pure_bind]
+  have hnoeu : mapHasEnsureUnique (Program.canonical F).bodies = false :=
+    mapHasEnsureUnique_map_false _ (fun fd => hasEnsureUnique_lowerCode _ _ _ _) F.funs
+  rw [hnoeu]
+  simp only [Program.canonical, sameShape_map, ↓reduceIte, Bool.not_false]
   apply checkFuns_of
   intro f hf
   have hf' := List.mem_range.mp hf

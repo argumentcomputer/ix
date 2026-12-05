@@ -9,7 +9,7 @@ namespace IxCC.Cfg.Rc
 mutual
 def actionCount : Own.Plain.Code → Nat
   | .act _ k | .dropSlot _ k => 1 + actionCount k
-  | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k => actionCount k
+  | .bind _ _ k | .ensureUnique _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k => actionCount k
   | .jp _ _ _ _ b k => actionCount k + actionCount b
   | .case _ alts d => actionCountAlts alts + actionCountOpt d
   | .jmp .. | .ret .. | .tcall .. | .trap => 0
@@ -34,6 +34,8 @@ def skeleton (limit first : Nat) (c : Own.Plain.Code)
   match c with
   | .act a k => .bind first (markerRhs limit a) (skeleton limit (first + 1) k ctors slotBase)
   | .bind x r k => .bind x (Own.immRhs r) (skeleton limit first k ctors slotBase)
+  | .ensureUnique dst src k =>
+    .bind dst (.fir (.call (limit + 4) [.var src])) (skeleton limit first k ctors slotBase)
   | .reset s x ctor fields uniq k =>
     let ci := heapCtorIndex ctors ctor.key
     let mask := Own.Plain.fieldsMask fields

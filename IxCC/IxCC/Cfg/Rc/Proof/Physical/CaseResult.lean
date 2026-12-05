@@ -20,13 +20,14 @@ selected from the alternatives, which the checker accepted (with `Γ.setCtor x k
 arm or `Γ` on the default arm). -/
 theorem ownCase_erase (x : Fir.Var) (key : Key.CtorKey) {Δ : JCtx} {Γ : Ctx}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known}
+    {jUniqs : Own.Plain.JUniq} {allowUniqReset : Bool} :
     ∀ (alts : List Own.Plain.Alt) (d : Option Own.Plain.Code),
-    Own.Plain.checkAlts Δ Γ x alts borrows uniqs retUniq ctors known = .ok () →
-    Own.Plain.checkOpt Δ Γ d borrows uniqs retUniq ctors known = .ok () →
+    Own.Plain.checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () →
+    Own.Plain.checkOpt Δ Γ d borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () →
     ∀ fbody, firCase key (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt d) = some fbody →
     ∃ body Γb, ownCase key alts d = some body ∧ Own.Plain.eraseCode body = fbody ∧
-      checkCode Δ Γb body borrows uniqs retUniq ctors known = .ok () ∧
+      checkCode Δ Γb body borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () ∧
       (Γb = Γ ∨ Γb = Γ.setCtor x key)
   | [], none, _, _, fbody, h => by simp [Own.Plain.eraseAlts, Own.Plain.eraseOpt, firCase] at h
   | [], some c, _, ho, fbody, h => by
@@ -57,11 +58,12 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
       PhysicalCode F P config pairs main clock sourceJoins body borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.case x alts dflt)
       borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins
     (.case x (Own.Plain.eraseAlts alts) (Own.Plain.eraseOpt dflt))) F.ctors retUniq priv
+    (!Own.Plain.mapHasEnsureUnique bodies)
   rw [Fir.eval_case]
   obtain ⟨hneed, typedAlts, typedOpt⟩ := Own.Plain.checkCode_case before.typed
   cases lookup : sourceEnv.get? x with
@@ -117,7 +119,7 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
             simpa [Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] using caseScope
           have ownedB : Own.Plain.OwnedState (Own.Plain.signatures F) H external live Γb sourceEnv
               ownedEnv roots lex Δ sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known
-              priv rslots slotVals := by
+              priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) := by
             rcases hΓb with rfl | rfl
             · exact before.owned
             · exact before.owned.setCtor parts.1 ownedLookup ownCtor
@@ -125,7 +127,7 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
               (Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) main) H addresses
               external live Γb Δ sourceEnv ownedEnv roots lex sourceJoins ownedJoins body
               (funcFirst bodies after.fn sourceFunction) function after final
-              borrows uniqs retUniq priv rslots slotVals :=
+              borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
             ⟨ownedB, typed, layout, by simpa only [sameFn] using frame,
               by rw [erased]; exact firCase_scope parts.2.1 parts.2.2 selected, running, fused⟩
           have smaller : (Own.Plain.eraseCode body).size <
@@ -138,7 +140,7 @@ theorem case_result (admission : CodeAdmission F bodies P config pairs functions
           exact ResultAt.prefix trace (Own.Plain.ReachablePreserved.refl H external)
             (Own.Plain.PrivPreserved.refl before.owned.privNoEdge)
             (HeapHistory.refl _ _) (by omega)
-            (next body smaller H addresses external retUniq priv rslots slotVals live Γb Δ
+            (next body smaller H addresses external retUniq priv rslots slotVals jUniqs live Γb Δ
               sourceEnv ownedEnv roots lex ownedJoins
               sourceFunction function after final memory context base bump limit regionBytes slots
               lists callers (by simpa only [sameFn] using sourceLookup) activation heap)

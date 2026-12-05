@@ -280,8 +280,17 @@ def inlineTailSiteChecked (p : Program) (fi : FunId) (tailBlk : Label) : Program
 private def funcStmtCount (F : Func) : Nat :=
   F.blocks.foldl (fun acc b => acc + b.body.size) 0
 
+private def funcHotBlockCount (F : Func) : Nat :=
+  F.blocks.foldl (fun acc b => if b.cold then acc else acc + 1) 0
+
+private def funcHotStmtCount (F : Func) : Nat :=
+  F.blocks.foldl (fun acc b => if b.cold then acc else acc + b.body.size) 0
+
 private def funcHasStore (F : Func) : Bool :=
   F.blocks.any fun b => b.body.any fun | .store .. => true | _ => false
+
+private def funcHasHotStore (F : Func) : Bool :=
+  F.blocks.any fun b => !b.cold && b.body.any fun | .store .. => true | _ => false
 
 private def funcHasRet (F : Func) : Bool :=
   F.blocks.any fun b => match b.term with | .ret _ => true | _ => false
@@ -305,6 +314,17 @@ private def loopBlockSet (F : Func) : Src.NatSet :=
         let nodes := naturalLoopNodes n preds h backSrcs
         nodes.toList.foldl (fun s (b, _) => s.insert b) acc
 
+private def isRcHeaderStore : Stmt → Bool
+  | .store .w32 { base := some (.v _), index := none, disp := 4 } _ => true
+  | _ => false
+
+private def funcHasHotNonRcStore (F : Func) : Bool :=
+  F.blocks.any fun blk =>
+    !blk.cold && blk.body.any fun s =>
+      match s with
+      | .store .. => !isRcHeaderStore s
+      | _ => false
+
 /-- Find the next eligible non-recursive helper call site `(fi, blk, pos)` in `p`. -/
 def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
   match p.funcs[fi]? with
@@ -325,13 +345,18 @@ def findHelperCallSite (p : Program) (fi : FunId) : Option (Nat × Nat) :=
                     | none => none
                     | some callee =>
                         let hot := inLoop.contains b
+                        let hotBlks := funcHotBlockCount callee
+                        let hotStmts := funcHotStmtCount callee
+                        let hasRcStore := funcHasHotStore callee
                         let smallEnough :=
-                          if hot then callee.blocks.size ≤ 20 && funcStmtCount callee ≤ 60
-                          else callee.blocks.size ≤ 4 && funcStmtCount callee ≤ 12
+                          if hot then
+                            if hasRcStore then hotBlks ≤ 14 && hotStmts ≤ 36 && callee.blocks.size ≤ 48
+                            else hotBlks ≤ 20 && hotStmts ≤ 60
+                          else !hasRcStore && hotBlks ≤ 4 && hotStmts ≤ 12
                         if smallEnough &&
-                           caller.blocks.size + callee.blocks.size + 1 ≤ 120 &&
+                           caller.blocks.size + callee.blocks.size + 1 ≤ 200 &&
                            !funcCallsFun callee gi &&
-                           !funcHasStore callee &&
+                           !funcHasHotNonRcStore callee &&
                            funcHasRet callee &&
                            calleeInlineOk callee as.length rs.length then
                           some (b, pos)
@@ -356,14 +381,16 @@ def findTailHelperSite (p : Program) (fi : FunId) : Option Label :=
                 else match p.funcs[gi]? with
                 | none => none
                 | some callee =>
+                    let hotBlks := funcHotBlockCount callee
+                    let hotStmts := funcHotStmtCount callee
                     let smallEnough :=
-                      if isWrapper then callee.blocks.size ≤ 60 && funcStmtCount callee ≤ 160
-                      else callee.blocks.size ≤ 8 && funcStmtCount callee ≤ 24
+                      if isWrapper then hotBlks ≤ 60 && hotStmts ≤ 160
+                      else hotBlks ≤ 8 && hotStmts ≤ 24
                     if smallEnough &&
-                       caller.blocks.size + callee.blocks.size ≤ 120 &&
+                       caller.blocks.size + callee.blocks.size ≤ 200 &&
                        !funcCallsFun callee gi &&
                        !funcCallsFun callee fi &&
-                       !funcHasStore callee &&
+                       !funcHasHotNonRcStore callee &&
                        funcHasRet callee &&
                        calleeInlineOk callee as.length caller.results then
                       some b
@@ -375,26 +402,49 @@ private def countSelfCalls (F : Func) (fi : FunId) : Nat :=
     acc + blk.body.foldl (init := 0) fun n s =>
       match s with | .call _ gi _ => if gi == fi then n + 1 else n | _ => n
 
+private def countHotSelfCalls (F : Func) (fi : FunId) : Nat :=
+  F.blocks.foldl (init := 0) fun acc blk =>
+    if blk.cold then acc
+    else
+      acc + blk.body.foldl (init := 0) fun n s =>
+        match s with | .call _ gi _ => if gi == fi then n + 1 else n | _ => n
+
 /-- Find a non-cold self-recursive call site `(blk, pos)` in `F` for bounded self-inlining.
-Restricts to low-arity (`≤ 2` params) small scalar recursive functions (`fib`, `ackermann`),
-avoiding register-spill bloat on 4-call/4-param functions (`tak`). When `pickLast = true`,
-scans blocks/statements in reverse order so multi-call functions like `fib(n-2) + fib(n-1)`
-peel both arms in a balanced way instead of unrolling only the first arm deeply. -/
-def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (pickLast : Bool := false) :
+Supports both low-arity scalar recursive functions (`fib`, `ackermann`) and small heap/RC
+recursive functions (`reverse`'s `append`, `binarytrees`'s `make`, `list-qsort`'s `append`/`qsort`),
+using `peelCount` to enforce per-function peel caps and balanced arm peeling. -/
+def findSelfCallSite (p : Program) (fi : FunId) (maxBlocks : Nat) (peelCount : Nat := 0) :
     Option (Nat × Nat) :=
   match p.funcs[fi]? with
   | none => none
   | some F =>
-      let nCalls := countSelfCalls F fi
-      let cap := if nCalls ≤ 1 then maxBlocks else min maxBlocks 56
-      if F.params.length > 2 || F.blocks.size > 48 || funcStmtCount F > 140 ||
-         funcHasStore F || !funcHasRet F then
+      let nCalls := countHotSelfCalls F fi
+      let hotBlks := funcHotBlockCount F
+      let hotStmts := funcHotStmtCount F
+      let hasHeapStore := funcHasHotNonRcStore F
+      let maxPeels :=
+        if !hasHeapStore then
+          if F.params.length > 2 then 2 else 6
+        else if nCalls ≤ 1 then 2
+        else 2
+      let paramCap := if hasHeapStore then 3 else 4
+      let cap :=
+        if !hasHeapStore then
+          if nCalls ≤ 1 then maxBlocks else min maxBlocks 56
+        else if nCalls ≤ 1 then 96
+        else 64
+      let totalCap := if hasHeapStore then 260 else 200
+      if peelCount ≥ maxPeels || nCalls == 0 || F.params.length > paramCap ||
+         hotBlks > 48 || hotStmts > 140 || F.blocks.size > totalCap || !funcHasRet F then
         none
-      else if F.blocks.size ≤ 12 && nCalls > 2 then
+      else if nCalls > 4 then
         none
-      else if F.blocks.size + F.blocks.size + 1 > cap then
+      else if hotBlks + hotBlks + 1 > cap then
+        none
+      else if F.blocks.size + F.blocks.size + 1 > totalCap + 120 then
         none
       else
+        let pickLast := peelCount % 2 == 1
         let blkOrder := if pickLast then (List.range F.blocks.size).reverse else List.range F.blocks.size
         blkOrder.findSome? fun b =>
           match F.blocks[b]? with

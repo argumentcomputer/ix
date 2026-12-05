@@ -31,6 +31,9 @@ structure Setting where
   known : L.known = (Input.ofProgram p ch).lamKnown
   /-- Erasure's `erase-pin` check: `Nat.succ`'s field is kept. -/
   succKept : ∀ s, p.known.natSucc = some s → (Input.ofProgram p ch).kept s [] 0 = true
+  /-- Erasure's `erase-array` check: when native array lowering is active, the pinned
+  `Array.mk`/`List`/`Bool` layout holds. -/
+  arrayPins : (Input.ofProgram p ch).hasArray = true → ArrayPinsOk (Input.ofProgram p ch)
 
 namespace Setting
 

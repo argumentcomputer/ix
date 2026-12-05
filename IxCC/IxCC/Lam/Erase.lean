@@ -125,10 +125,22 @@ def recStarBody (r : CId) (q : Profile) : M Term := do
     | some .ordinary =>
       if (I.unbox? ind q).isSome then
         decline "erase-unbox-elim" "an eliminator of an unboxed structure" r
-      let alts ← (rules.zipIdx).mapM fun (rule, j) => do
-        let (k, n, fields) ← ruleAlt I r q arity ind j rule
-        return Alt.mk k n (← ruleBody I r q pre (arity + n) minors rule fields)
-      pure (.case (.var 0) alts none)
+      if I.hasArray && I.isArrayInd ind then
+        unless I.arrayPinsOkB do
+          decline "erase-array" "Array recursor: array/list/bool pins are incomplete" r
+        let some cMk := I.known.arrayMk | decline "erase-array" "missing Array.mk pin" r
+        registerArrayPins I
+        let some rule := rules.head?
+          | decline "erase-recursor" "Array recursor without a rule" r
+        unless rule.ctor == cMk && rule.fields == 1 do
+          decline "erase-recursor" "Array recursor rule does not match Array.mk" r
+        let rbody ← ruleBody I r q pre (arity + 1) minors rule [some arity]
+        pure (.letE letC (.prim (.arr .toList) [.var 0]) rbody)
+      else
+        let alts ← (rules.zipIdx).mapM fun (rule, j) => do
+          let (k, n, fields) ← ruleAlt I r q arity ind j rule
+          return Alt.mk k n (← ruleBody I r q pre (arity + n) minors rule fields)
+        pure (.case (.var 0) alts none)
     | none => decline "erase-recursor" "a recursor without a derived kind" r
   return Term.lams modes body
 
@@ -149,7 +161,18 @@ def wrapperBody (h : Head) (q : Profile) : M Term := do
     unless I.wordUnboxAtB w && I.wordUnboxAtB (op.resultWidth w) do
       decline "erase-word" s!"{op.leanName w}: the word constructors do not unbox to their number"
     return Term.lams modes (.prim (.word w op) ((List.range a).map fun i => cx.lvl i))
-  | .array op => decline "erase-const-kind" s!"array head {op.leanName} is outside Phase 1 erasure"
+  | .array op =>
+    unless I.hasArray && I.arrayPinsOkB do
+      decline "erase-array" s!"{op.leanName}: array/list/bool pins are incomplete"
+    let some bf := I.known.boolFalse | decline "erase-array" "missing Bool.false pin"
+    let some bt := I.known.boolTrue | decline "erase-array" "missing Bool.true pin"
+    registerArrayPins I
+    let v1 := if 1 < a then cx.lvl 1 else .box
+    let v2 := if 2 < a then cx.lvl 2 else .box
+    let v3 := if 3 < a then cx.lvl 3 else .box
+    let some body := arrayPrimTerm bt bf op v1 v2 v3
+      | decline "erase-array" s!"array head {op.leanName} is not supported"
+    return Term.lams modes body
   | .limb op => decline "erase-const-kind" s!"limb head {op.leanName} is outside Phase 1 erasure"
   | .ctor c | .quotMk c | .quotLift c | .recr c | .cases c =>
     unless I.headOf c == some h do
@@ -280,6 +303,7 @@ def rootId (c : CId) : M GlobalId := do
     else decline "erase-root" "an opaque root" c
   | some (.prim op), _ => globalId (.wrapper (.prim op) q)
   | some (.word w op _), _ => globalId (.wrapper (.word w op) q)
+  | some (.array op _), _ => globalId (.wrapper (.array op) q)
   | some (.case _), _ => globalId (.wrapper (.cases c) q)
   | none, some (.ctor ..) => globalId (.wrapper (.ctor c) q)
   | none, some (.recr ..) => globalId (.wrapper (.recr c) q)
@@ -293,6 +317,10 @@ def run : M (List GlobalId) := do
   -- be kept (an annotation fact the checker does not state).
   if let some s := I.known.natSucc then
     unless I.kept s [] 0 do decline "erase-pin" "Nat.succ's field is not kept" s
+  if I.hasArray then
+    unless I.arrayPinsOkB do
+      decline "erase-array" "native array lowering requires pinned Array.mk, List, and Bool"
+    registerArrayPins I
   let roots ← I.roots.mapM (rootId I)
   loop I loopFuel
   registerRows I (I.roots.flatMap (resultCtors I))

@@ -132,4 +132,73 @@ theorem rhs_shape {H H' : Heap} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} 
         · simp [evalRhs, Own.evalRhs, hx, hc, hk] at hop
   | call f args => simp [evalRhs, Own.evalRhs] at hop
 
+private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap}
+    {src l rc : Nat} {m : OMode} {b : Body} (hget : ρ.get? src = some (.loc l))
+    (hcl : H.cell? l = some (.live rc m b)) (hnu : ¬(rc = 1 ∧ m = .dyn)) :
+    evalEnsureUnique ρ H src =
+      match incList H b.fields with
+      | some H₁ =>
+        let (r, H₂) := H₁.alloc .rc b
+        Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
+      | none => .stuck := by
+  simp only [evalEnsureUnique, hget, hcl]
+  cases rc with
+  | zero => rfl
+  | succ rc' =>
+    cases rc' with
+    | zero =>
+      cases m with
+      | dyn => exact absurd ⟨rfl, rfl⟩ hnu
+      | static => rfl
+    | succ _ => rfl
+
+theorem evalEnsureUnique_shape {H H' : Heap} {ρ : Own.Env}
+    {src : Fir.Var} {v : RVal} (hh : HeapOk H) (henv : EnvBounded H.size ρ)
+    (hop : evalEnsureUnique ρ H src = .ok (v, H')) :
+    HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by
+  cases hget : ρ.get? src with
+  | none => simp [evalEnsureUnique, hget] at hop
+  | some u =>
+    have hbu : Bounded H.size u := henv src u hget
+    cases u with
+    | lit _ | ctor0 _ | erased =>
+      simp only [evalEnsureUnique, hget, Result.ok.injEq, Prod.mk.injEq] at hop
+      obtain ⟨rfl, rfl⟩ := hop
+      exact ⟨hh, Nat.le_refl _, hbu⟩
+    | loc l =>
+      cases hcl : H.cell? l with
+      | none => simp [evalEnsureUnique, hget, hcl] at hop
+      | some cell =>
+        cases cell with
+        | dead => simp [evalEnsureUnique, hget, hcl] at hop
+        | live rc m b =>
+          by_cases hu : rc = 1 ∧ m = .dyn
+          · obtain ⟨rfl, rfl⟩ := hu
+            simp only [evalEnsureUnique, hget, hcl, Result.ok.injEq, Prod.mk.injEq] at hop
+            obtain ⟨rfl, rfl⟩ := hop
+            exact ⟨hh, Nat.le_refl _, hbu⟩
+          · rw [evalEnsureUnique_clone_eq hget hcl hu] at hop
+            cases hinc : incList H b.fields with
+            | none => simp [hinc] at hop
+            | some H₁ =>
+              simp only [hinc] at hop
+              obtain ⟨hh₁, hsz₁⟩ := incList_shape hh hinc
+              have hlt : l < H.size := Proof.cell?_some hcl
+              have hcellOk := hh l rc m b hcl
+              have hbodyOk : BodyOk H₁.size b :=
+                ⟨hcellOk.2.2.1, hcellOk.2.2.2.1, fun k hk => by
+                  have hkl := hcellOk.2.2.2.2 k hk
+                  omega⟩
+              have hh₂ : HeapOk (H₁.alloc .rc b).2 := heapOk_alloc hh₁ hbodyOk
+              have hsz₂ : (H₁.alloc .rc b).2.size = H₁.size + 1 := Proof.alloc_size .rc H₁ b
+              cases hdrop : Rc.dropAll (H₁.alloc .rc b).2 [.loc l] with
+              | none => simp [hdrop, Result.ofOption] at hop
+              | some H₃ =>
+                simp only [hdrop, Option.map_some, Result.ofOption, Result.ok.injEq, Prod.mk.injEq] at hop
+                obtain ⟨rfl, rfl⟩ := hop
+                obtain ⟨hh₃, hsz₃⟩ := dropAll_shape (H₁.alloc .rc b).2 [.loc l] hh₂ hdrop
+                have hloc : (H₁.alloc .rc b).1 = .loc H₁.size := Proof.alloc_fst .rc H₁ b
+                refine ⟨hh₃, by omega, ?_⟩
+                rw [hloc]; change H₁.size < H₃.size; omega
+
 end IxCC.Own.Plain

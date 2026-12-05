@@ -169,6 +169,11 @@ theorem eval_sigs_irrel {F : Fir.Program} {bodies : Src.NatMap Code}
       cases evalDropVal H sv with
       | ok H' => exact eval_sigs_irrel c'
       | timeout | resource _ | trap | stuck => rfl
+  | ensureUnique dst src c' =>
+    rw [eval_ensureUnique, eval_ensureUnique]
+    cases evalEnsureUnique ρ H src with
+    | ok p => exact eval_sigs_irrel c'
+    | timeout | resource _ | trap | stuck => rfl
   | bind x r c' =>
     cases r with
     | call f args =>

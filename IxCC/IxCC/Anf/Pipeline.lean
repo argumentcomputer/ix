@@ -172,9 +172,9 @@ private def producePostExtraRound (P : Program) (B : Inline.Budgets) : Inline.Ro
         !Inline.isNoInlineKey B.noInline gd.key &&
         !Walk.isDispatchKey gd.key &&
         !recs.contains g &&
-        (gd.ps.isEmpty ||
-          nonTickNodesLe gd.body 160 ||
-          (counts.getD g 0 == 1 && gd.body.nodesLe 512 && !P.roots.contains g) ||
+        ((gd.ps.isEmpty && (Inline.hasFnOrApp gd.body || (!Inline.hasArrAlloc gd.body && nonTickNodesLe gd.body 16))) ||
+          (!gd.ps.isEmpty && (nonTickNodesLe gd.body 160 ||
+            (counts.getD g 0 == 1 && gd.body.nodesLe 512 && !P.roots.contains g))) ||
           (match gd.key with
            | .byName .. | .wrapper .. => true
            | _ => false))
@@ -226,6 +226,42 @@ private def fitCandidate (run : Inline.Round → Except String Program) (r : Inl
       if solo.isEmpty then none
       else fitPrefix run (solo.length + 1) solo
 
+/-- Halve a single caller's callee list until `run [(f, cs)]` accepts a non-empty prefix. -/
+private def fitCalleePrefix (run : Inline.Round → Except String Program) (f : GlobalId) :
+    Nat → List GlobalId → Option (List GlobalId)
+  | 0, _ => none
+  | _, [] => none
+  | fuel + 1, cs =>
+    match run [(f, cs)] with
+    | .ok _ => some cs
+    | .error _ =>
+      let k := cs.length / 2
+      if k == 0 then none else fitCalleePrefix run f fuel (cs.take k)
+
+/-- Salvage a caller `(f, cs)` that exceeded a single-walk budget (`maxCopy` / `maxWalkWork`)
+when inlining all `cs` at once, by keeping a fitting prefix of individually-accepted callees
+ordered smallest-first (so tiny `byName`/wrapper thunks inline before large helpers inflate depth). -/
+private def fitCaller (P : Program) (run : Inline.Round → Except String Program)
+    (e : GlobalId × List GlobalId) : Option (GlobalId × List GlobalId) :=
+  match run [e] with
+  | .ok _ => some e
+  | .error _ =>
+    let (f, cs) := e
+    if cs.length ≤ 1 then none
+    else
+      let costOf (c : GlobalId) : Nat :=
+        match P.global? c with
+        | some gd =>
+          let n := gd.body.nodesUpTo 1024
+          match gd.key with
+          | .byName .. | .wrapper .. => n
+          | _ => 2000 + n
+        | none => 4000
+      let csOrdered := (cs.toArray.qsort fun a b => costOf a < costOf b).toList
+      let csSolo := csOrdered.filter fun c => (run [(f, [c])]).isOk
+      if csSolo.isEmpty then none
+      else (fitCalleePrefix run f (csSolo.length + 1) csSolo).map (f, ·)
+
 /-- Fit an inline round into the re-run's budgets (`Step.run` or `PostStep.run`).
 Preserves the original behavior identically whenever the full round `r` or its
 individually-accepted subset `solo` succeeds as a whole. Only when both fail
@@ -238,13 +274,51 @@ private def fitInlineRound (P : Program) (run : Inline.Round → Except String P
   match run r with
   | .ok P3 => some (r, P3)
   | .error _ =>
-    let solo := r.filter fun e => (run [e]).isOk
+    let solo := r.filterMap (fitCaller P run)
     let wholeSolo :=
       if solo.isEmpty then none
       else (run solo).toOption.map (solo, ·)
     wholeSolo.orElse fun _ =>
       (fitCandidate run (trimSmallCallees P 48 r)).orElse fun _ =>
         if solo.isEmpty then none else fitPrefix run (solo.length + 1) solo
+
+/-- Halve a specialization decision list until `run` accepts a non-empty prefix. -/
+private def fitSpecPrefix (run : List Specialize.Decision → Except String (Program × Program)) :
+    Nat → List Specialize.Decision → Option (List Specialize.Decision × Program × Program)
+  | 0, _ => none
+  | _, [] => none
+  | fuel + 1, ds =>
+    match run ds with
+    | .ok res => some (ds, res)
+    | .error _ =>
+      let k := ds.length / 2
+      if k == 0 then none else fitSpecPrefix run fuel (ds.take k)
+
+/-- Fit a specialization batch into `Specialize.run` + `checkReachable` budgets.
+Preserves exact behavior when the full batch succeeds; when it overflows a work
+or back-end budget, drops individually-failing decisions and halves to a fitting
+prefix instead of aborting specialization entirely. -/
+private def fitSpec (P : Program) (sc : Specialize.Cert) :
+    Option (Specialize.Cert × Program × Program) :=
+  let runDs (ds : List Specialize.Decision) : Except String (Program × Program) := do
+    let S ← Specialize.run { sc with decisions := ds } P
+    let allKeys := S.globalList.map (·.2.key)
+    if allKeys.length != allKeys.eraseDups.length then
+      throw "specialize: duplicate global keys"
+    let P4 ← checkReachable S
+    return (S, P4)
+  match runDs sc.decisions with
+  | .ok (S, P4) => some (sc, S, P4)
+  | .error _ =>
+    let solo := sc.decisions.filter fun d =>
+      match runDs [d] with
+      | .ok (S, _) => S.size > P.size
+      | .error _ => false
+    if solo.isEmpty then none
+    else
+      match fitSpecPrefix runDs (solo.length + 1) solo with
+      | some (ds', S, P4) => some ({ sc with decisions := ds' }, S, P4)
+      | none => none
 
 private def refinePostExtraLoop (B : Budgets) :
     Nat → Program → List PostStep → Program × List PostStep
@@ -406,23 +480,29 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
   (P, steps, stages, fires) := shrinkFixpoint B 3 maxSteps P steps stages fires
   P := Prune.run P
   steps := steps.push .prune; stages := stages.push ("prune", P)
-  for phase in [0:4] do
+  for phase in [0:6] do
+    let mut progressed := false
     if phase > 0 then
       -- P4, then P2
       if steps.size + 3 > maxSteps then break
-      let sc := Specialize.produce B.spec (phase - 1) P
+      let sc0 := Specialize.produce B.spec (phase - 1) P
       -- the re-run's step (`Step.run`) in its two halves: the pass, whose
       -- output still holds the originals, so that its size says whether it
       -- added a global; then the step's check, which keeps what the roots reach
-      let .ok S := Specialize.run sc P | break
-      if phase > 1 && S.size == P.size then break
-      let .ok P4 := checkReachable S | break
-      P := P4
-      steps := steps.push (.specialize sc); stages := stages.push ("P4", P)
-      let (c, P2, f) ← Shrink.produce B.shrink P
-      P ← checkGlobalNodes P2; fires := fires.add f
-      steps := steps.push (.shrink c); stages := stages.push ("P2", P)
-      (P, steps, stages, fires) := shrinkFixpoint B 2 maxSteps P steps stages fires
+      match fitSpec P sc0 with
+      | none => pure ()
+      | some (sc, S, P4) =>
+        if phase > 1 && S.size == P.size then pure ()
+        else
+          match Shrink.produce B.shrink P4 >>= fun (c, P2, f) =>
+              (checkGlobalNodes P2).map fun P2' => (c, P2', f) with
+          | .ok (c, P2', f) =>
+            steps := steps.push (.specialize sc); stages := stages.push ("P4", P4)
+            P := P2'; fires := fires.add f
+            steps := steps.push (.shrink c); stages := stages.push ("P2", P)
+            (P, steps, stages, fires) := shrinkFixpoint B 2 maxSteps P steps stages fires
+            progressed := true
+          | .error _ => pure ()
     -- (P3, P2⁺) rounds
     for _ in [0:B.inline.rounds] do
       if steps.size + 3 > maxSteps then break
@@ -431,15 +511,33 @@ def produceOnce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := d
       -- the default oracle's round (retried without the callers the re-run
       -- refuses alone), else the part of it that removes closures: the
       -- callees each caller passes a known closure to
-      let some (r, P3) := (takeRound B P r).orElse (fun _ =>
-          if !B.retryInline || !B.closureRound then none else
-          let rc := closurePart r (Inline.produceClosureRound B.inline P)
-          if rc.isEmpty then none else takeRound B P rc) | break
+      let commitInline (cand : Option (Inline.Round × Program)) :
+          Option (Inline.Round × Program × Shrink.Cert × Program × Walk.Fires) :=
+        cand.bind fun (r', P3) =>
+          match Shrink.produce B.shrink P3 >>= fun (c, P2, f) =>
+              (checkGlobalNodes P2).map fun P2' => (c, P2', f) with
+          | .ok (c, P2', f) => some (r', P3, c, P2', f)
+          | .error _ => none
+      let picked :=
+        (commitInline (takeRound B P r)).orElse fun _ =>
+          if !B.retryInline then none else
+          let viaClosure :=
+            if !B.closureRound then none else
+            let rc := closurePart r (Inline.produceClosureRound B.inline P)
+            if rc.isEmpty then none else commitInline (takeRound B P rc)
+          viaClosure.orElse fun _ =>
+            let rs256 := trimSmallCallees P 256 r
+            let via256 := if rs256.isEmpty then none else commitInline (takeRound B P rs256)
+            via256.orElse fun _ =>
+              let rs := trimSmallCallees P 48 r
+              if rs.isEmpty then none else commitInline (takeRound B P rs)
+      let some (r, P3, c, P2', f) := picked | break
       steps := steps.push (.inline r); stages := stages.push ("P3", P3)
-      let (c, P2, f) ← Shrink.produce B.shrink P3
-      P ← checkGlobalNodes P2; fires := fires.add f
+      P := P2'; fires := fires.add f
       steps := steps.push (.shrink c); stages := stages.push ("P2", P)
       (P, steps, stages, fires) := shrinkFixpoint B 2 maxSteps P steps stages fires
+      progressed := true
+    if phase > 1 && !progressed then break
   if !firstOrder P && steps.size + 3 ≤ maxSteps then
     let rr := recStarUnfoldRound B P
     if !rr.isEmpty then
@@ -478,21 +576,164 @@ later stage), where the run without the retry would not. -/
 def withRetryFallback {ε α : Type} (retry : Bool) (attempt : Bool → Except ε α) : Except ε α :=
   match attempt retry with
   | .ok a => .ok a
-  | .error e => if retry then attempt false else .error e
+  | .error e =>
+    if retry then
+      match attempt false with
+      | .ok a => .ok a
+      | .error _ => .error e
+    else .error e
+
+mutual
+
+private def hoExp (P : Program) : Exp → Nat
+  | .bind _ b e => hoBind P b + hoExp P e
+  | .join _ _ b e => hoExp P b + hoExp P e
+  | .case _ alts d => hoAlts P alts + hoOpt P d
+  | .tick e => hoExp P e
+  | .jump .. | .ret _ | .trap => 0
+
+private def hoBind (P : Program) : Bind → Nat
+  | .fn _ b => 1 + hoExp P b
+  | .app .. => 1
+  | .glob g => if (P.arity? g).any (· > 0) then 1 else 0
+  | _ => 0
+
+private def hoAlts (P : Program) : List Alt → Nat
+  | [] => 0
+  | .mk _ _ b :: rest => hoExp P b + hoAlts P rest
+
+private def hoOpt (P : Program) : Option Exp → Nat
+  | none => 0
+  | some e => hoExp P e
+
+end
+
+/-- Total residual higher-order sites (`fn`, `app`, escaping function `glob`) in a trace's
+pre-P8 program, used by `produce` to prefer a tighter inline budget when aggressive inlining
+causes `Shrink` to hit `maxWalkWork` and strand closures behind P8 dispatchers. -/
+private def traceHoScore (tr : Trace) : Nat :=
+  match tr.stages.getLast? with
+  | none => 0
+  | some (_, P) => P.globalList.foldl (fun acc (_, gd) => acc + hoExp P gd.body) 0
+
+mutual
+
+/-- Whether `e` contains a jump to join point `j` passing a variable bound to a
+constructor (`.con`), with `isCon` tracking constructor-bound value variables. -/
+private def hasCtorJumpTo (j : Nat) (isCon : List Bool) : Exp → Bool
+  | .bind _ b e =>
+    let bCon := match b with
+      | .con .. => true
+      | .atom (.var i) => isCon.getD i false
+      | _ => false
+    hasCtorJumpTo j (bCon :: isCon) e
+  | .join n _ b e =>
+    hasCtorJumpTo (j + 1) (List.replicate n false ++ isCon) b ||
+    hasCtorJumpTo (j + 1) isCon e
+  | .case _ alts d =>
+    hasCtorJumpToAlts j isCon alts || hasCtorJumpToOpt j isCon d
+  | .tick e => hasCtorJumpTo j isCon e
+  | .jump j' [.var i] => j' == j && isCon.getD i false
+  | .jump .. | .ret _ | .trap => false
+
+private def hasCtorJumpToAlts (j : Nat) (isCon : List Bool) : List Alt → Bool
+  | [] => false
+  | .mk _ n b :: rest =>
+    hasCtorJumpTo j (List.replicate n false ++ isCon) b ||
+    hasCtorJumpToAlts j isCon rest
+
+private def hasCtorJumpToOpt (j : Nat) (isCon : List Bool) : Option Exp → Bool
+  | none => false
+  | some e => hasCtorJumpTo j isCon e
+
+/-- Count non-recursive 1-parameter join points receiving a constructor-bound argument
+(e.g. small boolean/option join points kept un-inlined by `tick` inflation under a
+tight `smallJoin` threshold or premature outer inlining). -/
+private def ctorJoinCountExp (isCon : List Bool) : Exp → Nat
+  | .bind _ b e =>
+    let bCon := match b with
+      | .con .. => true
+      | .atom (.var i) => isCon.getD i false
+      | _ => false
+    ctorJoinCountBind isCon b + ctorJoinCountExp (bCon :: isCon) e
+  | .join n r b e =>
+    let here := if n == 1 && !r && hasCtorJumpTo 0 isCon e then 1 else 0
+    here + ctorJoinCountExp (List.replicate n false ++ isCon) b + ctorJoinCountExp isCon e
+  | .case _ alts d => ctorJoinCountAlts isCon alts + ctorJoinCountOpt isCon d
+  | .tick e => ctorJoinCountExp isCon e
+  | .jump .. | .ret _ | .trap => 0
+
+private def ctorJoinCountBind (isCon : List Bool) : Bind → Nat
+  | .fn ps b => ctorJoinCountExp (List.replicate ps.length false ++ isCon) b
+  | _ => 0
+
+private def ctorJoinCountAlts (isCon : List Bool) : List Alt → Nat
+  | [] => 0
+  | .mk _ n b :: rest =>
+    ctorJoinCountExp (List.replicate n false ++ isCon) b +
+    ctorJoinCountAlts isCon rest
+
+private def ctorJoinCountOpt (isCon : List Bool) : Option Exp → Nat
+  | none => 0
+  | some e => ctorJoinCountExp isCon e
+
+end
+
+private def traceCtorJoinCount (tr : Trace) : Nat :=
+  match tr.stages.getLast? with
+  | none => 0
+  | some (_, P) => P.globalList.foldl (fun acc (_, gd) =>
+      acc + ctorJoinCountExp (List.replicate gd.ps.length false) gd.body) 0
 
 /-- `produceOnce`, falling back to the run without the inline-round retry
 when the run with it fails (`withRetryFallback`). On higher-order closures
-(`post.isSome`), retries once with `smallJoin := Shrink.maxCertSmallJoin` (64)
-so defunctionalized join-of-closure dispatchers simplify cleanly without
-affecting first-order Phase 1 certificates. -/
+(`post.isSome`), retries with `inline.size := 48` if aggressive inlining stranded
+residual closures (adopting the tighter budget when it eliminates closures or
+reaches first-order). Also retries with `smallJoin := Shrink.maxCertSmallJoin` (64)
+when `post.isSome` or when tick-inflated constructor-passing join points remain,
+adopting the wider bound (and `inline.size := 48` if premature inlining still
+trapped constructor-passing joins) for first-order programs only when it stays
+first-order and strictly reduces constructor-passing join points. -/
 def produce (B : Budgets := {}) (L : Lam.Program) : Except String Trace := do
-  let tr ← withRetryFallback B.retryInline fun retry => produceOnce { B with retryInline := retry } L
-  if tr.cert.post.isSome && B.shrink.params.smallJoin < Shrink.maxCertSmallJoin then
+  let tr0 ← withRetryFallback B.retryInline fun retry => produceOnce { B with retryInline := retry } L
+  let isFo (tr : Trace) : Bool :=
+    match tr.stages.getLast? with
+    | some (_, Q) => firstOrder Q
+    | none => true
+  let (B, tr) ←
+    if !isFo tr0 && B.inline.size > 48 then
+      let B48 : Budgets := { B with inline := { B.inline with size := 48 } }
+      match withRetryFallback B48.retryInline fun retry => produceOnce { B48 with retryInline := retry } L with
+      | .ok tr' =>
+        let better :=
+          isFo tr' ||
+          (tr0.cert.post.isNone && tr'.cert.post.isSome) ||
+          (tr'.cert.post.isSome && traceHoScore tr' < traceHoScore tr0) ||
+          (tr0.cert.post.isNone && traceHoScore tr' < traceHoScore tr0)
+        if better then pure (B48, tr')
+        else pure (B, tr0)
+      | .error _ => pure (B, tr0)
+    else pure (B, tr0)
+  let cj0 := traceCtorJoinCount tr
+  if (tr.cert.post.isSome || cj0 > 0) && B.shrink.params.smallJoin < Shrink.maxCertSmallJoin then
     let B' : Budgets :=
       { B with shrink := { B.shrink with params := { B.shrink.params with smallJoin := Shrink.maxCertSmallJoin } } }
-    match withRetryFallback B'.retryInline fun retry => produceOnce { B' with retryInline := retry } L with
-    | .ok tr' => return tr'
-    | .error _ => return tr
+    let (tr1, cj1) :=
+      match withRetryFallback B'.retryInline fun retry => produceOnce { B' with retryInline := retry } L with
+      | .ok tr' =>
+        let cj' := traceCtorJoinCount tr'
+        if tr.cert.post.isSome || (isFo tr' && cj' < cj0) then (tr', cj')
+        else (tr, cj0)
+      | .error _ => (tr, cj0)
+    if isFo tr1 && cj1 > 0 && B'.inline.size > 48 then
+      let B48' : Budgets := { B' with inline := { B'.inline with size := 48 } }
+      match withRetryFallback B48'.retryInline fun retry => produceOnce { B48' with retryInline := retry } L with
+      | .ok tr2 =>
+        if isFo tr2 && traceCtorJoinCount tr2 < cj1 then return tr2
+        else return tr1
+      | .error _ => return tr1
+    else
+      return tr1
   else
     return tr
 

@@ -22,7 +22,10 @@ theorem checked_owned_body {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code
     ∃ body, f < F.size ∧ bodies.get? f = some body ∧ Own.Plain.eraseCode body = source.body ∧
       checkCode .leaf
         (Ctx.entryWith (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1)
-        body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known = .ok () ∧
+        body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
+        (Own.Plain.effectiveJUniq source body borrows (borrows.getD f []) uniqs
+          (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+        (!Own.Plain.mapHasEnsureUnique bodies) = .ok () ∧
       Own.Plain.fresh [] (source.params.map Prod.fst) = true ∧
       Own.Plain.scopeOk (Own.Plain.signatures F) (source.params.map Prod.fst)
         (Own.Plain.stackArities []) (Own.Plain.eraseCode body) = true := by
@@ -55,7 +58,8 @@ theorem entry_activation {config : Rt.Config} {F : Fir.Program}
     (hbrw : ∀ v, v ∈ Own.Plain.selectBorrowedVals (borrows.getD f []) values →
       Own.Plain.ReachableFrom H external v)
     (huniq : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 values →
-      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v)
+      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
+        (!Own.Plain.mapHasEnsureUnique bodies))
     (hprivB : ∀ l, priv l → l < H.size)
     (hprivE : ∀ l, priv l → Own.Rc.edgeCount H l = 0)
     (hprivArgs : ∀ l, priv l → ∀ v, v ∈ values → v ≠ .loc l)
@@ -87,7 +91,10 @@ theorem entry_activation {config : Rt.Config} {F : Fir.Program}
         body (funcFirst bodies f source) consumedFd
         {fn := f, blk := 0, rest := block.body, env := Own.bindAll .leaf params values}
         {fn := f, label := offset, pos := 0, env := targetEnv}
-        borrows uniqs retU priv .leaf [] := by
+        borrows uniqs retU priv .leaf []
+        (Own.Plain.effectiveJUniq source body borrows bs uniqs (uniqs.getD f ([], false))
+          F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+        (!Own.Plain.mapHasEnsureUnique bodies) := by
   dsimp only
   obtain ⟨body, range, bodyLookup, erased, typed, fresh, scope⟩ :=
     checked_owned_body checked sourceLookup
@@ -109,7 +116,10 @@ theorem entry_activation {config : Rt.Config} {F : Fir.Program}
   refine ⟨Own.Plain.ownedState_entryFull_exact (Own.Plain.signatures F) H external _
       (borrows.getD f []) (uniqs.getD f ([], false)).1 values logical den (by simpa using arity)
       fresh balance hbrw borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known priv
-      huniq hprivB hprivE hprivArgs,
+      (strictCtor0 := !Own.Plain.mapHasEnsureUnique bodies)
+      huniq hprivB hprivE hprivArgs
+      (jUniqs := Own.Plain.effectiveJUniq source body borrows (borrows.getD f []) uniqs
+        (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)),
     typed, atEntry, ⟨consumedLookup, cursor, registers, raws,
       (Own.Plain.envBounded_empty H.size).bindAll _ (Own.Plain.dens_bounded den),
       FusedCtorOk.empty.bindAll _ _ compatible⟩,

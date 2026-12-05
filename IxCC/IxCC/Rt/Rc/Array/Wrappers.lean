@@ -413,51 +413,6 @@ def wrapKindSuffix : ElemKind → String
   | .packed .w32 => "_u32"
   | .packed .w64 => "_u64"
 
-/-- ElemKind-parametric `arrReplicate(n, v) -> a`:
-* For `.boxed`, identical to `wrapReplicate t` (counts `v` via `inc`/`dec`).
-* For `.packed w`, fills raw `w`-bit element `v` into slots `0 ..< n` with zero RC calls on `v`. -/
-def wrapReplicateK (t : ArrWrapperFns) (k : ElemKind) : Func :=
-  if k.isBoxed then wrapReplicate t else
-  { name := s!"rt_rc_arr_replicate{wrapKindSuffix k}"
-    params := [0, 1]
-    results := 1
-    blocks := #[
-      -- 0: untag n, branch on n == 0
-      { body := #[.assign 2 (.bin .shr .w64 (v 0) (i 1))]
-        term := .br .eq .w64 (v 2) (i 0) (to 1) (to 2) },
-      -- 1: n == 0 -> return empty immediate 1 (packed v is uncounted)
-      { term := .ret [i 1] },
-      -- 2: n > 0 -> alloc packed cell of capacity n, loop j = 0 ..< n
-      { body := #[.call [3] t.ops.alloc [v 2]]
-        term := .jump (to 3 [i 0]) },
-      -- 3: loop header j = v4 < n
-      { params := [4]
-        term := .br .ult .w64 (v 4) (v 2) (to 4) (to 5) },
-      -- 4: store raw w-bit v at [j], j := j + 1
-      { body := #[
-          .store k.width (Ops.elemAt k 3 4) (v 1),
-          .assign 5 (.bin .add .w64 (v 4) (i 1))]
-        term := .jump (to 3 [v 5]) },
-      -- 5: set size = n, return cell
-      { body := #[.store .w64 (cellAddr 3 8) (v 2)]
-        term := .ret [v 3] }] }
-
-/-- ElemKind-parametric `arrSet(a, idx, val) -> a'`:
-* For `.boxed`, identical to `wrapSet t` (calls 2-result `Ops.set .boxed` and drops overwritten element).
-* For `.packed w`, calls 1-result `Ops.set (.packed w)` with zero element-drop call. -/
-def wrapSetK (t : ArrWrapperFns) (k : ElemKind) : Func :=
-  if k.isBoxed then wrapSet t else
-  { name := s!"rt_rc_arr_set{wrapKindSuffix k}"
-    params := [0, 1, 2]
-    results := 1
-    blocks := #[
-      { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
-      { term := .trap, cold := true },
-      { body := #[
-          .assign 3 (.bin .shr .w64 (v 1) (i 1)),
-          .call [4] t.set [v 0, v 3, v 2]]
-        term := .ret [v 4] }] }
-
 /-- ElemKind-parametric `arrPush(a, val) -> a'`:
 * For `.boxed`, identical to `wrapPush t`.
 * For `.packed w`, stores raw `w`-bit `val` at `cellAddr 2 24` when growing from empty immediate `1`. -/
@@ -495,53 +450,248 @@ def wrapPopK (t : ArrWrapperFns) (k : ElemKind) : Func :=
       { body := #[.call [2] t.pop [v 0]]
         term := .ret [v 2] }] }
 
-/-- ElemKind-parametric wrapper `Lir.Func` for a `Src.ArrOp`. -/
-def arrOpWrapperFuncK (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) :
+/-! ## Static Packed Raw-ABI Certified RC Array Wrappers (`.w8` / `.w16` / `.w32` / `.w64`)
+
+Static `ElemKind`-specialized wrappers driven by verified `Fir.Shape` + `Cfg.Rc.Raw.ArrLayout`:
+* Indices and counts are passed directly as raw 64-bit unsigned words (zero `shr 1` untagging);
+* Packed elements are passed and returned directly as raw `w`-bit unsigned words (zero tagging,
+  zero `fitMask` check, zero dynamic tag dispatch, zero widening/promotion fallback);
+* `empty` (`1`) and `size` (tagged `(sz <<< 1) ||| 1`) remain shared across all 5 kinds;
+* `.boxed` keeps `arrBaseProcs` (`+0..14`) and `arrWrapperFuncs` (`+15..26`) at exact original indices. -/
+
+/-- Function indices for one packed element kind's underlying 10 `Ops` procedures. -/
+structure PackedKindFns where
+  ops : Ops.Fns
+  get : FunId
+  set : FunId
+  push : FunId
+  pop : FunId
+  extract : FunId
+  copySlice : FunId
+  ofList : FunId
+  toList : FunId
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Lift a `PackedKindFns` table into an `ArrWrapperFns` view using shared `size` and `consCell`. -/
+def PackedKindFns.toWrapperFns (t : PackedKindFns) (sizeFn consCellFn : FunId) : ArrWrapperFns where
+  ops := t.ops
+  size := sizeFn
+  get := t.get
+  set := t.set
+  push := t.push
+  pop := t.pop
+  extract := t.extract
+  copySlice := t.copySlice
+  ofList := t.ofList
+  consCell := consCellFn
+  toList := t.toList
+
+/-- Complete function-index table for the static-kind certified RC array runtime (`.boxed` +
+all 4 packed widths `.w8`, `.w32`, `.w64`, `.w16`). Preserves `boxed` at `+0..14` and `.w8`/`.w32`
+at `+27..46` for exact clobber compatibility. -/
+structure ArrStaticFns where
+  boxed : ArrWrapperFns
+  u8 : PackedKindFns
+  u32 : PackedKindFns
+  u64 : PackedKindFns
+  u16 : PackedKindFns
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Project a packed width's `PackedKindFns` from `ArrStaticFns`. -/
+def ArrStaticFns.packed (t : ArrStaticFns) : X86.Width → PackedKindFns
+  | .w8 => t.u8
+  | .w16 => t.u16
+  | .w32 => t.u32
+  | .w64 => t.u64
+
+/-- Project any `ElemKind`'s `ArrWrapperFns` view from `ArrStaticFns`. -/
+def ArrStaticFns.forKind (t : ArrStaticFns) : ElemKind → ArrWrapperFns
+  | .boxed => t.boxed
+  | .packed pw => (t.packed pw).toWrapperFns t.boxed.size t.boxed.consCell
+
+/-- Index of a kind-specific `Src.ArrOp` in the 10-entry packed wrapper block (`empty` and `size`
+are shared and return `none`). -/
+def packedOpIndex : Src.ArrOp → Option Nat
+  | .empty => none
+  | .replicate => some 0
+  | .size => none
+  | .get => some 1
+  | .set => some 2
+  | .push => some 3
+  | .pop => some 4
+  | .append => some 5
+  | .extract => some 6
+  | .copySlice => some 7
+  | .ofList => some 8
+  | .toList => some 9
+
+/-- Ordered list of the 10 kind-specific `Src.ArrOp`s. -/
+def packedArrOps : List Src.ArrOp :=
+  [.replicate, .get, .set, .push, .pop, .append, .extract, .copySlice, .ofList, .toList]
+
+/-- Static packed `arrReplicate(n : raw64, v : rawW) -> a`:
+zero `shr 1` on `n`, zero RC calls on `v`. -/
+def wrapReplicateRawK (t : ArrWrapperFns) (k : ElemKind) : Func where
+  name := s!"rt_rc_arr_replicate_raw{wrapKindSuffix k}"
+  params := [0, 1]
+  results := 1
+  blocks := #[
+    -- 0: branch on raw n == 0
+    { term := .br .eq .w64 (v 0) (i 0) (to 1) (to 2) },
+    -- 1: n == 0 -> return empty immediate 1
+    { term := .ret [i 1] },
+    -- 2: n > 0 -> alloc packed cell of capacity n, loop j = 0 ..< n
+    { body := #[.call [2] t.ops.alloc [v 0]]
+      term := .jump (to 3 [i 0]) },
+    -- 3: loop header j = v3 < n
+    { params := [3]
+      term := .br .ult .w64 (v 3) (v 0) (to 4) (to 5) },
+    -- 4: store raw w-bit v at [j], j := j + 1
+    { body := #[
+        .store k.width (Ops.elemAt k 2 3) (v 1),
+        .assign 4 (.bin .add .w64 (v 3) (i 1))]
+      term := .jump (to 3 [v 4]) },
+    -- 5: set size = n, return cell
+    { body := #[.store .w64 (cellAddr 2 8) (v 0)]
+      term := .ret [v 2] }]
+
+/-- Static packed `arrGet(a, idx : raw64) -> elem : rawW`:
+traps on empty array or out-of-bounds index; zero `shr 1`, zero retag. -/
+def wrapGetRawK (t : ArrWrapperFns) (k : ElemKind) : Func where
+  name := s!"rt_rc_arr_get_raw{wrapKindSuffix k}"
+  params := [0, 1]
+  results := 1
+  blocks := #[
+    { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+    { term := .trap, cold := true },
+    { body := #[.call [2] t.get [v 0, v 1]]
+      term := .ret [v 2] }]
+
+/-- Static packed `arrSet(a, idx : raw64, val : rawW) -> a'`:
+traps on empty array or out-of-bounds index; calls 1-result `Ops.set k` with zero `shr 1` and zero `dec`. -/
+def wrapSetRawK (t : ArrWrapperFns) (k : ElemKind) : Func where
+  name := s!"rt_rc_arr_set_raw{wrapKindSuffix k}"
+  params := [0, 1, 2]
+  results := 1
+  blocks := #[
+    { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+    { term := .trap, cold := true },
+    { body := #[.call [3] t.set [v 0, v 1, v 2]]
+      term := .ret [v 3] }]
+
+/-- Static packed `arrPush(a, val : rawW) -> a'`:
+identical to `wrapPushK` for packed `k` (element is already raw `w`-bit). -/
+def wrapPushRawK (t : ArrWrapperFns) (k : ElemKind) : Func :=
+  wrapPushK t k
+
+/-- Static packed `arrExtract(a, start : raw64, stop : raw64) -> c`:
+returns `1` when `a` is empty or `start ≥ min stop |a|`; otherwise delegates to `Ops.extract k`. -/
+def wrapExtractRawK (t : ArrWrapperFns) (k : ElemKind) : Func where
+  name := s!"rt_rc_arr_extract_raw{wrapKindSuffix k}"
+  params := [0, 1, 2]
+  results := 1
+  blocks := #[
+    { term := .br .tnz .w64 (v 0) (i 1) (to 1) (to 2) },
+    { term := .ret [i 1] },
+    { body := #[
+        .call [3] t.size [v 0],
+        .assign 4 (.select .ult .w64 (v 2) (v 3) (v 2) (v 3))]
+      term := .br .ult .w64 (v 1) (v 4) (to 3) (to 4) },
+    { body := #[.call [5] t.extract [v 0, v 1, v 2]]
+      term := .ret [v 5] },
+    { term := .ret [i 1] }]
+
+/-- Static packed `arrCopySlice(src, sOff : raw64, dst, dOff : raw64, len : raw64) -> c`:
+overflow-free raw-index wrapper delegating to `Ops.copySlice k` / `Ops.extract k`. -/
+def wrapCopySliceRawK (t : ArrWrapperFns) (k : ElemKind) : Func where
+  name := s!"rt_rc_arr_copy_slice_raw{wrapKindSuffix k}"
+  params := [0, 1, 2, 3, 4]
+  results := 1
+  blocks := #[
+    -- 0: dst empty?
+    { term := .br .tnz .w64 (v 2) (i 1) (to 1) (to 5) },
+    -- 1: dst empty; src empty?
+    { term := .br .tnz .w64 (v 0) (i 1) (to 2) (to 3) },
+    -- 2: both empty
+    { term := .ret [i 1] },
+    -- 3: dst empty, src non-empty -> n = min len (|src| - sOff), stop = sOff + n (never overflows)
+    { body := #[
+        .call [5] t.size [v 0],
+        .assign 6 (.bin .sub .w64 (v 5) (v 1)),
+        .assign 7 (.select .ult .w64 (v 1) (v 5) (v 6) (i 0)),
+        .assign 8 (.select .ult .w64 (v 4) (v 7) (v 4) (v 7)),
+        .assign 9 (.bin .add .w64 (v 1) (v 8))]
+      term := .br .ult .w64 (i 0) (v 8) (to 4) (to 8) },
+    -- 4: non-empty extract from src
+    { body := #[.call [10] t.extract [v 0, v 1, v 9]]
+      term := .ret [v 10] },
+    -- 5: dst non-empty; src empty?
+    { term := .br .tnz .w64 (v 0) (i 1) (to 6) (to 7) },
+    -- 6: src empty, dst non-empty -> fresh copy of dst, release dst
+    { body := #[
+        .call [11] t.size [v 2],
+        .call [12] t.extract [v 2, i 0, v 11],
+        .call [] t.ops.dec [v 2]]
+      term := .ret [v 12] },
+    -- 7: both non-empty -> Ops.copySlice k
+    { body := #[.call [13] t.copySlice [v 0, v 1, v 2, v 3, v 4]]
+      term := .ret [v 13] },
+    -- 8: empty extract from src into empty dst
+    { term := .ret [i 1] }]
+
+/-- The 10 per-kind `Ops` procedures for one packed element kind `k` (reusing shared `classFor`,
+`classWords`, `size`, `allocCell`). -/
+def packedKindProcs (t : Ops.Fns) (k : ElemKind) (consCellFn : FunId) (ll : ListLayout := {}) :
+    List Func :=
+  [ Ops.alloc t k, Ops.copy k, Ops.get k, Ops.set t k, Ops.push t k,
+    Ops.pop t k, Ops.extract t k, Ops.copySlice t k, Ops.ofList t k,
+    Ops.toList t k consCellFn ll.nilWord ]
+
+theorem packedKindProcs_length (t : Ops.Fns) (k : ElemKind) (consCellFn : FunId)
+    (ll : ListLayout := {}) : (packedKindProcs t k consCellFn ll).length = 10 := rfl
+
+/-- The static packed raw-ABI wrapper `Func` for a kind-specific `Src.ArrOp`. -/
+def packedOpWrapperFunc (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) :
     Src.ArrOp → Option Func
-  | .empty => some wrapEmpty
-  | .replicate => some (wrapReplicateK t k)
-  | .size => some (wrapSize t)
-  | .get => some (wrapGet t)
-  | .set => some (wrapSetK t k)
-  | .push => some (wrapPushK t k)
+  | .empty | .size => none
+  | .replicate => some (wrapReplicateRawK t k)
+  | .get => some (wrapGetRawK t k)
+  | .set => some (wrapSetRawK t k)
+  | .push => some (wrapPushRawK t k)
   | .pop => some (wrapPopK t k)
   | .append => some (wrapAppend t)
-  | .extract => some (wrapExtract t)
-  | .copySlice => some (wrapCopySlice t)
+  | .extract => some (wrapExtractRawK t k)
+  | .copySlice => some (wrapCopySliceRawK t k)
   | .ofList => some (wrapOfList t)
   | .toList => some (wrapToList t ll)
 
-/-- All 12 ElemKind-parametric wrapper functions in `supportedArrOps` order. -/
-def arrWrapperFuncsK (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) : List Func :=
-  [ wrapEmpty, wrapReplicateK t k, wrapSize t, wrapGet t, wrapSetK t k,
-    wrapPushK t k, wrapPopK t k, wrapAppend t, wrapExtract t, wrapCopySlice t,
+/-- The 10 static packed raw-ABI wrapper functions for element kind `k` in `packedArrOps` order. -/
+def packedWrapperFuncs (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) : List Func :=
+  [ wrapReplicateRawK t k, wrapGetRawK t k, wrapSetRawK t k, wrapPushRawK t k,
+    wrapPopK t k, wrapAppend t, wrapExtractRawK t k, wrapCopySliceRawK t k,
     wrapOfList t, wrapToList t ll ]
 
-/-- The 15 underlying `Ops` procedures instantiated at element kind `k` (`.boxed` or `.packed w`). -/
-def arrBaseProcsK (t : Ops.Fns) (k : ElemKind) (consCellFn : FunId) (ll : ListLayout := {}) :
-    List Func :=
-  [ arrClassFor, arrClassWords,
-    Ops.alloc t k, Ops.copy k, Ops.incs t,
-    Ops.size, Ops.get k, Ops.set t k, Ops.push t k,
-    Ops.pop t k, Ops.extract t k, Ops.copySlice t k,
-    Ops.ofList t k, Ops.allocCell ListLayout.consCls ll.consHeader,
-    Ops.toList t k consCellFn ll.nilWord ]
+theorem packedWrapperFuncs_length (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) :
+    (packedWrapperFuncs t k ll).length = 10 := rfl
 
-theorem arrWrapperFuncsK_boxed (t : ArrWrapperFns) (ll : ListLayout := {}) :
-    arrWrapperFuncsK t .boxed ll = arrWrapperFuncs t ll := rfl
+theorem packedWrapperFuncs_getElem? (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {})
+    {op : Src.ArrOp} {idx : Nat} (h : packedOpIndex op = some idx) :
+    (packedWrapperFuncs t k ll)[idx]? = packedOpWrapperFunc t k ll op := by
+  cases op <;> simp [packedOpIndex] at h <;> subst h <;> rfl
 
-theorem arrBaseProcsK_boxed (t : Ops.Fns) (consCellFn : FunId) (ll : ListLayout := {}) :
-    arrBaseProcsK t .boxed consCellFn ll = arrBaseProcs t consCellFn ll := rfl
+/-- All 80 static packed procedures appended after the 15 base boxed procs + 12 boxed wrappers:
+4 × 10 packed `Ops` (`.w8`, `.w32`, `.w64`, `.w16`) + 4 × 10 static packed raw-ABI wrappers. -/
+def arrPackedProcs (t : ArrStaticFns) (ll : ListLayout := {}) : List Func :=
+  packedKindProcs t.u8.ops (.packed .w8) t.boxed.consCell ll ++
+  packedKindProcs t.u32.ops (.packed .w32) t.boxed.consCell ll ++
+  packedKindProcs t.u64.ops (.packed .w64) t.boxed.consCell ll ++
+  packedKindProcs t.u16.ops (.packed .w16) t.boxed.consCell ll ++
+  packedWrapperFuncs (t.forKind (.packed .w8)) (.packed .w8) ll ++
+  packedWrapperFuncs (t.forKind (.packed .w32)) (.packed .w32) ll ++
+  packedWrapperFuncs (t.forKind (.packed .w64)) (.packed .w64) ll ++
+  packedWrapperFuncs (t.forKind (.packed .w16)) (.packed .w16) ll
 
-theorem arrWrapperFuncsK_length (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) :
-    (arrWrapperFuncsK t k ll).length = supportedArrOps.length := rfl
-
-theorem arrBaseProcsK_length (t : Ops.Fns) (k : ElemKind) (consCellFn : FunId) (ll : ListLayout := {}) :
-    (arrBaseProcsK t k consCellFn ll).length = 15 := rfl
-
-theorem arrWrapperFuncsK_getElem? (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {})
-    {op : Src.ArrOp} {idx : Nat} (h : arrOpIndex op = some idx) :
-    (arrWrapperFuncsK t k ll)[idx]? = arrOpWrapperFuncK t k ll op := by
-  cases op <;> simp [arrOpIndex] at h <;> subst h <;> rfl
+theorem arrPackedProcs_length (t : ArrStaticFns) (ll : ListLayout := {}) :
+    (arrPackedProcs t ll).length = 80 := rfl
 
 end IxCC.Rt.Rc.Array

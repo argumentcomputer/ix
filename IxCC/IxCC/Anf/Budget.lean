@@ -161,11 +161,9 @@ def Exp.depthUpTo (cap nodes : Nat) (e : Exp) : Nat :=
 step and after every shrink round. The traversals after P1 overflow an 8 MiB
 stack no shallower than a walk over nested single-alternative `case`s (about
 12,290 steps; Fir to x86 survive 16,383 levels), and a walk starts at most this
-deep, below its own budget (`Walk.maxWalkDepth`, a quarter of that). The
-deepest committed global is 752 deep, so the headroom over honest programs is
-2.7×, which is what four times below the 8 MiB threshold leaves room for; see
+deep, below its own budget (`Walk.maxWalkDepth`, half of that); see
 `docs/compiler-design.md`, "Middle-end budgets". -/
-def maxDepth : Nat := 2048
+def maxDepth : Nat := 5120
 
 /-- The deepest level of the Lam terms in `todo`, as `Exp.depthGo`. -/
 def lamDepthGo (cap : Nat) : Nat → List (Lam.Term × Nat) → Nat → Nat

@@ -577,7 +577,19 @@ def requiredFilterCoverage : Array (String × String) := #[
   ("crates/ix-prover/src/fft_compare.rs", "rust"),
   ("crates/ix-prover/src/fft_compare.rs", "cuda"),
   ("crates/ix-prover/src/lazy_assumed.rs", "rust"),
-  ("crates/ix-prover/src/lazy_assumed.rs", "cuda")]
+  ("crates/ix-prover/src/lazy_assumed.rs", "cuda"),
+  -- `Main.lean` imports the nested packages and the whole CLI, so every job
+  -- that builds or runs `ix` must be triggered by them.
+  ("Aiur/Aiur.lean", "host"),
+  ("IxVM/IxVM.lean", "host"),
+  ("MultiStark/MultiStark.lean", "host"),
+  ("Main.lean", "kernel"),
+  ("Ix/Cli/CompileCmd.lean", "kernel"),
+  ("MultiStark/MultiStark.lean", "kernel"),
+  ("Main.lean", "formal"),
+  ("Ix/Cli/CompileCmd.lean", "formal"),
+  (".github/fixtures/tc-parity-consts.txt", "host"),
+  ("Tests/FFIMain.lean", "ffi")]
 
 /-- `leanchecker` roots and formal-only modules whose entire transitive project
 import closure must be covered by the corresponding CI filter group. -/

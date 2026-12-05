@@ -1,4 +1,6 @@
 import IxCC.Own.Plain.Check
+import IxCC.Own.Plain.FirOpt
+import IxCC.Own.Plain.Live
 
 /-! Focused canonical-transfer controls. Expected action sequences are written
 independently; mutants exercise the safety obligations the later refinement
@@ -392,5 +394,369 @@ example : lowerCode [0, 9] [] immElisionCode =
             (.bind 5 (.ctor consInfo [.var 4, .var 2])
               (.act (.dec 9) (.ret (.var 5))))))) := rfl
 example : checkBody [] [0, 9] immElisionCode (lowerCode [0, 9] [] immElisionCode) = true := by decide +kernel
+
+-- 8. Wave 5 FirOpt & Live regressions:
+-- (a) SpecInline inlines leaf constructor wrappers in `bind` position (while preserving shared
+-- `tcall` constructor wrappers so large match tables do not duplicate inline allocations).
+private def leafCtorProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 900 [], params := [(0, .tobj), (1, .tobj)],
+        body := .bind 3 (.call 1 [.var 0, .var 1]) (.ret (.var 3)) },
+      { key := .const 901 [], params := [(0, .tobj), (1, .tobj)],
+        body := .bind 2 (.ctor consInfo [.var 0, .var 1]) (.ret (.var 2)) }]
+    size := 2, exports := [0], ctors := [], known := default }
+
+#guard match (SpecInline.run leafCtorProg).fun? 0 with
+  | some fd => match fd.body with
+    | .bind 3 (.ctor _ [.var 0, .var 1]) (.ret (.var 3)) => true
+    | _ => false
+  | none => false
+
+-- (b) Sink sinks pure constructor allocations past pure projections into a unique case arm.
+private def sinkPastProjCode : Fir.Code :=
+  .bind 2 (.ctor consInfo [.var 0, .var 1])
+    (.bind 3 (.proj 0 consKey 0)
+      (.case 3 [
+        .mk nilKey (.ret (.var 1)),
+        .mk consKey (.ret (.var 2))] none))
+
+#guard match Sink.sinkCode sinkPastProjCode with
+  | .bind 3 (.proj 0 _ 0) (.case 3 [.mk _ (.ret (.var 1)), .mk _ (.bind 2 (.ctor _ _) (.ret (.var 2)))] none) => true
+  | _ => false
+
+-- (c) UnboxProd specializes small helpers whose parameter is scrutinized by `case` on a local ctor.
+private def unboxCaseProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 920 [], params := [(0, .tobj), (1, .tobj)],
+        body := .bind 2 (.ctor consInfo [.var 0, .var 1]) (.tcall 1 [.var 2]) },
+      { key := .const 921 [], params := [(0, .tobj)],
+        body := .case 0 [
+          .mk nilKey (.ret (.lit (.nat 0))),
+          .mk consKey (.bind 1 (.proj 0 consKey 0) (.ret (.var 1)))] none }]
+    size := 2, exports := [0]
+    ctors := [{ key := nilKey, tag := 0, arity := 0 }, { key := consKey, tag := 1, arity := 2 }]
+    known := default }
+
+#guard (UnboxProd.run unboxCaseProg).size == 3
+
+-- (e) Live.inferBorrows preserves `@borrowed` on parameters callers keep live (`kept`), while
+-- allowing parameters that callers exclusively move (`moved && !kept`) to become owned.
+private def projCtorBody : Fir.Code :=
+  .case 0 [
+    .mk nilKey (.ret (.lit (.nat 0))),
+    .mk consKey
+      (.bind 1 (.proj 0 consKey 0)
+        (.bind 2 (.ctor nilInfo [])
+          (.bind 3 (.ctor consInfo [.var 1, .var 2])
+            (.ret (.var 3)))))] none
+
+private def movedKeptProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 930 [], params := [(0, .tobj)],
+        body :=
+          .bind 1 (.call 1 [.var 0])
+            (.bind 2 (.call 2 [.var 0])
+              (.bind 3 (.ctor consInfo [.var 1, .var 2])
+                (.ret (.var 3)))) },
+      { key := .const 931 [], params := [(0, .tobj)], body := projCtorBody },
+      { key := .const 932 [], params := [(0, .tobj)], body := projCtorBody }]
+    size := 3, exports := [0]
+    ctors := [{ key := nilKey, tag := 0, arity := 0 }, { key := consKey, tag := 1, arity := 2 }]
+    known := default }
+
+#guard (Live.inferBorrows movedKeptProg).getD 1 [] == [true]
+#guard (Live.inferBorrows movedKeptProg).getD 2 [] == [false]
+
+-- 9. Pillar 1 SmallInline regressions:
+mutual
+private def hasCallCode : Fir.Code → Bool
+  | .bind _ (.call _ _) _ | .tcall _ _ => true
+  | .bind _ _ k => hasCallCode k
+  | .jp _ _ _ b k => hasCallCode b || hasCallCode k
+  | .case _ alts d => hasCallAlts alts || hasCallOpt d
+  | _ => false
+
+private def hasCallAlts : List Fir.Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasCallCode b || hasCallAlts rest
+
+private def hasCallOpt : Option Fir.Code → Bool
+  | none => false
+  | some c => hasCallCode c
+end
+
+mutual
+private def hasJpCode : Fir.Code → Bool
+  | .jp .. => true
+  | .bind _ _ k => hasJpCode k
+  | .case _ alts d => hasJpAlts alts || hasJpOpt d
+  | _ => false
+
+private def hasJpAlts : List Fir.Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasJpCode b || hasJpAlts rest
+
+private def hasJpOpt : Option Fir.Code → Bool
+  | none => false
+  | some c => hasJpCode c
+end
+
+-- (a) 2-round bottom-up straight-line inlining (`main -> mid -> leaf`), zero extra `jp`:
+private def smallChainProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 940 [], params := [(0, .tobj)],
+        body := .bind 1 (.call 1 [.var 0]) (.ret (.var 1)), vars := 2 },
+      { key := .const 941 [], params := [(0, .tobj)],
+        body := .bind 1 (.call 2 [.var 0])
+          (.bind 2 (.prim .natAdd [.var 1, .lit (.nat 10)]) (.ret (.var 2))), vars := 3 },
+      { key := .const 942 [], params := [(0, .tobj)],
+        body := .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)])
+          (.bind 2 (.prim .natAdd [.var 1, .var 1]) (.ret (.var 2))), vars := 3 }]
+    size := 3, exports := [0], ctors := [], known := default }
+
+#guard match (SmallInline.run smallChainProg).fun? 0 with
+  | some fd => !hasCallCode fd.body && !hasJpCode fd.body
+  | none => false
+
+-- (b) Branching small helper splices via non-recursive `jp` (zero continuation duplication):
+private def branchingHelperProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 943 [], params := [(0, .tobj)],
+        body := .bind 1 (.call 1 [.var 0])
+          (.bind 2 (.prim .natAdd [.var 1, .lit (.nat 7)]) (.ret (.var 2))), vars := 3 },
+      { key := .const 944 [], params := [(0, .tobj)],
+        body := .case 0 [
+          .mk natZeroKey (.ret (.lit (.nat 1))),
+          .mk natSuccKey (.bind 1 (.proj 0 natSuccKey 0) (.ret (.var 1)))] none, vars := 2 }]
+    size := 2, exports := [0], ctors := listCtors, known := listKnown }
+
+#guard match (SmallInline.run branchingHelperProg).fun? 0 with
+  | some fd => !hasCallCode fd.body && hasJpCode fd.body
+  | none => false
+
+-- (c) Self-recursive and mutually-recursive callees are NEVER inlined:
+private def mutRecProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 945 [], params := [(0, .tobj)],
+        body := .tcall 1 [.var 0], vars := 1 },
+      { key := .const 946 [], params := [(0, .tobj)],
+        body := .tcall 2 [.var 0], vars := 1 },
+      { key := .const 947 [], params := [(0, .tobj)],
+        body := .tcall 1 [.var 0], vars := 1 }]
+    size := 3, exports := [0], ctors := [], known := default }
+
+#guard match (SmallInline.run mutRecProg).fun? 0 with
+  | some fd => hasCallCode fd.body
+  | none => false
+
+-- (d) Helpers containing a recursive `jp` are never inlined (prevents loop duplication & keeps clock exact):
+private def recJpHelperProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 948 [], params := [(0, .tobj)],
+        body := .bind 1 (.call 1 [.var 0]) (.ret (.var 1)), vars := 2 },
+      { key := .const 949 [], params := [(0, .tobj)],
+        body := .jp 0 [1] true (.ret (.var 1)) (.jmp 0 [.var 0]), vars := 2, joins := 1 }]
+    size := 2, exports := [0], ctors := [], known := default }
+
+#guard match (SmallInline.run recJpHelperProg).fun? 0 with
+  | some fd => hasCallCode fd.body
+  | none => false
+
+-- (e) Single-use internal helper (`callCount == 1 && !export`, size > 80 and ≤ 200) inlines cleanly:
+private def mkAddChain : Nat → Fir.Var → Fir.Code
+  | 0, v => .ret (.var v)
+  | n + 1, v => .bind (v + 1) (.prim .natAdd [.var v, .lit (.nat 1)]) (mkAddChain n (v + 1))
+
+private def singleUseBigProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 950 [], params := [(0, .tobj)],
+        body := .bind 1 (.call 1 [.var 0]) (.ret (.var 1)), vars := 2 },
+      { key := .const 951 [], params := [(0, .tobj)],
+        body := mkAddChain 90 0, vars := 91 }]
+    size := 2, exports := [0], ctors := [], known := default }
+
+#guard match (SmallInline.run singleUseBigProg).fun? 0 with
+  | some fd => !hasCallCode fd.body && !hasJpCode fd.body
+  | none => false
+
+-- (f) Dead single-use callee is stubbed to `.trap` after inlining (keeping `P.size` & `programDomain`):
+#guard match (SmallInline.run singleUseBigProg).fun? 1 with
+  | some fd => match fd.body with | .trap => true | _ => false
+  | none => false
+
+-- (g) Single-pass Kosaraju SCC: acyclic wrapper calling a mutual cycle IS inlined,
+-- while the mutually-recursive cycle itself is NOT inlined:
+private def wrapperToCycleProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [
+      { key := .const 952 [], params := [(0, .tobj)],
+        body := .bind 1 (.call 1 [.var 0]) (.ret (.var 1)), vars := 2 },
+      { key := .const 953 [], params := [(0, .tobj)],
+        body := .tcall 2 [.var 0], vars := 1 },
+      { key := .const 954 [], params := [(0, .tobj)],
+        body := .tcall 3 [.var 0], vars := 1 },
+      { key := .const 955 [], params := [(0, .tobj)],
+        body := .tcall 2 [.var 0], vars := 1 }]
+    size := 4, exports := [0], ctors := [], known := default }
+
+#guard match (SmallInline.run wrapperToCycleProg).fun? 0, (SmallInline.run wrapperToCycleProg).fun? 1 with
+  | some f0, some f1 =>
+    (match f0.body with
+      | .bind 2 (.arg (.var 0)) (.bind 1 (.call 2 [.var 2]) (.ret (.var 1))) => true
+      | _ => false) &&
+    (match f1.body with | .trap => true | _ => false)
+  | _, _ => false
+
+/-! ## Certified Literal `arrOfList` Cons-List Fusion (`ArrLitFuse`) -/
+
+private def arrFuseKnown : Lam.Known :=
+  { listKnown with listNil := some nilKey, listCons := some consKey }
+
+private def mkArrFuseProg (body : Fir.Code) (params : List (Fir.Var × Fir.Rep) := [(0, .tobj), (1, .tobj), (2, .tobj)])
+    (vars : Nat := 20) : Fir.Program :=
+  { funs := Src.NatMap.ofDense [{ key := .const 960 [], params, body, vars }]
+    size := 1, exports := [0], ctors := listCtors, known := arrFuseKnown }
+
+mutual
+private def countArrOpCode (target : Src.ArrOp) : Fir.Code → Nat
+  | .bind _ (.prim (.arr op) _) k => (if op == target then 1 else 0) + countArrOpCode target k
+  | .bind _ _ k => countArrOpCode target k
+  | .jp _ _ _ b k => countArrOpCode target b + countArrOpCode target k
+  | .case _ alts d => countArrOpAlts target alts + countArrOpOpt target d
+  | .jmp .. | .ret _ | .tcall .. | .trap => 0
+
+private def countArrOpAlts (target : Src.ArrOp) : List Fir.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countArrOpCode target b + countArrOpAlts target rest
+
+private def countArrOpOpt (target : Src.ArrOp) : Option Fir.Code → Nat
+  | none => 0
+  | some c => countArrOpCode target c
+end
+
+mutual
+private def countCtorKeyCode (target : Key.CtorKey) : Fir.Code → Nat
+  | .bind _ (.ctor c _) k => (if c.key == target then 1 else 0) + countCtorKeyCode target k
+  | .bind _ _ k => countCtorKeyCode target k
+  | .jp _ _ _ b k => countCtorKeyCode target b + countCtorKeyCode target k
+  | .case _ alts d => countCtorKeyAlts target alts + countCtorKeyOpt target d
+  | .jmp .. | .ret _ | .tcall .. | .trap => 0
+
+private def countCtorKeyAlts (target : Key.CtorKey) : List Fir.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countCtorKeyCode target b + countCtorKeyAlts target rest
+
+private def countCtorKeyOpt (target : Key.CtorKey) : Option Fir.Code → Nat
+  | none => 0
+  | some c => countCtorKeyCode target c
+end
+
+-- (a) Empty list literal `#[]` fuses to `arrEmpty 0` with 0 `List.nil` and 0 `arrOfList`:
+private def fuseEmptyBody : Fir.Code :=
+  .bind 3 (.ctor nilInfo [])
+    (.bind 4 (.prim (.arr .ofList) [.var 3]) (.ret (.var 4)))
+
+#guard match (ArrLitFuse.run (mkArrFuseProg fuseEmptyBody)).fun? 0 with
+  | some fd =>
+    countArrOpCode .ofList fd.body == 0 &&
+    countArrOpCode .empty fd.body == 1 &&
+    countCtorKeyCode nilKey fd.body == 0
+  | none => false
+
+-- (b) Singleton `#[v0]` fuses to `arrReplicate 1 v0` with 0 `arrSet`, 0 `List.cons`, 0 `List.nil`:
+private def fuseSingletonBody : Fir.Code :=
+  .bind 3 (.ctor nilInfo [])
+    (.bind 4 (.ctor consInfo [.var 0, .var 3])
+      (.bind 5 (.prim (.arr .ofList) [.var 4]) (.ret (.var 5))))
+
+#guard match (ArrLitFuse.run (mkArrFuseProg fuseSingletonBody)).fun? 0 with
+  | some fd =>
+    countArrOpCode .ofList fd.body == 0 &&
+    countArrOpCode .replicate fd.body == 1 &&
+    countArrOpCode .set fd.body == 0 &&
+    countCtorKeyCode consKey fd.body == 0 &&
+    countCtorKeyCode nilKey fd.body == 0
+  | none => false
+
+-- (c) 3-element `#[v0, v1, v2]` fuses to 1 `arrReplicate 3 v0` + 2 `arrSet`s, eliminating all 3 cons/nil cells,
+--     and agrees identically under `Fir.run`:
+private def fuseThreeBody : Fir.Code :=
+  .bind 3 (.ctor nilInfo [])
+    (.bind 4 (.ctor consInfo [.var 2, .var 3])
+      (.bind 5 (.ctor consInfo [.var 1, .var 4])
+        (.bind 6 (.ctor consInfo [.var 0, .var 5])
+          (.bind 7 (.prim (.arr .ofList) [.var 6]) (.ret (.var 7))))))
+
+private def fuseThreeProg : Fir.Program := mkArrFuseProg fuseThreeBody
+
+#guard match (ArrLitFuse.run fuseThreeProg).fun? 0 with
+  | some fd =>
+    countArrOpCode .ofList fd.body == 0 &&
+    countArrOpCode .replicate fd.body == 1 &&
+    countArrOpCode .set fd.body == 2 &&
+    countCtorKeyCode consKey fd.body == 0 &&
+    countCtorKeyCode nilKey fd.body == 0
+  | none => false
+
+#guard match Fir.run fuseThreeProg 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)],
+             Fir.run (ArrLitFuse.run fuseThreeProg) 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+-- (d) Multi-use list (`xs` also returned or consumed after `arrOfList`) is NOT fused:
+private def fuseMultiUseBody : Fir.Code :=
+  .bind 3 (.ctor nilInfo [])
+    (.bind 4 (.ctor consInfo [.var 0, .var 3])
+      (.bind 5 (.prim (.arr .ofList) [.var 4])
+        (.bind 6 (.ctor consInfo [.var 5, .var 4]) (.ret (.var 6)))))
+
+#guard match (ArrLitFuse.run (mkArrFuseProg fuseMultiUseBody)).fun? 0 with
+  | some fd =>
+    countArrOpCode .ofList fd.body == 1 &&
+    countArrOpCode .replicate fd.body == 0 &&
+    countCtorKeyCode consKey fd.body == 2
+  | none => false
+
+-- (e) Shadowed element variable invalidates tracked list (preserves exact semantics!):
+private def fuseShadowedBody : Fir.Code :=
+  .bind 3 (.ctor nilInfo [])
+    (.bind 4 (.ctor consInfo [.var 0, .var 3])
+      (.bind 0 (.prim .natAdd [.var 0, .lit (.nat 99)])
+        (.bind 5 (.prim (.arr .ofList) [.var 4]) (.ret (.var 5)))))
+
+private def fuseShadowedProg : Fir.Program := mkArrFuseProg fuseShadowedBody
+
+#guard match (ArrLitFuse.run fuseShadowedProg).fun? 0 with
+  | some fd => countArrOpCode .ofList fd.body == 1
+  | none => false
+
+#guard match Fir.run fuseShadowedProg 10 0 [.lit (.nat 7), .lit (.nat 8), .lit (.nat 9)],
+             Fir.run (ArrLitFuse.run fuseShadowedProg) 10 0 [.lit (.nat 7), .lit (.nat 8), .lit (.nat 9)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+-- (f) Interleaved non-cons computation between `cons` cells still fuses cleanly and matches `Fir.run`:
+private def fuseInterleavedBody : Fir.Code :=
+  .bind 3 (.ctor nilInfo [])
+    (.bind 4 (.prim .natAdd [.var 1, .lit (.nat 5)])
+      (.bind 5 (.ctor consInfo [.var 4, .var 3])
+        (.bind 6 (.prim .natAdd [.var 0, .lit (.nat 1)])
+          (.bind 7 (.ctor consInfo [.var 6, .var 5])
+            (.bind 8 (.prim (.arr .ofList) [.var 7]) (.ret (.var 8)))))))
+
+private def fuseInterleavedProg : Fir.Program := mkArrFuseProg fuseInterleavedBody
+
+#guard match (ArrLitFuse.run fuseInterleavedProg).fun? 0 with
+  | some fd =>
+    countArrOpCode .ofList fd.body == 0 &&
+    countArrOpCode .replicate fd.body == 1 &&
+    countArrOpCode .set fd.body == 1 &&
+    countCtorKeyCode consKey fd.body == 0 &&
+    countCtorKeyCode nilKey fd.body == 0
+  | none => false
+
+#guard match Fir.run fuseInterleavedProg 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)],
+             Fir.run (ArrLitFuse.run fuseInterleavedProg) 10 0 [.lit (.nat 10), .lit (.nat 20), .lit (.nat 30)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
 
 end IxCCTests.Own.Plain.PlainTests

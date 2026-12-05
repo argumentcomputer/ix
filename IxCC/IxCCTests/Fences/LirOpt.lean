@@ -200,61 +200,61 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.check_refines' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.check_refines
 
-/-- info: 'IxCC.Lir.Opt.runLocal_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.runLocal_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.runLocal_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.runLocal_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.runLocal_sim
 
-/-- info: 'IxCC.Lir.Opt.runLocalAt_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.runLocalAt_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.runLocalAt_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.runLocalAt_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.runLocalAt_sim
 
-/-- info: 'IxCC.Lir.Opt.inlineTailLoop_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.inlineTailLoop_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineTailLoop_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.inlineTailLoop_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineTailLoop_sim
 
-/-- info: 'IxCC.Lir.Opt.inlineHelpersLoop_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.inlineHelpersLoop_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineHelpersLoop_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.inlineHelpersLoop_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineHelpersLoop_sim
 
-/-- info: 'IxCC.Lir.Opt.versionOddLoop_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.versionOddLoop_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.versionOddLoop_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.versionOddLoop_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.versionOddLoop_sim
 
-/-- info: 'IxCC.Lir.Opt.ifConvDiamondStep_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.ifConvDiamondStep_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondStep_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.ifConvDiamondStep_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvDiamondStep_sim
 
-/-- info: 'IxCC.Lir.Opt.ifConvLoop_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.ifConvLoop_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvLoop_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.ifConvLoop_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.ifConvLoop_sim
 
-/-- info: 'IxCC.Lir.Opt.inlineSelfLoop_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.inlineSelfLoop_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineSelfLoop_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.inlineSelfLoop_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.inlineSelfLoop_sim
 
-/-- info: 'IxCC.Lir.Opt.unrollLoop_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.unrollLoop_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.unrollLoop_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.unrollLoop_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.unrollLoop_sim
 
-/-- info: 'IxCC.Lir.Opt.run_wellFormed' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Lir.Opt.run_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.run_wellFormed
 
 /-- info: 'IxCC.Lir.Opt.run_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/

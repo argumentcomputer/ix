@@ -1834,6 +1834,22 @@ private theorem arrayForceSlots_relRefines {op : ArrayOp} {args args' : List Slo
           | nil => simp [Program.arrayForceSlots] at h
         | nil => simp [Program.arrayForceSlots] at h
       | nil => simp [Program.arrayForceSlots] at h
+    | getInternal =>
+      cases hrest with
+      | cons ha h2 =>
+        cases h2 with
+        | cons hi h3 =>
+          cases h3 with
+          | cons _ h4 =>
+            cases h4 with
+            | nil =>
+              simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
+              obtain ⟨rfl, rfl⟩ := h
+              exact ⟨_, _, rfl, h1, .cons ha (.cons hi .nil)⟩
+            | cons _ _ => simp [Program.arrayForceSlots] at h
+          | nil => simp [Program.arrayForceSlots] at h
+        | nil => simp [Program.arrayForceSlots] at h
+      | nil => simp [Program.arrayForceSlots] at h
     | _ =>
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
@@ -1850,6 +1866,26 @@ private theorem arrayValue_relRefines (hPQ : Program.RelRefines p q) {op : Array
   · simp only [ite_pos_rel hls] at ha; cases ha
   · simp only [ite_neg_rel hls] at ha ⊢
     cases op with
+    | mk =>
+      cases hvs with
+      | @cons v1 v1' _ _ h1 hnil =>
+        cases hnil with
+        | nil =>
+          cases hl : p.asList? v1 with
+          | none => simp [hl] at ha
+          | some xs =>
+            simp only [hl] at ha
+            cases hmk : p.mkArray? sα xs with
+            | none => simp [hmk, IxCC.Sem.Result.ofOption] at ha
+            | some w =>
+              simp only [hmk, IxCC.Sem.Result.ofOption, IxCC.Sem.Result.ok.injEq] at ha
+              subst ha
+              rcases asList?_relRefines hPQ h1 hl with ⟨xs', hxs', hxsSim⟩ | hxsNone
+              · obtain ⟨w', hw', hww'⟩ := mkArray?_relRefines hPQ hsα hxsSim hmk
+                exact .inl ⟨w', by simp [hxs', hw', IxCC.Sem.Result.ofOption], hww'⟩
+              · exact .inr (by simp [hxsNone])
+        | cons _ _ => simp at ha
+      | nil => simp at ha
     | emptyWithCapacity =>
       cases hvs with
       | cons h1 hnil =>
@@ -2014,7 +2050,34 @@ private theorem arrayValue_relRefines (hPQ : Program.RelRefines p q) {op : Array
           | nil => simp at ha
         | nil => simp at ha
       | nil => simp at ha
-    | getInternal | extract | copySlice | swap => simp at ha
+    | getInternal =>
+      cases hvs with
+      | @cons v1 v1' _ _ h1 h2 =>
+        cases h2 with
+        | cons hidx hnil =>
+          cases hnil with
+          | nil =>
+            cases hidx with
+            | irr_right _ _ _ _ => exact .inr rfl
+            | lit i =>
+              cases has : p.asArray? v1 with
+              | none => simp [has] at ha
+              | some xs =>
+                simp only [has] at ha
+                cases hx : xs[i]? with
+                | none => simp [hx] at ha
+                | some x =>
+                  simp only [hx, IxCC.Sem.Result.ok.injEq] at ha
+                  subst ha
+                  rcases asArray?_relRefines hPQ h1 has with ⟨xs', hxs', hxsSim⟩ | hxsNone
+                  · obtain ⟨x', hx', hxx'⟩ := hxsSim.getElem?_some hx
+                    exact .inl ⟨x', by simp [hxs', hx'], hxx'⟩
+                  · exact .inr (by simp [hxsNone])
+            | _ => simp at ha
+          | cons _ _ => simp at ha
+        | nil => simp at ha
+      | nil => simp at ha
+    | extract | copySlice | swap => simp at ha
 
 private theorem limbForceSlots_relRefines {op : LimbOp} {args args' : List Slot}
     {toForce : List Slot} (hargs : SlotsIrrSim p q args args')

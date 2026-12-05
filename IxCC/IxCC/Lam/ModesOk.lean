@@ -117,6 +117,87 @@ def info (t : Term) : Except String (GInfo × List Kind) := do
   let kinds ← teleKinds ms 0 body
   return ({ tele := ms, sigs := kinds.map fun | .strict => [] | .name s => s }, kinds)
 
+mutual
+
+/-- Collect dispatch signatures of by-name globals to which binder `lvl` (at depth `d`)
+is forwarded as a `.name` argument. -/
+def fwdSigs (G : Src.NatMap GInfo) (lvl d : Nat) (inSpine : Bool) : Term → List (List Mode)
+  | .app f a m =>
+    let here := if inSpine then [] else
+      match Term.spine (.app f a m) with
+      | (.glob g', args) =>
+        let gi' := (G.get? g').getD {}
+        (args.zipIdx).filterMap fun ((arg, am), k) =>
+          match am, arg with
+          | .name, .var i =>
+            if i < d && d - 1 - i == lvl then
+              let sig := gi'.sigs.getD k []
+              if hasName sig then some sig else none
+            else none
+          | _, _ => none
+      | _ => []
+    here ++ fwdSigs G lvl d true f ++ fwdSigs G lvl d false a
+  | .lam _ _ b => fwdSigs G lvl (d + 1) false b
+  | .letE _ v b => fwdSigs G lvl d false v ++ fwdSigs G lvl (d + 1) false b
+  | .con _ fs | .prim _ fs => fwdSigsList G lvl d fs
+  | .case s alts dflt =>
+    fwdSigs G lvl d false s ++ fwdSigsAlts G lvl d alts ++ fwdSigsOpt G lvl d dflt
+  | .proj _ _ s | .tick s => fwdSigs G lvl d false s
+  | .var _ | .glob _ | .lit _ | .box | .trap => []
+
+def fwdSigsList (G : Src.NatMap GInfo) (lvl d : Nat) : List Term → List (List Mode)
+  | [] => []
+  | t :: ts => fwdSigs G lvl d false t ++ fwdSigsList G lvl d ts
+
+def fwdSigsAlts (G : Src.NatMap GInfo) (lvl d : Nat) : List Alt → List (List Mode)
+  | [] => []
+  | .mk _ n b :: as => fwdSigs G lvl (d + n) false b ++ fwdSigsAlts G lvl d as
+
+def fwdSigsOpt (G : Src.NatMap GInfo) (lvl d : Nat) : Option Term → List (List Mode)
+  | none => []
+  | some t => fwdSigs G lvl d false t
+
+end
+
+/-- Propagate forwarded minor dispatch signatures across mutual/nested `.recStar` globals
+for binders that have no direct spine dispatches in their own body. -/
+def propagateSigs (gs : List (GlobalId × Global)) : Nat → Src.NatMap GInfo → Src.NatMap GInfo
+  | 0, G => G
+  | fuel + 1, G =>
+    let G' := gs.foldl (init := G) fun acc (g, gl) =>
+      match acc.get? g with
+      | none => acc
+      | some gi =>
+        let (ms, body) := gl.body.telescope
+        if gi.tele.length != ms.length || gi.sigs.length != ms.length then acc
+        else
+          let sigs' := (ms.zipIdx).map fun (m, i) =>
+            let cur := gi.sigs.getD i []
+            if m == .name && cur.isEmpty && (body.dispatches i ms.length false).isEmpty then
+              match fwdSigs G i ms.length false body with
+              | s :: _ => s
+              | [] => cur
+            else cur
+          if sigs' == gi.sigs then acc
+          else acc.insert g { gi with sigs := sigs' }
+    propagateSigs gs fuel G'
+
+/-- Verify that `gi` matches `t`'s telescope and every direct dispatch of each `name`
+binder in `t`'s body agrees with `gi.sigs`, returning the telescope's `Kind`s. -/
+def infoWithSigs (t : Term) (gi : GInfo) : Except String (List Kind) := do
+  let (ms, body) := t.telescope
+  unless gi.tele == ms && gi.sigs.length == ms.length do
+    throw "global info does not match its telescope"
+  (ms.zipIdx).mapM fun (m, i) =>
+    let sig := gi.sigs.getD i []
+    match m with
+    | .strict =>
+      if sig.isEmpty then pure .strict
+      else throw s!"strict binder at level {i} has non-empty signature"
+    | .name =>
+      if (body.dispatches i ms.length false).all (· == sig) then pure (.name sig)
+      else throw s!"binder at level {i} is dispatched with another signature"
+
 /-- The mode and signature expected at argument position `i`. -/
 def expected (tele : List Mode) (sigs : List (List Mode)) (i : Nat) : Mode × List Mode :=
   (tele.getD i .strict, sigs.getD i [])
@@ -236,9 +317,10 @@ def run (P : Program) : Except String Unit := do
   let infos ← gs.mapM fun (g, gl) => do
     let (gi, _) ← (info gl.body).mapError (s!"global {g} ({gl.key.render}): " ++ ·)
     return (g, gi)
-  let G : Src.NatMap GInfo := Src.NatMap.ofList infos
+  let G : Src.NatMap GInfo := propagateSigs gs 8 (Src.NatMap.ofList infos)
   for (g, gl) in gs do
-    let (gi, kinds) ← (info gl.body).mapError (s!"global {g}: " ++ ·)
+    let some gi := G.get? g | throw s!"global {g} ({gl.key.render}): missing info"
+    let kinds ← (infoWithSigs gl.body gi).mapError (s!"global {g}: " ++ ·)
     match gl.key with
     | .byName .. | .recStar .. => pure ()
     | _ => if hasName gi.tele then throw s!"global {g} ({gl.key.render}) has by-name binders"

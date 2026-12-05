@@ -356,12 +356,12 @@ def rawWords (P : Fir.Program) : Bool :=
 `natOverflow`); plain RC holds it in a raw register. `rawWords` is computed only when `pol` is
 `.zeroRc`. -/
 def preferRawWords (P : Fir.Program) : RcPolicy → RcPolicy
-  | .zeroRc => if rawWords P then .plainRc else .zeroRc
+  | .zeroRc => if P.hasArrPrim || rawWords P then .plainRc else .zeroRc
   | .plainRc => .plainRc
 
 /-- Contract-aware RC policy selection incorporating `src` contracts (`selectRcPolicy` of the
-enriched program), preferring plain RC when the plain-RC route holds raw 64-bit registers
-(`preferRawWords`). -/
+enriched program), preferring plain RC when native array primitives are present (`P.hasArrPrim`)
+or when the plain-RC route holds raw 64-bit registers (`preferRawWords`). -/
 def selectRcPolicyForSrc (src : Src.Program) (P : Fir.Program) : RcPolicy :=
   preferRawWords P (selectRcPolicy (enrichFirContracts src P))
 
@@ -393,7 +393,8 @@ structure ProducedFir where
 array-free programs via `Fir.Proof.lowerArr_eq_lower_of_arrFree`). -/
 def produceFir (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir := do
   let P := inp.program
-  let (table, tableDiags, tableStats) := Src.Table.build cfg.table P inp.hints.proposals
+  let (table, tableDiags, tableStats) :=
+    Src.Table.build { cfg.table with autoArrays := true } P inp.hints.proposals
   let p0 := { P with table }
   (Src.Table.validate cfg.table p0).mapError fun m => { stage := .table, code := "table.entry", message := m }
   let ann ← (inp.kernel.annotateChecked p0).mapError fun m =>
@@ -417,7 +418,7 @@ def produceFir (cfg : Config) (inp : Recheck.Input) : Except Err ProducedFir := 
   -- the closures step, as the replays run it (`Recheck.anfOf`)
   let (anf, stages) ← Recheck.produceClosures src trace
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   pure { src, checked, lam, anf, fir, rawFir
          tableCert := Src.Table.TableCert.ofTable table
          relevance := ann
@@ -655,21 +656,29 @@ def placeArrBody (params : List Fir.Var) (body : Fir.Code) : Code :=
 def placeArrMap (F : Fir.Program) : Src.NatMap Code :=
   F.funs.map fun fd => placeArrBody (fd.params.map (·.1)) fd.body
 
+/-- Select the best admitted array-aware ownership proposal (`liveMapArr` with interprocedural
+`@borrowed` + `@unique` + epoch-borrowed `arrGet`, falling back to `liveMapWithArr` and finally
+`placeArrMap`). Returns `(bodies, borrows, uniqs, encodedJson)`. -/
+def proposeArrOwn (F : Fir.Program) :
+    Src.NatMap Code × BorrowSigs × UniqSigs × Lean.Json :=
+  let (bodies, borrows, uniqs) := Own.Plain.Live.liveMapArr F
+  let j := Own.Plain.Certificate.encodeFull F bodies borrows uniqs
+  if (Own.Plain.Certificate.admit F j).isOk then (bodies, borrows, uniqs, j)
+  else
+    let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArr F
+    let jb := Own.Plain.Certificate.encodeWith bBodies bBorrows
+    if (Own.Plain.Certificate.admit F jb).isOk then (bBodies, bBorrows, .leaf, jb)
+    else
+      let pBodies := placeArrMap F
+      (pBodies, .leaf, .leaf, Own.Plain.Certificate.encode pBodies)
+
 end ArrLive
 
-private def finishPlainRcArrayCert (cfg : Config) (front : ProducedFir)
+private def finishPlainRcArrayWith (cfg : Config) (front : ProducedFir)
+    (own : Own.Plain.Program) (ownJson : Lean.Json)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Produced := do
-  (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
+  (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork own.bodies).mapError fun message =>
     { stage := .cert, code := "own.plain", message }
-  unless Own.Plain.programDomain front.fir && Own.Plain.checkBoolPins front.fir do
-    throw { stage := .cert, code := "own.plain",
-            message := "own.cert.check: ownership proposal or source domain refused" }
-  let enriched := Own.Plain.enrichFirContracts front.src front.fir
-  let bodies := ArrLive.placeArrMap front.fir
-  let arrOwn : Own.Plain.Program := { source := enriched, bodies }
-  (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork bodies).mapError fun message =>
-    { stage := .cert, code := "own.plain", message }
-  let ownJson := Own.Plain.Certificate.encode bodies
   unless ownJsonFitsLimits ownJson do
     throw { stage := .cert, code := "cert.parse",
             message := "array ownership exceeds certificate text/depth limits" }
@@ -698,11 +707,36 @@ private def finishPlainRcArrayCert (cfg : Config) (front : ProducedFir)
     { table := front.tableCert, relevance := front.relevance, mid := front.mid
       alloc := allocated.outs, frames, order, allowRbp := cfg.env.allowRbp }
   let ⟨text, cert, read⟩ ← Cert.readBack { base, own := ownJson }
-  pure { cert, text, read, front, own := arrOwn, alloc := allocated.outcomes }
+  pure { cert, text, read, front, own, alloc := allocated.outcomes }
+
+private def finishPlainRcArrayCert (cfg : Config) (front : ProducedFir)
+    (ll : Rt.Rc.Array.ListLayout := {}) : Except Err Produced := do
+  (Own.Plain.Certificate.checkParamTotal Anf.maxParamTotal front.fir).mapError fun message =>
+    { stage := .cert, code := "own.plain", message }
+  unless Own.Plain.programDomain front.fir && Own.Plain.checkBoolPins front.fir do
+    throw { stage := .cert, code := "own.plain",
+            message := "own.cert.check: ownership proposal or source domain refused" }
+  let enriched := Own.Plain.enrichFirContracts front.src front.fir
+  let (arrBodies, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArr front.fir
+  let fullOwn : Own.Plain.Program :=
+    { source := enriched, bodies := arrBodies, borrows := arrBorrows, uniqs := arrUniqs }
+  let fullJson := Own.Plain.Certificate.encodeFull front.fir arrBodies arrBorrows arrUniqs
+  match finishPlainRcArrayWith cfg front fullOwn fullJson ll with
+  | .ok produced => pure produced
+  | .error _ =>
+    let (bBodies, bBorrows) := Own.Plain.Live.liveMapWithArr front.fir
+    let borrowOwn : Own.Plain.Program := { source := enriched, bodies := bBodies, borrows := bBorrows }
+    let borrowJson := Own.Plain.Certificate.encodeWith bBodies bBorrows
+    match finishPlainRcArrayWith cfg front borrowOwn borrowJson ll with
+    | .ok produced => pure produced
+    | .error _ =>
+      let bodies := ArrLive.placeArrMap front.fir
+      let arrOwn : Own.Plain.Program := { source := enriched, bodies }
+      finishPlainRcArrayWith cfg front arrOwn (Own.Plain.Certificate.encode bodies) ll
 
 /-- Finish a plain-RC (`ixcc/rc-cert/2`) certificate directly from an already-produced
 `ProducedFir` (unified 12/12 array-aware dispatch: array-using programs lower through
-`ArrLive.placeArrMap` + `Cfg.Rc.Public.lowerUnified`, while array-free programs follow
+`Own.Plain.Live.liveMapArr` + `Cfg.Rc.Public.lowerUnified`, while array-free programs follow
 the exact byte-identical liveness/FBIP path). -/
 def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced := do
   if front.fir.hasArrPrim then
@@ -757,7 +791,13 @@ def finishPlainRcCert (cfg : Config) (front : ProducedFir) : Except Err Produced
         let canonicalOwn : Own.Plain.Program :=
           { source := enriched
             bodies := enriched.funs.map fun fd => Own.Plain.lowerCode (fd.params.map (·.1)) [] fd.body }
-        finishPlainRcWith cfg front canonicalOwn none
+        (Own.Plain.Certificate.checkBudget Anf.maxCapturedWork canonicalOwn.bodies).mapError fun message =>
+          { stage := .cert, code := "own.plain", message }
+        let ownJson := Own.Plain.Certificate.encode canonicalOwn.bodies
+        unless ownJsonFitsLimits ownJson do
+          throw { stage := .cert, code := "cert.parse",
+                  message := "canonical ownership exceeds certificate text/depth limits" }
+        finishPlainRcWith cfg front canonicalOwn (some ownJson)
 
 /-- Single-pass RC certificate producer with allocation outcomes and contract-aware
 `Own.Plain.Program`. -/
@@ -864,7 +904,7 @@ def produceArrFir (cfg : Config) (fir : Fir.Program)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (ArrFirCert × ArrFirArtifact) := do
   let ownJson :=
     if fir.hasArrPrim then
-      Own.Plain.Certificate.encode (ArrLive.placeArrMap fir)
+      (ArrLive.proposeArrOwn fir).2.2.2
     else
       let (bodies, borrows, uniqs) := Own.Plain.Live.liveMapFull fir
       Own.Plain.Certificate.encodeFull fir bodies borrows uniqs
@@ -886,7 +926,7 @@ an `Anf.Program` via `Fir.lowerArr` → `Own.Plain.Sink.run` → `produceArrFir`
 def produceArrAnf (cfg : Config) (anf : Anf.Program)
     (ll : Rt.Rc.Array.ListLayout := {}) : Except Err (Fir.Program × ArrFirCert × ArrFirArtifact) := do
   let rawFir ← (Fir.lowerArr anf).mapError Err.ofFir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   let (cert, artifact) ← produceArrFir cfg fir ll
   return (fir, cert, artifact)
 

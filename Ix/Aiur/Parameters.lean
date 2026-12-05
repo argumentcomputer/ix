@@ -154,8 +154,10 @@ def stage1PinningV6 : Nat := 1
 /-- Target provable security floor (in bits) for the `v6` 128-bit profile. -/
 def minProvableSecurityBits128 : Nat := 128
 
-/-- Digest width in bytes for the 48-byte (384-bit) BLAKE3 XOF profile
-(`>= 190.5` classical BCS collision bits and exact `128.0` BHT quantum bits). -/
+/-- Legacy 48-byte XOF digest width constant (retired: BLAKE3's 256-bit internal
+chaining value caps collision resistance at ~127.71b classical / 85.33b BHT quantum
+regardless of XOF output length; strict 128-bit ROM collision profiles require a
+64-byte `BLAKE2b-512` hash). -/
 def digestBytesXof48 : Nat := 48
 
 /-- Explicit per-`logBlowup` minimum FRI query count guaranteeing that

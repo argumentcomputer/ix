@@ -15,7 +15,7 @@ structure Returned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Progr
     (origin : Own.Heap) (originAddresses : AddressMap) (external : Nat → Nat)
     (context base limit : Lir.Word) (regionBytes : Nat) (logical : Fir.Val)
     (ctors : List Lam.CtorInfo := []) (retUniq : Bool := false)
-    (priv : Nat → Prop := fun _ => False) where
+    (priv : Nat → Prop := fun _ => False) (strictCtor0 : Bool := true) where
   heap : Own.Heap
   addresses : AddressMap
   memory : X86.Memory
@@ -38,21 +38,22 @@ structure Returned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Progr
   history : HeapHistory origin.size originAddresses heap.size addresses
   privPreserved : Own.Plain.PrivPreserved origin heap priv
   retNoPriv : ∀ k, priv k → value ≠ .loc k
-  uniqRet : retUniq = true → Own.Plain.UniqVal ctors heap external [value] value
+  uniqRet : retUniq = true → Own.Plain.UniqVal ctors heap external [value] value strictCtor0
 
 variable {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
   {H₀ H₁ : Own.Heap} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
   {context base limit : Lir.Word} {regionBytes : Nat}
   {ctors ctors' : List Lam.CtorInfo} {retUniq retUniq' : Bool} {priv priv' : Nat → Prop}
+  {strictCtor0 strictCtor0' : Bool}
 
 def Returned.preheap {logical : Fir.Val}
     (after : Returned P pairs lp H₁ addresses₁ external context base limit regionBytes logical
-      ctors retUniq priv)
+      ctors retUniq priv strictCtor0)
     (reachable : Own.Plain.ReachablePreserved H₀ H₁ external)
     (hpriv : Own.Plain.PrivPreserved H₀ H₁ priv)
     (history : HeapHistory H₀.size addresses₀ H₁.size addresses₁) :
     Returned P pairs lp H₀ addresses₀ external context base limit regionBytes logical
-      ctors retUniq priv := {
+      ctors retUniq priv strictCtor0 := {
   heap := after.heap
   addresses := after.addresses
   memory := after.memory
@@ -78,11 +79,11 @@ def Returned.preheap {logical : Fir.Val}
 
 def Returned.weaken {logical : Fir.Val}
     (after : Returned P pairs lp H₀ addresses₀ external context base limit regionBytes logical
-      ctors retUniq priv)
-    (hret : retUniq' = true → retUniq = true ∧ ctors' = ctors)
+      ctors retUniq priv strictCtor0)
+    (hret : retUniq' = true → retUniq = true ∧ ctors' = ctors ∧ strictCtor0' = strictCtor0)
     (hpriv : ∀ l, priv' l → priv l) :
     Returned P pairs lp H₀ addresses₀ external context base limit regionBytes logical
-      ctors' retUniq' priv' := {
+      ctors' retUniq' priv' strictCtor0' := {
   heap := after.heap
   addresses := after.addresses
   memory := after.memory
@@ -105,8 +106,8 @@ def Returned.weaken {logical : Fir.Val}
   privPreserved := after.privPreserved.mono hpriv
   retNoPriv := fun k hk => after.retNoPriv k (hpriv k hk)
   uniqRet := fun hr => by
-    obtain ⟨hr1, hc⟩ := hret hr
-    subst hc
+    obtain ⟨hr1, hc, hs⟩ := hret hr
+    subst hc; subst hs
     exact after.uniqRet hr1 }
 
 def ResultAt (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
@@ -114,11 +115,11 @@ def ResultAt (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
     (context base limit : Lir.Word) (regionBytes clock : Nat)
     (initial : Lir.State) (callers : List Lir.Frame) (result : Sem.Result Fir.Val)
     (ctors : List Lam.CtorInfo := []) (retUniq : Bool := false)
-    (priv : Nat → Prop := fun _ => False) : Prop :=
+    (priv : Nat → Prop := fun _ => False) (strictCtor0 : Bool := true) : Prop :=
   match result with
   | .ok logical =>
       (∃ after : Returned P pairs lp origin originAddresses external context base limit regionBytes
-          logical ctors retUniq priv,
+          logical ctors retUniq priv strictCtor0,
         ∃ cost, Sem.Star (Lir.semStep lp) initial cost
           {mem := after.memory, ctx := context, stack := after.frame :: callers}) ∨
       Sem.Fails (Lir.semStep lp) initial
@@ -132,7 +133,7 @@ def ResultAt (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
 theorem ResultAt.of_fails {clock : Nat} {initial : Lir.State} {callers : List Lir.Frame}
     {result : Sem.Result Fir.Val} (failed : Sem.Fails (Lir.semStep lp) initial) :
     ResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock initial callers
-      result ctors retUniq priv := by
+      result ctors retUniq priv strictCtor0 := by
   cases result with
   | ok _ | trap => exact .inr failed
   | timeout => exact Sem.Forward.TimeoutOrFail.of_fails failed clock
@@ -141,12 +142,12 @@ theorem ResultAt.of_fails {clock : Nat} {initial : Lir.State} {callers : List Li
 
 theorem ResultAt.weaken {clock : Nat} {initial : Lir.State} {callers : List Lir.Frame}
     {result : Sem.Result Fir.Val}
-    (hret : retUniq' = true → retUniq = true ∧ ctors' = ctors)
+    (hret : retUniq' = true → retUniq = true ∧ ctors' = ctors ∧ strictCtor0' = strictCtor0)
     (hpriv : ∀ l, priv' l → priv l)
     (execution : ResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock
-      initial callers result ctors retUniq priv) :
+      initial callers result ctors retUniq priv strictCtor0) :
     ResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock initial callers
-      result ctors' retUniq' priv' := by
+      result ctors' retUniq' priv' strictCtor0' := by
   cases result with
   | ok logical =>
     rcases execution with ⟨after, cost, trace⟩ | failed
@@ -171,9 +172,9 @@ theorem ResultAt.prefix {clock₀ clock₁ cost : Nat} {initial middle : Lir.Sta
     (history : HeapHistory H₀.size addresses₀ H₁.size addresses₁)
     (clockBound : clock₀ ≤ clock₁ + cost)
     (execution : ResultAt P pairs lp H₁ addresses₁ external context base limit regionBytes
-      clock₁ middle callers result ctors retUniq priv) :
+      clock₁ middle callers result ctors retUniq priv strictCtor0) :
     ResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock₀ initial callers
-      result ctors retUniq priv := by
+      result ctors retUniq priv strictCtor0 := by
   cases result with
   | ok logical =>
     rcases execution with ⟨after, more, rest⟩ | failed
@@ -196,9 +197,9 @@ theorem ResultAt.charge {clock cost : Nat} {initial middle : Lir.State}
     (history : HeapHistory H₀.size addresses₀ H₁.size addresses₁)
     (next : ∀ smaller, clock = smaller + 1 →
       ResultAt P pairs lp H₁ addresses₁ external context base limit regionBytes smaller middle
-        callers (body smaller) ctors retUniq priv) :
+        callers (body smaller) ctors retUniq priv strictCtor0) :
     ResultAt P pairs lp H₀ addresses₀ external context base limit regionBytes clock initial callers
-      (Sem.later clock body) ctors retUniq priv := by
+      (Sem.later clock body) ctors retUniq priv strictCtor0 := by
   cases clock with
   | zero => exact .inl (Sem.Reaches.timeout_of_star trace (by omega))
   | succ smaller =>

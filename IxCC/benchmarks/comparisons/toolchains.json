@@ -36,6 +36,7 @@
     "runtime_environment": "twins/cakeml/env.json"
   },
   "koka": {"version": "3.2.2", "nix_attribute": "koka", "flags": ["-O2"], "note": "Perceus reference counting + FBIP; compiled to C and linked by koka -O2"},
+  "rustc": {"version": "1.98.1", "flags": ["-C", "opt-level=3"], "note": "safe Rc + unique-cell reuse (K2-K3), portable Vec (K4), GMP FFI (K5); K1 uses twins/rust/bench_entry.rs"},
   "lean": {"toolchain_file": "../../../lean-toolchain", "flags": ["-O3", "-DNDEBUG", "-fomit-frame-pointer", "-momit-leaf-frame-pointer"]},
   "launcher": {"source": "launch.c", "compiler": "gcc -O2", "timer": "CLOCK_MONOTONIC around fork/wait4", "stack": "soft limit raised to the hard limit"}
 }

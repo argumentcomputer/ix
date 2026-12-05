@@ -135,19 +135,6 @@ def relaxShortNoAlignK (program : Program) (maxIters : Nat := 16) : EncodingPlan
   let metas := precomputeMetaK program.blocks.toList
   { blocks := (relaxShortNoAlignLoopK metas maxIters (defaultEncsK metas.length)).toArray }
 
-private def markBackEdge (n src : Nat) (t : BlockId) (m : NatMap Bool) : NatMap Bool :=
-  let ti := t.toNat
-  if ti < n && ti ≤ src then m.insert ti true else m
-
-private def loopHeaderMapKAux (n : Nat) : Nat → List Block → NatMap Bool → NatMap Bool
-  | _, [], acc => acc
-  | src, block :: rest, acc =>
-      let acc' := match block.terminator with
-        | .jump t | .tailCall t => markBackEdge n src t acc
-        | .branch _ _ _ yes no _ => markBackEdge n src no (markBackEdge n src yes acc)
-        | .ret => acc
-      loopHeaderMapKAux n (src + 1) rest acc'
-
 private def callTargetsInInstrs (n : Nat) : List Instr → NatMap Bool → NatMap Bool
   | [], acc => acc
   | .call t :: rest, acc =>
@@ -318,7 +305,7 @@ def planForProgramK (program : Program) (opts : LayoutOpts := {}) : EncodingPlan
   if !wantAlign then
     planCompactK program (fun _ => false) opts
   else
-    let loops : NatMap Bool := if opts.alignLoops then loopHeaderMapKAux program.blocks.size 0 program.blocks.toList ∅ else ∅
+    let loops : NatMap Bool := if opts.alignLoops then loopHeaderMapK program else ∅
     let entries : NatMap Bool := if opts.alignEntries then callEntryMapK program else ∅
     planCompactK program (fun i => (opts.alignLoops && (loops.get? i).getD false) || (opts.alignEntries && (entries.get? i).getD false)) opts
 
@@ -329,7 +316,7 @@ def planForLayoutK (program : Program) (shape : Shape) (pos : NatMap Nat) (opts 
   if !wantAlign then
     planCompactK program (fun _ => false) opts
   else
-    let loops : NatMap Bool := if opts.alignLoops then loopHeaderMapKAux program.blocks.size 0 program.blocks.toList ∅ else ∅
+    let loops : NatMap Bool := if opts.alignLoops then loopHeaderMapK program else ∅
     let entries : NatMap Bool := if opts.alignEntries then entryMapForLayoutK program shape pos else ∅
     planCompactK program (fun i => (opts.alignLoops && (loops.get? i).getD false) || (opts.alignEntries && (entries.get? i).getD false)) opts
 

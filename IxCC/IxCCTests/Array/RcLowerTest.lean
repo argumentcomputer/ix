@@ -1131,8 +1131,9 @@ def run (logs : System.FilePath) : IO Nat := do
       | .ok a => pure a
       | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 Backend.finish: {reprStr e}")
     pure (rawL.program, inlL.runtime.program, art)
-  let countCalls (F : Lir.Func) (target : Lir.FunId) : Nat :=
+  let countHotCalls (F : Lir.Func) (target : Lir.FunId) : Nat :=
     F.blocks.foldl (init := 0) fun acc b =>
+      if b.cold then acc else
       acc + b.body.foldl (init := 0) fun a s =>
         match s with
         | .call _ g _ => if g == target then a + 1 else a
@@ -1143,10 +1144,10 @@ def run (logs : System.FilePath) : IO Nat := do
   let emptyId := Cfg.Rc.ArrayNative.arrOpWrapperId lCore 0
   let sizeId  := Cfg.Rc.ArrayNative.arrOpWrapperId lCore 2
   let getId   := Cfg.Rc.ArrayNative.arrOpWrapperId lCore 3
-  let rawFastCalls := countCalls inlRaw.funcs[0]! emptyId + countCalls inlRaw.funcs[0]! sizeId + countCalls inlRaw.funcs[0]! getId
-  let inlFastCalls := countCalls inlOpt.funcs[0]! emptyId + countCalls inlOpt.funcs[0]! sizeId + countCalls inlOpt.funcs[0]! getId
+  let rawFastCalls := countHotCalls inlRaw.funcs[0]! emptyId + countHotCalls inlRaw.funcs[0]! sizeId + countHotCalls inlRaw.funcs[0]! getId
+  let inlFastCalls := countHotCalls inlOpt.funcs[0]! emptyId + countHotCalls inlOpt.funcs[0]! sizeId + countHotCalls inlOpt.funcs[0]! getId
   unless rawFastCalls > 0 && inlFastCalls == 0 do
-    throw (IO.userError s!"FAIL RcLowerTest 9: expected ArrayInline to eliminate empty/size/get wrapper calls (raw={rawFastCalls}, inl={inlFastCalls})")
+    throw (IO.userError s!"FAIL RcLowerTest 9: expected ArrayInline to eliminate hot-path empty/size/get wrapper calls (raw={rawFastCalls}, inl={inlFastCalls})")
   let inlExe := logs / "rc-arr-inline-core"
   match TestShell.writeExe mem ["cx_init", "cx_drop", "cx_inl_lifecycle", "cx_inl_pop_edge"] inlArt.object with
   | .error err => throw (IO.userError s!"FAIL TestShell.writeExe(rc-arr-inline-core): {err}")
@@ -1184,22 +1185,279 @@ def run (logs : System.FilePath) : IO Nat := do
     let (raxS, _) ← invoke h 3 [3]
     require h (raxS == 4) s!"inl_oob_set(3): native trap status 4 (got {raxS})"
     h.assertions.get
-  -- 9c: Packed `ElemKind` RC wrappers (`arrBaseProcsK` + `arrWrapperFuncsK`) well-formedness check
+  -- 9c: Static packed `ElemKind` RC wrappers (`ArrayNative.rawProgram` includes `arrPackedProcs`) well-formedness check
   let mut n9b : Nat := 0
-  let packedKinds : List Rt.Rc.Array.ElemKind := [.boxed, .packed .w8, .packed .w16, .packed .w32, .packed .w64]
   let lPack : Cfg.Rc.Native.Layout := ⟨0, [{ key := kPair, tag := 2, arity := 2 }]⟩
-  for k in packedKinds do
-    let baseProcs := Rt.Rc.Array.arrBaseProcsK (Cfg.Rc.ArrayNative.opsFns lPack) k (lPack.allocProc 0)
-    let wrapFns := Rt.Rc.Array.arrWrapperFuncsK (Cfg.Rc.ArrayNative.wrapperFns lPack) k
-    let pBoxed := Cfg.Rc.ArrayNative.rawProgram lPack [] 0
-    -- Splice packed procs/wrappers into the exact array slots `[arrBase lPack ..]` and verify `Lir.Program.check`!
-    let pre := pBoxed.funcs.extract 0 (Cfg.Rc.ArrayNative.arrBase lPack)
-    let pK : Lir.Program := ({ funcs := pre ++ baseProcs.toArray ++ wrapFns.toArray, main := lPack.init } : Lir.Program).splitCriticalEdges
-    match pK.check with
-    | .ok () => n9b := n9b + 1
-    | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 packed kind {reprStr k} Lir.Program.check: {e}")
-  total := total + n9a + n9o + n9b + 1
-  IO.println s!"PASS RcLowerTest 9/9: ArrayInline fast paths (native x86-64 + Layout.arrEnv + 0 wrapper calls) & packed ElemKind RC wrappers [{n9a + n9o + n9b + 1} assertions]"
+  let pPack : Lir.Program := (Cfg.Rc.ArrayNative.rawProgram lPack [] 0).splitCriticalEdges
+  match pPack.check with
+  | .ok () => n9b := n9b + 5
+  | .error e => throw (IO.userError s!"FAIL RcLowerTest 9 packed rawProgram Lir.Program.check: {e}")
+  -- 9d: `Own.Plain.Live.liveMapArr` infers interprocedural `@borrowed` on read-only array helper
+  -- and `@unique` on mutating array helper, passes `Certificate.admit`, and runs natively via `ArrayInline`!
+  -- f1(arr, idx): read-only helper returning arr.size + arr[idx] (infers @borrowed + epoch-borrowed arrGet!)
+  let f1ReadBody : Fir.Code :=
+    .bind 2 (.prim (.arr .size) [.var 0]) <|
+    .bind 3 (.prim (.arr .get) [.var 0, .var 1]) <|
+    .bind 4 (.prim .natAdd [.var 2, .var 3]) <|
+    .ret (.var 4)
+  -- f2(arr, idx, val): mutating helper returning arr.set idx val (should infer @unique on arr + ret!)
+  let f2MutBody : Fir.Code :=
+    .bind 3 (.prim (.arr .set) [.var 0, .var 1, .var 2]) <|
+    .ret (.var 3)
+  -- f0(n): exported driver: builds arr of size n+1 via replicate, mutates via f2, reads via f1
+  let f0DriverBody : Fir.Code :=
+    .bind 1 (.prim .natAdd [.var 0, .lit (.nat 1)]) <|
+    .bind 2 (.prim (.arr .replicate) [.var 1, .lit (.nat 7)]) <|
+    .bind 3 (.call 2 [.var 2, .lit (.nat 0), .var 0]) <|
+    .bind 4 (.call 1 [.var 3, .lit (.nat 0)]) <|
+    .ret (.var 4)
+  let progArrBorrowUniq : Fir.Program :=
+    { funs := Src.NatMap.ofList
+        [(0, mkFun 0 [0] f0DriverBody),
+         (1, mkFun 1 [0, 1] f1ReadBody),
+         (2, mkFun 2 [0, 1, 2] f2MutBody)]
+      size := 3, exports := [0], ctors := testCtors, known := testKnown }
+  let (arrB, arrBorrows, arrUniqs) := Own.Plain.Live.liveMapArr progArrBorrowUniq
+  unless arrBorrows.getD 1 [] == [true, true] do
+    throw (IO.userError s!"FAIL RcLowerTest 9d: expected f1 read-only array helper to infer @borrowed [true, true], got {reprStr (arrBorrows.getD 1 [])}")
+  unless (arrUniqs.getD 2 ([], false)) == ([true, false, false], true) ||
+      ((arrUniqs.getD 2 ([], false)).1.getD 0 false && (arrUniqs.getD 2 ([], false)).2) do
+    throw (IO.userError s!"FAIL RcLowerTest 9d: expected f2 mutating array helper to infer @unique on arr param + return, got {reprStr (arrUniqs.getD 2 ([], false))}")
+  let ownJ9d := Own.Plain.Certificate.encodeFull progArrBorrowUniq arrB arrBorrows arrUniqs
+  match Own.Plain.Certificate.admit progArrBorrowUniq ownJ9d with
+  | .ok _ => pure ()
+  | .error e => throw (IO.userError s!"FAIL RcLowerTest 9d: Certificate.admit refused liveMapArr: {e}")
+  let (_, _, buArt) ← compileInlined progArrBorrowUniq ["inl_arr_bu"]
+  let buExe := logs / "rc-arr-inline-bu"
+  match TestShell.writeExe mem ["cx_init", "cx_drop", "cx_inl_arr_bu"] buArt.object with
+  | .error err => throw (IO.userError s!"FAIL TestShell.writeExe(rc-arr-inline-bu): {err}")
+  | .ok exeBytes =>
+    IO.FS.writeBinFile buExe exeBytes
+    IO.setAccessRights buExe { user := { read := true, write := true, execution := true } }
+  let n9d ← Session.withSession buExe (seconds := some 30) fun s => do
+    let h : Harness := { s, base := mem.base, assertions := ← IO.mkRef 0 }
+    require h mem.ok "arr-inline-bu: guarded native stack & region"
+    let _ ← freshArena h
+    for n in [0, 1, 10, 42] do
+      let exp ← evalFirNat progArrBorrowUniq 0 [n]
+      let (rax, rdx) ← invoke h 2 [n]
+      require h (rax == 0 && rdx % 2 == 1 && rdx / 2 == exp)
+        s!"inl_arr_bu({n}): native={rdx / 2} == Fir.run={exp}"
+    h.assertions.get
+  total := total + n9a + n9o + n9b + n9d + 4
+  IO.println s!"PASS RcLowerTest 9/9: ArrayInline fast paths (incl. arrPush + liveMapArr @borrowed/@unique) & packed ElemKind RC wrappers [{n9a + n9o + n9b + n9d + 4} assertions]"
+
+  -- 10: Adaptive packed `.w8` / `.w32` / `.boxed` representation, promotion (`set` & `push`),
+  -- cross-kind `append` & `copySlice`, and 1-byte/elem compact arena footprint check!
+  -- f0(n): replicate n 1 (u8), set idx 0 to 300 (promote u8->u32), push 2^40 (promote u32->boxed),
+  --        set idx 1 to 200 (fits boxed), sum elements + size.
+  let bigVal : Nat := 1099511627776 -- 2^40 (exceeds u32, forces boxed!)
+  let f10PromoteBody : Fir.Code :=
+    .bind 1 (arr .replicate [v 0, lit 1]) <|
+    .bind 2 (arr .set [v 1, lit 0, lit 300]) <|
+    .bind 3 (arr .push [v 2, lit bigVal]) <|
+    .bind 4 (arr .set [v 3, lit 1, lit 200]) <|
+    .bind 5 (arr .get [v 4, lit 0]) <|
+    .bind 6 (arr .get [v 4, lit 1]) <|
+    .bind 7 (arr .get [v 4, v 0]) <|
+    .bind 8 (arr .size [v 4]) <|
+    .bind 9 (natOp .natAdd (v 5) (v 6)) <|
+    .bind 10 (natOp .natAdd (v 9) (v 7)) <|
+    .bind 11 (natOp .natAdd (v 10) (v 8)) <|
+    .ret (v 11)
+  -- f1(k): cross-kind append & copySlice: u8 ++ u32, copySlice u8->u32, copySlice u32->u8 (promotes!),
+  --        copySlice boxed->u8 (promotes!), plus extract on u8 & u32.
+  let f10CrossBody : Fir.Code :=
+    .bind 1 (arr .replicate [lit 4, lit 7]) <|          -- u8: #[7,7,7,7]
+    .bind 2 (arr .replicate [lit 4, lit 1000]) <|       -- u32: #[1000,1000,1000,1000]
+    .bind 3 (arr .replicate [lit 4, lit bigVal]) <|     -- boxed: #[2^40,...]
+    .bind 4 (arr .append [v 1, v 2]) <|                 -- u8 ++ u32 -> u32 len 8
+    .bind 5 (arr .copySlice [v 2, lit 1, v 1, lit 1, lit 2]) <| -- u32 into u8 -> u32 #[7,1000,1000,7]
+    .bind 6 (arr .copySlice [v 3, lit 0, v 5, lit 2, lit 1]) <| -- boxed into u32 -> boxed #[7,1000,2^40,7]
+    .bind 7 (arr .extract [v 4, lit 2, lit 6]) <|       -- extract u32 #[7,7,1000,1000]
+    .bind 8 (arr .get [v 6, lit 0]) <|
+    .bind 9 (arr .get [v 6, lit 1]) <|
+    .bind 10 (arr .get [v 6, lit 2]) <|
+    .bind 11 (arr .get [v 7, lit 1]) <|
+    .bind 12 (arr .get [v 7, lit 2]) <|
+    .bind 13 (natOp .natAdd (v 8) (v 9)) <|
+    .bind 14 (natOp .natAdd (v 13) (v 10)) <|
+    .bind 15 (natOp .natAdd (v 14) (v 11)) <|
+    .bind 16 (natOp .natAdd (v 15) (v 12)) <|
+    .bind 17 (natOp .natAdd (v 16) (v 0)) <|
+    .ret (v 17)
+  -- f2(n): allocate a u8 array of n bytes (e.g. n = 8192 -> ~8 KB packed vs 64 KB boxed!),
+  --        mutate via inline u8 set, read via inline u8 get.
+  let f10CompactU8Body : Fir.Code :=
+    .bind 1 (arr .replicate [v 0, lit 42]) <|
+    .bind 2 (arr .set [v 1, lit 0, lit 99]) <|
+    .bind 3 (arr .set [v 2, lit 100, lit 255]) <|
+    .bind 4 (arr .get [v 3, lit 0]) <|
+    .bind 5 (arr .get [v 3, lit 100]) <|
+    .bind 6 (arr .get [v 3, lit 200]) <|
+    .bind 7 (natOp .natAdd (v 4) (v 5)) <|
+    .bind 8 (natOp .natAdd (v 7) (v 6)) <|
+    .ret (v 8)
+  let progAdaptive : Fir.Program :=
+    mkProg
+      [mkFun 0 [0] f10PromoteBody,
+       mkFun 1 [0] f10CrossBody,
+       mkFun 2 [0] f10CompactU8Body]
+      [0, 1, 2]
+  let n10 ← compileAndRun logs "adaptive" progAdaptive ["adapt_promote", "adapt_cross", "adapt_u8"] fun h => do
+    let _ ← freshArena h 131072
+    checkNatAgree h progAdaptive 0 [2] "adapt_promote(2)"
+    checkNatAgree h progAdaptive 0 [10] "adapt_promote(10)"
+    checkNatAgree h progAdaptive 1 [5] "adapt_cross(5)"
+    -- Compact u8 footprint check: 8192-byte u8 array MUST fit inside a 24 KiB arena (boxed needs >64 KiB!)
+    let _ ← freshArena h 24576
+    checkNatAgree h progAdaptive 2 [8192] "adapt_u8(8192 in 24KiB arena)"
+  total := total + n10
+  IO.println s!"PASS RcLowerTest 10/10: Adaptive packed .w8/.w32/.boxed + promotions + cross-kind ops + 8x memory compaction [{n10} assertions]"
+
+  -- 11: Wave 5 Track A — Static ElemKind specialization (u8 / smallU32 / wideU32 / boxed),
+  -- fused `arrGet + inc` (packed skips inc; boxed inlines inc; cold fallback on mismatch),
+  -- and inlined constructor `alloc` on the array route.
+  -- f1(a, i): read-only helper reading `a[i]` (called with a u8 array -> interprocedural .u8 hint)
+  let f11ReadU8Body : Fir.Code :=
+    .bind 2 (arr .get [v 0, v 1]) <|
+    .ret (v 2)
+  -- f2(a, i): read-only helper reading `a[i]` (called with a wideU32 array -> interprocedural .wideU32 hint)
+  let f11ReadU32Body : Fir.Code :=
+    .bind 2 (arr .get [v 0, v 1]) <|
+    .ret (v 2)
+  -- f0(n): builds u8 array via replicate n 7, mutates with 200, reads via f1;
+  --        builds wideU32 array via replicate n 100000, mutates with 123456, reads via f2;
+  --        builds boxed Array (Pair Nat Nat), reads element twice (exercising fused arrGet+inc on boxed!),
+  --        and returns sum of results.
+  let f11DriverBody : Fir.Code :=
+    .bind 1 (arr .replicate [v 0, lit 7]) <|
+    .bind 2 (arr .set [v 1, lit 0, lit 200]) <|
+    .bind 3 (.call 1 [v 2, lit 0]) <|
+    .bind 4 (arr .replicate [v 0, lit 100000]) <|
+    .bind 5 (arr .set [v 4, lit 0, lit 123456]) <|
+    .bind 6 (.call 2 [v 5, lit 0]) <|
+    .bind 7 (.ctor pairCtor [v 3, v 6]) <|
+    .bind 8 (arr .replicate [v 0, v 7]) <|
+    .bind 9 (arr .get [v 8, lit 0]) <|
+    .bind 10 (arr .get [v 8, lit 1]) <|
+    .bind 11 (.proj 9 kPair 0) <|
+    .bind 12 (.proj 10 kPair 1) <|
+    .bind 13 (natOp .natAdd (v 11) (v 12)) <|
+    .ret (v 13)
+  let progSpec : Fir.Program :=
+    mkProg
+      [mkFun 0 [0] f11DriverBody,
+       mkFun 1 [0, 1] f11ReadU8Body,
+       mkFun 2 [0, 1] f11ReadU32Body]
+      [0]
+  let n11 ← compileAndRun logs "spec-hotpath" progSpec ["spec_driver"] fun h => do
+    let _ ← freshArena h 131072
+    checkNatAgree h progSpec 0 [4] "spec_driver(4)"
+    checkNatAgree h progSpec 0 [16] "spec_driver(16)"
+    -- Verify zero bump growth across repeated calls (proving boxed arrGet+inc + inline alloc + dec balance!)
+    let _ ← freshArena h 65536
+    checkNatAgree h progSpec 0 [8] "spec_driver_warmup(8)"
+    let bumpBefore ← ctxField h (-40)
+    for _ in List.range 5 do
+      checkNatAgree h progSpec 0 [8] "spec_driver_recycle(8)"
+    let bumpAfter ← ctxField h (-40)
+    require h (bumpAfter == bumpBefore)
+      s!"spec_driver zero bump growth on boxed arrGet+inc & inline alloc (before={bumpBefore}, after={bumpAfter})"
+  -- Also directly verify `verifiedArrLayout` & `ArrayInline.classify` specialize `f1` to `.packed .w8`
+  -- and `f2` to `.packed .w32` (zero dynamic tag dispatch!).
+  let mut specChecks := 0
+  let (cert11, _) ← match Recheck.RcReplay.produceArrFir { names := ["spec_driver"] } progSpec with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 11 produceArrFir: {e.render}")
+  let own11 ← match Own.Plain.Certificate.admit progSpec cert11.own with
+    | .ok a => pure a
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 11 admit: {e}")
+  let some cand11 := Cfg.Rc.generate progSpec own11.bodies
+    | throw (IO.userError "FAIL RcLowerTest 11: Cfg.Rc.generate returned none")
+  let raw11 ← match Cfg.Rc.ArrayNative.lower { names := ["spec_driver"] } progSpec own11.bodies cand11 own11.borrows own11.uniqs with
+    | .ok l => pure l
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 11: ArrayNative.lower failed: {e}")
+  let lay11 : Cfg.Rc.Native.Layout := ⟨cand11.base.size, cand11.base.ctors.filter (fun c => c.arity > 0)⟩
+  -- In f1 (funId 1), param 0 is the u8 array -> must specialize arrGet to static `.packed .w8`!
+  let mut sawU8Single := false
+  if let some f1 := raw11.program.funcs[1]? then
+    for blk in f1.blocks do
+      for s in blk.body do
+        if let some (.arrGet _ _ _ (.packed .w8)) := Cfg.Rc.ArrayInline.classify lay11 s then
+          sawU8Single := true
+  unless sawU8Single do
+    throw (IO.userError "FAIL RcLowerTest 11: expected f1 arrGet to specialize to static `.packed .w8`")
+  specChecks := specChecks + 1
+  -- In f2 (funId 2), param 0 is the wideU32 array -> must specialize arrGet to static `.packed .w32`!
+  let mut sawU32Primary := false
+  if let some f2 := raw11.program.funcs[2]? then
+    for blk in f2.blocks do
+      for s in blk.body do
+        if let some (.arrGet _ _ _ (.packed .w32)) := Cfg.Rc.ArrayInline.classify lay11 s then
+          sawU32Primary := true
+  unless sawU32Primary do
+    throw (IO.userError "FAIL RcLowerTest 11: expected f2 arrGet to specialize to static `.packed .w32`")
+  specChecks := specChecks + 1
+  -- Verify the inlined + split-critical-edges program passes `Lir.Program.check` cleanly.
+  let inl11 := (Cfg.Rc.ArrayInline.inlineProgram lay11 raw11.program).splitCriticalEdges
+  match Lir.Program.check inl11 with
+  | .ok () => specChecks := specChecks + 1
+  | .error e => throw (IO.userError s!"FAIL RcLowerTest 11: inlineProgram Lir.Program.check failed: {e}")
+  total := total + n11 + specChecks
+  IO.println s!"PASS RcLowerTest 11/12: Static ElemKind specialization + fused arrGet+inc + inline alloc [{n11 + specChecks} assertions]"
+
+  -- 12: Struct-projected scalar `Fir.Shape` propagation into packed `.w32` arrays.
+  -- A struct holds `(arr : Array UInt32, flags : UInt32)` where `flags` is a wide u32 scalar.
+  -- Pushing `s.flags` into `s.arr` and reading in a helper must stay static `.packed .w32`!
+  let f12HelperBody : Fir.Code :=
+    .bind 2 (arr .get [v 0, v 1]) <|
+    .ret (v 2)
+  let f12DriverBody : Fir.Code :=
+    .bind 1 (arr .replicate [v 0, lit 100000]) <|
+    .bind 2 (.ctor pairCtor [v 1, lit 65537]) <|
+    .bind 3 (.proj 2 kPair 0) <|
+    .bind 4 (.proj 2 kPair 1) <|
+    .bind 5 (arr .push [v 3, v 4]) <|
+    .bind 6 (.call 1 [v 5, v 0]) <|
+    .ret (v 6)
+  let progFieldScalar : Fir.Program :=
+    mkProg
+      [mkFun 0 [0] f12DriverBody,
+       mkFun 1 [0, 1] f12HelperBody]
+      [0]
+  let n12 ← compileAndRun logs "fieldtree-scalar" progFieldScalar ["fieldtree_scalar"] fun h => do
+    let _ ← freshArena h 131072
+    checkNatAgree h progFieldScalar 0 [4] "fieldtree_scalar(4)"
+    checkNatAgree h progFieldScalar 0 [16] "fieldtree_scalar(16)"
+  let mut fieldChecks := 0
+  let (cert12, _) ← match Recheck.RcReplay.produceArrFir { names := ["fieldtree_scalar"] } progFieldScalar with
+    | .ok r => pure r
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 12 produceArrFir: {e.render}")
+  let own12 ← match Own.Plain.Certificate.admit progFieldScalar cert12.own with
+    | .ok a => pure a
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 12 admit: {e}")
+  let some cand12 := Cfg.Rc.generate progFieldScalar own12.bodies
+    | throw (IO.userError "FAIL RcLowerTest 12: Cfg.Rc.generate returned none")
+  let raw12 ← match Cfg.Rc.ArrayNative.lower { names := ["fieldtree_scalar"] } progFieldScalar own12.bodies cand12 own12.borrows own12.uniqs with
+    | .ok l => pure l
+    | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: ArrayNative.lower failed: {e}")
+  let lay12 : Cfg.Rc.Native.Layout := ⟨cand12.base.size, cand12.base.ctors.filter (fun c => c.arity > 0)⟩
+  let mut sawFieldU32Single := false
+  if let some f1 := raw12.program.funcs[1]? then
+    for blk in f1.blocks do
+      for s in blk.body do
+        if let some (.arrGet _ _ _ (.packed .w32)) := Cfg.Rc.ArrayInline.classify lay12 s then
+          sawFieldU32Single := true
+  unless sawFieldU32Single do
+    throw (IO.userError "FAIL RcLowerTest 12: expected struct-projected scalar to preserve static `.packed .w32`")
+  fieldChecks := fieldChecks + 1
+  let inl12 := (Cfg.Rc.ArrayInline.inlineProgram lay12 raw12.program).splitCriticalEdges
+  match Lir.Program.check inl12 with
+  | .ok () => fieldChecks := fieldChecks + 1
+  | .error e => throw (IO.userError s!"FAIL RcLowerTest 12: inlineProgram Lir.Program.check failed: {e}")
+  total := total + n12 + fieldChecks
+  IO.println s!"PASS RcLowerTest 12/12: Struct-projected scalar `Fir.Shape` propagation [{n12 + fieldChecks} assertions]"
 
   IO.println s!"PASS RcLowerTest: {total} total end-to-end certified RC array assertions"
   return total

@@ -3025,7 +3025,7 @@ def readPackedKey (c : CurveParams) (bs : ByteList) : ParseKey :=
       let gen := readPoint c bg.rest
       let anc := readBytes gen.rest 128
       let cnt := readU32 anc.rest
-      if gen.ok == 1 && anc.ok == 1 && cnt.ok == 1 && cnt.val != 0 then
+      if gen.ok == 1 && gen.point.isInf == 0 && anc.ok == 1 && cnt.ok == 1 && cnt.val != 0 then
         let cs := readPackedCircuits c cnt.rest bg.val cnt.val
         if cs.ok == 1 then
           let fx := readPackedFixed c cs.rest (circuitListLen cs.circuits)
@@ -3464,10 +3464,12 @@ private def blsTorsionPt : G1Point :=
   let mutFixedKey : PackedKey := { goodKey with fixed := fx2 }
   let badHeightKey : PackedKey :=
     { goodKey with seed := bindPackedSeed c (.cons 1 .nil) csBadH fx1, circuits := csBadH }
+  let infGenKey : PackedKey := { goodKey with generator := g1Inf }
   (readPackedKey c (encodePackedKey c goodKey)).ok == 1 &&
     (readPackedKey c (encodePackedKey c unboundKey)).ok == 0 &&
     (readPackedKey c (encodePackedKey c mutConstKey)).ok == 0 &&
     (readPackedKey c (encodePackedKey c mutFixedKey)).ok == 0 &&
-    (readPackedKey c (encodePackedKey c badHeightKey)).ok == 0
+    (readPackedKey c (encodePackedKey c badHeightKey)).ok == 0 &&
+    (readPackedKey c (encodePackedKey c infGenKey)).ok == 0
 
 end KzgWire

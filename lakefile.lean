@@ -56,9 +56,12 @@ for Groth16, ICICLE) are copied to `.lake/build/lib` and found through
 `$ORIGIN/../lib`; each Rust archive target links them itself.
 
 Each Rust staticlib target traces its Rust sources, manifests and build env
-vars via Lake so Cargo only runs when inputs change, and holds a workspace lock
-around Cargo + snapshotting so concurrent variants never race on
-`target/release/libix_ffi.a`.
+vars via Lake so Cargo only runs when inputs change. Every feature selection
+builds the same crate, so Cargo would write each one to
+`target/release/libix_ffi.a`; each target instead gives Cargo an output
+directory of its own, `target/ix-ffi/<tag>`, while all of them share the
+intermediate artifacts in `target`. No two targets write the same file, and
+Cargo's own lock on `target` orders concurrent builds.
 
 The archives are built when native targets need them. Keeping Rust linkage on
 `Ix` keeps `ix_rs` out of the certified kernel's build.
@@ -163,24 +166,23 @@ def runtimeArtifacts (archive : FilePath) : IO (Array (Bool × String)) := do
     | ["load", path] => pure (false, path)
     | _ => throw <| IO.userError s!"malformed runtime manifest line: {line}"
 
-/-- Run `act` holding an exclusive lock on `lockFile`, which serializes Cargo
-runs against the shared `target/release/libix_ffi.a` output between `ix_rs`,
-`ix_rs_test` and `ix_rs_net`. The lock is an advisory file lock
-(`IO.FS.Handle.lock`, `flock` on Linux and macOS), which the operating system
-releases when its holder exits. A build killed while Cargo runs therefore
-leaves no stale lock behind. The directory lock used before did: on a CI runner
-whose `.lake` is kept between jobs, every later build waited on it silently
-until the job timed out. -/
-def withCargoLock (lockFile : FilePath) (act : JobM α) : JobM α := do
-  IO.FS.createDirAll lockFile.parent.get!
-  let handle ← IO.FS.Handle.mk lockFile .append
-  unless ← handle.tryLock do
-    logVerbose s!"waiting for another Cargo run to release {lockFile}"
-    handle.lock
-  try
-    act
-  finally
-    handle.unlock
+/-- Whether the `ix-ffi` archive is prebuilt. Sandboxed Nix builds omit the
+Rust sources and symlink Crane's archive to `target/release/libix_ffi.a`. -/
+def rustArchivePrebuilt (pkg : Package) : BaseIO Bool :=
+  return !(← (pkg.dir / "Cargo.lock").pathExists)
+
+/-- Cargo's output directory for the feature selection `tag`, relative to the
+package root, which is Cargo's working directory. -/
+def cargoOutputDir (tag : String) : FilePath :=
+  FilePath.mk "target" / "ix-ffi" / tag
+
+/-- The `ix-ffi` archive of the feature selection `tag`, where Cargo or Nix
+leaves it. -/
+def cargoArchive (pkg : Package) (tag : String) : BaseIO FilePath := do
+  let name := nameToStaticLib "ix_ffi"
+  if ← rustArchivePrebuilt pkg then
+    return pkg.dir / "target" / "release" / name
+  return pkg.dir / cargoOutputDir tag / "release" / name
 
 /-- Whether a file under `crates/` can affect the `ix-ffi` static library. -/
 def isRustBuildInput (path : FilePath) : Bool :=
@@ -195,9 +197,8 @@ def isRustBuildInput (path : FilePath) : Bool :=
 embedded fixtures, and build-affecting environment variables. When none of these
 change, Lake skips invoking Cargo altogether. -/
 def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) := do
-  -- Sandboxed Nix builds omit Rust sources and symlink Crane's prebuilt
-  -- `target/release/libix_ffi.a`; trace the prebuilt archive directly.
-  if !(← (pkg.dir / "Cargo.lock").pathExists) then
+  -- A prebuilt archive has no sources here to trace; trace the archive itself.
+  if ← rustArchivePrebuilt pkg then
     let prebuilt ← inputBinFile (pkg.dir / "target" / "release" / nameToStaticLib "ix_ffi")
     return prebuilt.map fun _ => ()
   let crates ← inputDir (pkg.dir / "crates") false isRustBuildInput
@@ -222,8 +223,11 @@ def rustInputDeps (pkg : Package) (features : Array String) : FetchM (Job Unit) 
 
 /-- One feature selection of the Rust static lib, as a target links it. Lake
 traces the Rust sources, manifests and build env vars so Cargo only runs when
-inputs change; when Cargo runs, a file lock (`withCargoLock`) serializes writes to
-Cargo's shared `target/release/libix_ffi.a` before snapshotting to `lib/libix_ffi_{tag}.a`.
+inputs change. Cargo writes this selection's archive under `cargoOutputDir tag`
+and keeps its intermediate artifacts in `target`, the directory every other
+Cargo build of the workspace uses, so the selections reuse each other's
+compiled dependencies without sharing an output file. The archive is then
+snapshotted to `lib/libix_ffi_{tag}.a`.
 A static archive does not carry its shared-library dependencies to Lean's
 linker, so with CUDA this is an `ld` script naming the archive together with
 the libraries the build scripts report. -/
@@ -235,30 +239,32 @@ def buildRustStatic (pkg : Package) (features : Array String) (args : Array Stri
   let deps := match extraDep with
     | some dep => deps.zipWith (fun _ _ => ()) dep
     | none => deps
+  let cargoArchive ← cargoArchive pkg tag
   let archiveJob ← buildFileAfterDep archive deps fun _ => do
-    -- Not `cargo-ffi.lock`: that is the directory lock of earlier lakefiles,
-    -- which a killed build can leave behind in a reused `.lake`.
-    withCargoLock (pkg.buildDir / "cargo-ffi.flock") do
-      let result ← captureProc' {
-        cmd := "cargo"
-        args := args.push "--message-format=json-render-diagnostics"
-        cwd := pkg.dir
-      }
-      unless result.stderr.isEmpty do logVerbose result.stderr
-      let artifacts ← match cargoRuntimeArtifacts result.stdout with
-        | .ok artifacts => pure artifacts
-        | .error message => error message
-      for (source, path, _) in artifacts do
-        snapshot source (lib / FilePath.mk path)
-      snapshot (pkg.dir / "target" / "release" / nameToStaticLib "ix_ffi") archive
-      -- One `link <path>` or `load <path>` line per library, relative to `lib/`.
-      IO.FS.writeFile (archive.withExtension "runtime") <| String.join <|
-        artifacts.toList.map fun (_, path, link) => s!"{if link then "link" else "load"} {path}\n"
-      let linked := artifacts.filterMap fun (_, path, link) => if link then some path else none
-      if !linked.isEmpty then
-        let ldScript := lib / s!"libix_ffi_{tag}_link.so"
-        let paths := #[archive.toString] ++ linked.map fun path => (lib / FilePath.mk path).toString
-        IO.FS.writeFile ldScript s!"INPUT({" ".intercalate paths.toList})\n"
+    let result ← captureProc' {
+      cmd := "cargo"
+      -- Both paths are relative to `cwd`. The flags take precedence over a
+      -- `CARGO_TARGET_DIR` or `CARGO_BUILD_BUILD_DIR` in the environment.
+      args := args ++ #["--target-dir", (cargoOutputDir tag).toString,
+        "--config", "build.build-dir=\"target\"",
+        "--message-format=json-render-diagnostics"]
+      cwd := pkg.dir
+    }
+    unless result.stderr.isEmpty do logVerbose result.stderr
+    let artifacts ← match cargoRuntimeArtifacts result.stdout with
+      | .ok artifacts => pure artifacts
+      | .error message => error message
+    for (source, path, _) in artifacts do
+      snapshot source (lib / FilePath.mk path)
+    snapshot cargoArchive archive
+    -- One `link <path>` or `load <path>` line per library, relative to `lib/`.
+    IO.FS.writeFile (archive.withExtension "runtime") <| String.join <|
+      artifacts.toList.map fun (_, path, link) => s!"{if link then "link" else "load"} {path}\n"
+    let linked := artifacts.filterMap fun (_, path, link) => if link then some path else none
+    if !linked.isEmpty then
+      let ldScript := lib / s!"libix_ffi_{tag}_link.so"
+      let paths := #[archive.toString] ++ linked.map fun path => (lib / FilePath.mk path).toString
+      IO.FS.writeFile ldScript s!"INPUT({" ".intercalate paths.toList})\n"
   archiveJob.mapM fun archive => do
     let runtimeFile := archive.withExtension "runtime"
     if !(← runtimeFile.pathExists) then return archive

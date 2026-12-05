@@ -691,21 +691,55 @@ def inferVarsOpt (vars : Src.NatMap Fir.Rep) : Option Code → Src.NatMap Fir.Re
 
 end
 
+mutual
+
+/-- Build join-point representation map from resolved `vars` (defaulting `none` → `.tobj`). -/
+private def buildJoinsCode (vars : Src.NatMap Fir.Rep) (jm : Src.NatMap (List Fir.Rep)) :
+    Code → Src.NatMap (List Fir.Rep)
+  | .bind _ _ k => buildJoinsCode vars jm k
+  | .jp j ps _ b k =>
+    let rs := ps.map fun v => vars.getD v .tobj
+    buildJoinsCode vars (buildJoinsCode vars (jm.insert j rs) b) k
+  | .case _ alts d => buildJoinsOpt vars (buildJoinsAlts vars jm alts) d
+  | .jmp .. | .ret _ | .tcall .. | .trap => jm
+
+private def buildJoinsAlts (vars : Src.NatMap Fir.Rep) (jm : Src.NatMap (List Fir.Rep)) :
+    List Alt → Src.NatMap (List Fir.Rep)
+  | [] => jm
+  | .mk _ b :: rest => buildJoinsAlts vars (buildJoinsCode vars jm b) rest
+
+private def buildJoinsOpt (vars : Src.NatMap Fir.Rep) (jm : Src.NatMap (List Fir.Rep)) :
+    Option Code → Src.NatMap (List Fir.Rep)
+  | none => jm
+  | some c => buildJoinsCode vars jm c
+
+end
+
 /-- Infer a basic per-function `.word` certificate for `P` (validated with `check`). -/
 def infer (P : Program) : Cert :=
-  let funs := (List.range P.size).foldl (init := Src.NatMap.leaf) fun m f =>
+  -- Seed every function with conservative `.tobj` params/return and `.tobj` join-point
+  -- parameter reps so forward calls and parameterized join points check cleanly.
+  let baseFuns := (List.range P.size).foldl (init := Src.NatMap.leaf) fun m f =>
+    match P.fun? f with
+    | some fd =>
+      let joins := buildJoinsCode .leaf .leaf fd.body
+      m.insert f { params := List.replicate fd.params.length .tobj, ret := .tobj, joins }
+    | none => m
+  let funs := (List.range P.size).foldl (init := baseFuns) fun m f =>
     match P.fun? f with
     | some fd =>
       let vars0 := inferVarsCode .leaf fd.body
+      let joins0 := buildJoinsCode vars0 .leaf fd.body
       -- Re-check: drop `.word` on any variable used where `.tobj` is required (conservative fallback
-      -- to `.tobj` ensures `checkFun` succeeds; callers can supply richer certs directly).
+      -- to `baseFuns` ensures `checkFun` succeeds; callers can supply richer certs directly).
       let fc : FunCert := {
         params := List.replicate fd.params.length .tobj
         ret := .tobj
         vars := vars0
+        joins := joins0
       }
       if checkFun P { funs := m.insert f fc } f fd then m.insert f fc
-      else m.insert f { params := List.replicate fd.params.length .tobj, ret := .tobj }
+      else m
     | none => m
   { funs, ctors := [] }
 
@@ -787,6 +821,7 @@ def mkArrayPrimSpec (arrKind : Src.ArrayRepKind) (op : Lam.Erase.Array.PinnedOp)
     pure [i0, i1, i2, i3, i4]
   match op with
   -- Array ops (orig param 0 is erased type α)
+  | .arr .mk => none
   | .arr .emptyWithCapacity =>
     some { op := .emptyCap, kind := arrKind, argIdx := (findPos? positions 1).toList }
   | .arr .size => (get1 1).map fun ps => { op := .size, kind := arrKind, argIdx := ps }
@@ -951,30 +986,6 @@ private def propForwardOpt (P : Program) (arrayPrims : Src.NatMap ArrayPrimSpec)
     (f : FunId) (jpParams : Src.NatMap (List Var)) (st : InferState) : Option Code → InferState
   | none => st
   | some c => propForwardCode P arrayPrims f jpParams st c
-
-end
-
-mutual
-
-/-- Build join-point representation map from final resolved `vars` (defaulting `none` → `.tobj`). -/
-private def buildJoinsCode (vars : Src.NatMap Fir.Rep) (jm : Src.NatMap (List Fir.Rep)) :
-    Code → Src.NatMap (List Fir.Rep)
-  | .bind _ _ k => buildJoinsCode vars jm k
-  | .jp j ps _ b k =>
-    let rs := ps.map fun v => vars.getD v .tobj
-    buildJoinsCode vars (buildJoinsCode vars (jm.insert j rs) b) k
-  | .case _ alts d => buildJoinsOpt vars (buildJoinsAlts vars jm alts) d
-  | .jmp .. | .ret _ | .tcall .. | .trap => jm
-
-private def buildJoinsAlts (vars : Src.NatMap Fir.Rep) (jm : Src.NatMap (List Fir.Rep)) :
-    List Alt → Src.NatMap (List Fir.Rep)
-  | [] => jm
-  | .mk _ b :: rest => buildJoinsAlts vars (buildJoinsCode vars jm b) rest
-
-private def buildJoinsOpt (vars : Src.NatMap Fir.Rep) (jm : Src.NatMap (List Fir.Rep)) :
-    Option Code → Src.NatMap (List Fir.Rep)
-  | none => jm
-  | some c => buildJoinsCode vars jm c
 
 end
 

@@ -51,8 +51,10 @@ theorem At.call_step {F : Fir.Program} {P : Program} {fr : Frame} {ρ : Own.Env}
   have nonReuse : isReuseOp P.base.size (.bind x (Own.immRhs (.call f args))) = false := by
     simp [Own.immRhs, isReuseOp, show f ≠ P.base.size + 2 by omega,
       show f ≠ P.base.size + 3 by omega]
+  have nonEnsureUniq : isEnsureUniqOp P.base.size (.bind x (Own.immRhs (.call f args))) = false := by
+    simp [Own.immRhs, isEnsureUniqOp, show f ≠ P.base.size + 4 by omega]
   refine ⟨{ fr with rest }, ?_, resume⟩
-  rw [step_ordinary cursor ordinary nonReuse]
+  rw [step_ordinary cursor ordinary nonReuse nonEnsureUniq]
   exact Cfg.Proof.step_run_call cursor (Cfg.Proof.evalArgs_sub env values)
 
 

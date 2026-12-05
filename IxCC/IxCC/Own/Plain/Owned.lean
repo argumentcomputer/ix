@@ -353,16 +353,42 @@ def dropSlot (Γ : Ctx) (s : Nat) : Except String Ctx := do
   unless Γ.rset.contains s do throw s!"dropSlot s{s}: slot is not live"
   return { Γ.release with rset := Γ.rset.erase s }
 
+/-- Check `.ensureUnique dst src`: consumes 1 owned token of non-immediate `src` (or reads
+immediate `src`), releases epoch borrows (since a shared/immortal `src` is dropped), and binds
+fresh `dst` as statically `@unique`. -/
+def ensureUnique (Γ : Ctx) (dst src : Var) : Except String Ctx := do
+  if Γ.known dst then throw s!"v{dst} already in scope"
+  if Γ.isImm src then
+    return if Γ.isUniq src then Γ.setImmUniq dst else Γ.setImm dst
+  else
+    let Γ₁ ← Γ.take src
+    return Γ₁.release.addUniqOwn dst
+
 /-- The variables a join body holds tokens for: its captured variables that are not immediates
 of the declaration, then its parameters. -/
 def entered (Γ : Ctx) (captured params : List Var) : List Var :=
   captured.filter (fun c => !Γ.isImm c) ++ params
 
+/-- Select parameters marked `@unique` by mask `us`. -/
+def entryUniqueParams : List Var → List Bool → List Var
+  | [], _ => []
+  | p :: ps, true :: us => p :: entryUniqueParams ps us
+  | _ :: ps, false :: us => entryUniqueParams ps us
+  | _, [] => []
+
+/-- The context a join body starts from, inheriting `imm`, valid immediate `uniq`, caller-backed
+`pbrw`, and any join parameters certified `@unique` by `uniqParams`. Specializes definitionally to
+`enter` when `uniqParams = []`. -/
+def enterWith (Γ : Ctx) (captured params : List Var) (uniqParams : List Bool := []) : Ctx :=
+  let owned := Γ.entered captured params
+  let baseUniq := interSet Γ.imm Γ.uniq
+  let uniq := (entryUniqueParams params uniqParams).foldl (fun m p => Src.NatSet.insert m p) baseUniq
+  { imm := Γ.imm, pbrw := Γ.pbrw, uniq,
+    own := Src.NatMap.ofList (owned.map (·, 1)), total := owned.length }
+
 /-- The context a join body starts from (inheriting `imm`, valid immediate `uniq`, and caller-backed `pbrw`). -/
 def enter (Γ : Ctx) (captured params : List Var) : Ctx :=
-  let owned := Γ.entered captured params
-  { imm := Γ.imm, pbrw := Γ.pbrw, uniq := interSet Γ.imm Γ.uniq,
-    own := Src.NatMap.ofList (owned.map (·, 1)), total := owned.length }
+  Γ.enterWith captured params []
 
 def entry (params : List Var) : Ctx :=
   { own := Src.NatMap.ofList (params.map (·, 1)), total := params.length }
@@ -521,36 +547,75 @@ def bindStep (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
 /-- Join-capture context: join id to the variables whose tokens a jump hands to the body. -/
 abbrev JCtx := Src.NatMap (List Var)
 
+/-- Join-point parameter uniqueness mask: join id to per-parameter `@unique` flags. -/
+abbrev JUniq := Src.NatMap (List Bool)
+
+mutual
+/-- Whether `Code` contains any `.ensureUnique` step. -/
+def hasEnsureUnique : Code → Bool
+  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k =>
+    hasEnsureUnique k
+  | .ensureUnique .. => true
+  | .jp _ _ _ _ b k => hasEnsureUnique b || hasEnsureUnique k
+  | .case _ alts d => hasEnsureUniqueAlts alts || hasEnsureUniqueOpt d
+  | .jmp .. | .ret .. | .tcall .. | .trap => false
+
+def hasEnsureUniqueAlts : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasEnsureUnique b || hasEnsureUniqueAlts rest
+
+def hasEnsureUniqueOpt : Option Code → Bool
+  | none => false
+  | some c => hasEnsureUnique c
+end
+
+/-- Whether any function body in a body map contains `.ensureUnique`. -/
+def mapHasEnsureUnique : Src.NatMap Code → Bool
+  | .leaf => false
+  | .node v z o => hasEnsureUniqueOpt v || mapHasEnsureUnique z || mapHasEnsureUnique o
+
 mutual
 def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {}) : Except String Unit :=
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) : Except String Unit :=
   match c with
-  | .act (.inc x n) k => do checkCode Δ (← Γ.inc x n) k borrows uniqs retUniq ctors known
-  | .act (.dec x) k => do checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known
+  | .act (.inc x n) k => do
+    checkCode Δ (← Γ.inc x n) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+  | .act (.dec x) k => do
+    checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
   | .bind x r k => do
     if Γ.known x then throw s!"v{x} rebound"
-    checkCode Δ (← bindStep Γ x r borrows uniqs ctors) k borrows uniqs retUniq ctors known
+    checkCode Δ (← bindStep Γ x r borrows uniqs ctors) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
   | .reset s x ctor fields uniq k => do
-    checkCode Δ (← Γ.reset ctors s x ctor fields uniq known) k borrows uniqs retUniq ctors known
+    if uniq && !allowUniqReset then
+      throw s!"reset s{s}: static unique reset cannot be combined with ensureUnique"
+    checkCode Δ (← Γ.reset ctors s x ctor fields uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
   | .reuse x s ctor args uniq k => do
-    checkCode Δ (← Γ.reuse ctors x s ctor args uniq known) k borrows uniqs retUniq ctors known
+    checkCode Δ (← Γ.reuse ctors x s ctor args uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
   | .dropSlot s k => do
-    checkCode Δ (← Γ.dropSlot s) k borrows uniqs retUniq ctors known
+    checkCode Δ (← Γ.dropSlot s) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+  | .ensureUnique dst src k => do
+    if allowUniqReset then
+      throw s!"ensureUnique v{dst}: disallowed while allowUniqReset = true"
+    checkCode Δ (← Γ.ensureUnique dst src) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
   | .jp j ps captured rec body k => do
     unless nodupVars captured do throw s!"join j{j}: repeated captured variable"
     Γ.needCaptured j captured
-    checkCode (if rec then Δ.insert j captured else Δ) (Γ.enter captured ps) body borrows uniqs retUniq ctors known
-    checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known
+    let us := jUniqs.getD j []
+    checkCode (if rec then Δ.insert j captured else Δ) (Γ.enterWith captured ps us) body
+      borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset
   | .jmp j args => do
     let some captured := Δ.get? j | throw s!"jump to unknown join j{j}"
-    let Γ ← Γ.takeArgs args
+    let us := jUniqs.getD j []
+    let Γ ← if us.isEmpty then Γ.takeArgs args else Γ.takeOwnedUniqueArgs [] us args
     let Γ ← Γ.takeVars captured
     Γ.closed s!"jump to j{j}"
   | .case x alts dflt => do
     Γ.need x "scrutinised"
-    checkAlts Δ Γ x alts borrows uniqs retUniq ctors known
-    checkOpt Δ Γ dflt borrows uniqs retUniq ctors known
+    checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkOpt Δ Γ dflt borrows uniqs retUniq ctors known jUniqs allowUniqReset
   | .ret a => do
     if retUniq then
       match a with
@@ -570,18 +635,20 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
   | .trap => .ok ()
 def checkAlts (Δ : JCtx) (Γ : Ctx) (x : Var) (alts : List Alt) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {}) : Except String Unit :=
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) : Except String Unit :=
   match alts with
   | [] => .ok ()
   | .mk key body :: rest => do
-    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known
-    checkAlts Δ Γ x rest borrows uniqs retUniq ctors known
+    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset
 def checkOpt (Δ : JCtx) (Γ : Ctx) (dflt : Option Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {}) : Except String Unit :=
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) : Except String Unit :=
   match dflt with
   | none => .ok ()
-  | some c => checkCode Δ Γ c borrows uniqs retUniq ctors known
+  | some c => checkCode Δ Γ c borrows uniqs retUniq ctors known jUniqs allowUniqReset
 end
 
 -- The candidate erases to the source (`eraseCode c = s`), decided without building `eraseCode`.
@@ -593,6 +660,8 @@ def erases : Code → Fir.Code → Bool
   | .reuse x _ c args _ k, .bind x' (.ctor c' args') k' =>
     decide (x = x') && decide (c = c') && decide (args = args') && erases k k'
   | .dropSlot _ k, s => erases k s
+  | .ensureUnique dst src k, .bind x (.arg (.var y)) k' =>
+    decide (dst = x) && decide (src = y) && erases k k'
   | .jp j ps _ rec b k, .jp j' ps' rec' b' k' =>
     decide (j = j') && decide (ps = ps') && decide (rec = rec') && erases b b' && erases k k'
   | .jmp j args, .jmp j' args' => decide (j = j') && decide (args = args')
@@ -640,24 +709,171 @@ def uniqsValid (F : Fir.Program) (borrows : BorrowSigs) (uniqs : UniqSigs) : Boo
     | _, none => true
     | none, some _ => false
 
+/-! ## Untrusted join-point `@unique` inference (validated fail-closed by `checkCode`) -/
+
+mutual
+def seedJUniqCode (c : Code) (acc : JUniq) : JUniq :=
+  match c with
+  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k
+  | .ensureUnique _ _ k =>
+    seedJUniqCode k acc
+  | .jp j ps _ _ body k =>
+    let acc1 := acc.insert j (List.replicate ps.length true)
+    seedJUniqCode k (seedJUniqCode body acc1)
+  | .case _ alts d => seedJUniqOpt d (seedJUniqAlts alts acc)
+  | .jmp .. | .ret .. | .tcall .. | .trap => acc
+
+def seedJUniqAlts : List Alt → JUniq → JUniq
+  | [], acc => acc
+  | .mk _ body :: rest, acc => seedJUniqAlts rest (seedJUniqCode body acc)
+
+def seedJUniqOpt : Option Code → JUniq → JUniq
+  | none, acc => acc
+  | some c, acc => seedJUniqCode c acc
+end
+
+/-- Refine a join's parameter uniqueness mask against one `.jmp j args` site from context `Γ`. -/
+def refineJmpArgs (Γ : Ctx) : List Bool → List Arg → List Bool × Bool
+  | [], _ => ([], false)
+  | us, [] => (us, false)
+  | u :: us, a :: as =>
+    let (u', ch1) :=
+      if u then
+        match Γ.takeOwnedUniqueArgs [] [true] [a] with
+        | .ok _ => (true, false)
+        | .error _ => (false, true)
+      else (false, false)
+    match Γ.takeArg a with
+    | .ok Γ' =>
+      let (us', ch2) := refineJmpArgs Γ' us as
+      (u' :: us', ch1 || ch2)
+    | .error _ =>
+      let restFalse := us.map fun _ => false
+      let ch2 := us.any id
+      (u' :: restFalse, ch1 || ch2)
+
+mutual
+def refineJUniqCode (Γ : Ctx) (c : Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool) : JUniq × Bool :=
+  match c with
+  | .act (.inc x n) k =>
+    match Γ.inc x n with
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .error _ => st
+  | .act (.dec x) k =>
+    match Γ.dec x with
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .error _ => st
+  | .bind x r k =>
+    match bindStep Γ x r borrows uniqs ctors with
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .error _ => st
+  | .reset s x ctor fields uniq k =>
+    match Γ.reset ctors s x ctor fields uniq known with
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .error _ => st
+  | .reuse x s ctor args uniq k =>
+    match Γ.reuse ctors x s ctor args uniq known with
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .error _ => st
+  | .dropSlot s k =>
+    match Γ.dropSlot s with
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .error _ => st
+  | .ensureUnique dst src k =>
+    match Γ.ensureUnique dst src with
+    | .ok Γ' => refineJUniqCode Γ' k borrows uniqs ctors known st
+    | .error _ => st
+  | .jp j ps captured _ body k =>
+    let us := st.1.getD j []
+    let st1 := refineJUniqCode (Γ.enterWith captured ps us) body borrows uniqs ctors known st
+    refineJUniqCode Γ k borrows uniqs ctors known st1
+  | .jmp j args =>
+    let us := st.1.getD j []
+    if us.isEmpty then st
+    else
+      let (us', ch) := refineJmpArgs Γ us args
+      if ch then (st.1.insert j us', true) else st
+  | .case x alts d =>
+    let st1 := refineJUniqAlts Γ x alts borrows uniqs ctors known st
+    refineJUniqOpt Γ d borrows uniqs ctors known st1
+  | .ret .. | .tcall .. | .trap => st
+
+def refineJUniqAlts (Γ : Ctx) (x : Var) (alts : List Alt) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool) : JUniq × Bool :=
+  match alts with
+  | [] => st
+  | .mk key body :: rest =>
+    let st1 := refineJUniqCode (Γ.setCtor x key) body borrows uniqs ctors known st
+    refineJUniqAlts Γ x rest borrows uniqs ctors known st1
+
+def refineJUniqOpt (Γ : Ctx) (d : Option Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (ctors : List Lam.CtorInfo) (known : Lam.Known) (st : JUniq × Bool) : JUniq × Bool :=
+  match d with
+  | none => st
+  | some c => refineJUniqCode Γ c borrows uniqs ctors known st
+end
+
+/-- Prune all-`false` join masks so joins with no `@unique` params take the fast `takeArgs` path. -/
+def pruneJUniq (ju : JUniq) : JUniq :=
+  ju.toList.foldl (init := .leaf) fun acc (j, us) =>
+    if us.any id then acc.insert j us else acc
+
+/-- Total fuel-bounded optimistic fixed-point inferring join-point `@unique` masks for one function
+body (outside the TCB; validated fail-closed by `checkCode`). -/
+def inferJUniq (Γ0 : Ctx) (body : Code) (borrows : BorrowSigs := .leaf)
+    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {}) : JUniq :=
+  let init := seedJUniqCode body .leaf
+  let rec go : Nat → JUniq → JUniq
+    | 0, ju => ju
+    | fuel + 1, ju =>
+      let (ju', ch) := refineJUniqCode Γ0 body borrows uniqs ctors known (ju, false)
+      if ch then go fuel ju' else ju'
+  pruneJUniq (go 64 init)
+
+/-- Deterministic join-point `@unique` map selected by `checkBodyE`: prefers `inferJUniq` when
+accepted by `checkCode`, falling back to `.leaf` otherwise (preserving backwards compatibility
+with canonical `lowerCode` proofs). -/
+def effectiveJUniq (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
+    (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
+    (selfUniq : List Bool × Bool := ([], false))
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (allowUniqReset : Bool := true) : JUniq :=
+  let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
+  let ju := inferJUniq Γ0 body borrows uniqs ctors known
+  if (checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known ju allowUniqReset).isOk then ju
+  else .leaf
+
+/-- Check one function body against its Fir source, with the reason for refusal.
+Automatically infers join-point `@unique` masks (`inferJUniq`, falling back to `.leaf` if needed)
+with zero certificate format changes. -/
 def checkBodyE (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
     (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
     (selfUniq : List Bool × Bool := ([], false))
-    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {}) : Except String Unit := do
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (allowUniqReset : Bool := true) : Except String Unit := do
   unless erases body fd.body do throw "ownership code does not erase to the Fir body"
-  checkCode .leaf (Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1) body borrows
-    uniqs selfUniq.2 ctors known
+  let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
+  let ju := inferJUniq Γ0 body borrows uniqs ctors known
+  match checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known ju allowUniqReset with
+  | .ok () => .ok ()
+  | .error e =>
+    match checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known .leaf allowUniqReset with
+    | .ok () => .ok ()
+    | .error _ => .error e
 
 /-- The listed functions' candidates, with the reason for the first refusal. -/
 def checkFuns (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Except String Unit :=
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    (allowUniqReset : Bool := true) : Except String Unit :=
   match fs with
   | [] => .ok ()
   | f :: fs =>
     match F.fun? f, candidate.get? f with
     | some fd, some body =>
-      match checkBodyE fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false)) F.ctors F.known with
-      | .ok () => checkFuns F candidate fs borrows uniqs
+      match checkBodyE fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+          F.ctors F.known allowUniqReset with
+      | .ok () => checkFuns F candidate fs borrows uniqs allowUniqReset
       | .error e => .error s!"f{f}: {e}"
     | _, _ => .error s!"f{f}: missing"
 
@@ -665,7 +881,7 @@ def checkFuns (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
 def checkMapE (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Except String Unit := do
   unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
-  checkFuns F candidate (List.range F.size) borrows uniqs
+  checkFuns F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate)
 
 /-- **The ownership checker.** Same source domain as `checkPlainMap` (written contracts
 `.many`/shared only); `checkContractOwned` takes `checkContractPlainMap`'s. -/
@@ -678,5 +894,45 @@ def checkContractOwned (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Bool :=
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
     (checkMapE F candidate borrows uniqs).isOk
+
+/-- Check one function body strictly with inferred join-point `@unique` masks (no `.leaf` fallback). -/
+def checkBodyEJ (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
+    (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
+    (selfUniq : List Bool × Bool := ([], false))
+    (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
+    (allowUniqReset : Bool := true) : Except String Unit := do
+  unless erases body fd.body do throw "ownership code does not erase to the Fir body"
+  let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
+  let jUniqs := inferJUniq Γ0 body borrows uniqs ctors known
+  checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset
+
+def checkFunsJ (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    (allowUniqReset : Bool := true) : Except String Unit :=
+  match fs with
+  | [] => .ok ()
+  | f :: fs =>
+    match F.fun? f, candidate.get? f with
+    | some fd, some body =>
+      match checkBodyEJ fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+          F.ctors F.known allowUniqReset with
+      | .ok () => checkFunsJ F candidate fs borrows uniqs allowUniqReset
+      | .error e => .error s!"f{f}: {e}"
+    | _, _ => .error s!"f{f}: missing"
+
+def checkMapEJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Except String Unit := do
+  unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
+  checkFunsJ F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate)
+
+def checkOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Bool :=
+  programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
+    (checkMapEJ F candidate borrows uniqs).isOk
+
+def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Bool :=
+  contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
+    (checkMapEJ F candidate borrows uniqs).isOk
 
 end IxCC.Own.Plain

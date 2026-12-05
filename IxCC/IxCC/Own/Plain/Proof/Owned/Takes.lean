@@ -25,9 +25,9 @@ theorem OwnedState.takeInv {functions : Signatures} {H : Heap} {external : Nat �
     {live : List Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins}
     {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
     {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals) :
+      ctors K priv slots slotVals jUniqs strictCtor0) :
     TakeInv H Γ ρf ρo owned := ⟨st.den, st.roots, st.immOk⟩
 
 theorem TakeInv.weaker {H : Heap} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned owned' : List RVal}
@@ -862,17 +862,17 @@ theorem takeOwnedUniqueArgs_call_sem {functions : Signatures} {H : Heap} {extern
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
     {bs us : List Bool} {args : List Arg}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals)
+      ctors K priv slots slotVals jUniqs strictCtor0)
     (ht : Γ.takeOwnedUniqueArgs bs us args = .ok Γ') (hchk : Γ'.checkCallBorrowed bs args = .ok ()) :
     ∃ vs ws owned', Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧
       Sem.Forall2 (Proof.Den H) vs ws ∧ TakeInv H Γ' ρf ρo owned' ∧
       SameRefs owned (selectOwnedVals bs vs ++ owned') ∧ Ctx.Weaker Γ' Γ ∧
       (∀ v, v ∈ selectBorrowedVals bs vs → ReachableFrom H (holdRoots external (owned' ++ slotVals)) v) ∧
       (∀ v, v ∈ selectUniqueVals bs us vs →
-        UniqVal ctors H (holdRoots external (owned' ++ slotVals)) (selectOwnedVals bs vs) v) ∧
+        UniqVal ctors H (holdRoots external (owned' ++ slotVals)) (selectOwnedVals bs vs) v strictCtor0) ∧
       (∀ x, Arg.var x ∈ args → Γ.avail x = true) := by
   have hbs := checkCallBorrowed_ok hchk
   have hP1 : ∀ x, Γ'.borrowable x = true → Γ'.avail x = true ∧ ∀ v, ρo.get? x = some v → True := by
@@ -884,14 +884,14 @@ theorem takeOwnedUniqueArgs_call_sem {functions : Signatures} {H : Heap} {extern
     · exact Or.inr h2
     · exact Or.inl (Or.inl (Or.inr h3))
   have hU : ∀ x, Γ.isUniq x = true → ∀ v, ρo.get? x = some v →
-      UniqVal ctors H external (owned ++ slotVals) v := by
+      UniqVal ctors H external (owned ++ slotVals) v strictCtor0 := by
     intro x hx v hv
     obtain ⟨_, u, hu, hvu⟩ := st.uniqOk x hx
     have : u = v := Option.some.inj (hu.symm.trans hv); subst this
     exact hvu
   obtain ⟨vs, ws, owned', hvs, hws, hds, inv', hs', hw', _, hUv, hav⟩ :=
     takeOwnedUniqueArgs_sem_gen (P := fun x => Γ'.borrowable x = true) (Q := fun _ => True)
-      (U := UniqVal ctors H external (owned ++ slotVals))
+      (U := fun v => UniqVal ctors H external (owned ++ slotVals) v strictCtor0)
       (fun _ _ => trivial) (fun _ => trivial) trivial st.takeInv hU ht hbs hP1
   refine ⟨vs, ws, owned', hvs, hws, hds, inv', hs', hw', ?_, ?_, hav⟩
   · have hQ : ∀ x, Γ'.borrowable x = true → ∀ v, ρo.get? x = some v →
@@ -972,10 +972,10 @@ theorem takeOwnedUniqueArgs_tail_sem {functions : Signatures} {H : Heap} {extern
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
     {bs us : List Bool} {args : List Arg} {what : String}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals)
+      ctors K priv slots slotVals jUniqs strictCtor0)
     (ht : Γ.takeOwnedUniqueArgs bs us args = .ok Γ')
     (hchk : Γ'.checkTailBorrowed bs args = .ok ())
     (hcl : Γ'.closed what = .ok ()) :
@@ -984,19 +984,19 @@ theorem takeOwnedUniqueArgs_tail_sem {functions : Signatures} {H : Heap} {extern
       SameRefs owned (selectOwnedVals bs vs ++ owned') ∧ Ctx.Weaker Γ' Γ ∧
       (∀ v, v ∈ selectBorrowedVals bs vs → ReachableFrom H external v) ∧
       (∀ v, v ∈ selectUniqueVals bs us vs →
-        UniqVal ctors H external (selectOwnedVals bs vs) v) ∧
+        UniqVal ctors H external (selectOwnedVals bs vs) v strictCtor0) ∧
       (∀ x, Arg.var x ∈ args → Γ.avail x = true) := by
   have hbs := checkTailBorrowed_ok hchk
   have hweak := Ctx.takeOwnedUniqueArgs_weaker ht
   have hU : ∀ x, Γ.isUniq x = true → ∀ v, ρo.get? x = some v →
-      UniqVal ctors H external (owned ++ slotVals) v := by
+      UniqVal ctors H external (owned ++ slotVals) v strictCtor0 := by
     intro x hx v hv
     obtain ⟨_, u, hu, hvu⟩ := st.uniqOk x hx
     have : u = v := Option.some.inj (hu.symm.trans hv); subst this
     exact hvu
   obtain ⟨vs, ws, owned', hvs, hws, hds, inv', hs', hw', hbrw, hUv, hav⟩ :=
     takeOwnedUniqueArgs_sem_gen (P := fun x => Γ'.isImm x = true ∨ Γ'.isPbrw x = true)
-      (Q := ReachableFrom H external) (U := UniqVal ctors H external (owned ++ slotVals))
+      (Q := ReachableFrom H external) (U := fun v => UniqVal ctors H external (owned ++ slotVals) v strictCtor0)
       (fun _ h => .imm h) (fun _ => trivial) trivial st.takeInv hU ht hbs (fun x hx => by
         rcases hx with hi | hp
         · refine ⟨by simp [Ctx.avail_eq, hi], fun v hv => ?_⟩
@@ -1022,15 +1022,56 @@ theorem takeOwnedUniqueArgs_tail_sem {functions : Signatures} {H : Heap} {extern
   refine ⟨vs, ws, [], hvs, hws, hds, inv', hs', hw', hbrw, fun v hv => ?_, hav⟩
   exact (hUv v hv).sameRefs (fun k => by simpa using hs' k)
 
+/-- Taking join arguments with optional `@unique` mask `us` (all arguments owned, `bs = []`). -/
+theorem takeOwnedUniqueArgs_jmp_sem {functions : Signatures} {H : Heap} {external : Nat → Nat}
+    {live : List Var} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
+    {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
+    {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
+    {us : List Bool} {args : List Arg}
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
+      ctors K priv slots slotVals jUniqs strictCtor0)
+    (ht : (if us.isEmpty then Γ.takeArgs args else Γ.takeOwnedUniqueArgs [] us args) = .ok Γ') :
+    ∃ vs ws owned', Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧
+      Sem.Forall2 (Proof.Den H) vs ws ∧ TakeInv H Γ' ρf ρo owned' ∧
+      SameRefs owned (vs ++ owned') ∧ Ctx.Weaker Γ' Γ ∧
+      (∀ v, v ∈ selectUniqueVals [] us vs → UniqVal ctors H external (owned ++ slotVals) v strictCtor0) ∧
+      (∀ x, Arg.var x ∈ args → Γ.avail x = true) := by
+  have hU : ∀ x, Γ.isUniq x = true → ∀ v, ρo.get? x = some v →
+      UniqVal ctors H external (owned ++ slotVals) v strictCtor0 := by
+    intro x hx v hv
+    obtain ⟨_, u, hu, hvu⟩ := st.uniqOk x hx
+    have : u = v := Option.some.inj (hu.symm.trans hv); subst this
+    exact hvu
+  have htriv : BorrowedSatisfies (fun _ => False) [] args := by cases args <;> trivial
+  have hto : Γ.takeOwnedUniqueArgs [] us args = .ok Γ' := by
+    cases us with
+    | nil =>
+      simp only [List.isEmpty_nil, ↓reduceIte] at ht
+      rw [Ctx.takeOwnedUniqueArgs_nil_us, Ctx.takeOwnedArgs_nil]
+      exact ht
+    | cons _ _ =>
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte] at ht
+      exact ht
+  obtain ⟨vs, ws, owned', hvs, hws, hds, inv', hs', hw', _, hUv, hav⟩ :=
+    takeOwnedUniqueArgs_sem_gen (P := fun _ => False) (Q := fun _ => True)
+      (U := fun v => UniqVal ctors H external (owned ++ slotVals) v strictCtor0)
+      (fun _ _ => trivial) (fun _ => trivial) trivial st.takeInv hU hto htriv
+      (fun _ h => False.elim h)
+  have hsown : selectOwnedVals [] vs = vs := by cases vs <;> rfl
+  rw [hsown] at hs'
+  exact ⟨vs, ws, owned', hvs, hws, hds, inv', hs', hw', hUv, hav⟩
+
 /-- A variable not in scope is not known. -/
 theorem OwnedState.unknown {functions : Signatures} {H : Heap} {external : Nat → Nat}
     {live : List Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins}
     {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-    {slots : Src.NatMap RVal} {slotVals : List RVal}
+    {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo borrows uniqs retUniq
-      ctors K priv slots slotVals) {x : Var} (hx : x ∉ live) : Γ.known x = false := by
+      ctors K priv slots slotVals jUniqs strictCtor0) {x : Var} (hx : x ∉ live) : Γ.known x = false := by
   cases hk : Γ.known x with
   | false => rfl
   | true => exact absurd (st.known x hk) hx

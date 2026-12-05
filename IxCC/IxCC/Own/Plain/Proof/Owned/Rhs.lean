@@ -156,7 +156,7 @@ theorem primResult_immUniq {F : Fir.Program} {H : Heap}
             simp only [hi, Option.map_some, Result.ofOption, Result.ok.injEq] at hresult
             subst w
             refine ⟨.ctor0 info, by simp [ctor0Of, hi, hfieldless, Result.ofOption],
-              Proof.den_ctor0 H _, ⟨(fun _ h => by cases h), fun info' hi' => ?_⟩⟩
+              Proof.den_ctor0 H _, ⟨(fun _ h => by cases h), fun _ info' hi' => ?_⟩⟩
             rw [ofKey_key_eq hi] at hi'
             rw [hi] at hi'
             cases hi'; exact ha
@@ -292,10 +292,10 @@ variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : Li
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
-  {slots : Src.NatMap RVal} {slotVals : List RVal}
+  {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
 
 theorem taken_avoids_localPriv (st : OwnedState functions H external live Γ ρf ρo owned
-    lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals)
+    lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {Γ₁ : Ctx} {owned₁ taken : List RVal}
     (hwk : Ctx.Weaker Γ₁ Γ)
     (hroots₁ : ∃ toks, Ctx.Tokens Γ₁ toks ∧ EnvRoots ρo toks owned₁)
@@ -342,14 +342,14 @@ bound as an immediate, an owned value or a borrow as the signature says. The hea
 so are the references the tokens hold. The fact that an operand or the result is an immediate is
 the signature's, through the contract. -/
 theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq ctors K priv slots slotVals)
+      borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {x : Var} (hx : x ∉ live) {sig : PrimSig} {args : List Arg} {Γ' : Ctx}
     (hc : primStep Γ sig x args = .ok Γ')
     {vs : List RVal} (hvs : Own.evalArgs ρo args = some vs)
     {v : RVal} {w : Fir.Val} (hd : Proof.Den H v w)
     (sound : sig.PureSound ctors vs v) :
     ∃ owned', OwnedState functions H external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v)
-        owned' lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals ∧
+        owned' lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧
       SameRefs owned owned' := by
   obtain ⟨Γ₁, _, htake, hread, rfl⟩ := primStep_ok hc
   -- the consumed arguments: immediates, so the tokens taken held no reference
@@ -374,7 +374,7 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
   have himm : ImmVal v := sound.result.1
   -- the result
   cases hres : sig.result with
-  | imm => exact ⟨owned₂, pre₃.bindImmUniq hx hd sound.result hbal, hs⟩
+  | imm => exact ⟨owned₂, pre₃.bindImmUniq hx hd sound.result.weakenStrict hbal, hs⟩
   | fresh unique =>
     have hcons : SameRefs owned₂ (v :: owned₂) := (SameRefs.imm_cons himm owned₂).symm
     have hbal' : Balance H external ((v :: owned₂) ++ slotVals) :=
@@ -382,7 +382,7 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
     have hpv : ∀ l, pre₃.localPriv l → v ≠ .loc l := fun l _ => himm l
     cases unique with
     | true =>
-      exact ⟨v :: owned₂, pre₃.bindUniqOwned hx hd hbal' sound.result.toUniqVal hpv,
+      exact ⟨v :: owned₂, pre₃.bindUniqOwned hx hd hbal' sound.result.weakenStrict.toUniqVal hpv,
         hs.trans hcons⟩
     | false => exact ⟨v :: owned₂, pre₃.bindOwned hx hd hbal' hpv, hs.trans hcons⟩
   | borrowed ofArg =>
@@ -396,14 +396,14 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
 array case is `arr_step`; both together are `rhs_step`, `Owned/Array.lean`). -/
 theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-      borrows uniqs retUniq F.ctors F.known priv slots slotVals)
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
     (ha : r.isArrPrim = false)
     {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals ∧
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
       ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
   have same : ReachablePreserved H H external := ReachablePreserved.refl H external
   have sameP : PrivPreserved H H priv := PrivPreserved.refl st.privNoEdge
@@ -430,7 +430,7 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
           simp only [↓reduceIte]
           obtain ⟨_, u', hu', hvu⟩ := st.uniqOk y huy
           have : u' = u := Option.some.inj (hu'.symm.trans hv); subst this
-          have himmU : ImmUniq F.ctors u' := by
+          have himmU : ImmUniq F.ctors u' strictCtor0 := by
             refine ⟨himm, ?_⟩
             cases u' with
             | loc l => exact absurd rfl (himm l)
@@ -487,7 +487,7 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
             have huy : Γ.isUniq y = true := (Bool.and_eq_true _ _).mp hwu |>.1
             obtain ⟨_, u', hu', hvu⟩ := st.uniqOk y huy
             have : u' = v := Option.some.inj (hu'.symm.trans hv); subst this
-            have hvU : UniqVal F.ctors H external ((u' :: owned₁) ++ slotVals) u' :=
+            have hvU : UniqVal F.ctors H external ((u' :: owned₁) ++ slotVals) u' strictCtor0 :=
               hvu.sameRefs (fun k => by rw [refsIn_append, hs k, refsIn_append])
             exact ⟨u', H, u' :: owned₁, hev, pre₁.bindUniqOwned hx hd hbal' hvU hpriv_v, same, sameP⟩
           · have hwuF : (Γ.isUniq y && Γ.tokens y == 1) = false := by
@@ -529,7 +529,7 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
           | true =>
             simp only [↓reduceIte]
             exact ⟨.ctor0 c, H, owned, hev, st.pre.bindImmUniq hx (Proof.den_ctor0 H c)
-              ⟨(fun _ h => by cases h), ctor0Valid_ok hcv⟩ st.counts, same, sameP⟩
+              ⟨(fun _ h => by cases h), fun _ => ctor0Valid_ok hcv⟩ st.counts, same, sameP⟩
           | false =>
             simp only [Bool.false_eq_true, ↓reduceIte]
             exact ⟨.ctor0 c, H, owned, hev, st.pre.bindImm hx (Proof.den_ctor0 H c)
@@ -611,7 +611,7 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
             rw [refsIn_append, hs H.size, refsIn_append] at hfreshOwned; omega
           have hvU : UniqVal F.ctors (H.alloc .rc { ctor := c, fields := vs }).2 external
               (((H.alloc .rc { ctor := c, fields := vs }).1 :: owned₁) ++ slotVals)
-              (H.alloc .rc { ctor := c, fields := vs }).1 := by
+              (H.alloc .rc { ctor := c, fields := vs }).1 strictCtor0 := by
             show ∃ b', (H.alloc .rc { ctor := c, fields := vs }).2.cell? H.size = some (.live 1 .dyn b') ∧
               external H.size = 0 ∧
               edgeCount (H.alloc .rc { ctor := c, fields := vs }).2 H.size = 0 ∧
@@ -665,7 +665,7 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
           simp only [↓reduceIte]
           obtain ⟨u', hu', himm⟩ := st.immOk y hi'
           have : u' = vy := Option.some.inj (hu'.symm.trans hvy); subst this
-          exact (st.pre.bindImmUniq hx hv (asCtor_field_immUniq himm hview hm) st.counts).setProj
+          exact (st.pre.bindImmUniq hx hv (asCtor_field_immUniq himm hview hm).weakenStrict st.counts).setProj
             hxlive hylive' hvy' hview hget hvx'
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte]
@@ -699,13 +699,13 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
 /-- An argument binding (a move, immediate copy, or borrowed copy) changes no heap and keeps the
 token count: the bound value's token is the argument's (or vacuous). -/
 theorem arg_step_refs (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
-    borrows uniqs retUniq ctors K priv slots slotVals)
+    borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {x : Var} {a : Arg} (hx : x ∉ live)
     {Γ' : Ctx} (hc : bindCtx Γ x (.arg a) borrows uniqs ctors = .ok Γ')
     {w : Fir.Val} (hw : a.eval ρf = some w) :
     ∃ v owned', Own.evalArg ρo a = some v ∧
       OwnedState functions H external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
-        lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals ∧ SameRefs owned' owned := by
+        lex Δ Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 ∧ SameRefs owned' owned := by
   cases a with
   | var y =>
     simp only [bindCtx] at hc
@@ -722,7 +722,7 @@ theorem arg_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
         simp only [↓reduceIte]
         obtain ⟨_, u', hu', hvu⟩ := st.uniqOk y huy
         have : u' = u := Option.some.inj (hu'.symm.trans hv); subst this
-        have himmU : ImmUniq ctors u' := by
+        have himmU : ImmUniq ctors u' strictCtor0 := by
           refine ⟨himm, ?_⟩
           cases u' with
           | loc l => exact absurd rfl (himm l)
@@ -774,7 +774,7 @@ theorem arg_step_refs (st : OwnedState functions H external live Γ ρf ρo owne
           have huy : Γ.isUniq y = true := (Bool.and_eq_true _ _).mp hwu |>.1
           obtain ⟨_, u', hu', hvu⟩ := st.uniqOk y huy
           have : u' = v := Option.some.inj (hu'.symm.trans hv); subst this
-          have hvU : UniqVal ctors H external ((u' :: owned₁) ++ slotVals) u' :=
+          have hvU : UniqVal ctors H external ((u' :: owned₁) ++ slotVals) u' strictCtor0 :=
             hvu.sameRefs (fun k => by rw [refsIn_append, hs k, refsIn_append])
           exact ⟨u', u' :: owned₁, hv, pre₁.bindUniqOwned hx hd hbal' hvU hpriv_v, hs.symm⟩
         · have hwuF : (Γ.isUniq y && Γ.tokens y == 1) = false := by

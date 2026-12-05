@@ -1,4 +1,5 @@
 import IxCC.Lam.Erase.Proof.Bind
+import IxCC.Lam.Erase.Proof.Array
 
 /-! # Globals, projections and by-name variants
 
@@ -29,6 +30,7 @@ theorem _root_.IxCC.Lam.Erase.Proof.WrapR.lams {I : Input}
   cases hw with
   | prim _ => exact ⟨_, rfl⟩
   | word _ _ _ => exact ⟨_, rfl⟩
+  | array _ _ _ _ _ _ => exact ⟨_, rfl⟩
   | other _ _ _ => exact ⟨_, rfl⟩
 
 theorem glob_of {key : Key.GKey} {g : GlobalId} (hg : S.G key g) :
@@ -123,7 +125,7 @@ theorem proj_drop_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k]
       | some f =>
         have hirr : f.isIrr = true := by
           obtain ⟨_, hvr⟩ := hv.con_inv hdk
-          rcases hvr with ⟨j, a, hu, _, _, hrest⟩ | ⟨_, fs', _, hkr⟩
+          rcases hvr with ⟨j, a, hu, _, _, hrest⟩ | ⟨_, _, fs', _, hkr⟩ | ⟨_, hp, hmk, _, _, l, _, _, rfl, _⟩
           · refine hrest i f hfi fun hij => ?_
             subst hij
             obtain ⟨k', hk', hkj, _⟩ := unbox?_spec hu
@@ -132,6 +134,11 @@ theorem proj_drop_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k]
             rw [hkj] at hkept
             cases hkept
           · exact hkr.get_drop (j := i) hfi (by simpa using hkept)
+          · cases i with
+            | zero =>
+              rw [hp.hMk] at hmk; cases hmk
+              rw [hp.keptMk] at hkept; cases hkept
+            | succ _ => simp at hfi
         cases f with
         | irr t ρ₀ ls₀ => exact SimUpTo.ok VR.irr
         | _ => simp [Src.Value.isIrr] at hirr
@@ -162,19 +169,55 @@ theorem proj_unbox_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k
     · subst hc
       simp only [if_pos rfl]
       obtain ⟨_, hvr⟩ := hv.con_inv hdk
-      rcases hvr with ⟨j', a, hu', hj', ha, _⟩ | ⟨hu', _⟩
+      rcases hvr with ⟨j', a, hu', hj', ha, _⟩ | ⟨hu', _⟩ | ⟨_, hp, hmk, _⟩
       · rw [hj] at hu'
         cases hu'
         rw [hj']
         exact SimUpTo.ok ha
       · rw [hj] at hu'; cases hu'
+      · rw [hp.hMk] at hmk; cases hmk
+        obtain ⟨_, _, _, hd'⟩ := hp.dMk
+        rw [hdk] at hd'; cases hd'
+        have hnu := hp.noUnboxArr
+        rw [hdk] at hnu
+        rw [hnu] at hj; cases hj
+    · simp only [if_neg hc]
+      exact SimUpTo.stuck _
+  | _ => exact SimUpTo.stuck _
+
+theorem proj_arr_cont {m : Nat} {s k : CId} (hk : S.I.ctorsOf s = [k])
+    (ha : S.I.hasArray = true) (hmk : S.I.known.arrayMk = some k) (hp : ArrayPinsOk S.I)
+    {v : Src.Value} {v' : Val} (hv : VR S.I S.G v v') :
+    SimUpTo (VR S.I S.G) m (fun _ => S.p.projectField s 0 v)
+      (fun _ => Lam.primResult S.L.known (.arr .toList) [v']) := by
+  rw [show (fun _ : Nat => S.p.projectField s 0 v) = fun _ => _ from
+    funext fun _ => S.projectField_of hk 0 v]
+  obtain ⟨sf, lv, np, nf, ty, hdk⟩ := S.ctor_of_single wf hk
+  cases v with
+  | con c ls ps fs =>
+    dsimp only
+    by_cases hc : c = k
+    · subst hc
+      simp only [if_pos rfl]
+      obtain ⟨_, hvr⟩ := hv.con_inv hdk
+      rcases hvr with ⟨_, _, hu', _⟩ | ⟨_, hna, _⟩ | ⟨_, _, _, _, _, l, _, _, rfl, _⟩
+      · rw [hp.hMk] at hmk; cases hmk
+        obtain ⟨_, _, _, hd'⟩ := hp.dMk
+        rw [hdk] at hd'; cases hd'
+        have hnu := hp.noUnboxArr
+        rw [hdk] at hnu
+        rw [hnu] at hu'; cases hu'
+      · exact absurd hmk (hna ha)
+      · obtain ⟨l', hres, hvl⟩ := S.arrToList_eval ha hp hmk hv
+        exact (SimUpTo.ok hvl).congr (fun _ => rfl) (fun _ => hres)
     · simp only [if_neg hc]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _
 
 theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
-    (hu : S.I.unbox? s [] = none) (hkept : S.I.kept k [] i = true) {v : Src.Value}
-    {v' : Val} (hv : VR S.I S.G v v') :
+    (hu : S.I.unbox? s [] = none) (hkept : S.I.kept k [] i = true)
+    (hna : S.I.hasArray = true → S.I.known.arrayMk = some k → i ≠ 0)
+    {v : Src.Value} {v' : Val} (hv : VR S.I S.G v v') :
     SimUpTo (VR S.I S.G) m (fun _ => S.p.projectField s i v)
       (fun _ => projKey (S.I.ctorKey k) (S.I.rank k [] i) v') := by
   rw [show (fun _ : Nat => S.p.projectField s i v) = fun _ => _ from
@@ -187,7 +230,7 @@ theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
     · subst hc
       simp only [if_pos rfl]
       obtain ⟨_, hvr⟩ := hv.con_inv hdk
-      rcases hvr with ⟨j', a, hu', _⟩ | ⟨_, fs', rfl, hkr⟩
+      rcases hvr with ⟨j', a, hu', _⟩ | ⟨_, _, fs', rfl, hkr⟩ | ⟨ha, _, hmk, _, _, l, _, _, rfl, _⟩
       · rw [hu] at hu'; cases hu'
       · simp only [projKey, if_pos rfl]
         cases hfi : fs[i]? with
@@ -196,6 +239,9 @@ theorem proj_key_cont {m : Nat} {s k : CId} {i : Nat} (hk : S.I.ctorsOf s = [k])
           obtain ⟨f', hf', hvf⟩ := hkr.get_kept (j := i) hfi (by simpa using hkept)
           rw [rank_eq_keptBelow, hf']
           exact SimUpTo.ok hvf
+      · cases i with
+        | zero => exact absurd rfl (hna ha hmk)
+        | succ _ => exact SimUpTo.stuck _
     · simp only [if_neg hc]
       exact SimUpTo.stuck _
   | _ => exact SimUpTo.stuck _

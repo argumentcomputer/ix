@@ -1036,6 +1036,7 @@ def headReadsWith (decl? : CId → Option Decl) (resolve? : CId → Option Resol
   | .prim _, _ => true
   | .word .., _ => true
   | .array .set, i => i != 0 && i != 4
+  | .array .getInternal, i => i != 0 && i != 3
   | .array _, i => i != 0
   | .limb .divWide64, i => i != 3
   | .limb _, _ => true

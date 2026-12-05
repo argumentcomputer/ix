@@ -48,6 +48,34 @@ theorem decodeReuse_reuseMarker (limit dst slotReg ctorIdx : Nat) (uniq : Bool) 
       some (dst, slotReg, ctorIdx, uniq, args) := by
   cases uniq <;> simp [decodeReuse, reuseMarker]
 
+theorem isEnsureUniqOp_marker (limit slot : Nat) (a : Action) :
+    isEnsureUniqOp limit (marker limit slot a) = false := by
+  cases a <;> simp [isEnsureUniqOp, marker] <;> omega
+
+theorem isEnsureUniqOp_resetMarker (limit slotReg x ctorIdx mask : Nat) (uniq : Bool) :
+    isEnsureUniqOp limit (resetMarker limit slotReg x ctorIdx mask uniq) = false := by
+  simp [isEnsureUniqOp, resetMarker]
+
+theorem isEnsureUniqOp_reuseMarker (limit dst slotReg ctorIdx : Nat) (uniq : Bool) (args : List Fir.Arg) :
+    isEnsureUniqOp limit (reuseMarker limit dst slotReg ctorIdx uniq args) = false := by
+  simp [isEnsureUniqOp, reuseMarker]
+
+theorem reserved_ensureUniqMarker (limit dst src : Nat) :
+    reserved limit (ensureUniqMarker limit dst src) = false := by
+  simp [reserved, ensureUniqMarker]
+
+theorem isReuseOp_ensureUniqMarker (limit dst src : Nat) :
+    isReuseOp limit (ensureUniqMarker limit dst src) = false := by
+  simp [isReuseOp, ensureUniqMarker]
+
+theorem isEnsureUniqOp_ensureUniqMarker (limit dst src : Nat) :
+    isEnsureUniqOp limit (ensureUniqMarker limit dst src) = true := by
+  simp [isEnsureUniqOp, ensureUniqMarker]
+
+theorem decodeEnsureUniq_ensureUniqMarker (limit dst src : Nat) :
+    decodeEnsureUniq limit (ensureUniqMarker limit dst src) = some (dst, src) := by
+  simp [decodeEnsureUniq, ensureUniqMarker]
+
 theorem tableEq_iff (a b : ActionTable) : tableEq a b = true ↔ a = b := by
   induction a generalizing b with
   | leaf => cases b <;> simp [tableEq]

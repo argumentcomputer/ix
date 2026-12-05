@@ -438,7 +438,71 @@ theorem eval_sinkBind_eq (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry)
         | some p =>
           exact evalAlts_sinkBind_eq Q k ρ J x ci args hv p.1 alts d
     · rw [eval_bind_ctor, hv]; rfl
-  | bind _ _ _ | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
+  | bind y r body =>
+    unfold sinkBind
+    split
+    · next hcond =>
+      simp only [Bool.and_eq_true, bne_iff_ne, Bool.not_eq_true'] at hcond
+      obtain ⟨⟨⟨⟨hpure, hyx⟩, hrx⟩, hya⟩, _⟩ := hcond
+      have hrEq : evalRhs Q (ρ.insert x v) r = evalRhs Q ρ r := by
+        refine evalRhs_congr fun z hz => ?_
+        have hzx : z ≠ x := by
+          intro h; subst h; dsimp only at hz; rw [hrx] at hz; cases hz
+        exact Src.NatMap.get?_insert_ne ρ v hzx
+      have hv' : ∀ vy, evalRhs Q (ρ.insert y vy) (.ctor ci args) = .ok v := by
+        intro vy
+        have heq : evalRhs Q (ρ.insert y vy) (.ctor ci args) = evalRhs Q ρ (.ctor ci args) := by
+          refine evalRhs_congr fun z hz => ?_
+          have hzy : z ≠ y := by
+            intro h; subst h; simp only [rhsHas] at hz; rw [hya] at hz; cases hz
+          exact Src.NatMap.get?_insert_ne ρ vy hzy
+        rw [heq, hv]
+      have hswap : ∀ vy,
+          eval Q k ((ρ.insert y vy).insert x v) J body = eval Q k ((ρ.insert x v).insert y vy) J body := by
+        intro vy
+        refine eval_env_congr Q k body (fun z _ => ?_) (forall2_JEntryAgree_refl J)
+        by_cases hzx : z = x
+        · subst hzx
+          rw [Src.NatMap.get?_insert_self, Src.NatMap.get?_insert_ne _ _ (Ne.symm hyx),
+            Src.NatMap.get?_insert_self]
+        · by_cases hzy : z = y
+          · subst hzy
+            rw [Src.NatMap.get?_insert_ne _ _ hyx, Src.NatMap.get?_insert_self,
+              Src.NatMap.get?_insert_self]
+          · rw [Src.NatMap.get?_insert_ne _ _ hzx, Src.NatMap.get?_insert_ne _ _ hzy,
+              Src.NatMap.get?_insert_ne _ _ hzy, Src.NatMap.get?_insert_ne _ _ hzx]
+      cases r with
+      | arg a =>
+        rw [eval_bind_arg, eval_bind_arg, hrEq]
+        cases evalRhs Q ρ (.arg a) with
+        | ok vy =>
+          simp only [Result.bind_ok]
+          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x ci args (hv' vy) body, hswap vy]
+        | timeout | resource _ | trap | stuck => rfl
+      | ctor ci' as' =>
+        rw [eval_bind_ctor, eval_bind_ctor, hrEq]
+        cases evalRhs Q ρ (.ctor ci' as') with
+        | ok vy =>
+          simp only [Result.bind_ok]
+          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x ci args (hv' vy) body, hswap vy]
+        | timeout | resource _ | trap | stuck => rfl
+      | proj z ci' i =>
+        rw [eval_bind_proj, eval_bind_proj, hrEq]
+        cases evalRhs Q ρ (.proj z ci' i) with
+        | ok vy =>
+          simp only [Result.bind_ok]
+          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x ci args (hv' vy) body, hswap vy]
+        | timeout | resource _ | trap | stuck => rfl
+      | prim op as' =>
+        rw [eval_bind_prim, eval_bind_prim, hrEq]
+        cases evalRhs Q ρ (.prim op as') with
+        | ok vy =>
+          simp only [Result.bind_ok]
+          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x ci args (hv' vy) body, hswap vy]
+        | timeout | resource _ | trap | stuck => rfl
+      | call _ _ => simp [isPureSinkable] at hpure
+    · rw [eval_bind_ctor, hv]; rfl
+  | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
     unfold sinkBind
     rw [eval_bind_ctor, hv]; rfl
 termination_by s.size

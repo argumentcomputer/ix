@@ -246,6 +246,7 @@ theorem select_alt {Body : Nat → Src.Rule → List (Option Nat) → Nat → Te
     {r : CId} {q : Profile} {base : Nat} {ind : CId} {rules : List Src.Rule} {alts : List Alt}
     (h : AltsFor S.I Body r q base ind 0 rules alts)
     (hcount : (S.I.ctorsOf ind).length ≤ rules.length) (hu : S.I.unbox? ind [] = none)
+    (hna : ¬ (S.I.hasArray = true ∧ S.I.isArrayInd ind = true))
     {v : Src.Value} {v' : Val} (hv : VR S.I S.G v v') {np jr : Nat} {flds : List Src.Slot}
     (hsel : S.p.selectRule ind np v = some (jr, flds)) (ρ : Env) (hbase : base = ρ.length) :
     ∃ rule key n fields body vals, rules[jr]? = some rule ∧ Body jr rule fields n body ∧
@@ -316,30 +317,40 @@ theorem select_alt {Body : Nat → Src.Rule → List (Option Nat) → Nat → Te
         obtain ⟨rfl, rfl⟩ := hsel
         have hd' : S.I.decl? c = some (.ctor sf lv ind' cidx np' nf ty) := hd
         obtain ⟨hlenf, hvr⟩ := hv.con_inv hd'
-        rcases hvr with ⟨j, a, hu', _⟩ | ⟨_, fs', rfl, hkr⟩
+        rcases hvr with ⟨j, a, hu', _⟩ | ⟨_, _, fs', rfl, hkr⟩ | ⟨ha, hp, hmk, _⟩
         · rw [hu] at hu'; cases hu'
-        have hcl := wf.ctorIn hd'
-        have hjr : cidx < rules.length := by
-          have := lt_of_getElem?_eq_some hcl
-          omega
-        obtain ⟨rule, hrule⟩ : ∃ rule, rules[cidx]? = some rule :=
-          ⟨_, List.getElem?_eq_getElem hjr⟩
-        obtain ⟨key, k', fields, body, ha, hb, hkey, hev⟩ :=
-          evalAlts_find wf hd' (P := S.L) h (Nat.zero_le _) (by simpa using hrule)
-        obtain ⟨_, _, hn, hfields⟩ := rule_ctor wf ha hd'
-        have hkn : k' = fs'.length := by
-          rw [hn, hkr.length, keptCount_eq_keptBelow, hlenf]
-        refine ⟨rule, key, k', fields, body, fs', hrule, hb, by rw [hkey]; rfl, hkn,
-          fun k d => by rw [hkey]; exact hev k ρ fs' d hkn, ?_, ?_⟩
-        · rw [hfields, ← hlenf]
-          exact fields_slots wf hkr ρ
-        · rw [hfields]
-          intro l hl
-          simp only [List.mem_map, List.mem_range] at hl
-          obtain ⟨i, _, hi⟩ := hl
-          split at hi
-          · cases hi; omega
-          · cases hi
+        · have hcl := wf.ctorIn hd'
+          have hjr : cidx < rules.length := by
+            have := lt_of_getElem?_eq_some hcl
+            omega
+          obtain ⟨rule, hrule⟩ : ∃ rule, rules[cidx]? = some rule :=
+            ⟨_, List.getElem?_eq_getElem hjr⟩
+          obtain ⟨key, k', fields, body, ha, hb, hkey, hev⟩ :=
+            evalAlts_find wf hd' (P := S.L) h (Nat.zero_le _) (by simpa using hrule)
+          obtain ⟨_, _, hn, hfields⟩ := rule_ctor wf ha hd'
+          have hkn : k' = fs'.length := by
+            rw [hn, hkr.length, keptCount_eq_keptBelow, hlenf]
+          refine ⟨rule, key, k', fields, body, fs', hrule, hb, by rw [hkey]; rfl, hkn,
+            fun k d => by rw [hkey]; exact hev k ρ fs' d hkn, ?_, ?_⟩
+          · rw [hfields, ← hlenf]
+            exact fields_slots wf hkr ρ
+          · rw [hfields]
+            intro l hl
+            simp only [List.mem_map, List.mem_range] at hl
+            obtain ⟨i, _, hi⟩ := hl
+            split at hi
+            · cases hi; omega
+            · cases hi
+        · rw [hp.hMk] at hmk; cases hmk
+          obtain ⟨_, _, _, hdMk⟩ := hp.dMk
+          rw [hd'] at hdMk; cases hdMk
+          have hct := hp.ctorsArr
+          rw [hd'] at hct
+          have his : S.I.isArrayInd ind' = true := by
+            unfold Input.isArrayInd
+            rw [hp.hMk]
+            simp [ha, hct]
+          exact absurd ⟨ha, his⟩ hna
       · cases hsel
     · cases hsel
   | _ => simp [Src.Program.selectRule] at hsel

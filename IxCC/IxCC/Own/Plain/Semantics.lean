@@ -18,7 +18,8 @@ def Program.tables (P : Program) : Own.Tables :=
 
 mutual
 def Code.size : Code → Nat
-  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k => k.size + 1
+  | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k
+  | .ensureUnique _ _ k => k.size + 1
   | .jp _ _ _ _ b k => b.size + k.size + 1
   | .case _ alts d => Code.altsSize alts + Code.optSize d + 2
   | _ => 1
@@ -84,6 +85,26 @@ def evalReuseVal (ρ : Own.Env) (H : Own.Heap) (sv : Own.RVal) (ctor : Fir.CtorI
 /-- Drop an unused reset slot value (`loc` is recycled via `dropAll`, `.erased` is a no-op). -/
 def evalDropVal (H : Own.Heap) (sv : Own.RVal) : Result Own.Heap :=
   Result.ofOption (Rc.dropAll H [sv])
+
+/-- Execute `ensureUnique` on variable `src`: pure no-op on already-unique dynamic cells
+(`live 1 .dyn`) or immediates (including empty arrays `.ctor0 (Fir.arrInfo 0)`); on shared
+(`rc > 1`) or immortal (`.rodata`) cells, increments all fields via `incList`, allocates a fresh
+unique copy cell `(.live 1 .dyn b)`, and drops one reference on the old cell via `Rc.dropAll`. -/
+def evalEnsureUnique (ρ : Own.Env) (H : Own.Heap) (src : Var) :
+    Result (Own.RVal × Own.Heap) :=
+  match ρ.get? src with
+  | none => .stuck
+  | some (.loc l) =>
+    match H.cell? l with
+    | some (.live 1 .dyn _) => .ok (.loc l, H)
+    | some (.live _ _ b) =>
+      match incList H b.fields with
+      | some H₁ =>
+        let (r, H₂) := H₁.alloc .rc b
+        Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
+      | none => .stuck
+    | _ => .stuck
+  | some v => .ok (v, H)
 
 def evalAction (ρ : Own.Env) (H : Own.Heap) : Action → Result Own.Heap
   | .inc x n =>
@@ -361,6 +382,13 @@ def eval (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry) (H : Own.Heap)
       | .trap => .trap
       | .stuck => .stuck
     | none => .stuck
+  | .ensureUnique dst src c' =>
+    match evalEnsureUnique ρ H src with
+    | .ok (v, H') => eval P k (ρ.insert dst v) J H' c' slots
+    | .timeout => .timeout
+    | .resource r => .resource r
+    | .trap => .trap
+    | .stuck => .stuck
   | .jp j ps _ rec body c' =>
     eval P k ρ ({
       id := j, charged := false, env := ρ, params := ps,
