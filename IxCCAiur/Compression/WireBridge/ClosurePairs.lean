@@ -44,8 +44,10 @@ theorem byteW_u64Zero : ByteW u64Zero := by
 
 theorem byteW_readU64LE (s : ByteList) : ByteW (readU64LE s).val := by
   unfold ByteW
-  simp only [readU64LE, u64BytesOfU32]
-  omega
+  rcases s with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, rest⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp only [readU64LE, u64Zero]
+  all_goals try decide
+  split_ifs with h <;> simp_all
 
 theorem wordsB_nil : WordsB .nil := by
   intro w h

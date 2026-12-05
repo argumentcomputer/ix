@@ -104,9 +104,7 @@ private theorem readU64_prefix (x : U64Bytes) (tail : ByteList) (valid : Compres
   rcases x with ⟨a,b,c,d,e,f,g,h⟩
   change a < 256 ∧ b < 256 ∧ c < 256 ∧ d < 256 ∧ e < 256 ∧ f < 256 ∧ g < 256 ∧ h < 256 at valid
   obtain ⟨ha,hb,hc,hd,he,hf,hg,hh⟩ := valid
-  simp only [readU64LE, readLeNatAux, u64BytesOnto, ha, hb, hc, hd, he, hf, hg, hh,
-    u64BytesOfU32, ite_true]
-  congr 2 <;> omega
+  simp [readU64LE, u64BytesOnto, ha, hb, hc, hd, he, hf, hg, hh]
 
 private theorem readDigest_prefix (x : DigestBytes) (tail : ByteList)
     (valid : CompressWrapSpec.ValidDigestBytes x) : readDigest (digestBytesOnto x tail) = ⟨1,x,tail⟩ := by

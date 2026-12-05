@@ -4769,6 +4769,18 @@ private theorem verifyShapeDynamicLink_extract {ap : AllowedParams}
   obtain ⟨_, hcert⟩ := ite_nat_eq_one_right hp
   exact aggrVerifyBridgeCert_extract hcert
 
+private theorem aggrVerifyEqCheckRecord_ok_01
+    (constAddr binding leafLhs leafRhs leafTyp : DigestBytes)
+    (bindingBytes recBytes : ByteList) :
+    aggrVerifyEqCheckRecord constAddr binding leafLhs leafRhs leafTyp bindingBytes recBytes = 0 ∨
+    aggrVerifyEqCheckRecord constAddr binding leafLhs leafRhs leafTyp bindingBytes recBytes = 1 := by
+  unfold aggrVerifyEqCheckRecord
+  generalize readU8 = fU8
+  generalize readDigest = fDig
+  dsimp only
+  repeat apply ite_zero_or_one
+  split <;> simp
+
 private theorem verifyShapeDischargeEval_extract {ap : AllowedParams}
     {allowedDigest outClaimDigest : Digest32Words} {w : AggrStepWitness}
     (hok : verifyShapeDischargeEval 1 ap allowedDigest outClaimDigest w = 1) :
@@ -4888,13 +4900,8 @@ private theorem verifyShapeDischargeEval_extract {ap : AllowedParams}
     obtain ⟨heqRec, hok⟩ := ite_nat_eq_one_right hok
     obtain ⟨hlnk, hax⟩ := ite_nat_eq_one_right hok
     have hpC1_1 : pC1.ok = 1 := by rw [← hpC1]; exact (aggrParseCheck_ok_01 _).resolve_left (by rw [hpC1]; simpa [beq_iff_eq] using hpC1_0)
-    have heqRec01 : aggrVerifyEqCheckRecord pC1.root p0.ctx.binding pLeaf.lhs pLeaf.rhs pLeaf.typ
-        w.extraPreimage1 w.extraPreimage2 = 0 ∨
-      aggrVerifyEqCheckRecord pC1.root p0.ctx.binding pLeaf.lhs pLeaf.rhs pLeaf.typ
-        w.extraPreimage1 w.extraPreimage2 = 1 := by
-      unfold aggrVerifyEqCheckRecord; dsimp only
-      repeat apply ite_zero_or_one
-      split <;> simp
+    have heqRec01 := aggrVerifyEqCheckRecord_ok_01 pC1.root p0.ctx.binding pLeaf.lhs pLeaf.rhs
+      pLeaf.typ w.extraPreimage1 w.extraPreimage2
     have heqRec1 := heqRec01.resolve_left (by simpa [beq_iff_eq] using heqRec)
     have hlnk1 := (aggrAssertLinkedMerge_ok_01 _ _ _ _ _).resolve_left (by simpa [beq_iff_eq] using hlnk)
     exact Or.inl ⟨h228, hpC1_1, by simpa [bne_iff_ne] using hv3,

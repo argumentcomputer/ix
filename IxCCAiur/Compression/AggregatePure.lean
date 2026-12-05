@@ -1327,9 +1327,31 @@ def aggrAssertLinkedMerge (prevLinked addedEntry outLinked : OptAddr)
 
 /-! ### Ixon TagN0 / TagN4 / Expression Skipper & `@Eq` Witness Verification (Shape 18 Mode 2) -/
 
-@[circuit_inline]
+@[circuit_noinline]
 def aggrReadU24LE (s : ByteList) : ParseNat :=
-  readLeNatAux 3 s 1 0
+  match s with
+  | .cons b0 (.cons b1 (.cons b2 rest)) =>
+    if b0 < 256 && b1 < 256 && b2 < 256 then
+      { ok := 1, val := b0 + b1 * 256 + b2 * 65536, rest := rest }
+    else { ok := 0, val := 0, rest := .nil }
+  | _ => { ok := 0, val := 0, rest := .nil }
+
+theorem aggrReadU24LE_eq_readLeNatAux (s : ByteList) :
+    aggrReadU24LE s = readLeNatAux 3 s 1 0 := by
+  cases s with
+  | nil => rfl
+  | cons b0 s1 =>
+    cases s1 with
+    | nil => simp only [aggrReadU24LE, readLeNatAux]; split <;> rfl
+    | cons b1 s2 =>
+      cases s2 with
+      | nil =>
+        simp only [aggrReadU24LE, readLeNatAux]
+        by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> simp [h0, h1]
+      | cons b2 rest =>
+        simp only [aggrReadU24LE, readLeNatAux]
+        by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> by_cases h2 : b2 < 256 <;>
+          simp [h0, h1, h2]
 
 /-- Read an Ixon `TagN0` unsigned integer (`Aggregation::aggr_read_tagn0`). -/
 @[circuit_noinline]

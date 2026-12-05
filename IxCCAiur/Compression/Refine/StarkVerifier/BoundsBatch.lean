@@ -119,13 +119,13 @@ theorem shard_rows_refines (Wt : NatList) : ∀ {A L : NatList} {wv av lv r : So
       obtain ⟨hh, h1, rfl, hle⟩ := ih hw8' hw1 ha1 hl1 rec
       rw [add_field] at add
       cases add
-      have hp : pow2NatExact ld ≤ 2 ^ 32 := by
-        rw [pow2NatExact_eq]; exact Nat.pow_le_pow_right (by norm_num) hld
+      have hp : pow2NatSmall ld ≤ 2 ^ 32 := by
+        rw [pow2NatSmall_eq_pow2NatExact, pow2NatExact_eq]; exact Nat.pow_le_pow_right (by norm_num) hld
       have hw0 : wt0 ≤ 8 := hw8 wt0 (by simp [NatList.toL])
       have hprod := Nat.mul_le_mul hw0 hp
       refine ⟨hh, ?_, ?_, ?_⟩
       · simp [shardRowsCheck, Nat.not_lt.mpr hld, h1]
-      · simp [shardRowsCheck, Nat.not_lt.mpr hld]
+      · simp [shardRowsCheck, Nat.not_lt.mpr hld, pow2NatSmall_eq_pow2NatExact]
       · simp only [shardRowsCheck]
         simp [Nat.not_lt.mpr hld, NatList.toL] at hle ⊢
         omega

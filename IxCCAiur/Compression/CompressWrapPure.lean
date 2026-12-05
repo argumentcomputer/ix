@@ -1415,7 +1415,7 @@ def heightsPrep (logDegrees : NatList) (logBlowup : Nat) (prepIndices : OptIdxLi
       | .someIdx _ => .cons (ld + logBlowup) (heightsPrep ldRest logBlowup piRest)
 termination_by structural logDegrees
 
-@[circuit_inline]
+@[circuit_noinline]
 def flattenExtOnto (e : ExtGl) (tail : U64List) : U64List :=
   .cons (u64BytesOfNat e.c0) (.cons (u64BytesOfNat e.c1) (.cons (u64BytesOfNat e.c2) tail))
 
@@ -1678,6 +1678,23 @@ def pow2NatExact : Nat → Nat
   | k + 1 => 2 * pow2NatExact k
 termination_by structural k => k
 
+/-- Scalar `< 2^56` power-of-two helper using repeated addition (`x + x`) so `BigNatLower`
+does not seed `BigNat` via `cyclicNatMulSites` on `pcsFriVerify` and `shardRowsCheck`. -/
+@[circuit_noinline]
+def pow2NatSmall : Nat → Nat
+  | 0 => 1
+  | k + 1 =>
+    let x := pow2NatSmall k
+    x + x
+termination_by structural k => k
+
+theorem pow2NatSmall_eq_pow2NatExact (k : Nat) : pow2NatSmall k = pow2NatExact k := by
+  induction k with
+  | zero => rfl
+  | succ k ih =>
+    simp only [pow2NatSmall, pow2NatExact, ih]
+    omega
+
 /-- Exact `Pcs::pcs_fri_verify` generalized to `maxLogArity ∈ {1, 2, 3}` and arbitrary `logFinalPolyLen`.
 Under stage-1 pinning (`pinning = 1`) every matrix of `stage1` and of the fixed round carries its
 values at `z₀` as a third row (`pinnedOpenings`): they are observed with the other opened values,
@@ -1694,7 +1711,7 @@ def pcsFriVerify (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound
   if u64ListLen opening.commitPowWitnesses != numRounds then 0
   else if batchOpeningListLen opening.inputOpenings != 3 + prepCnt then 0
   else if commitStepListLen opening.commitPhaseOpenings != numRounds then 0
-  else if extGlListLen opening.finalPoly != pow2NatExact logFinalPolyLen then 0
+  else if extGlListLen opening.finalPoly != pow2NatSmall logFinalPolyLen then 0
   else
     let obs := roundOnto stage1 (roundOnto stage2 (roundOnto qOpened (prepOnto prepOpt .nil)))
     let inp0 := byteListAppend postZetaInput obs
@@ -2277,7 +2294,7 @@ def shardRowsCheck (weights active lds : NatList) : NatPair :=
           if ld > 32 then { fst := 0, snd := 0 }
           else
             let tail := shardRowsCheck wrest arest lrest
-            { fst := tail.fst, snd := wt * pow2NatExact ld + tail.snd }
+            { fst := tail.fst, snd := wt * pow2NatSmall ld + tail.snd }
 termination_by structural weights
 
 /-- `MAX_BATCH_ROWS = 2^39 = 549755813888` (`StarkVerifier::at_most_row_bound`). -/
@@ -2639,11 +2656,18 @@ def rowsBudgetNat : Nat :=
 @[circuit_inline]
 def fixedItemsNat : Nat := 196608
 
+/-- Dedicated 2-field accumulator for 64-bit `shardBudgetRows` / `batchBudgetRows`, keeping
+`BigNat` promotion inside `rowBudgetOk` strictly quarantined from `NatPair`. -/
+structure BudgetPair where
+  fst : Nat
+  snd : Nat
+  deriving BEq, DecidableEq, Repr
+
 /-- The row sums of one shard (`StarkVerifier::shard_budget_rows`): `2^ld` and `2^ld · lookups`
 over the active circuits, exactly. The structure of the header (bits, one height per active
 circuit) is checked by `batchRowsOk` first, so the sums are only read for well-formed headers. -/
 @[circuit_noinline]
-def shardBudgetRows (circuits : SysCircuitList) (active lds : NatList) : NatPair :=
+def shardBudgetRows (circuits : SysCircuitList) (active lds : NatList) : BudgetPair :=
   match circuits with
   | .nil => { fst := 0, snd := 0 }
   | .cons c rest =>
@@ -2662,7 +2686,7 @@ termination_by structural circuits
 
 /-- The row sums of a batch (`StarkVerifier::batch_budget_rows`), over all of its headers. -/
 @[circuit_noinline]
-def batchBudgetRows (circuits : SysCircuitList) (headers : ShardHeaderList) : NatPair :=
+def batchBudgetRows (circuits : SysCircuitList) (headers : ShardHeaderList) : BudgetPair :=
   match headers with
   | .nil => { fst := 0, snd := 0 }
   | .cons h rest =>

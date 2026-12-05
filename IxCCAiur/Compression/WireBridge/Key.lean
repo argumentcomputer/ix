@@ -90,15 +90,15 @@ theorem readU16Limb_of {bs : List UInt8} {n : Nat} {r : List UInt8} (h : u16 bs 
     (readU16Limb (ofBytes bs)).ok = 1 ∧ (readU16Limb (ofBytes bs)).val = n ∧
       (readU16Limb (ofBytes bs)).rest = ofBytes r := by
   have := readU16LE_of h
-  unfold readU16LE at this
-  simp only [readU16Limb, this, and_self]
+  rw [readU16LE_eq_readLeNatAux] at this
+  simp only [readU16Limb_eq_readLeNatAux, this, and_self]
 
 theorem readU32Limb_of {bs : List UInt8} {n : Nat} {r : List UInt8} (h : u32 bs = some (n, r)) :
     (readU32Limb (ofBytes bs)).ok = 1 ∧ (readU32Limb (ofBytes bs)).val = n ∧
       (readU32Limb (ofBytes bs)).rest = ofBytes r := by
   have := readU32LE_of h
-  unfold readU32LE at this
-  simp only [readU32Limb, this, and_self]
+  rw [readU32LE_eq_readLeNatAux] at this
+  simp only [readU32Limb_eq_readLeNatAux, this, and_self]
 
 theorem feltOfNat?_toNat {n : Nat} {a : Goldilocks} (h : feltOfNat? n = some a) : a.toNat = n := by
   unfold feltOfNat? Goldilocks.ofCanonical? at h

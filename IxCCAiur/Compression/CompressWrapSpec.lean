@@ -740,9 +740,29 @@ theorem readLeNatAux_ok_zero_or_one (rem : Nat) (s : ByteList) (shift acc : Nat)
       · exact ih rest _ _
       · exact Or.inl rfl
 
+theorem readU8_ok_zero_or_one (s : ByteList) :
+    (readU8 s).ok = 0 ∨ (readU8 s).ok = 1 := by
+  rw [readU8_eq_readLeNatAux]; exact readLeNatAux_ok_zero_or_one 1 s 1 0
+
+theorem readU16LE_ok_zero_or_one (s : ByteList) :
+    (readU16LE s).ok = 0 ∨ (readU16LE s).ok = 1 := by
+  rw [readU16LE_eq_readLeNatAux]; exact readLeNatAux_ok_zero_or_one 2 s 1 0
+
+theorem readU16Limb_ok_zero_or_one (s : ByteList) :
+    (readU16Limb s).ok = 0 ∨ (readU16Limb s).ok = 1 := by
+  rw [readU16Limb_eq_readLeNatAux]; exact readLeNatAux_ok_zero_or_one 2 s 1 0
+
+theorem readU32LE_ok_zero_or_one (s : ByteList) :
+    (readU32LE s).ok = 0 ∨ (readU32LE s).ok = 1 := by
+  rw [readU32LE_eq_readLeNatAux]; exact readLeNatAux_ok_zero_or_one 4 s 1 0
+
+theorem readU32Limb_ok_zero_or_one (s : ByteList) :
+    (readU32Limb s).ok = 0 ∨ (readU32Limb s).ok = 1 := by
+  rw [readU32Limb_eq_readLeNatAux]; exact readLeNatAux_ok_zero_or_one 4 s 1 0
+
 theorem readU64LE_ok_zero_or_one (s : ByteList) :
     (readU64LE s).ok = 0 ∨ (readU64LE s).ok = 1 := by
-  simp only [readU64LE]
+  rw [readU64LE_ok_eq_readLeNatAux]
   rcases readLeNatAux_ok_zero_or_one 4 s 1 0 with h1 | h1 <;>
     rcases readLeNatAux_ok_zero_or_one 4 (readLeNatAux 4 s 1 0).rest 1 0 with h2 | h2 <;>
     simp [h1, h2]
@@ -873,6 +893,7 @@ theorem readU8_sound (s : ByteList) (hok : (readU8 s).ok = 1) :
     r.val < 256 ∧
     s = .cons r.val r.rest ∧
     byteListLen r.rest + 1 = byteListLen s := by
+  rw [readU8_eq_readLeNatAux] at hok ⊢
   obtain ⟨c, hlen, hv, hs, hcur, hval⟩ := readLeNatAux_sound 1 s 1 0 hok
   cases c with
   | nil => simp [byteListLen] at hlen
@@ -882,14 +903,15 @@ theorem readU8_sound (s : ByteList) (hok : (readU8 s).ok = 1) :
     | nil =>
       simp only [ValidBytes, leNatOfBytes, byteListAppend, Nat.mul_zero, Nat.add_zero,
         Nat.one_mul, Nat.zero_add] at hv hs hval
-      dsimp only [readU8]
+      dsimp only
       rw [hval]
       exact ⟨hv.1, hs, hcur⟩
 
 theorem readU8_append (s extra : ByteList) (hok : (readU8 s).ok = 1) :
     readU8 (byteListAppend s extra) =
-      { (readU8 s) with rest := byteListAppend (readU8 s).rest extra } :=
-  readLeNatAux_append 1 s extra 1 0 hok
+      { (readU8 s) with rest := byteListAppend (readU8 s).rest extra } := by
+  simp only [readU8_eq_readLeNatAux] at hok ⊢
+  exact readLeNatAux_append 1 s extra 1 0 hok
 
 /-- `readU16LE` consumes exactly 2 valid bytes (`< 2^16`). -/
 theorem readU16LE_sound (s : ByteList) (hok : (readU16LE s).ok = 1) :
@@ -899,18 +921,19 @@ theorem readU16LE_sound (s : ByteList) (hok : (readU16LE s).ok = 1) :
       s = byteListAppend consumed r.rest ∧
       byteListLen r.rest + 2 = byteListLen s ∧
       r.val = leNatOfBytes consumed ∧ r.val < 2 ^ 16 := by
+  rw [readU16LE_eq_readLeNatAux] at hok ⊢
   obtain ⟨c, hlen, hv, hs, hcur, hval⟩ := readLeNatAux_sound 2 s 1 0 hok
   have hlt := leNatOfBytes_lt hv
   rw [hlen] at hlt
-  have hval' : (readU16LE s).val = leNatOfBytes c := by
-    change (readLeNatAux 2 s 1 0).val = _; omega
+  have hval' : (readLeNatAux 2 s 1 0).val = leNatOfBytes c := by omega
   refine ⟨c, hlen, hv, hs, hcur, hval', ?_⟩
   rw [hval']; exact hlt
 
 theorem readU16LE_append (s extra : ByteList) (hok : (readU16LE s).ok = 1) :
     readU16LE (byteListAppend s extra) =
-      { (readU16LE s) with rest := byteListAppend (readU16LE s).rest extra } :=
-  readLeNatAux_append 2 s extra 1 0 hok
+      { (readU16LE s) with rest := byteListAppend (readU16LE s).rest extra } := by
+  simp only [readU16LE_eq_readLeNatAux] at hok ⊢
+  exact readLeNatAux_append 2 s extra 1 0 hok
 
 theorem readU16Limb_sound (s : ByteList) (hok : (readU16Limb s).ok = 1) :
     let r := readU16Limb s
@@ -920,21 +943,22 @@ theorem readU16Limb_sound (s : ByteList) (hok : (readU16Limb s).ok = 1) :
       byteListLen r.rest + 2 = byteListLen s ∧
       r.val = leNatOfBytes consumed ∧ r.val < 2 ^ 16 ∧
       ValidU64Bytes r.limb ∧ u64BytesToNat r.limb = r.val := by
-  have h1 : (readU16LE s).ok = 1 := hok
+  rw [readU16Limb_eq_readLeNatAux] at hok ⊢
+  have h1 : (readU16LE s).ok = 1 := by rw [readU16LE_eq_readLeNatAux]; exact hok
   obtain ⟨c, hlen, hv, hs, hcur, hval, hlt⟩ := readU16LE_sound s h1
+  rw [readU16LE_eq_readLeNatAux] at hs hcur hval hlt
   have hlt' : (readLeNatAux 2 s 1 0).val < 2 ^ 16 := hlt
   refine ⟨c, hlen, hv, hs, hcur, hval, hlt, ?_, ?_⟩
-  · simp only [readU16Limb, ValidU64Bytes]
+  · simp only [ValidU64Bytes]
     refine ⟨Nat.mod_lt _ (by decide), by omega, by decide, by decide,
       by decide, by decide, by decide, by decide⟩
-  · simp only [readU16Limb, u64BytesToNat]; omega
+  · simp only [u64BytesToNat]; omega
 
 theorem readU16Limb_append (s extra : ByteList) (hok : (readU16Limb s).ok = 1) :
     readU16Limb (byteListAppend s extra) =
       { (readU16Limb s) with rest := byteListAppend (readU16Limb s).rest extra } := by
-  unfold readU16Limb
-  have h1 : (readLeNatAux 2 s 1 0).ok = 1 := hok
-  rw [readLeNatAux_append 2 s extra 1 0 h1]
+  simp only [readU16Limb_eq_readLeNatAux] at hok ⊢
+  rw [readLeNatAux_append 2 s extra 1 0 hok]
 
 /-- `readU32LE` consumes exactly 4 valid bytes (`< 2^32`). -/
 theorem readU32LE_sound (s : ByteList) (hok : (readU32LE s).ok = 1) :
@@ -944,18 +968,19 @@ theorem readU32LE_sound (s : ByteList) (hok : (readU32LE s).ok = 1) :
       s = byteListAppend consumed r.rest ∧
       byteListLen r.rest + 4 = byteListLen s ∧
       r.val = leNatOfBytes consumed ∧ r.val < 2 ^ 32 := by
+  rw [readU32LE_eq_readLeNatAux] at hok ⊢
   obtain ⟨c, hlen, hv, hs, hcur, hval⟩ := readLeNatAux_sound 4 s 1 0 hok
   have hlt := leNatOfBytes_lt hv
   rw [hlen] at hlt
-  have hval' : (readU32LE s).val = leNatOfBytes c := by
-    change (readLeNatAux 4 s 1 0).val = _; omega
+  have hval' : (readLeNatAux 4 s 1 0).val = leNatOfBytes c := by omega
   refine ⟨c, hlen, hv, hs, hcur, hval', ?_⟩
   rw [hval']; exact hlt
 
 theorem readU32LE_append (s extra : ByteList) (hok : (readU32LE s).ok = 1) :
     readU32LE (byteListAppend s extra) =
-      { (readU32LE s) with rest := byteListAppend (readU32LE s).rest extra } :=
-  readLeNatAux_append 4 s extra 1 0 hok
+      { (readU32LE s) with rest := byteListAppend (readU32LE s).rest extra } := by
+  simp only [readU32LE_eq_readLeNatAux] at hok ⊢
+  exact readLeNatAux_append 4 s extra 1 0 hok
 
 theorem readU32Limb_sound (s : ByteList) (hok : (readU32Limb s).ok = 1) :
     let r := readU32Limb s
@@ -965,17 +990,18 @@ theorem readU32Limb_sound (s : ByteList) (hok : (readU32Limb s).ok = 1) :
       byteListLen r.rest + 4 = byteListLen s ∧
       r.val = leNatOfBytes consumed ∧ r.val < 2 ^ 32 ∧
       ValidU64Bytes r.limb ∧ u64BytesToNat r.limb = r.val := by
-  have h1 : (readU32LE s).ok = 1 := hok
+  rw [readU32Limb_eq_readLeNatAux] at hok ⊢
+  have h1 : (readU32LE s).ok = 1 := by rw [readU32LE_eq_readLeNatAux]; exact hok
   obtain ⟨c, hlen, hv, hs, hcur, hval, hlt⟩ := readU32LE_sound s h1
+  rw [readU32LE_eq_readLeNatAux] at hs hcur hval hlt
   refine ⟨c, hlen, hv, hs, hcur, hval, hlt, validBytes_u64BytesOfU32 _, ?_⟩
   exact u64BytesToNat_u64BytesOfU32 hlt
 
 theorem readU32Limb_append (s extra : ByteList) (hok : (readU32Limb s).ok = 1) :
     readU32Limb (byteListAppend s extra) =
       { (readU32Limb s) with rest := byteListAppend (readU32Limb s).rest extra } := by
-  unfold readU32Limb
-  have h1 : (readLeNatAux 4 s 1 0).ok = 1 := hok
-  rw [readLeNatAux_append 4 s extra 1 0 h1]
+  simp only [readU32Limb_eq_readLeNatAux] at hok ⊢
+  rw [readLeNatAux_append 4 s extra 1 0 hok]
 
 private theorem u32_bytes_reconstruct (c : ByteList) (v : Nat) (tail : ByteList)
     (hl : byteListLen c = 4) (hv : ValidBytes c) (heq : v = leNatOfBytes c) :
@@ -1000,36 +1026,23 @@ theorem readU64LE_sound (s : ByteList) (hok : (readU64LE s).ok = 1) :
     ValidU64Bytes r.val ∧
     s = u64BytesOnto r.val r.rest ∧
     byteListLen r.rest + 8 = byteListLen s := by
-  simp only [readU64LE] at hok ⊢
-  obtain ⟨hlo, hhi⟩ := mul_eq_one_of_le_one hok
-  set r0 := readLeNatAux 4 s 1 0
-  set r1 := readLeNatAux 4 r0.rest 1 0
-  obtain ⟨c0, hlen0, hv0, hs0, hcur0, hval0, _⟩ := readU32LE_sound s hlo
-  obtain ⟨c1, hlen1, hv1, hs1, hcur1, hval1, _⟩ := readU32LE_sound r0.rest hhi
-  change s = byteListAppend c0 r0.rest at hs0
-  change r0.rest = byteListAppend c1 r1.rest at hs1
-  change byteListLen r0.rest + 4 = byteListLen s at hcur0
-  change byteListLen r1.rest + 4 = byteListLen r0.rest at hcur1
-  have h0 := validBytes_u64BytesOfU32 r0.val
-  have h1 := validBytes_u64BytesOfU32 r1.val
-  refine ⟨⟨h0.1, h0.2.1, h0.2.2.1, h0.2.2.2.1, h1.1, h1.2.1, h1.2.2.1, h1.2.2.2.1⟩, ?_, ?_⟩
-  · have hc0 := u32_bytes_reconstruct c0 r0.val r0.rest hlen0 hv0 hval0
-    have hc1 := u32_bytes_reconstruct c1 r1.val r1.rest hlen1 hv1 hval1
-    calc s = byteListAppend c0 r0.rest := hs0
-      _ = .cons (u64BytesOfU32 r0.val).b0 (.cons (u64BytesOfU32 r0.val).b1
-            (.cons (u64BytesOfU32 r0.val).b2 (.cons (u64BytesOfU32 r0.val).b3 r0.rest))) := hc0
-      _ = .cons (u64BytesOfU32 r0.val).b0 (.cons (u64BytesOfU32 r0.val).b1
-            (.cons (u64BytesOfU32 r0.val).b2 (.cons (u64BytesOfU32 r0.val).b3 (byteListAppend c1 r1.rest)))) := by
-          rw [hs1]
-      _ = u64BytesOnto _ r1.rest := by rw [hc1]; rfl
-  · omega
+  rcases s with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, rest⟩⟩⟩⟩⟩⟩⟩⟩
+  all_goals simp only [readU64LE] at hok ⊢
+  all_goals try cases hok
+  split_ifs at hok ⊢ with h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    rcases h with ⟨⟨⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩
+    refine ⟨⟨h0, h1, h2, h3, h4, h5, h6, h7⟩, rfl, ?_⟩
+    simp only [byteListLen]; omega
 
 theorem readU64LE_append (s extra : ByteList) (hok : (readU64LE s).ok = 1) :
     readU64LE (byteListAppend s extra) =
       { (readU64LE s) with rest := byteListAppend (readU64LE s).rest extra } := by
-  simp only [readU64LE] at hok ⊢
-  obtain ⟨hlo, hhi⟩ := mul_eq_one_of_le_one hok
-  rw [readLeNatAux_append 4 s extra 1 0 hlo, readLeNatAux_append 4 _ extra 1 0 hhi]
+  rcases s with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, rest⟩⟩⟩⟩⟩⟩⟩⟩
+  all_goals simp only [readU64LE, byteListAppend] at hok ⊢
+  all_goals try cases hok
+  split_ifs at hok ⊢ with h
+  rfl
 
 /-- `readCount` consumes 8 valid bytes, enforces `hi32 = 0` (`val < 2^32`) and `val ≤ remaining`. -/
 theorem readCount_sound (s : ByteList) (hok : (readCount s).ok = 1) :
@@ -1528,13 +1541,13 @@ private theorem readOneSysNode_ok_zero_or_one (s : ByteList) (nodeIdx : Nat) :
   · rw [ite_eq_left h0]; exact Or.inl rfl
   · rw [ite_eq_right h0]
     by_cases h1 : ((readU8 s).val == 0) = true
-    · rw [ite_eq_left h1]; exact readLeNatAux_ok_zero_or_one 2 _ 1 0
+    · rw [ite_eq_left h1]; exact readU16LE_ok_zero_or_one _
     · rw [ite_eq_right h1]
       by_cases h2 : ((readU8 s).val == 1) = true
       · rw [ite_eq_left h2]; exact readGlCanonical_ok_zero_or_one _
       · rw [ite_eq_right h2]
         by_cases h3 : ((readU8 s).val == 2) = true
-        · rw [ite_eq_left h3]; exact readLeNatAux_ok_zero_or_one 1 _ 1 0
+        · rw [ite_eq_left h3]; exact readU8_ok_zero_or_one _
         · rw [ite_eq_right h3]
           by_cases h4 : ((readU8 s).val == 3) = true
           · rw [ite_eq_left h4]; exact Or.inr rfl
@@ -1564,7 +1577,7 @@ private theorem readOneSysNode_ok_zero_or_one (s : ByteList) (nodeIdx : Nat) :
                     · rw [ite_eq_right hc]; exact Or.inl rfl
                   · rw [ite_eq_right h8]
                     by_cases h9 : (readU8 s).val < 16
-                    · rw [ite_eq_left h9]; exact readLeNatAux_ok_zero_or_one 2 _ 1 0
+                    · rw [ite_eq_left h9]; exact readU16LE_ok_zero_or_one _
                     · rw [ite_eq_right h9]; exact Or.inl rfl
 
 private theorem readOneSysNode_sound (s : ByteList) (nodeIdx : Nat)
@@ -1577,7 +1590,7 @@ private theorem readOneSysNode_sound (s : ByteList) (nodeIdx : Nat)
   simp only [readOneSysNode] at hok ⊢
   by_cases ht0 : (readU8 s).ok = 0
   · simp [ht0] at hok
-  · have ht1 : (readU8 s).ok = 1 := (readLeNatAux_ok_zero_or_one 1 s 1 0).resolve_left ht0
+  · have ht1 : (readU8 s).ok = 1 := (readU8_ok_zero_or_one s).resolve_left ht0
     have ht0b : ((readU8 s).ok == 0) = false := beq_false_of_ne ht0
     simp only [ht0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
     obtain ⟨htlt, hst, _⟩ := readU8_sound s ht1
@@ -1667,7 +1680,7 @@ private theorem readOneSysNode_append (s extra : ByteList) (nodeIdx : Nat)
   simp only [readOneSysNode] at hok ⊢
   by_cases ht0 : (readU8 s).ok = 0
   · simp [ht0] at hok
-  · have ht1 : (readU8 s).ok = 1 := (readLeNatAux_ok_zero_or_one 1 s 1 0).resolve_left ht0
+  · have ht1 : (readU8 s).ok = 1 := (readU8_ok_zero_or_one s).resolve_left ht0
     have ht0b : ((readU8 s).ok == 0) = false := beq_false_of_ne ht0
     rw [readU8_append s extra ht1]
     simp only [ht0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
@@ -1803,7 +1816,7 @@ private theorem readNodeIdsN_sound (s : ByteList) (n : Nat) (hok : (readNodeIdsN
     simp only [readNodeIdsN] at hok ⊢
     by_cases h0 : (readU16LE s).ok = 0
     · simp [h0] at hok
-    · have h1 : (readU16LE s).ok = 1 := (readLeNatAux_ok_zero_or_one 2 s 1 0).resolve_left h0
+    · have h1 : (readU16LE s).ok = 1 := (readU16LE_ok_zero_or_one s).resolve_left h0
       have h0b : ((readU16LE s).ok == 0) = false := beq_false_of_ne h0
       simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
       obtain ⟨c0, hl0, hv0, hs0, _, _, _⟩ := readU16LE_sound s h1
@@ -1821,7 +1834,7 @@ private theorem readNodeIdsN_append (s extra : ByteList) (n : Nat) (hok : (readN
     simp only [readNodeIdsN] at hok ⊢
     by_cases h0 : (readU16LE s).ok = 0
     · simp [h0] at hok
-    · have h1 : (readU16LE s).ok = 1 := (readLeNatAux_ok_zero_or_one 2 s 1 0).resolve_left h0
+    · have h1 : (readU16LE s).ok = 1 := (readU16LE_ok_zero_or_one s).resolve_left h0
       have h0b : ((readU16LE s).ok == 0) = false := beq_false_of_ne h0
       rw [readU16LE_append s extra h1]
       simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
@@ -1842,14 +1855,14 @@ private theorem readSysLookup_sound (s : ByteList) (hok : (readSysLookup s).ok =
   simp only [readSysLookup] at hok ⊢
   by_cases h0 : (readU16LE s).ok = 0
   · simp [h0] at hok
-  · have h1 : (readU16LE s).ok = 1 := (readLeNatAux_ok_zero_or_one 2 s 1 0).resolve_left h0
+  · have h1 : (readU16LE s).ok = 1 := (readU16LE_ok_zero_or_one s).resolve_left h0
     have h0b : ((readU16LE s).ok == 0) = false := beq_false_of_ne h0
     simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
     obtain ⟨c0, hl0, hv0, hs0, _, _, _⟩ := readU16LE_sound s h1
     set rm := readU16LE s
     by_cases ha0 : (readU16LE rm.rest).ok = 0
     · simp [ha0] at hok
-    · have ha1 : (readU16LE rm.rest).ok = 1 := (readLeNatAux_ok_zero_or_one 2 rm.rest 1 0).resolve_left ha0
+    · have ha1 : (readU16LE rm.rest).ok = 1 := (readU16LE_ok_zero_or_one rm.rest).resolve_left ha0
       have ha0b : ((readU16LE rm.rest).ok == 0) = false := beq_false_of_ne ha0
       simp only [ha0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
       obtain ⟨c1, hl1, hv1, hs1, _, _, hlt1⟩ := readU16LE_sound rm.rest ha1
@@ -1865,14 +1878,14 @@ private theorem readSysLookup_append (s extra : ByteList) (hok : (readSysLookup 
   simp only [readSysLookup] at hok ⊢
   by_cases h0 : (readU16LE s).ok = 0
   · simp [h0] at hok
-  · have h1 : (readU16LE s).ok = 1 := (readLeNatAux_ok_zero_or_one 2 s 1 0).resolve_left h0
+  · have h1 : (readU16LE s).ok = 1 := (readU16LE_ok_zero_or_one s).resolve_left h0
     have h0b : ((readU16LE s).ok == 0) = false := beq_false_of_ne h0
     rw [readU16LE_append s extra h1]
     simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
     set rm := readU16LE s
     by_cases ha0 : (readU16LE rm.rest).ok = 0
     · simp [ha0] at hok
-    · have ha1 : (readU16LE rm.rest).ok = 1 := (readLeNatAux_ok_zero_or_one 2 rm.rest 1 0).resolve_left ha0
+    · have ha1 : (readU16LE rm.rest).ok = 1 := (readU16LE_ok_zero_or_one rm.rest).resolve_left ha0
       have ha0b : ((readU16LE rm.rest).ok == 0) = false := beq_false_of_ne ha0
       rw [readU16LE_append rm.rest extra ha1]
       simp only [ha0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
@@ -1964,13 +1977,13 @@ private theorem readSysCircuit_sound (s : ByteList) (hok : (readSysCircuit s).ok
     have h3 := prod_ne_zero h4.1
     have h2 := prod_ne_zero h3.1
     have h1 := prod_ne_zero h2.1
-    have hmw1 : rmw.ok = 1 := (readLeNatAux_ok_zero_or_one 2 s 1 0).resolve_left h1.1
-    have hpw1 : rpw.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rmw.rest 1 0).resolve_left h1.2
-    have hph1 : rph.ok = 1 := (readLeNatAux_ok_zero_or_one 4 rpw.rest 1 0).resolve_left h2.2
-    have hmd1 : rmd.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rph.rest 1 0).resolve_left h3.2
-    have hrk1 : rk.ok = 1 := (readLeNatAux_ok_zero_or_one 1 rmd.rest 1 0).resolve_left h4.2
-    have hnc1 : rnc.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rk.rest 1 0).resolve_left h5.2
-    have hlp1 : rlp.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rnc.rest 1 0).resolve_left h6.2
+    have hmw1 : rmw.ok = 1 := (readU16Limb_ok_zero_or_one s).resolve_left h1.1
+    have hpw1 : rpw.ok = 1 := (readU16Limb_ok_zero_or_one rmw.rest).resolve_left h1.2
+    have hph1 : rph.ok = 1 := (readU32Limb_ok_zero_or_one rpw.rest).resolve_left h2.2
+    have hmd1 : rmd.ok = 1 := (readU16Limb_ok_zero_or_one rph.rest).resolve_left h3.2
+    have hrk1 : rk.ok = 1 := (readU8_ok_zero_or_one rmd.rest).resolve_left h4.2
+    have hnc1 : rnc.ok = 1 := (readU16LE_ok_zero_or_one rk.rest).resolve_left h5.2
+    have hlp1 : rlp.ok = 1 := (readU16LE_ok_zero_or_one rnc.rest).resolve_left h6.2
     set rnodes := readSysNodesN rlp.rest rnc.val 0
     set rzc := readU16LE rnodes.rest
     set rzeros := readNodeIdsN rzc.rest rzc.val
@@ -1986,9 +1999,9 @@ private theorem readSysCircuit_sound (s : ByteList) (hok : (readSysCircuit s).ok
       have hb2 := prod_ne_zero hb3.1
       have hb1 := prod_ne_zero hb2.1
       have hnd1 : rnodes.ok = 1 := (readSysNodesN_ok_zero_or_one rlp.rest rnc.val 0).resolve_left hb1.1
-      have hzc1 : rzc.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rnodes.rest 1 0).resolve_left hb1.2
+      have hzc1 : rzc.ok = 1 := (readU16LE_ok_zero_or_one rnodes.rest).resolve_left hb1.2
       have hzr1 : rzeros.ok = 1 := (readNodeIdsN_ok_zero_or_one rzc.rest rzc.val).resolve_left hb2.2
-      have hlc1 : rlc.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rzeros.rest 1 0).resolve_left hb3.2
+      have hlc1 : rlc.ok = 1 := (readU16LE_ok_zero_or_one rzeros.rest).resolve_left hb3.2
       have hlk1 : rlks.ok = 1 := (readSysLookupsN_ok_zero_or_one rlc.rest rlc.val).resolve_left hb4.2
       obtain ⟨cmw, hlmw, hvmw, hsmw, _, _, _, _, _⟩ := readU16Limb_sound s hmw1
       obtain ⟨cpw, hlpw, hvpw, hspw, _, _, _, _, _⟩ := readU16Limb_sound rmw.rest hpw1
@@ -2033,6 +2046,13 @@ private theorem readSysCircuit_sound (s : ByteList) (hok : (readSysCircuit s).ok
             have hpw0 : (rpw.val == 0) = true := hprepM.trans hph0
             exact beq_iff_eq.mp hpw0
         · have hpopLe : phPop ≤ 1 := by omega
+          have hphLimb : rph.limb = u64BytesOfU32 rph.val := by
+            show (readU32Limb rpw.rest).limb = u64BytesOfU32 (readU32Limb rpw.rest).val
+            rw [readU32Limb_eq_readLeNatAux]
+          rw [show phPop = bytePopcount (u64BytesOfU32 rph.val).b0 +
+              bytePopcount (u64BytesOfU32 rph.val).b1 +
+              bytePopcount (u64BytesOfU32 rph.val).b2 +
+              bytePopcount (u64BytesOfU32 rph.val).b3 by simp only [phPop, hphLimb]] at hpopLe
           exact (u32_popcount_le_one_iff hphlt).mp hpopLe
         · change sysLookupListLen rlks.val = rlc.val at hlkLen
           dsimp only
@@ -2068,13 +2088,13 @@ private theorem readSysCircuit_append (s extra : ByteList) (hok : (readSysCircui
     have h3 := prod_ne_zero h4.1
     have h2 := prod_ne_zero h3.1
     have h1 := prod_ne_zero h2.1
-    have hmw1 : rmw.ok = 1 := (readLeNatAux_ok_zero_or_one 2 s 1 0).resolve_left h1.1
-    have hpw1 : rpw.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rmw.rest 1 0).resolve_left h1.2
-    have hph1 : rph.ok = 1 := (readLeNatAux_ok_zero_or_one 4 rpw.rest 1 0).resolve_left h2.2
-    have hmd1 : rmd.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rph.rest 1 0).resolve_left h3.2
-    have hrk1 : rk.ok = 1 := (readLeNatAux_ok_zero_or_one 1 rmd.rest 1 0).resolve_left h4.2
-    have hnc1 : rnc.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rk.rest 1 0).resolve_left h5.2
-    have hlp1 : rlp.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rnc.rest 1 0).resolve_left h6.2
+    have hmw1 : rmw.ok = 1 := (readU16Limb_ok_zero_or_one s).resolve_left h1.1
+    have hpw1 : rpw.ok = 1 := (readU16Limb_ok_zero_or_one rmw.rest).resolve_left h1.2
+    have hph1 : rph.ok = 1 := (readU32Limb_ok_zero_or_one rpw.rest).resolve_left h2.2
+    have hmd1 : rmd.ok = 1 := (readU16Limb_ok_zero_or_one rph.rest).resolve_left h3.2
+    have hrk1 : rk.ok = 1 := (readU8_ok_zero_or_one rmd.rest).resolve_left h4.2
+    have hnc1 : rnc.ok = 1 := (readU16LE_ok_zero_or_one rk.rest).resolve_left h5.2
+    have hlp1 : rlp.ok = 1 := (readU16LE_ok_zero_or_one rnc.rest).resolve_left h6.2
     rw [readU16Limb_append s extra hmw1,
         readU16Limb_append rmw.rest extra hpw1,
         readU32Limb_append rpw.rest extra hph1,
@@ -2099,9 +2119,9 @@ private theorem readSysCircuit_append (s extra : ByteList) (hok : (readSysCircui
       have hb2 := prod_ne_zero hb3.1
       have hb1 := prod_ne_zero hb2.1
       have hnd1 : rnodes.ok = 1 := (readSysNodesN_ok_zero_or_one rlp.rest rnc.val 0).resolve_left hb1.1
-      have hzc1 : rzc.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rnodes.rest 1 0).resolve_left hb1.2
+      have hzc1 : rzc.ok = 1 := (readU16LE_ok_zero_or_one rnodes.rest).resolve_left hb1.2
       have hzr1 : rzeros.ok = 1 := (readNodeIdsN_ok_zero_or_one rzc.rest rzc.val).resolve_left hb2.2
-      have hlc1 : rlc.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rzeros.rest 1 0).resolve_left hb3.2
+      have hlc1 : rlc.ok = 1 := (readU16LE_ok_zero_or_one rzeros.rest).resolve_left hb3.2
       have hlk1 : rlks.ok = 1 := (readSysLookupsN_ok_zero_or_one rlc.rest rlc.val).resolve_left hb4.2
       rw [readSysNodesN_append rlp.rest extra rnc.val 0 hnd1,
           readU16LE_append rnodes.rest extra hzc1,
@@ -2182,7 +2202,7 @@ private theorem readOptCommit_sound (s : ByteList) (hok : (readOptCommit s).ok =
   simp only [readOptCommit] at hok ⊢
   by_cases h0 : (readU8 s).ok = 0
   · simp [h0] at hok
-  · have h1 : (readU8 s).ok = 1 := (readLeNatAux_ok_zero_or_one 1 s 1 0).resolve_left h0
+  · have h1 : (readU8 s).ok = 1 := (readU8_ok_zero_or_one s).resolve_left h0
     have h0b : ((readU8 s).ok == 0) = false := beq_false_of_ne h0
     simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
     obtain ⟨hv0, hs0, _⟩ := readU8_sound s h1
@@ -2201,7 +2221,7 @@ private theorem readOptCommit_sound (s : ByteList) (hok : (readOptCommit s).ok =
         · have hbadF : ((rn.ok == 0) || (rn.val != 1)) = false := Bool.eq_false_iff.mpr hbad
           simp only [hbadF, Bool.false_eq_true, ↓reduceIte] at hok ⊢
           simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at hbadF
-          have hrn1 : rn.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rt.rest 1 0).resolve_left hbadF.1
+          have hrn1 : rn.ok = 1 := (readU16LE_ok_zero_or_one rt.rest).resolve_left hbadF.1
           obtain ⟨cn, hln, hvn, hsn, _, _, _⟩ := readU16LE_sound rt.rest hrn1
           obtain ⟨cc, hlc, hvc, hsc, hdl⟩ := readVkCapN_sound rn.rest 1 hok
           refine ⟨.cons rt.val (byteListAppend cn cc),
@@ -2218,7 +2238,7 @@ private theorem readOptCommit_append (s extra : ByteList) (hok : (readOptCommit 
   simp only [readOptCommit] at hok ⊢
   by_cases h0 : (readU8 s).ok = 0
   · simp [h0] at hok
-  · have h1 : (readU8 s).ok = 1 := (readLeNatAux_ok_zero_or_one 1 s 1 0).resolve_left h0
+  · have h1 : (readU8 s).ok = 1 := (readU8_ok_zero_or_one s).resolve_left h0
     have h0b : ((readU8 s).ok == 0) = false := beq_false_of_ne h0
     rw [readU8_append s extra h1]
     simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
@@ -2235,7 +2255,7 @@ private theorem readOptCommit_append (s extra : ByteList) (hok : (readOptCommit 
         · have hbadF : ((rn.ok == 0) || (rn.val != 1)) = false := Bool.eq_false_iff.mpr hbad
           have hbadF' := hbadF
           simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at hbadF'
-          have hrn1 : rn.ok = 1 := (readLeNatAux_ok_zero_or_one 2 rt.rest 1 0).resolve_left hbadF'.1
+          have hrn1 : rn.ok = 1 := (readU16LE_ok_zero_or_one rt.rest).resolve_left hbadF'.1
           rw [readU16LE_append rt.rest extra hrn1]
           dsimp only
           rw [ite_eq_right hbad]
@@ -2271,7 +2291,7 @@ private theorem readOptIdxN_sound (s : ByteList) (hc n cnt : Nat)
     simp only [readOptIdxN] at hok ⊢
     by_cases h0 : (readU16LE s).ok = 0
     · simp [h0] at hok
-    · have h1 : (readU16LE s).ok = 1 := (readLeNatAux_ok_zero_or_one 2 s 1 0).resolve_left h0
+    · have h1 : (readU16LE s).ok = 1 := (readU16LE_ok_zero_or_one s).resolve_left h0
       have h0b : ((readU16LE s).ok == 0) = false := beq_false_of_ne h0
       simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
       obtain ⟨c0, hl0, hv0, hs0, _, _, _⟩ := readU16LE_sound s h1
@@ -2304,7 +2324,7 @@ private theorem readOptIdxN_append (s extra : ByteList) (hc n cnt : Nat)
     simp only [readOptIdxN] at hok ⊢
     by_cases h0 : (readU16LE s).ok = 0
     · simp [h0] at hok
-    · have h1 : (readU16LE s).ok = 1 := (readLeNatAux_ok_zero_or_one 2 s 1 0).resolve_left h0
+    · have h1 : (readU16LE s).ok = 1 := (readU16LE_ok_zero_or_one s).resolve_left h0
       have h0b : ((readU16LE s).ok == 0) = false := beq_false_of_ne h0
       rw [readU16LE_append s extra h1]
       simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
@@ -2352,14 +2372,14 @@ private theorem readSysParams_sound (s : ByteList) (hok : (readSysParams s).ok =
     have p3 := prod_ne_zero p4.1
     have p2 := prod_ne_zero p3.1
     have p1 := prod_ne_zero p2.1
-    obtain ⟨c0, l0, v0, s0, _, _, _, _, _⟩ := readU16Limb_sound s ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p1.1)
-    obtain ⟨c1, l1, v1, s1, _, _, _, _, _⟩ := readU16Limb_sound r0.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p1.2)
-    obtain ⟨c2, l2, v2, s2, _, _, _, _, _⟩ := readU16Limb_sound r1.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p2.2)
-    obtain ⟨c3, l3, v3, s3, _, _, _, _, _⟩ := readU16Limb_sound r2.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p3.2)
-    obtain ⟨c4, l4, v4, s4, _, _, _, _, _⟩ := readU16Limb_sound r3.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p4.2)
-    obtain ⟨c5, l5, v5, s5, _, _, _, _, _⟩ := readU16Limb_sound r4.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p5.2)
-    obtain ⟨c6, l6, v6, s6, _, _, _, _, _⟩ := readU16Limb_sound r5.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p6.2)
-    obtain ⟨c7, l7, v7, s7, _, _, _⟩ := readU16LE_sound r6.rest ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p7.2)
+    obtain ⟨c0, l0, v0, s0, _, _, _, _, _⟩ := readU16Limb_sound s ((readU16Limb_ok_zero_or_one _).resolve_left p1.1)
+    obtain ⟨c1, l1, v1, s1, _, _, _, _, _⟩ := readU16Limb_sound r0.rest ((readU16Limb_ok_zero_or_one _).resolve_left p1.2)
+    obtain ⟨c2, l2, v2, s2, _, _, _, _, _⟩ := readU16Limb_sound r1.rest ((readU16Limb_ok_zero_or_one _).resolve_left p2.2)
+    obtain ⟨c3, l3, v3, s3, _, _, _, _, _⟩ := readU16Limb_sound r2.rest ((readU16Limb_ok_zero_or_one _).resolve_left p3.2)
+    obtain ⟨c4, l4, v4, s4, _, _, _, _, _⟩ := readU16Limb_sound r3.rest ((readU16Limb_ok_zero_or_one _).resolve_left p4.2)
+    obtain ⟨c5, l5, v5, s5, _, _, _, _, _⟩ := readU16Limb_sound r4.rest ((readU16Limb_ok_zero_or_one _).resolve_left p5.2)
+    obtain ⟨c6, l6, v6, s6, _, _, _, _, _⟩ := readU16Limb_sound r5.rest ((readU16Limb_ok_zero_or_one _).resolve_left p6.2)
+    obtain ⟨c7, l7, v7, s7, _, _, _⟩ := readU16LE_sound r6.rest ((readU16LE_ok_zero_or_one _).resolve_left p7.2)
     refine ⟨byteListAppend c0 (byteListAppend c1 (byteListAppend c2 (byteListAppend c3
       (byteListAppend c4 (byteListAppend c5 (byteListAppend c6 c7)))))),
       by simp [byteListLen_append, l0, l1, l2, l3, l4, l5, l6, l7],
@@ -2391,14 +2411,14 @@ private theorem readSysParams_append (s extra : ByteList) (hok : (readSysParams 
     have p3 := prod_ne_zero p4.1
     have p2 := prod_ne_zero p3.1
     have p1 := prod_ne_zero p2.1
-    rw [readU16Limb_append s extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p1.1),
-        readU16Limb_append r0.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p1.2),
-        readU16Limb_append r1.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p2.2),
-        readU16Limb_append r2.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p3.2),
-        readU16Limb_append r3.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p4.2),
-        readU16Limb_append r4.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p5.2),
-        readU16Limb_append r5.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p6.2),
-        readU16LE_append r6.rest extra ((readLeNatAux_ok_zero_or_one 2 _ 1 0).resolve_left p7.2)]
+    rw [readU16Limb_append s extra ((readU16Limb_ok_zero_or_one _).resolve_left p1.1),
+        readU16Limb_append r0.rest extra ((readU16Limb_ok_zero_or_one _).resolve_left p1.2),
+        readU16Limb_append r1.rest extra ((readU16Limb_ok_zero_or_one _).resolve_left p2.2),
+        readU16Limb_append r2.rest extra ((readU16Limb_ok_zero_or_one _).resolve_left p3.2),
+        readU16Limb_append r3.rest extra ((readU16Limb_ok_zero_or_one _).resolve_left p4.2),
+        readU16Limb_append r4.rest extra ((readU16Limb_ok_zero_or_one _).resolve_left p5.2),
+        readU16Limb_append r5.rest extra ((readU16Limb_ok_zero_or_one _).resolve_left p6.2),
+        readU16LE_append r6.rest extra ((readU16LE_ok_zero_or_one _).resolve_left p7.2)]
     dsimp only
     have hzne : ¬((r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk == 0) = true) := by
       rw [beq_iff_eq]; exact hz
@@ -2422,20 +2442,20 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
     SysKeyWellFormed r.val ∧
     byteListLen s ≤ 1024 * 2 ^ 64 ∧
     (∀ extra : ByteList, extra ≠ .nil → (readSystem (byteListAppend s extra)).ok = 0) := by
-  have hP01 : (readU16LE s).ok = 0 ∨ (readU16LE s).ok = 1 := readLeNatAux_ok_zero_or_one 2 s 1 0
+  have hP01 : (readU16LE s).ok = 0 ∨ (readU16LE s).ok = 1 := readU16LE_ok_zero_or_one s
   generalize hrP : readU16LE s = rProto at hP01
   have hE01 : (readU16LE rProto.rest).ok = 0 ∨ (readU16LE rProto.rest).ok = 1 :=
-    readLeNatAux_ok_zero_or_one 2 rProto.rest 1 0
+    readU16LE_ok_zero_or_one rProto.rest
   generalize hrE : readU16LE rProto.rest = rExt at hE01
   have hB01 : (readU16LE rExt.rest).ok = 0 ∨ (readU16LE rExt.rest).ok = 1 :=
-    readLeNatAux_ok_zero_or_one 2 rExt.rest 1 0
+    readU16LE_ok_zero_or_one rExt.rest
   generalize hrB : readU16LE rExt.rest = rBatch at hB01
   have hV01 := readDigest_ok_zero_or_one rBatch.rest
   generalize hrV : readDigest rBatch.rest = rVk at hV01
   have hPa01 := readSysParams_ok_zero_or_one rVk.rest
   generalize hrPa : readSysParams rVk.rest = rParams at hPa01
   have hN01 : (readU16Limb rParams.rest).ok = 0 ∨ (readU16Limb rParams.rest).ok = 1 :=
-    readLeNatAux_ok_zero_or_one 2 rParams.rest 1 0
+    readU16Limb_ok_zero_or_one rParams.rest
   generalize hrN : readU16Limb rParams.rest = rn at hN01
   set hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
   by_cases hbad1 : ((hdrOk == 0) || (rProto.val != 7) || (rExt.val != 3) || (rBatch.val != 1)) = true
@@ -2716,7 +2736,7 @@ private theorem readU8VecN_props (s : ByteList) (n : Nat) :
     simp only [readU8VecN]
     by_cases h0 : (readU8 s).ok = 0
     · simp [h0]
-    · have h1 : (readU8 s).ok = 1 := (readLeNatAux_ok_zero_or_one 1 s 1 0).resolve_left h0
+    · have h1 : (readU8 s).ok = 1 := (readU8_ok_zero_or_one s).resolve_left h0
       have h0b : ((readU8 s).ok == 0) = false := beq_false_of_ne h0
       simp only [h0b, Bool.false_eq_true, ↓reduceIte]
       obtain ⟨h01t, hst⟩ := ih (readU8 s).rest
@@ -3292,7 +3312,7 @@ private theorem readCommitPhaseStep_props (s : ByteList) :
   simp only [readCommitPhaseStep]
   by_cases ha : (readU8 s).ok = 0
   · simp [ha]
-  · have ha1 : (readU8 s).ok = 1 := (readLeNatAux_ok_zero_or_one 1 s 1 0).resolve_left ha
+  · have ha1 : (readU8 s).ok = 1 := (readU8_ok_zero_or_one s).resolve_left ha
     have hab : ((readU8 s).ok == 0) = false := beq_false_of_ne ha
     simp only [hab, Bool.false_eq_true, ↓reduceIte]
     set r0 := readU8 s
@@ -3486,7 +3506,7 @@ private theorem readPreprocessedOpt_props (s : ByteList) :
         | .somePreprocessed r => CanonicalOpenedRound r) ∧
       (∀ extra, readPreprocessedOpt (byteListAppend s extra) =
         { (readPreprocessedOpt s) with rest := byteListAppend (readPreprocessedOpt s).rest extra })) := by
-  have h01 : (readU8 s).ok = 0 ∨ (readU8 s).ok = 1 := readLeNatAux_ok_zero_or_one 1 s 1 0
+  have h01 : (readU8 s).ok = 0 ∨ (readU8 s).ok = 1 := readU8_ok_zero_or_one s
   generalize hrt : readU8 s = rt at h01
   by_cases h0 : rt.ok = 0
   · have hEq : (readPreprocessedOpt s).ok = 0 := by
@@ -4358,6 +4378,8 @@ private theorem takeU32Word_sound (s : ByteList) (hv : ValidBytes s) :
     byteListToUInt8List t.rest = bs.drop 4 ∧
     ValidBytes t.rest ∧
     byteListLen t.rest = byteListLen s - 4 := by
+  dsimp only
+  rw [takeU32Word_eq_takeU32Aux]
   have hword (b0 b1 b2 b3 : UInt8) :
       UInt32.ofNat (0 + b0.toNat * 1 + b1.toNat * 256 + b2.toNat * 65536 + b3.toNat * 16777216) =
         Blake3.Pure.bytesWord #v[b0, b1, b2, b3] := by
@@ -5844,9 +5866,7 @@ private theorem pop8Bytes_sound (out : ByteList) (hv : ValidBytes out) (hlen : 8
   · rcases hv with ⟨h0, h1, h2, h3, h4, h5, h6, h7, hrest⟩
     have hr (b : Nat) (hb : b < 256) (s : ByteList) :
         readU8 (.cons b s) = { ok := 1, val := b, rest := s } := by
-      unfold readU8 readLeNatAux; dsimp only
-      rw [ite_eq_left hb]
-      simp [readLeNatAux]
+      simp [readU8, hb]
     unfold pop8Bytes
     simp only [hr b0 h0, hr b1 h1, hr b2 h2, hr b3 h3, hr b4 h4, hr b5 h5, hr b6 h6, hr b7 h7]
     exact ⟨⟨h0, h1, h2, h3, h4, h5, h6, h7⟩, hrest, by simp [byteListLen]; omega, rfl⟩
@@ -7543,10 +7563,10 @@ theorem pcsFriVerify_sound {postZetaInput : ByteList} {stage1 stage2 qOpened : O
     · have hco : commitStepListLen opening.commitPhaseOpenings = merkleCapListLen opening.commitPhaseCommits :=
         Classical.not_not.mp hc3
       rw [ite_eq_right (by rw [bne_iff_ne]; exact hc3)] at hok
-      by_cases hc4 : extGlListLen opening.finalPoly ≠ pow2NatExact logFinalPolyLen
+      by_cases hc4 : extGlListLen opening.finalPoly ≠ pow2NatSmall logFinalPolyLen
       · rw [ite_eq_left (bne_iff_ne.mpr hc4)] at hok; cases hok
       · have hfp : extGlListLen opening.finalPoly = 2 ^ logFinalPolyLen := by
-          rw [← pow2NatExact_eq]; exact Classical.not_not.mp hc4
+          rw [← pow2NatExact_eq, ← pow2NatSmall_eq_pow2NatExact]; exact Classical.not_not.mp hc4
         rw [ite_eq_right (by rw [bne_iff_ne]; exact hc4)] at hok
         generalize hcolEq : sampleExtN _ _ = colRes at hok
         by_cases hcol0 : colRes.ok = 0
@@ -9470,7 +9490,7 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.readU32LE_sound
 
-/-- info: 'CompressWrapSpec.readU64LE_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'CompressWrapSpec.readU64LE_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.readU64LE_sound
 

@@ -48,14 +48,12 @@ theorem readLeNatAux_nil (k : Nat) (shift acc : Nat) :
 
 theorem readU8_cons (b : UInt8) (l : List UInt8) :
     readU8 (ofBytes (b :: l)) = { ok := 1, val := b.toNat, rest := ofBytes l } := by
-  simp [readU8, readLeNatAux_cons, readLeNatAux_zero]
+  simp [readU8, ofBytes, b.toNat_lt]
 
 theorem readU16LE_cons (b0 b1 : UInt8) (l : List UInt8) :
     readU16LE (ofBytes (b0 :: b1 :: l)) =
       { ok := 1, val := b0.toNat + 256 * b1.toNat, rest := ofBytes l } := by
-  simp only [readU16LE, readLeNatAux_cons, readLeNatAux_zero, ParseNat.mk.injEq, true_and,
-    and_true]
-  omega
+  simp [readU16LE, ofBytes, b0.toNat_lt, b1.toNat_lt]; omega
 
 theorem readU16Limb_cons (b0 b1 : UInt8) (l : List UInt8) :
     readU16Limb (ofBytes (b0 :: b1 :: l)) =
@@ -63,11 +61,7 @@ theorem readU16Limb_cons (b0 b1 : UInt8) (l : List UInt8) :
         limb := { b0 := b0.toNat, b1 := b1.toNat, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0,
                   b7 := 0 }
         rest := ofBytes l } := by
-  have h0 := b0.toNat_lt
-  have h1 := b1.toNat_lt
-  simp only [readU16Limb, readLeNatAux_cons, readLeNatAux_zero, ParseLimb.mk.injEq,
-    U64Bytes.mk.injEq, true_and, and_true]
-  omega
+  simp [readU16Limb, ofBytes, b0.toNat_lt, b1.toNat_lt]; omega
 
 /-- The value of four little-endian bytes. -/
 def le4 (b0 b1 b2 b3 : UInt8) : Nat :=
@@ -97,7 +91,7 @@ theorem readU32Limb_cons (b0 b1 b2 b3 : UInt8) (l : List UInt8) :
         limb := { b0 := b0.toNat, b1 := b1.toNat, b2 := b2.toNat, b3 := b3.toNat, b4 := 0,
                   b5 := 0, b6 := 0, b7 := 0 }
         rest := ofBytes l } := by
-  simp only [readU32Limb, readLeNatAux4_cons, u64BytesOfU32_le4]
+  simp [readU32Limb, ofBytes, le4, b0.toNat_lt, b1.toNat_lt, b2.toNat_lt, b3.toNat_lt]; omega
 
 /-- The mirror word of eight bytes. -/
 def wordOf (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : U64Bytes :=
@@ -107,14 +101,15 @@ def wordOf (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : U64Bytes :=
 theorem readU64LE_cons (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) (l : List UInt8) :
     readU64LE (ofBytes (b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l)) =
       { ok := 1, val := wordOf b0 b1 b2 b3 b4 b5 b6 b7, rest := ofBytes l } := by
-  simp only [readU64LE, readLeNatAux4_cons, u64BytesOfU32_le4, wordOf]
+  simp [readU64LE, ofBytes, wordOf, b0.toNat_lt, b1.toNat_lt, b2.toNat_lt, b3.toNat_lt,
+    b4.toNat_lt, b5.toNat_lt, b6.toNat_lt, b7.toNat_lt]
 
 theorem readU64LE_ok_inv {l : List UInt8} (h : (readU64LE (ofBytes l)).ok = 1) :
     ∃ b0 b1 b2 b3 b4 b5 b6 b7 l', l = b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l' := by
   rcases l with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, l'⟩⟩⟩⟩⟩⟩⟩⟩
   all_goals first
     | exact ⟨_, _, _, _, _, _, _, _, _, rfl⟩
-    | simp [readU64LE, readLeNatAux_cons, readLeNatAux_nil, readLeNatAux_zero] at h
+    | simp [readU64LE, ofBytes] at h
 
 theorem readDigest_cons (b0 b1 b2 b3 b4 b5 b6 b7 c0 c1 c2 c3 c4 c5 c6 c7 d0 d1 d2 d3 d4 d5 d6 d7
     e0 e1 e2 e3 e4 e5 e6 e7 : UInt8) (l : List UInt8) :
