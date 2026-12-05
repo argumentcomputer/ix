@@ -80,6 +80,15 @@ def limbsOf (x : Nat) : Array UInt64 :=
 
 /-! ## The driver -/
 
+def charHashLoop : List Char → UInt64 → UInt64
+  | [], h => h
+  | c :: cs, h => charHashLoop cs ((h ^^^ c.val.toUInt64) * 1099511628211)
+
+def charHash (cs : List Char) : Nat :=
+  (charHashLoop cs (1469598103934665603 ^^^ cs.length.toUInt64) >>> 1).toNat
+
+def charLow (cs : List Char) : Nat := cs.length + (cs.getLastD '0').toNat
+
 def checksumInt (x : Int) : Nat :=
   let a := limbsOf x.natAbs
   let a := trim a.size a
@@ -131,6 +140,17 @@ def run (obs : Bool) (base : Nat) (x y : Int) : Nat :=
   else if base == 24 then obsI obs (x.fmod y)
   else if base == 25 then obsI obs (x.bdiv y.natAbs)
   else if base == 26 then obsI obs (x.bmod y.natAbs)
+  else if base == 27 then obsI obs x.sign
+  else if base == 28 then obsI obs (~~~x)
+  else if base == 29 then obsI obs (x >>> (small y % 130))
+  else if base == 30 then obsI obs (x <<< (small y % 130))
+  else if base == 31 then obsI obs ((Int.gcd x y : Nat) : Int)
+  else if base == 32 then obsI obs ((Int.lcm x y : Nat) : Int)
+  else if base == 33 then (match x.toNat? with
+    | none => 1
+    | some n => obsI obs (n : Int))
+  else if base == 34 then (if obs then charHash x.repr.toList else charLow x.repr.toList)
+  else if base == 35 then obsI obs ((x * y) / y)
   else obsI obs ((x.natAbs * y.natAbs : Nat) : Int)
 
 def benchLoop (base : Nat) (x x2 y : Int) : Nat → Nat → Nat
@@ -149,8 +169,8 @@ end IxmpIntNat
 def entry (op na nb shape reps : Nat) : Nat :=
   let seed := shape / 64
   let kind := shape % 64
-  let s := op / 32
-  let base := op % 32
+  let s := op / 64
+  let base := op % 64
   let sa := IxmpIntNat.signA s (kind / 8) na
   let sb := IxmpIntNat.signB s (kind % 8) nb
   let x := IxmpIntNat.signed sa (IxmpIntNat.mkNat (kind / 8) na (IxmpIntNat.stateOf seed 0))
