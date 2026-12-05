@@ -317,12 +317,46 @@ private def testAnfFoldArr (c : IO.Ref Nat) : IO Unit := do
   assertEq c (Anf.Walk.foldArr known facts (.arr .get) [.lvl 5, .lit (.nat 3)]) none
     "foldArr arrGet (arrOfList [10,20,30]) 3 does not fold OOB"
 
+/-- Test 6 (lane W, B2): `NatDemand` counts only `Nat` arithmetic and bitwise primitives as a
+demand. A load read by a 64-bit word operation or a comparison after a pure binding (rule R1 (a)),
+or a join parameter read by a 64-bit word operation after one (R1 (b)), gets no `natLor` guard; the
+same shapes read by `natAdd` or a 32-bit word operation keep theirs. -/
+private def testNatDemandWords (c : IO.Ref Nat) : IO Unit := do
+  let wadd (a b : Arg) : Rhs := .prim (.word .w64 .add) [a, b]
+  -- f0 (arr, i) = let x := get arr i; let j := natAdd i 1; let z := use x x; ret z
+  let afterLoad (use : Arg → Arg → Rhs) : Program :=
+    mkOptProg [mkFun 0 [0, 1] <|
+      .bind 2 (arr .get [v 0, v 1]) <|
+      .bind 3 (natOp .natAdd (v 1) (lit 1)) <|
+      .bind 4 (use (v 2) (v 2)) <|
+      .ret (v 4)] [0]
+  -- f0 (arr, i) = jp j p := let k := natAdd i 1; let z := use p p; ret z
+  --               in let x := get arr i; jmp j x
+  let atJoin (use : Arg → Arg → Rhs) : Program :=
+    mkOptProg [mkFun 0 [0, 1] <|
+      .jp 0 [5] false
+        (.bind 6 (natOp .natAdd (v 1) (lit 1)) <|
+         .bind 7 (use (v 5) (v 5)) <|
+         .ret (v 7))
+        (.bind 2 (arr .get [v 0, v 1]) <|
+         .jmp 0 [v 2])] [0]
+  let guarded (P : Program) : Bool :=
+    hasPrimOp .natLor (((Own.Plain.NatDemand.run P).fun? 0).map (·.body) |>.getD .trap)
+  assertTrue c (!guarded (afterLoad wadd)) "natDemand: no guard on a load read by a word operation"
+  assertTrue c (!guarded (afterLoad (natOp .natBlt))) "natDemand: no guard on a load read by a comparison"
+  assertTrue c (guarded (afterLoad (fun a b => .prim (.word .w32 .add) [a, b])))
+    "natDemand: a guard on a load read by a 32-bit word operation"
+  assertTrue c (guarded (afterLoad (natOp .natAdd))) "natDemand: a guard on a load read by natAdd"
+  assertTrue c (!guarded (atJoin wadd)) "natDemand: no guard on a join parameter read by a word operation"
+  assertTrue c (guarded (atJoin (natOp .natAdd))) "natDemand: a guard on a join parameter read by natAdd"
+
 def run (logs : System.FilePath) : IO Nat := do
   IO.FS.createDirAll logs
   let c ← IO.mkRef 0
   testCafHoistDirect logs c
   testCafHoistBundled c
   testSpecInlineAndNatDemand logs c
+  testNatDemandWords c
   testAlphaRenameAndUnboxProd logs c
   testAnfFoldArr c
   let total ← c.get
