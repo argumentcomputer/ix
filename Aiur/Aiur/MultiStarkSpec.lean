@@ -3246,6 +3246,27 @@ theorem retuneWithPolicy_batch_logup_equiv {F K : Type} [Ring F] [DecidableEq F]
     embed β γ (H i) (mainRow i) (nextRow i) (prepRow i) (isFirst i) (isLast i) (isTrans i)
     (acc i) (accInitial i) (accFinal i) (hsat i) (hne i)).symm
 
+/-- Lower a complete Multi-STARK system (functions, fixed tables, ROMs) in exact
+`crates/aiur/src/trace/stark.rs` order, compiling each circuit and retuning via
+`retuneWithPolicy` with explicit `isZk`, `numQueries`, and `LookupGroupPolicy`
+(supporting `.fftDominance`, `.friAware`, and `.friAwareWeighted`). -/
+def lowerFullSystemWithPolicy [Field F] [DecidableEq F] {source : Circuit.System F}
+    {id : String → Except String Nat}
+    (callableId : String → Nat) (plan : Grouping.Plan source id)
+    (fixedMaps : List FixedMapMeta) (romWidths : List Nat)
+    (logBlowup : Nat) (segmented : Bool) (extDegree : Nat := goldilocksExtDegree)
+    (romLayout : RomLayout := .vectorized)
+    (isZk : Bool := false) (numQueries : Nat := 128)
+    (policy : LookupGroupPolicy := .friAware) :
+    List (CompiledCircuit F) :=
+  let blowup := 2 ^ logBlowup
+  let inputs :=
+    lowerPlanFunctionsOrdered callableId plan ++
+    lowerFixedTables (F := F) fixedMaps logBlowup ++
+    lowerRomCircuitsWithLayout (F := F) romWidths segmented romLayout
+  inputs.map fun inp =>
+    retuneWithPolicy (compileCircuit inp extDegree) blowup extDegree isZk numQueries policy
+
 private def testFriAwareRetuneSpecParity : Bool :=
   let linPush (col : Nat) : AirLookup Library.U32.Goldilocks.F :=
     AirLookup.push (.main 0) [.main col]
