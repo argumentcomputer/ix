@@ -53,7 +53,7 @@ def workBuffer (a b : Array UInt64) : Array UInt64 :=
 
 /-- The committed Toom-3 threshold inside the work buffer (limbs of the shorter operand of a node).
 Every value is correct. -/
-def toom3Threshold : Nat := 192
+def toom3Threshold : Nat := 512
 
 /-- The work buffer of a product that may use Toom-3: `workBuffer a b` with three more copies of `a`
 (`8n` limbs of scratch; a Toom-3 node needs `13⌈n/3⌉ + 13` and its sub-products about `2n` more). -/
