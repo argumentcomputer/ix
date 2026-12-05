@@ -1,7 +1,7 @@
 import IxCC.Lir.Opt.TagUnswitch
 
 /-!
-# Set-guard loop peeling, a certificate producer (`Lir.Opt.GuardPeel`)
+# Set-guard loop peeling, the producer of a validated stage of `Lir.Opt.run` (`Lir.Opt.GuardPeel`)
 
 On the plain-RC route `dst.set i v h` erases to `if i < dst.size then <store> else dst`: the
 guard is the source's own no-op branch, so no pass may drop it on the strength of the erased
@@ -12,7 +12,8 @@ index.
 
 `peelFunc` removes it where the compiled code itself shows it cannot fail. For a loop whose
 header tests `br ult.64 iv, lim` and whose block `g` holds the guard
-`lr := load.64 [arr + 8]; tl := addr [lr + lr + 1]; br ult.64 iv, tl`, with every store of the
+`lr := load.64 [arr + 8]; tl := addr [lr + lr + 1]; br ult.64 iv, tl` (`lr` and `tl` defined
+anywhere in the loop), with every store of the
 loop into `arr`:
 
 ```
@@ -24,19 +25,20 @@ ph ──► P (one iteration, a copy of the region the header dominates, loads 
                          └──────────► S (the loop as it was) ◄┘
 ```
 
-In `F` the guard's block jumps straight to its in-bounds arm, and every use of `lr`, `tl` reads
+In `F` the guard's block jumps straight to its in-bounds arm (and so does `arr`'s own bounds test on
+the raw index `iv >>> 1` against `lr`, under a third guard `lim >>> 1 ≤ lr_P`), and every use of `lr`, `tl` reads
 the peeled iteration's `lr_P`, `tl_P`. Nothing is loaded speculatively: the length is read by
 the peeled iteration, which the source executes too. The layout keeps every entry into `S`
 and `F` a forward hop and every source back edge a backward target edge (the relays sit before
 `S`, `F` and `P`, and `P` comes last).
 
-**Soundness does not depend on this file.** Like `TagUnswitch` it runs after the replayed
-pipeline in the plain-RC certificate producer, and keeps a function only where the proved
-validator `checkFuncWithPlan` accepts it against the replayed program's function. The default
-plan inference (`inferFuncPlan`) keeps, at a loop header, only the source registers defined
-in its dominators; the invariant at `F`'s header needs the source's own `lr` from the previous
-iteration, so the producer validates with `inferFuncPlanAllDefs` and the certificate carries
-the plan it inferred (`produce`). The verifier then runs only the trusted checker on that plan.
+**Soundness does not depend on this file.** `versionFunc` is the producer of
+`Lir.Opt.runLoopVersion`, a validated stage of `Lir.Opt.run`: a function's result is kept only
+where the trusted validator `checkProgramWithPlan` accepts it (`runLoopVersion_sim`, proved for
+any producer). The default plan inference (`inferFuncPlan`) keeps, at a loop header, only the
+source registers defined in its dominators; the invariant at `F`'s header needs the source's
+own `lr` from the previous iteration, so the plan comes from `inferFuncPlanAllDefs`. (`produce`
+is the earlier certificate-producer form, which shipped that plan in the certificate; tests.)
 -/
 
 set_option autoImplicit false
@@ -45,8 +47,9 @@ namespace IxCC.Lir.Opt.GuardPeel
 
 open IxCC.Lir (VReg Label Arg Addr Base Rhs Stmt Edge Term Block Func Program)
 open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg pruneUnreachable checkFuncWithPlan
-  inferFuncPlan inferFuncPlanAllDefs FuncPlan ProgPlan isTrivialStub maxLocalOptBlocks)
-open IxCC.Lir.Opt.TagUnswitch (rv rStmt rTerm rEdge loopHeaders maxLoopBlocks maxRegionBlocks)
+  inferFuncPlan inferFuncPlanAllDefs FuncPlan ProgPlan)
+open IxCC.Lir.Opt.TagUnswitch (rv rStmt rTerm rEdge loopHeaders maxLoopBlocks maxRegionBlocks
+  maxFuncBlocks trivialStub)
 
 /-- A loop's set guard: block `g` holds `lr := load.64 [arr + 8]`, `tl := addr [lr + lr·1 + 1]`
 (the array's tagged length) and ends in `br ult.64 iv, tl -> gt, _`. -/
@@ -69,16 +72,17 @@ def tagLen? (lr : VReg) : Stmt → Option VReg
   | _ => none
 
 /-- The set guard of block `g` on the loop index `iv`, if it has one, over an array defined
-above the loop. -/
-def setGuardIn (iv : VReg) (above : VReg → Bool) (inLoop : Label → Bool) (g : Label)
-    (blk : Block) : Option SetGuard :=
+above the loop: `tl` and `lr` may be defined in any block of the loop (`loopBody`), e.g. when the
+length load is shared with a bounds test of the same array earlier in the iteration. -/
+def setGuardIn (iv : VReg) (above : VReg → Bool) (inLoop : Label → Bool) (loopBody : List Stmt)
+    (g : Label) (blk : Block) : Option SetGuard :=
   match blk.term with
   | .br .ult .w64 (.v x) (.v tl) gt gf =>
       if x != iv || !inLoop gt.target || !inLoop gf.target then none
-      else blk.body.toList.findSome? fun s =>
+      else loopBody.findSome? fun s =>
         match lenLoad? s with
         | some (lr, arr) =>
-            if above arr && blk.body.any (fun s' => tagLen? lr s' == some tl) then
+            if above arr && loopBody.any (fun s' => tagLen? lr s' == some tl) then
               some { g, arr, lr, tl, gt }
             else none
         | none => none
@@ -119,8 +123,9 @@ def peelAt (G : Func) (h : Label) : Option Func := do
         if hdr.params.contains iv && loopNodes.contains t.target && !loopNodes.contains f.target &&
            (match lim with | .imm _ => true | .v x => above x) then some (iv, lim) else none
     | _ => none
+  let loopBody : List Stmt := blocksOf.flatMap fun blk => blk.body.toList
   let sg ← loopList.findSome? fun b =>
-    G.blocks[b]?.bind (setGuardIn iv above loopNodes.contains b)
+    G.blocks[b]?.bind (setGuardIn iv above loopNodes.contains loopBody b)
   -- every store of the loop is into `arr`, and there is one (the guard is a `set`'s)
   let storeBases := blocksOf.flatMap fun blk => blk.body.toList.filterMap fun
     | .store _ m _ => some m.base
@@ -139,14 +144,29 @@ def peelAt (G : Func) (h : Label) : Option Func := do
   let eToH ← match phBlk.term with
     | .jump e => if e.target == h then some e else none
     | _ => none
+  -- `arr`'s own bounds test on the raw index `x := iv >>> 1` against `lr` (an array both read and
+  -- written, e.g. the multiply row's accumulator): `F` takes its in-bounds arm too, under a third
+  -- guard `lim >>> 1 ≤ lr_P` (the raw form, which the validator's `ultTrans` uses)
+  let rawIdx : List VReg := loopBody.filterMap fun
+    | .assign x (.bin .shr .w64 (.v y) (.imm 1)) => if y == iv then some x else none
+    | _ => none
+  let boundsOk (t : Term) : Option Edge :=
+    match t with
+    | .br .uge .w64 (.v x) (.v l) _ f => if l == sg.lr && rawIdx.contains x then some f else none
+    | .br .ult .w64 (.v x) (.v l) t _ => if l == sg.lr && rawIdx.contains x then some t else none
+    | _ => none
+  let hasBounds : Bool := blocksOf.any fun blk => (boundsOk blk.term).isSome
+  let k := if hasBounds then 1 else 0
   -- layout: the relays, then `S`, `F`, `P`
   let r := region.length
   let mL := n
   let vL := n + 1
-  let rs1L := n + 2
-  let rs2L := n + 3
-  let rfL := n + 4
-  let sBase := n + 5
+  let v2L := n + 2
+  let rs1L := n + 2 + k
+  let rs2L := n + 3 + k
+  let rs3L := n + 4 + k
+  let rfL := n + 4 + 2 * k
+  let sBase := n + 5 + 2 * k
   let fBase := sBase + r
   let pBase := fBase + r
   let idx : Src.NatMap Nat := region.zipIdx.foldl (init := .leaf) fun m (b, i) => m.insert b i
@@ -178,22 +198,33 @@ def peelAt (G : Func) (h : Label) : Option Func := do
     match lenLoad? s with
     | some (x, a) => if a == sg.arr then .assign x (.arg (.v sg.lr)) else s
     | none => s
+  -- `lr` and `tl` themselves are dropped from `F` (they are `lr_P`, `tl_P` there)
+  let keep (s : Stmt) : Bool := lenLoad? s != some (sg.lr, sg.arr) && tagLen? sg.lr s != some sg.tl
   let fBlocks := region.filterMap fun b => G.blocks[b]?.map fun blk =>
+    let body := (blk.body.filter keep).map reuseLen
     if b == sg.g then
-      { params := blk.params.map (rv renF)
-        body := (blk.body.filter fun s => lenLoad? s != some (sg.lr, sg.arr) &&
-          tagLen? sg.lr s != some sg.tl).map (rStmt renF ∘ reuseLen)
+      { params := blk.params.map (rv renF), body := body.map (rStmt renF)
         term := .jump (rEdge renF labF sg.gt), cold := blk.cold }
-    else copy renF labF { blk with body := blk.body.map reuseLen }
+    else
+      let t : Term := match (if loopNodes.contains b then boundsOk blk.term else none) with
+        | some okE => .jump (rEdge renF labF okE)
+        | none => rTerm renF labF blk.term
+      { params := blk.params.map (rv renF), body := body.map (rStmt renF), term := t, cold := blk.cold }
   let toArgs := mParams.map Arg.v
+  let halfLim : VReg := fr3 + hdr.params.length
+  let toS : Block := { params := [], body := #[], cold := true, term := .jump { target := labS h, args := toArgs } }
   let relays : List Block :=
-    [ { params := mParams, body := #[], cold := hdr.cold
+    [ { params := mParams, cold := hdr.cold
+        body := if hasBounds then #[.assign halfLim (.bin .shr .w64 lim (.imm 1))] else #[]
         term := .br .ult .w64 lim (.imm lim58) { target := vL } { target := rs1L } },
       { params := [], body := #[], cold := hdr.cold
-        term := .br .ule .w64 lim (.v tlP) { target := rfL } { target := rs2L } },
-      { params := [], body := #[], cold := true, term := .jump { target := labS h, args := toArgs } },
-      { params := [], body := #[], cold := true, term := .jump { target := labS h, args := toArgs } },
-      { params := [], body := #[], cold := hdr.cold, term := .jump { target := labF h, args := toArgs } } ]
+        term := .br .ule .w64 lim (.v tlP) { target := if hasBounds then v2L else rfL } { target := rs2L } } ] ++
+    (if hasBounds then
+      [{ params := [], body := #[], cold := hdr.cold
+         term := .br .ule .w64 (.v halfLim) (.v lrP) { target := rfL } { target := rs3L } }]
+     else []) ++
+    [toS, toS] ++ (if hasBounds then [toS] else []) ++
+    [{ params := [], body := #[], cold := hdr.cold, term := .jump { target := labF h, args := toArgs } }]
   let hP := pBase + (idx.get? h).getD 0
   let G1 := G.blocks.set! ph { phBlk with term := .jump { eToH with target := hP } }
   return { G with blocks := G1 ++ (relays ++ sBlocks ++ fBlocks ++ pBlocks).toArray }
@@ -212,13 +243,23 @@ def peelLoops (G : Func) : Func :=
 /-- `peelLoops` on the unswitched function `G` of source function `F`, kept with the plan
 `inferFuncPlanAllDefs` infers only if the proved validator accepts that plan. -/
 def peelFunc (F G : Func) : Option (Func × FuncPlan) :=
-  if isTrivialStub G || G.blocks.size > maxLocalOptBlocks then none
+  if trivialStub G || G.blocks.size > maxFuncBlocks then none
   else
     let H := peelLoops G
-    if H == G || H.blocks.size > maxLocalOptBlocks then none
+    if H == G || H.blocks.size > maxFuncBlocks then none
     else
       let pl := inferFuncPlanAllDefs F H
       if checkFuncWithPlan F H pl then some (H, pl) else none
+
+/-- The producer of `Lir.Opt.runLoopVersion` on one function: `TagUnswitch.unswitchFunc`, then
+`peelFunc` on its result; the result with a plan the proved validator accepts (`inferFuncPlanAllDefs`'s
+after the peel, `inferFuncPlan`'s after the unswitch alone), or `none` when neither applies. -/
+def versionFunc (F : Func) : Option (Func × FuncPlan) :=
+  let G := TagUnswitch.unswitchFunc F
+  if G == F then none
+  else match peelFunc F G with
+    | some r => some r
+    | none => some (G, inferFuncPlan F G)
 
 /-- The plain-RC `--opt` certificate producer's loop stage on `p` (the output of `Lir.Opt.run`):
 `TagUnswitch.unswitchProgram`, then `peelFunc` on every function the unswitch changed. Returns
