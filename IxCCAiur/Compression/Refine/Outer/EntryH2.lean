@@ -51,6 +51,7 @@ Two minor, explicit differences exist between the deployed circuit and the stric
    `outerSource_recursionEntry_knownClaims`), the two decoders coincide (`readClaims_of_lax`). -/
 
 set_option autoImplicit false
+set_option maxRecDepth 100000
 
 namespace Refine.Outer
 
@@ -159,6 +160,260 @@ private theorem byteArray_of_list_size (l : List UInt8) :
 private theorem byteArray_of_list_toList (l : List UInt8) :
     (⟨l.toArray⟩ : ByteArray).data.toList = l := by
   simp
+
+/-! ## Entry inversion for `MultiStark::verify_multi_stark_proof` -/
+
+private theorem isRec_read_byte_stream : IsRecCallee "StarkIO::read_byte_stream" :=
+  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+
+private theorem isRec_blake3_hash : IsRecCallee "Blake3::hash" :=
+  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+
+private theorem isRec_blake3_pack : IsRecCallee "Blake3::pack_digest" :=
+  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+
+private theorem isRec_read_system : IsRecCallee "SystemDeserialize::read_system" :=
+  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+
+private theorem isRec_read_claims : IsRecCallee "StarkVerifier::read_claims" :=
+  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+
+private theorem isRec_verify_batch_at : IsRecCallee "StarkVerifier::verify_batch_at" :=
+  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+
+set_option maxHeartbeats 2000000 in
+/-- **Inversion of `MultiStark::verify_multi_stark_proof`**: unpacks the straight-line entry body
+and transfers every sub-call into `MultiStarkSource.Aggregate.W` while preserving all sub-traces
+inside `cs`. -/
+theorem verify_multi_stark_proof_obs {sdV cdV r : SourceValue F} {h h' : Heap F}
+    {cs : List (Call F)}
+    (ob : ObsFn MultiStarkSource.Recursion.W "MultiStark::verify_multi_stark_proof"
+      [sdV, cdV] h r h' cs) :
+    r = .tuple [] ∧
+    ∃ (idx len sidx slen cidx clen : F)
+      (sbytes dh1 sysV srest cbytes dh2 claimsV crest : SourceValue F)
+      (m1 m2 m3 m4 m5 m6 m7 m8 : Heap F)
+      (cs1 cs2 cs3 cs4 cs5 cs6 cs7 cs8 cs9 : List (Call F)),
+      ObsFn MultiStarkSource.Aggregate.W "StarkIO::read_byte_stream"
+        [.field 1, .field sidx, .field slen] h sbytes m1 cs1 ∧
+      ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [sbytes] m1 dh1 m2 cs2 ∧
+      ObsFn MultiStarkSource.Aggregate.W "Blake3::pack_digest" [dh1] m2 sdV m3 cs3 ∧
+      ObsFn MultiStarkSource.Aggregate.W "SystemDeserialize::read_system"
+        [sbytes] m3 (.tuple [sysV, srest]) m4 cs4 ∧
+      loadValue m4 srest = .ok (.construct IxVM.Refinement.byteStreamEnum "Nil" []) ∧
+      ObsFn MultiStarkSource.Aggregate.W "StarkIO::read_byte_stream"
+        [.field 2, .field cidx, .field clen] m4 cbytes m5 cs5 ∧
+      ObsFn MultiStarkSource.Aggregate.W "Blake3::hash" [cbytes] m5 dh2 m6 cs6 ∧
+      ObsFn MultiStarkSource.Aggregate.W "Blake3::pack_digest" [dh2] m6 cdV m7 cs7 ∧
+      ObsFn MultiStarkSource.Aggregate.W "StarkVerifier::read_claims"
+        [cbytes] m7 (.tuple [claimsV, crest]) m8 cs8 ∧
+      loadValue m8 crest = .ok (.construct IxVM.Refinement.byteStreamEnum "Nil" []) ∧
+      ObsFn MultiStarkSource.Aggregate.W "StarkVerifier::verify_batch_at"
+        [sysV, .field idx, .field len, claimsV] m8 (.field 1) h' cs9 ∧
+      cs1 ⊆ cs ∧ cs5 ⊆ cs ∧ cs8 ⊆ cs ∧ cs9 ⊆ cs := by
+  have body := ob.function_inv verify_multi_stark_proof_lookup verify_multi_stark_proof_noControl
+  simp only [MultiStarkSource.Recursion.Entry.verify_multi_stark_proof] at body
+  -- 1. let (idx, len) = hint::<(Field, Field)>("stark.io.info", (0, 0));
+  obtain ⟨v1, m0a, bs1, c1a, c1b, d1h, mt1, d2, hc1⟩ := body.letValue_inv
+  obtain ⟨_, c1val, d1k, ht1, rfl⟩ := d1h.hint_inv
+  obtain ⟨_, a1k, rfl⟩ := d1k.tuple_inv
+  obtain ⟨_, _, _, _, _, rfl, d1k0, a1k1, rfl⟩ := a1k.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d1k0.literal_inv
+  obtain ⟨_, _, _, _, _, rfl, d1k1, a1k2, rfl⟩ := a1k1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d1k1.literal_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a1k2.nil_inv
+  obtain ⟨idx, len, hc1v⟩ := hint_pair_fields (w := MultiStarkSource.Recursion.source)
+    (by simpa [Generic.Ty.subst, Generic.Ty.toCore] using ht1)
+  rw [hc1v] at mt1
+  obtain ⟨vs1, hvs1, hlen1, ml1⟩ := matchPattern_tuple_inv mt1
+  rcases vs1 with _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen1
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hvs1
+  obtain ⟨rfl, rfl⟩ := hvs1
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml1
+  subst ml1
+  -- 2. let (sidx, slen) = hint::<(Field, Field)>("stark.io.info", (1, 0));
+  obtain ⟨v2, m0b, bs2, c2a, c2b, d2h, mt2, d3, hc2⟩ := d2.letValue_inv
+  obtain ⟨_, c2val, d2k, ht2, rfl⟩ := d2h.hint_inv
+  obtain ⟨_, a2k, rfl⟩ := d2k.tuple_inv
+  obtain ⟨_, _, _, _, _, rfl, d2k0, a2k1, rfl⟩ := a2k.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d2k0.literal_inv
+  obtain ⟨_, _, _, _, _, rfl, d2k1, a2k2, rfl⟩ := a2k1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d2k1.literal_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a2k2.nil_inv
+  obtain ⟨sidx, slen, hc2v⟩ := hint_pair_fields (w := MultiStarkSource.Recursion.source)
+    (by simpa [Generic.Ty.subst, Generic.Ty.toCore] using ht2)
+  rw [hc2v] at mt2
+  obtain ⟨vs2, hvs2, hlen2, ml2⟩ := matchPattern_tuple_inv mt2
+  rcases vs2 with _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen2
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hvs2
+  obtain ⟨rfl, rfl⟩ := hvs2
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml2
+  subst ml2
+  -- 3. let sbytes = StarkIO::read_byte_stream(1, sidx, slen);
+  obtain ⟨sbytes, m1, bs3, c3a, c3b, d3c, mt3, d4, hc3⟩ := d3.letValue_inv
+  obtain ⟨_, m1a, c3aa, cs1, a3c, evRbs1, hc3a⟩ := d3c.call_inv
+  obtain ⟨_, _, _, _, _, rfl, d3a0, a3a1, rfl⟩ := a3c.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d3a0.literal_inv
+  obtain ⟨_, _, _, _, _, rfl, d3a1, a3a2, rfl⟩ := a3a1.cons_inv
+  obtain ⟨l3a1, rfl, rfl⟩ := d3a1.var_inv; simp at l3a1; subst l3a1
+  obtain ⟨_, _, _, _, _, rfl, d3a2, a3a3, rfl⟩ := a3a2.cons_inv
+  obtain ⟨l3a2, rfl, rfl⟩ := d3a2.var_inv; simp at l3a2; subst l3a2
+  obtain ⟨rfl, rfl, rfl⟩ := a3a3.nil_inv
+  rw [instanceName_plain_some] at evRbs1
+  have hmt3 := matchPattern_bind_inv mt3; subst hmt3
+  -- 4. assert_eq!(Blake3::pack_digest(Blake3::hash(sbytes)), system_digest);
+  obtain ⟨_, m3, bs4, c4a, c4b, d4b, mt4, d5, hc4⟩ := d4.letValue_inv
+  obtain ⟨_, a4b, ap4⟩ := d4b.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, d4p, a4b1, hc4a⟩ := a4b.cons_inv
+  obtain ⟨_, m2, c4pa, cs3, a4p, evPack1, hc4p⟩ := d4p.call_inv
+  obtain ⟨dh1, _, _, _, _, rfl, d4h, a4p1, hc4pa⟩ := a4p.cons_inv
+  obtain ⟨_, m1b, c4ha, cs2, a4h, evHash1, hc4h⟩ := d4h.call_inv
+  obtain ⟨_, _, _, _, _, rfl, d4ha, a4h1, rfl⟩ := a4h.cons_inv
+  obtain ⟨l4ha, rfl, rfl⟩ := d4ha.var_inv; simp at l4ha; subst l4ha
+  obtain ⟨rfl, rfl, rfl⟩ := a4h1.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a4p1.nil_inv
+  obtain ⟨_, _, _, _, _, rfl, d4sd, a4b2, rfl⟩ := a4b1.cons_inv
+  obtain ⟨l4sd, rfl, rfl⟩ := d4sd.var_inv; simp at l4sd; subst l4sd
+  obtain ⟨rfl, rfl, rfl⟩ := a4b2.nil_inv
+  obtain ⟨hpd1, rfl⟩ := Builtin.assertEq_inv ap4
+  subst hpd1
+  rw [instanceName_plain_some] at evHash1 evPack1
+  have hmt4 := matchPattern_wildcard_inv mt4; subst hmt4
+  -- 5. let (sys, srest) = SystemDeserialize::read_system(sbytes);
+  obtain ⟨v5, m4, bs5, c5a, c5b, d5c, mt5, d6, hc5⟩ := d5.letValue_inv
+  obtain ⟨_, m3a, c5aa, cs4, a5c, evSys, hc5a⟩ := d5c.call_inv
+  obtain ⟨_, _, _, _, _, rfl, d5a0, a5a1, rfl⟩ := a5c.cons_inv
+  obtain ⟨l5a0, rfl, rfl⟩ := d5a0.var_inv; simp at l5a0; subst l5a0
+  obtain ⟨rfl, rfl, rfl⟩ := a5a1.nil_inv
+  rw [instanceName_plain_some] at evSys
+  obtain ⟨vs5, hv5, hlen5, ml5⟩ := matchPattern_tuple_inv mt5
+  rcases vs5 with _ | ⟨sysV, _ | ⟨srest, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen5
+  subst hv5
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml5
+  subst ml5
+  -- 6. let Lists::Node::Nil = (*(srest));
+  obtain ⟨v6, m4a, bs6, c6a, c6b, d6l, mt6, d7, hc6⟩ := d6.letValue_inv
+  obtain ⟨_, d6v, hldS⟩ := d6l.load_inv
+  obtain ⟨l6v, rfl, rfl⟩ := d6v.var_inv; simp at l6v; subst l6v
+  obtain ⟨vs6, hv6, hlen6, ml6⟩ := matchPattern_construct_inv mt6
+  rcases vs6 with _ | ⟨_, _⟩ <;> simp at hlen6
+  rw [constructorName_named, MultiStarkSource.Aggregate.Leaf.node_instance] at hv6
+  subst hv6
+  simp [matchListWith, pure, Except.pure] at ml6
+  subst ml6
+  -- 7. let (cidx, clen) = hint::<(Field, Field)>("stark.io.info", (2, 0));
+  obtain ⟨v7, m4b, bs7, c7a, c7b, d7h, mt7, d8, hc7⟩ := d7.letValue_inv
+  obtain ⟨_, c7val, d7k, ht7, rfl⟩ := d7h.hint_inv
+  obtain ⟨_, a7k, rfl⟩ := d7k.tuple_inv
+  obtain ⟨_, _, _, _, _, rfl, d7k0, a7k1, rfl⟩ := a7k.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d7k0.literal_inv
+  obtain ⟨_, _, _, _, _, rfl, d7k1, a7k2, rfl⟩ := a7k1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d7k1.literal_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a7k2.nil_inv
+  obtain ⟨cidx, clen, hc7v⟩ := hint_pair_fields (w := MultiStarkSource.Recursion.source)
+    (by simpa [Generic.Ty.subst, Generic.Ty.toCore] using ht7)
+  rw [hc7v] at mt7
+  obtain ⟨vs7, hvs7, hlen7, ml7⟩ := matchPattern_tuple_inv mt7
+  rcases vs7 with _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen7
+  simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hvs7
+  obtain ⟨rfl, rfl⟩ := hvs7
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml7
+  subst ml7
+  -- 8. let cbytes = StarkIO::read_byte_stream(2, cidx, clen);
+  obtain ⟨cbytes, m5, bs8, c8a, c8b, d8c, mt8, d9, hc8⟩ := d8.letValue_inv
+  obtain ⟨_, m5a, c8aa, cs5, a8c, evRbs2, hc8a⟩ := d8c.call_inv
+  obtain ⟨_, _, _, _, _, rfl, d8a0, a8a1, rfl⟩ := a8c.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d8a0.literal_inv
+  obtain ⟨_, _, _, _, _, rfl, d8a1, a8a2, rfl⟩ := a8a1.cons_inv
+  obtain ⟨l8a1, rfl, rfl⟩ := d8a1.var_inv; simp at l8a1; subst l8a1
+  obtain ⟨_, _, _, _, _, rfl, d8a2, a8a3, rfl⟩ := a8a2.cons_inv
+  obtain ⟨l8a2, rfl, rfl⟩ := d8a2.var_inv; simp at l8a2; subst l8a2
+  obtain ⟨rfl, rfl, rfl⟩ := a8a3.nil_inv
+  rw [instanceName_plain_some] at evRbs2
+  have hmt8 := matchPattern_bind_inv mt8; subst hmt8
+  -- 9. assert_eq!(Blake3::pack_digest(Blake3::hash(cbytes)), claims_digest);
+  obtain ⟨_, m7, bs9, c9a, c9b, d9b, mt9, d10, hc9⟩ := d9.letValue_inv
+  obtain ⟨_, a9b, ap9⟩ := d9b.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, d9p, a9b1, hc9a⟩ := a9b.cons_inv
+  obtain ⟨_, m6, c9pa, cs7, a9p, evPack2, hc9p⟩ := d9p.call_inv
+  obtain ⟨dh2, _, _, _, _, rfl, d9h, a9p1, hc9pa⟩ := a9p.cons_inv
+  obtain ⟨_, m5b, c9ha, cs6, a9h, evHash2, hc9h⟩ := d9h.call_inv
+  obtain ⟨_, _, _, _, _, rfl, d9ha, a9h1, rfl⟩ := a9h.cons_inv
+  obtain ⟨l9ha, rfl, rfl⟩ := d9ha.var_inv; simp at l9ha; subst l9ha
+  obtain ⟨rfl, rfl, rfl⟩ := a9h1.nil_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a9p1.nil_inv
+  obtain ⟨_, _, _, _, _, rfl, d9cd, a9b2, rfl⟩ := a9b1.cons_inv
+  obtain ⟨l9cd, rfl, rfl⟩ := d9cd.var_inv; simp at l9cd; subst l9cd
+  obtain ⟨rfl, rfl, rfl⟩ := a9b2.nil_inv
+  obtain ⟨hpd2, rfl⟩ := Builtin.assertEq_inv ap9
+  subst hpd2
+  rw [instanceName_plain_some] at evHash2 evPack2
+  have hmt9 := matchPattern_wildcard_inv mt9; subst hmt9
+  -- 10. let (claims, crest) = StarkVerifier::read_claims(cbytes);
+  obtain ⟨v10, m8, bs10, c10a, c10b, d10c, mt10, d11, hc10⟩ := d10.letValue_inv
+  obtain ⟨_, m7a, c10aa, cs8, a10c, evCl, hc10a⟩ := d10c.call_inv
+  obtain ⟨_, _, _, _, _, rfl, d10a0, a10a1, rfl⟩ := a10c.cons_inv
+  obtain ⟨l10a0, rfl, rfl⟩ := d10a0.var_inv; simp at l10a0; subst l10a0
+  obtain ⟨rfl, rfl, rfl⟩ := a10a1.nil_inv
+  rw [instanceName_plain_some] at evCl
+  obtain ⟨vs10, hv10, hlen10, ml10⟩ := matchPattern_tuple_inv mt10
+  rcases vs10 with _ | ⟨claimsV, _ | ⟨crest, _ | ⟨_, _⟩⟩⟩ <;> simp at hlen10
+  subst hv10
+  simp [matchListWith, matchPattern_bind, bind, Except.bind, pure, Except.pure] at ml10
+  subst ml10
+  -- 11. let Lists::Node::Nil = (*(crest));
+  obtain ⟨v11, m8a, bs11, c11a, c11b, d11l, mt11, d12, hc11⟩ := d11.letValue_inv
+  obtain ⟨_, d11v, hldC⟩ := d11l.load_inv
+  obtain ⟨l11v, rfl, rfl⟩ := d11v.var_inv; simp at l11v; subst l11v
+  obtain ⟨vs11, hv11, hlen11, ml11⟩ := matchPattern_construct_inv mt11
+  rcases vs11 with _ | ⟨_, _⟩ <;> simp at hlen11
+  rw [constructorName_named, MultiStarkSource.Aggregate.Leaf.node_instance] at hv11
+  subst hv11
+  simp [matchListWith, pure, Except.pure] at ml11
+  subst ml11
+  -- 12. assert_eq!(StarkVerifier::verify_batch_at(sys, idx, len, claims), 1); ()
+  obtain ⟨_, m9, bs12, c12a, c12b, d12b, mt12, d13, hc12⟩ := d12.letValue_inv
+  obtain ⟨_, a12b, ap12⟩ := d12b.builtin_inv
+  obtain ⟨_, _, _, _, _, rfl, d12v, a12b1, hc12a⟩ := a12b.cons_inv
+  obtain ⟨_, m8b, c12va, cs9, a12v, evBat, hc12v⟩ := d12v.call_inv
+  obtain ⟨_, _, _, _, _, rfl, d12v0, a12v1, rfl⟩ := a12v.cons_inv
+  obtain ⟨l12v0, rfl, rfl⟩ := d12v0.var_inv; simp at l12v0; subst l12v0
+  obtain ⟨_, _, _, _, _, rfl, d12v1, a12v2, rfl⟩ := a12v1.cons_inv
+  obtain ⟨l12v1, rfl, rfl⟩ := d12v1.var_inv; simp at l12v1; subst l12v1
+  obtain ⟨_, _, _, _, _, rfl, d12v2, a12v3, rfl⟩ := a12v2.cons_inv
+  obtain ⟨l12v2, rfl, rfl⟩ := d12v2.var_inv; simp at l12v2; subst l12v2
+  obtain ⟨_, _, _, _, _, rfl, d12v3, a12v4, rfl⟩ := a12v3.cons_inv
+  obtain ⟨l12v3, rfl, rfl⟩ := d12v3.var_inv; simp at l12v3; subst l12v3
+  obtain ⟨rfl, rfl, rfl⟩ := a12v4.nil_inv
+  obtain ⟨_, _, _, _, _, rfl, d12lit, a12b2, rfl⟩ := a12b1.cons_inv
+  obtain ⟨rfl, rfl, rfl⟩ := d12lit.literal_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a12b2.nil_inv
+  obtain ⟨hbat1, rfl⟩ := Builtin.assertEq_inv ap12
+  subst hbat1
+  rw [instanceName_plain_some] at evBat
+  have hmt12 := matchPattern_wildcard_inv mt12; subst hmt12
+  -- 13. final `()`
+  obtain ⟨_, a13, rfl⟩ := d13.tuple_inv
+  obtain ⟨rfl, rfl, rfl⟩ := a13.nil_inv
+  -- Transfer every sub-call to `MultiStarkSource.Aggregate.W`!
+  have tRbs1 := rec_to_aggr_obs evRbs1 isRec_read_byte_stream
+  have tHash1 := rec_to_aggr_obs evHash1 isRec_blake3_hash
+  have tPack1 := rec_to_aggr_obs evPack1 isRec_blake3_pack
+  have tSys := rec_to_aggr_obs evSys isRec_read_system
+  have tRbs2 := rec_to_aggr_obs evRbs2 isRec_read_byte_stream
+  have tHash2 := rec_to_aggr_obs evHash2 isRec_blake3_hash
+  have tPack2 := rec_to_aggr_obs evPack2 isRec_blake3_pack
+  have tCl := rec_to_aggr_obs evCl isRec_read_claims
+  have tBat := rec_to_aggr_obs evBat isRec_verify_batch_at
+  refine ⟨rfl, idx, len, sidx, slen, cidx, clen, sbytes, dh1, sysV, srest, cbytes, dh2,
+    claimsV, crest, _, _, _, _, _, _, _, _, cs1, cs2, cs3, cs4, cs5, cs6, cs7, cs8, cs9,
+    tRbs1, tHash1, tPack1, tSys, hldS, tRbs2, tHash2, tPack2, tCl, hldC, tBat,
+    ?_, ?_, ?_, ?_⟩
+  · intro c hc; rw [hc1, hc2, hc3, hc3a]; simp [hc]
+  · intro c hc; rw [hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc8a]; simp [hc]
+  · intro c hc; rw [hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc10a]; simp [hc]
+  · intro c hc; rw [hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9, hc10, hc11, hc12, hc12a, hc12v]
+    simp [hc]
 
 /-! ## Core refinement of `MultiStark::verify_multi_stark_proof` -/
 
