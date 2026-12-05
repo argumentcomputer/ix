@@ -87,17 +87,20 @@ def mulOne (x y : Integer) (hx : 0 < x.mag.limbs.size) (hy : 0 < y.mag.limbs.siz
 
 /-- **Addition** (the one-limb fast path, else `addGen`). -/
 def add (x y : Integer) : Integer :=
-  if h : x.mag.limbs.size = 1 ∧ y.mag.limbs.size = 1 then addOne x y false (by omega) (by omega)
+  if hx : x.mag.limbs.size = 1 then
+    if hy : y.mag.limbs.size = 1 then addOne x y false (by omega) (by omega) else addGen x y
   else addGen x y
 
 /-- **Subtraction** (the one-limb fast path, else `subGen`). -/
 def sub (x y : Integer) : Integer :=
-  if h : x.mag.limbs.size = 1 ∧ y.mag.limbs.size = 1 then addOne x y true (by omega) (by omega)
+  if hx : x.mag.limbs.size = 1 then
+    if hy : y.mag.limbs.size = 1 then addOne x y true (by omega) (by omega) else subGen x y
   else subGen x y
 
 /-- **Multiplication** (the one-limb fast path, else `mulGen`). -/
 def mul (x y : Integer) : Integer :=
-  if h : x.mag.limbs.size = 1 ∧ y.mag.limbs.size = 1 then mulOne x y (by omega) (by omega)
+  if hx : x.mag.limbs.size = 1 then
+    if hy : y.mag.limbs.size = 1 then mulOne x y (by omega) (by omega) else mulGen x y
   else mulGen x y
 
 /-- **Comparison.** -/

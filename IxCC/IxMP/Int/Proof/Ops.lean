@@ -283,24 +283,33 @@ theorem toInt_mulOne (x y : Integer) (hx : 0 < x.mag.limbs.size) (hy : 0 < y.mag
 theorem toInt_add (x y : Integer) : (add x y).toInt = x.toInt + y.toInt := by
   unfold add
   split
-  · rename_i h
-    rw [toInt_addOne x y false _ _ h.1 h.2, flipIf_false]
+  · rename_i hx
+    split
+    · rename_i hy
+      rw [toInt_addOne x y false _ _ hx hy, flipIf_false]
+    · exact toInt_addGen x y
   · exact toInt_addGen x y
 
 /-- **Subtraction** is `Int.sub`. -/
 theorem toInt_sub (x y : Integer) : (sub x y).toInt = x.toInt - y.toInt := by
   unfold sub
   split
-  · rename_i h
-    rw [toInt_addOne x y true _ _ h.1 h.2, flipIf_true, Int.sub_eq_add_neg]
+  · rename_i hx
+    split
+    · rename_i hy
+      rw [toInt_addOne x y true _ _ hx hy, flipIf_true, Int.sub_eq_add_neg]
+    · exact toInt_subGen x y
   · exact toInt_subGen x y
 
 /-- **Multiplication** is `Int.mul`. -/
 theorem toInt_mul (x y : Integer) : (mul x y).toInt = x.toInt * y.toInt := by
   unfold mul
   split
-  · rename_i h
-    exact toInt_mulOne x y _ _ h.1 h.2
+  · rename_i hx
+    split
+    · rename_i hy
+      exact toInt_mulOne x y _ _ hx hy
+    · exact toInt_mulGen x y
   · exact toInt_mulGen x y
 
 /-- **Comparison** is Lean's `compare` on `Int`. -/

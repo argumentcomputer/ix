@@ -835,18 +835,18 @@ theorem mulTW_post (t2 t3 : Nat) : ∀ (K : Nat) (w : Array UInt64) (d a b n m s
     obtain ⟨hm0, hd, ha, hb, hs, hda, hdb⟩ := hp0
     rw [mulTW]
     by_cases c1 : n < m ∨ m < 2 ∨ m < t2
-    · rw [ite_eq_left c1]
+    · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
       exact mulBaseW_post w d a b n m s hp
-    rw [ite_eq_right c1]
+    rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     have hnm : m ≤ n := by omega
     have hm2 : 2 ≤ m := by omega
     by_cases cT : t3 ≤ m ∧ 2 * ((n + 2) / 3) < m ∧ s + 13 * ((n + 2) / 3) + 13 ≤ w.size
-    · rw [ite_eq_left cT]
+    · rw [ite_eq_left (by simp only [Bool.and_eq_true, decide_eq_true_eq]; omega)]
       dsimp only
       obtain ⟨_, ck, cs⟩ := cT
       exact toomNode_post t2 t3 w d a b n m s ((n + 2) / 3)
         (fun w' d' a' b' n' m' s' hlt hp' => ih w' d' a' b' n' m' s' (by omega) hp') hp hnm rfl ck cs
-    rw [ite_eq_right cT]
+    rw [ite_eq_right (by simp only [Bool.and_eq_true, decide_eq_true_eq]; omega)]
     by_cases c2 : (n + 1) / 2 < m
     · rw [ite_eq_left c2]
       by_cases c3 : s + 4 * ((n + 1) / 2) + 1 ≤ w.size

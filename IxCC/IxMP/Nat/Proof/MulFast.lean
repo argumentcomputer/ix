@@ -162,9 +162,9 @@ theorem natOfLimbs_mulFastLimbs3 (top thr t3 : Nat) (a b : Array UInt64) :
     natOfLimbs (mulFastLimbs3 top thr t3 a b).toList = natOfLimbs a.toList * natOfLimbs b.toList := by
   unfold mulFastLimbs3
   by_cases hs : b.size < top ∨ b.size < 2
-  · rw [ite_eq_left hs]
+  · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     exact natOfLimbs_mulLimbs a b
-  · rw [ite_eq_right hs]
+  · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     dsimp only
     by_cases ht : b.size < t3
     · rw [ite_eq_left ht]
@@ -213,9 +213,9 @@ theorem natOfLimbs_sqrFastLimbs (top thr : Nat) (a : Array UInt64) :
     natOfLimbs (sqrFastLimbs top thr a).toList = natOfLimbs a.toList * natOfLimbs a.toList := by
   unfold sqrFastLimbs
   by_cases hs : a.size < top ∨ a.size < 2
-  · rw [ite_eq_left hs]
+  · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     exact natOfLimbs_mulLimbs a a
-  · rw [ite_eq_right hs]
+  · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     have hws := size_workBuffer a a
     obtain ⟨hA, _⟩ := workBuffer_operands a a
     have e1 : a.size + a.size = 2 * a.size := by omega

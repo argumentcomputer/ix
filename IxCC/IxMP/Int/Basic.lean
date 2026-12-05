@@ -35,9 +35,12 @@ structure Integer where
 
 namespace Integer
 
+/-- The integer with sign `neg` and absolute value `m`. -/
+def signed (neg : Bool) (m : Nat) : Int := if neg then -(m : Int) else (m : Int)
+
 /-- **The value** of an `Integer`. -/
 def toInt (x : Integer) : Int :=
-  if x.isNeg then -((x.mag.toNat : Nat) : Int) else ((x.mag.toNat : Nat) : Int)
+  signed x.isNeg x.mag.toNat
 
 /-- **The integer with sign `neg` and magnitude `mag`**, normalized (a zero magnitude gives the
 non-negative zero). -/
