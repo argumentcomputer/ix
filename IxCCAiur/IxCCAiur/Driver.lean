@@ -2859,11 +2859,11 @@ def AutoGroupPolicy.limits (maxMembers : Nat) : AutoGroupPolicy → AutoGroupLim
       separateZeroLookups := true
       maxGroupNodes := 24000, maxGroupZeros := 24000, maxGroupLookups := 512 }
   | .balanced =>
-    { smallCap := max maxMembers 32, mediumCap := max (maxMembers / 2) 16, wideCap := 10
-      spanPct := 200, spanPad := 32, w1Pct := 150, w1Pad := 24, maxGroupEstW1 := 768
+    { smallCap := max maxMembers 48, mediumCap := max (maxMembers / 2) 20, wideCap := 12
+      spanPct := 250, spanPad := 40, w1Pct := 165, w1Pad := 24, maxGroupEstW1 := 768
       lkMul := 4, lkPad := 16
       separateZeroLookups := true
-      maxGroupNodes := 24000, maxGroupZeros := 24000, maxGroupLookups := 512 }
+      maxGroupNodes := 28000, maxGroupZeros := 28000, maxGroupLookups := 640 }
   | .shrink =>
     { smallCap := max maxMembers 96, mediumCap := max maxMembers 48, wideCap := 24
       spanPct := 400, spanPad := 64, w1Pct := 200, w1Pad := 32, maxGroupEstW1 := 800
@@ -2898,16 +2898,19 @@ def isProgRuntimeHelper (nm : String) : Bool :=
     !nm.startsWith "Prog::_aggregation_"
 
 /-- Static hot-chip classifier operating purely on the compiled `Aiur.Circuit.System` call graph
-(zero runtime profile required). Marks chips likely to execute many rows so width-expanding
-cold groups never inflate narrow high-row circuits:
-1. Every chip in a recursive call cycle (loop SCC: `u` reaches `u` in `≥ 1` call step).
+(zero runtime profile required). Marks narrow high-row inner loops and shared utilities so
+width-expanding cold groups never inflate hot circuits, while excluding outer list-walking
+drivers whose transitive call graph is large:
+1. Inner recursive loops: chips in a recursive call cycle (`u` reaches `u` in `≥ 1` step)
+   with narrow width (`numVars ≤ maxHotCols`, default `96`) and small transitive callee
+   closure (`≤ maxLoopReach`, default `16`).
 2. Every `Prog::*` runtime/arithmetic utility chip (`isProgRuntimeHelper`).
-3. Every chip with static caller fan-in `≥ hotInDegree` (default `6`, catching shared parsers
-   and helpers called across many functions).
-4. Any narrow chip (`numVars ≤ narrowCalleeCols`) directly called by a recursive-SCC chip, and
-   any `Prog::j<fid>_*` join point whose parent `Prog::f<fid>` is statically hot. -/
+3. Narrow high-fan-in utilities (`inDegree ≥ hotInDegree`, default `8`, and `numVars ≤ maxHotCols`).
+4. Any narrow chip (`numVars ≤ narrowCalleeCols`, default `64`) directly called by an inner
+   loop, and any `Prog::j<fid>_*` join point whose parent `Prog::f<fid>` is statically hot. -/
 def staticHotChipsOf {FieldTy : Type} (chips : List (Aiur.Circuit.Chip FieldTy))
-    (hotInDegree : Nat := 6) (narrowCalleeCols : Nat := 64) : Std.HashSet String := Id.run do
+    (hotInDegree : Nat := 8) (narrowCalleeCols : Nat := 64)
+    (maxLoopReach : Nat := 16) (maxHotCols : Nat := 96) : Std.HashSet String := Id.run do
   let mut adj : Std.HashMap String (List String) := {}
   let mut chipCols : Std.HashMap String Nat := {}
   let mut inDeg : Std.HashMap String Nat := {}
@@ -2918,37 +2921,39 @@ def staticHotChipsOf {FieldTy : Type} (chips : List (Aiur.Circuit.Chip FieldTy))
     for dst in callees do
       if dst != c.name then
         inDeg := inDeg.insert dst (inDeg.getD dst 0 + 1)
-  let mut recursive : Std.HashSet String := {}
+  let mut innerLoops : Std.HashSet String := {}
   for c in chips do
-    let start := c.name
-    let mut visited : Std.HashSet String := {}
-    let mut stack : List String := []
-    let mut isRec := false
-    for w in adj.getD start [] do
-      if w == start then
-        isRec := true
-      else if adj.contains w && !visited.contains w then
-        visited := visited.insert w
-        stack := w :: stack
-    for _ in [0:chips.length] do
-      if isRec then break
-      match stack with
-      | [] => break
-      | v :: rest =>
-        stack := rest
-        for w in adj.getD v [] do
-          if w == start then
-            isRec := true
-          else if adj.contains w && !visited.contains w then
-            visited := visited.insert w
-            stack := w :: stack
-    if isRec then
-      recursive := recursive.insert start
-  let mut hot : Std.HashSet String := recursive
+    if c.numVars ≤ maxHotCols then
+      let start := c.name
+      let mut visited : Std.HashSet String := {}
+      let mut stack : List String := []
+      let mut isRec := false
+      for w in adj.getD start [] do
+        if w == start then
+          isRec := true
+        else if adj.contains w && !visited.contains w then
+          visited := visited.insert w
+          stack := w :: stack
+      for _ in [0:chips.length] do
+        if visited.size > maxLoopReach then break
+        match stack with
+        | [] => break
+        | v :: rest =>
+          stack := rest
+          for w in adj.getD v [] do
+            if w == start then
+              isRec := true
+            else if adj.contains w && !visited.contains w then
+              visited := visited.insert w
+              stack := w :: stack
+      if isRec && visited.size ≤ maxLoopReach then
+        innerLoops := innerLoops.insert start
+  let mut hot : Std.HashSet String := innerLoops
   for c in chips do
-    if isProgRuntimeHelper c.name || inDeg.getD c.name 0 ≥ hotInDegree then
+    if isProgRuntimeHelper c.name ||
+        (inDeg.getD c.name 0 ≥ hotInDegree && c.numVars ≤ maxHotCols) then
       hot := hot.insert c.name
-  for r in recursive do
+  for r in innerLoops do
     for dst in adj.getD r [] do
       if chipCols.getD dst (narrowCalleeCols + 1) ≤ narrowCalleeCols then
         hot := hot.insert dst
@@ -3218,12 +3223,14 @@ def autoGroupStatsLine (entries : List String) (chips : List (String × Nat × N
     , mkChip "Prog::f2" 30 []
     , mkChip "Prog::j2_0" 28 []
     , mkChip "Prog::check_u56" 9 []
+    , mkChip "Prog::f50" 120 ["Prog::f50", "Prog::f99"]
     , mkChip "Prog::f99" 200 [] ]
   let hot := staticHotChipsOf sysChips
   hot.contains "Prog::f1" &&
     hot.contains "Prog::f2" &&
     hot.contains "Prog::j2_0" &&
     hot.contains "Prog::check_u56" &&
+    !hot.contains "Prog::f50" &&
     !hot.contains "Prog::f99"
 
 #guard
