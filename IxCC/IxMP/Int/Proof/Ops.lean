@@ -170,8 +170,9 @@ theorem toInt_mulGen (x y : Integer) : (mulGen x y).toInt = x.toInt * y.toInt :=
 
 /-! ## The one-limb fast path -/
 
-/-- A one-limb natural is its limb. -/
-theorem _root_.IxMP.Natural.toNat_of_size_one (m : Natural) (h1 : m.limbs.size = 1)
+/-- A one-limb natural is its limb, as an indexed read (lane M's `Natural.toNat_of_size_one` states it
+with `limbAt`). -/
+theorem natural_toNat_of_size_one (m : Natural) (h1 : m.limbs.size = 1)
     (h0 : 0 < m.limbs.size) : m.toNat = (m.limbs[0]'h0).toNat := by
   unfold Natural.toNat
   rw [natOfLimbs_toList, h1, natOfWindow_succ, natOfWindow_zero, limbAt_of_lt h0]
@@ -221,8 +222,8 @@ theorem signed_bne (s f : Bool) (m : Nat) : signed (s != f) m = flipIf f (signed
 theorem toInt_addOne (x y : Integer) (flip : Bool) (hx : 0 < x.mag.limbs.size)
     (hy : 0 < y.mag.limbs.size) (h1 : x.mag.limbs.size = 1) (h2 : y.mag.limbs.size = 1) :
     (addOne x y flip hx hy).toInt = x.toInt + flipIf flip y.toInt := by
-  have hA := Natural.toNat_of_size_one x.mag h1 hx
-  have hB := Natural.toNat_of_size_one y.mag h2 hy
+  have hA := natural_toNat_of_size_one x.mag h1 hx
+  have hB := natural_toNat_of_size_one y.mag h2 hy
   rw [toInt_def x, toInt_def y, ← signed_bne, hA, hB]
   unfold addOne
   generalize x.mag.limbs[0]'hx = a
@@ -271,8 +272,8 @@ theorem toInt_addOne (x y : Integer) (flip : Bool) (hx : 0 < x.mag.limbs.size)
 theorem toInt_mulOne (x y : Integer) (hx : 0 < x.mag.limbs.size) (hy : 0 < y.mag.limbs.size)
     (h1 : x.mag.limbs.size = 1) (h2 : y.mag.limbs.size = 1) :
     (mulOne x y hx hy).toInt = x.toInt * y.toInt := by
-  have hA := Natural.toNat_of_size_one x.mag h1 hx
-  have hB := Natural.toNat_of_size_one y.mag h2 hy
+  have hA := natural_toNat_of_size_one x.mag h1 hx
+  have hB := natural_toNat_of_size_one y.mag h2 hy
   have hm : (mulOne x y hx hy).toInt = (mulGen x y).toInt := by
     unfold mulOne mulGen
     dsimp only
