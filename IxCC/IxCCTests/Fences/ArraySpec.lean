@@ -141,8 +141,8 @@ theorem wordB_array {p : Program} {env κ lpsOf} {Sl : List CId} {c : CId} (hc :
 
 end IxCCTests.Fences.ArrayEntryGates
 
-/-- info: 'IxCCTests.Fences.ArrayEntryGates.shape_entryOk_array' depends on axioms: [propext] -/
+/-- info: 'IxCCTests.Fences.ArrayEntryGates.shape_entryOk_array' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Fences.ArrayEntryGates.shape_entryOk_array
 
-/-- info: 'IxCCTests.Fences.ArrayEntryGates.wordB_array' depends on axioms: [propext] -/
+/-- info: 'IxCCTests.Fences.ArrayEntryGates.wordB_array' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCCTests.Fences.ArrayEntryGates.wordB_array
