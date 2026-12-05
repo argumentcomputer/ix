@@ -460,7 +460,7 @@ def gapLimbsExact : List Nat → Nat → List Nat
   | [], _ => []
   | width :: widths, n => (n % 2 ^ width) :: gapLimbsExact widths (n / 2 ^ width)
 
-theorem gapLimbs_length (limbs : List Nat) (n : Nat) :
+theorem gapLimbsExact_length (limbs : List Nat) (n : Nat) :
     (gapLimbsExact limbs n).length = limbs.length := by
   induction limbs generalizing n with
   | nil => rfl
@@ -468,7 +468,7 @@ theorem gapLimbs_length (limbs : List Nat) (n : Nat) :
 
 theorem gapLimbs_lt (limbs : List Nat) (n : Nat) :
     ∀ (k : Nat) (hk : k < limbs.length),
-      (gapLimbsExact limbs n)[k]'(by rw [gapLimbs_length]; exact hk) < 2 ^ limbs[k] := by
+      (gapLimbsExact limbs n)[k]'(by rw [gapLimbsExact_length]; exact hk) < 2 ^ limbs[k] := by
   induction limbs generalizing n with
   | nil => intro k hk; cases hk
   | cons w ws ih =>
@@ -484,7 +484,7 @@ theorem gapLimbs_lt (limbs : List Nat) (n : Nat) :
 theorem gapExpr_denote_limbs :
     ∀ (limbs : List Nat) (col n : Nat), n < 2 ^ limbs.sum → ∀ (b : Var → F),
       (∀ (k : Nat) (hk : k < limbs.length),
-        b (col + k) = (((gapLimbsExact limbs n)[k]'(by rw [gapLimbs_length]; exact hk) : Nat) : F)) →
+        b (col + k) = (((gapLimbsExact limbs n)[k]'(by rw [gapLimbsExact_length]; exact hk) : Nat) : F)) →
       (gapExpr limbs col).denote b = (n : F)
   | [], _, n, hn, _, _ => by
       simp only [List.sum_nil, Nat.pow_zero] at hn
@@ -633,7 +633,7 @@ private theorem slotHere_length (limbs : List Nat) (maxIntra : Nat) (a : Var →
       split <;> rfl
   | gap =>
       simp only [slotHere, SlotKind.width]
-      split <;> simp [gapLimbs_length]
+      split <;> simp [gapLimbsExact_length]
 
 /-- Build per-slot witness values for `pairs`, given a child depth for every enabled slot. -/
 private def slotValues (limbs : List Nat) (maxIntra : Nat) (a : Var → F) :
@@ -975,7 +975,7 @@ private theorem rangeSends_derivations {cfg : Config} {source : System F} {rom :
             suffices ∀ (ws : List Nat) (c0 : Nat) (m : Nat),
                 (∀ w ∈ ws, w ∈ cfg.limbs) →
                 (∀ (k : Nat) (hk : k < ws.length),
-                  b (c0 + k) = (((gapLimbsExact ws m)[k]'(by rw [gapLimbs_length]; exact hk) : Nat) : F)) →
+                  b (c0 + k) = (((gapLimbsExact ws m)[k]'(by rw [gapLimbsExact_length]; exact hk) : Nat) : F)) →
                 ∃ rd : Derivations (system cfg source) rom
                     ((limbChecks ws c0 send.enable).filterMap (enabled b)),
                   rd.rows.length = 0 ∧ rd.height = 0 by
