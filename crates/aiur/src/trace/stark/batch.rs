@@ -246,6 +246,13 @@ impl VerifyingKey {
       stark_key::security::ShapeLimits::BINARY,
     )
   }
+  #[cfg(test)]
+  pub(super) fn from_bytes_below_floor_with_shape(
+    bytes: &[u8],
+    bounds: stark_key::security::ShapeLimits,
+  ) -> Result<Self, String> {
+    Self::decode_with_bounds(bytes, None, bounds)
+  }
   fn decode_with_bounds(
     bytes: &[u8],
     floor: Option<stark_key::security::ShapeLimits>,

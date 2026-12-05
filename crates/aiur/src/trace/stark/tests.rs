@@ -2437,29 +2437,45 @@ fn fri_aware_policy_roundtrips_through_verification_planning_and_compact_fri_bac
     max_log_final_poly_len: 8,
   };
   let compact_fri = FriParameters { max_log_arity: 3, ..params.fri() };
-  let compact_verifier = Backend::for_batch_verification_with_fri_and_policy(
-    &plan,
-    params.commitment(),
-    compact_fri,
-    wide,
-    LookupGroupPolicy::FriAware,
+  // No proved preset combines this blowup and folding arity. The public
+  // constructors and exporters must refuse it even when no shape is supplied.
+  let commitment = params.commitment();
+  let policy = LookupGroupPolicy::FriAware;
+  assert!(
+    Backend::for_batch_verification_with_fri_and_policy(
+      &plan, commitment, compact_fri, wide, policy,
+    )
+    .is_err()
+  );
+  assert!(
+    Backend::for_batch_on_device_with_fri_and_policy(
+      &plan, commitment, compact_fri, wide, None, policy,
+    )
+    .is_err()
+  );
+  for shape in [Some(wide), None] {
+    assert!(fri_verifier.to_prover_on_device_with_fri(compact_fri, shape, None).is_err());
+  }
+  assert!(fri_verifier.verifying_key_bytes_with_fri(compact_fri, wide).is_err());
+
+  // Use the underlying constructors here to keep comparing the circuits,
+  // the encoded key, and the proof at the original 8-ary test parameters.
+  let compact_verifier = Backend::assemble_with_fri(
+    &plan, commitment, compact_fri, true, RomLayout::Vectorized, None, false,
+    None, true, policy,
   )
   .unwrap();
-  let compact_device = Backend::for_batch_on_device_with_fri_and_policy(
-    &plan,
-    params.commitment(),
-    compact_fri,
-    wide,
-    None,
-    LookupGroupPolicy::FriAware,
+  let compact_device = Backend::build_with_fri(
+    &plan, commitment, compact_fri, true, RomLayout::Vectorized, None, None,
+    policy,
   )
   .unwrap();
-  let compact_derived = fri_verifier
-    .to_prover_on_device_with_fri(compact_fri, Some(wide), None)
-    .unwrap();
+  let compact_derived = fri_verifier.derive_prover_on_device(compact_fri, None).unwrap();
   let compact_vk_bytes = compact_verifier.verifying_key_bytes().unwrap();
   assert_eq!(
-    fri_verifier.verifying_key_bytes_with_fri(compact_fri, wide).unwrap(),
+    stark_key::try_to_bytes_named(
+      fri_verifier.system(), commitment, compact_fri, Some(&fri_verifier.names),
+    ).unwrap(),
     compact_vk_bytes
   );
   assert_eq!(compact_device.verifying_key_bytes().unwrap(), compact_vk_bytes);
@@ -2470,8 +2486,9 @@ fn fri_aware_policy_roundtrips_through_verification_planning_and_compact_fri_bac
     .prove_batch("root", &[3], &[9], compact_witness, 4, Retention::Retain)
     .unwrap();
   compact_verifier.verify_batch("root", &[3], &[9], &compact_proof).unwrap();
+  assert!(VerifyingKey::from_bytes_with_shape(&compact_vk_bytes, wide).is_err());
   let compact_vk =
-    VerifyingKey::from_bytes_with_shape(&compact_vk_bytes, wide).unwrap();
+    VerifyingKey::from_bytes_below_floor_with_shape(&compact_vk_bytes, wide).unwrap();
   let compact_claim = compact_verifier.claim("root", &[3], &[9]).unwrap();
   compact_vk.verify(&[compact_claim], &compact_proof).unwrap();
 }

@@ -803,28 +803,39 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     &self,
     device: Option<i32>,
   ) -> Result<Self, String> {
-    self.to_prover_on_device_with_fri(self.fri_parameters, None, device)
+    self.derive_prover_on_device(self.fri_parameters, device)
   }
 
   /// Like [`Self::to_prover_on_device`], overriding only the FRI parameters
   /// while preserving `self.parameters.commitment()` (`log_blowup` and
   /// `cap_height`), compiled circuits, retuned lookup grouping
   /// (`self.lookup_group_policy()`), `vk_digest`, and preprocessed table
-  /// commitments. When `shape` is `Some(_)`, enforces
-  /// [`stark_key::security::check_with_shape`].
+  /// commitments. Overrides must match a proved preset. A supplied shape limit
+  /// also bounds the folding arity and final polynomial.
   pub fn to_prover_on_device_with_fri(
     &self,
     fri: FriParameters,
     shape: Option<stark_key::security::ShapeLimits>,
     device: Option<i32>,
   ) -> Result<Self, String> {
+    let commitment = self.parameters.commitment();
+    if let Some(shape) = shape {
+      stark_key::security::check_with_shape(&commitment, &fri, shape)?;
+    } else {
+      stark_key::security::check_proved_preset(&commitment, &fri)?;
+    }
+    self.derive_prover_on_device(fri, device)
+  }
+
+  fn derive_prover_on_device(
+    &self,
+    fri: FriParameters,
+    device: Option<i32>,
+  ) -> Result<Self, String> {
     use multi_stark::{config::ProofConfig, system::Circuit, traits::Pcs};
 
     self.require_committed()?;
     let commitment = self.parameters.commitment();
-    if let Some(shape) = shape {
-      stark_key::security::check_with_shape(&commitment, &fri, shape)?;
-    }
     if device.is_some_and(|d| d < 0) {
       return Err("negative CUDA device".into());
     }
