@@ -147,6 +147,11 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln s!"verify: --{BatchVerifier.rustFlag} cannot be combined with --ixvm-vk or \
       --aggr-vk (the pure-Lean production path runs no Rust verifier)"
     return 1
+  if FormalAiur.compiledIxvmSelected p then
+    for flag in #["aggregate", "dynamic-claim", "l3-verifier", "l3-verifier-blake3", "aggr-vk"] do
+      if p.hasFlag flag then
+        IO.eprintln s!"verify: compiled IxVM flags cannot be combined with --{flag}"
+        return 1
   if p.hasFlag "dev-keys" then IO.eprintln StarkShrinker.devKeysWarning
   if p.hasFlag "dynamic-claim" then
     return ← verifyDynamicInputs p
@@ -187,6 +192,12 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
     "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
+    "ixvm-compiled" : String; "Verify direct IXAIUR2 proofs against a certified IxCCAiur-compiled IxVM `.ixa` artifact (`ixcc-aiur --certified-build --preset ixvm`); verifies `<path>.pin.json` (or --ixvm-compiled-pin) fail-closed and checks any `ixvm-c` pin in tools/formal-aiur.keys."
+    "ixvm-compiled-pin" : String; "Explicit `ixcc-aiur-pin/1` JSON pin file for --ixvm-compiled (default: `<--ixvm-compiled>.pin.json`), or paired with --ixvm-vk on the pure-Lean zero-FFI compiled path."
+    "ixvm-compiled-digest" : String; "Refuse a --ixvm-compiled artifact whose BLAKE3 digest is not these 64 hex digits (or IX_IXVM_COMPILED_DIGEST)."
+    "ixvm-compiled-vk-digest" : String; "Pin the 64-hex BLAKE3 digest of the compiled IxVM Protocol v6 verifying key (or IX_IXVM_COMPILED_VK_DIGEST); checked against the derived VK or required with --ixvm-vk when tools/formal-aiur.keys has no `ixvm-c` pin."
+    "ixvm-compiled-entry" : Nat; "Pin the compiled IxVM entry function index (checked against the loaded artifact and/or `ixvm-c` pin; default 0 with --ixvm-vk when no `ixvm-c` pin is committed)."
+    "allow-uncertified-ixvm"; "With --ixvm-compiled or --ixvm-compiled-pin: explicitly opt in to an uncertified compiled IxVM artifact (`certified_build: false`, `const_fold: true`, `inline_fuse: true`, `params_entry: false`, or `fuel_erase_min < 2^55`). Reports theorem: none."
     "ixvm-vk" : String; "Verify IxVM proofs on the pure-Lean production path with this raw Protocol v6 IxVM verifying key (.vk file or 64-hex store address), which must be the key pinned in tools/formal-aiur.keys: no .ixa is loaded and no Rust verifier runs; the pure-Lean production verifier (PinnedVerifier.verifyBytesPinnedProduction) and the Lean verifier of the default path must both accept, and the key check on the program's fixed traces does not run."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."

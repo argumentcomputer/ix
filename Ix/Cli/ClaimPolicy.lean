@@ -307,14 +307,21 @@ def refusal (pol : Policy) (claim : Ix.Claim) (bindingDischarged : Bool := false
 def specLine (spec named : Address) : String :=
   s!"specification set: {named}{if named == spec then ", this build's" else ", not this build's"}"
 
-/-- How a verified proof reaches its claim, for the report's `theorem` line: an
-IxVM proof of the claim itself (`IxVM::verify_claim`), an aggregation root
-(`MultiStark::ix_aggr`), or a compressed or shrunk proof of an aggregation root. -/
+/-- How a verified proof reaches its claim, for the report's `theorem` line: a handwritten
+IxVM proof (`IxVM::verify_claim`), a compiled IxVM proof (`--ixvm-compiled`, certified or
+explicitly opted-out uncertified), an aggregation root (`MultiStark::ix_aggr`), or a compressed
+or shrunk proof of an aggregation root. -/
 inductive Route where
   | direct
+  | compiledDirect (certified : Bool := true)
   | aggregate
   | compressed
   deriving BEq, Repr, Inhabited
+
+/-- Whether `route` is a direct single-claim IxVM proof (handwritten or compiled). -/
+def Route.isDirect : Route → Bool
+  | .direct | .compiledDirect _ => true
+  | .aggregate | .compressed => false
 
 /-- A typing claim's conditions under `ctx`, each with what discharges it where
 the claim is verified, or the flag that accepts it open. `spec` is this build's
@@ -338,7 +345,7 @@ def typingConditions (spec default : Address) (ctx : Ix.ClaimContext)
         --allow-axioms)"
   let binding :=
     if !ctx.bindingAssumed then
-      if route != .direct then "role binding: not assumed by the root claim; validated by the \
+      if !route.isDirect then "role binding: not assumed by the root claim; validated by the \
         proofs under it (lazily, as far as each check uses the table, or by a binding proof the \
         aggregation verified)"
       else if bindingDischarged then "role binding: validated lazily by this proof (only the roles \
@@ -371,37 +378,82 @@ Lean's kernel; no theorem states an `eval` claim, a claim with user axioms,
 assumed leaves or a literal class, an aggregation root or a compressed proof. -/
 def theoremLine (claim : Ix.Claim) (bindingDischarged tableAdmitted : Bool) (route : Route) :
     Option String :=
+  let compiledTypingScope (certified : Bool) (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
+    if !certified then
+      "theorem: none; verified against an UNCERTIFIED compiled IxVM artifact \
+        (--allow-uncertified-ixvm); IxCCAiur.IxVM.CompiledEndToEnd covers only certified \
+        --params-entry builds (certified_build=true, certified_artifact=true, params_entry=true, \
+        const_fold=false, inline_fuse=false, fuel_erase_min>=2^55)"
+    else if ctx.axioms.isSome || ctx.literalClass then
+      "theorem: none; IxCCAiur.IxVM.CompiledEndToEnd / CompiledChain state unconditional model \
+        existence only for check and check-env claims with no user axioms and no literal class"
+    else if asm.isSome then
+      "theorem: conditional only; IxCCAiur.IxVM.CompiledChain covers sharded check and check-env \
+        claims only under ShardedLeafContract (at ~124b classical byte-ROM via CertiFRI), and no \
+        theorem states unconditional composition of a shard partition"
+    else if bindingDischarged then
+      s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness \
+        (CompiledVerifyBridge + CompiledChain + ModulesArtifact + CertiFRI ~123b classical \
+        byte-ROM), with the compiled-IxVM binding proof for role table {ctx.binding} verified in \
+        this run, states for the pinned Protocol v6 key (ixvmClaimLength=10): a BLAKE3 collision, \
+        or the role table is valid and the claimed constants' non-empty environment has a model \
+        in every set theory. It states no typing by Lean's kernel"
+    else
+      s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_single_run_soundness \
+        (CompiledVerifyBridge + CompiledChain + CertiFRI ~124b classical byte-ROM) covers this \
+        single certified compiled IxVM run under the pinned Protocol v6 key (ixvmClaimLength=10), \
+        stating a BLAKE3 collision or a non-empty environment with a model in every set theory \
+        under Ix's kernel rules. Full two-run role-table validity \
+        (compiled_ixvm_certified_two_run_soundness, ~123b classical byte-ROM) additionally requires \
+        an accepted binding proof for role table {ctx.binding}, which this run did not verify \
+        (ix verify --binding-proof)" ++
+      (if tableAdmitted then "; the kernel's admission of the table is not such a proof" else "") ++
+      "; it states no typing by Lean's kernel"
   let typingScope (ctx : Ix.ClaimContext) (asm : Option Address) : String :=
-    if route != .direct then
+    match route with
+    | .compiledDirect certified => compiledTypingScope certified ctx asm
+    | .aggregate | .compressed =>
       "theorem: none states an aggregation root: no theorem connects an accepted aggregation \
         proof to its root claim" ++
       (if route == .compressed then ", nor a compressed proof to the aggregation proof" else "") ++
       ", and IxVM.Refinement.Endpoint.circuitComposed states single IxVM runs, each with an \
         accepted binding run (Shape 18 Mode 2 equality-reflection roots use distinct validators \
         14/15 and cannot produce a standard validator 3/4/5 root)"
-    else if ctx.axioms.isSome || asm.isSome || ctx.literalClass then
-      "theorem: none; IxVM.Refinement.Endpoint.circuitComposed states only check and check-env \
-        claims with no user axioms, no typing assumptions and no literal class, and no theorem \
-        states the composition of a shard partition"
-    else if bindingDischarged then
-      s!"theorem: IxVM.Refinement.Endpoint.circuitComposed, with the binding proof for role \
-        table {ctx.binding} verified in this run, states of IxVM circuit runs accepting the two \
-        claims: a BLAKE3 collision, or the table is valid and the claimed constants' environment, \
-        each constant as its record declares it, has a model in every set theory. It states no \
-        typing by Lean's kernel, and that this verifier's acceptance implies such circuit runs \
-        is not proved"
-    else
-      s!"theorem: IxVM.Refinement.Endpoint.circuitComposed covers this claim only together with \
-        an accepted binding claim for role table {ctx.binding}, which this run did not verify \
-        (ix verify --binding-proof)" ++
-      (if tableAdmitted then "; the kernel's admission of the table is not such a proof" else "") ++
-      ". With one, it states of the two IxVM circuit runs: a BLAKE3 collision, or the table is \
-        valid and the claimed constants' environment has a model in every set theory; it states \
-        no typing by Lean's kernel"
+    | .direct =>
+      if ctx.axioms.isSome || asm.isSome || ctx.literalClass then
+        "theorem: none; IxVM.Refinement.Endpoint.circuitComposed states only check and check-env \
+          claims with no user axioms, no typing assumptions and no literal class, and no theorem \
+          states the composition of a shard partition"
+      else if bindingDischarged then
+        s!"theorem: IxVM.Refinement.Endpoint.circuitComposed, with the binding proof for role \
+          table {ctx.binding} verified in this run, states of IxVM circuit runs accepting the two \
+          claims: a BLAKE3 collision, or the table is valid and the claimed constants' environment, \
+          each constant as its record declares it, has a model in every set theory. It states no \
+          typing by Lean's kernel, and that this verifier's acceptance implies such circuit runs \
+          is not proved"
+      else
+        s!"theorem: IxVM.Refinement.Endpoint.circuitComposed covers this claim only together with \
+          an accepted binding claim for role table {ctx.binding}, which this run did not verify \
+          (ix verify --binding-proof)" ++
+        (if tableAdmitted then "; the kernel's admission of the table is not such a proof" else "") ++
+        ". With one, it states of the two IxVM circuit runs: a BLAKE3 collision, or the table is \
+          valid and the claimed constants' environment has a model in every set theory; it states \
+          no typing by Lean's kernel"
   match claim with
   | .eval .. => some "theorem: none; no theorem states an eval claim (that its output is its \
       input's normal form is proved by no theorem); accepted only under --allow-eval-claim"
   | .check ctx _ asm | .checkEnv ctx _ asm => some (typingScope ctx asm)
+  | .binding _ table =>
+    match route with
+    | .compiledDirect true =>
+      some s!"theorem: IxCCAiur.IxVM.CompiledEndToEnd.compiled_ixvm_certified_two_run_soundness \
+        (CompiledVerifyBridge + CompiledChain + CertiFRI ~123b classical byte-ROM) pairs this \
+        compiled-IxVM binding proof for role table {table} with an accepted check or check-env \
+        proof under the same table"
+    | .compiledDirect false =>
+      some "theorem: none; verified against an UNCERTIFIED compiled IxVM artifact \
+        (--allow-uncertified-ixvm)"
+    | _ => none
   | _ => none
 
 /-- What `claim` states, for the verifier's report: its kind, its subject, the
