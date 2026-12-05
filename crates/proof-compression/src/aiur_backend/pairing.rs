@@ -361,7 +361,7 @@ pub fn advice_for<C: AiurCurve>(
   channel: &str,
   input: &[CurveScalar<C>],
 ) -> Result<Vec<CurveScalar<C>>, String> {
-  use crate::recursive::native_field::{integer, modulus};
+  use crate::aiur_backend::native_field::{integer, modulus};
   use ark_ff::{BigInteger, PrimeField};
   use num_bigint::{BigInt, BigUint};
   let prefix = pairing_channel_prefix::<C>();

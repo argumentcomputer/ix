@@ -20,8 +20,8 @@ use crate::{
     kzg::{Compiler, check_shape},
     kzg_advice as wire, kzg_packed_advice as packed_wire, wide,
   },
+  kzg::setup::{SetupClass, SetupConfig},
   kzg::{Curve, CurveScalar, KzgCurve, packed_shplonk::PackedShplonkConfig},
-  pipeline::{SetupClass, SetupConfig},
 };
 use aiur::{
   Execution,

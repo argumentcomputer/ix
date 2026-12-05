@@ -78,10 +78,12 @@ private def buildTinyEnv : Except String (Ixon.Env × Address) := do
   let address ← Ix.Kernel.Reader.defaultTableAddress
   pure ({ env with roleBinding := some { address, bytes } }, addr)
 
-/-- Run positive roundtrip + exhaustive negative tamper controls for pure-Lean Endpoint 1
-(`--stark-128`, `IXSTARK6` v1 / Plonkish v2 `B3_All` / Plonkish v3 `Blake3Air` / Aiur v3
-`compact-v1`) directly via `CertiFri.Stark.Profile.verifyBytesPinned` across all 3 shipped
-8-ary EP1 profiles (`balanced`, `fast`, `compact`) plus v1 (`DEFAULT_PARAMS`). -/
+/-- Run positive roundtrip + exhaustive negative tamper controls for the pure-Lean Endpoint 1
+verifier of the pinned outer form (`--stark-128`, Aiur `IXSTARK6` v3 `compact-v1` with its pin
+trailer) directly via `CertiFri.Stark.Profile.verifyBytesPinned`, on the synthetic `fast` fixture
+of `crates/stark-shrinker/examples/ep1_fixture_gen.rs`. The shipped shrinker writes the unpinned
+form instead, which `ix verify` checks with CertiFRI's compact verifiers; the Plonkish and v1
+fixtures went with those shrinkers. -/
 def verifyEp1Fixtures : IO Unit := do
   let base : System.FilePath := "Tests/Fixtures/Ep1"
   let loadDir (name : String) : IO (ByteArray × ByteArray × ByteArray × ByteArray × ByteArray × ByteArray × ByteArray) := do
@@ -97,54 +99,7 @@ def verifyEp1Fixtures : IO Unit := do
     let cd ← IO.FS.readBinFile (d / "claim_digest.bin")
     pure (vk, vkUnpinned, clm, env, svk, ivk, cd)
 
-  -- 1. Plonkish EP1 fixtures across all three shipped profiles: balanced (v2), fast (v2), compact (v3 Blake3Air)
-  for (name, blake3Air) in #[("balanced", false), ("fast", false), ("compact", true)] do
-    let (vk, vkUnpinned, clm, env, svk, ivk, cd) ← loadDir name
-    let banner ← PureStarkVerifier.verifyEp1Plonkish vk clm env svk ivk cd blake3Air true 1 1
-    unless mentions banner "Pure-Lean CertiFri.Stark.Profile.verifyBytesPinned" &&
-        mentions banner "stage_1_pinning=1" do
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: unexpected banner:\n{banner}")
-    -- Negative: 1-bit flip in middle of compact-v1 payload
-    let mid := 141 + (env.size - 141) / 2
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm (flipByte env mid) svk ivk cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted 1-bit tampered proof mid-payload")
-    -- Negative: 1-bit flip in pinned ShardPins trailer (last byte)
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm (flipByte env (env.size - 1)) svk ivk cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted 1-bit tampered pinned trailer")
-    -- Negative: trailing byte appended to envelope
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm (env.push 0) svk ivk cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted envelope with trailing byte")
-    -- Negative: header mode byte flipped (`--stark-128` -> `--stark-128-zk`)
-    let zkHeader := env.set! 15 2
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm zkHeader svk ivk cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted mode=2 (ZK) envelope in transparent pure-Lean verifier")
-    -- Negative: header FRI num_queries tampered
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm (flipByte env 27) svk ivk cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted tampered FRI num_queries header")
-    -- Negative: header / expected digest mismatches (shrinker VK, inner VK, claim)
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm env (flipByte svk 0) ivk cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted wrong shrinker VK digest")
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm env svk (flipByte ivk 0) cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted wrong inner VK digest")
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm env svk ivk (flipByte cd 0) blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted wrong claim digest")
-    -- Negative: wrong blake3Air backend expectation
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk clm env svk ivk cd (!blake3Air) true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted mismatched blake3Air backend")
-    -- Negative: 1-bit flip in expected claims bytes
-    if (← (PureStarkVerifier.verifyEp1Plonkish vk (flipByte clm (clm.size - 1)) env svk ivk cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted 1-bit tampered claims")
-    -- Negative: 1-bit flip in outer VK bytes
-    if (← (PureStarkVerifier.verifyEp1Plonkish (flipByte vk 6) clm env svk ivk cd blake3Air true 1 1).toBaseIO).isOk then
-      throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted 1-bit tampered outer VK")
-    -- Negative: unpinned outer VK (`stage_1_pinning = 0`) MUST be rejected!
-    match ← (PureStarkVerifier.verifyEp1Plonkish vkUnpinned clm env svk ivk cd blake3Air true 1 1).toBaseIO with
-    | .ok _ => throw (IO.userError s!"pure-verify-cli(ep1): {name}: accepted stage_1_pinning=0 outer VK")
-    | .error e =>
-      unless mentions (toString e) "stage_1_pinning=0" do
-        throw (IO.userError s!"pure-verify-cli(ep1): {name}: unexpected stage_1_pinning=0 error: {e}")
-
-  -- 2. Aiur v3 3-circuit `fast` fixture (preprocessed table + 5 unused active bitmap padding bits)
+  -- Aiur v3 3-circuit `fast` fixture (preprocessed table + 5 unused active bitmap padding bits)
   let (vk, vkUnpinned, clm, env, svk, ivk, cd) ← loadDir "fast_aiur_v3"
   let bannerV3 ← PureStarkVerifier.verifyEp1AiurV3 vk clm env svk ivk cd 1 2 0 true 3
   unless mentions bannerV3 "Pure-Lean CertiFri.Stark.Profile.verifyBytesPinned" &&
@@ -187,26 +142,14 @@ def verifyEp1Fixtures : IO Unit := do
   if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm unpinnedEnv svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
     throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted unpinned compact-v1 payload")
 
-  -- 3. Standalone Aiur v1 (`DEFAULT_PARAMS`, raw pinned BatchProof)
-  let (vk, vkUnpinned, clm, env, svk, ivk, cd) ← loadDir "v1_default"
-  let bannerV1 ← PureStarkVerifier.verifyEp1AiurV1 vk clm env svk ivk cd
-  unless mentions bannerV1 "Pure-Lean CertiFri.Stark.Profile.verifyBytesPinned" do
-    throw (IO.userError s!"pure-verify-cli(ep1): v1_default: unexpected banner:\n{bannerV1}")
-  if (← (PureStarkVerifier.verifyEp1AiurV1 vk clm (flipByte env (env.size - 1)) svk ivk cd).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): v1_default: accepted 1-bit tampered proof")
-  if (← (PureStarkVerifier.verifyEp1AiurV1 vk clm (env.push 0) svk ivk cd).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): v1_default: accepted trailing byte")
-  if (← (PureStarkVerifier.verifyEp1AiurV1 vk (flipByte clm (clm.size - 1)) env svk ivk cd).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): v1_default: accepted tampered claims")
-  if (← (PureStarkVerifier.verifyEp1AiurV1 (flipByte vk 6) clm env svk ivk cd).toBaseIO).isOk then
-    throw (IO.userError "pure-verify-cli(ep1): v1_default: accepted tampered outer VK")
-  match ← (PureStarkVerifier.verifyEp1AiurV1 vkUnpinned clm env svk ivk cd).toBaseIO with
-  | .ok _ => throw (IO.userError "pure-verify-cli(ep1): v1_default: accepted stage_1_pinning=0 outer VK")
-  | .error e =>
-    unless mentions (toString e) "stage_1_pinning=0" do
-      throw (IO.userError s!"pure-verify-cli(ep1): v1_default: unexpected stage_1_pinning=0 error: {e}")
+  -- Negative: header mode byte flipped (`--stark-128` -> `--stark-128-zk`)
+  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm (env.set! 15 2) svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
+    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted mode=2 (ZK) envelope in transparent pure-Lean verifier")
+  -- Negative: header FRI num_queries tampered (bytes 28..30 of the 143-byte header)
+  if (← (PureStarkVerifier.verifyEp1AiurV3 vk clm (flipByte env 28) svk ivk cd 1 2 0 true 3).toBaseIO).isOk then
+    throw (IO.userError "pure-verify-cli(ep1): fast_aiur_v3: accepted tampered FRI num_queries header")
 
-  IO.println "pure-verify-cli(ep1): PASSED (real Rust-generated pinned --stark-128 balanced, fast, compact, fast_aiur_v3, v1_default verified via pure-Lean CertiFri.Stark.Profile.verifyBytesPinned; all tamper & stage_1_pinning=0 controls rejected)"
+  IO.println "pure-verify-cli(ep1): PASSED (Rust-generated pinned --stark-128 fast_aiur_v3 verified via pure-Lean CertiFri.Stark.Profile.verifyBytesPinned; all tamper & stage_1_pinning=0 controls rejected)"
 
 /-- Fast deterministic unit & negative-control suite (runs in `IxTests` `.primary` tier). -/
 def run : IO UInt32 := do

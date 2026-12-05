@@ -1,5 +1,5 @@
 //! A final PLONK proof of a self-contained (`outputs == 0`) terminal relation
-//! (defaulting to `CompressFinal::verify_v1`, which checks pairing in-circuit)
+//! (defaulting to `CompressFinalNarrow::verify_v1`, which checks pairing in-circuit)
 //! on the Ignition setup, proved by the pure-Rust (+ optional Ix-CUDA) native
 //! PLONK + BSB22 backend.
 //!
@@ -61,8 +61,8 @@ use ix_proof_compression::{
     pairing::{
       self,
       final_program::{
-        ACCUMULATOR_ENTRY, Configuration, ENTRY, NARROW_ACCUMULATOR_ENTRY,
-        statement_arguments,
+        ACCUMULATOR_ENTRY, Configuration, NARROW_ACCUMULATOR_ENTRY,
+        NARROW_ENTRY, statement_arguments,
       },
     },
     plonk::{
@@ -74,12 +74,12 @@ use ix_proof_compression::{
       scs,
     },
   },
+  kzg::setup::SetupConfig,
   kzg::{
     Scalar, Srs, VerifierParams,
     curve::{Bn254 as Bn254Curve, KzgCurve},
     srs::gnark as ignition_srs,
   },
-  pipeline::SetupConfig,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -236,7 +236,7 @@ fn prove_scs(run: Scs<'_, '_>) -> Result<(), Error> {
       format!(
         "entry {entry:?} defers pairing checks to scs.outputs, which native \
        PLONK-SCS does not constrain in-circuit; use a self-contained \
-       outputs == 0 entry such as {ENTRY:?}"
+       outputs == 0 entry such as {NARROW_ENTRY:?}"
       )
       .into(),
     );
@@ -416,7 +416,7 @@ fn main() -> Result<(), Error> {
     .iter()
     .position(|f| f == "--entry")
     .and_then(|i| flags.get(i + 1))
-    .map_or(ENTRY, String::as_str);
+    .map_or(NARROW_ENTRY, String::as_str);
   if !stage_only
     && (entry == NARROW_ACCUMULATOR_ENTRY || entry == ACCUMULATOR_ENTRY)
   {
@@ -424,7 +424,7 @@ fn main() -> Result<(), Error> {
       format!(
         "refusing to prove accumulator entry {entry:?}: native PLONK-SCS does \
        not synthesize in-circuit pairing constraints for deferred scs.outputs \
-       and requires self-contained outputs == 0 circuits (e.g. {ENTRY:?})"
+       and requires self-contained outputs == 0 circuits (e.g. {NARROW_ENTRY:?})"
       )
       .into(),
     );

@@ -15,7 +15,9 @@ concrete Ix production shapes:
 - `ixvm-2p23` (247 circuits, `maxLogDegree ≤ 23`, 64 shards and up to **4,096 shards**)
 - `aggr-2p22` (60 circuits, `maxLogDegree ≤ 22`, 16 shards)
 - `rec-2p22` (53 circuits, `maxLogDegree ≤ 22`, 1 shard)
-- `ep1-v6-hop4` (1 Plonkish circuit, `maxLogDegree ≤ 23`, 8-ary `compact400KBBalanced`)
+- `ep1-v6-hop4` (1 Plonkish circuit, `maxLogDegree ≤ 23`, 8-ary `compact400KBBalanced`): the
+  outer shape of the Plonkish shrinker, which was removed (`ab8827bcc0`); the shipped Aiur v3
+  shrinker's outer system is not this shape and its outer proof is unpinned (one shard)
 
 ### Shipped Release `0.5` Cryptographic Specification
 - **Base field:** Goldilocks `Fp`, `p = 2^64 - 2^32 + 1` (2-adicity `32`).
@@ -292,7 +294,8 @@ abbrev Rec2p22_1ShShape (sys : System Goldilocks Digest) (B : Bounds) : Prop :=
   InnerV6ShapeBounds sys B 22 53 4096 6009 104857600 7113539584 209782016 6526864192 140
 
 /-- Concrete Transparent Endpoint 1 `ep1-v6-hop4` shape (1 Plonkish circuit, max width 79,
-`2^23` rows, 8-ary `FriParams.compact400KBBalanced`). -/
+`2^23` rows, 8-ary `FriParams.compact400KBBalanced`): the removed Plonkish shrinker's outer
+shape, not the shipped Aiur v3 shrinker's. -/
 abbrev Ep1V6Hop4Shape (sys : System Goldilocks Digest) (B : Bounds) : Prop :=
   Ep1V6ShapeBounds sys B 23 1 79 59 679477248 1073741824 8388608 503317568 8
 
@@ -619,7 +622,8 @@ theorem rec2p22_1sh_qrom64
     hfslots hslots hcommit hquery hwidth hV alg hO hQ attempt
 
 /-- **Unconditional 64-bit QROM soundness for transparent Endpoint 1 `ep1-v6-hop4`**
-(1 Plonkish circuit, `2^23` rows, 8-ary `FriParams.compact400KBBalanced`). -/
+(1 Plonkish circuit, `2^23` rows, 8-ary `FriParams.compact400KBBalanced`; the removed Plonkish
+shrinker's outer shape, not the shipped Aiur v3 shrinker's). -/
 theorem ep1V6Hop4_qrom64
     (bridge : SpongeDbBridge Goldilocks GoldilocksExt3 Digest Fp3Model fslots slots width X Y)
     (hObs : ∀ (x : X) (z : Digest),

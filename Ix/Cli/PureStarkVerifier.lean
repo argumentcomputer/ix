@@ -9,21 +9,20 @@ public import Ix.IxVM.ClaimHarness
 
 /-! # Pure-Lean Protocol `v6` STARK Verifier Bridge (`Ix.Cli.PureStarkVerifier`)
 
-Routes all transparent Protocol `v6` Multi-STARK batch proof verification (`IXAIUR2`, `IXAGGR2`,
-`--dynamic-claim`, `--aggregate`, `--aggregate --ixc`, AND transparent Endpoint 1 `--stark-128`
-`IXSTARK6` v1/v2/v3 envelopes) through 100% pure-Lean, zero-FFI verification built directly on
-`CertiFri.Stark.Profile.verifyBytesPinned`:
+The pure-Lean production path of `ix verify`, selected by `--ixvm-vk` / `--aggr-vk`
+(`Ix.Cli.BatchVerifier.checkProduction`): zero-FFI verification built on
+`CertiFri.Stark.Profile.verifyBytesPinned`.
 
-1. **Inner binary `v6` (`IXAIUR2` / `IXAGGR2`):**
-   - Verifying-key validation (`Ix.Cert.MultiStark.StarkKey.validateV6`) +
-     `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction` (`stage_1_pinning = 1`).
-2. **Transparent Endpoint 1 (`--stark-128`, `IXSTARK6` v1 / v2 Plonkish / v3 Plonkish / v3 Aiur):**
-   - `Ix.Cert.MultiStark.Ep1PureVerifier.verify{Plonkish,AiurV3,AiurV1}Envelope`: parses & validates
-     the `IXSTARK6\0` header, decodes `compact-v1` pinned payloads into canonical
-     `CertiFri.P3.Wire.PinnedBatch` bytes, and invokes `CertiFri.Stark.Profile.verifyBytesPinned`
-     directly with zero Rust FFI for STARK proof verification.
-   - Hiding `--stark-128-zk` (`v6-zk`, `mode_tag = 2`) is out of Release 0.5 formal scope and
-     remains honestly routed to the Rust ZK verifier.
+1. **Inner binary `v6` (`IXAIUR2` / `IXAGGR2`, also `--dynamic-claim`, `--aggregate --ixc`):**
+   verifying-key validation (`Ix.Cert.MultiStark.StarkKey.validateV6`), then
+   `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction` (`stage_1_pinning = 1`).
+   `ix verify` accepts on this path only when the Lean verifier of the default path accepts too.
+2. **Transparent Endpoint 1, pinned outer form** (`verifyEp1AiurV3`,
+   `Ix.Cert.MultiStark.Ep1PureVerifier.verifyAiurV3Envelope`): an `IXSTARK6\0` v3 envelope whose
+   outer proof is a stage-1 pinned batch. The shipped shrinker writes the unpinned one-shard form
+   instead, which `ix verify` checks with the Rust verifier and CertiFRI's compact verifiers; no
+   `ix verify` path calls this function (see `Ep1PureVerifier`). The Plonkish and standalone v1
+   forms went with those shrinkers. Hiding `--stark-128-zk` (`v6-zk`) is not read here.
 -/
 
 public section
@@ -51,15 +50,9 @@ structure Ep1VerifiedSummary where
 (`CertiFri.Stark.Profile.verifyBytesPinned`, installed by `Ix.Cli.PureStarkVerifierKernel`). -/
 structure Backend where
   verifyBatchBytes : ByteArray → ByteArray → ByteArray → Bool
-  verifyEp1Plonkish :
-    ByteArray → ByteArray → ByteArray → ByteArray → ByteArray → ByteArray →
-    Bool → Bool → Nat → Except String Ep1VerifiedSummary
   verifyEp1AiurV3 :
     ByteArray → ByteArray → ByteArray → ByteArray → ByteArray → ByteArray →
     Nat → Nat → Nat → Except String Ep1VerifiedSummary
-  verifyEp1AiurV1 :
-    ByteArray → ByteArray → ByteArray → ByteArray → ByteArray → ByteArray →
-    Except String Ep1VerifiedSummary
 
 /-- Installed pure-Lean batch verifier backend (`none` fails closed until
 `Ix.Cli.PureStarkVerifierKernel.install` runs). -/
@@ -146,34 +139,6 @@ private def formatMs (elapsedNs : Nat) : String :=
   let fracStr := if frac < 10 then s!"0{frac}" else s!"{frac}"
   s!"{whole}.{fracStr}"
 
-/-- Pure-Lean verification of a transparent `--stark-128` Plonkish `IXSTARK6\0` v2/v3 envelope
-directly via `CertiFri.Stark.Profile.verifyBytesPinned` (zero Rust STARK verification).
-Returns the formatted honest trust & verifier metadata banner. -/
-def verifyEp1Plonkish
-    (outerVkBytes expectedClaimsBytes envelope : ByteArray)
-    (expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest : ByteArray)
-    (expectedBlake3Air expectedCompactEncoding : Bool)
-    (expectedHops outerCircuits : Nat) : IO String := do
-  let backend ← requireBackend
-  let t0 ← IO.monoNanosNow
-  let summary ← IO.ofExcept <|
-    backend.verifyEp1Plonkish outerVkBytes expectedClaimsBytes envelope
-      expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest
-      expectedBlake3Air expectedCompactEncoding expectedHops
-  let dtNs := (← IO.monoNanosNow) - t0
-  let codec := if expectedCompactEncoding then "compact-v1" else "bincode"
-  let hashKind := if expectedBlake3Air then "blake3-air" else "b3-all"
-  return s!"Endpoint 1 Compact Plonkish Native Fp^3 STARK Shrinker (--stark-128 / Protocol v6)\n\
-    \x20 Verifier  : Pure-Lean CertiFri.Stark.Profile.verifyBytesPinned (zero Rust STARK FFI, stage_1_pinning=1)\n\
-    \x20 Field/PCS : Fp^3 = Fp[X]/(X^3 - X - 1) | BLAKE3 derive_key | FriBatching::Tensor | {outerCircuits} outer circuit(s)\n\
-    \x20 FRI params: lb={summary.logBlowup}, q={summary.numQueries}, mla={summary.maxLogArity}, lfp={summary.logFinalPolyLen}, cap={summary.capHeight}, cpow={summary.commitPowBits}, qpow={summary.queryPowBits}\n\
-    \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3: >=127.71b classical ROM, >=64b QROM (~85b collision)\n\
-    \x20 Privacy   : NON-ZK (transparent witness — no hiding PCS or leaf salting)\n\
-    \x20 Outer VK  : {bytesToHex summary.shrinkerVkDigest} (derived by the verifier)\n\
-    \x20 Inner VK  : {bytesToHex summary.innerVkDigest}\n\
-    \x20 Claim     : {bytesToHex summary.claimDigest}\n\
-    \x20 Proof     : {envelope.size} bytes ({summary.proofBytes} B payload, codec={codec}, hash={hashKind}, hops={expectedHops}) | verified in {formatMs dtNs} ms"
-
 /-- Pure-Lean verification of a transparent `--stark-128` Aiur `IXSTARK6\0` v3 envelope
 directly via `CertiFri.Stark.Profile.verifyBytesPinned` (zero Rust STARK verification).
 Returns the formatted honest trust & verifier metadata banner. -/
@@ -202,35 +167,12 @@ def verifyEp1AiurV3
     \x20 Circuits  : Lean-compiled Aiur ({summary.activeCircuits}/{totalCircuits} circuits active)\n\
     \x20 Field/PCS : Fp^3 = Fp[X]/(X^3 - X - 1) | BLAKE3 derive_key | FriBatching::Tensor\n\
     \x20 FRI params: lb={summary.logBlowup}, q={summary.numQueries}, mla={summary.maxLogArity}, lfp={summary.logFinalPolyLen}, cap={summary.capHeight}, cpow={summary.commitPowBits}, qpow={summary.queryPowBits}\n\
-    \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3: >=127.71b classical ROM, >=64b QROM (~85b collision)\n\
+    \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3 (~85b quantum collision resistance); no bit level stated: the pinned Endpoint 1 theorems of CertiFRI assume hypotheses this profile does not meet\n\
     \x20 Privacy   : NON-ZK (transparent witness — no hiding PCS or leaf salting)\n\
     \x20 {keyLabel}{bytesToHex summary.shrinkerVkDigest}\n\
     \x20 Inner VK  : {bytesToHex summary.innerVkDigest}\n\
     \x20 Claim     : {bytesToHex summary.claimDigest}\n\
     \x20 Proof     : {envelope.size} bytes ({summary.proofBytes} B payload) | verified in {formatMs dtNs} ms"
-
-/-- Pure-Lean verification of a transparent `--stark-128` standalone Aiur `IXSTARK6\0` v1 envelope
-directly via `CertiFri.Stark.Profile.verifyBytesPinned` (zero Rust STARK verification).
-Returns the formatted honest trust & verifier metadata banner. -/
-def verifyEp1AiurV1
-    (outerVkBytes expectedClaimsBytes envelope : ByteArray)
-    (expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest : ByteArray) : IO String := do
-  let backend ← requireBackend
-  let t0 ← IO.monoNanosNow
-  let summary ← IO.ofExcept <|
-    backend.verifyEp1AiurV1 outerVkBytes expectedClaimsBytes envelope
-      expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest
-  let dtNs := (← IO.monoNanosNow) - t0
-  return s!"Endpoint 1 Native Fp^3 STARK Shrinker (--stark-128 / Protocol v6, v1)\n\
-    \x20 Verifier  : Pure-Lean CertiFri.Stark.Profile.verifyBytesPinned (zero Rust STARK FFI, stage_1_pinning=1)\n\
-    \x20 Field/PCS : Fp^3 = Fp[X]/(X^3 - X - 1) | BLAKE3 derive_key | FriBatching::Tensor\n\
-    \x20 FRI params: lb={summary.logBlowup}, q={summary.numQueries}, cpow={summary.commitPowBits}, qpow={summary.queryPowBits}\n\
-    \x20 Trust     : Transparent (zero trusted setup) | 32-byte BLAKE3: >=127.71b classical ROM, >=64b QROM (~85b collision)\n\
-    \x20 Privacy   : NON-ZK (transparent witness — no hiding PCS or leaf salting)\n\
-    \x20 Outer VK  : {bytesToHex summary.shrinkerVkDigest} (derived by the verifier from the pinned package)\n\
-    \x20 Inner VK  : {bytesToHex summary.innerVkDigest}\n\
-    \x20 Claim     : {bytesToHex summary.claimDigest}\n\
-    \x20 Proof     : {envelope.size} bytes ({summary.proofBytes} B STARK payload) | verified in {formatMs dtNs} ms"
 
 end Ix.Cli.PureStarkVerifier
 end

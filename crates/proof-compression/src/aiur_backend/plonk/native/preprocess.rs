@@ -10,6 +10,7 @@ use super::scs_file::{ScsFile, hex_digest};
 use crate::kzg::{
   Srs, VerifierParams,
   curve::{Curve, G1AffineOf, G2AffineOf, KzgCurve, read_g1_compressed_for},
+  setup::SetupClass,
 };
 use ark_ec::{AffineRepr, CurveGroup};
 use ark_ff::Field;
@@ -362,19 +363,17 @@ impl<C: KzgCurve> VerifyingKey<C> {
 
   /// Classify this verifying key's KZG setup anchors against the compiled-in
   /// production ceremony anchors (`Ignition` on BN254, `Filecoin` on
-  /// BLS12-381); any non-matching anchor set is [`crate::pipeline::SetupClass::Development`].
-  pub fn setup_class(&self) -> crate::pipeline::SetupClass {
+  /// BLS12-381); any non-matching anchor set is [`SetupClass::Development`].
+  pub fn setup_class(&self) -> SetupClass {
     use crate::kzg::{
       curve::{Bls12381, Bn254},
-      srs::filecoin::filecoin_anchors,
+      srs::{filecoin::filecoin_anchors, ignition::ignition_parameters},
     };
-    use crate::pipeline::{SetupClass, ignition_parameters};
     let actual = C::encode_plonk_anchors(&self.g1, &self.g2, &self.tau_g2);
     match C::CURVE {
       Curve::Bn254 => {
-        if ignition_parameters().is_ok_and(|p| {
-          actual == Bn254::encode_plonk_anchors(&p.g1[0], &p.g2, &p.tau_g2)
-        }) {
+        let p = ignition_parameters();
+        if actual == Bn254::encode_plonk_anchors(&p.g1[0], &p.g2, &p.tau_g2) {
           SetupClass::Ignition
         } else {
           SetupClass::Development

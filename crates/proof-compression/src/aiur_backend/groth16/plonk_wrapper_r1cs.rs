@@ -1040,7 +1040,7 @@ mod tests {
     // and Groth16X86 cross-verification!).
     if let Ok(dir) = std::env::var("IX_GROTH16_EXPORT_DIR") {
       let out = std::path::PathBuf::from(dir);
-      let bundle = crate::pipeline::groth16::export_groth16_bundle(
+      let bundle = crate::aiur_backend::groth16::export_groth16_bundle(
         &out,
         &vk,
         &proof,

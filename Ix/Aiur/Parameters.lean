@@ -262,19 +262,24 @@ theorem v6_128_rejects_high_blowup_4_55_0 :
       ⟨4, 0⟩ ⟨0, 1, 55, 0, 0⟩ = false := by
   decide
 
-/-! ## Release `0.5` Endpoint 1 Outer FRI Profiles (`crates/stark-shrinker/src/plonkish.rs`)
+/-! ## Release `0.5` Endpoint 1 Outer FRI Profiles (`crates/stark-shrinker/src/params.rs`)
 
 Mirrors ALL THREE shipped transparent Endpoint 1 (`--stark-128`, 8-ary `maxLogArity = 3`,
-`logFinalPolyLen = 8`, `logBlowup = 4`, `capHeight = 0`) `OuterFriParams` profiles and the
-mandatory Stage-1 pinning flag (`ep1Stage1PinningV6 = 1`).
+`logFinalPolyLen = 8`, `logBlowup = 4`, `capHeight = 0`) `OuterFriParams` profiles
+(`stark_shrinker::params`, the Aiur v3 shrinker's `AIUR_*_PARAMS`) and the Stage-1 pinning
+flag of the pinned Endpoint 1 outer form (`ep1Stage1PinningV6 = 1`). The shipped Aiur v3
+shrinker writes its outer proof as one unpinned shard (verified by CertiFRI's compact
+verifiers); the pinned form this flag describes is read only by
+`Ix.Cert.MultiStark.Ep1PureVerifier`.
 Verified against Rust by `crates/stark-shrinker/tests/param_mirror.rs` and bridged to
 `CertiFri.FriParams` by `rfl` in `Ix/Cert/Release05/ParamBridge.lean`.
 Anonymous constructor syntax `⟨...⟩` is used intentionally so `aiur`'s `lean_mirror_matches`
 continues to see unique `field := value` assignments for `defaultCommitmentParameters` and
 `defaultFriParameters`. -/
 
-/-- Mandatory Stage-1 pinning flag for transparent Endpoint 1 Protocol `v6` proofs
-(`1` = enabled, matching `stark_key::security::STAGE_1_PINNING_V6`). -/
+/-- Stage-1 pinning flag of the pinned transparent Endpoint 1 Protocol `v6` outer form
+(`1` = enabled, matching `stark_key::security::STAGE_1_PINNING_V6`). The shipped Aiur v3
+shrinker does not use this form yet: its outer proof is one unpinned shard. -/
 def ep1Stage1PinningV6 : Nat := 1
 
 /-- Shipped Endpoint 1 `balanced` (`OuterFriParams::COMPACT_400KB_BALANCED` /

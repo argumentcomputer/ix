@@ -5,8 +5,8 @@
 
 use super::AiurCurve;
 use crate::{
+  aiur_backend::native_field::{integer, modulus},
   kzg::{CurveScalar, Scalar},
-  recursive::native_field::{integer, modulus},
 };
 use aiur::{
   FieldWord, bytecode::Type, field::FieldBackend, hints::HintChannels,

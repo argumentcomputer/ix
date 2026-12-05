@@ -22,24 +22,28 @@ Formal Aggregate Root (IXAGGR2, Goldilocks Fp^3)
   │           field="bls12-381", narrow/tall shards) → fixed-key narrow
   │           packed-SHPLONK proof (23-word step_v1 claim: 17 args + 6 u128 chunks)
   ▼  Terminal: native Rust PLONK + BSB22 over BLS12-381 (ix-aiur-native-plonk-v1)
-              on an `outputs == 0` entry that checks the pairing in-circuit,
+              on CompressFinalNarrowBLS::verify_v1, which checks the pairing in-circuit,
               wrapped as an IXL3BL1 envelope; verified by
               `ix verify --l3-verifier` and contracts/plonk/src/IxL3PlonkVerifier.sol
 ```
 
 The terminal stage (`crates/proof-compression/src/aiur_backend/stages/terminal.rs`)
-accepts only self-contained entries whose SCS has no private outputs
-(`CompressFinal::verify_v1`, pairing checked inside the circuit) and rejects
-deferred-output accumulator entries fail-closed. There is no Go or gnark
-dependency anywhere in the pipeline.
+accepts only self-contained entries whose SCS has no outputs and rejects
+deferred-output accumulator entries fail-closed. Its default entry is
+`CompressFinalNarrow::verify_v1` (BN254); a manifest names the BLS12-381 entry
+explicitly. Both narrow terminals check the pairing in-circuit with the Aiur
+pairing libraries (`Aiur/Aiur/Library/Field/{BN254,BLS12381}/Pairing*`).
 
-`MultiStark/MultiStark/CompressFinalNarrowBLS.lean`
-(`CompressFinalNarrowBLS::verify_accumulator_v1`) is a deferred terminal: it
-returns the 22 affine output words (`2 × [5×80b X, 5×80b Y, inf]`) of the
-folded KZG accumulator and leaves the final pairing check to an outer verifier.
-No stage on this branch consumes it: the terminal stage refuses deferred
-entries, so the program has no consumer and its outputs are not checked by
-anything.
+`MultiStark/MultiStark/CompressFinalNarrowBLS.lean` has two entries over the
+same folded KZG accumulator pair, and both assert that the folded pair lies in
+G1 (`BLS12381G1::assert_subgroup`):
+
+- `CompressFinalNarrowBLS::verify_v1`: self-contained, checks the pairing
+  (`BLS12381Pairing::check`); this is the terminal entry.
+- `CompressFinalNarrowBLS::verify_accumulator_v1`: deferred, returns the 22
+  affine output words (`2 × [5×80b X, 5×80b Y, inf]`) and leaves the pairing
+  check to an outer verifier. The terminal stage refuses it, so nothing
+  consumes or checks its outputs.
 
 ## 2. BLS12-381 vs BN254 wire and cryptographic dimensions
 
@@ -90,11 +94,11 @@ The argument for checking only the reduced pairing operands:
 4. Stage 2 (`CompressNarrowFixedBLS::step_v1`) checks the freshly computed
    SHPLONK pair once (`assert_subgroup(current_a)`, `assert_subgroup(current_b)`).
    Estimated effect: about 50 → 2 subgroup checks per narrow step.
-5. The deferred terminal (`CompressFinalNarrowBLS::verify_accumulator_v1`)
-   decodes the carried accumulator with `assert_subgroup` on both points; by
-   subgroup closure, `previous ∈ G1²` and `acc = current + [w]·previous ∈ G1²`
-   imply `current ∈ G1²`. Estimated effect: about 15 → 2 subgroup checks. This
-   only matters if a consumer of that program is added (see §1).
+5. The narrow terminals (`CompressFinalNarrowBLS::verify_v1` and
+   `verify_accumulator_v1`) call `assert_subgroup` on both points of the
+   folded pair; by subgroup closure, `previous ∈ G1²` and
+   `acc = current + [w]·previous ∈ G1²` imply `current ∈ G1²`. Estimated
+   effect: about 15 → 2 subgroup checks.
 
 The check counts (about 50 → 2 and about 15 → 2) and the per-check costs are
 estimates from counting call sites, not measured constraint or row counts.
@@ -127,8 +131,9 @@ estimates from counting call sites, not measured constraint or row counts.
   (`KzgPackedTerminal`).
 - `MultiStark/MultiStark/CompressNarrowFixedBLS.lean`: the stage-2 narrow
   fixed-key verifier.
-- `MultiStark/MultiStark/CompressFinalNarrowBLS.lean`: the deferred terminal
-  described in §1 (no consumer).
+- `MultiStark/MultiStark/CompressFinalNarrowBLS.lean`: the terminal
+  (`verify_v1`) and its deferred variant (`verify_accumulator_v1`, no
+  consumer), described in §1.
 - `MultiStark/MultiStark/Export/WideExport.lean` and `TilingExport2.lean`
   (`"bn254" | "bls12-381" | "goldilocks"`), `MultiStark/Examples/PlonkExport.lean`
   (`--curve bn254 | bls12-381`).
@@ -142,8 +147,7 @@ estimates from counting call sites, not measured constraint or row counts.
 - `crates/proof-compression/src/aiur_backend/stages.rs` and `stages/{gl,narrow,terminal}.rs`:
   curve-dispatched `Bn254 | Bls12381` from the manifest's `curve`, with
   curve-separated commitment caches. The stages always use the ceremony
-  setups: `ix compress --aiur-stages` rejects `--dev-kzg-srs` /
-  `--dev-final-srs`.
+  setups: `ix compress --aiur-stages` rejects `--dev-kzg-srs`.
 - `crates/ffi/src/aiur_stages.rs` and `Ix/Cli/AiurStages.lean`:
   `ix compress --aiur-stages` and `ix compress run-stages`. The manifest's
   BLAKE3 pin, format, curve and stage graph are checked
@@ -184,8 +188,18 @@ ix verify <proof-address> --l3-verifier <bundle> --l3-verifier-blake3 <bundle-pi
 
 ## 5. Cutover checklist
 
-Once the BLS12-381 stages have been run end to end and benchmarked next to the
-BN254 stages:
+Done:
+
+- The hand-written Rust compression pipeline (`fri`, `foreign`, `recursive`,
+  `pipeline`, `circuit_metadata` in `crates/proof-compression`) and the
+  Plonkish STARK shrinker are gone. `ix compress` produces KZG/SNARK output only
+  through the Aiur stages (`--aiur-stages`) or `--aiur-gl` / `--aiur-chain`, and
+  without them fails with an error naming the missing manifest; `ix verify`
+  refuses recursive-KZG (`IXBN…`) proofs and `IXSTARK6\0` v2 envelopes.
+- Both narrow terminals check the pairing in-circuit (`verify_v1`).
+
+Remaining, once the BLS12-381 stages have been run end to end and benchmarked
+next to the BN254 stages:
 
 1. Bundle released BN254 (Ignition) and BLS12-381 (Filecoin)
    `ix-aiur-stages-v1` manifests and artifacts as the default backends of
@@ -194,9 +208,6 @@ BN254 stages:
 2. Fold `Ix/Cli/AiurStages.lean` into the default `ix compress`, keeping
    `--aiur-stages` only as an override for custom manifests, and retire
    `run-stages` and the `--aiur-gl` / `--aiur-chain` flags.
-3. Decide whether `CompressFinalNarrowBLS` gets a consumer (an outer verifier
-   that performs the deferred pairing check) or is removed.
-4. Retire the hand-written Rust compression pipeline (`crates/proof-compression/src/{fri,foreign,recursive,pipeline}/`,
-   the Plonkish STARK shrinker) only after every remaining caller has moved to
-   the Aiur stages; the `aiur_backend` modules and the Plonkish shrinker still
-   depend on `pipeline`, `recursive` and `circuit_metadata` today.
+3. Decide whether `CompressFinalNarrowBLS::verify_accumulator_v1` gets a
+   consumer (an outer verifier that performs the deferred pairing check) or is
+   removed.

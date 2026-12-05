@@ -448,7 +448,7 @@ pub struct TerminalMeta {
   pub curve: crate::kzg::Curve,
   pub vk_path: PathBuf,
   pub vk_sha256: [u8; 32],
-  pub setup: crate::pipeline::SetupClass,
+  pub setup: crate::kzg::setup::SetupClass,
   pub anchors: Vec<u8>,
 }
 
@@ -787,7 +787,7 @@ impl Stages {
       terminal_vk: handoff.key.clone(),
       anchors: meta.anchors,
     };
-    let allow_dev = meta.setup == crate::pipeline::SetupClass::Development;
+    let allow_dev = meta.setup == crate::kzg::setup::SetupClass::Development;
     let derived_stmt =
       pins.derive_statement_from_root_claims(&self.root_bytes[1])?;
     if handoff.statement != Some(derived_stmt) {

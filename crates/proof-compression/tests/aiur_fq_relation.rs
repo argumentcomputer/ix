@@ -10,9 +10,9 @@ use aiur::{
 use ark_bn254::{Fq, Fr};
 use ark_ff::{BigInteger, Field, PrimeField};
 use ix_proof_compression::{
+  aiur_backend::native_field::{integer, modulus, scalar},
   aiur_backend::{Bn254, fq, fq_relation, kzg::Backend},
   kzg::{KzgConfig, Scalar, Srs},
-  recursive::native_field::{integer, modulus, scalar},
 };
 use multi_stark::system::SystemWitness;
 use num_bigint::BigUint;

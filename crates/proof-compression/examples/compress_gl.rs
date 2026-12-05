@@ -4,7 +4,7 @@
 //! The proof cannot authorize its own verifier or choose a new public capacity.
 use ix_proof_compression::{
   aiur_backend::compress_gl::{Capacity, Wrapper},
-  pipeline::SetupConfig,
+  kzg::setup::SetupConfig,
 };
 use stark_verifier::compress_wrap::Input;
 use std::{fs, path::Path, time::Instant};

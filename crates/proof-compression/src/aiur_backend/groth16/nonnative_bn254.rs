@@ -271,11 +271,11 @@ fn toom4_inv_matrix() -> &'static [[Fr; 7]; 7] {
       Fr::from(3u64),
     ];
     let mut a = [[Fr::ZERO; 7]; 7];
-    for i in 0..6 {
+    for (row, &x) in a.iter_mut().zip(&xs) {
       let mut pow = Fr::ONE;
-      for cell in &mut a[i] {
-        *cell = pow;
-        pow *= xs[i];
+      for entry in row.iter_mut() {
+        *entry = pow;
+        pow *= x;
       }
     }
     // Row 6: evaluation at ∞ gives w_6.
@@ -899,8 +899,8 @@ fn alloc_bounded_limbs4(
 /// `b62 * b63 == 0`).
 fn alloc_q_lt_3_2_254(cs: &mut R1csBuilder, raw: [u64; 4]) -> [Lc; 4] {
   let mut out = Vec::with_capacity(4);
-  for &r in &raw[..3] {
-    let limb = cs.alloc_witness(|| Fr::from(r));
+  for &word in &raw[..3] {
+    let limb = cs.alloc_witness(|| Fr::from(word));
     let _ = cs.to_bits_le(&limb, 64);
     out.push(limb);
   }
@@ -1374,8 +1374,8 @@ fn reduce_poly7_mod_p(
   // Compute degree-0..7 coefficients t[0..8] of
   //   W(X) + Q_BIAS_LIMB4 * X^4 * P(X) - Q(X) * P(X) - C(X).
   let mut t_items: [Vec<(Lc, Fr)>; 8] = Default::default();
-  for (item, w_d) in t_items.iter_mut().zip(&w.0) {
-    item.push((w_d.clone(), Fr::ONE));
+  for (items, limb) in t_items.iter_mut().zip(&w.0) {
+    items.push((limb.clone(), Fr::ONE));
   }
   for j in 0..4 {
     t_items[4 + j].push((
@@ -2822,9 +2822,9 @@ fn fq_const_linear_comb(cs: &mut R1csBuilder, terms: &[(Fq, &FqVar)]) -> FqVar {
 
     // mod 2^256 check.
     let mut t_items: [Vec<(Lc, Fr)>; 4] = Default::default();
-    for (d, item) in t_items.iter_mut().enumerate() {
-      item.push((poly.0[d].clone(), Fr::ONE));
-      item.push((c.limbs[d].clone(), -Fr::ONE));
+    for ((items, term), limb) in t_items.iter_mut().zip(&poly.0).zip(&c.limbs) {
+      items.push((term.clone(), Fr::ONE));
+      items.push((limb.clone(), -Fr::ONE));
     }
     for i in 0..4 {
       for j in 0..(4 - i) {

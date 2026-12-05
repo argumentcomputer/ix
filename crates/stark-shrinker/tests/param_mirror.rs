@@ -1,11 +1,13 @@
 //! Verifies that all three shipped Endpoint 1 `OuterFriParams` profiles
-//! (`COMPACT_400KB_BALANCED`, `COMPACT_400KB_FAST`, `ULTRA_COMPACT_400KB_ZK`),
+//! (`COMPACT_400KB_BALANCED`, `COMPACT_400KB_FAST`, `ULTRA_COMPACT_400KB_ZK`,
+//! defined in `stark_shrinker::params` since the Plonkish shrinker was removed),
 //! their `AIUR_*_PARAMS` aliases, and `STAGE_1_PINNING_V6` match their Lean
 //! mirrors in `Ix/Aiur/Parameters.lean` field-for-field.
 
 use stark_shrinker::{
   AIUR_COMPACT_PARAMS, AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS,
-  AIUR_PROFILE_NAMES, AIUR_PROFILES, OuterFriParams, envelope::ShrinkMode,
+  AIUR_PROFILE_NAMES, AIUR_PROFILES, envelope::ShrinkMode,
+  params::OuterFriParams,
 };
 
 const LEAN_PARAMETERS_PATH: &str =
@@ -227,7 +229,9 @@ fn ep1_lean_mirror_matches_all_shipped_profiles() {
     "ep1CompactFriParameters",
   );
 
-  // Check mandatory Stage-1 pinning and v6 protocol constants.
+  // Check the Stage-1 pinning and v6 protocol constants. `ep1Stage1PinningV6`
+  // is the flag of the pinned Endpoint 1 outer form (`Ep1PureVerifier`); the
+  // shipped Aiur v3 shrinker writes its outer proof as one unpinned shard.
   assert_eq!(
     parse_nat_def(&source, "ep1Stage1PinningV6"),
     stark_key::security::STAGE_1_PINNING_V6,

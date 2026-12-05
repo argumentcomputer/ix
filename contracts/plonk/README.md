@@ -8,10 +8,14 @@ BLAKE3 before delegating to the pinned PLONK verifier. BLS12-381 uses Pectra
 EIP-2537 precompiles (`0x0c`, `0x0f`); BN254 uses Ethereum's EIP-196/197 BN254
 precompiles (`0x06`, `0x07`, `0x08`).
 
+The pairing endpoints (BN254, BLS12-381) are legacy demonstrations, not supported in
+production.
+
 ## Archival status of `src/PlonkVerifier.sol` (Release 0.5)
 
 `src/PlonkVerifier.sol` is the **archived Release 0.5** BN254 PLONK verifier
-targeting `crates/proof-compression/verifying-keys/0.5/plonk-verifying-key.bin`
+targeting the 0.5 `plonk-verifying-key.bin` (removed with the hand-written Rust
+compression pipeline, `ab8827bcc0`; its SHA-256 stays in the fixture)
 (`vk_version = 7`, pre-key-bound KZG). It is retained for historical regression
 testing against `testdata/nat-add-comm.json` and as the BN254 EIP-196/197 body
 template embedded by the native Rust PLONK exporter; **it rejects all Release
@@ -53,8 +57,7 @@ call returns `true`.
 ## Foundry tests
 
 The BN254 tests use the archived Release 0.5 fixture in
-`testdata/nat-add-comm.json`, whose `verifyingKeySHA256` must match
-`crates/proof-compression/verifying-keys/0.5/plonk-verifying-key.bin`. The
+`testdata/nat-add-comm.json`, whose `verifyingKeySHA256` is that of the removed 0.5 `plonk-verifying-key.bin`. The
 BLS12-381 tests use `testdata/bls12-381/Bls12381PlonkVerifier.sol` and
 `testdata/bls12-381/proof.json`. The test suites cover acceptance, changed
 digests, malformed proofs, raw-verifier negative controls (unreduced inputs

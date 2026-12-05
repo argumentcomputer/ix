@@ -1003,11 +1003,11 @@ fn solver_detects_unsatisfied_pre_and_post_gates() {
 
 #[test]
 fn dev_srs_never_emits_unmarked_plonk_solidity_and_ceremony_emits_clean() {
+  use crate::kzg::setup::SetupClass;
   use crate::kzg::srs::filecoin::{
     FILECOIN_PREFIX_2P8_FIXTURE, FILECOIN_PREFIX_2P8_MANIFEST_BLAKE3,
     load_filecoin_cache,
   };
-  use crate::pipeline::SetupClass;
 
   // Development BN254 SRS: marked header, renamed contract, `.DEV_INSECURE.sol`.
   let (bn_scs_bytes, _, _) = build_rich_scs::<Bn254>(0);

@@ -1,28 +1,30 @@
 import Ix.Cert.MultiStark.PinnedProductionVerifier
 
-/-! # Pure-Lean Endpoint 1 Transparent `IXSTARK6` Verifier (`Ix.Cert.MultiStark.Ep1PureVerifier`)
+/-! # Pure-Lean Endpoint 1 Transparent `IXSTARK6` Verifier, pinned form (`Ix.Cert.MultiStark.Ep1PureVerifier`)
 
-Mathlib-free, zero-FFI byte-level decoder and verifier for **transparent Release 0.5 Endpoint 1
-(`--stark-128`, Protocol `v6`, `Goldilocks^3`, 32-byte `BLAKE3-256`, `FriBatching::Tensor`,
-`stage_1_pinning = 1`)** `IXSTARK6\0` envelopes across all three shipped transparent formats:
+Mathlib-free, zero-FFI byte-level decoder and verifier for transparent Endpoint 1
+(`--stark-128`, Protocol `v6`, `Goldilocks^3`, 32-byte `BLAKE3-256`, `FriBatching::Tensor`)
+Lean-compiled Aiur `IXSTARK6\0` v3 envelopes (143-byte header, 1 or 2 hops) whose outer proof
+is a **stage-1 pinned** one-shard batch (`stage_1_pinning = 1`), encoded `compact-v1` with its
+pin trailer (`compact_codec::encode_v6_pinned`).
 
-1. **Plonkish `FixedRoot` (`IXSTARK6\0` v2 `B3_All` & v3 `Blake3Air`, 141-byte header)**:
-   both `compact-v1` pinned payloads (`compact_codec::encode_v6_pinned`) and raw pinned
-   `BatchProof` payloads.
-2. **Lean-compiled Aiur FRI-tailored (`IXSTARK6\0` v3, 143-byte header, 1-hop & 2-hop)**:
-   `compact-v1` pinned payloads (`compact_codec::encode_v6_pinned`).
-3. **Standalone Aiur (`IXSTARK6\0` v1, 139-byte header)**:
-   raw 1-shard pinned `BatchProof` payloads.
+`verifyAiurV3Envelope` decodes and validates the header, checks the outer verifying key
+(`stage_1_pinning == 1`, parameter match against the header, an admitted Endpoint 1 profile),
+reconstructs canonical `CertiFri.P3.Wire.PinnedBatch` bytes from the `compact-v1` payload, and
+delegates to `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`, which runs
+CertiFRI's `Profile.verifyBytesPinned`. An unpinned payload or key is rejected.
 
-Every transparent `--stark-128` verification decodes and validates the `IXSTARK6\0` envelope
-header, checks the outer verifying key (`stage_1_pinning == 1`, parameter match against header,
-Release 0.5 profile floor), reconstructs canonical `CertiFri.P3.Wire.PinnedBatch` bytes from
-`compact-v1` when compact encoding is used, and delegates directly to
-`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction` — which invokes the exact
-formally proved **`CertiFri.Stark.Profile.verifyBytesPinned`** verifier with zero Rust FFI!
+**What this verifier is not used for (as of the `sb/ixcc-e2e` merge).** The shipped Aiur v3
+shrinker writes its transparent outer proof as one **unpinned** shard (`compact_codec::encode_v6`;
+ruling S8), and `ix verify` checks it with the Rust verifier and CertiFRI's compact verifiers
+(`Ix.Cert.MultiStark.OuterCompact.outerAccepts`, theorem `OuterCompact.outerVerify_sound`). No
+shipped prover writes the pinned form this file reads, so `ix verify` does not route Endpoint 1
+proofs here; its tests run on a synthetic pinned fixture (`Tests/Fixtures/Ep1/fast_aiur_v3`,
+`crates/stark-shrinker/examples/ep1_fixture_gen.rs`). It becomes applicable when the outer hop is
+proved pinned (pinning required everywhere, a later work item). The Plonkish (`IXSTARK6\0` v2,
+141-byte `Blake3Air` v3) and standalone v1 forms it also read went with those shrinkers.
 
-Hiding `--stark-128-zk` (`v6-zk`, `mode_tag = 2`) is strictly rejected here and routed honestly
-to the Rust ZK verifier at the CLI layer (`v6-zk` hiding PCS is out of Release 0.5 formal scope).
+Hiding `--stark-128-zk` (`v6-zk`, `mode_tag = 2`) is rejected here.
 -/
 
 namespace Ix.Cert.MultiStark.Ep1PureVerifier
@@ -33,9 +35,7 @@ open Ix.Cert.MultiStark.PinnedVerifier
 /-- 9-byte `IXSTARK6\0` envelope magic. -/
 def ENVELOPE_MAGIC : ByteArray := "IXSTARK6\x00".toUTF8
 
-/-- Fixed header lengths of the three `IXSTARK6\0` envelope schemas. -/
-def V1_HEADER_LEN : Nat := 139
-def PLONKISH_HEADER_LEN : Nat := 141
+/-- Fixed header length of the Lean-compiled Aiur `IXSTARK6\0` v3 envelope. -/
 def AIUR_V3_HEADER_LEN : Nat := 143
 
 /-- Required wire tags for transparent Release 0.5 Protocol `v6` (`--stark-128`). -/
@@ -443,13 +443,6 @@ def HeaderParams.ep1ProfileName (p : HeaderParams) : String :=
   else if p.numQueries == 55 && p.queryPowBits == 30 then "compact"
   else s!"custom(lb={p.logBlowup},q={p.numQueries},qpow={p.queryPowBits})"
 
-/-- Check whether `HeaderParams` equals one of the two shipped transparent v1 profiles
-(`DEFAULT_PARAMS`: `lb=3, q=78, qpow=20`; `COMPACT_PARAMS`: `lb=4, q=66, qpow=20`). -/
-def HeaderParams.isAdmittedV1Profile (p : HeaderParams) : Bool :=
-  p.capHeight == 0 && p.logFinalPolyLen == 0 && p.maxLogArity == 1 && p.commitPowBits == 0 &&
-  ((p.logBlowup == 3 && p.numQueries == 78 && p.queryPowBits == 20) ||
-   (p.logBlowup == 4 && p.numQueries == 66 && p.queryPowBits == 20))
-
 /-- Exact equality check between an envelope header's parameters and a decoded `KeyParams`
 (also requiring `stage1Pinning == true`). -/
 private def checkKeyMatchesHeaderParams (key : Key) (hp : HeaderParams) : Except String Unit := do
@@ -473,70 +466,6 @@ private def readHeaderParams (c : Cursor) : Except String (HeaderParams × Curso
   let (commitPowBits, c) ← c.readU16LE
   let (queryPowBits, c) ← c.readU16LE
   pure ({ logBlowup, capHeight, logFinalPolyLen, maxLogArity, numQueries, commitPowBits, queryPowBits }, c)
-
-/-- Parsed header of a transparent Plonkish `IXSTARK6\0` v2 (`B3_All`) or v3 (`Blake3Air`) envelope. -/
-structure PlonkishHeader where
-  blake3Air : Bool
-  compactEncoding : Bool
-  hops : Nat
-  params : HeaderParams
-  shrinkerVkDigest : ByteArray
-  innerVkDigest : ByteArray
-  claimDigest : ByteArray
-  proofLen : Nat
-  deriving BEq, DecidableEq
-
-/-- Parse and strictly validate a transparent `--stark-128` Plonkish `IXSTARK6\0` v2/v3 envelope
-header (141 bytes) and return `(header, proofPayload)`. -/
-def parsePlonkishTransparent (envelope : ByteArray) : Except String (PlonkishHeader × ByteArray) := do
-  if envelope.size < PLONKISH_HEADER_LEN then
-    throw s!"ep1 plonkish: envelope too short ({envelope.size} bytes, minimum {PLONKISH_HEADER_LEN})"
-  if envelope.extract 0 ENVELOPE_MAGIC.size != ENVELOPE_MAGIC then
-    throw "ep1 plonkish: invalid magic (expected IXSTARK6\\0)"
-  let c : Cursor := { bytes := envelope, pos := ENVELOPE_MAGIC.size }
-  let (ver, c) ← c.readU16LE
-  let blake3Air ← match ver with
-    | 2 => pure false
-    | 3 => pure true
-    | v => throw s!"ep1 plonkish: unsupported envelope version {v} (expected 2 or 3)"
-  let (proto, c) ← c.readU16LE
-  if proto != PROTOCOL_VERSION_V6 then
-    throw s!"ep1 plonkish: unsupported protocol version {proto} (only Protocol v6 is accepted)"
-  let (extDeg, c) ← c.readU16LE
-  if extDeg != EXTENSION_DEGREE_FP3 then
-    throw s!"ep1 plonkish: unsupported extension degree {extDeg} (only Fp^3 is accepted)"
-  let (mode, c) ← c.readU8
-  if mode != MODE_STARK_128 then
-    throw s!"ep1 plonkish: pure-Lean verifier only admits transparent --stark-128 (mode=1, got {mode})"
-  let (batching, c) ← c.readU8
-  if batching != FRI_BATCHING_TENSOR then
-    throw s!"ep1 plonkish: unsupported FRI batching {batching} (only Tensor=1 is accepted)"
-  let (codec, c) ← c.readU8
-  let compactEncoding ← match codec with
-    | 0 => pure false
-    | 1 => pure true
-    | v => throw s!"ep1 plonkish: unsupported payload codec tag {v}"
-  let (hops, c) ← c.readU8
-  if hops < 1 || hops > 4 then
-    throw s!"ep1 plonkish: unsupported hop count {hops} (expected 1..4)"
-  let (params, c) ← readHeaderParams c
-  let (zkRw, c) ← c.readU16LE
-  let (minLogDeg, c) ← c.readU16LE
-  if zkRw != 0 || minLogDeg != 0 then
-    throw s!"ep1 plonkish: transparent --stark-128 envelope must have W_R=0 and min_log_degree=0 (got {zkRw}, {minLogDeg})"
-  let (shrinkerVkDigest, c) ← c.readDigest32
-  let (innerVkDigest, c) ← c.readDigest32
-  let (claimDigest, c) ← c.readDigest32
-  let (proofLenU64, c) ← c.readU64LE
-  let proofLen := proofLenU64.toNat
-  if proofLen == 0 then
-    throw "ep1 plonkish: empty proof payload"
-  if c.pos != PLONKISH_HEADER_LEN || PLONKISH_HEADER_LEN + proofLen != envelope.size then
-    throw s!"ep1 plonkish: envelope length mismatch (header declares {PLONKISH_HEADER_LEN + proofLen}, got {envelope.size})"
-  let hdr : PlonkishHeader := {
-    blake3Air, compactEncoding, hops, params, shrinkerVkDigest, innerVkDigest, claimDigest, proofLen
-  }
-  pure (hdr, envelope.extract PLONKISH_HEADER_LEN envelope.size)
 
 /-- Parsed header of a transparent Aiur `IXSTARK6\0` v3 envelope (143 bytes). -/
 structure AiurV3Header where
@@ -604,100 +533,7 @@ def parseAiurV3Transparent (envelope : ByteArray) : Except String (AiurV3Header 
   }
   pure (hdr, envelope.extract AIUR_V3_HEADER_LEN envelope.size)
 
-/-- Parsed header of a transparent standalone Aiur `IXSTARK6\0` v1 envelope (139 bytes). -/
-structure AiurV1Header where
-  params : HeaderParams
-  shrinkerVkDigest : ByteArray
-  innerVkDigest : ByteArray
-  claimDigest : ByteArray
-  proofLen : Nat
-  deriving BEq, DecidableEq
-
-/-- Parse and strictly validate a transparent `--stark-128` standalone Aiur `IXSTARK6\0` v1
-envelope header (139 bytes) and return `(header, proofPayload)`. -/
-def parseAiurV1Transparent (envelope : ByteArray) : Except String (AiurV1Header × ByteArray) := do
-  if envelope.size < V1_HEADER_LEN then
-    throw s!"ep1 aiur-v1: envelope too short ({envelope.size} bytes, minimum {V1_HEADER_LEN})"
-  if envelope.extract 0 ENVELOPE_MAGIC.size != ENVELOPE_MAGIC then
-    throw "ep1 aiur-v1: invalid magic (expected IXSTARK6\\0)"
-  let c : Cursor := { bytes := envelope, pos := ENVELOPE_MAGIC.size }
-  let (ver, c) ← c.readU16LE
-  if ver != 1 then
-    throw s!"ep1 aiur-v1: unsupported envelope version {ver} (expected 1)"
-  let (proto, c) ← c.readU16LE
-  if proto != PROTOCOL_VERSION_V6 then
-    throw s!"ep1 aiur-v1: unsupported protocol version {proto} (only Protocol v6 is accepted)"
-  let (extDeg, c) ← c.readU16LE
-  if extDeg != EXTENSION_DEGREE_FP3 then
-    throw s!"ep1 aiur-v1: unsupported extension degree {extDeg} (only Fp^3 is accepted)"
-  let (mode, c) ← c.readU8
-  if mode != MODE_STARK_128 then
-    throw s!"ep1 aiur-v1: pure-Lean verifier only admits transparent --stark-128 (mode=1, got {mode})"
-  let (batching, c) ← c.readU8
-  if batching != FRI_BATCHING_TENSOR then
-    throw s!"ep1 aiur-v1: unsupported FRI batching {batching} (only Tensor=1 is accepted)"
-  let (params, c) ← readHeaderParams c
-  let (zkRw, c) ← c.readU16LE
-  let (minLogDeg, c) ← c.readU16LE
-  if zkRw != 0 || minLogDeg != 0 then
-    throw s!"ep1 aiur-v1: transparent --stark-128 envelope must have W_R=0 and min_log_degree=0 (got {zkRw}, {minLogDeg})"
-  let (shrinkerVkDigest, c) ← c.readDigest32
-  let (innerVkDigest, c) ← c.readDigest32
-  let (claimDigest, c) ← c.readDigest32
-  let (proofLenU64, c) ← c.readU64LE
-  let proofLen := proofLenU64.toNat
-  if proofLen == 0 then
-    throw "ep1 aiur-v1: empty proof payload"
-  if c.pos != V1_HEADER_LEN || V1_HEADER_LEN + proofLen != envelope.size then
-    throw s!"ep1 aiur-v1: envelope length mismatch (header declares {V1_HEADER_LEN + proofLen}, got {envelope.size})"
-  let hdr : AiurV1Header := { params, shrinkerVkDigest, innerVkDigest, claimDigest, proofLen }
-  pure (hdr, envelope.extract V1_HEADER_LEN envelope.size)
-
 /-! ## End-to-End Pure-Lean EP1 Verifiers (`CertiFri.Stark.Profile.verifyBytesPinned`) -/
-
-/-- **Pure-Lean transparent Plonkish EP1 (`IXSTARK6\0` v2/v3) verifier.**
-Validates the envelope header against trusted expected metadata, decodes the outer key
-(requiring `stage_1_pinning = 1` and exact parameter parity), reconstructs canonical
-`CertiFri.P3.Wire.PinnedBatch` bytes from `compact-v1` (or validates raw bincode when
-`compactEncoding = false`), and verifies directly with
-`PinnedVerifier.verifyBytesPinnedProduction` (`CertiFri.Stark.Profile.verifyBytesPinned`). -/
-def verifyPlonkishEnvelope
-    (outerVkBytes expectedClaimsBytes envelope : ByteArray)
-    (expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest : ByteArray)
-    (expectedBlake3Air expectedCompactEncoding : Bool)
-    (expectedHops : Nat) : Except String (PlonkishHeader × Nat) := do
-  let (hdr, payload) ← parsePlonkishTransparent envelope
-  if !hdr.params.isAdmittedEp1Profile then
-    throw s!"ep1 plonkish: outer FRI parameters ({hdr.params.ep1ProfileName}) are not an admitted transparent EP1 profile"
-  if hdr.blake3Air != expectedBlake3Air || hdr.compactEncoding != expectedCompactEncoding ||
-      hdr.hops != expectedHops then
-    throw "ep1 plonkish: envelope encoding/backend/hops mismatch with derived verifier"
-  if hdr.shrinkerVkDigest != expectedShrinkerVkDigest then
-    throw "ep1 plonkish: shrinker VK digest mismatch"
-  if hdr.innerVkDigest != expectedInnerVkDigest then
-    throw "ep1 plonkish: inner VK digest mismatch"
-  if hdr.claimDigest != expectedClaimDigest then
-    throw "ep1 plonkish: claim digest mismatch"
-  let some key := decodeKey outerVkBytes
-    | throw "ep1 plonkish: invalid outer Protocol v6 verifying key"
-  checkKeyMatchesHeaderParams key hdr.params
-  let (pinnedBatchBytes, activeCount) ←
-    if hdr.compactEncoding then
-      decodeCompactV1PinnedToBatchBytes key expectedClaimsBytes payload
-    else
-      match decodeBatchPinned payload with
-      | none => throw "ep1 plonkish: invalid raw pinned BatchProof payload"
-      | some pb =>
-        if pb.batch.proofs.size != 1 || pb.batch.preamble.headers.size != 1 ||
-            !pb.batch.preamble.messages.isEmpty || pb.pinned.size != 1 then
-          throw "ep1 plonkish: raw pinned BatchProof must have 1 shard, 1 pin table, and no messages"
-        let some sp := pb.batch.proofs[0]?
-          | throw "ep1 plonkish: raw pinned BatchProof has no shard proof"
-        let active := (sp.active.filter id).size
-        pure (payload, active)
-  unless verifyBytesPinnedProduction outerVkBytes expectedClaimsBytes pinnedBatchBytes do
-    throw "ep1 plonkish: pure-Lean CertiFri.Stark.Profile.verifyBytesPinned verification failed"
-  pure (hdr, activeCount)
 
 /-- **Pure-Lean transparent Aiur v3 EP1 (`IXSTARK6\0` v3, 143-byte header) verifier.**
 Validates the envelope header against trusted expected metadata (including `keyPolicy`, `hops`,
@@ -731,36 +567,6 @@ def verifyAiurV3Envelope
   unless verifyBytesPinnedProduction outerVkBytes expectedClaimsBytes pinnedBatchBytes do
     throw "ep1 aiur-v3: pure-Lean CertiFri.Stark.Profile.verifyBytesPinned verification failed"
   pure (hdr, activeCount)
-
-/-- **Pure-Lean transparent standalone Aiur v1 (`IXSTARK6\0` v1, 139-byte header) verifier.**
-Validates the envelope header and outer key (`stage_1_pinning = 1`) and verifies the raw
-1-shard pinned `BatchProof` directly with `PinnedVerifier.verifyBytesPinnedProduction`
-(`CertiFri.Stark.Profile.verifyBytesPinned`). -/
-def verifyAiurV1Envelope
-    (outerVkBytes expectedClaimsBytes envelope : ByteArray)
-    (expectedShrinkerVkDigest expectedInnerVkDigest expectedClaimDigest : ByteArray) :
-    Except String AiurV1Header := do
-  let (hdr, payload) ← parseAiurV1Transparent envelope
-  if !hdr.params.isAdmittedV1Profile then
-    throw s!"ep1 aiur-v1: outer FRI parameters are not an admitted transparent v1 profile"
-  if hdr.shrinkerVkDigest != expectedShrinkerVkDigest then
-    throw "ep1 aiur-v1: shrinker VK digest mismatch"
-  if hdr.innerVkDigest != expectedInnerVkDigest then
-    throw "ep1 aiur-v1: inner VK digest mismatch"
-  if hdr.claimDigest != expectedClaimDigest then
-    throw "ep1 aiur-v1: claim digest mismatch"
-  let some key := decodeKey outerVkBytes
-    | throw "ep1 aiur-v1: invalid outer Protocol v6 verifying key"
-  checkKeyMatchesHeaderParams key hdr.params
-  match decodeBatchPinned payload with
-  | none => throw "ep1 aiur-v1: invalid pinned BatchProof payload"
-  | some pb =>
-    if pb.batch.proofs.size != 1 || pb.batch.preamble.headers.size != 1 ||
-        !pb.batch.preamble.messages.isEmpty || pb.pinned.size != 1 then
-      throw "ep1 aiur-v1: pinned BatchProof must have 1 shard, 1 pin table, and no messages"
-  unless verifyBytesPinnedProduction outerVkBytes expectedClaimsBytes payload do
-    throw "ep1 aiur-v1: pure-Lean CertiFri.Stark.Profile.verifyBytesPinned verification failed"
-  pure hdr
 
 /-- Boolean summary wrapper suitable for CLI bridge installation. -/
 def verifyCompactV1PinnedDirect (outerVkBytes expectedClaimsBytes compactPayload : ByteArray) : Bool :=

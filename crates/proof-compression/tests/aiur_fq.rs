@@ -17,12 +17,12 @@ use aiur::{
 use ark_bn254::Fq;
 use ark_ff::{BigInteger, Field, PrimeField};
 use ix_proof_compression::{
+  aiur_backend::native_field::{integer, modulus},
   aiur_backend::{
     Bn254, fq,
     kzg::{Backend, circuit_inputs},
   },
   kzg::{KzgConfig, Scalar, Srs},
-  recursive::native_field::{integer, modulus},
 };
 use multi_stark::{
   expr::{Expr, Source},

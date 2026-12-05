@@ -5,8 +5,8 @@
 
 use super::AiurCurve;
 use crate::{
+  aiur_backend::native_field::{integer, modulus, scalar},
   kzg::{CurveScalar, Scalar},
-  recursive::native_field::{integer, modulus, scalar},
 };
 use aiur::{bytecode::Type, hints::HintChannels};
 use ark_ff::{BigInteger, PrimeField};

@@ -3,12 +3,12 @@ import Aiur.Library.U32.Goldilocks
 
 /-! # Goldilocks-in-BN254 Plonkish Circuit-to-Circuit Compiler (Schematic Model)
 
-Schematic Lean model inspired by — **not** a direct formalization of — the Rust
-foreign-field translator (`crates/proof-compression/src/foreign.rs`,
-`src/foreign/interval.rs`, `src/foreign/quotient.rs`). In particular, the Rust
-bound/interval analysis is not formalized here, and no theorem links `foreignCompile`
-to `GoldilocksCircuit::translate` or the hand-written circuits behind
-`verifying-keys/0.6/recursive-vk.bin`:
+Schematic Lean model inspired by — **not** a formalization of — the Rust foreign-field
+translator of the hand-written compression pipeline (`crates/proof-compression/src/foreign.rs`,
+`src/foreign/interval.rs`, `src/foreign/quotient.rs`). That Rust code was removed
+(`ab8827bcc0`, owner decision 2026-12-04), so this model describes no shipped code; it stays
+because the pairing-endpoint chain statements (legacy demonstrations) import it. No theorem
+links `foreignCompile` to any Rust translator. Contents:
 1. Moduli and field definitions (`goldilocksP`, `bn254FrModulus`, `GoldilocksF`,
    `BN254Fr`, `goldilocksP_lt_bn254FrModulus`, `two_pow_194_lt_bn254FrModulus`).
 2. Signed coefficients (`signedCoeff`, `signedCoeff_mod_eq`, `abs_signedCoeff_le`)

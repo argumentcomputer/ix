@@ -155,24 +155,6 @@ full `K`-lane row-weight parity (`D1-6`), and Tier-2 tensor challenge cap (`kCol
 def backend : Ix.Cli.PureStarkVerifier.Backend where
   verifyBatchBytes vkBytes claimsBytes proofBytes :=
     verifyBatchBytesFull vkBytes claimsBytes proofBytes
-  verifyEp1Plonkish outerVkBytes claimsBytes envelope svk ivk clm blake3Air compact hops := do
-    let (hdr, active) ←
-      Ix.Cert.MultiStark.Ep1PureVerifier.verifyPlonkishEnvelope
-        outerVkBytes claimsBytes envelope svk ivk clm blake3Air compact hops
-    pure {
-      logBlowup := hdr.params.logBlowup
-      capHeight := hdr.params.capHeight
-      logFinalPolyLen := hdr.params.logFinalPolyLen
-      maxLogArity := hdr.params.maxLogArity
-      numQueries := hdr.params.numQueries
-      commitPowBits := hdr.params.commitPowBits
-      queryPowBits := hdr.params.queryPowBits
-      activeCircuits := active
-      shrinkerVkDigest := hdr.shrinkerVkDigest
-      innerVkDigest := hdr.innerVkDigest
-      claimDigest := hdr.claimDigest
-      proofBytes := hdr.proofLen
-    }
   verifyEp1AiurV3 outerVkBytes claimsBytes envelope svk ivk clm hops lowering keyPolicy := do
     let (hdr, active) ←
       Ix.Cert.MultiStark.Ep1PureVerifier.verifyAiurV3Envelope
@@ -186,24 +168,6 @@ def backend : Ix.Cli.PureStarkVerifier.Backend where
       commitPowBits := hdr.params.commitPowBits
       queryPowBits := hdr.params.queryPowBits
       activeCircuits := active
-      shrinkerVkDigest := hdr.shrinkerVkDigest
-      innerVkDigest := hdr.innerVkDigest
-      claimDigest := hdr.claimDigest
-      proofBytes := hdr.proofLen
-    }
-  verifyEp1AiurV1 outerVkBytes claimsBytes envelope svk ivk clm := do
-    let hdr ←
-      Ix.Cert.MultiStark.Ep1PureVerifier.verifyAiurV1Envelope
-        outerVkBytes claimsBytes envelope svk ivk clm
-    pure {
-      logBlowup := hdr.params.logBlowup
-      capHeight := hdr.params.capHeight
-      logFinalPolyLen := hdr.params.logFinalPolyLen
-      maxLogArity := hdr.params.maxLogArity
-      numQueries := hdr.params.numQueries
-      commitPowBits := hdr.params.commitPowBits
-      queryPowBits := hdr.params.queryPowBits
-      activeCircuits := 0
       shrinkerVkDigest := hdr.shrinkerVkDigest
       innerVkDigest := hdr.innerVkDigest
       claimDigest := hdr.claimDigest

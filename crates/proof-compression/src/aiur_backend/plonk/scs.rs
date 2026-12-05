@@ -212,7 +212,8 @@ pub fn pairing<F: AiurField>(
 /// terminal schema's format (`ix-aiur-plonk-terminal-v1`): the function and
 /// ROM circuits at these capacities and the public and output counts. The
 /// exporter reads only these; the circuits' expressions come from the
-/// `.ixa`, so they are left empty.
+/// `.ixa`, so they are left empty. The entry either checks the pairing itself
+/// and has no output, or returns the accumulator's affine words.
 pub fn stage<F: AiurField>(
   plan: &TracePlan<'_, F>,
   compiler: &Compiler<'_, '_, F>,
@@ -223,9 +224,11 @@ pub fn stage<F: AiurField>(
 ) -> Result<serde_json::Value, String> {
   let accumulator_words = F::Curve::TERMINAL_OUTPUT_WORDS;
   let claim = plan.public_claim(entry, public_args, output)?;
-  if output.len() != accumulator_words || claim.len() != 4 + accumulator_words {
+  if (!output.is_empty() && output.len() != accumulator_words)
+    || claim.len() != 4 + output.len()
+  {
     return Err(format!(
-      "terminal requires two public statement limbs and {accumulator_words} private outputs"
+      "terminal requires two public statement limbs and no or {accumulator_words} private outputs"
     ));
   }
   let names = compiler.names();
@@ -245,7 +248,7 @@ pub fn stage<F: AiurField>(
     .collect();
   Ok(
     serde_json::json!({"format": super::TERMINAL_FORMAT, "callable": F::default().try_to_u64(claim[1])?,
-    "public_inputs": 2, "private_outputs": accumulator_words, "boolean_requests": true, "circuits": circuits}),
+    "public_inputs": 2, "private_outputs": output.len(), "boolean_requests": true, "circuits": circuits}),
   )
 }
 

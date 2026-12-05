@@ -9,6 +9,7 @@
 //! [`setup_dev`] uses a deterministic BLAKE3 XOF trapdoor derivation and is
 //! explicitly **DEV / UNSAFE** (no trusted setup ceremony).
 
+pub mod bundle;
 pub mod fermat_demo;
 pub mod nonnative_bn254;
 pub mod plonk_wrapper_r1cs;
@@ -22,6 +23,10 @@ pub mod verifier;
 #[cfg(test)]
 mod tests;
 
+pub use bundle::{
+  ExportedGroth16Bundle, IX_GROTH16_VERIFIER_SOL, export_groth16_bundle,
+  wrap_bn254_plonk_proof,
+};
 pub use fermat_demo::{
   FERMAT_DEMO_DEV_SEED, FERMAT_MARGIN_NOTE, FERMAT_VECTOR_FORMAT,
   FermatDemoVector, G1Decimal, G2Decimal, ProofDecimal, VerifyingKeyDecimal,

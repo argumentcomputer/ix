@@ -78,15 +78,35 @@ mod tests {
       )
       .is_zero()
     );
+    assert!(
+      !ArkBn254::multi_pairing(
+        [anchors.g1[1], -anchors.g1[1]],
+        [anchors.g2, anchors.tau_g2],
+      )
+      .is_zero()
+    );
   }
 
   #[test]
-  fn pinned_ignition_parameters_match_the_release_verifying_key() {
-    let release = crate::pipeline::ignition_parameters().unwrap();
-    assert_eq!(
-      release.to_bytes().unwrap(),
-      IGNITION_VERIFIER_PARAMS_BYTES,
-      "the bundled release key's Ignition parameters differ from the pinned anchors"
+  fn pinned_anchors_are_prime_order_points_with_one_encoding() {
+    let anchors = ignition_anchors();
+    for point in &anchors.g1 {
+      assert!(point.is_on_curve());
+      assert!(point.is_in_correct_subgroup_assuming_on_curve());
+    }
+    for point in [anchors.g2, anchors.tau_g2] {
+      assert!(point.is_on_curve());
+      assert!(point.is_in_correct_subgroup_assuming_on_curve());
+    }
+    let mut extended = IGNITION_VERIFIER_PARAMS_BYTES.to_vec();
+    extended.push(0);
+    assert!(VerifierParams::<Bn254>::from_bytes(&extended).is_err());
+    assert!(
+      VerifierParams::<Bn254>::from_bytes(
+        &IGNITION_VERIFIER_PARAMS_BYTES
+          [..IGNITION_VERIFIER_PARAMS_BYTES.len() - 1]
+      )
+      .is_err()
     );
   }
 }

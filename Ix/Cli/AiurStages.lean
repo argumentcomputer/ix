@@ -171,7 +171,7 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
       return f.as! String
     let manifest ← req "aiur-stages"
     let pin ← req "aiur-stages-blake3"
-    for flag in #["stark-128", "stark-128-zk", "compact", "aiur-shrinker", "groth16", "dev-kzg-srs", "dev-final-srs"] do
+    for flag in #["stark-128", "stark-128-zk", "compact", "aiur-shrinker", "dev-kzg-srs"] do
       if p.hasFlag flag then
         throw (IO.userError s!"--{flag} cannot be combined with --aiur-stages")
     if Ix.Cli.AiurCompression.selected p then
@@ -200,8 +200,6 @@ def runOnProof (p : Cli.Parsed) : IO UInt32 := do
       { out := (p.flag? "out").map (·.as! String) } addr
     if p.hasFlag "fresh" then
       Ix.Cli.AiurCompression.resetOutput out
-    -- Raw inputs go to `<out>/aiur-root/` so that a normalized root checkpoint
-    -- in `<out>/root/`, which `ix compress` reuses, is never overwritten.
     let rootDir : System.FilePath := System.FilePath.mk out / "aiur-root"
     IO.FS.createDirAll rootDir
     IO.FS.writeBinFile (rootDir / "root-vk.bin") vk

@@ -296,16 +296,15 @@ def testEnvProofOptions : LSpec.Spec := do
   itBool "whole-env proving is explicitly selected without constant rows"
     ((options ["--env", "Init", "--constants", "none", "--env-mode", "prove"]).any fun opts =>
       opts.mode == .prove && opts.hostArgs.isEmpty && !opts.development)
-  itBool "whole-env compression defaults to production PLONK"
-    ((options ["--env-mode", "compress"]).any fun opts =>
-      opts.compressArgs == #["--plonk"])
-  itBool "development PLONK selects both development setups"
-    ((options ["--env-mode", "compress", "--env-dev-srs"]).any fun opts =>
-      opts.compressArgs == #["--plonk", "--dev-kzg-srs", "--dev-final-srs"])
-  itBool "KZG and GPU configuration reach the measured tools"
-    ((options ["--env-mode", "compress", "--env-compression", "kzg", "--env-dev-srs",
+  itBool "whole-env compression without an Aiur path is refused"
+    ((options ["--env-mode", "compress"]).isNone
+      && (options ["--env-mode", "compress", "--env-compression", "plonk"]).isNone
+      && (options ["--env-mode", "compress", "--env-compression", "kzg"]).isNone)
+  itBool "GPU configuration reaches the prover"
+    ((options ["--env-mode", "compress", "--env-compression", "aiur-bn",
+      "--aiur-chain", "trusted-chain.json", "--aiur-chain-blake3", "expected-pin",
       "--gpu-device", "0", "--max-ram", "200"]).any fun opts =>
-      opts.compressArgs == #["--dev-kzg-srs"] &&
+      opts.compressArgs == #["--aiur-chain", "trusted-chain.json", "--aiur-chain-blake3", "expected-pin"] &&
       opts.hostArgs == #["--gpu-device", "0", "--max-ram", "200"])
   itBool "Aiur BN forwards only the independently selected chain manifest"
     ((options ["--env-mode", "compress", "--env-compression", "aiur-bn",
