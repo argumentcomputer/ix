@@ -106,7 +106,11 @@ ix's `flake.nix` is not pinned. It selects the toolchain (the repository's
 `blake3-lean` nodes are pinned in `flake.lock`, and the `blake3-pure` entry
 below ties `blake3-lean` to the Lake pin) and exposes `nix/checks.nix`'s checks as
 `ixcc-*`. What it exposes is checked by `ixcc.yml` (below), not by this
-audit.
+audit. Since 2026-12-04 it also holds the recipes of IxCC's packages (`ixckSrc`,
+`ixccLib`, `ixccCLI` and `mkIxccPrograms`, the shared program and proof build); the
+targets that build makes are listed in `nix/checks.nix`, which is pinned, but a recipe
+change that builds less than it is given is caught only by review of `flake.nix`.
+
 
 ### Integrity pins
 
@@ -169,7 +173,9 @@ dropping one in ix's `flake.nix` fails `ixcc.yml`, and narrowing what
 `ixcc.yml` runs changes its pinned hash. What remains outside: an edit to
 `ixcc.yml` that also stops it running `ixcc-trusted-extern-ledger` is caught
 only by review of that file, which the ledger's pin makes a ledger change,
-and CI Jobs' and Merge tests' calls of `ixcc.yml` are ix's and unaudited.
+and CI Jobs' call of `ixcc.yml` is ix's and unaudited. Since 2026-12-04 the
+suites run as steps of `ixcc.yml` on the `ixcc-proofs` build, not as Nix checks,
+so they are covered by that file's pinned hash, not by this inventory.
 
 Standalone, the project is its repository: its `flake.lock` and
 `.github/workflows` are checked. Inside a larger repository, the optional
@@ -191,7 +197,7 @@ the scope: they track `argumentcomputer/ci-workflows@main` and
 would reject. A change to `flake.lock` (for example a toolchain or
 `lean4-nix` update) fails the audit until the node inventory is reviewed here.
 The Nix check runs on a copy of the workspace that keeps this layout
-(`nix/sources.nix`, `ledgerWorkspace`: IxCC, the codec closure, the
+(`nix/checks.nix`, `ledgerWorkspace`: IxCC, the codec closure, the
 repository's `flake.lock` and `lean-toolchain`, the scoped workflows and the
 pinned repository files).
 
@@ -495,12 +501,13 @@ than ix compiled, which `Recheck.run` then checks as given; the front end over
 the kernel checks IxCC's reading against the kernel's. The kernel's soundness
 theorems are proved in its own package on Lean's standard axioms; IxCC imports
 the executable kernel, not those proofs.
-Nix packages exactly the closure this entry records (`nix/sources.nix`) under
-the same package name with a library of exactly those modules
-(`nix/build.nix`), so the production library and the shared program build
-never build the kernel's proof tree; the
-`trusted-extern-ledger` check reads the same files at `../IxCK` in its copy of
-the workspace.
+Since 2026-12-04 Nix (`ixckSrc` in ix's flake) packages IxCK's `Address`,
+`Ixon`, `Kernel`, `Host` and `Resource` directories whole under the same package
+name, so every IxCC build can see more of the package than this closure; this
+audit, not the build, holds IxCC to the recorded closure (each closure file
+imports only closure or toolchain modules, and IxCC imports only recorded
+modules of the package). The `trusted-extern-ledger` check reads the recorded
+files at `../IxCK` in its copy of the workspace.
 
 ### Proof-only dependencies
 
@@ -554,12 +561,12 @@ admitted anything by a ruling. The target statements' exact axiom fences
 (`IxCCCorrect/Fence.lean`) cover the theorems that use them, so an axiom in
 those files would show there as well; and `check-build-graph` keeps the
 target statements out of production and the shared program build, so
-production's import closure is still `ix-kernel`'s recorded closure. Nix
-builds the files for the grounding build only (`nix/build.nix` `ixCProof`: the
-same package with `ixC`'s artifacts, `ix-kernel`'s closure as the library
-`IxCK`, unchanged, and these files as the library `IxCKProofs`); a change to
-them rebuilds that package and the grounding build, not the production library
-or the shared program build. The entry retires when the target statements no
+production's import closure is still `ix-kernel`'s recorded closure. Since
+2026-12-04 Nix packages these files with the rest of IxCK's directories for every
+IxCC build (`ixckSrc` in ix's flake), and the shared program and proof build
+(`ixcc-proofs`) compiles them with the target statements; what keeps them out of
+production is this audit (a production import of a proof-only module fails it)
+and `check-build-graph`. The entry retires when the target statements no
 longer import the kernel's proofs (for instance when `Admits` is discharged by
 an IxVM certificate and IxVM's consistency theorem, in `IxCCArgument`).
 

@@ -330,8 +330,9 @@ lean_exe «tests-array» where
 the grounding subjects, conjunct by conjunct, with negative controls that each
 falsify exactly one conjunct; with the argument `pipeline`, instead the report of the
 pipeline's grounding check (`IxCC.Correct.groundCheck`) on every committed root, which asserts
-nothing. Both built and run by `ixcc-grounding`, not by the shared program build
-(`nix/sources.nix`). -/
+nothing. Built by the shared program and proof build (`ixcc-proofs`, `nix/checks.nix`) and
+run by `.github/workflows/ixcc.yml`; `check-build-graph` allows it, alone with
+`tests-compile-certified`, to import the grounding library. -/
 lean_exe «tests-grounding» where
   root := `IxCCTests.Grounding.Main
 
