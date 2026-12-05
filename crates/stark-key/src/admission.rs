@@ -568,6 +568,11 @@ mod tests {
   };
   use std::path::PathBuf;
 
+  struct VectorKey {
+    bytes: Vec<u8>,
+    system: System<GoldilocksBlake3V6Config>,
+  }
+
   /// A key of `circuits` circuits with `lookups` lookups of `len` arguments
   /// each, at `(log_blowup, num_queries, query PoW)`.
   fn synthetic_key(
@@ -576,7 +581,7 @@ mod tests {
     len: usize,
     (log_blowup, num_queries, query_pow): (usize, usize, usize),
     pinned: bool,
-  ) -> Vec<u8> {
+  ) -> VectorKey {
     let cp = CommitmentParameters { log_blowup, cap_height: 0 };
     let fp = FriParameters {
       log_final_poly_len: 0,
@@ -610,12 +615,22 @@ mod tests {
       inputs,
     )
     .0;
-    to_bytes(&system, cp, fp)
+    let bytes = to_bytes(&system, cp, fp);
+    let system = if pinned {
+      from_bytes(&bytes).expect("decode pinned budget vector").0
+    } else {
+      // Keep testing the generic unpinned budget arithmetic against Lean's
+      // vectors, while checking that recursive key admission rejects them.
+      let error = from_bytes(&bytes).err().expect("accepted unpinned vector");
+      assert!(error.contains("stage-1 pinning flag"), "{error}");
+      system
+    };
+    VectorKey { bytes, system }
   }
 
   /// The vector keys; the native Lean suite checks the same keys and
   /// numbers (`Tests/Fixtures/MultiStark/admission`).
-  fn vectors() -> Vec<(&'static str, Vec<u8>)> {
+  fn vectors() -> Vec<(&'static str, VectorKey)> {
     let v6 = (2, 128, 20);
     vec![
       ("one_circuit", synthetic_key(1, 1, 3, v6, true)),
@@ -652,10 +667,8 @@ mod tests {
     let dir = fixture_dir();
     let mut table = String::new();
     for (name, key) in vectors() {
-      check_or_regen(&dir.join(format!("{name}.bin")), &key, name);
-      let (system, _, _) = crate::decode(&key, None).unwrap();
-      let a = admission(&system);
-      assert!(from_bytes(&key).is_ok(), "{name}");
+      check_or_regen(&dir.join(format!("{name}.bin")), &key.bytes, name);
+      let a = admission(&key.system);
       table.push_str(&format!(
         "{name} {} {} {}\n",
         a.budget.rows,
@@ -693,12 +706,12 @@ mod tests {
     let keys: std::collections::HashMap<_, _> = vectors().into_iter().collect();
     let mut table = String::new();
     for (name, shards, log) in batch_vectors() {
-      let (system, _, _) = crate::decode(&keys[name], None).unwrap();
+      let system = &keys[name].system;
       let n = system.circuits.len();
       let headers = vec![(vec![true; n], vec![log; n]); shards];
       let views = headers.iter().map(|(a, l)| (a.as_slice(), l.as_slice()));
       let (rows, lookup_rows) = row_sums(&system.circuits, views.clone());
-      let within = check_batch(&system, views).is_ok();
+      let within = check_batch(system, views).is_ok();
       table.push_str(&format!(
         "{name} {shards} {log} {rows} {lookup_rows} {within}\n"
       ));
