@@ -212,15 +212,16 @@ def ringGapDisjoint (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width
   | none => false
   | some (base, x, dY) =>
       let y : SymExpr := .bin .add .w64 base (.imm (UInt64.ofNat dY))
+      -- the cheap tests first: most programs have no `_ <<< 3 ≤ _` fact, and then nothing else runs
       decide (w2.bytes ≤ 8) &&
-      condFromFactsEx facts .ule .w64 (.imm (UInt64.ofNat w1.bytes)) (.bin .sub .w64 y a1) == some true &&
-      facts.any fun f =>
+      (facts.any fun f =>
         match asUlePair f with
         | some (.bin .shl .w64 l (.imm s), g) =>
             s == 3 && exprEquivFacts facts g (.bin .sub .w64 a1 y) &&
             condFromFactsEx facts .ult .w64 x l == some true &&
             condFromFactsEx facts .ult .w64 l (.imm (UInt64.ofNat (2 ^ 58))) == some true
-        | _ => false
+        | _ => false) &&
+      condFromFactsEx facts .ule .w64 (.imm (UInt64.ofNat w1.bytes)) (.bin .sub .w64 y a1) == some true
 
 /-- Extended byte-disjointness check: `symAddrDisjoint` plus ring-gap disjointness of different
 bases (`ringGapDisjoint`) plus scaled-index header-vs-element

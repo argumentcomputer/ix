@@ -1706,7 +1706,7 @@ theorem ringGapDisjoint_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts 
   · rename_i base x d2 hrg
     obtain ⟨vD, vx, hD, hx, hd2, hva2⟩ := ringGapElem_eval hrg h2
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.any_eq_true] at hdisj
-    obtain ⟨⟨hw2, hw1c⟩, f, hf, hfm⟩ := hdisj
+    obtain ⟨⟨hw2, f, hf, hfm⟩, hw1c⟩ := hdisj
     have hYa : (SymExpr.bin .sub .w64 (.bin .add .w64 base (.imm (UInt64.ofNat d2))) a1).eval
         ρ ctx snaps = some (vD + UInt64.ofNat d2 - va1) := by
       simp [SymExpr.eval, hD, h1, Lir.BinOp.eval, X86.Encode.truncate64]
