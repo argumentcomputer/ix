@@ -8,7 +8,9 @@ word) and `UInt64.mul` (the low word). `IxMP.Word.mulWideHi` is a limb component
 statement (`IxCC.Src.Table.statementWordOps`, lane W stage W-a): with `ix compile` proposing
 `IxMP.Word.mulWideHi_eqn`, IxCC makes it the word primitive `mulWideHi` and the loop has one `mul`
 per limb product; without the pin (an older `ix` or `ixcc`), its body runs (four 32 × 32 products),
-with the same result.
+with the same result. The two additions of a limb product take their sums and carries from
+`IxMP.Word.addCarryLo`/`addCarryOut` (carry in `0`), limb components named by statement in stage W-b:
+pinned, each pair is one `.limb addCarry64`, with no compare or branch for the carry.
 
 `entry op na nb shape reps` is the IxMP harness's interface (`IxmpAdd.lean`): operands `a` (`na`
 limbs of kind `ka`) and `b` (`nb` limbs of kind `kb`) from `seed`, with `shape = seed * 64 + ka * 8 +
@@ -20,7 +22,8 @@ The shapes follow the slice rules (R1 to R5 of the IxMP notes): proof-indexed lo
 next binding, no limb array in a constructor field (a row writes its carry into the result array),
 no full limb in a tagged position, and the result array starts from zero limbs computed by a word
 operation, not pushed as literals (R5). This program is a measurement fixture, not an IxMP
-operation: it has no theorem. The `Nat` twin is `IxmpMulNat.lean`. -/
+operation: it has no theorem. The `Nat` twin is `IxmpMulNat.lean`. Programs built from it are
+accepted by `verify-exe` under `CorrectToday`, relative to the source evaluator. -/
 namespace IxmpMul
 
 /-- `2^63` and the all-ones limb, built without a `Nat` literal at or above `2^63`. -/
@@ -113,10 +116,10 @@ def addMulRow (a : Array UInt64) (m : UInt64) (off : Nat) :
         let hi := IxMP.Word.mulWideHi x m
         let lo := x * m
         let t := r[off + i]
-        let s1 := lo + t
-        let c1 : UInt64 := if s1 < lo then 1 else 0
-        let s2 := s1 + c
-        let c2 : UInt64 := if s2 < s1 then 1 else 0
+        let s1 := IxMP.Word.addCarryLo lo t 0
+        let c1 := IxMP.Word.addCarryOut lo t 0
+        let s2 := IxMP.Word.addCarryLo s1 c 0
+        let c2 := IxMP.Word.addCarryOut s1 c 0
         let c' := hi + c1 + c2
         addMulRow a m off k (i + 1) c' (r.set (off + i) s2 hr)
       else r

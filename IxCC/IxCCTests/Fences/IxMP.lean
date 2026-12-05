@@ -491,6 +491,20 @@ guards (import closures) are `IxCCTests.Fences.IxMPGuards`. -/
 /-- info: 'IxMP.Word.mulWideHi_eqn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Word.mulWideHi_eqn
 
+/-! The carry components' pin equations (added by lane W, stage W-b). -/
+
+/-- info: 'IxMP.Word.addCarryLo_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Word.addCarryLo_eqn
+
+/-- info: 'IxMP.Word.addCarryOut_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Word.addCarryOut_eqn
+
+/-- info: 'IxMP.Word.subBorrowLo_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Word.subBorrowLo_eqn
+
+/-- info: 'IxMP.Word.subBorrowOut_eqn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Word.subBorrowOut_eqn
+
 /-- info: 'IxMP.Word.mulWide_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Word.mulWide_spec
 
