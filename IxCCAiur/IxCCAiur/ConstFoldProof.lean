@@ -342,6 +342,63 @@ private theorem evalRhs_foldWord64Rhs_backward {P : Program} {cert : ShapeCert}
           rfl
         · exact hev
       · exact hev
+    | natPow =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · exact hev
+      · simp only [foldWord64Rhs] at hev; exact hev
+      · cases a with
+        | lit la =>
+          cases la with
+          | nat na =>
+            cases b with
+            | lit lb =>
+              cases lb with
+              | nat nb =>
+                unfold foldWord64Rhs at hev; dsimp only at hev
+                split at hev
+                · simp only [evalRhs, Arg.eval, IxCC.Sem.Result.ofOption,
+                    IxCC.Sem.Result.ok.injEq] at hev
+                  subst hev
+                  have hsem : Prim.sem .natPow [na, nb] =
+                      some (IxCC.Src.PrimResult.nat (na ^ nb)) := rfl
+                  simp only [evalRhs, evalArgs, Arg.eval, primResult, Fir.natArgs,
+                    Option.map_some, hsem]
+                · exact hev
+              | str _ => exact hev
+            | var _ | erased => exact hev
+          | str _ => exact hev
+        | var _ | erased => exact hev
+      · simp only [foldWord64Rhs] at hev; exact hev
+    | natShl =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · exact hev
+      · simp only [foldWord64Rhs] at hev; exact hev
+      · cases a with
+        | lit la =>
+          cases la with
+          | nat na =>
+            cases b with
+            | lit lb =>
+              cases lb with
+              | nat nb =>
+                unfold foldWord64Rhs at hev; dsimp only at hev
+                split at hev
+                · simp only [evalRhs, Arg.eval, IxCC.Sem.Result.ofOption,
+                    IxCC.Sem.Result.ok.injEq] at hev
+                  subst hev
+                  have hsem : Prim.sem .natShl [na, nb] =
+                      some (IxCC.Src.PrimResult.nat (Nat.shiftLeft na nb)) := by
+                    show some (IxCC.Src.PrimResult.nat (na * 2 ^ nb)) =
+                      some (IxCC.Src.PrimResult.nat (na <<< nb))
+                    rw [Nat.shiftLeft_eq]
+                  simp only [evalRhs, evalArgs, Arg.eval, primResult, Fir.natArgs,
+                    Option.map_some, hsem]
+                · exact hev
+              | str _ => exact hev
+            | var _ | erased => exact hev
+          | str _ => exact hev
+        | var _ | erased => exact hev
+      · simp only [foldWord64Rhs] at hev; exact hev
     | _ => exact hev
 
 private theorem rhsReadsVar_foldWord64Rhs (fsh : FunShapes) (y z : Var) (r : Rhs)
@@ -388,6 +445,27 @@ private theorem rhsReadsVar_foldWord64Rhs (fsh : FunShapes) (y z : Var) (r : Rhs
       · exact h
       · unfold foldWord64Rhs; dsimp only; split <;> exact h
       · exact h
+    | natPow | natShl =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · exact h
+      · simp only [foldWord64Rhs]; exact h
+      · cases a with
+        | lit la =>
+          cases la with
+          | nat _ =>
+            cases b with
+            | lit lb =>
+              cases lb with
+              | nat _ =>
+                unfold foldWord64Rhs; dsimp only
+                split
+                · rfl
+                · exact h
+              | str _ => exact h
+            | var _ | erased => exact h
+          | str _ => exact h
+        | var _ | erased => exact h
+      · simp only [foldWord64Rhs]; exact h
     | _ => exact h
 
 private theorem foldWord64SubArgs?_reads {fsh : FunShapes} {c1 c2 a : Arg} {kLit : Nat} {z : Var}
@@ -1098,6 +1176,25 @@ private theorem foldWord64_backward_aux
                   · simp [foldWord64Rhs] at heq
                   · unfold foldWord64Rhs at heq; dsimp only at heq; split at heq <;> cases heq
                   · simp [foldWord64Rhs] at heq
+                | natPow | natShl =>
+                  rcases ab with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+                  · simp [foldWord64Rhs] at heq
+                  · simp [foldWord64Rhs] at heq
+                  · cases a with
+                    | lit la =>
+                      cases la with
+                      | nat _ =>
+                        cases b with
+                        | lit lb =>
+                          cases lb with
+                          | nat _ =>
+                            unfold foldWord64Rhs at heq; dsimp only at heq
+                            split at heq <;> cases heq
+                          | str _ => simp [foldWord64Rhs] at heq
+                        | var _ | erased => simp [foldWord64Rhs] at heq
+                      | str _ => simp [foldWord64Rhs] at heq
+                    | var _ | erased => simp [foldWord64Rhs] at heq
+                  · simp [foldWord64Rhs] at heq
                 | _ => simp [foldWord64Rhs] at heq
             have hV : FoldWord64CodeView fsh c c' := hEqC ▸ foldWord64Code_view fsh c
             clear hEqC
@@ -1472,6 +1569,16 @@ private def sampleModDropRhs : Rhs :=
 -- Positive/negative scoping controls:
 #guard scopedCode [0] (.bind 1 sampleModDropRhs (.ret (.var 1))) == true
 #guard scopedCode [] (.bind 1 sampleModDropRhs (.ret (.var 1))) == false
+-- Positive controls: small constant `natPow` / `natShl` (`2^32`, `1 <<< 32`) fold to `4294967296`.
+#guard foldWord64Rhs sampleStrictFsh 1 (.prim .natPow [.lit (.nat 2), .lit (.nat 32)]) ==
+  .arg (.lit (.nat 4294967296))
+#guard foldWord64Rhs sampleStrictFsh 1 (.prim .natShl [.lit (.nat 1), .lit (.nat 32)]) ==
+  .arg (.lit (.nat 4294967296))
+-- Negative controls: oversized constant `natPow` / `natShl` (`≥ 2^56`) stay unfolded.
+#guard foldWord64Rhs sampleUnboundedFsh 1 (.prim .natPow [.lit (.nat 2), .lit (.nat 64)]) ==
+  .prim .natPow [.lit (.nat 2), .lit (.nat 64)]
+#guard foldWord64Rhs sampleUnboundedFsh 1 (.prim .natShl [.lit (.nat 1), .lit (.nat 64)]) ==
+  .prim .natShl [.lit (.nat 1), .lit (.nat 64)]
 
 /-- info: 'IxCC.AiurBackend.ConstFoldProof.evalCall_foldWord64_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

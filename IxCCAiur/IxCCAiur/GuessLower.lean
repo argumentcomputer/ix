@@ -269,6 +269,16 @@ def foldWord64Rhs (fsh : FunShapes) (y : Var) (r : Rhs) : Rhs :=
         (Shape.natLt (2 ^ 64)).le (fsh.var y) then
       .prim (.word .w64 .xor) [a, b]
     else r
+  | .prim .natPow [.lit (.nat a), .lit (.nat b)] =>
+    if a ≤ 256 && b < 56 && a ^ b < natLimit &&
+        IxCC.Fir.Shape.argOk fsh (.lit (.nat (a ^ b))) (fsh.var y) then
+      .arg (.lit (.nat (a ^ b)))
+    else r
+  | .prim .natShl [.lit (.nat a), .lit (.nat b)] =>
+    if a < natLimit && b < 56 && Nat.shiftLeft a b < natLimit &&
+        IxCC.Fir.Shape.argOk fsh (.lit (.nat (Nat.shiftLeft a b))) (fsh.var y) then
+      .arg (.lit (.nat (Nat.shiftLeft a b)))
+    else r
   | _ => r
 
 /-- Extract `(a, 2^64 - c)` from an addition `[c1, c2]` pairing a `< 2^64` operand `a` with a
