@@ -781,16 +781,22 @@ def VectorizedPlan.lanesOf (vplan : VectorizedPlan source id) (name : String) : 
   | some e => e.lanes
   | none => 1
 
+/-- Maximum horizontal vectorization lane factor `K` (`S7-02`): keeps every active circuit's
+weighted logical row contribution `K * 2^ld ≤ 16 * 2^32 = 2^36` far below the Goldilocks
+field modulus inside in-circuit `StarkVerifier::shard_rows` / `batch_rows` sums and matches
+`crates/aiur/src/trace.rs::MAX_VECTORIZE_LANES`. -/
+def maxVectorizeLanes : Nat := 16
+
 /-- Fail-closed structural certificate for a `VectorizedPlan`:
 1. All vectorized entry chip names are distinct.
-2. Every entry's `orig` is the unique lookup hit in `base.singles`, `2 ≤ lanes`,
-   `e.vec.name = e.orig.name`, `checkVectorize (Activation.compile e.orig) e.vec e.lanes = true`,
+2. Every entry's `orig` is the unique lookup hit in `base.singles`, `2 ≤ lanes ≤ maxVectorizeLanes`
+   (`16`), `e.vec.name = e.orig.name`, `checkVectorize (Activation.compile e.orig) e.vec e.lanes = true`,
    `isZeroSilent (Activation.compile e.orig) = true`, and `e.orig.name` is not a group name or
    group member name. -/
 def VectorizedPlan.checkValid (vplan : VectorizedPlan source id) : Bool :=
   decide ((vplan.entries.map (·.orig.name)).Nodup) &&
     vplan.entries.all fun e =>
-      decide (2 ≤ e.lanes) &&
+      decide (2 ≤ e.lanes ∧ e.lanes ≤ maxVectorizeLanes) &&
         decide (vplan.base.singles.find? (·.name == e.orig.name) = some e.orig) &&
         decide (e.vec.name = e.orig.name) &&
         checkVectorize (Activation.compile e.orig) e.vec e.lanes &&
@@ -799,9 +805,42 @@ def VectorizedPlan.checkValid (vplan : VectorizedPlan source id) : Bool :=
           p.checked.layout.name == e.orig.name ||
             p.sources.any (·.name == e.orig.name))
 
+/-- Every entry of a certified `VectorizedPlan` has `2 ≤ e.lanes ≤ maxVectorizeLanes` (`16`). -/
+theorem VectorizedPlan.lanes_bounds (vplan : VectorizedPlan source id)
+    (hvalid : vplan.checkValid = true) {e : VectorizedSingle F} (he : e ∈ vplan.entries) :
+    2 ≤ e.lanes ∧ e.lanes ≤ maxVectorizeLanes := by
+  simp only [VectorizedPlan.checkValid, Bool.and_eq_true, List.all_eq_true,
+    decide_eq_true_eq] at hvalid
+  exact (hvalid.2 e he).1.1.1.1.1
+
+/-- Every entry of a certified `VectorizedPlan` satisfies `e.lanes ≤ maxVectorizeLanes` (`16`, `S7-02`). -/
+theorem VectorizedPlan.lanes_le_max (vplan : VectorizedPlan source id)
+    (hvalid : vplan.checkValid = true) {e : VectorizedSingle F} (he : e ∈ vplan.entries) :
+    e.lanes ≤ maxVectorizeLanes :=
+  (vplan.lanes_bounds hvalid he).2
+
+/-- Every chip's effective lane factor in a certified `VectorizedPlan` is at most `maxVectorizeLanes` (`16`). -/
+theorem VectorizedPlan.lanesOf_le_max (vplan : VectorizedPlan source id)
+    (hvalid : vplan.checkValid = true) (name : String) :
+    vplan.lanesOf name ≤ maxVectorizeLanes := by
+  unfold VectorizedPlan.lanesOf
+  cases hfind : vplan.entries.find? (·.orig.name == name) with
+  | none => simp [maxVectorizeLanes]
+  | some e => exact vplan.lanes_le_max hvalid (List.mem_of_find?_eq_some hfind)
+
+/-- Fail-closed refusal of any `VectorizedPlan` containing an entry with `e.lanes > maxVectorizeLanes` (`S7-02`). -/
+theorem VectorizedPlan.checkValid_rejects_gt_max (vplan : VectorizedPlan source id)
+    {e : VectorizedSingle F} (he : e ∈ vplan.entries) (hgt : maxVectorizeLanes < e.lanes) :
+    vplan.checkValid = false := by
+  cases h : vplan.checkValid with
+  | false => rfl
+  | true =>
+      have hle := vplan.lanes_le_max h he
+      omega
+
 /-- Build and certify a `VectorizedPlan` from an untrusted list of `(chipName, lanes)`
-specifications, failing closed on any unknown, grouped, duplicate, ill-formed, or `lanes < 2`
-specification. -/
+specifications, failing closed on any unknown, grouped, duplicate, ill-formed, `lanes < 2`, or
+`lanes > maxVectorizeLanes` (`16`) specification. -/
 def VectorizedPlan.build (base : Grouping.Plan source id)
     (specs : List (String × Nat)) : Except String (VectorizedPlan source id) := do
   let mut seen : List String := []
@@ -811,6 +850,8 @@ def VectorizedPlan.build (base : Grouping.Plan source id)
       throw s!"duplicate vectorization specification for chip {name}"
     if lanes < 2 then
       throw s!"vectorization lane count for chip {name} must be at least 2 (got {lanes})"
+    if lanes > maxVectorizeLanes then
+      throw s!"vectorization lane count for chip {name} exceeds maximum {maxVectorizeLanes} (got {lanes})"
     let some orig := base.singles.find? (·.name == name)
       | throw s!"vectorization target {name} is not an ungrouped single chip"
     if base.groups.any (fun p => p.checked.layout.name == name || p.sources.any (·.name == name)) then
@@ -1541,7 +1582,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
         obtain ⟨eOpts, restOpts, heMap, hrestMap, rfl⟩ := mapM_split_ok (vplan.base.weigh rom) hm
         have heIn : e ∈ vplan.entries := hes e List.mem_cons_self
         have heLanesPos : 1 ≤ e.lanes := by
-          obtain ⟨⟨⟨⟨⟨hge2, _⟩, _⟩, _⟩, _⟩, _⟩ := hv.2 e heIn
+          obtain ⟨⟨⟨⟨⟨⟨hge2, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := hv.2 e heIn
           omega
         have hchunksWeigh : ∀ (bs : List (List (WeightedRow F)))
             (os : List (Option (RuleClaims (Message F) × Int))),
@@ -1612,7 +1653,7 @@ theorem VectorizedPlan.packWeightedRows_complete (vplan : VectorizedPlan source 
     simp only [hzeroPack, ↓reduceIte]
   · intro e he
     have heLanesPos : 1 ≤ e.lanes := by
-      obtain ⟨⟨⟨⟨⟨hge2, _⟩, _⟩, _⟩, _⟩, _⟩ := hv.2 e he
+      obtain ⟨⟨⟨⟨⟨⟨hge2, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := hv.2 e he
       omega
     unfold vecPlanPhysicalRowCount
     rw [hpackEq, List.filter_append, filter_vecPlan_scalar_map, List.nil_append]
@@ -1918,7 +1959,8 @@ def selectChipLanes (cfg : VectorizeConfig) (callableId : String → Nat)
         let predMainWidth := k * rawMainWidth
         let predZeros := k * (act.constraints.length + 1)
         let predLookups := k * (1 + act.sends.length + act.memory.length)
-        if decide (k < 2) || decide (predMainWidth > cfg.maxTotalMainWidth) ||
+        if decide (k < 2) || decide (k > maxVectorizeLanes) ||
+            decide (predMainWidth > cfg.maxTotalMainWidth) ||
             decide (predMainWidth ≥ 65536) || decide (predZeros ≥ 65536) ||
             decide (predLookups ≥ 65536) then
           best
@@ -2248,6 +2290,26 @@ private def demoPlanK8RoundTrip : Bool :=
 
 #guard demoPlanK8RoundTrip == true
 
+-- 5. S7-02 lane-factor cap (`K ≤ 16`): `K = 16` accepted, `K = 17` rejected by both
+--    `VectorizedPlan.build` and `VectorizedPlan.checkValid` (including hand-crafted plans).
+private def demoPlanK16CapCheck : Bool :=
+  match Grouping.preparePlan demoSystem demoId [] with
+  | .error _ => false
+  | .ok basePlan =>
+      let ok16 := match VectorizedPlan.build basePlan [("narrow8", 16)] with
+        | .ok vplan => vplan.checkValid && (vplan.lanesOf "narrow8" == 16)
+        | .error _ => false
+      let rejectBuild17 := match VectorizedPlan.build basePlan [("narrow8", 17)] with
+        | .error _ => true
+        | .ok _ => false
+      let crafted17 : VectorizedPlan demoSystem demoId :=
+        { base := basePlan
+          entries := [{ orig := narrowChip8, lanes := 17 }] }
+      let rejectCheck17 := !crafted17.checkValid
+      ok16 && rejectBuild17 && rejectCheck17
+
+#guard demoPlanK16CapCheck == true
+
 end PlanSmokeTests
 
 /-- info: 'Aiur.Optimized.Vectorize.lowerVectorizedChip_row_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
@@ -2257,5 +2319,17 @@ end PlanSmokeTests
 /-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms depth_vectorized_grouped_activated_heap_sound_goldilocks
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.lanes_le_max' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms VectorizedPlan.lanes_le_max
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.lanesOf_le_max' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms VectorizedPlan.lanesOf_le_max
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValid_rejects_gt_max' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms VectorizedPlan.checkValid_rejects_gt_max
 
 end Aiur.Optimized.Vectorize

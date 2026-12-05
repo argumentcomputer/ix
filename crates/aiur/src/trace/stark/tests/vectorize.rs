@@ -230,14 +230,21 @@ fn vectorized_layout_validation_fails_closed() {
   let (program, raw) = fixture();
   let base = activate(raw);
 
-  // Invalid lane counts (< 2).
-  for lanes in [0, 1] {
+  // Invalid lane counts (< 2 or > MAX_VECTORIZE_LANES = 16, S7-02).
+  for lanes in [0, 1, 17, 20_000] {
     let mut bad = base.clone();
     bad.vectorized = vec![VectorizedChip { chip: "root".into(), lanes }];
     let plan = TracePlan::new(&program, bad).unwrap();
     let err = plan.layout().unwrap_err();
     assert!(err.contains("invalid lane count"), "{err}");
   }
+
+  // Maximum permitted lane count (`K = MAX_VECTORIZE_LANES = 16`) is accepted.
+  let mut k16 = base.clone();
+  k16.vectorized =
+    vec![VectorizedChip { chip: "root".into(), lanes: crate::trace::MAX_VECTORIZE_LANES }];
+  let k16_layout = TracePlan::new(&program, k16).unwrap().layout().unwrap();
+  assert_eq!(k16_layout.placements[0].lanes, 16);
 
   // Duplicate chip name.
   let mut dup = base.clone();
@@ -254,9 +261,12 @@ fn vectorized_layout_validation_fails_closed() {
   let err = TracePlan::new(&program, unknown).unwrap().layout().unwrap_err();
   assert!(err.contains("unknown vectorized chip"), "{err}");
 
-  // Protocol v6 u16 main_width overflow (`lanes * (chip.width + 1) >= 65536`).
+  // Protocol v6 u16 main_width overflow (`lanes * (chip.width + 1) >= 65536`)
+  // even when `lanes <= MAX_VECTORIZE_LANES`.
   let mut wide = base.clone();
-  wide.vectorized = vec![VectorizedChip { chip: "root".into(), lanes: 20_000 }];
+  wide.chips[0].width = 4_096;
+  wide.chips[0].activation = 4_095;
+  wide.vectorized = vec![VectorizedChip { chip: "root".into(), lanes: 16 }];
   let err = TracePlan::new(&program, wide).unwrap().layout().unwrap_err();
   assert!(err.contains("u16 main_width"), "{err}");
 
@@ -277,4 +287,31 @@ fn vectorized_layout_validation_fails_closed() {
   g_trace.vectorized = vec![VectorizedChip { chip: grouped_chip, lanes: 2 }];
   let err = TracePlan::new(&g_prog, g_trace).unwrap().layout().unwrap_err();
   assert!(err.contains("function group"), "{err}");
+}
+
+#[test]
+fn wide_outer_weights_vectorized_function_chips() {
+  let (program, raw) = fixture();
+  let mut artifact = activate(raw);
+  artifact.vectorized = vec![
+    VectorizedChip { chip: "root".into(), lanes: 2 },
+    VectorizedChip { chip: "leaf".into(), lanes: 16 },
+  ];
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let cfg = wide::WideOuterConfig {
+    commitment: toy_parameters().commitment(),
+    fri: toy_parameters().fri(),
+    is_zk: false,
+    align_heights_to_fri_arity: false,
+    align_max_log: None,
+    max_align_cells: None,
+    fixed_outer_shape: false,
+    device: None,
+    keep_prover_key: false,
+    enforce_security_floor: false,
+  };
+  let outer = wide::WideOuterBackend::from_plan_standalone(&plan, cfg)
+    .unwrap();
+  assert_eq!(outer.circuit_row_weight(0), 2);
+  assert_eq!(outer.circuit_row_weight(1), 16);
 }

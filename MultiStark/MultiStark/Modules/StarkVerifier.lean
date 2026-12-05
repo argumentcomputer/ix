@@ -917,14 +917,71 @@ module StarkVerifier {
       }
     }
 
+  fn node_is_main_cur(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
+      match Lists::lookup(nodes, id) {
+        SystemDeserialize::SysNode::Var(src, off, _idx) => {
+          Fields::is_zero(src - 1) * Fields::is_zero(off) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn node_is_neg_main_cur(nodes: Lists::List<SystemDeserialize::SysNode>, id: Field) -> Field {
+      match Lists::lookup(nodes, id) {
+        SystemDeserialize::SysNode::Neg(inner) => {  node_is_main_cur(nodes, inner) } ,
+        _ => {  0 } ,
+      }
+    }
+
+  -- True (1) iff `lk` is a lane-level receive pull (`CALL = 1` or unsegmented `ROM = 2`):
+  -- multiplicity is `Neg(Var(Main, Current, _))` and `args[0]` is `Const(1)` or `Const(2)`.
+  fn lookup_is_call_pull(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup) -> Field {
+      let SystemDeserialize::SysLookup::Mk(mid, args) = lk;
+      match (*(args)) {
+        Lists::Node::Cons(a0, _rest) => {
+          let (is_c0, c0) = node_const_opt(nodes, a0);
+          let mult_ok = node_is_neg_main_cur(nodes, mid);
+          let is_lane_ch = Fields::is_zero(c0 - 1) + Fields::is_zero(c0 - 2);
+          mult_ok * is_c0 * is_lane_ch } ,
+        _ => {  0 } ,
+      }
+    }
+
+  fn circuit_call_pulls(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(lk, rest) => {
+          lookup_is_call_pull(nodes, lk) + circuit_call_pulls(nodes, rest) } ,
+      }
+    }
+
+  -- Logical row weight from `CALL`-channel receive pulls (`S7-01` + `S7-02`):
+  -- `0 => 1`, `1..=16 => pulls`, `> 16 => 0` (rejected fail-closed by caller).
+  fn call_pull_weight(pulls: Field) -> Field {
+      match pulls {
+        0 => {  1 } , 1 => {  1 } , 2 => {  2 } , 3 => {  3 } , 4 => {  4 } ,
+        5 => {  5 } , 6 => {  6 } , 7 => {  7 } , 8 => {  8 } ,
+        9 => {  9 } , 10 => {  10 } , 11 => {  11 } , 12 => {  12 } ,
+        13 => {  13 } , 14 => {  14 } , 15 => {  15 } , 16 => {  16 } ,
+        _ => {  0 } ,
+      }
+    }
+
   fn circuit_row_weights(circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Lists::List<Field> {
       match (*(circuits)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(circ, rest) => {
-          let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, mw, _pw, _ph, _s2w) = circ;
+          let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, mw, _pw, ph, _s2w) = circ;
           let (found, w) = circuit_memseg_width(nodes, lks);
           let wt = match found {
-            0 => {  1 } ,
+            0 => {
+              match ph {
+                0 => {
+                  let pulls = circuit_call_pulls(nodes, lks);
+                  let w_fn = call_pull_weight(pulls);
+                  assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
+                  w_fn } ,
+                _ => {  1 } ,
+              } } ,
             _ => {
               let k = rom_lanes_of(w);
               match Fields::is_zero(mw - (1 + k * (w + 2))) {

@@ -662,6 +662,10 @@ def fixedIxvmFunctionGroups : List (String × List String) :=
       "FixedIxvmKey::node_const_opt_fixed",
       "FixedIxvmKey::lookup_memseg_width_fixed",
       "FixedIxvmKey::circuit_memseg_width_fixed",
+      "FixedIxvmKey::node_is_main_cur_fixed",
+      "FixedIxvmKey::node_is_neg_main_cur_fixed",
+      "FixedIxvmKey::lookup_is_call_pull_fixed",
+      "FixedIxvmKey::circuit_call_pulls_fixed",
       "FixedIxvmKey::select_active_fixed"]),
     ("fixed_ixvm_ctrl", [
       "FixedIxvmKey::circuit_row_weights_fixed",
