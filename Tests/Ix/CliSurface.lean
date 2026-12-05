@@ -20,16 +20,21 @@ private def ensure (ok : Bool) (msg : String) : IO Unit :=
 private def has (haystack needle : String) : Bool :=
   (haystack.splitOn needle).length > 1
 
+private def normalizeWs (s : String) : String :=
+  let flat := (((s.replace "\r" " ").replace "\n" " ").replace "\t" " ")
+  " ".intercalate ((flat.splitOn " ").filter (!·.isEmpty))
+
 private def checkHelp (exe : System.FilePath) (args : Array String)
     (mustHave : List String) (mustLack : List String := []) : IO Unit := do
   let out ← IO.Process.output { cmd := exe.toString, args }
   ensure (out.exitCode == 0)
     s!"`{exe} {" ".intercalate args.toList}` exited {out.exitCode}:\n{out.stdout}\n{out.stderr}"
+  let norm := normalizeWs out.stdout
   for needle in mustHave do
-    ensure (has out.stdout needle)
+    ensure (has norm needle)
       s!"`{exe} {" ".intercalate args.toList}` missing expected text '{needle}':\n{out.stdout}"
   for forbidden in mustLack do
-    ensure (!has out.stdout forbidden)
+    ensure (!has norm forbidden)
       s!"`{exe} {" ".intercalate args.toList}` unexpectedly contained '{forbidden}':\n{out.stdout}"
 
 public def run : IO UInt32 := do

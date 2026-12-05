@@ -23,6 +23,10 @@ private def invoke (home : System.FilePath) (args : Array String) : IO IO.Proces
     ("IX_KZG_SRS", none), ("IX_KZG_SRS_CACHE", none),
     ("IX_PARAMS_DIR", some (home / "params").toString)] }
 
+private def normalizeWs (s : String) : String :=
+  let flat := (((s.replace "\r" " ").replace "\n" " ").replace "\t" " ")
+  " ".intercalate ((flat.splitOn " ").filter (!·.isEmpty))
+
 private def rejects (home : System.FilePath) (args : Array String) (message : String) : IO Unit := do
   let out ← invoke home args
   unless out.exitCode != 0 && (out.stderr.splitOn message).length > 1 do
@@ -41,33 +45,37 @@ public def runHost : IO Unit := do
   let retired := "no longer supported"
   try
     let help ← invoke home #["compress", "--help"]
-    unless help.exitCode == 0 && (help.stdout.splitOn "--root-vk").length > 1
-        && (help.stdout.splitOn "COMPACT_400KB_BALANCED").length > 1
-        && (help.stdout.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
-        && (help.stdout.splitOn "IXL3BN1/IXL3BL1").length > 1
-        && (help.stdout.splitOn "--l3-verifier").length > 1
+    let helpNorm := normalizeWs help.stdout
+    unless help.exitCode == 0 && (helpNorm.splitOn "--root-vk").length > 1
+        && (helpNorm.splitOn "COMPACT_400KB_BALANCED").length > 1
+        && (helpNorm.splitOn "ULTRA_COMPACT_400KB_ZK").length > 1
+        && (helpNorm.splitOn "IXL3BN1/IXL3BL1").length > 1
+        && (helpNorm.splitOn "--l3-verifier").length > 1
         -- the primary flag names, and the pairing endpoints labelled as legacy
-        && (help.stdout.splitOn "--stark-zk").length > 1
-        && (help.stdout.splitOn "legacy demonstrations, not supported in production").length > 1
-        && (help.stdout.splitOn "~361-405 KiB").length == 1 do
+        && (helpNorm.splitOn "--stark-zk").length > 1
+        && (helpNorm.splitOn "legacy demonstrations, not supported in production").length > 1
+        && (helpNorm.splitOn "~361-405 KiB").length == 1 do
       throw <| IO.userError s!"compress help failed: {help.stdout} {help.stderr}"
     let setupHelp ← invoke home #["compress", "setup", "--help"]
+    let setupHelpNorm := normalizeWs setupHelp.stdout
     unless setupHelp.exitCode == 0
-        && (setupHelp.stdout.splitOn "not supported in production").length > 1
-        && (setupHelp.stdout.splitOn "~113b classical (limited by Cheon on Filecoin setup)").length > 1
-        && (setupHelp.stdout.splitOn "126").length == 1 do
+        && (setupHelpNorm.splitOn "not supported in production").length > 1
+        && (setupHelpNorm.splitOn "~113b classical (limited by Cheon on Filecoin setup)").length > 1
+        && (setupHelpNorm.splitOn "126").length == 1 do
       throw <| IO.userError s!"compress setup help failed: {setupHelp.stdout} {setupHelp.stderr}"
     let stagesHelp ← invoke home #["compress", "run-stages", "--help"]
+    let stagesHelpNorm := normalizeWs stagesHelp.stdout
     unless stagesHelp.exitCode == 0
-        && (stagesHelp.stdout.splitOn "IXL3BN1/IXL3BL1").length > 1
-        && (stagesHelp.stdout.splitOn "ix-l3-verifier-v1").length > 1 do
+        && (stagesHelpNorm.splitOn "IXL3BN1/IXL3BL1").length > 1
+        && (stagesHelpNorm.splitOn "ix-l3-verifier-v1").length > 1 do
       throw <| IO.userError s!"compress run-stages help failed: {stagesHelp.stdout} {stagesHelp.stderr}"
     let verifyHelp ← invoke home #["verify", "--help"]
+    let verifyHelpNorm := normalizeWs verifyHelp.stdout
     unless verifyHelp.exitCode == 0
-        && (verifyHelp.stdout.splitOn "--allow-legacy").length > 1
-        && (verifyHelp.stdout.splitOn "--l3-verifier").length > 1
-        && (verifyHelp.stdout.splitOn "--l3-verifier-blake3").length > 1
-        && (verifyHelp.stdout.splitOn "not supported in production").length > 1 do
+        && (verifyHelpNorm.splitOn "--allow-legacy").length > 1
+        && (verifyHelpNorm.splitOn "--l3-verifier").length > 1
+        && (verifyHelpNorm.splitOn "--l3-verifier-blake3").length > 1
+        && (verifyHelpNorm.splitOn "not supported in production").length > 1 do
       throw <| IO.userError s!"verify help failed: {verifyHelp.stdout} {verifyHelp.stderr}"
     -- Pin the legacy pairing banner text directly
     unless Ix.Cli.AiurCompression.legacyPairingNotice.contains "legacy demonstrations, not supported in production"
