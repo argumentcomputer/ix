@@ -618,6 +618,7 @@ import IxCC.Ground.RootCheck
 import IxCC.Ground.WordCheck
 import IxCC.Ground.ExtraCheck
 import IxCC.Ground.LetTyped
+import IxCC.Ground.ArrayCheck
 import IxCC.Ground.Claim
 import IxCC.Ground.Pipeline
 import IxCC.Exe.CertShaped
@@ -673,6 +674,7 @@ import IxCC.Rt.Rc.Proof.LayListRc
 import IxCC.Recheck.Rc.Proof.ByteSound
 import IxCC.Exe.Bytes.RcExe
 import IxCC.Shape.Src.ByteCheck
+import IxCC.Shape.Src.ByteCheckT
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src
 front end (ingress, the checked unfolding table, SrcEval, relevance), global and

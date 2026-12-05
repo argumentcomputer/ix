@@ -40,6 +40,7 @@ import IxCCCorrect.GroundArray
 import IxCCCorrect.OptTiers
 import IxCCCorrect.GroundShapeT
 import IxCCCorrect.VerifySoundStdin
+import IxCCCorrect.VerifySoundStdinA
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC

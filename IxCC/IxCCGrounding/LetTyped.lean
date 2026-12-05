@@ -1851,6 +1851,124 @@ theorem allPK_of_checkArrL {p : Program} {κ : CId → KKey} {lpsOf : CId → Li
       runs_of_checkBigNatL hLN.core hchk hT hI hS hOk (.value hr hd hf) hlv
   }
 
+/-- Production `groundCheckArrL` implies `groundCheckBigNatL` (at any `limbAux`, since `noLimbPB`
+vacuously discharges `limbB`) and `NoLimb`. -/
+theorem groundCheckArrL_implies_bigNatL {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
+    (limbAux : LimbAuxKeys)
+    (h : groundCheckArrL p env κ lpsOf ann Sl arrAux = true) :
+    groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true ∧ NoLimb p (· ∈ Sl) := by
+  unfold groundCheckArrL at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hparts, hpu⟩ := h
+  have hnoLimbB : noLimbPB p Sl = true :=
+    hparts ("noLimb", noLimbPB p Sl) (by simp [checkPartsArrL])
+  have hNoLimb : NoLimb p (· ∈ Sl) := by
+    intro c op thm hc hr
+    have h1 := List.all_eq_true.mp hnoLimbB c hc
+    simp [hr] at h1
+  have hLimbTrue : limbB p env κ lpsOf Sl limbAux = true := by
+    unfold limbB
+    simp only [Bool.not_eq_true', ite_eq_left_iff, Bool.not_eq_false, List.any_eq_true]
+    intro ⟨c, hc, hcm⟩
+    exfalso
+    cases hr : p.table.resolveOf c with
+    | none => simp [hr] at hcm
+    | some res =>
+      cases res with
+      | limb op thm => exact hNoLimb c op thm hc hr
+      | _ => simp [hr] at hcm
+  refine ⟨?_, hNoLimb⟩
+  unfold groundCheckBigNatL
+  simp only [Bool.and_eq_true, List.all_eq_true]
+  refine ⟨?_, hpu⟩
+  intro x hx
+  unfold checkPartsBigNatL checkPartsBigNat checkPartsStrWP at hx
+  simp only [List.mem_append, List.mem_map, List.mem_cons, List.not_mem_nil, or_false] at hx
+  rcases hx with ⟨y, hy, rfl⟩ | rfl
+  · rcases hy with ⟨z, hz, rfl⟩ | rfl | rfl | rfl
+    · rcases hz with ⟨w, hw, rfl⟩
+      have hmemArr : (let nb1 := if w.1 = "eqnCorr" then ("eqnCorrStr", Sl.all (eqnCorrStrPB p env κ lpsOf))
+          else if w.1 = "valueCorr" then ("valueCorrStr", Sl.all (valueCorrStrPB p env κ lpsOf))
+          else w
+        let nb2 := if nb1.1 = "word" then ("wordOnly", wordBOnly p env κ lpsOf Sl)
+          else if nb1.1 = "caseShapeP" then ("caseShapeOkP", Sl.all (caseShapeOkPPB p env κ ann))
+          else if nb1.1 = "caseProg" then ("caseProgOkP", Sl.all (caseProgOkPPB p env κ ann Sl))
+          else nb1
+        if nb2.1 = "eqnCorrStr" then ("eqnCorrLet", Sl.all (eqnCorrLetB p env κ lpsOf))
+        else if nb2.1 = "valueCorrStr" then ("valueCorrLet", Sl.all (valueCorrLetB p env κ lpsOf))
+        else if nb2.1 = "letWit" then ("letWitL", Sl.all (letWitLB p env κ))
+        else nb2) ∈ checkPartsArrL p env κ lpsOf ann Sl arrAux := by
+        unfold checkPartsArrL checkPartsBigNatCoreB checkPartsStrWPPB
+        apply List.mem_append_left
+        exact List.mem_map.mpr ⟨_, List.mem_append_left _ (List.mem_map.mpr ⟨_, List.mem_map.mpr ⟨w, hw, rfl⟩, rfl⟩), rfl⟩
+      have hval := hparts _ hmemArr
+      by_cases h1 : w.1 = "eqnCorr"
+      · simpa [h1] using hval
+      · by_cases h2 : w.1 = "valueCorr"
+        · simpa [h1, h2] using hval
+        · by_cases h3 : w.1 = "word"
+          · simpa [h1, h2, h3] using hval
+          · by_cases h4 : w.1 = "caseShapeP"
+            · simpa [h1, h2, h3, h4, caseShapeOkPB, caseShapeOkPPB] using hval
+            · by_cases h5 : w.1 = "caseProg"
+              · simpa [h1, h2, h3, h4, h5, caseProgOkPB, caseProgOkPPB] using hval
+              · by_cases h6 : w.1 = "eqnCorrStr"
+                · simpa [h1, h2, h3, h4, h5, h6] using hval
+                · by_cases h7 : w.1 = "valueCorrStr"
+                  · simpa [h1, h2, h3, h4, h5, h6, h7] using hval
+                  · by_cases h8 : w.1 = "letWit"
+                    · simpa [h1, h2, h3, h4, h5, h6, h7, h8] using hval
+                    · simpa [h1, h2, h3, h4, h5, h6, h7, h8] using hval
+    · simpa using hparts ("array", arrayB p env κ lpsOf Sl arrAux) (by simp [checkPartsArrL])
+    · simpa using hLimbTrue
+    · have hlc := hparts ("listCtors", listCtorsPB env) (by simp [checkPartsArrL, checkPartsBigNatCoreB])
+      simp only [listCtorsPB, Bool.and_eq_true] at hlc
+      obtain ⟨h1, h2⟩ := hlc
+      simp only [String.reduceEq, ↓reduceIte, listCtorsB, Bool.and_eq_true]
+      refine ⟨?_, ?_⟩
+      · split at h1
+        · rename_i _ hf; simp [hf]
+        · cases h1
+      · split at h2
+        · rename_i _ hf; simp [hf]
+        · cases h2
+  · exact hparts ("letTyped", letTypedCheckB p env κ lpsOf ann Sl) (by simp [checkPartsArrL])
+
+private theorem optOkInB_of_optOkInPB {p : Program} {ann : IxCC.Src.Relevance.Ann}
+    {Inst : List (CId × Levels)} {oc : Option CId} {ls : Levels}
+    (h : optOkInPB p ann Inst oc ls = true) : optOkInB p ann Inst oc ls = true := by
+  cases oc with
+  | none => rfl
+  | some c =>
+    simp only [optOkInPB, okInPB, Bool.and_eq_true] at h
+    simp only [optOkInB, okInB, Bool.and_eq_true]
+    refine ⟨⟨h.1.1, ?_⟩, h.2⟩
+    cases hcc : constClass ann c with
+    | none => simp [hcc] at h
+    | some r => simp [hcc] at h ⊢; exact h.1.2
+
+/-- **`AllP` directly from the production `Denotes`-free `groundCheckArrL` + `arrOkPB`.** -/
+theorem allPK_of_groundCheckArrL {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
+    {seeds : List CId} {Inst : List (CId × Levels)}
+    (hchk : groundCheckArrL p env κ lpsOf ann Sl arrAux = true)
+    (hnc : noCanonAB p env κ Sl = true) (hld : litDefsB env = true)
+    (hinst : instCheckB p env κ lpsOf seeds Inst = true)
+    (hhr : headRegimeSBL p env κ lpsOf ann Sl = true)
+    (harr : arrOkPB p ann Inst = true) :
+    ∀ k, AllP M p κ lpsOf (· ∈ Sl) (OkIn p ann Inst) k := by
+  let dummyLimb : LimbAuxKeys :=
+    { lk := { prodTy := natName, prodMk := natName, natLog2 := natName, boolToNat := natName,
+              cond := natName },
+      kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
+      kLog2Thm := natName }
+  obtain ⟨hbn, hnl⟩ := groundCheckArrL_implies_bigNatL dummyLimb hchk
+  unfold arrOkPB at harr
+  simp only [Bool.and_eq_true] at harr
+  exact allPK_of_checkArrL hbn hnc hld hinst hhr
+    ⟨optOkInB_of_optOkInPB harr.1.1, optOkInB_of_optOkInPB harr.1.2, optOkInB_of_optOkInPB harr.2⟩ hnl
+
 end AllPL
 
 end IxCC.Grounding
@@ -1871,3 +1989,6 @@ end IxCC.Grounding
 
 /-- info: 'IxCC.Grounding.allPK_of_checkArrL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.allPK_of_checkArrL
+
+/-- info: 'IxCC.Grounding.allPK_of_groundCheckArrL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.allPK_of_groundCheckArrL
