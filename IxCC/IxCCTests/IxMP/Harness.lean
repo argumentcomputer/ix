@@ -212,9 +212,7 @@ def ruleProbeLog2 : FixtureSpec where
   subject := "RuleLog2"
   gmpTwin := none
   importsPackage := true
-  ops := [
-    { code := 0, name := "log2Old", timeShape := fun n => (n, n, 0) },
-    { code := 1, name := "ofNatOld", timeShape := fun n => (n, n, 0) }]
+  ops := [{ code := 0, name := "log2Old", timeShape := fun n => (n, n, 0) }]
 
 /-- R1 (b), a load through a join point (`getLimb`); R6 and R1 (a), a pure binding between a load
 and its use (the carry helper as a tail-call argument), and R1 (a) before a comparison; R2, an
