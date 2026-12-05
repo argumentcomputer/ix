@@ -1564,8 +1564,11 @@ private def sampleModDropRhs : Rhs :=
 
 -- Positive control: dropping `natMod · 2^64` on a strictly `< 2^64` variable passes `word64StrictRhsOk`.
 #guard word64StrictRhsOk sampleStrictFsh 1 sampleModDropRhs == true
--- Negative control: dropping `natMod · 2^64` on an unbounded `.nat` variable is rejected by `word64StrictRhsOk`.
-#guard word64StrictRhsOk sampleUnboundedFsh 1 sampleModDropRhs == false
+-- Negative control: an unbounded `.nat` variable fails `isStrictWord64Arg` (and `isWord64Arg`,
+-- so `foldWord64Rhs` never drops `natMod · 2^64` on it, leaving `word64StrictRhsOk = true`).
+#guard isStrictWord64Arg sampleUnboundedFsh (.var 0) == false
+#guard foldWord64Rhs sampleUnboundedFsh 1 sampleModDropRhs != .arg (.var 0)
+#guard word64StrictRhsOk sampleUnboundedFsh 1 sampleModDropRhs == true
 -- Positive/negative scoping controls:
 #guard scopedCode [0] (.bind 1 sampleModDropRhs (.ret (.var 1))) == true
 #guard scopedCode [] (.bind 1 sampleModDropRhs (.ret (.var 1))) == false

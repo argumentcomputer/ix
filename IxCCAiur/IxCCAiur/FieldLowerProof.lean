@@ -951,13 +951,11 @@ structure FieldLowerSpec (wOrig : World (ZMod p)) (bindings : List FieldBinding)
 /-- Upgrade a `FieldLowerSpec` without constant-helper folding (`foldConst = false`) to one
 with `foldConst = true` given a `ConstHelperSpec wOrig` contract. -/
 theorem FieldLowerSpec.withConstHelpers {wOrig : World (ZMod p)} {bindings : List FieldBinding}
-    {stripCheckU56 : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 false)
+    (hspec : FieldLowerSpec wOrig bindings false)
     (hconst : ConstHelperSpec wOrig) :
-    FieldLowerSpec wOrig bindings stripCheckU56 true where
+    FieldLowerSpec wOrig bindings true where
   fieldsIsZero := hspec.fieldsIsZero
   bindings_ok := hspec.bindings_ok
-  checkU56_ok := hspec.checkU56_ok
   constHelpers_ok _ := hconst
 
 private theorem qualifyName_eq_qualified {nm : String} (h : hasDoubleColon nm.toList = false) :
@@ -1832,7 +1830,7 @@ theorem lowerFieldOps_backward_goldilocks_foldConst
     (hExtMO : ∀ nm args res,
       (∀ f' ∈ lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
       wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
-    (hbase : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.stripCheckU56 false)
+    (hbase : FieldLowerSpec wOrig (effectiveBindings cfg fns) false)
     (hconst : ConstHelperSpec wOrig)
     {nm : String} {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
     {h h' : Heap Aiur.Library.U32.Goldilocks.F} {r : SourceValue Aiur.Library.U32.Goldilocks.F}
