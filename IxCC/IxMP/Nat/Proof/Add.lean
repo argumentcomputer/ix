@@ -1,0 +1,82 @@
+import IxMP.Nat.Add
+import IxMP.Mpn.Proof.Add
+import IxMP.Mpn.Proof.Push
+
+/-!
+# Addition of naturals is addition (`IxMP.Nat.Proof.Add`)
+
+`natOfLimbs_addLimbs`, `natOfLimbs_addLimbsIn` (any arrays), `Natural.toNat_add` and
+`Natural.toNat_addIn` (no side condition).
+-/
+
+set_option autoImplicit false
+
+namespace IxMP.Natural
+
+open IxMP.Spec
+
+/-- The window of `a.push 0` of `a.size + 1` limbs is the value of `a`. -/
+theorem natOfWindow_push_zero (a : Array UInt64) :
+    natOfWindow (a.push 0) 0 (a.size + 1) = natOfLimbs a.toList := by
+  rw [natOfWindow_succ_high, Nat.zero_add, limbAt_push, ite_eq_left rfl, natOfLimbs_toList,
+    UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero]
+  apply natOfWindow_congr
+  intro j hj
+  rw [limbAt_push, ite_eq_right (show ¬ (0 + j = a.size) by omega)]
+
+theorem natOfLimbs_addCore (a b : Array UInt64) (h : b.size ≤ a.size) :
+    natOfLimbs (addCore a b h).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
+  unfold addCore
+  have hnm : b.size ≤ a.size + 1 := by omega
+  have hd : 0 + (a.size + 1) ≤ (a.push 0).size := by rw [Array.size_push]; omega
+  have hb : 0 + b.size ≤ b.size := by omega
+  obtain ⟨hsize, -, -⟩ := Mpn.addNIn_spec (a.push 0) 0 b 0 b.size (a.size + 1) false hnm hd hb
+  have hpw := natOfWindow_push_zero a
+  have hbw : natOfWindow b 0 b.size = natOfLimbs b.toList := (natOfLimbs_toList b).symm
+  have hlt : natOfWindow (a.push 0) 0 (a.size + 1) + natOfWindow b 0 b.size + false.toNat <
+      (2 ^ 64) ^ (a.size + 1) := by
+    rw [hpw, hbw, Bool.toNat_false, Nat.add_zero, Nat.pow_succ]
+    have ha := natOfLimbs_lt_size a
+    have hb' := natOfLimbs_lt_size b
+    have hpow : (2 ^ 64) ^ b.size ≤ (2 ^ 64) ^ a.size := Nat.pow_le_pow_right (Nat.two_pow_pos 64) h
+    omega
+  have hval := Mpn.natOfWindow_addNIn (a.push 0) 0 b 0 b.size (a.size + 1) false hnm hd hb hlt
+  rw [natOfLimbs_toList (Mpn.addNIn (a.push 0) 0 b 0 b.size (a.size + 1) false hnm hd hb), hsize,
+    Array.size_push, hval, hpw, hbw, Bool.toNat_false, Nat.add_zero]
+
+theorem natOfLimbs_addPush (a b : Array UInt64) (h : b.size ≤ a.size) :
+    natOfLimbs (Mpn.addPush a b).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
+  obtain ⟨hs, hv⟩ := Mpn.addPush_spec a b h
+  rw [natOfLimbs_toList (Mpn.addPush a b), hs, hv, natOfLimbs_toList a, natOfLimbs_toList b]
+
+/-- **`addLimbs` adds**, for any limb arrays. -/
+theorem natOfLimbs_addLimbs (a b : Array UInt64) :
+    natOfLimbs (addLimbs a b).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
+  unfold addLimbs
+  split
+  · exact natOfLimbs_addPush a b (by omega)
+  · rw [natOfLimbs_addPush b a (by omega), Nat.add_comm]
+
+/-- **`addLimbsIn` adds**, for any limb arrays. -/
+theorem natOfLimbs_addLimbsIn (a b : Array UInt64) :
+    natOfLimbs (addLimbsIn a b).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
+  unfold addLimbsIn
+  split
+  · exact natOfLimbs_addCore a b _
+  · rw [natOfLimbs_addCore b a _, Nat.add_comm]
+
+/-- **`add` is addition.** -/
+theorem toNat_add (x y : Natural) : (add x y).toNat = x.toNat + y.toNat := by
+  unfold add
+  rw [toNat_ofLimbs, natOfLimbs_addLimbs]
+  rfl
+
+theorem toNat_hAdd (x y : Natural) : (x + y).toNat = x.toNat + y.toNat := toNat_add x y
+
+/-- **`addIn` is addition.** -/
+theorem toNat_addIn (x y : Natural) : (addIn x y).toNat = x.toNat + y.toNat := by
+  unfold addIn
+  rw [toNat_ofLimbs, natOfLimbs_addLimbsIn]
+  rfl
+
+end IxMP.Natural

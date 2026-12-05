@@ -61,15 +61,19 @@ def WordFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → Li
   WordFactsOnly p env κ lpsOf S ∧ NoArray p S ∧ NoLimb p S
 
 /-- What F6w returns a value on: `ofNat` on a literal, a unary operation on a word, a binary one on
-two words. -/
+two words, a ternary one (a limb component, IxMP stage W-b) on three words where `eval3` has a
+result. -/
 theorem wordValue_ok {p : Program} {w : Width} {op : WordOp} {vs : List Value} {v : Value}
     (h : p.wordValue w op vs = .ok v) :
     (∃ a x, vs = [a] ∧ op.arity = 1 ∧
       (op = .ofNat ∧ a = .lit x ∨ op ≠ .ofNat ∧ p.asWord? w a = some x) ∧
       p.wordResult (op.eval w x 0) = .ok v) ∨
     (∃ a b x y, vs = [a, b] ∧ op.arity = 2 ∧ p.asWord? w a = some x ∧ p.asWord? w b = some y ∧
-      p.wordResult (op.eval w x y) = .ok v) := by
-  rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨c, rest⟩⟩⟩
+      p.wordResult (op.eval w x y) = .ok v) ∨
+    (∃ a b c x y z r, vs = [a, b, c] ∧ op.arity = 3 ∧ p.asWord? w a = some x ∧
+      p.asWord? w b = some y ∧ p.asWord? w c = some z ∧ op.eval3 w x y z = some r ∧
+      p.wordResult r = .ok v) := by
+  rcases vs with _ | ⟨a, _ | ⟨b, _ | ⟨c, _ | ⟨d, rest⟩⟩⟩⟩
   · simp [Program.wordValue] at h
   · left
     unfold Program.wordValue at h
@@ -91,7 +95,7 @@ theorem wordValue_ok {p : Program} {w : Width} {op : WordOp} {vs : List Value} {
           · exact hx
       · cases h
     · simp [h1] at h
-  · right
+  · right; left
     unfold Program.wordValue at h
     by_cases h2 : op.arity = 2
     · simp only [h2, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
@@ -100,7 +104,24 @@ theorem wordValue_ok {p : Program} {w : Width} {op : WordOp} {vs : List Value} {
         exact ⟨a, b, x, y, rfl, h2, hx, hy, h⟩
       · cases h
     · simp [h2] at h
+  · right; right
+    unfold Program.wordValue at h
+    by_cases h3 : op.arity = 3
+    · simp only [h3, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+      split at h
+      · rename_i x y z hx hy hz
+        split at h
+        · rename_i r hr
+          exact ⟨a, b, c, x, y, z, r, rfl, h3, hx, hy, hz, hr, h⟩
+        · cases h
+      · cases h
+    · simp [h3] at h
   · simp [Program.wordValue] at h
+
+/-- The grounding's formulas cover no ternary operation (a limb component, IxMP stage W-b), so a
+ternary word entry has no `WordStmt` and the word check refuses it. -/
+theorem spec_arity_three {w : Width} {op : WordOp} (h : op.arity = 3) : spec w op = none := by
+  cases op <;> simp_all [WordOp.arity, spec]
 
 section Fire
 
@@ -150,7 +171,8 @@ theorem wordFires_of_factsOnly (hL : LawsCore M) (hPL : ProjLaw M.cval env)
       rw [hnat n hev]
       exact relV_lit_intro hN φ n
     | dec b => rw [hev] at hwr; simp [Program.wordResult] at hwr
-  rcases wordValue_ok hwv with ⟨a, x, rfl, h1, hax, hwr⟩ | ⟨a, b, x, y, rfl, h2, hx, hy, hwr⟩
+  rcases wordValue_ok hwv with ⟨a, x, rfl, h1, hax, hwr⟩ | ⟨a, b, x, y, rfl, h2, hx, hy, hwr⟩ |
+    ⟨a, b, c', x, y, z, r, rfl, h3, -, -, -, -, -⟩
   · cases hrel with
     | cons hXa hnil =>
       cases hnil
@@ -187,6 +209,11 @@ theorem wordFires_of_factsOnly (hL : LawsCore M) (hPL : ProjLaw M.cval env)
           simp [wordArgs, hne, h2]
         rw [hargs] at h
         exact h
+  · -- a ternary operation (a limb component): `spec` has no formula for it, so no `WordStmt`
+    exfalso
+    rcases hst with ⟨hof, -, -⟩ | ⟨-, f, hf, -⟩
+    · subst hof; simp [WordOp.arity] at h3
+    · rw [spec_arity_three h3] at hf; cases hf
 
 /-- **F6w's meaning from the word clause.** -/
 theorem wordFires_of_facts (hL : LawsCore M) (hPL : ProjLaw M.cval env)

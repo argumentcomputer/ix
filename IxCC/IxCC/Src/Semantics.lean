@@ -140,7 +140,8 @@ def wordResult (p : Program) : WordResult → Result Value
   | .dec _ => .stuck
 
 /-- F6w on the forced arguments: `ofNat`'s a literal, every other argument a word of width
-`w`, as many as the operation's arity. -/
+`w`, as many as the operation's arity (three for a ternary limb component, through
+`WordOp.eval3`, which is `none`, so stuck, where its operation has no value). -/
 def wordValue (p : Program) (w : Width) (op : WordOp) : List Value → Result Value
   | [a] =>
     if op.arity != 1 then .stuck
@@ -158,6 +159,15 @@ def wordValue (p : Program) (w : Width) (op : WordOp) : List Value → Result Va
       match p.asWord? w a, p.asWord? w b with
       | some x, some y => p.wordResult (op.eval w x y)
       | _, _ => .stuck
+  | [a, b, c] =>
+    if op.arity != 3 then .stuck
+    else
+      match p.asWord? w a, p.asWord? w b, p.asWord? w c with
+      | some x, some y, some z =>
+        match op.eval3 w x y z with
+        | some r => p.wordResult r
+        | none => .stuck
+      | _, _, _ => .stuck
   | _ => .stuck
 
 /-- Read a `Bool` constructor value (F6l). -/

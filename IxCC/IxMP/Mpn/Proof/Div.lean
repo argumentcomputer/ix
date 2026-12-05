@@ -1,0 +1,305 @@
+import IxMP.Mpn.Div
+import IxMP.Mpn.Proof.Window
+import IxMP.Mpn.Proof.MulLimb
+
+/-!
+# Division by one limb is division (`IxMP.Mpn.Proof.Div`)
+
+* `recip_spec`: for a normalized `d`, `v = recip d` satisfies
+  `(2^64 + v) d < 2^128 ≤ (2^64 + v + 1) d`;
+* `div_limb`: one step (`divQ`, `divR`) is the quotient and the remainder of `r * 2^64 + u0` by `d`,
+  for `r < d`;
+* `divRem1N_spec`: `a'[0, k) * d + a'[a.size - 1] = a[0, k)` with `a'[a.size - 1] < d`, the size and the
+  frame.
+
+The arithmetic of a step is Möller and Granlund's (their theorem 2): with `k = 2^128 - (2^64 + v) d`
+(`1 ≤ k ≤ d`) and the candidate `Q` (the `q1` of the loop before its corrections), the candidate
+remainder `R̃ = r 2^64 + u0 - Q d` satisfies `2^64 R̃ = r k + u0 (2^64 - d) + d q0 - 2^64 d`, so
+`max(2^64 - d, q0) - 2^64 < R̃ < max(2^64 - d, q0)` (`mg_bounds`); the two selected corrections then
+bring it into `[0, d)`.
+-/
+
+set_option autoImplicit false
+
+namespace IxMP.Mpn
+
+open IxMP.Spec
+
+/-! ## The arithmetic of one step -/
+
+/-- **Möller and Granlund's bounds** on the candidate remainder, over the integers. -/
+theorem mg_bounds (D V R U Q q0 : Int) (hD1 : 2 ^ 63 ≤ D) (hD2 : D < 2 ^ 64)
+    (hR0 : 0 ≤ R) (hR : R < D) (hU0 : 0 ≤ U) (hU : U < 2 ^ 64) (hq00 : 0 ≤ q0)
+    (hq0 : q0 < 2 ^ 64) (hF : Q * 2 ^ 64 + q0 = V * R + R * 2 ^ 64 + U + 2 ^ 64)
+    (hk1 : V * D + 2 ^ 64 * D < 2 ^ 128) (hk2 : 2 ^ 128 ≤ V * D + 2 ^ 64 * D + D) :
+    -D ≤ R * 2 ^ 64 + U - Q * D ∧
+    (R * 2 ^ 64 + U - Q * D < 2 ^ 64 - D ∨ R * 2 ^ 64 + U - Q * D < q0) ∧
+    (2 ^ 64 - D ≤ q0 → q0 - 2 ^ 64 < R * 2 ^ 64 + U - Q * D) := by
+  generalize hRt : R * 2 ^ 64 + U - Q * D = Rt
+  generalize hK : 2 ^ 128 - V * D - 2 ^ 64 * D = K
+  have hF2 : 2 ^ 64 * Rt = R * K + U * (2 ^ 64 - D) + D * q0 - D * 2 ^ 64 := by
+    subst hRt hK
+    grind
+  have hKD : K ≤ D := by omega
+  have hK1 : 1 ≤ K := by omega
+  have p1 : R * K ≤ R * D := Int.mul_le_mul_of_nonneg_left hKD hR0
+  have p2 : R * D ≤ (D - 1) * D := Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
+  have p3 : U * (2 ^ 64 - D) ≤ (2 ^ 64 - 1) * (2 ^ 64 - D) :=
+    Int.mul_le_mul_of_nonneg_right (by omega) (by omega)
+  have p4 : 0 ≤ R * K := Int.mul_nonneg hR0 (by omega)
+  have p5 : 0 ≤ U * (2 ^ 64 - D) := Int.mul_nonneg hU0 (by omega)
+  have p6 : 0 ≤ D * q0 := Int.mul_nonneg (by omega) hq00
+  refine ⟨?_, ?_, ?_⟩
+  · grind
+  · by_cases hq : q0 ≤ 2 ^ 64 - D
+    · left
+      have p7 : D * q0 ≤ D * (2 ^ 64 - D) := Int.mul_le_mul_of_nonneg_left hq (by omega)
+      grind
+    · right
+      have p7 : (2 ^ 64 - D) * (2 ^ 64 - D + 1) ≤ (2 ^ 64 - D) * q0 :=
+        Int.mul_le_mul_of_nonneg_left (by omega) (by omega)
+      grind
+  · intro hq
+    have p8 : 0 < (2 ^ 64 - D) * (2 ^ 64 - q0) := Int.mul_pos (by omega) (by omega)
+    grind
+
+/-- **The reciprocal**: for a normalized `d`, `(2^64 + v) d < 2^128 ≤ (2^64 + v + 1) d`. -/
+theorem recip_spec (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
+    (recip d).toNat * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128 ∧
+    2 ^ 128 ≤ (recip d).toNat * d.toNat + 2 ^ 64 * d.toNat + d.toNat := by
+  have hdl := u64_toNat_lt d
+  have hm1 : ((0 : UInt64) - 1).toNat = 2 ^ 64 - 1 := by
+    rw [u64_toNat_sub, UInt64.toNat_zero, UInt64.toNat_one]
+  have hhi : ((0 : UInt64) - 1 - d).toNat = 2 ^ 64 - 1 - d.toNat := by
+    rw [u64_toNat_sub, hm1]
+    omega
+  have h : (0 : UInt64) - 1 - d < d := by
+    rw [UInt64.lt_iff_toNat_lt, hhi]
+    omega
+  unfold recip
+  rw [dite_eq_left h, IxMP.Word.divWideQ_toNat, hhi, hm1]
+  generalize hN : (2 ^ 64 - 1 - d.toNat) * 2 ^ 64 + (2 ^ 64 - 1) = N
+  have hN' : N + 2 ^ 64 * d.toNat + 1 = 2 ^ 128 := by omega
+  have hdm := Nat.div_add_mod N d.toNat
+  have hmod := Nat.mod_lt N (show 0 < d.toNat by omega)
+  generalize N / d.toNat = v at hdm ⊢
+  generalize N % d.toNat = m at hdm hmod
+  have hc : v * d.toNat = d.toNat * v := Nat.mul_comm _ _
+  omega
+
+/-- If `y d` is at most `r 2^64 + u0` with `r < d`, then `y` is a word. -/
+theorem lt_base_of_mul_le {y D R U : Nat} (hR : R < D) (hU : U < 2 ^ 64)
+    (h : y * D ≤ R * 2 ^ 64 + U) : y < 2 ^ 64 := by
+  apply Nat.lt_of_not_le
+  intro hy
+  have := Nat.mul_le_mul_right D hy
+  omega
+
+/-- **One step of the division**: `divQ` and `divR` are the quotient and the remainder of
+`r * 2^64 + u0` by the normalized `d`, for `r < d` and `v` the reciprocal of `d`. -/
+theorem div_limb (d v r u0 : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
+    (hv1 : v.toNat * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128)
+    (hv2 : 2 ^ 128 ≤ v.toNat * d.toNat + 2 ^ 64 * d.toNat + d.toNat)
+    (hr : r.toNat < d.toNat) :
+    (divQ d v r u0).toNat * d.toNat + (divR d v r u0).toNat = r.toNat * 2 ^ 64 + u0.toNat ∧
+    (divR d v r u0).toNat < d.toNat := by
+  have hdl := u64_toNat_lt d
+  have hrl := u64_toNat_lt r
+  have hul := u64_toNat_lt u0
+  have hvl := u64_toNat_lt v
+  have hW := IxMP.Word.mulWide_spec v r
+  have hp0l := u64_toNat_lt (IxMP.Word.mulWideLo v r)
+  have hp1l := u64_toNat_lt (IxMP.Word.mulWideHi v r)
+  have hq0N := IxMP.Word.addCarryLo_toNat (IxMP.Word.mulWideLo v r) u0 0
+  have hcN := IxMP.Word.addCarryOut_toNat (IxMP.Word.mulWideLo v r) u0 0
+  rw [carryOf_zero_word] at hq0N hcN
+  unfold divQ divR
+  dsimp only
+  generalize IxMP.Word.mulWideLo v r = p0 at hW hq0N hcN hp0l ⊢
+  generalize IxMP.Word.mulWideHi v r = p1 at hW hp1l ⊢
+  generalize IxMP.Word.addCarryLo p0 u0 0 = q0 at hq0N ⊢
+  generalize IxMP.Word.addCarryOut p0 u0 0 = c at hcN ⊢
+  have hc1 : c.toNat ≤ 1 := by omega
+  have hq1N : (IxMP.Word.addCarryLo p1 r c + 1).toNat =
+      (p1.toNat + r.toNat + c.toNat + 1) % 2 ^ 64 := by
+    rw [UInt64.toNat_add, IxMP.Word.addCarryLo_toNat, carryOf_of_le_one hc1, UInt64.toNat_one]
+    omega
+  generalize IxMP.Word.addCarryLo p1 r c + 1 = q1 at hq1N ⊢
+  generalize hQn : p1.toNat + r.toNat + c.toNat + 1 = Qn at hq1N
+  have hm : Qn % 2 ^ 64 * d.toNat % 2 ^ 64 = Qn * d.toNat % 2 ^ 64 := by
+    rw [Nat.mul_mod Qn d.toNat, Nat.mod_eq_of_lt hdl]
+  have hTN : (u0 - q1 * d).toNat = (2 ^ 64 - Qn * d.toNat % 2 ^ 64 + u0.toNat) % 2 ^ 64 := by
+    rw [u64_toNat_sub, UInt64.toNat_mul, hq1N, hm]
+  -- Möller and Granlund's bounds, over the integers.
+  have hFn : Qn * 2 ^ 64 + q0.toNat =
+      v.toNat * r.toNat + r.toNat * 2 ^ 64 + u0.toNat + 2 ^ 64 := by omega
+  have hF : (Qn : Int) * 2 ^ 64 + q0.toNat =
+      (v.toNat : Int) * r.toNat + (r.toNat : Int) * 2 ^ 64 + u0.toNat + 2 ^ 64 := by
+    exact_mod_cast hFn
+  have hk1 : (v.toNat : Int) * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128 := by exact_mod_cast hv1
+  have hk2 : 2 ^ 128 ≤ (v.toNat : Int) * d.toNat + 2 ^ 64 * d.toNat + d.toNat := by
+    exact_mod_cast hv2
+  have hq0l := u64_toNat_lt q0
+  obtain ⟨b1, b2, b3⟩ := mg_bounds d.toNat v.toNat r.toNat u0.toNat Qn q0.toNat (by omega)
+    (by omega) (by omega) (by omega) (by omega) (by omega) (by omega) (by omega) hF hk1 hk2
+  have hX : (Qn : Int) * (d.toNat : Int) = ((Qn * d.toNat : Nat) : Int) := (Int.natCast_mul _ _).symm
+  rw [hX] at b1 b2 b3
+  generalize hXd : Qn * d.toNat = X at hTN b1 b2 b3
+  have hq1l := u64_toNat_lt q1
+  have hQ1 : 1 ≤ Qn := by omega
+  have hXQ : (Qn - 1) * d.toNat = X - d.toNat := by rw [Nat.sub_mul, Nat.one_mul, hXd]
+  have hXQ' : (Qn + 1) * d.toNat = X + d.toNat := by rw [Nat.succ_mul, hXd]
+  have hXD : d.toNat ≤ X := by rw [← hXd]; exact Nat.le_mul_of_pos_left _ hQ1
+  clear hW hp0l hp1l hq0N hcN hc1 hQn hm hFn hF hk1 hk2 hX hv1 hv2 hvl
+  generalize u0 - q1 * d = t at hTN ⊢
+  have htl := u64_toNat_lt t
+  -- The candidate remainder `r 2^64 + u0 - Q d`, read off the word `t`.
+  have htc : (X ≤ r.toNat * 2 ^ 64 + u0.toNat ∧ t.toNat + X = r.toNat * 2 ^ 64 + u0.toNat) ∨
+      (r.toNat * 2 ^ 64 + u0.toNat < X ∧ t.toNat + X = r.toNat * 2 ^ 64 + u0.toNat + 2 ^ 64) := by
+    omega
+  clear hTN
+  by_cases h1 : q0 < t
+  · have h1' := UInt64.lt_iff_toNat_lt.mp h1
+    simp only [h1, ↓reduceIte]
+    by_cases h2 : d ≤ t + d
+    · have h2' := UInt64.le_iff_toNat_le.mp h2
+      simp only [h2, ↓reduceIte]
+      rw [UInt64.toNat_add] at h2'
+      rcases htc with ⟨hx, ht⟩ | ⟨hx, ht⟩
+      · have hQ : Qn < 2 ^ 64 := lt_base_of_mul_le hr hul (by rw [hXd]; exact hx)
+        have e : (q1 - 1 + 1).toNat = Qn := by
+          rw [UInt64.toNat_add, u64_toNat_sub, UInt64.toNat_one, hq1N]
+          omega
+        rw [e, hXd, u64_toNat_sub, UInt64.toNat_add]
+        constructor <;> omega
+      · exfalso
+        omega
+    · have h2' := mt UInt64.le_iff_toNat_le.mpr h2
+      simp only [h2, ↓reduceIte]
+      rw [UInt64.toNat_add] at h2'
+      rcases htc with ⟨hx, ht⟩ | ⟨hx, ht⟩
+      · exfalso
+        omega
+      · have hQ : Qn - 1 < 2 ^ 64 := lt_base_of_mul_le hr hul (by rw [hXQ]; omega)
+        have e : (q1 - 1 + 0).toNat = Qn - 1 := by
+          rw [UInt64.toNat_add, u64_toNat_sub, UInt64.toNat_one, UInt64.toNat_zero, hq1N]
+          omega
+        rw [e, hXQ, UInt64.toNat_add]
+        constructor <;> omega
+  · have h1' := mt UInt64.lt_iff_toNat_lt.mpr h1
+    simp only [h1, ↓reduceIte]
+    rcases htc with ⟨hx, ht⟩ | ⟨hx, ht⟩
+    · by_cases h2 : d ≤ t
+      · have h2' := UInt64.le_iff_toNat_le.mp h2
+        simp only [h2, ↓reduceIte]
+        have hQ : Qn + 1 < 2 ^ 64 := lt_base_of_mul_le hr hul (by rw [hXQ']; omega)
+        have e : (q1 - 0 + 1).toNat = Qn + 1 := by
+          rw [UInt64.toNat_add, u64_toNat_sub, UInt64.toNat_one, UInt64.toNat_zero, hq1N]
+          omega
+        rw [e, hXQ', u64_toNat_sub]
+        constructor <;> omega
+      · have h2' := mt UInt64.le_iff_toNat_le.mpr h2
+        simp only [h2, ↓reduceIte]
+        have hQ : Qn < 2 ^ 64 := lt_base_of_mul_le hr hul (by rw [hXd]; exact hx)
+        have e : (q1 - 0 + 0).toNat = Qn := by
+          rw [UInt64.toNat_add, u64_toNat_sub, UInt64.toNat_zero, hq1N]
+          omega
+        rw [e, hXd]
+        constructor <;> omega
+    · exfalso
+      omega
+
+/-! ## The loop -/
+
+theorem divRem1NLoop_step (a : Array UInt64) (d v : UInt64) (k : Nat) (r : UInt64)
+    (hk : k < a.size) :
+    divRem1NLoop a d v (k + 1) r =
+      divRem1NLoop (a.set k (divQ d v r (a[k]'hk)) hk) d v k (divR d v r (a[k]'hk)) := by
+  conv => lhs; rw [divRem1NLoop]
+  rw [dite_eq_left (Nat.succ_pos k), dite_eq_left (show k + 1 - 1 < a.size by omega)]
+  rfl
+
+/-- What the loop of `divRem1N` from `k` limbs establishes about its result `res`. -/
+def DivPost (a res : Array UInt64) (d : UInt64) (k : Nat) (r : UInt64) : Prop :=
+  res.size = a.size ∧
+  (∀ j, k ≤ j → j < a.size - 1 → limbAt res j = limbAt a j) ∧
+  natOfWindow res 0 k * d.toNat + (limbAt res (a.size - 1)).toNat =
+    r.toNat * (2 ^ 64) ^ k + natOfWindow a 0 k ∧
+  (limbAt res (a.size - 1)).toNat < d.toNat
+
+theorem divRem1NLoop_post (d v : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
+    (hv1 : v.toNat * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128)
+    (hv2 : 2 ^ 128 ≤ v.toNat * d.toNat + 2 ^ 64 * d.toNat + d.toNat) :
+    ∀ (k : Nat) (a : Array UInt64) (r : UInt64), k < a.size → r.toNat < d.toNat →
+      DivPost a (divRem1NLoop a d v k r) d k r := by
+  intro k
+  induction k with
+  | zero =>
+    intro a r hk hr
+    have ha : 0 < a.size := by omega
+    rw [divRem1NLoop, dite_eq_right (Nat.lt_irrefl 0), dite_eq_left ha]
+    unfold DivPost
+    refine ⟨Array.size_set .., ?_, ?_, ?_⟩
+    · intro j _ hj
+      exact limbAt_set_ne a (a.size - 1) r (by omega) j (by omega)
+    · rw [limbAt_set_self, natOfWindow_zero, natOfWindow_zero, Nat.zero_mul, Nat.pow_zero,
+        Nat.mul_one]
+      all_goals omega
+    · rw [limbAt_set_self]
+      exact hr
+  | succ k ih =>
+    intro a r hk hr
+    have hka : k < a.size := by omega
+    obtain ⟨hstep, hrem⟩ := div_limb d v r (a[k]'hka) hd hv1 hv2 hr
+    have hs' : k < (a.set k (divQ d v r (a[k]'hka)) hka).size := by rw [Array.size_set]; exact hka
+    have ih' := ih (a.set k (divQ d v r (a[k]'hka)) hka) (divR d v r (a[k]'hka)) hs' hrem
+    rw [divRem1NLoop_step a d v k r hka]
+    generalize divRem1NLoop (a.set k (divQ d v r (a[k]'hka)) hka) d v k
+      (divR d v r (a[k]'hka)) = res at ih' ⊢
+    unfold DivPost at ih' ⊢
+    rw [Array.size_set] at ih'
+    obtain ⟨hsize, hframe, hval, hlt⟩ := ih'
+    refine ⟨hsize, ?_, ?_, hlt⟩
+    · intro j hj hj2
+      rw [hframe j (by omega) hj2]
+      exact limbAt_set_ne a k _ hka j (by omega)
+    · have hrk : limbAt res k = divQ d v r (a[k]'hka) := by
+        rw [hframe k (Nat.le_refl k) (by omega)]
+        exact limbAt_set_self a k _ hka
+      have hak : limbAt a k = a[k]'hka := limbAt_of_lt hka
+      have hwin : natOfWindow (a.set k (divQ d v r (a[k]'hka)) hka) 0 k = natOfWindow a 0 k :=
+        natOfWindow_set_outside a k _ hka 0 k (Or.inr (by omega))
+      rw [hwin] at hval
+      rw [natOfWindow_succ_high res 0 k, natOfWindow_succ_high a 0 k, Nat.zero_add, hrk, hak,
+        Nat.pow_succ (2 ^ 64) k]
+      generalize (2 ^ 64) ^ k = B at hval ⊢
+      generalize natOfWindow res 0 k = W at hval ⊢
+      generalize natOfWindow a 0 k = Wa at hval ⊢
+      generalize (limbAt res (a.size - 1)).toNat = rem at hval ⊢
+      generalize (divQ d v r (a[k]'hka)).toNat = q at hstep ⊢
+      generalize (divR d v r (a[k]'hka)).toNat = r' at hstep hval
+      generalize (a[k]'hka).toNat = u at hstep ⊢
+      have hB : B * (q * d.toNat + r') = B * (r.toNat * 2 ^ 64 + u) := by rw [hstep]
+      rw [Nat.mul_add, Nat.mul_add] at hB
+      rw [Nat.add_mul, Nat.mul_assoc B q]
+      have e1 : r' * B = B * r' := Nat.mul_comm _ _
+      have e2 : r.toNat * (B * 2 ^ 64) = B * (r.toNat * 2 ^ 64) := Nat.mul_left_comm _ _ _
+      omega
+
+/-- **`divRem1N` divides by a normalized limb.** For `2^63 ≤ d` and `k < a.size`: the result has the
+size of `a`; its limbs `[k, a.size - 1)` are those of `a`; and with the remainder
+`ρ = a'[a.size - 1]`, `a'[0, k) * d + ρ = a[0, k)` and `ρ < d`. -/
+theorem divRem1N_spec (a : Array UInt64) (k : Nat) (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat)
+    (hk : k < a.size) :
+    (divRem1N a k d).size = a.size ∧
+    (∀ j, k ≤ j → j < a.size - 1 → limbAt (divRem1N a k d) j = limbAt a j) ∧
+    natOfWindow (divRem1N a k d) 0 k * d.toNat + (limbAt (divRem1N a k d) (a.size - 1)).toNat =
+      natOfWindow a 0 k ∧
+    (limbAt (divRem1N a k d) (a.size - 1)).toNat < d.toNat := by
+  obtain ⟨hv1, hv2⟩ := recip_spec d hd
+  have h := divRem1NLoop_post d (recip d) hd hv1 hv2 k a 0 hk (by rw [UInt64.toNat_zero]; omega)
+  unfold DivPost at h
+  rw [UInt64.toNat_zero, Nat.zero_mul, Nat.zero_add] at h
+  exact h
+
+end IxMP.Mpn
