@@ -400,7 +400,16 @@ def ixmpFixtures : List FixtureSpec :=
   [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs, ixmpNdivmod,
     ixmpNsmall, ixmpInt]
 
-def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes
+/-- Probes for rule R11 (lane S; lane A's finding: a function value that takes or returns a limb array):
+`ixmp-rule-closure-arr`, `ixmp-add`'s program plus a function value over limb arrays on an array that never
+meets `add`'s and `sub`'s; `ixmp-rule-closure-nat`, `ixmp-nat`'s program plus function values over `Nat`,
+`Bool` and `UInt64` only. Their expected results (a rule still in force) are recorded in `notes/slice.md`, R11;
+they are run apart from `ruleProbes`, whose every probe must pass. -/
+def ruleProbesOpen : List FixtureSpec := [
+  ruleProbe "ixmp-rule-closure-arr" "RuleClosureArr",
+  ruleProbeNat "ixmp-rule-closure-nat" "RuleClosureNat"]
+
+def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes ++ ruleProbesOpen
 
 /-! ## Options -/
 
