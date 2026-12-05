@@ -16,11 +16,6 @@ pub(crate) const fn kib_tenths(bytes: usize) -> (usize, usize) {
   (bytes / 1024, (bytes % 1024) * 10 / 1024)
 }
 
-/// `bytes` in KiB as `(whole, tenths)`, rounded down.
-pub(crate) const fn kib_tenths(bytes: usize) -> (usize, usize) {
-  (bytes / 1024, (bytes % 1024) * 10 / 1024)
-}
-
 /// Exact component-by-component breakdown of a `multi-stark` proof.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProofBreakdown {
