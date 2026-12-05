@@ -557,11 +557,20 @@ theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId �
     dsimp only
     rw [Lam.Erase.Proof.eraseNth_of_getElem? hj]
     exact lamEraseVR_boxObs ha
-  | _, _, .con (c := c) (ls := ls) hd _ hu hk => by
+  | _, _, .con (c := c) (ls := ls) hd _ hu hna hk => by
     rw [Lam.Erase.Proof.eraseVal_con, hd]
     dsimp only
     rw [Lam.Erase.Input.unbox?_prof, hu]
     dsimp only
+    have hf : (I.hasArray && I.known.arrayMk == some c) = false := by
+      cases ha : I.hasArray with
+      | false => rfl
+      | true =>
+        cases heq : (I.known.arrayMk == some c) with
+        | false => rfl
+        | true => exact absurd (beq_iff_eq.1 heq) (hna ha)
+    rw [hf]
+    simp only [Bool.false_eq_true, ↓reduceIte]
     have ih := lamEraseKeptR_boxObs hk (q := Src.Profile.normalize (Src.profileOf ls) (I.lvls c))
     cases he : Lam.Erase.eraseKept I c (Src.Profile.normalize (Src.profileOf ls) (I.lvls c)) 0 _ with
     | none =>
@@ -574,6 +583,27 @@ theorem lamEraseVR_boxObs {I : Lam.Erase.Input} {G : Key.GKey → Lam.GlobalId �
       simp only [Option.map_some, Option.bind_some, Lam.Erase.Input.ctorKey, lamBoxObs]
       rw [← ih]
       rfl
+  | _, _, .arr (c := c) ha hp hmk hls _ _ _ => by
+    rw [hp.hMk] at hmk; cases hmk
+    obtain ⟨_, _, _, hdMk⟩ := hp.dMk
+    rw [Lam.Erase.Proof.eraseVal_con, hdMk]
+    dsimp only
+    rw [Lam.Erase.Input.unbox?_prof, hp.noUnboxArr]
+    dsimp only
+    have hbeq : (I.known.arrayMk == some hp.cMk) = true := by
+      rw [hp.hMk]; exact beq_iff_eq.2 rfl
+    rw [ha, hbeq, hls]
+    simp only [Bool.and_self, ↓reduceIte]
+    have hlsEq : (([0] : Src.Levels) == [0]) = true := rfl
+    rw [hlsEq]
+    simp only [↓reduceIte]
+    rw [hp.hNil, hp.hCons]
+    dsimp only
+    rw [Lam.Erase.Proof.eraseNth_of_getElem? (j := 0) rfl]
+    cases Lam.Erase.eraseVal I _ with
+    | none => simp [lamBoxObs]
+    | some l'' =>
+      cases Lam.Val.asList (.src hp.cNil) (.src hp.cCons) l'' <;> simp [lamBoxObs]
   | _, _, .clo .. => by rw [Lam.Erase.eraseVal]; rfl
   | _, _, .pap .. => by rw [Lam.Erase.eraseVal]; rfl
 
