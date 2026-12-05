@@ -1128,59 +1128,62 @@ theorem evalExpr_blake3CompressStructBody_sound
             rw [hhc2] at evCtrArr
             cases evCtrArr with
             | array hCtrOut =>
-              simp only [List.map_append, List.map_map, Function.comp_def, qualifyExpr,
-                Aiur.Generic.Expr.map] at hCtrOut
+              simp only [List.map_append] at hCtrOut
               obtain ⟨vLoB, vHiB, hmidC, hvCtrEq, hLoB, hHiB⟩ := evalArgs_append_inv hCtrOut
               have hLoB' : EvalArgs world [] loc1
                   ([0, 1, 2, 3].map fun i => Aiur.Generic.Expr.index (.var "_b3_lob") i)
-                  h vLoB hmidC := hLoB
+                  h vLoB hmidC := by
+                simpa only [loc1, locBase, scBinds, List.cons_append, List.nil_append,
+                  List.map_cons, List.map_nil, qualifyExpr, Aiur.Generic.Expr.map] using hLoB
               obtain ⟨hvLoB, hhmidC⟩ := evalArgs_map_inv [0, 1, 2, 3]
                 (f := fun i => Aiur.Generic.Expr.index (.var "_b3_lob") i)
                 (g := fun i => if hi4 : i < 4 then Blake3Spec.bv (F := F) (Blake3.Pure.wordBytes lo)[i] else .tuple [])
-                (fun i hi _ _ _ evi => by
+                (fun i hmemI _ _ _ evi => by
                   obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv evi
                   obtain ⟨hvt, hha⟩ := evalExpr_var_eq (v := wv (F := F) lo) (by simp [loc1]) evt
                   rw [hvt] at hpr
-                  rcases List.mem_cons.mp hi with rfl | hi
+                  rcases List.mem_cons.mp hmemI with rfl | hmemI
                   · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                  · rcases List.mem_cons.mp hi with rfl | hi
+                  · rcases List.mem_cons.mp hmemI with rfl | hmemI
                     · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                    · rcases List.mem_cons.mp hi with rfl | hi
+                    · rcases List.mem_cons.mp hmemI with rfl | hmemI
                       · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                      · rcases List.mem_cons.mp hi with rfl | hi
+                      · rcases List.mem_cons.mp hmemI with rfl | hmemI
                         · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                        · cases hi) hLoB'
+                        · cases hmemI) hLoB'
               rw [hhmidC] at hHiB
               have hHiB' : EvalArgs world [] loc1
                   ([0, 1, 2, 3].map fun i => Aiur.Generic.Expr.index (.var "_b3_hib") i)
-                  h vHiB hc3 := hHiB
+                  h vHiB hc3 := by
+                simpa only [loc1, locBase, scBinds, List.cons_append, List.nil_append,
+                  List.map_cons, List.map_nil, qualifyExpr, Aiur.Generic.Expr.map] using hHiB
               obtain ⟨hvHiB, hhc3⟩ := evalArgs_map_inv [0, 1, 2, 3]
                 (f := fun i => Aiur.Generic.Expr.index (.var "_b3_hib") i)
                 (g := fun i => if hi4 : i < 4 then Blake3Spec.bv (F := F) (Blake3.Pure.wordBytes hi)[i] else .tuple [])
-                (fun i hi _ _ _ evi => by
+                (fun i hmemI _ _ _ evi => by
                   obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv evi
                   obtain ⟨hvt, hha⟩ := evalExpr_var_eq (v := wv (F := F) hi) (by simp [loc1]) evt
                   rw [hvt] at hpr
-                  rcases List.mem_cons.mp hi with rfl | hi
+                  rcases List.mem_cons.mp hmemI with rfl | hmemI
                   · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                  · rcases List.mem_cons.mp hi with rfl | hi
+                  · rcases List.mem_cons.mp hmemI with rfl | hmemI
                     · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                    · rcases List.mem_cons.mp hi with rfl | hi
+                    · rcases List.mem_cons.mp hmemI with rfl | hmemI
                       · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                      · rcases List.mem_cons.mp hi with rfl | hi
+                      · rcases List.mem_cons.mp hmemI with rfl | hmemI
                         · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                        · cases hi) hHiB'
+                        · cases hmemI) hHiB'
               rw [hhc3] at evLenCall
               obtain ⟨vLenArg, hL1, evLenArg, calLenPW⟩ := evalExpr_call1_inv evLenCall
               obtain ⟨rfl, hhL1⟩ := evalExpr_var_eq (by
-                simp only [loc1, List.find?_cons]
+                simp only [List.find?_cons]
                 exact hLookScBase "_b3_len" (wv len) (by simp) (by simp [scBinds])) evLenArg
               rw [hhL1] at calLenPW
               obtain ⟨rfl, hhc4⟩ := Blake3Spec.eval_pack_word lib calLenPW
               rw [hhc4] at evFlCall
               obtain ⟨vFlArg, hF1, evFlArg, calFlPW⟩ := evalExpr_call1_inv evFlCall
               obtain ⟨rfl, hhF1⟩ := evalExpr_var_eq (by
-                simp only [loc1, List.find?_cons]
+                simp only [List.find?_cons]
                 exact hLookScBase "_b3_fl" (wv fl) (by simp) (by simp [scBinds])) evFlArg
               rw [hhF1] at calFlPW
               obtain ⟨rfl, hhcm⟩ := Blake3Spec.eval_pack_word lib calFlPW
@@ -1189,15 +1192,11 @@ theorem evalExpr_blake3CompressStructBody_sound
               have hCvEq : Value.tuple
                   ((List.range 8).map fun i => if hi8 : i < 8 then wv (F := F) cvV[i] else .tuple []) =
                   vecV cvV := by
-                simp only [vecV]; congr 1
-                apply List.ext_getElem (by simp)
-                intro i hi _; have hi8 : i < 8 := by simpa using hi; simp [hi8]
+                simp only [vecV]; rfl
               have hMEq : Value.tuple
                   ((List.range 16).map fun i => if hi16 : i < 16 then wv (F := F) mV[i] else .tuple []) =
                   vecV mV := by
-                simp only [vecV]; congr 1
-                apply List.ext_getElem (by simp)
-                intro i hi _; have hi16 : i < 16 := by simpa using hi; simp [hi16]
+                simp only [vecV]; rfl
               rw [hCvEq, hMEq, u64v_of_lo_hi] at hcal
               exact eval_compress_u32_sound hc lib hcal
 
@@ -2494,7 +2493,7 @@ theorem evalExpr_blake3CompressFieldStructBody_sound
         exact find?_append_left h1
       have hB3Comp : qualifyName "Blake3::compress" = "Blake3::compress" := rfl
       simp only [callE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
-        hB3Comp, hU32FF] at evComp
+        hB3Comp] at evComp
       obtain ⟨vCvOut, vMOut, vCtrOut, vLenOut, vFlOut, hc1, hc2, hc3, hc4, hcm,
         evCvArr, evMArr, evCtrArr, evLenVar, evFlVar, hcal⟩ :=
         Blake3Spec.evalExpr_call5_inv evComp
@@ -2524,70 +2523,69 @@ theorem evalExpr_blake3CompressFieldStructBody_sound
           rw [hhc2] at evCtrArr
           cases evCtrArr with
           | array hCtrOut =>
-            simp only [List.map_append, List.map_map, Function.comp_def, qualifyExpr,
-              Aiur.Generic.Expr.map] at hCtrOut
+            simp only [List.map_append] at hCtrOut
             obtain ⟨vLoB, vHiB, hmidC, hvCtrEq, hLoB, hHiB⟩ := evalArgs_append_inv hCtrOut
             have hLoB' : EvalArgs world [] loc1
                 ([0, 1, 2, 3].map fun i => Aiur.Generic.Expr.index (.var "_b3_lob") i)
-                h vLoB hmidC := hLoB
+                h vLoB hmidC := by
+              simpa only [loc1, locBase, scBinds, List.cons_append, List.nil_append,
+                List.map_cons, List.map_nil, qualifyExpr, Aiur.Generic.Expr.map] using hLoB
             obtain ⟨hvLoB, hhmidC⟩ := evalArgs_map_inv [0, 1, 2, 3]
               (f := fun i => Aiur.Generic.Expr.index (.var "_b3_lob") i)
               (g := fun i => if hi4 : i < 4 then Blake3Spec.bv (F := F) (Blake3.Pure.wordBytes lo)[i] else .tuple [])
-              (fun i hi _ _ _ evi => by
+              (fun i hmemI _ _ _ evi => by
                 obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv evi
                 obtain ⟨hvt, hha⟩ := evalExpr_var_eq (v := wv (F := F) lo) (by simp [loc1]) evt
                 rw [hvt] at hpr
-                rcases List.mem_cons.mp hi with rfl | hi
+                rcases List.mem_cons.mp hmemI with rfl | hmemI
                 · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                · rcases List.mem_cons.mp hi with rfl | hi
+                · rcases List.mem_cons.mp hmemI with rfl | hmemI
                   · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                  · rcases List.mem_cons.mp hi with rfl | hi
+                  · rcases List.mem_cons.mp hmemI with rfl | hmemI
                     · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                    · rcases List.mem_cons.mp hi with rfl | hi
+                    · rcases List.mem_cons.mp hmemI with rfl | hmemI
                       · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                      · cases hi) hLoB'
+                      · cases hmemI) hLoB'
             rw [hhmidC] at hHiB
             have hHiB' : EvalArgs world [] loc1
                 ([0, 1, 2, 3].map fun i => Aiur.Generic.Expr.index (.var "_b3_hib") i)
-                h vHiB hc3 := hHiB
+                h vHiB hc3 := by
+              simpa only [loc1, locBase, scBinds, List.cons_append, List.nil_append,
+                List.map_cons, List.map_nil, qualifyExpr, Aiur.Generic.Expr.map] using hHiB
             obtain ⟨hvHiB, hhc3⟩ := evalArgs_map_inv [0, 1, 2, 3]
               (f := fun i => Aiur.Generic.Expr.index (.var "_b3_hib") i)
               (g := fun i => if hi4 : i < 4 then Blake3Spec.bv (F := F) (Blake3.Pure.wordBytes hi)[i] else .tuple [])
-              (fun i hi _ _ _ evi => by
+              (fun i hmemI _ _ _ evi => by
                 obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv evi
                 obtain ⟨hvt, hha⟩ := evalExpr_var_eq (v := wv (F := F) hi) (by simp [loc1]) evt
                 rw [hvt] at hpr
-                rcases List.mem_cons.mp hi with rfl | hi
+                rcases List.mem_cons.mp hmemI with rfl | hmemI
                 · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                · rcases List.mem_cons.mp hi with rfl | hi
+                · rcases List.mem_cons.mp hmemI with rfl | hmemI
                   · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                  · rcases List.mem_cons.mp hi with rfl | hi
+                  · rcases List.mem_cons.mp hmemI with rfl | hmemI
                     · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                    · rcases List.mem_cons.mp hi with rfl | hi
+                    · rcases List.mem_cons.mp hmemI with rfl | hmemI
                       · simp [wv, Blake3Spec.w4, projectValue] at hpr; exact ⟨hpr.symm, hha⟩
-                      · cases hi) hHiB'
+                      · cases hmemI) hHiB'
             rw [hhc3] at evLenVar
             obtain ⟨rfl, hhc4⟩ := evalExpr_var_eq (by
-              simp only [loc1, List.find?_cons]
+              simp only [List.find?_cons]
               exact hLookScBase "_b3_len" (.field (len.toNat : F)) (by simp) (by simp [scBinds])) evLenVar
             rw [hhc4] at evFlVar
             obtain ⟨rfl, hhcm⟩ := evalExpr_var_eq (by
-              simp only [loc1, List.find?_cons]
+              simp only [List.find?_cons]
               exact hLookScBase "_b3_fl" (.field (fl.toNat : F)) (by simp) (by simp [scBinds])) evFlVar
             rw [hhcm] at hcal
             rw [hvCvOut, hvMOut, hvCtrEq, hvLoB, hvHiB] at hcal
             have hCvEq : Value.tuple
                 ((List.range 8).map fun i => if hi8 : i < 8 then wv (F := F) cvV[i] else .tuple []) =
                 vecV cvV := by
-              simp only [vecV]; congr 1
-              apply List.ext_getElem (by simp)
-              intro i hi _; have hi8 : i < 8 := by simpa using hi; simp [hi8]
+              simp only [vecV]; rfl
             have hMEq : Value.tuple
                 ((List.range 16).map fun i => if hi16 : i < 16 then wv (F := F) mV[i] else .tuple []) =
                 vecV mV := by
-              simp only [vecV]; congr 1
-              apply List.ext_getElem (by simp)
-              intro i hi _; have hi16 : i < 16 := by simpa using hi; simp [hi16]
+              simp only [vecV]; rfl
             rw [hCvEq, hMEq, u64v_of_lo_hi] at hcal
             exact eval_compress_u32_sound hU32Inj lib hcal
 
