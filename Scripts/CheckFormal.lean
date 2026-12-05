@@ -519,15 +519,20 @@ private def lookupGroups (lookups groupSize : Nat) : Nat :=
   max ((lookups + (gs - 1)) / gs) 1
 
 /-- Verify that a `fri-security` JSON fixture (e.g. `ixvm-2p23.json`) matches the shipped inner
-`v6` FRI parameters and satisfies every concrete shape ceiling (`maxDeg`, `maxCircs`, `maxWidth`,
-`maxC`, `maxZ`, `maxCoset`, `maxRows`, `maxItems`, `maxLen`, and `kCol + kOpen ≤ 26`) for
-`shards` shards (with `claimsPerShard = 64` and `batchMessages = 1024` headroom). -/
+`v6` FRI parameters (including `log_final_poly_len = 0`) and satisfies every concrete shape ceiling
+(`maxDeg`, `maxCircs`, `maxWidth`, `maxC`, `maxZ`, `maxCoset`, `maxRows`, `maxItems`, `maxLen`,
+and `kCol + kOpen ≤ 26`) for `shards` shards (with `claimsPerShard = 64` and `batchMessages = 1024`
+headroom). Evaluates `maxZ` and `cosetBound` at full-cap `sysMaxLogDeg = max maxLogDeg (32 - logBlowup)`
+(`2^30` for inner `v6`), matching decoded keys (`Key.toPinnedSystem`). -/
 def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : ShapeCeiling)
     (shards : Nat) (claimsPerShard : Nat := 64) (batchMessages : Nat := 1024) :
     Except String String := do
   let j ← Lean.Json.parse jsonText
   let logBlowup ← j.getObjValAs? Nat "log_blowup"
   let cap ← j.getObjValAs? Nat "cap"
+  let logFinalPolyLen ← match j.getObjVal? "log_final_poly_len" with
+    | .ok v => v.getNat?
+    | .error _ => pure 0
   let numQueries ← j.getObjValAs? Nat "num_queries"
   let queryPow ← j.getObjValAs? Nat "query_pow"
   let commitPow ← j.getObjValAs? Nat "commit_pow"
@@ -544,7 +549,8 @@ def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : S
     let h ← cj.getObjValAs? Nat "height"
     if h > maxHeight then maxHeight := h
   let maxLogDeg := Nat.log2 maxHeight
-  let d := 2 ^ maxLogDeg
+  let sysMaxLogDeg := max maxLogDeg (32 - logBlowup)
+  let d := 2 ^ sysMaxLogDeg
   for cj in circuits do
     let mainW ← cj.getObjValAs? Nat "main"
     let preW ← cj.getObjValAs? Nat "pre"
@@ -566,13 +572,14 @@ def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : S
     lookupRows1 := lookupRows1 + height * lookups
     if maxLWidth > maxLen then maxLen := maxLWidth
   let numCircs := circuits.size
-  let cosetBound := 8 * numCircs * 2 ^ (maxLogDeg + logBlowup)
+  let cosetBound := 8 * numCircs * 2 ^ (sysMaxLogDeg + logBlowup)
   let rows := shards * rows1
   let rowItems := shards * claimsPerShard + shards * lookupRows1 + batchMessages
   let kTensor := tensorNumChallenges maxWidth + tensorNumChallenges (9 * numCircs)
   let checks : List (String × Bool) := [
     (s!"log_blowup={logBlowup} == 2", logBlowup == 2),
     (s!"cap={cap} == 0", cap == 0),
+    (s!"log_final_poly_len={logFinalPolyLen} == 0", logFinalPolyLen == 0),
     (s!"num_queries={numQueries} >= 128", 128 ≤ numQueries),
     (s!"query_pow={queryPow} == 20", queryPow == 20),
     (s!"commit_pow={commitPow} == 0", commitPow == 0),
@@ -581,8 +588,8 @@ def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : S
     (s!"circuits={numCircs} <= {ceiling.maxCircs}", numCircs ≤ ceiling.maxCircs),
     (s!"maxWidth={maxWidth} <= {ceiling.maxWidth}", maxWidth ≤ ceiling.maxWidth),
     (s!"maxC={maxC} <= {ceiling.maxC}", maxC ≤ ceiling.maxC),
-    (s!"maxZ={maxZ} <= {ceiling.maxZ}", maxZ ≤ ceiling.maxZ),
-    (s!"cosetBound={cosetBound} <= {ceiling.maxCoset}", cosetBound ≤ ceiling.maxCoset),
+    (s!"maxZ(2^{sysMaxLogDeg})={maxZ} <= {ceiling.maxZ}", maxZ ≤ ceiling.maxZ),
+    (s!"cosetBound(2^{sysMaxLogDeg})={cosetBound} <= {ceiling.maxCoset}", cosetBound ≤ ceiling.maxCoset),
     (s!"rows({shards}sh)={rows} <= {ceiling.maxRows}", rows ≤ ceiling.maxRows),
     (s!"rowItems({shards}sh)={rowItems} <= {ceiling.maxItems}", rowItems ≤ ceiling.maxItems),
     (s!"maxLen={maxLen} <= {ceiling.maxLen}", maxLen ≤ ceiling.maxLen),
@@ -590,7 +597,7 @@ def checkFixtureAgainstCeiling (label : String) (jsonText : String) (ceiling : S
   ]
   let failed := checks.filterMap fun (msg, ok) => if ok then none else some msg
   if failed.isEmpty then
-    return s!"{label}: deg={maxLogDeg} circs={numCircs} w={maxWidth} C={maxC} Z={maxZ} coset={cosetBound} rows({shards}sh)={rows} items={rowItems} len={maxLen} k={kTensor}<=26"
+    return s!"{label}: deg={maxLogDeg} sysDeg={sysMaxLogDeg} lfp={logFinalPolyLen} circs={numCircs} w={maxWidth} C={maxC} Z={maxZ} coset={cosetBound} rows({shards}sh)={rows} items={rowItems} len={maxLen} k={kTensor}<=26"
   else
     throw s!"{label}: shape ceiling mismatch ({", ".intercalate failed})"
 
@@ -1101,17 +1108,22 @@ def selfTest : IO Unit := do
     "checkAxiomManifestCompleteness accepts superset of audited #print axioms constants"
   ensure ((checkAxiomManifestCompleteness "ax-miss" sampleAxiomManifest #[("Bar.Audit", sampleAxiomAuditMiss)]).toOption.isNone)
     "checkAxiomManifestCompleteness rejects missing #print axioms constant"
-  -- Release 0.5 shape-ceiling parser & negative controls.
+  -- Release 0.5 shape-ceiling parser & negative controls (full-cap `2^30` `maxZ` & `cosetBound`).
   let sampleAuditShape :=
-    "abbrev TinyShape (sys : System Goldilocks Digest) (B : Bounds) : Prop :=\n  InnerV6ShapeBounds sys B 4 2 16 10 256 1024 64 2048 8\n"
+    "abbrev TinyShape (sys : System Goldilocks Digest) (B : Bounds) : Prop :=\n  InnerV6ShapeBounds sys B 4 2 16 10 4294967296 34359738368 64 2048 8\n"
   let sampleFixtureJson :=
-    "{\"cap\":0,\"commit_pow\":0,\"log_blowup\":2,\"max_log_arity\":1,\"num_queries\":128,\"query_pow\":20,\"circuits\":[{\"group\":1,\"height\":16,\"lookups\":2,\"main\":8,\"max_degree\":2,\"max_lookup_width\":8,\"pre\":0,\"stage2\":6,\"zeros\":3}]}"
+    "{\"cap\":0,\"commit_pow\":0,\"log_blowup\":2,\"log_final_poly_len\":0,\"max_log_arity\":1,\"num_queries\":128,\"query_pow\":20,\"circuits\":[{\"group\":1,\"height\":16,\"lookups\":2,\"main\":8,\"max_degree\":2,\"max_lookup_width\":8,\"pre\":0,\"stage2\":6,\"zeros\":3}]}"
   match parseInnerV6ShapeCeiling sampleAuditShape "TinyShape" with
   | .ok c =>
     ensure ((checkFixtureAgainstCeiling "tiny-ok" sampleFixtureJson c 1 0 0).toOption.isSome)
       "checkFixtureAgainstCeiling accepts fixture within ceiling"
     ensure ((checkFixtureAgainstCeiling "tiny-over-circs" sampleFixtureJson { c with maxCircs := 0 } 1 0 0).toOption.isNone)
       "checkFixtureAgainstCeiling rejects circuit count exceeding ceiling"
+    ensure ((checkFixtureAgainstCeiling "tiny-undercheck-z" sampleFixtureJson { c with maxZ := 256 } 1 0 0).toOption.isNone)
+      "checkFixtureAgainstCeiling rejects fixture-height-only maxZ under-check"
+    let badLfpFixture := sampleFixtureJson.replace "\"log_final_poly_len\":0" "\"log_final_poly_len\":1"
+    ensure ((checkFixtureAgainstCeiling "tiny-bad-lfp" badLfpFixture c 1 0 0).toOption.isNone)
+      "checkFixtureAgainstCeiling rejects non-zero log_final_poly_len"
     let weakFixture := sampleFixtureJson.replace "\"num_queries\":128" "\"num_queries\":100"
     ensure ((checkFixtureAgainstCeiling "tiny-weak-q" weakFixture c 1 0 0).toOption.isNone)
       "checkFixtureAgainstCeiling rejects num_queries below 128"

@@ -22,8 +22,10 @@ formally proved soundness theorems:
 3. **Production-Key Shape-Ceiling Bridge (`IxVm2p23_*ShShape`)**: ties `InnerV6ShapeCeiling`
    definitionally (`rfl`) to `IxVm2p23_64ShShape` and `IxVm2p23_4096ShShape` in
    `Ix.Cert.Release05.SecurityAudit`, and provides the pure executable shape-ceiling checker
-   `checkConcreteShapeCeiling` mirrored against `Tests/Fixtures/fri-security/ixvm-2p23.json` in
-   `Scripts/CheckFormal.lean`.
+   `checkConcreteShapeCeiling` (evaluating `maxZ` and `cosetBound` at the full-cap decoded key
+   degree `sysMaxLogDegree = max maxLogDegree (32 - logBlowup)`, e.g. `2^30` for inner `v6`,
+   and checking `logFinalPolyLen == ceiling.logFinalPolyLen`) mirrored against
+   `Tests/Fixtures/fri-security/ixvm-2p23.json` in `Scripts/CheckFormal.lean`.
 
 Every theorem below depends on zero custom axioms (pure `rfl` / kernel `decide`).
 -/
@@ -158,7 +160,9 @@ structure InnerV6ShapeCeiling where
   deriving Repr, DecidableEq
 
 /-- Concrete shape ceiling for `ixvm-2p23` at `64` shards, pinned definitionally to
-`Ix.Cert.Release05.IxVm2p23_64ShShape`. -/
+`Ix.Cert.Release05.IxVm2p23_64ShShape` (with full-cap `sys.maxLogDegree = 30`-compatible `maxZ`
+and `maxCoset` ceilings so real decoded Ix keys satisfy the shape without any `sys.maxLogDegree ≤ 23`
+restriction). -/
 def ixVm2p23_64ShCeiling : InnerV6ShapeCeiling where
   logBlowup := 2
   capHeight := 0
@@ -171,8 +175,8 @@ def ixVm2p23_64ShCeiling : InnerV6ShapeCeiling where
   maxCircs := 247
   maxWidth := 2382
   maxC := 5242
-  maxZ := 209715200
-  maxCoset := 66303557632
+  maxZ := 26843545600
+  maxCoset := 8486855376896
   maxRows := 131000778752
   maxItems := 2071818523648
   maxLen := 140
@@ -187,7 +191,7 @@ def ixVm2p23_4096ShCeiling : InnerV6ShapeCeiling :=
 
 /-- Definitional equality (`rfl`): `ixVm2p23_64ShCeiling` matches `IxVm2p23_64ShShape`
 in `Ix.Cert.Release05.SecurityAudit` on every single ceiling parameter. -/
-theorem ixVm2p23_64ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : Bounds) :
+theorem ixVm2p23_64ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : BatchBounds) :
     InnerV6ShapeBounds sys B
       ixVm2p23_64ShCeiling.maxDeg ixVm2p23_64ShCeiling.maxCircs
       ixVm2p23_64ShCeiling.maxWidth ixVm2p23_64ShCeiling.maxC
@@ -198,7 +202,7 @@ theorem ixVm2p23_64ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : Boun
 
 /-- Definitional equality (`rfl`): `ixVm2p23_4096ShCeiling` matches `IxVm2p23_4096ShShape`
 in `Ix.Cert.Release05.SecurityAudit` on every single ceiling parameter. -/
-theorem ixVm2p23_4096ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : Bounds) :
+theorem ixVm2p23_4096ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : BatchBounds) :
     InnerV6ShapeBounds sys B
       ixVm2p23_4096ShCeiling.maxDeg ixVm2p23_4096ShCeiling.maxCircs
       ixVm2p23_4096ShCeiling.maxWidth ixVm2p23_4096ShCeiling.maxC
@@ -243,6 +247,7 @@ structure ConcreteCircuitStats where
 structure ConcreteKeyStats where
   logBlowup : Nat
   capHeight : Nat
+  logFinalPolyLen : Nat := 0
   maxLogArity : Nat
   numQueries : Nat
   commitPowBits : Nat
@@ -262,9 +267,13 @@ def circuitLookupGroups (lookups groupSize : Nat) : Nat :=
   max ((lookups + (gs - 1)) / gs) 1
 
 /-- Computed concrete `CertiFRI` shape metrics for a key at a given shard count and batch
-claims/messages headroom (`rowItemBound B = shards * claimsPerShard + lookupRows + messages`). -/
+claims/messages headroom (`rowItemBound B = shards * claimsPerShard + lookupRows + messages`).
+`maxZ` and `cosetBound` are evaluated at the full-cap decoded system degree
+`sysMaxLogDegree = max maxLogDegree (32 - key.logBlowup)` (e.g., `2^30` for inner `v6`),
+matching `CertiFri.Stark.zetaBound sys` and `cosetBound sys` on real decoded keys. -/
 structure ConcreteShapeMetrics where
   maxLogDegree : Nat
+  sysMaxLogDegree : Nat
   numCircuits : Nat
   maxWidth : Nat
   maxC : Nat
@@ -278,11 +287,14 @@ structure ConcreteShapeMetrics where
 
 /-- Compute conservative concrete `CertiFRI` shape metrics for `key` at `shards` shards
 with `claimsPerShard` public claims per shard and `batchMessages` cross-shard messages,
-under extension degree `extDeg` (default `3` for `Goldilocks^3`). -/
+under extension degree `extDeg` (default `3` for `Goldilocks^3`). Evaluates `maxZ` and
+`cosetBound` at full-cap `sysMaxLogDegree = max maxLogDegree (32 - key.logBlowup)` so concrete
+checks never under-count decoded keys (`sys.maxLogDegree = 30` inner / `28` EP1). -/
 def computeConcreteMetrics (key : ConcreteKeyStats) (shards claimsPerShard batchMessages : Nat)
     (extDeg : Nat := 3) : ConcreteShapeMetrics :=
   let maxHeight := key.circuits.foldl (fun m c => max m c.height) 0
   let maxLogDegree := maxHeight.log2
+  let sysMaxLogDegree := max maxLogDegree (32 - key.logBlowup)
   let numCircuits := key.circuits.size
   let maxWidth := key.circuits.foldl (fun m c =>
     let q := circuitQuotientChunks c.maxDegree
@@ -291,10 +303,10 @@ def computeConcreteMetrics (key : ConcreteKeyStats) (shards claimsPerShard batch
     max m (c.zeros + circuitLookupGroups c.lookups c.group * extDeg)) 0
   let maxZ := key.circuits.foldl (fun m c =>
     let q := circuitQuotientChunks c.maxDegree
-    let d := 2 ^ maxLogDegree
+    let d := 2 ^ sysMaxLogDegree
     let zDeg := max ((max c.group 1 + 1) * (c.maxDegree * d)) (d * q + d)
     max m zDeg) 0
-  let cosetBound := 8 * numCircuits * 2 ^ (maxLogDegree + key.logBlowup)
+  let cosetBound := 8 * numCircuits * 2 ^ (sysMaxLogDegree + key.logBlowup)
   let rows1 := key.circuits.foldl (fun s c => s + c.height) 0
   let lookupRows1 := key.circuits.foldl (fun s c => s + c.height * c.lookups) 0
   let rows := shards * rows1
@@ -302,18 +314,22 @@ def computeConcreteMetrics (key : ConcreteKeyStats) (shards claimsPerShard batch
   let maxLen := key.circuits.foldl (fun m c => max m c.maxLookupWidth) 0
   let tensorChallenges :=
     tensorNumChallenges maxWidth + tensorNumChallenges (9 * numCircuits)
-  { maxLogDegree, numCircuits, maxWidth, maxC, maxZ, cosetBound,
+  { maxLogDegree, sysMaxLogDegree, numCircuits, maxWidth, maxC, maxZ, cosetBound,
     rows, rowItems, maxLen, tensorChallenges }
 
 /-- Executable shape-ceiling gate verifying that `key` (at `shards`, `claimsPerShard`,
-`batchMessages`) matches the shipped FRI parameters and satisfies EVERY concrete ceiling of
-`ceiling`. Returns `.ok metrics` on success or `.error details` listing every violation. -/
+`batchMessages`) matches the shipped FRI parameters (including `logFinalPolyLen`) and satisfies
+EVERY concrete ceiling of `ceiling` (with `maxZ` and `cosetBound` evaluated at full-cap
+`sysMaxLogDegree = max maxLogDegree (32 - logBlowup)`). Returns `.ok metrics` on success or
+`.error details` listing every violation. -/
 def checkConcreteShapeCeiling (key : ConcreteKeyStats) (ceiling : InnerV6ShapeCeiling)
     (shards claimsPerShard batchMessages : Nat) : Except String ConcreteShapeMetrics :=
   let m := computeConcreteMetrics key shards claimsPerShard batchMessages
   let checks : List (String × Bool) := [
     (s!"logBlowup {key.logBlowup} == {ceiling.logBlowup}", key.logBlowup == ceiling.logBlowup),
     (s!"capHeight {key.capHeight} == {ceiling.capHeight}", key.capHeight == ceiling.capHeight),
+    (s!"logFinalPolyLen {key.logFinalPolyLen} == {ceiling.logFinalPolyLen}",
+      key.logFinalPolyLen == ceiling.logFinalPolyLen),
     (s!"maxLogArity {key.maxLogArity} == {ceiling.maxLogArity}", key.maxLogArity == ceiling.maxLogArity),
     (s!"numQueries {key.numQueries} >= {ceiling.minNumQueries}", ceiling.minNumQueries ≤ key.numQueries),
     (s!"commitPowBits {key.commitPowBits} == {ceiling.commitPowBits}", key.commitPowBits == ceiling.commitPowBits),
@@ -322,8 +338,8 @@ def checkConcreteShapeCeiling (key : ConcreteKeyStats) (ceiling : InnerV6ShapeCe
     (s!"numCircuits {m.numCircuits} <= {ceiling.maxCircs}", m.numCircuits ≤ ceiling.maxCircs),
     (s!"maxWidth {m.maxWidth} <= {ceiling.maxWidth}", m.maxWidth ≤ ceiling.maxWidth),
     (s!"constraintBound {m.maxC} <= {ceiling.maxC}", m.maxC ≤ ceiling.maxC),
-    (s!"zetaBound {m.maxZ} <= {ceiling.maxZ}", m.maxZ ≤ ceiling.maxZ),
-    (s!"cosetBound {m.cosetBound} <= {ceiling.maxCoset}", m.cosetBound ≤ ceiling.maxCoset),
+    (s!"zetaBound(2^{m.sysMaxLogDegree}) {m.maxZ} <= {ceiling.maxZ}", m.maxZ ≤ ceiling.maxZ),
+    (s!"cosetBound(2^{m.sysMaxLogDegree}) {m.cosetBound} <= {ceiling.maxCoset}", m.cosetBound ≤ ceiling.maxCoset),
     (s!"rows({shards}sh) {m.rows} <= {ceiling.maxRows}", m.rows ≤ ceiling.maxRows),
     (s!"rowItems({shards}sh) {m.rowItems} <= {ceiling.maxItems}", m.rowItems ≤ ceiling.maxItems),
     (s!"maxLen {m.maxLen} <= {ceiling.maxLen}", m.maxLen ≤ ceiling.maxLen),
@@ -351,6 +367,27 @@ theorem negControl_shapeCeiling_rejects_weak_queries :
         commitPowBits := 0, queryPowBits := 20
         circuits := #[⟨10, 0, 6, 8, 2, 1, 3, 3, 10⟩] }
     (checkConcreteShapeCeiling weakKey ixVm2p23_4096ShCeiling 64 64 1024).isOk = false := by
+  decide
+
+/-- Negative control: non-zero `logFinalPolyLen` (`1 ≠ 0`) is rejected by `checkConcreteShapeCeiling`. -/
+theorem negControl_shapeCeiling_rejects_nonzero_logFinalPolyLen :
+    let badLfpKey : ConcreteKeyStats :=
+      { logBlowup := 2, capHeight := 0, logFinalPolyLen := 1, maxLogArity := 1, numQueries := 128
+        commitPowBits := 0, queryPowBits := 20
+        circuits := #[⟨10, 0, 6, 8, 2, 1, 3, 3, 10⟩] }
+    (checkConcreteShapeCeiling badLfpKey ixVm2p23_4096ShCeiling 64 64 1024).isOk = false := by
+  decide
+
+/-- Negative control: `computeConcreteMetrics` evaluates `maxZ` and `cosetBound` at full-cap
+`sysMaxLogDegree = 30` (`2^30`), NOT at fixture height `2^23` — a `2^23`-scaled ceiling (`209M`)
+is rejected even for a small `height = 8` circuit. -/
+theorem negControl_shapeCeiling_evaluates_fullCap_maxZ :
+    let key : ConcreteKeyStats :=
+      { logBlowup := 2, capHeight := 0, maxLogArity := 1, numQueries := 128
+        commitPowBits := 0, queryPowBits := 20
+        circuits := #[⟨10, 0, 6, 8, 2, 4, 5, 3, 10⟩] }
+    (checkConcreteShapeCeiling key { ixVm2p23_4096ShCeiling with maxZ := 210000000 } 1 64 1024).isOk =
+      false := by
   decide
 
 /-! ## 3. Machine-Checked Axiom Audit (`#guard_msgs #print axioms`) -/
@@ -404,6 +441,14 @@ section AxiomAudit
 /-- info: 'Ix.Cert.Release05.ParamBridge.negControl_shapeCeiling_rejects_weak_queries' depends on axioms: [propext] -/
 #guard_msgs(whitespace := lax) in
 #print axioms Ix.Cert.Release05.ParamBridge.negControl_shapeCeiling_rejects_weak_queries
+
+/-- info: 'Ix.Cert.Release05.ParamBridge.negControl_shapeCeiling_rejects_nonzero_logFinalPolyLen' depends on axioms: [propext] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ParamBridge.negControl_shapeCeiling_rejects_nonzero_logFinalPolyLen
+
+/-- info: 'Ix.Cert.Release05.ParamBridge.negControl_shapeCeiling_evaluates_fullCap_maxZ' depends on axioms: [propext] -/
+#guard_msgs(whitespace := lax) in
+#print axioms Ix.Cert.Release05.ParamBridge.negControl_shapeCeiling_evaluates_fullCap_maxZ
 
 end AxiomAudit
 
