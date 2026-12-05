@@ -328,3 +328,27 @@ verbatim. -/
 
 /-- info: 'IxMP.Integer.toInt_hMod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.toInt_hMod
+
+/-- info: 'IxMP.Integer.ediv_eq_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.ediv_eq_with
+
+/-- info: 'IxMP.Integer.emod_eq_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.emod_eq_with
+
+/-- info: 'IxMP.Integer.tdiv_eq_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.tdiv_eq_with
+
+/-- info: 'IxMP.Integer.tmod_eq_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.tmod_eq_with
+
+/-- info: 'IxMP.Integer.fdiv_eq_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.fdiv_eq_with
+
+/-- info: 'IxMP.Integer.fmod_eq_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.fmod_eq_with
+
+/-- info: 'IxMP.Integer.bmod_eq_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.bmod_eq_with
+
+/-- info: 'IxMP.Integer.bdiv_eq_with' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.bdiv_eq_with
