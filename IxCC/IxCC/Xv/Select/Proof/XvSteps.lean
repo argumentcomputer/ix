@@ -32,6 +32,7 @@ theorem xv_step_inst {i : Inst VReg} {σ' : Env} {mem' : X86.Memory}
   | call => simp [Inst.exec] at hx
   | op o defs args => simp only [hx]
   | fused p pargs c defs cargs => simp only [hx]
+  | chain parts => simp only [hx]
   | move dst src => simp only [hx]
   | zero x => simp only [hx]
 

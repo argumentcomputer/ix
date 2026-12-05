@@ -89,6 +89,10 @@ def bindRow (o : X86.Op) (defs : List ρ) (args : List (XArg ρ)) : Option (List
   let is ← bindImplicits (X86.desc o).implicit defs args
   pure (bs ++ is)
 
+/-- The rows of a chain bound to their slots and implicit registers. -/
+def bindParts (parts : List (X86.Op × List ρ × List (XArg ρ))) : Option (List (X86.Op × List (Bound ρ))) :=
+  parts.mapM fun part => (bindRow part.1 part.2.1 part.2.2).map (part.1, ·)
+
 /-- Operands the bound slots read, in order (addresses included). -/
 def Bound.uses : Bound ρ → List ρ
   | .input _ a => a.regs
