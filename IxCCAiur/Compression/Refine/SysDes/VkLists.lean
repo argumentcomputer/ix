@@ -93,7 +93,9 @@ theorem lookups_onto : ∀ (ls : SysLookupList) {lp : Nat} {t : ByteList} {p tp 
         intro l hl; exact sizes l (by simp [SysLookupList.toL, hl])
       obtain ⟨okLs, rest⟩ := ih hlp sizeRest hrest ht rec
       have argsR := repNatList_mono rec.heap_extends hargs
-      change ObsFn W (Instance.mk "Lists::length" [.field]).symbol _ _ _ _ _ at len
+      have lengthName : «Lists::length<Field>» =
+          (Instance.mk "Lists::length" [.field]).symbol := by decide +kernel
+      rw [lengthName] at len
       obtain ⟨rfl, rfl⟩ := StarkVerifier.listLength_obs .field argsR len
       rw [natListLength] at sizeHead size
       obtain ⟨oki, bs⟩ := ids_onto _ hlp argsR rest ids
