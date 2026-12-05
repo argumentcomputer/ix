@@ -227,11 +227,11 @@ theorem ixvmTwoRunConclusion_of_conclusions (V : Type w) [Ix.Kernel.SetTheory V]
   refine ⟨hB, hA, fun pB pA hOkB hOkA hvB hvA hkB hkA hSC hBindEq => ?_⟩
   have hComp := verify_binding_and_check_composed_runHashed V hOkB hOkA hvB hkB hvA hkA hSC hBindEq
   refine ⟨hComp.1, hComp.2.1, ?_⟩
-  rcases hComp.2.2 with hCol | ⟨rt, _, _, envB, envT, h1, h2, h3, h4, h5, h6, h7, h8,
-    h9, h10, h11, h12, _, _, _, _, hSeed⟩
+  rcases hComp.2.2 with hCol | ⟨rt, _, _, envB, envT, authB, authT, roles, eqns, shapes,
+    primEqns, _, enabled, extend, _, modelB, consistentB, modelT, consistentT, _, _, _, _, seed⟩
   · exact Or.inl hCol
-  · exact Or.inr ⟨rt, envB, envT, h1, h2, h3, h4, h5, h6, h7, h8,
-      h9, h10, h11, h12, hSeed⟩
+  · exact Or.inr ⟨rt, envB, envT, authB, authT, roles, eqns, shapes, primEqns,
+      fun pe => (enabled pe).1, extend, modelB, consistentB, modelT, consistentT, seed⟩
 
 /-! ## Section 3: Probabilistic Single-Run, Two-Run & `.ixa` Package/VK Pinning Headlines -/
 
