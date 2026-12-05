@@ -756,7 +756,7 @@ theorem VectorizedPlan.packWeightedRowsFromBase_length_eq (vplan : VectorizedPla
   congr 1
   apply List.map_congr_left
   intro e he
-  have hge2 : 2 ≤ e.lanes := (hv.2 e he).1.1.1.1.1
+  have hge2 : 2 ≤ e.lanes := (hv.2 e he).1.1.1.1.1.1
   exact chunkList_length (by omega) _
 
 /-- Horizontal packing never increases the physical row count:
@@ -780,7 +780,7 @@ theorem VectorizedPlan.packWeightedRowsFromBase_length_le (vplan : VectorizedPla
       (vplan.entries.map fun e => baseChipRowCount e.orig.name wrows).sum := by
     apply sum_map_le_sum_map
     intro e he
-    have hge2 : 2 ≤ e.lanes := (hv.2 e he).1.1.1.1.1
+    have hge2 : 2 ≤ e.lanes := (hv.2 e he).1.1.1.1.1.1
     exact ceil_div_le_self (by omega)
   omega
 
@@ -932,7 +932,7 @@ theorem VectorizedPlan.packWeightedRowsFromBase_weightedRowCount_le
       (vplan.entries.map fun e => baseChipRowCount e.orig.name wrows + (e.lanes - 1)).sum := by
     apply sum_map_le_sum_map
     intro e he
-    have hge2 : 2 ≤ e.lanes := (hv.2 e he).1.1.1.1.1
+    have hge2 : 2 ≤ e.lanes := (hv.2 e he).1.1.1.1.1.1
     exact ceil_div_mul_le (by omega)
   rw [sum_map_add_nat] at hsumLe
   omega

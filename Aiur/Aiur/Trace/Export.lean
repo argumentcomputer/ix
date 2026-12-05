@@ -1806,6 +1806,7 @@ theorem exportTraceSection_safety [Field F] [DecidableEq F]
   dsimp only at h
   obtain ⟨_, _, h⟩ := except_bind_ok.mp h
   obtain ⟨plan, _, h⟩ := except_bind_ok.mp h
+  unfold exportSelectedTrace at h
   split at h
   case isFalse =>
     obtain ⟨_, h, _⟩ := except_bind_ok.mp h

@@ -15,6 +15,9 @@ open Aiur.Tiling (Ledger SmallCast smallCast_zmod trimZeros trimZeros_inj_of_len
 open Aiur.Tiling.Bridge (Boolean checkChipEnables boolean_of_checkChipEnables encode encodeRom Shaped)
 open Aiur.Tiling.Grouped (allChips circuitNames group_row group_inspect group_virtual
   instLedger lowerGroup memberInst project trimZeros_eq_iff)
+open Aiur.Library.U32.Goldilocks (modulus)
+
+local notation "GF" => Library.U32.Goldilocks.F
 
 /-! ### Square 7 Extensions: Policy-Aware (`friAware`/`isZk`), Segmented Stage-2 & `EvalFnBounded` (`S7-05`, `S7-08`, `S7-11`) -/
 
