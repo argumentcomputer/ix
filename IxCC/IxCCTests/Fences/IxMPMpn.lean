@@ -859,3 +859,14 @@ on a subset of
 
 /-- info: 'IxMP.Natural.toNat_mod22' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_mod22
+
+/-! ## Quotient and remainder from one long division (`IxMP.Natural.divMod`) -/
+
+/-- info: 'IxMP.Natural.divMod_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divMod_ok
+
+/-- info: 'IxMP.Natural.toNat_divMod_fst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divMod_fst
+
+/-- info: 'IxMP.Natural.toNat_divMod_snd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divMod_snd
