@@ -114,10 +114,13 @@ def kernelOp (sub : Bool) (a b : Array UInt64) : Array UInt64 :=
     else IxMP.Mpn.addN d 0 a 0 b 0 n false (by omega) (by omega) (by omega)
   else #[]
 
-def run (op : Nat) (x y xf : IxMP.Natural) : Array UInt64 :=
-  if op == 0 then (IxMP.Natural.add x y).limbs
-  else if op == 1 then (IxMP.Natural.sub x y).limbs
-  else if op == 2 then one (code (IxMP.Natural.cmp x y))
+/-- The operations that only read their operands: the comparisons, and the kernels into a fresh
+destination. They have their own bench loop (`benchLoopRead`): a loop that also calls `add` or `sub`,
+which consume their operands, copies the operand it keeps on every repetition
+(`rt_rc_arr_ensure_uniq_u64`), and would charge the reading operations that `O(n)` copy (lane S,
+2026-12-05: `cmp` measured linear in `n` before this split). -/
+def runRead (op : Nat) (x y xf : IxMP.Natural) : Array UInt64 :=
+  if op == 2 then one (code (IxMP.Natural.cmp x y))
   else if op == 3 then one (code (IxMP.Natural.cmp x xf))
   else if op == 4 then kernelOp false x.limbs y.limbs
   else if op == 5 then kernelOp true x.limbs y.limbs
@@ -126,11 +129,22 @@ def run (op : Nat) (x y xf : IxMP.Natural) : Array UInt64 :=
   else if op == 8 then one (bit (IxMP.Natural.ble x y))
   else #[]
 
+def run (op : Nat) (x y xf : IxMP.Natural) : Array UInt64 :=
+  if op == 0 then (IxMP.Natural.add x y).limbs
+  else if op == 1 then (IxMP.Natural.sub x y).limbs
+  else runRead op x y xf
+
 def benchLoop (op : Nat) (x x2 y xf x2f : IxMP.Natural) : Nat → Nat → Nat
   | 0, acc => acc
   | k + 1, acc =>
     let r := if k % 2 == 0 then run op x y xf else run op x2 y x2f
     benchLoop op x x2 y xf x2f k (acc + low16 r)
+
+def benchLoopRead (op : Nat) (x x2 y xf x2f : IxMP.Natural) : Nat → Nat → Nat
+  | 0, acc => acc
+  | k + 1, acc =>
+    let r := if k % 2 == 0 then runRead op x y xf else runRead op x2 y x2f
+    benchLoopRead op x x2 y xf x2f k (acc + low16 r)
 
 end IxmpNat
 
@@ -146,8 +160,10 @@ def entry (op na nb shape reps : Nat) : Nat :=
   if reps == 0 then IxmpNat.checksum (IxmpNat.run op x y xf)
   else
     let a2 := IxmpNat.mk (kind / 8) na (IxmpNat.stateOf seed 1)
-    IxmpNat.benchLoop op x (IxMP.Natural.ofLimbs a2) y xf (IxMP.Natural.ofLimbs (IxmpNat.flipLow a2))
-      reps 0
+    let x2 := IxMP.Natural.ofLimbs a2
+    let x2f := IxMP.Natural.ofLimbs (IxmpNat.flipLow a2)
+    if op ≤ 1 then IxmpNat.benchLoop op x x2 y xf x2f reps 0
+    else IxmpNat.benchLoopRead op x x2 y xf x2f reps 0
 
 def main : List String → IO UInt32
   | [op, na, nb, shape, reps] => do
