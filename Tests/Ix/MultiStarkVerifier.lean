@@ -26,8 +26,7 @@ BLAKE3 `derive_key`, `FriBatching::Tensor`, `vk_digest`) binary fixtures coverin
 For every accepted fixture, verifies genuine proof acceptance AND rejection of tampered
 proof tail, tampered proof header, tampered claims, truncated proof, the `v6` key layout, Protocol `v5` /
 $\mathbb{F}_{p^2}$ / `FriBatching::Horner` header downgrade attacks, and a stage-1 pinning flag
-other than `0` or `1`. Every fixture but `single_no_prep` is stage-1 pinned; for those the
-verifier also rejects a changed value at `z₀`, the key with its pinning flag cleared, and the
+other than `1`. Every accepted fixture is stage-1 pinned. The verifier also rejects a changed value at `z₀`, the key with its pinning flag cleared, and the
 proof with its values at `z₀` stripped (under either flag).
 -/
 
@@ -180,6 +179,7 @@ def admissibilitySuite : IO Spec := do
     return (name, sys)
   return do
     for (name, sys) in loaded do
+      itBool s!"{name}: fixture carries stage-1 pinning" (pinFlag sys == 1)
       if pinFlag sys != 0 then
         itBool s!"{name}: StarkSystem.fromBytes rejects the pinned key"
           (Ix.Cert.MultiStark.StarkSystem.fromBytes sys).toBool.not
@@ -688,6 +688,7 @@ def suite : IO Spec := do
   let upSys ← IO.FS.readBinFile (upDir / "system.bin")
   let upClm ← IO.FS.readBinFile (upDir / "claims.bin")
   let upPrf ← IO.FS.readBinFile (upDir / "proof.bin")
+  let upOnePrf ← IO.FS.readBinFile (upDir / "one_shard.bin")
   let admissibility ← admissibilitySuite
   let decoderParity ← decoderParitySuite
   return do
@@ -760,8 +761,9 @@ def suite : IO Spec := do
     -- Negative control 13: non-zero commit PoW witness when commit_pow_bits == 0 is rejected.
     it "single_no_prep: nonzero commit PoW witness when commit_pow_bits == 0 rejected" do
       expectFalse (← checkProof system npSys npClm badCpowPrf)
-    -- Negative control 15: a batch of two shards under a key without stage-1 pinning and below
-    -- 128 unique-decoding query bits is rejected (`StarkVerifier::assert_unpinned_shards`).
+    -- The unpinned key cannot enter recursion even with a valid one-shard proof.
+    it "unpinned key: valid one-shard batch rejected" do
+      expectFalse (← checkProof system upSys upClm upOnePrf)
     itBool "unpinned_two_shard: key without pinning flag set" (pinFlag upSys == 0)
     it "unpinned_two_shard: two shards without stage-1 pinning rejected" do
       expectFalse (← checkProof system upSys upClm upPrf)

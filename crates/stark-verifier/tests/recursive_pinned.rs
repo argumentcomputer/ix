@@ -108,6 +108,11 @@ fn recursive_verifier_checks_pinned_batches() {
   );
 
   let f = Fixture::load("unpinned_two_shard");
+  let one_shard = std::fs::read(fixtures().join("unpinned_two_shard/one_shard.bin")).unwrap();
+  assert!(
+    run(&f.key, &f.claims, &one_shard).is_err(),
+    "accepted a valid unpinned one-shard batch"
+  );
   assert_eq!(f.key[PINNING_FLAG_OFFSET..PINNING_FLAG_OFFSET + 2], [0, 0]);
   assert!(
     run(&f.key, &f.claims, &f.proof).is_err(),

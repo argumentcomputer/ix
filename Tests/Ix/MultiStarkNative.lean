@@ -1,17 +1,17 @@
 import Lean.Elab.Term
-import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.ConsumerChecks
 import CertiFri.Stark.ConstraintsPlain
 
 /-! # The Ix batch verifier on the `Tests/Fixtures/MultiStark` fixtures
 
 The fixtures are batch proofs written by `multi-stark` (generator:
-`crates/stark-verifier/tests/multi_stark_fixtures.rs`). Every multi-circuit fixture key carries
-the stage-1 pinning flag; `single_no_prep` and `unpinned_two_shard` do not. The checks run when
-the module is elaborated (`#guard`).
+`crates/stark-verifier/tests/multi_stark_fixtures.rs`). The accepted recursive fixtures carry the
+stage-1 pinning flag. The `unpinned_two_shard` key also has a one-shard proof, to exercise the
+generic unpinned verifier separately from production key admission. The checks run when the
+module is elaborated (`#guard`).
 
-* Acceptance by `Ix.Cert.MultiStark.verifyBatchBytes` of the pinned fixtures (CertiFRI's pinned
-  byte verifier under the key's Aiur profile) and of the unpinned single-shard fixture (Ix's own
-  verifier), except `two_shard`, whose second shard leaves a fixed table inactive.
+* Acceptance by `Ix.Cert.MultiStark.verifyBatchBytes` of the valid pinned fixtures and the
+  genuine unpinned one-shard control. Production acceptance requires the pinned key checks.
 * Rejection of `unpinned_two_shard`: with inactive fixed tables waived, Ix's verifier accepts the
   batch itself, and the unpinned shard
   rule (one shard below `128` unique-decoding bits) rejects it.
@@ -79,6 +79,9 @@ def unpinnedTwoShard : Fixture where
   claims := include_bytes "../Fixtures/MultiStark/unpinned_two_shard/claims.bin"
   proof := include_bytes "../Fixtures/MultiStark/unpinned_two_shard/proof.bin"
 
+def unpinnedOneShard : Fixture :=
+  { unpinnedTwoShard with proof := include_bytes "../Fixtures/MultiStark/unpinned_two_shard/one_shard.bin" }
+
 def singleNoPrep : Fixture where
   system := include_bytes "../Fixtures/MultiStark/single_no_prep/system.bin"
   claims := include_bytes "../Fixtures/MultiStark/single_no_prep/claims.bin"
@@ -110,7 +113,8 @@ def belowFloor : Fixture where
 
 /-- The fixtures whose keys carry the pinning flag and which the verifier accepts. -/
 def acceptedPinned : List (String × Fixture) :=
-  [("grouped_prep", groupedPrep), ("memseg_two_shard", memsegTwoShard), ("prep_first", prepFirst)]
+  [("grouped_prep", groupedPrep), ("memseg_two_shard", memsegTwoShard), ("prep_first", prepFirst),
+   ("single_no_prep", singleNoPrep)]
 
 def pinned : List (String × Fixture) := acceptedPinned ++ [("two_shard", twoShard)]
 
@@ -140,16 +144,16 @@ def commonChanges (f : Fixture) : List (String × Bool) :=
    ("key digest byte", verifyBatchBytes (flipByte f.system 6) f.claims f.proof),
    ("pinning flag toggled",
      verifyBatchBytes (mapParams f fun p => { p with stage1Pinning := !p.stage1Pinning })
-       f.claims f.proof),
-   ("production parameters, unpinned",
-     verifyBatchBytes (mapParams f fun _ => v6Unpinned) f.claims f.proof)]
+       f.claims f.proof)]
 
 /-- `commonChanges`, and for a pinned batch a changed value at `z₀`: the last value claimed at
 `z₀` is the last extension element of the proof; flipping the low bit of its first byte keeps it
 canonical. -/
 def pinnedChanges (f : Fixture) : List (String × Bool) :=
   commonChanges f ++
-    [("pinned value", verifyBatchBytes f.system f.claims (flipByte f.proof (f.proof.size - 24)))]
+    [("pinned value", verifyBatchBytes f.system f.claims (flipByte f.proof (f.proof.size - 24))),
+     ("production parameters, unpinned",
+       verifyBatchBytes (mapParams f fun _ => v6Unpinned) f.claims f.proof)]
 
 /-- The names of the changes after which the verifier still accepts. -/
 def acceptedChanges (changes : List (String × Bool)) : List String :=
@@ -158,7 +162,8 @@ def acceptedChanges (changes : List (String × Bool)) : List String :=
 /-! ## Acceptance -/
 
 #guard acceptedPinned.all fun (_, f) => verify f
-#guard verify singleNoPrep
+#guard verify unpinnedOneShard
+#guard !Pinned.ixVerifyAccepts unpinnedOneShard.system unpinnedOneShard.claims unpinnedOneShard.proof
 
 -- Every pinned fixture key is decoded by CertiFRI with the flag and rejected by Ix's own decoder.
 #guard pinned.all fun (_, f) =>
@@ -166,7 +171,7 @@ def acceptedChanges (changes : List (String × Bool)) : List String :=
     (match StarkSystem.fromBytes f.system with | .ok _ => false | .error _ => true)
 
 -- The unpinned keys are decoded by Ix's decoder.
-#guard [singleNoPrep, unpinnedTwoShard].all fun f =>
+#guard [unpinnedOneShard, unpinnedTwoShard].all fun f =>
   match StarkSystem.fromBytes f.system with | .ok _ => true | .error _ => false
 
 -- `two_shard` leaves its fixed table inactive in its second shard: the Aiur profile rejects it,
@@ -193,7 +198,7 @@ def acceptedChanges (changes : List (String × Bool)) : List String :=
 /-! ## Rejection -/
 
 #guard acceptedPinned.all fun (_, f) => acceptedChanges (pinnedChanges f) == []
-#guard acceptedChanges (commonChanges singleNoPrep) == []
+#guard acceptedChanges (commonChanges unpinnedOneShard) == []
 
 -- The production parameters without pinning are a key Ix's verifier handles (not the pinned
 -- one); with pinning they pass the pinned verifier's floor.
@@ -237,7 +242,7 @@ def keyedChecks (f : Fixture) : Option (Bool × Bool × Bool × Bool × Bool × 
 -- check of the generated-key statements.
 #guard [groupedPrep, twoShard, prepFirst].all fun f =>
   keyedChecks f == some (true, false, true, true, true, true)
-#guard keyedChecks memsegTwoShard == some (true, true, true, true, true, true)
+#guard [memsegTwoShard, singleNoPrep].all fun f => keyedChecks f == some (true, true, true, true, true, true)
 
 -- The statement checks hold on the statements of the accepted fixtures, read from their bytes.
 #guard acceptedPinned.all fun (_, f) =>

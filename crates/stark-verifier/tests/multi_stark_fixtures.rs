@@ -960,7 +960,23 @@ fn generate_and_verify_multi_stark_fixtures() {
     .is_err(),
     "an unpinned batch of two shards passed the size rule"
   );
+  // The same key also has a genuine one-shard proof: the generic native
+  // verifier accepts it, so the recursive verifier must reject the key itself.
+  let one_shard_up = sys_up.prove_batch(
+    &pk_up,
+    vec![ShardInput {
+      claims: claims.clone(),
+      witness: SystemWitness::from_stage_1(vec![c0_trace(), c1_trace()], &sys_up),
+    }],
+    vec![],
+  );
+  assert!(one_shard_up.pinned.is_empty());
+  sys_up.verify_batch(&one_shard_up).unwrap();
   let up_dir = root.join("unpinned_two_shard");
+  write_or_compare_fixture(
+    &up_dir.join("one_shard.bin"),
+    &one_shard_up.to_bytes().unwrap(),
+  );
   write_or_compare_fixture(&up_dir.join("system.bin"), &up_sys_bytes);
   write_or_compare_fixture(
     &up_dir.join("proof.bin"),
