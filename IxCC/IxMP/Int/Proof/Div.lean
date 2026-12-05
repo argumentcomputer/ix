@@ -412,21 +412,20 @@ theorem toInt_fmod (x y : Integer) : (fmod x y).toInt = x.toInt.fmod y.toInt :=
 theorem toInt_bmod (x : Integer) (m : Natural) : (bmod x m).toInt = x.toInt.bmod m.toNat :=
   (congrArg toInt (bmod_eq_with x m)).trans (toInt_bmodWith _ _ natDivModOk x m)
 
-/-- **Balanced division** is `Int.bdiv` (the remainder as `x - q * m`, one long division). -/
 /-- **`edivEmod`** is `ediv` and `emod` (one long division for both). -/
 theorem edivEmod_eq (x y : Integer) : edivEmod x y = (ediv x y, emod x y) := by
   unfold edivEmod ediv emod
   dsimp only
   rw [divMod_fst_eq, divMod_snd_eq]
   by_cases h0 : y.mag.limbs.size = 0
-  · rw [if_pos h0, if_pos h0, if_pos h0]
-  · rw [if_neg h0, if_neg h0, if_neg h0]
+  · rw [ite_eq_left h0, ite_eq_left h0, ite_eq_left h0]
+  · rw [ite_eq_right h0, ite_eq_right h0, ite_eq_right h0]
     cases x.isNeg
-    · rw [if_neg Bool.false_ne_true, if_neg Bool.false_ne_true, if_neg Bool.false_ne_true]
-    · rw [if_pos rfl, if_pos rfl, if_pos rfl]
+    · rw [ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
+    · rw [ite_eq_left rfl, ite_eq_left rfl, ite_eq_left rfl]
       by_cases hr : (Natural.mod x.mag y.mag).limbs.size = 0
-      · rw [if_pos hr, if_pos hr, if_pos hr]
-      · rw [if_neg hr, if_neg hr, if_neg hr]
+      · rw [ite_eq_left hr, ite_eq_left hr, ite_eq_left hr]
+      · rw [ite_eq_right hr, ite_eq_right hr, ite_eq_right hr]
 
 /-- **`tdivTmod`** is `tdiv` and `tmod`. -/
 theorem tdivTmod_eq (x y : Integer) : tdivTmod x y = (tdiv x y, tmod x y) := by
@@ -440,14 +439,14 @@ theorem fdivFmod_eq (x y : Integer) : fdivFmod x y = (fdiv x y, fmod x y) := by
   dsimp only
   rw [divMod_fst_eq, divMod_snd_eq]
   by_cases h0 : y.mag.limbs.size = 0
-  · rw [if_pos h0, if_pos h0, if_pos h0]
-  · rw [if_neg h0, if_neg h0, if_neg h0]
+  · rw [ite_eq_left h0, ite_eq_left h0, ite_eq_left h0]
+  · rw [ite_eq_right h0, ite_eq_right h0, ite_eq_right h0]
     by_cases he : (x.isNeg == y.isNeg) = true
-    · rw [if_pos he, if_pos he, if_pos he]
-    · rw [if_neg he, if_neg he, if_neg he]
+    · rw [ite_eq_left he, ite_eq_left he, ite_eq_left he]
+    · rw [ite_eq_right he, ite_eq_right he, ite_eq_right he]
       by_cases hr : (Natural.mod x.mag y.mag).limbs.size = 0
-      · rw [if_pos hr, if_pos hr, if_pos hr]
-      · rw [if_neg hr, if_neg hr, if_neg hr]
+      · rw [ite_eq_left hr, ite_eq_left hr, ite_eq_left hr]
+      · rw [ite_eq_right hr, ite_eq_right hr, ite_eq_right hr]
 
 theorem bdiv_eq_with (x : Integer) (m : Natural) : bdiv x m = bdivWith Natural.div Natural.mod x m := by
   unfold bdiv bdivWith
@@ -456,6 +455,7 @@ theorem bdiv_eq_with (x : Integer) (m : Natural) : bdiv x m = bdivWith Natural.d
   dsimp only
   rw [← ediv_eq_with, ← emod_eq_with]
 
+/-- **Balanced division** is `Int.bdiv` (through `bdivWith`; one long division, `edivEmod`). -/
 theorem toInt_bdiv (x : Integer) (m : Natural) : (bdiv x m).toInt = x.toInt.bdiv m.toNat := by
   rw [bdiv_eq_with]
   exact toInt_bdivWith _ _ natDivModOk x m
@@ -466,12 +466,12 @@ theorem bdivBmod_eq (x : Integer) (m : Natural) : bdivBmod x m = (bdiv x m, bmod
   dsimp only
   rw [edivEmod_eq]
   by_cases h0 : m.limbs.size = 0
-  · rw [if_pos h0, if_pos h0, if_pos h0]
-  · rw [if_neg h0, if_neg h0, if_neg h0]
+  · rw [ite_eq_left h0, ite_eq_left h0, ite_eq_left h0]
+  · rw [ite_eq_right h0, ite_eq_right h0, ite_eq_right h0]
     dsimp only
     by_cases hb : Natural.blt (Natural.add (emod x (ofNatural m)).mag (emod x (ofNatural m)).mag) m = true
-    · rw [if_pos hb, if_pos hb, if_pos hb]
-    · rw [if_neg hb, if_neg hb, if_neg hb]
+    · rw [ite_eq_left hb, ite_eq_left hb, ite_eq_left hb]
+    · rw [ite_eq_right hb, ite_eq_right hb, ite_eq_right hb]
 
 /-- **Both results of one division** are Lean's: truncating. -/
 theorem toInt_tdivTmod (x y : Integer) :
