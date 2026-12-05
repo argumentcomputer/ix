@@ -1966,8 +1966,8 @@
   "IxCCGrounding.WordLe",
   "IxCCGrounding.WordRoot"],
  "grounding_axiom_sha256":
- "ffdd3a6fe9fc8f8564c573b9b1be36a1460b3dafea714226ff6ad9f31c79fc91",
- "grounding_axiom_count": 609,
+ "b2efc790d7d098d0a4e54235b2d4a333164ff4d7b7a1162117c0b53688e5e3a7",
+ "grounding_axiom_count": 611,
  "correct_modules":
  ["IxCCCorrect",
   "IxCCCorrect.AdmitsKernel",
@@ -2012,7 +2012,7 @@
  "d622f88baeadbc0e4e420320e08eb47f35680c1b770ce0f0505013b34dc43ce2",
  "correct_axiom_count": 296,
  "baseline":
- "07437e8dc0: merge of sb/ixcc d40072ebcb into jcb/ixcc + gb/ix-aiur-soundness",
+ "94875360b5: merge of jcb/consol-sb (sb/ixcc d40072ebcb) into jcb/ixcc-consolidate",
  "axiom_sha256":
- "aadc8480e4ecdef65e03da21b75ffad8461c56bd70571cf44615183e8dab98fd",
- "axiom_count": 8360}
+ "057f6e0323061a6a2c98c72125f9985f536770e605fe0c8f8e03da69cb429385",
+ "axiom_count": 8362}
