@@ -88,7 +88,7 @@ theorem circuit_onto {s : ByteList} {c : SysCircuit} {lp : Nat} {lim : U64List}
   subst alloc
   have toAlloc := toZeros.trans (Heap.Extends.snoc _ (.construct «Lists::Node<Field>» "Nil" []))
   obtain ⟨nodesOk, _, _, pair, rNodes, rDegrees, small⟩ :=
-    nodes_onto c.nodes (ds := .nil) (idx := 0) (by decide) hlp (by simp [DegreesSmall, NatList.toL])
+    nodes_onto c.nodes (ds := .nil) (idx := 0) (SysDes.canon_of_lt32 (by decide)) hlp (by simp [DegreesSmall, NatList.toL])
       (repSysNodeList_mono toAlloc hnodes)
       (by unfold RepNatList; rw [fieldNodeEnum_eq]; exact SysDes.repList_nil_snoc _ _ _)
       (RepBytes.mono (Heap.Extends.snoc _ _) rZeros) nodes
@@ -98,14 +98,14 @@ theorem circuit_onto {s : ByteList} {c : SysCircuit} {lp : Nat} {lim : U64List}
     zero_degree c.zeros hn (by decide) small
       (repNatList_mono (toAlloc.trans nodes.heap_extends) hzeros) rDegrees degree
   obtain ⟨_, rCountN⟩ := u64_onto hn rNodes countN
-  obtain ⟨_, rGraph⟩ := u32_onto degreeBound rCountN wordD
+  obtain ⟨_, rGraph⟩ := u32_onto (SysDes.canon_of_lt32 degreeBound) rCountN wordD
   simp only [natV, SysDes.add_field, Except.ok.injEq, ← Nat.cast_add] at addCount
   subst addCount
   obtain ⟨_, rLp⟩ := u64_onto hlp rGraph countLp
   obtain ⟨_, rMd⟩ := u64_onto hmd rLp countMd
   obtain ⟨_, rMeta⟩ := u64_onto countSum rMd countSumObs
   obtain ⟨_, rK⟩ := u64_onto hk rMeta countK
-  obtain ⟨_, rPublics⟩ := u64_onto (n := 12) (by decide) rK count12
+  obtain ⟨_, rPublics⟩ := u64_onto (n := 12) (SysDes.canon_of_lt32 (by decide)) rK count12
   obtain ⟨_, rS2⟩ := u64_onto hs2 rPublics countS2
   obtain ⟨_, rNl⟩ := u64_onto lookupCount rS2 countL2
   obtain ⟨_, rPh⟩ := u64_onto hph rNl countPh
