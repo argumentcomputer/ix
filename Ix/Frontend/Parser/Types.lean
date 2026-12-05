@@ -17,9 +17,9 @@ namespace Ix.Frontend.Parser
 
 /-! ## Constant Fuel for `IxCC` `FuelErase` -/
 
-/-- Canonical constant fuel (`2^40`) for parser loops so `IxCC`'s `FuelErase` pass
-    erases fuel arguments and enables Aiur memoization. -/
-@[inline] def parseFuel : Nat := 1099511627776
+/-- Canonical constant fuel (`2^55`, matching `FuelErase.minFuel55Bound`) for parser loops
+    so `IxCC`'s `FuelErase` pass erases fuel arguments under `--certified-build` and enables Aiur memoization. -/
+@[inline] def parseFuel : Nat := 36028797018963968
 
 /-! ## UTF-8 Byte-Indexed `InputContext` -/
 

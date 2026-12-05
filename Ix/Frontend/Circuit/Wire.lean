@@ -89,33 +89,32 @@ structure ParseTagN where
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
-/-! ## Section 2: `IxVMIO`, `Blake3`, and `IxCodec` Intrinsic Boundaries -/
+/-! ## Section 2: Pure BLAKE3 Digest Helpers (`Address.blake3Pure`) -/
 
-/-- `@[circuit_intrinsic "ixvm.io.read_auth_claim"]`: query channel 0 (`ixvm.io.claim`),
-    verify `BLAKE3(stream) == [d0..d7]` on the raw `Bytes::Stream`, and return `ByteList`. -/
-def ioReadAuthClaim (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : ByteList :=
-  if Nat.beq d0 0 && Nat.beq d1 0 && Nat.beq d2 0 && Nat.beq d3 0 &&
-     Nat.beq d4 0 && Nat.beq d5 0 && Nat.beq d6 0 && Nat.beq d7 0
-  then .nil else .cons 4 .nil
+def byteListOfByteArray (ba : ByteArray) : ByteList :=
+  ba.data.toList.foldr (fun b acc => .cons b.toNat acc) .nil
 
-/-- `@[circuit_intrinsic "ixvm.io.read_auth_channel"]`: query `ixvm.io.info(channel, key)`,
-    verify `BLAKE3(stream) == [w0..w7]` on the raw `Bytes::Stream`, and return `ByteList`. -/
-def ioReadAuthChannel9 (channel w0 w1 w2 w3 w4 w5 w6 w7 : Nat) : ByteList :=
-  if Nat.beq channel 0 && Nat.beq w0 0 && Nat.beq w1 0 && Nat.beq w2 0 &&
-     Nat.beq w3 0 && Nat.beq w4 0 && Nat.beq w5 0 && Nat.beq w6 0 && Nat.beq w7 0
-  then .nil else .cons 5 .nil
+def byteListToByteArray (bs : ByteList) : ByteArray :=
+  let rec go : ByteList → List UInt8 → List UInt8
+    | .nil, rev => rev.reverse
+    | .cons b rest, rev => go rest (UInt8.ofNat b :: rev)
+  ⟨Array.mk (go bs [])⟩
 
-/-- Thin wrapper unpacking `DigestWords` into 9 flat scalars for `ioReadAuthChannel9`. -/
-def ioReadAuthChannel (channel : Nat) (key : DigestWords) : ByteList :=
-  ioReadAuthChannel9 channel key.w0 key.w1 key.w2 key.w3 key.w4 key.w5 key.w6 key.w7
+def digestWordsOfAddress (a : Address) : DigestWords :=
+  let rd (i : Nat) : Nat :=
+    let b0 := (a.hash.data.getD (4 * i) 0).toNat
+    let b1 := (a.hash.data.getD (4 * i + 1) 0).toNat
+    let b2 := (a.hash.data.getD (4 * i + 2) 0).toNat
+    let b3 := (a.hash.data.getD (4 * i + 3) 0).toNat
+    b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+  { w0 := rd 0, w1 := rd 1, w2 := rd 2, w3 := rd 3
+    w4 := rd 4, w5 := rd 5, w6 := rd 6, w7 := rd 7 }
 
-/-- `@[circuit_intrinsic "blake3.hash_words"]`: compute 8 LE 32-bit BLAKE3 digest words. -/
+/-- Real pure BLAKE3 digest over `ByteList` (`Address.blake3Pure`, 8 LE 32-bit words).
+    Zero fake placeholder stub; matches `IxCCAiur.IxVM.blake3PureWords` (which binds to
+    `blake3.hash_words` in certified builds via `CertifiedBindings23.blake3PureWords_eq_hashModel`). -/
 def blake3HashWords (bs : ByteList) : DigestWords :=
-  match bs with
-  | .nil => zeroDigestWords
-  | .cons b _ =>
-    let m := Nat.mod b 256
-    { w0 := m, w1 := m, w2 := m, w3 := m, w4 := m, w5 := m, w6 := m, w7 := m }
+  digestWordsOfAddress (Address.blake3Pure (byteListToByteArray bs))
 
 /-! ## Section 3: Pure Wire Decoders -/
 
@@ -799,26 +798,7 @@ def encodeExportsListAcc (entries : List (Ix.Name × Ix.ConstantInfo)) (tail : B
 def hashExportsWords (env : IxElabEnv) : DigestWords :=
   blake3HashWords (encodeExportsWith blake3HashWords env)
 
-/-! ## Section 8: Host-Side Helpers (ByteArray ↔ ByteList & Address ↔ DigestWords) -/
-
-def byteListOfByteArray (ba : ByteArray) : ByteList :=
-  ba.data.toList.foldr (fun b acc => .cons b.toNat acc) .nil
-
-def byteListToByteArray (bs : ByteList) : ByteArray :=
-  let rec go : ByteList → List UInt8 → List UInt8
-    | .nil, rev => rev.reverse
-    | .cons b rest, rev => go rest (UInt8.ofNat b :: rev)
-  ⟨Array.mk (go bs [])⟩
-
-def digestWordsOfAddress (a : Address) : DigestWords :=
-  let rd (i : Nat) : Nat :=
-    let b0 := (a.hash.data.getD (4 * i) 0).toNat
-    let b1 := (a.hash.data.getD (4 * i + 1) 0).toNat
-    let b2 := (a.hash.data.getD (4 * i + 2) 0).toNat
-    let b3 := (a.hash.data.getD (4 * i + 3) 0).toNat
-    b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
-  { w0 := rd 0, w1 := rd 1, w2 := rd 2, w3 := rd 3
-    w4 := rd 4, w5 := rd 5, w6 := rd 6, w7 := rd 7 }
+/-! ## Section 8: Host-Side Digest Helpers -/
 
 def hashByteListHost (bs : ByteList) : Address :=
   Address.blake3Pure (byteListToByteArray bs)

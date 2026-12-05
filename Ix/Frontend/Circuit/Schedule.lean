@@ -9,13 +9,7 @@ set_option autoImplicit false
 
 open scoped Ix.Circuit
 
-/-! ## `IxVMIO` and `Blake3` Intrinsic Bindings -/
-
-attribute [circuit_intrinsic "ixvm.io.read_auth_claim"]
-  Ix.Frontend.Circuit.Wire.ioReadAuthClaim
-
-attribute [circuit_intrinsic "ixvm.io.read_auth_channel"]
-  Ix.Frontend.Circuit.Wire.ioReadAuthChannel9
+/-! ## `Blake3` Intrinsic Binding -/
 
 attribute [circuit_intrinsic "blake3.hash_words"]
   Ix.Frontend.Circuit.Wire.blake3HashWords
@@ -130,7 +124,6 @@ attribute [circuit_inline]
   instPowNat
   Ix.Frontend.Canon.resolveCanonAddr
   Ix.Frontend.Circuit.Wire.unboxByte
-  Ix.Frontend.Circuit.Wire.ioReadAuthChannel
   Ix.Frontend.Circuit.Wire.zeroDigestWords
   Ix.Frontend.Circuit.Wire.isByteListNil
   Ix.Frontend.Circuit.Wire.encodeBool
@@ -271,7 +264,7 @@ attribute [circuit_noinline]
   Ix.Frontend.Canon.compareExpr
   Ix.Frontend.Circuit.Wire.parseAddrWords
 
-/-! ## Fuel-Erasable Parser Loops (`2^40` Fuel -> Memoization) -/
+/-! ## Fuel-Erasable Parser Loops (`2^55` Fuel -> Memoization under `--certified-build`) -/
 
 attribute [circuit_fuel]
   Ix.Frontend.Parser.skipBlockCommentBytes
