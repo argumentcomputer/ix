@@ -249,6 +249,7 @@ jobs:
               - 'IxCK/Kernel/**'
               - 'IxCK/Host/**'
               - 'IxCK/Resource/**'
+              - 'IxCK/Source/**'
               - 'IxCK/lakefile.lean'
               - 'IxCK/lake-manifest.json'
               - 'IxCK/lean-toolchain'

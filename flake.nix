@@ -394,6 +394,7 @@
                   ./IxCK/Host
                   ./IxCK/Resource
                   ./IxCK/Resource.lean
+                  ./IxCK/Source
                 ];
               }
             }/. $out/IxCK/
@@ -427,6 +428,11 @@
             lean_lib IxCK.Resource where
               roots := #[`IxCK.Resource]
               globs := #[.andSubmodules `IxCK.Resource]
+
+            @[default_target]
+            lean_lib IxCK.Source where
+              roots := #[`IxCK.Source.Asserts, `IxCK.Source.AssertsAttr]
+              globs := #[.submodules `IxCK.Source]
             LAKEFILE
           '';
           ixckPkg = lake2nix.mkLakeDerivation {
@@ -435,8 +441,8 @@
             buildLibrary = false;
             buildPhase = ''
               runHook preBuild
-              lake build IxCK.Kernel IxCK.Ixon IxCK.Host IxCK.Resource \
-                IxCK.Kernel:static IxCK.Ixon:static IxCK.Host:static IxCK.Resource:static
+              lake build IxCK.Kernel IxCK.Ixon IxCK.Host IxCK.Resource IxCK.Source \
+                IxCK.Kernel:static IxCK.Ixon:static IxCK.Host:static IxCK.Resource:static IxCK.Source:static
               runHook postBuild
             '';
           };
@@ -511,6 +517,7 @@
             "IxCCTests.Proofs"
             "IxCCGrounding"
             "IxCCCorrect"
+            "IxMP"
             "ixcc"
             "tests-ixon-v3"
             "census"
@@ -559,6 +566,9 @@
             "tests-bignat"
             "tests-bignat-slowpath"
             "tests-bignat-nativediff"
+            "tests-ixmp"
+            "ixmp-ground"
+            "ixmp-shape"
             "tests-array"
             "gen-src-artifacts"
             "gen-recheck-artifacts"
