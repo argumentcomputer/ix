@@ -21,7 +21,7 @@ theorem context_cv_verifyingKey :
 
 private theorem context_cv {r : SourceValue F} {h h' : Heap F} {cs : List (Call F)}
     (ev : ObsFn W "VkDigest::context_cv" [] h r h' cs) :
-    h' = h ∧ r = StarkHash.cvV v6VkCv := by
+    h' = h ∧ r = vecV (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.verifyingKey.keyWords) := by
   obtain ⟨v1, v2, v3, v4, v5, v6, v7, v8, m1, _, m2, _, m3, _, m4, _, m5, _, m6, _,
     m7, _, m8, _, rfl, e1, e2, e3, e4, e5, e6, e7, e8, rfl, _⟩ :=
     MultiStarkSource.Aggregate.Obs.«VkDigest::context_cv».obs ev
@@ -33,11 +33,14 @@ private theorem context_cv {r : SourceValue F} {h h' : Heap F} {cs : List (Call 
   obtain ⟨rfl, rfl⟩ := MultiStarkSource.Aggregate.Keyed.u32_fromBytes_k e6
   obtain ⟨rfl, rfl⟩ := MultiStarkSource.Aggregate.Keyed.u32_fromBytes_k e7
   obtain ⟨rfl, rfl⟩ := MultiStarkSource.Aggregate.Keyed.u32_fromBytes_k e8
-  exact ⟨rfl, by decide +kernel⟩
+  refine ⟨rfl, ?_⟩
+  rw [← context_cv_verifyingKey]
+  decide +kernel
 
 private theorem hash_material {bytes : ByteList} {key input r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)} (hn : byteListLen bytes < 2 ^ 64)
-    (hk : loadValue h key = .ok (StarkHash.cvV v6VkCv)) (hs : RepBytes h bytes input)
+    (hk : loadValue h key = .ok (vecV (Ix.Cert.MultiStark.digestToCV CertiFri.P3.Blake3Domain.verifyingKey.keyWords)))
+    (hs : RepBytes h bytes input)
     (ev : ObsFn W "StarkHash::b3_dk_hash" [key, input] h r h' cs) :
     Heap.Extends h h' ∧ r = StarkHash.cvV (blake3HashBytesWithCv v6VkCv 64 bytes) := by
   obtain ⟨l, rfl, stream⟩ := hs
@@ -46,10 +49,10 @@ private theorem hash_material {bytes : ByteList} {key input r : SourceValue F}
   refine ⟨ext, ?_⟩
   rw [hr]
   unfold StarkHash.cvV
-  rw [CompressWrapSpec.blake3HashBytesWithCv_eq_digestCVWith _ _
+  rw [CompressWrapSpec.blake3HashBytesWithCv_eq_digestCVWith v6VkCv 64
         IxCC.AiurBackend.Blake3KeyedSpec.validDomainFlags_deriveKeyMaterial
         (Transcript.validBytes_ofBytes l) (by omega),
-      CompressWrapSpec.digestCVWith_bridge, Transcript.toUInt8List_ofBytes]
+      CompressWrapSpec.digestCVWith_bridge, Transcript.toUInt8List_ofBytes, context_cv_verifyingKey]
 
 private theorem digestV_of_words (d : Digest32) :
     digestV (digest32ToDigestBytes d) =
@@ -78,7 +81,7 @@ theorem assert_digest_refines {d : DigestBytes} {n : Nat} {material : ByteList}
     obtain ⟨l, eq, s⟩ := rn
     refine ⟨(2 : UInt8) :: l, by rw [eq]; rfl, ?_⟩
     exact MultiStarkSource.Aggregate.Leaf.stream_cons_snoc (x := 2) s
-  obtain ⟨et, rt⟩ := u64_onto (n := 3) (by decide +kernel) pref ot
+  obtain ⟨et, rt⟩ := u64_onto (n := 3) (SysDes.canon_of_lt32 (by decide)) pref ot
   obtain ⟨rfl, rfl⟩ := context_cv okey
   subst hkp
   obtain ⟨eh, hcv⟩ := hash_material hlen (loadValue_snoc _ _)
@@ -94,9 +97,9 @@ theorem assert_digest_refines {d : DigestBytes} {n : Nat} {material : ByteList}
     ⟨loadValue_snoc _ _, outOk⟩ oeq.erase
   refine ⟨en.trans ((Heap.Extends.snoc _ _).trans (et.trans ((Heap.Extends.snoc _ _).trans
     (eh.trans ((Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _)))))), ?_⟩
-  rw [Mmcs.digestBytesEq_eq] at hflag ⊢
-  split at hflag ⊢
-  · rfl
-  · exact (zero_ne_one (Value.field.inj (hflag.symm.trans hone))).elim
+  by_cases eq : d = vkDigestOfMaterial n material
+  · simp only [Mmcs.digestBytesEq_eq, eq, if_true]
+  · rw [Mmcs.digestBytesEq_eq, if_neg eq] at hflag
+    exact (zero_ne_one (Value.field.inj (hflag.symm.trans hone))).elim
 
 end Refine.VkDigest
