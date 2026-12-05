@@ -413,7 +413,9 @@ def checkClosureModes (defTable : Ix.Kernel.RoleTable) (pre : Prelude .anon)
   | .error e => throw s!"KF-4 mode-check: malformed modes: {e}"
   | .ok true => pure ()
   | .ok false =>
-    match IxCK.Resource.check Src.KernelFront.modeCheckLimits closureEnv subject with
+    let seeds ← (Src.KernelFront.modeCheckSeeds subject).mapError fun e =>
+      s!"KF-4 mode-check: malformed modes: {e}"
+    match IxCK.Resource.check Src.KernelFront.modeCheckLimits closureEnv { subject with seeds } with
     | .accept _ _ => pure ()
     | .refuse at_ w => throw s!"KF-4 mode-check: {at_}: {w}"
     | .decline r => throw s!"KF-4 mode-check (declined): {r}"
