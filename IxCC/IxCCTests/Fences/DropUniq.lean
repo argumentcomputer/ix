@@ -106,6 +106,15 @@ the restated lemmas, and the text checks `DefAsserts` uses. -/
 /-- info: 'IxCC.Recheck.DefAsserts.freeLeaf_callees' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Recheck.DefAsserts.freeLeaf_callees
 
+/-- info: 'IxCC.Recheck.DefAsserts.packedExtract_callees' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.packedExtract_callees
+
+/-- info: 'IxCC.Recheck.DefAsserts.packedOpsExtract_callees' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.packedOpsExtract_callees
+
+/-- info: 'IxCC.Recheck.DefAsserts.opsCopy_callees' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.opsCopy_callees
+
 /-! ### The classification on small bodies (`#guard`; lane D, D2) -/
 
 namespace IxCCTests.Fences.DropUniq
@@ -133,7 +142,7 @@ private def sharedDrop : Own.Plain.Code :=
 
 #guard (Cfg.Rc.DropUniq.collectFun (mkFun []) sharedDrop).get? 1 == some false
 
-/-- A unique parameter (`uniqs` mask) released: a static drop. -/
+-- A unique parameter (`uniqs` mask) released: a static drop.
 #guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramDrop .leaf [] .leaf ([true], false)).get? 0 ==
   some true
 

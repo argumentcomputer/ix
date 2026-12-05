@@ -616,12 +616,14 @@ def arrOpMutatesOrAllocs : Src.ArrOp → Bool
   | .replicate | .set | .push | .pop | .append | .extract | .copySlice | .ofList | .toList => true
 
 /-- Whether a static packed raw-ABI array wrapper performs a count operation (lane D): every
-mutating or allocating one except `replicate`, which allocates a packed cell through `ops.alloc`
-and stores raw words (`packedReplicate_callees`, `packedAlloc_callees`: its call graph is
-`ops.alloc`, `classFor`, `classWords`, none of which reads, writes or tests a count; `ops.alloc`
-writes the new cell's header). It stays an allocation procedure. -/
+mutating or allocating one except `replicate` and `extract`. `replicate` allocates a packed cell
+through `ops.alloc` and stores raw words (`packedReplicate_callees`, `packedAlloc_callees`: its call
+graph is `ops.alloc`, `classFor`, `classWords`); `extract` reads the size and copies raw words into a
+fresh cell (`packedExtract_callees`, `packedOpsExtract_callees`, `opsCopy_callees`: `size`,
+`Ops.extract`, `alloc`, `copy`). None of them reads, writes or tests a count; `alloc` writes the new
+cell's header. Both stay allocation procedures. -/
 def packedOpCounts (op : Src.ArrOp) : Bool :=
-  arrOpMutatesOrAllocs op && op != .replicate
+  arrOpMutatesOrAllocs op && op != .replicate && op != .extract
 
 /-- The packed `replicate` wrapper's only callee is its kind's `ops.alloc` (lane D). -/
 theorem packedReplicate_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind) :
@@ -633,6 +635,18 @@ theorem packedAlloc_callees (t : Rt.Rc.Array.Ops.Fns) (k : Rt.Rc.Array.ElemKind)
 
 /-- The static drop calls nothing (lane D). -/
 theorem freeLeaf_callees : callees Rt.Rc.Gen.freeLeaf = [] := rfl
+
+/-- The packed `extract` wrapper calls the size procedure and its kind's `Ops.extract` (lane D). -/
+theorem packedExtract_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.wrapExtractRawK t k) = [t.size, t.extract] := rfl
+
+/-- A packed `Ops.extract` allocates and copies: no element increment (`keepStmts` is empty for a
+packed kind), no count (lane D). -/
+theorem packedOpsExtract_callees (t : Rt.Rc.Array.Ops.Fns) (pw : X86.Width) :
+    callees (Rt.Rc.Array.Ops.extract t (.packed pw)) = [t.alloc, t.copy] := rfl
+
+/-- The element copy calls nothing (lane D). -/
+theorem opsCopy_callees (k : Rt.Rc.Array.ElemKind) : callees (Rt.Rc.Array.Ops.copy k) = [] := rfl
 
 /-- All packed widths in `Cfg.Rc.ArrayNative`'s layout order. -/
 def allPackedWidths : List X86.Width := [.w8, .w32, .w64, .w16]
@@ -665,6 +679,12 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     allPackedWidths.flatMap fun pw =>
       let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
       [pf.set, pf.push, pf.pop, pf.extract, pf.copySlice, pf.ofList, pf.toList]
+  -- Of those, the ones that count (lane D): all but `extract`, a fresh cell and a copy of raw words
+  -- (`packedOpsExtract_callees`, `opsCopy_callees`). It stays an allocation procedure.
+  let packedCountOps : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
+      [pf.set, pf.push, pf.pop, pf.copySlice, pf.ofList, pf.toList]
   let packedAllocOps : List Lir.FunId :=
     allPackedWidths.flatMap fun pw =>
       [(Cfg.Rc.ArrayNative.packedKindFns layout pw).ops.alloc]
@@ -692,7 +712,7 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
      drop, ops.incs,
      wf.set, wf.push, wf.pop, wf.extract, wf.copySlice, wf.ofList, wf.toList] ++
-    mutArrWrappers ++ packedMutOps ++ countPackedWrappers ++ setUniqRcWrappers ++ ensureUniqWrappers
+    mutArrWrappers ++ packedCountOps ++ countPackedWrappers ++ setUniqRcWrappers ++ ensureUniqWrappers
   let allocProcs :=
     (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
     [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
