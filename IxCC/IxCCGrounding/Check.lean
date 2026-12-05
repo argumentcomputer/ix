@@ -708,6 +708,34 @@ def projB (c : CId) : Bool :=
     | _ => true
   | _ => true
 
+/-- **A structure whose every field is a proof** (IxMP lane R, task 3): a one-constructor
+inductive of `Sl`, stored as an inductive, whose projection table names its constructor at every
+field and records a field sort that is always zero (`fieldSort`, the projection's `Prop` guard
+level). `Ix.Kernel.ProjLaw` reads a field out of its constructor at every level, a proposition or
+not, because its guard (structure sort zero implies field sort zero) always holds: `And`, `Iff`.
+A structure with a field that is not a proof (`Exists`'s witness, `Subtype`'s value) is not one. -/
+def projPropB (c : CId) : Bool :=
+  match p.decl? c with
+  | some (.induct _ _ _ _ _ [c₁]) =>
+    match env.find? (κ c₁) with
+    | some (.ctorInfo _ _ nf) =>
+      (match env.find? (κ c) with
+        | some (.indInfo ..) => true
+        | _ => false) &&
+      (List.range nf).all fun i =>
+        match env.findProj? (κ c) i with
+        | some e => decide (e.ctor = κ c₁) &&
+            decide (Level.zeronessOf e.fieldSort = PropWhen.ifAllZero [])
+        | none => false
+    | _ => true
+  | _ => true
+
+/-- **The `proj` conjunct** (relaxed by IxMP lane R, task 3): `projB` (a structure that is never a
+proposition, or whose constructor is not in `Sl`), or `projPropB` (a structure whose every field is
+a proof). -/
+def projGB (c : CId) : Bool :=
+  projB p env κ Sl c || projPropB p env κ c
+
 def boolPinB (b : Bool) : Bool :=
   match (if b then p.known.boolTrue else p.known.boolFalse) with
   | some c =>
@@ -844,7 +872,7 @@ def checkPartsWith (adm : List RecClass) (p : Program) (env : KEnv) (κ : CId �
    ("caseRec", Sl.all (caseRecB p env κ)),
    ("defn", Sl.all (defnB p env κ Sl)),
    ("eqnNames", Sl.all (eqnNamesB p Sl)),
-   ("proj", Sl.all (projB p env κ Sl)),
+   ("proj", Sl.all (projGB p env κ Sl)),
    ("pins", pinsB p env κ Sl),
    ("natBasis", natBasisB env),
    ("eqBasis", eqBasisB env),
@@ -1306,6 +1334,53 @@ theorem projSort_of {s : CId} (h : projB p env κ Sl s = true) :
       decide_eq_false_iff_not, decide_eq_true_eq] at hall
     exact hall.2.resolve_left (fun hn => hn hc)
 
+/-- The relaxed `proj` conjunct's projection table names the constructor at every field (as
+`proj_of`; IxMP lane R, task 3). -/
+theorem projG_of {s : CId} (h : projGB p env κ Sl s = true) :
+    ∀ sf lvls np ni ty c, p.decl? s = some (.induct sf lvls np ni ty [c]) →
+      ∀ cvC np' nf, env.find? (κ c) = some (.ctorInfo cvC np' nf) → ∀ i, i < nf →
+        ∃ entry, env.findProj? (κ s) i = some entry ∧ entry.ctor = κ c := by
+  intro sf lvls np ni ty c hd cvC np' nf hf i hi
+  simp only [projGB, Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact proj_of h sf lvls np ni ty c hd cvC np' nf hf i hi
+  · simp only [projPropB, hd, hf, Bool.and_eq_true] at h
+    have hall := List.all_eq_true.mp h.2 i (List.mem_range.mpr hi)
+    split at hall
+    · rename_i e he
+      simp only [Bool.and_eq_true] at hall
+      exact ⟨e, he, of_decide_eq_true hall.1⟩
+    · exact absurd hall (by simp)
+
+/-- **The relaxed `proj` conjunct's sort facts** (IxMP lane R, task 3): at a structure whose
+constructor is in `Sl` and has fields, the structure is stored as an inductive, and each table
+entry's structure sort is never zero or its field sort is always zero: the two cases in which
+`Ix.Kernel.ProjLaw`'s `Prop` guard holds at every level (`proj_conG`). -/
+theorem projSortG_of {s : CId} (h : projGB p env κ Sl s = true) :
+    ∀ sf lvls np ni ty c, p.decl? s = some (.induct sf lvls np ni ty [c]) → c ∈ Sl →
+      ∀ cvC np' nf, env.find? (κ c) = some (.ctorInfo cvC np' nf) → 0 < nf →
+        (∃ cvT caps, env.find? (κ s) = some (.indInfo cvT caps)) ∧
+          ∀ i, i < nf → ∀ entry, env.findProj? (κ s) i = some entry →
+            Level.zeronessOf entry.structSort = PropWhen.never ∨
+              Level.zeronessOf entry.fieldSort = PropWhen.ifAllZero [] := by
+  intro sf lvls np ni ty c hd hc cvC np' nf hf hnf
+  simp only [projGB, Bool.or_eq_true] at h
+  rcases h with h | h
+  · obtain ⟨hnp, hss⟩ := projSort_of h sf lvls np ni ty c hd hc cvC np' nf hf hnf
+    obtain ⟨cvT, caps, s', hT, -, -⟩ := hnp
+    exact ⟨⟨cvT, caps, hT⟩, fun i hi entry hent => .inl (hss i hi entry hent)⟩
+  · simp only [projPropB, hd, hf, Bool.and_eq_true] at h
+    obtain ⟨hind, hall⟩ := h
+    refine ⟨?_, fun i hi entry hent => ?_⟩
+    · split at hind
+      · rename_i cvT caps hT
+        exact ⟨cvT, caps, hT⟩
+      · exact absurd hind (by simp)
+    · have hi' := List.all_eq_true.mp hall i (List.mem_range.mpr hi)
+      rw [hent] at hi'
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hi'
+      exact .inr hi'.2
+
 theorem boolPin_of {b : Bool} (h : boolPinB p env κ Sl b = true) :
     ∀ c, (if b then p.known.boolTrue else p.known.boolFalse) = some c →
       c ∈ Sl ∧ κ c = (if b then boolTrueName else boolFalseName) ∧
@@ -1462,8 +1537,8 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
       hK,
       fun c hc => defn_of (all "defn" (by simp [checkParts, checkPartsWith]) (by decide) c hc),
       fun c thm body hc hr => eqnNames_of (all "eqnNames" (by simp [checkParts, checkPartsWith]) (by decide) c hc) thm body hr,
-      fun s hc => proj_of (all (f := projB p env κ Sl) "proj" (by simp [checkParts, checkPartsWith]) (by decide) s hc),
-      fun s hc => projSort_of (all (f := projB p env κ Sl) "proj" (by simp [checkParts, checkPartsWith]) (by decide) s hc),
+      fun s hc => projG_of (all (f := projGB p env κ Sl) "proj" (by simp [checkParts, checkPartsWith]) (by decide) s hc),
+      fun s hc => projSortG_of (all (f := projGB p env κ Sl) "proj" (by simp [checkParts, checkPartsWith]) (by decide) s hc),
       fun c hc => by simp only [hc, decide_eq_true_eq] at hz; exact hz,
       fun c hc => by simp only [hc, decide_eq_true_eq] at hs; exact hs, ?_⟩
     intro b c hbc

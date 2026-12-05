@@ -142,6 +142,36 @@ structure Verdict where
   stage : String
   detail : String
   notes : List String := []
+  /-- a negative control was accepted (a failure of the verifier) -/
+  controlFailed : Bool := false
+
+/-- The reading with the projection guards of the structure stored at `k` set to a data sort
+(`Sort 1`): the negative control of the relaxed `proj` conjunct (IxMP lane R, task 3). -/
+def guardsToData (env : IxCC.Grounding.KEnv) (k : IxCC.Grounding.KKey) : IxCC.Grounding.KEnv :=
+  { env with consts := env.consts.map fun ci =>
+      if ci.name == Ix.Kernel.projTableName k then
+        match ci with
+        | .projInfo tbl => .projInfo { tbl with guards := tbl.guards.map fun _ => .succ .zero }
+        | ci => ci
+      else ci }
+
+/-- The constants of `Sl` (at most six) whose run terms name the constructor of the one-constructor
+inductive `c` (diagnostic: where a refused structure's constructor is reached from). -/
+def projReachers (src : Src.Program) (Sl : List Src.CId) (c : Src.CId) : List Src.CId :=
+  match src.decl? c with
+  | some (.induct _ _ _ _ _ [c₁]) =>
+    (Sl.filter fun d => (IxCC.Grounding.runTerms src d).any fun t =>
+      (IxCC.Grounding.constsOf t).contains c₁).take 6
+  | _ => []
+
+/-- The structures of `Sl` the relaxed `proj` conjunct admits only because every field is a proof
+(`projPropB`, not `projB`), by name. -/
+def propStructs (src : Src.Program) (env' : IxCC.Grounding.KEnv) (κFn : Src.CId → IxCC.Grounding.KKey)
+    (Sl : List Src.CId) : List Src.CId :=
+  Sl.filter fun c => IxCC.Grounding.projPropB src env' κFn c && !IxCC.Grounding.projB src env' κFn Sl c &&
+    match src.decl? c with
+    | some (.induct _ _ _ _ _ [c₁]) => Sl.contains c₁
+    | _ => false
 
 def Verdict.render (label : String) (v : Verdict) : List String :=
   let head := if v.accepted then
@@ -248,7 +278,7 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
         | some res => shapeRootB rep.src scT root (arityOf rep.src root) res
         | none => false
       [s!"array route (E7): certOkT {shapeT} ({scT.insts.length} instances), shapeRoot {rootT}"]
-  let arrayRun : Option (QualityMetrics × Bool) := do
+  let arrayRun : Option (QualityMetrics × Bool × ByteArray × ByteArray) := do
     let rep ← replayOne cfg inp.program cert
     let m0 := computeQualityMetrics rep.artifact out.exe rep.policyTier
     let payload := X86.Exe.Cert.encodeMode02Payload
@@ -259,11 +289,26 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
     let shipped ← (X86.Exe.Cert.attachTrailer out.exe payload).toOption
     let m ← verifySoundShipped claim r out.exe payload shipped cfg inp.program cert scT κ Sl Inst
     pure (m, (verifySoundShippedA claim r out.exe payload shipped cfg inp.program cert scT κ Sl
-      Inst).isSome)
-  if let some (m, viaA) := arrayRun then
+      Inst).isSome, payload, shipped)
+  if let some (m, viaA, payload, shipped) := arrayRun then
     if viaA then
+      -- the negative control of the relaxed `proj` conjunct (task 3): each structure it admits
+      -- because every field is a proof, with its projection guards set to a data sort
+      let props := propStructs src env' κFn Sl
+      let ctl := props.map fun c =>
+        let r' : EnvReading := { r with kenv := guardsToData r.kenv (κFn c) }
+        let projOk := IxCC.Grounding.projGB src (IxCC.Grounding.selEnv src r'.kenv κFn Sl) κFn Sl c
+        let acc := (verifySoundShipped claim r' out.exe payload shipped cfg inp.program cert scT κ Sl
+          Inst).isSome
+        (s!"control: {nameOf names src c}'s projection guards set to a data sort: proj {projOk}, \
+          verifier {if acc then "ACCEPTED (failure)" else "refused"}", acc)
+      let propNote := s!"structures the proj conjunct admits because every field is a proof: \
+        {props.map fun c => (nameOf names src c, (projReachers src Sl c).map (nameOf names src))} \
+        (each with the constants whose run terms name its constructor)"
       return some { accepted := true, stage := "none", detail := ""
-                    notes := [s!"route: array (certOkT, NeverStuck; groundPredA)", s!"metrics: {repr m}"] }
+                    notes := [s!"route: array (certOkT, NeverStuck; groundPredA)", s!"metrics: {repr m}",
+                      propNote] ++ ctl.map (·.1)
+                    controlFailed := ctl.any (·.2) }
   match verifySound claim r out.exe cfg inp.program cert sc κ Sl Inst with
   | some m =>
     let payload := X86.Exe.Cert.encodeMode02Payload
@@ -310,9 +355,14 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
         shapeRoot {sroot}, abi {abiOk}"]
       let parts := IxCC.Grounding.checkPartsWP src env' κFn lpsOf ann Sl
       notes := notes ++ [s!"ground: false parts of the check: {(parts.filter (!·.2)).map (·.1)}"]
-      let badProj := Sl.filter fun c => !IxCC.Grounding.projB src env' κFn Sl c
+      let badProj := Sl.filter fun c => !IxCC.Grounding.projGB src env' κFn Sl c
       notes := notes ++ (badProj.take 8).map fun c =>
-        s!"ground: proj refuses {nameOf names src c}"
+        let via := (projReachers src Sl c).map (nameOf names src)
+        s!"ground: proj refuses {nameOf names src c} (constructor reached from {via})"
+      -- the value correspondence (`valueCorrStr`, the array family's; `valueCorr`, the word family's):
+      -- a δ-unfolded definition whose Src body does not correspond to its stored value
+      let badValue := Sl.filter fun c => !IxCC.Grounding.valueCorrStrB src env' κFn lpsOf c
+      notes := notes ++ [s!"ground: valueCorrStr refuses {(badValue.take 8).map (nameOf names src)}"]
       notes := notes ++ wordNotes
       notes := notes ++ arrayFamilyNotes claim r κ Sl Inst src srcChecked ann view0 target root res
       notes := notes ++ arrayNotes
