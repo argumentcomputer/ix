@@ -3,12 +3,14 @@ import IxCC.Rt.Rc.Gen.Proof.ReserveChains
 import IxCC.Rt.Rc.Gen.Proof.FreeTable
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
 
 theorem AllocatorReady.bump_chains
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {L : CellLayout} {k : Nat} (hk1 : 1 ≤ k) (hspace : bump.toNat+classBytes k ≤ limit.toNat)
     (next : Word) (cls : Nat) :
@@ -22,7 +24,7 @@ theorem AllocatorReady.bump_chains
   simpa [ha] using hf.word (offset := 0) (by omega) hw'
 
 theorem AllocatorReady.bump_heads
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {L : CellLayout} {k : Nat} (hk : 1 ≤ k) (hspace : bump.toNat+classBytes k ≤ limit.toNat)
     (next : Word) {cls : Nat} (hl : 1 ≤ cls) (hu : cls ≤ maxClass) :

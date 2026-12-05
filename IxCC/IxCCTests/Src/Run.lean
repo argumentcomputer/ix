@@ -9,6 +9,7 @@ import IxCCTests.Src.SortPoly
 import IxCCTests.Src.StepCounts
 import IxCCTests.Src.WordRules
 import IxCCTests.Src.Words
+import IxCCTests.Src.StatementWords
 
 /-! The `tests-src` suite: rules, the K1 table, K1 runs
 on the eqn route, the native differential, pins, diagnostics, sort-polymorphic
@@ -41,6 +42,11 @@ def main (args : List String) : IO UInt32 := do
     for line in ← WordRules.run a (verbose := true) do IO.println s!"    {line}"
     IO.println s!"tests-src --words: {← a.get} assertions passed"
     return 0
+  | ["--statement-words"] =>
+    let a ← IO.mkRef 0
+    for line in ← StatementWords.run a do IO.println s!"    {line}"
+    IO.println s!"tests-src --statement-words: {← a.get} assertions passed"
+    return 0
   | _ => pure ()
   let a ← IO.mkRef 0
   try
@@ -61,6 +67,8 @@ def main (args : List String) : IO UInt32 := do
     part a "fixed-width words against Lean" (Words.run a)
     part a "fixed-width word rule (F6w) on the words fixture" do
       for line in ← WordRules.run a do IO.println s!"    {line}"
+    part a "limb components named by statement (stage W-a)" do
+      for line in ← StatementWords.run a do IO.println s!"    {line}"
     part a "diagnostics" do
       Diagnostics.run a
       for line in ← Diagnostics.ixFixture a do IO.println s!"    {line}"

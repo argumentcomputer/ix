@@ -11,6 +11,10 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
+variable {nc : Bool}
+
 open IxCC.Fir (Var Arg)
 
 theorem except_bind_ok' {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
@@ -21,31 +25,31 @@ theorem except_bind_ok' {ε α β : Type} {m : Except ε α} {f : α → Except 
 
 theorem checkCode_inc {Δ : JCtx} {Γ : Ctx} {x : Var} {n : Nat} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.act (.inc x n) k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
-    ∃ Γ', Γ.inc x n = .ok Γ' ∧ checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.act (.inc x n) k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
+    ∃ Γ', Γ.inc x n = .ok Γ' ∧ checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   exact except_bind_ok' h
 
 theorem checkCode_dec {Δ : JCtx} {Γ : Ctx} {x : Var} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.act (.dec x) k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
-    ∃ Γ', Γ.dec x = .ok Γ' ∧ checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.act (.dec x) k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
+    ∃ Γ', Γ.dec x = .ok Γ' ∧ checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   exact except_bind_ok' h
 
 /-- The step the checker ran at a binding. -/
 theorem checkCode_bindStep {Δ : JCtx} {Γ : Ctx} {x : Var} {r : Fir.Rhs} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
-    ∃ Γ', bindStep Γ x r borrows uniqs ctors = .ok Γ' ∧
-      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
+    ∃ Γ', bindStep Γ x r borrows uniqs ctors natCells = .ok Γ' ∧
+      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   cases hk : Γ.known x
   · simp only [hk, Bool.false_eq_true, ↓reduceIte] at h
-    cases hb : bindStep Γ x r borrows uniqs ctors with
+    cases hb : bindStep Γ x r borrows uniqs ctors natCells with
     | error e => rw [hb] at h; cases h
     | ok Γ' => rw [hb] at h; exact ⟨Γ', rfl, h⟩
   · simp only [hk, ↓reduceIte] at h
@@ -82,11 +86,11 @@ theorem primStep_ok {Γ Γ' : Ctx} {sig : PrimSig} {x : Var} {args : List Arg}
 theorem checkCode_reset_full {Δ : JCtx} {Γ : Ctx} {s : Nat} {x : Var} {ctor : Fir.CtorInfo}
     {fields : List (Option Var)} {uniq : Bool} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.reset s x ctor fields uniq k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.reset s x ctor fields uniq k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     (uniq = true → allowUniqReset = true) ∧
     ∃ Γ', Γ.reset ctors s x ctor fields uniq known = .ok Γ' ∧
-      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   cases hu : (uniq && !allowUniqReset) with
   | true =>
@@ -101,37 +105,37 @@ theorem checkCode_reset_full {Δ : JCtx} {Γ : Ctx} {s : Nat} {x : Var} {ctor : 
 theorem checkCode_reset {Δ : JCtx} {Γ : Ctx} {s : Nat} {x : Var} {ctor : Fir.CtorInfo}
     {fields : List (Option Var)} {uniq : Bool} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.reset s x ctor fields uniq k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.reset s x ctor fields uniq k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     ∃ Γ', Γ.reset ctors s x ctor fields uniq known = .ok Γ' ∧
-      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () :=
+      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () :=
   (checkCode_reset_full h).2
 
 theorem checkCode_reuse {Δ : JCtx} {Γ : Ctx} {x : Var} {s : Nat} {ctor : Fir.CtorInfo}
     {args : List Arg} {uniq : Bool} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.reuse x s ctor args uniq k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.reuse x s ctor args uniq k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     ∃ Γ', Γ.reuse ctors x s ctor args uniq known = .ok Γ' ∧
-      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   exact except_bind_ok' h
 
 theorem checkCode_dropSlot {Δ : JCtx} {Γ : Ctx} {s : Nat} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.dropSlot s k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
-    ∃ Γ', Γ.dropSlot s = .ok Γ' ∧ checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.dropSlot s k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
+    ∃ Γ', Γ.dropSlot s = .ok Γ' ∧ checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   exact except_bind_ok' h
 
 theorem checkCode_ensureUnique {Δ : JCtx} {Γ : Ctx} {dst src : Var} {k : Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.ensureUnique dst src k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.ensureUnique dst src k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     allowUniqReset = false ∧
     ∃ Γ', Γ.ensureUnique dst src = .ok Γ' ∧
-      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+      checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   cases ha : allowUniqReset with
   | true =>
@@ -142,13 +146,13 @@ theorem checkCode_ensureUnique {Δ : JCtx} {Γ : Ctx} {dst src : Var} {k : Code}
 
 theorem checkCode_jp_with {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {ps captured : List Var} {rec : Bool}
     {body k : Code} {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.jp j ps captured rec body k) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.jp j ps captured rec body k) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     nodupVars captured = true ∧ Γ.needCaptured j captured = .ok () ∧
       checkCode (if rec then Δ.insert j captured else Δ)
         (Γ.enterWith captured ps (jUniqs.getD j [])) body
-        borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () ∧
-      checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+        borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () ∧
+      checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   cases hn : nodupVars captured
   · simp only [hn, Bool.false_eq_true, ↓reduceIte] at h
@@ -160,18 +164,18 @@ theorem checkCode_jp_with {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {ps captured :
 
 theorem checkCode_jp {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {ps captured : List Var} {rec : Bool}
     {body k : Code} {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.jp j ps captured rec body k) borrows uniqs retUniq ctors known .leaf allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.jp j ps captured rec body k) borrows uniqs retUniq ctors known .leaf allowUniqReset natCells = .ok ()) :
     nodupVars captured = true ∧ Γ.needCaptured j captured = .ok () ∧
       checkCode (if rec then Δ.insert j captured else Δ) (Γ.enter captured ps) body
-        borrows uniqs retUniq ctors known .leaf allowUniqReset = .ok () ∧
-      checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known .leaf allowUniqReset = .ok () :=
+        borrows uniqs retUniq ctors known .leaf allowUniqReset natCells = .ok () ∧
+      checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known .leaf allowUniqReset natCells = .ok () :=
   checkCode_jp_with (jUniqs := .leaf) h
 
 theorem checkCode_jmp_with {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {args : List Arg}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.jmp j args) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.jmp j args) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     ∃ captured Γ₁ Γ₂, Δ.get? j = some captured ∧
       (if (jUniqs.getD j []).isEmpty then Γ.takeArgs args
        else Γ.takeOwnedUniqueArgs [] (jUniqs.getD j []) args) = .ok Γ₁ ∧
@@ -194,19 +198,19 @@ theorem checkCode_jmp_with {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {args : List 
 
 theorem checkCode_jmp {Δ : JCtx} {Γ : Ctx} {j : Fir.JoinId} {args : List Arg}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.jmp j args) borrows uniqs retUniq ctors known .leaf allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.jmp j args) borrows uniqs retUniq ctors known .leaf allowUniqReset natCells = .ok ()) :
     ∃ captured Γ₁ Γ₂, Δ.get? j = some captured ∧ Γ.takeArgs args = .ok Γ₁ ∧
       Γ₁.takeVars captured = .ok Γ₂ ∧ Γ₂.closed s!"jump to j{j}" = .ok () :=
   checkCode_jmp_with (jUniqs := .leaf) h
 
 theorem checkCode_case {Δ : JCtx} {Γ : Ctx} {x : Var} {alts : List Alt} {d : Option Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.case x alts d) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.case x alts d) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     Γ.need x "scrutinised" = .ok () ∧
-      checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () ∧
-      checkOpt Δ Γ d borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+      checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () ∧
+      checkOpt Δ Γ d borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkCode] at h
   obtain ⟨⟨⟩, h1, h⟩ := except_bind_ok' h
   obtain ⟨⟨⟩, h2, h3⟩ := except_bind_ok' h
@@ -214,8 +218,8 @@ theorem checkCode_case {Δ : JCtx} {Γ : Ctx} {x : Var} {alts : List Alt} {d : O
 
 theorem checkCode_ret {Δ : JCtx} {Γ : Ctx} {a : Arg}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.ret a) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.ret a) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     (retUniq = true → ∀ y, a = .var y → Γ.isUniq y = true) ∧
       ∃ Γ', Γ.takeArg a = .ok Γ' ∧ Γ'.closed "return" = .ok () := by
   simp only [checkCode] at h
@@ -238,8 +242,8 @@ theorem checkCode_ret {Δ : JCtx} {Γ : Ctx} {a : Arg}
 
 theorem checkCode_tcall {Δ : JCtx} {Γ : Ctx} {f : Fir.FunId} {args : List Arg}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkCode Δ Γ (.tcall f args) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkCode Δ Γ (.tcall f args) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
     (retUniq = true → (uniqs.getD f ([], false)).2 = true) ∧
       ∃ Γ', Γ.takeOwnedUniqueArgs (borrows.getD f []) (uniqs.getD f ([], false)).1 args = .ok Γ' ∧
         Γ'.checkTailBorrowed (borrows.getD f []) args = .ok () ∧
@@ -260,10 +264,10 @@ theorem checkCode_tcall {Δ : JCtx} {Γ : Ctx} {f : Fir.FunId} {args : List Arg}
 
 theorem checkAlts_cons {Δ : JCtx} {Γ : Ctx} {x : Var} {key : Key.CtorKey} {body : Code}
     {rest : List Alt} {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
-    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset : Bool}
-    (h : checkAlts Δ Γ x (.mk key body :: rest) borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok ()) :
-    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () ∧
-      checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset = .ok () := by
+    {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : JUniq} {allowUniqReset natCells : Bool}
+    (h : checkAlts Δ Γ x (.mk key body :: rest) borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok ()) :
+    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () ∧
+      checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells = .ok () := by
   simp only [checkAlts] at h
   obtain ⟨⟨⟩, h1, h2⟩ := except_bind_ok' h
   exact ⟨h1, h2⟩

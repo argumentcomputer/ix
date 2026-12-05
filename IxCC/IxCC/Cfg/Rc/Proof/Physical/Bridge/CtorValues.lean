@@ -2,6 +2,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.CtorAdmission
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC IxCC.Rt.Proof
 
 theorem envCtorOk_empty (tables : Rt.Lower.Tables) : EnvCtorOk tables .leaf := by
@@ -57,7 +59,7 @@ theorem EnvCtorOk.bindAll {tables : Rt.Lower.Tables} :
     EnvCtorOk.bindAll params values (before.bind x (compatible value (by simp)))
       (fun v member => compatible v (by simp [member]))
 
-theorem HeapCtorOk.field {tables : Rt.Lower.Tables} {heap : Own.Heap}
+theorem HeapCtorOk.field {tables : Rt.Lower.Tables} {heap : Own.Heap nc}
     (compatible : HeapCtorOk tables heap) {location refs : Nat} {mode : Own.OMode}
     {body : Own.Body} (cell : heap.cell? location = some (.live refs mode body))
     {index : Nat} {value : Own.RVal} (field : body.fields[index]? = some value) :

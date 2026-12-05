@@ -3,10 +3,12 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Rt.Rc.Procs.Readback
+
+variable {nc : Bool}
 open IxCC.Lir (Word)
 open IxCC.Own
 
-theorem live_address_bounds {H : Heap} {addresses : AddressMap}
+theorem live_address_bounds {H : Heap nc} {addresses : AddressMap}
     {base bump limit : Word} {slots : List Slot}
     (partition : Gen.ArenaPartition maxClass H addresses base bump limit slots)
     {location refs : Nat} {body : Body}
@@ -22,7 +24,7 @@ theorem live_address_bounds {H : Heap} {addresses : AddressMap}
 def addressIndex (addresses : AddressMap) (base : Word) (location : Nat) : Nat :=
   (((addresses location).getD 0).toNat - base.toNat) / 8
 
-theorem live_index_bound {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem live_index_bound {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {base bump limit : Word} {slots : List Slot} {regionBytes : Nat}
     (heap : Gen.HeapLive H addresses mem)
     (partition : Gen.ArenaPartition maxClass H addresses base bump limit slots)
@@ -36,7 +38,7 @@ theorem live_index_bound {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
   simp only [addressIndex, mapping, Option.getD_some]
   omega
 
-theorem live_index_injective {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem live_index_injective {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {base bump limit : Word} {slots : List Slot}
     (heap : Gen.HeapLive H addresses mem)
     (partition : Gen.ArenaPartition maxClass H addresses base bump limit slots)
@@ -58,7 +60,7 @@ theorem live_index_injective {H : Heap} {addresses : AddressMap} {mem : X86.Memo
 /-- Each live logical location occupies a distinct physical word interval.
 This cardinality bound ignores dead history and counts neither field aliases
 nor repeated paths twice. -/
-theorem liveBefore_capacity {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem liveBefore_capacity {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {base bump limit : Word} {slots : List Slot} {regionBytes : Nat}
     (heap : Gen.HeapLive H addresses mem)
     (partition : Gen.ArenaPartition maxClass H addresses base bump limit slots)

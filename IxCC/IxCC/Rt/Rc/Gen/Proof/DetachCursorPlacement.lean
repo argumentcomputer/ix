@@ -1,12 +1,14 @@
 import IxCC.Rt.Rc.Gen.Proof.DetachPlacement
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 
 theorem ReleaseInvariant.live_not_cursor
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location} (hk : parent.kind = .live location) :
     parent.address ∉ frames.map CursorFrame.address := by
@@ -20,7 +22,7 @@ theorem ReleaseInvariant.live_not_cursor
   cases hkind
 
 theorem ReleaseInvariant.detach_cursors_placed
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {top : CursorFrame}
     (hk : parent.kind = .live top.location) (ha : parent.address = top.address)
@@ -47,7 +49,7 @@ theorem ReleaseInvariant.detach_cursors_placed
     exact ⟨slot, List.mem_map.mpr ⟨slot, hs, by simp [hne]⟩, had, hcls, hkind⟩
 
 theorem ReleaseInvariant.detach_pending_exact
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {top : CursorFrame}
     (hk : parent.kind = .live top.location) (ha : parent.address = top.address)

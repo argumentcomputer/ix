@@ -5,6 +5,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.DynamicTag
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.SwitchAdmission
 import IxCC.Rt.Proof.SwitchSim
 import IxCC.Rt.Proof.StepTerm
+import IxCC.Own.Plain.Proof.RhsShape
+import IxCC.Sem.Bind
 
 /-! # `LowerRaw` Control-Flow & Arbitrary-Nat Coercion Helpers (`RawControl.lean`)
 
@@ -25,6 +27,8 @@ Extends `CursorRaw` (from `RawLower.lean`) with:
 set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.Proof.Array
+
+variable {nc : Bool}
 
 open IxCC IxCC.Cfg.Rc IxCC.Cfg.Rc.Native IxCC.Cfg.Rc.Native.Spec
 open IxCC.Cfg.Rc.Proof.Physical.Bridge
@@ -338,7 +342,7 @@ theorem CursorRaw.step_word_any {R : LowerRaw.RawTables} {P : Cfg.Program} {lp :
     {x : Nat} {w : Src.Width} {op : Src.WordOp} {as : List Fir.Arg} {tail : List Cfg.Instr}
     (head : source.rest = .bind x (.fir (.prim (.word w op) as)) :: tail)
     (real : x < bound)
-    {H H' : Own.Heap} {v : Own.RVal}
+    {H H' : Own.Heap nc} {v : Own.RVal}
     (effect : Own.evalRhs .rc (ownTables R.base) source.env H (.fir (.prim (.word w op) as)) = .ok (v, H'))
     (hfitRes : WantFit (R.varWidth source.fn x) v)
     (mem : X86.Memory) (context : Word) (callers : List Lir.Frame) :
@@ -353,7 +357,16 @@ theorem CursorRaw.step_word_any {R : LowerRaw.RawTables} {P : Cfg.Program} {lp :
       RawWordsW (R.varWidth source.fn) (source.env.insert x v) after.env) ∨
     Sem.Fails (Lir.semStep lp)
       (Lir.atState mem context target.fn target.label target.pos target.env callers)) := by
-  obtain ⟨sameH, vs, hvs, hres⟩ := evalRhs_prim effect
+  obtain ⟨sameH, vs, hvs, hres⟩ :
+      H' = H ∧ ∃ vs, Own.evalArgs source.env as = some vs ∧
+        Own.primResult (ownTables R.base) (.word w op) vs = .ok v := by
+    cases ha : Own.evalArgs source.env as with
+    | none => simp [Own.evalRhs, ha] at effect
+    | some vs =>
+      simp only [Own.evalRhs, ha, Sem.Result.map, Sem.Result.bind_eq_ok_iff,
+        Sem.Result.ok.injEq, Prod.mk.injEq] at effect
+      obtain ⟨_, hr, rfl, rfl⟩ := effect
+      exact ⟨rfl, vs, rfl, hr⟩
   refine ⟨sameH, ?_⟩
   obtain ⟨otherFd, block, function, starts, off, chunk, state, final, sourceLookup, blockLookup,
     targetLookup, layout, start, held, lowering, extension, labeled, opened, fresh,
@@ -1721,7 +1734,7 @@ theorem CursorRaw.switch_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : L
     (raws : RawWordsW (R.varWidth source.fn) source.env target.env)
     (supply : bound ≤ supOf fd)
     (hdone : FusedDone R.base fd block source)
-    {H : Own.Heap} {v : Own.RVal} {key : Key.CtorKey} {fields : List Own.RVal} {e : Cfg.Edge}
+    {H : Own.Heap nc} {v : Own.RVal} {key : Key.CtorKey} {fields : List Own.RVal} {e : Cfg.Edge}
     (hval : source.env.get? x = some v)
     (hctor : v.asCtor R.base.known H = some (key, fields))
     (hsel : Cfg.selectEdge key alts d = some e)
@@ -1836,6 +1849,12 @@ theorem CursorRaw.switch_step {R : LowerRaw.RawTables} {P : Cfg.Program} {lp : L
     obtain ⟨rfl, rfl⟩ := hbody'
     have hresEq : result = v := Option.some.inj (resultLookup.symm.trans hval)
     subst result
+    -- A primitive result is bounded even by zero, so its constructor view is heap-independent.
+    have immediate : ∀ l, v ≠ .loc l := by
+      intro l equal
+      subst v
+      exact Nat.not_lt_zero l (Own.Plain.prim_bounded _ 0 resultEffect)
+    rw [Own.Proof.asCtor_imm R.base.known H H.toDefault immediate] at hctor
     have hlive : ∀ arg ∈ [a, a'], LiveArg (Fused R.base fd) arg :=
       liveArgs_of (instr_live (T := R.base) blockLookup hbody.symm)
     simp only [Own.primResult] at resultEffect

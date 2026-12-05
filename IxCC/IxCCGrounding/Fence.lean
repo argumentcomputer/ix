@@ -15,6 +15,7 @@ import IxCCGrounding.PcProp
 import IxCCGrounding.StrLit
 import IxCCGrounding.BigNatBridge
 import IxCCGrounding.BigNatRoot
+import IxCCGrounding.ArrayTheoremFree
 import IxCCGrounding.Guess
 
 /-! # The grounding library's axiom fence: every theorem presented as proved uses at most
@@ -2382,24 +2383,121 @@ end ConclusionsW3
 /-- info: 'IxCC.Grounding.bigNat_cmp_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_src_sound
 
-/-! ## Theorem-free array entries never fire in the grounding (array-entry review)
+/-! ## Theorem-free array entries never fire in the grounding (array-entry review + E1)
 
-`mk` and `getInternal` have no stored-equation reading: `arrayStmtOk` is `False` at both, so
-`arrayB` never accepts an entry for them, and a theorem-free array entry
-(`Table.Array.checkArrayPrim`, admitted only at the uncertified level) is refused by every
-grounding check. The two `example`s pin the statements, so a later widening of `arrayStmtOk`
-cannot admit them silently. -/
+`Array.mk` has no stored-equation reading (`arrayStmtOk_mk_false`): in `arrayB`, `Array.mk` is
+admitted only as the `Array` structure's constructor key (`ArrayMkOk`), whose meaning is the
+constructor's own reading. `Array.getInternal` has a stored-equation reading (IxMP lane R, E1), and
+every admitted array entry other than `Array.mk` must name a stored theorem (`arrayStmtOk_thm`) and
+can never be theorem-free (`arrayStmtOk_self`, `arrayEntryB_theoremFree`). -/
 
 example : ∀ {env ak lo kc kThm},
     ¬ IxCC.Grounding.arrayStmtOk env ak lo kc kThm IxCC.Src.ArrayOp.mk :=
   IxCC.Grounding.arrayStmtOk_mk_false
 
-example : ∀ {env ak lo kc kThm},
-    ¬ IxCC.Grounding.arrayStmtOk env ak lo kc kThm IxCC.Src.ArrayOp.getInternal :=
-  IxCC.Grounding.arrayStmtOk_getInternal_false
-
 /-- info: 'IxCC.Grounding.arrayStmtOk_mk_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_mk_false
 
-/-- info: 'IxCC.Grounding.arrayStmtOk_getInternal_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_getInternal_false
+/-- info: 'IxCC.Grounding.arrayStmtOk_thm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_thm
+
+/-- info: 'IxCC.Grounding.arrayStmtOk_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_self
+
+/-- info: 'IxCC.Grounding.arrayEntryB_theoremFree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayEntryB_theoremFree
+
+/-! IxMP lane R, E2: the ternary carry components in the word clause (`IxCCGrounding.WordTernary`,
+`WordStmt3`, `wordStmt3B`). -/
+
+/-- info: 'IxCC.Grounding.spec_arity_three' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Grounding.spec_arity_three
+
+/-- info: 'IxCC.Grounding.form_den3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.form_den3
+
+/-- info: 'IxCC.Grounding.div_of_lt_two' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.div_of_lt_two
+
+/-- info: 'IxCC.Grounding.mod_of_lt_two' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.mod_of_lt_two
+
+/-- info: 'IxCC.Grounding.cin_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.cin_eq
+
+/-- info: 'IxCC.Grounding.spec3_val' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.spec3_val
+
+/-- info: 'IxCC.Grounding.spec3_ok' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Grounding.spec3_ok
+
+/-- info: 'IxCC.Grounding.spec3_arity' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Grounding.spec3_arity
+
+/-- info: 'IxCC.Grounding.resultWidth_of_arity3' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Grounding.resultWidth_of_arity3
+
+/-- info: 'IxCC.Grounding.eval3_word_of_stmt3' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval3_word_of_stmt3
+
+/-- info: 'IxCC.Grounding.thm_inst3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.thm_inst3
+
+/-- info: 'IxCC.Grounding.wordAccel3_of_eqns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.wordAccel3_of_eqns
+
+/-- info: 'IxCC.Grounding.wordFires_of_factsOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.wordFires_of_factsOnly
+
+/-- info: 'IxCC.Grounding.stmt3_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.stmt3_of
+
+/-- info: 'IxCC.Grounding.stmts_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.stmts_of
+
+/-- info: 'IxCC.Grounding.wordFactsOnly_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.wordFactsOnly_of_check
+
+/-! IxMP lane R, E1: `getInternal` and `Array.mk` in the array clause (`ArrayFire`). -/
+
+/-- info: 'IxCC.Grounding.relVs_getElem?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.relVs_getElem?
+
+/-- info: 'IxCC.Grounding.arrayMkOk_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayMkOk_of_check
+
+/-! IxMP lane R, task 3: the `proj` conjunct relaxed to structures whose every field is a proof
+(`Check.projPropB`, `projGB`; `ProjGuard`). -/
+
+/-- info: 'IxCC.Grounding.eval_eq_zero_of_always' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval_eq_zero_of_always
+
+/-- info: 'IxCC.Grounding.projVal_ctor_of_guard' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.projVal_ctor_of_guard
+
+/-- info: 'IxCC.Grounding.proj_conG' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.proj_conG
+
+/-- info: 'IxCC.Grounding.projG_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.projG_of
+
+/-- info: 'IxCC.Grounding.projSortG_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.projSortG_of
+
+/-! IxMP lane R, class 1: recursors of recursive inductives without parameters (`RecSelfFacts`,
+`RecOrdinary.fire_ordinaryGK`, `fire_noParamsRecK`, `Check.recShapeNoParamsRec_of`). -/
+
+/-- info: 'IxCC.Grounding.recClassB_noParamsRec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.recClassB_noParamsRec
+
+/-- info: 'IxCC.Grounding.recCtorsNoLevels_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.recCtorsNoLevels_of_check
+
+/-- info: 'IxCC.Grounding.fire_ordinaryGK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_ordinaryGK
+
+/-- info: 'IxCC.Grounding.fire_noParamsRecK' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.fire_noParamsRecK
+
+/-- info: 'IxCC.Grounding.recShapeNoParamsRec_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.recShapeNoParamsRec_of

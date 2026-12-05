@@ -14,6 +14,21 @@ def formatV2 : String := "ixcc/own-plain/2"
 def formatV3 : String := "ixcc/own-plain/3"
 def maxDepth : Nat := 4096
 
+/-- **The big-`Nat` mode's envelope** (`natCells`): v3's layout `[tag, bodies, borrows, uniqs]` under its
+own tag, written only for a program compiled in the mode, whose map the checker judges with
+`checkOwned … (natCells := true)`. A default-mode certificate keeps the three tags above, byte for byte.
+The tag is the only place a verifier learns the mode, and only admission reads it. Until the
+machine-level theorem at `true` exists no verifier admits it: `decodeFull` knows only the three tags
+above, so `admit` and `admitContract` refuse it (`admit_natCells`, `admitContract_natCells`), and with
+them every replay of a text certificate (`Recheck.RcReplay.runUnified_natCells` and its siblings). -/
+def formatNatCells : String := "ixcc/own-plain/nat-cells/1"
+
+/-- Whether an ownership certificate's envelope names the big-`Nat` mode. -/
+def isNatCells (j : Json) : Bool :=
+  match getArr j with
+  | .ok (.str version :: _) => version == formatNatCells
+  | _ => false
+
 def action : Action → Json
   | .inc x n => arr [str "inc", nat x, nat n]
   | .dec x => arr [str "dec", nat x]

@@ -98,6 +98,25 @@ def all : List Equation := widths.flatMap equations
 /-- The operations that have an equation. -/
 def operations : Lean.NameSet := all.foldl (fun s e => s.insert e.operation) {}
 
+/-- **Limb components named by statement** (IxCC's `Src.Table.statementWordOps`, stages W-a and W-b): each a
+function of IxMP's word layer with the theorem, proved in IxMP, stating its equation in the form
+IxCC's table check expects (`IxCC/IxCC/Src/Table/Word.lean`, `statementWordEqnType`). These
+theorems are not elaborated here: a closure that reaches the function at run time gets the theorem
+as a seed and a `word` proposal, when the environment has the theorem. -/
+def statementPinned : List (Lean.Name × Lean.Name) :=
+  [(`IxMP.Word.mulWideHi, `IxMP.Word.mulWideHi_eqn),
+   (`IxMP.Word.addCarryLo, `IxMP.Word.addCarryLo_eqn), (`IxMP.Word.addCarryOut, `IxMP.Word.addCarryOut_eqn),
+   (`IxMP.Word.subBorrowLo, `IxMP.Word.subBorrowLo_eqn),
+   (`IxMP.Word.subBorrowOut, `IxMP.Word.subBorrowOut_eqn)]
+
+/-- Whether `n` is a function of `statementPinned` whose theorem `env` has. -/
+def statementStop (env : Lean.Environment) (n : Lean.Name) : Bool :=
+  (statementPinned.lookup n).any fun thm => env.contains thm
+
+/-- The theorems of the `statementPinned` functions in `ops` that `env` has. -/
+def statementTheoremsFor (env : Lean.Environment) (ops : Lean.NameSet) : List Lean.Name :=
+  statementPinned.filterMap fun (f, thm) => if ops.contains f && env.contains thm then some thm else none
+
 /-- **The word operations reached outside theorems**: a dependency walk from `roots` over the
 values of definitions and opaques and the rules of recursors, the terms that can run, that enters
 no theorem (a theorem's statement and proof never run, and Lean puts the proofs nested in a
@@ -116,7 +135,7 @@ where
     | [], _, found => found
     | n :: rest, seen, found =>
       if seen.contains n then go rest seen found
-      else if operations.contains n then go rest (seen.insert n) (found.insert n)
+      else if operations.contains n || statementStop env n then go rest (seen.insert n) (found.insert n)
       else
         let refs : Array Lean.Name := match env.find? n with
           | some (.defnInfo v) => v.value.getUsedConstants
@@ -138,6 +157,9 @@ def neededFor (env : Lean.Environment) (ops : Lean.NameSet) : List Equation :=
         match widths.find? fun w' => e.operation == s!"{w.name}.to{w'.name}".toName with
         | some w' => s.insert (ofNat w')
         | none => s
+  -- a `statementPinned` function's statement mentions `UInt64.ofNat`
+  let bridges := if statementPinned.any (ops.contains ·.1) then bridges.insert `UInt64.ofNat
+    else bridges
   all.filter fun e =>
     (ops.contains e.operation || bridges.contains e.operation) && !env.contains e.theoremName
 

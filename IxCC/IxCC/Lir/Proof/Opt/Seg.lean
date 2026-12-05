@@ -1563,6 +1563,191 @@ theorem exprEquivFactsEx_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts
         exact exprEquivFacts_sound hfacts heq h1 (hstrip e2 x2 v2 hs2 h2)
       · cases heq
 
+/-! ### Ring-gap disjointness of different bases (`ringGapDisjoint`) -/
+
+/-- Both sides of a fact `asUlePair` reads evaluate, the first at most the second. -/
+private theorem asUlePair_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps} {f : PFact}
+    {lo hi : SymExpr} (hf : f.Holds ρ ctx snaps) (hp : asUlePair f = some (lo, hi)) :
+    ∃ vlo vhi, lo.eval ρ ctx snaps = some vlo ∧ hi.eval ρ ctx snaps = some vhi ∧
+      vlo.toNat ≤ vhi.toNat := by
+  unfold asUlePair at hp
+  split at hp
+  · cases hp
+  · rename_i hw
+    have hw64 : f.width = .w64 := by simpa [bne] using hw
+    obtain ⟨v1, v2, h1, h2, hc⟩ := hf
+    rw [hw64] at hc
+    cases hc' : f.cond <;> cases hr' : f.result <;> simp only [hc', hr'] at hp <;>
+      try (cases hp; done)
+    all_goals
+      simp only [Option.some.injEq, Prod.mk.injEq] at hp
+      obtain ⟨rfl, rfl⟩ := hp
+      simp only [hc', hr', Cond.holds, X86.Encode.truncate64, decide_eq_true_eq,
+        decide_eq_false_iff_not] at hc
+    all_goals first
+      | exact ⟨_, _, h1, h2, UInt64.le_iff_toNat_le.mp hc⟩
+      | exact ⟨_, _, h2, h1, UInt64.le_iff_toNat_le.mp hc⟩
+      | exact ⟨_, _, h1, h2, by have := mt UInt64.lt_iff_toNat_lt.mpr hc; omega⟩
+      | exact ⟨_, _, h2, h1, by have := mt UInt64.lt_iff_toNat_lt.mpr hc; omega⟩
+
+/-- `scaledIdx8` reads an eight-byte element offset: its value is `8·x` on the ring. -/
+private theorem scaledIdx8_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps} {e x : SymExpr} {v : Word}
+    (hs : scaledIdx8 e = some x) (hv : e.eval ρ ctx snaps = some v) :
+    ∃ vx, x.eval ρ ctx snaps = some vx ∧ v.toNat = vx.toNat * 8 % 2 ^ 64 := by
+  unfold scaledIdx8 at hs
+  split at hs
+  · rename_i y s
+    split at hs
+    · rename_i h3
+      simp only [beq_iff_eq] at h3
+      simp only [Option.some.injEq] at hs
+      subst hs
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64, shiftMask] at hv
+      obtain ⟨vx, hx, vs, hvs, rfl⟩ := hv
+      refine ⟨vx, hx, ?_⟩
+      have hsh : (vs &&& 63).toNat % 64 = 3 := by subst h3; subst hvs; decide
+      rw [UInt64.toNat_shiftLeft, hsh]
+      try simp only [Nat.shiftLeft_eq]
+      all_goals omega
+    · cases hs
+  · rename_i y s
+    split at hs
+    · rename_i hs8
+      simp only [beq_iff_eq] at hs8
+      simp only [Option.some.injEq] at hs
+      subst hs
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at hv
+      obtain ⟨vx, hx, vs, hvs, rfl⟩ := hv
+      have h8 : vs.toNat = 8 := by subst hs8; subst hvs; decide
+      exact ⟨vx, hx, by rw [UInt64.toNat_mul, h8]⟩
+    · cases hs
+  · cases hs
+
+/-- `baseScaled8` reads `D + x·8`. -/
+private theorem baseScaled8_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps} {b D x : SymExpr} {v : Word}
+    (hb : baseScaled8 b = some (D, x)) (hv : b.eval ρ ctx snaps = some v) :
+    ∃ vD vx, D.eval ρ ctx snaps = some vD ∧ x.eval ρ ctx snaps = some vx ∧
+      v.toNat = (vD.toNat + vx.toNat * 8 % 2 ^ 64) % 2 ^ 64 := by
+  unfold baseScaled8 at hb
+  split at hb
+  · rename_i p q
+    simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64] at hv
+    obtain ⟨vp, hp, vq, hq, rfl⟩ := hv
+    split at hb
+    · rename_i x' hq'
+      simp only [Option.some.injEq, Prod.mk.injEq] at hb
+      obtain ⟨rfl, rfl⟩ := hb
+      obtain ⟨vx, hx, hvq⟩ := scaledIdx8_eval hq' hq
+      exact ⟨vp, vx, hp, hx, by rw [UInt64.toNat_add, hvq]⟩
+    · cases hp' : scaledIdx8 p with
+      | none => simp [hp'] at hb
+      | some x' =>
+        simp [hp'] at hb
+        obtain ⟨rfl, rfl⟩ := hb
+        obtain ⟨vx, hx, hvp⟩ := scaledIdx8_eval hp' hp
+        exact ⟨vq, vx, hq, hx, by rw [UInt64.toNat_add, hvp]; omega⟩
+  · cases hb
+
+/-- `ringGapElem` reads an element access: its address is `(D + dY) + 8·x` on the ring. -/
+private theorem ringGapElem_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps} {a2 D x : SymExpr} {dY : Nat}
+    {va2 : Word} (he : ringGapElem a2 = some (D, x, dY)) (h2 : a2.eval ρ ctx snaps = some va2) :
+    ∃ vD vx, D.eval ρ ctx snaps = some vD ∧ x.eval ρ ctx snaps = some vx ∧ dY < 2 ^ 31 ∧
+      va2.toNat = (vD.toNat + vx.toNat * 8 % 2 ^ 64 + dY) % 2 ^ 64 := by
+  obtain ⟨vb2, hb2, hva2, hd2⟩ := splitAddrOff_eval h2
+  unfold ringGapElem at he
+  split at he
+  · rename_i base x' hbs
+    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl⟩ := he
+    obtain ⟨vD, vx, hD, hx, hvb2⟩ := baseScaled8_eval hbs hb2
+    refine ⟨vD, vx, hD, hx, hd2, ?_⟩
+    rw [hva2, UInt64.toNat_add, UInt64.toNat_ofNat', hvb2,
+      Nat.mod_eq_of_lt (show (splitAddrOff a2).2 < 2 ^ 64 by omega)]
+    omega
+  · split at he
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+      refine ⟨vb2, UInt64.ofNat (((splitAddrOff a2).2 - 24) / 8), hb2, rfl, by omega, ?_⟩
+      rw [hva2, UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.toNat_ofNat',
+        Nat.mod_eq_of_lt (show (splitAddrOff a2).2 < 2 ^ 64 by omega),
+        Nat.mod_eq_of_lt (show ((splitAddrOff a2).2 - 24) / 8 < 2 ^ 64 by omega)]
+      omega
+    · cases he
+
+/-- Ring-gap arithmetic: `[x, x + w1)` and `[z, z + w2)` with `z = y + 8k` on the ring are disjoint
+when `8L ≤ x - y`, `w1 ≤ y - x`, `k < L` and `w2 ≤ 8`. -/
+private theorem ringGap_bytes {x y z : Word} {L k w1 w2 : Nat}
+    (hz : z.toNat = (y.toNat + 8 * k) % 2 ^ 64)
+    (hL : 8 * L ≤ (x - y).toNat) (hw1 : w1 ≤ (y - x).toNat) (hk : k < L) (hw2 : w2 ≤ 8) :
+    BytesDisjoint x w1 z w2 := by
+  intro i hi j hj heq
+  have hx : x.toNat < 2 ^ 64 := x.toNat_lt_size
+  have hy : y.toNat < 2 ^ 64 := y.toNat_lt_size
+  have h := congrArg UInt64.toNat heq
+  rw [UInt64.toNat_add, UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.toNat_ofNat', hz] at h
+  rw [UInt64.toNat_sub] at hL hw1
+  omega
+
+/-- **`ringGapDisjoint` is sound**: the two accesses are byte-disjoint. -/
+theorem ringGapDisjoint_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
+    {w1 w2 : Width} {a1 a2 : SymExpr} {va1 va2 : Word}
+    (hfacts : FactsHold ρ ctx snaps facts)
+    (hdisj : ringGapDisjoint facts w1 a1 w2 a2 = true)
+    (h1 : a1.eval ρ ctx snaps = some va1) (h2 : a2.eval ρ ctx snaps = some va2) :
+    BytesDisjoint va1 w1.bytes va2 w2.bytes := by
+  unfold ringGapDisjoint at hdisj
+  split at hdisj
+  · cases hdisj
+  · rename_i base x d2 hrg
+    obtain ⟨vD, vx, hD, hx, hd2, hva2⟩ := ringGapElem_eval hrg h2
+    simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.any_eq_true] at hdisj
+    obtain ⟨⟨hw2, f, hf, hfm⟩, hw1c⟩ := hdisj
+    have hYa : (SymExpr.bin .sub .w64 (.bin .add .w64 base (.imm (UInt64.ofNat d2))) a1).eval
+        ρ ctx snaps = some (vD + UInt64.ofNat d2 - va1) := by
+      simp [SymExpr.eval, hD, h1, Lir.BinOp.eval, X86.Encode.truncate64]
+    have haY : (SymExpr.bin .sub .w64 a1 (.bin .add .w64 base (.imm (UInt64.ofNat d2)))).eval
+        ρ ctx snaps = some (va1 - (vD + UInt64.ofNat d2)) := by
+      simp [SymExpr.eval, hD, h1, Lir.BinOp.eval, X86.Encode.truncate64]
+    have hw1v := condFromFactsEx_sound hfacts hw1c rfl hYa
+    simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq] at hw1v
+    have hw1n : w1.bytes ≤ (vD + UInt64.ofNat d2 - va1).toNat := by
+      have := UInt64.le_iff_toNat_le.mp hw1v
+      rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (show w1.bytes < 2 ^ 64 by have := width_bytes_le_8 w1; omega)] at this
+      exact this
+    split at hfm
+    · rename_i l s g hpair
+      simp only [Bool.and_eq_true, beq_iff_eq] at hfm
+      obtain ⟨⟨⟨hs3, heqv⟩, hxl⟩, hl58⟩ := hfm
+      obtain ⟨vlo, vg, hlo, hg, hle⟩ := asUlePair_eval (hfacts f hf) hpair
+      simp only [SymExpr.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+        Option.some.injEq, Lir.BinOp.eval, X86.Encode.truncate64, shiftMask] at hlo
+      obtain ⟨vl, hl, vs, hvs, rfl⟩ := hlo
+      have hxlv := condFromFactsEx_sound hfacts hxl hx hl
+      simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq] at hxlv
+      have hl58v := condFromFactsEx_sound hfacts hl58 hl rfl
+      simp only [Cond.holds, X86.Encode.truncate64, decide_eq_true_eq] at hl58v
+      have hvxl : vx.toNat < vl.toNat := UInt64.lt_iff_toNat_lt.mp hxlv
+      have hvl58 : vl.toNat < 2 ^ 58 := UInt64.lt_iff_toNat_lt.mp hl58v
+      have hg' : vg = va1 - (vD + UInt64.ofNat d2) := exprEquivFacts_sound hfacts heqv hg haY
+      have h3 : (vs &&& 63).toNat % 64 = 3 := by subst hs3; subst hvs; decide
+      have hvlo : (vl <<< (vs &&& 63)).toNat = 8 * vl.toNat := by
+        rw [UInt64.toNat_shiftLeft, h3]
+        try simp only [Nat.shiftLeft_eq]
+        all_goals omega
+      rw [hvlo, hg'] at hle
+      have hYn : (vD + UInt64.ofNat d2).toNat = (vD.toNat + d2) % 2 ^ 64 := by
+        rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (show d2 < 2 ^ 64 by omega)]
+      apply ringGap_bytes (y := vD + UInt64.ofNat d2) (L := vl.toNat) (k := vx.toNat)
+        _ hle hw1n hvxl (width_bytes_le_8 w2)
+      rw [hva2, hYn]
+      omega
+    · cases hfm
+
 theorem symAddrDisjointEx_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts : List PFact}
     {w1 w2 : Width} {a1 a2 : SymExpr} {va1 va2 : Word}
     (hfacts : FactsHold ρ ctx snaps facts)
@@ -1572,7 +1757,9 @@ theorem symAddrDisjointEx_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fact
   unfold symAddrDisjointEx at hdisj
   by_cases h0 : symAddrDisjoint facts w1 a1 w2 a2 = true
   · exact symAddrDisjoint_bytes hfacts h0 h1 h2
-  · simp only [h0, Bool.false_eq_true, ↓reduceIte] at hdisj
+  · by_cases hr : ringGapDisjoint facts w1 a1 w2 a2 = true
+    · exact ringGapDisjoint_bytes hfacts hr h1 h2
+    simp only [h0, hr, Bool.false_eq_true, ↓reduceIte] at hdisj
     have hs1 := splitAddrOff_eval h1
     have hs2 := splitAddrOff_eval h2
     generalize hsp1 : splitAddrOff a1 = p1 at hs1 hdisj

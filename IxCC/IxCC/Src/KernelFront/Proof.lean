@@ -863,18 +863,23 @@ private theorem forIn_except_list_ok {α ε : Type} (f : α → Except ε Unit) 
       · exact hf
       · exact forIn_except_list_ok f rest h x htail
 
-/-- **Specification of `resourceModeCheck` (`Accept.lean:471-504`)**:
+/-- **Specification of `resourceModeCheck` (`Accept.lean:518-550`)**:
 if `resourceModeCheck acc = .ok ()`, then
 (a) every decoded constant record `(a, c) ∈ acc.constants` satisfies
     `IxCK.Resource.recordWellFormed a c = .ok ()`, and
 (b) for `subject := resourceSubject acc`, either the all-default fast path
     accepted (`IxCK.Resource.allDefault subject = .ok true`) or the resource
-    mode checker accepted (`∃ n fp, IxCK.Resource.check {} acc.env subject = .accept n fp`). -/
+    mode checker accepted at `modeCheckLimits` and `modeCheckSeeds subject`
+    (`∃ seeds n fp, modeCheckSeeds subject = .ok seeds ∧
+      IxCK.Resource.check modeCheckLimits acc.env { subject with seeds } = .accept n fp`). -/
 theorem resourceModeCheck_spec {acc : Accepted}
     (h : resourceModeCheck acc = .ok ()) :
     (∀ a c, (a, c) ∈ acc.constants → IxCK.Resource.recordWellFormed a c = .ok ()) ∧
     (IxCK.Resource.allDefault (resourceSubject acc) = .ok true ∨
-      ∃ n fp, IxCK.Resource.check {} acc.env (resourceSubject acc) = .accept n fp) := by
+      ∃ seeds n fp,
+        modeCheckSeeds (resourceSubject acc) = .ok seeds ∧
+        IxCK.Resource.check modeCheckLimits acc.env { resourceSubject acc with seeds } =
+          .accept n fp) := by
   unfold resourceModeCheck at h
   simp only [bind, Except.bind] at h
   split at h
@@ -896,17 +901,29 @@ theorem resourceModeCheck_spec {acc : Accepted}
     split at h
     · simp [throw, throwThe, MonadExceptOf.throw] at h
     · exact Or.inl ‹_›
-    · split at h
-      · exact Or.inr ⟨_, _, ‹_›⟩
-      · simp [throw, throwThe, MonadExceptOf.throw] at h
-      · simp [throw, throwThe, MonadExceptOf.throw] at h
+    · cases hs : modeCheckSeeds (resourceSubject acc) with
+      | error e =>
+        simp only [resourceSubject] at hs
+        rw [hs] at h
+        simp [Except.mapError] at h
+      | ok seeds =>
+        simp only [resourceSubject] at hs
+        rw [hs] at h
+        simp only [Except.mapError] at h
+        split at h
+        · exact Or.inr ⟨seeds, _, _, rfl, ‹_›⟩
+        · simp [throw, throwThe, MonadExceptOf.throw] at h
+        · simp [throw, throwThe, MonadExceptOf.throw] at h
 
 /-- Specification of `defaultModeCheck` (identical to `resourceModeCheck_spec`). -/
 theorem defaultModeCheck_spec {acc : Accepted}
     (h : defaultModeCheck acc = .ok ()) :
     (∀ a c, (a, c) ∈ acc.constants → IxCK.Resource.recordWellFormed a c = .ok ()) ∧
     (IxCK.Resource.allDefault (resourceSubject acc) = .ok true ∨
-      ∃ n fp, IxCK.Resource.check {} acc.env (resourceSubject acc) = .accept n fp) :=
+      ∃ seeds n fp,
+        modeCheckSeeds (resourceSubject acc) = .ok seeds ∧
+        IxCK.Resource.check modeCheckLimits acc.env { resourceSubject acc with seeds } =
+          .accept n fp) :=
   resourceModeCheck_spec h
 
 end IxCC.Src.KernelFront

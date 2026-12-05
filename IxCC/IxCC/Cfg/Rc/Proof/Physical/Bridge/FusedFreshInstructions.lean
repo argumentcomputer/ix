@@ -5,6 +5,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedDomain
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Native
@@ -12,7 +14,7 @@ open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Native
 /-- Actual inc1 instruction for either a live owned value or a borrowed child
 whose parent edge proves CanDup. Successful return retains allocator metadata. -/
 theorem fused_increment_ready_instruction_fresh
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {x : Fir.Var} {value : RVal}
     (before : Tokens H external held live ρf ρo roots)
     (lookup : ρo.get? x = some value) (permission : CanDup H value)
@@ -77,7 +79,7 @@ theorem fused_increment_ready_instruction_fresh
 /-- Upgrade the validated decrement instruction with its proved memory frame.
 The resulting invariant can immediately feed another allocation. -/
 theorem fused_decrement_ready_instruction_fresh
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {x : Fir.Var} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (before : Tokens H external held (x :: live) ρf ρo roots)
     {addresses : AddressMap} {mem : X86.Memory} {context base bump limit : Lir.Word}

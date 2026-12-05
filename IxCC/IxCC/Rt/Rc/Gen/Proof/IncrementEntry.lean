@@ -4,6 +4,8 @@ import IxCC.Rt.Rc.Gen.Proof.LiveBranches
 import IxCC.Rt.Rc.Proof.CountEncoding
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Own IxCC.Own.Rc
@@ -29,7 +31,7 @@ theorem LiveCell.increment_room_branch {addresses mem address refs body}
   simp [hn]
 
 theorem increment_entry_complete
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external none [] context base bump limit slots lists)
     {location refs body address} (hc : heap.cell? location = some (.live refs .dyn body))
     (ha : addresses location = some address) (hroom : refs < maxCount) :

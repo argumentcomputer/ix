@@ -1667,7 +1667,31 @@ theorem wordValue_modeLazifies (hPQ : Program.ModeLazifies p q) {w : Width} {op 
               simp only [asWord?_modeLazifies hPQ h1 haw1, asWord?_modeLazifies hPQ h2 haw2,
                 ← hwr]
               exact hw
-      | cons _ _ => simp [Program.wordValue] at hw
+      | @cons v3 v3' _ _ h3 hrest3 =>
+        cases hrest3 with
+        | nil =>
+          simp only [Program.wordValue] at hw ⊢
+          by_cases har : (op.arity != 3) = true
+          · simp only [ite_pos_eq har] at hw; cases hw
+          · simp only [ite_neg_eq har] at hw ⊢
+            cases haw1 : p.asWord? w v1 with
+            | none => simp [haw1] at hw
+            | some x =>
+              simp only [haw1] at hw
+              cases haw2 : p.asWord? w v2 with
+              | none => simp [haw2] at hw
+              | some y =>
+                simp only [haw2] at hw
+                cases haw3 : p.asWord? w v3 with
+                | none => simp [haw3] at hw
+                | some z =>
+                  simp only [haw3] at hw
+                  simp only [asWord?_modeLazifies hPQ h1 haw1, asWord?_modeLazifies hPQ h2 haw2,
+                    asWord?_modeLazifies hPQ h3 haw3]
+                  cases hev : op.eval3 w x y z with
+                  | none => simp [hev] at hw
+                  | some r => simp only [hev, ← hwr] at hw ⊢; exact hw
+        | cons _ _ => simp [Program.wordValue] at hw
 
 theorem arrayForceSlots_modeLazifies {op : ArrayOp} {args args' : List Slot}
     {sα : Slot} {toForce : List Slot}
@@ -2978,6 +3002,13 @@ private theorem wordValue_ne_resource (p : Program) (w : Width) (op : WordOp) (v
     · simp
     · split
       · exact wordResult_ne_resource p _ fl
+      · simp
+  · split
+    · simp
+    · split
+      · split
+        · exact wordResult_ne_resource p _ fl
+        · simp
       · simp
   · simp
 

@@ -3970,13 +3970,15 @@ theorem resourceModeCheck_sound {acc : Src.KernelFront.Accepted}
     ((IxCK.Resource.allDefault s = .ok true ∧
         ∀ lim P, IxCK.Resource.rolesDisjointOk s = true → IxCK.Resource.Reads lim acc.env s P →
           IxCK.Resource.ModeSafe lim acc.env s) ∨
-      IxCK.Resource.ModeSafe ({} : IxCK.Resource.Limits).oracle acc.env s) := by
+      ∃ seeds, Src.KernelFront.modeCheckSeeds s = .ok seeds ∧
+        IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env { s with seeds }) := by
   obtain ⟨hwf, hbranch⟩ := Src.KernelFront.resourceModeCheck_spec h
   refine ⟨hwf, fun lim P hr => IxCK.Resource.Proof.readsRespectErasure lim acc.env _ P hr, ?_⟩
-  rcases hbranch with hall | ⟨n, fp, hchk⟩
+  rcases hbranch with hall | ⟨seeds, n, fp, hseeds, hchk⟩
   · exact .inl ⟨hall, fun lim P hrdj hr => allDefault_modeSafe_of_reads hall hrdj hr⟩
-  · exact .inr (IxCK.Resource.Proof.checkSound (fun _ _ => True) {} acc.env
-      (Src.KernelFront.resourceSubject acc) n fp trivial hchk)
+  · exact .inr ⟨seeds, hseeds, IxCK.Resource.Proof.checkSound (fun _ _ => True)
+      Src.KernelFront.modeCheckLimits acc.env
+      { Src.KernelFront.resourceSubject acc with seeds } n fp trivial hchk⟩
 
 /-- **End-to-end `Driver.frontCertified` resource-mode semantic bridge (`S1-10`)**:
 connects `Driver.frontCertified`'s `defaultModeCheck` (`resourceModeCheck_spec`) directly to
@@ -3992,27 +3994,31 @@ theorem driver_frontCertified_resourceMode_sound {bytes : ByteArray} {equations 
     ((IxCK.Resource.allDefault s = .ok true ∧
         ∀ lim P, IxCK.Resource.rolesDisjointOk s = true → IxCK.Resource.Reads lim acc.env s P →
           IxCK.Resource.ModeSafe lim acc.env s) ∨
-      IxCK.Resource.ModeSafe ({} : IxCK.Resource.Limits).oracle acc.env s) :=
+      ∃ seeds, Src.KernelFront.modeCheckSeeds s = .ok seeds ∧
+        IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle acc.env { s with seeds }) :=
   resourceModeCheck_sound (Driver.frontCertified_spec hfr).2.2.1
 
 /-- **Unified disjunction-free `ModeSafe` corollary for `Driver.frontCertified` (`S1-10`)**:
 collapses both the `allDefault` fast path and the `IxCK.Resource.check` slow path into a single
-`IxCK.Resource.ModeSafe` conclusion whenever the closure reads at default oracle limits with
+`IxCK.Resource.ModeSafe` conclusion whenever the closure reads at `modeCheckLimits.oracle` with
 `rolesDisjointOk`. -/
 theorem driver_frontCertified_resourceMode_modeSafe_of_reads {bytes : ByteArray}
     {equations : Lean.Json} {roots : List String} {noInlineAddrs : List Ixon.Address}
     {limits : Ix.Kernel.Admission.Limits} {opts : Driver.FrontOptions} {fr : Driver.Front}
     (hfr : Driver.frontCertified bytes equations roots noInlineAddrs limits opts = .ok fr)
     (hrdj : IxCK.Resource.rolesDisjointOk (Src.KernelFront.resourceSubject fr.input.kernel.acc) = true)
-    (hreads : ∃ P, IxCK.Resource.Reads ({} : IxCK.Resource.Limits).oracle fr.input.kernel.acc.env
+    (hreads : ∃ P, IxCK.Resource.Reads Src.KernelFront.modeCheckLimits.oracle fr.input.kernel.acc.env
       (Src.KernelFront.resourceSubject fr.input.kernel.acc) P) :
-    IxCK.Resource.ModeSafe ({} : IxCK.Resource.Limits).oracle fr.input.kernel.acc.env
-      (Src.KernelFront.resourceSubject fr.input.kernel.acc) := by
+    ∃ seeds, (seeds = (Src.KernelFront.resourceSubject fr.input.kernel.acc).seeds ∨
+        Src.KernelFront.modeCheckSeeds (Src.KernelFront.resourceSubject fr.input.kernel.acc) = .ok seeds) ∧
+      IxCK.Resource.ModeSafe Src.KernelFront.modeCheckLimits.oracle fr.input.kernel.acc.env
+        { Src.KernelFront.resourceSubject fr.input.kernel.acc with seeds } := by
   obtain ⟨-, -, hdisj⟩ := driver_frontCertified_resourceMode_sound hfr
-  rcases hdisj with ⟨_, hfast⟩ | hsafe
+  rcases hdisj with ⟨_, hfast⟩ | ⟨seeds, hseeds, hsafe⟩
   · obtain ⟨P, hP⟩ := hreads
-    exact hfast _ P hrdj hP
-  · exact hsafe
+    exact ⟨(Src.KernelFront.resourceSubject fr.input.kernel.acc).seeds, .inl rfl,
+      hfast _ P hrdj hP⟩
+  · exact ⟨seeds, .inr hseeds, hsafe⟩
 
 end ResourceModeBridge
 

@@ -87,6 +87,17 @@ the checked source program of a closure as census tables and as Lean terms. -/
 lean_lib IxCCTranslate where
   roots := #[`IxCCTranslate]
 
+/- IxMP, the certified numeric library (`IxMP/`): its specification `IxMP.Spec`, which imports
+nothing beyond Lean's `Init` so that every backend can state its representation through it
+(checked at build time by `IxCCTests.Fences.IxMPGuards`); the word layer `IxMP.Word`; the kernel
+layer and the operations; and the bridge theorems to the compiler's existing limb readings
+(`IxMP.Bridge`). A library of this package, not a package of its own, because the word layer and
+the bridges import the compiler and the compiler's link step will import the library. Nothing in
+the production library (`IxCC`) imports it yet. Every module under `IxMP/` is built with it. -/
+lean_lib IxMP where
+  roots := #[`IxMP]
+  globs := #[.andSubmodules `IxMP]
+
 lean_exe «translate-dump» where
   root := `IxCCTranslate.Tools.DumpMain
 
@@ -321,6 +332,21 @@ lean_exe «tests-bignat-slowpath» where
 /- Pure-Lean 100k+ arbitrary-precision differential harness comparing BigNat or compiled ixcc executables against Lean 4 GMP. -/
 lean_exe «tests-bignat-nativediff» where
   root := `IxCCTests.BigNat.NativeDiff
+
+/- The IxMP harness: certified-route build with `verify-exe`, the differential test against the
+`Nat` and GMP twins, timing against GMP, and IR dumps, for `benchmarks/fixtures/ixmp-*`. -/
+lean_exe «tests-ixmp» where
+  root := `IxCCTests.IxMP.Main
+
+/- The grounded verifier's verdict (`verifySound`/`verifySoundShipped`, Tier1 ∧ Tier2) on one
+compiled closure, for the IxMP harness's coverage table (lane R; `IxCCTests.IxMP.Ground`). -/
+lean_exe «ixmp-ground» where
+  root := `IxCCTests.IxMP.GroundMain
+
+/- The Tier2 shape decision with arrays (`SrcShape.certOkT`, never stuck) on one compiled closure, with
+negative controls (lane S2, E4; `IxCCTests.IxMP.ShapeT`). -/
+lean_exe «ixmp-shape» where
+  root := `IxCCTests.IxMP.ShapeTMain
 
 /- DR1 .rodata statics, DR3 contiguous Array/ByteArray/LimbArray runtime, readback, and native Xeon controls. -/
 lean_exe «tests-array» where

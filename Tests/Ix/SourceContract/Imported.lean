@@ -19,6 +19,11 @@ opaque opaqueIdentity (x : Nat) : Nat := x
 
 @[no_alloc, bounded_stack] def importedAsserts (x : Nat) : Nat := x + 1
 
+/-- A recursive definition with no assertion; `ImportCheck` attaches one after the import. -/
+def importedRecursive : Nat → Nat
+  | 0 => 0
+  | n + 1 => importedRecursive n + 1
+
 structure ImportedShared where
   @[shared] label : Nat
   @[erased] proof : True

@@ -1,4 +1,5 @@
 import IxCC.Xv.Operands
+import IxCC.X86.Table.Chain
 import IxCC.Lir.Graph
 
 /-!
@@ -42,6 +43,7 @@ open IxCC.Lir (VReg Label FunId)
 def Inst.flagsOk {ρ : Type} : Inst ρ → Bool
   | .op o .. => (X86.desc o).flagsIn.isEmpty
   | .fused p _ c .. => (X86.desc p).flagsIn.isEmpty && !(X86.desc c).flagsIn.isEmpty && X86.FusedOk p c
+  | .chain parts => X86.chainFlagsOk [] (parts.map (·.1))
   | _ => true
 
 def Term.flagsOk {ρ : Type} : Term ρ → Bool
@@ -86,6 +88,16 @@ def rowStoresOk (o : X86.Op) (defs : List VReg) (args : List (XArg VReg)) : Bool
   | some bs => !bs.any Bound.protectedStore
   | none => true
 
+/-- The rows of a chain: listed, not control, no stack traffic, operands that
+bind and fit with no memory operand, a narrow destination only in the last row
+(zeroed before the chain), and two to `maxChain` rows. -/
+def chainRowsOk (parts : List (X86.Op × List VReg × List (XArg VReg))) : Bool :=
+  decide (2 ≤ parts.length) && decide (parts.length ≤ X86.maxChain) &&
+    parts.zipIdx.all fun (part, k) =>
+      X86.Op.rows.contains part.1 && !part.1.control && (X86.desc part.1).stack == .none &&
+        rowArgsOk part.1 part.2.1 part.2.2 (narrowOk := k + 1 == parts.length) &&
+        part.2.2.all fun | .m _ => false | _ => true
+
 def Inst.check (i : Inst VReg) : Except String Unit := do
   unless i.flagsOk do throw "flags: a lone row reads flags, or a fused producer does not set them"
   unless distinct i.defs do throw "definitions are not distinct"
@@ -101,6 +113,9 @@ def Inst.check (i : Inst VReg) : Except String Unit := do
       unless rowArgsOk p [] pargs do throw s!"operands do not fit producer {repr p}"
       unless rowArgsOk c defs cargs (narrowOk := true) do throw s!"operands do not fit consumer {repr c}"
       unless rowStoresOk c defs cargs do throw "store may reach the context's entrySp or stackLimit cell"
+  | .chain parts =>
+      unless chainRowsOk parts do
+        throw "chain rows are not two to maxChain listed stack-free rows with register operands that fit"
   | .move .. | .zero _ | .call .. => pure ()
 
 def Term.check (t : Term VReg) : Except String Unit := do

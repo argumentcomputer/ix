@@ -82,6 +82,9 @@ def Inst.text : Inst ρ → String
   | .op o defs args => s!"{defsText defs}{opText o} {commaSep (args.map XArg.text)}"
   | .fused p pargs c defs cargs =>
       s!"{defsText defs}fused {opText p} {commaSep (pargs.map XArg.text)}; {opText c} {commaSep (cargs.map XArg.text)}"
+  | .chain parts =>
+      s!"chain " ++ "; ".intercalate (parts.map fun part =>
+        s!"{defsText part.2.1}{opText part.1} {commaSep (part.2.2.map XArg.text)}")
   | .move d s => s!"{OperandText.text d} = move {OperandText.text s}"
   | .zero x => s!"{OperandText.text x} = zero"
   | .call f args rets => s!"{defsText rets}call f{f}({commaSep (args.map OperandText.text)})"

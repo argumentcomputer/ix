@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Gen.Proof.FrameReleaseEntry
 import IxCC.Rt.Rc.Proof.SuccessTransport
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
@@ -14,7 +16,7 @@ theorem dec_call_free : CallFree dec := by
 above any suspended caller stack. The caller's zero-result continuation is
 restored exactly; only the represented heap memory changes. -/
 theorem release_caller_complete_frame
-    {heap addresses mem external value context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external value context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem
       (fun location => external location + refsIn location [value]) none []
       context base bump limit slots lists)
@@ -53,7 +55,7 @@ theorem release_caller_complete_frame
 /-- The release of one token by the general release, embedded at any function index above any
 caller stack: the abstract release's result, the general invariant kept, the caller resumed. -/
 theorem release_caller_complete
-    {cmax heap addresses mem external value context base bump limit slots lists}
+    {cmax} {heap : Own.Heap nc} {addresses mem external value context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem
       (fun location => external location + refsIn location [value]) none []
       context base bump limit slots lists)

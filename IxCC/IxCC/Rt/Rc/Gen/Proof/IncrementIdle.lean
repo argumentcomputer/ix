@@ -2,6 +2,8 @@ import IxCC.Own.Rc.Proof.Allocation
 import IxCC.Rt.Rc.Gen.Proof.SharedInvariant
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
@@ -10,7 +12,7 @@ open IxCC.Own IxCC.Own.Rc
 /-- One retained reference updates actual count bytes and the external-root
 balance, preserving the complete idle live/free/region representation. -/
 theorem ReleaseInvariant.increment_idle
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external none [] context base bump limit slots lists)
     {location refs body address} (hc : heap.cell? location = some (.live refs .dyn body))
     (ha : addresses location = some address) (hroom : refs < maxCount) :

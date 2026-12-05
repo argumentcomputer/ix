@@ -24,6 +24,8 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
 open Lir
 open IxCC.Own (RVal Heap Body OMode Cell)
 open IxCC.Own.Rc (Balance refsIn dynCount setCell setCell_cell dropAll releaseOne
@@ -38,7 +40,7 @@ open IxCC.X86 (Memory Width)
 
 /-! ## Part A: Order-independence of `Own.Rc.dropAll` under `Balance` -/
 
-private theorem setCell_comm {H : Heap} {l₁ l₂ : Nat} (hne : l₁ ≠ l₂) (c₁ c₂ : Cell) :
+private theorem setCell_comm {H : Heap nc} {l₁ l₂ : Nat} (hne : l₁ ≠ l₂) (c₁ c₂ : Cell) :
     setCell (setCell H l₁ c₁) l₂ c₂ = setCell (setCell H l₂ c₂) l₁ c₁ := by
   cases H with
   | mk cells =>
@@ -75,17 +77,17 @@ private theorem refsIn_nonloc {v : RVal} (h : ∀ l, v ≠ .loc l) (k : Nat) (ps
     refsIn k (v :: ps) = refsIn k ps := by
   simp [refsIn, h k]
 
-private theorem releaseOne_nonloc {H : Heap} {v : RVal} (h : ∀ l, v ≠ .loc l) (ps : List RVal) :
+private theorem releaseOne_nonloc {H : Heap nc} {v : RVal} (h : ∀ l, v ≠ .loc l) (ps : List RVal) :
     releaseOne H v ps = some (H, ps) := by
   cases v with
   | loc l => exact absurd rfl (h l)
   | lit _ | ctor0 _ | erased => rfl
 
-private theorem balance_sameRefs {H : Heap} {ext : Nat → Nat} {ps₁ ps₂ : List RVal}
+private theorem balance_sameRefs {H : Heap nc} {ext : Nat → Nat} {ps₁ ps₂ : List RVal}
     (hb : Balance H ext ps₁) (hs : ∀ k, refsIn k ps₁ = refsIn k ps₂) : Balance H ext ps₂ :=
   fun k => by rw [← hs k]; exact hb k
 
-private theorem dropAll_sameRefs_aux : ∀ (m n : Nat) (H : Heap) (ext : Nat → Nat)
+private theorem dropAll_sameRefs_aux : ∀ (m n : Nat) (H : Heap nc) (ext : Nat → Nat)
     (ps₁ ps₂ : List RVal),
     mass H ≤ m → ps₁.length + ps₂.length ≤ n →
     Balance H ext ps₁ → (∀ k, refsIn k ps₁ = refsIn k ps₂) →
@@ -335,7 +337,7 @@ private theorem dropAll_sameRefs_aux : ∀ (m n : Nat) (H : Heap) (ext : Nat →
 
 /-- `Own.Rc.dropAll` depends only on the location-reference multiset (`refsIn`) of
 its balanced pending worklist. -/
-theorem dropAll_sameRefs {H : Heap} {ext : Nat → Nat} {ps₁ ps₂ : List RVal}
+theorem dropAll_sameRefs {H : Heap nc} {ext : Nat → Nat} {ps₁ ps₂ : List RVal}
     (hb : Balance H ext ps₁) (hs : ∀ k, refsIn k ps₁ = refsIn k ps₂) :
     dropAll H ps₁ = dropAll H ps₂ :=
   dropAll_sameRefs_aux (mass H) (ps₁.length + ps₂.length) H ext ps₁ ps₂
@@ -436,7 +438,7 @@ private theorem setSlotKind_mem_self {slots : List Slot} {idx : Nat} {s : Slot} 
   rw [← this]; exact List.getElem_mem hlt
 
 private theorem setSlotKind_mem_cases
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -453,7 +455,7 @@ private theorem setSlotKind_mem_cases
     refine ⟨List.getElem_mem hj',
       fun ha => hji (h.slots_eq_of_address (List.getElem?_eq_getElem hj') hidx ha)⟩
 
-private theorem fields_live_of_free {heap : Heap} {external : Nat → Nat} {pending : List RVal}
+private theorem fields_live_of_free {heap : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l : Nat} {body : Body}
     (hc : heap.cell? l = some (.live 1 .dyn body))
     (hb : Balance heap external (.loc l :: pending))
@@ -480,7 +482,7 @@ private theorem fields_live_of_free {heap : Heap} {external : Nat → Nat} {pend
       omega
     exact ⟨cr, cb, by rw [setCell_cell heap l .dead hl ch, if_neg hchne]; exact hch⟩
 
-private theorem cursorChain_free_other {addresses : AddressMap} {heap : Heap} {mem : Memory}
+private theorem cursorChain_free_other {addresses : AddressMap} {heap : Heap nc} {mem : Memory}
     {l : Nat} {body : Body} (hc : heap.cell? l = some (.live 1 .dyn body))
     {fs : List UnifiedCursorFrame} (hch : UnifiedCursorChain addresses heap mem fs) :
     UnifiedCursorChain addresses (setCell heap l .dead) mem fs := by
@@ -493,7 +495,7 @@ private theorem cursorChain_free_other {addresses : AddressMap} {heap : Heap} {m
     exact ⟨by rw [setCell_cell heap l .dead hl f.location, if_neg hne]; exact hd, hcur, ih htl⟩
 
 private theorem slot_write_protected
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -510,7 +512,7 @@ private theorem slot_write_protected
   · left; rw [hwa]; constructor <;> omega
 
 private theorem head_write_protected
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -526,7 +528,7 @@ private theorem head_write_protected
 
 /-- Common free-list push proof for recycling a non-free slot `idx` onto its class's free list. -/
 private theorem recycle_slot_frame
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -671,7 +673,7 @@ private theorem recycle_slot_frame
 /-! ## Part C: Cutpoint step theorems for `Gen.decArr` -/
 
 private theorem unified_step_immediate {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {v : RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external (some v) frames
@@ -717,7 +719,7 @@ private theorem unified_step_immediate {P : Program} {fn : FunId} (hfn : P.funcs
     fun rest e he1 he2 => decArr_step_immediate hfn he1 he2 htag rest⟩
 
 private theorem unified_step_shared {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {l rc : Nat} {body : Body} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
@@ -872,7 +874,7 @@ private theorem unified_step_shared {P : Program} {fn : FunId} (hfn : P.funcs[fn
 /-- Unique leaf constructor cell (`refs = 1`, `nobj = 0`, all scalar fields) at block 1:
 recycled immediately onto its class's free list, moving to block 6. -/
 private theorem unified_step_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {l : Nat} {body : Body} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
@@ -1019,7 +1021,7 @@ private theorem unified_step_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]?
 
 /-- O(1) leaf recycle of a packed array cell (`scan = 0`, zero child references) in `Gen.decArr`. -/
 private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {l cap : Nat} {w : X86.Width} {xs : List Word} {body : Body} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
@@ -1151,11 +1153,137 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
     context_before := h.context_before
   }
 
+/-- **One free-list push releases a unique leaf** (lane D, the static drop `Gen.freeLeaf`): the
+release of the only reference to a live cell whose fields hold no reference, of any layout, leaves
+the invariant with the cell dead and its slot on its class's free list, in the memory of exactly two
+writes: the old head into the cell's first word, the cell into the head. The same reconstruction as
+`unified_step_packed_leaf`, with the memory stated and no step of `decArr`. -/
+theorem recycle_unique_leaf
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {l : Nat} {body : Body} {frames : List UnifiedCursorFrame}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
+      context base bump limit slots lists)
+    (hc : heap.cell? l = some (.live 1 .dyn body))
+    {slot : Slot} {idx : Nat} (hidx : slots[idx]? = some slot) (hsk : slot.kind = .live l)
+    (ha : addresses l = some slot.address)
+    (hacc : ∀ j < 8, mem.readable (slot.address + UInt64.ofNat j) = true ∧
+      mem.writable (slot.address + UInt64.ofNat j) = true)
+    (hsc : ∀ k, refsIn k body.fields = 0) :
+    ∃ slots' lists',
+      UnifiedReleaseInvariant (setCell heap l .dead) addresses
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0))
+        external none frames context base bump limit slots' lists' ∧
+      ProtectedFrame mem
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0))
+        context base bump ∧
+      LiveTagPreserved (setCell heap l .dead) addresses mem
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0)) ∧
+      loadWord mem .w64 .zero (freeHeadAddress context (UInt64.ofNat slot.cls)) =
+        some ((lists slot.cls).headD 0) ∧
+      mem.write? .w64 slot.address ((lists slot.cls).headD 0) =
+        .ok (mem.write .w64 slot.address ((lists slot.cls).headD 0)) ∧
+      (mem.write .w64 slot.address ((lists slot.cls).headD 0)).write? .w64
+        (freeHeadAddress context (UInt64.ofNat slot.cls)) slot.address =
+        .ok (recycleParent mem context (UInt64.ofNat slot.cls) slot.address
+          ((lists slot.cls).headD 0)) := by
+  have hsm : slot ∈ slots := List.mem_of_getElem? hidx
+  obtain ⟨hhead, hw1, hw2, hprot, hfr, hfex, hfdis, hfpl, hfch, hfhd, hfwr⟩ :=
+    recycle_slot_frame h hidx (by rw [hsk]; intro h'; cases h') hacc
+  have hl : l < heap.size := (Array.getElem?_eq_some_iff.mp hc).1
+  have hcb := h.context_before
+  have hcf := h.context_fit
+  have hv := h.slot_valid slot hsm
+  have hhn := Gen.freeHead_toNat hcf hv.2.1
+  have hdisj_other : ∀ s ∈ slots, s.address ≠ slot.address →
+      ∀ k, s.address.toNat ≤ k → k < s.address.toNat + classBytes s.cls →
+        ¬ ((slot.address.toNat ≤ k ∧ k < slot.address.toNat + 8) ∨
+           ((freeHeadAddress context (UInt64.ofNat slot.cls)).toNat ≤ k ∧
+            k < (freeHeadAddress context (UInt64.ofNat slot.cls)).toNat + 8)) := by
+    intro s hs hne' k hk1 hk2 hsp
+    have hvs := h.slot_valid s hs
+    have h8 := h.slot_bytes_pos hsm
+    rcases hsp with hsp | hsp
+    · rcases h.slot_disjoint_of_ne hs hsm hne' with hd | hd <;> omega
+    · omega
+  have htagP : LiveTagPreserved (setCell heap l .dead) addresses mem _ :=
+    LiveTagPreserved.of_setCell_dead h hl hfr (fun s hs loc hsk' hne x hx1 hx2 => by
+      have hneA : s.address ≠ slot.address := fun e => by
+        have := h.slot_unique_by_address hs hsm e; subst this; rw [hsk'] at hsk; cases hsk; exact hne rfl
+      have h8 := h.slot_bytes_pos hs
+      exact hdisj_other s hs hneA x (by omega) (by omega))
+  refine ⟨setSlotKind slots idx slot .free, pushFree lists slot.cls slot.address,
+    ?_, hprot, htagP, hhead, hw1, hw2⟩
+  exact {
+    balance := fun k => by
+      have hb' := balance_free hc h.balance k
+      simp only [refsIn_append, hsc k, Nat.zero_add, Option.toList_none, List.nil_append] at hb' ⊢
+      exact hb'
+    fields_live := fields_live_of_free hc h.balance h.fields_live
+    bounds := h.bounds
+    slot_valid := setSlotKind_valid hidx h.slot_valid (h.slot_valid slot hsm)
+    slot_disjoint := setSlotKind_disjoint hidx h.slot_disjoint
+    slot_accounted := setSlotKind_accounted hidx h.slot_accounted
+    slot_live := fun s hs loc hlk => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
+      · simp at hlk
+      · obtain ⟨r, b, hcl, hal, hlc⟩ := h.slot_live s hso loc hlk
+        have hlocne : l ≠ loc := fun e => by
+          subst e
+          have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
+          exact hne this
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+          hal, hlc.frame hfr (hdisj_other s hso hne)⟩
+    placed := fun loc r m b hcl => by
+      rw [setCell_cell heap l .dead hl loc] at hcl
+      by_cases hloc : l = loc
+      · subst hloc; simp at hcl
+      · rw [if_neg hloc] at hcl
+        obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
+        have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
+        exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
+    slot_pending := fun s hs loc suf pred hpk => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
+      · simp at hpk
+      · have hd := h.slot_pending s hso loc suf pred hpk
+        have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
+        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+    cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
+      obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
+      obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
+      have hne : sf.address ≠ slot.address := fun e => by
+        have := h.slot_unique_by_address hsf hsm e; subst this; rw [hpk] at hsk; cases hsk
+      rw [← ha', ← hc']; exact hdisj_other sf hsf hne)
+    cursor_distinct := h.cursor_distinct
+    cursors_placed := fun earlier f tail heq => by
+      obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
+      have hne : sf ≠ slot := fun e => by subst e; rw [hpk] at hsk; cases hsk
+      exact ⟨sf, setSlotKind_mem_other hidx hsf hne, ha', hc', hpk⟩
+    pending_exact := fun s hs loc suf pred => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
+      · constructor
+        · intro hk; cases hk
+        · rintro ⟨earlier, f, tail, heq, _, ha', _, _, _⟩
+          obtain ⟨sf, hsf, ha'', _, hpk⟩ := h.cursors_placed earlier f tail heq
+          have := h.slot_unique_by_address hsf hsm (ha''.trans ha')
+          subst this; rw [hpk] at hsk; cases hsk
+      · exact h.pending_exact s hso loc suf pred
+    free_exact := hfex
+    free_distinct := hfdis
+    free_placed := hfpl
+    free_chains := hfch
+    free_heads := hfhd
+    head_writable := hfwr
+    context_lower := h.context_lower
+    context_fit := h.context_fit
+    context_before := h.context_before
+  }
+
 /-- Helper: build the invariant after detaching a unique cell `l` at slot `idx` into
 a new pending cursor frame `newFrame` with dispatched child `child` and two writes
 `w1` at `addr + 8` and `w2` at `addr + 4`. -/
 private theorem detach_invariant
-    {heap : Heap} {addresses : AddressMap} {mem m1 m2 : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem m1 m2 : Memory} {external : Nat → Nat}
     {l : Nat} {body : Body} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
@@ -1345,7 +1473,7 @@ private theorem detach_invariant
 /-- Unique constructor cell (`refs = 1`, `nobj > 0`) at block 1: detaches first field,
 pushes `.ctor 1` frame onto parent chain, loops to block 1. -/
 private theorem unified_step_ctor_detach {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {l : Nat} {body : Body} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
@@ -1493,7 +1621,7 @@ private theorem unified_step_ctor_detach {P : Program} {fn : FunId} (hfn : P.fun
 /-- Unique non-empty boxed array (`refs = 1`, `fields.length = n + 1`) at block 1:
 detaches last element `n`, pushes `.arr n` frame onto parent chain, loops to block 1. -/
 private theorem unified_step_array_detach {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {l : Nat} {body : Body} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
@@ -1658,7 +1786,7 @@ private theorem unified_step_array_detach {P : Program} {fn : FunId} (hfn : P.fu
 /-- Helper: advance the head pending frame's `kind` at block 6 → block 1 by writing `newRem`
 at `f.address + 4`. -/
 private theorem advance_frame_invariant
-    {heap : Heap} {addresses : AddressMap} {mem m1 : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem m1 : Memory} {external : Nat → Nat}
     {f : UnifiedCursorFrame} {tail : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external none (f :: tail)
@@ -1839,7 +1967,7 @@ private theorem advance_frame_invariant
 /-- Continue at block 6 on a suspended constructor with `visited < nobj`:
 dispatches field `visited` and moves to block 1. -/
 private theorem unified_step_ctor_next {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {f : UnifiedCursorFrame} {tail : List UnifiedCursorFrame} {visited : Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external none (f :: tail)
@@ -1984,7 +2112,7 @@ private theorem unified_step_ctor_next {P : Program} {fn : FunId} (hfn : P.funcs
 /-- Continue at block 6 on a suspended boxed array with `rem = r + 1`:
 dispatches element `r` and moves to block 1. -/
 private theorem unified_step_array_next {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {f : UnifiedCursorFrame} {tail : List UnifiedCursorFrame} {r : Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external none (f :: tail)
@@ -2089,7 +2217,7 @@ private theorem unified_step_array_next {P : Program} {fn : FunId} (hfn : P.func
 /-- Continue at block 6 on a finished parent (`.ctor nobj` or `.arr 0`):
 recycles the cell onto its class's free list and resumes `tail`. -/
 private theorem unified_step_recycle {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {f : UnifiedCursorFrame} {tail : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external none (f :: tail)
@@ -2266,7 +2394,7 @@ private theorem unified_step_recycle {P : Program} {fn : FunId} (hfn : P.funcs[f
 
 private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
     {addresses : AddressMap} {external : Nat → Nat} {context base bump limit : Word} :
-    ∀ (m n : Nat) (heap : Heap) (mem : Memory) (current : Option RVal)
+    ∀ (m n : Nat) (heap : Heap nc) (mem : Memory) (current : Option RVal)
       (frames : List UnifiedCursorFrame) (slots : List Slot) (lists : Nat → List Word),
       mass heap ≤ m →
       2 * ((current.toList ++ unifiedCursorTokens frames).length + frames.length) +
@@ -2642,7 +2770,7 @@ private theorem decArr_loop_aux {P : Program} {fn : FunId} (hfn : P.funcs[fn]? =
 
 /-- **Complete release over `UnifiedReleaseInvariant` with tag preservation.** -/
 theorem decArr_release_invariant_tags {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {value : RVal} {word context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem
@@ -2683,7 +2811,7 @@ theorem decArr_release_invariant_tags {P : Program} {fn : FunId} (hfn : P.funcs[
 value `v` (`valueWord addresses v = some w`) executes `Own.Rc.dropAll H [v] = some H'`
 in `Sem.Star`, preserving `UnifiedReleaseInvariant` and `ProtectedFrame` above any caller stack. -/
 theorem decArr_release_invariant {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {value : RVal} {word context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem
@@ -2702,7 +2830,7 @@ theorem decArr_release_invariant {P : Program} {fn : FunId} (hfn : P.funcs[fn]? 
 
 /-- **Complete release over `UnifiedAllocatorReady` with tag preservation.** -/
 theorem decArr_release_unified_tags {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {value : RVal} {word context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem
@@ -2724,7 +2852,7 @@ theorem decArr_release_unified_tags {P : Program} {fn : FunId} (hfn : P.funcs[fn
 owned value `v` executes `Own.Rc.dropAll H [v] = some H'`, preserving
 `UnifiedAllocatorReady` and `ProtectedFrame` above any caller stack. -/
 theorem decArr_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some decArr)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {value : RVal} {word context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem

@@ -1,0 +1,205 @@
+import IxMP.Nat.Basic
+import IxMP.Nat.Div
+import IxMP.Nat.MulFast
+import IxMP.Mpn.Proof.Div
+
+/-!
+# Decimal printing (`IxMP.Nat.Decimal`)
+
+`toDecimal x`: the decimal digits of `x`, most significant first, as `Nat.repr` prints them
+(`IxMP.Natural.toDecimal_eq_repr`, in `IxMP.Nat.Proof.Decimal`). Up to `decTopBase` limbs (and at the
+leaves of the divide-and-conquer below), the value is cut into base-`10^19` chunks by repeated in-place
+division of a copy of the limbs by `10^19` (`IxMP.Mpn.divRem1N`: `10^19` is normalized,
+`2^63 ≤ 10^19 < 2^64`); each chunk below the top one prints as exactly 19 digits (`padDigits`), the top
+one without leading zeros (`wordDigits`). Above it, `decTop` and `decPad` split by powers
+`10^(19·2^k)` (section "Divide and conquer"). The digits are built as a list from the least
+significant end, so each chunk is prepended once.
+
+`decLoop` runs at most `2 len + 2` steps (`decLoopF`, well-founded on that bound: no correctness theorem
+in the termination argument, rule R15); `decLoop_decreasing` (each division lowers the window's value) is
+kept as a lemma.
+-/
+
+set_option autoImplicit false
+
+namespace IxMP.Natural
+
+open IxMP.Spec
+
+/-- `10^19`, the largest power of ten in a limb; normalized (`2^63 ≤ 10^19`). -/
+def chunk : UInt64 := 10000000000000000000
+
+theorem chunk_toNat : chunk.toNat = 10 ^ 19 := rfl
+
+/-- The length of `a[0, len)` without its most significant zero limbs. -/
+def trimLen (a : Array UInt64) : Nat → Nat
+  | 0 => 0
+  | len + 1 =>
+    if h : len < a.size then
+      if a[len] = 0 then trimLen a len else len + 1
+    else trimLen a len
+
+/-- `trimLen` keeps the value and leaves a non-zero top limb. -/
+theorem trimLen_spec (a : Array UInt64) : ∀ len : Nat,
+    trimLen a len ≤ len ∧ natOfWindow a 0 (trimLen a len) = natOfWindow a 0 len ∧
+    (trimLen a len = 0 ∨ limbAt a (trimLen a len - 1) ≠ 0)
+  | 0 => ⟨Nat.le_refl 0, rfl, Or.inl rfl⟩
+  | len + 1 => by
+    obtain ⟨ih1, ih2, ih3⟩ := trimLen_spec a len
+    have hv := natOfWindow_succ_high a 0 len
+    rw [Nat.zero_add] at hv
+    by_cases h : len < a.size
+    · by_cases h0 : a[len] = 0
+      · have hz : limbAt a len = 0 := by rw [limbAt_of_lt h]; exact h0
+        rw [trimLen, dite_eq_left h, ite_eq_left h0]
+        refine ⟨by omega, ?_, ih3⟩
+        rw [ih2, hv, hz, UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero]
+      · rw [trimLen, dite_eq_left h, ite_eq_right h0]
+        refine ⟨Nat.le_refl _, rfl, Or.inr ?_⟩
+        rw [Nat.add_sub_cancel, limbAt_of_lt h]
+        exact h0
+    · have hz : limbAt a len = 0 := limbAt_of_le (by omega)
+      rw [trimLen, dite_eq_right h]
+      refine ⟨by omega, ?_, ih3⟩
+      rw [ih2, hv, hz, UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero]
+
+/-- A window of `n ≥ 2` limbs with a non-zero top limb is at least `2^64`. -/
+theorem base_le_natOfWindow (a : Array UInt64) (n : Nat) (h1 : 2 ≤ n)
+    (htop : limbAt a (n - 1) ≠ 0) : 2 ^ 64 ≤ natOfWindow a 0 n := by
+  have hv := natOfWindow_succ_high a 0 (n - 1)
+  rw [Nat.zero_add, Nat.sub_add_cancel (by omega : 1 ≤ n)] at hv
+  have hl : 1 ≤ (limbAt a (n - 1)).toNat := by
+    have : (limbAt a (n - 1)).toNat ≠ 0 := fun h => htop (UInt64.toNat_inj.mp (by rw [h]; rfl))
+    omega
+  have hp : 2 ^ 64 ≤ (2 ^ 64) ^ (n - 1) := by
+    have := Nat.pow_le_pow_right (show 0 < 2 ^ 64 by decide) (show 1 ≤ n - 1 by omega)
+    rwa [Nat.pow_one] at this
+  have hm := Nat.mul_le_mul hp hl
+  omega
+
+/-- Each division by `10^19` lowers the value of the trimmed window. -/
+theorem decLoop_decreasing (buf : Array UInt64) (len : Nat) (h1 : ¬ trimLen buf len ≤ 1)
+    (hs : trimLen buf len < buf.size) :
+    natOfWindow (Mpn.divRem1N buf (trimLen buf len) chunk) 0 (trimLen buf len) <
+      natOfWindow buf 0 len := by
+  obtain ⟨-, ht2, ht3⟩ := trimLen_spec buf len
+  have htop : limbAt buf (trimLen buf len - 1) ≠ 0 := by
+    rcases ht3 with h | h
+    · omega
+    · exact h
+  have hV := base_le_natOfWindow buf (trimLen buf len) (by omega) htop
+  obtain ⟨-, -, hq, -⟩ := Mpn.divRem1N_spec buf (trimLen buf len) chunk
+    (by rw [chunk_toNat]; decide) hs
+  rw [chunk_toNat] at hq
+  rw [← ht2]
+  generalize natOfWindow (Mpn.divRem1N buf (trimLen buf len) chunk) 0 (trimLen buf len) = q at hq ⊢
+  generalize natOfWindow buf 0 (trimLen buf len) = V at hq hV ⊢
+  omega
+
+/-- The decimal digits of the word `w` (no leading zero; `0` prints as `0`), prepended to `acc`. -/
+def wordDigits (w : UInt64) (acc : List Char) : List Char :=
+  if h : w < 10 then Nat.digitChar w.toNat :: acc
+  else wordDigits (w / 10) (Nat.digitChar (w % 10).toNat :: acc)
+termination_by w.toNat
+decreasing_by
+  have h' : ¬ w.toNat < 10 := fun h2 => h (UInt64.lt_iff_toNat_lt.mpr h2)
+  rw [UInt64.toNat_div]
+  show w.toNat / 10 < w.toNat
+  omega
+
+/-- The `k` low decimal digits of `x`, with leading zeros, prepended to `acc`. -/
+def padDigits : Nat → UInt64 → List Char → List Char
+  | 0, _, acc => acc
+  | k + 1, x, acc => padDigits k (x / 10) (Nat.digitChar (x % 10).toNat :: acc)
+
+/-- `decLoop` with a bound `fuel` on its steps (well-founded on `fuel`), so its termination refers to no
+correctness theorem (rule R15). `decLoop` passes `2 len + 2`, which `decLoop_eq` proves enough (each step
+divides the value by `10^19 > 2^63`); the case `0` (`wordDigits 0`) is never reached. Not structural:
+`ixcc`'s relevance check refuses this shape as structural recursion (lane M finding 13). -/
+def decLoopF (fuel : Nat) (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
+  if hf : fuel = 0 then wordDigits 0 acc
+  else
+    let n := trimLen buf len
+    if h1 : n ≤ 1 then
+      wordDigits (if h0 : 0 < n then (if hb : 0 < buf.size then buf[0] else 0) else 0) acc
+    else if hs : n < buf.size then
+      let q := Mpn.divRem1N buf n chunk
+      let r := if h : 0 < q.size then q[q.size - 1] else 0
+      decLoopF (fuel - 1) q n (padDigits 19 r acc)
+    else acc
+termination_by fuel
+
+/-- The decimal digits of `buf[0, len)`, prepended to `acc`, for `len < buf.size` (the last limb of
+`buf` is scratch for the remainders). -/
+def decLoop (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
+  decLoopF (2 * len + 2) buf len acc
+
+/-! ## Divide and conquer
+
+Above `decTopBase` limbs the value is split by `P_k = 10^(19·2^k)` (`chunkPow k`, `10^19` squared `k`
+times by `sqrFast`): `x = q P_k + r` by one long division (`divMod`), the digits of `q` (no leading
+zeros, `decTop`) before the `19·2^k` digits of `r` (with leading zeros, `decPad`), each half split again
+by `P_(k-1)`. At `decPadBase` and below, `padLoop` prints a fixed number of chunks by repeated division
+by `10^19`. -/
+
+/-- `2^k`, by doubling. -/
+def chunkCount : Nat → Nat
+  | 0 => 1
+  | k + 1 => 2 * chunkCount k
+
+/-- `10^(19·2^k)`: `10^19` squared `k` times. -/
+def chunkPow : Nat → Natural
+  | 0 => ofLimbs ((Array.emptyWithCapacity 1).push chunk)
+  | k + 1 => sqrFast (chunkPow k)
+
+/-- The `19 c` decimal digits of `buf[0, len)` with leading zeros (the value taken modulo `10^(19 c)`),
+prepended to `acc`, for `len < buf.size` (the last limb of `buf` is scratch for the remainders). -/
+def padLoop (buf : Array UInt64) (len : Nat) (c : Nat) (acc : List Char) : List Char :=
+  if hc : c = 0 then acc
+  else if hs : len < buf.size then
+    let q := Mpn.divRem1N buf len chunk
+    let r := if h : 0 < q.size then q[q.size - 1] else 0
+    padLoop q len (c - 1) (padDigits 19 r acc)
+  else acc
+termination_by c
+
+/-- The level at and below which `decPad` prints by `padLoop` (`2^3` chunks). -/
+def decPadBase : Nat := 3
+
+/-- The size (in limbs) at and below which `decTop` prints by `decLoop`. -/
+def decTopBase : Nat := 16
+
+/-- The `19·2^k` decimal digits of `x` with leading zeros (`x` modulo `10^(19·2^k)`), prepended to
+`acc`. -/
+def decPad (k : Nat) (x : Natural) (acc : List Char) : List Char :=
+  if hk : k = 0 then padLoop (x.limbs.push 0) x.limbs.size 1 acc
+  else if k ≤ decPadBase then padLoop (x.limbs.push 0) x.limbs.size (chunkCount k) acc
+  else
+    let p := divMod x (chunkPow (k - 1))
+    decPad (k - 1) p.1 (decPad (k - 1) p.2 acc)
+termination_by k
+
+/-- The decimal digits of `x` (no leading zeros), prepended to `acc`; `k` is the split level (every
+`k` is correct; the work is least when `x < P_k^2`). -/
+def decTop (k : Nat) (x : Natural) (acc : List Char) : List Char :=
+  if hk : k = 0 then decLoop (x.limbs.push 0) x.limbs.size acc
+  else if x.limbs.size ≤ decTopBase then decLoop (x.limbs.push 0) x.limbs.size acc
+  else
+    let p := divMod x (chunkPow (k - 1))
+    if p.1.limbs.size = 0 then decTop (k - 1) p.2 acc
+    else decTop (k - 1) p.1 (decPad (k - 1) p.2 acc)
+termination_by k
+
+/-- The first split level for `n` limbs: the least `k ≤ f` with `n + c / 32 ≤ 2 c`, `c = 2^k` (so that
+`x < P_k^2`, `P_k` having about `0.987 · 2^k` limbs). -/
+def decLevel (n : Nat) : Nat → Nat → Nat
+  | 0, _ => 0
+  | f + 1, c => if n + c / 32 ≤ 2 * c then 0 else decLevel n f (2 * c) + 1
+
+/-- **The decimal digits** of `x`, most significant first (`Nat.toDigits 10 x.toNat`). -/
+def toDecimalChars (x : Natural) : List Char := decTop (decLevel x.limbs.size 64 1 + 1) x []
+
+/-- **Decimal printing**: `toDecimal x = Nat.repr x.toNat` (`toDecimal_eq_repr`). -/
+def toDecimal (x : Natural) : String := String.ofList (toDecimalChars x)
+
+end IxMP.Natural

@@ -156,6 +156,7 @@ operation is its producer. -/
 def instructionOperation : Instr → Decode.Operation
   | .op o args => .op o args
   | .fused producer pargs _ _ => .op producer pargs
+  | .chain first _ => .op first.1 first.2
   | .unwind source => .op unwindRow [.reg .rsp, .mem source]
   | .call _ | .callRuntime _ => .call 0
 
@@ -163,12 +164,14 @@ def instructionOperation : Instr → Decode.Operation
 two for a fused pair, one otherwise. -/
 def instructionOperations : Instr → List Decode.Operation
   | .fused producer pargs consumer cargs => [.op producer pargs, .op consumer cargs]
+  | .chain first rest => (first :: rest).map fun part => .op part.1 part.2
   | instruction => [instructionOperation instruction]
 
 /-- Instructions the encoder emits as one decoded operation: all but fused
 pairs. -/
 def _root_.IxCC.X86.Instr.single : Instr → Bool
   | .fused .. => false
+  | .chain .. => false
   | _ => true
 
 theorem wellFormed_op {o : Op} {args : List Arg} (wf : (Instr.op o args).wellFormed = true) :
@@ -187,6 +190,15 @@ theorem wellFormed_fused {producer consumer : Op} {pargs cargs : List Arg}
   simp only [Instr.wellFormed, Bool.and_eq_true, List.contains_iff_mem, List.isEmpty_iff] at wf
   obtain ⟨⟨⟨⟨⟨⟨⟨⟨row, linear⟩, free⟩, only⟩, pok⟩, crow⟩, consumes⟩, cok⟩, fused⟩ := wf
   exact ⟨row, linear, free, only, pok, crow, consumes, cok, fused⟩
+
+/-- A well-formed chain: two to `maxChain` listed rows that are not control, without
+stack traffic or memory operands, with operands of their slot kinds, each reading
+only flags an earlier one defined. -/
+theorem wellFormed_chain {first : Op × List Arg} {rest : List (Op × List Arg)}
+    (wf : (Instr.chain first rest).wellFormed = true) :
+    2 ≤ (first :: rest).length ∧ (first :: rest).length ≤ maxChain ∧
+      (∀ part ∈ first :: rest, chainRowOk part = true) ∧ chainFlagsOk [] ((first :: rest).map (·.1)) = true :=
+  chainOk_facts wf
 
 theorem rel32_bytes (o : Op) (target : FixupTarget) : (rel32 o target).bytes = encodeOp o [.imm 0] := rfl
 
@@ -216,7 +228,7 @@ theorem instruction_decode (instruction : Instr) (wf : instruction.wellFormed = 
   | op o args =>
       obtain ⟨row, _, ok⟩ := wellFormed_op wf
       exact encodeOp_decode o args row ok rest
-  | fused => simp [Instr.single] at single
+  | fused | chain => simp [Instr.single] at single
   | unwind source =>
       exact encodeOp_decode unwindRow _ (by decide) (by simpa [Instr.wellFormed] using wf) rest
   | call target | callRuntime intrinsic =>
@@ -231,11 +243,33 @@ theorem fused_decode {producer consumer : Op} {pargs cargs : List Arg}
   simp [encodeInstr, Chunk.raw, encodeOp, bytes, Decode.sequence, row_decode _ _ row pok,
     row_decode _ _ crow cok]
 
+/-- The rows of a chain, back to back, decode to the rows in order. -/
+theorem rows_decode : ∀ (parts : List (Op × List Arg)), (∀ part ∈ parts, part.1 ∈ Op.rows ∧ part.1.argsOk part.2 = true) →
+    ∀ (rest : List UInt8), Decode.sequence parts.length (encodeRowsList parts ++ rest) =
+      some (parts.map (fun part => .op part.1 part.2), rest)
+  | [], _, rest => rfl
+  | part :: parts, ok, rest => by
+      have head := ok part List.mem_cons_self
+      have tail := rows_decode parts (fun part member => ok part (List.mem_cons_of_mem _ member)) rest
+      simp [encodeRowsList, List.append_assoc, Decode.sequence, row_decode part.1 part.2 head.1 head.2, tail]
+
+/-- A chain's bytes decode to its rows. -/
+theorem chain_decode {first : Op × List Arg} {rest : List (Op × List Arg)}
+    (wf : (Instr.chain first rest).wellFormed = true) (after : List UInt8) :
+    Decode.sequence (first :: rest).length ((encodeInstr (.chain first rest)).bytes.data.toList ++ after) =
+      some ((first :: rest).map (fun part => .op part.1 part.2), after) := by
+  obtain ⟨_, _, rows, _⟩ := wellFormed_chain wf
+  have decoded := rows_decode (first :: rest)
+    (fun part member => ⟨(chainRowOk_facts (rows part member)).1, (chainRowOk_facts (rows part member)).2.2.2.1⟩) after
+  simpa [encodeInstr, Chunk.raw, bytes] using decoded
+
 theorem instructions_decode (instruction : Instr) (wf : instruction.wellFormed = true) (rest : List UInt8) :
     Decode.sequence (instructionOperations instruction).length
       ((encodeInstr instruction).bytes.data.toList ++ rest) = some (instructionOperations instruction, rest) := by
   cases instruction with
   | fused producer pargs consumer cargs => exact fused_decode wf rest
+  | chain first parts =>
+      simpa [instructionOperations] using chain_decode wf rest
   | op o args | call target | callRuntime intrinsic | unwind source =>
       simp [instructionOperations, Decode.sequence, instruction_decode _ wf rfl rest]
 

@@ -12,12 +12,14 @@ side runs the code's erasure (`eraseCode`), so an `inc` or `dec` is a source stu
 assumes simulation, target execution, or a final result. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Rt.Rc.Procs
 open IxCC.Own.Plain (Ctx JCtx checkCode)
 
 structure Activation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
-    (lp : Lir.Program) (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
+    (lp : Lir.Program) (H : Own.Heap nc) (addresses : AddressMap) (external : Nat → Nat)
     (live : List Fir.Var) (Γ : Ctx) (Δ : JCtx) (sourceEnv : Fir.Env) (ownedEnv : Own.Env)
     (roots : List Own.RVal) (lex : Own.Plain.Joins) (sourceJoins : List Fir.JEntry)
     (ownedJoins : List Own.Plain.JEntry) (code : Own.Plain.Code) (bound : Nat)
@@ -33,7 +35,8 @@ structure Activation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.F
   owned : Own.Plain.OwnedState (Own.Plain.signatures F) H external live Γ sourceEnv ownedEnv roots
     lex Δ sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known priv rslots slotVals
     jUniqs strictCtor0
-  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 = .ok ()
+  /-- The code is typed by the ownership checker in the heap's mode. -/
+  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 nc = .ok ()
   layout : At F P source ownedEnv ownedJoins code rslots
   frame : FrameState P pairs lp addresses H.size bound function source target
   scope : Own.Plain.scopeOk (Own.Plain.signatures F) live (Own.Plain.stackArities sourceJoins)
@@ -45,7 +48,7 @@ structure Activation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.F
 /-- Heap facts shared by the current activation and suspended callers. Fixed
 extent comes from actual initialization; recycling does not change it. -/
 structure HeapState (P : Program) (pairs : List (Nat × Cfg.Fun))
-    (H : Own.Heap) (addresses : AddressMap) (mem : X86.Memory)
+    (H : Own.Heap nc) (addresses : AddressMap) (mem : X86.Memory)
     (external : Nat → Nat) (roots : List Own.RVal)
     (context base bump limit : Lir.Word) (regionBytes : Nat)
     (slots : List Slot) (lists : Nat → List Lir.Word) : Prop where
@@ -56,7 +59,7 @@ structure HeapState (P : Program) (pairs : List (Nat × Cfg.Fun))
   extent : limit.toNat - base.toNat ≤ regionBytes
 
 theorem Activation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
-    {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
+    {lp : Lir.Program} {H : Own.Heap nc} {addresses : AddressMap} {external : Nat → Nat}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {roots : List Own.RVal} {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry}
     {ownedJoins : List Own.Plain.JEntry} {code : Own.Plain.Code} {bound : Nat}
@@ -85,7 +88,7 @@ theorem holdRoots_sameRefs {external : Nat → Nat} {a b : List Own.RVal}
 is the Own body the checker typed from `Γ.enter`, and the join context maps the join to its
 captured list. All heap facts, registers, the cursor and the fused receipt are unchanged. -/
 theorem Activation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
-    {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
+    {lp : Lir.Program} {H : Own.Heap nc} {addresses : AddressMap} {external : Nat → Nat}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {roots : List Own.RVal} {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry}
     {ownedJoins : List Own.Plain.JEntry} {j : Fir.JoinId} {params captured : List Fir.Var}

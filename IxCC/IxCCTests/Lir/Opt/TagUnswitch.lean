@@ -1,0 +1,153 @@
+import IxCC.Lir.Opt.Driver
+import IxCCTests.Lir.Props
+import IxCCTests.Lir.Region
+
+/-!
+# Tests of the pointer-tag unswitching producer (`Lir.Opt.TagUnswitch`)
+
+A loop over an array in the shape `Cfg.Rc.ArrayInline` emits (an empty-array test `br tnz arr, 1`
+and a bounds test, both to one trap block behind critical-edge relays):
+
+1. the producer fires, the proved validator (`Lir.Opt.check`, `checkFuncWithPlan`) accepts the
+   result, it is well formed, the copied loop no longer tests the tag, and `Lir.eval` agrees with
+   the original on pointers, on the empty-array immediate (trap) and on empty loops;
+2. three wrong variants of the transformation — the guard dropped, the guard on another register,
+   the guard inverted — are each rejected by the validator, and the first is shown wrong by
+   evaluation: the validator, not this producer, is what makes the result sound;
+3. a loop with no array test, and a read-only array loop (the producer's profitability condition:
+   the loop must store into an array it guards), are left unchanged.
+-/
+
+namespace IxCCTests.Lir.Opt.TagUnswitch
+
+open IxCC IxCC.Lir IxCC.Lir.Opt
+open IxCCTests.Lir.Props (digest)
+
+private def mkProg (f : Func) : Program := { funcs := #[f], main := 0 }
+
+private def flatMem : X86.Memory := IxCCTests.Lir.Region.initial 0
+
+private def evalDigests (p : Program) (argss : List (List Word)) : List IxCCTests.Lir.Props.Digest :=
+  argss.map fun args => digest (Lir.eval p 4000 args flatMem IxCCTests.Lir.Region.ctx)
+
+/-- The loop over `a[0, n)` in `ArrayInline`'s access shape, `v0` the array, `v1` the bound; with
+`store`, `a[i] := a[0] + … + a[i]` (prefix sums in place), otherwise read only (`sum a[0, n)`). -/
+def arrayLoop (store : Bool) : Program := mkProg
+  { name := if store then "prefixLoop" else "sumLoop", params := [0, 1], results := 1, blocks := #[
+    -- b0 (entry, dedicated preheader)
+    { body := #[], term := .jump ⟨1, [.imm 0, .imm 0]⟩ },
+    -- b1 (header): i = v2, acc = v3
+    { params := [2, 3], term := .br .ult .w64 (.v 2) (.v 1) ⟨2, []⟩ ⟨8, []⟩ },
+    -- b2: the empty-array immediate traps (through a relay)
+    { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨3, []⟩ ⟨4, []⟩ },
+    { term := .jump ⟨7, []⟩, cold := true },
+    -- b4: bounds test against the stored length
+    { body := #[.assign 4 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+      term := .br .uge .w64 (.v 2) (.v 4) ⟨5, []⟩ ⟨6, []⟩ },
+    { term := .jump ⟨7, []⟩, cold := true },
+    -- b6: load, accumulate, (store), next
+    { body := #[
+        .assign 5 (.load .w64 .zero { base := some (.v 0), index := some (2, .eight), disp := 24 }),
+        .assign 6 (.bin .add .w64 (.v 3) (.v 5))] ++
+        (if store then #[.store .w64 { base := some (.v 0), index := some (2, .eight), disp := 24 } (.v 6)]
+         else #[]) ++
+        #[.assign 7 (.bin .add .w64 (.v 2) (.imm 1))]
+      term := .jump ⟨1, [.v 7, .v 6]⟩ },
+    { term := .trap, cold := true },
+    { term := .ret [.v 3] }] }
+
+/-- The writing loop (the producer's profitability condition holds). -/
+def sumLoop : Program := arrayLoop true
+
+/-- The read-only loop (a search-like loop: the producer leaves it). -/
+def scanLoop : Program := arrayLoop false
+
+/-- The same loop without the empty-array test (nothing to unswitch). -/
+def plainLoop : Program := mkProg
+  { name := "plainLoop", params := [0, 1], results := 1, blocks := #[
+    { body := #[], term := .jump ⟨1, [.imm 0, .imm 0]⟩ },
+    { params := [2, 3], term := .br .ult .w64 (.v 2) (.v 1) ⟨2, []⟩ ⟨3, []⟩ },
+    { body := #[
+        .assign 5 (.load .w64 .zero { base := some (.v 0), index := some (2, .eight), disp := 24 }),
+        .assign 6 (.bin .add .w64 (.v 3) (.v 5)),
+        .assign 7 (.bin .add .w64 (.v 2) (.imm 1))]
+      term := .jump ⟨1, [.v 7, .v 6]⟩ },
+    { term := .ret [.v 3] }] }
+
+private def heap : Word := IxCCTests.Lir.Region.heap
+
+/-- Inputs: arrays at two heap addresses, the empty-array immediate `1`, and empty loops. -/
+private def inputs : List (List Word) :=
+  [[heap, 0], [heap, 1], [heap, 3], [heap + 64, 5], [1, 0], [1, 2], [heap, 7]]
+
+private def need (cond : Bool) (label : String) : IO Unit := do
+  unless cond do throw (IO.userError s!"TagUnswitch test failed: {label}")
+
+/-- Replace the guard `br tz (.v arr) 1 t f` of block `b` by `t'`. -/
+private def mutateGuard (q : Program) (b : Label) (mk : Edge → Edge → Term) : Program :=
+  match q.funcs[0]? with
+  | none => q
+  | some G =>
+    match G.blocks[b]? with
+    | some blk =>
+      match blk.term with
+      | .br .tz .w64 (.v _) (.imm 1) t f =>
+        { q with funcs := q.funcs.set! 0 { G with blocks := G.blocks.set! b { blk with term := mk t f } } }
+      | _ => q
+    | none => q
+
+/-- Count `br tnz/tz v, 1` terminators testing `v` in blocks `≥ from`. -/
+private def tagTestsFrom (G : Func) (v : VReg) (from_ : Nat) : Nat :=
+  (List.range G.blocks.size).foldl (init := 0) fun n b =>
+    if b < from_ then n
+    else match G.blocks[b]? with
+      | some blk =>
+        match TagUnswitch.tagTest? blk.term with
+        | some a => if a == v then n + 1 else n
+        | none => n
+      | none => n
+
+def run : IO Unit := do
+  let p := sumLoop
+  need p.wellFormed "the source loop is well formed"
+  let F := p.funcs[0]!
+  -- 1. fires and is accepted
+  let q := TagUnswitch.unswitchProgram p
+  let G := q.funcs[0]!
+  need (G != F) "the producer fires on the array loop"
+  need q.wellFormed s!"the unswitched program is well formed: {q.check}"
+  need (Lir.Opt.check p q) "Lir.Opt.check accepts the unswitched program"
+  need (checkFuncWithPlan F G (inferFuncPlan F G)) "checkFuncWithPlan accepts it"
+  need ((Lir.Opt.validateCert p q).toOption.isSome) "validateCert accepts it"
+  -- the guard sits in the preheader (block 0); the copy (appended) has no tag test left
+  let guarded := match G.blocks[0]!.term with
+    | .br .tz .w64 (.v 0) (.imm 1) _ _ => true
+    | _ => false
+  need guarded "block 0 ends in the guard `br tz v0, 1`"
+  -- the copy is appended after the original blocks (moved up by the inserted relay)
+  need (tagTestsFrom G 0 (F.blocks.size + 1) == 0) "the fast copy no longer tests the tag"
+  need (evalDigests p inputs == evalDigests q inputs) "Lir.eval agrees on every input"
+  IO.println s!"  [ok] fires on an array loop: {F.blocks.size} → {G.blocks.size} blocks, validator accepts, eval parity on {inputs.length} inputs"
+  -- 2. wrong variants are rejected by the validator
+  let dropped := mutateGuard q 0 fun t _ => .jump t
+  need (dropped != q) "mutant 1 built"
+  need (!Lir.Opt.check p dropped) "the validator rejects the guard dropped"
+  need (evalDigests p inputs != evalDigests dropped inputs) "the guard-dropped variant is wrong (eval differs on the immediate)"
+  let wrongReg := mutateGuard q 0 fun t f => .br .tz .w64 (.v 1) (.imm 1) t f
+  need (wrongReg != q) "mutant 2 built"
+  need (!Lir.Opt.check p wrongReg) "the validator rejects a guard on another register"
+  let inverted := mutateGuard q 0 fun t f => .br .tnz .w64 (.v 0) (.imm 1) t f
+  need (inverted != q) "mutant 3 built"
+  need (!Lir.Opt.check p inverted) "the validator rejects an inverted guard"
+  IO.println "  [ok] 3/3 wrong variants (guard dropped, wrong register, inverted) rejected by Lir.Opt.check"
+  -- 3. nothing to do
+  let p2 := plainLoop
+  need p2.wellFormed "the plain loop is well formed"
+  need (TagUnswitch.unswitchProgram p2 == p2) "a loop without an array tag test is unchanged"
+  IO.println "  [ok] a loop without an empty-array test is left unchanged"
+  let p3 := scanLoop
+  need p3.wellFormed "the read-only loop is well formed"
+  need (TagUnswitch.unswitchProgram p3 == p3) "a read-only array loop is unchanged (profitability)"
+  IO.println "  [ok] a read-only array loop (no store into a guarded array) is left unchanged"
+
+end IxCCTests.Lir.Opt.TagUnswitch

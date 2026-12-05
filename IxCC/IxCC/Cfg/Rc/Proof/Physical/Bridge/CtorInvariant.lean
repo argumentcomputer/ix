@@ -3,6 +3,8 @@ import IxCC.Own.Rc.Proof.Shape
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof (CtorOk)
 
@@ -16,7 +18,7 @@ def BodyCtorOk (tables : Rt.Lower.Tables) (body : Body) : Prop :=
   CtorOk tables body.ctor ∧ body.ctor.fieldless = false ∧
     ∀ value ∈ body.fields, ValueCtorOk tables value
 
-def HeapCtorOk (tables : Rt.Lower.Tables) (heap : Heap) : Prop :=
+def HeapCtorOk (tables : Rt.Lower.Tables) (heap : Heap nc) : Prop :=
   ∀ location refs mode body, heap.cell? location = some (.live refs mode body) →
     BodyCtorOk tables body
 
@@ -35,11 +37,11 @@ theorem _root_.IxCC.Rt.Proof.CtorOk.scanned {T : Rt.Lower.Tables} {c : Fir.CtorI
 def EnvCtorOk (tables : Rt.Lower.Tables) (env : Own.Env) : Prop :=
   ∀ x value, env.get? x = some value → ValueCtorOk tables value
 
-theorem heapCtorOk_empty (tables : Rt.Lower.Tables) : HeapCtorOk tables {} := by
+theorem heapCtorOk_empty (tables : Rt.Lower.Tables) : HeapCtorOk tables ({} : Heap nc) := by
   intro l rc m b h
   simp [Heap.cell?] at h
 
-theorem HeapCtorOk.sameBodies {tables : Rt.Lower.Tables} {H H' : Heap}
+theorem HeapCtorOk.sameBodies {tables : Rt.Lower.Tables} {H H' : Heap nc}
     (before : HeapCtorOk tables H) (same : SameBodies H H') : HeapCtorOk tables H' := by
   intro l rc m b cell
   have equal := same.2 l
@@ -54,12 +56,12 @@ theorem HeapCtorOk.sameBodies {tables : Rt.Lower.Tables} {H H' : Heap}
       subst body
       exact before l refs mode b old
 
-theorem HeapCtorOk.changeCount {tables : Rt.Lower.Tables} {H H' : Heap}
+theorem HeapCtorOk.changeCount {tables : Rt.Lower.Tables} {H H' : Heap nc}
     (before : HeapCtorOk tables H) {f : Nat → Option Nat} {value : RVal}
     (effect : changeCount f H value = some H') : HeapCtorOk tables H' :=
   before.sameBodies (changeCount_sameBodies effect)
 
-theorem HeapCtorOk.free {tables : Rt.Lower.Tables} {H : Heap}
+theorem HeapCtorOk.free {tables : Rt.Lower.Tables} {H : Heap nc}
     (before : HeapCtorOk tables H) {l : Nat} (bound : l < H.size) :
     HeapCtorOk tables (setCell H l .dead) := by
   intro k refs mode body cell
@@ -69,7 +71,7 @@ theorem HeapCtorOk.free {tables : Rt.Lower.Tables} {H : Heap}
   · rw [if_neg equal] at cell
     exact before k refs mode body cell
 
-theorem HeapCtorOk.alloc {tables : Rt.Lower.Tables} {H : Heap} {body : Body}
+theorem HeapCtorOk.alloc {tables : Rt.Lower.Tables} {H : Heap nc} {body : Body}
     (before : HeapCtorOk tables H) (compatible : BodyCtorOk tables body) :
     HeapCtorOk tables (H.alloc .rc body).2 := by
   intro l refs mode b cell
@@ -85,7 +87,7 @@ theorem HeapCtorOk.alloc {tables : Rt.Lower.Tables} {H : Heap} {body : Body}
     rcases cell with ⟨rfl, rfl, rfl⟩
     exact compatible
 
-theorem HeapCtorOk.releaseOne {tables : Rt.Lower.Tables} {H H' : Heap}
+theorem HeapCtorOk.releaseOne {tables : Rt.Lower.Tables} {H H' : Heap nc}
     {value : RVal} {pending pending' : List RVal} (before : HeapCtorOk tables H)
     (effect : Own.Rc.releaseOne H value pending = some (H', pending')) : HeapCtorOk tables H' := by
   cases value with
@@ -121,8 +123,8 @@ theorem HeapCtorOk.releaseOne {tables : Rt.Lower.Tables} {H H' : Heap}
 
 /-- Preservation follows the actual terminating release worklist. It adds no
 operation-success requirement to callers that already derive release. -/
-theorem HeapCtorOk.dropAll {tables : Rt.Lower.Tables} (H : Heap) (pending : List RVal)
-    {H' : Heap} (before : HeapCtorOk tables H)
+theorem HeapCtorOk.dropAll {tables : Rt.Lower.Tables} (H : Heap nc) (pending : List RVal)
+    {H' : Heap nc} (before : HeapCtorOk tables H)
     (effect : Own.Rc.dropAll H pending = some H') : HeapCtorOk tables H' := by
   match pending with
   | [] =>

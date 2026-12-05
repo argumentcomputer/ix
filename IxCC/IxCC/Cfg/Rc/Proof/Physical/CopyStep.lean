@@ -4,6 +4,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.FusedFreshInstructions
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open Spec IxCC.Cfg.Rc.Proof.Physical.Bridge
 open IxCC.Own IxCC.Own.Rc
@@ -21,7 +23,7 @@ theorem copy_marker_step
     {dummy x : Nat} {tail : List Cfg.Instr}
     (head : source.rest = marker P.base.size dummy (.inc x 1) :: tail)
     {function : Cfg.Fun} (sourceLookup : (consumed P pairs).fun? source.fn = some function)
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (before : Tokens H external held live ρf ρo roots) (member : x ∈ live)
     {addresses : AddressMap} {mem : X86.Memory} {context base bump limit : Lir.Word}

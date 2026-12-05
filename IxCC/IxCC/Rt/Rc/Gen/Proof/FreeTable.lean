@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Gen.Proof.RecycleStep
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
@@ -32,7 +34,7 @@ theorem freeHead_disjoint {context : Word} {left right : Nat}
   omega
 
 theorem ReleaseInvariant.recycle_heads
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (oldHead : Word)
     {cls : Nat} (hl : 1 ≤ cls) (hu : cls ≤ maxClass) :

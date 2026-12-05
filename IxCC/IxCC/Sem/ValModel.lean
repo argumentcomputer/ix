@@ -12,8 +12,9 @@ primitives' meaning over it (`Src.ArrOp.eval`) are in `IxCC/Src/ArrayOp.lean`.
 models (literals to equal literals, arrays and `List` values to arrays and `List` values of
 related elements, forward) gets every array primitive from one theorem,
 `Src.ArrOp.parametric : Parametric`: on related arguments the two models' results are related, a
-trap is a trap, and a stuck source asks nothing. Elements are opaque to every operation, sOff the
-relation need say nothing about them.
+trap is a trap, and a stuck source asks nothing. Elements are opaque to every list operation, so
+the relation need say nothing about them; the two representation primitives (`toLimbs`, `ofLimbs`)
+build and read elements as numbers, which the relation's literal clauses (`nat`, `asNat`) cover.
 
 `ArrOp.sim` is the same fact in the shape the clocked simulations use (`Sem.SimUpTo`), with
 `ArrOp.eval_ne_timeout` and `ArrOp.eval_ne_resource` (`ArrOp.neverResource`): an array primitive
@@ -323,6 +324,53 @@ private theorem refines_toList (hR : ModelRel M N R) {a : V} {a' : W} (ha : R a 
     simp only [hys]
     exact .ok (hR.list hxy)
 
+/-- Numbers built by two related models are related elementwise. -/
+theorem forall2_map_nat (hR : ModelRel M N R) :
+    ∀ ns : List Nat, Forall2 R (ns.map M.nat) (ns.map N.nat)
+  | [] => .nil
+  | n :: ns => .cons (hR.nat n) (forall2_map_nat hR ns)
+
+/-- Related arrays read as the same limbs. -/
+theorem limbVals_rel (hR : ModelRel M N R) {xs : List V} {ys : List W} (h : Forall2 R xs ys) :
+    ∀ {ls : List Nat}, limbVals M.asNat xs = some ls → limbVals N.asNat ys = some ls := by
+  induction h with
+  | nil => intro ls hl; exact hl
+  | @cons x y xs ys hxy _ ih =>
+    intro ls hl
+    simp only [limbVals] at hl ⊢
+    cases hx : M.asNat x with
+    | none => simp [hx] at hl
+    | some n =>
+      cases hxs : limbVals M.asNat xs with
+      | none => simp [hx, hxs] at hl
+      | some ns =>
+        simp only [hx, hxs] at hl
+        rw [hR.asNat hxy hx, ih hxs]
+        exact hl
+
+private theorem refines_toLimbs (hR : ModelRel M N R) {a : V} {a' : W} (ha : R a a') :
+    Result.Refines R (eval M .toLimbs [a]) (eval N .toLimbs [a']) := by
+  simp only [eval]
+  cases h : M.asNat a with
+  | none => exact .stuck
+  | some n =>
+    simp only [hR.asNat ha h]
+    exact .ok (hR.arr (forall2_map_nat hR _))
+
+private theorem refines_ofLimbs (hR : ModelRel M N R) {a : V} {a' : W} (ha : R a a') :
+    Result.Refines R (eval M .ofLimbs [a]) (eval N .ofLimbs [a']) := by
+  simp only [eval]
+  cases h : M.asArr a with
+  | none => exact .stuck
+  | some xs =>
+    obtain ⟨ys, hys, hxy⟩ := hR.asArr ha h
+    simp only [hys]
+    cases hl : limbVals M.asNat xs with
+    | none => exact .stuck
+    | some ls =>
+      simp only [limbVals_rel hR hxy hl]
+      exact .ok (hR.nat _)
+
 /-- **Parametricity**, as a rule: on related arguments, the results refine. -/
 theorem eval_refines (hR : ModelRel M N R) (op : ArrOp) {vs : List V} {ws : List W}
     (h : Forall2 R vs ws) : Result.Refines R (op.eval M vs) (op.eval N ws) := by
@@ -399,6 +447,37 @@ theorem eval_refines (hR : ModelRel M N R) (op : ArrOp) {vs : List V} {ws : List
     · exact .stuck
     · exact refines_toList hR h1
     · exact .stuck
+  | toLimbs =>
+    rcases h with _ | ⟨h1, _ | ⟨h2, h3⟩⟩
+    · exact .stuck
+    · exact refines_toLimbs hR h1
+    · exact .stuck
+  | ofLimbs =>
+    rcases h with _ | ⟨h1, _ | ⟨h2, h3⟩⟩
+    · exact .stuck
+    · exact refines_ofLimbs hR h1
+    · exact .stuck
+
+/-! ## The representation primitives in a lawful model -/
+
+/-- Limbs a lawful model builds read back as limbs. -/
+theorem limbVals_map_nat (hM : M.Lawful) :
+    ∀ (ls : List Nat), (∀ l, l ∈ ls → l < NatRep.limbBase) → limbVals M.asNat (ls.map M.nat) = some ls
+  | [], _ => rfl
+  | l :: ls, hlt => by
+    have hrest := limbVals_map_nat hM ls (fun x hx => hlt x (List.mem_cons_of_mem _ hx))
+    simp [limbVals, hM.asNat_nat, hrest, hlt l List.mem_cons_self]
+
+/-- `toLimbs` of a natural is the array of its canonical limbs. -/
+theorem eval_toLimbs (hM : M.Lawful) (n : Nat) :
+    eval M .toLimbs [M.nat n] = .ok (M.arr ((NatRep.limbsOf n).map M.nat)) := by
+  simp only [eval, hM.asNat_nat]
+
+/-- `ofLimbs` of the canonical limbs of a natural is the natural (`NatRep.LimbsBijection`). -/
+theorem eval_ofLimbs_limbsOf (hM : M.Lawful) (n : Nat) :
+    eval M .ofLimbs [M.arr ((NatRep.limbsOf n).map M.nat)] = .ok (M.nat n) := by
+  have h := limbVals_map_nat hM (NatRep.limbsOf n) (fun l hl => NatRep.limbsFuel_lt n n l hl)
+  simp only [eval, hM.asArr_arr, h, NatRep.natOfLimbs_limbsOf]
 
 /-- Parametricity in the shape the clocked simulations use: one uncharged step at every bound. -/
 theorem sim (hR : ModelRel M N R) (op : ArrOp) {vs : List V} {ws : List W}

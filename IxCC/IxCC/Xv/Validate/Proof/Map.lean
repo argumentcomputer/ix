@@ -41,10 +41,15 @@ def Bound.map (f : α → β) : Bound α → Bound β
   | .fixedDef i x => .fixedDef i (f x)
   | .fixedTied i a x => .fixedTied i (f a) (f x)
 
+/-- A part of a chain with its registers renamed. -/
+def partMap (f : α → β) (p : X86.Op × List α × List (XArg α)) : X86.Op × List β × List (XArg β) :=
+  (p.1, p.2.1.map f, p.2.2.map (XArg.map f))
+
 def Inst.map (f : α → β) : Inst α → Inst β
   | .op o defs args => .op o (defs.map f) (args.map (XArg.map f))
   | .fused p pargs c defs cargs =>
       .fused p (pargs.map (XArg.map f)) c (defs.map f) (cargs.map (XArg.map f))
+  | .chain parts => .chain (parts.map (partMap f))
   | .move dst src => .move (f dst) (f src)
   | .zero x => .zero (f x)
   | .call g args rets => .call g (args.map f) (rets.map f)
@@ -73,7 +78,7 @@ theorem Bound.map_map (f : α → β) (g : β → γ) (b : Bound α) : (b.map f)
   cases b <;> simp [Bound.map, XArg.map_map, Amode.map_map]
 
 theorem Inst.map_map (f : α → β) (g : β → γ) (i : Inst α) : (i.map f).map g = i.map (g ∘ f) := by
-  cases i <;> simp [Inst.map, List.map_map, XArg.map_map, Function.comp_def]
+  cases i <;> simp [Inst.map, List.map_map, XArg.map_map, Function.comp_def, partMap]
 
 /-! ## Registers -/
 
@@ -244,9 +249,61 @@ theorem conDefs_map (f : α → β) (con : Nat → Lir.Con) (xs : List α) :
     conDefs con (xs.map f) = (conDefs con xs).map (opMap f) := by
   simp [conDefs, List.zipIdx_map, List.map_map, Function.comp_def, defAt, opMap]
 
+@[simp] theorem bindParts_nil : bindParts ([] : List (X86.Op × List α × List (XArg α))) = some [] := rfl
+
+theorem bindParts_cons (part : X86.Op × List α × List (XArg α)) (parts : List (X86.Op × List α × List (XArg α))) :
+    bindParts (part :: parts) = (bindRow part.1 part.2.1 part.2.2).bind fun bs =>
+      (bindParts parts).bind fun bss => some ((part.1, bs) :: bss) := by
+  unfold bindParts
+  rw [List.mapM_cons]
+  cases bindRow part.1 part.2.1 part.2.2 <;> rfl
+
+theorem bindParts_map (f : α → β) :
+    ∀ (parts : List (X86.Op × List α × List (XArg α))),
+      bindParts (parts.map (partMap f)) = (bindParts parts).map (List.map fun q => (q.1, q.2.map (Bound.map f)))
+  | [] => rfl
+  | part :: parts => by
+      rw [List.map_cons, bindParts_cons, bindParts_cons, bindParts_map f parts]
+      simp only [partMap, bindRow_map]
+      cases bindRow part.1 part.2.1 part.2.2 with
+      | none => rfl
+      | some bs =>
+        cases bindParts parts with
+        | none => rfl
+        | some bss => rfl
+
+theorem flatMap_snd_map (f : α → β) :
+    ∀ (bss : List (X86.Op × List (Bound α))),
+      (bss.map fun q => (q.1, q.2.map (Bound.map f))).flatMap Prod.snd = (bss.flatMap Prod.snd).map (Bound.map f)
+  | [] => rfl
+  | q :: bss => by simp [flatMap_snd_map f bss]
+
+@[simp] theorem opMap_regOnly (f : α → β) (o : Operand α) : regOnly (opMap f o) = opMap f (regOnly o) := by
+  rcases o with ⟨v, k, p, con⟩
+  cases con <;> rfl
+
+@[simp] theorem regOnly_v (o : Operand α) : (regOnly o).v = o.v := by
+  rcases o with ⟨v, k, p, con⟩
+  cases con <;> rfl
+
+@[simp] theorem regOnly_kind (o : Operand α) : (regOnly o).kind = o.kind := by
+  rcases o with ⟨v, k, p, con⟩
+  cases con <;> rfl
+
+@[simp] theorem regOnly_pos (o : Operand α) : (regOnly o).pos = o.pos := by
+  rcases o with ⟨v, k, p, con⟩
+  cases con <;> rfl
+
 theorem Inst.operands_map (f : α → β) (i : Inst α) :
     (i.map f).operands = i.operands.map (opMap f) := by
   cases i with
+  | chain parts =>
+    simp only [Inst.map, Inst.operands, bindParts_map]
+    cases bindParts parts with
+    | none => rfl
+    | some bss =>
+      simp only [Option.map_some, Option.getD_some, flatMap_snd_map, boundOperands_map, List.map_map,
+        Function.comp_def, opMap_regOnly]
   | op o defs args =>
     simp only [Inst.map, Inst.operands, bindRow_map]
     cases bindRow o defs args <;> simp [boundOperands_map]
@@ -293,9 +350,47 @@ theorem substituteArgs_map (g : σ → γ) :
         simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, substituteArgs_map g as ls']
         cases substituteArgs as ls' <;> simp
 
+theorem substituteParts_map (g : σ → γ) :
+    ∀ (parts : List (X86.Op × List α × List (XArg α))) (ls : List σ),
+      substituteParts parts (ls.map g) =
+        (substituteParts parts ls).map fun r => (r.1.map (List.map (XArg.map g)), r.2.map g)
+  | [], ls => by simp [substituteParts]
+  | part :: parts, ls => by
+      simp only [substituteParts, substituteArgs_map]
+      cases substituteArgs part.2.2 ls with
+      | none => rfl
+      | some r =>
+        obtain ⟨args', ls'⟩ := r
+        simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, substituteParts_map g parts ls']
+        cases substituteParts parts ls' <;> simp
+
+theorem partsWithDefs_map (g : σ → γ) :
+    ∀ (parts : List (X86.Op × List α × List (XArg α))) (argss : List (List (XArg σ))) (ls : List σ),
+      partsWithDefs parts (argss.map (List.map (XArg.map g))) (ls.map g) =
+        (partsWithDefs parts argss ls).map (List.map (partMap g))
+  | [], [], [] => rfl
+  | [], [], _ :: _ => rfl
+  | [], _ :: _, _ => rfl
+  | _ :: _, [], _ => rfl
+  | part :: parts, args :: argss, ls => by
+      have ih := partsWithDefs_map g parts argss (ls.drop part.2.1.length)
+      simp only [List.map_cons, partsWithDefs, List.length_map]
+      by_cases h : part.2.1.length ≤ ls.length
+      · simp only [h, ↓reduceIte, ← List.map_drop, ih]
+        cases partsWithDefs parts argss (ls.drop part.2.1.length) <;> simp [partMap]
+      · simp [h]
+
 theorem Inst.substitute_map (g : σ → γ) (i : Inst α) (ls : List σ) :
     i.substitute (ls.map g) = (i.substitute ls).map (Inst.map g) := by
   cases i with
+  | chain parts =>
+    simp only [Inst.substitute, substituteParts_map]
+    cases substituteParts parts ls with
+    | none => rfl
+    | some r =>
+      obtain ⟨argss, rest⟩ := r
+      simp only [Option.map_some, Option.bind_eq_bind, Option.bind_some, partsWithDefs_map]
+      cases partsWithDefs parts argss rest <;> simp [Inst.map]
   | op o defs args =>
     simp only [Inst.substitute, substituteArgs_map]
     cases substituteArgs args ls with
@@ -329,6 +424,7 @@ theorem Inst.substitute_map (g : σ → γ) (i : Inst α) (ls : List σ) :
 def Inst.consumed : Inst α → List α
   | .op _ defs args => xargsRegs args ++ defs
   | .fused _ pargs _ defs cargs => xargsRegs pargs ++ xargsRegs cargs ++ defs
+  | .chain parts => (parts.flatMap fun p => xargsRegs p.2.2) ++ parts.flatMap fun p => p.2.1
   | .move dst src => [src, dst]
   | .zero x => [x]
   | .call _ args rets => args ++ rets
@@ -382,10 +478,72 @@ theorem substituteArgs_eq :
       simp only [xargsRegs, List.flatMap_cons, List.append_assoc, List.length_append] at h1 h2 ⊢
       exact ⟨by rw [h2.1, h1.1], by rw [h1.2, h2.2]⟩
 
+theorem substituteParts_eq :
+    ∀ {parts : List (X86.Op × List α × List (XArg α))} {ls : List σ} {argss : List (List (XArg σ))}
+      {rest : List σ}, substituteParts parts ls = some (argss, rest) →
+        argss.flatMap xargsRegs ++ rest = ls ∧
+          (argss.flatMap xargsRegs).length = (parts.flatMap fun p => xargsRegs p.2.2).length
+  | [], ls, argss, rest, h => by
+      simp [substituteParts] at h
+      obtain ⟨rfl, rfl⟩ := h
+      simp
+  | part :: parts, ls, argss, rest, h => by
+      simp only [substituteParts, Option.bind_eq_bind, Option.bind_eq_some_iff] at h
+      obtain ⟨⟨args', ls'⟩, ha, ⟨argss', rest'⟩, has, he⟩ := h
+      simp only [pure, Option.some.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl⟩ := he
+      have h1 := substituteArgs_eq ha
+      have h2 := substituteParts_eq has
+      simp only [List.flatMap_cons, List.append_assoc, List.length_append] at h1 h2 ⊢
+      exact ⟨by rw [h2.1, h1.1], by rw [h1.2, h2.2]⟩
+
+theorem partsWithDefs_eq :
+    ∀ {parts : List (X86.Op × List α × List (XArg α))} {argss : List (List (XArg σ))} {ls : List σ}
+      {lparts : List (X86.Op × List σ × List (XArg σ))}, partsWithDefs parts argss ls = some lparts →
+        lparts.map (·.2.2) = argss ∧ lparts.flatMap (·.2.1) = ls ∧ ls.length = (parts.flatMap (·.2.1)).length
+  | [], [], [], lparts, h => by
+      simp only [partsWithDefs, Option.some.injEq] at h
+      subst h
+      simp
+  | [], [], _ :: _, _, h => by simp [partsWithDefs] at h
+  | [], _ :: _, _, _, h => by simp [partsWithDefs] at h
+  | _ :: _, [], _, _, h => by simp [partsWithDefs] at h
+  | part :: parts, args :: argss, ls, lparts, h => by
+      simp only [partsWithDefs] at h
+      split at h
+      · rename_i hle
+        simp only [Option.map_eq_map, Option.map_eq_some_iff] at h
+        obtain ⟨rest, hr, rfl⟩ := h
+        have ih := partsWithDefs_eq hr
+        refine ⟨by simp [ih.1], by simp [ih.2.1], ?_⟩
+        have := ih.2.2
+        rw [List.length_drop] at this
+        simp only [List.flatMap_cons, List.length_append]
+        omega
+      · simp at h
+
 /-- A substituted instruction's operands are the list substituted in. -/
 theorem Inst.substitute_consumed {i : Inst α} {ls : List σ} {i' : Inst σ}
     (h : i.substitute ls = some i') : i'.consumed = ls ∧ ls.length = i.consumed.length := by
   cases i with
+  | chain parts =>
+    simp only [Inst.substitute] at h
+    cases hs : substituteParts parts ls with
+    | none => simp [hs] at h
+    | some r =>
+      obtain ⟨argss, rest⟩ := r
+      cases hp : partsWithDefs parts argss rest with
+      | none => simp [hs, hp] at h
+      | some lparts =>
+        simp [hs, hp] at h
+        subst h
+        have h1 := substituteParts_eq hs
+        have h2 := partsWithDefs_eq hp
+        have e : lparts.flatMap (fun p => xargsRegs p.2.2) = argss.flatMap xargsRegs := by
+          rw [← h2.1, List.flatMap_map]
+        refine ⟨by simp only [Inst.consumed, e, h2.2.1, h1.1], ?_⟩
+        rw [← h1.1]
+        simp only [Inst.consumed, List.length_append, h1.2, h2.2.2]
   | op o defs args =>
     simp only [Inst.substitute] at h
     cases hs : substituteArgs args ls with
@@ -460,9 +618,29 @@ theorem substituteArgs_self :
       simp only [xargsRegs] at this
       simp [this]
 
+theorem substituteParts_self :
+    ∀ (parts : List (X86.Op × List α × List (XArg α))) (rest : List α),
+      substituteParts parts ((parts.flatMap fun p => xargsRegs p.2.2) ++ rest) = some (parts.map (·.2.2), rest)
+  | [], rest => by simp [substituteParts]
+  | part :: parts, rest => by
+      simp only [substituteParts, List.flatMap_cons, List.append_assoc]
+      rw [substituteArgs_self]
+      simp only [Option.bind_eq_bind, Option.bind_some]
+      have := substituteParts_self parts rest
+      simp [this]
+
+theorem partsWithDefs_self :
+    ∀ (parts : List (X86.Op × List α × List (XArg α))),
+      partsWithDefs parts (parts.map (·.2.2)) (parts.flatMap (·.2.1)) = some parts
+  | [] => rfl
+  | part :: parts => by
+      have := partsWithDefs_self parts
+      simp [partsWithDefs, List.take_left, List.drop_left, this]
+
 /-- Substituting an instruction's own operands gives it back. -/
 theorem Inst.substitute_self (i : Inst α) : i.substitute i.consumed = some i := by
   cases i with
+  | chain parts => simp [Inst.substitute, Inst.consumed, substituteParts_self, partsWithDefs_self]
   | op o defs args =>
     simp [Inst.substitute, Inst.consumed, substituteArgs_self, guard]
   | fused p pargs c defs cargs =>

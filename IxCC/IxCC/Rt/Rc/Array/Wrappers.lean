@@ -50,8 +50,13 @@ def ListLayout.ok (ll : ListLayout) : Bool :=
 
 theorem ListLayout.ok_default : ({} : ListLayout).ok = true := by decide
 
-/-- All 12 `Src.ArrOp`s are supported on the certified RC array route. -/
-def supportedArrOp (_ : Src.ArrOp) : Bool := true
+/-- The 12 list `Src.ArrOp`s are supported on the certified RC array route. The two
+representation primitives of `Nat` (`toLimbs`, `ofLimbs`) are not yet: the lowering refuses them
+(`arrOpIndex` and `packedOpIndex` are `none`), until their native procedures on packed limb cells
+exist (IxMP track 2, stage R-3). -/
+def supportedArrOp : Src.ArrOp → Bool
+  | .toLimbs | .ofLimbs => false
+  | _ => true
 
 /-- Ordered list of all 12 supported `Src.ArrOp`s (matches wrapper table indexing). -/
 def supportedArrOps : List Src.ArrOp :=
@@ -72,6 +77,7 @@ def arrOpIndex : Src.ArrOp → Option Nat
   | .copySlice => some 9
   | .ofList => some 10
   | .toList => some 11
+  | .toLimbs | .ofLimbs => none
 
 theorem supportedArrOp_iff_arrOpIndex (op : Src.ArrOp) :
     supportedArrOp op = true ↔ (arrOpIndex op).isSome = true := by
@@ -363,6 +369,7 @@ def arrOpWrapperFunc (t : ArrWrapperFns) (ll : ListLayout := {}) : Src.ArrOp →
   | .copySlice => some (wrapCopySlice t)
   | .ofList => some (wrapOfList t)
   | .toList => some (wrapToList t ll)
+  | .toLimbs | .ofLimbs => none
 
 /-- The 12 wrapper functions in `supportedArrOps` order. -/
 def arrWrapperFuncs (t : ArrWrapperFns) (ll : ListLayout := {}) : List Func :=
@@ -524,6 +531,7 @@ def packedOpIndex : Src.ArrOp → Option Nat
   | .copySlice => some 7
   | .ofList => some 8
   | .toList => some 9
+  | .toLimbs | .ofLimbs => none
 
 /-- Ordered list of the 10 kind-specific `Src.ArrOp`s. -/
 def packedArrOps : List Src.ArrOp :=
@@ -664,6 +672,7 @@ def packedOpWrapperFunc (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {
   | .copySlice => some (wrapCopySliceRawK t k)
   | .ofList => some (wrapOfList t)
   | .toList => some (wrapToList t ll)
+  | .toLimbs | .ofLimbs => none
 
 /-- The 10 static packed raw-ABI wrapper functions for element kind `k` in `packedArrOps` order. -/
 def packedWrapperFuncs (t : ArrWrapperFns) (k : ElemKind) (ll : ListLayout := {}) : List Func :=

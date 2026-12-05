@@ -26,6 +26,7 @@ import Tests.Ix.Compile.CheckerSupport
 import Tests.Ix.Compile.PackUnits
 import Tests.Ix.Compile.Equations
 import Tests.Ix.Compile.WordEquations
+import Tests.Ix.Compile.ArrayEquations
 import Tests.Ix.Decompile
 import Tests.Ix.Kernel.BuildPrimitives
 import Tests.Ix.Kernel.Tutorial
@@ -151,6 +152,8 @@ def registry : List Entry := [
   .suiteIO "compile-equations" .primary Tests.Ix.Compile.Equations.suite,
   -- and the fixed-width words' stored equations it adds as seeds
   .suiteIO "compile-word-equations" .primary Tests.Ix.Compile.WordEquations.suite,
+  -- and the pinned `Array` operations' equations with the `List` helpers (none without arrays)
+  .suiteIO "compile-array-equations" .primary Tests.Ix.Compile.ArrayEquations.suite,
   -- the raw dependency collector (`Lean.collectDependenciesMany`) lists a mutual family once
   .suite "collect-dependencies" .primary Tests.Ix.CollectDependencies.suite,
   -- the formal IxVM program holds no address literal but its specification digest

@@ -4,6 +4,7 @@ public import Ix.Compile.SourceContract.Registry
 public import Ix.Compile.SourceContract.Syntax
 public meta import Ix.Compile.SourceContract.Registry
 public meta import Ix.Compile.SourceContract.Syntax
+public import IxCK.Source.AssertsAttr
 
 /-!
 # Scoped `@[...]` mode syntax elaboration
@@ -735,48 +736,9 @@ meta def elabAnnotatedInductive : CommandElab := fun stx => do
   for (ctorName, (_, anns)) in ind.ctors.zip ctorAnns.toList do
     registerCtorFieldAnnotations stx ctorName anns
 
-/-! ### Native scoped `DefAsserts` attributes (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`) -/
-
-private meta def addDefAssertsAttr (asserts : Ixon.DefAsserts) (declName : Lean.Name) :
-    AttrM Unit := do
-  let env ← getEnv
-  let some source := (env.setExporting false).find? declName
-    | throwUnknownConstant declName
-  let env ← match registerDefAsserts env { source, asserts } with
-    | .ok env => pure env
-    | .error err =>
-      match err with
-      | .invalidDefAsserts _ msg => throwError "{msg}"
-      | .conflictingDefAsserts _ msg => throwError "{msg}"
-      | other => throwError "{other}"
-  setEnv env
-
-meta initialize registerBuiltinAttribute {
-  name := `ix_modes_no_rc
-  descr := "Assert that a definition performs no reference-counting operations (Ixon.AllocAssert.noRc)."
-  add := fun decl _ kind => do
-    unless kind == AttributeKind.global do
-      throwError "@[no_rc] cannot be local or scoped"
-    addDefAssertsAttr { alloc := .noRc } decl
-}
-
-meta initialize registerBuiltinAttribute {
-  name := `ix_modes_no_alloc
-  descr := "Assert that a definition performs no heap allocation (Ixon.AllocAssert.noAlloc)."
-  add := fun decl _ kind => do
-    unless kind == AttributeKind.global do
-      throwError "@[no_alloc] cannot be local or scoped"
-    addDefAssertsAttr { alloc := .noAlloc } decl
-}
-
-meta initialize registerBuiltinAttribute {
-  name := `ix_modes_bounded_stack
-  descr := "Assert that a definition's call graph has bounded stack depth (Ixon.DefAsserts.boundedStack)."
-  add := fun decl _ kind => do
-    unless kind == AttributeKind.global do
-      throwError "@[bounded_stack] cannot be local or scoped"
-    addDefAssertsAttr { boundedStack := true } decl
-}
+/-! The native scoped `DefAsserts` attributes (`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`),
+their parsers and their scoped activation under `Ix.Modes` are declared in
+`IxCK.Source.AssertsAttr` (imported above), so that IxCC's libraries can carry them. -/
 
 end Ix.Compile.SourceElab
 
@@ -798,11 +760,6 @@ attribute [scoped command_parser 2000]
   Ix.Compile.SourceSyntax.declaration
   Ix.Compile.SourceSyntax.annotatedStructure
   Ix.Compile.SourceSyntax.annotatedInductive
-
-attribute [scoped attr_parser 2000]
-  Ix.Compile.SourceSyntax.ix_modes_no_rc
-  Ix.Compile.SourceSyntax.ix_modes_no_alloc
-  Ix.Compile.SourceSyntax.ix_modes_bounded_stack
 
 end Ix.Modes
 

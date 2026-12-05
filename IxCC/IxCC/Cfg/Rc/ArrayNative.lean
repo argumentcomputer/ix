@@ -3,6 +3,9 @@ import IxCC.Cfg.Rc.Scoped
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.Raw
 import IxCC.Cfg.Rc.ArrayUniq
+import IxCC.Cfg.Rc.DropUniq
+import IxCC.Rt.Rc.FreeLeaf
+import IxCC.Rt.Rc.Array.PushUniq
 import IxCC.Rt.Lower
 import IxCC.Rt.Switches
 import IxCC.Rt.Rc.Array.Wrappers
@@ -223,6 +226,10 @@ def runtimeParamWidths (l : Layout) (g : Lir.FunId) : List (Option Src.Width) :=
     | 7 => [none, some .w64, none, some .w64, some .w64]        -- copySlice(s, so, d, do, n)
     | 8 => [none]                                               -- ofList(xs)
     | _ => [none]                                               -- toList(a)
+  else if arrBase l + 122 ≤ g && g < arrBase l + 126 then
+    -- the count-free push wrappers (lane D, D3): push(a, v)
+    [none, some (match g - (arrBase l + 122) with
+      | 0 => .w8 | 1 => .w32 | 2 => .w64 | _ => .w16)]
   else ArrayUniq.uniqRuntimeParamWidths l g
 
 /-- Return raw-ness ABI of any runtime procedure `g ≥ l.sourceCount`. -/
@@ -252,9 +259,63 @@ def rawTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program) :
   retWidth := fun g =>
     if g < l.sourceCount then L.retWidth g else runtimeRetWidth l g
 
+/-- `FunId` of the static drop `Rt.Rc.Gen.freeLeaf` (`arrBase l + 117`, after the uniqueness
+wrappers; lane D). -/
+def freeLeafId (l : Layout) : Lir.FunId := arrBase l + 117
+
+/-- **Whether the release `dec x` of function `f` is a static drop** (lane D): the classification
+(`uniqSets.decs`, `Cfg.Rc.DropUniq.collectAll`) proves that every release of `x` in `f` releases a
+statically unique value, and `x` has the verified shape of a packed array, whose cell holds raw
+words and no reference. Such a release is lowered to `Rt.Rc.Gen.freeLeaf`, which reads no count. -/
+def staticDrop (L : Raw.ArrLayout) (uniqSets : ArrayUniq.ProgramUniqSets) (f x : Nat) : Bool :=
+  uniqSets.isUniqDec f x && ArrayUniq.isArrVar L f x && !(L.arrKind f x).isBoxed
+
+/-- `FunId` of `Ops.pushUniq` for packed width `pw` (`arrBase l + 118..121`; lane D, D3). -/
+def opsPushUniqId (l : Layout) (pw : X86.Width) : Lir.FunId := arrBase l + 118 + packedKindIndex pw
+
+/-- `FunId` of the count-free push wrapper `wrapPushUniqRawK` for packed width `pw`
+(`arrBase l + 122..125`; lane D, D3). -/
+def pushUniqWrapId (l : Layout) (pw : X86.Width) : Lir.FunId := arrBase l + 122 + packedKindIndex pw
+
+/-- The count-free push wrapper for element kind `k`: packed kinds only. -/
+def pushUniqId (l : Layout) : ElemKind → Option Lir.FunId
+  | .boxed => none
+  | .packed pw => some (pushUniqWrapId l pw)
+
+/-- **Whether `x := push arr v` in function `f` is a count-free push** (lane D, D3): the
+classification (`uniqSets.decs`, `Cfg.Rc.DropUniq.collectAll`) proves that every `push` onto the
+variable `arr` (and every release of it) happens while `arr` is statically unique, and the result
+has a packed element kind. Such a push is lowered to `wrapPushUniqRawK`, which reads no count. -/
+def staticPush (L : Raw.ArrLayout) (uniqSets : ArrayUniq.ProgramUniqSets) (f x : Nat)
+    (args : List Fir.Arg) : Bool :=
+  match args with
+  | .var arr :: _ => uniqSets.isUniqDec f arr && !(L.arrKind f x).isBoxed
+  | _ => false
+
+/-- A count-free push pushes onto a classified variable, at a packed kind. -/
+theorem staticPush_packed {L : Raw.ArrLayout} {uniqSets : ArrayUniq.ProgramUniqSets} {f x : Nat}
+    {args : List Fir.Arg} (h : staticPush L uniqSets f x args = true) :
+    ∃ arr rest pw, args = .var arr :: rest ∧ uniqSets.isUniqDec f arr = true ∧
+      arrOpKind L f x .push args = .packed pw := by
+  cases args with
+  | nil => simp [staticPush] at h
+  | cons a rest =>
+    cases a with
+    | var arr =>
+      have h1 : uniqSets.isUniqDec f arr = true := by
+        simp only [staticPush, Bool.and_eq_true] at h; exact h.1
+      have h2 : (L.arrKind f x).isBoxed = false := by
+        simp only [staticPush, Bool.and_eq_true] at h; simpa using h.2
+      cases hk : L.arrKind f x with
+      | boxed => rw [hk] at h2; simp [ElemKind.isBoxed] at h2
+      | packed pw => exact ⟨arr, rest, pw, rfl, h1, by simp [arrOpKind, hk]⟩
+    | _ => simp [staticPush] at h
+
 /-- Consume one `Cfg.Rc` instruction on the certified RC array route:
 * `inc1`/`dec` on proven raw scalar registers (`L.varWidth f x |>.isSome`) are elided directly to
   `.bind dummy (.fir (.arg (.lit (.nat 0))))` (zero calls, zero branches);
+* a `dec` that is a static drop (`staticDrop`) becomes a call of `freeLeafId l` (lane D);
+* a `push` that is count-free (`staticPush`) becomes a call of `pushUniqId l k` (lane D, D3);
 * remaining `inc1`/`dec` markers remain as reserved calls for `Rt.LowerRaw`;
 * reset/reuse markers are explicitly rejected;
 * non-fieldless constructor allocations rewrite to `l.allocWrapper index`;
@@ -264,9 +325,16 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
     Except String Instr := do
   if reserved P.base.size i then
     match decode P.base.size i with
-    | some (dummy, .inc x 1) | some (dummy, .dec x) =>
+    | some (dummy, .inc x 1) =>
       if (L.varWidth f x).isSome then
         return .bind dummy (.fir (.arg (.lit (.nat 0))))
+      else
+        return i
+    | some (dummy, .dec x) =>
+      if (L.varWidth f x).isSome then
+        return .bind dummy (.fir (.arg (.lit (.nat 0))))
+      else if staticDrop L uniqSets f x then
+        return .bind dummy (.fir (.call (freeLeafId l) [.var x]))
       else
         return i
     | _ => throw "certified RC array lowering accepts only well-formed inc1/dec markers"
@@ -299,6 +367,7 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
     let k := arrOpKind L f x op args
     let some callee :=
       if op == .set && uniqSets.isUniqSet f x then some (ArrayUniq.setUniqId l k)
+      else if op == .push && staticPush L uniqSets f x args then pushUniqId l k
       else arrStaticOpId l k op |
       throw s!"array primitive '{op.name}' is not supported on the certified RC array route"
     unless args.length == op.arity do
@@ -332,14 +401,29 @@ def procedures (l : Layout) : List Lir.Func :=
   [Rt.Rc.Procs.inc, Rt.Rc.Gen.decArr] ++
     l.ctors.map (fun c => Rt.Rc.Gen.alloc (Rt.Rc.CellLayout.ofFields c.arity c.tag))
 
+/-- The count-free push (lane D, D3): `Ops.pushUniq` for the four packed widths
+(`arrBase l + 118..121`, `opsPushUniqId`), then their wrappers (`+122..125`, `pushUniqWrapId`), in
+`packedKindIndex` order. -/
+def arrPushUniqProcs (l : Layout) : List Lir.Func :=
+  [ Ops.pushUniq (packedOpsFns l .w8) (.packed .w8),
+    Ops.pushUniq (packedOpsFns l .w32) (.packed .w32),
+    Ops.pushUniq (packedOpsFns l .w64) (.packed .w64),
+    Ops.pushUniq (packedOpsFns l .w16) (.packed .w16),
+    wrapPushUniqRawK ((staticFns l).forKind (.packed .w8)) (.packed .w8) (opsPushUniqId l .w8),
+    wrapPushUniqRawK ((staticFns l).forKind (.packed .w32)) (.packed .w32) (opsPushUniqId l .w32),
+    wrapPushUniqRawK ((staticFns l).forKind (.packed .w64)) (.packed .w64) (opsPushUniqId l .w64),
+    wrapPushUniqRawK ((staticFns l).forKind (.packed .w16)) (.packed .w16) (opsPushUniqId l .w16) ]
+
 /-- Static-kind array runtime procedures:
 15 boxed `Ops` (`+0..14`) + 12 boxed wrappers (`+15..26`) + 40 packed `Ops` (`+27..66`) +
-40 static packed raw-ABI wrappers (`+67..106`) + 10 Pillar 3 static uniqueness wrappers (`+107..116`). -/
+40 static packed raw-ABI wrappers (`+67..106`) + 10 Pillar 3 static uniqueness wrappers (`+107..116`)
++ the static drop `Rt.Rc.Gen.freeLeaf` (`+117`, `freeLeafId`)
++ the count-free push: 4 `Ops.pushUniq` (`+118..121`) and 4 `wrapPushUniqRawK` (`+122..125`). -/
 def arrayProcs (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
   arrBaseProcs (opsFns l) (arrBase l + 13) ll ++
   arrWrapperFuncs (wrapperFns l) ll ++
   arrPackedProcs (staticFns l) ll ++
-  ArrayUniq.arrUniqProcs l.decProc (staticFns l)
+  (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf] ++ arrPushUniqProcs l)
 
 /-- Unsplit lowered `Lir.Program` for the certified RC array route. -/
 def rawProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) (ll : ListLayout := {}) :
@@ -394,7 +478,7 @@ def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.
   let arrL := verifiedArrLayout F
   unless Raw.arrLayoutOk F arrL do
     throw "verified array layout check declined"
-  let uniqSets := ArrayUniq.collectProgram F bodies borrows uniqs
+  let uniqSets := DropUniq.collectAll F bodies borrows uniqs
   let pairs ← consumeAll P arrL uniqSets
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>

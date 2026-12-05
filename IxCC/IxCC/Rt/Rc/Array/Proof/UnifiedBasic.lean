@@ -33,6 +33,8 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
 open Lir
 open IxCC.Own (RVal Heap Body OMode Cell)
 open IxCC.Own.Rc (Balance refsIn dynCount setCell dropAll releaseOne CanDup HeapOk BodyOk
@@ -131,7 +133,7 @@ theorem listRel_arrElemRel_packed_nonloc {addresses : AddressMap} {pw : X86.Widt
     · exact ih v hm'
 
 theorem listRel_arrElemRel_packed_incList {addresses : AddressMap} {pw : X86.Width}
-    {vs : List RVal} {xs : List Word} {heap : Heap}
+    {vs : List RVal} {xs : List Word} {heap : Heap nc}
     (h : ListRel (arrElemRel addresses (.packed pw)) vs xs) :
     Own.Plain.incList heap vs = some heap := by
   induction h with
@@ -243,7 +245,7 @@ theorem retag_size_eval (addresses : AddressMap) {n : Nat} (hn : n ≤ ElemKind.
 def setSlot (slots : List Slot) (idx : Nat) (slot : Slot) (kind : SlotKind) : List Slot :=
   slots.set idx { slot with kind }
 
-theorem setSlot_mem_cases {heap : Heap} {addresses : AddressMap} {mem : Memory}
+theorem setSlot_mem_cases {heap : Heap nc} {addresses : AddressMap} {mem : Memory}
     {external : Nat → Nat} {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -286,7 +288,7 @@ theorem setSlot_mem_other {slots : List Slot} {idx : Nat} {slot : Slot} {kind : 
 /-! ## Section 2: `CountWords` disjointness over `UnifiedAllocatorReady` -/
 
 theorem UnifiedAllocatorReady.val_word_ptr_fit
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
     {v : RVal} {w : Word} (hw : valueWord addresses v = some w) (hdup : CanDup heap v)
@@ -331,7 +333,7 @@ theorem listRel_get {α β : Type} {R : α → β → Prop} {xs : List α} {ys :
     | succ k => exact ih k (by simp at hx; omega) (by simp at hy; omega)
 
 theorem UnifiedAllocatorReady.listRel_hptr
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
     {vs : List RVal} {ws : List Word}
@@ -349,7 +351,7 @@ theorem UnifiedAllocatorReady.listRel_hptr
   omega
 
 theorem UnifiedAllocatorReady.listRel_countWords_apart
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
     {vs : List RVal} {ws : List Word}
@@ -415,7 +417,7 @@ matching `Own.Rc.inc H v 1`), or halts with `.resource .heap` when the cell's re
 saturated at `maxCount`. -/
 theorem UnifiedAllocatorReady.inc_or_fails {P : Program} {fn : FunId}
     (hfn : P.funcs[fn]? = some Procs.inc)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
     {v : RVal} {w : Word} (hw : valueWord addresses v = some w) (hdup : CanDup heap v) :
@@ -718,7 +720,7 @@ element so `Ops.incs` halts with `.resource .heap`. -/
 theorem UnifiedAllocatorReady.incList_or_fails {P : Program} {t : Fns}
     (hincs : P.funcs[t.incs]? = some (incs t)) (hinc : P.funcs[t.inc]? = some Procs.inc) :
     ∀ (vs : List RVal) (ys : List Word)
-      {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+      {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
       {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word},
       UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists →
       ListRel (fun v w => valueWord addresses v = some w) vs ys →
@@ -848,7 +850,7 @@ theorem incs_reaches_fail {P : Program} {t : Fns}
 /-- General bridge installing a newly allocated cell (constructor OR boxed array) into
 `UnifiedAllocatorReady` after an `AllocStep` (free-list pop or bump advance). -/
 theorem UnifiedAllocatorReady.install_fresh_cell
-    {heap : Heap} {addresses : AddressMap} {mem mem' : Memory}
+    {heap : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
@@ -1144,7 +1146,7 @@ theorem UnifiedAllocatorReady.install_fresh_cell
 /-- Specialized version of `install_fresh_cell` for a non-empty array cell of any supported
 element kind (`ElemKind.boxed`, `.packed .w8`, or `.packed .w32`). -/
 theorem UnifiedAllocatorReady.install_fresh_arr
-    {heap : Heap} {addresses : AddressMap} {mem mem' : Memory}
+    {heap : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
@@ -1175,7 +1177,7 @@ theorem UnifiedAllocatorReady.install_fresh_arr
 promotion), where an existing shared array `la` (`refs > 1`) also decrements its count word
 (`refs ↦ refs - 1`) in the same operation. -/
 theorem UnifiedAllocatorReady.install_fresh_arr_dec
-    {heap : Heap} {addresses : AddressMap} {mem mem' : Memory}
+    {heap : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
@@ -1488,7 +1490,7 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
 /-- In-place replacement of a unique array cell `l` (`reuseCell H l (arrBody vs')`) at the exact
 same physical slot `slot.address` (for unique `set`, unique `push` with room, and unique `pop`). -/
 theorem UnifiedAllocatorReady.replace_unique_arr
-    {heap heap₁ : Heap} {addresses : AddressMap} {mem mem' : Memory}
+    {heap heap₁ : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
@@ -1697,7 +1699,7 @@ theorem UnifiedAllocatorReady.replace_unique_arr
 /-- Unique growing `push` (`push_grow_step`): installs the new larger cell `b` at `heap.size`
 via `AllocStep` AND recycles the old unique array slot `slotA` onto `pushFree lists' slotA.cls slotA.address`. -/
 theorem UnifiedAllocatorReady.grow_unique_arr
-    {heap heap₁ : Heap} {addresses : AddressMap} {mem mem' : Memory}
+    {heap heap₁ : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)

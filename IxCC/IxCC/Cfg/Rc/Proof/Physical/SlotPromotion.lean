@@ -2,6 +2,8 @@ import IxCC.Cfg.Rc.Proof.Physical.HeapAppend
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Lir
 open IxCC.Rt.Rc.Procs
@@ -28,7 +30,7 @@ theorem publishSlots_get {fresh : Nat} {address : Word} {slots : List Slot} {i :
     simp only [previous, Option.map_some, Option.some.injEq] at lookup
     exact ⟨before, rfl, lookup.symm⟩
 
-theorem partition_address_unique {heap : Own.Heap} {addresses : AddressMap}
+theorem partition_address_unique {heap : Own.Heap nc} {addresses : AddressMap}
     {base bump limit : Word} {slots : List Slot}
     (partition : Gen.ArenaPartition maxClass heap addresses base bump limit slots)
     {first second : Slot} (hm : first ∈ slots) (hn : second ∈ slots)
@@ -46,7 +48,7 @@ theorem partition_address_unique {heap : Own.Heap} {addresses : AddressMap}
 
 /-- A reserved slot becomes the new abstract cell without changing any byte
 interval, coverage fact, or old live placement. -/
-theorem partition_publish {heap : Own.Heap} {addresses : AddressMap} {base bump limit : Word}
+theorem partition_publish {heap : Own.Heap nc} {addresses : AddressMap} {base bump limit : Word}
     {slots : List Slot} (partition : Gen.ArenaPartition maxClass heap addresses base bump limit slots)
     {chosen : Slot} (member : chosen ∈ slots) (reserved : chosen.kind = .reserved)
     (body : Own.Body) (sizeClass : chosen.cls = Gen.classOf body.ctor) :

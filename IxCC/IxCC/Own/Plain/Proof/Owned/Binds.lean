@@ -11,11 +11,13 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg Rhs)
 
-structure OwnedPre (functions : Signatures) (H : Heap) (external : Nat → Nat)
+structure OwnedPre (functions : Signatures) (H : Heap nc) (external : Nat → Nat)
     (live : List Var) (Γ : Ctx) (ρf : Fir.Env) (ρo : Own.Env) (owned : List RVal)
     (lex : Joins) (Δ : JCtx) (Jf : List Fir.JEntry) (Jo : List JEntry)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
@@ -53,11 +55,11 @@ structure OwnedPre (functions : Signatures) (H : Heap) (external : Nat → Nat)
   privNoEdge : ∀ l, priv l → edgeCount H l = 0
   privNoVar : ∀ l, priv l → ∀ x, Γ.avail x = true → ρo.get? x ≠ some (.loc l)
   privNoSlot : ∀ l, priv l → ∀ s, Γ.rset.contains s = true → slots.get? s ≠ some (.loc l)
-  stack : OwnedStack borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γ.pbrw ρf ρo live lex Jf Jo
+  stack : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γ.pbrw ρf ρo live lex Jf Jo
   scope : StackScope functions live lex Jf
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
@@ -198,7 +200,7 @@ theorem OwnedPre.release (pre : OwnedPre functions H external live Γ ρf ρo ow
 /-- Transport across a non-releasing heap step (`inc`, `alloc`, `reuse` of a shell). -/
 theorem OwnedPre.transport (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
     borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
-    {H' : Heap}
+    {H' : Heap nc}
     (hden : ∀ v w, Proof.Den H v w → Proof.Den H' v w)
     (hbrw : ∀ v, BorrowVal H v → BorrowVal H' v)
     (hreach : ReachablePreserved H H' external)
@@ -252,7 +254,7 @@ theorem OwnedPre.transport (pre : OwnedPre functions H external live Γ ρf ρo 
 /-- After a releasing step (`dec`, `dropSlot`, non-tail `call`). -/
 theorem OwnedPre.call (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
     borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
-    (hnb : ∀ y, Γ.borrowed y = false) {H' : Heap}
+    (hnb : ∀ y, Γ.borrowed y = false) {H' : Heap nc}
     (hr : ReachablePreserved H H' (holdRoots external (owned ++ slotVals)))
     (hpriv : PrivPreserved H H' pre.localPriv) :
     OwnedPre functions H' external live Γ ρf ρo owned lex Δ Jf Jo
@@ -358,7 +360,7 @@ theorem OwnedPre.not_tok (pre : OwnedPre functions H external live Γ ρf ρo ow
 /-- The state after a fresh binding, from what the step establishes for each variable. -/
 theorem OwnedPre.extend (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ Jf Jo
     borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
-    {x : Var} (hx : x ∉ live) {Γ' : Ctx} {H' : Heap} {v : RVal} {w : Fir.Val}
+    {x : Var} (hx : x ∉ live) {Γ' : Ctx} {H' : Heap nc} {v : RVal} {w : Fir.Val}
     {owned' : List RVal}
     (hden : ∀ y, y ≠ x → Γ'.avail y = true →
       ∃ v w, ρo.get? y = some v ∧ ρf.get? y = some w ∧ Proof.Den H' v w)

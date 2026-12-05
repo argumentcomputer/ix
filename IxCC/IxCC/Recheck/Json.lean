@@ -163,9 +163,10 @@ def primOp? (s : String) : Dec Src.PrimOp :=
   | some op => pure op
   | none => throw s!"bad primitive {s}"
 
-/-- A word operation by its Lean name (`UInt64.add`, `UInt8.toUInt32`). -/
+/-- A word operation by its Lean name (`UInt64.add`, `UInt8.toUInt32`, and at width 64 a limb
+component, `IxCC.BigNat.mulWide64.hi`). -/
 def wordOp? (s : String) : Dec (Src.Width × Src.WordOp) :=
-  let all := Src.Width.all.flatMap fun w => (Src.WordOp.ofWidth w).map (w, ·)
+  let all := Src.Width.all.flatMap fun w => (Src.WordOp.allOfWidth w).map (w, ·)
   match all.find? (fun (w, op) => op.leanName w == s) with
   | some wop => pure wop
   | none => throw s!"bad word operation {s}"

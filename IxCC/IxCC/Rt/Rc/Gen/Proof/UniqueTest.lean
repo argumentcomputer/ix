@@ -10,6 +10,8 @@ holds a token for is a live dynamic cell (by `Balance`), whose count word is rea
 reference) gives `1`, anything else `0`. Every edge of `isUnique` is forward, so no clock is
 spent. -/
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Own IxCC.Own.Rc
@@ -92,7 +94,7 @@ theorem unique_cell {addresses : AddressMap} {mem : X86.Memory} {address : Word}
 for any token the caller holds (a location is held when its external count is positive), it
 answers `uniqueOf` and writes nothing. -/
 theorem ReleaseInvariant.isUnique_answer
-    {cmax heap addresses mem external context base bump limit slots lists}
+    {cmax} {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external none [] context base bump limit slots lists)
     {value : RVal} {word : Word} (hw : valueWord addresses value = some word)
     (held : ∀ l, value = .loc l → 0 < external l) (clock : Nat) :
@@ -128,7 +130,7 @@ theorem ReleaseInvariant.isUnique_answer
 
 /-- The uniqueness test answers the abstract test and writes nothing, for any token the caller
 holds, from a ready allocator (the plan's `isUnique_spec`). -/
-theorem isUnique_spec {cmax heap addresses mem external context base bump limit slots lists}
+theorem isUnique_spec {cmax} {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {value : RVal} {word : Word} (hw : valueWord addresses value = some word)
     (held : ∀ l, value = .loc l → 0 < external l) (clock : Nat) :

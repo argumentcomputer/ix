@@ -86,6 +86,14 @@ def conUses (con : Nat → Con) (xs : List ρ) : List (Operand ρ) :=
 def conDefs (con : Nat → Con) (xs : List ρ) : List (Operand ρ) :=
   xs.zipIdx.map fun (x, i) => defAt (con i) x
 
+/-- An operand that may sit in a register or a stack cell, made to sit in a
+register: a chain's operands are registers (its rows run back to back, so a
+spilled operand is reloaded before the chain by an ordinary move). -/
+def regOnly (o : Operand ρ) : Operand ρ :=
+  match o.con with
+  | .any => { o with con := .reg }
+  | _ => o
+
 /-- Operands of an instruction; `[]` if its row does not bind (which
 `WellFormed` rejects). -/
 def Inst.operands : Inst ρ → List (Operand ρ)
@@ -94,6 +102,8 @@ def Inst.operands : Inst ρ → List (Operand ρ)
       match bindRow p [] pargs, bindRow c defs cargs with
       | some pb, some cb => boundOperands (pb ++ cb) (zeroFirst := true)
       | _, _ => []
+  | .chain parts =>
+      ((bindParts parts).map fun bss => (boundOperands (bss.flatMap Prod.snd) (zeroFirst := true)).map regOnly).getD []
   | .move dst src => [useAt .any src, defAt .any dst]
   | .zero x => [defAt .reg x]
   | .call _ args rets => conUses Lir.Conv.argCon args ++ conDefs Lir.Conv.resultCon rets
@@ -150,6 +160,27 @@ def substituteArgs : List (XArg ρ) → List σ → Option (List (XArg σ) × Li
       let (as, ls) ← substituteArgs as ls
       pure (a :: as, ls)
 
+/-- Substitute the arguments of each part of a chain in order: the parts' new
+arguments and the operands left. -/
+def substituteParts : List (X86.Op × List ρ × List (XArg ρ)) → List σ → Option (List (List (XArg σ)) × List σ)
+  | [], ls => some ([], ls)
+  | part :: parts, ls => do
+      let (args, ls) ← substituteArgs part.2.2 ls
+      let (argss, ls) ← substituteParts parts ls
+      pure (args :: argss, ls)
+
+/-- Give each part of a chain its new arguments and its definitions from `ls`,
+in order; all of `ls` must be used. -/
+def partsWithDefs : List (X86.Op × List ρ × List (XArg ρ)) → List (List (XArg σ)) → List σ →
+    Option (List (X86.Op × List σ × List (XArg σ)))
+  | [], [], [] => some []
+  | part :: parts, args :: argss, ls =>
+      if part.2.1.length ≤ ls.length then
+        (fun rest => (part.1, ls.take part.2.1.length, args) :: rest) <$> partsWithDefs parts argss
+          (ls.drop part.2.1.length)
+      else none
+  | _, _, _ => none
+
 def Inst.substitute (ls : List σ) : Inst ρ → Option (Inst σ)
   | .op o defs args => do
       let (args, rest) ← substituteArgs args ls
@@ -160,6 +191,9 @@ def Inst.substitute (ls : List σ) : Inst ρ → Option (Inst σ)
       let (cargs, rest) ← substituteArgs cargs rest
       guard (rest.length == defs.length)
       pure (.fused p pargs c rest cargs)
+  | .chain parts => do
+      let (argss, rest) ← substituteParts parts ls
+      .chain <$> partsWithDefs parts argss rest
   | .move .. =>
       match ls with
       | [src, dst] => some (.move dst src)

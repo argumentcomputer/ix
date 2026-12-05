@@ -2,11 +2,13 @@ import IxCC.Rt.Rc.Proof.PendingBalance
 import IxCC.Rt.Rc.Proof.ObjectFrame
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
 
-theorem free_live_old {heap : Heap} {location refs body}
+theorem free_live_old {heap : Heap nc} {location refs body}
     (hc : heap.cell? location = some (.live refs .dyn body))
     {loc r mode b} (hnew : (setCell heap location .dead).cell? loc = some (.live r mode b)) :
     location ≠ loc ∧ heap.cell? loc = some (.live r mode b) := by
@@ -20,7 +22,7 @@ theorem free_live_old {heap : Heap} {location refs body}
 /-- Unique detachment removes the abstract parent and overwrites only its
 own scan/link bytes. Absence of incoming edges (derived from Balance at the
 call site) guarantees surviving source fields do not become dangling. -/
-theorem HeapLive.detach {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem HeapLive.detach {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     (h : HeapLive heap addresses mem) {location body address}
     (hc : heap.cell? location = some (.live 1 .dyn body))
     (ha : addresses location = some address) (hedges : edgeCount heap location = 0)

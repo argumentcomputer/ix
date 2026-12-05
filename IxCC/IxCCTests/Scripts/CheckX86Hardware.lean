@@ -486,6 +486,11 @@ def cases : Array Case := Id.run do
         |>.set! (registerIndex .rax) a
         |>.set! (registerIndex .rbx) b
       out := out.push (sequenceCase label n [(cmp64MR, [.reg .rcx, .reg .rdx]), (consumer, cargs)] regs)
+      -- The same rows as a flag chain ending in `setb` (`Instr.chain`, the
+      -- per-limb carry chain): the carry out of the `adc`/`sbb` row.
+      n := n + 1
+      out := out.push (sequenceCase (label ++ "-setb") n
+        [(cmp64MR, [.reg .rcx, .reg .rdx]), (consumer, cargs), (Op.setccM .unsignedLt, [.reg .rsi])] regs)
   -- Branches: every condition after `cmp`/`test` rows, including memory
   -- operands (the prologue's `cmp r, [m]`), and `jb`/`je` after `add`/`sub`
   -- (rule 4's carry and borrow).

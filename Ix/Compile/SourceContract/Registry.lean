@@ -27,22 +27,9 @@ initialize sourceContractExtension :
     addEntryFn := addContract
     addImportedFn := Lean.mkStateFromImportedEntries addContract {} }
 
-structure DefAssertsEntry where
-  source : Lean.ConstantInfo
-  asserts : Ixon.DefAsserts
-  deriving Repr, Inhabited
-
-abbrev DefAssertsRegistry := Std.HashMap Lean.Name (Array DefAssertsEntry)
-
-private def addDefAsserts (state : DefAssertsRegistry) (entry : DefAssertsEntry) :
-    DefAssertsRegistry :=
-  state.insert entry.source.name ((state[entry.source.name]?.getD #[]).push entry)
-
-initialize sourceDefAssertsExtension :
-    Lean.SimplePersistentEnvExtension DefAssertsEntry DefAssertsRegistry ←
-  Lean.registerSimplePersistentEnvExtension {
-    addEntryFn := addDefAsserts
-    addImportedFn := Lean.mkStateFromImportedEntries addDefAsserts {} }
+/-! `DefAssertsEntry`, `DefAssertsRegistry` and `sourceDefAssertsExtension` (the registry of
+`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]`) are declared in `IxCK.Source.Asserts`, with these
+names, so that IxCC's libraries can carry the assertions too. -/
 
 abbrev MeasureRegistry := Std.HashMap Lean.Name (Array MeasureHint)
 
@@ -58,27 +45,14 @@ initialize sourceMeasureExtension :
 /-- Combine two `DefAsserts` records on one declaration, rejecting duplicate or
 conflicting allocation / stack assertions. -/
 def mergeDefAsserts (name : Lean.Name) (a b : Ixon.DefAsserts) :
-    Except SourceContractError Ixon.DefAsserts := do
-  let alloc ←
-    if a.alloc == .unrestricted then pure b.alloc
-    else if b.alloc == .unrestricted then pure a.alloc
-    else if a.alloc == b.alloc then
-      throw (.conflictingDefAsserts name s!"duplicate allocation assertion ({repr a.alloc})")
-    else
-      throw (.conflictingDefAsserts name
-        "conflicting allocation assertions: @[no_alloc] and @[no_rc] cannot both be specified")
-  if a.boundedStack && b.boundedStack then
-    throw (.conflictingDefAsserts name "duplicate @[bounded_stack] assertion")
-  return { alloc, boundedStack := a.boundedStack || b.boundedStack }
+    Except SourceContractError Ixon.DefAsserts :=
+  (combineDefAsserts name a b).mapError SourceContractError.ofDefAssertsRefusal
 
 private def mergeDefAssertsEntries (actual : Lean.ConstantInfo) (entries : Array DefAssertsEntry) :
     Except SourceContractError Ixon.DefAsserts := do
-  let mut acc : Ixon.DefAsserts := {}
   for entry in entries do
     if entry.source != actual then throw (.staleSource entry.source.name)
-    acc ← mergeDefAsserts actual.name acc entry.asserts
-  validateDefAsserts actual acc
-  return acc
+  (combineDefAssertsEntries actual entries).mapError SourceContractError.ofDefAssertsRefusal
 
 private def mergeContracts (actual : Lean.ConstantInfo) (patches : Array SourceContract) :
     Except SourceContractError SourceContract := do
@@ -110,16 +84,11 @@ duplicate or conflicting assertions and invalid targets (`theorem`, `partial`,
 def registerDefAsserts (env : Lean.Environment) (entry : DefAssertsEntry) :
     Except SourceContractError Lean.Environment := do
   let name := entry.source.name
-  let lookupEnv := env.setExporting false
-  let some actual := lookupEnv.find? name | throw (.missingDeclaration name)
+  let some actual := (env.setExporting false).find? name | throw (.missingDeclaration name)
   if entry.source != actual then throw (.staleSource name)
-  if (lookupEnv.find? (name ++ `_unsafe_rec)).isSome then
-    throw (.invalidDefAsserts name
-      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial or unsafe definitions")
-  validateDefAsserts actual entry.asserts
-  let previous := (sourceDefAssertsExtension.getState env)[name]?.getD #[]
-  let _ ← mergeDefAssertsEntries actual (previous.push entry)
-  return sourceDefAssertsExtension.addEntry env entry
+  for previous in (sourceDefAssertsExtension.getState env)[name]?.getD #[] do
+    if previous.source != actual then throw (.staleSource previous.source.name)
+  (addDefAssertsEntry env entry).mapError SourceContractError.ofDefAssertsRefusal
 
 def registerMeasureHint (env : Lean.Environment) (hint : MeasureHint) :
     Except SourceContractError Lean.Environment := do

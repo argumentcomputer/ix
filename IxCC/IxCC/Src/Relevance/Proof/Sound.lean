@@ -1804,7 +1804,36 @@ private theorem wordValue_relRefines (hPQ : Program.RelRefines p q) {w : Width} 
                 · simp only [haw1', haw2', ← hwr]; exact .inl hw
                 · simp [haw1', haw2']
               · simp [haw1']
-      | cons _ _ => simp [Program.wordValue] at hw
+      | @cons v3 v3' _ _ h3 hrest3 =>
+        cases hrest3 with
+        | nil =>
+          simp only [Program.wordValue] at hw ⊢
+          by_cases har : (op.arity != 3) = true
+          · simp only [ite_pos_rel har] at hw; cases hw
+          · simp only [ite_neg_rel har] at hw ⊢
+            cases haw1 : p.asWord? w v1 with
+            | none => simp [haw1] at hw
+            | some x =>
+              simp only [haw1] at hw
+              cases haw2 : p.asWord? w v2 with
+              | none => simp [haw2] at hw
+              | some y =>
+                simp only [haw2] at hw
+                cases haw3 : p.asWord? w v3 with
+                | none => simp [haw3] at hw
+                | some z =>
+                  simp only [haw3] at hw
+                  rcases asWord?_relRefines hPQ h1 haw1 with haw1' | haw1'
+                  · rcases asWord?_relRefines hPQ h2 haw2 with haw2' | haw2'
+                    · rcases asWord?_relRefines hPQ h3 haw3 with haw3' | haw3'
+                      · simp only [haw1', haw2', haw3']
+                        cases hev : op.eval3 w x y z with
+                        | none => simp [hev] at hw
+                        | some r => simp only [hev, ← hwr] at hw ⊢; exact .inl hw
+                      · simp [haw1', haw2', haw3']
+                    · simp [haw1', haw2']
+                  · simp [haw1']
+        | cons _ _ => simp [Program.wordValue] at hw
 
 private theorem arrayForceSlots_relRefines {op : ArrayOp} {args args' : List Slot}
     {sα : Slot} {toForce : List Slot} (hargs : SlotsIrrSim p q args args')

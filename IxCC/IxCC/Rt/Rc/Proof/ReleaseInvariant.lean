@@ -6,6 +6,8 @@ import IxCC.Rt.Rc.Proof.PendingBalance
 bytes, permissions, slot coverage, linked free lists, and pending tokens.
 No field assumes a machine simulation or successful release. -/
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
@@ -24,7 +26,7 @@ def cursorHead (frames : List CursorFrame) : Word :=
 def cursorTokens (frames : List CursorFrame) : List RVal :=
   flattenPending (frames.map CursorFrame.suffix)
 
-def CursorChain (addresses : AddressMap) (heap : Heap) (mem : X86.Memory) :
+def CursorChain (addresses : AddressMap) (heap : Heap nc) (mem : X86.Memory) :
     List CursorFrame → Prop
   | [] => True
   | frame :: tail =>
@@ -34,7 +36,7 @@ def CursorChain (addresses : AddressMap) (heap : Heap) (mem : X86.Memory) :
     frame.address.toNat + cellBytes frame.original.fields.length < 2^63 ∧
     CursorChain addresses heap mem tail
 
-structure ReleaseInvariant (heap : Heap) (addresses : AddressMap) (mem : X86.Memory)
+structure ReleaseInvariant (heap : Heap nc) (addresses : AddressMap) (mem : X86.Memory)
     (external : Nat → Nat) (current : Option RVal) (frames : List CursorFrame)
     (context base bump limit : Word) (slots : List Slot) (freeLists : Nat → List Word) : Prop where
   balance : Balance heap external (current.toList ++ cursorTokens frames)
@@ -79,7 +81,7 @@ structure ReleaseInvariant (heap : Heap) (addresses : AddressMap) (mem : X86.Mem
 from numeric balance, including duplicate tokens, rather than a caller's
 promise that all traversal loads are safe. Physical placement follows from
 the independent HeapLive component. -/
-theorem balance_pending_live {heap : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem balance_pending_live {heap : Heap nc} {external : Nat → Nat} {pending : List RVal}
     (hb : Balance heap external pending) {location : Nat} (hm : RVal.loc location ∈ pending) :
     ∃ refs body, heap.cell? location = some (.live refs .dyn body) ∧ 0 < refs := by
   have hp := refsIn_pos hm

@@ -611,29 +611,106 @@ private def optHasApp : Option Exp → Bool
 
 end
 
+/-! ### Non-recursive callees given a known closure
+
+A function value passed to a callee that never calls itself is not covered by
+`fixedMask` (which is `[]` there); when that callee is too large to inline, the
+value survives to P8 as a closure cell. These decisions ask for such a callee
+to be specialised on the arguments that are known closures. `fixedIn` accepts
+every mask of a callee with no call of itself, and `run` is correct for every
+decision list, so nothing here is trusted. -/
+
+/-- Whether a binding's value is a closure the caller knows (as
+`Inline.bindIsClosure`): a local function, a function global's value, a copy
+of a variable holding one, or an application of one. -/
+private def bindKnownFn (P : Program) (env : List Bool) : Bind → Bool
+  | .fn .. => true
+  | .glob h => (P.arity? h).any (· > 0)
+  | .atom (.var i) => env.getD i false
+  | .app (.var i) _ => env.getD i false
+  | _ => false
+
+mutual
+
+/-- For each `call` in `e` of a callee in `cands` that passes a known closure
+(`bindKnownFn`; `env` says it per variable in scope, innermost first), the
+callee and the mask of the arguments that are one. Join, `case` and local
+function parameters hold no known closure. -/
+private def fnArgSites (P : Program) (cands : Src.NatSet) (env : List Bool) :
+    Exp → List (GlobalId × List Bool)
+  | .bind _ b e => bindFnArgSites P cands env b ++ fnArgSites P cands (bindKnownFn P env b :: env) e
+  | .join n _ b e => fnArgSites P cands (List.replicate n false ++ env) b ++ fnArgSites P cands env e
+  | .case _ alts d => altsFnArgSites P cands env alts ++ optFnArgSites P cands env d
+  | .tick e => fnArgSites P cands env e
+  | .jump .. | .ret _ | .trap => []
+
+private def bindFnArgSites (P : Program) (cands : Src.NatSet) (env : List Bool) :
+    Bind → List (GlobalId × List Bool)
+  | .call g as =>
+    let m := as.map fun | .var i => env.getD i false | _ => false
+    if cands.contains g && m.any id then [(g, m)] else []
+  | .fn ps b => fnArgSites P cands (List.replicate ps.length false ++ env) b
+  | _ => []
+
+private def altsFnArgSites (P : Program) (cands : Src.NatSet) (env : List Bool) :
+    List Alt → List (GlobalId × List Bool)
+  | [] => []
+  | .mk _ n b :: as =>
+    fnArgSites P cands (List.replicate n false ++ env) b ++ altsFnArgSites P cands env as
+
+private def optFnArgSites (P : Program) (cands : Src.NatSet) (env : List Bool) :
+    Option Exp → List (GlobalId × List Bool)
+  | none => []
+  | some e => fnArgSites P cands env e
+
+end
+
+/-- Two masks of one callee's sites joined (a parameter is masked if it is at any site). -/
+private def orMask : List Bool → List Bool → List Bool
+  | [], m => m
+  | m, [] => m
+  | a :: as, b :: bs => (a || b) :: orMask as bs
+
+/-- The closure decisions: in every caller, each non-recursive callee (`nonRec`)
+it passes a known closure to, first call first, masked on the arguments that
+are known closures at any of its call sites. -/
+private def closureDecisions (P : Program) (nonRec : Src.NatSet) : List Decision :=
+  P.globalList.flatMap fun (f, gd) =>
+    let sites := (fnArgSites P nonRec (List.replicate gd.ps.length false) gd.body).filter (·.1 != f)
+    let callees := (sites.foldl (init := (Src.NatSet.ofList [], ([] : List GlobalId)))
+      fun (seen, acc) (g, _) => if seen.contains g then (seen, acc) else (seen.insert g, g :: acc)).2.reverse
+    callees.map fun g =>
+      { caller := f, callee := g
+        mask := sites.foldl (init := []) fun acc (g', m) => if g' == g then orMask acc m else acc }
+
 /-- Lean's `@[specialize]` default for fixed instance and higher-order
 arguments: in every caller, specialise each self-recursive callee on the
 parameters it passes unchanged to itself (sites whose masked arguments are
-all unknown are left alone by the pass). Each caller's callees are taken
+all unknown are left alone by the pass), and each non-recursive callee on the
+arguments that are known closures (`closureDecisions`: otherwise a callee too
+large to inline keeps them as closure cells after P8). Each caller's callees are taken
 once each, in first-call order, and their masks looked up in a map. Higher-order
 callees (whose bodies contain an unknown `.app`, such as `forIn'.loop` or
-`List.map`) are ordered ahead of first-order callees so budget capping never
-starves closure-eliminating specializations. The first `maxSpecs` decisions are
+`List.map`) and the closure decisions are ordered ahead of first-order callees so
+budget capping never starves closure-eliminating specializations. The first `maxSpecs` decisions are
 kept (at most `maxCertDecisions`), of callees of at most `maxCertMask` parameters. -/
 def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
   let masks : Src.NatMap (List Bool) := Src.NatMap.ofList (P.globalList.map fun (g, gd) => (g, fixedMask g gd))
   let hoCallees : Src.NatSet :=
     P.globalList.foldl (init := .leaf) fun s (g, gd) =>
       if expHasApp gd.body then s.insert g else s
-  let ds := P.globalList.flatMap fun (f, gd) =>
+  let ds : List Decision := P.globalList.flatMap fun (f, gd) =>
     let callees := (gd.body.sites.foldl (init := (Src.NatSet.ofList [], ([] : List GlobalId)))
       fun (seen, acc) g => if seen.contains g then (seen, acc) else (seen.insert g, g :: acc)).2.reverse
     callees.filterMap fun g =>
       match masks.get? g with
       | some mask => if g != f && mask.any id then some { caller := f, callee := g, mask } else none
       | none => none
-  let eligible0 := ds.filter (·.mask.length ≤ maxCertMask)
-  let (hoDs, foDs) := eligible0.partition fun d => hoCallees.contains d.callee
+  let nonRec : Src.NatSet :=
+    P.globalList.foldl (init := .leaf) fun s (g, gd) =>
+      if !gd.ps.isEmpty && !gd.body.sites.contains g then s.insert g else s
+  let eligible0 := (ds ++ closureDecisions P nonRec).filter (·.mask.length ≤ maxCertMask)
+  let (hoDs, foDs) := eligible0.partition fun d => hoCallees.contains d.callee || nonRec.contains d.callee
   let eligible := hoDs ++ foDs
   let cap := min B.maxSpecs maxCertDecisions
   let chosen :=
