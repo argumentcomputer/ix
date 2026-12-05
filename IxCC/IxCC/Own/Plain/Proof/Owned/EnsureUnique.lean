@@ -26,16 +26,15 @@ private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap} {src l rc : 
         let (r, H₂) := H₁.alloc .rc b
         Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
       | none => .stuck := by
-  simp only [evalEnsureUnique, hget, hcl]
   cases rc with
-  | zero => rfl
+  | zero => simp only [evalEnsureUnique, hget, hcl]; cases incList H b.fields <;> rfl
   | succ rc' =>
     cases rc' with
     | zero =>
       cases m with
       | dyn => exact absurd ⟨rfl, rfl⟩ hnu
-      | static => rfl
-    | succ _ => rfl
+      | static => simp only [evalEnsureUnique, hget, hcl]; cases incList H b.fields <;> rfl
+    | succ _ => simp only [evalEnsureUnique, hget, hcl]; cases incList H b.fields <;> rfl
 
 /-! ## Ownership simulation step (`ensureUnique_step`) -/
 

@@ -346,7 +346,7 @@ theorem evalCall_normalizeProgramContracts (F : Fir.Program) (bodies : Src.NatMa
     (fun j _ => eval_normalizeProgramContracts_slots F bodies j) f vs H
 
 theorem run_normalizeProgramContracts (F : Fir.Program) (bodies : Src.NatMap Code)
-    (k : Nat) (f : Fir.FunId) (args : List RVal) (H : Heap nc := {}) :
+    (k : Nat) (f : Fir.FunId) (args : List RVal) (H : Heap := {}) :
     run { source := normalizeProgramContracts F, bodies } k f args H =
       run { source := F, bodies } k f args H :=
   evalCall_normalizeProgramContracts F bodies k f args H

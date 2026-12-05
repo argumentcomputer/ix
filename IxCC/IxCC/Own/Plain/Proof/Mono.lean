@@ -165,7 +165,7 @@ theorem eval_mono (ρ : Own.Env) (J : List JEntry) (H : Heap nc) (c : Code) :
     ClockMono fun k => eval P k ρ J H c :=
   Result.Agrees.clockMono fun k k' hk => eval_agrees P k k' hk ρ J H c
 
-theorem run_mono (f : FunId) (args : List RVal) (H : Heap nc) :
+theorem run_mono (f : FunId) (args : List RVal) (H : Heap) :
     ClockMono fun k => run P k f args H :=
   Result.Agrees.clockMono fun _ _ hk => evalCall_agrees P hk f args H
 
