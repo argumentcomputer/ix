@@ -1968,10 +1968,23 @@ structure GeneralCertifiedReport where
   ptrEqCtorBoundedOk : Bool
   /-- Decidable `S3-4` gate: every Tier-2 guess entry in `fr.levels.src.table.guess` has `comp?.isSome`. -/
   guessesCompleteOk : Bool
+  /-- `BigNatWholeProof.bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan`: the `hbc`
+  hypothesis of the `BigNatClaim` headlines for the lowering the link uses. Among other things
+  it refuses `.w32`/`.w64` representations, whose `case` arms no theorem covers. -/
+  bigCoreOk : Bool
+  /-- `TypedBackward.exportParamsOk l.firWork l.lowered.cert` (the headlines' `hexpOk`). -/
+  exportParamsOk : Bool
+  /-- `!l.bigNatPlan.isEmpty || l.boundFunIds.isEmpty` (the headlines' `hEmpty`). -/
+  emptyBindingsOk : Bool
+  /-- `checkP4Root l.firInput l.firWork l.fuelErase.plan 0` (the headlines' `hplan`, with the
+  root present in the final program). -/
+  p4RootOk : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Fail-closed mandatory gate for general (non-`--params-entry`) `--certified-build` targets
-(`S1-08` + `S1-01` + `S3-4` + `S3-5`). -/
+(`S1-08` + `S1-01` + `S3-4` + `S3-5`), plus the decidable hypotheses of the `BigNatClaim`
+headlines that the gate did not check before (`bigCoreProgram`, `exportParamsOk`, empty
+bindings, root fuel plan). -/
 def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.shapeCheckCanonOk &&
   r.noOpaqueOk &&
@@ -1989,7 +2002,11 @@ def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.unfusedBigLoweredWorldOk &&
   r.rootExportOk &&
   r.ptrEqCtorBoundedOk &&
-  r.guessesCompleteOk
+  r.guessesCompleteOk &&
+  r.bigCoreOk &&
+  r.exportParamsOk &&
+  r.emptyBindingsOk &&
+  r.p4RootOk
 
 /-- Human-readable list of failed mandatory general certified-build checks. -/
 def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List String :=
@@ -2010,7 +2027,11 @@ def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List S
      ("checkUnfusedBigLoweredWorld(lpRaw)", r.unfusedBigLoweredWorldOk),
      ("rootExport0", r.rootExportOk),
      ("ptrEqCtorBounded", r.ptrEqCtorBoundedOk),
-     ("guessesComplete", r.guessesCompleteOk)]
+     ("guessesComplete", r.guessesCompleteOk),
+     ("bigCoreProgram", r.bigCoreOk),
+     ("exportParamsOk", r.exportParamsOk),
+     ("emptyBindings", r.emptyBindingsOk),
+     ("p4Root", r.p4RootOk)]
   (checks.filter (!·.2)).map Prod.fst
 
 /-- Evaluate every decidable general certified-build check on `(l, fr, arity)` (`S1-08` + `S1-01`). -/
@@ -2051,6 +2072,10 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
   let rootExportOk := fr.levels.fir.exports[0]?.isSome && l.firWork.exports[0]?.isSome
   let ptrEqCtorBoundedOk := checkPtrEqCtorBounded l
   let guessesCompleteOk := checkGuessesComplete fr.levels.src
+  let bigCoreOk := bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan
+  let exportParamsOk := TypedBackward.exportParamsOk l.firWork l.lowered.cert
+  let emptyBindingsOk := !l.bigNatPlan.isEmpty || l.boundFunIds.isEmpty
+  let p4RootOk := checkP4Root l.firInput l.firWork l.fuelErase.plan 0
   { shapeCheckCanonOk
     noOpaqueOk
     noGuessesOk
@@ -2067,7 +2092,11 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     unfusedBigLoweredWorldOk
     rootExportOk
     ptrEqCtorBoundedOk
-    guessesCompleteOk }
+    guessesCompleteOk
+    bigCoreOk
+    exportParamsOk
+    emptyBindingsOk
+    p4RootOk }
 
 /-- Bundle of decidable soundness hypotheses formally discharged whenever
 `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
@@ -2108,13 +2137,19 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
     PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
       (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true
   guessesComplete : ∀ c g, fr.levels.src.table.guessOf c = some g → g.comp?.isSome = true
+  bigCore : bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true
+  exportParams : TypedBackward.exportParamsOk l.firWork l.lowered.cert = true
+  emptyBindings : l.bigNatPlan.isEmpty = true → l.boundFunIds = []
+  p4Root : checkP4Root l.firInput l.firWork l.fuelErase.plan 0 = true
 
 /-- **Soundness of the general (non-`--params-entry`) certified-build gate
 (`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5`)**:
 passing `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
 formally proves canonical first-order shape progress (`shapeCheckCanon`, `NeverStuck`), absence of
 `opaqueByValue` / `.guess` / `.csimp` / `.array` / `.limb` entries, `FirChain`, `TypedWorld`,
-unfused `BigLoweredWorld`, `ptrEqCtorBounded`, and `guessesComplete`. -/
+unfused `BigLoweredWorld`, `ptrEqCtorBounded`, `guessesComplete`, and the decidable
+`BigNatClaim` headline hypotheses `bigCoreProgram`, `exportParamsOk`, empty bindings and
+`checkP4Root`. -/
 theorem generalCertifiedChecks_implies_hyps
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
@@ -2123,9 +2158,9 @@ theorem generalCertifiedChecks_implies_hyps
   unfold GeneralCertifiedReport.mandatoryOk evaluateGeneralCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
     hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩,
-    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩ := h
+    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hBigCore⟩, hExpParams⟩, hEmptyB⟩, hP4Root⟩ := h
   have hNoOpVal : IxCC.Src.Table.validateNoOpaque fr.levels.src = .ok () := by
     unfold IxCC.Src.Table.validateNoOpaque
     rw [List.isEmpty_iff.mp hNoOpaque]
@@ -2207,7 +2242,14 @@ theorem generalCertifiedChecks_implies_hyps
           exact ⟨lpRaw, rfl, hUnfBig⟩
       rootExport := ⟨g0, g4, hg0, hg4⟩
       ptrEqCtorBounded := checkPtrEqCtorBounded_sound hPtrCtor
-      guessesComplete := checkGuessesComplete_sound hGuessComp }
+      guessesComplete := checkGuessesComplete_sound hGuessComp
+      bigCore := hBigCore
+      exportParams := hExpParams
+      emptyBindings := fun hE => by
+        rw [hE] at hEmptyB
+        simp only [Bool.not_true, Bool.false_or] at hEmptyB
+        exact List.isEmpty_iff.mp hEmptyB
+      p4Root := hP4Root }
 
 end GeneralCertifiedGate
 

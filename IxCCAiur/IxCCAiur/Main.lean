@@ -903,7 +903,11 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       checkSplit={genRep.splitProgramOk}, world={genRep.worldOk}, \
       unfusedOnly={genRep.unfusedOnlyOk}, unfusedBig={genRep.unfusedBigLoweredWorldOk}, \
       rootExport={genRep.rootExportOk}, ptrEqCtorBounded={genRep.ptrEqCtorBoundedOk}, \
-      guessesComplete={genRep.guessesCompleteOk}"
+      guessesComplete={genRep.guessesCompleteOk}, bigCore={genRep.bigCoreOk}, \
+      exportParams={genRep.exportParamsOk}, emptyBindings={genRep.emptyBindingsOk}, \
+      p4Root={genRep.p4RootOk}"
+    if !genRep.bigCoreOk then
+      IO.println s!"bigCore-diag: {CertifiedBuild.diagnoseBigCoreProgram linked.firWork linked.lowered.cert linked.bigNatPlan}"
     unless genRep.mandatoryOk do
       IO.eprintln s!"ixcc-aiur: --certified-build (general) failed closed on: {genRep.failedMandatory}; no package written"
       return 1
