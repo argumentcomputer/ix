@@ -156,6 +156,8 @@ private theorem byteArray_of_list_toList (l : List UInt8) :
 
 /-! ## Entry inversion for `MultiStark::verify_multi_stark_proof` -/
 
+attribute [local irreducible] IsRecCallee
+
 private theorem str_ne_of_head_byte {a b : String}
     (h : a.toByteArray.data.toList.head? ≠ b.toByteArray.data.toList.head?) : a ≠ b :=
   fun e => h (congrArg (fun s => s.toByteArray.data.toList.head?) e)

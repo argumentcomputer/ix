@@ -75,13 +75,18 @@ private theorem aggr_pack_address_spec {a : Aiur.Library.Bytes.Address} {addr r 
   simp at l0; subst l0
   obtain ⟨idx, raw, hptr, hget, hraw⟩ := ha
   subst hptr
-  have hldEq : loadValue m1 (.ptr Refine.Aggregation.addrTy idx) = .ok raw := by
-    simp [loadValue, hget, pure, Except.pure]
+  have hva : raw = .tuple (a.toList.map fun b => .field (b.toNat : F)) := hraw
+  subst hva
+  have hty : Value.type (.tuple (a.toList.map fun b => (Value.field (b.toNat : F) : SourceValue F))) =
+      Refine.Aggregation.addrTy := by
+    simp only [Value.type, Refine.Aggregation.addrTy, List.map_map, Function.comp_def,
+      List.map_const', Vector.length_toList]
+  have hldEq : loadValue m1 (.ptr Refine.Aggregation.addrTy idx) =
+      .ok (.tuple (a.toList.map fun b => .field (b.toNat : F))) := by
+    simp [loadValue, hget, hty, bind, Except.bind, pure, Except.pure]
   rw [hldEq] at hld
   cases hld
   have hmt := matchPattern_bind_inv mt0; subst hmt
-  have hva : raw = .tuple (a.toList.map fun b => .field (b.toNat : F)) := hraw
-  subst hva
   have hidx : ∀ (i : Nat) (hi : i < 32),
       Pure [("a", .tuple (a.toList.map fun b => .field (b.toNat : F))),
             ("addr", .ptr Refine.Aggregation.addrTy idx)]
@@ -167,12 +172,12 @@ theorem entryLeaves_closed : EntryLeaves where
     subst hm
     let a := Refine.Aggregation.addrOf x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15
       x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31
-    have ha : Aiur.Library.Bytes.RepAddressRef (F := F) Refine.Aggregation.addrTy _ a _ := by
-      refine ⟨_, _, ?_, List.getElem?_concat_length, ?_⟩
-      · simp [Refine.Aggregation.addrTy, Value.type, byteV]
-      · simp [Aiur.Library.Bytes.RepAddress, a, Refine.Aggregation.addrOf, byteV]
-    have ha' := Aiur.Library.Bytes.repAddressRef_heapMono₂ Refine.Aggregation.addrTy ext ha
-    obtain ⟨hr2, -⟩ := aggr_pack_address_spec ha' ob2.erase
+    obtain ⟨hr2, -⟩ := aggr_pack_address_spec (a := a)
+      (Aiur.Library.Bytes.repAddressRef_heapMono₂ Refine.Aggregation.addrTy ext
+        ⟨_, _, by simp [Refine.Aggregation.addrTy, Value.type, byteV],
+          List.getElem?_concat_length,
+          by simp [Aiur.Library.Bytes.RepAddress, a, Refine.Aggregation.addrOf, byteV]⟩)
+      ob2.erase
     exact ⟨by simpa [a, Refine.Aggregation.addrOf] using hr2,
       by simpa using stream_mono (Heap.Extends.snoc _ _) q31⟩
   read_u64 := fun hs ob => by
