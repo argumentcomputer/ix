@@ -1,4 +1,5 @@
 import IxCCAiur.Compression.Refine.SysDes.VkLists
+import IxCCAiur.Compression.Refine.SysDes.VkJumpLookup
 import IxCCAiur.Compression.Refine.SysDes.CircuitRecord
 
 /-! Degree references in the canonical v6 graph serialization. -/
@@ -16,11 +17,6 @@ open Refine.SysDes (lessThanFields_one canon_of_lt32 sub_field mul_field)
 
 def DegreesSmall (ds : NatList) : Prop := ∀ x ∈ ds.toL, x < 2 ^ 32
 
-theorem subNat {a b : Nat} {r : SourceValue F} (hb : b ≤ a)
-    (sub : evalBinOp .sub (natV a) (natV b) = .ok r) : r = natV (a - b) := by
-  simp only [natV, sub_field, Except.ok.injEq] at sub
-  rw [← sub, natV, Nat.cast_sub hb]
-
 theorem prior {ds : NatList} {n i : Nat} {dp r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (hds : RepNatList h ds dp) (hd : DegreesSmall ds)
     (hn : Canon n) (hi : Canon i)
@@ -32,9 +28,7 @@ theorem prior {ds : NatList} {n i : Nat} {dp r : SourceValue F} {h h' : Heap F}
   obtain rfl := subNat (a := n) (b := 1) (by omega) (by simpa [natV] using subOne)
   obtain rfl := subNat (a := n - 1) (b := i) (by omega) subChild
   have hj : Canon (n - 1 - i) := by unfold Canon at hn ⊢; omega
-  rw [show MultiStarkSource.Aggregate.Obs.Names.«Lists::lookup<Field>» =
-    (Instance.mk "Lists::lookup" [.field]).symbol by decide +kernel] at lookup
-  obtain ⟨rfl, hb, ⟨rfl, _⟩⟩ := StarkVerifier.listLookup_obs .field hj hds lookup
+  obtain ⟨rfl, hb, ⟨rfl, _⟩⟩ := lookup_jumps 12 (by decide) hj hds lookup
   rw [vkPrior, vkGet_eq_get hb]
   exact ⟨rfl, hd _ (List.getElem_mem _), rfl⟩
 
