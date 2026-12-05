@@ -525,10 +525,24 @@ def validateExternalVkBytesPure (bytes : ByteArray) : Except String Address := d
     throw s!"vk: unexpected digest length {digest.size} (expected 32)"
   pure ⟨digest⟩
 
-/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes purely in Lean
-(zero Rust FFI) before admitting a Shape-17 dynamic-link or Mode-3a linked-circuit claim (B3). -/
-def validateExternalVkBytes (bytes : ByteArray) : IO Address :=
-  IO.ofExcept (validateExternalVkBytesPure bytes)
+/-- The Rust key decoder's validation of external verifying-key bytes (`stark_key::from_bytes`:
+structural DAG, derived degrees, blowup budget, `lookup_prefix_len`, `Stage2` isolation,
+canonical `vk_digest`, preprocessed trailer, Protocol `v6` security floor), returning the
+32-byte BLAKE3 content digest of `bytes`. -/
+@[extern "rs_stark_key_validate_v6"]
+opaque validateExternalVkBytesRust (bytes : @& ByteArray) : IO ByteArray
+
+/-- Validate raw Protocol `v6` Multi-STARK external verifying key bytes before admitting a
+Shape-17 dynamic-link or Mode-3a linked-circuit claim (B3): the pure-Lean validator
+(`validateExternalVkBytesPure`) and the Rust key decoder (`validateExternalVkBytesRust`) must
+both accept the bytes and agree on their digest, so that neither validator's checks are lost. -/
+def validateExternalVkBytes (bytes : ByteArray) : IO Address := do
+  let addr ← IO.ofExcept (validateExternalVkBytesPure bytes)
+  let digest ← validateExternalVkBytesRust bytes
+  unless digest == addr.hash do
+    throw (IO.userError s!"vk: the Lean and Rust key validators disagree on the digest \
+      ({addr} vs {Address.mk digest})")
+  pure addr
 
 /-- Why `pol` refuses a validator `12`/`13` `LinkedClaim` (`linkedCircuits ≠ none`), if it does.
 Refused by default (`pol.allowedLinkedCircuits.isEmpty`) — even when `--allow-dynamic-circuit` is
