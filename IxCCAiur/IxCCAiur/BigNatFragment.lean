@@ -15,11 +15,11 @@ open TypedRep
 open TypedBackward (isNatCoreRep paramsNodup natPinsDistinct noWordPrims)
 open Lower (allDistinct ctorEntry? natLimit)
 open BigNatLower
-/-- A data constructor key determines one shape case for every inductive. -/
+/-- Every constructor key in each `DataDecl` of `cert` appears at most once. -/
 def dataCtorsNodup (cert : ShapeCert) : Bool :=
   cert.datas.all fun D => allDistinct (D.ctors.map Prod.fst)
 
-/-- Nat, together with the five supported byte primitives. -/
+/-- Primitives accepted by `bigCoreProgram`: all 16 `Nat` primitives plus `UInt8.{ofNat,toNat,land,lor,xor}`. -/
 def bigAllowedPrim : Prim → Bool
   | .word .w8 .ofNat | .word .w8 .toNat | .word .w8 .land | .word .w8 .lor | .word .w8 .xor => true
   | .word _ _ => false
@@ -27,14 +27,10 @@ def bigAllowedPrim : Prim → Bool
   | _ => true
 
 /-- Right-hand side check: allowed primitive (with `< 2^56` literal operands in `UInt8.{land,lor,xor}`
-when lowered through `TypedLower`, and `.natSub [.var y, 0]` on an `.obj`-rep variable requiring
-`(fsh.var y).le .nat` so the `BigNatLower` `x - 0` fast path cannot omit a `Nat` tag check)
-and `fast.ctorEntry?` matching `Lower.ctorEntry?`. -/
-def bigAllowedRhs (P : Program) (fast : FastRepEnv) (fsh : FunShapes) : Rhs → Bool
+when lowered through `TypedLower`) and `fast.ctorEntry?` matching `Lower.ctorEntry?`. -/
+def bigAllowedRhs (P : Program) (fast : FastRepEnv) : Rhs → Bool
   | .prim (.word .w8 .land) as | .prim (.word .w8 .lor) as | .prim (.word .w8 .xor) as =>
     as.all fun a => match a with | .lit (.nat n) => decide (n < natLimit) | _ => true
-  | .prim .natSub [.var y, .lit (.nat 0)] =>
-    !(fast.repOf (fsh.var y) == .obj) || (fsh.var y).le .nat
   | .prim op _ => bigAllowedPrim op
   | .ctor c _ => fast.ctorEntry? P c.key == ctorEntry? P c.key
   | .proj _ c _ => fast.ctorEntry? P c == ctorEntry? P c
@@ -45,7 +41,7 @@ mutual
 def codeBigOk (P : Program) (cert : ShapeCert) (feat : Features) (fast : FastRepEnv)
     (fsh : FunShapes) : Code → Bool
   | .bind x r k =>
-    bigAllowedRhs P fast fsh r &&
+    bigAllowedRhs P fast r &&
     (fast.repOf (fsh.var x) == repOf P cert feat (fsh.var x)) &&
     isNatCoreRep (repOf P cert feat (fsh.var x)) &&
     codeBigOk P cert feat fast fsh k
@@ -147,8 +143,13 @@ end IxCC.AiurBackend.BigNatWholeProof
 
 namespace IxCC.AiurBackend.Driver
 
-/-- Retain word proposals for the five byte operations covered by BigNat simulation.
-Other words use ordinary kernel definitions; source reachability uses the full hint set. -/
+/-- Retain only `.word` proposals inside the `BigNatWholeProof.bigAllowedPrim` `UInt8` fragment
+(`ofNat`, `toNat`, `land`, `lor`, `xor`) and drop `.array`/`.limb`/`.guess` proposals, preserving
+`.eqn`/`.csimp`/`.lazy`/`.inline`/`.case` proposals unchanged. Non-`w8` word ops
+(`UInt32`/`UInt64`, e.g. inside `Blake3.Pure.hash`) therefore compile from their pure Lean
+`Nat` kernel bodies so `(TypedRep.scanFeatures P).usesW32 = false` and `bigCoreProgram = true`,
+while `blake3.hash_words` binds `blake3PureWords` to the verified `Blake3` chip. Other words use
+ordinary kernel definitions; source reachability uses the full hint set. -/
 def filterCertifiedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) :
     Array Src.Proposal :=
   proposals.filter fun pr =>
@@ -158,7 +159,7 @@ def filterCertifiedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) 
       | some (.w8, .ofNat) | some (.w8, .toNat)
       | some (.w8, .land) | some (.w8, .lor) | some (.w8, .xor) => true
       | _ => false
-    | .array | .limb => false
+    | .array | .limb | .guess => false
     | _ => true
 
 end IxCC.AiurBackend.Driver

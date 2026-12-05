@@ -1910,9 +1910,7 @@ delivering:
 - `RecursionVerifierAstPinned MultiStark.recursionProgram = true`,
 - `FixedIxvmAggregateProgramAstPinned prog = true`,
 - Observed `MultiStark::ix_aggr` execution under `prepared.ObsFn ixAggrEntry`,
-- Cumulative ROM tree error union bound `nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε`,
-- Inductive 19-shape soundness `AggrNodeHolds sem rootStmt`, and
-- Per-child `verifyBatchBytes = true` acceptance (up to a concrete BLAKE3 collision). -/
+- Inductive 19-shape soundness `AggrNodeHolds sem rootStmt`. -/
 theorem aggregated_root_sound_fixed_ixvm
     {vkBytes digestBytes : ByteArray} {prog : Modules.Program Fp}
     (hprog : aggregateProgramWithIxvmKeyFromDigest vkBytes digestBytes = .ok prog)
@@ -1968,10 +1966,7 @@ theorem aggregated_root_sound_fixed_ixvm
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (t : AcceptedAggrTree sem batchClaim rootStmt) :
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     FixedIxvmAggregateProgramAstPinned prog = true ∧
     (∃ value heap calls,
@@ -1979,20 +1974,12 @@ theorem aggregated_root_sound_fixed_ixvm
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    AggrNodeHolds sem rootStmt := by
   have hObs := prepared_obs_of_extracted_trace prepared compiled physical certified bits plan
     activated selected ivlsOf hdisj hrom_lt hmemseg signed rooted outside rows hrows_len
     inspected hctx hinsp hdem_lt provWeight hbal arguments decoded
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-    rw [← hLenProbs]
-    exact tree_rom_error_bound nodeProbs hNodeBound
   exact ⟨recursionProgram_ast_pinned, aggregateProgramWithIxvmKeyFromDigest_ast_pinned hprog,
-    hObs, hErr, aggrDerivation19_invariant hDeriv, hChildOk⟩
+    hObs, aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩
 
 end Ix.Cert.Aggr
 

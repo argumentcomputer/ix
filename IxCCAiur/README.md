@@ -112,7 +112,7 @@ addresses with or without `Ix.Circuit` attributes.
 ```sh
 lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIONS.json] \
   [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
-  [--exec] [--typed] [--params-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry KIND] [--inline-fuse] [--partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] \
+  [--exec] [--typed] [--params-entry | --params-stream-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry KIND] [--inline-fuse] [--partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] \
   [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
   [--enable-guesses] [--skip-aiur-eval] [--schedule SCHEDULE.json] \
   [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
@@ -124,7 +124,8 @@ lake -d IxCCAiur exe ixcc-aiur CLOSURE.ixe [EQUATIONS.json | --equations EQUATIO
 |---|---|
 | `CLOSURE.ixe` | Anonymous Ixon closure emitted by `ix compile`. If `EQUATIONS.json` is omitted, `Driver.frontAuto` auto-discovers equations via `Src.AutoHints`. |
 | `--root SPEC` | Selects the root declaration (`NAME`, hex `ADDR`, or `NAME=ADDR`). Export `0` of the selected root becomes the circuit entry. |
-| `--params-entry` | Selects the IxVM `VerifyParams` ABI. The generated reader verifies eight public UInt32 words and constructs the private record from indexed witness metadata. |
+| `--params-entry` | Selects the IxVM `VerifyParams` entry of the certified route (`Prog::params_main<i>(d0..d7)` reading the record from the `ixvm.params.*` channels); `--certified-build` turns it on unless `--no-params-entry` is given. |
+| `--params-stream-entry` | Selects the `ParamsEntryShape` `VerifyParams` ABI. The generated reader verifies eight public UInt32 words and constructs the private record from indexed witness metadata. Not covered by `--certified-build`. |
 | `--recursive-entry` | Selects a root with two `StarkWire.Digest32Words` and three `StarkWire.ByteList` arguments. Its public entry takes two eight-word arrays, reads key, claims and proof from STARK channels 1, 2 and 0, and asserts that the verifier returned one. Use `--entry-name MultiStark::verify_multi_stark_proof` for the existing Rust executor. |
 | `--aggr-envelope-entry` | Selects `AggrEnvelope.verify`, the complete dispatcher for shapes 0 through 18. |
 | `--aggr-range-entry` | Selects shape 10 at `MultiStark::ix_aggr_range_leaf` with six keyed byte streams. |

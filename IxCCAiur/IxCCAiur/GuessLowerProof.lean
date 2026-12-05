@@ -130,8 +130,7 @@ theorem smallNatShape_bound {cert : ShapeCert} {enc : ArrEnc} {s : IxCC.Shape.Sh
   | natLt h => exact ⟨_, h.trans_le (of_decide_eq_true hs), rfl⟩
   | @word w n h =>
     cases w <;> simp only [isSmallNatShape, Bool.false_eq_true] at hs
-    · exact ⟨n, h.trans_le (by decide), rfl⟩
-    · exact ⟨n, h.trans_le (by decide), rfl⟩
+    all_goals exact ⟨n, h.trans_le (by decide), rfl⟩
   | _ => simp [isSmallNatShape] at hs
 
 private theorem smallNatArg_eval {fsh : FunShapes} {ρ : Env} {a : Arg}

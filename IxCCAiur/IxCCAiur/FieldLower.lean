@@ -332,8 +332,11 @@ structure Config where
   recognizeParamMod : Bool := false
   /-- Inline bound field-op calls directly into callers (`a + b`, `a * b`, …). -/
   inlineFieldOps : Bool := true
-  /-- Strip redundant `check_u56` wrappers inside pure ambient-field expressions. -/
-  stripCheckU56 : Bool := true
+  /-- Strip redundant `check_u56` wrappers inside pure ambient-field expressions.
+  Default `false`: stripping `check_u56` unconditionally is unsound unless every
+  stripped value is independently proved `< 2^56` (e.g. entry arguments and arithmetic
+  overflow guards must retain their range checks). -/
+  stripCheckU56 : Bool := false
   /-- Constant-fold literal `check_u56` / `sub_borrow_56` / `mul_56` / `divmod_56` calls. -/
   foldConstHelpers : Bool := true
   /-- Optional list of root function names for dead-helper pruning via `pruneUnreachable`. -/
@@ -374,8 +377,9 @@ def foldConstCall (foldConst : Bool) (nm : String) (targs : Option (List Ty))
   else none
 
 /-- Local call-site rewriter: constant-folds literal 56-bit helpers (matching original
-literal arguments for direct backward simulation) and inlines bound native `FieldOp` calls. -/
-def lowerCall (bindings : List FieldBinding) (inlineFieldOps foldConst : Bool)
+literal arguments for direct backward simulation) and inlines bound native `FieldOp` calls
+(requiring the dropped modulus literal to equal `ambientModulus` when `dropFirstParam = true`). -/
+def lowerCall (ambientModulus : Nat) (bindings : List FieldBinding) (inlineFieldOps foldConst : Bool)
     (nm : String) (targs : Option (List Ty)) (xs xs' : List Expr) : Expr :=
   match foldConstCall foldConst nm targs xs with
   | some e => e
@@ -387,7 +391,9 @@ def lowerCall (bindings : List FieldBinding) (inlineFieldOps foldConst : Bool)
           (fieldOpExpr b.op xs').getD (.call nm targs xs')
         else
           match xs, xs' with
-          | .literal _ :: _, _ :: rest' => (fieldOpExpr b.op rest').getD (.call nm targs xs')
+          | .literal m :: _, _ :: rest' =>
+            if m == ambientModulus then (fieldOpExpr b.op rest').getD (.call nm targs xs')
+            else .call nm targs xs'
           | _, _ => .call nm targs xs'
       | none => .call nm targs xs'
     else .call nm targs xs'
@@ -455,7 +461,7 @@ def lowerFieldExpr (ambientModulus : Nat) (bindings : List FieldBinding)
     (inlineFieldOps stripCheckU56 foldConst : Bool) : Expr → Expr
   | .call nm targs xs =>
     let xs' := lowerFieldExprList ambientModulus bindings inlineFieldOps stripCheckU56 foldConst xs
-    lowerCall bindings inlineFieldOps foldConst nm targs xs xs'
+    lowerCall ambientModulus bindings inlineFieldOps foldConst nm targs xs xs'
   | .project x i =>
     let x' := lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst x
     lowerProject foldConst x x' i
@@ -880,10 +886,11 @@ theorem isPlainExpr_foldConstCall {foldConst : Bool} {nm : String} {targs : Opti
     · cases h
   · cases h
 
-theorem isPlainExpr_lowerCall (bindings : List FieldBinding) (inlineFieldOps foldConst : Bool)
+theorem isPlainExpr_lowerCall (ambientModulus : Nat) (bindings : List FieldBinding)
+    (inlineFieldOps foldConst : Bool)
     (nm : String) (targs : Option (List Ty)) (xs : List Expr) {xs' : List Expr}
     (hxs : isPlainList xs' = true) :
-    isPlainExpr (lowerCall bindings inlineFieldOps foldConst nm targs xs xs') = true := by
+    isPlainExpr (lowerCall ambientModulus bindings inlineFieldOps foldConst nm targs xs xs') = true := by
   unfold lowerCall
   cases hfold : foldConstCall foldConst nm targs xs with
   | some e => exact isPlainExpr_foldConstCall hfold
@@ -899,9 +906,11 @@ theorem isPlainExpr_lowerCall (bindings : List FieldBinding) (inlineFieldOps fol
         · split
           · next _ _ hd' rest' =>
             simp only [isPlainList, Bool.and_eq_true] at hxs
-            cases hop : fieldOpExpr b.op rest' with
-            | none => simp [Option.getD, isPlainExpr, isPlainList, hxs.1, hxs.2]
-            | some e => exact isPlainExpr_fieldOpExpr hop hxs.2
+            split
+            · cases hop : fieldOpExpr b.op rest' with
+              | none => simp [Option.getD, isPlainExpr, isPlainList, hxs.1, hxs.2]
+              | some e => exact isPlainExpr_fieldOpExpr hop hxs.2
+            · simp [isPlainExpr, isPlainList, hxs.1, hxs.2]
           · simp [isPlainExpr, hxs]
       · simp [isPlainExpr, hxs]
     · simp [isPlainExpr, hxs]
@@ -972,7 +981,7 @@ theorem isPlainExpr_lowerFieldExpr (ambientModulus : Nat) (bindings : List Field
     ∀ (e : Expr), isPlainExpr e = true →
       isPlainExpr (lowerFieldExpr ambientModulus bindings inlineFieldOps stripCheckU56 foldConst e) = true
   | .call nm targs xs, h =>
-    isPlainExpr_lowerCall bindings inlineFieldOps foldConst nm targs xs
+    isPlainExpr_lowerCall ambientModulus bindings inlineFieldOps foldConst nm targs xs
       (isPlainList_lowerFieldExprList ambientModulus bindings inlineFieldOps stripCheckU56 foldConst xs h)
   | .project x i, h =>
     isPlainExpr_lowerProject foldConst x

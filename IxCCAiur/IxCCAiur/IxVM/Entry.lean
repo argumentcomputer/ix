@@ -124,7 +124,9 @@ zero `Ix.Kernel` monad closures). -/
 def verifyReveal (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   ClaimVerify.verifyRevealEntry d0 d1 d2 d3 d4 d5 d6 d7
 
-/-- Check the indexed witness and its eight public claim-digest words using pure BLAKE3. -/
+/-- **Unified pure `VerifyParams` entrypoint (`IxCCAiur.IxVM.verify`)**:
+re-exports the IO-placeholder-free, pure-BLAKE3 verifier over explicit `VerifyParams`
+paired with `ParamsEntrySound.paramsEntryFn` for `IxVM::verify_claim` compilation. -/
 def verifyPure (p : IxCCAiur.IxVM.VerifyParams) (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
   IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7
 

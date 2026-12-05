@@ -203,7 +203,9 @@ open TypedBackward (dummyEnc)
 open Backward (EvalFnN)
 
 variable {F : Type} [Field F] [DecidableEq F]
-/-- A chip implementation of a relational FIR specification in the selected BigNat representation. -/
+/-- BigNat-aware chip-level behavioral contract connecting an external/library Aiur chip `chip`
+to a relational Fir specification `firSpec` under `BTVRs` / `BTVR`. Supports arbitrary BigNat
+(`KernelPrim::Limbs`), scalar, enum, data, and `Obj` parameter/return slots. -/
 structure BigChipSpec (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
     (g : FunId) (chip : String) (firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop) : Prop where
   chip_spec : ∀ (fd : Fun), P.fun? g = some fd →
@@ -215,7 +217,10 @@ structure BigChipSpec (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (worl
       ∃ v, firSpec vs v ∧
         BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) g) v r
 
-/-- The depth-indexed specification can charge FIR steps against the depth of the Aiur call. -/
+/-- Depth-indexed BigNat-aware chip-level behavioral contract connecting an external/library
+Aiur chip `chip` to a depth-indexed relational Fir specification `firSpec d' vs v` under
+`BTVRs` / `BTVR`. Allows recursive chips (e.g. `addrNatInsert`, `skipBytesN`, `blake3Hash`)
+to bound their Fir clock proportionally to the Aiur call depth `d'`. -/
 structure BigChipSpecN (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
     (g : FunId) (chip : String) (firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop) : Prop where
   chip_specN : ∀ (fd : Fun), P.fun? g = some fd →
@@ -235,7 +240,16 @@ theorem BigChipSpec.toBigChipSpecN {P : Program} {cert : ShapeCert} {plan : BigN
   chip_specN := fun fd hfun _ vs ws h r h' hbtvrs hvsOk evN =>
     hchip.chip_spec fd hfun vs ws h r h' hbtvrs hvsOk evN.toEvalFn
 
-/-- A call at depth `d'` admits a FIR clock at most `(slope + 1) * (d' + 1) + slack`. -/
+/-- **Call-Depth-Relative Clock-Bounded Link Rule (`BigBoundSoundRelative`, closes `H5`/`R1-2`):**
+Every `EvalFnN` call to `Prog::f<g>` at call depth `d'` simulates `Fir.run P k g vs = .ok v`
+within `k ≤ (slope + 1) * (d' + 1) + slack` Fir clock steps, composing directly with
+`RelClockBound (some (slope, slack)) (d' + 1) k`.
+
+Because `firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop` is indexed by the `EvalFnN`
+depth `d'`, recursive bound precompiles (`addrNatInsert`, `skipBytesN`, `read_bytes_slice`,
+`blake3Hash`, `bytestream_*`, `utf8_last_codepoint`) can expose depth-derived input-size or
+step bounds inside `firSpec d' vs v` so `hbody` is satisfiable under fuel erasure (unlike
+depth-independent `BigBoundSoundBounded` / `ofBigChipSpec`, which are only for O(1) chips). -/
 def BigBoundSoundRelative (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
     (g : FunId) (chip : String) (slope slack : Nat) : Prop :=
   ∃ (firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop),

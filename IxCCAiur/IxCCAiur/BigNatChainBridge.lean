@@ -101,20 +101,6 @@ section BigBoundSpec
 
 variable {F : Type} [Field F] [DecidableEq F]
 
-/-- BigNat-aware chip-level behavioral contract connecting an external/library Aiur chip `chip`
-to a relational Fir specification `firSpec` under `BTVRs` / `BTVR`. Supports arbitrary BigNat
-(`KernelPrim::Limbs`), scalar, enum, data, and `Obj` parameter/return slots. -/
-structure BigChipSpec (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
-    (g : FunId) (chip : String) (firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop) : Prop where
-  chip_spec : ∀ (fd : Fun), P.fun? g = some fd →
-    ∀ (vs : List IxCC.Fir.Val) (ws : List (SourceValue F)) (h : Heap F)
-      (r : SourceValue F) (h' : Heap F),
-      BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) g fd) vs ws →
-      ValsOk cert dummyEnc (cert.fn g).params vs →
-      EvalFn world chip ws h r h' →
-      ∃ v, firSpec vs v ∧
-        BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) g) v r
-
 /-- Unbounded specification-level link rule for binding a Fir function `g` to an external/library
 Aiur chip `chip` under `BigNatLower`:
 - `chip_spec`: `EvalFn world chip` produces a `BTVR`-related value satisfying `firSpec`;
@@ -307,55 +293,6 @@ theorem blake3_pack_word_bigBoundSoundBounded_of_check {P : Program} {cert : Sha
     (fun _ _ ⟨n, hn, hvs, hv⟩ => by subst hvs; subst hv; exact hBody n hn)
     hRed
 
-/-- Depth-indexed BigNat-aware chip-level behavioral contract connecting an external/library
-Aiur chip `chip` to a depth-indexed relational Fir specification `firSpec d' vs v` under
-`BTVRs` / `BTVR`. Allows recursive chips (e.g. `addrNatInsert`, `skipBytesN`, `blake3Hash`)
-to bound their Fir clock proportionally to the Aiur call depth `d'`. -/
-structure BigChipSpecN (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
-    (g : FunId) (chip : String) (firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop) : Prop where
-  chip_specN : ∀ (fd : Fun), P.fun? g = some fd →
-    ∀ (d' : Nat) (vs : List IxCC.Fir.Val) (ws : List (SourceValue F)) (h : Heap F)
-      (r : SourceValue F) (h' : Heap F),
-      BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) g fd) vs ws →
-      ValsOk cert dummyEnc (cert.fn g).params vs →
-      EvalFnN world d' chip ws h r h' →
-      ∃ v, firSpec d' vs v ∧
-        BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) g) v r
-
-theorem BigChipSpec.toBigChipSpecN {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {world : World F} {g : FunId} {chip : String}
-    {firSpec : List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
-    (hchip : BigChipSpec P cert plan world g chip firSpec) :
-    BigChipSpecN P cert plan world g chip (fun _ vs v => firSpec vs v) where
-  chip_specN := fun fd hfun _ vs ws h r h' hbtvrs hvsOk evN =>
-    hchip.chip_spec fd hfun vs ws h r h' hbtvrs hvsOk evN.toEvalFn
-
-/-- **Call-Depth-Relative Clock-Bounded Link Rule (`BigBoundSoundRelative`, closes `H5`/`R1-2`):**
-Every `EvalFnN` call to `Prog::f<g>` at call depth `d'` simulates `Fir.run P k g vs = .ok v`
-within `k ≤ (slope + 1) * (d' + 1) + slack` Fir clock steps, composing directly with
-`RelClockBound (some (slope, slack)) (d' + 1) k`.
-
-Because `firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop` is indexed by the `EvalFnN`
-depth `d'`, recursive bound precompiles (`addrNatInsert`, `skipBytesN`, `read_bytes_slice`,
-`blake3Hash`, `bytestream_*`, `utf8_last_codepoint`) can expose depth-derived input-size or
-step bounds inside `firSpec d' vs v` so `hbody` is satisfiable under fuel erasure (unlike
-depth-independent `BigBoundSoundBounded` / `ofBigChipSpec`, which are only for O(1) chips). -/
-def BigBoundSoundRelative (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (world : World F)
-    (g : FunId) (chip : String) (slope slack : Nat) : Prop :=
-  ∃ (firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop),
-    (∀ (fd : Fun), P.fun? g = some fd →
-      ∀ (d' : Nat) (vs : List IxCC.Fir.Val) (ws : List (SourceValue F)) (h : Heap F)
-        (r : SourceValue F) (h' : Heap F),
-        BTVRs P cert plan (bigFast P cert) h (paramBigReps cert plan (bigFast P cert) g fd) vs ws →
-        ValsOk cert dummyEnc (cert.fn g).params vs →
-        EvalFnN world d' chip ws h r h' →
-        ∃ v, firSpec d' vs v ∧
-          BTVR P cert plan (bigFast P cert) h' (retBigRep cert plan (bigFast P cert) g) v r) ∧
-    (∀ (d' : Nat) (vs : List IxCC.Fir.Val) (v : IxCC.Fir.Val),
-      firSpec d' vs v → ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v) ∧
-    (∀ (d' : Nat) (ws : List (SourceValue F)) (h : Heap F) (r : SourceValue F) (h' : Heap F),
-      EvalFnN world d' (qualified (funName g)) ws h r h' → EvalFnN world d' chip ws h r h')
-
 /-- Lift a depth-decreasing redirect (`∃ d'' ≤ d', EvalFnN world d'' chip ...`) into the
 exact-depth redirect expected by `BigBoundSoundRelative`, via `EvalFnN.mono`. -/
 theorem evalFnN_redirect_of_le {world : World F} {g : FunId} {chip : String}
@@ -368,17 +305,6 @@ theorem evalFnN_redirect_of_le {world : World F} {g : FunId} {chip : String}
   intro d' ws h r h' evN
   obtain ⟨d'', hd'', evChip⟩ := hred d' ws h r h' evN
   exact evChip.mono hd''
-
-theorem BigBoundSoundRelative.ofChipAndBody {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
-    {world : World F} {g : FunId} {chip : String} {slope slack : Nat}
-    {firSpec : Nat → List IxCC.Fir.Val → IxCC.Fir.Val → Prop}
-    (hchip : BigChipSpecN P cert plan world g chip firSpec)
-    (hbody : ∀ d' vs v, firSpec d' vs v →
-      ∃ k, k ≤ (slope + 1) * (d' + 1) + slack ∧ IxCC.Fir.run P k g vs = .ok v)
-    (hred : ∀ d' ws h r h',
-      EvalFnN world d' (qualified (funName g)) ws h r h' → EvalFnN world d' chip ws h r h') :
-    BigBoundSoundRelative P cert plan world g chip slope slack :=
-  ⟨firSpec, hchip.chip_specN, hbody, hred⟩
 
 /-- Variant of `BigBoundSoundRelative.ofChipAndBody` accepting a depth-non-increasing redirect
 `∃ d'' ≤ d', EvalFnN world d'' chip ...` (discharged via `EvalFnN.mono`). -/
