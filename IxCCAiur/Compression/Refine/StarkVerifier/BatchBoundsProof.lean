@@ -1946,7 +1946,7 @@ private theorem friProofWf_of_pcsFriTail {lb lf mla nq qpb pin maxW maxOpen : Na
               subst hbo3
               have hQp' := hQp rd hPop
               simp only [hPop, hio3] at hQp'
-              exact mkBoWf boP hboWf hlen3 hlenP hQp'
+              exact mkBoWf bo hboWf hlen3 hlenP hQp'
         · intro st hst
           obtain ⟨hstAr, hstSib, hstPr⟩ := wfCpo.2 st hst
           obtain ⟨hArLe, hSibLen, hPrLe⟩ := hStepsAll st hst
