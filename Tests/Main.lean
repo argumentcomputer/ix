@@ -71,6 +71,7 @@ import Tests.AggrBindingReuse
 import Tests.AggrSemantics
 import Tests.Cli
 import Tests.CompressionCli
+import Tests.Ix.CliSurface
 import Tests.Ix.Ixes
 import Tests.Ix.EnvBody
 import Tests.Ix.MetaEnv
@@ -229,6 +230,7 @@ def registry : List Entry := [
   .runner "compression-cli" (.ci .cli) (do
     Tests.CompressionCli.run
     return 0),
+  .runner "cli-surface" (.ci .cli) Tests.Ix.CliSurface.run,
 
   -- `ix prove-binding`, shard proofs that assume the binding, and their
   -- composition with the binding proof file and refusals without it, through
@@ -323,6 +325,7 @@ def required : List (String × String) := [
   ("artifact-compile-cli", "ci:cli"),
   ("host-admission-cli", "ci:cli"),
   ("compression-cli", "ci:cli"),
+  ("cli-surface", "ci:cli"),
   ("claim-policy", "primary"),
   ("margin", "primary"),
   ("claim-policy-cli", "ci:cli"),

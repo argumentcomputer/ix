@@ -151,7 +151,18 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   if p.hasFlag "dynamic-claim" then
     return ← verifyDynamicInputs p
   if p.hasFlag "l3-verifier" || p.hasFlag "l3-verifier-blake3" then
+    unless p.hasFlag "allow-legacy" do
+      IO.eprintln "verify: refusing legacy pairing proof (--l3-verifier): pairing endpoints \
+        (BN254/BLS12-381) are legacy demonstrations, not supported in production; pass \
+        --allow-legacy to verify (see docs/legacy-pairing.md)"
+      return 1
     return ← verifyL3Inputs p
+  if AiurCompression.selected p then
+    unless p.hasFlag "allow-legacy" do
+      IO.eprintln "verify: refusing legacy pairing proof (--aiur-gl / --aiur-chain): pairing \
+        endpoints (BN254 KZG) are legacy demonstrations, not supported in production; pass \
+        --allow-legacy to verify (see docs/legacy-pairing.md)"
+      return 1
   if AiurCompression.selected p && !p.hasFlag "aggregate" then
     throw (IO.userError "Aiur compression verification requires --aggregate")
   if AiurCompression.selected p && p.hasFlag "ixc" then
@@ -165,7 +176,8 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
   for input in p.variableArgsAs! String do
     if let .ok (addr, wrapper) ← (Compression.readProofInput input).toBaseIO then
       if FormalAggregate.isL3Proof wrapper.proof then
-        IO.eprintln s!"verify: L3 compressed proof {addr} requires --l3-verifier <bundle> --l3-verifier-blake3 <pin>"
+        IO.eprintln s!"verify: L3 compressed proof {addr} is a legacy pairing proof and requires \
+          --allow-legacy --l3-verifier <bundle> --l3-verifier-blake3 <pin>"
         return 1
   FormalAiur.verify p (FormalAggregate.verifyShrunkProof p)
 
@@ -174,12 +186,13 @@ end Ix.Cli.VerifyCmd
 open Ix.Cli.VerifyCmd in
 def verifyCmd : Cli.Cmd := `[Cli|
   verify VIA runVerifyCmd;
-  "Verify proof(s) against their bundled claims, or a `.ixes` shard partition, and print each claim's kind, subject, the theorem that covers it (or that none does) and its conditions. By default only unconditional typing claims (check, check-env) under this build's specifications and the default role table, or a table the kernel's executable admission admits, are accepted; the --allow-* flags accept more. A catalog claim needs --aggregate --ixc."
+  "Verify proof(s) against their bundled claims, or a `.ixes` shard partition, and print each claim's kind, subject, the theorem that covers it (or that none does) and its conditions. By default only unconditional typing claims (check, check-env) under this build's specifications and the default role table (or a table backed by a verified --binding-proof) are accepted; the --allow-* flags accept more. Legacy pairing proofs (--l3-verifier, --aiur-gl, --aiur-chain) require --allow-legacy. A catalog claim needs --aggregate --ixc."
 
   FLAGS:
-    "aiur-chain" : String; "Legacy pairing endpoint (BN254 KZG, not supported in production): trusted GL-to-BN chain manifest; verification needs no proving powers."
+    "allow-legacy"; "Explicitly accept verification of legacy pairing-based proofs (--l3-verifier, --aiur-gl, --aiur-chain); pairing endpoints (BN254/BLS12-381) are academic demonstrations, not supported in production (see docs/legacy-pairing.md)."
+    "aiur-chain" : String; "Legacy pairing endpoint (BN254 KZG, not supported in production; requires --allow-legacy): trusted GL-to-BN chain manifest; verification needs no proving powers."
     "aiur-chain-blake3" : String; "Independent BLAKE3 pin for the exact --aiur-chain manifest bytes."
-    "aiur-gl" : String; "Legacy pairing endpoint (BN254 KZG, not supported in production): use the Aiur CompressGL KZG stage with this independently trusted compiler artifact."
+    "aiur-gl" : String; "Legacy pairing endpoint (BN254 KZG, not supported in production; requires --allow-legacy): use the Aiur CompressGL KZG stage with this independently trusted compiler artifact."
     "aiur-gl-blake3" : String; "Independent BLAKE3 pin for --aiur-gl."
     "aiur-kzg-key" : String; "Independently trusted CompressGL KZG verifier key."
     "aiur-kzg-key-blake3" : String; "Independent BLAKE3 pin for --aiur-kzg-key."
@@ -197,7 +210,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
     "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
     "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."
-    "l3-verifier" : String; "Legacy pairing endpoint (BN254 or BLS12-381 PLONK, not supported in production): explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
+    "l3-verifier" : String; "Legacy pairing endpoint (BN254 or BLS12-381 PLONK, not supported in production; requires --allow-legacy): explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."
     "ixe"  : String; "Path to a serialized `.ixe` env (with --ixes). With no proof args and no --shard: verify the partition off-circuit (every constant owned by exactly one shard)."
     "ixes" : String; "Path to a `.ixes` shard manifest (with --ixe). For aggregate roots, reproduces the manifest-relative hybrid structural root."
@@ -207,11 +220,11 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "ixc" : String;   "For --aggregate: a .ixc catalog directory. Recompute the catalog's root claim from its manifest and pieces (`ix aggregate --ixc`'s plan), check that each proof states it, verify it, and print every member's statement: label, toolchain, binding, literal class, specification digest and subjects."
     "structural-above" : Nat; "For --aggregate + --ixes, reproduce structural joins above N subject leaves (default 0; must match proving)."
     "record";         "With --ixe + --ixes and proof(s): after a proof binds to its shard and verifies, record it in the shard-proof index (`~/.ix/cache/formal-shard-proofs/<claim-digest>` → address) so `ix prove --skip-proven` and `ix shard refine` reuse it."
-    "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: the kernel admits the table over them (once per table; recorded in `~/.ix/cache/table-admission`). --ixe serves when its binding is the claim's; a catalog's pieces serve their members."
+    "binding-env" : String; "An `.ixe` whose role binding is the claim's table, with the records it binds and its evidence theorems: runs kernel diagnostic table admission over them (cache off by default; opt in via IX_TABLE_ADMISSION_CACHE=1; does not waive --allow-custom-binding). --ixe serves when its binding is the claim's; a catalog's pieces serve their members."
     "dynamic-claim" : String; "Path or 64-hex store address of raw dynamic claim bytes (DynamicLinkStatement 0xE8 0x0D, LinkedClaim validator 12/13, or EvalAssumedClaim validator 10/11) to admit via ClaimPolicy and verify against IXAGGR2 aggregate proof(s)."
     "linked-entry" : Array String; "Path or 64-hex store address of a canonical LinkedCircuitEntry (0xE8 0x0F) preimage required to audit a validator 12/13 LinkedClaim passed via --dynamic-claim."
     "dynamic-vk" : Array String; "Path or 64-hex store address of the raw Protocol v6 Multi-STARK verifying key (.vk) backing an --allow-dynamic-circuit or --allow-linked-circuit entry; structurally and security-floor validated on the host before admission."
-    "allow-custom-binding"; "Accept a claim relative to a role binding other than the default role table that the kernel does not admit here, or to a literal class (which no theorem covers)."
+    "allow-custom-binding"; "Accept a claim relative to a role binding other than the default role table (when no verified --binding-proof discharges it), or to a literal class (which no theorem covers)."
     "allow-eval-claim"; "Accept an eval claim (an output is its input's normal form), which no theorem states."
     "allow-axioms"; "Accept a claim that depends on axioms beyond the standard three."
     "allow-assumed-binding"; "Accept a claim that assumes its role binding meets the specifications, with no binding proof."

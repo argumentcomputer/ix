@@ -92,12 +92,12 @@ def runSetup (p : Cli.Parsed) : IO UInt32 := do
 
 def setupCmd : Cli.Cmd := `[Cli|
   "setup" VIA runSetup;
-  "Install the public KZG parameters the Aiur compression stages read. BN254 (~100b classical / 0b PQ): download the released Aztec Ignition SRS (4.3 GB, public) into IX_PARAMS_DIR (default ~/.ix/compression/params) if missing, or use IX_KZG_SRS, and check the file against its pinned SHA-256. BLS12-381 (~126–128b classical / 0b PQ, EIP-2537): the stages read a local Filecoin challenge_19 cache; nothing is downloaded."
+  "Legacy pairing endpoint setup (not supported in production): install the public KZG parameters the legacy Aiur compression stages read. BN254 (~100b classical / 0b PQ): download the released Aztec Ignition SRS (4.3 GB, public) into IX_PARAMS_DIR (default ~/.ix/compression/params) if missing, or use IX_KZG_SRS, and check the file against its pinned SHA-256. BLS12-381 (~113b classical (limited by Cheon on Filecoin setup) / 0b PQ, EIP-2537): the stages read a local Filecoin challenge_19 cache; nothing is downloaded. See docs/legacy-pairing.md."
 
   FLAGS:
-    "curve" : String; "Pairing curve backend: bn254 (default) or bls12-381."
-    "bn254"; "Install BN254 parameters (Aztec Ignition SRS)."
-    "bls12-381"; "Select BLS12-381 (Filecoin challenge_19 SRS, read from a local cache)."
+    "curve" : String; "Legacy pairing curve backend (not supported in production): bn254 (default, ~100b classical / 0b PQ) or bls12-381 (~113b classical (limited by Cheon on Filecoin setup) / 0b PQ)."
+    "bn254"; "Legacy pairing endpoint (not supported in production): install BN254 parameters (Aztec Ignition SRS)."
+    "bls12-381"; "Legacy pairing endpoint (not supported in production): select BLS12-381 (Filecoin challenge_19 SRS, read from a local cache)."
     "dev-kzg-srs"; "Use a known-trapdoor development setup (not production-secure): nothing to install."
 ]
 
