@@ -1,4 +1,5 @@
 import Aiur.Tiling.Goldilocks
+import Aiur.Tiling.Claims
 
 /-!
 # Certified Horizontal Single-Circuit Packing (`num_circuits == 1`)
@@ -1501,6 +1502,96 @@ theorem narrow_compact_single_circuit_sound_goldilocks {source : Generic.Source 
     merged tablesOk mapsIn capacity hbound tags codesBound labels shadowBound lookups ids parts
     hbits shaped context req req2 enablesOk tall tallT hShardRows balanced
 
+/-- **Exported-IDs single-circuit soundness for periodic sharded + compact systems over Goldilocks.**
+Composes single-circuit horizontal packing (`pack_holds_sound`, `pack_ledger_eq`) with
+`Claims.narrow_heap_sound_compact_goldilocks_exported`, deriving `chanIds` and `chanBound`
+directly from `Claims.ExportedIds` without requiring manual `Shaped.check` / `checkContext`. -/
+theorem narrow_compact_single_circuit_sound_goldilocks_exported {source : Generic.Source GF}
+    {entries : List String} {specialized : Generic.Specialized source entries}
+    (compiled : GenericArtifact specialized) (prepared : Physical.Prepared compiled.artifact)
+    {cfg : Depth.Config} (certified : Depth.Certified cfg prepared.system)
+    {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg prepared.system) id) (activated : plan.WellFormedActivation)
+    {name : String} (entry : name ∈ entries)
+    {args : List (SourceValue GF)} {result : Value GF} {wires : List (WireValue GF)}
+    {output : WireValue GF}
+    (signed : Erasure.Signed compiled.system ⟨name, wires, output⟩)
+    {root : Circuit.Message GF}
+    (rooted : Depth.erase cfg root = Erasure.message compiled.system ⟨name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    (entryPlain : cfg.recursive name = false)
+    (arguments : DecodesValues specialized.program.enums wires (entryValues args))
+    (decoded : output.decode specialized.program.enums = some result)
+    (idOf : String → Nat) {S : Periodic.Sharded GF} (ok : S.check = true)
+    {units : List (Chip GF × Option (Unroll GF))} (chipsIn : ∀ u ∈ units, u.1 ∈ plan.singles)
+    (unrolled : ∀ u ∈ units, unitOk idOf u = true)
+    {wide : List (Circuit GF)} {groups : List (List (List Nat))}
+    (circuits : S.system.circuits = List.zipWith Circuit.mergeBy wide groups)
+    (wideEq : wide = units.map (unitCircuit idOf))
+    (lenG : groups.length = wide.length)
+    (merged : ∀ j (hw : j < wide.length) (hg : j < groups.length), wide[j].checkMerge groups[j] = true)
+    {ν : GF → Nat} {tables : List (Periodic.Compact GF)}
+    (tablesOk : Periodic.checkTables S ν tables = true)
+    (mapsIn : ∀ T ∈ tables, T.checkMap S = true → ∀ q ∈ T.parts,
+      q.tag :: q.sub :: q.payload ∈ (Depth.system cfg prepared.system).mapClaims.map (encode idOf))
+    (capacity : Bridge.capacityRowsU units S.system ≤ 2 ^ 39)
+    {bound : Nat} (hbound : bound ≤ 2 ^ 63) (tags : 3 < bound)
+    (codesBound : ∀ e ∈ S.buses, e.2.1 < bound) (labels : Periodic.copyKey S.labelTotal < bound)
+    (shadowBound : ∀ k < S.shards.length, ((S.layout k).shadow S.width).bound ≤ bound)
+    (lookups : Bridge.capacityLookupsU units S.system < bound) (ids : S.system.instances ≤ bound)
+    (parts : (S.system.enumerate S.system.lookupCount).length + 1 +
+      (tables.map (·.parts.length)).sum < bound)
+    (hbits : cfg.bits ≤ 24)
+    (req : (Part.request S.width (encode idOf root)).checkRequest S.system
+      (encode idOf root) = true)
+    (req2 : S.checkRequest2 (Part.request S.width (encode idOf root)) = true)
+    (callables : List String) (hid : idOf = callables.idxOf)
+    (eids : Claims.ExportedIds compiled prepared cfg callables bound root)
+    (enablesOk : ∀ c ∈ plan.singles, checkEnables bound c = true)
+    {H : Nat → Nat} {HT : Nat → Nat} {rows : Nat}
+    (tall : ∀ k < S.shards.length, ((S.layout k).shadow S.width).places.length ≤ H k)
+    (tallT : ∀ t T, tables[t]? = some T → T.rows ≤ HT t)
+    (shardsFit : ∀ k < S.shards.length, H k ≤ rows)
+    (tablesFit : ∀ t < tables.length, HT t ≤ rows)
+    {main : Nat → Nat → GF}
+    (holds : (pack (compactSystemAirs S H tables HT) rows).Holds main)
+    (balanced : Finsupp.mapDomain trimZeros
+      ((pack (compactSystemAirs S H tables HT) rows).ledger main +
+        S.padded2 (Part.request S.width (encode idOf root))) = 0) :
+    let airs := compactSystemAirs S H tables HT
+    let mainT := fun t => sliceMain airs main (S.shards.length + t)
+    (Periodic.compactRom S tables mainT).Valid ∧
+      ∃ value heap, Generic.SourceSemantics.EvalFn source.world name args [] value heap ∧
+        Represents ((Erasure.typedROM compiled.system (Periodic.compactRom S tables mainT)).decode
+          specialized.program.enums) heap value result := by
+  set airs := compactSystemAirs S H tables HT
+  set mainS := sliceMain airs main
+  set mainT := fun t => sliceMain airs main (S.shards.length + t)
+  have hW4 : 4 ≤ S.width := by
+    have keyed := (Periodic.Sharded.check_parts ok).1
+    have valid' := S.system.valid_of_checkKeyed keyed
+    simpa [Periodic.Sharded.system] using valid'.width.1
+  have hIn : ∀ a ∈ airs, Circuit.inBounds a.circuit = true :=
+    compactSystemAirs_inBounds hW4 H tables HT
+  have hRows : ∀ a ∈ airs, a.rows ≤ rows :=
+    compactSystemAirs_rows_le shardsFit tablesFit
+  have hStage : StageHolds airs (sliceMain airs main) := pack_holds_sound hIn hRows holds
+  have hShardRows : ∀ k < S.shards.length, ∀ p < H k,
+      Scalar.Circuit.Satisfies (S.circuit k).constraints (S.assign k (mainS k) p) :=
+    (shardAirs_holds_iff S H mainS).mp ((stageHolds_append _ _ _).mp hStage).1
+  have hLedger : (pack airs rows).ledger main =
+      S.ledger H mainS + Periodic.compactLedger S tables HT mainT := by
+    rw [pack_ledger_eq main hIn hRows]
+    simp only [airs, compactSystemAirs, stageLedger_append]
+    have hLen : (shardAirs S H).length = S.shards.length := by simp [shardAirs]
+    rw [hLen, shardAirs_ledger, compactAirs_ledger]
+    rfl
+  rw [hLedger] at balanced
+  exact Claims.narrow_heap_sound_compact_goldilocks_exported compiled prepared certified plan
+    activated entry signed rooted outside entryPlain arguments decoded idOf ok chipsIn unrolled
+    circuits wideEq lenG merged tablesOk mapsIn capacity hbound tags codesBound labels shadowBound
+    lookups ids parts hbits req req2 callables hid eids enablesOk tall tallT hShardRows balanced
+
 /-- **Prover completeness for a horizontally packed periodic sharded + compact system.** -/
 theorem narrow_compact_single_circuit_complete {F : Type} [Field F] [DecidableEq F]
     {S : Periodic.Sharded F} (hW4 : 4 ≤ S.width)
@@ -1676,6 +1767,10 @@ end SmokeTests
 /-- info: 'Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms narrow_compact_single_circuit_sound_goldilocks
+
+/-- info: 'Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_sound_goldilocks_exported' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms narrow_compact_single_circuit_sound_goldilocks_exported
 
 /-- info: 'Aiur.Tiling.SingleCircuit.narrow_compact_single_circuit_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
