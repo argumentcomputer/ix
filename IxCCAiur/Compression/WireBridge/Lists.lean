@@ -175,7 +175,7 @@ theorem vec_of_ok {E L A : Type} (R : NReader E L) {p : Decoder A} {C : E → Pr
   by_cases hc : (readCount (ofBytes bs)).ok = 0
   · rw [hbad _ hc] at h; cases h
   · obtain ⟨hok, hval, hrest⟩ := hgood _ hc
-    obtain ⟨r1, hu, hr1, _, _⟩ := readCount_ok_ofBytes (readCount_ok_ne hc)
+    obtain ⟨r1, hu, hr1, _⟩ := readCount_ok_ofBytes (readCount_ok_ne hc)
     rw [hok, hr1] at h
     rw [hval, hr1] at hC
     obtain ⟨xs, r, hm, hr, hxs⟩ := R.many_of_ok hE _ r1 h hC

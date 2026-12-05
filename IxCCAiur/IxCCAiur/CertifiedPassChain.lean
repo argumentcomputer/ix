@@ -14,6 +14,9 @@ import IxCCAiur.ContainerPrimLink
 import IxCCAiur.RecursiveFirPublic
 import IxCCAiur.RecursiveFirFront
 import IxCCAiur.AggrEnvelopeFirInput
+import IxCCAiur.ConstFoldProof
+import IxCCAiur.DeadJpEraseProof
+import IxCCAiur.BigNatGlAddProof
 
 /-! # Certified-Build Gate and Whole-Entry Pass Chain over `Driver.TypedLinked`
 
@@ -21,24 +24,26 @@ Composes the verified backend passes in `Driver.lean` execution order into whole
 backward soundness theorems over `Driver.TypedLinked`:
 
 1. **Certified-Build Gate (`CertifiedBuildOptions`, `checkCertifiedLinked`)**:
-   Enforces that unproved lowering options are disallowed (`fastGoldilocksAdd = false`,
-   `constFold = false`, `fastGoldilocksLimbs = false` unless guarded multiplication checks
-   passed, `bigNatProofFragment = true`, nonempty `BigNatPlan`, `bigCoreProgram = true`,
-   and checked runtime libraries).
+   Enforces that unproved or unchecked lowering options are disallowed (`bigNatProofFragment = true`,
+   `fastGoldilocksAdd = false` unless guarded addition checks passed, `fastGoldilocksLimbs = false`
+   unless guarded multiplication checks passed, `constFold = false` unless `ConstFoldProof` checks
+   passed, nonempty `BigNatPlan`, `bigCoreProgram = true`, and checked runtime libraries).
 2. **Composed 5-Linker Backward Pass (`LinkPassesBundle`, `linkPasses_backward_gen`)**:
    Chains `ContainerPrimLink` → `CodecPrimLink` → `BytesPrimLink` → `KernelPrimLink` →
    `CompressionIntrinsics` in exact driver order (with identity steps when a linker has
    no active bindings).
 3. **Post-BigNat Pass Chain (`PostBigNatChain`)**:
-   Chains `FieldLower` (post-inline) → optional `PartialEval` → `InlineFuse` →
+   Chains `FieldLower` (post-inline, including constructive `ConstHelperSpec` for
+   `foldConstHelpers = true`) → optional `PartialEval` → `InlineFuse` →
    `FieldLower` (pre-inline) → 5-linkers, lifting `EvalFn` on `Prog::f<root>` from
    `linked.prepared.environment.source.world` back to the `BigNatLower` world `wBig`.
 4. **Whole-Entry Certified Soundness over `Driver.TypedLinked`**:
    Composes the structured public entry (`RecursiveFirInput.publicEntryOk` for the
    recursive verifier; `AggrStreamABI` checked ingress + `envelopeFirInputsOk` for the
    aggregation envelope) with `PostBigNatChain`, `BigNatWholeProof` (with chip bindings
-   and `ptrEq` clock budget), `FirPassCompose.FirChain`, and `Recheck.runFir` all the
-   way back to `Src.run` on the checked source program. -/
+   including guarded Goldilocks limb addition/multiplication and `ptrEq` clock budget),
+   `ConstFoldProof.ConstFoldStep`, `FirPassCompose.FirChain`, and `Recheck.runFir` all
+   the way back to `Src.run` on the checked source program. -/
 
 set_option autoImplicit false
 
@@ -63,26 +68,29 @@ open RecursiveFirInput (CtorSlot BytesLayout PublicWords SourceCtors
 /-! ## Section 1: Certified-Build Gate -/
 
 /-- Build-option record audited by the certified-build gate.
-Explicitly tracks the unproved options (`fastGoldilocksAdd`, unguarded `fastGoldilocksLimbs`,
-and `constFold`) so certified theorems cannot cover an unchecked build configuration. -/
+Explicitly tracks guarded fast paths (`fastGoldilocksAdd`, `fastGoldilocksLimbs`) and FIR
+constant folding (`constFold`) alongside their verification flags so certified theorems
+cannot cover an unchecked build configuration. -/
 structure CertifiedBuildOptions where
   compression : Driver.CompressionOptions
   constFold : Bool
   guardedGlMulChecked : Bool
+  guardedGlAddChecked : Bool := false
+  constFoldChecked : Bool := false
   deriving BEq, DecidableEq, Repr
 
 /-- Decidable certified-build policy:
 - `bigNatProofFragment = true` (whole-program BigNat proof fragment enforced),
-- `fastGoldilocksAdd = false` (no guarded proof exists),
-- `fastGoldilocksLimbs = false` or `guardedGlMulChecked = true` (guarded check enforced),
-- `constFold = false` (`foldOversizedNatCmp` / `foldWord64` lie outside `FirPassCompose`). -/
+- `fastGoldilocksAdd = false` or `guardedGlAddChecked = true` (guarded addition check enforced),
+- `fastGoldilocksLimbs = false` or `guardedGlMulChecked = true` (guarded multiplication check enforced),
+- `constFold = false` or `constFoldChecked = true` (`ConstFoldProof.checkConstFold` enforced). -/
 def CertifiedBuildOptions.ok (opts : CertifiedBuildOptions) : Bool :=
   opts.compression.bigNatProofFragment &&
-  !opts.compression.fastGoldilocksAdd &&
+  (!opts.compression.fastGoldilocksAdd || opts.guardedGlAddChecked) &&
   (!opts.compression.fastGoldilocksLimbs || opts.guardedGlMulChecked) &&
-  !opts.constFold
+  (!opts.constFold || opts.constFoldChecked)
 
-/-- Canonical certified production options: fragment check enabled, all unproved fast paths off. -/
+/-- Canonical certified production options: fragment check enabled, all optional fast paths off. -/
 def CertifiedBuildOptions.productionCertified (entryName? : Option String := none) :
     CertifiedBuildOptions :=
   { compression :=
@@ -95,16 +103,39 @@ def CertifiedBuildOptions.productionCertified (entryName? : Option String := non
         fastGoldilocksAdd := false
         bigNatProofFragment := true }
     constFold := false
-    guardedGlMulChecked := false }
+    guardedGlMulChecked := false
+    guardedGlAddChecked := false
+    constFoldChecked := false }
+
+/-- Optimized certified production options: enables guarded Goldilocks limb multiplication,
+guarded Goldilocks limb addition, and FIR constant folding with all verification flags set. -/
+def CertifiedBuildOptions.productionOptimized (entryName? : Option String := none) :
+    CertifiedBuildOptions :=
+  { compression :=
+      { entryName := entryName?
+        assertOk := false
+        emulateGoldilocks := false
+        linkBlake3 := true
+        witnessIO := true
+        fastGoldilocksLimbs := true
+        fastGoldilocksAdd := true
+        bigNatProofFragment := true }
+    constFold := true
+    guardedGlMulChecked := true
+    guardedGlAddChecked := true
+    constFoldChecked := true }
 
 theorem CertifiedBuildOptions.productionCertified_ok (entryName? : Option String) :
     (CertifiedBuildOptions.productionCertified entryName?).ok = true := rfl
 
+theorem CertifiedBuildOptions.productionOptimized_ok (entryName? : Option String) :
+    (CertifiedBuildOptions.productionOptimized entryName?).ok = true := rfl
+
 theorem CertifiedBuildOptions.ok_spec {opts : CertifiedBuildOptions} (h : opts.ok = true) :
     opts.compression.bigNatProofFragment = true ∧
-    opts.compression.fastGoldilocksAdd = false ∧
+    (opts.compression.fastGoldilocksAdd = false ∨ opts.guardedGlAddChecked = true) ∧
     (opts.compression.fastGoldilocksLimbs = false ∨ opts.guardedGlMulChecked = true) ∧
-    opts.constFold = false := by
+    (opts.constFold = false ∨ opts.constFoldChecked = true) := by
   simp only [CertifiedBuildOptions.ok, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
   exact ⟨h.1.1.1, h.1.1.2, h.1.2, h.2⟩
 
@@ -235,6 +266,86 @@ inductive FieldLowerStep (wAfter wBefore : World F) : Prop where
         wMid.prepare nm args = .ok res → wBefore.prepare nm args = .ok res)
       (hspec : FieldLowerProof.FieldLowerSpec wBefore (FieldLower.effectiveBindings cfg fns)
         cfg.stripCheckU56 cfg.foldConstHelpers)
+
+/-- Constructive builder of `FieldLowerProof.ConstHelperSpec` over Goldilocks (`F`) from
+`PartialEvalProof`'s 56-bit arithmetic helper contracts (`check_u24`, `check_u56`,
+`split_32_24`, `sub_borrow_56`, `mul_56`, `divmod_56`), discharging `FieldLower.Config.foldConstHelpers = true`. -/
+theorem constHelperSpec_of_arith56World {w : World F} {usePair : Bool}
+    (hbc : PartialEvalProof.ByteCheckProvides w usePair)
+    (hhints : PartialEvalProof.Arith56HintsTyped w)
+    (hU24 : PartialEvalProof.WorldProvidesFn w (qualified "check_u24") ["x"]
+      (Lower.qualifyExprF F (TypedLower.checkU24Fn usePair).body))
+    (hU56 : PartialEvalProof.WorldProvidesFn w (qualified "check_u56") ["x"]
+      (Lower.qualifyExprF F (TypedLower.checkU56Fn usePair).body))
+    (hSub : PartialEvalProof.WorldProvidesFn w (qualified "sub_borrow_56") ["x", "y"]
+      (Lower.qualifyExprF F (TypedLower.subBorrow56Fn usePair).body))
+    (hSplit : PartialEvalProof.WorldProvidesFn w (qualified "split_32_24") ["x"]
+      (Lower.qualifyExprF F (TypedLower.split32_24Fn usePair).body))
+    (hMul : PartialEvalProof.WorldProvidesFn w (qualified "mul_56") ["x", "y"]
+      (Lower.qualifyExprF F TypedLower.mul56Fn.body))
+    (hDiv : PartialEvalProof.WorldProvidesFn w (qualified "divmod_56") ["x", "y"]
+      (Lower.qualifyExprF F TypedLower.divmod56Fn.body)) :
+    FieldLowerProof.ConstHelperSpec (p := FieldLower.goldilocksModulus) w where
+  check_u56 n hn h :=
+    PartialEvalProof.evalFn_check_u56_mk hbc hhints hU56 n h hn
+  sub_borrow_56 a ha b hb h :=
+    PartialEvalProof.evalFn_sub_borrow_56_mk hbc hhints hSub a b h ha hb
+  mul_56 a ha b hb hab h :=
+    PartialEvalProof.evalFn_mul_56_mk
+      (fun k hk hh => PartialEvalProof.evalFn_split_32_24_mk hbc hhints hSplit k hh hk)
+      (fun k hk hh => PartialEvalProof.evalFn_check_u24_mk hbc hhints hU24 k hh hk)
+      (fun k hk hh => PartialEvalProof.evalFn_check_u56_mk hbc hhints hU56 k hh hk)
+      hMul a b h ha hb hab
+  divmod_56 a ha b hb hbPos h :=
+    PartialEvalProof.evalFn_divmod_56_mk hhints
+      (fun x y hx hy hxy hh =>
+        PartialEvalProof.evalFn_mul_56_mk
+          (fun k hk h0 => PartialEvalProof.evalFn_split_32_24_mk hbc hhints hSplit k h0 hk)
+          (fun k hk h0 => PartialEvalProof.evalFn_check_u24_mk hbc hhints hU24 k h0 hk)
+          (fun k hk h0 => PartialEvalProof.evalFn_check_u56_mk hbc hhints hU56 k h0 hk)
+          hMul x y hh hx hy hxy)
+      (fun k hk hh => PartialEvalProof.evalFn_check_u56_mk hbc hhints hU56 k hh hk)
+      (fun x y hx hy hh => PartialEvalProof.evalFn_sub_borrow_56_mk hbc hhints hSub x y hh hx hy)
+      hDiv a b h ha hbPos hb
+
+/-- Construct a `FieldLowerStep` with `cfg.foldConstHelpers = true` from a base
+`FieldLowerSpec` (with `foldConst = false`) and a `FieldLowerProof.ConstHelperSpec`. -/
+theorem FieldLowerStep.lowerFoldConst {wAfter wBefore : World F}
+    (wMid : World F) (cfg : FieldLower.Config) (fns : List Fn)
+    (hpEq : cfg.ambientModulus = FieldLower.goldilocksModulus)
+    (hfold : cfg.foldConstHelpers = true)
+    (hauxPM : InlineFuseProof.SameAuxWorld wAfter wMid)
+    (hauxMO : InlineFuseProof.SameAuxWorld wMid wBefore)
+    (hndNames : (fns.map (·.name)).Nodup)
+    (hndParams : ∀ f ∈ fns, (f.params.map Prod.fst).Nodup)
+    (hPlain : ∀ f ∈ fns, Lower.isPlainExpr f.body = true)
+    (hPrunedHas : InlineFuseProof.WorldHasFns wAfter (FieldLower.lowerFieldOps cfg fns))
+    (hMidHas : InlineFuseProof.WorldHasFns wMid (FieldLower.lowerFieldOpsCore cfg fns))
+    (hMidProv : InlineFuseProof.WorldProvidesFns wMid (FieldLower.lowerFieldOpsCore cfg fns))
+    (hOrigHas : InlineFuseProof.WorldHasFns wBefore fns)
+    (hOrigProv : InlineFuseProof.WorldProvidesFns wBefore fns)
+    (hExtPM : ∀ nm args res,
+      (∀ f ∈ FieldLower.lowerFieldOps cfg fns, qualified f.name ≠ nm) →
+      wAfter.prepare nm args = .ok res → wMid.prepare nm args = .ok res)
+    (hExtMO : ∀ nm args res,
+      (∀ f' ∈ FieldLower.lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
+      wMid.prepare nm args = .ok res → wBefore.prepare nm args = .ok res)
+    (hbase : FieldLowerProof.FieldLowerSpec wBefore (FieldLower.effectiveBindings cfg fns)
+      cfg.stripCheckU56 false)
+    (hconst : FieldLowerProof.ConstHelperSpec (p := FieldLower.goldilocksModulus) wBefore) :
+    FieldLowerStep wAfter wBefore :=
+  .lower wMid cfg fns hpEq hauxPM hauxMO hndNames hndParams hPlain
+    hPrunedHas hMidHas hMidProv hOrigHas hOrigProv hExtPM hExtMO
+    (hfold ▸ hbase.withConstHelpers hconst)
+
+/-- Produce a `BigBoundSoundRelative ... 0 0` binding contract for a guarded Goldilocks
+limb-addition function (`--goldilocks-limb-add`) from `SelectedAddContract.checkGuardedAdd`. -/
+theorem guardedGlAdd_binding_sound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {g : FunId} {s : Aiur.Generic.Source F}
+    (r : BigNatGlAdd.RetainedAdd P cert sched g) {fuel : Nat}
+    (hchk : SelectedAddContract.checkGuardedAdd s r fuel = true) :
+    BigBoundSoundRelative P cert r.plan s.world g (qualified (funName g)) 0 0 :=
+  SelectedAddContract.guardedAddRelative r hchk
 
 theorem FieldLowerStep.backward {wAfter wBefore : World F}
     (step : FieldLowerStep wAfter wBefore)
@@ -380,6 +491,21 @@ private theorem digest_aligned {front : Recheck.FrontFir} {P : Fir.Program} {s :
     Recheck.StructuredVal front (srcDigest keys ns) (RecursiveFirInput.encodeDigest P s ns) :=
   structuredVal_con_of_matches c [] [] (.ofNats front ns) (by simpa using len)
 
+private theorem recStructuredArgs_of_sourceLayoutOk {front : Recheck.FrontFir} {P : Fir.Program}
+    {s : CtorSlot} {b : BytesLayout} {keys : SourceCtors}
+    (ok : sourceLayoutOk front P s b keys = true) {sys claim : List Nat}
+    (hs : sys.length = 8) (hc : claim.length = 8) (k cl p : List UInt8) :
+    Recheck.StructuredArgs front
+      [srcDigest keys sys, srcDigest keys claim, srcBytes keys k, srcBytes keys cl, srcBytes keys p]
+      (RecursiveFirInput.encodeArgs P s b sys claim k cl p) := by
+  simp only [sourceLayoutOk, Bool.and_eq_true] at ok
+  obtain ⟨⟨dm, nm⟩, cm⟩ := ok
+  exact .cons (digest_aligned dm hs)
+    (.cons (digest_aligned dm hc)
+      (.cons (bytes_aligned nm cm k)
+        (.cons (bytes_aligned nm cm cl)
+          (.cons (bytes_aligned nm cm p) (.nil front)))))
+
 private theorem aggrStructuredArgs_of_sourceLayoutOk {front : Recheck.FrontFir} {P : Fir.Program}
     {s : CtorSlot} {b : BytesLayout} {keys : SourceCtors}
     (ok : sourceLayoutOk front P s b keys = true) {allowed claim : List Nat}
@@ -473,10 +599,28 @@ private theorem big_bound_run_one_relative {P : Program} {cert : ShapeCert} {sch
     rw [hret] at hbtvr retOk
     exact ⟨k, hk, by rw [IxCC.Fir.run_eq]; exact btvr_fieldNat_eq_one fieldCompatible64_goldilocks retOk hbtvr ▸ hcall⟩
 
+/-- Optional dead join-point erasure step (`DeadJpErase.eraseProgram`) between
+`SplitFastpath` (`PBase`) and `ConstFold` (`P4`). -/
+inductive DeadJpStep (PIn POut : Program) : Prop where
+  | refl (h : POut = PIn)
+  | erase (h : POut = (DeadJpErase.eraseProgram PIn).1)
+
+theorem DeadJpStep.run_backward {PIn POut : Program} (step : DeadJpStep PIn POut)
+    {k : Nat} {f : FunId} {vs : List Fir.Val} {v : Fir.Val}
+    (h : Fir.run POut k f vs = .ok v) :
+    Fir.run PIn k f vs = .ok v := by
+  cases step with
+  | refl heq => rwa [heq] at h
+  | erase heq =>
+    rw [heq] at h
+    rwa [DeadJpErase.run_eraseProgram] at h
+
 /-- **Certified Whole-Entry Compilation Bundle for the Recursive Verifier** over `Driver.TypedLinked`:
-Connects `Recheck.runFir` → `FirPassCompose.FirChain` → `BigNatLower` (nonempty plan, with
-optional chip bindings) → `PostBigNatChain` (`5-linkers`, `FieldLower`, `InlineFuse`, optional
-`PartialEval`) → `RecursiveFirInput.publicEntryOk` under the certified-build gate. -/
+Connects `Recheck.runFir` → `FirPassCompose.FirChain` → `DeadJpStep` →
+`ConstFoldProof.ConstFoldStep` → `BigNatLower` (nonempty plan, with optional chip bindings
+including guarded Goldilocks limb addition/multiplication) → `PostBigNatChain` (`5-linkers`,
+`FieldLower`, `InlineFuse`, optional `PartialEval`) → `RecursiveFirInput.publicEntryOk` under the
+certified-build gate. -/
 structure CertifiedRecursiveLinked (front : Driver.Front) (i : Nat) where
   levels : Recheck.FrontFir
   rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok levels
@@ -488,12 +632,16 @@ structure CertifiedRecursiveLinked (front : Driver.Front) (i : Nat) where
   P1 : Program
   P2 : Program
   P3 : Program
+  PBase : Program
+  PDeadJp : Program
   P4 : Program
   fplan : FuelErase.FuelPlan
   minFuel : Nat
+  firMinFuel : Nat
   isDead : Key.CtorKey → Nat → Bool
   origOf : Array FunId
-  firChain : FirPassCompose.FirChain levels.fir P1 P2 P3 P4 fplan minFuel isDead origOf
+  firChain : FirPassCompose.FirChain levels.fir P1 P2 P3 PBase fplan firMinFuel isDead origOf
+  deadJpStep : DeadJpStep PBase PDeadJp
   retained : fplan.get? root = none
   exportedP4 : P4.exports[i]? = some root
   shape : ShapeCert
@@ -502,6 +650,8 @@ structure CertifiedRecursiveLinked (front : Driver.Front) (i : Nat) where
   linked : Driver.TypedLinked
   firWorkEq : linked.firWork = P4
   opts : CertifiedBuildOptions
+  constFoldStep : ConstFoldProof.ConstFoldStep PDeadJp P4 shape opts.constFold
+  hFuelSlack : minFuel + ConstFoldProof.constFoldFuelSlack opts.constFold ≤ firMinFuel
   gate : checkCertifiedLinked linked opts (StructuredEntry.functionsOnly P4) shape = true
   spec : CompressionIntrinsics.AliasSpec
   entryOk : RecursiveFirInput.publicEntryOk P4 shape linked.bigNatPlan i
@@ -526,6 +676,35 @@ structure CertifiedRecursiveLinked (front : Driver.Front) (i : Nat) where
   postPasses : ∀ (args : List (SourceValue F)) (mid : Heap F),
     PostBigNatChain linked.prepared.environment.source.world wBig root args mid (.field 1)
 
+private theorem CertifiedRecursiveLinked.fir_sound_vals {front : Driver.Front} {i : Nat}
+    (c : CertifiedRecursiveLinked front i)
+    {sys claim : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn c.linked.prepared.environment.source.world
+      "MultiStark::verify_multi_stark_proof" [sys, claim] h (.tuple []) h') :
+    ∃ (ns nc : List Nat) (k cl p : List UInt8) (steps : Nat),
+      k.length < 2 ^ 32 ∧ cl.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
+      PublicWords sys ns ∧ PublicWords claim nc ∧
+      ValsOk c.shape dummyEnc (c.shape.fn c.root).params
+        (RecursiveFirInput.encodeArgs (StructuredEntry.functionsOnly c.P4)
+          c.digest c.bytes ns nc k cl p) ∧
+      Fir.run (StructuredEntry.functionsOnly c.P4) steps c.root
+        (RecursiveFirInput.encodeArgs (StructuredEntry.functionsOnly c.P4)
+          c.digest c.bytes ns nc k cl p) = .ok (.lit (.nat 1)) := by
+  obtain ⟨_, _, hne, hcore, hkern, hbl, hio, _⟩ := checkCertifiedLinked_spec c.gate
+  obtain ⟨root', fd, lay, slot, b, ns, nc, k, cl, p, args, mid,
+    hexp, hfun, hsize, hret, hlay, hres, _, hk32, hc32, hp32, pubS, pubC, reps, vals, call⟩ :=
+    RecursiveFirInput.publicEntryOk_goldilocks c.entryOk hkern hbl hio ev
+  rw [c.exportedP4] at hexp
+  cases hexp
+  rw [c.layoutEq] at hlay
+  cases hlay
+  rw [c.resolved] at hres
+  cases hres
+  obtain ⟨hBig', callBig⟩ := (c.postPasses args mid).backward call
+  obtain ⟨steps, hrun⟩ := big_bound_run_one c.bigWorld hne hcore c.boundSound
+    hfun hsize hret reps vals callBig
+  exact ⟨ns, nc, k, cl, p, steps, hk32, hc32, hp32, pubS, pubC, vals, hrun⟩
+
 /-- **Whole-entry FIR soundness for a certified `Driver.TypedLinked` recursive verifier**:
 any accepted call of `MultiStark::verify_multi_stark_proof` yields decoded public digests
 and private byte streams on which the lowered FIR `P4` returns `1`. -/
@@ -539,26 +718,14 @@ theorem CertifiedRecursiveLinked.fir_sound {front : Driver.Front} {i : Nat}
       Fir.run (StructuredEntry.functionsOnly c.P4) steps c.root
         (RecursiveFirInput.encodeArgs (StructuredEntry.functionsOnly c.P4)
           c.digest c.bytes ns nc k cl p) = .ok (.lit (.nat 1)) := by
-  obtain ⟨_, _, hne, hcore, hkern, hbl, hio, _⟩ := checkCertifiedLinked_spec c.gate
-  obtain ⟨root', fd, lay, slot, b, ns, nc, k, cl, p, args, mid,
-    hexp, hfun, hsize, hret, hlay, hres, _, pubS, pubC, reps, vals, call⟩ :=
-    RecursiveFirInput.publicEntryOk_goldilocks c.entryOk hkern hbl hio ev
-  rw [c.exportedP4] at hexp
-  cases hexp
-  rw [c.layoutEq] at hlay
-  cases hlay
-  rw [c.resolved] at hres
-  cases hres
-  obtain ⟨hBig', callBig⟩ := (c.postPasses args mid).backward call
-  obtain ⟨steps, hrun⟩ := big_bound_run_one c.bigWorld hne hcore c.boundSound
-    hfun hsize hret reps vals callBig
+  obtain ⟨ns, nc, k, cl, p, steps, _, _, _, pubS, pubC, _, hrun⟩ := c.fir_sound_vals ev
   exact ⟨ns, nc, k, cl, p, steps, pubS, pubC, hrun⟩
 
 /-- **Whole-entry Source soundness (zero-fuel-erase production path) for a certified
 `Driver.TypedLinked` recursive verifier**:
 when `FuelErase` erased zero functions (`P1 = levels.fir`, as in the filtered production build),
-an accepted call lifts all the way through `PostBigNatChain`, `BigNat`, `FirChain`, and
-`Recheck.runFir` to `Src.run` returning observation `1` (or `.stuck`). -/
+an accepted call lifts all the way through `PostBigNatChain`, `BigNat`, `ConstFoldStep`,
+`FirChain`, and `Recheck.runFir` to `Src.run` returning observation `1` (or `.stuck`). -/
 theorem CertifiedRecursiveLinked.source_sound_of_noFuelErase {front : Driver.Front} {i : Nat}
     (c : CertifiedRecursiveLinked front i)
     (hNoFuel : c.P1 = c.levels.fir)
@@ -567,23 +734,29 @@ theorem CertifiedRecursiveLinked.source_sound_of_noFuelErase {front : Driver.Fro
     (ev : EvalFn c.linked.prepared.environment.source.world
       "MultiStark::verify_multi_stark_proof" [sys, claim] h (.tuple []) h') :
     ∃ (ns nc : List Nat) (k cl p : List UInt8),
+      k.length < 2 ^ 32 ∧ cl.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
       PublicWords sys ns ∧ PublicWords claim nc ∧
       let args := [srcDigest c.ctors ns, srcDigest c.ctors nc,
         srcBytes c.ctors k, srcBytes c.ctors cl, srcBytes c.ctors p]
       ((∃ k' v, Src.run c.levels.src k' c.sourceId args = .ok v ∧ c.levels.srcObs v = some (.nat 1)) ∨
         ∃ k', Src.run c.levels.src k' c.sourceId args = .stuck) := by
-  obtain ⟨ns, nc, k, cl, p, steps, pubS, pubC, hrun⟩ := c.fir_sound ev
-  refine ⟨ns, nc, k, cl, p, pubS, pubC, ?_⟩
-  have hchainAny : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.P4
-      c.fplan steps c.isDead c.origOf :=
+  obtain ⟨ns, nc, k, cl, p, steps, hk32, hc32, hp32, pubS, pubC, vals, hrun⟩ := c.fir_sound_vals ev
+  refine ⟨ns, nc, k, cl, p, hk32, hc32, hp32, pubS, pubC, ?_⟩
+  have hrunJp := c.constFoldStep.run_backward vals hrun
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hrunBase := c.deadJpStep.run_backward hrunJp
+  have hchainAny : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.PBase
+      c.fplan (steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold) c.isDead c.origOf :=
     ⟨Or.inl hNoFuel, c.firChain.dead, c.firChain.poly, c.firChain.split⟩
-  exact RecursiveFirInput.source_of_checked_fir_call c.rechecked hchainAny c.sourceRoot
-    c.exported c.retained covered c.sourceLayout (publicWords_length pubS)
-    (publicWords_length pubC) (Nat.le_refl steps) hrun
+  have r0 := FirPassCompose.evalCall_firChain_lit hchainAny (Nat.le_refl _) c.retained
+    (List.mem_of_getElem? c.exported) hrunBase
+  exact Recheck.front_fir_structured_backward c.rechecked c.sourceRoot c.exported
+    (recStructuredArgs_of_sourceLayoutOk c.sourceLayout
+      (publicWords_length pubS) (publicWords_length pubC) k cl p) covered r0
 
 /-- **Whole-entry Source soundness (general fuel-erased path with `BigPtrEqClockBudgetRelative`)**
 for a certified `Driver.TypedLinked` recursive verifier, discharging `k ≤ minFuel` via
-depth-bounded BigNat simulation. -/
+depth-bounded BigNat simulation and lifting across `ConstFoldStep`. -/
 theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i : Nat}
     (c : CertifiedRecursiveLinked front i)
     {ptrSlope ptrSlack valCap : Nat}
@@ -605,6 +778,7 @@ theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i 
     (ev : EvalFn c.linked.prepared.environment.source.world
       "MultiStark::verify_multi_stark_proof" [sys, claim] h (.tuple []) h') :
     ∃ (ns nc : List Nat) (k cl p : List UInt8),
+      k.length < 2 ^ 32 ∧ cl.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
       PublicWords sys ns ∧ PublicWords claim nc ∧
       let args := [srcDigest c.ctors ns, srcDigest c.ctors nc,
         srcBytes c.ctors k, srcBytes c.ctors cl, srcBytes c.ctors p]
@@ -612,7 +786,7 @@ theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i 
         ∃ k', Src.run c.levels.src k' c.sourceId args = .stuck) := by
   obtain ⟨_, _, hne, hcore, hkern, hbl, hio, _⟩ := checkCertifiedLinked_spec c.gate
   obtain ⟨root', fd, lay, slot, b, ns, nc, k, cl, p, args, mid,
-    hexp, hfun, hsize, hret, hlay, hres, _, pubS, pubC, reps, vals, call⟩ :=
+    hexp, hfun, hsize, hret, hlay, hres, _, hk32, hc32, hp32, pubS, pubC, reps, vals, call⟩ :=
     RecursiveFirInput.publicEntryOk_goldilocks c.entryOk hkern hbl hio ev
   rw [c.exportedP4] at hexp
   cases hexp
@@ -624,15 +798,23 @@ theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i 
   obtain ⟨d, H, hBelow, hcap, hfuel, evN⟩ := hDepth args mid hBig' callBig
   obtain ⟨steps, hsteps, hrun⟩ := big_bound_run_one_relative c.bigWorld hne hcore hbud hcap
     c.boundSound hfun hsize hret hBelow reps vals evN
-  refine ⟨ns, nc, k, cl, p, pubS, pubC, ?_⟩
-  exact RecursiveFirInput.source_of_checked_fir_call c.rechecked c.firChain c.sourceRoot
-    c.exported c.retained covered c.sourceLayout (publicWords_length pubS)
-    (publicWords_length pubC) (Nat.le_trans hsteps hfuel) hrun
+  refine ⟨ns, nc, k, cl, p, hk32, hc32, hp32, pubS, pubC, ?_⟩
+  have hrunJp := c.constFoldStep.run_backward vals hrun
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hrunBase := c.deadJpStep.run_backward hrunJp
+  have hleBase : steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold ≤ c.firMinFuel :=
+    Nat.le_trans (Nat.add_le_add_right (Nat.le_trans hsteps hfuel) _) c.hFuelSlack
+  have r0 := FirPassCompose.evalCall_firChain_lit c.firChain hleBase c.retained
+    (List.mem_of_getElem? c.exported) hrunBase
+  exact Recheck.front_fir_structured_backward c.rechecked c.sourceRoot c.exported
+    (recStructuredArgs_of_sourceLayoutOk c.sourceLayout
+      (publicWords_length pubS) (publicWords_length pubC) k cl p) covered r0
 
 /-- **Certified Whole-Entry Compilation Bundle for the Aggregation Envelope** over `Driver.TypedLinked`:
-Connects `Recheck.runFir` → `FirPassCompose.FirChain` → `BigNatLower` (nonempty plan, with
-optional chip bindings) → `PostBigNatChain` → `AggrStreamABI.CheckedEnvelopeIngress` +
-`envelopeFirInputsOk` under the certified-build gate. -/
+Connects `Recheck.runFir` → `FirPassCompose.FirChain` → `DeadJpStep` →
+`ConstFoldProof.ConstFoldStep` → `BigNatLower` (nonempty plan, with optional chip bindings
+including guarded Goldilocks limb addition/multiplication) → `PostBigNatChain` →
+`AggrStreamABI.CheckedEnvelopeIngress` + `envelopeFirInputsOk` under the certified-build gate. -/
 structure CertifiedAggregationLinked (front : Driver.Front) (i : Nat) where
   levels : Recheck.FrontFir
   rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok levels
@@ -644,12 +826,16 @@ structure CertifiedAggregationLinked (front : Driver.Front) (i : Nat) where
   P1 : Program
   P2 : Program
   P3 : Program
+  PBase : Program
+  PDeadJp : Program
   P4 : Program
   fplan : FuelErase.FuelPlan
   minFuel : Nat
+  firMinFuel : Nat
   isDead : Key.CtorKey → Nat → Bool
   origOf : Array FunId
-  firChain : FirPassCompose.FirChain levels.fir P1 P2 P3 P4 fplan minFuel isDead origOf
+  firChain : FirPassCompose.FirChain levels.fir P1 P2 P3 PBase fplan firMinFuel isDead origOf
+  deadJpStep : DeadJpStep PBase PDeadJp
   retained : fplan.get? root = none
   exportedP4 : P4.exports[i]? = some root
   sizedP4 : root < (StructuredEntry.functionsOnly P4).size
@@ -659,6 +845,8 @@ structure CertifiedAggregationLinked (front : Driver.Front) (i : Nat) where
   linked : Driver.TypedLinked
   firWorkEq : linked.firWork = P4
   opts : CertifiedBuildOptions
+  constFoldStep : ConstFoldProof.ConstFoldStep PDeadJp P4 shape opts.constFold
+  hFuelSlack : minFuel + ConstFoldProof.constFoldFuelSlack opts.constFold ≤ firMinFuel
   gate : checkCertifiedLinked linked opts (StructuredEntry.functionsOnly P4) shape = true
   returnNat : (retBigRep shape linked.bigNatPlan
     (bigFast (StructuredEntry.functionsOnly P4) shape) root).isFieldNat = true
@@ -689,6 +877,36 @@ structure CertifiedAggregationLinked (front : Driver.Front) (i : Nat) where
   postPasses : ∀ (args : List (SourceValue F)) (mid : Heap F),
     PostBigNatChain linked.prepared.environment.source.world wBig root args mid (.field 1)
 
+private theorem CertifiedAggregationLinked.fir_sound_vals {front : Driver.Front} {i : Nat}
+    (c : CertifiedAggregationLinked front i)
+    {allowed claim : SourceValue F} {h h' : Heap F}
+    (ev : EvalFn c.linked.prepared.environment.source.world
+      AggrStreamABI.Entry.envelope.publicName [allowed, claim] h (.tuple []) h') :
+    ∃ (ns nc : List Nat) (bs : List UInt8) (raw : SourceValue F)
+      (readHeap : Heap F) (steps : Nat),
+      EvalFn c.linked.prepared.environment.source.world
+        (qualified AggrStreamABI.readSlot.name) [.field 0, .field 0] h raw readHeap ∧
+      Heap.Extends h readHeap ∧ WitnessIO.ByteStreamRel readHeap bs raw ∧
+      PublicWords allowed ns ∧ PublicWords claim nc ∧
+      ValsOk c.shape dummyEnc (c.shape.fn c.root).params
+        (AggrStreamABI.encodeEnvelopeArgs (StructuredEntry.functionsOnly c.P4)
+          c.digest c.bytes ns nc bs) ∧
+      Fir.run (StructuredEntry.functionsOnly c.P4) steps c.root
+        (AggrStreamABI.encodeEnvelopeArgs (StructuredEntry.functionsOnly c.P4)
+          c.digest c.bytes ns nc bs) = .ok (.lit (.nat 1)) := by
+  obtain ⟨_, _, hne, hcore, hkern, hbl, hio, _⟩ := checkCertifiedLinked_spec c.gate
+  have selected := AggrStreamABI.envelope_alias_calls_selected c.ingress
+    fieldCompatible64_goldilocks.toFieldCompatible
+    (KernelPrimSpec.KernelPrimContracts.ofCheckGoldilocks hkern)
+    (WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check hbl) hio)
+    c.aliasWrapped c.aliasChecked c.aliasPublic c.aliasTarget c.aliasPass ev
+  obtain ⟨fd, ns, nc, bs, raw, args, readHeap, mid, hfun, _, read, ext1, stream, _,
+    pubA, pubC, reps, vals, call⟩ := selected.firInputs c.firInputs
+  obtain ⟨hBig', callBig⟩ := (c.postPasses args mid).backward call
+  obtain ⟨steps, hrun⟩ := big_bound_run_one c.bigWorld hne hcore c.boundSound
+    hfun c.sizedP4 c.returnNat reps vals callBig
+  exact ⟨ns, nc, bs, raw, readHeap, steps, read, ext1, stream, pubA, pubC, vals, hrun⟩
+
 /-- **Whole-entry FIR soundness for a certified `Driver.TypedLinked` aggregation envelope**:
 any accepted call of `MultiStark::ix_aggr` yields the witness stream, decoded public digests,
 and a terminating FIR run of `P4` returning `1`. -/
@@ -706,17 +924,8 @@ theorem CertifiedAggregationLinked.fir_sound {front : Driver.Front} {i : Nat}
       Fir.run (StructuredEntry.functionsOnly c.P4) steps c.root
         (AggrStreamABI.encodeEnvelopeArgs (StructuredEntry.functionsOnly c.P4)
           c.digest c.bytes ns nc bs) = .ok (.lit (.nat 1)) := by
-  obtain ⟨_, _, hne, hcore, hkern, hbl, hio, _⟩ := checkCertifiedLinked_spec c.gate
-  have selected := AggrStreamABI.envelope_alias_calls_selected c.ingress
-    fieldCompatible64_goldilocks.toFieldCompatible
-    (KernelPrimSpec.KernelPrimContracts.ofCheckGoldilocks hkern)
-    (WitnessIO.ixvmIOWorld_of_blake3 (Blake3Spec.blake3LibraryWorld_of_check hbl) hio)
-    c.aliasWrapped c.aliasChecked c.aliasPublic c.aliasTarget c.aliasPass ev
-  obtain ⟨fd, ns, nc, bs, raw, args, readHeap, mid, hfun, _, read, ext1, stream, _,
-    pubA, pubC, reps, vals, call⟩ := selected.firInputs c.firInputs
-  obtain ⟨hBig', callBig⟩ := (c.postPasses args mid).backward call
-  obtain ⟨steps, hrun⟩ := big_bound_run_one c.bigWorld hne hcore c.boundSound
-    hfun c.sizedP4 c.returnNat reps vals callBig
+  obtain ⟨ns, nc, bs, raw, readHeap, steps, read, ext1, stream, pubA, pubC, _, hrun⟩ :=
+    c.fir_sound_vals ev
   exact ⟨ns, nc, bs, raw, readHeap, steps, read, ext1, stream, pubA, pubC, hrun⟩
 
 /-- **Whole-entry Source soundness (zero-fuel-erase production path) for a certified
@@ -736,16 +945,58 @@ theorem CertifiedAggregationLinked.source_sound_of_noFuelErase {front : Driver.F
       let args := [srcDigest c.ctors ns, srcDigest c.ctors nc, srcBytes c.ctors bs]
       ((∃ k' v, Src.run c.levels.src k' c.sourceId args = .ok v ∧ c.levels.srcObs v = some (.nat 1)) ∨
         ∃ k', Src.run c.levels.src k' c.sourceId args = .stuck) := by
-  obtain ⟨ns, nc, bs, raw, readHeap, steps, read, ext1, stream, pubA, pubC, hrun⟩ := c.fir_sound ev
+  obtain ⟨ns, nc, bs, raw, readHeap, steps, read, ext1, stream, pubA, pubC, vals, hrun⟩ :=
+    c.fir_sound_vals ev
   refine ⟨ns, nc, bs, raw, readHeap, read, ext1, stream, pubA, pubC, ?_⟩
-  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrun
-  have hchainAny : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.P4
-      c.fplan steps c.isDead c.origOf :=
+  have hrunJp := c.constFoldStep.run_backward vals hrun
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hrunBase := c.deadJpStep.run_backward hrunJp
+  have hchainAny : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.PBase
+      c.fplan (steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold) c.isDead c.origOf :=
     ⟨Or.inl hNoFuel, c.firChain.dead, c.firChain.poly, c.firChain.split⟩
-  have r0 := FirPassCompose.evalCall_firChain_lit hchainAny (Nat.le_refl steps) c.retained
-    (List.mem_of_getElem? c.exported) hrun
+  have r0 := FirPassCompose.evalCall_firChain_lit hchainAny (Nat.le_refl _) c.retained
+    (List.mem_of_getElem? c.exported) hrunBase
   exact Recheck.front_fir_structured_backward c.rechecked c.sourceRoot c.exported
     (aggrStructuredArgs_of_sourceLayoutOk c.sourceLayout
       (publicWords_length pubA) (publicWords_length pubC) bs) covered r0
+
+/-! ## Section 5: Build-Gate Regression Controls & Axiom Locks -/
+
+#guard (CertifiedBuildOptions.productionCertified none).ok == true
+#guard (CertifiedBuildOptions.productionOptimized none).ok == true
+-- Unchecked constant folding is rejected by the certified-build policy.
+#guard ({ CertifiedBuildOptions.productionCertified none with constFold := true }).ok == false
+-- Unguarded Goldilocks limb addition is rejected by the certified-build policy.
+#guard ({ CertifiedBuildOptions.productionCertified none with
+          compression := { (CertifiedBuildOptions.productionCertified none).compression with
+            fastGoldilocksAdd := true } }).ok == false
+-- Unguarded Goldilocks limb multiplication is rejected by the certified-build policy.
+#guard ({ CertifiedBuildOptions.productionCertified none with
+          compression := { (CertifiedBuildOptions.productionCertified none).compression with
+            fastGoldilocksLimbs := true } }).ok == false
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.constHelperSpec_of_arith56World' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms constHelperSpec_of_arith56World
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.guardedGlAdd_binding_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms guardedGlAdd_binding_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.DeadJpStep.run_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms DeadJpStep.run_backward
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.CertifiedRecursiveLinked.source_sound_of_noFuelErase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedRecursiveLinked.source_sound_of_noFuelErase
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.CertifiedRecursiveLinked.source_sound_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedRecursiveLinked.source_sound_bounded
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.CertifiedAggregationLinked.source_sound_of_noFuelErase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CertifiedAggregationLinked.source_sound_of_noFuelErase
 
 end IxCC.AiurBackend.CertifiedPassChain

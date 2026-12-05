@@ -252,7 +252,7 @@ termination_by structural cs
 def claimsOnto (cs : U64ListList) (tail : ByteList) : ByteList :=
   countOnto (u64ListListLen cs) (claimsOntoEach cs tail)
 
-@[circuit_noinline]
+@[circuit_inline]
 def headerOnto (h : ShardHeader) (tail : ByteList) : ByteList :=
   activeOnto h.active
     (capOnto h.stage1
@@ -431,7 +431,7 @@ def selectRowsLe (rows : U64ListList) (lhs : NatList) (target : Nat) : U64ListLi
         | .cons _ _ => .cons r tail
 termination_by structural rows
 
-@[circuit_noinline]
+@[circuit_inline]
 def leafHashAt (rows : U64ListList) (lhs : NatList) (target : Nat) : LeafHashResult :=
   v6MerkleLeafHashChecked (selectRows rows lhs target)
 
@@ -1415,7 +1415,7 @@ def heightsPrep (logDegrees : NatList) (logBlowup : Nat) (prepIndices : OptIdxLi
       | .someIdx _ => .cons (ld + logBlowup) (heightsPrep ldRest logBlowup piRest)
 termination_by structural logDegrees
 
-@[circuit_inline]
+@[circuit_noinline]
 def flattenExtOnto (e : ExtGl) (tail : U64List) : U64List :=
   .cons (u64BytesOfNat e.c0) (.cons (u64BytesOfNat e.c1) (.cons (u64BytesOfNat e.c2) tail))
 
@@ -1678,6 +1678,23 @@ def pow2NatExact : Nat → Nat
   | k + 1 => 2 * pow2NatExact k
 termination_by structural k => k
 
+/-- Scalar `< 2^56` power-of-two helper using repeated addition (`x + x`) so `BigNatLower`
+does not seed `BigNat` via `cyclicNatMulSites` on `pcsFriVerify` and `shardRowsCheck`. -/
+@[circuit_noinline]
+def pow2NatSmall : Nat → Nat
+  | 0 => 1
+  | k + 1 =>
+    let x := pow2NatSmall k
+    x + x
+termination_by structural k => k
+
+theorem pow2NatSmall_eq_pow2NatExact (k : Nat) : pow2NatSmall k = pow2NatExact k := by
+  induction k with
+  | zero => rfl
+  | succ k ih =>
+    simp only [pow2NatSmall, pow2NatExact, ih]
+    omega
+
 /-- Exact `Pcs::pcs_fri_verify` generalized to `maxLogArity ∈ {1, 2, 3}` and arbitrary `logFinalPolyLen`.
 Under stage-1 pinning (`pinning = 1`) every matrix of `stage1` and of the fixed round carries its
 values at `z₀` as a third row (`pinnedOpenings`): they are observed with the other opened values,
@@ -1694,7 +1711,7 @@ def pcsFriVerify (postZetaInput : ByteList) (stage1 stage2 qOpened : OpenedRound
   if u64ListLen opening.commitPowWitnesses != numRounds then 0
   else if batchOpeningListLen opening.inputOpenings != 3 + prepCnt then 0
   else if commitStepListLen opening.commitPhaseOpenings != numRounds then 0
-  else if extGlListLen opening.finalPoly != pow2NatExact logFinalPolyLen then 0
+  else if extGlListLen opening.finalPoly != pow2NatSmall logFinalPolyLen then 0
   else
     let obs := roundOnto stage1 (roundOnto stage2 (roundOnto qOpened (prepOnto prepOpt .nil)))
     let inp0 := byteListAppend postZetaInput obs
@@ -2277,7 +2294,7 @@ def shardRowsCheck (weights active lds : NatList) : NatPair :=
           if ld > 32 then { fst := 0, snd := 0 }
           else
             let tail := shardRowsCheck wrest arest lrest
-            { fst := tail.fst, snd := wt * pow2NatExact ld + tail.snd }
+            { fst := tail.fst, snd := wt * pow2NatSmall ld + tail.snd }
 termination_by structural weights
 
 /-- `MAX_BATCH_ROWS = 2^39 = 549755813888` (`StarkVerifier::at_most_row_bound`). -/
@@ -2605,20 +2622,55 @@ def pinnedOpenings (pinning : Nat) (z0 : ExtGl) (logDegrees : NatList) (logBlowu
 /-- `ROUND_BUDGET = floor(3 p^3 / 2^130)` points per round (`Ix.Cert.MultiStark.roundBudget`). -/
 @[circuit_inline]
 def shardRoundBudget : Nat :=
-  glOfU32Pair 3221225476 3221225469
+  13835058045618487300
+
+/-- Budget-local tail-recursive `NatList` length (distinct type & content address from
+`natListLen`), isolating `rowBudgetOk`'s `BigNat` arithmetic from shared `natListLen`. -/
+@[circuit_noinline]
+def budgetNatListLenAux (xs : NatList) (acc : Nat) : Nat :=
+  match xs with
+  | .nil => acc
+  | .cons _ rest => budgetNatListLenAux rest (acc + 1)
+termination_by structural xs
+
+theorem budgetNatListLenAux_eq : ∀ (xs : NatList) (acc : Nat),
+    budgetNatListLenAux xs acc = natListLen xs + acc
+  | .nil, acc => by simp [budgetNatListLenAux, natListLen]
+  | .cons _ rest, acc => by
+    simp only [budgetNatListLenAux, natListLen, budgetNatListLenAux_eq rest (acc + 1)]
+    omega
+
+/-- Budget-local tail-recursive `SysLookupList` length (distinct type & content address from
+`sysLookupListLen`), isolating `rowBudgetOk`'s `BigNat` arithmetic from shared `sysLookupListLen`. -/
+@[circuit_noinline]
+def budgetLookupLenAux (xs : SysLookupList) (acc : Nat) : Nat :=
+  match xs with
+  | .nil => acc
+  | .cons _ rest => budgetLookupLenAux rest (acc + 1)
+termination_by structural xs
+
+theorem budgetLookupLenAux_eq : ∀ (xs : SysLookupList) (acc : Nat),
+    budgetLookupLenAux xs acc = sysLookupListLen xs + acc
+  | .nil, acc => by simp [budgetLookupLenAux, sysLookupListLen]
+  | .cons _ rest, acc => by
+    simp only [budgetLookupLenAux, sysLookupListLen, budgetLookupLenAux_eq rest (acc + 1)]
+    omega
 
 @[circuit_noinline]
 def lookupsTotal (circuits : SysCircuitList) : Nat :=
   match circuits with
   | .nil => 0
-  | .cons c rest => sysLookupListLen c.lookups + lookupsTotal rest
+  | .cons c rest => budgetLookupLenAux c.lookups 0 + lookupsTotal rest
 termination_by structural circuits
 
 @[circuit_noinline]
 def lookupArgsMax (lks : SysLookupList) (acc : Nat) : Nat :=
   match lks with
   | .nil => acc
-  | .cons lk rest => lookupArgsMax rest (max2Nat acc (natListLen lk.args))
+  | .cons lk rest =>
+    let n := budgetNatListLenAux lk.args 0
+    let next := if acc < n then n else acc
+    lookupArgsMax rest next
 termination_by structural lks
 
 @[circuit_noinline]
@@ -2632,18 +2684,28 @@ termination_by structural circuits
 (`StarkVerifier::rows_budget_le`, `Ix.Cert.MultiStark.rowsBudget`). -/
 @[circuit_inline]
 def rowsBudgetNat : Nat :=
-  glOfU32Pair 4187593114 322122546
+  1383505804561848730
 
 /-- The claims of `2^16` shards and the `2^17` closure messages, `2^16 + 2^17`
 (`Ix.Cert.MultiStark.fixedItems` of the Aiur size bounds). -/
 @[circuit_inline]
 def fixedItemsNat : Nat := 196608
 
+/-- Dedicated accumulator for 64-bit `shardBudgetRows` / `batchBudgetRows`. The `tag : Bool`
+field gives `BudgetPair` a distinct Ixon content address from `NatPair` (`Nat × Nat`), preventing
+content-address deduplication from merging `rowBudgetOk`'s `BigNat` accumulators into `NatPair`
+(and thence `systemRomWidths` / `NatList`), while `DeadFieldErase` erases the unused field. -/
+structure BudgetPair where
+  fst : Nat
+  snd : Nat
+  tag : Bool := false
+  deriving BEq, DecidableEq, Repr
+
 /-- The row sums of one shard (`StarkVerifier::shard_budget_rows`): `2^ld` and `2^ld · lookups`
 over the active circuits, exactly. The structure of the header (bits, one height per active
 circuit) is checked by `batchRowsOk` first, so the sums are only read for well-formed headers. -/
 @[circuit_noinline]
-def shardBudgetRows (circuits : SysCircuitList) (active lds : NatList) : NatPair :=
+def shardBudgetRows (circuits : SysCircuitList) (active lds : NatList) : BudgetPair :=
   match circuits with
   | .nil => { fst := 0, snd := 0 }
   | .cons c rest =>
@@ -2657,12 +2719,12 @@ def shardBudgetRows (circuits : SysCircuitList) (active lds : NatList) : NatPair
         | .cons ld lrest =>
           let tail := shardBudgetRows rest arest lrest
           let h := pow2NatExact ld
-          { fst := h + tail.fst, snd := h * sysLookupListLen c.lookups + tail.snd }
+          { fst := h + tail.fst, snd := h * budgetLookupLenAux c.lookups 0 + tail.snd }
 termination_by structural circuits
 
 /-- The row sums of a batch (`StarkVerifier::batch_budget_rows`), over all of its headers. -/
 @[circuit_noinline]
-def batchBudgetRows (circuits : SysCircuitList) (headers : ShardHeaderList) : NatPair :=
+def batchBudgetRows (circuits : SysCircuitList) (headers : ShardHeaderList) : BudgetPair :=
   match headers with
   | .nil => { fst := 0, snd := 0 }
   | .cons h rest =>
@@ -3808,5 +3870,26 @@ private def smokeValidWitness : Nat × Nat × Nat × Nat × Nat × Nat × Nat :=
 #guard
   let (s0, cv, mv, qv, ms, fs, fv) := smokeValidWitness
   entryCompressWrapSmoke s0 cv mv qv ms fs (glAdd fv 1) == 0 -- tampered 64-bit Goldilocks final poly
+
+/-! ## Sidecar Fast-Path / Cold-Path Chip Outlining Schedule
+
+Pure sidecar `Ix.Circuit` metadata (`@[circuit_split_fastpath]`): zero `ConstantInfo` or Ixon
+address mutation, zero effect on pure Lean semantics. Instructs the certified `SplitFastpath` pass
+to outline heavy cold arms (e.g., arity-4/8 FRI folds away from hot binary `la == 1` queries,
+unpinned budget checks away from pinned batches, and wide `SysNode` / early-reject arms) into
+dedicated cold join-point chips so hot verifier chips remain narrow. -/
+
+attribute [circuit_split_fastpath]
+  CompressWrapPure.verifyQueryMulti
+  CompressWrapPure.evalAtFuel
+  CompressWrapPure.logupStepsFold
+  CompressWrapPure.oodLoop
+  CompressWrapPure.pcsFriVerify
+  CompressWrapPure.rowBudgetOk
+  CompressWrapPure.verifyShardWithFloor
+  CompressWrapPure.verifyBatchWithFloor
+  CompressWrapPure.frontierMergeFuel
+  CompressWrapPure.frontierLevelFuel
+  CompressWrapPure.finalizeBuckets
 
 end CompressWrapPure

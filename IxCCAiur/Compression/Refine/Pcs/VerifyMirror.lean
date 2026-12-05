@@ -229,14 +229,14 @@ theorem pcsFriVerify_one {pzi : ByteList} {s1 s2 q : OpenedRound} {po : Preproce
   | noPreprocessed =>
     obtain ⟨rfl, rfl⟩ : io3 = .nil ∧ prows = .nil := hprep
     rw [hio] at h2
-    simp only [h1, h2, hcpo, h4, pow2NatExact, prepCnt, hcol, hopen, hbeta, hqpw, hg', hfit, hio, hm1, hm2,
+    simp only [h1, h2, hcpo, h4, pow2NatSmall, prepCnt, hcol, hopen, hbeta, hqpw, hg', hfit, hio, hm1, hm2,
       hm3, hql, hvc, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
       Nat.one_ne_zero, beq_iff_eq]
   | somePreprocessed rd =>
     simp only [PrepRows] at hprep
     obtain ⟨boP, rfl, rfl, hmp⟩ := hprep
     rw [hio] at h2
-    simp only [h1, h2, hcpo, h4, pow2NatExact, prepCnt, hcol, hopen, hbeta, hqpw, hg', hfit, hio, hm1, hm2,
+    simp only [h1, h2, hcpo, h4, pow2NatSmall, prepCnt, hcol, hopen, hbeta, hqpw, hg', hfit, hio, hm1, hm2,
       hm3, hmp, hql, hvc, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
       Nat.one_ne_zero, beq_iff_eq]
 

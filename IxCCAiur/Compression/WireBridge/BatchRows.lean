@@ -104,8 +104,8 @@ theorem shardRowsCheck_eq_TS (f : KeyCircuit → Nat) :
         rw [TS_cons]
         have ih := shardRowsCheck_eq_TS f wrest kcs arest brest lrest hwr hbr hs
         simp only [shardRowsCheck, h10, e1, Bool.false_eq_true, ↓reduceIte, hld, ih,
-          pow2NatExact_eq, natListToList, List.getD_cons_zero, List.getD_cons_succ, hwt,
-          Nat.mul_comm]
+          pow2NatSmall_eq_pow2NatExact, pow2NatExact_eq, natListToList, List.getD_cons_zero,
+          List.getD_cons_succ, hwt, Nat.mul_comm]
 
 /-- An accepted run of the mirror's `batchRowsOk` from `acc` bounds `acc` plus the rows of all
 headers. -/

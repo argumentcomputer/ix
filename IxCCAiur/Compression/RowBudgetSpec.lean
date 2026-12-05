@@ -103,7 +103,7 @@ theorem shardBudgetRows_eq (circuits : SysCircuitList) (active lds : NatList) :
         | nil => simp [shardBudgetRows, shardBudgetTerms, hb']
         | cons ld lrest =>
           simp only [shardBudgetRows, shardBudgetTerms, hb', Bool.false_eq_true, ↓reduceIte,
-            List.map_cons, List.sum_cons]
+            List.map_cons, List.sum_cons, budgetLookupLenAux_eq, Nat.add_zero]
           rw [ih arest lrest]
 
 /-- The mirror's sums of a batch are the sums of its terms. -/
@@ -157,7 +157,6 @@ private theorem lookupArgsMax_ge (lks : SysLookupList) (acc : Nat) : acc ≤ loo
   | cons lk rest ih =>
     unfold lookupArgsMax
     refine Nat.le_trans ?_ (ih _)
-    unfold max2Nat
     split <;> omega
 
 /-- The longest message is at least the starting value. -/

@@ -108,10 +108,31 @@ def bridge (d : Layout) (id : Fir.FunId) : Fn :=
       checkedDigest d "claims_digest",
       convert "key", convert "claims", convert "proof"] }
 
-/-- A successful call requires the selected Lean verifier to have returned one. -/
+private def readCheckedChannel (var : String) (ch : Nat) (next : Lower.Expr) : Lower.Expr :=
+  .letValue (.tuple [.bind (var ++ "_idx"), .bind (var ++ "_len")])
+    (.hint (.tuple [.field, .field]) (.tuple [Lower.litE ch, Lower.litE 0]) "stark.io.info") <|
+  Lower.letE (var ++ "_clen") (callE ParamsEntry.checkU32Name [vE (var ++ "_len")]) <|
+  Lower.letE var (callE "StarkIO::read_byte_stream"
+    [Lower.litE ch, vE (var ++ "_idx"), vE (var ++ "_clen")]) next
+
+/-- A successful call checks each witness stream length fits in 32 bits before reading it
+through `StarkIO::read_byte_stream`, and requires the selected Lean verifier to return one. -/
 def wrapper (i : Nat) : Fn :=
-  WitnessIO.witnessWrapperFn (Lower.entryName i) publicParams channels
-    (qualified "_recursive_inputs") true
+  { name := Lower.entryName i
+    params := publicParams
+    result := .tuple []
+    isInline := false
+    body :=
+      readCheckedChannel "w0" 1 <|
+      readCheckedChannel "w1" 2 <|
+      readCheckedChannel "w2" 0 <|
+      Lower.letE "ok"
+        (callE (qualified "_recursive_inputs")
+          [vE "system_digest", vE "claims_digest", vE "w0", vE "w1", vE "w2"]) <|
+      Lower.seqE
+        (.builtin (.assertEq (Lower.assertion "witness wrapper assertion failed"))
+          [vE "ok", Lower.litE 1])
+        (.tuple []) }
 
 def install (p : Generic.Program Nat) (target : Fn) : Except String (Generic.Program Nat) :=
   match p.functions.find? (·.name == target.name) with

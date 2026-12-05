@@ -532,6 +532,7 @@ theorem accepts_spec {a : PcsArgs} (h : a.Accepts) :
   have hfp : extGlListLen a.opening.finalPoly = pow2NatExact a.logFinalPolyLen := by
     have h' := hstep (hstep (hstep h))
     by_contra hne
+    rw [← pow2NatSmall_eq_pow2NatExact] at hne
     rw [ite_eq_left (by simpa using hne)] at h'
     cases h'
   have hcs : commitStepListLen a.opening.commitPhaseOpenings =

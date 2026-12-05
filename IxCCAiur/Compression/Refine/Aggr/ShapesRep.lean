@@ -177,7 +177,7 @@ theorem toUInt8List_ofBytes : ∀ l : List UInt8,
 theorem readU8_ofBytes_cons (b : UInt8) (l : List UInt8) :
     readU8 (WireBridge.ofBytes (b :: l)) = { ok := 1, val := b.toNat, rest := WireBridge.ofBytes l } := by
   have hb : b.toNat < 256 := b.toNat_lt
-  simp [readU8, readLeNatAux, WireBridge.ofBytes, hb]
+  simp [readU8, WireBridge.ofBytes, hb]
 
 /-- **`readDigest` on 32 bytes followed by `rest`** returns their mirror address and `rest`. -/
 theorem readDigest_ofBytes (b0 b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 b17 b18

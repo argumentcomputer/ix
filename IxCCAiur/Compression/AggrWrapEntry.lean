@@ -40,7 +40,7 @@ theorem hintIs_iff (kind : Nat) (hint : ByteList) :
 For an aggregation child that claim must also contain this allowed-blob digest. -/
 @[circuit_inline] def verifyWrap (kind : Nat) (ad od : Digest32Words)
     (allowed hint key claims proof : ByteList) : Nat :=
-  if (kind == 0 || kind == 1) && (hintIs kind hint && streamsFit allowed key claims proof) then
+  if (kind == 0 || kind == 1) && hintIs kind hint then
     let pa := parseAllowedBlob ad allowed
     if pa.ok == 0 then 0 else
       verifyShapeWrap 1 kind pa.val ad od (childWitness kind allowed key claims proof)

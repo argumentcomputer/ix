@@ -57,6 +57,11 @@ structure Options where
   autoGroupMaxMembers : Nat := 24
   autoGroupDense : Bool := false
   autoGroupColdRows : Nat := 64
+  autoGroupPolicy : Driver.AutoGroupPolicy := .conservative
+  autoGroupPolicyExplicit : Bool := false
+  profileRows : Option String := none
+  hotRowThreshold : Nat := 256
+  coldRowThreshold : Nat := 64
   groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
@@ -121,13 +126,13 @@ def usage : String :=
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
-[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
+[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
 [--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
-[--params-stream-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--params-stream-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
   | "pinned" => some .pinned
@@ -210,6 +215,31 @@ def finalizeOptions (o : Options) : Options :=
         entryName := if o.entryNameExplicit then o.entryName else none }
   else o
 
+/-- `--aggr-pair-entry FORM-LEFT-RIGHT`: `flat` (shapes `2..5`) or `tree` (shapes `6..9`),
+each child `ixvm` or `aggr`. -/
+def parsePairEntry? (s : String) : Option AggrStreamABI.Entry :=
+  let kind? : String → Option Bool
+    | "ixvm" => some false
+    | "aggr" => some true
+    | _ => none
+  match s.splitOn "-" with
+  | [form, l, r] => do
+    let l ← kind? l
+    let r ← kind? r
+    match form with
+    | "flat" => some (.pairFlat l r)
+    | "tree" => some (.pairTree l r)
+    | _ => none
+  | _ => none
+
+#guard parsePairEntry? "flat-ixvm-ixvm" == some (.pairFlat false false)
+#guard parsePairEntry? "flat-ixvm-aggr" == some (.pairFlat false true)
+#guard parsePairEntry? "tree-aggr-ixvm" == some (.pairTree true false)
+#guard parsePairEntry? "tree-aggr-aggr" == some (.pairTree true true)
+#guard parsePairEntry? "tree-aggr" == none
+#guard parsePairEntry? "wide-ixvm-ixvm" == none
+#guard parsePairEntry? "flat-ixvm-range" == none
+
 def parse : List String → Options → Except String Options
   | [], o => .ok (finalizeOptions o)
   | "--preset" :: name :: rest, o => do parse rest (← applyPreset name o)
@@ -242,6 +272,12 @@ def parse : List String → Options → Except String Options
   | "--aggr-envelope-entry" :: rest, o => do
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
     parse rest { o with aggrEntry? := some .envelope, typed := true, witnessIO := true }
+  | "--aggr-pair-entry" :: kind :: rest, o => do
+    let entry ← match parsePairEntry? kind with
+      | some e => pure e
+      | none => throw "--aggr-pair-entry expects (flat|tree)-(ixvm|aggr)-(ixvm|aggr)"
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some entry, typed := true, witnessIO := true }
   | "--recursive-entry" :: rest, o =>
     parse rest { o with recursiveEntry := true, typed := true, witnessIO := true }
   | "--params-stream-entry" :: rest, o =>
@@ -273,6 +309,23 @@ def parse : List String → Options → Except String Options
       if n < 2 then .error "--auto-group-max-members must be >= 2"
       else parse rest { o with autoGroup := true, autoGroupMaxMembers := n }
     | none => .error s!"invalid --auto-group-max-members '{nStr}' (expected natural number >= 2)"
+  | "--auto-group-policy" :: pol :: rest, o =>
+    match Driver.AutoGroupPolicy.ofString? pol with
+    | some p => parse rest { o with autoGroup := true, autoGroupPolicy := p, autoGroupPolicyExplicit := true }
+    | none => .error s!"invalid --auto-group-policy '{pol}' (expected conservative, balanced, or shrink)"
+  | "--profile-rows" :: path :: rest, o =>
+    let policy := if o.autoGroupPolicyExplicit then o.autoGroupPolicy else .balanced
+    parse rest { o with autoGroup := true, autoGroupPolicy := policy, profileRows := some path }
+  | "--hot-row-threshold" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--hot-row-threshold must be positive (>= 1)"
+      else parse rest { o with hotRowThreshold := n }
+    | none => .error s!"invalid --hot-row-threshold '{nStr}' (expected positive natural number)"
+  | "--cold-row-threshold" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with coldRowThreshold := n }
+    | none => .error s!"invalid --cold-row-threshold '{nStr}' (expected natural number)"
   | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
   | "--no-inline" :: rest, o => parse rest { o with noInline := true }
@@ -476,6 +529,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     | some .rangeLeaf => pin.setObjVal! "aggregation_range_shape" 10
     | some .wrapIxvm => pin.setObjVal! "aggregation_wrap_shape" 0
     | some .wrapAggregate => pin.setObjVal! "aggregation_wrap_shape" 1
+    | some e@(.pairFlat ..) | some e@(.pairTree ..) =>
+      pin.setObjVal! "aggregation_pair_shape" (e.shape?.getD 0)
     | none => pin
   let pinPath := s!"{path}.pin.json"
   IO.FS.writeFile pinPath (pin.pretty ++ "\n")
@@ -630,6 +685,32 @@ def loadVectorizeProfile? (path? : Option String) : IO (List (String × Nat)) :=
     pure rows
   | none => pure []
 
+def loadAutoGroupProfile (o : Options) : IO Driver.AutoGroupProfile := do
+  match o.profileRows with
+  | some pPath =>
+    let text ← IO.FS.readFile pPath
+    let rows ← IO.ofExcept (Driver.parseProfileRowsJson text)
+    IO.println s!"profile-rows: loaded {rows.size} chip row counts from {pPath} \
+      (hot>={o.hotRowThreshold}, cold>={o.coldRowThreshold})"
+    pure { rows? := some rows, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
+  | none =>
+    pure { rows? := none, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
+
+#guard
+  match parse ["--profile-rows", "prof.json"] {} with
+  | .ok o => o.autoGroup && o.autoGroupPolicy == .balanced && o.profileRows == some "prof.json"
+  | .error _ => false
+
+#guard
+  match parse ["--auto-group-policy", "shrink", "--profile-rows", "prof.json",
+               "--hot-row-threshold", "512", "--cold-row-threshold", "32"] {} with
+  | .ok o => o.autoGroup && o.autoGroupPolicy == .shrink &&
+      o.hotRowThreshold == 512 && o.coldRowThreshold == 32
+  | .error _ => false
+
+#guard (parse ["--hot-row-threshold", "0"] {}).isOk == false
+#guard (parse ["--cold-row-threshold", "abc"] {}).isOk == false
+
 def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
   let fir := front.userFir
@@ -749,11 +830,12 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       IO.eprintln "ixcc-aiur: --auto-vectorize / --vectorize-plan is only supported for --field goldilocks"
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
+    let autoGroupProfile ← loadAutoGroupProfile o
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ← IO.ofExcept (Driver.compileTypedForField o.field lowered 0 sched resolvedGroups
       kind (o.args.getD []) o.degreeBudget o.logBlowup comp aliasSpec?
-      o.autoGroup o.autoGroupMaxMembers groupPlan?)
+      o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy autoGroupProfile)
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
@@ -1048,17 +1130,18 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       profileRows := vecProfileRows
       explicit := vecExplicit
     }
+    let autoGroupProfile ← loadAutoGroupProfile o
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ←
       if o.certifiedCompile || o.certifiedBuild then
         Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
           o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
-          o.autoGroupDense o.autoGroupColdRows
+          o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile
       else
         Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
           o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
-          o.autoGroupDense o.autoGroupColdRows
+          o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile
     let elapsed := (← IO.monoMsNow) - start
     if o.certifiedBuild && !compiled.certifiedArtifact then
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"

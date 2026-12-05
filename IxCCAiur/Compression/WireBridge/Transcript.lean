@@ -420,25 +420,26 @@ theorem readLeNatAux_val_lt : ∀ (k : Nat) (s : ByteList) (shift acc : Nat), ac
 
 theorem readU16LE_lt (s : ByteList) : (readU16LE s).val < 2 ^ 16 := by
   have := readLeNatAux_val_lt 2 s 1 0 (by omega)
-  simpa [readU16LE] using this
+  simpa [readU16LE_eq_readLeNatAux] using this
 
 theorem readU16Limb_lt (s : ByteList) : (readU16Limb s).val < 2 ^ 16 := by
   have := readLeNatAux_val_lt 2 s 1 0 (by omega)
-  simpa [readU16Limb] using this
+  simpa [readU16Limb_eq_readLeNatAux] using this
 
 theorem readU32Limb_lt (s : ByteList) : (readU32Limb s).val < 2 ^ 32 := by
   have := readLeNatAux_val_lt 4 s 1 0 (by omega)
-  simpa [readU32Limb] using this
+  simpa [readU32Limb_eq_readLeNatAux] using this
 
 theorem readU8_lt (s : ByteList) : (readU8 s).val < 256 := by
   have := readLeNatAux_val_lt 1 s 1 0 (by omega)
-  simpa [readU8] using this
+  simpa [readU8_eq_readLeNatAux] using this
 
-theorem readU16Limb_limb (s : ByteList) : (readU16Limb s).limb = limb16 (readU16Limb s).val :=
-  rfl
+theorem readU16Limb_limb (s : ByteList) : (readU16Limb s).limb = limb16 (readU16Limb s).val := by
+  rw [readU16Limb_eq_readLeNatAux]; rfl
 
 theorem readU32Limb_limb (s : ByteList) :
-    (readU32Limb s).limb = u64BytesOfU32 (readU32Limb s).val := rfl
+    (readU32Limb s).limb = u64BytesOfU32 (readU32Limb s).val := by
+  rw [readU32Limb_eq_readLeNatAux]
 
 theorem readNodeIdsN_len : ∀ (s : ByteList) (n : Nat), (readNodeIdsN s n).ok ≠ 0 →
     natListLen (readNodeIdsN s n).val = n

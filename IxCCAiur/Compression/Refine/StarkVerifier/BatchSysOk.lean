@@ -34,11 +34,11 @@ theorem readLeNatAux_val_lt' : ∀ (rem : Nat) (s : ByteList) (shift acc : Nat),
 
 theorem readU16LE_val_lt' (s : ByteList) : (readU16LE s).val < 2 ^ 16 := by
   have := readLeNatAux_val_lt' 2 s 1 0 (by omega)
-  simpa [readU16LE] using this
+  simpa [readU16LE_eq_readLeNatAux] using this
 
 theorem readU16Limb_val_lt (s : ByteList) : (readU16Limb s).val < 65536 := by
   have := readLeNatAux_val_lt' 2 s 1 0 (by omega)
-  simpa [readU16Limb] using this
+  simpa [readU16Limb_eq_readLeNatAux] using this
 
 /-! ## The readers -/
 

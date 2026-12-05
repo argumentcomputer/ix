@@ -948,6 +948,18 @@ structure FieldLowerSpec (wOrig : World (ZMod p)) (bindings : List FieldBinding)
   bindings_ok : ∀ b ∈ bindings, FieldBindingSpec wOrig b
   constHelpers_ok : foldConst = true → ConstHelperSpec wOrig
 
+/-- Upgrade a `FieldLowerSpec` without constant-helper folding (`foldConst = false`) to one
+with `foldConst = true` given a `ConstHelperSpec wOrig` contract. -/
+theorem FieldLowerSpec.withConstHelpers {wOrig : World (ZMod p)} {bindings : List FieldBinding}
+    {stripCheckU56 : Bool}
+    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 false)
+    (hconst : ConstHelperSpec wOrig) :
+    FieldLowerSpec wOrig bindings stripCheckU56 true where
+  fieldsIsZero := hspec.fieldsIsZero
+  bindings_ok := hspec.bindings_ok
+  checkU56_ok := hspec.checkU56_ok
+  constHelpers_ok _ := hconst
+
 private theorem qualifyName_eq_qualified {nm : String} (h : hasDoubleColon nm.toList = false) :
     qualifyName nm = qualified nm := by
   simp [qualifyName, h]
@@ -1797,6 +1809,40 @@ theorem lowerFieldOps_backward_goldilocks
     hPlain hPrunedHas hMidHas hMidProv hOrigHas hOrigProv hExtPM hExtMO hspec ev
 
 /-- End-to-end backward `EvalFn` soundness of `lowerFieldOps` + `pruneUnreachable`
+instantiated at **Goldilocks (`p_G`)** with `cfg.foldConstHelpers = true`, factoring the
+`ConstHelperSpec` obligation cleanly from the base `FieldLowerSpec`. -/
+theorem lowerFieldOps_backward_goldilocks_foldConst
+    {wPruned wMid wOrig : World Aiur.Library.U32.Goldilocks.F}
+    {cfg : Config} {fns : List Fn}
+    (hpEq : cfg.ambientModulus = goldilocksModulus)
+    (hfold : cfg.foldConstHelpers = true)
+    (hauxPM : SameAuxWorld wPruned wMid)
+    (hauxMO : SameAuxWorld wMid wOrig)
+    (hndNames : (fns.map (·.name)).Nodup)
+    (hndParams : ∀ f ∈ fns, (f.params.map Prod.fst).Nodup)
+    (hPlain : ∀ f ∈ fns, isPlainExpr f.body = true)
+    (hPrunedHas : WorldHasFns wPruned (lowerFieldOps cfg fns))
+    (hMidHas : WorldHasFns wMid (lowerFieldOpsCore cfg fns))
+    (hMidProv : WorldProvidesFns wMid (lowerFieldOpsCore cfg fns))
+    (hOrigHas : WorldHasFns wOrig fns)
+    (hOrigProv : WorldProvidesFns wOrig fns)
+    (hExtPM : ∀ nm args res,
+      (∀ f ∈ lowerFieldOps cfg fns, qualified f.name ≠ nm) →
+      wPruned.prepare nm args = .ok res → wMid.prepare nm args = .ok res)
+    (hExtMO : ∀ nm args res,
+      (∀ f' ∈ lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
+      wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
+    (hbase : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.stripCheckU56 false)
+    (hconst : ConstHelperSpec wOrig)
+    {nm : String} {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {h h' : Heap Aiur.Library.U32.Goldilocks.F} {r : SourceValue Aiur.Library.U32.Goldilocks.F}
+    (ev : EvalFn wPruned nm args h r h') :
+    EvalFn wOrig nm args h r h' :=
+  lowerFieldOps_backward_goldilocks hpEq hauxPM hauxMO hndNames hndParams
+    hPlain hPrunedHas hMidHas hMidProv hOrigHas hOrigProv hExtPM hExtMO
+    (hfold ▸ hbase.withConstHelpers hconst) ev
+
+/-- End-to-end backward `EvalFn` soundness of `lowerFieldOps` + `pruneUnreachable`
 instantiated at **BN254 (`Fr`)**. -/
 theorem lowerFieldOps_backward_bn254
     {wPruned wMid wOrig : World Aiur.Library.Field.BN254.F}
@@ -2062,6 +2108,10 @@ info: 'IxCC.AiurBackend.FieldLowerProof.lowerFieldOps_backward_goldilocks' depen
  Quot.sound]
 -/
 #guard_msgs in #print axioms lowerFieldOps_backward_goldilocks
+
+/-- info: 'IxCC.AiurBackend.FieldLowerProof.lowerFieldOps_backward_goldilocks_foldConst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms lowerFieldOps_backward_goldilocks_foldConst
 
 /--
 info: 'IxCC.AiurBackend.FieldLowerProof.lowerFieldOps_backward_bn254' depends on axioms: [propext,

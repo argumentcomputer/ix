@@ -14,7 +14,8 @@ open Gadgets (WorldHasFn FieldCompatible)
 variable {F : Type} [Field F] [DecidableEq F]
 
 private theorem read_envelope_and_assert {s : Generic.Source F} {i : Nat}
-    (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (field : FieldCompatible F) (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (word : World.checkFunction s ParamsEntry.checkU32Fn = true)
     (slot : World.checkFunction s readSlot = true)
     (checked : World.checkFunction s (wrapper .envelope i) = true)
     {ds dc : SourceValue F} {h h' : Heap F}
@@ -47,8 +48,8 @@ private theorem read_envelope_and_assert {s : Generic.Source F} {i : Nat}
   obtain ⟨_, _, _, _, _, _, readChannel, readKey, callRead⟩ := evalExprN_call2_inv read
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv readChannel
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv readKey
-  obtain ⟨ext, bs, bytes, _⟩ :=
-    AggrRangeABI.readSlot_sound io.bytes stark slot _ _ callRead.toEvalFn
+  obtain ⟨ext, bs, bytes, _, _⟩ :=
+    AggrRangeABI.readSlot_sound field io stark word slot _ _ callRead.toEvalFn
   obtain ⟨accepted, finish, run, tail⟩ := evalExprN_let_bind_inv inner
   obtain ⟨_, _, _, _, _, _, _, _, e0, e1, e2, call⟩ := evalExprN_call3_inv run
   obtain ⟨l0, rfl⟩ := evalExprN_var_inv e0
@@ -255,7 +256,8 @@ theorem envelope_entry_calls_selected {program : Generic.Program Nat} {s : Gener
        bridge .envelope d root, wrapper .envelope i]) : World.checkFunction s f = true :=
     all f (by simpa [functions, checks.boxedTail] using member)
   obtain ⟨bs, v, readHeap, read, ext, bytes, call⟩ :=
-    read_envelope_and_assert io checks.reader (contain _ (by simp)) (contain _ (by simp)) ev
+    read_envelope_and_assert field io checks.reader (contain _ (by simp))
+      (contain _ (by simp)) (contain _ (by simp)) ev
   obtain ⟨spineLocal, outerLocal⟩ := spineNames_local d.core.bytes d.boxedBytes checks.listName
   obtain ⟨sd, cd, blob, mid, ext', hsd, hcd, hblob, selected⟩ := envelope_bridge_sound d root
     checks.boxedTail (localName_of_noColon _ checks.digestName) (localName_of_noColon _ checks.listName)

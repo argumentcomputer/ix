@@ -155,7 +155,8 @@ theorem shardBudgetRows_eq_TS :
         rw [TS_cons, TS_cons]
         have ih := shardBudgetRows_eq_TS rest kcs arest brest lrest hcr hbr hs
         simp only [shardBudgetRows, e1, Bool.false_eq_true, ↓reduceIte, ih, pow2NatExact_eq,
-          natListToList, List.getD_cons_zero, List.getD_cons_succ, lookups_size_of_circuitRel hck]
+          budgetLookupLenAux_eq, Nat.add_zero, natListToList, List.getD_cons_zero,
+          List.getD_cons_succ, lookups_size_of_circuitRel hck]
 
 /-! ## The key's system -/
 
@@ -278,7 +279,7 @@ theorem lookupArgsMax_eq :
       induction lk.args with
       | nil => rfl
       | cons _ _ ih => simp only [natListLen, natListToList, List.length_cons, ih]; omega
-    simp only [lookupArgsMax, List.foldl_cons, max2Nat, hlen]
+    simp only [lookupArgsMax, List.foldl_cons, budgetNatListLenAux_eq, Nat.add_zero, hlen]
     rw [lookupArgsMax_eq rest ls _ hr]
     congr 1
     split <;> omega

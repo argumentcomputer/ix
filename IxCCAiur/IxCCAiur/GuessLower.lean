@@ -216,6 +216,26 @@ def foldOversizedCallStep? (P : Program) (fsh : FunShapes)
     | _ => none
   | _ => none
 
+/-- Bounded call-depth fuel used to constant-fold closed literal calls returning `< natLimit`. -/
+def smallClosedCallFuel : Nat := 64
+
+/-- Fold a closed literal call `.call g as` that evaluates within `smallClosedCallFuel` ticks
+to a small `< natLimit` natural `m` (guarded by `Fir.Shape.argOk` so `Fir.Shape.check` is
+preserved) directly to `.arg (.lit (.nat m))`. Non-call RHSes are left unchanged. -/
+def foldSmallClosedCallRhs (P : Program) (fsh : FunShapes) (x : Var) (r : Rhs) : Rhs :=
+  match r with
+  | .call g as =>
+    match litNatArgs? as with
+    | some vs =>
+      match IxCC.Fir.evalCall P smallClosedCallFuel g vs with
+      | .ok (.lit (.nat m)) =>
+        if m < natLimit && IxCC.Fir.Shape.argOk fsh (.lit (.nat m)) (fsh.var x) then
+          .arg (.lit (.nat m))
+        else r
+      | _ => r
+    | none => r
+  | _ => r
+
 mutual
 
 def foldOversizedNatCmpCode (P : Program) (fsh : FunShapes) : Code → Code
@@ -223,11 +243,12 @@ def foldOversizedNatCmpCode (P : Program) (fsh : FunShapes) : Code → Code
     match foldOversizedCallStep? P fsh x g as y op a b k' with
     | some cInfo => .bind y (.ctor cInfo []) (foldOversizedNatCmpCode P fsh k')
     | none =>
-      .bind x (.call g as)
+      .bind x (foldSmallClosedCallRhs P fsh x (.call g as))
         (.bind y (foldOversizedNatCmpRhs P fsh (.prim op [a, b]))
           (foldOversizedNatCmpCode P fsh k'))
   | .bind x r k =>
-    .bind x (foldOversizedNatCmpRhs P fsh r) (foldOversizedNatCmpCode P fsh k)
+    .bind x (foldSmallClosedCallRhs P fsh x (foldOversizedNatCmpRhs P fsh r))
+      (foldOversizedNatCmpCode P fsh k)
   | .jp j ps isRec b k =>
     .jp j ps isRec (foldOversizedNatCmpCode P fsh b) (foldOversizedNatCmpCode P fsh k)
   | .case x alts d =>
@@ -391,6 +412,16 @@ def foldWord64Rhs (fsh : FunShapes) (y : Var) (r : Rhs) : Rhs :=
         (isExplicitW64Arg fsh a || isExplicitW64Arg fsh b) &&
         (Shape.natLt (2 ^ 64)).le (fsh.var y) then
       .prim (.word .w64 .xor) [a, b]
+    else r
+  | .prim .natPow [.lit (.nat a), .lit (.nat b)] =>
+    if a ≤ 256 && b < 56 && a ^ b < natLimit &&
+        IxCC.Fir.Shape.argOk fsh (.lit (.nat (a ^ b))) (fsh.var y) then
+      .arg (.lit (.nat (a ^ b)))
+    else r
+  | .prim .natShl [.lit (.nat a), .lit (.nat b)] =>
+    if a < natLimit && b < 56 && Nat.shiftLeft a b < natLimit &&
+        IxCC.Fir.Shape.argOk fsh (.lit (.nat (Nat.shiftLeft a b))) (fsh.var y) then
+      .arg (.lit (.nat (Nat.shiftLeft a b)))
     else r
   | _ => r
 

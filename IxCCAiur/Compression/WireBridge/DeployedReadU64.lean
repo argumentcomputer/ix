@@ -54,10 +54,10 @@ theorem readU64LE_eight (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) (rest : List UInt8) :
   have h5 : b5.toNat < 256 := b5.toNat_lt
   have h6 : b6.toNat < 256 := b6.toNat_lt
   have h7 : b7.toNat < 256 := b7.toNat_lt
-  simp only [List.cons_append, List.nil_append, ofBytes, readU64LE, readLeNatAux, h0, h1, h2, h3,
-    h4, h5, h6, h7, ↓reduceIte, u64BytesOfU32, Nat.mul_one, Nat.zero_add, Nat.one_mul]
-  simp only [ParseU64.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> omega
+  have hsum : b0.toNat / 256 + b1.toNat / 256 + b2.toNat / 256 + b3.toNat / 256 +
+      b4.toNat / 256 + b5.toNat / 256 + b6.toNat / 256 + b7.toNat / 256 = 0 :=
+    (div256_sum8_eq_zero_iff _ _ _ _ _ _ _ _).mpr ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
+  simp [List.cons_append, List.nil_append, ofBytes, readU64LE, hsum]
 
 /-! ## The recursive verifier's world -/
 

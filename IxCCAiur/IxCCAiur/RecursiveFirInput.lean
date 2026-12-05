@@ -350,7 +350,7 @@ theorem entry_calls_fir_inputs [DecidableEq F] {s : Generic.Source F} {i : Nat} 
         (encodeArgs P digest b ns nc k c p) args ∧
       ValsOk cert dummyEnc (cert.fn root).params (encodeArgs P digest b ns nc k c p) ∧
       EvalFn s.world (Lower.qualified (Lower.funName root)) args mid (.field 1) h' := by
-  obtain ⟨k,c,p,sd,cd,vk,vc,vp,mid,ext,hs,hc,hk,hcs,hp,call⟩ :=
+  obtain ⟨k,c,p,sd,cd,vk,vc,vp,mid,_,_,_,ext,hs,hc,hk,hcs,hp,call⟩ :=
     RecursiveEntry.entry_calls_selected d id digestLocal enumLocal helperLocal field ops io
       stark wordFn byteFn bridge entry ds dc ev
   obtain ⟨ns,nc,pubS,pubC,reps,vals⟩ := inputs_sound selected inputs hs hc hk hcs hp

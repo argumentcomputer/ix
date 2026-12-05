@@ -36,7 +36,7 @@ theorem readLeNatAux_val_lt : ∀ (rem : Nat) (s : ByteList) (shift acc : Nat), 
 
 theorem readU16LE_val_lt (s : ByteList) : (readU16LE s).val < 2 ^ 16 := by
   have := readLeNatAux_val_lt 2 s 1 0 (by omega)
-  simpa [readU16LE] using this
+  simpa [readU16LE_eq_readLeNatAux] using this
 
 /-- **Selecting the active circuits keeps the out-of-domain loop's key conditions**: the
 circuits and fixed-trace indices `selectActiveCircuits` and `selectActivePrep` keep are kept in
