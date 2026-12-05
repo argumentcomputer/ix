@@ -209,6 +209,7 @@ def check (root : FilePath) : IO Unit := do
   for (name, target) in ← pairs (← field actual "targets") do
     if (← strField target "kind") == "lean_exe" && !groundingTargets.contains name then
       beside actual s!"shared program {name}" (← (← arrField target "roots").toList.mapM string)
+  checkCoverage root actual
   let proofs := (← closure actual ["IxCCTests.Proofs"]).filter (· != "IxCCTests.Proofs")
   let axioms ← fenceAssertions root proofs
   let (_, gaxioms) ← groundingAssertions root actual
