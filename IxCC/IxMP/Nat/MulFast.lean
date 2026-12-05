@@ -1,0 +1,96 @@
+import IxMP.Nat.Mul
+import IxMP.Mpn.Karatsuba
+import IxMP.Mpn.Sqr
+
+/-!
+# Subquadratic multiplication of naturals (`IxMP.Nat.MulFast`)
+
+`Natural.mulFast x y`: Karatsuba in a work buffer (`IxMP.Mpn.mulKW`) from `mulBufferThreshold` limbs
+in the shorter operand, lane M's schoolbook `mulLimbs` below; `Natural.sqrFast x` likewise with the
+squarings (`IxMP.Mpn.sqrKW`). Proved in `IxMP.Nat.Proof.MulFast`
+(`toNat_mulFast : (mulFast x y).toNat = x.toNat * y.toNat`, `toNat_sqrFast`, no side condition), for
+every value of the constants (`mulFastWith top thr`, `sqrFastWith top thr`).
+
+**Two constants per operation.** `top` decides whether the work buffer is used at all (below it,
+lane M's rows over the operands themselves, which need no setup); `thr` is the recursion's threshold
+inside the buffer (`mulKW`, `sqrKW`). They differ because building and popping the buffer costs about
+`16 n` array operations per product, which only pays from a larger size than one Karatsuba level
+does (lane A's scan, `notes/algs.md`). Every value of both is correct.
+
+**The work buffer.** One fresh array `w` of `7n + 2m` limbs for `n ≥ m` limbs of operands:
+`w[0, n + m)` the product, `w[n + m, n)` a copy of `a`, `w[2n + m, m)` a copy of `b`, and `w[2n + 2m, 5n)`
+scratch (enough for every node: about `4n` limbs; a node that finds too little falls back to the
+schoolbook product, so the size matters for speed only). The buffer is filled by pushing the
+operands' limbs (never literals: lane S's R5); the operands are only read (R8). At the end the buffer
+is popped down to the product's `n + m` limbs and normalized.
+-/
+
+set_option autoImplicit false
+
+namespace IxMP.Natural
+
+/-- The committed Karatsuba threshold inside the work buffer (limbs of the shorter operand of a node).
+Every value is correct. -/
+def karatsubaThreshold : Nat := 24
+
+/-- The committed size (limbs of the shorter operand) from which a product uses the work buffer.
+Every value is correct. -/
+def mulBufferThreshold : Nat := 48
+
+/-- Pop `w` down to `k` limbs. -/
+def popTo (w : Array UInt64) (k : Nat) : Array UInt64 :=
+  if k < w.size then popTo w.pop k else w
+termination_by w.size
+decreasing_by rw [Array.size_pop]; omega
+
+/-- The work buffer of a product `a * b`: `a ++ b` (the product's room), `a`, `b`, then `a` five times
+(scratch). -/
+def workBuffer (a b : Array UInt64) : Array UInt64 :=
+  let w := Array.emptyWithCapacity (7 * a.size + 2 * b.size)
+  let w := appendFrom (appendFrom w a 0) b 0
+  let w := appendFrom (appendFrom w a 0) b 0
+  appendFrom (appendFrom (appendFrom (appendFrom (appendFrom w a 0) a 0) a 0) a 0) a 0
+
+/-- **The limbs of `a * b`** for `b.size ≤ a.size` (`a.size + b.size` limbs when `b` is not
+empty): the work buffer and `mulKW thr` from `max top 2` limbs of `b`, lane M's `mulLimbs` below. -/
+def mulFastLimbs (top thr : Nat) (a b : Array UInt64) : Array UInt64 :=
+  if b.size < top ∨ b.size < 2 then mulLimbs a b
+  else
+    let n := a.size
+    let m := b.size
+    popTo (Mpn.mulKW thr (workBuffer a b) 0 (n + m) (2 * n + m) n m (2 * n + 2 * m)) (n + m)
+
+/-- **Multiplication with constants `top`, `thr`** (the shorter operand first into `mulFastLimbs`). -/
+def mulFastWith (top thr : Nat) (x y : Natural) : Natural :=
+  if y.limbs.size ≤ x.limbs.size then ofLimbs (mulFastLimbs top thr x.limbs y.limbs)
+  else ofLimbs (mulFastLimbs top thr y.limbs x.limbs)
+
+/-- **Multiplication** (Karatsuba in a work buffer from `mulBufferThreshold` limbs of the shorter
+operand, recursion threshold `karatsubaThreshold`; lane M's schoolbook below). -/
+def mulFast (x y : Natural) : Natural := mulFastWith mulBufferThreshold karatsubaThreshold x y
+
+/-! ## Squaring -/
+
+/-- The committed Karatsuba squaring threshold inside the work buffer (limbs). Every value is
+correct. -/
+def karatsubaSqrThreshold : Nat := 64
+
+/-- The committed size (limbs) from which a squaring uses the work buffer (its schoolbook squaring
+computes each off-diagonal product once). Every value is correct. -/
+def sqrBufferThreshold : Nat := 28
+
+/-- **The limbs of `a²`** (`2 · a.size` limbs when `a` is not empty): the work buffer and
+`sqrKW thr` from `max top 2` limbs, lane M's `mulLimbs a a` below. The work buffer is the product's
+(`workBuffer a a`): `a` at `2n`, scratch from `4n`. -/
+def sqrFastLimbs (top thr : Nat) (a : Array UInt64) : Array UInt64 :=
+  if a.size < top ∨ a.size < 2 then mulLimbs a a
+  else popTo (Mpn.sqrKW thr (workBuffer a a) 0 (2 * a.size) a.size (4 * a.size)) (2 * a.size)
+
+/-- **Squaring with constants `top`, `thr`.** -/
+def sqrFastWith (top thr : Nat) (x : Natural) : Natural := ofLimbs (sqrFastLimbs top thr x.limbs)
+
+/-- **Squaring** (Karatsuba squaring in a work buffer from `sqrBufferThreshold` limbs, recursion
+threshold `karatsubaSqrThreshold`; lane M's schoolbook below). -/
+def sqrFast (x : Natural) : Natural := sqrFastWith sqrBufferThreshold karatsubaSqrThreshold x
+
+end IxMP.Natural

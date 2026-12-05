@@ -1,0 +1,90 @@
+import IxMP.Mpn.Karatsuba
+
+/-!
+# Squaring in one work buffer (`IxMP.Mpn.Sqr`)
+
+`sqrKW thr w d a n s`: `w[d, 2n) := w[a, n)²` in the work buffer `w` (`IxMP.Mpn.Work`), scratch
+`w[s, w.size)`. Values in `IxMP.Mpn.Proof.Sqr`, for every threshold.
+
+**Schoolbook squaring** (`sqrBaseW`; Knuth TAOCP vol. 2 §4.3.1, exercise; Menezes, van Oorschot and
+Vanstone, *Handbook of Applied Cryptography*, Algorithm 14.16): each product `aᵢ aⱼ` with `i < j` is
+computed once, as rows: row `i` adds `aᵢ · a[i+1, n)` at `d + 2i + 1` (row 0 initializes with
+`mulRowW`, the others are `addMulRowW` through `sqrRowsW`; the last row has an empty window and writes
+the zero top limb); the low limb is set to zero; the whole is doubled in place (`addInW` of the
+window onto itself); and the squares `aᵢ²` are added at `d + 2i` (`addDiagW`). About `n²/2` limb
+products against `n²` for the product.
+
+**Karatsuba squaring** (`sqrKW`): `a² = z₀ + B^h (z₀ + z₂ - (a₀ - a₁)²) + B^{2h} z₂` with
+`z₀ = a₀²`, `z₂ = a₁²`: one difference `|a₀ - a₁|` (`absDiffW`), three recursive squarings, and the
+middle term by `karaCombine` with both operands `a` (its sign test then always says "subtract").
+Below `max thr 2` limbs, or when the scratch is too short, the schoolbook squaring. The recursion
+terminates on `n`.
+-/
+
+set_option autoImplicit false
+
+namespace IxMP.Mpn
+
+/-- Rows `a ..< e` of a schoolbook squaring: the row of `w[a]` adds `w[a] · w[a + 1, e)` at `d`, the next
+row starts at `d + 2`. -/
+def sqrRowsW (w : Array UInt64) (d a e : Nat) : Array UInt64 :=
+  if a < e then
+    if ha : a < w.size then
+      let m := w[a]
+      sqrRowsW (addMulRowW w d (a + 1) e m 0) (d + 2) (a + 1) e
+    else w
+  else w
+termination_by e - a
+
+/-- **`addDiagW w d a e c`**: `w[d, 2n) += Σᵢ w[a + i]² · B^{2i} + c` modulo `B^{2n}` (`n = e - a`);
+the carry out of the window is dropped (in a squaring it is zero), and nothing outside the window is
+written. -/
+def addDiagW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
+  if a < e then
+    if hd : d + 1 < w.size then
+      if ha : a < w.size then
+        let t0 := w[d]'(by omega)
+        let t1 := w[d + 1]
+        let x := w[a]
+        let hi := IxMP.Word.mulWideHi x x
+        let lo := IxMP.Word.mulWideLo x x
+        let r0 := IxMP.Word.addCarryLo t0 lo c
+        let k0 := IxMP.Word.addCarryOut t0 lo c
+        let r1 := IxMP.Word.addCarryLo t1 hi k0
+        let k1 := IxMP.Word.addCarryOut t1 hi k0
+        addDiagW ((w.set d r0 (by omega)).set (d + 1) r1 (by rw [Array.size_set]; exact hd))
+          (d + 2) (a + 1) e k1
+      else w
+    else w
+  else w
+termination_by e - a
+
+/-- **`sqrBaseW w d a n`**: `w[d, 2n) := w[a, n)²` (schoolbook squaring). -/
+def sqrBaseW (w : Array UInt64) (d a n : Nat) : Array UInt64 :=
+  if 0 < n then
+    if ha : a < w.size then
+      let m := w[a]
+      let w := sqrRowsW (mulRowW w (d + 1) (a + 1) (a + n) m 0) (d + 3) (a + 1) (a + n)
+      if hd : d < w.size then
+        let w := w.set d 0 hd
+        let w := addInW w d d (d + 2 * n) (d + 2 * n) 0
+        addDiagW w d a (a + n) 0
+      else w
+    else w
+  else w
+
+/-- **Karatsuba squaring in a work buffer**: `w[d, 2n) := w[a, n)²`, scratch `w[s, …)`. -/
+def sqrKW (thr : Nat) (w : Array UInt64) (d a n s : Nat) : Array UInt64 :=
+  if n < 2 ∨ n < thr then sqrBaseW w d a n
+  else if s + 4 * ((n + 1) / 2) + 1 ≤ w.size then
+    let h := (n + 1) / 2
+    let w := sqrKW thr w d a h s
+    let w := sqrKW thr w (d + 2 * h) (a + h) (n - h) s
+    let w := absDiffW w s a h (a + h) (n - h) (ltUnW w a h (a + h) (n - h))
+    let w := sqrKW thr w (s + 2 * h + 1) s h (s + 4 * h + 1)
+    karaCombine w d a a n n s
+  else sqrBaseW w d a n
+termination_by n
+decreasing_by all_goals omega
+
+end IxMP.Mpn
