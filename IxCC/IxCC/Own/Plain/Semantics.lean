@@ -253,6 +253,42 @@ def evalArr (H : Own.Heap) (op : Src.ArrOp) (vs : List Own.RVal)
   | .timeout => .timeout
   | .resource r => .resource r
 
+/-! ## Scalar primitives under reference counting
+
+A `Nat` at or above `Own.natCellMin` that a `Nat` primitive computes is a fresh leaf cell
+(`Own.natBody`, design section 4.1); below it, a literal. A scalar primitive (every primitive but an
+array one) reads each operand as a natural, a literal or a natural's cell (`RVal.natIn`), computes
+`Lam.Prim.sem`, and places the result (`evalPrim`): a natural by `placeNat`, a word as its literal
+(a word is below `2^64` and never a cell), a Boolean as the pinned field-less constructor. Operands
+are only read: no count changes. -/
+
+/-- Every operand as a natural (`RVal.natIn`). -/
+def natArgsIn (H : Own.Heap) : List Own.RVal → Option (List Nat)
+  | [] => some []
+  | v :: vs =>
+    match v.natIn H, natArgsIn H vs with
+    | some n, some ns => some (n :: ns)
+    | _, _ => none
+
+/-- **A natural as a value under reference counting**: the literal below `Own.natCellMin`,
+otherwise a fresh leaf cell with one reference. -/
+def placeNat (H : Own.Heap) (n : Nat) : Own.RVal × Own.Heap :=
+  if n < Own.natCellMin then (.lit (.nat n), H) else H.alloc .rc (Own.natBody n)
+
+/-- **A scalar primitive under reference counting**, on the argument values `vs`. -/
+def evalPrim (T : Own.Tables) (H : Own.Heap) (p : Lam.Prim) (vs : List Own.RVal) :
+    Result (Own.RVal × Own.Heap) :=
+  match natArgsIn H vs with
+  | some ns =>
+    match p.sem ns with
+    | some (.nat n) => if p.isWord then .ok (.lit (.nat n), H) else .ok (placeNat H n)
+    | some (.bool b) =>
+      match (if b then T.known.boolTrue else T.known.boolFalse) with
+      | some c => (Result.ofOption (Own.ctor0Of T c)).map (·, H)
+      | none => .stuck
+    | none => .stuck
+  | none => .stuck
+
 /-- A right-hand side other than a call: an array primitive by `evalArr`, every other one by
 `Own.evalRhs` under the reference-counted policy. -/
 def evalRhs (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (r : Fir.Rhs) :

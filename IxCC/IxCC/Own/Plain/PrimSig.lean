@@ -61,14 +61,23 @@ structure PrimSig where
 def PrimSig.scalar (arity : Nat) : PrimSig :=
   { args := List.replicate arity .imm, result := .imm, release := false }
 
-/-- A `Nat` primitive once `Nat` is arbitrary precision: an operand may be a limb cell, so it is
-read; the result may be one, so it is owned. (Where the shape certificate gives every operand and
-the result a bound below `2^63`, the signature is `scalar` again.) No primitive has this
-signature yet. -/
-def PrimSig.bigNat (arity : Nat) (isPredicate : Bool) : PrimSig :=
+/-- A scalar primitive once `Nat` is arbitrary precision (`Own.Plain.evalPrim`): an operand may be
+a natural's leaf cell, so it is read; a `Nat`-valued result may be a fresh cell, so it is owned,
+and statically unique (a cell just made has one reference; a literal is a valid unique
+immediate). `immResult`: the result is never a cell (a `Bool`, or a word, which is a literal), so
+it is an immediate. -/
+def PrimSig.bigNat (arity : Nat) (immResult : Bool) : PrimSig :=
   { args := List.replicate arity .read
-    result := if isPredicate then .imm else .fresh false
+    result := if immResult then .imm else .fresh true
     release := false }
+
+/-- Whether a scalar primitive's result is never a natural's leaf cell: a `Bool` (`natBeq`,
+`natBle`, `natBlt`) or a word (a literal below `2^64`). Every other scalar primitive is
+`Nat`-valued. -/
+def scalarImmResult : Lam.Prim → Bool
+  | .natBeq | .natBle | .natBlt => true
+  | .word .. => true
+  | _ => false
 
 /-- Today's primitives under today's representation (`Nat` below `2^63`, words tagged). -/
 def lamSig (_op : Lam.Prim) (arity : Nat) : PrimSig := PrimSig.scalar arity
