@@ -8208,6 +8208,7 @@ private theorem lowerTypedWithEnvTail_certified_preserves_unbound
         g ∈ lpPre.program.functions := by
   unfold lowerTypedWithEnvTail at h
   obtain ⟨⟨lowered0, _⟩, _, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
   obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
   obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
   obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
