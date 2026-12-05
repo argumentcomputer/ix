@@ -291,6 +291,12 @@ pub struct ChipDepth {
   pub slots: Vec<DepthSlot>,
 }
 
+/// Maximum horizontal vectorization lane factor `K` (`S7-02`), matching
+/// Lean's `Aiur.Optimized.Vectorize.maxVectorizeLanes`. Keeps every active
+/// circuit's weighted logical row contribution `K * 2^ld <= 16 * 2^32 = 2^36`
+/// far below the Goldilocks modulus inside in-circuit `StarkVerifier` sums.
+pub const MAX_VECTORIZE_LANES: usize = 16;
+
 /// Certified horizontal vectorization entry (`K`-lane packing of an ungrouped
 /// chip, exported in `planVersion = 4` or an `IXAIURV\0` sidecar).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -921,9 +927,9 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
     }
     let mut vectorized = FxHashMap::default();
     for entry in &artifact.vectorized {
-      if entry.lanes < 2 {
+      if !(2..=MAX_VECTORIZE_LANES).contains(&entry.lanes) {
         return Err(format!(
-          "vectorized chip {:?} has invalid lane count {} (expected >= 2)",
+          "vectorized chip {:?} has invalid lane count {} (expected 2..={MAX_VECTORIZE_LANES})",
           entry.chip, entry.lanes
         ));
       }
