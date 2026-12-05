@@ -14,6 +14,7 @@ import Ix.Cli.CompileCmd
 import Ix.Cli.DecompileCmd
 import Ix.Cli.DiffCmd
 import Ix.Cli.MergeCmd
+import Ix.Cli.MarginCmd
 import Ix.Cli.NameOfCmd
 import Ix.Cli.PackCmd
 import Ix.Cli.CompressCmd
@@ -56,6 +57,7 @@ def ixCmd : Cli.Cmd := `[Cli|
     diffCmd;
     packCmd;
     treeCmd;
+    marginCmd;
     proveCmd;
     proveBindingCmd;
     Ix.Cli.AiurStages.compressCmd;

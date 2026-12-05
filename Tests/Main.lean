@@ -4,6 +4,7 @@ import Tests.Ix.IxonRustParity
 import Tests.Ix.IxonSyntax
 import Tests.Ix.Claim
 import Tests.Ix.Merkle
+import Tests.Ix.Margin
 import Tests.Ix.AssumptionTree
 import Tests.Ix.Commit
 import Tests.Ix.RoleCompile
@@ -129,6 +130,7 @@ def registry : List Entry := [
   .suite "ixon-syntax" .primary Tests.IxonSyntax.suite,
   .suite "claim" .primary Tests.Claim.suite,
   .suite "merkle" .primary Tests.Merkle.suite,
+  .suite "margin" .primary Tests.Ix.Margin.suite,
   .suite "assumption-tree" .primary Tests.AssumptionTree.suite,
   .suite "commit" .primary Tests.Commit.suite,
   .suite "exact-sharing" .primary (do Tests.SharingExact.suite; Tests.SharingUniform.suite; Tests.SharingTiered.suite),
@@ -222,6 +224,7 @@ def registry : List Entry := [
   -- `ix verify` and `ix compress` refuse, through the `ix` binary, each claim the claim
   -- policy refuses by default (`Ix.Cli.ClaimPolicy`), and accept it under its flag
   .runner "claim-policy-cli" (.ci .cli) Tests.ClaimPolicyCli.run,
+  .runner "margin-cli" (.ci .cli) Tests.Ix.Margin.runCli,
   -- Host-only compression CLI setup and proof-rejection checks.
   .runner "compression-cli" (.ci .cli) (do
     Tests.CompressionCli.run
@@ -321,7 +324,9 @@ def required : List (String × String) := [
   ("host-admission-cli", "ci:cli"),
   ("compression-cli", "ci:cli"),
   ("claim-policy", "primary"),
+  ("margin", "primary"),
   ("claim-policy-cli", "ci:cli"),
+  ("margin-cli", "ci:cli"),
   ("binding-proof-cli", "ci:binding-proof"),
   ("cert-evidence-agreement", "ci:compiler-closures"),
   ("canon-closure-aux", "ci:compiler-closures"),
