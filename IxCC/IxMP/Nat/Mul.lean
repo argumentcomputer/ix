@@ -11,7 +11,8 @@ import IxMP.Mpn.Row
 the accumulator in place. The accumulator starts as `a ++ b` in a fresh array (`initAcc`: limbs pushed
 from the operands, never an array of literals, lane S's R5; the operands are only read, R8); the rows
 overwrite every limb. Any arrays (canonical or not).
-`Natural.mul` runs the rows over the shorter operand. Proved in `IxMP.Nat.Proof.Mul`.
+`Natural.mul` (in `IxMP.Nat.MulFast`) runs these rows over the shorter operand below the Karatsuba
+threshold. Proved in `IxMP.Nat.Proof.Mul`.
 
 The rows are six-parameter loops (lane M finding 9); the window kernels `IxMP.Mpn.mul1`/`addMul1`
 compute the same rows, but at a run-time offset they are not if-converted.
@@ -41,14 +42,5 @@ termination_by b.size - j
 def mulLimbs (a b : Array UInt64) : Array UInt64 :=
   if hb : 0 < b.size then mulRows a b (Mpn.mulRow (initAcc a b) a b[0]) 1
   else #[]
-
-/-- **Multiplication** (schoolbook; the rows run over the shorter operand). The straight-line `mul11`
-(`IxMP.Nat.Small`) measured no faster at one limb (138 against 130 cycles, `ixmp-nsmall`), so it is not
-dispatched. -/
-def mul (x y : Natural) : Natural :=
-  if y.limbs.size ≤ x.limbs.size then ofLimbs (mulLimbs x.limbs y.limbs)
-  else ofLimbs (mulLimbs y.limbs x.limbs)
-
-instance : Mul Natural := ⟨mul⟩
 
 end IxMP.Natural

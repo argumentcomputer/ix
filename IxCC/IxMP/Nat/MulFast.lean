@@ -87,6 +87,12 @@ shorter operand, recursion thresholds `karatsubaThreshold`, `toom3Threshold`; la
 below). -/
 def mulFast (x y : Natural) : Natural := mulFastWith mulBufferThreshold karatsubaThreshold x y
 
+/-- **Multiplication** (`mulFast`: Karatsuba from `mulBufferThreshold` limbs of the shorter operand,
+Toom-3 from `toom3Threshold`; the schoolbook rows below). -/
+def mul (x y : Natural) : Natural := mulFast x y
+
+instance : Mul Natural := ⟨mul⟩
+
 /-! ## Squaring -/
 
 /-- The committed Karatsuba squaring threshold inside the work buffer (limbs). Every value is

@@ -6,6 +6,7 @@ import IxMP.Nat.Proof.Sub
 import IxMP.Nat.Proof.Cmp
 import IxMP.Mpn.Proof.Mul
 import IxMP.Nat.Proof.Mul
+import IxMP.Nat.Proof.MulFast
 import IxMP.Mpn.Proof.WordCarry
 import IxMP.Mpn.Proof.Row
 import IxMP.Mpn.Proof.Div
@@ -130,10 +131,10 @@ on a subset of
 /-- info: 'IxMP.Natural.natOfLimbs_mulLimbs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.natOfLimbs_mulLimbs
 
-/-- info: 'IxMP.Natural.toNat_mul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_mul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_mul
 
-/-- info: 'IxMP.Natural.toNat_hMul' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_hMul' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_hMul
 
 /-- info: 'IxMP.Mpn.carryBit_of_le_one' depends on axioms: [propext, Quot.sound] -/
@@ -295,13 +296,13 @@ on a subset of
 /-- info: 'IxMP.Natural.toNat_gcd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_gcd
 
-/-- info: 'IxMP.Natural.toNat_powLoop' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_powLoop' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_powLoop
 
-/-- info: 'IxMP.Natural.toNat_pow' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_pow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_pow
 
-/-- info: 'IxMP.Natural.toNat_hPow' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_hPow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_hPow
 
 /-- info: 'IxMP.Natural.mask_toNat' depends on axioms: [propext, Quot.sound] -/

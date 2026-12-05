@@ -191,6 +191,11 @@ theorem toNat_mulFastWith (top thr : Nat) (x y : Natural) :
 theorem toNat_mulFast (x y : Natural) : (mulFast x y).toNat = x.toNat * y.toNat :=
   toNat_mulFastWith mulBufferThreshold karatsubaThreshold x y
 
+/-- **`mul` is multiplication.** -/
+theorem toNat_mul (x y : Natural) : (mul x y).toNat = x.toNat * y.toNat := toNat_mulFast x y
+
+theorem toNat_hMul (x y : Natural) : (x * y).toNat = x.toNat * y.toNat := toNat_mul x y
+
 /-! ## Squaring -/
 
 /-- **`sqrFastLimbs` squares**, for all constants and any limb array. -/

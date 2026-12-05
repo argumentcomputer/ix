@@ -2143,7 +2143,7 @@
  "d622f88baeadbc0e4e420320e08eb47f35680c1b770ce0f0505013b34dc43ce2",
  "correct_axiom_count": 296,
  "baseline":
- "jcb/rel05-ixmp-merge: merge of jcb/ixmp (25c3a59175) into release 0.5 track (8aac4e0e2e)",
+ "jcb/rel05-ixmp-merge: merge jcb/ixmp (25c3a59175) + dispatch Natural.mul to mulFast",
  "axiom_sha256":
- "5376c9a82deae559ddaddf178df79c9059274955855b48b2cfcc538961b965ee",
+ "31c62453b581f2623b06c5fec43fcd123f5ab6c3db32c0ed00be724ddb3cb5b5",
  "axiom_count": 9379}
