@@ -38,25 +38,6 @@ open Refine.ProofDes (headersL proofsL messagesL roundL extssL extsL digestsL co
 
 /-! ## Key helpers -/
 
-private theorem sysLookupListLen_eq_lookupsL : ∀ lks : SysLookupList,
-    sysLookupListLen lks = (lookupsL lks).length
-  | .nil => rfl
-  | .cons _ rest => by simp [sysLookupListLen, lookupsL, sysLookupListLen_eq_lookupsL rest]; omega
-
-private theorem lookupCountsOk_aux : ∀ (C : SysCircuitList) (I : OptIdxList),
-    OodKeyOk C I → ∀ c ∈ circuitsL C, (lookupsL c.lookups).length < 2 ^ 16
-  | .nil, _, _, _, hm => by simp [circuitsL] at hm
-  | .cons c rest, .nil, hOod, _, _ => by simp [OodKeyOk] at hOod
-  | .cons c rest, .cons _ irest, ⟨hc, _, hrest⟩, c', hm => by
-    simp only [circuitsL, List.mem_cons] at hm
-    rcases hm with rfl | hm
-    · rw [← sysLookupListLen_eq_lookupsL]; exact hc.2.2.1
-    · exact lookupCountsOk_aux rest irest hrest c' hm
-
-theorem lookupCountsOk_of_oodKeyOk {S : SysKey} (hOod : OodKeyOk S.circuits S.prepIndices) :
-    LookupCountsOk S :=
-  lookupCountsOk_aux S.circuits S.prepIndices hOod
-
 private theorem circuitRowWeights_len' : ∀ C : SysCircuitList,
     (circuitRowWeights C).toL.length = C.toL.length
   | .nil => rfl
@@ -384,7 +365,7 @@ theorem verify_batch_refinesF {fuel : Nat} {S : SysKey} {B : BatchProof} {sv bv 
       omega
   -- 2. key & header bounds, row budget
   obtain ⟨x3, hbnd⟩ := batchBoundsLeaf_of_lookupCounts (repSys_mono x2 hS) hSok
-    (lookupCountsOk_of_oodKeyOk hOod) (repHeaders_mono x2 hH) eBnd
+    hSok.lookupCounts (repHeaders_mono x2 hH) eBnd
   have hbnd1 := hbnd hBnd
   have x23 := x2.trans x3
   obtain ⟨x4, hbud⟩ := rowBudgetLeaf (repSys_mono x23 hS) hSok (repHeaders_mono x23 hH) wfH hbnd1
