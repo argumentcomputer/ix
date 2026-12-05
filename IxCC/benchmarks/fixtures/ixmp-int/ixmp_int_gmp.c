@@ -4,7 +4,7 @@
  *     ixmp_int_gmp OP NA NB SHAPE REPS
  *
  * The same computation as IxmpInt.lean and IxmpIntNat.lean (same operands, signs and output) with
- * GMP's mpz: OP = 32 * S + BASE, signs as in IxmpInt.lean; BASE 0 and 15 mpz_add, 1 and 16 mpz_sub, 2 and 17 mpz_mul,
+ * GMP's mpz: OP = 64 * S + BASE, signs as in IxmpInt.lean; BASE 0 and 15 mpz_add, 1 and 16 mpz_sub, 2 and 17 mpz_mul,
  * 3 mpz_neg, 4 mpz_abs, 5 mpz_cmp, 6 equality, 7 <, 8 <=, 9 the small natural v as an integer,
  * 10 -(v + 1), 11 max(a, 0), 12 a >= 0, 13 |a| + |b|, 14 |a| * |b|, 18 a ^ k (k = the small natural of b, mod 5),
  * 19..26 the divisions (run_div).
@@ -65,6 +65,39 @@ static uint64_t low16_int(const mpz_t r) {
 static int sign_a(uint64_t s, uint64_t ka, uint64_t na) { return s == 0 ? (ka + na) % 2 == 1 : (s == 3 || s == 4); }
 static int sign_b(uint64_t s, uint64_t kb, uint64_t nb) { return s == 0 ? (kb + nb) % 2 == 0 : (s == 2 || s == 4); }
 
+/* Whether the run observes for the check (hash) or for timing (low); set in main. */
+static int g_obs = 1;
+
+static uint64_t small_of(const mpz_t z) { return mpz_sgn(z) ? ((uint64_t)mpz_getlimbn(z, 0) >> 2) : 0; }
+
+/* The 63-bit hash of a character string, its length included (ixmp-ndiv's). */
+static uint64_t char_hash(const char *s) {
+  size_t n = strlen(s);
+  uint64_t h = 1469598103934665603ULL ^ (uint64_t)n;
+  for (size_t i = 0; i < n; i++) h = (h ^ (uint64_t)(unsigned char)s[i]) * 1099511628211ULL;
+  return h >> 1;
+}
+
+static uint64_t char_low(const char *s) {
+  size_t n = strlen(s);
+  return (uint64_t)n + (n ? (uint64_t)(unsigned char)s[n - 1] : (uint64_t)'0');
+}
+
+/* The rest of the table (BASE 27..35). */
+static int run_more(int base, mpz_t r, const mpz_t x, const mpz_t y, uint64_t *v) {
+  switch (base) {
+  case 27: mpz_set_si(r, mpz_sgn(x)); return 0;
+  case 28: mpz_com(r, x); return 0;
+  case 29: mpz_fdiv_q_2exp(r, x, small_of(y) % 130); return 0;
+  case 30: mpz_mul_2exp(r, x, small_of(y) % 130); return 0;
+  case 31: mpz_gcd(r, x, y); return 0;
+  case 32: mpz_lcm(r, x, y); return 0;
+  case 33: if (mpz_sgn(x) < 0) { *v = 1; return 1; } mpz_set(r, x); return 0;
+  case 34: { char *s = mpz_get_str(NULL, 10, x); *v = g_obs ? char_hash(s) : char_low(s); free(s); return 1; }
+  default: if (mpz_sgn(y) == 0) mpz_set_ui(r, 0); else { mpz_mul(r, x, y); mpz_divexact(r, r, y); } return 0;
+  }
+}
+
 /* The divisions (BASE 19..26) into r: ediv, emod, tdiv, tmod, fdiv, fmod of x by y; bdiv, bmod of x by |y|.
  * A zero divisor gives 0 for the quotients and x for the remainders (Lean's convention). */
 static int run_div(int base, mpz_t r, const mpz_t x, const mpz_t y) {
@@ -116,6 +149,7 @@ static int run(int base, mpz_t r, const mpz_t x, const mpz_t y, uint64_t *v) {
   case 14: { mpz_t ax, ay; mpz_inits(ax, ay, NULL); mpz_abs(ax, x); mpz_abs(ay, y); mpz_mul(r, ax, ay); mpz_clears(ax, ay, NULL); return 0; }
   case 18: { uint64_t k = mpz_sgn(y) ? ((uint64_t)mpz_getlimbn(y, 0) >> 2) % 5 : 0; mpz_pow_ui(r, x, k); return 0; }
   case 19: case 20: case 21: case 22: case 23: case 24: case 25: case 26: return run_div(base, r, x, y);
+  case 27: case 28: case 29: case 30: case 31: case 32: case 33: case 34: case 35: return run_more(base, r, x, y, v);
   default: fprintf(stderr, "bad op\n"); exit(2);
   }
 }
@@ -126,9 +160,9 @@ int main(int argc, char **argv) {
   uint64_t na = strtoull(argv[2], NULL, 10), nb = strtoull(argv[3], NULL, 10);
   uint64_t shape = strtoull(argv[4], NULL, 10), kind = shape % 64, seed = shape / 64;
   uint64_t reps = strtoull(argv[5], NULL, 10);
-  if (op < 0 || op >= 160) { fprintf(stderr, "bad op %d\n", op); return 2; }
-  uint64_t s = (uint64_t)op / 32;
-  int base = op % 32;
+  if (op < 0 || op >= 320) { fprintf(stderr, "bad op %d\n", op); return 2; }
+  uint64_t s = (uint64_t)op / 64;
+  int base = op % 64;
   if (base >= 15 && base <= 17) base -= 15;
   uint64_t *a = mk(kind / 8, na, state_of(seed, 0));
   uint64_t *a2 = mk(kind / 8, na, state_of(seed, 1));
@@ -139,6 +173,7 @@ int main(int argc, char **argv) {
   if (sign_a(s, kind / 8, na)) { mpz_neg(x, x); mpz_neg(x2, x2); }
   if (sign_b(s, kind % 8, nb)) mpz_neg(y, y);
   uint64_t v = 0;
+  g_obs = reps == 0;
   if (reps == 0) {
     if (run(base, r, x, y, &v)) printf("%llu\n", (unsigned long long)v);
     else printf("%llu\n", (unsigned long long)hash_int(r));
