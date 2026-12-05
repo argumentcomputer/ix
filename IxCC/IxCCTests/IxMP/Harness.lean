@@ -37,7 +37,7 @@ accumulator over `reps` operations. A fixture is registered in `fixtures` below 
 * `build`: freeze the subject and the `Nat` twin (`ix compile`), compile the subject with
   `ixcc compile --rc on --opt --embed-cert --cert-mode 01`, run `ixcc verify-exe` on it and read
   the object's provenance note, count the dispatchers and closure cells in the subject's Fir (rule R11:
-  recorded in `build.json` as `fir_closures`, not yet a build condition; the Fir is kept in `subject.fir.txt`),
+  recorded in `build.json` as `fir_closures`; a dispatcher fails the build; the Fir is kept in `subject.fir.txt`),
   build the `Nat` twin with Lean (`lean -c`, `leanc -O3`) and, with
   `--bignat-lib`, with `ixcc --rc off --bignat --opt`, and build the GMP twins and `launch.c`.
 * `check`: the differential test (subject against the `Nat` twin, and the GMP twin against it).
@@ -916,8 +916,9 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
     ("nat_bignat", toJson bignat), ("gmp", toJson gmp), ("gmp_bwl", toJson gmpBwl),
     ("launch", toJson launch)]
   IO.FS.writeFile (p.out / "build.json") (j.pretty ++ "\n")
-  -- R11: recorded (`fir_closures`), not yet a condition of the build: to become one once every fixture shows 0.
-  return v.ok && prov.covered
+  -- R11: a function value that survives to a closure fails the build (every fixture and rule probe showed 0
+  -- dispatchers at `fb227f160f` and `8063798f67`; the open probe `ixmp-rule-closure-int` is expected to fail here).
+  return v.ok && prov.covered && cl.ok && cl.dispatchers == 0
 
 /-! ## Differential test (I5 (c)) -/
 
