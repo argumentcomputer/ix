@@ -1328,32 +1328,66 @@ structure BlockTakeResult where
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
+/-- Construct a `UInt32` from a literal `< 2^32` via `UInt32.ofNatLT` (no `BitVec.ofNat` / `Nat.pow`). -/
+@[circuit_inline]
+def u32Lit (n : Nat) (h : n < 4294967296 := by decide) : UInt32 :=
+  UInt32.ofNatLT n h
+
+/-- Construct a `UInt32` from a bounded `Nat < 2^32` via `UInt32.ofNatLT` (no `BitVec.ofNat` / `Nat.pow`). -/
+@[circuit_inline]
+def u32OfNatSmall (n : Nat) (h : n < 4294967296) : UInt32 :=
+  UInt32.ofNatLT n h
+
+/-- Construct a `UInt32` modulo `2^32` via `UInt32.ofNatLT` (no `BitVec.ofNat` / `Nat.pow`). -/
+@[circuit_inline]
+def u32OfNatMod (n : Nat) : UInt32 :=
+  UInt32.ofNatLT (n % 4294967296) (Nat.mod_lt n (by decide))
+
+/-- Wrapping 32-bit addition via `UInt32.ofNatLT` (no `BitVec.ofNat` / `Nat.pow`). -/
+@[circuit_inline]
+def u32AddFast (a b : UInt32) : UInt32 :=
+  UInt32.ofNatLT ((a.toNat + b.toNat) % 4294967296) (Nat.mod_lt _ (by decide))
+
+theorem u32OfNatSmall_eq (n : Nat) (h : n < 4294967296) :
+    u32OfNatSmall n h = UInt32.ofNat n := by
+  apply UInt32.toNat_inj.mp
+  simp [u32OfNatSmall, UInt32.toNat_ofNat_of_lt' h]
+
+theorem u32OfNatMod_eq (n : Nat) : u32OfNatMod n = UInt32.ofNat n := by
+  apply UInt32.toNat_inj.mp
+  simp [u32OfNatMod, UInt32.toNat_ofNat']
+
+theorem u32AddFast_eq (a b : UInt32) : u32AddFast a b = UInt32.add a b := by
+  apply UInt32.toNat_inj.mp
+  change (a.toNat + b.toNat) % 4294967296 = (a + b).toNat
+  rw [UInt32.toNat_add]
+
 /-- Standard BLAKE3 IV (`Aiur.Library.Blake3.iv`). -/
 @[circuit_inline]
 def blake3IV : Digest32 :=
-  { w0 := 0x6A09E667, w1 := 0xBB67AE85, w2 := 0x3C6EF372, w3 := 0xA54FF53A
-    w4 := 0x510E527F, w5 := 0x9B05688C, w6 := 0x1F83D9AB, w7 := 0x5BE0CD19 }
+  { w0 := u32Lit 0x6A09E667, w1 := u32Lit 0xBB67AE85, w2 := u32Lit 0x3C6EF372, w3 := u32Lit 0xA54FF53A
+    w4 := u32Lit 0x510E527F, w5 := u32Lit 0x9B05688C, w6 := u32Lit 0x1F83D9AB, w7 := u32Lit 0x5BE0CD19 }
 
 /-- Precomputed Protocol `v6` BLAKE3 `derive_key_context("multi-stark/v6/merkle/leaf")`
 (`StarkHash::v6_merkle_leaf_cv`). -/
 @[circuit_inline]
 def v6MerkleLeafCv : Digest32 :=
-  { w0 := 0x77042819, w1 := 0x5A1DD04F, w2 := 0x2F8D0BB8, w3 := 0x39D27832
-    w4 := 0x552A30F6, w5 := 0x546C9899, w6 := 0x8510A8EF, w7 := 0x83ECCD66 }
+  { w0 := u32Lit 0x77042819, w1 := u32Lit 0x5A1DD04F, w2 := u32Lit 0x2F8D0BB8, w3 := u32Lit 0x39D27832
+    w4 := u32Lit 0x552A30F6, w5 := u32Lit 0x546C9899, w6 := u32Lit 0x8510A8EF, w7 := u32Lit 0x83ECCD66 }
 
 /-- Precomputed Protocol `v6` BLAKE3 `derive_key_context("multi-stark/v6/merkle/compress")`
 (`StarkHash::v6_merkle_compress_cv`). -/
 @[circuit_inline]
 def v6MerkleCompressCv : Digest32 :=
-  { w0 := 0xCC4D7633, w1 := 0xF8492FEC, w2 := 0x5704B1FD, w3 := 0x2D69A6B5
-    w4 := 0xA871EBB5, w5 := 0x6439610D, w6 := 0x89E86BE6, w7 := 0x02E22A34 }
+  { w0 := u32Lit 0xCC4D7633, w1 := u32Lit 0xF8492FEC, w2 := u32Lit 0x5704B1FD, w3 := u32Lit 0x2D69A6B5
+    w4 := u32Lit 0xA871EBB5, w5 := u32Lit 0x6439610D, w6 := u32Lit 0x89E86BE6, w7 := u32Lit 0x02E22A34 }
 
 /-- Precomputed Protocol `v6` BLAKE3 `derive_key_context("multi-stark/v6/transcript/batch")`
 (`StarkHash::v6_transcript_batch_cv`). -/
 @[circuit_inline]
 def v6TranscriptBatchCv : Digest32 :=
-  { w0 := 0x56945548, w1 := 0x0BAEB2C2, w2 := 0xB0BC28DD, w3 := 0x9EBE2699
-    w4 := 0xD7B24F82, w5 := 0x35470F4D, w6 := 0x065F18D3, w7 := 0xF3B2994F }
+  { w0 := u32Lit 0x56945548, w1 := u32Lit 0x0BAEB2C2, w2 := u32Lit 0xB0BC28DD, w3 := u32Lit 0x9EBE2699
+    w4 := u32Lit 0xD7B24F82, w5 := u32Lit 0x35470F4D, w6 := u32Lit 0x065F18D3, w7 := u32Lit 0xF3B2994F }
 
 /-- BLAKE3 quarter-round `G` in Peephole-fusible direct `UInt32.*` form. -/
 @[circuit_inline]
@@ -1450,7 +1484,7 @@ theorem blake3Compress_eq_loop (cv : Digest32) (m : Block16) (ctrLo ctrHi blockL
 /-- Pack 4 little-endian bytes (`0..255`) into a `UInt32`. -/
 @[circuit_inline]
 def u32OfBytes (b0 b1 b2 b3 : Nat) : UInt32 :=
-  UInt32.ofNat (b0 + 256 * b1 + 65536 * b2 + 16777216 * b3)
+  u32OfNatMod (b0 + 256 * b1 + 65536 * b2 + 16777216 * b3)
 
 /-- Unpack the 4 little-endian bytes of a `UInt32` onto `tail` (`StarkHash::b3_w4_onto`). -/
 @[circuit_noinline]
@@ -1537,21 +1571,21 @@ match, avoiding `takeU32Aux`'s cyclic `Nat.mul`). -/
 @[circuit_noinline]
 def takeU32Word (s : ByteList) : TakeWordOut :=
   match s with
-  | .nil => { word := UInt32.ofNat 0, got := 0, rest := .nil }
+  | .nil => { word := u32Lit 0, got := 0, rest := .nil }
   | .cons b0 s1 =>
     let w0 := b0 % 256
     match s1 with
-    | .nil => { word := UInt32.ofNat w0, got := 1, rest := .nil }
+    | .nil => { word := u32OfNatSmall w0 (by omega), got := 1, rest := .nil }
     | .cons b1 s2 =>
       let w1 := w0 + (b1 % 256) * 256
       match s2 with
-      | .nil => { word := UInt32.ofNat w1, got := 2, rest := .nil }
+      | .nil => { word := u32OfNatSmall w1 (by omega), got := 2, rest := .nil }
       | .cons b2 s3 =>
         let w2 := w1 + (b2 % 256) * 65536
         match s3 with
-        | .nil => { word := UInt32.ofNat w2, got := 3, rest := .nil }
+        | .nil => { word := u32OfNatSmall w2 (by omega), got := 3, rest := .nil }
         | .cons b3 rest =>
-          { word := UInt32.ofNat (w2 + (b3 % 256) * 16777216), got := 4, rest := rest }
+          { word := u32OfNatSmall (w2 + (b3 % 256) * 16777216) (by omega), got := 4, rest := rest }
 
 theorem takeU32Word_eq_takeU32Aux (s : ByteList) :
     takeU32Word s = takeU32Aux 4 s 1 0 0 := by
@@ -1559,14 +1593,14 @@ theorem takeU32Word_eq_takeU32Aux (s : ByteList) :
   | nil => rfl
   | cons b0 s1 =>
     cases s1 with
-    | nil => simp [takeU32Word, takeU32Aux]
+    | nil => simp [takeU32Word, takeU32Aux, u32OfNatSmall_eq]
     | cons b1 s2 =>
       cases s2 with
-      | nil => simp [takeU32Word, takeU32Aux]
+      | nil => simp [takeU32Word, takeU32Aux, u32OfNatSmall_eq]
       | cons b2 s3 =>
         cases s3 with
-        | nil => simp [takeU32Word, takeU32Aux]
-        | cons b3 rest => simp [takeU32Word, takeU32Aux]
+        | nil => simp [takeU32Word, takeU32Aux, u32OfNatSmall_eq]
+        | cons b3 rest => simp [takeU32Word, takeU32Aux, u32OfNatSmall_eq]
 
 /-- Pop up to 64 bytes (16 LE `UInt32` words, zero-padded) from `s`. -/
 @[circuit_noinline]
@@ -1609,9 +1643,9 @@ def blake3NextLayer (keyCv : Digest32) (baseFlag : UInt32) (layer : LayerStack)
       let flags :=
         match recOut.layer with
         | .nil =>
-          if isRoot == 1 then UInt32.add baseFlag 12 else UInt32.add baseFlag 4
-        | .push _ _ => UInt32.add baseFlag 4
-      let merged := blake3Compress keyCv blk 0 0 64 flags
+          if isRoot == 1 then u32AddFast baseFlag (u32Lit 12) else u32AddFast baseFlag (u32Lit 4)
+        | .push _ _ => u32AddFast baseFlag (u32Lit 4)
+      let merged := blake3Compress keyCv blk (u32Lit 0) (u32Lit 0) (u32Lit 64) flags
       { last := .none, layer := .push recOut.layer merged }
 termination_by structural layer
 
@@ -1655,15 +1689,15 @@ def blake3HashBlocksFuel (keyCv : Digest32) (baseFlag : UInt32) :
     let at15 := if blockNo == 15 then 1 else 0
     let startFlag := if blockNo == 0 then 1 else 0
     let endFlag := if empty == 1 || at15 == 1 then 2 else 0
-    let isChunk0 := if ctrLo == 0 && ctrHi == 0 then 1 else 0
+    let isChunk0 := if ctrLo.toNat == 0 && ctrHi.toNat == 0 then 1 else 0
     let rootFlag := if empty == 1 && isChunk0 == 1 then 8 else 0
-    let flags := UInt32.add baseFlag (UInt32.ofNat (startFlag + endFlag + rootFlag))
-    let digest := blake3Compress cv taken.block ctrLo ctrHi (UInt32.ofNat taken.len) flags
+    let flags := u32AddFast baseFlag (u32OfNatMod (startFlag + endFlag + rootFlag))
+    let digest := blake3Compress cv taken.block ctrLo ctrHi (u32OfNatMod taken.len) flags
     if empty == 1 then
       .push layer digest
     else if at15 == 1 then
-      let nextLo := UInt32.add ctrLo 1
-      let nextHi := if nextLo == 0 then UInt32.add ctrHi 1 else ctrHi
+      let nextLo := u32AddFast ctrLo (u32Lit 1)
+      let nextHi := if nextLo.toNat == 0 then u32AddFast ctrHi (u32Lit 1) else ctrHi
       blake3HashBlocksFuel keyCv baseFlag fuel taken.rest 0 nextLo nextHi keyCv (.push layer digest)
     else
       blake3HashBlocksFuel keyCv baseFlag fuel taken.rest (blockNo + 1) ctrLo ctrHi digest layer
@@ -1675,19 +1709,19 @@ chaining value `keyCv` and domain `baseFlag` (`0` for standard hash, `64` for
 @[circuit_noinline]
 def blake3HashBytesWithCv (keyCv : Digest32) (baseFlag : UInt32) (bytes : ByteList) : Digest32 :=
   let fuel := byteListLen bytes + 1
-  let layer := blake3HashBlocksFuel keyCv baseFlag fuel bytes 0 0 0 keyCv .nil
+  let layer := blake3HashBlocksFuel keyCv baseFlag fuel bytes 0 (u32Lit 0) (u32Lit 0) keyCv .nil
   blake3CompressLayerFuel keyCv baseFlag (layerStackDepth layer + 1) layer
 
 /-- The byte-stream traversal and tree shape are part of the verifier program.
 Each call to `blake3Compress` consumes one 64-byte block. -/
 @[circuit_noinline, circuit_intrinsic "blake3.hash"]
 def blake3HashBytes (bytes : ByteList) : Digest32 :=
-  blake3HashBytesWithCv blake3IV 0 bytes
+  blake3HashBytesWithCv blake3IV (u32Lit 0) bytes
 
 /-- Protocol `v6` keyed transcript batch hash (`v6_transcript_batch_cv`, `baseFlag = 64`). -/
 @[circuit_noinline]
 def v6TranscriptBatchHash (bytes : ByteList) : Digest32 :=
-  blake3HashBytesWithCv v6TranscriptBatchCv 64 bytes
+  blake3HashBytesWithCv v6TranscriptBatchCv (u32Lit 64) bytes
 
 /-- Flatten `rows : U64ListList` into canonical LE bytes while verifying every
 word is `< p_GL` (`Pcs::rows_pop` + `StarkHash::b3_rows`). -/
@@ -1728,7 +1762,7 @@ structure LeafHashResult where
 @[circuit_noinline]
 def v6MerkleLeafHashChecked (rows : U64ListList) : LeafHashResult :=
   let flat := flattenRowsChecked rows
-  let h := blake3HashBytesWithCv v6MerkleLeafCv 64 flat.bytes
+  let h := blake3HashBytesWithCv v6MerkleLeafCv (u32Lit 64) flat.bytes
   { ok := flat.ok, digest := digest32ToDigestBytes h }
 
 /-- Unchecked convenience wrapper returning just the `v6` MMCS leaf digest. -/
@@ -1758,7 +1792,7 @@ def v6MerkleCompress (a b : DigestBytes) : DigestBytes :=
       m10 := u64LoU32 b.d1, m11 := u64HiU32 b.d1
       m12 := u64LoU32 b.d2, m13 := u64HiU32 b.d2
       m14 := u64LoU32 b.d3, m15 := u64HiU32 b.d3 }
-  digest32ToDigestBytes (blake3Compress v6MerkleCompressCv blk 0 0 64 75)
+  digest32ToDigestBytes (blake3Compress v6MerkleCompressCv blk (u32Lit 0) (u32Lit 0) (u32Lit 64) (u32Lit 75))
 
 /-! ### Exact `CompressWrap` Statement Digest (`"ix/compress-wrap/v1\0"`) -/
 

@@ -25,7 +25,7 @@ def LookupArgCountsOk (C : SysCircuitList) : Prop :=
 
 theorem lookupsTotal_cons (c : SysCircuit) (rest : SysCircuitList) :
     lookupsTotal (.cons c rest) = sysLookupListLen c.lookups + lookupsTotal rest := by
-  rw [lookupsTotal]
+  rw [lookupsTotal, budgetLookupLenAux_eq, Nat.add_zero]
 
 /-- **`StarkVerifier::lookups_total(circuits)`** is `lookupsTotal circuits` as a field
 element. -/
@@ -104,8 +104,8 @@ theorem lookup_args_max_refines (lks : SysLookupList) : ∀ {acc : Nat} {v r : S
         fun lk hm' => hargs lk (by simp [lookupsL, hm'])
       obtain ⟨hh, rfl, hlt⟩ := ih hm hrest hargs' rec
       refine ⟨hh, ?_, ?_⟩
-      · simp [lookupArgsMax, natListLen_toL']
-      · simpa [lookupArgsMax, natListLen_toL'] using hlt
+      · simp [lookupArgsMax, budgetNatListLenAux_eq, natListLen_toL', max2Nat]
+      · simpa [lookupArgsMax, budgetNatListLenAux_eq, natListLen_toL', max2Nat] using hlt
 
 /-- **`StarkVerifier::message_len_max(circuits, acc)`** is `messageLenMax circuits acc`. -/
 theorem message_len_max_refines (C : SysCircuitList) : ∀ {acc : Nat} {v r : SourceValue F}

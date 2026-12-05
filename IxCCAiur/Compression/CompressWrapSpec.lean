@@ -4323,7 +4323,7 @@ theorem digest32ToDigestBytes_toCV (h : Digest32) :
     have hw := w.toNat_lt
     have hd := u32_byte_decomp hw
     unfold u32OfBytes
-    rw [UInt32.toNat_ofNat']
+    rw [u32OfNatMod_eq, UInt32.toNat_ofNat']
     have hq3 : (w.toNat / 256 / 256 / 256) % 256 = w.toNat / 256 / 256 / 256 :=
       Nat.mod_eq_of_lt (by omega)
     rw [hq3] at hd
@@ -4616,8 +4616,8 @@ private theorem blake3NextLayer_isRoot0 (keyCv : Digest32) (baseFlag : UInt32)
       rw [hrecEq, hlast]
       refine ⟨rfl, ?_⟩
       dsimp only
-      have hfl4 : UInt32.add baseFlag 4 = baseFlag ||| 4 :=
-        uint32_add_eq_or_of_validDomainFlags hd (by decide)
+      have hfl4 : u32AddFast baseFlag (u32Lit 4) = baseFlag ||| 4 := by
+        rw [u32AddFast_eq]; exact uint32_add_eq_or_of_validDomainFlags hd (by decide)
       have hbody :
           layerStackToList (.push recOut.layer
             (blake3Compress keyCv
@@ -4678,8 +4678,8 @@ private theorem blake3CompressLayerFuel_eq_compressLayerWith (keyCv : Digest32) 
       | push rest2 other =>
         cases rest2 with
         | nil =>
-          have hfl12 : UInt32.add baseFlag 12 = baseFlag ||| 12 :=
-            uint32_add_eq_or_of_validDomainFlags hd (by decide)
+          have hfl12 : u32AddFast baseFlag (u32Lit 12) = baseFlag ||| 12 := by
+            rw [u32AddFast_eq]; exact uint32_add_eq_or_of_validDomainFlags hd (by decide)
           unfold blake3CompressLayerFuel
           dsimp only
           have hstep : blake3NextLayer keyCv baseFlag (.push .nil other) digest 1 =
@@ -4694,6 +4694,7 @@ private theorem blake3CompressLayerFuel_eq_compressLayerWith (keyCv : Digest32) 
             unfold blake3NextLayer; dsimp only
             unfold blake3NextLayer; dsimp only
             simp only [beq_self_eq_true, ↓reduceIte, hfl12]
+            rfl
           rw [hstep]
           dsimp only
           have hret : ∀ d, blake3CompressLayerFuel keyCv baseFlag fuel (.push .nil d) = d := by
@@ -4814,14 +4815,12 @@ private theorem ctr_u64_decomp {c : Nat} (hc : c < 2 ^ 64) :
     rw [hs, Nat.shiftRight_eq_div_pow, UInt32.toNat_ofNat']
 
 private theorem ctr_isZero_iff {c : Nat} (hc : c < 2 ^ 64) :
-    (c.toUInt64.toUInt32 == 0 && (c.toUInt64 >>> 32).toUInt32 == 0) = true ↔ c = 0 := by
+    (c.toUInt64.toUInt32.toNat == 0 && (c.toUInt64 >>> 32).toUInt32.toNat == 0) = true ↔ c = 0 := by
   obtain ⟨hlo, hhi⟩ := ctr_u64_decomp hc
   rw [hlo, hhi, Bool.and_eq_true, beq_iff_eq, beq_iff_eq]
   constructor
-  · rintro ⟨h1, h2⟩
-    have e1 := congrArg UInt32.toNat h1
-    have e2 := congrArg UInt32.toNat h2
-    simp only [UInt32.toNat_ofNat', UInt32.toNat_zero,
+  · rintro ⟨e1, e2⟩
+    simp only [UInt32.toNat_ofNat',
       Nat.mod_eq_of_lt (Nat.mod_lt c (show 0 < 2 ^ 32 by decide)),
       Nat.mod_eq_of_lt (show c / 2 ^ 32 < 2 ^ 32 by omega)] at e1 e2
     omega
@@ -4830,14 +4829,16 @@ private theorem ctr_isZero_iff {c : Nat} (hc : c < 2 ^ 64) :
 private theorem ctr_succ_pair {c : Nat} (hc : c + 1 < 2 ^ 64) :
     let lo := c.toUInt64.toUInt32
     let hi := (c.toUInt64 >>> 32).toUInt32
-    let nextLo := UInt32.add lo 1
-    let nextHi := if nextLo == 0 then UInt32.add hi 1 else hi
+    let nextLo := u32AddFast lo (u32Lit 1)
+    let nextHi := if nextLo.toNat == 0 then u32AddFast hi (u32Lit 1) else hi
     nextLo = (c + 1).toUInt64.toUInt32 ∧
     nextHi = ((c + 1).toUInt64 >>> 32).toUInt32 := by
   obtain ⟨hlo, hhi⟩ := ctr_u64_decomp (by omega : c < 2 ^ 64)
   obtain ⟨hlo', hhi'⟩ := ctr_u64_decomp hc
   dsimp only
-  rw [hlo, hhi, hlo', hhi']
+  rw [u32AddFast_eq, u32AddFast_eq, hlo, hhi, hlo', hhi']
+  have hlit1 : ∀ h, u32Lit 1 h = (1 : UInt32) := fun _ => rfl
+  simp only [hlit1]
   have hnl : UInt32.add (UInt32.ofNat (c % 2 ^ 32)) 1 = UInt32.ofNat ((c + 1) % 2 ^ 32) := by
     apply UInt32.toNat_inj.mp
     change (UInt32.ofNat (c % 2 ^ 32) + 1).toNat = _
@@ -4848,7 +4849,7 @@ private theorem ctr_succ_pair {c : Nat} (hc : c + 1 < 2 ^ 64) :
   refine ⟨hnl, ?_⟩
   rw [hnl]
   by_cases hwrap : (c + 1) % 2 ^ 32 = 0
-  · have hbeq : (UInt32.ofNat ((c + 1) % 2 ^ 32) == 0) = true := by rw [hwrap]; rfl
+  · have hbeq : ((UInt32.ofNat ((c + 1) % 2 ^ 32)).toNat == 0) = true := by rw [hwrap]; rfl
     rw [ite_eq_left hbeq]
     apply UInt32.toNat_inj.mp
     change (UInt32.ofNat (c / 2 ^ 32) + 1).toNat = _
@@ -4857,11 +4858,9 @@ private theorem ctr_succ_pair {c : Nat} (hc : c + 1 < 2 ^ 64) :
         Nat.mod_eq_of_lt (show (c + 1) / 2 ^ 32 < 2 ^ 32 by omega)]
     have hq : (c + 1) / 2 ^ 32 = c / 2 ^ 32 + 1 := by omega
     rw [hq, Nat.mod_eq_of_lt (by omega)]
-  · have hne : UInt32.ofNat ((c + 1) % 2 ^ 32) ≠ 0 := by
-      intro heq
-      have h := congrArg UInt32.toNat heq
-      rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt (Nat.mod_lt (c + 1) (by decide))] at h
-      exact hwrap h
+  · have hne : (UInt32.ofNat ((c + 1) % 2 ^ 32)).toNat ≠ 0 := by
+      rw [UInt32.toNat_ofNat', Nat.mod_eq_of_lt (Nat.mod_lt (c + 1) (by decide))]
+      exact hwrap
     rw [ite_eq_right (by rw [beq_iff_eq]; exact hne)]
     congr 1; omega
 
@@ -4908,7 +4907,8 @@ private theorem blake3HashBlocksFuel_singleChunk (keyCv : Digest32) (baseFlag : 
       change let taken := t; _
       dsimp only
       rw [hrest]
-      simp only [Bool.true_or, Bool.and_self, ↓reduceIte, beq_self_eq_true]
+      simp only [Bool.true_or, Bool.and_self, ↓reduceIte, beq_self_eq_true, UInt32.toNat_zero,
+        u32AddFast_eq, u32OfNatMod_eq]
       refine ⟨_, rfl, ?_⟩
       rw [hfl_eq, htlen, ← hlen_bs]
       rw [IxCC.AiurBackend.Blake3KeyedSpec.chunkLoopWith_of_le baseFlag 0 (digest32ToCV cv)
@@ -4948,7 +4948,7 @@ private theorem blake3HashBlocksFuel_singleChunk (keyCv : Digest32) (baseFlag : 
         | cons b br =>
           change (if (0 == 1) = true then _ else if (if (blockNo == 15) = true then 1 else 0) == 1 then _ else _) = _
           simp only [hat15, show ((0 : Nat) == 1) = false from rfl, Bool.false_eq_true, ↓reduceIte,
-            Bool.or_false, Bool.false_and]
+            Bool.or_false, Bool.false_and, u32AddFast_eq, u32OfNatMod_eq]
           rw [hfl_eq, htlen, ← htr]
           exact hrec
       · rw [hroot,
@@ -4995,8 +4995,8 @@ private theorem blake3HashBlocksFuel_chunkStep (keyCv : Digest32) (baseFlag : UI
     constructor
     · intro hsmallChunk
       have hcne : c ≠ 0 := fun h => by have := hc0 h; omega
-      have hchk0 : (c.toUInt64.toUInt32 == 0 && (c.toUInt64 >>> 32).toUInt32 == 0) = false := by
-        cases h : (c.toUInt64.toUInt32 == 0 && (c.toUInt64 >>> 32).toUInt32 == 0)
+      have hchk0 : (c.toUInt64.toUInt32.toNat == 0 && (c.toUInt64 >>> 32).toUInt32.toNat == 0) = false := by
+        cases h : (c.toUInt64.toUInt32.toNat == 0 && (c.toUInt64 >>> 32).toUInt32.toNat == 0)
         · rfl
         · exact absurd ((ctr_isZero_iff hc).mp h) hcne
       by_cases hsmall : byteListLen input ≤ 64
@@ -5017,7 +5017,7 @@ private theorem blake3HashBlocksFuel_chunkStep (keyCv : Digest32) (baseFlag : UI
         dsimp only
         rw [hrest, hchk0]
         simp only [Bool.true_or, show ((0 : Nat) == 1) = false from rfl,
-          Bool.false_eq_true, Bool.and_false, ↓reduceIte, beq_self_eq_true]
+          Bool.false_eq_true, Bool.and_false, ↓reduceIte, beq_self_eq_true, u32AddFast_eq, u32OfNatMod_eq]
         refine ⟨_, rfl, ?_⟩
         rw [hfl_eq, htlen, ← hlen_bs,
             IxCC.AiurBackend.Blake3KeyedSpec.chunkLoopWith_of_le baseFlag c.toUInt64 (digest32ToCV cv)
@@ -5057,7 +5057,7 @@ private theorem blake3HashBlocksFuel_chunkStep (keyCv : Digest32) (baseFlag : UI
           | nil => exact absurd htr hne
           | cons b br =>
             simp only [hat15, show ((0 : Nat) == 1) = false from rfl,
-              Bool.false_eq_true, ↓reduceIte, Bool.or_false, Bool.false_and]
+              Bool.false_eq_true, ↓reduceIte, Bool.or_false, Bool.false_and, u32AddFast_eq, u32OfNatMod_eq]
             rw [hfl_eq, htlen, ← htr]
             exact hrec
         · rw [hd_eq,
@@ -5100,7 +5100,7 @@ private theorem blake3HashBlocksFuel_chunkStep (keyCv : Digest32) (baseFlag : UI
             simp only [beq_self_eq_true, show ((0 : Nat) == 1) = false from rfl,
               show ((15 : Nat) == 0) = false from rfl, Bool.false_or, Bool.false_and,
               Bool.false_eq_true, ↓reduceIte]
-            rw [hfl_eq, htlen, ← htr, hnh, hnl]
+            rw [hnh, hnl, u32AddFast_eq, u32OfNatMod_eq, u32OfNatMod_eq, hfl_eq, htlen, ← htr]
             rfl
       · have hbno15 : blockNo < 15 := by omega
         have hat15 : (blockNo == 15) = false := beq_false_of_ne (by omega)
@@ -5146,7 +5146,7 @@ private theorem blake3HashBlocksFuel_chunkStep (keyCv : Digest32) (baseFlag : UI
           | nil => exact absurd htr hne
           | cons b br =>
             simp only [hat15, show ((0 : Nat) == 1) = false from rfl,
-              Bool.false_eq_true, ↓reduceIte, Bool.or_false, Bool.false_and]
+              Bool.false_eq_true, ↓reduceIte, Bool.or_false, Bool.false_and, u32AddFast_eq, u32OfNatMod_eq]
             rw [hfl_eq, htlen, ← htr]
             exact hrec
 
@@ -5217,6 +5217,8 @@ theorem blake3HashBytesWithCv_eq_digestCVWith (keyCv : Digest32) (baseFlag : UIn
         (byteListToUInt8List bytes) := by
   unfold blake3HashBytesWithCv
   dsimp only
+  have hlit0 : ∀ h, u32Lit 0 h = (0 : UInt32) := fun _ => rfl
+  simp only [hlit0]
   by_cases hsmall : byteListLen bytes ≤ 1024
   · obtain ⟨root, hblk, hroot⟩ := blake3HashBlocksFuel_singleChunk keyCv baseFlag hd
       (byteListLen bytes + 1) bytes 0 keyCv hv (by decide) (by omega) (Nat.le_refl _)
@@ -5257,6 +5259,8 @@ theorem blake3HashBytes_eq_pure {bytes : ByteList} (hv : ValidBytes bytes)
     (hlen : byteListLen bytes ≤ 1024 * 2 ^ 64) :
     digest32ToBytes (blake3HashBytes bytes) = Blake3.Pure.digest (byteListToUInt8List bytes) := by
   unfold digest32ToBytes blake3HashBytes
+  have hlit0 : ∀ h, u32Lit 0 h = (0 : UInt32) := fun _ => rfl
+  simp only [hlit0]
   rw [blake3HashBytesWithCv_eq_digestCVWith blake3IV 0
         IxCC.AiurBackend.Blake3KeyedSpec.validDomainFlags_plain hv hlen]
   exact IxCC.AiurBackend.Blake3KeyedSpec.digestCVWith_plain (byteListToUInt8List bytes)
@@ -5353,6 +5357,8 @@ theorem v6TranscriptBatchHash_eq_pure {bytes : ByteList} (hv : ValidBytes bytes)
       IxCC.AiurBackend.Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/transcript/batch"
         (byteListToUInt8List bytes) := by
     unfold digest32ToBytes v6TranscriptBatchHash IxCC.AiurBackend.Blake3KeyedSpec.digestDeriveKey
+    have hlit64 : ∀ h, u32Lit 64 h = (64 : UInt32) := fun _ => rfl
+    simp only [hlit64]
     rw [blake3HashBytesWithCv_eq_digestCVWith v6TranscriptBatchCv 64
           IxCC.AiurBackend.Blake3KeyedSpec.validDomainFlags_deriveKeyMaterial hv hlen,
         v6TranscriptBatchCv_eq_deriveKeyContextCV,
@@ -5457,6 +5463,8 @@ theorem v6MerkleLeafHashChecked_eq_pure {rows : U64ListList}
   dsimp only
   refine ⟨hokFlat, validDigestBytes_digest32ToDigestBytes _, ?_⟩
   unfold digestBytesToUInt8List
+  have hlit64 : ∀ h, u32Lit 64 h = (64 : UInt32) := fun _ => rfl
+  simp only [hlit64]
   rw [digest32ToDigestBytes_toUInt8List, byteListToUInt8List, List.append_nil,
       blake3HashBytesWithCv_eq_digestCVWith v6MerkleLeafCv 64
         IxCC.AiurBackend.Blake3KeyedSpec.validDomainFlags_deriveKeyMaterial hvFlat hlen,
@@ -5478,6 +5486,7 @@ theorem digestBytesToP3_toBytes {d : DigestBytes} (hv : ValidDigestBytes d) :
         (Blake3.Pure.wordBytes (u32OfBytes b0 b1 b2 b3)).toList =
           [UInt8.ofNat b0, UInt8.ofNat b1, UInt8.ofNat b2, UInt8.ofNat b3] := by
       unfold Blake3.Pure.wordBytes u32OfBytes
+      rw [u32OfNatMod_eq]
       have hlt : b0 + 256 * b1 + 65536 * b2 + 16777216 * b3 < 2 ^ 32 := by omega
       change [UInt8.ofNat _, UInt8.ofNat _, UInt8.ofNat _, UInt8.ofNat _] = _
       simp only [List.cons.injEq, and_true]

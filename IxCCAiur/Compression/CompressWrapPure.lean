@@ -2624,18 +2624,53 @@ def pinnedOpenings (pinning : Nat) (z0 : ExtGl) (logDegrees : NatList) (logBlowu
 def shardRoundBudget : Nat :=
   13835058045618487300
 
+/-- Budget-local tail-recursive `NatList` length (distinct type & content address from
+`natListLen`), isolating `rowBudgetOk`'s `BigNat` arithmetic from shared `natListLen`. -/
+@[circuit_noinline]
+def budgetNatListLenAux (xs : NatList) (acc : Nat) : Nat :=
+  match xs with
+  | .nil => acc
+  | .cons _ rest => budgetNatListLenAux rest (acc + 1)
+termination_by structural xs
+
+theorem budgetNatListLenAux_eq : ∀ (xs : NatList) (acc : Nat),
+    budgetNatListLenAux xs acc = natListLen xs + acc
+  | .nil, acc => by simp [budgetNatListLenAux, natListLen]
+  | .cons _ rest, acc => by
+    simp only [budgetNatListLenAux, natListLen, budgetNatListLenAux_eq rest (acc + 1)]
+    omega
+
+/-- Budget-local tail-recursive `SysLookupList` length (distinct type & content address from
+`sysLookupListLen`), isolating `rowBudgetOk`'s `BigNat` arithmetic from shared `sysLookupListLen`. -/
+@[circuit_noinline]
+def budgetLookupLenAux (xs : SysLookupList) (acc : Nat) : Nat :=
+  match xs with
+  | .nil => acc
+  | .cons _ rest => budgetLookupLenAux rest (acc + 1)
+termination_by structural xs
+
+theorem budgetLookupLenAux_eq : ∀ (xs : SysLookupList) (acc : Nat),
+    budgetLookupLenAux xs acc = sysLookupListLen xs + acc
+  | .nil, acc => by simp [budgetLookupLenAux, sysLookupListLen]
+  | .cons _ rest, acc => by
+    simp only [budgetLookupLenAux, sysLookupListLen, budgetLookupLenAux_eq rest (acc + 1)]
+    omega
+
 @[circuit_noinline]
 def lookupsTotal (circuits : SysCircuitList) : Nat :=
   match circuits with
   | .nil => 0
-  | .cons c rest => sysLookupListLen c.lookups + lookupsTotal rest
+  | .cons c rest => budgetLookupLenAux c.lookups 0 + lookupsTotal rest
 termination_by structural circuits
 
 @[circuit_noinline]
 def lookupArgsMax (lks : SysLookupList) (acc : Nat) : Nat :=
   match lks with
   | .nil => acc
-  | .cons lk rest => lookupArgsMax rest (max2Nat acc (natListLen lk.args))
+  | .cons lk rest =>
+    let n := budgetNatListLenAux lk.args 0
+    let next := if acc < n then n else acc
+    lookupArgsMax rest next
 termination_by structural lks
 
 @[circuit_noinline]
@@ -2681,7 +2716,7 @@ def shardBudgetRows (circuits : SysCircuitList) (active lds : NatList) : BudgetP
         | .cons ld lrest =>
           let tail := shardBudgetRows rest arest lrest
           let h := pow2NatExact ld
-          { fst := h + tail.fst, snd := h * sysLookupListLen c.lookups + tail.snd }
+          { fst := h + tail.fst, snd := h * budgetLookupLenAux c.lookups 0 + tail.snd }
 termination_by structural circuits
 
 /-- The row sums of a batch (`StarkVerifier::batch_budget_rows`), over all of its headers. -/
