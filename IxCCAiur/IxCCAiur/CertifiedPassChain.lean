@@ -15,6 +15,7 @@ import IxCCAiur.RecursiveFirPublic
 import IxCCAiur.RecursiveFirFront
 import IxCCAiur.AggrEnvelopeFirInput
 import IxCCAiur.ConstFoldProof
+import IxCCAiur.DeadJpEraseProof
 import IxCCAiur.BigNatGlAddProof
 
 /-! # Certified-Build Gate and Whole-Entry Pass Chain over `Driver.TypedLinked`
@@ -598,11 +599,28 @@ private theorem big_bound_run_one_relative {P : Program} {cert : ShapeCert} {sch
     rw [hret] at hbtvr retOk
     exact ⟨k, hk, by rw [IxCC.Fir.run_eq]; exact btvr_fieldNat_eq_one fieldCompatible64_goldilocks retOk hbtvr ▸ hcall⟩
 
+/-- Optional dead join-point erasure step (`DeadJpErase.eraseProgram`) between
+`SplitFastpath` (`PBase`) and `ConstFold` (`P4`). -/
+inductive DeadJpStep (PIn POut : Program) : Prop where
+  | refl (h : POut = PIn)
+  | erase (h : POut = (DeadJpErase.eraseProgram PIn).1)
+
+theorem DeadJpStep.run_backward {PIn POut : Program} (step : DeadJpStep PIn POut)
+    {k : Nat} {f : FunId} {vs : List Fir.Val} {v : Fir.Val}
+    (h : Fir.run POut k f vs = .ok v) :
+    Fir.run PIn k f vs = .ok v := by
+  cases step with
+  | refl heq => rwa [heq] at h
+  | erase heq =>
+    rw [heq] at h
+    rwa [DeadJpErase.run_eraseProgram] at h
+
 /-- **Certified Whole-Entry Compilation Bundle for the Recursive Verifier** over `Driver.TypedLinked`:
-Connects `Recheck.runFir` → `FirPassCompose.FirChain` → `ConstFoldProof.ConstFoldStep` →
-`BigNatLower` (nonempty plan, with optional chip bindings including guarded Goldilocks limb
-addition/multiplication) → `PostBigNatChain` (`5-linkers`, `FieldLower`, `InlineFuse`, optional
-`PartialEval`) → `RecursiveFirInput.publicEntryOk` under the certified-build gate. -/
+Connects `Recheck.runFir` → `FirPassCompose.FirChain` → `DeadJpStep` →
+`ConstFoldProof.ConstFoldStep` → `BigNatLower` (nonempty plan, with optional chip bindings
+including guarded Goldilocks limb addition/multiplication) → `PostBigNatChain` (`5-linkers`,
+`FieldLower`, `InlineFuse`, optional `PartialEval`) → `RecursiveFirInput.publicEntryOk` under the
+certified-build gate. -/
 structure CertifiedRecursiveLinked (front : Driver.Front) (i : Nat) where
   levels : Recheck.FrontFir
   rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok levels
@@ -615,6 +633,7 @@ structure CertifiedRecursiveLinked (front : Driver.Front) (i : Nat) where
   P2 : Program
   P3 : Program
   PBase : Program
+  PDeadJp : Program
   P4 : Program
   fplan : FuelErase.FuelPlan
   minFuel : Nat
@@ -622,6 +641,7 @@ structure CertifiedRecursiveLinked (front : Driver.Front) (i : Nat) where
   isDead : Key.CtorKey → Nat → Bool
   origOf : Array FunId
   firChain : FirPassCompose.FirChain levels.fir P1 P2 P3 PBase fplan firMinFuel isDead origOf
+  deadJpStep : DeadJpStep PBase PDeadJp
   retained : fplan.get? root = none
   exportedP4 : P4.exports[i]? = some root
   shape : ShapeCert
@@ -630,7 +650,7 @@ structure CertifiedRecursiveLinked (front : Driver.Front) (i : Nat) where
   linked : Driver.TypedLinked
   firWorkEq : linked.firWork = P4
   opts : CertifiedBuildOptions
-  constFoldStep : ConstFoldProof.ConstFoldStep PBase P4 shape opts.constFold
+  constFoldStep : ConstFoldProof.ConstFoldStep PDeadJp P4 shape opts.constFold
   hFuelSlack : minFuel + ConstFoldProof.constFoldFuelSlack opts.constFold ≤ firMinFuel
   gate : checkCertifiedLinked linked opts (StructuredEntry.functionsOnly P4) shape = true
   spec : CompressionIntrinsics.AliasSpec
@@ -720,8 +740,9 @@ theorem CertifiedRecursiveLinked.source_sound_of_noFuelErase {front : Driver.Fro
         ∃ k', Src.run c.levels.src k' c.sourceId args = .stuck) := by
   obtain ⟨ns, nc, k, cl, p, steps, pubS, pubC, vals, hrun⟩ := c.fir_sound_vals ev
   refine ⟨ns, nc, k, cl, p, pubS, pubC, ?_⟩
-  have hrunBase := c.constFoldStep.run_backward vals hrun
-  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunBase
+  have hrunJp := c.constFoldStep.run_backward vals hrun
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hrunBase := c.deadJpStep.run_backward hrunJp
   have hchainAny : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.PBase
       c.fplan (steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold) c.isDead c.origOf :=
     ⟨Or.inl hNoFuel, c.firChain.dead, c.firChain.poly, c.firChain.split⟩
@@ -775,8 +796,9 @@ theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i 
   obtain ⟨steps, hsteps, hrun⟩ := big_bound_run_one_relative c.bigWorld hne hcore hbud hcap
     c.boundSound hfun hsize hret hBelow reps vals evN
   refine ⟨ns, nc, k, cl, p, pubS, pubC, ?_⟩
-  have hrunBase := c.constFoldStep.run_backward vals hrun
-  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunBase
+  have hrunJp := c.constFoldStep.run_backward vals hrun
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hrunBase := c.deadJpStep.run_backward hrunJp
   have hleBase : steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold ≤ c.firMinFuel :=
     Nat.le_trans (Nat.add_le_add_right (Nat.le_trans hsteps hfuel) _) c.hFuelSlack
   have r0 := FirPassCompose.evalCall_firChain_lit c.firChain hleBase c.retained
@@ -786,10 +808,10 @@ theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i 
       (publicWords_length pubS) (publicWords_length pubC) k cl p) covered r0
 
 /-- **Certified Whole-Entry Compilation Bundle for the Aggregation Envelope** over `Driver.TypedLinked`:
-Connects `Recheck.runFir` → `FirPassCompose.FirChain` → `ConstFoldProof.ConstFoldStep` →
-`BigNatLower` (nonempty plan, with optional chip bindings including guarded Goldilocks limb
-addition/multiplication) → `PostBigNatChain` → `AggrStreamABI.CheckedEnvelopeIngress` +
-`envelopeFirInputsOk` under the certified-build gate. -/
+Connects `Recheck.runFir` → `FirPassCompose.FirChain` → `DeadJpStep` →
+`ConstFoldProof.ConstFoldStep` → `BigNatLower` (nonempty plan, with optional chip bindings
+including guarded Goldilocks limb addition/multiplication) → `PostBigNatChain` →
+`AggrStreamABI.CheckedEnvelopeIngress` + `envelopeFirInputsOk` under the certified-build gate. -/
 structure CertifiedAggregationLinked (front : Driver.Front) (i : Nat) where
   levels : Recheck.FrontFir
   rechecked : Recheck.runFir front.cfg front.input.program front.cert = .ok levels
@@ -802,6 +824,7 @@ structure CertifiedAggregationLinked (front : Driver.Front) (i : Nat) where
   P2 : Program
   P3 : Program
   PBase : Program
+  PDeadJp : Program
   P4 : Program
   fplan : FuelErase.FuelPlan
   minFuel : Nat
@@ -809,6 +832,7 @@ structure CertifiedAggregationLinked (front : Driver.Front) (i : Nat) where
   isDead : Key.CtorKey → Nat → Bool
   origOf : Array FunId
   firChain : FirPassCompose.FirChain levels.fir P1 P2 P3 PBase fplan firMinFuel isDead origOf
+  deadJpStep : DeadJpStep PBase PDeadJp
   retained : fplan.get? root = none
   exportedP4 : P4.exports[i]? = some root
   sizedP4 : root < (StructuredEntry.functionsOnly P4).size
@@ -818,7 +842,7 @@ structure CertifiedAggregationLinked (front : Driver.Front) (i : Nat) where
   linked : Driver.TypedLinked
   firWorkEq : linked.firWork = P4
   opts : CertifiedBuildOptions
-  constFoldStep : ConstFoldProof.ConstFoldStep PBase P4 shape opts.constFold
+  constFoldStep : ConstFoldProof.ConstFoldStep PDeadJp P4 shape opts.constFold
   hFuelSlack : minFuel + ConstFoldProof.constFoldFuelSlack opts.constFold ≤ firMinFuel
   gate : checkCertifiedLinked linked opts (StructuredEntry.functionsOnly P4) shape = true
   returnNat : (retBigRep shape linked.bigNatPlan
@@ -921,8 +945,9 @@ theorem CertifiedAggregationLinked.source_sound_of_noFuelErase {front : Driver.F
   obtain ⟨ns, nc, bs, raw, readHeap, steps, read, ext1, stream, pubA, pubC, vals, hrun⟩ :=
     c.fir_sound_vals ev
   refine ⟨ns, nc, bs, raw, readHeap, read, ext1, stream, pubA, pubC, ?_⟩
-  have hrunBase := c.constFoldStep.run_backward vals hrun
-  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunBase
+  have hrunJp := c.constFoldStep.run_backward vals hrun
+  rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
+  have hrunBase := c.deadJpStep.run_backward hrunJp
   have hchainAny : FirPassCompose.FirChain c.levels.fir c.P1 c.P2 c.P3 c.PBase
       c.fplan (steps + ConstFoldProof.constFoldFuelSlack c.opts.constFold) c.isDead c.origOf :=
     ⟨Or.inl hNoFuel, c.firChain.dead, c.firChain.poly, c.firChain.split⟩
@@ -954,6 +979,10 @@ theorem CertifiedAggregationLinked.source_sound_of_noFuelErase {front : Driver.F
 /-- info: 'IxCC.AiurBackend.CertifiedPassChain.guardedGlAdd_binding_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms guardedGlAdd_binding_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedPassChain.DeadJpStep.run_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms DeadJpStep.run_backward
 
 /-- info: 'IxCC.AiurBackend.CertifiedPassChain.CertifiedRecursiveLinked.source_sound_of_noFuelErase' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

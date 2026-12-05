@@ -18,6 +18,7 @@ import IxCCAiur.BigNatLower
 import IxCCAiur.BigNatFragment
 import IxCCAiur.FuelErase
 import IxCCAiur.DeadFieldErase
+import IxCCAiur.DeadJpErase
 import IxCCAiur.SplitFastpath
 import IxCCAiur.PolyFunSpecialize
 import IxCCAiur.Hints
@@ -3662,6 +3663,7 @@ structure TypedLoweredResult where
   aliasSpec? : Option CompressionIntrinsics.AliasSpec := none
   fuelErase : FuelErase.FuelEraseResult := default
   deadFieldsErased : Nat := 0
+  deadJpsErased : Nat := 0
   splitFastpathArms : Nat := 0
   bigNatPlan : BigNatLower.BigNatPlan := .empty
   firWork : Fir.Program := default
@@ -4254,7 +4256,8 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       (srcSelfRecFields := PolyShapeInfer.ctorSelfRecFieldsOfSrc src)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
-  let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase0, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase, deadJpsErased) := DeadJpErase.eraseProgram PBase0
   let (cert0, shapeAccepted0, shapeDiag) ← match paramsNames?, recursiveNames?, rangeNames? with
     | none, none, none => pure (TypedRep.inferCheckedShapesWithDiag src PBase)
     | none, none, some names => do
@@ -4286,6 +4289,8 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
       let some root := PWork.exports[i]? | throw s!"params-entry: missing export {i}"
       let desc ← ParamsEntryShape.descriptor PWorkLower cert root
       pure (some (desc, root))
+  let shapeDiag :=
+    if deadJpsErased > 0 then s!"{shapeDiag}; dead-jp-erase: erased {deadJpsErased}" else shapeDiag
   let shapeDiag := match paramsEntry? with
     | none => shapeDiag
     | some (desc, root) =>
@@ -4324,7 +4329,7 @@ def lowerTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
   let resolvedGroups := propagateGroupsToLiftedJps src PWork resolvedSched lowered.program.functions
   return {
     lowered, shapeAccepted, entry, exportRep, resolvedGroups, aliasSpec?
-    fuelErase := feRes, deadFieldsErased, splitFastpathArms, bigNatPlan, firWork := PWork
+    fuelErase := feRes, deadFieldsErased, deadJpsErased, splitFastpathArms, bigNatPlan, firWork := PWork
     shapeDiag
     paramsEntry?
   }
@@ -4342,6 +4347,7 @@ structure TypedLinked where
   aliasSpec? : Option CompressionIntrinsics.AliasSpec := none
   fuelErase : FuelErase.FuelEraseResult := default
   deadFieldsErased : Nat := 0
+  deadJpsErased : Nat := 0
   splitFastpathArms : Nat := 0
   bigNatPlan : BigNatLower.BigNatPlan := .empty
   firWork : Fir.Program := default
@@ -4419,6 +4425,7 @@ def linkTyped (src : Src.Program) (P : Fir.Program) (i : Nat)
     aliasSpec? := res.aliasSpec?
     fuelErase := res.fuelErase
     deadFieldsErased := res.deadFieldsErased
+    deadJpsErased := res.deadJpsErased
     splitFastpathArms := res.splitFastpathArms
     bigNatPlan := res.bigNatPlan
     firWork := res.firWork
@@ -5528,8 +5535,11 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
       (extraRoots := guessRoots)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
-  let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase0, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase, deadJpsErased) := DeadJpErase.eraseProgram PBase0
   let (cert0, shapeAccepted0, shapeDiag) := GuessLower.seedGuessShapesWithDiag src PBase
+  let shapeDiag :=
+    if deadJpsErased > 0 then s!"{shapeDiag}; dead-jp-erase: erased {deadJpsErased}" else shapeDiag
   let (cert, _) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
   let (PWork, shapeAccepted, foldedOk) :=
     if constFold then
@@ -5586,6 +5596,7 @@ def linkTypedWithGuesses (src : Src.Program) (P : Fir.Program) (i : Nat)
     aliasSpec?
     fuelErase := feRes
     deadFieldsErased
+    deadJpsErased
     splitFastpathArms
     bigNatPlan
     firWork := PWork
@@ -5633,10 +5644,13 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
       (isPolyFun := PolyFunSpecialize.isPolyFunOfSrc src)
       (extraRoots := guessRoots)
   let resolvedSched := propagateScheduleToClones PPoly origOf resolvedSched
-  let (PBase, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase0, splitFastpathArms) := SplitFastpath.runSplitFastpath PPoly resolvedSched
+  let (PBase, deadJpsErased) := DeadJpErase.eraseProgram PBase0
   let t2 ← IO.monoMsNow
-  logStage s!"  stage dead-field+split+poly-spec: {t2 - t1} ms (dead={deadFieldsErased}, split={splitFastpathArms}, polyClones={polyClones})"
+  logStage s!"  stage dead-field+split+poly-spec+dead-jp: {t2 - t1} ms (dead={deadFieldsErased}, split={splitFastpathArms}, polyClones={polyClones}, deadJps={deadJpsErased})"
   let (cert0, shapeAccepted0, shapeDiag) := GuessLower.seedGuessShapesWithDiag src PBase
+  let shapeDiag :=
+    if deadJpsErased > 0 then s!"{shapeDiag}; dead-jp-erase: erased {deadJpsErased}" else shapeDiag
   let (cert, unseenNatRefined) := if shapeAccepted0 then refineUnseenNatFields src PBase cert0 else (cert0, 0)
   let (PWork, shapeAccepted, foldedOk) :=
     if constFold then
@@ -5747,6 +5761,7 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
     aliasSpec?
     fuelErase := feRes
     deadFieldsErased
+    deadJpsErased
     splitFastpathArms
     bigNatPlan
     firWork := PWork
