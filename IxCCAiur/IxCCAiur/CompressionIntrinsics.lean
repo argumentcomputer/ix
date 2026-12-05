@@ -5857,8 +5857,31 @@ structure AliasedTypedCert {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
   entryNameEq : entry.resolved.name = spec.entry
   artifactKind : ArtifactKind
   artifactBytes : ByteArray
+  artifactBytesValid :
+    ArtifactBytesValid compiled physical dcfg measures plan artifactKind artifactBytes
   artifactDigest : Ixon.Address
   digestEq : artifactDigest = Ixon.Address.blake3Pure artifactBytes
+
+/-- `S8-05`: for any reusable `.program` `AliasedTypedCert`, `cert.artifactBytes` is literally
+the output of `Aiur.Artifact.package` on the certificate's own checked plan, and
+`cert.artifactDigest` is its exact pure-Lean BLAKE3 digest. -/
+theorem AliasedTypedCert.artifactBytes_eq_package {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+    {moduleProg : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared moduleProg}
+    {i : Nat}
+    (cert : AliasedTypedCert (P := P) (shapeCert := shapeCert) (sched := sched) (lp := lp) prepared i)
+    (hkind : cert.artifactKind = .program) :
+    encodeCheckedPlan cert.compiled cert.physical cert.dcfg cert.measures cert.plan =
+      .ok cert.artifactBytes ∧
+    (∃ (ex : Aiur.Execution.Export G) (trace : ByteArray),
+      Aiur.Artifact.package ex Aiur.Library.U32.Goldilocks.modulus ZMod.val (some trace) =
+        .ok cert.artifactBytes) ∧
+    cert.artifactDigest = Ixon.Address.blake3Pure cert.artifactBytes := by
+  have hv := cert.artifactBytesValid
+  rw [hkind] at hv
+  dsimp only [ArtifactBytesValid] at hv
+  obtain ⟨raw, _, _, bytecode, trace, _, _, _, _, _, hpkg⟩ := encodeCheckedPlan_eq_package hv
+  exact ⟨hv, ⟨{ raw with bytecode }, trace, hpkg⟩, cert.digestEq⟩
 
 /-- `checkCompressionWorld` implies `checkAliasEntry` for the certificate's alias wrapper. -/
 theorem AliasedTypedCert.checkAliasEntry_eq_true

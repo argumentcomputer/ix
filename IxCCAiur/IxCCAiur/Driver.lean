@@ -5912,7 +5912,10 @@ def compileTypedPackageIO (l : TypedLinked)
   `--auto-vectorize` support.
 * With `maxDegree? = some d`, compiles every chip at one uniform `maxDegree = d`
   via `Aiur.Trace.compileParallel` (equal to `Aiur.Optimized.compile` by
-  `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`). -/
+  `Aiur.Trace.compileParallel_eq`, certified by `Aiur.Optimized.compile_valid`).
+* For all certified non-vectorized builds (`S8-06`), invokes the pure, formally specified
+  **`Aiur.Trace.exportPreparedPlanWithEncoding`** directly via `IO.ofExcept` rather than
+  the unverified `exportPreparedPlanTimedIO` IO mirror. -/
 def compileTypedPackageCertifiedIO (l : TypedLinked)
     (sched : Schedule.CircuitSchedule := {})
     (kind : CompiledCert.ArtifactKind := .program)
@@ -6029,8 +6032,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           (rowCounts := vectorize.rowCountFn) (replays := some replays)
         pure (ex, tr, specs)
       else
-        let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
-          inlinedProg artifact physical execution finalGroups (some replays)
+        let (ex, tr) ← IO.ofExcept <|
+          Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+            inlinedProg artifact physical execution finalGroups (some replays)
         pure (ex, tr, [])
     let t4 ← IO.monoMsNow
     let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none
@@ -6163,8 +6167,9 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           (rowCounts := vectorize.rowCountFn) (replays := some replays)
         pure (ex, tr, specs)
       else
-        let (ex, tr) ← Aiur.Trace.exportPreparedPlanTimedIO .narrow modulus ZMod.val
-          program artifact physical execution finalGroups (some replays)
+        let (ex, tr) ← IO.ofExcept <|
+          Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+            program artifact physical execution finalGroups (some replays)
         pure (ex, tr, [])
     let t5 ← IO.monoMsNow
     let progTask := Task.spawn fun _ => Aiur.Artifact.package execution modulus ZMod.val none

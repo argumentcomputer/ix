@@ -1,6 +1,7 @@
 import IxCCAiur.Progress
 import IxCCAiur.TypedClaim
 import IxCC.Ixon.Address
+import Aiur.Trace.Export
 
 /-! # Compiled circuit certificate & artifact digest pin (`IxCCAiur.CompiledCert`)
 
@@ -14,10 +15,12 @@ execution package):
   `DepthCertified`, `cfg.bits ≤ 24`, and `plan.WellFormedActivation` via
   `Physical.Prepared.checkDepthPlan_sound`);
 * the selected entry resolves to `Prog::main<i>`;
+* `artifactBytesValid` (`S8-05`) binds `artifactBytes` byte-for-byte to the canonical
+  `Aiur.Artifact.package` (`.program`, via `encodeCheckedPlan`) or `Aiur.Artifact.execution`
+  (`.execution`, via `encodeCheckedExecution`) serialized from the certificate's own checked
+  inlined program, depth configuration, structural measures, and grouping plan;
 * `artifactDigest = Ixon.Address.blake3Pure artifactBytes` pins the exact
-  supplied `.ixa` bytes. For reusable programs, `TypedCert.checkProgramBytes` in
-  `IxCCAiur.ArtifactReplay` additionally checks that those bytes encode the certificate's
-  optimized program, depth configuration, and grouping plan.
+  BLAKE3 digest of those bound `.ixa` bytes.
 
 Any trace rows accepted by `plan.checkMemo` for the certified artifact
 immediately discharge `Claim.Accepted`, and compose directly with
@@ -44,10 +47,207 @@ def ArtifactKind.label : ArtifactKind → String
   | .program => "program"
   | .execution => "execution"
 
+/-! ## Canonical Artifact Serialization Binding (`S8-05`) -/
+
+/-- Reconstruct the executable bytecode and full trace section from a checked optimized
+module and its actual certified grouping and depth plan, then serialize via
+`Aiur.Artifact.package` (`IXAIURP\0`). -/
+def encodeCheckedPlan {program : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared program}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    (cfg : Aiur.Optimized.Depth.Config) (measures : Aiur.Optimized.Depth.Structural.Plan)
+    {id : String → Except String Nat}
+    (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id) :
+    Except String ByteArray := do
+  let code := compiled.circuit.inlined.program
+  let raw ← prepared.exportExecutionFromInlined code compiled.circuit.inlined.valid.1
+  let modulus := Aiur.Library.U32.Goldilocks.modulus
+  let (derived, structural, bytecode) ←
+    Aiur.Trace.exportBytecode modulus code compiled.circuit.artifact physical raw
+  unless derived == cfg && structural == measures do throw "artifact depth metadata differs"
+  let names := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  unless names.zipIdx.all (fun (nm, pos) => id nm == .ok pos) do
+    throw "artifact callable IDs differ"
+  let trace ← Aiur.Trace.exportSelectedTrace .narrow modulus ZMod.val code compiled.circuit.artifact
+    physical raw.bytecode cfg measures bytecode plan
+  Aiur.Artifact.package { raw with bytecode } modulus ZMod.val (some trace)
+
+/-- Reconstruct a single-invocation execution package (`IXAIURX\0`, `Aiur.Artifact.execution`)
+from the exact same checked optimized module, depth configuration, structural measures, and
+grouping plan. -/
+def encodeCheckedExecution {program : Aiur.Modules.Program G}
+    {prepared : Aiur.Modules.Prepared program}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    (cfg : Aiur.Optimized.Depth.Config) (measures : Aiur.Optimized.Depth.Structural.Plan)
+    {id : String → Except String Nat}
+    (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (args invalidArgs : List Nat) (hints : Array (Aiur.Execution.FlatHintEntry G)) :
+    Except String ByteArray := do
+  let code := compiled.circuit.inlined.program
+  let raw ← prepared.exportExecutionFromInlined code compiled.circuit.inlined.valid.1
+  let modulus := Aiur.Library.U32.Goldilocks.modulus
+  let (derived, structural, bytecode) ←
+    Aiur.Trace.exportBytecode modulus code compiled.circuit.artifact physical raw
+  unless derived == cfg && structural == measures do throw "artifact depth metadata differs"
+  let names := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  unless names.zipIdx.all (fun (nm, pos) => id nm == .ok pos) do
+    throw "artifact callable IDs differ"
+  let trace ← Aiur.Trace.exportSelectedTrace .narrow modulus ZMod.val code compiled.circuit.artifact
+    physical raw.bytecode cfg measures bytecode plan
+  Aiur.Artifact.execution { raw with bytecode } modulus ZMod.val (some trace) args invalidArgs hints
+
+/-- Accept a supplied program package only when canonical reconstruction via
+`encodeCheckedPlan` succeeds and agrees byte-for-byte with `bytes`. -/
+def matchesCheckedPlan {program : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared program}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    (cfg : Aiur.Optimized.Depth.Config) (measures : Aiur.Optimized.Depth.Structural.Plan)
+    {id : String → Except String Nat}
+    (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (bytes : ByteArray) : Bool :=
+  match encodeCheckedPlan compiled physical cfg measures plan with
+  | .ok expected => expected.data == bytes.data
+  | .error _ => false
+
+theorem matchesCheckedPlan_iff {program : Aiur.Modules.Program G}
+    {prepared : Aiur.Modules.Prepared program}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    (cfg : Aiur.Optimized.Depth.Config) (measures : Aiur.Optimized.Depth.Structural.Plan)
+    {id : String → Except String Nat}
+    (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (bytes : ByteArray) :
+    matchesCheckedPlan compiled physical cfg measures plan bytes = true ↔
+      encodeCheckedPlan compiled physical cfg measures plan = .ok bytes := by
+  unfold matchesCheckedPlan
+  cases e : encodeCheckedPlan compiled physical cfg measures plan with
+  | error _ => simp
+  | ok expected => cases expected; cases bytes; simp
+
+/-- `S8-05` binding proposition tying `artifactBytes` directly to `Aiur.Artifact.package`
+(for `.program`, via `encodeCheckedPlan`) or `Aiur.Artifact.execution` (for `.execution`,
+via `encodeCheckedExecution`) for the certificate's exact `(compiled, physical, cfg, measures, plan)`. -/
+def ArtifactBytesValid {program : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared program}
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    (cfg : Aiur.Optimized.Depth.Config) (measures : Aiur.Optimized.Depth.Structural.Plan)
+    {id : String → Except String Nat}
+    (plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id)
+    (kind : ArtifactKind) (bytes : ByteArray) : Prop :=
+  match kind with
+  | .program =>
+    encodeCheckedPlan compiled physical cfg measures plan = .ok bytes
+  | .execution =>
+    ∃ args invalidArgs hints,
+      encodeCheckedExecution compiled physical cfg measures plan args invalidArgs hints = .ok bytes
+
+private theorem except_bind_ok {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}
+    (h : (m >>= f) = .ok b) : ∃ a, m = .ok a ∧ f a = .ok b := by
+  cases m with
+  | error _ => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+/-- Any byte array produced by `encodeCheckedPlan` is literally the output of
+`Aiur.Artifact.package` on the reconstructed execution export and trace section (`S8-05`). -/
+theorem encodeCheckedPlan_eq_package {program : Aiur.Modules.Program G}
+    {prepared : Aiur.Modules.Prepared program}
+    {compiled : Aiur.Optimized.ModulesArtifact prepared}
+    {physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact}
+    {cfg : Aiur.Optimized.Depth.Config} {measures : Aiur.Optimized.Depth.Structural.Plan}
+    {id : String → Except String Nat}
+    {plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id}
+    {bytes : ByteArray}
+    (h : encodeCheckedPlan compiled physical cfg measures plan = .ok bytes) :
+    ∃ raw derived structural bytecode trace,
+      prepared.exportExecutionFromInlined compiled.circuit.inlined.program
+        compiled.circuit.inlined.valid.1 = .ok raw ∧
+      Aiur.Trace.exportBytecode Aiur.Library.U32.Goldilocks.modulus
+        compiled.circuit.inlined.program compiled.circuit.artifact physical raw =
+        .ok (derived, structural, bytecode) ∧
+      (derived == cfg) = true ∧
+      (structural == measures) = true ∧
+      Aiur.Trace.exportSelectedTrace .narrow Aiur.Library.U32.Goldilocks.modulus ZMod.val
+        compiled.circuit.inlined.program compiled.circuit.artifact physical raw.bytecode
+        cfg measures bytecode plan = .ok trace ∧
+      Aiur.Artifact.package { raw with bytecode } Aiur.Library.U32.Goldilocks.modulus ZMod.val
+        (some trace) = .ok bytes := by
+  unfold encodeCheckedPlan at h
+  obtain ⟨raw, hraw, h1⟩ := except_bind_ok h
+  obtain ⟨⟨derived, structural, bytecode⟩, hbc, h2⟩ := except_bind_ok h1
+  dsimp only at h2
+  cases hdm : (derived == cfg && structural == measures) with
+  | false =>
+    rw [hdm] at h2
+    simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h2
+  | true =>
+    rw [hdm] at h2
+    simp only [↓reduceIte, bind, Except.bind] at h2
+    simp only [Bool.and_eq_true] at hdm
+    cases hids : ((bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)).zipIdx.all
+        (fun x => id x.1 == .ok x.2)) with
+    | false =>
+      rw [hids] at h2
+      simp [throw, throwThe, MonadExceptOf.throw] at h2
+    | true =>
+      rw [hids] at h2
+      simp only [↓reduceIte] at h2
+      obtain ⟨trace, htr, hpkg⟩ := except_bind_ok h2
+      exact ⟨raw, derived, structural, bytecode, trace, hraw, hbc, hdm.1, hdm.2, htr, hpkg⟩
+
+/-- Any byte array produced by `encodeCheckedExecution` is literally the output of
+`Aiur.Artifact.execution` on the reconstructed execution export and trace section (`S8-05`). -/
+theorem encodeCheckedExecution_eq_execution {program : Aiur.Modules.Program G}
+    {prepared : Aiur.Modules.Prepared program}
+    {compiled : Aiur.Optimized.ModulesArtifact prepared}
+    {physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact}
+    {cfg : Aiur.Optimized.Depth.Config} {measures : Aiur.Optimized.Depth.Structural.Plan}
+    {id : String → Except String Nat}
+    {plan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system cfg physical.system) id}
+    {args invalidArgs : List Nat} {hints : Array (Aiur.Execution.FlatHintEntry G)}
+    {bytes : ByteArray}
+    (h : encodeCheckedExecution compiled physical cfg measures plan args invalidArgs hints = .ok bytes) :
+    ∃ raw derived structural bytecode trace,
+      prepared.exportExecutionFromInlined compiled.circuit.inlined.program
+        compiled.circuit.inlined.valid.1 = .ok raw ∧
+      Aiur.Trace.exportBytecode Aiur.Library.U32.Goldilocks.modulus
+        compiled.circuit.inlined.program compiled.circuit.artifact physical raw =
+        .ok (derived, structural, bytecode) ∧
+      (derived == cfg) = true ∧
+      (structural == measures) = true ∧
+      Aiur.Trace.exportSelectedTrace .narrow Aiur.Library.U32.Goldilocks.modulus ZMod.val
+        compiled.circuit.inlined.program compiled.circuit.artifact physical raw.bytecode
+        cfg measures bytecode plan = .ok trace ∧
+      Aiur.Artifact.execution { raw with bytecode } Aiur.Library.U32.Goldilocks.modulus ZMod.val
+        (some trace) args invalidArgs hints = .ok bytes := by
+  unfold encodeCheckedExecution at h
+  obtain ⟨raw, hraw, h1⟩ := except_bind_ok h
+  obtain ⟨⟨derived, structural, bytecode⟩, hbc, h2⟩ := except_bind_ok h1
+  dsimp only at h2
+  cases hdm : (derived == cfg && structural == measures) with
+  | false =>
+    rw [hdm] at h2
+    simp [bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h2
+  | true =>
+    rw [hdm] at h2
+    simp only [↓reduceIte, bind, Except.bind] at h2
+    simp only [Bool.and_eq_true] at hdm
+    cases hids : ((bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)).zipIdx.all
+        (fun x => id x.1 == .ok x.2)) with
+    | false =>
+      rw [hids] at h2
+      simp [throw, throwThe, MonadExceptOf.throw] at h2
+    | true =>
+      rw [hids] at h2
+      simp only [↓reduceIte] at h2
+      obtain ⟨trace, htr, hexec⟩ := except_bind_ok h2
+      exact ⟨raw, derived, structural, bytecode, trace, hraw, hbc, hdm.1, hdm.2, htr, hexec⟩
+
 /-- **Certificate of a compiled `IxCCAiur` artifact**: pins the prepared program,
 world check, optimized circuits, physical deduplication, depth-grouped plan
-certificate (`checkDepthPlan`), selected entry `Prog::main<i>`, and pure-Lean
-BLAKE3 digest of the serialized `.ixa` bytes. -/
+certificate (`checkDepthPlan`), selected entry `Prog::main<i>`, canonical
+`Aiur.Artifact.package`/`execution` serialization binding (`artifactBytesValid`, `S8-05`),
+and pure-Lean BLAKE3 digest of those exact serialized `.ixa` bytes. -/
 structure Cert {P : Fir.Program} {prog : Aiur.Generic.Program Nat}
     {moduleProg : Aiur.Modules.Program G}
     (prepared : Aiur.Modules.Prepared moduleProg) (entryIdx : Nat) where
@@ -67,8 +267,46 @@ structure Cert {P : Fir.Program} {prog : Aiur.Generic.Program Nat}
   entryNameEq : entry.resolved.name = qualified (entryName entryIdx)
   artifactKind : ArtifactKind
   artifactBytes : ByteArray
+  artifactBytesValid :
+    ArtifactBytesValid compiled physical dcfg measures plan artifactKind artifactBytes
   artifactDigest : Ixon.Address
   digestEq : artifactDigest = Ixon.Address.blake3Pure artifactBytes
+
+/-- `S8-05`: for any reusable `.program` `Cert`, `cert.artifactBytes` is literally the
+output of `Aiur.Artifact.package` on the certificate's own checked plan, and
+`cert.artifactDigest` is its exact pure-Lean BLAKE3 digest. -/
+theorem Cert.artifactBytes_eq_package {P : Fir.Program} {prog : Aiur.Generic.Program Nat}
+    {moduleProg : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared moduleProg}
+    {i : Nat} (cert : Cert (P := P) (prog := prog) prepared i)
+    (hkind : cert.artifactKind = .program) :
+    encodeCheckedPlan cert.compiled cert.physical cert.dcfg cert.measures cert.plan =
+      .ok cert.artifactBytes ∧
+    (∃ (ex : Aiur.Execution.Export G) (trace : ByteArray),
+      Aiur.Artifact.package ex Aiur.Library.U32.Goldilocks.modulus ZMod.val (some trace) =
+        .ok cert.artifactBytes) ∧
+    cert.artifactDigest = Ixon.Address.blake3Pure cert.artifactBytes := by
+  have hv := cert.artifactBytesValid
+  rw [hkind] at hv
+  dsimp only [ArtifactBytesValid] at hv
+  obtain ⟨raw, _, _, bytecode, trace, _, _, _, _, _, hpkg⟩ := encodeCheckedPlan_eq_package hv
+  exact ⟨hv, ⟨{ raw with bytecode }, trace, hpkg⟩, cert.digestEq⟩
+
+/-- `S8-05`: for any `.execution` `Cert`, `cert.artifactBytes` is literally the output of
+`Aiur.Artifact.execution` on the certificate's own checked plan. -/
+theorem Cert.artifactBytes_eq_execution {P : Fir.Program} {prog : Aiur.Generic.Program Nat}
+    {moduleProg : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared moduleProg}
+    {i : Nat} (cert : Cert (P := P) (prog := prog) prepared i)
+    (hkind : cert.artifactKind = .execution) :
+    ∃ (ex : Aiur.Execution.Export G) (trace : ByteArray) (args invalidArgs : List Nat)
+      (hints : Array (Aiur.Execution.FlatHintEntry G)),
+      Aiur.Artifact.execution ex Aiur.Library.U32.Goldilocks.modulus ZMod.val
+        (some trace) args invalidArgs hints = .ok cert.artifactBytes := by
+  have hv := cert.artifactBytesValid
+  rw [hkind] at hv
+  dsimp only [ArtifactBytesValid] at hv
+  obtain ⟨args, invalidArgs, hints, hce⟩ := hv
+  obtain ⟨raw, _, _, bytecode, trace, _, _, _, _, _, hexec⟩ := encodeCheckedExecution_eq_execution hce
+  exact ⟨{ raw with bytecode }, trace, args, invalidArgs, hints, hexec⟩
 
 /-- Rows accepted by the certified plan's `checkMemo` yield `Claim.Accepted`. -/
 theorem Cert.accepted_of_checkMemo {P : Fir.Program} {prog : Aiur.Generic.Program Nat}
@@ -185,8 +423,50 @@ structure TypedCert {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
   entryNameEq : entry.resolved.name = qualified (entryName entryIdx)
   artifactKind : ArtifactKind
   artifactBytes : ByteArray
+  artifactBytesValid :
+    ArtifactBytesValid compiled physical dcfg measures plan artifactKind artifactBytes
   artifactDigest : Ixon.Address
   digestEq : artifactDigest = Ixon.Address.blake3Pure artifactBytes
+
+/-- `S8-05`: for any reusable `.program` `TypedCert`, `cert.artifactBytes` is literally the
+output of `Aiur.Artifact.package` on the certificate's own checked plan, and
+`cert.artifactDigest` is its exact pure-Lean BLAKE3 digest. -/
+theorem TypedCert.artifactBytes_eq_package {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+    {moduleProg : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared moduleProg}
+    {i : Nat}
+    (cert : TypedCert (P := P) (shapeCert := shapeCert) (sched := sched) (lp := lp) prepared i)
+    (hkind : cert.artifactKind = .program) :
+    encodeCheckedPlan cert.compiled cert.physical cert.dcfg cert.measures cert.plan =
+      .ok cert.artifactBytes ∧
+    (∃ (ex : Aiur.Execution.Export G) (trace : ByteArray),
+      Aiur.Artifact.package ex Aiur.Library.U32.Goldilocks.modulus ZMod.val (some trace) =
+        .ok cert.artifactBytes) ∧
+    cert.artifactDigest = Ixon.Address.blake3Pure cert.artifactBytes := by
+  have hv := cert.artifactBytesValid
+  rw [hkind] at hv
+  dsimp only [ArtifactBytesValid] at hv
+  obtain ⟨raw, _, _, bytecode, trace, _, _, _, _, _, hpkg⟩ := encodeCheckedPlan_eq_package hv
+  exact ⟨hv, ⟨{ raw with bytecode }, trace, hpkg⟩, cert.digestEq⟩
+
+/-- `S8-05`: for any `.execution` `TypedCert`, `cert.artifactBytes` is literally the output of
+`Aiur.Artifact.execution` on the certificate's own checked plan. -/
+theorem TypedCert.artifactBytes_eq_execution {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
+    {sched : Schedule.CircuitSchedule} {lp : TypedLower.LoweredProgram}
+    {moduleProg : Aiur.Modules.Program G} {prepared : Aiur.Modules.Prepared moduleProg}
+    {i : Nat}
+    (cert : TypedCert (P := P) (shapeCert := shapeCert) (sched := sched) (lp := lp) prepared i)
+    (hkind : cert.artifactKind = .execution) :
+    ∃ (ex : Aiur.Execution.Export G) (trace : ByteArray) (args invalidArgs : List Nat)
+      (hints : Array (Aiur.Execution.FlatHintEntry G)),
+      Aiur.Artifact.execution ex Aiur.Library.U32.Goldilocks.modulus ZMod.val
+        (some trace) args invalidArgs hints = .ok cert.artifactBytes := by
+  have hv := cert.artifactBytesValid
+  rw [hkind] at hv
+  dsimp only [ArtifactBytesValid] at hv
+  obtain ⟨args, invalidArgs, hints, hce⟩ := hv
+  obtain ⟨raw, _, _, bytecode, trace, _, _, _, _, _, hexec⟩ := encodeCheckedExecution_eq_execution hce
+  exact ⟨{ raw with bytecode }, trace, args, invalidArgs, hints, hexec⟩
 
 /-- Rows accepted by a typed certified plan's `checkMemo` yield `Claim.Accepted`. -/
 theorem TypedCert.accepted_of_checkMemo {P : Fir.Program} {shapeCert : Fir.Shape.ShapeCert}
@@ -416,5 +696,20 @@ info: 'IxCC.AiurBackend.CompiledCert.TypedCert.accepted_enum' depends on axioms:
 info: 'IxCC.AiurBackend.CompiledCert.TypedCert.accepted_obj_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms TypedCert.accepted_obj_nat
+
+/--
+info: 'IxCC.AiurBackend.CompiledCert.encodeCheckedPlan_eq_package' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms encodeCheckedPlan_eq_package
+
+/--
+info: 'IxCC.AiurBackend.CompiledCert.Cert.artifactBytes_eq_package' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Cert.artifactBytes_eq_package
+
+/--
+info: 'IxCC.AiurBackend.CompiledCert.TypedCert.artifactBytes_eq_package' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedCert.artifactBytes_eq_package
 
 end IxCC.AiurBackend.CompiledCert
