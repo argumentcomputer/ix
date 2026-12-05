@@ -251,11 +251,14 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `L = 1` on the full bounds when it reaches 128 unique-decoding bits. The
    number of shards a batch may have follows from the budgets and the heights
    its headers state, never from the largest supported trace height.
-   For the IxVM key (247 circuits, 3352 lookups, longest message 163)
-   `lookupRows = 42438828360596297`: about 1.5 million shards of every circuit
-   at `2^23` rows (`ixvm_budgets`). `MAX_BATCH_ROWS = 2^39` bounds a different
-   quantity (rows weighted by the lanes of vectorized circuits, for the depth
-   pass) and is checked as well; it and the `2^16` shard cap bind first.
+   The IxVM artifact `d3e932a7…` has 247 circuits, 3,871 lookups and a longest
+   lookup message of 140 field elements. Its lookup-row budget is
+   49,410,921,591,297,989. A shard with every circuit at `2^23` rows accounts
+   for 32,472,301,568 lookup rows, so this check admits at most 1,521,632 such
+   shards. With the fixture’s fixed tables at their own heights, the row and
+   lookup budgets admit 1,526,339 shards (`ixvm_budgets`). The prover also
+   enforces the `2^16` shard cap and `MAX_BATCH_ROWS = 2^39`, which weights
+   rows by vectorization lanes for the depth pass.
 
    *Where each verifier enforces it.*
    - Rust, multi-stark: a decoded pinned key carries its row budgets in its
@@ -518,7 +521,7 @@ every layer of the pinned Release 0.6 Protocol `v6` pipeline using both:
 
 **Production shapes measured directly from pinned artifacts** (`tools/formal-aiur.keys` +
 `crates/proof-compression/verifying-keys/0.6/root-layout.ixl` `baf7e4f0…`):
-- **IxVM leaf (`2^23`):** `Tests/Fixtures/fri-security/ixvm-2p23.json` (`5d099cad…`, 247 circuits, trees `[30, 13517, 5334, 1824]`, 39,586 evals, upper bound with all circuits active).
+- **IxVM leaf (`2^23`)** used artifact `5d099cad…` with 247 circuits, trees `[30, 13517, 5334, 1824]` and 39,586 evals as an upper bound with all circuits active. [Historical statistics fixture at 1818e0e7dd](https://github.com/argumentcomputer/ix/blob/1818e0e7ddde11369a281c60e040f6d5436dd276/Tests/Fixtures/fri-security/ixvm-2p23.json)
 - **Aggregation (`2^22`):** `stark-export --aggregate` (`7234e606…`, VK `e28ef326…`, 60 circuits, trees `[30, 4407, 1638, 426]`, 12,576 evals, 4.88B lookup rows).
 - **Recursion (`2^22`):** `stark-export` (`808269dc…`, VK `874eb75d…`, 53 circuits, trees `[30, 3865, 1422, 360]`, 10,994 evals).
 - **Endpoint 1 (`IXSTARK6` v2 Plonkish):** `ep1_statistics` on `7234e606…` + `root-layout.ixl` (`baf7e4f0…`) lowers deterministically in **4 hops**:
