@@ -3,8 +3,8 @@ import IxCCAiur.Compression.Refine.SysDes.Circuit
 /-! # The verifying key (`Refine.SysDes.System`)
 
 * `read_sys_params_step`: `SystemDeserialize::read_sys_params` reads the seven FRI/STARK
-  parameters with their transcript limbs and the stage-1 pinning flag (`0` or `1`, contributing
-  the limb `1` under pinning): the mirror's `readSysParams`.
+  parameters and the required stage-1 pinning flag with their transcript limbs, as in the
+  mirror's `readSysParams`.
 * `concat_u64_obs`: `Lists::concat` of two word lists is their concatenation.
 * `read_system_obs`: `SystemDeserialize::read_system` reads the key: the mirror's
   `readSystemOpen`, which is `StarkWire.readSystem` returning the bytes after the key
@@ -59,29 +59,20 @@ theorem read_sys_params_step {l : List UInt8} {s pv lv s' : SourceValue F} {h m 
   obtain ⟨rfl, f0, f1, k5, rfl, rfl, rfl, q5⟩ := vk_u16_limb_step q4 h6
   obtain ⟨rfl, g0, g1, k6, rfl, rfl, rfl, q6⟩ := vk_u16_limb_step q5 h7
   obtain ⟨rfl, i0, i1, k7, rfl, rfl, q7⟩ := vk_u16_step q6 h8
-  -- the pinning flag and its seed limbs
-  have hpin : ∃ pin, u16 i0 i1 = pin ∧ pin < 2 ∧ Heap.Extends m7 m8 ∧
-      RepU64List m8 (pinningSeedLimbs pin) vpin := by
-    rcases h9 with ⟨hp0, hv, hm, _⟩ | ⟨md, _, hp1, hv, hm8, hmd, _⟩
-    · have e : u16 i0 i1 = 0 :=
-        natCast_eq_zero (canonU16 i0 i1) (Value.field.inj hp0)
-      subst hv hm
-      refine ⟨0, e, by omega, Heap.Extends.snoc _ _, ?_⟩
-      unfold RepU64List
-      rw [u64NodeEnum_eq]
-      exact repList_nil_snoc _ _ _
-    · have e : u16 i0 i1 = 1 :=
-        natCast_inj (canonU16 i0 i1) (canon_of_lt32 (by omega)) (by simpa using Value.field.inj hp1)
-      subst hv hm8 hmd
-      refine ⟨1, e, by omega, (Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _), ?_⟩
-      unfold RepU64List
-      rw [u64NodeEnum_eq]
-      simp only [pinningSeedLimbs, beq_self_eq_true, ↓reduceIte, U64List.toL]
-      refine repList_cons_snoc repU64_mono (x := limbOne) ⟨?_, u64Ok_small (by omega)⟩
-        (repList_nil_snoc _ _ _)
-      simp [limbOne, u64V, natV]
-  obtain ⟨pin, hpe, hp2, extp, hrp⟩ := hpin
-  subst hpe
+  obtain ⟨md, _, hp1, hv, hm8, hmd, _⟩ := h9
+  have hp : u16 i0 i1 = 1 :=
+    natCast_inj (canonU16 i0 i1) (canon_of_lt32 (by omega)) (by simpa using Value.field.inj hp1)
+  have hpin : Heap.Extends m7 m8 ∧ RepU64List m8 (pinningSeedLimbs (u16 i0 i1)) vpin := by
+    rw [hp]
+    subst hv hm8 hmd
+    refine ⟨(Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _), ?_⟩
+    unfold RepU64List
+    rw [u64NodeEnum_eq]
+    simp only [pinningSeedLimbs, beq_self_eq_true, ↓reduceIte, U64List.toL]
+    refine repList_cons_snoc repU64_mono (x := limbOne) ⟨?_, u64Ok_small (by omega)⟩
+      (repList_nil_snoc _ _ _)
+    simp [limbOne, u64V, natV]
+  obtain ⟨extp, hrp⟩ := hpin
   simp only [Value.tuple.injEq, List.cons.injEq, and_true] at h10
   obtain ⟨rfl, rfl, rfl⟩ := h10
   subst h18
@@ -97,7 +88,7 @@ theorem read_sys_params_step {l : List UInt8} {s pv lv s' : SourceValue F} {h m 
     .cons (limb16 a0 a1) (.cons (limb16 b0 b1) (.cons (limb16 c0 c1) (.cons (limb16 d0 d1)
       (.cons (limb16 e0 e1) (.cons (limb16 f0 f1) (.cons (limb16 g0 g1)
         (pinningSeedLimbs (u16 i0 i1)))))))), k7, ?_, ⟨?_, ?_⟩, ?_, stream_mono (extp.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩) q7⟩
-  · simp only [readSysParams, readU16Limb_bytes, readU16LE_bytes, hp2, ↓reduceIte]
+  · simp only [readSysParams, readU16Limb_bytes, readU16LE_bytes, hp, ↓reduceIte]
     simp
   · rfl
   · exact ⟨canonU16 a0 a1, canonU16 b0 b1, canonU16 c0 c1, canonU16 d0 d1, canonU16 e0 e1,

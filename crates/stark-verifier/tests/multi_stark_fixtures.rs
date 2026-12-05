@@ -947,10 +947,10 @@ fn generate_and_verify_multi_stark_fixtures() {
   assert!(proof_up.pinned.is_empty());
   sys_up.verify_batch(&proof_up).expect("multi-stark accepts the batch");
   let up_sys_bytes = stark_key::to_bytes(&sys_up, cp, fp);
-  let (decoded_up, _, _) = stark_key::from_bytes(&up_sys_bytes).unwrap();
+  assert!(stark_key::from_bytes(&up_sys_bytes).is_err());
   assert!(
     stark_key::admission::check_batch(
-      &decoded_up,
+      &sys_up,
       proof_up
         .preamble
         .headers
@@ -980,7 +980,7 @@ fn generate_and_verify_multi_stark_fixtures() {
   let sel = Expr::main(2);
   let one = Expr::constant(Val::ONE);
   let (sys_np, pk_np) = System::new(
-    GoldilocksBlake3V6Config::new(cp, fp),
+    GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
     vec![CircuitInputs {
       main_width: 3,
       constraints: vec![

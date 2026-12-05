@@ -2537,7 +2537,7 @@ def pinningSeedLimbs (pinning : Nat) : U64List :=
   else .nil
 
 /-- Exact `SystemDeserialize::read_sys_params`: seven `u16` parameters, each with its transcript
-limb, then the stage-1 pinning flag, a `u16` that must be `0` or `1` and contributes
+limb, then the required stage-1 pinning flag, a `u16` equal to `1` that contributes
 `pinningSeedLimbs` to the seed. -/
 @[circuit_noinline]
 def readSysParams (s : ByteList) : ParseSysParams :=
@@ -2550,7 +2550,7 @@ def readSysParams (s : ByteList) : ParseSysParams :=
   let r5 := readU16Limb r4.rest
   let r6 := readU16Limb r5.rest
   let r7 := readU16LE r6.rest
-  let pinOk := if r7.val < 2 then 1 else 0
+  let pinOk := if r7.val = 1 then 1 else 0
   let ok := r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk
   if ok == 0 then bad
   else

@@ -33,10 +33,7 @@
 //!   8 x u16 LE   commitment + FRI parameters (log_blowup, cap_height,
 //!                log_final_poly_len, max_log_arity, num_queries,
 //!                commit_proof_of_work_bits, query_proof_of_work_bits),
-//!                then the stage-1 pinning flag (0 or 1, anything else
-//!                rejected; multi-stark `ProofConfig::stage_1_pinning`;
-//!                a key with flag 0 is proved in batches of one shard,
-//!                [`security::check_unpinned_batch`])
+//!                then the required stage-1 pinning flag (1).
 //!   u16          circuit count
 //! PER-CIRCUIT RECORDS (circuit count times; no outer length prefix)
 //!   u16 main_width, u16 preprocessed_width, u32 preprocessed_height,
@@ -74,11 +71,8 @@
 //! [`from_bytes`] rejects a key whose parameters are below the Protocol v6
 //! 128-bit security floor ([`security::check`]).
 //!
-//! A decoded key with the pinning flag carries its row budgets
-//! ([`admission::row_budget`]) in its configuration, so multi-stark's batch
-//! verifier rejects a batch over them. A key without the flag is meant for
-//! proofs of one shard; [`security::check_unpinned_batch`] is the rule a
-//! batch verifier applies to it.
+//! Every decoded key requires stage-1 pinning and carries its row budgets
+//! ([`admission::row_budget`]) so the batch verifier rejects an oversized batch.
 
 pub mod admission;
 pub mod range;
@@ -1252,15 +1246,10 @@ fn decode(
     commit_proof_of_work_bits: r.u16()? as usize,
     query_proof_of_work_bits: r.u16()? as usize,
   };
-  // A key without stage-1 pinning is admitted here and proved in batches of
-  // one shard: every batch verifier applies the unpinned shard rule
-  // (`admission::check_batch`, `security::check_unpinned_batch`). The Lean
-  // verifiers' key check (`Pinned.keyOk`) requires the flag.
-  let stage_1_pinning = match r.u16()? {
-    0 => false,
-    1 => true,
-    flag => return Err(format!("bad stage-1 pinning flag {flag}")),
-  };
+  let pinning_flag = r.u16()?;
+  if pinning_flag != STAGE_1_PINNING_REQUIRED {
+    return Err(format!("bad stage-1 pinning flag {pinning_flag}: expected 1"));
+  }
   if let Some(shape) = floor {
     security::check_with_shape(&commitment_parameters, &fri_parameters, shape)?;
   } else {
@@ -1392,11 +1381,11 @@ fn decode(
     },
   }
   r.done("vk")?;
-  let budget = stage_1_pinning.then(|| admission::row_budget(&circuits));
+  let budget = admission::row_budget(&circuits);
   let system = System {
     config: AiurConfig::new(commitment_parameters, fri_parameters)
-      .with_stage_1_pinning(stage_1_pinning)
-      .with_batch_row_budget(budget),
+      .with_stage_1_pinning(true)
+      .with_batch_row_budget(Some(budget)),
     circuits,
     preprocessed_commit,
     preprocessed_indices,
@@ -1432,7 +1421,7 @@ mod tests {
     cp: CommitmentParameters,
     fp: FriParameters,
   ) -> System<AiurConfig> {
-    System::new(AiurConfig::new(cp, fp), test_inputs()).0
+    System::new(AiurConfig::new(cp, fp).with_stage_1_pinning(true), test_inputs()).0
   }
 
   fn test_inputs() -> Vec<CircuitInputs<Val>> {
@@ -1548,12 +1537,12 @@ mod tests {
     let off = PARAM_HEADER_OFFSET + 2 * PINNING_FIELD;
     assert_eq!(bytes[off..off + 2], [1, 0]);
 
-    for flag in [2u16, 255, u16::MAX] {
+    for flag in [0u16, 2, 255, u16::MAX] {
       let mut bad = bytes.clone();
       bad[off..off + 2].copy_from_slice(&flag.to_le_bytes());
       let err = from_bytes_below_floor(&bad)
         .err()
-        .expect("accepted a pinning flag other than 0 or 1");
+        .expect("accepted a pinning flag other than 1");
       assert!(err.contains("pinning flag"), "{err}");
     }
 
@@ -1561,8 +1550,9 @@ mod tests {
     // builds another challenger seed, and carries no row budgets.
     let mut unpinned = bytes;
     unpinned[off..off + 2].copy_from_slice(&0u16.to_le_bytes());
-    assert_eq!(unpinned, encoded());
-    let (plain, _, _) = from_bytes(&unpinned).unwrap();
+    assert!(from_bytes(&unpinned).is_err());
+    let plain = System::new(AiurConfig::new(cp, fp), test_inputs()).0;
+    assert_eq!(unpinned, to_bytes(&plain, cp, fp));
     assert!(!plain.config.stage_1_pinning());
     assert_eq!(plain.config.batch_row_budget(), None);
     assert_ne!(plain.config.challenger_seed(), system.config.challenger_seed());
@@ -2018,7 +2008,7 @@ mod tests {
       let cp = CommitmentParameters { log_blowup: 2, cap_height };
       let (_, fp) = floor_parameters();
       let (mut system, _) = System::new(
-        AiurConfig::new(cp, fp),
+        AiurConfig::new(cp, fp).with_stage_1_pinning(true),
         [CircuitInputs {
           main_width: 1,
           preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 2])),
