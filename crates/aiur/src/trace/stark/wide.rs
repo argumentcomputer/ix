@@ -1986,26 +1986,6 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     self.system.circuits().len()
   }
 
-  /// Export the outer transparent Protocol `v6` (`stage_1_pinning = 1`)
-  /// verifying key in canonical `stark-key` wire format for pure-Lean
-  /// verification (`CertiFri.Stark.Profile.verifyBytesPinned`).
-  pub fn verifying_key_bytes(&self) -> Result<Vec<u8>, String> {
-    match &self.system {
-      WideOuterSystem::Transparent { system, .. } => {
-        stark_key::try_to_bytes_named(
-          system,
-          self.config.commitment,
-          self.config.fri,
-          Some(&self.names),
-        )
-      },
-      WideOuterSystem::Zk { .. } => Err(
-        "v6-zk outer verifying key is not covered by transparent stark-key wire format"
-          .into(),
-      ),
-    }
-  }
-
   pub const fn bound(&self) -> Option<u64> {
     match &self.rows {
       OuterRowGen::Exported { bound, .. } => Some(*bound),

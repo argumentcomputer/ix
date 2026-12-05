@@ -458,7 +458,7 @@ fn validate_preamble<C: AsRef<[Val]>>(
 
 fn validate_preamble_with<C: AsRef<[Val]>>(
   system: &System<GoldilocksBlake3V6Config>,
-  log_blowup: usize,
+  _log_blowup: usize,
   claims: &[C],
   preamble: &multi_stark::batch::BatchPreamble<GoldilocksBlake3V6Config>,
   allow_normalized_empty: bool,

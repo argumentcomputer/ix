@@ -2011,13 +2011,14 @@ theorem verifyBatchBytes_refines_verifyBatchTensor_of_staticTensorCap
     ∃ batch expected found,
       decodeClaims claimsBytes = .ok expected ∧
       BatchProof.fromBytes proofBytes = .ok batch ∧
-      verifyBatch sys batch (maxLogDeg?.getD (32 - sys.params.logBlowup)) = some found ∧
+      verifyBatch sys batch (maxLogDeg?.getD sys.unpinnedMaxLogDegree) = some found ∧
       (found == expected) = true ∧
       CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
         (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
         sys.toCertiFri batch.toCertiFri = true := by
-  obtain ⟨sys', batch, expected, found, hvk', hcl, hb, hvb, heq, href⟩ :=
-    verifyBatchBytes_refines_verifyBatchTensor hv
+  rw [verifyBatchBytes_of_fromBytes_ok hvk] at hv
+  obtain ⟨sys', batch, expected, found, hvk', hcl, hb, hvb, heq, _hshards, href⟩ :=
+    verifyBatchBytesUnpinned_refines_verifyBatchTensor hv
   rw [hvk] at hvk'
   cases hvk'
   exact ⟨batch, expected, found, hcl, hb, hvb, heq,
@@ -2041,7 +2042,7 @@ theorem compiledLeaf_tree_children_refine_verifyBatchTensor
       ∀ vp ∈ t.childProofs, ∃ sys batch expected found,
         StarkSystem.fromBytes vp.vkBytes = .ok sys ∧
         decodeClaims vp.claimsBytes = .ok expected ∧
-        verifyBatch sys batch (32 - sys.params.logBlowup) = some found ∧
+        verifyBatch sys batch sys.unpinnedMaxLogDegree = some found ∧
         (found == expected) = true ∧
         CertiFri.Stark.verifyBatchTensor (prunedMmcs (baseHasherSep .v6Batch))
           (prunedMmcs (ext3HasherSep .v6Batch)) challenger3V6Batch (v6BatchInit sys)
