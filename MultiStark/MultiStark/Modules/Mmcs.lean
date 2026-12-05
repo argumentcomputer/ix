@@ -11,34 +11,20 @@ namespace MultiStark.Source
 
 def mmcs : Aiur.Modules.Program Nat := aiur⟦
 module Mmcs {
-  fn mmcs_compress(ap: &[UInt32::U32; 8], bp: &[UInt32::U32; 8]) -> &[UInt32::U32; 8] {
+  fn mmcs_compress(ap: ProofDeserialize::DigestP, bp: ProofDeserialize::DigestP) -> ProofDeserialize::DigestP {
       let key_cv = StarkHash::v6_merkle_compress_cv();
       let a = (*(ap));
       let b = (*(bp));
       let block = [
-        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
-      (&(Blake3::compress_init(key_cv, block, [UInt8::BYTE_0; 8], 64, 75)))
-    }
-
-  fn mmcs_compress_sib_r(ap: &[UInt32::U32; 8], bp: ProofDeserialize::DigestP) -> &[UInt32::U32; 8] {
-      let key_cv = StarkHash::v6_merkle_compress_cv();
-      let a = (*(ap));
-      let b = StarkHash::digest_to_b3((*(bp)));
-      let block = [
-        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
-      (&(Blake3::compress_init(key_cv, block, [UInt8::BYTE_0; 8], 64, 75)))
-    }
-
-  fn mmcs_compress_sib_l(ap: ProofDeserialize::DigestP, bp: &[UInt32::U32; 8]) -> &[UInt32::U32; 8] {
-      let key_cv = StarkHash::v6_merkle_compress_cv();
-      let a = StarkHash::digest_to_b3((*(ap)));
-      let b = (*(bp));
-      let block = [
-        a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7],
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]];
-      (&(Blake3::compress_init(key_cv, block, [UInt8::BYTE_0; 8], 64, 75)))
+        UInt32::from_bytes([a[0][0], a[0][1], a[0][2], a[0][3]]), UInt32::from_bytes([a[0][4], a[0][5], a[0][6], a[0][7]]),
+        UInt32::from_bytes([a[1][0], a[1][1], a[1][2], a[1][3]]), UInt32::from_bytes([a[1][4], a[1][5], a[1][6], a[1][7]]),
+        UInt32::from_bytes([a[2][0], a[2][1], a[2][2], a[2][3]]), UInt32::from_bytes([a[2][4], a[2][5], a[2][6], a[2][7]]),
+        UInt32::from_bytes([a[3][0], a[3][1], a[3][2], a[3][3]]), UInt32::from_bytes([a[3][4], a[3][5], a[3][6], a[3][7]]),
+        UInt32::from_bytes([b[0][0], b[0][1], b[0][2], b[0][3]]), UInt32::from_bytes([b[0][4], b[0][5], b[0][6], b[0][7]]),
+        UInt32::from_bytes([b[1][0], b[1][1], b[1][2], b[1][3]]), UInt32::from_bytes([b[1][4], b[1][5], b[1][6], b[1][7]]),
+        UInt32::from_bytes([b[2][0], b[2][1], b[2][2], b[2][3]]), UInt32::from_bytes([b[2][4], b[2][5], b[2][6], b[2][7]]),
+        UInt32::from_bytes([b[3][0], b[3][1], b[3][2], b[3][3]]), UInt32::from_bytes([b[3][4], b[3][5], b[3][6], b[3][7]])];
+      (&(StarkHash::b3_to_digest(Blake3::compress_init(key_cv, block, [UInt8::BYTE_0; 8], 64, 75))))
     }
 
   fn frontier_merge(xs: Lists::List<Pcs::FrontierNode>, ys: Lists::List<Pcs::FrontierNode>) -> Lists::List<Pcs::FrontierNode> {
@@ -103,56 +89,53 @@ module Mmcs {
     }
 
   fn frontier_level(nodes: Lists::List<Pcs::FrontierNode>, proof: Lists::List<ProofDeserialize::DigestP>,
-        lhs: Lists::List<Field>, next_lh: Field, has_next: Field) -> (Lists::List<Pcs::FrontierNode>, Lists::List<ProofDeserialize::DigestP>) {
+        lhs: Lists::List<Field>, next_lh: Field) -> (Lists::List<Pcs::FrontierNode>, Lists::List<ProofDeserialize::DigestP>) {
       match (*(nodes)) {
         Lists::Node::Nil => {  ((&(Lists::Node::Nil)), proof) } ,
         Lists::Node::Cons(a, rest) => {
           let Pcs::FrontierNode::Mk(ai, abits, ar, ad) = a;
           let &Lists::Node::Cons(abit, aparent_bits) = abits;
-          let aparent = Goldilocks::gl_mul(ai - abit, 9223372034707292161);
+          let aparent = Pcs::bits_to_num(aparent_bits);
           match (*(rest)) {
             Lists::Node::Cons(b, brest) => {
               let Pcs::FrontierNode::Mk(bi, bbits, br, bd) = b;
-              let &Lists::Node::Cons(bbit, _bparent_bits) = bbits;
-              match Fields::is_zero((ai - abit) - (bi - bbit)) {
+              let &Lists::Node::Cons(_bbit, bparent_bits) = bbits;
+              match Fields::is_zero(aparent - Pcs::bits_to_num(bparent_bits)) {
                 1 => {
 
                   assert_eq!(StarkVerifier::assert_same_claims(Pcs::select_rows_le(ar, lhs, next_lh), Pcs::select_rows_le(br, lhs, next_lh)), 1);
-                  let parent = Pcs::inject_maybe(ar, lhs, next_lh, has_next, mmcs_compress(ad, bd));
-                  let (tail, p2) = frontier_level(brest, proof, lhs, next_lh, has_next);
+                  let parent = Pcs::inject_maybe(ar, lhs, next_lh, mmcs_compress(ad, bd));
+                  let (tail, p2) = frontier_level(brest, proof, lhs, next_lh);
                   ((&(Lists::Node::Cons(Pcs::FrontierNode::Mk(aparent, aparent_bits, ar, parent), tail))), p2) } ,
                 _ => {
                   let &Lists::Node::Cons(sib, prest) = proof;
-                  let parent = Pcs::inject_maybe(ar, lhs, next_lh, has_next, Pcs::compress_ordered(abit, ad, sib));
-                  let (tail, p2) = frontier_level(rest, prest, lhs, next_lh, has_next);
+                  let parent = Pcs::inject_maybe(ar, lhs, next_lh, Pcs::compress_ordered(abit, ad, sib));
+                  let (tail, p2) = frontier_level(rest, prest, lhs, next_lh);
                   ((&(Lists::Node::Cons(Pcs::FrontierNode::Mk(aparent, aparent_bits, ar, parent), tail))), p2) } ,
               } } ,
             Lists::Node::Nil => {
               let &Lists::Node::Cons(sib, prest) = proof;
-              let parent = Pcs::inject_maybe(ar, lhs, next_lh, has_next, Pcs::compress_ordered(abit, ad, sib));
+              let parent = Pcs::inject_maybe(ar, lhs, next_lh, Pcs::compress_ordered(abit, ad, sib));
               ((&(Lists::Node::Cons(Pcs::FrontierNode::Mk(aparent, aparent_bits, ar, parent), (&(Lists::Node::Nil))))), prest) } ,
           } } ,
       }
     }
 
   fn frontier_fold(nodes: Lists::List<Pcs::FrontierNode>, proof: Lists::List<ProofDeserialize::DigestP>,
-        lhs: Lists::List<Field>, distinct_hs: Lists::List<Field>, levels: Field) -> (Lists::List<Pcs::FrontierNode>, Lists::List<ProofDeserialize::DigestP>) {
+        lhs: Lists::List<Field>, levels: Field) -> (Lists::List<Pcs::FrontierNode>, Lists::List<ProofDeserialize::DigestP>) {
       match levels {
         0 => {  (nodes, proof) } ,
         _ => {
-          let next_lh = levels - 1;
-          let has_next = Pcs::has_height(distinct_hs, next_lh);
-          let (next, p2) = frontier_level(nodes, proof, lhs, next_lh, has_next);
-          frontier_fold(next, p2, lhs, distinct_hs, next_lh) } ,
+          let (next, p2) = frontier_level(nodes, proof, lhs, levels - 1);
+          frontier_fold(next, p2, lhs, levels - 1) } ,
       }
     }
 
   fn mmcs_verify_multi(cap: ProofDeserialize::MerkleCap, rows: Lists::List<Lists::List<Lists::List<UInt64::U64>>>,
-        lhs: Lists::List<Field>, distinct_hs: Lists::List<Field>,
-        indices: Lists::List<Lists::List<Field>>, proof: Lists::List<ProofDeserialize::DigestP>, log_max: Field) -> Field {
+        lhs: Lists::List<Field>, indices: Lists::List<Lists::List<Field>>, proof: Lists::List<ProofDeserialize::DigestP>, log_max: Field) -> Field {
       assert_eq!(Fields::is_zero(Lists::length(rows) - Lists::length(indices)), 1);
       let leaves = frontier_sort(frontier_leaves(indices, rows, lhs, log_max));
-      let (roots, rest) = frontier_fold(leaves, proof, lhs, distinct_hs, log_max);
+      let (roots, rest) = frontier_fold(leaves, proof, lhs, log_max);
       assert_eq!(Lists::length(rest), 0);
       let &Lists::Node::Cons(root, no_more) = roots;
       assert_eq!(Lists::length(no_more), 0);
@@ -160,7 +143,7 @@ module Mmcs {
       assert_eq!(capidx, 0);
       let &Lists::Node::Cons(expected, cap_rest) = cap;
       let Lists::Node::Nil = (*(cap_rest));
-      StarkHash::digest_eq_cap(expected, digest)
+      StarkHash::digest_eq(expected, digest)
     }
 }
 ⟧
