@@ -6239,7 +6239,6 @@ def uncertifiedTypeErasureIntrinsics : List String :=
   , "ixvm.codec." ]
 
 /-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
-/-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
 retains only certified `UInt8` `.word` proposals and drops `.array`, `.limb`, `.guess`,
 and `.csimp` proposals, preserving `.eqn`/`.lazy`/`.inline`/`.case` proposals. -/
 def filterGroundedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) :
@@ -6486,6 +6485,7 @@ private def lowerTypedWithEnvTail (src : Src.Program) (P : Fir.Program) (i : Nat
     e ++ diagnoseLargeLit src PWork cert shapeAccepted0 foldedOk e
   let lowered0 := lowRes.1
   let bigNatPlan := lowRes.2
+  BigNatWholeProof.requireFragment compression.bigNatProofFragment PWorkLower cert bigNatPlan
   let ptrEqWrapFns := collectPtrEqWrapFns src PWork resolvedSched lowered0
   let paramsAppend? ← resolveParamsAppend paramsEntry PWork PWorkLower cert i shapeAccepted shapeDiag
   let paramsDesc? := paramsAppend?.map (·.1)
@@ -7292,6 +7292,7 @@ private theorem lowerTypedWithEnvTail_certified_low
   obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
   have hlow0 := except_mapError_eq_ok hlowErr
   have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
   obtain ⟨paramsAppend?, _, h3⟩ := except_bind_eq_ok h2
   obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
   have hcert1 := applyTypedOptsCheckedWithTrace_certified_cert htr
@@ -7376,6 +7377,7 @@ private theorem lowerTypedWithEnvTail_firFields
     (constFold = false → res.firWork = PBase) := by
   unfold lowerTypedWithEnvTail at h
   obtain ⟨_, _, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
   obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
   obtain ⟨_, _, h4⟩ := except_bind_eq_ok h3
   obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
