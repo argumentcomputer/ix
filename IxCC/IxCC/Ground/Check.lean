@@ -1493,17 +1493,15 @@ theorem sansKS_of_sansK {ann : IxCC.Src.Relevance.Ann} (h : CheckSansK p env κ 
     CheckSansKS p env κ lpsOf ann Sl :=
   fun name b hm hn => h name b hm ⟨hn.1, hn.2.1, hn.2.2.1⟩
 
-/-- **Every conjunct of the check but `noWord`, `caseRec`, `caseShape`, `caseProg`, `eqnCorr` and
-`valueCorr` is sound**, over any word clause `Wd`, any kinds `K` whose `case` clause is given, and
-externally supplied `TermCorrS` correspondence for `eqn` and `defn` values (step G4). -/
-theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K : CId → Prop}
-    (h : CheckSansKS p env κ lpsOf ann Sl) (hW : Wd) (hK : CaseRecK K p env κ (· ∈ Sl))
-    (heqnC : ∀ c thm body d, c ∈ Sl → p.table.resolveOf c = some (.eqn thm body) →
-      eqnData? env (κ c) (κ thm) = some d → TermCorrS κ (lpsOf c) [] body d.body)
-    (hvalC : ∀ c lvls ty v cv val hint, c ∈ Sl → p.table.resolveOf c = none →
-      p.decl? c = some (.defn .defn .safe lvls ty v) →
-      env.find? (κ c) = some (.defnInfo cv val hint) → TermCorrS κ (lpsOf c) [] v val) :
-    GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) Wd K p env κ lpsOf ann (· ∈ Sl) := by
+/-- Core facts extracted from `CheckSansKS` independent of `TermCorrS` / `letWit`: faithfulness,
+`NatBasis`, `EqnShape` + closedness, and `OkClosed`. -/
+theorem coreFacts_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K : CId → Prop}
+    (h : CheckSansKS p env κ lpsOf ann Sl) (hW : Wd) (hK : CaseRecK K p env κ (· ∈ Sl)) :
+    FaithWithK (RecFacts p env κ lpsOf (· ∈ Sl)) Wd K p env κ lpsOf (· ∈ Sl) ∧
+    NatBasis env ∧
+    (∀ c thm body, c ∈ Sl → p.table.resolveOf c = some (.eqn thm body) →
+      ∃ d, eqnData? env (κ c) (κ thm) = some d ∧ EqnShape env κ c thm d ∧ bvarsLt 0 d.body = true) ∧
+    OkClosed p ann (· ∈ Sl) := by
   have P : ∀ name b, (name, b) ∈ checkParts p env κ lpsOf ann Sl →
       (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
         name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → b = true := h
@@ -1576,24 +1574,38 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
     cases b
     · exact boolPin_of hbf c hbc
     · exact boolPin_of hbt c hbc
-  -- the `eqn` entries
-  have heqn : ∀ c thm body, c ∈ Sl → p.table.resolveOf c = some (.eqn thm body) →
-      ∃ d, eqnData? env (κ c) (κ thm) = some d ∧ EqnShape env κ c thm d ∧
-        TermCorrS κ (lpsOf c) [] body d.body ∧ bvarsLt 0 d.body = true := by
-    intro c thm body hc hr
-    have h1 := all (f := eqnShapeOkB p env κ) "eqnShape" (by simp [checkParts, checkPartsWith]) (by decide) c hc
-    have h3 := all (f := eqnClosedB p env κ) "eqnClosed" (by simp [checkParts, checkPartsWith]) (by decide) c hc
-    simp only [eqnShapeOkB, eqnClosedB, hr] at h1 h3
-    split at h1
-    · rename_i d hd
-      rw [hd] at h3
-      exact ⟨d, hd, eqnShape_of_check hE h1, heqnC c thm body d hc hr hd, h3⟩
-    · exact absurd h1 (by simp)
-  refine ⟨hfaith, natBasis_of (P "natBasis" (natBasisB env) (by simp [checkParts, checkPartsWith]) (by decide)), ?_, ?_, ?_,
-    ?_, okClosed_of_check (P "okClosed" (okClosedB p ann Sl) (by simp [checkParts, checkPartsWith]) (by decide))⟩
+  refine ⟨hfaith, natBasis_of (P "natBasis" (natBasisB env) (by simp [checkParts, checkPartsWith]) (by decide)), ?_,
+    okClosed_of_check (P "okClosed" (okClosedB p ann Sl) (by simp [checkParts, checkPartsWith]) (by decide))⟩
+  intro c thm body hc hr
+  have h1 := all (f := eqnShapeOkB p env κ) "eqnShape" (by simp [checkParts, checkPartsWith]) (by decide) c hc
+  have h3 := all (f := eqnClosedB p env κ) "eqnClosed" (by simp [checkParts, checkPartsWith]) (by decide) c hc
+  simp only [eqnShapeOkB, eqnClosedB, hr] at h1 h3
+  split at h1
+  · rename_i d hd
+    rw [hd] at h3
+    exact ⟨d, hd, eqnShape_of_check hE h1, h3⟩
+  · exact absurd h1 (by simp)
+
+/-- **Every conjunct of the check but `noWord`, `caseRec`, `caseShape`, `caseProg`, `eqnCorr` and
+`valueCorr` is sound**, over any word clause `Wd`, any kinds `K` whose `case` clause is given, and
+externally supplied `TermCorrS` correspondence for `eqn` and `defn` values (step G4). -/
+theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K : CId → Prop}
+    (h : CheckSansKS p env κ lpsOf ann Sl) (hW : Wd) (hK : CaseRecK K p env κ (· ∈ Sl))
+    (heqnC : ∀ c thm body d, c ∈ Sl → p.table.resolveOf c = some (.eqn thm body) →
+      eqnData? env (κ c) (κ thm) = some d → TermCorrS κ (lpsOf c) [] body d.body)
+    (hvalC : ∀ c lvls ty v cv val hint, c ∈ Sl → p.table.resolveOf c = none →
+      p.decl? c = some (.defn .defn .safe lvls ty v) →
+      env.find? (κ c) = some (.defnInfo cv val hint) → TermCorrS κ (lpsOf c) [] v val) :
+    GroundFactsWithK (RecFacts p env κ lpsOf (· ∈ Sl)) Wd K p env κ lpsOf ann (· ∈ Sl) := by
+  obtain ⟨hfaith, hnat, heqn, hok⟩ := coreFacts_of_sansKS h hW hK
+  have all : ∀ {f : CId → Bool} (name : String), (name, Sl.all f) ∈ checkParts p env κ lpsOf ann Sl →
+      (name ≠ "noWord" ∧ name ≠ "caseRec" ∧ name ≠ "caseShape" ∧ name ≠ "caseProg" ∧
+        name ≠ "eqnCorr" ∧ name ≠ "valueCorr") → ∀ c, c ∈ Sl → f c = true :=
+    fun name hm hn c hc => List.all_eq_true.mp (h name _ hm hn) c hc
+  refine ⟨hfaith, hnat, ?_, ?_, ?_, ?_, hok⟩
   · intro c thm body hc hr
-    obtain ⟨d, _, hsh, hcorr, _⟩ := heqn c thm body hc hr
-    exact ⟨⟨d, hsh⟩, fun d' hsh' => eqnShape_body hsh hsh' ▸ hcorr⟩
+    obtain ⟨d, hd, hsh, _⟩ := heqn c thm body hc hr
+    exact ⟨⟨d, hsh⟩, fun d' hsh' => eqnShape_body hsh hsh' ▸ heqnC c thm body d hc hr hd⟩
   · intro c lvls ty v cv val hint hc hr hd hf
     exact hvalC c lvls ty v cv val hint hc hr hd hf
   · intro c t e hc hrp
@@ -1603,7 +1615,7 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
       simp only [valueClosedB, hr, hd, hf] at h1
       exact h1
     | eqn hr hsh =>
-      obtain ⟨d, _, hsh', _, hcl⟩ := heqn c _ _ hc hr
+      obtain ⟨d, _, hsh', hcl⟩ := heqn c _ _ hc hr
       rw [eqnShape_body hsh hsh']
       exact hcl
   · -- the witness shape's domains (`letWit`)
@@ -1614,7 +1626,7 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
       simp only [letWitB, hr, hd, hf] at h1
       exact witness_of_check (List.all_eq_true.mp h1 A hA)
     | eqn hr hsh =>
-      obtain ⟨d, hd, hsh', _, _⟩ := heqn c _ _ hc hr
+      obtain ⟨d, hd, hsh', _⟩ := heqn c _ _ hc hr
       simp only [letWitB, hr, hd] at h1
       rw [eqnShape_body hsh hsh'] at hA
       exact witness_of_check (List.all_eq_true.mp h1 A hA)

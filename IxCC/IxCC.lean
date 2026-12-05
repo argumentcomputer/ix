@@ -617,6 +617,7 @@ import IxCC.Ground.Check
 import IxCC.Ground.RootCheck
 import IxCC.Ground.WordCheck
 import IxCC.Ground.ExtraCheck
+import IxCC.Ground.LetTyped
 import IxCC.Ground.Claim
 import IxCC.Ground.Pipeline
 import IxCC.Exe.CertShaped

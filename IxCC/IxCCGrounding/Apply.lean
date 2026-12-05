@@ -171,7 +171,7 @@ theorem apply_clo {b : IxCC.Src.Binder} {dom body : Term} {ρ : IxCC.Src.Env} {l
   cases hv with
   | @clo _ _ _ _ _ φ lps Γ σ ρk Ak Bk m _ hlv henv hctx hruns hcs hden =>
     cases hruns with
-    | lam _ hbody _ =>
+    | lam _ hbody _ | lamDen hbody _ =>
       obtain ⟨Ad, G, hAd, hG, _, hXe⟩ := den_lam.mp hden
       subst hXe
       have hr : regime φ m.pw ≠ 0 := by
