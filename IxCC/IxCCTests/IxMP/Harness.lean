@@ -211,8 +211,8 @@ and its use (the carry helper as a tail-call argument), and R1 (a) before a comp
 `Array UInt64 × Bool` pair elsewhere in the program; R5, an array filled with literal limbs
 elsewhere in the program, and the multiply's destination allocated as literal zeros (pushed, or
 `Array.replicate`), then written with `set`; lane M's finding 10, an empty subtrahend (`#[]`)
-passed to a kernel elsewhere in the program (`natpred`), and its first `ofNat` and `log2` run
-(`natofnat`). -/
+passed to a kernel elsewhere in the program (`natpred`), its first `ofNat` and `log2` run in
+`ixmp-nat`'s program (`natofnat`) and alone, as in its probe `BitsO` (`log2`). -/
 def ruleProbes : List FixtureSpec := [
   ruleProbe "ixmp-rule-getlimb" "RuleGetLimb",
   ruleProbe "ixmp-rule-helper" "RuleHelper",
@@ -223,6 +223,9 @@ def ruleProbes : List FixtureSpec := [
   ruleProbeNat "ixmp-rule-natofnat" "RuleNatOfNat"
     [{ code := 9, name := "ofNatOld", timeShape := fun n => (n, n, 0) },
      { code := 10, name := "log2Old", timeShape := fun n => (n, n, 0) }],
+  { ixmpNat with name := "ixmp-rule-log2", subject := "RuleLog2", gmpTwin := none,
+    ops := [{ code := 0, name := "log2Old", timeShape := fun n => (n, n, 0) },
+            { code := 1, name := "ofNatOld", timeShape := fun n => (n, n, 0) }] },
   ruleProbe "ixmp-rule-zeros" "RuleZeros" (mul := true),
   ruleProbe "ixmp-rule-replicate" "RuleReplicate" (mul := true)]
 
