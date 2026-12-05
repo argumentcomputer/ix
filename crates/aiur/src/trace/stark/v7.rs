@@ -83,12 +83,16 @@ impl V7Parameters {
     }
   }
 
-  /// Verify that these parameters clear the 128-bit QROM-Q1 PQ security floor.
-  pub fn check(self) -> Result<(), String> {
-    let shape = ShapeLimits {
-      max_log_arity: self.max_log_arity.max(1),
-      max_log_final_poly_len: self.log_final_poly_len,
-    };
+  /// Maximum FRI shape admitted by Protocol `v7` / `v7-zk` presets:
+  /// folding arity up to 8 (`max_log_arity <= 3`, covering both `INNER_DEFAULT`
+  /// binary folding and `EP1_DEFAULT` 8-ary folding) and a final polynomial of
+  /// at most `2^8` coefficients (`log_final_poly_len <= 8`).
+  pub const MAX_SHAPE_LIMITS: ShapeLimits =
+    ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+
+  /// Verify that these parameters clear the 128-bit QROM-Q1 PQ security floor
+  /// under explicit [`ShapeLimits`].
+  pub fn check_with_shape(self, shape: ShapeLimits) -> Result<(), String> {
     check_v7_pq_128(
       EXTENSION_DEGREE_V7,
       PROTOCOL_VERSION_V7,
@@ -98,6 +102,12 @@ impl V7Parameters {
       &self.fri(),
       shape,
     )
+  }
+
+  /// Verify that these parameters clear the 128-bit QROM-Q1 PQ security floor
+  /// under [`Self::MAX_SHAPE_LIMITS`].
+  pub fn check(self) -> Result<(), String> {
+    self.check_with_shape(Self::MAX_SHAPE_LIMITS)
   }
 }
 
@@ -588,6 +598,20 @@ mod tests {
       log_final_poly_len: 0,
     };
     assert!(weak.check().is_err());
+    // Out-of-bounds FRI shapes must be rejected rather than accepted vacuously.
+    let bad_arity =
+      V7Parameters { max_log_arity: 4, ..V7Parameters::EP1_DEFAULT };
+    assert!(bad_arity.check().is_err());
+    let zero_arity =
+      V7Parameters { max_log_arity: 0, ..V7Parameters::INNER_DEFAULT };
+    assert!(zero_arity.check().is_err());
+    let bad_final_poly =
+      V7Parameters { log_final_poly_len: 9, ..V7Parameters::EP1_DEFAULT };
+    assert!(bad_final_poly.check().is_err());
+    // Binary shape limit rejects 8-ary EP1 parameters.
+    assert!(
+      V7Parameters::EP1_DEFAULT.check_with_shape(ShapeLimits::BINARY).is_err()
+    );
   }
 
   #[test]

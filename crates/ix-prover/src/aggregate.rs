@@ -864,7 +864,18 @@ impl Formal {
       Err(std::env::VarError::NotPresent) => {
         let cells = usize::try_from(planning::configured_cells()?)
           .map_err(|e| e.to_string())?;
-        cell_workspace(cells).ok_or("prover workspace budget overflow")?
+        let mut ws =
+          cell_workspace(cells).ok_or("prover workspace budget overflow")?;
+        if std::env::var_os("AIUR_TRACE_SHARD_MAX_CELLS").is_none()
+          && let Some(budget) = record_pool::host::default_budget()
+        {
+          let min_ws = cell_workspace(1).unwrap_or(1);
+          let cap = (budget / 2) / lanes.max(1);
+          if cap >= min_ws && ws > cap {
+            ws = cap;
+          }
+        }
+        ws
       },
       Err(error) => return Err(format!("AIUR_HOST_WORKSPACE_BYTES: {error}")),
     };
