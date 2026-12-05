@@ -568,6 +568,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (bigNatProofFragment : Bool := false)
     (groundCheckOk? : Option Bool := none)
     (rowCap? : Option Nat := none) (bindSlope : Nat := 0) (bindSlack : Nat := 0)
+    (ptrSlope : Nat := 0) (ptrSlack : Nat := 0) (romDepth : Nat := 0) (u32D : Nat := 0)
     (staticHfuelOk? : Option Bool := none)
     (certifiedBindingsAllowlistCount? : Option Nat := none) : IO Unit := do
   if showStats then
@@ -581,7 +582,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJsonWithProvenance closureBytes equationsBytes? roots exportIdx entry args compiled
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
-    rowCap? bindSlope bindSlack staticHfuelOk? certifiedBindingsAllowlistCount?
+    rowCap? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelOk?
+    certifiedBindingsAllowlistCount?
   let pin := match groundCheckOk? with
     | some ok => pin.setObjVal! "ground_check_ok" ok
     | none => pin
@@ -1030,9 +1032,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     IO.println s!"world: lowered functions that differ from the prepared source: {world.failing}"
   let certRep? : Option CertifiedBuild.CertifiedCutoverReport :=
     if (o.certifiedBuild && o.paramsEntry) || (!o.certifiedBuild && (o.witnessIO || o.linkBlake3 || o.paramsEntry)) then
-      let expectedRoot := match o.root with
-        | some r => if r.contains '=' then (r.splitOn "=").head! else r
-        | none => CertifiedBuild.expectedCertifiedRootName
+      let expectedRoot := CertifiedBuild.resolveCertifiedCutoverRoot o.root
       some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front)
         (if o.certifiedBuild then some certifiedAllowlist else none) expectedRoot)
     else none
@@ -1194,45 +1194,59 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.certifiedBuild && !compiled.certifiedArtifact then
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
       return 1
-    let bindSlope := if o.linkBlake3 then 63 else 0
-    let bindSlack := if o.linkBlake3 then 256 else 0
-    let paramRowCap := o.rowCap.getD (if o.linkBlake3 then 2 ^ 30 else CertifiedBuild.goldilocksMaxRowCap)
+    let hasBindings := o.linkBlake3 || !linked.linkedBindings.isEmpty || !linked.boundFunIds.isEmpty
+    let bindSlope := if hasBindings then 63 else 0
+    let bindSlack := if hasBindings then 256 else 0
+    let firLow : IxCC.Fir.Program :=
+      if o.paramsEntry then { linked.firWork with exports := [] } else linked.firWork
+    let ptrSlope := CertifiedBuild.activePtrEqSlope firLow linked.lowered.cert
+      linked.resolvedSched linked.bigNatPlan
+    let ptrSlack := CertifiedBuild.activePtrEqSlack firLow linked.lowered.cert
+      linked.resolvedSched linked.bigNatPlan
+    let paramRowCap := o.rowCap.getD
+      (if hasBindings || ptrSlope > 0 then 2 ^ 30 else CertifiedBuild.goldilocksMaxRowCap)
     if o.certifiedBuild && (paramRowCap == 0 || paramRowCap > CertifiedBuild.goldilocksMaxRowCap) then
       IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {paramRowCap}; no package written"
       return 1
+    let romDepth := if ptrSlope == 0 then 0 else paramRowCap * compiled.romDepthPerRow
+    let u32D := 0
     let mut rowCapPin? : Option Nat := none
     let mut staticHfuelPin? : Option Bool := none
     if compiled.certifiedArtifact then
       let maxRows :=
         if o.inlineFuse then
           CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth 0
+            compiled.inlinedFnCount compiled.maxExpandDepth u32D
         else
           CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
             compiled.inlinedFnCount compiled.maxExpandDepth
       let maxRowsBound :=
         if o.inlineFuse then
           CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth 0 bindSlope bindSlack
+            compiled.inlinedFnCount compiled.maxExpandDepth u32D
+            bindSlope bindSlack ptrSlope ptrSlack romDepth
         else
           CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
-            compiled.inlinedFnCount compiled.maxExpandDepth bindSlope bindSlack
+            compiled.inlinedFnCount compiled.maxExpandDepth
+            bindSlope bindSlack ptrSlope ptrSlack romDepth
       let static55 := CertifiedBuild.checkStaticHfuel55 o.inlineFuse o.fuelEraseMin
-        compiled.inlinedFnCount compiled.maxExpandDepth
+        compiled.inlinedFnCount compiled.maxExpandDepth u32D
+        bindSlope bindSlack ptrSlope ptrSlack romDepth
       let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
         o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
-        bindSlope bindSlack 0 0 0 0
+        bindSlope bindSlack ptrSlope ptrSlack romDepth u32D
       rowCapPin? := some paramRowCap
       staticHfuelPin? := some staticParam
       IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
         inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
-        fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
-        staticHfuel55(slopes=0,u32D=0)={static55}, \
-        hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={maxRowsBound}, \
-        staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={staticParam}"
+        fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D={u32D})={maxRows}, \
+        staticHfuel55={static55}, \
+        hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={maxRowsBound}, \
+        staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},ptrSlope={ptrSlope},ptrSlack={ptrSlack},romDepth={romDepth},u32D={u32D})={staticParam}"
       if o.certifiedBuild && !staticParam then
         IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
           (rowCap={paramRowCap}, bindSlope={bindSlope}, bindSlack={bindSlack}, \
+          ptrSlope={ptrSlope}, ptrSlack={ptrSlack}, romDepth={romDepth}, u32D={u32D}, \
           fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
           maxExpandDepth={compiled.maxExpandDepth}, staticHfuel55={static55}); no package written"
         return 1
@@ -1246,7 +1260,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
       o.paramsStreamEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
-      rowCapPin? bindSlope bindSlack staticHfuelPin?
+      rowCapPin? bindSlope bindSlack ptrSlope ptrSlack romDepth u32D staticHfuelPin?
       (if o.certifiedBuild then some certifiedAllowlist.length else none)
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)

@@ -2035,6 +2035,10 @@ structure Compiled where
   inlinedFnCount : Nat := 0
   /-- Maximum inline expansion depth (`compiled.circuit.inlined.maxExpandDepth`) for `hfuel` telemetry. -/
   maxExpandDepth : Nat := 0
+  /-- Per-row static trace-ROM inline depth factor
+  (`(Aiur.Circuit.Erasure.memoryTypes sys).length * maxMemoryInlineDepth decls (memoryTypes sys)`),
+  matching `CompiledVerifyBridge.staticRomValDepthBound / romCap`. -/
+  romDepthPerRow : Nat := 0
   /-- `true` iff compiled via a proved `ArtifactValid` path (`compileAndReplayParCertified` or `compileParallel`). -/
   certifiedArtifact : Bool := false
 
@@ -5902,6 +5906,42 @@ def compileTypedPackageIO (l : TypedLinked)
     vectorizedSpecs := vecSpecs
   }
 
+mutual
+
+private def layoutInlineDepth : Aiur.Layout → Nat
+  | .field => 0
+  | .ptr _ => 0
+  | .tuple ls => layoutListInlineDepth ls
+  | .enum _ ctors => 1 + layoutCtorListInlineDepth ctors
+termination_by l => sizeOf l
+
+private def layoutListInlineDepth : List Aiur.Layout → Nat
+  | [] => 0
+  | l :: ls => Nat.max (layoutInlineDepth l) (layoutListInlineDepth ls)
+termination_by ls => sizeOf ls
+
+private def layoutCtorListInlineDepth : List (String × Aiur.Layout) → Nat
+  | [] => 0
+  | (_, l) :: rest => Nat.max (layoutInlineDepth l) (layoutCtorListInlineDepth rest)
+termination_by cs => sizeOf cs
+
+end
+
+private def tyInlineDepth (decls : Aiur.Declarations) (ty : Aiur.Ty) : Nat :=
+  match (decls.layout ty).toOption with
+  | some layout => layoutInlineDepth layout
+  | none => 0
+
+private def maxMemoryInlineDepth (decls : Aiur.Declarations) (tys : List Aiur.Ty) : Nat :=
+  tys.foldl (fun acc ty => Nat.max acc (tyInlineDepth decls ty)) 0
+
+/-- Per-row static trace-ROM inline depth factor matching
+`CompiledVerifyBridge.staticRomValDepthBound sys decls romCap / romCap`. -/
+private def staticRomDepthPerRow {F : Type} (sys : Aiur.Circuit.System F)
+    (decls : Aiur.Declarations) : Nat :=
+  let memTys := Aiur.Circuit.Erasure.memoryTypes sys
+  memTys.length * maxMemoryInlineDepth decls memTys
+
 /-- Certified compiler twin of `compileTypedPackageIO`:
 * With `maxDegree? = none`, runs the proved pure per-chip quotient-aware compiler
   **`Aiur.Trace.compileAndReplayParCertified`** directly on `l.prepared`, constructing
@@ -5942,6 +5982,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     let typechecked := modArt.circuit.inlined.valid.1
     let inlinedFnCount := inlinedProg.functions.length
     let maxExpandDepth := modArt.circuit.inlined.maxExpandDepth
+    let romDepthPerRow := staticRomDepthPerRow artifact.system modArt.specialized.program.enums
     let t2 ← IO.monoMsNow
     IO.println s!"budget (per-chip degrees, certified): {budgetLine artifact.system chosenMaxDegree logBlowup}"
     IO.println s!"certified-inlined: functions={inlinedFnCount}, maxExpandDepth={maxExpandDepth}"
@@ -6060,6 +6101,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       vectorizedSpecs := vecSpecs
       inlinedFnCount
       maxExpandDepth
+      romDepthPerRow
       certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
     }
   | some d =>
@@ -6084,6 +6126,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
           ({(← IO.monoMsNow) - s0}ms)"
         pure artifact
     let chosenMaxDegree := artifact.config.maxDegree
+    let romDepthPerRow := staticRomDepthPerRow artifact.system specialized.program.enums
     let t2 ← IO.monoMsNow
     let replayTasks ← program.functions.mapM fun func => IO.asTask <| IO.lazyPure fun _ =>
       Aiur.Trace.replayFunction program artifact.config func (entries.contains func.name)
@@ -6196,6 +6239,7 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       vectorizedSpecs := vecSpecs
       inlinedFnCount
       maxExpandDepth
+      romDepthPerRow
       certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
     }
 
@@ -7448,6 +7492,10 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     (rowCap? : Option Nat := none)
     (bindSlope : Nat := 0)
     (bindSlack : Nat := 0)
+    (ptrSlope : Nat := 0)
+    (ptrSlack : Nat := 0)
+    (romDepth : Nat := 0)
+    (u32D : Nat := 0)
     (staticHfuelOk? : Option Bool := none)
     (certifiedBindingsAllowlistCount? : Option Nat := none) : Lean.Json :=
   Lean.Json.mkObj [
@@ -7479,6 +7527,10 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
       | none => .null),
     ("bind_slope", Lean.toJson bindSlope),
     ("bind_slack", Lean.toJson bindSlack),
+    ("ptr_slope", Lean.toJson ptrSlope),
+    ("ptr_slack", Lean.toJson ptrSlack),
+    ("rom_depth", Lean.toJson romDepth),
+    ("u32_d", Lean.toJson u32D),
     ("static_hfuel_ok", match staticHfuelOk? with
       | some b => .bool b
       | none => .null),

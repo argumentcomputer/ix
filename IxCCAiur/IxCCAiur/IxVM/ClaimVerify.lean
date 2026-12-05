@@ -8075,6 +8075,14 @@ def loadEvProofsCircuit (rt : WRoleTable) : List DigestWords → LoadedEnv → E
       | false => { ok := false, st := st, childDeps := [] }
       | true => { ok := true, st := r2.st, childDeps := listAppendDigestWords r1.childDeps r2.childDeps }
 
+/-- Verify that no role-bound address in `bs` (`rt.bound`) is remapped by channel-7 `modelKeys`. -/
+def noRoleBoundInModelKeysCV (mk : AddrModelTrie) : List WRoleBinding → Bool
+  | [] => true
+  | b :: rest =>
+    match addrModelLookup mk b.addr with
+    | some _ => false
+    | none => noRoleBoundInModelKeysCV mk rest
+
 /-- Check whether inductive `muts` block `blockAddr` takes the modeled route; if so,
 read untrusted channel-7 advice, authenticate its `recBlock`, install `auxKey ... .model`/`.iota`
 key overrides into `st.modelKeys`, record `blockAddr ↦ recBlock` in `st.modelRecBlocks`, and
@@ -8165,14 +8173,17 @@ def loadModelAdviceCircuit (rt : WRoleTable) (blockAddr : DigestWords) (st : Loa
                           match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
+                            let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
                             let st2 : LoadedEnv :=
                               { st1 with
                                 adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := mk4
+                                modelKeys := match roleSafe with
+                                  | true => mk4
+                                  | false => st1.modelKeys
                                 modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
                             let nextW := listAppendWorkItem (mkWorkItems false recDeps)
                               (mkWorkItems false pHead.advice)
-                            { ok := true, st := st2, nextWork := nextW }
+                            { ok := roleSafe, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 /-- Monomorphic result of loading/expanding one DFS node in `collectCircuitFuel`. -/
@@ -10806,14 +10817,17 @@ def loadModelAdvicePure (store : PureStore) (hashWordsFn : ByteList → DigestWo
                           match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
+                            let roleSafe := noRoleBoundInModelKeysCV mk4 rt.bound
                             let st2 : LoadedEnv :=
                               { st1 with
                                 adviceSet := addrSetInsertList st1.adviceSet pHead.advice
-                                modelKeys := mk4
+                                modelKeys := match roleSafe with
+                                  | true => mk4
+                                  | false => st1.modelKeys
                                 modelRecBlocks := addrDigestInsert st1.modelRecBlocks blockAddr recBlock }
                             let nextW := listAppendWorkItem (mkWorkItems false recDeps)
                               (mkWorkItems false pHead.advice)
-                            { ok := true, st := st2, nextWork := nextW }
+                            { ok := roleSafe, st := st2, nextWork := nextW }
     | _ => { ok := true, st := st, nextWork := [] }
 
 def loadBlockCachedPure (store : PureStore) (hashWordsFn : ByteList → DigestWords)

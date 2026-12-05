@@ -794,9 +794,14 @@ def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
     "row-cap pin: missing boolean 'static_hfuel_ok'"
   let bindSlope := (j.getObjValAs? Nat "bind_slope").toOption.getD 0
   let bindSlack := (j.getObjValAs? Nat "bind_slack").toOption.getD 0
+  let ptrSlope := (j.getObjValAs? Nat "ptr_slope").toOption.getD 0
+  let ptrSlack := (j.getObjValAs? Nat "ptr_slack").toOption.getD 0
+  let romDepth := (j.getObjValAs? Nat "rom_depth").toOption.getD 0
+  let u32D := (j.getObjValAs? Nat "u32_d").toOption.getD 0
   return {
     rowCap, fuelEraseMin, inlinedFnCount, maxExpandDepth, inlineFuse,
-    bindSlope, bindSlack, certifiedBuild, certifiedArtifact, staticHfuelOk
+    bindSlope, bindSlack, ptrSlope, ptrSlack, romDepth, u32D,
+    certifiedBuild, certifiedArtifact, staticHfuelOk
   }
 
 /-- Fail-closed validity check on a `RowCapPin` (`S8-04`):
@@ -1725,6 +1730,27 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
 
 /-- Expected canonical certified verifier root name. -/
 def expectedCertifiedRootName : String := "IxCCAiur.IxVM.verify"
+
+/-- Allowlist of audited `--params-entry` 9-argument verifier roots permitted for
+`--certified-build --params-entry` cutover checks (`IxVM.verify` and the 4 pure
+`IxCCAiur.Frontend` verifiers). -/
+def certifiedCutoverRootAllowlist : List String :=
+  [ expectedCertifiedRootName
+  , "IxCCAiur.Frontend.verifyParsePure"
+  , "IxCCAiur.Frontend.verifyElabPure"
+  , "IxCCAiur.Frontend.verifyElabStxPure"
+  , "IxCCAiur.Frontend.verifyElabIxonLitePure" ]
+
+/-- Resolve the expected root name for `evaluateCertifiedCutoverChecks` from `--root`.
+Only exact names in `certifiedCutoverRootAllowlist` are permitted; any other `--root`
+(including arbitrary `NAME=ADDR` aliases) falls back to `expectedCertifiedRootName` so
+`checkFrontPureVerifyRootName` fails closed. -/
+def resolveCertifiedCutoverRoot (rootFlag? : Option String) : String :=
+  match rootFlag? with
+  | some r =>
+    if certifiedCutoverRootAllowlist.contains r then r
+    else expectedCertifiedRootName
+  | none => expectedCertifiedRootName
 
 /-- Check that root `rootIdx` of `fr` is labeled `expectedRootName` (defaulting to
 `"IxCCAiur.IxVM.verify"`) AND its Ixon address matches the `.ixe` §4 name table entry for
