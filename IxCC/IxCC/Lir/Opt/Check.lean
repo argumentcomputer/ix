@@ -190,17 +190,28 @@ def baseScaled8 : SymExpr → Option (SymExpr × SymExpr)
       | none => (scaledIdx8 p).map fun x => (q, x)
   | _ => none
 
+/-- An element access `a2 = b2 + d2` read as `(D, x, dY)`, its bytes at `(D + dY) + 8·x`: `b2 = D + x·8`
+with `dY = d2`, or `b2 = D` itself with the constant index `x = (d2 - 24) / 8` and `dY = 24` (an
+element at a known index, e.g. a peeled first iteration's store). -/
+def ringGapElem (a2 : SymExpr) : Option (SymExpr × SymExpr × Nat) :=
+  match baseScaled8 (splitAddrOff a2).1 with
+  | some (base, x) => some (base, x, (splitAddrOff a2).2)
+  | none =>
+      if 24 ≤ (splitAddrOff a2).2 && ((splitAddrOff a2).2 - 24) % 8 == 0 then
+        some ((splitAddrOff a2).1, .imm (UInt64.ofNat (((splitAddrOff a2).2 - 24) / 8)), 24)
+      else none
+
 /-- Ring-gap disjointness of an access and an element access with **different bases**: `(w1, a1)`
-and `(w2, (D + x·8) + d2)` are byte-disjoint when, with `Y = D + d2`, the facts give some `L` with
+and an element access `(w2, (D + dY) + 8·x)` (`ringGapElem`) are byte-disjoint when, with `Y = D + dY`, the facts give some `L` with
 `L <<< 3 ≤ a1 - Y` (one fact, as stated), `w1 ≤ Y - a1`, `x < L` and `L < 2^58`, and `w2 ≤ 8`: on
 the 2^64 ring the elements `[Y, Y + 8·L)` then lie between `a1 + w1` and `a1`. A loop that stores
 into one array and reads the length word of another keeps that word's value across its stores
 under such guards (both differences are computed once, before the loop). -/
 def ringGapDisjoint (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width) (a2 : SymExpr) : Bool :=
-  match baseScaled8 (splitAddrOff a2).1 with
+  match ringGapElem a2 with
   | none => false
-  | some (base, x) =>
-      let y : SymExpr := .bin .add .w64 base (.imm (UInt64.ofNat (splitAddrOff a2).2))
+  | some (base, x, dY) =>
+      let y : SymExpr := .bin .add .w64 base (.imm (UInt64.ofNat dY))
       decide (w2.bytes ≤ 8) &&
       condFromFactsEx facts .ule .w64 (.imm (UInt64.ofNat w1.bytes)) (.bin .sub .w64 y a1) == some true &&
       facts.any fun f =>

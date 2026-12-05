@@ -1651,6 +1651,34 @@ private theorem baseScaled8_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps} {b D
         exact ⟨vq, vx, hq, hx, by rw [UInt64.toNat_add, hvp]; omega⟩
   · cases hb
 
+/-- `ringGapElem` reads an element access: its address is `(D + dY) + 8·x` on the ring. -/
+private theorem ringGapElem_eval {ρ : Env} {ctx : Word} {snaps : MemSnaps} {a2 D x : SymExpr} {dY : Nat}
+    {va2 : Word} (he : ringGapElem a2 = some (D, x, dY)) (h2 : a2.eval ρ ctx snaps = some va2) :
+    ∃ vD vx, D.eval ρ ctx snaps = some vD ∧ x.eval ρ ctx snaps = some vx ∧ dY < 2 ^ 31 ∧
+      va2.toNat = (vD.toNat + vx.toNat * 8 % 2 ^ 64 + dY) % 2 ^ 64 := by
+  obtain ⟨vb2, hb2, hva2, hd2⟩ := splitAddrOff_eval h2
+  unfold ringGapElem at he
+  split at he
+  · rename_i base x' hbs
+    simp only [Option.some.injEq, Prod.mk.injEq] at he
+    obtain ⟨rfl, rfl, rfl⟩ := he
+    obtain ⟨vD, vx, hD, hx, hvb2⟩ := baseScaled8_eval hbs hb2
+    refine ⟨vD, vx, hD, hx, hd2, ?_⟩
+    rw [hva2, UInt64.toNat_add, UInt64.toNat_ofNat', hvb2,
+      Nat.mod_eq_of_lt (show (splitAddrOff a2).2 < 2 ^ 64 by omega)]
+    omega
+  · split at he
+    · rename_i hc
+      simp only [Option.some.injEq, Prod.mk.injEq] at he
+      obtain ⟨rfl, rfl, rfl⟩ := he
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hc
+      refine ⟨vb2, UInt64.ofNat (((splitAddrOff a2).2 - 24) / 8), hb2, rfl, by omega, ?_⟩
+      rw [hva2, UInt64.toNat_add, UInt64.toNat_ofNat', UInt64.toNat_ofNat',
+        Nat.mod_eq_of_lt (show (splitAddrOff a2).2 < 2 ^ 64 by omega),
+        Nat.mod_eq_of_lt (show ((splitAddrOff a2).2 - 24) / 8 < 2 ^ 64 by omega)]
+      omega
+    · cases he
+
 /-- Ring-gap arithmetic: `[x, x + w1)` and `[z, z + w2)` with `z = y + 8k` on the ring are disjoint
 when `8L ≤ x - y`, `w1 ≤ y - x`, `k < L` and `w2 ≤ 8`. -/
 private theorem ringGap_bytes {x y z : Word} {L k w1 w2 : Nat}
@@ -1673,14 +1701,10 @@ theorem ringGapDisjoint_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts 
     (h1 : a1.eval ρ ctx snaps = some va1) (h2 : a2.eval ρ ctx snaps = some va2) :
     BytesDisjoint va1 w1.bytes va2 w2.bytes := by
   unfold ringGapDisjoint at hdisj
-  obtain ⟨vb2, hb2, hva2, hd2⟩ := splitAddrOff_eval h2
-  generalize hsp : splitAddrOff a2 = sp at hb2 hva2 hd2 hdisj
-  rcases sp with ⟨b2, d2⟩
-  dsimp only at hb2 hva2 hd2 hdisj
   split at hdisj
   · cases hdisj
-  · rename_i base x hbs
-    obtain ⟨vD, vx, hD, hx, hvb2⟩ := baseScaled8_eval hbs hb2
+  · rename_i base x d2 hrg
+    obtain ⟨vD, vx, hD, hx, hd2, hva2⟩ := ringGapElem_eval hrg h2
     simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq, List.any_eq_true] at hdisj
     obtain ⟨⟨hw2, hw1c⟩, f, hf, hfm⟩ := hdisj
     have hYa : (SymExpr.bin .sub .w64 (.bin .add .w64 base (.imm (UInt64.ofNat d2))) a1).eval
@@ -1720,8 +1744,7 @@ theorem ringGapDisjoint_bytes {ρ : Env} {ctx : Word} {snaps : MemSnaps} {facts 
         rw [UInt64.toNat_add, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (show d2 < 2 ^ 64 by omega)]
       apply ringGap_bytes (y := vD + UInt64.ofNat d2) (L := vl.toNat) (k := vx.toNat)
         _ hle hw1n hvxl (width_bytes_le_8 w2)
-      rw [hva2, UInt64.toNat_add, UInt64.toNat_ofNat', hvb2, hYn,
-        Nat.mod_eq_of_lt (show d2 < 2 ^ 64 by omega)]
+      rw [hva2, hYn]
       omega
     · cases hfm
 
