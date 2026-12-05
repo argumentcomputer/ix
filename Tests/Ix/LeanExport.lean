@@ -238,6 +238,8 @@ def suite : LSpec.Spec := do
     fidelity
   it "a 4.35.0 export binds its own Int.decLt, which the default role table refuses"
     (foreignRoles "4.35.0" .intDecLt)
+  it "a 4.36.0 export binds its own Int.decLt, which the default role table refuses"
+    (foreignRoles "4.36.0" .intDecLt)
   it "a 4.33.1 export binds its own Nat.xor, which the default role table refuses"
     (foreignRoles "4.33.1" .natXor)
 

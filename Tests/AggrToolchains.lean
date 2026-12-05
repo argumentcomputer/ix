@@ -11,13 +11,16 @@ public import IxCK.Kernel.Ixon.RoleTable
 End to end through the `ix` binary, over the toolchain fixtures
 (`Tests/Fixtures/toolchains/lean-<version>.ndjson.zst`, exports of the roles,
 the certificate theorems and a few library theorems from Lean 4.29.0, 4.33.1,
-4.34.1 and 4.35.0):
+4.34.1, 4.35.0 and 4.36.0):
 
 1. each export is compiled (`ix compile-export`) into a piece with its own
    toolchain's role binding, and the role tables are compared with 4.34.1's:
    4.33.1 binds `Nat.land`, `Nat.lor`, `Nat.xor` and `String.back` to other constants but has
    4.34.1's literal class; 4.35.0 has another class. 4.29.0 leaves `String.back`
    unbound and keeps its own binding context, with different literal support;
+   4.36.0 omits the five compiler-trust roles removed from `Init`
+   (`Lean.trustCompiler`, `Lean.reduceBool`, `Lean.reduceNat`, `Lean.ofReduceBool`,
+   `Lean.ofReduceNat`) and likewise keeps its own binding context;
 2. each piece's binding is proven (`ix prove-binding`), its shards are proven
    assuming the binding (`ix prove --assume-binding`) and aggregated with the
    binding proof (`ix aggregate --binding-proof`), and the root verifies;
@@ -62,7 +65,11 @@ private def ix (exe : String) (home : System.FilePath) (args : Array String) :
   pure out
 
 /-- The fixture toolchains, 4.34.1 (ix's own) first. -/
-def versions : List String := ["4.34.1", "4.33.1", "4.29.0", "4.35.0"]
+def versions : List String := ["4.34.1", "4.33.1", "4.29.0", "4.35.0", "4.36.0"]
+
+/-- The five compiler-trust roles removed from `Init` in Lean 4.36.0. -/
+private def compilerTrustRoles : List Ix.Kernel.Role :=
+  [.trustCompiler, .reduceBool, .reduceNat, .ofReduceBool, .ofReduceNat]
 
 /-- A compiled piece's role table and binding hash. -/
 private def tableOf (piece : System.FilePath) : IO (Ix.Kernel.RoleTable × Address × ByteArray) := do
@@ -132,6 +139,12 @@ def run : IO UInt32 := do
               !(Ix.ClaimContext.literalClassOfBytes bytes).isOk do
             throw (IO.userError "4.29.0 must leave only String.back unbound and refuse class promotion")
           pure none
+        else if v == "4.36.0" then do
+          unless table.bound.toList.map (·.1) ==
+                Ix.Kernel.Role.all.filter (!compilerTrustRoles.contains ·) &&
+              !(Ix.ClaimContext.literalClassOfBytes bytes).isOk do
+            throw (IO.userError "4.36.0 must leave only the five compiler-trust roles unbound and refuse class promotion")
+          pure none
         else some <$> IO.ofExcept (Ix.ClaimContext.literalClassOfBytes bytes)
       tables := tables.push (v, table, binding, klass)
     let some (_, base, baseBinding, baseClass) := tables[0]? | return 1
@@ -156,10 +169,15 @@ def run : IO UInt32 := do
     let some (_, t429, _, k429) := tables.find? (·.1 == "4.29.0") | return 1
     checks := checks.push ("4.29.0 leaves only String.back unbound and cannot promote to a class",
       t429.bound.toList.map (·.1) == Ix.Kernel.Role.all.filter (· != .stringBack) && k429.isNone)
+    let some (_, t436, _, k436) := tables.find? (·.1 == "4.36.0") | return 1
+    checks := checks.push ("4.36.0 leaves only the five compiler-trust roles unbound and cannot promote to a class",
+      t436.bound.toList.map (·.1) == Ix.Kernel.Role.all.filter (!compilerTrustRoles.contains ·) && k436.isNone)
     let literalAddresses := fun (table : Ix.Kernel.RoleTable) =>
       Ix.ClaimContext.classRoles.mapM table.addressOf?
     checks := checks.push ("4.29.0 binds every implicit literal role, differently from 4.34.1",
       (literalAddresses t429).isSome && literalAddresses t429 != literalAddresses base)
+    checks := checks.push ("4.36.0 binds every implicit literal role, differently from 4.34.1",
+      (literalAddresses t436).isSome && literalAddresses t436 != literalAddresses base)
     -- 2. Each member proven and aggregated with its own binding proof.
     let mut roots : Array String := #[]
     for v in versions do
@@ -170,13 +188,13 @@ def run : IO UInt32 := do
           root verifies", true)
       | .error e =>
         checks := checks.push (s!"{v}: {e}", false)
-    -- 3. The catalog of the four, the join and its verification.
+    -- 3. The catalog of the toolchain pieces, the join and its verification.
     let labels := versions.map fun v => s!"lean-{v}"
     let pieces := labels.map fun l => (dir / s!"{l}.ixe").toString
     let ixc := dir / "toolchains.ixc"
     let assembled ← ix exe home (#["catalog", "assemble", ixc.toString] ++ pieces.toArray ++
       #["--labels", ",".intercalate labels, "--toolchains", ",".intercalate versions])
-    checks := checks.push ("the four pieces assemble into a catalog", assembled.exitCode == 0)
+    checks := checks.push ("all toolchain pieces assemble into a catalog", assembled.exitCode == 0)
     for l in labels do
       IO.FS.writeBinFile (ixc / s!"{l}.ixes") (← IO.FS.readBinFile (dir / s!"{l}.ixes"))
     let joined ← ix exe home (#["aggregate", "--ixc", ixc.toString] ++ roots ++
