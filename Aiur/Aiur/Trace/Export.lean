@@ -349,12 +349,23 @@ def allDistinctNames (xs : List String) : Bool :=
     if !ok || seen.contains s then (seen, false)
     else (seen.insert s, true)) (({} : Std.HashSet String), true)).2
 
-/-- Executable exporter safety gate checked before emitting trace bytes:
-depth-grouped plan certificate, distinct callable names, distinct circuit and
-group names, and booleanity of every send and memory enable across all exported
-chips. -/
-def exportSafetyOk [Field F] [DecidableEq F]
-    (program : Program F) {artifact : Optimized.Artifact F}
+/-- Verify that every memory lookup payload width in `chips` fits strictly below `modulus`,
+preventing width-tag wraparound in LogUp ROM channel tags (`S7-09`). -/
+def allMemWidthsBelowModulus {F : Type} (modulus : Nat) (chips : List (Circuit.Chip F)) : Bool :=
+  chips.all fun c => c.memory.all fun m => decide (m.value.words.length < modulus)
+
+theorem allMemWidthsBelowModulus_sound {F : Type} {modulus : Nat} {chips : List (Circuit.Chip F)}
+    (h : allMemWidthsBelowModulus modulus chips = true) :
+    ∀ c ∈ chips, ∀ m ∈ c.memory, m.value.words.length < modulus := by
+  simp only [allMemWidthsBelowModulus, List.all_eq_true, decide_eq_true_eq] at h
+  exact h
+
+/-- Fast non-enables portion of the exporter safety gate (`exportSafetyOk`), shared directly
+by both pure (`exportTraceSection`, `exportTraceCore`, `exportTraceSectionWithVectorize`)
+and parallel timed IO (`exportPreparedPlanTimedIO`, `exportPreparedPlanTimedWithVectorizeIO`)
+paths so no safety predicate can silently diverge between pure and IO exporters (`S7-07`, `S7-09`). -/
+def exportCoreSafetyOk [Field F] [DecidableEq F]
+    (modulus : Nat) (program : Program F) {artifact : Optimized.Artifact F}
     (physical : Physical.Prepared artifact)
     (cfg : Depth.Config) (measures : Depth.Structural.Plan)
     (callableNames : List String)
@@ -363,11 +374,44 @@ def exportSafetyOk [Field F] [DecidableEq F]
   physical.checkDepthPlan program cfg measures plan &&
     allDistinctNames callableNames &&
     allDistinctNames (chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) &&
+    allMemWidthsBelowModulus modulus chips
+
+/-- Executable exporter safety gate checked before emitting trace bytes:
+depth-grouped plan certificate, distinct callable names, distinct circuit and
+group names, memory lookup payload widths strictly below `modulus` (`S7-09`), and
+booleanity of every send and memory enable across all exported chips. -/
+def exportSafetyOk [Field F] [DecidableEq F]
+    (modulus : Nat) (program : Program F) {artifact : Optimized.Artifact F}
+    (physical : Physical.Prepared artifact)
+    (cfg : Depth.Config) (measures : Depth.Structural.Plan)
+    (callableNames : List String)
+    (chips : List (Circuit.Chip F)) {id : String → Except String Nat}
+    (plan : Grouping.Plan (Depth.system cfg physical.system) id) : Bool :=
+  exportCoreSafetyOk modulus program physical cfg measures callableNames chips plan &&
     chips.all Tiling.Bridge.checkChipEnables
+
+/-- Unpack every machine-checked guarantee established by `exportSafetyOk = true`. -/
+theorem exportSafetyOk_sound [Field F] [DecidableEq F]
+    {modulus : Nat} {program : Program F} {artifact : Optimized.Artifact F}
+    {physical : Physical.Prepared artifact}
+    {cfg : Depth.Config} {measures : Depth.Structural.Plan}
+    {callableNames : List String}
+    {chips : List (Circuit.Chip F)} {id : String → Except String Nat}
+    {plan : Grouping.Plan (Depth.system cfg physical.system) id}
+    (h : exportSafetyOk modulus program physical cfg measures callableNames chips plan = true) :
+    physical.checkDepthPlan program cfg measures plan = true ∧
+      allDistinctNames callableNames = true ∧
+      allDistinctNames (chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) = true ∧
+      allMemWidthsBelowModulus modulus chips = true ∧
+      (∀ c ∈ chips, ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ chips, Tiling.Bridge.checkChipEnables c = true) := by
+  simp only [exportSafetyOk, exportCoreSafetyOk, Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨⟨⟨⟨hdp, hdc⟩, hdg⟩, hmem⟩, hen⟩ := h
+  exact ⟨hdp, hdc, hdg, hmem, allMemWidthsBelowModulus_sound hmem, hen⟩
 
 /-- Specific error message when `exportSafetyOk` rejects an export. -/
 def exportSafetyError [Field F] [DecidableEq F]
-    (program : Program F) {artifact : Optimized.Artifact F}
+    (modulus : Nat) (program : Program F) {artifact : Optimized.Artifact F}
     (physical : Physical.Prepared artifact)
     (cfg : Depth.Config) (measures : Depth.Structural.Plan)
     (callableNames : List String)
@@ -379,10 +423,50 @@ def exportSafetyError [Field F] [DecidableEq F]
     "duplicate callable name in exported bytecode"
   else if !allDistinctNames (chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) then
     "duplicate circuit or group name in exported trace section"
+  else if !allMemWidthsBelowModulus modulus chips then
+    match chips.find? fun c => !(c.memory.all fun m => decide (m.value.words.length < modulus)) with
+    | some c => s!"memory lookup width meets or exceeds field modulus {modulus} in exported circuit {c.name}"
+    | none => s!"memory lookup width meets or exceeds field modulus {modulus} in exported trace section"
   else
     match chips.find? fun c => !Tiling.Bridge.checkChipEnables c with
     | some c => s!"non-boolean lookup enable in exported circuit {c.name}"
     | none => "exported trace section failed safety gate"
+
+/-- Shared pure callable-ID numbering built from `bytecode`: functions followed by maps. -/
+def buildCallableLookup {F : Type} (bytecode : Execution.Bytecode F) :
+    List String × Std.HashMap String Nat × (String → Except String Nat) :=
+  let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
+  let callableMap : Std.HashMap String Nat :=
+    callableNames.zipIdx.foldl (init := {}) fun m (nm, idx) =>
+      if m.contains nm then m else m.insert nm idx
+  let id : String → Except String Nat := fun name => match callableMap[name]? with
+    | some idx => pure idx
+    | none => throw s!"unknown grouped callable {name}"
+  (callableNames, callableMap, id)
+
+/-- Shared pure group-candidate selection over `system.chips`, deduplicating representative
+names and excluding entrypoints and tiny singletons. -/
+def selectGroupingCandidates {F : Type} [Field F] [DecidableEq F]
+    {artifact : Optimized.Artifact F} (physical : Physical.Prepared artifact)
+    (system : Circuit.System F) (groups : List (String × List String)) :
+    List (String × List (Circuit.Chip F)) :=
+  Id.run do
+    let mut used : List String := []
+    let mut selected : List (String × List (Circuit.Chip F)) := []
+    for (name, names) in groups do
+      let names := (names.map physical.representative).dedup
+      let chips := system.chips.filter fun c =>
+        names.contains c.name && !used.contains c.name && !artifact.entries.contains c.name
+      match chips with
+      | [] => continue
+      | [c] =>
+        if name == c.name || c.sends.length + c.memory.length < 2 then continue
+        used := used ++ [c.name]
+        selected := selected ++ [(name, [c])]
+      | _ =>
+        used := used ++ chips.map (·.name)
+        selected := selected ++ [(name, chips)]
+    return selected
 
 /-- Serialize the population plans, activated depth chips, and checked function
 groups into the format-v3 trace section byte array. Shared by pure
@@ -442,8 +526,8 @@ def exportSelectedTrace [Field F] [DecidableEq F] (encoding : FieldEncoding)
   -- emitting bytes.
   unless Grouping.checkPlanCertificate system plan.singles plan.groups do
     throw "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)"
-  unless exportSafetyOk program physical cfg measures callableNames system.chips plan do
-    throw (exportSafetyError program physical cfg measures callableNames system.chips plan)
+  unless exportSafetyOk modulus program physical cfg measures callableNames system.chips plan do
+    throw (exportSafetyError modulus program physical cfg measures callableNames system.chips plan)
   let trace ← Ixon.run do
     nat planVersion
     encoding.putModulus modulus
@@ -512,8 +596,68 @@ def exportTraceSection [Field F] [DecidableEq F] (encoding : FieldEncoding)
   exportSelectedTrace encoding modulus encode program artifact physical original cfg measures
     bytecode plan replays
 
-/-- Timed `IO` mirror of `exportPreparedPlanWithEncoding` that runs the exact
-same pure steps, emits byte-identical output, and reports per-substep
+/-- Certified output of the pure trace export core (`exportTraceCore`), bundling
+the depth config, measures, bytecode, callable numbering, checked grouping plan,
+serialized trace section bytes, and machine-checked proofs of `checkPlanCertificate`
+and `exportSafetyOk`. -/
+structure ExportTraceCoreResult (F : Type) [Field F] [DecidableEq F]
+    (modulus : Nat) (program : Program F) {artifact : Optimized.Artifact F}
+    (physical : Physical.Prepared artifact) where
+  cfg : Depth.Config
+  measures : Depth.Structural.Plan
+  bytecode : Execution.Bytecode F
+  callableNames : List String
+  id : String → Except String Nat
+  plan : Grouping.Plan (Depth.system cfg physical.system) id
+  traceBytes : ByteArray
+  planCert : Grouping.checkPlanCertificate (Depth.system cfg physical.system)
+    plan.singles plan.groups = true
+  safetyOk : exportSafetyOk modulus program physical cfg measures
+    callableNames (Depth.system cfg physical.system).chips plan = true
+
+/-- Shared pure certified trace-export core (`S7-07`): computes `(cfg, measures, bytecode)`
+via `exportBytecode`, selects and compiles grouping candidates via `buildCallableLookup` and
+`selectGroupingCandidates`, enforces `Grouping.checkPlanCertificate` and `exportSafetyOk`
+(including `allMemWidthsBelowModulus` and `checkChipEnables`), and emits bytes via
+`serializeTraceSection`. -/
+def exportTraceCore [Field F] [DecidableEq F] (encoding : FieldEncoding)
+    (modulus : Nat) (encode : F → Nat)
+    (program : Program F) (artifact : Optimized.Artifact F)
+    (physical : Physical.Prepared artifact)
+    (exported : Execution.Export F)
+    (groups : List (String × List String) := [])
+    (replays : Option (List (Except String (Replay F))) := none) :
+    Except String (ExportTraceCoreResult F modulus program physical) := do
+  let (cfg, measures, bytecode) ← exportBytecode modulus program artifact physical exported replays
+  let system := Depth.system cfg physical.system
+  let (callableNames, _, id) := buildCallableLookup bytecode
+  let selected := selectGroupingCandidates physical system groups
+  let packedOpt ← selected.parMapM fun (name, chips) => do
+    let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
+    match chips with
+    | [c] =>
+      if singletonC2Profitable c res.layout then
+        return some (⟨[c], res⟩ : Grouping.Packed F id)
+      else
+        return none
+    | cs => return some (⟨cs, res⟩ : Grouping.Packed F id)
+  let plan ← Grouping.preparePlan system id (packedOpt.filterMap _root_.id)
+  if hcert : Grouping.checkPlanCertificate system plan.singles plan.groups = true then
+    if hsafety : exportSafetyOk modulus program physical cfg measures callableNames system.chips plan = true then
+      let traceBytes ← serializeTraceSection encoding modulus encode program artifact physical
+        exported.bytecode cfg system plan replays
+      return ExportTraceCoreResult.mk cfg measures bytecode callableNames id plan traceBytes
+        hcert hsafety
+    else
+      throw (exportSafetyError modulus program physical cfg measures callableNames system.chips plan)
+  else
+    throw "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)"
+
+/-- Timed `IO` mirror of `exportPreparedPlanWithEncoding` that shares the exact
+same pure helpers (`exportBytecode`, `buildCallableLookup`, `selectGroupingCandidates`,
+`singletonC2Profitable`, `Grouping.preparePlan`, `Grouping.checkPlanCertificate`,
+`exportCoreSafetyOk`, `Tiling.Bridge.checkChipEnables`, `exportSafetyError`,
+`serializeTraceSection`), emits byte-identical output, and reports per-substep
 millisecond timings (`depth`, `depthSys`, `group`, `preparePlan`, `planCert`,
 `enables`, `depthPlan`, `serialize`). -/
 def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncoding)
@@ -526,28 +670,8 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
   let (cfg, measures, bytecode) ← IO.ofExcept (exportBytecode modulus program artifact physical exported replays)
   let t1 ← IO.monoMsNow
   let system := Depth.system cfg physical.system
-  let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
-  let callableMap : Std.HashMap String Nat :=
-    callableNames.zipIdx.foldl (init := {}) fun m (nm, idx) =>
-      if m.contains nm then m else m.insert nm idx
-  let id := fun name => match callableMap[name]? with
-    | some idx => pure idx
-    | none => throw s!"unknown grouped callable {name}"
-  let mut used : List String := []
-  let mut selected : List (String × List (Circuit.Chip F)) := []
-  for (name, names) in groups do
-    let names := (names.map physical.representative).dedup
-    let chips := system.chips.filter fun c =>
-      names.contains c.name && !used.contains c.name && !artifact.entries.contains c.name
-    match chips with
-    | [] => continue
-    | [c] =>
-      if name == c.name || c.sends.length + c.memory.length < 2 then continue
-      used := used ++ [c.name]
-      selected := selected ++ [(name, [c])]
-    | _ =>
-      used := used ++ chips.map (·.name)
-      selected := selected ++ [(name, chips)]
+  let (callableNames, _, id) := buildCallableLookup bytecode
+  let selected := selectGroupingCandidates physical system groups
   let t2 ← IO.monoMsNow
   let groupTasks ← selected.mapM fun (name, chips) =>
     IO.asTask (prio := .default) do
@@ -609,27 +733,22 @@ def exportPreparedPlanTimedIO [Field F] [DecidableEq F] (encoding : FieldEncodin
       maxEnDesc := s!"{cname}({ems}ms)"
   let t6 ← IO.monoMsNow
   IO.println s!"export-plan[enables]: {t6 - t5}ms (chips={enableOrder.size}, slowest={maxEnDesc})"
-  let safetyOk :=
-    physical.checkDepthPlan program cfg measures plan &&
-      allDistinctNames callableNames &&
-      allDistinctNames (system.chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) &&
-      enablesChecked.all (·.2)
+  let coreOk :=
+    exportCoreSafetyOk modulus program physical cfg measures callableNames system.chips plan
+  let safetyOk := coreOk && enablesChecked.all (·.2)
   unless safetyOk do
+    if !coreOk then
+      throw (IO.userError (exportSafetyError modulus program physical cfg measures callableNames system.chips plan))
     let badList := enablesChecked.filter (!·.2)
     match badList with
     | (badName, _) :: _ =>
-        if physical.checkDepthPlan program cfg measures plan &&
-            allDistinctNames callableNames &&
-            allDistinctNames (system.chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) then
-          IO.println s!"[enables-fail] count={badList.length} names={(badList.take 30).map Prod.fst}"
-          for (nm, _) in badList.take 3 do
-            if let some badChip := system.chips.find? (·.name == nm) then
-              IO.print (Tiling.Bridge.diagnoseChipEnables encode badChip)
-          throw (IO.userError s!"non-boolean lookup enable in exported circuit {badName}")
-        else
-          throw (IO.userError (exportSafetyError program physical cfg measures callableNames system.chips plan))
+        IO.println s!"[enables-fail] count={badList.length} names={(badList.take 30).map Prod.fst}"
+        for (nm, _) in badList.take 3 do
+          if let some badChip := system.chips.find? (·.name == nm) then
+            IO.print (Tiling.Bridge.diagnoseChipEnables encode badChip)
+        throw (IO.userError s!"non-boolean lookup enable in exported circuit {badName}")
     | [] =>
-        throw (IO.userError (exportSafetyError program physical cfg measures callableNames system.chips plan))
+        throw (IO.userError (exportSafetyError modulus program physical cfg measures callableNames system.chips plan))
   let t7 ← IO.monoMsNow
   let trace ← IO.ofExcept (serializeTraceSection encoding modulus encode program artifact physical
     exported.bytecode cfg system plan replays)
@@ -1334,8 +1453,8 @@ package bytes. Fails closed unless `vplan.checkValid` and Protocol v6 `u16` widt
 def exportVectorization [Field F] [DecidableEq F] {source : Circuit.System F}
     {id : String → Except String Nat}
     (vplan : Vectorize.VectorizedPlan source id) : Except String ByteArray := do
-  unless vplan.checkValid do
-    throw "vectorization plan failed executable certificate check (VectorizedPlan.checkValid)"
+  unless vplan.checkValidLanesCapped do
+    throw s!"vectorization plan failed executable certificate check (VectorizedPlan.checkValidLanesCapped, max lanes {Vectorize.maxVectorizedLanes})"
   for e in vplan.entries do
     unless e.lanes * (e.orig.numVars + 2) < 65536 do
       throw s!"vectorized circuit {e.orig.name} exceeds Protocol v6 u16 main_width limit"
@@ -1420,31 +1539,11 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     (replays : Option (List (Except String (Replay F))) := none) :
     Except String (ByteArray × List Vectorize.VectorizeDecision) := do
   let system := Depth.system cfg physical.system
-  let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
-  let callableMap : Std.HashMap String Nat :=
-    callableNames.zipIdx.foldl (init := {}) fun m (nm, idx) =>
-      if m.contains nm then m else m.insert nm idx
+  let (callableNames, callableMap, id) := buildCallableLookup bytecode
   let callableId (name : String) : Nat := callableMap[name]?.getD 0
-  let id := fun name => match callableMap[name]? with
-    | some idx => pure idx
-    | none => throw s!"unknown grouped callable {name}"
   let explicitVecNames : Std.HashSet String :=
     vectorize.foldl (init := {}) fun s (nm, _) => s.insert (physical.representative nm)
-  let mut used : List String := []
-  let mut selected : List (String × List (Circuit.Chip F)) := []
-  for (name, names) in groups do
-    let names := (names.map physical.representative).dedup
-    let chips := system.chips.filter fun c =>
-      names.contains c.name && !used.contains c.name && !artifact.entries.contains c.name
-    match chips with
-    | [] => continue
-    | [c] =>
-      if name == c.name || c.sends.length + c.memory.length < 2 then continue
-      used := used ++ [c.name]
-      selected := selected ++ [(name, [c])]
-    | _ =>
-      used := used ++ chips.map (·.name)
-      selected := selected ++ [(name, chips)]
+  let selected := selectGroupingCandidates physical system groups
   let packedOpt ← selected.parMapM fun (name, chips) => do
     let res ← Grouping.compile name id chips (maxDegree := artifact.config.maxDegree)
     match chips with
@@ -1459,8 +1558,8 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
   let plan ← Grouping.preparePlan system id (packedOpt.filterMap _root_.id)
   unless Grouping.checkPlanCertificate system plan.singles plan.groups do
     throw "grouping partition failed executable certificate check (Grouping.checkPlanCertificate)"
-  unless exportSafetyOk program physical cfg measures callableNames system.chips plan do
-    throw (exportSafetyError program physical cfg measures callableNames system.chips plan)
+  unless exportSafetyOk modulus program physical cfg measures callableNames system.chips plan do
+    throw (exportSafetyError modulus program physical cfg measures callableNames system.chips plan)
   let (specs, decisions) :=
     if !vectorize.isEmpty then
       (vectorize.map fun (nm, k) => (physical.representative nm, k), [])
@@ -1475,8 +1574,8 @@ def exportTraceSectionWithVectorize [Field F] [DecidableEq F] (encoding : FieldE
     return (trace, decisions)
   else
     let vplan ← Vectorize.VectorizedPlan.build plan specs
-    unless vplan.checkValid do
-      throw "vectorization plan failed executable certificate check (VectorizedPlan.checkValid)"
+    unless vplan.checkValidLanesCapped do
+      throw s!"vectorization plan failed executable certificate check (VectorizedPlan.checkValidLanesCapped, max lanes {Vectorize.maxVectorizedLanes})"
     for e in vplan.entries do
       unless e.lanes * (e.orig.numVars + 2) < 65536 do
         throw s!"vectorized circuit {e.orig.name} exceeds Protocol v6 u16 main_width limit"
@@ -1520,31 +1619,11 @@ def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding :
   let (cfg, measures, bytecode) ← IO.ofExcept (exportBytecode modulus program artifact physical exported replays)
   let t1 ← IO.monoMsNow
   let system := Depth.system cfg physical.system
-  let callableNames := bytecode.functions.map (·.name) ++ bytecode.maps.map (·.name)
-  let callableMap : Std.HashMap String Nat :=
-    callableNames.zipIdx.foldl (init := {}) fun m (nm, idx) =>
-      if m.contains nm then m else m.insert nm idx
+  let (callableNames, callableMap, id) := buildCallableLookup bytecode
   let callableId (name : String) : Nat := callableMap[name]?.getD 0
-  let id := fun name => match callableMap[name]? with
-    | some idx => pure idx
-    | none => throw s!"unknown grouped callable {name}"
   let explicitVecNames : Std.HashSet String :=
     vectorize.foldl (init := {}) fun s (nm, _) => s.insert (physical.representative nm)
-  let mut used : List String := []
-  let mut selected : List (String × List (Circuit.Chip F)) := []
-  for (name, names) in groups do
-    let names := (names.map physical.representative).dedup
-    let chips := system.chips.filter fun c =>
-      names.contains c.name && !used.contains c.name && !artifact.entries.contains c.name
-    match chips with
-    | [] => continue
-    | [c] =>
-      if name == c.name || c.sends.length + c.memory.length < 2 then continue
-      used := used ++ [c.name]
-      selected := selected ++ [(name, [c])]
-    | _ =>
-      used := used ++ chips.map (·.name)
-      selected := selected ++ [(name, chips)]
+  let selected := selectGroupingCandidates physical system groups
   let t2 ← IO.monoMsNow
   let groupTasks ← selected.mapM fun (name, chips) =>
     IO.asTask (prio := .default) do
@@ -1614,27 +1693,22 @@ def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding :
       maxEnDesc := s!"{cname}({ems}ms)"
   let t6 ← IO.monoMsNow
   IO.println s!"export-plan[enables]: {t6 - t5}ms (chips={enableOrder.size}, slowest={maxEnDesc})"
-  let safetyOk :=
-    physical.checkDepthPlan program cfg measures plan &&
-      allDistinctNames callableNames &&
-      allDistinctNames (system.chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) &&
-      enablesChecked.all (·.2)
+  let coreOk :=
+    exportCoreSafetyOk modulus program physical cfg measures callableNames system.chips plan
+  let safetyOk := coreOk && enablesChecked.all (·.2)
   unless safetyOk do
+    if !coreOk then
+      throw (IO.userError (exportSafetyError modulus program physical cfg measures callableNames system.chips plan))
     let badList := enablesChecked.filter (!·.2)
     match badList with
     | (badName, _) :: _ =>
-        if physical.checkDepthPlan program cfg measures plan &&
-            allDistinctNames callableNames &&
-            allDistinctNames (system.chips.map (·.name) ++ plan.groups.map (·.checked.layout.name)) then
-          IO.println s!"[enables-fail] count={badList.length} names={(badList.take 30).map Prod.fst}"
-          for (nm, _) in badList.take 3 do
-            if let some badChip := system.chips.find? (·.name == nm) then
-              IO.print (Tiling.Bridge.diagnoseChipEnables encode badChip)
-          throw (IO.userError s!"non-boolean lookup enable in exported circuit {badName}")
-        else
-          throw (IO.userError (exportSafetyError program physical cfg measures callableNames system.chips plan))
+        IO.println s!"[enables-fail] count={badList.length} names={(badList.take 30).map Prod.fst}"
+        for (nm, _) in badList.take 3 do
+          if let some badChip := system.chips.find? (·.name == nm) then
+            IO.print (Tiling.Bridge.diagnoseChipEnables encode badChip)
+        throw (IO.userError s!"non-boolean lookup enable in exported circuit {badName}")
     | [] =>
-        throw (IO.userError (exportSafetyError program physical cfg measures callableNames system.chips plan))
+        throw (IO.userError (exportSafetyError modulus program physical cfg measures callableNames system.chips plan))
   let t7 ← IO.monoMsNow
   let (specs, decisions) ←
     if !vectorize.isEmpty then
@@ -1667,8 +1741,8 @@ def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding :
       pure (tr, [])
     else
       let vplan ← IO.ofExcept (Vectorize.VectorizedPlan.build plan specs)
-      unless vplan.checkValid do
-        throw (IO.userError "vectorization plan failed executable certificate check (VectorizedPlan.checkValid)")
+      unless vplan.checkValidLanesCapped do
+        throw (IO.userError s!"vectorization plan failed executable certificate check (VectorizedPlan.checkValidLanesCapped, max lanes {Vectorize.maxVectorizedLanes})")
       for e in vplan.entries do
         unless e.lanes * (e.orig.numVars + 2) < 65536 do
           throw (IO.userError s!"vectorized circuit {e.orig.name} exceeds Protocol v6 u16 main_width limit")
@@ -1705,11 +1779,132 @@ def exportPreparedPlanTimedWithVectorizeIO [Field F] [DecidableEq F] (encoding :
     depthPlan={t7 - t6}ms, vectorize={t7b - t7}ms, serialize={t8 - t7b}ms"
   return ({ exported with bytecode }, trace, decisions, appliedSpecs)
 
+/-! ## Pure Exporter Safety Theorems (`S7-07`, `S7-09`) -/
+
+section ExportSafetyTheorems
+
+/-- Every trace section accepted by `exportTraceSection` satisfies `Grouping.checkPlanCertificate`
+and `exportSafetyOk` (including `Physical.Prepared.checkDepthPlan`, distinct callable/circuit/group
+names, memory widths strictly below `modulus`, and boolean lookup enables). -/
+theorem exportTraceSection_safety [Field F] [DecidableEq F]
+    {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    {program : Program F} {artifact : Optimized.Artifact F}
+    {physical : Physical.Prepared artifact}
+    {original : Execution.Bytecode F} {cfg : Depth.Config} {measures : Depth.Structural.Plan}
+    {bytecode : Execution.Bytecode F}
+    {groups : List (String × List String)}
+    {replays : Option (List (Except String (Replay F)))}
+    {trace : ByteArray}
+    (h : exportTraceSection encoding modulus encode program artifact physical original cfg measures
+      bytecode groups replays = .ok trace) :
+    ∃ plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2,
+      Grouping.checkPlanCertificate (Depth.system cfg physical.system) plan.singles plan.groups = true ∧
+      exportSafetyOk modulus program physical cfg measures (buildCallableLookup bytecode).1
+        (Depth.system cfg physical.system).chips plan = true := by
+  unfold exportTraceSection at h
+  obtain ⟨_, _, h⟩ := except_bind_ok.mp h
+  dsimp only at h
+  obtain ⟨_, _, h⟩ := except_bind_ok.mp h
+  obtain ⟨plan, _, h⟩ := except_bind_ok.mp h
+  split at h
+  case isFalse =>
+    obtain ⟨_, h, _⟩ := except_bind_ok.mp h
+    cases h
+  rename_i hcert
+  obtain ⟨_, _, h⟩ := except_bind_ok.mp h
+  split at h
+  case isFalse =>
+    obtain ⟨_, h, _⟩ := except_bind_ok.mp h
+    cases h
+  rename_i hsafety
+  exact ⟨plan, hcert, hsafety⟩
+
+/-- **Pure Exporter Safety Theorem (`S7-07`, `S7-09`):** whenever
+`exportPreparedPlanWithEncoding` succeeds with `.ok (exp, trace)`, the exported bytecode,
+depth configuration, measures, and grouping plan satisfy `Grouping.checkPlanCertificate`,
+`exportSafetyOk`, `Physical.Prepared.checkDepthPlan`, callable and circuit/group name
+distinctness, `allMemWidthsBelowModulus modulus`, and `Tiling.Bridge.checkChipEnables`. -/
+theorem exportPreparedPlanWithEncoding_safety [Field F] [DecidableEq F]
+    {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    {program : Program F} {artifact : Optimized.Artifact F}
+    {physical : Physical.Prepared artifact}
+    {exported exp : Execution.Export F}
+    {groups : List (String × List String)}
+    {replays : Option (List (Except String (Replay F)))}
+    {trace : ByteArray}
+    (h : exportPreparedPlanWithEncoding encoding modulus encode program artifact physical exported
+      groups replays = .ok (exp, trace)) :
+    ∃ (cfg : Depth.Config) (measures : Depth.Structural.Plan) (bytecode : Execution.Bytecode F)
+      (plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2),
+      exp = { exported with bytecode } ∧
+      exportBytecode modulus program artifact physical exported replays = .ok (cfg, measures, bytecode) ∧
+      Grouping.checkPlanCertificate (Depth.system cfg physical.system) plan.singles plan.groups = true ∧
+      exportSafetyOk modulus program physical cfg measures (buildCallableLookup bytecode).1
+        (Depth.system cfg physical.system).chips plan = true ∧
+      physical.checkDepthPlan program cfg measures plan = true ∧
+      allDistinctNames (buildCallableLookup bytecode).1 = true ∧
+      allDistinctNames ((Depth.system cfg physical.system).chips.map (·.name) ++
+        plan.groups.map (·.checked.layout.name)) = true ∧
+      allMemWidthsBelowModulus modulus (Depth.system cfg physical.system).chips = true ∧
+      (∀ c ∈ (Depth.system cfg physical.system).chips, ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ (Depth.system cfg physical.system).chips, Tiling.Bridge.checkChipEnables c = true) := by
+  unfold exportPreparedPlanWithEncoding at h
+  obtain ⟨⟨cfg, measures, bytecode⟩, hb, h⟩ := except_bind_ok.mp h
+  obtain ⟨tr, ht, h⟩ := except_bind_ok.mp h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (except_pure_ok.mp h)
+  obtain ⟨plan, hcert, hsafety⟩ := exportTraceSection_safety ht
+  obtain ⟨hdp, hdc, hdg, hmem, hmemLt, hen⟩ := exportSafetyOk_sound hsafety
+  exact ⟨cfg, measures, bytecode, plan, rfl, hb, hcert, hsafety, hdp, hdc, hdg, hmem, hmemLt, hen⟩
+
+/-- Specialized exporter safety corollary over a certified `GenericArtifact`: whenever
+`exportPreparedPlanWithEncoding` succeeds on `compiled.inlined.program`, it delivers
+`Physical.Prepared.DepthCertified compiled physical cfg`, `cfg.bits ≤ 24`,
+`plan.WellFormedActivation`, `allDistinctNames`, `allMemWidthsBelowModulus modulus`,
+and `Tiling.Bridge.checkChipEnables` in Lean. -/
+theorem exportPreparedPlanWithEncoding_depthCertified [Field F] [DecidableEq F]
+    {source : Generic.Source F} {entries : List String}
+    {specialized : Generic.Specialized source entries}
+    (compiled : GenericArtifact specialized)
+    (physical : Physical.Prepared compiled.artifact)
+    {encoding : FieldEncoding} {modulus : Nat} {encode : F → Nat}
+    {exported exp : Execution.Export F}
+    {groups : List (String × List String)}
+    {replays : Option (List (Except String (Replay F)))}
+    {trace : ByteArray}
+    (h : exportPreparedPlanWithEncoding encoding modulus encode compiled.inlined.program
+      compiled.artifact physical exported groups replays = .ok (exp, trace)) :
+    ∃ (cfg : Depth.Config) (measures : Depth.Structural.Plan) (bytecode : Execution.Bytecode F)
+      (plan : Grouping.Plan (Depth.system cfg physical.system) (buildCallableLookup bytecode).2.2),
+      exp = { exported with bytecode } ∧
+      Physical.Prepared.DepthCertified compiled physical cfg ∧
+      cfg.bits ≤ 24 ∧
+      plan.WellFormedActivation ∧
+      allDistinctNames (buildCallableLookup bytecode).1 = true ∧
+      allDistinctNames ((Depth.system cfg physical.system).chips.map (·.name) ++
+        plan.groups.map (·.checked.layout.name)) = true ∧
+      allMemWidthsBelowModulus modulus (Depth.system cfg physical.system).chips = true ∧
+      (∀ c ∈ (Depth.system cfg physical.system).chips, ∀ m ∈ c.memory, m.value.words.length < modulus) ∧
+      (∀ c ∈ (Depth.system cfg physical.system).chips, Tiling.Bridge.checkChipEnables c = true) := by
+  obtain ⟨cfg, measures, bytecode, plan, hexp, _, _, _, hdp, hdc, hdg, hmem, hmemLt, hen⟩ :=
+    exportPreparedPlanWithEncoding_safety h
+  obtain ⟨hcert, hbits, hact⟩ := physical.checkDepthPlan_sound hdp
+  exact ⟨cfg, measures, bytecode, plan, hexp, hcert, hbits, hact, hdc, hdg, hmem, hmemLt, hen⟩
+
+end ExportSafetyTheorems
+
 section SelfTests
 
 #guard allDistinctNames ["f", "g", "map0"] == true
 #guard allDistinctNames ["f", "g", "f"] == false
 #guard allDistinctNames ["chipA", "chipB", "chipA"] == false
+#guard allMemWidthsBelowModulus (F := Nat) 4
+  [{ name := "ok", inputs := [], output := ⟨.field, []⟩, numVars := 2,
+     constraints := [], sends := [],
+     memory := [⟨.const 0, ⟨.tuple [.field, .field], [.var 0, .var 1]⟩, .const 1⟩] }] == true
+#guard allMemWidthsBelowModulus (F := Nat) 2
+  [{ name := "tooWide", inputs := [], output := ⟨.field, []⟩, numVars := 2,
+     constraints := [], sends := [],
+     memory := [⟨.const 0, ⟨.tuple [.field, .field], [.var 0, .var 1]⟩, .const 1⟩] }] == false
 #guard planVersion == 3
 #guard planVersionVectorized == 4
 #guard Artifact.vectorizationMagic.size == 8
@@ -1720,6 +1915,22 @@ section SelfTests
 #guard (match encodeVectorizationEntries [("chipA", 4)] with
   | .ok bs => (match decodeVectorization (bs.push 0) with | .error _ => true | .ok _ => false)
   | .error _ => false) == true
+
+/-- info: 'Aiur.Trace.exportSafetyOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms exportSafetyOk_sound
+
+/-- info: 'Aiur.Trace.exportTraceSection_safety' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms exportTraceSection_safety
+
+/-- info: 'Aiur.Trace.exportPreparedPlanWithEncoding_safety' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms exportPreparedPlanWithEncoding_safety
+
+/-- info: 'Aiur.Trace.exportPreparedPlanWithEncoding_depthCertified' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms exportPreparedPlanWithEncoding_depthCertified
 
 end SelfTests
 

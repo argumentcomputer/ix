@@ -53,6 +53,7 @@ import IxCCAiur.Sq5Forward
 import IxCCAiur.GeneralDriverSound
 import IxCCAiur.IxVM.CompiledDriverBridge
 import IxCCAiur.Sq6Bridge
+import IxCCAiur.Sq7Bridge
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
 
@@ -5072,5 +5073,52 @@ info: 'IxCC.AiurBackend.CompiledCert.AliasedTypedCert.artifactBytes_eq_package' 
 info: 'IxCC.AiurBackend.CompiledCert.TypedCert.checkProgramBytes_of_program' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms CompiledCert.TypedCert.checkProgramBytes_of_program
+
+/-! ## 22. Square 7 Bridge: Squares 1 → 7 Forward Completeness & Multi-STARK Stage-2 Soundness (`S7-03`, `S7-05`, `S7-06`, `S7-11`) -/
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.modulesArtifact_depth_grouped_checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.modulesArtifact_depth_grouped_checkMemo_complete_exact
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_checkMemo_VSet
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_multistark' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_multistark
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_multistark_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ix_to_aiur_forward_sq1_to_sq7_multistark_VSet
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.ixvmC_sound_of_stage2_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.ixvmC_sound_of_stage2_segmented_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.compiledCert_accepted_of_stage2_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.compiledCert_accepted_of_stage2_segmented_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.Sq7Bridge.typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq7Bridge.typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks
 
 end IxCC.AiurBackend.Audit

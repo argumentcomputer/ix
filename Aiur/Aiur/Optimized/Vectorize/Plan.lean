@@ -2333,3 +2333,255 @@ end PlanSmokeTests
 #print axioms VectorizedPlan.checkValid_rejects_gt_max
 
 end Aiur.Optimized.Vectorize
+
+/-! ## 4. K-Lane Upper Cap & Call-Depth-Bounded Vectorized Soundness (`S7-06`) -/
+
+namespace Aiur.Optimized.Vectorize
+
+open Aiur Aiur.Circuit Aiur.Optimized
+
+/-- Maximum horizontal vectorization lane factor supported by the certified exporter and prover. -/
+def maxVectorizedLanes : Nat := 16
+
+/-- Fail-closed structural certificate for a `VectorizedPlan` enforcing both
+`VectorizedPlan.checkValid` and the per-chip lane upper cap `e.lanes ≤ maxVectorizedLanes`. -/
+def VectorizedPlan.checkValidLanesCapped {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    (vplan : VectorizedPlan source id) : Bool :=
+  vplan.checkValid && vplan.entries.all (fun e => decide (e.lanes ≤ maxVectorizedLanes))
+
+/-- Soundness of `VectorizedPlan.checkValidLanesCapped`: implies `vplan.checkValid = true`
+and `e.lanes ≤ maxVectorizedLanes` for every vectorized entry `e`. -/
+theorem VectorizedPlan.checkValidLanesCapped_sound {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    {vplan : VectorizedPlan source id}
+    (h : vplan.checkValidLanesCapped = true) :
+    vplan.checkValid = true ∧ ∀ e ∈ vplan.entries, e.lanes ≤ maxVectorizedLanes := by
+  simp only [VectorizedPlan.checkValidLanesCapped, Bool.and_eq_true, List.all_eq_true,
+    decide_eq_true_eq] at h
+  exact h
+
+/-- Under `VectorizedPlan.checkValidLanesCapped`, every physical row has logical weight at most
+`maxVectorizedLanes`, so `vplan.weightedRowCount rows ≤ rows.length * maxVectorizedLanes`. -/
+theorem VectorizedPlan.weightedRowCount_le_of_lanesCapped {F : Type} [Field F] [DecidableEq F]
+    {source : Circuit.System F} {id : String → Except String Nat}
+    {vplan : VectorizedPlan source id}
+    (hcap : vplan.checkValidLanesCapped = true)
+    (rows : List (VecPlanRow F)) :
+    vplan.weightedRowCount rows ≤ rows.length * maxVectorizedLanes := by
+  have hlanes := (VectorizedPlan.checkValidLanesCapped_sound hcap).2
+  induction rows with
+  | nil => simp [VectorizedPlan.weightedRowCount]
+  | cons r rest ih =>
+      simp only [VectorizedPlan.weightedRowCount, List.map_cons, List.sum_cons,
+        List.length_cons, Nat.succ_mul] at ih ⊢
+      have hr : vplan.laneWeight r ≤ maxVectorizedLanes := by
+        cases r with
+        | scalar _ => simp [VectorizedPlan.laneWeight, maxVectorizedLanes]
+        | vectorized row _ =>
+            simp only [VectorizedPlan.laneWeight, VectorizedPlan.lanesOf]
+            cases hfind : vplan.entries.find? (·.orig.name == row.chip) with
+            | none => simp [maxVectorizedLanes]
+            | some e => exact hlanes e (List.mem_of_find?_eq_some hfind)
+      omega
+
+/-- **Field-Generic Call-Depth-Bounded Vectorized Soundness (with exempt SCCs):**
+bounded counterpart of `Modules.Prepared.depth_grouped_activated_heap_sound_bounded` for a
+certified `VectorizedPlan`, returning `Generic.OpenSource.EvalFnBounded` with explicit call-depth
+bound derived from `vplan.weightedRowCount rows`. -/
+theorem depth_vectorized_grouped_activated_heap_sound_bounded
+    {F : Type} [Field F] [DecidableEq F]
+    {program : Modules.Program F}
+    (prepared : Modules.Prepared program) (compiled : ModulesArtifact prepared)
+    (physical : Physical.Prepared compiled.circuit.artifact)
+    {cfg : Depth.Config} (certified : Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    {id : String → Except String Nat}
+    (vplan : VectorizedPlan (Depth.system cfg physical.system) id)
+    (hvalid : vplan.checkValid = true)
+    (activated : vplan.base.WellFormedActivation)
+    {external : String} {entry : Modules.Selection program prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {rom : WidthROM F} (valid : rom.Valid)
+    {args : List (SourceValue F)} {result : Value F}
+    {wires : List (WireValue F)} {output : WireValue F}
+    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Message F}
+    (rooted : Depth.erase cfg root =
+      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (VecPlanRow F)} {N : Nat}
+    (bound : vplan.weightedRowCount rows ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ 24 → (n : F) ≠ 0)
+    (checked : vplan.checkMemo (Erasure.rawROM rom) root rows = .ok ())
+    (arguments : DecodesValues compiled.specialized.program.enums wires (entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result) :
+    ∃ value heap,
+      Generic.OpenSource.EvalFnBounded prepared.environment.source.world
+        ((vplan.weightedRowCount rows * compiled.circuit.inlined.program.functions.length) *
+            (compiled.circuit.inlined.maxExpandDepth + 1) +
+          compiled.circuit.inlined.maxExpandDepth)
+        entry.resolved.name args [] value heap ∧
+      Represents ((Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result := by
+  have hlen : (vplan.liftWeightedRows rows).length ≤ vplan.weightedRowCount rows :=
+    vplan.liftWeightedRows_length_le rows
+  obtain ⟨value, heap, ⟨entry', hfind', heval⟩, hrep⟩ :=
+    prepared.depth_grouped_activated_heap_sound_bounded compiled physical certified bits
+      vplan.base activated selected valid signed rooted outside
+      (hlen.trans bound) characteristic
+      (vplan.checkMemo_sound hvalid checked)
+      arguments decoded
+  have hentryEq : entry' = entry := Option.some.inj (hfind'.symm.trans selected)
+  subst hentryEq
+  have hdepthLe :
+      ((vplan.liftWeightedRows rows).length * compiled.circuit.inlined.program.functions.length) *
+          (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth ≤
+      (vplan.weightedRowCount rows * compiled.circuit.inlined.program.functions.length) *
+          (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth :=
+    Nat.add_le_add_right
+      (Nat.mul_le_mul_right _ (Nat.mul_le_mul_right _ hlen)) _
+  exact ⟨value, heap, heval.mono hdepthLe, hrep⟩
+
+/-- **Headline Call-Depth-Bounded End-to-End Depth + Grouped + Activated + Vectorized Goldilocks
+Soundness:** bounded counterpart of `depth_vectorized_grouped_activated_heap_sound_goldilocks`
+composing `prepared.depth_grouped_activated_heap_sound_bounded_goldilocks`,
+`vplan.liftWeightedRows_length_le`, and `vplan.checkMemo_sound`, returning
+`Generic.OpenSource.EvalFnBounded` with explicit call-depth bound derived from
+`vplan.weightedRowCount rows`. -/
+theorem depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks
+    {program : Modules.Program Library.U32.Goldilocks.F}
+    (prepared : Modules.Prepared program) (compiled : ModulesArtifact prepared)
+    (physical : Physical.Prepared compiled.circuit.artifact)
+    {cfg : Depth.Config} (certified : Physical.Prepared.DepthCertified compiled.circuit physical cfg)
+    (bits : cfg.bits ≤ 24)
+    {id : String → Except String Nat}
+    (vplan : VectorizedPlan (Depth.system cfg physical.system) id)
+    (hvalid : vplan.checkValid = true)
+    (activated : vplan.base.WellFormedActivation)
+    {external : String} {entry : Modules.Selection program prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {rom : WidthROM Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Library.U32.Goldilocks.F)}
+    {result : Value Library.U32.Goldilocks.F}
+    {wires : List (WireValue Library.U32.Goldilocks.F)}
+    {output : WireValue Library.U32.Goldilocks.F}
+    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Message Library.U32.Goldilocks.F}
+    (rooted : Depth.erase cfg root =
+      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (VecPlanRow Library.U32.Goldilocks.F)}
+    (bound : vplan.weightedRowCount rows ≤ 2 ^ 39)
+    (checked : vplan.checkMemo (Erasure.rawROM rom) root rows = .ok ())
+    (arguments : DecodesValues compiled.specialized.program.enums wires (entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result) :
+    ∃ value heap,
+      Generic.OpenSource.EvalFnBounded prepared.environment.source.world
+        ((vplan.weightedRowCount rows * compiled.circuit.inlined.program.functions.length) *
+            (compiled.circuit.inlined.maxExpandDepth + 1) +
+          compiled.circuit.inlined.maxExpandDepth)
+        entry.resolved.name args [] value heap ∧
+      Represents ((Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result := by
+  have hlen : (vplan.liftWeightedRows rows).length ≤ vplan.weightedRowCount rows :=
+    vplan.liftWeightedRows_length_le rows
+  obtain ⟨value, heap, ⟨entry', hfind', heval⟩, hrep⟩ :=
+    prepared.depth_grouped_activated_heap_sound_bounded_goldilocks compiled physical certified bits
+      vplan.base activated selected valid signed rooted outside
+      (hlen.trans bound)
+      (vplan.checkMemo_sound hvalid checked)
+      arguments decoded
+  have hentryEq : entry' = entry := Option.some.inj (hfind'.symm.trans selected)
+  subst hentryEq
+  have hdepthLe :
+      ((vplan.liftWeightedRows rows).length * compiled.circuit.inlined.program.functions.length) *
+          (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth ≤
+      (vplan.weightedRowCount rows * compiled.circuit.inlined.program.functions.length) *
+          (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth :=
+    Nat.add_le_add_right
+      (Nat.mul_le_mul_right _ (Nat.mul_le_mul_right _ hlen)) _
+  exact ⟨value, heap, heval.mono hdepthLe, hrep⟩
+
+/-- **Field-Generic Call-Depth-Bounded Vectorized Soundness (no exempt SCCs, `Depth.Certified`):**
+any trace accepted by a certified `VectorizedPlan` over a `Depth.Certified` grouped plan for any
+field `F` yields `Generic.OpenSource.EvalFnBounded` with explicit call-depth bound
+`vplan.weightedRowCount rows * (compiled.circuit.inlined.maxExpandDepth + 1) + compiled.circuit.inlined.maxExpandDepth`. -/
+theorem depth_vectorized_grouped_activated_heap_sound_certified_bounded
+    {F : Type} [Field F] [DecidableEq F]
+    {program : Modules.Program F}
+    (prepared : Modules.Prepared program) (compiled : ModulesArtifact prepared)
+    (physical : Physical.Prepared compiled.circuit.artifact)
+    {cfg : Depth.Config} (certified : Depth.Certified cfg physical.system)
+    {id : String → Except String Nat}
+    (vplan : VectorizedPlan (Depth.system cfg physical.system) id)
+    (hvalid : vplan.checkValid = true)
+    (activated : vplan.base.WellFormedActivation)
+    {external : String} {entry : Modules.Selection program prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {rom : WidthROM F} (valid : rom.Valid)
+    {args : List (SourceValue F)} {result : Value F}
+    {wires : List (WireValue F)} {output : WireValue F}
+    (signed : Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Message F}
+    (rooted : Depth.erase cfg root =
+      Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ cfg.names)
+    {rows : List (VecPlanRow F)} {N : Nat}
+    (bound : vplan.weightedRowCount rows ≤ N)
+    (characteristic : ∀ n : Nat, 0 < n → n ≤ N * 2 ^ cfg.bits → (n : F) ≠ 0)
+    (checked : vplan.checkMemo (Erasure.rawROM rom) root rows = .ok ())
+    (arguments : DecodesValues compiled.specialized.program.enums wires (entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result) :
+    ∃ value heap,
+      Generic.OpenSource.EvalFnBounded prepared.environment.source.world
+        (vplan.weightedRowCount rows * (compiled.circuit.inlined.maxExpandDepth + 1) +
+          compiled.circuit.inlined.maxExpandDepth)
+        entry.resolved.name args [] value heap ∧
+      Represents ((Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result := by
+  have hlen : (vplan.liftWeightedRows rows).length ≤ vplan.weightedRowCount rows :=
+    vplan.liftWeightedRows_length_le rows
+  obtain ⟨value, heap, ⟨entry', hfind', heval⟩, hrep⟩ :=
+    prepared.depth_grouped_activated_heap_sound_certified_bounded compiled physical certified
+      vplan.base activated selected valid signed rooted outside
+      (hlen.trans bound) characteristic
+      (vplan.checkMemo_sound hvalid checked)
+      arguments decoded
+  have hentryEq : entry' = entry := Option.some.inj (hfind'.symm.trans selected)
+  subst hentryEq
+  have hdepthLe :
+      (vplan.liftWeightedRows rows).length * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth ≤
+      vplan.weightedRowCount rows * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth :=
+    Nat.add_le_add_right (Nat.mul_le_mul_right _ hlen) _
+  exact ⟨value, heap, heval.mono hdepthLe, hrep⟩
+
+#guard maxVectorizedLanes == 16
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms VectorizedPlan.checkValidLanesCapped_sound
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.weightedRowCount_le_of_lanesCapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms VectorizedPlan.weightedRowCount_le_of_lanesCapped
+
+/-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms depth_vectorized_grouped_activated_heap_sound_bounded
+
+/-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks
+
+/-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_certified_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms depth_vectorized_grouped_activated_heap_sound_certified_bounded
+
+end Aiur.Optimized.Vectorize
