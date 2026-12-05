@@ -4,10 +4,12 @@ import IxMP.Mpn.Proof.Cmp
 import IxMP.Nat.Proof.Add
 import IxMP.Nat.Proof.Sub
 import IxMP.Nat.Proof.Cmp
+import IxMP.Mpn.Proof.Mul
+import IxMP.Nat.Proof.Mul
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
-`addNIn`, `subN`, `subNIn`, `cmpN` and the one-limb carry and borrow lemmas) and for the explicit
-natural `IxMP.Natural` (`normalize`, `ofLimbs`, `add`, `sub`, `cmp`, `beq`, `blt`, `ble`). Every theorem
+`addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1` and the one-limb lemmas) and for the explicit
+natural `IxMP.Natural` (`normalize`, `ofLimbs`, `add`, `sub`, `mul`, `cmp`, `beq`, `blt`, `ble`). Every theorem
 depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no
 `Lean.ofReduceBool` / `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
@@ -79,3 +81,33 @@ depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, 
 
 /-- info: 'IxMP.Natural.ble_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.ble_eq
+
+/-- info: 'IxMP.Mpn.mul_limb' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.mul_limb
+
+/-- info: 'IxMP.Mpn.addMul_limb' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addMul_limb
+
+/-- info: 'IxMP.Mpn.subMul_limb' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subMul_limb
+
+/-- info: 'IxMP.Mpn.mul1_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.mul1_spec
+
+/-- info: 'IxMP.Mpn.addMul1_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addMul1_spec
+
+/-- info: 'IxMP.Mpn.subMul1_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subMul1_spec
+
+/-- info: 'IxMP.Natural.mulRows_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.mulRows_spec
+
+/-- info: 'IxMP.Natural.natOfLimbs_mulLimbs' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_mulLimbs
+
+/-- info: 'IxMP.Natural.toNat_mul' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_mul
+
+/-- info: 'IxMP.Natural.toNat_hMul' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_hMul
