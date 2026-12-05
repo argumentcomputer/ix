@@ -8,7 +8,7 @@ IxMP's integers `IxMP.Integer` (sign and magnitude over `IxMP.Natural`): `add`, 
 `IxMP.Int.Proof.Ops` against Lean's `Int` and fenced in `IxCCTests.Fences.IxMPInt`. Harness interface,
 operand generator and checksum as in `ixmp-add`.
 
-`entry op na nb shape reps`; `op = 32 * s + base`. The magnitudes are `ixmp-add`'s operands `a`, `b`;
+`entry op na nb shape reps`; `op = 64 * s + base`. The magnitudes are `ixmp-add`'s operands `a`, `b`;
 their signs are given by `s`: `0` derives them from the shape (`a` negative when `ka + na` is odd, `b`
 when `kb + nb` is even, so the test matrix meets every sign pair), `1` to `4` fix them (`++`, `+-`, `-+`,
 `--`; for timing). Bases: 0 `add`, 1 `sub`, 2 `mul`, 3 `neg a`, 4 `natAbs a`, 5 `cmp` (0, 1, 2 for
@@ -16,13 +16,8 @@ lt, eq, gt), 6 `beq`, 7 `blt`, 8 `ble` (0, 1), 9 `ofNat v`, 10 `negSucc v` (`v` 
 shifted right by two: a small natural), 11 `toNatural a`, 12 `nonneg a`, 13 `Natural.add` and 14
 `Natural.mulFast` of the magnitudes (timing baselines), 15, 16, 17 `addGen`, `subGen`, `mulGen` (the
 general paths without the one-limb fast path), 18 `pow a k` (`k` the small natural of `b`, mod 5), 19–24
-`ediv`, `emod`, `tdiv`, `tmod`, `fdiv`, `fmod` of `a`, `b`, 25, 26 `bdiv`, `bmod` of `a` by `|b|`.
-An integer result prints the hash of its magnitude's limbs with the sign in the low bit.
-
-The divisions are the library's first-order `IxMP.Integer.ediv` … `bmod` (on `jcb/ixmp` since `c9dfc0a99b`). The
-same program with `bdiv` written as the generic `bdivWith Natural.div Natural.mod` is the probe
-`ixmp-rule-closure-int` (rule R11 in `notes/slice.md`: that form reaches the compiled program as closures and
-boxes every limb array). -/
+`ediv`, `emod`, `tdiv`, `tmod`, `fdiv`, `fmod` of `a`, `b`, 25, 26 `bdiv`, `bmod` of `a` by `|b|` (27–35: the rest of the table, in `ixmp-intx`).
+An integer result prints the hash of its magnitude's limbs with the sign in the low bit. -/
 namespace IxmpInt
 
 /-- `2^63` and the all-ones limb, built without a `Nat` literal at or above `2^63`. -/
@@ -121,6 +116,17 @@ def small (x : IxMP.Integer) : Nat :=
   let a := x.mag.limbs
   if h : 0 < a.size then (a[0] >>> 2).toNat else 0
 
+def charHashLoop : List Char → UInt64 → UInt64
+  | [], h => h
+  | c :: cs, h => charHashLoop cs ((h ^^^ c.val.toUInt64) * 1099511628211)
+
+/-- A 63-bit hash of a list of characters, its length included (as `ixmp-ndiv`'s). -/
+def charHash (cs : List Char) : Nat :=
+  (charHashLoop cs (1469598103934665603 ^^^ cs.length.toUInt64) >>> 1).toNat
+
+/-- The number of characters plus the code of the last one (the timing observation). -/
+def charLow (cs : List Char) : Nat := cs.length + (cs.getLastD '0').toNat
+
 /-- The observation of an integer result (`obs`: the hash, else the timing observation). -/
 def obsI (obs : Bool) (r : IxMP.Integer) : Nat :=
   if obs then checksumInt r.mag.limbs r.isNeg else low16Int r.mag.limbs r.isNeg
@@ -175,8 +181,8 @@ end IxmpInt
 def entry (op na nb shape reps : Nat) : Nat :=
   let seed := shape / 64
   let kind := shape % 64
-  let s := op / 32
-  let base := op % 32
+  let s := op / 64
+  let base := op % 64
   let sa := IxmpInt.signA s (kind / 8) na
   let sb := IxmpInt.signB s (kind % 8) nb
   let x := IxmpInt.int (IxmpInt.mk (kind / 8) na (IxmpInt.stateOf seed 0)) sa

@@ -2,6 +2,7 @@ import IxMP.Spec.Int
 import IxMP.Int.Proof.Ops
 import IxMP.Int.Proof.Pow
 import IxMP.Int.Proof.Div
+import IxMP.Int.Proof.More
 
 /-! Exact axiom fences for IxMP's integers (lane A): the `Int` operation table and its edge cases
 (`IxMP.Spec.IntOp`: Lean's `Int` functions, the four division conventions), and `IxMP.Integer`
@@ -12,7 +13,9 @@ import IxMP.Int.Proof.Div
 `nonneg_eq`, `toInt_pow`), and the four division conventions over any natural division with Lean's
 meaning (`NatDivModOk`: `toInt_edivWith`, `toInt_emodWith`, `toInt_tdivWith`, `toInt_tmodWith`,
 `toInt_fdivWith`, `toInt_fmodWith`, `toInt_bdivWith`, `toInt_bmodWith`) and on lane M's `Natural.div`/`mod`
-(`toInt_ediv` … `toInt_bmod`, `toInt_hDiv`, `toInt_hMod`). Every theorem depends on a
+(`toInt_ediv` … `toInt_bmod`, `toInt_hDiv`, `toInt_hMod`), and the rest of the table (`toInt_sign`, `toInt_not`,
+`toInt_shiftRight`, `toInt_shiftLeft`, `toNat_gcd`, `toNat_lcm`, `toNat?_eq`, `toDecimal_eq_repr`,
+`toInt_divExact`). Every theorem depends on a
 subset of `[propext, Classical.choice, Quot.sound]`: no
 `sorryAx`, no `Lean.ofReduceBool` / `Lean.trustCompiler`, no custom axiom. Expected messages are
 verbatim. -/
@@ -329,7 +332,7 @@ verbatim. -/
 /-- info: 'IxMP.Integer.toInt_hMod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.toInt_hMod
 
-/-- info: 'IxMP.Integer.ediv_eq_with' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Integer.ediv_eq_with' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.ediv_eq_with
 
 /-- info: 'IxMP.Integer.emod_eq_with' depends on axioms: [propext, Quot.sound] -/
@@ -341,7 +344,7 @@ verbatim. -/
 /-- info: 'IxMP.Integer.tmod_eq_with' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.tmod_eq_with
 
-/-- info: 'IxMP.Integer.fdiv_eq_with' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Integer.fdiv_eq_with' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.fdiv_eq_with
 
 /-- info: 'IxMP.Integer.fmod_eq_with' depends on axioms: [propext, Quot.sound] -/
@@ -350,5 +353,92 @@ verbatim. -/
 /-- info: 'IxMP.Integer.bmod_eq_with' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.bmod_eq_with
 
-/-- info: 'IxMP.Integer.bdiv_eq_with' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxMP.Integer.bdiv_eq_with' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.bdiv_eq_with
+
+/-- info: 'IxMP.Spec.IntOp.not_ofNat' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.not_ofNat
+
+/-- info: 'IxMP.Spec.IntOp.not_negSucc' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.not_negSucc
+
+/-- info: 'IxMP.Spec.IntOp.shiftRight_ofNat' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.shiftRight_ofNat
+
+/-- info: 'IxMP.Spec.IntOp.shiftRight_negSucc' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.shiftRight_negSucc
+
+/-- info: 'IxMP.Spec.IntOp.shiftLeft_ofNat' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.shiftLeft_ofNat
+
+/-- info: 'IxMP.Spec.IntOp.shiftLeft_negSucc' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.shiftLeft_negSucc
+
+/-- info: 'IxMP.Spec.IntOp.gcd_def' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.gcd_def
+
+/-- info: 'IxMP.Spec.IntOp.lcm_def' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.lcm_def
+
+/-- info: 'IxMP.Spec.IntOp.sign_zero' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.sign_zero
+
+/-- info: 'IxMP.Spec.IntOp.sign_negSucc' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.sign_negSucc
+
+/-- info: 'IxMP.Spec.IntOp.sign_succ' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.sign_succ
+
+/-- info: 'IxMP.Spec.IntOp.toNat?_negSucc' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.toNat?_negSucc
+
+/-- info: 'IxMP.Spec.IntOp.toNat?_ofNat' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.toNat?_ofNat
+
+/-- info: 'IxMP.Spec.IntOp.repr_ofNat' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.repr_ofNat
+
+/-- info: 'IxMP.Spec.IntOp.repr_negSucc' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxMP.Spec.IntOp.repr_negSucc
+
+/-- info: 'IxMP.Integer.exists_succ_of_pos' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.exists_succ_of_pos
+
+/-- info: 'IxMP.Integer.neg_natCast_succ' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Integer.neg_natCast_succ
+
+/-- info: 'IxMP.Integer.toInt_sign' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toInt_sign
+
+/-- info: 'IxMP.Integer.toInt_not' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toInt_not
+
+/-- info: 'IxMP.Integer.toInt_shiftRight' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toInt_shiftRight
+
+/-- info: 'IxMP.Integer.toInt_shiftLeft' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toInt_shiftLeft
+
+/-- info: 'IxMP.Integer.toNat_gcd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toNat_gcd
+
+/-- info: 'IxMP.Integer.toNat_lcm' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toNat_lcm
+
+/-- info: 'IxMP.Integer.toNat?_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toNat?_eq
+
+/-- info: 'IxMP.Integer.toDecimalChars_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toDecimalChars_eq
+
+/-- info: 'IxMP.Integer.toDecimal_eq_repr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toDecimal_eq_repr
+
+/-- info: 'IxMP.Integer.toInt_divExact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.toInt_divExact
+
+/-- info: 'IxMP.Integer.beq_mulFast_div' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.beq_mulFast_div
+
+/-- info: 'IxMP.Integer.beq_mulFast_div_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.beq_mulFast_div_iff
