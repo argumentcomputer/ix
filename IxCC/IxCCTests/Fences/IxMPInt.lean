@@ -356,9 +356,6 @@ verbatim. -/
 /-- info: 'IxMP.Integer.bdiv_eq_with' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.bdiv_eq_with
 
-/-- info: Build completed successfully (73 jobs). -/
-#guard_msgs in #print axioms Build completed successfully (73 jobs).
-
 /-- info: 'IxMP.Spec.IntOp.not_ofNat' does not depend on any axioms -/
 #guard_msgs in #print axioms IxMP.Spec.IntOp.not_ofNat
 
