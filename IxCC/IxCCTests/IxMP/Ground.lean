@@ -173,6 +173,52 @@ def propStructs (src : Src.Program) (env' : IxCC.Grounding.KEnv) (κFn : Src.CId
     | some (.induct _ _ _ _ _ [c₁]) => Sl.contains c₁
     | _ => false
 
+/-- A kernel term is first-order: applications of constants, variables and literals only. -/
+def firstOrderK : IxCC.Grounding.KExpr → Bool
+  | .app f a => firstOrderK f && firstOrderK a
+  | .const _ _ | .bvar _ | .lit _ | .sort _ => true
+  | _ => false
+
+/-- **Why `corrStrSB` refuses** (the first failing node, for the census): structural on the Src term,
+as `corrStrSB`; at a `let` whose copy is under a binder and fits neither the closure-capture nor the
+witness shape, the path's λ domains (closed constants or not) and whether the copy is first-order. -/
+def corrWhy (κ : Src.CId → IxCC.Grounding.KKey) (lps : List Nat) :
+    IxCC.Grounding.Sig → Src.Term → IxCC.Grounding.KExpr → Option String
+  | σ, .app f a _ _, .app f' a' =>
+    (corrWhy κ lps σ f f').orElse fun _ => corrWhy κ lps σ a a'
+  | σ, .lam _ d b, .lam d' b' _ =>
+    (corrWhy κ lps σ d d').orElse fun _ => corrWhy κ lps (IxCC.Grounding.liftσ σ) b b'
+  | σ, .pi _ d c, .forallE d' c' _ =>
+    (corrWhy κ lps σ d d').orElse fun _ => corrWhy κ lps (IxCC.Grounding.liftσ σ) c c'
+  | σ, .proj s i x, .proj k j x' =>
+    if k == κ s && i == j then corrWhy κ lps σ x x' else some "projection mismatch"
+  | σ, .letE _ _ _ _ v b, e =>
+    match IxCC.Grounding.zcopy b e with
+    | some v' =>
+      let body := fun (_ : Unit) => corrWhy κ lps (some v' :: σ) b e
+      if IxCC.Grounding.subAt0B v' e then (corrWhy κ lps σ v v').orElse body
+      else if IxCC.Grounding.cloShapeB b e v' then
+        (corrWhy κ lps (σ.map (·.map (Ix.Kernel.Expr.liftLooseBVars 1 0))) v
+          (v'.liftLooseBVars 1 0)).orElse body
+      else
+        match IxCC.Grounding.witSite? b e with
+        | some (Δ, cp) =>
+          (corrWhy κ lps (σ.map (·.map (Ix.Kernel.Expr.liftLooseBVars Δ.length 0))) v cp).orElse body
+        | none =>
+          let doms := match IxCC.Grounding.lamPath v' 0 e with
+            | some Δ => s!"{Δ.length} λ(s) on the path, closed-constant domains \
+                {Δ.map IxCC.Grounding.constDomB}"
+            | none => "no λ path (under a ∀ or deeper)"
+          some s!"deep let: copy under a binder, neither closure-capture nor witness shape; {doms}; \
+            copy first-order {firstOrderK v'}"
+    | none => corrWhy κ lps (none :: σ) b e
+  | σ, t, e =>
+    if IxCC.Grounding.corrStrSB κ lps σ t e then none
+    else some s!"node mismatch ({match t with
+      | .var _ => "var" | .sort _ => "sort" | .const .. => "const" | .app .. => "app"
+      | .lam .. => "lam" | .pi .. => "pi" | .letE .. => "let" | .proj .. => "proj"
+      | .natLit _ => "natLit" | .strLit _ => "strLit"} against the kernel term)"
+
 def Verdict.render (label : String) (v : Verdict) : List String :=
   let head := if v.accepted then
       s!"ground {label}: accepted by the grounded verifier (Tier1 ∧ Tier2, relative to the kernel's meaning)"
@@ -363,9 +409,39 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
       -- a δ-unfolded definition whose Src body does not correspond to its stored value
       let badValue := Sl.filter fun c => !IxCC.Grounding.valueCorrStrB src env' κFn lpsOf c
       notes := notes ++ [s!"ground: valueCorrStr refuses {(badValue.take 8).map (nameOf names src)}"]
+      notes := notes ++ (badValue.take 8).map fun c =>
+        let why := match src.decl? c, env'.find? (κFn c) with
+          | some (.defn .defn .safe _ _ v), some (.defnInfo _ val _) =>
+            (corrWhy κFn (lpsOf c) [] v val).getD "?"
+          | _, _ => "not a δ value"
+        s!"ground: valueCorrStr at {nameOf names src c}: {why}"
       -- the same for an `eqn` entry's body (a definition by well-founded recursion runs it)
       let badEqn := Sl.filter fun c => !IxCC.Grounding.eqnCorrStrB src env' κFn lpsOf c
       notes := notes ++ [s!"ground: eqnCorrStr refuses {(badEqn.take 8).map (nameOf names src)}"]
+      notes := notes ++ (badEqn.take 8).map fun c =>
+        let why := match src.table.resolveOf c with
+          | some (.eqn thm body) =>
+            match IxCC.Grounding.eqnData? env' (κFn c) (κFn thm) with
+            | some d => (corrWhy κFn (lpsOf c) [] body d.body).getD "?"
+            | none => "no equation data"
+          | _ => "not an eqn entry"
+        s!"ground: eqnCorrStr at {nameOf names src c}: {why}"
+      -- the recursors `recShape` refuses, with their class and the false sub-checks
+      let badRec := Sl.filter fun c => !IxCC.Grounding.recShapeB src env' κFn lpsOf Sl c
+      notes := notes ++ (badRec.take 8).map fun c =>
+        let parts : List (String × Bool) :=
+          [("stored", IxCC.Grounding.recStoredB src env' κFn lpsOf c),
+           ("tele", IxCC.Grounding.recTeleB env' (κFn c)),
+           ("prog", IxCC.Grounding.recProgB src κFn Sl c),
+           ("ctorsRaw", IxCC.Grounding.recCtorsRawB src env' κFn c),
+           ("fields", IxCC.Grounding.recFieldsB env' (κFn c)),
+           ("bodies", IxCC.Grounding.recBodiesB src env' κFn lpsOf c),
+           ("ordRules", IxCC.Grounding.recOrdRulesB env' (κFn c)),
+           ("bodiesSelf", IxCC.Grounding.recBodiesSelfB src env' κFn lpsOf c),
+           ("sites", IxCC.Grounding.recSitesB src env' κFn lpsOf c)]
+        s!"ground: recShape refuses {nameOf names src c} (class \
+          {repr (IxCC.Grounding.recClassB src env' κFn c)}; false sub-checks \
+          {(parts.filter (!·.2)).map (·.1)})"
       notes := notes ++ wordNotes
       notes := notes ++ arrayFamilyNotes claim r κ Sl Inst src srcChecked ann view0 target root res
       notes := notes ++ arrayNotes
