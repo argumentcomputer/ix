@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.SysDes.VkGraph
 import IxCCAiur.Compression.Refine.SysDes.VkSize
-import IxCCAiur.Compression.WireBridge.Transcript
+import IxCCAiur.Compression.Refine.SysDes.CircuitRecord
 
 /-! A successful deployed `circuit_onto` call prepends the canonical widths,
 counts, nodes, roots and lookup arguments for the circuit it actually read. -/
@@ -25,7 +25,7 @@ private theorem decoded_stage2_lt {s : ByteList} {c : SysCircuit} {lp : Nat}
       let slots := if g == 0 then 1 else g
       slots + slots + slots < 262144 := by
     have := SysDes.readU16LE_count_lt input
-    have := WireBridge.lookupGroupsCount_le (readU16LE input).val 0 k
+    have := SysDes.lookupGroupsCount_le (readU16LE input).val 0 k
     dsimp only
     split <;> omega
   unfold readSysCircuit at hr
@@ -67,6 +67,12 @@ theorem circuit_onto {s : ByteList} {c : SysCircuit} {lp : Nat} {lim : U64List}
     countLp countMd countSumObs countK count12 countS2 countL2 countPh countPw countMw _
   simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at shape
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := shape
+  have lookupLengthName : MultiStarkSource.Aggregate.Obs.Names.«Lists::length<SystemDeserialize::SysLookup>» =
+      (Instance.mk "Lists::length" [.named "SystemDeserialize::SysLookup" []]).symbol := by decide +kernel
+  have zeroLengthName : MultiStarkSource.Aggregate.Obs.Names.«Lists::length<Field>» =
+      (Instance.mk "Lists::length" [.field]).symbol := by decide +kernel
+  rw [lookupLengthName] at lenL
+  rw [zeroLengthName] at lenZ
   obtain ⟨rfl, el⟩ := StarkVerifier.listLength_obs (.named "SystemDeserialize::SysLookup" []) hlookups lenL
   rw [lookupListLength] at el
   subst el
