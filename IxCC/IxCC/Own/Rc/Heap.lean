@@ -9,21 +9,23 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 def body? : Cell → Option Body
   | .live _ _ b => some b
   | .dead => none
 
 /-- Equal live bodies, allowing counts to differ. This is insufficient for
 safe freeing; it is the observation invariant for count-only operations. -/
-def SameBodies (H H' : Heap) : Prop :=
+def SameBodies (H H' : Heap nc) : Prop :=
   H.size = H'.size ∧ ∀ l, (H.cell? l).bind body? = (H'.cell? l).bind body?
 
-def setCell (H : Heap) (l : Nat) (c : Cell) : Heap :=
+def setCell (H : Heap nc) (l : Nat) (c : Cell) : Heap nc :=
   { cells := H.cells.set! l c }
 
 /-- A checked count update. Dead/missing cells and zero dynamic counts reject.
 Immediates and static cells have no counted ownership and are unchanged. -/
-def changeCount (f : Nat → Option Nat) (H : Heap) : RVal → Option Heap
+def changeCount (f : Nat → Option Nat) (H : Heap nc) : RVal → Option Heap nc
   | .loc l => match H.cell? l with
     | some (.live rc .dyn b) => do
       if rc == 0 then none else do
@@ -33,42 +35,42 @@ def changeCount (f : Nat → Option Nat) (H : Heap) : RVal → Option Heap
     | _ => none
   | _ => some H
 
-def inc (H : Heap) (v : RVal) (n : Nat) : Option Heap :=
+def inc (H : Heap nc) (v : RVal) (n : Nat) : Option Heap nc :=
   changeCount (fun rc => some (rc + n)) H v
 
 /-- Count-only decrement. `none` at one reference requests final-release
 handling by the caller; this is not a full RC decrement implementation. -/
-def decShared (H : Heap) (v : RVal) : Option Heap :=
+def decShared (H : Heap nc) (v : RVal) : Option Heap nc :=
   changeCount (fun rc => if rc > 1 then some (rc - 1) else none) H v
 
-theorem inc_dyn {H : Heap} {l rc : Nat} {b : Body}
+theorem inc_dyn {H : Heap nc} {l rc : Nat} {b : Body}
     (hc : H.cell? l = some (.live rc .dyn b)) (hp : 0 < rc) (n : Nat) :
     inc H (.loc l) n = some (setCell H l (.live (rc + n) .dyn b)) := by
   have hrc : rc ≠ 0 := by omega
   have hn : rc + n ≠ 0 := by omega
   simp [inc, changeCount, hc, hrc, hn]
 
-theorem decShared_dyn {H : Heap} {l rc : Nat} {b : Body}
+theorem decShared_dyn {H : Heap nc} {l rc : Nat} {b : Body}
     (hc : H.cell? l = some (.live rc .dyn b)) (hp : 1 < rc) :
     decShared H (.loc l) = some (setCell H l (.live (rc - 1) .dyn b)) := by
   have hrc : rc ≠ 0 := by omega
   have hn : rc - 1 ≠ 0 := by omega
   simp [decShared, changeCount, hc, hrc, hn, hp]
 
-theorem SameBodies.refl (H : Heap) : SameBodies H H := ⟨rfl, fun _ => rfl⟩
+theorem SameBodies.refl (H : Heap nc) : SameBodies H H := ⟨rfl, fun _ => rfl⟩
 
-theorem setCell_size (H : Heap) (l : Nat) (c : Cell) :
+theorem setCell_size (H : Heap nc) (l : Nat) (c : Cell) :
     (setCell H l c).size = H.size := by
   simp [setCell, Heap.size]
 
-theorem setCell_cell (H : Heap) (l : Nat) (c : Cell) (hl : l < H.size) (k : Nat) :
+theorem setCell_cell (H : Heap nc) (l : Nat) (c : Cell) (hl : l < H.size) (k : Nat) :
     (setCell H l c).cell? k = if l = k then some c else H.cell? k := by
   simp only [setCell, Heap.cell?, Array.set!_eq_setIfInBounds,
     Array.getElem?_setIfInBounds]
   have hl' : l < H.cells.size := hl
   simp only [hl', if_true]
 
-theorem sameBodies_set {H : Heap} {l rc rc' : Nat} {m m' : OMode} {b : Body}
+theorem sameBodies_set {H : Heap nc} {l rc rc' : Nat} {m m' : OMode} {b : Body}
     (h : H.cell? l = some (.live rc m b)) :
     SameBodies H (setCell H l (.live rc' m' b)) := by
   have hl : l < H.size := by
@@ -83,18 +85,18 @@ theorem sameBodies_set {H : Heap} {l rc rc' : Nat} {m m' : OMode} {b : Body}
 /-- Dynamic reference mass at a location. Static and dead cells contribute
 zero. `Counts` is only the numeric component of the future ownership invariant;
 its reference function must be derived from roots and incoming live fields. -/
-def dynCount (H : Heap) (l : Nat) : Nat :=
+def dynCount (H : Heap nc) (l : Nat) : Nat :=
   match H.cell? l with
   | some (.live rc .dyn _) => rc
   | _ => 0
 
-def Counts (H : Heap) (refs : Nat → Nat) : Prop :=
+def Counts (H : Heap nc) (refs : Nat → Nat) : Prop :=
   ∀ l, dynCount H l = refs l
 
 def replaceCount (refs : Nat → Nat) (l rc : Nat) : Nat → Nat :=
   fun k => if l = k then rc else refs k
 
-theorem counts_set {H : Heap} {refs : Nat → Nat} (h : Counts H refs)
+theorem counts_set {H : Heap nc} {refs : Nat → Nat} (h : Counts H refs)
     {l : Nat} (hl : l < H.size) (rc : Nat) (b : Body) :
     Counts (setCell H l (.live rc .dyn b)) (replaceCount refs l rc) := by
   intro k
@@ -107,7 +109,7 @@ theorem counts_set {H : Heap} {refs : Nat → Nat} (h : Counts H refs)
 /-- Increment changes precisely the matching reference count, alongside the
 body invariant used for denotation. Clients must account for this extra mass
 by adding owned tokens, rather than treating the number as a new premise. -/
-theorem inc_counts {H : Heap} {refs : Nat → Nat} (h : Counts H refs)
+theorem inc_counts {H : Heap nc} {refs : Nat → Nat} (h : Counts H refs)
     {l rc : Nat} {b : Body} (hc : H.cell? l = some (.live rc .dyn b))
     (hp : 0 < rc) (n : Nat) :
     ∃ H', inc H (.loc l) n = some H' ∧
@@ -118,7 +120,7 @@ theorem inc_counts {H : Heap} {refs : Nat → Nat} (h : Counts H refs)
   rw [← he]
   exact counts_set h hl _ _
 
-theorem decShared_counts {H : Heap} {refs : Nat → Nat} (h : Counts H refs)
+theorem decShared_counts {H : Heap nc} {refs : Nat → Nat} (h : Counts H refs)
     {l rc : Nat} {b : Body} (hc : H.cell? l = some (.live rc .dyn b))
     (hp : 1 < rc) :
     ∃ H', decShared H (.loc l) = some H' ∧
@@ -129,7 +131,7 @@ theorem decShared_counts {H : Heap} {refs : Nat → Nat} (h : Counts H refs)
   rw [← he]
   exact counts_set h hl _ _
 
-theorem changeCount_sameBodies {f : Nat → Option Nat} {H H' : Heap} {v : RVal}
+theorem changeCount_sameBodies {f : Nat → Option Nat} {H H' : Heap nc} {v : RVal}
     (h : changeCount f H v = some H') : SameBodies H H' := by
   cases v with
   | loc l =>

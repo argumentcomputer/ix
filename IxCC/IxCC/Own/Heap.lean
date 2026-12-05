@@ -59,31 +59,43 @@ def AllocPol.mode : AllocPol → OMode
   | .rc => .dyn
   | .immortal => .static
 
-structure Heap where
+/-- **The abstract heap.** Its index `natCells` is the big-`Nat` mode. Under `false` (the default,
+and the mode of every route today) a natural is always a literal and no cell is read as one;
+under `true` a counted canonical natural's leaf cell (`natCell?`) denotes its literal (`toFir`),
+peels as it (`RVal.asCtor`) and is read as a natural (`RVal.natIn`). The index is a phantom: the
+cells are the same. It fixes, for a theorem over heaps, which reading the denotations use, and so
+ties that reading to the ownership checker's mode (`Own.Plain.checkOwned`'s `natCells`). Written
+bare, `Heap` is `Heap false`. -/
+structure Heap (natCells : Bool := false) where
   cells : Array Cell := #[]
   deriving DecidableEq, Repr, Inhabited
 
 namespace Heap
 
-def cell? (H : Heap) (ℓ : Nat) : Option Cell := H.cells[ℓ]?
+variable {nc : Bool}
+
+def cell? (H : Heap nc) (ℓ : Nat) : Option Cell := H.cells[ℓ]?
 
 /-- A fresh live cell with one reference, in the policy's mode. -/
-def alloc (pol : AllocPol) (H : Heap) (b : Body) : RVal × Heap :=
+def alloc (pol : AllocPol) (H : Heap nc) (b : Body) : RVal × Heap nc :=
   (.loc H.cells.size, { cells := H.cells.push (.live 1 pol.mode b) })
 
-def size (H : Heap) : Nat := H.cells.size
+def size (H : Heap nc) : Nat := H.cells.size
 
 end Heap
 
 /-! ## Naturals' leaf cells
 
-On the reference-counted route a natural at or above `natCellMin` that a `Nat` primitive computes
-is a counted leaf cell, so that it is counted (design `plans/ONE-PIPELINE.md`, section 4.1). The
-cell is `live rc .dyn (natBody n)`: one field, the number as a literal, under the reserved
-constructor info `natInfo`. Nothing else makes such a cell: a constructor allocation of a checked
-program has no scalar field (`Own.Plain.rhsIn`), a reuse takes a table constructor, an array cell
-is under `Fir.arrInfo k`, and the immortal route makes `static` cells only. A natural below
-`natCellMin`, and every literal of the code, is the immediate `.lit (.nat n)`. -/
+In the big-`Nat` mode (`Heap true`), on the reference-counted route, a natural at or above
+`natCellMin` that a `Nat` primitive computes is a counted leaf cell, so that it is counted (design
+`plans/ONE-PIPELINE.md`, section 4.1). The cell is `live rc .dyn (natBody n)`: one field, the
+number as a literal, under the reserved constructor info `natInfo`. Nothing else makes such a
+cell: a constructor allocation of a checked program has no scalar field (`Own.Plain.rhsIn`), a
+reuse takes a table constructor, an array cell is under `Fir.arrInfo k`, and the immortal route
+makes `static` cells only. A natural below `natCellMin`, and every literal of the code, is the
+immediate `.lit (.nat n)`; a cell under `natInfo` holding a natural below `natCellMin` is not a
+natural's cell (it is canonical or it is not one), so a natural below `natCellMin` is always a
+literal. In the default mode (`Heap false`) no cell is a natural's. -/
 
 /-- The least natural a `Nat` primitive places in a leaf cell (`Rt.natLimit`): below it a natural
 is the tagged immediate `2n + 1`. -/
@@ -98,13 +110,61 @@ def natInfo : Fir.CtorInfo := { key := .arr, tag := 1, nobj := 0, nscalar := 1, 
 def natBody (n : Nat) : Body := { ctor := natInfo, fields := [.lit (.nat n)] }
 
 /-- **The natural a live cell holds**, if it is a natural's leaf cell: a counted (`dyn`) cell whose
-body is `natBody n`. -/
+body is `natBody n` with `n` canonical (`natCellMin ≤ n`). -/
 def natCell? : OMode → Body → Option Nat
-  | .dyn, b =>
-    match b.fields with
-    | [.lit (.nat n)] => if b.ctor = natInfo then some n else none
-    | _ => none
-  | .static, _ => none
+  | .dyn, ⟨c, [.lit (.nat n)]⟩ => if c = natInfo ∧ natCellMin ≤ n then some n else none
+  | _, _ => none
+
+/-! ### Facts about `natCell?` -/
+
+@[simp] theorem natCell?_static (b : Body) : natCell? .static b = none := by
+  unfold natCell?; split <;> simp_all
+
+theorem natCell?_natBody {n : Nat} (h : natCellMin ≤ n) : natCell? .dyn (natBody n) = some n := by
+  simp [natCell?, natBody, h]
+
+/-- A cell under another constructor info is not a natural's. -/
+theorem natCell?_of_ne {m : OMode} {c : Fir.CtorInfo} (fs : List RVal) (h : c ≠ natInfo) :
+    natCell? m { ctor := c, fields := fs } = none := by
+  unfold natCell?
+  split <;> simp_all
+
+/-- A cell whose constructor is not `natInfo` is not a natural's. -/
+theorem natCell?_of_ctor_ne {m : OMode} {b : Body} (h : b.ctor ≠ natInfo) : natCell? m b = none := by
+  cases b with
+  | mk c fs => exact natCell?_of_ne fs h
+
+/-- A table constructor (`Fir.CtorInfo.ofKey`) has no scalar field. -/
+theorem ofKey_nscalar {ctors : List Lam.CtorInfo} {k : Key.CtorKey} {c : Fir.CtorInfo}
+    (h : Fir.CtorInfo.ofKey ctors k = some c) : c.nscalar = 0 := by
+  unfold Fir.CtorInfo.ofKey at h
+  cases hf : ctors.find? (·.key == k) with
+  | none => simp [hf] at h
+  | some r => simp only [hf, Option.map_some, Option.some.injEq] at h; subst h; rfl
+
+/-- A constructor with no scalar field (every table constructor, every array) is not `natInfo`. -/
+theorem ne_natInfo_of_nscalar {c : Fir.CtorInfo} (h : c.nscalar = 0) : c ≠ natInfo := by
+  intro he; subst he; simp [natInfo] at h
+
+/-- A cell under a constructor with no scalar field is not a natural's. -/
+theorem natCell?_of_nscalar {m : OMode} {c : Fir.CtorInfo} (fs : List RVal) (h : c.nscalar = 0) :
+    natCell? m { ctor := c, fields := fs } = none :=
+  natCell?_of_ne fs (ne_natInfo_of_nscalar h)
+
+/-- A cell under a table constructor is not a natural's. -/
+theorem natCell?_of_table {ctors : List Lam.CtorInfo} {m : OMode} {b : Body}
+    (h : Fir.CtorInfo.ofKey ctors b.ctor.key = some b.ctor) : natCell? m b = none :=
+  natCell?_of_ctor_ne (ne_natInfo_of_nscalar (ofKey_nscalar h))
+
+/-- A natural's leaf cell is counted, its body is `natBody n`, and `n` is canonical. -/
+theorem natCell?_eq_some {m : OMode} {b : Body} {n : Nat} (h : natCell? m b = some n) :
+    m = .dyn ∧ b = natBody n ∧ natCellMin ≤ n := by
+  unfold natCell? at h
+  split at h
+  · split at h
+    · next hc => cases h; obtain ⟨rfl, hn⟩ := hc; exact ⟨rfl, rfl, hn⟩
+    · cases h
+  · cases h
 
 /-- The constructor view of the natural `n`, as `case` and `proj` read it: `0` is the pinned
 `Nat.zero` with no field, `n + 1` the pinned `Nat.succ` with field `n`. -/
@@ -120,24 +180,30 @@ def isImm : RVal → Bool
   | _ => true
 
 /-- A value as a constructor: a live cell's body, a field-less constructor,
-or a `Nat` literal peeling with the pinned keys; a dead cell is stuck. -/
-def asCtor (K : Lam.Known) (H : Heap) : RVal → Option (Key.CtorKey × List RVal)
+or a `Nat` literal peeling with the pinned keys; a dead cell is stuck. In the big-`Nat` mode a
+natural's leaf cell peels as its literal does (`natPeel`). -/
+def asCtor {nc : Bool} (K : Lam.Known) (H : Heap nc) : RVal → Option (Key.CtorKey × List RVal)
   | .loc ℓ =>
-    match H.cell? ℓ with
-    | some (.live _ _ b) => some (b.ctor.key, b.fields)
-    | _ => none
+    match nc, H.cell? ℓ with
+    | false, some (.live _ _ b) => some (b.ctor.key, b.fields)
+    | true, some (.live _ m b) =>
+      match natCell? m b with
+      | some n => natPeel K n
+      | none => some (b.ctor.key, b.fields)
+    | _, _ => none
   | .ctor0 c => some (c.key, [])
   | .lit (.nat 0) => K.natZero.map (·, [])
   | .lit (.nat (n + 1)) => K.natSucc.map (·, [.lit (.nat n)])
   | _ => none
 
-/-- **A value as a natural**: a literal, or a live natural's leaf cell (`natCell?`). -/
-def natIn (H : Heap) : RVal → Option Nat
+/-- **A value as a natural**: a literal, or in the big-`Nat` mode a live natural's leaf cell
+(`natCell?`). -/
+def natIn {nc : Bool} (H : Heap nc) : RVal → Option Nat
   | .lit (.nat n) => some n
   | .loc ℓ =>
-    match H.cell? ℓ with
-    | some (.live _ m b) => natCell? m b
-    | _ => none
+    match nc, H.cell? ℓ with
+    | true, some (.live _ m b) => natCell? m b
+    | _, _ => none
   | _ => none
 
 def shape : RVal → String
@@ -154,18 +220,23 @@ end RVal
 mutual
 
 /-- The Fir value a heap value denotes (`fuel` bounds the depth; cells only
-point to older cells, so the heap size suffices). -/
-def toFir (H : Heap) : Nat → RVal → Option Fir.Val
+point to older cells, so the heap size suffices). In the big-`Nat` mode a natural's leaf cell
+denotes its literal. -/
+def toFir {nc : Bool} (H : Heap nc) : Nat → RVal → Option Fir.Val
   | _, .lit l => some (.lit l)
   | _, .ctor0 c => some (.ctor c [])
   | _, .erased => some .erased
   | 0, .loc _ => none
   | fuel + 1, .loc ℓ =>
-    match H.cell? ℓ with
-    | some (.live _ _ b) => (toFirList H fuel b.fields).map (.ctor b.ctor)
-    | _ => none
+    match nc, H.cell? ℓ with
+    | false, some (.live _ _ b) => (toFirList H fuel b.fields).map (.ctor b.ctor)
+    | true, some (.live _ m b) =>
+      match natCell? m b with
+      | some n => some (.lit (.nat n))
+      | none => (toFirList H fuel b.fields).map (.ctor b.ctor)
+    | _, _ => none
 
-def toFirList (H : Heap) (fuel : Nat) : List RVal → Option (List Fir.Val)
+def toFirList {nc : Bool} (H : Heap nc) (fuel : Nat) : List RVal → Option (List Fir.Val)
   | [] => some []
   | v :: vs =>
     match toFir H fuel v, toFirList H fuel vs with
@@ -175,10 +246,10 @@ def toFirList (H : Heap) (fuel : Nat) : List RVal → Option (List Fir.Val)
 end
 
 /-- The Fir value of a heap value. -/
-def Heap.value? (H : Heap) (v : RVal) : Option Fir.Val := toFir H (H.size + 1) v
+def Heap.value? {nc : Bool} (H : Heap nc) (v : RVal) : Option Fir.Val := toFir H (H.size + 1) v
 
 /-- First-order readback, through the Fir value. -/
-def Heap.readback (H : Heap) (v : RVal) : Option Obs := (H.value? v).bind Fir.readback
+def Heap.readback {nc : Bool} (H : Heap nc) (v : RVal) : Option Obs := (H.value? v).bind Fir.readback
 
 /-! ## The immortal invariant (`ImmortalHolds`) -/
 

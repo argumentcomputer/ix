@@ -4,6 +4,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 /-! ## Exact root and field accounting for final release
 
 The plain counted fragment has no references to static locations. Static and
@@ -24,9 +26,9 @@ def total (f : Cell → Nat) : List Cell → Nat
   | [] => 0
   | c :: cs => f c + total f cs
 
-def edgeCount (H : Heap) (l : Nat) : Nat := total (fieldRefs l) H.cells.toList
+def edgeCount (H : Heap nc) (l : Nat) : Nat := total (fieldRefs l) H.cells.toList
 
-def Balance (H : Heap) (external : Nat → Nat) (pending : List RVal) : Prop :=
+def Balance (H : Heap nc) (external : Nat → Nat) (pending : List RVal) : Prop :=
   ∀ l, dynCount H l = external l + refsIn l pending + edgeCount H l
 
 theorem refsIn_append (l : Nat) (xs ys : List RVal) :
@@ -51,7 +53,7 @@ theorem total_set {xs : List Cell} {i : Nat} {old : Cell} (f : Cell → Nat)
 
 /-- Removing a live parent transfers exactly its outgoing references out of
 the live heap graph. Natural subtraction is avoided so no underflow is hidden. -/
-theorem edgeCount_free {H : Heap} {l rc : Nat} {m : OMode} {b : Body}
+theorem edgeCount_free {H : Heap nc} {l rc : Nat} {m : OMode} {b : Body}
     (hc : H.cell? l = some (.live rc m b)) (k : Nat) :
     edgeCount (setCell H l .dead) k + refsIn k b.fields = edgeCount H k := by
   have he := total_set (fieldRefs k)
@@ -63,7 +65,7 @@ theorem edgeCount_free {H : Heap} {l rc : Nat} {m : OMode} {b : Body}
 /-- One final release: remove the consumed parent before queuing its fields.
 The exact count invariant ensures no other root or incoming edge still owns
 that parent; in particular, it rules out a self-edge without an extra premise. -/
-theorem balance_free {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem balance_free {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l : Nat} {b : Body} (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: pending)) :
     Balance (setCell H l .dead) external (b.fields ++ pending) := by
@@ -91,7 +93,7 @@ theorem balance_free {H : Heap} {external : Nat → Nat} {pending : List RVal}
 /-- A single iterative release step. The returned list is the remaining
 worklist, with a final parent's fields queued only after marking it dead.
 Invalid dynamic counts and dead/missing locations reject explicitly. -/
-def releaseOne (H : Heap) (v : RVal) (pending : List RVal) : Option (Heap × List RVal) :=
+def releaseOne (H : Heap nc) (v : RVal) (pending : List RVal) : Option (Heap nc × List RVal) :=
   match v with
   | .loc l => match H.cell? l with
     | some (.live 0 .dyn _) => none
@@ -101,14 +103,14 @@ def releaseOne (H : Heap) (v : RVal) (pending : List RVal) : Option (Heap × Lis
     | _ => none
   | _ => some (H, pending)
 
-theorem releaseOne_final {H : Heap} {l : Nat} {b : Body}
+theorem releaseOne_final {H : Heap nc} {l : Nat} {b : Body}
     (hc : H.cell? l = some (.live 1 .dyn b)) (pending : List RVal) :
     releaseOne H (.loc l) pending = some (setCell H l .dead, b.fields ++ pending) := by
   simp [releaseOne, hc]
 
 /-- Final release preserves actual root/worklist/heap-edge counts, for the
 same checked operation that will drive the complete release loop. -/
-theorem releaseOne_final_balance {H : Heap} {external : Nat → Nat}
+theorem releaseOne_final_balance {H : Heap nc} {external : Nat → Nat}
     {pending : List RVal} {l : Nat} {b : Body}
     (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: pending)) :
@@ -116,7 +118,7 @@ theorem releaseOne_final_balance {H : Heap} {external : Nat → Nat}
       Balance H' external pending' :=
   ⟨_, _, releaseOne_final hc pending, balance_free hc hb⟩
 
-theorem edgeCount_set_count {H : Heap} {l rc rc' : Nat} {m : OMode} {b : Body}
+theorem edgeCount_set_count {H : Heap nc} {l rc rc' : Nat} {m : OMode} {b : Body}
     (hc : H.cell? l = some (.live rc m b)) (k : Nat) :
     edgeCount (setCell H l (.live rc' m b)) k = edgeCount H k := by
   have he := total_set (fieldRefs k)
@@ -128,7 +130,7 @@ theorem edgeCount_set_count {H : Heap} {l rc rc' : Nat} {m : OMode} {b : Body}
       Array.toList_setIfInBounds, fieldRefs] using he
   omega
 
-theorem balance_shared {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem balance_shared {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l rc : Nat} {b : Body} (hc : H.cell? l = some (.live (rc + 2) .dyn b))
     (hb : Balance H external (.loc l :: pending)) :
     Balance (setCell H l (.live (rc + 1) .dyn b)) external pending := by
@@ -154,7 +156,7 @@ theorem balance_shared {H : Heap} {external : Nat → Nat} {pending : List RVal}
 /-- A balanced pending reference always has a legal release step. This also
 rules out pending references to missing, dead, zero-count or static locations
 in this plain counted fragment. -/
-theorem releaseOne_balance {H : Heap} {external : Nat → Nat} {v : RVal}
+theorem releaseOne_balance {H : Heap nc} {external : Nat → Nat} {v : RVal}
     {pending : List RVal} (hb : Balance H external (v :: pending)) :
     ∃ H' pending', releaseOne H v pending = some (H', pending') ∧
       Balance H' external pending' := by
@@ -194,9 +196,9 @@ def cellMass : Cell → Nat
   | .live rc .dyn _ => rc
   | _ => 0
 
-def mass (H : Heap) : Nat := total cellMass H.cells.toList
+def mass (H : Heap nc) : Nat := total cellMass H.cells.toList
 
-theorem mass_set {H : Heap} {l : Nat} {old : Cell}
+theorem mass_set {H : Heap nc} {l : Nat} {old : Cell}
     (hc : H.cell? l = some old) (c : Cell) :
     mass (setCell H l c) + cellMass old = mass H + cellMass c := by
   have he := total_set cellMass (xs := H.cells.toList) (i := l) (old := old)
@@ -204,13 +206,13 @@ theorem mass_set {H : Heap} {l : Nat} {old : Cell}
   simpa [mass, setCell, Array.set!_eq_setIfInBounds,
     Array.toList_setIfInBounds] using he
 
-theorem mass_free_lt {H : Heap} {l : Nat} {b : Body}
+theorem mass_free_lt {H : Heap nc} {l : Nat} {b : Body}
     (hc : H.cell? l = some (.live 1 .dyn b)) : mass (setCell H l .dead) < mass H := by
   have he := mass_set hc .dead
   simp only [cellMass] at he
   omega
 
-theorem mass_dec_lt {H : Heap} {l rc : Nat} {b : Body}
+theorem mass_dec_lt {H : Heap nc} {l rc : Nat} {b : Body}
     (hc : H.cell? l = some (.live (rc + 2) .dyn b)) :
     mass (setCell H l (.live (rc + 1) .dyn b)) < mass H := by
   have he := mass_set hc (.live (rc + 1) .dyn b)
@@ -219,7 +221,7 @@ theorem mass_dec_lt {H : Heap} {l rc : Nat} {b : Body}
 
 /-- Every successful step decreases dynamic count mass, or leaves the heap
 unchanged and consumes an immediate/static worklist entry. No fuel is needed. -/
-theorem releaseOne_decreases {H H' : Heap} {v : RVal} {pending pending' : List RVal}
+theorem releaseOne_decreases {H H' : Heap nc} {v : RVal} {pending pending' : List RVal}
     (h : releaseOne H v pending = some (H', pending')) :
     Prod.Lex Nat.lt Nat.lt (mass H', pending'.length) (mass H, (v :: pending).length) := by
   cases v with
@@ -263,7 +265,7 @@ theorem releaseOne_decreases {H H' : Heap} {v : RVal} {pending pending' : List R
 /-- Complete iterative release, with no source-semantic clock or artificial
 fuel. Invalid states return `none`; termination holds even outside `Balance`.
 The heap's abstract locations remain append-only; reclamation marks them dead. -/
-def dropAll (H : Heap) (pending : List RVal) : Option Heap :=
+def dropAll (H : Heap nc) (pending : List RVal) : Option Heap nc :=
   match pending with
   | [] => some H
   | v :: ps =>
@@ -276,7 +278,7 @@ decreasing_by exact releaseOne_decreases h
 /-- The complete release loop succeeds on a balanced worklist and consumes
 all pending references while retaining exactly the external/root reference
 mass plus surviving heap edges. No extra operation-success premise is needed. -/
-theorem dropAll_balance (H : Heap) (pending : List RVal) {external : Nat → Nat}
+theorem dropAll_balance (H : Heap nc) (pending : List RVal) {external : Nat → Nat}
     (hb : Balance H external pending) :
     ∃ H', dropAll H pending = some H' ∧ Balance H' external [] := by
   match hPending : pending with

@@ -111,7 +111,7 @@ theorem toFirList_ext {H H' : Heap} (hx : Ext H H') :
 end
 
 /-- Own value `v` denotes Fir value `w` in heap `H`. -/
-def Den (H : Heap) (v : RVal) (w : Fir.Val) : Prop := H.value? v = some w
+def Den {nc : Bool} (H : Heap nc) (v : RVal) (w : Fir.Val) : Prop := H.value? v = some w
 
 theorem Den.ext {H H' : Heap} (hx : Ext H H') {v : RVal} {w : Fir.Val} (h : Den H v w) : Den H' v w :=
   toFir_ext hx (by have := hx.1; omega) h

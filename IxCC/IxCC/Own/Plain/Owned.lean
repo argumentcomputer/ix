@@ -529,19 +529,21 @@ def primStep (Γ : Ctx) (sig : PrimSig) (x : Var) (args : List Arg) : Except Str
 for a scalar primitive, `arrSig` for an array one (`PrimSig.lean`). An array primitive's result is
 claimed statically unique only when no table row gives the reserved key `.arr` fields
 (`ctor0Valid`): the empty array is the immediate `ctor0 (Fir.arrInfo 0)`. -/
-def primSig (ctors : List Lam.CtorInfo) (op : Lam.Prim) (arity : Nat) : PrimSig :=
+def primSig (ctors : List Lam.CtorInfo) (op : Lam.Prim) (arity : Nat) (natCells : Bool := false) :
+    PrimSig :=
   match op with
   | .arr a => (arrSig a).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0))
-  | _ => lamSig op arity
+  | _ => lamSig op arity natCells
 
 /-- **The checker's step at `x := r`**: a primitive under its ownership signature (`primStep`
 with `primSig`), every other right-hand side by `bindCtx`. It is `bindCtx` on every right-hand
 side but an array primitive (`bindStep_eq_bindCtx`), which it checks under `arrSig`, the
 signature `Own.Plain.evalArr` meets (`arr_step`, `Proof/Owned/Array.lean`). -/
 def bindStep (Γ : Ctx) (x : Var) (r : Rhs) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) : Except String Ctx :=
+    (uniqs : UniqSigs := .leaf) (ctors : List Lam.CtorInfo := []) (natCells : Bool := false) :
+    Except String Ctx :=
   match r with
-  | .prim op args => primStep Γ (primSig ctors op args.length) x args
+  | .prim op args => primStep Γ (primSig ctors op args.length natCells) x args
   | r => bindCtx Γ x r borrows uniqs ctors
 
 /-- Join-capture context: join id to the variables whose tokens a jump hands to the body. -/
@@ -578,34 +580,35 @@ mutual
 def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) : Except String Unit :=
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    Except String Unit :=
   match c with
   | .act (.inc x n) k => do
-    checkCode Δ (← Γ.inc x n) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode Δ (← Γ.inc x n) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .act (.dec x) k => do
-    checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode Δ (← Γ.dec x) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .bind x r k => do
     if Γ.known x then throw s!"v{x} rebound"
-    checkCode Δ (← bindStep Γ x r borrows uniqs ctors) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode Δ (← bindStep Γ x r borrows uniqs ctors natCells) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .reset s x ctor fields uniq k => do
     if uniq && !allowUniqReset then
       throw s!"reset s{s}: static unique reset cannot be combined with ensureUnique"
-    checkCode Δ (← Γ.reset ctors s x ctor fields uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode Δ (← Γ.reset ctors s x ctor fields uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .reuse x s ctor args uniq k => do
-    checkCode Δ (← Γ.reuse ctors x s ctor args uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode Δ (← Γ.reuse ctors x s ctor args uniq known) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .dropSlot s k => do
-    checkCode Δ (← Γ.dropSlot s) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode Δ (← Γ.dropSlot s) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .ensureUnique dst src k => do
     if allowUniqReset then
       throw s!"ensureUnique v{dst}: disallowed while allowUniqReset = true"
-    checkCode Δ (← Γ.ensureUnique dst src) k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode Δ (← Γ.ensureUnique dst src) k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .jp j ps captured rec body k => do
     unless nodupVars captured do throw s!"join j{j}: repeated captured variable"
     Γ.needCaptured j captured
     let us := jUniqs.getD j []
     checkCode (if rec then Δ.insert j captured else Δ) (Γ.enterWith captured ps us) body
-      borrows uniqs retUniq ctors known jUniqs allowUniqReset
-    checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+      borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkCode (Δ.insert j captured) Γ k borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .jmp j args => do
     let some captured := Δ.get? j | throw s!"jump to unknown join j{j}"
     let us := jUniqs.getD j []
@@ -614,8 +617,8 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
     Γ.closed s!"jump to j{j}"
   | .case x alts dflt => do
     Γ.need x "scrutinised"
-    checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset
-    checkOpt Δ Γ dflt borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkAlts Δ Γ x alts borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkOpt Δ Γ dflt borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
   | .ret a => do
     if retUniq then
       match a with
@@ -636,19 +639,21 @@ def checkCode (Δ : JCtx) (Γ : Ctx) (c : Code) (borrows : BorrowSigs := .leaf)
 def checkAlts (Δ : JCtx) (Γ : Ctx) (x : Var) (alts : List Alt) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) : Except String Unit :=
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    Except String Unit :=
   match alts with
   | [] => .ok ()
   | .mk key body :: rest => do
-    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset
-    checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset
+    checkCode Δ (Γ.setCtor x key) body borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
+    checkAlts Δ Γ x rest borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
 def checkOpt (Δ : JCtx) (Γ : Ctx) (dflt : Option Code) (borrows : BorrowSigs := .leaf)
     (uniqs : UniqSigs := .leaf) (retUniq : Bool := false)
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) : Except String Unit :=
+    (jUniqs : JUniq := .leaf) (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    Except String Unit :=
   match dflt with
   | none => .ok ()
-  | some c => checkCode Δ Γ c borrows uniqs retUniq ctors known jUniqs allowUniqReset
+  | some c => checkCode Δ Γ c borrows uniqs retUniq ctors known jUniqs allowUniqReset natCells
 end
 
 -- The candidate erases to the source (`eraseCode c = s`), decided without building `eraseCode`.
@@ -851,88 +856,98 @@ def checkBodyE (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
     (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
     (selfUniq : List Bool × Bool := ([], false))
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) : Except String Unit := do
+    (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    Except String Unit := do
   unless erases body fd.body do throw "ownership code does not erase to the Fir body"
   let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
   let ju := inferJUniq Γ0 body borrows uniqs ctors known
-  match checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known ju allowUniqReset with
+  match checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known ju allowUniqReset natCells with
   | .ok () => .ok ()
   | .error e =>
-    match checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known .leaf allowUniqReset with
+    match checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known .leaf allowUniqReset natCells with
     | .ok () => .ok ()
     | .error _ => .error e
 
 /-- The listed functions' candidates, with the reason for the first refusal. -/
 def checkFuns (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
-    (allowUniqReset : Bool := true) : Except String Unit :=
+    (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    Except String Unit :=
   match fs with
   | [] => .ok ()
   | f :: fs =>
     match F.fun? f, candidate.get? f with
     | some fd, some body =>
       match checkBodyE fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
-          F.ctors F.known allowUniqReset with
-      | .ok () => checkFuns F candidate fs borrows uniqs allowUniqReset
+          F.ctors F.known allowUniqReset natCells with
+      | .ok () => checkFuns F candidate fs borrows uniqs allowUniqReset natCells
       | .error e => .error s!"f{f}: {e}"
     | _, _ => .error s!"f{f}: missing"
 
 /-- Every numbered function's candidate, with the reason for the first refusal. -/
 def checkMapE (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Except String Unit := do
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    Except String Unit := do
   unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
-  checkFuns F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate)
+  checkFuns F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate) natCells
 
 /-- **The ownership checker.** Same source domain as `checkPlainMap` (written contracts
 `.many`/shared only); `checkContractOwned` takes `checkContractPlainMap`'s. -/
 def checkOwned (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Bool :=
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    Bool :=
   programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
-    (checkMapE F candidate borrows uniqs).isOk
+    (checkMapE F candidate borrows uniqs natCells).isOk
 
 def checkContractOwned (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Bool :=
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    Bool :=
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
-    (checkMapE F candidate borrows uniqs).isOk
+    (checkMapE F candidate borrows uniqs natCells).isOk
 
 /-- Check one function body strictly with inferred join-point `@unique` masks (no `.leaf` fallback). -/
 def checkBodyEJ (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
     (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
     (selfUniq : List Bool × Bool := ([], false))
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) : Except String Unit := do
+    (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    Except String Unit := do
   unless erases body fd.body do throw "ownership code does not erase to the Fir body"
   let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
   let jUniqs := inferJUniq Γ0 body borrows uniqs ctors known
-  checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset
+  checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known jUniqs allowUniqReset natCells
 
 def checkFunsJ (F : Fir.Program) (candidate : Src.NatMap Code) (fs : List FunId)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
-    (allowUniqReset : Bool := true) : Except String Unit :=
+    (allowUniqReset : Bool := true) (natCells : Bool := false) :
+    Except String Unit :=
   match fs with
   | [] => .ok ()
   | f :: fs =>
     match F.fun? f, candidate.get? f with
     | some fd, some body =>
       match checkBodyEJ fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
-          F.ctors F.known allowUniqReset with
-      | .ok () => checkFunsJ F candidate fs borrows uniqs allowUniqReset
+          F.ctors F.known allowUniqReset natCells with
+      | .ok () => checkFunsJ F candidate fs borrows uniqs allowUniqReset natCells
       | .error e => .error s!"f{f}: {e}"
     | _, _ => .error s!"f{f}: missing"
 
 def checkMapEJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Except String Unit := do
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    Except String Unit := do
   unless sameShape F.funs candidate do throw "candidate and source function maps differ in shape"
-  checkFunsJ F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate)
+  checkFunsJ F candidate (List.range F.size) borrows uniqs (!mapHasEnsureUnique candidate) natCells
 
 def checkOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Bool :=
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    Bool :=
   programDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
-    (checkMapEJ F candidate borrows uniqs).isOk
+    (checkMapEJ F candidate borrows uniqs natCells).isOk
 
 def checkContractOwnedJ (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Bool :=
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    Bool :=
   contractProgramDomain F && checkBoolPins F && borrowsValid F borrows && uniqsValid F borrows uniqs &&
-    (checkMapEJ F candidate borrows uniqs).isOk
+    (checkMapEJ F candidate borrows uniqs natCells).isOk
 
 end IxCC.Own.Plain

@@ -79,8 +79,16 @@ def scalarImmResult : Lam.Prim → Bool
   | .word .. => true
   | _ => false
 
-/-- Today's primitives under today's representation (`Nat` below `2^63`, words tagged). -/
-def lamSig (_op : Lam.Prim) (arity : Nat) : PrimSig := PrimSig.scalar arity
+/-- **The signature of a scalar primitive.** In the default mode (`natCells = false`: `Nat` below
+`2^63` at run time, words tagged) every primitive has `PrimSig.scalar`: operands are literals and
+the result is an immediate. In the big-`Nat` mode (`natCells = true`, `Own.Heap true`) an operand
+may be a natural's leaf cell and a `Nat`-valued result may be a fresh one (`Own.Plain.evalPrim`),
+so every primitive has `PrimSig.bigNat`: operands read, a `Nat`-valued result owned and
+statically unique, a `Bool` or a word an immediate. -/
+def lamSig (op : Lam.Prim) (arity : Nat) (natCells : Bool := false) : PrimSig :=
+  match natCells with
+  | false => PrimSig.scalar arity
+  | true => PrimSig.bigNat arity (scalarImmResult op)
 
 /-- **The signatures of the array primitives** (design `Ownership.lean`, `arrSig`). An index, a
 count, an offset or a capacity is read (a `Nat`). An array is read by the operations that only
