@@ -8,8 +8,8 @@ structure it admits because every field is a proof, with its projection guards s
 
 `ixmp-ground --exe EXE CLOSURE.ixe EQUATIONS.json [LABEL]`: the grounded verifier's verdict on the
 executable file `EXE` as `ixcc compile … --embed-cert --cert-mode 01` wrote it, with its embedded
-certificate (`--opt` included), and two negative controls (`IxCCTests.IxMP.GroundExe`). Exit `0`
-accepted with both controls refused, `1` refused, `2` not read, `3` a control accepted. -/
+certificate (`--opt` included), and three negative controls (`IxCCTests.IxMP.GroundExe`). Exit `0`
+accepted with every control refused, `1` refused, `2` not read, `3` a control accepted. -/
 def main (args : List String) : IO UInt32 := do
   match args with
   | "--exe" :: exe :: ixe :: eqs :: rest =>
