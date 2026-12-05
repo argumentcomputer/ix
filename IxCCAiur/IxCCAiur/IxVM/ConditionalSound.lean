@@ -5028,7 +5028,88 @@ theorem shardedLeafContract_inhabited_empty (V : Type w) [SetTheory V]
   cases hplan'
   exact .nil _
 
+/-- `ShardedLeafContract` is constructively inhabited on the non-empty owned frontier
+`witnessStDefn` (1 owned declaration `d₁ : Type 0 := Prop`, zero assumptions), witnessing
+non-vacuity on real owned sharded runs. -/
+theorem shardedLeafContract_inhabited_defn (V : Type w) [SetTheory V] :
+    ShardedLeafContract V false default witnessStDefn := by
+  intro planned steps
+  dsimp only
+  intro hplan
+  have hev : resolveEvEntries default blake3PureWords witnessStDefn
+      (default : WRoleTable).evidence = ([], true) := rfl
+  rw [hev] at hplan ⊢
+  dsimp only at hplan ⊢
+  have hp := Option.some.inj (hplan.symm.trans plan_witnessDefn)
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hp
+  obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
+  have hchk1 : checkDeclTrieFinal claimKernelFuel true []
+      (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0, 0, Env.empty)
+      witnessDecl1 =
+      .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0) 1,
+        1, ⟨[witnessCi1]⟩) := by
+    rw [hfk]; exact checkDecl_witness1 fk
+  have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true []
+      (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0, 0, Env.empty)
+      [witnessDecl1] =
+      .ok (refreshFinalEnvCaps (mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0) 1,
+        1, ⟨[witnessCi1]⟩) := by
+    simp only [checkDeclsTrieFinalLoop, hchk1]
+  exact .owned_of_primNone rfl hloop1 (.nil _)
+
+/-- `ShardedLeafContract` is constructively inhabited on the non-empty conditional frontier
+`witnessStAssumedAndOwned` (1 assumed constant `d₁ : Type 0 := Prop` discharged from
+`witnessStDefn` plus 1 owned declaration `d₄ : Type 0 := d₁`), witnessing non-vacuity on
+real sharded frontiers with both `.assumed` and `.owned` steps. -/
+theorem shardedLeafContract_inhabited_assumed_and_owned (V : Type w) [SetTheory V] :
+    ShardedLeafContract V false default witnessStAssumedAndOwned := by
+  obtain ⟨fk, hfk⟩ := claimKernelFuel_eq_add16
+  let ctx0_1 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1]) 0
+  have hchk1 : checkDeclTrieFinal claimKernelFuel true [] (ctx0_1, 0, Env.empty) witnessDecl1 =
+      .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
+    rw [hfk]; exact checkDecl_witness1 fk
+  have hloop1 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx0_1, 0, Env.empty) [witnessDecl1] =
+      .ok (refreshFinalEnvCaps ctx0_1 1, 1, ⟨[witnessCi1]⟩) := by
+    simp only [checkDeclsTrieFinalLoop, hchk1]
+  have hrun1 : runInterleavedWith false default blake3PureWords witnessStDefn =
+      some (refreshFinalEnvCaps ctx0_1 1, ⟨[witnessCi1]⟩) := by
+    have hev : resolveEvEntries default blake3PureWords witnessStDefn
+        (default : WRoleTable).evidence = ([], true) := rfl
+    unfold runInterleavedWith; dsimp only; rw [hev]; dsimp only
+    rw [plan_witnessDefn]; dsimp only [execInterleavedFinalLoop]
+    rw [hloop1]; rfl
+  have hM1 : EnvModelT V .verified ⟨[witnessCi1]⟩ :=
+    (runInterleavedWith_sound V (shardedLeafContract_inhabited_defn V) hrun1).2.2.2.2.1
+  intro planned steps
+  dsimp only
+  intro hplan
+  have hev : resolveEvEntries default blake3PureWords witnessStAssumedAndOwned
+      (default : WRoleTable).evidence = ([], true) := rfl
+  rw [hev] at hplan ⊢
+  dsimp only at hplan ⊢
+  have hp := Option.some.inj (hplan.symm.trans plan_witnessAssumedAndOwned)
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hp
+  let ctx0_2 := mkFinalEnvWithPrim PrimEnable.none (mkFinalTrie [witnessCi1, witnessCi4]) 0
+  let ctx1_2 := refreshFinalEnvCaps ctx0_2 1
+  have hadv1 : advanceAssumedListFinal (ctx0_2, 0, Env.empty) [witnessCi1] =
+      some (ctx1_2, 1, ⟨[witnessCi1]⟩) := rfl
+  have hchk4 : checkDeclTrieFinal claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) witnessDecl4 =
+      .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
+    rw [hfk]; exact checkDecl_witness4 fk
+  have hloop4 : checkDeclsTrieFinalLoop claimKernelFuel true [] (ctx1_2, 1, ⟨[witnessCi1]⟩) [witnessDecl4] =
+      .ok (refreshFinalEnvCaps ctx1_2 2, 2, ⟨[witnessCi4, witnessCi1]⟩) := by
+    simp only [checkDeclsTrieFinalLoop, hchk4]
+  exact .assumed hadv1 hM1 (.owned_of_primNone rfl hloop4 (.nil _))
+
 /-! ## Section 6: Axiom Audit Fences -/
+
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.shardedLeafContract_inhabited_defn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shardedLeafContract_inhabited_defn
+
+/-- info: 'IxCCAiur.IxVM.ConditionalSound.shardedLeafContract_inhabited_assumed_and_owned' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms shardedLeafContract_inhabited_assumed_and_owned
 
 /-- info: 'IxCCAiur.IxVM.ConditionalSound.runInterleavedWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
