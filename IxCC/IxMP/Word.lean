@@ -209,6 +209,77 @@ theorem subBorrowOut_sem (a b c : UInt64) :
   rw [subBorrowOut_toNat]
   rfl
 
+/-! ## Pin equations of the carry components (added by lane W, stage W-b)
+
+Each statement is written term for term as the compiler's word-entry check reads it
+(`IxCC.Src.Table.statementWordEqnType`: applied `Nat.*` constants, raw `nat_lit` numbers, the words
+as `UInt64.ofNat` of naturals, the carry in as `Nat.sub 1 (Nat.sub 1 (c % 2^64))`), and
+`ix compile` finds each by its name. Do not restate them in notation: the match is syntactic. -/
+
+private theorem carryOf_eq_sub (n : Nat) : carryOf n = 1 - (1 - n) := by
+  unfold carryOf
+  split <;> omega
+
+/-- **The pin equation of `addCarryLo`** (lane W, stage W-b). -/
+theorem addCarryLo_eqn (x y c : Nat) :
+    addCarryLo (UInt64.ofNat x) (UInt64.ofNat y) (UInt64.ofNat c) =
+      UInt64.ofNat (Nat.mod (Nat.add (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
+        (Nat.mod y (nat_lit 18446744073709551616))) (Nat.sub (nat_lit 1) (Nat.sub (nat_lit 1)
+          (Nat.mod c (nat_lit 18446744073709551616))))) (nat_lit 18446744073709551616)) := by
+  show addCarryLo (UInt64.ofNat x) (UInt64.ofNat y) (UInt64.ofNat c) =
+    UInt64.ofNat ((x % 2 ^ 64 + y % 2 ^ 64 + (1 - (1 - c % 2 ^ 64))) % 2 ^ 64)
+  apply UInt64.toNat_inj.mp
+  rw [addCarryLo_toNat]
+  simp only [uint64_toNat_ofNat]
+  rw [carryOf_eq_sub, Nat.mod_mod]
+
+/-- **The pin equation of `addCarryOut`** (lane W, stage W-b). -/
+theorem addCarryOut_eqn (x y c : Nat) :
+    addCarryOut (UInt64.ofNat x) (UInt64.ofNat y) (UInt64.ofNat c) =
+      UInt64.ofNat (Nat.div (Nat.add (Nat.add (Nat.mod x (nat_lit 18446744073709551616))
+        (Nat.mod y (nat_lit 18446744073709551616))) (Nat.sub (nat_lit 1) (Nat.sub (nat_lit 1)
+          (Nat.mod c (nat_lit 18446744073709551616))))) (nat_lit 18446744073709551616)) := by
+  show addCarryOut (UInt64.ofNat x) (UInt64.ofNat y) (UInt64.ofNat c) =
+    UInt64.ofNat ((x % 2 ^ 64 + y % 2 ^ 64 + (1 - (1 - c % 2 ^ 64))) / 2 ^ 64)
+  apply UInt64.toNat_inj.mp
+  rw [addCarryOut_toNat]
+  simp only [uint64_toNat_ofNat]
+  rw [carryOf_eq_sub]
+  have hx := Nat.mod_lt x (show 0 < 2 ^ 64 by decide)
+  have hy := Nat.mod_lt y (show 0 < 2 ^ 64 by decide)
+  exact (Nat.mod_eq_of_lt (by omega)).symm
+
+/-- **The pin equation of `subBorrowLo`** (lane W, stage W-b). -/
+theorem subBorrowLo_eqn (x y c : Nat) :
+    subBorrowLo (UInt64.ofNat x) (UInt64.ofNat y) (UInt64.ofNat c) =
+      UInt64.ofNat (Nat.mod (Nat.sub (Nat.add (nat_lit 18446744073709551616)
+        (Nat.mod x (nat_lit 18446744073709551616))) (Nat.add (Nat.mod y (nat_lit 18446744073709551616))
+          (Nat.sub (nat_lit 1) (Nat.sub (nat_lit 1) (Nat.mod c (nat_lit 18446744073709551616))))))
+        (nat_lit 18446744073709551616)) := by
+  show subBorrowLo (UInt64.ofNat x) (UInt64.ofNat y) (UInt64.ofNat c) =
+    UInt64.ofNat ((2 ^ 64 + x % 2 ^ 64 - (y % 2 ^ 64 + (1 - (1 - c % 2 ^ 64)))) % 2 ^ 64)
+  apply UInt64.toNat_inj.mp
+  rw [subBorrowLo_toNat]
+  simp only [uint64_toNat_ofNat]
+  rw [carryOf_eq_sub, Nat.mod_mod]
+
+/-- **The pin equation of `subBorrowOut`** (lane W, stage W-b). -/
+theorem subBorrowOut_eqn (x y c : Nat) :
+    subBorrowOut (UInt64.ofNat x) (UInt64.ofNat y) (UInt64.ofNat c) =
+      UInt64.ofNat (Nat.sub (nat_lit 1) (Nat.div (Nat.sub (Nat.add (nat_lit 18446744073709551616)
+        (Nat.mod x (nat_lit 18446744073709551616))) (Nat.add (Nat.mod y (nat_lit 18446744073709551616))
+          (Nat.sub (nat_lit 1) (Nat.sub (nat_lit 1) (Nat.mod c (nat_lit 18446744073709551616))))))
+        (nat_lit 18446744073709551616))) := by
+  show subBorrowOut (UInt64.ofNat x) (UInt64.ofNat y) (UInt64.ofNat c) =
+    UInt64.ofNat (1 - (2 ^ 64 + x % 2 ^ 64 - (y % 2 ^ 64 + (1 - (1 - c % 2 ^ 64)))) / 2 ^ 64)
+  apply UInt64.toNat_inj.mp
+  rw [subBorrowOut_toNat]
+  simp only [uint64_toNat_ofNat]
+  rw [carryOf_eq_sub]
+  have hx := Nat.mod_lt x (show 0 < 2 ^ 64 by decide)
+  have hy := Nat.mod_lt y (show 0 < 2 ^ 64 by decide)
+  split <;> omega
+
 /-! ## The 64 × 64 → 128 product -/
 
 /-- The low half of a word, `x % 2^32`. -/
