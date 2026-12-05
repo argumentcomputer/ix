@@ -2018,6 +2018,33 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     }
   }
 
+  /// Logical entry weight per physical row of outer circuit `ci` (`S7-01`),
+  /// accounting for both `K`-lane horizontally vectorized function chips and
+  /// `C6` vectorized `<ROM:w>` circuits.
+  pub fn circuit_row_weight(&self, ci: usize) -> u64 {
+    let circuit = &self.system.circuits()[ci];
+    if circuit.preprocessed_height != 0 {
+      return 1;
+    }
+    match &self.rows {
+      OuterRowGen::Exported { rust, sources, .. } => {
+        let rust_w = batch::circuit_row_weight(&rust.system.circuits[sources[ci].ci()]);
+        rust_w.max(batch::circuit_row_weight(circuit))
+      },
+      OuterRowGen::Standalone { members, tables, rom, circuit_lanes, .. } => {
+        let rom_start = members.len() + tables.len();
+        let meta_weight = if ci < members.len() {
+          circuit_lanes[ci] as u64
+        } else if ci >= rom_start {
+          rom.lanes_for_width(rom.widths[ci - rom_start]) as u64
+        } else {
+          1u64
+        };
+        meta_weight.max(batch::circuit_row_weight(circuit))
+      },
+    }
+  }
+
   fn check_outer_shape(
     &self,
     active: &[bool],
@@ -2066,17 +2093,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       {
         return Err(format!("outer fixed table {ci} height mismatch"));
       }
-      let weight = match &self.rows {
-        OuterRowGen::Exported { .. } => 1u64,
-        OuterRowGen::Standalone { members, tables, rom, .. } => {
-          let rom_start = members.len() + tables.len();
-          if ci >= rom_start {
-            rom.lanes_for_width(rom.widths[ci - rom_start]) as u64
-          } else {
-            1u64
-          }
-        },
-      };
+      let weight = self.circuit_row_weight(ci);
       rows = height
         .checked_mul(weight)
         .and_then(|w| rows.checked_add(w))
