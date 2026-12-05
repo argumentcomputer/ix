@@ -279,6 +279,7 @@ private theorem wellFormed_mono {A : Type} {e₁ e₂ : String → Option Aiur.E
       cases hf : d.constructors.find? (·.name == c) with
       | none => simp [hf] at h
       | some ctor =>
+        rw [hf] at h
         simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h ⊢
         refine ⟨h.1, fun b hb => ?_⟩
         obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hb
@@ -366,10 +367,11 @@ def patSubOkList (w₁ w₂ : World F) : List (Generic.Pattern F) → Bool
   | p :: ps => patSubOk w₁ w₂ p && patSubOkList w₁ w₂ ps
 end
 
-private theorem matchListWith_congr {α β : Type}
-    {f₁ f₂ : α → β → Except EvalError (Option (Environment F Nat))}
+private theorem matchListWith_congr {α : Type}
+    {f₁ f₂ : α → SourceValue F → Except EvalError (Option (Environment F Nat))}
     (hf : ∀ a b, f₁ a b = f₂ a b) :
-    ∀ (xs : List α) (ys : List β), matchListWith f₁ xs ys = matchListWith f₂ xs ys
+    ∀ (xs : List α) (ys : List (SourceValue F)),
+      matchListWith f₁ xs ys = matchListWith f₂ xs ys
   | [], [] => rfl
   | a :: xs, b :: ys => by simp only [matchListWith, hf a b, matchListWith_congr hf xs ys]
   | [], _ :: _ | _ :: _, [] => rfl
@@ -950,6 +952,7 @@ theorem rec_to_aggr_subWorld :
 private theorem isRecCallee_plain {name : String}
     (hne : name ≠ "MultiStark::verify_multi_stark_proof") (hh : name.toList.head? ≠ some '$') :
     IsRecCallee name := by
+  unfold IsRecCallee
   have h := notExcluded_instanceName (excluded := "MultiStark::verify_multi_stark_proof")
     (types := []) (typeArgs := none) hne hh
   simpa [instanceName, Instance.symbol] using h
@@ -1377,6 +1380,7 @@ private theorem hint_pair_fields {w : Source F} {c : Constant F}
     | tuple _ => simp [Value.type] at hty
     | construct _ _ _ => simp [Value.type] at hty
 
+set_option maxHeartbeats 800000 in
 /-- **Inversion of `MultiStark::verify_multi_stark_proof`**: unpacks the straight-line entry body
 and transfers every sub-call into `MultiStarkSource.Aggregate.W` while preserving all sub-traces
 inside `cs`. -/
