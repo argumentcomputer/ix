@@ -141,18 +141,10 @@ theorem ensureUnique_outcome (ρ : Own.Env) (H : Own.Heap) (src : Fir.Var) :
         cases cell with
         | dead => exact Or.inl rfl
         | live rc st b =>
-          have hshared : ∀ (r : Nat) (m : Own.OMode),
-              (match Own.Plain.incList H b.fields with
-                | some H₁ =>
-                  let (res, H₂) := H₁.alloc .rc b
-                  Sem.Result.ofOption ((Own.Rc.dropAll H₂ [.loc l]).map (res, ·))
-                | none => .stuck) = .stuck ∨
-              ∃ p, (match Own.Plain.incList H b.fields with
-                | some H₁ =>
-                  let (res, H₂) := H₁.alloc .rc b
-                  Sem.Result.ofOption ((Own.Rc.dropAll H₂ [.loc l]).map (res, ·))
-                | none => .stuck) = .ok p := by
-            intro _ _
+          -- a shared or static cell: the clone, by the cases of `incList` and `dropAll`
+          cases rc with
+          | zero =>
+            simp only
             cases hi : Own.Plain.incList H b.fields with
             | none => exact Or.inl rfl
             | some H₁ =>
@@ -160,15 +152,29 @@ theorem ensureUnique_outcome (ρ : Own.Env) (H : Own.Heap) (src : Fir.Var) :
               cases hd : Own.Rc.dropAll (H₁.alloc .rc b).2 [.loc l] with
               | none => exact Or.inl (by simp [Sem.Result.ofOption])
               | some H₂ => exact Or.inr ⟨((H₁.alloc .rc b).1, H₂), by simp [Sem.Result.ofOption]⟩
-          cases rc with
-          | zero => exact hshared 0 st
           | succ n =>
             cases n with
             | zero =>
               cases st with
               | dyn => exact Or.inr ⟨(.loc l, H), rfl⟩
-              | static => exact hshared 1 .static
-            | succ m => exact hshared (m + 2) st
+              | static =>
+                simp only
+                cases hi : Own.Plain.incList H b.fields with
+                | none => exact Or.inl rfl
+                | some H₁ =>
+                  simp only
+                  cases hd : Own.Rc.dropAll (H₁.alloc .rc b).2 [.loc l] with
+                  | none => exact Or.inl (by simp [Sem.Result.ofOption])
+                  | some H₂ => exact Or.inr ⟨((H₁.alloc .rc b).1, H₂), by simp [Sem.Result.ofOption]⟩
+            | succ m =>
+              simp only
+              cases hi : Own.Plain.incList H b.fields with
+              | none => exact Or.inl rfl
+              | some H₁ =>
+                simp only
+                cases hd : Own.Rc.dropAll (H₁.alloc .rc b).2 [.loc l] with
+                | none => exact Or.inl (by simp [Sem.Result.ofOption])
+                | some H₂ => exact Or.inr ⟨((H₁.alloc .rc b).1, H₂), by simp [Sem.Result.ofOption]⟩
     | lit _ | ctor0 _ | erased => exact Or.inr ⟨(_, H), rfl⟩
 
 
