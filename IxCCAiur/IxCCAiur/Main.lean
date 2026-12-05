@@ -95,7 +95,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--params-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--params-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 /-- Apply a named CLI option preset.
 - `ixvm`: standard compiled-`IxVM` flags (`--typed --inline-fuse --degree-budget
@@ -125,6 +125,31 @@ def parseNats (s : String) : Except String (List Nat) :=
     match w.toNat? with
     | some n => .ok n
     | none => .error s!"not a natural number: {w}"
+
+/-- `--aggr-pair-entry FORM-LEFT-RIGHT`: `flat` (shapes `2..5`) or `tree` (shapes `6..9`),
+each child `ixvm` or `aggr`. -/
+def parsePairEntry? (s : String) : Option AggrStreamABI.Entry :=
+  let kind? : String → Option Bool
+    | "ixvm" => some false
+    | "aggr" => some true
+    | _ => none
+  match s.splitOn "-" with
+  | [form, l, r] => do
+    let l ← kind? l
+    let r ← kind? r
+    match form with
+    | "flat" => some (.pairFlat l r)
+    | "tree" => some (.pairTree l r)
+    | _ => none
+  | _ => none
+
+#guard parsePairEntry? "flat-ixvm-ixvm" == some (.pairFlat false false)
+#guard parsePairEntry? "flat-ixvm-aggr" == some (.pairFlat false true)
+#guard parsePairEntry? "tree-aggr-ixvm" == some (.pairTree true false)
+#guard parsePairEntry? "tree-aggr-aggr" == some (.pairTree true true)
+#guard parsePairEntry? "tree-aggr" == none
+#guard parsePairEntry? "wide-ixvm-ixvm" == none
+#guard parsePairEntry? "flat-ixvm-range" == none
 
 def parse : List String → Options → Except String Options
   | [], o => .ok o
@@ -157,6 +182,12 @@ def parse : List String → Options → Except String Options
   | "--aggr-envelope-entry" :: rest, o => do
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
     parse rest { o with aggrEntry? := some .envelope, typed := true, witnessIO := true }
+  | "--aggr-pair-entry" :: kind :: rest, o => do
+    let entry ← match parsePairEntry? kind with
+      | some e => pure e
+      | none => throw "--aggr-pair-entry expects (flat|tree)-(ixvm|aggr)-(ixvm|aggr)"
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some entry, typed := true, witnessIO := true }
   | "--recursive-entry" :: rest, o =>
     parse rest { o with recursiveEntry := true, typed := true, witnessIO := true }
   | "--params-entry" :: rest, o =>
@@ -270,6 +301,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     | some .rangeLeaf => pin.setObjVal! "aggregation_range_shape" 10
     | some .wrapIxvm => pin.setObjVal! "aggregation_wrap_shape" 0
     | some .wrapAggregate => pin.setObjVal! "aggregation_wrap_shape" 1
+    | some e@(.pairFlat ..) | some e@(.pairTree ..) =>
+      pin.setObjVal! "aggregation_pair_shape" (e.shape?.getD 0)
     | none => pin
   let pinPath := s!"{path}.pin.json"
   IO.FS.writeFile pinPath (pin.pretty ++ "\n")
