@@ -2,7 +2,7 @@ import Lake
 open System Lake DSL
 
 package ix where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
   -- CUDA builds load their shared libraries from `.lake/build/lib`. Those
   -- resolve libc against the running system, whose glibc can be newer than
   -- Lean's link-time stubs; each library is itself linked with -z defs. The
