@@ -265,7 +265,7 @@ theorem releaseOne_decreases {H H' : Heap nc} {v : RVal} {pending pending' : Lis
 /-- Complete iterative release, with no source-semantic clock or artificial
 fuel. Invalid states return `none`; termination holds even outside `Balance`.
 The heap's abstract locations remain append-only; reclamation marks them dead. -/
-def dropAll (H : Heap nc) (pending : List RVal) : Option Heap nc :=
+def dropAll (H : Heap nc) (pending : List RVal) : Option (Heap nc) :=
   match pending with
   | [] => some H
   | v :: ps =>

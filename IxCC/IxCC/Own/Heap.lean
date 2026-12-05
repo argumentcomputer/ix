@@ -181,30 +181,34 @@ def isImm : RVal → Bool
 
 /-- A value as a constructor: a live cell's body, a field-less constructor,
 or a `Nat` literal peeling with the pinned keys; a dead cell is stuck. In the big-`Nat` mode a
-natural's leaf cell peels as its literal does (`natPeel`). -/
-def asCtor {nc : Bool} (K : Lam.Known) (H : Heap nc) : RVal → Option (Key.CtorKey × List RVal)
-  | .loc ℓ =>
-    match nc, H.cell? ℓ with
-    | false, some (.live _ _ b) => some (b.ctor.key, b.fields)
-    | true, some (.live _ m b) =>
+natural's leaf cell peels as its literal does (`natPeel`). The mode is the first pattern (not an
+inner `match`), so that at `false` the equations are today's. -/
+def asCtor (K : Lam.Known) : {nc : Bool} → Heap nc → RVal → Option (Key.CtorKey × List RVal)
+  | false, H, .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ _ b) => some (b.ctor.key, b.fields)
+    | _ => none
+  | true, H, .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ m b) =>
       match natCell? m b with
       | some n => natPeel K n
       | none => some (b.ctor.key, b.fields)
-    | _, _ => none
-  | .ctor0 c => some (c.key, [])
-  | .lit (.nat 0) => K.natZero.map (·, [])
-  | .lit (.nat (n + 1)) => K.natSucc.map (·, [.lit (.nat n)])
-  | _ => none
+    | _ => none
+  | _, _, .ctor0 c => some (c.key, [])
+  | _, _, .lit (.nat 0) => K.natZero.map (·, [])
+  | _, _, .lit (.nat (n + 1)) => K.natSucc.map (·, [.lit (.nat n)])
+  | _, _, _ => none
 
 /-- **A value as a natural**: a literal, or in the big-`Nat` mode a live natural's leaf cell
 (`natCell?`). -/
-def natIn {nc : Bool} (H : Heap nc) : RVal → Option Nat
-  | .lit (.nat n) => some n
-  | .loc ℓ =>
-    match nc, H.cell? ℓ with
-    | true, some (.live _ m b) => natCell? m b
-    | _, _ => none
-  | _ => none
+def natIn : {nc : Bool} → Heap nc → RVal → Option Nat
+  | _, _, .lit (.nat n) => some n
+  | true, H, .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ m b) => natCell? m b
+    | _ => none
+  | _, _, _ => none
 
 def shape : RVal → String
   | .loc ℓ => s!"loc {ℓ}"
@@ -221,24 +225,28 @@ mutual
 
 /-- The Fir value a heap value denotes (`fuel` bounds the depth; cells only
 point to older cells, so the heap size suffices). In the big-`Nat` mode a natural's leaf cell
-denotes its literal. -/
-def toFir {nc : Bool} (H : Heap nc) : Nat → RVal → Option Fir.Val
-  | _, .lit l => some (.lit l)
-  | _, .ctor0 c => some (.ctor c [])
-  | _, .erased => some .erased
-  | 0, .loc _ => none
-  | fuel + 1, .loc ℓ =>
-    match nc, H.cell? ℓ with
-    | false, some (.live _ _ b) => (toFirList H fuel b.fields).map (.ctor b.ctor)
-    | true, some (.live _ m b) =>
+denotes its literal. The mode is the first pattern, so that at `false` the equations are
+today's. -/
+def toFir : {nc : Bool} → Heap nc → Nat → RVal → Option Fir.Val
+  | _, _, _, .lit l => some (.lit l)
+  | _, _, _, .ctor0 c => some (.ctor c [])
+  | _, _, _, .erased => some .erased
+  | _, _, 0, .loc _ => none
+  | false, H, fuel + 1, .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ _ b) => (toFirList H fuel b.fields).map (.ctor b.ctor)
+    | _ => none
+  | true, H, fuel + 1, .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ m b) =>
       match natCell? m b with
       | some n => some (.lit (.nat n))
       | none => (toFirList H fuel b.fields).map (.ctor b.ctor)
-    | _, _ => none
+    | _ => none
 
-def toFirList {nc : Bool} (H : Heap nc) (fuel : Nat) : List RVal → Option (List Fir.Val)
-  | [] => some []
-  | v :: vs =>
+def toFirList : {nc : Bool} → Heap nc → Nat → List RVal → Option (List Fir.Val)
+  | _, _, _, [] => some []
+  | _, H, fuel, v :: vs =>
     match toFir H fuel v, toFirList H fuel vs with
     | some w, some ws => some (w :: ws)
     | _, _ => none

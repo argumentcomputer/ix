@@ -25,7 +25,7 @@ def setCell (H : Heap nc) (l : Nat) (c : Cell) : Heap nc :=
 
 /-- A checked count update. Dead/missing cells and zero dynamic counts reject.
 Immediates and static cells have no counted ownership and are unchanged. -/
-def changeCount (f : Nat → Option Nat) (H : Heap nc) : RVal → Option Heap nc
+def changeCount (f : Nat → Option Nat) (H : Heap nc) : RVal → Option (Heap nc)
   | .loc l => match H.cell? l with
     | some (.live rc .dyn b) => do
       if rc == 0 then none else do
@@ -35,12 +35,12 @@ def changeCount (f : Nat → Option Nat) (H : Heap nc) : RVal → Option Heap nc
     | _ => none
   | _ => some H
 
-def inc (H : Heap nc) (v : RVal) (n : Nat) : Option Heap nc :=
+def inc (H : Heap nc) (v : RVal) (n : Nat) : Option (Heap nc) :=
   changeCount (fun rc => some (rc + n)) H v
 
 /-- Count-only decrement. `none` at one reference requests final-release
 handling by the caller; this is not a full RC decrement implementation. -/
-def decShared (H : Heap nc) (v : RVal) : Option Heap nc :=
+def decShared (H : Heap nc) (v : RVal) : Option (Heap nc) :=
   changeCount (fun rc => if rc > 1 then some (rc - 1) else none) H v
 
 theorem inc_dyn {H : Heap nc} {l rc : Nat} {b : Body}

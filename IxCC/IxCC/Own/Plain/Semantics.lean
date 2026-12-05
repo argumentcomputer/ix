@@ -41,7 +41,7 @@ theorem Code.size_pos (c : Code) : 0 < c.size := by
 def resetShell (ctor : Fir.CtorInfo) : Own.Body :=
   { ctor, fields := List.replicate ctor.arity .erased }
 
-def incList (H : Own.Heap nc) : List Own.RVal → Option Own.Heap nc
+def incList (H : Own.Heap nc) : List Own.RVal → Option (Own.Heap nc)
   | [] => some H
   | v :: vs => do incList (← Rc.inc H v 1) vs
 
@@ -85,7 +85,7 @@ def evalReuseVal (ρ : Own.Env) (H : Own.Heap nc) (sv : Own.RVal) (ctor : Fir.Ct
     else .stuck
 
 /-- Drop an unused reset slot value (`loc` is recycled via `dropAll`, `.erased` is a no-op). -/
-def evalDropVal (H : Own.Heap nc) (sv : Own.RVal) : Result Own.Heap nc :=
+def evalDropVal (H : Own.Heap nc) (sv : Own.RVal) : Result (Own.Heap nc) :=
   Result.ofOption (Rc.dropAll H [sv])
 
 /-- Execute `ensureUnique` on variable `src`: pure no-op on already-unique dynamic cells
@@ -108,7 +108,7 @@ def evalEnsureUnique (ρ : Own.Env) (H : Own.Heap nc) (src : Var) :
     | _ => .stuck
   | some v => .ok (v, H)
 
-def evalAction (ρ : Own.Env) (H : Own.Heap nc) : Action → Result Own.Heap nc
+def evalAction (ρ : Own.Env) (H : Own.Heap nc) : Action → Result (Own.Heap nc)
   | .inc x n =>
     match ρ.get? x with
     | some v => Result.ofOption (Rc.inc H v n)
@@ -295,21 +295,17 @@ def evalPrim (T : Own.Tables) (H : Own.Heap nc) (p : Lam.Prim) (vs : List Own.RV
 (`Heap true`) every other primitive by `evalPrim`; every other one by `Own.evalRhs` under the
 reference-counted policy (in the default mode a scalar primitive is `Own.primResult`'s, on
 literals). -/
-def evalRhs (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) (r : Fir.Rhs) :
-    Result (Own.RVal × Own.Heap nc) :=
-  match r with
-  | .prim (.arr op) args =>
+def evalRhs (T : Own.Tables) (ρ : Own.Env) :
+    {nc : Bool} → Own.Heap nc → Fir.Rhs → Result (Own.RVal × Own.Heap nc)
+  | _, H, .prim (.arr op) args =>
     match Own.evalArgs ρ args with
     | some vs => evalArr H op vs (Fir.listCtors T.ctors T.known)
     | none => .stuck
-  | .prim op args =>
-    match nc with
-    | false => Own.evalRhs .rc T ρ H (.fir (.prim op args))
-    | true =>
-      match Own.evalArgs ρ args with
-      | some vs => evalPrim T H op vs
-      | none => .stuck
-  | r => Own.evalRhs .rc T ρ H (match r with
+  | true, H, .prim op args =>
+    match Own.evalArgs ρ args with
+    | some vs => evalPrim T H op vs
+    | none => .stuck
+  | _, H, r => Own.evalRhs .rc T ρ H (match r with
     | .ctor c args => .alloc c args .shared
     | .proj x c i => .proj x c i
     | _ => .fir r)

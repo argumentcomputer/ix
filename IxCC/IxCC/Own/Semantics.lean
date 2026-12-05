@@ -110,15 +110,17 @@ there, as `primResult`). -/
 /-- An array's elements in the heap: a live cell under the reserved key, or a field-less array. In
 the big-`Nat` mode a natural's leaf cell (`natCell?`, whose constructor info `natInfo` has the
 same key) is not an array: it reads back as a literal (`toFir`), so it is not one at `Fir` either. -/
-def RVal.asArr (H : Heap nc) : RVal → Option (List RVal)
-  | .loc ℓ =>
-    match nc, H.cell? ℓ with
-    | false, some (.live _ _ b) => if b.ctor.key = .arr then some b.fields else none
-    | true, some (.live _ m b) =>
-      if b.ctor.key = .arr ∧ natCell? m b = none then some b.fields else none
-    | _, _ => none
-  | .ctor0 c => if c.key = .arr then some [] else none
-  | _ => none
+def RVal.asArr : {nc : Bool} → Heap nc → RVal → Option (List RVal)
+  | false, H, .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ _ b) => if b.ctor.key = .arr then some b.fields else none
+    | _ => none
+  | true, H, .loc ℓ =>
+    match H.cell? ℓ with
+    | some (.live _ m b) => if b.ctor.key = .arr ∧ natCell? m b = none then some b.fields else none
+    | _ => none
+  | _, _, .ctor0 c => if c.key = .arr then some [] else none
+  | _, _, _ => none
 
 /-- Read a finite boxed `List` constructor spine in heap `H` under pinned `nilCtor`/`consCtor`
 with depth fuel `fuel`. -/
@@ -150,13 +152,13 @@ inductive PVal where
 
 /-- A pending value as a natural: a literal, or in the big-`Nat` mode a natural's leaf cell
 (`RVal.natIn`). -/
-def PVal.asNat (H : Heap nc) : PVal → Option Nat
-  | .val (.lit (.nat n)) => some n
-  | .val (.loc ℓ) =>
-    match nc, H.cell? ℓ with
-    | true, some (.live _ m b) => natCell? m b
-    | _, _ => none
-  | _ => none
+def PVal.asNat : {nc : Bool} → Heap nc → PVal → Option Nat
+  | _, _, .val (.lit (.nat n)) => some n
+  | true, H, .val (.loc ℓ) =>
+    match H.cell? ℓ with
+    | some (.live _ m b) => natCell? m b
+    | _ => none
+  | _, _, _ => none
 
 def PVal.asArr (H : Heap nc) : PVal → Option (List PVal)
   | .val v => (v.asArr H).map (·.map .val)
