@@ -15,11 +15,11 @@ import LSpec
   **Programs without arrays are undisturbed**: on a source without arrays, on one with words
   but no arrays, and on a `for` loop over a range (whose loop carries an `autoParam` whose tactic
   syntax, a `Lean.Syntax` constant, builds arrays), the closure holds no `IxArrayEquations`
-  constant and the output no `array` proposal, and a `panic!` (whose message ends in
-  `ByteArray.push`, a primitive of the consumer) reaches no array operation; the arrays step adds a seed only when an `Array` operation is reached
-  (`ArrayEquations.neededFor` is empty otherwise), so such a closure, and the `.ixe` and sidecar
-  written from it, are what they were before the step existed. With words off, the array source
-  gets nothing either.
+  constant and the output no `array` proposal; the arrays step adds a seed only when an `Array`
+  operation is reached (`ArrayEquations.neededFor` is empty otherwise), so such a closure, and the
+  `.ixe` and sidecar written from it, are what they were before the step existed. With words off,
+  the array source gets nothing either. The byte-array fixture and the message of a `panic!` reach
+  `Array` operations through the bodies of `ByteArray` operations.
 -/
 
 open Lean LSpec
@@ -55,9 +55,8 @@ def entry (limit : Nat) : Nat := Id.run do
 end RangeFixture
 "
 
-/-- A `panic!` (`List.head!`): its message reaches `Nat.repr`, `String.ofList` and
-`List.toByteArray`, which ends in `ByteArray.push`, a primitive of the consumer whose body (which
-pushes to an array) never runs. -/
+/-- Constructing the panic message for `List.head!` reaches `ByteArray.push` through
+`Nat.repr`, `String.ofList` and `List.toByteArray`. -/
 def panicSource : String := "namespace PanicFixture
 
 def entry (n : Nat) : Nat := [n, n + 1].head!
@@ -70,6 +69,17 @@ def wordSource : String := "namespace WordFixture
 def entry (a b : Nat) : Nat := ((a.toUInt64 + b.toUInt64).toUInt8).toNat
 
 end WordFixture
+"
+
+/-- The byte-array operations used by the `nsieve` fixture reach their backing array. -/
+def byteArraySource : String := "namespace ByteArrayFixture
+
+def entry (i : Nat) : Nat :=
+  let bytes := ((ByteArray.emptyWithCapacity 2).push 1).push 2
+  let bytes := bytes.set! i 3
+  bytes.size + (bytes.get! i).toNat
+
+end ByteArrayFixture
 "
 
 def elaborate (dir : System.FilePath) (file : String) (text : String) : IO Environment := do
@@ -105,6 +115,15 @@ def suite : IO (List LSpec.TestSeq) := do
     let (_, rangeClosed, _, _) ← Ix.Compile.Equations.close range [`RangeFixture.entry] (words := true)
     let panicEnv ← elaborate dir "Panic.lean" panicSource
     let panicReached := Ix.Compile.ArrayEquations.reachedOutsideTheorems panicEnv [`PanicFixture.entry]
+    let baEnv ← elaborate dir "ByteArray.lean" byteArraySource
+    let baReached := Ix.Compile.ArrayEquations.reachedOutsideTheorems baEnv [`ByteArrayFixture.entry]
+    let (_, baClosed, _, _) ← Ix.Compile.Equations.close baEnv [`ByteArrayFixture.entry] (words := true)
+    let baProposals := (Ix.Compile.Equations.theorems (baClosed.map (·.1))).filter (·.kind == "array")
+    let baExpected : List (Name × Name) := [
+      (`Array.emptyWithCapacity, `IxArrayEquations.Array_emptyWithCapacity),
+      (`Array.push, `IxArrayEquations.Array_push), (`Array.size, `IxArrayEquations.Array_size),
+      (`Array.getD, `IxArrayEquations.Array_getD),
+      (`Array.setIfInBounds, `IxArrayEquations.Array_setIfInBounds)]
     let env ← elaborate dir "Array.lean" arraySource
     let (_, closed, _, failed) ← Ix.Compile.Equations.close env [`ArrayFixture.entry] (words := true)
     let (_, closedOff, _, _) ← Ix.Compile.Equations.close env [`ArrayFixture.entry]
@@ -140,8 +159,13 @@ def suite : IO (List LSpec.TestSeq) := do
       test s!"a `for` loop over a range reaches no array operation (its loop's `autoParam` tactic \
           syntax is data for the elaborator, not run): {rangeReached.toList}"
         (rangeReached.isEmpty && (arrayTheorems (rangeClosed.map (·.1))).isEmpty),
-      test s!"a `panic!` reaches no array operation (its message ends in `ByteArray.push`, a \
-          primitive of the consumer): {panicReached.toList}" panicReached.isEmpty,
+      test s!"a `panic!` reaches `Array.push` through `ByteArray.push`'s body, which IxCC runs (no \
+          `ByteArray` table entry): {panicReached.toList}"
+        (panicReached.contains `Array.push),
+      test s!"byte-array allocation, push, size, get! and set! reach the backing array operations \
+          and propose their stored equations: {baProposals.map (·.subject)}"
+        (baExpected.all fun (op, thm) => baReached.contains op &&
+          baProposals.any fun t => t.subject == op && t.theorem == thm),
       test "a closure without arrays gets no `array` proposal"
         (!(kinds (plainClosed.map (·.1))).contains "array" &&
           !(kinds (wordClosed.map (·.1))).contains "array"),
