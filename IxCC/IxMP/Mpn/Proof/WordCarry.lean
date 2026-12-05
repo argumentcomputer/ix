@@ -6,9 +6,9 @@ import IxMP.Mpn.Proof.Limb
 
 With a carry (borrow) of 0 or 1, lane P's `IxMP.Word.addCarryLo/Out` and `subBorrowLo/Out` are the
 expressions the kernels' loops compute (`x + y + c` and `addHi`, `x - y - c` and `subHi`). So a kernel
-can switch its carries to the word layer (the form lane W's stage W-b pins to `adc`/`sbb`) by
-rewriting with these equations, with no theorem statement changing. Today the `let` form is live
-(as fast or faster on the certified route; `notes/mpn.md`).
+switches its carries between the word layer (the form lane W's stage W-b pins to `adc`/`sbb`) and
+the compare form by rewriting with these equations, with no theorem statement changing. Since W-b the
+word form is live (`notes/mpn.md`).
 -/
 
 set_option autoImplicit false

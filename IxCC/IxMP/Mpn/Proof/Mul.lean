@@ -30,9 +30,9 @@ theorem mul1Loop_step (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff
     (m : UInt64) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (i : Nat) (c : UInt64)
     (hin : i < n) (hxa : aOff + i < a.size) (hdi : dOff + i < dst.size)
     (hd' : dOff + n <
-      (dst.set (dOff + i) (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c) hdi).size) :
+      (dst.set (dOff + i) (mulLow (a[aOff + i]'hxa) m c) hdi).size) :
     mul1Loop dst dOff a aOff n m hd ha i c =
-      mul1Loop (dst.set (dOff + i) (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c) hdi) dOff a aOff
+      mul1Loop (dst.set (dOff + i) (mulLow (a[aOff + i]'hxa) m c) hdi) dOff a aOff
         n m hd' ha (i + 1) (mulCarry (a[aOff + i]'hxa) m c) := by
   conv => lhs; rw [mul1Loop]
   exact dite_eq_left hin
@@ -68,12 +68,12 @@ theorem mul1Loop_post (a : Array UInt64) (aOff n dOff : Nat) (m : UInt64)
     have hxa : aOff + i < a.size := by omega
     have hdi : dOff + i < dst.size := by omega
     have hd' : dOff + n <
-        (dst.set (dOff + i) (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c) hdi).size := by
+        (dst.set (dOff + i) (mulLow (a[aOff + i]'hxa) m c) hdi).size := by
       rw [Array.size_set]; exact hd
     have hstep := mul_limb (a[aOff + i]'hxa) m c
     have ih' := ih _ hd' (i + 1) (mulCarry (a[aOff + i]'hxa) m c) (by omega) hin
     rw [mul1Loop_step dst dOff a aOff n m hd ha i c hin hxa hdi hd']
-    generalize hr : mul1Loop (dst.set (dOff + i) (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c) hdi)
+    generalize hr : mul1Loop (dst.set (dOff + i) (mulLow (a[aOff + i]'hxa) m c) hdi)
       dOff a aOff n m hd' ha (i + 1) (mulCarry (a[aOff + i]'hxa) m c) = r at ih' ⊢
     unfold Mul1Post at ih' ⊢
     obtain ⟨hsize, hframe, hval⟩ := ih'
@@ -82,7 +82,7 @@ theorem mul1Loop_post (a : Array UInt64) (aOff n dOff : Nat) (m : UInt64)
       rw [hframe j (by omega)]
       exact limbAt_set_ne dst (dOff + i) _ hdi j (by omega)
     · have hm : n - i = (n - (i + 1)) + 1 := by omega
-      have hri : limbAt r (dOff + i) = IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c := by
+      have hri : limbAt r (dOff + i) = mulLow (a[aOff + i]'hxa) m c := by
         rw [hframe (dOff + i) (by omega)]
         exact limbAt_set_self dst (dOff + i) _ hdi
       have hai : limbAt a (aOff + i) = a[aOff + i]'hxa := limbAt_of_lt hxa
@@ -110,10 +110,10 @@ theorem addMul1Loop_step (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (a
     (m : UInt64) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (i : Nat) (c : UInt64)
     (hin : i < n) (hxa : aOff + i < a.size) (hdi : dOff + i < dst.size)
     (hd' : dOff + n < (dst.set (dOff + i)
-      (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + dst[dOff + i]'hdi + c) hdi).size) :
+      (addMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) hdi).size) :
     addMul1Loop dst dOff a aOff n m hd ha i c =
       addMul1Loop (dst.set (dOff + i)
-          (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + dst[dOff + i]'hdi + c) hdi) dOff a aOff
+          (addMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) hdi) dOff a aOff
         n m hd' ha (i + 1) (addMulCarry (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) := by
   conv => lhs; rw [addMul1Loop]
   exact dite_eq_left hin
@@ -151,14 +151,14 @@ theorem addMul1Loop_post (a : Array UInt64) (aOff n dOff : Nat) (m : UInt64)
     have hxa : aOff + i < a.size := by omega
     have hdi : dOff + i < dst.size := by omega
     have hd' : dOff + n < (dst.set (dOff + i)
-        (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + dst[dOff + i]'hdi + c) hdi).size := by
+        (addMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) hdi).size := by
       rw [Array.size_set]; exact hd
     have hstep := addMul_limb (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c
     have ih' := ih _ hd' (i + 1) (addMulCarry (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c)
       (by omega) hin
     rw [addMul1Loop_step dst dOff a aOff n m hd ha i c hin hxa hdi hd']
     generalize hr : addMul1Loop (dst.set (dOff + i)
-        (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + dst[dOff + i]'hdi + c) hdi) dOff a aOff
+        (addMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) hdi) dOff a aOff
       n m hd' ha (i + 1) (addMulCarry (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) = r at ih' ⊢
     unfold AddMul1Post at ih' ⊢
     obtain ⟨hsize, hframe, hval⟩ := ih'
@@ -168,7 +168,7 @@ theorem addMul1Loop_post (a : Array UInt64) (aOff n dOff : Nat) (m : UInt64)
       exact limbAt_set_ne dst (dOff + i) _ hdi j (by omega)
     · have hm : n - i = (n - (i + 1)) + 1 := by omega
       have hri : limbAt r (dOff + i) =
-          IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + dst[dOff + i]'hdi + c := by
+          addMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c := by
         rw [hframe (dOff + i) (by omega)]
         exact limbAt_set_self dst (dOff + i) _ hdi
       have hai : limbAt a (aOff + i) = a[aOff + i]'hxa := limbAt_of_lt hxa
@@ -199,10 +199,10 @@ theorem subMul1Loop_step (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (a
     (m : UInt64) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (i : Nat) (c : UInt64)
     (hin : i < n) (hxa : aOff + i < a.size) (hdi : dOff + i < dst.size)
     (hd' : dOff + n < (dst.set (dOff + i)
-      (dst[dOff + i]'hdi - (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c)) hdi).size) :
+      (subMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) hdi).size) :
     subMul1Loop dst dOff a aOff n m hd ha i c =
       subMul1Loop (dst.set (dOff + i)
-          (dst[dOff + i]'hdi - (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c)) hdi) dOff a aOff
+          (subMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) hdi) dOff a aOff
         n m hd' ha (i + 1) (subMulCarry (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) := by
   conv => lhs; rw [subMul1Loop]
   exact dite_eq_left hin
@@ -239,14 +239,14 @@ theorem subMul1Loop_post (a : Array UInt64) (aOff n dOff : Nat) (m : UInt64)
     have hxa : aOff + i < a.size := by omega
     have hdi : dOff + i < dst.size := by omega
     have hd' : dOff + n < (dst.set (dOff + i)
-        (dst[dOff + i]'hdi - (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c)) hdi).size := by
+        (subMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) hdi).size := by
       rw [Array.size_set]; exact hd
     have hstep := subMul_limb (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c
     have ih' := ih _ hd' (i + 1) (subMulCarry (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c)
       (by omega) hin
     rw [subMul1Loop_step dst dOff a aOff n m hd ha i c hin hxa hdi hd']
     generalize hr : subMul1Loop (dst.set (dOff + i)
-        (dst[dOff + i]'hdi - (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c)) hdi) dOff a aOff
+        (subMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) hdi) dOff a aOff
       n m hd' ha (i + 1) (subMulCarry (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c) = r at ih' ⊢
     unfold SubMul1Post at ih' ⊢
     obtain ⟨hsize, hframe, hval⟩ := ih'
@@ -256,7 +256,7 @@ theorem subMul1Loop_post (a : Array UInt64) (aOff n dOff : Nat) (m : UInt64)
       exact limbAt_set_ne dst (dOff + i) _ hdi j (by omega)
     · have hm : n - i = (n - (i + 1)) + 1 := by omega
       have hri : limbAt r (dOff + i) =
-          dst[dOff + i]'hdi - (IxMP.Word.mulWideLo (a[aOff + i]'hxa) m + c) := by
+          subMulLow (a[aOff + i]'hxa) m (dst[dOff + i]'hdi) c := by
         rw [hframe (dOff + i) (by omega)]
         exact limbAt_set_self dst (dOff + i) _ hdi
       have hai : limbAt a (aOff + i) = a[aOff + i]'hxa := limbAt_of_lt hxa

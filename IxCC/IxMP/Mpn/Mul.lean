@@ -16,11 +16,12 @@ values are stated in `IxMP.Mpn.Proof.Mul`.
 chains need). The 64 × 64 → 128-bit product is lane P's `IxMP.Word.mulWideHi` (a single `mul` on
 the certified route since lane W's stage W-a) and `IxMP.Word.mulWideLo` (`UInt64.mul`, which value
 numbering takes from the same `mul`), the high word first. The carry between limbs is a full limb
-(`hi + k1 + k2`, never wrapping); the one-bit carries are unsigned compares written as separate
-`let`s in the loop body (lane M finding 5). Proof-indexed loads, in-place `Array.set`, no pair, no
-limb array in a constructor field (lane S's R1–R5). **Load order:** the destination limb is loaded
-first and the operand limb last, so that the binding right after each load either reads it or is
-another load: otherwise `Own.Plain.NatDemand` guards the load (`natLor d 0`), which stops with
+(`hi + k1 + k2`, never wrapping); the one-bit carries are `IxMP.Word.addCarryLo/Out` and
+`subBorrowLo/Out` with carry in `0` (limb components pinned by statement since lane W's stage W-b: one
+`addCarry64`/`subBorrow64` each on the certified route, no compare or branch), each its own
+`let`. Proof-indexed loads, in-place `Array.set`, no pair, no limb array in a constructor field
+(lane S's R1–R5). **Load order:** the destination limb is loaded first and the operand limb last, so that the
+binding right after each load either reads it or is another load: otherwise `Own.Plain.NatDemand` guards the load (`natLor d 0`), which stops with
 `natOverflow` on a limb at or above `2^63` (lane M finding 8).
 -/
 
@@ -35,8 +36,8 @@ def mul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat)
     let x := a[aOff + i]'(by omega)
     let hw := IxMP.Word.mulWideHi x m
     let lw := IxMP.Word.mulWideLo x m
-    let r := lw + c
-    let k : UInt64 := if r < lw then 1 else 0
+    let r := IxMP.Word.addCarryLo lw c 0
+    let k := IxMP.Word.addCarryOut lw c 0
     mul1Loop (dst.set (dOff + i) r (by omega)) dOff a aOff n m
       (by rw [Array.size_set]; exact hd) ha (i + 1) (hw + k)
   else dst.set (dOff + n) c hd
@@ -55,10 +56,10 @@ def addMul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : N
     let x := a[aOff + i]'(by omega)
     let hw := IxMP.Word.mulWideHi x m
     let lw := IxMP.Word.mulWideLo x m
-    let s := lw + d
-    let k1 : UInt64 := if s < lw then 1 else 0
-    let r := s + c
-    let k2 : UInt64 := if r < s then 1 else 0
+    let s := IxMP.Word.addCarryLo lw d 0
+    let k1 := IxMP.Word.addCarryOut lw d 0
+    let r := IxMP.Word.addCarryLo s c 0
+    let k2 := IxMP.Word.addCarryOut s c 0
     addMul1Loop (dst.set (dOff + i) r (by omega)) dOff a aOff n m
       (by rw [Array.size_set]; exact hd) ha (i + 1) (hw + k1 + k2)
   else dst.set (dOff + n) c hd
@@ -78,10 +79,10 @@ def subMul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : N
     let x := a[aOff + i]'(by omega)
     let hw := IxMP.Word.mulWideHi x m
     let lw := IxMP.Word.mulWideLo x m
-    let t := lw + c
-    let k1 : UInt64 := if t < lw then 1 else 0
-    let r := d - t
-    let k2 : UInt64 := if d < t then 1 else 0
+    let t := IxMP.Word.addCarryLo lw c 0
+    let k1 := IxMP.Word.addCarryOut lw c 0
+    let r := IxMP.Word.subBorrowLo d t 0
+    let k2 := IxMP.Word.subBorrowOut d t 0
     subMul1Loop (dst.set (dOff + i) r (by omega)) dOff a aOff n m
       (by rw [Array.size_set]; exact hd) ha (i + 1) (hw + k1 + k2)
   else dst.set (dOff + n) c hd

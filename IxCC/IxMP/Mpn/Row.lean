@@ -14,11 +14,14 @@ windows, in a shape the certified route compiles better at a run-time offset `j`
 
 **Code shape (lane M finding 9).** On the certified route a loop function with more than six
 parameters, erased proof parameters included, is not if-converted: its compare-and-select carries
-become mispredicted branches (24.6 against 3.55 cycles per limb product, the same row with one
-unused parameter added; `notes/mpn.md`). So these loops take six parameters or fewer and no proof
-parameter: the length is `a.size`, and the bounds are tested at run time (`if h : j + i < dst.size`),
-which value numbering merges with the array access's own test; under the specification's
-hypothesis the tests always pass. Loads: destination first, operand last (finding 8).
+become mispredicted branches (16.9 against 3.55 cycles per limb product, the same row with one
+unused parameter added; `notes/mpn.md`). The likely cause: entry-level odd versioning
+(`findVersionOddFuncSite`, `IxCC/Lir/Opt/Unroll.lean`) refuses functions with more than six
+parameters. So these loops take six parameters or fewer and no proof parameter: the length is
+`a.size`, and the bounds are tested at run time (`if h : j + i < dst.size`), which value numbering
+merges with the array access's own test; under the specification's hypothesis the tests always
+pass. Loads: destination first, operand last (finding 8). Carries: as in
+`IxMP.Mpn.Mul`, `IxMP.Word.addCarryLo/Out` with carry in `0`.
 -/
 
 set_option autoImplicit false
@@ -32,8 +35,8 @@ def mulRowLoop (dst a : Array UInt64) (m : UInt64) (i : Nat) (c : UInt64) : Arra
       let x := a[i]
       let hw := IxMP.Word.mulWideHi x m
       let lw := IxMP.Word.mulWideLo x m
-      let r := lw + c
-      let k : UInt64 := if r < lw then 1 else 0
+      let r := IxMP.Word.addCarryLo lw c 0
+      let k := IxMP.Word.addCarryOut lw c 0
       mulRowLoop (dst.set i r hk) a m (i + 1) (hw + k)
     else dst
   else if h : a.size < dst.size then dst.set a.size c h else dst
@@ -51,10 +54,10 @@ def addMulRowLoop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
       let x := a[i]
       let hw := IxMP.Word.mulWideHi x m
       let lw := IxMP.Word.mulWideLo x m
-      let s := lw + d
-      let k1 : UInt64 := if s < lw then 1 else 0
-      let r := s + c
-      let k2 : UInt64 := if r < s then 1 else 0
+      let s := IxMP.Word.addCarryLo lw d 0
+      let k1 := IxMP.Word.addCarryOut lw d 0
+      let r := IxMP.Word.addCarryLo s c 0
+      let k2 := IxMP.Word.addCarryOut s c 0
       addMulRowLoop (dst.set (j + i) r hk) j a m (i + 1) (hw + k1 + k2)
     else dst
   else if h : j + a.size < dst.size then dst.set (j + a.size) c h else dst

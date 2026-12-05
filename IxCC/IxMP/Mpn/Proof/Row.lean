@@ -23,7 +23,7 @@ open IxMP.Spec
 theorem mulRowLoop_step (dst a : Array UInt64) (m : UInt64) (i : Nat) (c : UInt64)
     (hin : i < a.size) (hk : i < dst.size) :
     mulRowLoop dst a m i c =
-      mulRowLoop (dst.set i (IxMP.Word.mulWideLo (a[i]'hin) m + c) hk) a m (i + 1)
+      mulRowLoop (dst.set i (mulLow (a[i]'hin) m c) hk) a m (i + 1)
         (mulCarry (a[i]'hin) m c) := by
   conv => lhs; rw [mulRowLoop]
   rw [dite_eq_left hin, dite_eq_left hk]
@@ -55,12 +55,12 @@ theorem mulRowLoop_post (a : Array UInt64) (m : UInt64) :
     intro dst i c hd hk hi
     have hin : i < a.size := by omega
     have hdi : i < dst.size := by omega
-    have hd' : a.size < (dst.set i (IxMP.Word.mulWideLo (a[i]'hin) m + c) hdi).size := by
+    have hd' : a.size < (dst.set i (mulLow (a[i]'hin) m c) hdi).size := by
       rw [Array.size_set]; exact hd
     have hstep := mul_limb (a[i]'hin) m c
     have ih' := ih _ (i + 1) (mulCarry (a[i]'hin) m c) hd' (by omega) hin
     rw [mulRowLoop_step dst a m i c hin hdi]
-    generalize hr : mulRowLoop (dst.set i (IxMP.Word.mulWideLo (a[i]'hin) m + c) hdi) a m (i + 1)
+    generalize hr : mulRowLoop (dst.set i (mulLow (a[i]'hin) m c) hdi) a m (i + 1)
       (mulCarry (a[i]'hin) m c) = r at ih' ⊢
     unfold MulRowPost at ih' ⊢
     obtain ⟨hsize, hframe, hval⟩ := ih'
@@ -69,7 +69,7 @@ theorem mulRowLoop_post (a : Array UInt64) (m : UInt64) :
       rw [hframe k' (by omega)]
       exact limbAt_set_ne dst i _ hdi k' (by omega)
     · have hm : a.size - i = (a.size - (i + 1)) + 1 := by omega
-      have hri : limbAt r i = IxMP.Word.mulWideLo (a[i]'hin) m + c := by
+      have hri : limbAt r i = mulLow (a[i]'hin) m c := by
         rw [hframe i (by omega)]
         exact limbAt_set_self dst i _ hdi
       have hai : limbAt a i = a[i]'hin := limbAt_of_lt hin
@@ -94,7 +94,7 @@ theorem mulRow_spec (dst a : Array UInt64) (m : UInt64) (h : a.size < dst.size) 
 theorem addMulRowLoop_step (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
     (i : Nat) (c : UInt64) (hin : i < a.size) (hk : j + i < dst.size) :
     addMulRowLoop dst j a m i c =
-      addMulRowLoop (dst.set (j + i) (IxMP.Word.mulWideLo (a[i]'hin) m + dst[j + i]'hk + c) hk) j a m
+      addMulRowLoop (dst.set (j + i) (addMulLow (a[i]'hin) m (dst[j + i]'hk) c) hk) j a m
         (i + 1) (addMulCarry (a[i]'hin) m (dst[j + i]'hk) c) := by
   conv => lhs; rw [addMulRowLoop]
   rw [dite_eq_left hin, dite_eq_left hk]
@@ -131,13 +131,13 @@ theorem addMulRowLoop_post (a : Array UInt64) (j : Nat) (m : UInt64) :
     have hin : i < a.size := by omega
     have hdi : j + i < dst.size := by omega
     have hd' : j + a.size < (dst.set (j + i)
-        (IxMP.Word.mulWideLo (a[i]'hin) m + dst[j + i]'hdi + c) hdi).size := by
+        (addMulLow (a[i]'hin) m (dst[j + i]'hdi) c) hdi).size := by
       rw [Array.size_set]; exact hd
     have hstep := addMul_limb (a[i]'hin) m (dst[j + i]'hdi) c
     have ih' := ih _ (i + 1) (addMulCarry (a[i]'hin) m (dst[j + i]'hdi) c) hd' (by omega) hin
     rw [addMulRowLoop_step dst j a m i c hin hdi]
     generalize hr : addMulRowLoop (dst.set (j + i)
-        (IxMP.Word.mulWideLo (a[i]'hin) m + dst[j + i]'hdi + c) hdi) j a m (i + 1)
+        (addMulLow (a[i]'hin) m (dst[j + i]'hdi) c) hdi) j a m (i + 1)
       (addMulCarry (a[i]'hin) m (dst[j + i]'hdi) c) = r at ih' ⊢
     unfold AddMulRowPost at ih' ⊢
     obtain ⟨hsize, hframe, hval⟩ := ih'
@@ -146,7 +146,7 @@ theorem addMulRowLoop_post (a : Array UInt64) (j : Nat) (m : UInt64) :
       rw [hframe k' (by omega)]
       exact limbAt_set_ne dst (j + i) _ hdi k' (by omega)
     · have hm : a.size - i = (a.size - (i + 1)) + 1 := by omega
-      have hri : limbAt r (j + i) = IxMP.Word.mulWideLo (a[i]'hin) m + dst[j + i]'hdi + c := by
+      have hri : limbAt r (j + i) = addMulLow (a[i]'hin) m (dst[j + i]'hdi) c := by
         rw [hframe (j + i) (by omega)]
         exact limbAt_set_self dst (j + i) _ hdi
       have hai : limbAt a i = a[i]'hin := limbAt_of_lt hin

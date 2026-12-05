@@ -10,10 +10,11 @@ import IxMP.Mpn.Proof.WordCarry
 import IxMP.Mpn.Proof.Row
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
-`addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow` and the one-limb lemmas) and for the explicit
-natural `IxMP.Natural` (`normalize`, `ofLimbs`, `add`, `sub`, `mul`, `cmp`, `beq`, `blt`, `ble`). Every theorem
-depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no
-`Lean.ofReduceBool` / `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
+`addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow` and
+the one-limb lemmas) and for the explicit natural `IxMP.Natural` (`normalize`, `ofLimbs`, `add`,
+`sub`, `mul`, `cmp`, `beq`, `blt`, `ble`). Every theorem depends on a subset of
+`[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
+`Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
 /-- info: 'IxMP.Mpn.addHi_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addHi_spec
@@ -21,28 +22,28 @@ depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, 
 /-- info: 'IxMP.Mpn.subHi_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.subHi_spec
 
-/-- info: 'IxMP.Mpn.addN_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addN_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addN_spec
 
-/-- info: 'IxMP.Mpn.natOfWindow_addN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.natOfWindow_addN' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.natOfWindow_addN
 
-/-- info: 'IxMP.Mpn.addNIn_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.addNIn_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addNIn_spec
 
-/-- info: 'IxMP.Mpn.natOfWindow_addNIn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.natOfWindow_addNIn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.natOfWindow_addNIn
 
-/-- info: 'IxMP.Mpn.subN_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.subN_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.subN_spec
 
-/-- info: 'IxMP.Mpn.natOfWindow_subN_of_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.natOfWindow_subN_of_le' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.natOfWindow_subN_of_le
 
-/-- info: 'IxMP.Mpn.subNIn_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.subNIn_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.subNIn_spec
 
-/-- info: 'IxMP.Mpn.natOfWindow_subNIn' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Mpn.natOfWindow_subNIn' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.natOfWindow_subNIn
 
 /-- info: 'IxMP.Mpn.cmpN_eq' depends on axioms: [propext, Quot.sound] -/
@@ -57,16 +58,16 @@ depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, 
 /-- info: 'IxMP.Natural.toNat_ofLimbs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_ofLimbs
 
-/-- info: 'IxMP.Natural.natOfLimbs_addLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Natural.natOfLimbs_addLimbs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.natOfLimbs_addLimbs
 
-/-- info: 'IxMP.Natural.toNat_add' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_add' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_add
 
-/-- info: 'IxMP.Natural.natOfLimbs_subLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Natural.natOfLimbs_subLimbs' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.natOfLimbs_subLimbs
 
-/-- info: 'IxMP.Natural.toNat_sub' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxMP.Natural.toNat_sub' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_sub
 
 /-- info: 'IxMP.Natural.cmpLimbs_eq' depends on axioms: [propext, Quot.sound] -/
@@ -134,3 +135,9 @@ depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, 
 
 /-- info: 'IxMP.Mpn.addMulRow_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.addMulRow_spec
+
+/-- info: 'IxMP.Mpn.addCarry_limb' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addCarry_limb
+
+/-- info: 'IxMP.Mpn.subBorrow_limb' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subBorrow_limb

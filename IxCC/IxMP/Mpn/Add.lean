@@ -1,3 +1,5 @@
+import IxMP.Word
+
 /-!
 # Addition kernels (`IxMP.Mpn.Add`)
 
@@ -12,18 +14,21 @@ against `IxMP.Spec.natOfWindow`.
 
 **Code shape** (lane M's code-shape table, `notes/mpn.md`; lane S's rules R1–R4): every load is
 proof-indexed; the destination is consumed and updated with `Array.set`; the carry inside a loop is a
-`UInt64` 0 or 1 computed by two unsigned compares (selected as `cmp; cmov`, no branch); no function
-returns a pair, and no limb array is ever placed in a constructor field (a carry out is written into
-the destination instead); every helper inside a loop returns one value. The kernels use only Lean's
-own `UInt64` operations (no limb primitive of `IxCC.BigNat.LimbOps`).
+`UInt64` 0 or 1 from `IxMP.Word.addCarryLo/Out` (limb components pinned by statement since lane W's
+stage W-b: one `addCarry64`, an `adc`, on the certified route; `addHi` below is the compare form they
+replaced, kept for `IxMP.Mpn.Proof.WordCarry`); no function returns a pair, and no limb array is
+ever placed in a constructor field (a carry out is written into the destination instead); every
+helper inside a loop returns one value. The kernels use Lean's own `UInt64` operations and
+`IxMP.Word` (no limb primitive of `IxCC.BigNat.LimbOps`).
 -/
 
 set_option autoImplicit false
 
 namespace IxMP.Mpn
 
-/-- The carry out of `x + y + c` for `c ∈ {0, 1}`: two unsigned compares. The loops write it as
-separate `let`s (`s := x + y`, `c1`, `r := s + c`, `c2`), which is this definitionally: written as a
+/-- The carry out of `x + y + c` for `c ∈ {0, 1}`: two unsigned compares. The compare form of the
+loops before W-b (`IxMP.Word.addCarryOut x y c = addHi x y c` for such `c`: `IxMP.Mpn.addCarryOut_eq`);
+to switch back, write it as separate `let`s (`s := x + y`, `c1`, `r := s + c`, `c2`): written as a
 call of this helper, the backend materialized one compare as a `Bool` and branched on it
 (27 cycles per limb against 6 on random carries; `notes/mpn.md`). -/
 @[inline] def addHi (x y c : UInt64) : UInt64 :=
@@ -36,12 +41,10 @@ def addNLoop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (
   if hi : i < n then
     let x := a[aOff + i]'(by omega)
     let y := b[bOff + i]'(by omega)
-    let s := x + y
-    let c1 : UInt64 := if s < x then 1 else 0
-    let r := s + c
-    let c2 : UInt64 := if r < s then 1 else 0
+    let r := IxMP.Word.addCarryLo x y c
+    let c' := IxMP.Word.addCarryOut x y c
     addNLoop (dst.set (dOff + i) r (by omega)) dOff a aOff b bOff n
-      (by rw [Array.size_set]; exact hd) ha hb (i + 1) (c1 + c2)
+      (by rw [Array.size_set]; exact hd) ha hb (i + 1) c'
   else dst.set (dOff + n) c hd
 termination_by n - i
 
@@ -73,12 +76,10 @@ def addNInLoop (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bOff n m : 
   if hi : i < n then
     let x := dst[dOff + i]'(by omega)
     let y := b[bOff + i]'(by omega)
-    let s := x + y
-    let c1 : UInt64 := if s < x then 1 else 0
-    let r := s + c
-    let c2 : UInt64 := if r < s then 1 else 0
+    let r := IxMP.Word.addCarryLo x y c
+    let c' := IxMP.Word.addCarryOut x y c
     addNInLoop (dst.set (dOff + i) r (by omega)) dOff b bOff n m hnm
-      (by rw [Array.size_set]; exact hd) hb (i + 1) (c1 + c2)
+      (by rw [Array.size_set]; exact hd) hb (i + 1) c'
   else if c = 0 then dst
   else incLoop dst dOff m hd n
 termination_by n - i
