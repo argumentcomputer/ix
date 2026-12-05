@@ -100,25 +100,29 @@ def optCost : Option Code → Nat | none => 0 | some c => codeCost c
 end
 
 mutual
-def collectCallsCode (es : List FunId) (cnt : Src.NatMap Nat) : Code → List FunId × Src.NatMap Nat
-  | .bind _ (.call g _) k => collectCallsCode (g :: es) (cnt.insert g (cnt.getD g 0 + 1)) k
-  | .bind _ _ k => collectCallsCode es cnt k
-  | .jp _ _ _ b k => let (es1, cnt1) := collectCallsCode es cnt b; collectCallsCode es1 cnt1 k
-  | .case _ alts d => let (es1, cnt1) := collectCallsAlts es cnt alts; collectCallsOpt es1 cnt1 d
-  | .tcall g _ => (g :: es, cnt.insert g (cnt.getD g 0 + 1))
+def collectCallsCode (self : FunId) (es : List FunId) (cnt : Src.NatMap Nat) : Code → List FunId × Src.NatMap Nat
+  | .bind _ (.call g _) k =>
+    let cnt' := if g == self then cnt else cnt.insert g (cnt.getD g 0 + 1)
+    collectCallsCode self (g :: es) cnt' k
+  | .bind _ _ k => collectCallsCode self es cnt k
+  | .jp _ _ _ b k => let (es1, cnt1) := collectCallsCode self es cnt b; collectCallsCode self es1 cnt1 k
+  | .case _ alts d => let (es1, cnt1) := collectCallsAlts self es cnt alts; collectCallsOpt self es1 cnt1 d
+  | .tcall g _ =>
+    let cnt' := if g == self then cnt else cnt.insert g (cnt.getD g 0 + 1)
+    (g :: es, cnt')
   | .jmp .. | .ret _ | .trap => (es, cnt)
-def collectCallsAlts (es : List FunId) (cnt : Src.NatMap Nat) : List Alt → List FunId × Src.NatMap Nat
+def collectCallsAlts (self : FunId) (es : List FunId) (cnt : Src.NatMap Nat) : List Alt → List FunId × Src.NatMap Nat
   | [] => (es, cnt)
-  | .mk _ b :: r => let (es1, cnt1) := collectCallsCode es cnt b; collectCallsAlts es1 cnt1 r
-def collectCallsOpt (es : List FunId) (cnt : Src.NatMap Nat) : Option Code → List FunId × Src.NatMap Nat
+  | .mk _ b :: r => let (es1, cnt1) := collectCallsCode self es cnt b; collectCallsAlts self es1 cnt1 r
+def collectCallsOpt (self : FunId) (es : List FunId) (cnt : Src.NatMap Nat) : Option Code → List FunId × Src.NatMap Nat
   | none => (es, cnt)
-  | some c => collectCallsCode es cnt c
+  | some c => collectCallsCode self es cnt c
 end
 
 def buildCallGraph (P : Program) :
     Src.NatMap (List FunId) × Src.NatMap (List FunId) × Src.NatMap Nat × Nat :=
   P.funList.foldl (fun (edges, rev, cnt, total) (f, fd) =>
-    let (es, cnt') := collectCallsCode [] cnt fd.body
+    let (es, cnt') := collectCallsCode f [] cnt fd.body
     let (uniqEs, _) := es.foldl (fun (acc, (seen : Src.NatSet)) g =>
       if seen.contains g then (acc, seen) else (g :: acc, seen.insert g)) ([], (.leaf : Src.NatSet))
     let rev' := uniqEs.foldl (fun (m : Src.NatMap (List FunId)) g => m.insert g (f :: m.getD g [])) rev

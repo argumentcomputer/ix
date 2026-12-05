@@ -1256,4 +1256,248 @@ private def elideCtorFbipReuseProg : Fir.Program :=
   | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
 
+/-! ## External Call-Site Counting for Multi-Arm Self-Tail-Rec Helpers (`SmallInline`) -/
+
+-- Positive control: a self-tail-recursive helper with 2 external call sites AND 2 self-`tcall`
+-- arms returning a 3-level nested `pairInfoE` has `extCounts = 2 <= 2` (self-`tcall`s excluded),
+-- so `SmallInline.run` inlines both external sites and `SpecInline.run` unpacks all 3 pair levels.
+private def unpack3PairBody (resV base : Fir.Var) (k : Fir.Var → Fir.Code) : Fir.Code :=
+  .case resV
+    [ .mk pairKeyE
+        (.bind base (.proj resV pairKeyE 0)
+          (.bind (base + 1) (.proj resV pairKeyE 1)
+            (.case (base + 1)
+              [ .mk pairKeyE
+                  (.bind (base + 2) (.proj (base + 1) pairKeyE 0)
+                    (.bind (base + 3) (.proj (base + 1) pairKeyE 1)
+                      (.case (base + 3)
+                        [ .mk pairKeyE
+                            (.bind (base + 4) (.proj (base + 3) pairKeyE 0)
+                              (.bind (base + 5) (.proj (base + 3) pairKeyE 1)
+                                (.bind (base + 6) (.prim .natAdd [.var base, .var (base + 2)])
+                                  (.bind (base + 7) (.prim .natAdd [.var (base + 4), .var (base + 5)])
+                                    (.bind (base + 8) (.prim .natAdd [.var (base + 6), .var (base + 7)])
+                                      (k (base + 8))))))) ]
+                        none))) ]
+              none))) ]
+    none
+
+private def selfRecTwoExtMultiArmProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1001 [], params := [(0, .tobj), (1, .tobj)], vars := 40
+    body :=
+      .bind 2 (.call 1 [.var 0, .lit (.nat 1), .lit (.nat 2), .lit (.nat 3)])
+        (unpack3PairBody 2 10 fun s1 =>
+          .bind 3 (.call 1 [.var 1, .lit (.nat 4), .lit (.nat 5), .lit (.nat 6)])
+            (unpack3PairBody 3 20 fun s2 =>
+              .bind 30 (.prim .natAdd [.var s1, .var s2]) (.ret (.var 30))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1002 [], params := [(0, .tobj), (1, .tobj), (2, .tobj), (3, .tobj)], vars := 30
+    body :=
+      .case 0
+        [ .mk natZeroKey
+            (.bind 4 (.ctor pairInfoE [.var 2, .var 3])
+              (.bind 5 (.ctor pairInfoE [.var 1, .var 4])
+                (.bind 6 (.ctor pairInfoE [.var 0, .var 5]) (.ret (.var 6)))))
+        , .mk natSuccKey
+            (.bind 7 (.proj 0 natSuccKey 0)
+              (.case 7
+                [ .mk natZeroKey
+                    (.bind 8 (.prim .natAdd [.var 1, .lit (.nat 1)])
+                      (.bind 9 (.prim .natAdd [.var 2, .lit (.nat 2)])
+                        (.tcall 1 [.var 7, .var 8, .var 9, .var 3])))
+                , .mk natSuccKey
+                    (.bind 10 (.prim .natAdd [.var 1, .lit (.nat 2)])
+                      (.bind 11 (.prim .natAdd [.var 3, .lit (.nat 4)])
+                        (.tcall 1 [.var 7, .var 10, .var 2, .var 11]))) ]
+                none)) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.run (SmallInline.run selfRecTwoExtMultiArmProg)).fun? 0 with
+  | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
+  | none => false
+
+#guard match Fir.run selfRecTwoExtMultiArmProg 40 0 [.lit (.nat 3), .lit (.nat 2)],
+             Fir.run (SpecInline.run (SmallInline.run selfRecTwoExtMultiArmProg)) 40 0
+               [.lit (.nat 3), .lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
+/-! ## Guard-Hoisted Constant-Bound Counted-Loop Specialization (`LoopUnroll`) -/
+
+private def boolFalseKey : Key.CtorKey := .src 915
+private def boolTrueKey : Key.CtorKey := .src 916
+
+private def loopUnrollCtors : List Lam.CtorInfo :=
+  elideCtors ++
+    [ { key := boolFalseKey, tag := 0, arity := 0 },
+      { key := boolTrueKey, tag := 1, arity := 0 } ]
+
+private def loopUnrollKnown : Lam.Known :=
+  { arrFuseKnown with boolFalse := some boolFalseKey, boolTrue := some boolTrueKey }
+
+private def hasCasePrefix : Fir.Code → Bool
+  | .bind _ _ k => hasCasePrefix k
+  | .case .. => true
+  | _ => false
+
+private def extractFastPath (kT : Key.CtorKey) : Nat → Fir.Code → Option Fir.Code
+  | 0, c => some c
+  | n + 1, .bind x r k =>
+    if hasCasePrefix k then extractFastPath kT n k else some (.bind x r k)
+  | n + 1, .case _ alts d =>
+    match LoopUnroll.findAlt kT alts d with
+    | some b => extractFastPath kT n b
+    | none => none
+  | _, c => some c
+
+private def startsWithZeroGuard : Fir.Code → Bool
+  | .bind _ (.prim .natBeq [_, .lit (.nat 0)]) (.case _ _ none) => true
+  | _ => false
+
+-- (a) Positive control: 4-iteration constant-bound `arrGet` loop unrolls into a straight-line
+-- fast path (0 `tcall`s, 4 `arrGet`s) guarded by `i == 0` and `4 <= arrSize a`, with exact
+-- `Fir.run` parity on in-bounds fast path, OOB slow-path fallback, and non-zero start fallback.
+private def mkConstLoopFun (tripCount : Nat) (keyId : Nat) : Fir.Fun := {
+  key := .const keyId [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 20
+  body :=
+    .bind 3 (.prim .natBlt [.var 0, .lit (.nat tripCount)])
+      (.case 3
+        [ .mk boolFalseKey (.ret (.var 2))
+        , .mk boolTrueKey
+            (.bind 4 (.prim (.arr .size) [.var 1])
+              (.bind 5 (.prim .natBlt [.var 0, .var 4])
+                (.case 5
+                  [ .mk boolTrueKey
+                      (.bind 6 (.prim (.arr .get) [.var 1, .var 0])
+                        (.bind 7 (.prim .natAdd [.var 2, .var 6])
+                          (.bind 8 (.prim .natAdd [.var 0, .lit (.nat 1)])
+                            (.tcall 1 [.var 8, .var 1, .var 7]))))
+                  , .mk boolFalseKey (.ret (.var 2)) ]
+                  none))) ]
+        none)
+}
+
+private def loopConstBoundProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1003 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.prim (.arr .replicate) [.var 1, .lit (.nat 3)])
+        (.bind 3 (.call 1 [.var 0, .var 2, .lit (.nat 0)]) (.ret (.var 3)))
+  }
+  { funs := Src.NatMap.ofDense [f0, mkConstLoopFun 4 1004], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (LoopUnroll.run loopConstBoundProg).fun? 1 with
+  | some fd1 =>
+    startsWithZeroGuard fd1.body &&
+    match extractFastPath boolTrueKey 30 fd1.body with
+    | some fast => countCallsTo 1 fast == 0 && countArrOpCode .get fast == 4
+    | none => false
+  | none => false
+
+-- In-bounds (`i = 0`, `len = 6`): executes unrolled fast path.
+#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 0), .lit (.nat 6)],
+             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 0), .lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 12)
+  | _, _ => false
+
+-- OOB array (`i = 0`, `len = 2`): hoisted length guard falls back cleanly to slow path.
+#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 0), .lit (.nat 2)],
+             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 0), .lit (.nat 2)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 6)
+  | _, _ => false
+
+-- Non-zero start (`i = 2`, `len = 6`): entry `i == 0` guard falls back cleanly to slow path.
+#guard match Fir.run loopConstBoundProg 30 0 [.lit (.nat 2), .lit (.nat 6)],
+             Fir.run (LoopUnroll.run loopConstBoundProg) 30 0 [.lit (.nat 2), .lit (.nat 6)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 6)
+  | _, _ => false
+
+-- (b) Positive control: variable-offset (`offBound`) + `UInt8.toNat` 256-entry table-lookup
+-- 4-iteration loop unrolls straight-line (0 `tcall`s, 8 `arrGet`s) with exact parity on
+-- in-bounds fast path, OOB offset fallback, and short-table fallback.
+private def loopOffTableProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 1005 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 12
+    body :=
+      .bind 3 (.prim (.arr .replicate) [.var 0, .lit (.nat 5)])
+        (.bind 4 (.prim (.arr .replicate) [.var 2, .lit (.nat 7)])
+          (.bind 5 (.call 1 [.lit (.nat 0), .var 3, .var 1, .var 4, .lit (.nat 0)]) (.ret (.var 5))))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 1006 [],
+    params := [(0, .tobj), (1, .tobj), (2, .tobj), (3, .tobj), (4, .tobj)], vars := 25
+    body :=
+      .bind 5 (.prim .natBlt [.var 0, .lit (.nat 4)])
+        (.case 5
+          [ .mk boolFalseKey (.ret (.var 4))
+          , .mk boolTrueKey
+              (.bind 6 (.prim .natAdd [.var 2, .var 0])
+                (.bind 7 (.prim (.arr .size) [.var 1])
+                  (.bind 8 (.prim .natBlt [.var 6, .var 7])
+                    (.case 8
+                      [ .mk boolTrueKey
+                          (.bind 9 (.prim (.arr .get) [.var 1, .var 6])
+                            (.bind 10 (.prim (.word .w8 .toNat) [.var 9])
+                              (.bind 11 (.prim (.arr .size) [.var 3])
+                                (.bind 12 (.prim .natBlt [.var 10, .var 11])
+                                  (.case 12
+                                    [ .mk boolTrueKey
+                                        (.bind 13 (.prim (.arr .get) [.var 3, .var 10])
+                                          (.bind 14 (.prim .natAdd [.var 4, .var 13])
+                                            (.bind 15 (.prim .natAdd [.var 0, .lit (.nat 1)])
+                                              (.tcall 1 [.var 15, .var 1, .var 2, .var 3, .var 14]))))
+                                    , .mk boolFalseKey (.ret (.var 4)) ]
+                                    none)))))
+                      , .mk boolFalseKey (.ret (.var 4)) ]
+                      none)))) ]
+          none)
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match (LoopUnroll.run loopOffTableProg).fun? 1 with
+  | some fd1 =>
+    startsWithZeroGuard fd1.body &&
+    match extractFastPath boolTrueKey 50 fd1.body with
+    | some fast => countCallsTo 1 fast == 0 && countArrOpCode .get fast == 8
+    | none => false
+  | none => false
+
+-- In-bounds (`srcLen = 8`, `off = 3`, `tblLen = 256`): fast path.
+#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 3), .lit (.nat 256)],
+             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+               [.lit (.nat 8), .lit (.nat 3), .lit (.nat 256)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 28)
+  | _, _ => false
+
+-- OOB offset (`srcLen = 8`, `off = 6`, `tblLen = 256`): `offBound` fallback.
+#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 6), .lit (.nat 256)],
+             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+               [.lit (.nat 8), .lit (.nat 6), .lit (.nat 256)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 14)
+  | _, _ => false
+
+-- Short table (`srcLen = 8`, `off = 0`, `tblLen = 10`): `constBound 256` fallback.
+#guard match Fir.run loopOffTableProg 40 0 [.lit (.nat 8), .lit (.nat 0), .lit (.nat 10)],
+             Fir.run (LoopUnroll.run loopOffTableProg) 40 0
+               [.lit (.nat 8), .lit (.nat 0), .lit (.nat 10)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 28)
+  | _, _ => false
+
+-- (c) Negative control: trip count `20 > LoopUnroll.maxUnroll` is left untouched.
+private def loopTooBigProg : Fir.Program :=
+  let f0 := mkConstLoopFun 20 1007
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := loopUnrollCtors, known := loopUnrollKnown }
+
+#guard match loopTooBigProg.fun? 0, (LoopUnroll.run loopTooBigProg).fun? 0 with
+  | some orig, some after => !startsWithZeroGuard after.body && after.vars == orig.vars
+  | _, _ => false
+
 end IxCCTests.Own.Plain.PlainTests
