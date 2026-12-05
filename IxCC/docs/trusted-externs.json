@@ -1225,7 +1225,7 @@
       "IxCC/Fir/Proof/ArrFree.lean": "b3603c47dd513093c577571aa364f9cd38d606144628ff5aa8ad573bae9dcb96",
       "IxCC/X86/ByteEval.lean": "adaec634134987b079152c77253c2bd5515ffe64551359775983a5aef960c60c",
       "IxCC/Cfg/Rc/Proof/Native/RawFacts.lean": "530240288c472b756ebb5b9cb3eddaecedc0a06b86fd0cc390821c2de2d539f6",
-      "IxCCTests/Own/Strip.lean": "d54f1e7e79cfa8046002cb58b09823ff62109fe37b3d9cacfbc8964eb7f21042",
+      "IxCCTests/Own/Strip.lean": "099a44c21fe6c6c0d9b8fb2eae9f5bab269bffe768f1b6d8d237b32972f5aea7",
       "IxCC/Rt/Rc/Proof/PartitionCount.lean": "0461ecdc630d7c4db4e669e6362a74aa5644f42de46cd0379632e3aacb6339ad",
       "IxCC/Lir/Print.lean": "a091a3398731d993a7d337b1d1451f491a48b8d1fddf86fb1a97508ffd299f8a",
       "IxCCGrounding/CaseBlind.lean": "87732816b791c73871131d3fe107b0f041ce3ba8547a5fa5129296c10a398696",
