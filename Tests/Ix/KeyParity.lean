@@ -161,7 +161,8 @@ def pinnedKeys (text : String) : Except String (List (String × String)) := do
   let mut out := []
   for raw in text.splitOn "\n" do
     let line := raw.trimAscii.toString
-    if line.isEmpty || line.startsWith "#" || line.startsWith "shrinker " then continue
+    if line.isEmpty || line.startsWith "#" || line.startsWith "shrinker " ||
+        line.startsWith "binding " then continue
     if line.startsWith "parameters " then
       let expected :=
         s!"parameters log_blowup {keyParams.logBlowup} num_queries {keyParams.numQueries}"

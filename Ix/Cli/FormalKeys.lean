@@ -39,11 +39,14 @@ def parametersLine (params : FormalProver.ProtocolParameters := {}) : String :=
 
 /-- The pins of a pin file. Comments start with `#`; the `parameters` line
 must state the default STARK parameters, under which systems are prepared.
-`shrinker` lines (`shrinker <mode> <profile> <hops> <lowering> <key>`) are
-checked for shape only and not returned. -/
+`shrinker` lines (`shrinker <mode> <profile> <hops> <lowering> <key>`) and an
+optional `binding` line (`binding <64-hex-digest>`) are checked for shape only
+and not returned; use `parseBinding` to read the pinned default-table binding
+proof digest. -/
 def parse (text : String) : Except String (Array Pin) := do
   let mut pins : Array Pin := #[]
   let mut parameters := false
+  let mut seenBinding := false
   for raw in text.splitOn "\n" do
     let line := raw.trimAscii.toString
     if line.isEmpty || line.startsWith "#" then continue
@@ -57,6 +60,16 @@ def parse (text : String) : Except String (Array Pin) := do
       unless words.length == 6 && (words.getD 5 "").length == 64 do
         throw s!"malformed shrinker pin line `{line}`"
       continue
+    if line.startsWith "binding " then
+      if seenBinding then
+        throw "binding proof is pinned twice"
+      match line.splitOn " " with
+      | ["binding", digest] =>
+        unless digest.length == 64 && (Address.fromString digest).isSome do
+          throw s!"malformed binding pin line `{line}`"
+        seenBinding := true
+        continue
+      | _ => throw s!"malformed binding pin line `{line}`"
     let (program, identity, key, entry) ← match line.splitOn " " with
       | [program, identity, key] => pure (program, identity, key, (none : Option Nat))
       | [program, identity, key, entry] =>
@@ -70,6 +83,28 @@ def parse (text : String) : Except String (Array Pin) := do
     pins := pins.push { program, identity, key, entry }
   unless parameters do throw "the pins do not state their STARK parameters"
   return pins
+
+/-- Extract the optional pinned default-table binding proof digest from a pin
+file (`binding <64-hex-digest>`), after validating the whole file via `parse`. -/
+def parseBinding (text : String) : Except String (Option Address) := do
+  let _ ← parse text
+  let mut found : Option Address := none
+  for raw in text.splitOn "\n" do
+    let line := raw.trimAscii.toString
+    if line.startsWith "binding " then
+      match line.splitOn " " with
+      | ["binding", digest] =>
+        let some addr := Address.fromString digest
+          | throw s!"malformed binding pin line `{line}`"
+        found := some addr
+      | _ => throw s!"malformed binding pin line `{line}`"
+  return found
+
+/-- The optional pinned default-table binding proof digest from
+`tools/formal-aiur.keys`, if that file carries a `binding <digest>` line. -/
+def pinnedBinding? : IO (Option Address) :=
+  IO.ofExcept ((parseBinding Ix.FormalAiurKeys.text).mapError
+    fun e => s!"tools/formal-aiur.keys: {e}")
 
 /-- The committed pin of `program`. -/
 def pinned (program : String) : IO Pin := do
@@ -190,9 +225,12 @@ def pinnedAllowedForFixedIxvmAggr (aggrKey : ByteArray) (aggrIndex : Nat)
       but tools/formal-aiur.keys pins {ixvmPin.key}")
   return Aggr.allowedOfDigests ixvmDigest.hash ixvmIndex (Address.blake3 aggrKey).hash aggrIndex
 
-/-- A pin file stating `pins` and the shrinker pin lines `shrinker` (each
-ending in a newline). -/
-def render (pins : Array Pin) (shrinker : String := "") : String :=
+/-- A pin file stating `pins`, the shrinker pin lines `shrinker` (each
+ending in a newline), and an optional `binding <digest>` line when `binding`
+is `some digest`. When `binding` is `none`, the rendered bytes are identical to
+a pin file without a default-table binding pin. -/
+def render (pins : Array Pin) (shrinker : String := "") (binding : Option String := none) :
+    String :=
   let header := [
     "# Pinned identities and verifying keys of the certified formal Aiur programs.",
     "#",
@@ -216,6 +254,9 @@ def render (pins : Array Pin) (shrinker : String := "") : String :=
     match p.entry with
     | some entry => s!"{p.program} {p.identity} {p.key} {entry}"
     | none => s!"{p.program} {p.identity} {p.key}"
-  "\n".intercalate (header ++ (pins.map line).toList) ++ "\n" ++ shrinker
+  let bindingLine := match binding with
+    | some digest => s!"binding {digest}\n"
+    | none => ""
+  "\n".intercalate (header ++ (pins.map line).toList) ++ "\n" ++ shrinker ++ bindingLine
 
 end Ix.Cli.FormalKeys

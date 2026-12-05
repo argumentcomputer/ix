@@ -948,6 +948,57 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
         return (← one p selected options mode claim (fun _ => targetRequest env claim target) label).code)
       (p.hasFlag "assume-binding")
 
+/-- `(ixvmKeyDigest, bindingProofDigest)` pairs for which the pinned default-table
+binding proof (`binding <digest>` in `tools/formal-aiur.keys`) has already been
+verified in this process, so `ix verify` checks it once per IxVM verifying key. -/
+initialize pinnedBindingCheckedRef : IO.Ref (Array (Address × Address)) ← IO.mkRef #[]
+
+/-- Verify the pinned default-table binding proof (`binding <digest>` in
+`tools/formal-aiur.keys`) once per IxVM verifying key. Returns `some defaultTable`
+when a pinned binding digest is configured and verified for `ixvmKey`, or `none`
+when `pinned?` is `none`. Fails closed on missing object, BLAKE3 digest mismatch,
+wrong bundled claim, or proof verification failure. -/
+def verifyPinnedDefaultBinding {Sys : Type} (ixvmKey : ByteArray)
+    (system : Sys) (verifyOne : Sys → Ixon.Proof → IO Unit)
+    (pinned? : Option Address) (explicitPath? : Option String := none) :
+    IO (Option Address) := do
+  let some pinnedDigest := pinned? | return none
+  let defaultTable ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
+  let keyAddr := Address.blake3 ixvmKey
+  if (← pinnedBindingCheckedRef.get).contains (keyAddr, pinnedDigest) then
+    return some defaultTable
+  let source? ← match explicitPath? with
+    | some p => pure (some p)
+    | none => IO.getEnv "IX_DEFAULT_BINDING_PROOF"
+  let bytes ← match source? with
+    | some path =>
+      if ← System.FilePath.pathExists path then
+        IO.FS.readBinFile path
+      else if let some addr := Address.fromString path then
+        StoreIO.toIO (Store.read addr)
+      else
+        throw (IO.userError s!"pinned default-table binding proof not found: {path}")
+    | none =>
+      try
+        StoreIO.toIO (Store.read pinnedDigest)
+      catch _ =>
+        throw (IO.userError s!"tools/formal-aiur.keys pins default-table binding proof \
+          {pinnedDigest}, but it was not found in ~/.ix/store/ (supply --binding-proof \
+          or IX_DEFAULT_BINDING_PROOF, or store the binding proof object)")
+  let actual := Address.blake3 bytes
+  unless actual == pinnedDigest do
+    throw (IO.userError s!"default-table binding proof digest mismatch: \
+      tools/formal-aiur.keys pins {pinnedDigest}, got {actual}")
+  let wrapper ← IO.ofExcept (Ixon.Proof.de bytes)
+  let spec ← IO.ofExcept Ix.SpecDigest.specDigest
+  let expectedClaim : Ix.Claim := .binding spec defaultTable
+  unless wrapper.claim == expectedClaim do
+    throw (IO.userError s!"pinned default-table binding proof {pinnedDigest} states \
+      {wrapper.claim}, expected {expectedClaim}")
+  verifyOne system wrapper
+  pinnedBindingCheckedRef.modify (·.push (keyAddr, pinnedDigest))
+  return some defaultTable
+
 def verifyWith {Sys : Type} (p : Cli.Parsed)
     (verifyShrunk : Address → Ixon.Proof → String → IO UInt32)
     (loadIxvm : Cli.Parsed → IO (Sys × ByteArray × Nat × Nat))
@@ -994,7 +1045,9 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   if ixe.isSome && expected.isEmpty then
     IO.eprintln "the manifest selects no nonempty shard, so no proof can be bound to one"
     return 1
-  let mut system? : Option Sys := none
+  let pinnedBinding? ← FormalKeys.pinnedBinding?
+  let defaultTable ← IO.ofExcept Ix.Kernel.Reader.defaultTableAddress
+  let mut system? : Option (Sys × ByteArray) := none
   -- the role table of the binding proof verified with the typing proofs: with
   -- --ixe/--ixes the environment's, otherwise the one the proof's binding claim
   -- names under this build's specification set
@@ -1016,14 +1069,17 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
     let .binding _ table := expectedBindingClaim | return 1
     bindingTable? := some table
     try
-      let system ← match system? with
-        | some system => pure system
+      let (system, key) ← match system? with
+        | some pair => pure pair
         | none =>
           let (system, key, index, channel) ← loadIxvm p
           checkPinnedIxvmIdentity key index channel
-          system? := some system
-          pure system
-      verifyOne system bWrapper
+          system? := some (system, key)
+          pure (system, key)
+      if table == defaultTable && pinnedBinding?.isSome then
+        let _ ← verifyPinnedDefaultBinding key system verifyOne pinnedBinding? (some bPath)
+      else
+        verifyOne system bWrapper
     catch e =>
       IO.eprintln s!"{bPath}: {e}"
       return 1
@@ -1055,9 +1111,25 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
             throw (IO.userError s!"the claim is relative to role table {ctx.binding}, but the \
               binding proof is for role table {table}")
         | _ => throw (IO.userError "--binding-proof pairs only with check and check-env claims")
+      -- When `tools/formal-aiur.keys` pins a default-table binding proof, verify it once per
+      -- IxVM verifying key for default-table typing proofs so it discharges `binding`.
+      let mut effectiveBindingTable? := bindingTable?
+      if effectiveBindingTable?.isNone && !packed && pinnedBinding?.isSome then
+        match wrapper.claim with
+        | .check ctx .. | .checkEnv ctx .. =>
+          if !ctx.literalClass && ctx.binding == defaultTable then
+            let (system, key) ← match system? with
+              | some pair => pure pair
+              | none =>
+                let (system, key, index, channel) ← loadIxvm p
+                checkPinnedIxvmIdentity key index channel
+                system? := some (system, key)
+                pure (system, key)
+            effectiveBindingTable? ← verifyPinnedDefaultBinding key system verifyOne pinnedBinding?
+        | _ => pure ()
       -- a whole partition discharges its shards' assumed leaves; the verified binding
       -- proof, the assumed binding of a claim under its table
-      let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := bindingTable?)
+      let statement ← ClaimPolicy.admit p wrapper.claim (bindingProof := effectiveBindingTable?)
         (assumptionsDischarged := !expected.isEmpty && shard.isNone) (envs := pure tableEnvs)
         (route := if packed then .compressed else .direct)
       let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
@@ -1068,13 +1140,13 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
       else if Compression.isCompressed wrapper.proof then
         Compression.refuse addr wrapper.proof
       else
-        let system ← match system? with
-          | some system => pure system
+        let (system, _) ← match system? with
+          | some pair => pure pair
           | none =>
             let (system, key, index, channel) ← loadIxvm p
             checkPinnedIxvmIdentity key index channel
-            system? := some system
-            pure system
+            system? := some (system, key)
+            pure (system, key)
         verifyOne system wrapper
         covered := covered.push wrapper.claim
         if p.hasFlag "record" then ShardProofIndex.writeAddress (← shardIndex) digest addr

@@ -194,7 +194,9 @@ where
         {count} members, {constants} constants, each member's under its own role binding\n  \
         kind: {ClaimPolicy.kind expected} (the catalog's root, claim {Ix.Claim.commit expected})\n  \
         subject: the {count} members' claims, as admitted above\n  \
-        theorem: none states an aggregation root; see each member's statement above\n  \
+        theorem: Ix.Cert.Aggr.EndToEnd.aggregated_root_catalog_sound (under dependency acyclicity \
+          WellFounded Dep and the ChildKnowledgeAfter recursive-composition assumption); see each \
+          member's statement above\n  \
         conditions: each member's, as admitted above"
     catch e =>
       return .error s!"aggregate verification of {address} failed: {e}"

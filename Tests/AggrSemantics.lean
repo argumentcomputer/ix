@@ -734,11 +734,14 @@ def semanticSuite : IO UInt32 := do
     -- Mismatched (8,8) statement is rejected under (2,1) pin.
     (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtGoodPairArity with
       | .ok (some msg) => msg.contains "with 8 inputs, 8 outputs" | _ => false) &&
-    -- Custom bridge.binding rejected without --allow-custom-binding or tableAdmitted.
+    -- Custom bridge.binding rejected without --allow-custom-binding or a verified binding proof
+    -- (kernel tableAdmitted alone does NOT relax --allow-custom-binding).
     (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtCustomBinding with
       | .ok (some msg) => msg.contains "--allow-custom-binding" | _ => false) &&
-    -- Accepted when tableAdmitted or --allow-custom-binding is set.
-    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtCustomBinding (tableAdmitted := true)).toOption == some none &&
+    (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtCustomBinding (tableAdmitted := true) with
+      | .ok (some msg) => msg.contains "--allow-custom-binding" | _ => false) &&
+    -- Accepted when bindingDischarged or --allow-custom-binding is set.
+    (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1AllowPolicy dlStmtCustomBinding (bindingDischarged := true)).toOption == some none &&
     (Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1CustomBindingAllowPolicy dlStmtCustomBinding).toOption == some none &&
     -- Wrong codec arities rejected (16-in/0-out predicate cannot pose as ixonAddrPair; 8-in/1-out cannot pose as ixonAddrSingle).
     (match Ix.Cli.ClaimPolicy.refusalDynamicLinkStatement tier1PairAllowPolicy dlStmtBadPairArity with
