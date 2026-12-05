@@ -77,7 +77,6 @@ def recipOk (d v : UInt64) : UInt64 :=
 of Möller and Granlund. Computed by `recipEst` (two word divisions) and accepted by the proved check
 `recipOk`; otherwise by `recipSlow` (`IxMP.Spec.DivModOk`'s pattern: any candidate, a proved check,
 a proved fallback). -/
-@[no_alloc, bounded_stack]
 def recip (d : UInt64) : UInt64 :=
   let v := recipEst d
   let ok := recipOk d v
