@@ -78,7 +78,7 @@ module VkDigest {
         SystemDeserialize::SysNode::Add(a, b) => max_degree(prior(ds, n, a), prior(ds, n, b)),
         SystemDeserialize::SysNode::Sub(a, b) => max_degree(prior(ds, n, a), prior(ds, n, b)),
         SystemDeserialize::SysNode::Mul(a, b) =>
-          UInt32::compact_from_field(prior(ds, n, a) + prior(ds, n, b)),
+          UInt32::compact_field(UInt32::compact_from_field(prior(ds, n, a) + prior(ds, n, b))),
         SystemDeserialize::SysNode::Neg(a) => prior(ds, n, a),
       }
     }
