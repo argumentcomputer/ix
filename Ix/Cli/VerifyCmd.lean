@@ -10,9 +10,10 @@
   `CompressGL`/chain proofs (with `--aggregate` and `--aiur-gl`/`--aiur-chain`); the last
   two are the pairing endpoints, legacy demonstrations not supported in production
   (`AiurCompression.legacyPairingNotice` is printed on acceptance).
-  IxVM and aggregation batch proofs are accepted when the Lean verifier
-  `Ix.Cert.MultiStark.verifyBatchBytes` accepts them and the Rust verifier
-  agrees (`Ix.Cli.BatchVerifier`; `--rust-verifier`: the Rust verifier alone).
+  Default IxVM and aggregation batch verification requires agreement from
+  `Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`, the Rust verifier and
+  `Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`.
+  The `--rust-verifier` flag selects the Rust verifier alone.
   With `--ixvm-vk` / `--aggr-vk` they take the pure-Lean production path
   instead (`BatchVerifier.checkProduction`: no `.ixa`, no Rust verifier; the
   pure-Lean production verifier and the Lean verifier must both accept).
@@ -194,7 +195,7 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for IXSTARK6 proofs; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
-    "rust-verifier"; "Decide acceptance of IxVM and aggregation batch proofs with the Rust verifier alone. By default the Lean verifier (Ix.Cert.MultiStark.verifyBatchBytes), the verifier of the soundness statements, decides, and the Rust verifier must agree."
+    "rust-verifier"; "Use the Rust verifier alone for IxVM and aggregation batch proofs. By default the Lean verifier of the soundness statements, the Rust verifier and the pure-Lean production verifier must all accept."
     "dev-keys"; "Accept IXSTARK6 v3 shrunk proofs made with `--dev-keys`, and check v3 proofs against the shrinker key derived from IX_STARK_SHRINK_ARTIFACT / IX_COMPRESS_WRAP_ARTIFACT / IX_COMPRESS_WRAP_LAYOUT and IX_WIDE_EXPORT / IX_WIDE_EXPORT_CACHE (or the checkout's MultiStark wide_export) instead of the pin in tools/formal-aiur.keys. Not production-secure."
     "l3-verifier" : String; "Legacy pairing endpoint (BN254 or BLS12-381 PLONK, not supported in production): explicitly trusted Aiur L3 verifier bundle JSON (ix-l3-verifier-v1). Requires --l3-verifier-blake3; accepts proof-wrapper files or store addresses."
     "l3-verifier-blake3" : String; "Independent BLAKE3 pin for --l3-verifier; do not obtain it from an untrusted proof."
