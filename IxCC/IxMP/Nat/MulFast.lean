@@ -40,12 +40,6 @@ def karatsubaThreshold : Nat := 24
 Every value is correct. -/
 def mulBufferThreshold : Nat := 48
 
-/-- Pop `w` down to `k` limbs. -/
-def popTo (w : Array UInt64) (k : Nat) : Array UInt64 :=
-  if k < w.size then popTo w.pop k else w
-termination_by w.size
-decreasing_by rw [Array.size_pop]; omega
-
 /-- The work buffer of a product `a * b`: `a ++ b` (the product's room), `a`, `b`, then `a` five times
 (scratch). -/
 def workBuffer (a b : Array UInt64) : Array UInt64 :=

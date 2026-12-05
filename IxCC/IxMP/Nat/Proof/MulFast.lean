@@ -113,25 +113,10 @@ theorem workBuffer_operands (a b : Array UInt64) :
   · rw [hlow (2 * a.size + b.size) b.size (by omega), ← hW4, ← hs3]
     exact natOfWindow_appendFrom_high W3 b
 
-/-- **`popTo w k`** keeps the first `k` limbs of `w`, for `k ≤ w.size`. -/
-theorem popTo_spec : ∀ (t : Nat) (w : Array UInt64) (k : Nat), w.size - k = t → k ≤ w.size →
-    (popTo w k).size = k ∧ ∀ j, j < k → limbAt (popTo w k) j = limbAt w j := by
-  intro t
-  induction t with
-  | zero =>
-    intro w k ht hk
-    rw [popTo, ite_eq_right (by omega : ¬ k < w.size)]
-    exact ⟨by omega, fun _ _ => rfl⟩
-  | succ t ih =>
-    intro w k ht hk
-    rw [popTo, ite_eq_left (by omega : k < w.size)]
-    obtain ⟨h1, h2⟩ := ih w.pop k (by rw [Array.size_pop]; omega) (by rw [Array.size_pop]; omega)
-    refine ⟨h1, fun j hj => ?_⟩
-    rw [h2 j hj, limbAt_pop w j (by omega)]
-
+/-- The value of `popTo w k` (`popTo` and `popTo_spec` are in `IxMP.Nat.Basic`, shared with division). -/
 theorem natOfLimbs_popTo (w : Array UInt64) (k : Nat) (hk : k ≤ w.size) :
     natOfLimbs (popTo w k).toList = natOfWindow w 0 k := by
-  obtain ⟨h1, h2⟩ := popTo_spec (w.size - k) w k rfl hk
+  obtain ⟨h1, h2⟩ := popTo_spec k w.size w rfl hk
   rw [natOfLimbs_toList, h1]
   exact natOfWindow_congr (fun i hi => h2 (0 + i) (by omega))
 
