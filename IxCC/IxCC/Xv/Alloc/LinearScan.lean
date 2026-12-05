@@ -70,6 +70,9 @@ structure St where
   entry : Array (Option RState)
   hints : Std.HashMap VReg X86.GPR := {}
   cur : RState := {}
+  /-- Per block, the liveness spans (`Info.spans`) of the registers homed in each slot:
+  `(slot, first, last)`. `homeOf` reads it for the slots a new home may not share. -/
+  slotSpans : Std.HashMap Label (Array (Nat × Nat × Nat)) := {}
 
 abbrev M := ReaderT Cfg (StateT St (Except String))
 
@@ -83,24 +86,57 @@ def chance (p : Nat) : M Bool := do
 def pickOne {α : Type} [Inhabited α] (xs : List α) : M α := do
   return xs[(← rand).toNat % xs.length]!
 
+/-- `spans` (a register's `(block, first, last)` liveness spans) recorded as slot `k`'s in the
+per-block index `St.slotSpans`. -/
+def addSlotSpans (idx : Std.HashMap Label (Array (Nat × Nat × Nat))) (k : Nat)
+    (spans : Array (Nat × Nat × Nat)) : Std.HashMap Label (Array (Nat × Nat × Nat)) :=
+  spans.foldl (init := idx) fun idx (b, l, r) =>
+    -- taken out of the map before the push, so that the push is in place
+    let a := idx.getD b #[]
+    let idx := idx.erase b
+    idx.insert b (a.push (k, l, r))
+
+/-- The slots one of whose registers interferes with a register of liveness spans `spans`
+(`Info.interferes`: overlapping spans in some block), from the per-block index. -/
+def busySlots (idx : Std.HashMap Label (Array (Nat × Nat × Nat))) (spans : Array (Nat × Nat × Nat)) :
+    Std.HashSet Nat :=
+  spans.foldl (init := {}) fun acc (b, l, r) =>
+    (idx.getD b #[]).foldl (init := acc) fun acc (k, l2, r2) =>
+      if l ≤ r2 && l2 ≤ r then acc.insert k else acc
+
+/-- The home of `v`: its existing one, else (without chaos) the first slot with owners none of
+which interferes with `v`, else a fresh slot. A slot interferes with `v` exactly when one of its
+owners' liveness spans overlaps one of `v`'s in the same block (`Info.interferes`; `v` owns no
+slot yet), which the per-block index `St.slotSpans` answers in time proportional to the overlap
+instead of every owner's spans times `v`'s. -/
 def homeOf (v : VReg) : M Loc := do
   match (← get).homes[v]? with
   | some l => pure l
   | none =>
       let cfg ← read
-      let s ← get
-      if !cfg.chaos.enabled then
-        if let some k := (List.range s.nextSlot).find? fun k =>
+      let spans := cfg.info.spans.getD v #[]
+      let shared? : Option Nat ←
+        if cfg.chaos.enabled then pure none
+        else do
+          let s ← get
+          let busy := busySlots s.slotSpans spans
+          pure <| (List.range s.nextSlot).find? fun k =>
             match s.slotOwners[k]? with
-            | some os => !os.isEmpty && os.all fun u => !cfg.info.interferes u v
-            | none => false then
-          let owners := v :: s.slotOwners[k]!
-          set { s with homes := s.homes.insert v (.slot k), slotOwners := s.slotOwners.set! k owners }
-          return .slot k
-      let k := s.nextSlot
-      let owners := (s.slotOwners ++ Array.replicate (k + 1 - s.slotOwners.size) []).set! k [v]
-      set { s with homes := s.homes.insert v (.slot k), slotOwners := owners, nextSlot := k + 1 }
-      return .slot k
+            | some os => !os.isEmpty && !busy.contains k
+            | none => false
+      match shared? with
+      | some k =>
+        modify fun s => { s with
+          homes := s.homes.insert v (.slot k)
+          slotOwners := s.slotOwners.modify k (v :: ·)
+          slotSpans := addSlotSpans s.slotSpans k spans }
+        return .slot k
+      | none =>
+        modifyGet fun s =>
+          let k := s.nextSlot
+          let owners := (s.slotOwners ++ Array.replicate (k + 1 - s.slotOwners.size) []).set! k [v]
+          (.slot k, { s with homes := s.homes.insert v (.slot k), slotOwners := owners, nextSlot := k + 1
+                             slotSpans := addSlotSpans s.slotSpans k spans })
 
 def srcIn (s : RState) (v : VReg) : M Loc :=
   match s.reg[v]? with
