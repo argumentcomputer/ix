@@ -10,18 +10,20 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 def BodyOk (l : Nat) (b : Body) : Prop :=
   b.fields.length = b.ctor.arity ∧ 0 < b.ctor.arity ∧
     ∀ k, RVal.loc k ∈ b.fields → k < l
 
-def HeapOk (H : Heap) : Prop :=
+def HeapOk (H : Heap nc) : Prop :=
   ∀ l rc m b, H.cell? l = some (.live rc m b) → m = .dyn ∧ 0 < rc ∧ BodyOk l b
 
-theorem heapOk_empty : HeapOk {} := by
+theorem heapOk_empty : HeapOk ({} : Heap nc) := by
   intro l rc m b h
   simp [Heap.cell?] at h
 
-theorem heapOk_set_count {H : Heap} {l rc rc' : Nat} {b : Body}
+theorem heapOk_set_count {H : Heap nc} {l rc rc' : Nat} {b : Body}
     (hh : HeapOk H) (hc : H.cell? l = some (.live rc .dyn b)) (hp : 0 < rc') :
     HeapOk (setCell H l (.live rc' .dyn b)) := by
   have hl := Proof.cell?_some hc
@@ -35,7 +37,7 @@ theorem heapOk_set_count {H : Heap} {l rc rc' : Nat} {b : Body}
   · rw [if_neg he] at h
     exact hh k count mode body h
 
-theorem heapOk_free {H : Heap} {l : Nat}
+theorem heapOk_free {H : Heap nc} {l : Nat}
     (hh : HeapOk H) (hl : l < H.size) : HeapOk (setCell H l .dead) := by
   intro k count mode body h
   rw [setCell_cell H l _ hl k] at h
@@ -44,7 +46,7 @@ theorem heapOk_free {H : Heap} {l : Nat}
   · rw [if_neg he] at h
     exact hh k count mode body h
 
-theorem heapOk_alloc {H : Heap} {b : Body}
+theorem heapOk_alloc {H : Heap nc} {b : Body}
     (hh : HeapOk H) (hb : BodyOk H.size b) : HeapOk (H.alloc .rc b).2 := by
   intro l rc m body hc
   have hl := Proof.cell?_some hc
@@ -60,7 +62,7 @@ theorem heapOk_alloc {H : Heap} {b : Body}
     exact ⟨rfl, by omega, hb⟩
 
 /-- Fresh allocation ordering follows from actual field denotations. -/
-theorem bodyOk_of_den {H : Heap} {b : Body} {ws : List Fir.Val}
+theorem bodyOk_of_den {H : Heap nc} {b : Body} {ws : List Fir.Val}
     (hn : b.fields.length = b.ctor.arity) (hp : 0 < b.ctor.arity)
     (hv : Sem.Forall2 (Proof.Den H) b.fields ws) : BodyOk H.size b := by
   refine ⟨hn, hp, ?_⟩
@@ -75,10 +77,10 @@ theorem bodyOk_of_den {H : Heap} {b : Body} {ws : List Fir.Val}
       · exact ⟨_, h⟩
       · exact ih v hm
   obtain ⟨w, hw⟩ := hfields (.loc k) hk
-  obtain ⟨rc, m, body, values, hc, _, _⟩ := Proof.den_loc hw
+  obtain ⟨rc, m, body, hc, _⟩ := Proof.den_locN hw
   exact Proof.cell?_some hc
 
-theorem releaseOne_heapOk {H H' : Heap} {v : RVal} {pending pending' : List RVal}
+theorem releaseOne_heapOk {H H' : Heap nc} {v : RVal} {pending pending' : List RVal}
     (hh : HeapOk H) (hop : releaseOne H v pending = some (H', pending')) : HeapOk H' := by
   cases v with
   | loc l =>
@@ -110,7 +112,7 @@ theorem releaseOne_heapOk {H H' : Heap} {v : RVal} {pending pending' : List RVal
     rcases hop with ⟨rfl, rfl⟩
     exact hh
 
-theorem dropAll_heapOk (H : Heap) (pending : List RVal) {external : Nat → Nat}
+theorem dropAll_heapOk (H : Heap nc) (pending : List RVal) {external : Nat → Nat}
     (hb : Balance H external pending) (hh : HeapOk H) :
     ∃ H', dropAll H pending = some H' ∧ Balance H' external [] ∧ HeapOk H' := by
   match hPending : pending with

@@ -10,10 +10,10 @@ namespace IxCC.Own.Plain
 open IxCC.Sem (Result later)
 open IxCC.Fir (Var FunId JoinId Arg)
 
-variable (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry) (H : Own.Heap)
+variable {nc : Bool} (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry) (H : Own.Heap nc)
 
-def callFun (k : Nat) (fd : Fir.Fun) (body : Code) (vs : List RVal) (H : Heap) :
-    Result (RVal × Heap) :=
+def callFun (k : Nat) (fd : Fir.Fun) (body : Code) (vs : List RVal) (H : Heap nc) :
+    Result (RVal × Heap nc) :=
   if vs.length = fd.params.length then
     later k fun k => eval P k (Own.bindAll .leaf (fd.params.map (·.1)) vs) [] H body
   else .stuck
@@ -38,8 +38,8 @@ theorem evalCall_of {f : FunId} {fd : Fir.Fun} {body : Code}
     evalCall P k f vs H = callFun P k fd body vs H := by
   rw [evalCall_eq, hf, hb]; rfl
 
-def jumpTo (k : Nat) (e : JEntry) (rest : List JEntry) (vs : List RVal) (H : Heap) :
-    Result (RVal × Heap) :=
+def jumpTo (k : Nat) (e : JEntry) (rest : List JEntry) (vs : List RVal) (H : Heap nc) :
+    Result (RVal × Heap nc) :=
   if vs.length = e.params.length then
     if e.charged then later k fun k => eval P k (Own.bindAll e.env e.params vs) (e.after rest) H e.body
     else eval P k (Own.bindAll e.env e.params vs) (e.after rest) H e.body

@@ -9,6 +9,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 theorem refsIn_zero_of_absent {l : Nat} {vs : List RVal}
     (h : RVal.loc l ∉ vs) : refsIn l vs = 0 := by
   induction vs with
@@ -28,7 +30,7 @@ theorem total_zero_of_entries (f : Cell → Nat) (cells : List Cell)
     simp only [Nat.zero_add]
     exact ih fun i cell hc => h (i+1) cell hc
 
-theorem heapOk_zero_no_live {H : Heap} (hh : HeapOk H)
+theorem heapOk_zero_no_live {H : Heap nc} (hh : HeapOk H)
     (hb : Balance H (fun _ => 0) []) (l rc : Nat) (mode : OMode) (body : Body)
     (hc : H.cell? l = some (.live rc mode body)) : False := by
   obtain ⟨rfl, hpos, _⟩ := hh l rc mode body hc
@@ -57,7 +59,7 @@ decreasing_by
   have hp : parent < H.size := Proof.cell?_some hparent
   omega
 
-theorem heapOk_zero_all_dead {H : Heap} (hh : HeapOk H)
+theorem heapOk_zero_all_dead {H : Heap nc} (hh : HeapOk H)
     (hb : Balance H (fun _ => 0) []) :
     ∀ l, l < H.size → H.cell? l = some .dead := by
   intro l hl
@@ -71,7 +73,7 @@ theorem heapOk_zero_all_dead {H : Heap} (hh : HeapOk H)
     | dead => rfl
     | live rc mode body => exact False.elim (heapOk_zero_no_live hh hb l rc mode body hc)
 
-theorem dropAll_reclaims {H : Heap} {roots : List RVal}
+theorem dropAll_reclaims {H : Heap nc} {roots : List RVal}
     (hh : HeapOk H) (hb : Balance H (fun _ => 0) roots) :
     ∃ H', dropAll H roots = some H' ∧ ∀ l, l < H'.size → H'.cell? l = some .dead := by
   obtain ⟨H', hdrop, hb', hh'⟩ := dropAll_heapOk H roots hb hh

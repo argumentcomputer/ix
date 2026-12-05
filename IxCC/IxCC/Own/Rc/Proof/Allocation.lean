@@ -9,29 +9,31 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 theorem total_append (f : Cell → Nat) (xs ys : List Cell) :
     total f (xs ++ ys) = total f xs + total f ys := by
   induction xs with
   | nil => simp [total]
   | cons x xs ih => simp [total, ih, Nat.add_assoc]
 
-theorem edgeCount_alloc (H : Heap) (b : Body) (k : Nat) :
+theorem edgeCount_alloc (H : Heap nc) (b : Body) (k : Nat) :
     edgeCount (H.alloc .rc b).2 k = edgeCount H k + refsIn k b.fields := by
   simp [edgeCount, Heap.alloc, total_append, total, fieldRefs]
 
-theorem dynCount_alloc (H : Heap) (b : Body) (k : Nat) :
+theorem dynCount_alloc (H : Heap nc) (b : Body) (k : Nat) :
     dynCount (H.alloc .rc b).2 k = if k = H.size then 1 else dynCount H k := by
   simp only [dynCount, Heap.alloc, Heap.cell?, Array.getElem?_push]
   by_cases hk : k = H.cells.size
   · simp [hk, Heap.size, AllocPol.mode]
   · simp [hk, Heap.size]
 
-theorem dynCount_fresh (H : Heap) : dynCount H H.size = 0 := by
+theorem dynCount_fresh (H : Heap nc) : dynCount H H.size = 0 := by
   simp [dynCount, Heap.cell?, Heap.size]
 
 /-- Allocation consumes the field roots and installs exactly those same
 references as outgoing edges, adding one owned root for the fresh cell. -/
-theorem balance_alloc {H : Heap} {external : Nat → Nat} {b : Body}
+theorem balance_alloc {H : Heap nc} {external : Nat → Nat} {b : Body}
     (hb : Balance H external b.fields) :
     Balance (H.alloc .rc b).2 external [(H.alloc .rc b).1] := by
   intro k
@@ -67,7 +69,18 @@ theorem alloc_sound {H : Heap} {external : Nat → Nat} {b : Body} {ws : List Fi
   refine ⟨balance_alloc hb, ?_, fun _ _ h => Proof.Den.ext (Proof.Ext.alloc .rc H b) h⟩
   exact Proof.den_alloc .rc H b.ctor hv
 
-theorem balance_inc_cell {H : Heap} {external : Nat → Nat} {pending : List RVal}
+/-- `alloc_sound` in either mode, for a body the mode does not read as a natural's leaf cell. -/
+theorem alloc_soundN {H : Heap nc} {external : Nat → Nat} {b : Body} {ws : List Fir.Val}
+    (hb : Balance H external b.fields)
+    (hv : Sem.Forall2 (Proof.Den H) b.fields ws) (hn : natCellAt nc .dyn b = none) :
+    let allocated := H.alloc .rc b
+    Balance allocated.2 external [allocated.1] ∧
+      Proof.Den allocated.2 allocated.1 (.ctor b.ctor ws) ∧
+      ∀ v w, Proof.Den H v w → Proof.Den allocated.2 v w := by
+  refine ⟨balance_alloc hb, ?_, fun _ _ h => Proof.Den.ext (Proof.Ext.alloc .rc H b) h⟩
+  exact Proof.den_allocN .rc H b.ctor hv hn
+
+theorem balance_inc_cell {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l rc : Nat} {b : Body} (hc : H.cell? l = some (.live rc .dyn b))
     (hb : Balance H external pending) :
     Balance (setCell H l (.live (rc + 1) .dyn b)) external (.loc l :: pending) := by
@@ -90,12 +103,12 @@ theorem balance_inc_cell {H : Heap} {external : Nat → Nat} {pending : List RVa
     rw [hn]
     omega
 
-def CanDup (H : Heap) : RVal → Prop
+def CanDup (H : Heap nc) : RVal → Prop
   | .loc l => 0 < dynCount H l
   | _ => True
 
 /-- A pending owned token makes its value duplicable in the plain fragment. -/
-theorem canDup_owned {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : RVal}
+theorem canDup_owned {H : Heap nc} {external : Nat → Nat} {pending : List RVal} {v : RVal}
     (hb : Balance H external (v :: pending)) : CanDup H v := by
   cases v with
   | loc l =>
@@ -107,7 +120,7 @@ theorem canDup_owned {H : Heap} {external : Nat → Nat} {pending : List RVal} {
 
 /-- A projected field has a live incoming edge. Its duplication permission
 is derived from that concrete field and exact counts, not assumed separately. -/
-theorem canDup_field {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem canDup_field {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {parent rc : Nat} {m : OMode} {b : Body} {v : RVal}
     (hb : Balance H external pending) (hc : H.cell? parent = some (.live rc m b))
     (hv : v ∈ b.fields) : CanDup H v := by
@@ -126,7 +139,7 @@ theorem canDup_field {H : Heap} {external : Nat → Nat} {pending : List RVal}
 /-- Add one owned root by incrementing an actually live counted cell (or an
 immediate). All existing full values are preserved. Static references are
 outside this first numeric ownership fragment. -/
-theorem inc_root {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : RVal}
+theorem inc_root {H : Heap nc} {external : Nat → Nat} {pending : List RVal} {v : RVal}
     (hb : Balance H external pending) (hd : CanDup H v) :
     ∃ H', inc H v 1 = some H' ∧ Balance H' external (v :: pending) ∧
       ∀ root, H.value? root = H'.value? root := by
@@ -143,7 +156,7 @@ theorem inc_root {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : 
         | dyn =>
           have hp : 0 < rc := by simpa [CanDup, dynCount, hc] using hd
           refine ⟨_, inc_dyn hc hp 1, balance_inc_cell hc hb, ?_⟩
-          exact value_sameBodies (sameBodies_set hc)
+          exact value_sameBodiesN (sameBodies_set hc) (sameModes_set hc)
   | lit l =>
     refine ⟨H, rfl, ?_, fun _ => rfl⟩
     simpa [Balance, refsIn] using hb
@@ -154,13 +167,13 @@ theorem inc_root {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : 
     refine ⟨H, rfl, ?_, fun _ => rfl⟩
     simpa [Balance, refsIn] using hb
 
-theorem dup_owned {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : RVal}
+theorem dup_owned {H : Heap nc} {external : Nat → Nat} {pending : List RVal} {v : RVal}
     (hb : Balance H external (v :: pending)) :
     ∃ H', inc H v 1 = some H' ∧ Balance H' external (v :: v :: pending) ∧
       ∀ root, H.value? root = H'.value? root :=
   inc_root hb (canDup_owned hb)
 
-theorem dup_projection {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem dup_projection {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {parent rc : Nat} {m : OMode} {b : Body} {v : RVal}
     (hb : Balance H external pending) (hc : H.cell? parent = some (.live rc m b))
     (hv : v ∈ b.fields) :

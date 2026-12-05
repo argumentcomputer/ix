@@ -8,6 +8,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 theorem fresh_nodup_append {live params : List Fir.Var}
     (hl : live.Nodup) (hf : fresh live params = true) : (live ++ params).Nodup := by
   induction params generalizing live with

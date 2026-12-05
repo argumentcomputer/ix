@@ -10,25 +10,22 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 
-theorem asCtor_field_canDup {H : Heap} {external : Nat → Nat} {roots : List RVal}
+theorem asCtor_field_canDup {H : Heap nc} {external : Nat → Nat} {roots : List RVal}
     {K : Lam.Known} {parent v : RVal} {key : Key.CtorKey} {fields : List RVal}
     (hb : Balance H external roots) (hc : parent.asCtor K H = some (key, fields))
     (hm : v ∈ fields) : CanDup H v := by
   cases parent with
   | loc l =>
-    cases hl : H.cell? l with
-    | none => simp [RVal.asCtor, hl] at hc
-    | some cell =>
-      cases cell with
-      | dead => simp [RVal.asCtor, hl] at hc
-      | live rc m b =>
-        have he : b.ctor.key = key ∧ b.fields = fields := by
-          simpa [RVal.asCtor, hl] using hc
-        rw [← he.2] at hm
-        exact canDup_field hb hl hm
+    obtain ⟨rc, m, b, hl, ⟨n, _, hc'⟩ | ⟨_, _, he⟩⟩ := Proof.asCtor_loc_inv hc
+    · obtain ⟨k, rfl⟩ := Proof.asCtor_lit_fields hc' v hm
+      trivial
+    · rw [← he] at hm
+      exact canDup_field hb hl hm
   | lit lit =>
     cases lit with
     | str s => simp [RVal.asCtor] at hc
@@ -50,7 +47,7 @@ theorem asCtor_field_canDup {H : Heap} {external : Nat → Nat} {roots : List RV
     simp at hm
   | erased => simp [RVal.asCtor] at hc
 
-theorem asCtor_field_imm {H : Heap} {K : Lam.Known} {parent v : RVal}
+theorem asCtor_field_imm {H : Heap nc} {K : Lam.Known} {parent v : RVal}
     {key : Key.CtorKey} {fields : List RVal}
     (hp : ∀ l, parent ≠ .loc l) (hc : parent.asCtor K H = some (key, fields))
     (hm : v ∈ fields) : ∀ l, v ≠ .loc l := by
@@ -78,7 +75,7 @@ theorem asCtor_field_imm {H : Heap} {K : Lam.Known} {parent v : RVal}
   | erased => simp [RVal.asCtor] at hc
 
 theorem projection_owned (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry)
-    (H : Heap) (x y : Fir.Var) (key : Key.CtorKey) (i : Nat) (c : Code)
+    (H : Heap nc) (x y : Fir.Var) (key : Key.CtorKey) (i : Nat) (c : Code)
     {external : Nat → Nat} {roots : List RVal} {parent : RVal} {source : Fir.Val}
     {fields : List Fir.Val} {w : Fir.Val}
     (hb : Balance H external roots) (hy : ρ.get? y = some parent)
@@ -108,7 +105,7 @@ theorem projection_owned (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry
     exact hv
 
 theorem projection_imm_owned (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry)
-    (H : Heap) (x y : Fir.Var) (key : Key.CtorKey) (i : Nat) (c : Code)
+    (H : Heap nc) (x y : Fir.Var) (key : Key.CtorKey) (i : Nat) (c : Code)
     {external : Nat → Nat} {roots : List RVal} {parent : RVal} {source : Fir.Val}
     {fields : List Fir.Val} {w : Fir.Val}
     (hb : Balance H external roots) (hy : ρ.get? y = some parent)
