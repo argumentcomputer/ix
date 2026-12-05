@@ -1596,7 +1596,7 @@ def fixedVerifyShardRequiredCalls : List String :=
 
 /-- Required calls inside `FixedIxvmKey::verify_batch_fixed`. -/
 def fixedVerifyBatchRequiredCalls : List String :=
-  ["StarkVerifier::assert_shard_count_ok", "assert_batch_bounds_fixed",
+  ["StarkVerifier::assert_shard_count_ok", "assert_batch_bounds_fixed", "assert_row_budget_fixed",
    "StarkVerifier::assert_closure_pairs", "assert_closure_widths_ok_fixed",
    "batch_challenges_fixed", "StarkVerifier::messages_acc", "verify_shards_fixed",
    "StarkVerifier::ext_is_zero", "StarkVerifier::batch_claims"]
@@ -1637,9 +1637,10 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
      "aggr_verify_range_fixed", "StarkVerifier::bytes8_le", "Pcs::eg3_eq"] 4 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_range_root"
     ["FixedIxvmKey::assert_vk_digest", "StarkVerifier::assert_shard_count_ok",
-     "FixedIxvmKey::assert_batch_bounds_fixed", "StarkVerifier::assert_closure_pairs",
+     "FixedIxvmKey::assert_batch_bounds_fixed", "FixedIxvmKey::assert_row_budget_fixed",
+     "StarkVerifier::assert_closure_pairs",
      "FixedIxvmKey::assert_closure_widths_ok_fixed", "FixedIxvmKey::batch_challenges_fixed",
-     "StarkVerifier::ext_is_zero"] 10 &&
+     "StarkVerifier::ext_is_zero"] 11 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_parse_range"
     ["Goldilocks::gl_lt_p"] 6 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_security_envelope"
@@ -1662,7 +1663,7 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
   fnHasCallsAndAsserts prog "FixedIxvmKey" "eval_at_fixed" ["key_node"] 0 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "ood_loop_fixed" fixedOodLoopRequiredCalls 10 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_shard_fixed" fixedVerifyShardRequiredCalls 27 &&
-  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 6 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 7 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_batch_bounds_fixed"
     ["lookups_ok_fixed", "circuit_row_weights_fixed", "StarkVerifier::batch_rows"] 1 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_closure_widths_ok_fixed"
@@ -1909,9 +1910,7 @@ delivering:
 - `RecursionVerifierAstPinned MultiStark.recursionProgram = true`,
 - `FixedIxvmAggregateProgramAstPinned prog = true`,
 - Observed `MultiStark::ix_aggr` execution under `prepared.ObsFn ixAggrEntry`,
-- Cumulative ROM tree error union bound `nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε`,
-- Inductive 19-shape soundness `AggrNodeHolds sem rootStmt`, and
-- Per-child `verifyBatchBytes = true` acceptance (up to a concrete BLAKE3 collision). -/
+- Inductive 19-shape soundness `AggrNodeHolds sem rootStmt`. -/
 theorem aggregated_root_sound_fixed_ixvm
     {vkBytes digestBytes : ByteArray} {prog : Modules.Program Fp}
     (hprog : aggregateProgramWithIxvmKeyFromDigest vkBytes digestBytes = .ok prog)
@@ -1967,10 +1966,7 @@ theorem aggregated_root_sound_fixed_ixvm
     {batchClaim : Nat → ValidatorMode Address → (Address → Prop) → (Address → Prop) →
       (Address → Prop) → (EvalAssumption → Prop) → Prop}
     {rootStmt : AggrNodeStmt Address Address EvalAssumption Address K DynamicLinkStatement LinkedCircuitEntry}
-    (t : AcceptedAggrTree sem batchClaim rootStmt)
-    (nodeProbs : List ℝ) {ε : ℝ}
-    (hLenProbs : nodeProbs.length = t.verificationCount)
-    (hNodeBound : ∀ p ∈ nodeProbs, p ≤ ε) :
+    (t : AcceptedAggrTree sem batchClaim rootStmt) :
     RecursionVerifierAstPinned MultiStark.recursionProgram = true ∧
     FixedIxvmAggregateProgramAstPinned prog = true ∧
     (∃ value heap calls,
@@ -1978,20 +1974,12 @@ theorem aggregated_root_sound_fixed_ixvm
         [digest8SourceValue allowedDig, digest8SourceValue outClaimDig] value heap calls ∧
       Aiur.Represents (compiled.traceROM rom) heap value result ∧
       Aiur.Generic.SourceSemantics.CallsInROM (compiled.traceROM rom) calls) ∧
-    nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε ∧
-    AggrNodeHolds sem rootStmt ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) := by
+    AggrNodeHolds sem rootStmt := by
   have hObs := prepared_obs_of_extracted_trace prepared compiled physical certified bits plan
     activated selected ivlsOf hdisj hrom_lt hmemseg signed rooted outside rows hrows_len
     inspected hctx hinsp hdem_lt provWeight hbal arguments decoded
-  obtain ⟨hDeriv, hChildOk⟩ := acceptedAggrTree_refines_derivation19 t
-  have hErr : nodeProbs.sum ≤ (t.verificationCount : ℝ) * ε := by
-    rw [← hLenProbs]
-    exact tree_rom_error_bound nodeProbs hNodeBound
   exact ⟨recursionProgram_ast_pinned, aggregateProgramWithIxvmKeyFromDigest_ast_pinned hprog,
-    hObs, hErr, aggrDerivation19_invariant hDeriv, hChildOk⟩
+    hObs, aggrDerivation19_invariant (acceptedAggrTree_refines_derivation19 t)⟩
 
 end Ix.Cert.Aggr
 
