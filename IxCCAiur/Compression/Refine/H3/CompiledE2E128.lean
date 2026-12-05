@@ -616,10 +616,12 @@ theorem compiled_aggr_e2e_tree_and_pcd_bits_123
       CheckedBatch kA sysA TA idxA a b bytes →
         ∃ w : AggregatePure.AggrStepWitness,
           CompiledAggrStepWitness sourceA entryA a b w ∧
-          ∀ (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a))
+          ∀ {tbl : List ByteArray}
+            (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a) tbl)
             (t : AggregatePure.AggrTreeWitness),
             t.rootStep = w →
             AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+            AggregateSpec.AggrTreeCovered tbl t →
             AggregateSpec.AllTreeChildrenPinnedAdmissible t →
             AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
             Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
@@ -661,10 +663,12 @@ theorem compiled_aggr_e2e_tree_and_pcd_bits_123
             (∀ l n, Valid l n → IsAggrNode kA kV n →
               ∃ (a b : Digest8) (w : AggregatePure.AggrStepWitness),
                 CompiledAggrStepWitness sourceA entryA a b w ∧ execChildren a b w (ch l n) ∧
-                ∀ (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a))
+                ∀ {tbl : List ByteArray}
+                  (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a) tbl)
                   (t : AggregatePure.AggrTreeWitness),
                   t.rootStep = w →
                   AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+                  AggregateSpec.AggrTreeCovered tbl t →
                   AggregateSpec.AllTreeChildrenPinnedAdmissible t →
                   AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
                   Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
@@ -683,10 +687,12 @@ theorem compiled_aggr_e2e_tree_and_pcd_bits_123
       hdecA hchkA hsA linkA unitA hEntryA hdecV hchkV hsV L s₀
   have hbridge : ∀ {a b : Digest8} {w : AggregatePure.AggrStepWitness},
       CompiledAggrStepWitness sourceA entryA a b w →
-      ∀ (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a))
+      ∀ {tbl : List ByteArray}
+        (ctx : AggregateSpec.AggrTreeBuildCtx sem batchClaim (digest32OfDigest8 a) tbl)
         (t : AggregatePure.AggrTreeWitness),
         t.rootStep = w →
         AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+        AggregateSpec.AggrTreeCovered tbl t →
         AggregateSpec.AllTreeChildrenPinnedAdmissible t →
         AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
         Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
@@ -694,10 +700,10 @@ theorem compiled_aggr_e2e_tree_and_pcd_bits_123
         _root_.Aggr.AggrDerivation19 sem batchClaim
           (ctx.stmtOfDigest (digest32OfDigest8 b)) ∧
         _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest (digest32OfDigest8 b)) := by
-    intro a b w hw ctx t hrootEq hsub hadm
+    intro a b w hw tbl ctx t hrootEq hsub hcov hadm
     obtain ⟨_, _, _, _, _, hacc⟩ := hw
     rw [← hrootEq] at hacc
-    exact AggregateSpec.acceptedAggrTree_of_stepAndSubtrees hacc hsub ctx hadm
+    exact AggregateSpec.acceptedAggrTree_of_stepAndSubtrees hacc hsub ctx hcov hadm
   refine ⟨hver, fun batch => ?_, vA, hvA, vV, hvV, ?_⟩
   · obtain ⟨w, hw⟩ := hstep batch
     exact ⟨w, hw, hbridge hw⟩
@@ -716,9 +722,15 @@ theorem compiled_aggr_e2e_tree_and_pcd_bits_123
     · exact ⟨a, b, w, hw, hexec, hbridge hw⟩
     · exact False.elim (hNotA hAggr)
 
-/-- **Canonical-Decoder Corollary (`compiled_aggr_e2e_canonical_bits_123`):**
-Instantiates `compiled_aggr_e2e_tree_and_pcd_bits_123` with `AggregateSpec.AggrTreeBuildCtx.ofCanonical`,
-discharging `AggrTreeCommitments` and `AggrTreeWireStmts` directly from `Blake3AggrBinding`. -/
+/-- **Canonical-Decoder Full E2E Corollary (`compiled_aggr_e2e_canonical_bits_123`):**
+Instantiates ALL THREE conjuncts of `compiled_aggr_e2e_tree_and_pcd_bits_123` (verifier
+acceptance, shared-variable batch → 19-shape tree derivation, AND the full 123-bit depth-`d`
+PCD probability bound `work / 2^123 + ∑ k : Fin d, κ k Q`) with the computable lossless
+witness-local decoders `AggregateSpec.canonicalAggrDecodersOn tbl` and ZERO global BLAKE3
+injectivity hypothesis: for any finite preimage table `tbl` covering `t`, either `tbl` witnesses
+a concrete `Address.blake3Pure` collision/zero-preimage (`Blake3CollisionWitness tbl`), or the
+full 19-shape `PinnedAcceptedAggrTree`, `AggrDerivation19`, and `AggrNodeHolds` hold at
+`(canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b)`. -/
 theorem compiled_aggr_e2e_canonical_bits_123
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -726,9 +738,9 @@ theorem compiled_aggr_e2e_canonical_bits_123
     {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
       (_root_.Address → Prop) → (_root_.Address → Prop) →
       (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-    (hB : AggregateSpec.Blake3AggrBinding)
-    (hLeaf : ∀ a : Digest8, AggregateSpec.AggrTreeLeafProps sem batchClaim
-      (digest32OfDigest8 a) AggregateSpec.canonicalAggrDecoders)
+    (hLeaf : ∀ (a : Digest8) (tbl : List ByteArray), AggregateSpec.Blake3BindingOn tbl →
+      AggregateSpec.AggrTreeLeafProps sem batchClaim (digest32OfDigest8 a) tbl
+        (AggregateSpec.canonicalAggrDecodersOn tbl))
     {sourceA : Generic.Source Fp} {entryA : String} {idxA : ℕ}
     {vkA vkV : ByteArray} {kA kV : Key}
     {TA TV : FixedTrace Goldilocks} {sysA sysV : System Goldilocks Digest} {idxV : ℕ}
@@ -742,28 +754,102 @@ theorem compiled_aggr_e2e_canonical_bits_123
     (hchkV : (aiurProfile kV).keyChecksPinnedImported .binary vkV TV false true = true)
     (hsV : kV.toPinnedSystem = some sysV)
     (L : Ix.Cert.IxVMBridge.IxVMLink kV sysV TV idxV) (s₀ : Digest) :
-    ∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
+    (∀ (claimsBytes proofBytes : ByteArray) (maxLogDeg? : Option Nat),
+      Ix.Cert.MultiStark.verifyBatchBytes vkA claimsBytes proofBytes maxLogDeg? = true →
+        (aiurProfile kA).verifyBytesPinnedOf CertiFri.P3.Encoding.keyedDigest (encodeKey kA)
+          claimsBytes (Pinned.proofMessagesBytes proofBytes) proofBytes = true) ∧
+    (∀ {a b : Digest8} {bytes : ByteArray × ByteArray × ByteArray},
       CheckedBatch kA sysA TA idxA a b bytes →
       ∃ w : AggregatePure.AggrStepWitness,
         CompiledAggrStepWitness sourceA entryA a b w ∧
-        ∀ (t : AggregatePure.AggrTreeWitness),
+        ∀ (t : AggregatePure.AggrTreeWitness) (tbl : List ByteArray),
           t.rootStep = w →
           AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+          AggregateSpec.AggrTreeCovered tbl t →
           AggregateSpec.AllTreeChildrenPinnedAdmissible t →
-          AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
-          Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
-            (AggregateSpec.canonicalAggrDecoders.stmtOfDigest (digest32OfDigest8 b))) ∧
-          _root_.Aggr.AggrDerivation19 sem batchClaim
-            (AggregateSpec.canonicalAggrDecoders.stmtOfDigest (digest32OfDigest8 b)) ∧
-          _root_.Aggr.AggrNodeHolds sem
-            (AggregateSpec.canonicalAggrDecoders.stmtOfDigest (digest32OfDigest8 b)) := by
-  obtain ⟨_, htree, _⟩ :=
+          AggregateSpec.Blake3CollisionWitness tbl ∨
+          (AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
+           Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+             ((AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b))) ∧
+           _root_.Aggr.AggrDerivation19 sem batchClaim
+             ((AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b)) ∧
+           _root_.Aggr.AggrNodeHolds sem
+             ((AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b)))) ∧
+    ∃ (vA : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvA : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kA) kA (sysA.withFixedCommit default) TA)
+        (nodeQueries (aiurProfile kA) (sysA.withFixedCommit default) TA) vA)
+      (vV : Digest × PinnedBatch → OracleComp ByteAns Bool)
+      (hvV : ComputesByteVerifier
+        (fixedCheckOf (aiurProfile kV) kV (sysV.withFixedCommit default) TV)
+        (nodeQueries (aiurProfile kV) (sysV.withFixedCommit default) TV) vV),
+      ∀ (execChildren : Digest8 → Digest8 → AggregatePure.AggrStepWitness → List ByteNode → Prop)
+        (children : Log ByteAns → ByteNode → List ByteNode)
+        (calls : Log ByteAns → ByteNode → ByteNode → Log ByteAns),
+        let R := twoKeyRecSystem (aiurProfile kA) (aiurProfile kV) kA kV Pinned.proofMessagesBytes
+          hvA hvV children calls
+        ∀ (Class : AdversaryClass ByteAns (Digest × Digest) ByteNode) (κ : ℕ → ℕ → ℝ),
+        (∀ k Q, 0 ≤ κ k Q) →
+        ChildKnowledgeAfter
+          (twoKeySetup (sysA.withFixedCommit default) TA (sysV.withFixedCommit default) TV) R
+          Class (IsVmNode kA kV) (VmChildStatement kA kV sysV TV idxV)
+          (CompiledAggrWitnessedRel sourceA entryA execChildren kA kV) κ →
+        ∀ (A : Type) (adv : Digest × Digest → OracleComp ByteAns A) (Q : ℕ),
+          (∀ k, (adv k).QueryBound Q) → ∀ (root : (Digest × Digest) × A → ByteNode),
+          Class A adv root →
+          ∀ W : Bool → ℕ, LoadBounded (twoKeyLoad (aiurProfile kA) (aiurProfile kV)) W A adv root →
+          ∀ d : ℕ,
+          let NS := fixedRootQueries GoldilocksExt3.starkModel (sysA.withFixedCommit default) TA +
+            fixedRootQueries GoldilocksExt3.starkModel (sysV.withFixedCommit default) TV
+          let work : ℝ := (((NS + Q) + R.verifier.queries + max (W true) (W false) : ℕ) : ℝ)
+          ∃ (Valid : Log ByteAns → ByteNode → Prop)
+            (ch : Log ByteAns → ByteNode → List ByteNode),
+            (∀ l n, Valid l n → ¬ IsVmNode kA kV n →
+              CompiledAggrWitnessedRel sourceA entryA execChildren kA kV n (ch l n)) ∧
+            (∀ l n, Valid l n → IsAggrNode kA kV n →
+              ∃ (a b : Digest8) (w : AggregatePure.AggrStepWitness),
+                CompiledAggrStepWitness sourceA entryA a b w ∧ execChildren a b w (ch l n) ∧
+                ∀ (t : AggregatePure.AggrTreeWitness) (tbl : List ByteArray),
+                  t.rootStep = w →
+                  AggregateSpec.SubtreesAccepted (digest32OfDigest8 a) t →
+                  AggregateSpec.AggrTreeCovered tbl t →
+                  AggregateSpec.AllTreeChildrenPinnedAdmissible t →
+                  AggregateSpec.Blake3CollisionWitness tbl ∨
+                  (AggregateSpec.AggregateRootAccepted (digest32OfDigest8 a) (digest32OfDigest8 b) t ∧
+                   Nonempty (AggregateSpec.PinnedAcceptedAggrTree sem batchClaim
+                     ((AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b))) ∧
+                   _root_.Aggr.AggrDerivation19 sem batchClaim
+                     ((AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b)) ∧
+                   _root_.Aggr.AggrNodeHolds sem
+                     ((AggregateSpec.canonicalAggrDecodersOn tbl).stmtOfDigest (digest32OfDigest8 b)))) ∧
+            (∀ l n, R.Good l n → ¬ IsVmNode kA kV n → ch l n = R.children l n) ∧
+            (∀ l n, IsVmNode kA kV n → ch l n = []) ∧
+            prob (fun r l => r.2 = true ∧ ConsumerFails kA kV idxV ch (root r.1) d l)
+              (experiment R.verifier (afterSetup (twoKeySetup (sysA.withFixedCommit default) TA
+                (sysV.withFixedCommit default) TV) adv) root) [] ≤
+              work / 2 ^ 123 + ∑ k : Fin d, κ k Q := by
+  obtain ⟨hver, htree, vA, hvA, vV, hvV, hpcd⟩ :=
     compiled_aggr_e2e_tree_and_pcd_bits_123 (sem := sem) (batchClaim := batchClaim)
       hdecA hchkA hsA linkA unitA hEntryA hdecV hchkV hsV L s₀
-  intro a b bytes hbatch
-  obtain ⟨w, hw, hbr⟩ := htree hbatch
-  exact ⟨w, hw, fun t hroot hsub hadm =>
-    hbr (AggregateSpec.AggrTreeBuildCtx.ofCanonical hB (hLeaf a)) t hroot hsub hadm⟩
+  refine ⟨hver, ?_, vA, hvA, vV, hvV, ?_⟩
+  · intro a b bytes hbatch
+    obtain ⟨w, hw, hbr⟩ := htree hbatch
+    refine ⟨w, hw, fun t tbl hroot hsub hcov hadm => ?_⟩
+    rcases AggregateSpec.blake3BindingOn_or_collision tbl with hB | hCol
+    · exact Or.inr (hbr (AggregateSpec.AggrTreeBuildCtx.ofCanonical hB (hLeaf a tbl hB))
+        t hroot hsub hcov hadm)
+    · exact Or.inl hCol
+  · intro execChildren children calls R Class κ hκ0 hK A adv Q hQ root hcl W hW d NS work
+    obtain ⟨Valid, ch, hV, hAggrBr, hG, hVm, hprob⟩ :=
+      hpcd execChildren children calls Class κ hκ0 hK A adv Q hQ root hcl W hW d
+    refine ⟨Valid, ch, hV, ?_, hG, hVm, hprob⟩
+    intro l n hval hAggr
+    obtain ⟨a, b, w, hw, hexec, hbr⟩ := hAggrBr l n hval hAggr
+    refine ⟨a, b, w, hw, hexec, fun t tbl hroot hsub hcov hadm => ?_⟩
+    rcases AggregateSpec.blake3BindingOn_or_collision tbl with hB | hCol
+    · exact Or.inr (hbr (AggregateSpec.AggrTreeBuildCtx.ofCanonical hB (hLeaf a tbl hB))
+        t hroot hsub hcov hadm)
+    · exact Or.inl hCol
 
 /-- **Specialized Entry Source-to-Step Soundness (`verifyRangeLeaf` & `verifyWrap*`):**
 Connects `CompiledSpecializedAggr` source runs directly to `AggregateStepAccepted` (shape 10)
