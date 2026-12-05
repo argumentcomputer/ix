@@ -17,13 +17,15 @@ private theorem u16Value_lt (s : ByteList) : (readU16LE s).val < 65536 := by
   | nil => decide
   | cons a s =>
     cases s with
-    | nil => simp [readU16LE, readLeNatAux]; split_ifs <;> omega
-    | cons b rest => simp only [readU16LE, readLeNatAux]; split_ifs <;> omega
+    | nil => simp [readU16LE, readLeNatAux]
+    | cons b rest =>
+      simp only [readU16LE, readLeNatAux]
+      split_ifs <;> dsimp only <;> omega
 
 private theorem readNodes_count (s : ByteList) (n idx : Nat) :
     sysNodeListLen (readSysNodesN s n idx).val ≤ n := by
   induction n generalizing s idx with
-  | zero => rfl
+  | zero => exact Nat.le_refl 0
   | succ n ih =>
     simp only [readSysNodesN]
     split
@@ -35,7 +37,7 @@ private theorem readNodes_count (s : ByteList) (n idx : Nat) :
 private theorem readIds_count (s : ByteList) (n : Nat) :
     natListLen (readNodeIdsN s n).val ≤ n := by
   induction n generalizing s with
-  | zero => rfl
+  | zero => exact Nat.le_refl 0
   | succ n ih =>
     simp only [readNodeIdsN]
     split
@@ -52,7 +54,7 @@ private theorem readLookup_argCount (s : ByteList) :
   · decide
   · split
     · decide
-    · exact lt_of_le_of_lt (readIds_count _ _) (u16Value_lt _)
+    · exact Nat.lt_of_le_of_lt (readIds_count _ _) (u16Value_lt _)
 
 private theorem readLookups_counts (s : ByteList) (n : Nat) :
     sysLookupListLen (readSysLookupsN s n).val ≤ n ∧
@@ -86,9 +88,9 @@ theorem readSysCircuit_count_bounds {s : ByteList} {c : SysCircuit} {lp : Nat}
     · have hv := congrArg ParseCircuit.val hr
       dsimp only at hv
       rw [← hv]
-      exact ⟨lt_of_le_of_lt (readNodes_count _ _ _) (u16Value_lt _),
-        lt_of_le_of_lt (readIds_count _ _) (u16Value_lt _),
-        lt_of_le_of_lt (readLookups_counts _ _).1 (u16Value_lt _),
+      exact ⟨Nat.lt_of_le_of_lt (readNodes_count _ _ _) (u16Value_lt _),
+        Nat.lt_of_le_of_lt (readIds_count _ _) (u16Value_lt _),
+        Nat.lt_of_le_of_lt (readLookups_counts _ _).1 (u16Value_lt _),
         (readLookups_counts _ _).2⟩
 
 private theorem u32Length (n : Nat) (t : ByteList) :
