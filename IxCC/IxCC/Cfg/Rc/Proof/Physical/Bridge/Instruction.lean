@@ -2,6 +2,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.Cursor
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs
@@ -11,7 +13,7 @@ open IxCC.Cfg.Rc.Native
 concrete statement and function lookups are supplied by raw accepted layout;
 all ownership effects and the complete release trace are constructed here. -/
 theorem decrement_instruction
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {x : Fir.Var} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (before : Tokens H external held (x :: live) ρf ρo roots)
     {addresses : AddressMap} {mem : X86.Memory} {context base bump limit : Lir.Word}

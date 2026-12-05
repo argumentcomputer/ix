@@ -4,6 +4,8 @@ import IxCC.Rt.Rc.Proof.PendingBalance
 does not assert machine simulation: the byte/partition invariant must connect
 each actual operation to these token-preserving administrative transitions. -/
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open IxCC.Own IxCC.Own.Rc
 
 inductive ReleaseControl where
@@ -19,13 +21,13 @@ def ReleaseControl.admin : ReleaseControl → Nat
   | .advance parents => 2*parents.length+1
 
 abbrev ReleaseRank := Nat × (Nat × Nat)
-def releaseRank (heap : Heap) (control : ReleaseControl) : ReleaseRank :=
+def releaseRank (heap : Heap nc) (control : ReleaseControl) : ReleaseRank :=
   (mass heap, control.tokens.length, control.admin)
 abbrev ReleaseLess := Prod.Lex Nat.lt (Prod.Lex Nat.lt Nat.lt)
 
 /-- Any proven source release step decreases the first two components,
 regardless of how many suspended parents the unique case creates. -/
-theorem release_rank_decreases {heap heap' : Heap} {value : RVal}
+theorem release_rank_decreases {heap heap' : Heap nc} {value : RVal}
     {parents : List (List RVal)} {next : ReleaseControl}
     (h : releaseOne heap value (flattenPending parents) = some (heap', next.tokens)) :
     ReleaseLess (releaseRank heap' next) (releaseRank heap (.current value parents)) := by
@@ -41,7 +43,7 @@ theorem resume_tokens (child : RVal) (suffix : List RVal) (parents : List (List 
       (ReleaseControl.advance ((child :: suffix) :: parents)).tokens := by
   rfl
 
-theorem resume_rank_decreases (heap : Heap) (child : RVal) (suffix : List RVal)
+theorem resume_rank_decreases (heap : Heap nc) (child : RVal) (suffix : List RVal)
     (parents : List (List RVal)) :
     ReleaseLess (releaseRank heap (.current child (suffix :: parents)))
       (releaseRank heap (.advance ((child :: suffix) :: parents))) := by
@@ -53,7 +55,7 @@ theorem recycle_tokens (parents : List (List RVal)) :
       (ReleaseControl.advance ([] :: parents)).tokens := by
   rfl
 
-theorem recycle_rank_decreases (heap : Heap) (parents : List (List RVal)) :
+theorem recycle_rank_decreases (heap : Heap nc) (parents : List (List RVal)) :
     ReleaseLess (releaseRank heap (.advance parents))
       (releaseRank heap (.advance ([] :: parents))) := by
   have hlt : 2*parents.length+1 < 2*(parents.length+1)+1 := by omega

@@ -2,6 +2,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.IncrementCursor
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Native
@@ -10,7 +12,7 @@ open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Native
 lowered tagged literal3. Count room is absent from the premises; failure is
 the actual terminal heap-resource outcome through both call boundaries. -/
 theorem increment_instruction
-    {H : Heap} {external : Nat → Nat} {held carry roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held carry roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {x : Fir.Var}
     (before : Tokens H external (carry ++ held) live ρf ρo roots) (member : x ∈ live)
     {addresses : AddressMap} {mem : X86.Memory} {context base bump limit : Lir.Word}

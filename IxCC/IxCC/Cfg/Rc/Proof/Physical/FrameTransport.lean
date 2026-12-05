@@ -5,12 +5,14 @@ import IxCC.Own.Plain.Proof.ShapeOps
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs
 
 /-- Successful release changes cell contents, never the logical index range.
 This includes stale environment locations and needs no denotation premise. -/
-theorem dropAll_size (H : Heap) (pending : List RVal) {H' : Heap}
+theorem dropAll_size (H : Heap nc) (pending : List RVal) {H' : Heap nc}
     (result : dropAll H pending = some H') : H'.size = H.size := by
   match pending with
   | [] =>
@@ -33,7 +35,7 @@ decreasing_by
   · exact Or.inl (by omega)
   · exact Or.inr ⟨equal, by omega⟩
 
-theorem action_size {H H' : Heap} {ρ : Own.Env} {action : Action}
+theorem action_size {H H' : Heap nc} {ρ : Own.Env} {action : Action}
     (result : Own.Plain.evalAction ρ H action = .ok H') : H'.size = H.size := by
   cases action with
   | inc x n =>
@@ -57,7 +59,7 @@ theorem action_size {H H' : Heap} {ρ : Own.Env} {action : Action}
         subst H'
         exact dropAll_size H [value] operation
 
-theorem actions_size {H H' : Heap} {ρ : Own.Env} {actions : List Action}
+theorem actions_size {H H' : Heap nc} {ρ : Own.Env} {actions : List Action}
     (result : Own.Plain.evalActions ρ H actions = .ok H') : H'.size = H.size := by
   induction actions generalizing H with
   | nil => cases result; rfl
@@ -72,7 +74,7 @@ theorem actions_size {H H' : Heap} {ρ : Own.Env} {actions : List Action}
 
 /-- Apply to the exact caller register insertion returned by an inc/dec
 trace. The source map may contain stale bindings outside lexical ownership. -/
-theorem frame_marker_transport {H H' : Heap} {ρ : Own.Env} {action : Action}
+theorem frame_marker_transport {H H' : Heap nc} {ρ : Own.Env} {action : Action}
     (result : Own.Plain.evalAction ρ H action = .ok H')
     {addresses : AddressMap} {D : Nat → Prop} {bound dummy : Nat}
     {source : Own.Env} {target : Lir.Env}
@@ -85,8 +87,8 @@ theorem frame_marker_transport {H H' : Heap} {ρ : Own.Env} {action : Action}
 
 /-- Publication extends the complete actual source frame, including inactive
 bindings. Only old index bounds are used; stale roots need not remain live. -/
-theorem frame_allocation_transport {H : Heap} {body : Own.Body}
-    {allocated : Own.RVal × Own.Heap} (result : H.alloc .rc body = allocated)
+theorem frame_allocation_transport {H : Heap nc} {body : Own.Body}
+    {allocated : Own.RVal × Own.Heap nc} (result : H.alloc .rc body = allocated)
     {addresses : AddressMap} {D : Nat → Prop} {bound x : Nat}
     {source : Own.Env} {target : Lir.Env}
     (words : FusedWords addresses D bound source target)

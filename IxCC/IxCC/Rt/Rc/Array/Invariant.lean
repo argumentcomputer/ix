@@ -20,6 +20,8 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
 open IxCC.Lir (Word Cond loadWord)
 open IxCC.Rt.Proof
 open IxCC.Rt.Rc (maxClass maxCount classWords classBytes dynamicHeader)
@@ -1141,7 +1143,7 @@ structure ArrayAllocator (mem : Memory) (context base bump limit : Word)
       a₁.toNat + classBytes c₁ ≤ a₂.toNat ∨
       a₂.toNat + classBytes c₂ ≤ a₁.toNat
 
-private theorem slot_in_arena_of_partition {cmax heap addresses base bump limit slots}
+private theorem slot_in_arena_of_partition {cmax} {heap : Own.Heap nc} {addresses base bump limit slots}
     (hp : IxCC.Rt.Rc.Gen.ArenaPartition cmax heap addresses base bump limit slots)
     (hctx : 40 ≤ base.toNat)
     {slot : IxCC.Rt.Rc.Procs.Slot} (hmem : slot ∈ slots) :
@@ -1155,7 +1157,7 @@ private theorem slot_in_arena_of_partition {cmax heap addresses base bump limit 
 /-- Compatibility bridge: any `Rt.Rc.Gen.AllocatorReady` heap state immediately
 satisfies `ArrayAllocator` with the exact same context, arena, and 71 free lists. -/
 theorem allocatorReady_toArrayAllocator
-    {cmax heap addresses mem external context base bump limit slots lists}
+    {cmax} {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : IxCC.Rt.Rc.Gen.AllocatorReady cmax heap addresses mem external context base bump limit slots lists) :
     ArrayAllocator mem context base bump limit lists := by
   have hp := h.idle.partition

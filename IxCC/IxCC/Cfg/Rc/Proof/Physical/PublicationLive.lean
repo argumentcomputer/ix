@@ -5,12 +5,14 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Rc.Procs
 
-theorem publication_fields_bounded {heap : Heap} {external : Nat → Nat} {body : Own.Body}
+theorem publication_fields_bounded {heap : Heap nc} {external : Nat → Nat} {body : Own.Body}
     (fields : Balance heap external body.fields) : Own.Plain.ValuesBounded heap.size body.fields := by
   intro value member
   cases value with
@@ -23,7 +25,7 @@ theorem publication_fields_bounded {heap : Heap} {external : Nat → Nat} {body 
 the address map extends only at the fresh logical index, the new cell has
 exact initialized fields, and its physical interval is disjoint from every
 old live cell. The chosen reserved slot may be recycled physical storage. -/
-theorem publication_heapLive {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem publication_heapLive {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {body : Own.Body} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem

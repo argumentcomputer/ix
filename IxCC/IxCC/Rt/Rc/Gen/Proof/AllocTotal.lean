@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Gen.Proof.ReserveBump
 import IxCC.Rt.Rc.Gen.Proof.AllocFailure
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
@@ -11,7 +13,7 @@ open IxCC.Rt.Proof
 when it is not empty, else from the bump pointer when the class fits below the limit, else the heap
 failure. The logical heap and all external tokens are unchanged in every success. -/
 theorem AllocatorReady.reserve_total
-    {cmax heap addresses mem external context base bump limit slots lists}
+    {cmax} {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {L : CellLayout} {cls : Nat} (hL : L.ok = true) (hcl : L.cls? = some cls) (hcmax : cls ≤ cmax)
     (clock : Nat) :

@@ -12,6 +12,8 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
 open Lir
 open IxCC.Own (RVal Heap Body OMode Cell)
 open IxCC.Own.Rc (Balance refsIn dynCount setCell dropAll releaseOne CanDup HeapOk BodyOk
@@ -105,7 +107,7 @@ def arrOpRetWidth (k : ElemKind) (op : Src.ArrOp) : Option X86.Width :=
   | _, _ => none
 
 /-- Static-kind preservation on all surviving live array cells `< H.size` across an array step. -/
-def ArrKindsPreserved (H H' : Heap) (addresses addresses' : AddressMap) (mem mem' : Memory) : Prop :=
+def ArrKindsPreserved (H H' : Heap nc) (addresses addresses' : AddressMap) (mem mem' : Memory) : Prop :=
   ∀ l refs mode body k, l < H.size →
     H'.cell? l = some (.live refs mode body) →
     LiveArrKind addresses mem l k → LiveArrKind addresses' mem' l k
@@ -125,7 +127,7 @@ either returns `resW` matching `ArrResRel` in an updated `UnifiedAllocatorReady`
 all prior `addresses`/`LiveArrKind` and giving the result array kind `k`, OR halts with a valid
 runtime resource stop (`.heap` or `.natOverflow`). -/
 def ArrCallOutcomeK (P : Program) (fn : FunId) (entryEnv : Env) (k : ElemKind) (op : Src.ArrOp)
-    (H H' : Heap) (res : RVal) (addresses : AddressMap) (mem : Memory)
+    (H H' : Heap nc) (res : RVal) (addresses : AddressMap) (mem : Memory)
     (external' : Nat → Nat) (context base bump limit : Word) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
       (lists' : Nat → List Word) (charges : Nat),
@@ -143,7 +145,7 @@ def ArrCallOutcomeK (P : Program) (fn : FunId) (entryEnv : Env) (k : ElemKind) (
       (clock + c) (.resource r))
 
 theorem ArrCallOutcomeK.of_resource {P : Program} {fn : FunId} {entryEnv : Env}
-    {k : ElemKind} {op : Src.ArrOp} {H H' : Heap} {res : RVal}
+    {k : ElemKind} {op : Src.ArrOp} {H H' : Heap nc} {res : RVal}
     {addresses : AddressMap} {mem : Memory} {external' : Nat → Nat}
     {context base bump limit : Word} {r : Sem.Resource}
     (h : ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
@@ -153,7 +155,7 @@ theorem ArrCallOutcomeK.of_resource {P : Program} {fn : FunId} {entryEnv : Env}
     ArrCallOutcomeK P fn entryEnv k op H H' res addresses mem external' context base bump limit :=
   Or.inr ⟨r, h⟩
 
-theorem TagPreserved.to_arrKindsPreserved {H H' : Heap} {addresses addresses' : AddressMap}
+theorem TagPreserved.to_arrKindsPreserved {H H' : Heap nc} {addresses addresses' : AddressMap}
     {mem mem' : Memory}
     (haddr : ∀ l, l < H.size → addresses' l = addresses l)
     (htag : LiveTagPreserved H' addresses mem mem') :
@@ -162,7 +164,7 @@ theorem TagPreserved.to_arrKindsPreserved {H H' : Heap} {addresses addresses' : 
   refine ⟨addr, (haddr l hl).trans ha, ?_⟩
   rw [htag l refs mode body addr hc' ha, hload]
 
-theorem memFrame_arrKindsPreserved_of_live {H H' : Heap} {addresses addresses' : AddressMap}
+theorem memFrame_arrKindsPreserved_of_live {H H' : Heap nc} {addresses addresses' : AddressMap}
     {mem mem' : Memory} {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word} {t : Nat → Prop}
     (hready : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -183,14 +185,14 @@ theorem memFrame_arrKindsPreserved_of_live {H H' : Heap} {addresses addresses' :
   refine ⟨slot.address, (haddr l hl).trans hsa, ?_⟩
   rw [memFrame_loadTag_eq hf hfit (hout slot l hsm hsk ⟨refs, mode, body, hc'⟩), hload]
 
-theorem ArrKindsPreserved.refl (H : Heap) (addresses : AddressMap) (mem : Memory) :
+theorem ArrKindsPreserved.refl (H : Heap nc) (addresses : AddressMap) (mem : Memory) :
     ArrKindsPreserved H H addresses addresses mem mem :=
   fun _ _ _ _ _ _ _ hk => hk
 
 /-- An `AllocStep` fresh-cell write (`AllocBytes ∨ CellBytes b cls'`) preserves `LiveArrKind`
 on every pre-existing live cell `< H.size`! -/
 theorem UnifiedAllocatorReady.allocStep_arrKindsPreserved
-    {H H' : Heap} {addresses : AddressMap} {mem mem' : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem mem' : Memory} {external : Nat → Nat}
     {context base bump bump' limit : Word} {slots : List Slot} {lists lists' : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {cls : Nat} {b : Word}
@@ -238,7 +240,7 @@ either it returns a word representing `res` in an updated `UnifiedAllocatorReady
 (extending `addresses` only at locations `≥ H.size`), OR it halts with `.resource .heap`
 (capacity overflow, arena OOM, or refcount saturation). -/
 def ArrCallOutcome (P : Program) (fn : FunId) (entryEnv : Env)
-    (H H' : Heap) (res : RVal) (addresses : AddressMap) (mem : Memory)
+    (H H' : Heap nc) (res : RVal) (addresses : AddressMap) (mem : Memory)
     (external' : Nat → Nat) (context base bump limit : Word) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
       (lists' : Nat → List Word) (charges : Nat),
@@ -263,7 +265,7 @@ def ArrTrapOutcome (P : Program) (fn : FunId) (entryEnv : Env)
 
 /-- Helper: build an `ArrCallOutcome` from a `.resource .heap` trace at `clock + c`. -/
 theorem ArrCallOutcome.of_resource {P : Program} {fn : FunId} {entryEnv : Env}
-    {H H' : Heap} {res : RVal} {addresses : AddressMap} {mem : Memory}
+    {H H' : Heap nc} {res : RVal} {addresses : AddressMap} {mem : Memory}
     {external' : Nat → Nat} {context base bump limit : Word}
     (h : ∀ rest : List Frame, ∃ c : Nat, ∀ clock : Nat,
       Sem.Reaches (semStep P)
@@ -333,7 +335,7 @@ array immediate (`fs = []`, `w = 1`, odd), OR `a = .loc l` backed by a live dyna
 of some supported kind `k` (`SupportedKind k`) with `0 < fs.length`, `w = slot.address` (even),
 and `ListRel (arrElemRel addresses k) fs xs`. -/
 theorem arrCell_of_asArr
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {a : RVal} {w : Word} {fs : List RVal}
@@ -367,7 +369,7 @@ theorem arrCell_of_asArr
       exact Or.inl ⟨rfl, rfl, hw1, by rw [hw1]; decide⟩
     · cases has
   | loc l =>
-    simp only [RVal.asArr] at has
+    rw [RVal.asArr_loc] at has
     split at has
     · next refs mode body hcl =>
       split at has
@@ -377,7 +379,7 @@ theorem arrCell_of_asArr
         obtain ⟨rfl, slot, hsm, hsk, ha, hcell⟩ := h.idle.live_slot hcl
         have hweq : w = slot.address := Option.some.inj (hw.symm.trans ha)
         cases hcell with
-        | ctor hne _ _ => exact absurd hctor hne
+        | ctor hne _ _ => exact absurd hctor.1 hne
         | arr hctorEq hne k hk cap xs hac hrel =>
           have heven : Cond.holds .tnz .w64 slot.address 1 = false := by
             have h0 : slot.address &&& 1 = 0 := by
@@ -394,7 +396,7 @@ theorem arrCell_of_asArr
 /-- Every element of an array in a `UnifiedAllocatorReady` heap has `CanDup H u` and live
 dynamic children. -/
 theorem UnifiedAllocatorReady.arr_elems_canDup
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {a : RVal} {fs : List RVal} (has : a.asArr H = some fs) :
@@ -408,7 +410,7 @@ theorem UnifiedAllocatorReady.arr_elems_canDup
     · cases has; cases hu
     · cases has
   | loc l =>
-    simp only [RVal.asArr] at has
+    rw [RVal.asArr_loc] at has
     split at has
     · next refs mode body hcl =>
       split at has
@@ -427,7 +429,7 @@ theorem UnifiedAllocatorReady.arr_elems_canDup
 /-- Any `CountWords ws` lies strictly outside `[s.address + 8, s.address + classBytes s.cls)` for
 EVERY slot `s ∈ slots` — even if `s`'s own pointer appears in `ws`! -/
 theorem UnifiedAllocatorReady.listRel_countWords_apart_plus8
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {vs : List RVal} {ws : List Word}
@@ -541,7 +543,7 @@ theorem extractList_all {α : Type} (xs : List α) :
   simp [Src.ArraySpec.extractList]
 
 /-- `Own.Rc.inc H v 1` explicitly updates `cell? k` by adding `refsIn k [v]` to dynamic live counts. -/
-theorem inc1_cell_exact {H H' : Heap} {v : RVal} (h : Own.Rc.inc H v 1 = some H')
+theorem inc1_cell_exact {H H' : Heap nc} {v : RVal} (h : Own.Rc.inc H v 1 = some H')
     (hHok : HeapOk H) :
     H'.size = H.size ∧
     ∀ k, H'.cell? k = match H.cell? k with
@@ -587,7 +589,7 @@ theorem inc1_cell_exact {H H' : Heap} {v : RVal} (h : Own.Rc.inc H v 1 = some H'
 
 /-- `Own.Plain.incList H us = some H₁` explicitly characterizes every cell of `H₁`:
 size is unchanged, and every live dynamic cell `k` has its count increased by `refsIn k us`. -/
-theorem incList_cell_exact : ∀ {us : List RVal} {H H₁ : Heap},
+theorem incList_cell_exact : ∀ {us : List RVal} {H H₁ : Heap nc},
     Own.Plain.incList H us = some H₁ → HeapOk H →
     H₁.size = H.size ∧
     ∀ k, H₁.cell? k = match H.cell? k with
@@ -637,7 +639,7 @@ theorem incList_cell_exact : ∀ {us : List RVal} {H H₁ : Heap},
           | dyn => simp [refsIn, Nat.add_assoc]
 
 /-- Two heaps with equal `cell?` at every index and equal `size` are equal (`=`). -/
-theorem heap_ext {H₁ H₂ : Heap} (hsz : H₁.size = H₂.size) (hcell : ∀ k, H₁.cell? k = H₂.cell? k) :
+theorem heap_ext {H₁ H₂ : Heap nc} (hsz : H₁.size = H₂.size) (hcell : ∀ k, H₁.cell? k = H₂.cell? k) :
     H₁ = H₂ := by
   cases H₁ with | mk c1 =>
   cases H₂ with | mk c2 =>
@@ -651,7 +653,7 @@ theorem heap_ext {H₁ H₂ : Heap} (hsz : H₁.size = H₂.size) (hcell : ∀ k
     exact this
 
 /-- `dropAll H (.loc l :: rest)` on a shared dynamic cell `refs > 1` simply decrements `l` by 1. -/
-theorem dropAll_shared_cons {H : Heap} {l refs : Nat} {body : Body} {rest : List RVal}
+theorem dropAll_shared_cons {H : Heap nc} {l refs : Nat} {body : Body} {rest : List RVal}
     (hc : H.cell? l = some (.live refs .dyn body)) (hsh : 1 < refs) :
     dropAll H (.loc l :: rest) = dropAll (setCell H l (.live (refs - 1) .dyn body)) rest := by
   have hrel : releaseOne H (.loc l) rest = some (setCell H l (.live (refs - 1) .dyn body), rest) := by
@@ -662,13 +664,13 @@ theorem dropAll_shared_cons {H : Heap} {l refs : Nat} {body : Body} {rest : List
   rw [dropAll, hrel]
 
 /-- `dropAll H [.loc l]` on a shared dynamic cell `refs > 1` simply decrements `l` by 1. -/
-theorem dropAll_shared_loc {H : Heap} {l refs : Nat} {body : Body}
+theorem dropAll_shared_loc {H : Heap nc} {l refs : Nat} {body : Body}
     (hc : H.cell? l = some (.live refs .dyn body)) (hsh : 1 < refs) :
     dropAll H [.loc l] = some (setCell H l (.live (refs - 1) .dyn body)) := by
   rw [dropAll_shared_cons hc hsh, dropAll]
 
 /-- `dropAll H (v :: rest)` on any non-location value skips `v`. -/
-theorem dropAll_nonloc_cons {H : Heap} {v : RVal} {rest : List RVal} (hnl : ∀ l, v ≠ .loc l) :
+theorem dropAll_nonloc_cons {H : Heap nc} {v : RVal} {rest : List RVal} (hnl : ∀ l, v ≠ .loc l) :
     dropAll H (v :: rest) = dropAll H rest := by
   cases v with
   | loc l => exact absurd rfl (hnl l)
@@ -683,18 +685,18 @@ theorem dropAll_nonloc_cons {H : Heap} {v : RVal} {rest : List RVal} (hnl : ∀ 
     rw [dropAll, hrel]
 
 /-- `dropAll H [v]` on any non-location value is `some H`. -/
-theorem dropAll_nonloc {H : Heap} {v : RVal} (hnl : ∀ l, v ≠ .loc l) :
+theorem dropAll_nonloc {H : Heap nc} {v : RVal} (hnl : ∀ l, v ≠ .loc l) :
     dropAll H [v] = some H := by
   rw [dropAll_nonloc_cons hnl, dropAll]
 
 /-- Helper: out-of-bounds lookup on an allocated heap is `none`. -/
-theorem alloc_cell_none {H : Heap} {b : Body} {k : Nat} (hk : H.size + 1 ≤ k) :
+theorem alloc_cell_none {H : Heap nc} {b : Body} {k : Nat} (hk : H.size + 1 ≤ k) :
     (H.alloc .rc b).2.cell? k = none := by
   have hsz : (H.alloc .rc b).2.size = H.size + 1 := Own.Proof.alloc_size .rc H b
   exact Array.getElem?_eq_none (by unfold Own.Heap.size at hsz hk; omega)
 
 /-- `Own.Plain.incList` distributes over list append. -/
-theorem incList_append (H : Heap) (xs ys : List RVal) :
+theorem incList_append (H : Heap nc) (xs ys : List RVal) :
     Own.Plain.incList H (xs ++ ys) = (Own.Plain.incList H xs).bind (fun H₁ => Own.Plain.incList H₁ ys) := by
   induction xs generalizing H with
   | nil => simp [Own.Plain.incList]
@@ -707,7 +709,7 @@ theorem incList_append (H : Heap) (xs ys : List RVal) :
 /-- Helper: `dropAll` on a single value `v` after incrementing `v` by `+1` restores the cell count!
 Specifically, if `H₁` comes from `incList H (v :: rest)` and `H₀` comes from `incList H rest`,
 then `dropAll (H₁.alloc .rc body).2 [v] = some (H₀.alloc .rc body).2`! -/
-theorem dropAll_cancel_inc_alloc {H H₀ H₁ : Heap} {v : RVal} {rest : List RVal} {body : Body}
+theorem dropAll_cancel_inc_alloc {H H₀ H₁ : Heap nc} {v : RVal} {rest : List RVal} {body : Body}
     (hHok : HeapOk H)
     (hi0 : Own.Plain.incList H rest = some H₀)
     (hi1 : Own.Plain.incList H (v :: rest) = some H₁) :
@@ -786,7 +788,7 @@ theorem dropAll_cancel_inc_alloc {H H₀ H₁ : Heap} {v : RVal} {rest : List RV
 
 /-- Algebraic equality for shared `push`: incrementing `fs` + allocating `fs ++ [v]` + decrementing
 shared `l` yields the EXACT same heap as `placeCopy H .push [.loc l, v] (fs ++ [v])`! -/
-theorem push_shared_heap_eq {H H₁ H₂ : Heap} {l refs : Nat} {bodyA : Body} {v : RVal}
+theorem push_shared_heap_eq {H H₁ H₂ : Heap nc} {l refs : Nat} {bodyA : Body} {v : RVal}
     (hHok : HeapOk H) (hcl : H.cell? l = some (.live refs .dyn bodyA)) (hsh : 1 < refs)
     (hi1 : Own.Plain.incList H bodyA.fields = some H₁)
     (hplace : Own.Plain.placeCopy H .push [.loc l, v] (bodyA.fields ++ [v]) = .ok (.loc H.size, H₂)) :
@@ -956,7 +958,7 @@ theorem push_shared_heap_eq {H H₁ H₂ : Heap} {l refs : Nat} {bodyA : Body} {
 
 /-- Algebraic equality for shared `pop`: incrementing `fs.dropLast` + allocating `fs.dropLast` +
 decrementing shared `l` yields the EXACT same heap as `placeCopy H .pop [.loc l] fs.dropLast`! -/
-theorem pop_shared_heap_eq {H H₁ H₂ : Heap} {l refs : Nat} {bodyA : Body}
+theorem pop_shared_heap_eq {H H₁ H₂ : Heap nc} {l refs : Nat} {bodyA : Body}
     (hHok : HeapOk H) (hcl : H.cell? l = some (.live refs .dyn bodyA)) (hsh : 1 < refs)
     (hi1 : Own.Plain.incList H bodyA.fields.dropLast = some H₁)
     (hplace : Own.Plain.placeCopy H .pop [.loc l] bodyA.fields.dropLast = .ok (.loc H.size, H₂)) :
@@ -985,7 +987,7 @@ theorem pop_shared_heap_eq {H H₁ H₂ : Heap} {l refs : Nat} {bodyA : Body}
 /-- Algebraic equality for shared `set`: incrementing all `fs` + allocating `fs.set j v` +
 decrementing shared `l` + dropping `fs[j]` yields the EXACT same heap as
 `placeCopy H .set [.loc l, .lit (.nat j), v] (fs.set j v)`! -/
-theorem set_shared_heap_eq {H H₁ H₂ H₃ : Heap} {l refs j : Nat} {bodyA : Body} {v : RVal}
+theorem set_shared_heap_eq {H H₁ H₂ H₃ : Heap nc} {l refs j : Nat} {bodyA : Body} {v : RVal}
     (hHok : HeapOk H) (hcl : H.cell? l = some (.live refs .dyn bodyA)) (hsh : 1 < refs)
     (hj : j < bodyA.fields.length)
     (hi1 : Own.Plain.incList H bodyA.fields = some H₁)
@@ -1084,7 +1086,7 @@ theorem set_shared_heap_eq {H H₁ H₂ H₃ : Heap} {l refs j : Nat} {bodyA : B
             have hpos := Own.Rc.refsIn_pos hmem
             -- Check `Own.Plain.incList_canDup` directly by cases on `H.cell? lo`:
             have hcd : CanDup H (.loc lo) := by
-              have haux : ∀ (xs : List RVal) (H₀ Hx : Heap),
+              have haux : ∀ (xs : List RVal) (H₀ Hx : Heap nc),
                   Own.Plain.incList H₀ xs = some Hx → HeapOk H₀ →
                   ∀ u ∈ xs, CanDup H₀ u := by
                 intro xs
@@ -1247,7 +1249,7 @@ theorem set_shared_heap_eq {H H₁ H₂ H₃ : Heap} {l refs j : Nat} {bodyA : B
           have hmemV : RVal.loc lv ∈ bodyA.fields.set j (.loc lv) :=
             List.mem_of_getElem? (by rw [List.getElem?_set_self (by omega)])
           have hlvLive : ∃ rv bv, H.cell? lv = some (.live rv .dyn bv) ∧ 0 < rv := by
-            have haux : ∀ (xs : List RVal) (H₀ Hx : Heap),
+            have haux : ∀ (xs : List RVal) (H₀ Hx : Heap nc),
                 Own.Plain.incList H₀ xs = some Hx → HeapOk H₀ →
                 ∀ u ∈ xs, CanDup H₀ u := by
               intro xs
@@ -1772,7 +1774,7 @@ theorem copySlice_boxed_inc_fails {P : Program} {fn : FunId} {t : Fns}
 /-- `IncAll mem ys mem'` (updating only `+4..+7` refcount fields of live cells in `ys`)
 preserves the 16-bit header tag at `addr + 2` of every live cell in `H`. -/
 theorem UnifiedAllocatorReady.incAll_liveTagPreserved
-    {H H' : Heap} {addresses : AddressMap} {mem mem' : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem mem' : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {vs : List RVal} {ys : List Word}
@@ -1820,7 +1822,7 @@ or halts with `.resource .heap` (saturation or OOM). -/
 theorem UnifiedAllocatorReady.extract_boxed_unified
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll)
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
@@ -1832,7 +1834,7 @@ theorem UnifiedAllocatorReady.extract_boxed_unified
     {start stop : Nat} (hs64 : start < 2 ^ 64) (ht64 : stop < 2 ^ 64)
     (hne : 0 < (Src.ArraySpec.extractList bodyA.fields start stop).length) :
     let us := Src.ArraySpec.extractList bodyA.fields start stop
-    (∃ (H₁ : Heap) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+    (∃ (H₁ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
       Own.Plain.incList H us = some H₁ ∧
       Returns1 P t.boxed.extract (extractEnv slotA.address start stop) mem context charges b mem' ∧
       UnifiedAllocatorReady (H₁.alloc .rc (Own.Plain.arrBody us)).2
@@ -1971,7 +1973,7 @@ handling BOTH unique AND shared `dst`, including nested self-references! -/
 theorem UnifiedAllocatorReady.copySlice_boxed_unified
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll)
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
@@ -1989,7 +1991,7 @@ theorem UnifiedAllocatorReady.copySlice_boxed_unified
     (hextD : 1 ≤ external lD)
     {sOff dOff len : Nat} (ho1 : sOff < 2 ^ 64) (ho3 : dOff < 2 ^ 64) (ho4 : len < 2 ^ 64) :
     let us := Src.ArraySpec.copySliceList bodyS.fields sOff bodyD.fields dOff len
-    (∃ (H₁ H₃ : Heap) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+    (∃ (H₁ H₃ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
       Own.Plain.incList H us = some H₁ ∧
       dropAll (H₁.alloc .rc (Own.Plain.arrBody us)).2 [.loc lD] = some H₃ ∧
       Returns1 P t.boxed.copySlice (copySliceEnv slotS.address sOff slotD.address dOff len) mem context charges b mem' ∧
@@ -2186,7 +2188,7 @@ or halts with `.resource .heap` (arena OOM). -/
 theorem UnifiedAllocatorReady.extract_packed_unified
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {pw : X86.Width}
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
@@ -2280,7 +2282,7 @@ via `Gen.decArr` (`decArr_release_unified_tags`), and preserves `ArrKindsPreserv
 theorem UnifiedAllocatorReady.copySlice_packed_unified
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {pw : X86.Width}
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
@@ -2298,7 +2300,7 @@ theorem UnifiedAllocatorReady.copySlice_packed_unified
     (hextD : 1 ≤ external lD)
     {sOff dOff len : Nat} (ho1 : sOff < 2 ^ 64) (ho3 : dOff < 2 ^ 64) (ho4 : len < 2 ^ 64) :
     let us := Src.ArraySpec.copySliceList bodyS.fields sOff bodyD.fields dOff len
-    (∃ (H₃ : Heap) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
+    (∃ (H₃ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
       Own.Plain.incList H us = some H ∧
       dropAll (H.alloc .rc (Own.Plain.arrBody us)).2 [.loc lD] = some H₃ ∧
       Returns1 P (t.packed pw).copySlice (copySliceEnv slotS.address sOff slotD.address dOff len) mem context charges b mem' ∧

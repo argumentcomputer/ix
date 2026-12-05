@@ -1,13 +1,15 @@
 import IxCC.Rt.Rc.Proof.CutpointRank
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 /-- All changing state at the two real loop cutpoints. Fixed addresses,
 external roots, context and region bounds belong to Valid, not the rank. -/
-structure ReleasePoint where
-  heap : Heap
+structure ReleasePoint (nc : Bool := false) where
+  heap : Heap nc
   mem : X86.Memory
   current : Option RVal
   frames : List CursorFrame
@@ -15,13 +17,13 @@ structure ReleasePoint where
   lists : Nat → List Word
   env : Env
 
-def ReleasePoint.state (p : ReleasePoint) (context : Word) : State :=
+def ReleasePoint.state (p : ReleasePoint nc) (context : Word) : State :=
   releaseState p.mem context p.env (if p.current.isSome then 1 else 6) 0
 
-def ReleasePoint.rank (p : ReleasePoint) : ReleaseRank :=
+def ReleasePoint.rank (p : ReleasePoint nc) : ReleaseRank :=
   cutpointRank p.heap p.current p.frames
 
-def ReleasePoint.Valid (p : ReleasePoint) (addresses : AddressMap) (external : Nat → Nat)
+def ReleasePoint.Valid (p : ReleasePoint nc) (addresses : AddressMap) (external : Nat → Nat)
     (context base bump limit : Word) : Prop :=
   ReleaseInvariant p.heap addresses p.mem external p.current p.frames context base bump limit p.slots p.lists ∧
   match p.current with
@@ -33,7 +35,7 @@ def ReleasePoint.Valid (p : ReleasePoint) (addresses : AddressMap) (external : N
 stutter. This predicate states the conclusion sought from concrete case lemmas;
 it is never an input to the final progress theorem. -/
 def ReleasePoint.Move (addresses : AddressMap) (external : Nat → Nat)
-    (context base bump limit : Word) (before after : ReleasePoint) : Prop :=
+    (context base bump limit : Word) (before after : ReleasePoint nc) : Prop :=
   after.Valid addresses external context base bump limit ∧
   ReleaseLess after.rank before.rank ∧
   (∃ charges, Sem.Star (semStep releaseProgram) (before.state context) charges (after.state context)) ∧

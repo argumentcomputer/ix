@@ -3,12 +3,14 @@ import IxCC.Rt.Rc.Gen.Proof.CountPreserve
 import IxCC.Rt.Rc.Gen.Proof.ObjectFrame
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
 
-theorem count_live_iff {heap : Heap} {location refs body}
+theorem count_live_iff {heap : Heap nc} {location refs body}
     (hc : heap.cell? location = some (.live refs .dyn body)) (newRefs loc : Nat) (other : Own.Body) :
     (∃ r, (setCell heap location (.live newRefs .dyn body)).cell? loc = some (.live r .dyn other)) ↔
       ∃ r, heap.cell? loc = some (.live r .dyn other) := by
@@ -18,7 +20,7 @@ theorem count_live_iff {heap : Heap} {location refs body}
     simp [setCell_cell heap location _ hl, hc]
   · simp [setCell_cell heap location _ hl, he]
 
-theorem HeapLive.update_count {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem HeapLive.update_count {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     (h : HeapLive heap addresses mem) {location refs body address}
     (hc : heap.cell? location = some (.live refs .dyn body))
     (ha : addresses location = some address) (newRefs : Nat)

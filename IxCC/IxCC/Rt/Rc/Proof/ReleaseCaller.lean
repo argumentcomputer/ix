@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Proof.ReleaseEntry
 import IxCC.Rt.Rc.Proof.SuccessTransport
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
@@ -12,7 +14,7 @@ theorem dec_call_free : CallFree dec := by
 above any suspended caller stack. The caller's zero-result continuation is
 restored exactly; only the represented heap memory changes. -/
 theorem release_caller_complete
-    {heap addresses mem external value context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external value context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem
       (fun location => external location + refsIn location [value]) none []
       context base bump limit slots lists)

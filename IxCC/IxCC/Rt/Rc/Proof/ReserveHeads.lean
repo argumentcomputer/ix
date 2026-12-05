@@ -2,11 +2,13 @@ import IxCC.Rt.Rc.Proof.ReserveFrames
 import IxCC.Rt.Rc.Proof.FreeTable
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.reserve_heads
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {tail : List Word}
     (hhead : lists target.cls = target.address :: tail)

@@ -3,10 +3,12 @@ import IxCC.Rt.Rc.Proof.ReleasePoint
 import IxCC.Rt.Rc.Proof.SharedStep
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
-theorem ReleasePoint.shared_move_frame {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.shared_move_frame {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid addresses external context base bump limit) {location rc body}
     (hc : p.current = some (.loc location))
     (hcell : p.heap.cell? location = some (.live (rc+2) .dyn body)) :
@@ -20,7 +22,7 @@ theorem ReleasePoint.shared_move_frame {p : ReleasePoint} {addresses external co
   have hi' : ReleaseInvariant p.heap addresses p.mem external (some (.loc location)) p.frames
       context base bump limit p.slots p.lists := by simpa only [hc] using hi
   obtain ⟨hs, hiNext⟩ := hi'.shared_step hcell ha p.env h1 h2
-  let next : ReleasePoint := {p with
+  let next : ReleasePoint nc := {p with
     heap := setCell p.heap location (.live (rc+1) .dyn body)
     mem := storeCount p.mem address (UInt64.ofNat rc)
     current := none

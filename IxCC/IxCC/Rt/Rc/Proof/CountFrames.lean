@@ -4,12 +4,14 @@ import IxCC.Rt.Rc.Proof.ObjectFrame
 import IxCC.Rt.Rc.Proof.Memory
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.count_slot_frame
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target slot : Slot} (ht : target ∈ slots) (hs : slot ∈ slots) (hne : slot ≠ target)
     (count : Word) :
@@ -26,7 +28,7 @@ theorem ReleaseInvariant.count_slot_frame
   · simp only [X86.Width.bytes]; rw [ha4]
     rcases hd with hd | hd <;> omega
 
-theorem CursorChain.update_count {addresses heap mem frames location refs body}
+theorem CursorChain.update_count {addresses} {heap : Own.Heap nc} {mem frames location refs body}
     (h : CursorChain addresses heap mem frames)
     (hc : heap.cell? location = some (.live refs .dyn body)) (newRefs : Nat) :
     CursorChain addresses (setCell heap location (.live newRefs .dyn body)) mem frames := by
@@ -42,7 +44,7 @@ theorem CursorChain.update_count {addresses heap mem frames location refs body}
     exact ⟨by simpa [setCell_cell heap location _ hl, he] using hd, hp, hfit, ih ht⟩
 
 theorem ReleaseInvariant.count_cursor_frame
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {location} (hk : target.kind = .live location)
     (count : Word) {frame : CursorFrame} (hm : frame ∈ frames) :

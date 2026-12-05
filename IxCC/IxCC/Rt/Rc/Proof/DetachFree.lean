@@ -2,11 +2,13 @@ import IxCC.Rt.Rc.Proof.DetachFrames
 import IxCC.Rt.Rc.Proof.AdvanceFree
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.detach_free_chains
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {location} (hk : target.kind = .live location)
     (hclass : 2 ≤ target.cls) (predecessor : Word) (fields cls : Nat) :
@@ -45,7 +47,7 @@ theorem ReleaseInvariant.detach_free_chains
         rcases sep address hm with hs | hs <;> omega)
 
 theorem ReleaseInvariant.detach_free_heads
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) (hclass : 2 ≤ target.cls)
     (predecessor : Word) (fields : Nat) {cls : Nat} (hl : 1 ≤ cls) (hu : cls ≤ 32) :

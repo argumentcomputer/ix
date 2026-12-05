@@ -18,7 +18,7 @@ theorem HeapState.initialize {P : Program} {pairs : List (Nat × Cfg.Fun)}
       (∀ clock, Lir.eval program clock [size, budget] memory context =
         .ok ([left], initialized)) ∧
       Rt.Proof.InitPost context budget memory initialized ∧
-      HeapState P pairs {} (fun _ => none) initialized (fun _ => 0) []
+      HeapState P pairs ({} : Own.Heap) (fun _ => none) initialized (fun _ => 0) []
         context base base limit size.toNat [] (fun _ => []) := by
   obtain ⟨left, initialized, base, limit, execution, post, ready, extent⟩ :=
     Init.cxInit_ready_extent lookup main region readable
