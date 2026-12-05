@@ -3157,9 +3157,6 @@ theorem ixvmC_aggregated_root_sharded_model (V : Type w) [Ix.Kernel.SetTheory V]
     (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
     (∀ x y, S x → sem.Dep x y → S y) ∧
     t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
     (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
         (entryBlobs : List (List ByteArray)),
       (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧

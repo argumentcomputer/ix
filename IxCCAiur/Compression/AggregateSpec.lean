@@ -6933,8 +6933,7 @@ a closed conditional-shard DAG partition `CompiledClosedPartition`, and partitio
 Concludes for EVERY set theory `W : Type u` with `[Ix.Kernel.SetTheory W]`:
 1. Zero Shape 18 Mode 3a external dynamic-circuit discharges occurred (`t.dynamicLinkDischarges = 0`);
 2. Every subject `x ∈ S` satisfies `sem.Checked` and `S` is `sem.Dep`-closed;
-3. Every child proof in `t` refines cleanly (no collision ⇒ every child passes `verifyBatchBytes = true`);
-4. There exist accepted leaf-run hashed blob lists `bindBlobs` and `entryBlobs` (satisfying `RunOk`
+3. There exist accepted leaf-run hashed blob lists `bindBlobs` and `entryBlobs` (satisfying `RunOk`
    in BOTH branches) such that EITHER a run/view-scoped collision `RunOrViewCollision V` occurred,
    OR `bindBlobs ++ entryBlobs.flatten` contains valid role-table bytes at `b` admitting as a
    fully-bound `RoleTable` `tRole` and a concrete kernel environment `env` storing EVERY seed in `S`
@@ -6961,9 +6960,6 @@ theorem acceptedAggrTree_compiledLeaf_yields_kernel_model (W : Type u) [Ix.Kerne
     (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
     (∀ x y, S x → sem.Dep x y → S y) ∧
     t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      ∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
     (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
         (entryBlobs : List (List ByteArray)),
       (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
@@ -6983,9 +6979,10 @@ theorem acceptedAggrTree_compiledLeaf_yields_kernel_model (W : Type u) [Ix.Kerne
   compiledLeaf_aggregated_root_sharded_model W hDis hLeaf hPart hCoh hS t
 
 /-- **VK-Pinned Compiled-Leaf Corollary (`acceptedAggrTree_compiledLeaf_vkPinned_yields_kernel_model`):**
-Extends `acceptedAggrTree_compiledLeaf_yields_kernel_model` with tree-wide compiled-leaf VK
-pinning `CompiledLeafVkPinned cfg t`, discharging `CompiledLeafAccepted cfg claimDigest` for every
-kind-0 leaf proof in `t` alongside the set-theoretic `Ix.Kernel.Model W env`. -/
+Same conclusion as `acceptedAggrTree_compiledLeaf_yields_kernel_model`. The tree-wide compiled-leaf
+VK pinning `CompiledLeafVkPinned cfg t` no longer contributes a conclusion: the per-leaf
+`CompiledLeafAccepted` it used to add was derived only from the existential child acceptance removed
+under ruling S6. -/
 theorem acceptedAggrTree_compiledLeaf_vkPinned_yields_kernel_model (W : Type u) [Ix.Kernel.SetTheory W]
     {cfg : CompiledLeafConfig}
     {RunOk : _root_.Address → List ByteArray → Prop}
@@ -7005,16 +7002,10 @@ theorem acceptedAggrTree_compiledLeaf_vkPinned_yields_kernel_model (W : Type u) 
     (hS : ∀ x, S x ↔ x ∈ CompiledShardEntry.allSeeds entries)
     (t : AcceptedAggrTree sem batchClaim
       (.checkEnv mode S (fun _ => False) (fun _ => False) (fun _ => False) (fun _ => False)))
-    (hPin : CompiledLeafVkPinned cfg t) :
+    (_hPin : CompiledLeafVkPinned cfg t) :
     (∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
     (∀ x y, S x → sem.Dep x y → S y) ∧
     t.dynamicLinkDischarges = 0 ∧
-    (t.HasTreeCollision ∨
-      (∀ vp ∈ t.childProofs, ∃ proofBytes,
-        Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
-      (∀ vp ∈ leafChildProofs t, ∀ claimDigest,
-        cfg.matchesChildClaim claimDigest vp.claimsBytes →
-        CompiledLeafAccepted cfg claimDigest)) ∧
     (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
         (entryBlobs : List (List ByteArray)),
       (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
@@ -7031,14 +7022,7 @@ theorem acceptedAggrTree_compiledLeaf_vkPinned_yields_kernel_model (W : Type u) 
           (∀ s, S s → SeedStoredAt tRole (bindBlobs ++ entryBlobs.flatten) env s) ∧
           Nonempty (Ix.Kernel.Model W env) ∧
           Ix.Kernel.Consistent env)) := by
-  obtain ⟨hChk, hDep, hZero, hChild, hMod⟩ :=
-    compiledLeaf_aggregated_root_sharded_model W hDis hLeaf hPart hCoh hS t
-  refine ⟨hChk, hDep, hZero, ?_, hMod⟩
-  rcases hChild with hCol | hAll
-  · exact Or.inl hCol
-  · refine Or.inr ⟨hAll, fun vp hvp claimDigest hcl => ?_⟩
-    obtain ⟨proofBytes, hv⟩ := hAll vp (leafChildProofs_subset_childProofs t hvp)
-    exact ⟨vp.vkBytes, vp.claimsBytes, proofBytes, hPin vp hvp, hcl, hv⟩
+  compiledLeaf_aggregated_root_sharded_model W hDis hLeaf hPart hCoh hS t
 
 end ConcreteKernelModelSemantics
 
@@ -8401,9 +8385,6 @@ theorem loweredSystem_compressionCert_aggregate_to_kernel_model (W : Type u) [Ix
     ((∀ x, S x → sem.Checked mode.bindingOf (fun _ => False) (fun _ => False) (fun _ => False) x) ∧
      (∀ x y, S x → sem.Dep x y → S y) ∧
      t.dynamicLinkDischarges = 0 ∧
-     (t.HasTreeCollision ∨
-       ∀ vp ∈ t.childProofs, ∃ proofBytes,
-         Ix.Cert.MultiStark.verifyBatchBytes vp.vkBytes vp.claimsBytes proofBytes = true) ∧
      (∃ (bindingBytes : ByteArray) (bindBlobs : List ByteArray)
          (entryBlobs : List (List ByteArray)),
        (∃ bindingSpec, Ix.Claim.de bindingBytes = .ok (.binding bindingSpec b)) ∧
@@ -8572,7 +8553,7 @@ Composes in ONE unbroken theorem:
 2. Accepted 19-shape aggregation tree `t` rooted at a dynamically linked `.linked b₀` / `.bindingLinked b₀`
    claim over `compiledLeafShardedAggrSemantics_withEvalAbi` (ZERO undischarged `hLinkSound` hypothesis!),
 3. Consumer allowlist admitting every committed `l ∈ Linked` (backed by `TypedEvalAbiCert`),
-concluding `AggregateStepAccepted`, `Dep`-closure, child-proof verification, per-entry
+concluding `AggregateStepAccepted`, `Dep`-closure, per-entry
 `EvalAbiAllowlistEntry` backing, and actual set-theoretic `Nonempty (Ix.Kernel.Model W env)`
 + `Ix.Kernel.Consistent env` (barring a run/view-scoped BLAKE3 collision) for every `x ∈ S ∩ seeds`! -/
 theorem loweredSystem_compressionCert_linked_aggregate_to_kernel_model (W : Type u)
