@@ -51,6 +51,7 @@ structure Options where
   skipShapeCheck : Bool := false
   autoGroup : Bool := false
   autoGroupMaxMembers : Nat := 24
+  autoGroupPolicy : Driver.AutoGroupPolicy := .conservative
   groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
@@ -91,7 +92,7 @@ def usage : String :=
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
 [--exec] [--typed] [--inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
-[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
+[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
@@ -213,6 +214,10 @@ def parse : List String → Options → Except String Options
       if n < 2 then .error "--auto-group-max-members must be >= 2"
       else parse rest { o with autoGroup := true, autoGroupMaxMembers := n }
     | none => .error s!"invalid --auto-group-max-members '{nStr}' (expected natural number >= 2)"
+  | "--auto-group-policy" :: pol :: rest, o =>
+    match Driver.AutoGroupPolicy.ofString? pol with
+    | some p => parse rest { o with autoGroup := true, autoGroupPolicy := p }
+    | none => .error s!"invalid --auto-group-policy '{pol}' (expected conservative, balanced, or shrink)"
   | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
   | "--no-inline" :: rest, o => parse rest { o with noInline := true }
@@ -482,7 +487,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     let start ← IO.monoMsNow
     let compiled ← IO.ofExcept (Driver.compileTypedForField o.field lowered 0 sched resolvedGroups
       kind (o.args.getD []) o.degreeBudget o.logBlowup comp aliasSpec?
-      o.autoGroup o.autoGroupMaxMembers groupPlan?)
+      o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy)
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
@@ -633,10 +638,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     let compiled ←
       if o.certifiedCompile then
         Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
-          o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan?
+          o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy
       else
         Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
-          o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan?
+          o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
