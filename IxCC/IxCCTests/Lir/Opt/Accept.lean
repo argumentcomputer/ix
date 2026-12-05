@@ -259,6 +259,63 @@ private def postLocalMergeProg : Program := mkProg <| mkFunc [0] 1 #[
     term := .ret [.v 2] },
   { term := .ret [.imm 0] }]
 
+/-- Guard `33 ≤ ((len <<< 1) ||| 1)` followed by constant-index traps `0 ≥ len` and `15 ≥ len`. -/
+private def taggedRangeBceProg : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[
+      .assign 2 (.bin .shl .w64 (.v 1) (.imm 1)),
+      .assign 3 (.bin .or .w64 (.v 2) (.imm 1))]
+    term := .br .ule .w64 (.imm 33) (.v 3) ⟨1, []⟩ ⟨6, []⟩ },
+  { term := .br .uge .w64 (.imm 0) (.v 1) ⟨2, []⟩ ⟨3, []⟩ },
+  { term := .trap, cold := true },
+  { term := .br .uge .w64 (.imm 15) (.v 1) ⟨4, []⟩ ⟨5, []⟩ },
+  { term := .trap, cold := true },
+  { term := .jump ⟨7, [.v 1]⟩ },
+  { term := .jump ⟨7, [.imm 0]⟩ },
+  { params := [4], term := .ret [.v 4] }]
+
+/-- Negative control: `33 ≤ ((len <<< 1) + 1)` does not imply `16 < len` (`len = 16` traps). -/
+private def taggedRangeBceAt16 : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[
+      .assign 2 (.bin .shl .w64 (.v 1) (.imm 1)),
+      .assign 3 (.bin .add .w64 (.v 2) (.imm 1))]
+    term := .br .ule .w64 (.imm 33) (.v 3) ⟨1, []⟩ ⟨4, []⟩ },
+  { term := .br .uge .w64 (.imm 16) (.v 1) ⟨2, []⟩ ⟨3, []⟩ },
+  { term := .trap, cold := true },
+  { term := .jump ⟨5, [.v 1]⟩ },
+  { term := .jump ⟨5, [.imm 0]⟩ },
+  { params := [4], term := .ret [.v 4] }]
+
+private def taggedRangeBceAt16Drop : Program := mkProg <| mkFunc [0, 1] 1 #[
+  { body := #[
+      .assign 2 (.bin .shl .w64 (.v 1) (.imm 1)),
+      .assign 3 (.bin .add .w64 (.v 2) (.imm 1))]
+    term := .br .ule .w64 (.imm 33) (.v 3) ⟨1, []⟩ ⟨4, []⟩ },
+  { term := .jump ⟨3, []⟩ },
+  { term := .trap, cold := true },
+  { term := .jump ⟨5, [.v 1]⟩ },
+  { term := .jump ⟨5, [.imm 0]⟩ },
+  { params := [4], term := .ret [.v 4] }]
+
+/-- Loop with an invariant parameter aliasing a dead function parameter (`v11`), merging a
+call-free arm and a call arm before a branch that depends on the invariant fact `v1 == 1`. -/
+private def postCallMergeLoopProg : Program :=
+  let idFn : Func := { name := "id", params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] }
+  let mainFn : Func := mkFunc [10, 11] 1 #[
+    { term := .jump ⟨1, [.v 10, .v 11, .imm 0]⟩ },
+    { params := [0, 1, 2], term := .br .ult .w64 (.v 2) (.v 0) ⟨2, []⟩ ⟨10, []⟩ },
+    { term := .br .eq .w64 (.v 1) (.imm 1) ⟨3, []⟩ ⟨11, []⟩ },
+    { term := .br .eq .w64 (.v 2) (.imm 0) ⟨4, []⟩ ⟨5, []⟩ },
+    { term := .jump ⟨6, [.v 2]⟩ },
+    { body := #[.call [3] 1 [.v 2]], term := .jump ⟨6, [.v 3]⟩ },
+    { params := [4], term := .br .eq .w64 (.v 1) (.imm 1) ⟨8, []⟩ ⟨9, []⟩ },
+    { term := .ret [.v 2] },
+    { body := #[.assign 5 (.bin .add .w64 (.v 4) (.imm 1))]
+      term := .jump ⟨1, [.v 0, .v 1, .v 5]⟩ },
+    { term := .trap, cold := true },
+    { term := .jump ⟨7, []⟩ },
+    { term := .jump ⟨7, []⟩ }]
+  { funcs := #[mainFn, idFn], main := 0 }
+
 def run : IO Unit := do
   -- 1. redundant store mask
   let p1 := maskStore 0xffffffff
@@ -336,6 +393,18 @@ def run : IO Unit := do
   need (jumps7 == 0) s!"mergeJumpAt coalesces post-runLocalAt jumps (got {jumps7} residual jumps)"
   need (evalSame postLocalMergeProg q7 [[0], [5], [42]]) "post-local merge Lir.eval parity"
   IO.println "  [ok] non-loop-only markOobArmsCold & trailing mergeJumpAt coalescing pass"
+  -- 8. tagged lower-bound range BCE (`k < 16` under `33 ≤ (len << 1) | 1`) & post-call alias merge
+  let q8a ← expectAccepted "tagged-range-bce" taggedRangeBceProg [[0, 0], [0, 15], [0, 16], [0, 20]]
+  let traps8a := q8a.funcs[0]!.blocks.toList.countP fun b => match b.term with | .trap => true | _ => false
+  need (traps8a == 0) s!"tagged-range-bce: both constant-index traps eliminated (got {traps8a})"
+  need (!check taggedRangeBceAt16 taggedRangeBceAt16Drop)
+    "tagged-range-bce: dropping k=16 trap under 33 <= 2*len+1 guard is rejected"
+  need (!evalSame taggedRangeBceAt16 taggedRangeBceAt16Drop [[0, 16]])
+    "tagged-range-bce: dropping k=16 trap is wrong at len=16 under Lir.eval"
+  let q8b ← expectAccepted "post-call-alias-merge" postCallMergeLoopProg [[0, 1], [3, 1], [3, 2]]
+  let traps8b := q8b.funcs[0]!.blocks.toList.countP fun b => match b.term with | .trap => true | _ => false
+  need (traps8b == 0) s!"post-call-alias-merge: redundant post-call trap eliminated (got {traps8b})"
+  IO.println "  [ok] tagged-range BCE (k<16 ok, k=16 rejected) & post-call alias-modulo merge pass"
 
 end IxCCTests.Lir.Opt.Accept
 

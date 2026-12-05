@@ -1350,7 +1350,10 @@ def taggedUltFromFacts (facts : List PFact) (lo hi : SymExpr) : Bool :=
   | .imm k =>
       decide (k.toNat < 2 ^ 63) &&
       let tagK : SymExpr := .imm (UInt64.ofNat (2 * k.toNat + 1))
-      facts.any (fun f => factMatches f .ult .w64 tagK tagHi == some true)
+      let tagHiOr := mkBin .or .w64 shlHi (.imm 1)
+      (decide (2 * k.toNat + 1 < (rangeOf facts tagHi).lo) ||
+       decide (2 * k.toNat + 1 < (rangeOf facts tagHiOr).lo) ||
+       facts.any (fun f => factMatches f .ult .w64 tagK tagHi == some true))
   | _ => false
 
 /-- Core decision procedure for `c.holds w a' b'` (on already-normalized `a', b'`). -/

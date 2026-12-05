@@ -1185,13 +1185,58 @@ private def skipPreheader (G : Func) (needBack : Bool) : Nat → Label → Label
           | _ => l
       | none => l
 
-/-- Intersect two `BlockInv`s conservatively at a control-flow merge point. -/
+/-- Intersect two `BlockInv`s conservatively at a control-flow merge point, retaining target
+bindings and facts over the common `srcDef` that hold in both incoming invariants modulo their
+respective `srcEq` equalities. -/
 private def meetInv (a b : BlockInv) : BlockInv :=
   let bDef := Src.NatSet.ofList b.srcDef
   let srcDef := a.srcDef.filter bDef.contains
-  let tgtOf := a.tgtOf.filter (fun p => b.tgtOf.contains p)
-  let srcEq := a.srcEq.filter (fun p => b.srcEq.contains p)
-  let facts := a.facts.filter (fun f => b.facts.contains f)
+  let defSet := Src.NatSet.ofList srcDef
+  let regSub (eqs : List (VReg × SymExpr)) : VReg → SymExpr :=
+    srcLookup (Src.NatMap.ofList (eqs.filterMap fun (x, e) =>
+      match e.norm with
+      | .reg z => some (x, .reg z)
+      | _ => none))
+  let subA := regSub a.srcEq
+  let subB := regSub b.srcEq
+  let normFact (sub : VReg → SymExpr) (f : PFact) : PFact :=
+    { f with lhs := (f.lhs.subst sub).norm, rhs := (f.rhs.subst sub).norm }
+  let factsA := a.facts.map (normFact subA)
+  let factsB := b.facts.map (normFact subB)
+  let srcEqFromA := a.srcEq.filter fun (x, e) =>
+    b.srcEq.contains (x, e) ||
+    (defSet.contains x && e.isTotal && e.isMemFree && !e.vars.contains x && e.vars.all defSet.contains &&
+      (subB x).norm == (e.subst subB).norm)
+  let srcEqFromB := b.srcEq.filter fun (x, eb) =>
+    !(srcEqFromA.any fun p => p.1 == x) &&
+    defSet.contains x && eb.isTotal && eb.isMemFree && !eb.vars.contains x && eb.vars.all defSet.contains &&
+    (subA x).norm == (eb.subst subA).norm
+  let srcEqRaw := srcEqFromA ++ srcEqFromB
+  let srcEq := srcEqRaw.filter fun (x, e) =>
+    match e with
+    | .reg z => !(z < x && srcEqRaw.contains (z, .reg x))
+    | _ => true
+  let tgtFromA := a.tgtOf.filter fun (y, e) =>
+    b.tgtOf.contains (y, e) ||
+    (e.isTotal && e.isMemFree && e.vars.all defSet.contains &&
+      match b.tgtOf.find? (fun p => p.1 == y) with
+      | some (_, eb) => (e.subst subB).norm == (eb.subst subB).norm
+      | none => false)
+  let tgtFromB := b.tgtOf.filter fun (y, eb) =>
+    !(tgtFromA.any fun p => p.1 == y) &&
+    eb.isTotal && eb.isMemFree && eb.vars.all defSet.contains &&
+    match a.tgtOf.find? (fun p => p.1 == y) with
+    | some (_, ea) => (eb.subst subA).norm == (ea.subst subA).norm
+    | none => false
+  let tgtOf := tgtFromA ++ tgtFromB
+  let validFact (f : PFact) : Bool :=
+    f.lhs.isTotal && f.rhs.isTotal && f.lhs.isMemFree && f.rhs.isMemFree &&
+    f.lhs.vars.all defSet.contains && f.rhs.vars.all defSet.contains
+  let factsFromA := a.facts.filter fun f =>
+    b.facts.contains f || (validFact f && factsB.contains (normFact subB f))
+  let factsFromB := b.facts.filter fun f =>
+    !factsFromA.contains f && validFact f && factsA.contains (normFact subA f)
+  let facts := (factsFromA ++ factsFromB).take 64
   let memEq := a.memEq.filter (fun m => b.memEq.contains m)
   { srcDef, tgtOf, srcEq, facts, memEq }
 
@@ -1592,6 +1637,10 @@ private def buildEdgeInv (F : Func) (domDefs : Array (Option Src.NatSet)) (L : L
                 match rewriteSmallBase base x with
                 | some b' => some (x, SymExpr.bin .shr .w64 b' (.imm k))
                 | none => rewriteElim x sx
+            | .bin .or .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .or .w64 b' (.imm k))
+                | none => rewriteElim x sx
             | .bin .sub .w64 a b =>
                 match rewriteSmallBase a x, rewriteSmallBase b x with
                 | some a', some b' => some (x, SymExpr.bin .sub .w64 a' b')
@@ -1900,6 +1949,10 @@ private def buildAfterCallInv (st : SegState) (rs : List VReg)
             | .bin .shr .w64 base (.imm k) =>
                 match rewriteSmallBase base x with
                 | some b' => some (x, SymExpr.bin .shr .w64 b' (.imm k))
+                | none => rewriteElim x sx
+            | .bin .or .w64 base (.imm k) =>
+                match rewriteSmallBase base x with
+                | some b' => some (x, SymExpr.bin .or .w64 b' (.imm k))
                 | none => rewriteElim x sx
             | .bin .and .w64 base (.imm k) =>
                 match rewriteSmallBase base x with

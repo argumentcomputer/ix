@@ -4141,8 +4141,8 @@ theorem taggedUltFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fac
       have hult := factMatches_sound (hfacts f hfmem) hfm hvx htagHi
       exact odd_ult_tagged_imp_shr_ult hodd hult
     · rename_i k _
-      simp only [Bool.and_eq_true, decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at ht
-      obtain ⟨hk63, f, hfmem, hfm⟩ := ht
+      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, List.any_eq_true, beq_iff_eq] at ht
+      obtain ⟨hk63, hlt⟩ := ht
       simp only [SymExpr.eval, Option.some.injEq] at hlo; subst hlo
       let tagK : Word := UInt64.ofNat (2 * k.toNat + 1)
       have htagK_nat : tagK.toNat = 2 * k.toNat + 1 := by
@@ -4153,7 +4153,26 @@ theorem taggedUltFromFacts_sound {ρ : Env} {ctx : Word} {snaps : MemSnaps} {fac
         rw [UInt64.toNat_and, show (1 : Word).toNat = 2 ^ 1 - 1 from rfl,
           Nat.and_two_pow_sub_one_eq_mod, htagK_nat]
         omega
-      have hult := factMatches_sound (hfacts f hfmem) hfm (rfl : (SymExpr.imm tagK).eval ρ ctx snaps = some tagK) htagHi
+      have hult : Cond.holds .ult .w64 tagK ((vhi <<< 1) + 1) = true := by
+        rcases hlt with (hr1 | hr2) | ⟨f, hfmem, hfm⟩
+        · have ⟨hrb_lo, _⟩ := rangeOf_sound hfacts htagHi
+          simp only [Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt, decide_eq_true_eq]
+          omega
+        · have htagHiOr : (mkBin .or .w64 (mkBin .shl .w64 hi (.imm 1)) (.imm 1)).eval ρ ctx snaps =
+              some ((vhi <<< 1) ||| 1) :=
+            mkBin_sound hshlHi rfl (by simp [BinOp.eval, X86.Encode.truncate64])
+          have hshlEven : (vhi <<< 1) &&& 1 = 0 := by
+            apply UInt64.toNat_inj.mp
+            rw [UInt64.toNat_and, show (1 : Word).toNat = 2 ^ 1 - 1 from rfl,
+              Nat.and_two_pow_sub_one_eq_mod, UInt64.toNat_zero,
+              toNat_shl_word (by decide : (1 : Word).toNat < 64)]
+            simp only [UInt64.toNat_one, Nat.pow_one]
+            omega
+          have ⟨hrb_lo, _⟩ := rangeOf_sound hfacts htagHiOr
+          rw [even_or_one_eq_add_one hshlEven] at hrb_lo
+          simp only [Cond.holds, X86.Encode.truncate64, UInt64.lt_iff_toNat_lt, decide_eq_true_eq]
+          omega
+        · exact factMatches_sound (hfacts f hfmem) hfm (rfl : (SymExpr.imm tagK).eval ρ ctx snaps = some tagK) htagHi
       have hshr := odd_ult_tagged_imp_shr_ult hodd hult
       rw [toNat_shr_word (by decide : (1 : Word).toNat < 64), htagK_nat] at hshr
       simp only [UInt64.toNat_one, Nat.pow_one] at hshr
