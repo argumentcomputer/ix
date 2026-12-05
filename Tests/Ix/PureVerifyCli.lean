@@ -175,7 +175,7 @@ def run : IO UInt32 := do
     let sampleClaim : Ix.Claim :=
       .check { spec, binding := defaultTable, axioms := none }
         (Address.blake3 "pure-verify-cli-sample".toUTF8) none
-    let ixvmBytes := ixvmClaimsBytes 0 sampleClaim
+    let ixvmBytes := PureStarkVerifier.ixvmClaimsBytes 0 sampleClaim
     match Ix.Cert.MultiStark.decodeClaims ixvmBytes with
     | .ok cs =>
       unless cs.size == 1 && cs[0]!.size == 10 && cs[0]![0]!.toNat == Aiur.functionChannel.n && cs[0]![1]!.toNat == 0 do
