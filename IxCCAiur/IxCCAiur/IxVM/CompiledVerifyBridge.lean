@@ -6,6 +6,8 @@ import IxCCAiur.Driver
 import IxCCAiur.Blake3Spec
 import IxCCAiur.Sq5BoundHookBelow
 import IxCCAiur.CertifiedBuild
+import IxCCAiur.ConstFoldProof
+import IxCCAiur.BigNatGlAddProof
 import IxCC.Recheck.Proof.StructuredFront
 import Ix.Cert.ProgramBridge.ModulesBridge
 
@@ -687,6 +689,81 @@ theorem paramsEntry_backward_big_bound_firChain_below [DecidableEq F]
   subst hv01
   exact ⟨p, d, k, hkMin, hds, hdLt, hKeys, hHints, by rw [IxCC.Fir.run_eq]; exact h0⟩
 
+/-- Compose `ParamsEntry.paramsEntry_eval_root_N`, `BigNatBoundChain.run_one_of_call_bound_relative`,
+`ConstFoldProof.ConstFoldStep`, and `FirPassCompose.FirChain` into a single bounded backward
+theorem covering both `constFold = false` and certified `constFold = true`. -/
+theorem paramsEntry_backward_big_bound_constFold_firChain [DecidableEq F]
+    {P0 P1 P2 P3 PBase P4 : Program}
+    {fplan : IxCC.AiurBackend.FuelErase.FuelPlan} {minFuel firMinFuel : Nat}
+    {isDead : CtorKey → Nat → Bool} {origOf : Array FunId}
+    (hc : FirChain P0 P1 P2 P3 PBase fplan firMinFuel isDead origOf)
+    {cert : ShapeCert} {cf : Bool}
+    (hcf : IxCC.AiurBackend.ConstFoldProof.ConstFoldStep PBase P4 cert cf)
+    (hslack : minFuel + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf ≤ firMinFuel)
+    {sched : CircuitSchedule} {lp : LoweredProgram} {bigPlan : BigNatPlan}
+    {bindings : List (FunId × String)} {world : World F}
+    (fc : FieldCompatible64 F)
+    (lw : BigLoweredWorld (functionsOnly P4) cert sched lp bigPlan world
+      (bindings.map Prod.fst))
+    (hne : bigPlan.isEmpty = false)
+    (hbc : bigCoreProgram (functionsOnly P4) cert bigPlan = true)
+    (hix : IxVMIOWorld world)
+    {root : FunId} {fd : Fun}
+    (hfun : (functionsOnly P4).fun? root = some fd)
+    (hsz : root < (functionsOnly P4).size)
+    (hplan : fplan.get? root = none) (hexp0 : root ∈ P0.exports)
+    (desc : ParamsDesc)
+    (hdesc : desc.matches (functionsOnly P4) cert root = true)
+    (hclean : paramsBigRepClean (functionsOnly P4) cert bigPlan desc root = true)
+    {entryName : String}
+    (hentry : WorldHasFn world entryName paramsEntryParamNames
+      (IxCC.AiurBackend.Lower.qualifyExprF F (paramsEntryBody desc (funName root))))
+    (hreaders : ParamsReadersWorld world desc)
+    {depth bindSlope bindSlack ptrSlope ptrSlack valCap : Nat} {ds : List F} {h' H : Heap F}
+    (hBelow : Heap.Extends h' H)
+    (hbud : BigPtrEqClockBudgetRelative (functionsOnly P4) cert sched bigPlan
+      ptrSlope ptrSlack)
+    (hBound : ∀ g chip, (g, chip) ∈ bindings →
+      BigBoundSoundRelative (functionsOnly P4) cert bigPlan world g chip
+        bindSlope bindSlack)
+    (hcap : ∀ (dId : Nat) (v : IxCC.Fir.Val) (w : SourceValue F),
+      (bigFast (functionsOnly P4) cert).isPtrData dId = true →
+      BTVR (functionsOnly P4) cert bigPlan
+        (bigFast (functionsOnly P4) cert) H (.base (.data dId)) v w →
+      firValCtorDepth v ≤ valCap)
+    (ev : EvalFnN world depth entryName (ds.map .field) [] (.tuple []) h')
+    (hfuel :
+      (bindSlope + 1) * depth + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel) :
+    ∃ (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) (d : DigestWords) (k : Nat),
+      k ≤ firMinFuel ∧
+      ds = digestToFields d ∧
+      digestAllLt32 d ∧
+      p.allKeysLt32 ∧
+      p.allHintsLt56 ∧
+      IxCC.Fir.run P0 k root
+        (firEncParams (functionsOnly P4) desc p :: firEncDigestArgs d) =
+        .ok (.lit (.nat 1)) := by
+  obtain ⟨p, d, vp, h1, dRoot, hlt, hds, hdLt, hKeys, hHints, hPRel, evRoot⟩ :=
+    paramsEntry_eval_root_N hix hreaders hentry ev
+  obtain ⟨hbtvrs, hvalsOk, hRetFn⟩ :=
+    paramsAndDigest_to_btvrs_valsOk hfun hdesc hclean hKeys hHints hPRel hdLt
+  have hmul : (bindSlope + 1) * (dRoot + 1) ≤ (bindSlope + 1) * depth :=
+    Nat.mul_le_mul_left (bindSlope + 1) hlt
+  have hfuel' :
+      (bindSlope + 1) * (dRoot + 1) + Nat.max bindSlack (ptrSlope * valCap + ptrSlack) ≤ minFuel :=
+    Nat.le_trans (Nat.add_le_add_right hmul _) hfuel
+  obtain ⟨k, hk, hrun4⟩ :=
+    run_one_of_call_bound_relative fc lw hne hbc hbud hcap hBound hfun hsz hRetFn
+      hBelow hbtvrs hvalsOk evRoot
+  have hrunBase := hcf.run_backward hvalsOk hrun4
+  rw [IxCC.AiurBackend.StructuredEntry.functionsOnly,
+    IxCC.AiurBackend.StructuredEntry.run_withExports] at hrunBase
+  have hkBase : k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf ≤ firMinFuel :=
+    Nat.le_trans (Nat.add_le_add_right (Nat.le_trans hk hfuel') _) hslack
+  have hrun0 := IxCC.AiurBackend.FirPassCompose.evalCall_firChain_lit hc hkBase hplan hexp0 hrunBase
+  exact ⟨p, d, k + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack cf, hkBase,
+    hds, hdLt, hKeys, hHints, hrun0⟩
+
 end BigParamsBridge
 
 /-! ## Section 2b: Static Trace-ROM Depth & `hfuel` Discharge -/
@@ -1124,22 +1201,25 @@ theorem verify_eq_one_of_fir_run_one
     ⟨kSrc, vSrc, hSrcRun, hRb⟩ hrun
 
 /-- Build-option record audited by the compiled IxVM certified-build gate.
-Explicitly tracks unproved lowering options (`fastGoldilocksAdd`, unguarded `fastGoldilocksLimbs`,
-and `constFold`) so certified theorems cannot cover an unchecked build configuration. -/
+Explicitly tracks guarded fast paths (`fastGoldilocksAdd`, `fastGoldilocksLimbs`) and FIR
+constant folding (`constFold`) alongside their verification flags so certified theorems
+cannot cover an unchecked build configuration. -/
 structure IxVMBuildOptions where
   compression : IxCC.AiurBackend.Driver.CompressionOptions
   constFold : Bool
   guardedGlMulChecked : Bool
+  guardedGlAddChecked : Bool := false
+  constFoldChecked : Bool := false
   deriving BEq, DecidableEq, Repr
 
 /-- Decidable certified-build policy for compiled IxVM. -/
 def IxVMBuildOptions.ok (opts : IxVMBuildOptions) : Bool :=
   opts.compression.bigNatProofFragment &&
-  !opts.compression.fastGoldilocksAdd &&
+  (!opts.compression.fastGoldilocksAdd || opts.guardedGlAddChecked) &&
   (!opts.compression.fastGoldilocksLimbs || opts.guardedGlMulChecked) &&
-  !opts.constFold
+  (!opts.constFold || opts.constFoldChecked)
 
-/-- Canonical certified production build options for compiled IxVM. -/
+/-- Canonical certified production build options for compiled IxVM (all optional fast paths off). -/
 def IxVMBuildOptions.productionCertified (entryName? : Option String := none) :
     IxVMBuildOptions :=
   { compression :=
@@ -1152,7 +1232,43 @@ def IxVMBuildOptions.productionCertified (entryName? : Option String := none) :
         fastGoldilocksAdd := false
         bigNatProofFragment := true }
     constFold := false
-    guardedGlMulChecked := false }
+    guardedGlMulChecked := false
+    guardedGlAddChecked := false
+    constFoldChecked := false }
+
+/-- Optimized certified production build options for compiled IxVM: enables guarded Goldilocks
+limb multiplication, guarded Goldilocks limb addition, and FIR constant folding with all
+verification flags set. -/
+def IxVMBuildOptions.productionOptimized (entryName? : Option String := none) :
+    IxVMBuildOptions :=
+  { compression :=
+      { entryName := entryName?
+        assertOk := false
+        emulateGoldilocks := false
+        linkBlake3 := true
+        witnessIO := true
+        fastGoldilocksLimbs := true
+        fastGoldilocksAdd := true
+        bigNatProofFragment := true }
+    constFold := true
+    guardedGlMulChecked := true
+    guardedGlAddChecked := true
+    constFoldChecked := true }
+
+theorem IxVMBuildOptions.productionCertified_ok (entryName? : Option String) :
+    (IxVMBuildOptions.productionCertified entryName?).ok = true := rfl
+
+theorem IxVMBuildOptions.productionOptimized_ok (entryName? : Option String) :
+    (IxVMBuildOptions.productionOptimized entryName?).ok = true := rfl
+
+/-- Produce a `BigBoundSoundRelative ... 0 0` binding contract for a guarded Goldilocks
+limb-addition function (`--goldilocks-limb-add`) directly usable in `CertifiedIxVMLinked.hBound`. -/
+theorem guardedGlAdd_binding_sound {P : Program} {cert : ShapeCert} {sched : CircuitSchedule}
+    {g : FunId} {s : Aiur.Generic.Source Fp}
+    (r : IxCC.AiurBackend.BigNatGlAdd.RetainedAdd P cert sched g) {fuel : Nat}
+    (hchk : IxCC.AiurBackend.SelectedAddContract.checkGuardedAdd s r fuel = true) :
+    BigBoundSoundRelative P cert r.plan s.world g (qualified (funName g)) 0 0 :=
+  IxCC.AiurBackend.SelectedAddContract.guardedAddRelative r hchk
 
 /-- Decidable certified-build gate over a `Driver.TypedLinked` and its lowered internal FIR. -/
 def checkIxVMCertifiedLinked (l : IxCC.AiurBackend.Driver.TypedLinked) (opts : IxVMBuildOptions)
@@ -1195,14 +1311,18 @@ structure CertifiedIxVMLinked (front : IxCC.AiurBackend.Driver.Front) (idx : Nat
   P1 : Program
   P2 : Program
   P3 : Program
+  PBase : Program
   P4 : Program
   fplan : IxCC.AiurBackend.FuelErase.FuelPlan
   minFuel : Nat
+  firMinFuel : Nat
   isDead : CtorKey → Nat → Bool
   origOf : Array FunId
-  firChain : FirChain levels.fir P1 P2 P3 P4 fplan minFuel isDead origOf
+  firChain : FirChain levels.fir P1 P2 P3 PBase fplan firMinFuel isDead origOf
   hRetained : fplan.get? root = none
   shape : ShapeCert
+  constFoldStep : IxCC.AiurBackend.ConstFoldProof.ConstFoldStep PBase P4 shape opts.constFold
+  hFuelSlack : minFuel + IxCC.AiurBackend.ConstFoldProof.constFoldFuelSlack opts.constFold ≤ firMinFuel
   sched : CircuitSchedule
   lp : LoweredProgram
   bindings : List (FunId × String)
@@ -1274,9 +1394,9 @@ theorem CertifiedIxVMLinked.verify_eq_one_bounded
   obtain ⟨depth, H, hExt, hcap, hfuel, evN⟩ := hDepth d8 hBig' evBig
   have hexp0 : c.root ∈ c.levels.fir.exports := List.mem_of_getElem? c.hFirExport
   obtain ⟨p, d, k, _, hds, hdLt, hKeys, hHints, hrun0⟩ :=
-    paramsEntry_backward_big_bound_firChain c.firChain fieldCompatible64_goldilocks c.hLow
-      hne hbc c.hIxIO c.hFun c.hSz c.hRetained hexp0 c.desc c.hDesc c.hClean
-      c.hParamsEntry c.hReaders hExt hbud c.hBound hcap evN hfuel
+    paramsEntry_backward_big_bound_constFold_firChain c.firChain c.constFoldStep c.hFuelSlack
+      fieldCompatible64_goldilocks c.hLow hne hbc c.hIxIO c.hFun c.hSz c.hRetained hexp0
+      c.desc c.hDesc c.hClean c.hParamsEntry c.hReaders hExt hbud c.hBound hcap evN hfuel
   have hdEq : d = digestWordsOfFields8 d8 := digestWords_eq_of_digestToFields hds hdLt
   subst hdEq
   have hv := verify_eq_one_of_fir_run_one c.hRunFir c.hSrcRoot c.hFirExport c.hFrontAgree
@@ -1585,12 +1705,16 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
 
 /-! ## Section 4: Concrete Build-Gate Controls & Axiom Fences -/
 
--- Certified production build policy accepts the canonical configuration and rejects unproved options.
+-- Certified production build policy accepts canonical/optimized checked configs and rejects unchecked options.
 #guard (IxVMBuildOptions.productionCertified (some "IxVM::verify_claim")).ok == true
+#guard (IxVMBuildOptions.productionOptimized (some "IxVM::verify_claim")).ok == true
 #guard ({ IxVMBuildOptions.productionCertified none with constFold := true }).ok == false
 #guard ({ IxVMBuildOptions.productionCertified none with
           compression := { (IxVMBuildOptions.productionCertified none).compression with
             fastGoldilocksAdd := true } }).ok == false
+#guard ({ IxVMBuildOptions.productionCertified none with
+          compression := { (IxVMBuildOptions.productionCertified none).compression with
+            fastGoldilocksLimbs := true } }).ok == false
 
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.paramsEntry_backward_big_bound_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -1603,6 +1727,14 @@ theorem CertifiedIxVMLinkedBelow.verify_eq_one_of_checkStaticHfuel55
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.romValDepthBound_traceROM_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms romValDepthBound_traceROM_le
+
+/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.paramsEntry_backward_big_bound_constFold_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms paramsEntry_backward_big_bound_constFold_firChain
+
+/-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.guardedGlAdd_binding_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms guardedGlAdd_binding_sound
 
 /-- info: 'IxCCAiur.IxVM.CompiledVerifyBridge.CertifiedIxVMLinked.verify_eq_one_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

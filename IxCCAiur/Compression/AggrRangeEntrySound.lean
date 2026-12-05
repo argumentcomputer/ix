@@ -19,37 +19,36 @@ private theorem rangeBranch (ad od : Digest32Words) (w : AggrStepWitness) (hs : 
     show (10 == 8) = false from rfl, show (10 == 9) = false from rfl,
     beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
 
-private theorem guardAccepts (tag fit : Bool) (result : Nat) :
-    (if tag && fit then result else 0) = 1 ↔ tag = true ∧ fit = true ∧ result = 1 := by
-  cases tag <;> cases fit <;> simp
+private theorem guardAccepts (tag : Bool) (result : Nat) :
+    (if tag then result else 0) = 1 ↔ tag = true ∧ result = 1 := by
+  cases tag <;> simp
 
 theorem verifyRangeLeaf_accepts (ad od : Digest32Words)
     (allowed hint vk output preamble shards : ByteList) :
     verifyRangeLeaf ad od allowed hint vk output preamble shards = 1 ↔
-      hint = .cons 10 .nil ∧ rangeStreamsFit allowed vk output preamble shards = true ∧
+      hint = .cons 10 .nil ∧
         verifyAggregateStep ad od (rangeWitness allowed vk output preamble shards) = 1 := by
   let w := rangeWitness allowed vk output preamble shards
   have hstep := rangeBranch ad od w (by rfl)
   let pa := parseAllowedBlob ad allowed
-  have guard := guardAccepts (rangeHint hint) (rangeStreamsFit allowed vk output preamble shards)
+  have guard := guardAccepts (rangeHint hint)
     (if pa.ok == 0 then 0 else verifyShapeRangeLeaf 1 pa.val od w)
   constructor
   · intro h
-    obtain ⟨ht, hf, hr⟩ := guard.mp h
-    exact ⟨(rangeHint_iff hint).mp ht, hf, hstep.trans hr⟩
-  · rintro ⟨ht, hf, hr⟩
-    exact guard.mpr ⟨(rangeHint_iff hint).mpr ht, hf, hstep.symm.trans hr⟩
+    obtain ⟨ht, hr⟩ := guard.mp h
+    exact ⟨(rangeHint_iff hint).mp ht, hstep.trans hr⟩
+  · rintro ⟨ht, hr⟩
+    exact guard.mpr ⟨(rangeHint_iff hint).mpr ht, hstep.symm.trans hr⟩
 
-/-- Acceptance also passes the complete structured aggregation entry, including
-its byte length and canonicality checks on both child slots and the range streams. -/
+/-- Acceptance with 40-bit bounded range streams also passes the complete structured aggregation
+entry, including its byte length and canonicality checks on both child slots and the range streams. -/
 theorem verifyRangeLeaf_full {ad od : Digest32Words}
     {allowed hint vk output preamble shards : ByteList}
-    (h : verifyRangeLeaf ad od allowed hint vk output preamble shards = 1) :
+    (h : verifyRangeLeaf ad od allowed hint vk output preamble shards = 1)
+    (hstreams : VerifierEntries.streamsFit vk preamble shards = true) :
     VerifierEntries.verifyAggregation ad od (rangeWitness allowed vk output preamble shards) = 1 := by
-  obtain ⟨_, hfit, hstep⟩ :=
+  obtain ⟨_, hstep⟩ :=
     (verifyRangeLeaf_accepts ad od allowed hint vk output preamble shards).mp h
-  simp only [rangeStreamsFit, Bool.and_eq_true] at hfit
-  have hstreams : VerifierEntries.streamsFit vk preamble shards = true := hfit.2
   apply (VerifierEntries.verifyAggregation_accepts ad od _).mpr
   exact ⟨hstreams, hstep⟩
 
@@ -60,7 +59,7 @@ theorem verifyRangeLeaf_sound {ad od : Digest32Words}
     (h : verifyRangeLeaf ad od allowed hint vk output preamble shards = 1) :
     hint = .cons 10 .nil ∧
       AggregateSpec.AggregateStepAccepted ad od (rangeWitness allowed vk output preamble shards) := by
-  obtain ⟨ht, _, hstep⟩ :=
+  obtain ⟨ht, hstep⟩ :=
     (verifyRangeLeaf_accepts ad od allowed hint vk output preamble shards).mp h
   exact ⟨ht, AggregateSpec.verifyAggregateStep_sound hstep⟩
 
@@ -340,7 +339,8 @@ private theorem plainCheckedDigest (d : RecursiveEntry.Layout) (name : String) :
 
 private theorem evalReadSlotLet {s : Generic.Source F} {depth : Nat} {env : Environment F Nat}
     {var : String} {ch key : Nat} {body : Generic.Expr F} {h h' : Heap F} {res : SourceValue F}
-    (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (field : FieldCompatible F) (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (word : World.checkFunction s ParamsEntry.checkU32Fn = true)
     (slot : World.checkFunction s AggrStreamABI.readSlot = true)
     (ev : EvalExprN s.world depth [] env
       (.letValue (.bind var)
@@ -349,18 +349,19 @@ private theorem evalReadSlotLet {s : Generic.Source F} {depth : Nat} {env : Envi
         body) h res h') :
     ∃ (bs : List UInt8) (v : SourceValue F) (mid : Heap F),
       EvalFn s.world (qualified AggrStreamABI.readSlot.name) [.field (ch : F), .field (key : F)] h v mid ∧
-      Heap.Extends h mid ∧ ByteStreamRel mid bs v ∧
+      Heap.Extends h mid ∧ ByteStreamRel mid bs v ∧ bs.length < 2 ^ 32 ∧
       EvalExprN s.world depth [] ((var, v) :: env) body mid res h' := by
   obtain ⟨v, mid, read, inner⟩ := evalExprN_let_bind_inv ev
   obtain ⟨_, _, _, _, _, _, rCh, rKey, callRead⟩ := evalExprN_call2_inv read
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv rCh
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv rKey
-  obtain ⟨ext, bs, bytes, _⟩ :=
-    AggrRangeABI.readSlot_sound io.bytes stark slot _ _ callRead.toEvalFn
-  exact ⟨bs, v, mid, callRead.toEvalFn, ext, bytes, inner⟩
+  obtain ⟨ext, bs, bytes, _, hlen⟩ :=
+    AggrRangeABI.readSlot_sound field io stark word slot _ _ callRead.toEvalFn
+  exact ⟨bs, v, mid, callRead.toEvalFn, ext, bytes, hlen, inner⟩
 
 private theorem read_rangeLeaf_and_assert {s : Generic.Source F} {i : Nat}
-    (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (field : FieldCompatible F) (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (word : World.checkFunction s ParamsEntry.checkU32Fn = true)
     (slot : World.checkFunction s AggrStreamABI.readSlot = true)
     (checked : World.checkFunction s (AggrStreamABI.wrapper .rangeLeaf i) = true)
     {ds dc : SourceValue F} {h h' : Heap F}
@@ -368,6 +369,8 @@ private theorem read_rangeLeaf_and_assert {s : Generic.Source F} {i : Nat}
     ∃ (bsA bsS bsK bsO bsP bsSh : List UInt8)
       (vA vS vK vO vP vSh : SourceValue F)
       (h1 h2 h3 h4 h5 h6 : Heap F),
+      bsA.length < 2 ^ 32 ∧ bsS.length < 2 ^ 32 ∧ bsK.length < 2 ^ 32 ∧
+      bsO.length < 2 ^ 32 ∧ bsP.length < 2 ^ 32 ∧ bsSh.length < 2 ^ 32 ∧
       EvalFn s.world (qualified AggrStreamABI.readSlot.name) [.field 3, .field 0] h vA h1 ∧
       EvalFn s.world (qualified AggrStreamABI.readSlot.name) [.field 6, .field 0] h1 vS h2 ∧
       EvalFn s.world (qualified AggrStreamABI.readSlot.name) [.field 1, .field 0] h2 vK h3 ∧
@@ -412,12 +415,12 @@ private theorem read_rangeLeaf_and_assert {s : Generic.Source F} {i : Nat}
   simp only [qualifyExprF, Lower.qualifyExpr, Lower.qualifyPat, Lower.letE, Lower.seqE, Lower.callE,
     Lower.vE, Lower.litE, Generic.Expr.map, Generic.Pattern.map, List.map, Option.map_some,
     readName, bridgeName] at body
-  obtain ⟨bsA, vA, h1, rA, ext1, bA, body⟩ := evalReadSlotLet io stark slot body
-  obtain ⟨bsS, vS, h2, rS, ext2, bS, body⟩ := evalReadSlotLet io stark slot body
-  obtain ⟨bsK, vK, h3, rK, ext3, bK, body⟩ := evalReadSlotLet io stark slot body
-  obtain ⟨bsO, vO, h4, rO, ext4, bO, body⟩ := evalReadSlotLet io stark slot body
-  obtain ⟨bsP, vP, h5, rP, ext5, bP, body⟩ := evalReadSlotLet io stark slot body
-  obtain ⟨bsSh, vSh, h6, rSh, ext6, bSh, body⟩ := evalReadSlotLet io stark slot body
+  obtain ⟨bsA, vA, h1, rA, ext1, bA, hA32, body⟩ := evalReadSlotLet field io stark word slot body
+  obtain ⟨bsS, vS, h2, rS, ext2, bS, hS32, body⟩ := evalReadSlotLet field io stark word slot body
+  obtain ⟨bsK, vK, h3, rK, ext3, bK, hK32, body⟩ := evalReadSlotLet field io stark word slot body
+  obtain ⟨bsO, vO, h4, rO, ext4, bO, hO32, body⟩ := evalReadSlotLet field io stark word slot body
+  obtain ⟨bsP, vP, h5, rP, ext5, bP, hP32, body⟩ := evalReadSlotLet field io stark word slot body
+  obtain ⟨bsSh, vSh, h6, rSh, ext6, bSh, hSh32, body⟩ := evalReadSlotLet field io stark word slot body
   obtain ⟨accepted, finish, run, tail⟩ := evalExprN_let_bind_inv body
   obtain ⟨_, _, _, _, args, call⟩ := evalExprN_call_inv run
   cases args with | cons e0 args =>
@@ -453,6 +456,7 @@ private theorem read_rangeLeaf_and_assert {s : Generic.Source F} {i : Nat}
   have ext36 := (ext4.trans ext5).trans ext6
   have ext46 := ext5.trans ext6
   exact ⟨bsA, bsS, bsK, bsO, bsP, bsSh, vA, vS, vK, vO, vP, vSh, h1, h2, h3, h4, h5, _,
+    hA32, hS32, hK32, hO32, hP32, hSh32,
     by simpa using rA, by simpa using rS, by simpa using rK, by simpa using rO,
     by simpa using rP, by simpa using rSh, ext1.trans ext16,
     bA.mono ext16, bS.mono ext26, bK.mono ext36, bO.mono ext46, bP.mono ext6, bSh,
@@ -602,6 +606,8 @@ def RangeLeafAcceptedCall (world : World F) (d : AggrStreamABI.Layout) (root : F
     (vA vS vK vO vP vSh : SourceValue F)
     (sd cd aVal shVal kVal oVal pVal sVal : SourceValue F)
     (h1 h2 h3 h4 h5 h6 mid : Heap F),
+    bsA.length < 2 ^ 32 ∧ bsS.length < 2 ^ 32 ∧ bsK.length < 2 ^ 32 ∧
+    bsO.length < 2 ^ 32 ∧ bsP.length < 2 ^ 32 ∧ bsSh.length < 2 ^ 32 ∧
     EvalFn world (qualified AggrStreamABI.readSlot.name) [.field 3, .field 0] h vA h1 ∧
     EvalFn world (qualified AggrStreamABI.readSlot.name) [.field 6, .field 0] h1 vS h2 ∧
     EvalFn world (qualified AggrStreamABI.readSlot.name) [.field 1, .field 0] h2 vK h3 ∧
@@ -640,9 +646,10 @@ theorem rangeLeaf_entry_calls_selected {program : Generic.Program Nat} {s : Gene
     apply all
     simp [AggrStreamABI.functions, ht]
   obtain ⟨bsA, bsS, bsK, bsO, bsP, bsSh, vA, vS, vK, vO, vP, vSh,
-      h1, h2, h3, h4, h5, h6, rA, rS, rK, rO, rP, rSh, extR,
+      h1, h2, h3, h4, h5, h6, hA32, hS32, hK32, hO32, hP32, hSh32, rA, rS, rK, rO, rP, rSh, extR,
       bA, bS, bK, bO, bP, bSh, call⟩ :=
-    read_rangeLeaf_and_assert io checks.reader (containCore _ (by simp)) (containCore _ (by simp)) ev
+    read_rangeLeaf_and_assert field io checks.reader (containCore _ (by simp))
+      (containCore _ (by simp)) (containCore _ (by simp)) ev
   obtain ⟨sd, cd, aVal, shVal, kVal, oVal, pVal, sVal, mid, extB,
       hsd, hcd, ha, hs, hk, ho, hp, hsh, selected⟩ :=
     rangeLeaf_bridge_sound d root checks.digestName checks.listName field ops io
@@ -651,6 +658,7 @@ theorem rangeLeaf_entry_calls_selected {program : Generic.Program Nat} {s : Gene
   exact ⟨AggrStreamABI.layoutFor_eight checks.layout,
     bsA, bsS, bsK, bsO, bsP, bsSh, vA, vS, vK, vO, vP, vSh,
     sd, cd, aVal, shVal, kVal, oVal, pVal, sVal, h1, h2, h3, h4, h5, h6, mid,
+    hA32, hS32, hK32, hO32, hP32, hSh32,
     rA, rS, rK, rO, rP, rSh, extR, extB, bA, bS, bK, bO, bP, bSh,
     hsd, hcd, ha, hs, hk, ho, hp, hsh, selected⟩
 
@@ -718,11 +726,22 @@ theorem rangeLeaf_compiled_sound {program : Generic.Program Nat}
     wrapped aliasChecked publicName target pass ev
   obtain ⟨_, bsA, bsS, bsK, bsO, bsP, bsSh, _, _, _, _, _, _,
       sd, cd, aVal, shVal, kVal, oVal, pVal, sVal, _, _, _, _, _, _, mid,
+      _, _, hK32, _, hP32, hSh32,
       _, _, _, _, _, _, _, _, _, _, _, _, _, _,
       hsd, hcd, ha, hs, hk, ho, hp, hsh, hroot⟩ := hcall
   have hv := hComp hsd hcd ha hs hk ho hp hsh hroot
   have ⟨hhint, hstep⟩ := verifyRangeLeaf_sound hv
-  exact ⟨bsA, bsS, bsK, bsO, bsP, bsSh, hhint, verifyRangeLeaf_full hv, hstep⟩
+  have mkFit (bs : List UInt8) (h : bs.length < 2 ^ 32) :
+      VerifierEntries.streamFits (WireBridge.ofBytes bs) VerifierEntries.streamLimit = true := by
+    apply VerifierEntries.streamFits_of_len_lt
+    · simp [WireBridge.byteListLen_ofBytes]; omega
+    · clear h; induction bs with
+      | nil => trivial
+      | cons b rest ih => exact ⟨b.toNat_lt, ih⟩
+  have hstreams : VerifierEntries.streamsFit (WireBridge.ofBytes bsK) (WireBridge.ofBytes bsP)
+      (WireBridge.ofBytes bsSh) = true := by
+    simp [VerifierEntries.streamsFit, mkFit bsK hK32, mkFit bsP hP32, mkFit bsSh hSh32]
+  exact ⟨bsA, bsS, bsK, bsO, bsP, bsSh, hhint, verifyRangeLeaf_full hv hstreams, hstep⟩
 
 end CompiledIngress
 

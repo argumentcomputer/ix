@@ -19,11 +19,11 @@ Two deployed readers accept more than the mirror:
   `readSystem_eq_open` recovers `readSystem` when there are none.
 * `StarkVerifier::read_claims` reads its counts with `ProofDeserialize::read_count`, which
   accepts every word whose top byte is zero (`UInt64::to_field`); the mirror's `readCount`
-  accepts counts below `2^32` that are at most the number of remaining bytes, and
-  `StarkWire.readClaims` rejects trailing bytes. `readClaimsLax` reads with the deployed counts
-  (`readCountLax`) and returns the trailing bytes; `readClaims_of_lax` shows that on fewer than
-  `2^35` bytes and without trailing bytes it is `readClaims`: every count `c` is followed by at
-  least `8 c` bytes, so it is below `2^32` and at most the number of remaining bytes. -/
+  accepts counts below `2^32`, and `StarkWire.readClaims` rejects trailing bytes.
+  `readClaimsLax` reads with the deployed counts (`readCountLax`) and returns the trailing
+  bytes; `readClaims_of_lax` shows that on fewer than `2^35` bytes and without trailing bytes
+  it is `readClaims`: every count `c` is followed by at least `8 c` bytes, so it is below
+  `2^32`. -/
 
 set_option autoImplicit false
 
@@ -48,14 +48,13 @@ theorem readLeNatAux_nil (k : Nat) (shift acc : Nat) :
 
 theorem readU8_cons (b : UInt8) (l : List UInt8) :
     readU8 (ofBytes (b :: l)) = { ok := 1, val := b.toNat, rest := ofBytes l } := by
-  simp [readU8, readLeNatAux_cons, readLeNatAux_zero]
+  simp [readU8, ofBytes, b.toNat_lt]
 
 theorem readU16LE_cons (b0 b1 : UInt8) (l : List UInt8) :
     readU16LE (ofBytes (b0 :: b1 :: l)) =
       { ok := 1, val := b0.toNat + 256 * b1.toNat, rest := ofBytes l } := by
-  simp only [readU16LE, readLeNatAux_cons, readLeNatAux_zero, ParseNat.mk.injEq, true_and,
-    and_true]
-  omega
+  have hsum := (div256_sum2_eq_zero_iff b0.toNat b1.toNat).mpr ⟨b0.toNat_lt, b1.toNat_lt⟩
+  simp [readU16LE, ofBytes, hsum]; omega
 
 theorem readU16Limb_cons (b0 b1 : UInt8) (l : List UInt8) :
     readU16Limb (ofBytes (b0 :: b1 :: l)) =
@@ -63,11 +62,8 @@ theorem readU16Limb_cons (b0 b1 : UInt8) (l : List UInt8) :
         limb := { b0 := b0.toNat, b1 := b1.toNat, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0,
                   b7 := 0 }
         rest := ofBytes l } := by
-  have h0 := b0.toNat_lt
-  have h1 := b1.toNat_lt
-  simp only [readU16Limb, readLeNatAux_cons, readLeNatAux_zero, ParseLimb.mk.injEq,
-    U64Bytes.mk.injEq, true_and, and_true]
-  omega
+  have hsum := (div256_sum2_eq_zero_iff b0.toNat b1.toNat).mpr ⟨b0.toNat_lt, b1.toNat_lt⟩
+  simp [readU16Limb, ofBytes, hsum]; omega
 
 /-- The value of four little-endian bytes. -/
 def le4 (b0 b1 b2 b3 : UInt8) : Nat :=
@@ -97,7 +93,9 @@ theorem readU32Limb_cons (b0 b1 b2 b3 : UInt8) (l : List UInt8) :
         limb := { b0 := b0.toNat, b1 := b1.toNat, b2 := b2.toNat, b3 := b3.toNat, b4 := 0,
                   b5 := 0, b6 := 0, b7 := 0 }
         rest := ofBytes l } := by
-  simp only [readU32Limb, readLeNatAux4_cons, u64BytesOfU32_le4]
+  have hsum := (div256_sum4_eq_zero_iff b0.toNat b1.toNat b2.toNat b3.toNat).mpr
+    ⟨b0.toNat_lt, b1.toNat_lt, b2.toNat_lt, b3.toNat_lt⟩
+  simp [readU32Limb, ofBytes, le4, hsum]; omega
 
 /-- The mirror word of eight bytes. -/
 def wordOf (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : U64Bytes :=
@@ -107,14 +105,18 @@ def wordOf (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) : U64Bytes :=
 theorem readU64LE_cons (b0 b1 b2 b3 b4 b5 b6 b7 : UInt8) (l : List UInt8) :
     readU64LE (ofBytes (b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l)) =
       { ok := 1, val := wordOf b0 b1 b2 b3 b4 b5 b6 b7, rest := ofBytes l } := by
-  simp only [readU64LE, readLeNatAux4_cons, u64BytesOfU32_le4, wordOf]
+  have hsum := (div256_sum8_eq_zero_iff b0.toNat b1.toNat b2.toNat b3.toNat
+    b4.toNat b5.toNat b6.toNat b7.toNat).mpr
+    ⟨b0.toNat_lt, b1.toNat_lt, b2.toNat_lt, b3.toNat_lt,
+     b4.toNat_lt, b5.toNat_lt, b6.toNat_lt, b7.toNat_lt⟩
+  simp [readU64LE, ofBytes, wordOf, hsum]
 
 theorem readU64LE_ok_inv {l : List UInt8} (h : (readU64LE (ofBytes l)).ok = 1) :
     ∃ b0 b1 b2 b3 b4 b5 b6 b7 l', l = b0 :: b1 :: b2 :: b3 :: b4 :: b5 :: b6 :: b7 :: l' := by
   rcases l with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, l'⟩⟩⟩⟩⟩⟩⟩⟩
   all_goals first
     | exact ⟨_, _, _, _, _, _, _, _, _, rfl⟩
-    | simp [readU64LE, readLeNatAux_cons, readLeNatAux_nil, readLeNatAux_zero] at h
+    | simp [readU64LE, ofBytes] at h
 
 theorem readDigest_cons (b0 b1 b2 b3 b4 b5 b6 b7 c0 c1 c2 c3 c4 c5 c6 c7 d0 d1 d2 d3 d4 d5 d6 d7
     e0 e1 e2 e3 e4 e5 e6 e7 : UInt8) (l : List UInt8) :
@@ -307,10 +309,8 @@ theorem readCount_of_lax {l : List UInt8} (h : (readCountLax (ofBytes l)).ok = 1
   have h4 : b4.toNat = 0 := by omega
   have h5 : b5.toNat = 0 := by omega
   have h6 : b6.toNat = 0 := by omega
-  simp only [readCount, readU64LE_cons, wordOf, h4, h5, h6, h7, byteListLen_ofBytes]
-  have hle : b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat ≤ l'.length := by
-    omega
-  simp [hle]
+  simp only [readCount, readU64LE_cons, wordOf, h4, h5, h6, h7]
+  simp
 
 theorem readClaimsNLax_len : ∀ (n : Nat) (l : List UInt8),
     (readClaimsNLax (ofBytes l) n).ok = 1 →

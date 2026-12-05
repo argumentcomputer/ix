@@ -466,24 +466,53 @@ theorem eb_words3 : ElemBridge (fun s => (readU64VecVecVec s).ok)
   vec_elemBridge nrU64VecVec eb_words2 _ _ _ (fun s h => by simp [readU64VecVecVec, h])
     (fun s h => by simp [readU64VecVecVec, h, nrU64VecVec])
 
+private theorem readExtVec_bad (s : ByteList) (h : (readCount s).ok = 0) :
+    (readExtVec s).ok = 0 := by
+  unfold readExtVec
+  generalize readCount s = rn at h ⊢
+  simp [h]
+
+private theorem readExtVec_good (s : ByteList) (h : (readCount s).ok ≠ 0) :
+    (readExtVec s).ok = nrExt.ok (readCount s).rest (readCount s).val ∧
+    (readExtVec s).val = nrExt.val (readCount s).rest (readCount s).val ∧
+    (readExtVec s).rest = nrExt.rest (readCount s).rest (readCount s).val := by
+  unfold readExtVec
+  generalize readCount s = rn at h ⊢
+  simp [h, nrExt]
+
 theorem eb_exts : ElemBridge (fun s => (readExtVec s).ok) (fun s => (readExtVec s).val)
     (fun s => (readExtVec s).rest) (vec ext3) (fun v => ∀ e ∈ extGlListToList v, True)
-    ExtListRel :=
-  vec_elemBridge nrExt eb_ext3 _ _ _ (fun s h => by simp [readExtVec, h])
-    (fun s h => by simp [readExtVec, h, nrExt])
+    ExtListRel := by
+  have h1 : nrExt.elemOk = fun s => (readExtGl s).ok := by dsimp only [nrExt]
+  have h2 : nrExt.elemVal = fun s => (readExtGl s).val := by dsimp only [nrExt]
+  have h3 : nrExt.elemRest = fun s => (readExtGl s).rest := by dsimp only [nrExt]
+  have hE : ElemBridge nrExt.elemOk nrExt.elemVal nrExt.elemRest ext3 (fun _ => True) ExtRel := by
+    rw [h1, h2, h3]; exact eb_ext3
+  have hRel : (fun v xs => LRel ExtRel (nrExt.toList v) xs.toList) = ExtListRel := rfl
+  have hC : (fun v => ∀ e ∈ nrExt.toList v, True) = (fun v => ∀ e ∈ extGlListToList v, True) := rfl
+  rw [← hRel, ← hC]
+  exact vec_elemBridge nrExt hE
+    (fun s => (readExtVec s).ok) (fun s => (readExtVec s).val) (fun s => (readExtVec s).rest)
+    readExtVec_bad readExtVec_good
 
 theorem eb_exts2 : ElemBridge (fun s => (readExtVecVec s).ok) (fun s => (readExtVecVec s).val)
     (fun s => (readExtVecVec s).rest) (vec (vec ext3))
     (fun v => ∀ e ∈ extGlListListToList v, ∀ e' ∈ extGlListToList e, True) ExtListListRel :=
-  vec_elemBridge nrExtVec eb_exts _ _ _ (fun s h => by simp [readExtVecVec, h])
-    (fun s h => by simp [readExtVecVec, h, nrExtVec])
+  vec_elemBridge nrExtVec eb_exts _ _ _
+    (fun s h => by simp only [readExtVecVec, h, beq_self_eq_true, ↓reduceIte])
+    (fun s h => by
+      simp only [readExtVecVec, beq_iff_eq, h, ↓reduceIte]
+      exact ⟨rfl, rfl, rfl⟩)
 
 theorem eb_round : ElemBridge (fun s => (readOpenedRound s).ok) (fun s => (readOpenedRound s).val)
     (fun s => (readOpenedRound s).rest) openedRound
     (fun v => ∀ e ∈ openedRoundToList v, ∀ e' ∈ extGlListListToList e,
       ∀ e'' ∈ extGlListToList e', True) RoundRel :=
-  vec_elemBridge nrExtVecVec eb_exts2 _ _ _ (fun s h => by simp [readOpenedRound, h])
-    (fun s h => by simp [readOpenedRound, h, nrExtVecVec])
+  vec_elemBridge nrExtVecVec eb_exts2 _ _ _
+    (fun s h => by simp only [readOpenedRound, h, beq_self_eq_true, ↓reduceIte])
+    (fun s h => by
+      simp only [readOpenedRound, beq_iff_eq, h, ↓reduceIte]
+      exact ⟨rfl, rfl, rfl⟩)
 
 theorem eb_digests : ElemBridge (fun s => (readDigestVec s).ok) (fun s => (readDigestVec s).val)
     (fun s => (readDigestVec s).rest) (vec digest)
@@ -514,7 +543,7 @@ theorem eb_cap : ElemBridge (fun s => (readMerkleCap s).ok) (fun s => (readMerkl
   · simp [hc, ↓reduceIte] at h
   · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h ⊢
     simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hc
-    obtain ⟨r1, hu, hr1, _, _⟩ := readCount_ok_ofBytes (readCount_ok_ne hc.1)
+    obtain ⟨r1, hu, hr1, _⟩ := readCount_ok_ofBytes (readCount_ok_ne hc.1)
     rw [hr1] at h ⊢
     by_cases hd : (readDigest (ofBytes r1)).ok = 0
     · simp [hd] at h

@@ -5,6 +5,9 @@ import IxCCAiur.BigNatChainBridge
 import IxCCAiur.EvalAbi
 import IxCCAiur.IxVM.PureVerify
 import IxCCAiur.IxVM.Wire
+import IxCCAiur.Schedule
+import Lean.Data.Json.Basic
+import Lean.Data.Json.Parser
 
 /-! # All 23 Certified-Linked `IxVM` Bindings: Pure Model Equivalences & `hBound` Assembly (`S7-3`)
 
@@ -163,6 +166,358 @@ theorem all23CertifiedBindings_symbols_nodup :
 theorem all23CertifiedBindings_complete (k : CertifiedBindingKind) :
     k ∈ all23CertifiedBindings := by
   cases k <;> simp [all23CertifiedBindings]
+
+/-- Reverse lookup from `@[circuit_intrinsic "..."]` symbol string to its
+`CertifiedBindingKind` (returns `none` for every non-23 symbol). -/
+def CertifiedBindingKind.ofSymbol? : String → Option CertifiedBindingKind
+  | "blake3.hash"                => some .blake3Hash
+  | "blake3.hash_words"          => some .blake3HashWords
+  | "blake3.hash_leaf33"         => some .blake3HashLeaf33
+  | "blake3.hash_node65"         => some .blake3HashNode65
+  | "ixvm.bytes.digest_words_eq" => some .bytesDigestWordsEq
+  | "ixvm.bytes.byte_crumbs4"    => some .bytesByteCrumbs4
+  | "ixvm.prim.int_neg"          => some .primIntNeg
+  | "ixvm.prim.int_nat_abs"      => some .primIntNatAbs
+  | "ixvm.prim.int_add"          => some .primIntAdd
+  | "ixvm.prim.int_sub"          => some .primIntSub
+  | "ixvm.prim.int_mul"          => some .primIntMul
+  | "ixvm.prim.int_ediv"         => some .primIntEdiv
+  | "ixvm.prim.int_emod"         => some .primIntEmod
+  | "ixvm.prim.int_bdiv"         => some .primIntBdiv
+  | "ixvm.prim.int_bmod"         => some .primIntBmod
+  | "ixvm.prim.int_pow"          => some .primIntPow
+  | "ixvm.prim.bitvec_to_nat"    => some .primBitVecToNat
+  | "ixvm.prim.bitvec_ult"       => some .primBitVecUlt
+  | "ixvm.prim.str_eq"           => some .primStrEq
+  | "ixvm.prim.str_append"       => some .primStrAppend
+  | "ixvm.prim.str_byte_size"    => some .primStrByteSize
+  | "ixvm.prim.str_last_char"    => some .primStrLastChar
+  | "ixvm.prim.str_utf8_encode"  => some .primStrUtf8Encode
+  | _                            => none
+
+theorem CertifiedBindingKind.ofSymbol?_symbol (k : CertifiedBindingKind) :
+    CertifiedBindingKind.ofSymbol? k.symbol = some k := by
+  cases k <;> rfl
+
+theorem CertifiedBindingKind.ofSymbol?_eq_some_iff (s : String) (k : CertifiedBindingKind) :
+    CertifiedBindingKind.ofSymbol? s = some k ↔ s = k.symbol := by
+  constructor
+  · intro h
+    unfold CertifiedBindingKind.ofSymbol? at h
+    split at h <;> cases h <;> rfl
+  · intro h
+    subst h
+    exact CertifiedBindingKind.ofSymbol?_symbol k
+
+/-- Exact canonical list of the 23 certified intrinsic symbol strings. -/
+def certifiedBinding23Symbols : List String :=
+  all23CertifiedBindings.map CertifiedBindingKind.symbol
+
+/-- Decidable predicate: true iff `s` is one of the 23 audited certified-binding symbols. -/
+def isCertifiedBinding23Symbol (s : String) : Bool :=
+  (CertifiedBindingKind.ofSymbol? s).isSome
+
+theorem isCertifiedBinding23Symbol_iff (s : String) :
+    isCertifiedBinding23Symbol s = true ↔ ∃ k : CertifiedBindingKind, k.symbol = s := by
+  unfold isCertifiedBinding23Symbol
+  cases h : CertifiedBindingKind.ofSymbol? s with
+  | none =>
+    simp only [Option.isSome_none, Bool.false_eq_true, false_iff, not_exists]
+    intro k hk
+    rw [← hk, CertifiedBindingKind.ofSymbol?_symbol] at h
+    cases h
+  | some k =>
+    simp only [Option.isSome_some, true_iff]
+    exact ⟨k, ((CertifiedBindingKind.ofSymbol?_eq_some_iff s k).mp h).symm⟩
+
+/-- Audited Lean declaration names bound to each of the 23 certified bindings
+(`IxVM/Schedule.lean`). -/
+def CertifiedBindingKind.leanNames : CertifiedBindingKind → List String
+  | .blake3Hash         => ["IxCCAiur.IxVM.Wire.blake3Hash", "IxCCAiur.IxVM.blake3PureBytes"]
+  | .blake3HashWords    => ["IxCCAiur.IxVM.Wire.blake3HashWords", "IxCCAiur.IxVM.blake3PureWords"]
+  | .blake3HashLeaf33   => ["IxCCAiur.IxVM.ClaimVerify.hashLeaf33Circuit", "IxCCAiur.IxVM.hashLeaf33Pure"]
+  | .blake3HashNode65   => ["IxCCAiur.IxVM.ClaimVerify.hashNode65Circuit", "IxCCAiur.IxVM.hashNode65Pure"]
+  | .bytesDigestWordsEq => ["IxCCAiur.IxVM.Wire.digestWordsEq"]
+  | .bytesByteCrumbs4   => ["Ix.Kernel.byteCrumbs4"]
+  | .primIntNeg         => ["Ix.Kernel.primIntNeg"]
+  | .primIntNatAbs      => ["Ix.Kernel.primIntNatAbs"]
+  | .primIntAdd         => ["Ix.Kernel.primIntAdd"]
+  | .primIntSub         => ["Ix.Kernel.primIntSub"]
+  | .primIntMul         => ["Ix.Kernel.primIntMul"]
+  | .primIntEdiv        => ["Ix.Kernel.primIntEdiv"]
+  | .primIntEmod        => ["Ix.Kernel.primIntEmod"]
+  | .primIntBdiv        => ["Ix.Kernel.primIntBdiv"]
+  | .primIntBmod        => ["Ix.Kernel.primIntBmod"]
+  | .primIntPow         => ["Ix.Kernel.primIntPow"]
+  | .primBitVecToNat    => ["Ix.Kernel.primBitVecToNat"]
+  | .primBitVecUlt      => ["Ix.Kernel.primBitVecUlt"]
+  | .primStrEq          => ["Ix.Kernel.primBytesEq"]
+  | .primStrAppend      => ["Ix.Kernel.primBytesAppend"]
+  | .primStrByteSize    => ["Ix.Kernel.primBytesLen"]
+  | .primStrLastChar    => ["Ix.Kernel.primUtf8LastChar"]
+  | .primStrUtf8Encode  => ["Ix.Kernel.primUtf8EncodePrepend"]
+
+/-! ## Section 1b: Content-Address-Pinned Allowlist & Schedule Contract (`S8-02`) -/
+
+/-- A content-address-pinned authorization entry for a certified intrinsic binding (`S8-02`).
+Authorizes binding the exact 32-byte Ixon content address `addr` to the audited
+`CertifiedBindingKind` `kind` (one of the 23 certified bindings). -/
+structure CertifiedBindingPin where
+  addr : IxCC.Ixon.Address
+  kind : CertifiedBindingKind
+  deriving BEq, DecidableEq, Repr
+
+/-- Explicit content-address-pinned allowlist of authorized certified intrinsic bindings.
+Under `--certified-build`, an empty allowlist (`[]`) is the fail-closed default: any
+unauthenticated `.ixe` §7 `CircuitMeta` intrinsic binding is rejected unless matched here. -/
+abbrev CertifiedBindingAllowlist := List CertifiedBindingPin
+
+/-- True iff `allowlist` contains an exact content-address pin `(addr, kind)` with
+`kind.symbol == sym`. -/
+def allowlistMatches (allowlist : CertifiedBindingAllowlist)
+    (addr : IxCC.Ixon.Address) (sym : String) : Bool :=
+  allowlist.any fun p => p.addr == addr && p.kind.symbol == sym
+
+theorem allowlistMatches_iff (allowlist : CertifiedBindingAllowlist)
+    (addr : IxCC.Ixon.Address) (sym : String) :
+    allowlistMatches allowlist addr sym = true ↔
+      ∃ k : CertifiedBindingKind, { addr := addr, kind := k } ∈ allowlist ∧ k.symbol = sym := by
+  unfold allowlistMatches
+  simp only [List.any_eq_true, Bool.and_eq_true, beq_iff_eq]
+  constructor
+  · rintro ⟨p, hp, haddr, hsym⟩
+    cases p with
+    | mk pa pk =>
+      dsimp only at haddr hsym
+      subst haddr
+      exact ⟨pk, hp, hsym⟩
+  · rintro ⟨k, hmem, hsym⟩
+    exact ⟨{ addr := addr, kind := k }, hmem, rfl, hsym⟩
+
+/-- Fail-closed `S8-02` schedule intrinsic allowlist check:
+1. Refuses EVERY raw `byFun` intrinsic binding (unpinned to any content address);
+2. Refuses EVERY `byAddress` intrinsic binding unless its exact `(addr, sym)` pair is
+   present in the content-address-pinned `allowlist` of the 23 certified bindings. -/
+def checkScheduleBindingsAllowlist (sched : Schedule.CircuitSchedule)
+    (allowlist : CertifiedBindingAllowlist) : Bool :=
+  sched.byFun.all (fun (_, fs) => fs.intrinsic.isNone) &&
+  sched.byAddress.all fun (addr, fs) =>
+    match fs.intrinsic with
+    | none => true
+    | some sym => allowlistMatches allowlist addr sym
+
+/-- Human-readable diagnostics listing every unauthenticated intrinsic binding in `sched`
+rejected by `checkScheduleBindingsAllowlist`. -/
+def unauthenticatedScheduleBindings (sched : Schedule.CircuitSchedule)
+    (allowlist : CertifiedBindingAllowlist) : List String :=
+  let badFun := sched.byFun.filterMap fun (fid, fs) =>
+    fs.intrinsic.map fun sym => s!"byFun[{fid}] -> '{sym}' (raw FunId intrinsic forbidden)"
+  let badAddr := sched.byAddress.filterMap fun (addr, fs) =>
+    match fs.intrinsic with
+    | none => none
+    | some sym =>
+      if allowlistMatches allowlist addr sym then none
+      else if isCertifiedBinding23Symbol sym then
+        some s!"byAddress[{addr.toHex}] -> '{sym}' (address not in certified-bindings allowlist)"
+      else
+        some s!"byAddress[{addr.toHex}] -> '{sym}' (not one of the 23 certified bindings)"
+  badFun ++ badAddr
+
+theorem checkScheduleBindingsAllowlist_sound
+    {sched : Schedule.CircuitSchedule} {allowlist : CertifiedBindingAllowlist}
+    (h : checkScheduleBindingsAllowlist sched allowlist = true) :
+    (∀ p ∈ sched.byFun, p.2.intrinsic = none) ∧
+    (∀ p ∈ sched.byAddress, ∀ sym, p.2.intrinsic = some sym →
+      ∃ k : CertifiedBindingKind, { addr := p.1, kind := k } ∈ allowlist ∧ k.symbol = sym) := by
+  unfold checkScheduleBindingsAllowlist at h
+  simp only [Bool.and_eq_true, List.all_eq_true] at h
+  obtain ⟨hFun, hAddr⟩ := h
+  refine ⟨?_, ?_⟩
+  · intro p hp
+    have hNone := hFun p hp
+    cases hi : p.2.intrinsic with
+    | none => rfl
+    | some _ => rw [hi] at hNone; cases hNone
+  · intro p hp sym hsym
+    have hOk := hAddr p hp
+    rw [hsym] at hOk
+    exact (allowlistMatches_iff allowlist p.1 sym).mp hOk
+
+/-- Certified grouping/schedule contract for external `--schedule <FILE>` flags (`S8-02`):
+under `--certified-build`, an external `--schedule` JSON is permitted ONLY when it carries
+purely operational chip grouping/budget/global directives with empty `byAddress`, empty
+`byFun`, and default `aiurConfig` (no unauthenticated intrinsic overrides, static/lane/unroll
+directives, or optimizer tweaks). -/
+def checkCertifiedExternalSchedule (sched : Schedule.CircuitSchedule) : Bool :=
+  sched.byAddress.isEmpty &&
+  sched.byFun.isEmpty &&
+  (sched.aiurConfig == {})
+
+/-- Human-readable diagnostics naming which fields of an external `--schedule` violated
+`checkCertifiedExternalSchedule`. -/
+def diagnoseCertifiedExternalSchedule (sched : Schedule.CircuitSchedule) : List String :=
+  (if sched.byAddress.isEmpty then [] else [s!"byAddress ({sched.byAddress.length} entries)"]) ++
+  (if sched.byFun.isEmpty then [] else [s!"byFun ({sched.byFun.length} entries)"]) ++
+  (if sched.aiurConfig == {} then [] else ["non-default aiurConfig"])
+
+theorem checkCertifiedExternalSchedule_sound {sched : Schedule.CircuitSchedule}
+    (h : checkCertifiedExternalSchedule sched = true) :
+    sched.byAddress = [] ∧ sched.byFun = [] ∧ (sched.aiurConfig == {}) = true ∧
+    ∀ allowlist, checkScheduleBindingsAllowlist sched allowlist = true := by
+  unfold checkCertifiedExternalSchedule at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨hAddr, hFun⟩, hCfg⟩ := h
+  have hAddrNil : sched.byAddress = [] := List.isEmpty_iff.mp hAddr
+  have hFunNil : sched.byFun = [] := List.isEmpty_iff.mp hFun
+  refine ⟨hAddrNil, hFunNil, hCfg, fun allowlist => ?_⟩
+  simp [checkScheduleBindingsAllowlist, hAddrNil, hFunNil]
+
+/-- Decidable check that every actually linked intrinsic `(fnName, sym, canInline)` in
+`Driver.TypedLinked.linkedBindings` is one of the 23 audited certified bindings. -/
+def checkLinkedBindingsOnly23 (linkedBindings : List (String × String × Bool)) : Bool :=
+  linkedBindings.all fun (_, sym, _) => isCertifiedBinding23Symbol sym
+
+theorem checkLinkedBindingsOnly23_sound {linkedBindings : List (String × String × Bool)}
+    (h : checkLinkedBindingsOnly23 linkedBindings = true) :
+    ∀ b ∈ linkedBindings, ∃ k : CertifiedBindingKind, k.symbol = b.2.1 := by
+  unfold checkLinkedBindingsOnly23 at h
+  rw [List.all_eq_true] at h
+  intro b hb
+  exact (isCertifiedBinding23Symbol_iff b.2.1).mp (h b hb)
+
+/-- Wire format tag for `--certified-bindings-allowlist <FILE.json>`. -/
+def certifiedBindingsAllowlistFormat : String := "ixcc-aiur-certified-bindings/1"
+
+/-- Serialize a `CertifiedBindingAllowlist` deterministically to JSON
+(`"ixcc-aiur-certified-bindings/1"`). -/
+def CertifiedBindingAllowlist.toJson (allowlist : CertifiedBindingAllowlist) : Lean.Json :=
+  Lean.Json.mkObj [
+    ("format", .str certifiedBindingsAllowlistFormat),
+    ("bindings", Lean.Json.arr (allowlist.map fun p =>
+      Lean.Json.mkObj [
+        ("address", .str p.addr.toHex),
+        ("intrinsic", .str p.kind.symbol)
+      ]).toArray)
+  ]
+
+private def parseAllowlistAddress (hex : String) : Except String IxCC.Ixon.Address :=
+  if hex.length != 64 then
+    .error s!"certified-bindings-allowlist: invalid 64-hex address '{hex}' (length {hex.length})"
+  else
+    match IxCC.Ixon.Address.fromString hex with
+    | some a => .ok a
+    | none => .error s!"certified-bindings-allowlist: invalid hex digit in address '{hex}'"
+
+/-- Fail-closed JSON parser for `--certified-bindings-allowlist <FILE.json>` (`S8-02`).
+Validates `"format" == "ixcc-aiur-certified-bindings/1"`, rejects unknown keys, validates
+every 64-hex 32-byte Ixon address, requires every `"intrinsic"` to be one of the 23
+`CertifiedBindingKind` symbols, and rejects conflicting duplicate addresses. -/
+def parseCertifiedBindingsAllowlistJson (j : Lean.Json) :
+    Except String CertifiedBindingAllowlist := do
+  let obj ← match j.getObj? with
+    | .ok m => .ok m.toList
+    | .error _ => .error "certified-bindings-allowlist: expected top-level JSON object"
+  for (k, _) in obj do
+    if k != "format" && k != "bindings" then
+      throw s!"certified-bindings-allowlist: unknown top-level key '{k}'"
+  let fmt ← match (obj.find? (·.1 == "format")).map Prod.snd with
+    | some (.str s) => .ok s
+    | _ => .error "certified-bindings-allowlist: missing string 'format' field"
+  unless fmt == certifiedBindingsAllowlistFormat do
+    throw s!"certified-bindings-allowlist: unsupported format '{fmt}' (expected '{certifiedBindingsAllowlistFormat}')"
+  let arr ← match (obj.find? (·.1 == "bindings")).map Prod.snd with
+    | some (.arr a) => .ok a
+    | _ => .error "certified-bindings-allowlist: missing array 'bindings' field"
+  let mut acc : List CertifiedBindingPin := []
+  for item in arr.toList do
+    let fields ← match item.getObj? with
+      | .ok m => .ok m.toList
+      | .error _ => .error "certified-bindings-allowlist: binding entry must be a JSON object"
+    for (k, _) in fields do
+      if k != "address" && k != "intrinsic" && k != "lean_name" then
+        throw s!"certified-bindings-allowlist: unknown key '{k}' in binding entry"
+    let addrHex ← match (fields.find? (·.1 == "address")).map Prod.snd with
+      | some (.str s) => .ok s
+      | _ => .error "certified-bindings-allowlist: binding entry missing string 'address'"
+    let sym ← match (fields.find? (·.1 == "intrinsic")).map Prod.snd with
+      | some (.str s) => .ok s
+      | _ => .error "certified-bindings-allowlist: binding entry missing string 'intrinsic'"
+    let addr ← parseAllowlistAddress addrHex
+    let some kind := CertifiedBindingKind.ofSymbol? sym
+      | throw s!"certified-bindings-allowlist: intrinsic '{sym}' is not one of the 23 certified bindings"
+    if let some prev := acc.find? (fun p => p.addr == addr) then
+      if prev.kind != kind then
+        throw s!"certified-bindings-allowlist: conflicting entries for address {addr.toHex} ('{prev.kind.symbol}' vs '{kind.symbol}')"
+    else
+      acc := { addr, kind } :: acc
+  return acc.reverse
+
+/-- Parse raw UTF-8 JSON text into a `CertifiedBindingAllowlist`. -/
+def parseCertifiedBindingsAllowlistString (text : String) :
+    Except String CertifiedBindingAllowlist := do
+  let j ← (Lean.Json.parse text).mapError fun e =>
+    s!"certified-bindings-allowlist: JSON parse error: {e}"
+  parseCertifiedBindingsAllowlistJson j
+
+section AllowlistSelfTests
+
+private def testAddrA : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-addr-a".toUTF8
+private def testAddrB : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-addr-b".toUTF8
+
+#guard checkScheduleBindingsAllowlist {} [] == true
+#guard checkCertifiedExternalSchedule {} == true
+#guard checkCertifiedExternalSchedule { groups := [("g0", ["Prog::f0"])], budget := { maxChips := some 8 } } == true
+
+-- Unauthenticated §7 binding fails closed when allowlist is empty
+#guard checkScheduleBindingsAllowlist
+  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] } [] == false
+
+-- Wrong address in allowlist fails closed
+#guard checkScheduleBindingsAllowlist
+  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
+  [{ addr := testAddrB, kind := .blake3Hash }] == false
+
+-- Exact content-address pin succeeds
+#guard checkScheduleBindingsAllowlist
+  { byAddress := [(testAddrA, { intrinsic := some "blake3.hash" })] }
+  [{ addr := testAddrA, kind := .blake3Hash }] == true
+
+-- Non-23 intrinsic symbol fails closed even with populated allowlist
+#guard checkScheduleBindingsAllowlist
+  { byAddress := [(testAddrA, { intrinsic := some "ixvm.io.read_claim" })] }
+  [{ addr := testAddrA, kind := .blake3Hash }] == false
+#guard isCertifiedBinding23Symbol "ixvm.io.read_claim" == false
+#guard isCertifiedBinding23Symbol "blake3.hash_proj" == false
+#guard isCertifiedBinding23Symbol "ixvm.codec.read_tag0" == false
+
+-- Raw byFun intrinsic always fails closed
+#guard checkScheduleBindingsAllowlist
+  { byFun := [(0, { intrinsic := some "blake3.hash" })] }
+  [{ addr := testAddrA, kind := .blake3Hash }] == false
+
+-- Arbitrary external --schedule with byAddress, byFun, or non-default aiurConfig fails closed
+#guard checkCertifiedExternalSchedule
+  { byAddress := [(testAddrA, { group := some "g" })] } == false
+#guard checkCertifiedExternalSchedule
+  { byFun := [(0, { group := some "g" })] } == false
+#guard checkCertifiedExternalSchedule
+  { aiurConfig := { maxDegree := 5 } } == false
+
+-- JSON allowlist round-trip and negative controls
+#guard (match parseCertifiedBindingsAllowlistJson
+    (CertifiedBindingAllowlist.toJson [{ addr := testAddrA, kind := .blake3Hash }]) with
+  | .ok [p] => p.addr == testAddrA && p.kind == .blake3Hash
+  | _ => false) == true
+
+#guard (parseCertifiedBindingsAllowlistJson (Lean.Json.mkObj [
+  ("format", .str certifiedBindingsAllowlistFormat),
+  ("bindings", Lean.Json.arr #[Lean.Json.mkObj [
+    ("address", .str testAddrA.toHex),
+    ("intrinsic", .str "ixvm.io.read_claim")
+  ]])
+])).isOk == false
+
+end AllowlistSelfTests
 
 /-! ## Section 2: Pure Lean ↔ Chip-Model Mathematical Equivalences (`C3d-2`) -/
 
@@ -606,5 +961,17 @@ end Assembly23
 /-- info: 'IxCC.AiurBackend.CertifiedBindings23.CertifiedBindingEntry.ofStrByteSizeBigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms CertifiedBindingEntry.ofStrByteSizeBigNat
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkScheduleBindingsAllowlist_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkScheduleBindingsAllowlist_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkCertifiedExternalSchedule_sound' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkCertifiedExternalSchedule_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBindings23.checkLinkedBindingsOnly23_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkLinkedBindingsOnly23_sound
 
 end IxCC.AiurBackend.CertifiedBindings23

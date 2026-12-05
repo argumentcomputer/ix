@@ -292,11 +292,57 @@ fn embedded(file: &[u8], program: &[u8]) -> bool {
   file.get(start..start + prefix.len()) == Some(prefix)
 }
 
+/// Goldilocks depth-acyclicity ceiling at `cfg.bits = 24`: `2^39` logical rows.
+const GOLDILOCKS_MAX_ROW_CAP: u64 = 1u64 << 39;
+
+/// Validate `S8-04` parametric `row_cap` metadata inside a `.ixa.pin.json` object.
+fn check_pin_row_cap_metadata(
+  pin_path: &str,
+  pin: &Value,
+) -> Result<Option<u64>, String> {
+  let certified_build = pin["certified_build"].as_bool().unwrap_or(false);
+  let row_cap = match pin.get("row_cap") {
+    None | Some(Value::Null) => {
+      if certified_build {
+        return Err(format!(
+          "pin {pin_path}: certified_build=true requires pinned row_cap (1..={GOLDILOCKS_MAX_ROW_CAP})"
+        ));
+      }
+      None
+    },
+    Some(v) => {
+      let rc = v.as_u64().ok_or_else(|| {
+        format!("pin {pin_path}: row_cap must be a non-negative integer")
+      })?;
+      if rc == 0 || rc > GOLDILOCKS_MAX_ROW_CAP {
+        return Err(format!(
+          "pin {pin_path}: row_cap {rc} out of certified Goldilocks range 1..={GOLDILOCKS_MAX_ROW_CAP}"
+        ));
+      }
+      Some(rc)
+    },
+  };
+  if certified_build {
+    if pin["certified_artifact"].as_bool() != Some(true) {
+      return Err(format!(
+        "pin {pin_path}: certified_build=true requires certified_artifact=true"
+      ));
+    }
+    if pin["static_hfuel_ok"].as_bool() != Some(true) {
+      return Err(format!(
+        "pin {pin_path}: certified_build=true requires static_hfuel_ok=true"
+      ));
+    }
+  }
+  Ok(row_cap)
+}
+
 /// Check the pin `ixcc-aiur` wrote beside a package (`PACKAGE.ixa.pin.json`)
 /// against the file's bytes, before anything is decoded for proving: the
-/// BLAKE3 of the whole file (`package_blake3`), and the BLAKE3 of the
-/// compiled program alone (`program_blake3`), recomputed from the decoded
-/// program, whose bytes must also be the file's own. Any mismatch refuses.
+/// BLAKE3 of the whole file (`package_blake3`), the BLAKE3 of the compiled
+/// program alone (`program_blake3`), recomputed from the decoded program whose
+/// bytes must also be the file's own, and (for `S8-04`) the pinned `row_cap` /
+/// `static_hfuel_ok` provenance. Any mismatch refuses.
 fn check_pin(
   pin_path: &str,
   file: &[u8],
@@ -343,6 +389,13 @@ fn check_pin(
     Err(error) => mismatches
       .push(format!("program_blake3: the file does not decode ({error})")),
   }
+  let row_cap = match check_pin_row_cap_metadata(pin_path, &pin) {
+    Ok(rc) => rc,
+    Err(err) => {
+      mismatches.push(err);
+      None
+    },
+  };
   if !mismatches.is_empty() {
     return Err(
       format!("pin {pin_path} refused: {}", mismatches.join("; ")).into(),
@@ -352,6 +405,7 @@ fn check_pin(
     "pin": pin_path,
     "package_blake3": package_pin.to_string(),
     "program_blake3": program_pin.to_string(),
+    "row_cap": row_cap,
     "checked": true,
   }))
 }
@@ -3636,6 +3690,17 @@ fn main() -> Result<(), Box<dyn Error>> {
       )
       .into(),
     );
+  }
+  if let Some(cap) = pin_report["row_cap"].as_u64() {
+    let layout_rows = u64::try_from(layout.rows).unwrap_or(u64::MAX);
+    if layout_rows > cap {
+      return Err(
+        format!(
+          "S8-04 row_cap refused: single-circuit trace height {layout_rows} exceeds pinned row_cap {cap}"
+        )
+        .into(),
+      );
+    }
   }
   if cli.fri_lfp > log_height {
     return Err(

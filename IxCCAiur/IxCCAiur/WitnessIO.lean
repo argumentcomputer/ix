@@ -1185,21 +1185,59 @@ private theorem selectArm_wild_singleton_inv {world : World F} {types : Types} {
     exact ⟨hm.symm, rfl⟩
   · exact False.elim (selectArm_nil_inv hrest)
 
+omit [Field F] in
+private theorem selectArm_lit_field_inv {world : World F} {types : Types} {h : Heap F}
+    {x c : F} {b : Aiur.Generic.Expr F}
+    {rest : List (Aiur.Generic.Pattern F × Aiur.Generic.Expr F)}
+    {bs : Environment F Nat} {body : Aiur.Generic.Expr F}
+    (hsel : selectArm world types h (.field x) ((.literal c, b) :: rest) = .ok (some (bs, body))) :
+    (x = c ∧ bs = [] ∧ body = b) ∨
+      (x ≠ c ∧ selectArm world types h (.field x) rest = .ok (some (bs, body))) := by
+  rcases selectArm_cons_inv hsel with ⟨hm, rfl⟩ | ⟨hm, hrest⟩
+  · simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings, pure, Except.pure] at hm
+    split at hm
+    · rename_i hxc
+      simp only [Except.ok.injEq, Option.some.injEq] at hm
+      exact .inl ⟨hxc.symm, hm.symm, rfl⟩
+    · simp at hm
+  · simp only [World.matchPattern, matchPatternWith, Aiur.Pattern.bindings, pure, Except.pure] at hm
+    split at hm
+    · simp at hm
+    · rename_i hxc
+      exact .inr ⟨Ne.symm hxc, hrest⟩
+
+private theorem evalExprN_sub_len_inv {world : World F} {d : Nat} {locals : Environment F Nat}
+    {x : F} {k : Nat} {h h' : Heap F} {r : SourceValue F}
+    (hLen : locals.find? (fun p => p.1 == "len") = some ("len", .field x))
+    (ev : EvalExprN world d [] locals (.binary .sub (.var "len") (.literal (k : F))) h r h') :
+    r = .field (x - (k : F)) := by
+  obtain ⟨vx, vy, _, ex, ey, hop⟩ := evalExprN_binary_inv ev
+  obtain ⟨hx, rfl⟩ := evalExprN_var_inv ex
+  obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv ey
+  rw [hLen] at hx
+  injection hx with hxeq
+  injection hxeq with _ hvx
+  subst hvx
+  simp only [evalBinOp, Except.ok.injEq] at hop
+  exact hop.symm
+
 /-! ### `StarkIO::read_byte_stream` & `StarkIO::read_channel` Soundness -/
 
 private theorem heap_extends_snoc_right {F : Type} {h₁ h₂ : Heap F} (v : SourceValue F)
     (h : Heap.Extends h₁ h₂) : Heap.Extends h₁ (h₂ ++ [v]) :=
   h.trans (Heap.Extends.snoc h₂ v)
 
-private theorem starkIo_read1Arm_sound
-    {world : World F} {d : Nat} (hsio : StarkIOWorld world)
+private theorem starkIo_read1Arm_sound_gen
+    {world : World F} {d : Nat} {P : SourceValue F → List UInt8 → Prop} (hsio : StarkIOWorld world)
     (ih : ∀ d' < d, ∀ ch' idx' len' h0 r0 h1,
       EvalFnN world d' "StarkIO::read_byte_stream" [ch', idx', len'] h0 r0 h1 →
-      Heap.Extends h0 h1 ∧ ∃ bs : List UInt8, ByteStreamRel h1 bs r0)
+      Heap.Extends h0 h1 ∧ ∃ bs : List UInt8, ByteStreamRel h1 bs r0 ∧ P len' bs)
     {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalExprN world d [] locals
       ((starkIoRead1Arm "StarkIO::read_byte_stream" .field).map (Nat.cast : Nat → F)) h r h') :
-    Heap.Extends h h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r := by
+    Heap.Extends h h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r ∧
+      (∀ x : F, locals.find? (fun p => p.1 == "len") = some ("len", .field x) →
+        ∃ tailBs : List UInt8, bs.length = 1 + tailBs.length ∧ P (.field (x - 1)) tailBs) := by
   simp only [starkIoRead1Arm, letE, callE, vE, litE, addE, subE, listConsE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
   obtain ⟨vByte, h1, evHint, evLetTail⟩ := evalExprN_let_array1_inv ev
@@ -1208,7 +1246,7 @@ private theorem starkIo_read1Arm_sound
   obtain ⟨d', vc, vi, vl, h1a, h1b, h1c, hlt, ec, ei, el, evRec⟩ := evalExprN_call3_inv evRecCall
   have ext1c : Heap.Extends h1 h1c :=
     ec.heap_extends.trans (ei.heap_extends.trans el.heap_extends)
-  obtain ⟨extTail, tailBs, hTailRel⟩ := ih d' hlt vc vi vl h1c vTail h2 evRec
+  obtain ⟨extTail, tailBs, hTailRel, hPTail⟩ := ih d' hlt vc vi vl h1c vTail h2 evRec
   obtain ⟨vHd, vTl, h3, h4, evFromField, evTlVar, rfl, rfl⟩ :=
     evalExprN_store_listCons_inv ty_subst_nil_field evCons
   obtain ⟨d1, vb1, h2a, _, evBVar, evFF⟩ := evalExprN_call1_inv evFromField
@@ -1218,18 +1256,25 @@ private theorem starkIo_read1Arm_sound
   simp at hlTl
   subst hlTl
   have hRel := ByteStreamRel.allocCons (b := UInt8.ofNat b) hTailRel
-  exact ⟨heap_extends_snoc_right _ (ext01.trans (ext1c.trans extTail)),
-    UInt8.ofNat b :: tailBs, by simpa [byteStreamEnum, bv_ofNat hbLt] using hRel⟩
+  refine ⟨heap_extends_snoc_right _ (ext01.trans (ext1c.trans extTail)),
+    UInt8.ofNat b :: tailBs, by simpa [byteStreamEnum, bv_ofNat hbLt] using hRel, ?_⟩
+  intro x hLen
+  have hvl : vl = .field (x - (1 : Nat)) :=
+    evalExprN_sub_len_inv (by simp [hLen]) el
+  rw [hvl, Nat.cast_one] at hPTail
+  exact ⟨tailBs, by simp [Nat.add_comm], hPTail⟩
 
-private theorem starkIo_read8Arm_sound
-    {world : World F} {d : Nat} (hsio : StarkIOWorld world)
+private theorem starkIo_read8Arm_sound_gen
+    {world : World F} {d : Nat} {P : SourceValue F → List UInt8 → Prop} (hsio : StarkIOWorld world)
     (ih : ∀ d' < d, ∀ ch' idx' len' h0 r0 h1,
       EvalFnN world d' "StarkIO::read_byte_stream" [ch', idx', len'] h0 r0 h1 →
-      Heap.Extends h0 h1 ∧ ∃ bs : List UInt8, ByteStreamRel h1 bs r0)
+      Heap.Extends h0 h1 ∧ ∃ bs : List UInt8, ByteStreamRel h1 bs r0 ∧ P len' bs)
     {locals : Environment F Nat} {h h' : Heap F} {r : SourceValue F}
     (ev : EvalExprN world d [] locals
       ((starkIoRead8Arm "StarkIO::read_byte_stream" .field).map (Nat.cast : Nat → F)) h r h') :
-    Heap.Extends h h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r := by
+    Heap.Extends h h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r ∧
+      (∀ x : F, locals.find? (fun p => p.1 == "len") = some ("len", .field x) →
+        ∃ tailBs : List UInt8, bs.length = 8 + tailBs.length ∧ P (.field (x - 8)) tailBs) := by
   simp only [starkIoRead8Arm, letE, callE, vE, litE, addE, subE, listConsE,
     Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at ev
   obtain ⟨vb0, vb1, vb2, vb3, vb4, vb5, vb6, vb7, h1, evHint, ev01⟩ := evalExprN_let_array8_inv ev
@@ -1267,7 +1312,7 @@ private theorem starkIo_read8Arm_sound
   obtain ⟨d', vc, vi, vl, _, _, h5c, hlt, ec, ei, el, evRec⟩ := evalExprN_call3_inv evRecCall
   have ext5c : Heap.Extends _ h5c :=
     ec.heap_extends.trans (ei.heap_extends.trans el.heap_extends)
-  obtain ⟨extTail, tailBs, hTailRel⟩ := ih d' hlt vc vi vl h5c vTail h6 evRec
+  obtain ⟨extTail, tailBs, hTailRel, hPTail⟩ := ih d' hlt vc vi vl h5c vTail h6 evRec
   -- 8 nested `Cons` heap stores
   obtain ⟨v0, vt0, _, _, evc0, evCons1, rfl, rfl⟩ := evalExprN_store_listCons_inv ty_subst_nil_field evCons0
   obtain ⟨hlc0, rfl⟩ := evalExprN_var_inv evc0; simp at hlc0; subst hlc0
@@ -1294,18 +1339,29 @@ private theorem starkIo_read8Arm_sound
   have hRel2 := ByteStreamRel.allocCons (b := UInt8.ofNat a2) hRel3
   have hRel1 := ByteStreamRel.allocCons (b := UInt8.ofNat a1) hRel2
   have hRel0 := ByteStreamRel.allocCons (b := UInt8.ofNat a0) hRel1
-  exact ⟨heap_extends_snoc_right _ (heap_extends_snoc_right _ (heap_extends_snoc_right _
+  refine ⟨heap_extends_snoc_right _ (heap_extends_snoc_right _ (heap_extends_snoc_right _
       (heap_extends_snoc_right _ (heap_extends_snoc_right _ (heap_extends_snoc_right _
         (heap_extends_snoc_right _ (heap_extends_snoc_right _
           (ext01.trans (ext5c.trans extTail))))))))), _, by
     simpa [byteStreamEnum, bv_ofNat ha0, bv_ofNat ha1, bv_ofNat ha2, bv_ofNat ha3,
-           bv_ofNat ha4, bv_ofNat ha5, bv_ofNat ha6, bv_ofNat ha7] using hRel0⟩
+           bv_ofNat ha4, bv_ofNat ha5, bv_ofNat ha6, bv_ofNat ha7] using hRel0, ?_⟩
+  intro x hLen
+  have hvl : vl = .field (x - (8 : Nat)) :=
+    evalExprN_sub_len_inv (by simp [hLen]) el
+  rw [hvl, Nat.cast_ofNat] at hPTail
+  exact ⟨tailBs, by simp; omega, hPTail⟩
 
 private theorem starkIo_read_byte_stream_sound_N
     {world : World F} (hsio : StarkIOWorld world) :
     ∀ (d : Nat) (ch idx len : SourceValue F) (h r h'),
       EvalFnN world d "StarkIO::read_byte_stream" [ch, idx, len] h r h' →
       Heap.Extends h h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r := by
+  suffices hgen : ∀ (d : Nat) (ch idx len : SourceValue F) (h r h'),
+      EvalFnN world d "StarkIO::read_byte_stream" [ch, idx, len] h r h' →
+      Heap.Extends h h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ True by
+    intro d ch idx len h r h' ev
+    obtain ⟨ext, bs, hrel, _⟩ := hgen d ch idx len h r h' ev
+    exact ⟨ext, bs, hrel⟩
   intro d
   induction d using Nat.strongRecOn with
   | _ d ih =>
@@ -1319,25 +1375,133 @@ private theorem starkIo_read_byte_stream_sound_N
     rcases selectArm_lit_inv hsel with ⟨rfl, rfl⟩ | hsel1
     · simp only [listNilE, Aiur.Generic.Expr.map, List.map] at evArm
       obtain ⟨rfl, rfl⟩ := evalExprN_store_listNil_inv ty_subst_nil_field evArm
-      exact ⟨Heap.Extends.snoc _ _, [], ByteStreamRel.allocNil _⟩
+      exact ⟨Heap.Extends.snoc _ _, [], ByteStreamRel.allocNil _, trivial⟩
     -- Arms 1..7: read1
     rcases selectArm_lit_inv hsel1 with ⟨rfl, rfl⟩ | hsel2
-    · exact starkIo_read1Arm_sound hsio ih (by simpa using evArm)
+    · obtain ⟨ext, bs, hrel, _⟩ := starkIo_read1Arm_sound_gen (P := fun _ _ => True) hsio ih (by simpa using evArm)
+      exact ⟨ext, bs, hrel, trivial⟩
     rcases selectArm_lit_inv hsel2 with ⟨rfl, rfl⟩ | hsel3
-    · exact starkIo_read1Arm_sound hsio ih (by simpa using evArm)
+    · obtain ⟨ext, bs, hrel, _⟩ := starkIo_read1Arm_sound_gen (P := fun _ _ => True) hsio ih (by simpa using evArm)
+      exact ⟨ext, bs, hrel, trivial⟩
     rcases selectArm_lit_inv hsel3 with ⟨rfl, rfl⟩ | hsel4
-    · exact starkIo_read1Arm_sound hsio ih (by simpa using evArm)
+    · obtain ⟨ext, bs, hrel, _⟩ := starkIo_read1Arm_sound_gen (P := fun _ _ => True) hsio ih (by simpa using evArm)
+      exact ⟨ext, bs, hrel, trivial⟩
     rcases selectArm_lit_inv hsel4 with ⟨rfl, rfl⟩ | hsel5
-    · exact starkIo_read1Arm_sound hsio ih (by simpa using evArm)
+    · obtain ⟨ext, bs, hrel, _⟩ := starkIo_read1Arm_sound_gen (P := fun _ _ => True) hsio ih (by simpa using evArm)
+      exact ⟨ext, bs, hrel, trivial⟩
     rcases selectArm_lit_inv hsel5 with ⟨rfl, rfl⟩ | hsel6
-    · exact starkIo_read1Arm_sound hsio ih (by simpa using evArm)
+    · obtain ⟨ext, bs, hrel, _⟩ := starkIo_read1Arm_sound_gen (P := fun _ _ => True) hsio ih (by simpa using evArm)
+      exact ⟨ext, bs, hrel, trivial⟩
     rcases selectArm_lit_inv hsel6 with ⟨rfl, rfl⟩ | hsel7
-    · exact starkIo_read1Arm_sound hsio ih (by simpa using evArm)
+    · obtain ⟨ext, bs, hrel, _⟩ := starkIo_read1Arm_sound_gen (P := fun _ _ => True) hsio ih (by simpa using evArm)
+      exact ⟨ext, bs, hrel, trivial⟩
     rcases selectArm_lit_inv hsel7 with ⟨rfl, rfl⟩ | hselW
-    · exact starkIo_read1Arm_sound hsio ih (by simpa using evArm)
+    · obtain ⟨ext, bs, hrel, _⟩ := starkIo_read1Arm_sound_gen (P := fun _ _ => True) hsio ih (by simpa using evArm)
+      exact ⟨ext, bs, hrel, trivial⟩
     -- Wildcard arm: read8
     obtain ⟨rfl, rfl⟩ := selectArm_wild_singleton_inv hselW
-    exact starkIo_read8Arm_sound hsio ih (by simpa using evArm)
+    obtain ⟨ext, bs, hrel, _⟩ := starkIo_read8Arm_sound_gen (P := fun _ _ => True) hsio ih (by simpa using evArm)
+    exact ⟨ext, bs, hrel, trivial⟩
+
+private theorem starkIo_read_byte_stream_len_sound_N
+    {world : World F} (field : Gadgets.FieldCompatible F) (hsio : StarkIOWorld world) :
+    ∀ (d : Nat) (ch idx len : SourceValue F) (h r h'),
+      EvalFnN world d "StarkIO::read_byte_stream" [ch, idx, len] h r h' →
+      Heap.Extends h h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r ∧
+        (∀ n : Nat, n < 2 ^ 57 → len = .field (n : F) → bs.length = n) := by
+  let P : SourceValue F → List UInt8 → Prop :=
+    fun v bs => ∀ n : Nat, n < 2 ^ 57 → v = .field (n : F) → bs.length = n
+  intro d
+  induction d using Nat.strongRecOn with
+  | _ d ih =>
+    intro ch idx len h r h' ev
+    cases len with
+    | tuple _ | ptr _ _ | construct _ _ _ =>
+      obtain ⟨ext, bs, hrel⟩ := starkIo_read_byte_stream_sound_N hsio d ch idx _ h r h' ev
+      exact ⟨ext, bs, hrel, fun _ _ heq => by cases heq⟩
+    | field x =>
+      obtain ⟨_, body⟩ := evalFnN_plain_inv hsio.read_byte_stream isPlainExpr_starkIoReadStreamBodyF ev
+      simp only [starkIoReadStreamBodyF, starkIoReadStreamBody, matchE, vE,
+        Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, List.map] at body
+      obtain ⟨vlen, hm, _, _, evLen, hsel, evArm⟩ := evalExprN_match_inv body
+      obtain ⟨hLenLookup, rfl⟩ := evalExprN_var_inv evLen
+      have hLenEq : vlen = .field x := by
+        simp at hLenLookup
+        exact hLenLookup.symm
+      subst hLenEq
+      have handleRead1 {k : Nat} (hk1 : 1 ≤ k) (hk8 : k < 8) (hxk : x = (k : F))
+          (evA : EvalExprN world d [] ([] ++ [("channel", ch), ("idx", idx), ("len", .field x)])
+            ((starkIoRead1Arm "StarkIO::read_byte_stream" .field).map (Nat.cast : Nat → F)) hm r h') :
+          Heap.Extends hm h' ∧ ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ P (.field x) bs := by
+        obtain ⟨ext, bs, hrel, hP⟩ := starkIo_read1Arm_sound_gen (P := P) hsio ih evA
+        refine ⟨ext, bs, hrel, fun n hn hnx => ?_⟩
+        obtain ⟨tailBs, hblen, hPTail⟩ := hP x (by simp)
+        injection hnx with hnx'
+        have hnk : n = k := field hn (lt_trans hk8 (by decide)) (hxk.symm.trans hnx').symm
+        subst hnk
+        have hsub : (n : F) - 1 = ((n - 1 : Nat) : F) := by
+          rw [Nat.cast_sub hk1, Nat.cast_one]
+        have htl := hPTail (n - 1) (by omega) (by rw [hxk, hsub])
+        omega
+      -- Arm 0: Nil
+      rcases selectArm_lit_field_inv hsel with ⟨hx0, rfl, rfl⟩ | ⟨hne0, hsel1⟩
+      · simp only [listNilE, Aiur.Generic.Expr.map, List.map] at evArm
+        obtain ⟨rfl, rfl⟩ := evalExprN_store_listNil_inv ty_subst_nil_field evArm
+        refine ⟨Heap.Extends.snoc _ _, [], ByteStreamRel.allocNil _, fun n hn hnx => ?_⟩
+        injection hnx with hnx'
+        have hn0 : n = 0 := field hn (by decide) (by simpa [hx0] using hnx'.symm)
+        simp [hn0]
+      -- Arms 1..7: read1
+      rcases selectArm_lit_field_inv hsel1 with ⟨hx1, rfl, rfl⟩ | ⟨hne1, hsel2⟩
+      · exact handleRead1 (k := 1) (by decide) (by decide) hx1 (by simpa using evArm)
+      rcases selectArm_lit_field_inv hsel2 with ⟨hx2, rfl, rfl⟩ | ⟨hne2, hsel3⟩
+      · exact handleRead1 (k := 2) (by decide) (by decide) hx2 (by simpa using evArm)
+      rcases selectArm_lit_field_inv hsel3 with ⟨hx3, rfl, rfl⟩ | ⟨hne3, hsel4⟩
+      · exact handleRead1 (k := 3) (by decide) (by decide) hx3 (by simpa using evArm)
+      rcases selectArm_lit_field_inv hsel4 with ⟨hx4, rfl, rfl⟩ | ⟨hne4, hsel5⟩
+      · exact handleRead1 (k := 4) (by decide) (by decide) hx4 (by simpa using evArm)
+      rcases selectArm_lit_field_inv hsel5 with ⟨hx5, rfl, rfl⟩ | ⟨hne5, hsel6⟩
+      · exact handleRead1 (k := 5) (by decide) (by decide) hx5 (by simpa using evArm)
+      rcases selectArm_lit_field_inv hsel6 with ⟨hx6, rfl, rfl⟩ | ⟨hne6, hsel7⟩
+      · exact handleRead1 (k := 6) (by decide) (by decide) hx6 (by simpa using evArm)
+      rcases selectArm_lit_field_inv hsel7 with ⟨hx7, rfl, rfl⟩ | ⟨hne7, hselW⟩
+      · exact handleRead1 (k := 7) (by decide) (by decide) hx7 (by simpa using evArm)
+      -- Wildcard arm: read8
+      obtain ⟨rfl, rfl⟩ := selectArm_wild_singleton_inv hselW
+      obtain ⟨ext, bs, hrel, hP⟩ := starkIo_read8Arm_sound_gen (P := P) hsio ih (by simpa using evArm)
+      refine ⟨ext, bs, hrel, fun n hn hnx => ?_⟩
+      obtain ⟨tailBs, hblen, hPTail⟩ := hP x (by simp)
+      injection hnx with hnx'
+      have hge8 : 8 ≤ n := by
+        by_contra hlt8
+        have : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 ∨ n = 5 ∨ n = 6 ∨ n = 7 := by omega
+        rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl
+        · exact hne0 (by simpa using hnx')
+        · exact hne1 (by simpa using hnx')
+        · exact hne2 (by simpa using hnx')
+        · exact hne3 (by simpa using hnx')
+        · exact hne4 (by simpa using hnx')
+        · exact hne5 (by simpa using hnx')
+        · exact hne6 (by simpa using hnx')
+        · exact hne7 (by simpa using hnx')
+      have hsub : (n : F) - 8 = ((n - 8 : Nat) : F) := by
+        rw [Nat.cast_sub hge8, Nat.cast_ofNat]
+      have htl := hPTail (n - 8) (by omega) (by rw [hnx', hsub])
+      omega
+
+/-- **Certified length-preserving soundness of `StarkIO::read_byte_stream`**: when invoked with a
+range-checked field length `n < 2 ^ 57`, the returned byte stream has exact length `n`. -/
+theorem starkIo_read_byte_stream_len_sound
+    {world : World F} (field : Gadgets.FieldCompatible F) (hsio : StarkIOWorld world)
+    {ch idx r : SourceValue F} {n : Nat} {h h' : Heap F}
+    (hn : n < 2 ^ 57)
+    (ev : EvalFn world "StarkIO::read_byte_stream" [ch, idx, .field (n : F)] h r h') :
+    Heap.Extends h h' ∧
+    ∃ bs : List UInt8, ByteStreamRel h' bs r ∧ isValidByteList (bs.map UInt8.toNat) ∧
+      bs.length = n := by
+  obtain ⟨d, evN⟩ := EvalFnN.ofEvalFn ev
+  obtain ⟨ext, bs, hrel, hlen⟩ := starkIo_read_byte_stream_len_sound_N field hsio d ch idx _ h r h' evN
+  exact ⟨ext, bs, hrel, isValidByteList_ofUInt8List bs, hlen n hn rfl⟩
 
 /-- **Certified soundness of `StarkIO::read_byte_stream`**: regardless of untrusted hint answers,
 any successful derivation extends the heap and produces a finite `List UInt8` satisfying

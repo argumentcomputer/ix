@@ -38,6 +38,11 @@ theorem inputFits_iff (xs : ByteList) :
   have h : 2 ^ 40 = streamLimit + 1 := by decide
   simp only [h, Nat.lt_succ_iff]
 
+theorem streamFits_of_len_lt {xs : ByteList} (hlen : byteListLen xs < 2 ^ 40)
+    (hcan : canonicalBytes xs) :
+    streamFits xs streamLimit = true :=
+  (inputFits_iff xs).mpr ⟨hlen, hcan⟩
+
 @[circuit_inline]
 def streamsFit (vk claims proof : ByteList) : Bool :=
   streamFits vk streamLimit && streamFits claims streamLimit && streamFits proof streamLimit
@@ -45,16 +50,13 @@ def streamsFit (vk claims proof : ByteList) : Bool :=
 @[circuit_noinline]
 def verifyRecursive (systemDigest claimsDigest : Digest32Words)
     (vk claims proof : ByteList) : Nat :=
-  if streamsFit vk claims proof then
-    RecursionEntryPure.verifyMultiStarkProofPure systemDigest claimsDigest vk claims proof
-  else 0
+  RecursionEntryPure.verifyMultiStarkProofPure systemDigest claimsDigest vk claims proof
 
 theorem verifyRecursive_accepts (systemDigest claimsDigest : Digest32Words)
     (vk claims proof : ByteList) :
     verifyRecursive systemDigest claimsDigest vk claims proof = 1 ↔
-      streamsFit vk claims proof = true ∧
-      RecursionEntryPure.verifyMultiStarkProofPure systemDigest claimsDigest vk claims proof = 1 := by
-  cases h : streamsFit vk claims proof <;> simp [verifyRecursive, h]
+      RecursionEntryPure.verifyMultiStarkProofPure systemDigest claimsDigest vk claims proof = 1 :=
+  Iff.rfl
 
 @[circuit_inline]
 def childStreamsFit (w : ChildProofWitness) : Bool :=

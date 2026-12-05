@@ -73,7 +73,7 @@ theorem revOnto_ofBytes : ∀ a b : List UInt8,
 
 theorem readU8_ofBytes (x : UInt8) (rest : List UInt8) :
     readU8 (ofBytes (x :: rest)) = { ok := 1, val := x.toNat, rest := ofBytes rest } := by
-  simp [readU8, readLeNatAux, ofBytes, x.toNat_lt]
+  simp [readU8, ofBytes, x.toNat_lt]
 
 /-- The mirror's `pop8Bytes` takes the first eight bytes of a list. -/
 theorem pop8_ofBytes (x0 x1 x2 x3 x4 x5 x6 x7 : UInt8) (rest : List UInt8) :

@@ -32,6 +32,22 @@ open IxCC.AiurBackend.CompiledVerifierIngress
 /-- **Compiled Recursive Verifier Evaluation-to-Lean Soundness:**
 Any accepted call of `MultiStark::verify_multi_stark_proof` on two public digests `(a, b)`
 yields private byte streams `(kb, cb, pb)` accepted by `VerifierEntries.verifyRecursive`. -/
+theorem compiled_recursive_eval_sound_len {front : Driver.Front} {i : Nat}
+    (c : CertifiedRecursiveLinked front i)
+    (hNoFuel : c.P1 = c.levels.fir)
+    (covered : c.levels.CoveredFO front.cfg front.cert i 5)
+    (hsat : RecursiveRootSat c.levels.src c.sourceId c.ctors)
+    {a b : Digest8} {h h' : Heap Fp}
+    (ev : EvalFn c.linked.prepared.environment.source.world
+      "MultiStark::verify_multi_stark_proof" [digestValue a, digestValue b] h (.tuple []) h') :
+    ∃ (kb cb pb : List UInt8),
+      kb.length < 2 ^ 32 ∧ cb.length < 2 ^ 32 ∧ pb.length < 2 ^ 32 ∧
+      VerifierEntries.verifyRecursive (digest32OfDigest8 a) (digest32OfDigest8 b)
+        (WireBridge.ofBytes kb) (WireBridge.ofBytes cb) (WireBridge.ofBytes pb) = 1 := by
+  obtain ⟨ns, nc, kb, cb, pb, hk32, hc32, hp32, pubA, pubB, hsrc⟩ :=
+    c.source_sound_of_noFuelErase hNoFuel covered ev
+  exact ⟨kb, cb, pb, hk32, hc32, hp32, verifyRecursive_eq_one_of_src_run hsat pubA pubB hsrc⟩
+
 theorem compiled_recursive_eval_sound {front : Driver.Front} {i : Nat}
     (c : CertifiedRecursiveLinked front i)
     (hNoFuel : c.P1 = c.levels.fir)
@@ -43,9 +59,9 @@ theorem compiled_recursive_eval_sound {front : Driver.Front} {i : Nat}
     ∃ (kb cb pb : List UInt8),
       VerifierEntries.verifyRecursive (digest32OfDigest8 a) (digest32OfDigest8 b)
         (WireBridge.ofBytes kb) (WireBridge.ofBytes cb) (WireBridge.ofBytes pb) = 1 := by
-  obtain ⟨ns, nc, kb, cb, pb, pubA, pubB, hsrc⟩ :=
-    c.source_sound_of_noFuelErase hNoFuel covered ev
-  exact ⟨kb, cb, pb, verifyRecursive_eq_one_of_src_run hsat pubA pubB hsrc⟩
+  obtain ⟨kb, cb, pb, _, _, _, hrec⟩ :=
+    compiled_recursive_eval_sound_len c hNoFuel covered hsat ev
+  exact ⟨kb, cb, pb, hrec⟩
 
 /-- **Compiled Recursive Verifier Evaluation-to-Lean Soundness (General Fuel-Erased Path):**
 Discharges non-trivial `FuelErase` (`k ≤ minFuel`) using `BigPtrEqClockBudgetRelative` and the
@@ -75,7 +91,7 @@ theorem compiled_recursive_eval_sound_bounded {front : Driver.Front} {i : Nat}
     ∃ (kb cb pb : List UInt8),
       VerifierEntries.verifyRecursive (digest32OfDigest8 a) (digest32OfDigest8 b)
         (WireBridge.ofBytes kb) (WireBridge.ofBytes cb) (WireBridge.ofBytes pb) = 1 := by
-  obtain ⟨ns, nc, kb, cb, pb, pubA, pubB, hsrc⟩ :=
+  obtain ⟨ns, nc, kb, cb, pb, _, _, _, pubA, pubB, hsrc⟩ :=
     c.source_sound_bounded hbud hDepth covered ev
   exact ⟨kb, cb, pb, verifyRecursive_eq_one_of_src_run hsat pubA pubB hsrc⟩
 

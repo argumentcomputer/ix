@@ -44,7 +44,7 @@ theorem rangeHint_iff (hint : ByteList) : rangeHint hint = true ↔ hint = .cons
 batch preamble, and every local proof pass the existing readers and verifier. -/
 @[circuit_noinline] def verifyRangeLeaf (allowedDigest outClaimDigest : Digest32Words)
     (allowed hint vk output preamble shards : ByteList) : Nat :=
-  if rangeHint hint && rangeStreamsFit allowed vk output preamble shards then
+  if rangeHint hint then
     let pa := parseAllowedBlob allowedDigest allowed
     if pa.ok == 0 then 0 else
       verifyShapeRangeLeaf 1 pa.val outClaimDigest (rangeWitness allowed vk output preamble shards)

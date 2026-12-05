@@ -296,15 +296,24 @@ theorem compiled_recursive_to_pinnedWeak_bits_124 {front : Driver.Front} {i : Na
             Ix.Cert.MultiStarkRefinement.packDigest8 (Address.blake3Pure cb) =
               WireBridge.digest8OfWords (digest32OfDigest8 b))
     (fun {a b _} ev => by
-      obtain ⟨kb, cb, pb, hrec⟩ := compiled_recursive_eval_sound c hNoFuel covered hsat ev
+      obtain ⟨kb, cb, pb, hk32, hc32, hp32, hrec⟩ :=
+        compiled_recursive_eval_sound_len c hNoFuel covered hsat ev
       have hrec' :
           VerifierEntries.verifyRecursive (digest32OfDigest8 a) (digest32OfDigest8 b)
             (WireBridge.ofBytes (ByteArray.mk kb.toArray).data.toList)
             (WireBridge.ofBytes (ByteArray.mk cb.toArray).data.toList)
             (WireBridge.ofBytes (ByteArray.mk pb.toArray).data.toList) = 1 := by
         simpa using hrec
+      have hfit : VerifierEntries.streamsFit
+          (WireBridge.ofBytes (ByteArray.mk kb.toArray).data.toList)
+          (WireBridge.ofBytes (ByteArray.mk cb.toArray).data.toList)
+          (WireBridge.ofBytes (ByteArray.mk pb.toArray).data.toList) = true := by
+        simp only [VerifierEntries.streamsFit, Bool.and_eq_true]
+        exact ⟨⟨WireBridge.streamFits_ofBytes_of_lt (by simpa using lt_trans hk32 (by decide)),
+                WireBridge.streamFits_ofBytes_of_lt (by simpa using lt_trans hc32 (by decide))⟩,
+               WireBridge.streamFits_ofBytes_of_lt (by simpa using lt_trans hp32 (by decide))⟩
       refine ⟨⟨kb.toArray⟩, ⟨cb.toArray⟩, ⟨pb.toArray⟩, hrec', fun hone hdecIn hkeyIn hboundsIn => ?_⟩
-      have hw := WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive hrec' hone hdecIn hkeyIn hboundsIn
+      have hw := WireBridge.verifyBatchBytesPinnedWeak_of_verifyRecursive hrec' hfit hone hdecIn hkeyIn hboundsIn
       exact ⟨hw.1, hw.2.2.2.1, hw.2.2.2.2⟩)
   exact nativeBound_to_bits_124 hdec hsys himp hnb
 
@@ -781,7 +790,9 @@ theorem compiled_specialized_rangeLeaf_src_sound {front : IxCC.Recheck.FrontFir}
         RecursiveFirInput.srcBytes ctors vk, RecursiveFirInput.srcBytes ctors output,
         RecursiveFirInput.srcBytes ctors preamble, RecursiveFirInput.srcBytes ctors shards]
       ((∃ k' v, IxCC.Src.run front.src k' cid args = .ok v ∧ front.srcObs v = some (.nat 1)) ∨
-        ∃ k', IxCC.Src.run front.src k' cid args = .stuck)) :
+        ∃ k', IxCC.Src.run front.src k' cid args = .stuck))
+    (hfit : VerifierEntries.streamsFit (WireBridge.ofBytes vk) (WireBridge.ofBytes preamble)
+      (WireBridge.ofBytes shards) = true) :
     VerifierEntries.verifyAggregation (digest32OfDigest8 a) (digest32OfDigest8 b)
       (AggrStreamEntry.rangeWitness (WireBridge.ofBytes allowed) (WireBridge.ofBytes vk)
         (WireBridge.ofBytes output) (WireBridge.ofBytes preamble) (WireBridge.ofBytes shards)) = 1 ∧
@@ -789,7 +800,7 @@ theorem compiled_specialized_rangeLeaf_src_sound {front : IxCC.Recheck.FrontFir}
       (AggrStreamEntry.rangeWitness (WireBridge.ofBytes allowed) (WireBridge.ofBytes vk)
         (WireBridge.ofBytes output) (WireBridge.ofBytes preamble) (WireBridge.ofBytes shards)) := by
   have h1 := verifyRangeLeaf_eq_one_of_src_run hsat ha hb hsrc
-  exact ⟨AggrStreamEntry.verifyRangeLeaf_full h1, (AggrStreamEntry.verifyRangeLeaf_sound h1).2⟩
+  exact ⟨AggrStreamEntry.verifyRangeLeaf_full h1 hfit, (AggrStreamEntry.verifyRangeLeaf_sound h1).2⟩
 
 theorem compiled_specialized_wrapIxvm_src_sound {front : IxCC.Recheck.FrontFir} {cid : IxCC.Src.CId}
     {ctors : RecursiveFirInput.SourceCtors}
@@ -804,7 +815,9 @@ theorem compiled_specialized_wrapIxvm_src_sound {front : IxCC.Recheck.FrontFir} 
         RecursiveFirInput.srcBytes ctors key, RecursiveFirInput.srcBytes ctors claims,
         RecursiveFirInput.srcBytes ctors proof]
       ((∃ k' v, IxCC.Src.run front.src k' cid args = .ok v ∧ front.srcObs v = some (.nat 1)) ∨
-        ∃ k', IxCC.Src.run front.src k' cid args = .stuck)) :
+        ∃ k', IxCC.Src.run front.src k' cid args = .stuck))
+    (hfit : VerifierEntries.streamsFit (WireBridge.ofBytes key) (WireBridge.ofBytes claims)
+      (WireBridge.ofBytes proof) = true) :
     VerifierEntries.verifyAggregation (digest32OfDigest8 a) (digest32OfDigest8 b)
       (AggrWrapEntry.childWitness 0 (WireBridge.ofBytes allowed) (WireBridge.ofBytes key)
         (WireBridge.ofBytes claims) (WireBridge.ofBytes proof)) = 1 ∧
@@ -812,7 +825,7 @@ theorem compiled_specialized_wrapIxvm_src_sound {front : IxCC.Recheck.FrontFir} 
       (AggrWrapEntry.childWitness 0 (WireBridge.ofBytes allowed) (WireBridge.ofBytes key)
         (WireBridge.ofBytes claims) (WireBridge.ofBytes proof)) := by
   have h1 := verifyWrapIxvm_eq_one_of_src_run hsat ha hb hsrc
-  have hs := AggrWrapEntry.verifyWrap_sound (kind := 0) h1
+  have hs := AggrWrapEntry.verifyWrap_sound (kind := 0) h1 hfit
   exact ⟨hs.2.1, hs.2.2⟩
 
 theorem compiled_specialized_wrapAggregate_src_sound {front : IxCC.Recheck.FrontFir} {cid : IxCC.Src.CId}
@@ -828,7 +841,9 @@ theorem compiled_specialized_wrapAggregate_src_sound {front : IxCC.Recheck.Front
         RecursiveFirInput.srcBytes ctors key, RecursiveFirInput.srcBytes ctors claims,
         RecursiveFirInput.srcBytes ctors proof]
       ((∃ k' v, IxCC.Src.run front.src k' cid args = .ok v ∧ front.srcObs v = some (.nat 1)) ∨
-        ∃ k', IxCC.Src.run front.src k' cid args = .stuck)) :
+        ∃ k', IxCC.Src.run front.src k' cid args = .stuck))
+    (hfit : VerifierEntries.streamsFit (WireBridge.ofBytes key) (WireBridge.ofBytes claims)
+      (WireBridge.ofBytes proof) = true) :
     VerifierEntries.verifyAggregation (digest32OfDigest8 a) (digest32OfDigest8 b)
       (AggrWrapEntry.childWitness 1 (WireBridge.ofBytes allowed) (WireBridge.ofBytes key)
         (WireBridge.ofBytes claims) (WireBridge.ofBytes proof)) = 1 ∧
@@ -836,7 +851,7 @@ theorem compiled_specialized_wrapAggregate_src_sound {front : IxCC.Recheck.Front
       (AggrWrapEntry.childWitness 1 (WireBridge.ofBytes allowed) (WireBridge.ofBytes key)
         (WireBridge.ofBytes claims) (WireBridge.ofBytes proof)) := by
   have h1 := verifyWrapAggregate_eq_one_of_src_run hsat ha hb hsrc
-  have hs := AggrWrapEntry.verifyWrap_sound (kind := 1) h1
+  have hs := AggrWrapEntry.verifyWrap_sound (kind := 1) h1 hfit
   exact ⟨hs.2.1, hs.2.2⟩
 
 /-! ## Axiom Audit Fences -/

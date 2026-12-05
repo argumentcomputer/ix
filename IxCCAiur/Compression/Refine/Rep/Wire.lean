@@ -33,22 +33,22 @@ theorem readU64LE_onto {x : U64Bytes} (hx : U64Ok x) (t : ByteList) :
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hx
   rcases x with ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩
   simp only at h0 h1 h2 h3 h4 h5 h6 h7
-  simp only [readU64LE, u64BytesOnto, readLeNatAux, u64BytesOfU32, h0, h1, h2, h3, h4, h5, h6,
-    h7, ite_true, ParseU64.mk.injEq, U64Bytes.mk.injEq]
-  refine ⟨trivial, ?_, trivial⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> omega
+  have hsum : b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 +
+      b4 / 256 + b5 / 256 + b6 / 256 + b7 / 256 = 0 :=
+    (div256_sum8_eq_zero_iff _ _ _ _ _ _ _ _).mpr ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
+  simp [readU64LE, u64BytesOnto, hsum]
 
 theorem u64Ok_ofU32 (n : Nat) : U64Ok (u64BytesOfU32 n) := by
   simp only [U64Ok, u64BytesOfU32]; omega
 
-theorem readCount_onto {n : Nat} (hn : n < 2 ^ 32) {t : ByteList} (hl : n ≤ byteListLen t) :
+theorem readCount_onto {n : Nat} (hn : n < 2 ^ 32) {t : ByteList} (_hl : n ≤ byteListLen t) :
     readCount (encodeCountOnto n t) = { ok := 1, val := n, rest := t } := by
   simp only [readCount, encodeCountOnto, readU64LE_onto (u64Ok_ofU32 n)]
   have e : (u64BytesOfU32 n).b0 + 256 * (u64BytesOfU32 n).b1 + 65536 * (u64BytesOfU32 n).b2 +
       16777216 * (u64BytesOfU32 n).b3 = n := by simp only [u64BytesOfU32]; omega
   have z : (u64BytesOfU32 n).b4 + (u64BytesOfU32 n).b5 + (u64BytesOfU32 n).b6 +
       (u64BytesOfU32 n).b7 = 0 := rfl
-  simp [e, z, hl]
+  simp [e, z]
 
 @[simp] theorem byteListLen_encodeCountOnto (n : Nat) (t : ByteList) :
     byteListLen (encodeCountOnto n t) = 8 + byteListLen t := by
@@ -451,7 +451,7 @@ theorem len_proofsBody : ∀ (xs : ShardProofList) (t : ByteList),
 
 theorem readU8_cons {b : Nat} (hb : b < 256) (t : ByteList) :
     readU8 (.cons b t) = { ok := 1, val := b, rest := t } := by
-  simp [readU8, readLeNatAux, hb]
+  simp [readU8, hb]
 
 theorem readU8VecN_onto : ∀ (xs : NatList) (t : ByteList), NatListBytes xs →
     readU8VecN (encodeU8VecBodyOnto xs t) (natListLen xs) = { ok := 1, val := xs, rest := t }

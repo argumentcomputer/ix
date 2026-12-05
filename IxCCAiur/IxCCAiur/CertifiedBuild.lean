@@ -5,6 +5,7 @@ import IxCCAiur.BigNatWholeProof
 import IxCCAiur.InlineFuseDriverBridge
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.KernelPrimSpec
+import IxCCAiur.CertifiedBindings23
 import IxCC.Recheck.Declared
 
 /-! # Certified Build Gate, Exact `hfuel` Bounds, Diagnostics & Implication Theorem (`H9`)
@@ -740,6 +741,241 @@ theorem checkStaticHfuelParametric_ixvm_blake3_ok :
     checkStaticHfuelParametric false (2 ^ 39) (2 ^ 61) 3394 5 63 256 0 0 0 = true ∧
     checkStaticHfuelParametric true (2 ^ 27) (2 ^ 55) 3394 5 63 256 0 0 0 16 = true := by
   decide
+
+/-! ### `S8-04`: Pinned Parametric `rowCap` Verification Record & Soundness Theorems -/
+
+/-- Goldilocks depth-acyclicity ceiling at `cfg.bits = 24`: `2^39` logical trace rows
+(`2^39 * 2^24 = 2^63 < 2^64 - 2^32 + 1`, matching `Aiur.Optimized.Depth.goldilocks_bound`). -/
+def goldilocksMaxRowCap : Nat := 2 ^ 39
+
+/-- Certified artifact row-cap pin parsed from `<artifact>.ixa.pin.json` (`S8-04`).
+Pins the exact `rowCap`, `fuelEraseMin`, `inlinedFnCount`, `maxExpandDepth`, `inlineFuse`,
+`bindSlope`, and `bindSlack` checked at certified compile time so every downstream loader
+and STARK verifier enforces the exact same `rowCap` as `checkStaticHfuelParametric`. -/
+structure RowCapPin where
+  rowCap : Nat
+  fuelEraseMin : Nat
+  inlinedFnCount : Nat
+  maxExpandDepth : Nat
+  inlineFuse : Bool
+  bindSlope : Nat := 0
+  bindSlack : Nat := 0
+  ptrSlope : Nat := 0
+  ptrSlack : Nat := 0
+  romDepth : Nat := 0
+  u32D : Nat := 0
+  certifiedBuild : Bool := true
+  certifiedArtifact : Bool := true
+  staticHfuelOk : Bool := true
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Parse a certified `RowCapPin` from `<artifact>.ixa.pin.json` (`format = "ixcc-aiur-pin/1"`).
+Fails closed if any required certified row-cap field is missing or null. -/
+def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
+  let fmt ← (j.getObjValAs? String "format").mapError fun _ =>
+    "row-cap pin: missing string 'format'"
+  unless fmt == "ixcc-aiur-pin/1" do
+    throw s!"row-cap pin: unsupported format '{fmt}' (expected 'ixcc-aiur-pin/1')"
+  let certifiedBuild ← (j.getObjValAs? Bool "certified_build").mapError fun _ =>
+    "row-cap pin: missing boolean 'certified_build'"
+  let certifiedArtifact ← (j.getObjValAs? Bool "certified_artifact").mapError fun _ =>
+    "row-cap pin: missing boolean 'certified_artifact'"
+  let inlineFuse ← (j.getObjValAs? Bool "inline_fuse").mapError fun _ =>
+    "row-cap pin: missing boolean 'inline_fuse'"
+  let fuelEraseMin ← (j.getObjValAs? Nat "fuel_erase_min").mapError fun _ =>
+    "row-cap pin: missing natural 'fuel_erase_min'"
+  let inlinedFnCount ← (j.getObjValAs? Nat "inlined_fn_count").mapError fun _ =>
+    "row-cap pin: missing natural 'inlined_fn_count'"
+  let maxExpandDepth ← (j.getObjValAs? Nat "max_expand_depth").mapError fun _ =>
+    "row-cap pin: missing natural 'max_expand_depth'"
+  let rowCap ← (j.getObjValAs? Nat "row_cap").mapError fun _ =>
+    "row-cap pin: missing natural 'row_cap'"
+  let staticHfuelOk ← (j.getObjValAs? Bool "static_hfuel_ok").mapError fun _ =>
+    "row-cap pin: missing boolean 'static_hfuel_ok'"
+  let bindSlope := (j.getObjValAs? Nat "bind_slope").toOption.getD 0
+  let bindSlack := (j.getObjValAs? Nat "bind_slack").toOption.getD 0
+  return {
+    rowCap, fuelEraseMin, inlinedFnCount, maxExpandDepth, inlineFuse,
+    bindSlope, bindSlack, certifiedBuild, certifiedArtifact, staticHfuelOk
+  }
+
+/-- Fail-closed validity check on a `RowCapPin` (`S8-04`):
+1. Requires `certifiedBuild = true`, `certifiedArtifact = true`, `staticHfuelOk = true`;
+2. Requires `1 ≤ rowCap ≤ 2^39` (`goldilocksMaxRowCap`);
+3. Re-checks the exact `checkStaticHfuelParametric` inequality directly from the pinned
+   arithmetic parameters (so a spoofed `"static_hfuel_ok": true` in JSON is rejected). -/
+def RowCapPin.isValid (p : RowCapPin) : Bool :=
+  p.certifiedBuild &&
+  p.certifiedArtifact &&
+  p.staticHfuelOk &&
+  decide (0 < p.rowCap) &&
+  decide (p.rowCap ≤ goldilocksMaxRowCap) &&
+  checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
+    p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
+    p.ptrSlope p.ptrSlack p.romDepth p.u32D
+
+/-- Decidable verifier check: accept `logicalRows` iff the pin is valid AND `logicalRows ≤ p.rowCap`. -/
+def RowCapPin.admitsLogicalRows (p : RowCapPin) (logicalRows : Nat) : Bool :=
+  p.isValid && decide (logicalRows ≤ p.rowCap)
+
+/-- Total K-lane weighted logical row count `∑ (physRows * lanes)` across chips. -/
+def weightedLogicalRows (chipRowsAndLanes : List (Nat × Nat)) : Nat :=
+  chipRowsAndLanes.foldl (fun acc (physRows, lanes) => acc + physRows * lanes) 0
+
+/-- Decidable K-lane weighted verifier check (`S8-04` ↔ `S7-01`/`S7-02`):
+accepts a proof whose chips have `(physRows, lanes)` iff `p.admitsLogicalRows (∑ physRows * lanes)`. -/
+def RowCapPin.admitsWeightedChipRows (p : RowCapPin) (chipRowsAndLanes : List (Nat × Nat)) : Bool :=
+  p.admitsLogicalRows (weightedLogicalRows chipRowsAndLanes)
+
+/-- Total K-lane weighted logical row count `∑ (2^logDeg * lanes)` from STARK per-chip log-degrees. -/
+def weightedStarkLogDegreeRows (chipLogDegsAndLanes : List (Nat × Nat)) : Nat :=
+  chipLogDegsAndLanes.foldl (fun acc (logDeg, lanes) => acc + (2 ^ logDeg) * lanes) 0
+
+/-- Decidable STARK log-degree verifier check: refuses any per-chip `logDeg > 39` (preventing
+unbounded shifts) and checks `∑ 2^logDeg * lanes ≤ p.rowCap`. -/
+def RowCapPin.admitsStarkLogDegrees (p : RowCapPin) (chipLogDegsAndLanes : List (Nat × Nat)) : Bool :=
+  chipLogDegsAndLanes.all (fun (logDeg, _) => decide (logDeg ≤ 39)) &&
+  p.admitsLogicalRows (weightedStarkLogDegreeRows chipLogDegsAndLanes)
+
+/-- Fail-closed loader/verifier gate combining `.ixa.pin.json` parsing, `RowCapPin.isValid`,
+and runtime logical-row cap enforcement (`logicalRows ≤ p.rowCap`). -/
+def checkPinJsonRowCap (j : Lean.Json) (logicalRows : Nat) : Except String RowCapPin := do
+  let p ← RowCapPin.fromPinJson j
+  unless p.isValid do
+    throw s!"row-cap pin refused: invalid certified row-cap pin \
+      (row_cap={p.rowCap}, bind_slope={p.bindSlope}, bind_slack={p.bindSlack}, \
+      fuel_erase_min={p.fuelEraseMin}, certified_build={p.certifiedBuild}, \
+      certified_artifact={p.certifiedArtifact}, static_hfuel_ok={p.staticHfuelOk})"
+  unless decide (logicalRows ≤ p.rowCap) do
+    throw s!"row-cap pin refused: logical rows {logicalRows} exceed pinned row_cap {p.rowCap}"
+  return p
+
+theorem RowCapPin.isValid_bounds {p : RowCapPin} (h : p.isValid = true) :
+    p.certifiedBuild = true ∧
+    p.certifiedArtifact = true ∧
+    p.staticHfuelOk = true ∧
+    0 < p.rowCap ∧
+    p.rowCap ≤ 2 ^ 39 ∧
+    checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
+      p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
+      p.ptrSlope p.ptrSlack p.romDepth p.u32D = true := by
+  unfold RowCapPin.isValid goldilocksMaxRowCap at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨hcb, hca⟩, hsh⟩, hpos⟩, hcap⟩, hparam⟩ := h
+  exact ⟨hcb, hca, hsh, hpos, hcap, hparam⟩
+
+theorem RowCapPin.admitsLogicalRows_bounds {p : RowCapPin} {numRows : Nat}
+    (h : p.admitsLogicalRows numRows = true) :
+    p.isValid = true ∧ numRows ≤ p.rowCap ∧ p.rowCap ≤ 2 ^ 39 ∧ numRows ≤ 2 ^ 39 := by
+  unfold RowCapPin.admitsLogicalRows at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hv, hle⟩ := h
+  have hb := RowCapPin.isValid_bounds hv
+  exact ⟨hv, hle, hb.2.2.2.2.1, Nat.le_trans hle hb.2.2.2.2.1⟩
+
+/-- **Soundness of `RowCapPin.admitsLogicalRows` (grouped / unfused mode, `S8-04`):**
+any trace whose logical row count passes the pinned `rowCap` check automatically satisfies
+BOTH `groupedClockBoundVal ... ≤ p.fuelEraseMin` AND Goldilocks `numRows ≤ 2^39`. -/
+theorem RowCapPin.admitsLogicalRows_discharges_groupedClockBound {p : RowCapPin} {numRows : Nat}
+    (hunf : p.inlineFuse = false)
+    (h : p.admitsLogicalRows numRows = true) :
+    groupedClockBoundVal p.inlinedFnCount p.maxExpandDepth numRows
+      p.bindSlope p.bindSlack p.ptrSlope p.ptrSlack p.romDepth ≤ p.fuelEraseMin ∧
+    numRows ≤ 2 ^ 39 := by
+  obtain ⟨hv, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds h
+  have hparam := (RowCapPin.isValid_bounds hv).2.2.2.2.2
+  rw [hunf] at hparam
+  exact ⟨checkStaticHfuelParametric_grouped_sound hparam hle, h39⟩
+
+/-- **Soundness of `RowCapPin.admitsLogicalRows` (`InlineFuse` mode, `S8-04`):**
+any trace whose logical row count passes the pinned `rowCap` check automatically satisfies
+BOTH `inlineFuseClockBoundVal ... ≤ p.fuelEraseMin` AND Goldilocks `numRows ≤ 2^39`. -/
+theorem RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound {p : RowCapPin} {numRows : Nat}
+    (hfuse : p.inlineFuse = true)
+    (h : p.admitsLogicalRows numRows = true) :
+    inlineFuseClockBoundVal p.inlinedFnCount p.maxExpandDepth p.u32D numRows
+      p.bindSlope p.bindSlack p.ptrSlope p.ptrSlack p.romDepth ≤ p.fuelEraseMin ∧
+    numRows ≤ 2 ^ 39 := by
+  obtain ⟨hv, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds h
+  have hparam := (RowCapPin.isValid_bounds hv).2.2.2.2.2
+  rw [hfuse] at hparam
+  exact ⟨checkStaticHfuelParametric_inlineFuse_sound hparam hle, h39⟩
+
+theorem RowCapPin.admitsWeightedChipRows_sound {p : RowCapPin}
+    {chips : List (Nat × Nat)} (h : p.admitsWeightedChipRows chips = true) :
+    weightedLogicalRows chips ≤ p.rowCap ∧ weightedLogicalRows chips ≤ 2 ^ 39 := by
+  obtain ⟨_, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds h
+  exact ⟨hle, h39⟩
+
+theorem RowCapPin.admitsStarkLogDegrees_sound {p : RowCapPin}
+    {chips : List (Nat × Nat)} (h : p.admitsStarkLogDegrees chips = true) :
+    (∀ c ∈ chips, c.1 ≤ 39) ∧
+    weightedStarkLogDegreeRows chips ≤ p.rowCap ∧
+    weightedStarkLogDegreeRows chips ≤ 2 ^ 39 := by
+  unfold RowCapPin.admitsStarkLogDegrees at h
+  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hdeg, hadm⟩ := h
+  obtain ⟨_, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds hadm
+  exact ⟨hdeg, hle, h39⟩
+
+theorem checkPinJsonRowCap_sound {j : Lean.Json} {numRows : Nat} {p : RowCapPin}
+    (h : checkPinJsonRowCap j numRows = .ok p) :
+    p.admitsLogicalRows numRows = true ∧ numRows ≤ p.rowCap ∧ numRows ≤ 2 ^ 39 := by
+  unfold checkPinJsonRowCap at h
+  cases hp : RowCapPin.fromPinJson j with
+  | error e => rw [hp] at h; cases h
+  | ok p0 =>
+    rw [hp] at h
+    dsimp only [bind, Except.bind] at h
+    cases hv : p0.isValid with
+    | false => rw [hv] at h; cases h
+    | true =>
+      rw [hv] at h
+      dsimp only [↓reduceIte, pure, Except.pure] at h
+      cases hle : decide (numRows ≤ p0.rowCap) with
+      | false => rw [hle] at h; cases h
+      | true =>
+        rw [hle] at h
+        simp only [↓reduceIte, Except.ok.injEq] at h
+        subst h
+        have hadm : p0.admitsLogicalRows numRows = true := by
+          simp [RowCapPin.admitsLogicalRows, hv, hle]
+        obtain ⟨_, h1, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds hadm
+        exact ⟨hadm, h1, h39⟩
+
+section RowCapPinSelfTests
+
+private def ixvmBlake3RowCapPin : RowCapPin := {
+  rowCap := 2 ^ 30
+  fuelEraseMin := 2 ^ 55
+  inlinedFnCount := 3394
+  maxExpandDepth := 5
+  inlineFuse := false
+  bindSlope := 63
+  bindSlack := 256
+  certifiedBuild := true
+  certifiedArtifact := true
+  staticHfuelOk := true
+}
+
+#guard ixvmBlake3RowCapPin.isValid == true
+#guard ixvmBlake3RowCapPin.admitsLogicalRows (2 ^ 30) == true
+-- Refuses rows exceeding pinned row_cap even though 2^30 + 1 <= 2^39
+#guard ixvmBlake3RowCapPin.admitsLogicalRows (2 ^ 30 + 1) == false
+-- K-lane weighted chip rows: 4 * 2^28 = 2^30 passes; 5 * 2^28 > 2^30 fails closed
+#guard ixvmBlake3RowCapPin.admitsWeightedChipRows [(2 ^ 28, 4)] == true
+#guard ixvmBlake3RowCapPin.admitsWeightedChipRows [(2 ^ 28, 5)] == false
+-- STARK log-degrees: 2^29 * 2 = 2^30 passes; 2^30 * 2 > 2^30 fails closed
+#guard ixvmBlake3RowCapPin.admitsStarkLogDegrees [(29, 2)] == true
+#guard ixvmBlake3RowCapPin.admitsStarkLogDegrees [(30, 2)] == false
+-- Forged pin claiming rowCap = 2^39 with blake3 bindSlope = 63 fails checkStaticHfuelParametric
+#guard ({ ixvmBlake3RowCapPin with rowCap := 2 ^ 39 }).isValid == false
+-- Forged pin exceeding Goldilocks 2^39 fails closed
+#guard ({ ixvmBlake3RowCapPin with rowCap := 2 ^ 39 + 1, bindSlope := 0, bindSlack := 0 }).isValid == false
+-- Zero rowCap fails closed
+#guard ({ ixvmBlake3RowCapPin with rowCap := 0 }).isValid == false
+
+end RowCapPinSelfTests
 
 end HfuelBounds
 
@@ -1580,7 +1816,106 @@ def checkFrontPureVerifyP4 (front : IxCC.Recheck.FrontFir) (P4 : Program)
   checkFrontCtorMatchesP4 front P4 cids.listCons desc.tagsList.idxCons 2 &&
   checkFrontCtorMatchesP4 front P4 cids.paramsMk desc.params.idxMk 7
 
-/-- Airtight S7 certified-cutover report extending `CertifiedChecksReport` with mandatory:
+/-- Decidable `S8-02` certified-bindings allowlist gate on a linked `Driver.TypedLinked`:
+1. Every actually linked intrinsic in `l.linkedBindings` is one of the 23 audited
+   `CertifiedBindings23.CertifiedBindingKind` symbols;
+2. Every `byAddress` intrinsic in `l.resolvedSched` is one of the 23 certified symbols,
+   and when an explicit content-address-pinned `allowlist` is supplied (`some al`),
+   matches an exact `{ addr, kind }` entry in `al`;
+3. Every `byFun` intrinsic in `l.resolvedSched` is one of the 23 certified symbols,
+   and when `some al` is supplied, matches a pinned kind in `al`;
+4. When `some al` is supplied, every actually linked binding in `l.linkedBindings`
+   matches a pinned kind in `al` (so an empty allowlist `some []` fails closed on any
+   linked intrinsic). -/
+def checkTypedLinkedBindingsAllowlist (l : Driver.TypedLinked)
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist := none) : Bool :=
+  CertifiedBindings23.checkLinkedBindingsOnly23 l.linkedBindings &&
+  (l.resolvedSched.byAddress.all fun (addr, fs) =>
+    match fs.intrinsic with
+    | none => true
+    | some sym =>
+      match allowlist? with
+      | none => CertifiedBindings23.isCertifiedBinding23Symbol sym
+      | some al => CertifiedBindings23.allowlistMatches al addr sym) &&
+  (l.resolvedSched.byFun.all fun (_, fs) =>
+    match fs.intrinsic with
+    | none => true
+    | some sym =>
+      match allowlist? with
+      | none => CertifiedBindings23.isCertifiedBinding23Symbol sym
+      | some al => al.any fun p => p.kind.symbol == sym) &&
+  (match allowlist? with
+   | none => true
+   | some al => l.linkedBindings.all fun (_, sym, _) => al.any fun p => p.kind.symbol == sym)
+
+/-- Formal `S8-02` certified-bindings allowlist invariant discharged by
+`checkTypedLinkedBindingsAllowlist l allowlist? = true`. -/
+def CertifiedBindingsAllowlistProp (l : Driver.TypedLinked)
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist) : Prop :=
+  (∀ b ∈ l.linkedBindings, ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = b.2.1) ∧
+  (∀ p ∈ l.resolvedSched.byAddress, ∀ sym, p.2.intrinsic = some sym →
+    ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = sym ∧
+      (∀ al, allowlist? = some al → { addr := p.1, kind := k } ∈ al)) ∧
+  (∀ p ∈ l.resolvedSched.byFun, ∀ sym, p.2.intrinsic = some sym →
+    ∃ k : CertifiedBindings23.CertifiedBindingKind, k.symbol = sym ∧
+      (∀ al, allowlist? = some al → ∃ a, { addr := a, kind := k } ∈ al)) ∧
+  (∀ al, allowlist? = some al →
+    ∀ b ∈ l.linkedBindings, ∃ a k, { addr := a, kind := k } ∈ al ∧ k.symbol = b.2.1)
+
+theorem certifiedBindingsAllowlistProp_weaken_none {l : Driver.TypedLinked}
+    {allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist}
+    (h : CertifiedBindingsAllowlistProp l allowlist?) :
+    CertifiedBindingsAllowlistProp l none := by
+  obtain ⟨h1, h2, h3, _⟩ := h
+  refine ⟨h1, fun p hp sym hsym => ?_, fun p hp sym hsym => ?_, fun _ hnone => by cases hnone⟩
+  · obtain ⟨k, hks, _⟩ := h2 p hp sym hsym
+    exact ⟨k, hks, fun _ hnone => by cases hnone⟩
+  · obtain ⟨k, hks, _⟩ := h3 p hp sym hsym
+    exact ⟨k, hks, fun _ hnone => by cases hnone⟩
+
+theorem checkTypedLinkedBindingsAllowlist_sound {l : Driver.TypedLinked}
+    {allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist}
+    (h : checkTypedLinkedBindingsAllowlist l allowlist? = true) :
+    CertifiedBindingsAllowlistProp l allowlist? := by
+  unfold checkTypedLinkedBindingsAllowlist at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨⟨⟨hLinked, hByAddr⟩, hByFun⟩, hLinkedAl⟩ := h
+  rw [List.all_eq_true] at hByAddr hByFun
+  refine ⟨CertifiedBindings23.checkLinkedBindingsOnly23_sound hLinked, ?_, ?_, ?_⟩
+  · intro p hp sym hsym
+    have hOk := hByAddr p hp
+    rw [hsym] at hOk
+    cases allowlist? with
+    | none =>
+      obtain ⟨k, hks⟩ := (CertifiedBindings23.isCertifiedBinding23Symbol_iff sym).mp hOk
+      exact ⟨k, hks, fun _ hnone => by cases hnone⟩
+    | some al =>
+      obtain ⟨k, hmem, hks⟩ := (CertifiedBindings23.allowlistMatches_iff al p.1 sym).mp hOk
+      exact ⟨k, hks, fun al' hal' => by cases hal'; exact hmem⟩
+  · intro p hp sym hsym
+    have hOk := hByFun p hp
+    rw [hsym] at hOk
+    cases allowlist? with
+    | none =>
+      obtain ⟨k, hks⟩ := (CertifiedBindings23.isCertifiedBinding23Symbol_iff sym).mp hOk
+      exact ⟨k, hks, fun _ hnone => by cases hnone⟩
+    | some al =>
+      rw [List.any_eq_true] at hOk
+      obtain ⟨pin, hpin, hsymEq⟩ := hOk
+      have hks : pin.kind.symbol = sym := beq_iff_eq.mp hsymEq
+      cases pin with
+      | mk pa pk =>
+        exact ⟨pk, hks, fun al' hal' => by cases hal'; exact ⟨pa, hpin⟩⟩
+  · intro al hal b hb
+    rw [hal] at hLinkedAl
+    have hOk := List.all_eq_true.mp hLinkedAl b hb
+    rw [List.any_eq_true] at hOk
+    obtain ⟨pin, hpin, hsymEq⟩ := hOk
+    cases pin with
+    | mk pa pk =>
+      exact ⟨pa, pk, hpin, beq_iff_eq.mp hsymEq⟩
+
+/-- Airtight S7+S8 certified-cutover report extending `CertifiedChecksReport` with mandatory:
 - Unfused-only enforcement (`unfusedOnlyOk`: refuses `inlineFuseEnabled = true`),
 - `2^55` fuel floor enforcement (`fuelFloor55Ok`: refuses `fuelEraseMin < 2^55`),
 - Unfused bound-intrinsic `BigLoweredWorld` checking (`unfusedBigLoweredWorldOk`),
@@ -1589,7 +1924,8 @@ def checkFrontPureVerifyP4 (front : IxCC.Recheck.FrontFir) (P4 : Program)
 - Unconditional `--params-entry` and `front? = some fr` enforcement (no vacuous skip branches),
 - Root-identity check against `"IxCCAiur.IxVM.verify"` (`frontPureVerifyRootNameOk`),
 - In-band `H3` `PureVerify` front-half checks (`frontFirMatchesInputOk`, `frontPureVerifyCIdsFound`,
-  `frontPureVerifyArityOk`, `frontPureVerifyCtorsOk`, `frontPureVerifyDescOk`, `frontPureVerifyP4Ok`). -/
+  `frontPureVerifyArityOk`, `frontPureVerifyCtorsOk`, `frontPureVerifyDescOk`, `frontPureVerifyP4Ok`),
+- Content-address-pinned 23-binding allowlist enforcement (`certifiedBindingsAllowlistOk`, `S8-02`). -/
 structure CertifiedCutoverReport where
   base : CertifiedChecksReport
   /-- True iff `inlineFuseEnabled = false` (fused mode is refused by the certified cutover gate). -/
@@ -1643,10 +1979,15 @@ structure CertifiedCutoverReport where
   `ptrEq` wrappers exist, OR every candidate satisfies `checkPtrEqCtorBounded` +
   `checkActivePtrEqCtorBounded`). -/
   noRecursivePtrEqWrapsOk : Bool := true
+  /-- Decidable `S8-02` gate (MANDATORY in `mandatoryOk`): true iff every actually linked
+  intrinsic and every scheduled `byAddress`/`byFun` intrinsic matches the 23 audited certified
+  bindings (and, when an explicit content-address allowlist is provided, matches it exactly). -/
+  certifiedBindingsAllowlistOk : Bool := true
 
-/-- Airtight fail-closed S7 certified-cutover gate: unconditionally refuses `inlineFuse = true`,
-`fuelEraseMin < 2^55`, `paramsEntry = false`, `aliasSpec? = none`, missing `front?`, or any root
-other than `IxCCAiur.IxVM.verify`, and checks all decidable hypotheses of
+/-- Airtight fail-closed S7+S8 certified-cutover gate: unconditionally refuses `inlineFuse = true`,
+`fuelEraseMin < 2^55`, `paramsEntry = false`, `aliasSpec? = none`, missing `front?`, any root
+other than `IxCCAiur.IxVM.verify`, or any intrinsic binding outside the 23 certified bindings /
+content-address-pinned allowlist (`S8-02`), and checks all decidable hypotheses of
 `Translate.h10_ixvmC_sound_of_certifiedCutover` (including `Blake3` + `IxVMIO` + demand-gated
 `BytesPrim` worlds, recursive `ptrEq` ctor-boundedness guard `S5-11`, alias selection,
 `BigLoweredWorld`, `{ firWork with exports := [] }`, and structural `H3`).
@@ -1698,9 +2039,10 @@ def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   r.frontPureVerifyDescOk &&
   r.frontPureVerifyP4Ok &&
   r.bytesPrimWorldOk &&
-  r.noRecursivePtrEqWrapsOk
+  r.noRecursivePtrEqWrapsOk &&
+  r.certifiedBindingsAllowlistOk
 
-/-- Human-readable list of failed mandatory S7 certified-cutover checks. -/
+/-- Human-readable list of failed mandatory S7+S8 certified-cutover checks. -/
 def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List String :=
   let b := r.base
   let checks : List (String × Bool) :=
@@ -1747,18 +2089,22 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
      ("h3:frontDescOk", r.frontPureVerifyDescOk),
      ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok),
      ("checkBytesPrimWorld", r.bytesPrimWorldOk),
-     ("noRecursivePtrEqWraps", r.noRecursivePtrEqWrapsOk)]
+     ("noRecursivePtrEqWraps", r.noRecursivePtrEqWrapsOk),
+     ("certifiedBindingsAllowlist", r.certifiedBindingsAllowlistOk)]
   (checks.filter (!·.2)).map Prod.fst
 
-/-- Evaluate every decidable S7 certified-cutover check on `(l, front?)`.
+/-- Evaluate every decidable S7+S8 certified-cutover check on `(l, front?, allowlist?)`.
 Unconditionally refuses `inlineFuseEnabled = true`, `fuelEraseMin < 2^55`, `l.paramsDesc? = none`,
-`l.aliasSpec? = none`, `front? = none`, or any root other than `IxCCAiur.IxVM.verify`. -/
+`l.aliasSpec? = none`, `front? = none`, any root other than `IxCCAiur.IxVM.verify`, or any
+intrinsic binding outside the 23 audited certified bindings / content-address allowlist. -/
 def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
     (inlineFuseEnabled : Bool := false)
     (rootIdx : Nat := 0)
     (front? : Option Driver.Front := none)
-    (expectedRootName : String := expectedCertifiedRootName) : CertifiedCutoverReport :=
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist := none)
+    (expectedRootName : String := expectedCertifiedRootName) :
+    CertifiedCutoverReport :=
   let base := evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
@@ -1820,6 +2166,7 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     !BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions ||
       BytesPrimSpec.checkBytesPrimWorld s
   let noRecursivePtrEqWrapsOk := !base.anyPtrEqWrapRecursive || ptrEqCtorBoundedOk
+  let certifiedBindingsAllowlistOk := checkTypedLinkedBindingsAllowlist l allowlist?
   { base
     unfusedOnlyOk
     fuelFloor55Ok
@@ -1843,7 +2190,8 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     ptrEqCtorBoundedOk
     guessesCompleteOk
     bytesPrimWorldOk
-    noRecursivePtrEqWrapsOk }
+    noRecursivePtrEqWrapsOk
+    certifiedBindingsAllowlistOk }
 
 /-- Complete bundle of decidable S7 certified-cutover theorem hypotheses discharged whenever
 `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`. -/
@@ -1936,29 +2284,29 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
      BigNatWholeProof.BigPtrEqClockBudgetRelative firLow l.lowered.cert l.resolvedSched l.bigNatPlan
        (activePtrEqSlope firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
        (activePtrEqSlack firLow l.lowered.cert l.resolvedSched l.bigNatPlan))
+  /-- `S8-02` certified-bindings allowlist invariant: every actually linked intrinsic and every
+  `byAddress`/`byFun` intrinsic in `l` belongs exclusively to the 23 audited certified bindings. -/
+  certifiedBindingsAllowlist : CertifiedBindingsAllowlistProp l none
 
-/-- **Soundness of the airtight S7 certified-cutover boolean gate (`certifiedCutoverChecks_implies_hyps`)**:
-passing `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`
-formally proves `inlineFuseEnabled = false`, `2^55 ≤ fuelEraseMin`, `FirChain`, unfused
-`BigLoweredWorld`, `WitnessIO.IxVMIOWorld` (`hix`), demand-gated `BytesPrimContracts` (`S5-11`),
-the recursive `ptrEq` ctor-boundedness guard (`S5-11`), alias selection (`selected`/`hEntryEq`),
-`ParamsEntry` (`ParamsReadersWorld` + `hentry` + `hAlias`), root-name identity against
-`IxCCAiur.IxVM.verify`, and all structural `H3` front-half checks. -/
-theorem certifiedCutoverChecks_implies_hyps
+private theorem certifiedCutoverChecks_implies_hyps_aux
     (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
     (rootIdx : Nat) (front? : Option Driver.Front)
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist)
     {expectedRootName : String}
-    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName).mandatoryOk = true) :
-    CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName := by
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front? allowlist? expectedRootName).mandatoryOk = true) :
+    CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName ∧
+      CertifiedBindingsAllowlistProp l allowlist? := by
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩, hAllowlist⟩ := h
+  have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
+    checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hNIF : inlineFuseEnabled = false := by
     cases inlineFuseEnabled with
     | false => rfl
@@ -1998,7 +2346,7 @@ theorem certifiedCutoverChecks_implies_hyps
     rcases (Bool.or_eq_true _ _).mp hSplit with hEq | hChk
     · exact Or.inl (Driver.firProgramEq_eq hEq).symm
     · exact Or.inr hChk
-  refine
+  refine ⟨
     { unfused := hNIF
       fuelFloor55 := hFloor
       constFoldEq := hCF
@@ -2087,7 +2435,38 @@ theorem certifiedCutoverChecks_implies_hyps
           have hChkLow : IxCC.Fir.Shape.Checked { l.firWork with exports := [] } l.lowered.cert :=
             BigNatWholeProof.bigCoreProgram_checked hBCLow
           exact ⟨checkPtrEqCtorBounded_sound hCtorBoth.1,
-            bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hCtorBoth.2⟩ }
+            bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hCtorBoth.2⟩
+      certifiedBindingsAllowlist := certifiedBindingsAllowlistProp_weaken_none hAllowProp },
+    hAllowProp⟩
+
+/-- **Soundness of the airtight S7+S8 certified-cutover boolean gate (`certifiedCutoverChecks_implies_hyps`)**:
+passing `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`
+formally proves `inlineFuseEnabled = false`, `2^55 ≤ fuelEraseMin`, `FirChain`, unfused
+`BigLoweredWorld`, `WitnessIO.IxVMIOWorld` (`hix`), demand-gated `BytesPrimContracts` (`S5-11`),
+the recursive `ptrEq` ctor-boundedness guard (`S5-11`), the 23-binding allowlist invariant (`S8-02`),
+alias selection (`selected`/`hEntryEq`), `ParamsEntry` (`ParamsReadersWorld` + `hentry` + `hAlias`),
+root-name identity against `IxCCAiur.IxVM.verify`, and all structural `H3` front-half checks. -/
+theorem certifiedCutoverChecks_implies_hyps
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    {expectedRootName : String}
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front? none expectedRootName).mandatoryOk = true) :
+    CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName :=
+  (certifiedCutoverChecks_implies_hyps_aux l fuelEraseMin inlineFuseEnabled rootIdx front? none h).1
+
+/-- **Content-address-pinned `S8-02` soundness of `evaluateCertifiedCutoverChecks`**:
+when an explicit content-address-pinned `allowlist` is supplied, passing `mandatoryOk = true`
+discharges BOTH `CertifiedCutoverHyps` AND the exact pinned allowlist invariant
+`CertifiedBindingsAllowlistProp l (some allowlist)`. -/
+theorem certifiedCutoverChecks_withAllowlist_implies_hyps
+    (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (rootIdx : Nat) (front? : Option Driver.Front)
+    (allowlist : CertifiedBindings23.CertifiedBindingAllowlist)
+    {expectedRootName : String}
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front? (some allowlist) expectedRootName).mandatoryOk = true) :
+    CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName ∧
+      CertifiedBindingsAllowlistProp l (some allowlist) :=
+  certifiedCutoverChecks_implies_hyps_aux l fuelEraseMin inlineFuseEnabled rootIdx front? (some allowlist) h
 
 /-- Strict S7+S3 certified-cutover gate adding the decidable `S3-5` (`ptrEqCtorBoundedOk`) and
 `S3-4` (`guessesCompleteOk`) gates on top of the 42 mandatory IxVM cutover checks. -/
@@ -2128,7 +2507,7 @@ theorem certifiedCutoverChecks_strict_implies_hyps
     (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
     (rootIdx : Nat) (front? : Option Driver.Front)
     {expectedRootName : String}
-    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName).strictOk = true) :
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front? none expectedRootName).strictOk = true) :
     CertifiedCutoverStrictHyps l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName := by
   unfold CertifiedCutoverReport.strictOk at h
   simp only [Bool.and_eq_true] at h
@@ -2203,12 +2582,15 @@ structure GeneralCertifiedReport where
   /-- `checkP4Root l.firInput l.firWork l.fuelErase.plan 0` (the headlines' `hplan`, with the
   root present in the final program). -/
   p4RootOk : Bool
+  /-- Decidable `S8-02` gate (MANDATORY in `mandatoryOk`): every linked/scheduled intrinsic
+  matches the 23 certified bindings and (when supplied) the content-address-pinned allowlist. -/
+  certifiedBindingsAllowlistOk : Bool := true
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Fail-closed mandatory gate for general (non-`--params-entry`) `--certified-build` targets
-(`S1-08` + `S1-01` + `S3-4` + `S3-5`), plus the decidable hypotheses of the `BigNatClaim`
-headlines that the gate did not check before (`bigCoreProgram`, `exportParamsOk`, empty
-bindings, root fuel plan). -/
+(`S1-08` + `S1-01` + `S3-4` + `S3-5` + `S8-02`), plus the decidable hypotheses of the `BigNatClaim`
+headlines (`bigCoreProgram`, `exportParamsOk`, empty bindings, root fuel plan, and certified
+bindings allowlist). -/
 def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.shapeCheckCanonOk &&
   r.noOpaqueOk &&
@@ -2230,7 +2612,8 @@ def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.bigCoreOk &&
   r.exportParamsOk &&
   r.emptyBindingsOk &&
-  r.p4RootOk
+  r.p4RootOk &&
+  r.certifiedBindingsAllowlistOk
 
 /-- Human-readable list of failed mandatory general certified-build checks. -/
 def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List String :=
@@ -2255,13 +2638,17 @@ def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List S
      ("bigCoreProgram", r.bigCoreOk),
      ("exportParamsOk", r.exportParamsOk),
      ("emptyBindings", r.emptyBindingsOk),
-     ("p4Root", r.p4RootOk)]
+     ("p4Root", r.p4RootOk),
+     ("certifiedBindingsAllowlist", r.certifiedBindingsAllowlistOk)]
   (checks.filter (!·.2)).map Prod.fst
 
-/-- Evaluate every decidable general certified-build check on `(l, fr, arity)` (`S1-08` + `S1-01`). -/
+/-- Evaluate every decidable general certified-build check on `(l, fr, arity, allowlist?)`
+(`S1-08` + `S1-01` + `S8-02`). -/
 def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
-    (inlineFuseEnabled : Bool := false) : GeneralCertifiedReport :=
+    (inlineFuseEnabled : Bool := false)
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist := none) :
+    GeneralCertifiedReport :=
   let s := l.prepared.environment.source
   let shapeCheckCanonOk := Driver.shapeCheckCanon fr.levels arity
   let noOpaqueOk := fr.levels.src.table.opaqueByValue.toList.isEmpty
@@ -2302,6 +2689,7 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
   let exportParamsOk := TypedBackward.exportParamsOk l.firWork l.lowered.cert
   let emptyBindingsOk := !l.bigNatPlan.isEmpty || l.boundFunIds.isEmpty
   let p4RootOk := checkP4Root l.firInput l.firWork l.fuelErase.plan 0
+  let certifiedBindingsAllowlistOk := checkTypedLinkedBindingsAllowlist l allowlist?
   { shapeCheckCanonOk
     noOpaqueOk
     noGuessesOk
@@ -2322,7 +2710,8 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     bigCoreOk
     exportParamsOk
     emptyBindingsOk
-    p4RootOk }
+    p4RootOk
+    certifiedBindingsAllowlistOk }
 
 /-- Aiur/`FrontFir` view for `IxCC.Correct.groundCheck` (definitionally equal to
 `GroundCompose.firView`, without importing the heavy proof/model modules). -/
@@ -2430,29 +2819,26 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
       l.firWork.fun? root = some fd ∧
       root < l.firWork.size ∧
       l.fuelErase.plan.get? root = none
+  certifiedBindingsAllowlist : CertifiedBindingsAllowlistProp l none
 
-/-- **Soundness of the general (non-`--params-entry`) certified-build gate
-(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5` + `B-4`)**:
-passing `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
-formally proves canonical first-order shape progress (`shapeCheckCanon`, `NeverStuck`), absence of
-`opaqueByValue` / `.guess` / `.csimp` / `.array` / `.limb` entries, `FirChain`, `TypedWorld`,
-`KernelPrimWorld`, unfused `BigLoweredWorld`, `ptrEqCtorBounded`, `BigPtrEqClockBudgetRelative`,
-`guessesComplete`, and the decidable `BigNatClaim` headline hypotheses `bigCoreProgram`,
-`exportParamsOk`, empty bindings, `checkP4Root`, and `rootInfo`. -/
-theorem generalCertifiedChecks_implies_hyps
+private theorem generalCertifiedChecks_implies_hyps_aux
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
-    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true) :
-    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled := by
+    (allowlist? : Option CertifiedBindings23.CertifiedBindingAllowlist)
+    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled allowlist?).mandatoryOk = true) :
+    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled ∧
+      CertifiedBindingsAllowlistProp l allowlist? := by
   unfold GeneralCertifiedReport.mandatoryOk evaluateGeneralCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
     hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩,
-    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hBigCore⟩, hExpParams⟩, hEmptyB⟩, hP4Root⟩ := h
+    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hBigCore⟩, hExpParams⟩, hEmptyB⟩, hP4Root⟩, hAllowlist⟩ := h
   obtain ⟨hPtrWrap, hPtrActive⟩ := hPtrCtor
   have hChkWork : IxCC.Fir.Shape.Checked l.firWork l.lowered.cert :=
     BigNatWholeProof.bigCoreProgram_checked hBigCore
+  have hAllowProp : CertifiedBindingsAllowlistProp l allowlist? :=
+    checkTypedLinkedBindingsAllowlist_sound hAllowlist
   have hNoOpVal : IxCC.Src.Table.validateNoOpaque fr.levels.src = .ok () := by
     unfold IxCC.Src.Table.validateNoOpaque
     rw [List.isEmpty_iff.mp hNoOpaque]
@@ -2517,7 +2903,7 @@ theorem generalCertifiedChecks_implies_hyps
     have hKpB := hUnf.1.2
     rw [hne, Bool.false_or] at hKpB
     exact hKpB
-  refine
+  refine ⟨
     { shapeCheckCanon := hShapeCanon
       shapeCheck := Driver.shapeCheckCanon_implies_shapeCheck hShapeCanon
       shapeCanonSpec := Driver.shapeCheckCanon_spec hShapeCanon
@@ -2557,7 +2943,34 @@ theorem generalCertifiedChecks_implies_hyps
         simp only [Bool.not_true, Bool.false_or] at hEmptyB
         exact List.isEmpty_iff.mp hEmptyB
       p4Root := hP4Root
-      rootInfo := checkP4Root_sound hP4Root }
+      rootInfo := checkP4Root_sound hP4Root
+      certifiedBindingsAllowlist := certifiedBindingsAllowlistProp_weaken_none hAllowProp },
+    hAllowProp⟩
+
+/-- **Soundness of the general (non-`--params-entry`) certified-build gate
+(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5` + `B-4` + `S8-02`)**:
+passing `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
+formally proves canonical first-order shape progress (`shapeCheckCanon`, `NeverStuck`), absence of
+`opaqueByValue` / `.guess` / `.csimp` / `.array` / `.limb` entries, `FirChain`, `TypedWorld`,
+`KernelPrimWorld`, unfused `BigLoweredWorld`, `ptrEqCtorBounded`, `BigPtrEqClockBudgetRelative`,
+`guessesComplete`, `bigCoreProgram`, `exportParamsOk`, empty bindings, `checkP4Root`, `rootInfo`,
+and the 23-binding allowlist invariant. -/
+theorem generalCertifiedChecks_implies_hyps
+    (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
+    (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true) :
+    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled :=
+  (generalCertifiedChecks_implies_hyps_aux l fr arity fuelEraseMin inlineFuseEnabled none h).1
+
+/-- **Content-address-pinned `S8-02` soundness of `evaluateGeneralCertifiedChecks`**. -/
+theorem generalCertifiedChecks_withAllowlist_implies_hyps
+    (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
+    (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
+    (allowlist : CertifiedBindings23.CertifiedBindingAllowlist)
+    (h : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled (some allowlist)).mandatoryOk = true) :
+    GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled ∧
+      CertifiedBindingsAllowlistProp l (some allowlist) :=
+  generalCertifiedChecks_implies_hyps_aux l fr arity fuelEraseMin inlineFuseEnabled (some allowlist) h
 
 end GeneralCertifiedGate
 
@@ -2642,5 +3055,37 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_preserves_unbound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Driver.linkTypedWithEnv_certified_preserves_unbound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkTypedLinkedBindingsAllowlist_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkTypedLinkedBindingsAllowlist_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_withAllowlist_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms certifiedCutoverChecks_withAllowlist_implies_hyps
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertifiedChecks_withAllowlist_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertifiedChecks_withAllowlist_implies_hyps
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.admitsLogicalRows_discharges_groupedClockBound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsWeightedChipRows_sound' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.admitsWeightedChipRows_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsStarkLogDegrees_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.admitsStarkLogDegrees_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkPinJsonRowCap_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkPinJsonRowCap_sound
 
 end IxCC.AiurBackend.CertifiedBuild

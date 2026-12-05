@@ -23,4 +23,9 @@ import Aiur.Library.RBTreeMap.Correctness
 import Aiur.Library.IxVMRep
 import Aiur.MultiStarkSpec
 import Aiur.MultiStarkBridge
+import Aiur.Generic.ExactSemantics
+import Aiur.Generic.ExactCompleteness
+import Aiur.Inlining.ExactCompleteness
+import Aiur.Memory.WidthBridge
+import Aiur.Optimized.ExactCompleteness
 import Aiur.Audit

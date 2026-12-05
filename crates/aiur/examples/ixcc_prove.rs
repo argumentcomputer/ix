@@ -256,11 +256,83 @@ fn embedded(file: &[u8], program: &[u8]) -> bool {
   file.get(start..start + prefix.len()) == Some(prefix)
 }
 
+/// Goldilocks depth-acyclicity ceiling at `cfg.bits = 24`: `2^39` logical rows.
+const GOLDILOCKS_MAX_ROW_CAP: u64 = 1u64 << 39;
+
+/// Validate `S8-04` parametric `row_cap` metadata inside a `.ixa.pin.json` object.
+/// When `certified_build == true`, requires `certified_artifact == true`,
+/// `static_hfuel_ok == true`, and `1 <= row_cap <= 2^39`.
+fn check_pin_row_cap_metadata(
+  pin_path: &str,
+  pin: &serde_json::Value,
+) -> Result<Option<u64>, String> {
+  let certified_build = pin["certified_build"].as_bool().unwrap_or(false);
+  let row_cap = match pin.get("row_cap") {
+    None | Some(serde_json::Value::Null) => {
+      if certified_build {
+        return Err(format!(
+          "pin {pin_path}: certified_build=true requires pinned row_cap (1..={GOLDILOCKS_MAX_ROW_CAP})"
+        ));
+      }
+      None
+    },
+    Some(v) => {
+      let rc = v.as_u64().ok_or_else(|| {
+        format!("pin {pin_path}: row_cap must be a non-negative integer")
+      })?;
+      if rc == 0 || rc > GOLDILOCKS_MAX_ROW_CAP {
+        return Err(format!(
+          "pin {pin_path}: row_cap {rc} out of certified Goldilocks range 1..={GOLDILOCKS_MAX_ROW_CAP}"
+        ));
+      }
+      Some(rc)
+    },
+  };
+  if certified_build {
+    if pin["certified_artifact"].as_bool() != Some(true) {
+      return Err(format!(
+        "pin {pin_path}: certified_build=true requires certified_artifact=true"
+      ));
+    }
+    if pin["static_hfuel_ok"].as_bool() != Some(true) {
+      return Err(format!(
+        "pin {pin_path}: certified_build=true requires static_hfuel_ok=true"
+      ));
+    }
+  }
+  Ok(row_cap)
+}
+
+/// Enforce the pinned `S8-04` `row_cap` against both executed logical queries and
+/// total padded STARK rows.
+fn check_row_cap(
+  pinned_row_cap: Option<u64>,
+  logical_rows: usize,
+  padded_rows: usize,
+) -> Result<(), String> {
+  if let Some(cap) = pinned_row_cap {
+    let logical = u64::try_from(logical_rows).unwrap_or(u64::MAX);
+    if logical > cap {
+      return Err(format!(
+        "S8-04 row_cap refused: logical rows {logical} exceed pinned row_cap {cap}"
+      ));
+    }
+    let padded = u64::try_from(padded_rows).unwrap_or(u64::MAX);
+    if padded > cap {
+      return Err(format!(
+        "S8-04 row_cap refused: padded trace rows {padded} exceed pinned row_cap {cap}"
+      ));
+    }
+  }
+  Ok(())
+}
+
 /// Check the pin `ixcc-aiur` wrote beside a package (`PACKAGE.ixa.pin.json`)
 /// against the file's bytes, before anything is decoded for proving: the
-/// BLAKE3 of the whole file (`package_blake3`), and the BLAKE3 of the
-/// compiled program alone (`program_blake3`), recomputed from the decoded
-/// program, whose bytes must also be the file's own. Any mismatch refuses.
+/// BLAKE3 of the whole file (`package_blake3`), the BLAKE3 of the compiled
+/// program alone (`program_blake3`), recomputed from the decoded program whose
+/// bytes must also be the file's own, and (for `S8-04`) the pinned `row_cap` /
+/// `static_hfuel_ok` provenance. Any mismatch refuses.
 fn check_pin(
   pin_path: &str,
   file: &[u8],
@@ -310,14 +382,24 @@ fn check_pin(
     Err(error) => mismatches
       .push(format!("program_blake3: the file does not decode ({error})")),
   }
+  let row_cap = match check_pin_row_cap_metadata(pin_path, &pin) {
+    Ok(rc) => rc,
+    Err(err) => {
+      mismatches.push(err);
+      None
+    },
+  };
   if !mismatches.is_empty() {
     return Err(
       format!("pin {pin_path} refused: {}", mismatches.join("; ")).into(),
     );
   }
   Ok(json!({
-    "pin": pin_path, "package_blake3": package_pin.to_string(),
-    "program_blake3": program_pin.to_string(), "checked": true,
+    "pin": pin_path,
+    "package_blake3": package_pin.to_string(),
+    "program_blake3": program_pin.to_string(),
+    "row_cap": row_cap,
+    "checked": true,
   }))
 }
 
@@ -347,6 +429,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     Some(pin_path) => check_pin(pin_path, &raw_bytes, digest)?,
     None => serde_json::Value::Null,
   };
+  let pinned_row_cap = pin["row_cap"].as_u64();
   let (package, embedded_args, embedded_hints, kind) = if raw_bytes
     .starts_with(PACKAGE_MAGIC)
   {
@@ -478,6 +561,8 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
   let start = Instant::now();
   let record = hints.execute(entry, address.clone())?;
   let execution_seconds = start.elapsed().as_secs_f64();
+  let logical_rows = record.queries.len();
+  check_row_cap(pinned_row_cap, logical_rows, 0)?;
   let divmod64_calls = divmod64_counter.load(Ordering::Relaxed);
   let mut fn_counts = vec![0_usize; fn_meta.len()];
   for key in record.queries.keys() {
@@ -549,6 +634,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       })
       .collect();
     let rows: usize = batch_plan.population.iter().map(|p| p.padded_rows).sum();
+    check_row_cap(pinned_row_cap, logical_rows, rows)?;
     let rows_named = |prefix: &str| -> usize {
       statistics
         .iter()
@@ -636,6 +722,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
       })
       .collect();
     let rows: usize = witness.traces.iter().map(|t| t.height()).sum();
+    check_row_cap(pinned_row_cap, logical_rows, rows)?;
     // Rows of the fixed tables and of the memory argument, apart from the
     // program's own circuits.
     let rows_named = |prefix: &str| -> usize {
@@ -1400,5 +1487,69 @@ mod tests {
     assert_eq!(report["output"], json!([140]));
     assert_eq!(report["rejected_wrong_claims"], 2);
     assert!(report.get("shards").is_none());
+  }
+
+  #[test]
+  fn s8_04_pin_row_cap_metadata_and_enforcement() {
+    let valid_cert = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": true,
+      "row_cap": 1u64 << 30,
+    });
+    assert_eq!(
+      check_pin_row_cap_metadata("test.pin.json", &valid_cert).unwrap(),
+      Some(1u64 << 30)
+    );
+
+    // Missing row_cap on certified_build=true fails closed.
+    let missing_cap = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": true,
+    });
+    assert!(check_pin_row_cap_metadata("test.pin.json", &missing_cap).is_err());
+
+    // static_hfuel_ok=false on certified_build=true fails closed.
+    let bad_hfuel = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": false,
+      "row_cap": 1u64 << 30,
+    });
+    assert!(check_pin_row_cap_metadata("test.pin.json", &bad_hfuel).is_err());
+
+    // row_cap > 2^39 fails closed.
+    let over_cap = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": true,
+      "row_cap": (1u64 << 39) + 1,
+    });
+    assert!(check_pin_row_cap_metadata("test.pin.json", &over_cap).is_err());
+
+    // row_cap == 0 fails closed.
+    let zero_cap = json!({
+      "certified_build": true,
+      "certified_artifact": true,
+      "static_hfuel_ok": true,
+      "row_cap": 0,
+    });
+    assert!(check_pin_row_cap_metadata("test.pin.json", &zero_cap).is_err());
+
+    // Uncertified legacy pin without row_cap stays backwards-compatible.
+    let uncert = json!({
+      "certified_build": false,
+    });
+    assert_eq!(
+      check_pin_row_cap_metadata("test.pin.json", &uncert).unwrap(),
+      None
+    );
+
+    // Runtime row_cap enforcement.
+    assert!(check_row_cap(Some(1024), 512, 1024).is_ok());
+    assert!(check_row_cap(Some(1024), 1025, 1024).is_err());
+    assert!(check_row_cap(Some(1024), 512, 1025).is_err());
+    assert!(check_row_cap(None, 2048, 4096).is_ok());
   }
 }

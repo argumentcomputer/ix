@@ -65,7 +65,7 @@ theorem repDigestP_mono : HeapMono₂ RepDigestP :=
 theorem u32OfBytes_toNat {b0 b1 b2 b3 : Nat} (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256)
     (h3 : b3 < 256) :
     (u32OfBytes b0 b1 b2 b3).toNat = b0 + 256 * b1 + 65536 * b2 + 16777216 * b3 := by
-  simp only [u32OfBytes, UInt32.toNat_ofNat']
+  simp only [u32OfBytes, u32OfNatMod_eq, UInt32.toNat_ofNat']
   omega
 
 /-- A byte of a word, as the contract's `bv` lays it out. -/

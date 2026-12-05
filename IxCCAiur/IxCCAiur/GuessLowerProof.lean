@@ -934,6 +934,57 @@ theorem evalRhs_foldWord64Rhs {P : Program} {fsh : FunShapes} {ρ : Env} {y : Va
             hsemW, hsemN]
         · rfl
       · rfl
+    | natPow =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · rfl
+      · simp [foldWord64Rhs]
+      · cases a with
+        | lit la =>
+          cases la with
+          | nat na =>
+            cases b with
+            | lit lb =>
+              cases lb with
+              | nat nb =>
+                unfold foldWord64Rhs; dsimp only
+                split
+                · have hsem : IxCC.Lam.Prim.sem .natPow [na, nb] =
+                      some (IxCC.Src.PrimResult.nat (na ^ nb)) := rfl
+                  simp only [evalRhs, evalArgs, Arg.eval, primResult, Fir.natArgs,
+                    Option.map_some, hsem, IxCC.Sem.Result.ofOption]
+                · rfl
+              | str _ => rfl
+            | var _ | erased => rfl
+          | str _ => rfl
+        | var _ | erased => rfl
+      · simp [foldWord64Rhs]
+    | natShl =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · rfl
+      · simp [foldWord64Rhs]
+      · cases a with
+        | lit la =>
+          cases la with
+          | nat na =>
+            cases b with
+            | lit lb =>
+              cases lb with
+              | nat nb =>
+                unfold foldWord64Rhs; dsimp only
+                split
+                · have hsem : IxCC.Lam.Prim.sem .natShl [na, nb] =
+                      some (IxCC.Src.PrimResult.nat (Nat.shiftLeft na nb)) := by
+                    show some (IxCC.Src.PrimResult.nat (na * 2 ^ nb)) =
+                      some (IxCC.Src.PrimResult.nat (na <<< nb))
+                    rw [Nat.shiftLeft_eq]
+                  simp only [evalRhs, evalArgs, Arg.eval, primResult, Fir.natArgs,
+                    Option.map_some, hsem, IxCC.Sem.Result.ofOption]
+                · rfl
+              | str _ => rfl
+            | var _ | erased => rfl
+          | str _ => rfl
+        | var _ | erased => rfl
+      · simp [foldWord64Rhs]
     | _ => rfl
 
 private theorem foldWord64SubArgs?_spec {fsh : FunShapes} {ρ : Env} {c1 c2 a : Arg} {kLit : Nat}

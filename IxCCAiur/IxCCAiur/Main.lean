@@ -65,6 +65,11 @@ structure Options where
   autoGroupMaxMembers : Nat := 24
   autoGroupDense : Bool := false
   autoGroupColdRows : Nat := 64
+  autoGroupPolicy : Driver.AutoGroupPolicy := .conservative
+  autoGroupPolicyExplicit : Bool := false
+  profileRows : Option String := none
+  hotRowThreshold : Nat := 256
+  coldRowThreshold : Nat := 64
   groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
@@ -104,6 +109,8 @@ structure Options where
   certifiedWordPrimsOnly : Bool := false
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
+  certifiedBindingsAllowlist : Option String := none
+  rowCap : Option Nat := none
   autoVectorize : Bool := false
   vecSlotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
   vecMaxWidth : Nat := 30
@@ -131,13 +138,13 @@ def usage : String :=
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
 [--exec] [--typed] [--inline-fuse] [--no-inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
-[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
+[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--require-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--auto-vectorize] [--vec-slot-mode pinned|streamed-zeros|streamed] [--vec-max-width N] [--vec-max-lanes N] [--vec-max-total-width N] [--vec-max-slots N] [--vec-min-rows N] [--vec-ungroup-narrow] [--vec-profile FILE] [--vectorize-plan FILE] [--vec-out FILE] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
-[--recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
+[--recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
   | "pinned" => some .pinned
@@ -229,6 +236,31 @@ def finalizeOptions (o : Options) : Options :=
       certifiedBuild := false
       fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound }
 
+/-- `--aggr-pair-entry FORM-LEFT-RIGHT`: `flat` (shapes `2..5`) or `tree` (shapes `6..9`),
+each child `ixvm` or `aggr`. -/
+def parsePairEntry? (s : String) : Option AggrStreamABI.Entry :=
+  let kind? : String → Option Bool
+    | "ixvm" => some false
+    | "aggr" => some true
+    | _ => none
+  match s.splitOn "-" with
+  | [form, l, r] => do
+    let l ← kind? l
+    let r ← kind? r
+    match form with
+    | "flat" => some (.pairFlat l r)
+    | "tree" => some (.pairTree l r)
+    | _ => none
+  | _ => none
+
+#guard parsePairEntry? "flat-ixvm-ixvm" == some (.pairFlat false false)
+#guard parsePairEntry? "flat-ixvm-aggr" == some (.pairFlat false true)
+#guard parsePairEntry? "tree-aggr-ixvm" == some (.pairTree true false)
+#guard parsePairEntry? "tree-aggr-aggr" == some (.pairTree true true)
+#guard parsePairEntry? "tree-aggr" == none
+#guard parsePairEntry? "wide-ixvm-ixvm" == none
+#guard parsePairEntry? "flat-ixvm-range" == none
+
 def parse : List String → Options → Except String Options
   | [], o => .ok (finalizeOptions o)
   | "--preset" :: name :: rest, o => do parse rest (← applyPreset name o)
@@ -261,6 +293,12 @@ def parse : List String → Options → Except String Options
   | "--aggr-envelope-entry" :: rest, o => do
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
     parse rest { o with aggrEntry? := some .envelope, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
+  | "--aggr-pair-entry" :: kind :: rest, o => do
+    let entry ← match parsePairEntry? kind with
+      | some e => pure e
+      | none => throw "--aggr-pair-entry expects (flat|tree)-(ixvm|aggr)-(ixvm|aggr)"
+    if o.aggrEntry?.isSome then throw "choose one aggregation entry"
+    parse rest { o with aggrEntry? := some entry, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--recursive-entry" :: rest, o =>
     parse rest { o with recursiveEntry := true, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--params-stream-entry" :: rest, o =>
@@ -292,6 +330,23 @@ def parse : List String → Options → Except String Options
       if n < 2 then .error "--auto-group-max-members must be >= 2"
       else parse rest { o with autoGroup := true, autoGroupMaxMembers := n }
     | none => .error s!"invalid --auto-group-max-members '{nStr}' (expected natural number >= 2)"
+  | "--auto-group-policy" :: pol :: rest, o =>
+    match Driver.AutoGroupPolicy.ofString? pol with
+    | some p => parse rest { o with autoGroup := true, autoGroupPolicy := p, autoGroupPolicyExplicit := true }
+    | none => .error s!"invalid --auto-group-policy '{pol}' (expected conservative, balanced, or shrink)"
+  | "--profile-rows" :: path :: rest, o =>
+    let policy := if o.autoGroupPolicyExplicit then o.autoGroupPolicy else .balanced
+    parse rest { o with autoGroup := true, autoGroupPolicy := policy, profileRows := some path }
+  | "--hot-row-threshold" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--hot-row-threshold must be positive (>= 1)"
+      else parse rest { o with hotRowThreshold := n }
+    | none => .error s!"invalid --hot-row-threshold '{nStr}' (expected positive natural number)"
+  | "--cold-row-threshold" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with coldRowThreshold := n }
+    | none => .error s!"invalid --cold-row-threshold '{nStr}' (expected natural number)"
   | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
   | "--no-inline" :: rest, o => parse rest { o with noInline := true }
@@ -359,6 +414,12 @@ def parse : List String → Options → Except String Options
     | none => .error s!"invalid --max-degree '{nStr}' (expected natural number)"
   | "--drop-intrinsics" :: ps :: rest, o =>
     parse rest { o with dropIntrinsics := (ps.splitOn ",").filter (· != "") }
+  | "--certified-bindings-allowlist" :: path :: rest, o =>
+    parse rest { o with certifiedBindingsAllowlist := some path }
+  | "--row-cap" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with rowCap := some n }
+    | none => .error s!"invalid --row-cap '{nStr}' (expected natural number)"
   | "--auto-vectorize" :: rest, o =>
     parse rest { o with autoVectorize := true }
   | "--vec-slot-mode" :: modeStr :: rest, o =>
@@ -476,6 +537,10 @@ def certifiedPolicyError? (o : Options) : Option String :=
     some s!"ixcc-aiur: certified build requires --fuel-erase-min >= {FuelErase.minFuel55Bound} (2^55), got {o.fuelEraseMin} (pass --uncertified to opt out); no package written"
   else if o.maxDegree.isSome then
     some "ixcc-aiur: certified build forbids --max-degree (compileAndReplayParCertified path required; pass --uncertified for manual max-degree); no package written"
+  else if let some rc := o.rowCap then
+    if rc == 0 || rc > CertifiedBuild.goldilocksMaxRowCap then
+      some s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {rc}; no package written"
+    else none
   else none
 
 /-- Fail-closed certified-build policy check (`B-5`): rejects flags incompatible with the
@@ -497,10 +562,14 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (rootAddr? : Option Ixon.Address := none)
     (shapeOk? : Option Bool := none)
     (shapeCanonOk? : Option Bool := none)
+    (paramsStreamEntry : Bool := false)
     (recursiveEntry : Bool := false)
     (aggrEntry? : Option AggrStreamABI.Entry := none)
     (bigNatProofFragment : Bool := false)
-    (groundCheckOk? : Option Bool := none) : IO Unit := do
+    (groundCheckOk? : Option Bool := none)
+    (rowCap? : Option Nat := none) (bindSlope : Nat := 0) (bindSlack : Nat := 0)
+    (staticHfuelOk? : Option Bool := none)
+    (certifiedBindingsAllowlistCount? : Option Nat := none) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -512,9 +581,11 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJsonWithProvenance closureBytes equationsBytes? roots exportIdx entry args compiled
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
+    rowCap? bindSlope bindSlack staticHfuelOk? certifiedBindingsAllowlistCount?
   let pin := match groundCheckOk? with
     | some ok => pin.setObjVal! "ground_check_ok" ok
     | none => pin
+  let pin := if paramsStreamEntry then pin.setObjVal! "params_stream_entry" true else pin
   let pin := if recursiveEntry then pin.setObjVal! "recursive_entry" true else pin
   let pin := if bigNatProofFragment then pin.setObjVal! "bignat_proof_fragment" true else pin
   let pin := match aggrEntry? with
@@ -522,6 +593,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     | some .rangeLeaf => pin.setObjVal! "aggregation_range_shape" 10
     | some .wrapIxvm => pin.setObjVal! "aggregation_wrap_shape" 0
     | some .wrapAggregate => pin.setObjVal! "aggregation_wrap_shape" 1
+    | some e@(.pairFlat ..) | some e@(.pairTree ..) =>
+      pin.setObjVal! "aggregation_pair_shape" (e.shape?.getD 0)
     | none => pin
   let pinPath := s!"{path}.pin.json"
   IO.FS.writeFile pinPath (pin.pretty ++ "\n")
@@ -530,11 +603,17 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     | some true => "true"
     | some false => "false"
     | none => "null"
+  let showOptNat : Option Nat → String
+    | some n => toString n
+    | none => "null"
   IO.println s!"pin: {pinPath} [{certLabel}], program {compiled.programBytes.size} bytes, \
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
     const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
-    fuel_erase_min {fuelEraseMin}, shape_ok {showOptBool shapeOk?}, \
+    fuel_erase_min {fuelEraseMin}, row_cap {showOptNat rowCap?}, \
+    bind_slope {bindSlope}, bind_slack {bindSlack}, \
+    static_hfuel_ok {showOptBool staticHfuelOk?}, \
+    shape_ok {showOptBool shapeOk?}, \
     shape_canon_ok {showOptBool shapeCanonOk?}, ground_check_ok {showOptBool groundCheckOk?}, \
     vectorized {compiled.vectorizedCount != 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
@@ -677,6 +756,32 @@ def loadVectorizeProfile? (path? : Option String) : IO (List (String × Nat)) :=
     pure rows
   | none => pure []
 
+def loadAutoGroupProfile (o : Options) : IO Driver.AutoGroupProfile := do
+  match o.profileRows with
+  | some pPath =>
+    let text ← IO.FS.readFile pPath
+    let rows ← IO.ofExcept (Driver.parseProfileRowsJson text)
+    IO.println s!"profile-rows: loaded {rows.size} chip row counts from {pPath} \
+      (hot>={o.hotRowThreshold}, cold>={o.coldRowThreshold})"
+    pure { rows? := some rows, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
+  | none =>
+    pure { rows? := none, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
+
+#guard
+  match parse ["--profile-rows", "prof.json"] {} with
+  | .ok o => o.autoGroup && o.autoGroupPolicy == .balanced && o.profileRows == some "prof.json"
+  | .error _ => false
+
+#guard
+  match parse ["--auto-group-policy", "shrink", "--profile-rows", "prof.json",
+               "--hot-row-threshold", "512", "--cold-row-threshold", "32"] {} with
+  | .ok o => o.autoGroup && o.autoGroupPolicy == .shrink &&
+      o.hotRowThreshold == 512 && o.coldRowThreshold == 32
+  | .error _ => false
+
+#guard (parse ["--hot-row-threshold", "0"] {}).isOk == false
+#guard (parse ["--cold-row-threshold", "abc"] {}).isOk == false
+
 def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
     (groundCheckOk? : Option Bool := none) : IO UInt32 := do
@@ -797,11 +902,12 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       IO.eprintln "ixcc-aiur: --auto-vectorize / --vectorize-plan is only supported for --field goldilocks"
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
+    let autoGroupProfile ← loadAutoGroupProfile o
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ← IO.ofExcept (Driver.compileTypedForField o.field lowered 0 sched resolvedGroups
       kind (o.args.getD []) o.degreeBudget o.logBlowup comp aliasSpec?
-      o.autoGroup o.autoGroupMaxMembers groupPlan?)
+      o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy autoGroupProfile)
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
@@ -822,7 +928,8 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
 
 def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
-    (groundCheckOk? : Option Bool := none) : IO UInt32 := do
+    (groundCheckOk? : Option Bool := none)
+    (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist := []) : IO UInt32 := do
   if o.paramsStreamEntry then
     IO.eprintln "ixcc-aiur: --params-stream-entry is retired in favor of the certified --params-entry ABI; pass --params-entry instead; no package written"
     return 1
@@ -926,7 +1033,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let expectedRoot := match o.root with
         | some r => if r.contains '=' then (r.splitOn "=").head! else r
         | none => CertifiedBuild.expectedCertifiedRootName
-      some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front) expectedRoot)
+      some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front)
+        (if o.certifiedBuild then some certifiedAllowlist else none) expectedRoot)
     else none
   if let some cut := certRep? then
     let cr := cut.base
@@ -949,7 +1057,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       blake3World={cut.blake3WorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
       h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
-      ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}"
+      ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}, \
+      certifiedBindingsAllowlist={cut.certifiedBindingsAllowlistOk}"
     IO.println s!"linker-trace: certifiedLink={cr.certifiedLinkMode}, \
       byteListElim={cr.byteListElimFired}, opaqueContainerElim={cr.opaqueContainerElimFired}, \
       linkedBindings={cr.totalLinkedBindings} (canInline={cr.inlinedBindingsCount}), \
@@ -995,7 +1104,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       | .ok r => pure r
       | .error code => return code
   if o.certifiedBuild && !o.paramsEntry then
-    let genRep := CertifiedBuild.evaluateGeneralCertifiedChecks linked front arity o.fuelEraseMin o.inlineFuse
+    let genRep := CertifiedBuild.evaluateGeneralCertifiedChecks linked front arity
+      o.fuelEraseMin o.inlineFuse (some certifiedAllowlist)
     IO.println s!"general-certified-checks: mandatoryOk={genRep.mandatoryOk}, \
       shapeCheckCanon={genRep.shapeCheckCanonOk}, noOpaque={genRep.noOpaqueOk}, \
       noGuesses={genRep.noGuessesOk}, noCsimp={genRep.noCsimpOk}, \
@@ -1007,7 +1117,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       rootExport={genRep.rootExportOk}, ptrEqCtorBounded={genRep.ptrEqCtorBoundedOk}, \
       guessesComplete={genRep.guessesCompleteOk}, bigCore={genRep.bigCoreOk}, \
       exportParams={genRep.exportParamsOk}, emptyBindings={genRep.emptyBindingsOk}, \
-      p4Root={genRep.p4RootOk}"
+      p4Root={genRep.p4RootOk}, certifiedBindingsAllowlist={genRep.certifiedBindingsAllowlistOk}"
     if !genRep.bigCoreOk then
       IO.println s!"bigCore-diag: {CertifiedBuild.diagnoseBigCoreProgram linked.firWork linked.lowered.cert linked.bigNatPlan}"
     unless genRep.mandatoryOk do
@@ -1068,25 +1178,31 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       profileRows := vecProfileRows
       explicit := vecExplicit
     }
+    let autoGroupProfile ← loadAutoGroupProfile o
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ←
       if o.certifiedCompile || o.certifiedBuild then
         Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
           o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
-          o.autoGroupDense o.autoGroupColdRows
+          o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile
       else
         Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
           o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? vecOpts
-          o.autoGroupDense o.autoGroupColdRows
+          o.autoGroupDense o.autoGroupColdRows o.autoGroupPolicy autoGroupProfile
     let elapsed := (← IO.monoMsNow) - start
     if o.certifiedBuild && !compiled.certifiedArtifact then
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
       return 1
+    let bindSlope := if o.linkBlake3 then 63 else 0
+    let bindSlack := if o.linkBlake3 then 256 else 0
+    let paramRowCap := o.rowCap.getD (if o.linkBlake3 then 2 ^ 30 else CertifiedBuild.goldilocksMaxRowCap)
+    if o.certifiedBuild && (paramRowCap == 0 || paramRowCap > CertifiedBuild.goldilocksMaxRowCap) then
+      IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {paramRowCap}; no package written"
+      return 1
+    let mut rowCapPin? : Option Nat := none
+    let mut staticHfuelPin? : Option Bool := none
     if compiled.certifiedArtifact then
-      let bindSlope := if o.linkBlake3 then 63 else 0
-      let bindSlack := if o.linkBlake3 then 256 else 0
-      let paramRowCap := if o.linkBlake3 then 2 ^ 30 else 2 ^ 39
       let maxRows :=
         if o.inlineFuse then
           CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
@@ -1106,6 +1222,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
         o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
         bindSlope bindSlack 0 0 0 0
+      rowCapPin? := some paramRowCap
+      staticHfuelPin? := some staticParam
       IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
         inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
         fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
@@ -1127,7 +1245,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     writePackageAndPin path closureBytes equationsBytes? front.userNames 0 linked.entry
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
-      o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
+      o.paramsStreamEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
+      rowCapPin? bindSlope bindSlack staticHfuelPin?
+      (if o.certifiedBuild then some certifiedAllowlist.length else none)
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes
@@ -1161,11 +1281,27 @@ def run (o : Options) : IO UInt32 := do
     | some schedPath =>
       let text ← IO.FS.readFile schedPath
       let s ← IO.ofExcept (ScheduleJson.fromJsonString text)
+      if o.certifiedBuild && !CertifiedBindings23.checkCertifiedExternalSchedule s then
+        let diags := CertifiedBindings23.diagnoseCertifiedExternalSchedule s
+        IO.eprintln s!"ixcc-aiur: --certified-build rejects arbitrary --schedule '{schedPath}' \
+          (only pure grouping/budget schedules with empty byAddress/byFun and default aiurConfig are permitted; \
+          violations: {", ".intercalate diags}); no package written"
+        return 1
       pure (some s, false)
     | none =>
       match embedded? with
       | some (embSched, _) => pure (some embSched, true)
       | none => pure (none, false)
+  let certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist ←
+    match o.certifiedBindingsAllowlist with
+    | some alPath =>
+      let text ← IO.FS.readFile alPath
+      match CertifiedBindings23.parseCertifiedBindingsAllowlistString text with
+      | .ok al => pure al
+      | .error e =>
+        IO.eprintln s!"ixcc-aiur: {e}; no package written"
+        return 1
+    | none => pure []
   let rawFrontOpts : Driver.FrontOptions := {
     maxIxeBytes := o.maxIxeBytes
     maxBackWork := o.maxBackWork
@@ -1197,6 +1333,12 @@ def run (o : Options) : IO UInt32 := do
         inlineAddrs := Driver.inlineAddresses sched
       }
       (sched, dropped, o.dropIntrinsics, noInl, fOpts, Driver.admissionLimitsFor o.maxIxeBytes)
+  if o.certifiedBuild && !CertifiedBindings23.checkScheduleBindingsAllowlist baseSched certifiedAllowlist then
+    let offenders := CertifiedBindings23.unauthenticatedScheduleBindings baseSched certifiedAllowlist
+    IO.eprintln s!"ixcc-aiur: --certified-build rejected unauthenticated §7/schedule intrinsic binding(s) \
+      (pass --certified-bindings-allowlist FILE.json pinning the 23 certified bindings, or --no-embedded-meta): \
+      {", ".intercalate offenders}; no package written"
+    return 1
   unless effectiveDropIntrinsics.isEmpty do
     if !droppedIntrinsics.isEmpty || !o.dropIntrinsics.isEmpty then
       IO.println s!"drop-intrinsics: removed {droppedIntrinsics.length} binding(s) with prefix \
@@ -1278,7 +1420,7 @@ def run (o : Options) : IO UInt32 := do
       pure none
   if o.typed || o.certifiedBuild || o.enableGuesses || o.partialEval || o.fieldLower ||
      o.field != .goldilocks || o.compression.hasNonDefault then
-    return ← runTyped o front baseSched bytes equationsBytes? groundCheckOk?
+    return ← runTyped o front baseSched bytes equationsBytes? groundCheckOk? certifiedAllowlist
   let start ← IO.monoMsNow
   let linked ← IO.ofExcept (Driver.link fir 0)
   IO.println s!"lowered: {linked.lowered.functions.length} functions, entry {linked.entry} \

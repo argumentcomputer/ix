@@ -17,14 +17,14 @@ private theorem wrapBranch (ad od : Digest32Words) (w : AggrStepWitness)
   · simp only [verifyAggregateStep, verifyAggregateStepWithFloor, hs, show (1 == 0) = false from rfl,
       Bool.false_eq_true, beq_self_eq_true, ↓reduceIte]
 
-private theorem guardAccepts (tag fit : Bool) (result : Nat) :
-    (if tag && fit then result else 0) = 1 ↔ tag = true ∧ fit = true ∧ result = 1 := by
-  cases tag <;> cases fit <;> simp
+private theorem guardAccepts (tag : Bool) (result : Nat) :
+    (if tag then result else 0) = 1 ↔ tag = true ∧ result = 1 := by
+  cases tag <;> simp
 
 theorem verifyWrap_accepts (kind : Nat) (hkind : kind = 0 ∨ kind = 1)
     (ad od : Digest32Words) (allowed hint key claims proof : ByteList) :
     verifyWrap kind ad od allowed hint key claims proof = 1 ↔
-      hint = .cons kind .nil ∧ streamsFit allowed key claims proof = true ∧
+      hint = .cons kind .nil ∧
         verifyAggregateStep ad od (childWitness kind allowed key claims proof) = 1 := by
   have enabled : (kind == 0 || kind == 1) = true := by
     rcases hkind with rfl | rfl <;> rfl
@@ -33,14 +33,14 @@ theorem verifyWrap_accepts (kind : Nat) (hkind : kind = 0 ∨ kind = 1)
   let w := childWitness kind allowed key claims proof
   have hstep := wrapBranch ad od w kind hkind (by rfl)
   let pa := parseAllowedBlob ad allowed
-  have guard := guardAccepts (hintIs kind hint) (streamsFit allowed key claims proof)
+  have guard := guardAccepts (hintIs kind hint)
     (if pa.ok == 0 then 0 else verifyShapeWrap 1 kind pa.val ad od w)
   constructor
   · intro h
-    obtain ⟨ht, hf, hr⟩ := guard.mp h
-    exact ⟨(hintIs_iff kind hint).mp ht, hf, hstep.trans hr⟩
-  · rintro ⟨ht, hf, hr⟩
-    exact guard.mpr ⟨(hintIs_iff kind hint).mpr ht, hf, hstep.symm.trans hr⟩
+    obtain ⟨ht, hr⟩ := guard.mp h
+    exact ⟨(hintIs_iff kind hint).mp ht, hstep.trans hr⟩
+  · rintro ⟨ht, hr⟩
+    exact guard.mpr ⟨(hintIs_iff kind hint).mpr ht, hstep.symm.trans hr⟩
 
 theorem supported_of_accepted {kind : Nat} {ad od : Digest32Words}
     {allowed hint key claims proof : ByteList} (h : verifyWrap kind ad od allowed hint key claims proof = 1) :
@@ -50,20 +50,22 @@ theorem supported_of_accepted {kind : Nat} {ad od : Digest32Words}
   have disabled : (kind == 0 || kind == 1) = false := by simp [h0, h1]
   simp only [verifyWrap, disabled, Bool.false_and, Bool.false_eq_true, ↓reduceIte, Nat.zero_ne_one] at h
 
-/-- Each specialized wrap verifies a genuine child at the original security floor
-and passes both the structured aggregation entry and its semantic postcondition. -/
+/-- Each specialized wrap with 40-bit bounded child streams verifies a genuine child at the
+original security floor and passes both the structured aggregation entry and its semantic
+postcondition. -/
 theorem verifyWrap_sound {kind : Nat} {ad od : Digest32Words}
-    {allowed hint key claims proof : ByteList} (h : verifyWrap kind ad od allowed hint key claims proof = 1) :
+    {allowed hint key claims proof : ByteList}
+    (h : verifyWrap kind ad od allowed hint key claims proof = 1)
+    (hstreams : VerifierEntries.streamsFit key claims proof = true) :
     let w := childWitness kind allowed key claims proof
     hint = .cons kind .nil ∧ VerifierEntries.verifyAggregation ad od w = 1 ∧
       AggregateSpec.AggregateStepAccepted ad od w := by
   dsimp only
-  obtain ⟨ht, hf, hs⟩ := (verifyWrap_accepts kind (supported_of_accepted h) ad od allowed hint key claims proof).mp h
-  simp only [streamsFit, Bool.and_eq_true] at hf
+  obtain ⟨ht, hs⟩ := (verifyWrap_accepts kind (supported_of_accepted h) ad od allowed hint key claims proof).mp h
   refine ⟨ht, (VerifierEntries.verifyAggregation_accepts _ _ _).mpr ⟨?_, hs⟩,
     AggregateSpec.verifyAggregateStep_sound hs⟩
   change ((VerifierEntries.streamsFit key claims proof && true) && true) = true
-  rw [hf.2]
+  rw [hstreams]
   rfl
 
 section CompiledIngress
@@ -342,7 +344,8 @@ private theorem plainCheckedDigest (d : RecursiveEntry.Layout) (name : String) :
 
 private theorem evalReadSlotLet {s : Generic.Source F} {depth : Nat} {env : Environment F Nat}
     {var : String} {ch key : Nat} {body : Generic.Expr F} {h h' : Heap F} {res : SourceValue F}
-    (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (field : FieldCompatible F) (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (word : World.checkFunction s ParamsEntry.checkU32Fn = true)
     (slot : World.checkFunction s AggrStreamABI.readSlot = true)
     (ev : EvalExprN s.world depth [] env
       (.letValue (.bind var)
@@ -351,15 +354,15 @@ private theorem evalReadSlotLet {s : Generic.Source F} {depth : Nat} {env : Envi
         body) h res h') :
     ∃ (bs : List UInt8) (v : SourceValue F) (mid : Heap F),
       EvalFn s.world (qualified AggrStreamABI.readSlot.name) [.field (ch : F), .field (key : F)] h v mid ∧
-      Heap.Extends h mid ∧ ByteStreamRel mid bs v ∧
+      Heap.Extends h mid ∧ ByteStreamRel mid bs v ∧ bs.length < 2 ^ 32 ∧
       EvalExprN s.world depth [] ((var, v) :: env) body mid res h' := by
   obtain ⟨v, mid, read, inner⟩ := evalExprN_let_bind_inv ev
   obtain ⟨_, _, _, _, _, _, rCh, rKey, callRead⟩ := evalExprN_call2_inv read
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv rCh
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv rKey
-  obtain ⟨ext, bs, bytes, _⟩ :=
-    AggrRangeABI.readSlot_sound io.bytes stark slot _ _ callRead.toEvalFn
-  exact ⟨bs, v, mid, callRead.toEvalFn, ext, bytes, inner⟩
+  obtain ⟨ext, bs, bytes, _, hlen⟩ :=
+    AggrRangeABI.readSlot_sound field io stark word slot _ _ callRead.toEvalFn
+  exact ⟨bs, v, mid, callRead.toEvalFn, ext, bytes, hlen, inner⟩
 
 /-- The `AggrStreamABI.Entry` selector for the two compiled child-wrap entries:
 `0` (`wrapIxvm`) and `1` (`wrapAggregate`). -/
@@ -369,7 +372,8 @@ def wrapEntry : Nat → Entry
 
 private theorem read_wrap_and_assert {s : Generic.Source F} {i : Nat}
     (kind : Nat) (hkind : kind = 0 ∨ kind = 1)
-    (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (field : FieldCompatible F) (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (word : World.checkFunction s ParamsEntry.checkU32Fn = true)
     (slot : World.checkFunction s AggrStreamABI.readSlot = true)
     (checked : World.checkFunction s (AggrStreamABI.wrapper (wrapEntry kind) i) = true)
     {ds dc : SourceValue F} {h h' : Heap F}
@@ -377,6 +381,8 @@ private theorem read_wrap_and_assert {s : Generic.Source F} {i : Nat}
     ∃ (bsA bsS bsK bsC bsP : List UInt8)
       (vA vS vK vC vP : SourceValue F)
       (h1 h2 h3 h4 h5 : Heap F),
+      bsA.length < 2 ^ 32 ∧ bsS.length < 2 ^ 32 ∧ bsK.length < 2 ^ 32 ∧
+      bsC.length < 2 ^ 32 ∧ bsP.length < 2 ^ 32 ∧
       EvalFn s.world (qualified AggrStreamABI.readSlot.name) [.field 3, .field 0] h vA h1 ∧
       EvalFn s.world (qualified AggrStreamABI.readSlot.name) [.field 6, .field 0] h1 vS h2 ∧
       EvalFn s.world (qualified AggrStreamABI.readSlot.name) [.field 1, .field (kind : F)] h2 vK h3 ∧
@@ -425,11 +431,11 @@ private theorem read_wrap_and_assert {s : Generic.Source F} {i : Nat}
   simp only [qualifyExprF, Lower.qualifyExpr, Lower.qualifyPat, Lower.letE, Lower.seqE, Lower.callE,
     Lower.vE, Lower.litE, Generic.Expr.map, Generic.Pattern.map, List.map, Option.map_some,
     readName, bridgeName] at hbody
-  obtain ⟨bsA, vA, h1, rA, ext1, bA, hbody⟩ := evalReadSlotLet io stark slot hbody
-  obtain ⟨bsS, vS, h2, rS, ext2, bS, hbody⟩ := evalReadSlotLet io stark slot hbody
-  obtain ⟨bsK, vK, h3, rK, ext3, bK, hbody⟩ := evalReadSlotLet io stark slot hbody
-  obtain ⟨bsC, vC, h4, rC, ext4, bC, hbody⟩ := evalReadSlotLet io stark slot hbody
-  obtain ⟨bsP, vP, h5, rP, ext5, bP, hbody⟩ := evalReadSlotLet io stark slot hbody
+  obtain ⟨bsA, vA, h1, rA, ext1, bA, hA32, hbody⟩ := evalReadSlotLet field io stark word slot hbody
+  obtain ⟨bsS, vS, h2, rS, ext2, bS, hS32, hbody⟩ := evalReadSlotLet field io stark word slot hbody
+  obtain ⟨bsK, vK, h3, rK, ext3, bK, hK32, hbody⟩ := evalReadSlotLet field io stark word slot hbody
+  obtain ⟨bsC, vC, h4, rC, ext4, bC, hC32, hbody⟩ := evalReadSlotLet field io stark word slot hbody
+  obtain ⟨bsP, vP, h5, rP, ext5, bP, hP32, hbody⟩ := evalReadSlotLet field io stark word slot hbody
   obtain ⟨accepted, finish, run, tail⟩ := evalExprN_let_bind_inv hbody
   obtain ⟨_, _, _, _, args, call⟩ := evalExprN_call_inv run
   cases args with | cons e0 args =>
@@ -462,6 +468,7 @@ private theorem read_wrap_and_assert {s : Generic.Source F} {i : Nat}
   have ext25 := (ext3.trans ext4).trans ext5
   have ext35 := ext4.trans ext5
   exact ⟨bsA, bsS, bsK, bsC, bsP, vA, vS, vK, vC, vP, h1, h2, h3, h4, _,
+    hA32, hS32, hK32, hC32, hP32,
     by simpa using rA, by simpa using rS, by simpa using rK, by simpa using rC,
     by simpa using rP, ext1.trans ext15,
     bA.mono ext15, bS.mono ext25, bK.mono ext35, bC.mono ext5, bP,
@@ -613,6 +620,8 @@ def WrapAcceptedCall (kind : Nat) (world : World F) (d : AggrStreamABI.Layout) (
     (vA vS vK vC vP : SourceValue F)
     (sd cd aVal shVal kVal cVal pVal : SourceValue F)
     (h1 h2 h3 h4 h5 mid : Heap F),
+    bsA.length < 2 ^ 32 ∧ bsS.length < 2 ^ 32 ∧ bsK.length < 2 ^ 32 ∧
+    bsC.length < 2 ^ 32 ∧ bsP.length < 2 ^ 32 ∧
     EvalFn world (qualified AggrStreamABI.readSlot.name) [.field 3, .field 0] h vA h1 ∧
     EvalFn world (qualified AggrStreamABI.readSlot.name) [.field 6, .field 0] h1 vS h2 ∧
     EvalFn world (qualified AggrStreamABI.readSlot.name) [.field 1, .field (kind : F)] h2 vK h3 ∧
@@ -650,10 +659,10 @@ theorem wrap_entry_calls_selected {kind : Nat} {program : Generic.Program Nat} {
     apply all
     simp [AggrStreamABI.functions, ht]
   obtain ⟨bsA, bsS, bsK, bsC, bsP, vA, vS, vK, vC, vP,
-      h1, h2, h3, h4, h5, rA, rS, rK, rC, rP, extR,
+      h1, h2, h3, h4, h5, hA32, hS32, hK32, hC32, hP32, rA, rS, rK, rC, rP, extR,
       bA, bS, bK, bC, bP, call⟩ :=
-    read_wrap_and_assert kind checks.kind_ok io checks.reader
-      (containCore _ (by simp)) (containCore _ (by simp)) ev
+    read_wrap_and_assert kind checks.kind_ok field io checks.reader
+      (containCore _ (by simp)) (containCore _ (by simp)) (containCore _ (by simp)) ev
   obtain ⟨sd, cd, aVal, shVal, kVal, cVal, pVal, mid, extB,
       hsd, hcd, ha, hs, hk, hc, hp, selected⟩ :=
     wrap_bridge_sound kind checks.kind_ok d root checks.digestName checks.listName field ops io
@@ -662,6 +671,7 @@ theorem wrap_entry_calls_selected {kind : Nat} {program : Generic.Program Nat} {
   exact ⟨AggrStreamABI.layoutFor_eight checks.layout,
     bsA, bsS, bsK, bsC, bsP, vA, vS, vK, vC, vP,
     sd, cd, aVal, shVal, kVal, cVal, pVal, h1, h2, h3, h4, h5, mid,
+    hA32, hS32, hK32, hC32, hP32,
     rA, rS, rK, rC, rP, extR, extB, bA, bS, bK, bC, bP,
     hsd, hcd, ha, hs, hk, hc, hp, selected⟩
 
@@ -756,10 +766,21 @@ theorem wrap_compiled_sound {kind : Nat} {program : Generic.Program Nat}
     wrapped aliasChecked publicName target pass ev
   obtain ⟨_, bsA, bsS, bsK, bsC, bsP, _, _, _, _, _,
       sd, cd, aVal, shVal, kVal, cVal, pVal, _, _, _, _, _, mid,
+      _, _, hK32, hC32, hP32,
       _, _, _, _, _, _, _, _, _, _, _, _,
       hsd, hcd, ha, hs, hk, hc, hp, hroot⟩ := hcall
   have hv := hComp hsd hcd ha hs hk hc hp hroot
-  exact ⟨bsA, bsS, bsK, bsC, bsP, verifyWrap_sound hv⟩
+  have mkFit (bs : List UInt8) (h : bs.length < 2 ^ 32) :
+      VerifierEntries.streamFits (WireBridge.ofBytes bs) VerifierEntries.streamLimit = true := by
+    apply VerifierEntries.streamFits_of_len_lt
+    · simp [WireBridge.byteListLen_ofBytes]; omega
+    · clear h; induction bs with
+      | nil => trivial
+      | cons b rest ih => exact ⟨b.toNat_lt, ih⟩
+  have hstreams : VerifierEntries.streamsFit (WireBridge.ofBytes bsK) (WireBridge.ofBytes bsC)
+      (WireBridge.ofBytes bsP) = true := by
+    simp [VerifierEntries.streamsFit, mkFit bsK hK32, mkFit bsC hC32, mkFit bsP hP32]
+  exact ⟨bsA, bsS, bsK, bsC, bsP, verifyWrap_sound hv hstreams⟩
 
 end CompiledIngress
 

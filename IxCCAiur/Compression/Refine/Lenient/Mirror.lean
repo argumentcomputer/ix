@@ -419,7 +419,8 @@ theorem pcsBetasF_64 : pcsBetasF 64 = pcsBetas := by
 
 theorem pcsFriVerifyF_64 : pcsFriVerifyF 64 = pcsFriVerify := by
   funext
-  simp only [pcsFriVerifyF, pcsFriTail, pcsFriVerify, sampleExtNF_64, pcsBetasF_64]
+  simp only [pcsFriVerifyF, pcsFriTail, pcsFriVerify, pow2NatSmall_eq_pow2NatExact, sampleExtNF_64,
+    pcsBetasF_64]
   rfl
 
 theorem batchChallengesF_64 : batchChallengesF 64 = batchChallenges := by

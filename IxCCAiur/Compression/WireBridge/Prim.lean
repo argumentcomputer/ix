@@ -157,7 +157,8 @@ theorem readU8_ofBytes (bs : List UInt8) :
       match u8 bs with
       | some (n, r) => { ok := 1, val := n, rest := ofBytes r }
       | none => { ok := 0, val := 0, rest := .nil } := by
-  unfold readU8 u8 uLE
+  rw [readU8_eq_readLeNatAux]
+  unfold u8 uLE
   rw [readLeNatAux_ofBytes]
   cases uLEAux 1 bs with
   | none => rfl
@@ -168,7 +169,8 @@ theorem readU16LE_ofBytes (bs : List UInt8) :
       match u16 bs with
       | some (n, r) => { ok := 1, val := n, rest := ofBytes r }
       | none => { ok := 0, val := 0, rest := .nil } := by
-  unfold readU16LE u16 uLE
+  rw [readU16LE_eq_readLeNatAux]
+  unfold u16 uLE
   rw [readLeNatAux_ofBytes]
   cases uLEAux 2 bs with
   | none => rfl
@@ -179,7 +181,8 @@ theorem readU32LE_ofBytes (bs : List UInt8) :
       match u32 bs with
       | some (n, r) => { ok := 1, val := n, rest := ofBytes r }
       | none => { ok := 0, val := 0, rest := .nil } := by
-  unfold readU32LE u32 uLE
+  rw [readU32LE_eq_readLeNatAux]
+  unfold u32 uLE
   rw [readLeNatAux_ofBytes]
   cases uLEAux 4 bs with
   | none => rfl
@@ -195,22 +198,29 @@ theorem readU64LE_ofBytes (bs : List UInt8) :
     | none => (readU64LE (ofBytes bs)).ok = 0 := by
   unfold u64 uLE
   rw [show (8 : Nat) = 4 + 4 from rfl, uLEAux_add]
-  unfold readU64LE
-  simp only [readLeNatAux_ofBytes]
+  have hok := readU64LE_ok_eq_readLeNatAux (ofBytes bs)
+  simp only [readLeNatAux_ofBytes] at hok
   cases h1 : uLEAux 4 bs with
-  | none => simp [readLeNatAux]
+  | none =>
+    simp [h1, readLeNatAux] at hok
+    exact hok
   | some p =>
     obtain ⟨lo, r1⟩ := p
-    simp only [readLeNatAux_ofBytes]
+    simp only [h1, readLeNatAux_ofBytes] at hok
     cases h2 : uLEAux 4 r1 with
-    | none => simp
+    | none =>
+      simp [h2] at hok ⊢
+      exact hok
     | some q =>
       obtain ⟨hi, r⟩ := q
+      simp only [h2, Nat.mul_one] at hok
       have hlo : lo < 2 ^ 32 := uLEAux_lt 4 bs lo r1 h1
       have hhi : hi < 2 ^ 32 := uLEAux_lt 4 r1 hi r h2
       have hm : (lo + 256 ^ 4 * hi) % 2 ^ 32 = lo := by omega
       have hd : (lo + 256 ^ 4 * hi) / 2 ^ 32 = hi := by omega
-      simp only [Nat.zero_add, Nat.one_mul, Nat.mul_one, true_and, hm, hd]
+      rw [readU64LE_eq_of_ok hok]
+      simp only [readLeNatAux_ofBytes, h1, h2, Nat.zero_add, Nat.one_mul, Nat.mul_one,
+        true_and, hm, hd]
       refine ⟨?_, rfl⟩
       have := u64Val_u64BytesOfPair hlo hhi
       simp only [u64BytesOfPair] at this
@@ -409,16 +419,25 @@ theorem readU64LE_pair (s : List UInt8) :
           (readU64LE (ofBytes s)).rest = ofBytes r
       | none => (readU64LE (ofBytes s)).ok = 0
     | none => (readU64LE (ofBytes s)).ok = 0 := by
-  unfold readU64LE u32 uLE
-  simp only [readLeNatAux_ofBytes]
-  cases uLEAux 4 s with
-  | none => simp [readLeNatAux]
+  unfold u32 uLE
+  have hok := readU64LE_ok_eq_readLeNatAux (ofBytes s)
+  simp only [readLeNatAux_ofBytes] at hok
+  cases h1 : uLEAux 4 s with
+  | none =>
+    simp [h1, readLeNatAux] at hok
+    exact hok
   | some p =>
     obtain ⟨lo, r1⟩ := p
-    simp only [readLeNatAux_ofBytes]
-    cases uLEAux 4 r1 with
-    | none => simp
-    | some q => obtain ⟨hi, r⟩ := q; simp [u64BytesOfPair]
+    simp only [h1, readLeNatAux_ofBytes] at hok
+    cases h2 : uLEAux 4 r1 with
+    | none =>
+      simp [h2] at hok ⊢
+      exact hok
+    | some q =>
+      obtain ⟨hi, r⟩ := q
+      simp only [h2, Nat.mul_one] at hok
+      rw [readU64LE_eq_of_ok hok]
+      simp [readLeNatAux_ofBytes, h1, h2, u64BytesOfPair]
 
 theorem u32_toNat {bs r : List UInt8} {n : Nat} (h : u32 bs = some (n, r)) :
     (UInt32.ofNat n).toNat = n :=
@@ -531,12 +550,11 @@ theorem readDigest_ofBytes (bs : List UInt8) :
     digestBytesOf, u32_toNat h0, u32_toNat h1, u32_toNat h2, u32_toNat h3, u32_toNat h4,
     u32_toNat h5, u32_toNat h6, u32_toNat h7, and_self]
 
-/-- The length reader of `StarkWire` is `u64`, accepting only lengths below `2 ^ 32` that are at
-most the number of remaining bytes. -/
+/-- The length reader of `StarkWire` is `u64`, accepting only lengths below `2 ^ 32`. -/
 theorem readCount_ofBytes (bs : List UInt8) :
     match u64 bs with
     | some (n, r) =>
-      if n < 2 ^ 32 ∧ n ≤ r.length then
+      if n < 2 ^ 32 then
         (readCount (ofBytes bs)).ok = 1 ∧ (readCount (ofBytes bs)).val = n ∧
           (readCount (ofBytes bs)).rest = ofBytes r
       else (readCount (ofBytes bs)).ok = 0
@@ -550,21 +568,16 @@ theorem readCount_ofBytes (bs : List UInt8) :
     rw [h] at hu
     obtain ⟨hok, _, hrest, hval⟩ := hu
     have hn64 := uLEAux_lt 8 bs n r h
-    simp only [hok, Nat.one_ne_zero, beq_iff_eq, ↓reduceIte, hval, hrest, byteListLen_ofBytes]
+    simp only [hok, Nat.one_ne_zero, beq_iff_eq, ↓reduceIte, hval, hrest]
     simp only [u64BytesOfPair, u64BytesOfU32]
     by_cases hsm : n < 2 ^ 32
     · have hd : n / 2 ^ 32 = 0 := Nat.div_eq_of_lt hsm
       have hm : n % 2 ^ 32 = n := Nat.mod_eq_of_lt hsm
-      simp only [hd, hm, Nat.zero_mod, Nat.zero_div, Nat.add_zero, ↓reduceIte, hsm, true_and]
-      have hrec : n % 256 + 256 * (n / 256 % 256) + 65536 * (n / 256 / 256 % 256) +
-          16777216 * (n / 256 / 256 / 256 % 256) = n := by omega
-      rw [hrec]
-      by_cases hle : n ≤ r.length
-      · simp [hle]
-      · simp [hle]
+      simp only [hd, hm, Nat.zero_mod, Nat.zero_div, Nat.add_zero, ↓reduceIte, hsm]
+      exact ⟨trivial, by omega, trivial⟩
     · have hne : n / 2 ^ 32 % 256 + n / 2 ^ 32 / 256 % 256 + n / 2 ^ 32 / 256 / 256 % 256 +
           n / 2 ^ 32 / 256 / 256 / 256 % 256 ≠ 0 := by omega
-      simp only [hsm, false_and, ↓reduceIte, hne]
+      simp only [hsm, ↓reduceIte, hne]
 
 /-! ## `many` -/
 

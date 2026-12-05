@@ -912,8 +912,9 @@ universe w u
 
 /-- Artifact-pin metadata record matching `Driver.pinJsonWithProvenance` (`<artifact>.ixa.pin.json`,
 format `"ixcc-aiur-pin/1"`), including root list, optional root Ixon address, build flags
-(`certifiedBuild`, `certifiedArtifact`, `constFold`, `paramsEntry`, `inlineFuse`), and static
-circuit metrics (`chosenMaxDegree`, `inlinedFnCount`, `maxExpandDepth`, `fuelEraseMin`). -/
+(`certifiedBuild`, `certifiedArtifact`, `constFold`, `paramsEntry`, `inlineFuse`), static
+circuit metrics (`chosenMaxDegree`, `inlinedFnCount`, `maxExpandDepth`, `fuelEraseMin`), and
+`S8-04` parametric row-cap fields (`rowCap?`, `bindSlope?`, `bindSlack?`, `staticHfuelOk?`). -/
 structure PinnedArtifactManifest where
   entry : String
   roots : List String
@@ -931,10 +932,16 @@ structure PinnedArtifactManifest where
   constFold : Bool
   paramsEntry : Bool
   inlineFuse : Bool
+  rowCap? : Option Nat := none
+  bindSlope? : Option Nat := none
+  bindSlack? : Option Nat := none
+  staticHfuelOk? : Option Bool := none
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Compare a parsed `<artifact>.ixa.pin.json` (`Lean.Json`) against a `PinnedArtifactManifest`
-record, checking format, entry, roots, digests, provenance flags, and circuit parameters. -/
+record, checking format, entry, roots, digests, provenance flags, circuit parameters, and
+(when specified on the manifest) `S8-04` pinned `row_cap`, `bind_slope`, `bind_slack`, and
+`static_hfuel_ok`. -/
 def PinnedArtifactManifest.checkPinJson (m : PinnedArtifactManifest) (j : Lean.Json) : Bool :=
   let getStr (k : String) : Option String := (j.getObjValAs? String k).toOption
   let getBool (k : String) : Option Bool := (j.getObjValAs? Bool k).toOption
@@ -964,12 +971,25 @@ def PinnedArtifactManifest.checkPinJson (m : PinnedArtifactManifest) (j : Lean.J
   (getNat "fuel_erase_min" == some m.fuelEraseMin) &&
   (getNat "chosen_max_degree" == some m.chosenMaxDegree) &&
   (getNat "inlined_fn_count" == some m.inlinedFnCount) &&
-  (getNat "max_expand_depth" == some m.maxExpandDepth)
+  (getNat "max_expand_depth" == some m.maxExpandDepth) &&
+  (match m.rowCap? with
+   | none => true
+   | some rc => getNat "row_cap" == some rc) &&
+  (match m.bindSlope? with
+   | none => true
+   | some bs => getNat "bind_slope" == some bs) &&
+  (match m.bindSlack? with
+   | none => true
+   | some bsl => getNat "bind_slack" == some bsl) &&
+  (match m.staticHfuelOk? with
+   | none => true
+   | some ok => getBool "static_hfuel_ok" == some ok)
 
 /-- Reference manifest recorded from the S6 R5 (`c75641b2a4`) `--preset ixvm --params-entry
---certified-build --fuel-erase-min 36028797018963968 --root IxCCAiur.IxVM.verify` build
-(must be refreshed against a fresh `.ixa.pin.json` via `PinnedArtifactManifest.checkPinJson`
-whenever lowering parameters change). -/
+--certified-build --fuel-erase-min 36028797018963968 --root IxCCAiur.IxVM.verify` build,
+now pinning the `S8-04` certified BLAKE3 row cap (`2^30`, `bindSlope = 63`, `bindSlack = 256`).
+Must be refreshed against a fresh `.ixa.pin.json` via `PinnedArtifactManifest.checkPinJson`
+whenever lowering parameters change. -/
 def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   entry := "IxVM::verify_claim"
   roots := ["IxCCAiur.IxVM.verify"]
@@ -987,6 +1007,10 @@ def s6PureVerifyCertManifest : PinnedArtifactManifest := {
   constFold := false
   paramsEntry := true
   inlineFuse := false
+  rowCap? := some (2 ^ 30)
+  bindSlope? := some 63
+  bindSlack? := some 256
+  staticHfuelOk? := some true
 }
 
 /-- The reference manifest's `(inlinedFnCount = 3394, maxExpandDepth = 5, fuelEraseMin = 2^55)`
@@ -996,6 +1020,15 @@ theorem s6PureVerifyCertManifest_staticHfuel55_ok :
       s6PureVerifyCertManifest.fuelEraseMin
       s6PureVerifyCertManifest.inlinedFnCount
       s6PureVerifyCertManifest.maxExpandDepth = true := by
+  decide
+
+/-- `S8-04`: the reference manifest's pinned `rowCap = 2^30`, `bindSlope = 63`, `bindSlack = 256`
+satisfies `CertifiedBuild.checkStaticHfuelParametric` and produces a valid `RowCapPin`. -/
+theorem s6PureVerifyCertManifest_staticHfuelParametric_ok :
+    CertifiedBuild.checkStaticHfuelParametric false (2 ^ 30)
+      s6PureVerifyCertManifest.fuelEraseMin
+      s6PureVerifyCertManifest.inlinedFnCount
+      s6PureVerifyCertManifest.maxExpandDepth 63 256 0 0 0 = true := by
   decide
 
 /-- Definitional equality linking `CertifiedBuild.groupedClockBoundVal` to

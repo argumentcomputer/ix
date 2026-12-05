@@ -102,7 +102,8 @@ private theorem plainCheckedDigest (d : RecursiveEntry.Layout) (name : String) :
       by_cases limb : (ty == BigNatLower.limbsTy) = true <;> simp [box, limb] <;> rfl
 
 private theorem read_objEnvelope_and_assert {s : Generic.Source K} {i : Nat}
-    (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (field : FieldCompatible K) (io : IxVMIOWorld s.world) (stark : checkStarkIOFunctions s = true)
+    (word : World.checkFunction s ParamsEntry.checkU32Fn = true)
     (slot : World.checkFunction s readSlot = true)
     (checked : World.checkFunction s (objWrapper i) = true)
     {ds dc : SourceValue K} {h h' : Heap K}
@@ -130,8 +131,8 @@ private theorem read_objEnvelope_and_assert {s : Generic.Source K} {i : Nat}
   obtain ⟨_, _, _, _, _, _, readChannel, readKey, callRead⟩ := evalExprN_call2_inv read
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv readChannel
   obtain ⟨rfl, rfl⟩ := evalExprN_literal_inv readKey
-  obtain ⟨ext, bs, bytes, _⟩ :=
-    AggrRangeABI.readSlot_sound io.bytes stark slot _ _ callRead.toEvalFn
+  obtain ⟨ext, bs, bytes, _, _⟩ :=
+    AggrRangeABI.readSlot_sound field io stark word slot _ _ callRead.toEvalFn
   obtain ⟨accepted, finish, run, tail⟩ := evalExprN_let_bind_inv inner
   obtain ⟨_, _, _, _, _, _, _, _, e0, e1, e2, call⟩ := evalExprN_call3_inv run
   obtain ⟨l0, rfl⟩ := evalExprN_var_inv e0
@@ -281,7 +282,8 @@ theorem objEnvelope_alias_calls_selected {s : Generic.Source K} {d : AggrStreamA
        objBridge d root, objWrapper i]) : World.checkFunction s f = true :=
     all f (by simpa [objFunctions, checks.boxedTail] using member)
   obtain ⟨bs, v, readHeap, read, ext, bytes, call⟩ :=
-    read_objEnvelope_and_assert io checks.reader (contain _ (by simp)) (contain _ (by simp)) inner
+    read_objEnvelope_and_assert field io checks.reader (contain _ (by simp))
+      (contain _ (by simp)) (contain _ (by simp)) inner
   obtain ⟨spineLocal, outerLocal⟩ := spineNames_local d.core.bytes d.boxedBytes checks.listName
   obtain ⟨sd, cd, blob, mid, ext', hsd, hcd, hblob, selected⟩ := objEnvelope_bridge_sound d root
     checks.boxedTail (localName_of_noColon _ checks.digestName) (localName_of_noColon _ checks.listName)

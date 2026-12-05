@@ -473,6 +473,7 @@ def u64BytesOfU32 (v : Nat) : U64Bytes :=
   { b0 := b0, b1 := b1, b2 := b2, b3 := b3 % 256, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
 
 /-- Encode any `< 2^64` natural number (including full Goldilocks elements) into 8 LE bytes. -/
+@[circuit_noinline, circuit_intrinsic "goldilocks.to_u64_bytes"]
 def u64BytesOfNat (v : Nat) : U64Bytes :=
   let b0 := v % 256; let q1 := v / 256
   let b1 := q1 % 256; let q2 := q1 / 256
@@ -542,13 +543,13 @@ def extEq (a b : ExtGl) : Nat :=
     if glEq a.c1 b.c1 == 1 then glEq a.c2 b.c2 else 0
   else 0
 
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "goldilocks.ext_add"]
 def extAdd (a b : ExtGl) : ExtGl :=
   { c0 := glAdd a.c0 b.c0
     c1 := glAdd a.c1 b.c1
     c2 := glAdd a.c2 b.c2 }
 
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "goldilocks.ext_sub"]
 def extSub (a b : ExtGl) : ExtGl :=
   { c0 := glSub a.c0 b.c0
     c1 := glSub a.c1 b.c1
@@ -568,7 +569,7 @@ def extScale (a : ExtGl) (k : Nat) : ExtGl :=
 
 /-- Exact 6-mul Karatsuba multiplication in $\mathbb{F}_{p_{\mathrm{GL}}}[X]/(X^3 - X - 1)$
 matching `Goldilocks::eg_mul` line-for-line. -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "goldilocks.ext_mul"]
 def extMul (a b : ExtGl) : ExtGl :=
   let v0 := glMul a.c0 b.c0
   let v1 := glMul a.c1 b.c1
@@ -609,7 +610,7 @@ def extNorm (a : ExtGl) : Nat :=
 
 /-- Direct cubic extension inverse via adjugate and native `glInv` (`Goldilocks::eg_inverse`).
 Lowers directly to native zero-lookup `Field` ops under `--field-lower` with zero guesses! -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "goldilocks.ext_inv"]
 def extInvDirect (a : ExtGl) : ExtGl :=
   if extIsZero a == 1 then extZero
   else
@@ -1327,32 +1328,66 @@ structure BlockTakeResult where
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
+/-- Construct a `UInt32` from a literal `< 2^32` via `UInt32.ofNatLT` (no `BitVec.ofNat` / `Nat.pow`). -/
+@[circuit_inline]
+def u32Lit (n : Nat) (h : n < 4294967296 := by decide) : UInt32 :=
+  UInt32.ofNatLT n h
+
+/-- Construct a `UInt32` from a bounded `Nat < 2^32` via `UInt32.ofNatLT` (no `BitVec.ofNat` / `Nat.pow`). -/
+@[circuit_inline]
+def u32OfNatSmall (n : Nat) (h : n < 4294967296) : UInt32 :=
+  UInt32.ofNatLT n h
+
+/-- Construct a `UInt32` modulo `2^32` via `UInt32.ofNatLT` (no `BitVec.ofNat` / `Nat.pow`). -/
+@[circuit_inline]
+def u32OfNatMod (n : Nat) : UInt32 :=
+  UInt32.ofNatLT (n % 4294967296) (Nat.mod_lt n (by decide))
+
+/-- Wrapping 32-bit addition via `UInt32.ofNatLT` (no `BitVec.ofNat` / `Nat.pow`). -/
+@[circuit_inline]
+def u32AddFast (a b : UInt32) : UInt32 :=
+  UInt32.ofNatLT ((a.toNat + b.toNat) % 4294967296) (Nat.mod_lt _ (by decide))
+
+theorem u32OfNatSmall_eq (n : Nat) (h : n < 4294967296) :
+    u32OfNatSmall n h = UInt32.ofNat n := by
+  apply UInt32.toNat_inj.mp
+  simp [u32OfNatSmall, UInt32.toNat_ofNat_of_lt' h]
+
+theorem u32OfNatMod_eq (n : Nat) : u32OfNatMod n = UInt32.ofNat n := by
+  apply UInt32.toNat_inj.mp
+  simp [u32OfNatMod, UInt32.toNat_ofNat']
+
+theorem u32AddFast_eq (a b : UInt32) : u32AddFast a b = UInt32.add a b := by
+  apply UInt32.toNat_inj.mp
+  change (a.toNat + b.toNat) % 4294967296 = (a + b).toNat
+  rw [UInt32.toNat_add]
+
 /-- Standard BLAKE3 IV (`Aiur.Library.Blake3.iv`). -/
 @[circuit_inline]
 def blake3IV : Digest32 :=
-  { w0 := 0x6A09E667, w1 := 0xBB67AE85, w2 := 0x3C6EF372, w3 := 0xA54FF53A
-    w4 := 0x510E527F, w5 := 0x9B05688C, w6 := 0x1F83D9AB, w7 := 0x5BE0CD19 }
+  { w0 := u32Lit 0x6A09E667, w1 := u32Lit 0xBB67AE85, w2 := u32Lit 0x3C6EF372, w3 := u32Lit 0xA54FF53A
+    w4 := u32Lit 0x510E527F, w5 := u32Lit 0x9B05688C, w6 := u32Lit 0x1F83D9AB, w7 := u32Lit 0x5BE0CD19 }
 
 /-- Precomputed Protocol `v6` BLAKE3 `derive_key_context("multi-stark/v6/merkle/leaf")`
 (`StarkHash::v6_merkle_leaf_cv`). -/
 @[circuit_inline]
 def v6MerkleLeafCv : Digest32 :=
-  { w0 := 0x77042819, w1 := 0x5A1DD04F, w2 := 0x2F8D0BB8, w3 := 0x39D27832
-    w4 := 0x552A30F6, w5 := 0x546C9899, w6 := 0x8510A8EF, w7 := 0x83ECCD66 }
+  { w0 := u32Lit 0x77042819, w1 := u32Lit 0x5A1DD04F, w2 := u32Lit 0x2F8D0BB8, w3 := u32Lit 0x39D27832
+    w4 := u32Lit 0x552A30F6, w5 := u32Lit 0x546C9899, w6 := u32Lit 0x8510A8EF, w7 := u32Lit 0x83ECCD66 }
 
 /-- Precomputed Protocol `v6` BLAKE3 `derive_key_context("multi-stark/v6/merkle/compress")`
 (`StarkHash::v6_merkle_compress_cv`). -/
 @[circuit_inline]
 def v6MerkleCompressCv : Digest32 :=
-  { w0 := 0xCC4D7633, w1 := 0xF8492FEC, w2 := 0x5704B1FD, w3 := 0x2D69A6B5
-    w4 := 0xA871EBB5, w5 := 0x6439610D, w6 := 0x89E86BE6, w7 := 0x02E22A34 }
+  { w0 := u32Lit 0xCC4D7633, w1 := u32Lit 0xF8492FEC, w2 := u32Lit 0x5704B1FD, w3 := u32Lit 0x2D69A6B5
+    w4 := u32Lit 0xA871EBB5, w5 := u32Lit 0x6439610D, w6 := u32Lit 0x89E86BE6, w7 := u32Lit 0x02E22A34 }
 
 /-- Precomputed Protocol `v6` BLAKE3 `derive_key_context("multi-stark/v6/transcript/batch")`
 (`StarkHash::v6_transcript_batch_cv`). -/
 @[circuit_inline]
 def v6TranscriptBatchCv : Digest32 :=
-  { w0 := 0x56945548, w1 := 0x0BAEB2C2, w2 := 0xB0BC28DD, w3 := 0x9EBE2699
-    w4 := 0xD7B24F82, w5 := 0x35470F4D, w6 := 0x065F18D3, w7 := 0xF3B2994F }
+  { w0 := u32Lit 0x56945548, w1 := u32Lit 0x0BAEB2C2, w2 := u32Lit 0xB0BC28DD, w3 := u32Lit 0x9EBE2699
+    w4 := u32Lit 0xD7B24F82, w5 := u32Lit 0x35470F4D, w6 := u32Lit 0x065F18D3, w7 := u32Lit 0xF3B2994F }
 
 /-- BLAKE3 quarter-round `G` in Peephole-fusible direct `UInt32.*` form. -/
 @[circuit_inline]
@@ -1371,9 +1406,9 @@ def blake3G (a b c d mx my : UInt32) : QuarterOut :=
   let b2 := UInt32.lor (UInt32.shiftRight t4 (UInt32.ofNat 7)) (UInt32.shiftLeft t4 (UInt32.ofNat 25))
   { a := a2, b := b2, c := c2, d := d2 }
 
-/-- One full BLAKE3 round (4 column + 4 diagonal quarter-rounds), shared as one
-memoized Peephole-fused chip across all compressions. -/
-@[circuit_noinline]
+/-- One full BLAKE3 round (4 column + 4 diagonal quarter-rounds), inlined into
+`blake3Compress` so no dead non-intrinsic BLAKE3 helper remains in compiled FIR. -/
+@[circuit_inline]
 def blake3Round (s : State16) (m : Block16) : State16 :=
   let c0 := blake3G s.v0 s.v4 s.v8 s.v12 m.m0 m.m1
   let c1 := blake3G s.v1 s.v5 s.v9 s.v13 m.m2 m.m3
@@ -1410,21 +1445,46 @@ def blake3CompressLoop (rem : Nat) (s : State16) (m : Block16) : Digest32 :=
     blake3CompressLoop k s1 (blake3Permute m)
 termination_by structural rem
 
-/-- Full BLAKE3 block compression with 64-bit chunk counter `(ctrLo, ctrHi)`. -/
-@[circuit_noinline]
+/-- Full BLAKE3 block compression with 64-bit chunk counter `(ctrLo, ctrHi)`. The 7 rounds are
+unrolled directly inside `blake3Compress` so `blake3CompressLoop` is unreachable from live code. -/
+@[circuit_noinline, circuit_intrinsic "blake3.compress"]
 def blake3Compress (cv : Digest32) (m : Block16) (ctrLo ctrHi blockLen flags : UInt32) : Digest32 :=
   let iv := blake3IV
-  let st : State16 :=
+  let s0 : State16 :=
     { v0 := cv.w0, v1 := cv.w1, v2 := cv.w2, v3 := cv.w3
       v4 := cv.w4, v5 := cv.w5, v6 := cv.w6, v7 := cv.w7
       v8 := iv.w0, v9 := iv.w1, v10 := iv.w2, v11 := iv.w3
       v12 := ctrLo, v13 := ctrHi, v14 := blockLen, v15 := flags }
-  blake3CompressLoop 6 st m
+  let s1 := blake3Round s0 m
+  let m1 := blake3Permute m
+  let s2 := blake3Round s1 m1
+  let m2 := blake3Permute m1
+  let s3 := blake3Round s2 m2
+  let m3 := blake3Permute m2
+  let s4 := blake3Round s3 m3
+  let m4 := blake3Permute m3
+  let s5 := blake3Round s4 m4
+  let m5 := blake3Permute m4
+  let s6 := blake3Round s5 m5
+  let m6 := blake3Permute m5
+  let s7 := blake3Round s6 m6
+  { w0 := UInt32.xor s7.v0 s7.v8,  w1 := UInt32.xor s7.v1 s7.v9
+    w2 := UInt32.xor s7.v2 s7.v10, w3 := UInt32.xor s7.v3 s7.v11
+    w4 := UInt32.xor s7.v4 s7.v12, w5 := UInt32.xor s7.v5 s7.v13
+    w6 := UInt32.xor s7.v6 s7.v14, w7 := UInt32.xor s7.v7 s7.v15 }
+
+theorem blake3Compress_eq_loop (cv : Digest32) (m : Block16) (ctrLo ctrHi blockLen flags : UInt32) :
+    blake3Compress cv m ctrLo ctrHi blockLen flags =
+      blake3CompressLoop 6
+        { v0 := cv.w0, v1 := cv.w1, v2 := cv.w2, v3 := cv.w3
+          v4 := cv.w4, v5 := cv.w5, v6 := cv.w6, v7 := cv.w7
+          v8 := blake3IV.w0, v9 := blake3IV.w1, v10 := blake3IV.w2, v11 := blake3IV.w3
+          v12 := ctrLo, v13 := ctrHi, v14 := blockLen, v15 := flags } m := rfl
 
 /-- Pack 4 little-endian bytes (`0..255`) into a `UInt32`. -/
 @[circuit_inline]
 def u32OfBytes (b0 b1 b2 b3 : Nat) : UInt32 :=
-  UInt32.ofNat (b0 + 256 * b1 + 65536 * b2 + 16777216 * b3)
+  u32OfNatMod (b0 + 256 * b1 + 65536 * b2 + 16777216 * b3)
 
 /-- Unpack the 4 little-endian bytes of a `UInt32` onto `tail` (`StarkHash::b3_w4_onto`). -/
 @[circuit_noinline]
@@ -1506,10 +1566,41 @@ def takeU32Aux (rem : Nat) (s : ByteList) (shift acc got : Nat) : TakeWordOut :=
       takeU32Aux rem' rest (shift * 256) (acc + (b % 256) * shift) (got + 1)
 termination_by structural rem
 
-/-- Pop up to 4 bytes from `s` into a zero-padded LE `UInt32` word. -/
-@[circuit_inline]
+/-- Pop up to 4 bytes from `s` into a zero-padded LE `UInt32` word (direct non-recursive 4-byte
+match, avoiding `takeU32Aux`'s cyclic `Nat.mul`). -/
+@[circuit_noinline]
 def takeU32Word (s : ByteList) : TakeWordOut :=
-  takeU32Aux 4 s 1 0 0
+  match s with
+  | .nil => { word := u32Lit 0, got := 0, rest := .nil }
+  | .cons b0 s1 =>
+    let w0 := b0 % 256
+    match s1 with
+    | .nil => { word := u32OfNatSmall w0 (by omega), got := 1, rest := .nil }
+    | .cons b1 s2 =>
+      let w1 := w0 + (b1 % 256) * 256
+      match s2 with
+      | .nil => { word := u32OfNatSmall w1 (by omega), got := 2, rest := .nil }
+      | .cons b2 s3 =>
+        let w2 := w1 + (b2 % 256) * 65536
+        match s3 with
+        | .nil => { word := u32OfNatSmall w2 (by omega), got := 3, rest := .nil }
+        | .cons b3 rest =>
+          { word := u32OfNatSmall (w2 + (b3 % 256) * 16777216) (by omega), got := 4, rest := rest }
+
+theorem takeU32Word_eq_takeU32Aux (s : ByteList) :
+    takeU32Word s = takeU32Aux 4 s 1 0 0 := by
+  cases s with
+  | nil => rfl
+  | cons b0 s1 =>
+    cases s1 with
+    | nil => simp [takeU32Word, takeU32Aux, u32OfNatSmall_eq]
+    | cons b1 s2 =>
+      cases s2 with
+      | nil => simp [takeU32Word, takeU32Aux, u32OfNatSmall_eq]
+      | cons b2 s3 =>
+        cases s3 with
+        | nil => simp [takeU32Word, takeU32Aux, u32OfNatSmall_eq]
+        | cons b3 rest => simp [takeU32Word, takeU32Aux, u32OfNatSmall_eq]
 
 /-- Pop up to 64 bytes (16 LE `UInt32` words, zero-padded) from `s`. -/
 @[circuit_noinline]
@@ -1552,9 +1643,9 @@ def blake3NextLayer (keyCv : Digest32) (baseFlag : UInt32) (layer : LayerStack)
       let flags :=
         match recOut.layer with
         | .nil =>
-          if isRoot == 1 then UInt32.add baseFlag 12 else UInt32.add baseFlag 4
-        | .push _ _ => UInt32.add baseFlag 4
-      let merged := blake3Compress keyCv blk 0 0 64 flags
+          if isRoot == 1 then u32AddFast baseFlag (u32Lit 12) else u32AddFast baseFlag (u32Lit 4)
+        | .push _ _ => u32AddFast baseFlag (u32Lit 4)
+      let merged := blake3Compress keyCv blk (u32Lit 0) (u32Lit 0) (u32Lit 64) flags
       { last := .none, layer := .push recOut.layer merged }
 termination_by structural layer
 
@@ -1598,15 +1689,15 @@ def blake3HashBlocksFuel (keyCv : Digest32) (baseFlag : UInt32) :
     let at15 := if blockNo == 15 then 1 else 0
     let startFlag := if blockNo == 0 then 1 else 0
     let endFlag := if empty == 1 || at15 == 1 then 2 else 0
-    let isChunk0 := if ctrLo == 0 && ctrHi == 0 then 1 else 0
+    let isChunk0 := if ctrLo.toNat == 0 && ctrHi.toNat == 0 then 1 else 0
     let rootFlag := if empty == 1 && isChunk0 == 1 then 8 else 0
-    let flags := UInt32.add baseFlag (UInt32.ofNat (startFlag + endFlag + rootFlag))
-    let digest := blake3Compress cv taken.block ctrLo ctrHi (UInt32.ofNat taken.len) flags
+    let flags := u32AddFast baseFlag (u32OfNatMod (startFlag + endFlag + rootFlag))
+    let digest := blake3Compress cv taken.block ctrLo ctrHi (u32OfNatMod taken.len) flags
     if empty == 1 then
       .push layer digest
     else if at15 == 1 then
-      let nextLo := UInt32.add ctrLo 1
-      let nextHi := if nextLo == 0 then UInt32.add ctrHi 1 else ctrHi
+      let nextLo := u32AddFast ctrLo (u32Lit 1)
+      let nextHi := if nextLo.toNat == 0 then u32AddFast ctrHi (u32Lit 1) else ctrHi
       blake3HashBlocksFuel keyCv baseFlag fuel taken.rest 0 nextLo nextHi keyCv (.push layer digest)
     else
       blake3HashBlocksFuel keyCv baseFlag fuel taken.rest (blockNo + 1) ctrLo ctrHi digest layer
@@ -1618,19 +1709,19 @@ chaining value `keyCv` and domain `baseFlag` (`0` for standard hash, `64` for
 @[circuit_noinline]
 def blake3HashBytesWithCv (keyCv : Digest32) (baseFlag : UInt32) (bytes : ByteList) : Digest32 :=
   let fuel := byteListLen bytes + 1
-  let layer := blake3HashBlocksFuel keyCv baseFlag fuel bytes 0 0 0 keyCv .nil
+  let layer := blake3HashBlocksFuel keyCv baseFlag fuel bytes 0 (u32Lit 0) (u32Lit 0) keyCv .nil
   blake3CompressLayerFuel keyCv baseFlag (layerStackDepth layer + 1) layer
 
 /-- The byte-stream traversal and tree shape are part of the verifier program.
 Each call to `blake3Compress` consumes one 64-byte block. -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "blake3.hash"]
 def blake3HashBytes (bytes : ByteList) : Digest32 :=
-  blake3HashBytesWithCv blake3IV 0 bytes
+  blake3HashBytesWithCv blake3IV (u32Lit 0) bytes
 
 /-- Protocol `v6` keyed transcript batch hash (`v6_transcript_batch_cv`, `baseFlag = 64`). -/
 @[circuit_noinline]
 def v6TranscriptBatchHash (bytes : ByteList) : Digest32 :=
-  blake3HashBytesWithCv v6TranscriptBatchCv 64 bytes
+  blake3HashBytesWithCv v6TranscriptBatchCv (u32Lit 64) bytes
 
 /-- Flatten `rows : U64ListList` into canonical LE bytes while verifying every
 word is `< p_GL` (`Pcs::rows_pop` + `StarkHash::b3_rows`). -/
@@ -1671,7 +1762,7 @@ structure LeafHashResult where
 @[circuit_noinline]
 def v6MerkleLeafHashChecked (rows : U64ListList) : LeafHashResult :=
   let flat := flattenRowsChecked rows
-  let h := blake3HashBytesWithCv v6MerkleLeafCv 64 flat.bytes
+  let h := blake3HashBytesWithCv v6MerkleLeafCv (u32Lit 64) flat.bytes
   { ok := flat.ok, digest := digest32ToDigestBytes h }
 
 /-- Unchecked convenience wrapper returning just the `v6` MMCS leaf digest. -/
@@ -1690,7 +1781,7 @@ def u64HiU32 (x : U64Bytes) : UInt32 :=
 
 /-- Exact Protocol `v6` MMCS 2-to-1 compression (`Mmcs::mmcs_compress`):
 1-block BLAKE3 compression of `a ‖ b` (64 bytes) under `v6MerkleCompressCv`, `flags = 75`. -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "blake3.mmcs_compress"]
 def v6MerkleCompress (a b : DigestBytes) : DigestBytes :=
   let blk : Block16 :=
     { m0 := u64LoU32 a.d0, m1 := u64HiU32 a.d0
@@ -1701,7 +1792,7 @@ def v6MerkleCompress (a b : DigestBytes) : DigestBytes :=
       m10 := u64LoU32 b.d1, m11 := u64HiU32 b.d1
       m12 := u64LoU32 b.d2, m13 := u64HiU32 b.d2
       m14 := u64LoU32 b.d3, m15 := u64HiU32 b.d3 }
-  digest32ToDigestBytes (blake3Compress v6MerkleCompressCv blk 0 0 64 75)
+  digest32ToDigestBytes (blake3Compress v6MerkleCompressCv blk (u32Lit 0) (u32Lit 0) (u32Lit 64) (u32Lit 75))
 
 /-! ### Exact `CompressWrap` Statement Digest (`"ix/compress-wrap/v1\0"`) -/
 
@@ -2321,48 +2412,283 @@ termination_by structural rem
 /-- Read one byte (`< 256`); fails closed on empty stream or non-byte `≥ 256`. -/
 @[circuit_inline]
 def readU8 (s : ByteList) : ParseNat :=
-  readLeNatAux 1 s 1 0
+  match s with
+  | .cons b0 rest =>
+    if b0 < 256 then { ok := 1, val := b0, rest := rest }
+    else { ok := 0, val := 0, rest := .nil }
+  | _ => { ok := 0, val := 0, rest := .nil }
 
-/-- Read a little-endian `u16` (`SystemDeserialize::read_vk_u16`). -/
-@[circuit_inline]
+/-- Read a little-endian `u16` (`SystemDeserialize::read_vk_u16`), checking byte range
+via a branch-free `div 256` sum (`b0 / 256 + b1 / 256 == 0 ↔ b0 < 256 ∧ b1 < 256`). -/
+@[circuit_noinline]
 def readU16LE (s : ByteList) : ParseNat :=
-  readLeNatAux 2 s 1 0
+  match s with
+  | .cons b0 (.cons b1 rest) =>
+    if b0 / 256 + b1 / 256 == 0 then { ok := 1, val := b0 + b1 * 256, rest := rest }
+    else { ok := 0, val := 0, rest := .nil }
+  | _ => { ok := 0, val := 0, rest := .nil }
 
 /-- Read a little-endian `u16` alongside its 8-byte transcript limb (`read_vk_u16_limb`). -/
 @[circuit_noinline]
 def readU16Limb (s : ByteList) : ParseLimb :=
-  let r := readLeNatAux 2 s 1 0
-  { ok := r.ok
-    val := r.val
-    limb := { b0 := r.val % 256, b1 := r.val / 256, b2 := 0, b3 := 0
-              b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
-    rest := r.rest }
+  match s with
+  | .cons b0 (.cons b1 rest) =>
+    if b0 / 256 + b1 / 256 == 0 then
+      { ok := 1
+        val := b0 + b1 * 256
+        limb := { b0 := b0, b1 := b1, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
+        rest := rest }
+    else { ok := 0, val := 0, limb := u64Zero, rest := .nil }
+  | _ => { ok := 0, val := 0, limb := u64Zero, rest := .nil }
 
 /-- Read a little-endian `u32` alongside its 8-byte transcript limb (`read_vk_u32_limb`). -/
 @[circuit_noinline]
 def readU32Limb (s : ByteList) : ParseLimb :=
-  let r := readLeNatAux 4 s 1 0
-  { ok := r.ok, val := r.val, limb := u64BytesOfU32 r.val, rest := r.rest }
+  match s with
+  | .cons b0 (.cons b1 (.cons b2 (.cons b3 rest))) =>
+    if b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 == 0 then
+      { ok := 1
+        val := b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
+        limb := { b0 := b0, b1 := b1, b2 := b2, b3 := b3, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
+        rest := rest }
+    else { ok := 0, val := 0, limb := u64Zero, rest := .nil }
+  | _ => { ok := 0, val := 0, limb := u64Zero, rest := .nil }
 
 /-- Read a little-endian `u32` (`readU32LE`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def readU32LE (s : ByteList) : ParseNat :=
-  readLeNatAux 4 s 1 0
+  match s with
+  | .cons b0 (.cons b1 (.cons b2 (.cons b3 rest))) =>
+    if b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 == 0 then
+      { ok := 1, val := b0 + b1 * 256 + b2 * 65536 + b3 * 16777216, rest := rest }
+    else { ok := 0, val := 0, rest := .nil }
+  | _ => { ok := 0, val := 0, rest := .nil }
 
-/-- Read an 8-byte little-endian `U64Bytes` (`read_vk_u64` / `ProofDeserialize::read_u64`). -/
+/-- Read an 8-byte little-endian `U64Bytes` (`read_vk_u64` / `ProofDeserialize::read_u64`),
+reading all 8 canonical bytes directly with a single branch-free `div 256` sum check
+(avoiding short-circuit `&&` join-point ladders). -/
 @[circuit_noinline]
 def readU64LE (s : ByteList) : ParseU64 :=
-  let rLo := readLeNatAux 4 s 1 0
-  let rHi := readLeNatAux 4 rLo.rest 1 0
-  let lo := u64BytesOfU32 rLo.val
-  let hi := u64BytesOfU32 rHi.val
-  { ok := rLo.ok * rHi.ok
-    val := { b0 := lo.b0, b1 := lo.b1, b2 := lo.b2, b3 := lo.b3
-             b4 := hi.b0, b5 := hi.b1, b6 := hi.b2, b7 := hi.b3 }
-    rest := rHi.rest }
+  match s with
+  | .cons b0 (.cons b1 (.cons b2 (.cons b3 (.cons b4 (.cons b5 (.cons b6 (.cons b7 rest))))))) =>
+    if b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 +
+       b4 / 256 + b5 / 256 + b6 / 256 + b7 / 256 == 0 then
+      { ok := 1
+        val := { b0 := b0, b1 := b1, b2 := b2, b3 := b3, b4 := b4, b5 := b5, b6 := b6, b7 := b7 }
+        rest := rest }
+    else { ok := 0, val := u64Zero, rest := .nil }
+  | _ => { ok := 0, val := u64Zero, rest := .nil }
 
-/-- Read an 8-byte little-endian count (`ProofDeserialize::read_count`), rejecting
-impossible counts (`hi32 != 0` or `count > remaining bytes`, protecting against DoS). -/
+private theorem div256_eq_zero_iff (a : Nat) : a / 256 = 0 ↔ a < 256 := by
+  rw [Nat.div_eq_zero_iff]
+  exact ⟨fun h => h.resolve_left (by decide), Or.inr⟩
+
+theorem div256_sum2_eq_zero_iff (b0 b1 : Nat) :
+    b0 / 256 + b1 / 256 = 0 ↔ b0 < 256 ∧ b1 < 256 := by
+  simp only [Nat.add_eq_zero_iff, div256_eq_zero_iff]
+
+theorem div256_sum4_eq_zero_iff (b0 b1 b2 b3 : Nat) :
+    b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 = 0 ↔
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 := by
+  simp only [Nat.add_eq_zero_iff, div256_eq_zero_iff, and_assoc]
+
+theorem div256_sum8_eq_zero_iff (b0 b1 b2 b3 b4 b5 b6 b7 : Nat) :
+    b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 +
+    b4 / 256 + b5 / 256 + b6 / 256 + b7 / 256 = 0 ↔
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 ∧
+      b4 < 256 ∧ b5 < 256 ∧ b6 < 256 ∧ b7 < 256 := by
+  simp only [Nat.add_eq_zero_iff, div256_eq_zero_iff, and_assoc]
+
+theorem readU8_eq_readLeNatAux (s : ByteList) : readU8 s = readLeNatAux 1 s 1 0 := by
+  cases s with
+  | nil => rfl
+  | cons b0 rest =>
+    simp only [readU8, readLeNatAux]
+    split <;> simp
+
+theorem readU16LE_eq_readLeNatAux (s : ByteList) : readU16LE s = readLeNatAux 2 s 1 0 := by
+  cases s with
+  | nil => rfl
+  | cons b0 s1 =>
+    cases s1 with
+    | nil =>
+      simp only [readU16LE, readLeNatAux]
+      split <;> rfl
+    | cons b1 rest =>
+      simp only [readU16LE, readLeNatAux, beq_iff_eq, div256_sum2_eq_zero_iff]
+      by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> simp [h0, h1]
+
+theorem readU32LE_eq_readLeNatAux (s : ByteList) : readU32LE s = readLeNatAux 4 s 1 0 := by
+  cases s with
+  | nil => rfl
+  | cons b0 s1 =>
+    cases s1 with
+    | nil => simp only [readU32LE, readLeNatAux]; split <;> rfl
+    | cons b1 s2 =>
+      cases s2 with
+      | nil =>
+        simp only [readU32LE, readLeNatAux]
+        by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> simp [h0, h1]
+      | cons b2 s3 =>
+        cases s3 with
+        | nil =>
+          simp only [readU32LE, readLeNatAux]
+          by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> by_cases h2 : b2 < 256 <;>
+            simp [h0, h1, h2]
+        | cons b3 rest =>
+          simp only [readU32LE, readLeNatAux, beq_iff_eq, div256_sum4_eq_zero_iff]
+          by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;>
+            by_cases h2 : b2 < 256 <;> by_cases h3 : b3 < 256 <;> simp [h0, h1, h2, h3]
+
+theorem readU16Limb_eq_readLeNatAux (s : ByteList) :
+    readU16Limb s =
+      let r := readLeNatAux 2 s 1 0
+      { ok := r.ok
+        val := r.val
+        limb := { b0 := r.val % 256, b1 := r.val / 256, b2 := 0, b3 := 0
+                  b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
+        rest := r.rest } := by
+  rw [← readU16LE_eq_readLeNatAux]
+  cases s with
+  | nil => rfl
+  | cons b0 s1 =>
+    cases s1 with
+    | nil => simp [readU16Limb, readU16LE, u64Zero]
+    | cons b1 rest =>
+      simp only [readU16Limb, readU16LE, beq_iff_eq, div256_sum2_eq_zero_iff]
+      by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256
+      · simp only [h0, h1, and_self, ↓reduceIte, ParseLimb.mk.injEq,
+          U64Bytes.mk.injEq, true_and, and_true]
+        omega
+      · simp [h0, h1, u64Zero]
+      · simp [h0, h1, u64Zero]
+      · simp [h0, h1, u64Zero]
+
+theorem readU32Limb_eq_readLeNatAux (s : ByteList) :
+    readU32Limb s =
+      let r := readLeNatAux 4 s 1 0
+      { ok := r.ok, val := r.val, limb := u64BytesOfU32 r.val, rest := r.rest } := by
+  rw [← readU32LE_eq_readLeNatAux]
+  cases s with
+  | nil => rfl
+  | cons b0 s1 =>
+    cases s1 with
+    | nil => simp [readU32Limb, readU32LE, u64BytesOfU32, u64Zero]
+    | cons b1 s2 =>
+      cases s2 with
+      | nil => simp [readU32Limb, readU32LE, u64BytesOfU32, u64Zero]
+      | cons b2 s3 =>
+        cases s3 with
+        | nil => simp [readU32Limb, readU32LE, u64BytesOfU32, u64Zero]
+        | cons b3 rest =>
+          simp only [readU32Limb, readU32LE, beq_iff_eq, div256_sum4_eq_zero_iff]
+          by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;>
+            by_cases h2 : b2 < 256 <;> by_cases h3 : b3 < 256
+          · simp only [h0, h1, h2, h3, and_self, ↓reduceIte,
+              u64BytesOfU32, ParseLimb.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
+            omega
+          all_goals simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
+
+theorem readU64LE_ok_eq_readLeNatAux (s : ByteList) :
+    (readU64LE s).ok =
+      (readLeNatAux 4 s 1 0).ok * (readLeNatAux 4 (readLeNatAux 4 s 1 0).rest 1 0).ok := by
+  rw [← readU32LE_eq_readLeNatAux, ← readU32LE_eq_readLeNatAux]
+  cases s with
+  | nil => rfl
+  | cons b0 s1 =>
+    cases s1 with
+    | nil => rfl
+    | cons b1 s2 =>
+      cases s2 with
+      | nil => rfl
+      | cons b2 s3 =>
+        cases s3 with
+        | nil => rfl
+        | cons b3 s4 =>
+          simp only [readU32LE, beq_iff_eq, div256_sum4_eq_zero_iff]
+          by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;>
+            by_cases h2 : b2 < 256 <;> by_cases h3 : b3 < 256
+          · cases s4 with
+            | nil => simp [readU64LE, h0, h1, h2, h3]
+            | cons b4 s5 =>
+              cases s5 with
+              | nil => simp [readU64LE, h0, h1, h2, h3]
+              | cons b5 s6 =>
+                cases s6 with
+                | nil => simp [readU64LE, h0, h1, h2, h3]
+                | cons b6 s7 =>
+                  cases s7 with
+                  | nil => simp [readU64LE, h0, h1, h2, h3]
+                  | cons b7 rest =>
+                    simp only [readU64LE, beq_iff_eq, div256_sum8_eq_zero_iff,
+                      h0, h1, h2, h3, and_self, true_and, ↓reduceIte]
+                    by_cases h4 : b4 < 256 <;> by_cases h5 : b5 < 256 <;>
+                      by_cases h6 : b6 < 256 <;> by_cases h7 : b7 < 256 <;>
+                      simp [h4, h5, h6, h7]
+          all_goals
+            cases s4 with
+            | nil => simp [readU64LE, h0, h1, h2, h3]
+            | cons b4 s5 =>
+              cases s5 with
+              | nil => simp [readU64LE, h0, h1, h2, h3]
+              | cons b5 s6 =>
+                cases s6 with
+                | nil => simp [readU64LE, h0, h1, h2, h3]
+                | cons b6 s7 =>
+                  cases s7 with
+                  | nil => simp [readU64LE, h0, h1, h2, h3]
+                  | cons b7 rest =>
+                    simp [readU64LE, beq_iff_eq, h0, h1, h2, h3]
+
+theorem readU64LE_eq_of_ok {s : ByteList} (hok : (readU64LE s).ok = 1) :
+    readU64LE s =
+      let rLo := readLeNatAux 4 s 1 0
+      let rHi := readLeNatAux 4 rLo.rest 1 0
+      let lo := u64BytesOfU32 rLo.val
+      let hi := u64BytesOfU32 rHi.val
+      { ok := rLo.ok * rHi.ok
+        val := { b0 := lo.b0, b1 := lo.b1, b2 := lo.b2, b3 := lo.b3
+                 b4 := hi.b0, b5 := hi.b1, b6 := hi.b2, b7 := hi.b3 }
+        rest := rHi.rest } := by
+  dsimp only
+  rw [← readU32LE_eq_readLeNatAux, ← readU32LE_eq_readLeNatAux]
+  cases s with
+  | nil => simp [readU64LE] at hok
+  | cons b0 s1 =>
+    cases s1 with
+    | nil => simp [readU64LE] at hok
+    | cons b1 s2 =>
+      cases s2 with
+      | nil => simp [readU64LE] at hok
+      | cons b2 s3 =>
+        cases s3 with
+        | nil => simp [readU64LE] at hok
+        | cons b3 s4 =>
+          cases s4 with
+          | nil => simp [readU64LE] at hok
+          | cons b4 s5 =>
+            cases s5 with
+            | nil => simp [readU64LE] at hok
+            | cons b5 s6 =>
+              cases s6 with
+              | nil => simp [readU64LE] at hok
+              | cons b6 s7 =>
+                cases s7 with
+                | nil => simp [readU64LE] at hok
+                | cons b7 rest =>
+                  simp only [readU64LE, beq_iff_eq, div256_sum8_eq_zero_iff] at hok ⊢
+                  split at hok
+                  · rename_i hlt
+                    obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hlt
+                    simp only [readU32LE, beq_iff_eq, div256_sum4_eq_zero_iff,
+                      h0, h1, h2, h3, h4, h5, h6, h7, and_self, ↓reduceIte,
+                      u64BytesOfU32, ParseU64.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
+                    omega
+                  · cases hok
+
+/-- Read an 8-byte little-endian count (`ProofDeserialize::read_count`), rejecting counts
+`≥ 2^32` (`hi32 != 0`). Every `read*N` caller consumes at least one byte per element and
+fails closed on `.nil`, so an eager O(N) `byteListLen r.rest` walk is unnecessary. -/
 @[circuit_noinline]
 def readCount (s : ByteList) : ParseNat :=
   let r := readU64LE s
@@ -2371,10 +2697,7 @@ def readCount (s : ByteList) : ParseNat :=
     let u := r.val
     if u.b4 + u.b5 + u.b6 + u.b7 == 0 then
       let n := u.b0 + 256 * u.b1 + 65536 * u.b2 + 16777216 * u.b3
-      if n ≤ byteListLen r.rest then
-        { ok := 1, val := n, rest := r.rest }
-      else
-        { ok := 0, val := 0, rest := .nil }
+      { ok := 1, val := n, rest := r.rest }
     else
       { ok := 0, val := 0, rest := .nil }
 

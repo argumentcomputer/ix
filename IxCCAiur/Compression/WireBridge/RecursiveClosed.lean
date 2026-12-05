@@ -42,11 +42,15 @@ open Ix.Cert.MultiStarkRefinement (packDigest8)
 /-! ## Section 1: Decoded word bytes (`witnessBytesOk`, `openedBytesOk`) -/
 
 private theorem wordBytesOk_readU64LE (s : ByteList) : wordBytesOk (readU64LE s).val = true := by
-  unfold readU64LE u64BytesOfU32 wordBytesOk
-  simp only [decide_eq_true_eq]
-  exact ⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
-    Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
-    Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide)⟩
+  unfold wordBytesOk
+  rcases s with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, rest⟩⟩⟩⟩⟩⟩⟩⟩ <;>
+    simp only [readU64LE, u64Zero]
+  all_goals first
+    | rfl
+    | (split_ifs with h
+       · simp only [beq_iff_eq, div256_sum8_eq_zero_iff] at h
+         simp_all
+       · rfl)
 
 private theorem u64VecN_wordBytesOk : ∀ (n : Nat) (s : ByteList),
     (readU64VecN s n).ok ≠ 0 →
@@ -2301,11 +2305,23 @@ theorem restDerivedBQ_weak_of_root
 
 /-! ## Section 7: Headlines -/
 
+theorem canonicalBytes_ofBytes (bs : List UInt8) :
+    VerifierEntries.canonicalBytes (ofBytes bs) := by
+  induction bs with
+  | nil => trivial
+  | cons b rest ih => exact ⟨b.toNat_lt, ih⟩
+
+theorem streamFits_ofBytes_of_lt {bs : List UInt8} (h : bs.length < 2 ^ 40) :
+    VerifierEntries.streamFits (ofBytes bs) VerifierEntries.streamLimit = true :=
+  VerifierEntries.streamFits_of_len_lt (by simpa [byteListLen_ofBytes] using h)
+    (canonicalBytes_ofBytes bs)
+
 /-- **Compiled recursive verifier to CertiFRI's weak pinned verifier.**
 If `VerifierEntries.verifyRecursive` accepts the serialized key, claims, and proof bytes under
-the public digests `sysDig` and `claimDig`, the claims pass the single-claim consumer bound
-`claimsAtMostOneOk`, and the key passes `decodeKey`, `Pinned.keyOk`, and
-`FixedTables.programKeyBoundsOk`, then:
+the public digests `sysDig` and `claimDig`, the three byte streams satisfy the 40-bit length
+bound (`VerifierEntries.streamsFit`, enforced at compiled `StarkIO` ingress by the 1-row
+`checkU32` length guard), the claims pass the single-claim consumer bound `claimsAtMostOneOk`,
+and the key passes `decodeKey`, `Pinned.keyOk`, and `FixedTables.programKeyBoundsOk`, then:
 1. CertiFRI's weak pinned byte verifier `Pinned.verifyBatchBytesPinnedWeak kb cb pb` accepts;
 2. `sysDig` and `claimDig` are the mirror's packed BLAKE3 digests of `kb` and `cb`;
 3. `packDigest8 (Address.blake3Pure kb)` and `packDigest8 (Address.blake3Pure cb)` match
@@ -2314,6 +2330,8 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive
     {sysDig claimDig : Digest32Words} {kb cb pb : ByteArray} {k : Key}
     (hacc : VerifierEntries.verifyRecursive sysDig claimDig
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+    (hfit : VerifierEntries.streamsFit (ofBytes kb.data.toList) (ofBytes cb.data.toList)
+      (ofBytes pb.data.toList) = true)
     (hone : claimsAtMostOneOk (readSystem (ofBytes kb.data.toList)).val
       (readClaims (ofBytes cb.data.toList)).val = 1)
     (hk : decodeKey kb = some k) (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
@@ -2323,7 +2341,7 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = claimDig ∧
       packDigest8 (Address.blake3Pure kb) = digest8OfWords sysDig ∧
       packDigest8 (Address.blake3Pure cb) = digest8OfWords claimDig := by
-  obtain ⟨hfit, hentry⟩ := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
+  have hentry := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
   obtain ⟨hsd, hcd, -⟩ := verifyMultiStarkProofWithFloor_eq_one_iff.mp hentry
   have hroot := recursionEntry_mirrorAccepts hentry
   have hrest := restDerivedBQ_weak_of_root hroot hfit hk hkey hbounds
@@ -2360,6 +2378,8 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive_onlyClaim
     {sysDig claimDig : Digest32Words} {kb cb pb : ByteArray} {k : Key} {len : Nat}
     (hacc : VerifierEntries.verifyRecursive sysDig claimDig
       (ofBytes kb.data.toList) (ofBytes cb.data.toList) (ofBytes pb.data.toList) = 1)
+    (hfit : VerifierEntries.streamsFit (ofBytes kb.data.toList) (ofBytes cb.data.toList)
+      (ofBytes pb.data.toList) = true)
     (hone : (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).ok = 1)
     (hlen : u64ListLen
       (AggregatePure.aggrOnlyClaim (readClaims (ofBytes cb.data.toList)).val).claim = len)
@@ -2371,9 +2391,9 @@ theorem verifyBatchBytesPinnedWeak_of_verifyRecursive_onlyClaim
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = claimDig ∧
       packDigest8 (Address.blake3Pure kb) = digest8OfWords sysDig ∧
       packDigest8 (Address.blake3Pure cb) = digest8OfWords claimDig := by
-  obtain ⟨-, hentry⟩ := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
+  have hentry := (VerifierEntries.verifyRecursive_accepts _ _ _ _ _).mp hacc
   obtain ⟨hrel, -, -, -⟩ := verifyRootBytesWithFloor_decoders (recursionEntry_mirrorAccepts hentry) hk
-  exact verifyBatchBytesPinnedWeak_of_verifyRecursive hacc
+  exact verifyBatchBytesPinnedWeak_of_verifyRecursive hacc hfit
     (claimsAtMostOneOk_of_onlyClaim hrel hone hlen hclaim) hk hkey hbounds
 
 /-- Aggregator-child variant with `restDerivedBQ` eliminated: `aggrVerifyChildBytes`,
