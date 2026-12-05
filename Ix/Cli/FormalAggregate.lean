@@ -195,8 +195,9 @@ def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
 the claim bytes `outClaimBytes` (`Ix.Claim.ser` of the root claim, or a `--dynamic-claim`'s
 bytes). On the default path (a loaded aggregation system) `Ix.Cli.BatchVerifier.check` decides:
 the Lean verifier on the aggregation key, the root statement and the batch proof, cross-checked
-by the prover library's verifier, or the latter alone; then the Lean key check runs on the
-aggregation key. On the pure-Lean production path (`--aggr-vk`, no system)
+by the prover library's verifier and by the pure-Lean production verifier
+(`Ix.Cli.PureStarkVerifier.verifyAggrRawProof`), or the prover library's verifier alone; then
+the Lean key check runs on the aggregation key. On the pure-Lean production path (`--aggr-vk`, no system)
 `BatchVerifier.checkProduction` decides with `Ix.Cli.PureStarkVerifier.verifyAggrRawProof`
 and the Lean verifier. -/
 def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : ByteArray) :
@@ -205,8 +206,10 @@ def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : By
   let statement := MultiStark.serializeClaims #[Aiur.buildClaim ctx.aggr.index pub #[]]
   match ctx.aggrSystem? with
   | some system =>
-    BatchVerifier.check label ctx.aggr.key statement raw do
-      let _ ← system.verify "MultiStark::ix_aggr" (pub.map (·.val)) raw
+    BatchVerifier.check label ctx.aggr.key statement raw
+      (do let _ ← system.verify "MultiStark::ix_aggr" (pub.map (·.val)) raw)
+      (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
+        outClaimBytes raw)
     BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
       ctx.aggr.key system.fixedSource
   | none =>

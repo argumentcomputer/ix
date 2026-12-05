@@ -7,8 +7,9 @@
   and proof bytes, under runnable hypotheses on the key. `ix verify` runs both
   (`Ix.Cert.MultiStark.Pinned.ixVerifyAccepts`) on every batch proof (`Mode.lean`):
   its answer decides, and the Rust verifier of the prover library runs as a
-  cross-check; a proof is accepted only when both accept, and a disagreement
-  is reported as one. `--rust-verifier` selects `Mode.rust`: the Rust
+  cross-check, and so does the pure-Lean production verifier of the base's
+  `ix verify` (`Ix.Cli.PureStarkVerifier`, passed as `production`); a proof is
+  accepted only when all accept, and a disagreement is reported as one. `--rust-verifier` selects `Mode.rust`: the Rust
   verifier alone decides, and `ix verify` prints that no Lean theorem covers
   the acceptance (`rustOnlyNotice`).
   Commands other than `ix verify` (the acceptance checks `ix prove` and
@@ -71,10 +72,13 @@ def select (p : Cli.Parsed) : IO Unit :=
   modeRef.set (if p.hasFlag rustFlag then .rust else .lean)
 
 /-- **Decide acceptance of a batch proof** of `claims` for `key`: in `Mode.lean`, the Lean
-verifier on `key`, `claims` and the raw proof `proof` decides, and `rust` (the Rust verifier,
-throwing on rejection) must agree; in `Mode.rust`, `rust` alone decides. Throws on rejection or
-disagreement, naming `label`. -/
-def check (label : String) (key claims proof : ByteArray) (rust : IO Unit) : IO Unit := do
+verifier on `key`, `claims` and the raw proof `proof` decides, `rust` (the Rust verifier,
+throwing on rejection) must agree, and so must `production` (the pure-Lean production verifier
+of the base's `ix verify`, `Ix.Cli.PureStarkVerifier`, throwing on rejection), so that this path
+accepts no proof either side's `ix verify` rejected; in `Mode.rust`, `rust` alone decides.
+Throws on rejection or disagreement, naming `label`. -/
+def check (label : String) (key claims proof : ByteArray) (rust : IO Unit)
+    (production : IO Unit := pure ()) : IO Unit := do
   match ← modeRef.get with
   | .internal => rust
   | .rust =>
@@ -87,7 +91,11 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit) : IO 
     let ok ← IO.lazyPure fun _ => verify key claims proof
     let rustError ← try rust; pure none catch e => pure (some (toString e))
     match ok, rustError with
-    | true, none => pure ()
+    | true, none =>
+      try production
+      catch e =>
+        throw (IO.userError s!"{label}: verifier disagreement: the pure-Lean production \
+          verifier rejects the proof ({e}), which the Lean and Rust verifiers accept")
     | false, some e =>
       throw (IO.userError s!"{label}: the Lean verifier rejects the proof (the Rust verifier: {e})")
     | false, none =>

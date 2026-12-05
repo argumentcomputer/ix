@@ -577,7 +577,8 @@ def ixvmClaimsBytes (index : Nat) (claim : Ix.Claim) : ByteArray :=
 
 /-- Verify an IxVM claim proof against `system`. The verifier `Ix.Cli.BatchVerifier.check`
 selects decides: the Lean verifier on the system's key, the claim's public claim and the batch
-proof, cross-checked by the prover library's verifier, or the latter alone. -/
+proof, cross-checked by the prover library's verifier and by the pure-Lean production verifier
+(`Ix.Cli.PureStarkVerifier.verifyIxvmProof`), or the prover library's verifier alone. -/
 def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Unit := do
   let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
   let rust : IO Unit := do
@@ -587,6 +588,7 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Uni
   let (key, index, _) ← system.identity false
   BatchVerifier.check s!"IxVM proof of claim {digest}" key (ixvmClaimsBytes index wrapper.claim)
     (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size) rust
+    (PureStarkVerifier.verifyIxvmProof key index wrapper)
   BatchVerifier.checkFixed "the IxVM key" BatchVerifier.ixvmClaimLength key system.fixedSource
 
 /-- **The pure-Lean production path** (`ix verify --ixvm-vk`): verify an `IXAIUR2` IxVM proof
