@@ -2536,9 +2536,8 @@ def pinningSeedLimbs (pinning : Nat) : U64List :=
     .cons { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 } .nil
   else .nil
 
-/-- Exact `SystemDeserialize::read_sys_params`: seven `u16` parameters, each with its transcript
-limb, then a `u16` flag in `0..1`. The full recursive key reader requires flag 1. The flag contributes
-`pinningSeedLimbs` to the seed. -/
+/-- Decode seven `u16` parameters and the stage-1 flag in `0..1`, with their transcript limbs.
+The recursive key reader also requires the flag to equal 1. -/
 @[circuit_noinline]
 def readSysParams (s : ByteList) : ParseSysParams :=
   let bad : ParseSysParams := { ok := 0, val := dummySysParams, limbs := .nil, rest := .nil }

@@ -88,7 +88,7 @@ theorem read_sys_params_step_pinned {l : List UInt8} {s pv lv s' : SourceValue F
     .cons (limb16 a0 a1) (.cons (limb16 b0 b1) (.cons (limb16 c0 c1) (.cons (limb16 d0 d1)
       (.cons (limb16 e0 e1) (.cons (limb16 f0 f1) (.cons (limb16 g0 g1)
         (pinningSeedLimbs (u16 i0 i1)))))))), k7, ?_, hp, ⟨?_, ?_⟩, ?_, stream_mono (extp.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩) q7⟩
-  · simp only [readSysParams, readU16Limb_bytes, readU16LE_bytes, hp, ↓reduceIte]
+  · simp only [readSysParams, readU16Limb_bytes, readU16LE_bytes, hp]
     simp
   · simp [sysParamsV, natV, hp]
   · exact ⟨canonU16 a0 a1, canonU16 b0 b1, canonU16 c0 c1, canonU16 d0 d1, canonU16 e0 e1,

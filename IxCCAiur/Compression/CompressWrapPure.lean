@@ -3242,6 +3242,8 @@ private structure RealFixture where
   stmt : Digest32Words
   batch : BatchProof
 
+private def fixtureLookupMultiplicity := glNeg (glInv 4)
+
 private def realFixtureKey (mode pin : Nat) : ByteList :=
   let vk : DigestBytes :=
     { d0 := u64BytesOfU32 101, d1 := u64BytesOfU32 202
@@ -3256,9 +3258,8 @@ private def realFixtureKey (mode pin : Nat) : ByteList :=
       queryPowBits := 1
       pinning := pin }
   -- Nodes: 0=Var(1,0,0) [main0], 1=Const(42), 2=Sub(0,1) [zero root], 3=Const(-4⁻¹ mod p_GL) [lookup mult]
-  let negInv4 := glNeg (glInv 4)
   let nodes : SysNodeList :=
-    .cons (.var 1 0 0) (.cons (.const 42) (.cons (.sub 0 1) (.cons (.const negInv4) .nil)))
+    .cons (.var 1 0 0) (.cons (.const 42) (.cons (.sub 0 1) (.cons (.const fixtureLookupMultiplicity) .nil)))
   let lks : SysLookupList :=
     .cons { multNode := 3, args := .cons 0 .nil } .nil
   let circ : SysCircuit :=
@@ -3279,8 +3280,7 @@ over real Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ with:
   * `1`: 1 arity-4 (`log_arity = 2`) FRI round (`logFinalPolyLen = 0`),
   * `2`: 1 binary (`log_arity = 1`) FRI round + non-constant degree-1 Horner final polynomial (`logFinalPolyLen = 1`)! -/
 private def buildRealFixture (mode : Nat) : RealFixture :=
-  let pin := 1
-  let keyBytes := realFixtureKey mode pin
+  let keyBytes := realFixtureKey mode 1
   let claims : U64ListList := .cons (.cons (u64BytesOfNat 42) .nil) .nil
   let claimsBytes := encodeClaims claims
   let sys := (readSystem keyBytes).val
@@ -3294,12 +3294,12 @@ private def buildRealFixture (mode : Nat) : RealFixture :=
   let headers : ShardHeaderList := .cons header .nil
   -- Under pinning the one active circuit claims its single main column, constantly `42`, at `z₀`
   let pinned : OpenedRound :=
-    if pin == 1 then .cons (.cons (.cons (extOfBase 42) .nil) .nil) .nil else .nil
+    .cons (.cons (.cons (extOfBase 42) .nil) .nil) .nil
   let bfs := batchChallenges sys headers .nil pinned
   -- Compute exact `acc0 = (lch + 42)⁻¹`, and degree-3 `S2` polynomial interpolating
   -- `[0, -1/4·acc0, -2/4·acc0, -3/4·acc0]` on `H = {1, g2, g2^2, g2^3}`!
   let acc0 := extInvDirect (extAdd bfs.lch (extOfBase 42))
-  let step := extScale acc0 negInv4
+  let step := extScale acc0 fixtureLookupMultiplicity
   let s2p := idft4Ext extZero step (extScale step 2) (extScale step 3)
   let s2c0 : NatList := .cons (extAt 0 s2p).c0 (.cons (extAt 1 s2p).c0 (.cons (extAt 2 s2p).c0 (.cons (extAt 3 s2p).c0 .nil)))
   let s2c1 : NatList := .cons (extAt 0 s2p).c1 (.cons (extAt 1 s2p).c1 (.cons (extAt 2 s2p).c1 (.cons (extAt 3 s2p).c1 .nil)))
@@ -3336,15 +3336,15 @@ private def buildRealFixture (mode : Nat) : RealFixture :=
   let qOpened : OpenedRound := .cons (.cons qz0 .nil) .nil
   -- Tensor FRI batching weights
   let stage1Pcs : OpenedRound :=
-    if pin == 1 then .cons (.cons s1z0 (.cons s1z1 (.cons s1z0 .nil))) .nil else stage1Opened
+    .cons (.cons s1z0 (.cons s1z1 (.cons s1z0 .nil))) .nil
   let obs := roundOnto stage1Pcs (roundOnto stage2Opened (roundOnto qOpened .nil))
   let inp0 := byteListAppend sfs.postZetaInput obs
   let colRes := sampleExtN { input := inp0, output := .nil } (tensorNumChallenges 3)
-  let openRes := sampleExtN colRes.state (tensorNumChallenges (5 + pin))
+  let openRes := sampleExtN colRes.state (tensorNumChallenges 6)
   let colWs := tensorWeights colRes.vals 3
-  let openWs := tensorWeights openRes.vals (5 + pin)
+  let openWs := tensorWeights openRes.vals 6
   -- DEEP quotient evaluations on the 8-point coset
-  let layer0 := buildDeepLayer8 s1Rows s2Rows qRows s1z0 s1z1 s2z0 s2z1 qz0 colWs openWs zeta zetaNext pin bfs.z0 8 0
+  let layer0 := buildDeepLayer8 s1Rows s2Rows qRows s1z0 s1z1 s2z0 s2z1 qz0 colWs openWs zeta zetaNext 1 bfs.z0 8 0
   let friProof : FriProof :=
     if mode == 0 then
       -- 2 binary (`log_arity = 1`) FRI rounds: 8 -> 4 -> 2 (constant `final_poly`)
@@ -3464,7 +3464,7 @@ private def buildRealFixture (mode : Nat) : RealFixture :=
       stage1Opened := stage1Opened
       stage2Opened := stage2Opened }
   let batch : BatchProof := { headers := headers, messages := .nil, proofs := .cons sp .nil, pinned := pinned }
-  let proofBytes := encodeBatchProof pin batch
+  let proofBytes := encodeBatchProof 1 batch
   let stmt := computeStatementDigest keyBytes claimsBytes
   { keyBytes := keyBytes, claimsBytes := claimsBytes, proofBytes := proofBytes, stmt := stmt, batch := batch }
 
