@@ -1,3 +1,5 @@
+import IxMP.Word
+
 /-!
 # Subtraction kernels (`IxMP.Mpn.Sub`)
 
@@ -9,15 +11,16 @@ in `IxMP.Mpn.Proof.Sub`.
 * `subNIn dst dOff b bOff n m bin` (in place): `dst[dOff, m) -= b[bOff, n) + bin` modulo `(2^64)^m`,
   for `n ≤ m`; the borrow runs through `dst[dOff + n, m)` and the loop stops as soon as it is absorbed.
 
-Code shape as in `IxMP.Mpn.Add`.
+Code shape as in `IxMP.Mpn.Add`; the borrows are `IxMP.Word.subBorrowLo/Out` (pinned since W-b: one
+`subBorrow64`, an `sbb`).
 -/
 
 set_option autoImplicit false
 
 namespace IxMP.Mpn
 
-/-- The borrow out of `x - y - c` for `c ∈ {0, 1}`: two unsigned compares (no branch once
-compiled). -/
+/-- The borrow out of `x - y - c` for `c ∈ {0, 1}`: two unsigned compares, the compare form of the
+loops before W-b (`IxMP.Mpn.subBorrowOut_eq`). -/
 @[inline] def subHi (x y c : UInt64) : UInt64 :=
   (if x < y then 1 else 0) + (if x - y < c then 1 else 0)
 
@@ -28,8 +31,10 @@ def subNLoop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (
   if hi : i < n then
     let x := a[aOff + i]'(by omega)
     let y := b[bOff + i]'(by omega)
-    subNLoop (dst.set (dOff + i) (x - y - c) (by omega)) dOff a aOff b bOff n
-      (by rw [Array.size_set]; exact hd) ha hb (i + 1) (subHi x y c)
+    let r := IxMP.Word.subBorrowLo x y c
+    let c' := IxMP.Word.subBorrowOut x y c
+    subNLoop (dst.set (dOff + i) r (by omega)) dOff a aOff b bOff n
+      (by rw [Array.size_set]; exact hd) ha hb (i + 1) c'
   else dst.set (dOff + n) c hd
 termination_by n - i
 
@@ -61,8 +66,10 @@ def subNInLoop (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bOff n m : 
   if hi : i < n then
     let x := dst[dOff + i]'(by omega)
     let y := b[bOff + i]'(by omega)
-    subNInLoop (dst.set (dOff + i) (x - y - c) (by omega)) dOff b bOff n m hnm
-      (by rw [Array.size_set]; exact hd) hb (i + 1) (subHi x y c)
+    let r := IxMP.Word.subBorrowLo x y c
+    let c' := IxMP.Word.subBorrowOut x y c
+    subNInLoop (dst.set (dOff + i) r (by omega)) dOff b bOff n m hnm
+      (by rw [Array.size_set]; exact hd) hb (i + 1) c'
   else if c = 0 then dst
   else decLoop dst dOff m hd n
 termination_by n - i

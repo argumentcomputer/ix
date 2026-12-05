@@ -5,8 +5,10 @@ import IxMP.Mpn.Sub
 # One limb of an addition or a subtraction (`IxMP.Mpn.Proof.Limb`)
 
 The arithmetic facts about the loop bodies of `IxMP.Mpn.Add` and `IxMP.Mpn.Sub`: with a carry (or
-borrow) of 0 or 1, the two compares give the carry (borrow) out, again 0 or 1. Stated on exactly the
-terms the loop bodies build, so that the loop proofs use them after unfolding the `let`s.
+borrow) of 0 or 1, the carry (borrow) out is again 0 or 1, both for the two-compare form (`add_limb`,
+`sub_limb`) and for `IxMP.Word`'s components the loops use since W-b (`addCarry_limb`,
+`subBorrow_limb`). Stated on exactly the terms the loop bodies build, so that the loop proofs use them
+after unfolding the `let`s.
 -/
 
 set_option autoImplicit false
@@ -147,5 +149,25 @@ theorem subHi_spec (x y c : UInt64) (hc : c.toNat ≤ 1) :
     (x - y - c).toNat + y.toNat + c.toNat = x.toNat + (subHi x y c).toNat * 2 ^ 64 ∧
     (subHi x y c).toNat ≤ 1 :=
   sub_limb x y c hc
+
+/-- **One limb of an addition, word form** (the loops' carries since W-b): `IxMP.Word.addCarry_spec`
+with a carry in of 0 or 1. -/
+theorem addCarry_limb (x y c : UInt64) (hc : c.toNat ≤ 1) :
+    (IxMP.Word.addCarryLo x y c).toNat + (IxMP.Word.addCarryOut x y c).toNat * 2 ^ 64 =
+      x.toNat + y.toNat + c.toNat ∧
+    (IxMP.Word.addCarryOut x y c).toNat ≤ 1 := by
+  refine ⟨?_, IxMP.Word.addCarryOut_le_one x y c⟩
+  rw [IxMP.Word.addCarry_spec, IxMP.Spec.carryOf_of_le_one hc]
+
+/-- **One limb of a subtraction, word form**: `IxMP.Word.subBorrow_spec` with a borrow in of 0 or 1. -/
+theorem subBorrow_limb (x y c : UInt64) (hc : c.toNat ≤ 1) :
+    (IxMP.Word.subBorrowLo x y c).toNat + y.toNat + c.toNat =
+      x.toNat + (IxMP.Word.subBorrowOut x y c).toNat * 2 ^ 64 ∧
+    (IxMP.Word.subBorrowOut x y c).toNat ≤ 1 := by
+  have h := IxMP.Word.subBorrow_spec x y c
+  rw [IxMP.Spec.carryOf_of_le_one hc] at h
+  refine ⟨h, ?_⟩
+  rw [IxMP.Word.subBorrowOut_toNat]
+  split <;> omega
 
 end IxMP.Mpn
