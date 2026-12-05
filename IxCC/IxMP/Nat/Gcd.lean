@@ -66,11 +66,14 @@ def gcd (x y : Natural) : Natural :=
               let t2 := mulLimbN y s
               let u2 := mulLimbN x r
               if _hb2 : ble u2 t2 = true then
-                let a := sub t1 u1
                 let b := sub t2 u2
-                if _hc : blt b y = true then gcd a b
-                else if _hc' : blt a y = true then gcd b a
-                else gcd y (mod x y)
+                if _hc : blt b y = true then
+                  let a := sub t1 u1
+                  gcd a b
+                else
+                  let a := sub t1 u1
+                  if _hc' : blt a y = true then gcd b a
+                  else gcd y (mod x y)
               else gcd y (mod x y)
             else gcd y (mod x y)
           else gcd y (mod x y)
