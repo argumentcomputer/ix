@@ -169,4 +169,83 @@ theorem den_alloc (pol : AllocPol) (H : Heap) (c : Fir.CtorInfo) {vs : List RVal
   simp only [hs, hl]
   rfl
 
+
+/-! ## Denotation in either mode
+
+The default mode's lemmas above that read a cell (`den_loc`, `den_alloc`) keep their statements;
+these are their versions for a heap of either mode (`Heap nc`), where a natural's leaf cell
+(`natCellAt`) denotes its literal. -/
+
+/-- **The denotation of a cell, in either mode**: a natural's leaf cell denotes its literal, any
+other live cell its constructor over its fields' denotations. -/
+theorem den_locN {nc : Bool} {H : Heap nc} {ℓ : Nat} {w : Fir.Val} (h : Den H (.loc ℓ) w) :
+    ∃ r m b, H.cell? ℓ = some (.live r m b) ∧
+      ((∃ n, natCellAt nc m b = some n ∧ w = .lit (.nat n)) ∨
+        (natCellAt nc m b = none ∧ ∃ ws, w = .ctor b.ctor ws ∧
+          toFirList H H.size b.fields = some ws)) := by
+  unfold Den Heap.value? at h
+  rw [toFir_succ_loc] at h
+  cases hc : H.cell? ℓ with
+  | none => simp only [hc] at h; cases h
+  | some c =>
+    simp only [hc] at h
+    cases c with
+    | dead => cases h
+    | live r m b =>
+      simp only at h
+      cases hn : natCellAt nc m b with
+      | some n =>
+        simp only [hn, Option.some.injEq] at h
+        exact ⟨r, m, b, rfl, .inl ⟨n, rfl, h.symm⟩⟩
+      | none =>
+        simp only [hn] at h
+        cases hl : toFirList H H.size b.fields with
+        | none => rw [hl] at h; cases h
+        | some ws => rw [hl] at h; cases h; exact ⟨r, m, b, rfl, .inr ⟨rfl, ws, rfl, hl⟩⟩
+
+/-- A natural's leaf cell denotes its literal. -/
+theorem den_natCellN {nc : Bool} {H : Heap nc} {ℓ r : Nat} {m : OMode} {b : Body} {n : Nat}
+    (hc : H.cell? ℓ = some (.live r m b)) (hn : natCellAt nc m b = some n) :
+    Den H (.loc ℓ) (.lit (.nat n)) := by
+  unfold Den Heap.value?
+  rw [toFir_succ_loc, hc]
+  simp only [hn]
+
+/-- A value's natural (`RVal.natIn`) is its denotation's (`Fir.Val.asNat`), in either mode. -/
+theorem natIn_den {nc : Bool} {H : Heap nc} {v : RVal} {w : Fir.Val} (h : Den H v w) :
+    v.natIn H = w.asNat := by
+  cases v with
+  | lit l =>
+    have : w = .lit l := by simp only [Den, Heap.value?, toFir, Option.some.injEq] at h; exact h.symm
+    subst this
+    rcases l with n | s <;> simp [RVal.natIn, Fir.Val.asNat]
+  | ctor0 c =>
+    have : w = .ctor c [] := by simp only [Den, Heap.value?, toFir, Option.some.injEq] at h; exact h.symm
+    subst this; simp [RVal.natIn, Fir.Val.asNat]
+  | erased =>
+    have : w = .erased := by simp only [Den, Heap.value?, toFir, Option.some.injEq] at h; exact h.symm
+    subst this; simp [RVal.natIn, Fir.Val.asNat]
+  | loc ℓ =>
+    obtain ⟨r, m, b, hc, ⟨n, hn, rfl⟩ | ⟨hn, ws, rfl, _⟩⟩ := den_locN h
+    · rw [RVal.natIn_loc, hc]; simp [hn, Fir.Val.asNat]
+    · rw [RVal.natIn_loc, hc]; simp [hn, Fir.Val.asNat]
+
+/-- A fresh cell of denoting fields denotes its constructor over them, in either mode, unless the
+mode reads it as a natural's leaf cell (`natInfo`, which no constructor allocation of a checked
+program makes). -/
+theorem den_allocN {nc : Bool} (pol : AllocPol) (H : Heap nc) (c : Fir.CtorInfo) {vs : List RVal}
+    {ws : List Fir.Val} (hds : Forall2 (Den H) vs ws)
+    (hn : natCellAt nc pol.mode { ctor := c, fields := vs } = none) :
+    Den (H.alloc pol { ctor := c, fields := vs }).2 (H.alloc pol { ctor := c, fields := vs }).1
+      (.ctor c ws) := by
+  have hx := Ext.alloc pol H { ctor := c, fields := vs }
+  have hl := toFirList_ext hx (fuel' := H.size + 1) (Nat.le_refl _) (toFirList_of_dens hds)
+  have hc := alloc_cell pol H { ctor := c, fields := vs }
+  have hs := alloc_size pol H { ctor := c, fields := vs }
+  rw [alloc_fst]
+  generalize (H.alloc pol { ctor := c, fields := vs }).2 = H' at hx hl hc hs ⊢
+  unfold Den Heap.value?
+  rw [toFir_succ_loc, hc]
+  simp only [hn, hs, hl, Option.map_some]
+
 end IxCC.Own.Proof

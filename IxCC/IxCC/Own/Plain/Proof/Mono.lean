@@ -6,6 +6,8 @@ stuttering and the first-free/recursive-charged join discipline. -/
 
 set_option autoImplicit false
 namespace IxCC.Own.Plain
+
+variable {nc : Bool}
 open IxCC.Sem (Result ClockMono later)
 open IxCC.Sem.Result (Agrees)
 open IxCC.Fir (Var FunId JoinId Arg)
@@ -40,25 +42,25 @@ theorem jump_measure {j : JoinId} {J : List JEntry} {e : JEntry} {rest : List JE
 section
 set_option linter.unusedSectionVars false
 variable {k : Nat}
-  (ih : ∀ j < k, ∀ j', j ≤ j' → ∀ ρ J H c slots, Agrees (eval P j' ρ J H c slots) (eval P j ρ J H c slots))
+  (ih : ∀ j < k, ∀ j', j ≤ j' → ∀ ρ J (H : Heap nc) c slots, Agrees (eval P j' ρ J H c slots) (eval P j ρ J H c slots))
 include ih
 
 theorem callFun_agrees_of {k' : Nat} (hk : k ≤ k') (fd : Fir.Fun) (body : Code)
-    (vs : List RVal) (H : Heap) :
+    (vs : List RVal) (H : Heap nc) :
     Agrees (callFun P k' fd body vs H) (callFun P k fd body vs H) := by
   unfold callFun
   split
   · exact Agrees.later hk fun j j' hj hj' => ih j (by omega) j' (by omega) _ [] H body .leaf
   · exact .refl _
 
-theorem evalCall_agrees_of {k' : Nat} (hk : k ≤ k') (f : FunId) (vs : List RVal) (H : Heap) :
+theorem evalCall_agrees_of {k' : Nat} (hk : k ≤ k') (f : FunId) (vs : List RVal) (H : Heap nc) :
     Agrees (evalCall P k' f vs H) (evalCall P k f vs H) := by
   rw [evalCall_eq, evalCall_eq]
   exact Agrees.ofOption _ fun fd _ => Agrees.ofOption _ fun body _ =>
     callFun_agrees_of P ih hk fd body vs H
 
 mutual
-theorem eval_agrees_of {k' : Nat} (hk : k ≤ k') (ρ : Own.Env) (J : List JEntry) (H : Heap)
+theorem eval_agrees_of {k' : Nat} (hk : k ≤ k') (ρ : Own.Env) (J : List JEntry) (H : Heap nc)
     (c : Code) (slots : Src.NatMap Own.RVal) :
     Agrees (eval P k' ρ J H c slots) (eval P k ρ J H c slots) := by
   match c with
@@ -122,7 +124,7 @@ decreasing_by
     | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
     | (simp only [Code.size] at this ⊢; omega)
 
-theorem evalAlts_agrees_of {k' : Nat} (hk : k ≤ k') (ρ : Own.Env) (J : List JEntry) (H : Heap)
+theorem evalAlts_agrees_of {k' : Nat} (hk : k ≤ k') (ρ : Own.Env) (J : List JEntry) (H : Heap nc)
     (key : Key.CtorKey) (alts : List Alt) (d : Option Code) (slots : Src.NatMap Own.RVal) :
     Agrees (evalAlts P k' ρ J H key alts d slots) (evalAlts P k ρ J H key alts d slots) := by
   match alts, d with
@@ -145,25 +147,25 @@ decreasing_by
 end
 end
 
-theorem eval_agrees_slots : ∀ k k', k ≤ k' → ∀ ρ J H c slots,
+theorem eval_agrees_slots : ∀ k k', k ≤ k' → ∀ ρ J (H : Heap nc) c slots,
     Agrees (eval P k' ρ J H c slots) (eval P k ρ J H c slots) := by
   intro k
   induction k using Nat.strongRecOn with
   | _ k ih => intro k' hk ρ J H c slots; exact eval_agrees_of P ih hk ρ J H c slots
 
-theorem eval_agrees : ∀ k k', k ≤ k' → ∀ ρ J H c,
+theorem eval_agrees : ∀ k k', k ≤ k' → ∀ ρ J (H : Heap nc) c,
     Agrees (eval P k' ρ J H c) (eval P k ρ J H c) :=
   fun k k' hk ρ J H c => eval_agrees_slots P k k' hk ρ J H c .leaf
 
-theorem evalCall_agrees {k k' : Nat} (hk : k ≤ k') (f : FunId) (vs : List RVal) (H : Heap) :
+theorem evalCall_agrees {k k' : Nat} (hk : k ≤ k') (f : FunId) (vs : List RVal) (H : Heap nc) :
     Agrees (evalCall P k' f vs H) (evalCall P k f vs H) :=
   evalCall_agrees_of P (fun j _ j' hj => eval_agrees_slots P j j' hj) hk f vs H
 
-theorem eval_mono (ρ : Own.Env) (J : List JEntry) (H : Heap) (c : Code) :
+theorem eval_mono (ρ : Own.Env) (J : List JEntry) (H : Heap nc) (c : Code) :
     ClockMono fun k => eval P k ρ J H c :=
   Result.Agrees.clockMono fun k k' hk => eval_agrees P k k' hk ρ J H c
 
-theorem run_mono (f : FunId) (args : List RVal) (H : Heap) :
+theorem run_mono (f : FunId) (args : List RVal) (H : Heap nc) :
     ClockMono fun k => run P k f args H :=
   Result.Agrees.clockMono fun _ _ hk => evalCall_agrees P hk f args H
 
