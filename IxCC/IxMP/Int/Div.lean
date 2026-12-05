@@ -86,7 +86,6 @@ def bdivWith (x : Integer) (m : Natural) : Integer :=
 
 end
 
-/-! ## The divisions on lane M's `Natural.div`, `Natural.mod`
 /-! ## The divisions on lane M's `Natural.div`, `Natural.mod`, `Natural.divMod`
 
 Each is the `…With` form above with lane M's functions written in, and one long division is enough:
