@@ -20,6 +20,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
@@ -167,7 +169,7 @@ private theorem bindAll_leaf_mem :
   | _, _ :: _, [], hl, _, _, _, _ => by simp at hl
 
 /-- Function entry with full `@borrowed`, `@unique`, and `priv` isolation invariants. -/
-theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap) (external : Nat → Nat)
+theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap nc) (external : Nat → Nat)
     (params : List Fir.Var) (bs us : List Bool) (vs : List RVal) (ws : List Fir.Val)
     (hd : Sem.Forall2 (Proof.Den H) vs ws) (hl : vs.length = params.length)
     (hf : fresh [] params = true) (hb : Balance H external (selectOwnedVals bs vs))
@@ -249,7 +251,7 @@ theorem ownedState_entryFull_exact (functions : Signatures) (H : Heap) (external
 
 /-- Function entry with arbitrary borrow mask `bs`: owned parameters hold one token each,
 borrowed parameters are backed by `external`. -/
-theorem ownedState_entryWith_exact (functions : Signatures) (H : Heap) (external : Nat → Nat)
+theorem ownedState_entryWith_exact (functions : Signatures) (H : Heap nc) (external : Nat → Nat)
     (params : List Fir.Var) (bs : List Bool) (vs : List RVal) (ws : List Fir.Val)
     (hd : Sem.Forall2 (Proof.Den H) vs ws) (hl : vs.length = params.length)
     (hf : fresh [] params = true) (hb : Balance H external (selectOwnedVals bs vs))
@@ -264,7 +266,7 @@ theorem ownedState_entryWith_exact (functions : Signatures) (H : Heap) (external
     (hprivArgs := fun _ h => False.elim h)
 
 /-- Function entry: parameters own one token each, and the tokens are the arguments' values. -/
-theorem ownedState_entry_exact (functions : Signatures) (H : Heap) (external : Nat → Nat)
+theorem ownedState_entry_exact (functions : Signatures) (H : Heap nc) (external : Nat → Nat)
     (params : List Fir.Var) (vs : List RVal) (ws : List Fir.Val)
     (hd : Sem.Forall2 (Proof.Den H) vs ws) (hl : vs.length = params.length)
     (hf : fresh [] params = true) (hb : Balance H external vs) :
@@ -276,7 +278,7 @@ theorem ownedState_entry_exact (functions : Signatures) (H : Heap) (external : N
   simpa [selectOwnedVals_nil_left, Ctx.entryWith_all_false params [] rfl] using h
 
 /-- Function entry: parameters own one token each. -/
-theorem ownedState_entry (functions : Signatures) (H : Heap) (external : Nat → Nat)
+theorem ownedState_entry (functions : Signatures) (H : Heap nc) (external : Nat → Nat)
     (params : List Fir.Var) (vs : List RVal) (ws : List Fir.Val)
     (hd : Sem.Forall2 (Proof.Den H) vs ws) (hl : vs.length = params.length)
     (hf : fresh [] params = true) (hb : Balance H external vs) :
@@ -288,16 +290,16 @@ theorem ownedState_entry (functions : Signatures) (H : Heap) (external : Nat →
 /-- The accepted bodies, for the call step (with arbitrary per-function join `@unique` masks). -/
 def BodiesCheckedJ (F : Fir.Program) (candidate : Src.NatMap Code)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
-    (allowUniqReset : Bool := !mapHasEnsureUnique candidate) : Prop :=
+    (allowUniqReset : Bool := !mapHasEnsureUnique candidate) (natCells : Bool := false) : Prop :=
   ∀ f fd, f < F.size → F.fun? f = some fd → ∃ body jUniqs, candidate.get? f = some body ∧
     eraseCode body = fd.body ∧
     checkCode .leaf
       (Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1)
-      body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known jUniqs allowUniqReset = .ok ()
+      body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known jUniqs allowUniqReset natCells = .ok ()
 
 /-- The accepted bodies, for the call step (deterministic `effectiveJUniq` & `!mapHasEnsureUnique`). -/
 def BodiesChecked (F : Fir.Program) (candidate : Src.NatMap Code)
-    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : Prop :=
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) (natCells : Bool := false) : Prop :=
   ∀ f fd, f < F.size → F.fun? f = some fd → ∃ body, candidate.get? f = some body ∧
     eraseCode body = fd.body ∧
     checkCode .leaf
@@ -305,12 +307,12 @@ def BodiesChecked (F : Fir.Program) (candidate : Src.NatMap Code)
       body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
       (effectiveJUniq fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
         F.ctors F.known (!mapHasEnsureUnique candidate))
-      (!mapHasEnsureUnique candidate) = .ok ()
+      (!mapHasEnsureUnique candidate) natCells = .ok ()
 
 theorem BodiesChecked.toJ {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs}
-    (h : BodiesChecked F candidate borrows uniqs) :
-    BodiesCheckedJ F candidate borrows uniqs (!mapHasEnsureUnique candidate) := by
+    (h : BodiesChecked F candidate borrows uniqs nc) :
+    BodiesCheckedJ F candidate borrows uniqs (!mapHasEnsureUnique candidate) nc := by
   intro f fd hf hfd
   obtain ⟨body, hb, he, ht⟩ := h f fd hf hfd
   exact ⟨body, _, hb, he, ht⟩
@@ -318,9 +320,9 @@ theorem BodiesChecked.toJ {F : Fir.Program} {candidate : Src.NatMap Code}
 theorem owned_call_of_smaller_full_J {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {allowUniqReset : Bool} {k : Nat}
     (domain : contractProgramDomain F = true)
-    (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset)
-    (ih : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset)
-    {f : Fir.FunId} (hf : f < F.size) {H : Heap} {external : Nat → Nat} {priv : Nat → Prop}
+    (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc)
+    (ih : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset nc)
+    {f : Fir.FunId} (hf : f < F.size) {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
     {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
     (hb : Balance H external (selectOwnedVals (borrows.getD f []) vs))
     (hbrw : ∀ v, v ∈ selectBorrowedVals (borrows.getD f []) vs → ReachableFrom H external v)
@@ -357,9 +359,9 @@ theorem owned_call_of_smaller_full_J {F : Fir.Program} {candidate : Src.NatMap C
 
 theorem owned_call_of_smaller_full {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {k : Nat}
-    (domain : contractProgramDomain F = true) (bodies : BodiesChecked F candidate borrows uniqs)
-    (ih : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs (!mapHasEnsureUnique candidate))
-    {f : Fir.FunId} (hf : f < F.size) {H : Heap} {external : Nat → Nat} {priv : Nat → Prop}
+    (domain : contractProgramDomain F = true) (bodies : BodiesChecked F candidate borrows uniqs nc)
+    (ih : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs (!mapHasEnsureUnique candidate) nc)
+    {f : Fir.FunId} (hf : f < F.size) {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
     {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
     (hb : Balance H external (selectOwnedVals (borrows.getD f []) vs))
     (hbrw : ∀ v, v ∈ selectBorrowedVals (borrows.getD f []) vs → ReachableFrom H external v)
@@ -376,9 +378,9 @@ theorem owned_call_of_smaller_full {F : Fir.Program} {candidate : Src.NatMap Cod
 theorem owned_call_of_smaller_with_J {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {allowUniqReset : Bool} {k : Nat}
     (domain : contractProgramDomain F = true)
-    (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset)
-    (ih : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset)
-    {f : Fir.FunId} (hf : f < F.size) {H : Heap} {external : Nat → Nat}
+    (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc)
+    (ih : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset nc)
+    {f : Fir.FunId} (hf : f < F.size) {H : Heap nc} {external : Nat → Nat}
     {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
     (hb : Balance H external (selectOwnedVals (borrows.getD f []) vs))
     (hbrw : ∀ v, v ∈ selectBorrowedVals (borrows.getD f []) vs → ReachableFrom H external v)
@@ -392,9 +394,9 @@ theorem owned_call_of_smaller_with_J {F : Fir.Program} {candidate : Src.NatMap C
 
 theorem owned_call_of_smaller_with {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {k : Nat}
-    (domain : contractProgramDomain F = true) (bodies : BodiesChecked F candidate borrows uniqs)
-    (ih : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs (!mapHasEnsureUnique candidate))
-    {f : Fir.FunId} (hf : f < F.size) {H : Heap} {external : Nat → Nat}
+    (domain : contractProgramDomain F = true) (bodies : BodiesChecked F candidate borrows uniqs nc)
+    (ih : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs (!mapHasEnsureUnique candidate) nc)
+    {f : Fir.FunId} (hf : f < F.size) {H : Heap nc} {external : Nat → Nat}
     {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
     (hb : Balance H external (selectOwnedVals (borrows.getD f []) vs))
     (hbrw : ∀ v, v ∈ selectBorrowedVals (borrows.getD f []) vs → ReachableFrom H external v)
@@ -405,9 +407,9 @@ theorem owned_call_of_smaller_with {F : Fir.Program} {candidate : Src.NatMap Cod
   owned_call_of_smaller_with_J domain bodies.toJ ih hf hd hb hbrw huniq
 
 theorem owned_call_of_smaller {F : Fir.Program} {candidate : Src.NatMap Code} {k : Nat}
-    (domain : contractProgramDomain F = true) (bodies : BodiesChecked F candidate)
-    (ih : ∀ j, j < k → AtClockOwned F candidate j .leaf .leaf (!mapHasEnsureUnique candidate))
-    {f : Fir.FunId} (hf : f < F.size) {H : Heap} {external : Nat → Nat}
+    (domain : contractProgramDomain F = true) (bodies : BodiesChecked F candidate (natCells := nc))
+    (ih : ∀ j, j < k → AtClockOwned F candidate j .leaf .leaf (!mapHasEnsureUnique candidate) nc)
+    {f : Fir.FunId} (hf : f < F.size) {H : Heap nc} {external : Nat → Nat}
     {vs : List RVal} {ws : List Fir.Val} (hd : Sem.Forall2 (Proof.Den H) vs ws)
     (hb : Balance H external vs) :
     ResultRel H external (Fir.evalCall F k f ws)
@@ -497,8 +499,8 @@ private theorem checkCallBorrowed_zip {Γ : Ctx} :
       · cases hEq
       · exact checkCallBorrowed_zip h x hm'
 
-private theorem ResultRelFull.weakenRetUniq {H : Heap} {external : Nat → Nat} {priv : Nat → Prop}
-    {ctors : List Lam.CtorInfo} {r₁ r₂ strictCtor0 : Bool} {s : Result Fir.Val} {t : Result (RVal × Heap)}
+private theorem ResultRelFull.weakenRetUniq {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
+    {ctors : List Lam.CtorInfo} {r₁ r₂ strictCtor0 : Bool} {s : Result Fir.Val} {t : Result (RVal × Heap nc)}
     (himp : r₂ = true → r₁ = true) (h : ResultRelFull H external priv ctors r₁ strictCtor0 s t) :
     ResultRelFull H external priv ctors r₂ strictCtor0 s t := by
   cases h with
@@ -512,19 +514,19 @@ section
 variable {F : Fir.Program} {candidate : Src.NatMap Code} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {allowUniqReset : Bool}
   (domain : contractProgramDomain F = true) (pins : BoolPinsOk F)
-  (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset)
-variable {k : Nat} (smaller : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset)
+  (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc)
+variable {k : Nat} (smaller : ∀ j, j < k → AtClockOwned F candidate j borrows uniqs allowUniqReset nc)
 include domain pins bodies smaller
 
 mutual
-theorem owned_eval {H : Heap} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
+theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
     {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq}
     {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {slots : Src.NatMap RVal} {slotVals : List RVal}
     {lex : Joins} {Jf : List Fir.JEntry} {Jo : List JEntry} (c : Code)
     (st : OwnedState (signatures F) H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs allowUniqReset)
     (scope : scopeOk (signatures F) live (stackArities Jf) (eraseCode c) = true)
-    (typed : checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset = .ok ()) :
+    (typed : checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc = .ok ()) :
     ResultRelFull H external priv F.ctors retUniq allowUniqReset (Fir.eval F k ρf Jf (eraseCode c))
       (eval { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H c slots) := by
   match c with
@@ -739,7 +741,12 @@ theorem owned_eval {H : Heap} {external : Nat → Nat} {priv : Nat → Prop} {re
       | false =>
         rcases fir_rhs_pure F ρf r ha with hstuck | ⟨w, hw⟩
         · rw [hstuck]; exact .stuck
-        · obtain ⟨v, H', owned', hev, st', hreach, hpriv⟩ := rhs_step pins st hx hn hbs hw
+        · have hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0 := by
+            intro c args he _
+            subst he
+            simp only [rhsIn, Bool.and_eq_true, decide_eq_true_eq] at hr
+            exact hr.1.1.2
+          obtain ⟨v, H', owned', hev, st', hreach, hpriv⟩ := rhs_stepN pins st hx hn hns hbs hw
           rw [hw, Result.bind_ok]
           change ResultRelFull H external priv F.ctors retUniq allowUniqReset _
             ((evalRhs { ctors := F.ctors, known := F.known } ρo H r).bind _)
@@ -748,7 +755,11 @@ theorem owned_eval {H : Heap} {external : Nat → Nat} {priv : Nat → Prop} {re
       | true =>
         -- an array primitive: stuck, both trap (an index out of range), or both return
         obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
-        rcases arr_step st hx (bindStep_prim hbs) with hstuck | ⟨hft, hot⟩ |
+        have hbs' : primStep Γ (primSig F.ctors (.arr op) args.length) x args = .ok Γ' := by
+          have h := bindStep_prim hbs
+          rw [primSig_arr] at h ⊢
+          exact h
+        rcases arr_step st hx hbs' with hstuck | ⟨hft, hot⟩ |
             ⟨w, v, H', owned', hw, hev, st', hreach, hpriv⟩
         · rw [hstuck]; exact .stuck
         · rw [hft]
@@ -903,7 +914,7 @@ decreasing_by
     | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
     | omega
 
-theorem owned_evalAlts {H : Heap} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
+theorem owned_evalAlts {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
     {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq}
     {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {slots : Src.NatMap RVal} {slotVals : List RVal}
     {lex : Joins} {Jf : List Fir.JEntry} {Jo : List JEntry}
@@ -914,8 +925,8 @@ theorem owned_evalAlts {H : Heap} {external : Nat → Nat} {priv : Nat → Prop}
     (hx : x ∈ live) (hvx : ρo.get? x = some vx) (hac : vx.asCtor F.known H = some (key, fields))
     (ha : scopeAlts (signatures F) live (stackArities Jf) (eraseAlts alts) = true)
     (hd : scopeOpt (signatures F) live (stackArities Jf) (eraseOpt d) = true)
-    (typedAlts : checkAlts Δ Γ x alts borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset = .ok ())
-    (typedOpt : checkOpt Δ Γ d borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset = .ok ()) :
+    (typedAlts : checkAlts Δ Γ x alts borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc = .ok ())
+    (typedOpt : checkOpt Δ Γ d borrows uniqs retUniq F.ctors F.known jUniqs allowUniqReset nc = .ok ()) :
     ResultRelFull H external priv F.ctors retUniq allowUniqReset
       (Fir.evalAlts F k ρf Jf key (eraseAlts alts) (eraseOpt d))
       (evalAlts { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H key alts d slots) := by
@@ -956,8 +967,8 @@ end
 theorem owned_refines_of_J {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {allowUniqReset : Bool}
     (domain : contractProgramDomain F = true) (pins : BoolPinsOk F)
-    (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset) :
-    ∀ k, AtClockOwned F candidate k borrows uniqs allowUniqReset := by
+    (bodies : BodiesCheckedJ F candidate borrows uniqs allowUniqReset nc) :
+    ∀ k, AtClockOwned F candidate k borrows uniqs allowUniqReset nc := by
   intro k
   induction k using Nat.strongRecOn with
   | ind k ih =>
@@ -968,8 +979,8 @@ theorem owned_refines_of_J {F : Fir.Program} {candidate : Src.NatMap Code}
 theorem owned_refines_of {F : Fir.Program} {candidate : Src.NatMap Code}
     {borrows : BorrowSigs} {uniqs : UniqSigs}
     (domain : contractProgramDomain F = true) (pins : BoolPinsOk F)
-    (bodies : BodiesChecked F candidate borrows uniqs) :
-    ∀ k, AtClockOwned F candidate k borrows uniqs (!mapHasEnsureUnique candidate) :=
+    (bodies : BodiesChecked F candidate borrows uniqs nc) :
+    ∀ k, AtClockOwned F candidate k borrows uniqs (!mapHasEnsureUnique candidate) nc :=
   owned_refines_of_J domain pins bodies.toJ
 
 end IxCC.Own.Plain

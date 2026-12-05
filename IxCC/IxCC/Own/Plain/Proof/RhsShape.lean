@@ -2,32 +2,33 @@ import IxCC.Own.Plain.Proof.Arrays
 
 set_option autoImplicit false
 namespace IxCC.Own.Plain
+
+variable {nc : Bool}
 open Rc
 open IxCC.Sem (Result)
 
-theorem asCtor_bounded {H : Heap} (hh : HeapOk H) (K : Lam.Known)
+theorem asCtor_bounded {H : Heap nc} (hh : HeapOk H) (K : Lam.Known)
     {v : RVal} {key : Key.CtorKey} {fields : List RVal}
     (hc : v.asCtor K H = some (key, fields)) : ValuesBounded H.size fields := by
   cases v with
   | loc l =>
-    simp only [RVal.asCtor] at hc
-    split at hc
-    · next rc mode body lookup =>
-      simp only [Option.some.injEq, Prod.mk.injEq] at hc
-      rcases hc with ⟨rfl, rfl⟩
+    obtain ⟨rc, mode, body, lookup, ⟨n, _, hc'⟩ | ⟨_, _, hbf⟩⟩ := Proof.asCtor_loc_inv hc
+    · intro v hv
+      obtain ⟨k, rfl⟩ := Proof.asCtor_lit_fields hc' v hv
+      trivial
+    · rw [← hbf]
       intro v hv
       cases v with
       | loc k => exact Nat.lt_trans ((hh l rc mode body lookup).2.2.2.2 k hv) (Proof.cell?_some lookup)
       | _ => trivial
-    · cases hc
   | ctor0 c =>
     simp only [RVal.asCtor, Option.some.injEq, Prod.mk.injEq] at hc
     rcases hc with ⟨rfl, rfl⟩
     simp [ValuesBounded]
-  | erased => cases hc
+  | erased => simp [RVal.asCtor] at hc
   | lit l =>
     cases l with
-    | str s => cases hc
+    | str s => simp [RVal.asCtor] at hc
     | nat n =>
       cases n with
       | zero => cases hz : K.natZero <;> simp_all [RVal.asCtor, ValuesBounded]
@@ -58,11 +59,59 @@ theorem prim_bounded (T : Own.Tables) (n : Nat) {op : Lam.Prim} {args : List RVa
             subst v
             trivial
 
-theorem rhs_shape {H H' : Heap} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} {v : RVal}
+/-- The shape of a scalar primitive's result in either mode (`evalPrim`): the heap unchanged and
+an immediate, or a fresh natural's leaf cell (whose body, one literal under `natInfo`, has the
+arity of its constructor). -/
+theorem evalPrim_shape {H H' : Heap nc} {T : Own.Tables} {op : Lam.Prim} {vs : List RVal}
+    {v : RVal} (hh : HeapOk H) (hop : evalPrim T H op vs = .ok (v, H')) :
+    HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by
+  unfold evalPrim at hop
+  cases hn : natArgsIn H vs with
+  | none => simp [hn] at hop
+  | some ns =>
+    simp only [hn] at hop
+    cases hs : op.sem ns with
+    | none => simp [hs] at hop
+    | some r =>
+      cases r with
+      | nat n =>
+        simp only [hs] at hop
+        by_cases hw : op.isWord = true
+        · simp only [hw, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at hop
+          obtain ⟨h1, h2⟩ := hop; subst h1; subst h2
+          exact ⟨hh, Nat.le_refl _, trivial⟩
+        · simp only [hw, Bool.false_eq_true, ↓reduceIte, placeNat, Result.ok.injEq] at hop
+          by_cases hlt : n < natCellMin
+          · simp only [hlt, ↓reduceIte, Prod.mk.injEq] at hop
+            obtain ⟨h1, h2⟩ := hop; subst h1; subst h2
+            exact ⟨hh, Nat.le_refl _, trivial⟩
+          · simp only [hlt, ↓reduceIte] at hop
+            have hbody : BodyOk H.size (natBody n) :=
+              ⟨by simp [natBody, natInfo, Fir.CtorInfo.arity],
+                by simp [natBody, natInfo, Fir.CtorInfo.arity],
+                fun l hl => by simp [natBody] at hl⟩
+            cases hop
+            exact ⟨heapOk_alloc hh hbody, by simp [Heap.alloc, Heap.size],
+              by simp [Heap.alloc, Heap.size, Bounded]⟩
+      | bool b =>
+        simp only [hs] at hop
+        cases hk : (if b then T.known.boolTrue else T.known.boolFalse) with
+        | none => simp [hk] at hop
+        | some key =>
+          cases hi : Fir.CtorInfo.ofKey T.ctors key with
+          | none => simp [hk, Own.ctor0Of, hi, Result.ofOption, Result.map, Result.bind] at hop
+          | some info =>
+            cases hz : info.fieldless <;>
+              simp [hk, Own.ctor0Of, hi, hz, Result.ofOption, Result.map, Result.bind] at hop
+            obtain ⟨h1, h2⟩ := hop; subst h1; subst h2
+            exact ⟨hh, Nat.le_refl _, trivial⟩
+
+theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} {v : RVal}
     (hh : HeapOk H) (henv : EnvBounded H.size ρ) (hop : evalRhs T ρ H rhs = .ok (v, H')) :
     HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by
   cases rhs with
   | arg a =>
+    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
     cases ha : Own.evalArg ρ a with
     | none => simp [evalRhs, Own.evalRhs, ha] at hop
     | some w =>
@@ -70,6 +119,7 @@ theorem rhs_shape {H H' : Heap} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} 
       rcases hop with ⟨rfl, rfl⟩
       exact ⟨hh, Nat.le_refl _, henv.arg ha⟩
   | ctor c args =>
+    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
     cases ha : Own.evalArgs ρ args with
     | none => simp [evalRhs, Own.evalRhs, ha] at hop
     | some fields =>
@@ -101,19 +151,29 @@ theorem rhs_shape {H H' : Heap} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} 
         simp only [ha, Result.ofOption, Result.bind_ok] at hop
         exact evalArr_shape (fun _ _ h => (Fir.listCtors_spec h).2.1) hh (henv.args args ha) hop
     | false =>
-    rw [evalRhs_of_not_arr T ρ H (r := .prim op args) hpa] at hop
-    cases ha : Own.evalArgs ρ args with
-    | none => simp [Own.evalRhs, ha] at hop
-    | some values =>
-      cases hp : Own.primResult T op values with
-      | ok w =>
-        simp only [Own.evalRhs, ha, hp, Result.map, Result.bind,
-          Result.ok.injEq, Prod.mk.injEq] at hop
-        rcases hop with ⟨rfl, rfl⟩
-        exact ⟨hh, Nat.le_refl _, prim_bounded T H.size hp⟩
-      | timeout | resource _ | trap | stuck =>
-        simp [Own.evalRhs, ha, hp, Result.map, Result.bind] at hop
+    cases nc with
+    | false =>
+      rw [evalRhs_of_not_arr T ρ H (r := .prim op args) hpa] at hop
+      cases ha : Own.evalArgs ρ args with
+      | none => simp [Own.evalRhs, ha] at hop
+      | some values =>
+        cases hp : Own.primResult T op values with
+        | ok w =>
+          simp only [Own.evalRhs, ha, hp, Result.map, Result.bind,
+            Result.ok.injEq, Prod.mk.injEq] at hop
+          rcases hop with ⟨rfl, rfl⟩
+          exact ⟨hh, Nat.le_refl _, prim_bounded T H.size hp⟩
+        | timeout | resource _ | trap | stuck =>
+          simp [Own.evalRhs, ha, hp, Result.map, Result.bind] at hop
+    | true =>
+      rw [evalRhs_prim_true T ρ H hpa] at hop
+      cases ha : Own.evalArgs ρ args with
+      | none => simp [ha, Result.ofOption, Result.bind] at hop
+      | some values =>
+        simp only [ha, Result.ofOption, Result.bind_ok] at hop
+        exact evalPrim_shape hh hop
   | proj x key i =>
+    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
     cases hx : ρ.get? x with
     | none => simp [evalRhs, Own.evalRhs, hx] at hop
     | some value =>
@@ -130,9 +190,11 @@ theorem rhs_shape {H H' : Heap} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rhs} 
             rcases hop with ⟨rfl, rfl⟩
             exact ⟨hh, Nat.le_refl _, asCtor_bounded hh T.known hc field (List.mem_of_getElem? hf)⟩
         · simp [evalRhs, Own.evalRhs, hx, hc, hk] at hop
-  | call f args => simp [evalRhs, Own.evalRhs] at hop
+  | call f args =>
+    rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
+    simp [Own.evalRhs] at hop
 
-private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap}
+private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap nc}
     {src l rc : Nat} {m : OMode} {b : Body} (hget : ρ.get? src = some (.loc l))
     (hcl : H.cell? l = some (.live rc m b)) (hnu : ¬(rc = 1 ∧ m = .dyn)) :
     evalEnsureUnique ρ H src =
@@ -151,7 +213,7 @@ private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap}
       | static => simp only [evalEnsureUnique, hget, hcl]; cases incList H b.fields <;> rfl
     | succ _ => simp only [evalEnsureUnique, hget, hcl]; cases incList H b.fields <;> rfl
 
-theorem evalEnsureUnique_shape {H H' : Heap} {ρ : Own.Env}
+theorem evalEnsureUnique_shape {H H' : Heap nc} {ρ : Own.Env}
     {src : Fir.Var} {v : RVal} (hh : HeapOk H) (henv : EnvBounded H.size ρ)
     (hop : evalEnsureUnique ρ H src = .ok (v, H')) :
     HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by

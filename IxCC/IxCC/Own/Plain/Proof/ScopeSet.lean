@@ -15,6 +15,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open IxCC.Fir (Var JoinId FunId Arg Rhs)
 
 /-- A lookup after `setF` (the insertion of `Src.NatMap`), proved without classical reasoning:

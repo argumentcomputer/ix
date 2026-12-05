@@ -61,7 +61,7 @@ def AllocPol.mode : AllocPol → OMode
 
 /-- **The abstract heap.** Its index `natCells` is the big-`Nat` mode. Under `false` (the default,
 and the mode of every route today) a natural is always a literal and no cell is read as one;
-under `true` a counted canonical natural's leaf cell (`natCell?`) denotes its literal (`toFir`),
+under `true` a canonical natural's leaf cell (`natCell?`) denotes its literal (`toFir`),
 peels as it (`RVal.asCtor`) and is read as a natural (`RVal.natIn`). The index is a phantom: the
 cells are the same. It fixes, for a theorem over heaps, which reading the denotations use, and so
 ties that reading to the ownership checker's mode (`Own.Plain.checkOwned`'s `natCells`). Written
@@ -109,16 +109,14 @@ def natInfo : Fir.CtorInfo := { key := .arr, tag := 1, nobj := 0, nscalar := 1, 
 /-- The body of the leaf cell of the natural `n`. -/
 def natBody (n : Nat) : Body := { ctor := natInfo, fields := [.lit (.nat n)] }
 
-/-- **The natural a live cell holds**, if it is a natural's leaf cell: a counted (`dyn`) cell whose
-body is `natBody n` with `n` canonical (`natCellMin ≤ n`). -/
-def natCell? : OMode → Body → Option Nat
-  | .dyn, ⟨c, [.lit (.nat n)]⟩ => if c = natInfo ∧ natCellMin ≤ n then some n else none
-  | _, _ => none
+/-- **The natural a live cell holds**, if it is a natural's leaf cell: a body `natBody n` with `n`
+canonical (`natCellMin ≤ n`). The mode is not read (`natCellAt_mode`): a `Nat` primitive places a
+natural's cell counted (`dyn`), and a copy of it (`ensureUnique`) reads as the same natural. -/
+def natCell? (_ : OMode) : Body → Option Nat
+  | ⟨c, [.lit (.nat n)]⟩ => if c = natInfo ∧ natCellMin ≤ n then some n else none
+  | _ => none
 
 /-! ### Facts about `natCell?` -/
-
-@[simp] theorem natCell?_static (b : Body) : natCell? .static b = none := by
-  unfold natCell?; split <;> simp_all
 
 theorem natCell?_natBody {n : Nat} (h : natCellMin ≤ n) : natCell? .dyn (natBody n) = some n := by
   simp [natCell?, natBody, h]
@@ -156,13 +154,13 @@ theorem natCell?_of_table {ctors : List Lam.CtorInfo} {m : OMode} {b : Body}
     (h : Fir.CtorInfo.ofKey ctors b.ctor.key = some b.ctor) : natCell? m b = none :=
   natCell?_of_ctor_ne (ne_natInfo_of_nscalar (ofKey_nscalar h))
 
-/-- A natural's leaf cell is counted, its body is `natBody n`, and `n` is canonical. -/
+/-- A natural's leaf cell's body is `natBody n`, and `n` is canonical. -/
 theorem natCell?_eq_some {m : OMode} {b : Body} {n : Nat} (h : natCell? m b = some n) :
-    m = .dyn ∧ b = natBody n ∧ natCellMin ≤ n := by
+    b = natBody n ∧ natCellMin ≤ n := by
   unfold natCell? at h
   split at h
   · split at h
-    · next hc => cases h; obtain ⟨rfl, hn⟩ := hc; exact ⟨rfl, rfl, hn⟩
+    · next hc => cases h; obtain ⟨rfl, hn⟩ := hc; exact ⟨rfl, hn⟩
     · cases h
   · cases h
 
@@ -275,12 +273,12 @@ def natCellAt : Bool → OMode → Body → Option Nat
 
 @[simp] theorem natCellAt_true (m : OMode) (b : Body) : natCellAt true m b = natCell? m b := rfl
 
-/-- A natural's leaf cell, as either mode reads it, is counted, canonical and `natBody n`. -/
+/-- A natural's leaf cell, as either mode reads it, is canonical and `natBody n`. -/
 theorem natCellAt_eq_some {nc : Bool} {m : OMode} {b : Body} {n : Nat}
-    (h : natCellAt nc m b = some n) : nc = true ∧ m = .dyn ∧ b = natBody n ∧ natCellMin ≤ n := by
+    (h : natCellAt nc m b = some n) : nc = true ∧ b = natBody n ∧ natCellMin ≤ n := by
   cases nc with
   | false => cases h
-  | true => exact ⟨rfl, natCell?_eq_some h⟩
+  | true => exact ⟨rfl, natCell?_eq_some (m := m) h⟩
 
 theorem natCellAt_of_ctor_ne {nc : Bool} {m : OMode} {b : Body} (h : b.ctor ≠ natInfo) :
     natCellAt nc m b = none := by
@@ -290,8 +288,9 @@ theorem natCellAt_of_table {nc : Bool} {ctors : List Lam.CtorInfo} {m : OMode} {
     (h : Fir.CtorInfo.ofKey ctors b.ctor.key = some b.ctor) : natCellAt nc m b = none := by
   cases nc <;> simp [natCell?_of_table h]
 
-theorem natCellAt_static {nc : Bool} (b : Body) : natCellAt nc .static b = none := by
-  cases nc <;> simp
+/-- A cell's mode is not read as a natural's. -/
+theorem natCellAt_mode (nc : Bool) (m m' : OMode) (b : Body) : natCellAt nc m b = natCellAt nc m' b := by
+  cases nc <;> rfl
 
 /-- A cell under a constructor whose key is not the reserved `.arr` is not a natural's. -/
 theorem natCellAt_of_key_ne {nc : Bool} {m : OMode} {b : Body} (h : b.ctor.key ≠ .arr) :
