@@ -76,7 +76,7 @@ the restated lemmas, and the text checks `DefAsserts` uses. -/
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arrProcs_length' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrProcs_length
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRawTablesOf_freeLeaf_abi' depends on axioms: [propext, Quot.sound] -/
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRawTablesOf_freeLeaf_abi' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrRawTablesOf_freeLeaf_abi
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.ValRepOk_packed_noRefs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
