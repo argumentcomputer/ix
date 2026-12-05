@@ -65,6 +65,120 @@ def resName : Option IxCC.Grounding.FoTy → String
 def short (s : String) (n : Nat := 160) : String :=
   if s.length ≤ n then s else (s.take n).toString ++ "…"
 
+/-- A shape, compactly: `N` a natural, `wB` a word of `B` bits, `[e]` an array, `dI` data entry `I`,
+`E` an enumeration, `_` irrelevant. -/
+def showShape : Shape → String
+  | .nat => "N"
+  | .enum _ => "E"
+  | .data d => s!"d{d}"
+  | .irr => "_"
+  | .fn a b => s!"({showShape a} → {showShape b})"
+  | .inter a b => s!"({showShape a} ∧ {showShape b})"
+  | .any => "any"
+  | .natLt b => s!"N<{b}"
+  | .arr e _ => s!"[{showShape e}]"
+  | .word w => s!"w{w.bits}"
+
+/-- The constants a term names at levels `ls`, instantiated, that have no instance in `insts`. -/
+def missingIn (insts : List (Src.CId × Src.Levels × Shape)) (ls : Src.Levels) :
+    Src.Term → List (Src.CId × Src.Levels) → List (Src.CId × Src.Levels)
+  | .const c us, acc =>
+    let ls' := us.map (Src.evalUniv ls)
+    if (SrcShape.instsOf insts c ls').isEmpty && !acc.contains (c, ls') then acc ++ [(c, ls')]
+    else acc
+  | .app f a _ r, acc =>
+    if r.irrAt ls then missingIn insts ls f acc
+    else missingIn insts ls a (missingIn insts ls f acc)
+  | .lam _ _ t, acc => missingIn insts ls t acc
+  | .letE _ _ r _ v b, acc =>
+    if r.irrAt ls then missingIn insts ls b acc
+    else missingIn insts ls b (missingIn insts ls v acc)
+  | .proj _ _ e, acc => missingIn insts ls e acc
+  | _, acc => acc
+
+/-- A term's head, briefly. -/
+def headName (src : Src.Program) (names : Std.HashMap String Ixon.Address) : Src.Term → String
+  | .const c _ => nameOf names src c
+  | .var i => s!"#{i}"
+  | .lam .. => "λ"
+  | .letE .. => "let"
+  | .proj _ i _ => s!"proj {i}"
+  | .natLit n => s!"{n}"
+  | .app .. => "app"
+  | _ => "term"
+
+/-- **Where the check of `t` against `σ` fails**, retracing `chkWith`/`synth` (a reading, unproved;
+by fuel): the first relevant subterm whose synthesis does not give what its position needs. -/
+def explain (src : Src.Program) (names : Std.HashMap String Ixon.Address) (cert : SrcShape.Cert)
+    (ls : Src.Levels) : Nat → List Shape → Src.Term → Shape → String
+  | 0, _, _, _ => "(fuel)"
+  | fuel + 1, Γ, t, σ =>
+    let syn := fun (Γ : List Shape) (t : Src.Term) (e : SrcShape.Exp) =>
+      SrcShape.synthT cert.insts cert.datas cert.lets cert.words ls Γ t e
+    if SrcShape.chkWith (syn Γ t) (SrcShape.isLam t) σ then "ok"
+    else
+      match t, σ with
+      | .lam b _ body, .fn σ1 τ =>
+        if b.propWhen.allowsBeta ls then explain src names cert ls fuel (σ1 :: Γ) body τ
+        else "λ not applied at these levels"
+      | .letE _ _ r _ v body, _ =>
+        if r.irrAt ls then explain src names cert ls fuel (.irr :: Γ) body σ
+        else
+          match syn Γ v .none with
+          | σv :: _ => explain src names cert ls fuel (σv :: Γ) body σ
+          | [] => s!"let value {headName src names v} has no shape"
+      | .app .., _ =>
+        let (h, args) := t.spine
+        let fs := match h with
+          | .lam .. => []
+          | _ => syn Γ h .none
+        if fs.isEmpty then s!"head {headName src names h} has no shape in Γ {Γ.map showShape}"
+        else
+          let rec go : Nat → List Shape → List Src.Term.Arg → String
+            | _, cur, [] =>
+              s!"{headName src names h}: results {cur.map showShape}, wanted {showShape σ}"
+            | i, cur, a :: rest =>
+              if a.2.2.irrAt ls then
+                let nxt := cur.filterMap fun s => match s with
+                  | .fn .irr τ => some τ
+                  | _ => none
+                if nxt.isEmpty then
+                  s!"{headName src names h}: argument {i} irrelevant, candidates {cur.map showShape}"
+                else go (i + 1) nxt rest
+              else
+                let nxt := cur.filterMap fun s => match s with
+                  | .fn σa τ =>
+                    if SrcShape.chkWith (syn Γ a.1) (SrcShape.isLam a.1) σa then some τ else none
+                  | _ => none
+                if nxt.isEmpty then
+                  let doms := cur.filterMap fun s => match s with
+                    | .fn σa _ => some σa
+                    | _ => none
+                  let sub := match doms with
+                    | d :: _ => explain src names cert ls fuel Γ a.1 d
+                    | [] => "no function candidate"
+                  s!"{headName src names h}: argument {i} ({headName src names a.1}, shapes \
+                    {(syn Γ a.1 .none).map showShape}) fits no domain of {doms.map showShape}; \
+                    in it: {sub}"
+                else go (i + 1) nxt rest
+          go 0 fs args
+      | .proj _ i e, _ =>
+        s!"proj {i} of {headName src names e} (shapes {(syn Γ e .none).map showShape}) is not \
+          {showShape σ}"
+      | .var i, _ => s!"variable #{i} has {(Γ[i]?).map showShape}, wanted {showShape σ}"
+      | _, _ => s!"{headName src names t} is not {showShape σ}"
+
+/-- Why an instance the decision refuses is refused, as far as a reading can tell: for a body,
+the constants it names with no instance at their levels, and where its check fails. -/
+def whyRefused (src : Src.Program) (names : Std.HashMap String Ixon.Address)
+    (cert : SrcShape.Cert) (e : Src.CId × Src.Levels × Shape) : String :=
+  match IxCC.SrcShape.Produce.bodyOf src e.1 with
+  | some t =>
+    let miss := missingIn cert.insts e.2.1 t []
+    s!"body names without an instance: {miss.map fun (c, ls) => s!"{nameOf names src c}@{ls}"}; \
+      check: {explain src names cert e.2.1 60 [] t e.2.2}"
+  | none => "not a body"
+
 /-- The checked source the certified plain-RC route's replay makes, and root 0's constant. -/
 def compileSrc (ixe eqs rootName : String) :
     IO (Option (Src.Program × Src.CId × Std.HashMap String Ixon.Address)) := do
@@ -106,8 +220,8 @@ def rebind (src : Src.Program) (c : Src.CId) (op : Src.ArrayOp) (thm : Src.CId) 
 /-- The decision with arrays on a program: the certificate, and whether root 0 is accepted. -/
 def decideT (src : Src.Program) (root : Src.CId) : SrcShape.Cert × SrcShape.Cert × Bool × Bool :=
   let roots := src.roots.map (·.2)
-  let sc0 := IxCC.SrcShape.Produce.arrayifyCert src
-    (IxCC.SrcShape.Produce.produceAllWith src roots 400 40000 false).1
+  let sc0 := IxCC.SrcShape.Produce.mergeEntries 8 (IxCC.SrcShape.Produce.arrayifyCert src
+    (IxCC.SrcShape.Produce.produceAllWith src roots 400 40000 false).1)
   let scT := IxCC.SrcShape.Produce.pruneT src 64 sc0
   let certT := SrcShape.certOkT src scT
   let rootT := match resTy src root with
@@ -148,10 +262,21 @@ def run (ixe eqs rootName label : String) (input : Option (List Nat)) (clock : N
         s!"{nameOf names src e.1} ({kindOf (src.table.resolveOf e.1)})"}",
      s!"new: limb word instances accepted: {limbInsts.map fun e =>
         s!"{nameOf names src e.1} ({kindOf (src.table.resolveOf e.1)})"}",
-     s!"new: root instances proposed: {(sc0.insts.filter (·.1 == root)).map fun e => short (repr e.2.2).pretty}"] ++
-    ((pruned.take 15).map fun e =>
-      s!"new: pruned {nameOf names src e.1} ({kindOf (src.table.resolveOf e.1)}) at \
-        {short (repr e.2.2).pretty}")
+     s!"new: root instances proposed: {(sc0.insts.filter (·.1 == root)).map fun e =>
+        showShape e.2.2}"]
+  -- the instances refused before any cascade: the causes
+  let bad1 := sc0.insts.filter fun e => !SrcShape.entryOkT src sc0 e.1 e.2.1 e.2.2
+  notes := notes ++ [s!"new: {bad1.length} instances refused in the proposed certificate \
+    (the rest of the {pruned.length} pruned follow from them)"] ++
+    ((bad1.take 25).map fun e =>
+      s!"new: refused {nameOf names src e.1} ({kindOf (src.table.resolveOf e.1)}) @{e.2.1} at \
+        {short (showShape e.2.2) 240}; {short (whyRefused src names sc0 e) 1200}")
+  -- the instances dropped by the cascade, read against the final certificate (when the root is)
+  if !rootT then
+    let cascade := pruned.filter fun e => !bad1.contains e
+    notes := notes ++ ((cascade.take 25).map fun e =>
+      s!"new: cascade {nameOf names src e.1} ({kindOf (src.table.resolveOf e.1)}) @{e.2.1} at \
+        {short (showShape e.2.2) 240}; {short (whyRefused src names scT e) 1200}")
   -- (N1), (N2): instances under which F6a or F6w would be stuck
   let mut negBad : List String := []
   let mut negCount := 0

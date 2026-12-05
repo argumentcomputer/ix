@@ -20,7 +20,9 @@ or a value of the shape), which is what `NeverStuck` and the trap-reporting outc
   `swap`: F6a has no case for them and is stuck;
 * **the limb components** among the word operations (`wordArgsT`): `clz64`, `mulWideLo`, `mulWideHi`
   and the four carry and borrow components (ternary). Not `divWideQ`/`divWideR`, which F6w leaves
-  stuck when the high word is not below the divisor.
+  stuck when the high word is not below the divisor;
+* **empty recursors** (`HeadOkT.recrEmpty`, `casesEmpty`: `False.rec`, the absurd eliminator of
+  `nomatch` and of a proof-guarded `List.getLast`), which F4 makes a trap on any arguments.
 
 What is shared with the old judgment, unchanged: the signature (`Sig`), the **term judgment**
 `HasShape` (it never mentions values, heads or traps; arrays enter only through the instances of
@@ -119,6 +121,20 @@ inductive HeadOkT (p : Program) (sig : Sig) : Head → Levels → List Shape →
   /-- `Array.mk α l` on a `List` entry -/
   | arrMk (sα e : Shape) (d : Nat) : ArrKnown p → ListEntry p sig d e →
       HeadOkT p sig (.array .mk) [0] [sα, .data d] (.arr e none)
+  /-- F4: an empty recursor at these levels (`False.rec`, the absurd eliminator) traps, whatever
+  its arguments -/
+  | recrEmpty (r : CId) (ls : Levels) (σs : List Shape) (τ : Shape) (s kk : Bool)
+      (lv np nmot nmin ni : Nat) (ind : CId) (rules : List Rule) (ty : Term) :
+      p.decl? r = some (.recr s kk lv np nmot nmin ni ind rules ty) →
+      (p.table.recKindOf r).map (·.atLevels ls) = some .empty →
+      σs.length = np + nmot + nmin + ni + 1 → HeadOkT p sig (.recr r) ls σs τ
+  /-- F4 at a `case` entry over an empty recursor: a trap -/
+  | casesEmpty (c r : CId) (ls : Levels) (σs : List Shape) (τ : Shape) (s kk : Bool)
+      (lv np nmot nmin ni : Nat) (ind : CId) (rules : List Rule) (ty : Term) :
+      p.table.resolveOf c = some (.case r) →
+      p.decl? r = some (.recr s kk lv np nmot nmin ni ind rules ty) →
+      (p.table.recKindOf r).map (·.atLevels ls) = some .empty →
+      σs.length = np + 1 + ni + 1 + nmin → HeadOkT p sig (.cases c) ls σs τ
 
 /-! ## The value judgment -/
 
@@ -653,6 +669,29 @@ theorem HeadOkT.arity (hsig : SigOkT p sig) {h : Head} {ls : Levels} {σs : List
   | arrSet sα e sh hk => rfl
   | arrSetIf sα e hk => rfl
   | arrMk sα e d hk hL => rfl
+  | recrEmpty r ls σs τ s kk lv np nmot nmin ni ind rules ty hdecl _ hlen =>
+    simp [Program.headArity, hdecl, Decl.recArity, hlen]
+  | casesEmpty c r ls σs τ s kk lv np nmot nmin ni ind rules ty hres hdecl _ hlen =>
+    simp [Program.headArity, hres, hdecl, hlen]
+
+/-! ## F4 at an empty recursor -/
+
+theorem fire_recr_empty (p : Program) (k : Nat) (ls : Levels) (r : CId) (args : List Slot)
+    {s kk : Bool} {lv np nmot nmin ni : Nat} {ind : CId} {rules : List Rule} {ty : Term}
+    (hdecl : p.decl? r = some (.recr s kk lv np nmot nmin ni ind rules ty))
+    (hkind : (p.table.recKindOf r).map (·.atLevels ls) = some .empty) :
+    fire p k (.recr r) ls args = later k fun _ => .trap := by
+  rw [fire_recr]
+  simp only [hdecl, hkind] <;> rfl
+
+theorem fire_cases_empty (p : Program) (k : Nat) (ls : Levels) (c r : CId) (args : List Slot)
+    {s kk : Bool} {lv np nmot nmin ni : Nat} {ind : CId} {rules : List Rule} {ty : Term}
+    (hres : p.table.resolveOf c = some (.case r))
+    (hdecl : p.decl? r = some (.recr s kk lv np nmot nmin ni ind rules ty))
+    (hkind : (p.table.recKindOf r).map (·.atLevels ls) = some .empty) :
+    fire p k (.cases c) ls args = later k fun _ => .trap := by
+  rw [fire_cases]
+  simp only [hres, hdecl, hkind] <;> rfl
 
 /-! ## F6w on words -/
 
@@ -1447,6 +1486,16 @@ theorem allOkT (hsig : SigOkT p sig) : ∀ k, AllOkT p sig k := by
     cases hh with
     | old hh => exact hfireOld _ _ _ _ _ hh hslots
     | word w op ls σs τ hw hτ => exact hword w op ls σs τ slots hw hτ hslots
+    | recrEmpty r ls σs τ s kk lv np nmot nmin ni ind rules ty hdecl hkind _ =>
+      rw [fire_recr_empty p k ls r slots hdecl hkind]
+      cases k with
+      | zero => exact .inl rfl
+      | succ k => exact .inr (.inl rfl)
+    | casesEmpty c r ls σs τ s kk lv np nmot nmin ni ind rules ty hres hdecl hkind _ =>
+      rw [fire_cases_empty p k ls c r slots hres hdecl hkind]
+      cases k with
+      | zero => exact .inl rfl
+      | succ k => exact .inr (.inl rfl)
     | _ => exact fire_arrayT_ok hslot hh' hslots
   -- E8 (δ)
   have hconst : ∀ (ls : Levels) (c : CId) (σ : Shape), sig.inst c ls σ →

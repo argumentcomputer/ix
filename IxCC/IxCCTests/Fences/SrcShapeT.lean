@@ -1,53 +1,12 @@
 import IxCC.Shape.Src.CheckT
 
 /-! Required axiom fences for the shape discipline with arrays (lane S2 of the IxMP swarm, E4):
-`IxCC.Shape.Src.JudgmentT` (the parallel judgment, its embedding of the old one, and the
-never-stuck progress proof `allOkT`, `run_okT`, `neverStuck_of_shape_viewT`),
+`IxCC.Shape.Src.JudgmentT` (the parallel judgment, its embedding of the old one, the empty
+recursors, and the never-stuck progress proof `allOkT`, `run_okT`, `neverStuck_of_shape_viewT`),
+`IxCC.Shape.Src.SynthT` (synthesis that reads a word as its tower entry, `synthT_sound`) and
 `IxCC.Shape.Src.CheckT` (the decision `certOkT`, `sigOkT_of_certT`, `neverStuck_of_checkT` and the
-root corollaries). (`IxCCCorrect.GroundShapeT`'s theorem is fenced in its own module.) Each is within
+root corollaries). `IxCCCorrect.GroundShapeT`'s theorem is fenced in its own module. Each is within
 `propext`, `Classical.choice`, `Quot.sound`. -/
-
-/-- info: 'IxCC.SrcShape.arrKnown_of' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.arrKnown_of
-
-/-- info: 'IxCC.SrcShape.listEntry_of' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.SrcShape.listEntry_of
-
-/-- info: 'IxCC.SrcShape.arrayOk_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.arrayOk_sound
-
-/-- info: 'IxCC.SrcShape.entryOkT_sound' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.entryOkT_sound
-
-/-- info: 'IxCC.SrcShape.certOkT_of_certOk' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.certOkT_of_certOk
-
-/-- info: 'IxCC.SrcShape.valOkT_single' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.SrcShape.valOkT_single
-
-/-- info: 'IxCC.SrcShape.wordEntryOk_rangeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.wordEntryOk_rangeT
-
-/-- info: 'IxCC.SrcShape.sigOkT_of_certT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.sigOkT_of_certT
-
-/-- info: 'IxCC.SrcShape.neverStuck_of_checkT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.neverStuck_of_checkT
-
-/-- info: 'IxCC.SrcShape.neverStuck_of_checkT_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.neverStuck_of_checkT_nat
-
-/-- info: 'IxCC.SrcShape.rc_neverStuck_of_checkT_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.rc_neverStuck_of_checkT_nat
-
-/-- info: 'IxCC.SrcShape.neverStuck_of_checkT_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.neverStuck_of_checkT_enum
-
-/-- info: 'IxCC.SrcShape.rc_neverStuck_of_checkT_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.rc_neverStuck_of_checkT_enum
-
-/-- info: 'IxCC.SrcShape.neverStuck_checked_of_certT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.SrcShape.neverStuck_checked_of_certT
 
 /-- info: 'IxCC.SrcShape.wordArgsT_of_wordArgs' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.SrcShape.wordArgsT_of_wordArgs
@@ -169,6 +128,12 @@ root corollaries). (`IxCCCorrect.GroundShapeT`'s theorem is fenced in its own mo
 /-- info: 'IxCC.SrcShape.HeadOkT.arity' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.HeadOkT.arity
 
+/-- info: 'IxCC.SrcShape.fire_recr_empty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.fire_recr_empty
+
+/-- info: 'IxCC.SrcShape.fire_cases_empty' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.fire_cases_empty
+
 /-- info: 'IxCC.SrcShape.wordValueT_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.wordValueT_ok
 
@@ -222,3 +187,69 @@ root corollaries). (`IxCCCorrect.GroundShapeT`'s theorem is fenced in its own mo
 
 /-- info: 'IxCC.SrcShape.view_enum_okT' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.view_enum_okT
+
+/-- info: 'IxCC.SrcShape.hasShape_partsT' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.SrcShape.hasShape_partsT
+
+/-- info: 'IxCC.SrcShape.synthT_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.synthT_sound
+
+/-- info: 'IxCC.SrcShape.chkT_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.chkT_sound
+
+/-- info: 'IxCC.SrcShape.rulesOkT_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.rulesOkT_sound
+
+/-- info: 'IxCC.SrcShape.recrOkAtT_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.recrOkAtT_sound
+
+/-- info: 'IxCC.SrcShape.recrSubOkAtT_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.recrSubOkAtT_sound
+
+/-- info: 'IxCC.SrcShape.arrKnown_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.arrKnown_of
+
+/-- info: 'IxCC.SrcShape.listEntry_of' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.SrcShape.listEntry_of
+
+/-- info: 'IxCC.SrcShape.arrayOk_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.arrayOk_sound
+
+/-- info: 'IxCC.SrcShape.arityShapeOk_sound' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.SrcShape.arityShapeOk_sound
+
+/-- info: 'IxCC.SrcShape.isEmptyKind_sound' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.SrcShape.isEmptyKind_sound
+
+/-- info: 'IxCC.SrcShape.entryOkT_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.entryOkT_sound
+
+/-- info: 'IxCC.SrcShape.certOkT_of_certOk' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.certOkT_of_certOk
+
+/-- info: 'IxCC.SrcShape.valOkT_single' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.SrcShape.valOkT_single
+
+/-- info: 'IxCC.SrcShape.wordEntryOk_rangeT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.wordEntryOk_rangeT
+
+/-- info: 'IxCC.SrcShape.sigOkT_of_certT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.sigOkT_of_certT
+
+/-- info: 'IxCC.SrcShape.neverStuck_of_checkT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.neverStuck_of_checkT
+
+/-- info: 'IxCC.SrcShape.neverStuck_of_checkT_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.neverStuck_of_checkT_nat
+
+/-- info: 'IxCC.SrcShape.rc_neverStuck_of_checkT_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.rc_neverStuck_of_checkT_nat
+
+/-- info: 'IxCC.SrcShape.neverStuck_of_checkT_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.neverStuck_of_checkT_enum
+
+/-- info: 'IxCC.SrcShape.rc_neverStuck_of_checkT_enum' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.rc_neverStuck_of_checkT_enum
+
+/-- info: 'IxCC.SrcShape.neverStuck_checked_of_certT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.SrcShape.neverStuck_checked_of_certT

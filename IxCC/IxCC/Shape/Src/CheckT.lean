@@ -1,4 +1,5 @@
 import IxCC.Shape.Src.JudgmentT
+import IxCC.Shape.Src.SynthT
 import IxCC.Shape.Src.Tree
 
 /-!
@@ -6,9 +7,12 @@ import IxCC.Shape.Src.Tree
 
 `IxCC.Shape.Src.JudgmentT`'s judgment decided from the same untrusted certificate as `certOk`
 (`Cert`): `certOkT` is `certOk` with each instance checked by `entryOkT`, which accepts what
-`entryOk` accepts and, beyond it, an instance of an array primitive (`arrayOk`, at levels `[0]`) or
-of a word operation of `wordArgsT` (`wordOkT`). `sigOkT_of_certT`: `SigOkT`. Every per-kind check of
-`IxCC.Shape.Src.Check` is reused unchanged through `entryOk_sound` and `ConstOk.toT`.
+`entryOk` accepts and, beyond it (`entryExtOk`), an instance of an array primitive (`arrayOk`, at
+levels `[0]`), of a word operation of `wordArgsT` (`wordOkT`), of an empty recursor or a `case`
+entry over one (`arityShapeOk`: F4 traps), or a body or recursor checked with `synthT` (which reads a
+word as its tower entry, so a word decision's reference body checks). `sigOkT_of_certT`: `SigOkT`.
+Every per-kind check of `IxCC.Shape.Src.Check` is reused unchanged through `entryOk_sound` and
+`ConstOk.toT`.
 
 What the decision gives (`neverStuck_of_checkT` and the root corollaries): the viewed source is
 **never stuck** at a root whose instance the certificate lists. It may trap (an array access out of
@@ -134,12 +138,55 @@ theorem arrayOk_sound {p : Program} {cert : Cert} {op : ArrayOp} {σ : Shape}
   · -- pop
     exact ⟨_, _, .arrPop (argAt 0 σ) (elemOf (argAt 1 σ)) (arrKnown_of h.1), h.2⟩
 
+/-- The instance has exactly `n` arguments, of any shapes, and any result (a head that traps). -/
+def arityShapeOk (n : Nat) (σ : Shape) : Bool :=
+  decide ((argsUpTo n σ).length = n) && decide (σ = arrows (argsUpTo n σ) (resAfter n σ))
+
+theorem arityShapeOk_sound {n : Nat} {σ : Shape} (h : arityShapeOk n σ = true) :
+    ∃ σs τ, σs.length = n ∧ σ = arrows σs τ := by
+  simp only [arityShapeOk, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact ⟨_, _, h.1, h.2⟩
+
+def isEmptyKind : Option RecKind → Bool
+  | some .empty => true
+  | _ => false
+
+theorem isEmptyKind_sound {k : Option RecKind} (h : isEmptyKind k = true) : k = some .empty := by
+  cases k with
+  | none => simp [isEmptyKind] at h
+  | some kind =>
+    cases kind with
+    | empty => rfl
+    | ordinary => simp [isEmptyKind] at h
+    | subsingleton _ _ => simp [isEmptyKind] at h
+
 /-- **The instances beyond `entryOk`**: an array primitive at levels `[0]`, a word operation of
-`wordArgsT`. -/
+`wordArgsT`, an empty recursor or a `case` entry over one (any arguments, any result: F4 traps),
+and a body, an ordinary or a subsingleton recursor checked with `synthT`. -/
 def entryExtOk (p : Program) (cert : Cert) (c : CId) (ls : Levels) (σ : Shape) : Bool :=
   match p.table.resolveOf c with
   | some (.array op _) => decide (ls = [0]) && arrayOk p cert op σ
   | some (.word w op _) => wordOkT cert w op σ
+  | some (.eqn _ body) => chkT cert ls [] body σ
+  | some (.case r) =>
+    match p.decl? r with
+    | some (.recr _ _ _ np _ nmin ni _ _ _) =>
+      isEmptyKind ((p.table.recKindOf r).map (fun (x : RecKind) => x.atLevels ls)) &&
+        arityShapeOk (np + 1 + ni + 1 + nmin) σ
+    | _ => false
+  | none =>
+    match p.decl? c with
+    | some (.defn .defn .safe _ _ v) => chkT cert ls [] v σ
+    | some (.defn .opaq .safe _ _ v) => p.table.isOpaqueByValue c && chkT cert ls [] v σ
+    | some (.recr _ _ _ np nmot nmin ni ind rules _) =>
+      (isEmptyKind ((p.table.recKindOf c).map (fun (x : RecKind) => x.atLevels ls)) &&
+          arityShapeOk (np + nmot + nmin + ni + 1) σ) ||
+        (isOrdinary ((p.table.recKindOf c).map (fun (x : RecKind) => x.atLevels ls)) &&
+          recrOkT p cert ls σ ind np nmot nmin ni rules) ||
+        (match (p.table.recKindOf c).map (fun (x : RecKind) => x.atLevels ls) with
+          | some (RecKind.subsingleton _ srcs) => recrSubOkT cert ls σ np nmot nmin ni rules srcs
+          | _ => false)
+    | _ => false
   | _ => false
 
 /-- **One instance resolves in the program as its shape says** (`ConstOkT`, decided). -/
@@ -153,7 +200,43 @@ theorem entryOkT_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ :
   · exact (entryOk_sound h).toT
   · unfold entryExtOk at h
     cases hres : p.table.resolveOf c with
-    | none => simp [hres] at h
+    | none =>
+      simp only [hres] at h
+      cases hd : p.decl? c with
+      | none => simp [hd] at h
+      | some d =>
+        cases d with
+        | defn kind safety lvls ty v =>
+          cases kind <;> cases safety <;> simp only [hd, Bool.false_eq_true] at h
+          · exact .body (.defn hres hd) (chkT_sound h)
+          · simp only [Bool.and_eq_true] at h
+            exact .body (.opaq hres hd h.1) (chkT_sound h.2)
+        | recr s kk lv np nmot nmin ni ind rules ty =>
+          simp only [hd, Bool.or_eq_true, Bool.and_eq_true] at h
+          rcases h with (⟨hk, ha⟩ | ⟨hk, hr⟩) | hsub
+          · obtain ⟨σs, τ, hlen, rfl⟩ := arityShapeOk_sound ha
+            exact .head (.old (.recr hres hd))
+              (.recrEmpty c ls σs τ s kk lv np nmot nmin ni ind rules ty hd (isEmptyKind_sound hk)
+                hlen)
+          · obtain ⟨σs, τ, hh, rfl⟩ := recrOkAtT_sound (ls := ls) hd (isOrdinary_sound hk) hr
+            exact .head (.old (.recr hres hd)) (.old hh)
+          · cases hkind : (p.table.recKindOf c).map (·.atLevels ls) with
+            | none => simp [hkind] at hsub
+            | some kind =>
+              cases kind with
+              | subsingleton w srcs =>
+                rw [hkind] at hsub
+                have hsub' : recrSubOkAtT cert ls σ np nmot nmin ni rules srcs _ _ _ _ = true :=
+                  hsub
+                obtain ⟨σs, τ, hh, rfl⟩ := recrSubOkAtT_sound (p := p) hd hkind hsub'
+                exact .head (.old (.recr hres hd)) (.old hh)
+              | ordinary =>
+                rw [hkind] at hsub
+                exact Bool.noConfusion hsub
+              | empty =>
+                rw [hkind] at hsub
+                exact Bool.noConfusion hsub
+        | _ => simp [hd] at h
     | some res =>
       cases res with
       | array op thm =>
@@ -171,6 +254,23 @@ theorem entryOkT_sound {p : Program} {cert : Cert} {c : CId} {ls : Levels} {σ :
           simp only [ha, Bool.and_eq_true, decide_eq_true_eq] at h
           obtain ⟨rfl, hτ⟩ := h
           exact .head (.old (.word hres)) (.word w op ls σs τ ha hτ)
+      | eqn thm body =>
+        simp only [hres] at h
+        exact .body (.eqn hres) (chkT_sound h)
+      | case r =>
+        simp only [hres] at h
+        cases hd : p.decl? r with
+        | none => simp [hd] at h
+        | some d =>
+          cases d with
+          | recr s kk lv np nmot nmin ni ind rules ty =>
+            simp only [hd, Bool.and_eq_true] at h
+            obtain ⟨hk, ha⟩ := h
+            obtain ⟨σs, τ, hlen, rfl⟩ := arityShapeOk_sound ha
+            exact .head (.old (.cases hres))
+              (.casesEmpty c r ls σs τ s kk lv np nmot nmin ni ind rules ty hres hd
+                (isEmptyKind_sound hk) hlen)
+          | _ => simp [hd] at h
       | _ => simp [hres] at h
 
 /-! ## The certificate -/
