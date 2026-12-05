@@ -2964,9 +2964,9 @@ pub fn shrink_aiur_nhop_tiling2(
 }
 
 enum Tiling2VerifierCore {
-  PinnedVk(Tiling2PinnedVkVerifier),
+  PinnedVk(Box<Tiling2PinnedVkVerifier>),
   FullBackend {
-    backend: Tiling2OuterBackend,
+    backend: Box<Tiling2OuterBackend>,
     claim_shape: Tiling2ClaimShape,
   },
 }
@@ -3044,7 +3044,7 @@ impl AiurTiling2Verifier {
       &hop_pins,
     )?;
     Ok(Self {
-      core: Tiling2VerifierCore::PinnedVk(verifier),
+      core: Tiling2VerifierCore::PinnedVk(Box::new(verifier)),
       entrypoint: pinned.entrypoint,
       mode,
       params,
@@ -3125,7 +3125,10 @@ impl AiurTiling2Verifier {
       &hop_pins,
     )?;
     Ok(Self {
-      core: Tiling2VerifierCore::FullBackend { backend, claim_shape },
+      core: Tiling2VerifierCore::FullBackend {
+        backend: Box::new(backend),
+        claim_shape,
+      },
       entrypoint,
       mode,
       params,
@@ -4835,7 +4838,9 @@ mod tests {
       let mut lookups = Vec::with_capacity(3);
       for chunk_i in 0..3usize {
         let base = chunk_i * 8;
-        let args = (0..8).map(|j| Expr::main((base + j) as u32)).collect();
+        let args = (0..8)
+          .map(|j| Expr::main(u32::try_from(base + j).unwrap()))
+          .collect();
         lookups.push(Lookup::pull(Expr::preprocessed(0), args));
       }
       // Simple degree-3 constraint on main[0] (passes when main[0] matches).
@@ -4991,11 +4996,11 @@ mod tests {
         "pinned-VK verifier must emit empty fixed_bytes (Decision #7)"
       );
       assert_eq!(inputs.key_bytes, vk_bytes);
+      let (kib_whole, kib_tenth) = breakdown::kib_tenths(env.len());
       eprintln!(
-        "[LeanTiling2V1 4-hop {}] envelope={} B ({:.1} KiB), payload={} B, vk={} B, verify={:.2} ms",
+        "[LeanTiling2V1 4-hop {}] envelope={} B ({kib_whole}.{kib_tenth} KiB), payload={} B, vk={} B, verify={:.2} ms",
         mode.cli_flag(),
         env.len(),
-        env.len() as f64 / 1024.0,
         rep.proof_bytes,
         vk_bytes.len(),
         rep.verify_ms,
@@ -5019,7 +5024,7 @@ mod tests {
       );
 
       // Tamper 2: wrong expected claim digest rejected
-      let mut bad_claim = expected_stmt;
+      let mut bad_claim = expected_stmt.clone();
       bad_claim.claims_digest[0] ^= 0x01;
       assert!(
         verify_aiur_tiling2_pinned(
@@ -5034,7 +5039,7 @@ mod tests {
       );
 
       // Tamper 3: wrong expected inner VK digest rejected
-      let mut bad_vk = expected_stmt;
+      let mut bad_vk = expected_stmt.clone();
       bad_vk.key_digest[31] ^= 0x80;
       assert!(
         verify_aiur_tiling2_pinned(
@@ -5154,7 +5159,7 @@ mod tests {
     );
     let pkg_bytes = read_package(&pkg_path, None).unwrap();
     let package = Package::decode(&pkg_bytes).unwrap();
-    let checked = package.program().check_field::<Val>().unwrap();
+    let checked = package.program.check_field::<Val>().unwrap();
     let entrypoint = AiurEntrypoint::detect(&checked).unwrap();
 
     // Build a real synthetic 1-circuit stage-1-pinned proof at the exact
@@ -5221,10 +5226,12 @@ mod tests {
     let claims_bytes = stark_verifier::claims_bytes(&claims);
     let honest_proof_bytes = proof.to_bytes().unwrap();
 
-    // Native Rust verifier accepts the honest proof.
-    let native_vk = VerifyingKey::from_bytes(&vk_bytes).unwrap();
-    let native_proof = BatchProof::from_bytes(&honest_proof_bytes).unwrap();
-    native_vk.verify(&claims, &native_proof).unwrap();
+    // Native multi-stark verifier accepts the honest proof (note: `stark_key::from_bytes`
+    // is restricted to the inner binary preset `lfp=0`, so multi-arity outer proofs
+    // verify natively against `system.verify_batch`).
+    system
+      .verify_batch(&proof)
+      .expect("multi-stark native verify_batch must accept honest proof");
 
     let vk_digest = *blake3::hash(&vk_bytes).as_bytes();
     let claims_digest = *blake3::hash(&claims_bytes).as_bytes();

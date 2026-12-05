@@ -250,7 +250,6 @@ enum CompactKind {
 #[derive(Clone, Debug)]
 struct CompactMeta {
   kind: CompactKind,
-  n_fixed: usize,
   main_width: usize,
   fixed_width: usize,
   rows: usize,
@@ -287,7 +286,6 @@ struct Constituent {
   main_offset: usize,
   main_width: usize,
   fixed_offset: usize,
-  fixed_width: usize,
   active_col: Option<usize>,
 }
 
@@ -559,7 +557,7 @@ impl Tiling2Layout {
           "compact[{ci}] unrecognized shape (n_fixed={n_fixed}, main_width={main_width}, W={shard_width})"
         ));
       };
-      compact.push(CompactMeta { kind, n_fixed, main_width, fixed_width, rows });
+      compact.push(CompactMeta { kind, main_width, fixed_width, rows });
     }
 
     let kind = if let Some(sc) =
@@ -691,7 +689,6 @@ impl Tiling2Layout {
           main_offset: m_off,
           main_width: m_w,
           fixed_offset: f_off,
-          fixed_width: f_w,
           active_col,
         });
       }
@@ -2942,8 +2939,9 @@ pub fn pack_tiling2_witness_parallel(
       let mut total_demand = DemandMaps::default();
 
       // 1. Narrow shards (`0..shards`)
-      for shard_index in 0..layout.shards {
-        let target_h = target_heights[shard_index];
+      for (shard_index, &target_h) in
+        target_heights.iter().enumerate().take(layout.shards)
+      {
         let w = layout.shard_width;
         let mut buf = Val::zero_vec(
           target_h.checked_mul(w).ok_or("shard main matrix overflow")?,
@@ -3791,7 +3789,7 @@ fn decode_circuit_from_seg(r: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
   let node_count = usize::from(r.u16()?);
   let lookup_prefix_len = usize::from(r.u16()?);
   let mut nodes = Vec::with_capacity(node_count);
-  let mut degrees = Vec::with_capacity(node_count);
+  let mut degrees: Vec<u32> = Vec::with_capacity(node_count);
 
   let read_id = |r: &mut Seg<'_>, limit: usize| -> Result<NodeId, String> {
     let raw = r.u16()?;
@@ -3810,7 +3808,7 @@ fn decode_circuit_from_seg(r: &mut Seg<'_>) -> Result<Circuit<Val>, String> {
       },
       1 => {
         let v = r.u64()?;
-        if v <= u64::from(u16::MAX) || v >= Val::ORDER_U64 {
+        if u16::try_from(v).is_ok() || v >= Val::ORDER_U64 {
           return Err(format!("noncanonical ConstBig {v}"));
         }
         (Node::Const(Val::from_u64(v)), 0u32)
@@ -3963,7 +3961,7 @@ fn decode_trailer(
         .max()
         .unwrap_or(0);
       let shift = u32::try_from(cap_height.min(max_prep_log + log_blowup))
-        .map_err(|_| "cap shift overflow")?;
+        .map_err(|_err| "cap shift overflow")?;
       let expected = 1usize << shift;
       if commit.roots().len() != expected {
         return Err(format!(
@@ -4160,10 +4158,20 @@ impl Tiling2PinnedVkVerifier {
     }
     let expected_cp = params.commitment();
     let expected_fp = params.fri();
+    let params_match = |cp: CommitmentParameters, fp: FriParameters| {
+      cp.log_blowup == expected_cp.log_blowup
+        && cp.cap_height == expected_cp.cap_height
+        && fp.log_final_poly_len == expected_fp.log_final_poly_len
+        && fp.max_log_arity == expected_fp.max_log_arity
+        && fp.num_queries == expected_fp.num_queries
+        && fp.commit_proof_of_work_bits
+          == expected_fp.commit_proof_of_work_bits
+        && fp.query_proof_of_work_bits == expected_fp.query_proof_of_work_bits
+    };
     let system = match mode {
       ShrinkMode::Stark128 => {
         let (sys, cp, fp) = decode_outer_vk_v6(&vk_bytes)?;
-        if cp != expected_cp || fp != expected_fp {
+        if !params_match(cp, fp) {
           return Err(
             "compact v6 outer VK parameters disagree with expected OuterFriParams"
               .into(),
@@ -4173,7 +4181,7 @@ impl Tiling2PinnedVkVerifier {
       },
       ShrinkMode::Stark128Zk => {
         let (sys, cp, fp) = decode_outer_vk_v6_zk(&vk_bytes)?;
-        if cp != expected_cp || fp != expected_fp {
+        if !params_match(cp, fp) {
           return Err(
             "compact v6-zk outer VK parameters disagree with expected OuterFriParams"
               .into(),
