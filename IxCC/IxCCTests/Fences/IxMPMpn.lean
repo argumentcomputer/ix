@@ -10,11 +10,12 @@ import IxMP.Mpn.Proof.WordCarry
 import IxMP.Mpn.Proof.Row
 import IxMP.Mpn.Proof.Div
 import IxMP.Mpn.Proof.Push
+import IxMP.Mpn.Proof.Shift
 import IxMP.Nat.Proof.Decimal
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
 `addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow`,
-`addPush`, `subPush`, `divRem1N` and the one-limb lemmas) and for the explicit natural `IxMP.Natural`
+`addPush`, `subPush`, `lshiftPush`, `rshiftPush`, `divRem1N` and the one-limb lemmas) and for the explicit natural `IxMP.Natural`
 (`normalize`, `ofLimbs`, `add`, `addIn`, `sub`, `subIn`, `mul`, `cmp`, `beq`, `blt`, `ble`,
 `toDecimal`). Every theorem depends on a subset of
 `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
@@ -178,3 +179,9 @@ import IxMP.Nat.Proof.Decimal
 
 /-- info: 'IxMP.Natural.toDecimal_eq_repr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toDecimal_eq_repr
+
+/-- info: 'IxMP.Mpn.lshiftPush_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.lshiftPush_spec
+
+/-- info: 'IxMP.Mpn.rshiftPush_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.rshiftPush_spec
