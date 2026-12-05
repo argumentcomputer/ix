@@ -91,12 +91,14 @@ theorem decLoopF_eq (fuel : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : L
   | zero =>
     intro buf len acc _ hv
     rw [Nat.pow_zero] at hv
-    rw [show natOfWindow buf 0 len = 0 by omega, decLoopF, wordDigits_eq, UInt64.toNat_zero]
+    rw [show natOfWindow buf 0 len = 0 by omega, decLoopF,
+      dite_eq_left (rfl : (0 : Nat) = 0), wordDigits_eq, UInt64.toNat_zero]
   | succ fuel ih =>
     intro buf len acc hs hv
     obtain ⟨ht1, ht2, ht3⟩ := trimLen_spec buf len
-    rw [decLoopF]
+    rw [decLoopF, dite_eq_right (show ¬ (fuel + 1 = 0) by omega)]
     dsimp only
+    simp only [Nat.add_sub_cancel]
     by_cases h1 : trimLen buf len ≤ 1
     · rw [dite_eq_left h1, wordDigits_eq, ← ht2]
       rcases (show trimLen buf len = 0 ∨ trimLen buf len = 1 by omega) with h0 | h0
@@ -189,11 +191,12 @@ theorem padDigitsNat_add (a : Nat) : ∀ (b n : Nat),
 theorem padLoop_eq (c : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List Char),
     len < buf.size → padLoop buf len c acc = padDigitsNat (19 * c) (natOfWindow buf 0 len) ++ acc := by
   induction c with
-  | zero => intro buf len acc _; rw [padLoop]; rfl
+  | zero => intro buf len acc _; rw [padLoop, dite_eq_left (rfl : (0 : Nat) = 0)]; rfl
   | succ c ih =>
     intro buf len acc hs
-    rw [padLoop, dite_eq_left hs]
+    rw [padLoop, dite_eq_right (show ¬ (c + 1 = 0) by omega), dite_eq_left hs]
     dsimp only
+    simp only [Nat.add_sub_cancel]
     obtain ⟨hsz, -, hq, hlt⟩ := Mpn.divRem1N_spec buf len chunk (by rw [chunk_toNat]; decide) hs
     have hr : (if h : 0 < (Mpn.divRem1N buf len chunk).size then
           (Mpn.divRem1N buf len chunk)[(Mpn.divRem1N buf len chunk).size - 1]
@@ -232,15 +235,17 @@ theorem decPad_eq (k : Nat) : ∀ (x : Natural) (acc : List Char),
   | zero =>
     intro x acc
     show decPad 0 x acc = padDigitsNat (19 * 1) x.toNat ++ acc
-    rw [decPad, padLoop_eq 1 _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
+    rw [decPad, dite_eq_left (rfl : (0 : Nat) = 0),
+      padLoop_eq 1 _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
   | succ k ih =>
     intro x acc
-    rw [decPad]
+    rw [decPad, dite_eq_right (show ¬ (k + 1 = 0) by omega)]
     by_cases hb : k + 1 ≤ decPadBase
     · rw [ite_eq_left hb, padLoop_eq _ _ _ _ (by rw [Array.size_push]; omega), window_push_zero,
         chunkCount_eq]
     · rw [ite_eq_right hb]
       dsimp only
+      simp only [Nat.add_sub_cancel]
       rw [ih, ih, ← List.append_assoc, toNat_divMod_fst, toNat_divMod_snd, toNat_chunkPow]
       congr 1
       rw [show 19 * 2 ^ (k + 1) = 19 * 2 ^ k + 19 * 2 ^ k by rw [Nat.pow_succ]; omega,
@@ -252,14 +257,16 @@ theorem decTop_eq (k : Nat) : ∀ (x : Natural) (acc : List Char),
   induction k with
   | zero =>
     intro x acc
-    rw [decTop, decLoop_eq _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
+    rw [decTop, dite_eq_left (rfl : (0 : Nat) = 0),
+      decLoop_eq _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
   | succ k ih =>
     intro x acc
-    rw [decTop]
+    rw [decTop, dite_eq_right (show ¬ (k + 1 = 0) by omega)]
     by_cases hb : x.limbs.size ≤ decTopBase
     · rw [ite_eq_left hb, decLoop_eq _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
     · rw [ite_eq_right hb]
       dsimp only
+      simp only [Nat.add_sub_cancel]
       have hq := toNat_divMod_fst x (chunkPow k)
       have hr := toNat_divMod_snd x (chunkPow k)
       rw [toNat_chunkPow] at hq hr

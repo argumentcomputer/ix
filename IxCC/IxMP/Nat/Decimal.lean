@@ -116,18 +116,18 @@ def padDigits : Nat → UInt64 → List Char → List Char
 correctness theorem (rule R15). `decLoop` passes `2 len + 2`, which `decLoop_eq` proves enough (each step
 divides the value by `10^19 > 2^63`); the case `0` (`wordDigits 0`) is never reached. Not structural:
 `ixcc`'s relevance check refuses this shape as structural recursion (lane M finding 13). -/
-def decLoopF : Nat → Array UInt64 → Nat → List Char → List Char
-  | 0, _, _, acc => wordDigits 0 acc
-  | fuel + 1, buf, len, acc =>
+def decLoopF (fuel : Nat) (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
+  if hf : fuel = 0 then wordDigits 0 acc
+  else
     let n := trimLen buf len
     if h1 : n ≤ 1 then
       wordDigits (if h0 : 0 < n then (if hb : 0 < buf.size then buf[0] else 0) else 0) acc
     else if hs : n < buf.size then
       let q := Mpn.divRem1N buf n chunk
       let r := if h : 0 < q.size then q[q.size - 1] else 0
-      decLoopF fuel q n (padDigits 19 r acc)
+      decLoopF (fuel - 1) q n (padDigits 19 r acc)
     else acc
-termination_by fuel _ _ _ => fuel
+termination_by fuel
 
 /-- The decimal digits of `buf[0, len)`, prepended to `acc`, for `len < buf.size` (the last limb of
 `buf` is scratch for the remainders). -/
@@ -154,15 +154,14 @@ def chunkPow : Nat → Natural
 
 /-- The `19 c` decimal digits of `buf[0, len)` with leading zeros (the value taken modulo `10^(19 c)`),
 prepended to `acc`, for `len < buf.size` (the last limb of `buf` is scratch for the remainders). -/
-def padLoop (buf : Array UInt64) (len : Nat) : Nat → List Char → List Char
-  | 0, acc => acc
-  | c + 1, acc =>
-    if hs : len < buf.size then
-      let q := Mpn.divRem1N buf len chunk
-      let r := if h : 0 < q.size then q[q.size - 1] else 0
-      padLoop q len c (padDigits 19 r acc)
-    else acc
-termination_by c _ => c
+def padLoop (buf : Array UInt64) (len : Nat) (c : Nat) (acc : List Char) : List Char :=
+  if hc : c = 0 then acc
+  else if hs : len < buf.size then
+    let q := Mpn.divRem1N buf len chunk
+    let r := if h : 0 < q.size then q[q.size - 1] else 0
+    padLoop q len (c - 1) (padDigits 19 r acc)
+  else acc
+termination_by c
 
 /-- The level at and below which `decPad` prints by `padLoop` (`2^3` chunks). -/
 def decPadBase : Nat := 3
@@ -172,26 +171,24 @@ def decTopBase : Nat := 16
 
 /-- The `19·2^k` decimal digits of `x` with leading zeros (`x` modulo `10^(19·2^k)`), prepended to
 `acc`. -/
-def decPad : Nat → Natural → List Char → List Char
-  | 0, x, acc => padLoop (x.limbs.push 0) x.limbs.size 1 acc
-  | k + 1, x, acc =>
-    if k + 1 ≤ decPadBase then padLoop (x.limbs.push 0) x.limbs.size (chunkCount (k + 1)) acc
-    else
-      let p := divMod x (chunkPow k)
-      decPad k p.1 (decPad k p.2 acc)
-termination_by k _ _ => k
+def decPad (k : Nat) (x : Natural) (acc : List Char) : List Char :=
+  if hk : k = 0 then padLoop (x.limbs.push 0) x.limbs.size 1 acc
+  else if k ≤ decPadBase then padLoop (x.limbs.push 0) x.limbs.size (chunkCount k) acc
+  else
+    let p := divMod x (chunkPow (k - 1))
+    decPad (k - 1) p.1 (decPad (k - 1) p.2 acc)
+termination_by k
 
 /-- The decimal digits of `x` (no leading zeros), prepended to `acc`; `k` is the split level (every
 `k` is correct; the work is least when `x < P_k^2`). -/
-def decTop : Nat → Natural → List Char → List Char
-  | 0, x, acc => decLoop (x.limbs.push 0) x.limbs.size acc
-  | k + 1, x, acc =>
-    if x.limbs.size ≤ decTopBase then decLoop (x.limbs.push 0) x.limbs.size acc
-    else
-      let p := divMod x (chunkPow k)
-      if p.1.limbs.size = 0 then decTop k p.2 acc
-      else decTop k p.1 (decPad k p.2 acc)
-termination_by k _ _ => k
+def decTop (k : Nat) (x : Natural) (acc : List Char) : List Char :=
+  if hk : k = 0 then decLoop (x.limbs.push 0) x.limbs.size acc
+  else if x.limbs.size ≤ decTopBase then decLoop (x.limbs.push 0) x.limbs.size acc
+  else
+    let p := divMod x (chunkPow (k - 1))
+    if p.1.limbs.size = 0 then decTop (k - 1) p.2 acc
+    else decTop (k - 1) p.1 (decPad (k - 1) p.2 acc)
+termination_by k
 
 /-- The first split level for `n` limbs: the least `k ≤ f` with `n + c / 32 ≤ 2 c`, `c = 2^k` (so that
 `x < P_k^2`, `P_k` having about `0.987 · 2^k` limbs). -/
