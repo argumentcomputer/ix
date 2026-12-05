@@ -1781,7 +1781,7 @@ def u64HiU32 (x : U64Bytes) : UInt32 :=
 
 /-- Exact Protocol `v6` MMCS 2-to-1 compression (`Mmcs::mmcs_compress`):
 1-block BLAKE3 compression of `a ‖ b` (64 bytes) under `v6MerkleCompressCv`, `flags = 75`. -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "blake3.mmcs_compress"]
 def v6MerkleCompress (a b : DigestBytes) : DigestBytes :=
   let blk : Block16 :=
     { m0 := u64LoU32 a.d0, m1 := u64HiU32 a.d0
