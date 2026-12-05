@@ -2094,7 +2094,7 @@ theorem compiledLeaf128CapCheck_implies_classical {ext ver dig : Nat} {sys : Sta
     {reqUd : Bool} (h : CompiledLeaf128CapCheck ext ver dig sys reqUd) :
     CompiledLeafClassical128CapCheck ext ver dig sys reqUd := by
   rcases h with ⟨⟨hext, hver, hdig, hv5, h128⟩, hsys, hcap, hu16⟩
-  exact ⟨hext, hver, Nat.le_trans (by decide : digestBytesBlake3_256 ≤ digestBytesBlake2b512) hdig,
+  exact ⟨hext, hver, Nat.le_trans (by decide : digestBytesBlake3_256 ≤ Ix.Cert.MultiStark.Security128.digestBytesBlake2b512) hdig,
     hv5, h128, hsys, hcap, hu16⟩
 
 /-- **Combined Soundness of `CompiledLeaf128CapCheck` (`compiledLeaf128CapCheck_sound`):**
