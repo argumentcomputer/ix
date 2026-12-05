@@ -965,23 +965,32 @@ def wrapDigest32Result (s : U32StructSpec) (raw : Expr) : Expr :=
     .construct s.enumName (some []) s.mkCtor
       ((List.range 8).map fun i => .index (vE "_b3_out") i)
 
-/-- Lowered body of a 6-argument `blake3.compress` (`(cv, m, ctrLo, ctrHi, blockLen, flags) → Digest32`)
-calling `Blake3::iv()` and `Blake3::compress(0, state)` directly on the 32-word state array. -/
+/-- Lowered body of a 6-argument `blake3.compress` (`(cv, m, ctrLo, ctrHi, blockLen, flags) → Digest32`):
+unpacks `(cv, m, ctrLo, ctrHi, blockLen, flags)`, assembles the 8-byte `U64` counter from
+`UInt32::to_bytes(ctrLo) ‖ UInt32::to_bytes(ctrHi)`, converts `blockLen` and `flags` via
+`Blake3::pack_word`, and calls the 5-argument `Blake3::compress(cv, m, counter, blockLen, flags)`. -/
 def blake3CompressStructBody (sCv sM sOut : U32StructSpec)
     (cv m ctrLo ctrHi blockLen flags : String) : Expr :=
-  let cvVars := (List.range 8).map fun i => vE ("_b3_c" ++ String.ofList (Lower.natDigits i))
-  let mVars := (List.range 16).map fun i => vE ("_b3_m" ++ String.ofList (Lower.natDigits i))
-  let ivElems := [0, 1, 2, 3].map fun i => .index (vE "_b3_iv") i
-  let stateExpr : Expr :=
-    .array (cvVars ++ ivElems ++ [vE "_b3_lo", vE "_b3_hi", vE "_b3_len", vE "_b3_fl"] ++ mVars)
-  let rawCall : Expr := callE "Blake3::compress" [litE 0, stateExpr]
+  let cvArr : Expr :=
+    .array ((List.range 8).map fun i => vE ("_b3_c" ++ String.ofList (Lower.natDigits i)))
+  let mArr : Expr :=
+    .array ((List.range 16).map fun i => vE ("_b3_m" ++ String.ofList (Lower.natDigits i)))
+  let ctrArr : Expr :=
+    .array (([0, 1, 2, 3].map fun i => .index (vE "_b3_lob") i) ++
+            ([0, 1, 2, 3].map fun i => .index (vE "_b3_hib") i))
+  let rawCall : Expr :=
+    callE "Blake3::compress"
+      [cvArr, mArr, ctrArr,
+       callE "Blake3::pack_word" [vE "_b3_len"],
+       callE "Blake3::pack_word" [vE "_b3_fl"]]
   let pat : Pat := .tuple
     [ u32StructPat sCv "_b3_c" 8
     , u32StructPat sM "_b3_m" 16
     , .bind "_b3_lo", .bind "_b3_hi", .bind "_b3_len", .bind "_b3_fl" ]
   let rhs : Expr := .tuple [vE cv, vE m, vE ctrLo, vE ctrHi, vE blockLen, vE flags]
   .letValue pat rhs <|
-    letE "_b3_iv" (callE "Blake3::iv" []) <|
+    letE "_b3_lob" (callE "UInt32::to_bytes" [vE "_b3_lo"]) <|
+    letE "_b3_hib" (callE "UInt32::to_bytes" [vE "_b3_hi"]) <|
       wrapDigest32Result sOut rawCall
 
 /-- Pattern destructuring an `n`-field scalar struct into `prefix_0 .. prefix_{n-1}`,
@@ -999,25 +1008,23 @@ def wrapFieldDigest32Result (d : WitnessIO.DigestWordsDesc) (isObjs : List Bool)
     (WitnessIO.fields8ToDigestWordsMixedExpr d isObjs "_b3_ws")
 
 /-- Lowered body of a 6-argument `blake3.compress` when `UInt32` values lower to `.field`
-(or boxed `Obj`): unpacks the 8 `cv` fields, 16 `m` fields, and 4 scalar fields via
-`UInt32::from_field`, invokes `Blake3::iv()` + `Blake3::compress(0, state)`, and repacks the
-8 output words via `Blake3::pack_digest` into `dOut`. -/
+(or boxed `Obj`): unpacks the 8 `cv` fields, 16 `m` fields, and `(ctrLo, ctrHi)` via
+`UInt32::from_field` / `UInt32::to_bytes`, invokes 5-argument
+`Blake3::compress(cv, m, counter, blockLen, flags)`, and repacks the 8 output words via
+`Blake3::pack_digest` into `dOut`. -/
 def blake3CompressFieldStructBody (sCv sM : FieldWordsStructSpec)
     (dOut : WitnessIO.DigestWordsDesc) (outIsObjs : List Bool)
     (cv m ctrLo ctrHi blockLen flags : String)
     (loIsObj hiIsObj lenIsObj flIsObj : Bool) : Expr :=
-  let cvVars := (List.range 8).map fun i =>
-    callE "UInt32::from_field" [vE ("_b3_c" ++ String.ofList (Lower.natDigits i))]
-  let mVars := (List.range 16).map fun i =>
-    callE "UInt32::from_field" [vE ("_b3_m" ++ String.ofList (Lower.natDigits i))]
-  let ivElems := [0, 1, 2, 3].map fun i => .index (vE "_b3_iv") i
-  let scVars :=
-    [ callE "UInt32::from_field" [vE "_b3_lo"]
-    , callE "UInt32::from_field" [vE "_b3_hi"]
-    , callE "UInt32::from_field" [vE "_b3_len"]
-    , callE "UInt32::from_field" [vE "_b3_fl"] ]
-  let stateExpr : Expr := .array (cvVars ++ ivElems ++ scVars ++ mVars)
-  let rawCall : Expr := callE "Blake3::compress" [litE 0, stateExpr]
+  let cvArr : Expr := .array ((List.range 8).map fun i =>
+    callE "UInt32::from_field" [vE ("_b3_c" ++ String.ofList (Lower.natDigits i))])
+  let mArr : Expr := .array ((List.range 16).map fun i =>
+    callE "UInt32::from_field" [vE ("_b3_m" ++ String.ofList (Lower.natDigits i))])
+  let ctrArr : Expr :=
+    .array (([0, 1, 2, 3].map fun i => .index (vE "_b3_lob") i) ++
+            ([0, 1, 2, 3].map fun i => .index (vE "_b3_hib") i))
+  let rawCall : Expr :=
+    callE "Blake3::compress" [cvArr, mArr, ctrArr, vE "_b3_len", vE "_b3_fl"]
   let scPat (isObj : Bool) (nm : String) : Pat :=
     if isObj then Lower.pN (.bind nm) else .bind nm
   let pat : Pat := .tuple
@@ -1027,7 +1034,8 @@ def blake3CompressFieldStructBody (sCv sM : FieldWordsStructSpec)
       scPat lenIsObj "_b3_len", scPat flIsObj "_b3_fl" ]
   let rhs : Expr := .tuple [vE cv, vE m, vE ctrLo, vE ctrHi, vE blockLen, vE flags]
   .letValue pat rhs <|
-    letE "_b3_iv" (callE "Blake3::iv" []) <|
+    letE "_b3_lob" (callE "UInt32::to_bytes" [callE "UInt32::from_field" [vE "_b3_lo"]]) <|
+    letE "_b3_hib" (callE "UInt32::to_bytes" [callE "UInt32::from_field" [vE "_b3_hi"]]) <|
       wrapFieldDigest32Result dOut outIsObjs rawCall
 
 /-- Exact 32 little-endian bytes of the Protocol `v6` BLAKE3 `derive_key_context` chaining value
@@ -3249,7 +3257,7 @@ private theorem isPlainExpr_blake3CompressStructBody (sCv sM sOut : U32StructSpe
     (cv m ctrLo ctrHi blockLen flags : String) :
     isPlainExpr (blake3CompressStructBody sCv sM sOut cv m ctrLo ctrHi blockLen flags) = true := by
   unfold blake3CompressStructBody
-  simp only [isPlainExpr, isPlainList, vE, letE, callE, litE, Bool.and_true, Bool.true_and]
+  simp only [isPlainExpr, isPlainList, vE, letE, callE, Bool.and_true, Bool.true_and]
   exact isPlainExpr_wrapDigest32Result sOut (by
     simp [isPlainExpr, isPlainList, List.range_succ])
 
@@ -3266,7 +3274,7 @@ private theorem isPlainExpr_blake3CompressFieldStructBody (sCv sM : FieldWordsSt
     isPlainExpr (blake3CompressFieldStructBody sCv sM dOut outIsObjs
       cv m ctrLo ctrHi blockLen flags loIsObj hiIsObj lenIsObj flIsObj) = true := by
   unfold blake3CompressFieldStructBody
-  simp only [isPlainExpr, isPlainList, vE, letE, callE, litE, Bool.and_true, Bool.true_and]
+  simp only [isPlainExpr, isPlainList, vE, letE, callE, Bool.and_true, Bool.true_and]
   exact isPlainExpr_wrapFieldDigest32Result dOut outIsObjs (by
     simp [isPlainExpr, isPlainList, List.range_succ])
 
