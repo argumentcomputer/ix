@@ -910,22 +910,19 @@ variable {p : Nat} [Fact (Nat.Prime p)]
 
 /-- Specification of a single bound ambient-field function `b` in the reference
 world `wOrig`: calling `Prog::<b.fnName>` on field arguments evaluates cleanly to
-`b.op.eval` with unchanged heap. -/
+`b.op.eval` with unchanged heap. When `b.dropFirstParam = true`, the contract is
+required ONLY at the ambient modulus literal `(p : ZMod p)` (never vacuously for
+arbitrary moduli). -/
 def FieldBindingSpec (wOrig : World (ZMod p)) (b : FieldBinding) : Prop :=
   hasDoubleColon b.fnName.toList = false ∧
   if b.dropFirstParam then
-    ∀ (pVal : SourceValue (ZMod p)) (xs : List (ZMod p)) (res : ZMod p) (h : Heap (ZMod p)),
+    ∀ (xs : List (ZMod p)) (res : ZMod p) (h : Heap (ZMod p)),
       b.op.eval xs = some res →
-      EvalFn wOrig (qualified b.fnName) (pVal :: xs.map .field) h (.field res) h
+      EvalFn wOrig (qualified b.fnName) (.field (p : ZMod p) :: xs.map .field) h (.field res) h
   else
     ∀ (xs : List (ZMod p)) (res : ZMod p) (h : Heap (ZMod p)),
       b.op.eval xs = some res →
       EvalFn wOrig (qualified b.fnName) (xs.map .field) h (.field res) h
-
-/-- Admissibility of stripping `check_u56` wrappers in an ambient-field specification world. -/
-def CheckU56Admissible (wOrig : World (ZMod p)) : Prop :=
-  ∀ (v : SourceValue (ZMod p)) (h : Heap (ZMod p)),
-    EvalFn wOrig (qualified "check_u56") [v] h (.tuple []) h
 
 /-- Exact literal-argument operational contract for constant-folded 56-bit arithmetic helpers. -/
 structure ConstHelperSpec (wOrig : World (ZMod p)) : Prop where
@@ -942,12 +939,13 @@ structure ConstHelperSpec (wOrig : World (ZMod p)) : Prop where
     EvalFn wOrig (qualified "divmod_56") [.field (a : ZMod p), .field (b : ZMod p)] h
       (.tuple [.field ((a / b : Nat) : ZMod p), .field ((a % b : Nat) : ZMod p)]) h
 
-/-- Combined reference-world specification for `FieldLower.lowerFieldOps`. -/
+/-- Combined reference-world specification for `FieldLower.lowerFieldOps`.
+Variable `check_u56` stripping is disabled, so NO vacuous `CheckU56Admissible`
+hypothesis is required. -/
 structure FieldLowerSpec (wOrig : World (ZMod p)) (bindings : List FieldBinding)
-    (stripCheckU56 foldConst : Bool) : Prop where
+    (foldConst : Bool) : Prop where
   fieldsIsZero : FieldsIsZeroSpec wOrig
   bindings_ok : ∀ b ∈ bindings, FieldBindingSpec wOrig b
-  checkU56_ok : stripCheckU56 = true → CheckU56Admissible wOrig
   constHelpers_ok : foldConst = true → ConstHelperSpec wOrig
 
 private theorem qualifyName_eq_qualified {nm : String} (h : hasDoubleColon nm.toList = false) :
@@ -969,8 +967,8 @@ private theorem evalArgs_of_forall2 {wOrig : World (ZMod p)} {locals : Environme
     | cons evhd evtl => exact .cons (hhd _ _ _ evhd) (evalArgs_of_forall2 htl evtl)
 
 private theorem evalExpr_foldConstCall_backward {wOrig : World (ZMod p)}
-    {bindings : List FieldBinding} {stripCheckU56 foldConst : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 foldConst)
+    {bindings : List FieldBinding} {foldConst : Bool}
+    (hspec : FieldLowerSpec wOrig bindings foldConst)
     {locals : Environment (ZMod p) Nat} {nm : String} {targs : Option (List Lower.Ty)}
     {xs : List Expr} {e : Expr}
     (hfold : foldConstCall foldConst nm targs xs = some e)
@@ -1029,8 +1027,8 @@ private theorem evalExpr_foldConstCall_backward {wOrig : World (ZMod p)}
   · cases hfold
 
 private theorem evalExpr_lowerCall_backward {wOrig : World (ZMod p)}
-    {bindings : List FieldBinding} {inlineFieldOps stripCheckU56 foldConst : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 foldConst)
+    {bindings : List FieldBinding} {inlineFieldOps foldConst : Bool}
+    (hspec : FieldLowerSpec wOrig bindings foldConst)
     {locals : Environment (ZMod p) Nat} {nm : String} {targs : Option (List Lower.Ty)}
     {xs xs' : List Expr}
     (hrel : List.Forall₂ (fun x x' =>
@@ -1039,7 +1037,7 @@ private theorem evalExpr_lowerCall_backward {wOrig : World (ZMod p)}
         EvalExpr wOrig [] locals (qualifyExprF (ZMod p) x) h r h') xs xs')
     {h h' : Heap (ZMod p)} {r : SourceValue (ZMod p)}
     (ev : EvalExpr wOrig [] locals
-      (qualifyExprF (ZMod p) (lowerCall bindings inlineFieldOps foldConst nm targs xs xs')) h r h') :
+      (qualifyExprF (ZMod p) (lowerCall p bindings inlineFieldOps foldConst nm targs xs xs')) h r h') :
     EvalExpr wOrig [] locals (qualifyExprF (ZMod p) (.call nm targs xs)) h r h' := by
   have hfallback :
       EvalExpr wOrig [] locals (qualifyExprF (ZMod p) (.call nm targs xs')) h r h' →
@@ -1093,22 +1091,28 @@ private theorem evalExpr_lowerCall_backward {wOrig : World (ZMod p)}
           | cons _hhd htl =>
             rename_i hd hd' tl rest'
             cases hd with
-            | literal n =>
+            | literal m =>
               dsimp only at ev
-              cases hop : fieldOpExpr b.op rest' with
-              | none =>
-                rw [hop] at ev
+              by_cases hmod : (m == p) = true
+              · simp only [hmod, ↓reduceIte] at ev
+                have hmp : m = p := beq_iff_eq.mp hmod
+                subst hmp
+                cases hop : fieldOpExpr b.op rest' with
+                | none =>
+                  rw [hop] at ev
+                  exact hfallback ev
+                | some e =>
+                  rw [hop] at ev
+                  obtain ⟨vs, res, evaRest', hev, rfl⟩ :=
+                    evalExpr_fieldOpExpr_inv hspec.fieldsIsZero hop ev
+                  have evaRest := evalArgs_of_forall2 htl evaRest'
+                  have hfn := hbSpec.2
+                  simp only [hdrop, ↓reduceIte] at hfn
+                  simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
+                    List.map, map_qualifyExprF, hqn]
+                  exact .call (.cons .literal evaRest) (hfn vs res h' hev)
+              · simp only [hmod, Bool.false_eq_true, ↓reduceIte] at ev
                 exact hfallback ev
-              | some e =>
-                rw [hop] at ev
-                obtain ⟨vs, res, evaRest', hev, rfl⟩ :=
-                  evalExpr_fieldOpExpr_inv hspec.fieldsIsZero hop ev
-                have evaRest := evalArgs_of_forall2 htl evaRest'
-                have hfn := hbSpec.2
-                simp only [hdrop, ↓reduceIte] at hfn
-                simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
-                  List.map, map_qualifyExprF, hqn]
-                exact .call (.cons .literal evaRest) (hfn (.field (n : ZMod p)) vs res h' hev)
             | _ =>
               dsimp only at ev
               exact hfallback ev
@@ -1116,8 +1120,8 @@ private theorem evalExpr_lowerCall_backward {wOrig : World (ZMod p)}
       exact hfallback ev
 
 private theorem evalExpr_lowerProject_backward {wOrig : World (ZMod p)}
-    {bindings : List FieldBinding} {stripCheckU56 foldConst : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 foldConst)
+    {bindings : List FieldBinding} {foldConst : Bool}
+    (hspec : FieldLowerSpec wOrig bindings foldConst)
     {locals : Environment (ZMod p) Nat} {x x' : Expr} {i : Nat}
     (hx : ∀ h h' r,
       EvalExpr wOrig [] locals (qualifyExprF (ZMod p) x') h r h' →
@@ -1196,7 +1200,7 @@ private theorem evalExpr_lowerProject_backward {wOrig : World (ZMod p)}
 
 private theorem evalExpr_lowerLetValue_backward {wOrig : World (ZMod p)}
     {bindings : List FieldBinding} {stripCheckU56 foldConst : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 foldConst)
+    (hspec : FieldLowerSpec wOrig bindings foldConst)
     {locals : Environment (ZMod p) Nat} {pat : Pat} {x x' b b' : Expr}
     (hx : ∀ h h' r,
       EvalExpr wOrig [] locals (qualifyExprF (ZMod p) x') h r h' →
@@ -1217,32 +1221,12 @@ private theorem evalExpr_lowerLetValue_backward {wOrig : World (ZMod p)}
     | letValue evx hm evb => exact .letValue (hx _ _ _ evx) hm (hb _ _ _ _ evb)
   unfold lowerLetValue at ev
   split at ev
-  · next _ v v' =>
-    by_cases hcond : (stripCheckU56 && v == v') = true
-    · simp only [hcond, ↓reduceIte] at ev
-      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-      obtain ⟨hstrip, rfl⟩ := hcond
-      have hcu := hspec.checkU56_ok hstrip
-      simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
-      obtain ⟨hlook, rfl⟩ := evalExpr_var_inv ev
-      have evb' : EvalExpr wOrig [] ([] ++ locals) (qualifyExprF (ZMod p) (.var v)) h' r h' := by
-        simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.nil_append]
-        exact .var hlook
-      have evb := hb [] h' h' r evb'
-      simp only [qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
-        Aiur.Generic.Pattern.map, List.map]
-      exact .letValue (.call (.cons (.var hlook) .nil) (hcu r h'))
-        (by simp [World.matchPattern, matchPatternWith]) evb
-    · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at ev
-      exact hfallback ev
   · next _ body n =>
-    by_cases hcond : ((stripCheckU56 || foldConst) && decide (n < natLimit)) = true
+    by_cases hcond : (foldConst && decide (n < natLimit)) = true
     · simp only [hcond, ↓reduceIte] at ev
-      simp only [Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq] at hcond
-      have hfn : SourceSemantics.EvalFn wOrig (qualified "check_u56") [.field (n : ZMod p)] h (.tuple []) h := by
-        rcases hcond.1 with hs | hf
-        · exact hspec.checkU56_ok hs (.field (n : ZMod p)) h
-        · exact (hspec.constHelpers_ok hf).check_u56 n hcond.2 h
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+      have hfn : SourceSemantics.EvalFn wOrig (qualified "check_u56") [.field (n : ZMod p)] h (.tuple []) h :=
+        (hspec.constHelpers_ok hcond.1).check_u56 n hcond.2 h
       have evb := hb [] h h' r ev
       simp only [qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
         Aiur.Generic.Pattern.map, List.map]
@@ -1259,58 +1243,8 @@ private theorem evalExpr_lowerLetValue_backward {wOrig : World (ZMod p)}
       exact .letValue (.tuple .nil) (by simp [World.matchPattern, matchPatternWith]) evb
     · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at ev
       exact hfallback ev
-  · next _ _ v v' body =>
-    by_cases hcond : (stripCheckU56 && v == v') = true
-    · simp only [hcond, ↓reduceIte] at ev
-      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-      obtain ⟨hstrip, rfl⟩ := hcond
-      have hcu := hspec.checkU56_ok hstrip
-      have hfinish :
-          ∀ {val : SourceValue (ZMod p)} {hm : Heap (ZMod p)},
-            EvalExpr wOrig [] locals (qualifyExprF (ZMod p) x') h val hm →
-            EvalExpr wOrig [] ((v, val) :: locals) (qualifyExprF (ZMod p) body) hm r h' →
-            EvalExpr wOrig [] locals (qualifyExprF (ZMod p) (.letValue (.bind v) x b)) h r h' := by
-        intro val hm evr evbd
-        have evx := hx h hm val evr
-        have evbd' : EvalExpr wOrig [] ([] ++ ((v, val) :: locals))
-            (qualifyExprF (ZMod p) body) hm r h' := evbd
-        have evInner : EvalExpr wOrig [] ([(v, val)] ++ locals)
-            (qualifyExprF (ZMod p) (.letValue .wildcard (.call "check_u56" (some []) [.var v]) body))
-            hm r h' := by
-          simp only [qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
-            Aiur.Generic.Pattern.map, List.map]
-          exact .letValue (.call (.cons (.var (by simp)) .nil) (hcu val hm))
-            (by simp [World.matchPattern, matchPatternWith]) evbd'
-        have evb := hb [(v, val)] hm h' r evInner
-        simp only [qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
-          Aiur.Generic.Pattern.map]
-        exact .letValue evx (by simp [World.matchPattern, matchPatternWith]) evb
-      have hqLet : ∀ b0 : Expr,
-          qualifyExprF (ZMod p) (.letValue (.bind v) x' b0) =
-          .letValue (.bind v) (qualifyExprF (ZMod p) x') (qualifyExprF (ZMod p) b0) := fun b0 => by
-        simp [qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map]
-      cases body with
-      | var w =>
-        dsimp only at ev
-        by_cases hvw : (w == v) = true
-        · simp only [hvw, ↓reduceIte] at ev
-          simp only [beq_iff_eq] at hvw; subst hvw
-          exact hfinish ev (by
-            simp only [qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map]
-            exact .var (by simp))
-        · simp only [hvw, Bool.false_eq_true, ↓reduceIte] at ev
-          rw [hqLet] at ev
-          obtain ⟨val, hm, evr, evbd⟩ := evalExpr_let_bind_inv ev
-          exact hfinish evr evbd
-      | _ =>
-        dsimp only at ev
-        rw [hqLet] at ev
-        obtain ⟨val, hm, evr, evbd⟩ := evalExpr_let_bind_inv ev
-        exact hfinish evr evbd
-    · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at ev
-      exact hfallback ev
   · next _ _ v w =>
-    by_cases hcond : (stripCheckU56 && v == w) = true
+    by_cases hcond : ((stripCheckU56 || foldConst) && v == w) = true
     · simp only [hcond, ↓reduceIte] at ev
       simp only [Bool.and_eq_true, beq_iff_eq] at hcond
       obtain ⟨_, rfl⟩ := hcond
@@ -1457,7 +1391,7 @@ Any `EvalExpr` derivation of `lowerFieldExpr p bindings ... e` in `wOrig` lifts
 back to `EvalExpr` of `e` in `wOrig`. -/
 theorem evalExpr_lowerFieldExpr_backward {wOrig : World (ZMod p)}
     {bindings : List FieldBinding} {inlineFieldOps stripCheckU56 foldConst : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 foldConst) :
+    (hspec : FieldLowerSpec wOrig bindings foldConst) :
     ∀ (e : Expr) (locals : Environment (ZMod p) Nat) (h h' : Heap (ZMod p))
       (r : SourceValue (ZMod p)),
       EvalExpr wOrig [] locals
@@ -1566,7 +1500,7 @@ theorem evalExpr_lowerFieldExpr_backward {wOrig : World (ZMod p)}
 
 theorem evalExpr_lowerFieldExprList_forall2 {wOrig : World (ZMod p)}
     {bindings : List FieldBinding} {inlineFieldOps stripCheckU56 foldConst : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 foldConst) :
+    (hspec : FieldLowerSpec wOrig bindings foldConst) :
     ∀ (xs : List Expr) (locals : Environment (ZMod p) Nat),
       List.Forall₂ (fun x x' =>
         ∀ h h' r,
@@ -1580,7 +1514,7 @@ theorem evalExpr_lowerFieldExprList_forall2 {wOrig : World (ZMod p)}
 
 theorem evalExpr_lowerFieldArms_forall2 {wOrig : World (ZMod p)}
     {bindings : List FieldBinding} {inlineFieldOps stripCheckU56 foldConst : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 foldConst) :
+    (hspec : FieldLowerSpec wOrig bindings foldConst) :
     ∀ (arms : List (Pat × Expr)),
       List.Forall₂ (fun a a' => a.1 = a'.1 ∧
         ∀ bs h1 h2 r,
@@ -1597,7 +1531,7 @@ end
 /-- Per-function body backward simulation for `lowerFieldFn`. -/
 theorem evalExpr_lowerFieldFn_backward {wOrig : World (ZMod p)}
     {bindings : List FieldBinding} {inlineFieldOps stripCheckU56 foldConst : Bool}
-    (hspec : FieldLowerSpec wOrig bindings stripCheckU56 foldConst)
+    (hspec : FieldLowerSpec wOrig bindings foldConst)
     {f : Fn}
     (hOrigHas : WorldHasFn wOrig (qualified f.name) (f.params.map Prod.fst) (qualifyExprF (ZMod p) f.body))
     (hOrigPlain : isPlainExpr f.body = true)
@@ -1616,18 +1550,21 @@ theorem evalExpr_lowerFieldFn_backward {wOrig : World (ZMod p)}
   | some b =>
     rw [hfind] at ev
     dsimp only at ev
-    by_cases hsig : (allFieldParams f && (f.params.length == b.paramCount)) = true
+    by_cases hsig : ((!b.dropFirstParam && allFieldParams f) && (f.params.length == b.paramCount)) = true
     · simp only [hsig, ↓reduceIte] at ev
-      cases hbody : fieldOpBody b.op
-          (if b.dropFirstParam then (f.params.map Prod.fst).drop 1 else f.params.map Prod.fst) with
+      have hdrop : b.dropFirstParam = false := by
+        simp only [Bool.and_eq_true, Bool.not_eq_true'] at hsig
+        exact hsig.1.1
+      cases hbody : fieldOpBody b.op (f.params.map Prod.fst) with
       | none =>
         rw [hbody] at ev
         exact evalExpr_lowerFieldExpr_backward hspec f.body _ h h' r ev
       | some nativeBody =>
         rw [hbody] at ev
         have hlen' : args.length = (f.params.map Prod.fst).length := by simpa using hlen
+        have hbody' : fieldOpBody b.op (if false then (f.params.map Prod.fst).drop 1 else f.params.map Prod.fst) = some nativeBody := hbody
         obtain ⟨xs, res, hargs, heval, rfl, rfl⟩ :=
-          evalExpr_fieldOpBody_inv hspec.fieldsIsZero hnd hlen' hbody ev
+          evalExpr_fieldOpBody_inv (dropFirst := false) hspec.fieldsIsZero hnd hlen' hbody' ev
         have hbMem : b ∈ bindings := List.mem_of_find?_eq_some hfind
         have hbNm : b.fnName = f.name := by
           have := List.find?_some hfind
@@ -1636,17 +1573,14 @@ theorem evalExpr_lowerFieldFn_backward {wOrig : World (ZMod p)}
         have hfnOrig : SourceSemantics.EvalFn wOrig (qualified f.name) args h' (.field res) h' := by
           rw [← hbNm]
           have h2 := hbSpec.2
-          cases hdrop : b.dropFirstParam
-          · simp only [hdrop, Bool.false_eq_true, ↓reduceIte] at hargs h2
-            rw [hargs]
-            exact h2 xs res h' heval
-          · simp only [hdrop, ↓reduceIte] at hargs h2
-            obtain ⟨pVal, rfl⟩ := hargs
-            exact h2 pVal xs res h' heval
+          simp only [hdrop, Bool.false_eq_true, ↓reduceIte] at h2
+          simp only [Bool.false_eq_true, ↓reduceIte] at hargs
+          rw [hargs]
+          exact h2 xs res h' heval
         have hplainQ : isPlainExpr (qualifyExprF (ZMod p) f.body) = true := by
           rw [isPlainExpr_qualifyExprF]; exact hOrigPlain
         exact (evalFn_plain_inv hOrigHas hplainQ hfnOrig).2
-    · simp only [hsig] at ev
+    · simp only [hsig, Bool.false_eq_true, ↓reduceIte] at ev
       exact evalExpr_lowerFieldExpr_backward hspec f.body _ h h' r ev
 
 private theorem lowerFieldFn_name_params (ambientModulus : Nat) (bindings : List FieldBinding)
@@ -1678,7 +1612,7 @@ theorem lowerFieldOpsCore_backward {wOpt wOrig : World (ZMod p)}
     (hExt : ∀ nm args res,
       (∀ f' ∈ lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
       wOpt.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
-    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.stripCheckU56 cfg.foldConstHelpers)
+    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.foldConstHelpers)
     {nm : String} {args : List (SourceValue (ZMod p))} {h h' : Heap (ZMod p)}
     {r : SourceValue (ZMod p)}
     (ev : EvalFn wOpt nm args h r h') :
@@ -1744,7 +1678,7 @@ theorem lowerFieldOps_backward {wPruned wMid wOrig : World (ZMod p)}
     (hExtMO : ∀ nm args res,
       (∀ f' ∈ lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
       wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
-    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.stripCheckU56 cfg.foldConstHelpers)
+    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.foldConstHelpers)
     {nm : String} {args : List (SourceValue (ZMod p))} {h h' : Heap (ZMod p)}
     {r : SourceValue (ZMod p)}
     (ev : EvalFn wPruned nm args h r h') :
@@ -1854,7 +1788,7 @@ theorem lowerFieldOps_backward_goldilocks
     (hExtMO : ∀ nm args res,
       (∀ f' ∈ lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
       wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
-    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.stripCheckU56 cfg.foldConstHelpers)
+    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.foldConstHelpers)
     {nm : String} {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
     {h h' : Heap Aiur.Library.U32.Goldilocks.F} {r : SourceValue Aiur.Library.U32.Goldilocks.F}
     (ev : EvalFn wPruned nm args h r h') :
@@ -1884,7 +1818,7 @@ theorem lowerFieldOps_backward_bn254
     (hExtMO : ∀ nm args res,
       (∀ f' ∈ lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
       wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
-    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.stripCheckU56 cfg.foldConstHelpers)
+    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.foldConstHelpers)
     {nm : String} {args : List (SourceValue Aiur.Library.Field.BN254.F)}
     {h h' : Heap Aiur.Library.Field.BN254.F} {r : SourceValue Aiur.Library.Field.BN254.F}
     (ev : EvalFn wPruned nm args h r h') :
@@ -1914,7 +1848,7 @@ theorem lowerFieldOps_backward_bls12381
     (hExtMO : ∀ nm args res,
       (∀ f' ∈ lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
       wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
-    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.stripCheckU56 cfg.foldConstHelpers)
+    (hspec : FieldLowerSpec wOrig (effectiveBindings cfg fns) cfg.foldConstHelpers)
     {nm : String} {args : List (SourceValue Aiur.Library.Field.BLS12381.F)}
     {h h' : Heap Aiur.Library.Field.BLS12381.F} {r : SourceValue Aiur.Library.Field.BLS12381.F}
     (ev : EvalFn wPruned nm args h r h') :
@@ -1923,6 +1857,174 @@ theorem lowerFieldOps_backward_bls12381
     hPlain hPrunedHas hMidHas hMidProv hOrigHas hOrigProv hExtPM hExtMO hspec ev
 
 end ThreeFieldCorollaries
+
+/-! ## Section 5b: Non-Vacuity Witness for `FieldLowerSpec` (Zero Vacuous Hypotheses, `S5-05`) -/
+
+section NonVacuityWitness
+
+/-- Concrete reference world over any prime `p`:
+* `"Fields::is_zero"` executes `match x { 0 => 1, _ => 0 }`;
+* `"Prog::add_mod"` ONLY accepts its leading modulus parameter equal to `(p : ZMod p)`
+  (failing on non-matching moduli, so a vacuous `∀ pVal` assumption is FALSE here!);
+* `"Prog::check_u56"` ONLY accepts canonical `< natLimit` field values
+  (failing for `≥ natLimit`, so a vacuous `CheckU56Admissible` assumption is FALSE here!). -/
+def nonVacuousFieldWorld (p : Nat) : World (ZMod p) where
+  prepare
+    | "Fields::is_zero", [.field x] =>
+      .ok ([], [("x", .field x)],
+        Aiur.Generic.Expr.matchValue (.var "x")
+          [(.literal (0 : ZMod p), .literal (1 : ZMod p)), (.wildcard, .literal (0 : ZMod p))])
+    | "Prog::add_mod", [.field m, .field a, .field b] =>
+      if m = (p : ZMod p) then
+        .ok ([], [("m", .field m), ("a", .field a), ("b", .field b)],
+          Aiur.Generic.Expr.binary .add (.var "a") (.var "b"))
+      else
+        .error (.unboundVariable "Prog::add_mod:modulus_mismatch")
+    | "Prog::check_u56", [.field x] =>
+      if x.val < natLimit then
+        .ok ([], [("x", .field x)], Aiur.Generic.Expr.tuple [])
+      else
+        .error (.unboundVariable "Prog::check_u56:out_of_range")
+    | nm, _ => .error (.unboundVariable nm)
+  typed _ _ := false
+
+/-- Explicit non-vacuity proof: for **every** prime `p` (`[Fact (Nat.Prime p)]`),
+`nonVacuousFieldWorld p` satisfies `FieldLowerSpec` for a parametric-modulus
+`dropFirstParam := true` binding, with `stripCheckU56 = false` and **zero** vacuous
+`CheckU56Admissible` or `∀ pVal` hypotheses — while simultaneously rejecting out-of-range
+`check_u56` calls and non-matching moduli! -/
+theorem fieldLowerSpec_nonvacuous (p : Nat) [Fact (Nat.Prime p)] :
+    let b : FieldBinding := { fnName := "add_mod", op := .add, dropFirstParam := true }
+    FieldLowerSpec (nonVacuousFieldWorld p) [b] false ∧
+    (natLimit < p →
+      ¬ ∃ h', EvalFn (nonVacuousFieldWorld p) (qualified "check_u56")
+        [.field (natLimit : ZMod p)] [] (.tuple []) h') ∧
+    (¬ ∃ r h', EvalFn (nonVacuousFieldWorld p) (qualified "add_mod")
+        [.field (1 : ZMod p), .field 0, .field 0] [] r h') := by
+  intro b
+  refine ⟨?_, ?_, ?_⟩
+  · refine ⟨?_, ?_, fun h => by cases h⟩
+    · constructor
+      · intro v h r h' ev
+        cases ev with
+        | intro prep body =>
+          cases v with
+          | field x =>
+            simp only [nonVacuousFieldWorld, Except.ok.injEq, Prod.mk.injEq] at prep
+            obtain ⟨rfl, rfl, rfl⟩ := prep
+            obtain ⟨vm, hm, evx, hbr⟩ := evalExpr_match_lit_wild_inv body
+            obtain ⟨hlx, rfl⟩ := evalExpr_var_inv evx
+            simp at hlx; subst hlx
+            rcases hbr with ⟨hx0, ev0⟩ | ⟨hxne, ev1⟩
+            · injection hx0 with hx0'; subst hx0'
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev0
+              exact ⟨0, rfl, by simp, rfl⟩
+            · have hne : x ≠ 0 := fun h0 => hxne (congrArg Value.field h0)
+              obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv ev1
+              exact ⟨x, rfl, by simp [hne], rfl⟩
+          | tuple _ | ptr _ _ | construct _ _ _ =>
+            simp [nonVacuousFieldWorld] at prep
+        | returned prep body =>
+          cases v with
+          | field x =>
+            simp only [nonVacuousFieldWorld, Except.ok.injEq, Prod.mk.injEq] at prep
+            obtain ⟨rfl, rfl, rfl⟩ := prep
+            have hplain : isPlainExpr (Aiur.Generic.Expr.matchValue (.var "x")
+                [(.literal (0 : ZMod p), .literal (1 : ZMod p)),
+                 (.wildcard, .literal (0 : ZMod p))]) = true := rfl
+            exact False.elim (Gadgets.no_evalExit_of_plain hplain body)
+          | tuple _ | ptr _ _ | construct _ _ _ =>
+            simp [nonVacuousFieldWorld] at prep
+      · intro x h
+        have hprep : (nonVacuousFieldWorld p).prepare "Fields::is_zero" [.field x] =
+            .ok ([], [("x", .field x)],
+              Aiur.Generic.Expr.matchValue (.var "x")
+                [(.literal (0 : ZMod p), .literal (1 : ZMod p)),
+                 (.wildcard, .literal (0 : ZMod p))]) := rfl
+        apply EvalFn.intro hprep
+        have evx : EvalExpr (nonVacuousFieldWorld p) [] [("x", .field x)] (.var "x") h (.field x) h :=
+          EvalExpr.var (by simp)
+        by_cases hx : x = 0
+        · subst hx
+          have hsel : SourceSemantics.selectArm (nonVacuousFieldWorld p) [] h (.field (0 : ZMod p))
+              [(.literal (0 : ZMod p), .literal (1 : ZMod p)),
+               (.wildcard, .literal (0 : ZMod p))] =
+              .ok (some ([], .literal (1 : ZMod p))) := by
+            simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith, Aiur.Pattern.bindings]
+          simpa using EvalExpr.matchValue evx hsel EvalExpr.literal
+        · have h0x : (0 : ZMod p) ≠ x := Ne.symm hx
+          have hsel : SourceSemantics.selectArm (nonVacuousFieldWorld p) [] h (.field x)
+              [(.literal (0 : ZMod p), .literal (1 : ZMod p)),
+               (.wildcard, .literal (0 : ZMod p))] =
+              .ok (some ([], .literal (0 : ZMod p))) := by
+            simp [SourceSemantics.selectArm, World.matchPattern, matchPatternWith,
+              Aiur.Pattern.bindings, h0x]
+          simpa [hx] using EvalExpr.matchValue evx hsel EvalExpr.literal
+    · intro b' hb'
+      simp only [List.mem_singleton] at hb'
+      subst hb'
+      refine ⟨by decide, ?_⟩
+      intro xs res h heval
+      rcases xs with _ | ⟨x, _ | ⟨y, _ | _⟩⟩ <;> simp [FieldOp.eval, b] at heval
+      subst heval
+      have hprep : (nonVacuousFieldWorld p).prepare (qualified "add_mod")
+          [.field (p : ZMod p), .field x, .field y] =
+          .ok ([], [("m", .field (p : ZMod p)), ("a", .field x), ("b", .field y)],
+            Aiur.Generic.Expr.binary .add (.var "a") (.var "b")) := by
+        simp [nonVacuousFieldWorld, qualified, Lower.moduleName]
+      apply EvalFn.intro hprep
+      have evA : EvalExpr (nonVacuousFieldWorld p) []
+          [("m", .field (p : ZMod p)), ("a", .field x), ("b", .field y)] (.var "a") h (.field x) h :=
+        .var (by simp)
+      have evB : EvalExpr (nonVacuousFieldWorld p) []
+          [("m", .field (p : ZMod p)), ("a", .field x), ("b", .field y)] (.var "b") h (.field y) h :=
+        .var (by simp)
+      exact .binary evA evB rfl
+  · intro hlt ⟨h', ev⟩
+    have hval : ((natLimit : ZMod p)).val = natLimit := ZMod.val_natCast_of_lt hlt
+    cases ev with
+    | intro prep _ | returned prep _ =>
+      simp [nonVacuousFieldWorld, qualified, Lower.moduleName, hval] at prep
+  · rintro ⟨r, h', ev⟩
+    cases ev with
+    | intro prep _ | returned prep _ =>
+      simp [nonVacuousFieldWorld, qualified, Lower.moduleName] at prep
+
+/-- Direct backward soundness of `lowerFieldOps` under the safe default (`stripCheckU56 = false`,
+`foldConstHelpers = false`): requires ONLY `FieldsIsZeroSpec` and `FieldBindingSpec` (no
+`CheckU56Admissible`, no `ConstHelperSpec`). -/
+theorem lowerFieldOps_backward_noStrip {p : Nat} [Fact (Nat.Prime p)]
+    {wPruned wMid wOrig : World (ZMod p)}
+    {cfg : Config} {fns : List Fn}
+    (hpEq : cfg.ambientModulus = p)
+    (hNoFold : cfg.foldConstHelpers = false)
+    (hauxPM : SameAuxWorld wPruned wMid)
+    (hauxMO : SameAuxWorld wMid wOrig)
+    (hndNames : (fns.map (·.name)).Nodup)
+    (hndParams : ∀ f ∈ fns, (f.params.map Prod.fst).Nodup)
+    (hPlain : ∀ f ∈ fns, isPlainExpr f.body = true)
+    (hPrunedHas : WorldHasFns wPruned (lowerFieldOps cfg fns))
+    (hMidHas : WorldHasFns wMid (lowerFieldOpsCore cfg fns))
+    (hMidProv : WorldProvidesFns wMid (lowerFieldOpsCore cfg fns))
+    (hOrigHas : WorldHasFns wOrig fns)
+    (hOrigProv : WorldProvidesFns wOrig fns)
+    (hExtPM : ∀ nm args res,
+      (∀ f ∈ lowerFieldOps cfg fns, qualified f.name ≠ nm) →
+      wPruned.prepare nm args = .ok res → wMid.prepare nm args = .ok res)
+    (hExtMO : ∀ nm args res,
+      (∀ f' ∈ lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
+      wMid.prepare nm args = .ok res → wOrig.prepare nm args = .ok res)
+    (hiz : FieldsIsZeroSpec wOrig)
+    (hbinds : ∀ b ∈ effectiveBindings cfg fns, FieldBindingSpec wOrig b)
+    {nm : String} {args : List (SourceValue (ZMod p))} {h h' : Heap (ZMod p)}
+    {r : SourceValue (ZMod p)}
+    (ev : EvalFn wPruned nm args h r h') :
+    EvalFn wOrig nm args h r h' :=
+  lowerFieldOps_backward hpEq hauxPM hauxMO hndNames hndParams hPlain
+    hPrunedHas hMidHas hMidProv hOrigHas hOrigProv hExtPM hExtMO
+    ⟨hiz, hbinds, fun h => by rw [hNoFold] at h; cases h⟩ ev
+
+end NonVacuityWitness
 
 /-! ## Section 6: Kernel-Checked Axiom Pins (Strictly `[propext, Classical.choice, Quot.sound]`) -/
 
@@ -1934,6 +2036,16 @@ end ThreeFieldCorollaries
 
 /-- info: 'IxCC.AiurBackend.FieldLowerProof.lowerFieldOps_backward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms lowerFieldOps_backward
+
+/-- info: 'IxCC.AiurBackend.FieldLowerProof.fieldLowerSpec_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms fieldLowerSpec_nonvacuous
+
+/--
+info: 'IxCC.AiurBackend.FieldLowerProof.lowerFieldOps_backward_noStrip' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound]
+-/
+#guard_msgs in #print axioms lowerFieldOps_backward_noStrip
 
 /-- info: 'IxCC.AiurBackend.FieldLowerProof.goldilocks_fieldOps_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms goldilocks_fieldOps_sound

@@ -29,8 +29,8 @@ flowchart LR
   IX -- "Sq 1: DONE (7648a23c6)" --> SRC
   SRC -- "Sq 2: DONE (77b873933)" --> FIR0
   FIR0 -- "Sq 3: DONE (77b873933)" --> FIR4
-  FIR4 -- "Sq 4: DONE (6e2a4ca51+)" --> AIUR0
-  AIUR0 -- "Sq 5: QUEUED" --> AIUR1
+  FIR4 -- "Sq 4: DONE (6e2a4ca51, 8302c2819)" --> AIUR0
+  AIUR0 -- "Sq 5: DONE" --> AIUR1
   AIUR1 -- "Sq 6: QUEUED" --> CORE
   CORE -- "Sq 7: QUEUED" --> OPT
 ```
@@ -40,11 +40,11 @@ flowchart LR
 | **Sq 1** | `Ix Kernel ↔ IxCC.Src` (`S1-01`..`S1-12`) | **DONE** | [`7648a23c6`](../IxCCAiur/IxCCAiur/GroundCompose.lean) + live CD3 run (`3,705` `sat` theorems) |
 | **Sq 2** | `IxCC.Src ↔ IxCC.Fir` (`S2-1`..`S2-8`) | **DONE** | [`7648a23c6`](../IxCC/IxCC/Recheck/Proof/GuessBridge.lean), [`77b873933`](../IxCC/IxCC/Recheck/Proof/ClockedFront.lean) |
 | **Sq 3** | `Fir P0 ↔ Fir P4` (`FirChain`, `PtrEq`, `Guess`, folds: `S3-1`..`S3-10`) | **DONE** | [`77b873933`](../IxCCAiur/IxCCAiur/FirPassCompose.lean) |
-| **Sq 4** | `Fir ↔ Aiur Source` (`TypedLower`, `BigNatLower`, `TypedForward`, `BigNatForward`: `S4-01`..`S4-07`, `S5-03`) | **DONE** | [`6e2a4ca51`](../IxCCAiur/IxCCAiur/BigNatClaim.lean) + Part 2 (`TypedForward`, `BigNatForward`, `WordSim`, `BigNatWordBackward`, `Sq4Bridge`, `Audit` §17) |
-| **Sq 5** | `LinkPasses`, `CertifiedBindings23`, `InlineFuse`, `PartialEval`, `FieldLower`, `BoundSound` (`S5-01`..`S5-15`) | **QUEUED** | `S5-03` already fixed in Sq 4 |
+| **Sq 4** | `Fir ↔ Aiur Source` (`TypedLower`, `BigNatLower`, `TypedForward`, `BigNatForward`: `S4-01`..`S4-07`, `S5-03`) | **DONE** | [`6e2a4ca51`](../IxCCAiur/IxCCAiur/BigNatClaim.lean), [`8302c2819`](../IxCCAiur/IxCCAiur/BigNatForward.lean) (`TypedForward`, `BigNatForward`, `WordSim`, `BigNatWordBackward`, `Sq4Bridge`, `Audit` §17) |
+| **Sq 5** | `LinkPasses`, `CertifiedBindings23`, `InlineFuse`, `PartialEval`, `FieldLower`, `BoundSound` (`S5-01`..`S5-16`) | **DONE** | 6 modular `Sq5*` satellites + 16 core updates (`BigBoundHookBelow`, `ix_to_aiur_forward_sq1_to_sq5`, `Audit` §18) |
 | **Sq 6** | `Aiur.Modules.prepare ↔ Aiur.Core` (`S6-01`..`S6-04`) | **QUEUED** | Remove `ptrEqFree = true` via `ExactEvalFn`; bridge `WidthROM` & `Represents` |
 | **Sq 7** | `Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` (`S7-01`..`S7-11`) | **QUEUED** | K-lane row weighting (`S7-01`/`S7-02`), `MultiStarkBridge` segmented + `EvalFnBounded`, forward completeness |
-| **Sq 8** | End-to-End Composition, `IxVMCertChain`, `PureVerifyBridge`, `Main`/`CertifiedBuild` (`S8-01`..`S8-07`) | **QUEUED** | Pin §7 `CircuitMeta` allowlist (`S8-02`), fix `hfuel` slope cliff (`S8-04`), wire `BigBoundHookBelow` (`S8-03`) |
+| **Sq 8** | End-to-End Composition, `IxVMCertChain`, `PureVerifyBridge`, `Main`/`CertifiedBuild` (`S8-01`..`S8-07`) | **QUEUED** | Pin §7 `CircuitMeta` allowlist (`S8-02`), pin `rowCap` in `.ixa.pin.json`/verifier (`S8-04`), `BidirectionalClaim.lean` |
 
 ---
 
@@ -126,7 +126,7 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 
 ---
 
-## 4. Completed Work on This Branch (Squares 1–4)
+## 4. Completed Work on This Branch (Squares 1–5)
 
 ### 4.1 Square 1 (`Ix Kernel ↔ IxCC.Src`, `S1-01`..`S1-12` — Commit `7648a23c6`)
 - **`IxCC/IxCCGrounding/Forward.lean`** (`S1-02`): Proved forward simulation (`Ix DefEq → Src.run`) on the total CBV computable fragment via backward grounding + termination witness + model faithfulness (`Ix.Kernel.VSet.OmegaUniverses`).
@@ -152,7 +152,7 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 - **`S3-6`:** Fixed shadowing & convergence in `DeadFieldErase.{codeReturnsFlat, exportsAreFlat}` and proved forward `ValListRel` preservation.
 - **`S3-7`..`S3-9`:** Proved `SplitFastpath` forward simulation, `FirChainExact` whole-chain forward simulation (`evalCall_firChain_fwd`), general `Compose` & `BigNatChainBridge` composition (`linkTypedWithEnv_firChain`), and pinned 39 new axiom fences in [`IxCCAiur/IxCCAiur/Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean).
 
-### 4.4 Square 4 (`Fir ↔ Aiur Source`, `S4-01`..`S4-07` + `S5-03` — Commit `6e2a4ca51` + Part 2)
+### 4.4 Square 4 (`Fir ↔ Aiur Source`, `S4-01`..`S4-07` + `S5-03` — Commits `6e2a4ca51`, `8302c2819`)
 - **`S4-01` (Whole-Program Constructive Forward Simulation `Fir → Aiur Source` + Sq1→Sq4 End-to-End):**
   - Modular `TypedForward`: [`TypedForward/World.lean`](../IxCCAiur/IxCCAiur/TypedForward/World.lean), [`TypedForward/Coerce.lean`](../IxCCAiur/IxCCAiur/TypedForward/Coerce.lean), [`TypedForward/Prim.lean`](../IxCCAiur/IxCCAiur/TypedForward/Prim.lean), [`TypedForward/Case.lean`](../IxCCAiur/IxCCAiur/TypedForward/Case.lean), and [`TypedForward.lean`](../IxCCAiur/IxCCAiur/TypedForward.lean) (`TypedForwardWorld`, `ValidHostHints`/`DeterministicHintComplete`, `eval_tCodeE_complete`, `typed_forward_sound`, `typed_entry_forward_sound`, plus concrete Goldilocks non-vacuity witness `typed_forward_nonvacuous_const_add`).
   - Modular `BigNatForward`: [`BigNatForward/World.lean`](../IxCCAiur/IxCCAiur/BigNatForward/World.lean), [`BigNatForward/Sim.lean`](../IxCCAiur/IxCCAiur/BigNatForward/Sim.lean), and [`BigNatForward.lean`](../IxCCAiur/IxCCAiur/BigNatForward.lean) (`BigNatForwardWorld`, `typed_forward_sound_big`, `typed_entry_forward_sound_big`, arbitrary-precision limb entrypoint `typed_entry_limb_forward_sound_big`, **end-to-end Squares 1→4 forward simulation `ix_to_aiur_forward_sq1_to_sq4`** + `_VSet` variants, plus Goldilocks non-vacuity witness `bignat_forward_nonvacuous` on $x = 2^{64} + 7 \ge 2^{56}$).
@@ -163,35 +163,36 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 - **`S4-06` (`BigNat` Return Metadata & Claims):** Added `exportIsBigNat` metadata, fixed `Driver.typedAiurRunWithAdvice` export index handling, and proved public `BigNat` result decoding & `GroundCompose` composition in [`BigNatClaim.lean`](../IxCCAiur/IxCCAiur/BigNatClaim.lean) (`result_bigNat`, `big_accepted_nat*`, `big_accepted_grounded_nat`).
 - **`S4-07` (Generic Structured Params, `PolySpec` BigNat, `pruneUnreachableEnums`):** Generalized [`ParamsEntrySound.lean`](../IxCCAiur/IxCCAiur/ParamsEntrySound.lean) with `ShapeCert`-driven `genParamsEntry` (backward + forward + non-vacuity), composed `PolyShape` + `FirChain` + `BigNat` in [`PolySpec.lean`](../IxCCAiur/IxCCAiur/PolySpec.lean), proved `pruneUnreachableEnums_source_evalFn_eq` and `checkNoUncertifiedPasses_sound` in [`Sq4Bridge.lean`](../IxCCAiur/IxCCAiur/Sq4Bridge.lean), and pinned 13 flagship Square 4 axiom fences in [`Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean) §17.
 
+### 4.5 Square 5 (`LinkPasses`, `CertifiedBindings23`, Post-Opts, `S5-01`..`S5-16`)
+- **`S5-01` (`LinkPasses` + 23 Bindings Forward Simulation & Sq1→Sq5 End-to-End):** Created [`Sq5Forward.lean`](../IxCCAiur/IxCCAiur/Sq5Forward.lean) with `WorldFwdSub`, `evalFn_certifiedLinkFns_forward`, `evalFn_checkRunSub_forward`, `paramsEntry_linked_forward`, `aliasEntry_complete_of_check`, **end-to-end Squares 1→5 forward simulation `ix_to_aiur_forward_sq1_to_sq5`** (+ `_VSet`, `_unbounded`, `_limb`, `_typed`, `_aliased`, `_checkRunSub` variants), and Goldilocks non-vacuity witnesses (`sq5_forward_nonvacuous`, `sq5_forward_bound_alias_nonvacuous`).
+- **`S5-02` & `S5-10` (`BigBoundHookBelow` End-to-End Threading & Clock-Bound Discharge):** Added depth-capped `BigBoundHookCap` / `bFunSoundN_of_bCodeSound_cap` / `typed_backward_sound_big_bound_cap` in [`BigNatWholeProof.lean`](../IxCCAiur/IxCCAiur/BigNatWholeProof.lean) (preserving legacy wrappers intact), and threaded it end-to-end in [`Sq5BoundHookBelow.lean`](../IxCCAiur/IxCCAiur/Sq5BoundHookBelow.lean) through `BigNatChainBridge` (`typed_circuit_sound_big_firChain_bound_relative_below_goldilocks`), `IxVMCertChain` (`ixvmC_sound_of_certifiedBindings23`, `ixvmC_sound_of_certifiedBindings23_checkReflEq`), and `PureVerifyBridge` (`h10_ixvmC_sound_of_driverCertified_below`, `h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified_strict_below`), plus `firClockBound_of_clockedFront_firChain` and Goldilocks non-vacuity witness `sq5_boundHookBelow_nonvacuous`.
+- **`S5-04` (`InlineFuseCheck` Non-Vacuity):** Added dynamic signature discovery (`fnSigsOfSource`, `tcCheckWithExtra` handling `u64Ty` `.index`, `checkEmittedHelpersSelfContained`) in [`InlineFuseCheck.lean`](../IxCCAiur/IxCCAiur/InlineFuseCheck.lean) and proved `inlineFuse_driver_except_dynamic_backward(_N)` + concrete Goldilocks non-vacuity witness with `IxVMIO::read_tag` (`inlineFuseDriver_nonvacuous_with_ixvmio`) in [`Sq5InlineFuseNonVac.lean`](../IxCCAiur/IxCCAiur/Sq5InlineFuseNonVac.lean).
+- **`S5-05` (`FieldLower` Soundness Bugs Fixed):** Set `stripCheckU56 := false`, guarded `dropFirstParam` by `m == ambientModulus`, fixed `sub_borrow_56(a, b).0` miscompiling $a \le b$ as $a == b$ (with negative-control `#guard`), and proved `lowerFieldOps_backward_{goldilocks,bn254,bls12381}`, `lowerFieldOps_backward_noStrip`, and `fieldLowerSpec_nonvacuous` in [`FieldLower.lean`](../IxCCAiur/IxCCAiur/FieldLower.lean) and [`FieldLowerProof.lean`](../IxCCAiur/IxCCAiur/FieldLowerProof.lean).
+- **`S5-06` & `S5-14` (`CompressionIntrinsics` & `BytesPrimLink` Fixes):** Guarded `dropFirstParam`, fixed bare `Blake3::hash` return type, made `isHintSafeTy` transitive in [`CompressionIntrinsics.lean`](../IxCCAiur/IxCCAiur/CompressionIntrinsics.lean), preserved `aliasSpec.extraModule?` in [`BytesPrimLink.lean`](../IxCCAiur/IxCCAiur/BytesPrimLink.lean), and proved `CompressionLowerBridgeExt` covering `blake3.hash_words` and `ixvm.io.*` in [`Sq5PrimLinkBridges.lean`](../IxCCAiur/IxCCAiur/Sq5PrimLinkBridges.lean).
+- **`S5-07` (`PartialEvalProof` Non-Vacuity):** Proved legacy `PrepareSameOnNonProg` and `WorldProvidesFns` are provably false on Goldilocks, replaced them with typed `PrepareSameOnNonProgTyped` / `WorldProvidesFnsTyped`, proved depth-tracked `partialEvalFns_backward_typed_N` and `partialEvalFnsPruned_backward_typed`, and proved non-vacuity on real `Generic.Source Goldilocks.F` (`partialEval_nonvacuous_goldilocks`) in [`Sq5PartialEvalNonVac.lean`](../IxCCAiur/IxCCAiur/Sq5PartialEvalNonVac.lean).
+- **`S5-08`, `S5-09`, `S5-16` (`BoundSound` Non-Vacuity, `Wire.ByteList` & Unicode `Char` Adapters, `WitnessIO` Proofs):** Added `isEntryQName` (`Prog::main*`, `Prog::params_main*`, `IxVM::verify_claim`) in [`BoundSound.lean`](../IxCCAiur/IxCCAiur/BoundSound.lean), proved `boundLoweredWorld_nonvacuous_with_main0` + `typed_entry_backward_sound_bound_nonvacuous`, constructed `wireByteList_streamInBridge` (for `IxVM.Wire.ByteList`) and full non-BMP `unicodeChar_bigInAdapter` (for `Char`), and proved all 10 remaining `WitnessIO` `Obj`/`addr32` adapters (with 4 compile-time `#guard` smoke tests) in [`Sq5BoundAndAdapters.lean`](../IxCCAiur/IxCCAiur/Sq5BoundAndAdapters.lean).
+- **`S5-12` & `S5-13` (`ContainerPrimLink` & `*PrimLink` Bridges):** Fixed `exprOpaqueSafe` to reject `.load`/`.ptrEq`/`.assertEq` on opaque containers, added fixpoint `goodSpecs` filtering and `dedupTargetCoreEnums_nodup` + 10 negative-control `#guard`s in [`ContainerPrimLink.lean`](../IxCCAiur/IxCCAiur/ContainerPrimLink.lean), and proved `OpaqueContainerWorldBridgeSafe` (dropping the false `ptrEq_backward` field), heap-modulo `KernelPrimBindingSpecSafe`, non-empty-`enums` bridges across all 4 `*PrimLink` linkers, and `primLinks_nonvacuous_with_enums` in [`Sq5PrimLinkBridges.lean`](../IxCCAiur/IxCCAiur/Sq5PrimLinkBridges.lean).
+- **`S5-11` & `S5-15` (Certified Driver Routing, Parametric `hfuel` Gate, Audit §18):** Added `checkStaticHfuelParametric` (valid for `blake3` `bindSlope = 63`, `bindSlack = 256`, `rowCap = 2^30`) and `CertifiedCutoverHyps` (`bytesPrimWorldOk`, `noRecursivePtrEqWrapsOk`) in [`CertifiedBuild.lean`](../IxCCAiur/IxCCAiur/CertifiedBuild.lean) and gated `--certified-build` in [`Main.lean`](../IxCCAiur/IxCCAiur/Main.lean); routed certified `Driver.applyTypedOptsCheckedWithTrace` through `LinkPasses.certifiedLinkFns` in [`Driver.lean`](../IxCCAiur/IxCCAiur/Driver.lean) and [`LinkPasses.lean`](../IxCCAiur/IxCCAiur/LinkPasses.lean); registered all Wave 5–7 and 6 `Sq5*` modules in [`lakefile.toml`](../IxCCAiur/lakefile.toml) and [`Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean) §18 (27 flagship axiom pins), and refreshed [`ClosureManifest.lean`](../IxCCAiur/IxCCAiur/ClosureManifest.lean) (`A=1` `Init.Prelude Classical.choice` only).
+
 ---
 
-## 5. Remaining Findings & Remediation Plan (Squares 5–8)
+## 5. Remaining Findings & Remediation Plan (Squares 6–8)
 
-### 5.1 Square 5 (`LinkPasses`, `CertifiedBindings23`, Post-Opts — Queued)
-- **`S5-04` (Crit, vacuity):** Parameterize `InlineFuseCheck.tcCheck` / `fnSigsOf` on `s.program.functions` (covering `IxVMIO::*`, `Blake3::*`, `*Prim::*`, `Fields::*`), handle `u64Ty` `.index`, and check only emitted U32 helpers.
-- **`S5-07` (Crit, vacuity):** Fix `PartialEvalProof.PrepareSameOnNonProg` (replace `args1.length = args2.length` with `ValEqList` + matching `Value.type` + exact map keys) and typed preparation lemmas.
-- **`S5-08` (Crit, vacuity):** Exempt `Prog::main*` / `paramsEntry` wrappers from `BoundLoweredWorld.helpersClosed` / `checkHelpersNoUserCalls`.
-- **`S5-02` (Crit, seam):** Thread depth-capped `BigBoundHookBelow` end-to-end through `BigNatWholeProof`, `BigNatChainBridge`, `IxVMCertChain`, and `PureVerifyBridge`.
-- **`S5-05` / `S5-06` (High, bugs):** Fix `FieldLower` (`stripCheckU56 := false`, guard `dropFirstParam` with `m == ambientModulus`, fix `sub_borrow_56(a, b).0` so $a \le b$ is not compiled as $a == b$) and `CompressionIntrinsics`.
-- **`S5-12` / `S5-13` / `S5-09` (High):** Fix `ContainerPrimLink.exprOpaqueSafe` + `goodSpecs` fixpoint; fix `KernelPrimBindingSpec.scalarNat` universal `h'` & `noEnums = []` across `*PrimLink`; clean up legacy uninhabitable `CodecBytesBoundSound` sections + add `Wire.ByteList` / non-BMP `Char` adapters.
-- **`S5-01` / `S5-10` / `S5-11` / `S5-15`:** Forward simulation for `LinkPasses` + 23 bindings; discharge `hBody` clock bounds; check `checkBytesPrimWorld` inside `CertifiedCutoverHyps`; register Wave 5–7 modules in `Audit.lean` & delete dead `LinkPassesBundle`.
-
-### 5.2 Square 6 (`Aiur.Modules.prepare ↔ Aiur.Core` — Queued)
+### 5.1 Square 6 (`Aiur.Modules.prepare ↔ Aiur.Core` — Queued)
 - **`S6-01` (High):** Introduce `Generic.SourceSemantics.ExactEvalFn` (replacing non-deterministic `ptrEqEval`) and remove the `ptrEqFree = true` restriction from all 27 completeness theorems above `Aiur.Core` so `PtrEqReflect` programs have forward completeness.
 - **`S6-02` / `S6-03` (High/Med):** Define `WidthROM.ofHeapEncode`, prove `Erasure.derives_of_ofHeap` bridging Square 6's `WireROM` to Square 7's `WidthROM`/`Erasure.typedROM`, and preserve `Represents`/`HeapCells` on pointer-bearing outputs.
 - **`S6-04` (Med):** Strengthen `World.checkFunction` / `TypedWorld.checkTypedWorld` to also check parameter/return types and enum declarations.
 
-### 5.3 Square 7 (`Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` — Queued)
+### 5.2 Square 7 (`Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` — Queued)
 - **`S7-01` (Crit) & `S7-02` (High, live bugs):** Enforce K-lane weighted logical row counts $\sum_i K_i \cdot R_{\text{phys},i} \le 2^{39}$ in `MultiStark/Modules/StarkVerifier.lean`, `MultiStark/Modules/FixedIxvmKey.lean`, `IxCCAiur/Compression/CompressWrapPure.lean`, and `crates/aiur/src/trace/stark/wide.rs`, and cap `K` (e.g., `K ≤ 16`) in `crates/aiur/src/trace.rs` + `VectorizedPlan.checkValid`.
 - **`S7-03` / `S7-04` (High):** Prove forward completeness for `Physical.Prepared`, `Optimized.Depth` (under explicit height & logical-row budget), `Grouping.Plan.checkMemo` (through `ExclCtx`), and `MultiStarkBridge`.
 - **`S7-05` / `S7-08` / `S7-11` (High/Med):** Add segmented Stage-2 + `EvalFnBounded` + `LookupGroupPolicy.friAware`/`isZk` support in `Aiur/MultiStarkBridge.lean` and compose into `CompiledCert` / `IxVMCertChain`; sync `Aiur/Audit.lean` TCB summary.
 
-### 5.4 Square 8 (End-to-End Composition, `IxVM`, CLI/Driver — Queued)
+### 5.3 Square 8 (End-to-End Composition, `IxVM`, CLI/Driver — Queued)
 - **`S8-02` (Crit, live bug):** Under `--certified-build`, reject arbitrary `--schedule` and unauthenticated `.ixe` §7 `CircuitMeta` bindings unless matched against a content-address-pinned allowlist of the 23 certified bindings; make `certifiedBindingsAllowlistOk` mandatory in `CertifiedCutoverReport.mandatoryOk`.
-- **`S8-03` (Crit):** Complete `BigBoundHookBelow` threading into `IxVMCertChain` and `PureVerifyBridge`.
-- **`S8-04` (Crit, vacuity):** Replace `checkStaticHfuel55`'s hardcoded `slope ≤ 2^15` with a parametric `(rowCap, bindSlope, bindSlack, ptrSlope, ptrSlack)` check valid for `blake3.hash*`'s `bindSlope ≥ 63` (lowering `rowCap` or raising `minFuel` and pinning `rowCap` in `.ixa.pin.json` + verifier).
+- **`S8-04` (Crit, remaining artifact/verifier pinning):** Pin the parametric `rowCap` (already gated in CLI via `checkStaticHfuelParametric` in Square 5) in `.ixa.pin.json` and the STARK verifier check so the deployed verifier enforces the exact same `rowCap` as the certified build.
 - **`S8-05` / `S8-06` / `S8-07`:** Bind `CompiledCert.artifactBytes` to `Aiur.Artifact.package`; invoke pure `exportPreparedPlanWithEncoding` in `Driver.compileTypedPackageCertifiedIO`; reject role-bound addresses in channel-7 model advice (`PureVerify.lean` / `ClaimVerify.lean`) to eliminate the `ModelAdviceRemapsAddr` disjunct.
-- **Final Headline (`BidirectionalClaim.lean`):** Compose Squares 1–8 into a single bidirectional equivalence theorem (`Denotes (f a) b ↔ ∃ trace, Plan.checkMemo ... = .ok ()`) on the certified total CBV fragment within resource bounds.
+- **Final Headline (`BidirectionalClaim.lean`):** Compose Squares 1–8 into a single bidirectional equivalence theorem (`Denotes (f a) b ↔ ∃ trace, Plan.checkMemo ... = .ok ()`) on the certified total CBV fragment within resource bounds (`S8-03`'s `BigBoundHookBelow` threading is already done in `Sq5BoundHookBelow.lean`).
 
 ---
 

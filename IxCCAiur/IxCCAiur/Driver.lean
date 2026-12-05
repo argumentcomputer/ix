@@ -3477,10 +3477,12 @@ structure TypedOptsTrace where
 /-- Fail-closed validation and lowering of `CompressionIntrinsics`, `KernelPrimLink`,
 `BytesPrimLink`, `CodecPrimLink`, and `ContainerPrimLink` in exact pass order, returning both
 the final post-optimization program and the retained pre-InlineFuse `lpRun` + linker trace.
-When `certifiedLink = true` (enabled by `--certified-build`), all 5 linkers run with
-`inlineOps := false` and no whole-program `ByteList`/`OpaqueContainer` type erasure, keeping
-every unbound function from `lowered0` verbatim in `loweredPreFuse` (`LinkPasses.certifiedLinkFns_hRunSub`)
-and retaining `lowered0.tier` (`hRunTier`). -/
+When `certifiedLink = true` (enabled by `--certified-build`), all 5 linkers are validated and
+resolved on `lowered0` and executed directly through the formally proved
+`LinkPasses.certifiedLinkFns` (`S5-15`), forcing `inlineOps := false`, `pruneRoots := none`,
+and no whole-program `ByteList`/`OpaqueContainer` type erasure so every unbound function from
+`lowered0` is preserved verbatim in `loweredPreFuse` (`LinkPasses.certifiedLinkFns_preserves_unbound`
+/ `LinkPasses.certifiedLinkFns_hRunSub`) and `lowered0.tier` is retained (`hRunTier`). -/
 private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program) (i : Nat)
     (resolvedSched : Schedule.CircuitSchedule)
     (lowered0 : TypedLower.LoweredProgram)
@@ -3495,114 +3497,143 @@ private def applyTypedOptsCheckedWithTrace (src : Src.Program) (P : Fir.Program)
     (certifiedLink : Bool := false)
     (paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId) := none) :
     Except String TypedOptsTrace := do
-  let inlineOps := !certifiedLink
-  (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
-    lowered0.program.functions lowered0.program.enums
-    (compression.emulateGoldilocks || fieldTarget == .goldilocks)
-    compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
-  let nonFieldBindings :=
-    (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
-      lowered0.program.functions lowered0.program.enums).filter
-      fun b => match b.op with
-        | .field _ => false
-        | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
-        | .blake3 _ => compression.linkBlake3
-        | .witness _ => compression.witnessIO
-  let byteListElimFired : Bool :=
-    if certifiedLink || nonFieldBindings.isEmpty then false
-    else
-      let activePairs := nonFieldBindings.map fun b => (b.fnName, b.op)
-      match CompressionIntrinsics.inferPureByteListDesc? lowered0.program.enums
-        lowered0.program.functions activePairs with
-      | some d => CompressionIntrinsics.canElimByteList d lowered0.program
-      | none => false
-  let lpComp : TypedLower.LoweredProgram :=
-    if !nonFieldBindings.isEmpty then
+  let (lpC, byteListElimFired, opaqueContainerElimFired,
+       nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds) ←
+    if certifiedLink then do
+      let fns0 := lowered0.program.functions
+      let enums0 := lowered0.program.enums
+      (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
+        fns0 enums0
+        (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+        compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
+      let nonFieldBindings :=
+        (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+          fns0 enums0).filter
+          fun b => match b.op with
+            | .field _ => false
+            | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+            | .blake3 _ => compression.linkBlake3
+            | .witness _ => compression.witnessIO
+      (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
+        fns0 enums0).mapError (· ++ diagTail)
+      let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+        fns0 enums0
+      (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
+        fns0 enums0).mapError (· ++ diagTail)
+      let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+        fns0 enums0
+      (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
+        fns0 enums0 (splitTagToU32 := true)).mapError (· ++ diagTail)
+      let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+        fns0 enums0 (splitTagToU32 := true)
+      (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
+        fns0 enums0).mapError (· ++ diagTail)
+      let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+        fns0 enums0
       let cCfg : CompressionIntrinsics.CompressionConfig :=
         { bindings := nonFieldBindings
-          enums := lowered0.program.enums
+          enums := enums0
           enableField := false
           enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
           enableBlake3 := compression.linkBlake3
           enableWitnessIO := compression.witnessIO
-          inlineOps
+          inlineOps := false
           pruneRoots := none }
-      if certifiedLink then
-        let fns' := CompressionIntrinsics.lowerCompressionOps cCfg lowered0.program.functions
-        { lowered0 with
-          program := { lowered0.program with functions := fns' }
-          tier := lowered0.tier }
-      else
-        CompressionIntrinsics.lowerCompressionProgram cCfg lowered0
-    else
-      lowered0
-  (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
-    lpComp.program.functions lpComp.program.enums).mapError (· ++ diagTail)
-  let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
-    lpComp.program.functions lpComp.program.enums
-  let lpK : TypedLower.LoweredProgram :=
-    if kpBinds.isEmpty then lpComp
-    else
       let kCfg : KernelPrimLink.KernelPrimConfig :=
-        { bindings := kpBinds, inlineOps, enums := lpComp.program.enums, pruneRoots := none }
-      if certifiedLink then
-        let fns' := KernelPrimLink.lowerKernelPrimOps kCfg lpComp.program.functions
-        { lpComp with
-          program := { lpComp.program with functions := fns' }
-          tier := lowered0.tier }
-      else
-        KernelPrimLink.lowerKernelPrimProgram kCfg lpComp
-  (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
-    lpK.program.functions lpK.program.enums).mapError (· ++ diagTail)
-  let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
-    lpK.program.functions lpK.program.enums
-  let lpB : TypedLower.LoweredProgram :=
-    if bpBinds.isEmpty then lpK
-    else
+        { bindings := kpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
       let bCfg : BytesPrimLink.BytesPrimConfig :=
-        { bindings := bpBinds, inlineOps, enums := lpK.program.enums, pruneRoots := none }
-      if certifiedLink then
-        let fns' := BytesPrimLink.lowerBytesPrimOps bCfg lpK.program.functions
-        { lpK with
-          program := { lpK.program with functions := fns' }
-          tier := lowered0.tier }
-      else
-        BytesPrimLink.lowerBytesPrimProgram bCfg lpK
-  (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
-    lpB.program.functions lpB.program.enums (splitTagToU32 := true)).mapError (· ++ diagTail)
-  let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
-    lpB.program.functions lpB.program.enums (splitTagToU32 := true)
-  let lpCod : TypedLower.LoweredProgram :=
-    if codBinds.isEmpty then lpB
-    else
+        { bindings := bpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
       let codCfg : CodecPrimLink.CodecPrimConfig :=
-        { bindings := codBinds, enums := lpB.program.enums, splitTagToU32 := true,
-          inlineOps, pruneRoots := none }
-      if certifiedLink then
-        let fns' := CodecPrimLink.lowerCodecPrimOps codCfg lpB.program.functions
-        { lpB with
-          program := { lpB.program with functions := fns' }
-          tier := lowered0.tier }
-      else
-        CodecPrimLink.lowerCodecPrimProgram codCfg lpB
-  (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
-    lpCod.program.functions lpCod.program.enums).mapError (· ++ diagTail)
-  let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
-    lpCod.program.functions lpCod.program.enums
-  let lpC : TypedLower.LoweredProgram :=
-    if cpBinds.isEmpty then lpCod
-    else
+        { bindings := codBinds, enums := enums0, splitTagToU32 := true,
+          inlineOps := false, pruneRoots := none }
       let contCfg : ContainerPrimLink.ContainerPrimConfig :=
-        { bindings := cpBinds, inlineOps, enums := lpCod.program.enums, pruneRoots := none }
-      if certifiedLink then
-        let fns' := ContainerPrimLink.lowerContainerPrimOps contCfg lpCod.program.functions
-        { lpCod with
-          program := { lpCod.program with functions := fns' }
+        { bindings := cpBinds, inlineOps := false, enums := enums0, pruneRoots := none }
+      let fnsLinked := LinkPasses.certifiedLinkFns cCfg kCfg bCfg codCfg contCfg fns0
+      let lpC : TypedLower.LoweredProgram :=
+        { lowered0 with
+          program := { lowered0.program with functions := fnsLinked }
           tier := lowered0.tier }
-      else
-        ContainerPrimLink.lowerContainerPrimProgram contCfg lpCod
-  let opaqueContainerElimFired : Bool :=
-    !certifiedLink && (lpC.program.enums.length != lpCod.program.enums.length)
+      pure (lpC, false, false, nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds)
+    else do
+      (CompressionIntrinsics.validateCompressionBindings src P resolvedSched
+        lowered0.program.functions lowered0.program.enums
+        (compression.emulateGoldilocks || fieldTarget == .goldilocks)
+        compression.linkBlake3 compression.witnessIO).mapError (· ++ diagTail)
+      let nonFieldBindings :=
+        (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+          lowered0.program.functions lowered0.program.enums).filter
+          fun b => match b.op with
+            | .field _ => false
+            | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+            | .blake3 _ => compression.linkBlake3
+            | .witness _ => compression.witnessIO
+      let byteListElimFired : Bool :=
+        if nonFieldBindings.isEmpty then false
+        else
+          let activePairs := nonFieldBindings.map fun b => (b.fnName, b.op)
+          match CompressionIntrinsics.inferPureByteListDesc? lowered0.program.enums
+            lowered0.program.functions activePairs with
+          | some d => CompressionIntrinsics.canElimByteList d lowered0.program
+          | none => false
+      let lpComp : TypedLower.LoweredProgram :=
+        if !nonFieldBindings.isEmpty then
+          let cCfg : CompressionIntrinsics.CompressionConfig :=
+            { bindings := nonFieldBindings
+              enums := lowered0.program.enums
+              enableField := false
+              enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+              enableBlake3 := compression.linkBlake3
+              enableWitnessIO := compression.witnessIO
+              inlineOps := true
+              pruneRoots := none }
+          CompressionIntrinsics.lowerCompressionProgram cCfg lowered0
+        else
+          lowered0
+      (KernelPrimLink.validateKernelPrimBindings src P resolvedSched
+        lpComp.program.functions lpComp.program.enums).mapError (· ++ diagTail)
+      let kpBinds := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+        lpComp.program.functions lpComp.program.enums
+      let lpK : TypedLower.LoweredProgram :=
+        if kpBinds.isEmpty then lpComp
+        else
+          let kCfg : KernelPrimLink.KernelPrimConfig :=
+            { bindings := kpBinds, inlineOps := true, enums := lpComp.program.enums, pruneRoots := none }
+          KernelPrimLink.lowerKernelPrimProgram kCfg lpComp
+      (BytesPrimLink.validateBytesPrimBindings src P resolvedSched
+        lpK.program.functions lpK.program.enums).mapError (· ++ diagTail)
+      let bpBinds := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+        lpK.program.functions lpK.program.enums
+      let lpB : TypedLower.LoweredProgram :=
+        if bpBinds.isEmpty then lpK
+        else
+          let bCfg : BytesPrimLink.BytesPrimConfig :=
+            { bindings := bpBinds, inlineOps := true, enums := lpK.program.enums, pruneRoots := none }
+          BytesPrimLink.lowerBytesPrimProgram bCfg lpK
+      (CodecPrimLink.validateCodecPrimBindings src P resolvedSched
+        lpB.program.functions lpB.program.enums (splitTagToU32 := true)).mapError (· ++ diagTail)
+      let codBinds := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+        lpB.program.functions lpB.program.enums (splitTagToU32 := true)
+      let lpCod : TypedLower.LoweredProgram :=
+        if codBinds.isEmpty then lpB
+        else
+          let codCfg : CodecPrimLink.CodecPrimConfig :=
+            { bindings := codBinds, enums := lpB.program.enums, splitTagToU32 := true,
+              inlineOps := true, pruneRoots := none }
+          CodecPrimLink.lowerCodecPrimProgram codCfg lpB
+      (ContainerPrimLink.validateContainerPrimBindings src P resolvedSched
+        lpCod.program.functions lpCod.program.enums).mapError (· ++ diagTail)
+      let cpBinds := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+        lpCod.program.functions lpCod.program.enums
+      let lpC : TypedLower.LoweredProgram :=
+        if cpBinds.isEmpty then lpCod
+        else
+          let contCfg : ContainerPrimLink.ContainerPrimConfig :=
+            { bindings := cpBinds, inlineOps := true, enums := lpCod.program.enums, pruneRoots := none }
+          ContainerPrimLink.lowerContainerPrimProgram contCfg lpCod
+      let opaqueContainerElimFired : Bool :=
+        lpC.program.enums.length != lpCod.program.enums.length
+      pure (lpC, byteListElimFired, opaqueContainerElimFired,
+        nonFieldBindings, kpBinds, bpBinds, codBinds, cpBinds)
   let linkedBindings : List (String × String × Bool) :=
     (nonFieldBindings.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
     (kpBinds.map fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
@@ -6947,14 +6978,6 @@ theorem bigNatLower_lowerProgramWithBigNat_cert {P : Fir.Program} {cert : Fir.Sh
       | (simp only [Except.ok.injEq, Prod.mk.injEq] at h
          exact congrArg TypedLower.LoweredProgram.cert h.1.symm)
 
-private theorem ite_cert_eq (b : Bool) (lp₁ lp₂ : TypedLower.LoweredProgram) :
-    (if b then lp₁ else lp₂).cert = if b then lp₁.cert else lp₂.cert := by
-  cases b <;> rfl
-
-private theorem ite_cert_self (b : Bool) (c : Fir.Shape.ShapeCert) :
-    (if b then c else c) = c := by
-  cases b <;> rfl
-
 private theorem applyTypedOptsCheckedWithTrace_certified_cert
     {src : Src.Program} {P : Fir.Program} {i : Nat}
     {resolvedSched : Schedule.CircuitSchedule} {lowered0 : TypedLower.LoweredProgram}
@@ -6967,18 +6990,135 @@ private theorem applyTypedOptsCheckedWithTrace_certified_cert
       true paramsAppend? = .ok tr) :
     tr.lowered.cert = lowered0.cert := by
   unfold applyTypedOptsCheckedWithTrace at h
+  simp only [↓reduceIte] at h
   obtain ⟨_, _, h1⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h2⟩ := except_bind_eq_ok h1
   obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
   obtain ⟨_, _, h4⟩ := except_bind_eq_ok h3
   obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
-  dsimp only [pure, Except.pure] at h5
+  dsimp only [bind, Except.bind, pure, Except.pure] at h5
   cases h5
   rcases paramsAppend? with _ | ⟨desc, entryLocal, root⟩
+  · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
   · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-      ite_cert_eq, ite_cert_self]
-  · simp only [applyPostPrimOpts, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
-      appendParamsEntryFns, ite_cert_eq, ite_cert_self]
+      appendParamsEntryFns]
+
+/-- **Driver → `LinkPasses.certifiedLinkFns` Unbound-Function Preservation (`S5-15`):**
+Because `applyTypedOptsCheckedWithTrace` (`certifiedLink = true`) directly invokes
+`LinkPasses.certifiedLinkFns`, every certified run preserves `lowered0.tier` (`hRunTier`) and
+retains every unbound function `g ∈ lowered0.program.functions` verbatim in
+`tr.loweredPreFuse.program.functions` via `LinkPasses.certifiedLinkFns_preserves_unbound`. -/
+private theorem applyTypedOptsCheckedWithTrace_certified_preserves_unbound
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {lowered0 : TypedLower.LoweredProgram}
+    {inlineFuse partialEval fieldLower : Bool}
+    {fieldTarget : FieldTarget} {forcePrune : Bool}
+    {compression : CompressionOptions} {diagTail : String}
+    {partialEvalTargeted : Bool}
+    {paramsAppend? : Option (ParamsEntry.ParamsDesc × String × Fir.FunId)}
+    {tr : TypedOptsTrace}
+    (h : applyTypedOptsCheckedWithTrace src P i resolvedSched lowered0
+      inlineFuse partialEval fieldLower fieldTarget forcePrune compression diagTail
+      partialEvalTargeted true paramsAppend? = .ok tr) :
+    tr.loweredPreFuse.tier = lowered0.tier ∧
+    ∀ g ∈ lowered0.program.functions,
+      (∀ x ∈ tr.linkedBindings, x.1 ≠ g.name) →
+      g ∈ tr.loweredPreFuse.program.functions := by
+  unfold applyTypedOptsCheckedWithTrace at h
+  simp only [↓reduceIte] at h
+  obtain ⟨_, _, h1⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h1
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨_, _, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [bind, Except.bind, pure, Except.pure] at h5
+  cases h5
+  have hPres :
+      ∀ g ∈ lowered0.program.functions,
+        (∀ x ∈
+          ((CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).filter
+              (fun b => match b.op with
+                | .field _ => false
+                | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+                | .blake3 _ => compression.linkBlake3
+                | .witness _ => compression.witnessIO) |>.map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+          ((KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+          ((BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+          ((CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)).map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)) ++
+          ((ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).map
+              fun b => (b.fnName, b.op.intrinsicName, b.canInline)),
+          x.1 ≠ g.name) →
+        g ∈ LinkPasses.certifiedLinkFns
+          { bindings := (CompressionIntrinsics.resolveCompressionBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums).filter
+              (fun b => match b.op with
+                | .field _ => false
+                | .goldilocks _ => compression.emulateGoldilocks || fieldTarget == .goldilocks
+                | .blake3 _ => compression.linkBlake3
+                | .witness _ => compression.witnessIO)
+            enums := lowered0.program.enums
+            enableField := false
+            enableGoldilocks := compression.emulateGoldilocks || fieldTarget == .goldilocks
+            enableBlake3 := compression.linkBlake3
+            enableWitnessIO := compression.witnessIO
+            inlineOps := false
+            pruneRoots := none }
+          { bindings := KernelPrimLink.resolveKernelPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums
+            inlineOps := false
+            enums := lowered0.program.enums
+            pruneRoots := none }
+          { bindings := BytesPrimLink.resolveBytesPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums
+            inlineOps := false
+            enums := lowered0.program.enums
+            pruneRoots := none }
+          { bindings := CodecPrimLink.resolveCodecPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums (splitTagToU32 := true)
+            enums := lowered0.program.enums
+            splitTagToU32 := true
+            inlineOps := false
+            pruneRoots := none }
+          { bindings := ContainerPrimLink.resolveContainerPrimBindings src P resolvedSched
+              lowered0.program.functions lowered0.program.enums
+            inlineOps := false
+            enums := lowered0.program.enums
+            pruneRoots := none }
+          lowered0.program.functions := by
+    intro g hg hunb
+    refine LinkPasses.certifiedLinkFns_preserves_unbound hg ?_ ?_ ?_ ?_ ?_
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_left _ (List.mem_map.mpr ⟨b, hb, rfl⟩)))))
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_left _ (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_right _ (List.mem_map.mpr ⟨b, hb, rfl⟩)))))
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_left _ (List.mem_append_left _
+          (List.mem_append_right _ (List.mem_map.mpr ⟨b, hb, rfl⟩))))
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_left _
+          (List.mem_append_right _ (List.mem_map.mpr ⟨b, hb, rfl⟩)))
+    · intro b hb
+      exact hunb (b.fnName, b.op.intrinsicName, b.canInline)
+        (List.mem_append_right _ (List.mem_map.mpr ⟨b, hb, rfl⟩))
+  rcases paramsAppend? with _ | ⟨desc, entryLocal, root⟩
+  · exact ⟨rfl, hPres⟩
+  · refine ⟨rfl, fun g hg hunb => ?_⟩
+    exact List.mem_append_left _ (hPres g hg hunb)
 
 private theorem lowerTypedWithEnvTail_certified_low
     {src : Src.Program} {P : Fir.Program} {i : Nat}
@@ -7026,6 +7166,85 @@ theorem lowerTypedWithEnv_certified_low
         res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
   unfold lowerTypedWithEnv at h
   exact lowerTypedWithEnvTail_certified_low h
+
+private theorem lowerTypedWithEnvTail_certified_preserves_unbound
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
+    {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
+    {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
+    {PBase : Fir.Program} {splitFastpathArms : Nat}
+    {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
+    {inlineFuse partialEval fieldLower : Bool}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {constFold partialEvalTargeted paramsEntry : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+      PPoly origOf polyClones PBase splitFastpathArms cert shapeAccepted0 shapeDiag
+      inlineFuse partialEval fieldLower fieldTarget compression constFold partialEvalTargeted
+      true paramsEntry = .ok res) :
+    ∃ lpOrig lpPre,
+      res.loweredRaw? = some lpOrig ∧
+      res.loweredPreFuse? = some lpPre ∧
+      lpPre.tier = lpOrig.tier ∧
+      ∀ g ∈ lpOrig.program.functions,
+        (∀ x ∈ res.linkedBindings, x.1 ≠ g.name) →
+        g ∈ lpPre.program.functions := by
+  unfold lowerTypedWithEnvTail at h
+  obtain ⟨⟨lowered0, _⟩, _, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  obtain ⟨htier, hpres⟩ := applyTypedOptsCheckedWithTrace_certified_preserves_unbound htr
+  exact ⟨lowered0, optsTrace.loweredPreFuse, rfl, rfl, htier, hpres⟩
+
+/-- Any certified `TypedLoweredResult` returned by `Driver.lowerTypedWithEnv` (`certifiedLink = true`)
+executes `LinkPasses.certifiedLinkFns` directly (`S5-15`), preserving `lpOrig.tier` (`hRunTier`)
+and retaining every unbound lowered function verbatim in `lpPre.program.functions`. -/
+theorem lowerTypedWithEnv_certified_preserves_unbound
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule}
+    {inlineFuse partialEval fieldLower : Bool}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted paramsEntry : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower fieldTarget
+      compression fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted
+      true paramsEntry = .ok res) :
+    ∃ lpOrig lpPre,
+      res.loweredRaw? = some lpOrig ∧
+      res.loweredPreFuse? = some lpPre ∧
+      lpPre.tier = lpOrig.tier ∧
+      ∀ g ∈ lpOrig.program.functions,
+        (∀ x ∈ res.linkedBindings, x.1 ≠ g.name) →
+        g ∈ lpPre.program.functions := by
+  unfold lowerTypedWithEnv at h
+  exact lowerTypedWithEnvTail_certified_preserves_unbound h
+
+/-- Any certified `TypedLinked` returned by `Driver.linkTypedWithEnv` (`certifiedLink = true`)
+executes `LinkPasses.certifiedLinkFns` directly (`S5-15`), preserving `lpOrig.tier` (`hRunTier`)
+and retaining every unbound lowered function verbatim in `lpPre.program.functions`. -/
+theorem linkTypedWithEnv_certified_preserves_unbound
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule}
+    {inlineFuse partialEval fieldLower : Bool}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase constFold partialEvalTargeted paramsEntry : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched inlineFuse partialEval fieldLower compression
+      fuelErase fuelEraseMin deadFieldErase constFold partialEvalTargeted true paramsEntry = .ok l) :
+    ∃ lpOrig lpPre,
+      l.loweredRaw? = some lpOrig ∧
+      l.loweredPreFuse? = some lpPre ∧
+      lpPre.tier = lpOrig.tier ∧
+      ∀ g ∈ lpOrig.program.functions,
+        (∀ x ∈ l.linkedBindings, x.1 ≠ g.name) →
+        g ∈ lpPre.program.functions := by
+  unfold linkTypedWithEnv at h
+  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  dsimp only [pure, Except.pure] at h3
+  cases h3
+  exact lowerTypedWithEnv_certified_preserves_unbound hRes
 
 /-- Any certified unfused `--params-entry` `TypedLinked` returned by `Driver.linkTypedWithEnv`
 formally discharges `hRaw`, `hlow` on `{ l.firWork with exports := [] }`, and `l.firInput = P`. -/

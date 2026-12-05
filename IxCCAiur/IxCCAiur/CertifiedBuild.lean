@@ -479,7 +479,9 @@ def maxRowsForInlineFuseHfuel (minFuel inlinedFnCount maxExpandDepth u32D : Nat)
 
 /-- Decidable check of the exact static hypotheses of
 `IxVMCertChain.ixvmGroupedClockBound_le_two_pow_55` (when `inlineFuse = false`) and
-`IxVMCertChain.ixvmInlineFuseClockBound_le_two_pow_55` (when `inlineFuse = true`). -/
+`IxVMCertChain.ixvmInlineFuseClockBound_le_two_pow_55` (when `inlineFuse = true`).
+Retained for backwards compatibility; for circuits with `bindSlope ≥ 1` (e.g. `blake3.hash*`
+forcing `bindSlope ≥ 63` where `slope > 2^15`), use `checkStaticHfuelParametric`. -/
 def checkStaticHfuel55 (inlineFuse : Bool) (minFuel inlinedFnCount maxExpandDepth : Nat)
     (u32D bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat := 0) : Bool :=
   let slope :=
@@ -493,6 +495,30 @@ def checkStaticHfuel55 (inlineFuse : Bool) (minFuel inlinedFnCount maxExpandDept
       (bindSlope + 1) * maxExpandDepth +
         Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
   decide (2 ^ 55 ≤ minFuel) && decide (slope ≤ 2 ^ 15) && decide (slack ≤ 2 ^ 54)
+
+/-- Parametric static `hfuel` checker (`S5-11`), matching
+`IxVMCertChain.ixvmGroupedClockBound_le_of_rowCap` (when `inlineFuse = false`) and
+`IxVMCertChain.ixvmInlineFuseClockBound_le_of_rowCap` (when `inlineFuse = true`) with NO
+hardcoded `2^15` slope cap.
+
+Checks the exact linear arithmetic inequality `rowCap * slope + slack ≤ minFuel` directly so
+circuits with large precompile slopes (e.g. `blake3.hash*` with `bindSlope = 63` on
+`IxVM::verify`) pass cleanly by adjusting `rowCap` (e.g. `2^30`) or raising `minFuel`. -/
+def checkStaticHfuelParametric (inlineFuse : Bool)
+    (rowCap minFuel inlinedFnCount maxExpandDepth
+     bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat)
+    (u32D : Nat := 0) : Bool :=
+  let slope :=
+    if inlineFuse then 8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+    else (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)
+  let slack :=
+    if inlineFuse then
+      (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) +
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+    else
+      (bindSlope + 1) * maxExpandDepth +
+        Nat.max bindSlack (ptrSlope * romDepth + ptrSlack)
+  decide (rowCap * slope + slack ≤ minFuel)
 
 theorem groupedClockBoundVal_le_of_le_maxRows
     {minFuel inlinedFnCount maxExpandDepth numRows bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
@@ -626,6 +652,90 @@ theorem checkStaticHfuel55_inlineFuse_sound
     Nat.mul_le_mul hrows hSlopeCap
   rw [hexp]
   omega
+
+/-- Soundness of `checkStaticHfuelParametric` for the unfused grouped clock bound (`S5-11`):
+for any trace with `numRows ≤ rowCap`, discharges `groupedClockBoundVal ... ≤ minFuel`
+(definitionally identical to `IxVMCertChain.ixvmGroupedClockBound ... ≤ minFuel`). -/
+theorem checkStaticHfuelParametric_grouped_sound
+    {rowCap minFuel inlinedFnCount maxExpandDepth u32D numRows
+     bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (hchk : checkStaticHfuelParametric false rowCap minFuel inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D = true)
+    (hrows : numRows ≤ rowCap) :
+    groupedClockBoundVal inlinedFnCount maxExpandDepth numRows
+      bindSlope bindSlack ptrSlope ptrSlack romDepth ≤ minFuel := by
+  simp only [checkStaticHfuelParametric, Bool.false_eq_true, ↓reduceIte,
+    decide_eq_true_eq] at hchk
+  unfold groupedClockBoundVal
+  rw [Nat.mul_add]
+  have hlinEq :
+      (bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1)) =
+        numRows * ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) := by
+    rw [← Nat.mul_assoc (bindSlope + 1), ← Nat.mul_assoc (bindSlope + 1),
+      Nat.mul_comm (bindSlope + 1) numRows, Nat.mul_assoc numRows, Nat.mul_assoc numRows]
+  have hlinLe :
+      (bindSlope + 1) * ((numRows * inlinedFnCount) * (maxExpandDepth + 1)) ≤
+        rowCap * ((bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) := by
+    rw [hlinEq]
+    exact Nat.mul_le_mul_right _ hrows
+  omega
+
+/-- Soundness of `checkStaticHfuelParametric` for the `InlineFuse` clock bound (`S5-11`):
+for any trace with `numRows ≤ rowCap`, discharges `inlineFuseClockBoundVal ... ≤ minFuel`
+(definitionally identical to `IxVMCertChain.ixvmInlineFuseClockBound ... ≤ minFuel`). -/
+theorem checkStaticHfuelParametric_inlineFuse_sound
+    {rowCap minFuel inlinedFnCount maxExpandDepth u32D numRows
+     bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (hchk : checkStaticHfuelParametric true rowCap minFuel inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D = true)
+    (hrows : numRows ≤ rowCap) :
+    inlineFuseClockBoundVal inlinedFnCount maxExpandDepth u32D numRows
+      bindSlope bindSlack ptrSlope ptrSlack romDepth ≤ minFuel := by
+  simp only [checkStaticHfuelParametric, ↓reduceIte, decide_eq_true_eq] at hchk
+  unfold inlineFuseClockBoundVal inlineFuseDepthBound
+  have hexp :
+      (bindSlope + 1) *
+          (8 * ((numRows * inlinedFnCount) * (maxExpandDepth + 1) + maxExpandDepth) + 15 * u32D + 22) =
+        numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) +
+        (bindSlope + 1) * (8 * maxExpandDepth + 15 * u32D + 22) := by
+    rw [Nat.mul_add 8, Nat.add_assoc, Nat.add_assoc, Nat.mul_add]
+    congr 1
+    rw [← Nat.mul_assoc (bindSlope + 1) 8, Nat.mul_comm (bindSlope + 1) 8,
+      ← Nat.mul_assoc (8 * (bindSlope + 1)), ← Nat.mul_assoc (8 * (bindSlope + 1)),
+      Nat.mul_comm (8 * (bindSlope + 1)) numRows,
+      Nat.mul_assoc numRows, Nat.mul_assoc numRows]
+  have hlinLe :
+      numRows * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) ≤
+        rowCap * (8 * (bindSlope + 1) * inlinedFnCount * (maxExpandDepth + 1)) :=
+    Nat.mul_le_mul_right _ hrows
+  rw [hexp]
+  omega
+
+/-- Legacy `checkStaticHfuel55` strictly implies `checkStaticHfuelParametric` at `rowCap = 2^39`. -/
+theorem checkStaticHfuel55_implies_parametric
+    {inlineFuse : Bool} {minFuel inlinedFnCount maxExpandDepth u32D
+     bindSlope bindSlack ptrSlope ptrSlack romDepth : Nat}
+    (h : checkStaticHfuel55 inlineFuse minFuel inlinedFnCount maxExpandDepth
+      u32D bindSlope bindSlack ptrSlope ptrSlack romDepth = true) :
+    checkStaticHfuelParametric inlineFuse (2 ^ 39) minFuel inlinedFnCount maxExpandDepth
+      bindSlope bindSlack ptrSlope ptrSlack romDepth u32D = true := by
+  unfold checkStaticHfuel55 at h
+  unfold checkStaticHfuelParametric
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h ⊢
+  obtain ⟨⟨hminFuel, hSlopeCap⟩, hSlackCap⟩ := h
+  have hmul := Nat.mul_le_mul_left (2 ^ 39) hSlopeCap
+  omega
+
+/-- Concrete `S5-11` non-vacuity witness: on `IxVM::verify` (`inlinedFnCount = 3394`,
+`maxExpandDepth = 5`) with `blake3.hash*` slope `bindSlope = 63` (where `checkStaticHfuel55`
+fails because `64 * 3394 * 6 = 1303296 > 2^15`), `checkStaticHfuelParametric` succeeds cleanly
+at `rowCap = 2^30, minFuel = 2^55`, at `rowCap = 2^39, minFuel = 2^61`, and in `InlineFuse` mode
+at `rowCap = 2^27, minFuel = 2^55, u32D = 16`. -/
+theorem checkStaticHfuelParametric_ixvm_blake3_ok :
+    checkStaticHfuelParametric false (2 ^ 30) (2 ^ 55) 3394 5 63 256 0 0 0 = true ∧
+    checkStaticHfuelParametric false (2 ^ 39) (2 ^ 61) 3394 5 63 256 0 0 0 = true ∧
+    checkStaticHfuelParametric true (2 ^ 27) (2 ^ 55) 3394 5 63 256 0 0 0 16 = true := by
+  decide
 
 end HfuelBounds
 
@@ -1521,15 +1631,23 @@ structure CertifiedCutoverReport where
   /-- Decidable `S3-4` gate: true iff `front? = some fr` and every Tier-2 guess entry in
   `fr.levels.src.table.guess` carries a completeness theorem (`comp?.isSome = true`). -/
   guessesCompleteOk : Bool
+  /-- Decidable `S5-11` gate: true iff `!BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions ||
+  BytesPrimSpec.checkBytesPrimWorld s`. -/
+  bytesPrimWorldOk : Bool := true
+  /-- Decidable `S5-11` gate: true iff `!anyPtrEqWrapRecursive || ptrEqCtorBoundedOk` (no recursive
+  `ptrEq` wrappers exist, OR every candidate satisfies `checkPtrEqCtorBounded` +
+  `checkActivePtrEqCtorBounded`). -/
+  noRecursivePtrEqWrapsOk : Bool := true
 
 /-- Airtight fail-closed S7 certified-cutover gate: unconditionally refuses `inlineFuse = true`,
 `fuelEraseMin < 2^55`, `paramsEntry = false`, `aliasSpec? = none`, missing `front?`, or any root
 other than `IxCCAiur.IxVM.verify`, and checks all decidable hypotheses of
-`Translate.h10_ixvmC_sound_of_certifiedCutover` (including `Blake3` + `IxVMIO` world for `hix`,
-alias selection, `BigLoweredWorld`, `{ firWork with exports := [] }`, and structural `H3`).
+`Translate.h10_ixvmC_sound_of_certifiedCutover` (including `Blake3` + `IxVMIO` + demand-gated
+`BytesPrim` worlds, recursive `ptrEq` ctor-boundedness guard `S5-11`, alias selection,
+`BigLoweredWorld`, `{ firWork with exports := [] }`, and structural `H3`).
 Remaining obligations outside this boolean gate: `hRun` (translator execution), `hBound` (bound
-intrinsics), `hbud` (`ptrEq` clock budget), `hfuel` with concrete slopes/ROM depth, and
-proof-time trace/verifier acceptance hypotheses. -/
+intrinsics), `hbud` (`ptrEq` clock budget when non-recursive or custom), `hfuel` with concrete
+slopes/ROM depth, and proof-time trace/verifier acceptance hypotheses. -/
 def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   let b := r.base
   b.noConstFold &&
@@ -1573,7 +1691,9 @@ def CertifiedCutoverReport.mandatoryOk (r : CertifiedCutoverReport) : Bool :=
   r.frontPureVerifyArityOk &&
   r.frontPureVerifyCtorsOk &&
   r.frontPureVerifyDescOk &&
-  r.frontPureVerifyP4Ok
+  r.frontPureVerifyP4Ok &&
+  r.bytesPrimWorldOk &&
+  r.noRecursivePtrEqWrapsOk
 
 /-- Human-readable list of failed mandatory S7 certified-cutover checks. -/
 def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List String :=
@@ -1620,7 +1740,9 @@ def CertifiedCutoverReport.failedMandatory (r : CertifiedCutoverReport) : List S
      ("h3:rootArity9", r.frontPureVerifyArityOk),
      ("h3:frontCtorsOk", r.frontPureVerifyCtorsOk),
      ("h3:frontDescOk", r.frontPureVerifyDescOk),
-     ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok)]
+     ("h3:p4CtorsMatch", r.frontPureVerifyP4Ok),
+     ("checkBytesPrimWorld", r.bytesPrimWorldOk),
+     ("noRecursivePtrEqWraps", r.noRecursivePtrEqWrapsOk)]
   (checks.filter (!·.2)).map Prod.fst
 
 /-- Evaluate every decidable S7 certified-cutover check on `(l, front?)`.
@@ -1688,6 +1810,10 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
   let guessesCompleteOk := match front? with
     | none => false
     | some fr => checkGuessesComplete fr.levels.src
+  let bytesPrimWorldOk :=
+    !BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions ||
+      BytesPrimSpec.checkBytesPrimWorld s
+  let noRecursivePtrEqWrapsOk := !base.anyPtrEqWrapRecursive || ptrEqCtorBoundedOk
   { base
     unfusedOnlyOk
     fuelFloor55Ok
@@ -1709,7 +1835,9 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     frontPureVerifyDescOk
     frontPureVerifyP4Ok
     ptrEqCtorBoundedOk
-    guessesCompleteOk }
+    guessesCompleteOk
+    bytesPrimWorldOk
+    noRecursivePtrEqWrapsOk }
 
 /-- Complete bundle of decidable S7 certified-cutover theorem hypotheses discharged whenever
 `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`. -/
@@ -1779,11 +1907,34 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
         checkFrontPureVerifyCtors fr.levels cids = true ∧
         checkFrontPureVerifyDesc fr.levels desc cids = true ∧
         checkFrontPureVerifyP4 fr.levels l.firWork desc cids = true
+  /-- Demand-gated `BytesPrim` world check (`S5-11`): whenever the linked program invokes any
+  `BytesPrim::*` chip, `BytesPrimSpec.checkBytesPrimWorld` holds on the prepared source. -/
+  bytesPrimWorld :
+    BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
+    BytesPrimSpec.checkBytesPrimWorld l.prepared.environment.source = true
+  /-- Demand-gated `BytesPrimContracts` (`S5-11`): formally discharged via
+  `BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks` whenever `BytesPrim::*` is used. -/
+  bytesPrimContracts :
+    BytesPrimLink.usesBytesPrimLibrary l.lowered.program.functions = true →
+    BytesPrimSpec.BytesPrimContracts l.prepared.environment.source.world
+  /-- Recursive `ptrEq` wrapper guard (`S5-11`): either no active `ptrEq` wrapper is recursive
+  (`∀ w ∈ l.ptrEqWrapFns, w.2.2 = false`), OR `checkPtrEqCtorBounded` holds AND
+  `BigNatWholeProof.BigPtrEqClockBudgetRelative` is discharged on `{ l.firWork with exports := [] }`. -/
+  noRecursivePtrEqWraps :
+    (∀ w ∈ l.ptrEqWrapFns, w.2.2 = false) ∨
+    ((l.ptrEqWrapFns = [] ∨
+      PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
+        (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true) ∧
+     let firLow : Program := { l.firWork with exports := [] }
+     BigNatWholeProof.BigPtrEqClockBudgetRelative firLow l.lowered.cert l.resolvedSched l.bigNatPlan
+       (activePtrEqSlope firLow l.lowered.cert l.resolvedSched l.bigNatPlan)
+       (activePtrEqSlack firLow l.lowered.cert l.resolvedSched l.bigNatPlan))
 
 /-- **Soundness of the airtight S7 certified-cutover boolean gate (`certifiedCutoverChecks_implies_hyps`)**:
 passing `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`
 formally proves `inlineFuseEnabled = false`, `2^55 ≤ fuelEraseMin`, `FirChain`, unfused
-`BigLoweredWorld`, `WitnessIO.IxVMIOWorld` (`hix`), alias selection (`selected`/`hEntryEq`),
+`BigLoweredWorld`, `WitnessIO.IxVMIOWorld` (`hix`), demand-gated `BytesPrimContracts` (`S5-11`),
+the recursive `ptrEq` ctor-boundedness guard (`S5-11`), alias selection (`selected`/`hEntryEq`),
 `ParamsEntry` (`ParamsReadersWorld` + `hentry` + `hAlias`), root-name identity against
 `IxCCAiur.IxVM.verify`, and all structural `H3` front-half checks. -/
 theorem certifiedCutoverChecks_implies_hyps
@@ -1794,12 +1945,12 @@ theorem certifiedCutoverChecks_implies_hyps
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hNoCF, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hBC⟩,
     _hWR⟩, hTWFinal⟩, hKpB⟩, hEmptyB⟩, hP4Root⟩, _hSkipNP⟩, hSkipIO⟩, _hNoCallsSkip⟩,
     _hTierPre⟩, _hNoDolC⟩, _hProgNG⟩, _hNoDolM⟩, _hLibExc⟩, hUnfOnly⟩, hFloor55⟩, hUnfBig⟩,
     hB3W⟩, hIxIO⟩, hAliasSel⟩, hParamsAct⟩, hMatch⟩, hClean⟩, hFnsOrR⟩, hBCLow⟩, hMatchLow⟩,
     hCleanLow⟩, hEntryFn⟩, hAliasW⟩, hFrontProv⟩, hFirEq⟩, hRootNm⟩, hCIdsFound⟩, hArity⟩,
-    hCtors⟩, hDescOk⟩, hP4Ok⟩ := h
+    hCtors⟩, hDescOk⟩, hP4Ok⟩, hBytesPrim⟩, hNoRecPtr⟩ := h
   have hNIF : inlineFuseEnabled = false := by
     cases inlineFuseEnabled with
     | false => rfl
@@ -1903,7 +2054,32 @@ theorem certifiedCutoverChecks_implies_hyps
             rcases rs with ⟨rootAddr, srcRoot⟩
             rw [hRoot] at hArity
             dsimp only at hArity
-            exact ⟨rootAddr, srcRoot, cids, rfl, rfl, hArity, hCtors, hDescOk, hP4Ok⟩ }
+            exact ⟨rootAddr, srcRoot, cids, rfl, rfl, hArity, hCtors, hDescOk, hP4Ok⟩
+      bytesPrimWorld := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
+        exact hBytesPrim
+      bytesPrimContracts := fun hUses => by
+        rw [hUses, Bool.not_true, Bool.false_or] at hBytesPrim
+        exact BytesPrimSpec.BytesPrimContracts.ofCheckGoldilocks hBytesPrim
+      noRecursivePtrEqWraps := by
+        rcases (Bool.or_eq_true _ _).mp hNoRecPtr with hNotRec | hCtorBoth
+        · left
+          cases hAny : l.ptrEqWrapFns.any (·.2.2) with
+          | true => rw [hAny] at hNotRec; cases hNotRec
+          | false =>
+            intro w hw
+            cases hw2 : w.2.2 with
+            | false => rfl
+            | true =>
+              have hTrue : l.ptrEqWrapFns.any (·.2.2) = true := List.any_eq_true.mpr ⟨w, hw, hw2⟩
+              rw [hAny] at hTrue
+              cases hTrue
+        · right
+          simp only [Bool.and_eq_true] at hCtorBoth
+          have hChkLow : IxCC.Fir.Shape.Checked { l.firWork with exports := [] } l.lowered.cert :=
+            BigNatWholeProof.bigCoreProgram_checked hBCLow
+          exact ⟨checkPtrEqCtorBounded_sound hCtorBoth.1,
+            bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded hChkLow hCtorBoth.2⟩ }
 
 /-- Strict S7+S3 certified-cutover gate adding the decidable `S3-5` (`ptrEqCtorBoundedOk`) and
 `S3-4` (`guessesCompleteOk`) gates on top of the 42 mandatory IxVM cutover checks. -/
@@ -2279,6 +2455,18 @@ end GeneralCertifiedGate
 #guard_msgs (whitespace := lax) in
 #print axioms checkStaticHfuel55_inlineFuse_sound
 
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_grouped_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkStaticHfuelParametric_grouped_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuelParametric_inlineFuse_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkStaticHfuelParametric_inlineFuse_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkStaticHfuel55_implies_parametric' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkStaticHfuel55_implies_parametric
+
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertifiedChecks_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms generalCertifiedChecks_implies_hyps
@@ -2310,5 +2498,9 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Driver.linkTypedWithEnv_certified_firChain
+
+/-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_preserves_unbound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Driver.linkTypedWithEnv_certified_preserves_unbound
 
 end IxCC.AiurBackend.CertifiedBuild

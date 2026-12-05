@@ -992,7 +992,10 @@ def linkedProgramWithBytesPrimNat (cfg : LinkConfig) (lp : LoweredProgram)
   let acc := if needBytesPrim then acc.append bytesPrimModule else acc
   let progMod : Aiur.Modules.Program Nat :=
     { modules := [{ name := moduleName, body := .definitions { program := prog } }] }
-  acc.append progMod
+  let acc := acc.append progMod
+  match cfg.aliasSpec?.bind (·.extraModule?) with
+  | some extraMod => acc.append { modules := [extraMod] }
+  | none => acc
 
 /-- Field-polymorphic wrapper around `linkedProgramWithBytesPrimNat`. -/
 def linkedProgramWithBytesPrim (F : Type) [NatCast F] (cfg : LinkConfig)
@@ -2172,5 +2175,26 @@ section AxiomFences
 #print axioms accepted_bytesPrim_nat
 
 end AxiomFences
+
+/-! ## Regression `#guard`: `linkedProgramWithBytesPrimNat` preserves `aliasSpec?.extraModule?` (`S5-14`) -/
+
+#guard
+  let emptyProg : Aiur.Generic.Program Nat := { functions := [] }
+  let extraMod : Aiur.Modules.Module Nat :=
+    { name := "CustomAliasMod", body := .definitions { program := emptyProg } }
+  let spec : AliasSpec :=
+    { entry := "CustomAliasMod::verify"
+      modName := "CustomAliasMod"
+      fnName := "verify"
+      targetEntry := "Prog::main0"
+      paramNames := []
+      assertOk := false
+      hasWrapper := true
+      prog := emptyProg
+      extraModule? := some extraMod }
+  let cfg : LinkConfig := { aliasSpec? := some spec }
+  let lp : LoweredProgram :=
+    { program := emptyProg, tier := .none, exportReps := [], demand := {}, cert := default }
+  (linkedProgramWithBytesPrimNat cfg lp).modules.any (·.name == "CustomAliasMod")
 
 end IxCC.AiurBackend.BytesPrimLink

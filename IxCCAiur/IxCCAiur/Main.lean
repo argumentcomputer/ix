@@ -963,6 +963,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
       return 1
     if compiled.certifiedArtifact then
+      let bindSlope := if o.linkBlake3 then 63 else 0
+      let bindSlack := if o.linkBlake3 then 256 else 0
+      let paramRowCap := if o.linkBlake3 then 2 ^ 30 else 2 ^ 39
       let maxRows :=
         if o.inlineFuse then
           CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
@@ -970,16 +973,29 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         else
           CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
             compiled.inlinedFnCount compiled.maxExpandDepth
+      let maxRowsBound :=
+        if o.inlineFuse then
+          CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
+            compiled.inlinedFnCount compiled.maxExpandDepth 0 bindSlope bindSlack
+        else
+          CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
+            compiled.inlinedFnCount compiled.maxExpandDepth bindSlope bindSlack
       let static55 := CertifiedBuild.checkStaticHfuel55 o.inlineFuse o.fuelEraseMin
         compiled.inlinedFnCount compiled.maxExpandDepth
+      let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
+        o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
+        bindSlope bindSlack 0 0 0 0
       IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
         inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
         fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
-        staticHfuel55(slopes=0,u32D=0)={static55}"
-      if o.certifiedBuild && !static55 then
-        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuel55 \
-          (fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
-          maxExpandDepth={compiled.maxExpandDepth}); no package written"
+        staticHfuel55(slopes=0,u32D=0)={static55}, \
+        hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={maxRowsBound}, \
+        staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={staticParam}"
+      if o.certifiedBuild && !staticParam then
+        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
+          (rowCap={paramRowCap}, bindSlope={bindSlope}, bindSlack={bindSlack}, \
+          fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
+          maxExpandDepth={compiled.maxExpandDepth}, staticHfuel55={static55}); no package written"
         return 1
     else if (o.certifiedCompile || o.certifiedBuild) && compiled.vectorizedCount > 0 then
       IO.println s!"certified-compile: ArtifactValid=false \
