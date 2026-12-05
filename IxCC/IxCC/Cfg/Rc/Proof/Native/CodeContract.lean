@@ -2,6 +2,7 @@ import IxCC.Cfg.Rc.Proof.Native.Activation
 import IxCC.Cfg.Rc.Proof.Native.Outcome
 import IxCC.Cfg.Rc.Proof.Native.InitialStages
 import IxCC.Cfg.Rc.Proof.Physical.Admission
+import IxCC.Cfg.Rc.Proof.CheckN
 
 /-! Static admission and the precise recursive claim for whole-code
 composition. The claim contains concrete activation and heap invariants;
@@ -13,18 +14,28 @@ open IxCC.Rt.Rc.Procs
 structure CodeAdmission (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (P : Program) (config : Rt.Config) (pairs : List (Nat × Cfg.Fun))
     (functions : List Lir.Func) (borrows : Own.Plain.BorrowSigs := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) : Prop where
-  scopedProgram : checkScopedProgram F bodies P borrows uniqs = true
+    (uniqs : Own.Plain.UniqSigs := .leaf) (natCells : Bool := false) : Prop where
+  /-- The program gate with the ownership checker in the mode (`checkScopedProgramN`; today's
+  gate at the default, `CodeAdmission.scopedProgram`). -/
+  gate : checkScopedProgramN natCells F bodies P borrows uniqs = true
   consuming : consumeAll P = .ok pairs
   lowering : Rt.Lower.functions (tablesOf P pairs) (consumed P pairs) (rootsOf config P)
     (List.range P.base.size) = .ok functions
   switches : Rt.checkSwitches P.base = .ok ()
   rawChecked : Raw.rawOk P.raw (consumed P pairs) = true
 
-theorem CodeAdmission.rawOk {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
-    {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
+/-- The default mode's admission passed today's program gate. -/
+theorem CodeAdmission.scopedProgram {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
     (admission : CodeAdmission F bodies P config pairs functions borrows uniqs) :
+    checkScopedProgram F bodies P borrows uniqs = true :=
+  admission.gate
+
+theorem CodeAdmission.rawOk {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {config : Rt.Config} {pairs : List (Nat × Cfg.Fun)} {functions : List Lir.Func}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells) :
     Raw.rawOk P.raw (consumed P pairs) = true :=
   admission.rawChecked
 

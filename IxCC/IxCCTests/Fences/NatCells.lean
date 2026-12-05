@@ -1,6 +1,7 @@
 import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarNat
+import IxCC.Cfg.Rc.Proof.CheckN
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -143,3 +144,26 @@ big mode's scalar primitive (`Rt/Rc/Proof/NoNatCell.lean`, `Cfg/Rc/Proof/Physica
 
 /-- info: 'IxCC.Cfg.Rc.step_prim_true_big' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.step_prim_true_big
+
+/-! R-2b-1 (2c groundwork): the program gate with the checker in the mode, proof-side (`Cfg/Rc/Proof/CheckN.lean`). -/
+
+/-- info: 'IxCC.Cfg.Rc.checkProgramN_false' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checkProgramN_false
+
+/-- info: 'IxCC.Cfg.Rc.checkScopedProgramN_false' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checkScopedProgramN_false
+
+/-- info: 'IxCC.Cfg.Rc.checkProgramN_parts' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checkProgramN_parts
+
+/-- info: 'IxCC.Cfg.Rc.checkScopedProgramN_generate' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checkScopedProgramN_generate
+
+/-- info: 'IxCC.Cfg.Rc.checkScopedProgramN_dense' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checkScopedProgramN_dense
+
+/-- info: 'IxCC.Cfg.Rc.checkScopedProgramN_ownedParts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checkScopedProgramN_ownedParts
+
+/-! Today's gate is the mode-indexed gate at the default mode. -/
+example : @IxCC.Cfg.Rc.checkScopedProgram = @IxCC.Cfg.Rc.checkScopedProgramN false := rfl

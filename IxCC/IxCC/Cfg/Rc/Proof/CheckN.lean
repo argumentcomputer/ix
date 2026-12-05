@@ -1,0 +1,82 @@
+import IxCC.Cfg.Rc.Proof.Owned.Admission
+
+/-! # The program gate in the big-`Nat` mode's index (lane N, R-2b-1)
+
+`checkProgram`/`checkScopedProgram` (the compiled gate every verifier runs) call the ownership
+checker in the default mode. The machine-level proofs of the big mode need the gate with the
+checker in the mode (`Own.Plain.checkOwned … (natCells := nc)`): `checkProgramN nc`,
+`checkScopedProgramN nc`, today's text with the mode passed to the checker, and today's gate at
+`false` (`checkScopedProgramN_false`, by `rfl`). They are proof-side definitions: no verifier runs
+them, and the compiled gate is unchanged until the verifier accepts the big mode's tag (step (vii)).
+
+Every fact the gate gives besides the checker's is mode-free (`generate`, `programNames`,
+`sourceDense`): `checkScopedProgramN_parts`, `checkProgramN_generate`, `checkScopedProgramN_dense`;
+the checker's parts in the mode: `checkScopedProgramN_ownedParts`. -/
+
+set_option autoImplicit false
+namespace IxCC.Cfg.Rc
+
+/-- `checkProgram` with the ownership checker in mode `natCells`. -/
+def checkProgramN (natCells : Bool) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (candidate : Program) (borrows : Own.Plain.BorrowSigs := .leaf)
+    (uniqs : Own.Plain.UniqSigs := .leaf) : Bool :=
+  Own.Plain.checkOwned F bodies borrows uniqs natCells &&
+    match generate F bodies candidate.raw with
+    | none => false
+    | some expected => programEq expected candidate
+
+/-- `checkScopedProgram` with the ownership checker in mode `natCells`. -/
+def checkScopedProgramN (natCells : Bool) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (P : Program) (borrows : Own.Plain.BorrowSigs := .leaf) (uniqs : Own.Plain.UniqSigs := .leaf) :
+    Bool :=
+  checkProgramN natCells F bodies P borrows uniqs && programNames F bodies && sourceDense F
+
+variable {nc : Bool} {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+  {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+
+/-- In the default mode the gate is today's. -/
+theorem checkProgramN_false :
+    checkProgramN false F bodies P borrows uniqs = checkProgram F bodies P borrows uniqs := rfl
+
+/-- In the default mode the scoped gate is today's. -/
+theorem checkScopedProgramN_false :
+    checkScopedProgramN false F bodies P borrows uniqs =
+      checkScopedProgram F bodies P borrows uniqs := rfl
+
+theorem checkProgramN_parts (h : checkProgramN nc F bodies P borrows uniqs = true) :
+    Own.Plain.checkOwned F bodies borrows uniqs nc = true ∧ generate F bodies P.raw = some P := by
+  simp only [checkProgramN, Bool.and_eq_true] at h
+  refine ⟨h.1, ?_⟩
+  cases hg : generate F bodies P.raw with
+  | none => simp [hg] at h
+  | some expected =>
+    have eq : expected = P := (programEq_iff ..).mp (by simpa [hg] using h.2)
+    rw [eq]
+
+theorem checkScopedProgramN_parts (h : checkScopedProgramN nc F bodies P borrows uniqs = true) :
+    checkProgramN nc F bodies P borrows uniqs = true ∧ programNames F bodies = true := by
+  simp only [checkScopedProgramN, Bool.and_eq_true] at h
+  exact h.1
+
+/-- The scoped gate generates the program, in either mode. -/
+theorem checkScopedProgramN_generate (h : checkScopedProgramN nc F bodies P borrows uniqs = true) :
+    generate F bodies P.raw = some P :=
+  (checkProgramN_parts (checkScopedProgramN_parts h).1).2
+
+/-- `checked_source_dense`, in either mode. -/
+theorem checkScopedProgramN_dense (h : checkScopedProgramN nc F bodies P borrows uniqs = true)
+    {f : Nat} {fd : Fir.Fun} (lookup : F.fun? f = some fd) : f < F.size := by
+  simp only [checkScopedProgramN, Bool.and_eq_true] at h
+  exact of_decide_eq_true ((List.all_eq_true.mp h.2) (f, fd) (Src.NatMap.mem_toList lookup))
+
+/-- `checkScopedProgram_ownedParts`, in either mode: the checker's parts in the gate's mode. -/
+theorem checkScopedProgramN_ownedParts (h : checkScopedProgramN nc F bodies P borrows uniqs = true) :
+    Own.Plain.programDomain F = true ∧ Own.Plain.checkBoolPins F = true ∧
+      Own.Plain.BodiesChecked F bodies borrows uniqs nc ∧
+      Own.Plain.borrowsValid F borrows = true ∧ Own.Plain.uniqsValid F borrows uniqs = true := by
+  have owned := (checkProgramN_parts (checkScopedProgramN_parts h).1).1
+  simp only [Own.Plain.checkOwned, Bool.and_eq_true] at owned
+  exact ⟨owned.1.1.1.1, owned.1.1.1.2, Own.Plain.checkMapE_ok (Own.Plain.except_isOk owned.2),
+    owned.1.1.2, owned.1.2⟩
+
+end IxCC.Cfg.Rc

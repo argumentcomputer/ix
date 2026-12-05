@@ -35,7 +35,8 @@ structure Activation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.F
   owned : Own.Plain.OwnedState (Own.Plain.signatures F) H external live Γ sourceEnv ownedEnv roots
     lex Δ sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known priv rslots slotVals
     jUniqs strictCtor0
-  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 = .ok ()
+  /-- The code is typed by the ownership checker in the heap's mode. -/
+  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 nc = .ok ()
   layout : At F P source ownedEnv ownedJoins code rslots
   frame : FrameState P pairs lp addresses H.size bound function source target
   scope : Own.Plain.scopeOk (Own.Plain.signatures F) live (Own.Plain.stackArities sourceJoins)
