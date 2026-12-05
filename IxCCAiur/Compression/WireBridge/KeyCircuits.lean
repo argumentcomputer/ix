@@ -132,7 +132,7 @@ theorem logBlowup_le_of_keyOk {k : Key} (h : Ix.Cert.MultiStark.Pinned.keyOk k =
   obtain ⟨-, hf, -⟩ := Ix.Cert.MultiStark.Pinned.keyOk_checks h
   unfold Ix.Cert.MultiStark.Pinned.keyFloorOk Aiur.meetsSecurityFloor at hf
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hf
-  exact hf.1.1.1.1.1.1.1.2
+  exact hf.1.1.1.1.1.1.1.1.2
 
 /-- **The shape of the circuits of a decoded key passing `keyOk`.** -/
 theorem keyCircuits_of_keyOk {kb : ByteArray} {k : Key} (hk : decodeKey kb = some k)

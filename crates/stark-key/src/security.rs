@@ -267,7 +267,8 @@ impl ShapeLimits {
 
 /// Reject parameters below the floor. Builders call this before they create
 /// a key, and the codec calls it before it accepts one. Admits only
-/// [`ShapeLimits::BINARY`] with `cap_height = 0`.
+/// [`ShapeLimits::BINARY`] with `cap_height = 0`, at the proved inner preset
+/// ([`check_proved_preset`]).
 pub fn check(
   commitment: &CommitmentParameters,
   fri: &FriParameters,
@@ -275,10 +276,102 @@ pub fn check(
   check_with_shape(commitment, fri, ShapeLimits::BINARY)
 }
 
+/// The inner preset of the pinned soundness theorems: `log_blowup = 2`.
+pub const INNER_PRESET_LOG_BLOWUP: usize = 2;
+/// The inner preset of the pinned soundness theorems: at least `128` queries.
+pub const INNER_PRESET_MIN_QUERIES: usize = 128;
+/// The inner preset of the pinned soundness theorems: query proof of work `20`.
+pub const INNER_PRESET_QUERY_POW_BITS: usize = 20;
+
+/// The Endpoint 1 presets of the pinned soundness theorems, as
+/// `(log_blowup, log_final_poly_len, max_log_arity, num_queries,
+/// commit_proof_of_work_bits, query_proof_of_work_bits)` with `cap_height = 0`:
+/// `compact400KBBalanced`, `compact400KBFast`, `ultraCompact400KBZk`
+/// (`Aiur.ep1{Balanced,Fast,Compact}FriParameters`).
+pub const EP1_PRESETS: [(usize, usize, usize, usize, usize, usize); 3] = [
+  (4, 8, 3, 58, 0, 28),
+  (4, 8, 3, 62, 0, 24),
+  (4, 8, 3, 55, 0, 30),
+];
+
+/// Accept exactly the parameter sets a pinned soundness theorem covers
+/// (`Aiur.meetsProvedPreset`): binary folding at the inner preset
+/// (`log_blowup = 2`, at least 128 queries, query proof of work 20; CertiFRI
+/// `friOk .binary`, the preset of `verifyBytesPinned_soundness_v6_569_keyed_checked`
+/// and `_553_keyed_133`), or exactly one of the three Endpoint 1 profiles
+/// ([`EP1_PRESETS`]). The heuristic floor ([`check_floor_with_shape`]) admits
+/// sets no theorem covers, for example `(2, 114, 0, 20)` or `(3, 78, 0, 20)`.
+pub fn check_proved_preset(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+) -> Result<(), String> {
+  if commitment.cap_height != 0 {
+    return Err(format!(
+      "unsupported cap_height {}: expected 0",
+      commitment.cap_height
+    ));
+  }
+  if fri.max_log_arity == 1 && fri.log_final_poly_len == 0 {
+    if commitment.log_blowup == INNER_PRESET_LOG_BLOWUP
+      && fri.num_queries >= INNER_PRESET_MIN_QUERIES
+      && fri.query_proof_of_work_bits == INNER_PRESET_QUERY_POW_BITS
+      && fri.commit_proof_of_work_bits <= MAX_PROOF_OF_WORK_BITS
+    {
+      return Ok(());
+    }
+    return Err(format!(
+      "parameters below the proved floor, outside the proved preset: \
+       log_blowup {}, {} queries, \
+       query proof of work {} (the soundness theorems need log_blowup \
+       {INNER_PRESET_LOG_BLOWUP}, at least {INNER_PRESET_MIN_QUERIES} queries \
+       and query proof of work {INNER_PRESET_QUERY_POW_BITS})",
+      commitment.log_blowup, fri.num_queries, fri.query_proof_of_work_bits
+    ));
+  }
+  let actual = (
+    commitment.log_blowup,
+    fri.log_final_poly_len,
+    fri.max_log_arity,
+    fri.num_queries,
+    fri.commit_proof_of_work_bits,
+    fri.query_proof_of_work_bits,
+  );
+  if EP1_PRESETS.contains(&actual) {
+    return Ok(());
+  }
+  Err(format!(
+    "parameters below the proved floor, outside the proved Endpoint 1 \
+     presets: {actual:?} is none of \
+     {EP1_PRESETS:?}"
+  ))
+}
+
 /// [`check`] for a caller that admits the FRI shapes of `shape`: the
+/// heuristic floor ([`check_floor_with_shape`]) and the proved presets
+/// ([`check_proved_preset`]).
+pub fn check_with_shape(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shape: ShapeLimits,
+) -> Result<(), String> {
+  check_floor_with_shape(commitment, fri, shape)?;
+  check_proved_preset(commitment, fri)
+}
+
+/// The heuristic floor of [`check`] alone, the mirror of Lean's
+/// `Aiur.meetsSecurityFloor` (`aiur`'s `lean_mirror_matches` compares the two);
+/// it admits parameter sets no soundness theorem covers.
+pub fn check_floor(
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+) -> Result<(), String> {
+  check_floor_with_shape(commitment, fri, ShapeLimits::BINARY)
+}
+
+/// The heuristic floor for a caller that admits the FRI shapes of `shape`: the
 /// structural limits and the numeric floors are evaluated on the real
 /// parameter values, never on substitutes. `cap_height` must be 0.
-pub fn check_with_shape(
+pub fn check_floor_with_shape(
   commitment: &CommitmentParameters,
   fri: &FriParameters,
   shape: ShapeLimits,
@@ -463,7 +556,7 @@ pub fn check_128_ud(
        {PROTOCOL_VERSION_V6}"
     ));
   }
-  check(commitment, fri)?;
+  check_floor(commitment, fri)?;
   let min_q = min_queries_for_log_blowup_128_ud(commitment.log_blowup)
     .ok_or_else(|| {
       format!("unsupported log_blowup {}", commitment.log_blowup)
@@ -514,7 +607,7 @@ pub fn check_128_johnson(
        {PROTOCOL_VERSION_V6}"
     ));
   }
-  check(commitment, fri)?;
+  check_floor(commitment, fri)?;
   let min_q = min_queries_for_log_blowup_128_johnson(commitment.log_blowup)
     .ok_or_else(|| {
       format!("unsupported log_blowup {}", commitment.log_blowup)
@@ -595,7 +688,9 @@ pub fn check_v7_pq_128(
       "Protocol v7 128-bit PQ profile requires stage_1_pinning = true".into(),
     );
   }
-  check_with_shape(commitment, fri, shape)?;
+  // The v7 presets are not the v6 ones: v7 keeps the heuristic v6 floor and adds
+  // its own query and Johnson floors below.
+  check_floor_with_shape(commitment, fri, shape)?;
   let min_q = min_queries_for_log_blowup_v7_pq(commitment.log_blowup)
     .ok_or_else(|| {
       format!(
@@ -1007,7 +1102,52 @@ mod tests {
     ] {
       let (cp, fp) = parameters(b, q, c, p);
       assert!(conjectured_bits(&cp, &fp) >= MIN_CONJECTURED_BITS);
+      check_floor(&cp, &fp).unwrap();
+      // Only the proved inner preset passes the full floor.
+      if (b, q, c, p) == (2, 128, 0, 20) {
+        check(&cp, &fp).unwrap();
+      } else {
+        let err = check(&cp, &fp).expect_err("accepted parameters off the preset");
+        assert!(err.contains("proved preset"), "{err}");
+      }
+    }
+  }
+
+  /// The full floor admits exactly the proved presets: the inner preset at any
+  /// number of queries from 128 and any commit proof of work up to 32, and
+  /// each Endpoint 1 profile, exactly.
+  #[test]
+  fn floor_admits_exactly_the_proved_presets() {
+    for (b, q, c, p) in [(2, 128, 0, 20), (2, 160, 0, 20), (2, 128, 32, 20)] {
+      let (cp, fp) = parameters(b, q, c, p);
       check(&cp, &fp).unwrap();
+    }
+    for (b, q, c, p) in [
+      (2, 127, 0, 20),
+      (2, 128, 0, 19),
+      (2, 128, 0, 21),
+      (2, 128, 0, 28),
+      (3, 128, 0, 20),
+      (2, 114, 0, 20),
+      (3, 78, 0, 20),
+      (1, 282, 0, 0),
+    ] {
+      let (cp, fp) = parameters(b, q, c, p);
+      assert!(check(&cp, &fp).is_err(), "accepted {b} {q} {c} {p}");
+    }
+    let wide = ShapeLimits { max_log_arity: 3, max_log_final_poly_len: 8 };
+    for &(b, lfp, mla, q, c, p) in &EP1_PRESETS {
+      let (cp, fp) = parameters(b, q, c, p);
+      let shaped =
+        FriParameters { max_log_arity: mla, log_final_poly_len: lfp, ..fp };
+      check_with_shape(&cp, &shaped, wide).unwrap();
+      for (dq, dp) in [(1, 0), (0, 1)] {
+        let (cp, fp) = parameters(b, q + dq, c, p + dp);
+        let off =
+          FriParameters { max_log_arity: mla, log_final_poly_len: lfp, ..fp };
+        let err = check_with_shape(&cp, &off, wide).unwrap_err();
+        assert!(err.contains("Endpoint 1 presets"), "{err}");
+      }
     }
   }
 
@@ -1068,7 +1208,10 @@ mod tests {
     check_with_shape(&cp, &shaped, wide).unwrap();
     // `check` is `check_with_shape(.., BINARY)` and still refuses the shape.
     assert!(check(&cp, &shaped).is_err());
-    check_with_shape(&cp, &fp, ShapeLimits::BINARY).unwrap();
+    // The heuristic floor admits the binary shape at these values; the proved
+    // presets do not (log_blowup 4 binary is no theorem's preset).
+    check_floor_with_shape(&cp, &fp, ShapeLimits::BINARY).unwrap();
+    assert!(check_with_shape(&cp, &fp, ShapeLimits::BINARY).is_err());
     // A single root is required at every shape.
     for cap_height in [1, 4, 12] {
       let capped = CommitmentParameters { cap_height, ..cp };

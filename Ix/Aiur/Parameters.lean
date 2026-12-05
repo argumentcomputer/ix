@@ -330,6 +330,93 @@ theorem ep1_profiles_meet_security_floor :
     meetsEp1SecurityFloor ep1CompactCommitmentParameters ep1CompactFriParameters = true := by
   decide
 
+/-! ## The proved presets
+
+`meetsSecurityFloor` and `meetsEp1SecurityFloor` are heuristic floors: they admit parameter
+sets no soundness theorem covers (for example `log_blowup = 2` with 114 queries, or
+`log_blowup = 3` with 78). The presets below are the parameter sets the pinned soundness
+theorems are stated for, and every runtime key floor requires one of them as well
+(`stark_key::security::check_proved_preset`, the in-circuit `StarkVerifier::verify_shard`,
+`Aggregation::aggr_assert_security_envelope`, `FixedIxvmKey::verify_shard_fixed`,
+`Ix.Cert.MultiStark.Pinned.keyFloorOk`, `PinnedVerifier.checkParamsFloor`,
+`StarkKey.checkSecurityFloor`).
+
+* Inner binary keys: `log_blowup = 2`, at least `128` queries, query proof of work `20`
+  (commit proof of work at most `32`), `cap_height = 0`, `log_final_poly_len = 0`,
+  `max_log_arity = 1`: CertiFRI `friOk .binary` (`KeyChecks.lean`), the preset of
+  `verifyBytesPinned_soundness_v6_569_keyed_checked` (Samuel's 124-bit statements,
+  `Ix.Cert.MultiStark.Pinned.soundness_verifyBatchBytes_pinned_*`, hypotheses `hbl`, `hqn`,
+  `hqpow`) and of `verifyBytesPinned_soundness_v6_553_keyed_133` (`Ix.Cert.Release05`,
+  `InnerV6ShapeBounds.{hlogBlowup, hnumQueries, hqueryPow}`).
+* Endpoint 1 8-ary keys: exactly one of the three shipped profiles above, the
+  `CertiFri.FriParams.{compact400KBBalanced, compact400KBFast, ultraCompact400KBZk}` of
+  `verifyBytesPinned_soundness_ep1{Balanced,Fast,Compact}_keyed_133_bounded`
+  (`Ix.Cert.Release05.ParamBridge.ep1*_toCertiFriParams_eq`). -/
+
+/-- The inner binary preset of the pinned soundness theorems. -/
+def meetsInnerProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  commitment.capHeight == 0 &&
+    fri.logFinalPolyLen == 0 &&
+    fri.maxLogArity == 1 &&
+    commitment.logBlowup == 2 &&
+    128 ≤ fri.numQueries &&
+    fri.commitProofOfWorkBits ≤ maxProofOfWorkBits &&
+    fri.queryProofOfWorkBits == 20
+
+/-- One Endpoint 1 profile, exactly. -/
+def isEp1Profile (pc : CommitmentParameters) (pf : FriParameters)
+    (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  commitment.logBlowup == pc.logBlowup && commitment.capHeight == pc.capHeight &&
+    fri.logFinalPolyLen == pf.logFinalPolyLen && fri.maxLogArity == pf.maxLogArity &&
+    fri.numQueries == pf.numQueries &&
+    fri.commitProofOfWorkBits == pf.commitProofOfWorkBits &&
+    fri.queryProofOfWorkBits == pf.queryProofOfWorkBits
+
+/-- The Endpoint 1 presets of the pinned soundness theorems: one of the three shipped profiles. -/
+def meetsEp1ProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  isEp1Profile ep1BalancedCommitmentParameters ep1BalancedFriParameters commitment fri ||
+    isEp1Profile ep1FastCommitmentParameters ep1FastFriParameters commitment fri ||
+    isEp1Profile ep1CompactCommitmentParameters ep1CompactFriParameters commitment fri
+
+/-- A parameter set some pinned soundness theorem covers. -/
+def meetsProvedPreset (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  meetsInnerProvedPreset commitment fri || meetsEp1ProvedPreset commitment fri
+
+theorem default_meets_inner_proved_preset :
+    meetsInnerProvedPreset defaultCommitmentParameters defaultFriParameters = true := by
+  decide
+
+theorem ep1_profiles_meet_proved_preset :
+    meetsEp1ProvedPreset ep1BalancedCommitmentParameters ep1BalancedFriParameters = true ∧
+    meetsEp1ProvedPreset ep1FastCommitmentParameters ep1FastFriParameters = true ∧
+    meetsEp1ProvedPreset ep1CompactCommitmentParameters ep1CompactFriParameters = true := by
+  decide
+
+/-- The review's example (M-2): `(2, 114, 0, 20)` passes the heuristic floor, not the preset. -/
+theorem inner_floor_admits_114_preset_rejects :
+    meetsSecurityFloor ⟨2, 0⟩ ⟨0, 1, 114, 0, 20⟩ = true ∧
+      meetsInnerProvedPreset ⟨2, 0⟩ ⟨0, 1, 114, 0, 20⟩ = false := by
+  decide
+
+/-- `(3, 78, 0, 20)` and `(1, 282, 0, 0)` pass the heuristic floor, not the preset. -/
+theorem inner_floor_admits_off_preset_rejects :
+    meetsSecurityFloor ⟨3, 0⟩ ⟨0, 1, 78, 0, 20⟩ = true ∧
+      meetsInnerProvedPreset ⟨3, 0⟩ ⟨0, 1, 78, 0, 20⟩ = false ∧
+    meetsSecurityFloor ⟨1, 0⟩ ⟨0, 1, 282, 0, 0⟩ = true ∧
+      meetsInnerProvedPreset ⟨1, 0⟩ ⟨0, 1, 282, 0, 0⟩ = false := by
+  decide
+
+/-- A different query proof of work, even a larger one, is outside the preset (the theorems
+fix it at `20`). -/
+theorem inner_preset_rejects_other_query_pow :
+    meetsInnerProvedPreset ⟨2, 0⟩ ⟨0, 1, 128, 0, 28⟩ = false := by
+  decide
+
+/-- More queries than an Endpoint 1 profile fixes is outside the preset. -/
+theorem ep1_preset_rejects_other_queries :
+    meetsEp1ProvedPreset ⟨4, 0⟩ ⟨8, 3, 59, 0, 28⟩ = false := by
+  decide
+
 /-! ## Protocol `v7` / `v7-zk` 128-bit Post-Quantum QROM-Q1 Security Profile
 
 Mirrors `stark_key::security::{EXTENSION_DEGREE_V7, PROTOCOL_VERSION_V7,

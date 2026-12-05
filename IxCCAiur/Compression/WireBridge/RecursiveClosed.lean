@@ -304,7 +304,7 @@ theorem keyOk_params {k : Key} (hkey : Ix.Cert.MultiStark.Pinned.keyOk k = true)
   unfold Ix.Cert.MultiStark.Pinned.keyOk Ix.Cert.MultiStark.Pinned.keyFloorOk
     Aiur.meetsSecurityFloor at hkey
   simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hkey
-  obtain ⟨⟨⟨hpin, ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hcap, hfp⟩, hma⟩, hlb1⟩, hlb4⟩, hnq⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩⟩, -⟩, -⟩ := hkey
+  obtain ⟨⟨⟨hpin, ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hcap, hfp⟩, hma⟩, hlb1⟩, hlb4⟩, hnq⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩, -⟩⟩, -⟩, -⟩ := hkey
   exact ⟨hpin, hcap, hfp, hma, hlb1, hlb4, hnq⟩
 
 theorem toPinnedSystem_maxLogDegree {k : Key} {S : System Goldilocks Digest}

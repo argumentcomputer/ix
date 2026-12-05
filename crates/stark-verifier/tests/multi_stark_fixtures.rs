@@ -498,20 +498,19 @@ fn wire_verify_claims(
 // ---------------------------------------------------------------------------
 
 fn fixture_params() -> (CommitmentParameters, FriParameters) {
-  // Meets the full Protocol v6 security floor:
-  //   1 <= log_blowup (4) <= 4, num_queries (77) >= 53,
-  //   conjectured = 4*77 + 10 = 318 >= 220,
-  //   provable UD = 912*77 + 10_000 = 80_224 >= 80_000 (80.224 bits),
-  //   finite-m Johnson = 1955*77 + 10_000 = 160_535 >= 128_000 (160.535 bits).
-  // Uses commit_pow_bits = 0 to exercise zero-bit PoW canonicalization and
-  // query_pow_bits = 10 to exercise nonzero PoW verification.
-  let cp = CommitmentParameters { log_blowup: 4, cap_height: 0 };
+  // The proved inner preset `(2, 128, 0, 20)` (`stark_key::security::check_proved_preset`),
+  // so that the committed fixtures are keys the soundness theorems cover and
+  // `ixVerifyAccepts` can accept them. (The fixtures were at `(4, 77, 0, 10)`,
+  // above the heuristic floor but outside every theorem's preset; review M-9.)
+  // Commit proof of work 0 exercises zero-bit PoW canonicalization, query
+  // proof of work 20 nonzero PoW verification.
+  let cp = CommitmentParameters { log_blowup: 2, cap_height: 0 };
   let fp = FriParameters {
     log_final_poly_len: 0,
     max_log_arity: 1,
-    num_queries: 77,
+    num_queries: 128,
     commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 10,
+    query_proof_of_work_bits: 20,
   };
   (cp, fp)
 }

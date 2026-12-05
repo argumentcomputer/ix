@@ -149,6 +149,21 @@ fn lean_mirror_matches() {
     .nth(1)
     .expect("meetsSecurityFloor missing");
   let floor_body = floor_section.split("theorem ").next().unwrap();
+  let preset_section = source
+    .split("def meetsInnerProvedPreset")
+    .nth(1)
+    .expect("meetsInnerProvedPreset missing");
+  let preset_body = preset_section.split("/-- ").next().unwrap();
+  for required in [
+    "commitment.logBlowup == 2",
+    "128 ≤ fri.numQueries",
+    "fri.queryProofOfWorkBits == 20",
+  ] {
+    assert!(
+      preset_body.contains(required),
+      "meetsInnerProvedPreset in {path} is missing {required}"
+    );
+  }
   for required in [
     "commitment.capHeight == 0",
     "fri.logFinalPolyLen == 0",
@@ -205,14 +220,23 @@ fn lean_mirror_matches() {
     (4, 87, 0, 0, false),   // 79.3 UD (rejected)
     (2, 128, 33, 20, false), // commit PoW > 32 (rejected)
   ] {
-    let rust_ok = Parameters {
+    let p = Parameters {
       log_blowup: lb,
       num_queries: q,
       commit_proof_of_work_bits: cpow,
       query_proof_of_work_bits: qpow,
-    }
-    .check()
-    .is_ok();
+    };
+    // The heuristic floor mirrors `meetsSecurityFloor`; the full floor
+    // (`Parameters::check`) also requires the proved inner preset
+    // (`meetsInnerProvedPreset`).
+    let rust_ok =
+      stark_key::security::check_floor(&p.commitment(), &p.fri()).is_ok();
+    let preset = lb == 2 && q >= 128 && qpow == 20 && cpow <= max_pow;
+    assert_eq!(
+      p.check().is_ok(),
+      expected && preset,
+      "Rust proved-preset floor mismatch for ({lb}, {q}, {cpow}, {qpow})"
+    );
     let lean_ok = lean_meets_floor(lb, q, cpow, qpow);
     assert_eq!(
       rust_ok, expected,
@@ -327,7 +351,7 @@ fn backends_reject_parameters_below_the_floor() {
   let weak = [
     // #678's original default, 64 conjectured bits.
     Parameters { log_blowup: 1, num_queries: 64, ..parameters() },
-    Parameters { num_queries: 281, ..parameters() },
+    Parameters { num_queries: 127, ..parameters() },
     // Retired v5 default (115.5b Johnson < 128b).
     Parameters {
       num_queries: 100,

@@ -35,13 +35,10 @@ fn writes(n: usize) -> Vec<Json> {
   (0..n).map(|i| json!({"column":i,"source":i,"guard":k(1)})).collect()
 }
 fn parameters() -> Parameters {
-  // Protocol v6 128-bit floor without grinding (128.3b Johnson, 117.0b UD, 282b conj).
-  Parameters {
-    log_blowup: 1,
-    num_queries: 282,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 0,
-  }
+  // The proved inner preset `(2, 128, 0, 20)`: the key floor admits only the
+  // parameter sets a pinned soundness theorem covers. (These tests used
+  // `(1, 282, 0, 0)`, which passes the heuristic floor but no theorem's preset.)
+  Parameters::DEFAULT
 }
 
 fn toy_parameters() -> Parameters {
