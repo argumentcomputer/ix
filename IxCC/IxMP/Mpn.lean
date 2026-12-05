@@ -6,6 +6,7 @@ import IxMP.Mpn.Proof.Add
 import IxMP.Mpn.Proof.Sub
 import IxMP.Mpn.Proof.Cmp
 import IxMP.Mpn.Proof.Mul
+import IxMP.Mpn.Proof.WordCarry
 
 /-!
 # IxMP's kernel layer (`IxMP.Mpn`)

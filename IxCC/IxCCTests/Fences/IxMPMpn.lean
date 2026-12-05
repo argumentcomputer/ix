@@ -6,6 +6,7 @@ import IxMP.Nat.Proof.Sub
 import IxMP.Nat.Proof.Cmp
 import IxMP.Mpn.Proof.Mul
 import IxMP.Nat.Proof.Mul
+import IxMP.Mpn.Proof.WordCarry
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
 `addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1` and the one-limb lemmas) and for the explicit
@@ -111,3 +112,18 @@ depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, 
 
 /-- info: 'IxMP.Natural.toNat_hMul' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_hMul
+
+/-- info: 'IxMP.Mpn.carryBit_of_le_one' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.carryBit_of_le_one
+
+/-- info: 'IxMP.Mpn.addCarryLo_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addCarryLo_eq
+
+/-- info: 'IxMP.Mpn.addCarryOut_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addCarryOut_eq
+
+/-- info: 'IxMP.Mpn.subBorrowLo_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subBorrowLo_eq
+
+/-- info: 'IxMP.Mpn.subBorrowOut_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subBorrowOut_eq
