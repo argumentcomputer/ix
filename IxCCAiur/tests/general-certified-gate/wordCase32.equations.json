@@ -1,0 +1,18 @@
+{"theorems":
+ [{"theorem": "IxWordEquations.UInt32_ofNat",
+   "subject": "UInt32.ofNat",
+   "kind": "word"},
+  {"theorem": "IxWordEquations.UInt32_toNat",
+   "subject": "UInt32.toNat",
+   "kind": "word"}],
+ "format": "ix/compile-equations/2",
+ "failures": [],
+ "equations":
+ [{"equation": "Nat.add.eq_def", "definition": "Nat.add"},
+  {"equation": "Nat.beq.eq_def", "definition": "Nat.beq"},
+  {"equation": "Nat.ble.eq_def", "definition": "Nat.ble"},
+  {"equation": "Nat.div.go.eq_def", "definition": "Nat.div.go"},
+  {"equation": "Nat.modCore.go.eq_def", "definition": "Nat.modCore.go"},
+  {"equation": "Nat.mul.eq_def", "definition": "Nat.mul"},
+  {"equation": "Nat.pow.eq_def", "definition": "Nat.pow"},
+  {"equation": "Nat.sub.eq_def", "definition": "Nat.sub"}]}

@@ -1647,6 +1647,8 @@ jobs:
         run: |
           lake -d IxCCAiur build IxCCAiur IxCCAiur.IxVM.PureVerify IxCCAiur.IxVM.Fixtures IxCCAiur.IxVM.EvalSound IxCCAiur.IxVM.PrimEqnsBridge IxCCAiur.IxVM.WireLift IxCCAiur.IxVM.VerifySemantics IxCCAiur.IxVM.AxiomsTreeSemantics IxCCAiur.IxVM.ConsistencyCorollary IxCCAiur.IxVM.ConditionalSound IxCCAiur.IxVM.PartitionGlue IxCCAiur.IxVM.RuntimeAudit IxCCAiur.IxVM.Schedule IxCCAiur.InlineFuseDriverBridge IxCCAiur.BoundSound IxCCAiur.CodecBytesBoundSound IxCCAiur.CertifiedBindings23 IxCCAiur.BigNatWholeProof IxCCAiur.BigNatChainBridge IxCCAiur.ParamsEntrySound IxCCAiur.IxVMCertChain IxCCAiur.LinkPasses IxCCAiur.CertifiedBuild IxCCAiur.ClosureManifest IxCCAiur.Translate.PureVerifyBridge IxCCAiur.Translate.Slice.Root ixcc-aiur ixvm-translate ixvm-translate-check IxCCAiurCompression IxCCAiurExamples IxCCAiurRefine IxCCAiur.IxVM.CompiledEndToEnd
           lake -d IxCCAiur build --wfail IxCCAiurExamples
+      - name: Exercise the general certified-build gate
+        run: bash IxCCAiur/tests/general-certified-gate.sh
       - name: Check CI filter coverage, IxVM-C closure manifest pin and full-closure kernel replay of IxCCAiur, Compression and Examples
         run: |
           lean --run Scripts/CheckCiFilters.lean

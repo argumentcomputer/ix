@@ -1,0 +1,6 @@
+{"theorems": [],
+ "format": "ix/compile-equations/2",
+ "failures": [],
+ "equations":
+ [{"equation": "Nat.add.eq_def", "definition": "Nat.add"},
+  {"equation": "Nat.ble.eq_def", "definition": "Nat.ble"}]}
