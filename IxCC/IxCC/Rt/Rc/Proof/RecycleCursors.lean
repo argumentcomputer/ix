@@ -1,10 +1,12 @@
 import IxCC.Rt.Rc.Proof.RecycleFrames
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 theorem ReleaseInvariant.recycle_tail_frame
-    {heap addresses mem external current top tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current top tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current (top :: tail)
       context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (ha : parent.address = top.address)
@@ -26,7 +28,7 @@ theorem ReleaseInvariant.recycle_tail_frame
   simpa only [had, hc, cellBytes, smallClass, Nat.add_comm] using hf
 
 theorem ReleaseInvariant.recycle_cursors
-    {heap addresses mem external current top tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current top tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current (top :: tail)
       context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (ha : parent.address = top.address)

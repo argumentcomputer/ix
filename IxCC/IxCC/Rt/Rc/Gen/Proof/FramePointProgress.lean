@@ -3,12 +3,14 @@ import IxCC.Rt.Rc.Gen.Proof.FramePointResume
 import IxCC.Rt.Rc.Gen.Proof.FramePointRecycle
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
-theorem ReleasePoint.progress_frame {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.progress_frame {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid cmax addresses external context base bump limit) :
     (p.current = none ∧ p.frames = []) ∨ ∃ next, p.Move cmax addresses external context base bump limit next ∧
       ProtectedFrame p.mem next.mem context base bump := by

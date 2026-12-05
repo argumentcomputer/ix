@@ -16,6 +16,10 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
+variable {nc : Bool}
+
 open Lir
 open IxCC.Own (RVal Heap Body OMode Cell)
 open IxCC.Own.Rc (Balance refsIn dynCount setCell dropAll releaseOne CanDup HeapOk BodyOk
@@ -74,7 +78,7 @@ private theorem mem_getElem?_of_mem {α : Type} {xs : List α} {x : α} (h : x �
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem h
   exact ⟨j, List.getElem?_eq_getElem hj⟩
 
-private theorem reusedHeap_cell_at {H : Heap} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
+private theorem reusedHeap_cell_at {H : Heap nc} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
     (Own.Rc.reusedHeap H l b).cell? k =
       if k = H.size then some (.live 1 .dyn b)
       else if k = l then some .dead
@@ -86,7 +90,7 @@ private theorem reusedHeap_cell_at {H : Heap} {l : Nat} {b : Body} (hl : l < H.s
     · subst h2; simp [h1]
     · simp [h1, h2, Ne.symm h2]
 
-private theorem dynCount_reusedHeap {H : Heap} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
+private theorem dynCount_reusedHeap {H : Heap nc} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
     dynCount (Own.Rc.reusedHeap H l b) k =
       if k = H.size then 1
       else if k = l then 0
@@ -99,7 +103,7 @@ private theorem dynCount_reusedHeap {H : Heap} {l : Nat} {b : Body} (hl : l < H.
     · subst h2; simp [h1]
     · simp [h1, h2]
 
-private theorem edgeCount_reusedHeap {H : Heap} {l : Nat} {body b : Body}
+private theorem edgeCount_reusedHeap {H : Heap nc} {l : Nat} {body b : Body}
     (hc : H.cell? l = some (.live 1 .dyn body)) (k : Nat) :
     edgeCount (Own.Rc.reusedHeap H l b) k + refsIn k body.fields =
       edgeCount H k + refsIn k b.fields := by
@@ -109,7 +113,7 @@ private theorem edgeCount_reusedHeap {H : Heap} {l : Nat} {body b : Body}
   have h2 := Own.Rc.edgeCount_free hc k
   omega
 
-private theorem unique_edgeCount_zero {H : Heap} {external : Nat → Nat} {l : Nat} {body : Body}
+private theorem unique_edgeCount_zero {H : Heap nc} {external : Nat → Nat} {l : Nat} {body : Body}
     (hbal : Balance H external []) (hc : H.cell? l = some (.live 1 .dyn body))
     (hext : 1 ≤ external l) :
     edgeCount H l = 0 ∧ external l = 1 := by
@@ -117,7 +121,7 @@ private theorem unique_edgeCount_zero {H : Heap} {external : Nat → Nat} {l : N
   simp only [dynCount, hc, refsIn, Nat.add_zero] at hb
   omega
 
-private theorem bounded_of_live_field {H : Heap} (hHok : HeapOk H) {l refs : Nat} {body : Body}
+private theorem bounded_of_live_field {H : Heap nc} (hHok : HeapOk H) {l refs : Nat} {body : Body}
     (hc : H.cell? l = some (.live refs .dyn body)) {u : RVal} (hu : u ∈ body.fields) :
     Own.Plain.Bounded H.size u := by
   have hl : l < H.size := Own.Proof.cell?_some hc
@@ -127,7 +131,7 @@ private theorem bounded_of_live_field {H : Heap} (hHok : HeapOk H) {l refs : Nat
     have := (hHok l refs .dyn body hc).2.2.2.2 ch hu
     show ch < H.size; omega
 
-private theorem arrElem_ne_self {H : Heap} (hHok : HeapOk H) {l refs : Nat} {body : Body}
+private theorem arrElem_ne_self {H : Heap nc} (hHok : HeapOk H) {l refs : Nat} {body : Body}
     (hc : H.cell? l = some (.live refs .dyn body)) {u : RVal} (hu : u ∈ body.fields) :
     u ≠ .loc l := by
   intro heq; subst heq
@@ -171,7 +175,7 @@ private theorem refused_of_not_can {bump limit : Word} {lists : Nat → List Wor
   · exact refused_of_not_room (by omega) (fun hr => hno ⟨by omega, hr⟩)
 
 private theorem boxed_arr_eq_kind
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {a : RVal} {w : Word} {fs : List RVal}
@@ -195,7 +199,7 @@ private theorem boxed_arr_eq_kind
     exact Or.inr ⟨l, refs, cap, body, slot, xs, rfl, hcA, hctorA, rfl, hneA, hsmA, hskA, haA, rfl,
       heven, hacA, hrelA⟩
 
-private theorem decArr_compose_arrKinds {H H₁ H₂ : Heap} {addresses addresses' : AddressMap}
+private theorem decArr_compose_arrKinds {H H₁ H₂ : Heap nc} {addresses addresses' : AddressMap}
     {mem mem1 mem2 : Memory} {v : RVal}
     (hak1 : ArrKindsPreserved H H₁ addresses addresses' mem mem1)
     (hd2 : dropAll H₁ [v] = some H₂)
@@ -206,7 +210,7 @@ private theorem decArr_compose_arrKinds {H H₁ H₂ : Heap} {addresses addresse
   obtain ⟨addr1, ha1, hload1⟩ := hak1 l' r1 m' b' k' hl' hc1' hk'
   exact ⟨addr1, ha1, (htag2 l' r' m' b' addr1 hc2' ha1).trans hload1⟩
 
-private theorem decArr_preserve_newKind {H₂ : Heap} {addresses' : AddressMap}
+private theorem decArr_preserve_newKind {H₂ : Heap nc} {addresses' : AddressMap}
     {mem1 mem2 : Memory} {ext2 : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word} {lNew : Nat} {k : ElemKind}
     (hready2 : UnifiedAllocatorReady H₂ addresses' mem2 ext2 context base bump limit slots lists)
@@ -226,7 +230,7 @@ private theorem decArr_preserve_newKind {H₂ : Heap} {addresses' : AddressMap}
       obtain ⟨addrN, haN, hloadN⟩ := hnew1
       exact ⟨addrN, haN, (htag2 lNew rN mN bN addrN hc2 haN).trans hloadN⟩
 
-private theorem incList_compose_arrKinds {H H₁ H₂ : Heap} {addresses addresses' : AddressMap}
+private theorem incList_compose_arrKinds {H H₁ H₂ : Heap nc} {addresses addresses' : AddressMap}
     {mem mem0 mem2 : Memory} {fs : List RVal}
     (hHok : HeapOk H) (hinc : Own.Plain.incList H fs = some H₁)
     (htag0 : LiveTagPreserved H₁ addresses mem mem0)
@@ -243,7 +247,7 @@ private theorem incList_compose_arrKinds {H H₁ H₂ : Heap} {addresses address
 private theorem dec_noop_imm {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll)
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists) :
     ∃ mem' slots' lists' c,
@@ -269,7 +273,7 @@ private theorem arrNextExternal_same {external : Nat → Nat} {op : Src.ArrOp} {
 
 theorem wrapEmpty_spec {P : Program}
     {fn : FunId} (hfn : P.funcs[fn]? = some wrapEmpty) {k : ElemKind}
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {vs : List RVal} {ws : List Word} {res : RVal}
@@ -305,7 +309,7 @@ theorem wrapSize_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSize t.boxed))
     {k : ElemKind}
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -1061,7 +1065,7 @@ theorem wrapSet_spec_ok {P : Program} {t : ArrStaticFns}
 theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPush t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -1599,7 +1603,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
 theorem wrapPop_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPop t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -2097,7 +2101,7 @@ private theorem wrapReplicate_loop {P : Program} {t : ArrStaticFns}
     (hallocDisj : ∀ s ∈ slots, s.kind ≠ .free →
       s.address.toNat + classBytes s.cls ≤ b.toNat ∨ b.toNat + classBytes cls ≤ s.address.toNat)
     (hallocB : Allocated base bump' lists' b (classBytes cls)) :
-    ∀ (rem j : Nat) (H : Heap) (ext : Nat → Nat) (mem0 mem : Memory) (e : Env),
+    ∀ (rem j : Nat) (H : Heap nc) (ext : Nat → Nat) (mem0 mem : Memory) (e : Env),
       j + rem = n → 1 ≤ j →
       HeapOk H →
       UnifiedAllocatorReady H addresses mem0 ext context base bump limit slots lists →
@@ -2107,7 +2111,7 @@ private theorem wrapReplicate_loop {P : Program} {t : ArrStaticFns}
       e[1]? = some w1 → e[2]? = some (UInt64.ofNat n) → e[3]? = some b →
       ArrShell mem b 1 cls cap .boxed 0 →
       ElemsAt mem b .boxed 0 (List.replicate j w1) →
-      (∃ (H' : Heap) (mem0' mem' : Memory) (e' : Env),
+      (∃ (H' : Heap nc) (mem0' mem' : Memory) (e' : Env),
         Own.Plain.incList H (List.replicate rem v) = some H' ∧
         H'.size = H.size ∧ HeapOk H' ∧
         UnifiedAllocatorReady H' addresses mem0' (fun k => ext k + refsIn k (List.replicate rem v))
@@ -3284,7 +3288,7 @@ theorem wrapCopySlice_spec {P : Program} {t : ArrStaticFns}
 theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapAppend t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -3567,7 +3571,7 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
 /-! ## Master Dispatch Theorem (`arr_wrapper_spec` — 12/12 `Src.ArrOp`s) -/
 
 /-- The 10 non-list array operations do not inspect `lc`. -/
-private theorem evalArr_lc_irrel {H : Heap} {op : Src.ArrOp} {vs : List RVal}
+private theorem evalArr_lc_irrel {H : Heap nc} {op : Src.ArrOp} {vs : List RVal}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     (hne1 : op ≠ .ofList) (hne2 : op ≠ .toList) :
     Own.Plain.evalArr H op vs lc = Own.Plain.evalArr H op vs none := by

@@ -2,10 +2,12 @@ import IxCC.Rt.Rc.Proof.BumpPartition
 import IxCC.Rt.Rc.Proof.BumpLists
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 theorem AllocatorReady.bump_not_free
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem external context base bump limit slots lists)
     (cls : Nat) : bump ∉ lists cls := by
   intro hm
@@ -15,7 +17,7 @@ theorem AllocatorReady.bump_not_free
   omega
 
 theorem AllocatorReady.bump_idle
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem external context base bump limit slots lists)
     {fields tag : Nat} (hpos : 0 < fields) (hsmall : fields < 32) {next : Word}
     (hn : next.toNat = bump.toNat+cellBytes fields) (hspace : next.toNat ≤ limit.toNat) :

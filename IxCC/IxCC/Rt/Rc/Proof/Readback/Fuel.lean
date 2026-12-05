@@ -4,47 +4,49 @@ import IxCC.Own.Plain.Proof.Values
 
 set_option autoImplicit false
 namespace IxCC.Rt.Rc.Procs.Readback
+
+variable {nc : Bool}
 open IxCC.Own
 
-def liveAt (H : Heap) (location : Nat) : Bool :=
+def liveAt (H : Heap nc) (location : Nat) : Bool :=
   match H.cell? location with
   | some (.live _ _ _) => true
   | _ => false
 
-def liveLocations (H : Heap) (bound : Nat) : List Nat :=
+def liveLocations (H : Heap nc) (bound : Nat) : List Nat :=
   (List.range bound).filter (liveAt H)
 
-def liveBefore (H : Heap) (bound : Nat) : Nat := (liveLocations H bound).length
+def liveBefore (H : Heap nc) (bound : Nat) : Nat := (liveLocations H bound).length
 
-theorem liveAt_iff {H : Heap} {location : Nat} : liveAt H location = true ↔
+theorem liveAt_iff {H : Heap nc} {location : Nat} : liveAt H location = true ↔
     ∃ refs mode body, H.cell? location = some (.live refs mode body) := by
   cases hc : H.cell? location with
   | none => simp [liveAt, hc]
   | some cell => cases cell <;> simp [liveAt, hc]
 
-theorem liveLocations_nodup (H : Heap) (bound : Nat) : (liveLocations H bound).Nodup :=
+theorem liveLocations_nodup (H : Heap nc) (bound : Nat) : (liveLocations H bound).Nodup :=
   (show (List.range bound).Nodup from List.nodup_range).filter _
 
-theorem liveBefore_mono (H : Heap) {small big : Nat} (h : small ≤ big) :
+theorem liveBefore_mono (H : Heap nc) {small big : Nat} (h : small ≤ big) :
     liveBefore H small ≤ liveBefore H big := by
   apply (liveLocations_nodup H small).length_le_of_subset
   intro location member
   simp only [liveLocations, List.mem_filter, List.mem_range] at member ⊢
   exact ⟨by omega, member.2⟩
 
-theorem liveBefore_step {H : Heap} {location refs : Nat} {mode : OMode} {body : Body}
+theorem liveBefore_step {H : Heap nc} {location refs : Nat} {mode : OMode} {body : Body}
     (hc : H.cell? location = some (.live refs mode body)) :
     liveBefore H (location+1) = liveBefore H location+1 := by
   simp [liveBefore, liveLocations, List.range_succ, List.filter_append, liveAt, hc]
 
-theorem liveBefore_strict {H : Heap} {child parent refs : Nat} {mode : OMode} {body : Body}
+theorem liveBefore_strict {H : Heap nc} {child parent refs : Nat} {mode : OMode} {body : Body}
     (hc : H.cell? child = some (.live refs mode body)) (older : child < parent) :
     liveBefore H child < liveBefore H parent := by
   have hm := liveBefore_mono H (small := child+1) (big := parent) (by omega)
   rw [liveBefore_step hc] at hm
   omega
 
-theorem toFirList_of_each {H : Heap} {fuel : Nat} {vs : List RVal} {ws : List Fir.Val}
+theorem toFirList_of_each {H : Heap nc} {fuel : Nat} {vs : List RVal} {ws : List Fir.Val}
     (den : Sem.Forall2 (Own.Proof.Den H) vs ws)
     (each : ∀ v ∈ vs, ∀ w, Own.Proof.Den H v w → Own.toFir H fuel v = some w) :
     Own.toFirList H fuel vs = some ws := by

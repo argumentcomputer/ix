@@ -2,13 +2,15 @@ import IxCC.Rt.Rc.Gen.Proof.CountFrames
 import IxCC.Rt.Rc.Gen.Proof.RecycleFrames
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.detach_slot_frame
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target slot : Slot} (ht : target ∈ slots) (hs : slot ∈ slots) (hne : slot ≠ target)
     (hclass : 2 ≤ classWords target.cls) (predecessor : Word) (fields : Nat) :
@@ -35,7 +37,7 @@ theorem ReleaseInvariant.detach_slot_frame
     (objectFrame_write (mem.write .w64 (target.address+8) predecessor) slot.address
       (target.address+4) (UInt64.ofNat (fields-1)) _ .w32 hfit hw4 sep4)
 
-theorem CursorChain.free_cell {addresses heap mem frames location refs body}
+theorem CursorChain.free_cell {addresses} {heap : Own.Heap nc} {mem frames location refs body}
     (h : CursorChain addresses heap mem frames)
     (hc : heap.cell? location = some (.live refs .dyn body)) :
     CursorChain addresses (setCell heap location .dead) mem frames := by
@@ -51,7 +53,7 @@ theorem CursorChain.free_cell {addresses heap mem frames location refs body}
     exact ⟨by simpa [setCell_cell heap location _ hl, he] using hd, hp, hfit, ih ht⟩
 
 theorem ReleaseInvariant.detach_cursor_frame
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {location} (hk : target.kind = .live location)
     (hclass : 2 ≤ classWords target.cls) (predecessor : Word) (fields : Nat)

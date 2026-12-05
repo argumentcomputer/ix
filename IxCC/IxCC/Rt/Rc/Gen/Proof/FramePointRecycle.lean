@@ -4,12 +4,14 @@ import IxCC.Rt.Rc.Gen.Proof.RecycleDetailed
 import IxCC.Rt.Rc.Gen.Proof.AdvanceDispatch
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
-theorem ReleasePoint.recycle_move_frame {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.recycle_move_frame {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid cmax addresses external context base bump limit) {top tail}
     (hn : p.current = none) (hf : p.frames = top :: tail)
     (hv : top.visited = top.original.ctor.nobj) :
@@ -47,7 +49,7 @@ theorem ReleasePoint.recycle_move_frame {p : ReleasePoint} {addresses external c
     (cursorHead tail) ((p.lists parent.cls).headD 0) env (by simpa only [ha] using h8)
     (by simpa only [ha, hc] using hi'.cursor_loads.2.2) hpred hload hwrite
     (hi'.head_writable parent.cls vp.1 vp.2.1)
-  let next : ReleasePoint := {p with
+  let next : ReleasePoint nc := {p with
     mem := recycleParent p.mem context (UInt64.ofNat parent.cls) parent.address ((p.lists parent.cls).headD 0)
     frames := tail
     slots := recycleSlots parent.address p.slots

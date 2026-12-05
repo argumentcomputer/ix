@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Proof.IncrementCases
 import IxCC.Rt.Rc.Proof.SuccessTransport
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
@@ -9,7 +11,7 @@ theorem inc_call_free : CallFree inc := by
   simp [CallFree, inc]
 
 theorem increment_caller_complete
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external none [] context base bump limit slots lists)
     {location refs body address} (hc : heap.cell? location = some (.live refs .dyn body))
     (ha : addresses location = some address) (hroom : refs < maxCount)

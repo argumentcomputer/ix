@@ -2,13 +2,15 @@ import IxCC.Rt.Rc.Gen.Proof.IncrementEntry
 import IxCC.Rt.Rc.Gen.Proof.ImmediateStep
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 theorem increment_immediate_entry
-    {heap addresses mem external context base bump limit slots lists value}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists value}
     (h : ReleaseInvariant cmax heap addresses mem external none [] context base bump limit slots lists)
     (hn : ∀ location, value ≠ .loc location)
     (word : Word) (hw : valueWord addresses value = some word) :
@@ -32,7 +34,7 @@ theorem increment_immediate_entry
 /-- The maximal representable dynamic count takes the existing heap-resource
 failure branch before any store; it is not silently assumed to have room. -/
 theorem increment_max_failure
-    {heap addresses mem external context base bump limit slots lists location body address}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists location body address}
     (h : ReleaseInvariant cmax heap addresses mem external none [] context base bump limit slots lists)
     (hc : heap.cell? location = some (.live maxCount .dyn body))
     (ha : addresses location = some address) :

@@ -2,12 +2,14 @@ import IxCC.Rt.Rc.Gen.Proof.RecycleStep
 import IxCC.Rt.Rc.Proof.AdvanceFree
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.advance_chains
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location suffix predecessor}
     (hk : parent.kind = .pending location suffix predecessor) (remaining : Word) (cls : Nat) :
@@ -26,7 +28,7 @@ theorem ReleaseInvariant.advance_chains
     rcases hs with hs | hs <;> omega
 
 theorem ReleaseInvariant.advance_heads
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (remaining : Word)
     {cls : Nat} (hl : 1 ≤ cls) (hu : cls ≤ maxClass) :

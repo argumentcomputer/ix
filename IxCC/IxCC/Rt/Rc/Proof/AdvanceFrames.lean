@@ -3,10 +3,12 @@ import IxCC.Rt.Rc.Proof.PartitionRecycle
 import IxCC.Rt.Rc.Proof.ObjectFrame
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 theorem ReleaseInvariant.advance_slot_frame
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent slot : Slot} (hp : parent ∈ slots) (hs : slot ∈ slots) (hne : slot ≠ parent)
     (remaining : Word) :
@@ -24,7 +26,7 @@ theorem ReleaseInvariant.advance_slot_frame
 /-- A reusable byte-to-live-heap frame rule. The physical per-slot premise is
 discharged by actual write separation in each runtime transition. -/
 theorem ReleaseInvariant.frame_live_slots
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {after : X86.Memory}
     (hf : ∀ slot ∈ slots, ∀ location, slot.kind = .live location →
@@ -47,7 +49,7 @@ theorem ReleaseInvariant.frame_live_slots
   simpa only [had, hclass, cellBytes, smallClass, Nat.add_comm] using hf slot hm loc hkind
 
 theorem ReleaseInvariant.advance_live
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location suffix predecessor}
     (hk : parent.kind = .pending location suffix predecessor) (remaining : Word) :

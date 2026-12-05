@@ -4,12 +4,14 @@ import IxCC.Rt.Rc.Gen.Proof.AdvanceDetailed
 import IxCC.Rt.Rc.Gen.Proof.AdvanceDispatch
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
-theorem ReleasePoint.resume_move_frame {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.resume_move_frame {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid cmax addresses external context base bump limit) {top tail}
     (hn : p.current = none) (hf : p.frames = top :: tail)
     (hv : top.visited < top.original.ctor.nobj) :
@@ -36,7 +38,7 @@ theorem ReleasePoint.resume_move_frame {p : ReleasePoint} {addresses external co
       using hdispatch
   obtain ⟨word, hw, hstep, hcursor, hbalance⟩ := hi'.resume_step hv hlen env h8 h10 h9
   obtain ⟨parent, hm, ha, hc, hiNext⟩ := hi'.advance_complete_details hv hlen
-  let next : ReleasePoint := {p with
+  let next : ReleasePoint nc := {p with
     mem := resumeParent p.mem top.address remaining
     current := some top.original.fields[top.visited]
     frames := advanceFrame top :: tail
