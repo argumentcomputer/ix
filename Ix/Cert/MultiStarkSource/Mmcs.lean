@@ -118,6 +118,7 @@ local macro "d8%" : term => `(pure_array <| pureArgs_cons bt% <| pureArgs_cons b
 /-- A word of a local chaining value, through `UInt32::to_bytes`. -/
 local macro "tb%" : term => `(pure_toBytes (pure_index (pure_var (by first | rfl | simp)) (by rfl)))
 
+set_option maxRecDepth 4096 in
 /-- **`StarkHash::b3_to_digest(h)`** lays the chaining value `h` out as a digest. -/
 theorem b3_to_digest_spec {cv : CV} {r : SourceValue F} {h h' : Heap F}
     (ev : EvalFn W "StarkHash::b3_to_digest" [vecV cv] h r h') : r = digV cv ∧ h' = h := by
@@ -211,6 +212,7 @@ theorem hashPair_cv (a b : CertiFri.P3.Digest) :
   rw [CertiFri.P3.Blake3Domain.hashPair, Ix.Cert.MultiStark.compress_eq, pairBlock_words]
   rfl
 
+set_option maxRecDepth 4096 in
 /-- **`Mmcs::mmcs_compress(ap, bp)`**: on pointers to the digests of `a` and `b`, the result
 points to the digest of CertiFRI's `Blake3Domain.merkleCompress.hashPair a b`, stored in one new
 heap cell. -/
