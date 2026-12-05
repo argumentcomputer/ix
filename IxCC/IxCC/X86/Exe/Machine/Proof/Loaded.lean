@@ -119,7 +119,7 @@ theorem loaded_exists {args : List (List Nat)} (hsize : args.length < 2 ^ 22 ∧
     omega
   let m : Memory := ⟨bootBytes args ce.checked.bytes, fun _ => true, fun _ => true⟩
   let sp : Word := UInt64.ofNat bootBase
-  refine ⟨⟨⟨fun r => if r = .rsp then sp else 0, m⟩, UInt64.ofNat (fileBase + ce.checked.plan.placement.shellOffset), {}⟩,
+  refine ⟨⟨{ registers := fun r => if r = .rsp then sp else 0, memory := m }, UInt64.ofNat (fileBase + ce.checked.plan.placement.shellOffset), {}⟩,
     rfl, ?_, ?_⟩
   · intro i hi
     show bootBytes args ce.checked.bytes _ = _
