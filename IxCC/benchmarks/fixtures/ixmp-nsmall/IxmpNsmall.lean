@@ -10,7 +10,9 @@ interface, operand generator and checksum as in `ixmp-add`. Each operation is ti
 
 `entry op na nb shape reps`: 0 `add`, 1 `add` (general path), 2 `sub`, 3 `sub` (general path),
 4 `mul`, 5 `mul` (general path), 6 `add` (borrowed push form `addLimbsPush`), 7 `sub`
-(borrowed push form `subLimbsPush`). -/
+(borrowed push form `subLimbsPush`), 8 `div` (live: `divW` for a one-limb divisor), 9 `div` by a one-limb
+divisor through `divLimb` (the general path), 10 `mod` (live, `modW`), 11 `mod` through `modLimb`,
+12 `div` (live; timed at n by n limbs), 13 `div` through the long division `divLimbsN`. -/
 namespace IxmpNsmall
 
 /-- `2^63` and the all-ones limb, built without a `Nat` literal at or above `2^63`. -/
@@ -90,6 +92,18 @@ def mulGen (x y : IxMP.Natural) : IxMP.Natural :=
   else IxMP.Natural.ofLimbs (IxMP.Natural.mulLimbs y.limbs x.limbs)
 def addPush (x y : IxMP.Natural) : IxMP.Natural := IxMP.Natural.ofLimbs (IxMP.Natural.addLimbsPush x.limbs y.limbs)
 def subPush (x y : IxMP.Natural) : IxMP.Natural := IxMP.Natural.ofLimbs (IxMP.Natural.subLimbsPush x.limbs y.limbs)
+/-- The general path for a one-limb divisor (`divLimb`), as `div` took it before `divW`. -/
+def divLG (x y : IxMP.Natural) : IxMP.Natural :=
+  if h : y.limbs.size = 1 then IxMP.Natural.divLimb x y.limbs[0] else IxMP.Natural.div x y
+/-- The general path for a one-limb divisor (`modLimb`). -/
+def modLG (x y : IxMP.Natural) : IxMP.Natural :=
+  if h : y.limbs.size = 1 then IxMP.Natural.modLimb x y.limbs[0] else IxMP.Natural.mod x y
+/-- The general long division (`divLimbsN`) for a divisor of two or more limbs. -/
+def divNG (x y : IxMP.Natural) : IxMP.Natural :=
+  if h : 2 ≤ y.limbs.size then
+    if h2 : y.limbs.size ≤ x.limbs.size then IxMP.Natural.ofLimbs (IxMP.Natural.divLimbsN x.limbs y.limbs)
+    else IxMP.Natural.div x y
+  else IxMP.Natural.div x y
 
 def run (op : Nat) (x y : IxMP.Natural) : Array UInt64 :=
   if op == 0 then (IxMP.Natural.add x y).limbs
@@ -100,6 +114,12 @@ def run (op : Nat) (x y : IxMP.Natural) : Array UInt64 :=
   else if op == 5 then (mulGen x y).limbs
   else if op == 6 then (addPush x y).limbs
   else if op == 7 then (subPush x y).limbs
+  else if op == 8 then (IxMP.Natural.div x y).limbs
+  else if op == 9 then (divLG x y).limbs
+  else if op == 10 then (IxMP.Natural.mod x y).limbs
+  else if op == 11 then (modLG x y).limbs
+  else if op == 12 then (IxMP.Natural.div x y).limbs
+  else if op == 13 then (divNG x y).limbs
   else #[]
 
 def bench0 (x x2 y : IxMP.Natural) : Nat → Nat → Nat
@@ -150,6 +170,36 @@ def bench7 (x x2 y : IxMP.Natural) : Nat → Nat → Nat
     let r := if k % 2 == 0 then subPush x y else subPush x2 y
     bench7 x x2 y k (acc + low16 r.limbs)
 
+def bench8 (x x2 y : IxMP.Natural) : Nat → Nat → Nat
+  | 0, acc => acc
+  | k + 1, acc =>
+    let r := if k % 2 == 0 then IxMP.Natural.div x y else IxMP.Natural.div x2 y
+    bench8 x x2 y k (acc + low16 r.limbs)
+
+def bench9 (x x2 y : IxMP.Natural) : Nat → Nat → Nat
+  | 0, acc => acc
+  | k + 1, acc =>
+    let r := if k % 2 == 0 then divLG x y else divLG x2 y
+    bench9 x x2 y k (acc + low16 r.limbs)
+
+def bench10 (x x2 y : IxMP.Natural) : Nat → Nat → Nat
+  | 0, acc => acc
+  | k + 1, acc =>
+    let r := if k % 2 == 0 then IxMP.Natural.mod x y else IxMP.Natural.mod x2 y
+    bench10 x x2 y k (acc + low16 r.limbs)
+
+def bench11 (x x2 y : IxMP.Natural) : Nat → Nat → Nat
+  | 0, acc => acc
+  | k + 1, acc =>
+    let r := if k % 2 == 0 then modLG x y else modLG x2 y
+    bench11 x x2 y k (acc + low16 r.limbs)
+
+def bench13 (x x2 y : IxMP.Natural) : Nat → Nat → Nat
+  | 0, acc => acc
+  | k + 1, acc =>
+    let r := if k % 2 == 0 then divNG x y else divNG x2 y
+    bench13 x x2 y k (acc + low16 r.limbs)
+
 def benchLoop (op : Nat) (x x2 y : IxMP.Natural) (reps : Nat) : Nat :=
   if op == 0 then bench0 x x2 y reps 0
   else if op == 1 then bench1 x x2 y reps 0
@@ -158,7 +208,13 @@ def benchLoop (op : Nat) (x x2 y : IxMP.Natural) (reps : Nat) : Nat :=
   else if op == 4 then bench4 x x2 y reps 0
   else if op == 5 then bench5 x x2 y reps 0
   else if op == 6 then bench6 x x2 y reps 0
-  else bench7 x x2 y reps 0
+  else if op == 7 then bench7 x x2 y reps 0
+  else if op == 8 then bench8 x x2 y reps 0
+  else if op == 9 then bench9 x x2 y reps 0
+  else if op == 10 then bench10 x x2 y reps 0
+  else if op == 11 then bench11 x x2 y reps 0
+  else if op == 12 then bench8 x x2 y reps 0
+  else bench13 x x2 y reps 0
 
 end IxmpNsmall
 

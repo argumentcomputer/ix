@@ -89,6 +89,8 @@ def run (op a b : Nat) : Nat :=
   else if op ≤ 5 then a * b
   else if op == 6 then a + b
   else if op == 7 then a - b
+  else if op == 8 || op == 9 || op == 12 || op == 13 then a / b
+  else if op == 10 || op == 11 then a % b
   else 0
 
 def benchLoop (op a a2 b : Nat) : Nat → Nat → Nat

@@ -288,7 +288,8 @@ def ixmpNdivmod : FixtureSpec where
 /-- `ixmp-nsmall` (lane M): the live `Natural.add`, `sub`, `mul` (straight-line paths for results of
 one or two limbs: `add11`, `sub11`, `sub2x`, `mul11`) against their general paths, each operation in
 its own timing loop; ops 6 and 7 are the borrowed push forms of `add` and `sub` (`addLimbsPush`,
-`subLimbsPush`), for the choice of the live general form. Timing shapes: `add`, `mul` two random n-limb operands; `sub` an all-ones n-limb
+`subLimbsPush`), for the choice of the live general form; ops 8 to 13 the small divisions (live `div`,
+`mod` against their general paths: one-limb divisor at sizes 1, 2; `div` n by n). Timing shapes: `add`, `mul` two random n-limb operands; `sub` an all-ones n-limb
 `a` (so `a ≥ b`) minus a random n-limb `b` (kind 16). Time at sizes 1 and 2. -/
 def ixmpNsmall : FixtureSpec where
   name := "ixmp-nsmall"
@@ -303,7 +304,13 @@ def ixmpNsmall : FixtureSpec where
     { code := 4, name := "mul", timeShape := fun n => (n, n, 0), mpn := some 142 },
     { code := 5, name := "mulGen", timeShape := fun n => (n, n, 0), mpn := some 142 },
     { code := 6, name := "addPush", timeShape := fun n => (n, n, 0), mpn := some 140 },
-    { code := 7, name := "subPush", timeShape := fun n => (n, n, 16), mpn := some 141 }]
+    { code := 7, name := "subPush", timeShape := fun n => (n, n, 16), mpn := some 141 },
+    { code := 8, name := "div1", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 9, name := "div1Gen", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 10, name := "mod1", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 11, name := "mod1Gen", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 12, name := "divNN", timeShape := fun n => (n, n, 0), mpn := none },
+    { code := 13, name := "divNNGen", timeShape := fun n => (n, n, 0), mpn := none }]
 
 /-- `ixmp-int` (lane A): IxMP's integers `IxMP.Integer` (`IxmpInt.lean`, which imports `IxMP.Int.Pow`)
 against Lean's own `Int` (the twin) and GMP's `mpz`. `op = 16 * s + base`: `s = 0` takes the operand
