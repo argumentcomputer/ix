@@ -32,7 +32,8 @@ theorem prior {ds : NatList} {n i : Nat} {dp r : SourceValue F} {h h' : Heap F}
   obtain rfl := subNat (b := 1) (by omega) (by simpa [natV] using subOne)
   obtain rfl := subNat (by omega) subChild
   have hj : Canon (n - 1 - i) := by unfold Canon at hn ⊢; omega
-  change ObsFn W (Instance.mk "Lists::lookup" [.field]).symbol _ _ _ _ _ at lookup
+  rw [show MultiStarkSource.Aggregate.Obs.Names.«Lists::lookup<Field>» =
+    (Instance.mk "Lists::lookup" [.field]).symbol by decide +kernel] at lookup
   obtain ⟨rfl, hb, ⟨rfl, _⟩⟩ := StarkVerifier.listLookup_obs .field hj hds lookup
   rw [vkPrior, vkGet_eq_get hb]
   exact ⟨rfl, hd _ (List.getElem_mem _), rfl⟩
