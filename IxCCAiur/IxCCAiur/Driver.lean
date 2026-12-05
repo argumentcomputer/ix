@@ -6238,24 +6238,6 @@ def uncertifiedTypeErasureIntrinsics : List String :=
   , "ixvm.table.idx16_"
   , "ixvm.codec." ]
 
-/-- Retain only `.word` proposals inside the `BigNatWholeProof.bigAllowedPrim` `UInt8` fragment
-(`ofNat`, `toNat`, `land`, `lor`, `xor`) and drop `.array`/`.limb`/`.guess` proposals, preserving
-`.eqn`/`.csimp`/`.lazy`/`.inline`/`.case` proposals unchanged. Non-`w8` word ops
-(`UInt32`/`UInt64`, e.g. inside `Blake3.Pure.hash`) therefore compile from their pure Lean
-`Nat` kernel bodies so `(TypedRep.scanFeatures P).usesW32 = false` and `bigCoreProgram = true`,
-while `blake3.hash_words` binds `blake3PureWords` to the verified `Blake3` chip. -/
-def filterCertifiedProposals (pins : Src.Pins) (proposals : Array Src.Proposal) :
-    Array Src.Proposal :=
-  proposals.filter fun pr =>
-    match pr.kind with
-    | .word =>
-      match Src.Pinned.wordAt? pins pr.subject with
-      | some (.w8, .ofNat) | some (.w8, .toNat)
-      | some (.w8, .land) | some (.w8, .lor) | some (.w8, .xor) => true
-      | _ => false
-    | .array | .limb | .guess => false
-    | _ => true
-
 /-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
 /-- Grounded-fragment proposal filter (matching `IxCC.Ground.Check.noCsimpB`):
 retains only certified `UInt8` `.word` proposals and drops `.array`, `.limb`, `.guess`,
