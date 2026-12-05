@@ -1,6 +1,5 @@
 import IxMP.Int.Pow
 import IxMP.Int.Div
-import IxMP.Nat.Div
 
 /-! # IxMP fixture `ixmp-int`: the subject program (lane A)
 
@@ -9,7 +8,7 @@ IxMP's integers `IxMP.Integer` (sign and magnitude over `IxMP.Natural`): `add`, 
 `IxMP.Int.Proof.Ops` against Lean's `Int` and fenced in `IxCCTests.Fences.IxMPInt`. Harness interface,
 operand generator and checksum as in `ixmp-add`.
 
-`entry op na nb shape reps`; `op = 32 * s + base`. The magnitudes are `ixmp-add`'s operands `a`, `b`;
+`entry op na nb shape reps`; `op = 64 * s + base`. The magnitudes are `ixmp-add`'s operands `a`, `b`;
 their signs are given by `s`: `0` derives them from the shape (`a` negative when `ka + na` is odd, `b`
 when `kb + nb` is even, so the test matrix meets every sign pair), `1` to `4` fix them (`++`, `+-`, `-+`,
 `--`; for timing). Bases: 0 `add`, 1 `sub`, 2 `mul`, 3 `neg a`, 4 `natAbs a`, 5 `cmp` (0, 1, 2 for
@@ -17,61 +16,8 @@ lt, eq, gt), 6 `beq`, 7 `blt`, 8 `ble` (0, 1), 9 `ofNat v`, 10 `negSucc v` (`v` 
 shifted right by two: a small natural), 11 `toNatural a`, 12 `nonneg a`, 13 `Natural.add` and 14
 `Natural.mulFast` of the magnitudes (timing baselines), 15, 16, 17 `addGen`, `subGen`, `mulGen` (the
 general paths without the one-limb fast path), 18 `pow a k` (`k` the small natural of `b`, mod 5), 19–24
-`ediv`, `emod`, `tdiv`, `tmod`, `fdiv`, `fmod` of `a`, `b`, 25, 26 `bdiv`, `bmod` of `a` by `|b|`.
-An integer result prints the hash of its magnitude's limbs with the sign in the low bit.
-
-**The divisions (ops 19–26) at `jcb/ixmp` `5764864ffb`** (lane S, 2026-12-05). On that head the integer
-divisions exist only in their generic form (`IxMP.Integer.edivWith div mod`, …, proved for every `div`, `mod`
-with `NatDivModOk`, fenced in `IxMPInt`); the concrete first-order `IxMP.Integer.ediv`, … are lane A's
-`a38ab02430`, not yet integrated. So `IxmpIntDiv` below holds lane A's first concrete form (`41064aaabe`,
-`IxMP/Int/Div.lean`) verbatim, under this namespace: each division is the generic form applied to lane M's
-`Natural.div`, `Natural.mod`, covered by `toInt_…With` and `Natural.div_mod_ok`. That form is also the shape of
-lane A's closure finding (rule R11 in `notes/slice.md`): at `5a31d9ff9d` it stopped with `natOverflow` on about
-91% of the cases of every op. One of the eight causes that: `bdiv`, whose generic form is not inlined and so
-reaches the compiled program as closures (the probe `ixmp-rule-closure-int` is this program with `bdiv` in that
-form). Here `bdiv` is written first-order, as lane A's `a38ab02430` does, and `bdiv_eq` checks that it is the
-generic form applied, by `rfl`. When `a38ab02430` lands, ops 19–26 call `IxMP.Integer.ediv`, … again. -/
-namespace IxmpIntDiv
-
-/-- **Euclidean division** `x / y` (Lean's `Int.ediv`). -/
-def ediv (x y : IxMP.Integer) : IxMP.Integer :=
-  IxMP.Integer.edivWith IxMP.Natural.div IxMP.Natural.mod x y
-
-/-- **Euclidean remainder** `x % y` (Lean's `Int.emod`). -/
-def emod (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.emodWith IxMP.Natural.mod x y
-
-/-- **Truncating division** (Lean's `Int.tdiv`). -/
-def tdiv (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.tdivWith IxMP.Natural.div x y
-
-/-- **Truncating remainder** (Lean's `Int.tmod`). -/
-def tmod (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.tmodWith IxMP.Natural.mod x y
-
-/-- **Floor division** (Lean's `Int.fdiv`). -/
-def fdiv (x y : IxMP.Integer) : IxMP.Integer :=
-  IxMP.Integer.fdivWith IxMP.Natural.div IxMP.Natural.mod x y
-
-/-- **Floor remainder** (Lean's `Int.fmod`). -/
-def fmod (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.fmodWith IxMP.Natural.mod x y
-
-/-- **Balanced division** (Lean's `Int.bdiv`, the modulus a natural), first-order (rule R11): the body of
-`bdivWith` with `ediv`, `emod` above written in. -/
-def bdiv (x : IxMP.Integer) (m : IxMP.Natural) : IxMP.Integer :=
-  if m.limbs.size = 0 then IxMP.Integer.ofNatural m
-  else
-    let q := ediv x (IxMP.Integer.ofNatural m)
-    let r := emod x (IxMP.Integer.ofNatural m)
-    if IxMP.Natural.blt (IxMP.Natural.add r.mag r.mag) m then q
-    else IxMP.Integer.add q (IxMP.Integer.ofNat 1)
-
-theorem bdiv_eq (x : IxMP.Integer) (m : IxMP.Natural) :
-    bdiv x m = IxMP.Integer.bdivWith IxMP.Natural.div IxMP.Natural.mod x m := rfl
-
-/-- **Balanced remainder** (Lean's `Int.bmod`). -/
-def bmod (x : IxMP.Integer) (m : IxMP.Natural) : IxMP.Integer :=
-  IxMP.Integer.bmodWith IxMP.Natural.mod x m
-
-end IxmpIntDiv
-
+`ediv`, `emod`, `tdiv`, `tmod`, `fdiv`, `fmod` of `a`, `b`, 25, 26 `bdiv`, `bmod` of `a` by `|b|` (27–35: the rest of the table, in `ixmp-intx`).
+An integer result prints the hash of its magnitude's limbs with the sign in the low bit. -/
 namespace IxmpInt
 
 /-- `2^63` and the all-ones limb, built without a `Nat` literal at or above `2^63`. -/
@@ -170,6 +116,17 @@ def small (x : IxMP.Integer) : Nat :=
   let a := x.mag.limbs
   if h : 0 < a.size then (a[0] >>> 2).toNat else 0
 
+def charHashLoop : List Char → UInt64 → UInt64
+  | [], h => h
+  | c :: cs, h => charHashLoop cs ((h ^^^ c.val.toUInt64) * 1099511628211)
+
+/-- A 63-bit hash of a list of characters, its length included (as `ixmp-ndiv`'s). -/
+def charHash (cs : List Char) : Nat :=
+  (charHashLoop cs (1469598103934665603 ^^^ cs.length.toUInt64) >>> 1).toNat
+
+/-- The number of characters plus the code of the last one (the timing observation). -/
+def charLow (cs : List Char) : Nat := cs.length + (cs.getLastD '0').toNat
+
 /-- The observation of an integer result (`obs`: the hash, else the timing observation). -/
 def obsI (obs : Bool) (r : IxMP.Integer) : Nat :=
   if obs then checksumInt r.mag.limbs r.isNeg else low16Int r.mag.limbs r.isNeg
@@ -198,14 +155,14 @@ def run (obs : Bool) (base : Nat) (x y : IxMP.Integer) : Nat :=
   else if base == 16 then obsI obs (IxMP.Integer.subGen x y)
   else if base == 17 then obsI obs (IxMP.Integer.mulGen x y)
   else if base == 18 then obsI obs (IxMP.Integer.pow x (small y % 5))
-  else if base == 19 then obsI obs (IxmpIntDiv.ediv x y)
-  else if base == 20 then obsI obs (IxmpIntDiv.emod x y)
-  else if base == 21 then obsI obs (IxmpIntDiv.tdiv x y)
-  else if base == 22 then obsI obs (IxmpIntDiv.tmod x y)
-  else if base == 23 then obsI obs (IxmpIntDiv.fdiv x y)
-  else if base == 24 then obsI obs (IxmpIntDiv.fmod x y)
-  else if base == 25 then obsI obs (IxmpIntDiv.bdiv x y.mag)
-  else if base == 26 then obsI obs (IxmpIntDiv.bmod x y.mag)
+  else if base == 19 then obsI obs (IxMP.Integer.ediv x y)
+  else if base == 20 then obsI obs (IxMP.Integer.emod x y)
+  else if base == 21 then obsI obs (IxMP.Integer.tdiv x y)
+  else if base == 22 then obsI obs (IxMP.Integer.tmod x y)
+  else if base == 23 then obsI obs (IxMP.Integer.fdiv x y)
+  else if base == 24 then obsI obs (IxMP.Integer.fmod x y)
+  else if base == 25 then obsI obs (IxMP.Integer.bdiv x y.mag)
+  else if base == 26 then obsI obs (IxMP.Integer.bmod x y.mag)
   else obsN obs (IxMP.Natural.mulFast x.mag y.mag)
 
 def benchLoop (base : Nat) (x x2 y : IxMP.Integer) : Nat → Nat → Nat
@@ -224,8 +181,8 @@ end IxmpInt
 def entry (op na nb shape reps : Nat) : Nat :=
   let seed := shape / 64
   let kind := shape % 64
-  let s := op / 32
-  let base := op % 32
+  let s := op / 64
+  let base := op % 64
   let sa := IxmpInt.signA s (kind / 8) na
   let sb := IxmpInt.signB s (kind % 8) nb
   let x := IxmpInt.int (IxmpInt.mk (kind / 8) na (IxmpInt.stateOf seed 0)) sa

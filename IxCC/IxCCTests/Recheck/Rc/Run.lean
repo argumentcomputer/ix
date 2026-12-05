@@ -4,6 +4,7 @@ import IxCCTests.Recheck.Rc.ReplayIO
 import IxCCTests.Recheck.Rc.FreshIO
 import IxCCTests.Recheck.Rc.OwnedIO
 import IxCCTests.Recheck.Rc.ParamsIO
+import IxCCTests.Recheck.Rc.NatCellsIO
 
 namespace IxCCTests.Recheck.Rc
 open IxCC Lean System
@@ -164,11 +165,14 @@ def run (args : List String) : IO Unit := do
       FreshIO.run logs
       OwnedIO.run (logs / "owned")
       ParamsIO.run
+    NatCellsIO.run
   | ["fresh", logs] =>
     verifyContractsAndPolicy
     FreshIO.run logs
     OwnedIO.run (logs / "owned")
     ParamsIO.run
+    NatCellsIO.run
+  | ["nat-cells"] => NatCellsIO.run
   | [mode, phase, bundle, logs] =>
     IO.FS.createDirAll bundle
     IO.FS.createDirAll logs
@@ -206,7 +210,8 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
   else (false, true)
 
 -- Compile-time exhaustive `#guard` over all 126 `ArrayNative.arrayProcs` offsets (`+0..125`): lane D's
--- static drop (`+117`, neither list) and count-free push (`+118..125`, allocation only) included.
+-- static drop (`+117`) is in neither list; the packed `replicate`/`extract` wrappers, `Ops.extract` and the
+-- count-free push (`+118..125`, D3) allocate only.
 #guard
   let lay : Cfg.Rc.Native.Layout := { sourceCount := 4, ctors := [] }
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay

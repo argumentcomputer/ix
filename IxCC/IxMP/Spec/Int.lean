@@ -38,6 +38,7 @@ inductive IntOp where
   | add | sub | mul | pow
   | beq | ble | blt | nonneg
   | ediv | emod | divExact | tdiv | tmod | fdiv | fmod | bdiv | bmod
+  | not | shiftLeft | shiftRight | gcd | lcm | sign | toNatOpt | repr
   deriving DecidableEq, Repr, Inhabited
 
 /-- An argument: an integer, or a natural (`ofNat`, `negSucc`, `pow`'s exponent, `bdiv`'s and
@@ -52,6 +53,8 @@ inductive IntResult where
   | int (i : Int)
   | nat (n : Nat)
   | bool (b : Bool)
+  | natOpt (o : Option Nat)
+  | string (s : String)
   deriving DecidableEq, Repr, Inhabited
 
 namespace IntOp
@@ -59,7 +62,8 @@ namespace IntOp
 /-- Every operation of the table. -/
 def all : List IntOp :=
   [.natCast, .negSucc, .neg, .natAbs, .toNat, .add, .sub, .mul, .pow, .beq, .ble, .blt, .nonneg,
-   .ediv, .emod, .divExact, .tdiv, .tmod, .fdiv, .fmod, .bdiv, .bmod]
+   .ediv, .emod, .divExact, .tdiv, .tmod, .fdiv, .fmod, .bdiv, .bmod,
+   .not, .shiftLeft, .shiftRight, .gcd, .lcm, .sign, .toNatOpt, .repr]
 
 /-- **The meaning of an operation: Lean's own function** on its arguments; `none` when the
 arguments do not fit the operation's signature, and only there. `divExact`'s meaning is `a / b`
@@ -87,6 +91,14 @@ def sem : IntOp → List IntArg → Option IntResult
   | .fmod, [.int a, .int b] => some (.int (a.fmod b))
   | .bdiv, [.int a, .nat m] => some (.int (a.bdiv m))
   | .bmod, [.int a, .nat m] => some (.int (a.bmod m))
+  | .not, [.int a] => some (.int (~~~a))
+  | .shiftLeft, [.int a, .nat s] => some (.int (a <<< s))
+  | .shiftRight, [.int a, .nat s] => some (.int (a >>> s))
+  | .gcd, [.int a, .int b] => some (.nat (Int.gcd a b))
+  | .lcm, [.int a, .int b] => some (.nat (Int.lcm a b))
+  | .sign, [.int a] => some (.int a.sign)
+  | .toNatOpt, [.int a] => some (.natOpt a.toNat?)
+  | .repr, [.int a] => some (.string a.repr)
   | _, _ => none
 
 theorem mem_all (op : IntOp) : op ∈ all := by
@@ -182,6 +194,38 @@ theorem bmod_lt (a : Int) {m : Nat} (h : 0 < m) : a.bmod m < ((m : Int) + 1) / 2
 
 /-- `divExact` is Euclidean division. -/
 theorem divExact_eq (a b : Int) (h : b ∣ a) : a.divExact b h = a / b := Int.divExact_eq_ediv h
+
+/-! ## The two's complement operations, `gcd`/`lcm`, `sign`, `toNat?`, `repr` (Lean's definitions) -/
+
+/-- `~~~a = -a - 1`: `Int.not` swaps the two constructors. -/
+theorem not_ofNat (n : Nat) : ~~~(Int.ofNat n) = Int.negSucc n := rfl
+theorem not_negSucc (n : Nat) : ~~~(Int.negSucc n) = Int.ofNat n := rfl
+
+/-- Right shift rounds toward minus infinity: `negSucc n >>> s = negSucc (n >>> s)`. -/
+theorem shiftRight_ofNat (n s : Nat) : Int.ofNat n >>> s = Int.ofNat (n >>> s) := rfl
+theorem shiftRight_negSucc (n s : Nat) : Int.negSucc n >>> s = Int.negSucc (n >>> s) := rfl
+
+/-- Left shift multiplies the magnitude: `negSucc n <<< s = negSucc ((n + 1) <<< s - 1)`. -/
+theorem shiftLeft_ofNat (n s : Nat) : Int.ofNat n <<< s = Int.ofNat (n <<< s) := rfl
+theorem shiftLeft_negSucc (n s : Nat) :
+    Int.negSucc n <<< s = Int.negSucc (((n + 1) <<< s) - 1) := rfl
+
+/-- `gcd` and `lcm` are the naturals' on the absolute values (`gcd 0 0 = 0`, `lcm a 0 = 0`). -/
+theorem gcd_def (a b : Int) : Int.gcd a b = Nat.gcd a.natAbs b.natAbs := rfl
+theorem lcm_def (a b : Int) : Int.lcm a b = Nat.lcm a.natAbs b.natAbs := rfl
+
+/-- `sign` is `1`, `0` or `-1`. -/
+theorem sign_zero : (0 : Int).sign = 0 := rfl
+theorem sign_negSucc (n : Nat) : (Int.negSucc n).sign = -1 := rfl
+theorem sign_succ (n : Nat) : (Int.ofNat (n + 1)).sign = 1 := rfl
+
+/-- `toNat?` is `none` exactly on negative integers. -/
+theorem toNat?_negSucc (n : Nat) : (Int.negSucc n).toNat? = none := rfl
+theorem toNat?_ofNat (n : Nat) : (Int.ofNat n).toNat? = some n := rfl
+
+/-- `repr` prefixes a minus sign to the magnitude's decimal digits. -/
+theorem repr_ofNat (n : Nat) : (Int.ofNat n).repr = Nat.repr n := rfl
+theorem repr_negSucc (n : Nat) : (Int.negSucc n).repr = "-" ++ Nat.repr (n + 1) := rfl
 
 end IntOp
 

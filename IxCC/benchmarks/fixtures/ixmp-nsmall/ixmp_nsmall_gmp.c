@@ -65,6 +65,11 @@ static uint64_t mpz_checksum(const mpz_t r) {
 static void op_mpz(int op, mpz_t r, const mpz_t x, const mpz_t y) {
   if (op <= 1 || op == 6) mpz_add(r, x, y);
   else if (op <= 3 || op == 7) { mpz_sub(r, x, y); if (mpz_sgn(r) < 0) mpz_set_ui(r, 0); }
+  else if (op == 8 || op == 9 || op == 12 || op == 13) { if (mpz_sgn(y)) mpz_tdiv_q(r, x, y); else mpz_set_ui(r, 0); }
+  else if (op == 10 || op == 11 || op == 14 || op == 15) { if (mpz_sgn(y)) mpz_tdiv_r(r, x, y); else mpz_set(r, x); }
+  else if (op == 18 || op == 19) mpz_set_ui(r, mpz_sgn(x) ? (unsigned long)(mpz_sizeinbase(x, 2) - 1) : 0);
+  else if (op == 20 || op == 21) mpz_set_ui(r, mpz_sgn(x) ? (unsigned long)(mpz_getlimbn(x, 0) >> 1) : 0);
+  else if (op == 16 || op == 17) { if (mpz_sgn(y)) { mpz_t q; mpz_init(q); mpz_tdiv_qr(q, r, x, y); mpz_add(r, r, q); mpz_clear(q); } else mpz_set(r, x); }
   else mpz_mul(r, x, y);
 }
 
@@ -91,7 +96,7 @@ int main(int argc, char **argv) {
     printf("%llu\n", (unsigned long long)acc);
     return 0;
   }
-  if (op < 0 || op > 7) { fprintf(stderr, "bad op %d\n", op); return 2; }
+  if (op < 0 || op > 21) { fprintf(stderr, "bad op %d\n", op); return 2; }
   mpz_t x, x2, y, r;
   mpz_inits(x, x2, y, r, NULL);
   to_mpz(x, a, na); to_mpz(x2, a2, na); to_mpz(y, b, nb);

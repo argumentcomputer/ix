@@ -12,6 +12,7 @@ import IxCCTests.Fences.Own
 import IxCCTests.Fences.OwnPlain
 import IxCCTests.Fences.OwnOwned
 import IxCCTests.Fences.OwnOwnedSwitch
+import IxCCTests.Fences.NatCells
 import IxCCTests.Fences.OwnParams
 import IxCCTests.Fences.RcPolicy
 import IxCCTests.Fences.OwnRc
