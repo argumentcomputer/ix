@@ -1,4 +1,5 @@
 import IxMP.Word
+import IxCK.Source.AssertsAttr
 
 /-!
 # Schoolbook rows (`IxMP.Mpn.Row`)
@@ -26,9 +27,12 @@ pass. Loads: destination first, operand last (finding 8). Carries: as in
 
 set_option autoImplicit false
 
+open scoped Ix.Modes
+
 namespace IxMP.Mpn
 
 /-- The loop of `mulRow` from limb `i`, with carry limb `c`. -/
+@[no_alloc, bounded_stack]
 def mulRowLoop (dst a : Array UInt64) (m : UInt64) (i : Nat) (c : UInt64) : Array UInt64 :=
   if hi : i < a.size then
     if hk : i < dst.size then
@@ -47,6 +51,7 @@ termination_by a.size - i
 def mulRow (dst a : Array UInt64) (m : UInt64) : Array UInt64 := mulRowLoop dst a m 0 0
 
 /-- The loop of `addMulRow` from limb `i`, with carry limb `c`. -/
+@[no_alloc, bounded_stack]
 def addMulRowLoop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64) (i : Nat)
     (c : UInt64) : Array UInt64 :=
   if hi : i < a.size then
