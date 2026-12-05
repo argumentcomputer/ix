@@ -1932,12 +1932,12 @@ private theorem friProofWf_of_pcsFriTail {lb lf mla nq qpb pin maxW maxOpen : Na
           rw [hIoEq] at hbo
           simp only [openingsL, List.mem_cons] at hbo
           rcases hbo with rfl | rfl | rfl | hbo3
-          · exact mkBoWf boS1 hboWf hM1.1
-              (le_trans hM1.2 (Nat.mul_le_mul_right _ (by omega))) hQ1
-          · exact mkBoWf boS2 hboWf hM2.1
-              (le_trans hM2.2 (Nat.mul_le_mul_right _ (by omega))) hQ2
-          · exact mkBoWf boQ hboWf hM3.1
-              (le_trans hM3.2 (Nat.mul_le_mul_right _ (by omega))) hQ3
+          · exact mkBoWf bo hboWf hM1.1
+              (le_trans hM1.2 (Nat.mul_le_mul_right _ (Nat.le_of_lt hLgLt))) hQ1
+          · exact mkBoWf bo hboWf hM2.1
+              (le_trans hM2.2 (Nat.mul_le_mul_right _ (Nat.le_of_lt hLgLt))) hQ2
+          · exact mkBoWf bo hboWf hM3.1
+              (le_trans hM3.2 (Nat.mul_le_mul_right _ (Nat.le_of_lt hLgLt))) hQ3
           · rcases hPoCases with hPop | ⟨rd, hPop⟩
             · rw [hPCheck_none hPop] at hbo3; simp [openingsL] at hbo3
             · obtain ⟨boP, hio3, hlen3, hlenP⟩ := hPCheck_some rd hPop
