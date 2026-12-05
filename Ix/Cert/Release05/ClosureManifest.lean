@@ -6,9 +6,12 @@ import Ix.Cert.Release05.SecurityAudit
 
 Pins the kernel-level definitional closure of every positive classical ROM (`127.71b` ideal
 sponge / keyed byte-level), unconditional full-cap concrete-bridge standard-QRO (`~61.7b`,
-discharged directly from `Pinned.keyOk`), tightened `≤ 2^23` concrete-bridge standard-QRO
-(`64.0b`, `BatchLogDegLE 23` + `hpreH`), concrete Ix shape-ceiling discharge, and honest
-constructive negative control in `Ix.Cert.Release05.SecurityAudit`.
+discharged directly from `Pinned.keyOk`), pre-adversary honest classical keygen binding
+`BatchStatementHoldsBase` (fixed-trace `T` + integer `IntBalancedBy` + base-field `TuplesBase`),
+1-shard transparent & hiding outer compact QROM (`OuterCompact.outerKeyCheck` / `outerZkKeyCheck`),
+tightened `≤ 2^23` concrete-bridge standard-QRO (`64.0b`, `BatchLogDegLE 23` + `hpreH`), concrete
+Ix shape-ceiling discharge, and honest constructive negative control in
+`Ix.Cert.Release05.SecurityAudit`.
 
 Also verifies via `#guard_module_axioms` that every safe declaration in
 `Ix.Cert.Release05.SecurityAudit` depends solely on `[propext, Classical.choice, Quot.sound]`.
@@ -76,7 +79,28 @@ def roots : Array Lean.Name := #[
   ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorPinned_v6_concrete_uncond_checked,
   ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_concrete_uncond_checked,
   ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Fast_concrete_uncond_checked,
-  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Compact_concrete_uncond_checked
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1Compact_concrete_uncond_checked,
+  ``Ix.Cert.Release05.innerV6_keyOk_fixedKeygenBase_stdQroFull,
+  ``Ix.Cert.Release05.innerV6_keyOk_fixedKeygenBase_stdQro61_5,
+  ``Ix.Cert.Release05.innerV6_keyOk_fixedKeygenBase_stdQro61_5_sub_one,
+  ``Ix.Cert.Release05.ixVm2p23_4096sh_fixedKeygenBase_stdQro64_uncond,
+  ``Ix.Cert.Release05.outerCompact_imported_stdQroFull,
+  ``Ix.Cert.Release05.outerCompact_noFixed_stdQroFull,
+  ``Ix.Cert.Release05.outerCompact_outerKeyCheck_stdQro61_5,
+  ``Ix.Cert.Release05.outerCompactZk_imported_stdQroFull,
+  ``Ix.Cert.Release05.outerCompactZk_outerZkKeyCheck_stdQro61_5,
+  ``CertiFri.Qrom.stdQro_verifyBatchPinned_fixedKeygenBase_concrete_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyBatchTensorPinned_v6_fixedKeygenBase_keyChecksPinnedImported,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifyBatchTensorMultiArityPinned_ep1_fixedKeygen_uncond_checked,
+  ``CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_imported_checked,
+  ``CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactSingle_noFixed_checked,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBBalanced_fixedKeygen_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_compact400KBFast_fixedKeygen_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMulti_ultraCompact400KBZk_fixedKeygen_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro61_5_verifyCompactZk_imported_checked,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBBalanced_fixedKeygen_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_compact400KBFast_fixedKeygen_uncond,
+  ``CertiFri.P3.GoldilocksExt3.stdQro64_verifySingleMultiZk_ultraCompact400KBZk_fixedKeygen_uncond
 ]
 
 /-- The committed text of the manifest, relative to the repository root. -/
@@ -84,7 +108,7 @@ def manifestPath : System.FilePath := "Tests/Fixtures/release-05-closure-manifes
 
 /-- The SHA-256 digest of the manifest's text (populated on first build with
 `IX_RELEASE05_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/release-05-closure-manifest.txt`). -/
-def pinnedDigest : String := "a297743dd4352cb199839edf446dbf5882670c46f212edeb911eeef8c1ade92d"
+def pinnedDigest : String := "a62e8565dc08b3464f3ddd8610eb894467bd8a8264239b38844253fdff5b2a64"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>
