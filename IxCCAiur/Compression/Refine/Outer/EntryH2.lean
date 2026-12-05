@@ -64,13 +64,6 @@ open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact
 open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
 open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
-open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness GoldilocksExt3
-open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
-  ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed
-  VerifyBytesPinnedNoFixed VerifyBytesUnpinnedBase VerifyBytesCompactSingle TightBound
-open VerifyBytesZkSingleSound VerifyBytesZkSingleImported VerifyBytesZkSingleKeyed
-  VerifyBytesZkKeyed CompactZkTransfer
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 
@@ -135,14 +128,14 @@ private theorem digest8OfWords_of_digestWV_eq {a : Digest8} {w : Digest32Words}
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
   funext i
   fin_cases i
-  · simpa [digest8OfWords, digest32WordsToList] using h0.symm
-  · simpa [digest8OfWords, digest32WordsToList] using h1.symm
-  · simpa [digest8OfWords, digest32WordsToList] using h2.symm
-  · simpa [digest8OfWords, digest32WordsToList] using h3.symm
-  · simpa [digest8OfWords, digest32WordsToList] using h4.symm
-  · simpa [digest8OfWords, digest32WordsToList] using h5.symm
-  · simpa [digest8OfWords, digest32WordsToList] using h6.symm
-  · simpa [digest8OfWords, digest32WordsToList] using h7.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h0.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h1.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h2.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h3.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h4.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h5.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h6.symm
+  · simpa [digest8OfWords, CompressWrapSpec.digest32WordsToList] using h7.symm
 
 private theorem repBytes_nil_of_load_nil {h : Heap F} {bs : ByteList} {v : SourceValue F}
     (hb : RepBytes h bs v)
@@ -163,23 +156,27 @@ private theorem byteArray_of_list_toList (l : List UInt8) :
 
 /-! ## Entry inversion for `MultiStark::verify_multi_stark_proof` -/
 
+private theorem str_ne_of_head_byte {a b : String}
+    (h : a.toByteArray.data.toList.head? ≠ b.toByteArray.data.toList.head?) : a ≠ b :=
+  fun e => h (congrArg (fun s => s.toByteArray.data.toList.head?) e)
+
 private theorem isRec_read_byte_stream : IsRecCallee "StarkIO::read_byte_stream" :=
-  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+  isRecCallee_plain (str_ne_of_head_byte (by decide +kernel)) (by decide +kernel)
 
 private theorem isRec_blake3_hash : IsRecCallee "Blake3::hash" :=
-  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+  isRecCallee_plain (str_ne_of_head_byte (by decide +kernel)) (by decide +kernel)
 
 private theorem isRec_blake3_pack : IsRecCallee "Blake3::pack_digest" :=
-  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+  isRecCallee_plain (str_ne_of_head_byte (by decide +kernel)) (by decide +kernel)
 
 private theorem isRec_read_system : IsRecCallee "SystemDeserialize::read_system" :=
-  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+  isRecCallee_plain (str_ne_of_head_byte (by decide +kernel)) (by decide +kernel)
 
 private theorem isRec_read_claims : IsRecCallee "StarkVerifier::read_claims" :=
-  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+  isRecCallee_plain (str_ne_of_head_byte (by decide +kernel)) (by decide +kernel)
 
 private theorem isRec_verify_batch_at : IsRecCallee "StarkVerifier::verify_batch_at" :=
-  isRecCallee_plain (by decide +kernel) (by decide +kernel)
+  isRecCallee_plain (str_ne_of_head_byte (by decide +kernel)) (by decide +kernel)
 
 set_option maxHeartbeats 2000000 in
 /-- **Inversion of `MultiStark::verify_multi_stark_proof`**: unpacks the straight-line entry body
@@ -611,6 +608,16 @@ theorem outerSource_recursionEntry_knownClaims {key : Key} {sys : System Goldilo
 
 /-! ## Closed end-to-end outer soundness theorems (zero `hMirror` hypothesis!) -/
 
+section OuterSound
+
+open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
+open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness GoldilocksExt3
+open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
+  ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed
+  VerifyBytesPinnedNoFixed VerifyBytesUnpinnedBase VerifyBytesCompactSingle TightBound
+open VerifyBytesZkSingleSound VerifyBytesZkSingleImported VerifyBytesZkSingleKeyed
+  VerifyBytesZkKeyed CompactZkTransfer
+
 /-- The mirror statement of an outer preamble: every two digests `a, b` whose claim the preamble
 carries satisfy `RecursionEntryMirrorLenient a b`. -/
 def OuterMirrorLenientHolds (pre : BatchPreamble Goldilocks Digest) : Prop :=
@@ -774,6 +781,8 @@ theorem outerVerify_zk_source_sound_bits_123_closed {profile : String} {Pf : Pro
     le_trans (prob_mono (fun out l hE => ?_) _ _) (hbound A adv Q hQ output)⟩
   exact ⟨hE.1, fun hs => hE.2 (outerMirrorLenientHolds_of_source hret hs)⟩
 
+end OuterSound
+
 /-! ## Strict fuel-64 specialization (`Refine.Outer.RecursionEntryMirror` / `RecursionEntryH2`) -/
 
 /-- **Strict fuel-64 mirror refinement (`RecursionEntryMirror`) with known claims `cb₀`**:
@@ -823,6 +832,10 @@ theorem recursionEntryH2_of_strict64
 
 /-! ## Axiom guards -/
 
+/-- info: 'Refine.Outer.verify_multi_stark_proof_obs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms verify_multi_stark_proof_obs
+
 /-- info: 'Refine.Outer.verify_multi_stark_proof_refinesF' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_multi_stark_proof_refinesF
@@ -830,6 +843,10 @@ theorem recursionEntryH2_of_strict64
 /-- info: 'Refine.Outer.recursionMirrorH2_lenient' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms recursionMirrorH2_lenient
+
+/-- info: 'Refine.Outer.recursionMirrorH2_of_retainedOkB' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms recursionMirrorH2_of_retainedOkB
 
 /-- info: 'Refine.Outer.outerSource_recursionEntry_knownClaims' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -843,6 +860,10 @@ theorem recursionEntryH2_of_strict64
 #guard_msgs (whitespace := lax) in
 #print axioms outerVerify_zk_source_sound_closed
 
+/-- info: 'Refine.Outer.outerVerify_zk_source_sound_bits_123_7_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_source_sound_bits_123_7_closed
+
 /-- info: 'Refine.Outer.outerVerify_zk_source_sound_bits_123_closed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerVerify_zk_source_sound_bits_123_closed
@@ -850,5 +871,9 @@ theorem recursionEntryH2_of_strict64
 /-- info: 'Refine.Outer.verify_multi_stark_proof_strict64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_multi_stark_proof_strict64
+
+/-- info: 'Refine.Outer.recursionEntryH2_of_strict64' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms recursionEntryH2_of_strict64
 
 end Refine.Outer

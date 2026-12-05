@@ -32,7 +32,8 @@ private theorem pack_word_bytes {b0 b1 b2 b3 : UInt8} {r : SourceValue F} {h h' 
     r = natV (b0.toNat + 256 * b1.toNat + 65536 * b2.toNat + 16777216 * b3.toNat) ∧
     h' = h := by
   obtain ⟨cs, ob⟩ :=
-    (EvalFn.transfer Refine.Aggregation.packDigest_agree ev (by decide +kernel)).observe
+    (MultiStarkSource.Transfer.EvalFn.transfer Refine.Aggregation.packDigest_agree ev
+      (by decide +kernel)).observe
   obtain ⟨cs4, v7, m9, cs17, ev19, ev6, _⟩ := IxVM.Refinement.Obs.«Blake3::pack_word».obs ob
   obtain ⟨rfl, rfl, _⟩ := IxVM.Refinement.Obs.«UInt32::compact_field».obs ev6
   obtain ⟨hr, rfl⟩ :=
@@ -74,7 +75,7 @@ private theorem aggr_pack_address_spec {a : Aiur.Library.Bytes.Address} {addr r 
   simp at l0; subst l0
   obtain ⟨idx, raw, hptr, hget, hraw⟩ := ha
   subst hptr
-  have hldEq : loadValue h (.ptr Refine.Aggregation.addrTy idx) = .ok raw := by
+  have hldEq : loadValue m1 (.ptr Refine.Aggregation.addrTy idx) = .ok raw := by
     simp [loadValue, hget, pure, Except.pure]
   rw [hldEq] at hld
   cases hld
@@ -166,7 +167,7 @@ theorem entryLeaves_closed : EntryLeaves where
     subst hm
     let a := Refine.Aggregation.addrOf x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15
       x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31
-    have ha : Aiur.Library.Bytes.RepAddressRef Refine.Aggregation.addrTy _ a _ := by
+    have ha : Aiur.Library.Bytes.RepAddressRef (F := F) Refine.Aggregation.addrTy _ a _ := by
       refine ⟨_, _, ?_, List.getElem?_concat_length, ?_⟩
       · simp [Refine.Aggregation.addrTy, Value.type, byteV]
       · simp [Aiur.Library.Bytes.RepAddress, a, Refine.Aggregation.addrOf, byteV]
