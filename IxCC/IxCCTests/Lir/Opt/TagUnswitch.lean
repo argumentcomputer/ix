@@ -1,4 +1,4 @@
-import IxCC.Lir.Opt.TagUnswitch
+import IxCC.Lir.Opt.Driver
 import IxCCTests.Lir.Props
 import IxCCTests.Lir.Region
 

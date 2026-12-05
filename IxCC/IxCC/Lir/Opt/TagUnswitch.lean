@@ -1,4 +1,4 @@
-import IxCC.Lir.Opt.Driver
+import IxCC.Lir.Opt.Gvn
 
 /-!
 # Pointer-tag loop unswitching, a certificate producer (`Lir.Opt.TagUnswitch`)
@@ -15,12 +15,11 @@ control enters a copy of the region the loop header dominates, otherwise the ori
 the copy the tests are decided by the guard facts, and `gvnFunc` folds them. Nothing is hoisted
 from memory: the guards read registers only.
 
-**Soundness does not depend on this file.** It is an untrusted producer that runs after the
-replayed pipeline, in `Recheck.OptReplay`'s plain-RC certificate producer: its output is the
-certificate's `optLir`, which the verifier (`Recheck.OptReplay.runOptRc`) validates against its own
-replay of `Lir.Opt.run` with the proved validator (`checkOptCert`, i.e. `checkProgramWithPlan`).
-This file is not replayed and carries no proof. It keeps a function only where
-`checkFuncWithPlan` already accepts the result, so the certificate it produces is accepted.
+**Soundness does not depend on this file.** It is an untrusted producer: `Lir.Opt.runLoopVersion`,
+the last validated stage of `Lir.Opt.run`, keeps its output for a function only where the proved
+validator `checkProgramWithPlan` accepts it (`runLoopVersion_sim`, proved for any producer). This
+file carries no proof. It keeps a function only where `checkFuncWithPlan` already accepts the
+result.
 
 Limits: call-free loops of at most `maxLoopBlocks` blocks whose header region has at most
 `maxRegionBlocks` blocks, at most `maxGuards` arrays per loop, and a function grows to at most
@@ -33,12 +32,21 @@ namespace IxCC.Lir.Opt.TagUnswitch
 
 open IxCC.Lir (VReg Label Arg Addr Base Rhs LimbOp Stmt Edge Term Block Func Program)
 open IxCC.Lir.Opt (naturalLoopNodes defBlockMap nextFreshVReg insertPreheader shiftEdgeTargets
-  shiftTermTargets gvnFunc checkFuncWithPlan inferFuncPlan isTrivialStub maxLocalOptBlocks)
+  shiftTermTargets gvnFunc checkFuncWithPlan inferFuncPlan)
 
 def maxLoopBlocks : Nat := 32
 def maxRegionBlocks : Nat := 96
 def maxGuards : Nat := 4
 def maxGrowth : Nat := 160
+
+/-- `Lir.Opt.maxLocalOptBlocks` (`Driver.lean` imports this file, so it cannot be used here;
+`Driver.lean` checks the two are equal). -/
+def maxFuncBlocks : Nat := 2500
+
+/-- `Lir.Opt.isTrivialStub` (same reason; `Driver.lean` checks the two agree). -/
+def trivialStub (F : Func) : Bool :=
+  F.blocks.size == 0 || (F.blocks.size == 1 && F.blocks[0]!.body.isEmpty) ||
+  (F.params.isEmpty && F.blocks.size > 400)
 
 /-! ## Renaming the copied region -/
 
@@ -244,14 +252,14 @@ def unswitchLoops (limit : Nat) (adj : Label → Label) : List Label → Func �
 /-- Unswitch every qualifying loop of `F` (innermost first), fold the decided tests with
 `gvnFunc`, and keep the result only if the proved validator accepts it against `F`. -/
 def unswitchFunc (F : Func) : Func :=
-  if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then F
+  if trivialStub F || F.blocks.size > maxFuncBlocks then F
   else
     let n := F.blocks.size
     let G := unswitchLoops (2 * n + maxGrowth) id (loopHeaders F) F
     if G == F then F
     else
       let G' := gvnFunc G
-      if G'.blocks.size ≤ maxLocalOptBlocks && checkFuncWithPlan F G' (inferFuncPlan F G') then G'
+      if G'.blocks.size ≤ maxFuncBlocks && checkFuncWithPlan F G' (inferFuncPlan F G') then G'
       else F
 
 /-- `unswitchFunc` on every function of `p` (the output of `Lir.Opt.run`), each kept only if it is
