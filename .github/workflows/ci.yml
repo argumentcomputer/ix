@@ -715,10 +715,12 @@ jobs:
           forge test --root contracts/plonk -vv
           forge test --root contracts/groth16 -vv
 
-  # Build all non-Mathlib host targets ONCE on a 32-vCPU runner and snapshot the
-  # `ci-host` sticky disk so downstream test and lint jobs fan out in parallel.
+  # Build host targets (including `ix`, which links `Ix.FormalCompiler` and
+  # `Ix.Cli.AiurStages` and therefore pulls in the Mathlib cache) ONCE on a
+  # 32-vCPU runner and snapshot the `ci-host` sticky disk so downstream test and
+  # lint jobs fan out in parallel.
   host-build:
-    name: Host build (no Mathlib)
+    name: Host build
     needs: changes
     if: needs.changes.outputs.run_host_build == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-build-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
