@@ -547,7 +547,7 @@ def lowerNative (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.
   let arrL := verifiedArrLayout F
   unless Raw.arrLayoutOk F arrL do
     throw "verified array layout check declined"
-  let uniqSets := ArrayUniq.collectProgram F bodies borrows uniqs
+  let uniqSets := DropUniq.collectAll F bodies borrows uniqs
   let pairs ← consumeAll P arrL uniqSets
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>
