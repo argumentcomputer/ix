@@ -654,7 +654,6 @@ private theorem takeBlock64_normByteList (s : ByteList) :
   have h13 := takeU32Aux_normByteList 4 (takeU32Aux 4 s12 1 0 0).rest 1 0 0; rw [← r12] at h13; obtain ⟨w13, g13, r13⟩ := h13
   have h14 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 s12 1 0 0).rest 1 0 0).rest 1 0 0; rw [← r13] at h14; obtain ⟨w14, g14, r14⟩ := h14
   have h15 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 s12 1 0 0).rest 1 0 0).rest 1 0 0).rest 1 0 0; rw [← r14] at h15; obtain ⟨w15, g15, r15⟩ := h15
-  dsimp only
   rw [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15,
       g0, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, r15]
   exact ⟨rfl, rfl, rfl⟩
