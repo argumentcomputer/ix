@@ -446,6 +446,43 @@ structure CheckCtx where
   were erased (inlined/pruned away) before `Cfg`. -/
   lam : Option Lam.Program := none
 
+/-- Diagnostic only (messages): why `g` fails `funcHasRc` (and, with `alloc`, `funcHasAlloc`),
+named by the first predicate that holds. Never consulted by the checks. -/
+def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
+  let actions := ctx.rcActions.bind (·.get? g)
+  let cfgFn := ctx.cfg.fun? g
+  let rcCallees := match ctx.lir.funcs[g]? with
+    | some fn => (callees fn).filter ctx.rcProcs.contains
+    | none => []
+  let allocCallees := match ctx.lir.funcs[g]? with
+    | some fn => (callees fn).filter ctx.allocProcs.contains
+    | none => []
+  if ctx.lir.funcs[g]?.isNone then s!"function {g} is missing from the program"
+  else if ctx.rcProcs.contains g then s!"function {g} is a reference-counting procedure"
+  else if (actions.map (fun t => !t.toList.isEmpty)).getD false then
+    s!"function {g} has {(actions.map (·.toList.length)).getD 0} count action(s) (inc/dec) in Cfg"
+  else if (cfgFn.map fun fd => cfgHasRc ctx.cfg.size fd none).getD false then
+    s!"function {g} has a reserved count or ensureUnique marker in Cfg"
+  else if !rcCallees.isEmpty then s!"function {g} calls reference-counting procedure(s) {rcCallees}"
+  else if !alloc then s!"function {g}"
+  else if ctx.allocProcs.contains g then s!"function {g} is an allocation procedure"
+  else if (cfgFn.map cfgHasAlloc).getD false then s!"function {g} allocates a constructor in Cfg"
+  else if !allocCallees.isEmpty then s!"function {g} calls allocation procedure(s) {allocCallees}"
+  else match ctx.lir.funcs[g]? with
+    | some fn =>
+      if fn.blocks.any (·.term == .fail .heap) then s!"function {g} has a heap-failure exit"
+      else if fn.blocks.any (fun b => b.body.toList.any stmtWritesBump) then
+        s!"function {g} writes the bump pointer"
+      else s!"function {g}"
+    | none => s!"function {g}"
+
+/-- Diagnostic only: the first function of `reach` that fails the check, and why. -/
+def firstViolation (ctx : CheckCtx) (alloc : Bool) (reach : List Lir.FunId) : String :=
+  match reach.find? (fun g => funcHasRc ctx.cfg ctx.rcActions ctx.rcProcs ctx.lir g ||
+      (alloc && funcHasAlloc ctx.cfg ctx.allocProcs ctx.lir g)) with
+  | some g => violationReason ctx alloc g
+  | none => "the call graph is not closed"
+
 /-- Enforce a single function `f`'s decoded `DefAsserts` (`a`). -/
 def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts)
     (witness? : Option StackWitness := none) : Except Err Unit := do
@@ -459,11 +496,13 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
   | .noRc =>
     unless checkNoRc ctx.cfg ctx.rcActions ctx.rcProcs ctx.lir f reach do
       throw { stage := .rt, code := "assert.no_rc",
-              message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph)" }
+              message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
+                {firstViolation ctx false reach})" }
   | .noAlloc =>
     unless checkNoAlloc ctx.cfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach do
       throw { stage := .rt, code := "assert.no_alloc",
-              message := s!"function {f}: @[no_alloc] violated (allocation or RC reachable in call graph)" }
+              message := s!"function {f}: @[no_alloc] violated (allocation or RC reachable in call graph: \
+                {firstViolation ctx true reach})" }
   if a.boundedStack then
     match witness? with
     | some B =>
