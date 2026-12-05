@@ -267,6 +267,19 @@ inductive RhsOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Rhs → Shap
   /-- an array primitive by its rules (`ArrOk`) -/
   | arr {op : Src.ArrOp} {args : List Arg} {σs : List Shape} {τ : Shape} :
       ArgsOk fs args σs → ArrOk op σs τ → RhsOk P cert fs (.prim (.arr op) args) τ
+  /-- `ofList` on a typed `List e` data entry yields `arr e none` -/
+  | arrOfList {a : Arg} {d : Nat} {D : DataDecl Key.CtorKey} {nilC consC : CtorInfo} {e : Shape} :
+      ArgOk fs a (.data d) →
+      Fir.listCtors P.ctors P.known = some (nilC, consC) →
+      cert.data? d = some D → (nilC.key, []) ∈ D.ctors → (consC.key, [e, .data d]) ∈ D.ctors →
+      RhsOk P cert fs (.prim (.arr .ofList) [a]) (.arr e none)
+  /-- `toList` on an `arr e n` yields a typed `List e` data entry -/
+  | arrToList {a : Arg} {d : Nat} {D : DataDecl Key.CtorKey} {nilC consC : CtorInfo}
+      {e : Shape} {n : Option Nat} :
+      ArgOk fs a (.arr e n) →
+      Fir.listCtors P.ctors P.known = some (nilC, consC) →
+      cert.data? d = some D → (nilC.key, []) ∈ D.ctors → (consC.key, [e, .data d]) ∈ D.ctors →
+      RhsOk P cert fs (.prim (.arr .toList) [a]) (.data d)
   | call {g : FunId} {args : List Arg} :
       ArgsOk fs args (cert.fn g).params → RhsOk P cert fs (.call g args) (cert.fn g).ret
   | weaken {r : Rhs} {σ τ : Shape} : RhsOk P cert fs r σ → σ.le τ = true → RhsOk P cert fs r τ
@@ -536,6 +549,32 @@ def projShape (P : Program) (cert : ShapeCert) (fs : FunShapes) (x : Var) (c : K
   | .word w => if P.known.natSucc == some c && i == 0 then some (.natLt w.size) else none
   | σ => if σ.le .nat && P.known.natSucc == some c && i == 0 then some .nat else none
 
+/-- If data entry `d` of `cert` is a `List e` declaration for `P`'s pinned `List` constructors
+(`nilC.key → []`, `consC.key → [e, .data d]`), return `some e`. -/
+def listDataElem? (P : Program) (cert : ShapeCert) (d : Nat) : Option Shape :=
+  match Fir.listCtors P.ctors P.known, cert.data? d with
+  | some (nilC, consC), some D =>
+    match ctorFields D nilC.key, ctorFields D consC.key with
+    | some [], some [e, .data d'] => if d' == d then some e else none
+    | _, _ => none
+  | _, _ => none
+
+/-- Decides `arrOfList` / `arrToList` at a target shape. -/
+def arrListOk (P : Program) (cert : ShapeCert) (fs : FunShapes) :
+    Lam.Prim → List Arg → Shape → Bool
+  | .arr .ofList, [a], .arr e none =>
+    match argShape fs a with
+    | .data d =>
+      match listDataElem? P cert d with
+      | some e' => e'.le e
+      | none => false
+    | _ => false
+  | .arr .toList, [a], .data d =>
+    match argShape fs a, listDataElem? P cert d with
+    | .arr e' _, some e => e'.le e
+    | _, _ => false
+  | _, _, _ => false
+
 /-- Decides `RhsOk` at a target shape. -/
 def rhsOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Rhs → Shape → Bool
   | .arg a, τ => argOk fs a τ
@@ -550,6 +589,7 @@ def rhsOk (P : Program) (cert : ShapeCert) (fs : FunShapes) : Rhs → Shape → 
       (match τ with
        | .enum ind => isBoolPrim op && boolEnumOk P cert ind
        | _ => false) ||
+      arrListOk P cert fs op args τ ||
       primRhsOk op (args.map (argShape fs)) τ
   | .call g args, τ => argsOk fs args (cert.fn g).params && (cert.fn g).ret.le τ
 

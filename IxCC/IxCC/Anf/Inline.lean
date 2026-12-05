@@ -143,6 +143,60 @@ def recursive (P : Program) : Std.HashSet GlobalId := Id.run do
 
 mutual
 
+/-- Whether `e` has a higher-order interface with respect to its enclosing function's
+parameters: either it applies a parameter (or a method projected from one), or it returns
+a local closure / dictionary containing a closure. Unlike `hasFnOrApp`, closed first-order
+functions with internal `Id.run do` / `for` loops or un-shrunk local closures return
+`false`, preventing unbounded inlining of large functions into callers. -/
+def hasHoInterfaceExp (pEnv fEnv : List Bool) : Exp → Bool
+  | .bind _ b e =>
+    let (appliesParam, pVal, fVal) := hasHoInterfaceBind pEnv fEnv b
+    appliesParam || hasHoInterfaceExp (pVal :: pEnv) (fVal :: fEnv) e
+  | .join n _ b e =>
+    hasHoInterfaceExp (List.replicate n false ++ pEnv) (List.replicate n false ++ fEnv) b ||
+    hasHoInterfaceExp pEnv fEnv e
+  | .case _ alts d =>
+    hasHoInterfaceAlts pEnv fEnv alts || hasHoInterfaceOpt pEnv fEnv d
+  | .tick e => hasHoInterfaceExp pEnv fEnv e
+  | .ret (.var i) => fEnv.getD i false
+  | .jump .. | .ret _ | .trap => false
+
+def hasHoInterfaceBind (pEnv fEnv : List Bool) : Bind → Bool × Bool × Bool
+  | .atom (.var i) => (false, pEnv.getD i false, fEnv.getD i false)
+  | .proj _ _ (.var i) => (false, pEnv.getD i false, fEnv.getD i false)
+  | .con _ as =>
+    let pAny := as.any fun | .var i => pEnv.getD i false | _ => false
+    let fAny := as.any fun | .var i => fEnv.getD i false | _ => false
+    (false, pAny, fAny)
+  | .app (.var i) _ =>
+    let hit := pEnv.getD i false
+    (hit, hit, false)
+  | .fn ps b =>
+    let hit := hasHoInterfaceExp (List.replicate ps.length false ++ pEnv)
+      (List.replicate ps.length false ++ fEnv) b
+    (hit, false, true)
+  | _ => (false, false, false)
+
+def hasHoInterfaceAlts (pEnv fEnv : List Bool) : List Alt → Bool
+  | [] => false
+  | .mk _ n b :: as =>
+    hasHoInterfaceExp (List.replicate n false ++ pEnv) (List.replicate n false ++ fEnv) b ||
+    hasHoInterfaceAlts pEnv fEnv as
+
+def hasHoInterfaceOpt (pEnv fEnv : List Bool) : Option Exp → Bool
+  | none => false
+  | some e => hasHoInterfaceExp pEnv fEnv e
+
+end
+
+/-- Whether `gd` has a higher-order interface (applies a parameter/dictionary method or
+returns a local closure/dictionary of closures). -/
+def hasHoInterface (gd : GDef) : Bool :=
+  let n := gd.ps.length
+  hasHoInterfaceExp (List.replicate n true) (List.replicate n false) gd.body
+
+mutual
+
 /-- Whether `e` contains a local `.fn` or higher-order `.app`. -/
 def hasFnOrApp : Exp → Bool
   | .bind _ b e => bindHasFnOrApp b || hasFnOrApp e
@@ -162,6 +216,28 @@ def altsHasFnOrApp : List Alt → Bool
 def optHasFnOrApp : Option Exp → Bool
   | none => false
   | some e => hasFnOrApp e
+
+/-- Whether `e` allocates an array (`arrEmpty`/`arrReplicate`/`arrOfList`). Keeping such
+0-arity CAFs out of inlining lets `CafHoist` allocate them once at program entry. -/
+def hasArrAlloc : Exp → Bool
+  | .bind _ b e => bindHasArrAlloc b || hasArrAlloc e
+  | .join _ _ b e => hasArrAlloc b || hasArrAlloc e
+  | .case _ alts d => altsHasArrAlloc alts || optHasArrAlloc d
+  | .tick e => hasArrAlloc e
+  | .jump .. | .ret _ | .trap => false
+
+def bindHasArrAlloc : Bind → Bool
+  | .prim (.arr .empty) _ | .prim (.arr .replicate) _ | .prim (.arr .ofList) _ => true
+  | .fn _ b => hasArrAlloc b
+  | _ => false
+
+def altsHasArrAlloc : List Alt → Bool
+  | [] => false
+  | .mk _ _ b :: as => hasArrAlloc b || altsHasArrAlloc as
+
+def optHasArrAlloc : Option Exp → Bool
+  | none => false
+  | some e => hasArrAlloc e
 
 end
 
@@ -209,11 +285,40 @@ def expandNoInline (B : Budgets) (P : Program) : List Key.GKey :=
     B.noInline ++ P.globalList.filterMap fun (_, gd) =>
       if isNoInlineOrigin B.noInlineOrigins gd.key then some gd.key else none
 
-/-- Whether the default oracle inlines `g`. -/
+/-- Count non-`tick` nodes of `todo`, stopping as soon as the count passes `cap`. -/
+def countNonTickUpTo (cap : Nat) : Nat → List Exp → Nat → Nat
+  | 0, _, acc => acc
+  | _, [], acc => acc
+  | fuel + 1, e :: todo, acc =>
+    if acc > cap then acc
+    else
+      match e with
+      | .bind _ b body =>
+        match b with
+        | .fn _ fb => countNonTickUpTo cap fuel (fb :: body :: todo) (acc + 2)
+        | .con _ as | .prim _ as | .call _ as | .app _ as =>
+          countNonTickUpTo cap fuel (body :: todo) (acc + as.length + 2)
+        | .atom _ | .glob _ | .proj .. => countNonTickUpTo cap fuel (body :: todo) (acc + 2)
+      | .join _ _ b body => countNonTickUpTo cap fuel (b :: body :: todo) (acc + 1)
+      | .jump _ as => countNonTickUpTo cap fuel todo (acc + as.length + 1)
+      | .case _ alts d => countNonTickUpTo cap fuel (alts.map Alt.body ++ d.toList ++ todo) (acc + 1)
+      | .ret _ | .trap => countNonTickUpTo cap fuel todo (acc + 1)
+      | .tick body => countNonTickUpTo cap fuel (body :: todo) acc
+
+/-- Whether `e` has at most `cap` non-`tick` nodes. -/
+def nonTickNodesLe (e : Exp) (cap : Nat) : Bool :=
+  countNonTickUpTo cap (maxGlobalNodes + 2) [e] 0 ≤ cap
+
+/-- Whether the default oracle inlines `g`: ignores `tick` inflation for small helpers,
+and keeps array-allocating or larger pure first-order data CAFs (`> 16` non-tick nodes, e.g.
+lookup tables like `sbox`/`invSbox`/`sched*`/`iv`/`lemmas*`) out of loops so CAF hoisting can
+allocate them once at entry. -/
 def inlinable (B : Budgets) (recs : Std.HashSet GlobalId) (gd : GDef) (g : GlobalId) : Bool :=
   !isNoInlineKey B.noInline gd.key &&
   !recs.contains g &&
-  (gd.ps.isEmpty || gd.body.nodes ≤ B.size || hasFnOrApp gd.body ||
+  ((gd.ps.isEmpty && (hasFnOrApp gd.body || (!hasArrAlloc gd.body && nonTickNodesLe gd.body 16))) ||
+    (!gd.ps.isEmpty && nonTickNodesLe gd.body B.size) ||
+    (if B.size ≤ 48 then hasHoInterface gd && gd.body.nodesLe 1024 else hasFnOrApp gd.body) ||
     (match gd.key with
      | .byName .. | .wrapper .. => true
      | _ => false))
@@ -320,14 +425,15 @@ def directRecursive (P : Program) : Src.NatSet :=
   st.out
 
 /-- Whether the post-P8 oracle inlines `g`: never dispatchers, never directly
-recursive globals; inlines CAFs, wrappers, by-name variants, and small bodies
-(`≤ maxSize` nodes, including recursors and small lifted lambdas). -/
+recursive globals; keeps array-allocating or large data CAFs out of loops for CAF hoisting,
+and inlines small helpers (`≤ maxSize` non-tick nodes), wrappers, and by-name variants. -/
 def inlinablePostP8 (maxSize : Nat) (recs : Src.NatSet) (gd : GDef) (g : GlobalId)
     (noInline : List Key.GKey := []) : Bool :=
   !isNoInlineKey noInline gd.key &&
   !Walk.isDispatchKey gd.key &&
   !recs.contains g &&
-  (gd.ps.isEmpty || gd.body.nodesLe maxSize ||
+  ((gd.ps.isEmpty && (hasFnOrApp gd.body || (!hasArrAlloc gd.body && nonTickNodesLe gd.body 16))) ||
+    (!gd.ps.isEmpty && nonTickNodesLe gd.body maxSize) ||
     (match gd.key with
      | .byName .. | .wrapper .. => true
      | _ => false))

@@ -68,6 +68,9 @@ jobs:
               - 'Ix/**'
               - 'IxCK/**'
               - 'Main.lean'
+              - 'FormalAiurKeys.lean'
+              - 'FormalCodegen.lean'
+              - 'tools/formal-aiur.keys'
               - 'Aiur/**'
               - 'IxVM/**'
               - 'MultiStark/**'
@@ -79,7 +82,11 @@ jobs:
               - 'rust-toolchain.toml'
               - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.cargo/**'
               - '.github/workflows/bench-main.yml'
+              # The measurement wrappers and the toolchain setup.
+              - '.github/scripts/**'
+              - '.github/actions/**'
       - id: plan
         env:
           EVENT_NAME: ${{ github.event_name }}

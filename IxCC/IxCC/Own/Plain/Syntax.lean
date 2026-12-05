@@ -22,6 +22,7 @@ inductive Code where
   | reset (slot : Nat) (x : Var) (ctor : Fir.CtorInfo) (fields : List (Option Var)) (uniq : Bool) (k : Code)
   | reuse (x : Var) (slot : Nat) (ctor : Fir.CtorInfo) (args : List Arg) (uniq : Bool) (k : Code)
   | dropSlot (slot : Nat) (k : Code)
+  | ensureUnique (dst src : Var) (k : Code)
   | jp (j : JoinId) (params captured : List Var) (rec : Bool) (body k : Code)
   | jmp (j : JoinId) (args : List Arg)
   | case (x : Var) (alts : List Alt) (dflt : Option Code)
@@ -43,7 +44,7 @@ def fieldsMask : List (Option Var) → Nat
 mutual
 /-- Maximum reset slot index + 1 used anywhere in `Code` (`0` when no reuse slots are used). -/
 def slotBound : Code → Nat
-  | .act _ k | .bind _ _ k => slotBound k
+  | .act _ k | .bind _ _ k | .ensureUnique _ _ k => slotBound k
   | .reset s _ _ _ _ k => max (s + 1) (slotBound k)
   | .reuse _ s _ _ _ k => max (s + 1) (slotBound k)
   | .dropSlot s k => max (s + 1) (slotBound k)
@@ -161,6 +162,7 @@ def eraseCode : Code → Fir.Code
   | .reset _ _ _ _ _ k => eraseCode k
   | .reuse x _ c args _ k => .bind x (.ctor c args) (eraseCode k)
   | .dropSlot _ k => eraseCode k
+  | .ensureUnique dst src k => .bind dst (.arg (.var src)) (eraseCode k)
   | .jp j ps _ rec body k => .jp j ps rec (eraseCode body) (eraseCode k)
   | .jmp j args => .jmp j args
   | .case x alts dflt => .case x (eraseAlts alts) (eraseOpt dflt)

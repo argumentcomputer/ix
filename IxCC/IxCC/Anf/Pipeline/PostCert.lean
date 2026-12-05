@@ -155,18 +155,25 @@ private def hasDeadParams (P : Program) : Bool :=
   !(DeadParam.buildPlan P P.size P.globalList).isEmpty &&
   P.globalList.all (fun (_, gd) => DeadParam.globBelow P.size gd.body)
 
+private def doPostShrinkLoop (shrinkFn : Program → Except String (Shrink.Cert × Program))
+    (cap : Nat := maxBackWork) :
+    Nat → Program → List PostStep → Program × List PostStep
+  | 0, P, steps => (P, steps)
+  | rem + 1, P, steps =>
+    if steps.length + 1 > maxPostSteps then (P, steps)
+    else
+      match shrinkFn P with
+      | .ok (c, P') =>
+        if c.any (· > 0) && c.length ≤ P.size && Shrink.checkCert c then
+          match checkGlobalNodes P' cap with
+          | .ok P'' => doPostShrinkLoop shrinkFn cap rem P'' (.shrink c :: steps)
+          | .error _ => (P, steps)
+        else (P, steps)
+      | .error _ => (P, steps)
+
 private def doPostShrinkBy (shrinkFn : Program → Except String (Shrink.Cert × Program))
     (P : Program) (steps : List PostStep) (cap : Nat := maxBackWork) : Program × List PostStep :=
-  if steps.length + 1 > maxPostSteps then (P, steps)
-  else
-    match shrinkFn P with
-    | .ok (c, P') =>
-      if c.any (· > 0) && c.length ≤ P.size && Shrink.checkCert c then
-        match checkGlobalNodes P' cap with
-        | .ok P'' => (P'', .shrink c :: steps)
-        | .error _ => (P, steps)
-      else (P, steps)
-    | .error _ => (P, steps)
+  doPostShrinkLoop shrinkFn cap 4 P steps
 
 private def doPostPrune (P : Program) (steps : List PostStep) : Program × List PostStep :=
   if steps.length + 1 > maxPostSteps then (P, steps)

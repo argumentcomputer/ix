@@ -110,7 +110,7 @@ theorem evalConst_head {c : CId} {h : Head} (hh : (Input.ofProgram p ch).headOf 
     | csimp _ _ _ => simp at hh
     | eqn _ _ => simp at hh
     | word _ _ _ => simp only [Option.some.injEq] at hh; subst hh; rfl
-    | array _ _ => simp at hh
+    | array _ _ => simp only [Option.some.injEq] at hh; subst hh; rfl
     | limb _ _ => simp at hh
   | none =>
     rw [hr] at hh
@@ -182,7 +182,7 @@ theorem keptCount_prof (c : CId) (q : Profile) (n : Nat) :
 
 theorem unbox?_prof (t : CId) (q : Profile) : I.unbox? t q = I.unbox? t [] := by
   unfold unbox?
-  cases I.noUnbox.contains t with
+  cases I.noUnbox.contains t || I.isArrayInd t with
   | true => rfl
   | false =>
   simp only [Bool.false_eq_true, ↓reduceIte]

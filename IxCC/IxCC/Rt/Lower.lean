@@ -2835,4 +2835,434 @@ def lowerRep (cfg : Config) (cert : Fir.Rep.Cert) (P : Cfg.Program) : Except Err
          init := P.size, natPow := P.size + 1, natGcd := P.size + 2, roots
          rodata, rodataExports }
 
+/-! ## Width-Parametric Raw-Scalar Lowering with Inline Boundary Coercions (`LowerRaw`)
+
+Used by the certified RC array route (`Cfg.Rc.ArrayNative`) alongside `Cfg.Rc.Raw.ArrLayout`:
+* Unboxes `UInt8`, `UInt16`, `UInt32`, and `UInt64` in registers (and internal returns) with
+  width-parametric `wordRawW` and direct raw unsigned comparisons (`natBeq`/`natBle`/`natBlt`);
+* Inserts 1-instruction inline boundary coercions (`retag` via `lea [r + r + 1]` for `w ≠ .w64`,
+  `checked64` for `.w64`, `shr 1` for `tagged → raw`) at mismatched boundaries so hot scalars
+  are never demoted;
+* Leaves `Rt.Lower.*` and `Rt.LowerRep.*` completely untouched (100% backward compatibility with
+  all existing `Rt.Proof` and `RcRawWords` fences). -/
+
+namespace LowerRaw
+
+open Lower
+
+/-- Width-indexed raw scalar tables for `LowerRaw`. -/
+structure RawTables where
+  base : Lower.Tables
+  varWidth : FunId → VReg → Option Src.Width := fun _ _ => none
+  paramWidths : FunId → Nat → List (Option Src.Width) := fun _ _ => []
+  retWidth : FunId → Option Src.Width := fun _ => none
+
+def lirWidth : Src.Width → Lir.Width
+  | .w8 => .w8 | .w16 => .w16 | .w32 => .w32 | .w64 => .w64
+
+/-- Bitwise/div/shr width: `.w32` for narrow widths (operands already `< 2^w ≤ 2^32`, zero `movzx`),
+`.w64` for 64-bit. -/
+def aluWidth : Src.Width → Lir.Width
+  | .w64 => .w64
+  | _ => .w32
+
+def isRawVar (R : RawTables) (f : FunId) : Fir.Arg → Bool
+  | .var y => (R.varWidth f y).isSome
+  | _ => false
+
+def hasRawVar (R : RawTables) (f : FunId) (as : List Fir.Arg) : Bool :=
+  as.any (isRawVar R f)
+
+/-- Coerce an operand into a raw untagged 64-bit word (`[0, 2^64)`). -/
+def toRaw (f : FunId) (R : RawTables) : Fir.Arg → M (Option Lir.Arg)
+  | .var y =>
+    if (R.varWidth f y).isSome then pure (some (.v y))
+    else do pure (some (← bin .shr (.v y) (.imm 1)))
+  | .lit (.nat n) => pure (if n < 2 ^ 64 then some (.imm (UInt64.ofNat n)) else none)
+  | .lit (.str _) => throw (.string f)
+  | .erased => pure none
+
+/-- Coerce an operand into a tagged word (`2n + 1` or pointer). -/
+def toTagged (f : FunId) (R : RawTables) : Fir.Arg → M (Option Lir.Arg)
+  | .var y =>
+    match R.varWidth f y with
+    | none => pure (some (.v y))
+    | some .w64 => do
+      let t ← freshReg
+      checked64 t (.v y)
+      pure (some (.v t))
+    | some _ => do pure (some (← temp (retag (.v y))))
+  | a => Lower.operand f a
+
+/-- Coerce an operand to match `want` (`some _` = raw, `none` = tagged). -/
+def coerceAt (f : FunId) (R : RawTables) (want : Option Src.Width) (a : Fir.Arg) :
+    M (Option Lir.Arg) :=
+  match want with
+  | some _ => toRaw f R a
+  | none => toTagged f R a
+
+def coerceArgs (f : FunId) (R : RawTables) :
+    List (Option Src.Width) → List Fir.Arg → M (Option (List Lir.Arg))
+  | _, [] => pure (some [])
+  | ws, a :: as => do
+    match ← coerceAt f R (ws.headD none) a with
+    | none => pure none
+    | some la =>
+      match ← coerceArgs f R ws.tail as with
+      | none => pure none
+      | some las => pure (some (la :: las))
+
+def withCoercedArgs (f : FunId) (R : RawTables) (ws : List (Option Src.Width))
+    (as : List Fir.Arg) (k : List Lir.Arg → M Unit) : M Bool := do
+  match ← coerceArgs f R ws as with
+  | some las => k las; pure true
+  | none => close (.fail .natOverflow); pure false
+
+/-- Deliver a raw word `r` (of width `srcW`) into destination `x` with layout `want`. -/
+def deliverRaw (x : VReg) (want : Option Src.Width) (srcW : Src.Width) (r : Lir.Arg) : M Unit :=
+  match want with
+  | some _ => assign x (.arg r)
+  | none => if srcW == .w64 then checked64 x r else assign x (retag r)
+
+/-- Width-parametric unsigned division / remainder (`n / 0 = 0`, `n % 0 = n % 2^w`), unconditionally
+sound for all `[0, 2^64)` operands at any width `w ∈ {.w8, .w16, .w32, .w64}`. -/
+def divModRawW (w : Src.Width) (x : VReg) (o : Lir.BinOp) (isMod : Bool)
+    (a b : Lir.Arg) : M Unit := do
+  let lw := lirWidth w
+  let bt ← if w == .w64 then pure b
+    else temp (.bin .and .w64 b (.imm (UInt64.ofNat (w.size - 1))))
+  let nz ← newLabel
+  let zBlk ← newLabel
+  let join ← newLabel
+  close (.br .eq bt (.imm 0) (loc zBlk) (loc nz))
+  let q ← freshReg
+  put nz {
+    body := [.assign q (.bin o lw a bt)]
+    term := .jump ⟨.loc join, [.v q]⟩
+  }
+  if isMod then
+    if w == .w64 then
+      put zBlk { term := .jump ⟨.loc join, [a]⟩, cold := true }
+    else
+      let za ← freshReg
+      put zBlk {
+        body := [.assign za (.bin .and .w64 a (.imm (UInt64.ofNat (w.size - 1))))]
+        term := .jump ⟨.loc join, [.v za]⟩
+        cold := true
+      }
+  else
+    put zBlk { term := .jump ⟨.loc join, [.imm 0]⟩, cold := true }
+  openAt join [x]
+
+/-- Width-parametric raw word operation for all `w ∈ {.w8, .w16, .w32, .w64}` on raw operands,
+writing the zero-extended raw result into `x`. Unconditionally sound for all `[0, 2^64)` operands. -/
+def wordRawW (f : FunId) (x : VReg) (w : Src.Width) (op : Src.WordOp) (as : List Lir.Arg) :
+    M Unit :=
+  let lw := lirWidth w
+  match op, as with
+  | .add, [a, b] => assign x (.bin .add lw a b)
+  | .sub, [a, b] => assign x (.bin .sub lw a b)
+  | .mul, [a, b] => assign x (.bin .mul lw a b)
+  | .div, [a, b] => divModRawW w x .udiv false a b
+  | .mod, [a, b] => divModRawW w x .urem true a b
+  | .land, [a, b] => assign x (.bin .and lw a b)
+  | .lor, [a, b] => assign x (.bin .or lw a b)
+  | .xor, [a, b] => assign x (.bin .xor lw a b)
+  | .shiftLeft, [a, b] =>
+    if w == .w32 || w == .w64 then assign x (.bin .shl lw a b)
+    else do
+      let c ← temp (.bin .and .w64 b (.imm (UInt64.ofNat (w.bits - 1))))
+      assign x (.bin .shl lw a c)
+  | .shiftRight, [a, b] =>
+    if w == .w32 || w == .w64 then assign x (.bin .shr lw a b)
+    else do
+      let c ← temp (.bin .and .w64 b (.imm (UInt64.ofNat (w.bits - 1))))
+      assign x (.bin .shr lw a c)
+  | .complement, [a] => assign x (.bin .xor lw a (.imm (UInt64.ofNat (w.size - 1))))
+  | .neg, [a] => assign x (.bin .sub lw (.imm 0) a)
+  | .ofNat, [a] =>
+    if w == .w64 then assign x (.arg a)
+    else assign x (.bin .and .w64 a (.imm (UInt64.ofNat (w.size - 1))))
+  | .toNat, [a] =>
+    if w == .w64 then assign x (.arg a)
+    else assign x (.bin .and .w64 a (.imm (UInt64.ofNat (w.size - 1))))
+  | .convert w', [a] =>
+    let m := min w.size w'.size
+    if m == 2 ^ 64 then assign x (.arg a)
+    else assign x (.bin .and .w64 a (.imm (UInt64.ofNat (m - 1))))
+  | .clz64, [a] => if w == .w64 then clz64Code x a false else throw (.prim f (.word w .clz64))
+  | .mulWideLo, [a, b] =>
+    if w == .w64 then do let hi ← freshReg; emit (.limb x hi (.mulWide64 a b))
+    else throw (.prim f (.word w .mulWideLo))
+  | .mulWideHi, [a, b] =>
+    if w == .w64 then do let lo ← freshReg; emit (.limb lo x (.mulWide64 a b))
+    else throw (.prim f (.word w .mulWideHi))
+  | .divWideQ, [hi, lo, d] =>
+    if w == .w64 then do let r ← freshReg; emit (.limb x r (.divWide64 hi lo d))
+    else throw (.prim f (.word w .divWideQ))
+  | .divWideR, [hi, lo, d] =>
+    if w == .w64 then do let q ← freshReg; emit (.limb q x (.divWide64 hi lo d))
+    else throw (.prim f (.word w .divWideR))
+  | .addCarryLo, [a, b, c] =>
+    if w == .w64 then do let co ← freshReg; emit (.limb x co (.addCarry64 a b c))
+    else throw (.prim f (.word w .addCarryLo))
+  | .addCarryOut, [a, b, c] =>
+    if w == .w64 then do let s ← freshReg; emit (.limb s x (.addCarry64 a b c))
+    else throw (.prim f (.word w .addCarryOut))
+  | .subBorrowLo, [a, b, c] =>
+    if w == .w64 then do let bo ← freshReg; emit (.limb x bo (.subBorrow64 a b c))
+    else throw (.prim f (.word w .subBorrowLo))
+  | .subBorrowOut, [a, b, c] =>
+    if w == .w64 then do let d ← freshReg; emit (.limb d x (.subBorrow64 a b c))
+    else throw (.prim f (.word w .subBorrowOut))
+  | op, _ => throw (.prim f (.word w op))
+
+/-- Whether an edge has any argument requiring runtime coercion against its target block params. -/
+def edgeNeedsCoerce (R : RawTables) (f : FunId) (ws : List (Option Src.Width)) :
+    List Fir.Arg → Bool
+  | [] => false
+  | a :: as =>
+    let wantRaw := (ws.headD none).isSome
+    let need := match a with
+      | .var y => (R.varWidth f y).isSome != wantRaw
+      | _ => false
+    need || edgeNeedsCoerce R f ws.tail as
+
+/-- Direct edge lowering when no argument needs runtime coercion (zero extra blocks). -/
+def edgeDirect (f : FunId) (R : RawTables) (src : Nat) (e : Cfg.Edge) : M PEdge := do
+  unless e.back == decide (e.target ≤ src) do throw (.edgeOrder f src)
+  let ws := R.paramWidths f e.target
+  let rawFlags := ws.map Option.isSome
+  match ← operandsAt f rawFlags e.args with
+  | some as => pure ⟨.blk e.target, as⟩
+  | none => pure (loc (← coldBlock (.fail .natOverflow)))
+
+/-- Edge lowering supporting inline boundary coercions; emits a small trampoline block only when
+an edge argument actually crosses raw ↔ tagged. -/
+def edgeRaw (f : FunId) (R : RawTables) (src : Nat) (e : Cfg.Edge) : M PEdge := do
+  unless e.back == decide (e.target ≤ src) do throw (.edgeOrder f src)
+  let ws := R.paramWidths f e.target
+  if !edgeNeedsCoerce R f ws e.args then edgeDirect f R src e
+  else do
+    let savedCur ← get
+    let tramp ← newLabel
+    openAt tramp
+    let ok ← withCoercedArgs f R ws e.args fun las => close (.jump ⟨.blk e.target, las⟩)
+    let _ := ok
+    -- restore caller's open block
+    modify fun st => { st with cur := savedCur.cur, params := savedCur.params, acc := savedCur.acc }
+    pure (loc tramp)
+
+/-- One instruction under `LowerRaw`. -/
+def instrRaw (f : FunId) (R : RawTables) : Cfg.Instr → M Bool
+  | .bind x (.fir (.arg a)) =>
+    withCoercedArgs f R [R.varWidth f x] [a] fun
+      | [la] => assign x (.arg la)
+      | _ => pure ()
+  | .bind x (.fir (.prim (.word w op) as)) =>
+    withCoercedArgs f R (List.replicate as.length (some w)) as fun las => do
+      if (R.varWidth f x).isSome then wordRawW f x w op las
+      else do
+        let r ← freshReg
+        wordRawW f r w op las
+        deliverRaw x none (op.resultWidth w) (.v r)
+  | .bind x (.fir (.prim op as)) =>
+    match compareOf op, as with
+    | some c, [a, b] =>
+      if hasRawVar R f [a, b] then
+        withCoercedArgs f R [some .w64, some .w64] [a, b] fun
+          | [la, lb] => do
+            let some (t, e) := R.base.bools | throw (.noBool f)
+            assign x (.select c .w64 la lb (.imm t) (.imm e))
+          | _ => pure ()
+      else
+        withCoercedArgs f R [none, none] [a, b] (primitive f R.base x op)
+    | _, _ =>
+      withCoercedArgs f R (List.replicate as.length none) as fun las => do
+        if (R.varWidth f x).isSome then do
+          let t ← freshReg
+          primitive f R.base t op las
+          assign x (.bin .shr .w64 (.v t) (.imm 1))
+        else primitive f R.base x op las
+  | .bind x (.fir (.call g as)) =>
+    withCoercedArgs f R (R.paramWidths g 0) as fun las => do
+      match R.varWidth f x, R.retWidth g with
+      | some _, some _ | none, none => emit (.call [x] g las)
+      | some _, none => do
+        let t ← freshReg
+        emit (.call [t] g las)
+        assign x (.bin .shr .w64 (.v t) (.imm 1))
+      | none, some w => do
+        let t ← freshReg
+        emit (.call [t] g las)
+        deliverRaw x none w (.v t)
+  | .bind _ (.fir (.ctor ..)) => throw (.form f "a Fir constructor in Cfg")
+  | .bind _ (.fir (.proj ..)) => throw (.form f "a Fir projection in Cfg")
+  | .bind x (.alloc c as _) =>
+    withCoercedArgs f R (List.replicate as.length none) as (alloc f R.base x c)
+  | .bind x (.proj y c i) => do
+    if (R.varWidth f x).isSome then do
+      let t ← freshReg
+      proj f R.base t y c i
+      assign x (.bin .shr .w64 (.v t) (.imm 1))
+    else proj f R.base x y c i
+    pure true
+
+def instrsRaw (f : FunId) (R : RawTables) : List Cfg.Instr → M Bool
+  | [] => pure true
+  | i :: is => do if ← instrRaw f R i then instrsRaw f R is else pure false
+
+def chainRaw (f : FunId) (R : RawTables) (src : Nat) (x : Lir.Arg) :
+    List (Lir.Arg × Cfg.Edge) → Cfg.Edge → M Unit
+  | [], els => do close (.jump (← edgeRaw f R src els))
+  | [(w, e)], els => do
+    let pe ← edgeRaw f R src e
+    let pels ← edgeRaw f R src els
+    close (.br .eq x w pe pels)
+  | (w, e) :: rest, els => do
+    let pe ← edgeRaw f R src e
+    let l ← newLabel
+    close (.br .eq x w pe (loc l))
+    openAt l
+    chainRaw f R src x rest els
+
+def chainOrRaw (f : FunId) (R : RawTables) (src : Nat) (x : Lir.Arg)
+    (tests : List (Lir.Arg × Cfg.Edge)) : Option Cfg.Edge → M Unit
+  | some d => chainRaw f R src x tests d
+  | none =>
+    match unsnoc tests with
+    | some (init, (_, last)) => chainRaw f R src x init last
+    | none => close .trap
+
+def switchKindRaw (f : FunId) (R : RawTables) (src : Nat) (ke : Key.CtorKey × Cfg.Edge) :
+    M (KeyKind × Cfg.Edge) := do
+  let some kind := keyKind R.base ke.1 | throw (.switch f src "a key outside the constructor table")
+  pure (kind, ke.2)
+
+def switchRaw (f : FunId) (R : RawTables) (src : Nat) (x : VReg)
+    (alts : List (Key.CtorKey × Cfg.Edge)) (d : Option Cfg.Edge) : M Unit := do
+  let es ← alts.mapM (switchKindRaw f R src)
+  let nats := es.filter (·.1.isNat)
+  if !nats.isEmpty then
+    unless nats.length == es.length do throw (.switch f src "Nat keys mixed with other keys")
+    let es' ← es.mapM fun (k, e) => do pure (k, ← edgeRaw f R src e)
+    let dd ← d.mapM (edgeRaw f R src)
+    natSwitch x es' dd
+  else
+    let cells := es.filterMap fun (k, e) => match k with | .cell t => some (Lir.Arg.imm (UInt64.ofNat t), e) | _ => none
+    let imms := es.filterMap fun (k, e) => match k with | .imm w => some (Lir.Arg.imm w, e) | _ => none
+    match cells, imms, d with
+    | [], imms, dd => chainOrRaw f R src (.v x) imms dd
+    | cells, [], none => do chainOrRaw f R src (← loadTag x) cells none
+    | cells, imms, dd => do
+      let p ← newLabel
+      let i ← newLabel
+      close (.br .tz (.v x) (.imm 1) (loc p) (loc i))
+      openAt p
+      chainOrRaw f R src (← loadTag x) cells dd
+      openAt i
+      chainOrRaw f R src (.v x) imms dd
+
+def fusedSwitchRaw (f : FunId) (R : RawTables) (src : Nat) (c : Lir.Cond) (a b : Lir.Arg)
+    (alts : List (Key.CtorKey × Cfg.Edge)) (d : Option Cfg.Edge) : M Unit := do
+  let te ← (boolEdge alts d R.base.known.boolTrue).mapM (edgeRaw f R src)
+  let fe ← (boolEdge alts d R.base.known.boolFalse).mapM (edgeRaw f R src)
+  fusedClose c a b te fe
+
+def termRaw (f : FunId) (R : RawTables) (src : Nat) : Cfg.Term → M Unit
+  | .jump e => do
+    unless e.back == decide (e.target ≤ src) do throw (.edgeOrder f src)
+    let _ ← withCoercedArgs f R (R.paramWidths f e.target) e.args fun las =>
+      close (.jump ⟨.blk e.target, las⟩)
+  | .switch x alts d => switchRaw f R src x alts d
+  | .ret a => do
+    let _ ← withCoercedArgs f R [R.retWidth f] [a] fun
+      | [la] => close (.ret la)
+      | _ => pure ()
+  | .tcall g as => do
+    let _ ← withCoercedArgs f R (R.paramWidths g 0) as fun las => do
+      match R.retWidth f, R.retWidth g with
+      | some _, some _ | none, none => close (.tail g las)
+      | some _, none => do
+        let t ← freshReg
+        emit (.call [t] g las)
+        let u ← bin .shr (.v t) (.imm 1)
+        close (.ret u)
+      | none, some w => do
+        let t ← freshReg
+        emit (.call [t] g las)
+        let r ← freshReg
+        deliverRaw r none w (.v t)
+        close (.ret (.v r))
+  | .trap => close .trap
+
+def fusedEndRaw (f : FunId) (R : RawTables) (src : Nat) (b : Cfg.Block) (c : Lir.Cond)
+    (a a' : Fir.Arg) : M Unit := do
+  let ws : List (Option Src.Width) :=
+    if hasRawVar R f [a, a'] then [some .w64, some .w64] else [none, none]
+  let _ ← withCoercedArgs f R ws [a, a'] fun
+    | [la, la'] =>
+      match b.term with
+      | .switch _ alts d => fusedSwitchRaw f R src c la la' alts d
+      | t => termRaw f R src t
+    | _ => pure ()
+
+def blockCodeRaw (f : FunId) (R : RawTables) (uses : Src.NatMap Nat) (src : Nat)
+    (b : Cfg.Block) : M Unit :=
+  match fusable R.base uses b with
+  | some (init, c, a, a') => do if ← instrsRaw f R init then fusedEndRaw f R src b c a a'
+  | none => do if ← instrsRaw f R b.body then termRaw f R src b.term
+
+def blockRaw (f : FunId) (R : RawTables) (uses : Src.NatMap Nat) (src : Nat) (entry : Bool)
+    (b : Cfg.Block) : M Unit := do
+  openAt 0 (if entry then [] else b.params.map (·.1))
+  blockCodeRaw f R uses src b
+
+def chunksRaw (f : FunId) (R : RawTables) (uses : Src.NatMap Nat) (merged : Bool) :
+    List (Cfg.Block × Nat) → VReg → Except Error (List (List PBlock) × VReg)
+  | [], fresh => pure ([], fresh)
+  | (b, i) :: bs, fresh => do
+    let ((), st) ← (blockRaw f R uses i (merged && i == 0) b).run { fresh }
+    let blocks ← chunkBlocks f st
+    let (rest, fresh) ← chunksRaw f R uses merged bs st.fresh
+    pure (blocks :: rest, fresh)
+
+def functionRaw' (R : RawTables) (f : FunId) (fd : Cfg.Fun) :
+    Except Error (List VReg × List Lir.Block) := do
+  let some b0 := fd.blocks.head? | throw (.missingBlock f 0)
+  if let some b := misordered fd then throw (.edgeOrder f b)
+  let merged := !(fd.blocks.any fun b => b.term.edges.any (·.target == 0))
+  let supply := max fd.vars (maxVar fd + 1)
+  let arity := b0.params.length
+  let (params, supply) :=
+    if merged then (b0.params.map (·.1), supply)
+    else ((List.range arity).map (supply + ·), supply + arity)
+  let uses := useCounts fd
+  let (cs, _) ← chunksRaw f R uses merged fd.blocks.zipIdx supply
+  let (starts, _) := chunkStarts (if merged then 0 else 1) cs
+  let body ← resolveChunks f starts cs.zipIdx
+  let entry : List Lir.Block :=
+    if merged then [] else [{ term := .jump { target := starts.getD 0 1, args := params.map .v } }]
+  pure (params, entry ++ body)
+
+def function (R : RawTables) (f : FunId) (fd : Cfg.Fun) (conv : Lir.Conv) :
+    Except Error Lir.Func := do
+  let (params, raw) ← functionRaw' R f fd
+  let seen := reachable raw
+  unless reachClosed raw seen do throw (.internal f "a reached block has an unreached successor")
+  pure (Lir.Func.splitCriticalEdges
+    { name := s!"f{f}", params, results := 1, blocks := (pruneWith seen raw).toArray, conv })
+
+def functions (R : RawTables) (P : Cfg.Program) (roots : List (FunId × String)) :
+    List Nat → Except Error (List Lir.Func)
+  | [] => pure []
+  | f :: fs => do
+    let some fd := P.fun? f | throw (.missingFun f)
+    let conv := match roots.lookup f with
+      | some s => .sysvExport s
+      | none => .internal
+    pure ((← function R f fd conv) :: (← functions R P roots fs))
+
+end LowerRaw
+
 end IxCC.Rt

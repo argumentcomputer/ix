@@ -423,12 +423,15 @@ def stepCost (C : Cfg) (env : Env) (here : Here) (e : Exp) (cap : Nat) : Nat :=
     | .ret a => atomsCost [a]
     | _ => 0
   let census := if C.shrink then
-      e.nodesUpTo cap + here.d + (match e with
-        | .bind _ (.call g _) _ => dispScanCost C.prog g
-        | .jump j _ => match env.jσ[j]? with
-          | some (.mk _ _ _ _ _ b _) | some (.pend _ _ _ b) => b.nodesUpTo cap
-          | none => 0
-        | _ => 0)
+      match e with
+      | .tick _ | .ret _ | .trap => 0
+      | _ =>
+        e.nodesUpTo cap + here.d + (match e with
+          | .bind _ (.call g _) _ => dispScanCost C.prog g
+          | .jump j _ => match env.jσ[j]? with
+            | some (.mk _ _ _ _ _ b _) | some (.pend _ _ _ b) => b.nodesUpTo cap
+            | none => 0
+          | _ => 0)
     else 0
   let redirect := match e, C.redirect with
     | .bind _ (.call _ _) _, some r => r.holes.length
@@ -447,14 +450,12 @@ def chargeWork (cost : Nat → Nat) : M Unit := fun s =>
   if s.work + cost (maxWalkWork - s.work) > maxWalkWork then .error "walk: work budget exhausted"
   else .ok ((), { s with work := s.work + cost (maxWalkWork - s.work) })
 
-/-- Walk steps one walk may have on the native stack at once: four times below
-the fewest at which a walk overflows an 8 MiB stack (nested single-alternative
-`case`s, about 12,290; see `docs/compiler-design.md`, "Middle-end budgets"),
-and 2.4 times the most a committed program's walk reaches (1,252).
-A walk recurses natively through its global and, below the rest of a caller,
-through every copy it splices in, so the depth checks on its input do not bound
-this alone. -/
-def maxWalkDepth : Nat := 3072
+/-- Walk steps one walk may have on the native stack at once: half the fewest at
+which a walk overflows an 8 MiB stack (nested single-alternative `case`s, about
+12,290; see `docs/compiler-design.md`, "Middle-end budgets"). A walk recurses
+natively through its global and, below the rest of a caller, through every copy
+it splices in, so the depth checks on its input do not bound this alone. -/
+def maxWalkDepth : Nat := 6144
 
 /-- Refuse a step `lvl` walk steps deep once that passes `maxWalkDepth`, and
 record the deepest. -/
@@ -551,6 +552,49 @@ def knownPrim (facts : Src.NatMap Fact) (p : Lam.Prim) (os : List Opd) : Nat →
     | some (.succ y) =>
       if decide (p = .natAdd ∧ os = [y, .lit (.nat 1)]) then some (.lvl l) else knownPrim facts p os l
     | _ => knownPrim facts p os l
+
+/-- Extract known elements of a finite boxed `List` spine built from `K.listNil`/`K.listCons`
+facts in `facts` (distinct from `Nat` constructor pins so `asCtor` uniquely identifies `.con`). -/
+def knownListElems (K : Lam.Known) (facts : Src.NatMap Fact) (nilK consK : Key.CtorKey) :
+    Nat → Opd → Option (List Opd)
+  | 0, _ => none
+  | fuel + 1, .lvl l =>
+    match facts.get? l with
+    | some (.ctor c []) =>
+      if decide (c = nilK) then some [] else none
+    | some (.ctor c [hd, tl]) =>
+      if decide (c = consK) then
+        (knownListElems K facts nilK consK fuel tl).map (hd :: ·)
+      else none
+    | _ => none
+  | _, _ => none
+
+/-- Known element operands of a statically constructed array (`arrEmpty` or `arrOfList` of a
+known finite `List` spine). -/
+def knownArrElems (K : Lam.Known) (facts : Src.NatMap Fact) (o : Opd) : Option (List Opd) :=
+  match o with
+  | .lvl l =>
+    match facts.get? l with
+    | some (.prim (.arr .empty) [_]) => some []
+    | some (.prim (.arr .ofList) [xs]) =>
+      match K.listNil, K.listCons with
+      | some nilK, some consK =>
+        if K.natZero != some nilK && K.natSucc != some nilK &&
+            K.natZero != some consK && K.natSucc != some consK then
+          knownListElems K facts nilK consK 512 xs
+        else none
+      | _, _ => none
+    | _ => none
+  | _ => none
+
+/-- Fold `arrSize` and constant-index `arrGet` over statically known arrays (`arrEmpty` and
+`arrOfList` of known literal/variable lists). -/
+def foldArr (K : Lam.Known) (facts : Src.NatMap Fact) : Lam.Prim → List Opd → Option Opd
+  | .arr .size, [a] =>
+    (knownArrElems K facts a).map fun es => .lit (.nat es.length)
+  | .arr .get, [a, .lit (.nat i)] =>
+    (knownArrElems K facts a).bind fun es => es[i]?
+  | _, _ => none
 
 /-- `natBle [x, m]` where `x = y + 1` is known (`Fact.succ`): the operands `[y, m]` of the
 `natBlt` with the same result (`y + 1 ≤ m ↔ y < m`). Lean's `x < y` on `Nat` (`Nat.decLt`, and
@@ -868,7 +912,7 @@ def walkBind (C : Cfg) : Nat → Env → Here → V3.LetMode → Bind → Exp �
           if dead then skip (.opd .box) else emit (.con key []) (some (.ctor key []))
         | none => emit (.prim p (atoms here.d os)) fact
       | none =>
-        match (if C.shrink then knownPrim here.facts p os here.d else none) with
+        match (if C.shrink then (foldArr K here.facts p os).orElse fun _ => knownPrim here.facts p os here.d else none) with
         | some o => do fire fun f => { f with fold := f.fold + 1 }; skip (.opd o)
         | none =>
           if dead && !p.mayTrap then do fire fun f => { f with dead := f.dead + 1 }; skip (.opd .box)

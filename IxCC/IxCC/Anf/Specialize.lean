@@ -141,9 +141,16 @@ def Trees.levelHole (t : Trees) (l : Nat) : Trees × Nat :=
     let (t, h) := t.hole (.level l)
     ({ t with levelHoles := t.levelHoles ++ [(l, h)] }, h)
 
-/-- Distinct elements, first occurrences first (structural). -/
+/-- Distinct elements, first occurrences first (structural, `O(k log k)` via `NatSet`). -/
+def dedupGo (seen : Src.NatSet) (acc : List Nat) : List Nat → List Nat
+  | [] => acc.reverse
+  | x :: xs =>
+    if seen.contains x then dedupGo seen acc xs
+    else dedupGo (seen.insert x) (x :: acc) xs
+
+/-- Distinct elements, first occurrences first. -/
 def dedup (xs : List Nat) : List Nat :=
-  (xs.foldl (fun acc x => if acc.contains x then acc else x :: acc) []).reverse
+  dedupGo .leaf [] xs
 
 /-- Insert into an ascending list (structural). -/
 def insertSorted (x : Nat) : List Nat → List Nat
@@ -323,10 +330,10 @@ def treesWork (defs : Src.NatMap Def) (cap : Nat) : Nat → List Opd → Nat →
           else
             let frees := b.free ps.length
             let k := frees.length
-            if acc + n + k * k > cap then acc + n + k * k + 1
+            if acc + n + k > cap then acc + n + k + 1
             else
               treesWork defs cap fuel ((dedup frees).map (fun j => Opd.lvl (df - 1 - j)) ++ todo)
-                (acc + 1 + n + k * k)
+                (acc + 1 + n + k)
         | some (.pap fl _ _ _ as) => treesWork defs cap fuel (.lvl fl :: as ++ todo) (acc + 2 + as.length)
         | _ => treesWork defs cap fuel todo (acc + 1)
       | _ => treesWork defs cap fuel todo (acc + 1)
@@ -580,15 +587,44 @@ def maxCertDecisions : Nat := 64
 `Recheck.checkMidStep` applies). -/
 def maxCertMask : Nat := 64
 
+mutual
+
+private def bindHasApp : Bind → Bool
+  | .app .. => true
+  | .fn _ b => expHasApp b
+  | _ => false
+
+private def expHasApp : Exp → Bool
+  | .bind _ b e => bindHasApp b || expHasApp e
+  | .join _ _ b e => expHasApp b || expHasApp e
+  | .case _ alts d => altsHasApp alts || optHasApp d
+  | .tick e => expHasApp e
+  | .jump .. | .ret _ | .trap => false
+
+private def altsHasApp : List Alt → Bool
+  | [] => false
+  | .mk _ _ b :: rest => expHasApp b || altsHasApp rest
+
+private def optHasApp : Option Exp → Bool
+  | none => false
+  | some e => expHasApp e
+
+end
+
 /-- Lean's `@[specialize]` default for fixed instance and higher-order
 arguments: in every caller, specialise each self-recursive callee on the
 parameters it passes unchanged to itself (sites whose masked arguments are
 all unknown are left alone by the pass). Each caller's callees are taken
-once each, in first-call order, and their masks looked up in a map. The
-first `maxSpecs` decisions are kept (at most `maxCertDecisions`), of
-callees of at most `maxCertMask` parameters. -/
+once each, in first-call order, and their masks looked up in a map. Higher-order
+callees (whose bodies contain an unknown `.app`, such as `forIn'.loop` or
+`List.map`) are ordered ahead of first-order callees so budget capping never
+starves closure-eliminating specializations. The first `maxSpecs` decisions are
+kept (at most `maxCertDecisions`), of callees of at most `maxCertMask` parameters. -/
 def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
   let masks : Src.NatMap (List Bool) := Src.NatMap.ofList (P.globalList.map fun (g, gd) => (g, fixedMask g gd))
+  let hoCallees : Src.NatSet :=
+    P.globalList.foldl (init := .leaf) fun s (g, gd) =>
+      if expHasApp gd.body then s.insert g else s
   let ds := P.globalList.flatMap fun (f, gd) =>
     let callees := (gd.body.sites.foldl (init := (Src.NatSet.ofList [], ([] : List GlobalId)))
       fun (seen, acc) g => if seen.contains g then (seen, acc) else (seen.insert g, g :: acc)).2.reverse
@@ -596,7 +632,9 @@ def produce (B : Budgets) (inv : Nat) (P : Program) : Cert :=
       match masks.get? g with
       | some mask => if g != f && mask.any id then some { caller := f, callee := g, mask } else none
       | none => none
-  let eligible := ds.filter (·.mask.length ≤ maxCertMask)
+  let eligible0 := ds.filter (·.mask.length ≤ maxCertMask)
+  let (hoDs, foDs) := eligible0.partition fun d => hoCallees.contains d.callee
+  let eligible := hoDs ++ foDs
   let cap := min B.maxSpecs maxCertDecisions
   let chosen :=
     if eligible.length ≤ cap then eligible

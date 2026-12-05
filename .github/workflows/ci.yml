@@ -7,9 +7,15 @@ on:
     # intentionally not short-circuited to `skipped`, because GitHub treats a
     # skipped required check (`ci-gate`) as passing over a prior failure.
     types: [opened, synchronize, reopened, ready_for_review, edited]
+  # A merge-queue entry runs the ready-PR job set against the queue's merge
+  # commit (the PR on top of `main` and of every entry ahead of it). The
+  # required check, `ci-gate / pass`, is the same one the PR reports, so a
+  # failure here removes the entry from the queue.
+  merge_group:
   # Pushes to main run build-only cache-warming steps so each sticky-disk
-  # lineage keeps a fresh `main` snapshot (new PR branches fall back to
-  # `main`'s snapshot) and the S3 `.ixa` artifact cache stays warm.
+  # lineage keeps a fresh `main` snapshot (new PR branches and merge-queue
+  # entries fall back to `main`'s snapshot) and the S3 `.ixa` artifact cache
+  # stays warm.
   push:
     branches: [main]
   workflow_dispatch:
@@ -17,6 +23,9 @@ on:
 permissions:
   contents: read
 
+# `github.head_ref` is set only on `pull_request`, so a new push to a PR
+# supersedes that PR's run while merge-queue entries, pushes to main and
+# manual dispatches each get their own group and are never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
@@ -29,6 +38,7 @@ jobs:
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
@@ -81,29 +91,12 @@ jobs:
               - 'rustfmt.toml'
               - '.github/valgrind.supp'
               - 'Tests/Fixtures/**'
+              - 'tools/formal-aiur.keys'
             contracts:
               - 'contracts/**'
-              - 'crates/proof-compression/verifying-keys/**'
             cuda:
-              - 'crates/aggregate-controller/**'
-              - 'crates/aiur/**'
-              - 'crates/aiur-codegen/**'
-              - 'crates/aiur-codegen-tests/**'
-              - 'crates/aiur-tracegen/**'
-              - 'crates/aiur-tracegen-tests/**'
-              - 'crates/formal-generated/**'
-              - 'crates/ixvm/**'
-              - 'crates/ixvm-native/**'
-              - 'crates/ffi/**'
-              - 'crates/proof-compression/**'
-              - 'crates/stark-verifier/**'
-              - 'crates/stark-verifier-native/**'
-              - 'crates/ix-prover/**'
-              - 'crates/common/**'
-              - 'crates/ixon/**'
-              - 'crates/record-pool/**'
-              - 'crates/stark-key/**'
-              - 'crates/stark-shrinker/**'
+              # Every workspace crate is in the dependency graph of a `cuda` feature.
+              - 'crates/**'
             host:
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
@@ -119,66 +112,30 @@ jobs:
               - 'Apps/**'
               - 'Benchmarks/**'
               - 'c/**'
-              - 'Aiur/Aiur/Ixon.lean'
-              - 'Aiur/Aiur/Ixon/**'
-              - 'IxVM/IxVM/Fixture.lean'
+              # `Main.lean` imports the Aiur, IxVM and MultiStark packages, so the
+              # `ix` binary the host tests run is built from all three.
+              - 'Aiur/**'
+              - 'IxVM/**'
+              - 'MultiStark/**'
               - 'Scripts/SourceHygiene.lean'
               - 'Scripts/CheckCiFilters.lean'
               - 'Scripts/FriSecurity.lean'
               - 'tools/formal-aiur.keys'
+              - '.github/fixtures/**'
             kernel:
+              # The bootstrap check runs `ix compile`, so everything `ix` is built
+              # from is here; the audit targets import a subset of it.
+              - 'Main.lean'
+              - 'Ix.lean'
+              - 'Ix/**'
               - 'IxCK/**'
+              - 'Aiur/**'
+              - 'IxVM/**'
+              - 'MultiStark/**'
+              - 'FormalAiurKeys.lean'
+              - 'FormalCodegen.lean'
+              - 'tools/formal-aiur.keys'
               - 'Models/SetTheory/**'
-              - 'Ix/Address/**'
-              - 'Ix/Address.lean'
-              - 'Ix/Aiur/**'
-              - 'Ix/AssumptionTree.lean'
-              - 'Ix/CanonM.lean'
-              - 'Ix/Cert/**'
-              - 'Ix/Claim*.lean'
-              - 'Ix/Cli/Common.lean'
-              - 'Ix/Common.lean'
-              - 'Ix/Compile/**'
-              - 'Ix/CompileCert/**'
-              - 'Ix/CompileCertified.lean'
-              - 'Ix/CompileDriver.lean'
-              - 'Ix/CompileM.lean'
-              - 'Ix/CondenseM.lean'
-              - 'Ix/Environment.lean'
-              - 'Ix/EnvScope.lean'
-              - 'Ix/GraphM.lean'
-              - 'Ix/Ground.lean'
-              - 'Ix/HostAdmission.lean'
-              - 'Ix/HostAdmission/**'
-              - 'Ix/IndFlags.lean'
-              - 'Ix/Ixon/**'
-              - 'Ix/Ixon.lean'
-              - 'Ix/IxonContract.lean'
-              - 'Ix/IxonUniv.lean'
-              - 'Ix/KernelCheck/**'
-              - 'Ix/KernelDisplay/**'
-              - 'Ix/LeanExport.lean'
-              - 'Ix/LeanIngress/**'
-              - 'Ix/LeanIngress.lean'
-              - 'Ix/Merkle.lean'
-              - 'Ix/Meta.lean'
-              - 'Ix/Mutual.lean'
-              - 'Ix/RoleBinding/**'
-              - 'Ix/RoleEvidence.lean'
-              - 'Ix/SOrder.lean'
-              - 'Ix/SemanticContract.lean'
-              - 'Ix/Sharing/**'
-              - 'Ix/SpecDigest/**'
-              - 'Ix/SpecDigest.lean'
-              - 'Ix/Store.lean'
-              - 'Ix/Typing.lean'
-              - 'Ix/IxVM/ClaimSeeds.lean'
-              - 'Ix/IxVM/Consistency/**'
-              - 'Ix/IxVM/ConsistencyAudit.lean'
-              - 'Ix/IxVM/ConsistencyModelAudit.lean'
-              - 'Ix/IxVM/PwHints.lean'
-              - 'Ix/IxVM/RecordSections.lean'
-              - 'Ix/IxVM/Refinement/Claim.lean'
               - 'IxSharingVerify.lean'
               - 'IxSharingVerify/**'
               - 'Benchmarks/Kernel/**'
@@ -198,11 +155,8 @@ jobs:
               - 'Ix/Aggr/**'
               - 'Ix/Aiur/**'
               - 'Ix/MultiStark/**'
-              - 'Ix/IxVM/ClaimSeeds.lean'
-              - 'Ix/IxVM/Consistency/**'
-              - 'Ix/IxVM/ConsistencyAudit.lean'
-              - 'Ix/IxVM/ConsistencyModelAudit.lean'
-              - 'Ix/IxVM/Refinement/**'
+              - 'Ix/IxVM/**'
+              - 'Ix/KernelCheck/**'
               - 'Ix/SpecDigest/**'
               - 'Ix/SpecDigest.lean'
               - 'Ix/CanonM.lean'
@@ -224,6 +178,7 @@ jobs:
               - 'Ix/LeanIngress/**'
               - 'Ix/LeanIngress.lean'
               - 'Ix/Merkle.lean'
+              - 'Ix/MultiStark/**'
               - 'Ix/Mutual.lean'
               - 'Ix/RoleBinding/**'
               - 'Ix/RoleEvidence.lean'
@@ -249,86 +204,40 @@ jobs:
               - 'Tests/Ix/Kernel/KernelLayout.lean'
               - 'Scripts/KernelReplay.lean'
             formal:
+              # The formal jobs build `ix` and drive it from their tests.
+              - 'Main.lean'
+              - 'Ix.lean'
+              - 'Ix/**'
+              - 'IxCK/**'
               - 'Aiur/**'
               - 'IxVM/**'
               - 'MultiStark/**'
               - 'IxVMRefinement/**'
-              - 'IxCK/**'
               - 'FormalAiurKeys.lean'
               - 'FormalCodegen.lean'
-              - 'Ix/Address/**'
-              - 'Ix/Address.lean'
-              - 'Ix/CanonM.lean'
-              - 'Ix/Cert/**'
-              - 'Ix/Check.lean'
-              - 'Ix/Common.lean'
-              - 'Ix/FormalCompiler.lean'
-              - 'Ix/FormalCompiler/**'
-              - 'Ix/FormalProver.lean'
-              - 'Ix/IxVM/**'
-              - 'Ix/Compile/**'
-              - 'Ix/CompileCert/**'
-              - 'Ix/CompileM.lean'
-              - 'Ix/CompileCertified.lean'
-              - 'Ix/CompileDriver.lean'
-              - 'Ix/CondenseM.lean'
-              - 'Ix/Environment.lean'
-              - 'Ix/GraphM.lean'
-              - 'Ix/Ground.lean'
-              - 'Ix/IndFlags.lean'
-              - 'Ix/Ixon/**'
-              - 'Ix/Ixon.lean'
-              - 'Ix/IxonContract.lean'
-              - 'Ix/IxonUniv.lean'
-              - 'Ix/LeanIngress/**'
-              - 'Ix/LeanIngress.lean'
-              - 'Ix/Merkle.lean'
-              - 'Ix/Meta.lean'
-              - 'Ix/Mutual.lean'
-              - 'Ix/Claim*.lean'
-              - 'Ix/AssumptionTree.lean'
-              - 'Ix/Aggr/**'
-              - 'Ix/Aiur/**'
-              - 'Ix/DynamicLink/**'
-              - 'Ix/MultiStark/**'
-              - 'Ix/Shard/**'
-              - 'Ix/Sharing/**'
-              - 'Ix/RoleBinding/**'
-              - 'Ix/RoleEvidence.lean'
-              - 'Ix/SOrder.lean'
-              - 'Ix/SemanticContract.lean'
-              - 'Ix/HostAdmission.lean'
-              - 'Ix/HostAdmission/**'
-              - 'Ix/SpecDigest/**'
-              - 'Ix/SpecDigest.lean'
-              - 'Ix/Store.lean'
-              - 'Ix/Aiur*.lean'
-              - 'Ix/Cli/Aiur*.lean'
-              - 'Ix/Cli/CatalogAggregate.lean'
-              - 'Ix/Cli/CheckCmd.lean'
-              - 'Ix/Cli/Formal*.lean'
-              - 'Ix/Cli/Prove*.lean'
-              - 'Ix/Cli/Verify*.lean'
-              - 'Ix/Cli/Aggr*.lean'
-              - 'Ix/Cli/ClaimPolicy.lean'
-              - 'Ix/Cli/CodegenCmd.lean'
+              - 'tools/formal-aiur.keys'
               - 'Scripts/CheckFormal.lean'
               - 'Scripts/FriSecurity.lean'
               - 'Tests/Formal*.lean'
               - 'Tests/FormalChecks/**'
-              - 'Tests/VerifyPath.lean'
+              - 'Tests/Registry.lean'
+              - 'Tests/Gen/**'
+              - 'Tests/FFI/Ixon.lean'
+              - 'Tests/Ix/IxVM*.lean'
+              - 'Tests/Ix/IxonGolden.lean'
+              - 'Tests/Ix/ResourceAddressed.lean'
+              - 'Tests/Ix/Compile/Mutual.lean'
+              - 'Tests/Ix/Kernel/**'
+              - 'Benchmarks/Kernel/**'
               - 'Tests/Fixtures/MultiStark/**'
               - 'Tests/Fixtures/fri-security/**'
               - 'Tests/IxVMMain.lean'
               - 'Tests/Ix/IxVM/**'
               - 'Tests/Ix/MultiStarkVerifier.lean'
-              - 'Tests/Ix/Kernel/Arena.lean'
-              - 'Tests/Ix/Kernel/ModelLaws.lean'
               - 'Tests/Ix/InstanceSymbols.lean'
               - 'Tests/Ix/VMSource.lean'
               - 'Tests/Ix/IOIngress.lean'
               - 'Tests/AggrBindingReuse.lean'
-              - 'tools/formal-aiur.keys'
               - 'Scripts/CheckFormalKeys.lean'
               - 'Scripts/CheckAiurCompressionFixtures.lean'
               - 'Scripts/KernelReplay.lean'
@@ -423,6 +332,15 @@ jobs:
               - 'lakefile.lean'
               - '.github/workflows/ci.yml'
               - '.github/actions/**'
+            ffi:
+              # The Lean import closure of `ffi-tests`, which the Valgrind job runs.
+              - 'Ix/**'
+              - 'IxCK/**'
+              - 'Tests/FFI.lean'
+              - 'Tests/FFI/**'
+              - 'Tests/FFIMain.lean'
+              - 'Tests/Gen/**'
+              - 'Tests/Sha256.lean'
       - name: Resolve job plan
         id: plan
         env:
@@ -439,7 +357,11 @@ jobs:
           F_IXCC: ${{ steps.filter.outputs.ixcc }}
           F_IXCC_AIUR: ${{ steps.filter.outputs.ixcc-aiur }}
           F_KERNEL_BRIDGE: ${{ steps.filter.outputs.kernel-bridge }}
+          F_FFI: ${{ steps.filter.outputs.ffi }}
         run: |
+          # `merge_group` sets neither flag, so a queue entry plans the same
+          # jobs as a ready PR; `dorny/paths-filter` diffs the merge group's
+          # `base_sha..head_sha` there.
           is_push=false
           is_draft=false
           if [ "$EVENT_NAME" = "push" ]; then
@@ -449,19 +371,21 @@ jobs:
           fi
 
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            rust=true; cuda=true; contracts=true; host=true; kernel=true; refinement=true; formal=true; ixcc=true; ixcc_aiur=true; kernel_bridge=true
+            rust=true; cuda=true; contracts=true; host=true; kernel=true; refinement=true; formal=true; ixcc=true; ixcc_aiur=true; kernel_bridge=true; ffi=true
           else
-            rust=false; cuda=false; contracts=false; host=false; kernel=false; refinement=false; formal=false; ixcc=false; ixcc_aiur=false; kernel_bridge=false
+            rust=false; cuda=false; contracts=false; host=false; kernel=false; refinement=false; formal=false; ixcc=false; ixcc_aiur=false; kernel_bridge=false; ffi=false
             [ "$F_GLOBAL" = "true" ] || [ "$F_RUST" = "true" ] && rust=true
             [ "$F_GLOBAL" = "true" ] || [ "$F_CUDA" = "true" ] && cuda=true
             [ "$F_GLOBAL" = "true" ] || [ "$F_CONTRACTS" = "true" ] && contracts=true
+            # `host` and `kernel` build `ix`, which links the Rust archive.
             [ "$F_GLOBAL" = "true" ] || [ "$F_HOST" = "true" ] || [ "$F_RUST" = "true" ] && host=true
-            [ "$F_GLOBAL" = "true" ] || [ "$F_KERNEL" = "true" ] && kernel=true
+            [ "$F_GLOBAL" = "true" ] || [ "$F_KERNEL" = "true" ] || [ "$F_RUST" = "true" ] && kernel=true
             [ "$F_GLOBAL" = "true" ] || [ "$F_REFINEMENT" = "true" ] && refinement=true
             [ "$F_GLOBAL" = "true" ] || [ "$F_FORMAL" = "true" ] || [ "$F_REFINEMENT" = "true" ] && formal=true
             [ "$F_GLOBAL" = "true" ] || [ "$F_IXCC" = "true" ] && ixcc=true
             [ "$F_GLOBAL" = "true" ] || [ "$F_IXCC_AIUR" = "true" ] && ixcc_aiur=true
             [ "$F_GLOBAL" = "true" ] || [ "$F_KERNEL_BRIDGE" = "true" ] && kernel_bridge=true
+            [ "$F_GLOBAL" = "true" ] || [ "$F_FFI" = "true" ] || [ "$F_RUST" = "true" ] && ffi=true
           fi
 
           run_quick=false
@@ -507,7 +431,7 @@ jobs:
             if [ "$is_draft" = "false" ]; then
               [ "$host" = "true" ] && run_host_heavy=true
               [ "$kernel" = "true" ] && run_kernel=true
-              [ "$rust" = "true" ] && run_valgrind=true
+              [ "$ffi" = "true" ] && run_valgrind=true
               [ "$formal" = "true" ] && run_formal_build=true
               [ "$formal" = "true" ] && run_formal_tests=true
               [ "$refinement" = "true" ] && run_refinement=true
@@ -549,6 +473,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_lints == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -565,6 +490,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_quick == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -583,6 +509,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_rust == 'true'
     runs-on: runs-on=${{ github.run_id }}-rust-test-${{ github.run_attempt }}/cpu=8/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-rust-test-x86-64-v4:50gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -646,6 +573,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_cuda == 'true'
     runs-on: runs-on=${{ github.run_id }}-cuda-compile-${{ github.run_attempt }}/cpu=8/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/extras=s3-cache
+    timeout-minutes: 60
     container:
       image: nvidia/cuda:13.3.1-devel-ubuntu26.04
     env:
@@ -664,39 +592,34 @@ jobs:
         with:
           codegen: portable
           cache-key: cuda-13.3.1-ubuntu26
-      # Restore `.lake` on PRs without paying the ~5m cache-save tax on every
-      # PR commit; pushes to main refresh the baseline `.lake` snapshot.
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: lake-cache
-        with:
-          path: .lake
-          key: lake-cuda-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'rust-toolchain.toml') }}-${{ github.sha }}
-          restore-keys: lake-cuda-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'rust-toolchain.toml') }}-
+      # `ffi-tests` never imports Mathlib, so its oleans are not fetched.
       - uses: leanprover/lean-action@50fcf42d2e460296f1a34b402e990d1b24f8b596 # v1.6.0
         with:
           auto-config: false
           use-github-cache: false
-          use-mathlib-cache: true
+          use-mathlib-cache: false
       # Share a single Cargo target directory across all CUDA compile/link steps
       # so Plonky3, multi-stark, and CUDA kernels compile once instead of twice.
       - name: Check CUDA Rust targets (clippy)
         run: cargo clippy --release --locked --workspace --all-targets --features ix-ffi/parallel,ix-ffi/cuda,ix-proof-compression/cuda,ixvm/cuda,stark-verifier/cuda,ix-prover/cuda,stark-shrinker/cuda --no-deps -- -D warnings
       - name: Link separate Aiur CUDA hosts
         run: cargo build --release --locked -p ixvm -p stark-verifier -p ix-prover --features parallel,cuda --bin ixvm-proof --bin stark-verifier --bin ix-prover
+      # `ffi-tests` is the smallest executable that links the Rust archive: its
+      # import closure is a few dozen host modules, with no Aiur and no
+      # Mathlib. Under IX_CUDA the archive is built with the `cuda` feature, so
+      # this goes through the same `ld` script, shared-library snapshot and
+      # rpath as `ix` does. The Lean closure of `ix`, which does not depend on
+      # IX_CUDA, is left to `host-build`, and the CUDA build of `ix` itself to
+      # `nightly-cuda` in nightly.yml.
       - name: Link a CUDA-enabled Lean executable
-        run: IX_CUDA=1 lake build ix
-      - name: Save Lean cache on main
-        if: needs.changes.outputs.is_push == 'true' && steps.lake-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .lake
-          key: lake-cuda-13.3.1-ubuntu26-x86-64-v4-${{ hashFiles('lean-toolchain', 'lake-manifest.json', 'rust-toolchain.toml') }}-${{ github.sha }}
+        run: IX_CUDA=1 lake build ffi-tests
 
   contracts-test:
     name: Solidity verifier contract tests
     needs: changes
     if: needs.changes.outputs.run_contracts == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -714,6 +637,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_host_build == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-build-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -750,6 +674,7 @@ jobs:
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_fast == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-primary-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -793,6 +718,7 @@ jobs:
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_fast == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-cli-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -828,6 +754,7 @@ jobs:
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_fast == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-lint-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -863,6 +790,7 @@ jobs:
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_heavy == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-landing-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -898,6 +826,7 @@ jobs:
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_heavy == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-closures-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -933,6 +862,7 @@ jobs:
     needs: [changes, host-build]
     if: needs.changes.outputs.run_host_heavy == 'true'
     runs-on: runs-on=${{ github.run_id }}-host-misc-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -970,6 +900,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_kernel == 'true'
     runs-on: runs-on=${{ github.run_id }}-certified-kernel-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-kernel-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1067,6 +998,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_valgrind == 'true'
     runs-on: runs-on=${{ github.run_id }}-valgrind-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1285,6 +1217,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run_refinement == 'true'
     runs-on: runs-on=${{ github.run_id }}-ixvm-refinement-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-refinement-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1434,6 +1367,7 @@ jobs:
     needs: [changes, host-build, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
     runs-on: runs-on=${{ github.run_id }}-ixvm-tier-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1480,6 +1414,7 @@ jobs:
     needs: [changes, host-build, formal-build-export]
     if: needs.changes.outputs.run_formal_tests == 'true'
     runs-on: runs-on=${{ github.run_id }}-binding-proof-${{ github.run_attempt }}/cpu=32/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1547,6 +1482,7 @@ jobs:
     permissions:
       contents: read
     runs-on: runs-on=${{ github.run_id }}-ixcc-replay-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-replay-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1582,6 +1518,7 @@ jobs:
     permissions:
       contents: read
     runs-on: runs-on=${{ github.run_id }}-ixcc-aiur-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-ixcc-aiur-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1627,6 +1564,7 @@ jobs:
     permissions:
       contents: read
     runs-on: runs-on=${{ github.run_id }}-kernel-bridge-${{ github.run_attempt }}/cpu=16/family=r7i+r8i+r7a+r8a/image=ubuntu26-full-x64/volume=100gb/sticky=ci-host-x86-64-v4-100gb:100gb/extras=s3-cache
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1685,6 +1623,7 @@ jobs:
       - ixcc-aiur
       - kernel-bridge
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Verify planned jobs succeeded
         env:

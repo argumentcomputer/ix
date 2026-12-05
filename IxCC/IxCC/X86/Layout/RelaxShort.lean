@@ -52,23 +52,87 @@ structure CompactStats where
 
 /-! ## Loop-header and function-entry detection -/
 
-/-- Identify loop headers: blocks targeted by a back-edge (`target ≤ src`)
-from any terminator in linearized order. -/
-def loopHeaderFlags (program : Program) : Array Bool := Id.run do
+/-- Ordered intra-procedural terminator successors of block `b` for DFS loop-header
+detection: fallthrough / lower-index hot paths are explored before taken / cold paths
+so return edges from cold slow paths (`cold → hot join`) and diamond/peel backward
+merges are classified as cross-edges rather than loop back-edges. -/
+def layoutDfsSuccs (b : Block) : List Nat :=
+  match b.terminator with
+  | .jump t | .tailCall t => [t.toNat]
+  | .branch _ _ _ yes no .fall => [no.toNat, yes.toNat]
+  | .branch _ _ _ yes no .rel32 =>
+      if no.toNat ≤ yes.toNat then [no.toNat, yes.toNat] else [yes.toNat, no.toNat]
+  | .ret => []
+
+private def collectCallEntriesAux (n : Nat) : List Instr → NatSet → NatSet
+  | [], acc => acc
+  | .call t :: rest, acc =>
+      let acc' := if t.toNat < n then acc.insert t.toNat else acc
+      collectCallEntriesAux n rest acc'
+  | _ :: rest, acc => collectCallEntriesAux n rest acc
+
+private def buildDfsGraphAux (n : Nat) :
+    Nat → List Block → NatMap (List Nat) → NatSet → NatMap (List Nat) × NatSet
+  | _, [], sm, es => (sm, es)
+  | i, b :: rest, sm, es =>
+      buildDfsGraphAux n (i + 1) rest (sm.insert i (layoutDfsSuccs b))
+        (collectCallEntriesAux n b.instructions.toList es)
+
+/-- Iterative explicit-stack DFS over `succMap` recording true natural-loop headers:
+blocks targeted by a DFS back-edge (`t ∈ onPath ∧ t ≤ b`). Pure structural recursion
+on fuel (`3 * n + 1` suffices since each block is pushed at most once with ≤ 2 edges)
+so both runtime and kernel-recheck paths share the exact same algorithm. -/
+private def dfsLoopHeadersAux (n : Nat) (succMap : NatMap (List Nat)) :
+    Nat → List (Nat × List Nat) → NatSet → NatSet → NatMap Bool → NatSet × NatMap Bool
+  | 0, _, _, seen, headers => (seen, headers)
+  | _, [], _, seen, headers => (seen, headers)
+  | fuel + 1, (b, []) :: rest, onPath, seen, headers =>
+      dfsLoopHeadersAux n succMap fuel rest (onPath.erase b) seen headers
+  | fuel + 1, (b, t :: ts) :: rest, onPath, seen, headers =>
+      if t < n then
+        if onPath.contains t then
+          let headers' := if t ≤ b then headers.insert t true else headers
+          dfsLoopHeadersAux n succMap fuel ((b, ts) :: rest) onPath seen headers'
+        else if seen.contains t then
+          dfsLoopHeadersAux n succMap fuel ((b, ts) :: rest) onPath seen headers
+        else
+          let tSuccs := (succMap.get? t).getD []
+          dfsLoopHeadersAux n succMap fuel ((t, tSuccs) :: (b, ts) :: rest)
+            (onPath.insert t) (seen.insert t) headers
+      else
+        dfsLoopHeadersAux n succMap fuel ((b, ts) :: rest) onPath seen headers
+
+private def dfsRootsAux (n fuel : Nat) (succMap : NatMap (List Nat)) :
+    List Nat → NatSet → NatMap Bool → NatSet × NatMap Bool
+  | [], seen, headers => (seen, headers)
+  | r :: rest, seen, headers =>
+      if r < n && !seen.contains r then
+        let rSuccs := (succMap.get? r).getD []
+        let (seen', headers') :=
+          dfsLoopHeadersAux n succMap fuel [(r, rSuccs)]
+            (({} : NatSet).insert r) (seen.insert r) headers
+        dfsRootsAux n fuel succMap rest seen' headers'
+      else
+        dfsRootsAux n fuel succMap rest seen headers
+
+/-- Kernel-evaluable natural loop-header map: detects true DFS back-edge targets
+(`t ∈ onPath ∧ t ≤ src`) exploring function entries first and fallthrough/hot edges
+before taken/cold edges, so cold slow-path return edges and diamond joins are never
+falsely aligned as loop headers. -/
+def loopHeaderMapK (program : Program) : NatMap Bool :=
   let n := program.blocks.size
-  let mut flags := Array.replicate n false
-  for src in List.range n do
-    let term := program.blocks[src]!.terminator
-    let mark (t : BlockId) (arr : Array Bool) : Array Bool :=
-      let ti := t.toNat
-      if ti < n && ti ≤ src then arr.set! ti true else arr
-    match term with
-    | .jump t | .tailCall t => flags := mark t flags
-    | .branch _ _ _ yes no _ =>
-        flags := mark yes flags
-        flags := mark no flags
-    | .ret => pure ()
-  return flags
+  let initEntries : NatSet :=
+    if program.entry.toNat < n then ({} : NatSet).insert program.entry.toNat else {}
+  let (succMap, entrySet) := buildDfsGraphAux n 0 program.blocks.toList ∅ initEntries
+  let fuel := 3 * n + 2
+  let (seen1, hdrs1) := dfsRootsAux n fuel succMap entrySet.toList {} ∅
+  (dfsRootsAux n fuel succMap (List.range n) seen1 hdrs1).2
+
+/-- Identify true loop headers: blocks targeted by a DFS back-edge (`target ≤ src`
+with `target` an ancestor on the active hot-first DFS path). -/
+def loopHeaderFlags (program : Program) : Array Bool :=
+  let m := loopHeaderMapK program
+  (List.range program.blocks.size).toArray.map fun i => (m.get? i).getD false
 
 /-- Identify function/call entry blocks directly from a linearized program:
 the program's entry block plus every internal `.call` target (and optionally

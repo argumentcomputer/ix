@@ -85,6 +85,9 @@ theorem eval_agrees_of {k' : Nat} (hk : k ≤ k') (ρ : Own.Env) (J : List JEntr
     rw [eval_dropSlot, eval_dropSlot]
     exact Agrees.ofOption _ fun _ _ => .bind (.refl _) fun H' _ =>
       eval_agrees_of hk ρ J H' c' (slots.erase s)
+  | .ensureUnique dst src c' =>
+    rw [eval_ensureUnique, eval_ensureUnique]
+    exact .bind (.refl _) fun p _ => eval_agrees_of hk (ρ.insert dst p.1) J p.2 c' slots
   | .jp j ps captured rec body c' =>
     rw [eval_jp, eval_jp]
     exact eval_agrees_of hk ρ _ H c' slots

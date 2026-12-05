@@ -30,15 +30,21 @@ theorem collect_tail {limit first : Nat} {i : Instr} {rest : List Instr} {table 
             simp [h1, h2] at hc
           · exact hc.2
           · exact hc.2
-        · cases i with
-          | bind x rhs =>
-            cases rhs with
-            | fir r =>
-              cases r <;> simp at hc <;> exact hc.2
-            | alloc c args kind =>
-              simp at hc; exact hc.2
-            | proj x key index =>
-              simp at hc; exact hc.2
+        · split at hc
+          · cases h3 : decodeEnsureUniq limit i with
+            | none => simp [h3] at hc
+            | some p =>
+              simp [h3] at hc
+              exact hc.2
+          · cases i with
+            | bind x rhs =>
+              cases rhs with
+              | fir r =>
+                cases r <;> simp at hc <;> exact hc.2
+              | alloc c args kind =>
+                simp at hc; exact hc.2
+              | proj x key index =>
+                simp at hc; exact hc.2
       exact ⟨tail, rfl, by intro s a h; simpa [← eq] using h⟩
 
 theorem collect_member {limit first : Nat} {code : List Instr} {table : ActionTable} {i : Instr}

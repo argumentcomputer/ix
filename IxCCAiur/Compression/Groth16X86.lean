@@ -1347,7 +1347,8 @@ def decodeClaimDigest32 (claimBytes : List Nat) : Option (Limb9 × Limb9) :=
   | some (pubs, []) => some pubs
   | _ => none
 
-/-- Validate non-infinity anchor invariants and curve membership on a `Groth16VK2`. -/
+/-- Validate non-infinity anchor invariants, curve membership, and prime-order `G2` subgroup
+membership (`ψ(Q) = [6x^2]Q`) on a `Groth16VK2`. -/
 def vk2CoreValid (vk : Groth16VK2) : Bool :=
   bif Nat.beq vk.alphaG1.isInf 0 then
     bif Nat.beq vk.betaG2.isInf 0 then
@@ -1355,10 +1356,16 @@ def vk2CoreValid (vk : Groth16VK2) : Bool :=
         bif Nat.beq vk.deltaG2.isInf 0 then
           bif g1OnCurve vk.alphaG1 then
             bif g2OnCurve vk.betaG2 then
-              bif g2OnCurve vk.gammaG2 then
-                bif g2OnCurve vk.deltaG2 then
-                  bif g1OnCurve vk.ic0 then
-                    bif g1OnCurve vk.ic1 then g1OnCurve vk.ic2 else false
+              bif g2InSubgroup vk.betaG2 then
+                bif g2OnCurve vk.gammaG2 then
+                  bif g2InSubgroup vk.gammaG2 then
+                    bif g2OnCurve vk.deltaG2 then
+                      bif g2InSubgroup vk.deltaG2 then
+                        bif g1OnCurve vk.ic0 then
+                          bif g1OnCurve vk.ic1 then g1OnCurve vk.ic2 else false
+                        else false
+                      else false
+                    else false
                   else false
                 else false
               else false

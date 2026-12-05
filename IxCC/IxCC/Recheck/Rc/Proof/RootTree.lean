@@ -194,18 +194,20 @@ namespace RcReplay
 theorem runFront_ctors {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front}
     (h : runFront cfg P cert = .ok f) : f.cfg.base.ctors = f.anf.ctors := by
   obtain ⟨-, -, -, ⟨rawFir, hfir, hsink⟩, -, hgen, -⟩ := runFront_spec h
-  have ht := congrArg Own.Tables.ctors (Cfg.Rc.generate_tables hgen)
-  exact ht.trans (hsink ▸ (Own.Plain.Sink.run_ctors rawFir).trans (Fir.Proof.lower_fields hfir).2.2.1)
+  have ht : f.cfg.base.ctors = f.fir.ctors := congrArg Own.Tables.ctors (Cfg.Rc.generate_tables hgen)
+  rw [ht, ← hsink]
+  exact (Own.Plain.FirOpt.run_ctors rawFir).trans (Fir.Proof.lower_fields hfir).2.2.1
 
 theorem runFront_boolKnown {cfg : Config} {P : Src.Program} {cert : Cert} {f : Front}
     (h : runFront cfg P cert = .ok f) :
     f.cfg.base.known.boolFalse = f.src.known.boolFalse.map .src ∧
       f.cfg.base.known.boolTrue = f.src.known.boolTrue.map .src := by
   obtain ⟨-, ⟨st, her⟩, hanf, ⟨rawFir, hfir, hsink⟩, -, hgen, -⟩ := runFront_spec h
-  have hk : f.cfg.base.known = f.lam.known :=
-    (congrArg Own.Tables.known (Cfg.Rc.generate_tables hgen)).trans
-      (hsink ▸ (Own.Plain.Sink.run_known rawFir).trans
-        ((Fir.Proof.lower_fields hfir).2.2.2.trans (anfOf_known hanf)))
+  have hkn : f.cfg.base.known = f.fir.known := congrArg Own.Tables.known (Cfg.Rc.generate_tables hgen)
+  have hk : f.cfg.base.known = f.lam.known := by
+    rw [hkn, ← hsink]
+    exact (Own.Plain.FirOpt.run_known rawFir).trans
+      ((Fir.Proof.lower_fields hfir).2.2.2.trans (anfOf_known hanf))
   rw [hk, erase_known her]
   exact ⟨rfl, rfl⟩
 
@@ -409,18 +411,20 @@ theorem runFrontUnified_ctors {cfg : Config} {P : Src.Program} {cert : Cert}
     {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f) :
     f.cfg.base.ctors = f.anf.ctors := by
   obtain ⟨-, -, -, ⟨rawFir, hfir, hsink⟩, -, hgen, -⟩ := runFrontUnified_spec h
-  have ht := congrArg Own.Tables.ctors (Cfg.Rc.generate_tables hgen)
-  exact ht.trans (hsink ▸ (Own.Plain.Sink.run_ctors rawFir).trans (Fir.Proof.lowerArr_fields hfir).2.2.1)
+  have ht : f.cfg.base.ctors = f.fir.ctors := congrArg Own.Tables.ctors (Cfg.Rc.generate_tables hgen)
+  rw [ht, ← hsink]
+  exact (Own.Plain.FirOpt.run_ctors rawFir).trans (Fir.Proof.lowerArr_fields hfir).2.2.1
 
 theorem runFrontUnified_boolKnown {cfg : Config} {P : Src.Program} {cert : Cert}
     {ll : Rt.Rc.Array.ListLayout} {f : Front} (h : runFrontUnified cfg P cert ll = .ok f) :
     f.cfg.base.known.boolFalse = f.src.known.boolFalse.map .src ∧
       f.cfg.base.known.boolTrue = f.src.known.boolTrue.map .src := by
   obtain ⟨-, ⟨st, her⟩, hanf, ⟨rawFir, hfir, hsink⟩, -, hgen, -⟩ := runFrontUnified_spec h
-  have hk : f.cfg.base.known = f.lam.known :=
-    (congrArg Own.Tables.known (Cfg.Rc.generate_tables hgen)).trans
-      (hsink ▸ (Own.Plain.Sink.run_known rawFir).trans
-        ((Fir.Proof.lowerArr_fields hfir).2.2.2.trans (anfOf_known hanf)))
+  have hkn : f.cfg.base.known = f.fir.known := congrArg Own.Tables.known (Cfg.Rc.generate_tables hgen)
+  have hk : f.cfg.base.known = f.lam.known := by
+    rw [hkn, ← hsink]
+    exact (Own.Plain.FirOpt.run_known rawFir).trans
+      ((Fir.Proof.lowerArr_fields hfir).2.2.2.trans (anfOf_known hanf))
   rw [hk, erase_known her]
   exact ⟨rfl, rfl⟩
 

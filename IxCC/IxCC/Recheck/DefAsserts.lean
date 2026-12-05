@@ -286,13 +286,13 @@ def checkReachClosed (P : Lir.Program) (f : Lir.FunId) (reach : List Lir.FunId) 
 /-! ## Local RC and heap-allocation predicates -/
 
 /-- Whether a Cfg function `fd` (with optional `Cfg.Rc.ActionTable`) contains
-any RC operation (`Own.Plain.Action` entries or reserved RC markers). -/
+any RC operation (`Own.Plain.Action` entries, reserved RC markers, or `ensureUnique` markers). -/
 def cfgHasRc (cfgSize : Nat) (fd : Cfg.Fun) (actions? : Option Cfg.Rc.ActionTable) : Bool :=
   let hasAction := match actions? with
     | some tbl => !tbl.toList.isEmpty
     | none => false
   let hasMarker := fd.blocks.any fun blk =>
-    blk.body.any (Cfg.Rc.reserved cfgSize)
+    blk.body.any fun i => Cfg.Rc.reserved cfgSize i || Cfg.Rc.isEnsureUniqOp cfgSize i
   hasAction || hasMarker
 
 /-- Whether a LIR function `fn` invokes any RC runtime procedure (`incWrapper`,
@@ -486,11 +486,30 @@ def checkAllLoop (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts)
     checkFunAsserts ctx f (funAsserts asserts fd) witness?
     checkAllLoop ctx asserts witness? rest
 
+/-- Whether a pre-ANF `Lam.Term` body is inherently `.trap` (under any leading lambdas/ticks). -/
+def lamBodyIsTrap : Lam.Term → Bool
+  | .lam _ _ b | .tick b => lamBodyIsTrap b
+  | .trap => true
+  | _ => false
+  termination_by structural t => t
+
+/-- Whether a `Cfg.Fun` is a bare `.trap` stub (such as produced by
+`Own.Plain.SmallInline.stubFun` / `pruneUnreachable`), containing a single block
+terminating in `.trap` with no non-marker instructions. -/
+def cfgFunIsTrapStub (cfgSize : Nat) (fd : Cfg.Fun) : Bool :=
+  match fd.blocks with
+  | [b] =>
+    b.term == .trap &&
+    b.body.all fun i => Cfg.Rc.reserved cfgSize i || Cfg.Rc.isEnsureUniqOp cfgSize i
+  | _ => false
+
 /-- Verify that every pre-ANF reachable `Lam.Global` carrying non-default `DefAsserts`
-still has at least one surviving `Cfg.Fun` in `ctx.cfg.funList` with the same originating
-`Src.CId`. Fails closed (`assert.erased`) if an annotated definition disappeared before `Cfg`. -/
+still has at least one non-stub surviving `Cfg.Fun` in `ctx.cfg.funList` (and no
+`.trap`-stubbed function) with the same originating `Src.CId` whenever the source body
+is not inherently `.trap`. Fails closed (`assert.erased`) if an annotated definition
+disappeared or was stubbed by `FirOpt`/`SmallInline` before `Cfg`. -/
 def checkPreAnfLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts)
-    (surviving : NatSet) : List Lam.GlobalId → Except Err Unit
+    (surviving stubbed : NatSet) : List Lam.GlobalId → Except Err Unit
   | [] => pure ()
   | g :: rest => do
     match L.global? g with
@@ -498,12 +517,13 @@ def checkPreAnfLoop (L : Lam.Program) (asserts : NatMap _root_.Ixon.DefAsserts)
       match gkeyOrigin? gd.key with
       | some c =>
         let a := (asserts.get? c).getD {}
-        if a != ({} : _root_.Ixon.DefAsserts) && !surviving.contains c then
+        if a != ({} : _root_.Ixon.DefAsserts) && !lamBodyIsTrap gd.body &&
+            (!surviving.contains c || stubbed.contains c) then
           throw { stage := .rt, code := "assert.erased",
-                  message := s!"constant {c}: definition carrying assertions was erased before Cfg" }
+                  message := s!"constant {c}: definition carrying assertions was erased or stubbed before Cfg" }
       | none => pure ()
     | none => pure ()
-    checkPreAnfLoop L asserts surviving rest
+    checkPreAnfLoop L asserts surviving stubbed rest
 
 def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts) :
     Except Err Unit := do
@@ -515,11 +535,14 @@ def checkPreAnfAsserts (ctx : CheckCtx) (asserts : NatMap _root_.Ixon.DefAsserts
     let some reach := lamReachable L
       | throw { stage := .rt, code := "assert.reach",
                 message := "pre-ANF call-graph reachability failed" }
-    let surviving : NatSet := ctx.cfg.funList.foldl (fun s (_, fd) =>
-      match gkeyOrigin? fd.key with
-      | some c => s.insert c
-      | none => s) .leaf
-    checkPreAnfLoop L asserts surviving reach
+    let (surviving, stubbed) : NatSet × NatSet :=
+      ctx.cfg.funList.foldl (fun (surv, stub) (_, fd) =>
+        match gkeyOrigin? fd.key with
+        | some c =>
+          if cfgFunIsTrapStub ctx.cfg.size fd then (surv, NatSet.insert stub c)
+          else (NatSet.insert surv c, stub)
+        | none => (surv, stub)) (.leaf, .leaf)
+    checkPreAnfLoop L asserts surviving stubbed reach
 
 /-- Enforce decoded Ixon v5 `DefAsserts` over a `CheckCtx` (both pre-ANF survival
 of annotated constants and post-lowering RC/allocation/stack checks). -/
@@ -540,37 +563,84 @@ def ctxOfArtifact (art : Recheck.Artifact)
     frames := frames?.getD (Xv.Stacking.produce art.xl)
     lam := some art.lam }
 
+/-- Whether an array operation wrapper performs reference counting or heap allocation
+(all ops except pure read-only `empty`, `size`, and `get`). -/
+def arrOpMutatesOrAllocs : Src.ArrOp → Bool
+  | .empty | .size | .get => false
+  | .replicate | .set | .push | .pop | .append | .extract | .copySlice | .ofList | .toList => true
+
+/-- All packed widths in `Cfg.Rc.ArrayNative`'s layout order. -/
+def allPackedWidths : List X86.Width := [.w8, .w32, .w64, .w16]
+
+/-- All `ElemKind`s in `Cfg.Rc.ArrayUniq`'s layout order. -/
+def allElemKinds : List Rt.Rc.Array.ElemKind :=
+  .boxed :: allPackedWidths.map .packed
+
+/-- Whether `Cfg.Rc.ArrayUniq.setUniqId layout k` performs RC (`.boxed` releases overwritten
+elements via `decProc`; packed widths are pure in-place stores). -/
+def setUniqDoesRc : Rt.Rc.Array.ElemKind → Bool
+  | .boxed => true
+  | .packed _ => false
+
+/-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for the array-RC route
+(`front.fir.hasArrPrim = true`), derived programmatically from `Rt.Rc.Array.{supportedArrOps,
+packedArrOps}`, `arrOpMutatesOrAllocs`, `allPackedWidths`, and `allElemKinds`. -/
+def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
+    List Lir.FunId × List Lir.FunId :=
+  let ctorIdxs := List.range layout.ctors.length
+  let ops := Cfg.Rc.ArrayNative.opsFns layout
+  let wf := Cfg.Rc.ArrayNative.wrapperFns layout
+  -- Boxed array op wrappers that perform RC or allocation (derived from `supportedArrOps`).
+  let mutArrWrappers : List Lir.FunId :=
+    (Rt.Rc.Array.supportedArrOps.filter arrOpMutatesOrAllocs).filterMap fun op =>
+      (Rt.Rc.Array.arrOpIndex op).map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
+  -- Static packed `Ops` procedures that perform RC or allocation (excluding pure
+  -- `copy` and `get`; `ops.alloc` allocates only, matching boxed `ops.alloc`).
+  let packedMutOps : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
+      [pf.set, pf.push, pf.pop, pf.extract, pf.copySlice, pf.ofList, pf.toList]
+  let packedAllocOps : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      [(Cfg.Rc.ArrayNative.packedKindFns layout pw).ops.alloc]
+  -- Static packed raw-ABI wrappers that perform RC or allocation (derived from `packedArrOps`).
+  let mutPackedWrappers : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      (Rt.Rc.Array.packedArrOps.filter arrOpMutatesOrAllocs).filterMap fun op =>
+        (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
+  -- Pillar 3 uniqueness wrappers (`+107..116`):
+  -- * `setUniqId layout .boxed` (`+107`) releases overwritten elements via `decProc` (RC only).
+  -- * `setUniqId layout (.packed pw)` (`+108..111`) is a pure in-place store (neither RC nor alloc).
+  -- * `ensureUniqId layout k` (`+112..116`, all 5 `ElemKind`s) clones shared cells via `Ops.extract`
+  --   and releases the old cell via `decProc` (both RC and alloc).
+  let setUniqRcWrappers : List Lir.FunId :=
+    (allElemKinds.filter setUniqDoesRc).map (Cfg.Rc.ArrayUniq.setUniqId layout)
+  let ensureUniqWrappers : List Lir.FunId :=
+    allElemKinds.map (Cfg.Rc.ArrayUniq.ensureUniqId layout)
+  let rcProcs :=
+    [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
+     drop, ops.incs,
+     wf.set, wf.push, wf.pop, wf.extract, wf.copySlice, wf.ofList, wf.toList] ++
+    mutArrWrappers ++ packedMutOps ++ mutPackedWrappers ++ setUniqRcWrappers ++ ensureUniqWrappers
+  let allocProcs :=
+    (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
+    [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
+     wf.ofList, wf.consCell, wf.toList] ++
+    mutArrWrappers ++ packedAllocOps ++ packedMutOps ++ mutPackedWrappers ++ ensureUniqWrappers
+  (rcProcs, allocProcs)
+
 /-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for a plain-RC
 `Recheck.RcReplay.Front`:
-* When `front.fir.hasArrPrim = true`, `Cfg.Rc.ArrayNative.rawProgram` installs
-  `arrayProcs` starting at `arrBase layout = layout.init + 3` and emits NO
-  `isUniqueProc` or Track A4 `reset*`/`reuse*` wrappers. Pure read-only array
-  helpers (`classFor`, `classWords`, `copy`, `size`, `get`, `wrapEmpty`,
-  `wrapSize`, `wrapGet`) are kept out of both sets, while RC/allocating array
-  procedures and wrappers are listed at their exact `ArrayNative` indices.
+* When `front.fir.hasArrPrim = true`, delegates to `arrayRcProcIds` (all 117
+  `ArrayNative.arrayProcs` `+0..116`, emitting NO `isUniqueProc` or Track A4
+  `reset*`/`reuse*` wrappers).
 * When `front.fir.hasArrPrim = false`, uses the native layout including
   `layout.isUniqueProc` and Track A4 `reset*`/`reuse*` wrappers. -/
 def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunId :=
   let layout := front.layout
   let ctorIdxs := List.range layout.ctors.length
   if front.fir.hasArrPrim then
-    let ops := Cfg.Rc.ArrayNative.opsFns layout
-    let wf := Cfg.Rc.ArrayNative.wrapperFns layout
-    -- Supported array op wrappers that perform RC or allocation (excluding pure
-    -- `empty` = 0, `size` = 2, `get` = 3).
-    let mutArrWrappers : List Lir.FunId :=
-      [1, 4, 5, 6, 7, 8, 9, 10, 11].map (Cfg.Rc.ArrayNative.arrOpWrapperId layout)
-    let rcProcs :=
-      [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
-       front.drop, ops.incs,
-       wf.set, wf.push, wf.pop, wf.extract, wf.copySlice, wf.ofList, wf.toList] ++
-      mutArrWrappers
-    let allocProcs :=
-      (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
-      [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
-       wf.ofList, wf.consCell, wf.toList] ++
-      mutArrWrappers
-    (rcProcs, allocProcs)
+    arrayRcProcIds layout front.drop
   else
     let rcProcs :=
       [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,

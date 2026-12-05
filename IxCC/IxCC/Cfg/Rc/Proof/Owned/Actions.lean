@@ -118,7 +118,7 @@ theorem physical_inc (admission : CodeAdmission F bodies P config pairs function
     {x : Fir.Var} {n : Nat} {k : Own.Plain.Code}
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.act (.inc x n) k) borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   obtain ⟨Γ', hinc, typed⟩ := Own.Plain.checkCode_inc before.typed
@@ -172,7 +172,7 @@ theorem physical_inc (admission : CodeAdmission F bodies P config pairs function
         (funcFirst bodies source.fn sourceFunction) function
         {source with rest := tail}
         {target with pos := target.pos+1, env := target.env.insert first 1, dsts := []}
-        borrows uniqs retUniq priv rslots slotVals :=
+        borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
       ⟨state, typed, after,
         FrameState.ofFused before.frame.lookup cursor' words' noRaw
           (by rw [size]; exact before.frame.bounded)
@@ -181,7 +181,7 @@ theorem physical_inc (admission : CodeAdmission F bodies P config pairs function
         consumed_call_done before.frame.lookup before.frame.cursor head' consuming source.env⟩
     have history : HeapHistory H.size addresses H'.size addresses := ⟨by omega, fun _ _ => rfl⟩
     exact ResultAt.prefix trace hreach hpriv history (by omega)
-      (next H' addresses external retUniq priv rslots slotVals live Γ' Δ sourceEnv ownedEnv owned'
+      (next H' addresses external retUniq priv rslots slotVals jUniqs live Γ' Δ sourceEnv ownedEnv owned'
         lex ownedJoins sourceFunction function {source with rest := tail}
         {target with pos := target.pos+1, env := target.env.insert first 1, dsts := []} mem'
         context base bump limit regionBytes slots lists callers sourceLookup activation heap')
@@ -192,7 +192,7 @@ theorem physical_dec (admission : CodeAdmission F bodies P config pairs function
     {x : Fir.Var} {k : Own.Plain.Code}
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.act (.dec x) k) borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   obtain ⟨Γ', hdec, typed⟩ := Own.Plain.checkCode_dec before.typed
@@ -263,7 +263,7 @@ theorem physical_dec (admission : CodeAdmission F bodies P config pairs function
         (funcFirst bodies source.fn sourceFunction) function
         {source with rest := tail}
         {target with pos := target.pos+1, env := target.env.insert first 1, dsts := []}
-        borrows uniqs retUniq priv rslots slotVals :=
+        borrows uniqs retUniq priv rslots slotVals jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
       ⟨state, typed, after,
         FrameState.ofFused before.frame.lookup cursor' words' noRaw
           (by rw [size]; exact before.frame.bounded)
@@ -272,7 +272,7 @@ theorem physical_dec (admission : CodeAdmission F bodies P config pairs function
         consumed_call_done before.frame.lookup before.frame.cursor head' consuming source.env⟩
     have history : HeapHistory H.size addresses H'.size addresses := ⟨by omega, fun _ _ => rfl⟩
     exact ResultAt.prefix trace hreach hpriv history (by omega)
-      (next H' addresses external retUniq priv rslots slotVals live Γ' Δ sourceEnv ownedEnv owned'
+      (next H' addresses external retUniq priv rslots slotVals jUniqs live Γ' Δ sourceEnv ownedEnv owned'
         lex ownedJoins sourceFunction function {source with rest := tail}
         {target with pos := target.pos+1, env := target.env.insert first 1, dsts := []} mem'
         context base bump limit regionBytes slots' lists' callers sourceLookup activation heap')

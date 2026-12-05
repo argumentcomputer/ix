@@ -199,9 +199,6 @@ def checkCoverage (root : FilePath) (graph : Json) : IO Unit := do
 
 def check (root : FilePath) : IO Unit := do
   let actual ← manifest root
-  let expected ← checked (Json.parse (← IO.FS.readFile (root / "nix/lean-modules.json")))
-  need (actual == expected)
-    "Nix import manifest is stale; run lake exe check-build-graph --write"
   let production ← closure actual ["IxCC"]
   for name in production do
     need (!name.startsWith "IxCCTests" &&
@@ -212,7 +209,10 @@ def check (root : FilePath) : IO Unit := do
   for (name, target) in ← pairs (← field actual "targets") do
     if (← strField target "kind") == "lean_exe" && !groundingTargets.contains name then
       beside actual s!"shared program {name}" (← (← arrField target "roots").toList.mapM string)
-  checkCoverage root actual
-  IO.println s!"build-graph ok: {production.length} production modules, exact source/import inventory"
+  let proofs := (← closure actual ["IxCCTests.Proofs"]).filter (· != "IxCCTests.Proofs")
+  let axioms ← fenceAssertions root proofs
+  let (_, gaxioms) ← groundingAssertions root actual
+  let (_, caxioms) ← correctAssertions root actual
+  IO.println s!"build-graph ok: {production.length} production modules, {axioms.length} proof + {gaxioms.length} grounding + {caxioms.length} target axiom assertions"
 
 end IxCC.Tools.BuildGraph

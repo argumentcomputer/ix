@@ -14,6 +14,15 @@ sharded IxVM, recursion, and aggregation, requires a GPU host running
 documents the retained logs and report; the CUDA compilation job does not
 provide hardware validation.
 
+CUDA compilation is split by cost. On pull requests, `cuda-compile` checks the
+CUDA Rust targets, links the separate CUDA hosts and links `ffi-tests`, the
+smallest Lean executable that carries the Rust archive, with `IX_CUDA=1`.
+`nightly-cuda` in `nightly.yml` builds the `ix` executable itself, first with
+`IX_CUDA=1` and then with `IX_FORMAL_COMPILED_TRACE=1`, the
+only configuration that compiles the generated CUDA trace writers. A break in
+the `ix` link or in those writers therefore surfaces the next morning, not on
+the pull request.
+
 CI jobs request the `r7i+r8i+r7a+r8a` families and let RunsOn pick the size
 from `cpu=`, so a Spot request can draw from several pools; exact r8i types
 alone had no Spot capacity. Their Rust builds use the `portable` codegen mode
@@ -102,9 +111,9 @@ It also fails when an entry of `required` in `Tests/Main.lean` is missing,
 registered twice or in another tier, and when that list names no entry of
 some tier that runs in CI; moving a required check to `manual` therefore
 means editing the list in the same change. The check of the workflows is
-textual: a step disabled by an `if:` still counts. A merge-tests partition
-must finish well within the merge queue's status-check timeout: split a tier
-into two jobs before it approaches it.
+textual: a step disabled by an `if:` still counts. Every partition runs again
+in the merge queue, so each must finish well within the queue's status-check
+timeout: split a tier into two jobs before it approaches it.
 
 The primary tier runs incrementally in `ci.yml`'s `host-test-primary` on every
 host PR, while Nix CI evaluates all flake checks and builds the host checks
@@ -132,16 +141,24 @@ modules they name.
 
 `ci.yml`, `nix.yml`, and `bench-main.yml` use `dorny/paths-filter` so changes
 only trigger the subsystems they affect (with conservative global triggers on
-toolchains, `lakefile.lean`, `Cargo.*`, and workflow files). On **draft** pull
+toolchains, `lakefile.lean`, `Cargo.*`, and workflow files). A filter group
+lists what its jobs build from, not only what they test. `Main.lean` imports
+the formal compiler, so the `ix` executable is built from `Ix/`, `IxCK/`,
+`Aiur/`, `IxVM/` and `MultiStark/` and links the Rust archive: the `host`,
+`kernel` and `formal` groups, whose jobs build or run `ix`, each list all
+five, and a Rust change turns on `host` and `kernel` as well. The `ffi` group
+is the import closure of `ffi-tests` and, with `rust`, gates the Valgrind job.
+On **draft** pull
 requests, `ci.yml` runs only the fast dev loop (`quick-checks`, `lints`,
 `host-build`, `host-test-primary`, `host-test-cli`, `host-audits-lint`,
 `rust-test`, `cuda-compile`); marking a PR **ready for review** runs the full
 path-gated parallel DAG including `certified-kernel`, Init+Std & compiler
 closures, `valgrind-ffi`, `ixvm-refinement`, `formal-check`, `ixvm-tier-tests`,
-and `binding-proof-cli`. Pushes to `main` run build-only cache-warming steps so
-sticky disks and the S3 `.ixa` cache stay fresh without re-running tests; the
-kernel and refinement jobs also replay their closures with Lean's kernel there,
-and the kernel job runs the IxCK bootstrap check.
+and `binding-proof-cli`. A merge-queue entry runs that same full DAG. Pushes to
+`main` run build-only cache-warming steps so sticky disks and the S3 `.ixa`
+cache stay fresh without re-running tests; the kernel and refinement jobs also
+replay their closures with Lean's kernel there, and the kernel job runs the
+IxCK bootstrap check.
 
 Because `runs-on/spot-retry-gate` requires every job in `job_results` to have
 `result == "success"`, a lightweight `check-results` job sits before `ci-gate`
@@ -149,21 +166,33 @@ and `nix-gate`: it allows `skipped` only when `changes` intentionally gated
 that job (rejecting failures, cancellations, and cascading skips) while
 preserving RunsOn's automatic EC2 Spot interruption detection and retries.
 
-The branch protection or ruleset for `main` should enable **"Require branches
-to be up to date before merging"** (no separate merge queue needed) and require
-these aggregate checks:
+The ruleset for `main` should require a **merge queue** and these aggregate
+checks:
 
 | Workflow | Required check |
 | --- | --- |
 | CI Jobs | `ci-gate / pass` |
 | Nix CI | `nix-gate / pass` |
 
-During the transition off the legacy merge queue, `merge-tests-stub.yml`
-temporarily publishes `merge-gate / pass` on `pull_request` and `merge_group`;
-once the ruleset drops `merge-gate / pass` and disables the merge queue, delete
-`merge-tests-stub.yml`. Remove raw RunsOn job checks and `Nix Tests` from the
-required-check list, and do not require `interrupted` or `Detect Spot interruption`.
-Independent GitHub-hosted or security requirements (`CodeQL`) can remain.
+Both workflows trigger on `pull_request` and on `merge_group`, so one check
+name gates both entering the queue and merging from it. There is no separate
+merge-only suite: a queue entry runs the ready-PR job set against the queue's
+merge commit, which is the PR on top of `main` and of every entry ahead of it.
+The path filter there diffs the merge group's `base_sha..head_sha`. The queue
+replaces "Require branches to be up to date before merging", which should stay
+off.
+
+When a required check fails on a queue entry, GitHub removes that entry from
+the queue. Enable the queue's "Require all queue entries to pass required
+checks" option (`grouping_strategy: ALLGREEN`); with it off, a failing entry
+can still merge when a later entry in its group passes.
+
+Every required check must come from a workflow that triggers on `merge_group`.
+One that does not never reports there, and each entry then waits out the
+status-check timeout before it is removed. Do not require raw RunsOn job
+checks, `Nix Tests`, `interrupted` or `Detect Spot interruption`. `CodeQL`
+does not run on `merge_group`, so it can gate pull requests only through a
+code-scanning rule, not as a required status check.
 
 ## The certified compiler (IxCC)
 
@@ -268,6 +297,36 @@ artifact under the same name so a recovered job cannot fail on a duplicate
 upload.
 
 See [RunsOn's merge queue guidance](https://runs-on.com/docs/costs/spot-pricing/#merge-queues).
+
+## Failure alerts
+
+`zulip-alerts.yml` posts one message to the `acc-github-bot` Zulip stream for
+each failed run of a watched workflow, in the topic `CI failures: <workflow>`.
+The message names the workflow, branch, short commit and triggering event,
+links the run, and lists each failed, timed-out or cancelled job with a link
+to it.
+Failures of scheduled runs tag `@**all**`; `MENTION_EVENTS` at the top of the
+file sets which events mention.
+
+It is triggered by `workflow_run`, so the watched workflows need no changes:
+add a workflow's `name:` to `on.workflow_run.workflows` to watch it. Only runs
+on `main` from `schedule`, `workflow_dispatch` or `push` alert, never pull
+request or merge queue runs, and only when the run concludes `failure`,
+`timed_out`, `cancelled` or `startup_failure`. `cancelled` is included because
+a job that exceeds its `timeout-minutes` is reported that way; the watched
+events are not cancelled by workflow concurrency, so the only other source is
+someone cancelling a run by hand. It currently watches `Nightly Sweeps`.
+
+`workflow_run` uses the copy of the file on the default branch, so changes to
+it take effect only after they merge. To check delivery, run the workflow by
+hand (`gh workflow run zulip-alerts.yml`). That sends a message marked
+`[TEST]` to the topic `CI failures: test`, without the mention; given
+`-f run-id=<id>`, the test message renders that run of this repository as an
+alert would. It uses the `ZULIP_API_KEY` secret and posts as
+`aineko-bot@zulip.lurk-lab.com`.
+
+A Spot interruption fails the first attempt of a run, which alerts even if
+RunsOn's automatic rerun then succeeds.
 
 ## Retired suites
 

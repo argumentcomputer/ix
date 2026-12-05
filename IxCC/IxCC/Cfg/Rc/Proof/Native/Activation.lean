@@ -27,10 +27,13 @@ structure Activation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.F
     (retUniq : Bool := false)
     (priv : Nat → Prop := fun _ => False)
     (rslots : Src.NatMap Own.RVal := .leaf)
-    (slotVals : List Own.RVal := []) : Prop where
+    (slotVals : List Own.RVal := [])
+    (jUniqs : Own.Plain.JUniq := .leaf)
+    (strictCtor0 : Bool := true) : Prop where
   owned : Own.Plain.OwnedState (Own.Plain.signatures F) H external live Γ sourceEnv ownedEnv roots
     lex Δ sourceJoins ownedJoins borrows uniqs retUniq F.ctors F.known priv rslots slotVals
-  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known = .ok ()
+    jUniqs strictCtor0
+  typed : checkCode Δ Γ code borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 = .ok ()
   layout : At F P source ownedEnv ownedJoins code rslots
   frame : FrameState P pairs lp addresses H.size bound function source target
   scope : Own.Plain.scopeOk (Own.Plain.signatures F) live (Own.Plain.stackArities sourceJoins)
@@ -60,9 +63,10 @@ theorem Activation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat ×
     {function : Cfg.Fun} {source : Cfg.Frame} {target : Lir.Frame}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
     {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
+    {jUniqs : Own.Plain.JUniq} {strictCtor0 : Bool}
     (before : Activation F P pairs lp H addresses external live Γ Δ sourceEnv ownedEnv roots
       lex sourceJoins ownedJoins code bound function source target borrows uniqs retUniq priv
-      rslots slotVals) :
+      rslots slotVals jUniqs strictCtor0) :
     EnvSub ownedEnv source.env ∧
     FusedWords addresses (Omit (tablesOf P pairs) source.fn function) bound ownedEnv target.env ∧
     Own.Plain.EnvBounded H.size ownedEnv ∧
@@ -89,16 +93,18 @@ theorem Activation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat ×
     {function : Cfg.Fun} {source : Cfg.Frame} {target : Lir.Frame}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs} {retUniq : Bool}
     {priv : Nat → Prop} {rslots : Src.NatMap Own.RVal} {slotVals : List Own.RVal}
+    {jUniqs : Own.Plain.JUniq} {strictCtor0 : Bool}
     (before : Activation F P pairs lp H addresses external live Γ Δ sourceEnv ownedEnv roots
       lex sourceJoins ownedJoins (.jp j params captured rec body cont) bound function source target
-      borrows uniqs retUniq priv rslots slotVals) :
+      borrows uniqs retUniq priv rslots slotVals jUniqs strictCtor0) :
     Activation F P pairs lp H addresses external live Γ (Δ.insert j captured) sourceEnv
       ownedEnv roots ((j, live) :: lex)
       ({id := j, charged := false, env := sourceEnv, params, body := Own.Plain.eraseCode body,
         isRec := rec} :: sourceJoins)
       ({id := j, charged := false, env := ownedEnv, params, body, isRec := rec} :: ownedJoins)
-      cont bound function source target borrows uniqs retUniq priv rslots slotVals := by
-  obtain ⟨hnd, hneed, htyped, hcont⟩ := Own.Plain.checkCode_jp before.typed
+      cont bound function source target borrows uniqs retUniq priv rslots slotVals
+      jUniqs strictCtor0 := by
+  obtain ⟨hnd, hneed, htyped, hcont⟩ := Own.Plain.checkCode_jp_with before.typed
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, decide_eq_true_eq,
     and_assoc] at scopeFacts

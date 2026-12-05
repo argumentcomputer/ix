@@ -55,6 +55,15 @@ def step (P : Program) (s : State) : Sem.Step State (RVal × Heap) :=
             | .timeout | .stuck => .stuck
           | _, _ => .stuck
         | _, _ => .stuck
+      else if isEnsureUniqOp P.base.size i then
+        match decodeEnsureUniq P.base.size i with
+        | some (dst, src) =>
+          match Own.Plain.evalEnsureUnique fr.env H src with
+          | .ok (v, H') => .next (.run { fr with rest, env := fr.env.insert dst v } stk H') false
+          | .resource r => .fail r
+          | .trap => .trap
+          | .timeout | .stuck => .stuck
+        | none => .stuck
       else match i with
       | .bind x (.fir (.prim (.arr op) args)) =>
         match Own.evalArgs fr.env args with

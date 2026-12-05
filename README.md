@@ -293,8 +293,8 @@ streamed and Rust compilers have been retired. See
 
 Every test entry is registered once, with its tier, in `Tests/Main.lean`
 (the typed registry, `Tests/Registry.lean`). The tiers: `primary` (run by a
-bare `lake test`), `ci:<job>` (a CI partition: `cli` in the CI job, and
-`compiler-closures`, `misc` and `landing-initstd-cli` in the merge queue) and
+bare `lake test`), `ci:<job>` (a CI partition, such as `cli`,
+`compiler-closures`, `misc` and `landing-initstd-cli`) and
 `manual` (with a reason, e.g. a Mathlib-sized input). The landing partition
 holds the end-to-end checks on Init+Std; `--tier landing` selects it.
 - `lake test` runs every primary entry. Every selected entry runs, even after

@@ -375,7 +375,9 @@ def mkSharedIncBlocks (x : Lir.VReg) :
         cold := true }
     [b0, b1, b2, b3, b4] ++ mkSharedIncBlocks x nextLbl (tmp + 3) rest
 
-/-- Inline shared-path release of `x` (`5` blocks and `2` temps), jumping to `doneEdge`. -/
+/-- Inline shared-path release of `x` (`5` blocks and `2` temps), jumping to `doneEdge`.
+Uses a single signed `≤ 0` branch on the hot shared (`rc > 0`) path and keeps `rc == 0` /
+static checks on cold blocks (`cur + 3`, `cur + 4`). -/
 def mkSharedDecBlocks (decProc : Nat) (x : Lir.VReg) (cur : Lir.Label) (tmp : Lir.VReg)
     (doneEdge : Lir.Edge) : List Lir.Block :=
   let t0 := tmp
@@ -386,19 +388,19 @@ def mkSharedDecBlocks (decProc : Nat) (x : Lir.VReg) (cur : Lir.Label) (tmp : Li
       cold := true }
   let b1 : Lir.Block :=
     { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
-      term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 2, []⟩ ⟨cur + 3, []⟩
+      term := .br .sle .w32 (.v t0) (.imm 0) ⟨cur + 3, []⟩ ⟨cur + 2, []⟩
       cold := true }
   let b2 : Lir.Block :=
-    { body := #[Lir.Stmt.call [] decProc [.v x]]
+    { body := #[Lir.Stmt.assign t1 (.bin .sub .w32 (.v t0) (.imm 1)),
+        Lir.Stmt.store .w32 (cellAddr x 4) (.v t1)]
       term := .jump doneEdge
       cold := true }
   let b3 : Lir.Block :=
     { body := #[]
-      term := .br .slt .w32 (.v t0) (.imm 0) doneEdge ⟨cur + 4, []⟩
+      term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 4, []⟩ doneEdge
       cold := true }
   let b4 : Lir.Block :=
-    { body := #[Lir.Stmt.assign t1 (.bin .sub .w32 (.v t0) (.imm 1)),
-        Lir.Stmt.store .w32 (cellAddr x 4) (.v t1)]
+    { body := #[Lir.Stmt.call [] decProc [.v x]]
       term := .jump doneEdge
       cold := true }
   [b0, b1, b2, b3, b4]
@@ -447,21 +449,21 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
         cold }
     let b1 : Lir.Block :=
       { body := #[Lir.Stmt.assign t0 (.load .w32 .zero (cellAddr x 4))]
-        term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 2, []⟩ ⟨cur + 3, []⟩
+        term := .br .sle .w32 (.v t0) (.imm 0) ⟨cur + 3, []⟩ ⟨cur + 2, []⟩
         cold }
     let b2 : Lir.Block :=
-      { body := #[Lir.Stmt.call [] l.decProc [.v x]]
-        term := .jump ⟨joinLbl, []⟩
-        cold }
-    let b3 : Lir.Block :=
-      { body := #[]
-        term := .br .slt .w32 (.v t0) (.imm 0) ⟨joinLbl, []⟩ ⟨cur + 4, []⟩
-        cold }
-    let b4 : Lir.Block :=
       { body := #[Lir.Stmt.assign t1 (.bin .sub .w32 (.v t0) (.imm 1)),
           Lir.Stmt.store .w32 (cellAddr x 4) (.v t1)]
         term := .jump ⟨joinLbl, []⟩
         cold }
+    let b3 : Lir.Block :=
+      { body := #[]
+        term := .br .eq .w32 (.v t0) (.imm 0) ⟨cur + 4, []⟩ ⟨joinLbl, []⟩
+        cold := true }
+    let b4 : Lir.Block :=
+      { body := #[Lir.Stmt.call [] l.decProc [.v x]]
+        term := .jump ⟨joinLbl, []⟩
+        cold := true }
     ([b0, b1, b2, b3, b4], joinLbl, nextTmp + 2, [], [Lir.Stmt.assign dst (.arg (.imm 1))])
   | some (.alloc dst _ lay cls args) =>
     let t0 := nextTmp
@@ -487,15 +489,15 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt) (cur : Lir.Label) (next
       { body := #[Lir.Stmt.assign t2 (.load .w64 .zero (ctxAddr Rt.bumpOff)),
           Lir.Stmt.assign t3 (.load .w64 .zero (ctxAddr Rt.limitOff))]
         term := .brOvf .addC t4 (.v t2) (.imm bytes) ⟨cur + 3, []⟩ ⟨cur + 5, []⟩
-        cold }
+        cold := true }
     let b3 : Lir.Block :=
       { body := #[]
         term := .br .ule .w64 (.v t4) (.v t3) ⟨cur + 4, []⟩ ⟨cur + 5, []⟩
-        cold }
+        cold := true }
     let b4 : Lir.Block :=
       { body := #[Lir.Stmt.store .w64 (ctxAddr Rt.bumpOff) (.v t4)]
         term := .jump ⟨pubLbl, [.v t2]⟩
-        cold }
+        cold := true }
     let b5 : Lir.Block :=
       { body := #[]
         term := .fail .heap

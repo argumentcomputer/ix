@@ -67,7 +67,7 @@ theorem VR.unbox0_inv {c : CId} {nf : Nat} (hc : UnboxesAt0 I c nf) {ls : Levels
     (h : VR I G (.con c ls ps (f :: fs)) v) : VR I G f v := by
   obtain ⟨sf, lv, ind, cidx, np, ty, hd, hu⟩ := hc
   obtain ⟨_, hr⟩ := VR.con_inv h hd
-  rcases hr with ⟨j, a, hj, ha, hva, _⟩ | ⟨hn, _⟩
+  rcases hr with ⟨j, a, hj, ha, hva, _⟩ | ⟨hn, _⟩ | ⟨_, hp, hmk, _⟩
   · rw [hu] at hj
     cases hj
     simp only [List.getElem?_cons_zero, Option.some.injEq] at ha
@@ -75,6 +75,12 @@ theorem VR.unbox0_inv {c : CId} {nf : Nat} (hc : UnboxesAt0 I c nf) {ls : Levels
     exact hva
   · rw [hu] at hn
     cases hn
+  · rw [hp.hMk] at hmk; cases hmk
+    obtain ⟨_, _, _, hd'⟩ := hp.dMk
+    rw [hd] at hd'; cases hd'
+    have hnu := hp.noUnboxArr
+    rw [hd] at hnu
+    rw [hnu] at hu; cases hu
 
 /-- A constructor that unboxes at field 0, whose other fields are irrelevant, is related through
 its first field. -/

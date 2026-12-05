@@ -196,7 +196,27 @@ theorem arrayForceSlots_live {op : ArrayOp} {ls : Levels} {args : List Slot}
           | nil => simp [Program.arrayForceSlots] at hfs
         | nil => simp [Program.arrayForceSlots] at hfs
       | nil => simp [Program.arrayForceSlots] at hfs
-    | emptyWithCapacity | size | getInternal | getD | setIfInBounds | push | pop | extract | copySlice | swap =>
+    | getInternal =>
+      cases rest with
+      | cons sa rest1 =>
+        cases rest1 with
+        | cons si rest2 =>
+          cases rest2 with
+          | cons sh rest3 =>
+            cases rest3 with
+            | nil =>
+              simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at hfs
+              obtain ⟨-, rfl⟩ := hfs
+              intro s hs
+              simp only [List.mem_cons, List.not_mem_nil, or_false] at hs
+              rcases hs with rfl | rfl
+              · exact hfire.live 1 s rfl (by simp [HeadIgnores, headReadsWith])
+              · exact hfire.live 2 s rfl (by simp [HeadIgnores, headReadsWith])
+            | cons _ _ => simp [Program.arrayForceSlots] at hfs
+          | nil => simp [Program.arrayForceSlots] at hfs
+        | nil => simp [Program.arrayForceSlots] at hfs
+      | nil => simp [Program.arrayForceSlots] at hfs
+    | mk | emptyWithCapacity | size | getD | setIfInBounds | push | pop | extract | copySlice | swap =>
       simp only [Program.arrayForceSlots, Option.some.injEq, Prod.mk.injEq] at hfs
       obtain ⟨-, rfl⟩ := hfs
       intro s hs
@@ -750,11 +770,30 @@ theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value
     (∃ a xs, a ∈ vs ∧ p.asArray? a = some xs ∧ v ∈ xs) ∨
     v ∈ vs ∨
     (∃ xs, p.mkArray? sα xs = some v ∧
-      ∀ x ∈ xs, x ∈ vs ∨ ∃ a ys, a ∈ vs ∧ p.asArray? a = some ys ∧ x ∈ ys) := by
+      ∀ x ∈ xs, x ∈ vs ∨ (∃ a ys, a ∈ vs ∧ p.asArray? a = some ys ∧ x ∈ ys) ∨
+        (∃ l ys, l ∈ vs ∧ p.asList? l = some ys ∧ x ∈ ys)) := by
   unfold Program.arrayValue at h
   split at h
   · cases h
   · cases op with
+    | mk =>
+      cases vs with
+      | cons l rest =>
+        cases rest with
+        | nil =>
+          dsimp only at h
+          cases hl : p.asList? l with
+          | none => rw [hl] at h; cases h
+          | some xs =>
+            rw [hl] at h; dsimp only at h
+            cases hm : p.mkArray? sα xs with
+            | none => rw [hm] at h; cases h
+            | some w =>
+              rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
+              exact Or.inr (Or.inr (Or.inr ⟨xs, hm, fun y hy =>
+                Or.inr (Or.inr ⟨l, xs, List.mem_cons_self .., hl, hy⟩)⟩))
+        | cons _ _ => cases h
+      | nil => cases h
     | emptyWithCapacity =>
       cases vs with
       | cons v0 rest =>
@@ -798,7 +837,7 @@ theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value
                 refine Or.inr (Or.inr (Or.inr ⟨xs ++ [x], hm, fun y hy => ?_⟩))
                 rw [List.mem_append, List.mem_singleton] at hy
                 rcases hy with hy | rfl
-                · exact Or.inr ⟨a, xs, List.mem_cons_self .., ha, hy⟩
+                · exact Or.inr (Or.inl ⟨a, xs, List.mem_cons_self .., ha, hy⟩)
                 · exact Or.inl (List.mem_cons_of_mem _ (List.mem_cons_self ..))
           | cons _ _ => cases h
         | nil => cases h
@@ -818,7 +857,7 @@ theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value
             | some w =>
               rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
               exact Or.inr (Or.inr (Or.inr ⟨xs.dropLast, hm, fun y hy =>
-                Or.inr ⟨a, xs, List.mem_cons_self .., ha, List.dropLast_subset _ hy⟩⟩))
+                Or.inr (Or.inl ⟨a, xs, List.mem_cons_self .., ha, List.dropLast_subset _ hy⟩)⟩))
         | cons _ _ => cases h
       | nil => cases h
     | setIfInBounds =>
@@ -841,7 +880,7 @@ theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value
                 rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
                 refine Or.inr (Or.inr (Or.inr ⟨xs.set n x, hm, fun y hy => ?_⟩))
                 rcases List.mem_or_eq_of_mem_set hy with hy | rfl
-                · exact Or.inr ⟨a, xs, List.mem_cons_self .., ha, hy⟩
+                · exact Or.inr (Or.inl ⟨a, xs, List.mem_cons_self .., ha, hy⟩)
                 · exact Or.inl (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
           | cons _ _ => cases h
         | nil => cases h
@@ -887,12 +926,31 @@ theorem arrayValue_ok {op : ArrayOp} {ls : Levels} {sα : Slot} {vs : List Value
                 rw [hm] at h; simp only [Sem.Result.ofOption, Sem.Result.ok.injEq] at h; subst h
                 refine Or.inr (Or.inr (Or.inr ⟨xs.set n x, hm, fun y hy => ?_⟩))
                 rcases List.mem_or_eq_of_mem_set hy with hy | rfl
-                · exact Or.inr ⟨a, xs, List.mem_cons_self .., ha, hy⟩
+                · exact Or.inr (Or.inl ⟨a, xs, List.mem_cons_self .., ha, hy⟩)
                 · exact Or.inl (List.mem_cons_of_mem _ (List.mem_cons_of_mem _ (List.mem_cons_self ..)))
           | cons _ _ => cases h
         | nil => cases h
       | nil => cases h
-    | getInternal | extract | copySlice | swap => cases h
+    | getInternal =>
+      cases vs with
+      | cons a rest =>
+        cases rest with
+        | cons vi rest1 =>
+          cases vi <;> cases rest1 <;> try (cases h; done)
+          rename_i n
+          dsimp only at h
+          cases ha : p.asArray? a with
+          | none => rw [ha] at h; cases h
+          | some xs =>
+            rw [ha] at h; dsimp only at h
+            cases hi : xs[n]? with
+            | none => rw [hi] at h; cases h
+            | some y =>
+              rw [hi] at h; simp only [Sem.Result.ok.injEq] at h; subst h
+              exact Or.inr (Or.inl ⟨a, xs, List.mem_cons_self .., ha, List.mem_iff_getElem?.2 ⟨n, hi⟩⟩)
+        | nil => cases h
+      | nil => cases h
+    | extract | copySlice | swap => cases h
 
 /-- What `limbValue` returns when it succeeds: a `UInt64` word tower, a `Prod.mk` of two
 `UInt64` word towers, or a `Prod.mk` of a `UInt64` word tower and a fieldless `Bool` constructor. -/
@@ -1064,6 +1122,17 @@ theorem case_array : CaseArray p ann ch := by
       have hvs : ∀ x ∈ vs, Live p ann ch x ∧ Whole p x :=
         forceAll_live_of_liveSlots (hstep sα toForce hfs)
           (fun c' ht => ih c' (transGen_head (Step.arrayArgs hfs) ht)) hfa
+      have hasList : ∀ lv xs, Live p ann ch lv → p.asList? lv = some xs →
+          ∀ x ∈ xs, Live p ann ch x ∧ Whole p x := by
+        intro lv xs hlv_live hl
+        cases hlc : p.known.listCons with
+        | none =>
+          rw [asList_eq_nil_of_listCons_none hlc hl]
+          intro _ hm; cases hm
+        | some lc =>
+          obtain ⟨⟨sf, lv', ind, cidx, np, ty, hd⟩, hkeep⟩ :=
+            hf.canon.arrListCons c hc op thm hres lc hlc
+          exact asList_live hlc hd hkeep hlv_live hl
       have hasArr : ∀ a xs, Live p ann ch a → p.asArray? a = some xs →
           ∀ x ∈ xs, Live p ann ch x ∧ Whole p x := by
         intro a xs hla ha
@@ -1081,14 +1150,7 @@ theorem case_array : CaseArray p ann ch := by
                       have hlv_nirr : lv.isIrr = false := by
                         cases lv <;> first | rfl | (simp [Program.asList?] at ha)
                       have hlv_live : Live p ann ch lv := hread 0 lv rfl (Or.inr hlv_nirr)
-                      cases hlc : p.known.listCons with
-                      | none =>
-                        rw [asList_eq_nil_of_listCons_none hlc ha]
-                        intro _ hm; cases hm
-                      | some lc =>
-                        obtain ⟨⟨sf, lv', ind, cidx, np, ty, hd⟩, hkeep⟩ :=
-                          hf.canon.arrListCons c hc op thm hres lc hlc
-                        exact asList_live hlc hd hkeep hlv_live ha
+                      exact hasList lv xs hlv_live ha
                   · cases ha
                 | cons _ _ => simp [Program.asArray?] at ha
               | nil => simp [Program.asArray?] at ha
@@ -1100,9 +1162,10 @@ theorem case_array : CaseArray p ann ch := by
       · exact hasArr a xs (hvs a ha).1 has v hx
       · exact hvs v hvmem
       · refine mkArray_live (fun y hy => ?_) hm
-        rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩
+        rcases hxs y hy with h1 | ⟨a, ys, ha, has, hy'⟩ | ⟨lv, ys, hlv, has, hy'⟩
         · exact hvs y h1
         · exact hasArr a ys (hvs a ha).1 has y hy'
+        · exact hasList lv ys (hvs lv hlv).1 has y hy'
   · cases hst with
     | arrayArgs hfs => exact fun s hs' => Or.inl (hstep _ _ hfs s hs')
 

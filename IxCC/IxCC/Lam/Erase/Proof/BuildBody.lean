@@ -162,14 +162,35 @@ theorem sound_recStarBody (r : CId) (q : Profile) :
     · next hk =>
       refine Sound.ite (fun _ => Sound.decline_bind) fun hu => ?_
       have hu' : I.unbox? ind q = none := by simpa using hu
-      refine Sound.bind (sound_recAlts I (r := r) (q := q) (pre := np + nmot + nmin)
-        (arity := np + nmot + nmin + ni + 1) (ind := ind) (fun rule j => ?_) rules 0) fun alts =>
-          Sound.bind (Sound.pure (Q := fun b _ => b = (Term.var 0).case alts none) fun _ => rfl)
-            fun body => Sound.pure fun _ hb ha => by subst hb; exact .ord hd hk hu' ha
-      dsimp only
-      exact Sound.bind (sound_ruleAlt I r q _ ind j rule) fun ⟨key, n, fields⟩ =>
-        Sound.bind (sound_ruleBody I r q _ _ _ rule fields) fun body =>
-          Sound.pure fun _ hb ha => ⟨key, n, fields, body, rfl, ha, hb⟩
+      refine Sound.ite (fun harr => ?_) fun hna => ?_
+      · simp only [Bool.and_eq_true] at harr
+        obtain ⟨ha, his⟩ := harr
+        refine Sound.ite (fun hpB => ?_) fun _ => Sound.decline_bind
+        have hp := arrayPinsOk_of_B hpB
+        split
+        · next cMk hmk =>
+          refine Sound.bind (sound_registerArrayPins I) fun _ => ?_
+          split
+          · next rule hhead =>
+            refine Sound.ite (fun hrcf => ?_) fun _ => Sound.decline_bind
+            simp only [Bool.and_eq_true, beq_iff_eq] at hrcf
+            obtain ⟨hrc, hrf⟩ := hrcf
+            refine Sound.bind (sound_ruleBody I r q _ _ _ rule _) fun rbody =>
+              Sound.bind (Sound.pure (Q := fun b _ => b = Term.letE letC (.prim (.arr .toList) [.var 0]) rbody)
+                fun _ => rfl) fun body => Sound.pure fun _ hbeq hrb _ => by
+                  subst hbeq; exact .arr hd hk hu' ha his hp hmk hhead hrc hrf hrb
+          · exact Sound.decline_bind
+        · exact Sound.decline_bind
+      · have hna' : ¬ (I.hasArray = true ∧ I.isArrayInd ind = true) := fun ⟨h1, h2⟩ =>
+          hna (by simp [h1, h2])
+        refine Sound.bind (sound_recAlts I (r := r) (q := q) (pre := np + nmot + nmin)
+          (arity := np + nmot + nmin + ni + 1) (ind := ind) (fun rule j => ?_) rules 0) fun alts =>
+            Sound.bind (Sound.pure (Q := fun b _ => b = (Term.var 0).case alts none) fun _ => rfl)
+              fun body => Sound.pure fun _ hb ha => by subst hb; exact .ord hd hk hu' hna' ha
+        dsimp only
+        exact Sound.bind (sound_ruleAlt I r q _ ind j rule) fun ⟨key, n, fields⟩ =>
+          Sound.bind (sound_ruleBody I r q _ _ _ rule fields) fun body =>
+            Sound.pure fun _ hb ha => ⟨key, n, fields, body, rfl, ha, hb⟩
     · exact Sound.decline_bind
   · exact Sound.decline
 
@@ -238,7 +259,24 @@ theorem sound_wrapperBody (h : Head) (q : Profile) :
     refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
     simp only [Bool.and_eq_true] at hc
     exact Sound.pure fun _ => .word rfl (wordUnboxAt_of_B hc.1) (wordUnboxAt_of_B hc.2)
-  | array _ | limb _ => exact Sound.decline
+  | array op =>
+    dsimp only
+    refine Sound.ite (fun hc => ?_) fun _ => Sound.decline_bind
+    simp only [Bool.and_eq_true] at hc
+    obtain ⟨ha, hpB⟩ := hc
+    have hp := arrayPinsOk_of_B hpB
+    split
+    · next bf hbf =>
+      split
+      · next bt hbt =>
+        refine Sound.bind (sound_registerArrayPins I) fun _ => ?_
+        split
+        · next body hbody =>
+          exact Sound.pure fun _ _ => .array rfl ha hp hbf hbt hbody
+        · exact Sound.decline
+      · exact Sound.decline
+    · exact Sound.decline
+  | limb _ => exact Sound.decline
   | ctor c =>
     dsimp only
     refine Sound.ite (fun hh => ?_) fun _ => Sound.decline_bind

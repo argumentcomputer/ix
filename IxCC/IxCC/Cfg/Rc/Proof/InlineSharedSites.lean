@@ -1656,7 +1656,7 @@ theorem inl_sharedDecBlocks_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeF
         AgreeBelow bound env0 env1 ∧
         Sem.Star (Lir.semStep inl)
           { mem, ctx, stack := { fn, label := decLbl, pos := 0, env := env0 } :: rest } 1
-          { mem, ctx, stack := pFr0 :: { fn, label := decLbl + 2, pos := 1, env := env1, dsts := [] } :: rest }
+          { mem, ctx, stack := pFr0 :: { fn, label := decLbl + 4, pos := 1, env := env1, dsts := [] } :: rest }
     | .stuck =>
       Sem.Reaches (Lir.semStep inl)
         { mem, ctx, stack := { fn, label := decLbl, pos := 0, env := env0 } :: rest } 0 .stuck := by
@@ -1687,22 +1687,22 @@ theorem inl_sharedDecBlocks_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeF
     simpa [doneEdge] using hblks 0 _ rfl
   have hb1 : F'.blocks[decLbl + 1]? = some ({
       body := #[.assign tmp (.load .w32 .zero (cellAddr x 4))],
-      term := .br .eq .w32 (.v tmp) (.imm 0) ⟨decLbl + 2, []⟩ ⟨decLbl + 3, []⟩,
+      term := .br .sle .w32 (.v tmp) (.imm 0) ⟨decLbl + 3, []⟩ ⟨decLbl + 2, []⟩,
       cold := true } : Lir.Block) :=
     hblks 1 _ rfl
   have hb2 : F'.blocks[decLbl + 2]? = some ({
-      body := #[.call [] l.decProc [.v x]],
+      body := #[.assign (tmp + 1) (.bin .sub .w32 (.v tmp) (.imm 1)),
+        .store .w32 (cellAddr x 4) (.v (tmp + 1))],
       term := .jump doneEdge,
       cold := true } : Lir.Block) :=
     hblks 2 _ rfl
   have hb3 : F'.blocks[decLbl + 3]? = some ({
       body := #[],
-      term := .br .slt .w32 (.v tmp) (.imm 0) doneEdge ⟨decLbl + 4, []⟩,
+      term := .br .eq .w32 (.v tmp) (.imm 0) ⟨decLbl + 4, []⟩ doneEdge,
       cold := true } : Lir.Block) :=
     hblks 3 _ rfl
   have hb4 : F'.blocks[decLbl + 4]? = some ({
-      body := #[.assign (tmp + 1) (.bin .sub .w32 (.v tmp) (.imm 1)),
-        .store .w32 (cellAddr x 4) (.v (tmp + 1))],
+      body := #[.call [] l.decProc [.v x]],
       term := .jump doneEdge,
       cold := true } : Lir.Block) :=
     hblks 4 _ rfl
@@ -1746,77 +1746,84 @@ theorem inl_sharedDecBlocks_exec {l : Layout} {raw : Lir.Program} (hr : RuntimeF
           (by simp [cellAddr, Lir.Stmt.exec, Lir.Rhs.eval, addr_cell env0 ctx x xVal 4 hx, hlc, env1])
       by_cases hzero : (X86.Width.w32.truncate cnt).toNat = 0
       · simp only [hzero, ↓reduceIte]
+        have hsle : Lir.Cond.holds .sle .w32 cnt 0 = true := by rw [w32_signedValue_le_zero]; simp [hzero]
         have heq0 : Lir.Cond.holds .eq .w32 cnt 0 = true := by rw [w32_eq_zero]; simp [hzero]
-        have s2 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 1, pos := 1, env := env1 } :: rest } =
-            .next { mem, ctx, stack := { fn, label := decLbl + 2, pos := 0, env := env1 } :: rest } false := by
-          apply Lir.semStep_next.mpr
-          rw [Lir.step_term (fr := { fn, label := decLbl + 1, pos := 1, env := env1 }) hF' hb1 rfl]
-          have hfwd : ¬ (decLbl + 2 ≤ decLbl + 1) := by dsimp only [Lir.Label]; omega
-          simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb2, Lir.bindParams, hfwd]
-        have s3 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 2, pos := 0, env := env1 } :: rest } =
-            .next { mem, ctx, stack := pFr0 :: { fn, label := decLbl + 2, pos := 1, env := env1, dsts := [] } :: rest } true := by
-          apply Lir.semStep_next.mpr
-          exact Lir.step_call (fr := { fn, label := decLbl + 2, pos := 0, env := env1 })
-            (vs := [xVal]) hF' hb2 (by simp) rfl
-            (by simp [Lir.evalArgs, Lir.Arg.eval, hx1])
-            (by simp [Lir.enter, hdecF, Rt.Rc.Gen.dec, Lir.bindParams, pFr0])
-        exact ⟨env1, hag1, .free s0 (.free s1 (.free s2 (.charge s3 (.refl _))))⟩
-      · simp only [hzero, ↓reduceIte]
-        have heq0 : Lir.Cond.holds .eq .w32 cnt 0 = false := by rw [w32_eq_zero]; simp [hzero]
         have s2 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 1, pos := 1, env := env1 } :: rest } =
             .next { mem, ctx, stack := { fn, label := decLbl + 3, pos := 0, env := env1 } :: rest } false := by
           apply Lir.semStep_next.mpr
           rw [Lir.step_term (fr := { fn, label := decLbl + 1, pos := 1, env := env1 }) hF' hb1 rfl]
           have hfwd : ¬ (decLbl + 3 ≤ decLbl + 1) := by dsimp only [Lir.Label]; omega
-          simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb3, Lir.bindParams, hfwd]
+          simp [Lir.Arg.eval, env1, hsle, Lir.takeEdge, Lir.evalArgs, hb3, Lir.bindParams, hfwd]
+        have s3 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 3, pos := 0, env := env1 } :: rest } =
+            .next { mem, ctx, stack := { fn, label := decLbl + 4, pos := 0, env := env1 } :: rest } false := by
+          apply Lir.semStep_next.mpr
+          rw [Lir.step_term (fr := { fn, label := decLbl + 3, pos := 0, env := env1 }) hF' hb3 rfl]
+          have hfwd : ¬ (decLbl + 4 ≤ decLbl + 3) := by dsimp only [Lir.Label]; omega
+          simp [Lir.Arg.eval, env1, heq0, Lir.takeEdge, Lir.evalArgs, hb4, Lir.bindParams, hfwd]
+        have s4 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 4, pos := 0, env := env1 } :: rest } =
+            .next { mem, ctx, stack := pFr0 :: { fn, label := decLbl + 4, pos := 1, env := env1, dsts := [] } :: rest } true := by
+          apply Lir.semStep_next.mpr
+          exact Lir.step_call (fr := { fn, label := decLbl + 4, pos := 0, env := env1 })
+            (vs := [xVal]) hF' hb4 (by simp) rfl
+            (by simp [Lir.evalArgs, Lir.Arg.eval, hx1])
+            (by simp [Lir.enter, hdecF, Rt.Rc.Gen.dec, Lir.bindParams, pFr0])
+        exact ⟨env1, hag1, .free s0 (.free s1 (.free s2 (.free s3 (.charge s4 (.refl _)))))⟩
+      · simp only [hzero, ↓reduceIte]
+        have heq0 : Lir.Cond.holds .eq .w32 cnt 0 = false := by rw [w32_eq_zero]; simp [hzero]
         by_cases hneg : 2 ^ 31 ≤ (X86.Width.w32.truncate cnt).toNat
         · simp only [hneg, ↓reduceIte]
-          have hslt : Lir.Cond.holds .slt .w32 cnt 0 = true := by rw [w32_signedValue_lt_zero]; simp [hneg]
+          have hsle : Lir.Cond.holds .sle .w32 cnt 0 = true := by rw [w32_signedValue_le_zero]; simp [hneg]
+          have s2 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 1, pos := 1, env := env1 } :: rest } =
+              .next { mem, ctx, stack := { fn, label := decLbl + 3, pos := 0, env := env1 } :: rest } false := by
+            apply Lir.semStep_next.mpr
+            rw [Lir.step_term (fr := { fn, label := decLbl + 1, pos := 1, env := env1 }) hF' hb1 rfl]
+            have hfwd : ¬ (decLbl + 3 ≤ decLbl + 1) := by dsimp only [Lir.Label]; omega
+            simp [Lir.Arg.eval, env1, hsle, Lir.takeEdge, Lir.evalArgs, hb3, Lir.bindParams, hfwd]
           have s3 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 3, pos := 0, env := env1 } :: rest } =
               .next { mem, ctx, stack := { fn, label := doneLbl, pos := 0, env := bindDone env1 } :: rest } false := by
             apply Lir.semStep_next.mpr
             rw [Lir.step_term (fr := { fn, label := decLbl + 3, pos := 0, env := env1 }) hF' hb3 rfl]
-            simp only [Lir.Arg.eval, env1, Lir.env_insert_self, hslt, ↓reduceIte]
+            simp only [Lir.Arg.eval, env1, Lir.env_insert_self, heq0, Bool.false_eq_true, ↓reduceIte]
             exact htakeDone mem (decLbl + 3) 0 env1 (by dsimp only [Lir.Label]; omega)
           exact ⟨bindDone env1, .free s0 (.free s1 (.free s2 (.free s3 (.refl _)))), hagDone env1 hag1⟩
         · simp only [hneg, ↓reduceIte]
-          have hslt : Lir.Cond.holds .slt .w32 cnt 0 = false := by rw [w32_signedValue_lt_zero]; simp [hneg]
-          have s3 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 3, pos := 0, env := env1 } :: rest } =
-              .next { mem, ctx, stack := { fn, label := decLbl + 4, pos := 0, env := env1 } :: rest } false := by
+          have hsle : Lir.Cond.holds .sle .w32 cnt 0 = false := by rw [w32_signedValue_le_zero]; simp [hzero, hneg]
+          have s2 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 1, pos := 1, env := env1 } :: rest } =
+              .next { mem, ctx, stack := { fn, label := decLbl + 2, pos := 0, env := env1 } :: rest } false := by
             apply Lir.semStep_next.mpr
-            rw [Lir.step_term (fr := { fn, label := decLbl + 3, pos := 0, env := env1 }) hF' hb3 rfl]
-            have hfwd : ¬ (decLbl + 4 ≤ decLbl + 3) := by dsimp only [Lir.Label]; omega
-            simp [Lir.Arg.eval, env1, hslt, Lir.takeEdge, Lir.evalArgs, hb4, Lir.bindParams, hfwd]
+            rw [Lir.step_term (fr := { fn, label := decLbl + 1, pos := 1, env := env1 }) hF' hb1 rfl]
+            have hfwd : ¬ (decLbl + 2 ≤ decLbl + 1) := by dsimp only [Lir.Label]; omega
+            simp [Lir.Arg.eval, env1, hsle, Lir.takeEdge, Lir.evalArgs, hb2, Lir.bindParams, hfwd]
           let env2 := env1.insert (tmp + 1) (X86.Width.w32.truncate (cnt - 1))
           have hag2 : AgreeBelow bound env0 env2 := hag1.insert_ge (by omega) _
           have hx2 : env2[x]? = some xVal := by rw [← hag2 x hxLt, hx]
-          have s4 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 4, pos := 0, env := env1 } :: rest } =
-              .next { mem, ctx, stack := { fn, label := decLbl + 4, pos := 1, env := env2 } :: rest } false := by
+          have s3 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 2, pos := 0, env := env1 } :: rest } =
+              .next { mem, ctx, stack := { fn, label := decLbl + 2, pos := 1, env := env2 } :: rest } false := by
             apply Lir.semStep_next.mpr
-            exact Lir.step_stmt (fr := { fn, label := decLbl + 4, pos := 0, env := env1 })
-              hF' hb4 (by simp) rfl rfl
+            exact Lir.step_stmt (fr := { fn, label := decLbl + 2, pos := 0, env := env1 })
+              hF' hb2 (by simp) rfl rfl
               (by simp [Lir.Stmt.exec, Lir.Rhs.eval, Lir.BinOp.eval, Lir.Arg.eval, env1, env2])
           cases hw : mem.write? .w32 (xVal + Lir.dispWord 4) (X86.Width.w32.truncate (cnt - 1)) with
           | error _ =>
             dsimp only
-            refine .free s0 (.free s1 (.free s2 (.free s3 (.free s4 (.final ?_)))))
-            have hst : Lir.step inl { mem, ctx, stack := { fn, label := decLbl + 4, pos := 1, env := env2 } :: rest } = .stuck := by
+            refine .free s0 (.free s1 (.free s2 (.free s3 (.final ?_))))
+            have hst : Lir.step inl { mem, ctx, stack := { fn, label := decLbl + 2, pos := 1, env := env2 } :: rest } = .stuck := by
               unfold Lir.step
-              simp [inl, hF', hb4, cellAddr, Lir.Stmt.exec, addr_cell env2 ctx x xVal 4 hx2, Lir.Arg.eval, env2, hw]
+              simp [inl, hF', hb2, cellAddr, Lir.Stmt.exec, addr_cell env2 ctx x xVal 4 hx2, Lir.Arg.eval, env2, hw]
             rw [Lir.semStep, hst]; exact .stuck
           | ok mem' =>
             dsimp only
-            have s5 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 4, pos := 1, env := env2 } :: rest } =
-                .next { mem := mem', ctx, stack := { fn, label := decLbl + 4, pos := 2, env := env2 } :: rest } false := by
+            have s4 : Lir.semStep inl { mem, ctx, stack := { fn, label := decLbl + 2, pos := 1, env := env2 } :: rest } =
+                .next { mem := mem', ctx, stack := { fn, label := decLbl + 2, pos := 2, env := env2 } :: rest } false := by
               apply Lir.semStep_next.mpr
-              exact Lir.step_stmt (fr := { fn, label := decLbl + 4, pos := 1, env := env2 })
-                hF' hb4 (by simp) rfl rfl
+              exact Lir.step_stmt (fr := { fn, label := decLbl + 2, pos := 1, env := env2 })
+                hF' hb2 (by simp) rfl rfl
                 (by simp [cellAddr, Lir.Stmt.exec, addr_cell env2 ctx x xVal 4 hx2, Lir.Arg.eval, env2, hw])
-            have s6 : Lir.semStep inl { mem := mem', ctx, stack := { fn, label := decLbl + 4, pos := 2, env := env2 } :: rest } =
+            have s5 : Lir.semStep inl { mem := mem', ctx, stack := { fn, label := decLbl + 2, pos := 2, env := env2 } :: rest } =
                 .next { mem := mem', ctx, stack := { fn, label := doneLbl, pos := 0, env := bindDone env2 } :: rest } false := by
               apply Lir.semStep_next.mpr
-              rw [Lir.step_term (fr := { fn, label := decLbl + 4, pos := 2, env := env2 }) hF' hb4 rfl]
-              exact htakeDone mem' (decLbl + 4) 2 env2 (by dsimp only [Lir.Label]; omega)
-            exact ⟨bindDone env2, .free s0 (.free s1 (.free s2 (.free s3 (.free s4 (.free s5 (.free s6 (.refl _))))))), hagDone env2 hag2⟩
+              rw [Lir.step_term (fr := { fn, label := decLbl + 2, pos := 2, env := env2 }) hF' hb2 rfl]
+              exact htakeDone mem' (decLbl + 2) 2 env2 (by dsimp only [Lir.Label]; omega)
+            exact ⟨bindDone env2, .free s0 (.free s1 (.free s2 (.free s3 (.free s4 (.free s5 (.refl _)))))), hagDone env2 hag2⟩
 
 end IxCC.Cfg.Rc.Inline

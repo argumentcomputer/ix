@@ -24,6 +24,7 @@ computation, the fixture's Lean `entry` ([fixtures](../fixtures/README.md)):
 | `ocaml`, `oxcaml` | tracing GC | `ocamlfind ocamlopt -O3` (OCaml 5.4 flambda; OxCaml 5.4.0+ox) |
 | `cakeml` | copying GC (`--gc=simple`) | `cake --target=x64 --reg_alg=2 --gc=simple`, linked with `basis_ffi.c` |
 | `koka` | Perceus RC + FBIP | `koka -O2` (Koka 3.2.2) |
+| `rustc` | safe `Rc` + unique reuse (K2–K3) / `Vec` (K4) / GMP (K5) | `rustc -C opt-level=3` (Rust 1.98.1) |
 
 Subcommands, run from `IxCC/benchmarks/runner` inside the root development
 shell and `comparisons/shell.nix` (which export the `BENCH_*` compilers):
@@ -74,6 +75,7 @@ inductive Kind where
   | ocaml (ox : Bool)
   | cakeml
   | koka
+  | rustc
   deriving Repr, BEq, Inhabited
 
 structure RowDef where
@@ -138,12 +140,15 @@ def rowDefs : List RowDef := [
     note := "the CakeML twin, CakeML v3479 bootstrap compiler" },
   { name := "koka", kind := .koka,
     memoryPolicy := "Perceus RC + FBIP",
-    note := "the Koka twin, Koka 3.2.2, koka -O2 (Perceus RC + FBIP)" }]
+    note := "the Koka twin, Koka 3.2.2, koka -O2 (Perceus RC + FBIP)" },
+  { name := "rustc", kind := .rustc,
+    memoryPolicy := "safe Rc + unique reuse (K2-K3) / Vec (K4) / GMP (K5)",
+    note := "the Rust twin, rustc 1.98.1, rustc -C opt-level=3" }]
 
 def defaultRows : List String :=
   ["ixcc-rc-opt", "ixcc-rc", "ixcc-off-opt", "ixcc-bignat", "ixcc-bignat-opt",
    "lean-clang", "clang-O2", "clang-O3", "gcc-O2", "gcc-O3",
-   "compcert", "ocaml", "oxcaml", "cakeml", "koka"]
+   "compcert", "ocaml", "oxcaml", "cakeml", "koka", "rustc"]
 
 def rowDef? (name : String) : Option RowDef := rowDefs.find? (·.name == name)
 
@@ -154,7 +159,7 @@ def isCTwinRow (row : String) : Bool :=
   row.startsWith "clang-" || row.startsWith "gcc-"
 
 def k5GmpRows : List String :=
-  ["lean-clang", "clang-O2", "clang-O3", "gcc-O2", "gcc-O3", "compcert", "ocaml", "oxcaml"]
+  ["lean-clang", "clang-O2", "clang-O3", "gcc-O2", "gcc-O3", "compcert", "ocaml", "oxcaml", "rustc"]
 
 def k5PureBignumRows : List String :=
   ["ixcc-bignat", "ixcc-bignat-opt", "cakeml"]
@@ -297,11 +302,13 @@ def arrField (j : Json) (k : String) : IO (Array Json) :=
   | .error _ => pure #[]
 def readJson (p : FilePath) : IO Json := do IO.ofExcept (Json.parse (← IO.FS.readFile p))
 
-/-- Freeze one fixture's anonymous closure of `entry` together with its
+/-- Freeze one fixture's named closure of `entry` together with its
 `ix/compile-equations/2` sidecar (including `--equations --word-equations` so
 `UInt32`/`UInt64` ops in `binarytrees`, `blake3`, `array-qsort`, `fannkuch`,
-and `nsieve` do not fall back to reference bodies). `ixcc compile` (`Cli.lean:1090`)
-natively normalizes `ix/compile-equations/2` without a per-name `ix addr-of` loop. -/
+and `nsieve` do not fall back to reference bodies). Note that `--equations-out`
+requires the named `.ixe` metadata table (cannot be combined with `--anon`).
+`ixcc compile` (`Cli.lean:1090`) natively normalizes `ix/compile-equations/2`
+without a per-name `ix addr-of` loop. -/
 def freezeOne (ix : String) (dir : FilePath) (f : Fixture) : IO Json := do
   let work := dir / "work" / f.name
   IO.FS.createDirAll work
@@ -309,7 +316,7 @@ def freezeOne (ix : String) (dir : FilePath) (f : Fixture) : IO Json := do
   let eqsPath := dir / s!"{f.name}.equations.json"
   let cwd ← IO.FS.realPath fixturesRoot
   let args := ["compile", "--no-build", "--consts", f.entryName,
-    "--equations", "--word-equations", "--anon",
+    "--equations", "--word-equations",
     "--out", anonIxe.toString, "--equations-out", eqsPath.toString, f.lean]
   let (o, anonMs) ← timed (exec ix args (cwd := some cwd))
   IO.FS.writeFile (work / "anon.log") (o.stdout ++ o.stderr)
@@ -350,7 +357,7 @@ def cmdFreeze (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
     ("ix", .str ix.toString), ("ix_sha256", .str (← sha256File ix)),
     ("ix_version", .str (← versionLine ix.toString ["--version"])),
     ("repository", .str commit), ("dirty", toJson dirty),
-    ("producer", .str "ix compile --no-build --consts entry --equations --word-equations --anon --out X.ixe --equations-out X.equations.json SRC"),
+    ("producer", .str "ix compile --no-build --consts entry --equations --word-equations --out X.ixe --equations-out X.equations.json SRC"),
     ("closures", .arr recs), ("failed", toJson failed)]).pretty ++ "\n")
   unless failed.isEmpty do throw (IO.userError s!"could not freeze {failed.toList}")
 
@@ -856,6 +863,43 @@ def buildKoka (c : Ctx) (rd : RowDef) (f : Fixture) : IO (List Rec) := do
       textBytes := ← textBytes bin } bin
   return [process]
 
+/-- The Rust (`rustc`) row: compiles `twins/<fixture>/<ident>.rs` with
+`rustc -C opt-level=3` (linking `libgmp` for K5). For K1, the binary embeds
+`twins/rust/bench_entry.rs` so `--entry REPS WARMUP ARGS` selects entry mode,
+matching OCaml and CakeML. -/
+def buildRustc (c : Ctx) (rd : RowDef) (f : Fixture) : IO (List Rec) := do
+  let base : Rec := { fixture := f.name, rung := f.rung, row := rd.name, profile := "process", status := "" }
+  let twin := comparisonsDir / "twins" / f.name / s!"{f.ident}.rs"
+  unless ← twin.pathExists do
+    return [{ base with status := "unsupported", detail := s!"no Rust twin {twin}" }]
+  let rustc := (← env? "BENCH_RUSTC").getD "rustc"
+  let rtEnv ← twinEnv "rust" f
+  let bin := binOf c "process" rd.name f
+  IO.FS.createDirAll (bin.parent.getD c.out)
+  unlinkIfExists bin
+  let twinAbs ← IO.FS.realPath twin
+  let gmpArgs ← if f.rung == "K5" then do
+      let lib ← needEnv "BENCH_GMP_LIB"
+      pure ["-L", s!"native={lib}", "-C", s!"link-arg=-Wl,-rpath,{lib}"]
+    else pure []
+  let process ← attempt { base with env := rtEnv, artifact := twin.toString } do
+    let cmds ← IO.mkRef #[]
+    let args := ["-C", "opt-level=3", "-o", bin.toString, twinAbs.toString] ++ gmpArgs
+    let (_, ms) ← timed (step cmds rustc args (env := unhardened))
+    finish { base with
+      env := rtEnv, artifact := twin.toString, commands := ← cmds.get, compileMs := some ms,
+      textBytes := ← textBytes bin } bin
+  let mut recs := [process]
+  if isK1 f && process.status == "built" then
+    let ebin := binOf c "entry" rd.name f
+    IO.FS.createDirAll (ebin.parent.getD c.out)
+    IO.FS.writeBinFile ebin (← IO.FS.readBinFile bin)
+    let _ ← exec "chmod" ["+x", ebin.toString]
+    recs := recs ++ [← finish { process with
+      profile := "entry", prefixArgs := ["--entry"],
+      artifact := "bench_entry.rs --entry" } ebin]
+  return recs
+
 def buildRow (c : Ctx) (rd : RowDef) (f : Fixture) : IO (List Rec) :=
   match rd.kind with
   | .ixcc flags bignat => buildIxcc c rd flags bignat f
@@ -865,6 +909,7 @@ def buildRow (c : Ctx) (rd : RowDef) (f : Fixture) : IO (List Rec) :=
   | .ocaml ox => buildOcaml c rd ox f
   | .cakeml => buildCakeml c rd f
   | .koka => buildKoka c rd f
+  | .rustc => buildRustc c rd f
 
 def toolVersions (o : POpts) : IO Json := do
   let get (n : String) : IO String := return (← env? n).getD "unset"
@@ -885,6 +930,7 @@ def toolVersions (o : POpts) : IO Json := do
     ("ocamlopt", .str (← versionLine (← get "BENCH_OCAMLOPT") ["-version"])),
     ("cake", .str (← get "BENCH_CAKE")),
     ("koka", .str (← versionLine (← get "BENCH_KOKA") ["--version"])),
+    ("rustc", .str (← versionLine ((← env? "BENCH_RUSTC").getD "rustc") ["--version"])),
     ("oxcaml", ox),
     ("ixcc", .str o.ixcc), ("ixcc_sha256", .str ixccSha),
     ("bignat_lib", optJ o.bignatLib)]
@@ -1322,10 +1368,10 @@ def pairedRatios (ss : Array PSample) (fixture row base : String) : Array Float 
   return out
 
 /-- Whether `(fixture, row)` is excluded from geometric-mean aggregates for
-fairness (`sum-loop` is excluded from Clang/GCC geomeans because Clang/GCC
+fairness (`sum-loop` is excluded from Clang/GCC/rustc geomeans because LLVM/GCC
 collapse the $O(n)$ loop to $O(1)$ closed-form arithmetic). -/
 def excludedFromGeomean (fixture row : String) : Bool :=
-  fixture == "sum-loop" && isCTwinRow row
+  fixture == "sum-loop" && (isCTwinRow row || row == "rustc")
 
 def rungJson (rung row : String) (v : Option (Float × Float × Float)) (nHave total : Nat)
     (excluded : List String := []) : Json :=
@@ -1356,7 +1402,7 @@ def reportProfile (manifest : Manifest) (out : FilePath) (profile : String) (bas
       let med := median (mine.map (·.ns))
       let rss := median (mine.map (·.rssKib.toFloat))
       let ratios := pairedRatios ss f.name row base
-      let collapseTag := if excludedFromGeomean f.name row then " *(O(1)-collapsed; excl. from C geomean)*" else ""
+      let collapseTag := if excludedFromGeomean f.name row then " *(O(1)-collapsed; excl. from C/Rust geomean)*" else ""
       let cell := if row == base || ratios.isEmpty then fmtTime med ++ collapseTag
         else
           let (lo, hi) := bootstrap ratios
@@ -1379,7 +1425,7 @@ def reportProfile (manifest : Manifest) (out : FilePath) (profile : String) (bas
         else cells := cells.push (fmtRss (median (mine.map (·.rssKib.toFloat))))
       md := md ++ s!"| {f.name} ({f.rung}) | " ++ " | ".intercalate cells.toList ++ " |\n"
   -- per rung: geometric mean of per-fixture median ratios over the fixtures both rows have
-  md := md ++ s!"\n### Geometric mean of row / `{base}` per rung\n\nOver the fixtures where both rows have valid samples (the count is given); a 95% interval from a hierarchical bootstrap over blocks. `sum-loop` is excluded from Clang/GCC geomeans because Clang/GCC collapse the loop to O(1) closed-form arithmetic."
+  md := md ++ s!"\n### Geometric mean of row / `{base}` per rung\n\nOver the fixtures where both rows have valid samples (the count is given); a 95% interval from a hierarchical bootstrap over blocks. `sum-loop` is excluded from Clang/GCC/rustc geomeans because Clang/GCC/rustc collapse the loop to O(1) closed-form arithmetic."
   if profile == "process" then
     md := md ++ " **Note:** K1 process-profile ratios include startup overhead on sub-10ms fixtures (`tak`, `gcd`, `even-odd`); headline K1 geomeans come strictly from the `entry` profile.\n\n"
   else
@@ -1412,7 +1458,7 @@ def reportProfile (manifest : Manifest) (out : FilePath) (profile : String) (bas
   let mut pairwiseJsons : Array Json := #[]
   if rows.length ≥ 2 then
     md := md ++ "\n### Strict common-intersection geometric means per peer pair (`row / col`)\n\n"
-    md := md ++ "Each cell `(row, col)` is the geometric mean of paired per-block ratios `row / col` (> 1: `col` is faster) computed strictly over the exact fixture intersection where **both** peers have valid paired samples (excluding `sum-loop` whenever either peer is Clang/GCC); `(n)` is the common-intersection fixture count. Intervals (95% hierarchical bootstrap over blocks) reflect measurement uncertainty.\n\n"
+    md := md ++ "Each cell `(row, col)` is the geometric mean of paired per-block ratios `row / col` (> 1: `col` is faster) computed strictly over the exact fixture intersection where **both** peers have valid paired samples (excluding `sum-loop` whenever either peer is Clang/GCC/rustc); `(n)` is the common-intersection fixture count. Intervals (95% hierarchical bootstrap over blocks) reflect measurement uncertainty.\n\n"
     md := md ++ "| Row \\ Col | " ++ " | ".intercalate rows ++ " |\n|---|" ++ "".intercalate (rows.map fun _ => "---:|") ++ "\n"
     for rowA in rows do
       let mut cells : Array String := #[]
@@ -1466,7 +1512,7 @@ def reportProfile (manifest : Manifest) (out : FilePath) (profile : String) (bas
     let gmpPresent := k5GmpRows.filter rows.contains
     let purePresent := k5PureBignumRows.filter rows.contains
     md := md ++ "\n### K5 Stratified Summary (GMP-assembly peers vs verified pure bignums)\n\n"
-    md := md ++ "- **GMP-assembly peers** (hand-tuned x86-64 GMP assembly via C, CompCert, Lean `libleanrt`, or OCaml/OxCaml Zarith): " ++
+    md := md ++ "- **GMP-assembly peers** (hand-tuned x86-64 GMP assembly via C, CompCert, Rust, Lean `libleanrt`, or OCaml/OxCaml Zarith): " ++
       (if gmpPresent.isEmpty then "none measured" else ", ".intercalate (gmpPresent.map fun r => s!"`{r}`")) ++ "\n"
     md := md ++ "- **Verified pure bignums** (machine-checked / pure-functional bignum algorithms, zero GMP assembly): " ++
       (if purePresent.isEmpty then "none measured" else ", ".intercalate (purePresent.map fun r => s!"`{r}`")) ++ "\n\n"
@@ -1537,9 +1583,9 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
     "- **Certified-RC headline row:** Certified `ixcc-rc-opt` (`--rc on --opt`, verified via `ixcc verify-exe` on standalone binaries and `ixcc check-cert` on `.o`-harnessed fixtures) is the primary headline row; never mix immortal `--rc off` fallbacks and `--rc on` in one unstratified `--rc auto` headline geomean. Pair immortal rows (`ixcc-off`, `ixcc-off-opt`, `ixcc-bignat`) with the Peak RSS table above.\n" ++
     "- **C++ & CompCert twins (`--rc-twins` default ON):** Upstream `nqueens.cpp` and `cfold.cpp` do not free memory; `--rc-twins` (default ON; `--no-rc-twins` to opt out) builds intrusive-RC recycling C++ controls (`nqueens_rc.cpp`, `cfold_rc.cpp`). CompCert uses pure-C99 intrusive-RC twins on K2–K3 (`nqueens.c`, `rbmap.c` with genuine `rc == 1` reuse checks, `const_fold.c`, `deriv.c` with 64-entry stack drop buffer).\n" ++
     "- **Clang/GCC optimization parity:** Both `-O2` and `-O3` rows (`clang-O2`, `clang-O3`, `gcc-O2`, `gcc-O3`) are built and reported alongside `leanc -O3` and `ocamlopt -O3`.\n" ++
-    "- **`sum-loop` closed-form collapse:** Excluded from Clang/GCC geometric means because Clang/GCC fold the loop to O(1) closed-form arithmetic.\n" ++
+    "- **`sum-loop` closed-form collapse:** Excluded from Clang/GCC/rustc geometric means because Clang/GCC/rustc fold the loop to O(1) closed-form arithmetic.\n" ++
     "- **K1 startup bias:** `paper-table.tex` computes K1 headline geometric means **strictly from the `entry` profile** (never falling back to process-profile `tak`/`gcd`/`even-odd`).\n" ++
-    "- **K5 bignum stratification (`--fair-big-div` default ON):** K5 separates GMP-assembly peers (`lean-clang`, C, `compcert`, `ocaml`, `oxcaml`) from verified pure bignums (`ixcc-bignat`, `cakeml`). `--fair-big-div` (default ON; `--no-fair-big-div` to opt out) selects the 2-call `mpz_tdiv_q` + `mpz_tdiv_r` twin matching Lean/IxCC/OCaml/CakeML.\n" ++
+    "- **K5 bignum stratification (`--fair-big-div` default ON):** K5 separates GMP-assembly peers (`lean-clang`, C, `compcert`, `ocaml`, `oxcaml`, `rustc`) from verified pure bignums (`ixcc-bignat`, `cakeml`). `--fair-big-div` (default ON; `--no-fair-big-div` to opt out) selects the 2-call `mpz_tdiv_q` + `mpz_tdiv_r` twin matching Lean/IxCC/OCaml/CakeML.\n" ++
     "- **Peer harness asymmetries:** OCaml's K1 entry harness calls through an indirect closure (`Sys.opaque_identity`) and boxes `Int64` in `gcd`; CakeML v3479 boxes every `Word64` op (`blake3`) and uses `--gc=simple` (heap-size sensitive, configured in `twins/cakeml/env.json`).\n"
   IO.FS.writeFile (out / "report.md") (s!"# IxCC peer comparison\n\nRepository `{(build.getObjValD "repository").getStr?.toOption.getD "?"}`; base row `{base}`; versions and fairness flags in `build.json`.\n\n" ++
     warningBannerMd ++ rowsMd ++ "\n" ++ fairnessMd ++ "\n" ++ pmd ++ "\n" ++ emd ++ "\n" ++ statusMd ++ "\n" ++ sizeMd)
@@ -1553,10 +1599,10 @@ def cmdReport (manifest : Manifest) (out : FilePath) (o : POpts) : IO Unit := do
   -- Includes both -O2 and -O3 for Clang and GCC.
   -- K1 comes STRICTLY from the entry profile (never falling back to startup-biased process K1).
   let paperRows := [base, "ixcc-rc", "compcert", "cakeml", "koka", "lean-clang", "ocaml", "oxcaml",
-    "gcc-O2", "gcc-O3", "clang-O2", "clang-O3"] |>.eraseDups
+    "rustc", "gcc-O2", "gcc-O3", "clang-O2", "clang-O3"] |>.eraseDups
   let mut tex := s!"% generated by bench-peers report: rung geometric means of row / {base} (> 1: {base} faster)\n"
   tex := tex ++ "% Primary certified-RC headline row: ixcc-rc-opt; includes -O2 and -O3 for Clang/GCC.\n"
-  tex := tex ++ "% K1 strictly from entry profile; sum-loop excluded from Clang/GCC geomeans.\n"
+  tex := tex ++ "% K1 strictly from entry profile; sum-loop excluded from Clang/GCC/rustc geomeans.\n"
   tex := tex ++ s!"% Fairness flags: rc_twins={rcTwinsEnabled}, fair_big_div={fairBigDivEnabled}\n"
   for w in fairnessWarnings do
     tex := tex ++ s!"% WARNING: {w}\n"

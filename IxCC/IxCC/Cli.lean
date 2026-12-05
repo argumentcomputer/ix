@@ -669,7 +669,8 @@ def produceText (rc : RcMode) (cfg : Config) (inp : Input) :
 any stage, again without it (each run is the proved composition at its own configuration). -/
 def withRetry {m : Type → Type} {ε : Type} [Monad m] [MonadExcept ε m] {α : Type} (cfg : Config)
     (attempt : Config → m α) : m α :=
-  if cfg.budgets.retryInline then tryCatch (attempt cfg) fun _ => attempt cfg.noRetry
+  if cfg.budgets.retryInline then
+    tryCatch (attempt cfg) fun e => tryCatch (attempt cfg.noRetry) fun _ => throw e
   else attempt cfg
 
 /-- What `compile` computes without a given certificate, as a pure function: the certificate text

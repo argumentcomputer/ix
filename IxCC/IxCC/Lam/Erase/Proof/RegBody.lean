@@ -71,16 +71,31 @@ theorem reg_recStarBody (r : CId) (q : Profile) :
           CSound.pure fun _ hb => RegT.lams hb
       · exact CSound.decline_bind
     · refine CSound.ite (fun _ => CSound.decline_bind) fun _ => ?_
-      refine CSound.bind (CSound.mapM_all (P := fun a T => AltReg T a) fun x _ => ?_) fun alts =>
-        CSound.bind (CSound.pure (R := fun b _ => b = (Term.var 0).case alts none) fun _ => rfl)
-          fun body => CSound.pure fun _ hb ha => by
-            subst hb
-            exact RegT.lams (RegT.case_of (.var 0) ha fun _ h => by cases h)
-      obtain ⟨rule, j⟩ := x
-      dsimp only
-      exact CSound.bind (reg_ruleAlt I r q _ ind j rule) fun ⟨key, n, fields⟩ =>
-        CSound.bind (reg_ruleBody I wf r q _ _ _ rule fields) fun body =>
-          CSound.pure fun _ hb ha => ⟨key, n, body, rfl, ⟨_, ha⟩, hb⟩
+      refine CSound.ite (fun _ => ?_) fun _ => ?_
+      · refine CSound.ite (fun hpB => ?_) fun _ => CSound.decline_bind
+        have hp := arrayPinsOk_of_B hpB
+        split
+        · refine CSound.bind (csound_registerArrayPins I wf hp) fun _ => ?_
+          split
+          · refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
+            exact CSound.bind (reg_ruleBody I wf r q _ _ _ _ _) fun rbody =>
+              CSound.bind (CSound.pure (R := fun b _ =>
+                b = Term.letE letC (.prim (.arr .toList) [.var 0]) rbody) fun _ => rfl) fun body =>
+                CSound.pure fun _ hb hrb _ => by
+                  subst hb
+                  exact RegT.lams (.letE (.prim fun a ha => by simp at ha; subst ha; exact .var 0) hrb)
+          · exact CSound.decline_bind
+        · exact CSound.decline_bind
+      · refine CSound.bind (CSound.mapM_all (P := fun a T => AltReg T a) fun x _ => ?_) fun alts =>
+          CSound.bind (CSound.pure (R := fun b _ => b = (Term.var 0).case alts none) fun _ => rfl)
+            fun body => CSound.pure fun _ hb ha => by
+              subst hb
+              exact RegT.lams (RegT.case_of (.var 0) ha fun _ h => by cases h)
+        obtain ⟨rule, j⟩ := x
+        dsimp only
+        exact CSound.bind (reg_ruleAlt I r q _ ind j rule) fun ⟨key, n, fields⟩ =>
+          CSound.bind (reg_ruleBody I wf r q _ _ _ rule fields) fun body =>
+            CSound.pure fun _ hb ha => ⟨key, n, body, rfl, ⟨_, ha⟩, hb⟩
     · exact CSound.decline_bind
   · exact CSound.decline
 
@@ -98,7 +113,30 @@ theorem reg_wrapperBody (h : Head) (q : Profile) :
     exact CSound.pure fun _ => RegT.lams (.prim fun a ha => by
       obtain ⟨i, _, rfl⟩ := List.mem_map.1 ha
       exact .var _)
-  | array _ | limb _ => exact CSound.decline
+  | array op =>
+    dsimp only
+    refine CSound.ite (fun hc => ?_) fun _ => CSound.decline_bind
+    simp only [Bool.and_eq_true] at hc
+    have hp := arrayPinsOk_of_B hc.2
+    split
+    · next bf hbf =>
+      split
+      · next bt hbt =>
+        have hbfEq : bf = hp.bf := by rw [hp.hBf] at hbf; cases hbf; rfl
+        have hbtEq : bt = hp.bt := by rw [hp.hBt] at hbt; cases hbt; rfl
+        subst hbfEq; subst hbtEq
+        refine CSound.bind (csound_registerArrayPins I wf hp) fun _ => ?_
+        split
+        · next body hbody =>
+          exact CSound.pure fun _ hbools =>
+            RegT.lams (reg_arrayPrimTerm hbody hbools.2 hbools.1
+              (by split <;> first | exact .var _ | exact .box)
+              (by split <;> first | exact .var _ | exact .box)
+              (by split <;> first | exact .var _ | exact .box))
+        · exact CSound.decline
+      · exact CSound.decline
+    · exact CSound.decline
+  | limb _ => exact CSound.decline
   | ctor c | quotMk c | quotLift c | recr c | cases c =>
     dsimp only
     refine CSound.ite (fun _ => ?_) fun _ => CSound.decline_bind
@@ -233,7 +271,43 @@ theorem erase_reg {p : Src.Program} {ch : Src.Relevance.Checked} {L : Program}
     refine ⟨s, hrun, rfl, rfl, rfl, ?_⟩
     unfold Erase.run at hrun
     dsimp only at hrun
+    have afterPins : ∀ (s₀ : St), (do
+        let roots ← List.mapM (rootId (Input.ofProgram p ch)) (Input.ofProgram p ch).roots
+        loop (Input.ofProgram p ch) loopFuel
+        registerRows (Input.ofProgram p ch)
+          ((Input.ofProgram p ch).roots.flatMap (resultCtors (Input.ofProgram p ch)))
+        pure roots : M (List GlobalId)).run s₀ = .ok (roots, s) →
+        CtorInv (Input.ofProgram p ch) s₀ → IdsSurj s₀ → s₀.globals = NatMap.empty →
+        CtorInv (Input.ofProgram p ch) s ∧ IdsSurj s ∧
+          (∀ g gl, s.globals.get? g = some gl → RegT (tabOf s) gl.body) ∧
+          ∀ k ∈ (Input.ofProgram p ch).roots.flatMap (resultCtors (Input.ofProgram p ch)),
+            HasRow (Input.ofProgram p ch) k (tabOf s) := by
+      intro s₀ e hinv₀ hsurj₀ hgl₀
+      obtain ⟨rs, s_r, er, e'⟩ := Sound.bind_run e
+      obtain ⟨_, s_l, el, e''⟩ := Sound.bind_run e'
+      obtain ⟨_, s_w, ew, ep⟩ := Sound.bind_run e''
+      simp only [StateT.run_pure] at ep
+      injection ep with ep
+      injection ep with _ hs
+      subst hs
+      obtain ⟨hg_r, -⟩ := CSound.mapM_all (P := fun _ _ => True)
+        (fun c _ => reg_rootId (Input.ofProgram p ch) c) s₀ rs s_r er
+      obtain ⟨_, hinv, hglob, hsurj⟩ := reg_loop (Input.ofProgram p ch) wf loopFuel s_r s_l el
+      obtain ⟨hg_w, hrows⟩ := csound_registerRows (Input.ofProgram p ch) _ s_l _ s_w ew
+      have hgr : GlobReg s_r := by
+        intro g gl hgl
+        rw [hg_r.globals, hgl₀] at hgl
+        simp [NatMap.get?, NatMap.empty] at hgl
+      exact ⟨hg_w.inv (hinv (hg_r.inv hinv₀)),
+        hg_w.surj (hsurj (hg_r.surj hsurj₀)),
+        fun g gl hgl => hglob hgr g gl (by rw [← hg_w.globals]; exact hgl) _
+          fun _ _ h => tabOf_grows hg_w h,
+        hrows _ fun _ _ h => h⟩
     have main : ∀ (s₀ : St), (do
+        if (Input.ofProgram p ch).hasArray then
+          unless (Input.ofProgram p ch).arrayPinsOkB do
+            decline "erase-array" "native array lowering requires pinned Array.mk, List, and Bool"
+          registerArrayPins (Input.ofProgram p ch)
         let roots ← List.mapM (rootId (Input.ofProgram p ch)) (Input.ofProgram p ch).roots
         loop (Input.ofProgram p ch) loopFuel
         registerRows (Input.ofProgram p ch)
@@ -245,26 +319,20 @@ theorem erase_reg {p : Src.Program} {ch : Src.Relevance.Checked} {L : Program}
             HasRow (Input.ofProgram p ch) k (tabOf s) := by
       intro s₀ e h0
       subst h0
-      obtain ⟨rs, s_r, er, e'⟩ := Sound.bind_run e
-      obtain ⟨_, s_l, el, e''⟩ := Sound.bind_run e'
-      obtain ⟨_, s_w, ew, ep⟩ := Sound.bind_run e''
-      simp only [StateT.run_pure] at ep
-      injection ep with ep
-      injection ep with _ hs
-      subst hs
-      obtain ⟨hg_r, -⟩ := CSound.mapM_all (P := fun _ _ => True)
-        (fun c _ => reg_rootId (Input.ofProgram p ch) c) {} rs s_r er
-      obtain ⟨_, hinv, hglob, hsurj⟩ := reg_loop (Input.ofProgram p ch) wf loopFuel s_r s_l el
-      obtain ⟨hg_w, hrows⟩ := csound_registerRows (Input.ofProgram p ch) _ s_l _ s_w ew
-      have hgr : GlobReg s_r := by
-        intro g gl hgl
-        rw [hg_r.globals] at hgl
-        simp [NatMap.get?] at hgl
-      exact ⟨hg_w.inv (hinv (hg_r.inv (CtorInv.empty _))),
-        hg_w.surj (hsurj (hg_r.surj fun g hg => by cases hg)),
-        fun g gl hgl => hglob hgr g gl (by rw [← hg_w.globals]; exact hgl) _
-          fun _ _ h => tabOf_grows hg_w h,
-        hrows _ fun _ _ h => h⟩
+      by_cases hha : (Input.ofProgram p ch).hasArray = true
+      · simp only [hha, ↓reduceIte] at e
+        by_cases hpins : (Input.ofProgram p ch).arrayPinsOkB = true
+        · simp only [hpins, ↓reduceIte] at e
+          obtain ⟨_, s₁, e₁, e₂⟩ := Sound.bind_run e
+          obtain ⟨hg₁, _⟩ := csound_registerArrayPins (Input.ofProgram p ch) wf
+            (arrayPinsOk_of_B hpins) {} _ s₁ e₁
+          exact afterPins s₁ e₂ (hg₁.inv (CtorInv.empty _)) (hg₁.surj fun g hg => by cases hg)
+            hg₁.globals
+        · simp only [hpins, Bool.false_eq_true, ↓reduceIte] at e
+          exact (((CSound.decline_bind (I := Input.ofProgram p ch) (R := fun _ _ => False)) {} _ _
+            e).2 (fun _ _ => True) fun _ _ _ => trivial).elim
+      · simp only [hha, Bool.false_eq_true, ↓reduceIte, pure_bind] at e
+        exact afterPins {} e (CtorInv.empty _) (fun g hg => by cases hg) rfl
     split at hrun
     · next s₁ hs =>
       by_cases hkept : (Input.ofProgram p ch).kept s₁ [] 0 = true

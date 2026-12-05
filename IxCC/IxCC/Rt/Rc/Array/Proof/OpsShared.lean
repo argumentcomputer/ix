@@ -40,8 +40,8 @@ private theorem storeCount_frame' {mem : Memory} {a : Word} (hfit : a.toNat + 8 
   have hf := storeCount_frame mem a c hfit
   exact ⟨hf.readable, hf.writable, fun x hx => hf.outside x (by unfold CountWord at hx; omega)⟩
 
-/-- **`set`, copying**: a shared packed array, in range. -/
-theorem set_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+/-- **`set`, copying** (exposing `AllocStep`): a shared packed array, in range. -/
+theorem set_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hfn : P.funcs[fn]? = some (set t (.packed w))) (hf : FnsOk P t (.packed w))
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {refs cls cap : Nat}
@@ -58,7 +58,8 @@ theorem set_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
       Allocated base bump' lists' a (classBytes cls) ∧
       (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
-        CellBytes b (allocClass (.packed w) xs.length) y ∨ CountWord a y) := by
+        CellBytes b (allocClass (.packed w) xs.length) y ∨ CountWord a y) ∧
+      AllocStep bump lists (allocClass (.packed w) xs.length) b bump' lists' := by
   have hn := h.len_le_maxCap
   obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec (.packed w) hn
   obtain ⟨b, m1, bump', lists', hret, hd⟩ := alloc_returns hf.alloc hf.classFor hf.classWords
@@ -108,7 +109,7 @@ theorem set_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
         exact hd.allocated.not_allocBytes hal3 y (by omega) (by omega))).frame hfr5
       (fun y hy => by unfold CountWord at hy; exact hA3.not_allocBytes hal3 y (by omega) (by omega))
   refine ⟨b, m5, bump', lists', ?_, hb5, ha5, hal5, hd.allocated, hA3,
-    fun c m hc => (hd.keeps c m hc).1, ?_⟩
+    fun c m hc => (hd.keeps c m hc).1, ?_, hd.step⟩
   · have hlen := h.arrRead.len_lt
     have hlt : Cond.holds .ult .w64 (UInt64.ofNat j) (UInt64.ofNat xs.length) = true := by
       rw [cond_ult_w64, u64_toNat_ofNat_lt (by omega), u64_toNat_ofNat_lt (by omega)]
@@ -149,5 +150,28 @@ theorem set_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
       ((hfw4.mono (fun y hy => Or.inr (Or.inl ?_))).trans (hfr5.mono (fun y hy => Or.inr (Or.inr hy))))
     unfold Span at hy; rw [hja] at hy
     exact ⟨by omega, by omega⟩
+
+/-- **`set`, copying**: a shared packed array, in range. -/
+theorem set_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+    (hfn : P.funcs[fn]? = some (set t (.packed w))) (hf : FnsOk P t (.packed w))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap (.packed w) xs) (hsh : 1 < refs)
+    (ha : Allocated base bump lists a (classBytes cls)) {j : Nat} (hj : j < xs.length)
+    (hx : (ElemKind.packed w).Fits x) (hroom : AllocRoom bump limit lists (.packed w) xs.length) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (setEnv a j x) mem ctx (xs.length + 5) b mem' ∧
+      ArrCell mem' b 1 (allocClass (.packed w) xs.length)
+        ((ElemKind.packed w).capOfClass (allocClass (.packed w) xs.length)) (.packed w) (xs.set j x) ∧
+      ArrCell mem' a (refs - 1) cls cap (.packed w) xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass (.packed w) xs.length)) ∧
+      Allocated base bump' lists' a (classBytes cls) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass (.packed w) xs.length) y ∨ CountWord a y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8, _⟩ :=
+    set_shared_packed_step hfn hf halloc h hsh ha hj hx hroom
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 end IxCC.Rt.Rc.Array

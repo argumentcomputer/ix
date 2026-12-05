@@ -59,6 +59,7 @@ inductive RawCode where
       (uniq : Bool) (k : RawCode)
   | reuse (slot : Nat) (uniq : Bool) (k : RawCode)
   | dropSlot (slot : Nat) (k : RawCode)
+  | ensureUnique (k : RawCode)
   | join (captured : List Fir.Var) (body next : RawCode)
   | jump
   | case (alts : List RawCode) (dflt : Option RawCode)
@@ -95,6 +96,7 @@ def RawCode.ofCode (ctors : List Lam.CtorInfo) : Own.Plain.Code → RawCode
       (RawCode.ofCode ctors k)
   | .reuse _ s _ _ uniq k => .reuse s uniq (RawCode.ofCode ctors k)
   | .dropSlot s k => .dropSlot s (RawCode.ofCode ctors k)
+  | .ensureUnique _ _ k => .ensureUnique (RawCode.ofCode ctors k)
   | .jp _ _ captured _ b k => .join captured (RawCode.ofCode ctors b) (RawCode.ofCode ctors k)
   | .jmp .. => .jump
   | .case _ alts dflt => .case (RawCode.ofAlts ctors alts) (RawCode.ofOpt ctors dflt)
@@ -155,6 +157,9 @@ def decodeRawCode (ctors : List Lam.CtorInfo) :
     | .dropSlot s k, source => do
       let k' ← decodeRawCode ctors fuel k source
       pure (.dropSlot s k')
+    | .ensureUnique k, .bind dst (.arg (.var src)) next => do
+      let k' ← decodeRawCode ctors fuel k next
+      pure (.ensureUnique dst src k')
     | .join captured b k, .jp label params rec body next => do
       let b' ← decodeRawCode ctors fuel b body
       let k' ← decodeRawCode ctors fuel k next
@@ -254,7 +259,7 @@ def runFrontRaw (cfg : Config) (P : Src.Program) (c : RcRawCert) :
   let (lam, _) ← (Lam.erase src checked).mapError fun _ => .erase
   let anf ← (Recheck.anfOf c.base src lam).mapError fun _ => .anf
   let rawFir ← (Fir.lowerArr anf).mapError fun _ => .fir
-  let fir := Own.Plain.Sink.run rawFir
+  let fir := Own.Plain.FirOpt.run rawFir
   let own ← admitRaw fir c
   let some candidate₀ := Cfg.Rc.generate fir own.bodies | throw .rcGenerate
   let candidate := if fir.hasArrPrim then candidate₀ else Cfg.Rc.Raw.withLayout fir candidate₀
@@ -348,6 +353,7 @@ def RawCode.toJson : RawCode → Json
     arr [str "reset", nat s, nat x, nat ci, arr (fs.map optVar), nat (if u then 1 else 0), k.toJson]
   | .reuse s u k => arr [str "reuse", nat s, nat (if u then 1 else 0), k.toJson]
   | .dropSlot s k => arr [str "dropSlot", nat s, k.toJson]
+  | .ensureUnique k => arr [str "ensureUnique", k.toJson]
   | .join captured b k => arr [str "join", arr (captured.map nat), b.toJson, k.toJson]
   | .jump => arr [str "jump"]
   | .case alts dflt => arr [str "case", arr (RawCode.altsToJson alts), RawCode.optToJson dflt]
@@ -541,6 +547,23 @@ private theorem decodeRawCode_to_code?_aux (ctors : List Lam.CtorInfo) :
           rw [hk] at h; cases h
           simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
             getNat_nat, ihCode k src k' hk, bind, Except.bind, pure, Except.pure]
+      | ensureUnique k =>
+        cases src with
+        | bind dst rhs next =>
+          cases rhs with
+          | arg a =>
+            cases a with
+            | var vsrc =>
+              simp only [decodeRawCode, bind, Except.bind, pure, Except.pure] at h
+              cases hk : decodeRawCode ctors fuel k next with
+              | error e => rw [hk] at h; cases h
+              | ok k' =>
+                rw [hk] at h; cases h
+                simp only [RawCode.toJson, Own.Plain.Certificate.code?, getArr_arr, str,
+                  ihCode k next k' hk, bind, Except.bind, pure, Except.pure]
+            | _ => cases h
+          | _ => cases h
+        | _ => cases h
       | join captured b k =>
         cases src with
         | jp label params rec body next =>
@@ -846,18 +869,18 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
         | error e => simp [hfir] at h
         | ok rawFir =>
           simp only [hfir] at h
-          cases hown : admitRaw (Own.Plain.Sink.run rawFir) c with
+          cases hown : admitRaw (Own.Plain.FirOpt.run rawFir) c with
           | error e => simp [hown] at h
           | ok own =>
             simp only [hown] at h
-            cases hgen : Cfg.Rc.generate (Own.Plain.Sink.run rawFir) own.bodies with
+            cases hgen : Cfg.Rc.generate (Own.Plain.FirOpt.run rawFir) own.bodies with
             | none => simp [hgen] at h
             | some cand₀ =>
               simp only [hgen] at h
               generalize hlay :
-                (if (Own.Plain.Sink.run rawFir).hasArrPrim then cand₀
-                 else Cfg.Rc.Raw.withLayout (Own.Plain.Sink.run rawFir) cand₀) = cand at h
-              cases hsc : Cfg.Rc.checkScopedProgram (Own.Plain.Sink.run rawFir) own.bodies cand
+                (if (Own.Plain.FirOpt.run rawFir).hasArrPrim then cand₀
+                 else Cfg.Rc.Raw.withLayout (Own.Plain.FirOpt.run rawFir) cand₀) = cand at h
+              cases hsc : Cfg.Rc.checkScopedProgram (Own.Plain.FirOpt.run rawFir) own.bodies cand
                   own.borrows own.uniqs with
               | false => simp [hsc] at h
               | true =>
@@ -867,7 +890,7 @@ theorem runFrontRaw_to_runFront {cfg : Config} {P : Src.Program} {c : RcRawCert}
                 | true =>
                   simp only [hpar, ↓reduceIte] at h
                   cases hlow : Cfg.Rc.Public.lowerUnified { names := cfg.names }
-                      (Own.Plain.Sink.run rawFir) own.bodies cand own.borrows own.uniqs with
+                      (Own.Plain.FirOpt.run rawFir) own.bodies cand own.borrows own.uniqs with
                   | error e => simp [hlow] at h
                   | ok lowered =>
                     simp only [hlow, Except.ok.injEq] at h

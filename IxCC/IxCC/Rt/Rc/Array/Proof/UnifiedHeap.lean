@@ -63,11 +63,155 @@ private theorem memFrame_loadWord {m m' : Memory} {t : Nat → Prop} (hf : MemFr
     memFrame_read hf w a hfit hout]
   rwa [read?_ok hacc] at hload
 
+/-! ## Supported element kinds & element value relation -/
+
+/-- All 5 element kinds (`.boxed`, `.packed .w8`, `.packed .w16`, `.packed .w32`, `.packed .w64`)
+are supported on the certified static-kind RC array route. -/
+def SupportedKind (_ : ElemKind) : Prop := True
+
+/-- Value-to-element relation for element kind `k`:
+* `.boxed`: exact tagged machine word `valueWord addresses v = some w`;
+* `.packed pw`: `v` is a `Nat` literal `n < 2 ^ pw.bits` stored as the raw word `UInt64.ofNat n`. -/
+def arrElemRel (addresses : AddressMap) (k : ElemKind) (v : RVal) (w : Word) : Prop :=
+  match k with
+  | .boxed => valueWord addresses v = some w
+  | .packed pw => ∃ n, v = .lit (.nat n) ∧ n < 2 ^ pw.bits ∧ w = UInt64.ofNat n
+
+theorem arrElemRel_packed_not_loc {addresses : AddressMap} {w : X86.Width} {v : RVal} {x : Word}
+    (h : arrElemRel addresses (.packed w) v x) : ∀ l, v ≠ .loc l := by
+  rcases h with ⟨_, rfl, _, _⟩
+  intro l hc; cases hc
+
+theorem arrElemRel_packed_fits {addresses : AddressMap} {w : X86.Width} {v : RVal} {x : Word}
+    (h : arrElemRel addresses (.packed w) v x) : (ElemKind.packed w).Fits x := by
+  rcases h with ⟨n, _, hlt, rfl⟩
+  simp only [ElemKind.Fits, ElemKind.width]
+  have hle : 2 ^ w.bits ≤ 2 ^ 64 := by cases w <;> decide
+  rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hle)]
+  exact hlt
+
+theorem arrElemRel_packed_word_lt {addresses : AddressMap} {w : X86.Width} {v : RVal} {x : Word}
+    (h : arrElemRel addresses (.packed w) v x) (h63 : x.toNat < 2 ^ 63) :
+    valueWord addresses v = some ((x <<< 1) ||| 1) := by
+  rcases h with ⟨n, rfl, hlt, rfl⟩
+  have hle : 2 ^ w.bits ≤ 2 ^ 64 := by cases w <;> decide
+  have hn : (UInt64.ofNat n).toNat = n := by
+    rw [UInt64.toNat_ofNat', Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le hlt hle)]
+  have hn63 : n < 2 ^ 63 := by omega
+  simp only [valueWord, Rt.natWord, Rt.natLimit, hn63, ↓reduceIte, Option.some.injEq]
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_or, UInt64.toNat_shiftLeft, show (1 : Word).toNat % 64 = 1 from rfl,
+    show (1 : Word).toNat = 1 from rfl, hn, Nat.shiftLeft_eq,
+    Nat.mod_eq_of_lt (by omega), UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)]
+  have hdisj : (n * 2 ^ 1) ||| 1 = n * 2 ^ 1 + 1 := by
+    have ha := Nat.shiftLeft_add_eq_or_of_lt (a := n) (b := 1) (i := 1) (by omega)
+    simpa [Nat.shiftLeft_eq] using ha.symm
+  rw [hdisj]; omega
+
+theorem arrElemRel_packed_refsIn {addresses : AddressMap} {w : X86.Width} :
+    ∀ {vs : List RVal} {xs : List Word},
+      ListRel (arrElemRel addresses (.packed w)) vs xs → ∀ l, refsIn l vs = 0
+  | [], [], .nil, _ => rfl
+  | v :: vs, x :: xs, .cons h hr, l => by
+    simp [refsIn, arrElemRel_packed_not_loc h l, arrElemRel_packed_refsIn hr l]
+
+theorem arrElemRel_packed_dropAll {addresses : AddressMap} {w : X86.Width} :
+    ∀ {H : Heap} {vs : List RVal} {xs : List Word},
+      ListRel (arrElemRel addresses (.packed w)) vs xs → dropAll H vs = some H
+  | _, [], [], .nil => by simp [dropAll]
+  | H, v :: vs, x :: xs, .cons h hr => by
+    rcases h with ⟨n, rfl, _, _⟩
+    rw [dropAll]
+    exact arrElemRel_packed_dropAll hr
+
+theorem arrElemRel_congr {addresses addresses' : AddressMap} {k : ElemKind} {v : RVal} {x : Word}
+    (h : arrElemRel addresses k v x) (heq : valueWord addresses' v = valueWord addresses v) :
+    arrElemRel addresses' k v x := by
+  cases k with
+  | boxed => simpa [arrElemRel, heq] using h
+  | packed _ => exact h
+
+theorem arrShell_tag_load {mem : Memory} {addr : Word} {refs cls cap : Nat} {k : ElemKind} {size : Nat}
+    (h : ArrShell mem addr refs cls cap k size) :
+    loadWord mem .w16 .zero (addr + 2) = some (UInt64.ofNat k.tag) := by
+  have h24 := h.classBytes_ge_24
+  have hfit := h.fit
+  have h2 : (addr + 2).toNat = addr.toNat + 2 := by
+    simpa using addr_toNat (a := addr) (i := 2) (by omega)
+  have hadd : ∀ i < 2, addr + 2 + UInt64.ofNat i = addr + UInt64.ofNat (2 + i) := by
+    intro i hi
+    apply UInt64.toNat_inj.mp
+    rw [addr_toNat (by rw [h2]; omega), h2, addr_toNat (by omega)]
+    omega
+  have hacc : ∀ i < Width.w16.bytes, mem.readable (addr + 2 + UInt64.ofNat i) = true := by
+    intro i hi
+    have hi2 : i < 2 := by simpa [Width.bytes] using hi
+    rw [hadd i hi2]
+    exact (h.access (2 + i) (by omega)).1
+  have hb0 := wordAt_read8_at h.header_word (k := 2) (by decide)
+  have hb1 := wordAt_read8_at h.header_word (k := 3) (by decide)
+  have hbyteEq : ∀ (a v : Word), mem.read? .w8 a = .ok v → (mem.bytes a).toUInt64 = v := by
+    intro a v hr
+    unfold Memory.read? at hr
+    split at hr
+    · simp only [Except.ok.injEq, Memory.read, Width.bytes, X86.Memory.readLittle] at hr
+      simpa using hr
+    · cases hr
+  have h0e := hbyteEq _ _ hb0
+  have h1e := hbyteEq _ _ hb1
+  have hread : mem.read .w16 (addr + 2) = (k.header cls refs >>> 16) &&& 0xFFFF := by
+    simp only [Memory.read, Width.bytes, X86.Memory.readLittle]
+    rw [hadd 0 (by omega), hadd 1 (by omega)]
+    change 0 ||| (mem.bytes (addr + UInt64.ofNat 2)).toUInt64 <<< UInt64.ofNat (8 * 0) |||
+        (mem.bytes (addr + UInt64.ofNat 3)).toUInt64 <<< UInt64.ofNat (8 * 1) = _
+    rw [h0e, h1e]
+    apply UInt64.toNat_inj.mp
+    have h0n : (((k.header cls refs >>> 16).toUInt8).toUInt64).toNat =
+        ((k.header cls refs >>> 16).toNat) % 256 := by
+      rw [UInt8.toNat_toUInt64, toUInt8_toNat]
+    have h1n : (((k.header cls refs >>> 24).toUInt8).toUInt64).toNat =
+        ((k.header cls refs >>> 16).toNat / 256) % 256 := by
+      rw [UInt8.toNat_toUInt64, toUInt8_toNat, UInt64.toNat_shiftRight, UInt64.toNat_shiftRight]
+      simp only [show (24 : Word).toNat % 64 = 24 from rfl,
+        show (16 : Word).toNat % 64 = 16 from rfl, Nat.shiftRight_eq_div_pow]
+      rw [Nat.div_div_eq_div_mul]
+    have hlt0 : (k.header cls refs >>> 16).toNat % 256 < 256 := Nat.mod_lt _ (by omega)
+    have hlt1 : (k.header cls refs >>> 16).toNat / 256 % 256 < 256 := Nat.mod_lt _ (by omega)
+    simp only [show (8 * 0 : Nat) = 0 from rfl, show (8 * 1 : Nat) = 8 from rfl,
+      show (8 * 2 : Nat) = 16 from rfl, show (8 * 3 : Nat) = 24 from rfl,
+      show (UInt64.ofNat 0 : Word) = 0 from rfl, show (UInt64.ofNat 8 : Word) = 8 from rfl,
+      show (UInt64.ofNat 16 : Word) = 16 from rfl, show (UInt64.ofNat 24 : Word) = 24 from rfl,
+      UInt64.toNat_or, UInt64.toNat_shiftLeft, show (8 : Word).toNat % 64 = 8 from rfl,
+      UInt64.toNat_zero, Nat.zero_or, UInt64.toNat_and,
+      show (UInt64.toNat 0xFFFF) = 2 ^ 16 - 1 from rfl, Nat.and_two_pow_sub_one_eq_mod]
+    rw [h0n, h1n]
+    rw [show (0 % 64 : Nat) = 0 from rfl, Nat.shiftLeft_zero,
+      Nat.mod_eq_of_lt (a := (k.header cls refs >>> 16).toNat % 256) (b := 2 ^ 64) (by omega),
+      Nat.shiftLeft_eq, Nat.mod_eq_of_lt (b := 2 ^ 64) (by omega)]
+    have hdisj : ((k.header cls refs >>> 16).toNat / 256 % 256 * 2 ^ 8) |||
+        ((k.header cls refs >>> 16).toNat % 256) =
+        (k.header cls refs >>> 16).toNat / 256 % 256 * 2 ^ 8 +
+        (k.header cls refs >>> 16).toNat % 256 := by
+      have ha := Nat.shiftLeft_add_eq_or_of_lt (a := (k.header cls refs >>> 16).toNat / 256 % 256)
+        (b := (k.header cls refs >>> 16).toNat % 256) (i := 8) (by omega)
+      simpa [Nat.shiftLeft_eq] using ha.symm
+    rw [Nat.or_comm, hdisj]
+    omega
+  have ht := (k.header_fields h.cls_hi h.refs_pos h.refs_le).2.2.1
+  have heq : ((k.header cls refs >>> 16) &&& 0xFFFF) = UInt64.ofNat k.tag := by
+    apply UInt64.toNat_inj.mp
+    rw [ht, UInt64.toNat_ofNat']
+    have := k.tag_lt
+    exact (Nat.mod_eq_of_lt (by omega)).symm
+  unfold loadWord
+  rw [read?_ok hacc, hread, heq]
+
 /-! ## Unified live cell -/
 
 /-- A live dynamic cell in the unified counted heap: either an ordinary
-constructor cell (`body.ctor.key ≠ .arr`) or a non-empty boxed array cell
-(`body.ctor = Fir.arrInfo body.fields.length`, `0 < body.fields.length`). -/
+constructor cell (`body.ctor.key ≠ .arr`) or a non-empty adaptive array cell
+(`body.ctor = Fir.arrInfo body.fields.length`, `0 < body.fields.length`, with
+element kind `k ∈ {.boxed, .packed .w8, .packed .w32}`). -/
 inductive UnifiedLiveCell (addresses : AddressMap) (mem : Memory)
     (addr : Word) (refs cls : Nat) (body : Body) : Prop where
   | ctor
@@ -77,9 +221,10 @@ inductive UnifiedLiveCell (addresses : AddressMap) (mem : Memory)
   | arr
       (hctor : body.ctor = Fir.arrInfo body.fields.length)
       (hne : 0 < body.fields.length)
+      (k : ElemKind) (hk : SupportedKind k)
       (cap : Nat) (xs : List Word)
-      (hcell : ArrCell mem addr refs cls cap .boxed xs)
-      (hwords : ListRel (fun v w => valueWord addresses v = some w) body.fields xs)
+      (hcell : ArrCell mem addr refs cls cap k xs)
+      (hwords : ListRel (arrElemRel addresses k) body.fields xs)
 
 namespace UnifiedLiveCell
 
@@ -88,34 +233,22 @@ variable {addresses : AddressMap} {mem : Memory} {addr : Word} {refs cls : Nat} 
 theorem positive (h : UnifiedLiveCell addresses mem addr refs cls body) : 0 < refs := by
   cases h with
   | ctor _ _ hc => exact hc.positive
-  | arr _ _ _ _ hc _ => exact hc.shell.refs_pos
+  | arr _ _ _ _ _ _ hc _ => exact hc.shell.refs_pos
 
 theorem bounded (h : UnifiedLiveCell addresses mem addr refs cls body) : refs ≤ maxCount := by
   cases h with
   | ctor _ _ hc => exact hc.bounded
-  | arr _ _ _ _ hc _ => exact hc.shell.refs_le
+  | arr _ _ _ _ _ _ hc _ => exact hc.shell.refs_le
 
 theorem nonzero (h : UnifiedLiveCell addresses mem addr refs cls body) : addr ≠ 0 := by
   cases h with
   | ctor _ _ hc => exact hc.nonzero
-  | arr _ _ _ _ hc _ => exact hc.shell.nonzero
+  | arr _ _ _ _ _ _ hc _ => exact hc.shell.nonzero
 
 theorem aligned (h : UnifiedLiveCell addresses mem addr refs cls body) : addr.toNat % 8 = 0 := by
   cases h with
   | ctor _ _ hc => exact hc.aligned
-  | arr _ _ _ _ hc _ => exact hc.shell.aligned
-
-theorem cls_bounds (h : UnifiedLiveCell addresses mem addr refs cls body) :
-    1 ≤ cls ∧ cls ≤ maxClass := by
-  cases h with
-  | ctor _ hcls hc =>
-    subst hcls
-    have := Gen.classOf_spec hc.layout
-    omega
-  | arr _ _ _ _ hc _ =>
-    have hlo := hc.shell.cls_lo
-    unfold minArrayClass at hlo
-    exact ⟨by omega, hc.shell.cls_hi⟩
+  | arr _ _ _ _ _ _ hc _ => exact hc.shell.aligned
 
 theorem classBytes_ge_16 (h : UnifiedLiveCell addresses mem addr refs cls body) :
     16 ≤ classBytes cls := by
@@ -123,7 +256,7 @@ theorem classBytes_ge_16 (h : UnifiedLiveCell addresses mem addr refs cls body) 
   | ctor _ hcls hc =>
     subst hcls
     exact hc.bytes.1
-  | arr _ _ _ _ hc _ =>
+  | arr _ _ _ _ _ _ hc _ =>
     have := hc.shell.classBytes_ge_24
     omega
 
@@ -133,7 +266,7 @@ theorem fit (h : UnifiedLiveCell addresses mem addr refs cls body) :
   | ctor _ hcls hc =>
     subst hcls
     exact hc.fit
-  | arr _ _ _ _ hc _ => exact hc.shell.fit
+  | arr _ _ _ _ _ _ hc _ => exact hc.shell.fit
 
 theorem access (h : UnifiedLiveCell addresses mem addr refs cls body) :
     ∀ j < classBytes cls,
@@ -143,7 +276,7 @@ theorem access (h : UnifiedLiveCell addresses mem addr refs cls body) :
     subst hcls
     intro j hj
     exact ⟨hc.readable j hj, hc.writable j hj⟩
-  | arr _ _ _ _ hc _ => exact hc.shell.access
+  | arr _ _ _ _ _ _ hc _ => exact hc.shell.access
 
 theorem pointer_branch (h : UnifiedLiveCell addresses mem addr refs cls body) :
     Cond.holds .tnz .w64 addr 1 = false := by
@@ -159,7 +292,7 @@ theorem count_load (h : UnifiedLiveCell addresses mem addr refs cls body) :
     loadWord mem .w32 .zero (addr + 4) = some (UInt64.ofNat (refs - 1)) := by
   cases h with
   | ctor _ _ hc => exact hc.count_load
-  | arr _ _ _ _ hc _ => exact hc.shell.count_load
+  | arr _ _ _ _ _ _ hc _ => exact hc.shell.count_load
 
 theorem rc_not_slt_zero (h : UnifiedLiveCell addresses mem addr refs cls body) :
     Cond.holds .slt .w32 (UInt64.ofNat (refs - 1)) 0 = false := by
@@ -198,7 +331,7 @@ theorem class_load (h : UnifiedLiveCell addresses mem addr refs cls body) :
     apply UInt64.toNat_inj.mp
     rw [UInt8.toNat_toUInt64, toUInt8_toNat, u64_toNat_ofNat_lt (by omega)]
     exact Nat.mod_eq_of_lt hcl.1
-  | arr _ _ _ _ hc _ => exact hc.shell.class_load
+  | arr _ _ _ _ _ _ hc _ => exact hc.shell.class_load
 
 /-- Frame across any memory write disjoint from the cell's bytes. -/
 theorem frame {m' : Memory} {t : Nat → Prop} (h : UnifiedLiveCell addresses mem addr refs cls body)
@@ -231,8 +364,8 @@ theorem frame {m' : Memory} {t : Nat → Prop} (h : UnifiedLiveCell addresses me
         addr_toNat (by omega)
       refine ⟨w, hvw, hf.wordAt hat (by rw [hja]; omega)
         (fun x h1 h2 => hout x (by rw [hja] at h1; omega) (by rw [hja] at h2; omega))⟩
-  | arr hctor hne cap xs hc hwords =>
-    exact .arr hctor hne cap xs (hf.arrCell hc hout) hwords
+  | arr hctor hne k hk cap xs hc hwords =>
+    exact .arr hctor hne k hk cap xs (hf.arrCell hc hout) hwords
 
 /-- Updating the count word at `addr + 4` to `refs'` keeps `UnifiedLiveCell`. -/
 theorem withCount (h : UnifiedLiveCell addresses mem addr refs cls body)
@@ -270,8 +403,8 @@ theorem withCount (h : UnifiedLiveCell addresses mem addr refs cls body)
       have hja : (addr + UInt64.ofNat (8 + 8 * j)).toNat = addr.toNat + (8 + 8 * j) :=
         addr_toNat (by omega)
       exact ⟨w, hvw, storeCount_word hat (by omega) (by rw [hja]; omega) (by rw [hja]; omega)⟩
-  | arr hctor hne cap xs hc hwords =>
-    exact .arr hctor hne cap xs (hc.withCount hpos' hmax') hwords
+  | arr hctor hne k hk cap xs hc hwords =>
+    exact .arr hctor hne k hk cap xs (hc.withCount hpos' hmax') hwords
 
 /-- Address map updates at a fresh location (`≥ bound`) leave any cell whose
 fields are all bounded below `bound` unchanged. -/
@@ -291,9 +424,9 @@ theorem map_congr {addresses' : AddressMap} (h : UnifiedLiveCell addresses mem a
       rw [heq v (List.mem_of_getElem? hj)]; exact hvw
     · simp only [hlt, ite_false] at hvw ⊢
       exact hvw
-  | arr hctor hne cap xs hc hwords =>
-    refine .arr hctor hne cap xs hc ?_
-    exact listRel_mono hwords (fun v w hmem hvw => by rw [heq v hmem]; exact hvw)
+  | arr hctor hne k hk cap xs hc hwords =>
+    refine .arr hctor hne k hk cap xs hc ?_
+    exact listRel_mono hwords (fun v w hmem hvw => arrElemRel_congr hvw (heq v hmem))
 where
   listRel_mono {α β : Type} {R S : α → β → Prop} {as : List α} {bs : List β}
       (h : ListRel R as bs) (himp : ∀ a b, a ∈ as → R a b → S a b) : ListRel S as bs := by
@@ -637,13 +770,13 @@ theorem live_arr (h : UnifiedReleaseInvariant heap addresses mem external curren
     (hc : heap.cell? l = some (.live refs mode body)) (hkey : body.ctor.key = .arr) :
     mode = .dyn ∧ ∃ slot ∈ slots, slot.kind = .live l ∧ addresses l = some slot.address ∧
       body.ctor = Fir.arrInfo body.fields.length ∧ 0 < body.fields.length ∧
-      ∃ cap xs, ArrCell mem slot.address refs slot.cls cap .boxed xs ∧
-        ListRel (fun v w => valueWord addresses v = some w) body.fields xs := by
+      ∃ k cap xs, SupportedKind k ∧ ArrCell mem slot.address refs slot.cls cap k xs ∧
+        ListRel (arrElemRel addresses k) body.fields xs := by
   obtain ⟨rfl, slot, hsm, hsk, ha, hcell⟩ := h.live_slot hc
   cases hcell with
   | ctor hne _ _ => exact absurd hkey hne
-  | arr hctor hne cap xs hac hw =>
-    exact ⟨rfl, slot, hsm, hsk, ha, hctor, hne, cap, xs, hac, hw⟩
+  | arr hctor hne k hk cap xs hac hw =>
+    exact ⟨rfl, slot, hsm, hsk, ha, hctor, hne, k, cap, xs, hk, hac, hw⟩
 
 /-- Look up a live location's `Gen.LiveCell` when `body.ctor.key ≠ .arr`. -/
 theorem live_ctor (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -654,7 +787,7 @@ theorem live_ctor (h : UnifiedReleaseInvariant heap addresses mem external curre
   obtain ⟨rfl, slot, hsm, hsk, ha, hcell⟩ := h.live_slot hc
   cases hcell with
   | ctor _ hcls hgc => exact ⟨rfl, slot, hsm, hsk, ha, hcls, hgc⟩
-  | arr hctor _ _ _ _ _ =>
+  | arr hctor _ _ _ _ _ _ _ =>
     rw [hctor] at hkey
     exact absurd rfl hkey
 
@@ -859,5 +992,148 @@ theorem UnifiedCursorChain.frame {addresses : AddressMap} {heap : Heap} {m m' : 
     obtain ⟨hdead, hcur, htail⟩ := hc
     exact ⟨hdead, hcur.frame hf (hout f List.mem_cons_self),
       ih htail (fun g hg => hout g (List.mem_cons_of_mem _ hg))⟩
+
+/-! ## Live Cell Header Tag Preservation (`LiveTagPreserved`) -/
+
+/-- Every cell that remains live in `heap'` keeps its 16-bit header tag word at `addr + 2`. -/
+def LiveTagPreserved (heap' : Heap) (addresses : AddressMap) (mem mem' : Memory) : Prop :=
+  ∀ l refs mode body addr,
+    heap'.cell? l = some (.live refs mode body) →
+    addresses l = some addr →
+    loadWord mem' .w16 .zero (addr + 2) = loadWord mem .w16 .zero (addr + 2)
+
+theorem LiveTagPreserved.refl (heap : Heap) (addresses : AddressMap) (mem : Memory) :
+    LiveTagPreserved heap addresses mem mem :=
+  fun _ _ _ _ _ _ _ => rfl
+
+theorem memFrame_loadTag_eq {mem mem' : Memory} {t : Nat → Prop} (hf : MemFrame mem mem' t)
+    {addr : Word} (hfit : addr.toNat + 4 ≤ 2 ^ 64)
+    (hout : ∀ x, addr.toNat + 2 ≤ x → x < addr.toNat + 4 → ¬ t x) :
+    loadWord mem' .w16 .zero (addr + 2) = loadWord mem .w16 .zero (addr + 2) := by
+  have h2 : (addr + 2).toNat = addr.toNat + 2 := by
+    simpa using addr_toNat (a := addr) (i := 2) (by omega)
+  unfold loadWord Memory.read?
+  rw [hf.readable]
+  by_cases hr : Memory.rangeAllowed mem.readable (addr + 2) X86.Width.w16.bytes = true
+  · simp only [hr, ↓reduceIte]
+    congr 1
+    simp only [X86.Memory.read]
+    apply X86.Memory.readLittle_congr
+    intro i hi
+    have hi2 : i < 2 := by simpa [X86.Width.bytes] using hi
+    have hia : (addr + 2 + UInt64.ofNat i).toNat = addr.toNat + 2 + i := by
+      rw [addr_toNat (by rw [h2]; omega), h2]
+    exact hf.bytes _ (hout _ (by rw [hia]; omega) (by rw [hia]; omega))
+  · simp only [hr, Bool.false_eq_true, ↓reduceIte]
+
+theorem releaseOne_live_of_live {H H' : Heap} {v : RVal} {ps ps' : List RVal}
+    (hr : releaseOne H v ps = some (H', ps')) {l refs mode body}
+    (hc' : H'.cell? l = some (.live refs mode body)) :
+    ∃ r0, H.cell? l = some (.live r0 mode body) := by
+  cases v with
+  | lit _ | ctor0 _ | erased =>
+    simp only [releaseOne, Option.some.injEq, Prod.mk.injEq] at hr
+    obtain ⟨rfl, _⟩ := hr; exact ⟨refs, hc'⟩
+  | loc k =>
+    cases hck : H.cell? k with
+    | none => simp [releaseOne, hck] at hr
+    | some c =>
+      cases c with
+      | dead => simp [releaseOne, hck] at hr
+      | live rc m bd =>
+        cases m with
+        | static =>
+          simp only [releaseOne, hck, Option.some.injEq, Prod.mk.injEq] at hr
+          obtain ⟨rfl, _⟩ := hr; exact ⟨refs, hc'⟩
+        | dyn =>
+          cases rc with
+          | zero => simp [releaseOne, hck] at hr
+          | succ rc =>
+            have hk : k < H.size := (Array.getElem?_eq_some_iff.mp hck).1
+            cases rc with
+            | zero =>
+              simp only [releaseOne, hck, Option.some.injEq, Prod.mk.injEq] at hr
+              obtain ⟨rfl, _⟩ := hr
+              rw [Own.Rc.setCell_cell H k .dead hk l] at hc'
+              split at hc'
+              · cases hc'
+              · exact ⟨refs, hc'⟩
+            | succ rc =>
+              simp only [releaseOne, hck, Option.some.injEq, Prod.mk.injEq] at hr
+              obtain ⟨rfl, _⟩ := hr
+              rw [Own.Rc.setCell_cell H k (.live (rc + 1) .dyn bd) hk l] at hc'
+              split at hc'
+              · rename_i heq; subst heq; cases hc'; exact ⟨rc + 2, hck⟩
+              · exact ⟨refs, hc'⟩
+
+theorem dropAll_live_of_live : ∀ {H H' : Heap} {ps : List RVal},
+    dropAll H ps = some H' → ∀ {l refs mode body},
+    H'.cell? l = some (.live refs mode body) →
+    ∃ r0, H.cell? l = some (.live r0 mode body) := by
+  intro H H' ps hd
+  match ps with
+  | [] =>
+    simp only [dropAll, Option.some.injEq] at hd; subst hd
+    intro _ refs _ _ hc; exact ⟨refs, hc⟩
+  | v :: rest =>
+    rw [dropAll] at hd
+    cases hr : releaseOne H v rest with
+    | none => rw [hr] at hd; cases hd
+    | some p =>
+      rw [hr] at hd
+      intro l refs mode body hc'
+      obtain ⟨r1, hc1⟩ := dropAll_live_of_live hd hc'
+      exact releaseOne_live_of_live hr hc1
+termination_by H _ ps => (Own.Rc.mass H, ps.length)
+decreasing_by exact Own.Rc.releaseOne_decreases hr
+
+theorem LiveTagPreserved.trans_drop {H₁ H₂ : Heap} {addresses : AddressMap} {m0 m1 m2 : Memory}
+    (hlive : ∀ l refs mode body, H₂.cell? l = some (.live refs mode body) →
+      ∃ r0, H₁.cell? l = some (.live r0 mode body))
+    (h1 : LiveTagPreserved H₁ addresses m0 m1)
+    (h2 : LiveTagPreserved H₂ addresses m1 m2) :
+    LiveTagPreserved H₂ addresses m0 m2 := by
+  intro l refs mode body addr hc2 ha
+  obtain ⟨r0, hc1⟩ := hlive l refs mode body hc2
+  exact (h2 l refs mode body addr hc2 ha).trans (h1 l r0 mode body addr hc1 ha)
+
+theorem LiveTagPreserved.of_setCell_dead {H : Heap} {addresses : AddressMap} {mem mem' : Memory}
+    {external : Nat → Nat} {current : Option RVal} {frames : List UnifiedCursorFrame}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedReleaseInvariant H addresses mem external current frames
+      context base bump limit slots lists)
+    {l0 : Nat} (hl0 : l0 < H.size) {t : Nat → Prop} (hf : MemFrame mem mem' t)
+    (hout : ∀ s ∈ slots, ∀ loc, s.kind = .live loc → loc ≠ l0 →
+      ∀ x, s.address.toNat + 2 ≤ x → x < s.address.toNat + 4 → ¬ t x) :
+    LiveTagPreserved (setCell H l0 .dead) addresses mem mem' := by
+  intro l refs mode body addr hc' ha
+  rw [Own.Rc.setCell_cell H l0 .dead hl0 l] at hc'
+  by_cases hne : l0 = l
+  · simp [hne] at hc'
+  · rw [ite_eq_right hne] at hc'
+    obtain ⟨_, s, hsm, hsk, hsa, hcell⟩ := h.live_slot hc'
+    rw [hsa] at ha; cases ha
+    have hfit : s.address.toNat + 4 ≤ 2 ^ 64 := by
+      have := hcell.fit; have := hcell.classBytes_ge_16; omega
+    exact memFrame_loadTag_eq hf hfit (hout s hsm l hsk (Ne.symm hne))
+
+theorem LiveTagPreserved.of_same_live {H H' : Heap} {addresses : AddressMap} {mem mem' : Memory}
+    {external : Nat → Nat} {current : Option RVal} {frames : List UnifiedCursorFrame}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedReleaseInvariant H addresses mem external current frames
+      context base bump limit slots lists)
+    (hlive : ∀ l refs mode body, H'.cell? l = some (.live refs mode body) →
+      ∃ r0 m0 b0, H.cell? l = some (.live r0 m0 b0))
+    {t : Nat → Prop} (hf : MemFrame mem mem' t)
+    (hout : ∀ s ∈ slots, ∀ loc, s.kind = .live loc →
+      ∀ x, s.address.toNat + 2 ≤ x → x < s.address.toNat + 4 → ¬ t x) :
+    LiveTagPreserved H' addresses mem mem' := by
+  intro l refs mode body addr hc' ha
+  obtain ⟨r0, m0, b0, hc0⟩ := hlive l refs mode body hc'
+  obtain ⟨_, s, hsm, hsk, hsa, hcell⟩ := h.live_slot hc0
+  rw [hsa] at ha; cases ha
+  have hfit : s.address.toNat + 4 ≤ 2 ^ 64 := by
+    have := hcell.fit; have := hcell.classBytes_ge_16; omega
+  exact memFrame_loadTag_eq hf hfit (hout s hsm l hsk)
 
 end IxCC.Rt.Rc.Array

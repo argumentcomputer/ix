@@ -84,6 +84,18 @@ theorem evalReuseVal_sub {ρ target : Own.Env} (h : EnvSub ρ target)
             simpa [hr] using ha
     simpa only [ha, ha'] using he
 
+theorem evalEnsureUnique_sub {ρ target : Own.Env} (h : EnvSub ρ target)
+    {H : Own.Heap} {src : Fir.Var} {res : Own.RVal × Own.Heap}
+    (he : Own.Plain.evalEnsureUnique ρ H src = .ok res) :
+    Own.Plain.evalEnsureUnique target H src = .ok res := by
+  unfold Own.Plain.evalEnsureUnique at he ⊢
+  cases hx : ρ.get? src with
+  | none => simp [hx] at he
+  | some v =>
+    rw [hx] at he
+    rw [h src v hx]
+    exact he
+
 theorem prefix_reach_sub {P : Program} (first : Nat) (as : List Action)
     {ρ : Own.Env} {fr : Frame} {stk : List (Frame × Fir.Var)} {H H' : Own.Heap}
     {rest : List Instr} {table : ActionTable} (env : EnvSub ρ fr.env)

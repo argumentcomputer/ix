@@ -728,7 +728,7 @@ and nothing else of the state changes. -/
 /-! `ModesOk` as a proposition, its checker's soundness, and erasure's output
 checked against it. -/
 
-/-- info: 'IxCC.Lam.modesOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Lam.modesOk_sound' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.modesOk_sound
 
 /-- info: 'IxCC.Lam.ModesOk.check_sound' depends on axioms: [propext, Quot.sound] -/
@@ -737,7 +737,7 @@ checked against it. -/
 /-- info: 'IxCC.Lam.Erase.Proof.erase_modesOk' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Proof.erase_modesOk
 
-/-- info: 'IxCC.Lam.Erase.Proof.erase_modesOkSpec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+/-- info: 'IxCC.Lam.Erase.Proof.erase_modesOkSpec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lam.Erase.Proof.erase_modesOkSpec
 
 /-! Stage W1: the word primitives' meaning on literals (`IxCC.Lam.WordSem`). -/

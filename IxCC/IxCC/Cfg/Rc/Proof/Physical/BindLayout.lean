@@ -56,9 +56,39 @@ theorem checked_binding_real
       acc.reverse ++ spine (skeleton P.base.size first (.bind x rhs code) F.ctors slotBase) := by
     simp [skeleton, spine]
   have bound := List.all_eq_true.mp each _ member
-  simp only [instrBound, unreserved, nonReuse, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true,
-    decide_eq_true_eq] at bound
-  exact bound.1
+  cases heu : isEnsureUniqOp P.base.size (.bind x (Own.immRhs rhs)) with
+  | false =>
+    simp only [instrBound, unreserved, nonReuse, heu, Bool.false_eq_true, ↓reduceIte,
+      Bool.and_eq_true, decide_eq_true_eq] at bound
+    exact bound.1
+  | true =>
+    simp only [instrBound, unreserved, nonReuse, heu, Bool.false_eq_true, ↓reduceIte] at bound
+    cases hd : decodeEnsureUniq P.base.size (.bind x (Own.immRhs rhs)) with
+    | none => simp [hd] at bound
+    | some p =>
+      obtain ⟨dst, src⟩ := p
+      have hdst : dst = x := by
+        cases hrhs : Own.immRhs rhs with
+        | fir frhs =>
+          cases frhs with
+          | call f args =>
+            simp only [hrhs, decodeEnsureUniq] at hd
+            split at hd
+            · cases args with
+              | nil => cases hd
+              | cons a rest =>
+                cases a with
+                | var _ =>
+                  cases rest with
+                  | nil => exact (Prod.mk.inj (Option.some.inj hd)).1.symm
+                  | cons _ _ => cases hd
+                | _ => cases hd
+            · cases hd
+          | _ => simp [hrhs, decodeEnsureUniq] at hd
+        | _ => simp [hrhs, decodeEnsureUniq] at hd
+      subst hdst
+      simp only [hd, Bool.and_eq_true, decide_eq_true_eq] at bound
+      exact bound.1
 
 
 

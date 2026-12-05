@@ -1068,6 +1068,27 @@ def validateProjectImplementedBys (root : FilePath)
   need unexpected.isEmpty
     s!"project sources declare unexpected implemented_by substitutions: {repr unexpected}"
 
+/-- Direct source hygiene audit (no JSON manifest required): scans every Lean
+source in `root` for forbidden trust-breaking constructs (`sorry`, `admit`,
+`unsafe`, `axiom`, `native_decide`, `decide +native`, `ofReduceBool`, etc.),
+unexpected `@[implemented_by]` substitutions, any `@[extern]` declarations, and
+any import of Blake3's native Rust/C backends (only `Blake3.Pure` is allowed). -/
+def auditHygiene (root : FilePath) : IO Unit := do
+  let root ← IO.FS.realPath root
+  let lake ← scanFile (root / "lakefile.lean")
+  let paths ← leanSources root lake
+  let sources ← paths.mapM fun path => return (path, ← scanFile path)
+  for (path, tokens) in sources do
+    checked ((hygiene tokens).mapError (fun error => s!"{path}: {error}"))
+    let ext ← checked ((externs tokens).mapError (fun error => s!"{path}: {error}"))
+    need ext.isEmpty s!"{path}: unexpected @[extern] declarations: {repr ext}"
+    for imp in imports tokens do
+      if imp == "Blake3" || imp == "Blake3.Rust" || imp == "Blake3.C" ||
+          imp.startsWith "Blake3.Rust." || imp.startsWith "Blake3.C." then
+        throw (IO.userError s!"{path}: forbidden native Blake3 import {imp} (only Blake3.Pure allowed)")
+  validateProjectImplementedBys root sources
+  IO.println s!"source hygiene ok: {sources.length} Lean files, 0 externs, 0 unexpected implemented_by, 0 native Blake3 imports"
+
 /-- The complete audit. `repositoryRoot` and `flakeLock` override the ledger's
 repository root and the `flake.lock` in it (for a copy of the project taken
 out of its repository, as in a Nix check). -/

@@ -26,8 +26,8 @@ private theorem countFrame {mem : Memory} {a : Word} (hfit : a.toNat + 8 ≤ 2 ^
   have hf := storeCount_frame mem a c hfit
   exact ⟨hf.readable, hf.writable, fun x hx => hf.outside x (by unfold CountWord at hx; omega)⟩
 
-/-- **`push`, copying**: a shared packed array below the largest capacity. -/
-theorem push_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+/-- **`push`, copying** (exposing `AllocStep`): a shared packed array below the largest capacity. -/
+theorem push_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hfn : P.funcs[fn]? = some (push t (.packed w))) (hf : FnsOk P t (.packed w))
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {refs cls cap : Nat}
@@ -46,7 +46,8 @@ theorem push_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
       Allocated base bump' lists' a (classBytes cls) ∧
       (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
-        CellBytes b (allocClass (.packed w) (xs.length + 1)) y ∨ CountWord a y) := by
+        CellBytes b (allocClass (.packed w) (xs.length + 1)) y ∨ CountWord a y) ∧
+      AllocStep bump lists (allocClass (.packed w) (xs.length + 1)) b bump' lists' := by
   have hn : xs.length + 1 ≤ (ElemKind.packed w).maxCap := by omega
   obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec (.packed w) hn
   obtain ⟨b, m1, bump', lists', hret, hd⟩ := alloc_returns hf.alloc hf.classFor hf.classWords
@@ -100,7 +101,7 @@ theorem push_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
   have hal6 : ArrayAllocator m6 ctx base bump' limit lists' :=
     hal5.frame hfr6 (fun y hy => by unfold CountWord at hy; exact hA3.not_allocBytes hal5 y (by omega) (by omega))
   refine ⟨b, m6, bump', lists', ?_, hb6, ha6, hal6, hd.allocated, hA3,
-    fun c m hc => (hd.keeps c m hc).1, ?_⟩
+    fun c m hc => (hd.keeps c m hc).1, ?_, hd.step⟩
   · have hmax := h.shell.refs_le
     unfold maxCount at hmax
     have hne : Cond.holds .eq .w32 (UInt64.ofNat (refs - 1)) (UInt64.ofNat 0) = false := by
@@ -139,8 +140,34 @@ theorem push_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
         rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
       (hfr5.mono (fun y hy => Or.inr (Or.inl hy)))).trans (hfr6.mono (fun y hy => Or.inr (Or.inr hy)))
 
-/-- **`pop`, copying**: a shared non-empty packed array; the copy keeps all but the last. -/
-theorem pop_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+/-- **`push`, copying**: a shared packed array below the largest capacity. -/
+theorem push_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+    (hfn : P.funcs[fn]? = some (push t (.packed w))) (hf : FnsOk P t (.packed w))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a x : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap (.packed w) xs) (hsh : 1 < refs)
+    (ha : Allocated base bump lists a (classBytes cls)) (hlt : xs.length < (ElemKind.packed w).maxCap)
+    (hx : (ElemKind.packed w).Fits x)
+    (hroom : AllocRoom bump limit lists (.packed w) (xs.length + 1)) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (pushEnv a x) mem ctx (xs.length + 5) b mem' ∧
+      ArrCell mem' b 1 (allocClass (.packed w) (xs.length + 1))
+        ((ElemKind.packed w).capOfClass (allocClass (.packed w) (xs.length + 1))) (.packed w)
+        (xs ++ [x]) ∧
+      ArrCell mem' a (refs - 1) cls cap (.packed w) xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass (.packed w) (xs.length + 1))) ∧
+      Allocated base bump' lists' a (classBytes cls) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass (.packed w) (xs.length + 1)) y ∨ CountWord a y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8, _⟩ :=
+    push_shared_packed_step hfn hf halloc h hsh ha hlt hx hroom
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
+
+/-- **`pop`, copying** (exposing `AllocStep`): a shared non-empty packed array; the copy keeps all
+but the last. -/
+theorem pop_shared_packed_step {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
     (hfn : P.funcs[fn]? = some (pop t (.packed w))) (hf : FnsOk P t (.packed w))
     {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
     (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
@@ -158,7 +185,8 @@ theorem pop_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
       Allocated base bump' lists' a (classBytes cls) ∧
       (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
       MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
-        CellBytes b (allocClass (.packed w) (xs.length - 1)) y ∨ CountWord a y) := by
+        CellBytes b (allocClass (.packed w) (xs.length - 1)) y ∨ CountWord a y) ∧
+      AllocStep bump lists (allocClass (.packed w) (xs.length - 1)) b bump' lists' := by
   have hpos : 0 < xs.length := List.length_pos_iff.mpr hne
   have hn : xs.length - 1 ≤ (ElemKind.packed w).maxCap := by have := h.len_le_maxCap; omega
   obtain ⟨hlo, hhi, hcap⟩ := allocClass_spec (.packed w) hn
@@ -183,7 +211,7 @@ theorem pop_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
   have hal4 : ArrayAllocator m4 ctx base bump' limit lists' :=
     hal3.frame hfr4 (fun y hy => by unfold CountWord at hy; exact hA3.not_allocBytes hal3 y (by omega) (by omega))
   refine ⟨b, m4, bump', lists', ?_, hb4, ha4, hal4, hd.allocated, hA3,
-    fun c m hc => (hd.keeps c m hc).1, ?_⟩
+    fun c m hc => (hd.keeps c m hc).1, ?_, hd.step⟩
   · have hmax := h.shell.refs_le
     unfold maxCount at hmax
     have hne' : Cond.holds .eq .w32 (UInt64.ofNat (refs - 1)) (UInt64.ofNat 0) = false := by
@@ -221,5 +249,29 @@ theorem pop_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
   · exact (hfr3.mono (fun y hy => by
         rcases hy with hy | hy; exact Or.inl hy; exact Or.inr (Or.inl hy))).trans
       (hfr4.mono (fun y hy => Or.inr (Or.inr hy)))
+
+/-- **`pop`, copying**: a shared non-empty packed array; the copy keeps all but the last. -/
+theorem pop_shared_packed {P : Program} {fn : FunId} {t : Fns} {w : X86.Width}
+    (hfn : P.funcs[fn]? = some (pop t (.packed w))) (hf : FnsOk P t (.packed w))
+    {mem : Memory} {ctx base bump limit : Word} {lists : Nat → List Word}
+    (halloc : ArrayAllocator mem ctx base bump limit lists) {a : Word} {refs cls cap : Nat}
+    {xs : List Word} (h : ArrCell mem a refs cls cap (.packed w) xs) (hsh : 1 < refs)
+    (ha : Allocated base bump lists a (classBytes cls)) (hne : xs ≠ [])
+    (hroom : AllocRoom bump limit lists (.packed w) (xs.length - 1)) :
+    ∃ b mem' bump' lists',
+      Returns1 P fn (({} : Env).insert 0 a) mem ctx (xs.length + 4) b mem' ∧
+      ArrCell mem' b 1 (allocClass (.packed w) (xs.length - 1))
+        ((ElemKind.packed w).capOfClass (allocClass (.packed w) (xs.length - 1))) (.packed w)
+        xs.dropLast ∧
+      ArrCell mem' a (refs - 1) cls cap (.packed w) xs ∧
+      ArrayAllocator mem' ctx base bump' limit lists' ∧
+      Allocated base bump' lists' b (classBytes (allocClass (.packed w) (xs.length - 1))) ∧
+      Allocated base bump' lists' a (classBytes cls) ∧
+      (∀ c m, Allocated base bump lists c m → Allocated base bump' lists' c m) ∧
+      MemFrame mem mem' (fun y => AllocBytes ctx lists y ∨
+        CellBytes b (allocClass (.packed w) (xs.length - 1)) y ∨ CountWord a y) := by
+  obtain ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8, _⟩ :=
+    pop_shared_packed_step hfn hf halloc h hsh ha hne hroom
+  exact ⟨b, mem', bump', lists', h1, h2, h3, h4, h5, h6, h7, h8⟩
 
 end IxCC.Rt.Rc.Array

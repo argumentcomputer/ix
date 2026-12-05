@@ -45,6 +45,7 @@ def codeWith (ctors : List Lam.CtorInfo) : Code → Json
   | .reuse _ s _ _ uniq k =>
     arr [str "reuse", nat s, nat (if uniq then 1 else 0), codeWith ctors k]
   | .dropSlot s k => arr [str "dropSlot", nat s, codeWith ctors k]
+  | .ensureUnique _ _ k => arr [str "ensureUnique", codeWith ctors k]
   | .jp _ _ captured _ b k => arr [str "join", toJson captured, codeWith ctors b, codeWith ctors k]
   | .jmp .. => arr [str "jump"]
   | .case _ alts dflt => arr [str "case", arr (alternativesWith ctors alts), optionalWith ctors dflt]
@@ -63,11 +64,117 @@ def code : Code → Json := codeWith []
 def alternatives : List Alt → List Json := alternativesWith []
 def optional : Option Code → Json := optionalWith []
 
+/-- Emit a flat straight-line sequence prefix `["seq", [...steps...], tail]` when non-empty. -/
+def emitSeq (revSteps : List Json) (tail : Json) : Json :=
+  match revSteps with
+  | [] => tail
+  | _ => arr [str "seq", arr revSteps.reverse, tail]
+
+mutual
+/-- Flat straight-line JSON encoder: collapses chains of `.act`/`.bind`/`.reset`/`.reuse`/`.dropSlot`
+into one flat `["seq", [...], tail]` array so JSON nesting depth is bounded by control-flow nesting
+(`case`/`jp`) rather than straight-line function length. -/
+def codeFlatAcc (ctors : List Lam.CtorInfo) (revSteps : List Json) : Code → Json
+  | .act a k => codeFlatAcc ctors (arr [str "act", action a] :: revSteps) k
+  | .bind _ _ k => codeFlatAcc ctors (str "bind" :: revSteps) k
+  | .reset s x ctor fields uniq k =>
+    let step := arr [str "reset", nat s, nat x, nat (ctorIndexOf ctors ctor.key),
+      arr (fields.map optVar), nat (if uniq then 1 else 0)]
+    codeFlatAcc ctors (step :: revSteps) k
+  | .reuse _ s _ _ uniq k =>
+    codeFlatAcc ctors (arr [str "reuse", nat s, nat (if uniq then 1 else 0)] :: revSteps) k
+  | .dropSlot s k =>
+    codeFlatAcc ctors (arr [str "dropSlot", nat s] :: revSteps) k
+  | .ensureUnique _ _ k =>
+    codeFlatAcc ctors (str "ensureUnique" :: revSteps) k
+  | .jp _ _ captured _ b k =>
+    emitSeq revSteps (arr [str "join", toJson captured, codeFlatAcc ctors [] b, codeFlatAcc ctors [] k])
+  | .jmp .. => emitSeq revSteps (arr [str "jump"])
+  | .case _ alts dflt =>
+    emitSeq revSteps (arr [str "case", arr (altsFlatWith ctors alts), optFlatWith ctors dflt])
+  | .ret .. => emitSeq revSteps (arr [str "return"])
+  | .tcall .. => emitSeq revSteps (arr [str "tail"])
+  | .trap => emitSeq revSteps (arr [str "trap"])
+
+def altsFlatWith (ctors : List Lam.CtorInfo) : List Alt → List Json
+  | [] => []
+  | .mk _ b :: bs => codeFlatAcc ctors [] b :: altsFlatWith ctors bs
+
+def optFlatWith (ctors : List Lam.CtorInfo) : Option Code → Json
+  | none => .null
+  | some c => codeFlatAcc ctors [] c
+end
+
+def codeFlatWith (ctors : List Lam.CtorInfo) (c : Code) : Json :=
+  codeFlatAcc ctors [] c
+
+/-- Decoded prefix step inside a flat `"seq"` block. -/
+inductive SeqStep where
+  | act (a : Action)
+  | bind (x : Fir.Var) (r : Fir.Rhs)
+  | reset (s : Nat) (x : Fir.Var) (ctor : Fir.CtorInfo) (fields : List (Option Fir.Var)) (uniq : Bool)
+  | reuse (x : Fir.Var) (s : Nat) (ctor : Fir.CtorInfo) (args : List Fir.Arg) (uniq : Bool)
+  | dropSlot (s : Nat)
+  | ensureUnique (dst src : Fir.Var)
+
+/-- Reconstruct a `Code` chain from reversed decoded `SeqStep`s and a tail (O(1) stack). -/
+def applySeqSteps (revSteps : List SeqStep) (tail : Code) : Code :=
+  revSteps.foldl (fun acc st =>
+    match st with
+    | .act a => .act a acc
+    | .bind x r => .bind x r acc
+    | .reset s x c fs u => .reset s x c fs u acc
+    | .reuse x s c args u => .reuse x s c args u acc
+    | .dropSlot s => .dropSlot s acc
+    | .ensureUnique dst src => .ensureUnique dst src acc) tail
+
+/-- Decode the flat step list of a `"seq"` node against `source` (tail-recursive, O(1) stack). -/
+def decodeSeqStepsAux (ctors : List Lam.CtorInfo) :
+    List Json → Fir.Code → List SeqStep → Except String (List SeqStep × Fir.Code)
+  | [], source, acc => pure (acc, source)
+  | step :: rest, source, acc =>
+    match step, source with
+    | .str "bind", .bind x r next =>
+      decodeSeqStepsAux ctors rest next (.bind x r :: acc)
+    | .str "ensureUnique", .bind dst (.arg (.var src)) next =>
+      decodeSeqStepsAux ctors rest next (.ensureUnique dst src :: acc)
+    | j, source => do
+      match ← getArr j, source with
+      | [.str "act", a], source =>
+        decodeSeqStepsAux ctors rest source (.act (← action? a) :: acc)
+      | [.str "reset", sJ, xJ, ciJ, fsJ, uJ], source => do
+        let s ← sJ.getNat?
+        let x ← xJ.getNat?
+        let ci ← ciJ.getNat?
+        let some lamCtor := ctors[ci]? | throw s!"own.cert.reset: unknown ctor index {ci}"
+        let some info := Fir.CtorInfo.ofKey ctors lamCtor.key |
+          throw s!"own.cert.reset: missing ctor info for index {ci}"
+        let fs ← (← getArr fsJ).mapM optVar?
+        let u ← match ← uJ.getNat? with
+          | 0 => pure false
+          | 1 => pure true
+          | _ => throw "own.cert.reset: expected 0 or 1 unique flag"
+        decodeSeqStepsAux ctors rest source (.reset s x info fs u :: acc)
+      | [.str "reuse", sJ, uJ], .bind x (.ctor c args) next => do
+        let s ← sJ.getNat?
+        let u ← match ← uJ.getNat? with
+          | 0 => pure false
+          | 1 => pure true
+          | _ => throw "own.cert.reuse: expected 0 or 1 unique flag"
+        decodeSeqStepsAux ctors rest next (.reuse x s c args u :: acc)
+      | [.str "dropSlot", sJ], source => do
+        let s ← sJ.getNat?
+        decodeSeqStepsAux ctors rest source (.dropSlot s :: acc)
+      | _, _ => throw "own.cert.shape: source and ownership control trees differ"
+
 mutual
 def code? (ctors : List Lam.CtorInfo := []) : Nat → Json → Fir.Code → Except String Code
   | 0, _, _ => throw "own.cert.depth: decoding depth exhausted"
   | fuel + 1, j, source => do
     match (← getArr j), source with
+    | [.str "seq", stepsJ, tailJ], source => do
+      let (revSteps, srcTail) ← decodeSeqStepsAux ctors (← getArr stepsJ) source []
+      return applySeqSteps revSteps (← code? ctors fuel tailJ srcTail)
     | [.str "act", a, k], source => return .act (← action? a) (← code? ctors fuel k source)
     | [.str "bind", k], .bind x r next => return .bind x r (← code? ctors fuel k next)
     | [.str "reset", sJ, xJ, ciJ, fsJ, uJ, kJ], source => do
@@ -93,6 +200,8 @@ def code? (ctors : List Lam.CtorInfo := []) : Nat → Json → Fir.Code → Exce
     | [.str "dropSlot", sJ, kJ], source => do
       let s ← sJ.getNat?
       return .dropSlot s (← code? ctors fuel kJ source)
+    | [.str "ensureUnique", kJ], .bind dst (.arg (.var src)) next =>
+      return .ensureUnique dst src (← code? ctors fuel kJ next)
     | [.str "join", captured, b, k], .jp label params rec body next =>
       return .jp label params (← nats captured) rec (← code? ctors fuel b body) (← code? ctors fuel k next)
     | [.str "jump"], .jmp j as => return .jmp j as
@@ -120,6 +229,58 @@ def bodyMapWith (ctors : List Lam.CtorInfo) : Src.NatMap Code → Json
   | .leaf => arr [str "leaf"]
   | .node value zero one =>
     arr [str "node", optionalWith ctors value, bodyMapWith ctors zero, bodyMapWith ctors one]
+
+def bodyMapFlatWith (ctors : List Lam.CtorInfo) : Src.NatMap Code → Json
+  | .leaf => arr [str "leaf"]
+  | .node value zero one =>
+    arr [str "node", optFlatWith ctors value, bodyMapFlatWith ctors zero, bodyMapFlatWith ctors one]
+
+mutual
+/-- Fast depth-cutoff check: whether nested JSON encoding of `c` exceeds `b` levels.
+Stops immediately once `b` reaches `0` (O(b) stack, strictly structural on `Code`). -/
+def codeExceedsDepth (b : Nat) : Code → Bool
+  | c =>
+    match b with
+    | 0 => true
+    | b' + 1 =>
+      match c with
+      | .act _ k | .bind _ _ k | .reset _ _ _ _ _ k | .reuse _ _ _ _ _ k | .dropSlot _ k
+      | .ensureUnique _ _ k =>
+        codeExceedsDepth b' k
+      | .jp _ _ _ _ body k => codeExceedsDepth b' body || codeExceedsDepth b' k
+      | .case _ alts dflt => altsExceedDepth b' alts || optExceedsDepth b' dflt
+      | .jmp .. | .ret .. | .tcall .. | .trap => false
+
+def altsExceedDepth (b : Nat) : List Alt → Bool
+  | [] => false
+  | .mk _ body :: rest => codeExceedsDepth b body || altsExceedDepth b rest
+
+def optExceedsDepth (b : Nat) : Option Code → Bool
+  | none => false
+  | some c => codeExceedsDepth b c
+end
+
+/-- Whether nested JSON encoding of `m` exceeds `b` levels (strictly structural on `NatMap`). -/
+def bodyMapExceedsDepth (b : Nat) : Src.NatMap Code → Bool
+  | m =>
+    match b with
+    | 0 => true
+    | b' + 1 =>
+      match m with
+      | .leaf => false
+      | .node v z o =>
+        optExceedsDepth b' v || bodyMapExceedsDepth b' z || bodyMapExceedsDepth b' o
+
+/-- Depth threshold above which `bodyMapAutoWith` switches from per-node nesting to flat `"seq"`
+arrays so certificates always stay well under `Src.Hints.maxJsonDepth` (512). -/
+def flatEncodeDepthThreshold : Nat := 200
+
+/-- Encode a `Code` body map: identical to `bodyMapWith` when within `flatEncodeDepthThreshold`,
+and automatically uses flat `"seq"` arrays when deeper (e.g., long straight-line functions like
+`blake3`/`aes`). -/
+def bodyMapAutoWith (ctors : List Lam.CtorInfo) (m : Src.NatMap Code) : Json :=
+  if bodyMapExceedsDepth flatEncodeDepthThreshold m then bodyMapFlatWith ctors m
+  else bodyMapWith ctors m
 
 def bodyMap : Src.NatMap Code → Json := bodyMapWith []
 
@@ -182,18 +343,18 @@ def uniqMap? (j : Json) : Except String UniqSigs := do
 def hasReuseMap (bodies : Src.NatMap Code) : Bool :=
   bodies.toList.any fun (_, c) => 0 < slotBound c
 
-def encode (bodies : Src.NatMap Code) : Json := arr [str format, bodyMap bodies]
+def encode (bodies : Src.NatMap Code) : Json := arr [str format, bodyMapAutoWith [] bodies]
 
 def encodeWith (bodies : Src.NatMap Code) (borrows : BorrowSigs) : Json :=
   if borrows.toList.any (fun p => p.2.any id) then
-    arr [str formatV2, bodyMap bodies, borrowMap borrows]
+    arr [str formatV2, bodyMapAutoWith [] bodies, borrowMap borrows]
   else
     encode bodies
 
 def encodeFull (F : Fir.Program) (bodies : Src.NatMap Code) (borrows : BorrowSigs)
     (uniqs : UniqSigs) : Json :=
   if hasReuseMap bodies || uniqs.toList.any (fun p => p.2.1.any id || p.2.2) then
-    arr [str formatV3, bodyMapWith F.ctors bodies, borrowMap borrows, uniqMap uniqs]
+    arr [str formatV3, bodyMapAutoWith F.ctors bodies, borrowMap borrows, uniqMap uniqs]
   else
     encodeWith bodies borrows
 
@@ -260,6 +421,7 @@ def capturedCode (Δ : Src.NatMap Nat) (acc : Nat) : Code → Nat
   | .reset _ _ _ _ _ k => capturedCode Δ acc k
   | .reuse _ _ _ _ _ k => capturedCode Δ acc k
   | .dropSlot _ k => capturedCode Δ acc k
+  | .ensureUnique _ _ k => capturedCode Δ acc k
   | .jp j _ captured rec body k =>
     let n := captured.length
     capturedCode (Δ.insert j n) (capturedCode (if rec then Δ.insert j n else Δ) (acc + n) body) k

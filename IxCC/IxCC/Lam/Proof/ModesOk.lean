@@ -25,12 +25,11 @@ open IxCC.Src (NatMap)
 
 /-! ## The propositions -/
 
-/-- `sig` is the dispatch signature of the binder at level `lvl` of a body
-under `d` binders: every spine it heads passes `sig` (none: `[]`). -/
+/-- `sig` is a consistent dispatch signature of the binder at level `lvl` of a body
+under `d` binders: every spine it heads passes `sig` (vacuously true when none does,
+such as a mutual/nested recursor minor that is only forwarded to a sibling recursor). -/
 def SigSpec (lvl d : Nat) (body : Term) (sig : List Mode) : Prop :=
-  match body.dispatches lvl d false with
-  | [] => sig = []
-  | s :: rest => s = sig ∧ ∀ x ∈ rest, x = sig
+  ∀ x ∈ body.dispatches lvl d false, x = sig
 
 /-- The kinds of a telescope's binders (outermost first) over depth `d`: a
 `strict` binder holds a value, a `name` binder a thunk with its dispatch
@@ -168,15 +167,16 @@ theorem sigOf_sound {lvl d : Nat} {body : Term} {sig : List Mode}
   unfold sigOf at h
   unfold SigSpec
   split at h
-  · next e => rw [e]; cases h; rfl
+  · next e => intro x hx; rw [e] at hx; cases hx
   · next s rest e =>
-    rw [e]
     split at h
     · next hall =>
       cases h
-      refine ⟨rfl, fun x hx => ?_⟩
-      have := List.all_eq_true.1 hall x hx
-      exact (beq_iff_eq.1 this)
+      intro x hx
+      rw [e] at hx
+      rcases List.mem_cons.1 hx with rfl | hx
+      · rfl
+      · exact beq_iff_eq.1 (List.all_eq_true.1 hall x hx)
     · cases h
 
 theorem mapM_ok {ε α β : Type} {f : α → Except ε β} :
@@ -430,65 +430,120 @@ theorem forIn_facts {ε α : Type} {f : α → Unit → Except ε (ForInStep Uni
     · exact hq
     · exact forIn_facts hf h' y hy
 
+theorem infoWithSigs_sound {t : Term} {gi : GInfo} {kinds : List Kind}
+    (h : infoWithSigs t gi = .ok kinds) : InfoSpec t gi kinds := by
+  unfold infoWithSigs at h
+  generalize ht : t.telescope = tb at h
+  obtain ⟨ms, body⟩ := tb
+  dsimp only at h
+  cases hcond : (gi.tele == ms && gi.sigs.length == ms.length)
+  · simp [hcond, bind, Except.bind, throw, throwThe, MonadExceptOf.throw] at h
+  · simp only [hcond, Bool.not_true, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h
+    have ⟨htele, hslen⟩ := Bool.and_eq_true_iff.1 hcond
+    have htele : gi.tele = ms := beq_iff_eq.1 htele
+    have hslen : gi.sigs.length = ms.length := beq_iff_eq.1 hslen
+    obtain ⟨hl, hk⟩ := mapM_ok h
+    have hkl : kinds.length = ms.length := by simpa using hl
+    have hkinds : KindsSpec ms 0 body kinds := by
+      refine ⟨hkl, fun i m hm => ?_⟩
+      have hz : (ms.zipIdx)[i]? = some (m, i) := by rw [List.getElem?_zipIdx, hm]; simp
+      obtain ⟨y, hy, hf⟩ := hk i _ hz
+      dsimp only at hf
+      cases m with
+      | strict =>
+        simp only [List.getD_eq_getElem?_getD, List.isEmpty_iff, pure,
+          throw, throwThe, MonadExceptOf.throw] at hf
+        split at hf
+        · cases hf; exact ⟨fun _ => hy, fun h => Mode.noConfusion h⟩
+        · cases hf
+      | name =>
+        simp only [List.getD_eq_getElem?_getD, pure,
+          throw, throwThe, MonadExceptOf.throw] at hf
+        split at hf
+        · next hall =>
+          cases hf
+          refine ⟨fun h => Mode.noConfusion h, fun _ => ⟨gi.sigs.getD i [], hy, ?_⟩⟩
+          intro x hx
+          simp only [Nat.zero_add] at hx
+          have hx' := List.all_eq_true.1 hall x hx
+          simpa [List.getD_eq_getElem?_getD] using beq_iff_eq.1 hx'
+        · cases hf
+    have hsigs : gi.sigs = sigsOf kinds := by
+      apply List.ext_getElem?
+      intro i
+      unfold sigsOf
+      rw [List.getElem?_map]
+      cases hmi : ms[i]? with
+      | none =>
+        have hi : ms.length ≤ i := List.getElem?_eq_none_iff.1 hmi
+        have h1 : gi.sigs[i]? = none := List.getElem?_eq_none_iff.2 (by omega)
+        have h2 : kinds[i]? = none := List.getElem?_eq_none_iff.2 (by omega)
+        rw [h1, h2]; rfl
+      | some m =>
+        have hilt : i < ms.length := (List.getElem?_eq_some_iff.1 hmi).1
+        have hz : (ms.zipIdx)[i]? = some (m, i) := by rw [List.getElem?_zipIdx, hmi]; simp
+        obtain ⟨y, hy, hf⟩ := hk i _ hz
+        dsimp only at hf
+        have hgs : gi.sigs[i]? = some (gi.sigs.getD i []) := by
+          rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega)]; rfl
+        rw [hgs, hy]
+        cases m with
+        | strict =>
+          simp only [List.getD_eq_getElem?_getD, List.isEmpty_iff, pure,
+            throw, throwThe, MonadExceptOf.throw] at hf
+          split at hf
+          · next hemp =>
+            cases hf
+            simpa [List.getD_eq_getElem?_getD] using hemp
+          · cases hf
+        | name =>
+          simp only [List.getD_eq_getElem?_getD, pure,
+            throw, throwThe, MonadExceptOf.throw] at hf
+          split at hf
+          · cases hf; rfl
+          · cases hf
+    refine ⟨?_, ?_, hsigs⟩
+    · rw [ht, htele]
+    · rw [ht, htele]; exact hkinds
+
 theorem run_sound {P : Program} (h : run P = .ok ()) : ModesOkSpec P := by
   unfold run at h
-  obtain ⟨infos, hinfos, h⟩ := bind_ok h
+  obtain ⟨infos, _, h⟩ := bind_ok h
   dsimp only at h
+  let G := propagateSigs P.globalList 8 (Src.NatMap.ofList infos)
   obtain ⟨_, hfor, -⟩ := bind_ok h
-  have hfacts := forIn_facts (Q := fun x => ∃ gi kinds, info x.2.body = .ok (gi, kinds) ∧
+  have hfacts := forIn_facts (Q := fun x => ∃ gi kinds, G.get? x.1 = some gi ∧
+      infoWithSigs x.2.body gi = .ok kinds ∧
       (hasName gi.tele = true → (∃ c q, x.2.key = .byName c q) ∨ ∃ r q, x.2.key = .recStar r q) ∧
-      check (Src.NatMap.ofList infos) fuel kinds.reverse x.2.body.telescope.2 = .ok ())
+      check G fuel kinds.reverse x.2.body.telescope.2 = .ok ())
     (fun x r hr => by
-      obtain ⟨⟨gi, kinds⟩, hinfo, hr⟩ := bind_ok hr
-      have hinfo := mapError_ok hinfo
-      split at hr
-      · next c q hk =>
-        obtain ⟨_, hc, hr⟩ := bind_ok hr
-        cases hr
-        exact ⟨rfl, gi, kinds, hinfo, fun _ => .inl ⟨c, q, hk⟩, mapError_ok hc⟩
-      · next r q hk =>
-        obtain ⟨_, hc, hr⟩ := bind_ok hr
-        cases hr
-        exact ⟨rfl, gi, kinds, hinfo, fun _ => .inr ⟨r, q, hk⟩, mapError_ok hc⟩
-      · next hb hr' =>
+      cases hgi : G.get? x.1 with
+      | none => simp [G, hgi, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hr
+      | some gi =>
+        simp only [G, hgi] at hr
+        obtain ⟨kinds, hinfo, hr⟩ := bind_ok hr
+        have hinfo := mapError_ok hinfo
         split at hr
-        · obtain ⟨_, ht, _⟩ := bind_ok hr
-          cases ht
-        · next hn =>
+        · next c q hk =>
           obtain ⟨_, hc, hr⟩ := bind_ok hr
           cases hr
-          exact ⟨rfl, gi, kinds, hinfo, fun e => absurd e hn, mapError_ok hc⟩) hfor
-  obtain ⟨hlen, hidx⟩ := mapM_ok hinfos
-  have hkeys : infos.map (·.1) = P.globalList.map (·.1) := by
-    apply List.ext_getElem?
-    intro i
-    simp only [List.getElem?_map]
-    cases hx : P.globalList[i]? with
-    | none =>
-      have : infos[i]? = none := by
-        rw [List.getElem?_eq_none_iff] at hx ⊢
-        omega
-      rw [this]
-      rfl
-    | some x =>
-      obtain ⟨y, hy, hf⟩ := hidx i x hx
-      rw [hy]
-      obtain ⟨g, gl⟩ := x
-      obtain ⟨⟨gi, k⟩, _, hf⟩ := bind_ok hf
-      cases hf
-      rfl
-  refine ⟨Src.NatMap.ofList infos, fun g gl hg hlt => ?_⟩
+          exact ⟨rfl, gi, kinds, rfl, hinfo, fun _ => .inl ⟨c, q, hk⟩, mapError_ok hc⟩
+        · next r q hk =>
+          obtain ⟨_, hc, hr⟩ := bind_ok hr
+          cases hr
+          exact ⟨rfl, gi, kinds, rfl, hinfo, fun _ => .inr ⟨r, q, hk⟩, mapError_ok hc⟩
+        · next hb hr' =>
+          split at hr
+          · obtain ⟨_, ht, _⟩ := bind_ok hr
+            cases ht
+          · next hn =>
+            obtain ⟨_, hc, hr⟩ := bind_ok hr
+            cases hr
+            exact ⟨rfl, gi, kinds, rfl, hinfo, fun e => absurd e hn, mapError_ok hc⟩) hfor
+  refine ⟨G, fun g gl hg hlt => ?_⟩
   have hmem : (g, gl) ∈ P.globalList := Program.mem_globalList.2 ⟨hlt, hg⟩
-  obtain ⟨gi, kinds, hinfo, hkey, hcheck⟩ := hfacts _ hmem
-  obtain ⟨i, hi⟩ := List.mem_iff_getElem?.1 hmem
-  obtain ⟨y, hy, hf⟩ := hidx i _ hi
-  obtain ⟨⟨gi', k'⟩, hinfo', hf⟩ := bind_ok hf
-  cases hf
-  rw [mapError_ok hinfo'] at hinfo
-  cases hinfo
-  have hin : (g, gi) ∈ infos := List.mem_of_getElem? hy
-  refine ⟨gi, kinds, Src.NatMap.get?_ofList (by rw [hkeys]; exact Program.globalList_keys_nodup P)
-    hin, info_sound (mapError_ok hinfo'), hkey, check_sound _ fuel _ _ hcheck⟩
+  obtain ⟨gi, kinds, hgi, hinfo, hkey, hcheck⟩ := hfacts _ hmem
+  exact ⟨gi, kinds, hgi, infoWithSigs_sound hinfo, hkey, check_sound _ fuel _ _ hcheck⟩
 
 end ModesOk
 

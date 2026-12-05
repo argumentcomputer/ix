@@ -988,7 +988,7 @@ theorem arrayOpTyOk_of_check {ak : ArrayKeys} {p : LevelParam} {op : ArrayOp} {T
         | _ => cases h
       | _ => cases h
     | _ => cases h
-  | getInternal | extract | copySlice | swap => simp [arrayOpTyOkB] at h
+  | mk | getInternal | extract | copySlice | swap => simp [arrayOpTyOkB] at h
 
 theorem arrayStmtOk_of_check {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey} {op : ArrayOp}
     (h : arrayStmtOkB env ak lo kc kThm op = true) : arrayStmtOk env ak lo kc kThm op := by
@@ -1012,7 +1012,7 @@ theorem arrayStmtOk_of_check {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey
         obtain ⟨D4, m1, m2, m3, m4, m5, hDef, hCiTy⟩ := hTy
         rw [hCiTy] at hEqB
         exact ⟨D4, m1, m2, m3, m4, m5, _, _, _, _, _, hDef, hCiTy, of_decide_eq_true hEqB⟩
-      | getInternal | extract | copySlice | swap => simp at hEqB
+      | mk | getInternal | extract | copySlice | swap => simp at hEqB
     · cases h
   · cases h
 
@@ -2201,7 +2201,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
     exact .app (den_const_p0 hL.cval_params hfN' hlpN') (den_bvar.mpr hi.symm)
   cases op with
   | emptyWithCapacity =>
-    simp only [ArrayForceAs, reduceCtorEq, ↓reduceIte] at hAs
+    simp only [ArrayForceAs] at hAs
     subst hAs
     rcases vs with _ | ⟨v0, _ | ⟨_, _⟩⟩
     · simp at hav
@@ -2248,7 +2248,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
       | _ => simp at hav
     · simp at hav
   | size =>
-    simp only [ArrayForceAs, reduceCtorEq, ↓reduceIte] at hAs
+    simp only [ArrayForceAs] at hAs
     subst hAs
     rcases vs with _ | ⟨va, _ | ⟨_, _⟩⟩
     · simp at hav
@@ -2294,7 +2294,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
               exact relV_lit_intro (M := M) hN (fun _ => 0) xs.length
     · simp at hav
   | push =>
-    simp only [ArrayForceAs, reduceCtorEq, ↓reduceIte] at hAs
+    simp only [ArrayForceAs] at hAs
     subst hAs
     rcases vs with _ | ⟨va, _ | ⟨vv, _ | ⟨_, _⟩⟩⟩
     · simp at hav
@@ -2371,7 +2371,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
                     (relVs_append hRelXs hRelV) hXs'Mem hmk
     · simp at hav
   | pop =>
-    simp only [ArrayForceAs, reduceCtorEq, ↓reduceIte] at hAs
+    simp only [ArrayForceAs] at hAs
     subst hAs
     rcases vs with _ | ⟨va, _ | ⟨_, _⟩⟩
     · simp at hav
@@ -2437,7 +2437,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
                 (relVs_dropLast hRelXs) hXs'Mem hmk
     · simp at hav
   | setIfInBounds =>
-    simp only [ArrayForceAs, reduceCtorEq, ↓reduceIte] at hAs
+    simp only [ArrayForceAs] at hAs
     subst hAs
     rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨vv, _ | ⟨_, _⟩⟩⟩⟩
     · simp at hav
@@ -2535,7 +2535,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
       | _ => simp at hav
     · simp at hav
   | getD =>
-    simp only [ArrayForceAs, reduceCtorEq, ↓reduceIte] at hAs
+    simp only [ArrayForceAs] at hAs
     subst hAs
     rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨vd, _ | ⟨_, _⟩⟩⟩⟩
     · simp at hav
@@ -2607,7 +2607,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
       | _ => simp at hav
     · simp at hav
   | set =>
-    simp only [ArrayForceAs, ↓reduceIte] at hAs
+    simp only [ArrayForceAs] at hAs
     obtain ⟨Xh, rfl⟩ := hAs
     rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨vv, _ | ⟨_, _⟩⟩⟩⟩
     · simp at hav
@@ -2726,7 +2726,7 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
                             (relVs_set i hRelXs hRelV) hXs'Mem hmk
       | _ => simp at hav
     · simp at hav
-  | getInternal | extract | copySlice | swap => exact absurd hTyOk (by simp [arrayOpTyOk])
+  | mk | getInternal | extract | copySlice | swap => exact absurd hTyOk (by simp [arrayOpTyOk])
 
 end Fire
 

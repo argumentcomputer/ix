@@ -30,7 +30,7 @@ theorem source_fir_retained {cfg : Config} {P : Src.Program} {c : Cert} {f : Fro
     (Lang.mono f.anf i) (Lang.mono rawFir i)
   have tail : Sem.Behaviour.Refines (Fir.Proof.FirWitness f.anf)
       (Lang.behaviour f.anf i) (Lang.behaviour f.fir i) :=
-    hsink ▸ (hraw.trans (Own.Plain.Sink.run_retained rawFir i)).mono
+    hsink ▸ (hraw.trans (Own.Plain.FirOpt.run_retained rawFir i)).mono
       fun _ _ ⟨_, hw, heq⟩ => heq ▸ hw
   exact ((front i hi).trans tail).mono fun _ _ ⟨value, observed, retained⟩ =>
     ⟨value, observed.symm, retained⟩

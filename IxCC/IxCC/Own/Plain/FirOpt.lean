@@ -1,0 +1,39 @@
+import IxCC.Own.Plain.Sink
+import IxCC.Own.Plain.CafHoist
+import IxCC.Own.Plain.UnboxProd
+import IxCC.Own.Plain.SmallInline
+import IxCC.Own.Plain.SpecInline
+import IxCC.Own.Plain.ArrLitFuse
+import IxCC.Own.Plain.NatDemand
+import IxCC.Own.Plain.PreLoopAlias
+import IxCC.Own.Plain.AlphaRename
+
+/-! # Combined certified FIR optimization pipeline (`IxCC.Own.Plain.FirOpt`)
+
+Composes the formally proved `Fir.Program → Fir.Program` passes before ownership placement:
+1. `Own.Plain.Sink`: sinks pure bindings into branches;
+2. `Own.Plain.CafHoist`: hoists 0-arity pure CAFs (direct or bundled) to program exports;
+3. `Own.Plain.UnboxProd`: loop-carried constructed-product worker-wrapper unboxing;
+4. `Own.Plain.SmallInline`: non-recursive DAG small-helper & single-use inliner (2 bottom-up rounds);
+5. `Own.Plain.SpecInline`: known-constructor dispatch reduction, leaf wrapper inlining, and dead pure binding elimination;
+6. `Own.Plain.Sink` (second pass): sinks constructor allocations left dead on hot arms after unboxing/inlining;
+7. `Own.Plain.ArrLitFuse`: fuses single-use literal `List.nil`/`List.cons` → `arrOfList` chains (`≤ 32`) into direct `arrEmpty`/`arrReplicate` + `arrSet` builders and drops dead cons spines;
+8. `Own.Plain.NatDemand`: static Nat-demand immediate narrowing for borrowed loads (`arrGet`/`proj`);
+9. `Own.Plain.PreLoopAlias`: introduces fresh SSA aliases before mutating loop/self-recursive calls for `ensureUnique`;
+10. `Own.Plain.AlphaRename`: restores monotone binder IDs and tight `fd.vars` bounds for `Cfg.Rc`.
+
+`Own.Plain.Sink.run` and `Own.Plain.Sink.run_sim` remain untouched for existing callers and
+fence tests. -/
+
+set_option autoImplicit false
+
+namespace IxCC.Own.Plain.FirOpt
+
+open IxCC.Fir (Program)
+
+/-- Run the certified FIR optimization pipeline. -/
+def run (P : Program) : Program :=
+  AlphaRename.run (PreLoopAlias.run (NatDemand.run (ArrLitFuse.run (Sink.run (SpecInline.run
+    (SmallInline.run (SpecInline.run (UnboxProd.run (CafHoist.run (Sink.run P))))))))))
+
+end IxCC.Own.Plain.FirOpt

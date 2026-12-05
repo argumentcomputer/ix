@@ -40,13 +40,24 @@ theorem entry_result {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P :
         {mem := memory, ctx := context, stack := callee :: callers} callers
         (Fir.evalCall F (clock+1) f logical) := by
   dsimp only
+  have huniqW : ∀ v, v ∈ Own.Plain.selectUniqueVals (borrows.getD f []) (uniqs.getD f ([], false)).1 values →
+      Own.Plain.UniqVal F.ctors H external (Own.Plain.selectOwnedVals (borrows.getD f []) values) v
+        (!Own.Plain.mapHasEnsureUnique bodies) := by
+    intro v hv
+    have hu := huniq v hv
+    cases v with
+    | loc _ | lit _ | erased => exact hu
+    | ctor0 _ => exact fun _ => hu rfl
   obtain ⟨fd, block, consumedFd, callee, targetEnv, offset, code, lookup, blockLookup, erased,
     entered, trace, sourceStep, activation⟩ := entry_activation admission.scopedProgram
-      admission.consuming admission.lowering main sourceLookup den balance hbrw huniq
+      admission.consuming admission.lowering main sourceLookup den balance hbrw huniqW
       (fun _ h => False.elim h) (fun _ h => False.elim h) (fun _ h => False.elim h)
       (SlotsRel.of_tagged entry represented) compatible arity [] memory context callers
   have body := complete [] code H addresses external (uniqs.getD f ([], false)).2 (fun _ => False)
-    .leaf [] (sourceFunction.params.map Prod.fst)
+    .leaf []
+    (Own.Plain.effectiveJUniq sourceFunction code borrows (borrows.getD f []) uniqs
+      (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies))
+    (sourceFunction.params.map Prod.fst)
     (Ctx.entryWith (sourceFunction.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1) .leaf
     (Fir.bindAll .leaf (sourceFunction.params.map Prod.fst) logical)
     (Own.bindAll .leaf (sourceFunction.params.map Prod.fst) values)

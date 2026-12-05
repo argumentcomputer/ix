@@ -153,7 +153,15 @@ inductive VR : Src.Value → Val → Prop
   | con {c : CId} {ls : Levels} {ps : List Src.Slot} {fs : List Src.Value} {fs' : List Val}
       {sf : Bool} {lv : Nat} {ind : CId} {cidx np nf : Nat} {ty : Src.Term} :
       I.decl? c = some (.ctor sf lv ind cidx np nf ty) → fs.length = nf →
-      I.unbox? ind [] = none → KeptR c 0 fs fs' → VR (.con c ls ps fs) (.con (I.ctorKey c) fs')
+      I.unbox? ind [] = none →
+      (I.hasArray = true → I.known.arrayMk ≠ some c) →
+      KeptR c 0 fs fs' → VR (.con c ls ps fs) (.con (I.ctorKey c) fs')
+  | arr {c : CId} {ls : Levels} {ps : List Src.Slot} {l : Src.Value} {l' : Val} {xs' : List Val} :
+      I.hasArray = true → ArrayPinsOk I → I.known.arrayMk = some c →
+      ls = [0] → ps.length = 1 →
+      VR l l' →
+      Val.asList (.src (I.known.listNil.getD 0)) (.src (I.known.listCons.getD 0)) l' = some xs' →
+      VR (.con c ls ps [l]) (.con .arr xs')
   | clo {b : Src.Binder} {d body : Src.Term} {ρ : Src.Env} {ls : Levels} {ρ' : Env}
       {body' : Term} {cx : Cx} :
       ER cx.ctx ρ ρ' → cx.depth = ρ'.length → MinorsOk cx ρ → MinorsLt cx → Agree ls cx.prof →

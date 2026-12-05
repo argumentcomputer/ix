@@ -125,6 +125,52 @@ theorem dropVal_outcome (H : Own.Heap) (sv : Own.RVal) :
   | none => exact Or.inl (by simp [Sem.Result.ofOption])
   | some H' => exact Or.inr ⟨H', by simp [Sem.Result.ofOption]⟩
 
+theorem ensureUnique_outcome (ρ : Own.Env) (H : Own.Heap) (src : Fir.Var) :
+    Own.Plain.evalEnsureUnique ρ H src = .stuck ∨
+      ∃ p, Own.Plain.evalEnsureUnique ρ H src = .ok p := by
+  unfold Own.Plain.evalEnsureUnique
+  cases hx : ρ.get? src with
+  | none => exact Or.inl rfl
+  | some v =>
+    cases v with
+    | loc l =>
+      simp only
+      cases hc : H.cell? l with
+      | none => exact Or.inl rfl
+      | some cell =>
+        cases cell with
+        | dead => exact Or.inl rfl
+        | live rc st b =>
+          have hshared : ∀ (r : Nat) (m : Own.OMode),
+              (match Own.Plain.incList H b.fields with
+                | some H₁ =>
+                  let (res, H₂) := H₁.alloc .rc b
+                  Sem.Result.ofOption ((Own.Rc.dropAll H₂ [.loc l]).map (res, ·))
+                | none => .stuck) = .stuck ∨
+              ∃ p, (match Own.Plain.incList H b.fields with
+                | some H₁ =>
+                  let (res, H₂) := H₁.alloc .rc b
+                  Sem.Result.ofOption ((Own.Rc.dropAll H₂ [.loc l]).map (res, ·))
+                | none => .stuck) = .ok p := by
+            intro _ _
+            cases hi : Own.Plain.incList H b.fields with
+            | none => exact Or.inl rfl
+            | some H₁ =>
+              simp only
+              cases hd : Own.Rc.dropAll (H₁.alloc .rc b).2 [.loc l] with
+              | none => exact Or.inl (by simp [Sem.Result.ofOption])
+              | some H₂ => exact Or.inr ⟨((H₁.alloc .rc b).1, H₂), by simp [Sem.Result.ofOption]⟩
+          cases rc with
+          | zero => exact hshared 0 st
+          | succ n =>
+            cases n with
+            | zero =>
+              cases st with
+              | dyn => exact Or.inr ⟨(.loc l, H), rfl⟩
+              | static => exact hshared 1 .static
+            | succ m => exact hshared (m + 2) st
+    | lit _ | ctor0 _ | erased => exact Or.inr ⟨(_, H), rfl⟩
+
 
 
 end IxCC.Cfg.Rc

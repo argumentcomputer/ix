@@ -1,6 +1,7 @@
 import IxCC.Rt.Rc.Array.Proof.UnifiedRelease
 import IxCC.Rt.Rc.Array.Proof.OpsRefuse
 import IxCC.Rt.Rc.Array.Proof.OpsCopySliceBoxed
+import IxCC.Rt.Rc.Array.Wrappers
 import IxCC.Own.Plain.Semantics
 import IxCC.Own.Plain.Proof.Bounds
 import IxCC.Own.Rc.Proof.Allocation
@@ -67,16 +68,84 @@ theorem placeAddr_old {addresses : AddressMap} {fresh : Nat} {address : Word}
   | ctor0 _ => rfl
   | erased => rfl
 
-theorem listRel_valueWord_placeAddr {addresses : AddressMap} {fresh : Nat} {address : Word}
-    {vs : List RVal} {ws : List Word}
-    (hrel : ListRel (fun v w => valueWord addresses v = some w) vs ws)
+theorem listRel_arrElemRel_placeAddr {addresses : AddressMap} {fresh : Nat} {address : Word}
+    {k : ElemKind} {vs : List RVal} {ws : List Word}
+    (hrel : ListRel (arrElemRel addresses k) vs ws)
     (hb : ∀ v ∈ vs, Own.Plain.Bounded fresh v) :
-    ListRel (fun v w => valueWord (placeAddr addresses fresh address) v = some w) vs ws := by
+    ListRel (arrElemRel (placeAddr addresses fresh address) k) vs ws := by
   induction hrel with
   | nil => exact .nil
   | cons hv _ ih =>
-    exact .cons (by rw [placeAddr_old (hb _ List.mem_cons_self)]; exact hv)
+    exact .cons (arrElemRel_congr hv (placeAddr_old (hb _ List.mem_cons_self)))
       (ih (fun v hm => hb v (List.mem_cons_of_mem _ hm)))
+
+theorem SupportedKind.eq_of_tag {k1 k2 : ElemKind} (_ : SupportedKind k1) (_ : SupportedKind k2)
+    (htag : k1.tag = k2.tag) : k1 = k2 := by
+  cases k1 with
+  | boxed =>
+    cases k2 with
+    | boxed => rfl
+    | packed w2 => cases w2 <;> simp [ElemKind.tag, X86.ELFRodata.tagBoxedArray,
+        X86.ELFRodata.tagByteArray, X86.ELFRodata.tagLimbArray, tagU16Array, tagU32Array] at htag
+  | packed w1 =>
+    cases k2 with
+    | boxed => cases w1 <;> simp [ElemKind.tag, X86.ELFRodata.tagBoxedArray,
+        X86.ELFRodata.tagByteArray, X86.ELFRodata.tagLimbArray, tagU16Array, tagU32Array] at htag
+    | packed w2 =>
+      cases w1 <;> cases w2 <;>
+        simp [ElemKind.tag, X86.ELFRodata.tagByteArray, X86.ELFRodata.tagLimbArray,
+          tagU16Array, tagU32Array] at htag <;>
+        rfl
+
+theorem arrElemRel_packed_add_retag {addresses : AddressMap} {pw : X86.Width} {v : RVal} {x : Word}
+    (h63 : x.toNat < 2 ^ 63) (_ : arrElemRel addresses (.packed pw) v x) :
+    (x <<< 1) + (1 : Word) = (x <<< 1) ||| (1 : Word) := by
+  apply UInt64.toNat_inj.mp
+  rw [UInt64.toNat_add, UInt64.toNat_or, UInt64.toNat_shiftLeft,
+    show (1 : Word).toNat % 64 = 1 from rfl, show (1 : Word).toNat = 1 from rfl,
+    Nat.shiftLeft_eq]
+  rw [Nat.mod_eq_of_lt (by omega), Nat.mod_eq_of_lt (by omega)]
+  apply Nat.eq_of_testBit_eq
+  intro i
+  rw [Nat.testBit_or, show x.toNat * 2 ^ 1 = 2 * x.toNat by omega,
+    Rt.Proof.testBit_two_mul, Rt.Proof.testBit_two_mul_add_one]
+  cases i with
+  | zero => simp [Nat.testBit_zero]
+  | succ k =>
+    have h1f : (1 : Nat).testBit (k + 1) = false := by
+      rw [Nat.testBit_lt_two_pow]
+      have := Nat.pow_le_pow_right (n := 2) (by omega) (show 1 ≤ k + 1 by omega)
+      omega
+    simp [h1f]
+
+theorem listRel_arrElemRel_packed_nonloc {addresses : AddressMap} {pw : X86.Width}
+    {vs : List RVal} {xs : List Word}
+    (h : ListRel (arrElemRel addresses (.packed pw)) vs xs) :
+    ∀ v ∈ vs, ∀ l, v ≠ .loc l := by
+  induction h with
+  | nil => intro _ hm; cases hm
+  | cons hv _ ih =>
+    intro v hm
+    rcases List.mem_cons.mp hm with rfl | hm'
+    · exact arrElemRel_packed_not_loc hv
+    · exact ih v hm'
+
+theorem listRel_arrElemRel_packed_incList {addresses : AddressMap} {pw : X86.Width}
+    {vs : List RVal} {xs : List Word} {heap : Heap}
+    (h : ListRel (arrElemRel addresses (.packed pw)) vs xs) :
+    Own.Plain.incList heap vs = some heap := by
+  induction h with
+  | nil => rfl
+  | @cons v _ _ _ hv _ ih =>
+    have hinc1 : Own.Rc.inc heap v 1 = some heap := by
+      rcases hv with ⟨_, rfl, _, _⟩; rfl
+    simp [Own.Plain.incList, hinc1, ih]
+
+theorem listRel_arrElemRel_packed_refsIn {addresses : AddressMap} {pw : X86.Width}
+    {vs : List RVal} {xs : List Word}
+    (h : ListRel (arrElemRel addresses (.packed pw)) vs xs) (l : Nat) :
+    refsIn l vs = 0 :=
+  arrElemRel_packed_refsIn h l
 
 /-- Any non-location value with a machine word has its low tag bit set (`tnz w 1 = true`). -/
 theorem valueWord_nonloc_odd {addresses : AddressMap} {v : RVal} {w : Word}
@@ -1072,7 +1141,8 @@ theorem UnifiedAllocatorReady.install_fresh_cell
       arena_access := halloc'.arena_access
     }⟩
 
-/-- Specialized version of `install_fresh_cell` for a non-empty boxed array cell. -/
+/-- Specialized version of `install_fresh_cell` for a non-empty array cell of any supported
+element kind (`ElemKind.boxed`, `.packed .w8`, or `.packed .w32`). -/
 theorem UnifiedAllocatorReady.install_fresh_arr
     {heap : Heap} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
@@ -1080,11 +1150,12 @@ theorem UnifiedAllocatorReady.install_fresh_arr
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
     (hHok : HeapOk heap)
     {vs : List RVal} {ws : List Word} {b : Word} {cls' cap' : Nat}
+    {k : ElemKind} (hk : SupportedKind k)
     (hne : 0 < vs.length)
     (hstep : AllocStep bump lists cls' b bump' lists')
     (halloc' : ArrayAllocator mem' context base bump' limit lists')
-    (hac : ArrCell mem' b 1 cls' cap' .boxed ws)
-    (hrel : ListRel (fun v w => valueWord addresses v = some w) vs ws)
+    (hac : ArrCell mem' b 1 cls' cap' k ws)
+    (hrel : ListRel (arrElemRel addresses k) vs ws)
     (hvb : ∀ v ∈ vs, Own.Plain.Bounded heap.size v)
     (hfr : MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes b cls' y))
     (hfieldsLive : ∀ child, .loc child ∈ vs →
@@ -1096,31 +1167,33 @@ theorem UnifiedAllocatorReady.install_fresh_arr
   have hlo := hac.shell.cls_lo
   unfold minArrayClass at hlo
   have hcell' : UnifiedLiveCell (placeAddr addresses heap.size b) mem' b 1 cls' (Own.Plain.arrBody vs) :=
-    .arr rfl hne cap' ws hac (listRel_valueWord_placeAddr hrel hvb)
+    .arr rfl hne k hk cap' ws hac (listRel_arrElemRel_placeAddr hrel hvb)
   exact h.install_fresh_cell hHok hstep (by omega) hac.shell.cls_hi halloc' hcell' hfr
     hfieldsLive hbal'
 
-/-- Variant of `install_fresh_arr` for shared copying `set`/`push`/`pop`, where an existing
-shared array `la` (`refs > 1`) also decrements its count word (`refs ↦ refs - 1`) in the same
-operation (`MemFrame mem mem' (AllocBytes ∨ CellBytes b ∨ CountWord a)`). -/
+/-- Variant of `install_fresh_arr` for shared copying `set`/`push`/`pop` (including kind
+promotion), where an existing shared array `la` (`refs > 1`) also decrements its count word
+(`refs ↦ refs - 1`) in the same operation. -/
 theorem UnifiedAllocatorReady.install_fresh_arr_dec
     {heap : Heap} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump bump' limit : Word}
     {slots : List Slot} {lists lists' : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
     (hHok : HeapOk heap)
-    {la refsA clsA capA : Nat} {bodyA : Body} {a : Word} {xsA : List Word}
+    {la refsA clsA capA : Nat} {kA : ElemKind} (hkA : SupportedKind kA)
+    {bodyA : Body} {a : Word} {xsA : List Word}
     (hca : heap.cell? la = some (.live refsA .dyn bodyA)) (hsh : 1 < refsA)
     (haa : addresses la = some a)
-    (haca' : ArrCell mem' a (refsA - 1) clsA capA .boxed xsA)
+    (haca' : ArrCell mem' a (refsA - 1) clsA capA kA xsA)
     (hbodyA_arr : bodyA.ctor = Fir.arrInfo bodyA.fields.length ∧ 0 < bodyA.fields.length ∧
-      ListRel (fun v w => valueWord addresses v = some w) bodyA.fields xsA)
+      ListRel (arrElemRel addresses kA) bodyA.fields xsA)
     {vs : List RVal} {ws : List Word} {b : Word} {cls' cap' : Nat}
+    {k : ElemKind} (hk : SupportedKind k)
     (hne : 0 < vs.length)
     (hstep : AllocStep bump lists cls' b bump' lists')
     (halloc' : ArrayAllocator mem' context base bump' limit lists')
-    (hac : ArrCell mem' b 1 cls' cap' .boxed ws)
-    (hrel : ListRel (fun v w => valueWord addresses v = some w) vs ws)
+    (hac : ArrCell mem' b 1 cls' cap' k ws)
+    (hrel : ListRel (arrElemRel addresses k) vs ws)
     (hvb : ∀ v ∈ vs, Own.Plain.Bounded heap.size v)
     (hfr : MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes b cls' y ∨ CountWord a y))
     (hfieldsLive : ∀ child, .loc child ∈ vs →
@@ -1135,37 +1208,39 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
   obtain ⟨_, slotA, hsmA, hskA, haA, hcellA⟩ := h.idle.live_slot hca
   have haEq : a = slotA.address := Option.some.inj (haa.symm.trans haA)
   subst haEq
-  have hclsA : slotA.cls = clsA := by
+  have hdisjAB : slotA.address.toNat + classBytes slotA.cls ≤ b.toNat ∨
+      b.toNat + classBytes cls' ≤ slotA.address.toNat := by
+    rcases hstep with ⟨hhead, _, _⟩ | ⟨_, _, rfl, _⟩
+    · obtain ⟨sf, hsf, rfl, rfl, hfk⟩ := h.idle.free_placed cls' b (by rw [hhead]; exact List.mem_cons_self)
+      have hne' : slotA.address ≠ sf.address := fun e => by
+        have := h.idle.slot_unique_by_address hsmA hsf e; subst this; rw [hskA] at hfk; cases hfk
+      exact h.idle.slot_disjoint_of_ne hsmA hsf hne'
+    · exact Or.inl (h.idle.slot_valid slotA hsmA).2.2.2.2.2
+  have hallocA := h.idle.slot_allocated hsmA (by rw [hskA]; intro hc; cases hc)
+  have hbyteEq : ∀ off < 4, mem'.bytes (slotA.address + UInt64.ofNat off) =
+      mem.bytes (slotA.address + UInt64.ofNat off) := by
+    intro off hoff
+    have hfitA := hcellA.fit
+    have h16A := hcellA.classBytes_ge_16
+    apply hfr.bytes
+    intro ht
+    have haOff : (slotA.address + UInt64.ofNat off).toNat = slotA.address.toNat + off :=
+      addr_toNat (by omega)
+    rcases ht with hal | hcb | hcw
+    · exact hallocA.not_allocBytes h.toArrayAllocator _ (by rw [haOff]; omega) (by rw [haOff]; omega) hal
+    · unfold CellBytes at hcb; rw [haOff] at hcb; rcases hdisjAB with hd | hd <;> omega
+    · unfold CountWord at hcw; rw [haOff] at hcw; omega
+  have hclsA_kA : slotA.cls = clsA ∧
+      ∀ k0 cap0 xs0, ArrCell mem slotA.address refsA slotA.cls cap0 k0 xs0 → SupportedKind k0 → k0 = kA := by
     cases hcellA with
     | ctor hne' _ _ => rw [hbodyA_arr.1] at hne'; exact absurd rfl hne'
-    | arr _ _ _ _ hac0 _ =>
+    | arr _ _ k0 hk0 _ _ hac0 _ =>
       have h1 := hac0.shell.class_load
       have h2 := haca'.shell.class_load
-      -- Wait: `slotA.cls` matches `clsA` from the caller; extract via `class_load` or `MemFrame`
-      -- Byte `a + 1` is untouched by `hfr` because `slotA` is allocated (disjoint from `AllocBytes`
-      -- and disjoint from `b` and `a + 1 ∉ [a + 4, a + 8)`).
       have hfit0 := hac0.shell.fit
       have h240 := hac0.shell.classBytes_ge_24
-      have hlo0 := hac0.shell.cls_lo; have hhi0 := hac0.shell.cls_hi
-      have hlo1 := haca'.shell.cls_lo; have hhi1 := haca'.shell.cls_hi
-      have hdisjAB : slotA.address.toNat + classBytes slotA.cls ≤ b.toNat ∨
-          b.toNat + classBytes cls' ≤ slotA.address.toNat := by
-        rcases hstep with ⟨hhead, _, _⟩ | ⟨_, _, rfl, _⟩
-        · obtain ⟨sf, hsf, rfl, rfl, hfk⟩ := h.idle.free_placed cls' b (by rw [hhead]; exact List.mem_cons_self)
-          have hne' : slotA.address ≠ sf.address := fun e => by
-            have := h.idle.slot_unique_by_address hsmA hsf e; subst this; rw [hskA] at hfk; cases hfk
-          exact h.idle.slot_disjoint_of_ne hsmA hsf hne'
-        · exact Or.inl (h.idle.slot_valid slotA hsmA).2.2.2.2.2
-      have hallocA := h.idle.slot_allocated hsmA (by rw [hskA]; intro hc; cases hc)
-      have hb1 : mem'.bytes (slotA.address + 1) = mem.bytes (slotA.address + 1) := by
-        apply hfr.bytes
-        intro ht
-        have ha1 : (slotA.address + 1).toNat = slotA.address.toNat + 1 := by
-          simpa using addr_toNat (a := slotA.address) (i := 1) (by omega)
-        rcases ht with hal | hcb | hcw
-        · exact hallocA.not_allocBytes h.toArrayAllocator _ (by rw [ha1]; omega) (by rw [ha1]; omega) hal
-        · unfold CellBytes at hcb; rw [ha1] at hcb; rcases hdisjAB with hd | hd <;> omega
-        · unfold CountWord at hcw; rw [ha1] at hcw; omega
+      have hhi0 := hac0.shell.cls_hi
+      have hhi1 := haca'.shell.cls_hi
       have hloadEq : loadWord mem' .w8 .zero (slotA.address + 1) =
           loadWord mem .w8 .zero (slotA.address + 1) := by
         unfold loadWord
@@ -1176,13 +1251,54 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
             have : j = 0 := by simp [Width.bytes] at hj; omega
             subst this; simpa using (hac0.shell.access 1 (by omega)).1)]
         congr 1; simp only [Memory.read, X86.Memory.readLittle, Width.bytes]
-        have h0 : slotA.address + 1 + UInt64.ofNat 0 = slotA.address + 1 := UInt64.add_zero _
-        rw [h0, hb1]
+        have h0 : slotA.address + 1 + UInt64.ofNat 0 = slotA.address + UInt64.ofNat 1 := UInt64.add_zero _
+        rw [h0, hbyteEq 1 (by omega)]
       rw [h1, h2] at hloadEq
       have hinj := congrArg UInt64.toNat (Option.some.inj hloadEq)
       rw [u64_toNat_ofNat_lt (by unfold maxClass at hhi1; omega),
         u64_toNat_ofNat_lt (by unfold maxClass at hhi0; omega)] at hinj
-      exact hinj.symm
+      refine ⟨hinj.symm, fun k0 cap0 xs0 hac0' hk0' => ?_⟩
+      have ht1 := arrShell_tag_load hac0'.shell
+      have ht2 := arrShell_tag_load haca'.shell
+      have htagEq : loadWord mem' .w16 .zero (slotA.address + 2) =
+          loadWord mem .w16 .zero (slotA.address + 2) := by
+        unfold loadWord
+        rw [read?_ok (fun j hj => by
+            have hj2 : j < 2 := by simp [Width.bytes] at hj; omega
+            rw [hfr.readable]
+            have ha2 : slotA.address + 2 + UInt64.ofNat j = slotA.address + UInt64.ofNat (2 + j) := by
+              apply UInt64.toNat_inj.mp
+              have h2a : (slotA.address + 2).toNat = slotA.address.toNat + 2 := by
+                simpa using addr_toNat (a := slotA.address) (i := 2) (by omega)
+              rw [addr_toNat (by rw [h2a]; omega), h2a, addr_toNat (by omega)]; omega
+            rw [ha2]; exact (hac0.shell.access (2 + j) (by omega)).1),
+          read?_ok (fun j hj => by
+            have hj2 : j < 2 := by simp [Width.bytes] at hj; omega
+            have ha2 : slotA.address + 2 + UInt64.ofNat j = slotA.address + UInt64.ofNat (2 + j) := by
+              apply UInt64.toNat_inj.mp
+              have h2a : (slotA.address + 2).toNat = slotA.address.toNat + 2 := by
+                simpa using addr_toNat (a := slotA.address) (i := 2) (by omega)
+              rw [addr_toNat (by rw [h2a]; omega), h2a, addr_toNat (by omega)]; omega
+            rw [ha2]; exact (hac0.shell.access (2 + j) (by omega)).1)]
+        congr 1; simp only [Memory.read, X86.Memory.readLittle, Width.bytes]
+        have h20 : slotA.address + 2 + UInt64.ofNat 0 = slotA.address + UInt64.ofNat 2 := by
+          simpa using UInt64.add_zero (slotA.address + 2)
+        have h21 : slotA.address + 2 + UInt64.ofNat 1 = slotA.address + UInt64.ofNat 3 := by
+          apply UInt64.toNat_inj.mp
+          have h2a : (slotA.address + 2).toNat = slotA.address.toNat + 2 := by
+            simpa using addr_toNat (a := slotA.address) (i := 2) (by omega)
+          rw [addr_toNat (by rw [h2a]; omega), h2a, addr_toNat (by omega)]
+        rw [h20, h21, hbyteEq 2 (by omega), hbyteEq 3 (by omega)]
+      rw [ht1, ht2] at htagEq
+      have htinj := congrArg UInt64.toNat (Option.some.inj htagEq)
+      have hlt0 : k0.tag < 2 ^ 64 := by
+        cases k0 with | boxed => decide | packed w => cases w <;> decide
+      have hltA : kA.tag < 2 ^ 64 := by
+        cases kA with | boxed => decide | packed w => cases w <;> decide
+      rw [u64_toNat_ofNat_lt hltA, u64_toNat_ofNat_lt hlt0] at htinj
+      exact SupportedKind.eq_of_tag hk0' hkA htinj.symm
+  have hclsA : slotA.cls = clsA := hclsA_kA.1
+  have hkA_eq := hclsA_kA.2
   subst hclsA
   have hfitA := hcellA.fit
   have h16A := hcellA.classBytes_ge_16
@@ -1208,15 +1324,18 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
       by rw [hfr.writable, hfr0.writable], ?_⟩
     intro x hout
     by_cases hcw : CountWord slotA.address x.toNat
-    · -- Both `mem0` and `mem'` carry the exact same 8-byte header word `ElemKind.boxed.header slotA.cls (refsA - 1)`!
+    · -- Both `mem0` and `mem'` carry the exact same 8-byte header word `kA.header slotA.cls (refsA - 1)`!
       unfold CountWord at hcw
-      have hwcA := hcellA.withCount (refs' := refsA - 1) (by omega) (by have := hcellA.bounded; omega)
-      rw [show refsA - 1 - 1 = refsA - 2 by omega] at hwcA
-      have hhdr0 : WordAt mem0 slotA.address (ElemKind.boxed.header slotA.cls (refsA - 1)) := by
-        cases hwcA with
+      have hhdr0 : WordAt mem0 slotA.address (kA.header slotA.cls (refsA - 1)) := by
+        have hbdA := hcellA.bounded
+        cases hcellA with
         | ctor hne' _ _ => rw [hbodyA_arr.1] at hne'; exact absurd rfl hne'
-        | arr _ _ _ _ hac0' _ => exact hac0'.shell.header_word
-      have hhdr' : WordAt mem' slotA.address (ElemKind.boxed.header slotA.cls (refsA - 1)) :=
+        | arr _ _ k0 hk0 cap0 xs0 hac0 _ =>
+          have hk0eq : k0 = kA := hkA_eq k0 cap0 xs0 hac0 hk0
+          subst hk0eq
+          have hsc := hac0.shell.withCount (refs' := refsA - 1) (by omega) (by omega)
+          simpa [mem0, show refsA - 1 - 1 = refsA - 2 by omega] using hsc.header_word
+      have hhdr' : WordAt mem' slotA.address (kA.header slotA.cls (refsA - 1)) :=
         haca'.shell.header_word
       have hoff : x.toNat - slotA.address.toNat < 8 := by omega
       have hxEq : x = slotA.address + UInt64.ofNat (x.toNat - slotA.address.toNat) := by
@@ -1361,7 +1480,7 @@ theorem UnifiedAllocatorReady.install_fresh_arr_dec
     by_cases hcl' : la = child
     · subst hcl'; exact ⟨refsA - 1, bodyA, by simp [heap0, Own.Rc.setCell_cell heap la _ hlaLt la]⟩
     · exact ⟨cr, cb, by simp [heap0, Own.Rc.setCell_cell heap la _ hlaLt child, hcl', hch]⟩
-  obtain ⟨slots', hready'⟩ := h0.install_fresh_arr hH0ok hne hstep halloc' hac hrel
+  obtain ⟨slots', hready'⟩ := h0.install_fresh_arr hH0ok hk hne hstep halloc' hac hrel
     (by rwa [hH0sz]) hmf0' hfl0 (by rw [hheapEq]; exact hbal')
   rw [hheapEq, hH0sz] at hready'
   exact ⟨slots', hready'⟩
@@ -1376,12 +1495,13 @@ theorem UnifiedAllocatorReady.replace_unique_arr
     (hHok : HeapOk heap)
     {l : Nat} {body : Body} (hc : heap.cell? l = some (.live 1 .dyn body))
     {vs' : List RVal} {ws' : List Word} {cap : Nat}
+    {k : ElemKind} (hk : SupportedKind k)
     (hne : 0 < vs'.length)
     (hreuse : reuseCell heap l (Own.Plain.arrBody vs') = some (.loc heap.size, heap₁))
     {slot : Slot} {idx : Nat} (hidx : slots[idx]? = some slot)
     (hsk : slot.kind = .live l) (ha : addresses l = some slot.address)
-    (hac' : ArrCell mem' slot.address 1 slot.cls cap .boxed ws')
-    (hrel' : ListRel (fun v w => valueWord addresses v = some w) vs' ws')
+    (hac' : ArrCell mem' slot.address 1 slot.cls cap k ws')
+    (hrel' : ListRel (arrElemRel addresses k) vs' ws')
     (hvb' : ∀ v ∈ vs', Own.Plain.Bounded heap.size v)
     (hnoSelf : ∀ v ∈ vs', v ≠ .loc l)
     (hfr : MemFrame mem mem' (CellBytes slot.address slot.cls))
@@ -1485,7 +1605,7 @@ theorem UnifiedAllocatorReady.replace_unique_arr
       · simp only [SlotKind.live.injEq] at hlk; subst hlk
         exact ⟨1, Own.Plain.arrBody vs', by rw [hcellAt heap.size]; simp,
           by simp [addrs', placeAddr],
-          .arr rfl hne cap ws' hac' (listRel_valueWord_placeAddr hrel' hvb')⟩
+          .arr rfl hne k hk cap ws' hac' (listRel_arrElemRel_placeAddr hrel' hvb')⟩
       · obtain ⟨r, bd, hcl0, hal0, hlc0⟩ := h.idle.slot_live s hso loc hlk
         have hlocNe : loc ≠ l := fun e => by
           subst e; obtain ⟨_, slot2, hsm2, hsk2, ha2, _⟩ := h.idle.live_slot hc
@@ -1586,12 +1706,13 @@ theorem UnifiedAllocatorReady.grow_unique_arr
     {slotA : Slot} (hsmA : slotA ∈ slots) (hskA : slotA.kind = .live l)
     (haA : addresses l = some slotA.address)
     {vs' : List RVal} {ws' : List Word} {b : Word} {cls' cap' : Nat}
+    {k : ElemKind} (hk : SupportedKind k)
     (hne : 0 < vs'.length)
     (hreuse : reuseCell heap l (Own.Plain.arrBody vs') = some (.loc heap.size, heap₁))
     (hstep : AllocStep bump lists cls' b bump' lists')
     (halloc' : ArrayAllocator mem' context base bump' limit (pushFree lists' slotA.cls slotA.address))
-    (hac' : ArrCell mem' b 1 cls' cap' .boxed ws')
-    (hrel' : ListRel (fun v w => valueWord addresses v = some w) vs' ws')
+    (hac' : ArrCell mem' b 1 cls' cap' k ws')
+    (hrel' : ListRel (arrElemRel addresses k) vs' ws')
     (hvb' : ∀ v ∈ vs', Own.Plain.Bounded heap.size v)
     (hfr : MemFrame mem mem' (fun y => AllocBytes context lists y ∨ CellBytes b cls' y ∨
       CellBytes slotA.address slotA.cls y ∨ AllocBytes context lists' y))
@@ -1698,7 +1819,7 @@ theorem UnifiedAllocatorReady.grow_unique_arr
       · unfold CellBytes at hcbB; rcases hdisjB with hd | hd <;> omega
       · unfold CellBytes at hcbA; rcases hdisjA with hd | hd <;> omega)
   have hcellB : UnifiedLiveCell addrs' mem' b 1 cls' (Own.Plain.arrBody vs') :=
-    .arr rfl hne cap' ws' hac' (listRel_valueWord_placeAddr hrel' hvb')
+    .arr rfl hne k hk cap' ws' hac' (listRel_arrElemRel_placeAddr hrel' hvb')
   rcases hstep with ⟨hhead, hother, rfl⟩ | ⟨hempty, rfl, rfl, rfl⟩
   · -- Free-list pop for `b`, then recycle `slotA`!
     obtain ⟨slotB, hsmB, rfl, rfl, hfkB⟩ := h.idle.free_placed cls' b (by rw [hhead]; exact List.mem_cons_self)

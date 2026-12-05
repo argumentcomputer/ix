@@ -31,23 +31,27 @@ theorem jump_result (admission : CodeAdmission F bodies P config pairs functions
       ∀ body : Own.Plain.Code, Own.Plain.eraseCode body = entry.body →
         PhysicalCode F P config pairs main clock (entry.after rest) body borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.jmp j args) borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _ (Fir.eval F clock sourceEnv sourceJoins (.jmp j args))
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   rw [Fir.eval_jmp]
-  obtain ⟨captured, Γ₁, Γ₂, hΔ, h1, h2, h3⟩ := Own.Plain.checkCode_jmp before.typed
+  obtain ⟨captured, Γ₁, Γ₂, hΔ, h1, h2, h3⟩ := Own.Plain.checkCode_jmp_with before.typed
   cases found : Fir.lookupJ j sourceJoins with
   | none => simp only [Sem.Result.ofOption, Sem.Result.bind]; trivial
   | some pair =>
     obtain ⟨entry, rest⟩ := pair
     simp only [Sem.Result.ofOption, Sem.Result.bind_ok]
     obtain ⟨vs, ws, eo, resto, ownArgs, sourceArgs, lengths, ownedLookup, params, charged, body⟩ :=
-      Own.Plain.jump_body_refs before.owned hΔ h1 h2 h3 found
+      Own.Plain.jump_body_refs_with before.owned hΔ h1 h2 h3 found
     obtain ⟨skeys, hsk, hsr⟩ := before.owned.slotRoots
-    have hsnil := (hsk.same ((Own.Plain.Ctx.takeVars_weaker h2).rset.trans
-      (Own.Plain.Ctx.takeArgs_weaker h1).rset)).closed_nil (Own.Plain.closed_rset h3)
+    have hsnil : skeys = [] := by
+      have hr1 : Γ₁.rset = Γ.rset := by
+        split at h1
+        · exact (Own.Plain.Ctx.takeArgs_weaker h1).rset
+        · exact (Own.Plain.Ctx.takeOwnedUniqueArgs_weaker h1).rset
+      exact (hsk.same ((Own.Plain.Ctx.takeVars_weaker h2).rset.trans hr1)).closed_nil (Own.Plain.closed_rset h3)
     subst hsnil
     have hsv := Own.Plain.EnvRoots.nil_inv hsr
     subst hsv
@@ -75,7 +79,7 @@ theorem jump_result (admission : CodeAdmission F bodies P config pairs functions
             external (lexd ++ entry.params) Γb Δb (Fir.bindAll entry.env entry.params ws)
             (Own.bindAll eo.env eo.params vs) owned' lexb (entry.after rest) (eo.after resto)
             eo.body (funcFirst bodies after.fn sourceFunction) function after final
-            borrows uniqs retUniq priv .leaf [] :=
+            borrows uniqs retUniq priv .leaf [] jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
           ⟨state, typed, afterLayout, by simpa only [sameFn] using afterFrame,
             by rw [erased]; exact scope, running, fused⟩
         have heap' : HeapState P pairs H addresses memory external (owned' ++ [])
@@ -97,7 +101,7 @@ theorem jump_result (admission : CodeAdmission F bodies P config pairs functions
           simp only [Bool.false_eq_true, ↓reduceIte]
           exact ResultAt.prefix trace hreach hpriv history (by omega)
             (next entry rest found isCharged eo.body erased H addresses external retUniq priv
-              .leaf [] (lexd ++ entry.params) Γb Δb _ _ owned' lexb _ sourceFunction function
+              .leaf [] jUniqs (lexd ++ entry.params) Γb Δb _ _ owned' lexb _ sourceFunction function
               after final memory context base bump limit regionBytes slots lists callers
               lookupAfter activation heap')
         | true =>
@@ -107,7 +111,7 @@ theorem jump_result (admission : CodeAdmission F bodies P config pairs functions
             hreach hpriv history
           intro k clockEq
           exact smaller k (by omega) (entry.after rest) eo.body H addresses external retUniq priv
-            .leaf [] (lexd ++ entry.params) Γb Δb _ _ owned' lexb _ sourceFunction function
+            .leaf [] jUniqs (lexd ++ entry.params) Γb Δb _ _ owned' lexb _ sourceFunction function
             after final memory context base bump limit regionBytes slots lists callers
             lookupAfter activation heap'
       · exact ResultAt.of_fails failure

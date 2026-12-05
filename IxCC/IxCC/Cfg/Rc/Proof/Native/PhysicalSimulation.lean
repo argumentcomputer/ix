@@ -64,6 +64,17 @@ theorem eval_physical {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     exact physical_reuse admission (eval_physical admission main clock smaller sourceJoins k)
   | .dropSlot s k =>
     exact physical_dropSlot admission (eval_physical admission main clock smaller sourceJoins k)
+  | .ensureUnique dst src k =>
+    intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv
+      roots lex ownedJoins sourceFunction function source target memory context base bump limit
+      regionBytes slots lists callers sourceLookup before heap
+    exfalso
+    obtain ⟨_, _, _, _, _, first, _, slotBase, _, _, _, cursor, _⟩ := before.layout
+    have head : source.rest = ensureUniqMarker P.base.size dst src ::
+        Cfg.Proof.spine (skeleton P.base.size first k F.ctors slotBase) := cursor
+    obtain ⟨_, _, hcons, _, _⟩ := before.frame.cursor.next head
+    simp [consume, reserved_ensureUniqMarker, isReuseOp_ensureUniqMarker,
+      isEnsureUniqOp_ensureUniqMarker, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hcons
   | .bind x rhs k =>
     exact bind_result admission smaller
       (eval_physical admission main clock smaller sourceJoins k)

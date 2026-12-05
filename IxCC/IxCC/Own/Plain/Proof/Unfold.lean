@@ -103,6 +103,13 @@ theorem eval_dropSlot (s : Nat) (c : Code) {slots : Src.NatMap Own.RVal} :
     simp only [Result.ofOption, Result.bind_ok]
     cases evalDropVal H sv <;> rfl
 
+theorem eval_ensureUnique (dst src : Fir.Var) (c : Code) {slots : Src.NatMap Own.RVal} :
+    eval P k ρ J H (.ensureUnique dst src c) slots =
+      (evalEnsureUnique ρ H src).bind fun pair =>
+        eval P k (ρ.insert dst pair.1) J pair.2 c slots := by
+  rw [eval]
+  cases evalEnsureUnique ρ H src <;> rfl
+
 theorem eval_jp (j : JoinId) (ps captured : List Var) (rec : Bool) (body c : Code)
     {slots : Src.NatMap Own.RVal} :
     eval P k ρ J H (.jp j ps captured rec body c) slots =

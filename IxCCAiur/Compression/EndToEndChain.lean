@@ -3417,6 +3417,8 @@ structure L3IxccCompiledChainBLS12381
   finalCfg_validated : validateFinalNarrowConfig finalCfgCert finalHeaders = .ok ()
   finalCfgPure_binds_policy :
     finalCfgPure.policyDigest = KzgWire.blake3HashWords (uint8ListToByteList manifest.policy.encode)
+  finalCfgPure_binds_anchors :
+    finalCfgPure.expectedAnchors = uint8ListToByteList manifest.outerPairingAnchors
   policy_matches_manifest :
     stmtPolicy.whenTwoLayer fun wp => wp.wrapKeyDigest = manifest.wrapKeyDigest
   public_statement_eq :
@@ -3425,6 +3427,31 @@ structure L3IxccCompiledChainBLS12381
   pairingStage : IxccPairingStageBLS12381
   /-- Stage 4 `IxCCAiur`-compiled `KzgPackedPure` witness over `BLS12-381 Fr`. -/
   stage4 : IxccKzgFinalStageBLS12381 bp M anchors finalCfgPure stmtLow stmtHigh
+  /-- Couples `pairingStage`'s decoded affine pair `(d0.point, d1.point)` directly to Stage 4's
+  accepted output `(res₄.a, res₄.b)`. -/
+  pairingCoupledToStage4 :
+    ∀ (polB₄ claimsB₄ proofB₄ : List UInt8),
+      let res₄ := KzgPackedPure.verifyAccumulatorV1 KzgWire.bls12381CurveParams finalCfgPure
+        stage4.key stmtLow stmtHigh (uint8ListToByteList polB₄) (uint8ListToByteList claimsB₄)
+        (uint8ListToByteList proofB₄)
+      res₄.ok = 1 →
+      (PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams pairingStage.pair.a).point =
+        res₄.a ∧
+      (PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams pairingStage.pair.b).point =
+        res₄.b
+  /-- Couples `pairingStage`'s concrete G2 anchors `(pairingStage.Q0, pairingStage.Q1)` and
+  optimal Ate final-exponentiation acceptance to `bls12381DeferredVal bp anchors`. -/
+  pairingAnchorsMatch :
+    ∀ (A B : KzgWire.G1Point),
+      BlsPairInSubgroup bp (M.toG A, M.toG B) →
+      (let ml := PairingPure.millerLoop2Binary PairingPure.bls12381PairingParams
+         A pairingStage.Q0 B pairingStage.Q1
+       ∀ {K : Type} [Field K] (φ : ZModFp12 KzgWire.bls12381Fp 1 →+* K),
+         φ (fp12ToZMod KzgWire.bls12381Fp 1 ml) ≠ 0 →
+         φ (fp12ToZMod KzgWire.bls12381Fp 1 pairingStage.resWit) ≠ 0 →
+         (φ (fp12ToZMod KzgWire.bls12381Fp 1 ml)) ^
+           ((KzgWire.bls12381Fp ^ 12 - 1) / KzgWire.bls12381Fr) = 1) →
+      bls12381DeferredVal bp anchors (M.toG A, M.toG B) = 1
   /-- Stage 4 verified `cur₂` + `prevAcc` yields a concrete Stage 3 BLS12-381 `stepV1` witness
   carrying the exact predecessor accumulator `prevAcc`. -/
   stage4ToStage3 :
@@ -3528,33 +3555,45 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
        manifest.glKeyAnchors = manifest.outerPairingAnchors ∧
        manifest.narrowKeyAnchors = manifest.outerPairingAnchors ∧
        manifest.finalAnchors = manifest.outerPairingAnchors ∧
-       -- Terminal optimal Ate pairing + Bowe prime-order `G1` subgroup membership
-       (let ps := chain.pairingStage
-        let d0 := PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams ps.pair.a
-        let d1 := PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams ps.pair.b
-        let ml := PairingPure.millerLoop2Binary PairingPure.bls12381PairingParams d0.point ps.Q0 d1.point ps.Q1
-        (extractWidthROM ps.romWidths ps.romLayout
-          (romTracesOf ps.callableId ps.cert.plan ps.fixedMaps ps.logBlowup ps.traces)).Valid ∧
-        (∃ P0_aff : (bls12381CurveAt bls12381FqModulus).Point, bls12381FrModulus • P0_aff = 0) ∧
-        (∃ P1_aff : (bls12381CurveAt bls12381FqModulus).Point, bls12381FrModulus • P1_aff = 0) ∧
-        ∀ {K : Type*} [Field K] (φ : ZModFp12 KzgWire.bls12381Fp 1 →+* K),
-          φ (fp12ToZMod KzgWire.bls12381Fp 1 ml) ≠ 0 →
-          φ (fp12ToZMod KzgWire.bls12381Fp 1 ps.resWit) ≠ 0 →
-          (φ (fp12ToZMod KzgWire.bls12381Fp 1 ml)) ^
-            ((KzgWire.bls12381Fp ^ 12 - 1) / KzgWire.bls12381Fr) = 1) ∧
-       -- Stage 4: key-bound `KzgPackedPure` + 22-word affine output + `BlsPairInSubgroup` + policy binding
+       -- Stage 4 + Terminal optimal Ate pairing (coupled on the exact decoded `(res₄.a, res₄.b)` pair & anchors)
        (∃ polB₄ claimsB₄ proofB₄ : List UInt8,
           let s₄ := chain.stage4
+          let ps := chain.pairingStage
           let res₄ := KzgPackedPure.verifyAccumulatorV1 KzgWire.bls12381CurveParams finalCfgPure s₄.key
             stmtLow stmtHigh (uint8ListToByteList polB₄) (uint8ListToByteList claimsB₄)
             (uint8ListToByteList proofB₄)
+          let d0 := PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams ps.pair.a
+          let d1 := PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams ps.pair.b
+          let ml := PairingPure.millerLoop2Binary PairingPure.bls12381PairingParams res₄.a ps.Q0 res₄.b ps.Q1
+          (extractWidthROM ps.romWidths ps.romLayout
+            (romTracesOf ps.callableId ps.cert.plan ps.fixedMaps ps.logBlowup ps.traces)).Valid ∧
+          d0.point = res₄.a ∧ d1.point = res₄.b ∧
+          s₄.key.anchors = uint8ListToByteList manifest.outerPairingAnchors ∧
+          (∃ P0_aff : (bls12381CurveAt bls12381FqModulus).Point,
+            (res₄.a = KzgWire.g1Inf → P0_aff = 0) ∧
+            (res₄.a.isInf = 0 →
+              ∃ hns, P0_aff = .some (res₄.a.x : ZMod bls12381FqModulus)
+                (res₄.a.y : ZMod bls12381FqModulus) hns) ∧
+            bls12381FrModulus • P0_aff = 0) ∧
+          (∃ P1_aff : (bls12381CurveAt bls12381FqModulus).Point,
+            (res₄.b = KzgWire.g1Inf → P1_aff = 0) ∧
+            (res₄.b.isInf = 0 →
+              ∃ hns, P1_aff = .some (res₄.b.x : ZMod bls12381FqModulus)
+                (res₄.b.y : ZMod bls12381FqModulus) hns) ∧
+            bls12381FrModulus • P1_aff = 0) ∧
+          (∀ {K : Type*} [Field K] (φ : ZModFp12 KzgWire.bls12381Fp 1 →+* K),
+            φ (fp12ToZMod KzgWire.bls12381Fp 1 ml) ≠ 0 →
+            φ (fp12ToZMod KzgWire.bls12381Fp 1 ps.resWit) ≠ 0 →
+            (φ (fp12ToZMod KzgWire.bls12381Fp 1 ml)) ^
+              ((KzgWire.bls12381Fp ^ 12 - 1) / KzgWire.bls12381Fr) = 1) ∧
           (extractWidthROM s₄.romWidths s₄.romLayout
             (romTracesOf s₄.callableId s₄.cert.plan s₄.fixedMaps s₄.logBlowup s₄.traces)).Valid ∧
           chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄)).policy =
             manifest.policy ∧
           KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₄.key.seed s₄.key.circuits s₄.key.fixed = 1 ∧
           KzgWire.fListLen res₄.affineWords = 22 ∧
-          BlsPairInSubgroup bp (M.toG res₄.a, M.toG res₄.b)) ∧
+          BlsPairInSubgroup bp (M.toG res₄.a, M.toG res₄.b) ∧
+          bls12381DeferredVal bp anchors (M.toG res₄.a, M.toG res₄.b) = 1) ∧
        -- Stage 3: key-bound `stepV1` + `BlsPairInSubgroup` + policy binding
        (∃ (s₃ : IxccKzgStepV1StageBLS12381 bp M finalCfgPure.policyDigest
             (KzgPackedPure.statementFromLimbs stmtLow stmtHigh).2)
@@ -3591,13 +3630,49 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
   have hCfgValid := validateFinalNarrowConfig_ok_spec chain.finalCfg_validated
   have hChain := manifestPinned_chain_integrity chain.manifest_pinned
   -- Step 1: Terminal BLS12-381 optimal Ate pairing + Bowe subgroup check
-  let ps := chain.pairingStage
-  obtain ⟨hromP, _, _, _, _, ⟨P0_aff, _, _, hP0Ord⟩, ⟨P1_aff, _, _, hP1Ord⟩, _, _, _, _, hAte⟩ :=
-    loweredStark_pairingCheck_sound_bls12381 ps.hf ps.cert ps.hAssert ps.hexp ps.hret ps.hfn
-      ps.hwOrig ps.bridge ps.signed ps.rooted ps.outside ps.arguments ps.decoded ps.hcov ps.hshape
-      ps.hSem ps.callableId ps.idOk ps.names ps.fixedMaps ps.romWidths ps.hndRom ps.logBlowup
-      ps.extDegree ps.romLayout ps.traces ps.hsat ps.hrowsBound ps.hbudget ps.hromCap ps.hromWidths
-      ps.hmemWidth ps.hshaped ps.hctxEmpty
+  obtain ⟨hromP, _, _, _, _, hP0, hP1, _, _, _, _, hAte⟩ :=
+    loweredStark_pairingCheck_sound_bls12381 chain.pairingStage.hf chain.pairingStage.cert
+      chain.pairingStage.hAssert chain.pairingStage.hexp chain.pairingStage.hret
+      chain.pairingStage.hfn chain.pairingStage.hwOrig chain.pairingStage.bridge
+      chain.pairingStage.signed chain.pairingStage.rooted chain.pairingStage.outside
+      chain.pairingStage.arguments chain.pairingStage.decoded chain.pairingStage.hcov
+      chain.pairingStage.hshape chain.pairingStage.hSem chain.pairingStage.callableId
+      chain.pairingStage.idOk chain.pairingStage.names chain.pairingStage.fixedMaps
+      chain.pairingStage.romWidths chain.pairingStage.hndRom chain.pairingStage.logBlowup
+      chain.pairingStage.extDegree chain.pairingStage.romLayout chain.pairingStage.traces
+      chain.pairingStage.hsat chain.pairingStage.hrowsBound chain.pairingStage.hbudget
+      chain.pairingStage.hromCap chain.pairingStage.hromWidths chain.pairingStage.hmemWidth
+      chain.pairingStage.hshaped chain.pairingStage.hctxEmpty
+  have hAte0 :
+      ∀ {K : Type} [Field K] (φ : ZModFp12 KzgWire.bls12381Fp 1 →+* K),
+        φ (fp12ToZMod KzgWire.bls12381Fp 1
+          (PairingPure.millerLoop2Binary PairingPure.bls12381PairingParams
+            (PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams chain.pairingStage.pair.a).point
+            chain.pairingStage.Q0
+            (PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams chain.pairingStage.pair.b).point
+            chain.pairingStage.Q1)) ≠ 0 →
+        φ (fp12ToZMod KzgWire.bls12381Fp 1 chain.pairingStage.resWit) ≠ 0 →
+        (φ (fp12ToZMod KzgWire.bls12381Fp 1
+          (PairingPure.millerLoop2Binary PairingPure.bls12381PairingParams
+            (PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams chain.pairingStage.pair.a).point
+            chain.pairingStage.Q0
+            (PairingPure.decodeAffineG1BLS12381 PairingPure.bls12381PairingParams chain.pairingStage.pair.b).point
+            chain.pairingStage.Q1))) ^
+          ((KzgWire.bls12381Fp ^ 12 - 1) / KzgWire.bls12381Fr) = 1 := by
+    obtain ⟨_, _, _, _, _, _, _, _, _, _, _, h⟩ :=
+      loweredStark_pairingCheck_sound_bls12381 chain.pairingStage.hf chain.pairingStage.cert
+        chain.pairingStage.hAssert chain.pairingStage.hexp chain.pairingStage.hret
+        chain.pairingStage.hfn chain.pairingStage.hwOrig chain.pairingStage.bridge
+        chain.pairingStage.signed chain.pairingStage.rooted chain.pairingStage.outside
+        chain.pairingStage.arguments chain.pairingStage.decoded chain.pairingStage.hcov
+        chain.pairingStage.hshape chain.pairingStage.hSem chain.pairingStage.callableId
+        chain.pairingStage.idOk chain.pairingStage.names chain.pairingStage.fixedMaps
+        chain.pairingStage.romWidths chain.pairingStage.hndRom chain.pairingStage.logBlowup
+        chain.pairingStage.extDegree chain.pairingStage.romLayout chain.pairingStage.traces
+        chain.pairingStage.hsat chain.pairingStage.hrowsBound chain.pairingStage.hbudget
+        chain.pairingStage.hromCap chain.pairingStage.hromWidths chain.pairingStage.hmemWidth
+        chain.pairingStage.hshaped chain.pairingStage.hctxEmpty
+    exact h
   -- Step 2: Stage 4 (`loweredStark_kzgPacked_sound_bls12381`)
   let s₄ := chain.stage4
   obtain ⟨_, hromValid₄, wrows₄, hbound₄, hchecked₄⟩ :=
@@ -3618,9 +3693,15 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
              M.toG (KzgPackedPure.verifyAccumulatorV1 KzgWire.bls12381CurveParams finalCfgPure s₄.key stmtLow stmtHigh
               (uint8ListToByteList polB) (uint8ListToByteList claimsB) (uint8ListToByteList proofB)).b) = 1)
       s₄.hSpec hromValid₄ s₄.signed s₄.rooted s₄.outside hbound₄ hchecked₄ s₄.arguments s₄.decoded
-  obtain ⟨polB₄, claimsB₄, proofB₄, _, hAcc₄, hTerm₄⟩ := hres₄ rfl
-  obtain ⟨_, _, _, _, hPolHash₄, hppOk₄, _, _, _, hpAV₄, hpBV₄, _, hvrOk₄, hfdOk₄, hpairEq₄, haffEq₄⟩ :=
+  obtain ⟨polB₄, claimsB₄, proofB₄, _, hAcc₄, _⟩ := hres₄ rfl
+  obtain ⟨hd0Eq, hd1Eq⟩ := chain.pairingCoupledToStage4 polB₄ claimsB₄ proofB₄ hAcc₄
+  rw [hd0Eq] at hP0
+  rw [hd1Eq] at hP1
+  rw [hd0Eq, hd1Eq] at hAte hAte0
+  obtain ⟨_, _, _, _, hPolHash₄, hppOk₄, hKeyAnc₄, hExpAnc₄, _, hpAV₄, hpBV₄, _, hvrOk₄, hfdOk₄, hpairEq₄, haffEq₄⟩ :=
     verifyAccumulatorV1_sound hAcc₄
+  have hKeyAncEq₄ : s₄.key.anchors = uint8ListToByteList manifest.outerPairingAnchors :=
+    hKeyAnc₄.symm.trans (hExpAnc₄.trans chain.finalCfgPure_binds_anchors)
   have hpolS₄ := readChainPolicy_sound hppOk₄
   have hpolEnc₄ : (chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄)).policy).encode = polB₄ := by
     rw [hpolS₄.2.2.2.2.2.2.2.2.2.2]; exact byteListToUInt8List_uint8ListToByteList polB₄
@@ -3656,9 +3737,17 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
     rw [hpa₄, hpb₄, hfdStep₄]
   have haffS₄ := encodeAffinePairWords_bls12381_sound
     (M.g1Valid_of_valid _ hfdaV₄) (M.g1Valid_of_valid _ hfdbV₄)
+  have hsubOut₄' :
+      BlsPairInSubgroup bp
+        (M.toG (KzgPackedPure.verifyAccumulatorV1 KzgWire.bls12381CurveParams finalCfgPure s₄.key stmtLow stmtHigh
+          (uint8ListToByteList polB₄) (uint8ListToByteList claimsB₄) (uint8ListToByteList proofB₄)).a,
+         M.toG (KzgPackedPure.verifyAccumulatorV1 KzgWire.bls12381CurveParams finalCfgPure s₄.key stmtLow stmtHigh
+          (uint8ListToByteList polB₄) (uint8ListToByteList claimsB₄) (uint8ListToByteList proofB₄)).b) := by
+    rw [hpa₄, hpb₄]; exact hsubOut₄
+  have hTermFromPairing := chain.pairingAnchorsMatch _ _ hsubOut₄' hAte0
   have hTerm₄' : bls12381DeferredVal bp anchors
       (bls12381FoldStep bp w₂ (M.toG prev₄.2.1, M.toG prev₄.2.2) (M.toG vr₄.a, M.toG vr₄.b)) = 1 := by
-    rw [← hstepEq₄]; exact hTerm₄
+    rw [← hstepEq₄]; exact hTermFromPairing
   have hprevSub₄ : BlsPairInSubgroup bp (M.toG prev₄.2.1, M.toG prev₄.2.2) :=
     ⟨M.inSubgroup_of_valid (M.valid_of_g1Valid _ hpAV₄), M.inSubgroup_of_valid (M.valid_of_g1Valid _ hpBV₄)⟩
   have hcurSub₄ : BlsPairInSubgroup bp (M.toG vr₄.a, M.toG vr₄.b) :=
@@ -3748,22 +3837,6 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
         rw [← hLenP]; exact tree_rom_error_bound nodeProbs hBoundP
       exact ⟨rk, rootStmt, t, nodeProbs,
         ⟨hRkPin, hBind, hErr, _root_.Aggr.aggrDerivation19_invariant hDeriv, hChildOk⟩⟩
-    have hStage4Res :
-        ∃ polB₄ claimsB₄ proofB₄ : List UInt8,
-          let s₄ := chain.stage4
-          let res₄ := KzgPackedPure.verifyAccumulatorV1 KzgWire.bls12381CurveParams finalCfgPure s₄.key
-            stmtLow stmtHigh (uint8ListToByteList polB₄) (uint8ListToByteList claimsB₄)
-            (uint8ListToByteList proofB₄)
-          (extractWidthROM s₄.romWidths s₄.romLayout
-            (romTracesOf s₄.callableId s₄.cert.plan s₄.fixedMaps s₄.logBlowup s₄.traces)).Valid ∧
-          chainPolicyToCert (KzgWire.readChainPolicy (uint8ListToByteList polB₄)).policy =
-            manifest.policy ∧
-          KzgWire.seedBindsPackedKey KzgWire.bls12381CurveParams s₄.key.seed s₄.key.circuits s₄.key.fixed = 1 ∧
-          KzgWire.fListLen res₄.affineWords = 22 ∧
-          BlsPairInSubgroup bp (M.toG res₄.a, M.toG res₄.b) :=
-      ⟨polB₄, claimsB₄, proofB₄, hromValid₄, hPolEq₄, hkb₄,
-        by rw [haffEq₄, hpa₄, hpb₄]; exact haffS₄.1,
-        by rw [hpa₄, hpb₄]; exact hsubOut₄⟩
     -- Step 5: Branch cleanly on `stmtPolicy` (isolated from `chain` to avoid dependent generalization)
     have hStage1BridgeAll := chain.stage2ToStage1
     have hTail :
@@ -3862,8 +3935,10 @@ theorem l3_ixcc_compiled_chain_sound_bls12381
     rcases hTail with hCol | ⟨hS2, hS1, hS0⟩
     · exact Or.inl (Or.inr (Or.inl hCol))
     · exact Or.inr ⟨hCfgValid, hChain.1, hChain.2.1, hChain.2.2.1,
-        ⟨hromP, ⟨P0_aff, hP0Ord⟩, ⟨P1_aff, hP1Ord⟩, hAte⟩,
-        hStage4Res,
+        ⟨polB₄, claimsB₄, proofB₄, hromP, hd0Eq, hd1Eq, hKeyAncEq₄, hP0, hP1, hAte,
+          hromValid₄, hPolEq₄, hkb₄,
+          by rw [haffEq₄, hpa₄, hpb₄]; exact haffS₄.1,
+          hsubOut₄', hTermFromPairing⟩,
         ⟨s₃, polB₃, hromValid₃, hPolEq₃, hkb₃⟩,
         hS2, hS1, hS0⟩
   · exact Or.inl (Or.inr (Or.inr ⟨w₂, _, _, hprevSub₄, hcurSub₄, hBadW2⟩))
@@ -4665,7 +4740,7 @@ theorem l3_ixcc_compiled_chain_linked_evalAbi_sound_bls12381.{u} (W : Type u) [I
   rcases l3_ixcc_compiled_chain_sound_bls12381.{0} chain with hEsc | hMain
   · exact Or.inl hEsc
   · right
-    obtain ⟨_, _, _, _, _, _, _, _, _, rootKeyBytes, rootStmt, t, nodeProbs, hCert⟩ := hMain
+    obtain ⟨_, _, _, _, _, _, _, _, rootKeyBytes, rootStmt, t, nodeProbs, hCert⟩ := hMain
     have hEq := hBindLinked rootStmt hCert.claims_bind_stmt
     subst hEq
     obtain ⟨hMod, hDep, hEnt, hChild⟩ :=

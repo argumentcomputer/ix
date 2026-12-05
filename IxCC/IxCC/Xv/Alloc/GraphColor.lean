@@ -531,6 +531,9 @@ private structure MCfg where
   env : Xl.Env
   chaos : Chaos
   order : List X86.GPR
+  /-- Bitmask of callee-saved colors already used in hot blocks (so cold blocks
+  avoid pulling fresh callee-saved registers into the function prologue). -/
+  usedHotCS : UInt16 := 0
 
 private structure MSt where
   homes : Std.HashMap VReg Loc := {}
@@ -912,12 +915,16 @@ private def allocAt (b : Label) (i : Nat) (ops : List (Operand VReg)) (clob : Li
       locs := locs.set! j (some loc)
 
     -- 4. Values that must leave their register (guided by IRC's color/spill decision).
+    let coldCall := cfg.f.blocks[b]!.cold && !clob.isEmpty && !cfg.chaos.enabled
     for (u, r) in relocate do
       let p ← get
       if p.after.contains (some u) then continue
       let targetU ← targetRegOf u
       let ok (q : X86.GPR) : Bool :=
-        p.needMid[ix q]!.isNone && p.after[ix q]!.isNone && !p.blocked[ix q]! && !p.fixedReg[ix q]!
+        p.needMid[ix q]!.isNone && p.after[ix q]!.isNone && !p.blocked[ix q]! && !p.fixedReg[ix q]! &&
+          (!coldCall || match gprToColorIn cfg.env.allowRbp q with
+            | some c => !isCalleeSavedColorK cfg.g.numColors c || (cfg.usedHotCS &&& colorBit c) != 0
+            | none => false)
       -- If IRC spilled `u`, only spill immediately when `!mustReg` or `u` is already homed or no free reg survives.
       let wantSpill := targetU.isNone && !cfg.chaos.enabled &&
         (!(← mustRegOf u) || st.home.contains u || p.homeAfter.contains u || !clob.isEmpty)
@@ -1064,13 +1071,25 @@ private def locsIn (s : RState) (v : VReg) : M (List Loc) := do
   let h ← if s.home.contains v then pure [← homeOf v] else pure []
   return r ++ h
 
+/-- Whether `b` is reached from function entry (block 0) along a short
+single-predecessor, call-free prefix (e.g. a small-int guard before a loop header). -/
+private def isEntryPrefix (f : Func VReg) (preds : Array (List Label)) (b : Label) : Bool := Id.run do
+  let mut cur := b
+  for _ in [:4] do
+    if cur == 0 then return true
+    if f.blocks[cur]!.body.any (fun | .call .. => true | _ => false) then return false
+    match preds[cur]! with
+    | [p] => cur := p
+    | _ => return false
+  return cur == 0
+
 /-- Decide the entry state of block `s` reached from `fromBlock`.
 - Multi-predecessor blocks (join blocks / loop headers) use IRC's global colors
   directly so hot back-edges have zero redundant copies — except that on an
-  entry-block conditional header (`fromBlock == 0`, no calls in `s`), a
-  parameter arriving in a caller-saved ABI register stays in that register when
-  no other incoming edge's argument coalesces into its callee-saved IRC color
-  (avoiding entry moves on 100% of recursive base-case calls, e.g. `tak`).
+  entry-prefix conditional header (no calls in `s`), a parameter arriving in a
+  caller-saved ABI register stays in that register when no other incoming edge's
+  argument coalesces into its callee-saved IRC color (or when it was spilled by
+  IRC), avoiding entry moves/spills on recursive base-case calls.
 - Single-predecessor blocks inherit `X` lazily so cold/base-case paths avoid
   eager register shuffles. -/
 private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : List VReg) : M RState := do
@@ -1080,26 +1099,32 @@ private def decideEntry (fromBlock : Label) (s : Label) (X : RState) (args : Lis
   let unique := cfg.g.preds[s]!.length == 1
   let mut E : RState := {}
   if !unique then
-    -- Check if `s` is an entry-block conditional header with no direct calls in `s`.
-    let entryHeader := fromBlock == 0 && !cfg.chaos.enabled && block.term.edges.length ≥ 2 &&
+    -- Check if `s` is an entry-prefix conditional header with no direct calls in `s`.
+    let entryHeader := isEntryPrefix cfg.f cfg.g.preds fromBlock && !cfg.chaos.enabled &&
+      block.term.edges.length ≥ 2 &&
       !block.body.any (fun | .call .. => true | _ => false)
     let mut keepAbiParam : Std.HashMap VReg X86.GPR := {}
     if entryHeader then
       for ((p, a), pIdx) in (block.params.zip args).zipIdx do
         if !live.contains p then continue
-        if let (some rIn, some qIrc) := (X.reg[a]?, ← targetRegOf p) then
+        if let some rIn := X.reg[a]? then
           let csRegs := calleeSavedRegsFor cfg.env.allowRbp
-          if !csRegs.contains rIn && csRegs.contains qIrc then
-            -- Check if any OTHER incoming edge into `s` arrives in `qIrc` for param `pIdx`.
-            let mut otherUsesQ := false
-            for pred in cfg.g.preds[s]! do
-              if pred == fromBlock then continue
-              for e' in cfg.f.blocks[pred]!.term.edges do
-                if e'.target != s then continue
-                if let some a' := e'.args[pIdx]? then
-                  if (← targetRegOf a') == some qIrc then otherUsesQ := true
-            if !otherUsesQ then
-              keepAbiParam := keepAbiParam.insert p rIn
+          if !csRegs.contains rIn then
+            match ← targetRegOf p with
+            | some qIrc =>
+                if csRegs.contains qIrc then
+                  -- Check if any OTHER incoming edge into `s` arrives in `qIrc` for param `pIdx`.
+                  let mut otherUsesQ := false
+                  for pred in cfg.g.preds[s]! do
+                    if pred == fromBlock then continue
+                    for e' in cfg.f.blocks[pred]!.term.edges do
+                      if e'.target != s then continue
+                      if let some a' := e'.args[pIdx]? then
+                        if (← targetRegOf a') == some qIrc then otherUsesQ := true
+                  if !otherUsesQ then
+                    keepAbiParam := keepAbiParam.insert p rIn
+            | none =>
+                keepAbiParam := keepAbiParam.insert p rIn
     -- Place non-ABI-kept live-ins in their IRC colors first, then ABI-kept params in `rIn` if free.
     let liveList := live.toList.toArray.qsort fun a b =>
       let wa := match cfg.g.vregToNode[a]? with | some u => cfg.g.weight[u]! | none => 0
@@ -1272,7 +1297,24 @@ def run (env : Xl.Env) (f : Func VReg) (chaos : Chaos := {}) : Except String Out
         let hb := mix64 (rng0 + UInt64.ofNat (gprIndex b))
         ha < hb || (ha == hb && i < j)).toList.map (·.1)
     else baseOrder
-  let cfg : MCfg := { f, g, col, env, chaos, order }
+  let mut usedHotCS : UInt16 := 0
+  for b in [:n] do
+    if !f.blocks[b]!.cold then
+      for v in g.liveIn[b]! do
+        if let some u := g.vregToNode[v]? then
+          if let some c := col.color[u]! then
+            if isCalleeSavedColorK g.numColors c then usedHotCS := usedHotCS ||| colorBit c
+      for (v, _) in g.uses[b]! do
+        if let some u := g.vregToNode[v]? then
+          if let some c := col.color[u]! then
+            if isCalleeSavedColorK g.numColors c then usedHotCS := usedHotCS ||| colorBit c
+      for i in [:f.blocks[b]!.body.size] do
+        for o in f.blocks[b]!.body[i]!.operands do
+          if o.kind == .define then
+            if let some u := g.vregToNode[o.v]? then
+              if let some c := col.color[u]! then
+                if isCalleeSavedColorK g.numColors c then usedHotCS := usedHotCS ||| colorBit c
+  let cfg : MCfg := { f, g, col, env, chaos, order, usedHotCS }
 
   -- Incoming stack parameters start with their `.inArg` homes; spill slots are materialized lazily via `slotRemap`.
   let mut homes : Std.HashMap VReg Loc := {}

@@ -415,6 +415,27 @@ private theorem subBorrow_bout_bzero (va vc : Word) :
   have h := subBorrow_bout va 0 vc
   simpa [UInt64.sub_zero, UInt64.not_lt_zero] using h
 
+private theorem exec_lea_add_disp {ρ : Env} {mem : X86.Memory} {ctx : Word} {x a : VReg} {va vb : Word}
+    {d : Int32} (ha : ρ[a]? = some va) (hd : X86.signExtend32 d.toUInt32 = vb) :
+    Inst.exec ρ mem ctx (.op leaRow [x] [.m { base := some (.r a), disp := d }]) =
+      some (ρ.insert x (va + vb), mem) := by
+  have hev : ({ base := some (.r a), disp := d } : Amode VReg).evalV ρ ctx = some (va + vb) := by
+    simp [Amode.evalV, ha, hd, UInt64.add_zero]
+  exact exec_lea hev
+
+private theorem addCarryImmDisp?_some {b : Lir.Arg} {d : Int32} (h : addCarryImmDisp? b = some d) :
+    ∃ kb, b = .imm kb ∧ X86.signExtend32 d.toUInt32 = kb := by
+  cases b with
+  | v _ => simp [addCarryImmDisp?] at h
+  | imm kb =>
+      simp only [addCarryImmDisp?] at h
+      split at h
+      · rename_i hse
+        injection h with hd
+        subst hd
+        exact ⟨kb, rfl, beq_iff_eq.mp hse⟩
+      · cases h
+
 private theorem exec_lea_add0 {ρ : Env} {mem : X86.Memory} {ctx : Word} {x a b : VReg} {va vb : Word}
     (ha : ρ[a]? = some va) (hb : ρ[b]? = some vb) :
     Inst.exec ρ mem ctx (.op leaRow [x] [.m { base := some (.r a), index := some (b, .one) }]) =
@@ -803,122 +824,222 @@ theorem selectLimb_ok {i : Nat} {r1 r2 : VReg} {op : Lir.LimbOp} {c : Ctx} {st s
       simp only at h
       rw [bind_ok] at h
       obtain ⟨⟨a', preA⟩, st₁, h₁, h⟩ := h
-      rw [bind_ok] at h
-      obtain ⟨⟨b', preB⟩, st₂, h₂, h⟩ := h
       obtain ⟨hn₁, hc₁, -, hua, hla, hva⟩ := argReg_spec h₁
-      obtain ⟨hn₂, hc₂, -, hub, hlb, hvb⟩ := argReg_spec h₂
-      have hst₁₂ : st.next ≤ st₂.next := Nat.le_trans hn₁ hn₂
       by_cases hk : k = 0
       · subst hk
         simp only [beq_self_eq_true, ↓reduceIte] at h
-        by_cases hne : a' != r1
-        · simp only [hne, ↓reduceIte] at h
-          sel_simp [Option.some.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          have hne' : a' ≠ r1 := by simpa [bne_iff_ne] using hne
-          refine ⟨(Ext.of_le hn₁ hc₁).trans ((Ext.of_le hn₂ hc₂).trans (Ext.fire c _ _)),
-            fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
-          simp only [Lir.Stmt.exec, Lir.LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
-            Option.some.injEq, Prod.mk.injEq] at hx
-          obtain ⟨_, ⟨va, ha, vb, hb, vc, hc, rfl⟩, rfl, rfl⟩ := hx
-          simp only [Lir.Arg.eval, Option.some.injEq] at hc; subst hc
-          have hau : ∀ u ∈ a.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
-          have hbu : ∀ u ∈ b.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
-          have hreads : ∀ u, u = a' ∨ u = b' →
-              u ∈ readsOf (preA ++ preB ++ [
-                .op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one) }],
+        cases hdisp : addCarryImmDisp? b with
+        | some d =>
+          rw [hdisp] at h
+          simp only at h
+          obtain ⟨kb, rfl, hse⟩ := addCarryImmDisp?_some hdisp
+          by_cases hne : a' != r1
+          · simp only [hne, ↓reduceIte] at h
+            sel_simp [Option.some.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            have hne' : a' ≠ r1 := by simpa [bne_iff_ne] using hne
+            refine ⟨(Ext.of_le hn₁ hc₁).trans (Ext.fire c _ _),
+              fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
+            simp only [Lir.Stmt.exec, Lir.LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              Option.some.injEq, Prod.mk.injEq] at hx
+            obtain ⟨_, ⟨va, ha, vb, hb, vc, hc, rfl⟩, rfl, rfl⟩ := hx
+            simp only [Lir.Arg.eval, Option.some.injEq] at hb hc; subst hb; subst hc
+            have hau : ∀ u ∈ a.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
+            have hreads : a' ∈ readsOf (preA ++ [
+                .op leaRow [r1] [.m { base := some (.r a'), disp := d }],
                 .fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []]) := by
-            intro u hu'
-            rw [readsOf_append]
-            exact List.mem_append_right _ (by rcases hu' with rfl | rfl <;> simp [Inst.uses, xargsRegs, XArg.regs, Amode.regs])
-          have haσ : a.eval σ = some va := hag.arg (fun u hu' => hreads u (.inl (hua u hu'))) hau ha
-          obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hva σ mem ctx va haσ
-          have hbσ : b.eval σ₁ = some vb :=
-            ((hag.mono fun u hu' => hreads u (.inr (hub u hu'))).above hab₁ hN).arg (fun _ hu' => hu') hbu hb
-          obtain ⟨σ₂, he₂, hb₂, hab₂⟩ := hvb σ₁ mem ctx vb hbσ
-          have hab₁₂ : ∀ u, u < st.next → σ₂[u]? = σ[u]? := above_trans hab₁ hab₂ hn₁
-          have ha₂ : σ₂[a']? = some va := by
-            rw [hab₂ a' (hla fun u hu' => Nat.lt_of_lt_of_le (hau u hu') hN)]; exact ha₁
-          let σ₃ := σ₂.insert r1 (va + vb)
-          let σ₄ := σ₃.insert r2 (if va + vb < va then 1 else 0)
-          have hs3 : Inst.exec σ₂ mem ctx (.op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one) }]) =
-              some (σ₃, mem) := exec_lea_add0 ha₂ hb₂
-          have hs4 : Inst.exec σ₃ mem ctx (.fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []) =
-              some (σ₄, mem) := exec_cmp_setb Std.HashMap.getElem?_insert_self (by show σ₃[a']? = some va; rw [insert_ne hne'.symm]; exact ha₂)
-          refine ⟨σ₄, ?_, limb_result fun u hlt => ?_⟩
-          · rw [execSeq_append (by rw [execSeq_append he₁, he₂])]
-            simp only [execSeq, hs3, hs4, Option.bind_eq_bind, Option.bind_some]
-          · simp only [beq_self_eq_true, ↓reduceIte, Nat.add_zero, show UInt64.ofNat 0 = (0 : Word) from rfl, UInt64.add_zero]
-            rw [← addCarry_cout_zero va vb]
-            by_cases h2 : r2 = u
-            · subst h2; simp [σ₄]
-            · rw [insert_ne h2, insert_ne h2]
-              by_cases h1 : r1 = u
-              · subst h1; simp [σ₃]
-              · rw [insert_ne h1, insert_ne h1, hab₁₂ u hlt]
-        · simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
-          sel_simp [Option.some.injEq] at h
-          obtain ⟨rfl, rfl⟩ := h
-          refine ⟨(Ext.of_le hn₁ hc₁).trans ((Ext.of_le hn₂ hc₂).trans (Ext.of_le (by simp; vomega) (by simp))),
-            fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
-          simp only [Lir.Stmt.exec, Lir.LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
-            Option.some.injEq, Prod.mk.injEq] at hx
-          obtain ⟨_, ⟨va, ha, vb, hb, vc, hc, rfl⟩, rfl, rfl⟩ := hx
-          simp only [Lir.Arg.eval, Option.some.injEq] at hc; subst hc
-          have hau : ∀ u ∈ a.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
-          have hbu : ∀ u ∈ b.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
-          have hreads : ∀ u, u = a' ∨ u = b' →
-              u ∈ readsOf (preA ++ preB ++ [
-                .op leaRow [st₂.next] [.m { base := some (.r a'), index := some (b', .one) }],
-                .fused (row .cmp .w64 .MR) [.r st₂.next, .r a'] (X86.Op.setccM .unsignedLt) [st₂.next + 1] [],
-                .move r1 st₂.next,
-                .move r2 (st₂.next + 1)]) := by
-            intro u hu'
-            rw [readsOf_append]
-            exact List.mem_append_right _ (by rcases hu' with rfl | rfl <;> simp [Inst.uses, xargsRegs, XArg.regs, Amode.regs])
-          have haσ : a.eval σ = some va := hag.arg (fun u hu' => hreads u (.inl (hua u hu'))) hau ha
-          obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hva σ mem ctx va haσ
-          have hbσ : b.eval σ₁ = some vb :=
-            ((hag.mono fun u hu' => hreads u (.inr (hub u hu'))).above hab₁ hN).arg (fun _ hu' => hu') hbu hb
-          obtain ⟨σ₂, he₂, hb₂, hab₂⟩ := hvb σ₁ mem ctx vb hbσ
-          have hab₁₂ : ∀ u, u < st.next → σ₂[u]? = σ[u]? := above_trans hab₁ hab₂ hn₁
-          have haLt : a' < st₂.next := Nat.lt_of_lt_of_le (hla fun u hu' => Nat.lt_of_lt_of_le (hau u hu') hN) hn₂
-          have hr1Lt : r1 < st₂.next := Nat.lt_of_lt_of_le (hd r1 (by simp [Lir.Stmt.defs])) (Nat.le_trans hN hst₁₂)
-          have ha₂ : σ₂[a']? = some va := by
-            rw [hab₂ a' (hla fun u hu' => Nat.lt_of_lt_of_le (hau u hu') hN)]; exact ha₁
-          let s1 := st₂.next
-          let c1 := st₂.next + 1
-          let σ₃ := σ₂.insert s1 (va + vb)
-          let σ₄ := σ₃.insert c1 (if va + vb < va then 1 else 0)
-          let σ₅ := σ₄.insert r1 (va + vb)
-          let σ₆ := σ₅.insert r2 (if va + vb < va then 1 else 0)
-          have hs3 : Inst.exec σ₂ mem ctx (.op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }]) =
-              some (σ₃, mem) := exec_lea_add0 ha₂ hb₂
-          have hs4 : Inst.exec σ₃ mem ctx (.fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] []) =
-              some (σ₄, mem) := exec_cmp_setb Std.HashMap.getElem?_insert_self (by show σ₃[a']? = some va; rw [insert_ne (by vomega)]; exact ha₂)
-          have hs5 : Inst.exec σ₄ mem ctx (.move r1 s1) = some (σ₅, mem) :=
-            exec_move (by show σ₄[s1]? = some (va + vb); rw [insert_ne (by vomega)]; exact Std.HashMap.getElem?_insert_self)
-          have hs6 : Inst.exec σ₅ mem ctx (.move r2 c1) = some (σ₆, mem) :=
-            exec_move (by show σ₅[c1]? = some (if va + vb < va then 1 else 0); rw [insert_ne (by vomega)]; exact Std.HashMap.getElem?_insert_self)
-          refine ⟨σ₆, ?_, limb_result fun u hlt => ?_⟩
-          · rw [execSeq_append (by rw [execSeq_append he₁, he₂])]
-            change execSeq σ₂ mem ctx [.op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
-              .fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] [],
-              .move r1 s1, .move r2 c1] = some (σ₆, mem)
-            simp only [execSeq, hs3, hs4, hs5, hs6, Option.bind_eq_bind, Option.bind_some]
-          · simp only [beq_self_eq_true, ↓reduceIte, Nat.add_zero, show UInt64.ofNat 0 = (0 : Word) from rfl, UInt64.add_zero]
-            rw [← addCarry_cout_zero va vb]
-            by_cases h2 : r2 = u
-            · subst h2; simp [σ₆]
-            · rw [insert_ne h2, insert_ne h2]
-              by_cases h1 : r1 = u
-              · subst h1; simp [σ₅]
-              · have huLt : u < st₂.next := Nat.lt_of_lt_of_le hlt hst₁₂
-                rw [insert_ne h1, insert_ne h1]
-                show σ₄[u]? = σ[u]?
-                rw [insert_ne (by vomega), insert_ne (by vomega), hab₁₂ u hlt]
+              rw [readsOf_append]
+              exact List.mem_append_right _ (by simp [Inst.uses, xargsRegs, XArg.regs, Amode.regs])
+            have haσ : a.eval σ = some va := hag.arg (fun u hu' => (hua u hu') ▸ hreads) hau ha
+            obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hva σ mem ctx va haσ
+            let σ₂ := σ₁.insert r1 (va + kb)
+            let σ₃ := σ₂.insert r2 (if va + kb < va then 1 else 0)
+            have hs2 : Inst.exec σ₁ mem ctx (.op leaRow [r1] [.m { base := some (.r a'), disp := d }]) =
+                some (σ₂, mem) := exec_lea_add_disp ha₁ hse
+            have hs3 : Inst.exec σ₂ mem ctx (.fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []) =
+                some (σ₃, mem) := exec_cmp_setb Std.HashMap.getElem?_insert_self (by show σ₂[a']? = some va; rw [insert_ne hne'.symm]; exact ha₁)
+            refine ⟨σ₃, ?_, limb_result fun u hlt => ?_⟩
+            · rw [execSeq_append he₁]
+              simp only [execSeq, hs2, hs3, Option.bind_eq_bind, Option.bind_some]
+            · simp only [beq_self_eq_true, ↓reduceIte, Nat.add_zero, show UInt64.ofNat 0 = (0 : Word) from rfl, UInt64.add_zero]
+              rw [← addCarry_cout_zero va kb]
+              by_cases h2 : r2 = u
+              · subst h2; simp [σ₃]
+              · rw [insert_ne h2, insert_ne h2]
+                by_cases h1 : r1 = u
+                · subst h1; simp [σ₂]
+                · rw [insert_ne h1, insert_ne h1, hab₁ u hlt]
+          · simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+            sel_simp [Option.some.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            refine ⟨(Ext.of_le hn₁ hc₁).trans (Ext.of_le (by simp; vomega) (by simp)),
+              fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
+            simp only [Lir.Stmt.exec, Lir.LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              Option.some.injEq, Prod.mk.injEq] at hx
+            obtain ⟨_, ⟨va, ha, vb, hb, vc, hc, rfl⟩, rfl, rfl⟩ := hx
+            simp only [Lir.Arg.eval, Option.some.injEq] at hb hc; subst hb; subst hc
+            have hau : ∀ u ∈ a.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
+            have hreads : a' ∈ readsOf (preA ++ [
+                .op leaRow [st₁.next] [.m { base := some (.r a'), disp := d }],
+                .fused (row .cmp .w64 .MR) [.r st₁.next, .r a'] (X86.Op.setccM .unsignedLt) [st₁.next + 1] [],
+                .move r1 st₁.next,
+                .move r2 (st₁.next + 1)]) := by
+              rw [readsOf_append]
+              exact List.mem_append_right _ (by simp [Inst.uses, xargsRegs, XArg.regs, Amode.regs])
+            have haσ : a.eval σ = some va := hag.arg (fun u hu' => (hua u hu') ▸ hreads) hau ha
+            obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hva σ mem ctx va haσ
+            have haLt : a' < st₁.next := hla fun u hu' => Nat.lt_of_lt_of_le (hau u hu') hN
+            have hr1Lt : r1 < st₁.next := Nat.lt_of_lt_of_le (hd r1 (by simp [Lir.Stmt.defs])) (Nat.le_trans hN hn₁)
+            let s1 := st₁.next
+            let c1 := st₁.next + 1
+            let σ₂ := σ₁.insert s1 (va + kb)
+            let σ₃ := σ₂.insert c1 (if va + kb < va then 1 else 0)
+            let σ₄ := σ₃.insert r1 (va + kb)
+            let σ₅ := σ₄.insert r2 (if va + kb < va then 1 else 0)
+            have hs2 : Inst.exec σ₁ mem ctx (.op leaRow [s1] [.m { base := some (.r a'), disp := d }]) =
+                some (σ₂, mem) := exec_lea_add_disp ha₁ hse
+            have hs3 : Inst.exec σ₂ mem ctx (.fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] []) =
+                some (σ₃, mem) := exec_cmp_setb Std.HashMap.getElem?_insert_self (by show σ₂[a']? = some va; rw [insert_ne (by vomega)]; exact ha₁)
+            have hs4 : Inst.exec σ₃ mem ctx (.move r1 s1) = some (σ₄, mem) :=
+              exec_move (by show σ₃[s1]? = some (va + kb); rw [insert_ne (by vomega)]; exact Std.HashMap.getElem?_insert_self)
+            have hs5 : Inst.exec σ₄ mem ctx (.move r2 c1) = some (σ₅, mem) :=
+              exec_move (by show σ₄[c1]? = some (if va + kb < va then 1 else 0); rw [insert_ne (by vomega)]; exact Std.HashMap.getElem?_insert_self)
+            refine ⟨σ₅, ?_, limb_result fun u hlt => ?_⟩
+            · rw [execSeq_append he₁]
+              change execSeq σ₁ mem ctx [.op leaRow [s1] [.m { base := some (.r a'), disp := d }],
+                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] [],
+                .move r1 s1, .move r2 c1] = some (σ₅, mem)
+              simp only [execSeq, hs2, hs3, hs4, hs5, Option.bind_eq_bind, Option.bind_some]
+            · simp only [beq_self_eq_true, ↓reduceIte, Nat.add_zero, show UInt64.ofNat 0 = (0 : Word) from rfl, UInt64.add_zero]
+              rw [← addCarry_cout_zero va kb]
+              by_cases h2 : r2 = u
+              · subst h2; simp [σ₅]
+              · rw [insert_ne h2, insert_ne h2]
+                by_cases h1 : r1 = u
+                · subst h1; simp [σ₄]
+                · have huLt : u < st₁.next := Nat.lt_of_lt_of_le hlt hn₁
+                  rw [insert_ne h1, insert_ne h1]
+                  show σ₃[u]? = σ[u]?
+                  rw [insert_ne (by vomega), insert_ne (by vomega), hab₁ u hlt]
+        | none =>
+          rw [hdisp] at h
+          simp only at h
+          rw [bind_ok] at h
+          obtain ⟨⟨b', preB⟩, st₂, h₂, h⟩ := h
+          obtain ⟨hn₂, hc₂, -, hub, hlb, hvb⟩ := argReg_spec h₂
+          have hst₁₂ : st.next ≤ st₂.next := Nat.le_trans hn₁ hn₂
+          by_cases hne : a' != r1
+          · simp only [hne, ↓reduceIte] at h
+            sel_simp [Option.some.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            have hne' : a' ≠ r1 := by simpa [bne_iff_ne] using hne
+            refine ⟨(Ext.of_le hn₁ hc₁).trans ((Ext.of_le hn₂ hc₂).trans (Ext.fire c _ _)),
+              fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
+            simp only [Lir.Stmt.exec, Lir.LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              Option.some.injEq, Prod.mk.injEq] at hx
+            obtain ⟨_, ⟨va, ha, vb, hb, vc, hc, rfl⟩, rfl, rfl⟩ := hx
+            simp only [Lir.Arg.eval, Option.some.injEq] at hc; subst hc
+            have hau : ∀ u ∈ a.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
+            have hbu : ∀ u ∈ b.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
+            have hreads : ∀ u, u = a' ∨ u = b' →
+                u ∈ readsOf (preA ++ preB ++ [
+                  .op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one) }],
+                  .fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []]) := by
+              intro u hu'
+              rw [readsOf_append]
+              exact List.mem_append_right _ (by rcases hu' with rfl | rfl <;> simp [Inst.uses, xargsRegs, XArg.regs, Amode.regs])
+            have haσ : a.eval σ = some va := hag.arg (fun u hu' => hreads u (.inl (hua u hu'))) hau ha
+            obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hva σ mem ctx va haσ
+            have hbσ : b.eval σ₁ = some vb :=
+              ((hag.mono fun u hu' => hreads u (.inr (hub u hu'))).above hab₁ hN).arg (fun _ hu' => hu') hbu hb
+            obtain ⟨σ₂, he₂, hb₂, hab₂⟩ := hvb σ₁ mem ctx vb hbσ
+            have hab₁₂ : ∀ u, u < st.next → σ₂[u]? = σ[u]? := above_trans hab₁ hab₂ hn₁
+            have ha₂ : σ₂[a']? = some va := by
+              rw [hab₂ a' (hla fun u hu' => Nat.lt_of_lt_of_le (hau u hu') hN)]; exact ha₁
+            let σ₃ := σ₂.insert r1 (va + vb)
+            let σ₄ := σ₃.insert r2 (if va + vb < va then 1 else 0)
+            have hs3 : Inst.exec σ₂ mem ctx (.op leaRow [r1] [.m { base := some (.r a'), index := some (b', .one) }]) =
+                some (σ₃, mem) := exec_lea_add0 ha₂ hb₂
+            have hs4 : Inst.exec σ₃ mem ctx (.fused (row .cmp .w64 .MR) [.r r1, .r a'] (X86.Op.setccM .unsignedLt) [r2] []) =
+                some (σ₄, mem) := exec_cmp_setb Std.HashMap.getElem?_insert_self (by show σ₃[a']? = some va; rw [insert_ne hne'.symm]; exact ha₂)
+            refine ⟨σ₄, ?_, limb_result fun u hlt => ?_⟩
+            · rw [execSeq_append (by rw [execSeq_append he₁, he₂])]
+              simp only [execSeq, hs3, hs4, Option.bind_eq_bind, Option.bind_some]
+            · simp only [beq_self_eq_true, ↓reduceIte, Nat.add_zero, show UInt64.ofNat 0 = (0 : Word) from rfl, UInt64.add_zero]
+              rw [← addCarry_cout_zero va vb]
+              by_cases h2 : r2 = u
+              · subst h2; simp [σ₄]
+              · rw [insert_ne h2, insert_ne h2]
+                by_cases h1 : r1 = u
+                · subst h1; simp [σ₃]
+                · rw [insert_ne h1, insert_ne h1, hab₁₂ u hlt]
+          · simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
+            sel_simp [Option.some.injEq] at h
+            obtain ⟨rfl, rfl⟩ := h
+            refine ⟨(Ext.of_le hn₁ hc₁).trans ((Ext.of_le hn₂ hc₂).trans (Ext.of_le (by simp; vomega) (by simp))),
+              fun N ρ σ ρ' mem mem' ctx hcl hN hu hd hx hp hag => ?_⟩
+            simp only [Lir.Stmt.exec, Lir.LimbOp.eval, Option.bind_eq_bind, Option.bind_eq_some_iff,
+              Option.some.injEq, Prod.mk.injEq] at hx
+            obtain ⟨_, ⟨va, ha, vb, hb, vc, hc, rfl⟩, rfl, rfl⟩ := hx
+            simp only [Lir.Arg.eval, Option.some.injEq] at hc; subst hc
+            have hau : ∀ u ∈ a.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
+            have hbu : ∀ u ∈ b.uses, u < N := fun u hu' => hu u (by simp [Lir.Stmt.uses, Lir.LimbOp.uses, hu'])
+            have hreads : ∀ u, u = a' ∨ u = b' →
+                u ∈ readsOf (preA ++ preB ++ [
+                  .op leaRow [st₂.next] [.m { base := some (.r a'), index := some (b', .one) }],
+                  .fused (row .cmp .w64 .MR) [.r st₂.next, .r a'] (X86.Op.setccM .unsignedLt) [st₂.next + 1] [],
+                  .move r1 st₂.next,
+                  .move r2 (st₂.next + 1)]) := by
+              intro u hu'
+              rw [readsOf_append]
+              exact List.mem_append_right _ (by rcases hu' with rfl | rfl <;> simp [Inst.uses, xargsRegs, XArg.regs, Amode.regs])
+            have haσ : a.eval σ = some va := hag.arg (fun u hu' => hreads u (.inl (hua u hu'))) hau ha
+            obtain ⟨σ₁, he₁, ha₁, hab₁⟩ := hva σ mem ctx va haσ
+            have hbσ : b.eval σ₁ = some vb :=
+              ((hag.mono fun u hu' => hreads u (.inr (hub u hu'))).above hab₁ hN).arg (fun _ hu' => hu') hbu hb
+            obtain ⟨σ₂, he₂, hb₂, hab₂⟩ := hvb σ₁ mem ctx vb hbσ
+            have hab₁₂ : ∀ u, u < st.next → σ₂[u]? = σ[u]? := above_trans hab₁ hab₂ hn₁
+            have haLt : a' < st₂.next := Nat.lt_of_lt_of_le (hla fun u hu' => Nat.lt_of_lt_of_le (hau u hu') hN) hn₂
+            have hr1Lt : r1 < st₂.next := Nat.lt_of_lt_of_le (hd r1 (by simp [Lir.Stmt.defs])) (Nat.le_trans hN hst₁₂)
+            have ha₂ : σ₂[a']? = some va := by
+              rw [hab₂ a' (hla fun u hu' => Nat.lt_of_lt_of_le (hau u hu') hN)]; exact ha₁
+            let s1 := st₂.next
+            let c1 := st₂.next + 1
+            let σ₃ := σ₂.insert s1 (va + vb)
+            let σ₄ := σ₃.insert c1 (if va + vb < va then 1 else 0)
+            let σ₅ := σ₄.insert r1 (va + vb)
+            let σ₆ := σ₅.insert r2 (if va + vb < va then 1 else 0)
+            have hs3 : Inst.exec σ₂ mem ctx (.op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }]) =
+                some (σ₃, mem) := exec_lea_add0 ha₂ hb₂
+            have hs4 : Inst.exec σ₃ mem ctx (.fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] []) =
+                some (σ₄, mem) := exec_cmp_setb Std.HashMap.getElem?_insert_self (by show σ₃[a']? = some va; rw [insert_ne (by vomega)]; exact ha₂)
+            have hs5 : Inst.exec σ₄ mem ctx (.move r1 s1) = some (σ₅, mem) :=
+              exec_move (by show σ₄[s1]? = some (va + vb); rw [insert_ne (by vomega)]; exact Std.HashMap.getElem?_insert_self)
+            have hs6 : Inst.exec σ₅ mem ctx (.move r2 c1) = some (σ₆, mem) :=
+              exec_move (by show σ₅[c1]? = some (if va + vb < va then 1 else 0); rw [insert_ne (by vomega)]; exact Std.HashMap.getElem?_insert_self)
+            refine ⟨σ₆, ?_, limb_result fun u hlt => ?_⟩
+            · rw [execSeq_append (by rw [execSeq_append he₁, he₂])]
+              change execSeq σ₂ mem ctx [.op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
+                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (X86.Op.setccM .unsignedLt) [c1] [],
+                .move r1 s1, .move r2 c1] = some (σ₆, mem)
+              simp only [execSeq, hs3, hs4, hs5, hs6, Option.bind_eq_bind, Option.bind_some]
+            · simp only [beq_self_eq_true, ↓reduceIte, Nat.add_zero, show UInt64.ofNat 0 = (0 : Word) from rfl, UInt64.add_zero]
+              rw [← addCarry_cout_zero va vb]
+              by_cases h2 : r2 = u
+              · subst h2; simp [σ₆]
+              · rw [insert_ne h2, insert_ne h2]
+                by_cases h1 : r1 = u
+                · subst h1; simp [σ₅]
+                · have huLt : u < st₂.next := Nat.lt_of_lt_of_le hlt hst₁₂
+                  rw [insert_ne h1, insert_ne h1]
+                  show σ₄[u]? = σ[u]?
+                  rw [insert_ne (by vomega), insert_ne (by vomega), hab₁₂ u hlt]
       · have hkBeq : (k == 0) = false := beq_false_of_ne hk
         simp only [hkBeq, Bool.false_eq_true, ↓reduceIte] at h
+        rw [bind_ok] at h
+        obtain ⟨⟨b', preB⟩, st₂, h₂, h⟩ := h
+        obtain ⟨hn₂, hc₂, -, hub, hlb, hvb⟩ := argReg_spec h₂
+        have hst₁₂ : st.next ≤ st₂.next := Nat.le_trans hn₁ hn₂
         by_cases hne : a' != r1
         · simp only [hne, ↓reduceIte] at h
           sel_simp [Option.some.injEq] at h

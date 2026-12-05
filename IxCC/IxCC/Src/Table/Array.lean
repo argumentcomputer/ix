@@ -87,7 +87,8 @@ def ArrayPins.fixed : ArrayPins where
   uint8Type := some 0x93be7ce2ba5276dcfdc71099cb3d30f67a72965636ea4d24ceb7a845d2f52ca6
   uint64Type := some 0x7a31307b020bb907fa3c972dc19cdafcf213109498e9b124fd0466a71b429934
   arrayOps :=
-    [ (.emptyWithCapacity, 0xd27013066dc5af007427fdaa0bd0f55b01483edb54343bdbca2c37cdb457b450),
+    [ (.mk,                0xc356c7e900e3853cb89a8dd81e459d31d17eb9e2d75ad23a0c77892ce3df02c2),
+      (.emptyWithCapacity, 0xd27013066dc5af007427fdaa0bd0f55b01483edb54343bdbca2c37cdb457b450),
       (.size,              0x981e548b7f36a9b6af5c5c5f257cb40b2999db0dc3ab103c242d1dc4dd877324),
       (.getInternal,       0x82bc2b6a0b914596e5e67905c7c377bd65c0e15768a40b0a2abda21c479c1725),
       (.getD,              0x6a9e14ad03378a18e8aaf60077993962b78fcac1f74cd435d1ae2931233aac0a),
@@ -213,7 +214,7 @@ def arrayEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term :
           pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2)
             (.pi {} d4 (eqTerm eqC u (listT (.var 4)) lhs rhs))))))
       | _ => none
-  | .getInternal | .extract | .copySlice | .swap => none
+  | .mk | .getInternal | .extract | .copySlice | .swap => none
 
 /-- Canonical `ByteArray` equation statement over `ByteArray.data` (monomorphic). -/
 def byteArrayEqnType (p : Program) (pins : ArrayPins) (op : ByteArrayOp) : Option Term := do
@@ -270,6 +271,70 @@ def stringEqnType (p : Program) (pins : ArrayPins) (op : StringOp) : Option Term
 
 /-! ## Certified table validators -/
 
+/-- Expected type of a pinned 1-level-polymorphic `Array` primitive (`checkArrayPrim`). -/
+def arrayPrimType (p : Program) (pins : ArrayPins) (f : CId) (op : ArrayOp) : Option Term := do
+  let natC ← p.known.nat
+  let arrC ← resolvePin p pins.arrayType
+  let u : Univ := .var 0
+  let typeU : Term := .sort (.succ u)
+  let natT : Term := .const natC []
+  let arrT (a : Term) : Term := appS (.const arrC [u]) a
+  match op with
+  | .mk =>
+    let listC ← resolvePin p pins.listType
+    let listT (a : Term) : Term := appS (.const listC [u]) a
+    pure (.pi {} typeU (.pi {} (listT (.var 0)) (arrT (.var 1))))
+  | .emptyWithCapacity =>
+    pure (.pi {} typeU (.pi {} natT (arrT (.var 1))))
+  | .size =>
+    pure (.pi {} typeU (.pi {} (arrT (.var 0)) natT))
+  | .push =>
+    pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} (.var 1) (arrT (.var 2)))))
+  | .pop =>
+    pure (.pi {} typeU (.pi {} (arrT (.var 0)) (arrT (.var 1))))
+  | .setIfInBounds =>
+    pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2) (arrT (.var 3))))))
+  | .getD =>
+    pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2) (.var 3)))))
+  | .set =>
+    let d ← p.decl? f
+    match d.type with
+    | .pi _ _ (.pi _ _ (.pi _ _ (.pi _ _ (.pi _ d4 _)))) =>
+      pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2)
+        (.pi {} d4 (arrT (.var 4)))))))
+    | _ => none
+  | .getInternal =>
+    let d ← p.decl? f
+    match d.type with
+    | .pi _ _ (.pi _ _ (.pi _ _ (.pi _ d3 _))) =>
+      pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} d3 (.var 3)))))
+    | _ => none
+  | .extract | .copySlice | .swap => none
+
+/-- Check a theorem-free pinned `Array` primitive entry `op` (same trust model as `checkPrim` for
+pinned `Nat` operations): exact 256-bit Ixon v5 address, safe 1-level-polymorphic declaration,
+exact Lean 4.34.1 type, and presence of pinned `Array.mk`/`List.nil`/`List.cons`/`Bool`
+constructors. -/
+def checkArrayPrim (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) :
+    Except String Unit := do
+  unless some (Pinned.addrNat (p.addr f)) == pins.arrayOp? op do
+    throw s!"array: {op.leanName} address is not the pinned one"
+  unless p.known.arrayMk.isSome && p.known.listNil.isSome && p.known.listCons.isSome &&
+      p.known.boolFalse.isSome && p.known.boolTrue.isSome do
+    throw s!"array: {op.leanName} requires pinned Array.mk, List.nil, List.cons, and Bool"
+  let some expected := arrayPrimType p pins f op
+    | throw s!"array: unsupported or missing pinned types for {op.leanName}"
+  let ty ← match op, p.decl? f with
+    | .mk, some (.ctor true 1 _ 0 1 1 ty) => pure ty
+    | _, some (.defn .defn .safe 1 ty _) => pure ty
+    | _, _ => throw s!"array: {op.leanName} is not a safe 1-level-polymorphic declaration"
+  if p.byStatement.contains f then
+    throw s!"array: {op.leanName} was read by statement without its body"
+  unless ty.nodesLe maxTermNodes do
+    throw s!"array: {op.leanName} type exceeds node budget"
+  unless ty.eqv expected do
+    throw s!"array: {op.leanName} does not have the expected primitive type"
+
 /-- Check an `Array` primitive entry `op` justified by stored theorem `thm`. -/
 def checkArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm : CId) :
     Except String Unit := do
@@ -286,6 +351,13 @@ def checkArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm 
   unless ty.eqv expected do
     throw s!"array: theorem does not state {op.leanName}'s reference-body equation"
   checkAxiomClosure p thm
+
+/-- Check an `Array` table entry: when `thm == f`, validate as a pinned array primitive
+(`checkArrayPrim`); otherwise validate against its stored `Array.toList` equation theorem
+(`checkArrayOp`). -/
+def checkArrayEntry (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) (thm : CId) :
+    Except String Unit :=
+  if thm == f then checkArrayPrim pins p f op else checkArrayOp pins p f op thm
 
 /-- Check a `ByteArray` primitive entry `op` justified by stored theorem `thm`. -/
 def checkByteArrayOp (pins : ArrayPins) (p : Program) (f : CId) (op : ByteArrayOp) (thm : CId) :

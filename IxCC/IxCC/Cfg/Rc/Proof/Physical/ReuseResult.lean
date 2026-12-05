@@ -385,7 +385,7 @@ theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs fun
     {s : Nat} {k : Own.Plain.Code}
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.dropSlot s k) borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   obtain ⟨Γ', hdrop, typed⟩ := Own.Plain.checkCode_dropSlot before.typed
@@ -497,7 +497,7 @@ theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs fun
         (funcFirst bodies source.fn sourceFunction) function
         { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
         { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] }
-        borrows uniqs retUniq priv (rslots.erase s) slotVals' :=
+        borrows uniqs retUniq priv (rslots.erase s) slotVals' jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
       ⟨state, typed, afterLayout,
         ⟨before.frame.lookup, continuation.withEnvs source.env (target.env.insert first 1) [],
           ((before.frame.fused noRaw).marker markerBound 1).ofFused, RawWords.of_noRaw noRaw, by rw [hsize]; exact before.frame.bounded,
@@ -507,7 +507,7 @@ theorem physical_dropSlot (admission : CodeAdmission F bodies P config pairs fun
     have history : HeapHistory H.size addresses H'.size addresses :=
       ⟨by omega, fun _ _ => rfl⟩
     exact ResultAt.prefix htrace hreach hpriv history (by omega)
-      (next H' addresses external retUniq priv (rslots.erase s) slotVals' live Γ' Δ sourceEnv
+      (next H' addresses external retUniq priv (rslots.erase s) slotVals' jUniqs live Γ' Δ sourceEnv
         ownedEnv roots lex ownedJoins sourceFunction function
         { source with rest := Cfg.Proof.spine (skeleton P.base.size (first + 1) k F.ctors slotBase) }
         { target with pos := target.pos + 1, env := target.env.insert first 1, dsts := [] }
@@ -529,12 +529,12 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.reuse x s ctor args uniq k)
       borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
   show ResultAt _ _ _ _ _ _ _ _ _ _ _ _ _
     (Fir.eval F clock sourceEnv sourceJoins (.bind x (.ctor ctor args) (Own.Plain.eraseCode k)))
-    F.ctors retUniq priv
+    F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies)
   have scopeFacts := before.scope
   simp only [Own.Plain.eraseCode, Own.Plain.scopeOk, Bool.and_eq_true, and_assoc] at scopeFacts
   obtain ⟨freshBool, _, bodyScope⟩ := scopeFacts
@@ -748,7 +748,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
             owned' lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
             { source with rest := tail, env := source.env.insert x (H.alloc .rc { ctor, fields := vs }).1 }
             { target with pos := target.pos + 1, env := target.env.insert x address, dsts := [] }
-            borrows uniqs retUniq priv (rslots.erase s) slotVals' :=
+            borrows uniqs retUniq priv (rslots.erase s) slotVals' jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
           ⟨state, typed, afterLayout,
             ⟨before.frame.lookup, continuation.withEnvs _ _ [],
               ((before.frame.fused noRaw).publish xReal before.frame.bounded address).ofFused, RawWords.of_noRaw noRaw, hbounds',
@@ -757,7 +757,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
         have history := HeapHistory.allocate H { ctor, fields := vs } addresses address
         exact ResultAt.prefix htrace hreach hpriv history (by omega)
           (next _ (placeFresh addresses H.size address) external retUniq priv (rslots.erase s) slotVals'
-            (live ++ [x]) Γ' Δ (sourceEnv.insert x (.ctor ctor logical))
+            jUniqs (live ++ [x]) Γ' Δ (sourceEnv.insert x (.ctor ctor logical))
             (ownedEnv.insert x (H.alloc .rc { ctor, fields := vs }).1) owned' lex ownedJoins
             sourceFunction function
             { source with rest := tail, env := source.env.insert x (H.alloc .rc { ctor, fields := vs }).1 }
@@ -838,7 +838,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
           owned' lex sourceJoins ownedJoins k (funcFirst bodies source.fn sourceFunction) function
           { source with rest := tail, env := source.env.insert x (.loc H.size) }
           { target with pos := target.pos + 1, env := target.env.insert x (words[0]'(by omega)), dsts := [] }
-          borrows uniqs retUniq priv (rslots.erase s) slotVals' :=
+          borrows uniqs retUniq priv (rslots.erase s) slotVals' jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
         ⟨state, typed, afterLayout,
           ⟨before.frame.lookup, continuation.withEnvs _ _ [],
             ((before.frame.fused noRaw).publish xReal before.frame.bounded (words[0]'(by omega))).ofFused, RawWords.of_noRaw noRaw, hbounds',
@@ -846,7 +846,7 @@ theorem physical_reuse (admission : CodeAdmission F bodies P config pairs functi
           bodyScope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
       exact ResultAt.prefix htrace hreach hpriv history (by omega)
         (next _ (placeFresh addresses H.size (words[0]'(by omega))) external retUniq priv
-          (rslots.erase s) slotVals' (live ++ [x]) Γ' Δ (sourceEnv.insert x (.ctor ctor logical))
+          (rslots.erase s) slotVals' jUniqs (live ++ [x]) Γ' Δ (sourceEnv.insert x (.ctor ctor logical))
           (ownedEnv.insert x (.loc H.size)) owned' lex ownedJoins sourceFunction function
           { source with rest := tail, env := source.env.insert x (.loc H.size) }
           { target with pos := target.pos + 1, env := target.env.insert x (words[0]'(by omega)), dsts := [] }
@@ -869,15 +869,15 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
     PhysicalCode F P config pairs main clock sourceJoins (.reset s x ctor fields uniq k)
       borrows bodies uniqs := by
-  intro H addresses external retUniq priv rslots slotVals live Γ Δ sourceEnv ownedEnv roots lex
+  intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
-  obtain ⟨Γ', hreset, typed⟩ := Own.Plain.checkCode_reset before.typed
+  obtain ⟨hallow, Γ', hreset, typed⟩ := Own.Plain.checkCode_reset_full before.typed
   obtain ⟨hct, hnz, hns, cls, hvc, hsfree, hco, hfl, hnimm, huq, Γ₁, Γ₂, ht, hprom, hΓ'eq⟩ :=
     reset_inv hreset
   obtain ⟨hpos, h61, hmaxF, htag, hnsc, hnobj, hfk, _, _, hclsLay, _, _⟩ := validReuseCtor_full hvc
   obtain ⟨sv, H', owned', slotVals', hev, state, hreach, hpriv⟩ :=
-    Own.Plain.reset_step before.owned hreset
+    Own.Plain.reset_step before.owned hreset hallow
   -- Scrutinee `vx` and owned-root split from `Γ.take x`.
   obtain ⟨vx, _, owned₁, hvx, _, _, _, hrefsX, _⟩ := Own.Plain.take_sem before.owned.takeInv ht
   -- Unpack `before.layout`.
@@ -984,7 +984,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
         ResultAt P pairs lp H addresses external context base limit regionBytes clock
           { mem := memory, ctx := context, stack := target :: callers } callers
           (Fir.eval F clock sourceEnv sourceJoins (Own.Plain.eraseCode (.reset s x ctor fields uniq k)))
-          F.ctors retUniq priv := by
+          F.ctors retUniq priv (!Own.Plain.mapHasEnsureUnique bodies) := by
       intro himm
       have hevParts : uniq = false ∧ mask = 0 ∧ sv = .erased ∧ H' = H := by
         cases hvxCases : vx with
@@ -1028,7 +1028,8 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
           (funcFirst bodies source.fn sourceFunction) function
           { source with rest := tail, env := source.env.insert (slotBase + s) .erased }
           { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) 1, dsts := [] }
-          borrows uniqs retUniq priv (rslots.insert s .erased) slotVals' :=
+          borrows uniqs retUniq priv (rslots.insert s .erased) slotVals'
+          jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
         ⟨state, typed, mkAfterLayout .erased,
           ⟨before.frame.lookup, continuation.withEnvs _ _ [],
             ((before.frame.fused noRaw).bind slotReal (show valueWord addresses .erased = some 1 from rfl)).ofFused, RawWords.of_noRaw noRaw,
@@ -1036,7 +1037,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
             before.frame.compatible.bind (slotBase + s) trivial⟩,
           before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
       exact ResultAt.prefix htrace hreach hpriv (HeapHistory.refl H.size addresses) (by omega)
-        (next H addresses external retUniq priv (rslots.insert s .erased) slotVals'
+        (next H addresses external retUniq priv (rslots.insert s .erased) slotVals' jUniqs
           live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction function
           { source with rest := tail, env := source.env.insert (slotBase + s) .erased }
           { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) 1, dsts := [] }
@@ -1149,7 +1150,8 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
                 (funcFirst bodies source.fn sourceFunction) function
                 { source with rest := tail, env := source.env.insert (slotBase + s) (.loc H.size) }
                 { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) vxWord, dsts := [] }
-                borrows uniqs retUniq priv (rslots.insert s (.loc H.size)) slotVals' :=
+                borrows uniqs retUniq priv (rslots.insert s (.loc H.size)) slotVals'
+                jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
               ⟨state, typed, mkAfterLayout (.loc H.size),
                 ⟨before.frame.lookup, continuation.withEnvs _ _ [],
                   ((before.frame.fused noRaw).publish slotReal before.frame.bounded vxWord).ofFused, RawWords.of_noRaw noRaw, hbounds',
@@ -1158,7 +1160,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
                 before.scope, rfl, consumed_call_done before.frame.lookup before.frame.cursor head consuming _⟩
             exact ResultAt.prefix htrace hreach hpriv history (by omega)
               (next H₂ (placeFresh addresses H.size vxWord) external retUniq priv
-                (rslots.insert s (.loc H.size)) slotVals' live Γ' Δ sourceEnv ownedEnv owned'
+                (rslots.insert s (.loc H.size)) slotVals' jUniqs live Γ' Δ sourceEnv ownedEnv owned'
                 lex ownedJoins sourceFunction function
                 { source with rest := tail, env := source.env.insert (slotBase + s) (.loc H.size) }
                 { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) vxWord, dsts := [] }
@@ -1244,7 +1246,8 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
                   (funcFirst bodies source.fn sourceFunction) function
                   { source with rest := tail, env := source.env.insert (slotBase + s) .erased }
                   { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) 1, dsts := [] }
-                  borrows uniqs retUniq priv (rslots.insert s .erased) slotVals' :=
+                  borrows uniqs retUniq priv (rslots.insert s .erased) slotVals'
+                  jUniqs (!Own.Plain.mapHasEnsureUnique bodies) :=
                 ⟨state, typed, mkAfterLayout .erased,
                   ⟨before.frame.lookup, continuation.withEnvs _ _ [],
                     ((before.frame.fused noRaw).bind slotReal (show valueWord addresses .erased = some 1 from rfl)).ofFused, RawWords.of_noRaw noRaw,
@@ -1253,7 +1256,7 @@ theorem physical_reset (admission : CodeAdmission F bodies P config pairs functi
               have history : HeapHistory H.size addresses H₂.size addresses :=
                 ⟨by omega, fun _ _ => rfl⟩
               exact ResultAt.prefix htrace hreach hpriv history (by omega)
-                (next H₂ addresses external retUniq priv (rslots.insert s .erased) slotVals'
+                (next H₂ addresses external retUniq priv (rslots.insert s .erased) slotVals' jUniqs
                   live Γ' Δ sourceEnv ownedEnv owned' lex ownedJoins sourceFunction function
                   { source with rest := tail, env := source.env.insert (slotBase + s) .erased }
                   { target with pos := target.pos + 1, env := target.env.insert (slotBase + s) 1, dsts := [] }

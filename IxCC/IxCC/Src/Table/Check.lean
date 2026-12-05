@@ -20,6 +20,12 @@ structure Config where
   default; a closure whose sidecar names no word theorem (compiled with `--no-equations` or
   `--no-word-equations`, or frozen before `ix compile` added them by default) has no word entry. -/
   words : Bool := true
+  /-- Whether `Table.build` automatically accepts pinned `Array` primitive operations
+  (`emptyWithCapacity`, `size`, `getInternal`, `getD`, `set`, `setIfInBounds`, `push`, `pop`)
+  without requiring sidecar array equation theorems (`Table.Array.checkArrayPrim`). Off by default
+  so the immortal (`--rc off`) route stays array-free; enabled on the unified RC route
+  (`RcReplay.produceFir`). -/
+  autoArrays : Bool := false
   /-- Node cap for `inline` entries. -/
   inlineCap : Nat := 256
   /-- Optional project-local pins for `IxCC.BigNat.LimbOps` (F6l). -/

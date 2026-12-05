@@ -17,7 +17,7 @@ updates").
 (`auditLinkedFiles`): no executable among `PATH…` (each an executable, or a
 directory whose ELF files are audited) links a native backend of the Blake3
 package; `NM` (default `nm` on the `PATH`) reads their symbol tables. -/
-def main (args : List String) : IO UInt32 := cli "trusted-extern ledger check failed" do
+def main (args : List String) : IO UInt32 := cli "trusted-extern check failed" do
   if args.head? == some "--linked" then
     let (nm, paths) := match args.tail with
       | "--nm" :: tool :: paths => (tool, paths)
@@ -26,23 +26,9 @@ def main (args : List String) : IO UInt32 := cli "trusted-extern ledger check fa
       "usage: check-trusted-externs --linked [--nm NM] PATH..."
     auditLinkedFiles nm (paths.map System.FilePath.mk)
     return
-  if args.head? == some "--record" then
-    let args ← checked (parseArgs ["--root", "--repository-root", "--flake-lock"] args.tail)
-    let pins ← recordPins (option args "--root" ".")
-      ((optional args "--repository-root").map System.FilePath.mk)
-      ((optional args "--flake-lock").map System.FilePath.mk)
-    IO.println pins.pretty
+  if args.head? == some "--hygiene" then
+    let args ← checked (parseArgs ["--root"] args.tail)
+    auditHygiene (option args "--root" ".")
     return
-  let args ← checked (parseArgs ["--root", "--dependency-root", "--gmp-version",
-    "--repository-root", "--flake-lock"] args ["--dependency-root"])
-  let mut overrides := []
-  for (_, value) in args.filter (·.1 == "--dependency-root") do
-    let parts := value.splitOn "="
-    let name := parts.headD ""
-    let path := "=".intercalate (parts.drop 1)
-    need (!name.isEmpty && !path.isEmpty) s!"bad --dependency-root {value}; use NAME=PATH"
-    need (!(optional overrides name).isSome) s!"duplicate dependency root for {name}"
-    overrides := (name, path) :: overrides
-  audit (option args "--root" ".") overrides (optional args "--gmp-version")
-    ((optional args "--repository-root").map System.FilePath.mk)
-    ((optional args "--flake-lock").map System.FilePath.mk)
+  let args ← checked (parseArgs ["--root"] args)
+  auditHygiene (option args "--root" ".")

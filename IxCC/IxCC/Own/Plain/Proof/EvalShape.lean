@@ -91,6 +91,14 @@ theorem eval_shape (H : Heap) (ρ : Own.Env) (J : List JEntry) (c : Code) (slots
       · exact (hslots.mono grows) k' w hk'
     exact (eval_shape H' ρ J c' (slots.erase s) hh' (henv.mono grows)
       (hstack.mono grows) hslots').preheap grows
+  | .ensureUnique dst src c' =>
+    rw [eval_ensureUnique]
+    apply shape_bind
+    intro pair hp
+    obtain ⟨v, H'⟩ := pair
+    obtain ⟨hh', hsize, hv⟩ := evalEnsureUnique_shape hh henv hp
+    exact (eval_shape H' (ρ.insert dst v) J c' slots hh' ((henv.mono hsize).insert dst hv)
+      (hstack.mono hsize) (hslots.mono hsize)).preheap hsize
   | .jp j ps captured rec body c' =>
     rw [eval_jp]
     apply eval_shape H ρ _ c' slots hh henv

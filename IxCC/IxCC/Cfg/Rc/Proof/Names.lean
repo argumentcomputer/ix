@@ -43,6 +43,9 @@ theorem names_sound (lo : Nat) : ∀ c, names lo c = true →
   | .reuse x _ _ _ _ k, h => by
     simp only [names, Bool.and_eq_true, decide_eq_true_eq] at h
     exact ⟨h.1, names_sound (x + 1) k h.2⟩
+  | .ensureUnique x _ k, h => by
+    simp only [names, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact ⟨h.1, names_sound (x + 1) k h.2⟩
   | .jp j ps captured rec b k, h => by
     simp only [names, Bool.and_eq_true] at h
     refine ⟨?_, ⟨paramBound lo ps, paramBound_base lo ps, ?_, names_sound _ b h.1.2⟩,
