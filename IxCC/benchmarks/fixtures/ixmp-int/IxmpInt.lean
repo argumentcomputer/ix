@@ -1,5 +1,6 @@
 import IxMP.Int.Pow
 import IxMP.Int.Div
+import IxMP.Nat.Div
 
 /-! # IxMP fixture `ixmp-int`: the subject program (lane A)
 
@@ -17,7 +18,48 @@ shifted right by two: a small natural), 11 `toNatural a`, 12 `nonneg a`, 13 `Nat
 `Natural.mulFast` of the magnitudes (timing baselines), 15, 16, 17 `addGen`, `subGen`, `mulGen` (the
 general paths without the one-limb fast path), 18 `pow a k` (`k` the small natural of `b`, mod 5), 19–24
 `ediv`, `emod`, `tdiv`, `tmod`, `fdiv`, `fmod` of `a`, `b`, 25, 26 `bdiv`, `bmod` of `a` by `|b|`.
-An integer result prints the hash of its magnitude's limbs with the sign in the low bit. -/
+An integer result prints the hash of its magnitude's limbs with the sign in the low bit.
+
+**The divisions (ops 19–26) at `jcb/ixmp` `5764864ffb`** (lane S, 2026-12-05). On that head the integer
+divisions exist only in their generic form (`IxMP.Integer.edivWith div mod`, …, proved for every `div`, `mod`
+with `NatDivModOk`, fenced in `IxMPInt`); the concrete first-order `IxMP.Integer.ediv`, … are lane A's
+`a38ab02430`, not yet integrated. So `IxmpIntDiv` below holds lane A's first concrete form (`41064aaabe`,
+`IxMP/Int/Div.lean`) verbatim, under this namespace: each division is the generic form applied to lane M's
+`Natural.div`, `Natural.mod`, covered by `toInt_…With` and `Natural.div_mod_ok`. That form is also the shape of
+lane A's closure finding (rule R11 in `notes/slice.md`): at `5a31d9ff9d` it stopped with `natOverflow` on about
+91% of the cases of every op. When `a38ab02430` lands, ops 19–26 call `IxMP.Integer.ediv`, … again. -/
+namespace IxmpIntDiv
+
+/-- **Euclidean division** `x / y` (Lean's `Int.ediv`). -/
+def ediv (x y : IxMP.Integer) : IxMP.Integer :=
+  IxMP.Integer.edivWith IxMP.Natural.div IxMP.Natural.mod x y
+
+/-- **Euclidean remainder** `x % y` (Lean's `Int.emod`). -/
+def emod (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.emodWith IxMP.Natural.mod x y
+
+/-- **Truncating division** (Lean's `Int.tdiv`). -/
+def tdiv (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.tdivWith IxMP.Natural.div x y
+
+/-- **Truncating remainder** (Lean's `Int.tmod`). -/
+def tmod (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.tmodWith IxMP.Natural.mod x y
+
+/-- **Floor division** (Lean's `Int.fdiv`). -/
+def fdiv (x y : IxMP.Integer) : IxMP.Integer :=
+  IxMP.Integer.fdivWith IxMP.Natural.div IxMP.Natural.mod x y
+
+/-- **Floor remainder** (Lean's `Int.fmod`). -/
+def fmod (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.fmodWith IxMP.Natural.mod x y
+
+/-- **Balanced division** (Lean's `Int.bdiv`, the modulus a natural). -/
+def bdiv (x : IxMP.Integer) (m : IxMP.Natural) : IxMP.Integer :=
+  IxMP.Integer.bdivWith IxMP.Natural.div IxMP.Natural.mod x m
+
+/-- **Balanced remainder** (Lean's `Int.bmod`). -/
+def bmod (x : IxMP.Integer) (m : IxMP.Natural) : IxMP.Integer :=
+  IxMP.Integer.bmodWith IxMP.Natural.mod x m
+
+end IxmpIntDiv
+
 namespace IxmpInt
 
 /-- `2^63` and the all-ones limb, built without a `Nat` literal at or above `2^63`. -/
@@ -144,14 +186,14 @@ def run (obs : Bool) (base : Nat) (x y : IxMP.Integer) : Nat :=
   else if base == 16 then obsI obs (IxMP.Integer.subGen x y)
   else if base == 17 then obsI obs (IxMP.Integer.mulGen x y)
   else if base == 18 then obsI obs (IxMP.Integer.pow x (small y % 5))
-  else if base == 19 then obsI obs (IxMP.Integer.ediv x y)
-  else if base == 20 then obsI obs (IxMP.Integer.emod x y)
-  else if base == 21 then obsI obs (IxMP.Integer.tdiv x y)
-  else if base == 22 then obsI obs (IxMP.Integer.tmod x y)
-  else if base == 23 then obsI obs (IxMP.Integer.fdiv x y)
-  else if base == 24 then obsI obs (IxMP.Integer.fmod x y)
-  else if base == 25 then obsI obs (IxMP.Integer.bdiv x y.mag)
-  else if base == 26 then obsI obs (IxMP.Integer.bmod x y.mag)
+  else if base == 19 then obsI obs (IxmpIntDiv.ediv x y)
+  else if base == 20 then obsI obs (IxmpIntDiv.emod x y)
+  else if base == 21 then obsI obs (IxmpIntDiv.tdiv x y)
+  else if base == 22 then obsI obs (IxmpIntDiv.tmod x y)
+  else if base == 23 then obsI obs (IxmpIntDiv.fdiv x y)
+  else if base == 24 then obsI obs (IxmpIntDiv.fmod x y)
+  else if base == 25 then obsI obs (IxmpIntDiv.bdiv x y.mag)
+  else if base == 26 then obsI obs (IxmpIntDiv.bmod x y.mag)
   else obsN obs (IxMP.Natural.mulFast x.mag y.mag)
 
 def benchLoop (base : Nat) (x x2 y : IxMP.Integer) : Nat → Nat → Nat
