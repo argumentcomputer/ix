@@ -1,3 +1,4 @@
+import IxCK.Source.AssertsAttr
 import IxMP.Nat.Sub
 import IxMP.Nat.Cmp
 import IxMP.Nat.DivLimb
@@ -40,9 +41,12 @@ separate branch rather than a join over a limb (finding 11). Decisions are singl
 
 set_option autoImplicit false
 
+open scoped Ix.Modes
+
 namespace IxMP.Natural
 
 /-- **`Nat.gcd` of two words** (Euclid). -/
+@[no_alloc, bounded_stack]
 def wordGcd (a b : UInt64) : UInt64 :=
   if _h : b = 0 then a else wordGcd b (a % b)
 termination_by b.toNat
