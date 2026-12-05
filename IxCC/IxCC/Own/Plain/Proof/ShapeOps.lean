@@ -7,7 +7,9 @@ cover the actual target execution, including source-stuck cases. -/
 set_option autoImplicit false
 namespace IxCC.Own.Rc
 
-theorem changeCount_heapOk {H H' : Heap} {v : RVal} {f : Nat → Option Nat}
+variable {nc : Bool}
+
+theorem changeCount_heapOk {H H' : Heap nc} {v : RVal} {f : Nat → Option Nat}
     (hh : HeapOk H) (hop : changeCount f H v = some H') : HeapOk H' := by
   cases v with
   | loc l =>
@@ -29,7 +31,7 @@ theorem changeCount_heapOk {H H' : Heap} {v : RVal} {f : Nat → Option Nat}
     · cases hop
   | lit _ | ctor0 _ | erased => cases hop; exact hh
 
-theorem releaseOne_size {H H' : Heap} {v : RVal} {pending pending' : List RVal}
+theorem releaseOne_size {H H' : Heap nc} {v : RVal} {pending pending' : List RVal}
     (hop : releaseOne H v pending = some (H', pending')) : H'.size = H.size := by
   cases v with
   | loc l =>
@@ -41,7 +43,7 @@ theorem releaseOne_size {H H' : Heap} {v : RVal} {pending pending' : List RVal}
     rcases hop with ⟨rfl, rfl⟩
     rfl
 
-theorem dropAll_shape (H : Heap) (pending : List RVal) {H' : Heap}
+theorem dropAll_shape (H : Heap nc) (pending : List RVal) {H' : Heap nc}
     (hh : HeapOk H) (hop : dropAll H pending = some H') : HeapOk H' ∧ H'.size = H.size := by
   match hPending : pending with
   | [] =>
@@ -69,10 +71,12 @@ decreasing_by
 end IxCC.Own.Rc
 
 namespace IxCC.Own.Plain
+
+variable {nc : Bool}
 open Rc
 open IxCC.Sem (Result)
 
-theorem action_shape {H H' : Heap} {ρ : Own.Env} {a : Action}
+theorem action_shape {H H' : Heap nc} {ρ : Own.Env} {a : Action}
     (hh : HeapOk H) (hop : evalAction ρ H a = .ok H') : HeapOk H' ∧ H'.size = H.size := by
   cases a with
   | inc x n =>
@@ -96,7 +100,7 @@ theorem action_shape {H H' : Heap} {ρ : Own.Env} {a : Action}
         subst H'
         exact dropAll_shape H [v] hh hd
 
-theorem incList_shape : ∀ {H H' : Heap} {vs : List RVal},
+theorem incList_shape : ∀ {H H' : Heap nc} {vs : List RVal},
     HeapOk H → incList H vs = some H' → HeapOk H' ∧ H'.size = H.size
   | H, H', [], hh, hop => by cases hop; exact ⟨hh, rfl⟩
   | H, H', v :: vs, hh, hop => by
@@ -108,7 +112,7 @@ theorem incList_shape : ∀ {H H' : Heap} {vs : List RVal},
       obtain ⟨hh', hsz⟩ := incList_shape (changeCount_heapOk hh hi) hop
       exact ⟨hh', hsz.trans (changeCount_sameBodies hi).1.symm⟩
 
-theorem reuseCell_shape {H H' : Heap} {l : Nat} {b' : Body} {v : RVal}
+theorem reuseCell_shape {H H' : Heap nc} {l : Nat} {b' : Body} {v : RVal}
     (hh : HeapOk H) (hb : BodyOk H.size b') (hr : reuseCell H l b' = some (v, H')) :
     HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size v := by
   simp only [reuseCell] at hr
@@ -136,7 +140,7 @@ theorem reuseCell_shape {H H' : Heap} {l : Nat} {b' : Body} {v : RVal}
             have hsz := setCell_size H l .dead
             exact ⟨hok', by simp only [Heap.size, Array.size_push] at hsz ⊢; omega, by simp [Heap.size, Bounded]⟩
 
-private theorem resetMask_shared_shape {H H' : Heap} {l : Nat} {liveFields : List RVal} {uniq : Bool} {sv : RVal}
+private theorem resetMask_shared_shape {H H' : Heap nc} {l : Nat} {liveFields : List RVal} {uniq : Bool} {sv : RVal}
     (hh : HeapOk H)
     (hop : (if uniq then .stuck else
       match incList H liveFields with
@@ -160,7 +164,7 @@ private theorem resetMask_shared_shape {H H' : Heap} {l : Nat} {liveFields : Lis
         obtain ⟨hh₂, hsz₂⟩ := dropAll_shape H₁ [.loc l] hh₁ hd
         exact ⟨hh₂, by omega, trivial⟩
 
-theorem resetMask_shape {H H' : Heap} {ρ : Own.Env} {x : Fir.Var} {ctor : Fir.CtorInfo}
+theorem resetMask_shape {H H' : Heap nc} {ρ : Own.Env} {x : Fir.Var} {ctor : Fir.CtorInfo}
     {mask : Nat} {uniq : Bool} {sv : RVal}
     (hh : HeapOk H) (hop : evalResetMask ρ H x ctor mask uniq = .ok (sv, H')) :
     HeapOk H' ∧ H.size ≤ H'.size ∧ Bounded H'.size sv := by
@@ -215,7 +219,7 @@ theorem resetMask_shape {H H' : Heap} {ρ : Own.Env} {x : Fir.Var} {ctor : Fir.C
                 | static => exact resetMask_shared_shape hh hop
               | succ _ => exact resetMask_shared_shape hh hop
 
-theorem reuseVal_shape {H H' : Heap} {ρ : Own.Env} {sv v : RVal} {ctor : Fir.CtorInfo}
+theorem reuseVal_shape {H H' : Heap nc} {ρ : Own.Env} {sv v : RVal} {ctor : Fir.CtorInfo}
     {args : List Fir.Arg} {uniq : Bool}
     (hh : HeapOk H) (henv : EnvBounded H.size ρ)
     (hop : evalReuseVal ρ H sv ctor args uniq = .ok (v, H')) :
@@ -251,7 +255,7 @@ theorem reuseVal_shape {H H' : Heap} {ρ : Own.Env} {sv v : RVal} {ctor : Fir.Ct
       | lit _ | ctor0 _ => cases hop
     · cases hop
 
-theorem dropVal_shape {H H' : Heap} {sv : RVal}
+theorem dropVal_shape {H H' : Heap nc} {sv : RVal}
     (hh : HeapOk H) (hop : evalDropVal H sv = .ok H') : HeapOk H' ∧ H'.size = H.size := by
   unfold evalDropVal at hop
   cases hd : dropAll H [sv] with

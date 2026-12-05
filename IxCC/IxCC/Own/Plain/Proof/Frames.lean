@@ -10,9 +10,11 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 
-theorem balance_resume {H : Heap} {external : Nat → Nat} {held active : List RVal}
+theorem balance_resume {H : Heap nc} {external : Nat → Nat} {held active : List RVal}
     (h : Balance H (holdRoots external held) active) : Balance H external (held ++ active) :=
   balance_append_comm (balance_hold.mpr h)
 

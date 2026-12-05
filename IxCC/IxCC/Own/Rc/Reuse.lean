@@ -6,6 +6,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 /-! ## Reuse of a unique cell, abstractly
 
 A cell whose one reference is the caller's token (`uniqueOf`) is given up and a fresh location is
@@ -20,33 +22,33 @@ yet. -/
 
 /-- Reuse in place, abstractly: the unique dynamic cell `l` dies and `b'` is appended, with one
 reference. Any other cell (shared, static, dead or missing) is not reused. -/
-def reuseCell (H : Heap) (l : Nat) (b' : Body) : Option (RVal × Heap) :=
+def reuseCell (H : Heap nc) (l : Nat) (b' : Body) : Option (RVal × Heap nc) :=
   match H.cell? l with
   | some (.live 1 .dyn _) => some (Heap.alloc .rc (setCell H l .dead) b')
   | _ => none
 
 /-- The heap after reusing `l` for `b'`. -/
-def reusedHeap (H : Heap) (l : Nat) (b' : Body) : Heap := (Heap.alloc .rc (setCell H l .dead) b').2
+def reusedHeap (H : Heap nc) (l : Nat) (b' : Body) : Heap nc := (Heap.alloc .rc (setCell H l .dead) b').2
 
-theorem reuseCell_some {H : Heap} {l : Nat} {b b' : Body}
+theorem reuseCell_some {H : Heap nc} {l : Nat} {b b' : Body}
     (hc : H.cell? l = some (.live 1 .dyn b)) :
     reuseCell H l b' = some (.loc H.size, reusedHeap H l b') := by
   simp only [reuseCell, hc, reusedHeap]
   rw [show H.size = (setCell H l .dead).size from (setCell_size H l .dead).symm]
   rfl
 
-theorem reuseCell_of_some {H H' : Heap} {l : Nat} {b b' : Body} {r : RVal}
+theorem reuseCell_of_some {H H' : Heap nc} {l : Nat} {b b' : Body} {r : RVal}
     (hc : H.cell? l = some (.live 1 .dyn b)) (hr : reuseCell H l b' = some (r, H')) :
     r = .loc H.size ∧ H' = reusedHeap H l b' := by
   rw [reuseCell_some hc] at hr
   simp only [Option.some.injEq, Prod.mk.injEq] at hr
   exact ⟨hr.1.symm, hr.2.symm⟩
 
-theorem reusedHeap_size (H : Heap) (l : Nat) (b' : Body) :
+theorem reusedHeap_size (H : Heap nc) (l : Nat) (b' : Body) :
     (reusedHeap H l b').size = H.size + 1 := by
   simp only [reusedHeap, Proof.alloc_size, setCell_size]
 
-theorem reusedHeap_new (H : Heap) (l : Nat) (b' : Body) :
+theorem reusedHeap_new (H : Heap nc) (l : Nat) (b' : Body) :
     (reusedHeap H l b').cell? H.size = some (.live 1 .dyn b') := by
   have := Proof.alloc_cell .rc (setCell H l .dead) b'
   rw [setCell_size] at this
@@ -54,7 +56,7 @@ theorem reusedHeap_new (H : Heap) (l : Nat) (b' : Body) :
 
 /-- Every cell of the reused heap: the new one at the fresh location, the reused one dead, the
 others as before. -/
-theorem reusedHeap_cell {H : Heap} {l : Nat} (hl : l < H.size) (b' : Body) (k : Nat) :
+theorem reusedHeap_cell {H : Heap nc} {l : Nat} (hl : l < H.size) (b' : Body) (k : Nat) :
     (reusedHeap H l b').cell? k =
       if k = H.size then some (.live 1 .dyn b') else if l = k then some .dead else H.cell? k := by
   simp only [reusedHeap, Heap.alloc, Heap.cell?, Array.getElem?_push]
@@ -68,13 +70,13 @@ theorem reusedHeap_cell {H : Heap} {l : Nat} (hl : l < H.size) (b' : Body) (k : 
 /-! ## What uniqueness and balance give -/
 
 /-- A live cell's fields are counted among the edges. -/
-theorem refsIn_fields_le {H : Heap} {k rc : Nat} {m : OMode} {b : Body}
+theorem refsIn_fields_le {H : Heap nc} {k rc : Nat} {m : OMode} {b : Body}
     (hc : H.cell? k = some (.live rc m b)) (j : Nat) : refsIn j b.fields ≤ edgeCount H j := by
   have hm : Cell.live rc m b ∈ H.cells.toList :=
     List.mem_of_getElem? (by simpa [Heap.cell?] using hc)
   exact total_mem_le (fieldRefs j) hm
 
-theorem lt_size_of_dynCount {H : Heap} {k : Nat} (h : 0 < dynCount H k) : k < H.size := by
+theorem lt_size_of_dynCount {H : Heap nc} {k : Nat} (h : 0 < dynCount H k) : k < H.size := by
   cases hc : H.cell? k with
   | none => simp [dynCount, hc] at h
   | some c => exact Proof.cell?_some hc
@@ -87,7 +89,7 @@ theorem refsIn_eq_zero {k : Nat} {vs : List RVal} (h : refsIn k vs = 0) : RVal.l
 /-- With the caller's token for the unique cell `l` among balanced tokens: nothing else refers to
 `l` (no external owner, no other token, no field anywhere, its own fields included), and nothing
 refers to the next fresh location. -/
-theorem reuse_exclusive {H : Heap} {external : Nat → Nat} {l : Nat} {b : Body} {rest : List RVal}
+theorem reuse_exclusive {H : Heap nc} {external : Nat → Nat} {l : Nat} {b : Body} {rest : List RVal}
     (hc : H.cell? l = some (.live 1 .dyn b)) (hb : Balance H external (.loc l :: rest)) :
     external l = 0 ∧ refsIn l rest = 0 ∧ edgeCount H l = 0 ∧ refsIn l b.fields = 0 ∧
       refsIn H.size rest = 0 ∧ edgeCount H H.size = 0 ∧ refsIn H.size b.fields = 0 := by
@@ -100,7 +102,7 @@ theorem reuse_exclusive {H : Heap} {external : Nat → Nat} {l : Nat} {b : Body}
   refine ⟨h1, h2, h3, by omega, by omega, by omega, by omega⟩
 
 /-- The new body and the kept tokens refer to neither the reused cell nor the fresh location. -/
-theorem reuse_mass_avoid {H : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
+theorem reuse_mass_avoid {H : Heap nc} {external : Nat → Nat} {l : Nat} {b b' : Body}
     {rest kept : List RVal}
     (hc : H.cell? l = some (.live 1 .dyn b)) (hb : Balance H external (.loc l :: rest))
     (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept)) :
@@ -113,7 +115,7 @@ theorem reuse_mass_avoid {H : Heap} {external : Nat → Nat} {l : Nat} {b b' : B
   refine ⟨by omega, by omega, by omega, by omega⟩
 
 /-- Every location the new body or a kept token names is a live cell of `H` before the reuse. -/
-theorem reuse_mass_live {H : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
+theorem reuse_mass_live {H : Heap nc} {external : Nat → Nat} {l : Nat} {b b' : Body}
     {rest kept : List RVal}
     (hb : Balance H external (.loc l :: rest)) (hc : H.cell? l = some (.live 1 .dyn b))
     (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept))
@@ -129,7 +131,7 @@ theorem reuse_mass_live {H : Heap} {external : Nat → Nat} {l : Nat} {b b' : Bo
 
 /-- Exact counts are kept: the old cell's field tokens come back to the caller, the new cell's are
 taken from the caller (`hmass`); the fresh location has one reference, the caller's. -/
-theorem reuseCell_balance {H : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
+theorem reuseCell_balance {H : Heap nc} {external : Nat → Nat} {l : Nat} {b b' : Body}
     {rest kept : List RVal}
     (hc : H.cell? l = some (.live 1 .dyn b)) (hb : Balance H external (.loc l :: rest))
     (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept)) :
@@ -165,7 +167,7 @@ theorem reuseCell_balance {H : Heap} {external : Nat → Nat} {l : Nat} {b b' : 
     omega
 
 /-- Order is kept: the new cell is the newest, with a valid body whose fields name older cells. -/
-theorem reuseCell_heapOk {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
+theorem reuseCell_heapOk {H H' : Heap nc} {external : Nat → Nat} {l : Nat} {b b' : Body}
     {rest kept : List RVal} {r : RVal}
     (hok : HeapOk H) (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: rest))
@@ -185,7 +187,7 @@ theorem reuseCell_heapOk {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' 
 
 /-- Appending a cell keeps every value's readback when no live cell names the fresh location and
 the value is not it. -/
-theorem toFir_alloc {H : Heap} (pol : AllocPol) (b' : Body) (he : edgeCount H H.size = 0) :
+theorem toFir_alloc {H : Heap nc} (pol : AllocPol) (b' : Body) (he : edgeCount H H.size = 0) :
     ∀ fuel v, v ≠ .loc H.size → toFir (H.alloc pol b').2 fuel v = toFir H fuel v := by
   intro fuel
   induction fuel with
@@ -211,7 +213,7 @@ theorem toFir_alloc {H : Heap} (pol : AllocPol) (b' : Body) (he : edgeCount H H.
         simp only [Heap.alloc, Heap.cell?, Array.getElem?_push]
         have : k ≠ H.cells.size := hk
         simp [this]
-      simp only [toFir, hcell]
+      rw [toFir_succ_loc, toFir_succ_loc, hcell]
       cases hc : H.cell? k with
       | none => simp
       | some c =>
@@ -221,14 +223,14 @@ theorem toFir_alloc {H : Heap} (pol : AllocPol) (b' : Body) (he : edgeCount H H.
           simp only [hlist bk.fields (fields_avoid he hc)]
 
 /-- With the order invariant, a location's readback does not depend on fuel beyond its depth. -/
-theorem toFir_stable {H : Heap} (hok : HeapOk H) :
+theorem toFir_stable {H : Heap nc} (hok : HeapOk H) :
     ∀ k f, k < f → toFir H f (.loc k) = toFir H (k + 1) (.loc k) := by
   intro k
   induction k using Nat.strongRecOn with
   | _ k ih =>
     intro f hf
     obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
-    simp only [toFir]
+    rw [toFir_succ_loc, toFir_succ_loc]
     cases hc : H.cell? k with
     | none => simp
     | some c =>
@@ -254,21 +256,22 @@ theorem toFir_stable {H : Heap} (hok : HeapOk H) :
             simp only [toFirList, hv, ihvs hrest]
         simp only [hlist bk.fields hbody.2.2]
 
-theorem toFirList_mapM (H : Heap) (fuel : Nat) :
+theorem toFirList_mapM (H : Heap nc) (fuel : Nat) :
     ∀ vs : List RVal, toFirList H fuel vs = vs.mapM (toFir H fuel)
   | [] => by simp [toFirList]
   | v :: vs => by
     simp only [toFirList, List.mapM_cons, toFirList_mapM H fuel vs]
     cases toFir H fuel v <;> cases vs.mapM (toFir H fuel) <;> rfl
 
-/-- Readback is kept: every token the caller held and every old field reads back as before, and
-the fresh location reads back as the new constructor over the values its fields had. -/
-theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
+/-- Readback is kept, in either mode, for a new body the mode does not read as a natural's leaf
+cell: every token the caller held and every old field reads back as before, and the fresh location
+reads back as the new constructor over the values its fields had. -/
+theorem reuseCell_readbackN {H H' : Heap nc} {external : Nat → Nat} {l : Nat} {b b' : Body}
     {rest kept : List RVal} {r : RVal}
     (hok : HeapOk H) (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: rest))
     (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept))
-    (hr : reuseCell H l b' = some (r, H')) :
+    (hr : reuseCell H l b' = some (r, H')) (hn : natCellAt nc .dyn b' = none) :
     (∀ u ∈ rest ++ b.fields, H'.value? u = H.value? u) ∧
       H'.value? r = (b'.fields.mapM H.value?).map (Fir.Val.ctor b'.ctor) := by
   obtain ⟨rfl, rfl⟩ := reuseCell_of_some hc hr
@@ -315,7 +318,9 @@ theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b
           exact lt_size_of_dynCount (by omega)
         · exact Nat.lt_trans ((hok l 1 .dyn b hc).2.2.2.2 k hm) hl
       rw [toFir_stable hok k (H.size + 1 + 1) (by omega), toFir_stable hok k (H.size + 1) (by omega)]
-  · simp only [Heap.value?, hsize, toFir, reusedHeap_new]
+  · simp only [Heap.value?, hsize]
+    rw [toFir_succ_loc, reusedHeap_new]
+    simp only [hn]
     rw [toFirList_mapM]
     have hfields : ∀ vs : List RVal, refsIn l vs = 0 → refsIn H.size vs = 0 →
         vs.mapM (toFir (reusedHeap H l b') (H.size + 1)) = vs.mapM (toFir H (H.size + 1)) := by
@@ -330,5 +335,17 @@ theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b
         simp only [List.mapM_cons, hsame _ v hvl hvs, ih (by omega) (by omega)]
     rw [hfields b'.fields a1 a3]
     rfl
+
+/-- Readback is kept: every token the caller held and every old field reads back as before, and
+the fresh location reads back as the new constructor over the values its fields had. -/
+theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
+    {rest kept : List RVal} {r : RVal}
+    (hok : HeapOk H) (hc : H.cell? l = some (.live 1 .dyn b))
+    (hb : Balance H external (.loc l :: rest))
+    (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept))
+    (hr : reuseCell H l b' = some (r, H')) :
+    (∀ u ∈ rest ++ b.fields, H'.value? u = H.value? u) ∧
+      H'.value? r = (b'.fields.mapM H.value?).map (Fir.Val.ctor b'.ctor) :=
+  reuseCell_readbackN hok hc hb hmass hr rfl
 
 end IxCC.Own.Rc

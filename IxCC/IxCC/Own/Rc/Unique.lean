@@ -4,6 +4,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 /-! ## The uniqueness test, abstractly
 
 `uniqueOf H v` holds exactly for a location naming a live dynamic cell with one reference: the
@@ -13,13 +15,13 @@ the caller's (`uniqueOf_exclusive`). -/
 
 /-- A live dynamic cell with one reference. Immediates, static cells and dead locations are never
 unique. -/
-def uniqueOf (H : Heap) : RVal → Bool
+def uniqueOf (H : Heap nc) : RVal → Bool
   | .loc l => match H.cell? l with
     | some (.live rc .dyn _) => rc == 1
     | _ => false
   | _ => false
 
-theorem uniqueOf_loc {H : Heap} {l : Nat} :
+theorem uniqueOf_loc {H : Heap nc} {l : Nat} :
     uniqueOf H (.loc l) = true ↔ ∃ b, H.cell? l = some (.live 1 .dyn b) := by
   simp only [uniqueOf]
   split
@@ -28,7 +30,7 @@ theorem uniqueOf_loc {H : Heap} {l : Nat} :
 
 /-- With the caller's token for `l` among the balanced tokens and `l` unique, nothing else refers
 to `l`: no external owner, no other token, no field of a live cell. -/
-theorem uniqueOf_exclusive {H : Heap} {external : Nat → Nat} {l : Nat} {rest : List RVal}
+theorem uniqueOf_exclusive {H : Heap nc} {external : Nat → Nat} {l : Nat} {rest : List RVal}
     (hb : Balance H external (.loc l :: rest)) (hu : uniqueOf H (.loc l) = true) :
     external l = 0 ∧ refsIn l rest = 0 ∧ edgeCount H l = 0 := by
   obtain ⟨b, hc⟩ := uniqueOf_loc.mp hu

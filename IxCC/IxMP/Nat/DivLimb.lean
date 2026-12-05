@@ -33,9 +33,9 @@ def divLimb (x : Natural) (d : UInt64) : Natural :=
 def modLimb (x : Natural) (d : UInt64) : Natural :=
   if d = 0 then x
   else
-    let s := IxMP.Word.clz d
     let res := divLimbCore x.limbs d
     if h : 0 < res.size then
+      let s := IxMP.Word.clz d
       let r := res[res.size - 1] >>> s
       ofLimbs ((Array.emptyWithCapacity (res.size % 2 + 1)).push r)
     else x

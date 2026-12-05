@@ -8,29 +8,31 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result later)
 
-theorem ResultRel.ofOption {α : Type} {H : Heap} {external : Nat → Nat}
-    {o : Option α} {f : α → Result Fir.Val} {target : Result (RVal × Heap)}
+theorem ResultRel.ofOption {α : Type} {H : Heap nc} {external : Nat → Nat}
+    {o : Option α} {f : α → Result Fir.Val} {target : Result (RVal × Heap nc)}
     (h : ∀ a, o = some a → ResultRel H external (f a) target) :
     ResultRel H external ((Result.ofOption o).bind f) target := by
   cases ho : o with
   | none => exact .stuck
   | some a => exact h a ho
 
-theorem ResultRel.later {H : Heap} {external : Nat → Nat} {k : Nat}
-    {f : Nat → Result Fir.Val} {g : Nat → Result (RVal × Heap)}
+theorem ResultRel.later {H : Heap nc} {external : Nat → Nat} {k : Nat}
+    {f : Nat → Result Fir.Val} {g : Nat → Result (RVal × Heap nc)}
     (h : ∀ k', k' < k → ResultRel H external (f k') (g k')) :
     ResultRel H external (later k f) (later k g) := by
   cases k with
   | zero => exact .timeout
   | succ k => exact h k (by omega)
 
-theorem ResultRel.bind_frame {H H₀ : Heap} {external external₀ : Nat → Nat}
-    {source : Result Fir.Val} {target : Result (RVal × Heap)}
+theorem ResultRel.bind_frame {H H₀ : Heap nc} {external external₀ : Nat → Nat}
+    {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
     (h : ResultRel H external source target)
-    {f : Fir.Val → Result Fir.Val} {g : RVal × Heap → Result (RVal × Heap)}
+    {f : Fir.Val → Result Fir.Val} {g : RVal × Heap nc → Result (RVal × Heap nc)}
     (step : ∀ w v H', Proof.Den H' v w → Balance H' external [v] → ExternalPreserved H H' external →
       ResultRel H₀ external₀ (f w) (g (v, H'))) :
     ResultRel H₀ external₀ (source.bind f) (target.bind g) := by
@@ -41,10 +43,10 @@ theorem ResultRel.bind_frame {H H₀ : Heap} {external external₀ : Nat → Nat
   | resource r => exact .resource r
   | stuck => exact .stuck
 
-theorem ResultRel.bind_frame_reach {H H₀ : Heap} {external external₀ : Nat → Nat}
-    {source : Result Fir.Val} {target : Result (RVal × Heap)}
+theorem ResultRel.bind_frame_reach {H H₀ : Heap nc} {external external₀ : Nat → Nat}
+    {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
     (h : ResultRel H external source target)
-    {f : Fir.Val → Result Fir.Val} {g : RVal × Heap → Result (RVal × Heap)}
+    {f : Fir.Val → Result Fir.Val} {g : RVal × Heap nc → Result (RVal × Heap nc)}
     (step : ∀ w v H', Proof.Den H' v w → Balance H' external [v] → ExternalPreserved H H' external →
       ReachablePreserved H H' external → ResultRel H₀ external₀ (f w) (g (v, H'))) :
     ResultRel H₀ external₀ (source.bind f) (target.bind g) := by
@@ -55,7 +57,7 @@ theorem ResultRel.bind_frame_reach {H H₀ : Heap} {external external₀ : Nat �
   | resource r => exact .resource r
   | stuck => exact .stuck
 
-theorem ExternalPreserved.of_values {H H' : Heap} {external : Nat → Nat}
+theorem ExternalPreserved.of_values {H H' : Heap nc} {external : Nat → Nat}
     (h : ∀ root, ExternalRoot external root → H.value? root = H'.value? root) :
     ExternalPreserved H H' external := by
   intro root w hr hd
@@ -63,29 +65,29 @@ theorem ExternalPreserved.of_values {H H' : Heap} {external : Nat → Nat}
   rw [← h root hr]
   exact hd
 
-theorem ResultRelFull.ofOption {α : Type} {H : Heap} {external : Nat → Nat} {priv : Nat → Prop}
+theorem ResultRelFull.ofOption {α : Type} {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
     {ctors : List Lam.CtorInfo} {retUniq strictCtor0 : Bool}
-    {o : Option α} {f : α → Result Fir.Val} {target : Result (RVal × Heap)}
+    {o : Option α} {f : α → Result Fir.Val} {target : Result (RVal × Heap nc)}
     (h : ∀ a, o = some a → ResultRelFull H external priv ctors retUniq strictCtor0 (f a) target) :
     ResultRelFull H external priv ctors retUniq strictCtor0 ((Result.ofOption o).bind f) target := by
   cases ho : o with
   | none => exact .stuck
   | some a => exact h a ho
 
-theorem ResultRelFull.later {H : Heap} {external : Nat → Nat} {priv : Nat → Prop}
+theorem ResultRelFull.later {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
     {ctors : List Lam.CtorInfo} {retUniq strictCtor0 : Bool} {k : Nat}
-    {f : Nat → Result Fir.Val} {g : Nat → Result (RVal × Heap)}
+    {f : Nat → Result Fir.Val} {g : Nat → Result (RVal × Heap nc)}
     (h : ∀ k', k' < k → ResultRelFull H external priv ctors retUniq strictCtor0 (f k') (g k')) :
     ResultRelFull H external priv ctors retUniq strictCtor0 (later k f) (later k g) := by
   cases k with
   | zero => exact .timeout
   | succ k => exact h k (by omega)
 
-theorem ResultRelFull.bind_frame_full {H H₀ : Heap} {external external₀ : Nat → Nat}
+theorem ResultRelFull.bind_frame_full {H H₀ : Heap nc} {external external₀ : Nat → Nat}
     {priv priv₀ : Nat → Prop} {ctors : List Lam.CtorInfo} {retUniq retUniq₀ strictCtor0 : Bool}
-    {source : Result Fir.Val} {target : Result (RVal × Heap)}
+    {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
     (h : ResultRelFull H external priv ctors retUniq strictCtor0 source target)
-    {f : Fir.Val → Result Fir.Val} {g : RVal × Heap → Result (RVal × Heap)}
+    {f : Fir.Val → Result Fir.Val} {g : RVal × Heap nc → Result (RVal × Heap nc)}
     (step : ∀ w v H', Proof.Den H' v w → Balance H' external [v] →
       ExternalPreserved H H' external → ReachablePreserved H H' external →
       PrivPreserved H H' priv → (∀ l, priv l → v ≠ .loc l) →

@@ -9,6 +9,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 theorem programDomain_function {P : Fir.Program} (h : programDomain P = true)
     {f : Fir.FunId} {fd : Fir.Fun} (hf : f < P.size) (hd : P.fun? f = some fd) :
     funDomain fd = true ∧ fresh [] (fd.params.map (·.1)) = true ∧
@@ -157,13 +159,13 @@ private theorem jump_measure_norm {j : Fir.JoinId} {J : List JEntry} {e : JEntry
 section
 set_option linter.unusedSectionVars false
 variable (F : Fir.Program) (bodies : Src.NatMap Code) {k : Nat}
-  (ih : ∀ j < k, ∀ ρ J H c slots,
+  (ih : ∀ j < k, ∀ ρ J (H : Heap nc) c slots,
     eval { source := normalizeProgramContracts F, bodies } j ρ J H c slots =
       eval { source := F, bodies } j ρ J H c slots)
 include ih
 
 theorem callFun_normalizeProgramContracts_of (fd : Fir.Fun) (body : Code)
-    (vs : List RVal) (H : Heap) :
+    (vs : List RVal) (H : Heap nc) :
     callFun { source := normalizeProgramContracts F, bodies } k (normalizeFunContracts fd) body vs H =
       callFun { source := F, bodies } k fd body vs H := by
   unfold callFun normalizeFunContracts
@@ -174,7 +176,7 @@ theorem callFun_normalizeProgramContracts_of (fd : Fir.Fun) (body : Code)
     | succ j => exact ih j (Nat.lt_succ_self j) _ [] H body .leaf
   · rfl
 
-theorem evalCall_normalizeProgramContracts_of (f : Fir.FunId) (vs : List RVal) (H : Heap) :
+theorem evalCall_normalizeProgramContracts_of (f : Fir.FunId) (vs : List RVal) (H : Heap nc) :
     evalCall { source := normalizeProgramContracts F, bodies } k f vs H =
       evalCall { source := F, bodies } k f vs H := by
   rw [evalCall_eq, evalCall_eq]
@@ -191,7 +193,7 @@ theorem evalCall_normalizeProgramContracts_of (f : Fir.FunId) (vs : List RVal) (
       exact callFun_normalizeProgramContracts_of F bodies ih fd body vs H
 
 mutual
-theorem eval_normalizeProgramContracts_of (ρ : Own.Env) (J : List JEntry) (H : Heap)
+theorem eval_normalizeProgramContracts_of (ρ : Own.Env) (J : List JEntry) (H : Heap nc)
     (c : Code) (slots : Src.NatMap Own.RVal) :
     eval { source := normalizeProgramContracts F, bodies } k ρ J H c slots =
       eval { source := F, bodies } k ρ J H c slots := by
@@ -298,7 +300,7 @@ decreasing_by
     | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
     | (simp only [Code.size] at this ⊢; omega)
 
-theorem evalAlts_normalizeProgramContracts_of (ρ : Own.Env) (J : List JEntry) (H : Heap)
+theorem evalAlts_normalizeProgramContracts_of (ρ : Own.Env) (J : List JEntry) (H : Heap nc)
     (key : Key.CtorKey) (alts : List Alt) (d : Option Code) (slots : Src.NatMap Own.RVal) :
     evalAlts { source := normalizeProgramContracts F, bodies } k ρ J H key alts d slots =
       evalAlts { source := F, bodies } k ρ J H key alts d slots := by
@@ -323,7 +325,7 @@ end
 end
 
 theorem eval_normalizeProgramContracts_slots (F : Fir.Program) (bodies : Src.NatMap Code) :
-    ∀ k ρ J H c slots,
+    ∀ k ρ J (H : Heap nc) c slots,
       eval { source := normalizeProgramContracts F, bodies } k ρ J H c slots =
         eval { source := F, bodies } k ρ J H c slots := by
   intro k
@@ -331,13 +333,13 @@ theorem eval_normalizeProgramContracts_slots (F : Fir.Program) (bodies : Src.Nat
   | _ k ih => intro ρ J H c slots; exact eval_normalizeProgramContracts_of F bodies ih ρ J H c slots
 
 theorem eval_normalizeProgramContracts (F : Fir.Program) (bodies : Src.NatMap Code) :
-    ∀ k ρ J H c,
+    ∀ k ρ J (H : Heap nc) c,
       eval { source := normalizeProgramContracts F, bodies } k ρ J H c =
         eval { source := F, bodies } k ρ J H c :=
   fun k ρ J H c => eval_normalizeProgramContracts_slots F bodies k ρ J H c .leaf
 
 theorem evalCall_normalizeProgramContracts (F : Fir.Program) (bodies : Src.NatMap Code)
-    (k : Nat) (f : Fir.FunId) (vs : List RVal) (H : Heap) :
+    (k : Nat) (f : Fir.FunId) (vs : List RVal) (H : Heap nc) :
     evalCall { source := normalizeProgramContracts F, bodies } k f vs H =
       evalCall { source := F, bodies } k f vs H :=
   evalCall_normalizeProgramContracts_of F bodies
