@@ -1372,9 +1372,9 @@ def blake3G (a b c d mx my : UInt32) : QuarterOut :=
   let b2 := UInt32.lor (UInt32.shiftRight t4 (UInt32.ofNat 7)) (UInt32.shiftLeft t4 (UInt32.ofNat 25))
   { a := a2, b := b2, c := c2, d := d2 }
 
-/-- One full BLAKE3 round (4 column + 4 diagonal quarter-rounds), shared as one
-memoized Peephole-fused chip across all compressions. -/
-@[circuit_noinline]
+/-- One full BLAKE3 round (4 column + 4 diagonal quarter-rounds), inlined into
+`blake3Compress` so no dead non-intrinsic BLAKE3 helper remains in compiled FIR. -/
+@[circuit_inline]
 def blake3Round (s : State16) (m : Block16) : State16 :=
   let c0 := blake3G s.v0 s.v4 s.v8 s.v12 m.m0 m.m1
   let c1 := blake3G s.v1 s.v5 s.v9 s.v13 m.m2 m.m3
@@ -1411,16 +1411,41 @@ def blake3CompressLoop (rem : Nat) (s : State16) (m : Block16) : Digest32 :=
     blake3CompressLoop k s1 (blake3Permute m)
 termination_by structural rem
 
-/-- Full BLAKE3 block compression with 64-bit chunk counter `(ctrLo, ctrHi)`. -/
+/-- Full BLAKE3 block compression with 64-bit chunk counter `(ctrLo, ctrHi)`. The 7 rounds are
+unrolled directly inside `blake3Compress` so `blake3CompressLoop` is unreachable from live code. -/
 @[circuit_noinline, circuit_intrinsic "blake3.compress"]
 def blake3Compress (cv : Digest32) (m : Block16) (ctrLo ctrHi blockLen flags : UInt32) : Digest32 :=
   let iv := blake3IV
-  let st : State16 :=
+  let s0 : State16 :=
     { v0 := cv.w0, v1 := cv.w1, v2 := cv.w2, v3 := cv.w3
       v4 := cv.w4, v5 := cv.w5, v6 := cv.w6, v7 := cv.w7
       v8 := iv.w0, v9 := iv.w1, v10 := iv.w2, v11 := iv.w3
       v12 := ctrLo, v13 := ctrHi, v14 := blockLen, v15 := flags }
-  blake3CompressLoop 6 st m
+  let s1 := blake3Round s0 m
+  let m1 := blake3Permute m
+  let s2 := blake3Round s1 m1
+  let m2 := blake3Permute m1
+  let s3 := blake3Round s2 m2
+  let m3 := blake3Permute m2
+  let s4 := blake3Round s3 m3
+  let m4 := blake3Permute m3
+  let s5 := blake3Round s4 m4
+  let m5 := blake3Permute m4
+  let s6 := blake3Round s5 m5
+  let m6 := blake3Permute m5
+  let s7 := blake3Round s6 m6
+  { w0 := UInt32.xor s7.v0 s7.v8,  w1 := UInt32.xor s7.v1 s7.v9
+    w2 := UInt32.xor s7.v2 s7.v10, w3 := UInt32.xor s7.v3 s7.v11
+    w4 := UInt32.xor s7.v4 s7.v12, w5 := UInt32.xor s7.v5 s7.v13
+    w6 := UInt32.xor s7.v6 s7.v14, w7 := UInt32.xor s7.v7 s7.v15 }
+
+theorem blake3Compress_eq_loop (cv : Digest32) (m : Block16) (ctrLo ctrHi blockLen flags : UInt32) :
+    blake3Compress cv m ctrLo ctrHi blockLen flags =
+      blake3CompressLoop 6
+        { v0 := cv.w0, v1 := cv.w1, v2 := cv.w2, v3 := cv.w3
+          v4 := cv.w4, v5 := cv.w5, v6 := cv.w6, v7 := cv.w7
+          v8 := blake3IV.w0, v9 := blake3IV.w1, v10 := blake3IV.w2, v11 := blake3IV.w3
+          v12 := ctrLo, v13 := ctrHi, v14 := blockLen, v15 := flags } m := rfl
 
 /-- Pack 4 little-endian bytes (`0..255`) into a `UInt32`. -/
 @[circuit_inline]
