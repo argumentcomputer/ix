@@ -1,5 +1,6 @@
 import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarNat
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -94,3 +95,51 @@ statements are their instances at the default mode. -/
 
 /-- info: 'IxCC.Rt.Rc.Array.arr_wrapper_specN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Rt.Rc.Array.arr_wrapper_specN
+
+/-! R-2b-1 (2b): the default reading of a heap with no natural's cell, the hook for test elision, and the
+big mode's scalar primitive (`Rt/Rc/Proof/NoNatCell.lean`, `Cfg/Rc/Proof/Physical/Bridge/ScalarNat.lean`). -/
+
+/-- info: 'IxCC.Own.NoNatCell.toFir_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.toFir_eq
+
+/-- info: 'IxCC.Own.NoNatCell.den_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.den_iff
+
+/-- info: 'IxCC.Own.NoNatCell.natIn_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.natIn_eq
+
+/-- info: 'IxCC.Own.NoNatCell.asCtor_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.asCtor_eq
+
+/-- info: 'IxCC.Own.NoNatCell.asArr_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.asArr_eq
+
+/-- info: 'IxCC.Own.immFact_of' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.immFact_of
+
+/-- info: 'IxCC.Own.NoNatCell.natArgsIn_eq' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.natArgsIn_eq
+
+/-- info: 'IxCC.Own.Plain.natArgs_denN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.natArgs_denN
+
+/-- info: 'IxCC.Own.Plain.primResult_immUniqN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.primResult_immUniqN
+
+/-- info: 'IxCC.Own.Plain.primResult_args_immUniqN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.primResult_args_immUniqN
+
+/-- info: 'IxCC.Own.Plain.evalPrim_of_primResult' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalPrim_of_primResult
+
+/-- info: 'IxCC.Own.Plain.evalPrim_keeps_noNatCell' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.evalPrim_keeps_noNatCell
+
+/-- info: 'IxCC.Cfg.Rc.step_prim_true' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.step_prim_true
+
+/-- info: 'IxCC.Cfg.Rc.step_prim_true_small' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.step_prim_true_small
+
+/-- info: 'IxCC.Cfg.Rc.step_prim_true_big' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.step_prim_true_big

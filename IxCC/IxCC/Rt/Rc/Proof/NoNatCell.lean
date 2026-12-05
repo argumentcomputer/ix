@@ -58,4 +58,147 @@ theorem NoNatCell.asNat_val {H : Heap nc} (hno : NoNatCell H) {v : RVal} {n : Na
   rw [PVal.asNat_val] at h
   exact hno.natIn_lit h
 
+/-! ## The default reading of a heap with no natural's cell
+
+`Heap.toDefault H` is `H`'s cells read in the default mode. On a heap with no natural's cell every
+reader the big mode changes (`toFir`, `RVal.asCtor`, `RVal.natIn`, `RVal.asArr`) reads as the
+default mode does, so a fact the default mode's lemmas give about `H.toDefault` is a fact about
+`H`. -/
+
+/-- A heap's cells, read in the default mode. -/
+def Heap.toDefault (H : Heap nc) : Heap := ⟨H.cells⟩
+
+@[simp] theorem Heap.toDefault_cell? (H : Heap nc) (ℓ : Nat) : H.toDefault.cell? ℓ = H.cell? ℓ := rfl
+
+@[simp] theorem Heap.toDefault_size (H : Heap nc) : H.toDefault.size = H.size := rfl
+
+/-- A heap of the default mode is its own default reading. -/
+theorem Heap.toDefault_self (H : Heap) : H.toDefault = H := rfl
+
+/-- Every heap's default reading has no natural's cell. -/
+theorem noNatCell_toDefault (H : Heap nc) : NoNatCell H.toDefault := noNatCell_default _
+
+theorem NoNatCell.toFir_toFirList {H : Heap nc} (hno : NoNatCell H) (fuel : Nat) :
+    (∀ v, toFir H fuel v = toFir H.toDefault fuel v) ∧
+      (∀ vs, toFirList H fuel vs = toFirList H.toDefault fuel vs) := by
+  have lists : ∀ fuel, (∀ v, toFir H fuel v = toFir H.toDefault fuel v) →
+      ∀ vs, toFirList H fuel vs = toFirList H.toDefault fuel vs := by
+    intro fuel each vs
+    induction vs with
+    | nil => simp [toFirList]
+    | cons v vs ih => simp only [toFirList, each v, ih]
+  induction fuel with
+  | zero =>
+    refine ⟨fun v => ?_, lists 0 (fun v => ?_)⟩ <;>
+    cases v <;> cases nc <;> simp [toFir]
+  | succ fuel ih =>
+    have each : ∀ v, toFir H (fuel + 1) v = toFir H.toDefault (fuel + 1) v := by
+      intro v
+      cases v with
+      | loc ℓ =>
+        rw [toFir_succ_loc, toFir_succ_loc, Heap.toDefault_cell?]
+        cases hc : H.cell? ℓ with
+        | none => rfl
+        | some c =>
+          cases c with
+          | dead => rfl
+          | live r m b =>
+            simp only [hno ℓ r m b hc, natCellAt_false, (lists fuel ih.1) b.fields]
+      | lit _ | ctor0 _ | erased => cases nc <;> simp [toFir]
+    exact ⟨each, lists (fuel + 1) each⟩
+
+/-- On a heap with no natural's cell, `toFir` is the default reading's. -/
+theorem NoNatCell.toFir_eq {H : Heap nc} (hno : NoNatCell H) (fuel : Nat) (v : RVal) :
+    toFir H fuel v = toFir H.toDefault fuel v :=
+  (hno.toFir_toFirList fuel).1 v
+
+/-- On a heap with no natural's cell, a denotation is the default reading's. -/
+theorem NoNatCell.den_iff {H : Heap nc} (hno : NoNatCell H) {v : RVal} {w : Fir.Val} :
+    Proof.Den H v w ↔ Proof.Den H.toDefault v w := by
+  unfold Proof.Den Heap.value?
+  rw [hno.toFir_eq, Heap.toDefault_size]
+
+/-- On a heap with no natural's cell, a list of denotations is the default reading's. -/
+theorem NoNatCell.dens_iff {H : Heap nc} (hno : NoNatCell H) {vs : List RVal} {ws : List Fir.Val} :
+    Sem.Forall2 (Proof.Den H) vs ws ↔ Sem.Forall2 (Proof.Den H.toDefault) vs ws :=
+  ⟨fun h => h.mono (fun _ _ d => hno.den_iff.mp d), fun h => h.mono (fun _ _ d => hno.den_iff.mpr d)⟩
+
+/-- On a heap with no natural's cell, a value as a natural is the default reading's. -/
+theorem NoNatCell.natIn_eq {H : Heap nc} (hno : NoNatCell H) (v : RVal) :
+    v.natIn H = v.natIn H.toDefault := by
+  cases v with
+  | loc ℓ =>
+    rw [RVal.natIn_loc, RVal.natIn_loc, Heap.toDefault_cell?]
+    cases hc : H.cell? ℓ with
+    | none => rfl
+    | some c =>
+      cases c with
+      | dead => rfl
+      | live r m b => simp only [hno ℓ r m b hc, natCellAt_false]
+  | lit l => cases l <;> cases nc <;> simp [RVal.natIn]
+  | ctor0 _ | erased => cases nc <;> simp [RVal.natIn]
+
+/-- On a heap with no natural's cell, a value as a constructor is the default reading's. -/
+theorem NoNatCell.asCtor_eq {H : Heap nc} (hno : NoNatCell H) (K : Lam.Known) (v : RVal) :
+    RVal.asCtor K H v = RVal.asCtor K H.toDefault v := by
+  cases v with
+  | loc ℓ =>
+    rw [RVal.asCtor_loc, RVal.asCtor_loc, Heap.toDefault_cell?]
+    cases hc : H.cell? ℓ with
+    | none => rfl
+    | some c =>
+      cases c with
+      | dead => rfl
+      | live r m b => simp only [hno ℓ r m b hc, natCellAt_false]
+  | lit _ | ctor0 _ | erased => exact Proof.asCtor_imm K H H.toDefault (fun l h => by cases h)
+
+/-- On a heap with no natural's cell, a value as an array is the default reading's. -/
+theorem NoNatCell.asArr_eq {H : Heap nc} (hno : NoNatCell H) (v : RVal) :
+    RVal.asArr H v = RVal.asArr H.toDefault v := by
+  cases v with
+  | loc ℓ =>
+    rw [RVal.asArr_loc, RVal.asArr_loc, Heap.toDefault_cell?]
+    cases hc : H.cell? ℓ with
+    | none => rfl
+    | some c =>
+      cases c with
+      | dead => rfl
+      | live r m b => simp only [hno ℓ r m b hc, natCellAt_false]
+  | lit _ | ctor0 _ | erased => cases nc <;> rfl
+
+/-! ## Why a natural operand is an immediate (the hook for test elision)
+
+In the big mode a natural operand may be a natural's cell, so the lowering at `true` will test its
+tag before untagging it, unless a checked fact says it is an immediate. `ImmFact H v` is what either
+gives the simulation: the operand's Own value, read as a natural, is a literal (its tagged word is
+then the immediate `2n + 1`, below `2^63` by the representation relation). Its sources:
+* `ImmChecked nc`, a checked reason to omit the test. Its only instance today is the default mode
+  (`ImmChecked.default`: no cell is a natural's). Later: a shape bound `≤ natLt 2^63` from the
+  checked shape certificate, and provenance from a tag-tested primitive, both recomputed by the
+  replay.
+* `NoNatCell H`, the dynamic invariant of R-2b-1 (the machine creates no natural's cell): under it
+  every tag test passes. -/
+
+/-- An operand's Own value, read as a natural, is a literal. -/
+def ImmFact (H : Heap nc) (v : RVal) : Prop := ∀ n, v.natIn H = some n → v = .lit (.nat n)
+
+/-- A checked reason that no natural operand needs a tag test. Today's only reason is the default
+mode. -/
+inductive ImmChecked : Bool → Prop
+  | default : ImmChecked false
+
+/-- With no natural's cell every operand is an immediate when read as a natural. -/
+theorem NoNatCell.immFact {H : Heap nc} (hno : NoNatCell H) (v : RVal) : ImmFact H v :=
+  fun _ h => hno.natIn_lit h
+
+/-- A checked reason gives the fact on every heap of its mode. -/
+theorem ImmChecked.immFact {H : Heap nc} (hc : ImmChecked nc) (v : RVal) : ImmFact H v := by
+  cases hc
+  exact (noNatCell_default H).immFact v
+
+/-- **An operand of a natural primitive is an immediate**: either the lowering tested its tag,
+which passes under the invariant, or a checked fact says so. -/
+theorem immFact_of {H : Heap nc} (h : ImmChecked nc ∨ NoNatCell H) (v : RVal) : ImmFact H v :=
+  h.elim (fun hc => hc.immFact v) (fun hno => hno.immFact v)
+
 end IxCC.Own
