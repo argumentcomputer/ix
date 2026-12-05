@@ -1,0 +1,167 @@
+import IxMP.Nat.MulFast
+import IxMP.Nat.Proof.Mul
+import IxMP.Mpn.Proof.Karatsuba
+
+/-!
+# Subquadratic multiplication of naturals is multiplication (`IxMP.Nat.Proof.MulFast`)
+
+* `natOfLimbs_mulFastLimbs`: for every threshold and any limb arrays, `mulFastLimbs thr a b`
+  denotes the product;
+* `toNat_mulFastWith`: `(mulFastWith thr x y).toNat = x.toNat * y.toNat`, every `thr`;
+* `toNat_mulFast`: `(mulFast x y).toNat = x.toNat * y.toNat`, no side condition.
+
+The work buffer holds copies of the operands at `n + m` and `2n + m` (`appendFrom` keeps the limbs it
+is appended to and puts the appended array's limbs after them: `limbAt_appendFrom`); `mulKW_spec`
+gives the product in `w[0, n + m)`; `popTo` keeps exactly those limbs (`popTo_spec`).
+-/
+
+set_option autoImplicit false
+
+namespace IxMP.Natural
+
+open IxMP.Spec
+
+/-- **The limbs of `appendFrom acc b i`**: those of `acc`, then `b[i ..]`. -/
+theorem limbAt_appendFrom (b : Array UInt64) : ∀ (k : Nat) (acc : Array UInt64) (i : Nat),
+    b.size - i = k → ∀ j, limbAt (appendFrom acc b i) j =
+      if j < acc.size then limbAt acc j else limbAt b (j - acc.size + i) := by
+  intro k
+  induction k with
+  | zero =>
+    intro acc i hk j
+    rw [appendFrom, dite_eq_right (show ¬ i < b.size by omega)]
+    by_cases hj : j < acc.size
+    · rw [ite_eq_left hj]
+    · rw [ite_eq_right hj, limbAt_of_le (Nat.le_of_not_lt hj),
+        limbAt_of_le (a := b) (i := j - acc.size + i) (by omega)]
+  | succ k ih =>
+    intro acc i hk j
+    have hi : i < b.size := by omega
+    rw [appendFrom, dite_eq_left hi, ih (acc.push b[i]) (i + 1) (by omega) j, Array.size_push]
+    by_cases hj : j < acc.size
+    · rw [ite_eq_left (by omega : j < acc.size + 1), ite_eq_left hj, limbAt_push,
+        ite_eq_right (by omega : j ≠ acc.size)]
+    · rw [ite_eq_right hj]
+      by_cases hj2 : j = acc.size
+      · rw [ite_eq_left (by omega : j < acc.size + 1), limbAt_push, ite_eq_left hj2, hj2,
+          Nat.sub_self, Nat.zero_add, limbAt_of_lt hi]
+      · rw [ite_eq_right (by omega : ¬ j < acc.size + 1)]
+        congr 1
+        omega
+
+/-- Appending keeps every window of what it is appended to. -/
+theorem natOfWindow_appendFrom_low (acc b : Array UInt64) (off len : Nat)
+    (h : off + len ≤ acc.size) :
+    natOfWindow (appendFrom acc b 0) off len = natOfWindow acc off len :=
+  natOfWindow_congr (fun i _ => by
+    rw [limbAt_appendFrom b b.size acc 0 (Nat.sub_zero _), ite_eq_left (by omega : off + i < acc.size)])
+
+/-- The appended array is the window just above what it is appended to. -/
+theorem natOfWindow_appendFrom_high (acc b : Array UInt64) :
+    natOfWindow (appendFrom acc b 0) acc.size b.size = natOfLimbs b.toList := by
+  rw [natOfLimbs_toList]
+  exact natOfWindow_congr (fun i _ => by
+    rw [limbAt_appendFrom b b.size acc 0 (Nat.sub_zero _), ite_eq_right (by omega : ¬ acc.size + i < acc.size)]
+    congr 1
+    omega)
+
+theorem size_appendFrom0 (acc b : Array UInt64) :
+    (appendFrom acc b 0).size = acc.size + b.size := by
+  rw [size_appendFrom b b.size acc 0 (Nat.sub_zero _), Nat.sub_zero]
+
+/-- The size of the work buffer: `7n + 2m`. -/
+theorem size_workBuffer (a b : Array UInt64) :
+    (workBuffer a b).size = 7 * a.size + 2 * b.size := by
+  unfold workBuffer
+  simp only [size_appendFrom0]
+  have h0 : (Array.emptyWithCapacity (7 * a.size + 2 * b.size) : Array UInt64).size = 0 := rfl
+  omega
+
+/-- The work buffer holds `a` at `n + m` and `b` at `2n + m`. -/
+theorem workBuffer_operands (a b : Array UInt64) :
+    natOfWindow (workBuffer a b) (a.size + b.size) a.size = natOfLimbs a.toList ∧
+    natOfWindow (workBuffer a b) (2 * a.size + b.size) b.size = natOfLimbs b.toList := by
+  unfold workBuffer
+  dsimp only
+  generalize hE : (Array.emptyWithCapacity (7 * a.size + 2 * b.size) : Array UInt64) = E
+  have hE0 : E.size = 0 := by rw [← hE]; rfl
+  generalize hW2 : appendFrom (appendFrom E a 0) b 0 = W2
+  have hs2 : W2.size = a.size + b.size := by rw [← hW2, size_appendFrom0, size_appendFrom0, hE0]; omega
+  generalize hW3 : appendFrom W2 a 0 = W3
+  have hs3 : W3.size = 2 * a.size + b.size := by rw [← hW3, size_appendFrom0, hs2]; omega
+  generalize hW4 : appendFrom W3 b 0 = W4
+  have hs4 : W4.size = 2 * a.size + 2 * b.size := by rw [← hW4, size_appendFrom0, hs3]; omega
+  have hlow : ∀ (off len : Nat), off + len ≤ W4.size →
+      natOfWindow (appendFrom (appendFrom (appendFrom (appendFrom (appendFrom W4 a 0) a 0) a 0) a 0) a 0)
+        off len = natOfWindow W4 off len := by
+    intro off len hol
+    have h1 : off + len ≤ (appendFrom W4 a 0).size := by rw [size_appendFrom0]; omega
+    have h2 : off + len ≤ (appendFrom (appendFrom W4 a 0) a 0).size := by
+      rw [size_appendFrom0, size_appendFrom0]; omega
+    have h3 : off + len ≤ (appendFrom (appendFrom (appendFrom W4 a 0) a 0) a 0).size := by
+      rw [size_appendFrom0, size_appendFrom0, size_appendFrom0]; omega
+    have h4 : off + len ≤ (appendFrom (appendFrom (appendFrom (appendFrom W4 a 0) a 0) a 0) a 0).size := by
+      rw [size_appendFrom0, size_appendFrom0, size_appendFrom0, size_appendFrom0]; omega
+    rw [natOfWindow_appendFrom_low _ _ _ _ h4, natOfWindow_appendFrom_low _ _ _ _ h3,
+      natOfWindow_appendFrom_low _ _ _ _ h2, natOfWindow_appendFrom_low _ _ _ _ h1,
+      natOfWindow_appendFrom_low _ _ _ _ hol]
+  refine ⟨?_, ?_⟩
+  · rw [hlow (a.size + b.size) a.size (by omega), ← hW4,
+      natOfWindow_appendFrom_low W3 b (a.size + b.size) a.size (by omega), ← hW3, ← hs2]
+    exact natOfWindow_appendFrom_high W2 a
+  · rw [hlow (2 * a.size + b.size) b.size (by omega), ← hW4, ← hs3]
+    exact natOfWindow_appendFrom_high W3 b
+
+/-- **`popTo w k`** keeps the first `k` limbs of `w`, for `k ≤ w.size`. -/
+theorem popTo_spec : ∀ (t : Nat) (w : Array UInt64) (k : Nat), w.size - k = t → k ≤ w.size →
+    (popTo w k).size = k ∧ ∀ j, j < k → limbAt (popTo w k) j = limbAt w j := by
+  intro t
+  induction t with
+  | zero =>
+    intro w k ht hk
+    rw [popTo, ite_eq_right (by omega : ¬ k < w.size)]
+    exact ⟨by omega, fun _ _ => rfl⟩
+  | succ t ih =>
+    intro w k ht hk
+    rw [popTo, ite_eq_left (by omega : k < w.size)]
+    obtain ⟨h1, h2⟩ := ih w.pop k (by rw [Array.size_pop]; omega) (by rw [Array.size_pop]; omega)
+    refine ⟨h1, fun j hj => ?_⟩
+    rw [h2 j hj, limbAt_pop w j (by omega)]
+
+theorem natOfLimbs_popTo (w : Array UInt64) (k : Nat) (hk : k ≤ w.size) :
+    natOfLimbs (popTo w k).toList = natOfWindow w 0 k := by
+  obtain ⟨h1, h2⟩ := popTo_spec (w.size - k) w k rfl hk
+  rw [natOfLimbs_toList, h1]
+  exact natOfWindow_congr (fun i hi => h2 (0 + i) (by omega))
+
+/-- **`mulFastLimbs` multiplies**, for every threshold and any limb arrays. -/
+theorem natOfLimbs_mulFastLimbs (thr : Nat) (a b : Array UInt64) :
+    natOfLimbs (mulFastLimbs thr a b).toList = natOfLimbs a.toList * natOfLimbs b.toList := by
+  unfold mulFastLimbs
+  by_cases hs : b.size < thr ∨ b.size < 2
+  · rw [ite_eq_left hs]
+    exact natOfLimbs_mulLimbs a b
+  · rw [ite_eq_right hs]
+    dsimp only
+    have hws := size_workBuffer a b
+    obtain ⟨hA, hB⟩ := workBuffer_operands a b
+    obtain ⟨s1, _, v1⟩ := Mpn.mulKW_spec thr (workBuffer a b) 0 (a.size + b.size)
+      (2 * a.size + b.size) a.size b.size (2 * a.size + 2 * b.size)
+      ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
+    rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
+
+/-- **`mulFastWith thr` is multiplication**, for every threshold. -/
+theorem toNat_mulFastWith (thr : Nat) (x y : Natural) :
+    (mulFastWith thr x y).toNat = x.toNat * y.toNat := by
+  unfold mulFastWith
+  split
+  · rw [toNat_ofLimbs, natOfLimbs_mulFastLimbs]
+    all_goals rfl
+  · rw [toNat_ofLimbs, natOfLimbs_mulFastLimbs, Nat.mul_comm]
+    all_goals rfl
+
+/-- **`mulFast` is multiplication.** -/
+theorem toNat_mulFast (x y : Natural) : (mulFast x y).toNat = x.toNat * y.toNat :=
+  toNat_mulFastWith karatsubaThreshold x y
+
+end IxMP.Natural
