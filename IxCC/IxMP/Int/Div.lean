@@ -1,4 +1,5 @@
 import IxMP.Int.Ops
+import IxMP.Nat.Div
 
 /-!
 # Integer division, the four conventions (`IxMP.Int.Div`)
@@ -84,5 +85,34 @@ def bdivWith (x : Integer) (m : Natural) : Integer :=
     if Natural.blt (Natural.add r.mag r.mag) m then q else add q (ofNat 1)
 
 end
+
+/-! ## The divisions on lane M's `Natural.div`, `Natural.mod` -/
+
+/-- **Euclidean division** `x / y` (Lean's `Int.ediv`). -/
+def ediv (x y : Integer) : Integer := edivWith Natural.div Natural.mod x y
+
+/-- **Euclidean remainder** `x % y` (Lean's `Int.emod`). -/
+def emod (x y : Integer) : Integer := emodWith Natural.mod x y
+
+/-- **Truncating division** (Lean's `Int.tdiv`). -/
+def tdiv (x y : Integer) : Integer := tdivWith Natural.div x y
+
+/-- **Truncating remainder** (Lean's `Int.tmod`). -/
+def tmod (x y : Integer) : Integer := tmodWith Natural.mod x y
+
+/-- **Floor division** (Lean's `Int.fdiv`). -/
+def fdiv (x y : Integer) : Integer := fdivWith Natural.div Natural.mod x y
+
+/-- **Floor remainder** (Lean's `Int.fmod`). -/
+def fmod (x y : Integer) : Integer := fmodWith Natural.mod x y
+
+/-- **Balanced division** (Lean's `Int.bdiv`, the modulus a natural). -/
+def bdiv (x : Integer) (m : Natural) : Integer := bdivWith Natural.div Natural.mod x m
+
+/-- **Balanced remainder** (Lean's `Int.bmod`). -/
+def bmod (x : Integer) (m : Natural) : Integer := bmodWith Natural.mod x m
+
+instance : Div Integer := ⟨ediv⟩
+instance : Mod Integer := ⟨emod⟩
 
 end IxMP.Integer

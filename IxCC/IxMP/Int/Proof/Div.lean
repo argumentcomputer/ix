@@ -1,6 +1,7 @@
 import IxMP.Int.Div
 import IxMP.Int.Proof.Ops
 import IxMP.Spec.Check
+import IxMP.Nat.Proof.Div
 
 /-!
 # The integer divisions are Lean's (`IxMP.Int.Proof.Div`)
@@ -341,5 +342,38 @@ theorem toInt_bdivWith (hok : NatDivModOk div mod) (x : Integer) (m : Natural) :
     rfl
 
 end
+
+/-! ## The divisions on lane M's `Natural.div`, `Natural.mod` -/
+
+/-- Lane M's natural division meets the interface (`div_mod_ok`). -/
+theorem natDivModOk : NatDivModOk Natural.div Natural.mod := fun a b => Natural.div_mod_ok a b
+
+theorem toInt_ediv (x y : Integer) : (ediv x y).toInt = x.toInt / y.toInt :=
+  toInt_edivWith _ _ natDivModOk x y
+
+theorem toInt_emod (x y : Integer) : (emod x y).toInt = x.toInt % y.toInt :=
+  toInt_emodWith _ _ natDivModOk x y
+
+theorem toInt_tdiv (x y : Integer) : (tdiv x y).toInt = x.toInt.tdiv y.toInt :=
+  toInt_tdivWith _ _ natDivModOk x y
+
+theorem toInt_tmod (x y : Integer) : (tmod x y).toInt = x.toInt.tmod y.toInt :=
+  toInt_tmodWith _ _ natDivModOk x y
+
+theorem toInt_fdiv (x y : Integer) : (fdiv x y).toInt = x.toInt.fdiv y.toInt :=
+  toInt_fdivWith _ _ natDivModOk x y
+
+theorem toInt_fmod (x y : Integer) : (fmod x y).toInt = x.toInt.fmod y.toInt :=
+  toInt_fmodWith _ _ natDivModOk x y
+
+theorem toInt_bdiv (x : Integer) (m : Natural) : (bdiv x m).toInt = x.toInt.bdiv m.toNat :=
+  toInt_bdivWith _ _ natDivModOk x m
+
+theorem toInt_bmod (x : Integer) (m : Natural) : (bmod x m).toInt = x.toInt.bmod m.toNat :=
+  toInt_bmodWith _ _ natDivModOk x m
+
+theorem toInt_hDiv (x y : Integer) : (x / y).toInt = x.toInt / y.toInt := toInt_ediv x y
+
+theorem toInt_hMod (x y : Integer) : (x % y).toInt = x.toInt % y.toInt := toInt_emod x y
 
 end IxMP.Integer
