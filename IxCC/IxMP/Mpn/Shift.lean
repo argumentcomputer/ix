@@ -13,7 +13,8 @@ The bits crossing a limb boundary are `(x >>> 1) >>> (63 - s)` (`x / 2^(64 - s)`
 and `(y <<< 1) <<< (63 - s)` (`y * 2^(64 - s)` modulo `2^64`, and `0` for `s = 0`), so no shift count
 reaches 64 (Lean's `UInt64` shifts take the count modulo 64). They occupy bits disjoint from the other
 part, so the two parts are added (`add` or `lea`, no carry). Loops of five parameters; each loaded
-limb is read by the next binding (lane M finding 8).
+limb is read by the next binding (lane M finding 8: `rshiftLoop` computes the bits of `y` first), and
+the empty case returns its operand rather than a closed `#[]` (finding 10).
 -/
 
 set_option autoImplicit false
@@ -38,13 +39,14 @@ def lshiftPush (a : Array UInt64) (s : UInt64) : Array UInt64 :=
 def rshiftLoop (dst a : Array UInt64) (s : UInt64) (i : Nat) (x : UInt64) : Array UInt64 :=
   if hi : i + 1 < a.size then
     let y := a[i + 1]
-    let r := (x >>> s) + ((y <<< 1) <<< (63 - s))
+    let yh := (y <<< 1) <<< (63 - s)
+    let r := (x >>> s) + yh
     rshiftLoop (dst.push r) a s (i + 1) y
   else dst.push (x >>> s)
 termination_by a.size - i
 
 /-- **`rshiftPush a s`**: the `a.size` limbs of `a / 2^s`, for `s < 64`. -/
 def rshiftPush (a : Array UInt64) (s : UInt64) : Array UInt64 :=
-  if h : 0 < a.size then rshiftLoop (Array.emptyWithCapacity a.size) a s 0 a[0] else #[]
+  if h : 0 < a.size then rshiftLoop (Array.emptyWithCapacity a.size) a s 0 a[0] else a
 
 end IxMP.Mpn
