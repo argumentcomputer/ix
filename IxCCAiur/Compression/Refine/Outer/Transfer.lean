@@ -950,11 +950,12 @@ theorem rec_to_aggr_subWorld :
     MultiStarkSource.recursion_tables_eq rec_nominals_ok rec_funcs_ok rec_maps_ok rec_bodies_ok
 
 private theorem isRecCallee_plain {name : String}
-    (hne : name ≠ "MultiStark::verify_multi_stark_proof") (hh : name.toList.head? ≠ some '$') :
+    (hne : name ≠ "MultiStark::verify_multi_stark_proof")
+    (hh : name.toByteArray.data.toList.head? ≠ some 36) :
     IsRecCallee name := by
   unfold IsRecCallee
   have h := notExcluded_instanceName (excluded := "MultiStark::verify_multi_stark_proof")
-    (types := []) (typeArgs := none) hne hh
+    (types := []) (typeArgs := none) hne (head_ne_of_bytes hh)
   simpa [instanceName, Instance.symbol] using h
 
 /-- Transfer an observed derivation in `MultiStarkSource.Recursion.W` to
@@ -1343,7 +1344,8 @@ private theorem verify_multi_stark_proof_lookup :
   have hfind : MultiStarkSource.Recursion.program.findFunction? "MultiStark::verify_multi_stark_proof" =
       some MultiStarkSource.Recursion.Entry.verify_multi_stark_proof :=
     opt_eq_of_beq function_eq_of_beq (by decide +kernel)
-  have hhead : "MultiStark::verify_multi_stark_proof".toList.head? ≠ some '$' := by decide
+  have hhead : "MultiStark::verify_multi_stark_proof".toList.head? ≠ some '$' :=
+    head_ne_of_bytes (by decide +kernel)
   have hsym : Instance.ofSymbol "MultiStark::verify_multi_stark_proof" =
       .ok ⟨"MultiStark::verify_multi_stark_proof", []⟩ :=
     Instance.ofSymbol_symbol ⟨"MultiStark::verify_multi_stark_proof", []⟩ (fun _ => hhead)
@@ -1596,23 +1598,23 @@ theorem verify_multi_stark_proof_obs {sdV cdV r : SourceValue F} {h h' : Heap F}
   obtain ⟨rfl, rfl, rfl⟩ := a13.nil_inv
   -- Transfer every sub-call to `MultiStarkSource.Aggregate.W`!
   have tRbs1 := rec_to_aggr_obs evRbs1
-    (isRecCallee_plain (name := "StarkIO::read_byte_stream") (by decide) (by decide))
+    (isRecCallee_plain (name := "StarkIO::read_byte_stream") (by decide +kernel) (by decide +kernel))
   have tHash1 := rec_to_aggr_obs evHash1
-    (isRecCallee_plain (name := "Blake3::hash") (by decide) (by decide))
+    (isRecCallee_plain (name := "Blake3::hash") (by decide +kernel) (by decide +kernel))
   have tPack1 := rec_to_aggr_obs evPack1
-    (isRecCallee_plain (name := "Blake3::pack_digest") (by decide) (by decide))
+    (isRecCallee_plain (name := "Blake3::pack_digest") (by decide +kernel) (by decide +kernel))
   have tSys := rec_to_aggr_obs evSys
-    (isRecCallee_plain (name := "SystemDeserialize::read_system") (by decide) (by decide))
+    (isRecCallee_plain (name := "SystemDeserialize::read_system") (by decide +kernel) (by decide +kernel))
   have tRbs2 := rec_to_aggr_obs evRbs2
-    (isRecCallee_plain (name := "StarkIO::read_byte_stream") (by decide) (by decide))
+    (isRecCallee_plain (name := "StarkIO::read_byte_stream") (by decide +kernel) (by decide +kernel))
   have tHash2 := rec_to_aggr_obs evHash2
-    (isRecCallee_plain (name := "Blake3::hash") (by decide) (by decide))
+    (isRecCallee_plain (name := "Blake3::hash") (by decide +kernel) (by decide +kernel))
   have tPack2 := rec_to_aggr_obs evPack2
-    (isRecCallee_plain (name := "Blake3::pack_digest") (by decide) (by decide))
+    (isRecCallee_plain (name := "Blake3::pack_digest") (by decide +kernel) (by decide +kernel))
   have tCl := rec_to_aggr_obs evCl
-    (isRecCallee_plain (name := "StarkVerifier::read_claims") (by decide) (by decide))
+    (isRecCallee_plain (name := "StarkVerifier::read_claims") (by decide +kernel) (by decide +kernel))
   have tBat := rec_to_aggr_obs evBat
-    (isRecCallee_plain (name := "StarkVerifier::verify_batch_at") (by decide) (by decide))
+    (isRecCallee_plain (name := "StarkVerifier::verify_batch_at") (by decide +kernel) (by decide +kernel))
   refine ⟨rfl, idx, len, sidx, slen, cidx, clen, sbytes, dh1, sysV, srest, cbytes, dh2,
     claimsV, crest, _, _, _, _, _, _, _, _, cs1, cs2, cs3, cs4, cs5, cs6, cs7, cs8, cs9,
     tRbs1, tHash1, tPack1, tSys, hldS, tRbs2, tHash2, tPack2, tCl, hldC, tBat,

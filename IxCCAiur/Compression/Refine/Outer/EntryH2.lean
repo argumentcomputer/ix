@@ -61,10 +61,15 @@ open Ix.Cert.ProgramBridge
 open Ix.Cert.IxVMBridge (Digest8 batchClaimsFp)
 open Ix.Cert.MultiStark (Fp)
 open Ix.Cert.MultiStark.OuterCompact
-open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj)
+open Ix.Cert.MultiStarkRefinement (packDigest8 packDigest8_inj address_blake3Pure_size)
 open CertiFri CertiFri.P3 CertiFri.Stark CertiFri.P3.Wire
 open CertiFri.Oracle CertiFri.Oracle.OracleComp CertiFri.Exec CertiFri.Exec.Stark
-open CertiFri.Exec.Stark.TightBound
+open Encoding ByteOracle ByteLink ByteLinkHybrid ByteLinkSoundness GoldilocksExt3
+open IdealCoords TranscriptSim ByteFaithful ChainCoupling UnpinnedWalkSingle ByteLinkPinnedFixed
+  ByteLinkUnpinnedFixed VerifyBytesPinnedKeyed VerifyBytesUnpinnedMultiKeyed
+  VerifyBytesPinnedNoFixed VerifyBytesUnpinnedBase VerifyBytesCompactSingle TightBound
+open VerifyBytesZkSingleSound VerifyBytesZkSingleImported VerifyBytesZkSingleKeyed
+  VerifyBytesZkKeyed CompactZkTransfer
 open MultiStark (F)
 open MultiStarkSource.Aggregate.Sample (stream_mono)
 
@@ -124,7 +129,7 @@ theorem verifyMultiStarkProofWithFloorF_eq_one_iff {fuel ef : Nat} {sd cd : Dige
 private theorem digest8OfWords_of_digestWV_eq {a : Digest8} {w : Digest32Words}
     (h : IxVM.Refinement.digestValue a = Refine.Aggregation.digestWV w) :
     digest8OfWords w = a := by
-  simp only [IxVM.Refinement.digestValue, Refine.Aggregation.digestWV, List.ofFn_succ,
+  simp only [IxVM.Refinement.digestValue, Refine.Aggregation.digestWV, Refine.natV, List.ofFn_succ,
     List.ofFn_zero, Value.tuple.injEq, List.cons.injEq, Value.field.injEq, and_true] at h
   obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
   funext i
@@ -146,10 +151,6 @@ private theorem repBytes_nil_of_load_nil {h : Heap F} {bs : ByteList} {v : Sourc
   cases hstr with
   | nil _ => rfl
   | cons cell _ _ => simp [loadValue, cell] at ld
-
-private theorem blake3Pure_hash_size (b : ByteArray) : (Address.blake3Pure b).hash.size = 32 := by
-  show (Blake3.Pure.digest b.data.toList).toArray.size = 32
-  simp
 
 private theorem byteArray_of_list_size (l : List UInt8) :
     (⟨l.toArray⟩ : ByteArray).size = l.length := by
@@ -180,8 +181,8 @@ theorem verify_multi_stark_proof_refinesF {fuel : Nat} {a b : Digest8}
       packDigest (blake3HashBytes (ofBytes cb.data.toList)) = cd ∧
       packDigest8 (Address.blake3Pure cb) = b ∧ digest8OfWords cd = b ∧
       (readSystem (ofBytes kb.data.toList)).ok = 1 ∧
-      (readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
-      (readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).ok = 1 ∧
+      (Refine.SysDes.readClaimsLax (ofBytes cb.data.toList)).rest = .nil ∧
       (cb.size < 2 ^ 35 →
         ∃ pb : ByteArray,
           verifyMultiStarkProofPureF fuel sd cd
@@ -330,7 +331,7 @@ theorem knownClaims_of_lenient {a b : Digest8} (h : RecursionEntryMirrorLenient 
     obtain ⟨fuel, pb, hp⟩ := hacc hcb₀
     exact .inl ⟨kb, pb, fuel, sd, cd, hkb64, hka, hsda, hcdb, hp⟩
   · refine .inr ⟨cb, heq, ?_⟩
-    exact packDigest8_inj (blake3Pure_hash_size cb) (blake3Pure_hash_size cb₀) (hcbB.trans hb₀.symm)
+    exact packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)
 
 /-- **`OuterSourceHolds` with known claims `cb₀` (`cb₀.size < 2 ^ 35`)**: produces either full
 lenient mirror acceptance on `cb₀` or a concrete 256-bit BLAKE3 collision with `cb₀`. -/
@@ -543,7 +544,7 @@ theorem verify_multi_stark_proof_strict64 {a b : Digest8}
     exact .inl ⟨kb, cb, pb, sd, cd, lt_of_le_of_lt hkb (by decide),
       lt_of_lt_of_le hcb₀ (by decide), hsda, hcdb, hp⟩
   · exact .inr ⟨cb, heq,
-      packDigest8_inj (blake3Pure_hash_size cb) (blake3Pure_hash_size cb₀) (hcbB.trans hb₀.symm)⟩
+      packDigest8_inj (address_blake3Pure_size cb) (address_blake3Pure_size cb₀) (hcbB.trans hb₀.symm)⟩
 
 /-- **Strict `RecursionEntryH2` inhabitant** whenever every execution respects the strict fuel-64
 sampler cap and claims streams below `2 ^ 35` bytes (the exact domain of
