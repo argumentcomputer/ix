@@ -18,6 +18,8 @@ import IxMP.Nat.Proof.Logic
 import IxMP.Mpn.Proof.DivRow
 import IxMP.Mpn.Proof.DivN
 import IxMP.Nat.Proof.Div
+import IxMP.Nat.Proof.Gcd
+import IxMP.Nat.Proof.Pow
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
 `addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow`,
@@ -25,7 +27,7 @@ import IxMP.Nat.Proof.Div
 estimate and add-back, and the one-limb lemmas) and for the explicit natural `IxMP.Natural`
 (`normalize`, `ofLimbs`, `ofNat`, `add`, `addIn`, `sub`, `subIn`, `mul`, `cmp`, `beq`, `blt`, `ble`,
 `toDecimal`, `divLimb`, `modLimb`, `shiftLeft`, `shiftRight`, `pred`, `log2`, `land`, `lor`, `xor`, `div`,
-`mod`). Every theorem depends on a subset of
+`mod`, `gcd`, `pow`). Every theorem depends on a subset of
 `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
 `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
@@ -283,3 +285,15 @@ estimate and add-back, and the one-limb lemmas) and for the explicit natural `Ix
 
 /-- info: 'IxMP.Natural.toNat_hMod' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_hMod
+
+/-- info: 'IxMP.Natural.toNat_gcd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_gcd
+
+/-- info: 'IxMP.Natural.toNat_powLoop' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_powLoop
+
+/-- info: 'IxMP.Natural.toNat_pow' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_pow
+
+/-- info: 'IxMP.Natural.toNat_hPow' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_hPow
