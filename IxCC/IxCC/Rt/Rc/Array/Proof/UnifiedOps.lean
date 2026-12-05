@@ -3588,6 +3588,8 @@ private theorem evalArr_lc_irrel {H : Heap} {op : Src.ArrOp} {vs : List RVal}
       match vs with
       | [_, _, _, _, _] => rfl
       | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => rfl
+    | toLimbs => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | ofLimbs => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
   unfold Own.Plain.evalArr
   cases h : op.eval (Own.pmodel H lc) (vs.map .val) with
   | trap | stuck | timeout | resource _ => rw [← hev, h]
@@ -3662,6 +3664,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
     | copySlice => match args with | [a, s, d, t, l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> cases (Own.pmodel H lc).asNat s <;> cases (Own.pmodel H lc).asArr d <;> cases (Own.pmodel H lc).asNat t <;> cases (Own.pmodel H lc).asNat l <;> simp | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
     | ofList => match args with | [l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asList l <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
     | toList => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
+    | toLimbs | ofLimbs => exact fun h => absurd (Src.ArrOp.eval_trap h) (by decide)
   have hnoTrap : ∀ {op' : Src.ArrOp}, op'.mayTrap = false →
       Own.Plain.evalArr H op' vs lc ≠ .trap := by
     intro op' hmt he
@@ -3712,6 +3715,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
     refine ⟨fn, wf, hwid, hfn, ?_, ?_⟩
     · intro res H' heval
       cases op with
+      | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
       | toList =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         have hsome := htoListPin rfl
@@ -3786,6 +3790,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
         exact ⟨env5 w0 w1 w2 w3 w4, bindParams_5, hout⟩
     · intro htrap
       cases op with
+      | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
       | empty | replicate | size | push | pop | append | extract | copySlice | ofList | toList =>
         exact absurd htrap (hnoTrap rfl)
       | get =>
@@ -3802,6 +3807,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
         exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
   | packed pw =>
     cases op with
+    | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
     | empty =>
       obtain ⟨fn, wf, hwidB, hwf, hfn⟩ := hok.wrapperBoxed .empty hsup
       have hwid : wrapId (.packed pw) .empty = some fn := (hok.wrapperPacked pw .empty).trans hwidB
