@@ -43,11 +43,39 @@ module VkDigest {
       }
     }
 
-  -- Prior degrees are stored newest first. The bound also covers zero roots,
-  -- which are referenced after the node sweep.
+  -- A function query is keyed by its arguments. The two halves of each
+  -- power-of-two jump are therefore reusable from every suffix that requests
+  -- the same jump. A v6 node index is a u16, so twelve levels leave at most
+  -- fifteen cells for the final ordinary list lookup.
+  fn drop_power(ds: Lists::List<Field>, log: Field) -> Lists::List<Field> {
+      match log {
+        0 => { let Lists::Node::Cons(_d, rest) = *ds; rest },
+        _ => {
+          let smaller = log - 1;
+          let half = drop_power(ds, smaller);
+          drop_power(half, smaller) },
+      }
+    }
+
+  fn lookup_jumps(ds: Lists::List<Field>, distance: Field, rounds: Field) -> Field {
+      match UInt32::less_than_fields(distance, 16) {
+        1 => Lists::lookup(ds, distance),
+        0 => match rounds {
+          0 => Lists::lookup(ds, distance),
+          _ => {
+            let log = rounds + 3;
+            let step = StarkVerifier::pow2(log);
+            match UInt32::less_than_fields(distance, step) {
+              1 => lookup_jumps(ds, distance, rounds - 1),
+              0 => lookup_jumps(drop_power(ds, log), distance - step, rounds - 1),
+            } },
+        },
+      }
+    }
+
   inline fn prior(ds: Lists::List<Field>, n: Field, child: Field) -> Field {
       assert_eq!(UInt32::less_than_fields(child, n), 1, "vk: invalid degree reference");
-      Lists::lookup(ds, n - 1 - child)
+      lookup_jumps(ds, n - 1 - child, 12)
     }
 
   fn degree(nd: SystemDeserialize::SysNode, ds: Lists::List<Field>, n: Field,
