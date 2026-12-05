@@ -880,7 +880,9 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
     { stage := .rt, code := "rc.lower", message }
   let structLir := Lir.Opt.run lowered.runtime.program
   let optLir := Lir.Opt.TagUnswitch.unswitchProgram structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
+  -- no explicit plan when the unswitch changed a function: the verifier infers it (`validateCert`)
+  let optPlan := if withPlan && optLir == structLir then
+    some (Lir.Opt.inferProgPlan structLir optLir) else none
   let _ ← checkOptCert structLir optLir optPlan
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps

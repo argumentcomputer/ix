@@ -14,7 +14,8 @@ and a bounds test, both to one trap block behind critical-edge relays):
 2. three wrong variants of the transformation — the guard dropped, the guard on another register,
    the guard inverted — are each rejected by the validator, and the first is shown wrong by
    evaluation: the validator, not this producer, is what makes the result sound;
-3. a loop with no array test is left unchanged.
+3. a loop with no array test, and a read-only array loop (the producer's profitability condition:
+   the loop must store into an array it guards), are left unchanged.
 -/
 
 namespace IxCCTests.Lir.Opt.TagUnswitch
@@ -29,9 +30,10 @@ private def flatMem : X86.Memory := IxCCTests.Lir.Region.initial 0
 private def evalDigests (p : Program) (argss : List (List Word)) : List IxCCTests.Lir.Props.Digest :=
   argss.map fun args => digest (Lir.eval p 4000 args flatMem IxCCTests.Lir.Region.ctx)
 
-/-- `sum a[0, n)` with `ArrayInline`'s access shape: `v0` the array, `v1` the bound. -/
-def sumLoop : Program := mkProg
-  { name := "sumLoop", params := [0, 1], results := 1, blocks := #[
+/-- The loop over `a[0, n)` in `ArrayInline`'s access shape, `v0` the array, `v1` the bound; with
+`store`, `a[i] := a[0] + … + a[i]` (prefix sums in place), otherwise read only (`sum a[0, n)`). -/
+def arrayLoop (store : Bool) : Program := mkProg
+  { name := if store then "prefixLoop" else "sumLoop", params := [0, 1], results := 1, blocks := #[
     -- b0 (entry, dedicated preheader)
     { body := #[], term := .jump ⟨1, [.imm 0, .imm 0]⟩ },
     -- b1 (header): i = v2, acc = v3
@@ -43,14 +45,22 @@ def sumLoop : Program := mkProg
     { body := #[.assign 4 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
       term := .br .uge .w64 (.v 2) (.v 4) ⟨5, []⟩ ⟨6, []⟩ },
     { term := .jump ⟨7, []⟩, cold := true },
-    -- b6: load, accumulate, next
+    -- b6: load, accumulate, (store), next
     { body := #[
         .assign 5 (.load .w64 .zero { base := some (.v 0), index := some (2, .eight), disp := 24 }),
-        .assign 6 (.bin .add .w64 (.v 3) (.v 5)),
-        .assign 7 (.bin .add .w64 (.v 2) (.imm 1))]
+        .assign 6 (.bin .add .w64 (.v 3) (.v 5))] ++
+        (if store then #[.store .w64 { base := some (.v 0), index := some (2, .eight), disp := 24 } (.v 6)]
+         else #[]) ++
+        #[.assign 7 (.bin .add .w64 (.v 2) (.imm 1))]
       term := .jump ⟨1, [.v 7, .v 6]⟩ },
     { term := .trap, cold := true },
     { term := .ret [.v 3] }] }
+
+/-- The writing loop (the producer's profitability condition holds). -/
+def sumLoop : Program := arrayLoop true
+
+/-- The read-only loop (a search-like loop: the producer leaves it). -/
+def scanLoop : Program := arrayLoop false
 
 /-- The same loop without the empty-array test (nothing to unswitch). -/
 def plainLoop : Program := mkProg
@@ -135,5 +145,9 @@ def run : IO Unit := do
   need p2.wellFormed "the plain loop is well formed"
   need (TagUnswitch.unswitchProgram p2 == p2) "a loop without an array tag test is unchanged"
   IO.println "  [ok] a loop without an empty-array test is left unchanged"
+  let p3 := scanLoop
+  need p3.wellFormed "the read-only loop is well formed"
+  need (TagUnswitch.unswitchProgram p3 == p3) "a read-only array loop is unchanged (profitability)"
+  IO.println "  [ok] a read-only array loop (no store into a guarded array) is left unchanged"
 
 end IxCCTests.Lir.Opt.TagUnswitch

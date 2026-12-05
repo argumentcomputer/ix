@@ -109,6 +109,14 @@ def accessesBase (x : VReg) (s : Stmt) : Bool :=
   | .store _ m _ => baseIs m
   | _ => false
 
+/-- Whether `s` stores at an address whose base is `x`. -/
+def storesToBase (x : VReg) (s : Stmt) : Bool :=
+  match s with
+  | .store _ m _ => match m.base with
+    | some (.v y) => y == x
+    | _ => false
+  | _ => false
+
 /-- The loop headers of `F`, innermost (highest label) first. -/
 def loopHeaders (F : Func) : List Label :=
   let n := F.blocks.size
@@ -144,6 +152,11 @@ def unswitchCore (F : Func) (h : Label) : Except (Option Src.NatSet) (Func × Na
   let arrs := ((blocksOf.filterMap fun blk => tagTest? blk.term).eraseDups.filter fun a =>
     above a && accessed a).take maxGuards
   if arrs.isEmpty then throw none
+  -- Profitability: only a loop that writes into one of the arrays it would guard (a kernel over an
+  -- array window, which runs the window's length). A read-only loop such as a search usually stops
+  -- after a few iterations, where the entry guards cost what the copy saves and the copy only adds
+  -- text, compile time and certificate (`array-qsort`'s `scanRight`/`scanLeft`, notes/loops.md 8).
+  unless arrs.any (fun a => blocksOf.any fun blk => blk.body.any (storesToBase a)) do throw none
   -- a dedicated preheader `ph < h` ending in `jump h`
   let outside := ((preds[h]?.getD []).filter fun p => !loopNodes.contains p).eraseDups
   let dedicated? : Option (Label × Edge) :=
