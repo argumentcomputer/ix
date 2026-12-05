@@ -1,4 +1,5 @@
 import IxCC.Recheck.Rc.RawReplay
+import IxCC.Recheck.Rc.RawOptReplay
 import IxCC.Shape.Src.Check
 import IxCC.Exe
 import IxCC.X86.ELFCheckK
@@ -12,7 +13,9 @@ nor `IxCCCorrect` nor the kernel's semantic model.
 
 Each check runs once:
 1. Single replay (`Recheck.run` for zero-RC / immortal, or algebraic
-   `Recheck.RcReplay.runRawFull` for plain-RC) yielding a `Replayed` artifact.
+   `Recheck.RcReplay.runRawFull` for plain-RC; for `--opt` certificates
+   `Recheck.OptReplay.runOpt` and the algebraic `Recheck.OptReplay.runOptRcRaw`) yielding a
+   `Replayed` artifact.
 2. Single kernel-reducible executable rebuild (`buildExeK`, delegating to
    `X86.Exe.writeCheckedK`) binding `layout`, plus list-style core byte match
    (`X86.ELF.bytesEq core ce.bytes`).
@@ -29,51 +32,77 @@ namespace IxCC
 /-! ## Algebraic certificate union and single replay -/
 
 /-- Algebraic union of a zero-RC/immortal certificate and an algebraic plain-RC
-certificate (zero `String`, zero `Lean.Json`). -/
+certificate (zero `String`, zero `Lean.Json`), and of their `--opt` forms (IxMP lane R, E6):
+`opt`, the immortal / zero-RC `--opt` certificate (`OptReplay.OptReplayCert`, no `Lean.Json`), and
+`rcOpt`, the plain-RC `--opt` certificate with the algebraic ownership part
+(`OptReplay.RcOptRawCert`). -/
 inductive ZeroOrRcRawCert where
   | zero (cert : Recheck.Cert)
   | plainRc (cert : Recheck.RcReplay.RcRawCert)
+  | opt (cert : Recheck.OptReplay.OptReplayCert)
+  | rcOpt (cert : Recheck.OptReplay.RcOptRawCert)
   deriving Inhabited
 
 def ZeroOrRcRawCert.policyTier : ZeroOrRcRawCert → Nat
   | .zero _ => 0
   | .plainRc _ => 1
+  | .opt _ => 0
+  | .rcOpt _ => 1
 
 def ZeroOrRcRawCert.base : ZeroOrRcRawCert → Recheck.Cert
   | .zero c => c
   | .plainRc c => c.base
+  | .opt c => c.base
+  | .rcOpt c => c.rc.base
 
 /-- Outcome of a single certificate replay, carrying the unified
 `Recheck.Artifact` view together with the path-specific root-0 observation view. -/
 inductive Replayed where
   | zero (cert : Recheck.Cert) (art : Recheck.Artifact)
   | plainRc (cert : Recheck.RcReplay.RcRawCert) (full : Recheck.RcReplay.RawFull)
+  | opt (cert : Recheck.OptReplay.OptReplayCert) (art : Recheck.OptReplay.OptArtifact)
+  | rcOpt (cert : Recheck.OptReplay.RcOptRawCert) (art : Recheck.OptReplay.RcOptArtifact)
 
 def Replayed.artifact : Replayed → Recheck.Artifact
   | .zero _ a => a
   | .plainRc _ full => full.toRecheckArtifact
+  | .opt _ a => a.toRecheckArtifact
+  | .rcOpt _ a => a.toRecheckArtifact
 
 def Replayed.src : Replayed → Src.Program
   | .zero _ a => a.src
   | .plainRc _ full => full.artifact.front.src
+  | .opt _ a => a.front.src
+  | .rcOpt _ a => a.front.src
 
 def Replayed.checked : Replayed → Src.Relevance.Checked
   | .zero _ a => a.checked
   | .plainRc _ full => full.artifact.front.checked
+  | .opt _ a => a.front.checked
+  | .rcOpt _ a => a.front.checked
 
 def Replayed.ann : Replayed → Src.Relevance.Ann
   | .zero c _ => c.relevance
   | .plainRc c _ => c.base.relevance
+  | .opt c _ => c.base.relevance
+  | .rcOpt c _ => c.rc.base.relevance
 
 def Replayed.view0 : Replayed → Option Sem.Obs → Option (Option Sem.Obs)
   | .zero _ a => a.front.view 0
   | .plainRc _ full => full.artifact.front.view 0
+  | .opt _ a => a.front.view 0
+  | .rcOpt _ a => a.front.view 0
 
 def Replayed.policyTier : Replayed → Nat
   | .zero _ _ => 0
   | .plainRc _ _ => 1
+  | .opt _ _ => 0
+  | .rcOpt _ _ => 1
 
-/-- Single replay dispatching on `ZeroOrRcRawCert` (zero JSON, zero duplicate passes). -/
+/-- Single replay dispatching on `ZeroOrRcRawCert` (zero JSON, zero duplicate passes). The `--opt`
+certificates (IxMP lane R, E6) replay through `OptReplay.runOpt` and the algebraic
+`OptReplay.runOptRcRaw`: the certified `Lir.Opt.run` pipeline, then the certificate's optimised
+program checked by the proved validator (`checkOptCert`). -/
 def replayOne (cfg : Recheck.Config) (P : Src.Program) : ZeroOrRcRawCert → Option Replayed
   | .zero c =>
     match Recheck.run cfg P c with
@@ -82,6 +111,14 @@ def replayOne (cfg : Recheck.Config) (P : Src.Program) : ZeroOrRcRawCert → Opt
   | .plainRc c =>
     match Recheck.RcReplay.runRawFull cfg P c with
     | .ok full => some (.plainRc c full)
+    | .error _ => none
+  | .opt c =>
+    match Recheck.OptReplay.runOpt cfg P c with
+    | .ok a => some (.opt c a)
+    | .error _ => none
+  | .rcOpt c =>
+    match Recheck.OptReplay.runOptRcRaw cfg P c with
+    | .ok a => some (.rcOpt c a)
     | .error _ => none
 
 /-! ## Zero-`String` kernel-reducible executable rebuild (`buildExeK`) -/
@@ -280,6 +317,32 @@ theorem replayOne_plainRc {cfg : Recheck.Config} {P : Src.Program}
   | ok full =>
     simp only [hrun, Option.some.injEq] at h
     exact ⟨full, rfl, h.symm⟩
+
+/-- Exact specification of `replayOne` in the immortal / zero-RC `--opt` case (IxMP lane R, E6). -/
+theorem replayOne_opt {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {rep : Replayed}
+    (h : replayOne cfg P (.opt c) = some rep) :
+    ∃ a, Recheck.OptReplay.runOpt cfg P c = .ok a ∧ rep = .opt c a := by
+  unfold replayOne at h
+  cases hrun : Recheck.OptReplay.runOpt cfg P c with
+  | error e => simp [hrun] at h
+  | ok a =>
+    simp only [hrun, Option.some.injEq] at h
+    exact ⟨a, rfl, h.symm⟩
+
+/-- Exact specification of `replayOne` in the plain-RC `--opt` case (IxMP lane R, E6): the
+algebraic replay, and the `runOptRc` replay of the proof-only JSON certificate it stands for. -/
+theorem replayOne_rcOpt {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptRawCert} {rep : Replayed}
+    (h : replayOne cfg P (.rcOpt c) = some rep) :
+    ∃ a, Recheck.OptReplay.runOptRcRaw cfg P c = .ok a ∧
+      Recheck.OptReplay.runOptRc cfg P c.toCert = .ok a ∧ rep = .rcOpt c a := by
+  unfold replayOne at h
+  cases hrun : Recheck.OptReplay.runOptRcRaw cfg P c with
+  | error e => simp [hrun] at h
+  | ok a =>
+    simp only [hrun, Option.some.injEq] at h
+    exact ⟨a, rfl, Recheck.OptReplay.runOptRcRaw_to_runOptRc hrun, h.symm⟩
 
 /-- **Shipped-file production core verifier**: checks exact deterministic
 `.ix.cert` trailer assembly (`X86.Exe.Cert.checkTrailer core payload shipped`)
