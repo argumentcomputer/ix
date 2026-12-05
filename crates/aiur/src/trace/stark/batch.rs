@@ -1391,7 +1391,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       let shard_proof = self
         .system
         .prove_batch_shard(&self.key, stage, &claims, &transcript, &pins, shard)
-        .map_err(|e| format!("streamed shard {shard} proving failed: {e:?}"))?;
+        .map_err(|e| format!("streamed shard {shard} proving failed: {e}"))?;
       shard_prove_seconds += prove_start.elapsed().as_secs_f64();
       proofs[shard] = Some(shard_proof);
     }
