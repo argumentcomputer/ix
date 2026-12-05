@@ -186,7 +186,234 @@ def run : IO UInt32 := do
           (some defaultBindingDigest) (some defaultBindingPath.toString))
       pinnedBindingCheckedRef.set #[]
 
-    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, and pinned default binding controls verified)"
+    -- 5. Compiled-IxVM P0 #2, P1 #1, P1 #3 fail-closed security controls:
+    --    Build a minimal v2 IXAIURP\0 package in pure Lean via Aiur.Ixon to test
+    --    `checkCompiledIxvmPinBytes` (program_blake3 + ABI), S8-04 pin rules,
+    --    proof-side shard row sum `row_cap`, and fail-closed `FormalKeys`/`FormalAiur`.
+    let buildSyntheticCompiledPkg (entryName : String) (numInputs : Nat)
+        (hintChannels : List String) (withTrace : Bool := false) : ByteArray :=
+      let putTyField : Aiur.Ixon.PutM Unit := Aiur.Ixon.u8 0
+      let putTyUnit : Aiur.Ixon.PutM Unit := do Aiur.Ixon.u8 1; Aiur.Ixon.nat 0
+      let putIoField : Aiur.Ixon.PutM Unit := Aiur.Ixon.u8 0
+      match Aiur.Ixon.run (do
+        Aiur.Ixon.raw Ix.AiurArtifact.packageMagic
+        Aiur.Ixon.nat 2 -- format version 2
+        Aiur.Ixon.nat 2 -- bytecode version 2
+        Aiur.Ixon.nat 0xffffffff00000001 -- Goldilocks modulus
+        -- 1 function
+        Aiur.Ixon.nat 1
+        Aiur.Ixon.str entryName
+        Aiur.Ixon.nat numInputs
+        for _ in [0:numInputs] do putTyField
+        putTyUnit
+        Aiur.Ixon.nat 16 -- registers
+        -- instructions: one hint per channel + ret []
+        Aiur.Ixon.nat (hintChannels.length + 1)
+        for ch in hintChannels do
+          Aiur.Ixon.u8 10
+          Aiur.Ixon.str ch
+          putTyField
+          putTyField
+          Aiur.Ixon.nats [0]
+          Aiur.Ixon.nats [8]
+        Aiur.Ixon.u8 12
+        Aiur.Ixon.nats []
+        -- enums, row pool, tables, maps (all empty)
+        Aiur.Ixon.nat 0
+        Aiur.Ixon.nat 0
+        Aiur.Ixon.nat 0
+        Aiur.Ixon.nat 0
+        -- 1 entry
+        Aiur.Ixon.nat 1
+        Aiur.Ixon.str entryName
+        Aiur.Ixon.nat 0 -- fnIdx = 0
+        Aiur.Ixon.nat numInputs
+        for _ in [0:numInputs] do putIoField
+        Aiur.Ixon.u8 0 -- output = none (unit)
+        -- trace option
+        if withTrace then
+          Aiur.Ixon.u8 1
+          Aiur.Ixon.raw "dummy-trace".toUTF8
+        else
+          Aiur.Ixon.u8 0
+      ) with
+      | .ok bs => bs
+      | .error _ => ByteArray.empty
+
+    let all5Params : List String := [
+      "ixvm.params.claim_len",
+      "ixvm.params.count",
+      "ixvm.params.key",
+      "ixvm.params.span",
+      "ixvm.params.tagkey"
+    ]
+    let goodProgOnly := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params false
+    let goodPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 all5Params true
+    let goodProgDigest := Address.blake3 goodProgOnly
+    let goodPkgDigest := Address.blake3 goodPkg
+    let attackerVk := "attacker-vk-bytes".toUTF8
+    let attackerVkDigest := FormalKeys.keyDigest attackerVk
+
+    let mkPinJson (pairs : List (String × Lean.Json)) : String :=
+      let base : List (String × Lean.Json) := [
+        ("format", Lean.toJson compiledIxvmPinFormat),
+        ("entry", Lean.toJson "IxVM::verify_claim"),
+        ("package_blake3", Lean.toJson (toString goodPkgDigest)),
+        ("package_bytes", Lean.toJson goodPkg.size),
+        ("program_blake3", Lean.toJson (toString goodProgDigest)),
+        ("program_bytes", Lean.toJson goodProgOnly.size),
+        ("vk_blake3", Lean.toJson attackerVkDigest),
+        ("entry_index", Lean.toJson (0 : Nat)),
+        ("certified_build", Lean.toJson true),
+        ("certified_artifact", Lean.toJson true),
+        ("params_entry", Lean.toJson true),
+        ("const_fold", Lean.toJson false),
+        ("inline_fuse", Lean.toJson false),
+        ("fuel_erase_min", Lean.toJson compiledIxvmMinFuelErase),
+        ("row_cap", Lean.toJson (2 ^ 30 : Nat)),
+        ("static_hfuel_ok", Lean.toJson true),
+        ("inlined_fn_count", Lean.toJson (3394 : Nat)),
+        ("max_expand_depth", Lean.toJson (5 : Nat)),
+        ("bind_slope", Lean.toJson (63 : Nat)),
+        ("bind_slack", Lean.toJson (256 : Nat)),
+        ("vectorized", Lean.toJson false),
+        ("vectorized_count", Lean.toJson (0 : Nat))
+      ]
+      let merged := pairs.foldl (fun acc (k, v) =>
+        (acc.filter (·.1 != k)) ++ [(k, v)]) base
+      (Lean.Json.mkObj merged).compress
+
+    let validPinStr := mkPinJson []
+    -- Positive: valid certified package + S8-04 pin passes `checkCompiledIxvmPinBytes`.
+    match checkCompiledIxvmPinBytes "good.pin.json" validPinStr goodPkg false with
+    | .ok p =>
+      unless p.certifiedOk && p.rowCap? == some (2 ^ 30) && p.staticHfuelOk do
+        throw (IO.userError "formal-entry-pin: valid compiled IxVM pin did not record S8-04 fields")
+    | .error e => throw (IO.userError s!"formal-entry-pin: valid compiled IxVM pin failed: {e}")
+
+    -- P1 #1 negative controls on `parseCompiledIxvmPinJson` / `checkCompiledIxvmPinBytes`:
+    let expectPinErr (label needle : String) (pinStr : String) (pkg : ByteArray := goodPkg) : IO Unit := do
+      match checkCompiledIxvmPinBytes label pinStr pkg false with
+      | .ok _ => throw (IO.userError s!"formal-entry-pin: {label}: unexpectedly accepted")
+      | .error e =>
+        unless mentions e needle do
+          throw (IO.userError s!"formal-entry-pin: {label}: expected `{needle}`, got `{e}`")
+
+    expectPinErr "missing row_cap" "row_cap=none" (mkPinJson [("row_cap", .null)])
+    expectPinErr "row_cap=0" "out of certified Goldilocks range" (mkPinJson [("row_cap", Lean.toJson (0 : Nat))])
+    expectPinErr "row_cap > 2^39" "out of certified Goldilocks range" (mkPinJson [("row_cap", Lean.toJson (2 ^ 39 + 1 : Nat))])
+    expectPinErr "static_hfuel_ok=false" "static_hfuel_ok" (mkPinJson [("static_hfuel_ok", Lean.toJson false)])
+    expectPinErr "missing static_hfuel_ok" "static_hfuel_ok" (mkPinJson [("static_hfuel_ok", .null)])
+    expectPinErr "spoofed static_hfuel_ok=true at row_cap=2^39" "S8-04 parametric clock bound failed"
+      (mkPinJson [("row_cap", Lean.toJson (2 ^ 39 : Nat))])
+    expectPinErr "omitted vectorized" "vectorized=none" (mkPinJson [("vectorized", .null)])
+    expectPinErr "omitted vectorized_count" "vectorized_count=none" (mkPinJson [("vectorized_count", .null)])
+    expectPinErr "aggregation_pair_shape" "aggregation_pair_shape" (mkPinJson [("aggregation_pair_shape", Lean.toJson (1 : Nat))])
+    expectPinErr "bignat_proof_fragment" "bignat_proof_fragment" (mkPinJson [("bignat_proof_fragment", Lean.toJson true)])
+
+    -- P1 #3 negative controls: wrong program_blake3, missing params channel, guess channel, bad ABI, bad entry_index
+    let fakeHex := String.ofList (List.replicate 64 'f')
+    expectPinErr "wrong program_blake3" "program_blake3" (mkPinJson [("program_blake3", Lean.toJson fakeHex)])
+    expectPinErr "wrong entry_index" "disagrees with pin entry_index" (mkPinJson [("entry_index", Lean.toJson (3 : Nat))])
+
+    let missingParamPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 (all5Params.drop 1) false
+    let missingParamPin := mkPinJson [
+      ("package_blake3", Lean.toJson (toString (Address.blake3 missingParamPkg))),
+      ("package_bytes", Lean.toJson missingParamPkg.size),
+      ("program_blake3", Lean.toJson (toString (Address.blake3 missingParamPkg))),
+      ("program_bytes", Lean.toJson missingParamPkg.size)
+    ]
+    expectPinErr "missing ixvm.params channel" "missing --params-entry hint channel" missingParamPin missingParamPkg
+
+    let guessPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 8 (all5Params ++ ["ixcc.guess.foo"]) false
+    let guessPin := mkPinJson [
+      ("package_blake3", Lean.toJson (toString (Address.blake3 guessPkg))),
+      ("package_bytes", Lean.toJson guessPkg.size),
+      ("program_blake3", Lean.toJson (toString (Address.blake3 guessPkg))),
+      ("program_bytes", Lean.toJson guessPkg.size)
+    ]
+    expectPinErr "uncertified ixcc.guess channel" "uncertified guess hint channel" guessPin guessPkg
+
+    let badAbiPkg := buildSyntheticCompiledPkg "IxVM::verify_claim" 7 all5Params false
+    let badAbiPin := mkPinJson [
+      ("package_blake3", Lean.toJson (toString (Address.blake3 badAbiPkg))),
+      ("package_bytes", Lean.toJson badAbiPkg.size),
+      ("program_blake3", Lean.toJson (toString (Address.blake3 badAbiPkg))),
+      ("program_bytes", Lean.toJson badAbiPkg.size)
+    ]
+    expectPinErr "wrong entry arity (7 instead of 8)" "must take 8 Field inputs" badAbiPin badAbiPkg
+
+    -- P1 #1 proof-side shard row sum enforcement (`batchProofShardRowSum` / `checkCompiledProofRowCap`)
+    let u64le (n : Nat) : ByteArray :=
+      ⟨(List.range 8).toArray.map fun i => UInt8.ofNat ((n >>> (8 * i)) % 256)⟩
+    -- 1 shard, 2 circuits active with log_degrees = [3, 4] => 2^3 + 2^4 = 24 rows
+    let synthRawProof : ByteArray :=
+      u64le 1 ++ -- 1 shard
+      u64le 2 ++ ByteArray.mk #[1, 1] ++ -- active = [true, true]
+      u64le 0 ++ -- capLen = 0
+      u64le 2 ++ ByteArray.mk #[3, 4] ++ -- logDegrees = [3, 4] -> 8 + 16 = 24 rows
+      u64le 0 -- 0 claims
+    match batchProofShardRowSum synthRawProof with
+    | .ok 24 => pure ()
+    | .ok n =>
+      throw (IO.userError s!"formal-entry-pin: unexpected shard row sum: {n} (expected 24)")
+    | .error err =>
+      throw (IO.userError s!"formal-entry-pin: batchProofShardRowSum failed: {err}")
+    let synthWrapper : Ixon.Proof :=
+      { claim := directClaim, proof := ixvmProofMagic ++ synthRawProof }
+    checkCompiledProofRowCap synthWrapper (some 24)
+    expectFail "proof row sum exceeds row_cap=23" "S8-04 row_cap refused"
+      (checkCompiledProofRowCap synthWrapper (some 23))
+
+    -- P0 #2 fail-closed compiled IxVM trust-anchor controls (when `tools/formal-aiur.keys` has no `ixvm-c` pin)
+    if (← FormalKeys.pinned? FormalKeys.compiledIxvmProgram).isNone then
+      expectFail "checkCompiledIxvm rejects unsigned pinVk alone" "unsigned .ixa.pin.json metadata alone is not a trust anchor"
+        (discard <| FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none none (some attackerVkDigest) (some 0) false)
+      expectFail "checkCompiledIxvmVk rejects unsigned pinVk alone" "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
+        (discard <| FormalKeys.checkCompiledIxvmVk attackerVk 0 none (some attackerVkDigest) (some 0) false)
+      -- Explicit CLI digest succeeds as an authoritative pin (returns true)
+      let okPkg ← FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0
+        (some (toString goodPkgDigest)) none (some attackerVkDigest) (some 0) false
+      unless okPkg do
+        throw (IO.userError "formal-entry-pin: checkCompiledIxvm with explicit pkg digest returned false")
+      let okVk ← FormalKeys.checkCompiledIxvmVk attackerVk 0 (some attackerVkDigest) (some attackerVkDigest) (some 0) false
+      unless okVk do
+        throw (IO.userError "formal-entry-pin: checkCompiledIxvmVk with explicit vk digest returned false")
+      -- Explicit --dev-keys opt-in succeeds but returns false (unpinned)
+      let devOk ← FormalKeys.checkCompiledIxvm goodPkgDigest attackerVk 0 none none (some attackerVkDigest) (some 0) true
+      if devOk then
+        throw (IO.userError "formal-entry-pin: checkCompiledIxvm under dev-keys must report authoritativePin=false")
+
+      IO.FS.withTempDir fun dir => do
+        let ixaPath := dir / "attacker.ixa"
+        let pinPath := dir / "attacker.ixa.pin.json"
+        let noEntryPinPath := dir / "no-entry.pin.json"
+        let vkPath := dir / "attacker.vk"
+        IO.FS.writeBinFile ixaPath goodPkg
+        IO.FS.writeFile pinPath validPinStr
+        IO.FS.writeFile noEntryPinPath (mkPinJson [("entry_index", .null)])
+        IO.FS.writeBinFile vkPath attackerVk
+
+        -- P0 #2 (a): `ix verify --ixvm-compiled <attacker.ixa>` without CLI digest or --dev-keys fails closed!
+        let pCompiled ← parseVerify ["--ixvm-compiled", ixaPath.toString, toString directAddr]
+        expectFail "ix verify --ixvm-compiled without trust anchor" "unsigned .ixa.pin.json metadata alone is not a trust anchor"
+          (discard <| FormalAiur.verify pCompiled)
+
+        -- P0 #2 (b): `ix verify --ixvm-vk <attacker.vk> --ixvm-compiled-pin <attacker.pin.json>` fails closed!
+        let pVkPin ← parseVerify ["--ixvm-vk", vkPath.toString, "--ixvm-compiled-pin", pinPath.toString]
+        expectFail "loadCompiledIxvmVk rejects unsigned pin vk_blake3 alone" "unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor"
+          (discard <| FormalAiur.loadCompiledIxvmVk pVkPin)
+
+        -- P1 #3: `loadCompiledIxvmVk` MUST NOT silently default omitted `entryIndex` to `0`!
+        let pNoEntry ← parseVerify [
+          "--ixvm-vk", vkPath.toString,
+          "--ixvm-compiled-vk-digest", attackerVkDigest,
+          "--ixvm-compiled-pin", noEntryPinPath.toString
+        ]
+        expectFail "loadCompiledIxvmVk refuses omitted entryIndex" "refusing to default to 0"
+          (discard <| FormalAiur.loadCompiledIxvmVk pNoEntry)
+
+    IO.println s!"formal-entry-pin: passed (ixvm entry={pinnedEntry}, direct, binding-proof, pinned default binding, and compiled-IxVM P0/P1 security controls verified)"
     return 0
   catch e =>
     IO.eprintln s!"formal-entry-pin: {e}"

@@ -161,34 +161,65 @@ def checkCompiledIxvmPin (pin : Pin) (artifactDigest : Address) (key : ByteArray
 
 /-- Check a loaded compiled IxVM artifact's `(artifactDigest, key, index)` against:
 1. the committed `ixvm-c` pin in `tools/formal-aiur.keys`, when present;
-2. any explicit `expectedVkDigest?` (`--ixvm-compiled-vk-digest` or `.ixa.pin.json` `vk_blake3`);
-3. any explicit `expectedEntry?` (`--ixvm-compiled-entry` or `.ixa.pin.json` `entry_index`).
-Returns `true` iff a committed `ixvm-c` pin or explicit VK digest pinned the verifying key. -/
+2. any explicit CLI/env `explicitPkgDigest?` (`--ixvm-compiled-digest` / `IX_IXVM_COMPILED_DIGEST`);
+3. any explicit CLI/env `explicitVkDigest?` (`--ixvm-compiled-vk-digest` / `IX_IXVM_COMPILED_VK_DIGEST`);
+4. any unsigned `.ixa.pin.json` `pinVkDigest?` (`vk_blake3`) for consistency ONLY (never treated as
+   an authoritative trust anchor);
+5. any explicit `expectedEntry?` (`--ixvm-compiled-entry` or `.ixa.pin.json` `entry_index`).
+
+Fails closed unless at least one authoritative trust anchor (1, 2, or 3) is active OR
+`allowDevKeys = true` (`--dev-keys`). Returns `true` iff an authoritative trust anchor pinned the
+artifact or verifying key. -/
 def checkCompiledIxvm (artifactDigest : Address) (key : ByteArray) (index : Nat)
-    (expectedVkDigest? : Option String := none) (expectedEntry? : Option Nat := none) : IO Bool := do
-  let mut vkPinned := false
+    (explicitPkgDigest? : Option String := none)
+    (explicitVkDigest? : Option String := none)
+    (pinVkDigest? : Option String := none)
+    (expectedEntry? : Option Nat := none)
+    (allowDevKeys : Bool := false) : IO Bool := do
+  let mut authoritativePin := false
   if let some pin ← pinned? compiledIxvmProgram then
     checkCompiledIxvmPin pin artifactDigest key index
-    vkPinned := true
-  if let some rawVk := expectedVkDigest? then
-    let wantVk ← normalizeHex64 "compiled IxVM verifying-key digest" rawVk
+    authoritativePin := true
+  if let some rawPkg := explicitPkgDigest? then
+    let wantPkg ← normalizeHex64 "--ixvm-compiled-digest" rawPkg
+    let actualPkg := toString artifactDigest
+    unless actualPkg == wantPkg do
+      throw (IO.userError s!"compiled IxVM artifact digest {actualPkg} does not match pinned {wantPkg}")
+    authoritativePin := true
+  if let some rawVk := explicitVkDigest? then
+    let wantVk ← normalizeHex64 "--ixvm-compiled-vk-digest" rawVk
     let derived := keyDigest key
     unless derived == wantVk do
       throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pinned {wantVk}")
-    vkPinned := true
+    authoritativePin := true
+  if let some rawPinVk := pinVkDigest? then
+    let wantPinVk ← normalizeHex64 "pin vk_blake3" rawPinVk
+    let derived := keyDigest key
+    unless derived == wantPinVk do
+      throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pin vk_blake3 {wantPinVk}")
   if let some wantEntry := expectedEntry? then
     unless index == wantEntry do
       throw (IO.userError s!"compiled IxVM entry function index {index} does not match pinned {wantEntry}")
-  return vkPinned
+  unless authoritativePin || allowDevKeys do
+    throw (IO.userError "compiled IxVM verification refused: tools/formal-aiur.keys has no \
+      committed `ixvm-c` pin and no explicit --ixvm-compiled-digest or --ixvm-compiled-vk-digest \
+      was supplied (unsigned .ixa.pin.json metadata alone is not a trust anchor; pass an explicit \
+      digest pin or --dev-keys for unpinned development verification)")
+  return authoritativePin
 
 /-- Check a raw compiled IxVM verifying key on the pure-Lean zero-FFI path (`--ixvm-vk`):
-fails closed unless at least one VK digest pin is active (either an `ixvm-c` pin in
-`tools/formal-aiur.keys`, or an explicit `expectedVkDigest?`), and requires exact agreement
-with every supplied VK digest and entry-index pin. -/
+fails closed unless an authoritative VK pin is active (either an `ixvm-c` pin in
+`tools/formal-aiur.keys` or an explicit CLI/env `explicitVkDigest?`) OR `allowDevKeys = true`
+(`--dev-keys`), and requires exact agreement with every supplied VK digest (including unsigned
+`pinVkDigest?` from `.ixa.pin.json`, which NEVER counts as an authoritative trust anchor) and
+entry-index pin. Returns `true` iff an authoritative trust anchor pinned the verifying key. -/
 def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
-    (expectedVkDigest? : Option String := none) (expectedEntry? : Option Nat := none) : IO Unit := do
+    (explicitVkDigest? : Option String := none)
+    (pinVkDigest? : Option String := none)
+    (expectedEntry? : Option Nat := none)
+    (allowDevKeys : Bool := false) : IO Bool := do
   let derived := keyDigest vkBytes
-  let mut pinnedAny := false
+  let mut authoritativePin := false
   if let some pin ← pinned? compiledIxvmProgram then
     unless derived == pin.key do
       throw (IO.userError s!"the {compiledIxvmProgram} verifying key is not the pinned one: \
@@ -198,18 +229,25 @@ def checkCompiledIxvmVk (vkBytes : ByteArray) (entryIndex : Nat)
     unless entryIndex == entry do
       throw (IO.userError s!"the {compiledIxvmProgram} entry function index is not the pinned one: \
         tools/formal-aiur.keys pins {entry}, got {entryIndex}")
-    pinnedAny := true
-  if let some rawVk := expectedVkDigest? then
-    let wantVk ← normalizeHex64 "compiled IxVM verifying-key digest" rawVk
+    authoritativePin := true
+  if let some rawVk := explicitVkDigest? then
+    let wantVk ← normalizeHex64 "--ixvm-compiled-vk-digest" rawVk
     unless derived == wantVk do
       throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pinned {wantVk}")
-    pinnedAny := true
+    authoritativePin := true
+  if let some rawPinVk := pinVkDigest? then
+    let wantPinVk ← normalizeHex64 "pin vk_blake3" rawPinVk
+    unless derived == wantPinVk do
+      throw (IO.userError s!"compiled IxVM verifying key digest {derived} does not match pin vk_blake3 {wantPinVk}")
   if let some wantEntry := expectedEntry? then
     unless entryIndex == wantEntry do
       throw (IO.userError s!"compiled IxVM entry function index {entryIndex} does not match pinned {wantEntry}")
-  unless pinnedAny do
-    throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) requires either an `ixvm-c` \
-      pin in tools/formal-aiur.keys, --ixvm-compiled-vk-digest <64-hex>, or a .ixa.pin.json carrying vk_blake3")
+  unless authoritativePin || allowDevKeys do
+    throw (IO.userError "pure-Lean compiled IxVM verification (--ixvm-vk) refused: \
+      tools/formal-aiur.keys has no committed `ixvm-c` pin and no explicit --ixvm-compiled-vk-digest \
+      was supplied (unsigned vk_blake3 inside .ixa.pin.json alone is not a trust anchor; pass \
+      --ixvm-compiled-vk-digest <64-hex> or --dev-keys)")
+  return authoritativePin
 
 /-- Require that `key`, derived from the loaded `program`, is the pinned
 verifying key. -/
