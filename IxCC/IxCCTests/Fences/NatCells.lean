@@ -46,13 +46,51 @@ example : IxCC.Own.Plain.Certificate.formatNatCells ≠ IxCC.Own.Plain.Certifica
     IxCC.Own.Plain.Certificate.formatNatCells ≠ IxCC.Own.Plain.Certificate.formatV3 := by
   decide
 
-/-! R-2b-1: no natural's cell in the counted heap (`Cfg/Rc/Proof/Physical/Bridge/NoNatCell.lean`). -/
+/-! R-2b-1: no natural's cell in the counted heap (`Rt/Rc/Proof/NoNatCell.lean`; on the array-free
+route `Cfg/Rc/Proof/Physical/Bridge/NoNatCell.lean`). -/
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.noNatCell_default' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.noNatCell_default
+/-- info: 'IxCC.Own.noNatCell_default' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.noNatCell_default
 
-/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.noNatCell_empty' depends on axioms: [propext] -/
-#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.noNatCell_empty
+/-- info: 'IxCC.Own.noNatCell_empty' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.noNatCell_empty
+
+/-- info: 'IxCC.Own.NoNatCell.natIn_lit' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.natIn_lit
+
+/-- info: 'IxCC.Own.NoNatCell.asNat_val' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.asNat_val
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.HeapCtorOk.noNatCell' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.HeapCtorOk.noNatCell
+
+/-! R-2b-1: the readback's fuel bound in either mode (no premise), and the array wrappers that read
+an index or a count by `PVal.asNat`, in either mode on a heap with no natural's cell; today's
+statements are their instances at the default mode. -/
+
+/-- info: 'IxCC.Rt.Rc.Procs.Readback.toFir_totalLive' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Procs.Readback.toFir_totalLive
+
+/-- info: 'IxCC.Rt.Rc.Array.wrapGet_spec_okN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.wrapGet_spec_okN
+
+/-- info: 'IxCC.Rt.Rc.Array.wrapGet_spec_trapN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.wrapGet_spec_trapN
+
+/-- info: 'IxCC.Rt.Rc.Array.wrapSet_spec_okN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.wrapSet_spec_okN
+
+/-- info: 'IxCC.Rt.Rc.Array.wrapSet_spec_trapN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.wrapSet_spec_trapN
+
+/-- info: 'IxCC.Rt.Rc.Array.wrapReplicate_specN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.wrapReplicate_specN
+
+/-- info: 'IxCC.Rt.Rc.Array.wrapExtract_specN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.wrapExtract_specN
+
+/-- info: 'IxCC.Rt.Rc.Array.wrapCopySlice_specN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.wrapCopySlice_specN
+
+/-- info: 'IxCC.Rt.Rc.Array.arr_wrapper_specN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.arr_wrapper_specN
