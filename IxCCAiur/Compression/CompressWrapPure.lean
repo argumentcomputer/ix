@@ -2932,9 +2932,9 @@ def smokeKeyBytes : ByteList :=
     (.cons 2 (.cons 0 (.cons 1 (.cons 4 (.cons 0 (.cons 4 (.cons 0 tailCirc))))))))))))))))
   let paramsAndRest : ByteList :=
     -- SysParams (8 × u16 LE): logBlowup=1, capHeight=0, logFinalPolyLen=0, maxLogArity=1,
-    -- numQueries=1, commitPowBits=0, queryPowBits=0, pinning=0
+    -- numQueries=1, commitPowBits=0, queryPowBits=0, pinning=1
     .cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 1 (.cons 0
-    (.cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 circHdr)))))))))))))))
+    (.cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 1 (.cons 0 circHdr)))))))))))))))
   let vkAndRest : ByteList :=
     -- vk_digest (32 bytes: [1,0..0, 2,0..0, 3,0..0, 4,0..0])
     u64BytesOnto (u64BytesOfU32 1)
@@ -3242,18 +3242,7 @@ private structure RealFixture where
   stmt : Digest32Words
   batch : BatchProof
 
-/-- Construct a 100% genuine, cryptographically valid Protocol `v6` Multi-STARK proof
-over real Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ with:
-- 1 circuit (`mainWidth = 1`, `stage2Width = 3`, `maxDegree = 2`, 1 real LogUp lookup),
-- 1 non-empty public claim `[[42]]`,
-- real degree-3 interpolated `S2` running sum canceling `claimsAcc([[42]])`,
-- real keyed BLAKE3 MMCS commitments & opening proofs,
-- real PoW grinding witness (`queryPowBits = 1`),
-- configurable `mode`:
-  * `0`: 2 binary (`log_arity = 1`) FRI rounds (`logFinalPolyLen = 0`),
-  * `1`: 1 arity-4 (`log_arity = 2`) FRI round (`logFinalPolyLen = 0`),
-  * `2`: 1 binary (`log_arity = 1`) FRI round + non-constant degree-1 Horner final polynomial (`logFinalPolyLen = 1`)! -/
-private def buildRealFixture (mode pin : Nat) : RealFixture :=
+private def realFixtureKey (mode pin : Nat) : ByteList :=
   let vk : DigestBytes :=
     { d0 := u64BytesOfU32 101, d1 := u64BytesOfU32 202
       d2 := u64BytesOfU32 303, d3 := u64BytesOfU32 404 }
@@ -3276,7 +3265,22 @@ private def buildRealFixture (mode pin : Nat) : RealFixture :=
     { nodes := nodes, nodeCount := 4, zeros := .cons 2 .nil, maxDegree := 2
       lookups := lks, lookupGroupSize := 1, mainWidth := 1, prepWidth := 0
       prepHeight := 0, stage2Width := 3 }
-  let keyBytes := encodeSystem vk params (.cons circ .nil) .noCommit (.cons .noIdx .nil)
+  encodeSystem vk params (.cons circ .nil) .noCommit (.cons .noIdx .nil)
+
+/-- Construct a 100% genuine, cryptographically valid Protocol `v6` Multi-STARK proof
+over real Goldilocks $p_{\mathrm{GL}} = 2^{64} - 2^{32} + 1$ with:
+- 1 circuit (`mainWidth = 1`, `stage2Width = 3`, `maxDegree = 2`, 1 real LogUp lookup),
+- 1 non-empty public claim `[[42]]`,
+- real degree-3 interpolated `S2` running sum canceling `claimsAcc([[42]])`,
+- real keyed BLAKE3 MMCS commitments & opening proofs,
+- real PoW grinding witness (`queryPowBits = 1`),
+- configurable `mode`:
+  * `0`: 2 binary (`log_arity = 1`) FRI rounds (`logFinalPolyLen = 0`),
+  * `1`: 1 arity-4 (`log_arity = 2`) FRI round (`logFinalPolyLen = 0`),
+  * `2`: 1 binary (`log_arity = 1`) FRI round + non-constant degree-1 Horner final polynomial (`logFinalPolyLen = 1`)! -/
+private def buildRealFixture (mode : Nat) : RealFixture :=
+  let pin := 1
+  let keyBytes := realFixtureKey mode pin
   let claims : U64ListList := .cons (.cons (u64BytesOfNat 42) .nil) .nil
   let claimsBytes := encodeClaims claims
   let sys := (readSystem keyBytes).val
@@ -3464,10 +3468,12 @@ private def buildRealFixture (mode pin : Nat) : RealFixture :=
   let stmt := computeStatementDigest keyBytes claimsBytes
   { keyBytes := keyBytes, claimsBytes := claimsBytes, proofBytes := proofBytes, stmt := stmt, batch := batch }
 
-private def fxBinary : RealFixture := buildRealFixture 0 0
-private def fxArity4 : RealFixture := buildRealFixture 1 0
-private def fxDeg1FinalPoly : RealFixture := buildRealFixture 2 0
-private def fxPinned : RealFixture := buildRealFixture 0 1
+private def fxBinary : RealFixture := buildRealFixture 0
+private def fxArity4 : RealFixture := buildRealFixture 1
+private def fxDeg1FinalPoly : RealFixture := buildRealFixture 2
+private def fxCleared : RealFixture :=
+  let key := realFixtureKey 0 0
+  { fxBinary with keyBytes := key, stmt := computeStatementDigest key fxBinary.claimsBytes }
 
 private def runVerifyFixture (fx : RealFixture) : Nat :=
   verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3479,21 +3485,21 @@ private def runVerifyFixture (fx : RealFixture) : Nat :=
 #guard runVerifyFixture fxBinary == 1
 #guard runVerifyFixture fxArity4 == 1
 #guard runVerifyFixture fxDeg1FinalPoly == 1
-#guard runVerifyFixture fxPinned == 1
+#guard runVerifyFixture fxCleared == 0
 
 -- 1a. Stage-1 pinning: a changed value at `z₀`, a missing row of values, or a cleared pinning flag
 --     in the key all reject
 private def fxPinnedWith (pinned : OpenedRound) : RealFixture :=
-  let proofBytes := encodeBatchProof 1 { fxPinned.batch with pinned := pinned }
-  { fxPinned with proofBytes := proofBytes }
+  let proofBytes := encodeBatchProof 1 { fxBinary.batch with pinned := pinned }
+  { fxBinary with proofBytes := proofBytes }
 
 #guard runVerifyFixture (fxPinnedWith (.cons (.cons (.cons (extOfBase 43) .nil) .nil) .nil)) == 0
 #guard runVerifyFixture (fxPinnedWith (.cons .nil .nil)) == 0
 #guard runVerifyFixture (fxPinnedWith .nil) == 0
-#guard runVerifyFixture { fxPinned with proofBytes := fxBinary.proofBytes } == 0
-#guard runVerifyFixture { fxBinary with proofBytes := encodeBatchProof 1 fxPinned.batch } == 0
-#guard (batchChallenges (readSystem fxPinned.keyBytes).val fxPinned.batch.headers .nil
-  fxPinned.batch.pinned).z0 != extZero
+#guard runVerifyFixture { fxBinary with proofBytes := encodeBatchProof 0 fxBinary.batch } == 0
+#guard runVerifyFixture { fxCleared with proofBytes := encodeBatchProof 0 fxBinary.batch } == 0
+#guard (batchChallenges (readSystem fxBinary.keyBytes).val fxBinary.batch.headers .nil
+  fxBinary.batch.pinned).z0 != extZero
 #guard pinningPointOk extZero (.cons 2 .nil) 1 == 0
 #guard pinningPointOk extOne (.cons 2 .nil) 1 == 0
 #guard pinningPointOk (extOfBase glCosetShift) (.cons 2 .nil) 1 == 0
@@ -3503,8 +3509,8 @@ private def fxPinnedWith (pinned : OpenedRound) : RealFixture :=
 #guard shardRoundBudget == 3 * glPrime ^ 3 / 2 ^ 130
 #guard rowsBudgetNat == shardRoundBudget / 10
 #guard rowBudgetOk (readSystem fxBinary.keyBytes).val fxBinary.batch.headers == 1
-#guard rowBudgetOk (readSystem fxPinned.keyBytes).val fxPinned.batch.headers == 1
-#guard (batchBudgetRows (readSystem fxPinned.keyBytes).val.circuits fxPinned.batch.headers).fst > 0
+#guard rowBudgetOk (readSystem fxBinary.keyBytes).val fxBinary.batch.headers == 1
+#guard (batchBudgetRows (readSystem fxBinary.keyBytes).val.circuits fxBinary.batch.headers).fst > 0
 #guard checkPinningRule { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 0 } == 0
 #guard checkPinningRule { logBlowup := 3, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 78, commitPowBits := 16, queryPowBits := 16, pinning := 1 } == 1
 #guard checkPinningRule { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1, numQueries := 309, commitPowBits := 0, queryPowBits := 0, pinning := 0 } == 1
@@ -3585,7 +3591,7 @@ private def tamperMmcsProof : ByteList :=
         BatchMultiOpeningList.cons { boS1 with openingProof := p' } ioRest
       | .nil => .nil
     let sp' := { sp with openingProof := { op with inputOpenings := io' } }
-    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 1 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3599,7 +3605,7 @@ private def tamperOodProof : ByteList :=
   | .cons sp rest =>
     let q' : OpenedRound := .cons (.cons (.cons extOne (.cons extZero (.cons extZero .nil))) .nil) .nil
     let sp' := { sp with quotientOpened := q' }
-    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 1 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3623,7 +3629,7 @@ private def tamperPowNonCanonProof : ByteList :=
   | .cons sp rest =>
     let op := sp.openingProof
     let sp' := { sp with openingProof := { op with queryPowWitness := u64BytesOfNat glPrime } }
-    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 1 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 private def tamperNonzeroCommitPowProof : ByteList :=
@@ -3634,7 +3640,7 @@ private def tamperNonzeroCommitPowProof : ByteList :=
       | .cons _ cpwRest => U64List.cons (u64BytesOfU32 1) cpwRest
       | .nil => .nil
     let sp' := { sp with openingProof := { op with commitPowWitnesses := cpw' } }
-    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 1 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 private def tamperPowCanonBadProof : ByteList :=
@@ -3642,17 +3648,18 @@ private def tamperPowCanonBadProof : ByteList :=
   | .cons sp rest =>
     let op := sp.openingProof
     let sys := (readSystem fxBinary.keyBytes).val
-    let bfs := batchFiatShamir sys.transcriptLimbs .nil fxBinary.batch.headers fxBinary.batch.messages
+    let bfs := batchChallenges sys fxBinary.batch.headers fxBinary.batch.messages fxBinary.batch.pinned
     let sfs := shardFiatShamir bfs.input 0 sp.commitments.stage2 sp.commitments.quotient sp.intermediateAccs
-    let obs := roundOnto sp.stage1Opened (roundOnto sp.stage2Opened (roundOnto sp.quotientOpened .nil))
+    let s1 := (appendPinRows sp.stage1Opened (nextPins fxBinary.batch.pinned)).round
+    let obs := roundOnto s1 (roundOnto sp.stage2Opened (roundOnto sp.quotientOpened .nil))
     let colRes := sampleExtN { input := byteListAppend sfs.postZetaInput obs, output := .nil } (tensorNumChallenges 3)
-    let openRes := sampleExtN colRes.state (tensorNumChallenges 5)
+    let openRes := sampleExtN colRes.state (tensorNumChallenges 6)
     let betaRes := pcsBetas openRes.state.input op.commitPhaseCommits op.commitPowWitnesses 0
     let inpF := byteListAppend betaRes.state.input (extRowOnto op.finalPoly .nil)
     let inpA := obsLogArities inpF op.commitPhaseOpenings
     let badW := findBadPowWitness inpA 100 0
     let sp' := { sp with openingProof := { op with queryPowWitness := badW } }
-    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 1 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3687,7 +3694,7 @@ private def tamperFriFoldProof : ByteList :=
         CommitPhaseMultiStepList.cons { st0 with siblingValues := sv' } stRest
       | .nil => .nil
     let sp' := { sp with openingProof := { op with commitPhaseOpenings := steps' } }
-    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 1 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
@@ -3704,7 +3711,7 @@ private def tamperFinalPolyProof : ByteList :=
       | .cons e0 fpRest => ExtGlList.cons { e0 with c0 := glAdd e0.c0 1 } fpRest
       | .nil => .nil
     let sp' := { sp with openingProof := { op with finalPoly := fp' } }
-    encodeBatchProof 0 { fxBinary.batch with proofs := .cons sp' rest }
+    encodeBatchProof 1 { fxBinary.batch with proofs := .cons sp' rest }
   | .nil => .nil
 
 #guard verifyRootBytesWithFloor 0 0 0 0 0 0 0 0 0
