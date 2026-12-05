@@ -2691,11 +2691,14 @@ def rowsBudgetNat : Nat :=
 @[circuit_inline]
 def fixedItemsNat : Nat := 196608
 
-/-- Dedicated 2-field accumulator for 64-bit `shardBudgetRows` / `batchBudgetRows`, keeping
-`BigNat` promotion inside `rowBudgetOk` strictly quarantined from `NatPair`. -/
+/-- Dedicated accumulator for 64-bit `shardBudgetRows` / `batchBudgetRows`. The `tag : Bool`
+field gives `BudgetPair` a distinct Ixon content address from `NatPair` (`Nat × Nat`), preventing
+content-address deduplication from merging `rowBudgetOk`'s `BigNat` accumulators into `NatPair`
+(and thence `systemRomWidths` / `NatList`), while `DeadFieldErase` erases the unused field. -/
 structure BudgetPair where
   fst : Nat
   snd : Nat
+  tag : Bool := false
   deriving BEq, DecidableEq, Repr
 
 /-- The row sums of one shard (`StarkVerifier::shard_budget_rows`): `2^ld` and `2^ld · lookups`
