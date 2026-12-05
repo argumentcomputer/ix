@@ -4,6 +4,7 @@ import IxCCTests.Recheck.Rc.ReplayIO
 import IxCCTests.Recheck.Rc.FreshIO
 import IxCCTests.Recheck.Rc.OwnedIO
 import IxCCTests.Recheck.Rc.ParamsIO
+import IxCCTests.Recheck.Rc.NatCellsIO
 
 namespace IxCCTests.Recheck.Rc
 open IxCC Lean System
@@ -160,11 +161,14 @@ def run (args : List String) : IO Unit := do
       FreshIO.run logs
       OwnedIO.run (logs / "owned")
       ParamsIO.run
+    NatCellsIO.run
   | ["fresh", logs] =>
     verifyContractsAndPolicy
     FreshIO.run logs
     OwnedIO.run (logs / "owned")
     ParamsIO.run
+    NatCellsIO.run
+  | ["nat-cells"] => NatCellsIO.run
   | [mode, phase, bundle, logs] =>
     IO.FS.createDirAll bundle
     IO.FS.createDirAll logs
