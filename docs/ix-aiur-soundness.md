@@ -29,7 +29,7 @@ flowchart LR
   IX -- "Sq 1: DONE (7648a23c6)" --> SRC
   SRC -- "Sq 2: DONE (77b873933)" --> FIR0
   FIR0 -- "Sq 3: DONE (77b873933)" --> FIR4
-  FIR4 -- "Sq 4: IN PROGRESS" --> AIUR0
+  FIR4 -- "Sq 4: DONE (6e2a4ca51+)" --> AIUR0
   AIUR0 -- "Sq 5: QUEUED" --> AIUR1
   AIUR1 -- "Sq 6: QUEUED" --> CORE
   CORE -- "Sq 7: QUEUED" --> OPT
@@ -40,7 +40,7 @@ flowchart LR
 | **Sq 1** | `Ix Kernel ↔ IxCC.Src` (`S1-01`..`S1-12`) | **DONE** | [`7648a23c6`](../IxCCAiur/IxCCAiur/GroundCompose.lean) + live CD3 run (`3,705` `sat` theorems) |
 | **Sq 2** | `IxCC.Src ↔ IxCC.Fir` (`S2-1`..`S2-8`) | **DONE** | [`7648a23c6`](../IxCC/IxCC/Recheck/Proof/GuessBridge.lean), [`77b873933`](../IxCC/IxCC/Recheck/Proof/ClockedFront.lean) |
 | **Sq 3** | `Fir P0 ↔ Fir P4` (`FirChain`, `PtrEq`, `Guess`, folds: `S3-1`..`S3-10`) | **DONE** | [`77b873933`](../IxCCAiur/IxCCAiur/FirPassCompose.lean) |
-| **Sq 4** | `Fir ↔ Aiur Source` (`TypedLower`, `BigNatLower`, `TypedForward`, `BigNatForward`: `S4-01`..`S4-07`, `S5-03`) | **IN PROGRESS** | Wave 1 + `ParamsEntrySound` + `BigNatClaim` + `PolySpec` + modular split built; finishing `TypedForward`, `WordSim`, `BigNatForward`, `Driver`/`CertifiedBuild` |
+| **Sq 4** | `Fir ↔ Aiur Source` (`TypedLower`, `BigNatLower`, `TypedForward`, `BigNatForward`: `S4-01`..`S4-07`, `S5-03`) | **DONE** | [`6e2a4ca51`](../IxCCAiur/IxCCAiur/BigNatClaim.lean) + Part 2 (`TypedForward`, `BigNatForward`, `WordSim`, `BigNatWordBackward`, `Sq4Bridge`, `Audit` §17) |
 | **Sq 5** | `LinkPasses`, `CertifiedBindings23`, `InlineFuse`, `PartialEval`, `FieldLower`, `BoundSound` (`S5-01`..`S5-15`) | **QUEUED** | `S5-03` already fixed in Sq 4 |
 | **Sq 6** | `Aiur.Modules.prepare ↔ Aiur.Core` (`S6-01`..`S6-04`) | **QUEUED** | Remove `ptrEqFree = true` via `ExactEvalFn`; bridge `WidthROM` & `Represents` |
 | **Sq 7** | `Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` (`S7-01`..`S7-11`) | **QUEUED** | K-lane row weighting (`S7-01`/`S7-02`), `MultiStarkBridge` segmented + `EvalFnBounded`, forward completeness |
@@ -126,7 +126,7 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 
 ---
 
-## 4. Completed Work on This Branch (Squares 1–3)
+## 4. Completed Work on This Branch (Squares 1–4)
 
 ### 4.1 Square 1 (`Ix Kernel ↔ IxCC.Src`, `S1-01`..`S1-12` — Commit `7648a23c6`)
 - **`IxCC/IxCCGrounding/Forward.lean`** (`S1-02`): Proved forward simulation (`Ix DefEq → Src.run`) on the total CBV computable fragment via backward grounding + termination witness + model faithfulness (`Ix.Kernel.VSet.OmegaUniverses`).
@@ -152,22 +152,22 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 - **`S3-6`:** Fixed shadowing & convergence in `DeadFieldErase.{codeReturnsFlat, exportsAreFlat}` and proved forward `ValListRel` preservation.
 - **`S3-7`..`S3-9`:** Proved `SplitFastpath` forward simulation, `FirChainExact` whole-chain forward simulation (`evalCall_firChain_fwd`), general `Compose` & `BigNatChainBridge` composition (`linkTypedWithEnv_firChain`), and pinned 39 new axiom fences in [`IxCCAiur/IxCCAiur/Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean).
 
+### 4.4 Square 4 (`Fir ↔ Aiur Source`, `S4-01`..`S4-07` + `S5-03` — Commit `6e2a4ca51` + Part 2)
+- **`S4-01` (Whole-Program Constructive Forward Simulation `Fir → Aiur Source` + Sq1→Sq4 End-to-End):**
+  - Modular `TypedForward`: [`TypedForward/World.lean`](../IxCCAiur/IxCCAiur/TypedForward/World.lean), [`TypedForward/Coerce.lean`](../IxCCAiur/IxCCAiur/TypedForward/Coerce.lean), [`TypedForward/Prim.lean`](../IxCCAiur/IxCCAiur/TypedForward/Prim.lean), [`TypedForward/Case.lean`](../IxCCAiur/IxCCAiur/TypedForward/Case.lean), and [`TypedForward.lean`](../IxCCAiur/IxCCAiur/TypedForward.lean) (`TypedForwardWorld`, `ValidHostHints`/`DeterministicHintComplete`, `eval_tCodeE_complete`, `typed_forward_sound`, `typed_entry_forward_sound`, plus concrete Goldilocks non-vacuity witness `typed_forward_nonvacuous_const_add`).
+  - Modular `BigNatForward`: [`BigNatForward/World.lean`](../IxCCAiur/IxCCAiur/BigNatForward/World.lean), [`BigNatForward/Sim.lean`](../IxCCAiur/IxCCAiur/BigNatForward/Sim.lean), and [`BigNatForward.lean`](../IxCCAiur/IxCCAiur/BigNatForward.lean) (`BigNatForwardWorld`, `typed_forward_sound_big`, `typed_entry_forward_sound_big`, arbitrary-precision limb entrypoint `typed_entry_limb_forward_sound_big`, **end-to-end Squares 1→4 forward simulation `ix_to_aiur_forward_sq1_to_sq4`** + `_VSet` variants, plus Goldilocks non-vacuity witness `bignat_forward_nonvacuous` on $x = 2^{64} + 7 \ge 2^{56}$).
+- **`S4-02` (Lowerer Semantic Obstructions Fixed):** Added `inferBigNatPlanSound`, `inferBigNatPlanAll`, decidable `overflowFree`, `noNarrowingCoerceBig`, `forwardLowerable`, `tEntryBigLimbE` / `lowerProgramWithBigNatLimbEntry`, `.w32`/`.w64` `case` lowering, `typedOverflowFree`, `typedInhabitedDataOk`, and `typedNoArrPrims` in [`TypedLower.lean`](../IxCCAiur/IxCCAiur/TypedLower.lean) and [`BigNatLower.lean`](../IxCCAiur/IxCCAiur/BigNatLower.lean).
+- **`S4-03` (Active Peephole & Full Word-Op Backward Soundness):** Proved whole-expression `Peephole.evalExprN_of_rewriteExpr` ([`Peephole.lean`](../IxCCAiur/IxCCAiur/Peephole.lean)), full `.w8`/`.w16`/`.w32`/`.w64` backward soundness ([`TypedWordBackward.lean`](../IxCCAiur/IxCCAiur/TypedWordBackward.lean)), modular [`TypedBackward/Peephole.lean`](../IxCCAiur/IxCCAiur/TypedBackward/Peephole.lean) (`EvalExprSplit`), [`WordBase.lean`](../IxCCAiur/IxCCAiur/TypedBackward/WordBase.lean), [`WordPrims.lean`](../IxCCAiur/IxCCAiur/TypedBackward/WordPrims.lean), [`WordCoerce.lean`](../IxCCAiur/IxCCAiur/TypedBackward/WordCoerce.lean), [`WordSim.lean`](../IxCCAiur/IxCCAiur/TypedBackward/WordSim.lean) (`typed_backward_sound_word_N`, `typed_backward_sound_bigCompat_N`), and [`BigNatWordBackward.lean`](../IxCCAiur/IxCCAiur/BigNatWordBackward.lean) (`bigCoreProgramRelaxed` without `noWordPrims`, `bigWordCoreProgram`, `typed_backward_sound_big_word`).
+- **`S4-04` (UInt64 Library Pinning):** Pinned `UInt64::{add, from_fields, eq}` in `Gadgets.checkU64Functions`, `TypedWorld.checkTypedWorld` tier `.u64`, and `Driver.typedWorldReportOfSource` (`Sq4Bridge.typedWorldReportOfSource_u64_pins_all` + negative controls).
+- **`S5-03` & `S4-05` (`U32WorldSpec` Non-Vacuity & Constructive Discharge):** Fixed `U32WorldSpec(Bounded).compact_field_mk(_N)` vacuity in [`InlineFuseProof.lean`](../IxCCAiur/IxCCAiur/InlineFuseProof.lean) and [`InlineFuseDriverBridge.lean`](../IxCCAiur/IxCCAiur/InlineFuseDriverBridge.lean), proved constructive `u32WorldSpecBounded_of_check` + Goldilocks non-vacuity witness, and bridged automatic `spec0` discharge in [`CertifiedBuild.lean`](../IxCCAiur/IxCCAiur/CertifiedBuild.lean) and [`Sq4Bridge.lean`](../IxCCAiur/IxCCAiur/Sq4Bridge.lean) (`typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks`).
+- **`S4-06` (`BigNat` Return Metadata & Claims):** Added `exportIsBigNat` metadata, fixed `Driver.typedAiurRunWithAdvice` export index handling, and proved public `BigNat` result decoding & `GroundCompose` composition in [`BigNatClaim.lean`](../IxCCAiur/IxCCAiur/BigNatClaim.lean) (`result_bigNat`, `big_accepted_nat*`, `big_accepted_grounded_nat`).
+- **`S4-07` (Generic Structured Params, `PolySpec` BigNat, `pruneUnreachableEnums`):** Generalized [`ParamsEntrySound.lean`](../IxCCAiur/IxCCAiur/ParamsEntrySound.lean) with `ShapeCert`-driven `genParamsEntry` (backward + forward + non-vacuity), composed `PolyShape` + `FirChain` + `BigNat` in [`PolySpec.lean`](../IxCCAiur/IxCCAiur/PolySpec.lean), proved `pruneUnreachableEnums_source_evalFn_eq` and `checkNoUncertifiedPasses_sound` in [`Sq4Bridge.lean`](../IxCCAiur/IxCCAiur/Sq4Bridge.lean), and pinned 13 flagship Square 4 axiom fences in [`Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean) §17.
+
 ---
 
-## 5. Remaining Findings & Remediation Plan (Squares 4–8)
+## 5. Remaining Findings & Remediation Plan (Squares 5–8)
 
-### 5.1 Square 4 (`Fir ↔ Aiur Source` — In Progress)
-| Finding | Summary & Fix Status |
-| --- | --- |
-| **`S4-04`** (High) | Pin `UInt64::{add, from_fields, eq}` in `Gadgets.checkU64Functions` & `TypedWorld.checkTypedWorld` tier `.u64`. **Done (Wave 1)**; wiring `Driver.typedWorldReportOfSource` next. |
-| **`S5-03` / `S4-05`** (Crit/High) | Fix `U32WorldSpec(Bounded).compact_field_mk(_N)` vacuity (`InlineFuseProof`, `InlineFuseDriverBridge`) + constructive `u32WorldSpecBounded_of_check` + Goldilocks non-vacuity witness. **Done (Wave 1)**; wiring into `BigNatChainBridge` & `CertifiedBuild` next. |
-| **`S4-02`** (Crit) | Fix `TypedLower`/`BigNatLower` semantic obstructions: `inferBigNatPlanSound`, `inferBigNatPlanAll`, `overflowFree`, `noNarrowingCoerceBig`, `forwardLowerable`, `tEntryBigLimbE`, `.w32`/`.w64` `case` lowering, `exportIsBigNat`. **Done (Wave 1)**. |
-| **`S4-06`** (High) | Preserve `.bigNat` return metadata + new [`BigNatClaim.lean`](../IxCCAiur/IxCCAiur/BigNatClaim.lean) (`result_bigNat`, `big_accepted_nat*`, `big_accepted_grounded_nat`). **Done (Wave 1 + W8)**; fixing `Driver.typedAiurRunWithAdvice` export index next. |
-| **`S4-07`** (High) | Generic `ShapeCert`-driven structured parameter decoder (`genParamsEntry`, backward + forward + non-vacuity) in [`ParamsEntrySound.lean`](../IxCCAiur/IxCCAiur/ParamsEntrySound.lean) + `PolySpec` BigNat/`FirChain` composition in [`PolySpec.lean`](../IxCCAiur/IxCCAiur/PolySpec.lean). **Done (W7 + W8)**; adding `pruneUnreachableEnums` proof in `Driver.lean` next. |
-| **`S4-03`** (High) | Whole-expr `Peephole.evalExprN_of_rewriteExpr` + full `.w8`/`.w16`/`.w32`/`.w64` backward soundness (`TypedWordBackward` + modular `TypedBackward/{Peephole,WordBase,WordPrims,WordCoerce,WordSim}.lean` + `BigNatWordBackward.lean`), dropping `noWordPrims` on empty plans. **In progress** (split into small modules). |
-| **`S4-01`** (Crit) | Whole-program constructive forward simulation (`TypedForward/{World,Coerce,Prim,Case}.lean`, `TypedForward.lean`, `BigNatForward/{World,Sim}.lean`, `BigNatForward.lean`) + `ix_to_aiur_forward_sq1_to_sq4` + Goldilocks non-vacuity witnesses (`x = 41 ↦ 42`, `x = 2^64 + 7 ≥ 2^56`). **In progress** (split into small modules). |
-
-### 5.2 Square 5 (`LinkPasses`, `CertifiedBindings23`, Post-Opts — Queued)
+### 5.1 Square 5 (`LinkPasses`, `CertifiedBindings23`, Post-Opts — Queued)
 - **`S5-04` (Crit, vacuity):** Parameterize `InlineFuseCheck.tcCheck` / `fnSigsOf` on `s.program.functions` (covering `IxVMIO::*`, `Blake3::*`, `*Prim::*`, `Fields::*`), handle `u64Ty` `.index`, and check only emitted U32 helpers.
 - **`S5-07` (Crit, vacuity):** Fix `PartialEvalProof.PrepareSameOnNonProg` (replace `args1.length = args2.length` with `ValEqList` + matching `Value.type` + exact map keys) and typed preparation lemmas.
 - **`S5-08` (Crit, vacuity):** Exempt `Prog::main*` / `paramsEntry` wrappers from `BoundLoweredWorld.helpersClosed` / `checkHelpersNoUserCalls`.
@@ -176,17 +176,17 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 - **`S5-12` / `S5-13` / `S5-09` (High):** Fix `ContainerPrimLink.exprOpaqueSafe` + `goodSpecs` fixpoint; fix `KernelPrimBindingSpec.scalarNat` universal `h'` & `noEnums = []` across `*PrimLink`; clean up legacy uninhabitable `CodecBytesBoundSound` sections + add `Wire.ByteList` / non-BMP `Char` adapters.
 - **`S5-01` / `S5-10` / `S5-11` / `S5-15`:** Forward simulation for `LinkPasses` + 23 bindings; discharge `hBody` clock bounds; check `checkBytesPrimWorld` inside `CertifiedCutoverHyps`; register Wave 5–7 modules in `Audit.lean` & delete dead `LinkPassesBundle`.
 
-### 5.3 Square 6 (`Aiur.Modules.prepare ↔ Aiur.Core` — Queued)
+### 5.2 Square 6 (`Aiur.Modules.prepare ↔ Aiur.Core` — Queued)
 - **`S6-01` (High):** Introduce `Generic.SourceSemantics.ExactEvalFn` (replacing non-deterministic `ptrEqEval`) and remove the `ptrEqFree = true` restriction from all 27 completeness theorems above `Aiur.Core` so `PtrEqReflect` programs have forward completeness.
 - **`S6-02` / `S6-03` (High/Med):** Define `WidthROM.ofHeapEncode`, prove `Erasure.derives_of_ofHeap` bridging Square 6's `WireROM` to Square 7's `WidthROM`/`Erasure.typedROM`, and preserve `Represents`/`HeapCells` on pointer-bearing outputs.
 - **`S6-04` (Med):** Strengthen `World.checkFunction` / `TypedWorld.checkTypedWorld` to also check parameter/return types and enum declarations.
 
-### 5.4 Square 7 (`Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` — Queued)
+### 5.3 Square 7 (`Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` — Queued)
 - **`S7-01` (Crit) & `S7-02` (High, live bugs):** Enforce K-lane weighted logical row counts $\sum_i K_i \cdot R_{\text{phys},i} \le 2^{39}$ in `MultiStark/Modules/StarkVerifier.lean`, `MultiStark/Modules/FixedIxvmKey.lean`, `IxCCAiur/Compression/CompressWrapPure.lean`, and `crates/aiur/src/trace/stark/wide.rs`, and cap `K` (e.g., `K ≤ 16`) in `crates/aiur/src/trace.rs` + `VectorizedPlan.checkValid`.
 - **`S7-03` / `S7-04` (High):** Prove forward completeness for `Physical.Prepared`, `Optimized.Depth` (under explicit height & logical-row budget), `Grouping.Plan.checkMemo` (through `ExclCtx`), and `MultiStarkBridge`.
 - **`S7-05` / `S7-08` / `S7-11` (High/Med):** Add segmented Stage-2 + `EvalFnBounded` + `LookupGroupPolicy.friAware`/`isZk` support in `Aiur/MultiStarkBridge.lean` and compose into `CompiledCert` / `IxVMCertChain`; sync `Aiur/Audit.lean` TCB summary.
 
-### 5.5 Square 8 (End-to-End Composition, `IxVM`, CLI/Driver — Queued)
+### 5.4 Square 8 (End-to-End Composition, `IxVM`, CLI/Driver — Queued)
 - **`S8-02` (Crit, live bug):** Under `--certified-build`, reject arbitrary `--schedule` and unauthenticated `.ixe` §7 `CircuitMeta` bindings unless matched against a content-address-pinned allowlist of the 23 certified bindings; make `certifiedBindingsAllowlistOk` mandatory in `CertifiedCutoverReport.mandatoryOk`.
 - **`S8-03` (Crit):** Complete `BigBoundHookBelow` threading into `IxVMCertChain` and `PureVerifyBridge`.
 - **`S8-04` (Crit, vacuity):** Replace `checkStaticHfuel55`'s hardcoded `slope ≤ 2^15` with a parametric `(rowCap, bindSlope, bindSlack, ptrSlope, ptrSlack)` check valid for `blake3.hash*`'s `bindSlope ≥ 63` (lowering `rowCap` or raising `minFuel` and pinning `rowCap` in `.ixa.pin.json` + verifier).

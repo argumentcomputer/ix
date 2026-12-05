@@ -4439,6 +4439,20 @@ def refineUnseenNatFields (src : Src.Program) (P : Fir.Program)
   else
     return (cert, 0)
 
+/-- Select `BigNatPlan` inference mode (`S4-07`):
+- `allBigNat = true`: `BigNatLower.inferBigNatPlanAll P cert` (`--all-bignat`),
+- `soundMode = true`: `BigNatLower.inferBigNatPlanSound P cert` (sound flow-selective),
+- default: `BigNatLower.inferBigNatPlanFast P cert {} (BigNatLower.buildFastRepEnv P cert (TypedRep.scanFeatures P))`. -/
+def inferBigNatPlanForMode (P : Fir.Program) (cert : Fir.Shape.ShapeCert)
+    (allBigNat : Bool := false) (soundMode : Bool := false) : BigNatLower.BigNatPlan :=
+  if allBigNat then
+    BigNatLower.inferBigNatPlanAll P cert
+  else if soundMode then
+    BigNatLower.inferBigNatPlanSound P cert
+  else
+    BigNatLower.inferBigNatPlanFast P cert {}
+      (BigNatLower.buildFastRepEnv P cert (TypedRep.scanFeatures P))
+
 /-- Infer & check `Fir.Shape.ShapeCert`, resolve `Schedule.byAddress`, optionally run
 certified `FuelErase` and `DeadFieldErase`, lower with `TypedLower`, and apply optional
 `InlineFuse`, `PartialEval`, `FieldLower`, and `CompressionIntrinsics` / `aliasEntry`. -/
@@ -5860,7 +5874,7 @@ end
 /-- Retain only `EnumDecl`s transitively referenced by `fns` (signatures, bodies, or
 referenced enum constructor fields), eliminating dead-enum elaboration overhead in
 `Aiur.Modules.prepare` (especially for tiny advice programs). -/
-private def pruneUnreachableEnums {α : Type} (fns : List (Aiur.Generic.Function α))
+def pruneUnreachableEnums {α : Type} (fns : List (Aiur.Generic.Function α))
     (enums : List Aiur.Generic.EnumDecl) : List Aiur.Generic.EnumDecl := Id.run do
   if enums.isEmpty then return []
   let mut used : Std.HashSet String := {}
@@ -6192,7 +6206,8 @@ def linkTypedWithGuessesIO (src : Src.Program) (P : Fir.Program) (i : Nat)
 /-- Evaluate a guess-lowered typed entry on `Nat` inputs via Formal Aiur's fuelled evaluator,
 answering `"ixcc.guess.<fn>"` channels automatically via `Hints.dispatcherWithAdvice`. -/
 def typedAiurRunWithAdvice (P : Fir.Program) (l : TypedLinked)
-    (advice : Option AdviceLinked) (args : List Nat) (fuel : Nat := 100000000) :
+    (advice : Option AdviceLinked) (args : List Nat) (fuel : Nat := 100000000)
+    (exportIdx : Nat := 0) :
     Except String (Aiur.SourceValue F × Option Sem.Obs) := do
   let advicePair := advice.map fun a => (⟨a.program, a.prepared⟩ : Σ p : Aiur.Modules.Program F, Aiur.Modules.Prepared p)
   let hints := l.prepared.environment.source.checkedHints
@@ -6200,9 +6215,13 @@ def typedAiurRunWithAdvice (P : Fir.Program) (l : TypedLinked)
   let (value, heap) ← l.prepared.run l.entry (args.map fun n => .field (n : F)) fuel hints
   let feat := TypedRep.scanFeatures P
   let topRep : BigNatLower.BigRep :=
-    match l.exportRep, P.exports[0]? with
-    | .nat _, some fid => if l.bigNatPlan.isBigRet fid then .bigNat else .base l.exportRep
-    | _, _ => .base l.exportRep
+    match l.lowered.exportIsBigNat[exportIdx]? with
+    | some true => .bigNat
+    | some false => .base l.exportRep
+    | none =>
+      match l.exportRep, P.exports[exportIdx]? with
+      | .nat _, some fid => if l.bigNatPlan.isBigRet fid then .bigNat else .base l.exportRep
+      | _, _ => .base l.exportRep
   let obs :=
     if l.aliasSpec?.any (·.assertOk) && value == .tuple [] then
       some (.nat 1)
