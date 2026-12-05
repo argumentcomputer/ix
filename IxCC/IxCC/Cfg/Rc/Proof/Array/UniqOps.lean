@@ -16,6 +16,8 @@ set_option autoImplicit false
 
 namespace IxCC.Cfg.Rc.Proof.Array
 
+variable {nc : Bool}
+
 open IxCC IxCC.Cfg.Rc.Native IxCC.Cfg.Rc.Native.Spec
 open IxCC.Rt IxCC.Rt.Proof IxCC.Rt.Rc IxCC.Rt.Rc.Procs IxCC.Rt.Rc.Array
 open IxCC.Rt.Rc.Array.Ops
@@ -34,7 +36,7 @@ private theorem listRel_3 {α β : Type} {R : α → β → Prop} {a b c : α} {
     | cons h2 h => cases h with
       | cons h3 h => cases h with | nil => exact ⟨_, _, _, rfl, h1, h2, h3⟩
 
-private theorem reusedHeap_cell_at {H : Heap} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
+private theorem reusedHeap_cell_at {H : Heap nc} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
     (Own.Rc.reusedHeap H l b).cell? k =
       if k = H.size then some (.live 1 .dyn b)
       else if k = l then some .dead
@@ -46,7 +48,7 @@ private theorem reusedHeap_cell_at {H : Heap} {l : Nat} {b : Body} (hl : l < H.s
     · subst h2; simp [h1]
     · simp [h1, h2, Ne.symm h2]
 
-private theorem dynCount_reusedHeap {H : Heap} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
+private theorem dynCount_reusedHeap {H : Heap nc} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
     dynCount (Own.Rc.reusedHeap H l b) k =
       if k = H.size then 1
       else if k = l then 0
@@ -59,7 +61,7 @@ private theorem dynCount_reusedHeap {H : Heap} {l : Nat} {b : Body} (hl : l < H.
     · subst h2; simp [h1]
     · simp [h1, h2]
 
-private theorem edgeCount_reusedHeap {H : Heap} {l : Nat} {body b : Body}
+private theorem edgeCount_reusedHeap {H : Heap nc} {l : Nat} {body b : Body}
     (hc : H.cell? l = some (.live 1 .dyn body)) (k : Nat) :
     edgeCount (Own.Rc.reusedHeap H l b) k + refsIn k body.fields =
       edgeCount H k + refsIn k b.fields := by
@@ -69,7 +71,7 @@ private theorem edgeCount_reusedHeap {H : Heap} {l : Nat} {body b : Body}
   have h2 := Own.Rc.edgeCount_free hc k
   omega
 
-private theorem bounded_of_live_field {H : Heap} (hHok : HeapOk H) {l refs : Nat} {body : Body}
+private theorem bounded_of_live_field {H : Heap nc} (hHok : HeapOk H) {l refs : Nat} {body : Body}
     (hc : H.cell? l = some (.live refs .dyn body)) {u : RVal} (hu : u ∈ body.fields) :
     Own.Plain.Bounded H.size u := by
   have hl : l < H.size := Own.Proof.cell?_some hc
@@ -79,7 +81,7 @@ private theorem bounded_of_live_field {H : Heap} (hHok : HeapOk H) {l refs : Nat
     have := (hHok l refs .dyn body hc).2.2.2.2 ch hu
     show ch < H.size; omega
 
-private theorem arrElem_ne_self {H : Heap} (hHok : HeapOk H) {l refs : Nat} {body : Body}
+private theorem arrElem_ne_self {H : Heap nc} (hHok : HeapOk H) {l refs : Nat} {body : Body}
     (hc : H.cell? l = some (.live refs .dyn body)) {u : RVal} (hu : u ∈ body.fields) :
     u ≠ .loc l := by
   intro heq; subst heq
@@ -105,7 +107,7 @@ private theorem truncate_w64 (x : Word) : X86.Width.truncate .w64 x = x := by
   exact Nat.mod_eq_of_lt x.toNat_lt
 
 private theorem boxed_arr_eq_kind
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {a : RVal} {w : Word} {fs : List RVal}
@@ -129,7 +131,7 @@ private theorem boxed_arr_eq_kind
     exact Or.inr ⟨l, refs, cap, body, slot, xs, rfl, hcA, hctorA, rfl, hneA, hsmA, hskA, haA, rfl,
       heven, hacA, hrelA⟩
 
-private theorem packed_arr_eq_kind {H : Heap} {addresses : AddressMap} {mem : Memory}
+private theorem packed_arr_eq_kind {H : Heap nc} {addresses : AddressMap} {mem : Memory}
     {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
@@ -154,7 +156,7 @@ private theorem packed_arr_eq_kind {H : Heap} {addresses : AddressMap} {mem : Me
     exact Or.inr ⟨l, refs, cap, bodyA, slotA, xs, rfl, hcA, hctorA, rfl, hneA, hsmA, hskA, haA, rfl,
       heven, hacA, hrelA⟩
 
-private theorem packed_reuse_balance {H : Heap} {external : Nat → Nat}
+private theorem packed_reuse_balance {H : Heap nc} {external : Nat → Nat}
     {l : Nat} {bodyA : Body} {us : List RVal} {pw : X86.Width} {addresses : AddressMap} {ws : List Word}
     (hbal : Balance H external [])
     (hcA : H.cell? l = some (.live 1 .dyn bodyA))
@@ -205,7 +207,7 @@ private theorem uniq_set_store {mem : Memory} {a x : Word} {cls cap : Nat} {k : 
       rw [addr_toNat (by rw [hja]; omega), hja, addr_toNat (by omega)]; omega
     rw [hadd]; exact this.2)
 
-private theorem uniq_decArr_compose_arrKinds {H H₁ H₂ : Heap} {addresses addresses' : AddressMap}
+private theorem uniq_decArr_compose_arrKinds {H H₁ H₂ : Heap nc} {addresses addresses' : AddressMap}
     {mem mem1 mem2 : Memory} {v : RVal}
     (hak1 : ArrKindsPreserved H H₁ addresses addresses' mem mem1)
     (hd2 : dropAll H₁ [v] = some H₂)
@@ -216,7 +218,7 @@ private theorem uniq_decArr_compose_arrKinds {H H₁ H₂ : Heap} {addresses add
   obtain ⟨addr1, ha1, hload1⟩ := hak1 l' r1 m' b' k' hl' hc1' hk'
   exact ⟨addr1, ha1, (htag2 l' r' m' b' addr1 hc2' ha1).trans hload1⟩
 
-private theorem uniq_decArr_preserve_newKind {H₂ : Heap} {addresses' : AddressMap}
+private theorem uniq_decArr_preserve_newKind {H₂ : Heap nc} {addresses' : AddressMap}
     {mem1 mem2 : Memory} {ext2 : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word} {lNew : Nat} {k : ElemKind}
     (hready2 : UnifiedAllocatorReady H₂ addresses' mem2 ext2 context base bump limit slots lists)
@@ -267,7 +269,7 @@ private theorem cond_eq_w32_zero_of_gt1 {refs : Nat} (hgt : 1 < refs) (hbnd : re
   omega
 
 private theorem valueWord_odd_iff_nonloc {addresses : AddressMap}
-    {H : Heap} {mem : Memory} {external : Nat → Nat} {context base bump limit : Word}
+    {H : Heap nc} {mem : Memory} {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {v : RVal} {w : Word} (hw : valueWord addresses v = some w)
@@ -726,7 +728,7 @@ theorem wrapSetUniqBoxed_spec_ok {P : Lir.Program} {t : ArrStaticFns}
 
 theorem wrapSetUniqRawK_spec_trap {P : Lir.Program} {pw : X86.Width}
     {fn : FunId} (hfn : P.funcs[fn]? = some (ArrayUniq.wrapSetUniqRawK (.packed pw)))
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
@@ -803,7 +805,7 @@ theorem wrapSetUniqRawK_spec_trap {P : Lir.Program} {pw : X86.Width}
 
 theorem wrapSetUniqRawK_spec_ok {P : Lir.Program} {pw : X86.Width}
     {fn : FunId} (hfn : P.funcs[fn]? = some (ArrayUniq.wrapSetUniqRawK (.packed pw)))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -1012,7 +1014,7 @@ theorem arr_wrapSetUniq_spec {P : Lir.Program} {t : ArrStaticFns}
 
 /-- Outcome of executing `wrapEnsureUniq (t.forKind k) k` on an array value `a` of kind `k`. -/
 def ArrEnsureUniqOutcome (P : Lir.Program) (fn : FunId) (entryEnv : Env) (k : ElemKind)
-    (H H' : Heap) (a res : RVal) (addresses : AddressMap) (mem : Memory)
+    (H H' : Heap nc) (a res : RVal) (addresses : AddressMap) (mem : Memory)
     (external : Nat → Nat) (context base _bump limit : Word) : Prop :=
   (∃ (resW : Word) (mem' : Memory) (bump' : Word) (addresses' : AddressMap)
       (slots' : List Slot) (lists' : Nat → List Word) (charges : Nat),
@@ -1044,7 +1046,7 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {k : ElemKind} {fn : FunId}
     (hfn : P.funcs[fn]? = some (ArrayUniq.wrapEnsureUniqFunc t k))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {a res : RVal} {wA : Word}
@@ -1086,12 +1088,13 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     exact star_br_true_fwd hfn rfl rfl rfl rfl (by unfold e0; arg_eval) (by arg_eval)
       (by decide) (evalArgs1 (by unfold e0; arg_eval)) rfl rfl (.refl _)
   | loc l =>
+    rw [Own.RVal.asArr_loc] at has
     have hliveK := hkA l rfl
     cases hcA : H.cell? l with
-    | none => simp [Own.RVal.asArr, hcA] at has
+    | none => simp [hcA] at has
     | some cell =>
       cases cell with
-      | dead => simp [Own.RVal.asArr, hcA] at has
+      | dead => simp [hcA] at has
       | live refs m bodyA =>
         cases m with
         | static =>
@@ -1099,9 +1102,9 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
           exact absurd (h.idle.placed l refs .static bodyA hcA).1 (by decide)
         | dyn =>
           have hkeyA : bodyA.ctor.key = .arr := by
-            simp only [Own.RVal.asArr, hcA] at has
+            simp only [hcA] at has
             split at has
-            · assumption
+            · next h => exact h.1
             · cases has
           have hposR : 0 < refs := (hHok l refs .dyn bodyA hcA).2.1
           obtain ⟨_, slotA, hsmA, hskA⟩ := h.idle.placed l refs .dyn bodyA hcA
@@ -1156,7 +1159,11 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
                   simp only [Own.Plain.evalEnsureUnique, hget0, hcA] at heval
                   cases refs with
                   | zero => omega
-                  | succ r' => cases r' with | zero => omega | succ _ => exact heval
+                  | succ r' => cases r' with
+                    | zero => omega
+                    | succ _ =>
+                      cases hi : Own.Plain.incList H bodyA.fields <;>
+                        simpa only [Own.Plain.evalClone_eq, hi] using heval
                 -- Run blocks 0 -> 1 -> 2 (`size`), then split on `k` (`.boxed` vs `.packed pw`) for `extract`!
                 have hszIdEq : (t.forKind k).size = t.boxed.size := by cases k <;> rfl
                 have hszRet : Returns1 P (t.forKind k).size (({} : Env).insert 0 slotA.address) mem context 0
@@ -1186,7 +1193,7 @@ theorem arr_wrapEnsureUniq_spec {P : Lir.Program} {t : ArrStaticFns}
                     (evalArgs1 (by unfold e0; arg_eval)) hszFn rfl hszRet (.refl _) rfl
                 -- Common continuation after `extract` succeeds or fails!
                 have hExtract :
-                    (∃ (H₁ : Heap) (b : Word) (mem1 : Memory) (bump1 : Word)
+                    (∃ (H₁ : Heap nc) (b : Word) (mem1 : Memory) (bump1 : Word)
                         (slots1 : List Slot) (lists1 : Nat → List Word) (cex : Nat),
                       Own.Plain.incList H bodyA.fields = some H₁ ∧
                       Returns1 P (t.forKind k).extract (extractEnv slotA.address 0 xs.length) mem context cex b mem1 ∧
@@ -1302,7 +1309,7 @@ private theorem pushUniq_refused_of_not_room {bump limit : Word} {lists : Nat �
   | cons a as => exact absurd (Or.inl (by simp [hl])) hno
 
 /-- `push` never traps. -/
-theorem evalArr_push_ne_trap (H : Heap) (vs : List RVal) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) :
+theorem evalArr_push_ne_trap (H : Heap nc) (vs : List RVal) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) :
     Own.Plain.evalArr H .push vs lc ≠ .trap := by
   have hofOpt : ∀ {α : Type} {o : Option α}, Sem.Result.ofOption o ≠ .trap := by
     intro α o; cases o <;> simp [Sem.Result.ofOption]
@@ -1346,7 +1353,7 @@ theorem wrapPushUniqRawK_spec_ok {P : Lir.Program} {t : ArrStaticFns}
     (hok : ArrWrapperOk P t wrapId ll) {pw : X86.Width} {pushFn : FunId}
     (hpu : P.funcs[pushFn]? = some (Ops.pushUniq (t.packed pw).ops (.packed pw)))
     {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPushUniqRawK (t.forKind (.packed pw)) (.packed pw) pushFn))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -1614,7 +1621,7 @@ theorem arr_wrapPushUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     (hok : ArrWrapperOk P t wrapId ll) {pw : X86.Width} {pushFn fn : FunId}
     (hpu : P.funcs[pushFn]? = some (Ops.pushUniq (t.packed pw).ops (.packed pw)))
     (hfn : P.funcs[fn]? = some (wrapPushUniqRawK (t.forKind (.packed pw)) (.packed pw) pushFn))
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
@@ -1625,7 +1632,7 @@ theorem arr_wrapPushUniq_spec {P : Lir.Program} {t : ArrStaticFns}
     (huniqA : ∀ a rest l, vs = a :: rest → a = .loc l → ∃ b, H.cell? l = some (.live 1 .dyn b)) :
     ∃ wObj,
       P.funcs[fn]? = some wObj ∧
-      (∀ {res H'}, Own.Plain.evalArr H .push vs lc = .ok (res, H') →
+      (∀ {res} {H' : Own.Heap nc}, Own.Plain.evalArr H .push vs lc = .ok (res, H') →
         ∃ entryEnv, Lir.bindParams {} wObj.params ws = some entryEnv ∧
           ArrCallOutcomeK P fn entryEnv (.packed pw) .push H H' res addresses mem
             (arrNextExternal external .push vs res) context base bump limit) ∧

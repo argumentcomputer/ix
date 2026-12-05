@@ -4,6 +4,7 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarNat
 import IxCC.Cfg.Rc.Proof.CheckN
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarOutcomesN
 import IxCC.Cfg.Rc.Proof.Physical.EntryEval
+import IxCC.Cfg.Rc.Proof.Array.UniqOps
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -321,3 +322,32 @@ example : @IxCC.Cfg.Rc.Native.Spec.eval_physical = @IxCC.Cfg.Rc.Native.Spec.eval
 example : @IxCC.Cfg.Rc.Native.Spec.checked_physical = @IxCC.Cfg.Rc.Native.Spec.checked_physicalN false := rfl
 example : @IxCC.Cfg.Rc.Native.Spec.entry_eval_sim = @IxCC.Cfg.Rc.Native.Spec.entry_eval_simN false := rfl
 example : @IxCC.Cfg.Rc.Native.Spec.entry_eval_refines = @IxCC.Cfg.Rc.Native.Spec.entry_eval_refinesN false := rfl
+
+/-! Array heap compatibility and the unique-array wrappers in either heap mode. -/
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrHeapCtorOk.evalArr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ArrHeapCtorOk.evalArr
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.LiveBack.of_evalArr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.LiveBack.of_evalArr
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.ArrActivation.declare' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.ArrActivation.declare
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_wrapEnsureUniq_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_wrapEnsureUniq_spec
+
+namespace IxCC.Cfg.Rc.Proof.Array
+
+example (tables : RTables) : ArrHeapCtorOk tables ({} : Own.Heap true) := arrHeapCtorOk_empty tables
+
+example (F : Fir.Program) (P : Program) (config : Rt.Config) (pairs : List (Nat × Cfg.Fun))
+    (main clock : Nat) : ArrPhysicalAtClock F P config pairs main clock =
+      ArrPhysicalAtClock F P config pairs main clock (natCells := false) := rfl
+
+example (F : Fir.Program) (P : Program) (config : Rt.Config) (pairs : List (Nat × Cfg.Fun))
+    (main clock : Nat) (joins : List Fir.JEntry) (code : Own.Plain.Code) :
+    ArrPhysicalCode F P config pairs main clock joins code =
+      ArrPhysicalCode F P config pairs main clock joins code (natCells := false) := rfl
+
+end IxCC.Cfg.Rc.Proof.Array
