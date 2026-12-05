@@ -63,7 +63,7 @@ def blockCombine (w : Array UInt64) (d n m s : Nat) : Array UInt64 :=
 
 /-- **Karatsuba product in a work buffer**: `w[d, n + m) := w[a, n) * w[b, m)`, scratch `w[s, …)`. -/
 def mulKW (thr : Nat) (w : Array UInt64) (d a b n m s : Nat) : Array UInt64 :=
-  if n < m ∨ m < 2 ∨ m < thr then mulBaseW w d a n b m
+  if n < m || m < 2 || m < thr then mulBaseW w d a n b m
   else if (n + 1) / 2 < m then
     if s + 4 * ((n + 1) / 2) + 1 ≤ w.size then
       let h := (n + 1) / 2
@@ -81,6 +81,9 @@ def mulKW (thr : Nat) (w : Array UInt64) (d a b n m s : Nat) : Array UInt64 :=
       blockCombine w d n m s
     else mulBaseW w d a n b m
 termination_by n + m
-decreasing_by all_goals omega
+decreasing_by
+  all_goals
+    try (have hb := ‹¬((_ || _) = true)›; simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hb)
+  all_goals omega
 
 end IxMP.Mpn

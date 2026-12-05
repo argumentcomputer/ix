@@ -48,6 +48,31 @@ theorem limbAt_pop (a : Array UInt64) (j : Nat) (h : j < a.size - 1) :
   have h1 : j < a.pop.size := by rw [Array.size_pop]; exact h
   rw [limbAt_of_lt h1, limbAt_of_lt (show j < a.size by omega), Array.getElem_pop]
 
+/-- `a` cut to its first `n` limbs (by `pop`; in place when `a` is not shared). Shared by division
+(`IxMP.Nat.Div`) and the work-buffer products (`IxMP.Nat.MulFast`). -/
+def popTo (a : Array UInt64) (n : Nat) : Array UInt64 :=
+  if _h : n < a.size then popTo a.pop n else a
+termination_by a.size
+decreasing_by rw [Array.size_pop]; omega
+
+/-- **`popTo a n`** keeps the first `n` limbs of `a`, for `n ≤ a.size`. -/
+theorem popTo_spec (n : Nat) : ∀ (k : Nat) (a : Array UInt64), a.size = k → n ≤ a.size →
+    (popTo a n).size = n ∧ ∀ i, i < n → limbAt (popTo a n) i = limbAt a i := by
+  intro k
+  induction k with
+  | zero =>
+    intro a ha hn
+    rw [popTo, dite_eq_right (show ¬ n < a.size by omega)]
+    exact ⟨by omega, fun _ _ => rfl⟩
+  | succ k ih =>
+    intro a ha hn
+    by_cases h : n < a.size
+    · rw [popTo, dite_eq_left h]
+      obtain ⟨h1, h2⟩ := ih a.pop (by rw [Array.size_pop]; omega) (by rw [Array.size_pop]; omega)
+      exact ⟨h1, fun i hi => by rw [h2 i hi, limbAt_pop a i (by omega)]⟩
+    · rw [popTo, dite_eq_right h]
+      exact ⟨by omega, fun _ _ => rfl⟩
+
 /-- `normalize` gives a canonical array of the same value. -/
 theorem normalize_spec : ∀ (k : Nat) (a : Array UInt64), a.size = k →
     Canonical (normalize a).toList ∧ natOfLimbs (normalize a).toList = natOfLimbs a.toList := by

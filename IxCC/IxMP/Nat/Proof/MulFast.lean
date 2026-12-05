@@ -113,25 +113,10 @@ theorem workBuffer_operands (a b : Array UInt64) :
   · rw [hlow (2 * a.size + b.size) b.size (by omega), ← hW4, ← hs3]
     exact natOfWindow_appendFrom_high W3 b
 
-/-- **`popTo w k`** keeps the first `k` limbs of `w`, for `k ≤ w.size`. -/
-theorem popTo_spec : ∀ (t : Nat) (w : Array UInt64) (k : Nat), w.size - k = t → k ≤ w.size →
-    (popTo w k).size = k ∧ ∀ j, j < k → limbAt (popTo w k) j = limbAt w j := by
-  intro t
-  induction t with
-  | zero =>
-    intro w k ht hk
-    rw [popTo, ite_eq_right (by omega : ¬ k < w.size)]
-    exact ⟨by omega, fun _ _ => rfl⟩
-  | succ t ih =>
-    intro w k ht hk
-    rw [popTo, ite_eq_left (by omega : k < w.size)]
-    obtain ⟨h1, h2⟩ := ih w.pop k (by rw [Array.size_pop]; omega) (by rw [Array.size_pop]; omega)
-    refine ⟨h1, fun j hj => ?_⟩
-    rw [h2 j hj, limbAt_pop w j (by omega)]
-
+/-- The value of `popTo w k` (`popTo` and `popTo_spec` are in `IxMP.Nat.Basic`, shared with division). -/
 theorem natOfLimbs_popTo (w : Array UInt64) (k : Nat) (hk : k ≤ w.size) :
     natOfLimbs (popTo w k).toList = natOfWindow w 0 k := by
-  obtain ⟨h1, h2⟩ := popTo_spec (w.size - k) w k rfl hk
+  obtain ⟨h1, h2⟩ := popTo_spec k w.size w rfl hk
   rw [natOfLimbs_toList, h1]
   exact natOfWindow_congr (fun i hi => h2 (0 + i) (by omega))
 
@@ -162,9 +147,9 @@ theorem natOfLimbs_mulFastLimbs3 (top thr t3 : Nat) (a b : Array UInt64) :
     natOfLimbs (mulFastLimbs3 top thr t3 a b).toList = natOfLimbs a.toList * natOfLimbs b.toList := by
   unfold mulFastLimbs3
   by_cases hs : b.size < top ∨ b.size < 2
-  · rw [ite_eq_left hs]
+  · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     exact natOfLimbs_mulLimbs a b
-  · rw [ite_eq_right hs]
+  · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     dsimp only
     by_cases ht : b.size < t3
     · rw [ite_eq_left ht]
@@ -213,9 +198,9 @@ theorem natOfLimbs_sqrFastLimbs (top thr : Nat) (a : Array UInt64) :
     natOfLimbs (sqrFastLimbs top thr a).toList = natOfLimbs a.toList * natOfLimbs a.toList := by
   unfold sqrFastLimbs
   by_cases hs : a.size < top ∨ a.size < 2
-  · rw [ite_eq_left hs]
+  · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     exact natOfLimbs_mulLimbs a a
-  · rw [ite_eq_right hs]
+  · rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     have hws := size_workBuffer a a
     obtain ⟨hA, _⟩ := workBuffer_operands a a
     have e1 : a.size + a.size = 2 * a.size := by omega

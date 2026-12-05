@@ -89,8 +89,8 @@ def toomCombine (w : Array UInt64) (d n m k r t2 : Nat) : Array UInt64 :=
 /-- **Toom-3 (and Karatsuba) product in a work buffer**: `w[d, n + m) := w[a, n) * w[b, m)`, scratch
 `w[s, …)`. -/
 def mulTW (t2 t3 : Nat) (w : Array UInt64) (d a b n m s : Nat) : Array UInt64 :=
-  if n < m ∨ m < 2 ∨ m < t2 then mulBaseW w d a n b m
-  else if t3 ≤ m ∧ 2 * ((n + 2) / 3) < m ∧ s + 13 * ((n + 2) / 3) + 13 ≤ w.size then
+  if n < m || m < 2 || m < t2 then mulBaseW w d a n b m
+  else if t3 ≤ m && 2 * ((n + 2) / 3) < m && s + 13 * ((n + 2) / 3) + 13 ≤ w.size then
     let k := (n + 2) / 3
     let K := k + 1
     let p := 2 * k + 2
@@ -121,6 +121,10 @@ def mulTW (t2 t3 : Nat) (w : Array UInt64) (d a b n m s : Nat) : Array UInt64 :=
       blockCombine w d n m s
     else mulBaseW w d a n b m
 termination_by n + m
-decreasing_by all_goals omega
+decreasing_by
+  all_goals
+    try (have hb := ‹¬((_ || _) = true)›; simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hb)
+    try (have hT := ‹(_ && _) = true›; simp only [Bool.and_eq_true, decide_eq_true_eq] at hT)
+  all_goals omega
 
 end IxMP.Mpn

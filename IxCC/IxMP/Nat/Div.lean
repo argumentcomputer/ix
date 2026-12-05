@@ -27,12 +27,6 @@ set_option autoImplicit false
 
 namespace IxMP.Natural
 
-/-- `a` cut to its first `n` limbs (by `pop`; in place when `a` is not shared). -/
-def popTo (a : Array UInt64) (n : Nat) : Array UInt64 :=
-  if _h : n < a.size then popTo a.pop n else a
-termination_by a.size
-decreasing_by rw [Array.size_pop]; omega
-
 /-- **The long division of `a` by `b`**, for `2 ≤ b.size ≤ a.size` with a non-zero top limb of `b`:
 `a.size + 1` limbs, the remainder times `2^s` in `[0, b.size)` and the quotient in
 `[b.size, a.size + 1)`, where `s = clz` of `b`'s top limb. -/

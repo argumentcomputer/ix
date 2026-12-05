@@ -64,26 +64,9 @@ theorem limbAt_lshiftPush (a : Array UInt64) (s : UInt64) (j : Nat) (hj : j < a.
   rw [ite_eq_right (show ¬ j = 0 by omega)] at h
   exact h
 
-/-! ## Cutting an array -/
+/-! ## The long division
 
-theorem popTo_spec (n : Nat) : ∀ (k : Nat) (a : Array UInt64), a.size = k → n ≤ a.size →
-    (popTo a n).size = n ∧ ∀ i, i < n → limbAt (popTo a n) i = limbAt a i := by
-  intro k
-  induction k with
-  | zero =>
-    intro a ha hn
-    rw [popTo, dite_eq_right (show ¬ n < a.size by omega)]
-    exact ⟨by omega, fun _ _ => rfl⟩
-  | succ k ih =>
-    intro a ha hn
-    by_cases h : n < a.size
-    · rw [popTo, dite_eq_left h]
-      obtain ⟨h1, h2⟩ := ih a.pop (by rw [Array.size_pop]; omega) (by rw [Array.size_pop]; omega)
-      exact ⟨h1, fun i hi => by rw [h2 i hi, limbAt_pop a i (by omega)]⟩
-    · rw [popTo, dite_eq_right h]
-      exact ⟨by omega, fun _ _ => rfl⟩
-
-/-! ## The long division -/
+Cutting an array (`popTo`, `popTo_spec`) is in `IxMP.Nat.Basic`, shared with `IxMP.Nat.MulFast`. -/
 
 /-- **The long division divides**, before unnormalizing: for `2 ≤ b.size ≤ a.size` and a canonical
 `b`, with `P = 2^(clz of b's top limb)`, the result has `a.size + 1` limbs, and its limbs
