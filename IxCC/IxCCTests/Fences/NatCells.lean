@@ -2,6 +2,7 @@ import IxCC.Exe.Cert.NatCells
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarNat
 import IxCC.Cfg.Rc.Proof.CheckN
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarOutcomesN
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -167,3 +168,21 @@ big mode's scalar primitive (`Rt/Rc/Proof/NoNatCell.lean`, `Cfg/Rc/Proof/Physica
 
 /-! Today's gate is the mode-indexed gate at the default mode. -/
 example : @IxCC.Cfg.Rc.checkScopedProgram = @IxCC.Cfg.Rc.checkScopedProgramN false := rfl
+
+/-! R-2b-1 (2b, machine level): `x := op args` on the machine in either mode (`Physical/Bridge/ScalarOutcomesN.lean`), and the gate readers it uses in either mode. -/
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.primitive_result_true' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.primitive_result_true
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.primitive_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.primitive_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.checked_binding_boundsN' depends on axioms: [propext,
+ Classical.choice,
+ Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.checked_binding_boundsN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_source_boundsN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_source_boundsN

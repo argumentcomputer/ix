@@ -2,6 +2,7 @@ import IxCC.Cfg.Rc.Proof.Entry
 import IxCC.Cfg.Rc.Proof.Bounds
 import IxCC.Cfg.Rc.Proof.Native.Consume
 import IxCC.Rt.Proof.LayoutFun
+import IxCC.Cfg.Rc.Proof.CheckN
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
@@ -45,42 +46,42 @@ theorem funcFirst_eq {bodies : Src.NatMap Own.Plain.Code} {f : Nat} {source : Fi
 /-- Every original block uses the function's real+slot bound (`funcFirst`). Marker
 destinations remain above that bound even though the lowered function's
 temporary namespace is larger. -/
-theorem checked_source_bounds {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+theorem checked_source_boundsN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {f : Nat} (range : f < F.size) {source : Fir.Fun} {fd : Cfg.Fun}
     (sourceLookup : F.fun? f = some source) (lookup : P.base.fun? f = some fd) :
     functionBounds P.base.size (funcFirst bodies f source) fd = true := by
   obtain ⟨actual, table, actualLookup, _, source', body, sourceLookup', bodyLookup, lowering,
-    bounds, _⟩ := checked_entry (checkScopedProgram_parts checked).1 range
+    bounds, _⟩ := generate_entry (checkScopedProgramN_generate checked) range
   have hs : source' = source := Option.some.inj (sourceLookup'.symm.trans sourceLookup)
   have ht : actual = fd := Option.some.inj (actualLookup.symm.trans lookup)
   subst source'; subst actual
-  rw [generate_size (checkProgram_parts (checkScopedProgram_parts checked).1).2,
+  rw [generate_size (checkScopedProgramN_generate checked),
     funcFirst_eq bodyLookup]
   exact bounds
 
-theorem checked_block_params {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+theorem checked_block_paramsN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {f : Nat} (range : f < F.size) {source : Fir.Fun} {fd : Cfg.Fun}
     (sourceLookup : F.fun? f = some source) (lookup : P.base.fun? f = some fd)
     {index : Nat} {block : Cfg.Block} (blockLookup : fd.blocks[index]? = some block) :
     ∀ x ∈ block.params.map Prod.fst, x < funcFirst bodies f source :=
-  functionBounds_params (checked_source_bounds checked range sourceLookup lookup) blockLookup
+  functionBounds_params (checked_source_boundsN checked range sourceLookup lookup) blockLookup
 
 /-- The real+slot bound is below every native temporary supply: lowering
 retains `funcFirst` plus marker space, consumption retains vars, and supOf
 includes the function vars field independently of syntactic occurrences. -/
-theorem checked_consumed_sup {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+theorem checked_consumed_supN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {f : Nat} (range : f < F.size) {source : Fir.Fun} {fd actual : Cfg.Fun}
     (sourceLookup : F.fun? f = some source) (lookup : P.base.fun? f = some fd)
     (consuming : consumeFunction P (layoutOf P) fd = .ok actual) :
     funcFirst bodies f source ≤ Rt.Proof.supOf actual := by
   obtain ⟨original, table, originalLookup, _, source', body, sourceLookup', bodyLookup, lowering, _⟩ :=
-    checked_entry (checkScopedProgram_parts checked).1 range
+    generate_entry (checkScopedProgramN_generate checked) range
   have hs : source' = source := Option.some.inj (sourceLookup'.symm.trans sourceLookup)
   have ht : original = fd := Option.some.inj (originalLookup.symm.trans lookup)
   subst source'; subst original
@@ -91,9 +92,9 @@ theorem checked_consumed_sup {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
   unfold Rt.Proof.supOf
   omega
 
-theorem checked_marker_bounds {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+theorem checked_marker_boundsN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
     {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {f : Nat} (range : f < F.size) {source : Fir.Fun} {fd : Cfg.Fun}
     (sourceLookup : F.fun? f = some source) (lookup : P.base.fun? f = some fd)
     {index : Nat} {block : Cfg.Block} (blockLookup : fd.blocks[index]? = some block)
@@ -103,7 +104,7 @@ theorem checked_marker_bounds {F : Fir.Program} {bodies : Src.NatMap Own.Plain.C
     funcFirst bodies f source ≤ slot ∧
       (match action with | .inc x _ | .dec x => x < funcFirst bodies f source) := by
   cases action <;>
-    exact functionBounds_marker (checked_source_bounds checked range sourceLookup lookup)
+    exact functionBounds_marker (checked_source_boundsN checked range sourceLookup lookup)
       blockLookup member reserved decoded
 
 /-- Exact original block-zero data from the real checked lowering. -/
@@ -177,5 +178,46 @@ theorem checked_entry_at {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
 
 
 
+
+/-! Today's statements: the `N` siblings with today's gate (`checkScopedProgramN false`). -/
+
+theorem checked_source_bounds {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {f : Nat} (range : f < F.size) {source : Fir.Fun} {fd : Cfg.Fun}
+    (sourceLookup : F.fun? f = some source) (lookup : P.base.fun? f = some fd) :
+    functionBounds P.base.size (funcFirst bodies f source) fd = true :=
+  checked_source_boundsN checked range sourceLookup lookup
+
+theorem checked_block_params {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {f : Nat} (range : f < F.size) {source : Fir.Fun} {fd : Cfg.Fun}
+    (sourceLookup : F.fun? f = some source) (lookup : P.base.fun? f = some fd)
+    {index : Nat} {block : Cfg.Block} (blockLookup : fd.blocks[index]? = some block) :
+    ∀ x ∈ block.params.map Prod.fst, x < funcFirst bodies f source :=
+  checked_block_paramsN checked range sourceLookup lookup blockLookup
+
+theorem checked_consumed_sup {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {f : Nat} (range : f < F.size) {source : Fir.Fun} {fd actual : Cfg.Fun}
+    (sourceLookup : F.fun? f = some source) (lookup : P.base.fun? f = some fd)
+    (consuming : consumeFunction P (layoutOf P) fd = .ok actual) :
+    funcFirst bodies f source ≤ Rt.Proof.supOf actual :=
+  checked_consumed_supN checked range sourceLookup lookup consuming
+
+theorem checked_marker_bounds {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code}
+    {P : Program} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {f : Nat} (range : f < F.size) {source : Fir.Fun} {fd : Cfg.Fun}
+    (sourceLookup : F.fun? f = some source) (lookup : P.base.fun? f = some fd)
+    {index : Nat} {block : Cfg.Block} (blockLookup : fd.blocks[index]? = some block)
+    {instruction : Cfg.Instr} (member : instruction ∈ block.body)
+    (reserved : Rc.reserved P.base.size instruction = true) {slot : Nat} {action : Action}
+    (decoded : decode P.base.size instruction = some (slot, action)) :
+    funcFirst bodies f source ≤ slot ∧
+      (match action with | .inc x _ | .dec x => x < funcFirst bodies f source) :=
+  checked_marker_boundsN checked range sourceLookup lookup blockLookup member reserved decoded
 
 end IxCC.Cfg.Rc.Native.Spec

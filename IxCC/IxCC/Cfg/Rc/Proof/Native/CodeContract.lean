@@ -59,9 +59,9 @@ def PhysicalAtClock (F : Fir.Program) (P : Program) (config : Rt.Config)
     (pairs : List (Nat × Cfg.Fun)) (main clock : Nat)
     (borrows : Own.Plain.BorrowSigs := .leaf)
     (bodies : Src.NatMap Own.Plain.Code := .leaf)
-    (uniqs : Own.Plain.UniqSigs := .leaf) : Prop :=
+    (uniqs : Own.Plain.UniqSigs := .leaf) (natCells : Bool := false) : Prop :=
   ∀ (sourceJoins : List Fir.JEntry) (code : Own.Plain.Code)
-    (H : Own.Heap) (addresses : AddressMap) (external : Nat → Nat)
+    (H : Own.Heap natCells) (addresses : AddressMap) (external : Nat → Nat)
     (retUniq : Bool) (priv : Nat → Prop) (rslots : Src.NatMap Own.RVal) (slotVals : List Own.RVal)
     (jUniqs : Own.Plain.JUniq)
     (live : List Fir.Var) (Γ : Own.Plain.Ctx) (Δ : Own.Plain.JCtx) (sourceEnv : Fir.Env)
