@@ -1534,12 +1534,14 @@ no `decide`/`native_decide` proof records them.
 
 * **Root checks.** The compiled `root-checks` executable (`Tests/Ix/RootChecks.lean`, `lean_exe
   root-checks`) on the real IxVM certificate evaluates every conjunct of `rootChecksB` to `true`
-  (`shapedCheckFast` 107 s, the whole check 100 s, 270 s wall clock). With
+  (`shapedCheckFast` 145 s and `rootChecksB` 153 s, with 31 min 2 s wall time on one
+  core including certificate construction). With
   `ixvmLink_formalKey_of_fastChecks` this is the hypothesis `rootChecksB … = true` from which
   `IxVMLink` follows for the Lean-computed IxVM key.
 * **Key parity.** The compiled key-parity test (`Tests/Ix/KeyParity.lean`) finds the Lean-computed
-  IxVM key bytes (`formalKeyOfCert`) byte-equal to the deployed key, 1,459,440 bytes. That equality
-  is what carries the link from the Lean-computed key to the key `ix verify` uses.
+  IxVM key bytes (`formalKeyOfCert`) byte-equal to the Rust key emitted by `ix prove id`. Both are
+  1,511,555 bytes with BLAKE3 `d8d4aa1d…32e3`. That equality carries the link from the
+  Lean-computed key to the key `ix verify` uses.
 
 ### Controls
 
