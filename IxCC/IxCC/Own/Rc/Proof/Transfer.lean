@@ -9,17 +9,19 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 def holdRoots (external : Nat → Nat) (held : List RVal) : Nat → Nat :=
   fun l => external l + refsIn l held
 
-theorem balance_hold {H : Heap} {external : Nat → Nat} {active held : List RVal} :
+theorem balance_hold {H : Heap nc} {external : Nat → Nat} {active held : List RVal} :
     Balance H external (active ++ held) ↔ Balance H (holdRoots external held) active := by
   constructor <;> intro h l <;>
     have he := h l
     <;> simp only [refsIn_append, holdRoots] at *
     <;> omega
 
-theorem balance_unhold {H : Heap} {external : Nat → Nat} {held : List RVal}
+theorem balance_unhold {H : Heap nc} {external : Nat → Nat} {held : List RVal}
     (h : Balance H (holdRoots external held) []) : Balance H external held := by
   intro l
   have he := h l
@@ -47,7 +49,7 @@ theorem external_hold {external : Nat → Nat} {held : List RVal} {v : RVal}
 /-- Cleanup drops exactly the chosen tokens and preserves every retained
 root. The lists need not contain different values: aliasing is accounted for
 by multiplicity in Balance, including an alias of a released parent/child. -/
-theorem dropAll_retaining (H : Heap) (dropped held : List RVal) {external : Nat → Nat}
+theorem dropAll_retaining (H : Heap nc) (dropped held : List RVal) {external : Nat → Nat}
     (hb : Balance H external (dropped ++ held)) :
     ∃ H', dropAll H dropped = some H' ∧ Balance H' external held ∧
       (∀ root, root ∈ held → H.value? root = H'.value? root) ∧
