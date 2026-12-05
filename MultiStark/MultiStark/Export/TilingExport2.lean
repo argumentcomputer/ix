@@ -737,12 +737,20 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
     progress s!"Sharded.check accepted {t6 - t3} ms after it started"
     unless compactChecked.get do IO.eprintln "checkTables rejected the compact tables"; return 1
     progress s!"compact tables accepted: {compact.map (·.rows)} rows"
-    let H : Nat → Nat := fun _ => places
     let HT : Nat → Nat := fun t => (compact[t]?.map (·.rows)).getD 0
-    let airs : List (WideStage.Air Fp) := SingleCircuit.compactSystemAirs S H compact HT
-    let packedRows ← match resolvePackedRows opts airs with
+    -- Resolve `packedRows` from the raw constituent heights (`places` for shards,
+    -- `T.rows` for compact tables), then construct every shard at full height
+    -- `H k := packedRows`. Because `S.fixedAt (S.layout k) p c = 0` for `p ≥ places`,
+    -- giving shards `rows = packedRows` is sound (`places ≤ packedRows`) and avoids
+    -- allocating a spurious per-shard `active_col` (keeping constraint degree ≤ 3
+    -- instead of bumping 3 → 4!).
+    let rawAirs : List (WideStage.Air Fp) :=
+      SingleCircuit.compactSystemAirs S (fun _ => places) compact HT
+    let packedRows ← match resolvePackedRows opts rawAirs with
       | .ok r => pure r
       | .error e => IO.eprintln e; return 1
+    let H : Nat → Nat := fun _ => packedRows
+    let airs : List (WideStage.Air Fp) := SingleCircuit.compactSystemAirs S H compact HT
     unless SingleCircuit.allInBounds airs do
       IO.eprintln "SingleCircuit.allInBounds rejected a constituent circuit"; return 1
     let packed : WideStage.Air Fp := SingleCircuit.pack airs packedRows
@@ -812,17 +820,19 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
       let sRow := shardRows.getD i zeroShardRow
       for _ in [0:shards] do
         row := row ++ sRow
-        if places < packedRows then
-          row := row ++ (if i < places then oneBytes else zeroBytes)
       for (cRows, zeroCRow, tRows, _) in compactRowTables do
         row := row ++ cRows.getD i zeroCRow
         if tRows < packedRows then
           row := row ++ (if i < tRows then oneBytes else zeroBytes)
       return row
     -- Validate `packed.fixed` matches `SingleCircuit.packFixed` and the fast byte
-    -- writer on row 0, every constituent's boundary rows, and the final packed row.
+    -- writer on row 0, shard `places` boundaries, every constituent's boundary
+    -- rows, and the final packed row.
     let packedFw := packed.circuit.fixedWidth
-    for i in boundaryRows airs packedRows do
+    let checkRows :=
+      (boundaryRows airs packedRows ++
+        (if 0 < places && places < packedRows then [places - 1, places] else [])).eraseDups
+    for i in checkRows do
       let mut specVals : Array Fp := Array.mkEmpty packedFw
       for c in [0:packedFw] do
         let v1 := packed.fixed i c
@@ -880,7 +890,7 @@ def run (field : FieldChoice) (opts : CliOptions) (t0 : Nat) (j : Json) (base : 
         else []
       Json.mkObj (baseFields ++ actFields ++ extra)
     let shardConstituents : Array Json := ((List.range shards).map fun k =>
-      constituentJson "shard" k k (SingleCircuit.shardAir S k places)).toArray
+      constituentJson "shard" k k (SingleCircuit.shardAir S k packedRows)).toArray
     let compactConstituents : Array Json := (compact.zipIdx.map fun (T, t) =>
       let ckind := if t == 0 then "maps" else "roms"
       constituentJson "compact" t (shards + t) (SingleCircuit.compactAir S T T.rows)
