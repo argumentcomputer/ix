@@ -7,6 +7,7 @@ import IxCCGrounding.Relation
 import IxCCGrounding.Apply
 import IxCCGrounding.Support
 import IxCCGrounding.Heads
+import IxCCGrounding.ProjGuard
 import IxCCGrounding.EqRec
 import IxCCGrounding.RecFlat
 import IxCCGrounding.Hyps

@@ -1398,15 +1398,20 @@ structure FaithWithK (Recs : Prop) (Words : Prop) (Kinds : CId → Prop) (p : Pr
   proj : ∀ s, S s → ∀ sf lvls np ni ty c, p.decl? s = some (.induct sf lvls np ni ty [c]) →
     ∀ cvC np' nf, env.find? (κ c) = some (.ctorInfo cvC np' nf) → ∀ i, i < nf →
       ∃ entry, env.findProj? (κ s) i = some entry ∧ entry.ctor = κ c
-  /-- a structure of `S` whose constructor is in `S` and has fields is never a proposition, and
-  each of its projection-table entries records a structure sort that is never zero (the class at
-  which `Laws.proj_ctor` / `Ix.Kernel.ProjLaw` fires: a proposition's constructor image is the
-  proof point, from which no data field can be read back) -/
+  /-- a structure of `S` whose constructor is in `S` and has fields is stored as an inductive, and
+  each of its projection-table entries records a structure sort that is never zero or a field sort
+  that is always zero: the two cases in which `Ix.Kernel.ProjLaw`'s `Prop` guard (structure sort
+  zero implies field sort zero) holds at every level, so that the projection of a constructor is
+  its field (`proj_conG`). Where the guard fails the structure is a proposition and its
+  constructor's image is the proof point, from which no data field can be read back; a structure
+  whose fields are all proofs (`And`, `Iff`) has no data field to read (IxMP lane R, task 3: this
+  clause required `NeverProp` and a structure sort never zero) -/
   projSort : ∀ s, S s → ∀ sf lvls np ni ty c, p.decl? s = some (.induct sf lvls np ni ty [c]) →
     S c → ∀ cvC np' nf, env.find? (κ c) = some (.ctorInfo cvC np' nf) → 0 < nf →
-      NeverProp env (κ s) ∧
+      (∃ cvT caps, env.find? (κ s) = some (.indInfo cvT caps)) ∧
         ∀ i, i < nf → ∀ entry, env.findProj? (κ s) i = some entry →
-          Level.zeronessOf entry.structSort = PropWhen.never
+          Level.zeronessOf entry.structSort = PropWhen.never ∨
+            Level.zeronessOf entry.fieldSort = PropWhen.ifAllZero []
   natZero : ∀ c, p.known.natZero = some c → κ c = natZeroName
   natSucc : ∀ c, p.known.natSucc = some c → κ c = natSuccName
   bool : ∀ (b : Bool) c, (if b then p.known.boolTrue else p.known.boolFalse) = some c →

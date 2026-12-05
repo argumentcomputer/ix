@@ -3,7 +3,8 @@ import IxCCTests.IxMP.GroundExe
 
 /-- `ixmp-ground CLOSURE.ixe EQUATIONS.json ROOT [LABEL]`: the grounded verifier's verdict on the
 program compiled plain RC by the tool itself (`IxCCTests.IxMP.Ground`). Exit `0` accepted, `1`
-refused, `2` not compiled.
+refused, `2` not compiled, `3` a negative control accepted (the relaxed `proj` conjunct's: each
+structure it admits because every field is a proof, with its projection guards set to a data sort).
 
 `ixmp-ground --exe EXE CLOSURE.ixe EQUATIONS.json [LABEL]`: the grounded verifier's verdict on the
 executable file `EXE` as `ixcc compile … --embed-cert --cert-mode 01` wrote it, with its embedded
@@ -28,6 +29,7 @@ def main (args : List String) : IO UInt32 := do
     match ← IxCCTests.IxMP.Ground.run ixe eqs root with
     | some v =>
       for line in v.render label do IO.println line
+      if v.controlFailed then return 3
       return if v.accepted then 0 else 1
     | none =>
       IO.println s!"ground {label}: not compiled"
