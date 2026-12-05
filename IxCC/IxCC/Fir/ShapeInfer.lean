@@ -1013,9 +1013,10 @@ bytes, and the limb array it meets is `arr (nat<2^64)`. The native flow check re
 array flowing into a different kind, and the demotion that follows boxes the arrays on both sides
 and, through every function they share, the program's other arrays. Here the arrays connected by
 flows (variables, parameters, join parameters and results; the array an update returns and the
-one it updates) form classes; where a class has two packed kinds, or a packed kind and an array
-that never receives an element (an empty subtrahend, an empty result), and the join is still packed,
-every member is raised to the join (a byte of `0` is a valid limb; an empty array has no element to
+one it updates; the `List` an array is made from or turned into, through its element kind's
+specialized entry) form classes; where a class has two packed kinds, or a packed kind and an
+array that never receives an element (an empty subtrahend, an empty result), and the join is still
+packed, every member is raised to the join (a byte of `0` is a valid limb; an empty array has no element to
 fit), and the forward rounds run again from there. Raising a shape only weakens it, so the
 certificate stays a forward fixed point; the checker decides it as before. A class whose join is
 not packed is left to the demotion. -/
@@ -1045,6 +1046,7 @@ private def arrOpEdges (f : FunId) (x : Var) (op : Src.ArrOp) (as : List Arg) : 
   | .set, a :: _ | .push, a :: _ | .pop, a :: _ | .extract, a :: _ => link a
   | .append, [a, b] => link a ++ link b
   | .copySlice, [a, _, b, _, _] => link a ++ link b
+  | .ofList, [l] | .toList, [l] => link l
   | _, _ => []
 
 mutual
@@ -1098,12 +1100,20 @@ private def classOf (adj : Std.HashMap APos (List APos)) (start : APos) (fuel : 
 /-- For each class with two packed element kinds, or one packed kind and an array that never
 receives an element (`emptyElem`, which the certificate would read as `any`, boxed), whose join is
 packed: its members, each with the raised shape. -/
-private def arrKindFloors (funs : List FunInfo) (st : St) : List (APos × Shape) :=
+private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (APos × Shape) :=
   let fiMap : Src.NatMap FunInfo := funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
   let edges := funs.foldl (init := []) fun acc fi => arrEdgesCode fiMap fi fi.fd.body acc
-  let isArr (p : APos) : Bool := match posShape st p with
-    | some (.arr _ _) => true
-    | _ => false
+  -- an array's element, or the element of a `List` entry (`none`: no element yet)
+  let elemOf (σ : Shape) : Option (Option Shape) := match σ with
+    | .arr e _ => some (if e == emptyElem then none else some e)
+    | .data d =>
+      match isListData t d with
+      | some 5 => some none
+      | some k => some (some (listElemOfIdx k))
+      | none => none
+    | _ => none
+  let elemAt (p : APos) : Option (Option Shape) := (posShape st p).bind elemOf
+  let isArr (p : APos) : Bool := (elemAt p).isSome
   let edges := edges.filter fun (a, b) => isArr a && isArr b
   let adj : Std.HashMap APos (List APos) := edges.foldl (init := {}) fun m (a, b) =>
     (m.insert a (b :: m.getD a [])).insert b (a :: m.getD b [])
@@ -1114,19 +1124,19 @@ private def arrKindFloors (funs : List FunInfo) (st : St) : List (APos × Shape)
       else
         let (members, seen) := classOf adj p bound
         let done := seen.fold (fun d q => d.insert q) done
-        let elems := members.filterMap fun q => match posShape st q with
-          | some (.arr e _) => if e == emptyElem then none else some e
-          | _ => none
+        let elems := members.filterMap fun q => (elemAt q).bind id
         let kinds := elems.foldl (init := ([] : List ElemKind)) fun ks e =>
           if ks.contains e.elemKind then ks else ks ++ [e.elemKind]
-        let hasEmpty := members.any fun q => match posShape st q with
-          | some (.arr e _) => e == emptyElem
-          | _ => false
+        let hasEmpty := members.any fun q => elemAt q == some none
         if kinds.isEmpty || kinds.contains .boxed || (kinds.length < 2 && !hasEmpty) then (done, out)
         else
           let j := elems.foldl (join true) emptyElem
           match j.elemKind with
-          | .packed _ => (done, members.map (·, .arr j none) ++ out)
+          | .packed _ =>
+            let raised (q : APos) : Shape := match posShape st q, t.listBase with
+              | some (.data _), some base => .data (base + listKindIdx j.elemKind)
+              | _, _ => .arr j none
+            (done, members.map (fun q => (q, raised q)) ++ out)
           | .boxed => (done, out)
   out
 
@@ -1160,7 +1170,7 @@ private def unifyArrKinds (P : Program) (t : Tables) (cfg : Config) (funs : List
     Nat → St → St
   | 0, st => st
   | fuel + 1, st =>
-    let floors := arrKindFloors funs st
+    let floors := arrKindFloors t funs st
     if floors.isEmpty then st
     else
       let st1 := applyArrFloors t funs st floors
