@@ -1,5 +1,6 @@
 import IxMP.Nat.Mul
 import IxMP.Mpn.Karatsuba
+import IxMP.Mpn.Sqr
 
 /-!
 # Subquadratic multiplication of naturals (`IxMP.Nat.MulFast`)
@@ -54,5 +55,23 @@ def mulFastWith (thr : Nat) (x y : Natural) : Natural :=
 
 /-- **Multiplication** (Karatsuba above `karatsubaThreshold` limbs of the shorter operand). -/
 def mulFast (x y : Natural) : Natural := mulFastWith karatsubaThreshold x y
+
+/-! ## Squaring -/
+
+/-- The committed Karatsuba squaring threshold (limbs). Every value is correct. -/
+def karatsubaSqrThreshold : Nat := 32
+
+/-- **The limbs of `a²`** (`2 · a.size` limbs when `a` is not empty): Karatsuba squaring above
+`max thr 2` limbs, schoolbook squaring in the work buffer below; lane M's `mulLimbs` for fewer than
+two limbs. The work buffer is the product's (`workBuffer a a`): `a` at `2n`, scratch from `4n`. -/
+def sqrFastLimbs (thr : Nat) (a : Array UInt64) : Array UInt64 :=
+  if a.size < 2 then mulLimbs a a
+  else popTo (Mpn.sqrKW thr (workBuffer a a) 0 (2 * a.size) a.size (4 * a.size)) (2 * a.size)
+
+/-- **Squaring with threshold `thr`.** -/
+def sqrFastWith (thr : Nat) (x : Natural) : Natural := ofLimbs (sqrFastLimbs thr x.limbs)
+
+/-- **Squaring** (Karatsuba squaring above `karatsubaSqrThreshold` limbs). -/
+def sqrFast (x : Natural) : Natural := sqrFastWith karatsubaSqrThreshold x
 
 end IxMP.Natural

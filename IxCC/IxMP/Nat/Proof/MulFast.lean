@@ -1,6 +1,7 @@
 import IxMP.Nat.MulFast
 import IxMP.Nat.Proof.Mul
 import IxMP.Mpn.Proof.Karatsuba
+import IxMP.Mpn.Proof.Sqr
 
 /-!
 # Subquadratic multiplication of naturals is multiplication (`IxMP.Nat.Proof.MulFast`)
@@ -163,5 +164,34 @@ theorem toNat_mulFastWith (thr : Nat) (x y : Natural) :
 /-- **`mulFast` is multiplication.** -/
 theorem toNat_mulFast (x y : Natural) : (mulFast x y).toNat = x.toNat * y.toNat :=
   toNat_mulFastWith karatsubaThreshold x y
+
+/-! ## Squaring -/
+
+/-- **`sqrFastLimbs` squares**, for every threshold and any limb array. -/
+theorem natOfLimbs_sqrFastLimbs (thr : Nat) (a : Array UInt64) :
+    natOfLimbs (sqrFastLimbs thr a).toList = natOfLimbs a.toList * natOfLimbs a.toList := by
+  unfold sqrFastLimbs
+  by_cases hs : a.size < 2
+  · rw [ite_eq_left hs]
+    exact natOfLimbs_mulLimbs a a
+  · rw [ite_eq_right hs]
+    have hws := size_workBuffer a a
+    obtain ⟨hA, _⟩ := workBuffer_operands a a
+    have e1 : a.size + a.size = 2 * a.size := by omega
+    rw [e1] at hA
+    obtain ⟨s1, _, v1⟩ := Mpn.sqrKW_spec thr (workBuffer a a) 0 (2 * a.size) a.size (4 * a.size)
+      ⟨by omega, by omega, by omega, by omega⟩
+    rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
+
+/-- **`sqrFastWith thr` squares**, for every threshold. -/
+theorem toNat_sqrFastWith (thr : Nat) (x : Natural) :
+    (sqrFastWith thr x).toNat = x.toNat * x.toNat := by
+  unfold sqrFastWith
+  rw [toNat_ofLimbs, natOfLimbs_sqrFastLimbs]
+  all_goals rfl
+
+/-- **`sqrFast` squares.** -/
+theorem toNat_sqrFast (x : Natural) : (sqrFast x).toNat = x.toNat * x.toNat :=
+  toNat_sqrFastWith karatsubaSqrThreshold x
 
 end IxMP.Natural

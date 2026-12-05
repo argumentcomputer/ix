@@ -1,12 +1,15 @@
 import IxMP.Mpn.Proof.Work
 import IxMP.Mpn.Proof.Karatsuba
+import IxMP.Mpn.Proof.Sqr
 import IxMP.Nat.Proof.MulFast
 
 /-! Exact axiom fences for IxMP's subquadratic multiplication (lane A): the work-buffer kernels
 (`IxMP.Mpn.Work`: `copyW`, `addW`, `subW`, `addCW`, `subCW`, `incW`, `decW`, `addInW`, `subInW`,
 `isZeroW`, `ltUnW`, `absDiffW`, `mulRowW`, `addMulRowW`, `addRowsW`, `mulBaseW`), Karatsuba in one work
-buffer (`IxMP.Mpn.mulKW_spec`, every threshold) and the explicit natural's `mulFast`
-(`IxMP.Natural.toNat_mulFast`, `toNat_mulFastWith`, no side condition). Every theorem depends on a
+buffer (`IxMP.Mpn.mulKW_spec`, every threshold), squaring (`IxMP.Mpn.sqrKW_spec`, `sqrBaseW_spec`) and the
+explicit natural's `mulFast`, `sqrFast`
+(`IxMP.Natural.toNat_mulFast`, `toNat_mulFastWith`, `toNat_sqrFast`, `toNat_sqrFastWith`, no side
+condition). Every theorem depends on a
 subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
 `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
@@ -183,3 +186,48 @@ subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofRe
 
 /-- info: 'IxMP.Mpn.mulKW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.mulKW_spec
+
+/-- info: 'IxMP.Mpn.sq_decomp' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sq_decomp
+
+/-- info: 'IxMP.Mpn.sqOff_congr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sqOff_congr
+
+/-- info: 'IxMP.Mpn.diagSq_congr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.diagSq_congr
+
+/-- info: 'IxMP.Mpn.sqOff_lt' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sqOff_lt
+
+/-- info: 'IxMP.Mpn.sqrRowsW_step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sqrRowsW_step
+
+/-- info: 'IxMP.Mpn.sqrRowsW_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sqrRowsW_spec
+
+/-- info: 'IxMP.Mpn.addDiagW_step' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addDiagW_step
+
+/-- info: 'IxMP.Mpn.addDiagW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addDiagW_spec
+
+/-- info: 'IxMP.Mpn.sqrBaseW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sqrBaseW_spec
+
+/-- info: 'IxMP.Mpn.sqrBaseW_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sqrBaseW_post
+
+/-- info: 'IxMP.Mpn.sqrKW_post' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sqrKW_post
+
+/-- info: 'IxMP.Mpn.sqrKW_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.sqrKW_spec
+
+/-- info: 'IxMP.Natural.natOfLimbs_sqrFastLimbs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_sqrFastLimbs
+
+/-- info: 'IxMP.Natural.toNat_sqrFastWith' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_sqrFastWith
+
+/-- info: 'IxMP.Natural.toNat_sqrFast' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_sqrFast
