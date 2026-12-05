@@ -7,6 +7,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 def stackArities (J : List Fir.JEntry) : JoinArities := J.map fun e => (e.id, e.params.length)
 
 def EntryScope (functions : Signatures) (captured : List Fir.Var)

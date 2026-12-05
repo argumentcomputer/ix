@@ -26,6 +26,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
@@ -67,7 +69,7 @@ theorem refsIn_zero_of_avoid {l : Nat} : ∀ {xs : List RVal}, (∀ v, v ∈ xs 
     simp only [refsIn, hx, ↓reduceIte, Nat.zero_add]
     exact refsIn_zero_of_avoid (fun v hv => h v (List.mem_cons_of_mem _ hv))
 
-theorem canDup_mem {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : RVal}
+theorem canDup_mem {H : Heap nc} {external : Nat → Nat} {pending : List RVal} {v : RVal}
     (hb : Balance H external pending) (hv : v ∈ pending) : CanDup H v := by
   cases v with
   | loc l =>
@@ -78,11 +80,11 @@ theorem canDup_mem {H : Heap} {external : Nat → Nat} {pending : List RVal} {v 
   | lit _ | ctor0 _ | erased => trivial
 
 /-- An element of an array is backed by an edge of its cell. -/
-theorem asArr_borrowVal {H : Heap} {a u : RVal} {fs : List RVal} (h : a.asArr H = some fs)
+theorem asArr_borrowVal {H : Heap nc} {a u : RVal} {fs : List RVal} (h : a.asArr H = some fs)
     (hu : u ∈ fs) : BorrowVal H u := by
   cases a with
   | loc l =>
-    simp only [RVal.asArr] at h
+    rw [RVal.asArr_loc] at h
     split at h
     · next rc m b hc =>
       split at h
@@ -104,7 +106,7 @@ theorem asArr_borrowVal {H : Heap} {a u : RVal} {fs : List RVal} (h : a.asArr H 
   | lit _ | erased => simp [RVal.asArr] at h
 
 /-- An element of a pinned boxed list in `H` is backed by an edge of its `cons` cell. -/
-theorem asListAux_borrowVal {H : Heap} {nilC consC : Fir.CtorInfo} :
+theorem asListAux_borrowVal {H : Heap nc} {nilC consC : Fir.CtorInfo} :
     ∀ (fuel : Nat) {v u : RVal} {fs : List RVal},
       RVal.asListAux nilC consC H fuel v = some fs → u ∈ fs → BorrowVal H u
   | _, .ctor0 _, _, _, h, hu => by
@@ -149,18 +151,19 @@ theorem asListAux_borrowVal {H : Heap} {nilC consC : Fir.CtorInfo} :
                   · exact asListAux_borrowVal fuel hfs' hu'
           · cases h
 
-theorem asList_borrowVal {H : Heap} {nilC consC : Fir.CtorInfo} {l u : RVal} {fs : List RVal}
+theorem asList_borrowVal {H : Heap nc} {nilC consC : Fir.CtorInfo} {l u : RVal} {fs : List RVal}
     (h : l.asList nilC consC H = some fs) (hu : u ∈ fs) : BorrowVal H u :=
   asListAux_borrowVal (H.size + 1) h hu
 
-theorem asArr_cell {H : Heap} {l rc : Nat} {m : OMode} {b : Body} {fs : List RVal}
+theorem asArr_cell {H : Heap nc} {l rc : Nat} {m : OMode} {b : Body} {fs : List RVal}
     (hc : H.cell? l = some (.live rc m b)) (h : (RVal.loc l).asArr H = some fs) : fs = b.fields := by
-  simp only [RVal.asArr, hc] at h
+  rw [RVal.asArr_loc, hc] at h
+  simp only at h
   split at h
   · exact (Option.some.inj h).symm
   · cases h
 
-theorem uniqueBody_some {H : Heap} {l : Nat} {b : Body} (h : uniqueBody H l = some b) :
+theorem uniqueBody_some {H : Heap nc} {l : Nat} {b : Body} (h : uniqueBody H l = some b) :
     H.cell? l = some (.live 1 .dyn b) := by
   unfold uniqueBody at h
   split at h
@@ -199,7 +202,7 @@ theorem refsIn_set (k : Nat) : ∀ {fs : List RVal} {i : Nat} {old : RVal} (v : 
 /-- **What an in-place update is**: `set`, `push` or `pop` of a cell with one reference, whose
 token the primitive consumes first; the old elements and the other consumed values are, location
 by location, the new elements and the ones the update drops, which were the cell's. -/
-theorem inPlace_spec {H : Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
+theorem inPlace_spec {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
     {vs us removed : List RVal} {l : Nat}
     (hin : inPlace H op vs = some (l, removed))
     (he : op.eval (Own.pmodel H lc) (vs.map .val) = .ok (.arr (us.map .val))) :
@@ -336,7 +339,7 @@ theorem evalArgs_avoid {Γ : Ctx} {ρo : Own.Env} {l : Nat}
 
 /-- **The consumed arguments' tokens**: after `takeConsumed`, the tokens taken are, location by
 location, the values the signature consumes (`consumedVals`; a literal or an immediate is free). -/
-theorem takeConsumed_vals {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
+theorem takeConsumed_vals {H : Heap nc} {ρf : Fir.Env} {ρo : Own.Env} :
     ∀ {us : List ArgUse} {args : List Arg} {vs : List RVal} {Γ Γ' : Ctx} {owned : List RVal},
       TakeInv H Γ ρf ρo owned → Own.evalArgs ρo args = some vs →
       takeConsumed Γ us args = .ok Γ' →
@@ -398,7 +401,7 @@ theorem takeConsumed_vals {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
 /-- Incrementing values each held among the roots or backed by an edge (an array's elements):
 the roots gain them; edges, every value's readback, every reachable cell and every live body are
 kept. -/
-theorem incList_held {H : Heap} {external : Nat → Nat} {P : Nat → Prop} :
+theorem incList_held {H : Heap nc} {external : Nat → Nat} {P : Nat → Prop} :
     ∀ (vs : List RVal) {roots : List RVal},
       Balance H external roots →
       (∀ u, u ∈ vs → u ∈ roots ∨ BorrowVal H u) →
@@ -448,7 +451,7 @@ theorem incList_held {H : Heap} {external : Nat → Nat} {P : Nat → Prop} :
 /-! ## Releasing the consumed values -/
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
@@ -458,7 +461,7 @@ variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : Li
 reset slots, the unique variables and the immediates). -/
 theorem OwnedPre.localPriv_releaseIf (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ
       Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
-    {H' : Heap} {owned' : List RVal} {rel : Bool}
+    {H' : Heap nc} {owned' : List RVal} {rel : Bool}
     (pre' : OwnedPre functions H' external live (if rel then Γ.release else Γ) ρf ρo owned' lex Δ
       Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {l : Nat} (h : pre'.localPriv l) : pre.localPriv l := by
@@ -505,7 +508,7 @@ end
 
 /-! ## The step -/
 
-theorem dens_of_pdens_map {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap} :
+theorem dens_of_pdens_map {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap nc} :
     ∀ {us : List RVal} {ws : List Fir.Val},
       Own.Proof.PDens lc H (us.map .val) ws → Sem.Forall2 (Proof.Den H) us ws
   | [], _, h => by cases h; exact .nil
@@ -515,12 +518,11 @@ theorem dens_of_pdens_map {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap
       cases hp with
       | val hd => exact .cons hd (dens_of_pdens_map hps)
 
-/-- **Allocating a boxed linked list spine (`allocListStep`) under ownership balance**:
-increments each borrowed element `x ∈ xs`, allocates a fresh `consC` cell `[x, acc]`, and
-preserves `Balance`, `Den`, `BorrowVal`, `ReachablePreserved`, `asCtor`, and `PrivPreserved`. -/
-theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat} {P : Nat → Prop}
-    {roots : List RVal} :
-    ∀ {xs : List RVal} {wsHead wsTail : List Fir.Val} {H : Heap} {acc : RVal},
+/-- `allocListStep_owned` in either mode, for a `cons` constructor whose key is not the reserved
+`.arr` in the big-`Nat` mode (so its cells are not naturals'). -/
+theorem allocListStep_ownedN {nilC consC : Fir.CtorInfo} {external : Nat → Nat} {P : Nat → Prop}
+    {roots : List RVal} (hcons : nc = true → consC.key ≠ .arr) :
+    ∀ {xs : List RVal} {wsHead wsTail : List Fir.Val} {H : Heap nc} {acc : RVal},
       Sem.Forall2 (Proof.Den H) xs wsHead →
       Balance H external (acc :: roots) →
       Proof.Den H acc (Fir.Val.ofList nilC consC wsTail) →
@@ -568,7 +570,10 @@ theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat}
       (hden₁ v w hd).ext (Proof.Ext.alloc .rc H₁ bCons)
     have hlocD : Proof.Den H₂ loc (Fir.Val.ofList nilC consC (wx :: wsTail)) := by
       simpa only [Fir.Val.ofList, loc, H₂, bCons] using
-        Proof.den_alloc .rc H₁ consC (.cons (hden₁ x wx hxD) (.cons (hden₁ acc _ haccD) .nil))
+        Proof.den_allocN .rc H₁ consC (.cons (hden₁ x wx hxD) (.cons (hden₁ acc _ haccD) .nil))
+          (by cases nc with
+            | false => rfl
+            | true => exact natCellAt_of_key_ne (hcons rfl))
     have hbrw₂ : ∀ v, BorrowVal H v → BorrowVal H₂ v := fun v hv => (hv.inc hi).alloc bCons
     have hrp₂ : ReachablePreserved H H₂ external :=
       (ReachablePreserved.inc hi).trans (ReachablePreserved.alloc H₁ external bCons)
@@ -592,7 +597,7 @@ theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat}
       have hsz2 : H₂.size = H.size + 1 := by rw [Proof.alloc_size, hsz₁]
       exact ⟨by omega, (hpriv₂ l hl).2⟩
     obtain ⟨r, H', hal', hb', hrD', hden', hbrw', hrp', hac', hpriv', hrP'⟩ :=
-      allocListStep_owned (nilC := nilC) (consC := consC) (external := external) (P := P)
+      allocListStep_ownedN (nilC := nilC) (consC := consC) (external := external) (P := P) hcons
         (roots := roots) (wsTail := wx :: wsTail)
         (Sem.Forall2.mono hden₂ hxsD) hbal₂ hlocD
         (fun u hu => hbrw₂ u (hbrw u (List.mem_cons_of_mem _ hu))) hPl₂ hxsP' hlocP
@@ -602,6 +607,31 @@ theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat}
     · simp only [allocListStep, hi, bind, Option.bind]
       exact hal'
     · simpa only [List.reverse_cons, List.append_assoc, List.singleton_append] using hrD'
+
+/-- **Allocating a boxed linked list spine (`allocListStep`) under ownership balance**:
+increments each borrowed element `x ∈ xs`, allocates a fresh `consC` cell `[x, acc]`, and
+preserves `Balance`, `Den`, `BorrowVal`, `ReachablePreserved`, `asCtor`, and `PrivPreserved`. -/
+theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat} {P : Nat → Prop}
+    {roots : List RVal} :
+    ∀ {xs : List RVal} {wsHead wsTail : List Fir.Val} {H : Heap} {acc : RVal},
+      Sem.Forall2 (Proof.Den H) xs wsHead →
+      Balance H external (acc :: roots) →
+      Proof.Den H acc (Fir.Val.ofList nilC consC wsTail) →
+      (∀ u, u ∈ xs → BorrowVal H u) →
+      (∀ l, P l → l < H.size ∧ edgeCount H l = 0) →
+      (∀ l, P l → refsIn l xs = 0) →
+      (∀ l, P l → acc ≠ .loc l) →
+      ∃ r H', allocListStep consC H acc xs = some (r, H') ∧
+        Balance H' external (r :: roots) ∧
+        Proof.Den H' r (Fir.Val.ofList nilC consC (wsHead.reverse ++ wsTail)) ∧
+        (∀ v w, Proof.Den H v w → Proof.Den H' v w) ∧
+        (∀ v, BorrowVal H v → BorrowVal H' v) ∧
+        ReachablePreserved H H' external ∧
+        (∀ (K : Lam.Known) (v : RVal) (key : Key.CtorKey) (fs : List RVal),
+          v.asCtor K H = some (key, fs) → v.asCtor K H' = some (key, fs)) ∧
+        PrivPreserved H H' P ∧
+        (∀ l, P l → r ≠ .loc l) :=
+  allocListStep_ownedN (nc := false) (fun h => nomatch h)
 
 theorem forall2_reverse {α β : Type} {R : α → β → Prop} :
     ∀ {xs : List α} {ys : List β}, Sem.Forall2 R xs ys → Sem.Forall2 R xs.reverse ys.reverse
@@ -615,7 +645,7 @@ theorem uniqueIf_fresh {s : PrimSig} {ok : Bool} (h : s.result = .fresh true) :
   simp [PrimSig.uniqueIf, h]
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {priv : Nat → Prop} {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
@@ -641,7 +671,7 @@ theorem arr_step {F : Fir.Program}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
     {x : Var} (hx : x ∉ live) {op : Src.ArrOp} {args : List Arg} {Γ' : Ctx}
-    (hc : primStep Γ (primSig F.ctors (.arr op) args.length) x args = .ok Γ') :
+    (hc : primStep Γ (primSig F.ctors (.arr op) args.length nc) x args = .ok Γ') :
     Fir.evalRhs F ρf (.prim (.arr op) args) = .stuck ∨
     (Fir.evalRhs F ρf (.prim (.arr op) args) = .trap ∧
       evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) = .trap) ∨
@@ -662,8 +692,8 @@ theorem arr_step {F : Fir.Program}
   rw [hfir, hown]
   -- the signature: `arrSig`'s uses and release; no argument is an immediate
   change takeConsumed Γ (arrSig op).args args = .ok Γ₁ at htake
-  rw [show (primSig F.ctors (.arr op) args.length).args = (arrSig op).args from rfl,
-    show (primSig F.ctors (.arr op) args.length).release = (arrSig op).release from rfl,
+  rw [show (primSig F.ctors (.arr op) args.length nc).args = (arrSig op).args from rfl,
+    show (primSig F.ctors (.arr op) args.length nc).release = (arrSig op).release from rfl,
     markImm_noImm Γ₁ args (arrSig_no_imm op)] at hΓ'
   -- the consumed arguments' tokens
   obtain ⟨owned₁, inv₁, hs₁, hwk₁⟩ := takeConsumed_vals st.takeInv hvs htake
@@ -712,7 +742,7 @@ theorem arr_step {F : Fir.Program}
       rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
     rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, _, rfl⟩ | ⟨rfl, a, _, fs, hfs, hmem⟩ | ⟨rfl, n, rfl⟩
     · -- `size`: an immediate
-      have sound : (primSig F.ctors (.arr .size) args.length).PureSound F.ctors vs
+      have sound : (primSig F.ctors (.arr .size) args.length nc).PureSound F.ctors vs
           (.lit (.nat n)) :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .size),
          fun _ _ hi _ => by
@@ -722,7 +752,7 @@ theorem arr_step {F : Fir.Program}
       exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
         PrivPreserved.refl st.privNoEdge⟩
     · -- `toList` (unpinned): `□`
-      have sound : (primSig F.ctors (.arr .toList) args.length).PureSound F.ctors vs .erased :=
+      have sound : (primSig F.ctors (.arr .toList) args.length nc).PureSound F.ctors vs .erased :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .toList),
          fun _ _ hi _ => by
            have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf] at this,
@@ -741,7 +771,7 @@ theorem arr_step {F : Fir.Program}
         st.pre.bindBorrow hx hd (asArr_borrowVal hfs hmem) st.counts,
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
     · -- `ofLimbs`: an immediate `Nat`
-      have sound : (primSig F.ctors (.arr .ofLimbs) args.length).PureSound F.ctors vs
+      have sound : (primSig F.ctors (.arr .ofLimbs) args.length nc).PureSound F.ctors vs
           (.lit (.nat n)) :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .ofLimbs),
          fun _ _ hi _ => by
@@ -777,8 +807,8 @@ theorem arr_step {F : Fir.Program}
           have h1 : 0 < edgeCount H l := hbrwUs (.loc l) hu
           have h2 := (pre₁.localPriv_facts hl).2; omega)
       obtain ⟨r, H', hal, hb', hrD, hden', hbrw', hrp', hac', hpriv', hrP⟩ :=
-        allocListStep_owned (nilC := nilC) (consC := consC) (external := external)
-          (P := pre₁.localPriv) (roots := owned₁ ++ slotVals) (wsTail := [])
+        allocListStep_ownedN (nilC := nilC) (consC := consC) (external := external)
+          (P := pre₁.localPriv) (fun _ => (Fir.listCtors_spec hEq).2.2.2.1) (roots := owned₁ ++ slotVals) (wsTail := [])
           (forall2_reverse hdus) hbalNil (Proof.den_ctor0 H nilC) hbrwUs
           (fun _ hl => pre₁.localPriv_facts hl) husLoc (fun _ _ h => by cases h)
       have hev : evalArr H .toList vs lc = .ok (r, H') := by
@@ -895,9 +925,9 @@ theorem arr_step {F : Fir.Program}
         have hden₂ : Proof.Den (H₁.alloc .rc (arrBody (u :: us))).2
             (H₁.alloc .rc (arrBody (u :: us))).1 (.ctor (Fir.arrInfo ws'.length) ws') := by
           rw [← hlen]
-          exact Proof.den_alloc .rc H₁ (Fir.arrInfo (u :: us).length)
+          exact Proof.den_allocN .rc H₁ (Fir.arrInfo (u :: us).length)
             (Sem.Forall2.mono (fun v w hd => by
-              unfold Proof.Den at hd ⊢; rw [← hval₁ v]; exact hd) hdus)
+              unfold Proof.Den at hd ⊢; rw [← hval₁ v]; exact hd) hdus) (natCellAt_arr _ _)
         have hden₃ : Proof.Den H₃ (H₁.alloc .rc (arrBody (u :: us))).1
             (.ctor (Fir.arrInfo ws'.length) ws') := by
           refine hrp₃.den ?_ hden₂
@@ -960,14 +990,14 @@ theorem arr_step {F : Fir.Program}
           exact pre₁.release.call (release_borrowed pre₁.epochs) hrpHold (hpriv₁.trans hpriv₂)
         -- the result: the reused cell, with the new elements
         have hden₁ : Proof.Den H₁ (.loc H.size) (.ctor (Fir.arrInfo (u :: us).length) ws') :=
-          ReachablePreserved.reuseCell_den hcl hb_loc hrc hdus (fun v hv => by
+          ReachablePreserved.reuseCell_denN hcl hb_loc hrc hdus (fun v hv => by
             simp only [arrBody] at hv
             cases v with
             | loc k =>
               have hp := refsIn_pos hv
               have hmk := hmass k
               exact .root (by simp only [holdRoots, refsIn_append]; omega)
-            | lit _ | ctor0 _ | erased => exact .imm (fun _ h => by cases h))
+            | lit _ | ctor0 _ | erased => exact .imm (fun _ h => by cases h)) (natCellAt_arr _ _)
         have hden₂ : Proof.Den H₂ (.loc H.size) (.ctor (Fir.arrInfo ws'.length) ws') := by
           rw [← hlen]
           exact hrp₂.den (.root (by simp only [holdRoots, refsIn, ↓reduceIte]; omega)) hden₁
@@ -996,7 +1026,7 @@ theorem arr_step {F : Fir.Program}
 
 /-- **One binding that calls nothing, against the source's step**: `rhs_step_scalar` for every
 right-hand side but an array primitive, `arr_step` for one. -/
-theorem rhs_step {F : Fir.Program} (pins : BoolPinsOk F)
+theorem rhs_step {H : Heap} {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
@@ -1016,6 +1046,230 @@ theorem rhs_step {F : Fir.Program} (pins : BoolPinsOk F)
     · rw [ht] at hw; cases hw
     · rw [hw'] at hw; cases hw
       exact ⟨v, H', owned', hev, st', hrp, hpv⟩
+
+/-! ## A scalar primitive in the big-`Nat` mode (`evalPrim`) against the source
+
+Ported from the earlier swarm's `b22f81c92b` (`natArgsIn_den`, `scalarImmResult_of_nat`,
+`evalPrim_sound`, `lamSig_pureSound`'s big-mode form, `scalar_prim_step`), at `Heap true` and the
+checker's `natCells := true`; the default mode keeps `rhs_step_scalar`'s primitive case. -/
+
+/-- Every operand as a natural, as its denotation reads (`Fir.natArgs`), in either mode. -/
+theorem natArgsIn_den {H : Heap nc} : ∀ {vs : List RVal} {ws : List Fir.Val},
+    Sem.Forall2 (Proof.Den H) vs ws → natArgsIn H vs = Fir.natArgs ws
+  | _, _, .nil => by simp [natArgsIn, Fir.natArgs]
+  | v :: vs, w :: ws, .cons hd hvs => by
+    have hn := Proof.natIn_den hd
+    have ih := natArgsIn_den hvs
+    cases w with
+    | lit l =>
+      rcases l with n | s
+      · cases h : Fir.natArgs ws <;> simp [natArgsIn, hn, ih, h, Fir.natArgs, Fir.Val.asNat]
+      · simp [natArgsIn, hn, Fir.natArgs, Fir.Val.asNat]
+    | ctor c fs => simp [natArgsIn, hn, Fir.natArgs, Fir.Val.asNat]
+    | erased => simp [natArgsIn, hn, Fir.natArgs, Fir.Val.asNat]
+
+/-- A primitive with a `Nat` result that is not a word operation is `Nat`-valued (`lamSig` gives
+it an owned result in the big-`Nat` mode). -/
+theorem scalarImmResult_of_nat {op : Lam.Prim} {ns : List Nat} {n : Nat}
+    (hs : op.sem ns = some (.nat n)) (hw : op.isWord = false) : scalarImmResult op = false := by
+  cases op <;> simp only [scalarImmResult]
+  all_goals first
+    | (simp [Lam.Prim.isWord] at hw; done)
+    | (rcases ns with _ | ⟨a, _ | ⟨b, _ | ⟨c, _⟩⟩⟩ <;>
+        simp [Lam.Prim.sem, Lam.Prim.sem.srcOp, Src.PrimOp.eval2] at hs)
+
+/-- **What a scalar primitive does in the big-`Nat` mode**, against the source's result: the same
+value, either an immediate in the same heap (a `Bool`, a word, a natural below `natCellMin`), or,
+for a `Nat`-valued primitive whose result is at or above it, a fresh natural's leaf cell. -/
+theorem evalPrim_sound {F : Fir.Program} {H : Heap nc} {op : Lam.Prim} {vs : List RVal}
+    {ws : List Fir.Val} {w : Fir.Val}
+    (hpins : BoolPinsOk F) (hargs : Sem.Forall2 (Proof.Den H) vs ws) (hp : op.isArr = false)
+    (hresult : Fir.primResult F op ws = .ok w) :
+    (∃ v, evalPrim { ctors := F.ctors, known := F.known } H op vs = .ok (v, H) ∧
+        Proof.Den H v w ∧ ImmUniq F.ctors v) ∨
+    (∃ n, w = .lit (.nat n) ∧ natCellMin ≤ n ∧ scalarImmResult op = false ∧
+        evalPrim { ctors := F.ctors, known := F.known } H op vs = .ok (H.alloc .rc (natBody n))) := by
+  unfold Fir.primResult at hresult
+  rw [Fir.arrResult_of_not_arr hp] at hresult
+  unfold evalPrim
+  rw [natArgsIn_den hargs]
+  cases hn : Fir.natArgs ws with
+  | none => simp [hn] at hresult
+  | some ns =>
+    simp only [hn] at hresult ⊢
+    cases hs : op.sem ns with
+    | none => simp [hs] at hresult
+    | some pr =>
+      cases pr with
+      | nat n =>
+        simp only [hs, Result.ok.injEq] at hresult
+        subst w
+        cases hw : op.isWord with
+        | true =>
+          exact .inl ⟨.lit (.nat n), by simp, Proof.den_lit H _, ⟨(fun _ h => by cases h), trivial⟩⟩
+        | false =>
+          by_cases hlt : n < natCellMin
+          · refine .inl ⟨.lit (.nat n), ?_, Proof.den_lit H _, ⟨(fun _ h => by cases h), trivial⟩⟩
+            simp [placeNat, hlt]
+          · refine .inr ⟨n, rfl, by omega, scalarImmResult_of_nat hs hw, ?_⟩
+            simp [placeNat, hlt]
+      | bool b =>
+        simp only [hs] at hresult ⊢
+        cases hpin : (if b then F.known.boolTrue else F.known.boolFalse) with
+        | none => simp [Fir.boolVal, hpin, Result.ofOption] at hresult
+        | some key =>
+          simp only [Fir.boolVal, hpin, Fir.Program.ctorInfo?] at hresult
+          cases hi : Fir.CtorInfo.ofKey F.ctors key with
+          | none => simp [hi, Result.ofOption] at hresult
+          | some info =>
+            have ha := hpins b key info hpin hi
+            have hfieldless : info.fieldless = true := by simp [Fir.CtorInfo.fieldless, ha]
+            simp only [hi, Option.map_some, Result.ofOption, Result.ok.injEq] at hresult
+            subst w
+            refine .inl ⟨.ctor0 info, by simp [ctor0Of, hi, hfieldless, Result.ofOption, Result.map],
+              Proof.den_ctor0 H _, ⟨(fun _ h => by cases h), fun _ info' hi' => ?_⟩⟩
+            have hk : info.key = key := by
+              unfold Fir.CtorInfo.ofKey at hi
+              cases hf : F.ctors.find? (·.key == key) with
+              | none => simp [hf] at hi
+              | some r =>
+                simp only [hf, Option.map_some, Option.some.injEq] at hi
+                subst hi; rfl
+            rw [hk] at hi'
+            rw [hi] at hi'
+            cases hi'; exact ha
+
+/-- **A scalar primitive meets its big-mode signature where its result is an immediate**
+(`evalPrim_sound`'s first case): `lamSig … true` marks no argument an immediate and consumes none,
+so only the result is owed. -/
+theorem lamSig_pureSound_big {ctors : List Lam.CtorInfo} {op : Lam.Prim} {arity : Nat}
+    {vs : List RVal} {v : RVal} (himm : ImmUniq ctors v) :
+    (lamSig op arity true).PureSound ctors vs v where
+  immArgs i _ hi _ := by
+    have hm : ArgUse.imm ∈ (lamSig op arity true).args := List.mem_of_getElem? hi
+    simp [lamSig, PrimSig.bigNat] at hm
+  consumed i _ hi _ := by
+    have hm : ArgUse.consume ∈ (lamSig op arity true).args := List.mem_of_getElem? hi
+    simp [lamSig, PrimSig.bigNat] at hm
+  result := himm
+
+/-- **A scalar primitive in the big-`Nat` mode, against the source's step**: under
+`lamSig … true` the result is an immediate in the same heap (`prim_step_pure`), or a fresh
+natural's leaf cell (`evalPrim_sound`), bound as an owned, statically unique value. The operands
+are only read. -/
+theorem scalar_prim_step {H : Heap true} {F : Fir.Program} (pins : BoolPinsOk F)
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+    {x : Var} (hx : x ∉ live) {op : Lam.Prim} {args : List Arg} (hpa : op.isArr = false)
+    {Γ' : Ctx} (hc : primStep Γ (lamSig op args.length true) x args = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf (.prim op args) = .ok w) :
+    ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok (v, H') ∧
+      OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+  obtain ⟨Γ₁, hneed, htake, _, hΓ'⟩ := primStep_ok hc
+  obtain ⟨vs, ws, hvs, hws, hds⟩ := needArgs_sem st.den (Ctx.needArgs_avail hneed)
+  simp only [Fir.evalRhs, hws] at hw
+  have hev : ∀ p, evalPrim { ctors := F.ctors, known := F.known } H op vs = .ok p →
+      evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim op args) = .ok p := by
+    intro p hp
+    rw [evalRhs_prim_true _ _ _ hpa, hvs]
+    exact hp
+  rcases evalPrim_sound pins hds hpa hw with ⟨v, hres, hden, himm⟩ | ⟨n, rfl, hge, hsi, hres⟩
+  · obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden (lamSig_pureSound_big himm)
+    exact ⟨v, H, owned', hev _ hres, st', ReachablePreserved.refl H external,
+      PrivPreserved.refl st.privNoEdge⟩
+  · -- a fresh natural's leaf cell: nothing taken, nothing marked, no release
+    have hsig : lamSig op args.length true = PrimSig.bigNat args.length false := by
+      simp [lamSig, hsi]
+    rw [hsig] at htake hΓ'
+    rw [takeConsumed_noConsume Γ args (fun u hu => by
+      simp only [PrimSig.bigNat] at hu
+      rw [List.eq_of_mem_replicate hu]; exact fun h => by cases h)] at htake
+    cases htake
+    have hΓ : Γ' = Γ.addUniqOwn x := by
+      rw [hΓ']
+      simp only [PrimSig.bigNat, Bool.false_eq_true, ↓reduceIte]
+      rw [markImm_noImm Γ args (by simp)]
+      rfl
+    subst hΓ
+    have hx' := Proof.Ext.alloc .rc H (natBody n)
+    have hreach := ReachablePreserved.alloc H external (natBody n)
+    have hden : Proof.Den (H.alloc .rc (natBody n)).2 (H.alloc .rc (natBody n)).1 (.lit (.nat n)) := by
+      rw [Proof.alloc_fst]
+      exact Proof.den_natCellN (Proof.alloc_cell .rc H (natBody n)) (natCell?_natBody hge)
+    have hfields0 : ∀ l, refsIn l (natBody n).fields = 0 := by intro l; simp [natBody, refsIn]
+    have hprivLoc : PrivPreserved H (H.alloc .rc (natBody n)).2 st.pre.localPriv :=
+      PrivPreserved.alloc (fun l hl => (st.pre.localPriv_facts hl).1)
+        (fun l hl => (st.pre.localPriv_facts hl).2) (fun l _ => hfields0 l)
+    have pre₂ := st.pre.transport (fun _ _ h => Proof.Den.ext hx' h) (fun v hv => hv.alloc _)
+      hreach (fun _ _ _ _ _ _ hac => asCtor_alloc hac) hprivLoc
+    have h0 : Balance H (holdRoots external (owned ++ slotVals)) (natBody n).fields := by
+      apply balance_hold.mp
+      refine SameRefs.balance ?_ st.counts
+      intro k; simp only [refsIn_append, hfields0 k, Nat.zero_add]
+    have hbal' : Balance (H.alloc .rc (natBody n)).2 external
+        (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) := by
+      refine SameRefs.balance ?_ (balance_resume (balance_alloc h0))
+      intro k; simp only [List.cons_append, refsIn_append, refsIn]; omega
+    have hfresh0 := st.counts H.size
+    rw [dynCount_fresh] at hfresh0
+    have hfreshExt : external H.size = 0 := by omega
+    have hfreshOwned : refsIn H.size (owned ++ slotVals) = 0 := by omega
+    have hfreshEdge : edgeCount H H.size = 0 := by omega
+    have hvU : UniqVal F.ctors (H.alloc .rc (natBody n)).2 external
+        (((H.alloc .rc (natBody n)).1 :: owned) ++ slotVals) (H.alloc .rc (natBody n)).1
+        strictCtor0 := by
+      show ∃ b', (H.alloc .rc (natBody n)).2.cell? H.size = some (.live 1 .dyn b') ∧
+        external H.size = 0 ∧ edgeCount (H.alloc .rc (natBody n)).2 H.size = 0 ∧
+        refsIn H.size ((.loc H.size :: owned) ++ slotVals) = 1
+      refine ⟨natBody n, ?_, hfreshExt, ?_, ?_⟩
+      · simpa [AllocPol.mode] using Proof.alloc_cell .rc H (natBody n)
+      · simp only [edgeCount_alloc, hfields0]; omega
+      · simp only [List.cons_append, refsIn, ↓reduceIte]; omega
+    have hpvNew : ∀ l, pre₂.localPriv l → (H.alloc .rc (natBody n)).1 ≠ .loc l := by
+      intro l hl hEq
+      have hlt : l < H.size := (st.pre.localPriv_facts hl).1
+      simp only [Heap.alloc, Heap.size] at hEq hlt
+      cases hEq; omega
+    refine ⟨(H.alloc .rc (natBody n)).1, (H.alloc .rc (natBody n)).2,
+      (H.alloc .rc (natBody n)).1 :: owned, hev _ hres, ?_, hreach,
+      hprivLoc.mono (fun _ h => Or.inl h)⟩
+    exact pre₂.bindUniqOwned hx hden hbal' hvU hpvNew
+
+/-- **A binding that calls nothing, against the source's step, in either mode**: in the default
+mode `rhs_step`; in the big-`Nat` mode an array primitive by `arr_step`, a scalar primitive by
+`scalar_prim_step`, any other right-hand side by `rhs_step_nonprimN` (a constructor allocation has
+no scalar field, `hns`, from the scope check `rhsIn`). -/
+theorem rhs_stepN {F : Fir.Program} (pins : BoolPinsOk F)
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+    {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
+    (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
+    {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors (natCells := nc) = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
+    ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
+      OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+  cases nc with
+  | false => exact rhs_step pins st hx hn hc hw
+  | true =>
+    cases ha : r.isArrPrim with
+    | true =>
+      obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
+      rcases arr_step st hx (bindStep_prim hc) with hs | ⟨ht, _⟩ |
+          ⟨w', v, H', owned', hw', hev, st', hrp, hpv⟩
+      · rw [hs] at hw; cases hw
+      · rw [ht] at hw; cases hw
+      · rw [hw'] at hw; cases hw
+        exact ⟨v, H', owned', hev, st', hrp, hpv⟩
+    | false =>
+      by_cases hpr : ∃ op args, r = .prim op args
+      · obtain ⟨op, args, rfl⟩ := hpr
+        have hpa : op.isArr = false := ha
+        exact scalar_prim_step pins st hx hpa (bindStep_prim_scalar hpa hc) hw
+      · exact rhs_step_nonprimN pins st hx hn (fun op args h => hpr ⟨op, args, h⟩) hns hc hw
 
 end
 

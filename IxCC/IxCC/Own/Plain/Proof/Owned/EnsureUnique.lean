@@ -13,11 +13,13 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
 
-private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap} {src l rc : Nat}
+private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap nc} {src l rc : Nat}
     {m : OMode} {b : Body} (hget : ρ.get? src = some (.loc l))
     (hcl : H.cell? l = some (.live rc m b)) (hnu : ¬(rc = 1 ∧ m = .dyn)) :
     evalEnsureUnique ρ H src =
@@ -26,16 +28,15 @@ private theorem evalEnsureUnique_clone_eq {ρ : Own.Env} {H : Heap} {src l rc : 
         let (r, H₂) := H₁.alloc .rc b
         Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
       | none => .stuck := by
-  simp only [evalEnsureUnique, hget, hcl]
   cases rc with
-  | zero => rfl
+  | zero => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
   | succ rc' =>
     cases rc' with
     | zero =>
       cases m with
       | dyn => exact absurd ⟨rfl, rfl⟩ hnu
-      | static => rfl
-    | succ _ => rfl
+      | static => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
+    | succ _ => simp only [evalEnsureUnique, evalClone_eq, hget, hcl]; cases incList H b.fields <;> rfl
 
 /-! ## Ownership simulation step (`ensureUnique_step`) -/
 
@@ -65,7 +66,7 @@ private theorem Ctx.ensureUnique_ok {Γ Γ' : Ctx} {dst src : Var}
         exact ⟨rfl, Or.inr ⟨rfl, Γ₁, rfl, h.symm⟩⟩
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {priv : Nat → Prop} {slots : Src.NatMap RVal} {slotVals : List RVal}
@@ -164,7 +165,7 @@ theorem ensureUnique_step {F : Fir.Program}
         pre₁.release.bindUniqOwned hdst hden hbal₁ hvu (fun _ _ h => by cases h),
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
     | loc l =>
-      obtain ⟨rc, m, b, ws, hcl, rfl, hdbf⟩ := Own.Proof.den_loc hden
+      obtain ⟨rc, m, b, hcl, hwcase⟩ := Own.Proof.den_locN hden
       by_cases hisU : rc = 1 ∧ m = .dyn
       · -- Subcase 2a: already unique (`live 1 .dyn b`) — pure no-op!
         obtain ⟨rfl, rfl⟩ := hisU
@@ -178,7 +179,7 @@ theorem ensureUnique_step {F : Fir.Program}
         have hvu : UniqVal F.ctors H external ((.loc l :: owned₁) ++ slotVals) (.loc l) false := by
           refine ⟨b, hcl, ?_, ?_, ?_⟩
           all_goals (simp only [List.cons_append, refsIn_append, refsIn, ↓reduceIte] at hd1 ⊢; omega)
-        refine ⟨.ctor b.ctor ws, .loc l, H, .loc l :: owned₁, hfir, hev,
+        refine ⟨w, .loc l, H, .loc l :: owned₁, hfir, hev,
           pre₁.release.bindUniqOwned hdst hden hbal₁ hvu (fun k hk => hvNoLocPriv k hk),
           ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
       · -- Subcase 2b: shared (`rc > 1`) or static (`.rodata`) — clone via `incList` + `alloc .rc` + `dropAll`!
@@ -263,12 +264,17 @@ theorem ensureUnique_step {F : Fir.Program}
         obtain ⟨hcell₃, hedge₃⟩ := PrivPreserved.dropAll _ _ (priv := (· = H.size))
           (fun k hk => by subst hk; exact hedge₂)
           (fun k hk => by subst hk; exact hfreshParts.1) hd₃ H.size rfl
-        have hden₂ : Proof.Den (H₁.alloc .rc b).2 (H₁.alloc .rc b).1 (.ctor b.ctor ws) :=
-          Proof.den_alloc .rc H₁ b.ctor
-            (Sem.Forall2.mono (fun u w' hd => by
-              unfold Proof.Den at hd ⊢; rw [← hval₁ u]; exact hd)
-              (Own.Proof.dens_of_toFirList (Nat.le_succ H.size) hdbf))
-        have hden₃ : Proof.Den H₃ (H₁.alloc .rc b).1 (.ctor b.ctor ws) := by
+        have hden₂ : Proof.Den (H₁.alloc .rc b).2 (H₁.alloc .rc b).1 w := by
+          rcases hwcase with ⟨n, hn, rfl⟩ | ⟨hn, ws, rfl, hdbf⟩
+          · rw [Proof.alloc_fst]
+            exact Proof.den_natCellN (Proof.alloc_cell .rc H₁ b)
+              (by rw [natCellAt_mode nc AllocPol.rc.mode m]; exact hn)
+          · exact Proof.den_allocN .rc H₁ b.ctor
+              (Sem.Forall2.mono (fun u w' hd => by
+                unfold Proof.Den at hd ⊢; rw [← hval₁ u]; exact hd)
+                (Own.Proof.dens_of_toFirList (Nat.le_succ H.size) hdbf))
+              (by rw [natCellAt_mode nc AllocPol.rc.mode m]; exact hn)
+        have hden₃ : Proof.Den H₃ (H₁.alloc .rc b).1 w := by
           refine hrp₃.den ?_ hden₂
           rw [hm]
           exact .root (by simp only [holdRoots, refsIn, ↓reduceIte]; omega)
@@ -283,7 +289,7 @@ theorem ensureUnique_step {F : Fir.Program}
           intro k hk hEq
           rw [hm] at hEq; cases hEq
           exact absurd (hlocLt _ (pre₁.localPriv_releaseIf pre₃ hk)) (Nat.lt_irrefl _)
-        exact ⟨.ctor b.ctor ws, (H₁.alloc .rc b).1, H₃, (H₁.alloc .rc b).1 :: owned₁,
+        exact ⟨w, (H₁.alloc .rc b).1, H₃, (H₁.alloc .rc b).1 :: owned₁,
           hfir, hev, pre₃.bindUniqOwned hdst hden₃ hb₃' hvu hpvNew,
           hrpH₂.trans hrp₃.of_holdRoots, (hprivH₂.trans hpriv₃).mono (fun _ h => Or.inl h)⟩
 

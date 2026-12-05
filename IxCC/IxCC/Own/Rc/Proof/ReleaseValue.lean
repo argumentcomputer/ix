@@ -4,6 +4,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 /-! ## Surviving roots retain their complete structural value -/
 
 theorem total_mem_le (f : Cell → Nat) {cs : List Cell} {c : Cell} (h : c ∈ cs) :
@@ -28,7 +30,7 @@ theorem refsIn_pos {l : Nat} {vs : List RVal} (h : RVal.loc l ∈ vs) :
 
 /-- With no incoming references, no live body's fields can contain the
 location. This conclusion is derived from the actual finite heap graph. -/
-theorem fields_avoid {H : Heap} {l k rc : Nat} {m : OMode} {b : Body}
+theorem fields_avoid {H : Heap nc} {l k rc : Nat} {m : OMode} {b : Body}
     (he : edgeCount H l = 0) (hc : H.cell? k = some (.live rc m b)) :
     RVal.loc l ∉ b.fields := by
   have hm : Cell.live rc m b ∈ H.cells.toList :=
@@ -42,7 +44,7 @@ theorem fields_avoid {H : Heap} {l k rc : Nat} {m : OMode} {b : Body}
 /-- Freeing a location with no incoming edges preserves every other value's
 readback at every fuel. No acyclicity or pre-assumed denotation preservation
 is needed: each recursive read follows an actual live body's fields. -/
-theorem toFir_free {H : Heap} {l : Nat} (hl : l < H.size)
+theorem toFir_free {H : Heap nc} {l : Nat} (hl : l < H.size)
     (he : edgeCount H l = 0) :
     ∀ fuel v, v ≠ .loc l → toFir H fuel v = toFir (setCell H l .dead) fuel v := by
   intro fuel
@@ -65,7 +67,7 @@ theorem toFir_free {H : Heap} {l : Nat} (hl : l < H.size)
     | erased => simp [toFir]
     | loc k =>
       have hk : l ≠ k := by intro h; subst k; exact hv rfl
-      simp only [toFir, setCell_cell H l .dead hl k, if_neg hk]
+      rw [toFir_succ_loc, toFir_succ_loc, setCell_cell H l .dead hl k, if_neg hk]
       cases hc : H.cell? k with
       | none => simp
       | some c =>
@@ -78,7 +80,7 @@ def ExternalRoot (external : Nat → Nat) : RVal → Prop
   | .loc l => 0 < external l
   | _ => True
 
-theorem free_external_ne {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem free_external_ne {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l : Nat} {b : Body} (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: pending)) {root : RVal}
     (hr : ExternalRoot external root) : root ≠ .loc l ∧ edgeCount H l = 0 := by
@@ -90,7 +92,7 @@ theorem free_external_ne {H : Heap} {external : Nat → Nat} {pending : List RVa
   subst root
   simp [ExternalRoot, hz] at hr
 
-theorem free_value {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem free_value {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l : Nat} {b : Body} (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: pending)) {root : RVal}
     (hr : ExternalRoot external root) :
@@ -103,7 +105,7 @@ theorem free_value {H : Heap} {external : Nat → Nat} {pending : List RVal}
 /-- Every accepted release step preserves all roots represented in the
 external ownership multiset. Final-free preservation follows from `Balance`,
 not a simulation premise supplied by the caller. -/
-theorem releaseOne_value {H H' : Heap} {external : Nat → Nat}
+theorem releaseOne_value {H H' : Heap nc} {external : Nat → Nat}
     {v root : RVal} {pending pending' : List RVal}
     (hb : Balance H external (v :: pending)) (hr : ExternalRoot external root)
     (hop : releaseOne H v pending = some (H', pending')) :
@@ -133,7 +135,7 @@ theorem releaseOne_value {H H' : Heap} {external : Nat → Nat}
             | succ rc =>
               simp only [releaseOne, hc, Option.some.injEq, Prod.mk.injEq] at hop
               obtain ⟨rfl, rfl⟩ := hop
-              exact value_sameBodies (sameBodies_set hc) root
+              exact value_sameBodiesN (sameBodies_set hc) (sameModes_set hc) root
   | lit l | ctor0 l =>
     simp only [releaseOne, Option.some.injEq, Prod.mk.injEq] at hop
     obtain ⟨rfl, rfl⟩ := hop
@@ -145,7 +147,7 @@ theorem releaseOne_value {H H' : Heap} {external : Nat → Nat}
 
 /-- Complete release succeeds, preserves exact counts and preserves every
 surviving external root's full observation. -/
-theorem dropAll_value (H : Heap) (pending : List RVal) {external : Nat → Nat}
+theorem dropAll_value (H : Heap nc) (pending : List RVal) {external : Nat → Nat}
     (hb : Balance H external pending) :
     ∃ H', dropAll H pending = some H' ∧ Balance H' external [] ∧
       ∀ root, ExternalRoot external root → H.value? root = H'.value? root := by
@@ -167,21 +169,21 @@ decreasing_by
   · exact Or.inl (by omega)
   · exact Or.inr ⟨he, by omega⟩
 
-theorem free_readback {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem free_readback {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l : Nat} {b : Body} (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: pending)) {root : RVal}
     (hr : ExternalRoot external root) :
     H.readback root = (setCell H l .dead).readback root := by
   simp only [Heap.readback, free_value hc hb hr]
 
-theorem releaseOne_readback {H H' : Heap} {external : Nat → Nat}
+theorem releaseOne_readback {H H' : Heap nc} {external : Nat → Nat}
     {v root : RVal} {pending pending' : List RVal}
     (hb : Balance H external (v :: pending)) (hr : ExternalRoot external root)
     (hop : releaseOne H v pending = some (H', pending')) :
     H.readback root = H'.readback root := by
   simp only [Heap.readback, releaseOne_value hb hr hop]
 
-theorem dropAll_sound (H : Heap) (pending : List RVal) {external : Nat → Nat}
+theorem dropAll_sound (H : Heap nc) (pending : List RVal) {external : Nat → Nat}
     (hb : Balance H external pending) :
     ∃ H', dropAll H pending = some H' ∧ Balance H' external [] ∧
       ∀ root, ExternalRoot external root → H.readback root = H'.readback root := by

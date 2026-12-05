@@ -2437,3 +2437,21 @@ end ConclusionsW3
 
 /-- info: 'IxCC.Grounding.arrayMkOk_of_check' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.arrayMkOk_of_check
+
+/-! IxMP lane R, task 3: the `proj` conjunct relaxed to structures whose every field is a proof
+(`Check.projPropB`, `projGB`; `ProjGuard`). -/
+
+/-- info: 'IxCC.Grounding.eval_eq_zero_of_always' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval_eq_zero_of_always
+
+/-- info: 'IxCC.Grounding.projVal_ctor_of_guard' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.projVal_ctor_of_guard
+
+/-- info: 'IxCC.Grounding.proj_conG' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.proj_conG
+
+/-- info: 'IxCC.Grounding.projG_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.projG_of
+
+/-- info: 'IxCC.Grounding.projSortG_of' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.projSortG_of

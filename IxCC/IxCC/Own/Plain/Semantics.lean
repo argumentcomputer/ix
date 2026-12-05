@@ -13,6 +13,8 @@ namespace IxCC.Own.Plain
 open IxCC.Sem (Result)
 open IxCC.Fir (Var FunId JoinId)
 
+variable {nc : Bool}
+
 def Program.tables (P : Program) : Own.Tables :=
   { ctors := P.source.ctors, known := P.source.known }
 
@@ -39,14 +41,14 @@ theorem Code.size_pos (c : Code) : 0 < c.size := by
 def resetShell (ctor : Fir.CtorInfo) : Own.Body :=
   { ctor, fields := List.replicate ctor.arity .erased }
 
-def incList (H : Own.Heap) : List Own.RVal → Option Own.Heap
+def incList (H : Own.Heap nc) : List Own.RVal → Option (Own.Heap nc)
   | [] => some H
   | v :: vs => do incList (← Rc.inc H v 1) vs
 
 /-- Execute a `reset` of variable `x` with live-field bitmask `mask` (`bit j = 1` means field `j`
 is kept live; `0` means field `j` is dead and dropped on the unique path). -/
-def evalResetMask (ρ : Own.Env) (H : Own.Heap) (x : Var) (ctor : Fir.CtorInfo)
-    (mask : Nat) (uniq : Bool) : Result (Own.RVal × Own.Heap) :=
+def evalResetMask (ρ : Own.Env) (H : Own.Heap nc) (x : Var) (ctor : Fir.CtorInfo)
+    (mask : Nat) (uniq : Bool) : Result (Own.RVal × Own.Heap nc) :=
   if ctor.fieldless then .stuck else
   match ρ.get? x with
   | none => .stuck
@@ -70,8 +72,8 @@ def evalResetMask (ρ : Own.Env) (H : Own.Heap) (x : Var) (ctor : Fir.CtorInfo)
   | some _ => if uniq || mask != 0 then .stuck else .ok (.erased, H)
 
 /-- Execute a `reuse` of slot value `sv` for constructor `ctor` with arguments `args`. -/
-def evalReuseVal (ρ : Own.Env) (H : Own.Heap) (sv : Own.RVal) (ctor : Fir.CtorInfo)
-    (args : List Fir.Arg) (uniq : Bool) : Result (Own.RVal × Own.Heap) :=
+def evalReuseVal (ρ : Own.Env) (H : Own.Heap nc) (sv : Own.RVal) (ctor : Fir.CtorInfo)
+    (args : List Fir.Arg) (uniq : Bool) : Result (Own.RVal × Own.Heap nc) :=
   match Own.evalArgs ρ args with
   | none => .stuck
   | some vs =>
@@ -83,30 +85,56 @@ def evalReuseVal (ρ : Own.Env) (H : Own.Heap) (sv : Own.RVal) (ctor : Fir.CtorI
     else .stuck
 
 /-- Drop an unused reset slot value (`loc` is recycled via `dropAll`, `.erased` is a no-op). -/
-def evalDropVal (H : Own.Heap) (sv : Own.RVal) : Result Own.Heap :=
+def evalDropVal (H : Own.Heap nc) (sv : Own.RVal) : Result (Own.Heap nc) :=
   Result.ofOption (Rc.dropAll H [sv])
+
+/-- The copy that `ensureUnique` makes of a shared (`rc > 1`) or static cell `l` with body `b`:
+every field incremented (`incList`), a fresh unique copy allocated, one reference on the old cell
+dropped. The mode is the first pattern, so that in the default mode the body and its `match`es
+are today's, at `Heap` (a proof that restates them unifies); in either mode it is `evalClone_eq`. -/
+def evalClone : {nc : Bool} → Own.Heap nc → Nat → Own.Body → Result (Own.RVal × Own.Heap nc)
+  | false, H, l, b =>
+    match incList H b.fields with
+    | some H₁ =>
+      let (r, H₂) := H₁.alloc .rc b
+      Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
+    | none => .stuck
+  | true, H, l, b =>
+    match incList H b.fields with
+    | some H₁ =>
+      let (r, H₂) := H₁.alloc .rc b
+      Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
+    | none => .stuck
+
+/-- `evalClone` in either mode. -/
+theorem evalClone_eq (H : Own.Heap nc) (l : Nat) (b : Own.Body) :
+    evalClone H l b =
+      match incList H b.fields with
+      | some H₁ =>
+        let (r, H₂) := H₁.alloc .rc b
+        Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
+      | none => .stuck := by
+  cases nc <;> (simp only [evalClone]; cases incList H b.fields <;> rfl)
 
 /-- Execute `ensureUnique` on variable `src`: pure no-op on already-unique dynamic cells
 (`live 1 .dyn`) or immediates (including empty arrays `.ctor0 (Fir.arrInfo 0)`); on shared
 (`rc > 1`) or immortal (`.rodata`) cells, increments all fields via `incList`, allocates a fresh
-unique copy cell `(.live 1 .dyn b)`, and drops one reference on the old cell via `Rc.dropAll`. -/
-def evalEnsureUnique (ρ : Own.Env) (H : Own.Heap) (src : Var) :
-    Result (Own.RVal × Own.Heap) :=
+unique copy cell `(.live 1 .dyn b)`, and drops one reference on the old cell via `Rc.dropAll`
+(`evalClone`). -/
+def evalEnsureUnique (ρ : Own.Env) (H : Own.Heap nc) (src : Var) :
+    Result (Own.RVal × Own.Heap nc) :=
   match ρ.get? src with
   | none => .stuck
   | some (.loc l) =>
     match H.cell? l with
     | some (.live 1 .dyn _) => .ok (.loc l, H)
-    | some (.live _ _ b) =>
-      match incList H b.fields with
-      | some H₁ =>
-        let (r, H₂) := H₁.alloc .rc b
-        Result.ofOption ((Rc.dropAll H₂ [.loc l]).map (r, ·))
-      | none => .stuck
+    | some (.live _ _ b) => evalClone H l b
     | _ => .stuck
   | some v => .ok (v, H)
 
-def evalAction (ρ : Own.Env) (H : Own.Heap) : Action → Result Own.Heap
+
+
+def evalAction (ρ : Own.Env) (H : Own.Heap nc) : Action → Result (Own.Heap nc)
   | .inc x n =>
     match ρ.get? x with
     | some v => Result.ofOption (Rc.inc H v n)
@@ -139,14 +167,14 @@ An index out of range traps (`get`, `set`), as at Fir; no array primitive times 
 a resource. -/
 
 /-- The body of a cell with one reference. -/
-def uniqueBody (H : Own.Heap) (l : Nat) : Option Own.Body :=
+def uniqueBody (H : Own.Heap nc) (l : Nat) : Option Own.Body :=
   match H.cell? l with
   | some (.live 1 .dyn b) => some b
   | _ => none
 
 /-- **In place**: `set`, `push` and `pop` of a cell with one reference: the cell and the elements
 the new body no longer holds (`set`'s overwritten element, `pop`'s last). -/
-def inPlace (H : Own.Heap) : Src.ArrOp → List Own.RVal → Option (Nat × List Own.RVal)
+def inPlace (H : Own.Heap nc) : Src.ArrOp → List Own.RVal → Option (Nat × List Own.RVal)
   | .set, [.loc l, .lit (.nat i), _] =>
     match uniqueBody H l with
     | some b =>
@@ -177,8 +205,8 @@ def pvals : List Own.PVal → Option (List Own.RVal)
 
 /-- Walk `xs` (passed in reverse by `allocList`), incrementing each element by 1 and allocating
 a fresh `consCtor` cell `[x, acc]`. Matches `Rt.Rc.Array.Ops.toList .boxed`. -/
-def allocListStep (consCtor : Fir.CtorInfo) (H : Own.Heap) (acc : Own.RVal) :
-    List Own.RVal → Option (Own.RVal × Own.Heap)
+def allocListStep (consCtor : Fir.CtorInfo) (H : Own.Heap nc) (acc : Own.RVal) :
+    List Own.RVal → Option (Own.RVal × Own.Heap nc)
   | [] => some (acc, H)
   | x :: xs => do
     let H₁ ← Rc.inc H x 1
@@ -187,8 +215,8 @@ def allocListStep (consCtor : Fir.CtorInfo) (H : Own.Heap) (acc : Own.RVal) :
 
 /-- Allocate a fresh boxed linked list representing `xs` in `H` (`nil` when `xs = []`, else
 `allocListStep` over `xs.reverse`). -/
-def allocList (nilCtor consCtor : Fir.CtorInfo) (H : Own.Heap) (xs : List Own.RVal) :
-    Option (Own.RVal × Own.Heap) :=
+def allocList (nilCtor consCtor : Fir.CtorInfo) (H : Own.Heap nc) (xs : List Own.RVal) :
+    Option (Own.RVal × Own.Heap nc) :=
   allocListStep consCtor H (.ctor0 nilCtor) xs.reverse
 
 /-- The argument values a signature consumes, left to right. -/
@@ -201,15 +229,15 @@ def consumedVals : List ArgUse → List Own.RVal → List Own.RVal
 def arrBody (us : List Own.RVal) : Own.Body := { ctor := Fir.arrInfo us.length, fields := us }
 
 /-- The unique array's cell `l` reused for the elements `us`; `removed` dropped. -/
-def placeInPlace (H : Own.Heap) (us : List Own.RVal) (l : Nat) (removed : List Own.RVal) :
-    Result (Own.RVal × Own.Heap) :=
+def placeInPlace (H : Own.Heap nc) (us : List Own.RVal) (l : Nat) (removed : List Own.RVal) :
+    Result (Own.RVal × Own.Heap nc) :=
   match Rc.reuseCell H l (arrBody us) with
   | some (r, H₁) => Result.ofOption ((Rc.dropAll H₁ removed).map (r, ·))
   | none => .stuck
 
 /-- A copy: every element retained, the cell allocated, the consumed arguments released. -/
-def placeCopy (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
-    Result (Own.RVal × Own.Heap) :=
+def placeCopy (H : Own.Heap nc) (op : Src.ArrOp) (vs us : List Own.RVal) :
+    Result (Own.RVal × Own.Heap nc) :=
   match incList H us with
   | some H₁ =>
     Result.ofOption ((Rc.dropAll (H₁.alloc .rc (arrBody us)).2
@@ -218,8 +246,8 @@ def placeCopy (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
 
 /-- Place a computed array of elements `us` (`evalArr`): the empty array is the immediate (the
 consumed arguments released), a nonempty one is updated in place or copied. -/
-def placeArr (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
-    Result (Own.RVal × Own.Heap) :=
+def placeArr (H : Own.Heap nc) (op : Src.ArrOp) (vs us : List Own.RVal) :
+    Result (Own.RVal × Own.Heap nc) :=
   match us with
   | [] =>
     Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map
@@ -231,8 +259,8 @@ def placeArr (H : Own.Heap) (op : Src.ArrOp) (vs us : List Own.RVal) :
 
 /-- **An array primitive under reference counting**, on the argument values `vs`, with optional
 pinned `List` constructors `lc` for `ofList`/`toList`. -/
-def evalArr (H : Own.Heap) (op : Src.ArrOp) (vs : List Own.RVal)
-    (lc : Option (Fir.CtorInfo × Fir.CtorInfo) := none) : Result (Own.RVal × Own.Heap) :=
+def evalArr (H : Own.Heap nc) (op : Src.ArrOp) (vs : List Own.RVal)
+    (lc : Option (Fir.CtorInfo × Fir.CtorInfo) := none) : Result (Own.RVal × Own.Heap nc) :=
   match op.eval (Own.pmodel H lc) (vs.map .val) with
   | .ok (.val u) =>
     Result.ofOption ((Rc.dropAll H (consumedVals (arrSig op).args vs)).map (u, ·))
@@ -253,16 +281,57 @@ def evalArr (H : Own.Heap) (op : Src.ArrOp) (vs : List Own.RVal)
   | .timeout => .timeout
   | .resource r => .resource r
 
-/-- A right-hand side other than a call: an array primitive by `evalArr`, every other one by
-`Own.evalRhs` under the reference-counted policy. -/
-def evalRhs (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (r : Fir.Rhs) :
-    Result (Own.RVal × Own.Heap) :=
-  match r with
-  | .prim (.arr op) args =>
+/-! ## Scalar primitives under reference counting
+
+A `Nat` at or above `Own.natCellMin` that a `Nat` primitive computes is a fresh leaf cell
+(`Own.natBody`, design section 4.1); below it, a literal. A scalar primitive (every primitive but an
+array one) reads each operand as a natural, a literal or a natural's cell (`RVal.natIn`), computes
+`Lam.Prim.sem`, and places the result (`evalPrim`): a natural by `placeNat`, a word as its literal
+(a word is below `2^64` and never a cell), a Boolean as the pinned field-less constructor. Operands
+are only read: no count changes. -/
+
+/-- Every operand as a natural (`RVal.natIn`). -/
+def natArgsIn (H : Own.Heap nc) : List Own.RVal → Option (List Nat)
+  | [] => some []
+  | v :: vs =>
+    match v.natIn H, natArgsIn H vs with
+    | some n, some ns => some (n :: ns)
+    | _, _ => none
+
+/-- **A natural as a value under reference counting**: the literal below `Own.natCellMin`,
+otherwise a fresh leaf cell with one reference. -/
+def placeNat (H : Own.Heap nc) (n : Nat) : Own.RVal × Own.Heap nc :=
+  if n < Own.natCellMin then (.lit (.nat n), H) else H.alloc .rc (Own.natBody n)
+
+/-- **A scalar primitive under reference counting**, on the argument values `vs`. -/
+def evalPrim (T : Own.Tables) (H : Own.Heap nc) (p : Lam.Prim) (vs : List Own.RVal) :
+    Result (Own.RVal × Own.Heap nc) :=
+  match natArgsIn H vs with
+  | some ns =>
+    match p.sem ns with
+    | some (.nat n) => if p.isWord then .ok (.lit (.nat n), H) else .ok (placeNat H n)
+    | some (.bool b) =>
+      match (if b then T.known.boolTrue else T.known.boolFalse) with
+      | some c => (Result.ofOption (Own.ctor0Of T c)).map (·, H)
+      | none => .stuck
+    | none => .stuck
+  | none => .stuck
+
+/-- A right-hand side other than a call: an array primitive by `evalArr`; in the big-`Nat` mode
+(`Heap true`) every other primitive by `evalPrim`; every other one by `Own.evalRhs` under the
+reference-counted policy (in the default mode a scalar primitive is `Own.primResult`'s, on
+literals). -/
+def evalRhs (T : Own.Tables) (ρ : Own.Env) :
+    {nc : Bool} → Own.Heap nc → Fir.Rhs → Result (Own.RVal × Own.Heap nc)
+  | _, H, .prim (.arr op) args =>
     match Own.evalArgs ρ args with
     | some vs => evalArr H op vs (Fir.listCtors T.ctors T.known)
     | none => .stuck
-  | r => Own.evalRhs .rc T ρ H (match r with
+  | true, H, .prim op args =>
+    match Own.evalArgs ρ args with
+    | some vs => evalPrim T H op vs
+    | none => .stuck
+  | _, H, r => Own.evalRhs .rc T ρ H (match r with
     | .ctor c args => .alloc c args .shared
     | .proj x c i => .proj x c i
     | _ => .fir r)
@@ -279,13 +348,42 @@ theorem evalRhs_of_not_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) {r : F
   | prim op args => cases op <;> first | rfl | cases hr
   | _ => rfl
 
-theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (op : Src.ArrOp)
+theorem evalRhs_arr (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) (op : Src.ArrOp)
     (args : List Fir.Arg) :
     evalRhs T ρ H (.prim (.arr op) args) =
       (Result.ofOption (Own.evalArgs ρ args)).bind
         (fun vs => evalArr H op vs (Fir.listCtors T.ctors T.known)) := by
   simp only [evalRhs]
   cases Own.evalArgs ρ args <;> rfl
+
+/-- In either mode, every right-hand side that is not a primitive is `Own.evalRhs`'s, under the
+reference-counted policy. -/
+theorem evalRhs_of_not_prim (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap nc) {r : Fir.Rhs}
+    (hr : ∀ op args, r ≠ .prim op args) :
+    evalRhs T ρ H r = Own.evalRhs .rc T ρ H (match r with
+      | .ctor c args => .alloc c args .shared
+      | .proj x c i => .proj x c i
+      | _ => .fir r) := by
+  cases r with
+  | prim op args => exact absurd rfl (hr op args)
+  | _ => rfl
+
+/-- In the default mode a scalar primitive is `Own.evalRhs`'s (`Own.primResult`, on literals). -/
+theorem evalRhs_prim_false (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap false) {op : Lam.Prim}
+    (hop : op.isArr = false) (args : List Fir.Arg) :
+    evalRhs T ρ H (.prim op args) = Own.evalRhs .rc T ρ H (.fir (.prim op args)) := by
+  cases op with
+  | arr _ => cases hop
+  | _ => rfl
+
+/-- In the big-`Nat` mode a scalar primitive is `evalPrim`'s. -/
+theorem evalRhs_prim_true (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap true) {op : Lam.Prim}
+    (hop : op.isArr = false) (args : List Fir.Arg) :
+    evalRhs T ρ H (.prim op args) =
+      (Result.ofOption (Own.evalArgs ρ args)).bind (evalPrim T H op) := by
+  cases op with
+  | arr _ => cases hop
+  | _ => simp only [evalRhs]; cases Own.evalArgs ρ args <;> rfl
 
 structure JEntry where
   id : JoinId
@@ -328,8 +426,8 @@ theorem JEntry.jweight_after (e : JEntry) (rest : List JEntry) :
   split <;> simp [jweight, JEntry.weight]
 
 mutual
-def eval (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry) (H : Own.Heap)
-    (c : Code) (slots : Src.NatMap Own.RVal := .leaf) : Result (Own.RVal × Own.Heap) :=
+def eval (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry) (H : Own.Heap nc)
+    (c : Code) (slots : Src.NatMap Own.RVal := .leaf) : Result (Own.RVal × Own.Heap nc) :=
   match c with
   | .act a c' =>
     match evalAction ρ H a with
@@ -438,9 +536,9 @@ decreasing_by
        simp only [Code.size]
        omega)
 
-def evalAlts (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry) (H : Own.Heap)
+def evalAlts (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry) (H : Own.Heap nc)
     (key : Key.CtorKey) (alts : List Alt) (d : Option Code)
-    (slots : Src.NatMap Own.RVal := .leaf) : Result (Own.RVal × Own.Heap) :=
+    (slots : Src.NatMap Own.RVal := .leaf) : Result (Own.RVal × Own.Heap nc) :=
   match alts with
   | [] => match d with
     | some c => eval P k ρ J H c slots
@@ -456,8 +554,8 @@ decreasing_by
     | omega
     | (have := Code.size_pos body; omega)
 
-def evalCall (P : Program) (k : Nat) (f : FunId) (vs : List Own.RVal) (H : Own.Heap) :
-    Result (Own.RVal × Own.Heap) :=
+def evalCall (P : Program) (k : Nat) (f : FunId) (vs : List Own.RVal) (H : Own.Heap nc) :
+    Result (Own.RVal × Own.Heap nc) :=
   match P.source.fun? f, P.bodies.get? f with
   | some fd, some body =>
     if vs.length = fd.params.length then

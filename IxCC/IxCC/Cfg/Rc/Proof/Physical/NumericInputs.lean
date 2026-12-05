@@ -101,7 +101,7 @@ theorem HeapState.numeric_selectOwned {P : Program} {pairs : List (Nat × Cfg.Fu
   rw [roots]
   exact before.ready
 
-theorem numeric_balance (numbers : List Nat) : Balance {} (fun _ => 0) (Own.litArgs numbers) := by
+theorem numeric_balance (numbers : List Nat) : Balance ({} : Own.Heap) (fun _ => 0) (Own.litArgs numbers) := by
   intro location
   simp [dynCount, Own.Heap.cell?, edgeCount, total, numeric_refs]
 
@@ -142,8 +142,8 @@ theorem HeapState.numeric_roots {P : Program} {pairs : List (Nat × Cfg.Fun)}
 
 theorem numeric_inputs {P : Program} (pairs : List (Nat × Cfg.Fun))
     {numbers : List Nat} {words : List Lir.Word} (encoded : Rt.natWords numbers = some words) :
-    Sem.Forall2 (Own.Proof.Den {}) (Own.litArgs numbers) (Fir.litArgs numbers) ∧
-      Balance {} (fun _ => 0) (Own.litArgs numbers) ∧
+    Sem.Forall2 (Own.Proof.Den ({} : Own.Heap)) (Own.litArgs numbers) (Fir.litArgs numbers) ∧
+      Balance ({} : Own.Heap) (fun _ => 0) (Own.litArgs numbers) ∧
       Rt.Proof.ListRel (fun value word => valueWord (fun _ => none) value = some word)
         (Own.litArgs numbers) words ∧
       (∀ value ∈ Own.litArgs numbers, ValueCtorOk (tablesOf P pairs) value) :=
