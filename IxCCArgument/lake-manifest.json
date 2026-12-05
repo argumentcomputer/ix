@@ -78,7 +78,7 @@
       "configFile": "lakefile.toml"
     },
     {
-      "url": "file:///home/sam/repos/CertiFRI.verified128",
+      "url": "https://github.com/argumentcomputer/CertiFRI",
       "type": "git",
       "subDir": "Proofs",
       "scope": "",
@@ -90,7 +90,7 @@
       "configFile": "lakefile.toml"
     },
     {
-      "url": "file:///home/sam/repos/CertiFRI.verified128",
+      "url": "https://github.com/argumentcomputer/CertiFRI",
       "type": "git",
       "subDir": null,
       "scope": "",
