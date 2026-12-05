@@ -1116,6 +1116,85 @@ theorem typed_circuit_input_structured_sound_firChain_goldilocks
   exact Recheck.runFir_backward_to_input hf hall hTbl hPRoot hexp
     (Recheck.StructuredArgs.ofNats f ns) hcovLen hIns hRunP hrun0
 
+/-- **Checked-table pre-annotation `Src.Program` Goldilocks circuit soundness through `FirChain`
+(with ZERO `FrontTableRefines` hypothesis)**: discharges `Recheck.FrontTableRefines` internally
+from the unique checked front table `table` (`Src.Table.ofCert cfg.table P c.table = .ok table`)
+extracted from `hf : Recheck.runFir cfg P c = .ok f`, connecting accepted Goldilocks circuit rows
+back to `Src.run { P with table }` with `Recheck.ObsPullback`. -/
+theorem typed_circuit_checked_table_structured_sound_firChain_goldilocks
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert} {f : Recheck.FrontFir}
+    (hf : Recheck.runFir cfg P c = .ok f)
+    (hall : Recheck.AllRelTerms P)
+    {P1 P2 P3 P4 : Fir.Program} {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array Fir.FunId}
+    (hc : FirChain f.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    (hdf : P2 = P1 ∨ DeadFieldErase.exportsDeadFree P1 isDead = true)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : TypedLoweredWorld P4 cert sched lp prepared.environment.source.world)
+    (hnc : natCoreProgram P4 cert = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Depth.Certified dcfg physical.system)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {addr : Ixon.Address} {rootCId : Src.CId} {g : Fir.FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hPRoot : P.roots[i]? = some (addr, rootCId))
+    (hexp : f.fir.exports[i]? = some g)
+    (hplan : fuelPlan.get? g = none)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)} {B : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hbud : ∀ H : Heap Aiur.Library.U32.Goldilocks.F, PtrEqClockBudget P4 cert sched H (some B))
+    (hfuel :
+      rows.length * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth + B ≤ minFuel) :
+    ∃ (table : Src.Table)
+      (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (v : Fir.Val),
+      Src.Table.ofCert cfg.table P c.table = .ok table ∧
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn g).ret) ∧
+      TVR P4 cert (scanFeatures P4) heap (repOf P4 cert (scanFeatures P4) (cert.fn g).ret) v value ∧
+      Aiur.Represents ((Aiur.Circuit.Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result ∧
+      (f.CoveredFO cfg c i ns.length →
+        Recheck.InstalledNotStuck cfg P c rootCId (ns.map Src.Value.lit) →
+        ∀ {kP : Nat} {vP : Src.Value},
+          Src.run { P with table } kP rootCId (ns.map Src.Value.lit) = .ok vP →
+          Recheck.ObsPullback (Recheck.srcInputObs { P with table } f.checked vP) (Fir.obsV v)) := by
+  obtain ⟨table, htab, hTbl, hfTbl⟩ := Recheck.runFir_checkedTable hf
+  obtain ⟨value, heap, ns, v, hns, hargs, hrepGet, htvr, hrep, hpull⟩ :=
+    typed_circuit_input_structured_sound_firChain_goldilocks hfTbl
+      (Recheck.allRelTerms_withTable table hall) hTbl hc hdf prepared lw hnc compiled physical
+      certified bits groupPlan activated selected hname hPRoot hexp hplan valid signed rooted
+      outside hrows checked arguments decoded hbud hfuel
+  exact ⟨table, value, heap, ns, v, htab, hns, hargs, hrepGet, htvr, hrep,
+    fun hcov hIns {_ _} hRunP =>
+      hpull hcov (Recheck.installedNotStuck_withTable table hIns) hRunP⟩
+
 end TypedFirChain
 
 /-! ## Axiom Footprint Pins -/
@@ -1164,5 +1243,10 @@ info: 'IxCC.AiurBackend.Compose.typed_fun_source_structured_sound_firChain_bound
 info: 'IxCC.AiurBackend.Compose.typed_circuit_input_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms typed_circuit_input_structured_sound_firChain_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_checked_table_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_circuit_checked_table_structured_sound_firChain_goldilocks
 
 end IxCC.AiurBackend.Compose

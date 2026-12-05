@@ -1592,6 +1592,535 @@ theorem runFir_refines_input {cfg : Config} {P : Src.Program} {c : Cert} {f : Fr
   · rw [(Sem.behaviour_eq_stuck_iff hmonoP).2 ⟨kP, by simp [Result.map, Result.bind, hStuck]⟩]
     exact .stuck
 
+/-! ## Section 5b: Decidable `AllRelTerms` & Discharging `FrontTableRefines` from Checked Front Tables -/
+
+/-- Decidable check mirroring `Src.Term.AllRel`: every `.app` and `.letE` node carries `.rel`. -/
+def allRelTermB : Src.Term → Bool
+  | .var _ | .sort _ | .const .. | .natLit _ | .strLit _ => true
+  | .app f a _ r => (match r with | .rel => true | _ => false) && allRelTermB f && allRelTermB a
+  | .lam _ d t | .pi _ d t => allRelTermB d && allRelTermB t
+  | .letE _ _ r ty v b =>
+    (match r with | .rel => true | _ => false) && allRelTermB ty && allRelTermB v && allRelTermB b
+  | .proj _ _ e => allRelTermB e
+
+theorem allRelTerm_of_check {t : Src.Term} (h : allRelTermB t = true) : Src.Term.AllRel t := by
+  induction t with
+  | var _ | sort _ | const _ _ | natLit _ | strLit _ => trivial
+  | app f a _ r ihf iha =>
+    cases r with
+    | proof | type => simp [allRelTermB] at h
+    | rel =>
+      simp only [allRelTermB, Bool.true_and, Bool.and_eq_true] at h
+      exact ⟨rfl, ihf h.1, iha h.2⟩
+  | lam _ d t ihd iht =>
+    simp only [allRelTermB, Bool.and_eq_true] at h
+    exact ⟨ihd h.1, iht h.2⟩
+  | pi _ d t ihd iht =>
+    simp only [allRelTermB, Bool.and_eq_true] at h
+    exact ⟨ihd h.1, iht h.2⟩
+  | letE _ _ r ty v b ihty ihv ihb =>
+    cases r with
+    | proof | type => simp [allRelTermB] at h
+    | rel =>
+      simp only [allRelTermB, Bool.true_and, Bool.and_eq_true] at h
+      exact ⟨rfl, ihty h.1.1, ihv h.1.2, ihb h.2⟩
+  | proj _ _ e ihe =>
+    exact ihe h
+
+/-- Decidable check that a declaration's type, value (for definitions), and recursor rule RHSs
+all satisfy `Src.Term.AllRel`. -/
+def allRelDeclB : Src.Decl → Bool
+  | .defn _ _ _ ty v => allRelTermB ty && allRelTermB v
+  | .recr _ _ _ _ _ _ _ _ rules ty => allRelTermB ty && rules.all fun rule => allRelTermB rule.rhs
+  | d => allRelTermB d.type
+
+/-- Decidable check discharging `AllRelTerms P`. -/
+def allRelTermsB (P : Src.Program) : Bool :=
+  P.consts.toList.all fun (_, e) => allRelDeclB e.decl
+
+theorem allRelTerms_of_check {P : Src.Program} (h : allRelTermsB P = true) :
+    AllRelTerms P := by
+  have hall : ∀ c d, P.decl? c = some d → allRelDeclB d = true := by
+    intro c d hd
+    unfold Src.Program.decl? Src.Program.entry? at hd
+    cases hg : P.consts.get? c with
+    | none => rw [hg] at hd; cases hd
+    | some e =>
+      rw [hg] at hd
+      simp only [Option.map_some, Option.some.injEq] at hd
+      subst hd
+      exact List.all_eq_true.mp h (c, e) (Src.Table.natMap_mem_toList_of_get? hg)
+  refine ⟨fun c d hd => ?_, fun c k sf lv ty v hd => ?_, fun r sf k lv np nm nm' ni ind rules ty hd rule hr => ?_⟩
+  · have hdecl := hall c d hd
+    cases d with
+    | defn _ _ _ ty v =>
+      simp only [allRelDeclB, Bool.and_eq_true] at hdecl
+      exact allRelTerm_of_check hdecl.1
+    | recr _ _ _ _ _ _ _ _ rules ty =>
+      simp only [allRelDeclB, Bool.and_eq_true] at hdecl
+      exact allRelTerm_of_check hdecl.1
+    | induct _ _ _ _ _ _ => exact allRelTerm_of_check hdecl
+    | ctor _ _ _ _ _ _ _ => exact allRelTerm_of_check hdecl
+    | quot _ _ => exact allRelTerm_of_check hdecl
+    | axio _ _ => exact allRelTerm_of_check hdecl
+  · have hdecl := hall c _ hd
+    simp only [allRelDeclB, Bool.and_eq_true] at hdecl
+    exact allRelTerm_of_check hdecl.2
+  · have hdecl := hall r _ hd
+    simp only [allRelDeclB, Bool.and_eq_true, List.all_eq_true] at hdecl
+    exact allRelTerm_of_check (hdecl.2 rule hr)
+
+/-! ### Table-independence of `Src.Table.ofCert` and `Recheck.front` / `Recheck.runFir` -/
+
+private theorem stripWrappers_withTable (p : Src.Program) (t0 : Src.Table) :
+    ∀ (t : Src.Term), Src.Table.stripWrappers { p with table := t0 } t = Src.Table.stripWrappers p t
+  | .var _ | .sort _ | .const _ _ | .natLit _ | .strLit _ => rfl
+  | .app f a m r => by
+    simp only [Src.Table.stripWrappers, stripWrappers_withTable p t0 f, stripWrappers_withTable p t0 a]
+    rfl
+  | .lam b d body => by
+    simp only [Src.Table.stripWrappers, stripWrappers_withTable p t0 d, stripWrappers_withTable p t0 body]
+  | .pi b d cod => by
+    simp only [Src.Table.stripWrappers, stripWrappers_withTable p t0 d, stripWrappers_withTable p t0 cod]
+  | .letE nd m r ty v body => by
+    simp only [Src.Table.stripWrappers, stripWrappers_withTable p t0 ty,
+      stripWrappers_withTable p t0 v, stripWrappers_withTable p t0 body]
+  | .proj s i e => by
+    simp only [Src.Table.stripWrappers, stripWrappers_withTable p t0 e]
+
+private theorem domainEqv_withTable (p : Src.Program) (t0 : Src.Table) (a b : Src.Term) :
+    Src.Table.domainEqv { p with table := t0 } a b = Src.Table.domainEqv p a b := by
+  simp only [Src.Table.domainEqv, stripWrappers_withTable]
+
+private theorem equationBody_withTable (p : Src.Program) (t0 : Src.Table)
+    (tf vf rhs : Src.Term) (fBinders binders : List (Src.Binder × Src.Term)) :
+    Src.Table.equationBody { p with table := t0 } tf vf rhs fBinders binders =
+      Src.Table.equationBody p tf vf rhs fBinders binders := by
+  unfold Src.Table.equationBody
+  simp only [domainEqv_withTable]
+
+private theorem checkAxiomWalk_withTable (p : Src.Program) (t0 : Src.Table) :
+    ∀ (fuel : Nat) (todo seen : List Src.CId),
+      Src.Table.checkAxiomWalk { p with table := t0 } fuel todo seen =
+        Src.Table.checkAxiomWalk p fuel todo seen
+  | 0, [], _ => rfl
+  | 0, _ :: _, _ => rfl
+  | _ + 1, [], _ => rfl
+  | fuel + 1, c :: todo, seen => by
+    unfold Src.Table.checkAxiomWalk
+    by_cases hs : seen.contains c
+    · simp only [hs, ↓reduceIte]
+      exact checkAxiomWalk_withTable p t0 fuel todo seen
+    · simp only [hs, Bool.false_eq_true, ↓reduceIte]
+      change (match p.decl? c with
+        | none => false
+        | some d =>
+          if !Src.Table.declAxiomOk { p with table := t0 } c d then false
+          else
+            match Src.Table.collectTermsConsts (Src.Table.declTerms d) Src.Table.maxBodyNodes
+                (Src.Table.declExtraConsts d) with
+            | none => false
+            | some (_, refs) =>
+              let newRefs := refs.filter (fun r => !seen.contains r && !todo.contains r)
+              Src.Table.checkAxiomWalk { p with table := t0 } fuel (newRefs ++ todo) (c :: seen)) = _
+      cases hd : p.decl? c with
+      | none => rfl
+      | some d =>
+        have hok : Src.Table.declAxiomOk { p with table := t0 } c d = Src.Table.declAxiomOk p c d := by
+          cases d <;> rfl
+        simp only [hok]
+        by_cases hdo : (!Src.Table.declAxiomOk p c d) = true
+        · simp [hdo]
+        · simp only [hdo, Bool.false_eq_true, ↓reduceIte]
+          cases hcol : Src.Table.collectTermsConsts (Src.Table.declTerms d) Src.Table.maxBodyNodes
+              (Src.Table.declExtraConsts d) with
+          | none => rfl
+          | some pair => exact checkAxiomWalk_withTable p t0 fuel _ (c :: seen)
+
+private theorem checkAxiomClosure_withTable (p : Src.Program) (t0 : Src.Table) (thm : Src.CId) :
+    Src.Table.checkAxiomClosure { p with table := t0 } thm = Src.Table.checkAxiomClosure p thm := by
+  unfold Src.Table.checkAxiomClosure
+  rw [checkAxiomWalk_withTable]
+  rfl
+
+private theorem relevantArgMaskGo_withTable (p : Src.Program) (t0 : Src.Table) :
+    ∀ (depth : Nat) (propDepths : List Nat) (t : Src.Term),
+      Src.Table.relevantArgMaskGo { p with table := t0 } depth propDepths t =
+        Src.Table.relevantArgMaskGo p depth propDepths t
+  | depth, propDepths, .pi b dom cod => by
+    simp only [Src.Table.relevantArgMaskGo]
+    rw [relevantArgMaskGo_withTable p t0 (depth + 1) _ cod]
+    rfl
+  | _, _, .var _ | _, _, .sort _ | _, _, .const .. | _, _, .app ..
+  | _, _, .lam .. | _, _, .letE .. | _, _, .proj .. | _, _, .natLit _ | _, _, .strLit _ => rfl
+
+private theorem relevantArgMask_withTable (p : Src.Program) (t0 : Src.Table) (c : Src.CId) :
+    Src.Table.relevantArgMask { p with table := t0 } c = Src.Table.relevantArgMask p c := by
+  unfold Src.Table.relevantArgMask
+  change (match p.decl? c with
+    | some d => Src.Table.relevantArgMaskGo { p with table := t0 } 0 [] d.type
+    | none => []) = _
+  cases p.decl? c with
+  | none => rfl
+  | some d => exact relevantArgMaskGo_withTable p t0 0 [] d.type
+
+private theorem isTrivialCall_withTable (p : Src.Program) (t0 : Src.Table) (depth nParams : Nat)
+    (c : Src.CId) (args : List (Src.Term × Src.Mode × Src.Rel)) :
+    Src.Table.isTrivialCall { p with table := t0 } depth nParams c args =
+      Src.Table.isTrivialCall p depth nParams c args := by
+  unfold Src.Table.isTrivialCall
+  rw [relevantArgMask_withTable]
+
+private theorem uncondCalls_withTable (p : Src.Program) (t0 : Src.Table) (nParams : Nat) :
+    ∀ (fuel depth : Nat) (t : Src.Term),
+      Src.Table.uncondCalls { p with table := t0 } nParams fuel depth t =
+        Src.Table.uncondCalls p nParams fuel depth t
+  | 0, _, _ => rfl
+  | fuel + 1, depth, t => by
+    have ih : ∀ d u,
+        Src.Table.uncondCalls { p with table := t0 } nParams fuel d u =
+          Src.Table.uncondCalls p nParams fuel d u :=
+      uncondCalls_withTable p t0 nParams fuel
+    cases t with
+    | var _ | sort _ | natLit _ | strLit _ => rfl
+    | pi _ _ _ => rfl
+    | lam _ _ _ => rfl
+    | const _ _ => rfl
+    | proj _ _ e =>
+      simp only [Src.Table.uncondCalls, ih]
+    | letE _ lm r _ val body =>
+      simp only [Src.Table.uncondCalls, ih]
+    | app f a m r =>
+      unfold Src.Table.uncondCalls
+      simp only [ih, isTrivialCall_withTable, relevantArgMask_withTable]
+      rfl
+
+private theorem eqnSuccs_withTable (p : Src.Program) (t0 : Src.Table)
+    (resolve : Src.NatMap Src.Resolve) (cur : Src.CId) :
+    Src.Table.eqnSuccs { p with table := t0 } resolve cur =
+      Src.Table.eqnSuccs p resolve cur := by
+  unfold Src.Table.eqnSuccs
+  simp only [uncondCalls_withTable]
+  rfl
+
+private theorem eqnAcyclicDfs_withTable (p : Src.Program) (t0 : Src.Table)
+    (resolve : Src.NatMap Src.Resolve) (start : Src.CId) :
+    ∀ (fuel : Nat) (todo : List Src.CId) (seen : Src.NatSet),
+      Src.Table.eqnAcyclicDfs { p with table := t0 } resolve start fuel todo seen =
+        Src.Table.eqnAcyclicDfs p resolve start fuel todo seen
+  | 0, _, _ => rfl
+  | _ + 1, [], _ => rfl
+  | fuel + 1, cur :: rest, seen => by
+    unfold Src.Table.eqnAcyclicDfs
+    simp only [eqnSuccs_withTable, eqnAcyclicDfs_withTable p t0 resolve start fuel]
+
+private theorem eqnAcyclic_withTable (p : Src.Program) (t0 : Src.Table)
+    (resolve : Src.NatMap Src.Resolve) (start : Src.CId) :
+    Src.Table.eqnAcyclic { p with table := t0 } resolve start =
+      Src.Table.eqnAcyclic p resolve start := by
+  unfold Src.Table.eqnAcyclic
+  exact eqnAcyclicDfs_withTable p t0 resolve start (p.size * 2 + 16) [start] .leaf
+
+private theorem eqnTargetsAcyclic_withTable (p : Src.Program) (t0 : Src.Table)
+    (resolve : Src.NatMap Src.Resolve) :
+    ∀ xs : List (Src.CId × Src.Resolve),
+      Src.Table.eqnTargetsAcyclic { p with table := t0 } resolve xs =
+        Src.Table.eqnTargetsAcyclic p resolve xs
+  | [] => rfl
+  | (f, .eqn thm b) :: rest => by
+    unfold Src.Table.eqnTargetsAcyclic
+    rw [eqnAcyclic_withTable, eqnTargetsAcyclic_withTable p t0 resolve rest]
+  | (f, .prim _) :: rest | (f, .word ..) :: rest | (f, .array ..) :: rest
+  | (f, .limb ..) :: rest | (f, .csimp ..) :: rest | (f, .case _) :: rest => by
+    unfold Src.Table.eqnTargetsAcyclic
+    exact eqnTargetsAcyclic_withTable p t0 resolve rest
+
+private theorem checkEqn_withTable (p : Src.Program) (t0 : Src.Table) (f thm : Src.CId) :
+    Src.Table.checkEqn { p with table := t0 } f thm = Src.Table.checkEqn p f thm := by
+  unfold Src.Table.checkEqn
+  simp only [checkAxiomClosure_withTable, uncondCalls_withTable, domainEqv_withTable,
+    equationBody_withTable]
+  rfl
+
+private theorem checkCsimp_withTable (p : Src.Program) (t0 : Src.Table) (f g thm : Src.CId) :
+    Src.Table.checkCsimp { p with table := t0 } f g thm = Src.Table.checkCsimp p f g thm := by
+  unfold Src.Table.checkCsimp
+  simp only [checkAxiomClosure_withTable]
+  rfl
+
+private theorem checkWord_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)
+    (f : Src.CId) (w : Src.Width) (op : Src.WordOp) (thm : Src.CId) :
+    Src.Table.checkWord cfg { p with table := t0 } f w op thm =
+      Src.Table.checkWord cfg p f w op thm := by
+  unfold Src.Table.checkWord
+  simp only [checkAxiomClosure_withTable]
+  rfl
+
+private theorem checkLimb_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)
+    (pins : Src.Pinned.LimbPins) (f : Src.CId) (op : Src.LimbOp) (thm : Src.CId) :
+    Src.Table.checkLimb cfg { p with table := t0 } pins f op thm =
+      Src.Table.checkLimb cfg p pins f op thm := by
+  unfold Src.Table.checkLimb
+  simp only [checkAxiomClosure_withTable]
+  rfl
+
+private theorem checkArrayEntry_withTable (pins : Src.Table.ArrayPins) (p : Src.Program)
+    (t0 : Src.Table) (f : Src.CId) (op : Src.ArrayOp) (thm : Src.CId) :
+    Src.Table.checkArrayEntry pins { p with table := t0 } f op thm =
+      Src.Table.checkArrayEntry pins p f op thm := by
+  unfold Src.Table.checkArrayEntry Src.Table.checkArrayOp
+  simp only [checkAxiomClosure_withTable]
+  rfl
+
+private theorem entryOf_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table)
+    (f : Src.CId) (e : Src.Table.Entry) :
+    Src.Table.entryOf cfg { p with table := t0 } f e = Src.Table.entryOf cfg p f e := by
+  cases e with
+  | prim op => rfl
+  | word w op thm =>
+    simp only [Src.Table.entryOf, checkWord_withTable]
+  | array op thm =>
+    simp only [Src.Table.entryOf, checkArrayEntry_withTable]
+  | limb op thm =>
+    simp only [Src.Table.entryOf, checkLimb_withTable]
+  | csimp g thm => exact checkCsimp_withTable p t0 f g thm
+  | eqn thm => exact checkEqn_withTable p t0 f thm
+  | case => rfl
+
+private theorem resolveOfCert_withTable (cfg : Src.Table.Config) (p : Src.Program) (t0 : Src.Table) :
+    ∀ (xs : List (Src.CId × Src.Table.Entry)) (m : Src.NatMap Src.Resolve),
+      Src.Table.resolveOfCert cfg { p with table := t0 } xs m =
+        Src.Table.resolveOfCert cfg p xs m
+  | [], _ => rfl
+  | (f, e) :: rest, m => by
+    unfold Src.Table.resolveOfCert
+    rw [entryOf_withTable]
+    cases Src.Table.entryOf cfg p f e with
+    | error _ => rfl
+    | ok r => exact resolveOfCert_withTable cfg p t0 rest (m.insert f r)
+
+private theorem csimpTargetsOk_withTable (p : Src.Program) (t0 : Src.Table)
+    (resolve : Src.NatMap Src.Resolve) :
+    ∀ xs : List (Src.CId × Src.Resolve),
+      Src.Table.csimpTargetsOk { p with table := t0 } resolve xs =
+        Src.Table.csimpTargetsOk p resolve xs
+  | [] => rfl
+  | (f, .csimp g us thm) :: rest => by
+    unfold Src.Table.csimpTargetsOk
+    rw [csimpTargetsOk_withTable p t0 resolve rest]
+    rfl
+  | (f, .prim _) :: rest | (f, .word ..) :: rest | (f, .array ..) :: rest
+  | (f, .limb ..) :: rest | (f, .eqn ..) :: rest | (f, .case _) :: rest => by
+    unfold Src.Table.csimpTargetsOk
+    exact csimpTargetsOk_withTable p t0 resolve rest
+
+private theorem recKindOfCert_withTable (p : Src.Program) (t0 : Src.Table) :
+    ∀ (rs : List Src.CId) (m : Src.NatMap Src.RecKind),
+      Src.Table.recKindOfCert { p with table := t0 } rs m = Src.Table.recKindOfCert p rs m
+  | [], _ => rfl
+  | r :: rest, m => by
+    unfold Src.Table.recKindOfCert
+    have hder : Src.Table.deriveRecKind { p with table := t0 } r = Src.Table.deriveRecKind p r := rfl
+    rw [hder]
+    cases Src.Table.deriveRecKind p r with
+    | none => rfl
+    | some k => exact recKindOfCert_withTable p t0 rest (m.insert r k)
+
+private theorem columnOfCert_congr {α β : Type}
+    {chk₁ chk₂ : Src.CId → α → Except String Unit} (hchk : ∀ c x, chk₁ c x = chk₂ c x)
+    (val : α → β) :
+    ∀ (xs : List (Src.CId × α)) (m : Src.NatMap β),
+      Src.Table.columnOfCert chk₁ val xs m = Src.Table.columnOfCert chk₂ val xs m
+  | [], _ => rfl
+  | (c, x) :: rest, m => by
+    unfold Src.Table.columnOfCert
+    rw [hchk c x]
+    cases chk₂ c x with
+    | error _ => rfl
+    | ok _ => exact columnOfCert_congr hchk val rest (m.insert c (val x))
+
+private theorem lazyResolveOk_withTable (p : Src.Program) (t0 : Src.Table)
+    (resolve : Src.NatMap Src.Resolve) :
+    ∀ xs : List (Src.CId × Nat),
+      Src.Table.lazyResolveOk { p with table := t0 } resolve xs =
+        Src.Table.lazyResolveOk p resolve xs
+  | [] => rfl
+  | (f, a) :: rest => by
+    unfold Src.Table.lazyResolveOk
+    rw [lazyResolveOk_withTable p t0 resolve rest]
+    rfl
+
+private theorem pinnedLazyRequiredLoop_withTable (p : Src.Program) (t0 : Src.Table)
+    (lazy : Src.NatMap Nat) :
+    ∀ n : Nat,
+      Src.Table.pinnedLazyRequiredLoop { p with table := t0 } lazy n =
+        Src.Table.pinnedLazyRequiredLoop p lazy n
+  | 0 => rfl
+  | k + 1 => by
+    unfold Src.Table.pinnedLazyRequiredLoop
+    change (match p.decl? k with
+      | some (.defn .defn .safe _ _ _) =>
+        let a := Src.Pinned.addrNat (p.addr k)
+        match Src.Pinned.lazyPins.find? (fun (pair : Nat × Nat) => pair.1 == a) with
+        | some (_, arity) =>
+          if lazy.get? k == some arity then
+            Src.Table.pinnedLazyRequiredLoop { p with table := t0 } lazy k
+          else
+            match Src.Table.checkLazy { p with table := t0 } k arity with
+            | .ok () =>
+              .error s!"table entry of constant {k}: lazy: required pinned lazy row (arity {arity}) is missing"
+            | .error _ =>
+              Src.Table.pinnedLazyRequiredLoop { p with table := t0 } lazy k
+        | none => Src.Table.pinnedLazyRequiredLoop { p with table := t0 } lazy k
+      | _ => Src.Table.pinnedLazyRequiredLoop { p with table := t0 } lazy k) = _
+    have hcl : ∀ arity, Src.Table.checkLazy { p with table := t0 } k arity = Src.Table.checkLazy p k arity :=
+      fun _ => rfl
+    simp only [hcl, pinnedLazyRequiredLoop_withTable p t0 lazy k]
+    rfl
+
+/-- **`Src.Table.ofCert` ignores `P.table`**: rebuilding the unfolding table from a certificate
+depends only on declarations, pins, and `byStatement`, never on any pre-existing `P.table`. -/
+theorem ofCert_withTable (cfg : Src.Table.Config) (P : Src.Program) (t0 : Src.Table)
+    (tc : Src.Table.TableCert) :
+    Src.Table.ofCert cfg { P with table := t0 } tc = Src.Table.ofCert cfg P tc := by
+  unfold Src.Table.ofCert
+  have hkn : Src.Pinned.knownOk { P with table := t0 } = Src.Pinned.knownOk P := rfl
+  have hpin : ∀ lazy, Src.Table.pinnedLazyRequired { P with table := t0 } lazy =
+      Src.Table.pinnedLazyRequired P lazy :=
+    fun lazy => pinnedLazyRequiredLoop_withTable P t0 lazy P.size
+  have hcolLazy : ∀ xs m,
+      Src.Table.columnOfCert (Src.Table.checkLazy { P with table := t0 }) id xs m =
+        Src.Table.columnOfCert (Src.Table.checkLazy P) id xs m :=
+    columnOfCert_congr (fun _ _ => rfl) id
+  have hcolInl : ∀ xs m,
+      Src.Table.columnOfCert (fun f (_ : Unit) => Src.Table.checkInline { P with table := t0 } f cfg.inlineCap) id xs m =
+        Src.Table.columnOfCert (fun f (_ : Unit) => Src.Table.checkInline P f cfg.inlineCap) id xs m :=
+    columnOfCert_congr (fun _ _ => rfl) id
+  have hcolOp : ∀ xs m,
+      Src.Table.columnOfCert (Src.Table.validateOpaque { P with table := t0 }) id xs m =
+        Src.Table.columnOfCert (Src.Table.validateOpaque P) id xs m :=
+    columnOfCert_congr (fun _ _ => rfl) id
+  have hcolGuess : ∀ xs m,
+      Src.Table.columnOfCert (Src.Table.Guess.validateGuess { P with table := t0 }) id xs m =
+        Src.Table.columnOfCert (Src.Table.Guess.validateGuess P) id xs m :=
+    columnOfCert_congr (fun f g => Src.Table.Guess.validateGuess_with_table P t0 f g) id
+  simp only [hkn, resolveOfCert_withTable, csimpTargetsOk_withTable,
+    eqnTargetsAcyclic_withTable, recKindOfCert_withTable, hcolLazy, lazyResolveOk_withTable,
+    hpin, hcolInl, hcolOp, hcolGuess]
+
+/-- `Recheck.front` ignores `P.table`. -/
+theorem front_withTable (cfg : Config) (P : Src.Program) (t0 : Src.Table) (c : Cert) :
+    front cfg { P with table := t0 } c = front cfg P c := by
+  unfold front
+  have hkeys : checkRelevanceKeys { P with table := t0 } c.relevance =
+      checkRelevanceKeys P c.relevance := rfl
+  simp only [ofCert_withTable, hkeys]
+
+/-- `Recheck.runFir` ignores `P.table`. -/
+theorem runFir_withTable (cfg : Config) (P : Src.Program) (t0 : Src.Table) (c : Cert) :
+    runFir cfg { P with table := t0 } c = runFir cfg P c := by
+  unfold runFir
+  rw [front_withTable]
+
+/-- `AllRelTerms` ignores `P.table`. -/
+theorem allRelTerms_withTable {P : Src.Program} (t0 : Src.Table) (hall : AllRelTerms P) :
+    AllRelTerms { P with table := t0 } where
+  types := hall.types
+  defns := hall.defns
+  rules := hall.rules
+
+/-- `InstalledNotStuck` ignores `P.table`. -/
+theorem installedNotStuck_withTable {cfg : Config} {P : Src.Program} {c : Cert}
+    {root : Src.CId} {args : List Src.Value} (t0 : Src.Table)
+    (hns : InstalledNotStuck cfg P c root args) :
+    InstalledNotStuck cfg { P with table := t0 } c root args := by
+  intro table installed hcert hinst
+  rw [ofCert_withTable] at hcert
+  exact hns table installed hcert hinst
+
+/-- **Unconditional discharge of `FrontTableRefines` on the checked front table**:
+whenever `Src.Table.ofCert cfg.table P c.table = .ok table`, equipping `P` with that exact
+checked front table satisfies `FrontTableRefines cfg { P with table } c` via `tableRefines_refl`. -/
+theorem frontTableRefines_of_ofCert {cfg : Config} {P : Src.Program} {c : Cert}
+    {table : Src.Table} (htab : Src.Table.ofCert cfg.table P c.table = .ok table) :
+    FrontTableRefines cfg { P with table } c := by
+  intro table' htab'
+  rw [ofCert_withTable] at htab'
+  rw [htab] at htab'
+  cases htab'
+  exact tableRefines_refl { P with table }
+
+/-- Extract the unique checked front table `table` directly from `Recheck.runFir cfg P c = .ok f`,
+simultaneously discharging `FrontTableRefines cfg { P with table } c` and
+`Recheck.runFir cfg { P with table } c = .ok f`. -/
+theorem runFir_checkedTable {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
+    (hf : runFir cfg P c = .ok f) :
+    ∃ table,
+      Src.Table.ofCert cfg.table P c.table = .ok table ∧
+      FrontTableRefines cfg { P with table } c ∧
+      runFir cfg { P with table } c = .ok f := by
+  obtain ⟨table, _, htab, _, _, _, _⟩ := front_decomp (runFir_spec hf).1
+  exact ⟨table, htab, frontTableRefines_of_ofCert htab, by rw [runFir_withTable]; exact hf⟩
+
+/-- **Table-refinement-free backward soundness to the checked-table source program**:
+eliminates the undischarged `FrontTableRefines` hypothesis by discharging it directly from
+`htab : Src.Table.ofCert cfg.table P c.table = .ok table` via `frontTableRefines_of_ofCert`. -/
+theorem runFir_backward_to_checked_table {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
+    (h : runFir cfg P c = .ok f) (hall : AllRelTerms P)
+    {table : Src.Table} (htab : Src.Table.ofCert cfg.table P c.table = .ok table)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hP : P.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hcov : f.CoveredFO cfg c idx firArgs.length)
+    (hns : InstalledNotStuck cfg P c root srcArgs)
+    {kP : Nat} {vP : Src.Value} (hRunP : Src.run { P with table } kP root srcArgs = .ok vP)
+    {kFir : Nat} {w : Fir.Val} (hFir : Fir.run f.fir kFir g firArgs = .ok w) :
+    ObsPullback (srcInputObs { P with table } f.checked vP) (Fir.obsV w) :=
+  runFir_backward_to_input (by rw [runFir_withTable]; exact h)
+    (allRelTerms_withTable table hall) (frontTableRefines_of_ofCert htab)
+    hP hexp hargs hcov (installedNotStuck_withTable table hns) hRunP hFir
+
+/-- **Table-refinement-free structured forward simulation from the checked-table source program**:
+eliminates the undischarged `FrontTableRefines` hypothesis via `frontTableRefines_of_ofCert`. -/
+theorem runFir_forward_from_checked_table {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
+    (h : runFir cfg P c = .ok f) (hall : AllRelTerms P)
+    {table : Src.Table} (htab : Src.Table.ofCert cfg.table P c.table = .ok table)
+    {idx : Nat} {addr : Ixon.Address} {root : Src.CId} {g : Fir.FunId}
+    (hP : P.roots[idx]? = some (addr, root))
+    (hexp : f.fir.exports[idx]? = some g)
+    {srcArgs : List Src.Value} {firArgs : List Fir.Val}
+    (hargs : StructuredArgs f srcArgs firArgs)
+    (hexact : ExactDeclaredFO f.src idx firArgs.length)
+    (hns : InstalledNotStuck cfg P c root srcArgs)
+    {kP : Nat} {vP : Src.Value} (hRunP : Src.run { P with table } kP root srcArgs = .ok vP) :
+    ∃ kFir vAnf w, Fir.run f.fir kFir g firArgs = .ok w ∧
+      Fir.Proof.VR f.anf vAnf w ∧
+      f.fir.ctors = f.anf.ctors ∧
+      ObsPullback (srcInputObs { P with table } f.checked vP) (Fir.obsV w) :=
+  runFir_forward_from_input (by rw [runFir_withTable]; exact h)
+    (allRelTerms_withTable table hall) (frontTableRefines_of_ofCert htab)
+    hP hexp hargs hexact (installedNotStuck_withTable table hns) hRunP
+
+/-- **Table-refinement-free behaviour refinement from the checked-table source program**:
+eliminates the undischarged `FrontTableRefines` hypothesis via `frontTableRefines_of_ofCert`. -/
+theorem runFir_refines_checked_table {cfg : Config} {P : Src.Program} {c : Cert} {f : FrontFir}
+    (h : runFir cfg P c = .ok f) (hall : AllRelTerms P)
+    {table : Src.Table} (htab : Src.Table.ofCert cfg.table P c.table = .ok table)
+    {idx : Nat} {ns : List Nat} {addr : Ixon.Address} {root : Src.CId}
+    (hcov : f.Covered c (idx, ns))
+    (hP : P.roots[idx]? = some (addr, root))
+    (htos : ((∃ k v, Src.run { P with table } k root (ns.map .lit) = .ok v) ∧
+              InstalledNotStuck cfg P c root (ns.map .lit)) ∨
+            (∃ k, Src.run { P with table } k root (ns.map .lit) = .stuck)) :
+    Behaviour.Refines ObsPullback
+      (behaviour fun k => (Src.run { P with table } k root (ns.map .lit)).map (srcInputObs { P with table } f.checked))
+      (behaviour fun k => (Sem.Lang.run f.fir (idx, ns) k).map Fir.obsV) :=
+  runFir_refines_input (by rw [runFir_withTable]; exact h)
+    (allRelTerms_withTable table hall) (frontTableRefines_of_ofCert htab) hcov hP
+    (htos.imp (fun ⟨h1, h2⟩ => ⟨h1, installedNotStuck_withTable table h2⟩) id)
+
 /-! ## Section 6: Axiom Footprint Pins -/
 
 /--
@@ -1641,5 +2170,35 @@ info: 'IxCC.Recheck.runFir_refines_input' depends on axioms: [propext, Classical
 -/
 #guard_msgs (whitespace := lax) in
 #print axioms runFir_refines_input
+
+/--
+info: 'IxCC.Recheck.allRelTerms_of_check' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms allRelTerms_of_check
+
+/--
+info: 'IxCC.Recheck.frontTableRefines_of_ofCert' depends on axioms: [propext, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms frontTableRefines_of_ofCert
+
+/--
+info: 'IxCC.Recheck.runFir_checkedTable' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms runFir_checkedTable
+
+/--
+info: 'IxCC.Recheck.runFir_backward_to_checked_table' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms runFir_backward_to_checked_table
+
+/--
+info: 'IxCC.Recheck.runFir_refines_checked_table' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms runFir_refines_checked_table
 
 end IxCC.Recheck
