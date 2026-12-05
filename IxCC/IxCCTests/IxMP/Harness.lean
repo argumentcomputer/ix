@@ -400,6 +400,12 @@ def ixmpFixtures : List FixtureSpec :=
   [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs, ixmpNdivmod,
     ixmpNsmall, ixmpInt]
 
+/-- The R11 probe that stops (lane S, 2026-12-05): `ixmp-int`'s program and operations with one definition,
+`bdiv`, in lane A's generic form `bdivWith Natural.div Natural.mod` (not inlined, so its function values become
+closures and a dispatcher), against `ixmp-int`'s twin (copied). -/
+def ruleProbeClosureInt : FixtureSpec :=
+  { ixmpInt with name := "ixmp-rule-closure-int", subject := "RuleClosureInt", gmpTwin := none }
+
 /-- Probes for rule R11 (lane S; lane A's finding: a function value that takes or returns a limb array):
 `ixmp-rule-closure-arr`, `ixmp-add`'s program plus a function value over limb arrays on an array that never
 meets `add`'s and `sub`'s; `ixmp-rule-closure-nat`, `ixmp-nat`'s program plus function values over `Nat`,
@@ -407,7 +413,8 @@ meets `add`'s and `sub`'s; `ixmp-rule-closure-nat`, `ixmp-nat`'s program plus fu
 they are run apart from `ruleProbes`, whose every probe must pass. -/
 def ruleProbesOpen : List FixtureSpec := [
   ruleProbe "ixmp-rule-closure-arr" "RuleClosureArr",
-  ruleProbeNat "ixmp-rule-closure-nat" "RuleClosureNat"]
+  ruleProbeNat "ixmp-rule-closure-nat" "RuleClosureNat",
+  ruleProbeClosureInt]
 
 def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes ++ ruleProbesOpen
 

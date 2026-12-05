@@ -27,7 +27,10 @@ with `NatDivModOk`, fenced in `IxMPInt`); the concrete first-order `IxMP.Integer
 `IxMP/Int/Div.lean`) verbatim, under this namespace: each division is the generic form applied to lane M's
 `Natural.div`, `Natural.mod`, covered by `toInt_…With` and `Natural.div_mod_ok`. That form is also the shape of
 lane A's closure finding (rule R11 in `notes/slice.md`): at `5a31d9ff9d` it stopped with `natOverflow` on about
-91% of the cases of every op. When `a38ab02430` lands, ops 19–26 call `IxMP.Integer.ediv`, … again. -/
+91% of the cases of every op. One of the eight causes that: `bdiv`, whose generic form is not inlined and so
+reaches the compiled program as closures (the probe `ixmp-rule-closure-int` is this program with `bdiv` in that
+form). Here `bdiv` is written first-order, as lane A's `a38ab02430` does, and `bdiv_eq` checks that it is the
+generic form applied, by `rfl`. When `a38ab02430` lands, ops 19–26 call `IxMP.Integer.ediv`, … again. -/
 namespace IxmpIntDiv
 
 /-- **Euclidean division** `x / y` (Lean's `Int.ediv`). -/
@@ -50,9 +53,18 @@ def fdiv (x y : IxMP.Integer) : IxMP.Integer :=
 /-- **Floor remainder** (Lean's `Int.fmod`). -/
 def fmod (x y : IxMP.Integer) : IxMP.Integer := IxMP.Integer.fmodWith IxMP.Natural.mod x y
 
-/-- **Balanced division** (Lean's `Int.bdiv`, the modulus a natural). -/
+/-- **Balanced division** (Lean's `Int.bdiv`, the modulus a natural), first-order (rule R11): the body of
+`bdivWith` with `ediv`, `emod` above written in. -/
 def bdiv (x : IxMP.Integer) (m : IxMP.Natural) : IxMP.Integer :=
-  IxMP.Integer.bdivWith IxMP.Natural.div IxMP.Natural.mod x m
+  if m.limbs.size = 0 then IxMP.Integer.ofNatural m
+  else
+    let q := ediv x (IxMP.Integer.ofNatural m)
+    let r := emod x (IxMP.Integer.ofNatural m)
+    if IxMP.Natural.blt (IxMP.Natural.add r.mag r.mag) m then q
+    else IxMP.Integer.add q (IxMP.Integer.ofNat 1)
+
+theorem bdiv_eq (x : IxMP.Integer) (m : IxMP.Natural) :
+    bdiv x m = IxMP.Integer.bdivWith IxMP.Natural.div IxMP.Natural.mod x m := rfl
 
 /-- **Balanced remainder** (Lean's `Int.bmod`). -/
 def bmod (x : IxMP.Integer) (m : IxMP.Natural) : IxMP.Integer :=
