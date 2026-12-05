@@ -118,15 +118,18 @@ def combineDefAssertsEntries (actual : Lean.ConstantInfo) (entries : Array DefAs
 /-- Register a checked `DefAsserts` attribute entry (`@[no_rc]`, `@[no_alloc]`,
 `@[bounded_stack]`). Independent allocation and stack assertions combine;
 duplicate or conflicting assertions and invalid targets (`theorem`, `partial`,
-`unsafe`, non-definitions) fail immediately. -/
+`unsafe`, non-definitions) fail immediately.
+
+The target is judged by its own declaration only (`checkDefAssertsTarget`): a `partial def` is an
+opaque constant and an `unsafe def` has safety `unsafe`, both refused there. A companion
+`<name>._unsafe_rec` is not a reason to refuse: Lean's compiler adds one for every recursive
+definition (structural or by well-founded recursion), which is safe; refusing on it refused every
+recursive definition whose assertion is attached after the definition (`attribute [no_alloc] f`). -/
 def addDefAssertsEntry (env : Lean.Environment) (entry : DefAssertsEntry) :
     Except DefAssertsRefusal Lean.Environment := do
   let name := entry.source.name
   let lookupEnv := env.setExporting false
   let some actual := lookupEnv.find? name | throw (.missing name)
-  if (lookupEnv.find? (name ++ `_unsafe_rec)).isSome then
-    throw (.invalid name
-      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial or unsafe definitions")
   checkDefAssertsTarget actual entry.asserts
   let previous := (sourceDefAssertsExtension.getState env)[name]?.getD #[]
   let _ ← combineDefAssertsEntries actual (previous.push entry)

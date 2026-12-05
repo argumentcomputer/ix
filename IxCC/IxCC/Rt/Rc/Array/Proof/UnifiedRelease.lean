@@ -1151,6 +1151,132 @@ private theorem unified_step_packed_leaf {P : Program} {fn : FunId} (hfn : P.fun
     context_before := h.context_before
   }
 
+/-- **One free-list push releases a unique leaf** (lane D, the static drop `Gen.freeLeaf`): the
+release of the only reference to a live cell whose fields hold no reference, of any layout, leaves
+the invariant with the cell dead and its slot on its class's free list, in the memory of exactly two
+writes: the old head into the cell's first word, the cell into the head. The same reconstruction as
+`unified_step_packed_leaf`, with the memory stated and no step of `decArr`. -/
+theorem recycle_unique_leaf
+    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {l : Nat} {body : Body} {frames : List UnifiedCursorFrame}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedReleaseInvariant heap addresses mem external (some (.loc l)) frames
+      context base bump limit slots lists)
+    (hc : heap.cell? l = some (.live 1 .dyn body))
+    {slot : Slot} {idx : Nat} (hidx : slots[idx]? = some slot) (hsk : slot.kind = .live l)
+    (ha : addresses l = some slot.address)
+    (hacc : ∀ j < 8, mem.readable (slot.address + UInt64.ofNat j) = true ∧
+      mem.writable (slot.address + UInt64.ofNat j) = true)
+    (hsc : ∀ k, refsIn k body.fields = 0) :
+    ∃ slots' lists',
+      UnifiedReleaseInvariant (setCell heap l .dead) addresses
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0))
+        external none frames context base bump limit slots' lists' ∧
+      ProtectedFrame mem
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0))
+        context base bump ∧
+      LiveTagPreserved (setCell heap l .dead) addresses mem
+        (recycleParent mem context (UInt64.ofNat slot.cls) slot.address ((lists slot.cls).headD 0)) ∧
+      loadWord mem .w64 .zero (freeHeadAddress context (UInt64.ofNat slot.cls)) =
+        some ((lists slot.cls).headD 0) ∧
+      mem.write? .w64 slot.address ((lists slot.cls).headD 0) =
+        .ok (mem.write .w64 slot.address ((lists slot.cls).headD 0)) ∧
+      (mem.write .w64 slot.address ((lists slot.cls).headD 0)).write? .w64
+        (freeHeadAddress context (UInt64.ofNat slot.cls)) slot.address =
+        .ok (recycleParent mem context (UInt64.ofNat slot.cls) slot.address
+          ((lists slot.cls).headD 0)) := by
+  have hsm : slot ∈ slots := List.mem_of_getElem? hidx
+  obtain ⟨hhead, hw1, hw2, hprot, hfr, hfex, hfdis, hfpl, hfch, hfhd, hfwr⟩ :=
+    recycle_slot_frame h hidx (by rw [hsk]; intro h'; cases h') hacc
+  have hl : l < heap.size := (Array.getElem?_eq_some_iff.mp hc).1
+  have hcb := h.context_before
+  have hcf := h.context_fit
+  have hv := h.slot_valid slot hsm
+  have hhn := Gen.freeHead_toNat hcf hv.2.1
+  have hdisj_other : ∀ s ∈ slots, s.address ≠ slot.address →
+      ∀ k, s.address.toNat ≤ k → k < s.address.toNat + classBytes s.cls →
+        ¬ ((slot.address.toNat ≤ k ∧ k < slot.address.toNat + 8) ∨
+           ((freeHeadAddress context (UInt64.ofNat slot.cls)).toNat ≤ k ∧
+            k < (freeHeadAddress context (UInt64.ofNat slot.cls)).toNat + 8)) := by
+    intro s hs hne' k hk1 hk2 hsp
+    have hvs := h.slot_valid s hs
+    have h8 := h.slot_bytes_pos hsm
+    rcases hsp with hsp | hsp
+    · rcases h.slot_disjoint_of_ne hs hsm hne' with hd | hd <;> omega
+    · omega
+  have htagP : LiveTagPreserved (setCell heap l .dead) addresses mem _ :=
+    LiveTagPreserved.of_setCell_dead h hl hfr (fun s hs loc hsk' hne x hx1 hx2 => by
+      have hneA : s.address ≠ slot.address := fun e => by
+        have := h.slot_unique_by_address hs hsm e; subst this; rw [hsk'] at hsk; cases hsk; exact hne rfl
+      have h8 := h.slot_bytes_pos hs
+      exact hdisj_other s hs hneA x (by omega) (by omega))
+  refine ⟨setSlotKind slots idx slot .free, pushFree lists slot.cls slot.address,
+    ?_, hprot, htagP, hhead, hw1, hw2⟩
+  exact {
+    balance := fun k => by
+      have hb' := balance_free hc h.balance k
+      simp only [refsIn_append, hsc k, Nat.zero_add, Option.toList_none, List.nil_append] at hb' ⊢
+      exact hb'
+    fields_live := fields_live_of_free hc h.balance h.fields_live
+    bounds := h.bounds
+    slot_valid := setSlotKind_valid hidx h.slot_valid (h.slot_valid slot hsm)
+    slot_disjoint := setSlotKind_disjoint hidx h.slot_disjoint
+    slot_accounted := setSlotKind_accounted hidx h.slot_accounted
+    slot_live := fun s hs loc hlk => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
+      · simp at hlk
+      · obtain ⟨r, b, hcl, hal, hlc⟩ := h.slot_live s hso loc hlk
+        have hlocne : l ≠ loc := fun e => by
+          subst e
+          have : s.address = slot.address := Option.some.inj (hal.symm.trans ha)
+          exact hne this
+        exact ⟨r, b, by rw [setCell_cell heap l .dead hl loc, if_neg hlocne]; exact hcl,
+          hal, hlc.frame hfr (hdisj_other s hso hne)⟩
+    placed := fun loc r m b hcl => by
+      rw [setCell_cell heap l .dead hl loc] at hcl
+      by_cases hloc : l = loc
+      · subst hloc; simp at hcl
+      · rw [if_neg hloc] at hcl
+        obtain ⟨rfl, s, hso, hlk⟩ := h.placed loc r m b hcl
+        have hne : s ≠ slot := fun e => by subst e; rw [hsk] at hlk; cases hlk; exact hloc rfl
+        exact ⟨rfl, s, setSlotKind_mem_other hidx hso hne, hlk⟩
+    slot_pending := fun s hs loc suf pred hpk => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, _⟩
+      · simp at hpk
+      · have hd := h.slot_pending s hso loc suf pred hpk
+        have hne : l ≠ loc := fun e => by subst e; rw [hc] at hd; cases hd
+        rw [setCell_cell heap l .dead hl loc, if_neg hne]; exact hd
+    cursors := (cursorChain_free_other hc h.cursors).frame hfr (fun f hf => by
+      obtain ⟨earlier, tail, heq⟩ := List.append_of_mem hf
+      obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
+      have hne : sf.address ≠ slot.address := fun e => by
+        have := h.slot_unique_by_address hsf hsm e; subst this; rw [hpk] at hsk; cases hsk
+      rw [← ha', ← hc']; exact hdisj_other sf hsf hne)
+    cursor_distinct := h.cursor_distinct
+    cursors_placed := fun earlier f tail heq => by
+      obtain ⟨sf, hsf, ha', hc', hpk⟩ := h.cursors_placed earlier f tail heq
+      have hne : sf ≠ slot := fun e => by subst e; rw [hpk] at hsk; cases hsk
+      exact ⟨sf, setSlotKind_mem_other hidx hsf hne, ha', hc', hpk⟩
+    pending_exact := fun s hs loc suf pred => by
+      rcases setSlotKind_mem_cases h hidx hs with rfl | ⟨hso, hne⟩
+      · constructor
+        · intro hk; cases hk
+        · rintro ⟨earlier, f, tail, heq, _, ha', _, _, _⟩
+          obtain ⟨sf, hsf, ha'', _, hpk⟩ := h.cursors_placed earlier f tail heq
+          have := h.slot_unique_by_address hsf hsm (ha''.trans ha')
+          subst this; rw [hpk] at hsk; cases hsk
+      · exact h.pending_exact s hso loc suf pred
+    free_exact := hfex
+    free_distinct := hfdis
+    free_placed := hfpl
+    free_chains := hfch
+    free_heads := hfhd
+    head_writable := hfwr
+    context_lower := h.context_lower
+    context_fit := h.context_fit
+    context_before := h.context_before
+  }
+
 /-- Helper: build the invariant after detaching a unique cell `l` at slot `idx` into
 a new pending cursor frame `newFrame` with dispatched child `child` and two writes
 `w1` at `addr + 8` and `w2` at `addr + 4`. -/

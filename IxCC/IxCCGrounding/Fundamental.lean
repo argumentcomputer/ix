@@ -1,5 +1,6 @@
 import IxCCGrounding.Hyps
 import IxCCGrounding.Heads
+import IxCCGrounding.ProjGuard
 import IxCCGrounding.EqRec
 import IxCCGrounding.RecFlat
 import IxCCGrounding.RecRun
@@ -1462,11 +1463,11 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
                 exact this
               obtain ⟨entry, hent, hctor⟩ :=
                 H.faith.proj s hSs sf lvls np ni ty c hds cvC np' nf hfc i hi
-              obtain ⟨hnpS, hssS⟩ :=
+              obtain ⟨⟨cvT, capsT, hT⟩, hssS⟩ :=
                 H.faith.projSort s hSs sf lvls np ni ty c hds hSc cvC np' nf hfc (by omega)
               refine ⟨Y, ?_, hrelY⟩
-              exact proj_con M H.laws hent (by rw [hctor]; exact hfc)
-                hnpS (hssS i hi entry hent)
+              exact proj_conG M hent (by rw [hctor]; exact hfc) hT
+                (hssS i hi entry hent)
                 hPl hFl hfit hY
                 (by rw [hctor]; exact hP)
           · exact absurd hpf (by simp)

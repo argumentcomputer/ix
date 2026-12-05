@@ -1,5 +1,4 @@
 import IxMP.Word
-import IxCK.Source.AssertsAttr
 
 /-!
 # Subtraction kernels (`IxMP.Mpn.Sub`)
@@ -18,8 +17,6 @@ Code shape as in `IxMP.Mpn.Add`; the borrows are `IxMP.Word.subBorrowLo/Out` (pi
 
 set_option autoImplicit false
 
-open scoped Ix.Modes
-
 namespace IxMP.Mpn
 
 /-- The borrow out of `x - y - c` for `c ∈ {0, 1}`: two unsigned compares, the compare form of the
@@ -28,7 +25,6 @@ loops before W-b (`IxMP.Mpn.subBorrowOut_eq`). -/
   (if x < y then 1 else 0) + (if x - y < c then 1 else 0)
 
 /-- The loop of `subN` from limb `i`, with borrow `c` (0 or 1). -/
-@[no_alloc, bounded_stack]
 def subNLoop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : Array UInt64)
     (bOff n : Nat) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (hb : bOff + n ≤ b.size)
     (i : Nat) (c : UInt64) : Array UInt64 :=
@@ -51,7 +47,6 @@ def subN (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : 
 
 /-- Borrow propagation in place: subtract 1 from the window `dst[dOff + i, m)`, stopping at the first
 limb that does not wrap. -/
-@[no_alloc, bounded_stack]
 def decLoop (dst : Array UInt64) (dOff m : Nat) (hd : dOff + m ≤ dst.size) (i : Nat) :
     Array UInt64 :=
   if hi : i < m then
@@ -65,7 +60,6 @@ termination_by m - i
 
 /-- The loop of `subNIn` from limb `i < n`, with borrow `c` (0 or 1); from limb `n` on, the borrow is
 propagated by `decLoop`. -/
-@[no_alloc, bounded_stack]
 def subNInLoop (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bOff n m : Nat)
     (hnm : n ≤ m) (hd : dOff + m ≤ dst.size) (hb : bOff + n ≤ b.size) (i : Nat) (c : UInt64) :
     Array UInt64 :=

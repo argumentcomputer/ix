@@ -79,3 +79,23 @@ run_cmd do
   unless contract.modeAt ⟨.type, []⟩ == .erased &&
       contract.modeAt ⟨.type, [.binderBody, .binderBody]⟩ == .once do
     throwError "disjoint patches did not preserve both contracts"
+
+/-! An assertion attached after the import to an imported recursive definition (it has a compiler
+companion `_unsafe_rec`) is accepted and exported. -/
+
+open scoped Ix.Modes in
+attribute [no_alloc, bounded_stack] Tests.Ix.SourceContract.Imported.importedRecursive
+
+run_cmd do
+  let n := ``Tests.Ix.SourceContract.Imported.importedRecursive
+  unless ((← getEnv).setExporting false).contains (n ++ `_unsafe_rec) do
+    throwError "importedRecursive: expected a compiler companion `_unsafe_rec`"
+  let source ← getConstInfo n
+  let .ok input := compileInputFromEnv (← getEnv) [(n, source)]
+    | throwError "importedRecursive: export failed"
+  let .ok resolved := input.resolve
+    | throwError "importedRecursive: resolution failed"
+  let some contract := resolved.contracts.find? (·.source.name == n)
+    | throwError "importedRecursive: the attached assertion was not registered"
+  unless contract.defAsserts == { alloc := .noAlloc, boundedStack := true } do
+    throwError "importedRecursive: expected asserts, got {repr contract.defAsserts}"

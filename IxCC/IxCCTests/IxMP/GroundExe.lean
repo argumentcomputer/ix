@@ -177,7 +177,7 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
   let κFn := keyFnOfMap κ
   let tab := IxCC.Grounding.KTab.of r.kenv
   let env' := IxCC.Grounding.selEnv src r.kenv κFn Sl
-  let badProj := Sl.filter fun c => !IxCC.Grounding.projB src env' κFn Sl c
+  let badProj := Sl.filter fun c => !IxCC.Grounding.projGB src env' κFn Sl c
   let names := (Src.AutoHints.extractNamedMap env).toOption.getD {}
   let route := if viaA then "array (certOkT, NeverStuck; groundPredA)"
     else if accepted then "existing (certOk, NeverWrong; groundOkB)" else "none"
@@ -194,7 +194,9 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
     s!"checkTrailer {trailer}; array route: certOkT {shapeT}, groundShapePredA {predA}; \
       existing route: certOk {shape}, groundShapePred {pred}; budget {budgetBK src tab κFn Sl}",
     s!"route: {route}"] ++
-    (badProj.take 8).map fun c => s!"ground: proj refuses {IxCCTests.IxMP.Ground.nameOf names src c}"
+    (badProj.take 8).map fun c =>
+      let via := (IxCCTests.IxMP.Ground.projReachers src Sl c).map (IxCCTests.IxMP.Ground.nameOf names src)
+      s!"ground: proj refuses {IxCCTests.IxMP.Ground.nameOf names src c} (constructor reached from {via})"
   -- the negative controls
   let tampered := match tamperCert cert with
     | some c' =>

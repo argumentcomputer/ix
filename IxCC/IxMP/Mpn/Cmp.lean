@@ -1,5 +1,3 @@
-import IxCK.Source.AssertsAttr
-
 /-!
 # Comparison kernel (`IxMP.Mpn.Cmp`)
 
@@ -12,12 +10,9 @@ Code shape as in `IxMP.Mpn.Add` (proof-indexed loads, unsigned compares on the l
 
 set_option autoImplicit false
 
-open scoped Ix.Modes
-
 namespace IxMP.Mpn
 
 /-- Compare limbs `k - 1` down to `0` of the windows `a[aOff, n)` and `b[bOff, n)`. -/
-@[no_alloc, bounded_stack]
 def cmpNLoop (a : Array UInt64) (aOff : Nat) (b : Array UInt64) (bOff n : Nat)
     (ha : aOff + n ≤ a.size) (hb : bOff + n ≤ b.size) : (k : Nat) → k ≤ n → Ordering
   | 0, _ => .eq
