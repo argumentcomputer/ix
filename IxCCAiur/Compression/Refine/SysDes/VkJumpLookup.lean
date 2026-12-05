@@ -67,9 +67,9 @@ theorem lookup_jumps : ∀ (rounds : Nat) {xs : List Nat} {d : Nat} {p r : Sourc
       ⟨_, _, _, small, raw, _⟩ | ⟨_, _, _, large, _, raw, _⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, nonzero, _⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, nonzero, _⟩
-    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (by decide) small
+    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (canon_of_lt32 (by decide)) small
       exact terminal hd hxs raw
-    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (by decide) large
+    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (canon_of_lt32 (by decide)) large
       exact terminal hd hxs raw
     · exact (nonzero (by simp [natV])).elim
     · exact (nonzero (by simp [natV])).elim
@@ -82,10 +82,10 @@ theorem lookup_jumps : ∀ (rounds : Nat) {xs : List Nat} {d : Nat} {p r : Sourc
       ⟨_, _, _, small, raw, _⟩ | ⟨_, _, _, _, zero, _⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, large, _, add, power, low, sub, rec, _⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, large, _, add, power, high, drop, subD, subK, rec, _⟩
-    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (by decide) small
+    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (canon_of_lt32 (by decide)) small
       exact terminal hd hxs raw
     · exact absurd zero (SysDes.natV_succ_ne_zero hkField)
-    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (by decide) large
+    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (canon_of_lt32 (by decide)) large
       obtain rfl := SysDes.natV_add (a := k + 1) (b := 3) (by simpa [natV] using add)
       obtain ⟨rfl, out⟩ := StarkVerifier.pow2_refines_b _ hlog power
       rw [StarkVerifier.pow2NatExact_eq] at out
@@ -93,7 +93,7 @@ theorem lookup_jumps : ∀ (rounds : Nat) {xs : List Nat} {d : Nat} {p r : Sourc
       obtain ⟨rfl, _⟩ := compareNat hd hstep low
       obtain rfl := SysDes.natV_sub_one sub
       exact ih (by omega) hd hxs rec
-    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (by decide) large
+    · obtain ⟨rfl, _⟩ := compareNat hd (b := 16) (canon_of_lt32 (by decide)) large
       obtain rfl := SysDes.natV_add (a := k + 1) (b := 3) (by simpa [natV] using add)
       obtain ⟨rfl, out⟩ := StarkVerifier.pow2_refines_b _ hlog power
       rw [StarkVerifier.pow2NatExact_eq] at out
@@ -101,11 +101,11 @@ theorem lookup_jumps : ∀ (rounds : Nat) {xs : List Nat} {d : Nat} {p r : Sourc
       obtain ⟨rfl, eq⟩ := compareNat hd hstep high
       have fits : 2 ^ (k + 1 + 3) ≤ d := by
         by_contra! lt
-        simpa [lt] using eq
+        simp [lt] at eq
       obtain ⟨rfl, _, suffix⟩ := drop_power _ hlog hxs drop
       obtain rfl := subNat fits subD
       obtain rfl := SysDes.natV_sub_one subK
-      have hrem : Canon (d - 2 ^ (k + 1 + 3)) := by unfold Canon at hd ⊢; omega
+      have hrem : Canon (d - 2 ^ (k + 1 + 3)) := lt_of_le_of_lt (Nat.sub_le _ _) hd
       obtain ⟨rfl, hb, val⟩ := ih (by omega) hrem suffix rec
       exact ⟨rfl, throughDrop fits hb val⟩
 
