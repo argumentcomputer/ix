@@ -1,4 +1,5 @@
 import IxMP.Word
+import IxCK.Source.AssertsAttr
 
 /-!
 # Addition kernels (`IxMP.Mpn.Add`)
@@ -24,6 +25,8 @@ helper inside a loop returns one value. The kernels use Lean's own `UInt64` oper
 
 set_option autoImplicit false
 
+open scoped Ix.Modes
+
 namespace IxMP.Mpn
 
 /-- The carry out of `x + y + c` for `c ∈ {0, 1}`: two unsigned compares. The compare form of the
@@ -35,6 +38,7 @@ call of this helper, the backend materialized one compare as a `Bool` and branch
   (if x + y < x then 1 else 0) + (if x + y + c < x + y then 1 else 0)
 
 /-- The loop of `addN` from limb `i`, with carry `c` (0 or 1). -/
+@[no_alloc, bounded_stack]
 def addNLoop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : Array UInt64)
     (bOff n : Nat) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (hb : bOff + n ≤ b.size)
     (i : Nat) (c : UInt64) : Array UInt64 :=
@@ -57,6 +61,7 @@ def addN (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff : Nat) (b : 
 
 /-- Carry propagation in place: add 1 to the window `dst[dOff + i, m)`, stopping at the first limb
 that does not wrap. -/
+@[no_alloc, bounded_stack]
 def incLoop (dst : Array UInt64) (dOff m : Nat) (hd : dOff + m ≤ dst.size) (i : Nat) :
     Array UInt64 :=
   if hi : i < m then
@@ -70,6 +75,7 @@ termination_by m - i
 
 /-- The loop of `addNIn` from limb `i < n`, with carry `c` (0 or 1); from limb `n` on, the carry is
 propagated by `incLoop`. -/
+@[no_alloc, bounded_stack]
 def addNInLoop (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bOff n m : Nat)
     (hnm : n ≤ m) (hd : dOff + m ≤ dst.size) (hb : bOff + n ≤ b.size) (i : Nat) (c : UInt64) :
     Array UInt64 :=
