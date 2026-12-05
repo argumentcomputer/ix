@@ -153,6 +153,25 @@ def otherPrimitives : Lean.NameSet :=
   [`String.ofByteArray, `String.toByteArray, `String.utf8ByteSize, `String.getUTF8Byte,
    `String.push, `String.append].foldl (·.insert ·) {}
 
+/-- Byte-array boundaries used by the original exporter for programs that reach arrays only
+through the compiler's panic formatter. -/
+private def byteArrayBoundaries : Lean.NameSet :=
+  [`ByteArray.emptyWithCapacity, `ByteArray.empty, `ByteArray.size, `ByteArray.get,
+   `ByteArray.set, `ByteArray.push, `ByteArray.extract, `ByteArray.copySlice, `ByteArray.uget,
+   `ByteArray.uset, `ByteArray.get!, `ByteArray.set!].foldl (·.insert ·) {}
+
+private inductive WalkMode where
+  | deferFormatters
+  | includeFormatters
+  | originalBoundaries
+  deriving BEq
+
+private structure WalkState where
+  seen : Lean.NameSet := {}
+  found : Lean.NameSet := {}
+  deferred : List Lean.Name := []
+  deriving Inhabited
+
 /-- The constants of a term outside its binders' types: not in a binder's type (of a `λ` or a
 `let`), and not in a `∀` at all (a type in value position). A type never runs. -/
 partial def runConsts (e : Lean.Expr) (acc : Array Lean.Name := #[]) : Array Lean.Name :=
@@ -175,25 +194,42 @@ such a constant (`_auto_1`, whose value builds the syntax with `Array.push`), an
 a range carries one (`Std.Legacy.Range.forIn'.loop`), as a type argument; that syntax is data for
 the elaborator, never run by the program. An operation reached only through a proof, a type or a
 tactic's syntax adds none (a program that does run `Syntax` gets no array equation from it, so its
-arrays stay theorem-free pins, which a grounding refuses: fail-closed). -/
+arrays stay theorem-free pins, which a grounding refuses: fail-closed).
+
+Defer the calls from the two position-reporting panic wrappers to their formatters. A direct call
+to either formatter is an ordinary dependency. If an ordinary path reaches an array, resume the
+deferred paths for its closure as well. If only formatting leads to arrays, reproduce the previous
+byte-array boundaries to avoid adding the list-helper closure solely to format a panic. -/
 partial def reachedOutsideTheorems (env : Lean.Environment) (roots : List Lean.Name) :
     Lean.NameSet :=
-  go roots {} {}
+  let ordinary := go .deferFormatters roots {}
+  if ordinary.deferred.isEmpty then ordinary.found
+  else if ordinary.found.isEmpty then (go .originalBoundaries roots {}).found
+  else (go .includeFormatters ordinary.deferred ordinary).found
 where
-  go : List Lean.Name → Lean.NameSet → Lean.NameSet → Lean.NameSet
-    | [], _, found => found
-    | n :: rest, seen, found =>
-      if seen.contains n then go rest seen found
-      else if operations.contains n then go rest (seen.insert n) (found.insert n)
-      else if otherPrimitives.contains n then go rest (seen.insert n) found
-      else
-        let refs : Array Lean.Name := match env.find? n with
-          | some (.defnInfo v) =>
-            if v.type.isConstOf ``Lean.Syntax then #[] else runConsts v.value
-          | some (.opaqueInfo v) => runConsts v.value
-          | some (.recInfo v) => v.rules.foldl (fun acc r => runConsts r.rhs acc) #[]
-          | _ => #[]
-        go (refs.toList ++ rest) (seen.insert n) found
+  go (mode : WalkMode) (todo : List Lean.Name) (state : WalkState) : WalkState :=
+    match todo with
+    | [] => state
+    | n :: rest => Id.run do
+      if state.seen.contains n then return go mode rest state
+      let state := { state with seen := state.seen.insert n }
+      if operations.contains n then return go mode rest { state with found := state.found.insert n }
+      if otherPrimitives.contains n || (mode == .originalBoundaries && byteArrayBoundaries.contains n) then
+        return go mode rest state
+      let refs : Array Lean.Name := match env.find? n with
+        | some (.defnInfo v) =>
+          if v.type.isConstOf ``Lean.Syntax then #[] else runConsts v.value
+        | some (.opaqueInfo v) => runConsts v.value
+        | some (.recInfo v) => v.rules.foldl (fun acc r => runConsts r.rhs acc) #[]
+        | _ => #[]
+      let formatter? := match mode, n with
+        | .deferFormatters, `panicWithPosWithDecl => some `mkPanicMessageWithDecl
+        | .deferFormatters, `panicWithPos => some `mkPanicMessage
+        | _, _ => none
+      if let some formatter := formatter? then
+        let (later, next) := refs.toList.partition (· == formatter)
+        return go mode (next ++ rest) { state with deferred := later ++ state.deferred }
+      return go mode (refs.toList ++ rest) state
 
 /-- The equations to add for the `Array` operations `ops` (`reachedOutsideTheorems`): each
 operation's, and, when there is any, the `List` helpers; those not already in the environment,
