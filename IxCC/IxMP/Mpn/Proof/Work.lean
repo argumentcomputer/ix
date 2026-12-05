@@ -705,9 +705,8 @@ theorem isZeroW_iff : ∀ (n : Nat) (w : Array UInt64) (a e : Nat), e = a + n �
 theorem ltUnW_iff (w : Array UInt64) (a na b nb : Nat) (hle : nb ≤ na) (ha : a + na ≤ w.size)
     (hb : b + nb ≤ w.size) :
     (ltUnW w a na b nb = true ↔ natOfWindow w a na < natOfWindow w b nb) := by
-  have h : a + nb ≤ w.size ∧ b + nb ≤ w.size := ⟨by omega, hb⟩
   unfold ltUnW
-  rw [dite_eq_left h, cmpN_eq]
+  rw [dite_eq_left (show a + nb ≤ w.size by omega), dite_eq_left hb, cmpN_eq]
   have hz := isZeroW_iff (na - nb) w (a + nb) (a + na) (by omega) ha
   have hsplit := natOfWindow_add w a nb (na - nb)
   have e1 : nb + (na - nb) = na := by omega

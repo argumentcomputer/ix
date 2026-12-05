@@ -453,9 +453,9 @@ theorem mulKW_post (thr : Nat) : ∀ (K : Nat) (w : Array UInt64) (d a b n m s :
     obtain ⟨hm0, hd, ha, hb, hs, hda, hdb⟩ := hp0
     rw [mulKW]
     by_cases c1 : n < m ∨ m < 2 ∨ m < thr
-    · rw [ite_eq_left c1]
+    · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
       exact mulBaseW_post w d a b n m s hp
-    rw [ite_eq_right c1]
+    rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     have hnm : m ≤ n := by omega
     have hm2 : 2 ≤ m := by omega
     by_cases c2 : (n + 1) / 2 < m

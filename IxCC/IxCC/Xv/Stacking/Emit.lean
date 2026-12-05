@@ -206,6 +206,40 @@ def move (c : FnCtx) (dst src : Loc) : Except String (List X86.Instr) :=
     | d, .reg s => do pure [X86.Instr.store .w64 (← c.cell d) (← gpr (.reg s))]
     | _, _ => throw "a move between stack cells"
 
+/-- A chain row in its stacked form: operands of its slot kinds, a stack-free
+shape (a narrow destination only if `last`), no memory operand and no stack
+cell among its uses and definitions (a chain's operands are registers). -/
+def chainRowFits (o : X86.Op) (bs : List (Bound Loc)) (xs : List X86.Arg) (last : Bool) : Bool :=
+  o.argsOk xs && rowShape o bs xs last && !xs.any X86.Arg.isMem &&
+    bs.all (fun b => (b.uses ++ b.defs).all fun l => !l.isCell)
+
+/-- The typed rows of a chain; only the last may have a narrow destination
+(zeroed before the chain). -/
+def chainRows (c : FnCtx) : List (X86.Op × List (Bound Loc)) → Except String (List (X86.Op × List X86.Arg))
+  | [] => pure []
+  | (o, bs) :: rest => do
+      let xs ← c.rowArgs bs
+      unless chainRowFits o bs xs rest.isEmpty do throw "chain operands do not fit their rows"
+      pure ((o, xs) :: (← c.chainRows rest))
+
+/-- The zeroing of a chain's narrow destinations `L`, none of them a use. -/
+def chainZeroes (uses L : List Loc) : Except String (List X86.Instr) :=
+  L.mapM fun l => do
+    if uses.contains l then throw "a zeroed destination is also a use"
+    pure (zeroReg (← gpr l))
+
+/-- The stacked code of a chain whose parts are bound: the zeroing of the last
+row's narrow destinations, then the chain as one instruction. -/
+def chainCode (c : FnCtx) (bss : List (X86.Op × List (Bound Loc))) : Except String (List X86.Instr) := do
+  let rows ← c.chainRows bss
+  unless distinctLocs ((bss.flatMap Prod.snd).flatMap Bound.defs) do throw "chain definitions are not distinct"
+  let zeroes ← chainZeroes ((bss.flatMap Prod.snd).flatMap Bound.uses)
+    ((((bss.getLast?.map (·.2)).getD []).filter Bound.narrowOutput).flatMap Bound.defs)
+  match rows with
+  | first :: rest => pure (zeroes ++ [.chain first rest])
+  | [] => throw "an empty chain"
+
+
 def inst (c : FnCtx) : Inst Loc → Except String (List X86.Instr)
   | .op o defs args => do
       let bs ← bind o defs args
@@ -225,6 +259,10 @@ def inst (c : FnCtx) : Inst Loc → Except String (List X86.Instr)
         if uses.contains l then throw "a zeroed destination is also a use"
         pure (zeroReg (← gpr l))
       pure (zeroes ++ [.fused p pxs q qxs])
+  | .chain parts =>
+      match bindParts parts with
+      | some bss => c.chainCode bss
+      | none => throw "chain operands do not bind"
   | .move dst src => c.move dst src
   | .zero x => do pure [zeroReg (← gpr x)]
   | .call g args rets => do

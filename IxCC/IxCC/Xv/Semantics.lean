@@ -140,6 +140,10 @@ def Inst.exec (ρ : Env) (mem : X86.Memory) (ctx : Word) : Inst VReg → Option 
       let cb ← bindRow c defs cargs
       let (ρ', mem', _) ← execBound [(p, pb), (c, cb)] ρ mem ctx
       pure (ρ', mem')
+  | .chain parts => do
+      let bss ← bindParts parts
+      let (ρ', mem', _) ← execBound bss ρ mem ctx
+      pure (ρ', mem')
   | .move dst src => do pure (ρ.insert dst (← ρ[src]?), mem)
   | .zero x => do
       let (core, _) ← execRows [(zeroRow, [.reg .rax, .reg .rax])] { registers := fun _ => 0, memory := mem }

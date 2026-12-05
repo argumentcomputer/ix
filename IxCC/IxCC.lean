@@ -439,6 +439,7 @@ import IxCC.X86.StreamSpec
 import IxCC.X86.StreamTrace
 import IxCC.X86.StreamValidate
 import IxCC.X86.State
+import IxCC.X86.Table.Chain
 import IxCC.X86.Table.Exec
 import IxCC.X86.Table.Index
 import IxCC.X86.Table.Op

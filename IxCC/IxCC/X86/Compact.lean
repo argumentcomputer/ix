@@ -583,6 +583,7 @@ def instructionMatchesWith (program : Program) (plan : EncodingPlan) (text : Byt
       let size := (Encode.encodeOp producer pargs).size
       decodes text offset (.op producer pargs) size &&
         decodes text (offset + size) (.op consumer cargs) (Encode.encodeOp consumer cargs).size
+  | .chain first rest => rowsMatch decodes text offset (first :: rest)
   | _ => decodes text offset (Encode.instructionOperation instruction) (instructionSize instruction)
 
 def terminatorMatchesWith (program : Program) (plan : EncodingPlan) (enc : BlockEnc)
@@ -827,6 +828,7 @@ private def instructionIndexedWith (program : Program) (idx : CompactIndex) (tex
       let size := (Encode.encodeOp producer pargs).size
       decodesFast text offset (.op producer pargs) size &&
         decodesFast text (offset + size) (.op consumer cargs) (Encode.encodeOp consumer cargs).size
+  | .chain first rest => rowsMatch decodesFast text offset (first :: rest)
   | _ => decodesFast text offset (Encode.instructionOperation instruction) (instructionSize instruction)
 
 private def terminatorIndexedWith (program : Program) (idx : CompactIndex) (enc : BlockEnc)
@@ -929,11 +931,15 @@ private theorem fallsIndexed_eq :
   · simp [fallsIndexed, fallsWith, buildCompactIndex_slot program plan bound]
   · simp [fallsIndexed, fallsWith, bound]
 
+private theorem rowsMatch_fast (text : ByteArray) (offset : Nat) (parts : List (Op × List Arg)) :
+    rowsMatch decodesFast text offset parts = rowsMatch decodes text offset parts :=
+  rowsMatch_congr decodesFast_eq text offset parts
+
 private theorem instructionIndexedWith_eq :
     instructionIndexedWith program (buildCompactIndex program plan) text externals offset instruction =
       instructionMatchesWith program plan text externals offset instruction := by
   cases instruction <;>
-    simp [instructionIndexedWith, instructionMatchesWith, targets32Indexed_eq, decodesFast_eq] <;> rfl
+    simp [instructionIndexedWith, instructionMatchesWith, targets32Indexed_eq, decodesFast_eq, rowsMatch_fast] <;> rfl
 
 private theorem terminatorIndexedWith_eq :
     terminatorIndexedWith program (buildCompactIndex program plan) enc text offset terminator =
@@ -1064,6 +1070,7 @@ def checkWithK (program : Program) (plan : EncodingPlan) (output : Encode.Output
         let size := (Encode.encodeOp producer pargs).size
         dec output.text offset (.op producer pargs) size &&
           dec output.text (offset + size) (.op consumer cargs) (Encode.encodeOp consumer cargs).size
+    | .chain first rest => rowsMatch dec output.text offset (first :: rest)
     | _ => dec output.text offset (Encode.instructionOperation instruction) (instructionSize instruction)
   let termK (enc : BlockEnc) (offset : Nat) : Terminator → Bool
     | .jump target | .tailCall target =>

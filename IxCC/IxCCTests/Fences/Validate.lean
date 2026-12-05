@@ -1395,3 +1395,110 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 
 /-- info: 'IxCC.Xv.Validate.checkBlock_eq_list' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Validate.checkBlock_eq_list
+
+/-! Flag chains (`Inst.chain`, lane K): renaming, substitution and the validator's soundness for chains. -/
+
+/-- info: 'IxCC.Xv.bindParts_nil' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.bindParts_nil
+
+/-- info: 'IxCC.Xv.bindParts_cons' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.bindParts_cons
+
+/-- info: 'IxCC.Xv.bindParts_map' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.bindParts_map
+
+/-- info: 'IxCC.Xv.flatMap_snd_map' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.flatMap_snd_map
+
+/-- info: 'IxCC.Xv.opMap_regOnly' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.opMap_regOnly
+
+/-- info: 'IxCC.Xv.regOnly_v' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.regOnly_v
+
+/-- info: 'IxCC.Xv.regOnly_kind' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.regOnly_kind
+
+/-- info: 'IxCC.Xv.regOnly_pos' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.regOnly_pos
+
+/-- info: 'IxCC.Xv.substituteParts_map' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.substituteParts_map
+
+/-- info: 'IxCC.Xv.partsWithDefs_map' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.partsWithDefs_map
+
+/-- info: 'IxCC.Xv.substituteParts_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.substituteParts_eq
+
+/-- info: 'IxCC.Xv.partsWithDefs_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.partsWithDefs_eq
+
+/-- info: 'IxCC.Xv.substituteParts_self' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.substituteParts_self
+
+/-- info: 'IxCC.Xv.partsWithDefs_self' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.partsWithDefs_self
+
+/-- info: 'IxCC.Xv.bindParts_regs' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.bindParts_regs
+
+/-- info: 'IxCC.Xv.bindParts_shape' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.bindParts_shape
+
+/-- info: 'IxCC.Xv.Bound.def_reg' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.Bound.def_reg
+
+/-- info: 'IxCC.Xv.fixed_def_loc' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.fixed_def_loc
+
+/-- info: 'IxCC.Xv.mem_getLast_of_not_dropLast' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.mem_getLast_of_not_dropLast
+
+/-- info: 'IxCC.Xv.rows_corr_seq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.rows_corr_seq
+
+/-- info: 'IxCC.Xv.execBound_sim_seq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.execBound_sim_seq
+
+/-- info: 'IxCC.Xv.Validate.rowFactsSeq_of_checks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.rowFactsSeq_of_checks
+
+/-- info: 'IxCC.Xv.Validate.conOk_regOnly' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.conOk_regOnly
+
+/-- info: 'IxCC.Xv.Validate.tieOk_regPair' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.tieOk_regPair
+
+/-- info: 'IxCC.Xv.Validate.filter_regPair' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.filter_regPair
+
+/-- info: 'IxCC.Xv.Validate.usesOf_regPair' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.usesOf_regPair
+
+/-- info: 'IxCC.Xv.Validate.defsOf_regPair' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.defsOf_regPair
+
+/-- info: 'IxCC.Xv.Validate.OperandFacts.of_regOnly' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.OperandFacts.of_regOnly
+
+/-- info: 'IxCC.Xv.Validate.usesHold_regPair' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.usesHold_regPair
+
+/-- info: 'IxCC.Xv.Validate.defsOfPairs_regPair' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.defsOfPairs_regPair
+
+/-- info: 'IxCC.Xv.Validate.rows_sound_seq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.rows_sound_seq
+
+/-- info: 'IxCC.Xv.Validate.Inst.map_eq_chain' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.Inst.map_eq_chain
+
+/-- info: 'IxCC.Xv.Validate.chainShape_facts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.chainShape_facts
+
+/-- info: 'IxCC.Xv.Validate.seqLocsOk_pairwise' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.seqLocsOk_pairwise
+
+/-- info: 'IxCC.Xv.Validate.chain_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Validate.chain_sound

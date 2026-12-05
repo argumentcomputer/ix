@@ -55,6 +55,9 @@ must stay strictly within `[propext, Classical.choice, Quot.sound]`. -/
 /-- info: 'IxCC.X86.StreamCompact.checkWith_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.StreamCompact.checkWith_sound
 
+/-- info: 'IxCC.X86.StreamCompact.chain_progress_with' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.StreamCompact.chain_progress_with
+
 /-- info: 'IxCC.X86.StreamCompact.checkWithIndexed_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.StreamCompact.checkWithIndexed_eq
 

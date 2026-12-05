@@ -1,10 +1,19 @@
 module
 
 public import Ix.Compile.SourceContract.Marker
+public import IxCK.Source.Asserts
 
 public section
 
 namespace Ix.Compile
+
+/-- A refusal of the definition-assertion checks (`IxCK.Source.Asserts`) as a source-contract
+error. -/
+def SourceContractError.ofDefAssertsRefusal : DefAssertsRefusal → SourceContractError
+  | .missing name => .missingDeclaration name
+  | .stale name => .staleSource name
+  | .invalid name reason => .invalidDefAsserts name reason
+  | .conflicting name reason => .conflictingDefAsserts name reason
 
 /-- Unlike ConstantInfo.value?'s default, include opaque declaration bodies. -/
 def sourceBody? : Lean.ConstantInfo → Option Lean.Expr
@@ -106,23 +115,11 @@ def SourceContract.ofTelescope (source : Lean.ConstantInfo)
         site := bodySite, mode := contract.mode, isBorrow := contract.isBorrow }
   return { source, binders }
 
+/-- The target of definition assertions must be a safe definition (`checkDefAssertsTarget`, shared
+with the attributes in `IxCK.Source.AssertsAttr`). -/
 def validateDefAsserts (source : Lean.ConstantInfo) (asserts : Ixon.DefAsserts) :
-    Except SourceContractError Unit := do
-  if asserts == {} then return ()
-  match source with
-  | .defnInfo info =>
-    unless info.safety == .safe do
-      throw (.invalidDefAsserts source.name
-        "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial or unsafe definitions")
-  | .opaqueInfo _ =>
-    throw (.invalidDefAsserts source.name
-      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial, unsafe, or opaque definitions")
-  | .thmInfo _ =>
-    throw (.invalidDefAsserts source.name
-      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on theorems")
-  | _ =>
-    throw (.invalidDefAsserts source.name
-      "definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are only allowed on safe definitions")
+    Except SourceContractError Unit :=
+  (checkDefAssertsTarget source asserts).mapError SourceContractError.ofDefAssertsRefusal
 
 def resolveBinderContract (source : Lean.ConstantInfo) (contract : BinderContract) :
     Except SourceContractError ResolvedBinderContract := do
