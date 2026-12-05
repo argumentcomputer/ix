@@ -31,12 +31,16 @@ open IxCCTests.Lir.Props (digest)
 
 private def mkProg (f : Func) : Program := { funcs := #[f], main := 0 }
 
-/-- Inputs are `[dst, 2n + 1, src, size dst, size src]`: the program gets the first three, the
+/-- Inputs are `[dst, 2n + 1, src, size dst, size src]` (and optionally a sixth, see below): the program gets the first three, the
 lengths are written into the arrays' length words of the initial memory. -/
 private def evalDigests (p : Program) (inps : List (List Word)) : List IxCCTests.Lir.Props.Digest :=
   inps.map fun inp =>
-    let mem := ((IxCCTests.Lir.Region.initial 0).write64 (inp.getD 0 0 + 8) (inp.getD 3 0)).write64
+    let mem0 := ((IxCCTests.Lir.Region.initial 0).write64 (inp.getD 0 0 + 8) (inp.getD 3 0)).write64
       (inp.getD 2 0 + 8) (inp.getD 4 0)
+    -- a sixth input `1`: `src`'s elements are zero (so the sums the loop stores are known)
+    let mem := if inp.getD 5 0 == 0 then mem0 else
+      (List.range (inp.getD 4 0).toNat).foldl (init := mem0) fun m i =>
+        m.write64 (inp.getD 2 0 + 24 + UInt64.ofNat (8 * i)) 0
     digest (Lir.eval p 6000 (inp.take 3) mem IxCCTests.Lir.Region.ctx)
 
 /-- `dst[i] := src[0] + … + src[i]` for tagged `i < n` (`v1 = 2n + 1`). Parameters: `v0` dst,
@@ -82,8 +86,9 @@ private def inputs : List (List Word) :=
   [[heap, 1, heap + 512, 4, 6], [heap, 3, heap + 512, 4, 6], [heap, 9, heap + 512, 4, 6],
    [heap, 13, heap + 512, 6, 6], [heap, 11, heap + 512, 3, 7], [heap, 15, heap + 512, 2, 9],
    [heap, 15, heap + 512, 9, 4], [heap + 64, 7, heap + 256, 5, 5],
-   -- `src`'s length word is `dst[6]`: the source overwrites it (with 0) and traps at `i = 7`
-   [heap, 19, heap + 64, 9, 50]]
+   -- `src`'s length word is `dst[6]`, its elements are zero: the source overwrites the length with
+   -- 0 at `i = 6` and traps at `i = 7`
+   [heap, 19, heap + 64, 9, 50, 1]]
 
 private def need (cond : Bool) (label : String) : IO Unit := do
   unless cond do throw (IO.userError s!"GuardPeel test failed: {label}")
