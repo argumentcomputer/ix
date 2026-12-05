@@ -25,7 +25,7 @@ if it would build inside the root workspace, and it is what
 kernel only. See `docs/kernel.md`. -/
 
 package «ix-ck» where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
   /- `Package.buildDir` is relative to the package directory, so this resolves
   to `<repo>/.lake/kernel` from this package, the root workspace,
   `Models/SetTheory` and `Benchmarks/Compile` alike: one artifact set, which

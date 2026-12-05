@@ -2,7 +2,7 @@ import Lake
 open System Lake DSL
 
 package multiStark where
-  version := v!"0.1.0"
+  version := v!"0.5.0"
 
 require aiur from "../Aiur"
 

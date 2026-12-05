@@ -123,7 +123,7 @@
             // {
               inherit src;
               pname = "ix";
-              version = "0.1.0";
+              version = "0.5.0";
               strictDeps = true;
 
               # build.rs uses LEAN_SYSROOT to locate lean/lean.h for bindgen
@@ -417,7 +417,7 @@
             open Lake DSL
 
             package «ix-ck» where
-              version := v!"0.1.0"
+              version := v!"0.5.0"
 
             @[default_target]
             lean_lib IxCK.Kernel where
