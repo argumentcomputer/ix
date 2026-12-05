@@ -17,8 +17,8 @@ public section
 namespace Tests.Ix.Margin
 
 open LSpec
-open Ix.Margin
-open Ix.Merkle
+open _root_.Ix.Margin
+open _root_.Ix.Merkle
 
 set_option compiler.extract_closed false
 
