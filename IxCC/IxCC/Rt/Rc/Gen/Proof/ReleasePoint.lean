@@ -6,14 +6,16 @@ finite target path with one source release, or an administrative stutter, possib
 scalar tokens: the scalar words of a released cell are literal tokens of the abstract release
 (`Own.Rc.dropAll` consumes them without effect) that the target never reads. -/
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 /-- All changing state at the two real loop cutpoints. -/
-structure ReleasePoint where
-  heap : Heap
+structure ReleasePoint (nc : Bool := false) where
+  heap : Heap nc
   mem : X86.Memory
   current : Option RVal
   frames : List CursorFrame
@@ -21,13 +23,13 @@ structure ReleasePoint where
   lists : Nat → List Word
   env : Env
 
-def ReleasePoint.state (p : ReleasePoint) (context : Word) : State :=
+def ReleasePoint.state (p : ReleasePoint nc) (context : Word) : State :=
   releaseState p.mem context p.env (if p.current.isSome then 1 else 6) 0
 
-def ReleasePoint.rank (p : ReleasePoint) : ReleaseRank :=
+def ReleasePoint.rank (p : ReleasePoint nc) : ReleaseRank :=
   cutpointRank p.heap p.current p.frames
 
-def ReleasePoint.Valid (p : ReleasePoint) (cmax : Nat) (addresses : AddressMap)
+def ReleasePoint.Valid (p : ReleasePoint nc) (cmax : Nat) (addresses : AddressMap)
     (external : Nat → Nat) (context base bump limit : Word) : Prop :=
   ReleaseInvariant cmax p.heap addresses p.mem external p.current p.frames context base bump limit
     p.slots p.lists ∧
@@ -39,7 +41,7 @@ def ReleasePoint.Valid (p : ReleasePoint) (cmax : Nat) (addresses : AddressMap)
 /-- Actual finite target path plus one exact source release or administrative stutter, each
 possibly also consuming scalar tokens. -/
 def ReleasePoint.Move (cmax : Nat) (addresses : AddressMap) (external : Nat → Nat)
-    (context base bump limit : Word) (before after : ReleasePoint) : Prop :=
+    (context base bump limit : Word) (before after : ReleasePoint nc) : Prop :=
   after.Valid cmax addresses external context base bump limit ∧
   ReleaseLess after.rank before.rank ∧
   (∃ charges, Sem.Star (semStep releaseProgram) (before.state context) charges (after.state context)) ∧
@@ -51,7 +53,7 @@ def ReleasePoint.Move (cmax : Nat) (addresses : AddressMap) (external : Nat → 
        lits ++ after.current.toList ++ cursorTokens after.frames = cursorTokens before.frames)
 
 /-- Popping a finished frame decreases the rank, whatever scalar tokens its suffix still holds. -/
-theorem cutpoint_pop_decreases (heap : Heap) (top : CursorFrame) (tail : List CursorFrame) :
+theorem cutpoint_pop_decreases (heap : Heap nc) (top : CursorFrame) (tail : List CursorFrame) :
     ReleaseLess (cutpointRank heap none tail) (cutpointRank heap none (top :: tail)) := by
   have ht : (cursorTokens (top :: tail)).length = top.suffix.length + (cursorTokens tail).length := by
     simp [cursorTokens, flattenPending]
@@ -65,7 +67,7 @@ theorem cutpoint_pop_decreases (heap : Heap) (top : CursorFrame) (tail : List Cu
   · exact Prod.Lex.right _ (Prod.Lex.left _ _
       (show (cursorTokens tail).length < (cursorTokens (top :: tail)).length by omega))
 
-theorem ReleasePoint.Move.dropAll_eq {cmax addresses external context base bump limit before after}
+theorem ReleasePoint.Move.dropAll_eq {cmax addresses external context base bump limit} {before after : ReleasePoint nc}
     (h : ReleasePoint.Move cmax addresses external context base bump limit before after) :
     dropAll before.heap (before.current.toList ++ cursorTokens before.frames) =
       dropAll after.heap (after.current.toList ++ cursorTokens after.frames) := by

@@ -22,6 +22,8 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
 open Lir
 open IxCC.Own (RVal Heap Body OMode Cell)
 open IxCC.Own.Rc (Balance refsIn dynCount setCell dropAll releaseOne CanDup HeapOk BodyOk
@@ -87,7 +89,7 @@ theorem valueWord_nilCtor (addresses : AddressMap) {ll : ListLayout} {nilCtor : 
 
 /-- A finite boxed linked list rooted at `v` in `Own.Heap`, with elements `vs` stored in
 dynamic live `consCtor` cells at heap locations `locs`. -/
-inductive ListInHeap (H : Heap) (nilCtor consCtor : Fir.CtorInfo) :
+inductive ListInHeap (H : Heap nc) (nilCtor consCtor : Fir.CtorInfo) :
     RVal → List RVal → List Nat → Prop where
   | nil : ListInHeap H nilCtor consCtor (.ctor0 nilCtor) [] []
   | cons {loc refs : Nat} {hd tl : RVal} {vs : List RVal} {locs : List Nat}
@@ -95,14 +97,14 @@ inductive ListInHeap (H : Heap) (nilCtor consCtor : Fir.CtorInfo) :
       (hrest : ListInHeap H nilCtor consCtor tl vs locs) :
       ListInHeap H nilCtor consCtor (.loc loc) (hd :: vs) (loc :: locs)
 
-theorem ListInHeap.length_eq {H : Heap} {nilCtor consCtor : Fir.CtorInfo}
+theorem ListInHeap.length_eq {H : Heap nc} {nilCtor consCtor : Fir.CtorInfo}
     {v : RVal} {vs : List RVal} {locs : List Nat}
     (h : ListInHeap H nilCtor consCtor v vs locs) : locs.length = vs.length := by
   induction h with
   | nil => rfl
   | cons _ _ ih => simp [ih]
 
-theorem ListInHeap.inc1 {H H' : Heap} {nilCtor consCtor : Fir.CtorInfo} {x : RVal}
+theorem ListInHeap.inc1 {H H' : Heap nc} {nilCtor consCtor : Fir.CtorInfo} {x : RVal}
     (hHok : HeapOk H) (hinc : Own.Rc.inc H x 1 = some H')
     {v : RVal} {vs : List RVal} {locs : List Nat}
     (hl : ListInHeap H nilCtor consCtor v vs locs) :
@@ -116,7 +118,7 @@ theorem ListInHeap.inc1 {H H' : Heap} {nilCtor consCtor : Fir.CtorInfo} {x : RVa
       rw [hcells loc, hcell]
     exact .cons hc' ih
 
-theorem ListInHeap.alloc {H : Heap} {nilCtor consCtor : Fir.CtorInfo} {b : Body}
+theorem ListInHeap.alloc {H : Heap nc} {nilCtor consCtor : Fir.CtorInfo} {b : Body}
     {v : RVal} {vs : List RVal} {locs : List Nat}
     (hl : ListInHeap H nilCtor consCtor v vs locs) :
     ListInHeap (H.alloc .rc b).2 nilCtor consCtor v vs locs := by
@@ -132,11 +134,11 @@ theorem ListInHeap.alloc {H : Heap} {nilCtor consCtor : Fir.CtorInfo} {b : Body}
 /-- Abstract boxed list allocation matching `Ops.toList .boxed`: walks elements in reverse order,
 incrementing each element by 1 and allocating a fresh `consCtor` cell `[x, acc]`.
 Aliased directly to `Own.Plain.allocListStep` for definitional equality with `Own.Plain.evalArr`. -/
-abbrev allocListStep := Own.Plain.allocListStep
+abbrev allocListStep {nc : Bool} := @Own.Plain.allocListStep nc
 
 /-- Allocate a fresh boxed linked list representing `xs` in `H` (`nil` when `xs = []`, else
 `allocListStep` over `xs.reverse`). Aliased directly to `Own.Plain.allocList`. -/
-abbrev allocList := Own.Plain.allocList
+abbrev allocList {nc : Bool} := @Own.Plain.allocList nc
 
 /-- Compatibility predicate between the pinned `(nilC, consC)` constructors and `ListLayout`. -/
 def ListCtorsMatch (ll : ListLayout) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) : Prop :=
@@ -146,7 +148,7 @@ def ListCtorsMatch (ll : ListLayout) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)
     consC.tag = ll.consTag ∧ consC.fieldKinds = [.shared, .shared]
 
 /-- Under `HeapOk H`, `RVal.asListAux` always corresponds to a dynamic `ListInHeap`. -/
-theorem listInHeap_of_asListAux {H : Heap} (hHok : HeapOk H) {nilC consC : Fir.CtorInfo} :
+theorem listInHeap_of_asListAux {H : Heap nc} (hHok : HeapOk H) {nilC consC : Fir.CtorInfo} :
     ∀ (fuel : Nat) {v : RVal} {vs : List RVal},
       RVal.asListAux nilC consC H fuel v = some vs →
       ∃ locs, ListInHeap H nilC consC v vs locs
@@ -196,7 +198,7 @@ theorem listInHeap_of_asListAux {H : Heap} (hHok : HeapOk H) {nilC consC : Fir.C
                 exact ⟨l :: locs', .cons hc hrest⟩
         · cases h
 
-theorem listInHeap_of_asList {H : Heap} (hHok : HeapOk H) {nilC consC : Fir.CtorInfo}
+theorem listInHeap_of_asList {H : Heap nc} (hHok : HeapOk H) {nilC consC : Fir.CtorInfo}
     {v : RVal} {vs : List RVal} (h : v.asList nilC consC H = some vs) :
     ∃ locs, ListInHeap H nilC consC v vs locs :=
   listInHeap_of_asListAux hHok (H.size + 1) h
@@ -204,7 +206,7 @@ theorem listInHeap_of_asList {H : Heap} (hHok : HeapOk H) {nilC consC : Fir.Ctor
 /-- Extracting all physical `OpsListBoxed.ofList_boxed` invariants from `ListInHeap` inside a
 `UnifiedAllocatorReady` heap. -/
 theorem listInHeap_extract
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {ll : ListLayout} (hll : ll.ok = true)
@@ -321,7 +323,7 @@ before incrementing). -/
 theorem UnifiedAllocatorReady.incList_or_sat {P : Program} {incFn : FunId}
     (hinc : P.funcs[incFn]? = some Procs.inc) :
     ∀ (vs : List RVal) (ys : List Word)
-      {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+      {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
       {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word},
       UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists →
       ListRel (fun v w => valueWord addresses v = some w) vs ys →
@@ -500,7 +502,7 @@ theorem wrapOfList_boxed_unified
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true)
     {k : ElemKind} {fn : FunId} (hfn : P.funcs[fn]? = some (wrapOfList (t.forKind k)))
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
@@ -516,7 +518,7 @@ theorem wrapOfList_boxed_unified
       Returns1 P fn (env1 wL) mem context 0 1 mem ∧
       valueWord addresses (.ctor0 (Fir.arrInfo 0)) = some 1) ∨
     (0 < vs.length ∧
-      ((∃ (H₁ : Heap) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot)
+      ((∃ (H₁ : Heap nc) (b : Word) (mem' : Memory) (bump' : Word) (slots' : List Slot)
           (lists' : Nat → List Word) (charges : Nat),
         Own.Plain.incList H vs = some H₁ ∧
         H₁.size = H.size ∧
@@ -591,7 +593,7 @@ theorem wrapOfList_boxed_unified
       star_br_false_fwd hfn rfl rfl rfl rfl (by unfold env1; arg_eval) (by arg_eval)
         heven (evalArgs_nil _) rfl rfl (.refl _)
     have hlen64 : xs.length < 2 ^ 64 := by
-      have hlt_all : ∀ {H0 : Heap} {v0 : RVal} {vs0 : List RVal} {ls0 : List Nat},
+      have hlt_all : ∀ {H0 : Heap nc} {v0 : RVal} {vs0 : List RVal} {ls0 : List Nat},
           HeapOk H0 → ListInHeap H0 nilCtor consCtor v0 vs0 ls0 →
           (∀ l ∈ ls0, l < H0.size) ∧ ls0.Pairwise (· > ·) := by
         intro H0 v0 vs0 ls0 hok0 hl0
@@ -889,7 +891,7 @@ theorem wrapOfList_boxed_unified
 /-- `Own.Plain.evalArr H .ofList vs` is always `.stuck` because `Own.pmodel` sets `asList _ := none`.
 This immediately integrates `wrapOfList` into `arr_wrapper_spec` (while `wrapOfList_boxed_unified`
 provides the full non-vacuous unified-heap specification over `ListInHeap`). -/
-theorem wrapOfList_spec_stuck {H : Heap} {vs : List RVal} :
+theorem wrapOfList_spec_stuck {H : Heap nc} {vs : List RVal} :
     Own.Plain.evalArr H .ofList vs = .stuck := by
   match vs with
   | [l] => rfl
@@ -1014,7 +1016,7 @@ private theorem toList_loop_unified
     {external : Nat → Nat}
     (hctorA : bodyA.ctor = Fir.arrInfo bodyA.fields.length) :
     ∀ (j : Nat) (_hj : j ≤ bodyA.fields.length)
-      {H : Heap} {addresses : AddressMap} {mem : Memory} {bump : Word}
+      {H : Heap nc} {addresses : AddressMap} {mem : Memory} {bump : Word}
       {slots : List Slot} {lists : Nat → List Word}
       {accVal : RVal} {accW : Word} {locs : List Nat} {e : Env},
       UnifiedAllocatorReady H addresses mem (fun k => external k + refsIn k [accVal])
@@ -1030,7 +1032,7 @@ private theorem toList_loop_unified
       e[0]? = some a →
       e[2]? = some (UInt64.ofNat j) →
       e[3]? = some accW →
-      (∃ (resVal : RVal) (H' : Heap) (locs' : List Nat) (resW : Word) (mem' : Memory)
+      (∃ (resVal : RVal) (H' : Heap nc) (locs' : List Nat) (resW : Word) (mem' : Memory)
           (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
           (lists' : Nat → List Word) (e' : Env),
         allocListStep consCtor H accVal (bodyA.fields.take j).reverse = some (resVal, H') ∧
@@ -1416,7 +1418,7 @@ private theorem toList_packed_loop_unified
     {external : Nat → Nat}
     (hctorA : bodyA.ctor = Fir.arrInfo bodyA.fields.length) :
     ∀ (j : Nat) (_hj : j ≤ bodyA.fields.length)
-      {H : Heap} {addresses : AddressMap} {mem : Memory} {bump : Word}
+      {H : Heap nc} {addresses : AddressMap} {mem : Memory} {bump : Word}
       {slots : List Slot} {lists : Nat → List Word}
       {accVal : RVal} {accW : Word} {locs : List Nat} {e : Env},
       UnifiedAllocatorReady H addresses mem (fun k => external k + refsIn k [accVal])
@@ -1432,7 +1434,7 @@ private theorem toList_packed_loop_unified
       e[0]? = some a →
       e[2]? = some (UInt64.ofNat j) →
       e[3]? = some accW →
-      (∃ (resVal : RVal) (H' : Heap) (locs' : List Nat) (resW : Word) (mem' : Memory)
+      (∃ (resVal : RVal) (H' : Heap nc) (locs' : List Nat) (resW : Word) (mem' : Memory)
           (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
           (lists' : Nat → List Word) (e' : Env),
         allocListStep consCtor H accVal (bodyA.fields.take j).reverse = some (resVal, H') ∧
@@ -1719,7 +1721,7 @@ theorem wrapToList_boxed_unified
     {P : Program} {t : ArrStaticFns} {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true)
     {k : ElemKind} {fn : FunId} (hfn : P.funcs[fn]? = some (wrapToList (t.forKind k) ll))
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H)
@@ -1732,7 +1734,7 @@ theorem wrapToList_boxed_unified
     (hwA : valueWord addresses a = some wA)
     (has : a.asArr H = some vs)
     (hkCell : ∀ l, a = .loc l → LiveArrKind addresses mem l k) :
-    (∃ (resVal : RVal) (H' : Heap) (locs : List Nat) (resW : Word) (mem' : Memory)
+    (∃ (resVal : RVal) (H' : Heap nc) (locs : List Nat) (resW : Word) (mem' : Memory)
         (bump' : Word) (addresses' : AddressMap) (slots' : List Slot)
         (lists' : Nat → List Word) (charges : Nat),
       allocList nilCtor consCtor H vs = some (resVal, H') ∧
@@ -1893,7 +1895,7 @@ theorem wrapOfList_spec
     (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true)
     {k : ElemKind} {fn : FunId} (hfn : P.funcs[fn]? = some (wrapOfList (t.forKind k)))
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} (hlc : ListCtorsMatch ll lc)
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -1972,7 +1974,7 @@ theorem wrapToList_spec
     (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true)
     {k : ElemKind} {fn : FunId} (hfn : P.funcs[fn]? = some (wrapToList (t.forKind k) ll))
     {nilC consC : Fir.CtorInfo} (hlc : ListCtorsMatch ll (some (nilC, consC)))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}

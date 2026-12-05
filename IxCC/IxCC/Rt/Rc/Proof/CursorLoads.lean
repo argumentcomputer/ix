@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Proof.ReleaseInvariant
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
@@ -25,7 +27,7 @@ theorem byte_load_nat {mem : X86.Memory} {address : Word} {value : Nat}
 /-- Actual block7 scan/class loads follow from the loop's byte invariant.
 The scan is the number of still-unvisited fields, not an assumed branch. -/
 theorem ReleaseInvariant.cursor_loads
-    {heap addresses mem external current frame tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frame tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current (frame :: tail)
       context base bump limit slots lists) :
     loadWord mem .w8 .zero frame.address =

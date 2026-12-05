@@ -140,7 +140,8 @@ def wordResult (p : Program) : WordResult → Result Value
   | .dec _ => .stuck
 
 /-- F6w on the forced arguments: `ofNat`'s a literal, every other argument a word of width
-`w`, as many as the operation's arity. -/
+`w`, as many as the operation's arity (three for a ternary limb component, through
+`WordOp.eval3`, which is `none`, so stuck, where its operation has no value). -/
 def wordValue (p : Program) (w : Width) (op : WordOp) : List Value → Result Value
   | [a] =>
     if op.arity != 1 then .stuck
@@ -158,6 +159,15 @@ def wordValue (p : Program) (w : Width) (op : WordOp) : List Value → Result Va
       match p.asWord? w a, p.asWord? w b with
       | some x, some y => p.wordResult (op.eval w x y)
       | _, _ => .stuck
+  | [a, b, c] =>
+    if op.arity != 3 then .stuck
+    else
+      match p.asWord? w a, p.asWord? w b, p.asWord? w c with
+      | some x, some y, some z =>
+        match op.eval3 w x y z with
+        | some r => p.wordResult r
+        | none => .stuck
+      | _, _, _ => .stuck
   | _ => .stuck
 
 /-- Read a `Bool` constructor value (F6l). -/
@@ -228,11 +238,12 @@ def limbForceSlots (op : LimbOp) (args : List Slot) : Option (List Slot) :=
 
 /-- F6a on the type parameter slot `sα` and forced value arguments (at universe `0`): hand-written
 list-level rules for the nine pinned array constants (`mk`, `emptyWithCapacity`, `size`, `push`,
-`pop`, `setIfInBounds`, `getD`, `set`, `getInternal`). Seven of them (all but `mk` and
-`getInternal`) are proved to agree with the kernel's meaning (`IxCCGrounding.ArrayFire`,
-`arrayFires_of_facts`) only for an entry that carries its stored equation theorem; `mk`,
-`getInternal` and every theorem-free entry (`Table.Array.checkArrayPrim`) are unproved, and the
-certified levels refuse a root that reaches them. -/
+`pop`, `setIfInBounds`, `getD`, `set`, `getInternal`). Eight of them (all but `mk`) are proved to
+agree with the kernel's meaning (`IxCCGrounding.ArrayFire`, `arrayFires_of_facts`) when the entry
+carries its stored equation theorem, and `mk` is proved when admitted as the `Array` structure's
+constructor key (`ArrayMkOk`, E1). Theorem-free entries (`Table.Array.checkArrayPrim`) for every
+operation other than `mk` are unproved and refused by every grounding check (`wordB` refuses every
+`.array` entry, `arrayB` refuses theorem-free entries other than `mk` via `ArrayTheoremFree`). -/
 def arrayValue (p : Program) (op : ArrayOp) (ls : Levels) (sα : Slot) (vs : List Value) :
     Result Value :=
   if ls != [0] then .stuck

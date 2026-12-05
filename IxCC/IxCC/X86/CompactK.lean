@@ -290,6 +290,7 @@ def instrStreamK (w : CompactWalkK) (rest : List UInt8) (offset size : Nat) (ins
       let psize := (Encode.encodeList producer pargs).length
       decodesK rest (.op producer pargs) psize &&
         decodesK (rest.drop psize) (.op consumer cargs) (Encode.encodeList consumer cargs).length
+  | .chain first parts => rowsMatchK rest (first :: parts)
   | _ => decodesK rest (Encode.instructionOperation instruction) size
 
 def termStreamK (w : CompactWalkK) (enc : BlockEnc) (rest : List UInt8) (offset : Nat) : Terminator → Bool
@@ -553,6 +554,9 @@ private theorem instrStreamK_eq {w : CompactWalkK} {program : Program} {plan : E
   | fused producer pargs consumer cargs =>
     unfold instrStreamK instructionMatchesWith
     simp only [List.drop_drop, decodesK_eq, encodeList_length]
+  | chain first parts =>
+    unfold instrStreamK instructionMatchesWith
+    exact rowsMatchK_eq text offset _
   | op o args =>
     unfold instrStreamK instructionMatchesWith
     simp only [decodesK_eq]

@@ -9,6 +9,8 @@ older-field invariant without assuming a source simulation. -/
 set_option autoImplicit false
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 def Bounded (n : Nat) : RVal → Prop
   | .loc l => l < n
   | _ => True
@@ -72,14 +74,14 @@ theorem EnvBounded.args {n : Nat} {ρ : Own.Env} (h : EnvBounded n ρ)
         · exact h.arg hv
         · exact ih hs w hw
 
-theorem den_bounded {H : Heap} {v : RVal} {w : Fir.Val} (h : Proof.Den H v w) : Bounded H.size v := by
+theorem den_bounded {H : Heap nc} {v : RVal} {w : Fir.Val} (h : Proof.Den H v w) : Bounded H.size v := by
   cases v with
   | loc l =>
-    obtain ⟨rc, mode, body, fields, hc, _, _⟩ := Proof.den_loc h
+    obtain ⟨rc, mode, body, hc, _⟩ := Proof.den_locN h
     exact Proof.cell?_some hc
   | _ => trivial
 
-theorem dens_bounded {H : Heap} {vs : List RVal} {ws : List Fir.Val}
+theorem dens_bounded {H : Heap nc} {vs : List RVal} {ws : List Fir.Val}
     (h : Sem.Forall2 (Proof.Den H) vs ws) : ValuesBounded H.size vs := by
   induction h with
   | nil => simp [ValuesBounded]

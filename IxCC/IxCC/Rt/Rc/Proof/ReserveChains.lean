@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Proof.ReserveFrames
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
@@ -15,7 +17,7 @@ theorem FreeChain.frame_words {before after : X86.Memory} {chain : List Word}
       ih h.2 (fun a hm v hw => hf a (by simp [hm]) v hw)⟩
 
 theorem ReleaseInvariant.reserve_chains
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {tail : List Word}
     (hhead : lists target.cls = target.address :: tail)

@@ -5,12 +5,16 @@ import IxCC.Rt.Rc.Proof.ReleaseInvariant
 general live cells, partition and cursors, sizes from `classWords`, every slot's class at most
 `cmax`, and the free-list heads of all 71 classes. -/
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
 
-def CursorChain (addresses : AddressMap) (heap : Heap) (mem : X86.Memory) :
+def CursorChain (addresses : AddressMap) (heap : Heap nc) (mem : X86.Memory) :
     List CursorFrame → Prop
   | [] => True
   | frame :: tail =>
@@ -20,7 +24,7 @@ def CursorChain (addresses : AddressMap) (heap : Heap) (mem : X86.Memory) :
     frame.address.toNat + cellBytesOf frame.original.ctor < 2^63 ∧
     CursorChain addresses heap mem tail
 
-structure ReleaseInvariant (cmax : Nat) (heap : Heap) (addresses : AddressMap) (mem : X86.Memory)
+structure ReleaseInvariant (cmax : Nat) (heap : Heap nc) (addresses : AddressMap) (mem : X86.Memory)
     (external : Nat → Nat) (current : Option RVal) (frames : List CursorFrame)
     (context base bump limit : Word) (slots : List Slot) (freeLists : Nat → List Word) : Prop where
   balance : Balance heap external (current.toList ++ cursorTokens frames)
@@ -77,14 +81,14 @@ theorem refsIn_scalars {lits : List RVal} (hl : ScalarTokens lits) (k : Nat) (re
     obtain ⟨n, rfl⟩ := hl token (by simp)
     simpa [refsIn] using ih (fun t ht => hl t (by simp [ht]))
 
-theorem Balance.drop_scalars {heap : Heap} {external : Nat → Nat} {lits rest : List RVal}
+theorem Balance.drop_scalars {heap : Heap nc} {external : Nat → Nat} {lits rest : List RVal}
     (hb : Balance heap external (lits ++ rest)) (hl : ScalarTokens lits) :
     Balance heap external rest := by
   intro k
   have := hb k
   rwa [refsIn_scalars hl] at this
 
-theorem dropAll_scalars {heap : Heap} {lits : List RVal} (hl : ScalarTokens lits) (rest : List RVal) :
+theorem dropAll_scalars {heap : Heap nc} {lits : List RVal} (hl : ScalarTokens lits) (rest : List RVal) :
     dropAll heap (lits ++ rest) = dropAll heap rest := by
   induction lits with
   | nil => rfl
@@ -114,7 +118,7 @@ theorem live_ne_free {slot : Slot} {location} (hk : slot.kind = .live location) 
   rw [hk]; intro h; cases h
 
 theorem ReleaseInvariant.cursor_bytes
-    {cmax heap addresses mem external current frames context base bump limit slots lists}
+    {cmax} {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {frame : CursorFrame} (hm : frame ∈ frames) :
     16 ≤ cellBytesOf frame.original.ctor ∧

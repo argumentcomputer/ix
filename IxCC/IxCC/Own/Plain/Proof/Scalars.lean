@@ -12,6 +12,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 
@@ -84,7 +86,7 @@ theorem primResult_args_immediate {F : Fir.Program} {H : Heap}
     rw [hn] at hnat
     exact natArgs_immediate hnat
 
-theorem balance_immediate {H : Heap} {external : Nat → Nat}
+theorem balance_immediate {H : Heap nc} {external : Nat → Nat}
     {roots : List RVal} {v : RVal}
     (hb : Balance H external roots) (hv : ∀ l, v ≠ .loc l) :
     Balance H external (v :: roots) := by

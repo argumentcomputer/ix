@@ -12,6 +12,7 @@ import IxCC.Rt.Rc.Gen.Proof.InPlace
 import IxCC.Rt.Rc.Gen.Proof.UniqueTest
 import IxCC.Rt.Rc.Gen.Proof.ReadyOperations
 import IxCC.Own.Plain.Proof.Owned.Reset
+import IxCC.Cfg.Rc.Proof.CheckN
 
 /-! # Concrete physical wrapper proofs for `reset` and `reuse` (Track A4)
 
@@ -23,6 +24,8 @@ in the ambient native LIR program, resting on `Rt.Rc.Gen.inPlace_ready`,
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open Spec IxCC.Cfg.Rc.Proof.Physical.Bridge
 open IxCC.Own IxCC.Own.Rc
@@ -31,7 +34,7 @@ open IxCC.Rt IxCC.Rt.Rc.Procs IxCC.Rt.Proof
 /-! ## Pure heap, balance, bitmask, and constructor-metadata helpers -/
 
 /-- Two balanced root lists against the same heap and external counts have identical reference counts. -/
-theorem sameRefs_of_balance {H : Heap} {external : Nat → Nat} {a b : List RVal}
+theorem sameRefs_of_balance {H : Heap nc} {external : Nat → Nat} {a b : List RVal}
     (ha : Balance H external a) (hb : Balance H external b) :
     Own.Plain.SameRefs a b := by
   intro l
@@ -41,7 +44,7 @@ theorem sameRefs_of_balance {H : Heap} {external : Nat → Nat} {a b : List RVal
   omega
 
 /-- `dropAll` distributes over list append (`[v] ++ ys` matches sequential single-value `Gen.dec` calls). -/
-private theorem releaseOne_append (H : Heap) (v : RVal) (xs ys : List RVal) :
+private theorem releaseOne_append (H : Heap nc) (v : RVal) (xs ys : List RVal) :
     releaseOne H v (xs ++ ys) = (releaseOne H v xs).map (fun p => (p.1, p.2 ++ ys)) := by
   cases v with
   | lit _ | ctor0 _ | erased => rfl
@@ -62,7 +65,7 @@ private theorem releaseOne_append (H : Heap) (v : RVal) (xs ys : List RVal) :
             | zero => simp [releaseOne, hc, List.append_assoc]
             | succ _ => simp [releaseOne, hc]
 
-theorem dropAll_append (H : Heap) (xs ys : List RVal) :
+theorem dropAll_append (H : Heap nc) (xs ys : List RVal) :
     dropAll H (xs ++ ys) = (dropAll H xs).bind (fun H' => dropAll H' ys) := by
   match xs with
   | [] => simp [dropAll]
@@ -88,23 +91,23 @@ decreasing_by
   · exact Or.inl (by omega)
   · exact Or.inr ⟨he, by omega⟩
 
-theorem dropAll_cons_eq (H : Heap) (v : RVal) (ys : List RVal) :
+theorem dropAll_cons_eq (H : Heap nc) (v : RVal) (ys : List RVal) :
     dropAll H (v :: ys) = (dropAll H [v]).bind (fun H' => dropAll H' ys) :=
   dropAll_append H [v] ys
 
-theorem heapOk_reuseCell {H : Heap} {l : Nat} {b' : Body}
+theorem heapOk_reuseCell {H : Heap nc} {l : Nat} {b' : Body}
     (hok : HeapOk H) (hl : l < H.size) (hbody : BodyOk H.size b') :
     HeapOk (reusedHeap H l b') := by
   unfold reusedHeap
   apply heapOk_alloc (heapOk_free hok hl)
   simpa [setCell_size] using hbody
 
-theorem heapCtorOk_reuseCell {tables : Lower.Tables} {H : Heap} {l : Nat} {b' : Body}
+theorem heapCtorOk_reuseCell {tables : Lower.Tables} {H : Heap nc} {l : Nat} {b' : Body}
     (hcok : HeapCtorOk tables H) (hl : l < H.size) (hbody : BodyCtorOk tables b') :
     HeapCtorOk tables (reusedHeap H l b') :=
   (hcok.free hl).alloc hbody
 
-theorem heapOk_inc {H H' : Heap} {u : RVal} (hok : HeapOk H) (hi : Own.Rc.inc H u 1 = some H') :
+theorem heapOk_inc {H H' : Heap nc} {u : RVal} (hok : HeapOk H) (hi : Own.Rc.inc H u 1 = some H') :
     HeapOk H' := by
   cases u with
   | lit _ | ctor0 _ | erased =>
@@ -128,7 +131,7 @@ theorem heapOk_inc {H H' : Heap} {u : RVal} (hok : HeapOk H) (hi : Own.Rc.inc H 
             cases hi
             exact heapOk_set_count hok hc (by omega)
 
-theorem heapOk_incList : ∀ {H H' : Heap} {vs : List RVal},
+theorem heapOk_incList : ∀ {H H' : Heap nc} {vs : List RVal},
     HeapOk H → Own.Plain.incList H vs = some H' → HeapOk H'
   | H, H', [], hok, hi => by
     simp only [Own.Plain.incList, Option.some.injEq] at hi; subst hi; exact hok
@@ -140,7 +143,7 @@ theorem heapOk_incList : ∀ {H H' : Heap} {vs : List RVal},
       simp only [h1] at hi
       exact heapOk_incList (heapOk_inc hok h1) hi
 
-theorem heapCtorOk_inc {tables : Lower.Tables} {H H' : Heap} {u : RVal}
+theorem heapCtorOk_inc {tables : Lower.Tables} {H H' : Heap nc} {u : RVal}
     (hcok : HeapCtorOk tables H) (hi : Own.Rc.inc H u 1 = some H') :
     HeapCtorOk tables H' := by
   cases u with
@@ -150,7 +153,7 @@ theorem heapCtorOk_inc {tables : Lower.Tables} {H H' : Heap} {u : RVal}
   | loc l =>
     exact hcok.changeCount (by simpa [Own.Rc.inc] using hi)
 
-theorem heapCtorOk_incList {tables : Lower.Tables} : ∀ {H H' : Heap} {vs : List RVal},
+theorem heapCtorOk_incList {tables : Lower.Tables} : ∀ {H H' : Heap nc} {vs : List RVal},
     HeapCtorOk tables H → Own.Plain.incList H vs = some H' → HeapCtorOk tables H'
   | H, H', [], hcok, hi => by
     simp only [Own.Plain.incList, Option.some.injEq] at hi; subst hi; exact hcok
@@ -162,7 +165,7 @@ theorem heapCtorOk_incList {tables : Lower.Tables} : ∀ {H H' : Heap} {vs : Lis
       simp only [h1] at hi
       exact heapCtorOk_incList (heapCtorOk_inc hcok h1) hi
 
-theorem inc_size {H H' : Heap} {u : RVal} (hi : Own.Rc.inc H u 1 = some H') :
+theorem inc_size {H H' : Heap nc} {u : RVal} (hi : Own.Rc.inc H u 1 = some H') :
     H'.size = H.size := by
   cases u with
   | lit _ | ctor0 _ | erased =>
@@ -182,7 +185,7 @@ theorem inc_size {H H' : Heap} {u : RVal} (hi : Own.Rc.inc H u 1 = some H') :
           · simp [Own.Rc.inc, changeCount, hc, hz] at hi
           · rw [inc_dyn hc (by omega) 1] at hi; cases hi; exact setCell_size ..
 
-theorem incList_size : ∀ {H H' : Heap} {vs : List RVal},
+theorem incList_size : ∀ {H H' : Heap nc} {vs : List RVal},
     Own.Plain.incList H vs = some H' → H'.size = H.size
   | _, _, [], hi => by simp only [Own.Plain.incList, Option.some.injEq] at hi; subst hi; rfl
   | H, H', u :: us, hi => by
@@ -193,7 +196,7 @@ theorem incList_size : ∀ {H H' : Heap} {vs : List RVal},
       simp only [h1] at hi
       exact (incList_size hi).trans (inc_size h1)
 
-theorem inc_preserves_cell_body {H H' : Heap} {u : RVal} {l rc : Nat} {b : Body}
+theorem inc_preserves_cell_body {H H' : Heap nc} {u : RVal} {l rc : Nat} {b : Body}
     (hc : H.cell? l = some (.live rc .dyn b)) (hi : Own.Rc.inc H u 1 = some H') :
     ∃ rc', H'.cell? l = some (.live rc' .dyn b) := by
   cases u with
@@ -341,15 +344,15 @@ theorem testBit_tagged_mask {mask j : Nat} (hm : mask < 2 ^ 61) (hj : j < 61) :
 
 /-! ## `consume` inversion and runtime-function lookups for `reset` and `reuse` -/
 
-theorem layout_ctor_at_index {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+theorem layout_ctor_at_indexN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
     {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
-    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {nc : Bool} (checked : checkScopedProgramN nc F bodies P borrows uniqs = true)
     {ctor : Fir.CtorInfo} (hof : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor)
     (hpos : 0 < ctor.arity) :
     ∃ row, (layoutOf P).ctors[heapCtorIndex F.ctors ctor.key]? = some row ∧
       row.tag = ctor.tag ∧ row.arity = ctor.arity := by
   have hctors : P.base.ctors = F.ctors :=
-    generate_ctors (checkProgram_parts (checkScopedProgram_parts checked).1).2
+    generate_ctors (checkScopedProgramN_generate checked)
   have hofP : Fir.CtorInfo.ofKey P.base.ctors ctor.key = some ctor := by rwa [hctors]
   obtain ⟨expected, hfind, _, harity, _⟩ := table_row hofP
   have hmem : expected ∈ (layoutOf P).ctors :=
@@ -376,6 +379,15 @@ theorem layout_ctor_at_index {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Co
       rfl
     obtain ⟨row, hrow, htag', harity', _⟩ := ctorIndex_binding hofP hpos hci
     exact ⟨row, by rwa [hhi], htag', harity'⟩
+
+theorem layout_ctor_at_index {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    (checked : checkScopedProgram F bodies P borrows uniqs = true)
+    {ctor : Fir.CtorInfo} (hof : Fir.CtorInfo.ofKey F.ctors ctor.key = some ctor)
+    (hpos : 0 < ctor.arity) :
+    ∃ row, (layoutOf P).ctors[heapCtorIndex F.ctors ctor.key]? = some row ∧
+      row.tag = ctor.tag ∧ row.arity = ctor.arity :=
+  layout_ctor_at_indexN checked hof hpos
 
 theorem consume_reset_of {P : Program} {slotReg x ci mask : Nat} {uniq : Bool}
     {row : Lam.CtorInfo} (hrow : (layoutOf P).ctors[ci]? = some row)
@@ -748,7 +760,7 @@ theorem isUnique_caller {P : Lir.Program} {proc dst : Nat}
 
 theorem inc_caller_ready {P : Lir.Program} {incProc : Nat}
     (hinc : P.funcs[incProc]? = some Rt.Rc.Procs.inc)
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {roots : List RVal} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem (holdRoots external roots)
@@ -879,7 +891,7 @@ theorem inc_caller_ready {P : Lir.Program} {incProc : Nat}
 theorem reuse_inplace_block_exec {P : Lir.Program} {wrapper fnBlk dst : Nat}
     {lay : CellLayout} {cls : Nat} {fn : Lir.Func}
     (hfn : P.funcs[wrapper]? = some fn)
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {l : Nat} {a : Lir.Word} {b : Body} {ctor : Fir.CtorInfo}
     {vs rest : List RVal} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
@@ -979,7 +991,7 @@ theorem reuse_fallback_block_exec {P : Lir.Program} {wrapper allocProc dst : Nat
     {ctor : Fir.CtorInfo} {cls : Nat}
     (hfn : P.funcs[wrapper]? = some (mkReuseWrapper allocProc (CellLayout.ofFields ctor.arity ctor.tag) cls))
     (halloc : P.funcs[allocProc]? = some (Gen.alloc (CellLayout.ofFields ctor.arity ctor.tag)))
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {vs : List RVal} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem
@@ -1340,7 +1352,7 @@ theorem decLoop_exec {P : Lir.Program} {wrapper decProc baseLabel regBase n mask
     (hregs : ∀ j < n, env[regBase + j]? = some (oldWords j))
     (hvals : ∀ j u, bfields[j]? = some u → valueWord addresses u = some (oldWords j))
     (callers : List Lir.Frame) :
-    ∀ (k : Nat), k ≤ n → ∀ (H : Heap) (mem : X86.Memory)
+    ∀ (k : Nat), k ≤ n → ∀ (H : Heap nc) (mem : X86.Memory)
       (slots : List Slot) (lists : Nat → List Lir.Word),
       let rem := ((bfields.drop (n - k)).zipIdx (n - k)).filterMap
         (fun (u, j) => if !Nat.testBit mask j then some u else none)
@@ -1489,7 +1501,7 @@ theorem sharedIncLoop_exec {P : Lir.Program} {wrapper isU incProc decProc cls ma
     (callers : List Lir.Frame) :
     let n := ctor.arity
     let sharedBase := 3 + 2 * n
-    ∀ (k : Nat), k ≤ n → ∀ (H : Heap) (mem : X86.Memory) (env : Lir.Env)
+    ∀ (k : Nat), k ≤ n → ∀ (H : Heap nc) (mem : X86.Memory) (env : Lir.Env)
       (held : List RVal) (rc : Nat),
       env[0]? = some a →
       env[1]? = some (UInt64.ofNat (2 * mask + 1)) →
@@ -1764,7 +1776,7 @@ theorem reset_unique_body_exec {P : Lir.Program} {wrapper decProc loadBlk decBas
       body := #[.call [] decProc [.v (regBase + j)]]
       term := .jump ⟨decBase + 2 * j + 2, []⟩ })
     (hretBlk : fn.blocks[decBase + 2 * ctor.arity]? = some { term := .ret [.v 0] })
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {l : Nat} {a : Lir.Word} {b : Body} {rest : List RVal}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem
@@ -1966,7 +1978,7 @@ theorem reuse_wrapper_inplace_exec {P : Lir.Program} {wrapper allocProc dst : Na
     (hfn : P.funcs[wrapper]? = some (if uniq
       then mkReuseUWrapper (CellLayout.ofFields ctor.arity ctor.tag) cls
       else mkReuseWrapper allocProc (CellLayout.ofFields ctor.arity ctor.tag) cls))
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {l : Nat} {a : Lir.Word} {b : Body}
     {vs rest : List RVal} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
@@ -2029,7 +2041,7 @@ theorem reuse_wrapper_fallback_exec {P : Lir.Program} {wrapper allocProc dst : N
     {ctor : Fir.CtorInfo} {cls : Nat}
     (hfn : P.funcs[wrapper]? = some (mkReuseWrapper allocProc (CellLayout.ofFields ctor.arity ctor.tag) cls))
     (halloc : P.funcs[allocProc]? = some (Gen.alloc (CellLayout.ofFields ctor.arity ctor.tag)))
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {vs : List RVal} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem
@@ -2083,7 +2095,7 @@ theorem reset_wrapper_unique_exec {P : Lir.Program} {wrapper isU incProc decProc
     (hisU : P.funcs[isU]? = some Gen.isUnique)
     (hdec : P.funcs[decProc]? = some Gen.dec)
     (hvc : Own.Plain.Ctx.validReuseCtor ctor = some cls) (hmask : mask < 2 ^ 61)
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {l : Nat} {a : Lir.Word} {b : Body} {rest : List RVal}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem
@@ -2161,7 +2173,7 @@ theorem reset_wrapper_shared_exec {P : Lir.Program} {wrapper isU incProc decProc
     (hinc : P.funcs[incProc]? = some Rt.Rc.Procs.inc)
     (hdec : P.funcs[decProc]? = some Gen.dec)
     (hvc : Own.Plain.Ctx.validReuseCtor ctor = some cls) (hmask : mask < 2 ^ 61)
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {l rc : Nat} {a : Lir.Word} {b : Body} {rest : List RVal}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem
@@ -2270,7 +2282,7 @@ theorem reset_wrapper_imm_exec {P : Lir.Program} {wrapper isU incProc decProc ds
     (hisU : P.funcs[isU]? = some Gen.isUnique)
     (hdec : P.funcs[decProc]? = some Gen.dec)
     (hvc : Own.Plain.Ctx.validReuseCtor ctor = some cls)
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {v : RVal} {w : Lir.Word} {rest : List RVal}
     {context base bump limit : Lir.Word} {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem

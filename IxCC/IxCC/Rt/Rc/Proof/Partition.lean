@@ -4,12 +4,14 @@ import IxCC.Rt.Rc.Proof.LiveMemory
 These lemmas preserve the actual region partition. Free-list bytes and
 pending-cursor correspondence are additional loop-invariant components. -/
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 def recycleSlots (target : Word) (slots : List Slot) : List Slot :=
   slots.map fun slot => if slot.address = target then {slot with kind := .free} else slot
 
-theorem ArenaPartition.recycle {heap addresses base bump limit slots}
+theorem ArenaPartition.recycle {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition heap addresses base bump limit slots) (target : Word)
     (hn : ∀ slot ∈ slots, slot.address = target → ∀ location, slot.kind ≠ .live location) :
     ArenaPartition heap addresses base bump limit (recycleSlots target slots) := by

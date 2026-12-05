@@ -1,4 +1,5 @@
 import IxCC.Rt.Rc.Array.Proof.UnifiedPackedOps
+import IxCC.Rt.Rc.Proof.NoNatCell
 
 /-! # End-to-End Soundness of the Certified Static-Kind RC Array Wrappers (`IxCC.Rt.Rc.Array.Proof.UnifiedOps`)
 
@@ -16,6 +17,10 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
+variable {nc : Bool}
+
 open Lir
 open IxCC.Own (RVal Heap Body OMode Cell)
 open IxCC.Own.Rc (Balance refsIn dynCount setCell dropAll releaseOne CanDup HeapOk BodyOk
@@ -27,14 +32,6 @@ open IxCC.X86 (Memory)
 open Ops
 
 /-! ## Small Shared Helper Lemmas -/
-
-private theorem asNat_val_eq {H : Heap} {v : RVal} {n : Nat}
-    (h : (Own.pmodel H).asNat (.val v) = some n) : v = .lit (.nat n) := by
-  cases v with
-  | lit l => cases l with
-    | nat m => simp [Own.pmodel, Own.PVal.asNat] at h; subst h; rfl
-    | str _ => simp [Own.pmodel, Own.PVal.asNat] at h
-  | ctor0 _ | loc _ | erased => simp [Own.pmodel, Own.PVal.asNat] at h
 
 private theorem bindParams_1 {a : Word} : bindParams {} [0] [a] = some (env1 a) := rfl
 private theorem bindParams_2 {a b : Word} : bindParams {} [0, 1] [a, b] = some (env2 a b) := rfl
@@ -74,7 +71,7 @@ private theorem mem_getElem?_of_mem {α : Type} {xs : List α} {x : α} (h : x �
   obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem h
   exact ⟨j, List.getElem?_eq_getElem hj⟩
 
-private theorem reusedHeap_cell_at {H : Heap} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
+private theorem reusedHeap_cell_at {H : Heap nc} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
     (Own.Rc.reusedHeap H l b).cell? k =
       if k = H.size then some (.live 1 .dyn b)
       else if k = l then some .dead
@@ -86,7 +83,7 @@ private theorem reusedHeap_cell_at {H : Heap} {l : Nat} {b : Body} (hl : l < H.s
     · subst h2; simp [h1]
     · simp [h1, h2, Ne.symm h2]
 
-private theorem dynCount_reusedHeap {H : Heap} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
+private theorem dynCount_reusedHeap {H : Heap nc} {l : Nat} {b : Body} (hl : l < H.size) (k : Nat) :
     dynCount (Own.Rc.reusedHeap H l b) k =
       if k = H.size then 1
       else if k = l then 0
@@ -99,7 +96,7 @@ private theorem dynCount_reusedHeap {H : Heap} {l : Nat} {b : Body} (hl : l < H.
     · subst h2; simp [h1]
     · simp [h1, h2]
 
-private theorem edgeCount_reusedHeap {H : Heap} {l : Nat} {body b : Body}
+private theorem edgeCount_reusedHeap {H : Heap nc} {l : Nat} {body b : Body}
     (hc : H.cell? l = some (.live 1 .dyn body)) (k : Nat) :
     edgeCount (Own.Rc.reusedHeap H l b) k + refsIn k body.fields =
       edgeCount H k + refsIn k b.fields := by
@@ -109,7 +106,7 @@ private theorem edgeCount_reusedHeap {H : Heap} {l : Nat} {body b : Body}
   have h2 := Own.Rc.edgeCount_free hc k
   omega
 
-private theorem unique_edgeCount_zero {H : Heap} {external : Nat → Nat} {l : Nat} {body : Body}
+private theorem unique_edgeCount_zero {H : Heap nc} {external : Nat → Nat} {l : Nat} {body : Body}
     (hbal : Balance H external []) (hc : H.cell? l = some (.live 1 .dyn body))
     (hext : 1 ≤ external l) :
     edgeCount H l = 0 ∧ external l = 1 := by
@@ -117,7 +114,7 @@ private theorem unique_edgeCount_zero {H : Heap} {external : Nat → Nat} {l : N
   simp only [dynCount, hc, refsIn, Nat.add_zero] at hb
   omega
 
-private theorem bounded_of_live_field {H : Heap} (hHok : HeapOk H) {l refs : Nat} {body : Body}
+private theorem bounded_of_live_field {H : Heap nc} (hHok : HeapOk H) {l refs : Nat} {body : Body}
     (hc : H.cell? l = some (.live refs .dyn body)) {u : RVal} (hu : u ∈ body.fields) :
     Own.Plain.Bounded H.size u := by
   have hl : l < H.size := Own.Proof.cell?_some hc
@@ -127,7 +124,7 @@ private theorem bounded_of_live_field {H : Heap} (hHok : HeapOk H) {l refs : Nat
     have := (hHok l refs .dyn body hc).2.2.2.2 ch hu
     show ch < H.size; omega
 
-private theorem arrElem_ne_self {H : Heap} (hHok : HeapOk H) {l refs : Nat} {body : Body}
+private theorem arrElem_ne_self {H : Heap nc} (hHok : HeapOk H) {l refs : Nat} {body : Body}
     (hc : H.cell? l = some (.live refs .dyn body)) {u : RVal} (hu : u ∈ body.fields) :
     u ≠ .loc l := by
   intro heq; subst heq
@@ -171,7 +168,7 @@ private theorem refused_of_not_can {bump limit : Word} {lists : Nat → List Wor
   · exact refused_of_not_room (by omega) (fun hr => hno ⟨by omega, hr⟩)
 
 private theorem boxed_arr_eq_kind
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {a : RVal} {w : Word} {fs : List RVal}
@@ -195,7 +192,7 @@ private theorem boxed_arr_eq_kind
     exact Or.inr ⟨l, refs, cap, body, slot, xs, rfl, hcA, hctorA, rfl, hneA, hsmA, hskA, haA, rfl,
       heven, hacA, hrelA⟩
 
-private theorem decArr_compose_arrKinds {H H₁ H₂ : Heap} {addresses addresses' : AddressMap}
+private theorem decArr_compose_arrKinds {H H₁ H₂ : Heap nc} {addresses addresses' : AddressMap}
     {mem mem1 mem2 : Memory} {v : RVal}
     (hak1 : ArrKindsPreserved H H₁ addresses addresses' mem mem1)
     (hd2 : dropAll H₁ [v] = some H₂)
@@ -206,7 +203,7 @@ private theorem decArr_compose_arrKinds {H H₁ H₂ : Heap} {addresses addresse
   obtain ⟨addr1, ha1, hload1⟩ := hak1 l' r1 m' b' k' hl' hc1' hk'
   exact ⟨addr1, ha1, (htag2 l' r' m' b' addr1 hc2' ha1).trans hload1⟩
 
-private theorem decArr_preserve_newKind {H₂ : Heap} {addresses' : AddressMap}
+private theorem decArr_preserve_newKind {H₂ : Heap nc} {addresses' : AddressMap}
     {mem1 mem2 : Memory} {ext2 : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word} {lNew : Nat} {k : ElemKind}
     (hready2 : UnifiedAllocatorReady H₂ addresses' mem2 ext2 context base bump limit slots lists)
@@ -226,7 +223,7 @@ private theorem decArr_preserve_newKind {H₂ : Heap} {addresses' : AddressMap}
       obtain ⟨addrN, haN, hloadN⟩ := hnew1
       exact ⟨addrN, haN, (htag2 lNew rN mN bN addrN hc2 haN).trans hloadN⟩
 
-private theorem incList_compose_arrKinds {H H₁ H₂ : Heap} {addresses addresses' : AddressMap}
+private theorem incList_compose_arrKinds {H H₁ H₂ : Heap nc} {addresses addresses' : AddressMap}
     {mem mem0 mem2 : Memory} {fs : List RVal}
     (hHok : HeapOk H) (hinc : Own.Plain.incList H fs = some H₁)
     (htag0 : LiveTagPreserved H₁ addresses mem mem0)
@@ -243,7 +240,7 @@ private theorem incList_compose_arrKinds {H H₁ H₂ : Heap} {addresses address
 private theorem dec_noop_imm {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll)
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists) :
     ∃ mem' slots' lists' c,
@@ -269,7 +266,7 @@ private theorem arrNextExternal_same {external : Nat → Nat} {op : Src.ArrOp} {
 
 theorem wrapEmpty_spec {P : Program}
     {fn : FunId} (hfn : P.funcs[fn]? = some wrapEmpty) {k : ElemKind}
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     {vs : List RVal} {ws : List Word} {res : RVal}
@@ -305,7 +302,7 @@ theorem wrapSize_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSize t.boxed))
     {k : ElemKind}
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -386,13 +383,13 @@ theorem wrapSize_spec {P : Program} {t : ArrStaticFns}
 
 /-! ## 3. `wrapGet` (`.ok` and `.trap`) -/
 
-theorem wrapGet_spec_ok {P : Program} {t : ArrStaticFns}
+theorem wrapGet_spec_okN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapGet t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word} {res : RVal}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .get vs)
@@ -410,7 +407,7 @@ theorem wrapGet_spec_ok {P : Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq hnat; subst hveq
+        have hveq := hno.asNat_val hnat; subst hveq
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         dsimp only at heval
@@ -450,13 +447,13 @@ theorem wrapGet_spec_ok {P : Program} {t : ArrStaticFns}
               (evalArgs2 (by unfold env2; arg_eval) (by arg_eval)) hok.get rfl hgetR (.refl _) rfl
   | [], heval | [_], heval | _ :: _ :: _ :: _, heval => simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
 
-theorem wrapGet_spec_trap {P : Program} {t : ArrStaticFns}
+theorem wrapGet_spec_trapN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapGet t.boxed))
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
+    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .get vs)
@@ -472,7 +469,7 @@ theorem wrapGet_spec_trap {P : Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq hnat; subst hveq
+        have hveq := hno.asNat_val hnat; subst hveq
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         dsimp only at heval
@@ -522,13 +519,13 @@ theorem wrapGet_spec_trap {P : Program} {t : ArrStaticFns}
 
 /-! ## 4. `wrapSet` (`.trap` and `.ok`) -/
 
-theorem wrapSet_spec_trap {P : Program} {t : ArrStaticFns}
+theorem wrapSet_spec_trapN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSet t.boxed))
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
+    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .set vs)
@@ -544,7 +541,7 @@ theorem wrapSet_spec_trap {P : Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq hnat; subst hveq
+        have hveq := hno.asNat_val hnat; subst hveq
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
@@ -605,13 +602,13 @@ theorem wrapSet_spec_trap {P : Program} {t : ArrStaticFns}
   | [], heval | [_], heval | [_, _], heval | _ :: _ :: _ :: _ :: _, heval =>
     simp [Own.Plain.evalArr, Src.ArrOp.eval] at heval
 
-theorem wrapSet_spec_ok {P : Program} {t : ArrStaticFns}
+theorem wrapSet_spec_okN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSet t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word} {res : RVal}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hcons : ∀ k, refsIn k (Own.Plain.consumedVals (Own.Plain.arrSig .set).args vs) ≤ external k)
     (hdup : ∀ v ∈ vs, CanDup H v)
@@ -632,7 +629,7 @@ theorem wrapSet_spec_ok {P : Program} {t : ArrStaticFns}
       cases hnat : (Own.pmodel H).asNat (.val iv) with
       | none => simp [hasP, hnat] at heval
       | some idx =>
-        have hveq := asNat_val_eq hnat; subst hveq
+        have hveq := hno.asNat_val hnat; subst hveq
         obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
         rw [hasP, hnat] at heval
         simp only [List.length_map] at heval
@@ -1061,7 +1058,7 @@ theorem wrapSet_spec_ok {P : Program} {t : ArrStaticFns}
 theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPush t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -1599,7 +1596,7 @@ theorem wrapPush_spec {P : Program} {t : ArrStaticFns}
 theorem wrapPop_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapPop t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -2097,7 +2094,7 @@ private theorem wrapReplicate_loop {P : Program} {t : ArrStaticFns}
     (hallocDisj : ∀ s ∈ slots, s.kind ≠ .free →
       s.address.toNat + classBytes s.cls ≤ b.toNat ∨ b.toNat + classBytes cls ≤ s.address.toNat)
     (hallocB : Allocated base bump' lists' b (classBytes cls)) :
-    ∀ (rem j : Nat) (H : Heap) (ext : Nat → Nat) (mem0 mem : Memory) (e : Env),
+    ∀ (rem j : Nat) (H : Heap nc) (ext : Nat → Nat) (mem0 mem : Memory) (e : Env),
       j + rem = n → 1 ≤ j →
       HeapOk H →
       UnifiedAllocatorReady H addresses mem0 ext context base bump limit slots lists →
@@ -2107,7 +2104,7 @@ private theorem wrapReplicate_loop {P : Program} {t : ArrStaticFns}
       e[1]? = some w1 → e[2]? = some (UInt64.ofNat n) → e[3]? = some b →
       ArrShell mem b 1 cls cap .boxed 0 →
       ElemsAt mem b .boxed 0 (List.replicate j w1) →
-      (∃ (H' : Heap) (mem0' mem' : Memory) (e' : Env),
+      (∃ (H' : Heap nc) (mem0' mem' : Memory) (e' : Env),
         Own.Plain.incList H (List.replicate rem v) = some H' ∧
         H'.size = H.size ∧ HeapOk H' ∧
         UnifiedAllocatorReady H' addresses mem0' (fun k => ext k + refsIn k (List.replicate rem v))
@@ -2463,13 +2460,13 @@ private theorem wrapReplicate_loop {P : Program} {t : ArrStaticFns}
       exact Sem.Reaches.star (c := 0) hpre
         (reaches_call hfn rfl (by body_pos) rfl (evalArgs1 (by arg_eval)) hok.fns.inc rfl hfailM)
 
-theorem wrapReplicate_spec {P : Program} {t : ArrStaticFns}
+theorem wrapReplicate_specN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapReplicate t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word} {res : RVal}
     (hcons : ∀ k, refsIn k (Own.Plain.consumedVals (Own.Plain.arrSig .replicate).args vs) ≤ external k)
     (hdup : ∀ v ∈ vs, CanDup H v)
     (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v)
@@ -2485,7 +2482,7 @@ theorem wrapReplicate_spec {P : Program} {t : ArrStaticFns}
     cases hnat : (Own.pmodel H).asNat (.val nv) with
     | none => simp [hnat] at heval
     | some n =>
-      have hveq := asNat_val_eq hnat; subst hveq
+      have hveq := hno.asNat_val hnat; subst hveq
       rw [hnat] at heval
       simp only [Own.pmodel, Own.PVal.arr, ← List.map_replicate, Own.Plain.pvals_map] at heval
       obtain ⟨hnLt, _, hshr⟩ := valueWord_nat_shr1 hw0
@@ -2741,13 +2738,13 @@ theorem wrapReplicate_spec {P : Program} {t : ArrStaticFns}
 
 /-! ## 8. `wrapExtract` -/
 
-theorem wrapExtract_spec {P : Program} {t : ArrStaticFns}
+theorem wrapExtract_specN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapExtract t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word} {res : RVal}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
     (hkIn : ArrInputsKindOk H none addresses mem .boxed .extract vs)
@@ -2768,8 +2765,8 @@ theorem wrapExtract_spec {P : Program} {t : ArrStaticFns}
         cases hsp : (Own.pmodel H).asNat (.val spV) with
         | none => simp [hasP, hst, hsp] at heval
         | some stop =>
-          have hstEq := asNat_val_eq hst; subst hstEq
-          have hspEq := asNat_val_eq hsp; subst hspEq
+          have hstEq := hno.asNat_val hst; subst hstEq
+          have hspEq := hno.asNat_val hsp; subst hspEq
           obtain ⟨fs, has, rfl⟩ := Own.Plain.pmodel_asArr_val hasP
           rw [hasP, hst, hsp] at heval
           simp only [Own.pmodel, Own.PVal.arr] at heval
@@ -2907,13 +2904,13 @@ theorem wrapExtract_spec {P : Program} {t : ArrStaticFns}
 
 /-! ## 9. `wrapCopySlice` -/
 
-theorem wrapCopySlice_spec {P : Program} {t : ArrStaticFns}
+theorem wrapCopySlice_specN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapCopySlice t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word} {res : RVal}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hcons : ∀ k, refsIn k (Own.Plain.consumedVals (Own.Plain.arrSig .copySlice).args vs) ≤ external k)
     (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
@@ -2942,9 +2939,9 @@ theorem wrapCopySlice_spec {P : Program} {t : ArrStaticFns}
             cases hln : (Own.pmodel H).asNat (.val lenV) with
             | none => simp [hasS, hso, hasD, hdo, hln] at heval
             | some len =>
-              have hsoE := asNat_val_eq hso; subst hsoE
-              have hdoE := asNat_val_eq hdo; subst hdoE
-              have hlnE := asNat_val_eq hln; subst hlnE
+              have hsoE := hno.asNat_val hso; subst hsoE
+              have hdoE := hno.asNat_val hdo; subst hdoE
+              have hlnE := hno.asNat_val hln; subst hlnE
               obtain ⟨fsS, hS, rfl⟩ := Own.Plain.pmodel_asArr_val hasS
               obtain ⟨fsD, hD, rfl⟩ := Own.Plain.pmodel_asArr_val hasD
               rw [hasS, hso, hasD, hdo, hln] at heval
@@ -3284,7 +3281,7 @@ theorem wrapCopySlice_spec {P : Program} {t : ArrStaticFns}
 theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
     (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapAppend t.boxed))
-    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H H' : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
     (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
@@ -3567,7 +3564,7 @@ theorem wrapAppend_spec {P : Program} {t : ArrStaticFns}
 /-! ## Master Dispatch Theorem (`arr_wrapper_spec` — 12/12 `Src.ArrOp`s) -/
 
 /-- The 10 non-list array operations do not inspect `lc`. -/
-private theorem evalArr_lc_irrel {H : Heap} {op : Src.ArrOp} {vs : List RVal}
+private theorem evalArr_lc_irrel {H : Heap nc} {op : Src.ArrOp} {vs : List RVal}
     {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     (hne1 : op ≠ .ofList) (hne2 : op ≠ .toList) :
     Own.Plain.evalArr H op vs lc = Own.Plain.evalArr H op vs none := by
@@ -3588,6 +3585,8 @@ private theorem evalArr_lc_irrel {H : Heap} {op : Src.ArrOp} {vs : List RVal}
       match vs with
       | [_, _, _, _, _] => rfl
       | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => rfl
+    | toLimbs => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
+    | ofLimbs => match vs with | [_] => rfl | [] | _ :: _ :: _ => rfl
   unfold Own.Plain.evalArr
   cases h : op.eval (Own.pmodel H lc) (vs.map .val) with
   | trap | stuck | timeout | resource _ => rw [← hev, h]
@@ -3621,16 +3620,16 @@ For any `k : ElemKind` and `op` accepted by `supportedArrOp op = true` installed
    the exact post-heap `H'` (preserving `ArrKindsPreserved` and establishing `ArrResKindOk`), OR
    halts with `.resource .heap`.
 2. If `Own.Plain.evalArr H op vs lc = .trap`, calling `wrapId k op` halts with `.trap`. -/
-theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
+theorem arr_wrapper_specN {P : Program} {t : ArrStaticFns}
     {wrapId : ElemKind → Src.ArrOp → Option FunId}
     {ll : ListLayout} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
     (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true) (hlc : ListCtorsMatch ll lc)
     {k : ElemKind} {op : Src.ArrOp} (hsup : supportedArrOp op = true)
     (htoListPin : op = .toList → lc.isSome = true)
-    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
-    (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
+    (hHok : HeapOk H) (hno : Own.NoNatCell H) {vs : List RVal} {ws : List Word}
     (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
     (hcons : ∀ k', refsIn k' (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) ≤ external k')
     (hdup : ∀ v ∈ vs, CanDup H v)
@@ -3662,6 +3661,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
     | copySlice => match args with | [a, s, d, t, l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> cases (Own.pmodel H lc).asNat s <;> cases (Own.pmodel H lc).asArr d <;> cases (Own.pmodel H lc).asNat t <;> cases (Own.pmodel H lc).asNat l <;> simp | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | _ :: _ :: _ :: _ :: _ :: _ :: _ => simp [Src.ArrOp.eval]
     | ofList => match args with | [l] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asList l <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
     | toList => match args with | [a] => simp only [Src.ArrOp.eval]; cases (Own.pmodel H lc).asArr a <;> simp | [] | _ :: _ :: _ => simp [Src.ArrOp.eval]
+    | toLimbs | ofLimbs => exact fun h => absurd (Src.ArrOp.eval_trap h) (by decide)
   have hnoTrap : ∀ {op' : Src.ArrOp}, op'.mayTrap = false →
       Own.Plain.evalArr H op' vs lc ≠ .trap := by
     intro op' hmt he
@@ -3712,6 +3712,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
     refine ⟨fn, wf, hwid, hfn, ?_, ?_⟩
     · intro res H' heval
       cases op with
+      | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
       | toList =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         have hsome := htoListPin rfl
@@ -3735,7 +3736,7 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
       | replicate =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at heval
-        obtain ⟨w0, w1, rfl, hout⟩ := wrapReplicate_spec hok hfn h hHok hcons hdup hbnd hrel heval
+        obtain ⟨w0, w1, rfl, hout⟩ := wrapReplicate_specN hok hfn h hHok hno hcons hdup hbnd hrel heval
         exact ⟨env2 w0 w1, bindParams_2, hout⟩
       | size =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
@@ -3745,13 +3746,13 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
       | get =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at heval
-        obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_ok hok hfn h hHok hc0 hrel
+        obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_okN hok hfn h hHok hno hc0 hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 <;> exact hkIn) heval
         exact ⟨env2 w0 w1, bindParams_2, hout⟩
       | set =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at heval
-        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_ok hok hfn h hHok hc0 hcons hdup hbnd hrel
+        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_okN hok hfn h hHok hno hc0 hcons hdup hbnd hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 with | nil => exact hkIn | cons c t3 => cases t3 <;> exact hkIn) heval
         exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
       | push =>
@@ -3775,33 +3776,35 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
       | extract =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at heval
-        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapExtract_spec hok hfn h hHok hc0 hrel
+        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapExtract_specN hok hfn h hHok hno hc0 hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 with | nil => exact hkIn | cons c t3 => cases t3 <;> exact hkIn) heval
         exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
       | copySlice =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at heval
-        obtain ⟨w0, w1, w2, w3, w4, rfl, hout⟩ := wrapCopySlice_spec hok hfn h hHok hc0 hcons hrel
+        obtain ⟨w0, w1, w2, w3, w4, rfl, hout⟩ := wrapCopySlice_specN hok hfn h hHok hno hc0 hcons hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 with | nil => exact hkIn | cons c t3 => cases t3 with | nil => exact hkIn | cons d t4 => cases t4 with | nil => exact hkIn | cons e t5 => cases t5 <;> exact hkIn) heval
         exact ⟨env5 w0 w1 w2 w3 w4, bindParams_5, hout⟩
     · intro htrap
       cases op with
+      | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
       | empty | replicate | size | push | pop | append | extract | copySlice | ofList | toList =>
         exact absurd htrap (hnoTrap rfl)
       | get =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at htrap
-        obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_trap hok hfn h hHok hc0 hrel
+        obtain ⟨w0, w1, rfl, hout⟩ := wrapGet_spec_trapN hok hfn h hHok hno hc0 hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 <;> exact hkIn) htrap
         exact ⟨env2 w0 w1, bindParams_2, hout⟩
       | set =>
         simp only [arrOpWrapperFunc, Option.some.injEq] at hwf; subst hwf
         rw [evalArr_lc_irrel (by decide) (by decide)] at htrap
-        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_trap hok hfn h hHok hc0 hrel
+        obtain ⟨w0, w1, w2, rfl, hout⟩ := wrapSet_spec_trapN hok hfn h hHok hno hc0 hrel
           (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 with | nil => exact hkIn | cons c t3 => cases t3 <;> exact hkIn) htrap
         exact ⟨env3 w0 w1 w2, bindParams_3, hout⟩
   | packed pw =>
     cases op with
+    | toLimbs | ofLimbs => simp [supportedArrOp] at hsup
     | empty =>
       obtain ⟨fn, wf, hwidB, hwf, hfn⟩ := hok.wrapperBoxed .empty hsup
       have hwid : wrapId (.packed pw) .empty = some fn := (hok.wrapperPacked pw .empty).trans hwidB
@@ -3932,5 +3935,149 @@ theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
       obtain ⟨w0, w1, rfl, hout⟩ := wrapAppend_packed_spec hok hfn h hHok hc0 hcons hargs
         (by cases vs with | nil => exact hkIn | cons a t => cases t with | nil => exact hkIn | cons b t2 => cases t2 <;> exact hkIn) heval
       exact ⟨env2 w0 w1, bindParams_2, hout⟩
+
+/-! ## Today's statements, at the default mode
+
+Each is its `N` sibling (either mode, on a heap with no natural's cell, `Own.NoNatCell`) at the
+default mode, where every heap has none (`Own.noNatCell_default`). -/
+
+theorem wrapGet_spec_ok {P : Program} {t : ArrStaticFns}
+    {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapGet t.boxed))
+    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (hkIn : ArrInputsKindOk H none addresses mem .boxed .get vs)
+    (heval : Own.Plain.evalArr H .get vs = .ok (res, H')) :
+    ∃ w0 w1, ws = [w0, w1] ∧
+      ArrCallOutcomeK P fn (env2 w0 w1) .boxed .get H H' res addresses mem
+        (arrNextExternal external .get vs res) context base bump limit :=
+  wrapGet_spec_okN hok hfn h hHok (Own.noNatCell_default _) hc0 hrel hkIn heval
+
+theorem wrapGet_spec_trap {P : Program} {t : ArrStaticFns}
+    {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapGet t.boxed))
+    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (hkIn : ArrInputsKindOk H none addresses mem .boxed .get vs)
+    (heval : Own.Plain.evalArr H .get vs = .trap) :
+    ∃ w0 w1, ws = [w0, w1] ∧ ArrTrapOutcome P fn (env2 w0 w1) mem context :=
+  wrapGet_spec_trapN hok hfn h hHok (Own.noNatCell_default _) hc0 hrel hkIn heval
+
+theorem wrapSet_spec_trap {P : Program} {t : ArrStaticFns}
+    {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSet t.boxed))
+    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (hkIn : ArrInputsKindOk H none addresses mem .boxed .set vs)
+    (heval : Own.Plain.evalArr H .set vs = .trap) :
+    ∃ w0 w1 w2, ws = [w0, w1, w2] ∧ ArrTrapOutcome P fn (env3 w0 w1 w2) mem context :=
+  wrapSet_spec_trapN hok hfn h hHok (Own.noNatCell_default _) hc0 hrel hkIn heval
+
+theorem wrapSet_spec_ok {P : Program} {t : ArrStaticFns}
+    {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapSet t.boxed))
+    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hcons : ∀ k, refsIn k (Own.Plain.consumedVals (Own.Plain.arrSig .set).args vs) ≤ external k)
+    (hdup : ∀ v ∈ vs, CanDup H v)
+    (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v)
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (hkIn : ArrInputsKindOk H none addresses mem .boxed .set vs)
+    (heval : Own.Plain.evalArr H .set vs = .ok (res, H')) :
+    ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
+      ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .set H H' res addresses mem
+        (arrNextExternal external .set vs res) context base bump limit :=
+  wrapSet_spec_okN hok hfn h hHok (Own.noNatCell_default _) hc0 hcons hdup hbnd hrel hkIn heval
+
+theorem wrapReplicate_spec {P : Program} {t : ArrStaticFns}
+    {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapReplicate t.boxed))
+    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hcons : ∀ k, refsIn k (Own.Plain.consumedVals (Own.Plain.arrSig .replicate).args vs) ≤ external k)
+    (hdup : ∀ v ∈ vs, CanDup H v)
+    (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v)
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (heval : Own.Plain.evalArr H .replicate vs = .ok (res, H')) :
+    ∃ w0 w1, ws = [w0, w1] ∧
+      ArrCallOutcomeK P fn (env2 w0 w1) .boxed .replicate H H' res addresses mem
+        (arrNextExternal external .replicate vs res) context base bump limit :=
+  wrapReplicate_specN hok hfn h hHok (Own.noNatCell_default _) hcons hdup hbnd hrel heval
+
+theorem wrapExtract_spec {P : Program} {t : ArrStaticFns}
+    {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapExtract t.boxed))
+    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (hkIn : ArrInputsKindOk H none addresses mem .boxed .extract vs)
+    (heval : Own.Plain.evalArr H .extract vs = .ok (res, H')) :
+    ∃ w0 w1 w2, ws = [w0, w1, w2] ∧
+      ArrCallOutcomeK P fn (env3 w0 w1 w2) .boxed .extract H H' res addresses mem
+        (arrNextExternal external .extract vs res) context base bump limit :=
+  wrapExtract_specN hok hfn h hHok (Own.noNatCell_default _) hc0 hrel hkIn heval
+
+theorem wrapCopySlice_spec {P : Program} {t : ArrStaticFns}
+    {wrapId : ElemKind → Src.ArrOp → Option FunId} {ll : ListLayout}
+    (hok : ArrWrapperOk P t wrapId ll) {fn : FunId} (hfn : P.funcs[fn]? = some (wrapCopySlice t.boxed))
+    {H H' : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word} {res : RVal}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hcons : ∀ k, refsIn k (Own.Plain.consumedVals (Own.Plain.arrSig .copySlice).args vs) ≤ external k)
+    (hrel : ListRel (fun v u => valueWord addresses v = some u) vs ws)
+    (hkIn : ArrInputsKindOk H none addresses mem .boxed .copySlice vs)
+    (heval : Own.Plain.evalArr H .copySlice vs = .ok (res, H')) :
+    ∃ w0 w1 w2 w3 w4, ws = [w0, w1, w2, w3, w4] ∧
+      ArrCallOutcomeK P fn (env5 w0 w1 w2 w3 w4) .boxed .copySlice H H' res addresses mem
+        (arrNextExternal external .copySlice vs res) context base bump limit :=
+  wrapCopySlice_specN hok hfn h hHok (Own.noNatCell_default _) hc0 hcons hrel hkIn heval
+
+theorem arr_wrapper_spec {P : Program} {t : ArrStaticFns}
+    {wrapId : ElemKind → Src.ArrOp → Option FunId}
+    {ll : ListLayout} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
+    (hok : ArrWrapperOk P t wrapId ll) (hll : ll.ok = true) (hlc : ListCtorsMatch ll lc)
+    {k : ElemKind} {op : Src.ArrOp} (hsup : supportedArrOp op = true)
+    (htoListPin : op = .toList → lc.isSome = true)
+    {H : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
+    (h : UnifiedAllocatorReady H addresses mem external context base bump limit slots lists)
+    (hHok : HeapOk H) {vs : List RVal} {ws : List Word}
+    (hc0 : ∀ v ∈ vs, ∀ c, v = .ctor0 c → c.key = .arr → c = Fir.arrInfo 0)
+    (hcons : ∀ k', refsIn k' (Own.Plain.consumedVals (Own.Plain.arrSig op).args vs) ≤ external k')
+    (hdup : ∀ v ∈ vs, CanDup H v)
+    (hbnd : ∀ v ∈ vs, Own.Plain.Bounded H.size v)
+    (hargs : ArrArgsRel addresses (arrOpParamWidths k op) vs ws)
+    (hkIn : ArrInputsKindOk H lc addresses mem k op vs) :
+    ∃ fn wf, wrapId k op = some fn ∧ P.funcs[fn]? = some wf ∧
+      (∀ {res H'}, Own.Plain.evalArr H op vs lc = .ok (res, H') →
+        ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
+          ArrCallOutcomeK P fn entryEnv k op H H' res addresses mem
+            (arrNextExternal external op vs res) context base bump limit) ∧
+      (Own.Plain.evalArr H op vs lc = .trap →
+        ∃ entryEnv, bindParams {} wf.params ws = some entryEnv ∧
+          ArrTrapOutcome P fn entryEnv mem context) :=
+  arr_wrapper_specN hok hll hlc hsup htoListPin h hHok (Own.noNatCell_default _) hc0 hcons hdup hbnd hargs hkIn
 
 end IxCC.Rt.Rc.Array

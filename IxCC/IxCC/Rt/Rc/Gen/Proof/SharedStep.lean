@@ -4,6 +4,8 @@ import IxCC.Rt.Rc.Gen.Proof.CountOps
 import IxCC.Rt.Rc.Proof.CountEncoding
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Own IxCC.Own.Rc
@@ -13,7 +15,7 @@ open IxCC.Rt.Proof
 memory access and branch fact; only the cutpoint register correspondence is
 an input. The exact source heap and real target memory updates agree. -/
 theorem ReleaseInvariant.shared_step
-    {heap addresses mem external location frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external location frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external (some (.loc location)) frames
       context base bump limit slots lists)
     {rc body address} (hc : heap.cell? location = some (.live (rc+2) .dyn body))

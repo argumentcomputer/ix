@@ -73,12 +73,13 @@ private theorem alloc_takeArgs_noPriv {Γ Γ₁ : Ctx} {ρo : Own.Env} {priv : N
     exact hfind args vs Γ Γ₁ hev ht (Own.Plain.Ctx.Weaker.refl Γ) hmem
 
 /-- **`x := C args`** with at least one field. -/
-theorem allocation_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem allocation_resultN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     {x : Fir.Var} {ctor : Fir.CtorInfo} {args : List Fir.Arg} (positive : 0 < ctor.arity)
     {k : Own.Plain.Code}
-    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
     PhysicalCode F P config pairs main clock sourceJoins (.bind x (.ctor ctor args) k)
-      borrows bodies uniqs := by
+      borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -92,7 +93,7 @@ theorem allocation_result (admission : CodeAdmission F bodies P config pairs fun
   have argsArity : args.length = ctor.arity := by
     simp only [Own.Plain.rhsIn, Bool.and_eq_true, decide_eq_true_eq] at rhsScope
     exact rhsScope.1.1.1.1
-  obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+  obtain ⟨Γ', hbind, typed⟩ := checkCode_bindN before.typed (by intro _ _ h; cases h)
   have nonzero : (ctor.arity == 0) = false := by simp; omega
   simp only [Own.Plain.bindCtx, nonzero, Bool.false_eq_true, ↓reduceIte] at hbind
   obtain ⟨Γ₁, taken, hΓ⟩ := Own.Plain.except_bind_ok hbind
@@ -118,7 +119,7 @@ theorem allocation_result (admission : CodeAdmission F bodies P config pairs fun
   have frameArgs : Own.evalArgs source.env args = some fields := Cfg.Proof.evalArgs_sub lexical ownArgs
   obtain ⟨tail, bindingHead, _⟩ := bind_layout before.layout .erased
   have head : source.rest = .bind x (.alloc ctor args .shared) :: tail := bindingHead
-  have real := checked_binding_real admission.scopedProgram before.layout sourceLookup
+  have real := checked_binding_realN admission.gate before.layout sourceLookup
     (by simp [Own.immRhs, reserved]) (by simp [Own.immRhs, isReuseOp])
   have noRaw : ∀ y, (tablesOf P pairs).rawVar source.fn y = false := by
     obtain ⟨actual, _, consuming, _, _⟩ := before.frame.cursor.next head
@@ -255,6 +256,14 @@ theorem allocation_result (admission : CodeAdmission F bodies P config pairs fun
         {target with pos := target.pos+1, env := target.env.insert x address, dsts := []}
         memory' context base bump' limit regionBytes slots' lists' callers sourceLookup activation heap')
   · exact ResultAt.of_fails failure
+
+theorem allocation_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {x : Fir.Var} {ctor : Fir.CtorInfo} {args : List Fir.Arg} (positive : 0 < ctor.arity)
+    {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.bind x (.ctor ctor args) k)
+      borrows bodies uniqs :=
+  allocation_resultN admission positive next
 
 end
 

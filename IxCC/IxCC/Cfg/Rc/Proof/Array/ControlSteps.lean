@@ -871,6 +871,8 @@ theorem arr_entry_activation {config : Rt.Config} {F : Fir.Program}
     (fun _ _ h => nomatch h),
     ArrayUniq.UOk.funEntry (source.params.map Prod.fst) (borrows.getD f []) (uniqs.getD f ([], false)).1,
     ArrayUniq.collectProgram_sound F bodies borrows uniqs range sourceLookup bodyLookup,
+    (fun _ h => nomatch h),
+    ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs range sourceLookup bodyLookup⟩,
     (fun _ h => nomatch h)⟩
   intro actualBlock actualBlockLookup
   have sameBlock : actualBlock = { block with body := body' } :=
@@ -1537,6 +1539,28 @@ private theorem uniqSetsOk_of_ownCase {uniqs : Own.Plain.UniqSigs} {ctors : List
     · cases hch; exact hal.1
     · exact ih hal.2 hch
 
+private theorem uniqDecsOk_of_ownCase {uniqs : Own.Plain.UniqSigs} {ctors : List Lam.CtorInfo}
+    {jUniqs : Own.Plain.JUniq} {umap : DropUniq.UniqDecMap} {U : Src.NatSet}
+    {x : Fir.Var} {key : Key.CtorKey} {alts : List Own.Plain.Alt} {dflt : Option Own.Plain.Code}
+    {body : Own.Plain.Code}
+    (h : DropUniq.UniqDecsOkSome uniqs ctors jUniqs umap U (.case x alts dflt))
+    (hch : ownCase key alts dflt = some body) :
+    DropUniq.UniqDecsOkSome uniqs ctors jUniqs umap U body := by
+  obtain ⟨sb, hal, hd⟩ := h.alts
+  refine ⟨sb, ?_⟩
+  clear h
+  induction alts with
+  | nil =>
+    cases dflt with
+    | none => simp [ownCase] at hch
+    | some c => simp only [ownCase, Option.some.injEq] at hch; subst hch; exact hd
+  | cons a rest ih =>
+    cases a with | mk k b =>
+    simp only [ownCase] at hch
+    split at hch
+    · cases hch; exact hal.1
+    · exact ih hch hal.2
+
 /-- **`.case x alts dflt`** on the certified RC array route. -/
 theorem arr_case_result
     (admission : ArrCodeAdmission F bodies P config pairs functions borrows uniqs ll)
@@ -1661,7 +1685,9 @@ theorem arr_case_result
               fun hno => by rw [erased]; obtain ⟨hal, hd⟩ := code_hasToList_case (before.noToList hno); exact firCase_hasToList hal hd selected,
               before.joinsNoToList, huokB,
               by rw [sameFn]; exact uniqSetsOk_of_ownCase before.uniqSetsOk.1 before.uniqSetsOk.2 chosen,
-              by rw [sameFn]; exact before.joinsUniqOk⟩
+              by rw [sameFn]; exact before.joinsUniqOk,
+              by rw [sameFn]; exact uniqDecsOk_of_ownCase before.uniqDecsOk chosen,
+              by rw [sameFn]; exact before.joinsDecsOk⟩
           have smaller : (Own.Plain.eraseCode body).size <
               (Own.Plain.eraseCode (.case x alts dflt)).size := by
             have size := firCase_size selected
@@ -1999,6 +2025,18 @@ theorem arr_jump_result
           rcases hmemO.2 je hje with hmem | rfl
           · exact before.joinsUniqOk je hmem
           · exact before.joinsUniqOk eo hmemO.1
+        have hdecsJ : DropUniq.UniqDecsOkSome uniqs F.ctors jUniqs
+            ((arrUniqSetsOf F bodies borrows uniqs).decs.getD after.fn .leaf)
+            (ArrayUniq.joinEntryUniq eo.params (jUniqs.getD eo.id [])) eo.body := by
+          rw [sameFn]; exact before.joinsDecsOk eo hmemO.1
+        have hjoinsDecsJ : ∀ je ∈ eo.after resto,
+            DropUniq.UniqDecsOkSome uniqs F.ctors jUniqs
+              ((arrUniqSetsOf F bodies borrows uniqs).decs.getD after.fn .leaf)
+              (ArrayUniq.joinEntryUniq je.params (jUniqs.getD je.id [])) je.body := by
+          intro je hje; rw [sameFn]
+          rcases hmemO.2 je hje with hmem | rfl
+          · exact before.joinsDecsOk je hmem
+          · exact before.joinsDecsOk eo hmemO.1
         have activation : ArrActivation F P pairs
             (arrSourceStage P (arrRawSource config F P pairs) main ll) H addresses memory
             external (lexd ++ entry.params) Γb Δb (Fir.bindAll entry.env entry.params ws)
@@ -2011,7 +2049,7 @@ theorem arr_jump_result
             by rw [erased]; exact scope, running, fused,
             fun hno => by rw [erased]; exact (lookupJ_hasToList (before.joinsNoToList hno) found).1,
             fun hno => (lookupJ_hasToList (before.joinsNoToList hno) found).2,
-            huokJ, huniqSetsJ, hjoinsUniqJ⟩
+            huokJ, huniqSetsJ, hjoinsUniqJ, hdecsJ, hjoinsDecsJ⟩
         have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ [])
             context base bump limit regionBytes slots lists :=
           ⟨by simpa only [List.append_nil] using (by rw [← holdRoots_sameRefs refs]; simpa using heap.ready),
@@ -2204,6 +2242,8 @@ theorem arr_self_entry_activation {F : Fir.Program} {bodies : Src.NatMap Own.Pla
       ArrayUniq.UOk.funEntry (sourceFunction.params.map Prod.fst) (borrows.getD source.fn [])
         (uniqs.getD source.fn ([], false)).1,
       ArrayUniq.collectProgram_sound F bodies borrows uniqs range sourceLookup bodyLookup,
+      (fun _ h => nomatch h),
+      ⟨_, DropUniq.collectAll_sound F bodies borrows uniqs range sourceLookup bodyLookup⟩,
       (fun _ h => nomatch h)⟩
     intro consumedTarget foundTarget
     rw [foundTarget] at actualEntryLookup; cases actualEntryLookup
@@ -2726,7 +2766,7 @@ theorem arr_call_result
                   (!Own.Plain.mapHasEnsureUnique bodies) :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
-                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk⟩
+                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
                 (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs
@@ -2768,7 +2808,7 @@ theorem arr_call_result
                   (!Own.Plain.mapHasEnsureUnique bodies) :=
                 ⟨state, typed, resume returned.value, resumedFrame, hshape', bodyScope, hfinalRun,
                   fused returned.value, fun hno => (code_hasToList_bind (before.noToList hno)).2,
-                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk⟩
+                  before.joinsNoToList, huokAll, before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
               exact ArrResultAt.prefix allTrace hreach hpriv' returned.history returned.liveBack
                 ⟨returned.memory, rfl, returned.arrKinds⟩ (by omega)
                 (next returned.heap returned.addresses external retUniq priv rslots slotVals jUniqs

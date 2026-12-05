@@ -271,6 +271,30 @@ theorem stmt_of {kc kThm : KKey} {w : Width} {op : WordOp} {tk tk' : TowKeys}
       · cases h2
     · cases h
 
+theorem stmt3_of {kc kThm : KKey} {w : Width} {op : WordOp} {tk tk' : TowKeys}
+    (h : wordStmt3B env kc kThm w op tk tk' = true) : WordStmt3 env kc kThm w op tk tk' := by
+  unfold wordStmt3B at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨h3, h⟩ := h
+  split at h
+  · rename_i f hf
+    simp only [Bool.and_eq_true] at h
+    obtain ⟨h1, h2⟩ := h
+    refine ⟨of_decide_eq_true h3, f, hf, fun o ho => keyStored_of (List.all_eq_true.mp h1 o ho), ?_⟩
+    split at h2
+    · rename_i cv pf hft
+      exact ⟨cv, pf, _, _, _, hft, of_decide_eq_true h2⟩
+    · cases h2
+  · cases h
+
+/-- An entry's statement decided (`wordStmtB` or `wordStmt3B`): `WordStmt` or `WordStmt3`. -/
+theorem stmts_of {kc kThm : KKey} {w : Width} {op : WordOp} {tk tk' : TowKeys}
+    (h : (wordStmtB env kc kThm w op tk tk' || wordStmt3B env kc kThm w op tk tk') = true) :
+    WordStmt env kc kThm w op tk tk' ∨ WordStmt3 env kc kThm w op tk tk' := by
+  rcases Bool.or_eq_true_iff.mp h with h | h
+  · exact .inl (stmt_of h)
+  · exact .inr (stmt3_of h)
+
 theorem widthTable_lookup (w : Width) :
     (widthTable p env κ lpsOf Sl).lookup w = some (widthB p env κ lpsOf Sl w) := by
   cases w <;> rfl
@@ -292,7 +316,7 @@ theorem wordFactsOnly_of_check (h : wordBOnly p env κ lpsOf Sl = true) :
   split at hs
   · rename_i tk tk' hk hk'
     exact ⟨head_of hh, eqBasis_of_check hE, tk, tk', width_of (hwok _ hw) hk,
-      width_of (hwok _ hw') hk', stmt_of hs⟩
+      width_of (hwok _ hw') hk', stmts_of hs⟩
   · cases hs
 
 /-- **The word check is sound**: it establishes the word clause (`WordFactsOnly ∧ NoArray ∧ NoLimb`). -/
@@ -313,7 +337,7 @@ theorem wordFacts_of_check (h : wordB p env κ lpsOf Sl = true) :
     split at hs
     · rename_i tk tk' hk hk'
       exact ⟨head_of hh, eqBasis_of_check hE, tk, tk', width_of (hwok _ hw) hk,
-        width_of (hwok _ hw') hk', stmt_of hs⟩
+        width_of (hwok _ hw') hk', stmts_of hs⟩
     · cases hs
   · intro c op thm hc hr
     unfold wordB at h

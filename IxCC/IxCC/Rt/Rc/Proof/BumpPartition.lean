@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Proof.AllocatorReady
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 def bumpSlot (bump : Word) (fields : Nat) : Slot :=
@@ -9,7 +11,7 @@ def bumpSlot (bump : Word) (fields : Nat) : Slot :=
 /-- A bump reservation adds one occupied physical extent. It neither creates
 a logical heap cell nor claims that the reserved payload is initialized. -/
 theorem ArenaPartition.reserve_bump
-    {heap addresses base bump limit slots}
+    {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition heap addresses base bump limit slots)
     {fields : Nat} (hsmall : fields < 32) (halign : bump.toNat % 8 = 0)
     {next : Word} (hnext : next.toNat = bump.toNat+8*smallClass fields)

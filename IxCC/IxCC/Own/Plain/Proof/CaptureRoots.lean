@@ -7,6 +7,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 theorem retained_eq {captured live : List Fir.Var} (hs : captured.Sublist live)
     (hn : live.Nodup) : retained captured live = captured := by
   have hself : captured.filter captured.contains = captured :=

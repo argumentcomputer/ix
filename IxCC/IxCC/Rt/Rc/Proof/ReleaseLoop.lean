@@ -2,15 +2,17 @@ import IxCC.Rt.Rc.Proof.PointProgress
 import IxCC.Rt.Rc.Proof.DecShared
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 /-- Every valid concrete cutpoint reaches an empty continuation stack in
 finitely many actual target charges. The result heap is exactly source
 `dropAll`; the induction uses the proved concrete case transitions. -/
-theorem ReleasePoint.reaches_empty (p : ReleasePoint) {addresses external context base bump limit}
+theorem ReleasePoint.reaches_empty (p : ReleasePoint nc) {addresses external context base bump limit}
     (hp : p.Valid addresses external context base bump limit) :
-    ∃ final : ReleasePoint, ∃ charges,
+    ∃ final : ReleasePoint nc, ∃ charges,
       final.Valid addresses external context base bump limit ∧
       final.current = none ∧ final.frames = [] ∧
       dropAll p.heap (p.current.toList ++ cursorTokens p.frames) = some final.heap ∧
@@ -26,7 +28,7 @@ decreasing_by exact hn.2.1
 /-- Complete ordinary-Lir release from either loop cutpoint. This theorem
 quantifies the required finite clock instead of reusing the old immortal
 constant-clock rule. Initial-call and ambient-frame transport remain separate. -/
-theorem ReleasePoint.release_complete (p : ReleasePoint) {addresses external context base bump limit}
+theorem ReleasePoint.release_complete (p : ReleasePoint nc) {addresses external context base bump limit}
     (hp : p.Valid addresses external context base bump limit) :
     ∃ heap' mem' slots' lists' clock,
       dropAll p.heap (p.current.toList ++ cursorTokens p.frames) = some heap' ∧

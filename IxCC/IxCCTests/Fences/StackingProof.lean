@@ -28,6 +28,7 @@ import IxCC.Xv.Stacking.Proof.TailMatch
 import IxCC.Xv.Stacking.Proof.TailStep
 import IxCC.Xv.Stacking.Proof.WrapperExit
 import IxCC.Xv.Stacking.Proof.Sim
+import IxCC.Xv.Stacking.Proof.FlagChain
 import IxCC.Xv.Stacking.Proof.WrapperSteps
 import IxCC.Xv.Stacking.Proof.WrapperProof
 import IxCC.Xv.Stacking.Proof.WrapperHead
@@ -156,6 +157,9 @@ verbatim. -/
 
 /-- info: 'IxCC.X86.Straight.Segment.safe_fused' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_fused
+
+/-- info: 'IxCC.X86.Straight.Segment.safe_chain' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_chain
 
 /-- info: 'IxCC.X86.Straight.Segment.safe_exec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_exec
@@ -1314,3 +1318,29 @@ verbatim. -/
 
 /-- info: 'IxCC.Xv.Stacking.Proof.run_ends' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.run_ends
+
+/-! Flag chains (`Inst.chain`, lane K): the stacked chain and its checked steps. -/
+
+/-- info: 'IxCC.Xv.Stacking.Proof.chainRowFits_facts' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.chainRowFits_facts
+
+/-- info: 'IxCC.Xv.Stacking.Proof.chainRows_cons' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.chainRows_cons
+
+/-- info: 'IxCC.Xv.Stacking.Proof.chainRows_narrow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.chainRows_narrow
+
+/-- info: 'IxCC.Xv.Stacking.Proof.chainRows_nocell' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.chainRows_nocell
+
+/-- info: 'IxCC.Xv.Stacking.Proof.chainCode_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.chainCode_ok
+
+/-- info: 'IxCC.Xv.Stacking.Proof.chain_rows_rel' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.chain_rows_rel
+
+/-- info: 'IxCC.Xv.Stacking.Proof.chain_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.chain_sim
+
+/-- info: 'IxCC.Xv.Stacking.Proof.step_chain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.Stacking.Proof.step_chain

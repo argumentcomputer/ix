@@ -7,6 +7,10 @@ import IxCC.Rt.Rc.Gen.Proof.RecycleDetailed
 class's list. Abstractly the cell dies and its fields, all scalar literals, become tokens the
 release consumes without effect; physically only its header word and its class's head change. -/
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
@@ -22,7 +26,7 @@ theorem recycle_advance (target : Word) (location : Nat) (suffix : List RVal) (p
   by_cases he : slot.address = target <;> simp [he]
 
 /-- A unique live cell's slot becomes free and the cell dead: the partition is kept. -/
-theorem ArenaPartition.kill_free {heap addresses base bump limit slots}
+theorem ArenaPartition.kill_free {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition cmax heap addresses base bump limit slots)
     {parent : Slot} (hp : parent ∈ slots) {location body}
     (hk : parent.kind = .live location)
@@ -38,7 +42,7 @@ theorem ArenaPartition.kill_free {heap addresses base bump limit slots}
 
 /-- The complete invariant after block 11. -/
 theorem ReleaseInvariant.scalar_complete
-    {heap addresses mem external location frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external location frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external (some (.loc location)) frames
       context base bump limit slots lists)
     {body} (hcell : heap.cell? location = some (.live 1 .dyn body))
@@ -159,7 +163,7 @@ theorem ReleaseInvariant.scalar_complete
     have hs := h.head_disjoint cls hl hu old hold
     by_cases he : old.address = parent.address <;> simpa [he] using hs
 
-theorem ReleasePoint.scalar_move_frame {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.scalar_move_frame {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid cmax addresses external context base bump limit) {location body}
     (hc : p.current = some (.loc location))
     (hcell : p.heap.cell? location = some (.live 1 .dyn body)) (hz : body.ctor.nobj = 0) :
@@ -192,7 +196,7 @@ theorem ReleasePoint.scalar_move_frame {p : ReleasePoint} {addresses external co
     (by simp only [Std.HashMap.getElem?_insert]; exact h2)
     (by simpa [hz] using cell.scan_load) (by simpa [hcls] using cell.class_load) hload
     (fun j hj => cell.writable j (by omega)) (hi'.head_writable parent.cls vp.1 vp.2.1)
-  let next : ReleasePoint := {p with
+  let next : ReleasePoint nc := {p with
     heap := setCell p.heap location .dead
     mem := recycleParent p.mem context (UInt64.ofNat parent.cls) address oldHead
     current := none

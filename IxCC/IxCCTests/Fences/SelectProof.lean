@@ -15,6 +15,7 @@ import IxCC.Xv.Select.Proof.Block
 import IxCC.Xv.Select.Proof.Program
 import IxCC.Xv.Select.Proof.XvSteps
 import IxCC.Xv.Select.Proof.Correct
+import IxCC.Xv.Select.Proof.ChainExec
 
 /-! Required axiom fences for instruction selection's proof:
 placed Xv rows run on their operands' values (`execBound_run`) and each
@@ -1390,3 +1391,20 @@ proof modules' public theorems; expected messages are preserved verbatim. -/
 
 /-- info: 'IxCC.Xv.Select.run_correct' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Xv.Select.run_correct
+
+/-! Flag chains (`Inst.chain`, lane K): running a selected carry chain. -/
+
+/-- info: 'IxCC.Xv.parts3_run' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.parts3_run
+
+/-- info: 'IxCC.Xv.adcFlags_carry64' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.adcFlags_carry64
+
+/-- info: 'IxCC.Xv.sbbFlags_carry64' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Xv.sbbFlags_carry64
+
+/-- info: 'IxCC.Xv.ite_and_255' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.ite_and_255
+
+/-- info: 'IxCC.Xv.exec_chainCarry' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Xv.exec_chainCarry

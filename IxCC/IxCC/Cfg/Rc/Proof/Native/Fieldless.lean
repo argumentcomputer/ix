@@ -8,6 +8,8 @@ semantics. It performs no allocation, changes no memory and consumes no heap
 reference count. Admission and the actual emitted assignment are explicit. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Rt.Rc.Procs
 
@@ -50,7 +52,7 @@ theorem fieldless_word (addresses : AddressMap) {c : Fir.CtorInfo}
     valueWord addresses (.ctor0 c) = some (Rt.ctor0Word c.tag) := by
   simp [valueWord, zero, tag]
 
-theorem fieldless_source (tables : Own.Tables) (source : Own.Env) (heap : Own.Heap)
+theorem fieldless_source (tables : Own.Tables) (source : Own.Env) (heap : Own.Heap nc)
     {c : Fir.CtorInfo} (zero : c.arity = 0) :
     Own.Plain.evalRhs tables source heap (.ctor c []) = .ok (.ctor0 c, heap) := by
   simp [Own.Plain.evalRhs, Own.evalRhs, Own.evalArgs, Fir.CtorInfo.fieldless, zero]
@@ -87,7 +89,7 @@ theorem fieldless_registers {addresses : AddressMap} {bound x : Nat}
     EnvWordsBelow addresses bound (source.insert x (.ctor0 c))
       (target.insert x (Rt.ctor0Word c.tag)) := related.bind (fieldless_word addresses zero tag)
 
-theorem fieldless_ready {H : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem fieldless_ready {H : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem external context base bump limit slots lists)

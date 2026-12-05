@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Proof.PartitionRecycle
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 def advanceSlots (target : Word) (location : Nat) (suffix : List Own.RVal)
@@ -10,7 +12,7 @@ def advanceSlots (target : Word) (location : Nat) (suffix : List Own.RVal)
 
 /-- Updating the unvisited suffix changes no occupied byte extent. The target
 was already pending/dead, so no live placement can be lost. -/
-theorem ArenaPartition.advance_pending {heap addresses base bump limit slots}
+theorem ArenaPartition.advance_pending {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition heap addresses base bump limit slots)
     {parent : Slot} (hp : parent ∈ slots) {location oldSuffix predecessor}
     (hk : parent.kind = .pending location oldSuffix predecessor) (suffix : List Own.RVal) :

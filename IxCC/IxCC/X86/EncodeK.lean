@@ -37,6 +37,7 @@ def rel32K (o : Op) (target : FixupTarget) : ChunkK :=
 def encodeInstrK : Instr → ChunkK
   | .op o args => ⟨encodeList o args, []⟩
   | .fused producer pargs consumer cargs => ⟨encodeList producer pargs ++ encodeList consumer cargs, []⟩
+  | .chain first rest => ⟨encodeRowsList (first :: rest), []⟩
   | .unwind source => ⟨encodeList unwindRow [.reg .rsp, .mem source], []⟩
   | .call target => rel32K Op.callRel32 (.block target)
   | .callRuntime intrinsic => rel32K Op.callRel32 (.intrinsic intrinsic)
@@ -126,6 +127,7 @@ theorem raw_toK (bytes : List UInt8) : (Chunk.raw (Encode.bytes bytes)).toK = �
 theorem encodeInstr_toK (instruction : Instr) : (encodeInstr instruction).toK = encodeInstrK instruction := by
   cases instruction with
   | fused producer pargs consumer cargs => rfl
+  | chain first rest => exact raw_toK _
   | op o args => exact raw_toK _
   | unwind source => exact raw_toK _
   | call target => exact rel32_toK _ _

@@ -63,7 +63,7 @@ theorem refsIn_lits (l : Nat) (ns : List Nat) : Rc.refsIn l (litArgs ns) = 0 := 
   | nil => rfl
   | cons n ns ih => simpa [litArgs, Rc.refsIn] using ih
 
-theorem balance_lits_empty (ns : List Nat) : Rc.Balance {} (fun _ => 0) (litArgs ns) := by
+theorem balance_lits_empty (ns : List Nat) : Rc.Balance ({} : Heap) (fun _ => 0) (litArgs ns) := by
   intro l
   simp [Rc.dynCount, Heap.cell?, refsIn_lits, Rc.edgeCount, Rc.total]
 
@@ -77,7 +77,7 @@ theorem refsIn_selectOwnedVals_lits (l : Nat) : ∀ (bs : List Bool) (ns : List 
     simpa [selectOwnedVals, litArgs] using refsIn_selectOwnedVals_lits l bs ns
 
 theorem balance_selectOwnedVals_lits_empty (bs : List Bool) (ns : List Nat) :
-    Rc.Balance {} (fun _ => 0) (selectOwnedVals bs (litArgs ns)) := by
+    Rc.Balance ({} : Heap) (fun _ => 0) (selectOwnedVals bs (litArgs ns)) := by
   intro l
   simp [Rc.dynCount, Heap.cell?, refsIn_selectOwnedVals_lits, Rc.edgeCount, Rc.total]
 

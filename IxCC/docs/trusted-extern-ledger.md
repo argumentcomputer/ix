@@ -599,16 +599,20 @@ closure (`fixtures/bignat/bignat-ground.{ixe,equations.json}`), checking all
 17 frozen roots, all `BigNatBridge`/`LimbWord` decidable predicates, 10 live
 multi-limb `Src.run` executions, and 7 planted negative controls.
 
-This covers array entries that carry their stored equation theorem. The table
-also admits theorem-free array entries (`thm == f`, `Table.Array.checkArrayPrim`,
-written by the RC front end's `autoArrays` scan) for nine pinned constants (the
-seven above, `Array.mk` and `getInternal`). Their meaning is the source
-evaluator's hand-written list-level rule (F6a, `Src.Program.arrayValue`), and no
-theorem ties it to the pinned Lean bodies: they are trusted, and only at the
-uncertified level (`--uncertified`, `--replay-only`, `check-cert`). The shape
-check has no rule for `.array` entries and the grounding checks refuse them
-(`wordB` every `.array` entry, `arrayB` one without a stored theorem), so
-`--certified` and `--shape-only` refuse a root that reaches one.
+This covers array entries that carry their stored equation theorem (now eight
+operations, adding `Array.getInternal` via E1, plus `Array.mk` admitted in
+`arrayB` only as the `Array` structure's constructor key via `ArrayMkOk`). The
+table also admits theorem-free array entries (`thm == f`,
+`Table.Array.checkArrayPrim`, written by the RC front end's `autoArrays` scan)
+for the nine pinned constants. For every operation other than `Array.mk`, no
+theorem ties a theorem-free entry to the pinned Lean bodies, so it is trusted
+only at the uncertified level (`--uncertified`, `--replay-only`, `check-cert`)
+and refused by every grounding check (`wordB` refuses every `.array` entry,
+`arrayB` refuses every theorem-free entry other than `Array.mk`, proved in
+`IxCCGrounding.ArrayTheoremFree`). The standard shape check (`certOk`) has no
+rule for `.array` entries; the array route (`verifySoundShippedA`: `certOkT` +
+`groundPredA`, E1/E4/E7) requires stored equation theorems for every array
+operation other than `Array.mk`.
 
 ## Target specification boundaries: x86-64 v0
 

@@ -265,6 +265,19 @@ failure exit. -/
 /-- info: 'IxCC.X86.Stream.fused_progress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Stream.fused_progress
 
+-- Flag chains (lane K): E1, decoding and E2 (compact: `X86Codegen`; layout: `LayoutProof`).
+/-- info: 'IxCC.X86.execChain_agree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.execChain_agree
+
+/-- info: 'IxCC.X86.Encode.chain_execution' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Encode.chain_execution
+
+/-- info: 'IxCC.X86.Encode.chain_decode' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Encode.chain_decode
+
+/-- info: 'IxCC.X86.Stream.chain_progress' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Stream.chain_progress
+
 /-- info: 'IxCC.X86.cutAt_suffix' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.cutAt_suffix
 

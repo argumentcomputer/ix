@@ -8,7 +8,9 @@ assumption. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc
 
-theorem action_outcome (ρ : Own.Env) (H : Own.Heap) (a : Action) :
+variable {nc : Bool}
+
+theorem action_outcome (ρ : Own.Env) (H : Own.Heap nc) (a : Action) :
     Own.Plain.evalAction ρ H a = .stuck ∨ ∃ H', Own.Plain.evalAction ρ H a = .ok H' := by
   cases a with
   | inc x n =>
@@ -53,7 +55,7 @@ theorem rhs_outcome (T : Own.Tables) (ρ : Own.Env) (H : Own.Heap) (r : Fir.Rhs)
       simpa only [Sem.Result.ofOption, Sem.Result.bind_ok] using
         Own.Plain.evalArr_outcome H op vs (Fir.listCtors T.ctors T.known)
 
-theorem resetMask_outcome (ρ : Own.Env) (H : Own.Heap) (x : Fir.Var) (ctor : Fir.CtorInfo)
+theorem resetMask_outcome (ρ : Own.Env) (H : Own.Heap nc) (x : Fir.Var) (ctor : Fir.CtorInfo)
     (mask : Nat) (uniq : Bool) :
     Own.Plain.evalResetMask ρ H x ctor mask uniq = .stuck ∨
       ∃ p, Own.Plain.evalResetMask ρ H x ctor mask uniq = .ok p := by
@@ -96,7 +98,7 @@ theorem resetMask_outcome (ρ : Own.Env) (H : Own.Heap) (x : Fir.Var) (ctor : Fi
         · exact Or.inl rfl
         · exact Or.inr ⟨(.erased, H), rfl⟩
 
-theorem reuseVal_outcome (ρ : Own.Env) (H : Own.Heap) (sv : Own.RVal) (ctor : Fir.CtorInfo)
+theorem reuseVal_outcome (ρ : Own.Env) (H : Own.Heap nc) (sv : Own.RVal) (ctor : Fir.CtorInfo)
     (args : List Fir.Arg) (uniq : Bool) :
     Own.Plain.evalReuseVal ρ H sv ctor args uniq = .stuck ∨
       ∃ p, Own.Plain.evalReuseVal ρ H sv ctor args uniq = .ok p := by
@@ -118,7 +120,7 @@ theorem reuseVal_outcome (ρ : Own.Env) (H : Own.Heap) (sv : Own.RVal) (ctor : F
       | lit _ | ctor0 _ => exact Or.inl rfl
     · exact Or.inl rfl
 
-theorem dropVal_outcome (H : Own.Heap) (sv : Own.RVal) :
+theorem dropVal_outcome (H : Own.Heap nc) (sv : Own.RVal) :
     Own.Plain.evalDropVal H sv = .stuck ∨ ∃ H', Own.Plain.evalDropVal H sv = .ok H' := by
   unfold Own.Plain.evalDropVal
   cases Own.Rc.dropAll H [sv] with

@@ -76,6 +76,20 @@ lean_lib IxCK.Resource where
   roots := #[`IxCK.Resource]
   globs := #[.andSubmodules `IxCK.Resource]
 
+/-- The source side of Ixon v5 definition assertions: the registry of
+`@[no_rc]`, `@[no_alloc]`, `@[bounded_stack]` and its checks
+(`IxCK.Source.Asserts`), and the attributes with their scoped parsers
+(`IxCK.Source.AssertsAttr`). Here because the root package's frontend and
+IxCC's libraries (IxMP) both import it, and this package is the one both
+depend on. It imports Lean (attributes, parsers, environment extensions) and
+the Ixon types; outside the certified closure: no kernel, Ixon, resource or
+host module imports it. -/
+@[default_target]
+lean_lib IxCK.Source where
+  srcDir := ".."
+  roots := #[`IxCK.Source.Asserts, `IxCK.Source.AssertsAttr]
+  globs := #[.submodules `IxCK.Source]
+
 /-- Certified fixtures that also build without the host package's
 dependencies: the Ixon record fixtures, the codec, and the certified entry's
 byte admission. The root test library imports them. -/

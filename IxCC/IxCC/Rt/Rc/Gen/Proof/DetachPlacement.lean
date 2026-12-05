@@ -2,12 +2,14 @@ import IxCC.Rt.Rc.Gen.Proof.PartitionDetach
 import IxCC.Rt.Rc.Gen.Proof.ReleaseInvariant
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 
 theorem ReleaseInvariant.live_not_free
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location} (hk : parent.kind = .live location)
     (cls : Nat) : parent.address ∉ lists cls := by
@@ -19,7 +21,7 @@ theorem ReleaseInvariant.live_not_free
   cases hf
 
 theorem ReleaseInvariant.detach_free_exact
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location} (hk : parent.kind = .live location)
     (suffix : List Own.RVal) (predecessor : Word) :
@@ -34,7 +36,7 @@ theorem ReleaseInvariant.detach_free_exact
   · simpa [he] using h.free_exact old hold
 
 theorem ReleaseInvariant.detach_free_placed
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location} (hk : parent.kind = .live location)
     (suffix : List Own.RVal) (predecessor : Word) {cls : Nat} {address : Word}

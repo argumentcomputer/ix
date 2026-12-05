@@ -2,13 +2,15 @@ import IxCC.Rt.Rc.Proof.ReserveIdle
 import IxCC.Rt.Rc.Proof.AllocatorAccess
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
 /-- The actual free-pop allocation path, with all machine safety facts derived
 from allocator-ready state. Logical ownership is unchanged until publication. -/
 theorem AllocatorReady.reserve_free
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem external context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {tail : List Word}
     (hhead : lists target.cls = target.address :: tail)

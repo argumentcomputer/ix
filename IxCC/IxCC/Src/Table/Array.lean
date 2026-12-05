@@ -214,7 +214,22 @@ def arrayEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term :
           pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2)
             (.pi {} d4 (eqTerm eqC u (listT (.var 4)) lhs rhs))))))
       | _ => none
-  | .mk | .getInternal | .extract | .copySlice | .swap => none
+  | .getInternal =>
+      let getDC ← resolvePin p pins.listGetD
+      let d ← p.decl? opC
+      match d.type with
+      | .pi _ _ (.pi _ _ (.pi _ _ (.pi _ d3 _))) =>
+          -- ∀ (α : Type u) (a : Array α) (i : Nat) (h : d3) (d : α),
+          --   Array.getInternal a i h = List.getD (Array.toList a) i d
+          -- (IxMP lane R, E1: the default `d` is universally quantified, so at an index in range
+          -- both sides are the element, whatever `d` is)
+          let lhs := appS (app3S (.const opC [u]) (.var 4) (.var 3) (.var 2)) (.var 1)
+          let rhs := appS (app3S (.const getDC [u]) (.var 4) (toList (.var 4) (.var 3)) (.var 2))
+            (.var 0)
+          pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} d3 (.pi {} (.var 3)
+            (eqTerm eqC u (.var 4) lhs rhs))))))
+      | _ => none
+  | .mk | .extract | .copySlice | .swap => none
 
 /-- Canonical `ByteArray` equation statement over `ByteArray.data` (monomorphic). -/
 def byteArrayEqnType (p : Program) (pins : ArrayPins) (op : ByteArrayOp) : Option Term := do
@@ -315,12 +330,14 @@ def arrayPrimType (p : Program) (pins : ArrayPins) (f : CId) (op : ArrayOp) : Op
 1-level-polymorphic declaration, exact Lean 4.34.1 type, and presence of pinned
 `Array.mk`/`List.nil`/`List.cons`/`Bool` constructors. It reads no body and asks for no theorem.
 What such an entry means is the source evaluator's hand-written list-level rule for the nine
-pinned array constants (F6a, `Program.arrayValue`), and no theorem ties that rule to the pinned
-Lean bodies: it is trusted, not proved (unlike a `prim` entry, which the kernel model's Nat
-acceleration law grounds). It is admitted only at the uncertified level: the shape check has no
-rule for `.array` entries and the grounding checks refuse it (`wordB` refuses every `.array`
-entry, `arrayB` one without a stored theorem), so `--certified` and `--shape-only` refuse a root
-that reaches one. -/
+pinned array constants (F6a, `Program.arrayValue`). For every operation other than `Array.mk`,
+no theorem ties a theorem-free entry to the pinned Lean bodies, so it is refused by every
+grounding check (`wordB` refuses every `.array` entry, and `arrayB` refuses every theorem-free
+entry other than `Array.mk`, `IxCCGrounding.ArrayTheoremFree`; `Array.mk` is admitted in `arrayB`
+only as the `Array` structure's constructor key via `ArrayMkOk`). The standard shape check
+(`certOk`) has no rule for `.array` entries; the array-aware shape check (`certOkT`, E4) and
+array grounding (`groundPredA`, E1) cover certified runs whose other array operations carry their
+stored equation theorems. -/
 def checkArrayPrim (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) :
     Except String Unit := do
   unless some (Pinned.addrNat (p.addr f)) == pins.arrayOp? op do

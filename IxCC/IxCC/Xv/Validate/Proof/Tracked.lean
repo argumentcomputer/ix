@@ -381,6 +381,11 @@ theorem stepInstT_tracks (c : Ctx) {a : Tracked} (h : a.Inv) (inst : Inst VReg) 
     simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
     repeat' split
     all_goals first | exact stepOperandsT_tracks c h _ _ _ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
+  | chain parts =>
+    unfold stepInstT stepInst
+    simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]
+    repeat' split
+    all_goals first | exact stepOperandsT_tracks c h _ _ _ | exact rfl | (simp_all [Tracks]; done) | (exfalso; simp_all; done)
   | fused p pargs q defs qargs =>
     unfold stepInstT stepInst
     simp only [bind, Except.bind, pure, Except.pure, throw, throwThe, MonadExceptOf.throw]

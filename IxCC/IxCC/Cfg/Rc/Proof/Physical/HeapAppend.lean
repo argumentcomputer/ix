@@ -2,16 +2,18 @@ import IxCC.Cfg.Rc.Proof.Physical.HeapPlacement
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Rt.Rc.Procs
 
-theorem allocated_cell (heap : Own.Heap) (body : Own.Body) (location : Nat) :
+theorem allocated_cell (heap : Own.Heap nc) (body : Own.Body) (location : Nat) :
     (heap.alloc .rc body).2.cell? location =
       if location = heap.size then some (.live 1 .dyn body) else heap.cell? location := by
   simp only [Own.Heap.alloc, Own.Heap.cell?, Own.Heap.size, Own.AllocPol.mode, Array.getElem?_push]
   rfl
 
-theorem allocated_old {heap : Own.Heap} {body other : Own.Body} {location refs : Nat}
+theorem allocated_old {heap : Own.Heap nc} {body other : Own.Body} {location refs : Nat}
     (old : heap.cell? location = some (.live refs .dyn other)) :
     (heap.alloc .rc body).2.cell? location = some (.live refs .dyn other) := by
   have bound : location < heap.size := (Array.getElem?_eq_some_iff.mp old).1
@@ -21,7 +23,7 @@ theorem allocated_old {heap : Own.Heap} {body other : Own.Body} {location refs :
 storage, new payload words and physical interval separation are independent
 premises proved by the allocator/publication frame lemmas. Dead mappings need
 not be injective and are not inspected. -/
-theorem heapLive_append {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem heapLive_append {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     (old : Gen.HeapLive heap addresses mem) {body : Own.Body} {address : Lir.Word}
     (mapped : addresses heap.size = some address)
     (published : Gen.LiveCell addresses mem address 1 body)

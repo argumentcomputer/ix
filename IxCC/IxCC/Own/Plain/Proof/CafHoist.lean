@@ -529,6 +529,8 @@ private theorem isPureCafCode_eval (P : Program) :
   | .bind _ (.prim (.arr .extract) _) _, _, _, _, _, hok, _, _
   | .bind _ (.prim (.arr .copySlice) _) _, _, _, _, _, hok, _, _
   | .bind _ (.prim (.arr .toList) _) _, _, _, _, _, hok, _, _
+  | .bind _ (.prim (.arr .toLimbs) _) _, _, _, _, _, hok, _, _
+  | .bind _ (.prim (.arr .ofLimbs) _) _, _, _, _, _, hok, _, _
   | .bind _ (.prim (.arr .ofList) []) _, _, _, _, _, hok, _, _
   | .bind _ (.prim (.arr .ofList) [.lit _]) _, _, _, _, _, hok, _, _
   | .bind _ (.prim (.arr .ofList) [.erased]) _, _, _, _, _, hok, _, _
@@ -591,6 +593,8 @@ private theorem isPureCafCode_eval_applyPlan (P : Program) (plan : Plan) (k : Na
   | .bind _ (.prim (.arr .extract) _) _, _, _, _, _, hc
   | .bind _ (.prim (.arr .copySlice) _) _, _, _, _, _, hc
   | .bind _ (.prim (.arr .toList) _) _, _, _, _, _, hc
+  | .bind _ (.prim (.arr .toLimbs) _) _, _, _, _, _, hc
+  | .bind _ (.prim (.arr .ofLimbs) _) _, _, _, _, _, hc
   | .bind _ (.prim (.arr .ofList) []) _, _, _, _, _, hc
   | .bind _ (.prim (.arr .ofList) [.lit _]) _, _, _, _, _, hc
   | .bind _ (.prim (.arr .ofList) [.erased]) _, _, _, _, _, hc

@@ -1,5 +1,6 @@
 import IxCCGrounding.Hyps
 import IxCCGrounding.Heads
+import IxCCGrounding.ProjGuard
 import IxCCGrounding.EqRec
 import IxCCGrounding.RecFlat
 import IxCCGrounding.RecRun
@@ -708,7 +709,7 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
           obtain ⟨cl, hcl, hadm⟩ :=
             H.faith.recs.cls r hSr sf kk' lvls np nmot nmin ni ind rules ty hd
           simp only [admittedClasses, List.mem_cons, List.not_mem_nil, or_false] at hadm
-          rcases hadm with rfl | rfl | rfl | rfl | rfl
+          rcases hadm with rfl | rfl | rfl | rfl | rfl | rfl
           · -- `empty`: the table's kind is `empty`, at every level, and F4 traps
             have hkind := recClassB_empty hcl
             simp [hd, hkind, IxCC.Src.RecKind.atLevels, IxCC.Src.recChosen, Result.bind] at hrun
@@ -945,6 +946,11 @@ theorem fire_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
             exact fire_ordinaryK H (ih k' (Nat.lt_succ_self k')).force
               (ih k' (Nat.lt_succ_self k')).eval hcl (H.faith.recs.ordinary r hSr hcl)
               (H.ordinary r hSr hcl) hrun0 hargs (.recr hSr hlv hfind hOkr) hfit hlen hlast
+          · -- `noParamsRec` (IxMP lane R, class 1): F2 as at `ordinary`, without parameters;
+            -- `fire_noParamsRecK`
+            exact fire_noParamsRecK H (ih k' (Nat.lt_succ_self k')).force
+              (ih k' (Nat.lt_succ_self k')).eval hcl (H.faith.recs.noParamsRec r hSr hcl)
+              (H.noParamsRec r hSr hcl) hrun0 hargs (.recr hSr hlv hfind hOkr) hfit hlen hlast
         | _ => simp [hd] at hrun
   | @prim op _ _ ci hfind hlp _ =>
     -- F6
@@ -1462,11 +1468,11 @@ theorem eval_stepK (H : FundHypsK M p κ lpsOf S Ok) {k : Nat}
                 exact this
               obtain ⟨entry, hent, hctor⟩ :=
                 H.faith.proj s hSs sf lvls np ni ty c hds cvC np' nf hfc i hi
-              obtain ⟨hnpS, hssS⟩ :=
+              obtain ⟨⟨cvT, capsT, hT⟩, hssS⟩ :=
                 H.faith.projSort s hSs sf lvls np ni ty c hds hSc cvC np' nf hfc (by omega)
               refine ⟨Y, ?_, hrelY⟩
-              exact proj_con M H.laws hent (by rw [hctor]; exact hfc)
-                hnpS (hssS i hi entry hent)
+              exact proj_conG M hent (by rw [hctor]; exact hfc) hT
+                (hssS i hi entry hent)
                 hPl hFl hfit hY
                 (by rw [hctor]; exact hP)
           · exact absurd hpf (by simp)

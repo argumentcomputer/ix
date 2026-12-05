@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Proof.ReleaseInvariant
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
@@ -28,7 +30,7 @@ theorem valueWord_immediate_tag {addresses : AddressMap} {value : RVal} {word : 
     · cases hw
 
 theorem ReleaseInvariant.consume_immediate
-    {heap addresses mem external value frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external value frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external (some value) frames context base bump limit slots lists)
     (hn : ∀ location, value ≠ .loc location) :
     ReleaseInvariant heap addresses mem external none frames context base bump limit slots lists := by
@@ -41,7 +43,7 @@ theorem ReleaseInvariant.consume_immediate
 logical pending token and changes no memory. Tag correctness is derived from
 the encoded source value. -/
 theorem ReleaseInvariant.immediate_step
-    {heap addresses mem external value frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external value frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external (some value) frames context base bump limit slots lists)
     (hn : ∀ location, value ≠ .loc location) (word : Word)
     (hw : valueWord addresses value = some word)

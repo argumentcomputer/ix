@@ -46,12 +46,46 @@ open IxCC.Rt.Rc.Procs (v i to)
 whose array operand is statically guaranteed unique (`Γ.isUniq arr = true`). -/
 abbrev UniqSetMap := Src.NatMap Bool
 
-/-- Program-wide map from `FunId` to its `UniqSetMap`. -/
-abbrev ProgramUniqSets := Src.NatMap UniqSetMap
+/-- The static uniqueness facts the array lowering uses, per `FunId`:
+* `sets`: each function's `UniqSetMap` (`collectProgram`), read through `getD`/`get?`/`insert`;
+* `decs`: each function's classification of releases `dec x` (`x ↦ true`: every such release
+  releases a statically unique value), computed by `Cfg.Rc.DropUniq.collectAll` (lane D, the
+  static drop); empty unless that function computed it. -/
+structure ProgramUniqSets where
+  sets : Src.NatMap UniqSetMap := .leaf
+  decs : Src.NatMap (Src.NatMap Bool) := .leaf
+
+/-- No classification. -/
+def ProgramUniqSets.leaf : ProgramUniqSets := {}
+
+/-- Function `f`'s `UniqSetMap`, or `d`. -/
+def ProgramUniqSets.getD (U : ProgramUniqSets) (f : Nat) (d : UniqSetMap) : UniqSetMap :=
+  U.sets.getD f d
+
+/-- Function `f`'s `UniqSetMap`. -/
+def ProgramUniqSets.get? (U : ProgramUniqSets) (f : Nat) : Option UniqSetMap :=
+  U.sets.get? f
+
+/-- Set function `f`'s `UniqSetMap`. -/
+def ProgramUniqSets.insert (U : ProgramUniqSets) (f : Nat) (m : UniqSetMap) : ProgramUniqSets :=
+  { U with sets := U.sets.insert f m }
+
+theorem ProgramUniqSets.get?_insert_self (U : ProgramUniqSets) (f : Nat) (m : UniqSetMap) :
+    (U.insert f m).get? f = some m :=
+  Src.NatMap.get?_insert_self U.sets f m
+
+theorem ProgramUniqSets.get?_insert_ne (U : ProgramUniqSets) {f g : Nat} (m : UniqSetMap)
+    (hne : g ≠ f) : (U.insert f m).get? g = U.get? g :=
+  Src.NatMap.get?_insert_ne U.sets m hne
 
 /-- Query whether binding `x` in function `f` is a statically unique `arrSet` site. -/
 def ProgramUniqSets.isUniqSet (U : ProgramUniqSets) (f : Nat) (x : Fir.Var) : Bool :=
   (U.getD f .leaf).get? x == some true
+
+/-- Query whether every release `dec x` in function `f` releases a statically unique value
+(`decs`; lane D). -/
+def ProgramUniqSets.isUniqDec (U : ProgramUniqSets) (f : Nat) (x : Fir.Var) : Bool :=
+  (U.decs.getD f .leaf).get? x == some true
 
 /-- Monotonically record a binding of `x`: once marked `false`, `x` stays `false` forever. -/
 def recordBind (m : UniqSetMap) (x : Fir.Var) (ok : Bool) : UniqSetMap :=
@@ -379,7 +413,7 @@ private theorem foldl_collectProgram_get?_not_mem (F : Fir.Program)
     simp only [List.foldl_cons]
     rw [ih _ hnot']
     cases F.fun? g <;> cases bodies.get? g <;> try rfl
-    exact Src.NatMap.get?_insert_ne _ _ hne
+    exact ProgramUniqSets.get?_insert_ne _ _ hne
 
 private theorem foldl_collectProgram_get? (F : Fir.Program)
     (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
@@ -401,7 +435,7 @@ private theorem foldl_collectProgram_get? (F : Fir.Program)
     simp only [List.foldl_cons]
     rcases List.mem_cons.mp hmem with rfl | hmem'
     · rw [foldl_collectProgram_get?_not_mem F bodies borrows uniqs allowUniqReset rest _ hgNot]
-      simp only [hfd, hbody, Src.NatMap.get?_insert_self]
+      simp only [hfd, hbody, ProgramUniqSets.get?_insert_self]
     · exact ih hrestNd _ hmem'
 
 /-- Exact per-function lookup in `collectProgram`. -/
@@ -427,7 +461,8 @@ theorem collectProgram_sound (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Co
     UniqSetsOk uniqs F.ctors jUniqs
       ((collectProgram F bodies borrows uniqs).getD f .leaf) U0 body := by
   have hget := collectProgram_get? F bodies borrows uniqs hf hfd hbody
-  simp only [Src.NatMap.getD, hget, Option.getD_some]
+  have hget' : (collectProgram F bodies borrows uniqs).sets.get? f = some _ := hget
+  simp only [ProgramUniqSets.getD, Src.NatMap.getD, hget', Option.getD_some]
   exact collectFun_sound fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
     F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
 

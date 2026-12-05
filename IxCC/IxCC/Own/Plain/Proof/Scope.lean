@@ -8,7 +8,9 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
-theorem argsOwned_of_scope {H : Heap} {live : List Fir.Var}
+variable {nc : Bool}
+
+theorem argsOwned_of_scope {H : Heap nc} {live : List Fir.Var}
     {ρf : Fir.Env} {ρo : Own.Env} {roots : List RVal} {args : List Fir.Arg}
     (he : EnvDen H live ρf ρo) (hr : EnvRoots ρo live roots)
     (hs : args.all (argIn live) = true) : ArgsOwned ρo args roots := by
@@ -18,7 +20,7 @@ theorem argsOwned_of_scope {H : Heap} {live : List Fir.Var}
   obtain ⟨v, _, ho, _, _⟩ := he x hm
   exact ⟨v, ho, hr.member hm ho⟩
 
-theorem args_den {H : Heap} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
+theorem args_den {H : Heap nc} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (he : EnvDen H live ρf ρo) (args : List Fir.Arg)
     (hs : args.all (argIn live) = true) :
     ∃ vs ws, Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧

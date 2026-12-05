@@ -3,11 +3,13 @@ import IxCC.Rt.Rc.Gen.Proof.ReleaseInvariant
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Lir
 open IxCC.Rt.Rc.Procs
 
-theorem publishSlot_free {heap : Own.Heap} {addresses : AddressMap} {base bump limit : Word}
+theorem publishSlot_free {heap : Own.Heap nc} {addresses : AddressMap} {base bump limit : Word}
     {slots : List Slot} (partition : Gen.ArenaPartition maxClass heap addresses base bump limit slots)
     {chosen slot : Slot} (chosenMember : chosen ∈ slots) (reserved : chosen.kind = .reserved)
     (slotMember : slot ∈ slots) (fresh : Nat) :
@@ -18,7 +20,7 @@ theorem publishSlot_free {heap : Own.Heap} {addresses : AddressMap} {base bump l
     simp [publishSlot, reserved]
   · simp [publishSlot, selected]
 
-theorem publishSlot_pending {heap : Own.Heap} {addresses : AddressMap} {base bump limit : Word}
+theorem publishSlot_pending {heap : Own.Heap nc} {addresses : AddressMap} {base bump limit : Word}
     {slots : List Slot} (partition : Gen.ArenaPartition maxClass heap addresses base bump limit slots)
     {chosen slot : Slot} (chosenMember : chosen ∈ slots) (reserved : chosen.kind = .reserved)
     (slotMember : slot ∈ slots) (fresh location : Nat) (suffix : List Own.RVal) (predecessor : Word) :
@@ -30,7 +32,7 @@ theorem publishSlot_pending {heap : Own.Heap} {addresses : AddressMap} {base bum
     simp [publishSlot, reserved]
   · simp [publishSlot, selected]
 
-theorem publication_free_exact {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem publication_free_exact {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) (reserved : chosen.kind = .reserved) (fresh : Nat) :
@@ -41,7 +43,7 @@ theorem publication_free_exact {heap : Own.Heap} {addresses : AddressMap} {mem :
   rw [publishSlot_free idle.partition member reserved oldMember fresh]
   simpa using idle.free_exact old oldMember
 
-theorem publication_free_placed {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem publication_free_placed {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) (reserved : chosen.kind = .reserved) (fresh : Nat) :

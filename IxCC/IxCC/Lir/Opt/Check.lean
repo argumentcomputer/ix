@@ -175,11 +175,61 @@ def exprEquivFactsEx (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
         | some x2 => exprEquivFacts facts e1 x2
         | none => false
 
-/-- Extended byte-disjointness check: `symAddrDisjoint` plus scaled-index header-vs-element
+/-- The index `x` of an eight-byte element offset `x <<< 3` or `x * 8` (the normaliser writes
+the first). -/
+def scaledIdx8 : SymExpr → Option SymExpr
+  | .bin .shl .w64 x (.imm s) => if s == 3 then some x else none
+  | .bin .mul .w64 x (.imm s) => if s == 8 then some x else none
+  | _ => none
+
+/-- The base `D` and element index `x` of `D + x·8` (either operand order). -/
+def baseScaled8 : SymExpr → Option (SymExpr × SymExpr)
+  | .bin .add .w64 p q =>
+      match scaledIdx8 q with
+      | some x => some (p, x)
+      | none => (scaledIdx8 p).map fun x => (q, x)
+  | _ => none
+
+/-- An element access `a2 = b2 + d2` read as `(D, x, dY)`, its bytes at `(D + dY) + 8·x`: `b2 = D + x·8`
+with `dY = d2`, or `b2 = D` itself with the constant index `x = (d2 - 24) / 8` and `dY = 24` (an
+element at a known index, e.g. a peeled first iteration's store). -/
+def ringGapElem (a2 : SymExpr) : Option (SymExpr × SymExpr × Nat) :=
+  match baseScaled8 (splitAddrOff a2).1 with
+  | some (base, x) => some (base, x, (splitAddrOff a2).2)
+  | none =>
+      if 24 ≤ (splitAddrOff a2).2 && ((splitAddrOff a2).2 - 24) % 8 == 0 then
+        some ((splitAddrOff a2).1, .imm (UInt64.ofNat (((splitAddrOff a2).2 - 24) / 8)), 24)
+      else none
+
+/-- Ring-gap disjointness of an access and an element access with **different bases**: `(w1, a1)`
+and an element access `(w2, (D + dY) + 8·x)` (`ringGapElem`) are byte-disjoint when, with `Y = D + dY`, the facts give some `L` with
+`L <<< 3 ≤ a1 - Y` (one fact, as stated), `w1 ≤ Y - a1`, `x < L` and `L < 2^58`, and `w2 ≤ 8`: on
+the 2^64 ring the elements `[Y, Y + 8·L)` then lie between `a1 + w1` and `a1`. A loop that stores
+into one array and reads the length word of another keeps that word's value across its stores
+under such guards (both differences are computed once, before the loop). -/
+def ringGapDisjoint (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width) (a2 : SymExpr) : Bool :=
+  match ringGapElem a2 with
+  | none => false
+  | some (base, x, dY) =>
+      let y : SymExpr := .bin .add .w64 base (.imm (UInt64.ofNat dY))
+      -- the cheap tests first: most programs have no `_ <<< 3 ≤ _` fact, and then nothing else runs
+      decide (w2.bytes ≤ 8) &&
+      (facts.any fun f =>
+        match asUlePair f with
+        | some (.bin .shl .w64 l (.imm s), g) =>
+            s == 3 && exprEquivFacts facts g (.bin .sub .w64 a1 y) &&
+            condFromFactsEx facts .ult .w64 x l == some true &&
+            condFromFactsEx facts .ult .w64 l (.imm (UInt64.ofNat (2 ^ 58))) == some true
+        | _ => false) &&
+      condFromFactsEx facts .ule .w64 (.imm (UInt64.ofNat w1.bytes)) (.bin .sub .w64 y a1) == some true
+
+/-- Extended byte-disjointness check: `symAddrDisjoint` plus ring-gap disjointness of different
+bases (`ringGapDisjoint`) plus scaled-index header-vs-element
 disjointness (`d1 + w1.bytes ≤ 24 ∧ 24 ≤ d2`, `b2 = b1 + idx`) using `condFromFactsEx` bounds
 (`x < 2^58` for `x << s` / `x * s` with scale `≤ 8`, or `idx < 2^61`). -/
 def symAddrDisjointEx (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width) (a2 : SymExpr) : Bool :=
   if symAddrDisjoint facts w1 a1 w2 a2 then true
+  else if ringGapDisjoint facts w1 a1 w2 a2 then true
   else
     let (b1, d1) := splitAddrOff a1
     let (b2, d2) := splitAddrOff a2
@@ -841,7 +891,7 @@ def checkEdge (F G : Func) (plan : FuncPlan) (srcEnv : Src.NatMap SymExpr) (srcD
             | _, _ => false
 
 /-- Maximum preheader/guard hop depth allowed on an edge. -/
-def maxEdgeHops : Nat := 8
+def maxEdgeHops : Nat := 16
 
 /-- Direct equivalence check between two branch conditions modulo `facts` (same, negated, or swapped). -/
 def checkCondRelationDirect (facts : List PFact) (c1 : Cond) (w1 : Width) (a1 b1 : SymExpr)
@@ -2080,8 +2130,11 @@ private def inferBlockCalls (valOff : VReg) (inv : BlockInv) (liveOutF liveOutG 
 /-- Untrusted fixpoint inference of `FuncPlan` directly from `(F, G)`.
 Starts from entry `(0, 0)` with `entryInv = F.params`, iterates over RPO blocks until
 every `(srcL, tgtL)` block invariant reaches a fixpoint (supporting multi-version target
-blocks via `FuncPlan.extra`). -/
-def inferFuncPlan (F G : Func) : FuncPlan :=
+blocks via `FuncPlan.extra`). `domDefsOf F` gives, per source loop header, the only source
+registers an inferred invariant there may keep (`none`: no filter); see `inferFuncPlan` and
+`inferFuncPlanAllDefs`. -/
+def inferFuncPlanWith (domDefsOf : Func → Array (Option Src.NatSet)) (F G : Func)
+    (passes : Nat := 12) (sticky : Bool := false) : FuncPlan :=
   let n := F.blocks.size
   if n == 0 || G.blocks.size == 0 then { blocks := Array.replicate n none }
   else
@@ -2093,7 +2146,7 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
     let initPlans : Array (List BlockPlan) :=
       (Array.replicate n []).set! 0 [{ target := 0, entryInv, afterCalls := [] }]
     let valOff := funcRegBound F
-    let domDefs := entryDomDefs F
+    let domDefs := domDefsOf F
     let domsG := G.dominators
     let predsG := G.preds
     let loopHdrsG : Src.NatSet :=
@@ -2148,7 +2201,7 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
             let (rest', ch) := setAfterCalls rest tgt' ac
             (p :: rest', ch)
     let initInEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv))) := Array.replicate n []
-    let pass (plans : Array (List BlockPlan))
+    let pass (stk : Bool) (plans : Array (List BlockPlan))
         (inEdges : Array (List (Label × List ((Label × Label × Nat) × BlockInv)))) :
         Array (List BlockPlan) × Array (List (Label × List ((Label × Label × Nat) × BlockInv))) × Bool :=
       order.foldl (init := (plans, inEdges, false)) fun (cur, edges, changed) L =>
@@ -2171,11 +2224,25 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
                       let cur1 := if chAc then curA.set! L ps1 else curA
                       let ch1 := chA || chAc
                       let outs := (inferTermEdges F G loopHdrsG domDefs liveInF liveInG stFinal b1.term b2.term).zipIdx
+                      -- `sticky` passes: a pair whose terminator gives no edge while its invariant
+                      -- carries memory facts drops them and is retried (a source load reads a memory
+                      -- fact, a target load reads memory, so equal comparisons can look different)
+                      if stk && outs.isEmpty && !b1.term.edges.isEmpty && !bp.entryInv.memEq.isEmpty then
+                        let (psL, _) := upsertPlan cur1[L]! bp.target { bp.entryInv with memEq := [] }
+                        (cur1.set! L psL, edgesA, true)
+                      else
                       outs.foldl (init := (cur1, edgesA, ch1)) fun (c, es, ch) ((tgt, tgt', edgeInv), eIdx) =>
                         if tgt < c.size then
                           let (buckets', esTgt) := upsertInBucket es[tgt]! tgt' (L, bp.target, eIdx) edgeInv
                           let es' := es.set! tgt buckets'
-                          let merged := meetEdges esTgt
+                          let merged0 := meetEdges esTgt
+                          -- `sticky` (from the fifth pass on): a planned invariant only ever weakens (a
+                          -- descending chain; the first passes let the invariants reach their general form), so
+                          -- the passes reach a fixpoint even where range facts would oscillate
+                          let merged := if !stk then merged0 else
+                            match (c[tgt]!).find? (·.target == tgt') with
+                            | some p0 => meetInv p0.entryInv merged0
+                            | none => merged0
                           let (psTgt, chP) := upsertPlan c[tgt]! tgt' merged
                           (if chP then c.set! tgt psTgt else c, es', ch || chP)
                         else (c, es, ch)
@@ -2183,9 +2250,9 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
         Array (List (Label × List ((Label × Label × Nat) × BlockInv))) → Array (List BlockPlan)
       | 0, bs, _ => bs
       | fuel + 1, bs, es =>
-          let (bs', es', ch) := pass bs es
+          let (bs', es', ch) := pass (sticky && fuel + 1 + 4 ≤ min (8 * n + 8) passes) bs es
           if !ch then bs' else fix fuel bs' es'
-    let finalPlans := fix (min (8 * n + 8) 12) initPlans initInEdges
+    let finalPlans := fix (min (8 * n + 8) passes) initPlans initInEdges
     let blocks : Array (Option BlockPlan) := finalPlans.map List.head?
     let extra : List (Label × BlockPlan) :=
       (List.range n).flatMap fun L =>
@@ -2193,6 +2260,18 @@ def inferFuncPlan (F G : Func) : FuncPlan :=
         | some (_ :: more) => more.map (L, ·)
         | _ => []
     { blocks, extra }
+
+/-- `inferFuncPlanWith` keeping, at a source loop header, only the registers defined in its
+strict dominators (`entryDomDefs`). The inference the pipeline and `check` use. -/
+def inferFuncPlan (F G : Func) : FuncPlan :=
+  inferFuncPlanWith entryDomDefs F G
+
+/-- `inferFuncPlanWith` with no filter at loop headers: an invariant keeps every source register
+defined on all incoming edges of its `(source, target)` pair (the meet over those edges decides).
+Needed where a target loop's invariant mentions a register the source loop defined in the
+previous iteration (`Lir.Opt.GuardPeel`). Untrusted like `inferFuncPlan`. -/
+def inferFuncPlanAllDefs (F G : Func) (passes : Nat := 12) : FuncPlan :=
+  inferFuncPlanWith (fun F => Array.replicate F.blocks.size none) F G passes (sticky := true)
 
 /-- Infer a `ProgPlan` for `(p, q)` (skipping unchanged functions in O(1)). -/
 def inferProgPlan (p q : Program) : ProgPlan :=

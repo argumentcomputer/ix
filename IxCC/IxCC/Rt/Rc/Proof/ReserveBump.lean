@@ -2,11 +2,13 @@ import IxCC.Rt.Rc.Proof.BumpIdle
 import IxCC.Rt.Rc.Proof.BumpMetadata
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
 theorem AllocatorReady.reserve_bump
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem external context base bump limit slots lists)
     {fields tag : Nat} (hpos : 0 < fields) (hsmall : fields < 32) (htag : tag ≤ maxTag)
     (hempty : lists (smallClass fields) = [])

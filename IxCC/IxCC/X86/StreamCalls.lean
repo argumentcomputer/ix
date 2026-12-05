@@ -455,4 +455,240 @@ theorem ret_progress {checked : Checked} {output : Encode.Output} {externals : E
   intro remaining member
   exact core.frames remaining (by simp [returns, member])
 
+/-! ## Flag chains
+
+A chain's rows read and write registers only (no memory operand, no stack
+traffic), so they need no access condition and leave the mask unchanged; each
+reads only flags an earlier row defined, so the byte machine's rows see the
+flags the typed chain's rows see. -/
+
+theorem chainSlotWrites_nil (core : Core) : ∀ (slots : List Slot) (args : List Arg),
+    (∀ arg ∈ args, arg.isMem = false) → slotWrites core slots args = []
+  | [], args, _ => by cases args <;> rfl
+  | _ :: _, [], _ => rfl
+  | slot :: slots, arg :: args, noMem => by
+      have here := noMem arg List.mem_cons_self
+      have tail := chainSlotWrites_nil core slots args (fun a member => noMem a (List.mem_cons_of_mem _ member))
+      obtain ⟨kinds, width, role⟩ := slot
+      cases arg with
+      | mem address => simp [Arg.isMem] at here
+      | reg register => cases role <;> simp [slotWrites, tail, Arg.access]
+      | imm value => cases role <;> simp [slotWrites, tail, Arg.access]
+
+theorem chainSlotReads_nil (core : Core) : ∀ (slots : List Slot) (args : List Arg),
+    (∀ arg ∈ args, arg.isMem = false) → slotReads core slots args = []
+  | [], args, _ => by cases args <;> rfl
+  | _ :: _, [], _ => rfl
+  | slot :: slots, arg :: args, noMem => by
+      have here := noMem arg List.mem_cons_self
+      have tail := chainSlotReads_nil core slots args (fun a member => noMem a (List.mem_cons_of_mem _ member))
+      obtain ⟨kinds, width, role⟩ := slot
+      cases arg with
+      | mem address => simp [Arg.isMem] at here
+      | reg register => cases role <;> simp [slotReads, tail, Arg.access]
+      | imm value => cases role <;> simp [slotReads, tail, Arg.access]
+
+theorem chainRow_writes {o : Op} {args : List Arg} (noMem : ∀ arg ∈ args, arg.isMem = false)
+    (stack : (desc o).stack = .none) (core : Core) : o.writes args core = [] := by
+  simp [Op.writes, Op.pushes, stack, chainSlotWrites_nil core _ args noMem]
+
+theorem chainRow_reads {o : Op} {args : List Arg} (noMem : ∀ arg ∈ args, arg.isMem = false)
+    (stack : (desc o).stack = .none) (core : Core) : o.reads args core = [] := by
+  simp [Op.reads, Op.pops, stack, chainSlotReads_nil core _ args noMem]
+
+theorem chainRow_safe {o : Op} {args : List Arg} (noMem : ∀ arg ∈ args, arg.isMem = false)
+    (stack : (desc o).stack = .none) (holes : Holes) (frames : List ReturnFrame) (core : Core) :
+    OperationSafe holes frames (.op o args) core := by
+  refine ⟨fun access member => ?_, fun access member => ?_⟩
+  · simp [operationReads, chainRow_reads noMem stack] at member
+  · simp [operationWrites, chainRow_writes noMem stack] at member
+
+theorem chainRow_holes {o : Op} {args : List Arg} (noMem : ∀ arg ∈ args, arg.isMem = false)
+    (stack : (desc o).stack = .none) (holes : Holes) (core : Core) :
+    nextHoles holes (.op o args) core = holes := by
+  simp [nextHoles, operationWrites, chainRow_writes noMem stack, clearAccesses]
+
+/-- A relation between the typed and the byte machine's cores holds after a
+row's two runs, which compute the same output, or both fail alike. -/
+def RunRel (Rel : Core → Core → Prop) : Except ExecFault (Core × SemOut) → Except ExecFault (Core × SemOut) → Prop
+  | .ok (logical, left), .ok (physical, right) => left = right ∧ Rel logical physical
+  | .error left, .error right => left = right
+  | _, _ => False
+
+/-- `CoreRelated` (with the mask unchanged) is kept by every chain row. -/
+theorem runRel_coreRelated {program : Program} {base : Word} {holes : Holes} {frames : List ReturnFrame}
+    {logical physical : Core} (o : Op) (args : List Arg) (observed : ByteEval.Flags)
+    (noMem : ∀ arg ∈ args, arg.isMem = false) (stack : (desc o).stack = .none)
+    (related : CoreRelated program base holes frames logical physical) :
+    RunRel (CoreRelated program base holes frames) (o.run args logical observed) (o.run args physical observed) := by
+  have pair := run_pair related o args observed (chainRow_safe noMem stack holes frames logical)
+  rw [chainRow_holes noMem stack] at pair
+  cases hl : o.run args logical observed with
+  | error el =>
+      cases hp : o.run args physical observed with
+      | error ep => rw [hl, hp] at pair; exact pair
+      | ok _ => rw [hl, hp] at pair; exact (show False from pair).elim
+  | ok a =>
+      obtain ⟨l, outL⟩ := a
+      cases hp : o.run args physical observed with
+      | error _ => rw [hl, hp] at pair; exact (show False from pair).elim
+      | ok b =>
+          obtain ⟨p, outP⟩ := b
+          rw [hl, hp] at pair
+          exact pair
+
+/-- One chain row on cores related by `Rel`, from typed flags that agree with
+the byte machine's on the flags it reads: the byte machine steps to a related
+core, with flags that agree on what the row defines. -/
+theorem chainRow_step {Rel : Core → Core → Prop}
+    (pairs : ∀ {logical physical : Core} (o : Op) (args : List Arg) (observed : ByteEval.Flags),
+      (∀ arg ∈ args, arg.isMem = false) → (desc o).stack = .none → Rel logical physical →
+        RunRel Rel (o.run args logical observed) (o.run args physical observed))
+    {text : ByteArray} {base : Word} {o : Op} {args : List Arg} {offset : Nat} {state : ByteEval.State}
+    {logical : Core} {typedFlags : ByteEval.Flags} {defined : List Flag}
+    (fetched : decodes text offset (.op o args) (Encode.encodeOp o args).size = true)
+    (address : state.rip = base + UInt64.ofNat offset)
+    (bound : offset + (Encode.encodeOp o args).size < UInt64.size)
+    (control : o.control = false) (noMem : ∀ arg ∈ args, arg.isMem = false) (stack : (desc o).stack = .none)
+    (reads : (desc o).flagsIn.all defined.contains = true)
+    (agree : Flags.AgreeOn defined typedFlags state.flags)
+    (related : Rel logical state.core)
+    {logical' : Core} {typedFlags' : ByteEval.Flags}
+    (typed : o.exec args logical typedFlags = .ok (logical', typedFlags')) :
+    ∃ after, ByteEval.step text base state = .ok after ∧ Rel logical' after.core ∧
+      Flags.AgreeOn (flagsAfter defined o) typedFlags' after.flags ∧
+      after.rip = base + UInt64.ofNat (offset + (Encode.encodeOp o args).size) := by
+  have decoded : Decode.decodeAt text offset = some ⟨.op o args, (Encode.encodeOp o args).size⟩ := by
+    simpa [decodes] using fetched
+  rw [step_decoded address (by omega) decoded, Encode.execute_row control]
+  have sub : ∀ flag ∈ (desc o).flagsIn, flag ∈ defined := fun flag member =>
+    List.contains_iff_mem.mp (List.all_eq_true.mp reads flag member)
+  have observed := restrict_agree sub agree
+  have pair := pairs o args (typedFlags.restrict (desc o).flagsIn) noMem stack related
+  unfold Op.exec at typed ⊢
+  rw [← observed]
+  cases hl : o.run args logical (typedFlags.restrict (desc o).flagsIn) with
+  | error fault => rw [hl] at typed; simp at typed
+  | ok resultL =>
+      obtain ⟨coreL, outL⟩ := resultL
+      rw [hl] at typed pair
+      simp only [bind, Except.bind, pure, Except.pure, Except.ok.injEq, Prod.mk.injEq] at typed
+      obtain ⟨rfl, rfl⟩ := typed
+      cases hp : o.run args state.core (typedFlags.restrict (desc o).flagsIn) with
+      | error fault => rw [hp] at pair; exact (show False from pair).elim
+      | ok resultP =>
+          obtain ⟨coreP, outP⟩ := resultP
+          rw [hp] at pair
+          have pair' : outL = outP ∧ Rel coreL coreP := pair
+          obtain ⟨rfl, relatedP⟩ := pair'
+          refine ⟨_, rfl, relatedP, merge_agree agree o outL.flags, ?_⟩
+          simp [address, UInt64.ofNat_add, UInt64.add_assoc]
+
+/-- A chain's rows, from cores related by `Rel` and agreeing flags: as many
+byte steps as rows, ending on a related core after the rows' bytes. -/
+theorem chainRows_run {Rel : Core → Core → Prop}
+    (pairs : ∀ {logical physical : Core} (o : Op) (args : List Arg) (observed : ByteEval.Flags),
+      (∀ arg ∈ args, arg.isMem = false) → (desc o).stack = .none → Rel logical physical →
+        RunRel Rel (o.run args logical observed) (o.run args physical observed))
+    {text : ByteArray} {base : Word} :
+    ∀ (parts : List (Op × List Arg)) (offset : Nat) (state : ByteEval.State) (logical : Core)
+      (typedFlags : ByteEval.Flags) (defined : List Flag),
+    rowsMatch decodes text offset parts = true →
+    state.rip = base + UInt64.ofNat offset →
+    offset + (Encode.encodeRowsList parts).length < UInt64.size →
+    (∀ part ∈ parts, chainRowOk part = true) →
+    chainFlagsOk defined (parts.map (·.1)) = true →
+    Flags.AgreeOn defined typedFlags state.flags →
+    Rel logical state.core →
+    ∀ {logical' : Core} {typedFlags' : ByteEval.Flags}, execChain parts logical typedFlags = .ok (logical', typedFlags') →
+    ∃ after, ByteEval.run text base parts.length state = .ok after ∧ Rel logical' after.core ∧
+      after.rip = base + UInt64.ofNat (offset + (Encode.encodeRowsList parts).length)
+  | [], offset, state, logical, typedFlags, defined, _, address, _, _, _, _, related, logical', typedFlags', typed => by
+      simp only [execChain_nil, Except.ok.injEq, Prod.mk.injEq] at typed
+      obtain ⟨rfl, rfl⟩ := typed
+      exact ⟨state, rfl, related, by simp [address, Encode.encodeRowsList]⟩
+  | part :: parts, offset, state, logical, typedFlags, defined, matched, address, bound, rows, flagsOk, agree,
+      related, logical', typedFlags', typed => by
+      simp only [rowsMatch, Bool.and_eq_true] at matched
+      simp only [List.map_cons, chainFlagsOk, Bool.and_eq_true] at flagsOk
+      have facts := chainRowOk_facts (rows part List.mem_cons_self)
+      have sizeEq : (Encode.encodeOp part.1 part.2).size = (Encode.encodeList part.1 part.2).length := rfl
+      simp only [Encode.encodeRowsList, List.length_append] at bound
+      rw [execChain_cons] at typed
+      cases hrow : part.1.exec part.2 logical typedFlags with
+      | error fault => rw [hrow] at typed; simp at typed
+      | ok value =>
+          obtain ⟨logical₁, flags₁⟩ := value
+          rw [hrow] at typed
+          obtain ⟨after₁, stepped, related₁, agree₁, rip₁⟩ := chainRow_step pairs matched.1 address (by omega)
+            facts.2.1 facts.2.2.2.2 facts.2.2.1 flagsOk.1 agree related hrow
+          obtain ⟨after, ran, related', rip'⟩ := chainRows_run pairs parts
+            (offset + (Encode.encodeOp part.1 part.2).size) after₁ logical₁ flags₁ (flagsAfter defined part.1)
+            matched.2 rip₁ (by omega) (fun p member => rows p (List.mem_cons_of_mem _ member)) flagsOk.2 agree₁
+            related₁ typed
+          refine ⟨after, ?_, related', ?_⟩
+          · simp only [List.length_cons, ByteEval.run, stepped, bind, Except.bind]
+            exact ran
+          · rw [rip']
+            simp only [Encode.encodeRowsList, List.length_append, sizeEq, Nat.add_assoc]
+
+/-- A chain that keeps the typed machine running ran its rows to a core and
+advanced with it. -/
+theorem chain_running {runtime : Runtime} {checked : Checked} {machine : Machine} {first : Op × List Arg}
+    {rest : List (Op × List Arg)}
+    (running : (executeInstr runtime checked (.chain first rest) machine).status = .running) :
+    ∃ after flags, execChain (first :: rest) machine.core {} = .ok (after, flags) ∧
+      executeInstr runtime checked (.chain first rest) machine = machine.advanceWith after := by
+  simp only [executeInstr] at running ⊢
+  cases h : execChain (first :: rest) machine.core {} with
+  | error fault =>
+      rw [h] at running
+      cases fault <;> simp [Machine.afterRow, Machine.trap] at running
+  | ok value =>
+      obtain ⟨after, flags⟩ := value
+      exact ⟨after, flags, rfl, rfl⟩
+
+theorem instructionSize_chain (first : Op × List Arg) (rest : List (Op × List Arg)) :
+    instructionSize (.chain first rest) = (Encode.encodeRowsList (first :: rest)).length := by
+  simp [instructionSize, Encode.encodeInstr, Encode.Chunk.raw, Encode.bytes_size]
+
+/-- E2 for a flag chain: its byte steps, one per row, keep the machines
+related; the mask is unchanged (the rows write no memory). -/
+theorem chain_progress {checked : Checked} {output : Encode.Output} {externals : ExternalTargets}
+    (valid : Valid checked.program output externals) (runtime : Runtime) (machine : Machine)
+    (base : Word) (holes : Holes) (state : ByteEval.State) (related : Related checked.program base holes machine state)
+    {block : Block} {first : Op × List Arg} {rest : List (Op × List Arg)}
+    (found : checked.program.blocks[machine.pc.block.toNat]? = some block)
+    (foundInstruction : block.instructions[machine.pc.offset.toNat]? = some (.chain first rest))
+    (nextRunning : (step runtime checked machine).status = .running) :
+    ∃ after, ByteEval.run output.text base (first :: rest).length state = .ok after ∧
+      Related checked.program base holes (step runtime checked machine) after := by
+  have wf := checked_instruction_wf found foundInstruction
+  obtain ⟨_, _, rows, flagsOk⟩ := Encode.wellFormed_chain wf
+  have sourceStep : step runtime checked machine = executeInstr runtime checked (.chain first rest) machine := by
+    simp [step, related.running, found, foundInstruction]
+  rw [sourceStep] at nextRunning ⊢
+  obtain ⟨after, flags, typed, stepEq⟩ := chain_running nextRunning
+  rw [stepEq]
+  have accepted := valid.instruction _ _ found _ _ foundInstruction
+  simp only [instructionMatches] at accepted
+  have indexBound := (Array.getElem?_eq_some_iff.mp foundInstruction).1
+  have address := related.pc.offset found (by omega)
+  have nextMapped := pcOffset_next found foundInstruction
+  have nextSmall := AtPC.small valid.textBound nextMapped
+  rw [instructionSize_chain] at nextMapped nextSmall
+  obtain ⟨final, ran, related', rip'⟩ := chainRows_run (fun o args observed noMem stack related =>
+      runRel_coreRelated o args observed noMem stack related) (first :: rest) _ state machine.core {} []
+    accepted address nextSmall rows flagsOk (Flags.agreeOn_nil _ _) related.core typed
+  refine ⟨final, ran, ?_⟩
+  have next := pc_next found foundInstruction
+  refine ⟨?_, ?_, ?_⟩
+  · simp only [Machine.advanceWith, next.1]
+    exact related'
+  · simp only [Machine.advanceWith, next.1]
+    exact related.running
+  · simp only [Machine.advanceWith, next.1]
+    exact ⟨_, nextMapped, rip'⟩
+
+
 end IxCC.X86.Stream

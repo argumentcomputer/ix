@@ -179,6 +179,28 @@ theorem primResult_word2 (K : Lam.Known) {w : Width} {op : WordOp} {x y : Nat}
       .ok (.lit (.nat (op.eval w x y).val)) := by
   simp [Lam.primResult, Lam.natArgs, Lam.Prim.sem, wordSem, ha, hd, hx, hy]
 
+/-- A ternary limb component's result is a word of the operation's width. -/
+theorem eval3_word {w : Width} {op : WordOp} {a b c : Nat} {r : Src.WordResult}
+    (h : op.eval3 w a b c = some r) : ∃ n, r = .word w n := by
+  cases op <;> simp only [WordOp.eval3] at h <;> (try split at h) <;>
+    first | (cases h; exact ⟨_, rfl⟩) | cases h
+
+/-- F6w's tower of a word result of width `w`, against the Lam literal of its number. -/
+theorem wordResult_word_sim (S : Setting) {w : Width} (hu : WordUnboxAt S.I w) (n : Nat) {m : Nat} :
+    SimUpTo (VR S.I S.G) m (fun _ => S.p.wordResult (.word w n)) (fun _ => .ok (.lit (.nat n))) := by
+  simp only [Src.Program.wordResult]
+  cases hm : S.p.mkWord? w n with
+  | none => exact SimUpTo.stuck _
+  | some v => exact SimUpTo.ok (vr_mkWord rfl hu hm)
+
+/-- The word primitive on three literals (a ternary limb component). -/
+theorem primResult_word3 (K : Lam.Known) {w : Width} {op : WordOp} {x y z : Nat}
+    {r : Src.WordResult} (ha : op.arity = 3) (hd : op.isDecision = false) (hx : x < w.size)
+    (hy : y < w.size) (hz : z < w.size) (he : op.eval3 w x y z = some r) :
+    Lam.primResult K (.word w op) [.lit (.nat x), .lit (.nat y), .lit (.nat z)] =
+      .ok (.lit (.nat r.val)) := by
+  simp [Lam.primResult, Lam.natArgs, Lam.Prim.sem, wordSem, ha, hd, hx, hy, hz, he]
+
 /-- **Erasure's word case**: F6w on related arguments and the Lam word primitive on their images
 agree up to `VR` (where F6w is stuck, nothing is owed). -/
 theorem word_value_sim (S : Setting) {w : Width} {op : WordOp}
@@ -259,6 +281,52 @@ theorem word_value_sim (S : Setting) {w : Width} {op : WordOp}
         · refine (SimUpTo.stuck _).congr (fun _ => ?_) (fun _ => rfl)
           have : (op.arity != 2) = true := by simp [har]
           simp only [Src.Program.wordValue, this, ↓reduceIte]
-      | cons _ _ => exact SimUpTo.stuck _
+      | cons hc h =>
+        rename_i c v₃ cs vs₃
+        cases h with
+        | nil =>
+          -- three arguments (a ternary limb component)
+          by_cases har : op.arity = 3
+          · have hdec : op.isDecision = false := by
+              cases op <;> first | rfl | exact absurd har (by decide)
+            cases hx : S.p.asWord? w a with
+            | none =>
+              refine (SimUpTo.stuck _).congr (fun _ => ?_) (fun _ => rfl)
+              simp only [Src.Program.wordValue, har, bne_self_eq_false, Bool.false_eq_true,
+                ↓reduceIte, hx]
+            | some x =>
+              cases hy : S.p.asWord? w b with
+              | none =>
+                refine (SimUpTo.stuck _).congr (fun _ => ?_) (fun _ => rfl)
+                simp only [Src.Program.wordValue, har, bne_self_eq_false, Bool.false_eq_true,
+                  ↓reduceIte, hx, hy]
+              | some y =>
+                cases hz : S.p.asWord? w c with
+                | none =>
+                  refine (SimUpTo.stuck _).congr (fun _ => ?_) (fun _ => rfl)
+                  simp only [Src.Program.wordValue, har, bne_self_eq_false, Bool.false_eq_true,
+                    ↓reduceIte, hx, hy, hz]
+                | some z =>
+                  cases he : op.eval3 w x y z with
+                  | none =>
+                    refine (SimUpTo.stuck _).congr (fun _ => ?_) (fun _ => rfl)
+                    simp only [Src.Program.wordValue, har, bne_self_eq_false, Bool.false_eq_true,
+                      ↓reduceIte, hx, hy, hz, he]
+                  | some r =>
+                    obtain ⟨n, rfl⟩ := eval3_word he
+                    have hsrc : S.p.wordValue w op [a, b, c] = S.p.wordResult (.word w n) := by
+                      simp only [Src.Program.wordValue, har, bne_self_eq_false,
+                        Bool.false_eq_true, ↓reduceIte, hx, hy, hz, he]
+                    have hv := vr_word rfl hu hx ha
+                    have hv₂ := vr_word rfl hu hy hb
+                    have hv₃ := vr_word rfl hu hz hc
+                    subst hv hv₂ hv₃
+                    exact (wordResult_word_sim S hu n).congr (fun _ => hsrc)
+                      (fun _ => primResult_word3 _ har hdec (asWord?_some hx).1 (asWord?_some hy).1
+                        (asWord?_some hz).1 he)
+          · refine (SimUpTo.stuck _).congr (fun _ => ?_) (fun _ => rfl)
+            have : (op.arity != 3) = true := by simp [har]
+            simp only [Src.Program.wordValue, this, ↓reduceIte]
+        | cons _ _ => exact SimUpTo.stuck _
 
 end IxCC.Lam.Erase.Proof

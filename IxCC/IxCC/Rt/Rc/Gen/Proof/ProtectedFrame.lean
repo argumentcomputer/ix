@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Gen.Proof.FreeTable
 import IxCC.Rt.Rc.Proof.Memory
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
@@ -40,7 +42,7 @@ theorem protected_write (mem : X86.Memory) (context base bump store value : Word
     rcases hregion with hr | hr <;> rcases ho with ho | ho <;> rcases hh with hh | hh <;> omega
 
 theorem ReleaseInvariant.object_store_frame
-    {heap addresses original external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses original external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses original external current frames context base bump limit slots lists)
     {slot : Slot} (hm : slot ∈ slots) (mem : X86.Memory) (offset : Nat)
     (width : X86.Width) (value : Word) (hsize : offset+width.bytes ≤ 8*classWords slot.cls) :
@@ -54,7 +56,7 @@ theorem ReleaseInvariant.object_store_frame
   · left; rw [ha]; constructor <;> omega
 
 theorem ReleaseInvariant.head_store_frame
-    {heap addresses original external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses original external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses original external current frames context base bump limit slots lists)
     (mem : X86.Memory) {cls : Nat} (hl : 1 ≤ cls) (hu : cls ≤ maxClass) (value : Word) :
     ProtectedFrame mem (mem.write .w64 (freeHeadAddress context (UInt64.ofNat cls)) value) context base bump := by

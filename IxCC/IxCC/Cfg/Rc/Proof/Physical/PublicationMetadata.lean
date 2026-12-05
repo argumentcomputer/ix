@@ -4,11 +4,13 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Proof IxCC.Rt.Rc.Procs
 
-theorem publication_protected {heap : Own.Heap} {addresses : AddressMap}
+theorem publication_protected {heap : Own.Heap nc} {addresses : AddressMap}
     {original : X86.Memory} {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses original external none [] context base bump limit slots lists)
@@ -29,7 +31,7 @@ theorem publication_protected {heap : Own.Heap} {addresses : AddressMap}
 /-- Concrete payload stores preserve an actual control word before the arena.
 In particular this applies to the allocator's bump and limit words, with
 their negative context offsets justified without modular wraparound. -/
-theorem publication_control_word {heap : Own.Heap} {addresses : AddressMap}
+theorem publication_control_word {heap : Own.Heap nc} {addresses : AddressMap}
     {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
@@ -52,7 +54,7 @@ theorem publication_control_word {heap : Own.Heap} {addresses : AddressMap}
   have old : WordAt mem (address + UInt64.ofNat 0) value := by simpa using represented
   simpa using frame.word (offset := 0) (by decide) old
 
-theorem publication_context_word {heap : Own.Heap} {addresses : AddressMap}
+theorem publication_context_word {heap : Own.Heap nc} {addresses : AddressMap}
     {mem : X86.Memory} {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)

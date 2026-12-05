@@ -111,15 +111,16 @@ depends strictly on subsets of `[propext, Classical.choice, Quot.sound]`. -/
 /-- info: 'IxCC.Src.ByteArraySpec.uset_eq' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Src.ByteArraySpec.uset_eq
 
-/-! ## The certified levels' gates refuse array entries (array-entry review)
+/-! ## The non-array certified levels' gates refuse array entries (array-entry review + E1)
 
-Theorem-free array entries (`Table.Array.checkArrayPrim`) mean a hand-written rule no theorem ties
-to the pinned Lean bodies, so only the uncertified level admits them. Two gates keep them off the
-certified levels: the shape check (HOOK (a), `--shape-only` and `--certified`) has no rule for an
-`.array` entry, and the grounding's word check (HOOK (b), `--certified`) refuses a closure holding
-one. These two statements pin both refusals, for every array entry, so a later widening of either
-gate cannot admit them silently (the stored-equation reading's refusal of `mk` and `getInternal`
-is pinned in `IxCCGrounding/Fence.lean`). -/
+Theorem-free array entries (`Table.Array.checkArrayPrim`) for operations other than `Array.mk`
+mean a hand-written rule no theorem ties to the pinned Lean bodies, so only the uncertified level
+admits them. Two gates keep `.array` entries off the standard non-array certified levels: the
+standard shape check (`certOk`, HOOK (a)) has no rule for an `.array` entry, and the grounding's
+word check (`wordB`, HOOK (b)) refuses a closure holding one. These two statements pin both
+refusals, for every array entry, so a later widening of either gate cannot admit them silently
+(`Array.mk`'s stored-equation refusal and `ArrayTheoremFree` on the array route are pinned in
+`IxCCGrounding/Fence.lean`). -/
 
 namespace IxCCTests.Fences.ArrayEntryGates
 

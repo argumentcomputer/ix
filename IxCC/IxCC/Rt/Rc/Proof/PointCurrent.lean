@@ -3,13 +3,15 @@ import IxCC.Rt.Rc.Proof.PointShared
 import IxCC.Rt.Rc.Proof.PointUnique
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 /-- Progress for every represented current token, with no assumed operation
 simulation. Balance rules out dead/static/zero-count locations, while the
 actual value encoding classifies every other accepted token as immediate. -/
-theorem ReleasePoint.current_move {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.current_move {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid addresses external context base bump limit) {value}
     (hc : p.current = some value) :
     ∃ next, p.Move addresses external context base bump limit next := by

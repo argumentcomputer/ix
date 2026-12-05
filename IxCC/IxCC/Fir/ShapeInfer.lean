@@ -1,4 +1,6 @@
 import IxCC.Fir.Shape
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-!
 # An untrusted producer of shape certificates (`IxCC.Fir.ShapeInfer`)
@@ -29,8 +31,12 @@ a function that never returns) is set to `any`, one class at a time, and the rou
 **The data table.** `Fir` does not record which inductive a constructor belongs to, so the
 producer is told (`Config.indOf`, from the source program). One entry per inductive with a
 constructor in the program's table: an enumeration when every such constructor is field-less,
-a data entry otherwise. The table is monovariant: `List Nat` and `List Bool` in one program
-share an entry, whose element field joins to `any`. Without `indOf` no constructor is typed.
+a data entry otherwise. Those entries are monovariant: two uses of one such inductive in a program
+share an entry, whose fields join. A single-constructor structure or a single-payload sum type that
+`indOf` does not cover (`Prod.mk`, `Option`) gets one dynamic entry per signature of its fields
+(`DynData`, `FieldTag`: an array's element kind, a data entry, an enumeration, anything else), so
+`Array UInt64 × UInt64` and `Array UInt64 × Bool` in one program have separate entries; `List`
+has one entry per element kind. Without `indOf` no constructor is typed by an inductive.
 
 **Roots.** The parameters of an export are whatever the caller passes; `Config.rootParam` is the
 shape the producer assumes of each (`any` assumes nothing; `nat` is what today's entry wrapper
@@ -338,11 +344,16 @@ def classify (t : Tables) (k : Key.CtorKey) : Kind :=
 
 /-! ## The analysis state -/
 
-/-- Signature tag for dynamic single-constructor struct specialization. -/
+/-- Signature tag for dynamic single-constructor struct specialization. An enumeration field
+(`enum`, e.g. a `Bool`) has its own tag, so that two structures of one constructor that differ
+there (`Array UInt64 × Bool` and `Array UInt64 × UInt64`) get two entries: joined into one entry,
+the field would be `any`, and a value projected out of it and stored into a limb array would make
+that array boxed, and with it every array it flows to (rule R2, lane W's B3). -/
 inductive FieldTag where
   | other
   | arr (k : ElemKind)
   | data (d : Nat)
+  | enum
   deriving BEq, Inhabited
 
 /-- Dynamic data entry specialized by `(ctorKey, fieldTags)` (for single-ctor structs and
@@ -513,6 +524,7 @@ def fieldSigOf (s : Option Shape) : FieldTag :=
   match s with
   | some (.arr e _) => if e == emptyElem then .other else .arr e.elemKind
   | some (.data d) => .data d
+  | some (.enum _) => .enum
   | _ => .other
 
 private def hasUnresolvedDynArg (t : Tables) : List (Option Shape) → Bool
@@ -991,6 +1003,190 @@ private def backpropLoop (t : Tables) (funs : List FunInfo) : Nat → St → St
         let params1 := if ch2 then params.insert fi.f ps' else params
         (vars1, params1, ch || ch1 || ch2)
     if changed then backpropLoop t funs fuel { st with vars := vars', params := params' } else st
+
+/-! ## One element kind for arrays that flow into each other (lane W, rule R5)
+
+The forward analysis gives the destination of a flow at least its source's shape, so arrays that
+meet (two results joined into one binder, an argument and the parameter it joins) can end up with
+different element kinds: an array filled only with the literal `0` is `arr (nat<1)`, packed in
+bytes, and the limb array it meets is `arr (nat<2^64)`. The native flow check refuses a packed
+array flowing into a different kind, and the demotion that follows boxes the arrays on both sides
+and, through every function they share, the program's other arrays. Here the arrays connected by
+flows (variables, parameters, join parameters and results; the array an update returns and the
+one it updates; the `List` an array is made from or turned into, through its element kind's
+specialized entry) form classes; where a class has two packed kinds, or a packed kind and an
+array that never receives an element (an empty subtrahend, an empty result), and the join is still
+packed, every member is raised to the join (a byte of `0` is a valid limb; an empty array has no element to
+fit); a class of arrays that never receive an element (an empty subtrahend passed to a kernel, and
+the kernel's parameter) is given 64-bit words, the widest packed kind, since any kind fits no
+element and a value read from it then has a word's shape instead of none. The forward rounds then
+run again from there. Raising a shape only weakens it, so the
+certificate stays a forward fixed point; the checker decides it as before. A class whose join is
+not packed is left to the demotion. -/
+
+/-- A position an array value occupies. -/
+inductive APos where
+  | var (f : FunId) (x : Var)
+  | ret (f : FunId)
+  deriving BEq, Hashable, Inhabited
+
+private def paramVar? (fiMap : Src.NatMap FunInfo) (g : FunId) (i : Nat) : Option Var :=
+  (fiMap.get? g).bind fun fi => (fi.fd.params[i]?).map (·.1)
+
+private def argVarEdges (f : FunId) (dst : Nat → Option APos) : Nat → List Arg → List (APos × APos)
+  | i, .var y :: as =>
+    match dst i with
+    | some p => (.var f y, p) :: argVarEdges f dst (i + 1) as
+    | none => argVarEdges f dst (i + 1) as
+  | i, _ :: as => argVarEdges f dst (i + 1) as
+  | _, [] => []
+
+private def arrOpEdges (f : FunId) (x : Var) (op : Src.ArrOp) (as : List Arg) : List (APos × APos) :=
+  let link : Arg → List (APos × APos)
+    | .var y => [(.var f y, .var f x)]
+    | _ => []
+  match op, as with
+  | .set, a :: _ | .push, a :: _ | .pop, a :: _ | .extract, a :: _ => link a
+  | .append, [a, b] => link a ++ link b
+  | .copySlice, [a, _, b, _, _] => link a ++ link b
+  | .ofList, [l] | .toList, [l] => link l
+  | _, _ => []
+
+mutual
+private def arrEdgesCode (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
+    Code → List (APos × APos) → List (APos × APos)
+  | .bind x r k, acc =>
+    let here : List (APos × APos) := match r with
+      | .arg (.var y) => [(.var fi.f y, .var fi.f x)]
+      | .call g as =>
+        (.ret g, .var fi.f x) :: argVarEdges fi.f (fun i => (paramVar? fiMap g i).map (.var g)) 0 as
+      | .prim (.arr op) as => arrOpEdges fi.f x op as
+      | _ => []
+    arrEdgesCode fiMap fi k (here ++ acc)
+  | .jp _ _ _ b k, acc => arrEdgesCode fiMap fi k (arrEdgesCode fiMap fi b acc)
+  | .jmp j as, acc =>
+    argVarEdges fi.f (fun i => ((fi.jps.getD j [])[i]?).map (.var fi.f)) 0 as ++ acc
+  | .case _ alts d, acc => arrEdgesOpt fiMap fi d (arrEdgesAlts fiMap fi alts acc)
+  | .ret (.var y), acc => (.var fi.f y, .ret fi.f) :: acc
+  | .ret _, acc => acc
+  | .tcall g as, acc =>
+    (.ret g, .ret fi.f) :: argVarEdges fi.f (fun i => (paramVar? fiMap g i).map (.var g)) 0 as ++ acc
+  | .trap, acc => acc
+
+private def arrEdgesAlts (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
+    List Alt → List (APos × APos) → List (APos × APos)
+  | [], acc => acc
+  | .mk _ b :: rest, acc => arrEdgesAlts fiMap fi rest (arrEdgesCode fiMap fi b acc)
+
+private def arrEdgesOpt (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
+    Option Code → List (APos × APos) → List (APos × APos)
+  | none, acc => acc
+  | some c, acc => arrEdgesCode fiMap fi c acc
+end
+
+private def posShape (st : St) : APos → Option Shape
+  | .var f x => (st.vars.getD f .leaf).get? x
+  | .ret f => st.rets.get? f
+
+/-- The members of the class of `start` (a bounded search over the flow graph). -/
+private def classOf (adj : Std.HashMap APos (List APos)) (start : APos) (fuel : Nat) :
+    List APos × Std.HashSet APos :=
+  let rec go : Nat → List APos → List APos → Std.HashSet APos → List APos × Std.HashSet APos
+    | 0, _, acc, seen => (acc, seen)
+    | _ + 1, [], acc, seen => (acc, seen)
+    | n + 1, p :: todo, acc, seen =>
+      let next := (adj.getD p []).filter fun q => !seen.contains q
+      let seen' := next.foldl (fun s q => s.insert q) seen
+      go n (next ++ todo) (p :: acc) seen'
+  go fuel [start] [] ((∅ : Std.HashSet APos).insert start)
+
+/-- For each class with two packed element kinds, or one packed kind and an array that never
+receives an element (`emptyElem`, which the certificate would read as `any`, boxed), whose join is
+packed, or only arrays that never receive an element (given 64-bit words): its members, each with
+the raised shape. -/
+private def arrKindFloors (t : Tables) (funs : List FunInfo) (st : St) : List (APos × Shape) :=
+  let fiMap : Src.NatMap FunInfo := funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
+  let edges := funs.foldl (init := []) fun acc fi => arrEdgesCode fiMap fi fi.fd.body acc
+  -- an array's element, or the element of a `List` entry (`none`: no element yet)
+  let elemOf (σ : Shape) : Option (Option Shape) := match σ with
+    | .arr e _ => some (if e == emptyElem then none else some e)
+    | .data d =>
+      match isListData t d with
+      | some 5 => some none
+      | some k => some (some (listElemOfIdx k))
+      | none => none
+    | _ => none
+  let elemAt (p : APos) : Option (Option Shape) := (posShape st p).bind elemOf
+  let isArr (p : APos) : Bool := (elemAt p).isSome
+  let edges := edges.filter fun (a, b) => isArr a && isArr b
+  let adj : Std.HashMap APos (List APos) := edges.foldl (init := {}) fun m (a, b) =>
+    (m.insert a (b :: m.getD a [])).insert b (a :: m.getD b [])
+  let bound := edges.length * 2 + 1
+  let (_, out) := adj.toList.foldl (init := ((∅ : Std.HashSet APos), ([] : List (APos × Shape))))
+    fun (done, out) (p, _) =>
+      if done.contains p then (done, out)
+      else
+        let (members, seen) := classOf adj p bound
+        let done := seen.fold (fun d q => d.insert q) done
+        let elems := members.filterMap fun q => (elemAt q).bind id
+        let kinds := elems.foldl (init := ([] : List ElemKind)) fun ks e =>
+          if ks.contains e.elemKind then ks else ks ++ [e.elemKind]
+        let hasEmpty := members.any fun q => elemAt q == some none
+        -- the element to raise the class to: the join of its packed kinds; for a class of arrays
+        -- that never receive an element, the widest packed kind (any is sound: there is no element)
+        let j? : Option Shape :=
+          if kinds.contains .boxed then none
+          else if kinds.isEmpty then (if hasEmpty then some (.natLt (2 ^ 64)) else none)
+          else if kinds.length < 2 && !hasEmpty then none
+          else some (elems.foldl (join true) emptyElem)
+        match j? with
+        | none => (done, out)
+        | some j =>
+          match j.elemKind with
+          | .packed _ =>
+            let raised (q : APos) : Shape := match posShape st q, t.listBase with
+              | some (.data _), some base => .data (base + listKindIdx j.elemKind)
+              | _, _ => .arr j none
+            (done, members.map (fun q => (q, raised q)) ++ out)
+          | .boxed => (done, out)
+  out
+
+/-- Raise each listed position to (at least) its shape. -/
+private def applyArrFloors (t : Tables) (funs : List FunInfo) (st : St)
+    (floors : List (APos × Shape)) : St :=
+  let fiMap : Src.NatMap FunInfo := funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
+  floors.foldl (init := { st with changed := true }) fun st (p, σ) =>
+    match p with
+    | .var f x =>
+      let vm := st.vars.getD f .leaf
+      let (vm', _) := setVarT t st.dynDatas true vm x (some σ)
+      let params := match fiMap.get? f with
+        | some fi =>
+          match fi.fd.params.findIdx? (·.1 == x) with
+          | some i =>
+            let cur := st.params.getD f (List.replicate fi.fd.params.length none)
+            st.params.insert f (updAt cur i fun o => joinOptT t st.dynDatas true o (some σ))
+          | none => st.params
+        | none => st.params
+      { st with vars := st.vars.insert f vm', params }
+    | .ret f =>
+      let r := match st.rets.get? f with
+        | some old => joinT t st.dynDatas true old σ
+        | none => σ
+      { st with rets := st.rets.insert f r }
+
+/-- Raise the classes with two packed kinds and run the forward rounds again, until none is left
+or the fuel runs out. -/
+private def unifyArrKinds (P : Program) (t : Tables) (cfg : Config) (funs : List FunInfo) :
+    Nat → St → St
+  | 0, st => st
+  | fuel + 1, st =>
+    let floors := arrKindFloors t funs st
+    if floors.isEmpty then st
+    else
+      let st1 := applyArrFloors t funs st floors
+      let st2 := loop P t cfg funs cfg.rounds cfg.widenAfter st1
+      unifyArrKinds P t cfg funs fuel (backpropLoop t funs 16 st2)
 
 /-! ## Live/dead reachability and dead-function demand typing -/
 
@@ -1983,7 +2179,9 @@ def inferPreSettle (P : Program) (cfg : Config := {}) : ShapeCert :=
   let stClean := resetTransientDyn P cfg t funs st1
   let st2 := loop P t cfg liveFuns cfg.rounds 0 stClean
   let st3 := backpropLoop t liveFuns 16 st2
-  let st4 := inferDeadFuns P t cfg liveMap deadFuns st3
+  -- One element kind per class of arrays that flow into each other (rule R5)
+  let st3u := unifyArrKinds P t cfg liveFuns 4 st3
+  let st4 := inferDeadFuns P t cfg liveMap deadFuns st3u
   certOf t funs st4
 
 /-- **The proposed certificate** (untrusted). -/
