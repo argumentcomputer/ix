@@ -1,4 +1,4 @@
-import IxMP.Nat.DivLimb
+import IxMP.Nat.DivSmall
 import IxMP.Mpn.DivN
 
 /-!
@@ -6,7 +6,8 @@ import IxMP.Mpn.DivN
 
 `div x y` and `mod x y`: Lean's `x / y` and `x % y` (`x / 0 = 0`, `x % 0 = x`).
 
-* `y` of one limb: `divLimb`, `modLimb` (`IxMP.Nat.DivLimb`);
+* `y` of one limb: `divW`, `modW` (`IxMP.Nat.DivSmall`: straight-line for `x` of one or two limbs,
+  otherwise `divLimb`, `modLimb`);
 * `x` shorter than `y`: the quotient is `0` and the remainder `x`;
 * otherwise `divModCore`: long division (`IxMP.Mpn.divLoop`) of `x * 2^s` by `y * 2^s`, where `s` is the
   number of leading zero bits of `y`'s top limb (so the divisor's top limb is at least `2^63`), both
@@ -57,7 +58,7 @@ def modLimbsN (a b : Array UInt64) : Array UInt64 :=
 def div (x y : Natural) : Natural :=
   if h0 : y.limbs.size = 0 then
     ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size)
-  else if h1 : y.limbs.size = 1 then divLimb x (y.limbs[0]'(by omega))
+  else if h1 : y.limbs.size = 1 then divW x (y.limbs[0]'(by omega))
   else if x.limbs.size < y.limbs.size then
     ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size)
   else ofLimbs (divLimbsN x.limbs y.limbs)
@@ -65,7 +66,7 @@ def div (x y : Natural) : Natural :=
 /-- **`x % y`** (`x` when `y = 0`). -/
 def mod (x y : Natural) : Natural :=
   if h0 : y.limbs.size = 0 then x
-  else if h1 : y.limbs.size = 1 then modLimb x (y.limbs[0]'(by omega))
+  else if h1 : y.limbs.size = 1 then modW x (y.limbs[0]'(by omega))
   else if x.limbs.size < y.limbs.size then x
   else ofLimbs (modLimbsN x.limbs y.limbs)
 

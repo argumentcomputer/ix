@@ -211,8 +211,8 @@ def run : IO Bool := do
     let esS := subEntries js
     expect a (esS == [(1900, 145)] && clausesFalse js 1900 145 == ["np", "ni", "class"] &&
         js.src.table.recKindOf 145 == some (.subsingleton (.allZero []) []) &&
-        failWP js == ["caseRecP", "proj", "valueCorr", "caseShapeP", "caseProg"] &&
-        failW js == ["caseRec", "proj", "valueCorr", "caseShape", "caseProg"])
+        failWP js == ["caseRecP", "valueCorr", "caseShapeP", "caseProg"] &&
+        failW js == ["caseRec", "valueCorr", "caseShape", "caseProg"])
       s!"pc: strings: subsingleton-kind entries {esS}, c1900's PUnit clauses false \
         {clausesFalse js 1900 145}; false {failWP js} under the Pc family, {failW js} under the \
         word family"

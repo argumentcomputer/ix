@@ -1,5 +1,5 @@
 import IxMP.Nat.Div
-import IxMP.Nat.Proof.DivLimb
+import IxMP.Nat.Proof.DivSmall
 import IxMP.Mpn.Proof.DivN
 
 /-!
@@ -284,7 +284,13 @@ theorem div_mod_ok (x y : Natural) :
       have hy : y.toNat = (y.limbs[0]'(by omega)).toNat := by
         rw [toNat_of_size_one y h1, limbAt_of_lt (show 0 < y.limbs.size by omega)]
       rw [hy]
-      exact divLimb_modLimb x _
+      have hpos : 0 < (y.limbs[0]'(by omega)).toNat := by
+        rw [← hy]
+        have hge := le_natOfLimbs_of_canonical y.limbs y.canonical (by omega)
+        rw [h1, Nat.sub_self, Nat.pow_zero] at hge
+        unfold toNat
+        omega
+      exact divW_modW x _ hpos
     · rw [dite_eq_right h1, dite_eq_right h1]
       have hy2 : 2 ≤ y.limbs.size := by omega
       have hyge := le_natOfLimbs_of_canonical y.limbs y.canonical (by omega)

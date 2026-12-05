@@ -295,6 +295,92 @@ theorem collectFun_sound (fd : Fir.Fun) (body : Own.Plain.Code)
   dsimp only [collectFun]
   exact collectCode_sound _ _ body uniqs ctors _ .leaf _ (fun _ h => h)
 
+private theorem foldl_collectProgram_get?_not_mem (F : Fir.Program)
+    (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (allowUniqReset : Bool) (fs : List Nat) (acc : ProgramUniqDecs) {f : Nat} (hnot : f ∉ fs) :
+    (fs.foldl (init := acc) fun m g =>
+      match F.fun? g, bodies.get? g with
+      | some fd, some body =>
+        m.insert g (collectFun fd body borrows (borrows.getD g [])
+          uniqs (uniqs.getD g ([], false)) F.ctors F.known allowUniqReset)
+      | _, _ => m).get? f = acc.get? f := by
+  induction fs generalizing acc with
+  | nil => rfl
+  | cons g rest ih =>
+    have hne : f ≠ g := fun he => hnot (by simp [he])
+    have hnot' : f ∉ rest := fun hm => hnot (List.mem_cons_of_mem g hm)
+    simp only [List.foldl_cons]
+    rw [ih _ hnot']
+    cases F.fun? g <;> cases bodies.get? g <;> try rfl
+    exact Src.NatMap.get?_insert_ne _ _ hne
+
+private theorem foldl_collectProgram_get? (F : Fir.Program)
+    (bodies : Src.NatMap Own.Plain.Code) (borrows : BorrowSigs) (uniqs : UniqSigs)
+    (allowUniqReset : Bool) (fs : List Nat) (hnodup : fs.Nodup) (acc : ProgramUniqDecs)
+    {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
+    (hmem : f ∈ fs) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
+    (fs.foldl (init := acc) fun m g =>
+      match F.fun? g, bodies.get? g with
+      | some fd', some body' =>
+        m.insert g (collectFun fd' body' borrows (borrows.getD g [])
+          uniqs (uniqs.getD g ([], false)) F.ctors F.known allowUniqReset)
+      | _, _ => m).get? f =
+      some (collectFun fd body borrows (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) F.ctors F.known allowUniqReset) := by
+  induction fs generalizing acc with
+  | nil => cases hmem
+  | cons g rest ih =>
+    obtain ⟨hgNot, hrestNd⟩ := List.nodup_cons.mp hnodup
+    simp only [List.foldl_cons]
+    rcases List.mem_cons.mp hmem with rfl | hmem'
+    · rw [foldl_collectProgram_get?_not_mem F bodies borrows uniqs allowUniqReset rest _ hgNot]
+      simp only [hfd, hbody, Src.NatMap.get?_insert_self]
+    · exact ih hrestNd _ hmem'
+
+/-- Exact per-function lookup in `collectProgram`. -/
+theorem collectProgram_get? (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
+    (hf : f < F.size) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
+    (collectProgram F bodies borrows uniqs).get? f =
+      some (collectFun fd body borrows (borrows.getD f [])
+        uniqs (uniqs.getD f ([], false)) F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)) :=
+  foldl_collectProgram_get? F bodies borrows uniqs (!Own.Plain.mapHasEnsureUnique bodies)
+    (List.range F.size) List.nodup_range .leaf (List.mem_range.mpr hf) hfd hbody
+
+/-- **The array lowering's uniqueness facts**: `ArrayUniq.collectProgram`'s unique `set` sites
+(`sets`) and this module's unique releases (`decs`), both replayed from the same checked ownership
+bodies and signatures. Recomputed wherever it is used (the lowering, `verify-exe`'s replay of it,
+`DefAsserts`' count view); never read from a certificate. -/
+def collectAll (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) : ArrayUniq.ProgramUniqSets :=
+  { ArrayUniq.collectProgram F bodies borrows uniqs with
+    decs := collectProgram F bodies borrows uniqs }
+
+theorem collectAll_sets (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf) :
+    (collectAll F bodies borrows uniqs).sets = (ArrayUniq.collectProgram F bodies borrows uniqs).sets :=
+  rfl
+
+/-- Program-level soundness of the release classification (the counterpart of
+`ArrayUniq.collectProgram_sound`): from each function's entry set, `UniqDecsOk` holds over its
+body, unconditionally. -/
+theorem collectAll_sound (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
+    (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
+    {f : Nat} {fd : Fir.Fun} {body : Own.Plain.Code}
+    (hf : f < F.size) (hfd : F.fun? f = some fd) (hbody : bodies.get? f = some body) :
+    let allowUniqReset := !Own.Plain.mapHasEnsureUnique bodies
+    let U0 := funEntryUniq (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1
+    let jUniqs := effectiveJUniq fd body borrows (borrows.getD f []) uniqs
+      (uniqs.getD f ([], false)) F.ctors F.known allowUniqReset
+    UniqDecsOk fd.vars uniqs F.ctors jUniqs
+      ((collectAll F bodies borrows uniqs).decs.getD f .leaf) U0 body := by
+  have hget := collectProgram_get? F bodies borrows uniqs hf hfd hbody
+  have hget' : (collectAll F bodies borrows uniqs).decs.get? f = some _ := hget
+  simp only [Src.NatMap.getD, hget', Option.getD_some]
+  exact collectFun_sound fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
+    F.ctors F.known (!Own.Plain.mapHasEnsureUnique bodies)
+
 /-- At a classified release, the released variable is an immediate or statically unique: the
 fact the lowering's specification consumes, from `UniqDecsOk` at a `dec x` and `ArrayUniq.UOk`. -/
 theorem classified_dec_uniq {slotBase : Nat} {uniqs : UniqSigs} {ctors : List Lam.CtorInfo}
@@ -305,5 +391,64 @@ theorem classified_dec_uniq {slotBase : Nat} {uniqs : UniqSigs} {ctors : List La
     Γ.isImm x = true ∨ Γ.isUniq x = true := by
   simp only [UniqDecsOk] at hok
   exact huok x (hok.1 hcls)
+
+/-! ## The invariant the array simulation carries
+
+`ArrActivation` (the array route's simulation invariant) carries `UniqDecsOk` beside
+`ArrayUniq.UniqSetsOk`, for some slot base: the simulation uses its release clause only (the slot
+clause concerns registers the lowering never frees, see `ArrayNative.staticDrop`), so it does not
+need to know which slot base the lowering used. -/
+
+/-- `UniqDecsOk` for some slot base. -/
+def UniqDecsOkSome (uniqs : UniqSigs) (ctors : List Lam.CtorInfo) (jUniqs : JUniq)
+    (umap : UniqDecMap) (U : Src.NatSet) (c : Own.Plain.Code) : Prop :=
+  ∃ slotBase, UniqDecsOk slotBase uniqs ctors jUniqs umap U c
+
+namespace UniqDecsOkSome
+variable {uniqs : UniqSigs} {ctors : List Lam.CtorInfo} {jUniqs : JUniq} {umap : UniqDecMap}
+  {U : Src.NatSet}
+
+theorem dec {x : Fir.Var} {k : Own.Plain.Code}
+    (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.act (.dec x) k)) :
+    UniqDecsOkSome uniqs ctors jUniqs umap (U.erase x) k :=
+  let ⟨sb, hs⟩ := h; ⟨sb, hs.2⟩
+
+theorem dropSlot {s : Nat} {k : Own.Plain.Code}
+    (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.dropSlot s k)) :
+    UniqDecsOkSome uniqs ctors jUniqs umap U k :=
+  let ⟨sb, hs⟩ := h; ⟨sb, hs.2⟩
+
+theorem jpBody {j : Fir.JoinId} {ps captured : List Fir.Var} {rec : Bool} {body k : Own.Plain.Code}
+    (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.jp j ps captured rec body k)) :
+    UniqDecsOkSome uniqs ctors jUniqs umap (joinEntryUniq ps (jUniqs.getD j [])) body :=
+  let ⟨sb, hs⟩ := h; ⟨sb, hs.1⟩
+
+theorem jpCont {j : Fir.JoinId} {ps captured : List Fir.Var} {rec : Bool} {body k : Own.Plain.Code}
+    (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.jp j ps captured rec body k)) :
+    UniqDecsOkSome uniqs ctors jUniqs umap U k :=
+  let ⟨sb, hs⟩ := h; ⟨sb, hs.2⟩
+
+theorem alts {x : Fir.Var} {alts : List Own.Plain.Alt} {d : Option Own.Plain.Code}
+    (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.case x alts d)) :
+    ∃ slotBase, UniqDecsOkAlts slotBase uniqs ctors jUniqs umap U alts ∧
+      UniqDecsOkOpt slotBase uniqs ctors jUniqs umap U d :=
+  let ⟨sb, hs⟩ := h; ⟨sb, hs.1, hs.2⟩
+
+/-- At a release the lowering frees, the released variable is an immediate or statically unique. -/
+theorem classified {Γ : Own.Plain.Ctx} {x : Fir.Var} {k : Own.Plain.Code}
+    (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.act (.dec x) k))
+    (huok : ArrayUniq.UOk Γ U) (hcls : umap.get? x = some true) :
+    Γ.isImm x = true ∨ Γ.isUniq x = true :=
+  let ⟨_, hs⟩ := h; classified_dec_uniq hs huok hcls
+
+end UniqDecsOkSome
+
+/-- The lowering's test of a release (`ProgramUniqSets.isUniqDec`) is the classification. -/
+theorem isUniqDec_get? {U : ArrayUniq.ProgramUniqSets} {f : Nat} {x : Fir.Var}
+    (h : U.isUniqDec f x = true) : (U.decs.getD f .leaf).get? x = some true := by
+  unfold ArrayUniq.ProgramUniqSets.isUniqDec at h
+  cases hg : (U.decs.getD f .leaf).get? x with
+  | none => simp [hg] at h
+  | some b => cases b <;> simp [hg] at h ⊢
 
 end IxCC.Cfg.Rc.DropUniq
