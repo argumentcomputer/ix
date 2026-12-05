@@ -44,7 +44,7 @@ abbrev RecursionEntryH2 (retained : String → Prop) : Prop :=
 /-- **An outer preamble satisfying the source statement has mirror-accepted bytes** whose BLAKE3
 digests pack to the two digests of its claim, given the refinement of the recursion entry. -/
 theorem outerSource_recursionEntry {key : Key} {sys : System Goldilocks Digest}
-    {T : FixedTrace Goldilocks}
+    {T : FixedKeygen.FixedTrace Goldilocks}
     {L : OuterLink recursionSource recursionEntry key sys T recursionEntryIndex
       (tupleArgs (widths := [8, 8])) (tupleWords (widths := [8, 8]))}
     (H2 : RecursionEntryH2 L.cert.compiled.Retained)

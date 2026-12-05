@@ -106,7 +106,7 @@ theorem openings_at_height_obs : ∀ (lds : NatList) {t lb : Nat} {po : Preproce
       obtain rfl := add_eval op5
       refine ⟨rfl, ?_⟩
       simp only [openingsAtHeight, hnt, beq_self_eq_true, ↓reduceIte, natV]
-      cases po <;> (try cases o) <;> simp [prepAdd] <;> ring
+      cases po <;> (try cases o) <;> simp [prepAdd]
     · -- another height
       obtain ⟨hnt, rfl⟩ := isZero_sub_ne (canon_add_small hn hlb) ht evz hne
       subst hr hh
