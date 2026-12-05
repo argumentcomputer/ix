@@ -3,6 +3,8 @@ import IxCC.Cfg.Rc.Scoped
 import IxCC.Cfg.Rc.Layout
 import IxCC.Cfg.Rc.Raw
 import IxCC.Cfg.Rc.ArrayUniq
+import IxCC.Cfg.Rc.DropUniq
+import IxCC.Rt.Rc.FreeLeaf
 import IxCC.Rt.Lower
 import IxCC.Rt.Switches
 import IxCC.Rt.Rc.Array.Wrappers
@@ -252,9 +254,21 @@ def rawTables (l : Layout) (L : Raw.ArrLayout) (consumed : Cfg.Program) :
   retWidth := fun g =>
     if g < l.sourceCount then L.retWidth g else runtimeRetWidth l g
 
+/-- `FunId` of the static drop `Rt.Rc.Gen.freeLeaf` (`arrBase l + 117`, after the uniqueness
+wrappers; lane D). -/
+def freeLeafId (l : Layout) : Lir.FunId := arrBase l + 117
+
+/-- **Whether the release `dec x` of function `f` is a static drop** (lane D): the classification
+(`uniqSets.decs`, `Cfg.Rc.DropUniq.collectAll`) proves that every release of `x` in `f` releases a
+statically unique value, and `x` has the verified shape of a packed array, whose cell holds raw
+words and no reference. Such a release is lowered to `Rt.Rc.Gen.freeLeaf`, which reads no count. -/
+def staticDrop (L : Raw.ArrLayout) (uniqSets : ArrayUniq.ProgramUniqSets) (f x : Nat) : Bool :=
+  uniqSets.isUniqDec f x && ArrayUniq.isArrVar L f x && !(L.arrKind f x).isBoxed
+
 /-- Consume one `Cfg.Rc` instruction on the certified RC array route:
 * `inc1`/`dec` on proven raw scalar registers (`L.varWidth f x |>.isSome`) are elided directly to
   `.bind dummy (.fir (.arg (.lit (.nat 0))))` (zero calls, zero branches);
+* a `dec` that is a static drop (`staticDrop`) becomes a call of `freeLeafId l` (lane D);
 * remaining `inc1`/`dec` markers remain as reserved calls for `Rt.LowerRaw`;
 * reset/reuse markers are explicitly rejected;
 * non-fieldless constructor allocations rewrite to `l.allocWrapper index`;
@@ -264,9 +278,16 @@ def consume (P : Program) (l : Layout) (L : Raw.ArrLayout) (f : Nat) (i : Instr)
     Except String Instr := do
   if reserved P.base.size i then
     match decode P.base.size i with
-    | some (dummy, .inc x 1) | some (dummy, .dec x) =>
+    | some (dummy, .inc x 1) =>
       if (L.varWidth f x).isSome then
         return .bind dummy (.fir (.arg (.lit (.nat 0))))
+      else
+        return i
+    | some (dummy, .dec x) =>
+      if (L.varWidth f x).isSome then
+        return .bind dummy (.fir (.arg (.lit (.nat 0))))
+      else if staticDrop L uniqSets f x then
+        return .bind dummy (.fir (.call (freeLeafId l) [.var x]))
       else
         return i
     | _ => throw "certified RC array lowering accepts only well-formed inc1/dec markers"
@@ -334,12 +355,13 @@ def procedures (l : Layout) : List Lir.Func :=
 
 /-- Static-kind array runtime procedures:
 15 boxed `Ops` (`+0..14`) + 12 boxed wrappers (`+15..26`) + 40 packed `Ops` (`+27..66`) +
-40 static packed raw-ABI wrappers (`+67..106`) + 10 Pillar 3 static uniqueness wrappers (`+107..116`). -/
+40 static packed raw-ABI wrappers (`+67..106`) + 10 Pillar 3 static uniqueness wrappers (`+107..116`)
++ the static drop `Rt.Rc.Gen.freeLeaf` (`+117`, `freeLeafId`). -/
 def arrayProcs (l : Layout) (ll : ListLayout := {}) : List Lir.Func :=
   arrBaseProcs (opsFns l) (arrBase l + 13) ll ++
   arrWrapperFuncs (wrapperFns l) ll ++
   arrPackedProcs (staticFns l) ll ++
-  ArrayUniq.arrUniqProcs l.decProc (staticFns l)
+  (ArrayUniq.arrUniqProcs l.decProc (staticFns l) ++ [Rt.Rc.Gen.freeLeaf])
 
 /-- Unsplit lowered `Lir.Program` for the certified RC array route. -/
 def rawProgram (l : Layout) (funcs : List Lir.Func) (main : Nat) (ll : ListLayout := {}) :
@@ -394,7 +416,7 @@ def lower (config : Rt.Config) (F : Fir.Program) (bodies : Src.NatMap Own.Plain.
   let arrL := verifiedArrLayout F
   unless Raw.arrLayoutOk F arrL do
     throw "verified array layout check declined"
-  let uniqSets := ArrayUniq.collectProgram F bodies borrows uniqs
+  let uniqSets := DropUniq.collectAll F bodies borrows uniqs
   let pairs ← consumeAll P arrL uniqSets
   let consumed : Cfg.Program := { P.base with funs := Src.NatMap.ofList pairs }
   let named := P.base.exports.zipIdx.map fun (f, i) =>

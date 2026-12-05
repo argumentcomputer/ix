@@ -7,6 +7,7 @@ import IxCC.Cfg.Rc.Proof.Native.Split
 import IxCC.Cfg.Rc.Proof.Physical.PublicEval
 import IxCC.Rt.Rc.Array.Proof.UnifiedOps
 import IxCC.Rt.Rc.Array.Proof.UnifiedRelease
+import IxCC.Rt.Rc.Array.Proof.FreeLeaf
 
 /-! # Certified RC Array Proof Foundation (`IxCC.Cfg.Rc.Proof.Array.Activation`)
 
@@ -651,7 +652,7 @@ theorem arrPackedProcs_length' (t : ArrStaticFns) {ll : ListLayout} :
     (arrPackedProcs t ll).length = 80 := rfl
 
 theorem arrProcs_length (l : Layout) {ll : ListLayout} :
-    (ArrayNative.arrayProcs l ll).length = 117 := rfl
+    (ArrayNative.arrayProcs l ll).length = 118 := rfl
 
 theorem arrRaw_inc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (ll : ListLayout := {}) :
@@ -764,7 +765,21 @@ theorem arrRaw_arrayProc {l : Layout} {funcs : List Lir.Func} (hlen : funcs.leng
   change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
     (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + k]? = _
   rw [show 3 + k = ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + k from rfl,
-    suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; exact hk)]
+    suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; omega)]
+
+/-- The static drop `Rt.Rc.Gen.freeLeaf` sits at `ArrayNative.freeLeafId l` (lane D). -/
+theorem arrRaw_freeLeaf {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (main : Nat) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.freeLeafId l]? =
+      some Rt.Rc.Gen.freeLeaf := by
+  rw [show ArrayNative.freeLeafId l = l.init + (3 + 117) from Nat.add_assoc _ _ _,
+    arrRaw_after_procs hlen main (3 + 117) ll]
+  change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
+    (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + 117]? = _
+  rw [show 3 + 117 = ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length + 117
+      from rfl,
+    suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; omega)]
+  rfl
 
 theorem arrRaw_wrapSetUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (k : ElemKind) (ll : ListLayout := {}) :
@@ -1076,9 +1091,11 @@ theorem rawPublicArrProgram_arrRuntimeFuncs {l : Layout} {funcs : List Lir.Func}
 
 /-! ## Section 4: `ArrayNative.consume`, `lower_parts`, and Stage Transfers -/
 
+/-- The array lowering's uniqueness facts (`DropUniq.collectAll`: unique `set` sites and unique
+releases), as `ArrayNative.lower` and `ArrayInline.lowerNative` compute them. -/
 abbrev arrUniqSetsOf (F : Fir.Program) (bodies : Src.NatMap Own.Plain.Code)
     (borrows : Own.Plain.BorrowSigs) (uniqs : Own.Plain.UniqSigs) : ArrayUniq.ProgramUniqSets :=
-  ArrayUniq.collectProgram F bodies borrows uniqs
+  DropUniq.collectAll F bodies borrows uniqs
 
 theorem arrConsume_function_parts {P : Program} {l : Layout} {L : Raw.ArrLayout} {f : Nat}
     {original actual : Cfg.Fun} {uniqSets : ArrayUniq.ProgramUniqSets}
@@ -1204,10 +1221,20 @@ theorem arrConsume_inc_raw (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dum
 
 theorem arrConsume_dec_tagged (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
-    (hnone : L.varWidth f x = none) :
+    (hnone : L.varWidth f x = none)
+    (hkeep : ArrayNative.staticDrop L uniqSets f x = false) :
     ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets =
       .ok (marker P.base.size dummy (.dec x)) := by
-  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, pure, Except.pure]
+  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hkeep, pure, Except.pure]
+
+/-- A release that is a static drop is lowered to a call of the free (lane D). -/
+theorem arrConsume_dec_free (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
+    (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
+    (hnone : L.varWidth f x = none)
+    (hdrop : ArrayNative.staticDrop L uniqSets f x = true) :
+    ArrayNative.consume P l L f (marker P.base.size dummy (.dec x)) uniqSets =
+      .ok (.bind dummy (.fir (.call (ArrayNative.freeLeafId l) [.var x]))) := by
+  simp [ArrayNative.consume, reserved_marker, decode_marker, hnone, hdrop, pure, Except.pure]
 
 theorem arrConsume_dec_raw (P : Program) (l : Layout) (L : Raw.ArrLayout) (f dummy x : Nat)
     (uniqSets : ArrayUniq.ProgramUniqSets := .leaf)
@@ -1472,7 +1499,7 @@ theorem arrayInline_lowerNative_parts {config : Rt.Config} {F : Fir.Program}
                   | true =>
                     simp only [hal, ↓reduceIte] at accepted
                     cases hca : ArrayNative.consumeAll P (ArrayNative.verifiedArrLayout F)
-                        (ArrayUniq.collectProgram F bodies borrows uniqs) with
+                        (DropUniq.collectAll F bodies borrows uniqs) with
                     | error _ => simp [hca] at accepted
                     | ok pairs =>
                       simp only [hca] at accepted
@@ -2506,6 +2533,13 @@ structure ArrActivation (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
   joinsUniqOk : ∀ je ∈ ownedJoins,
     ArrayUniq.UniqSetsOk uniqs F.ctors jUniqs (uniqSets.getD source.fn .leaf)
       (ArrayUniq.joinEntryUniq je.params (jUniqs.getD je.id [])) je.body
+  /-- Lane D: the release classification holds along the code (as `uniqSetsOk` for `set`). -/
+  uniqDecsOk : DropUniq.UniqDecsOkSome uniqs F.ctors jUniqs (uniqSets.decs.getD source.fn .leaf)
+    uniqVars code
+  /-- Lane D: and from the entry set of every saved join body. -/
+  joinsDecsOk : ∀ je ∈ ownedJoins,
+    DropUniq.UniqDecsOkSome uniqs F.ctors jUniqs (uniqSets.decs.getD source.fn .leaf)
+      (ArrayUniq.joinEntryUniq je.params (jUniqs.getD je.id [])) je.body
 
 theorem ArrActivation.lexical {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {memory : X86.Memory}
@@ -2596,7 +2630,7 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
   refine ⟨before.owned.declare hnd hneed htyped hnone fresh bodyScope, hcont, before.layout.join,
     before.frame, hshape', ?_, before.running, before.fused,
     fun hno => (code_hasToList_jp (before.noToList hno)).2, ?_,
-    before.uok, before.uniqSetsOk.2, ?_⟩
+    before.uok, before.uniqSetsOk.2, ?_, before.uniqDecsOk.jpCont, ?_⟩
   · simpa only [Own.Plain.stackArities, List.map_cons] using contScope
   · intro hno je hje
     rcases List.mem_cons.mp hje with rfl | hmem
@@ -2606,6 +2640,10 @@ theorem ArrActivation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat
     rcases List.mem_cons.mp hje with rfl | hmem
     · exact before.uniqSetsOk.1
     · exact before.joinsUniqOk je hmem
+  · intro je hje
+    rcases List.mem_cons.mp hje with rfl | hmem
+    · exact before.uniqDecsOk.jpBody
+    · exact before.joinsDecsOk je hmem
 
 /-- Returned physical state for the certified RC array route.
 Defaulted trailing parameters `retW := none`, `originMem := none`, `retShape := none` preserve
