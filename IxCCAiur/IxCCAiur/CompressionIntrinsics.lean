@@ -84,6 +84,7 @@ inductive GoldilocksOp where
   | extSub
   | extMul
   | extInv
+  | toU64Bytes
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Parse `@[circuit_intrinsic "goldilocks.*"]` into a `GoldilocksOp`. -/
@@ -99,6 +100,7 @@ def GoldilocksOp.ofIntrinsicName? : String → Option GoldilocksOp
   | "goldilocks.ext_sub" => some .extSub
   | "goldilocks.ext_mul" => some .extMul
   | "goldilocks.ext_inv" => some .extInv
+  | "goldilocks.to_u64_bytes" => some .toU64Bytes
   | _ => none
 
 /-- Canonical `@[circuit_intrinsic "..."]` name of a `GoldilocksOp`. -/
@@ -114,6 +116,7 @@ def GoldilocksOp.intrinsicName : GoldilocksOp → String
   | .extSub => "goldilocks.ext_sub"
   | .extMul => "goldilocks.ext_mul"
   | .extInv => "goldilocks.ext_inv"
+  | .toU64Bytes => "goldilocks.to_u64_bytes"
 
 /-- Target qualified function name in `Goldilocks` (shared by both
 `Aiur.Library.Field.Goldilocks` and `Aiur.Library.Field.Goldilocks.Emulated`). -/
@@ -129,11 +132,12 @@ def GoldilocksOp.qualifiedCall : GoldilocksOp → String
   | .extSub => "Goldilocks::eg_sub"
   | .extMul => "Goldilocks::eg_mul"
   | .extInv => "Goldilocks::eg_inverse"
+  | .toU64Bytes => "Goldilocks::gl_to_bytes"
 
 /-- Operand arity of a `GoldilocksOp` (counting each `ExtGoldilocks = [Field; 3]` as 1). -/
 def GoldilocksOp.arity : GoldilocksOp → Nat
   | .add | .sub | .mul | .eq | .extAdd | .extSub | .extMul => 2
-  | .neg | .inv | .isZero | .extInv => 1
+  | .neg | .inv | .isZero | .extInv | .toU64Bytes => 1
 
 /-- True iff `op` operates on cubic extension elements `ExtGoldilocks = [Field; 3]`. -/
 def GoldilocksOp.isExt : GoldilocksOp → Bool
@@ -832,7 +836,8 @@ Delegates `.field` to `FieldLower.fieldOpExpr`, and lowers direct `.goldilocks`,
 def compressionOpExpr : CompressionOp → List Expr → Option Expr
   | .field fop, xs => fieldOpExpr fop xs
   | .goldilocks gop, xs =>
-    if xs.length == gop.arity then
+    if gop == .toU64Bytes then none
+    else if xs.length == gop.arity then
       some (callE gop.qualifiedCall xs)
     else
       match gop, xs with
@@ -865,6 +870,16 @@ def wrapExtGlStructResult (s : ExtGlStructSpec) (raw : Expr) : Expr :=
       [ if s.isObj0 then Lower.natE (.index (vE "_cg_ext") 0) else .index (vE "_cg_ext") 0
       , if s.isObj1 then Lower.natE (.index (vE "_cg_ext") 1) else .index (vE "_cg_ext") 1
       , if s.isObj2 then Lower.natE (.index (vE "_cg_ext") 2) else .index (vE "_cg_ext") 2 ]
+
+/-- Wrap an 8-byte `[UInt8::U8; 8]` expression (from `Goldilocks::gl_to_bytes` or `UInt64::U64`)
+into a nominal 1-constructor 8-field `U64Bytes` struct enum (`{ b0..b7 : Nat }`),
+unwrapping each `UInt8::U8` via `UInt8::to_field` and boxing into `Obj::N` when flagged. -/
+def wrapU64BytesResult (d : WitnessIO.DigestWordsDesc) (isObjs : List Bool) (raw : Expr) : Expr :=
+  letE "_cg_u64b" raw <|
+    .construct d.enumName (some []) d.mkCtor
+      ((List.range 8).map fun i =>
+        let b := callE "UInt8::to_field" [.index (vE "_cg_u64b") i]
+        if isObjs.getD i false then Lower.natE b else b)
 
 /-- Pattern destructuring an `n`-word `UInt32::U32` struct into `prefix_0 .. prefix_{n-1}`. -/
 def u32StructPat (s : U32StructSpec) (pfx : String) (n : Nat) : Pat :=
@@ -909,7 +924,18 @@ def compressionOpBody (op : CompressionOp) (params : List (String × Lower.Ty))
       fieldOpBody fop (params.map Prod.fst)
     else none
   | .goldilocks gop =>
-    if !gop.isExt then
+    if gop == .toU64Bytes then
+      match params, findDigestWordsSpec enums resultTy with
+      | [(v, vTy)], some (dOut, isObjs) =>
+        if vTy == TypedRep.u64Ty then
+          some (wrapU64BytesResult dOut isObjs (vE v))
+        else
+          match unwrapScalarParam (v, vTy) with
+          | some (vE', wrap) =>
+            some (wrap (wrapU64BytesResult dOut isObjs (callE "Goldilocks::gl_to_bytes" [vE'])))
+          | none => none
+      | _, _ => none
+    else if !gop.isExt then
       if params.length == gop.arity && resultTy == .field && params.all (fun p => p.2 == .field) then
         some (callE gop.qualifiedCall (params.map fun p => vE p.1))
       else none
@@ -1116,7 +1142,7 @@ def lowerCompressionCall (bindings : List CompressionBinding) (inlineOps : Bool)
       else
         match b.op with
         | .goldilocks gop =>
-          if gop.isExt then .call nm targs xs'
+          if gop.isExt || gop == .toU64Bytes then .call nm targs xs'
           else (compressionOpExpr b.op xs').getD (.call nm targs xs')
         | .field _ =>
           if !b.dropFirstParam then
@@ -2414,6 +2440,7 @@ def resolveCompressionBindings (src : IxCC.Src.Program) (P : IxCC.Fir.Program)
       | _ =>
         if (compressionOpBody op fnDef.params fnDef.result enums objBL).isSome then
           let canInl := match op with
+            | .goldilocks .toU64Bytes => false
             | .blake3 .hashWords => false
             | .blake3 .hash =>
               match fnDef.params with
@@ -2485,14 +2512,16 @@ theorem compressionOp_plain {op : CompressionOp} {xs : List Expr} {e : Expr}
   | goldilocks gop =>
     simp only [compressionOpExpr] at h
     split at h
-    · injection h with h; subst h
-      simp [callE, isPlainExpr, hxs]
-    · cases gop <;>
-        rcases xs with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | _⟩⟩⟩⟩⟩⟩ <;>
-        simp only [Option.some.injEq, reduceCtorEq] at h
-      all_goals subst h
-      all_goals simp only [isPlainList, Bool.and_true, Bool.and_eq_true] at hxs
-      all_goals simp [callE, isPlainExpr, isPlainList, hxs]
+    · cases h
+    · split at h
+      · injection h with h; subst h
+        simp [callE, isPlainExpr, hxs]
+      · cases gop <;>
+          rcases xs with _ | ⟨a0, _ | ⟨a1, _ | ⟨a2, _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | _⟩⟩⟩⟩⟩⟩ <;>
+          simp only [Option.some.injEq, reduceCtorEq] at h
+        all_goals subst h
+        all_goals simp only [isPlainList, Bool.and_true, Bool.and_eq_true] at hxs
+        all_goals simp [callE, isPlainExpr, isPlainList, hxs]
   | blake3 bop =>
     cases bop <;> simp only [compressionOpExpr] at h
     · split at h
@@ -2846,6 +2875,23 @@ private theorem isPlainExpr_wrapExtGlStructResult (s : ExtGlStructSpec) {raw : E
   cases o0 <;> cases o1 <;> cases o2 <;>
     simp [letE, Lower.natE, Lower.mk, vE, isPlainExpr, isPlainList, hraw]
 
+private theorem isPlainList_map_u64Byte (isObjs : List Bool) :
+    ∀ (is : List Nat),
+      isPlainList (is.map fun i =>
+        let b := callE "UInt8::to_field" [.index (vE "_cg_u64b") i]
+        if isObjs.getD i false then Lower.natE b else b) = true
+  | [] => rfl
+  | i :: rest => by
+    simp only [List.map_cons, isPlainList, Bool.and_eq_true]
+    refine ⟨?_, isPlainList_map_u64Byte isObjs rest⟩
+    cases isObjs.getD i false <;> rfl
+
+private theorem isPlainExpr_wrapU64BytesResult (d : WitnessIO.DigestWordsDesc)
+    (isObjs : List Bool) {raw : Expr} (hraw : isPlainExpr raw = true) :
+    isPlainExpr (wrapU64BytesResult d isObjs raw) = true := by
+  simp only [wrapU64BytesResult, letE, isPlainExpr, hraw, Bool.true_and]
+  exact isPlainList_map_u64Byte isObjs (List.range 8)
+
 private theorem isPlainExpr_wrapDigest32Result (s : U32StructSpec) {raw : Expr}
     (hraw : isPlainExpr raw = true) :
     isPlainExpr (wrapDigest32Result s raw) = true := by
@@ -2897,65 +2943,89 @@ theorem compressionOpBody_plain {op : CompressionOp} {params : List (String × L
   | goldilocks gop =>
     simp only [compressionOpBody] at h
     split at h
-    · split at h
-      · injection h with h; subst h
-        simp [callE, isPlainExpr, isPlainList_paramVars]
-      · cases h
+    · cases params with
+      | nil => cases h
+      | cons p rest =>
+        cases rest with
+        | cons _ _ => cases h
+        | nil =>
+          rcases p with ⟨v, vTy⟩
+          cases hf : findDigestWordsSpec enums resultTy with
+          | none => simp [hf] at h
+          | some dw =>
+            rcases dw with ⟨dOut, isObjs⟩
+            simp only [hf] at h
+            split at h
+            · injection h with h; subst h
+              exact isPlainExpr_wrapU64BytesResult dOut isObjs rfl
+            · cases hu : unwrapScalarParam (v, vTy) with
+              | none => simp [hu] at h
+              | some vw =>
+                rcases vw with ⟨vE', wrap⟩
+                simp only [hu, Option.some.injEq] at h; subst h
+                obtain ⟨hvE', hwrap⟩ := unwrapScalarParam_plain hu
+                exact hwrap _ (isPlainExpr_wrapU64BytesResult dOut isObjs
+                  (by simp [callE, isPlainExpr, isPlainList, hvE']))
     · split at h
       · split at h
-        · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+        · injection h with h; subst h
+          simp [callE, isPlainExpr, isPlainList_paramVars]
+        · cases h
+      · split at h
         · split at h
           · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
           · split at h
-            · rename_i sa sb
-              cases hopt : (if resultTy == extArrayTy then
-                  some (callE gop.qualifiedCall
-                    [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
-                     .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]])
-                else if resultTy == extTupleTy then
-                  some (letE "_cg_ext" (callE gop.qualifiedCall
-                    [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
-                     .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]])
-                    (.tuple [.index (vE "_cg_ext") 0, .index (vE "_cg_ext") 1, .index (vE "_cg_ext") 2]))
-                else match findExtGlStructSpec enums resultTy with
-                  | some sRes =>
-                    some (wrapExtGlStructResult sRes (callE gop.qualifiedCall
+            · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+            · split at h
+              · rename_i sa sb
+                cases hopt : (if resultTy == extArrayTy then
+                    some (callE gop.qualifiedCall
                       [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
-                       .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]]))
-                  | none => none) with
-              | none => rw [hopt] at h; cases h
-              | some inner =>
-                simp only [hopt, Option.map_some, Option.some.injEq] at h; subst h
-                have hInner := isPlainExpr_extCallWrap enums _ _
-                  (by simp [isPlainList, vE, isPlainExpr]) hopt
-                simp [isPlainExpr, isPlainList, vE, hInner]
-            · cases h
-      · split at h
-        · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+                       .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]])
+                  else if resultTy == extTupleTy then
+                    some (letE "_cg_ext" (callE gop.qualifiedCall
+                      [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
+                       .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]])
+                      (.tuple [.index (vE "_cg_ext") 0, .index (vE "_cg_ext") 1, .index (vE "_cg_ext") 2]))
+                  else match findExtGlStructSpec enums resultTy with
+                    | some sRes =>
+                      some (wrapExtGlStructResult sRes (callE gop.qualifiedCall
+                        [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"],
+                         .array [vE "_cg_b0", vE "_cg_b1", vE "_cg_b2"]]))
+                    | none => none) with
+                | none => rw [hopt] at h; cases h
+                | some inner =>
+                  simp only [hopt, Option.map_some, Option.some.injEq] at h; subst h
+                  have hInner := isPlainExpr_extCallWrap enums _ _
+                    (by simp [isPlainList, vE, isPlainExpr]) hopt
+                  simp [isPlainExpr, isPlainList, vE, hInner]
+              · cases h
         · split at h
           · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
           · split at h
-            · rename_i sa
-              cases hopt : (if resultTy == extArrayTy then
-                  some (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]])
-                else if resultTy == extTupleTy then
-                  some (letE "_cg_ext" (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]])
-                    (.tuple [.index (vE "_cg_ext") 0, .index (vE "_cg_ext") 1, .index (vE "_cg_ext") 2]))
-                else match findExtGlStructSpec enums resultTy with
-                  | some sRes =>
-                    some (wrapExtGlStructResult sRes
-                      (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]]))
-                  | none => none) with
-              | none => rw [hopt] at h; cases h
-              | some inner =>
-                simp only [hopt, Option.map_some, Option.some.injEq] at h; subst h
-                have hInner := isPlainExpr_extCallWrap enums _ _
-                  (by simp [isPlainList, vE, isPlainExpr]) hopt
-                simp [isPlainExpr, vE, hInner]
-            · cases h
-      · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
-      · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
-      · cases h
+            · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+            · split at h
+              · rename_i sa
+                cases hopt : (if resultTy == extArrayTy then
+                    some (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]])
+                  else if resultTy == extTupleTy then
+                    some (letE "_cg_ext" (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]])
+                      (.tuple [.index (vE "_cg_ext") 0, .index (vE "_cg_ext") 1, .index (vE "_cg_ext") 2]))
+                  else match findExtGlStructSpec enums resultTy with
+                    | some sRes =>
+                      some (wrapExtGlStructResult sRes
+                        (callE gop.qualifiedCall [.array [vE "_cg_a0", vE "_cg_a1", vE "_cg_a2"]]))
+                    | none => none) with
+                | none => rw [hopt] at h; cases h
+                | some inner =>
+                  simp only [hopt, Option.map_some, Option.some.injEq] at h; subst h
+                  have hInner := isPlainExpr_extCallWrap enums _ _
+                    (by simp [isPlainList, vE, isPlainExpr]) hopt
+                  simp [isPlainExpr, vE, hInner]
+              · cases h
+        · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+        · exact isPlainExpr_extCallWrap enums _ _ (by simp [isPlainList, vE, isPlainExpr]) h
+        · cases h
   | blake3 bop =>
     cases bop with
     | compress =>
@@ -3488,6 +3558,12 @@ private theorem findDataByteListSpec_nil (ty : Lower.Ty) :
   | named _ args => cases args <;> rfl
   | _ => rfl
 
+theorem findDigestWordsSpec_nil (ty : Lower.Ty) :
+    findDigestWordsSpec [] ty = none := by
+  cases ty with
+  | named _ args => cases args <;> rfl
+  | _ => rfl
+
 theorem findExtGlStructSpec_nil (ty : Lower.Ty) :
     findExtGlStructSpec [] ty = none := by
   cases ty with
@@ -3951,12 +4027,23 @@ theorem compressionOpBody_field_indep (fop : FieldOp) (params : List (String × 
       compressionOpBody (.field fop) params resultTy [] none false := rfl
 
 theorem compressionOpBody_goldilocks_base_indep {gop : GoldilocksOp} (hbase : gop.isExt = false)
+    (hnotU64 : gop ≠ .toU64Bytes)
     (params : List (String × Lower.Ty))
     (resultTy : Lower.Ty) (enums : List Aiur.Generic.EnumDecl)
     (objBL : Option WitnessIO.DataByteListDesc) (bAsS : Bool) :
     compressionOpBody (.goldilocks gop) params resultTy enums objBL bAsS =
       compressionOpBody (.goldilocks gop) params resultTy [] none false := by
-  simp [compressionOpBody, hbase]
+  have hne : (gop == .toU64Bytes) = false := by
+    cases gop with
+    | toU64Bytes => exact absurd rfl hnotU64
+    | _ => rfl
+  simp [compressionOpBody, hne, hbase]
+
+theorem compressionOpBody_goldilocks_toU64Bytes_nil (params : List (String × Lower.Ty))
+    (resultTy : Lower.Ty) :
+    compressionOpBody (.goldilocks .toU64Bytes) params resultTy [] none false = none := by
+  have hbeq : (GoldilocksOp.toU64Bytes == .toU64Bytes) = true := rfl
+  rcases params with _ | ⟨⟨_, _⟩, _ | _⟩ <;> simp [compressionOpBody, hbeq, findDigestWordsSpec_nil]
 
 theorem compressionOpBody_blake3_nonHash_indep {bop : Blake3Op}
     (hneH : bop ≠ .hash) (hneHW : bop ≠ .hashWords) (hneC : bop ≠ .compress)
@@ -5003,6 +5090,7 @@ elaborating cleanly through `Aiur.Modules.prepare` and passing `World.checkFunct
 `Blake3Spec.checkBlake3World`, and `WitnessIO.checkIxvmIOFunctions`. -/
 def smokeCheckStarkWireIntrinsics : String :=
   let extTy : Lower.Ty := .named "ExtGl" []
+  let u64bTy : Lower.Ty := .named "U64Bytes" []
   let digTy : Lower.Ty := .named "Digest32" []
   let blkTy : Lower.Ty := .named "Block16" []
   let blTy : Lower.Ty := .named "ByteList" []
@@ -5010,6 +5098,8 @@ def smokeCheckStarkWireIntrinsics : String :=
   let enums : List Aiur.Generic.EnumDecl :=
     [ { name := "ExtGl"
         constructors := [{ name := "mk", fields := [.field, .field, .field] }] }
+    , { name := "U64Bytes"
+        constructors := [{ name := "mk", fields := List.replicate 8 .field }] }
     , { name := "Digest32"
         constructors := [{ name := "mk", fields := List.replicate 8 u32Ty }] }
     , { name := "Block16"
@@ -5019,6 +5109,7 @@ def smokeCheckStarkWireIntrinsics : String :=
           [ { name := "Nil", fields := [] }
           , { name := "Cons", fields := [.field, .ptr blTy] } ] } ]
   let dummyExt : Expr := .construct "ExtGl" (some []) "mk" [litE 0, litE 0, litE 0]
+  let dummyU64b : Expr := .construct "U64Bytes" (some []) "mk" (List.replicate 8 (litE 0))
   let dummyDig : Expr := .construct "Digest32" (some []) "mk"
     (List.replicate 8 (callE "UInt32::from_field" [litE 0]))
   let dummyBlk : Expr := .construct "Block16" (some []) "mk"
@@ -5032,6 +5123,8 @@ def smokeCheckStarkWireIntrinsics : String :=
         isInline := false, body := dummyExt }
     , { name := "ext_inv", params := [("a", extTy)], result := extTy,
         isInline := false, body := dummyExt }
+    , { name := "to_u64_bytes", params := [("v", .field)], result := u64bTy,
+        isInline := false, body := dummyU64b }
     , { name := "b3_compress"
         params := [("cv", digTy), ("m", blkTy), ("lo", u32Ty), ("hi", u32Ty),
                    ("len", u32Ty), ("fl", u32Ty)]
@@ -5046,16 +5139,22 @@ def smokeCheckStarkWireIntrinsics : String :=
           letE "e2" (callE "ext_sub" [vE "e1", vE "e0"]) <|
           letE "e3" (callE "ext_mul" [vE "e2", vE "e1"]) <|
           letE "e4" (callE "ext_inv" [vE "e3"]) <|
+          letE "ub" (callE "to_u64_bytes" [vE "x"]) <|
           letE "d0" (callE "b3_hash" [vE "bs"]) <|
           letE "u0" (callE "UInt32::from_field" [litE 0]) <|
           letE "d1" (callE "b3_compress" [vE "d0", dummyBlk, vE "u0", vE "u0", vE "u0", vE "u0"]) <|
           Lower.matchE (vE "e4")
             [(.construct (.named "ExtGl" []) "mk" [.bind "c0", .wildcard, .wildcard],
-              Lower.matchE (vE "d1")
-                [(.construct (.named "Digest32" []) "mk"
-                    [.bind "w0", .wildcard, .wildcard, .wildcard,
+              Lower.matchE (vE "ub")
+                [(.construct (.named "U64Bytes" []) "mk"
+                    [.bind "b0", .wildcard, .wildcard, .wildcard,
                      .wildcard, .wildcard, .wildcard, .wildcard],
-                  Lower.addE (vE "c0") (callE "Blake3::pack_word" [vE "w0"]))])] } ]
+                  Lower.matchE (vE "d1")
+                    [(.construct (.named "Digest32" []) "mk"
+                        [.bind "w0", .wildcard, .wildcard, .wildcard,
+                         .wildcard, .wildcard, .wildcard, .wildcard],
+                      Lower.addE (Lower.addE (vE "c0") (vE "b0"))
+                        (callE "Blake3::pack_word" [vE "w0"]))])])] } ]
   let lp0 : LoweredProgram :=
     { program := { functions := fns, enums := enums }
       tier := .u64
@@ -5068,6 +5167,7 @@ def smokeCheckStarkWireIntrinsics : String :=
         , { fnName := "ext_sub", op := .goldilocks .extSub, canInline := true }
         , { fnName := "ext_mul", op := .goldilocks .extMul, canInline := true }
         , { fnName := "ext_inv", op := .goldilocks .extInv, canInline := true }
+        , { fnName := "to_u64_bytes", op := .goldilocks .toU64Bytes, canInline := false }
         , { fnName := "b3_compress", op := .blake3 .compress, canInline := true }
         , { fnName := "b3_hash", op := .blake3 .hash, canInline := false } ]
       enums := enums

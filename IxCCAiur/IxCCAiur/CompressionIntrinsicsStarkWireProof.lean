@@ -1,5 +1,6 @@
 import IxCCAiur.CompressionIntrinsicsProof
 import IxCCAiur.Blake3KeyedSpec
+import IxCCAiur.Compression.StarkWire
 
 /-! # Certified Backward Soundness for `StarkWire` Nominal Struct Intrinsics
 
@@ -25,7 +26,14 @@ lowerings in `IxCCAiur.CompressionIntrinsics`:
      struct, both directly on `Bytes::Stream`
      (`evalExpr_blake3HashDigest32_stream_sound`) and through the synthesized
      `WitnessIO.dataByteListToStreamFn` adapter on `Prog::D<id>`
-     (`evalExpr_blake3HashDigest32_dataByteList_sound`). -/
+     (`evalExpr_blake3HashDigest32_dataByteList_sound`).
+4. **Canonical 8-byte Goldilocks decomposition (`goldilocks.to_u64_bytes`)**:
+   - Proves exact backward soundness (`evalExpr_compressionOpBody_goldilocks_toU64Bytes_sound`
+     and `evalExpr_compressionOpBody_goldilocks_toU64Bytes_u64_sound`) for `Goldilocks::gl_to_bytes`
+     wrapped into a nominal 1-constructor 8-field `U64Bytes` struct (unboxed `Field` or boxed `Obj`),
+     matching `StarkWire.u64BytesOfNat` bit-for-bit across all $0 \le v < p_{\mathrm{GL}}$
+     (including $2^{56} \le v < p_{\mathrm{GL}}$), with concrete discharges over **Goldilocks**,
+     **BN254 `Fr`**, and **BLS12-381 `Fr`**. -/
 
 set_option autoImplicit false
 
@@ -39,7 +47,10 @@ open IxCC.AiurBackend.Lower
 open IxCC.AiurBackend.Gadgets
   (WorldHasFn evalExpr_literal_inv evalExpr_var_inv evalExpr_index_inv
    evalExpr_call_inv evalExpr_call1_inv evalExpr_call2_inv
-   evalExpr_array3_inv evalExpr_let_bind_inv)
+   evalExpr_array3_inv evalExpr_let_bind_inv
+   evalExpr_let_wildcard_inv evalExpr_let_tuple2_inv
+   evalExpr_binary_inv evalExpr_assertEq_inv evalExpr_hint_inv
+   isU64Val)
 open IxCC.AiurBackend.Blake3Spec
   (evalExpr_var_eq wv vecV stateV stateL Stream Blake3Contracts checkBlake3World)
 open IxCC.AiurBackend.Blake3KeyedSpec
@@ -47,10 +58,21 @@ open IxCC.AiurBackend.Blake3KeyedSpec
 open IxCC.AiurBackend.WitnessIO
   (DataByteListDesc DataByteListRel IxVMIOWorld
    dataByteListToStreamName dataByteListToStreamBody dataByteListToStream_sound)
+open IxCC.AiurBackend.FieldLower (checkFieldsIsZero)
+open IxCC.AiurBackend.FieldLowerProof (FieldsIsZeroSpec fieldsIsZeroSpec_of_check)
 open IxCC.AiurBackend.CompressionIntrinsics
+open private unwrapScalarParam from IxCCAiur.CompressionIntrinsics
 open IxCC.AiurBackend.CompressionIntrinsicsProof
-  (GLF ExtGL glVal egVal GoldilocksContracts
+  (GLF ExtGL glModulus glVal egVal packBytes8 gl_lt_p_eq_one_iff
+   GoldilocksContracts GoldilocksU8Contracts goldilocksU8Contracts_of_u8
+   GoldilocksEmulatedWorld EmulatedGLBounds
+   emulatedGLBounds_bn254 emulatedGLBounds_bls12381
+   emulPackBytesBody emulGlLtPBody
+   WorldHasTypedFn checkTypedFn worldHasTypedFn_of_check
+   evalFn_noControl_typed_inv
+   eval_emulated_checked_bytes eval_emulated_pack_bytes eval_emulated_gl_lt_p
    checkGoldilocksNativeWorld checkGoldilocksEmulatedWorld
+   goldilocksEmulatedWorld_of_check
    blake3Contracts_goldilocks
    blake3Contracts_bn254
    blake3Contracts_bls12381)
@@ -431,9 +453,10 @@ theorem evalExpr_compressionOpBody_goldilocks_extStruct_bin_sound
       h' = h := by
   obtain ⟨nmA, rfl⟩ := findExtGlStructSpec_is_named hsa
   obtain ⟨nmR, rfl⟩ := findExtGlStructSpec_is_named hsr
+  have hnotU64 : (gop == .toU64Bytes) = false := by rcases hgop with rfl | rfl | rfl <;> rfl
   have hisExt : gop.isExt = true := by rcases hgop with rfl | rfl | rfl <;> rfl
   have har : gop.arity = 2 := by rcases hgop with rfl | rfl | rfl <;> rfl
-  simp only [compressionOpBody, hisExt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, har] at hbody
+  simp only [compressionOpBody, hnotU64, hisExt, Bool.not_true, Bool.false_eq_true, ↓reduceIte, har] at hbody
   split at hbody
   · next hc => simp only [Bool.and_eq_true, beq_iff_eq] at hc; cases hc.1
   · split at hbody
@@ -549,7 +572,8 @@ theorem evalExpr_compressionOpBody_goldilocks_extStruct_inv_sound
       h' = h := by
   obtain ⟨nmA, rfl⟩ := findExtGlStructSpec_is_named hsa
   obtain ⟨nmR, rfl⟩ := findExtGlStructSpec_is_named hsr
-  simp only [compressionOpBody, GoldilocksOp.isExt, GoldilocksOp.arity,
+  have hnotU64 : (GoldilocksOp.extInv == .toU64Bytes) = false := rfl
+  simp only [compressionOpBody, hnotU64, GoldilocksOp.isExt, GoldilocksOp.arity,
     Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hbody
   split at hbody
   · next hc => simp only [beq_iff_eq] at hc; cases hc
@@ -1129,6 +1153,680 @@ theorem evalExpr_blake3HashDigest32_dataByteList_sound
 
 end Blake3HashDigest32Soundness
 
+/-! ## Section 3b: Certified Canonical 8-Byte Goldilocks Decomposition (`goldilocks.to_u64_bytes`) -/
+
+section GoldilocksToU64BytesSoundness
+
+private theorem mod_256_add_mul {b q : Nat} (hb : b < 256) :
+    (b + 256 * q) % 256 = b := by
+  rw [Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt hb]
+
+private theorem div_256_add_mul {b q : Nat} (hb : b < 256) :
+    (b + 256 * q) / 256 = q := by
+  rw [Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hb, Nat.zero_add]
+
+/-- Pure-arithmetic base-256 uniqueness: for any 8 bytes `b0..b7 < 256`,
+`StarkWire.u64BytesOfNat (packBytes8 b0..b7)` recovers the exact 8 bytes `b0..b7`
+across the entire 64-bit range (including all $2^{56} \le v < p_{\mathrm{GL}}$). -/
+theorem u64BytesOfNat_packBytes8 {b0 b1 b2 b3 b4 b5 b6 b7 : Nat}
+    (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256) (h3 : b3 < 256)
+    (h4 : b4 < 256) (h5 : b5 < 256) (h6 : b6 < 256) (h7 : b7 < 256) :
+    StarkWire.u64BytesOfNat (packBytes8 b0 b1 b2 b3 b4 b5 b6 b7) =
+      { b0 := b0, b1 := b1, b2 := b2, b3 := b3,
+        b4 := b4, b5 := b5, b6 := b6, b7 := b7 } := by
+  have hHorner : packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 =
+      b0 + 256 * (b1 + 256 * (b2 + 256 * (b3 + 256 * (b4 + 256 * (b5 + 256 * (b6 + 256 * b7)))))) := by
+    unfold packBytes8; ring
+  rw [hHorner]
+  simp only [StarkWire.u64BytesOfNat,
+    mod_256_add_mul h0, div_256_add_mul h0,
+    mod_256_add_mul h1, div_256_add_mul h1,
+    mod_256_add_mul h2, div_256_add_mul h2,
+    mod_256_add_mul h3, div_256_add_mul h3,
+    mod_256_add_mul h4, div_256_add_mul h4,
+    mod_256_add_mul h5, div_256_add_mul h5,
+    mod_256_add_mul h6, div_256_add_mul h6,
+    Nat.mod_eq_of_lt h7]
+
+/-- Equivalence between `Aiur.Library.U64.pack` and `CompressionIntrinsicsProof.packBytes8`. -/
+theorem u64Pack_eq_packBytes8 (b0 b1 b2 b3 b4 b5 b6 b7 : Nat) :
+    U64.pack b0 b1 b2 b3 b4 b5 b6 b7 =
+      packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 := by
+  simp only [U64.pack, packBytes8]
+
+/-- Exact source-value encoding of a nominal 1-constructor 8-field `U64Bytes` struct enum
+(`{ b0..b7 : Nat }`, each byte either unboxed `Field` or boxed `Prog::Obj::N`). -/
+def U64BytesStructVal (F : Type) [NatCast F]
+    (d : WitnessIO.DigestWordsDesc) (isObjs : List Bool)
+    (u : StarkWire.U64Bytes) (v : SourceValue F) : Prop :=
+  let bs : List Nat := [u.b0, u.b1, u.b2, u.b3, u.b4, u.b5, u.b6, u.b7]
+  v = .construct (qualifyName d.enumName) d.mkCtor
+        ((List.range 8).map fun i =>
+          let fVal : SourceValue F := .field ((bs.getD i 0 : Nat) : F)
+          if isObjs.getD i false then .construct (qualified Lower.objName) "N" [fVal] else fVal)
+
+/-- Operational `EvalFn` contracts for `UInt8::to_field` and `Goldilocks::gl_to_bytes`,
+shared uniformly by native `Aiur.Library.Field.Goldilocks` (`GLF`) and emulated
+`Aiur.Library.Field.Goldilocks.Emulated` (`BN254 Fr`, `BLS12-381 Fr`). -/
+structure GoldilocksBytesContracts {F : Type} [Field F] [DecidableEq F]
+    (world : World F) : Prop where
+  u8_to_field : ∀ {v r h h'},
+    EvalFn world "UInt8::to_field" [v] h r h' → r = v ∧ h' = h
+  gl_to_bytes : ∀ {v r h h'},
+    EvalFn world "Goldilocks::gl_to_bytes" [v] h r h' →
+    ∃ (a : GLF) (b0 b1 b2 b3 b4 b5 b6 b7 : Nat),
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 ∧
+      b4 < 256 ∧ b5 < 256 ∧ b6 < 256 ∧ b7 < 256 ∧
+      packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 = a.val ∧
+      v = glVal F a ∧
+      r = .tuple [.field (b0 : F), .field (b1 : F), .field (b2 : F), .field (b3 : F),
+                  .field (b4 : F), .field (b5 : F), .field (b6 : F), .field (b7 : F)] ∧
+      h' = h
+
+section PolyToU64Bytes
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-- Backward soundness of `wrapU64BytesResult`: wrapping any expression evaluating to an 8-byte
+tuple `[.field u.b0, ..., .field u.b7]` with postcondition `P u h1` into a nominal `U64Bytes`
+struct yields exact `U64BytesStructVal F d isObjs u r` and preserves `P u h'`. -/
+theorem evalExpr_wrapU64BytesResult_inv {world : World F} {locals : Environment F Nat}
+    (hu8 : ∀ {v r h h'}, EvalFn world "UInt8::to_field" [v] h r h' → r = v ∧ h' = h)
+    {d : WitnessIO.DigestWordsDesc} {isObjs : List Bool} {raw : Expr}
+    {P : StarkWire.U64Bytes → Heap F → Prop}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (qualifyExprF F (wrapU64BytesResult d isObjs raw)) h r h')
+    (hraw : ∀ r0 h1, EvalExpr world [] locals (qualifyExprF F raw) h r0 h1 →
+      ∃ u : StarkWire.U64Bytes,
+        r0 = .tuple [.field (u.b0 : F), .field (u.b1 : F), .field (u.b2 : F), .field (u.b3 : F),
+                     .field (u.b4 : F), .field (u.b5 : F), .field (u.b6 : F), .field (u.b7 : F)] ∧
+        P u h1) :
+    ∃ u : StarkWire.U64Bytes, P u h' ∧ U64BytesStructVal F d isObjs u r := by
+  have hQtf : qualifyName "UInt8::to_field" = "UInt8::to_field" := rfl
+  have hQobj : qualifyName Lower.objName = qualified Lower.objName := rfl
+  simp only [wrapU64BytesResult, letE, vE, qualifyExprF, qualifyExpr, qualifyPat,
+    Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map, Option.map_some, List.map_map] at ev
+  obtain ⟨vraw, h1, evRaw, evBody⟩ := evalExpr_let_bind_inv ev
+  obtain ⟨u, rfl, hP⟩ := hraw vraw h1 evRaw
+  obtain ⟨vs, eva, rfl⟩ := evalExpr_construct_inv evBody
+  set bs : List Nat := [u.b0, u.b1, u.b2, u.b3, u.b4, u.b5, u.b6, u.b7]
+  set bVals : List (SourceValue F) :=
+    [.field (u.b0 : F), .field (u.b1 : F), .field (u.b2 : F), .field (u.b3 : F),
+     .field (u.b4 : F), .field (u.b5 : F), .field (u.b6 : F), .field (u.b7 : F)]
+  have hlook : (("_cg_u64b", .tuple bVals) :: locals).find? (·.1 == "_cg_u64b") =
+      some ("_cg_u64b", .tuple bVals) := by simp
+  have hproj : ∀ (i : Nat), i < 8 →
+      projectValue (.tuple bVals) i = .ok (.field ((bs.getD i 0 : Nat) : F)) := by
+    intro i hi
+    rcases i with _ | _ | _ | _ | _ | _ | _ | _ | i <;>
+      first | rfl | omega
+  have hstep : ∀ i ∈ List.range 8, ∀ ha v hb,
+      EvalExpr world [] (("_cg_u64b", .tuple bVals) :: locals)
+        ((Aiur.Generic.Expr.map Nat.cast ∘ qualifyExpr ∘ fun i =>
+            let b := callE "UInt8::to_field" [.index (.var "_cg_u64b") i]
+            if isObjs.getD i false then Lower.natE b else b) i) ha v hb →
+      v = (let fVal : SourceValue F := .field ((bs.getD i 0 : Nat) : F)
+           if isObjs.getD i false then .construct (qualified Lower.objName) "N" [fVal] else fVal) ∧
+      hb = ha := by
+    intro i hi ha v hb ei
+    have hilt : i < 8 := List.mem_range.mp hi
+    simp only [Function.comp_def] at ei
+    cases hobj : isObjs.getD i false with
+    | false =>
+      simp only [hobj, Bool.false_eq_true, ↓reduceIte, callE, qualifyExpr,
+        Aiur.Generic.Expr.map, List.map, hQtf] at ei ⊢
+      obtain ⟨varg, hm, eIdx, hcal⟩ := evalExpr_call1_inv ei
+      obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv eIdx
+      obtain ⟨hvt, rfl⟩ := evalExpr_var_eq (v := .tuple bVals) hlook evt
+      rw [hvt, hproj i hilt, Except.ok.injEq] at hpr
+      subst hpr
+      exact hu8 hcal
+    | true =>
+      simp only [hobj, ↓reduceIte, Lower.natE, Lower.mk, callE, qualifyExpr,
+        Aiur.Generic.Expr.map, List.map, hQtf, hQobj] at ei ⊢
+      obtain ⟨vsN, eaN, rfl⟩ := evalExpr_construct_inv ei
+      cases eaN with
+      | cons eCall eaNil =>
+        cases eaNil
+        obtain ⟨varg, hm, eIdx, hcal⟩ := evalExpr_call1_inv eCall
+        obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv eIdx
+        obtain ⟨hvt, rfl⟩ := evalExpr_var_eq (v := .tuple bVals) hlook evt
+        rw [hvt, hproj i hilt, Except.ok.injEq] at hpr
+        subst hpr
+        obtain ⟨rfl, rfl⟩ := hu8 hcal
+        exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 8) _ _ hstep eva
+  exact ⟨u, hP, rfl⟩
+
+/-- **Certified backward soundness for `goldilocks.to_u64_bytes` on scalar Goldilocks inputs**
+(`vTy = .field` or `vTy = Lower.objTy`, returning a nominal `U64Bytes` struct):
+any evaluation of `compressionOpBody (.goldilocks .toU64Bytes)` decodes the input to an exact
+canonical Goldilocks field element `a : GLF` ($0 \le a.\mathrm{val} < p_{\mathrm{GL}}$, including
+$2^{56} \le a.\mathrm{val} < p_{\mathrm{GL}}$) and returns `U64BytesStructVal` encoding
+`StarkWire.u64BytesOfNat a.val`, leaving the heap unchanged. -/
+theorem evalExpr_compressionOpBody_goldilocks_toU64Bytes_sound
+    {world : World F} (hb : GoldilocksBytesContracts world)
+    {enums : List Aiur.Generic.EnumDecl}
+    {v : String} {vTy resultTy : Lower.Ty}
+    {dOut : WitnessIO.DigestWordsDesc} {isObjs : List Bool}
+    (hvTy : vTy = .field ∨ vTy = Lower.objTy)
+    (hOut : findDigestWordsSpec enums resultTy = some (dOut, isObjs))
+    {body : Expr}
+    (hbody : compressionOpBody (.goldilocks .toU64Bytes) [(v, vTy)] resultTy enums = some body)
+    {vv : SourceValue F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] [(v, vv)] (qualifyExprF F body) h r h') :
+    ∃ a : GLF,
+      vv = glFieldOrObj F (vTy == Lower.objTy) a ∧
+      U64BytesStructVal F dOut isObjs (StarkWire.u64BytesOfNat a.val) r ∧
+      h' = h := by
+  have hbeq : (GoldilocksOp.toU64Bytes == .toU64Bytes) = true := rfl
+  have hQgl : qualifyName "Goldilocks::gl_to_bytes" = "Goldilocks::gl_to_bytes" := rfl
+  rcases hvTy with rfl | rfl
+  · have hnotU64 : (Aiur.Generic.Ty.field == TypedRep.u64Ty) = false :=
+      beq_false_of_ne (by simp [TypedRep.u64Ty])
+    have hnotObj : (Aiur.Generic.Ty.field == Lower.objTy) = false :=
+      beq_false_of_ne (by simp [Lower.objTy])
+    simp only [compressionOpBody, hbeq, ↓reduceIte, hOut, hnotU64, Bool.false_eq_true,
+      unwrapScalarParam, beq_self_eq_true, id_eq, Option.some.injEq] at hbody
+    subst hbody
+    let P : StarkWire.U64Bytes → Heap F → Prop := fun u h1 =>
+      ∃ a : GLF, vv = glVal F a ∧ u = StarkWire.u64BytesOfNat a.val ∧ h1 = h
+    obtain ⟨u, hP, hStruct⟩ := evalExpr_wrapU64BytesResult_inv (hu8 := hb.u8_to_field) (P := P) ev
+      (fun r0 h1 evR => by
+        simp only [callE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, hQgl] at evR
+        obtain ⟨varg, hm, eVar, hcal⟩ := evalExpr_call1_inv evR
+        obtain ⟨hvarg, rfl⟩ := evalExpr_var_eq (v := vv) (by simp) eVar
+        rw [hvarg] at hcal
+        obtain ⟨a, b0, b1, b2, b3, b4, b5, b6, b7, h0, h1b, h2b, h3b, h4b, h5b, h6b, h7b,
+          hpack, hva, rfl, rfl⟩ := hb.gl_to_bytes hcal
+        refine ⟨{ b0, b1, b2, b3, b4, b5, b6, b7 }, rfl, a, hva, ?_, rfl⟩
+        rw [← hpack, u64BytesOfNat_packBytes8 h0 h1b h2b h3b h4b h5b h6b h7b])
+    obtain ⟨a, hva, rfl, rfl⟩ := hP
+    exact ⟨a, by simp [glFieldOrObj, hnotObj, hva], hStruct, rfl⟩
+  · have hnotU64 : (Lower.objTy == TypedRep.u64Ty) = false :=
+      beq_false_of_ne (by simp [Lower.objTy, Lower.objName, TypedRep.u64Ty])
+    have hnotField : (Lower.objTy == Aiur.Generic.Ty.field) = false :=
+      beq_false_of_ne (by simp [Lower.objTy])
+    simp only [compressionOpBody, hbeq, ↓reduceIte, hOut, hnotU64, Bool.false_eq_true,
+      unwrapScalarParam, hnotField, beq_self_eq_true, Option.some.injEq] at hbody
+    subst hbody
+    simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ev
+    cases ev with
+    | letValue evV hm evInner =>
+      obtain ⟨hvv, hh0⟩ := evalExpr_var_eq (v := vv) (by simp) evV
+      rw [hvv, hh0] at hm
+      rw [hh0] at evInner
+      obtain ⟨xf, hbs, hvvEq⟩ := matchPattern_fieldOrObj_inv (isObj := true) hm
+      simp only [↓reduceIte] at hvvEq
+      rw [hbs] at evInner
+      let P : StarkWire.U64Bytes → Heap F → Prop := fun u h1 =>
+        ∃ a : GLF, xf = glVal F a ∧ u = StarkWire.u64BytesOfNat a.val ∧ h1 = h
+      have evInner' : EvalExpr world [] (("_ixvm_f_" ++ v, xf) :: [(v, vv)])
+          (qualifyExprF F (wrapU64BytesResult dOut isObjs
+            (callE "Goldilocks::gl_to_bytes" [vE ("_ixvm_f_" ++ v)]))) h r h' := evInner
+      obtain ⟨u, hP, hStruct⟩ := evalExpr_wrapU64BytesResult_inv (hu8 := hb.u8_to_field) (P := P) evInner'
+        (fun r0 h1 evR => by
+          simp only [callE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map, hQgl] at evR
+          obtain ⟨varg, hm1, eVar, hcal⟩ := evalExpr_call1_inv evR
+          obtain ⟨hvarg, rfl⟩ := evalExpr_var_eq (v := xf) (by simp) eVar
+          rw [hvarg] at hcal
+          obtain ⟨a, b0, b1, b2, b3, b4, b5, b6, b7, h0, h1b, h2b, h3b, h4b, h5b, h6b, h7b,
+            hpack, hxf, rfl, rfl⟩ := hb.gl_to_bytes hcal
+          refine ⟨{ b0, b1, b2, b3, b4, b5, b6, b7 }, rfl, a, hxf, ?_, rfl⟩
+          rw [← hpack, u64BytesOfNat_packBytes8 h0 h1b h2b h3b h4b h5b h6b h7b])
+      obtain ⟨a, hxf, rfl, rfl⟩ := hP
+      exact ⟨a, by simp [glFieldOrObj, hvvEq, hxf], hStruct, rfl⟩
+
+/-- **Certified backward soundness for `goldilocks.to_u64_bytes` on checked `UInt64::U64` inputs**
+(`vTy = TypedRep.u64Ty`): zero-constraint direct unpack of any checked 64-bit word `isU64Val n vv`
+into `U64BytesStructVal` encoding `StarkWire.u64BytesOfNat n` for all $0 \le n < 2^{64}$. -/
+theorem evalExpr_compressionOpBody_goldilocks_toU64Bytes_u64_sound
+    {world : World F}
+    (hu8 : ∀ {v r h h'}, EvalFn world "UInt8::to_field" [v] h r h' → r = v ∧ h' = h)
+    {enums : List Aiur.Generic.EnumDecl}
+    {v : String} {resultTy : Lower.Ty}
+    {dOut : WitnessIO.DigestWordsDesc} {isObjs : List Bool}
+    (hOut : findDigestWordsSpec enums resultTy = some (dOut, isObjs))
+    {body : Expr}
+    (hbody : compressionOpBody (.goldilocks .toU64Bytes) [(v, TypedRep.u64Ty)] resultTy enums = some body)
+    {n : Nat} {vv : SourceValue F}
+    (hU64 : isU64Val n vv)
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] [(v, vv)] (qualifyExprF F body) h r h') :
+    U64BytesStructVal F dOut isObjs (StarkWire.u64BytesOfNat n) r ∧ h' = h := by
+  have hbeq : (GoldilocksOp.toU64Bytes == .toU64Bytes) = true := rfl
+  simp only [compressionOpBody, hbeq, ↓reduceIte, hOut, beq_self_eq_true, Option.some.injEq] at hbody
+  subst hbody
+  obtain ⟨b0, b1, b2, b3, b4, b5, b6, b7, h0, h1b, h2b, h3b, h4b, h5b, h6b, h7b, rfl, rfl⟩ := hU64
+  let P : StarkWire.U64Bytes → Heap F → Prop := fun u h1 =>
+    u = { b0, b1, b2, b3, b4, b5, b6, b7 } ∧ h1 = h
+  obtain ⟨u, ⟨rfl, rfl⟩, hStruct⟩ := evalExpr_wrapU64BytesResult_inv (hu8 := hu8) (P := P) ev
+    (fun r0 h1 evR => by
+      simp only [vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at evR
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .tuple [.field (b0 : F), .field (b1 : F),
+        .field (b2 : F), .field (b3 : F), .field (b4 : F), .field (b5 : F),
+        .field (b6 : F), .field (b7 : F)]) (by simp) evR
+      exact ⟨{ b0, b1, b2, b3, b4, b5, b6, b7 }, rfl, rfl, rfl⟩)
+  rw [u64Pack_eq_packBytes8, u64BytesOfNat_packBytes8 h0 h1b h2b h3b h4b h5b h6b h7b]
+  exact ⟨hStruct, rfl⟩
+
+end PolyToU64Bytes
+
+/-! ### Discharges of `GoldilocksBytesContracts` across Native Goldilocks, BN254, and BLS12-381 -/
+
+section BytesDischarges
+
+private abbrev arr8CoreTy : Aiur.Ty := .tuple (List.replicate 8 .field)
+
+/-- Elaborated body of native `Goldilocks::gl_to_bytes` in `Aiur.Library.Field.Goldilocks`. -/
+def nativeGlToBytesBody : Aiur.Generic.Expr GLF :=
+  .letValue (.bind "b") (.hint (.array .field 8) (.var "v") "bytes_le") <|
+  .letValue (.tuple [.bind "c0", .bind "c1"])
+    (.call "UInt8::from_fields" (some []) [.index (.var "b") 0, .index (.var "b") 1]) <|
+  .letValue (.tuple [.bind "c2", .bind "c3"])
+    (.call "UInt8::from_fields" (some []) [.index (.var "b") 2, .index (.var "b") 3]) <|
+  .letValue (.tuple [.bind "c4", .bind "c5"])
+    (.call "UInt8::from_fields" (some []) [.index (.var "b") 4, .index (.var "b") 5]) <|
+  .letValue (.tuple [.bind "c6", .bind "c7"])
+    (.call "UInt8::from_fields" (some []) [.index (.var "b") 6, .index (.var "b") 7]) <|
+  .letValue (.bind "r")
+    (.array [.var "c0", .var "c1", .var "c2", .var "c3",
+             .var "c4", .var "c5", .var "c6", .var "c7"]) <|
+  .letValue .wildcard
+    (.builtin (.assertEq { message := none, runtimeCheck := true })
+      [.call "Goldilocks::gl_val" (some []) [.var "r"], .var "v"]) <|
+  .letValue .wildcard
+    (.builtin (.assertEq { message := none, runtimeCheck := true })
+      [.call "Goldilocks::gl_lt_p" (some []) [.var "r"], .literal (1 : GLF)]) <|
+  .var "r"
+
+/-- World hypothesis for native `Goldilocks::gl_to_bytes` over `GLF`. -/
+structure GoldilocksNativeBytesWorld (world : World GLF) : Prop where
+  u8 : GoldilocksU8Contracts world
+  fieldsIsZero : FieldsIsZeroSpec world
+  gl_val : WorldHasTypedFn world "Goldilocks::gl_val" [("x", arr8CoreTy)] emulPackBytesBody
+  gl_lt_p : WorldHasTypedFn world "Goldilocks::gl_lt_p" [("x", arr8CoreTy)] emulGlLtPBody
+  gl_to_bytes : WorldHasTypedFn world "Goldilocks::gl_to_bytes" [("v", .field)] nativeGlToBytesBody
+
+/-- Executable checker verifying `UInt8` tables, `UInt8::{to_field,from_fields}`,
+`Fields::is_zero`, and native `Goldilocks::{gl_val,gl_lt_p,gl_to_bytes}` on `Generic.Source GLF`. -/
+def checkGoldilocksNativeBytesWorld (s : Generic.Source GLF) : Bool :=
+  World.checkTables s &&
+  checkTypedFn s "UInt8::to_field" [("byte", .field)] (.var "byte") &&
+  checkTypedFn s "UInt8::from_fields" [("a", .field), ("b", .field)]
+    (.letValue .wildcard (.call "UInt8::range_pair" (some []) [.var "a", .var "b"])
+      (.tuple [.var "a", .var "b"])) &&
+  checkFieldsIsZero s &&
+  checkTypedFn s "Goldilocks::gl_val" [("x", .array .field 8)] emulPackBytesBody &&
+  checkTypedFn s "Goldilocks::gl_lt_p" [("x", .array .field 8)] emulGlLtPBody &&
+  checkTypedFn s "Goldilocks::gl_to_bytes" [("v", .field)] nativeGlToBytesBody
+
+theorem goldilocksNativeBytesWorld_of_check {s : Generic.Source GLF}
+    (h : checkGoldilocksNativeBytesWorld s = true) :
+    GoldilocksNativeBytesWorld s.world := by
+  simp only [checkGoldilocksNativeBytesWorld, Bool.and_eq_true, and_assoc] at h
+  obtain ⟨htables, htf, hff, hiz, hval, hltp, htb⟩ := h
+  have hmaps := Gadgets.u8MapSpec_of_source s (World.u8TablesMatch_of_check htables)
+  have hToF : WorldHasFn s.world "UInt8::to_field" ["byte"] (.var "byte") :=
+    (worldHasTypedFn_of_check s "UInt8::to_field" [("byte", .field)] (.var "byte")
+      (coreParams := [("byte", .field)]) (by decide) htf).toWorldHasFn
+  have hFromF : WorldHasFn s.world "UInt8::from_fields" ["a", "b"]
+      (.letValue .wildcard (.call "UInt8::range_pair" (some []) [.var "a", .var "b"])
+        (.tuple [.var "a", .var "b"])) :=
+    (worldHasTypedFn_of_check s "UInt8::from_fields" [("a", .field), ("b", .field)]
+      (.letValue .wildcard (.call "UInt8::range_pair" (some []) [.var "a", .var "b"])
+        (.tuple [.var "a", .var "b"]))
+      (coreParams := [("a", .field), ("b", .field)]) (by decide) hff).toWorldHasFn
+  exact {
+    u8 := goldilocksU8Contracts_of_u8 hmaps hToF hFromF
+    fieldsIsZero := fieldsIsZeroSpec_of_check hiz
+    gl_val := worldHasTypedFn_of_check s "Goldilocks::gl_val" [("x", .array .field 8)] emulPackBytesBody (by decide) hval
+    gl_lt_p := worldHasTypedFn_of_check s "Goldilocks::gl_lt_p" [("x", .array .field 8)] emulGlLtPBody (by decide) hltp
+    gl_to_bytes := worldHasTypedFn_of_check s "Goldilocks::gl_to_bytes" [("v", .field)] nativeGlToBytesBody (by decide) htb
+  }
+
+private theorem eval_u8_to_field_idx_poly {F : Type} [Field F] [DecidableEq F]
+    {world : World F} (hu8 : GoldilocksU8Contracts world)
+    {locals : Environment F Nat} {v : SourceValue F} {i : Nat}
+    {val r : SourceValue F} {h h' : Heap F}
+    (hlook : locals.find? (·.1 == "x") = some ("x", v))
+    (hproj : projectValue v i = .ok val)
+    (ev : EvalExpr world [] locals (.call "UInt8::to_field" (some []) [.index (.var "x") i]) h r h') :
+    r = val ∧ h' = h := by
+  obtain ⟨va, _, eidx, hcal⟩ := evalExpr_call1_inv ev
+  obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv eidx
+  obtain ⟨hvt, rfl⟩ := evalExpr_var_eq (v := v) hlook evt
+  rw [hvt, hproj, Except.ok.injEq] at hpr; subst hpr
+  exact hu8.u8_to_field _ _ _ _ hcal
+
+private theorem eval_gl_val_poly {p : Nat} [Fact (Nat.Prime p)]
+    {world : World (ZMod p)} (hu8 : GoldilocksU8Contracts world)
+    (hval : WorldHasTypedFn world "Goldilocks::gl_val" [("x", arr8CoreTy)] emulPackBytesBody)
+    {b0 b1 b2 b3 b4 b5 b6 b7 : Nat} {r : SourceValue (ZMod p)} {h h' : Heap (ZMod p)}
+    (ev : EvalFn world "Goldilocks::gl_val"
+      [.tuple [.field (b0 : ZMod p), .field (b1 : ZMod p), .field (b2 : ZMod p),
+               .field (b3 : ZMod p), .field (b4 : ZMod p), .field (b5 : ZMod p),
+               .field (b6 : ZMod p), .field (b7 : ZMod p)]] h r h') :
+    r = .field (packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 : ZMod p) ∧ h' = h := by
+  obtain ⟨_, body⟩ := evalFn_noControl_typed_inv hval rfl ev
+  obtain ⟨_, _, _, e6, e7, ha7⟩ := evalExpr_binary_inv body
+  obtain ⟨_, _, _, e5, e6m, ha6⟩ := evalExpr_binary_inv e6
+  obtain ⟨_, _, _, e4, e5m, ha5⟩ := evalExpr_binary_inv e5
+  obtain ⟨_, _, _, e3, e4m, ha4⟩ := evalExpr_binary_inv e4
+  obtain ⟨_, _, _, e2, e3m, ha3⟩ := evalExpr_binary_inv e3
+  obtain ⟨_, _, _, e1, e2m, ha2⟩ := evalExpr_binary_inv e2
+  obtain ⟨_, _, _, e0, e1m, ha1⟩ := evalExpr_binary_inv e1
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl e0
+  obtain ⟨_, _, _, l1, t1, hm1⟩ := evalExpr_binary_inv e1m
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv l1
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl t1
+  simp only [evalBinOp, Except.ok.injEq] at hm1; subst hm1; simp only [evalBinOp, Except.ok.injEq] at ha1; subst ha1
+  obtain ⟨_, _, _, l2, t2, hm2⟩ := evalExpr_binary_inv e2m
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv l2
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl t2
+  simp only [evalBinOp, Except.ok.injEq] at hm2; subst hm2; simp only [evalBinOp, Except.ok.injEq] at ha2; subst ha2
+  obtain ⟨_, _, _, l3, t3, hm3⟩ := evalExpr_binary_inv e3m
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv l3
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl t3
+  simp only [evalBinOp, Except.ok.injEq] at hm3; subst hm3; simp only [evalBinOp, Except.ok.injEq] at ha3; subst ha3
+  obtain ⟨_, _, _, l4, t4, hm4⟩ := evalExpr_binary_inv e4m
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv l4
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl t4
+  simp only [evalBinOp, Except.ok.injEq] at hm4; subst hm4; simp only [evalBinOp, Except.ok.injEq] at ha4; subst ha4
+  obtain ⟨_, _, _, l5, t5, hm5⟩ := evalExpr_binary_inv e5m
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv l5
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl t5
+  simp only [evalBinOp, Except.ok.injEq] at hm5; subst hm5; simp only [evalBinOp, Except.ok.injEq] at ha5; subst ha5
+  obtain ⟨_, _, _, l6, t6, hm6⟩ := evalExpr_binary_inv e6m
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv l6
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl t6
+  simp only [evalBinOp, Except.ok.injEq] at hm6; subst hm6; simp only [evalBinOp, Except.ok.injEq] at ha6; subst ha6
+  obtain ⟨_, _, _, l7, t7, hm7⟩ := evalExpr_binary_inv e7
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv l7
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl t7
+  simp only [evalBinOp, Except.ok.injEq] at hm7; subst hm7; simp only [evalBinOp, Except.ok.injEq] at ha7; subst ha7
+  refine ⟨?_, rfl⟩
+  unfold packBytes8
+  push_cast
+  rfl
+
+private theorem eval_gl_lt_p_poly {p : Nat} [Fact (Nat.Prime p)]
+    {world : World (ZMod p)} (hu8 : GoldilocksU8Contracts world)
+    (hiz : FieldsIsZeroSpec world)
+    (hltp : WorldHasTypedFn world "Goldilocks::gl_lt_p" [("x", arr8CoreTy)] emulGlLtPBody)
+    (hp : 1020 < p)
+    {b0 b1 b2 b3 b4 b5 b6 b7 : Nat}
+    (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256) (h3 : b3 < 256)
+    (h4 : b4 < 256) (h5 : b5 < 256) (h6 : b6 < 256) (h7 : b7 < 256)
+    {r : SourceValue (ZMod p)} {h h' : Heap (ZMod p)}
+    (ev : EvalFn world "Goldilocks::gl_lt_p"
+      [.tuple [.field (b0 : ZMod p), .field (b1 : ZMod p), .field (b2 : ZMod p),
+               .field (b3 : ZMod p), .field (b4 : ZMod p), .field (b5 : ZMod p),
+               .field (b6 : ZMod p), .field (b7 : ZMod p)]] h r h') :
+    h' = h ∧ (r = .field 1 → packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 < glModulus) := by
+  obtain ⟨_, body⟩ := evalFn_noControl_typed_inv hltp rfl ev
+  obtain ⟨vhi, _, ehi, body1⟩ := evalExpr_let_bind_inv body
+  obtain ⟨_, _, ehisub, hchi⟩ := evalExpr_call1_inv ehi
+  obtain ⟨_, _, _, ehisum, el1020, hsub⟩ := evalExpr_binary_inv ehisub
+  obtain ⟨_, _, _, ehi6, et7, ha7⟩ := evalExpr_binary_inv ehisum
+  obtain ⟨_, _, _, ehi5, et6, ha6⟩ := evalExpr_binary_inv ehi6
+  obtain ⟨_, _, _, et4, et5, ha5⟩ := evalExpr_binary_inv ehi5
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl et4
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl et5
+  simp only [evalBinOp, Except.ok.injEq] at ha5; subst ha5
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl et6
+  simp only [evalBinOp, Except.ok.injEq] at ha6; subst ha6
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl et7
+  simp only [evalBinOp, Except.ok.injEq] at ha7; subst ha7
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el1020
+  simp only [evalBinOp, Except.ok.injEq] at hsub; subst hsub
+  obtain ⟨xhi, hxhi, rfl, rfl⟩ := hiz.1 _ _ _ _ hchi
+  have hxhi' : (b4 : ZMod p) + b5 + b6 + b7 - 1020 = xhi := Value.field.inj hxhi
+  subst hxhi'
+  obtain ⟨vlo, _, elo, body2⟩ := evalExpr_let_bind_inv body1
+  obtain ⟨_, _, elosum, hclo⟩ := evalExpr_call1_inv elo
+  obtain ⟨_, _, _, elo2, et3, hb3⟩ := evalExpr_binary_inv elosum
+  obtain ⟨_, _, _, elo1, et2, hb2⟩ := evalExpr_binary_inv elo2
+  obtain ⟨_, _, _, et0, et1, hb1⟩ := evalExpr_binary_inv elo1
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl et0
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl et1
+  simp only [evalBinOp, Except.ok.injEq] at hb1; subst hb1
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl et2
+  simp only [evalBinOp, Except.ok.injEq] at hb2; subst hb2
+  obtain ⟨rfl, rfl⟩ := eval_u8_to_field_idx_poly hu8 (by simp; rfl) rfl et3
+  simp only [evalBinOp, Except.ok.injEq] at hb3; subst hb3
+  obtain ⟨xlo, hxlo, rfl, rfl⟩ := hiz.1 _ _ _ _ hclo
+  have hxlo' : (b0 : ZMod p) + b1 + b2 + b3 = xlo := Value.field.inj hxlo
+  subst hxlo'
+  obtain ⟨_, _, _, el1, emul, hfin⟩ := evalExpr_binary_inv body2
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el1
+  obtain ⟨_, _, _, ehiV, e1lo, hmul⟩ := evalExpr_binary_inv emul
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) ehiV
+  obtain ⟨_, _, _, el1', eloV, h1lo⟩ := evalExpr_binary_inv e1lo
+  obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el1'
+  obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (by simp; rfl) eloV
+  simp only [evalBinOp, Except.ok.injEq] at h1lo; subst h1lo
+  simp only [evalBinOp, Except.ok.injEq] at hmul; subst hmul
+  simp only [evalBinOp, Except.ok.injEq] at hfin; subst hfin
+  refine ⟨rfl, fun hr1 => ?_⟩
+  have hEq : (1 : ZMod p) -
+      (if (b4 : ZMod p) + b5 + b6 + b7 - 1020 = 0 then 1 else 0) *
+        (1 - (if (b0 : ZMod p) + b1 + b2 + b3 = 0 then 1 else 0)) = 1 :=
+    Value.field.inj hr1
+  exact (gl_lt_p_eq_one_iff hp h0 h1 h2 h3 h4 h5 h6 h7).mp hEq
+
+private theorem eval_native_gl_val {world : World GLF} (w : GoldilocksNativeBytesWorld world)
+    {b0 b1 b2 b3 b4 b5 b6 b7 : Nat} {r : SourceValue GLF} {h h' : Heap GLF}
+    (ev : EvalFn world "Goldilocks::gl_val"
+      [.tuple [.field (b0 : GLF), .field (b1 : GLF), .field (b2 : GLF),
+               .field (b3 : GLF), .field (b4 : GLF), .field (b5 : GLF),
+               .field (b6 : GLF), .field (b7 : GLF)]] h r h') :
+    r = .field (packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 : GLF) ∧ h' = h :=
+  eval_gl_val_poly w.u8 w.gl_val ev
+
+private theorem eval_native_gl_lt_p {world : World GLF} (w : GoldilocksNativeBytesWorld world)
+    {b0 b1 b2 b3 b4 b5 b6 b7 : Nat}
+    (h0 : b0 < 256) (h1 : b1 < 256) (h2 : b2 < 256) (h3 : b3 < 256)
+    (h4 : b4 < 256) (h5 : b5 < 256) (h6 : b6 < 256) (h7 : b7 < 256)
+    {r : SourceValue GLF} {h h' : Heap GLF}
+    (ev : EvalFn world "Goldilocks::gl_lt_p"
+      [.tuple [.field (b0 : GLF), .field (b1 : GLF), .field (b2 : GLF),
+               .field (b3 : GLF), .field (b4 : GLF), .field (b5 : GLF),
+               .field (b6 : GLF), .field (b7 : GLF)]] h r h') :
+    h' = h ∧ (r = .field 1 → packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 < glModulus) :=
+  eval_gl_lt_p_poly w.u8 w.fieldsIsZero w.gl_lt_p (by decide) h0 h1 h2 h3 h4 h5 h6 h7 ev
+
+/-- Soundness of `GoldilocksBytesContracts` from `GoldilocksNativeBytesWorld` over native `GLF`. -/
+theorem goldilocksBytesContracts_of_native {world : World GLF}
+    (w : GoldilocksNativeBytesWorld world) : GoldilocksBytesContracts world where
+  u8_to_field := fun ev => w.u8.u8_to_field _ _ _ _ ev
+  gl_to_bytes := fun {v r h h'} ev => by
+    obtain ⟨hty, body⟩ := evalFn_noControl_typed_inv w.gl_to_bytes rfl ev
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hty
+    have hvField : ∃ x : GLF, v = .field x := by
+      cases v with
+      | field x => exact ⟨x, rfl⟩
+      | tuple _ | ptr _ _ | construct _ _ _ => simp [Value.type] at hty
+    obtain ⟨x, rfl⟩ := hvField
+    obtain ⟨vb, _, ehint, body1⟩ := evalExpr_let_bind_inv body
+    obtain ⟨_, ek⟩ := evalExpr_hint_inv ehint
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := .field x) (by simp) ek
+    obtain ⟨c0, c1, _, ec01, body2⟩ := evalExpr_let_tuple2_inv body1
+    obtain ⟨_, _, _, _, e0, e1, hff01⟩ := evalExpr_call2_inv ec01
+    obtain ⟨_, e0v, _⟩ := evalExpr_index_inv e0
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := vb) (by simp) e0v
+    obtain ⟨_, e1v, _⟩ := evalExpr_index_inv e1
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := vb) (by simp) e1v
+    obtain ⟨h01, rfl, b0, b1, hb0, hb1, rfl, rfl⟩ := w.u8.u8_from_fields _ _ _ _ _ hff01
+    injection h01 with h01'; injection h01' with hc0 hc1; injection hc1 with hc1 _; subst hc0 hc1
+    obtain ⟨c2, c3, _, ec23, body3⟩ := evalExpr_let_tuple2_inv body2
+    obtain ⟨_, _, _, _, e2, e3, hff23⟩ := evalExpr_call2_inv ec23
+    obtain ⟨_, e2v, _⟩ := evalExpr_index_inv e2
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := vb) (by simp) e2v
+    obtain ⟨_, e3v, _⟩ := evalExpr_index_inv e3
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := vb) (by simp) e3v
+    obtain ⟨h23, rfl, b2, b3, hb2, hb3, rfl, rfl⟩ := w.u8.u8_from_fields _ _ _ _ _ hff23
+    injection h23 with h23'; injection h23' with hc2 hc3; injection hc3 with hc3 _; subst hc2 hc3
+    obtain ⟨c4, c5, _, ec45, body4⟩ := evalExpr_let_tuple2_inv body3
+    obtain ⟨_, _, _, _, e4, e5, hff45⟩ := evalExpr_call2_inv ec45
+    obtain ⟨_, e4v, _⟩ := evalExpr_index_inv e4
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := vb) (by simp) e4v
+    obtain ⟨_, e5v, _⟩ := evalExpr_index_inv e5
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := vb) (by simp) e5v
+    obtain ⟨h45, rfl, b4, b5, hb4, hb5, rfl, rfl⟩ := w.u8.u8_from_fields _ _ _ _ _ hff45
+    injection h45 with h45'; injection h45' with hc4 hc5; injection hc5 with hc5 _; subst hc4 hc5
+    obtain ⟨c6, c7, _, ec67, body5⟩ := evalExpr_let_tuple2_inv body4
+    obtain ⟨_, _, _, _, e6, e7, hff67⟩ := evalExpr_call2_inv ec67
+    obtain ⟨_, e6v, _⟩ := evalExpr_index_inv e6
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := vb) (by simp) e6v
+    obtain ⟨_, e7v, _⟩ := evalExpr_index_inv e7
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := vb) (by simp) e7v
+    obtain ⟨h67, rfl, b6, b7, hb6, hb7, rfl, rfl⟩ := w.u8.u8_from_fields _ _ _ _ _ hff67
+    injection h67 with h67'; injection h67' with hc6 hc7; injection hc7 with hc7 _; subst hc6 hc7
+    obtain ⟨vr, _, earr, body6⟩ := evalExpr_let_bind_inv body5
+    cases earr with
+    | array hargs =>
+      cases hargs with | cons a0 t0 =>
+      cases t0 with | cons a1 t1 =>
+      cases t1 with | cons a2 t2 =>
+      cases t2 with | cons a3 t3 =>
+      cases t3 with | cons a4 t4 =>
+      cases t4 with | cons a5 t5 =>
+      cases t5 with | cons a6 t6 =>
+      cases t6 with | cons a7 t7 =>
+      cases t7
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field (b0 : GLF)) (by simp) a0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field (b1 : GLF)) (by simp) a1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field (b2 : GLF)) (by simp) a2
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field (b3 : GLF)) (by simp) a3
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field (b4 : GLF)) (by simp) a4
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field (b5 : GLF)) (by simp) a5
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field (b6 : GLF)) (by simp) a6
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field (b7 : GLF)) (by simp) a7
+      obtain ⟨_, _, eass1, body7⟩ := evalExpr_let_wildcard_inv body6
+      obtain ⟨_, _, _, evalCall, evalV, heq1, _⟩ := evalExpr_assertEq_inv eass1
+      obtain ⟨_, _, erv1, hcval⟩ := evalExpr_call1_inv evalCall
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .tuple [.field (b0 : GLF), .field (b1 : GLF),
+        .field (b2 : GLF), .field (b3 : GLF), .field (b4 : GLF), .field (b5 : GLF),
+        .field (b6 : GLF), .field (b7 : GLF)]) (by simp) erv1
+      obtain ⟨rfl, rfl⟩ := eval_native_gl_val w hcval
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field x) (by simp) evalV
+      obtain ⟨_, _, eass2, body8⟩ := evalExpr_let_wildcard_inv body7
+      obtain ⟨_, _, _, eltpCall, el1, heq2, _⟩ := evalExpr_assertEq_inv eass2
+      obtain ⟨_, _, erv2, hcltp⟩ := evalExpr_call1_inv eltpCall
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .tuple [.field (b0 : GLF), .field (b1 : GLF),
+        .field (b2 : GLF), .field (b3 : GLF), .field (b4 : GLF), .field (b5 : GLF),
+        .field (b6 : GLF), .field (b7 : GLF)]) (by simp) erv2
+      obtain ⟨rfl, hlt⟩ := eval_native_gl_lt_p w hb0 hb1 hb2 hb3 hb4 hb5 hb6 hb7 hcltp
+      obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .tuple [.field (b0 : GLF), .field (b1 : GLF),
+        .field (b2 : GLF), .field (b3 : GLF), .field (b4 : GLF), .field (b5 : GLF),
+        .field (b6 : GLF), .field (b7 : GLF)]) (by simp) body8
+      have hltP : packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 < glModulus := hlt heq2
+      have hcastEq : (packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 : GLF) = x := Value.field.inj heq1
+      have hvalEq : packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 = x.val := by
+        rw [← hcastEq, ZMod.val_natCast_of_lt hltP]
+      refine ⟨x, b0, b1, b2, b3, b4, b5, b6, b7, hb0, hb1, hb2, hb3, hb4, hb5, hb6, hb7,
+        hvalEq, ?_, rfl, rfl⟩
+      simp [glVal]
+
+/-- Native Goldilocks `GoldilocksBytesContracts` directly from `checkGoldilocksNativeBytesWorld`. -/
+theorem goldilocksBytesContracts_goldilocks {s : Generic.Source GLF}
+    (h : checkGoldilocksNativeBytesWorld s = true) : GoldilocksBytesContracts s.world :=
+  goldilocksBytesContracts_of_native (goldilocksNativeBytesWorld_of_check h)
+
+/-- Compile-time verification that the real `Aiur.Library.Field.Goldilocks` library satisfies
+`checkGoldilocksNativeBytesWorld`. -/
+def smokeCheckNativeGlToBytesWorld : String :=
+  let progMod : Aiur.Modules.Program Nat :=
+    { modules := [{ name := "Prog", body := .definitions { program :=
+        { functions := [{ name := "f0", params := [("x", .field)], result := .field,
+                          isInline := false,
+                          body := callE "UInt8::to_field"
+                            [.index (callE "Goldilocks::gl_to_bytes" [vE "x"]) 0] }] } } }] }
+  let modProg : Aiur.Modules.Program GLF :=
+    ((Aiur.Library.U8.source.append
+      (Aiur.Library.Field.declarations.append Aiur.Library.Field.Goldilocks.declarations)).append
+      progMod).toField GLF
+  match Aiur.Modules.prepare modProg ["Prog::f0"] with
+  | .error e => s!"prepare_error: {e}"
+  | .ok prep =>
+    let s := prep.environment.source
+    if !World.checkTables s then "fail: checkTables"
+    else if !checkTypedFn s "UInt8::to_field" [("byte", .field)] (.var "byte") then "fail: u8_to_field"
+    else if !checkTypedFn s "UInt8::from_fields" [("a", .field), ("b", .field)]
+      (.letValue .wildcard (.call "UInt8::range_pair" (some []) [.var "a", .var "b"])
+        (.tuple [.var "a", .var "b"])) then "fail: u8_from_fields"
+    else if !checkFieldsIsZero s then "fail: fieldsIsZero"
+    else if !checkTypedFn s "Goldilocks::gl_val" [("x", .array .field 8)] emulPackBytesBody then "fail: gl_val"
+    else if !checkTypedFn s "Goldilocks::gl_lt_p" [("x", .array .field 8)] emulGlLtPBody then "fail: gl_lt_p"
+    else if !checkTypedFn s "Goldilocks::gl_to_bytes" [("v", .field)] nativeGlToBytesBody then "fail: gl_to_bytes"
+    else if !checkGoldilocksNativeBytesWorld s then "fail: overall"
+    else "ok"
+
+#guard smokeCheckNativeGlToBytesWorld == "ok"
+
+/-- Soundness of `GoldilocksBytesContracts` from `GoldilocksEmulatedWorld` over any `ZMod p`
+satisfying `EmulatedGLBounds p` (`BN254 Fr`, `BLS12-381 Fr`). -/
+theorem goldilocksBytesContracts_of_emulated {p : Nat} [Fact (Nat.Prime p)]
+    {world : World (ZMod p)} (w : GoldilocksEmulatedWorld world) (hb : EmulatedGLBounds p) :
+    GoldilocksBytesContracts world where
+  u8_to_field := fun ev => w.u8.u8_to_field _ _ _ _ ev
+  gl_to_bytes := fun {v r h h'} ev => by
+    obtain ⟨hty, body⟩ := evalFn_noControl_typed_inv w.gl_to_bytes rfl ev
+    simp only [List.map_cons, List.map_nil, List.cons.injEq, and_true] at hty
+    have hvField : ∃ x : ZMod p, v = .field x := by
+      cases v with
+      | field x => exact ⟨x, rfl⟩
+      | tuple _ | ptr _ _ | construct _ _ _ => simp [Value.type] at hty
+    obtain ⟨x, rfl⟩ := hvField
+    obtain ⟨vbytes, _, ecb, body1⟩ := evalExpr_let_bind_inv body
+    obtain ⟨_, _, ehint, hccb⟩ := evalExpr_call1_inv ecb
+    obtain ⟨_, ek⟩ := evalExpr_hint_inv ehint
+    obtain ⟨_, rfl⟩ := evalExpr_var_eq (v := .field x) (by simp) ek
+    obtain ⟨rfl, b0, b1, b2, b3, b4, b5, b6, b7, h0, h1, h2, h3, h4, h5, h6, h7, rfl⟩ :=
+      eval_emulated_checked_bytes w hccb
+    obtain ⟨_, _, eass1, body2⟩ := evalExpr_let_wildcard_inv body1
+    obtain ⟨_, _, _, epb, evalV, heq1, _⟩ := evalExpr_assertEq_inv eass1
+    obtain ⟨_, _, ebv1, hcpb⟩ := evalExpr_call1_inv epb
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .tuple [.field (b0 : ZMod p), .field (b1 : ZMod p),
+      .field (b2 : ZMod p), .field (b3 : ZMod p), .field (b4 : ZMod p), .field (b5 : ZMod p),
+      .field (b6 : ZMod p), .field (b7 : ZMod p)]) (by simp) ebv1
+    obtain ⟨rfl, rfl⟩ := eval_emulated_pack_bytes w hcpb
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .field x) (by simp) evalV
+    obtain ⟨_, _, eass2, body3⟩ := evalExpr_let_wildcard_inv body2
+    obtain ⟨_, _, _, eltp, el1, heq2, _⟩ := evalExpr_assertEq_inv eass2
+    obtain ⟨_, _, ebv2, hcltp⟩ := evalExpr_call1_inv eltp
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .tuple [.field (b0 : ZMod p), .field (b1 : ZMod p),
+      .field (b2 : ZMod p), .field (b3 : ZMod p), .field (b4 : ZMod p), .field (b5 : ZMod p),
+      .field (b6 : ZMod p), .field (b7 : ZMod p)]) (by simp) ebv2
+    obtain ⟨rfl, hlt⟩ := eval_emulated_gl_lt_p w hb.lit1020_lt h0 h1 h2 h3 h4 h5 h6 h7 hcltp
+    obtain ⟨rfl, rfl⟩ := evalExpr_literal_inv el1
+    obtain ⟨rfl, rfl⟩ := evalExpr_var_eq (v := .tuple [.field (b0 : ZMod p), .field (b1 : ZMod p),
+      .field (b2 : ZMod p), .field (b3 : ZMod p), .field (b4 : ZMod p), .field (b5 : ZMod p),
+      .field (b6 : ZMod p), .field (b7 : ZMod p)]) (by simp) body3
+    have hltP : packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 < glModulus := hlt heq2
+    let a : GLF := (packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 : GLF)
+    have haVal : a.val = packBytes8 b0 b1 b2 b3 b4 b5 b6 b7 := ZMod.val_natCast_of_lt hltP
+    refine ⟨a, b0, b1, b2, b3, b4, b5, b6, b7, h0, h1, h2, h3, h4, h5, h6, h7,
+      haVal.symm, ?_, rfl, rfl⟩
+    simp only [glVal, haVal]
+    exact heq1.symm
+
+/-- BN254 `Fr` `GoldilocksBytesContracts` directly from `checkGoldilocksEmulatedWorld`. -/
+theorem goldilocksBytesContracts_bn254 {s : Generic.Source Aiur.Library.Field.BN254.F}
+    (h : checkGoldilocksEmulatedWorld s = true) : GoldilocksBytesContracts s.world :=
+  goldilocksBytesContracts_of_emulated (goldilocksEmulatedWorld_of_check h) emulatedGLBounds_bn254
+
+/-- BLS12-381 `Fr` `GoldilocksBytesContracts` directly from `checkGoldilocksEmulatedWorld`. -/
+theorem goldilocksBytesContracts_bls12381 {s : Generic.Source Aiur.Library.Field.BLS12381.F}
+    (h : checkGoldilocksEmulatedWorld s = true) : GoldilocksBytesContracts s.world :=
+  goldilocksBytesContracts_of_emulated (goldilocksEmulatedWorld_of_check h) emulatedGLBounds_bls12381
+
+end BytesDischarges
+
+end GoldilocksToU64BytesSoundness
+
 /-! ## Section 4: Concrete 3-Field Corollaries (`Goldilocks`, `BN254 Fr`, `BLS12-381 Fr`) -/
 
 section ConcreteFields
@@ -1311,6 +2009,69 @@ theorem bls12381_blake3_compress_sound
   evalExpr_compressionOpBody_blake3_compress_sound
     (blake3Contracts_bls12381 hb3) hnd hCvSpec hMSpec hOutSpec hbody hCv hM ev
 
+/-- Native Goldilocks instantiation of canonical `goldilocks.to_u64_bytes` soundness
+(all $0 \le a.\mathrm{val} < p_{\mathrm{GL}}$, matching `StarkWire.u64BytesOfNat` bit-for-bit). -/
+theorem goldilocks_toU64Bytes_sound
+    {s : Generic.Source GLF}
+    (hb : checkGoldilocksNativeBytesWorld s = true)
+    {enums : List Aiur.Generic.EnumDecl}
+    {v : String} {vTy resultTy : Lower.Ty}
+    {dOut : WitnessIO.DigestWordsDesc} {isObjs : List Bool}
+    (hvTy : vTy = .field ∨ vTy = Lower.objTy)
+    (hOut : findDigestWordsSpec enums resultTy = some (dOut, isObjs))
+    {body : Expr}
+    (hbody : compressionOpBody (.goldilocks .toU64Bytes) [(v, vTy)] resultTy enums = some body)
+    {vv : SourceValue GLF} {h h' : Heap GLF} {r : SourceValue GLF}
+    (ev : EvalExpr s.world [] [(v, vv)] (qualifyExprF GLF body) h r h') :
+    ∃ a : GLF,
+      vv = glFieldOrObj GLF (vTy == Lower.objTy) a ∧
+      U64BytesStructVal GLF dOut isObjs (StarkWire.u64BytesOfNat a.val) r ∧
+      h' = h :=
+  evalExpr_compressionOpBody_goldilocks_toU64Bytes_sound
+    (goldilocksBytesContracts_goldilocks hb) hvTy hOut hbody ev
+
+/-- BN254 `Fr` instantiation of canonical `goldilocks.to_u64_bytes` soundness. -/
+theorem bn254_toU64Bytes_sound
+    {s : Generic.Source Aiur.Library.Field.BN254.F}
+    (hb : checkGoldilocksEmulatedWorld s = true)
+    {enums : List Aiur.Generic.EnumDecl}
+    {v : String} {vTy resultTy : Lower.Ty}
+    {dOut : WitnessIO.DigestWordsDesc} {isObjs : List Bool}
+    (hvTy : vTy = .field ∨ vTy = Lower.objTy)
+    (hOut : findDigestWordsSpec enums resultTy = some (dOut, isObjs))
+    {body : Expr}
+    (hbody : compressionOpBody (.goldilocks .toU64Bytes) [(v, vTy)] resultTy enums = some body)
+    {vv : SourceValue Aiur.Library.Field.BN254.F}
+    {h h' : Heap Aiur.Library.Field.BN254.F} {r : SourceValue Aiur.Library.Field.BN254.F}
+    (ev : EvalExpr s.world [] [(v, vv)] (qualifyExprF Aiur.Library.Field.BN254.F body) h r h') :
+    ∃ a : GLF,
+      vv = glFieldOrObj Aiur.Library.Field.BN254.F (vTy == Lower.objTy) a ∧
+      U64BytesStructVal Aiur.Library.Field.BN254.F dOut isObjs (StarkWire.u64BytesOfNat a.val) r ∧
+      h' = h :=
+  evalExpr_compressionOpBody_goldilocks_toU64Bytes_sound
+    (goldilocksBytesContracts_bn254 hb) hvTy hOut hbody ev
+
+/-- BLS12-381 `Fr` instantiation of canonical `goldilocks.to_u64_bytes` soundness. -/
+theorem bls12381_toU64Bytes_sound
+    {s : Generic.Source Aiur.Library.Field.BLS12381.F}
+    (hb : checkGoldilocksEmulatedWorld s = true)
+    {enums : List Aiur.Generic.EnumDecl}
+    {v : String} {vTy resultTy : Lower.Ty}
+    {dOut : WitnessIO.DigestWordsDesc} {isObjs : List Bool}
+    (hvTy : vTy = .field ∨ vTy = Lower.objTy)
+    (hOut : findDigestWordsSpec enums resultTy = some (dOut, isObjs))
+    {body : Expr}
+    (hbody : compressionOpBody (.goldilocks .toU64Bytes) [(v, vTy)] resultTy enums = some body)
+    {vv : SourceValue Aiur.Library.Field.BLS12381.F}
+    {h h' : Heap Aiur.Library.Field.BLS12381.F} {r : SourceValue Aiur.Library.Field.BLS12381.F}
+    (ev : EvalExpr s.world [] [(v, vv)] (qualifyExprF Aiur.Library.Field.BLS12381.F body) h r h') :
+    ∃ a : GLF,
+      vv = glFieldOrObj Aiur.Library.Field.BLS12381.F (vTy == Lower.objTy) a ∧
+      U64BytesStructVal Aiur.Library.Field.BLS12381.F dOut isObjs (StarkWire.u64BytesOfNat a.val) r ∧
+      h' = h :=
+  evalExpr_compressionOpBody_goldilocks_toU64Bytes_sound
+    (goldilocksBytesContracts_bls12381 hb) hvTy hOut hbody ev
+
 end ConcreteFields
 
 /-! ## Section 5: Axiom Audit Fences -/
@@ -1334,6 +2095,14 @@ end ConcreteFields
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.evalExpr_blake3HashDigest32_dataByteList_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms evalExpr_blake3HashDigest32_dataByteList_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.evalExpr_compressionOpBody_goldilocks_toU64Bytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_compressionOpBody_goldilocks_toU64Bytes_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.evalExpr_compressionOpBody_goldilocks_toU64Bytes_u64_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_compressionOpBody_goldilocks_toU64Bytes_u64_sound
 
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.goldilocks_extStruct_bin_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -1362,5 +2131,17 @@ end ConcreteFields
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.bls12381_blake3_compress_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms bls12381_blake3_compress_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.goldilocks_toU64Bytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms goldilocks_toU64Bytes_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.bn254_toU64Bytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms bn254_toU64Bytes_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.bls12381_toU64Bytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms bls12381_toU64Bytes_sound
 
 end IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof
