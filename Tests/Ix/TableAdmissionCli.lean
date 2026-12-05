@@ -118,7 +118,8 @@ def cli : IO UInt32 := do
         args := #["verify", toString proof, "--aiur-artifact", (dir / "absent.ixa").toString] ++ extra
         env := #[("HOME", some home.toString), ("IX_TABLE_ADMISSION_CACHE", none)] ++ extraEnv }
       return out.stdout ++ out.stderr
-    let verify := verifyAt addr
+    let verify (extra : Array String) (extraEnv : Array (String × Option String) := #[]) : IO String :=
+      verifyAt addr extra extraEnv
     let check (label : String) (ok : Bool) (out : String) : IO Unit := do
       IO.println s!"[table-admission-cli] {if ok then "ok" else "FAILED"}: {label}"
       unless ok do
