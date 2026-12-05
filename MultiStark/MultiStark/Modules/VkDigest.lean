@@ -43,9 +43,10 @@ module VkDigest {
       }
     }
 
-  -- Prior degrees are stored newest first. The dense reader already requires each
-  -- child index to be strictly smaller than the current index.
+  -- Prior degrees are stored newest first. The bound also covers zero roots,
+  -- which are referenced after the node sweep.
   inline fn prior(ds: Lists::List<Field>, n: Field, child: Field) -> Field {
+      assert_eq!(UInt32::less_than_fields(child, n), 1, "vk: invalid degree reference");
       Lists::lookup(ds, n - 1 - child)
     }
 
