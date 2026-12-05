@@ -682,6 +682,7 @@ private theorem CertifiedRecursiveLinked.fir_sound_vals {front : Driver.Front} {
     (ev : EvalFn c.linked.prepared.environment.source.world
       "MultiStark::verify_multi_stark_proof" [sys, claim] h (.tuple []) h') :
     ∃ (ns nc : List Nat) (k cl p : List UInt8) (steps : Nat),
+      k.length < 2 ^ 32 ∧ cl.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
       PublicWords sys ns ∧ PublicWords claim nc ∧
       ValsOk c.shape dummyEnc (c.shape.fn c.root).params
         (RecursiveFirInput.encodeArgs (StructuredEntry.functionsOnly c.P4)
@@ -691,7 +692,7 @@ private theorem CertifiedRecursiveLinked.fir_sound_vals {front : Driver.Front} {
           c.digest c.bytes ns nc k cl p) = .ok (.lit (.nat 1)) := by
   obtain ⟨_, _, hne, hcore, hkern, hbl, hio, _⟩ := checkCertifiedLinked_spec c.gate
   obtain ⟨root', fd, lay, slot, b, ns, nc, k, cl, p, args, mid,
-    hexp, hfun, hsize, hret, hlay, hres, _, pubS, pubC, reps, vals, call⟩ :=
+    hexp, hfun, hsize, hret, hlay, hres, _, hk32, hc32, hp32, pubS, pubC, reps, vals, call⟩ :=
     RecursiveFirInput.publicEntryOk_goldilocks c.entryOk hkern hbl hio ev
   rw [c.exportedP4] at hexp
   cases hexp
@@ -702,7 +703,7 @@ private theorem CertifiedRecursiveLinked.fir_sound_vals {front : Driver.Front} {
   obtain ⟨hBig', callBig⟩ := (c.postPasses args mid).backward call
   obtain ⟨steps, hrun⟩ := big_bound_run_one c.bigWorld hne hcore c.boundSound
     hfun hsize hret reps vals callBig
-  exact ⟨ns, nc, k, cl, p, steps, pubS, pubC, vals, hrun⟩
+  exact ⟨ns, nc, k, cl, p, steps, hk32, hc32, hp32, pubS, pubC, vals, hrun⟩
 
 /-- **Whole-entry FIR soundness for a certified `Driver.TypedLinked` recursive verifier**:
 any accepted call of `MultiStark::verify_multi_stark_proof` yields decoded public digests
@@ -717,7 +718,7 @@ theorem CertifiedRecursiveLinked.fir_sound {front : Driver.Front} {i : Nat}
       Fir.run (StructuredEntry.functionsOnly c.P4) steps c.root
         (RecursiveFirInput.encodeArgs (StructuredEntry.functionsOnly c.P4)
           c.digest c.bytes ns nc k cl p) = .ok (.lit (.nat 1)) := by
-  obtain ⟨ns, nc, k, cl, p, steps, pubS, pubC, _, hrun⟩ := c.fir_sound_vals ev
+  obtain ⟨ns, nc, k, cl, p, steps, _, _, _, pubS, pubC, _, hrun⟩ := c.fir_sound_vals ev
   exact ⟨ns, nc, k, cl, p, steps, pubS, pubC, hrun⟩
 
 /-- **Whole-entry Source soundness (zero-fuel-erase production path) for a certified
@@ -733,13 +734,14 @@ theorem CertifiedRecursiveLinked.source_sound_of_noFuelErase {front : Driver.Fro
     (ev : EvalFn c.linked.prepared.environment.source.world
       "MultiStark::verify_multi_stark_proof" [sys, claim] h (.tuple []) h') :
     ∃ (ns nc : List Nat) (k cl p : List UInt8),
+      k.length < 2 ^ 32 ∧ cl.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
       PublicWords sys ns ∧ PublicWords claim nc ∧
       let args := [srcDigest c.ctors ns, srcDigest c.ctors nc,
         srcBytes c.ctors k, srcBytes c.ctors cl, srcBytes c.ctors p]
       ((∃ k' v, Src.run c.levels.src k' c.sourceId args = .ok v ∧ c.levels.srcObs v = some (.nat 1)) ∨
         ∃ k', Src.run c.levels.src k' c.sourceId args = .stuck) := by
-  obtain ⟨ns, nc, k, cl, p, steps, pubS, pubC, vals, hrun⟩ := c.fir_sound_vals ev
-  refine ⟨ns, nc, k, cl, p, pubS, pubC, ?_⟩
+  obtain ⟨ns, nc, k, cl, p, steps, hk32, hc32, hp32, pubS, pubC, vals, hrun⟩ := c.fir_sound_vals ev
+  refine ⟨ns, nc, k, cl, p, hk32, hc32, hp32, pubS, pubC, ?_⟩
   have hrunJp := c.constFoldStep.run_backward vals hrun
   rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
   have hrunBase := c.deadJpStep.run_backward hrunJp
@@ -776,6 +778,7 @@ theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i 
     (ev : EvalFn c.linked.prepared.environment.source.world
       "MultiStark::verify_multi_stark_proof" [sys, claim] h (.tuple []) h') :
     ∃ (ns nc : List Nat) (k cl p : List UInt8),
+      k.length < 2 ^ 32 ∧ cl.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
       PublicWords sys ns ∧ PublicWords claim nc ∧
       let args := [srcDigest c.ctors ns, srcDigest c.ctors nc,
         srcBytes c.ctors k, srcBytes c.ctors cl, srcBytes c.ctors p]
@@ -783,7 +786,7 @@ theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i 
         ∃ k', Src.run c.levels.src k' c.sourceId args = .stuck) := by
   obtain ⟨_, _, hne, hcore, hkern, hbl, hio, _⟩ := checkCertifiedLinked_spec c.gate
   obtain ⟨root', fd, lay, slot, b, ns, nc, k, cl, p, args, mid,
-    hexp, hfun, hsize, hret, hlay, hres, _, pubS, pubC, reps, vals, call⟩ :=
+    hexp, hfun, hsize, hret, hlay, hres, _, hk32, hc32, hp32, pubS, pubC, reps, vals, call⟩ :=
     RecursiveFirInput.publicEntryOk_goldilocks c.entryOk hkern hbl hio ev
   rw [c.exportedP4] at hexp
   cases hexp
@@ -795,7 +798,7 @@ theorem CertifiedRecursiveLinked.source_sound_bounded {front : Driver.Front} {i 
   obtain ⟨d, H, hBelow, hcap, hfuel, evN⟩ := hDepth args mid hBig' callBig
   obtain ⟨steps, hsteps, hrun⟩ := big_bound_run_one_relative c.bigWorld hne hcore hbud hcap
     c.boundSound hfun hsize hret hBelow reps vals evN
-  refine ⟨ns, nc, k, cl, p, pubS, pubC, ?_⟩
+  refine ⟨ns, nc, k, cl, p, hk32, hc32, hp32, pubS, pubC, ?_⟩
   have hrunJp := c.constFoldStep.run_backward vals hrun
   rw [StructuredEntry.functionsOnly, StructuredEntry.run_withExports] at hrunJp
   have hrunBase := c.deadJpStep.run_backward hrunJp

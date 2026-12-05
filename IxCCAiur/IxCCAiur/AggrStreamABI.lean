@@ -140,7 +140,8 @@ def readSlot : Fn :=
     result := WitnessIO.byteStreamTy
     body := .letValue (.tuple [.bind "offset", .bind "length"])
       (.hint (.tuple [.field, .field]) (.tuple [vE "channel", vE "key"]) "stark.io.info")
-      (callE "StarkIO::read_byte_stream" [vE "channel", vE "offset", vE "length"]) }
+      (letE "checked_len" (callE ParamsEntry.checkU32Name [vE "length"])
+        (callE "StarkIO::read_byte_stream" [vE "channel", vE "offset", vE "checked_len"])) }
 
 structure Layout where
   core : RecursiveEntry.Layout

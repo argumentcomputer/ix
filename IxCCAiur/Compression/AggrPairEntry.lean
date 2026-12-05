@@ -52,16 +52,14 @@ theorem hintIs_iff (shape : Nat) (hint : ByteList) :
     VerifierEntries.streamsFit key1 claims1 proof1
 
 /-- Decode a v1 counted structural path table (`readLength` + strictly ordered `readPaths`)
-with exact exhaustion and 40-bit stream length check. -/
+with exact exhaustion. -/
 @[circuit_noinline] def decodePaths (pathsBytes : ByteList) : Option PathTable :=
-  if VerifierEntries.streamFits pathsBytes VerifierEntries.streamLimit then
-    let count := AggrEnvelope.readLength pathsBytes
-    if count.ok != 1 then none
-    else
-      match AggrEnvelope.readPaths count.val .none count.rest with
-      | .ok paths .nil => some paths
-      | _ => none
-  else none
+  let count := AggrEnvelope.readLength pathsBytes
+  if count.ok != 1 then none
+  else
+    match AggrEnvelope.readPaths count.val .none count.rest with
+    | .ok paths .nil => some paths
+    | _ => none
 
 /-- Witness record for a flat canonical pair merge (shapes `2..5`). Unused extra, structural-path,
 and range streams remain empty. -/
@@ -113,8 +111,7 @@ extra, and range streams remain empty. -/
     (allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       subjL subjR subjOut asmL asmR asmOut axL axR axOut : ByteList) : Nat :=
   if kindOk leftKind && kindOk rightKind &&
-      hintIs (pairFlatShape leftKind rightKind) hint &&
-      pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 then
+      hintIs (pairFlatShape leftKind rightKind) hint then
     let pa := parseAllowedBlob ad allowed
     if pa.ok == 0 then 0 else
       verifyShapePairFlat 1 leftKind rightKind pa.val ad od
@@ -128,8 +125,7 @@ extra, and range streams remain empty. -/
     (allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       asmL asmR asmOut axL axR axOut pathsBytes : ByteList) : Nat :=
   if kindOk leftKind && kindOk rightKind &&
-      hintIs (pairTreeShape leftKind rightKind) hint &&
-      pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 then
+      hintIs (pairTreeShape leftKind rightKind) hint then
     match decodePaths pathsBytes with
     | none => 0
     | some paths =>

@@ -22,7 +22,8 @@ def AcceptedFirCall (P : Program) (cert : ShapeCert) (plan : BigNatPlan) (progra
     P.exports[i]? = some root ∧ internal.fun? root = some fd ∧ root < internal.size ∧
     (BigNatWholeProof.retBigRep cert plan (bigFast internal cert) root).isFieldNat = true ∧
     RecursiveEntry.layout program root = .ok layout ∧ resolveLayouts internal cert root layout = some (slot,b) ∧
-    Heap.Extends h mid ∧ PublicWords sys ns ∧ PublicWords claim nc ∧
+    Heap.Extends h mid ∧ k.length < 2 ^ 32 ∧ c.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
+    PublicWords sys ns ∧ PublicWords claim nc ∧
     BTVRs internal cert plan (bigFast internal cert) mid
       (paramBigReps cert plan (bigFast internal cert) root fd)
       (encodeArgs internal slot b ns nc k c p) args ∧
@@ -81,13 +82,13 @@ theorem publicEntryOk_sound {P : Program} {cert : ShapeCert} {plan : BigNatPlan}
         rw [← an] at ev
         have inner := CompressionIntrinsics.aliasEntry_sound_of_check wrapped ac ev
         simp only [pass, Bool.false_eq_true, ite_false, target] at inner
-        obtain ⟨k,c,p,sd,cd,vk,vc,vp,mid,ext,hs,hc',hk,hcs,hp,call⟩ :=
+        obtain ⟨k,c,p,sd,cd,vk,vc,vp,mid,hk32,hc32,hp32,ext,hs,hc',hk,hcs,hp,call⟩ :=
           RecursiveEntry.entry_calls_selected d root dn bn hn field kernel io stark w bfn br en sys claim inner
         cases selected : I.fun? root with
         | none => simp [inputsOk, selected] at hc
         | some fd =>
           obtain ⟨ns,nc,pubS,pubC,reps,vals⟩ := inputs_sound selected hc hs hc' hk hcs hp
-          exact ⟨root,fd,d,slot,b,ns,nc,k,c,p,_,mid,ex,selected,size,ret,lay,desc,ext,pubS,pubC,reps,vals,call⟩
+          exact ⟨root,fd,d,slot,b,ns,nc,k,c,p,_,mid,ex,selected,size,ret,lay,desc,ext,hk32,hc32,hp32,pubS,pubC,reps,vals,call⟩
 
 /-- For Goldilocks all remaining library premises are checks on the same prepared source. -/
 theorem publicEntryOk_goldilocks {P : Program} {cert : ShapeCert} {plan : BigNatPlan}

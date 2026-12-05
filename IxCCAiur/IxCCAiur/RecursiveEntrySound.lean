@@ -257,6 +257,7 @@ theorem entry_calls_selected {s : Generic.Source F} {i : Nat} (d : Layout) (id :
     (ds dc : SourceValue F) {h h' : Heap F}
     (ev : EvalFn s.world (qualified (Lower.entryName i)) [ds, dc] h (.tuple []) h') :
     ∃ (k c p : List UInt8) (sd cd key claims proof : SourceValue F) (mid : Heap F),
+      k.length < 2 ^ 32 ∧ c.length < 2 ^ 32 ∧ p.length < 2 ^ 32 ∧
       Heap.Extends h mid ∧ InputDigest d mid ds sd ∧ InputDigest d mid dc cd ∧
       InputBytes d mid k key ∧ InputBytes d mid c claims ∧ InputBytes d mid p proof ∧
       EvalFn s.world (qualified (Lower.funName id)) [sd, cd, key, claims, proof] mid (.field 1) h' := by
@@ -271,8 +272,8 @@ theorem entry_calls_selected {s : Generic.Source F} {i : Nat} (d : Layout) (id :
       (byteConverter d).params.map Prod.fst = ["s"] := by
     cases hb : d.byteIsLimbs <;> simp [byteConverter, hb, streamToDataByteListFn]
   rw [byteName.1, byteName.2] at cb
-  obtain ⟨streams, ptrs, readHeap, count, extR, rel, inner⟩ :=
-    wrapper_accepts io.bytes stark checkedEntry ds dc ev
+  obtain ⟨streams, ptrs, readHeap, count, hlen32, extR, rel, inner⟩ :=
+    wrapper_accepts field io stark checkedWordFn checkedEntry ds dc ev
   rcases streams with _ | ⟨k, streams⟩
   · simp at count
   rcases streams with _ | ⟨c, streams⟩
@@ -288,8 +289,9 @@ theorem entry_calls_selected {s : Generic.Source F} {i : Nat} (d : Layout) (id :
     cases rel
     obtain ⟨sd, cd, key, claims, proof, mid, ext, hsd, hcd, hkey, hclaims, hproof, call⟩ :=
       bridge_sound d id digestLocal enumLocal helperLocal field ops io cf cb br hk hc hp inner
-    exact ⟨k, c, p, sd, cd, key, claims, proof, mid, extR.trans ext,
-      hsd, hcd, hkey, hclaims, hproof, call⟩
+    exact ⟨k, c, p, sd, cd, key, claims, proof, mid,
+      hlen32 k (by simp), hlen32 c (by simp), hlen32 p (by simp),
+      extR.trans ext, hsd, hcd, hkey, hclaims, hproof, call⟩
 
 
 /-- info: 'IxCC.AiurBackend.RecursiveEntry.entry_calls_selected' depends on axioms: [propext, Classical.choice, Quot.sound] -/

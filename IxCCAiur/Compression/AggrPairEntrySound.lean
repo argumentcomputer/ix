@@ -82,9 +82,9 @@ private theorem pairTreeBranch (ad od : Digest32Words) (w : AggrStepWitness)
       show (9 == 8) = false from rfl,
       beq_self_eq_true, Bool.false_eq_true, ↓reduceIte]
 
-private theorem guardAccepts (tag fit : Bool) (result : Nat) :
-    (if tag && fit then result else 0) = 1 ↔ tag = true ∧ fit = true ∧ result = 1 := by
-  cases tag <;> cases fit <;> simp
+private theorem guardAccepts (tag : Bool) (result : Nat) :
+    (if tag then result else 0) = 1 ↔ tag = true ∧ result = 1 := by
+  cases tag <;> simp
 
 theorem supported_of_pairFlat_accepted {leftKind rightKind : Nat} {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
@@ -123,7 +123,6 @@ theorem verifyPairFlat_accepts (leftKind rightKind : Nat)
     verifyPairFlat leftKind rightKind ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
         pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1 ↔
       hint = .cons (pairFlatShape leftKind rightKind) .nil ∧
-      pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true ∧
       verifyAggregateStep ad od
         (pairFlatWitness leftKind rightKind allowed key0 claims0 proof0 key1 claims1 proof1
           pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut) = 1 := by
@@ -136,14 +135,13 @@ theorem verifyPairFlat_accepts (leftKind rightKind : Nat)
   have hstep := pairFlatBranch ad od w leftKind rightKind hl hr rfl
   let pa := parseAllowedBlob ad allowed
   have guard := guardAccepts (hintIs (pairFlatShape leftKind rightKind) hint)
-    (pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1)
     (if pa.ok == 0 then 0 else verifyShapePairFlat 1 leftKind rightKind pa.val ad od w)
   constructor
   · intro h
-    obtain ⟨ht, hf, hres⟩ := guard.mp h
-    exact ⟨(hintIs_iff _ hint).mp ht, hf, hstep.trans hres⟩
-  · rintro ⟨ht, hf, hres⟩
-    exact guard.mpr ⟨(hintIs_iff _ hint).mpr ht, hf, hstep.symm.trans hres⟩
+    obtain ⟨ht, hres⟩ := guard.mp h
+    exact ⟨(hintIs_iff _ hint).mp ht, hstep.trans hres⟩
+  · rintro ⟨ht, hres⟩
+    exact guard.mpr ⟨(hintIs_iff _ hint).mpr ht, hstep.symm.trans hres⟩
 
 /-- Exact acceptance characterization for specialized structural Merkle pair merges (shapes `6..9`). -/
 theorem verifyPairTree_accepts (leftKind rightKind : Nat)
@@ -154,7 +152,6 @@ theorem verifyPairTree_accepts (leftKind rightKind : Nat)
     verifyPairTree leftKind rightKind ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
         pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1 ↔
       hint = .cons (pairTreeShape leftKind rightKind) .nil ∧
-      pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true ∧
       ∃ paths : PathTable,
         decodePaths pathsBytes = some paths ∧
         verifyAggregateStep ad od
@@ -165,7 +162,6 @@ theorem verifyPairTree_accepts (leftKind rightKind : Nat)
   unfold verifyPairTree
   rw [hlk, hrk, Bool.true_and, Bool.true_and]
   have guard := guardAccepts (hintIs (pairTreeShape leftKind rightKind) hint)
-    (pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1)
     (match decodePaths pathsBytes with
      | none => 0
      | some paths =>
@@ -176,7 +172,7 @@ theorem verifyPairTree_accepts (leftKind rightKind : Nat)
              pre0 pre1 output asmL asmR asmOut axL axR axOut paths))
   constructor
   · intro h
-    obtain ⟨ht, hf, hres⟩ := guard.mp h
+    obtain ⟨ht, hres⟩ := guard.mp h
     cases hd : decodePaths pathsBytes with
     | none => simp [hd] at hres
     | some paths =>
@@ -185,10 +181,10 @@ theorem verifyPairTree_accepts (leftKind rightKind : Nat)
         (pairTreeWitness leftKind rightKind allowed key0 claims0 proof0 key1 claims1 proof1
           pre0 pre1 output asmL asmR asmOut axL axR axOut paths)
         leftKind rightKind hl hr rfl
-      exact ⟨(hintIs_iff _ hint).mp ht, hf, paths, rfl, hstep.trans hres⟩
-  · rintro ⟨ht, hf, paths, hd, hres⟩
+      exact ⟨(hintIs_iff _ hint).mp ht, paths, rfl, hstep.trans hres⟩
+  · rintro ⟨ht, paths, hd, hres⟩
     apply guard.mpr
-    refine ⟨(hintIs_iff _ hint).mpr ht, hf, ?_⟩
+    refine ⟨(hintIs_iff _ hint).mpr ht, ?_⟩
     rw [hd]
     have hstep := pairTreeBranch ad od
       (pairTreeWitness leftKind rightKind allowed key0 claims0 proof0 key1 claims1 proof1
@@ -203,13 +199,15 @@ private theorem aggrStreamsFit_of_pairStreamsFit {allowed key0 claims0 proof0 ke
   simp only [pairStreamsFit, Bool.and_eq_true] at hf
   exact ⟨hf.1.2, hf.2⟩
 
-/-- Soundness of specialized flat canonical pair merges (shapes `2..5`): acceptance implies exact
-hint tag, full `VerifierEntries.verifyAggregation = 1`, and `AggregateSpec.AggregateStepAccepted`. -/
+/-- Soundness of specialized flat canonical pair merges (shapes `2..5`): acceptance with 40-bit
+bounded streams implies exact hint tag, full `VerifierEntries.verifyAggregation = 1`, and
+`AggregateSpec.AggregateStepAccepted`. -/
 theorem verifyPairFlat_sound {leftKind rightKind : Nat} {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       subjL subjR subjOut asmL asmR asmOut axL axR axOut : ByteList}
     (h : verifyPairFlat leftKind rightKind ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1) :
+      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     let w := pairFlatWitness leftKind rightKind allowed key0 claims0 proof0 key1 claims1 proof1
       pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut
     hint = .cons (pairFlatShape leftKind rightKind) .nil ∧
@@ -217,7 +215,7 @@ theorem verifyPairFlat_sound {leftKind rightKind : Nat} {ad od : Digest32Words}
       AggregateSpec.AggregateStepAccepted ad od w := by
   dsimp only
   obtain ⟨hl, hr⟩ := supported_of_pairFlat_accepted h
-  obtain ⟨ht, hf, hs⟩ := (verifyPairFlat_accepts leftKind rightKind hl hr ad od allowed hint
+  obtain ⟨ht, hs⟩ := (verifyPairFlat_accepts leftKind rightKind hl hr ad od allowed hint
     key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
     subjL subjR subjOut asmL asmR asmOut axL axR axOut).mp h
   obtain ⟨hf0, hf1⟩ := aggrStreamsFit_of_pairStreamsFit hf
@@ -229,14 +227,15 @@ theorem verifyPairFlat_sound {leftKind rightKind : Nat} {ad od : Digest32Words}
   rw [hf0, hf1]
   rfl
 
-/-- Soundness of specialized structural Merkle pair merges (shapes `6..9`): acceptance implies exact
-hint tag, a decoded canonical `PathTable`, full `VerifierEntries.verifyAggregation = 1`, and
-`AggregateSpec.AggregateStepAccepted`. -/
+/-- Soundness of specialized structural Merkle pair merges (shapes `6..9`): acceptance with 40-bit
+bounded streams implies exact hint tag, a decoded canonical `PathTable`, full
+`VerifierEntries.verifyAggregation = 1`, and `AggregateSpec.AggregateStepAccepted`. -/
 theorem verifyPairTree_sound {leftKind rightKind : Nat} {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       asmL asmR asmOut axL axR axOut pathsBytes : ByteList}
     (h : verifyPairTree leftKind rightKind ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1) :
+      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     hint = .cons (pairTreeShape leftKind rightKind) .nil ∧
       ∃ paths : PathTable,
         decodePaths pathsBytes = some paths ∧
@@ -245,7 +244,7 @@ theorem verifyPairTree_sound {leftKind rightKind : Nat} {ad od : Digest32Words}
         VerifierEntries.verifyAggregation ad od w = 1 ∧
         AggregateSpec.AggregateStepAccepted ad od w := by
   obtain ⟨hl, hr⟩ := supported_of_pairTree_accepted h
-  obtain ⟨ht, hf, paths, hd, hs⟩ := (verifyPairTree_accepts leftKind rightKind hl hr ad od allowed hint
+  obtain ⟨ht, paths, hd, hs⟩ := (verifyPairTree_accepts leftKind rightKind hl hr ad od allowed hint
     key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
     asmL asmR asmOut axL axR axOut pathsBytes).mp h
   obtain ⟨hf0, hf1⟩ := aggrStreamsFit_of_pairStreamsFit hf
@@ -263,51 +262,56 @@ theorem verifyPairFlatIxvmIxvm_sound {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       subjL subjR subjOut asmL asmR asmOut axL axR axOut : ByteList}
     (h : verifyPairFlatIxvmIxvm ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1) :
+      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     let w := pairFlatWitness 0 0 allowed key0 claims0 proof0 key1 claims1 proof1
       pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut
     hint = .cons 2 .nil ∧ VerifierEntries.verifyAggregation ad od w = 1 ∧
       AggregateSpec.AggregateStepAccepted ad od w :=
-  verifyPairFlat_sound h
+  verifyPairFlat_sound h hf
 
 theorem verifyPairFlatIxvmAggr_sound {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       subjL subjR subjOut asmL asmR asmOut axL axR axOut : ByteList}
     (h : verifyPairFlatIxvmAggr ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1) :
+      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     let w := pairFlatWitness 0 1 allowed key0 claims0 proof0 key1 claims1 proof1
       pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut
     hint = .cons 3 .nil ∧ VerifierEntries.verifyAggregation ad od w = 1 ∧
       AggregateSpec.AggregateStepAccepted ad od w :=
-  verifyPairFlat_sound h
+  verifyPairFlat_sound h hf
 
 theorem verifyPairFlatAggrIxvm_sound {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       subjL subjR subjOut asmL asmR asmOut axL axR axOut : ByteList}
     (h : verifyPairFlatAggrIxvm ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1) :
+      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     let w := pairFlatWitness 1 0 allowed key0 claims0 proof0 key1 claims1 proof1
       pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut
     hint = .cons 4 .nil ∧ VerifierEntries.verifyAggregation ad od w = 1 ∧
       AggregateSpec.AggregateStepAccepted ad od w :=
-  verifyPairFlat_sound h
+  verifyPairFlat_sound h hf
 
 theorem verifyPairFlatAggrAggr_sound {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       subjL subjR subjOut asmL asmR asmOut axL axR axOut : ByteList}
     (h : verifyPairFlatAggrAggr ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1) :
+      pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     let w := pairFlatWitness 1 1 allowed key0 claims0 proof0 key1 claims1 proof1
       pre0 pre1 output subjL subjR subjOut asmL asmR asmOut axL axR axOut
     hint = .cons 5 .nil ∧ VerifierEntries.verifyAggregation ad od w = 1 ∧
       AggregateSpec.AggregateStepAccepted ad od w :=
-  verifyPairFlat_sound h
+  verifyPairFlat_sound h hf
 
 theorem verifyPairTreeIxvmIxvm_sound {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       asmL asmR asmOut axL axR axOut pathsBytes : ByteList}
     (h : verifyPairTreeIxvmIxvm ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1) :
+      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     hint = .cons 6 .nil ∧
       ∃ paths : PathTable,
         decodePaths pathsBytes = some paths ∧
@@ -315,13 +319,14 @@ theorem verifyPairTreeIxvmIxvm_sound {ad od : Digest32Words}
           pre0 pre1 output asmL asmR asmOut axL axR axOut paths
         VerifierEntries.verifyAggregation ad od w = 1 ∧
         AggregateSpec.AggregateStepAccepted ad od w :=
-  verifyPairTree_sound h
+  verifyPairTree_sound h hf
 
 theorem verifyPairTreeIxvmAggr_sound {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       asmL asmR asmOut axL axR axOut pathsBytes : ByteList}
     (h : verifyPairTreeIxvmAggr ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1) :
+      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     hint = .cons 7 .nil ∧
       ∃ paths : PathTable,
         decodePaths pathsBytes = some paths ∧
@@ -329,13 +334,14 @@ theorem verifyPairTreeIxvmAggr_sound {ad od : Digest32Words}
           pre0 pre1 output asmL asmR asmOut axL axR axOut paths
         VerifierEntries.verifyAggregation ad od w = 1 ∧
         AggregateSpec.AggregateStepAccepted ad od w :=
-  verifyPairTree_sound h
+  verifyPairTree_sound h hf
 
 theorem verifyPairTreeAggrIxvm_sound {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       asmL asmR asmOut axL axR axOut pathsBytes : ByteList}
     (h : verifyPairTreeAggrIxvm ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1) :
+      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     hint = .cons 8 .nil ∧
       ∃ paths : PathTable,
         decodePaths pathsBytes = some paths ∧
@@ -343,13 +349,14 @@ theorem verifyPairTreeAggrIxvm_sound {ad od : Digest32Words}
           pre0 pre1 output asmL asmR asmOut axL axR axOut paths
         VerifierEntries.verifyAggregation ad od w = 1 ∧
         AggregateSpec.AggregateStepAccepted ad od w :=
-  verifyPairTree_sound h
+  verifyPairTree_sound h hf
 
 theorem verifyPairTreeAggrAggr_sound {ad od : Digest32Words}
     {allowed hint key0 claims0 proof0 key1 claims1 proof1 pre0 pre1 output
       asmL asmR asmOut axL axR axOut pathsBytes : ByteList}
     (h : verifyPairTreeAggrAggr ad od allowed hint key0 claims0 proof0 key1 claims1 proof1
-      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1) :
+      pre0 pre1 output asmL asmR asmOut axL axR axOut pathsBytes = 1)
+    (hf : pairStreamsFit allowed key0 claims0 proof0 key1 claims1 proof1 = true) :
     hint = .cons 9 .nil ∧
       ∃ paths : PathTable,
         decodePaths pathsBytes = some paths ∧
@@ -357,7 +364,7 @@ theorem verifyPairTreeAggrAggr_sound {ad od : Digest32Words}
           pre0 pre1 output asmL asmR asmOut axL axR axOut paths
         VerifierEntries.verifyAggregation ad od w = 1 ∧
         AggregateSpec.AggregateStepAccepted ad od w :=
-  verifyPairTree_sound h
+  verifyPairTree_sound h hf
 
 /-! ### Axiom Audit Fences -/
 
