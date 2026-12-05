@@ -1,5 +1,7 @@
 import IxCC.Src.ArraySpec
 import IxCC.Src.Table.Array
+import IxCC.Shape.Src.Check
+import IxCC.Ground.WordCheck
 
 /-! Exact axiom fences for DR3/DR4 `Src.ArraySpec` & `Src.Table.Array`
 conservativity specifications (`Array`, `ByteArray`, `String`). Every theorem
@@ -108,3 +110,39 @@ depends strictly on subsets of `[propext, Classical.choice, Quot.sound]`. -/
 
 /-- info: 'IxCC.Src.ByteArraySpec.uset_eq' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Src.ByteArraySpec.uset_eq
+
+/-! ## The certified levels' gates refuse array entries (array-entry review)
+
+Theorem-free array entries (`Table.Array.checkArrayPrim`) mean a hand-written rule no theorem ties
+to the pinned Lean bodies, so only the uncertified level admits them. Two gates keep them off the
+certified levels: the shape check (HOOK (a), `--shape-only` and `--certified`) has no rule for an
+`.array` entry, and the grounding's word check (HOOK (b), `--certified`) refuses a closure holding
+one. These two statements pin both refusals, for every array entry, so a later widening of either
+gate cannot admit them silently (the stored-equation reading's refusal of `mk` and `getInternal`
+is pinned in `IxCCGrounding/Fence.lean`). -/
+
+namespace IxCCTests.Fences.ArrayEntryGates
+
+open IxCC.Src
+
+/-- The shape check accepts no instance of a constant with an `.array` entry. -/
+theorem shape_entryOk_array {p : Program} {cert c ls σ} {op : ArrayOp} {thm : CId}
+    (h : p.table.resolveOf c = some (.array op thm)) :
+    IxCC.SrcShape.entryOk p cert c ls σ = false := by
+  simp [IxCC.SrcShape.entryOk, h]
+
+/-- The grounding's word check refuses any closure `Sl` holding a constant with an `.array`
+entry. -/
+theorem wordB_array {p : Program} {env κ lpsOf} {Sl : List CId} {c : CId} (hc : c ∈ Sl)
+    {op : ArrayOp} {thm : CId} (h : p.table.resolveOf c = some (.array op thm)) :
+    IxCC.Grounding.wordB p env κ lpsOf Sl = false := by
+  simp only [IxCC.Grounding.wordB, List.all_eq_false]
+  exact ⟨c, hc, by simp [h]⟩
+
+end IxCCTests.Fences.ArrayEntryGates
+
+/-- info: 'IxCCTests.Fences.ArrayEntryGates.shape_entryOk_array' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCCTests.Fences.ArrayEntryGates.shape_entryOk_array
+
+/-- info: 'IxCCTests.Fences.ArrayEntryGates.wordB_array' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCCTests.Fences.ArrayEntryGates.wordB_array
