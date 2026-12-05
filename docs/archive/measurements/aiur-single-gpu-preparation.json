@@ -39,7 +39,7 @@
     }
   },
   "cuda_library": {
-    "cuda_library": "/home/sam/repos/ix.ci-merge-tests/.worktrees/aiur-single-gpu/target/release/build/multi-stark-45f1f6ccb5b84cf1/out/libmulti_stark_cuda.so",
+    "cuda_library": ".worktrees/aiur-single-gpu/target/release/build/multi-stark-45f1f6ccb5b84cf1/out/libmulti_stark_cuda.so",
     "cuda_library_sha256": "65242e01650f4424d75d1a2a44f1c151fa43119e1b869b479297ea7acd9e6d58"
   },
   "preparation_sources": {
@@ -115,30 +115,30 @@
             "artifact_blake3": "5861d825d7988af23a400af23a7ef6380fb615597cd779794bc97f08de369101",
             "config_blake3": "35b98edcfc289418d1e9e8a7136aad9904ba95c326dff7ea957c9358dc18bd86",
             "event": "input",
-            "package": "/home/sam/repos/ix.aiur-compression-active/.lake/aiur/stark-export-5861d825d7988af23a400af23a7ef6380fb615597cd779794bc97f08de369101.ixa",
+            "package": ".lake/aiur/stark-export-5861d825d7988af23a400af23a7ef6380fb615597cd779794bc97f08de369101.ixa",
             "schema": "ix-single-job-profile/1",
             "sources": [
               {
                 "blake3": "55f0b8b04acdc211e249b538adcdab95fec15de6c9504ba875ffb52b1f1f8e86",
                 "bytes": 273337,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-vk.bin"
+                "path": "target/compress-wrap/init-raw-root/root-vk.bin"
               },
               {
                 "blake3": "c67d7ce5ac847836c4962eef2eadc71de89c08577e63d25f1982a145c09a6908",
                 "bytes": 160,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-claims.bin"
+                "path": "target/compress-wrap/init-raw-root/root-claims.bin"
               },
               {
                 "blake3": "552154c3622f5c737366dbe379a7b7e97560f20865410d142d65fc58bec64399",
                 "bytes": 5438702,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-proof.bin"
+                "path": "target/compress-wrap/init-raw-root/root-proof.bin"
               }
             ],
             "workload": {
-              "claims": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-claims.bin",
-              "key": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-vk.bin",
+              "claims": "target/compress-wrap/init-raw-root/root-claims.bin",
+              "key": "target/compress-wrap/init-raw-root/root-vk.bin",
               "kind": "recursive_proof",
-              "proof": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-proof.bin"
+              "proof": "target/compress-wrap/init-raw-root/root-proof.bin"
             },
             "workload_blake3": "258a86296d65600cf468bf5b4c911ba39eca0353f3df052fcaf121744e1522b3"
           },
@@ -301,30 +301,30 @@
             "artifact_blake3": "5861d825d7988af23a400af23a7ef6380fb615597cd779794bc97f08de369101",
             "config_blake3": "35b98edcfc289418d1e9e8a7136aad9904ba95c326dff7ea957c9358dc18bd86",
             "event": "input",
-            "package": "/home/sam/repos/ix.aiur-compression-active/.lake/aiur/stark-export-5861d825d7988af23a400af23a7ef6380fb615597cd779794bc97f08de369101.ixa",
+            "package": ".lake/aiur/stark-export-5861d825d7988af23a400af23a7ef6380fb615597cd779794bc97f08de369101.ixa",
             "schema": "ix-single-job-profile/1",
             "sources": [
               {
                 "blake3": "55f0b8b04acdc211e249b538adcdab95fec15de6c9504ba875ffb52b1f1f8e86",
                 "bytes": 273337,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-vk.bin"
+                "path": "target/compress-wrap/init-raw-root/root-vk.bin"
               },
               {
                 "blake3": "c67d7ce5ac847836c4962eef2eadc71de89c08577e63d25f1982a145c09a6908",
                 "bytes": 160,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-claims.bin"
+                "path": "target/compress-wrap/init-raw-root/root-claims.bin"
               },
               {
                 "blake3": "552154c3622f5c737366dbe379a7b7e97560f20865410d142d65fc58bec64399",
                 "bytes": 5438702,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-proof.bin"
+                "path": "target/compress-wrap/init-raw-root/root-proof.bin"
               }
             ],
             "workload": {
-              "claims": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-claims.bin",
-              "key": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-vk.bin",
+              "claims": "target/compress-wrap/init-raw-root/root-claims.bin",
+              "key": "target/compress-wrap/init-raw-root/root-vk.bin",
               "kind": "recursive_proof",
-              "proof": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init-raw-root/root-proof.bin"
+              "proof": "target/compress-wrap/init-raw-root/root-proof.bin"
             },
             "workload_blake3": "258a86296d65600cf468bf5b4c911ba39eca0353f3df052fcaf121744e1522b3"
           },
@@ -541,31 +541,31 @@
             "artifact_blake3": "5bce5f797cd03bf76f6e70404f046baf7ecb90f7b9a76995b6ee8c62d31a1b08",
             "config_blake3": "35b98edcfc289418d1e9e8a7136aad9904ba95c326dff7ea957c9358dc18bd86",
             "event": "input",
-            "package": "/home/sam/repos/ix.aiur-compression-active/.lake/aiur/ixvm-5bce5f797cd03bf76f6e70404f046baf7ecb90f7b9a76995b6ee8c62d31a1b08.ixa",
+            "package": ".lake/aiur/ixvm-5bce5f797cd03bf76f6e70404f046baf7ecb90f7b9a76995b6ee8c62d31a1b08.ixa",
             "schema": "ix-single-job-profile/1",
             "sources": [
               {
                 "blake3": "49c59538bb305d98e0a43c66ef6fb0fff9b2824a317dc0aa6bd94b17b5456e9c",
                 "bytes": 143518840,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init.ixe"
+                "path": "target/compress-wrap/init.ixe"
               },
               {
                 "blake3": "57b41c7a520e1a3a419ac58852f23ddb706e73d4f9f11545ccb2b0c906cf24c7",
                 "bytes": 2150825,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init.ixes"
+                "path": "target/compress-wrap/init.ixes"
               },
               {
                 "blake3": "62b6edc992293d7d0f56e83b9fbf283c14a151c53675d049dbca1e07add219c9",
                 "bytes": 52051,
-                "path": "/home/sam/repos/ix.ci-merge-tests/.worktrees/aiur-single-gpu/target/single-gpu-research/init-models.bin"
+                "path": ".worktrees/aiur-single-gpu/target/single-gpu-research/init-models.bin"
               }
             ],
             "workload": {
               "assume_binding": false,
-              "environment": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init.ixe",
+              "environment": "target/compress-wrap/init.ixe",
               "kind": "shard",
-              "manifest": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init.ixes",
-              "models": "/home/sam/repos/ix.ci-merge-tests/.worktrees/aiur-single-gpu/target/single-gpu-research/init-models.bin",
+              "manifest": "target/compress-wrap/init.ixes",
+              "models": ".worktrees/aiur-single-gpu/target/single-gpu-research/init-models.bin",
               "shard": 0
             },
             "workload_blake3": "95603ebbd8166be742effff8ffa8b3f6c49e676d6b23898e8a484fc6ec21ce7a"
@@ -733,31 +733,31 @@
             "artifact_blake3": "5bce5f797cd03bf76f6e70404f046baf7ecb90f7b9a76995b6ee8c62d31a1b08",
             "config_blake3": "35b98edcfc289418d1e9e8a7136aad9904ba95c326dff7ea957c9358dc18bd86",
             "event": "input",
-            "package": "/home/sam/repos/ix.aiur-compression-active/.lake/aiur/ixvm-5bce5f797cd03bf76f6e70404f046baf7ecb90f7b9a76995b6ee8c62d31a1b08.ixa",
+            "package": ".lake/aiur/ixvm-5bce5f797cd03bf76f6e70404f046baf7ecb90f7b9a76995b6ee8c62d31a1b08.ixa",
             "schema": "ix-single-job-profile/1",
             "sources": [
               {
                 "blake3": "49c59538bb305d98e0a43c66ef6fb0fff9b2824a317dc0aa6bd94b17b5456e9c",
                 "bytes": 143518840,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init.ixe"
+                "path": "target/compress-wrap/init.ixe"
               },
               {
                 "blake3": "57b41c7a520e1a3a419ac58852f23ddb706e73d4f9f11545ccb2b0c906cf24c7",
                 "bytes": 2150825,
-                "path": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init.ixes"
+                "path": "target/compress-wrap/init.ixes"
               },
               {
                 "blake3": "62b6edc992293d7d0f56e83b9fbf283c14a151c53675d049dbca1e07add219c9",
                 "bytes": 52051,
-                "path": "/home/sam/repos/ix.ci-merge-tests/.worktrees/aiur-single-gpu/target/single-gpu-research/init-models.bin"
+                "path": ".worktrees/aiur-single-gpu/target/single-gpu-research/init-models.bin"
               }
             ],
             "workload": {
               "assume_binding": false,
-              "environment": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init.ixe",
+              "environment": "target/compress-wrap/init.ixe",
               "kind": "shard",
-              "manifest": "/home/sam/repos/ix.aiur-compression-active/target/compress-wrap/init.ixes",
-              "models": "/home/sam/repos/ix.ci-merge-tests/.worktrees/aiur-single-gpu/target/single-gpu-research/init-models.bin",
+              "manifest": "target/compress-wrap/init.ixes",
+              "models": ".worktrees/aiur-single-gpu/target/single-gpu-research/init-models.bin",
               "shard": 0
             },
             "workload_blake3": "95603ebbd8166be742effff8ffa8b3f6c49e676d6b23898e8a484fc6ec21ce7a"
@@ -943,7 +943,7 @@
     "source_sha256": "6124997dbcd4d1764ea39cec1715ae7f053fa1557e4e4011d178f19e93662966",
     "reused_ix_link_arguments_sha256": "2b4b28c3af9e102eec0115ade74d9a0816973c812695d475884023b4453862cc",
     "binary_sha256": "67d433e8951208b9a08659d075846ea0178fe3f09e828ff820b047354fc32864",
-    "compiled_dependency_root": "/home/sam/repos/ix.ci-merge-tests"
+    "compiled_dependency_root": "ix.ci-merge-tests"
   },
   "excluded_failed_attempt": {
     "report": "target/single-gpu-research/baseline-claim-3.jsonl",

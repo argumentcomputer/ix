@@ -590,8 +590,8 @@ compression stages** (`ix compress run-stages`, `crates/proof-compression/src/ai
 exported via `stark-export export-trace --compress-wrap` / `--compress-gl`,
 `wide_export`, `tiling_export2`, `plonk_export`), retiring the legacy
 hand-written `pipeline::compress` Rust circuits (see
-[compression stage boundaries](compression-stage-collapse.md) and
-[Aiur compression architecture](aiur-compression-architecture.md)). That
+[compression stage boundaries](archive/compression-stage-collapse.md) and
+[Aiur compression architecture](archive/aiur-compression-architecture.md)). That
 migration is not done: at this revision `ix compress` defaults to BN254
 (Endpoint 3) through the hand-written pipeline, whose BN254 keys are the only
 bundled release keys; the output of the Aiur stages (`ix compress

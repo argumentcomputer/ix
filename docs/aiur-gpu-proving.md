@@ -1,7 +1,7 @@
 # Proving on GPUs: multi-GPU scheduling, device traces, and how to benchmark them
 
 Everything in this document builds on prover-level trace sharding
-([aiur-trace-sharding.md](aiur-trace-sharding.md)): one execution of a
+([archive/aiur-trace-sharding.md](archive/aiur-trace-sharding.md)): one execution of a
 claim is proven as a batch of trace shards that each fit a device, and the
 aggregation tree joins the claims' proofs into one root. This document
 covers what the CUDA build adds: proving several claims at once on several

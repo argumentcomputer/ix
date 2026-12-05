@@ -17,11 +17,8 @@ compression pipeline), `Ix/Cert/Aggr/RecursionAudit.lean` (pinned statements and
 `IxCCAiur/Compression/PipelineConsumer.lean` with `PipelineAudit.lean` (the final statements of the
 pairing-wrapped pipeline, §12).
 
-**CertiFRI pin.** `lakefile.lean` requires `certifri` and `certifri-proofs` from the local URL
-`file:///home/sam/repos/CertiFRI.verified128` at commit
-`23b90ca9218afb46d674bea5ec8846307b77cf7c` (`23b90ca`). That URL is for development only: once the
-commit is pushed, both requires must return to `https://github.com/argumentcomputer/CertiFRI` at the same
-commit (and `lake update certifri certifri-proofs` rerun, for the root and `IxCCAiur` manifests).
+**CertiFRI pin (historical note):** Originally tested against a local CertiFRI checkout at commit
+`23b90ca9218afb46d674bea5ec8846307b77cf7c` (`23b90ca`); production pins `https://github.com/argumentcomputer/CertiFRI` in `lakefile.lean`.
 
 ## 1. The statement the pipeline accepts
 
@@ -1023,7 +1020,7 @@ Two further differences are runnable conditions: CertiFRI allows at most one cla
 The route: the deployed verifier and aggregator are the IxCC compilation of the pure mirror
 (`IxCCAiur/Compression/StarkWire.lean`, `CompressWrapPure.lean`, `AggregatePure.lean`), with
 hand-written Aiur kept only as precompiles carrying contracts. Every item below is a change in the
-IxCC compiler tree (`/home/sam/repos/ix.jcb-ixcc`, cited at its current state; paths relative to it
+IxCC compiler tree (branch `jcb/ixcc`, cited at its state at time of writing; paths relative to it
 unless marked), not in this branch. `TypedBackward.lean` and `IxCCTranslate/Core.lean` differ
 between the trees (here: `exportParamsOk` `:2742`, `natCoreProgram` `:2860`, `Facts` `:1718`);
 `ParamsEntrySound.lean` exists only there.
