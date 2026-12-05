@@ -308,3 +308,6 @@ public theorems; expected messages are preserved verbatim. -/
 
 /-- info: 'IxCC.X86.Layout.Proof.transport_end' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Layout.Proof.transport_end
+
+/-- info: 'IxCC.X86.Layout.Proof.execChain_pair' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Layout.Proof.execChain_pair

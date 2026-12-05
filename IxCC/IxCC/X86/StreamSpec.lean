@@ -29,6 +29,21 @@ branch's bytes end. -/
 def falls (program : Program) (offset : Nat) (target : BlockId) : Bool :=
   decide (target.toNat < program.blocks.size) && blockOffset program target.toNat == offset
 
+/-- The rows of a chain decode one after another from `offset`, each by `dec`. -/
+def rowsMatch (dec : ByteArray → Nat → Decode.Operation → Nat → Bool) (text : ByteArray) :
+    Nat → List (Op × List Arg) → Bool
+  | _, [] => true
+  | offset, part :: rest =>
+      dec text offset (.op part.1 part.2) (Encode.encodeOp part.1 part.2).size &&
+        rowsMatch dec text (offset + (Encode.encodeOp part.1 part.2).size) rest
+
+theorem rowsMatch_congr {d1 d2 : ByteArray → Nat → Decode.Operation → Nat → Bool}
+    (h : ∀ t o op l, d1 t o op l = d2 t o op l) (text : ByteArray) :
+    ∀ (offset : Nat) (parts : List (Op × List Arg)), rowsMatch d1 text offset parts = rowsMatch d2 text offset parts
+  | _, [] => rfl
+  | offset, part :: rest => by
+      simp only [rowsMatch, h, rowsMatch_congr h text (offset + (Encode.encodeOp part.1 part.2).size) rest]
+
 def instructionMatches (program : Program) (text : ByteArray) (externals : ExternalTargets)
     (offset : Nat) (instruction : Instr) : Bool :=
   match instruction with
@@ -42,6 +57,7 @@ def instructionMatches (program : Program) (text : ByteArray) (externals : Exter
       let size := (Encode.encodeOp producer pargs).size
       decodes text offset (.op producer pargs) size &&
         decodes text (offset + size) (.op consumer cargs) (Encode.encodeOp consumer cargs).size
+  | .chain first rest => rowsMatch decodes text offset (first :: rest)
   | _ => decodes text offset (Encode.instructionOperation instruction) (instructionSize instruction)
 
 def terminatorMatches (program : Program) (text : ByteArray) (offset : Nat) : Terminator → Bool

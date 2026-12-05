@@ -157,6 +157,9 @@ verbatim. -/
 /-- info: 'IxCC.X86.Straight.Segment.safe_fused' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_fused
 
+/-- info: 'IxCC.X86.Straight.Segment.safe_chain' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_chain
+
 /-- info: 'IxCC.X86.Straight.Segment.safe_exec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.X86.Straight.Segment.safe_exec
 

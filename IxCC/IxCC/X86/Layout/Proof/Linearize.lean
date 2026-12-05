@@ -408,6 +408,7 @@ theorem lin_safe {holes : Holes} {m m' : Machine} (setup : Setup p q order) (rel
       | fused producer pargs consumer cargs =>
           exact ⟨⟨OperationSafe.transfer safe.1 regs rel.returns, OperationSafe.transfer safe.2 regs rel.returns⟩,
             nextHoles_registers regs⟩
+      | chain first rest => exact ⟨trivial, rfl⟩
       | call t =>
           refine ⟨⟨?_, ?_, ?_⟩, ?_⟩
           · rw [rel.readReg]; exact safe.1
@@ -562,6 +563,65 @@ theorem fused_flagsOnly {blk : Block} {j : Nat} {producer consumer : Op} {pargs 
   simp only [Instr.wellFormed, Bool.and_eq_true] at this
   exact this.1.1.1.1.1.2
 
+/-- The rows of a chain of a well-formed program are chain rows. -/
+theorem chain_rows {blk : Block} {j : Nat} {first : Op × List Arg} {rest : List (Op × List Arg)}
+    (setup : Setup p q order) {b : Nat} (found : p.blocks[b]? = some blk)
+    (hi : blk.instructions[j]? = some (.chain first rest)) : ∀ part ∈ first :: rest, chainRowOk part = true := by
+  have valid := (wellFormed_block setup.wf found).2.2.1
+  simp only [Block.instructionsValid, Array.all_eq_true_iff_forall_mem] at valid
+  exact (Encode.wellFormed_chain (valid _ (Array.mem_of_getElem? hi))).2.2.1
+
+/-- A chain on cores with equal registers and related memory: the same fault, or
+the same flags and such cores again (its rows write no memory, so the mask is
+unchanged). -/
+theorem execChain_pair {holes : Holes} : ∀ (parts : List (Op × List Arg)) {core core' : Core}
+    (flags : ByteEval.Flags), core'.registers = core.registers → MemoryRelated holes core.memory core'.memory →
+    (∀ part ∈ parts, chainRowOk part = true) →
+    ExecPair holes (execChain parts core flags) (execChain parts core' flags)
+  | [], core, core', flags, regs, mem, _ =>
+      (⟨rfl, regs, mem⟩ : flags = flags ∧ core'.registers = core.registers ∧ MemoryRelated holes core.memory core'.memory)
+  | part :: parts, core, core', flags, regs, mem, rows => by
+      have facts := chainRowOk_facts (rows part List.mem_cons_self)
+      have pair := exec_pair regs mem part.1 part.2 flags (frames := [])
+        (chainRow_safe facts.2.2.2.2 facts.2.2.1 holes [] core)
+      rw [chainRow_holes facts.2.2.2.2 facts.2.2.1] at pair
+      rw [execChain_cons, execChain_cons]
+      cases hx : part.1.exec part.2 core flags with
+      | error e =>
+          cases hx' : part.1.exec part.2 core' flags with
+          | ok _ => rw [hx, hx'] at pair; exact (show False from pair).elim
+          | error e' => rw [hx, hx'] at pair; exact pair
+      | ok res =>
+          cases hx' : part.1.exec part.2 core' flags with
+          | error _ => rw [hx, hx'] at pair; exact (show False from pair).elim
+          | ok res' =>
+              obtain ⟨c, fl⟩ := res
+              obtain ⟨c', fl'⟩ := res'
+              rw [hx, hx'] at pair
+              have pair' : fl' = fl ∧ c'.registers = c.registers ∧ MemoryRelated holes c.memory c'.memory := pair
+              obtain ⟨rfl, regs₁, mem₁⟩ := pair'
+              exact execChain_pair parts _ regs₁ mem₁ (fun p member => rows p (List.mem_cons_of_mem _ member))
+
+/-- A chain keeps the return tokens: its rows write no memory. -/
+theorem TokensAt.execChain {frames : List ReturnFrame} : ∀ (parts : List (Op × List Arg)) {core core₁ : Core}
+    {flags flags₁ : ByteEval.Flags}, TokensAt core.memory frames → execChain parts core flags = .ok (core₁, flags₁) →
+    (∀ part ∈ parts, chainRowOk part = true) → TokensAt core₁.memory frames
+  | [], core, core₁, flags, flags₁, tokens, h, _ => by
+      simp only [execChain_nil, Except.ok.injEq, Prod.mk.injEq] at h
+      obtain ⟨rfl, -⟩ := h
+      exact tokens
+  | part :: parts, core, core₁, flags, flags₁, tokens, h, rows => by
+      have facts := chainRowOk_facts (rows part List.mem_cons_self)
+      rw [execChain_cons] at h
+      cases hx : part.1.exec part.2 core flags with
+      | error e => rw [hx] at h; simp at h
+      | ok res =>
+          obtain ⟨c, f⟩ := res
+          rw [hx] at h
+          have t₁ := TokensAt.exec tokens hx (fun access member => by
+            simp [chainRow_writes facts.2.2.2.2 facts.2.2.1] at member)
+          exact TokensAt.execChain parts t₁ h (fun p member => rows p (List.mem_cons_of_mem _ member))
+
 theorem write64_bytes_outside' {memory : Memory} {address value a : Word}
     (outside : ¬inRange address 8 a) : (memory.write64 address value).bytes a = memory.bytes a :=
   Memory.write64_bytes_outside _ _ _ _ (outside_range outside)
@@ -641,6 +701,14 @@ theorem lin_step {runtime : Runtime} {cp cq : Checked} (hp : cp.program = p) (hq
                 refine afterRow_rel rel hs (exec_pair regs mem consumer cargs fl safe.2) ?_
                 intro c₁ f₁ h
                 exact TokensAt.exec rel.tokens h (OperationSafe.transfer safe.2 regs rel.returns).2
+    | chain first rest =>
+        have rows := chain_rows setup found hi
+        have hh : holeStep p m holes = holes := by simp [holeStep, found, hi]
+        rw [hh]
+        simp only [linInstr, executeInstr]
+        refine afterRow_rel rel hs (execChain_pair (first :: rest) {} regs mem rows) ?_
+        intro c f h
+        exact TokensAt.execChain (first :: rest) rel.tokens h rows
     | unwind source =>
         have hh : holeStep p m holes = nextHoles holes (.op unwindRow [.reg .rsp, .mem source]) m.core := by
           simp [holeStep, found, hi, Encode.instructionOperation]

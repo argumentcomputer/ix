@@ -1,4 +1,5 @@
 import IxCC.X86.Table.Rows
+import IxCC.X86.Table.Chain
 
 /-!
 # Typed x86-64 v0 target syntax
@@ -33,6 +34,10 @@ inductive Instr where
   `cmovcc`) as one typed instruction: the producer's flags exist only
   between the two rows, which the encoder emits back to back. -/
   | fused (producer : Op) (pargs : List Arg) (consumer : Op) (cargs : List Arg)
+  /-- A flag chain: rows run back to back on one core, each reading only flags an
+  earlier row of the chain defined (`chainOk`), as one typed instruction; the
+  encoder emits the rows back to back. The first row is apart, so a chain is never empty. -/
+  | chain (first : Op × List Arg) (rest : List (Op × List Arg))
   | call (target : BlockId)
   | callRuntime (intrinsic : Intrinsic)
   /-- The failure exit: `mov rsp, [source]` (the `mov r64, r/m64` row), after
@@ -240,6 +245,7 @@ def Mnemonic.form : Mnemonic → Form
 def Instr.form : Instr → Form
   | .op o _ => o.mn.form
   | .fused _ _ consumer _ => consumer.mn.form
+  | .chain .. => .arithmetic
   | .call .. => .directCall
   | .callRuntime .. => .runtimeCall
   | .unwind .. => .stack
@@ -259,6 +265,7 @@ theorem Instr.inV0 (instruction : Instr) : instruction.form.InV0 := by
   cases instruction with
   | op o args => exact o.mn.inV0
   | fused producer pargs consumer cargs => exact consumer.mn.inV0
+  | chain first rest => trivial
   | call target => trivial
   | callRuntime intrinsic => trivial
   | unwind source => trivial
@@ -316,6 +323,7 @@ def Instr.wellFormed : Instr → Bool
       Op.rows.contains producer && producer.linear && (desc producer).flagsIn.isEmpty && producer.flagsOnly &&
         producer.argsOk pargs && Op.rows.contains consumer && consumer.consumer && consumer.argsOk cargs &&
         FusedOk producer consumer
+  | .chain first rest => chainOk (first :: rest)
   | .unwind source => unwindRow.argsOk [.reg .rsp, .mem source]
   | .call _ | .callRuntime _ => true
 
