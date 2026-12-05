@@ -2536,9 +2536,8 @@ def pinningSeedLimbs (pinning : Nat) : U64List :=
     .cons { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 } .nil
   else .nil
 
-/-- Exact `SystemDeserialize::read_sys_params`: seven `u16` parameters, each with its transcript
-limb, then the stage-1 pinning flag, a `u16` that must be `0` or `1` and contributes
-`pinningSeedLimbs` to the seed. -/
+/-- Decode seven `u16` parameters and the stage-1 flag in `0..1`, with their transcript limbs.
+The recursive key reader also requires the flag to equal 1. -/
 @[circuit_noinline]
 def readSysParams (s : ByteList) : ParseSysParams :=
   let bad : ParseSysParams := { ok := 0, val := dummySysParams, limbs := .nil, rest := .nil }
@@ -2578,7 +2577,7 @@ def readSystem (s : ByteList) : ParseSysKey :=
   let rParams := readSysParams rVk.rest
   let rn := readU16Limb rParams.rest
   let hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
-  if hdrOk == 0 || rProto.val != 7 || rExt.val != 3 || rBatch.val != 1 then bad
+  if hdrOk == 0 || rProto.val != 7 || rExt.val != 3 || rBatch.val != 1 || rParams.val.pinning != 1 then bad
   else
     let rCircs := readSysCircuitsN rn.rest rn.val
     let rCommit := readOptCommit rCircs.rest
@@ -3476,19 +3475,19 @@ private def mkPinTestSysBytes (pinning : Nat) : ByteList :=
       prepHeight := 0, stage2Width := 3 }
   encodeSystem vk params (.cons circ .nil) .noCommit (.cons .noIdx .nil)
 
-private def sampleSysBytes : ByteList := mkPinTestSysBytes 0
+private def sampleSysBytes : ByteList := mkPinTestSysBytes 1
 
 #guard (readSystem sampleSysBytes).ok == 1
 #guard (readSystem (.cons 5 (match sampleSysBytes with | .nil => .nil | .cons _ t => t))).ok == 0  -- bad proto_ver
 #guard (readSystem (.cons 6 (match sampleSysBytes with | .nil => .nil | .cons _ t => t))).ok == 0  -- v6 key layout
 #guard (readSystem (byteListAppend sampleSysBytes (.cons 0 .nil))).ok == 0                          -- trailing byte
 
--- Stage-1 pinning flag: `0` or `1` only; under pinning the seed carries one more limb, `1`
-#guard (readSystem (mkPinTestSysBytes 1)).ok == 1
-#guard (readSystem (mkPinTestSysBytes 1)).val.params.pinning == 1
+-- A recursive key requires flag 1. The transcript has 12 seed limbs, 7 shape
+-- header limbs and 7 shape limbs for the one circuit.
+#guard (readSystem (mkPinTestSysBytes 0)).ok == 0
+#guard (readSystem sampleSysBytes).val.params.pinning == 1
 #guard (readSystem (mkPinTestSysBytes 2)).ok == 0
-#guard u64ListLen (readSystem (mkPinTestSysBytes 1)).val.transcriptLimbs ==
-  u64ListLen (readSystem sampleSysBytes).val.transcriptLimbs + 1
+#guard u64ListLen (readSystem sampleSysBytes).val.transcriptLimbs == 26
 #guard (readSysParams (encodeU16LEOnto 1 (encodeU16LEOnto 0 (encodeU16LEOnto 0 (encodeU16LEOnto 1
   (encodeU16LEOnto 1 (encodeU16LEOnto 0 (encodeU16LEOnto 0 (encodeU16LEOnto 1 .nil))))))))).limbs ==
   .cons (u64BytesOfU32 1) (.cons u64Zero (.cons u64Zero (.cons (u64BytesOfU32 1) (.cons (u64BytesOfU32 1)
@@ -3512,7 +3511,7 @@ private def mkPrepTestSysBytes (pw ph : Nat) (oc : OptCommit) (oi : OptIdx) : By
     { d0 := u64BytesOfU32 11, d1 := u64BytesOfU32 22, d2 := u64BytesOfU32 33, d3 := u64BytesOfU32 44 }
   let params : SysParams :=
     { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
-      numQueries := 1, commitPowBits := 0, queryPowBits := 0, pinning := 0 }
+      numQueries := 1, commitPowBits := 0, queryPowBits := 0, pinning := 1 }
   let nodes : SysNodeList :=
     .cons (.var 1 0 0) (.cons (.const (glPrime - 7)) (.cons (.sub 0 1) .nil))
   let circ : SysCircuit :=

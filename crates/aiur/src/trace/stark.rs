@@ -744,23 +744,13 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
     )
   }
 
-  /// A batch backend for batches of **one shard** (the normalized roots of a
-  /// compression hop, [`Self::prove_normalized`]): segmented memory, as
-  /// [`Self::for_batch_on_device`], without stage-1 pinning. A batch of one
-  /// shard needs no pinning ([`stark_key::security::check_unpinned_batch`]),
-  /// so its key and proofs stay those of the unpinned protocol; every
-  /// verifier of the key rejects a batch of several shards below 128
-  /// unique-decoding bits, and so does this backend's prover.
+  /// Build the pinned batch backend for a one-shard CompressWrap hop.
   pub fn for_one_shard_batch_on_device(
     plan: impl Into<Shared<'p, TracePlan<'a, B>>>,
     parameters: Parameters,
     device: Option<i32>,
   ) -> Result<Self, String> {
-    let mut backend = Self::for_batch_on_device(plan, parameters, device)?;
-    backend.system = map_config(backend.system, |_| {
-      parameters.config(device, false)
-    });
-    Ok(backend)
+    Self::for_batch_on_device(plan, parameters, device)
   }
 
   /// Like [`Self::for_batch_on_device`], with an explicit [`LookupGroupPolicy`].

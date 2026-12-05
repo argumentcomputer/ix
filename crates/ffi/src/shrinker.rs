@@ -546,28 +546,20 @@ mod tests {
   }
 
   fn sample_v6_vk_bytes() -> Vec<u8> {
-    use aiur::trace::stark::MEMSEG;
+    use aiur::trace::stark::{MEMSEG, Parameters};
     use multi_stark::{
       expr::Expr,
       lookup::Lookup,
       p3_field::PrimeCharacteristicRing,
       p3_matrix::dense::RowMajorMatrix,
       system::{CircuitInputs, System},
-      types::{
-        CommitmentParameters, FriParameters, GoldilocksBlake3V6Config, Val,
-      },
+      types::{GoldilocksBlake3V6Config, Val},
     };
-    let cp = CommitmentParameters { log_blowup: 4, cap_height: 0 };
-    let fp = FriParameters {
-      log_final_poly_len: 0,
-      max_log_arity: 1,
-      num_queries: 66,
-      commit_proof_of_work_bits: 0,
-      query_proof_of_work_bits: 20,
-    };
+    let cp = Parameters::DEFAULT.commitment();
+    let fp = Parameters::DEFAULT.fri();
     let channel = Val::from_u64(MEMSEG);
     let (system, _pk) = System::new(
-      GoldilocksBlake3V6Config::new(cp, fp),
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
       [(2usize, 4usize), (1, 2)].into_iter().map(|(width, height)| {
         CircuitInputs {
           main_width: width + 3,

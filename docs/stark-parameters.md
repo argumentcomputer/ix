@@ -100,12 +100,10 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `extension_degree = 3`, `fri_batching = 1`, the 32-byte `vk_digest`
    (`BLAKE3 derive_key("multi-stark/v6/vk")` over all compiled circuits), and
    all seven commitment/FRI parameters into the header, followed by the
-   stage-1 pinning flag (an eighth `u16`, `0` or `1`, anything else
-   rejected; CertiFRI `CertiFri.P3.Wire.decodeKey`,
-   `KeyParams.stage1Pinning`; see item 7). The Lean verifiers' key checks
-   (`Pinned.keyOk`, `StarkKey.validateV6`, `PinnedVerifier.checkParamsFloor`'s
-   caller) require the flag `1`; a key with flag `0` is admitted only for
-   batches of one shard (or several at 128 unique-decoding bits). Decoding
+   stage-1 pinning flag (an eighth `u16`). CertiFRI's raw wire decoder
+   represents flag 0 or 1 in `KeyParams.stage1Pinning`. The Rust decoder,
+   recursive circuit and production Lean key checks (`Pinned.keyOk` and
+   `StarkKey.validateV6`) require 1, including for a one-shard hop. Decoding
    recomputes `vk_digest` and rejects mismatches fail-closed. `multi-stark`
    seeds the Fiat–Shamir transcript with the protocol tag, parameters
    (including the pinning flag), and `vk_digest`, so a proof produced under any
@@ -177,20 +175,17 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `docs/multi-circuit-johnson-balance.md`). Pinning fixes one codeword per
    shard and circuit before $\beta, \gamma$.
 
-   *Which systems are pinned.* Every Aiur batch backend, whose system is
-   proved in batches of many shards (segmented memory: `Backend::for_batch*`,
-   `for_batch_verification*`, `for_batch_on_device*`, `for_planning`,
-   `for_statistics`): IxVM, the recursive verifier and the aggregator. Systems
-   proved in one shard stay unpinned: standalone backends (`Backend::new*`,
-   single proofs), the `CompressWrap` hop (`Backend::for_one_shard_batch_on_device`,
-   normalized one-shard roots), the Lean-exported wide systems
-   (`WideBackend`, `WideOuterBackend`), the shrinker's outer proofs, and the
-   KZG and `v6-zk` configurations. multi-stark refuses its single-proof
-   protocol on a pinned system, and Aiur's single-proof entry points
-   (`Backend::prove`, `prove_streaming`) return an error for one.
+   *Which systems are pinned.* The IxVM, recursive verifier, aggregator and
+   CompressWrap hop all use pinned batch keys. A normalized one-shard
+   CompressWrap proof uses the same pinned protocol as a multishard batch.
+   `WideBackend` preserves its row backend's pinning flag for the Lean-exported
+   wrapper. The recursive circuit and the Rust key decoder require flag 1.
+   Standalone single-proof backends and the shrinker's v6 and v6-zk outer
+   single proofs use their separate proof format. Multi-stark's single-proof
+   protocol requires an unpinned system.
 
-   *The unpinned-batch rule.* A batch under a key without the flag is
-   accepted only with exactly one shard, unless both
+   *The generic unpinned-batch rule.* The underlying unpinned model permits
+   a single shard. A batch with multiple shards requires both
    - the key's parameters reach `128.000` unique-decoding query bits,
      `ud_millibits(log_blowup) · num_queries + 1000 · query_pow_bits ≥
      128000`, and
@@ -213,8 +208,9 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    (`soundness_verifyBatchTensorPrunedSpongeJ1_v6_569`, `B.shards = 1`,
    `maxLogDegree + 2 ≤ 31`); within the unique-decoding radius the codeword
    is unique, the list size is `1`, and the lookup rounds above bound the
-   batch at any number of shards up to `2^16`. Keys without the flag still
-   decode: they are the keys of one-shard proofs.
+   batch at any number of shards up to `2^16`. This model supplies the
+   unpinned controls in the cross-language budget tests. Recursive inputs are
+   checked for the pinning flag when the key is read.
 
    *Height caps.* The largest log trace height is `32 − log_blowup` for a key
    with the flag, `31 − log_blowup` for one without (multi-stark
@@ -290,9 +286,9 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
      and over the largest trace height, and unpinned batches of one and two
      shards, including `unpinned_ud_160_wide`, which reaches `128`
      unique-decoding bits but whose lookup rounds exceed the budget). `Tests/Fixtures/MultiStark` holds pinned wire fixtures (the
-     two-circuit system, `two_shard`, `prep_first`, `memseg_two_shard`), the
-     unpinned one-shard `single_no_prep`, and `unpinned_two_shard`, which
-     multi-stark accepts and every Aiur verifier must reject.
+     two-circuit system, `two_shard`, `prep_first`, `memseg_two_shard`,
+     `single_no_prep`). The `unpinned_two_shard` key has native proofs for
+     one and two shards. Production recursive verification rejects both.
 
    *The statement of a batch.* Claims and batch messages both enter the
    lookup sum, so a batch proves balance against them only once the verifier
