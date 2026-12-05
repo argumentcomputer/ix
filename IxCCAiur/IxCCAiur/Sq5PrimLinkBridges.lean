@@ -4558,12 +4558,13 @@ def isCanonicalCompressionSig (op : CompressionOp) (params : List (String × Low
     (result : Lower.Ty) (body : Expr) : Prop :=
   match op with
   | .field _ => True
-  | .goldilocks _ => True
+  | .goldilocks gop => compressionOpBody (.goldilocks gop) params result = some body
   | .blake3 .hash =>
     ∃ bsNm, params = [(bsNm, WitnessIO.byteStreamTy)] ∧ body = callE "Blake3::hash" [vE bsNm]
   | .blake3 .hashWords =>
     params.map Prod.snd = [WitnessIO.byteStreamTy] ∧
     result = .array .field 8
+  | .blake3 .compress | .blake3 .mmcsCompress => False
   | .blake3 .compressInit | .blake3 .packDigest => True
   | .witness .starkReadChannel | .witness .starkReadByteStream
   | .witness .kzgReadChannel | .witness .kzgSizedChannel => True
@@ -4608,6 +4609,7 @@ private theorem goldilocksOpBodyRel_pointerFree {gop : GoldilocksOp}
   | extInv =>
     obtain ⟨_, _, rfl⟩ := h
     simp [egVal, glVal, Value.pointerFree]
+  | toU64Bytes => exact False.elim h
 
 /-- **Per-Op Canonical Body Soundness for `blake3.hash_words` (`S5-06`)**:
 works for ANY `enums` (including `enums ≠ []`), `objBL`, `bAsS`! -/
@@ -4992,10 +4994,9 @@ theorem evalExpr_compressionOpBody_ext_backward {wOrig : World F}
   | goldilocks gop =>
     simp only [CompressionBindingSpecExt, hop] at hbSpec
     obtain ⟨_, hdrop, hglSpec⟩ := hbSpec
-    simp only [hop, hdrop, Bool.false_eq_true, ↓reduceIte] at hbody
+    simp only [hop, hdrop, Bool.false_eq_true, ↓reduceIte, isCanonicalCompressionSig] at hCanon
     have hgl := hspec.goldilocks ⟨b, hbMem, gop, hop⟩
-    have hbodyIndep : compressionOpBody (.goldilocks gop) params resultTy = some body := hbody
-    obtain ⟨hrel, _⟩ := evalExpr_compressionOpBody_goldilocks_inv hgl hnd hlen hbodyIndep ev
+    obtain ⟨hrel, _⟩ := evalExpr_compressionOpBody_goldilocks_inv hgl hnd hlen hCanon ev
     obtain ⟨hOrig', _, evFn⟩ := hglSpec args r h hrel
     exact ⟨r, hOrig', evFn, PartialEvalProof.ValEq.refl_of_pointerFree (goldilocksOpBodyRel_pointerFree hrel)⟩
   | blake3 bop =>
@@ -5005,6 +5006,8 @@ theorem evalExpr_compressionOpBody_ext_backward {wOrig : World F}
         have := hbSpec; simp only [CompressionBindingSpecExt, hop] at this; exact this.2.1
       simp only [hop, hdrop, Bool.false_eq_true, ↓reduceIte] at hbody hCanon
       exact evalExpr_compressionOpBody_blake3_hashWords_sound hop hbSpec hCanon hlen hbody ev
+    | compress | mmcsCompress =>
+      simp only [hop, isCanonicalCompressionSig] at hCanon
     | hash =>
       simp only [CompressionBindingSpecExt, hop] at hbSpec
       obtain ⟨_, hdrop, hb3Spec⟩ := hbSpec
@@ -5101,8 +5104,8 @@ private def compressionRewSym (active : List CompressionBinding) (symOrig symOpt
   ∃ b ∈ active,
     symOrig = qualified b.fnName ∧
     match b.op with
-    | .goldilocks gop => gop.isExt = false ∧ symOpt = gop.qualifiedCall ∧ arity = gop.arity
-    | .blake3 bop => bop ≠ .hashWords ∧ symOpt = bop.qualifiedCall ∧ arity = bop.arity
+    | .goldilocks gop => gop.isExt = false ∧ gop ≠ .toU64Bytes ∧ symOpt = gop.qualifiedCall ∧ arity = gop.arity
+    | .blake3 bop => bop ≠ .hashWords ∧ bop ≠ .compress ∧ bop ≠ .mmcsCompress ∧ symOpt = bop.qualifiedCall ∧ arity = bop.arity
     | .witness wop => wop.isIxvm = false ∧ symOpt = wop.qualifiedCall ∧ arity = wop.arity
     | .field _ => False
 
@@ -5146,36 +5149,45 @@ private theorem callRewRel_lowerCompressionExpr (active : List CompressionBindin
             | goldilocks gop =>
               dsimp only
               cases hext : gop.isExt with
-              | true => simp only [↓reduceIte]; exact .call hxs
+              | true => simp only [Bool.true_or, ↓reduceIte]; exact .call hxs
               | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte, compressionOpExpr]
-                by_cases hlen : (lowerCompressionExprList active inlineOps xs).length = gop.arity
-                · simp only [hlen, beq_self_eq_true, ↓reduceIte, Option.getD_some, callE]
-                  refine .callRename ?_ hxs
-                  refine ⟨b, hbMem, ?_, ?_⟩
-                  · simp [instanceName, Instance.symbol, hqNm]
-                  · rw [hop]; exact ⟨hext, by simp [instanceName, Instance.symbol,
-                      CompressionIntrinsicsProof.qualifyName_goldilocksOp], hLenEq ▸ hlen⟩
-                · have hne : ((lowerCompressionExprList active inlineOps xs).length == gop.arity) = false :=
-                    beq_false_of_ne hlen
-                  simp only [hne, Bool.false_eq_true, ↓reduceIte]
-                  cases gop <;> simp [GoldilocksOp.isExt] at hext ⊢ <;> exact .call hxs
+                cases htu : (gop == .toU64Bytes) with
+                | true => simp only [Bool.false_or, ↓reduceIte]; exact .call hxs
+                | false =>
+                  have hneU64 : gop ≠ .toU64Bytes := fun hEq => by subst hEq; cases htu
+                  simp only [Bool.false_or, Bool.false_eq_true, ↓reduceIte, compressionOpExpr, htu]
+                  by_cases hlen : (lowerCompressionExprList active inlineOps xs).length = gop.arity
+                  · simp only [hlen, beq_self_eq_true, ↓reduceIte, Option.getD_some, callE]
+                    refine .callRename ?_ hxs
+                    refine ⟨b, hbMem, ?_, ?_⟩
+                    · simp [instanceName, Instance.symbol, hqNm]
+                    · rw [hop]; exact ⟨hext, hneU64, by simp [instanceName, Instance.symbol,
+                        CompressionIntrinsicsProof.qualifyName_goldilocksOp], hLenEq ▸ hlen⟩
+                  · have hne : ((lowerCompressionExprList active inlineOps xs).length == gop.arity) = false :=
+                      beq_false_of_ne hlen
+                    simp only [hne, Bool.false_eq_true, ↓reduceIte]
+                    cases gop <;> simp [GoldilocksOp.isExt] at hext ⊢
+                    all_goals first | exact absurd rfl hneU64 | exact .call hxs
             | blake3 bop =>
               dsimp only
-              by_cases hhw : bop = .hashWords
-              · subst hhw; simp [compressionOpExpr]; exact .call hxs
-              · have hOpEq : compressionOpExpr (.blake3 bop) (lowerCompressionExprList active inlineOps xs) =
+              by_cases hhw : bop = .hashWords ∨ bop = .compress ∨ bop = .mmcsCompress
+              · rcases hhw with rfl | rfl | rfl <;> simp [compressionOpExpr] <;> exact .call hxs
+              · have hneHW : bop ≠ .hashWords := fun h => hhw (Or.inl h)
+                have hneC : bop ≠ .compress := fun h => hhw (Or.inr (Or.inl h))
+                have hneM : bop ≠ .mmcsCompress := fun h => hhw (Or.inr (Or.inr h))
+                have hOpEq : compressionOpExpr (.blake3 bop) (lowerCompressionExprList active inlineOps xs) =
                     if (lowerCompressionExprList active inlineOps xs).length == bop.arity then
                       some (callE bop.qualifiedCall (lowerCompressionExprList active inlineOps xs))
                     else none := by
-                  cases bop <;> first | exact absurd rfl hhw | rfl
+                  cases bop <;>
+                    first | exact absurd rfl hneHW | exact absurd rfl hneC | exact absurd rfl hneM | rfl
                 rw [hOpEq]
                 by_cases hlen : (lowerCompressionExprList active inlineOps xs).length = bop.arity
                 · simp only [hlen, beq_self_eq_true, ↓reduceIte, Option.getD_some, callE]
                   refine .callRename ?_ hxs
                   refine ⟨b, hbMem, ?_, ?_⟩
                   · simp [instanceName, Instance.symbol, hqNm]
-                  · rw [hop]; exact ⟨hhw, by simp [instanceName, Instance.symbol,
+                  · rw [hop]; exact ⟨hneHW, hneC, hneM, by simp [instanceName, Instance.symbol,
                       CompressionIntrinsicsProof.qualifyName_blake3Op], hLenEq ▸ hlen⟩
                 · simp only [beq_false_of_ne hlen, Bool.false_eq_true, ↓reduceIte, Option.getD_none]
                   exact .call hxs
@@ -5401,7 +5413,7 @@ theorem CompressionLowerBridgeExt.backward
       | field fop => rw [hop] at hCase; exact False.elim hCase
       | goldilocks gop =>
         rw [hop] at hCase
-        obtain ⟨hext, rfl, rfl⟩ := hCase
+        obtain ⟨hext, hneU64, rfl, rfl⟩ := hCase
         simp only [CompressionBindingSpecExt, hop] at hbSpec
         have hgl := bridge.intrinsicWorld.goldilocks ⟨b, hbMem, gop, hop⟩
         have hRel : GoldilocksOpBodyRel F gop args rv ∧ hb = ha := by
@@ -5427,14 +5439,17 @@ theorem CompressionLowerBridgeExt.backward
           · rcases args with _ | ⟨a, _ | ⟨c, _ | _⟩⟩ <;> simp [GoldilocksOp.arity] at hlen
             obtain ⟨xa, xc, rfl, rfl, rfl, rfl⟩ := hgl.gl_eq evCal
             exact ⟨⟨xa, xc, rfl, rfl, rfl⟩, rfl⟩
+          · exact absurd rfl hneU64
         obtain ⟨hOrig', _, evFn⟩ := hbSpec.2.2 args rv ha hRel.1
         exact ⟨rv, hOrig', evFn,
           PartialEvalProof.ValEq.refl_of_pointerFree (goldilocksOpBodyRel_pointerFree hRel.1)⟩
       | blake3 bop =>
         rw [hop] at hCase
-        obtain ⟨hneHW, rfl, rfl⟩ := hCase
+        obtain ⟨hneHW, hneC, hneM, rfl, rfl⟩ := hCase
         cases bop with
         | hashWords => exact absurd rfl hneHW
+        | compress => exact absurd rfl hneC
+        | mmcsCompress => exact absurd rfl hneM
         | compressInit | hash | packDigest =>
           simp only [CompressionBindingSpecExt, hop] at hbSpec
           exact hbSpec.2.2 args ha hb rv hlen evCal
@@ -5881,7 +5896,7 @@ theorem kernelPrimBindingSpec_legacy_false_on_pure :
 /-- **Negative Control (`S5-06`)**: legacy `CompressionBindingSpec` rejects `blake3.hash_words`. -/
 theorem compressionBindingSpec_legacy_false_hashWords :
     ¬ CompressionIntrinsicsProof.CompressionBindingSpec witnessOrigSource.world witnessB3HwBinding :=
-  fun h => h.2.2.1 rfl
+  fun h => h.2.2.1.1 rfl
 
 /-- **Negative Control (`S5-06`)**: legacy `CompressionBindingSpec` rejects `ixvm.io.read_tag`. -/
 theorem compressionBindingSpec_legacy_false_ixvmTag :

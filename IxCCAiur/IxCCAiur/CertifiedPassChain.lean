@@ -265,7 +265,7 @@ inductive FieldLowerStep (wAfter wBefore : World F) : Prop where
         (∀ f' ∈ FieldLower.lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
         wMid.prepare nm args = .ok res → wBefore.prepare nm args = .ok res)
       (hspec : FieldLowerProof.FieldLowerSpec wBefore (FieldLower.effectiveBindings cfg fns)
-        cfg.stripCheckU56 cfg.foldConstHelpers)
+        cfg.foldConstHelpers)
 
 /-- Constructive builder of `FieldLowerProof.ConstHelperSpec` over Goldilocks (`F`) from
 `PartialEvalProof`'s 56-bit arithmetic helper contracts (`check_u24`, `check_u56`,
@@ -330,8 +330,7 @@ theorem FieldLowerStep.lowerFoldConst {wAfter wBefore : World F}
     (hExtMO : ∀ nm args res,
       (∀ f' ∈ FieldLower.lowerFieldOpsCore cfg fns, qualified f'.name ≠ nm) →
       wMid.prepare nm args = .ok res → wBefore.prepare nm args = .ok res)
-    (hbase : FieldLowerProof.FieldLowerSpec wBefore (FieldLower.effectiveBindings cfg fns)
-      cfg.stripCheckU56 false)
+    (hbase : FieldLowerProof.FieldLowerSpec wBefore (FieldLower.effectiveBindings cfg fns) false)
     (hconst : FieldLowerProof.ConstHelperSpec (p := FieldLower.goldilocksModulus) wBefore) :
     FieldLowerStep wAfter wBefore :=
   .lower wMid cfg fns hpEq hauxPM hauxMO hndNames hndParams hPlain
