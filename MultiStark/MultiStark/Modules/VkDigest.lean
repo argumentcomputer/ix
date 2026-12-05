@@ -32,9 +32,10 @@ module VkDigest {
   fn node_onto(nd: SystemDeserialize::SysNode, tail: Bytes::Stream) -> Bytes::Stream {
       match nd {
         SystemDeserialize::SysNode::Const(v) => (&(Lists::Node::Cons(UInt8::BYTE_0, u64_onto(v, tail)))),
-        SystemDeserialize::SysNode::Var(src, off, col) =>
-          (&(Lists::Node::Cons(UInt8::BYTE_1, (&(Lists::Node::Cons(UInt8::from_field(src),
-            (&(Lists::Node::Cons(UInt8::from_field(off), u32_onto(col, tail))))))))))),
+        SystemDeserialize::SysNode::Var(src, off, col) => {
+          let ob = (&(Lists::Node::Cons(UInt8::from_field(off), u32_onto(col, tail))));
+          let sb = (&(Lists::Node::Cons(UInt8::from_field(src), ob)));
+          (&(Lists::Node::Cons(UInt8::BYTE_1, sb))) },
         SystemDeserialize::SysNode::Public(i) => (&(Lists::Node::Cons(UInt8::BYTE_2, u32_onto(i, tail)))),
         SystemDeserialize::SysNode::IsFirstRow => (&(Lists::Node::Cons(UInt8::BYTE_3, tail))),
         SystemDeserialize::SysNode::IsLastRow => (&(Lists::Node::Cons(UInt8::BYTE_4, tail))),
