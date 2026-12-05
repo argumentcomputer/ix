@@ -1080,5 +1080,225 @@ theorem aggrDerivation19_dynamicLink_sound {sem : AggrSemantics α β γ δ ε �
     sem.DynamicLinkValid stmt :=
   aggrDerivation19_invariant hDeriv
 
+/-! ## Finite-Set Acyclicity Discharge (`WellFounded` from No Dependency Cycles)
+
+On any finite subject set `S` (such as the finite leaf set committed by an aggregate
+`CheckEnv` root), acyclicity of the `S`-restricted dependency relation suffices to
+establish `WellFounded` without assuming well-foundedness on arbitrary unreferenced
+addresses outside `S`. -/
+
+/-- Non-empty directed path along a dependency relation `R`. -/
+inductive DepPath {α : Type _} (R : α → α → Prop) : α → α → Prop where
+  | single {a b : α} : R a b → DepPath R a b
+  | step {a b c : α} : R a b → DepPath R b c → DepPath R a c
+
+theorem DepPath.trans {α : Type _} {R : α → α → Prop} {a b c : α}
+    (h1 : DepPath R a b) (h2 : DepPath R b c) : DepPath R a c := by
+  induction h1 with
+  | single hab => exact .step hab h2
+  | step hab _ ih => exact .step hab (ih h2)
+
+theorem DepPath.snoc {α : Type _} {R : α → α → Prop} {a b c : α}
+    (h1 : DepPath R a b) (h2 : R b c) : DepPath R a c :=
+  h1.trans (.single h2)
+
+private def removeFirst {α : Type _} [DecidableEq α] (a : α) : List α → List α
+  | [] => []
+  | x :: xs => if x = a then xs else x :: removeFirst a xs
+
+private theorem removeFirst_length_of_mem {α : Type _} [DecidableEq α]
+    {a : α} : ∀ {ys : List α}, a ∈ ys → (removeFirst a ys).length + 1 = ys.length
+  | [], h => nomatch h
+  | x :: xs, h => by
+    unfold removeFirst
+    by_cases hxa : x = a
+    · simp [hxa]
+    · simp only [hxa, ↓reduceIte, List.length_cons]
+      rcases List.mem_cons.mp h with rfl | hxs
+      · exact absurd rfl hxa
+      · have ih := removeFirst_length_of_mem hxs
+        omega
+
+private theorem mem_removeFirst_of_ne {α : Type _} [DecidableEq α]
+    {a b : α} (hne : b ≠ a) : ∀ {ys : List α}, b ∈ ys → b ∈ removeFirst a ys
+  | [], h => nomatch h
+  | x :: xs, h => by
+    unfold removeFirst
+    by_cases hxa : x = a
+    · simp only [hxa, ↓reduceIte]
+      rcases List.mem_cons.mp h with rfl | hxs
+      · exact absurd hxa hne
+      · exact hxs
+    · simp only [hxa, ↓reduceIte]
+      rcases List.mem_cons.mp h with rfl | hxs
+      · exact List.mem_cons_self
+      · exact List.mem_cons_of_mem x (mem_removeFirst_of_ne hne hxs)
+
+private theorem pairwise_ne_length_le_of_subset {α : Type _} [DecidableEq α] :
+    ∀ {xs ys : List α}, xs.Pairwise (· ≠ ·) → (∀ x ∈ xs, x ∈ ys) → xs.length ≤ ys.length
+  | [], _, _, _ => Nat.zero_le _
+  | a :: xs, ys, hpw, hsub => by
+    have hcons := List.pairwise_cons.mp hpw
+    have ha : a ∈ ys := hsub a List.mem_cons_self
+    have hsub' : ∀ x ∈ xs, x ∈ removeFirst a ys := fun x hx =>
+      mem_removeFirst_of_ne (fun h => hcons.1 x hx h.symm) (hsub x (List.mem_cons_of_mem a hx))
+    have ih := pairwise_ne_length_le_of_subset hcons.2 hsub'
+    have hlen := removeFirst_length_of_mem ha
+    simp only [List.length_cons]
+    omega
+
+/-- Any acyclic dependency relation restricted to a finite subject set `S` (enumerated
+inside a list `L`) is well-founded. -/
+theorem wellFounded_of_finite_acyclic {α : Type _} {S : α → Prop} {Dep : α → α → Prop}
+    (L : List α)
+    (hFin : ∀ x, S x → x ∈ L)
+    (hAcyc : ∀ x, S x → ¬ DepPath (fun a b => S a ∧ S b ∧ Dep a b) x x) :
+    WellFounded (fun y x => S x ∧ S y ∧ Dep x y) := by
+  letI : DecidableEq α := fun a b => Classical.propDecidable (a = b)
+  let DepS : α → α → Prop := fun a b => S a ∧ S b ∧ Dep a b
+  have hAcc : ∀ (k : Nat) (path : List α) (x : α),
+      S x → (∀ z ∈ path, S z ∧ DepPath DepS z x) →
+      path.Pairwise (· ≠ ·) → L.length - path.length ≤ k →
+      Acc (fun y a => DepS a y) x := by
+    intro k
+    induction k with
+    | zero =>
+      intro path x hx hpath hpw hk
+      have hxNotIn : x ∉ path := fun hmem => hAcyc x hx (hpath x hmem).2
+      have hpw' : (x :: path).Pairwise (· ≠ ·) :=
+        List.pairwise_cons.mpr ⟨fun z hz hxz => hxNotIn (hxz ▸ hz), hpw⟩
+      have hsub' : ∀ z ∈ x :: path, z ∈ L := fun z hz => by
+        rcases List.mem_cons.mp hz with rfl | hz
+        · exact hFin _ hx
+        · exact hFin z (hpath z hz).1
+      have hle := pairwise_ne_length_le_of_subset hpw' hsub'
+      simp only [List.length_cons] at hle
+      omega
+    | succ k ih =>
+      intro path x hx hpath hpw hk
+      have hxNotIn : x ∉ path := fun hmem => hAcyc x hx (hpath x hmem).2
+      have hpw' : (x :: path).Pairwise (· ≠ ·) :=
+        List.pairwise_cons.mpr ⟨fun z hz hxz => hxNotIn (hxz ▸ hz), hpw⟩
+      have hsub' : ∀ z ∈ x :: path, z ∈ L := fun z hz => by
+        rcases List.mem_cons.mp hz with rfl | hz
+        · exact hFin _ hx
+        · exact hFin z (hpath z hz).1
+      have hle := pairwise_ne_length_le_of_subset hpw' hsub'
+      simp only [List.length_cons] at hle
+      refine Acc.intro x fun y hxy => ?_
+      have hy : S y := hxy.2.1
+      have hpath' : ∀ z ∈ x :: path, S z ∧ DepPath DepS z y := fun z hz => by
+        rcases List.mem_cons.mp hz with rfl | hz
+        · exact ⟨hx, .single hxy⟩
+        · exact ⟨(hpath z hz).1, (hpath z hz).2.snoc hxy⟩
+      exact ih (x :: path) y hy hpath' hpw' (by simp only [List.length_cons]; omega)
+  refine WellFounded.intro fun x => ?_
+  by_cases hx : S x
+  · exact hAcc L.length [] x hx (fun _ h => nomatch h) List.Pairwise.nil (Nat.sub_le _ _)
+  · exact Acc.intro x fun _ hxy => False.elim (hx hxy.1)
+
+/-- End-to-end set-discharge soundness replacing global `WellFounded Dep` with
+finiteness and acyclicity on the aggregate root's subject set `S`. -/
+theorem aggrDerivation_sound_of_finite_acyclic
+    {Checked Valid : α → Prop} {Dep : α → α → Prop} {S A : α → Prop}
+    (L : List α)
+    (hFin : ∀ x, S x → x ∈ L)
+    (hAcyc : ∀ x, S x → ¬ DepPath (fun a b => S a ∧ S b ∧ Dep a b) x x)
+    (hStep : ∀ x, Checked x → (∀ y, Dep x y → Valid y) → Valid x)
+    (hDeriv : AggrDerivation Checked Dep S A)
+    (hEmpty : ∀ x, ¬ A x) :
+    ∀ x, S x → Valid x := by
+  have hClosed := aggrDerivation_unconditional_closed hDeriv hEmpty
+  have hChecked := aggrDerivation_subject_checked hDeriv
+  have hWf := wellFounded_of_finite_acyclic L hFin hAcyc
+  intro x
+  induction x using hWf.induction with
+  | h x ih =>
+    intro hx
+    exact hStep x (hChecked x hx) (fun y hDep =>
+      let hy := hClosed x y hx hDep
+      ih y ⟨hx, hy, hDep⟩ hy)
+
+/-- End-to-end 19-shape unlinked `CheckEnv` soundness replacing global `WellFounded sem.Dep`
+with finiteness and acyclicity on the root's subject set `S`. -/
+theorem aggrDerivation19_checkEnv_sound_of_finite_acyclic {sem : AggrSemantics α β γ δ ε κ ι}
+    {batchClaim : Nat → ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
+    {Valid : δ → (β → Prop) → α → Prop}
+    {mode : ValidatorMode δ} {S : α → Prop} {Ax : β → Prop}
+    (L : List α)
+    (hFin : ∀ x, S x → x ∈ L)
+    (hAcyc : ∀ x, S x → ¬ DepPath (fun a b => S a ∧ S b ∧ sem.Dep a b) x x)
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
+    (hDis : mode.isBindingDischarged = true)
+    (hDeriv : AggrDerivation19 sem batchClaim
+      (.checkEnv mode S (fun _ => False) Ax (fun _ => False) (fun _ => False))) :
+    ∀ x, S x → Valid mode.bindingOf Ax x := by
+  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant hDeriv
+  have hChecked := hChk (validatorMode_bindingCond_of_discharged hDis)
+  have hClosed : ∀ x y, S x → sem.Dep x y → S y := fun x y hx hDep =>
+    (hCl x y hx hDep).elim id False.elim
+  have hWf := wellFounded_of_finite_acyclic L hFin hAcyc
+  intro x
+  induction x using hWf.induction with
+  | h x ih =>
+    intro hx
+    exact hStep _ _ x (hChecked x hx) (fun y hDep =>
+      let hy := hClosed x y hx hDep
+      ih y ⟨hx, hy, hDep⟩ hy)
+
+/-- End-to-end 19-shape linked `CheckEnv` soundness replacing global `WellFounded sem.Dep`
+with finiteness and acyclicity on the root's subject set `S`. -/
+theorem aggrDerivation19_linked_checkEnv_sound_of_finite_acyclic {sem : AggrSemantics α β γ δ ε κ ι}
+    {batchClaim : Nat → ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
+    {Valid : δ → (β → Prop) → (ι → Prop) → α → Prop}
+    {b : δ} {S : α → Prop} {Ax : β → Prop} {Linked : ι → Prop}
+    (L : List α)
+    (hFin : ∀ x, S x → x ∈ L)
+    (hAcyc : ∀ x, S x → ¬ DepPath (fun a b => S a ∧ S b ∧ sem.Dep a b) x x)
+    (hStep : ∀ b Ax Linked x, sem.Checked b Ax (fun _ => False) Linked x →
+      (∀ y, sem.Dep x y → Valid b Ax Linked y) → Valid b Ax Linked x)
+    (hDeriv : AggrDerivation19 sem batchClaim
+      (.checkEnv (.linked b) S (fun _ => False) Ax (fun _ => False) Linked)) :
+    ∀ x, S x → Valid b Ax Linked x := by
+  obtain ⟨hChk, hCl, _⟩ := aggrDerivation19_invariant hDeriv
+  have hChecked := hChk trivial
+  have hClosed : ∀ x y, S x → sem.Dep x y → S y := fun x y hx hDep =>
+    (hCl x y hx hDep).elim id False.elim
+  have hWf := wellFounded_of_finite_acyclic L hFin hAcyc
+  intro x
+  induction x using hWf.induction with
+  | h x ih =>
+    intro hx
+    exact hStep _ _ _ x (hChecked x hx) (fun y hDep =>
+      let hy := hClosed x y hx hDep
+      ih y ⟨hx, hy, hDep⟩ hy)
+
+/-- End-to-end 19-shape `Catalog` soundness replacing global `WellFounded sem.Dep` with
+per-member finiteness and acyclicity on each member's subject set `S`. -/
+theorem aggrDerivation19_catalog_sound_of_finite_acyclic {sem : AggrSemantics α β γ δ ε κ ι}
+    {batchClaim : Nat → ValidatorMode δ → (α → Prop) → (α → Prop) → (β → Prop) → (γ → Prop) → Prop}
+    {Valid : δ → (β → Prop) → α → Prop}
+    {members : (δ × (α → Prop) × (β → Prop)) → Prop}
+    (hMemberAcyc : ∀ b S Ax, members (b, S, Ax) →
+      ∃ L : List α, (∀ x, S x → x ∈ L) ∧
+        (∀ x, S x → ¬ DepPath (fun a c => S a ∧ S c ∧ sem.Dep a c) x x))
+    (hStep : ∀ b Ax x, sem.Checked b Ax (fun _ => False) (fun _ => False) x →
+      (∀ y, sem.Dep x y → Valid b Ax y) → Valid b Ax x)
+    (hDeriv : AggrDerivation19 sem batchClaim (.catalogStmt members)) :
+    ∀ b S Ax, members (b, S, Ax) → ∀ x, S x → Valid b Ax x := by
+  have hCat := aggrDerivation19_invariant hDeriv
+  intro b S Ax hMem
+  obtain ⟨hChecked, hClosed⟩ := hCat b S Ax hMem
+  obtain ⟨L, hFin, hAcyc⟩ := hMemberAcyc b S Ax hMem
+  have hWf := wellFounded_of_finite_acyclic L hFin hAcyc
+  intro x
+  induction x using hWf.induction with
+  | h x ih =>
+    intro hx
+    exact hStep b Ax x (hChecked x hx) (fun y hDep =>
+      let hy := hClosed x y hx hDep
+      ih y ⟨hx, hy, hDep⟩ hy)
+
 end Aggr
 end

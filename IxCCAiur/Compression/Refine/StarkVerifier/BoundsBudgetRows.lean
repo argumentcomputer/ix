@@ -46,7 +46,7 @@ theorem u64MulChecked_snd_le (a b : Nat) : (u64MulChecked a b).2 ≤ 1 := by
 theorem u64BudgetFold_lt : ∀ (ts : List (Nat × Nat)) (r l : Nat), r < 2 ^ 64 → l < 2 ^ 64 →
     (u64BudgetFold ts r l).1 < 2 ^ 64 ∧ (u64BudgetFold ts r l).2.1 < 2 ^ 64 ∧
       (u64BudgetFold ts r l).2.2 ≤ 1
-  | [], r, l, hr, hl => by simp [u64BudgetFold, hr, hl]
+  | [], r, l, hr, hl => by simp only [u64BudgetFold]; exact ⟨hr, hl, by decide⟩
   | t :: ts, r, l, _, _ => by
     obtain ⟨h1, h2, h3⟩ := u64BudgetFold_lt ts _ _ (u64AddChecked_fst_lt r t.1)
       (u64AddChecked_fst_lt l t.2)
@@ -75,7 +75,7 @@ theorem shardRowsCheck_cons_one {wt b : Nat} {Wt A L : NatList}
     (h : (shardRowsCheck (.cons wt Wt) (.cons b A) L).fst = 1) :
     (b = 0 ∧ (shardRowsCheck Wt A L).fst = 1) ∨
       (b = 1 ∧ ∃ ld L1, L = .cons ld L1 ∧ ld ≤ 32 ∧ (shardRowsCheck Wt A L1).fst = 1) := by
-  rw [shardRowsCheck] at h
+  rw [shardRowsCheck.eq_def] at h
   by_cases hb0 : b = 0
   · subst hb0
     left
@@ -121,7 +121,7 @@ theorem shard_budget_rows_refines (C : SysCircuitList) : ∀ {A L : NatList} {R 
       ⟨ld, hr, hh, -⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, -⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-        _, _, _, _, _, _, _, _, _, _, _, _, ld, -⟩
+        _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ld, -⟩
     · subst hr
       refine ⟨hh, ?_⟩
       cases A <;>
@@ -137,7 +137,7 @@ theorem shard_budget_rows_refines (C : SysCircuitList) : ∀ {A L : NatList} {R 
       ⟨ld, -⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, la, rec, -⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
-        _, _, _, _, _, _, _, _, _, _, _, _, ld, la, hb, lld, tf, p2, ff1, ca1, len, mul, ff2,
+        _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ld, la, hb, lld, tf, p2, ff1, ca1, len, mul, ff2,
         ca2, rec, hr, m1, m2, hh, -⟩
     · cases circL_nil hc ld
     · obtain ⟨c, rest, he, hcc, hrest⟩ := circL_cons hc ld
@@ -182,9 +182,9 @@ theorem shard_budget_rows_refines (C : SysCircuitList) : ∀ {A L : NatList} {R 
       rw [mul_field] at mul
       cases mul
       have hPn : P * n < 2 ^ 56 := by
-        have := Nat.mul_le_mul hp (Nat.le_of_lt hn')
-        have : P * n < 2 ^ 32 * 16777216 ∨ P * n = 2 ^ 32 * 16777216 := by omega
-        omega
+        have h1 : P * n ≤ 2 ^ 32 * (16777216 - 1) := Nat.mul_le_mul hp (Nat.le_sub_one_of_lt hn')
+        have h2 : 2 ^ 32 * (16777216 - 1) < 2 ^ 56 := by omega
+        exact Nat.lt_of_le_of_lt h1 h2
       rw [show ((P : F) * (n : F)) = ((P * n : Nat) : F) by push_cast; rfl] at ff2
       obtain ⟨-, rfl, rfl⟩ := u64_from_field ff2.erase
       rw [val_natCast (by rw [p_eq]; omega)] at ca2
@@ -206,7 +206,9 @@ theorem shard_budget_rows_refines (C : SysCircuitList) : ∀ {A L : NatList} {R 
       rw [hr]
       have hbeq : (1 == 0) = false := rfl
       simp only [shardBudgetTerms, hbeq, Bool.false_eq_true, ↓reduceIte, u64BudgetFold, budgetV,
-        sysLookupListLen_toL, ← hn]
+        sysLookupListLen_toL, ← hn, u64Nat_ofNat (show P < 2 ^ 64 by omega),
+        u64Nat_ofNat (show P * n < 2 ^ 64 by omega)]
+      rfl
 
 /-- **`StarkVerifier::batch_budget_rows(circuits, headers, rows, lrows)`** is the checked running
 sums `u64BudgetFold` over the batch's terms, after `assert_batch_bounds`. -/

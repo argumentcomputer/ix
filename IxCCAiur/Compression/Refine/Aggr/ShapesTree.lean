@@ -39,14 +39,24 @@ theorem isEmpty_agree : Agree W IxVM.source.world (· ∈ isEmptyNames) :=
 theorem isEmpty_name : Names.«Lists::is_empty<&[Field; 32]>» =
     (Aiur.Generic.Instance.mk "Lists::is_empty" [addrElemTy]).symbol := by decide +kernel
 
+private theorem addrNodeSym_eq :
+    (Aiur.Generic.Instance.mk "Lists::Node" [addrElemTy]).symbol =
+      Names.«Lists::Node<&[Field; 32]>» := by decide +kernel
+
 /-- **`Lists::is_empty`** on an address list. -/
 theorem is_empty_addr {L : List DigestBytes} {x r : SourceValue F} {h h' : Heap F}
     {cs : List (Call F)} (hx : RepAL h L x)
     (ob : ObsFn W Names.«Lists::is_empty<&[Field; 32]>» [x] h r h' cs) :
     r = .field (if L.isEmpty then 1 else 0) ∧ h' = h := by
-  obtain ⟨cs', ob'⟩ := obs_toIxVM isEmpty_agree (by simp [isEmptyNames]) ob
-  rw [isEmpty_name] at ob'
-  exact IxVM.Refinement.Lib.is_empty_spec ob' hx
+  rw [isEmpty_name] at ob
+  rcases MultiStarkSource.Aggregate.Obs.«Lists::is_empty».obs ob with
+    ⟨ld, rfl, rfl, -⟩ | ⟨_, _, ld, rfl, rfl, -⟩
+  · rw [addrNodeSym_eq] at ld
+    obtain rfl := repAL_nil hx ld
+    exact ⟨rfl, rfl⟩
+  · rw [addrNodeSym_eq] at ld
+    obtain ⟨_, _, rfl, -, -⟩ := repAL_cons hx ld
+    exact ⟨rfl, rfl⟩
 
 theorem digestBytesListAppend_ofL : ∀ A B : List DigestBytes,
     digestBytesListAppend (ofL A) (ofL B) = ofL (A ++ B)
@@ -156,7 +166,8 @@ theorem load_canonical_tree_refines (rbs : ReadByteStreamLeaf) {d : DigestBytes}
   refine ⟨eA.trans (e2.trans (e5.trans e8)), b :: l1, L, ?_, repAL_mono e8 hL⟩
   obtain ⟨g, G, rfl⟩ := List.exists_cons_of_ne_nil hne
   simp only [ofL] at hsort heq hpar ⊢
-  simp [aggrCheckCanonicalTree, readU8_ofBytes_cons, hb226, byteListLen_ofBytes, hpar, hsort,
-    heq, WireBridge.ofBytes]
+  unfold aggrCheckCanonicalTree
+  rw [readU8_ofBytes_cons]
+  simp [hb226, byteListLen_ofBytes, hpar, hsort, heq, WireBridge.ofBytes]
 
 end Refine.Aggregation

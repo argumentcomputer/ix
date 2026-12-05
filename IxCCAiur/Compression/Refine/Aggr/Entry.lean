@@ -17,6 +17,7 @@ first 32 bytes; `ProofDeserialize::read_u64` on a stream consumes 8 bytes. -/
 
 set_option autoImplicit false
 set_option maxRecDepth 100000
+set_option maxHeartbeats 2000000
 
 namespace Refine.Aggr
 
@@ -73,6 +74,25 @@ theorem entry_blob {R : RepIface} (L : SliceLeaves R) (E : EntryLeaves)
   rw [hv2, List.drop_drop]
   rfl
 
+/-- Assemble `Good` of the entry `MultiStark::ix_aggr`, including `dynamic_link_good` and all
+shape lemmas, threading `FieldArgsBounded` in `O(1)` per list node. -/
+macro "good_seg_entry" L:term "," hb:ident : tactic =>
+  `(tactic| (revert $hb; repeat (first
+    | (intro _; exact Good.nil _ _ _)
+    | (intro hb'; exact dynamic_link_good $L (by assumption) (hb'.mono fun _ h => List.mem_cons_of_mem _ h))
+    | (intro hb'; refine good_append_fab hb' ?_ ?_)
+    | (intro hb'; refine good_cons_fab hb' (by first | exact ne_avc_of_beq_false rfl | (dsimp only [avcName]; decide +kernel)) ?_)
+    | (intro hb'; exact wrap_good $L (by assumption) hb')
+    | (intro hb'; exact pair_good $L (by assumption) hb')
+    | (intro hb'; exact pair_structural_good $L (by assumption) hb')
+    | (intro hb'; exact discharge_binding_good $L (by assumption) hb')
+    | (intro hb'; exact cross_binding_good $L (by assumption) hb')
+    | (intro hb'; exact catalog_join_good $L (by assumption) hb')
+    | (intro hb'; exact discharge_eval_good $L (by assumption) hb')
+    | (intro hb'; exact range_join_good $L (by assumption) hb')
+    | (intro hb'; exact range_root_good $L (by assumption) hb')
+    | (intro _; exact (InnerSeg.of_obs (by assumption) (by decide +kernel)).good))))
+
 /-- **Every accepting `ix_aggr` execution checks its children against the digests the allowed
 blob pins.** -/
 theorem ix_aggr_good {R : RepIface} (L : SliceLeaves R) (E : EntryLeaves) : IxAggrGood R := by
@@ -82,6 +102,6 @@ theorem ix_aggr_good {R : RepIface} (L : SliceLeaves R) (E : EntryLeaves) : IxAg
       (by assumption) (by assumption) (by assumption) (by assumption) (by assumption)
       (by assumption) (by assumption)
     subst hv hs
-    exact ⟨blob, hl, had, by good_seg L, hb⟩
+    exact ⟨blob, hl, had, by good_seg_entry L, hb⟩
 
 end Refine.Aggr
