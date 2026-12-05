@@ -70,7 +70,7 @@ use aiur::{
   },
 };
 use multi_stark::{
-  p3_adapter::zk::ZK_RANDOMIZER_WIDTH,
+  p3_adapter::zk::{ZK_LEAF_SALT_BYTES, ZK_RANDOMIZER_WIDTH},
   p3_field::{PrimeCharacteristicRing, PrimeField64},
   types::Val,
 };
@@ -1082,7 +1082,7 @@ impl AiurShrinkVerifyReport {
           .to_owned()
       },
       ShrinkMode::Stark128Zk => format!(
-        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={} randomizer, 16-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}; the outer active-circuit set and heights are not fixed by the verifier and may reveal witness-dependent sizes; no hiding property is proved for the shipped Rust prover)",
+        "BLINDED (v6-zk hiding-PCS construction: 2x odd-coset blinding, W_R={} randomizer, {ZK_LEAF_SALT_BYTES}-byte BLAKE3-CTR leaf salts, telescoping quotient blinding, blinded accumulators, min_log_degree={}; the outer active-circuit set and heights are not fixed by the verifier and may reveal witness-dependent sizes; no hiding property is proved for the shipped Rust prover)",
         self.zk_randomizer_width, self.min_log_degree
       ),
     };
@@ -3122,6 +3122,22 @@ mod tests {
     sys_zk.verify(&claim, &decoded_zk).expect("v6-zk compact verify");
     let bd_zk = breakdown::analyze_v6_zk(&proof_zk, compact_zk.len()).unwrap();
     assert!(bd_zk.total_compact_bytes < bd_zk.total_bincode_bytes);
+    let fri = &proof_zk.opening_proof;
+    let input_salts: usize = fri
+      .input_openings
+      .iter()
+      .flat_map(|opening| &opening.opening_proof.salts)
+      .map(|group| size_of_val(group.as_slice()))
+      .sum();
+    let round_salts: usize = fri
+      .commit_phase_openings
+      .iter()
+      .flat_map(|step| &step.opening_proof.salts)
+      .map(|group| size_of_val(group.as_slice()))
+      .sum();
+    assert!(input_salts > 0 && round_salts > 0);
+    assert_eq!(bd_zk.input_leaf_salts_bytes, input_salts);
+    assert_eq!(bd_zk.fri_leaf_salts_bytes, round_salts);
 
     // 3. Cross-mode decode rejection & bit-flip rejection
     assert!(compact_codec::decode_v6_zk(&sys_zk, &compact_v6).is_err());

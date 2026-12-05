@@ -1,4 +1,5 @@
 import Ix.Cert.Compression.StarkShrinker
+import CertiFriP3.DomainSep
 import Mathlib.Algebra.Polynomial.Degree.Operations
 
 /-! # Endpoint 1b: Native `Fp^3` `v6-zk` Hiding STARK Shrinker Certification
@@ -22,8 +23,8 @@ honest-verifier zero-knowledge (HVZK) bound in the ROM (`v6Zk_hvzk`,
 model of `v6-zk`; no hiding or zero-knowledge theorem covers the shipped Rust `stark-shrinker`
 or `multi-stark` prover. The items below:
 
-1. **16-Byte BLAKE3-CTR Leaf Salting & Strict `v6-zk` Domain Separation:**
-   - `ZK_LEAF_SALT_BYTES = 16`, `PREPROCESSED_SALT_CONTEXT = "multi-stark/v6-zk/preprocessed-salt"`,
+1. **BLAKE3-CTR Leaf Salting & Strict `v6-zk` Domain Separation:**
+   - `ZK_LEAF_SALT_BYTES = 32`, `PREPROCESSED_SALT_CONTEXT = "multi-stark/v6-zk/preprocessed-salt"`,
    - `salted_merkle_binding_of_no_collision`: salted Merkle openings bind BOTH `row` and `salt`,
    - `v6Zk_domains_disjoint_from_v6_and_plain`: all 5 `v6-zk` BLAKE3 `derive_key` domains
      (`zkMerkleLeaf`, `zkMerkleCompress`, `zkTranscriptSingle`, `zkTranscriptBatch`,
@@ -41,7 +42,7 @@ or `multi-stark` prover. The items below:
    - Guardrail 2: `W_R ≥ 4` (`ZK_RANDOMIZER_WIDTH`),
    - Guardrail 3: `1 ≤ logBlowup ∧ zkQuotientDegree d ≤ 2 ^ logBlowup` (implies `d ≤ 2^logBlowup`),
    - Guardrail 4: Blinded interior `intermediate_accumulators`, 1-circuit layout,
-     16B leaf salting, 2× odd-coset blinding, and strict `v6-zk` BLAKE3 `derive_key` domains.
+     32-byte leaf salting, 2× odd-coset blinding, and strict `v6-zk` BLAKE3 `derive_key` domains.
    - `starkShrinker_v6zk_sound_128` & `starkShrinker_v6zk_concrete_prob_128`.
 5. **5 Constructive Negative Controls:**
    - `negControl_zkShrinker_rejects_wr3` (`W_R = 3` + `≥ 1/p > 1/2^64` tensor span failure),
@@ -66,13 +67,13 @@ open Ix.Cert.Compression.Foreign
 open Ix.Cert.Compression.FriVerifier
 open Ix.Cert.Compression.StarkShrinker
 
-/-! ## 1. `v6-zk` Constants, 16-Byte Leaf Salting, & Salted Merkle Binding -/
+/-! ## 1. `v6-zk` Constants, Leaf Salting, & Salted Merkle Binding -/
 
 /-- Mandatory minimum base-field randomizer width (`W_R ≥ 4`) in `multi-stark/v6-zk`. -/
 def ZK_RANDOMIZER_WIDTH : ℕ := 4
 
-/-- Mandatory leaf salt length in bytes (`16` bytes = 128 bits) in `multi-stark/v6-zk`. -/
-def ZK_LEAF_SALT_BYTES : ℕ := 16
+/-- Leaf salt width of the CertiFRI hiding verifier. -/
+def ZK_LEAF_SALT_BYTES : ℕ := CertiFri.P3.DomainSep.saltLen
 
 /-- Goldilocks two-adicity (`2 ^ 32 ∣ p - 1`). -/
 def GOLDILOCKS_TWO_ADICITY : ℕ := 32
@@ -81,9 +82,9 @@ def GOLDILOCKS_TWO_ADICITY : ℕ := 32
 in `multi-stark/src/p3_adapter/zk.rs`. -/
 def PREPROCESSED_SALT_CONTEXT : String := "multi-stark/v6-zk/preprocessed-salt"
 
-/-- 16-byte per-leaf salt (`Salt16`, 128 bits of entropy). -/
+/-- A salt in the legacy 16-byte format. -/
 structure Salt16 where
-  bytes : Fin ZK_LEAF_SALT_BYTES → UInt8
+  bytes : Fin 16 → UInt8
   deriving DecidableEq
 
 /-- Evaluating a Merkle authentication path bottom-up from leaf digest `acc`
@@ -95,9 +96,9 @@ def evalMerklePath {D : Type} (compress : D → D → D) : ℕ → D → List D 
     evalMerklePath compress (idx / 2) next rest
 
 /-- **Salted Merkle Binding (`salted_merkle_binding_of_no_collision`):**
-A collision-free Merkle tree with 16-byte salted leaves `(row, salt)` binds BOTH `row` and
+A collision-free Merkle tree with salted leaves `(row, salt)` binds BOTH `row` and
 `salt`: two valid authentication paths at the same index against the same root must agree
-on both the leaf row and the 16-byte salt. -/
+on both the leaf row and the salt. -/
 theorem salted_merkle_binding_of_no_collision {Row Salt D : Type}
     (hashLeaf : Row × Salt → D) (compress : D → D → D)
     (hLeafInj : Function.Injective hashLeaf)
@@ -1049,9 +1050,9 @@ structure StarkShrinkerZkConfig where
    `1 ≤ logBlowup` AND `zkQuotientDegree maxConstraintDegree ≤ 2 ^ logBlowup` (which also
    enforces `maxConstraintDegree ≤ 2 ^ logBlowup`).
 4. **Guardrail 4 (Zero-Leakage Blinded Interior Accumulators, 1-Circuit Fixed Layout,
-   16B BLAKE3-CTR Leaf Salting, 2× Odd-Coset Blinding, & Strict `v6-zk` Domain Separation):**
+   32-byte BLAKE3-CTR Leaf Salting, 2× Odd-Coset Blinding, & Strict `v6-zk` Domain Separation):**
    `version = .v6Zk`, `extDegree = 3`, `digestBytes = 64` (RFC 7693 `BLAKE2b-512`),
-   `pinnedVkDigest.length = 64`, `batching = .tensor`, `v6QueryFloorOk`, `leafSaltBytes = 16`,
+   `pinnedVkDigest.length = 64`, `batching = .tensor`, `v6QueryFloorOk`, `leafSaltBytes = ZK_LEAF_SALT_BYTES`,
    `oddCosetBlinding = true`, `interiorAccumulatorsBlinded = true`, `numCircuits = 1`, and all 4
    `v6-zk` domains strictly separated from non-ZK modes. -/
 def StarkShrinkerZkGuardrailsOk (cfg : StarkShrinkerZkConfig) : Prop :=
@@ -1063,7 +1064,7 @@ def StarkShrinkerZkGuardrailsOk (cfg : StarkShrinkerZkConfig) : Prop :=
   -- Guardrail 3: 1 ≤ lb and zkQuotientDegree d ≤ 2^lb
   1 ≤ cfg.logBlowup ∧
   zkQuotientDegree cfg.maxConstraintDegree ≤ 2 ^ cfg.logBlowup ∧
-  -- Guardrail 4: zero-leakage blinded interior accumulators, 1-circuit, 16B salt, 2× odd-coset, v6-zk domains
+  -- Guardrail 4: zero-leakage blinded interior accumulators, 1-circuit, 32-byte salt, 2× odd-coset, v6-zk domains
   cfg.version = .v6Zk ∧
   cfg.extDegree = 3 ∧
   cfg.digestBytes = 64 ∧
@@ -1131,7 +1132,7 @@ def zkShrinkerUd128 : StarkShrinkerZkConfig where
   queryPowBits                := 20
   randomizerWidth             := 4
   maxConstraintDegree         := 3
-  leafSaltBytes               := 16
+  leafSaltBytes               := ZK_LEAF_SALT_BYTES
   oddCosetBlinding            := true
   interiorAccumulatorsBlinded := true
   numCircuits                 := 1
@@ -1408,7 +1409,8 @@ theorem negControl_zkShrinker_rejects_unblinded_accumulators :
   refine ⟨?_, ?_, ?_, ?_⟩
   · intro h; cases h.2.2.2.2.2.2.2.2.2.2.2.2.2.1
   · intro h; cases h.2.2.2.2.2.2.2.2.2.2.2.2.1
-  · intro h; have := h.2.2.2.2.2.2.2.2.2.2.2.1; simp [ZK_LEAF_SALT_BYTES] at this
+  · intro h
+    exact (Nat.ne_of_gt CertiFri.P3.DomainSep.saltLen_pos) h.2.2.2.2.2.2.2.2.2.2.2.1.symm
   · intro h; have := h.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1; simp at this
 
 end Ix.Cert.Compression.StarkShrinkerZk

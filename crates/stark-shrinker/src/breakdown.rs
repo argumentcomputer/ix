@@ -2,6 +2,7 @@
 //! (`Fp^3` hiding) `multi-stark` proofs.
 
 use multi_stark::{
+  p3_adapter::zk::ZK_LEAF_SALT_BYTES,
   prover::Proof,
   types::{GoldilocksBlake3V6Config, GoldilocksBlake3V6ZkConfig},
 };
@@ -9,7 +10,6 @@ use multi_stark::{
 const VAL_BYTES: usize = 8;
 const EXT3_BYTES: usize = 24;
 const HASH_BYTES: usize = 32;
-const SALT_BYTES: usize = 16;
 
 /// `bytes` in KiB as `(whole, tenths)`, rounded down.
 pub(crate) const fn kib_tenths(bytes: usize) -> (usize, usize) {
@@ -259,7 +259,7 @@ pub fn analyze_v6_zk(
         opening.opening_proof.pruned.sibling_hashes.len() * HASH_BYTES;
     }
     let salts: usize = opening.opening_proof.salts.iter().map(Vec::len).sum();
-    out.input_leaf_salts_bytes += salts * SALT_BYTES;
+    out.input_leaf_salts_bytes += salts * ZK_LEAF_SALT_BYTES;
   }
 
   let fri_cap_roots: usize =
@@ -274,7 +274,7 @@ pub fn analyze_v6_zk(
     out.fri_merkle_siblings_bytes +=
       step.opening_proof.pruned.sibling_hashes.len() * HASH_BYTES;
     let salts: usize = step.opening_proof.salts.iter().map(Vec::len).sum();
-    out.fri_leaf_salts_bytes += salts * SALT_BYTES;
+    out.fri_leaf_salts_bytes += salts * ZK_LEAF_SALT_BYTES;
   }
 
   out.finalize();
