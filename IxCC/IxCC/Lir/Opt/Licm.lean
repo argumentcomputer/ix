@@ -1346,7 +1346,24 @@ private def peelArrayLoopOnce (F : Func) : Option Func :=
            n + 2 * loopList.length + 16 > 220 then none
         else
           let hdr := F.blocks[h]!
-          if hdr.cold then none
+          -- Defer peeling when the loop still tests odd-fixnum tags on a non-array parameter
+          -- so odd-fixnum loop versioning can prove IV parity before peeling/BCE.
+          let isMemBaseInLoop (x : VReg) : Bool :=
+            loopList.any fun b =>
+              match F.blocks[b]? with
+              | some blk => blk.body.any fun
+                  | .assign _ (.load _ _ m) | .store _ m _ => m.base == some (.v x)
+                  | _ => false
+              | none => false
+          let hasUnversionedFixnumTag : Bool :=
+            loopList.any fun b =>
+              match F.blocks[b]? with
+              | some blk =>
+                  match extractArrTagCheck blk.term with
+                  | some (x, _) => (hdr.params.contains x || F.params.contains x) && !isMemBaseInLoop x
+                  | none => false
+              | none => false
+          if hdr.cold || hasUnversionedFixnumTag then none
           else
             let domStrictH (x : VReg) : Bool :=
               match defMap.get? x with

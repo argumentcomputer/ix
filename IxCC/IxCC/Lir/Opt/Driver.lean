@@ -133,6 +133,22 @@ def runCompactAt (p : Program) (fi : FunId) : Program :=
             { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
           if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
 
+/-- Validated single-function unreachable-block pruning (cleaning up dead stubs left by
+`mergeJumpFuncLoop` without re-running `licmFunc` / `gvnFunc`). -/
+def runPruneAt (p : Program) (fi : FunId) : Program :=
+  match p.funcs[fi]? with
+  | none => p
+  | some F =>
+      if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then p
+      else
+        let G := pruneUnreachable F
+        if G == F then p
+        else
+          let cand : Program := { p with funcs := p.funcs.set! fi G }
+          let plan : ProgPlan :=
+            { funcs := (Array.replicate p.funcs.size none).set! fi (some (inferFuncPlan F G)) }
+          if checkProgramWithPlan p cand plan && checkFuncWf cand fi then cand else p
+
 /-! ## Bounded structural pass drivers -/
 
 /-- Fuel bounds for structural optimization passes. -/
@@ -230,17 +246,28 @@ def splitCriticalEdgesAt (p : Program) (fi : FunId) : Program :=
   | none => p
   | some F => { p with funcs := p.funcs.set! fi F.splitCriticalEdges }
 
+/-- Coalesce forward jump chains in function `fi`, split any temporary critical edges, prune dead
+stubs via `runPruneAt`, and return `p` unchanged if the result is not well-formed. -/
+def mergeJumpOnlyAt (p : Program) (fi : FunId) : Program :=
+  let q0 := mergeJumpFuncLoop mergeJumpFuel p fi
+  if q0 == p then p
+  else
+    let q1 := if checkFuncWf q0 fi then q0 else splitCriticalEdgesAt q0 fi
+    let q2 := runPruneAt q1 fi
+    if checkFuncWf q2 fi then q2 else p
+
 /-- Coalesce forward jump chains (and thread constant args into empty forward `.br` blocks)
 in function `fi`, split any temporary critical edges, fold newly exposed branches/bounds-checks
-via `runLocalAt`, coalesce newly sole-pred blocks, and gate on `checkFuncWf`. `O(|F|)` on all
-untouched functions. -/
+via `runLocalAt`, coalesce any newly folded jump chains via `mergeJumpOnlyAt`, and gate on
+`checkFuncWf`. `O(|F|)` on all untouched functions. -/
 def mergeJumpAt (p : Program) (fi : FunId) : Program :=
   let q0 := mergeJumpFuncLoop mergeJumpFuel p fi
   if q0 == p then p
   else
     let q1 := if checkFuncWf q0 fi then q0 else splitCriticalEdgesAt q0 fi
     let q2 := runLocalAt q1 fi
-    if checkFuncWf q2 fi then q2 else p
+    let q3 := mergeJumpOnlyAt q2 fi
+    if checkFuncWf q3 fi then q3 else p
 
 /-- Coalesce forward jump chains across small functions (`≤ 256` blocks) to eliminate `jmp +0`
 hops left by branch folding and RC inlining. -/
@@ -267,13 +294,15 @@ def sinkLoadFuncLoop : Nat → Program → FunId → Program
               | some p1 => sinkLoadFuncLoop fuel p1 fi
 
 /-- Sink dead loads in function `fi`, clean up newly exposed CSE/DSE via `runLocalAt`,
-and gate on `checkFuncWf`. `O(|F|)` on all untouched functions. -/
+coalesce newly folded jump chains via `mergeJumpOnlyAt`, and gate on `checkFuncWf`.
+`O(|F|)` on all untouched functions. -/
 def sinkLoadAt (p : Program) (fi : FunId) : Program :=
   let q0 := sinkLoadFuncLoop sinkLoadFuel p fi
   if q0 == p then p
   else
     let q1 := runLocalAt q0 fi
-    if checkFuncWf q1 fi then q1 else p
+    let q2 := mergeJumpOnlyAt q1 fi
+    if checkFuncWf q2 fi then q2 else p
 
 /-- Sink dead loads across functions (`≤ 1000` blocks) to shorten hot-path live ranges and
 eliminate dead field loads before RC/tag/key branches. -/

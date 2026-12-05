@@ -227,6 +227,38 @@ private def diffBaseScaledProg : Program := mkProg <| mkFunc [0, 1, 2, 3] 1 #[
   { term := .ret [.imm 0] },
   { term := .ret [.imm 0] }]
 
+/-- Straight-line array empty-arm fallback (`b1` outside any loop): `markOobArmsCold` marks `b1` cold. -/
+private def straightLineOobFunc : Func := mkFunc [0] 1 #[
+  { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨1, []⟩ ⟨2, []⟩ },
+  { term := .jump ⟨3, [.imm 0]⟩ },
+  { body := #[.assign 1 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+    term := .jump ⟨3, [.v 1]⟩ },
+  { params := [2], term := .ret [.v 2] }]
+
+/-- Same empty-arm fallback inside a natural loop (`b2` inside loop `b1..b4`): `markOobArmsCold`
+leaves `b2.cold == false` to preserve hot-loop fallthrough layout. -/
+private def loopOobFunc : Func := mkFunc [0, 1] 1 #[
+  { term := .jump ⟨1, [.v 1, .imm 0]⟩ },
+  { params := [2, 3], term := .br .eq .w64 (.v 2) (.imm 0) ⟨5, []⟩ ⟨2, []⟩ },
+  { term := .br .tnz .w64 (.v 0) (.imm 1) ⟨3, []⟩ ⟨4, []⟩ },
+  { term := .jump ⟨6, [.imm 0]⟩ },
+  { body := #[.assign 4 (.load .w64 .zero { base := some (.v 0), disp := 8 })]
+    term := .jump ⟨6, [.v 4]⟩ },
+  { term := .ret [.v 3] },
+  { params := [5]
+    body := #[.assign 6 (.bin .sub .w64 (.v 2) (.imm 1)), .assign 7 (.bin .add .w64 (.v 3) (.v 5))]
+    term := .jump ⟨1, [.v 6, .v 7]⟩ }]
+
+/-- Program where `mergeJumpAt` merges `b0 → b1`, letting `runLocalAt` fold a branch into `jump b2`,
+and the trailing `mergeJumpOnlyAt` coalesces `b2` into `b0` (zero residual forward `.jump`). -/
+private def postLocalMergeProg : Program := mkProg <| mkFunc [0] 1 #[
+  { body := #[.assign 1 (.bin .and .w64 (.v 0) (.imm 0))]
+    term := .jump ⟨1, []⟩ },
+  { term := .br .eq .w64 (.v 1) (.imm 0) ⟨2, []⟩ ⟨3, []⟩ },
+  { body := #[.assign 2 (.bin .add .w64 (.v 0) (.imm 7))]
+    term := .ret [.v 2] },
+  { term := .ret [.imm 0] }]
+
 def run : IO Unit := do
   -- 1. redundant store mask
   let p1 := maskStore 0xffffffff
@@ -292,6 +324,18 @@ def run : IO Unit := do
     [[heap, heap + 128, 2, 4], [heap + 128, heap, 2, 4], [heap, heap, 2, 4], [heap, heap + 32, 2, 4]]
   need (countLoads64 q6s == 1) "diff-base-scaled-disjoint: header reload eliminated across scaled disjoint store"
   IO.println "  [ok] different-base modular interval disjointness (const + scaled) accepted; missing upper guard rejected"
+  -- 7. non-loop-only `markOobArmsCold` + trailing `mergeJumpOnlyAt` in `mergeJumpAt`
+  let mStraight := markOobArmsCold straightLineOobFunc
+  need (mStraight.blocks[1]!.cold == true) "markOobArmsCold marks non-loop OOB fallback arm cold"
+  let mLoop := markOobArmsCold loopOobFunc
+  need (mLoop.blocks[3]!.cold == false) "markOobArmsCold leaves loop-interior OOB fallback arm hot"
+  need postLocalMergeProg.wellFormed "post-local merge source well formed"
+  let q7 := mergeJumpAt postLocalMergeProg 0
+  need q7.wellFormed "post-local merge result well formed"
+  let jumps7 := q7.funcs[0]!.blocks.toList.countP fun b => match b.term with | .jump .. => true | _ => false
+  need (jumps7 == 0) s!"mergeJumpAt coalesces post-runLocalAt jumps (got {jumps7} residual jumps)"
+  need (evalSame postLocalMergeProg q7 [[0], [5], [42]]) "post-local merge Lir.eval parity"
+  IO.println "  [ok] non-loop-only markOobArmsCold & trailing mergeJumpAt coalescing pass"
 
 end IxCCTests.Lir.Opt.Accept
 

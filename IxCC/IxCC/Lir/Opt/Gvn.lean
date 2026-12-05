@@ -1122,20 +1122,21 @@ private def loopSurvivingMemEq (sc : GvnScope) (headerParities : List PFact)
        | none => true
        | some (idxReg, _) => idxBound58 idxReg)
 
-/-- Collect all `.store (w, m)` along CFG paths backwards from `ch`'s predecessors up to
-`dom = idom(ch)`, returning `none` if any path hits `.call`, entry `0`, an empty predecessor list,
-or exhausts fuel, or if `ch` has a back-edge. -/
+/-- Collect all `.store (w, m)` and local `.bin .shr .w64 a 1` definitions along CFG paths
+backwards from `ch`'s predecessors up to `dom = idom(ch)`, returning `none` if any path hits
+`.call`, entry `0`, an empty predecessor list, or exhausts fuel, or if `ch` has a back-edge. -/
 private def collectMergeStores (F : Func) (doms : Array Nat) (predsList : Array (List Label))
-    (dom ch : Label) : Option (List (Width × Addr)) :=
+    (dom ch : Label) : Option (List (Width × Addr) × List (VReg × Arg)) :=
   let ps := predsList[ch]?.getD []
   if ps.isEmpty || ps.any (fun p => Lir.Func.dominates doms ch p) then none
   else
-    let rec bfs : Nat → List Label → Src.NatSet → List (Width × Addr) → Option (List (Width × Addr))
-      | 0, _, _, _ => none
-      | _, [], _, acc => some acc
-      | fuel + 1, u :: work, seen, acc =>
-          if u == dom then bfs fuel work seen acc
-          else if seen.contains u then bfs fuel work seen acc
+    let rec bfs : Nat → List Label → Src.NatSet → List (Width × Addr) → List (VReg × Arg) →
+        Option (List (Width × Addr) × List (VReg × Arg))
+      | 0, _, _, _, _ => none
+      | _, [], _, acc, shrs => some (acc, shrs)
+      | fuel + 1, u :: work, seen, acc, shrs =>
+          if u == dom then bfs fuel work seen acc shrs
+          else if seen.contains u then bfs fuel work seen acc shrs
           else if u == 0 then none
           else match F.blocks[u]? with
           | none => none
@@ -1148,21 +1149,32 @@ private def collectMergeStores (F : Func) (doms : Array Nat) (predsList : Array 
                   let stStores := blk.body.toList.filterMap fun
                     | .store w m _ => some (w, m)
                     | _ => none
-                  bfs fuel (ups ++ work) (seen.insert u) (stStores ++ acc)
-    bfs 32 ps .leaf []
+                  let stShrs := blk.body.toList.filterMap fun
+                    | .assign r (.bin .shr .w64 a (.imm 1)) => some (r, a)
+                    | _ => none
+                  bfs fuel (ups ++ work) (seen.insert u) (stStores ++ acc) (stShrs ++ shrs)
+    bfs 32 ps .leaf [] []
 
 /-- Filter dominating `memEq` facts that survive across a non-loop merge `ch` dominated by `dom`:
-keeps every `mf` provably disjoint from all stores along paths from `dom` to `ch`. -/
+keeps every `mf` provably disjoint from all stores along paths from `dom` to `ch`. Resolves
+local `shr .w64 a 1` index definitions from blocks between `dom` and `ch`. -/
 private def mergeSurvivingMemEq (F : Func) (doms : Array Nat) (predsList : Array (List Label))
     (sc : GvnScope) (dom ch : Label) : List MemFact :=
   if sc.memEq.isEmpty then []
   else match collectMergeStores F doms predsList dom ch with
   | none => []
-  | some [] => sc.memEq
-  | some stores =>
+  | some ([], _) => sc.memEq
+  | some (stores, shrDefs) =>
+      let localShrs : Src.NatMap SymExpr :=
+        shrDefs.foldl (init := .leaf) fun m (r, a) =>
+          m.insert r (mkBin .shr .w64 (argToSym (symOf sc) (substArg sc.copyMap a)) (.imm 1))
+      let symLookup (x : VReg) : SymExpr :=
+        match localShrs.get? x with
+        | some e => e
+        | none => symOf sc x
       let storeSyms := stores.map fun (sw, sm) =>
         let sm1 := foldConstIndex sc.copyMap (substAddr sc.copyMap sm)
-        (sw, (addrToSym (symOf sc) sm1).norm)
+        (sw, (addrToSym symLookup sm1).norm)
       sc.memEq.filter fun mf =>
         storeSyms.all fun (sw, sa) => symAddrDisjointEx sc.facts mf.width mf.addr sw sa
 
@@ -1610,8 +1622,78 @@ def elimRedundantMasksFunc (F : Func) : Func :=
     | s => s
   { F with blocks := F.blocks.map fun blk => { blk with body := blk.body.map rewriteStmt } }
 
-/-- Combined mask-narrowing + GVN + DSE + DCE + `mulAddCarry64` fusion + unreachable-block pruning
-pass on one function.
+/-- Blocks belonging to any natural loop of `F`. -/
+private def loopMemberBlocks (F : Func) : Src.NatSet :=
+  let n := F.blocks.size
+  let doms := F.dominators
+  let preds := F.preds
+  (List.range n).foldl (init := .leaf) fun acc h =>
+    if h == 0 then acc
+    else
+      let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+      if backs.isEmpty then acc
+      else
+        let lnodes := naturalLoopNodes n preds h backs
+        lnodes.toList.foldl (fun s (b, _) => s.insert b) acc
+
+/-- Mark trivial single-predecessor empty-body forward-jump out-of-bounds / empty-array fallback
+arms as `cold := true` strictly outside natural loops (preserving hot-loop fallthrough layout). -/
+def markOobArmsCold (F : Func) : Func :=
+  let n := F.blocks.size
+  if n < 2 then F
+  else
+    let inLoop := loopMemberBlocks F
+    let preds := F.predCounts
+    let isTrivialFallback (l : Label) : Bool :=
+      !inLoop.contains l &&
+      preds[l]?.getD 0 == 1 &&
+      match F.blocks[l]? with
+      | some b =>
+          !b.cold && b.params.isEmpty && b.body.isEmpty &&
+          match b.term with
+          | .jump e => e.target > l && e.args.all (fun | .imm _ => true | _ => false)
+          | _ => false
+      | none => false
+    let rec reachesMemOp : Nat → Label → Bool
+      | 0, _ => false
+      | fuel + 1, l =>
+          match F.blocks[l]? with
+          | none => false
+          | some b =>
+              if b.body.any (fun | .assign _ (.load ..) | .store .. => true | _ => false) then true
+              else match b.term with
+              | .jump e => e.target > l && reachesMemOp fuel e.target
+              | .br _ _ _ _ t f =>
+                  (t.target > l && !(F.blocks[t.target]?.map Block.cold |>.getD true) && reachesMemOp fuel t.target) ||
+                  (f.target > l && !(F.blocks[f.target]?.map Block.cold |>.getD true) && reachesMemOp fuel f.target)
+              | _ => false
+    let coldMarks : Src.NatSet :=
+      (List.range n).foldl (init := .leaf) fun acc b =>
+        if inLoop.contains b then acc
+        else match F.blocks[b]? with
+        | none => acc
+        | some blk =>
+            let cand? : Option (Label × Label) :=
+              match blk.term with
+              | .br .tnz .w64 (.v _) (.imm 1) t f => some (t.target, f.target)
+              | .br .tz .w64 (.v _) (.imm 1) t f => some (f.target, t.target)
+              | .br .ult .w64 _ _ t f | .br .ule .w64 _ _ t f => some (f.target, t.target)
+              | .br .ugt .w64 _ _ t f | .br .uge .w64 _ _ t f => some (t.target, f.target)
+              | _ => none
+            match cand? with
+            | some (coldArm, hotArm) =>
+                if coldArm != hotArm && isTrivialFallback coldArm && reachesMemOp 4 hotArm then
+                  acc.insert coldArm
+                else acc
+            | none => acc
+    if coldMarks.toList.isEmpty then F
+    else
+      { F with blocks := (List.range n).toArray.map fun b =>
+          let blk := F.blocks[b]!
+          if coldMarks.contains b then { blk with cold := true } else blk }
+
+/-- Combined mask-narrowing + GVN + DSE + DCE + `mulAddCarry64` fusion + non-loop cold-OOB
+marking + unreachable-block pruning pass on one function.
 Repeats `gvnPassFunc + pruneUnreachable` up to 3 times whenever dead arms were pruned, so newly
 exposed single-predecessor blocks immediately receive full fact/copy/memory forwarding. -/
 def gvnFunc (F : Func) : Func :=
@@ -1625,6 +1707,6 @@ def gvnFunc (F : Func) : Func :=
   let F2 := gvnIter 3 F0
   let F3 := dseFunc F2
   let F4 := dceFunc F3
-  fuseMulAddCarryFunc F4
+  markOobArmsCold (fuseMulAddCarryFunc F4)
 
 end IxCC.Lir.Opt

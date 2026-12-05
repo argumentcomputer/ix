@@ -2828,6 +2828,43 @@ theorem runLocalAt_sim (p : Program) (fi : FunId)
             exact checkProgramWithPlan_sim hcond.1 args mem ctx
           · exact Sem.Sim.refl (fun _ => rfl) _
 
+private theorem runPruneAt_sameIfaceAt (p : Program) (fi : FunId) :
+    SameIfaceAt p (runPruneAt p fi) fi := by
+  unfold runPruneAt
+  cases hpfi : p.funcs[fi]? with
+  | none => exact SameIfaceAt.refl p fi
+  | some F =>
+      dsimp only
+      split
+      · exact SameIfaceAt.refl p fi
+      · split
+        · exact SameIfaceAt.refl p fi
+        · split
+          · rename_i hcond
+            rw [Bool.and_eq_true] at hcond
+            exact ⟨sameIface_of_checkProgramWithPlan hcond.1, fun fj hne => by
+              simp [Array.set!_eq_setIfInBounds, Ne.symm hne]⟩
+          · exact SameIfaceAt.refl p fi
+
+theorem runPruneAt_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => eval p k args mem ctx)
+      (fun k => eval (Lir.Opt.runPruneAt p fi) k args mem ctx) := by
+  unfold Lir.Opt.runPruneAt
+  cases p.funcs[fi]? with
+  | none => exact Sem.Sim.refl (fun _ => rfl) _
+  | some F =>
+      dsimp only
+      split
+      · exact Sem.Sim.refl (fun _ => rfl) _
+      · split
+        · exact Sem.Sim.refl (fun _ => rfl) _
+        · split
+          · rename_i hcond
+            rw [Bool.and_eq_true] at hcond
+            exact checkProgramWithPlan_sim hcond.1 args mem ctx
+          · exact Sem.Sim.refl (fun _ => rfl) _
+
 private theorem runCompactAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (runCompactAt p fi) fi := by
   unfold runCompactAt
@@ -3210,6 +3247,42 @@ private theorem splitCriticalEdgesAt_withMain (p : Program) (g fi : FunId) :
   unfold splitCriticalEdgesAt
   cases p.funcs[fi]? <;> rfl
 
+private theorem mergeJumpOnlyAt_sameIfaceAt (p : Program) (fi : FunId) :
+    SameIfaceAt p (mergeJumpOnlyAt p fi) fi := by
+  unfold mergeJumpOnlyAt; dsimp only
+  have h0 := mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at h0 ⊢
+  split
+  · exact SameIfaceAt.refl p fi
+  · have h1 : SameIfaceAt p (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) fi := by
+      split
+      · exact h0
+      · exact h0.trans (splitCriticalEdgesAt_sameIfaceAt q0 fi)
+    generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at h1 ⊢
+    split
+    · exact h1.trans (runPruneAt_sameIfaceAt q1 fi)
+    · exact SameIfaceAt.refl p fi
+
+theorem mergeJumpOnlyAt_sim (p : Program) (fi : FunId)
+    (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id
+      (fun k => eval p k args mem ctx)
+      (fun k => eval (mergeJumpOnlyAt p fi) k args mem ctx) := by
+  unfold mergeJumpOnlyAt; dsimp only
+  have hs0 := mergeJumpFuncLoop_sim mergeJumpFuel p fi args mem ctx
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at hs0 ⊢
+  split
+  · exact Sem.Sim.refl (fun _ => rfl) _
+  · have hs1 : Sem.Sim Eq id (fun k => eval p k args mem ctx)
+        (fun k => eval (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) k args mem ctx) := by
+      split
+      · exact hs0
+      · exact sim_eq_comp (eval_mono _ args mem ctx) hs0 (splitCriticalEdgesAt_sim q0 fi args mem ctx)
+    generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at hs1 ⊢
+    split
+    · exact sim_eq_comp (eval_mono _ args mem ctx) hs1 (runPruneAt_sim q1 fi args mem ctx)
+    · exact Sem.Sim.refl (fun _ => rfl) _
+
 private theorem mergeJumpAt_sameIfaceAt (p : Program) (fi : FunId) :
     SameIfaceAt p (mergeJumpAt p fi) fi := by
   unfold mergeJumpAt; dsimp only
@@ -3223,7 +3296,7 @@ private theorem mergeJumpAt_sameIfaceAt (p : Program) (fi : FunId) :
       · exact h0.trans (splitCriticalEdgesAt_sameIfaceAt q0 fi)
     generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at h1 ⊢
     split
-    · exact h1.trans (runLocalAt_sameIfaceAt q1 fi)
+    · exact (h1.trans (runLocalAt_sameIfaceAt q1 fi)).trans (mergeJumpOnlyAt_sameIfaceAt _ fi)
     · exact SameIfaceAt.refl p fi
 
 theorem mergeJumpAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
@@ -3240,7 +3313,8 @@ theorem mergeJumpAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = 
     generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at h1 ⊢
     split
     · rename_i hchk
-      exact wellFormed_of_sameIfaceAt hwf (h1.trans (runLocalAt_sameIfaceAt q1 fi)) hchk
+      exact wellFormed_of_sameIfaceAt hwf
+        ((h1.trans (runLocalAt_sameIfaceAt q1 fi)).trans (mergeJumpOnlyAt_sameIfaceAt _ fi)) hchk
     · exact hwf
 
 theorem mergeJumpAt_sim (p : Program) (fi : FunId)
@@ -3260,7 +3334,9 @@ theorem mergeJumpAt_sim (p : Program) (fi : FunId)
       · exact sim_eq_comp (eval_mono _ args mem ctx) hs0 (splitCriticalEdgesAt_sim q0 fi args mem ctx)
     generalize hq1 : (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) = q1 at hs1 ⊢
     split
-    · exact sim_eq_comp (eval_mono _ args mem ctx) hs1 (runLocalAt_sim q1 fi args mem ctx)
+    · exact sim_eq_comp (eval_mono _ args mem ctx)
+        (sim_eq_comp (eval_mono _ args mem ctx) hs1 (runLocalAt_sim q1 fi args mem ctx))
+        (mergeJumpOnlyAt_sim _ fi args mem ctx)
     · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem mergeJumpPassLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
@@ -3343,7 +3419,8 @@ private theorem sinkLoadAt_sameIfaceAt (p : Program) (fi : FunId) :
   split
   · exact SameIfaceAt.refl p fi
   · split
-    · exact (sinkLoadFuncLoop_sameIfaceAt sinkLoadFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)
+    · exact ((sinkLoadFuncLoop_sameIfaceAt sinkLoadFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)).trans
+        (mergeJumpOnlyAt_sameIfaceAt _ fi)
     · exact SameIfaceAt.refl p fi
 
 theorem sinkLoadAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = true) :
@@ -3354,7 +3431,8 @@ theorem sinkLoadAt_wellFormed {p : Program} {fi : FunId} (hwf : p.wellFormed = t
   · split
     · rename_i hchk
       exact wellFormed_of_sameIfaceAt hwf
-        ((sinkLoadFuncLoop_sameIfaceAt sinkLoadFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)) hchk
+        (((sinkLoadFuncLoop_sameIfaceAt sinkLoadFuel p fi).trans (runLocalAt_sameIfaceAt _ fi)).trans
+          (mergeJumpOnlyAt_sameIfaceAt _ fi)) hchk
     · exact hwf
 
 theorem sinkLoadAt_sim (p : Program) (fi : FunId)
@@ -3367,8 +3445,10 @@ theorem sinkLoadAt_sim (p : Program) (fi : FunId)
   · exact Sem.Sim.refl (fun _ => rfl) _
   · split
     · exact sim_eq_comp (eval_mono _ args mem ctx)
-        (sinkLoadFuncLoop_sim sinkLoadFuel p fi args mem ctx)
-        (runLocalAt_sim _ fi args mem ctx)
+        (sim_eq_comp (eval_mono _ args mem ctx)
+          (sinkLoadFuncLoop_sim sinkLoadFuel p fi args mem ctx)
+          (runLocalAt_sim _ fi args mem ctx))
+        (mergeJumpOnlyAt_sim _ fi args mem ctx)
     · exact Sem.Sim.refl (fun _ => rfl) _
 
 theorem sinkLoadPassLoop_wellFormed : ∀ (fuel : Nat) (doneFns : Src.NatSet) {p : Program},
@@ -4085,6 +4165,31 @@ private theorem runLocalAt_withMain (p : Program) (g fi : FunId) :
               rw [hck, hwf]
               split <;> rfl
 
+private theorem runPruneAt_withMain (p : Program) (g fi : FunId) :
+    runPruneAt { p with main := g } fi = { runPruneAt p fi with main := g } := by
+  cases p with
+  | mk funcs main =>
+      unfold runPruneAt
+      dsimp only
+      cases funcs[fi]? with
+      | none => rfl
+      | some F =>
+          dsimp only
+          split
+          · rfl
+          · split
+            · rfl
+            · have hck := checkProgramWithPlan_withMain_eq
+                (p := { main := main, funcs })
+                (q := { main := main, funcs := funcs.set! fi (pruneUnreachable F) })
+                rfl
+                { funcs := (Array.replicate funcs.size none).set! fi (some (inferFuncPlan F (pruneUnreachable F))) }
+                g
+              have hwf := checkFuncWf_withMain { main := main, funcs := funcs.set! fi (pruneUnreachable F) } g fi
+              dsimp only at hck hwf
+              rw [hck, hwf]
+              split <;> rfl
+
 private theorem runCompactAt_withMain (p : Program) (g fi : FunId) :
     runCompactAt { p with main := g } fi = { runCompactAt p fi with main := g } := by
   cases p with
@@ -4308,6 +4413,34 @@ private theorem mergeJumpFuncLoop_withMain : ∀ (fuel : Nat) (p : Program) (g f
               | none => rfl
               | some p1 => exact mergeJumpFuncLoop_withMain fuel p1 g fi
 
+private theorem mergeJumpOnlyAt_withMain (p : Program) (g fi : FunId) :
+    mergeJumpOnlyAt { p with main := g } fi = { mergeJumpOnlyAt p fi with main := g } := by
+  unfold mergeJumpOnlyAt; dsimp only
+  rw [mergeJumpFuncLoop_withMain mergeJumpFuel p g fi]
+  have hsi0 := (mergeJumpFuncLoop_sameIfaceAt mergeJumpFuel p fi).1
+  generalize hq0 : mergeJumpFuncLoop mergeJumpFuel p fi = q0 at hsi0 ⊢
+  have heq : (({ q0 with main := g } : Program) == { p with main := g }) = (q0 == p) := by
+    cases q0 with
+    | mk qf qm =>
+        cases p with
+        | mk pf pm =>
+            have hmain : qm = pm := hsi0.1
+            subst hmain
+            simp [BEq.beq]
+  rw [heq]
+  split
+  · rfl
+  · dsimp only
+    have hq1 : (if checkFuncWf { q0 with main := g } fi = true then { q0 with main := g }
+        else splitCriticalEdgesAt { q0 with main := g } fi)
+        = { (if checkFuncWf q0 fi = true then q0 else splitCriticalEdgesAt q0 fi) with main := g } := by
+      rw [checkFuncWf_withMain]
+      cases checkFuncWf q0 fi
+      · exact splitCriticalEdgesAt_withMain q0 g fi
+      · rfl
+    rw [hq1, runPruneAt_withMain, checkFuncWf_withMain]
+    split <;> split <;> rfl
+
 private theorem mergeJumpAt_withMain (p : Program) (g fi : FunId) :
     mergeJumpAt { p with main := g } fi = { mergeJumpAt p fi with main := g } := by
   unfold mergeJumpAt; dsimp only
@@ -4333,7 +4466,7 @@ private theorem mergeJumpAt_withMain (p : Program) (g fi : FunId) :
       cases checkFuncWf q0 fi
       · exact splitCriticalEdgesAt_withMain q0 g fi
       · rfl
-    rw [hq1, runLocalAt_withMain, checkFuncWf_withMain]
+    rw [hq1, runLocalAt_withMain, mergeJumpOnlyAt_withMain, checkFuncWf_withMain]
     split <;> split <;> rfl
 
 private theorem mergeJumpPassLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),
@@ -4386,7 +4519,7 @@ private theorem sinkLoadAt_withMain (p : Program) (g fi : FunId) :
   rw [heq]
   split
   · rfl
-  · rw [runLocalAt_withMain, checkFuncWf_withMain]
+  · rw [runLocalAt_withMain, mergeJumpOnlyAt_withMain, checkFuncWf_withMain]
     split <;> rfl
 
 private theorem sinkLoadPassLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program) (g : FunId),

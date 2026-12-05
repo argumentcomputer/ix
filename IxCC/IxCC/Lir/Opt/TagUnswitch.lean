@@ -690,13 +690,45 @@ def peelAndBceOneLoop (F : Func) (h : Label) : Option Func := do
             (pBlk :: acc, ex)
   some { F with blocks := (before ++ preGuards ++ preHops ++ after ++ fastBlks ++ peelBlksRev.reverse ++ extraPost).toArray }
 
-/-- Apply `peelAndBceOneLoop` to the first qualifying tag-unswitched fast loop of `G` (up to 2 loops). -/
+/-- Count `[arr + 8]` header loads and `.trap` blocks inside the natural loop rooted at `h`. -/
+def loopHeaderTrapCost (F : Func) (h : Label) : Nat :=
+  let doms := F.dominators
+  let preds := F.preds
+  let backs := (preds[h]?.getD []).filter fun b => Lir.Func.dominates doms h b
+  if backs.isEmpty then 0
+  else
+    let lnodes := naturalLoopNodes F.blocks.size preds h backs
+    (lnodes.toList.map Prod.fst).foldl (init := 0) fun acc b =>
+      match F.blocks[b]? with
+      | none => acc
+      | some blk =>
+          let hdrs := blk.body.toList.countP fun
+            | .assign _ (.load .w64 .zero { base := some (.v _), index := none, disp := 8 }) => true
+            | _ => false
+          let trap := match blk.term with | .trap => 1 | _ => 0
+          acc + hdrs + trap
+
+/-- Count non-cold loops in `F` whose `(hdrLoads + traps)` cost is strictly below `bound`. -/
+def countFastLoopsBelow (F : Func) (bound : Nat) : Nat :=
+  (loopHeaders F).countP fun h =>
+    !((F.blocks[h]?.map Block.cold).getD true) && loopHeaderTrapCost F h < bound
+
+/-- Apply `peelAndBceOneLoop` to qualifying tag-unswitched fast loops of `G` (up to 2 loops),
+keeping each peel only when it strictly creates a non-cold loop with fewer `hdrLoads + traps`. -/
 def peelAndBceFastLoops (G : Func) : Func :=
   let rec go : Nat → Func → Func
     | 0, cur => cur
     | fuel + 1, cur =>
-        match (loopHeaders cur).findSome? (peelAndBceOneLoop cur) with
-        | some cur' => go fuel (gvnFunc cur')
+        match (loopHeaders cur).findSome? (fun h =>
+          let before := loopHeaderTrapCost cur h
+          if before == 0 then none
+          else match peelAndBceOneLoop cur h with
+          | none => none
+          | some cand =>
+              let cur' := gvnFunc cand
+              if countFastLoopsBelow cur' before > countFastLoopsBelow cur before then some cur'
+              else none) with
+        | some cur' => go fuel cur'
         | none => cur
   go 2 G
 
