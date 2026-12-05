@@ -5,21 +5,22 @@ import IxMP.Mpn.Push
 /-!
 # Truncating subtraction of naturals (`IxMP.Nat.Sub`)
 
-`subLimbs a b` on canonical arrays: zero unless `a > b` (decided by `cmpLimbs`, usually at the top
+`subLimbsPush a b` on canonical arrays: zero unless `a > b` (decided by `cmpLimbs`, usually at the top
 limb); otherwise the limbs of `a - b` in a fresh array (`IxMP.Mpn.subPush`), the operands only read
 (lane S's R8). `subLimbsIn`: the in-place variant, `b` subtracted from `a` in place by
 `IxMP.Mpn.subNIn` (the borrow stops as soon as it is absorbed), which consumes `a`.
-`Natural.sub x y := ofLimbs (subLimbs x.limbs y.limbs)`, Lean's truncating `-`; `Natural.subIn` on
-`subLimbsIn`. Proved in `IxMP.Nat.Proof.Sub`.
+The live form `subLimbs` (used by `Natural.sub`) is `subLimbsIn` (measured faster with kept operands,
+as for `addLimbs`). `Natural.sub x y := ofLimbs (subLimbs x.limbs y.limbs)`, Lean's truncating `-`;
+`Natural.subIn` on `subLimbsIn`. Proved in `IxMP.Nat.Proof.Sub`.
 -/
 
 set_option autoImplicit false
 
 namespace IxMP.Natural
 
-/-- **The limbs of `a - b`** (truncating) in a fresh array, for canonical limb arrays (not
-normalized). -/
-def subLimbs (a b : Array UInt64) : Array UInt64 :=
+/-- The limbs of `a - b` (truncating) in a fresh array (the operands only read), for canonical limb
+arrays. -/
+def subLimbsPush (a b : Array UInt64) : Array UInt64 :=
   if b.size ≤ a.size then
     match cmpLimbs a b with
     | .gt => Mpn.subPush a b
@@ -37,6 +38,10 @@ def subLimbsIn (a b : Array UInt64) : Array UInt64 :=
     | .gt => subCore a b h
     | _ => #[]
   else #[]
+
+/-- **The limbs of `a - b`** (truncating), the live form (`subLimbsIn`, as for `addLimbs`); the switch
+is this one line. -/
+def subLimbs (a b : Array UInt64) : Array UInt64 := subLimbsIn a b
 
 /-- **Truncating subtraction** (`x - y = 0` when `x ≤ y`, as Lean's `Nat`; the operands are only
 read). -/
