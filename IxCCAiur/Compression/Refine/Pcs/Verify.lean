@@ -203,11 +203,11 @@ theorem heightsMax_le : ∀ (hs : NatList) (g : Nat), (∀ x ∈ hs.toL, x ≤ g
     have h2 := heightsMax_le rest g (fun y hy => hall y (by simp [NatList.toL, hy]))
     split <;> omega
 
-private def HeightsDesc (prevH : Nat) : NatList → Prop
+def HeightsDesc (prevH : Nat) : NatList → Prop
   | .nil => True
   | .cons h rest => h ≤ prevH ∧ HeightsDesc h rest
 
-private theorem heightsDesc_insertHeightDesc : ∀ (hs : NatList) (lh prevH : Nat),
+theorem heightsDesc_insertHeightDesc : ∀ (hs : NatList) (lh prevH : Nat),
     HeightsDesc prevH hs → lh ≤ prevH → HeightsDesc prevH (insertHeightDesc hs lh)
   | .nil, lh, prevH, _, hle => ⟨hle, trivial⟩
   | .cons h rest, lh, prevH, ⟨hh, hrest⟩, hle => by
@@ -220,7 +220,7 @@ private theorem heightsDesc_insertHeightDesc : ∀ (hs : NatList) (lh prevH : Na
       · rename_i hne hge
         exact ⟨hh, heightsDesc_insertHeightDesc rest lh h hrest (by omega)⟩
 
-private theorem heightsDesc_collectHeightsDesc : ∀ (lds : NatList) (lb : Nat) (acc : NatList)
+theorem heightsDesc_collectHeightsDesc : ∀ (lds : NatList) (lb : Nat) (acc : NatList)
     (prevH : Nat), HeightsDesc prevH acc → (∀ ld ∈ lds.toL, ld + lb ≤ prevH) →
     HeightsDesc prevH (collectHeightsDesc lds lb acc)
   | .nil, _, _, _, hacc, _ => hacc
@@ -229,7 +229,7 @@ private theorem heightsDesc_collectHeightsDesc : ∀ (lds : NatList) (lb : Nat) 
       (heightsDesc_insertHeightDesc acc (ld + lb) prevH hacc (hall ld (by simp [NatList.toL])))
       (fun x hx => hall x (by simp [NatList.toL, hx]))
 
-private theorem bucketsDesc_buildInitBuckets : ∀ (hs : NatList) (ow : ExtGlList) (prevH : Nat),
+theorem bucketsDesc_buildInitBuckets : ∀ (hs : NatList) (ow : ExtGlList) (prevH : Nat),
     HeightsDesc prevH hs → BucketsDesc prevH (buildInitBuckets hs ow)
   | .nil, _, _, _ => trivial
   | .cons h rest, ow, _, ⟨hh, hrest⟩ =>
