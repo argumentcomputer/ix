@@ -1,0 +1,278 @@
+import IxMP.Word
+import IxMP.Mpn.Cmp
+
+/-!
+# Kernels over one work buffer (`IxMP.Mpn.Work`)
+
+The linear kernels and the schoolbook product of the subquadratic multiplications
+(`IxMP.Mpn.Karatsuba`), over windows of **one** array `w`: every operand window and the destination
+window are windows of `w` itself. Values in `IxMP.Mpn.Proof.Work`.
+
+**Why one array.** A recursive product writes operands for its own sub-products (`|a₀ - a₁|`,
+`|b₀ - b₁|`) and must read them back in the recursive call. A function returns one array only (no
+pair: lane S's R2), so those operands cannot live in a second array that is written at one level and
+handed back; and passing one array both as the consumed destination and as a borrowed operand of the
+same call makes the destination shared, so its first store copies all of it
+(`rt_rc_arr_ensure_uniq_u64`). Lane M's kernels (`IxMP.Mpn.Add`, `Row`, …) take the destination and the
+operands as separate arrays, which suits the top level but not this recursion. Here the work buffer is
+the only array, consumed and returned by every kernel, and the operands are read from it.
+
+* `copyW w d a e`: `w[d, n) := w[a, e)` (`n = e - a`).
+* `addCW w d a e c`, `subCW w d a e c`: `w[d, n) := w[a, e) ± c`, the carry (borrow) into `w[d + n]`.
+* `addW w d a b e c`, `subW w d a b e c`: `w[d, n) := w[a, e) ± w[b, n) ± c`, the carry (borrow) into
+  `w[d + n]`.
+* `addInW w d b e f c`, `subInW w d b e f c`: `w[d, f) ±= w[b, e) + c` modulo the window, the carry
+  (borrow) run through `w[d + n, f)` by `incW`, `decW` and stopped as soon as it is absorbed.
+* `isZeroW w a e`, `ltUnW w a na b nb`: tests (`ltUnW` compares an `na`-limb window with an
+  `nb ≤ na`-limb one; the equal-length part is lane M's `cmpN`, with the same array on both sides,
+  which only reads it).
+* `absDiffW w d a na b nb lt`: `w[d, na) := |w[a, na) - w[b, nb)|` when `lt` says which is smaller.
+* `mulRowW w d a e m c`, `addMulRowW w d a e m c`: the rows `w[d, n + 1) := (w[d, n) +) w[a, e) * m + c`.
+* `addRowsW w d a e b f`, `mulBaseW w d a na b nb`: the schoolbook product
+  `w[d, na + nb) := w[a, na) * w[b, nb)` (rows over `b`).
+
+**Code shape** (lane S's R1–R8, lane M's findings 5, 8, 9; lane L's A2). Every loop takes at most six
+parameters and no proof parameter; the bounds are tested at run time (under the specifications'
+hypotheses the tests always pass); the running indices advance together and the loop ends at a
+bound on the source index. Loads are proof-indexed and each loaded limb is read by the next binding or
+followed by another load; in a multiply-add the destination limb is loaded first, the carry limb out
+is bound before the store. Carries through `IxMP.Word.addCarryLo/Out`, `subBorrowLo/Out`. No pair, no
+limb array in a constructor field, no array built from literals.
+-/
+
+set_option autoImplicit false
+
+namespace IxMP.Mpn
+
+/-! ## Copies and carries -/
+
+/-- **`copyW w d a e`**: `w[d, d + (e - a)) := w[a, e)`. -/
+def copyW (w : Array UInt64) (d a e : Nat) : Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then copyW (w.set d w[a] hd) (d + 1) (a + 1) e
+      else w
+    else w
+  else w
+termination_by e - a
+
+/-- **`addCW w d a e c`**: `w[d, n) := w[a, e) + c` (`n = e - a`, `c` of 0 or 1), the carry out into
+`w[d + n]`. -/
+def addCW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then
+        let x := w[a]
+        let r := IxMP.Word.addCarryLo x 0 c
+        let c' := IxMP.Word.addCarryOut x 0 c
+        addCW (w.set d r hd) (d + 1) (a + 1) e c'
+      else w
+    else w
+  else if hd : d < w.size then w.set d c hd else w
+termination_by e - a
+
+/-- **`subCW w d a e c`**: `w[d, n) := w[a, e) - c` modulo `(2^64)^n` (`c` of 0 or 1), the borrow out
+into `w[d + n]`. -/
+def subCW (w : Array UInt64) (d a e : Nat) (c : UInt64) : Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then
+        let x := w[a]
+        let r := IxMP.Word.subBorrowLo x 0 c
+        let c' := IxMP.Word.subBorrowOut x 0 c
+        subCW (w.set d r hd) (d + 1) (a + 1) e c'
+      else w
+    else w
+  else if hd : d < w.size then w.set d c hd else w
+termination_by e - a
+
+/-! ## Addition and subtraction of two windows -/
+
+/-- **`addW w d a b e c`**: `w[d, n) := w[a, e) + w[b, n) + c` (`n = e - a`), the carry out into
+`w[d + n]`. -/
+def addW (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then
+        if hb : b < w.size then
+          let x := w[a]
+          let y := w[b]
+          let r := IxMP.Word.addCarryLo x y c
+          let c' := IxMP.Word.addCarryOut x y c
+          addW (w.set d r hd) (d + 1) (a + 1) (b + 1) e c'
+        else w
+      else w
+    else w
+  else if hd : d < w.size then w.set d c hd else w
+termination_by e - a
+
+/-- **`subW w d a b e c`**: `w[d, n) := w[a, e) - w[b, n) - c` modulo `(2^64)^n` (`n = e - a`), the
+borrow out into `w[d + n]`. -/
+def subW (w : Array UInt64) (d a b e : Nat) (c : UInt64) : Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then
+        if hb : b < w.size then
+          let x := w[a]
+          let y := w[b]
+          let r := IxMP.Word.subBorrowLo x y c
+          let c' := IxMP.Word.subBorrowOut x y c
+          subW (w.set d r hd) (d + 1) (a + 1) (b + 1) e c'
+        else w
+      else w
+    else w
+  else if hd : d < w.size then w.set d c hd else w
+termination_by e - a
+
+/-! ## In place -/
+
+/-- Add 1 to the window `w[d, f)` in place, stopping at the first limb that does not wrap. -/
+def incW (w : Array UInt64) (d f : Nat) : Array UInt64 :=
+  if d < f then
+    if hd : d < w.size then
+      let x := w[d]
+      let r := x + 1
+      if r < x then incW (w.set d r hd) (d + 1) f
+      else w.set d r hd
+    else w
+  else w
+termination_by f - d
+
+/-- Subtract 1 from the window `w[d, f)` in place, stopping at the first limb that does not wrap. -/
+def decW (w : Array UInt64) (d f : Nat) : Array UInt64 :=
+  if d < f then
+    if hd : d < w.size then
+      let x := w[d]
+      let r := x - 1
+      if x < r then decW (w.set d r hd) (d + 1) f
+      else w.set d r hd
+    else w
+  else w
+termination_by f - d
+
+/-- **`addInW w d b e f c`**: `w[d, f) := w[d, f) + w[b, e) + c` modulo `(2^64)^(f - d)`, for
+`e - b ≤ f - d`; past the source the carry is run by `incW` and stops when absorbed. -/
+def addInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
+  if b < e then
+    if hd : d < w.size then
+      if hb : b < w.size then
+        let x := w[d]
+        let y := w[b]
+        let r := IxMP.Word.addCarryLo x y c
+        let c' := IxMP.Word.addCarryOut x y c
+        addInW (w.set d r hd) (d + 1) (b + 1) e f c'
+      else w
+    else w
+  else if c = 0 then w else incW w d f
+termination_by e - b
+
+/-- **`subInW w d b e f c`**: `w[d, f) := w[d, f) - w[b, e) - c` modulo `(2^64)^(f - d)`, for
+`e - b ≤ f - d`; past the source the borrow is run by `decW` and stops when absorbed. -/
+def subInW (w : Array UInt64) (d b e f : Nat) (c : UInt64) : Array UInt64 :=
+  if b < e then
+    if hd : d < w.size then
+      if hb : b < w.size then
+        let x := w[d]
+        let y := w[b]
+        let r := IxMP.Word.subBorrowLo x y c
+        let c' := IxMP.Word.subBorrowOut x y c
+        subInW (w.set d r hd) (d + 1) (b + 1) e f c'
+      else w
+    else w
+  else if c = 0 then w else decW w d f
+termination_by e - b
+
+/-! ## Tests and the absolute difference -/
+
+/-- **`isZeroW w a e`**: every limb of `w[a, e)` is zero. -/
+def isZeroW (w : Array UInt64) (a e : Nat) : Bool :=
+  if a < e then
+    if ha : a < w.size then
+      if w[a] = 0 then isZeroW w (a + 1) e else false
+    else true
+  else true
+termination_by e - a
+
+/-- **`ltUnW w a na b nb`**: the window `w[a, na)` is below the window `w[b, nb)`, for `nb ≤ na`:
+the limbs of the first above `nb` are zero and its low `nb` limbs compare below the second. -/
+def ltUnW (w : Array UInt64) (a na b nb : Nat) : Bool :=
+  if h : a + nb ≤ w.size ∧ b + nb ≤ w.size then
+    isZeroW w (a + nb) (a + na) && cmpN w a w b nb h.1 h.2 == .lt
+  else false
+
+/-- The high limbs of `absDiffW`: `w[d + nb, na - nb) := w[a + nb, na - nb) - w[d + nb]` (the borrow
+of the low part, read back from the limb it was written to), the last borrow into `w[d + na]`. -/
+def absDiffHiW (w : Array UInt64) (d a na nb : Nat) : Array UInt64 :=
+  if h : d + nb < w.size then subCW w (d + nb) (a + nb) (a + na) w[d + nb] else w
+
+/-- **`absDiffW w d a na b nb lt`**: `w[d, na) := |w[a, na) - w[b, nb)|` for `nb ≤ na`, where `lt`
+says that the first window is the smaller (`ltUnW`). The low `nb` limbs are one subtraction (its
+borrow into `w[d + nb]`); the limbs above take the first window's limbs less that borrow
+(`absDiffHiW`; zero limbs and a zero borrow when `lt`). The limb `w[d + na]` receives the last
+borrow. -/
+def absDiffW (w : Array UInt64) (d a na b nb : Nat) (lt : Bool) : Array UInt64 :=
+  if lt then absDiffHiW (subW w d b a (b + nb) 0) d a na nb
+  else absDiffHiW (subW w d a b (a + nb) 0) d a na nb
+
+/-! ## Schoolbook rows and product -/
+
+/-- **`mulRowW w d a e m c`**: `w[d, n) := w[a, e) * m + c` (`n = e - a`), the carry limb into
+`w[d + n]`. -/
+def mulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then
+        let x := w[a]
+        let hw := IxMP.Word.mulWideHi x m
+        let lw := IxMP.Word.mulWideLo x m
+        let r := IxMP.Word.addCarryLo lw c 0
+        let k := IxMP.Word.addCarryOut lw c 0
+        let c' := hw + k
+        mulRowW (w.set d r hd) (d + 1) (a + 1) e m c'
+      else w
+    else w
+  else if hd : d < w.size then w.set d c hd else w
+termination_by e - a
+
+/-- **`addMulRowW w d a e m c`**: `w[d, n) := w[d, n) + w[a, e) * m + c` (`n = e - a`), the carry
+limb into `w[d + n]` (the old limb there is overwritten). -/
+def addMulRowW (w : Array UInt64) (d a e : Nat) (m c : UInt64) : Array UInt64 :=
+  if a < e then
+    if hd : d < w.size then
+      if ha : a < w.size then
+        let t := w[d]
+        let x := w[a]
+        let hw := IxMP.Word.mulWideHi x m
+        let lw := IxMP.Word.mulWideLo x m
+        let s := IxMP.Word.addCarryLo lw t 0
+        let k1 := IxMP.Word.addCarryOut lw t 0
+        let r := IxMP.Word.addCarryLo s c 0
+        let k2 := IxMP.Word.addCarryOut s c 0
+        let c' := hw + k1 + k2
+        addMulRowW (w.set d r hd) (d + 1) (a + 1) e m c'
+      else w
+    else w
+  else if hd : d < w.size then w.set d c hd else w
+termination_by e - a
+
+/-- Rows `b ..< f` of a schoolbook product: row `j` adds `w[a, e) * w[b + j]` at `d + j`. -/
+def addRowsW (w : Array UInt64) (d a e b f : Nat) : Array UInt64 :=
+  if b < f then
+    if hb : b < w.size then
+      let m := w[b]
+      addRowsW (addMulRowW w d a e m 0) (d + 1) a e (b + 1) f
+    else w
+  else w
+termination_by f - b
+
+/-- **`mulBaseW w d a na b nb`**: `w[d, na + nb) := w[a, na) * w[b, nb)` (schoolbook, rows over `b`),
+for `0 < nb`. -/
+def mulBaseW (w : Array UInt64) (d a na b nb : Nat) : Array UInt64 :=
+  if 0 < nb then
+    if hb : b < w.size then
+      let m := w[b]
+      addRowsW (mulRowW w d a (a + na) m 0) (d + 1) a (a + na) (b + 1) (b + nb)
+    else w
+  else w
+
+end IxMP.Mpn

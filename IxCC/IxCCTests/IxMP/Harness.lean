@@ -66,6 +66,9 @@ structure OpSpec where
   timeShape : Nat → Nat × Nat × Nat
   /-- The GMP twin's `mpn` kernel code for this operation (timing only), if any. -/
   mpn : Option Nat := none
+  /-- A second GMP kernel to time against (a label and its code), e.g. GMP's own schoolbook product
+  beside `mpn_mul`; rows `gmp-alt` and `bwl-alt`. -/
+  alt : Option (String × Nat) := none
 
 structure FixtureSpec where
   /-- The directory under `benchmarks/fixtures/`. -/
@@ -138,9 +141,9 @@ def ixmpNat : FixtureSpec where
     { code := 3, name := "cmp-full", timeShape := fun n => (n, n, 0), mpn := some 103 },
     { code := 4, name := "addN", timeShape := fun n => (n, n, 0), mpn := some 100 },
     { code := 5, name := "subN", timeShape := fun n => (n, n, 0), mpn := some 101 },
-    { code := 6, name := "beq", timeShape := fun n => (n, n, 0), mpn := some 102 },
-    { code := 7, name := "blt", timeShape := fun n => (n, n, 0), mpn := some 102 },
-    { code := 8, name := "ble", timeShape := fun n => (n, n, 0), mpn := some 102 }]
+    { code := 6, name := "beq", timeShape := fun n => (n, n, 0) },
+    { code := 7, name := "blt", timeShape := fun n => (n, n, 0) },
+    { code := 8, name := "ble", timeShape := fun n => (n, n, 0) }]
 
 /-- `ixmp-addw` (lane W): `ixmp-add`'s addition and subtraction with each limb's sum and carry from
 `IxMP.Word.addCarryLo/Out` and `subBorrowLo/Out`, limb components IxCC names by statement
@@ -154,7 +157,41 @@ def ixmpAddW : FixtureSpec where
     { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
     { code := 1, name := "sub", timeShape := fun n => (n + 1, n, 0) }]
 
-def fixtures : List FixtureSpec := [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat]
+/-- `ixmp-nmul` (lane M): IxMP's multiplication (`IxmpNmul.lean`, which imports `IxMP.Nat`):
+`Natural.mul` (schoolbook, rows `mulRow`/`addMulRow`), and the kernels `mul1`, `addMul1`, `subMul1` on
+`a` and `b[0]`. Per-limb figures divide by `n`: for `mul` (`n × n`) divide again by `n` for a figure
+per limb product. `mul` is also timed against GMP's own schoolbook product (`alt`, code 114,
+`__gmpn_mul_basecase`), which separates the basecase gap from the algorithm gap. -/
+def ixmpNmul : FixtureSpec where
+  name := "ixmp-nmul"
+  subject := "IxmpNmul"
+  gmpTwin := some "ixmp_nmul_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "mul", timeShape := fun n => (n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 1, name := "mul1", timeShape := fun n => (n, 1, 0), mpn := some 111 },
+    { code := 2, name := "addMul1", timeShape := fun n => (n, 1, 0), mpn := some 112 },
+    { code := 3, name := "subMul1", timeShape := fun n => (n, 1, 0), mpn := some 113 }]
+
+/-- `ixmp-ndiv` (lane M): IxMP's division by a limb (`IxMP.Mpn.divRem1N`), decimal printing
+(`IxMP.Natural.toDecimalChars`, `Nat.toDigits 10`), and `Natural.add`/`addIn`/`sub`/`subIn` with
+operands kept across repetitions (rule R8: the borrowed forms read them; the in-place forms copy one
+each repetition). The reading and the consuming operations are timed in separate loops. -/
+def ixmpNdiv : FixtureSpec where
+  name := "ixmp-ndiv"
+  subject := "IxmpNdiv"
+  gmpTwin := some "ixmp_ndiv_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "divRem1", timeShape := fun n => (n, 1, 0), mpn := some 120 },
+    { code := 1, name := "toDecimal", timeShape := fun n => (n, 1, 0), mpn := some 121 },
+    { code := 2, name := "add", timeShape := fun n => (n, n, 0), mpn := some 122 },
+    { code := 3, name := "addIn", timeShape := fun n => (n, n, 0), mpn := some 122 },
+    { code := 4, name := "sub", timeShape := fun n => (n + 1, n, 0), mpn := some 123 },
+    { code := 5, name := "subIn", timeShape := fun n => (n + 1, n, 0), mpn := some 123 }]
+
+def fixtures : List FixtureSpec := [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv]
 
 /-! ## Options -/
 
@@ -667,7 +704,11 @@ def rowsOf (p : Paths) : IO (List Row) := do
     { name := "bwl-mpz", exe := p.gmpBwl, code := fun op => some op.code,
       note := "GMP twin, mpz layer, GMP built for the host" },
     { name := "bwl-mpn", exe := p.gmpBwl, code := fun op => op.mpn,
-      note := "GMP twin, mpn kernel, GMP built for the host" }]
+      note := "GMP twin, mpn kernel, GMP built for the host" },
+    { name := "gmp-alt", exe := p.gmp, code := fun op => op.alt.map (·.2),
+      note := "GMP twin, the operation's second GMP kernel (`alt`, e.g. `mpn_mul_basecase`), distribution GMP" },
+    { name := "bwl-alt", exe := p.gmpBwl, code := fun op => op.alt.map (·.2),
+      note := "GMP twin, the operation's second GMP kernel, GMP built for the host" }]
   all.filterM fun r => r.exe.pathExists
 
 structure Launch where
@@ -768,8 +809,8 @@ def time (o : Opts) (f : FixtureSpec) : IO Unit := do
     md := md ++ s!"\n## {op.name}\n\n| n | " ++
       " | ".intercalate (rows.map fun r => s!"{r.name} ns") ++ " | " ++
       " | ".intercalate (rows.map fun r => s!"{r.name} c/l") ++
-      " | ixmp i/l | ixmp / gmp-mpn | ixmp / bwl-mpn | outputs |\n|" ++
-      String.join (List.replicate (2 * rows.length + 5) "---:|") ++ "\n"
+      " | ixmp i/l | ixmp / gmp-mpn | ixmp / bwl-mpn | ixmp / gmp-alt | ixmp / bwl-alt | outputs |\n|" ++
+      String.join (List.replicate (2 * rows.length + 7) "---:|") ++ "\n"
     for n in o.sizes do
       -- every row prints the same accumulator at the same REPS
       let mut outs : Array String := #[]
@@ -834,6 +875,7 @@ def time (o : Opts) (f : FixtureSpec) : IO Unit := do
       md := md ++ s!"| {n} | " ++ " | ".intercalate (rows.map fun r => fmt1 (nsOf r.name)) ++ " | " ++
         " | ".intercalate (rows.map fun r => fmt2 (cl r.name)) ++
         s!" | {fmt2 ixIns} | {fmt2 (nsOf "ixmp" / nsOf "gmp-mpn")} | {fmt2 (nsOf "ixmp" / nsOf "bwl-mpn")} | \
+          {fmt2 (nsOf "ixmp" / nsOf "gmp-alt")} | {fmt2 (nsOf "ixmp" / nsOf "bwl-alt")} | \
           {if agree then "agree" else "DIFFER"} |\n"
       say (s!"{op.name} n={n}: " ++ ", ".intercalate (rows.map fun r => s!"{r.name} {fmt1 (nsOf r.name)} ns"))
       IO.FS.writeFile (p.out / "time.jsonl") (String.join (lines.toList.map (· ++ "\n")))

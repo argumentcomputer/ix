@@ -467,6 +467,17 @@ seeds against `acc.env`. Callers may still supply a custom `ModeCheckHook`;
 /-- Extensible resource-mode checking gate invoked on an accepted closure (`N5`). -/
 abbrev ModeCheckHook := Accepted → Except Refusal Unit
 
+/-- **The limits of IxCC's `N5` mode check**, at ingress (`resourceModeCheck`) and in
+`verify-exe`'s re-run (`CompileClaim.checkClosureModes`): those of `ix compile`'s mode check
+(`Ix.ModeCheck`, oracle depth 64). The class oracle spends one unit of its depth per binder of a
+telescope (`IxCK.Resource.oTypeClassM`'s `∀` case), so at the default depth (16) it declined on
+the type of `GetElem.noConfusion` (16 binders), which is in the closure of every program that
+indexes an array with `a[i]`: every assertion or mode on such a program was declined at ingress,
+although `ix compile` had accepted it. The limits are part of what an accept claims
+(`IxCK.Resource.ModeSafe lim`), and `IxCK.Resource.Proof.checkSound` holds at every limit
+(`CheckSound` quantifies over them); no IxCC theorem takes the verdict as a hypothesis. -/
+def modeCheckLimits : IxCK.Resource.Limits := { oracle := { depth := 64 } }
+
 /-- N5 resource-mode checking gate backed by `IxCK.Resource.check`. -/
 def resourceModeCheck (acc : Accepted) : Except Refusal Unit := do
   for (a, c) in acc.constants do
@@ -490,7 +501,7 @@ def resourceModeCheck (acc : Accepted) : Except Refusal Unit := do
             message := s!"malformed modes: {e}" }
   | .ok true => pure ()
   | .ok false =>
-    match IxCK.Resource.check {} acc.env subject with
+    match IxCK.Resource.check modeCheckLimits acc.env subject with
     | .accept _ _ => pure ()
     | .refuse at_ w =>
       throw { stage := .modeCheck, outcome := some .rejected,

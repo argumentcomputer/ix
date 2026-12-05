@@ -2,6 +2,7 @@ import IxCC.Recheck
 import IxCC.Recheck.Rc.Replay
 import IxCC.Recheck.Rc.Produce
 import IxCC.Lir.Opt.Driver
+import IxCC.Lir.Opt.TagUnswitch
 
 /-!
 # Certified `--opt` Replay Core & JSON Codec (`Recheck.OptReplay`)
@@ -878,8 +879,10 @@ private def finishPlainRcOptWith (cfg : Config) (front : RcReplay.ProducedFir)
       candidate admittedOwn.borrows admittedOwn.uniqs).mapError fun message =>
     { stage := .rt, code := "rc.lower", message }
   let structLir := Lir.Opt.run lowered.runtime.program
-  let optLir := structLir
-  let optPlan := if withPlan then some (Lir.Opt.inferProgPlan structLir optLir) else none
+  let optLir := Lir.Opt.TagUnswitch.unswitchProgram structLir
+  -- no explicit plan when the unswitch changed a function: the verifier infers it (`validateCert`)
+  let optPlan := if withPlan && optLir == structLir then
+    some (Lir.Opt.inferProgPlan structLir optLir) else none
   let _ ← checkOptCert structLir optLir optPlan
   let reps : Lir.FunId → Option (List Xv.Stacking.ArgRep) :=
     (⟨lowered.runtime, lowered.drop⟩ : Cfg.Rc.Public.Lowered).reps
