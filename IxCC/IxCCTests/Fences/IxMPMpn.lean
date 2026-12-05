@@ -8,11 +8,15 @@ import IxMP.Mpn.Proof.Mul
 import IxMP.Nat.Proof.Mul
 import IxMP.Mpn.Proof.WordCarry
 import IxMP.Mpn.Proof.Row
+import IxMP.Mpn.Proof.Div
+import IxMP.Mpn.Proof.Push
+import IxMP.Nat.Proof.Decimal
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
-`addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow` and
-the one-limb lemmas) and for the explicit natural `IxMP.Natural` (`normalize`, `ofLimbs`, `add`,
-`sub`, `mul`, `cmp`, `beq`, `blt`, `ble`). Every theorem depends on a subset of
+`addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow`,
+`addPush`, `subPush`, `divRem1N` and the one-limb lemmas) and for the explicit natural `IxMP.Natural`
+(`normalize`, `ofLimbs`, `add`, `addIn`, `sub`, `subIn`, `mul`, `cmp`, `beq`, `blt`, `ble`,
+`toDecimal`). Every theorem depends on a subset of
 `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
 `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
@@ -141,3 +145,36 @@ the one-limb lemmas) and for the explicit natural `IxMP.Natural` (`normalize`, `
 
 /-- info: 'IxMP.Mpn.subBorrow_limb' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.subBorrow_limb
+
+/-- info: 'IxMP.Mpn.recip_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.recip_spec
+
+/-- info: 'IxMP.Mpn.div_limb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.div_limb
+
+/-- info: 'IxMP.Mpn.divRem1N_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.divRem1N_spec
+
+/-- info: 'IxMP.Mpn.addPush_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addPush_spec
+
+/-- info: 'IxMP.Mpn.subPush_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.subPush_spec
+
+/-- info: 'IxMP.Natural.natOfLimbs_addLimbsIn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_addLimbsIn
+
+/-- info: 'IxMP.Natural.toNat_addIn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_addIn
+
+/-- info: 'IxMP.Natural.natOfLimbs_subLimbsIn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_subLimbsIn
+
+/-- info: 'IxMP.Natural.toNat_subIn' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_subIn
+
+/-- info: 'IxMP.Natural.toDecimalChars_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toDecimalChars_eq
+
+/-- info: 'IxMP.Natural.toDecimal_eq_repr' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toDecimal_eq_repr
