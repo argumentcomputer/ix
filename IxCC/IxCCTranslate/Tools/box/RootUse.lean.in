@@ -395,9 +395,7 @@ theorem h10_ixvmC_no_False_VSet_instantiated.{u}
                (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
            refRoleBytes ∨
          IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision
-           (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
-         IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr
-           (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) falseAddr) :=
+           (IxCC.AiurBackend.IxVMCertChain.toPureVerifyParams p) refConstBytes) :=
   IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified.{u} hΩ
     hFrontDrv hLinkDrv hGate hBind (verify_run_of_agrees fr.levels.src hag) hcomp physical
     certified bits groupPlan activated hBindFids valid signed rooted outside hrows checked

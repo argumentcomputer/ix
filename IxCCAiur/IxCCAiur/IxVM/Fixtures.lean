@@ -1184,8 +1184,9 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
        let tailBytes :=
          prependDigestWords p0 (prependDigestWords i0
            (prependDigestWords p1 (digestWordsToByteList i1)))
+       let emptyRT : WRoleTable := { version := 1, bound := [], evidence := [] }
        let okPropPlusType :=
-         match insertProjModelsIfPresent dummyC .empty [tKey1, tKey2]
+         match insertProjModelsIfPresent emptyRT dummyC .empty [tKey1, tKey2]
                  [mkInd 0 1, mkInd 1 2] tailBytes with
          | some mk =>
            match addrModelLookup mk p0, addrModelLookup mk i0,
@@ -1198,7 +1199,7 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
            | _, _, _, _ => false
          | none => false
        let okTwoTypes :=
-         match insertProjModelsIfPresent dummyC .empty [tKey1, tKey2]
+         match insertProjModelsIfPresent emptyRT dummyC .empty [tKey1, tKey2]
                  [mkInd 1 1, mkInd 1 1] tailBytes with
          | some mk =>
            match addrModelLookup mk p0, addrModelLookup mk p1 with
@@ -1207,7 +1208,16 @@ private def sealedWrapTreeBlk := sealConst wrapTreeBlk
              Ix.Kernel.keyEqFO e1.key (Ix.Kernel.projModelName tKey2 0)
            | _, _ => false
          | none => false
-       okPropPlusType && okTwoTypes
+       let falseRoleRT : WRoleTable :=
+         { version := 1, bound := [{ roleIdx := roleIdx .false, addr := p0 }], evidence := [],
+           byAddr := addrNatInsert .empty p0 (Nat.succ (roleIdx .false)) }
+       let rejectRoleBound :=
+         (insertSimpleModels falseRoleRT .empty [tKey1] [p0]).isNone &&
+         (insertOneRecIotas falseRoleRT .empty tKey1 false 0 0 1 [p0]).isNone &&
+         (insertRecAndIotaModels falseRoleRT .empty 0 [{ key := tKey1, numRules := 0, isLarge := false }] [p0] []).isNone &&
+         (insertProjModelsIfPresent falseRoleRT dummyC .empty [tKey1, tKey2]
+           [mkInd 1 1, mkInd 1 1] tailBytes).isNone
+       okPropPlusType && okTwoTypes && rejectRoleBound
 
 /-! ## Suite 33: 108-Role Binding Never-Installed Roles, Modeled `ProjRec` Rewrite & Channel-7 Witnesses -/
 

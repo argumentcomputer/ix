@@ -1636,19 +1636,19 @@ private theorem loadModelAdviceStore_authPred {s : Store} {rt : WRoleTable} {blk
                     | false => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                     | true =>
                       dsimp only
-                      cases insertSimpleModels st1.modelKeys _ _ with
+                      cases insertSimpleModels rt st1.modelKeys _ _ with
                       | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                       | some mk1 =>
                         dsimp only
-                        cases insertSimpleModels mk1 _ _ with
+                        cases insertSimpleModels rt mk1 _ _ with
                         | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                         | some mk2 =>
                           dsimp only
-                          cases insertRecAndIotaModels mk2 _ _ _ _ with
+                          cases insertRecAndIotaModels rt mk2 _ _ _ _ with
                           | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                           | some mk3 =>
                             dsimp only
-                            cases insertProjModelsIfPresent lc.c mk3 _ ms _ with
+                            cases insertProjModelsIfPresent rt lc.c mk3 _ ms _ with
                             | none => exact ⟨hP, rfl, rfl, rfl, hNoExitNil⟩
                             | some _ =>
                               refine ⟨hP1, ho1, hos1, ha1, fun a b hmem => ?_⟩
@@ -1869,19 +1869,19 @@ private theorem loadModelAdviceStore_mono (s : Store) (rt : WRoleTable) (blk : D
                     | false => exact ⟨id, fun _ => id⟩
                     | true =>
                       dsimp only
-                      cases insertSimpleModels st1.modelKeys _ _ with
+                      cases insertSimpleModels rt st1.modelKeys _ _ with
                       | none => exact ⟨id, fun _ => id⟩
                       | some mk1 =>
                         dsimp only
-                        cases insertSimpleModels mk1 _ _ with
+                        cases insertSimpleModels rt mk1 _ _ with
                         | none => exact ⟨id, fun _ => id⟩
                         | some mk2 =>
                           dsimp only
-                          cases insertRecAndIotaModels mk2 _ _ _ _ with
+                          cases insertRecAndIotaModels rt mk2 _ _ _ _ with
                           | none => exact ⟨id, fun _ => id⟩
                           | some mk3 =>
                             dsimp only
-                            cases insertProjModelsIfPresent lc.c mk3 _ ms _ with
+                            cases insertProjModelsIfPresent rt lc.c mk3 _ ms _ with
                             | none => exact ⟨id, fun _ => id⟩
                             | some _ => exact hR
     | defn _ | recr _ | axio _ | quot _ | cPrj _ _ _ | rPrj _ _ | iPrj _ _ | dPrj _ _ =>

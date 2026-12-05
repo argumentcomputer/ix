@@ -905,7 +905,7 @@ def CheckEvalAssumedSemantic (V : Type w) [SetTheory V]
     Ix.Kernel.Consistent env ∧
     (∀ cv, ConstantInfo.axiomInfo cv ∈ env.consts → AxiomPolicyInLoaded rt st cv) ∧
     SeedStoredInEnv rt p env pTarget.addr ∧
-    LoadedEnvInv p.index st ∧
+    LoadedEnvInv p.index rt st ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
@@ -959,7 +959,7 @@ def CheckEnvEvalAssumedSemantic (V : Type w) [SetTheory V]
     Ix.Kernel.Consistent env ∧
     (∀ cv, ConstantInfo.axiomInfo cv ∈ env.consts → AxiomPolicyInLoaded rt st cv) ∧
     (∀ a ∈ seeds, addrIsInertRole rt a = false ∧ SeedStoredInEnv rt p env a) ∧
-    LoadedEnvInv p.index st ∧
+    LoadedEnvInv p.index rt st ∧
     BlobTrieAuthIn p st.blobs ∧
     (p.advice = [] → st.modelKeys = .empty) ∧
     (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
@@ -1059,7 +1059,7 @@ theorem verify_check_axiomsTree_sound (V : Type w) [SetTheory V]
       Nonempty (Ix.Kernel.Model V env) ∧
       Ix.Kernel.Consistent env ∧
       SeedStoredInEnv rt p env pTarget.addr ∧
-      LoadedEnvInv p.index st ∧
+      LoadedEnvInv p.index rt st ∧
       (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci) ∧
       (∀ cv, ConstantInfo.axiomInfo cv ∈ env.consts → AxiomPolicyInLoaded rt st cv) := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
@@ -1092,7 +1092,7 @@ theorem verify_checkEnv_axiomsTree_sound (V : Type w) [SetTheory V]
       Nonempty (Ix.Kernel.Model V env) ∧
       Ix.Kernel.Consistent env ∧
       (∀ a ∈ seeds, SeedStoredInEnv rt p env a) ∧
-      LoadedEnvInv p.index st ∧
+      LoadedEnvInv p.index rt st ∧
       (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci) ∧
       (∀ cv, ConstantInfo.axiomInfo cv ∈ env.consts → AxiomPolicyInLoaded rt st cv) := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
@@ -1129,7 +1129,7 @@ theorem verify_eval_axiomsTree_sound (V : Type w) [SetTheory V]
       Nonempty (Ix.Kernel.Model V env) ∧
       Ix.Kernel.Consistent env ∧
       Ix.Kernel.Rules.DefEq env 0 hsem.vIn hsem.vOut ∧
-      LoadedEnvInv p.index st ∧
+      LoadedEnvInv p.index rt st ∧
       (∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci) ∧
       (∀ cv, ConstantInfo.axiomInfo cv ∈ env.consts → AxiomPolicyInLoaded rt st cv) := by
   have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
@@ -1325,10 +1325,10 @@ theorem byteArray_collision_of_byteListOk {raw₁ raw₂ : ByteList}
   ⟨fun hEq => hne (byteArrayOfByteList_inj_of_ok h1 h2 hEq),
    PartitionGlue.addressBlake3_eq_of_blake3PureWords_eq_words hhash⟩
 
-/-- Lift `LoadedBlockProjOrigin` under `LoadedEnvInv p.index st` directly to `BlockProjImageIn p`. -/
-theorem loadedBlockProjOrigin_to_blockProjImageIn {p : VerifyParams} {st : LoadedEnv}
+/-- Lift `LoadedBlockProjOrigin` under `LoadedEnvInv p.index rt st` directly to `BlockProjImageIn p`. -/
+theorem loadedBlockProjOrigin_to_blockProjImageIn {p : VerifyParams} {rt : WRoleTable} {st : LoadedEnv}
     {v idx : Nat} {optCidx : Option Nat} {blk : DigestWords}
-    (hInv : LoadedEnvInv p.index st)
+    (hInv : LoadedEnvInv p.index rt st)
     (hProj : LoadedBlockProjOrigin st v idx optCidx blk) :
     BlockProjImageIn p (byteArrayOfByteList (serWProjConstant v idx optCidx blk)) := by
   obtain ⟨blkLC, ms, hLoc, hBlkInfo, hKind⟩ := hProj
@@ -1460,7 +1460,7 @@ theorem singleton_keptIn_of_origin_runHashed {p : VerifyParams} {rAddr addr : Di
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRawOk : ByteListOk raw)
     (hRT : AuthRoleTableIn p rAddr rt)
-    (hInv : LoadedEnvInv p.index st)
+    (hInv : LoadedEnvInv p.index rt st)
     (hFind : env.find? (keyOfAddr rt addr) = some ci)
     (hOrig : ConstOriginInLoaded rt st ci)
     (hHash : blake3PureWords raw = addr)
@@ -1591,7 +1591,7 @@ theorem no_user_axiom_stored_runHashed {p : VerifyParams} {rAddr : DigestWords}
     {refAxBytes : ByteArray} {pc : ParsedWConst} {a : WAxiom}
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRT : AuthRoleTableIn p rAddr rt)
-    (hInv : LoadedEnvInv p.index st)
+    (hInv : LoadedEnvInv p.index rt st)
     (hOrig : ∀ c ∈ env.consts, ConstOriginInLoaded rt st c)
     (hFind : env.find? (keyOfAddr rt (digestWordsOfAddress (_root_.Address.blake3Pure refAxBytes))) = some ci)
     (hParse : parseWConstantWithRefs (byteListOfByteArray refAxBytes) = some pc)
@@ -1995,19 +1995,19 @@ private theorem seedStoredInEnv_singleton_find_or_constCollision
     rw [hArrEq] at hNeArr hHashArr
     exact Or.inr (Or.inl ⟨raw', by rw [hHash]; exact hMem', hNeArr, hHashArr⟩)
 
-private theorem refFalse_contradiction_or_collision_or_advice
+private theorem refFalse_contradiction_or_collision
     {p : VerifyParams} {rAddr targetAddr falseAddr : DigestWords}
     {rt : WRoleTable} {st : LoadedEnv} {env : Env .anon}
     {refConstBytes : ByteArray}
     (hPOk : PartitionGlue.ParamsByteListOk p)
     (hRT : AuthRoleTableIn p rAddr rt)
-    (hInv : LoadedEnvInv p.index st)
+    (hInv : LoadedEnvInv p.index rt st)
     (hOrig : ∀ ci ∈ env.consts, ConstOriginInLoaded rt st ci)
     (hCons : Ix.Kernel.Consistent env)
     (hSeed : SeedStoredInEnv rt p env targetAddr)
     (hConstHash : digestWordsOfAddress (_root_.Address.blake3Pure refConstBytes) = targetAddr)
     (hFalseConst : IsRefFalseConst rt refConstBytes falseAddr) :
-    ConstBytesCollision p refConstBytes ∨ ModelAdviceRemapsAddr p falseAddr := by
+    ConstBytesCollision p refConstBytes := by
   obtain ⟨hNotRes, hFalseKey, pc, rIdx, hParse, hTyp, hRef, hLt⟩ := hFalseConst
   have hKind : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a) := by
     rcases hTyp with ⟨wd, hinfo, _⟩ | ⟨a, hinfo, _⟩
@@ -2025,7 +2025,10 @@ private theorem refFalse_contradiction_or_collision_or_advice
         hRawHash hParse hKind with hMatch | hRes | hCol2
     · cases hAdvLk : addrModelLookup st.modelKeys falseAddr with
       | some entry =>
-        exact Or.inr (adviceRemapsAddrStore_to_verifyParams (hInv.modelKeysFromAdvice falseAddr entry hAdvLk))
+        have hNoRole := hInv.modelKeysNoRole falseAddr entry hAdvLk
+        unfold keyOfAddr at hFalseKey
+        rw [hNoRole] at hFalseKey
+        exact nomatch hFalseKey
       | none =>
         obtain ⟨_, d₀, _, cv₀, hsing, hcv0, _, _, hAnn⟩ :=
           declMatchesSingleton_type_annot hMatch hKind
@@ -2045,22 +2048,20 @@ private theorem refFalse_contradiction_or_collision_or_advice
         exact False.elim (hCons ci hciMem (rulesAnnot_const_eq hAnn))
     · rw [← hConstHash] at hRes
       rw [hNotRes] at hRes; exact nomatch hRes
-    · rw [hArrEq] at hCol2; exact Or.inl hCol2
-  · exact Or.inl hCol
+    · rw [hArrEq] at hCol2; exact hCol2
+  · exact hCol
 
 /-- **Run-Hashed Consumer-Usable `Check` `no-False` Theorem (ALL validators `3, 4, 10, 11`,
-arbitrary `p.advice`):**
+arbitrary `p.advice` — pure 3-way run-hashed `ByteArray` collision disjunct):**
 given an accepted `IxCCAiur.IxVM.verify p d0..d7 = 1` with `ParamsByteListOk p` matching consumer
 reference bytes `(refClaim, refRoleBytes, refConstBytes)` where `refClaim` is a self-contained
 `Check` claim (any check validator `3, 4, 10, 11`) and `IsRefFalseConst rt refConstBytes falseAddr`
 holds on the ONE concrete `rt`:
-EITHER
+because channel-7 model advice rejects any role-bound address (`ModelKeysNoRole`), `falseAddr` can
+NEVER be remapped by `p.advice`, so EITHER
 1. `ClaimBytesCollision p refClaim` (collision on `p.claim`), OR
 2. `RoleTableBytesCollision p bindingAddr refRoleBytes` (collision on `p.roles` at `bindingAddr`), OR
-3. `ConstBytesCollision p refConstBytes` (collision on `p.consts` or a finite `BlockProjImageIn p`), OR
-4. `ModelAdviceRemapsAddr p falseAddr` (`falseAddr` is explicitly named as a model override inside
-   a valid channel-7 advice payload in `p.advice` for an authenticated `.muts` block in `p.consts`;
-   provably `False` when `p.advice = []`). -/
+3. `ConstBytesCollision p refConstBytes` (collision on `p.consts` or a finite `BlockProjImageIn p`). -/
 theorem verify_check_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
@@ -2080,8 +2081,7 @@ theorem verify_check_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     RoleTableBytesCollision p
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
-    ConstBytesCollision p refConstBytes ∨
-    ModelAdviceRemapsAddr p falseAddr := by
+    ConstBytesCollision p refConstBytes := by
   have hClaimHash : blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at h
     cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
@@ -2107,23 +2107,21 @@ theorem verify_check_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     rw [hpCtxEq] at hRT'
     rw [hpTargetEq] at hSeed
     rcases authRoleTableIn_eq_ref_or_collision hPOk hRT' hRoleHash hRoleParse with rfl | hRoleCol
-    · rcases refFalse_contradiction_or_collision_or_advice hPOk hRT' hInv hOrig hCons hSeed hConstHash hFalseConst with
-        hConstCol | hAdvRemap
-      · exact Or.inr (Or.inr (Or.inl hConstCol))
-      · exact Or.inr (Or.inr (Or.inr hAdvRemap))
+    · exact Or.inr (Or.inr
+        (refFalse_contradiction_or_collision hPOk hRT' hInv hOrig hCons hSeed hConstHash hFalseConst))
     · exact Or.inr (Or.inl hRoleCol)
   · exact Or.inl hClaimCol
 
 /-- **Run-Hashed Consumer-Usable `Check` `no-False` Theorem (`p.advice = []`, ALL validators
 `3, 4, 10, 11`, pure 3-way run-hashed `ByteArray` collision disjunct):**
-eliminates `ModelAdviceRemapsAddr` unconditionally when `p.advice = []`. -/
+delegates directly to `verify_check_no_False_runHashed_anyAdvice` (kept for compatibility). -/
 theorem verify_check_no_False_runHashed (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
     {rt : WRoleTable} {falseAddr : DigestWords}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hNoAdv : p.advice = [])
+    (_hNoAdv : p.advice = [])
     (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .check)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
@@ -2137,16 +2135,12 @@ theorem verify_check_no_False_runHashed (V : Type w) [SetTheory V]
     RoleTableBytesCollision p
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
-    ConstBytesCollision p refConstBytes := by
-  rcases verify_check_no_False_runHashed_anyAdvice V h hPOk hRef hKind hSC hRoleHash hRoleParse
-      hConstHash hFalseConst with h1 | h2 | h3 | hAdv
-  · exact Or.inl h1
-  · exact Or.inr (Or.inl h2)
-  · exact Or.inr (Or.inr h3)
-  · exact False.elim (not_modelAdviceRemapsAddr_of_advice_nil hNoAdv hAdv)
+    ConstBytesCollision p refConstBytes :=
+  verify_check_no_False_runHashed_anyAdvice V h hPOk hRef hKind hSC hRoleHash hRoleParse
+    hConstHash hFalseConst
 
 /-- **Run-Hashed Consumer-Usable `CheckEnv` `no-False` Theorem (ALL validators `3, 4, 10, 11`,
-arbitrary `p.advice`).** -/
+arbitrary `p.advice` — pure 3-way run-hashed `ByteArray` collision disjunct).** -/
 theorem verify_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
     {refClaim refRoleBytes refConstBytes : ByteArray}
@@ -2169,8 +2163,7 @@ theorem verify_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     RoleTableBytesCollision p
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
-    ConstBytesCollision p refConstBytes ∨
-    ModelAdviceRemapsAddr p falseAddr := by
+    ConstBytesCollision p refConstBytes := by
   have hClaimHash : blake3PureWords p.claim = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ := by
     unfold IxCCAiur.IxVM.verify verifyClaimStore at h
     cases hrc : p.index.readClaim ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩ with
@@ -2197,10 +2190,8 @@ theorem verify_checkEnv_no_False_runHashed_anyAdvice (V : Type w) [SetTheory V]
     rw [hpRootEq] at hAuthTree
     rcases authRoleTableIn_eq_ref_or_collision hPOk hRT' hRoleHash hRoleParse with rfl | hRoleCol
     · have hIn := hSeedMem seeds hAuthTree
-      rcases refFalse_contradiction_or_collision_or_advice hPOk hRT' hInv hOrig hCons
-          (hAll _ hIn).2 rfl hFalseConst with hConstCol | hAdvRemap
-      · exact Or.inr (Or.inr (Or.inl hConstCol))
-      · exact Or.inr (Or.inr (Or.inr hAdvRemap))
+      exact Or.inr (Or.inr
+        (refFalse_contradiction_or_collision hPOk hRT' hInv hOrig hCons (hAll _ hIn).2 rfl hFalseConst))
     · exact Or.inr (Or.inl hRoleCol)
   · exact Or.inl hClaimCol
 
@@ -2212,7 +2203,7 @@ theorem verify_checkEnv_no_False_runHashed (V : Type w) [SetTheory V]
     {rt : WRoleTable} {falseAddr : DigestWords}
     (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
     (hPOk : PartitionGlue.ParamsByteListOk p)
-    (hNoAdv : p.advice = [])
+    (_hNoAdv : p.advice = [])
     (hRef : digestWordsOfAddress (_root_.Address.blake3Pure refClaim) = ⟨d0, d1, d2, d3, d4, d5, d6, d7⟩)
     (hKind : (parseClaimHeader (byteListOfByteArray refClaim)).kind = .checkEnv)
     (hSC : ClaimBytesSelfContained (byteListOfByteArray refClaim))
@@ -2229,13 +2220,9 @@ theorem verify_checkEnv_no_False_runHashed (V : Type w) [SetTheory V]
     RoleTableBytesCollision p
       (parseClaimContext (parseClaimHeader (byteListOfByteArray refClaim)).rest).bindingAddr
       refRoleBytes ∨
-    ConstBytesCollision p refConstBytes := by
-  rcases verify_checkEnv_no_False_runHashed_anyAdvice V h hPOk hRef hKind hSC hRoleHash hRoleParse
-      hSeedMem hFalseConst with h1 | h2 | h3 | hAdv
-  · exact Or.inl h1
-  · exact Or.inr (Or.inl h2)
-  · exact Or.inr (Or.inr h3)
-  · exact False.elim (not_modelAdviceRemapsAddr_of_advice_nil hNoAdv hAdv)
+    ConstBytesCollision p refConstBytes :=
+  verify_checkEnv_no_False_runHashed_anyAdvice V h hPOk hRef hKind hSC hRoleHash hRoleParse
+    hSeedMem hFalseConst
 
 /-- **Run-Hashed Binding + Self-Contained `Check` Composition:**
 under `ParamsByteListOk pB ∧ ParamsByteListOk pT`, upgrades `RoleTableCollisionAt` in
@@ -2275,8 +2262,8 @@ theorem verify_binding_and_check_composed_runHashed (V : Type w) [SetTheory V]
         Ix.Kernel.Consistent envB ∧
         Nonempty (Ix.Kernel.Model V envT) ∧
         Ix.Kernel.Consistent envT ∧
-        LoadedEnvInv pB.index stB ∧
-        LoadedEnvInv pT.index stT ∧
+        LoadedEnvInv pB.index rt stB ∧
+        LoadedEnvInv pT.index rt stT ∧
         (∀ ci ∈ envB.consts, ConstOriginInLoaded rt stB ci) ∧
         (∀ ci ∈ envT.consts, ConstOriginInLoaded rt stT ci) ∧
         SeedStoredInEnv rt pT envT targetAddr) := by

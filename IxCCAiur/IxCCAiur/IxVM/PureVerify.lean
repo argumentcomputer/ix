@@ -503,16 +503,16 @@ def loadModelAdviceStore (s : Store) (rt : WRoleTable) (blockAddr : DigestWords)
                   match pTail.ok with
                   | false => fail
                   | true =>
-                    match insertSimpleModels st1.modelKeys typeKeys pTail.typeModels with
+                    match insertSimpleModels rt st1.modelKeys typeKeys pTail.typeModels with
                     | none => fail
                     | some mk1 =>
-                      match insertSimpleModels mk1 ctorKeys pTail.ctorModels with
+                      match insertSimpleModels rt mk1 ctorKeys pTail.ctorModels with
                       | none => fail
                       | some mk2 =>
-                        match insertRecAndIotaModels mk2 indLvls recMetas pTail.recModels pTail.iotas with
+                        match insertRecAndIotaModels rt mk2 indLvls recMetas pTail.recModels pTail.iotas with
                         | none => fail
                         | some mk3 =>
-                          match insertProjModelsIfPresent lc.c mk3 typeKeys ms pTail.tail with
+                          match insertProjModelsIfPresent rt lc.c mk3 typeKeys ms pTail.tail with
                           | none => fail
                           | some mk4 =>
                             let st2 : LoadedEnv :=

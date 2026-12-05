@@ -1499,8 +1499,7 @@ theorem ixvmC_alias_check_no_False_genuine_VSet
            (IxCCAiur.IxVM.Wire.parseClaimHeader
              (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
          refRoleBytes ∨
-       IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
-       IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr) := by
+       IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨p, hConc⟩ :=
     ixvmC_sound_alias.{u + 1} Ix.Kernel.VSet.{u} hc prepared lw hbc hix compiled physical certified
@@ -1840,7 +1839,7 @@ theorem h10_ixvmC_sound_of_driverCertified_translator (V : Type w) [Ix.Kernel.Se
 replacing the vacuous `∀ rt` / `ByteList` form, closing `A0d-1` / `A1d-4` / `C1d-6` / `C2d-3`):**
 Eliminates `SetTheory V` via `Ix.Kernel.VSet.OmegaUniverses.{u}` and composes directly with
 `IxCCAiur.IxVM.ConsistencyCorollary.ixvmC_conclusion_check_no_False_VSet` (run-hashed
-`ConstBytesCollision` and run-authenticated `ModelAdviceRemapsAddr`). -/
+`ConstBytesCollision` for arbitrary `p.advice`). -/
 theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
     (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
     (l : Driver.TypedLinked) (fr : Driver.Front) (fuelEraseMin rootIdx : Nat)
@@ -1944,8 +1943,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_certifiedCutover
              (IxCCAiur.IxVM.Wire.parseClaimHeader
                (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
            refRoleBytes ∨
-         IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
-         IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr) := by
+         IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hValid, _, p, hConc⟩ :=
     h10_ixvmC_sound_of_certifiedCutover.{u + 1} Ix.Kernel.VSet.{u} l fr fuelEraseMin rootIdx
@@ -2073,8 +2071,7 @@ theorem h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified
              (IxCCAiur.IxVM.Wire.parseClaimHeader
                (IxCCAiur.IxVM.Wire.byteListOfByteArray refClaim)).rest).bindingAddr
            refRoleBytes ∨
-         IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes ∨
-         IxCCAiur.IxVM.AxiomsTreeSemantics.ModelAdviceRemapsAddr (IxVMCertChain.toPureVerifyParams p) falseAddr) := by
+         IxCCAiur.IxVM.AxiomsTreeSemantics.ConstBytesCollision (IxVMCertChain.toPureVerifyParams p) refConstBytes) := by
   let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
   obtain ⟨hValid, _, p, hConc⟩ :=
     h10_ixvmC_sound_of_driverCertified_translator.{u + 1} Ix.Kernel.VSet.{u} hFrontDrv hLinkDrv
