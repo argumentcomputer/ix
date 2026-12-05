@@ -2,7 +2,7 @@ import IxMP.Nat
 
 /-! # Rule probe `ixmp-rule-log2` (lane W; lane M's findings 8 and 10)
 
-Lane M's probe `BitsO` (`/home/jcb/projects/ix-ixmp/mpn/plans/ixmp-mpn/probe/BitsO.lean`) on the harness interface:
+Lane M's probe `BitsO` (`plans/ixmp-mpn/probe/BitsO.lean` on lane M's branch) on the harness interface:
 its first `IxMP.Natural.log2` (the top limb loaded, then `64 * (n - 1)` computed, then `clz` of the limb) and
 `ofNat` (limbs pushed straight from `UInt64.ofNat` of a `Nat` onto `#[]`), copied as they were before lane M's fix
 `a1b92f824d`, on an operand of `na + 1` limbs with the top bit set. Before lane W's B2 the `NatDemand` guard on the
