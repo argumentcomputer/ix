@@ -3,6 +3,7 @@ import IxMP.Word
 import IxMP.Bridge
 import IxMP.Mpn
 import IxMP.Nat
+import IxMP.Algs
 
 /-!
 # IxMP, the certified numeric library
@@ -11,6 +12,7 @@ import IxMP.Nat
   arithmetic); imports nothing beyond `Init`.
 * `IxMP.Word`: the 64-bit limb primitives, with bodies that run on the certified route.
 * `IxMP.Mpn`, `IxMP.Nat`: the kernel layer and the operations (lane M).
+* `IxMP.Algs`: subquadratic multiplication, Karatsuba in one work buffer (lane A).
 * `IxMP.Bridge`: the existing limb readings of the compiler and its libraries equal IxMP's.
 
 Every IxMP theorem is fenced in `IxCCTests.Fences.IxMP*`, within the three standard axioms.

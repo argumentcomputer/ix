@@ -39,12 +39,12 @@ theorem natOfLimbs_subPush (a b : Array UInt64) (h : b.size ≤ a.size)
 
 theorem natOfLimbs_empty : natOfLimbs (#[] : Array UInt64).toList = 0 := rfl
 
-/-- **`subLimbs` is truncating subtraction** on canonical arrays. -/
-theorem natOfLimbs_subLimbs (a b : Array UInt64) (ha : Canonical a.toList)
+/-- **`subLimbsPush` is truncating subtraction** on canonical arrays. -/
+theorem natOfLimbs_subLimbsPush (a b : Array UInt64) (ha : Canonical a.toList)
     (hb : Canonical b.toList) :
-    natOfLimbs (subLimbs a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
+    natOfLimbs (subLimbsPush a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
   have hc := cmpLimbs_eq a b ha hb
-  unfold subLimbs
+  unfold subLimbsPush
   split
   · rename_i hsz
     cases hcmp : cmpLimbs a b with
@@ -106,6 +106,12 @@ theorem natOfLimbs_subLimbsIn (a b : Array UInt64) (ha : Canonical a.toList)
       Nat.pow_le_pow_right (Nat.two_pow_pos 64) (by omega)
     rw [natOfLimbs_empty]
     omega
+
+/-- **`subLimbs` is truncating subtraction** (the live form) on canonical arrays. -/
+theorem natOfLimbs_subLimbs (a b : Array UInt64) (ha : Canonical a.toList)
+    (hb : Canonical b.toList) :
+    natOfLimbs (subLimbs a b).toList = natOfLimbs a.toList - natOfLimbs b.toList :=
+  natOfLimbs_subLimbsIn a b ha hb
 
 /-- **`sub` is Lean's truncating subtraction.** -/
 theorem toNat_sub (x y : Natural) : (sub x y).toNat = x.toNat - y.toNat := by

@@ -229,7 +229,7 @@ theorem rshiftPush_spec (a : Array UInt64) (s : UInt64) (hs : s.toNat < 64) :
     exact ⟨hsz, hv⟩
   · rw [dite_eq_right h]
     have h0 : a.size = 0 := by omega
-    refine ⟨by rw [h0]; rfl, ?_⟩
-    rw [h0, natOfWindow_zero, natOfWindow_zero, Nat.zero_div]
+    refine ⟨rfl, ?_⟩
+    rw [h0, natOfWindow_zero, Nat.zero_div]
 
 end IxMP.Mpn

@@ -12,12 +12,15 @@ import IxMP.Mpn.Proof.Div
 import IxMP.Mpn.Proof.Push
 import IxMP.Mpn.Proof.Shift
 import IxMP.Nat.Proof.Decimal
+import IxMP.Nat.Proof.DivLimb
+import IxMP.Nat.Proof.Bits
+import IxMP.Nat.Proof.Logic
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
 `addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow`,
 `addPush`, `subPush`, `lshiftPush`, `rshiftPush`, `divRem1N` and the one-limb lemmas) and for the explicit natural `IxMP.Natural`
-(`normalize`, `ofLimbs`, `add`, `addIn`, `sub`, `subIn`, `mul`, `cmp`, `beq`, `blt`, `ble`,
-`toDecimal`). Every theorem depends on a subset of
+(`normalize`, `ofLimbs`, `ofNat`, `add`, `addIn`, `sub`, `subIn`, `mul`, `cmp`, `beq`, `blt`, `ble`,
+`toDecimal`, `divLimb`, `modLimb`, `shiftLeft`, `shiftRight`, `pred`, `log2`, `land`, `lor`, `xor`). Every theorem depends on a subset of
 `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
 `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
@@ -185,3 +188,42 @@ import IxMP.Nat.Proof.Decimal
 
 /-- info: 'IxMP.Mpn.rshiftPush_spec' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.rshiftPush_spec
+
+/-- info: 'IxMP.Natural.divLimb_modLimb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divLimb_modLimb
+
+/-- info: 'IxMP.Natural.toNat_divLimb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divLimb
+
+/-- info: 'IxMP.Natural.toNat_modLimb' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_modLimb
+
+/-- info: 'IxMP.Natural.natOfLimbs_addLimbsPush' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_addLimbsPush
+
+/-- info: 'IxMP.Natural.natOfLimbs_subLimbsPush' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_subLimbsPush
+
+/-- info: 'IxMP.Natural.toNat_shiftLeft' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_shiftLeft
+
+/-- info: 'IxMP.Natural.toNat_shiftRight' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_shiftRight
+
+/-- info: 'IxMP.Natural.toNat_pred' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_pred
+
+/-- info: 'IxMP.Natural.toNat_ofNat' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_ofNat
+
+/-- info: 'IxMP.Natural.toNat_log2' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_log2
+
+/-- info: 'IxMP.Natural.toNat_land' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_land
+
+/-- info: 'IxMP.Natural.toNat_lor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_lor
+
+/-- info: 'IxMP.Natural.toNat_xor' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_xor
