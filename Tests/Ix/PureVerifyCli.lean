@@ -18,9 +18,8 @@ Verifies the Phase 5 zero-FFI verifier cutover:
 3. Pure-Lean `Ixon.deEnvVerifiedLazy` loading on `ix verify --ixe`:
    - Accepts valid canonical `.ixe` + `.ixes` partition.
    - Rejects 1-bit payload/merkle-root tamper and trailing-byte tampering.
-4. `runLive`: full end-to-end live Protocol `v6` STARK proof generation (`ix prove`) and
-   100% pure-Lean `ix verify --ixvm-vk <vk> --aiur-artifact <absent>` (proving zero `.ixa`
-   loading and zero `rs_formal_system_verify` FFI), plus 5 negative tamper controls
+4. `runLive` proves a real IxVM claim, checks it through default verification,
+   `--rust-verifier`, and `--ixvm-vk <vk> --aiur-artifact <absent>`, then exercises five tamper controls
    (proof bit-flip, trailing byte, bad magic, tampered VK, wrong claim).
 -/
 
@@ -300,8 +299,8 @@ def run : IO UInt32 := do
     return 1
 
 /-- End-to-end live Protocol `v6` test: proves a real IxVM `Check` claim via `ix prove`,
-then verifies it with 100% pure-Lean `ix verify --ixvm-vk <vk> --aiur-artifact <absent>`
-(proving zero `.ixa` loading and zero `rs_formal_system_verify` FFI), plus 5 tamper controls:
+then checks the same proof on the default, Rust and explicit-key verification paths.
+The explicit-key path runs with `--aiur-artifact <absent>` and five tamper controls:
 1-bit proof flip, trailing proof byte, bad `IXAIUR2\0` magic, tampered `.vk`, and wrong claim. -/
 def runLive : IO UInt32 := do
   try
@@ -353,10 +352,23 @@ def runLive : IO UInt32 := do
       -- Pass a nonexistent `--aiur-artifact` alongside `--ixvm-vk` to PROVE zero `.ixa` loading!
       let absentIxa := (dir / "absent.ixa").toString
 
-      -- 2. Positive: 100% pure-Lean `ix verify --ixvm-vk <vk> --aiur-artifact <absent>`
+      let acceptance := s!"ok: proof {proofHex} verifies claim"
+      let (defaultCode, defaultOut) ← runIx #["verify", proofHex]
+      unless defaultCode == 0 && mentions defaultOut acceptance &&
+          !mentions defaultOut BatchVerifier.rustOnlyNotice do
+        throw (IO.userError s!"pure-verify-live: default ix verify failed ({defaultCode}):\n{defaultOut}")
+      let (rustCode, rustOut) ← runIx #["verify", "--rust-verifier", proofHex]
+      unless rustCode == 0 && mentions rustOut acceptance && mentions rustOut BatchVerifier.rustOnlyNotice do
+        throw (IO.userError s!"pure-verify-live: Rust ix verify failed ({rustCode}):\n{rustOut}")
+
+      let (mixedCode, mixedOut) ← runIx #["verify", "--rust-verifier", "--ixvm-vk", vkFile.toString, proofHex]
+      unless mixedCode != 0 && mentions mixedOut "cannot be combined" do
+        throw (IO.userError s!"pure-verify-live: conflicting verifier flags returned {mixedCode}:\n{mixedOut}")
+
+      -- The explicit-key path must verify without loading an artifact.
       let (vCode, vOut) ← runIx #["verify", "--ixvm-vk", vkFile.toString,
         "--aiur-artifact", absentIxa, proofHex]
-      unless vCode == 0 && mentions vOut s!"ok: proof {proofHex} verifies claim" do
+      unless vCode == 0 && mentions vOut acceptance && mentions vOut BatchVerifier.productionNotice do
         throw (IO.userError s!"pure-verify-live: pure-Lean ix verify failed ({vCode}):\n{vOut}")
 
       -- Helper to write a mutated proof wrapper into the hermetic store
@@ -370,6 +382,9 @@ def runLive : IO UInt32 := do
 
       -- 3. Negative control A: 1-bit flip in proof payload
       let mutBitHex ← writeMutated { wrapper with proof := flipByte wrapper.proof (wrapper.proof.size - 1) }
+      let (defaultBadCode, defaultBadOut) ← runIx #["verify", mutBitHex]
+      if defaultBadCode == 0 then
+        throw (IO.userError s!"pure-verify-live: default ix verify accepted the tampered proof\n{defaultBadOut}")
       let (cA, oA) ← runIx #["verify", "--ixvm-vk", vkFile.toString, "--aiur-artifact", absentIxa, mutBitHex]
       if cA == 0 then
         throw (IO.userError s!"pure-verify-live: accepted 1-bit tampered proof!\n{oA}")
@@ -404,7 +419,7 @@ def runLive : IO UInt32 := do
       if cE == 0 then
         throw (IO.userError s!"pure-verify-live: accepted proof with forged claim!\n{oE}")
 
-      IO.println s!"pure-verify-live: PASSED (real Protocol v6 IxVM proof {proofHex} verified purely in Lean via --ixvm-vk {vkHex} with absent .ixa; 5/5 tamper controls rejected)"
+      IO.println s!"pure-verify-live: proof {proofHex} verified on the default, Rust and --ixvm-vk paths. Tamper controls passed."
       return 0
   catch e =>
     IO.eprintln s!"pure-verify-live: {e}"

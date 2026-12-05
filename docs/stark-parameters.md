@@ -343,11 +343,12 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `(S + 11)(Q + N) / 2^128`, applies to every accepted key under
    `Pinned.keyOk` alone.
 
-   *Which verifier runs.* `ix verify` decides acceptance of IxVM and
-   aggregation batch proofs with the Lean verifier
-   `Ix.Cert.MultiStark.verifyBatchBytes` (`Ix.Cli.BatchVerifier`), the
-   verifier of these statements, and requires the Rust verifier to agree;
-   `--rust-verifier` lets the Rust verifier alone decide. The generated-key
+   *Which verifier runs.* For IxVM and aggregation batch proofs, default
+   `ix verify` requires `Pinned.ixVerifyAccepts`, the Rust verifier and
+   `PinnedVerifier.verifyBytesPinnedProduction` to accept.
+   `Pinned.ixVerifyAccepts` runs `Ix.Cert.MultiStark.verifyBatchBytes` with
+   the key hypotheses of the soundness statements. The `--rust-verifier`
+   flag selects the Rust verifier alone. The generated-key
    statements take the fixed traces as a hypothesis: `Ix.Cert.MultiStark.FixedTables`
    computes them from the compiled program and `fixedCheck` checks that the
    key commits to them.
