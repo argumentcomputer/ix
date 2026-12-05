@@ -16,6 +16,12 @@ and marks `x` as an immediate (`immArgs`) before `jmp`, eliminating the wasted 7
 (and unnecessary join captures) on every `arr[i]!` across all K4 benchmarks, while `Lir.Opt` DCE
 eliminates the unused `v_fresh` binding.
 
+Only a `Nat` primitive counts as a demand; a word primitive (`Lam.Prim.word`) does not. A word
+operand (a limb loaded from a packed `UInt64` array) can be a raw machine word, and the guard, a
+`Nat` primitive, would lower it as a tagged immediate (checked below `2^63`), stopping on full
+limbs; a value read only by word operations is left as it is. Counting fewer demands only removes
+guards, so `demandsNat_stuck` keeps its statement.
+
 Every function here is total (zero `partial`, zero `sorry`) and formally proved sound in
 `IxCC.Own.Plain.Proof.NatDemand`. -/
 
@@ -102,12 +108,13 @@ def maskArgHas (x : Nat) : List Bool → List Arg → Bool
 mutual
 /-- Conservative static analysis: returns `true` only if evaluating `code` under any environment
 where `x` is not `.lit (.nat _)` (and every non-recursive join `j` in `J` demands its masked
-parameters as `Nat`s) is guaranteed to evaluate to `.stuck`. -/
+parameters as `Nat`s) is guaranteed to evaluate to `.stuck`. The demand is a `Nat` primitive
+reading `x`; a word primitive reading `x` is passed over like any pure binding. -/
 def demandsNat (J : Src.NatMap (List Bool)) (x : Nat) : Code → Bool
   | .bind y r body =>
     match r with
     | .prim op as =>
-      if !op.isArr && argsHas x as then true
+      if !op.isArr && !op.isWord && argsHas x as then true
       else if y != x && rhsPureNoTrap r then demandsNat J x body
       else false
     | _ =>

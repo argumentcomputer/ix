@@ -439,10 +439,10 @@ private theorem demandsNat_stuck (P : Program) (k : Nat) :
       cases r with
       | prim op as =>
         simp only [demandsNat] at hdem
-        by_cases hsc : (!op.isArr && argsHas x as) = true
+        by_cases hsc : (!op.isArr && !op.isWord && argsHas x as) = true
         · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hsc
           simp only [eval]
-          rw [evalRhs_scalar_stuck hsc.1 hsc.2 hnn]
+          rw [evalRhs_scalar_stuck hsc.1.1 hsc.2 hnn]
         · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at hdem
           split at hdem
           · next hcond =>
