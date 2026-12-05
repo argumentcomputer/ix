@@ -18,7 +18,10 @@ the certified route since lane W's stage W-a) and `IxMP.Word.mulWideLo` (`UInt64
 numbering takes from the same `mul`), the high word first. The carry between limbs is a full limb
 (`hi + k1 + k2`, never wrapping); the one-bit carries are unsigned compares written as separate
 `let`s in the loop body (lane M finding 5). Proof-indexed loads, in-place `Array.set`, no pair, no
-limb array in a constructor field (lane S's R1–R5).
+limb array in a constructor field (lane S's R1–R5). **Load order:** the destination limb is loaded
+first and the operand limb last, so that the binding right after each load either reads it or is
+another load: otherwise `Own.Plain.NatDemand` guards the load (`natLor d 0`), which stops with
+`natOverflow` on a limb at or above `2^63` (lane M finding 8).
 -/
 
 set_option autoImplicit false
@@ -48,8 +51,8 @@ def mul1 (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) (m 
 def addMul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) (m : UInt64)
     (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   if hi : i < n then
-    let x := a[aOff + i]'(by omega)
     let d := dst[dOff + i]'(by omega)
+    let x := a[aOff + i]'(by omega)
     let hw := IxMP.Word.mulWideHi x m
     let lw := IxMP.Word.mulWideLo x m
     let s := lw + d
@@ -71,8 +74,8 @@ def addMul1 (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) 
 def subMul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) (m : UInt64)
     (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   if hi : i < n then
-    let x := a[aOff + i]'(by omega)
     let d := dst[dOff + i]'(by omega)
+    let x := a[aOff + i]'(by omega)
     let hw := IxMP.Word.mulWideHi x m
     let lw := IxMP.Word.mulWideLo x m
     let t := lw + c
