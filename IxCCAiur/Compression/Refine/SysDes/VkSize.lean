@@ -12,7 +12,7 @@ namespace Refine.SysDes
 open StarkWire
 open WireBridge (sysLookupListToList)
 
-private theorem u16Value_lt (s : ByteList) : (readU16LE s).val < 65536 := by
+theorem readU16LE_count_lt (s : ByteList) : (readU16LE s).val < 65536 := by
   cases s with
   | nil => decide
   | cons a s =>
@@ -54,7 +54,7 @@ private theorem readLookup_argCount (s : ByteList) :
   · decide
   · split
     · decide
-    · exact Nat.lt_of_le_of_lt (readIds_count _ _) (u16Value_lt _)
+    · exact Nat.lt_of_le_of_lt (readIds_count _ _) (readU16LE_count_lt _)
 
 private theorem readLookups_counts (s : ByteList) (n : Nat) :
     sysLookupListLen (readSysLookupsN s n).val ≤ n ∧
@@ -88,9 +88,9 @@ theorem readSysCircuit_count_bounds {s : ByteList} {c : SysCircuit} {lp : Nat}
     · have hv := congrArg ParseCircuit.val hr
       dsimp only at hv
       rw [← hv]
-      exact ⟨Nat.lt_of_le_of_lt (readNodes_count _ _ _) (u16Value_lt _),
-        Nat.lt_of_le_of_lt (readIds_count _ _) (u16Value_lt _),
-        Nat.lt_of_le_of_lt (readLookups_counts _ _).1 (u16Value_lt _),
+      exact ⟨Nat.lt_of_le_of_lt (readNodes_count _ _ _) (readU16LE_count_lt _),
+        Nat.lt_of_le_of_lt (readIds_count _ _) (readU16LE_count_lt _),
+        Nat.lt_of_le_of_lt (readLookups_counts _ _).1 (readU16LE_count_lt _),
         (readLookups_counts _ _).2⟩
 
 private theorem u32Length (n : Nat) (t : ByteList) :
@@ -154,6 +154,45 @@ theorem vkCircuitOnto_size {s : ByteList} {c : SysCircuit} {lp : Nat} {lim : U64
       (vkU64Onto (sysLookupListLen c.lookups) (vkLookupsOnto c.lookups tail))))
   simp only [u64Length, idsLength] at hnodes
   simp only [vkCircuitOnto, u64Length, u32Length]
+  omega
+
+
+private theorem readCircuit_ok_one {s : ByteList} (h : (readSysCircuit s).ok ≠ 0) :
+    (readSysCircuit s).ok = 1 := by
+  unfold readSysCircuit at h ⊢
+  dsimp only at h ⊢
+  split_ifs at h ⊢ <;> simp_all
+
+/-- Accumulating the material of `n` dense circuit records adds at most
+`n * 2^36` bytes. A failed parse can only shorten the result. -/
+theorem readSysCircuitsN_material_size (s : ByteList) (n : Nat) :
+    byteListLen (readSysCircuitsN s n).material.bytes ≤ n * 2^36 := by
+  induction n generalizing s with
+  | zero => simp [readSysCircuitsN, byteListLen]
+  | succ n ih =>
+    simp only [readSysCircuitsN]
+    split
+    · simp [byteListLen]
+    · rename_i hn
+      simp only [beq_iff_eq] at hn
+      have h1 := readCircuit_ok_one hn
+      have he : readSysCircuit s = ParseCircuit.mk 1 (readSysCircuit s).val
+          (readSysCircuit s).limbs (readSysCircuit s).rest (readSysCircuit s).prefixLen := by
+        rw [← h1]
+      have ht := ih (readSysCircuit s).rest
+      have hc := vkCircuitOnto_size
+        (tail := (readSysCircuitsN (readSysCircuit s).rest n).material.bytes) he
+      simp only [Nat.succ_mul]
+      omega
+
+/-- The canonical prefix (extension degree, modulus tag and circuit count)
+adds 17 bytes. The wire's `u16` circuit count keeps the whole BLAKE3 input
+strictly below the native byte-length limit. -/
+theorem readSysCircuitsN_hash_input_size (s : ByteList) {n : Nat} (hn : n < 65536) :
+    byteListLen (vkU64Onto 3 (.cons 2 (vkU64Onto n (readSysCircuitsN s n).material.bytes))) <
+      2^64 := by
+  have h := readSysCircuitsN_material_size s n
+  simp only [u64Length, byteListLen]
   omega
 
 end Refine.SysDes

@@ -70,7 +70,7 @@ theorem lookups_onto : ∀ (ls : SysLookupList) {lp : Nat} {t : ByteList} {p tp 
     unfold RepSysLookupList at hp
     rw [sysLookupNodeEnum_eq] at hp
     rcases MultiStarkSource.Aggregate.Obs.«VkDigest::lookups_onto».obs ob with
-      ⟨_, rfl, rfl, _⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ld, _⟩
+      ⟨_, rfl, rfl, _⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ld, _⟩
     · exact ⟨rfl, ht⟩
     · obtain ⟨_, _, eq, _, _⟩ := StarkVerifier.repList_cons_inv hp ld
       cases eq
@@ -80,7 +80,7 @@ theorem lookups_onto : ∀ (ls : SysLookupList) {lp : Nat} {t : ByteList} {p tp 
     rw [sysLookupNodeEnum_eq] at hp
     rcases MultiStarkSource.Aggregate.Obs.«VkDigest::lookups_onto».obs ob with
       ⟨ld, _, _, _⟩ |
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ld, cmp, eq, rec, len, ids, size, mult, _⟩
+      ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, ld, cmp, eq, rec, len, ids, size, mult, _⟩
     · have e := StarkVerifier.repList_nil_inv hp ld
       cases e
     · obtain ⟨⟨a, hm, hmcan, hargs⟩, hrest⟩ := repConsParts hp ld
@@ -93,7 +93,9 @@ theorem lookups_onto : ∀ (ls : SysLookupList) {lp : Nat} {t : ByteList} {p tp 
         intro l hl; exact sizes l (by simp [SysLookupList.toL, hl])
       obtain ⟨okLs, rest⟩ := ih hlp sizeRest hrest ht rec
       have argsR := repNatList_mono rec.heap_extends hargs
-      change ObsFn W (Instance.mk "Lists::length" [.field]).symbol _ _ _ _ _ at len
+      have lengthName : «Lists::length<Field>» =
+          (Instance.mk "Lists::length" [.field]).symbol := by decide +kernel
+      rw [lengthName] at len
       obtain ⟨rfl, rfl⟩ := StarkVerifier.listLength_obs .field argsR len
       rw [natListLength] at sizeHead size
       obtain ⟨oki, bs⟩ := ids_onto _ hlp argsR rest ids

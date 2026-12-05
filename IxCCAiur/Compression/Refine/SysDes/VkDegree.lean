@@ -12,7 +12,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open StarkWire WireBridge
 open MultiStark (F)
 open MultiStarkSource.Aggregate (W)
-open Refine.SysDes (lessThanFields_one canon_of_lt32)
+open Refine.SysDes (lessThanFields_one canon_of_lt32 sub_field mul_field)
 
 def DegreesSmall (ds : NatList) : Prop := ∀ x ∈ ds.toL, x < 2 ^ 32
 
@@ -29,10 +29,11 @@ theorem prior {ds : NatList} {n i : Nat} {dp r : SourceValue F} {h h' : Heap F}
   obtain ⟨_, _, _, _, _, _, cmp, eq, subOne, subChild, lookup, _⟩ :=
     MultiStarkSource.Aggregate.Obs.«VkDigest::prior».obs ob
   obtain ⟨hlt, rfl⟩ := lessThanFields_one hi hn cmp eq
-  obtain rfl := subNat (b := 1) (by omega) (by simpa [natV] using subOne)
-  obtain rfl := subNat (by omega) subChild
+  obtain rfl := subNat (a := n) (b := 1) (by omega) (by simpa [natV] using subOne)
+  obtain rfl := subNat (a := n - 1) (b := i) (by omega) subChild
   have hj : Canon (n - 1 - i) := by unfold Canon at hn ⊢; omega
-  change ObsFn W (Instance.mk "Lists::lookup" [.field]).symbol _ _ _ _ _ at lookup
+  rw [show MultiStarkSource.Aggregate.Obs.Names.«Lists::lookup<Field>» =
+    (Instance.mk "Lists::lookup" [.field]).symbol by decide +kernel] at lookup
   obtain ⟨rfl, hb, ⟨rfl, _⟩⟩ := StarkVerifier.listLookup_obs .field hj hds lookup
   rw [vkPrior, vkGet_eq_get hb]
   exact ⟨rfl, hd _ (List.getElem_mem _), rfl⟩
@@ -67,28 +68,28 @@ theorem degree {nd : SysNode} {ds : NatList} {idx : Nat} {inside : Bool}
     ⟨a, b, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, htag, ca, cb, add, check, rfl, rfl, _⟩ |
     ⟨x, _, _, _, _, _, _, _, _, _, _, htag, ca, _⟩
   all_goals cases nd <;> simp [sysNodeV] at htag
-  · exact ⟨rfl, rfl, by decide, fun _ => rfl⟩
+  · exact ⟨rfl, rfl, by simp only [vkNodeDegree]; decide, fun _ => rfl⟩
   · obtain ⟨rfl, rfl, rfl⟩ := htag
     simp only [natV, sub_field, Except.ok.injEq] at hsub
     subst hsub
     obtain ⟨rfl, rfl⟩ := SysDes.isZero_obs zero
-    refine ⟨rfl, rfl, by decide, ?_⟩
+    refine ⟨rfl, rfl, by simp only [vkNodeDegree]; decide, ?_⟩
     intro hin
     subst inside
     apply bne_iff_ne.mpr
     rintro rfl
     rw [hz] at mul
     simp [mul_field] at mul
-  · refine ⟨rfl, rfl, by decide, ?_⟩
+  · refine ⟨rfl, rfl, by simp only [vkNodeDegree]; decide, ?_⟩
     rintro rfl
     simp at hz
-  · refine ⟨rfl, rfl, by decide, ?_⟩
+  · refine ⟨rfl, rfl, by simp only [vkNodeDegree]; decide, ?_⟩
     rintro rfl
     simp at hz
-  · refine ⟨rfl, rfl, by decide, ?_⟩
+  · refine ⟨rfl, rfl, by simp only [vkNodeDegree]; decide, ?_⟩
     rintro rfl
     simp at hz
-  · refine ⟨rfl, rfl, by decide, ?_⟩
+  · refine ⟨rfl, rfl, by simp only [vkNodeDegree]; decide, ?_⟩
     rintro rfl
     simp at hz
   · obtain ⟨rfl, rfl⟩ := htag
