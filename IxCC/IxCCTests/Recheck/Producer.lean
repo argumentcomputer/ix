@@ -117,6 +117,14 @@ def lamOf (name : String) (n : Nat) : IO Lam.Program := do
 def decisions (c : Anf.Specialize.Cert) : List (Nat × Nat × List Bool) :=
   c.decisions.map fun d => (d.caller, d.callee, d.mask)
 
+/-- The producer's decisions on self-recursive callees, the ones the reference makes (its closure
+decisions on non-recursive callees, lane S's rule R11, are new and have no reference copy). -/
+def recursiveDecisions (P : Anf.Program) (c : Anf.Specialize.Cert) : List (Nat × Nat × List Bool) :=
+  decisions { c with decisions := c.decisions.filter fun d =>
+    match P.global? d.callee with
+    | some gd => gd.body.sites.contains d.callee
+    | none => true }
+
 /-- The middle end's rewritten oracles (P2's certificate, P3's round, P4's
 decisions) give the reference's output on every program the default
 pipeline passes through, on `count` generated Lam programs and on `extra`. -/
@@ -140,7 +148,7 @@ def middleSame (a : Assert) (count : Nat) (extra : List (String × Lam.Program))
         for inv in [0:3] do
           let refDs := ((ProducerRef.specializeProduce {} inv P).decisions.filter
             (·.mask.length ≤ Anf.Specialize.maxCertMask)).take Anf.Specialize.maxCertDecisions
-          expect a (decisions (Anf.Specialize.produce {} inv P) == decisions { inv, decisions := refDs })
+          expect a (recursiveDecisions P (Anf.Specialize.produce {} inv P) == decisions { inv, decisions := refDs })
             s!"{label} after {step}: P4's oracle differs from the reference"
         -- shrink: the reference's certificate wherever the re-run accepts it;
         -- elsewhere one the re-run accepts
