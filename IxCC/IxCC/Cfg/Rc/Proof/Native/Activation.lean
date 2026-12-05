@@ -88,7 +88,7 @@ theorem holdRoots_sameRefs {external : Nat → Nat} {a b : List Own.RVal}
 is the Own body the checker typed from `Γ.enter`, and the join context maps the join to its
 captured list. All heap facts, registers, the cursor and the fused receipt are unchanged. -/
 theorem Activation.declare {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
-    {lp : Lir.Program} {H : Own.Heap} {addresses : AddressMap} {external : Nat → Nat}
+    {lp : Lir.Program} {H : Own.Heap nc} {addresses : AddressMap} {external : Nat → Nat}
     {live : List Fir.Var} {Γ : Ctx} {Δ : JCtx} {sourceEnv : Fir.Env} {ownedEnv : Own.Env}
     {roots : List Own.RVal} {lex : Own.Plain.Joins} {sourceJoins : List Fir.JEntry}
     {ownedJoins : List Own.Plain.JEntry} {j : Fir.JoinId} {params captured : List Fir.Var}

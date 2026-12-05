@@ -116,10 +116,11 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {uniqs : Own.Plain.UniqSigs}
 
 /-- **One increment**, of an owned, borrowed or immediate variable. -/
-theorem physical_inc (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem physical_incN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     {x : Fir.Var} {n : Nat} {k : Own.Plain.Code}
-    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
-    PhysicalCode F P config pairs main clock sourceJoins (.act (.inc x n) k) borrows bodies uniqs := by
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
+    PhysicalCode F P config pairs main clock sourceJoins (.act (.inc x n) k) borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -131,7 +132,7 @@ theorem physical_inc (admission : CodeAdmission F bodies P config pairs function
   have layout : At F P source ownedEnv ownedJoins (Own.Plain.actionPrefix [.inc x 1] k) rslots :=
     before.layout
   obtain ⟨first, tail, head, after, absent⟩ :=
-    checked_prefix_cursor admission.scopedProgram layout sourceLookup before.frame.words
+    checked_prefix_cursorN admission.gate layout sourceLookup before.frame.words
   have head' : source.rest = marker P.base.size first (.inc x 1) :: tail := by
     simpa [encodePrefix] using head
   have tokens : Tokens H external (roots ++ slotVals) [] sourceEnv source.env [] :=
@@ -189,11 +190,18 @@ theorem physical_inc (admission : CodeAdmission F bodies P config pairs function
         context base bump limit regionBytes slots lists callers sourceLookup activation heap')
   · exact ResultAt.of_fails failed
 
-/-- **One decrement**, of an owned or immediate variable: a release. -/
-theorem physical_dec (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
-    {x : Fir.Var} {k : Own.Plain.Code}
+theorem physical_inc (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {x : Fir.Var} {n : Nat} {k : Own.Plain.Code}
     (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
-    PhysicalCode F P config pairs main clock sourceJoins (.act (.dec x) k) borrows bodies uniqs := by
+    PhysicalCode F P config pairs main clock sourceJoins (.act (.inc x n) k) borrows bodies uniqs :=
+  physical_incN admission next
+
+/-- **One decrement**, of an owned or immediate variable: a release. -/
+theorem physical_decN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
+    {x : Fir.Var} {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
+    PhysicalCode F P config pairs main clock sourceJoins (.act (.dec x) k) borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -205,7 +213,7 @@ theorem physical_dec (admission : CodeAdmission F bodies P config pairs function
   have layout : At F P source ownedEnv ownedJoins (Own.Plain.actionPrefix [.dec x] k) rslots :=
     before.layout
   obtain ⟨first, tail, head, after, absent⟩ :=
-    checked_prefix_cursor admission.scopedProgram layout sourceLookup before.frame.words
+    checked_prefix_cursorN admission.gate layout sourceLookup before.frame.words
   have head' : source.rest = marker P.base.size first (.dec x) :: tail := by
     simpa [encodePrefix] using head
   have havail : Γ.avail x = true := by
@@ -279,6 +287,12 @@ theorem physical_dec (admission : CodeAdmission F bodies P config pairs function
         {target with pos := target.pos+1, env := target.env.insert first 1, dsts := []} mem'
         context base bump limit regionBytes slots' lists' callers sourceLookup activation heap')
   · exact ResultAt.of_fails failed
+
+theorem physical_dec (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {x : Fir.Var} {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.act (.dec x) k) borrows bodies uniqs :=
+  physical_decN admission next
 
 end
 

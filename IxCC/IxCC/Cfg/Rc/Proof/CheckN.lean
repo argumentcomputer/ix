@@ -1,4 +1,5 @@
 import IxCC.Cfg.Rc.Proof.Owned.Admission
+import IxCC.Own.Plain.Proof.Owned.Inversion
 
 /-! # The program gate in the big-`Nat` mode's index (lane N, R-2b-1)
 
@@ -78,5 +79,40 @@ theorem checkScopedProgramN_ownedParts (h : checkScopedProgramN nc F bodies P bo
   simp only [Own.Plain.checkOwned, Bool.and_eq_true] at owned
   exact ⟨owned.1.1.1.1, owned.1.1.1.2, Own.Plain.checkMapE_ok (Own.Plain.except_isOk owned.2),
     owned.1.1.2, owned.1.2⟩
+
+/-- `checked_names_full`, in either mode (the names are mode-free). -/
+theorem checked_names_fullN {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
+    {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {nc : Bool} (h : checkScopedProgramN nc F bodies P borrows uniqs = true)
+    {f : Nat} (hf : f < F.size) {fd : Fir.Fun} {body : Own.Plain.Code}
+    (source : F.fun? f = some fd) (code : bodies.get? f = some body) :
+    ∃ lo, (∀ p ∈ fd.params.map (·.1), p < lo) ∧ lo ≤ fd.vars ∧
+      names lo body = true ∧ varsBelow fd.vars body = true ∧
+      reuseCtorsOk F.ctors body = true := by
+  obtain ⟨hn, hp, hv, hr⟩ := programNames_parts (checkScopedProgramN_parts h).2 hf source code
+  refine ⟨paramBound 0 (fd.params.map (·.1)), fun _ member => paramBound_mem 0 member, ?_, hn, hv, hr⟩
+  apply paramBound_le (Nat.zero_le _)
+  intro x hx
+  obtain ⟨p, hmem, rfl⟩ := List.mem_map.mp hx
+  exact of_decide_eq_true ((List.all_eq_true.mp hp) p hmem)
+
+
+/-- A binding other than a scalar primitive, in either mode: the checker's step is `bindCtx`
+(the mode changes only a primitive's signature, `bindStep`). -/
+theorem checkCode_bindN {Δ : Own.Plain.JCtx} {Γ : Own.Plain.Ctx} {x : Fir.Var} {r : Fir.Rhs}
+    {k : Own.Plain.Code} {borrows : Own.Plain.BorrowSigs} {uniqs : Own.Plain.UniqSigs}
+    {retUniq : Bool} {ctors : List Lam.CtorInfo} {known : Lam.Known} {jUniqs : Own.Plain.JUniq}
+    {allowUniqReset natCells : Bool}
+    (h : Own.Plain.checkCode Δ Γ (.bind x r k) borrows uniqs retUniq ctors known jUniqs
+      allowUniqReset natCells = .ok ())
+    (hr : ∀ op args, r ≠ .prim op args) :
+    ∃ Γ', Own.Plain.bindCtx Γ x r borrows uniqs ctors = .ok Γ' ∧
+      Own.Plain.checkCode Δ Γ' k borrows uniqs retUniq ctors known jUniqs allowUniqReset
+        natCells = .ok () := by
+  obtain ⟨Γ', hb, hk⟩ := Own.Plain.checkCode_bindStep h
+  refine ⟨Γ', ?_, hk⟩
+  cases r with
+  | prim op args => exact absurd rfl (hr op args)
+  | _ => exact hb
 
 end IxCC.Cfg.Rc

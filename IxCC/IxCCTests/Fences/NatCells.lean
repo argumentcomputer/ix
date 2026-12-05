@@ -3,6 +3,7 @@ import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarNat
 import IxCC.Cfg.Rc.Proof.CheckN
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarOutcomesN
+import IxCC.Cfg.Rc.Proof.Physical.EntryEval
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -186,3 +187,137 @@ example : @IxCC.Cfg.Rc.checkScopedProgram = @IxCC.Cfg.Rc.checkScopedProgramN fal
 
 /-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_source_boundsN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_source_boundsN
+
+/-! R-2b-1 (2c): every case of the array-free route's physical simulation in either mode (`…N`), the
+simulation over the typing context (`eval_physicalN`, `checked_physicalN`) and the entry theorems
+(`entry_eval_simN`, `entry_eval_refinesN`) from `CodeAdmission … natCells`; the helpers they read (the gate
+in the mode, the entry activation, the default reading of the machine-side heap facts). -/
+
+/-- info: 'IxCC.Cfg.Rc.checkCode_bindN' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checkCode_bindN
+
+/-- info: 'IxCC.Cfg.Rc.checked_names_fullN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.checked_names_fullN
+
+/-- info: 'IxCC.Rt.Rc.Gen.HeapLive.toDefault' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Gen.HeapLive.toDefault
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.HeapCtorOk.toDefault' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.HeapCtorOk.toDefault
+
+/-- info: 'IxCC.Own.Rc.HeapOk.toDefault' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Own.Rc.HeapOk.toDefault
+
+/-- info: 'IxCC.Own.NoNatCell.evalRhs_toDefault' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Own.NoNatCell.evalRhs_toDefault
+
+/-- info: 'IxCC.Cfg.Proof.step_callN' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Proof.step_callN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_entry_stepN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_entry_stepN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_entry_blockN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_entry_blockN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_entry_atN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_entry_atN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_bind_realN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_bind_realN
+
+/-- info: 'IxCC.Cfg.Rc.Native.checked_binding_realN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.checked_binding_realN
+
+/-- info: 'IxCC.Cfg.Rc.Native.checked_prefix_cursorN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.checked_prefix_cursorN
+
+/-- info: 'IxCC.Cfg.Rc.Native.layout_ctor_at_indexN' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.layout_ctor_at_indexN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.Activation.return_valueN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.Activation.return_valueN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_owned_bodyN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_owned_bodyN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.entry_activationN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.entry_activationN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.self_entry_activationN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.self_entry_activationN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_returnN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_returnN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_trapN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_trapN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_declareN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_declareN
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.argument_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.argument_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.fieldless_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.fieldless_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.projection_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar.projection_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.allocation_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.allocation_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_incN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_incN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_decN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_decN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_dropSlotN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_dropSlotN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_reuseN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_reuseN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.physical_resetN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.physical_resetN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.jump_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.jump_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.case_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.case_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.call_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.call_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.tail_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.tail_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.bind_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.bind_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.eval_physicalN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.eval_physicalN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.checked_physicalN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.checked_physicalN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.entry_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.entry_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.main_entry_resultN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.main_entry_resultN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.entry_eval_simN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.entry_eval_simN
+
+/-- info: 'IxCC.Cfg.Rc.Native.Spec.entry_eval_refinesN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Native.Spec.entry_eval_refinesN
+
+/-! Today's top theorems of the array-free route are the mode-indexed ones at the default mode. -/
+example : @IxCC.Cfg.Rc.Native.Spec.eval_physical = @IxCC.Cfg.Rc.Native.Spec.eval_physicalN false := rfl
+example : @IxCC.Cfg.Rc.Native.Spec.checked_physical = @IxCC.Cfg.Rc.Native.Spec.checked_physicalN false := rfl
+example : @IxCC.Cfg.Rc.Native.Spec.entry_eval_sim = @IxCC.Cfg.Rc.Native.Spec.entry_eval_simN false := rfl
+example : @IxCC.Cfg.Rc.Native.Spec.entry_eval_refines = @IxCC.Cfg.Rc.Native.Spec.entry_eval_refinesN false := rfl
