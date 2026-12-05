@@ -296,4 +296,52 @@ def buildBytes (a : Artifact) (layout : X86.Exe.Layout := {}) :
   | .ok c => pure ⟨i, c⟩
   | .error e => throw (err "exe.write" e.render)
 
+/-- Check that `a`'s erasure input gives the `ByteArray` tower the native-array runtime
+representation (`I.hasArray = true`, `Array` erased to `Lam.Val.con .arr`, `ByteArray` and
+`UInt8` unboxed at field 0, and `Array.mk`/`List.nil`/`List.cons` pinned to `ids`). -/
+def byteArrLayoutOk (a : Artifact) (ids : ByteArrayIds) : Bool :=
+  let I := Lam.Erase.Input.ofProgram a.src a.checked
+  I.hasArray &&
+  I.arrayPinsOkB &&
+  I.wordUnboxAtB .w8 &&
+  I.unboxesAt0B ids.baMk 1 &&
+  I.known.arrayMk == some ids.arrMk &&
+  I.known.listNil == some ids.listNil &&
+  I.known.listCons == some ids.listCons
+
+/-- Standard-input fragment check for native-array (`I.hasArray = true`) plain-RC executables. -/
+def fragmentBytesArr (a : Artifact) : Except Err (Root × X86.Exe.ResultKind) := do
+  let some root := a.roots.head? | throw (err "exe.root" "the program has no root")
+  let some ids := rootByteArrayIds? a.src root |
+    throw (err "exe.params" s!"root {root.name} does not take exactly one ByteArray; \
+      a standard-input executable passes standard input as one ByteArray")
+  unless byteArrLayoutOk a ids do
+    throw (err "exe.params" s!"root {root.name}'s ByteArray representation does not match \
+      the native-array standard-input layout (hasArray + arrayPinsOk + unboxed ByteArray/UInt8)")
+  match root.ty with
+  | some (_, .nat) => pure (root, .nat)
+  | some (sig, .ind i) =>
+    if CompileClaim.isImmortalViewType sig (.ind i) then
+      pure (root, .enum ((sig.inds[i]?.map List.length).getD 0))
+    else throw (err "exe.result" s!"root {root.name} returns constructors with fields; an executable \
+      renders a Nat or a constructor without fields")
+  | none => throw (err "exe.result" s!"root {root.name} has no readback type")
+
+/-- Build and check a native-array (`I.hasArray = true`) standard-input executable. -/
+def buildBytesArr (a : Artifact) (layout : X86.Exe.Layout := {}) :
+    Except Err ((i : X86.Exe.Input) × X86.Exe.Bytes.Certified i) := do
+  let (root, result) ← fragmentBytesArr a
+  unless layout.check do throw (err "exe.layout" X86.Exe.Error.layout.render)
+  let i : X86.Exe.Input := { object := a.object, root := root.symbol, arity := 1, result, layout }
+  match X86.Exe.Bytes.writeChecked i with
+  | .ok c => pure ⟨i, c⟩
+  | .error e => throw (err "exe.write" e.render)
+
+/-- Build and check the standard-input executable of `a`'s first root with `layout`,
+choosing `buildBytesArr` when `allowArr && a.fir.hasArrPrim` (native-array `ByteArray`
+layout on plain-RC) and `buildBytes` otherwise (cons-list `ByteArray` layout). -/
+def buildBytesFor (a : Artifact) (layout : X86.Exe.Layout := {}) (allowArr : Bool := true) :
+    Except Err ((i : X86.Exe.Input) × X86.Exe.Bytes.Certified i) :=
+  if allowArr && a.fir.hasArrPrim then buildBytesArr a layout else buildBytes a layout
+
 end IxCC.Exe

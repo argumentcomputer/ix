@@ -666,6 +666,11 @@ import IxCC.Recheck.Proof.ByteBack
 import IxCC.Anf.Proof.FirstOrderInput
 import IxCC.Recheck.Proof.ByteFront
 import IxCC.Exe.Bytes.Exe
+import IxCC.Recheck.Rc.BytesReplay
+import IxCC.Recheck.Rc.RawBytesReplay
+import IxCC.Rt.Rc.Proof.LayListRc
+import IxCC.Recheck.Rc.Proof.ByteSound
+import IxCC.Exe.Bytes.RcExe
 import IxCC.Shape.Src.ByteCheck
 
 /-! Production API: Ixon v3 ingress, the shared semantic vocabulary, the Src

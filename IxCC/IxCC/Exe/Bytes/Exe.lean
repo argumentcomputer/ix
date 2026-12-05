@@ -442,49 +442,4 @@ theorem byte_exe_sound {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cer
     obtain ⟨k', hgw⟩ := (refines_ok_or_wrong hm1 hm2 href).2 k hgwC
     exact hngw ⟨r.const, vBa, k', by simp [hsrc0'], hvBa, hgw⟩
 
-/-- **End-to-end certified standard-input executable theorem (`ixcc verify-exe` → x86-64 process):**
-from raw certified `.ix.cert` v1 standard-input executable bytes accepted by
-`Exe.Cert.verifyExeBytesStdin`, establishes simultaneously:
-1. Pure-logical `KF-4` seed-closure kernel acceptance, `tableRestrictsDefault`,
-   and `N5` `checkClosureModes`;
-2. Hardened `.ix.cert` v1 ELF64 trailer invariants (`zeroShdr` core equality,
-   strict `0xCC` (`int3`) RX page-tail trap sled, `checkTrailer`);
-3. For EVERY finite trace of the verified core executable `ce.checked.bytes` from
-   `Process.Loaded`, the trace satisfies `ByteExeOutcome` against `a.src` and
-   `a.front.view` (across `.immortal` and `.zeroRc` policies). -/
-theorem verifyExeBytesStdin_exe_sound {exeBytes : ByteArray} {extEnv? extEq? : Option ByteArray}
-    {v : Exe.Cert.VerifiedExe}
-    (h : Exe.Cert.verifyExeBytesStdin exeBytes extEnv? extEq? Src.KernelFront.defaultLimits = .ok v) :
-    ∃ (payloadBytes : ByteArray) (inp : Recheck.Input) (cert : Recheck.Cert)
-      (cl : CompileClaim.ClosureAccepted inp v.claim.target cert.table Src.KernelFront.defaultLimits)
-      (a : Recheck.Artifact) (r : Recheck.Root) (ids : Exe.ByteArrayIds)
-      (inpExe : X86.Exe.Input) (ce : X86.Exe.Bytes.Certified inpExe),
-      v.exeKind = .bytes ∧
-      (v.claim.policy = .immortal ∨ v.claim.policy = .zeroRc) ∧
-      Ix.Kernel.Admission.checkBytes Src.KernelFront.hash cl.defBinding
-        Src.KernelFront.defaultLimits cl.records cl.blobs cl.hints.lookup = .ok cl.env ∧
-      CompileClaim.tableRestrictsDefault inp.kernel.acc.table cl.defTable = true ∧
-      CompileClaim.checkClosureModes cl.defTable cl.pre cl.env cl.constants cl.blobs = .ok () ∧
-      Exe.buildBytes a v.layout = .ok ⟨inpExe, ce⟩ ∧
-      a.roots.head? = some r ∧
-      Exe.rootByteArrayIds? a.src r = some ids ∧
-      X86.Exe.Cert.zeroShdr (exeBytes.extract 0 ce.checked.bytes.size) = ce.checked.bytes ∧
-      (∀ i, ce.checked.bytes.size ≤ i → i < alignUp ce.checked.bytes.size X86.Exe.Cert.certPageSize →
-        exeBytes.data[i]? = some X86.Exe.Cert.trapByte) ∧
-      X86.Exe.Cert.checkTrailer ce.checked.bytes payloadBytes exeBytes = true ∧
-      (∀ (pArr pList : Src.Slot) {args : List (List Nat)} {s₀ : ByteEval.State},
-        Loaded ce.checked args s₀ →
-        ∀ {σ : List Sys}, Trace ce.checked.bytes s₀ σ →
-          ByteExeOutcome (srcByteEval a ids pArr pList) (ByteGoesWrong a ids pArr pList)
-            inpExe.result (fileBase + ce.checked.plan.placement.dataOffset)
-            (inputCap inpExe.layout) args σ) := by
-  obtain ⟨payloadBytes, payload, envBytes, equations, certText, inp, cert, cl, a, inpExe, ce,
-    hkind, hpol, -, -, -, -, -, -, -, -, hacc, hrest, hmod, -, hrun, -, -, hbuild, hchk,
-    hcore, hsled, -, -⟩ := Exe.Cert.verifyExeBytesStdin_sound h
-  obtain ⟨r, hf, -⟩ := buildBytes_spec hbuild
-  obtain ⟨hhead, ⟨ids, hids, -⟩, -⟩ := fragmentBytes_spec hf
-  exact ⟨payloadBytes, inp, cert, cl, a, r, ids, inpExe, ce,
-    hkind, hpol, hacc, hrest, hmod, hbuild, hhead, hids, hcore, hsled, hchk,
-    fun pArr pList {_} {_} hload {_} hσ => byte_exe_sound hrun hbuild hhead hids pArr pList hload hσ⟩
-
 end IxCC.Exe.Bytes

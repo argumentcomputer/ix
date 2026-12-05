@@ -28,17 +28,22 @@ open IxCC.Anf.Rel (Pw)
 
 /-! ## First-order ANF values and their Lam mirror -/
 
-/-- A first-order value built purely from literals, erased `.box`, and source
-constructors `.con (.src c)`. -/
+/-- A first-order value built purely from literals, erased `.box`, source
+constructors `.con (.src c)`, and native arrays `.con .arr`. -/
 def isFirstOrderVal : Val → Bool
   | .lit _ => true
   | .box => true
   | .con (.src _) fs => fs.attach.all fun ⟨v, _⟩ => isFirstOrderVal v
+  | .con .arr fs => fs.attach.all fun ⟨v, _⟩ => isFirstOrderVal v
   | .con _ _ => false
   | .clos .. => false
 
 theorem isFirstOrderVal_con_src {c : Src.CId} {fs : List Val} :
     isFirstOrderVal (.con (.src c) fs) = true ↔ ∀ v ∈ fs, isFirstOrderVal v = true := by
+  simp only [isFirstOrderVal, List.all_eq_true, List.mem_attach, true_implies, Subtype.forall]
+
+theorem isFirstOrderVal_con_arr {fs : List Val} :
+    isFirstOrderVal (.con .arr fs) = true ↔ ∀ v ∈ fs, isFirstOrderVal v = true := by
   simp only [isFirstOrderVal, List.all_eq_true, List.mem_attach, true_implies, Subtype.forall]
 
 /-- The Lam value mirroring a first-order ANF value. -/
@@ -72,8 +77,11 @@ theorem firstOrderVal_rel {R : Val → Val → Prop}
     have hfs : ∀ v ∈ fs, isFirstOrderVal v = true := isFirstOrderVal_con_src.1 h
     refine hcon (.src c) fs ?_
     exact aux fs fun v hv => firstOrderVal_rel hlit hbox hcon v (hfs v hv)
+  | .con .arr fs, h => by
+    have hfs : ∀ v ∈ fs, isFirstOrderVal v = true := isFirstOrderVal_con_arr.1 h
+    refine hcon .arr fs ?_
+    exact aux fs fun v hv => firstOrderVal_rel hlit hbox hcon v (hfs v hv)
   | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
   | .clos .., h => by simp [isFirstOrderVal] at h
 where
   aux : ∀ (fs : List Val), (∀ v ∈ fs, R v v) → Pw R fs fs
@@ -98,8 +106,11 @@ theorem firstOrderVal_convertVR {A : Convert.Arities} {G : Src.NatMap Lam.ModesO
     have hfs : ∀ v ∈ fs, isFirstOrderVal v = true := isFirstOrderVal_con_src.1 h
     rw [lamOfFO_con]
     exact .con (aux fs fun v hv => firstOrderVal_convertVR v (hfs v hv))
+  | .con .arr fs, h => by
+    have hfs : ∀ v ∈ fs, isFirstOrderVal v = true := isFirstOrderVal_con_arr.1 h
+    rw [lamOfFO_con]
+    exact .con (aux fs fun v hv => firstOrderVal_convertVR v (hfs v hv))
   | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
   | .clos .., h => by simp [isFirstOrderVal] at h
 where
   aux : ∀ (fs : List Val), (∀ v ∈ fs, Convert.Proof.VR A G (lamOfFO v) v) →
@@ -469,8 +480,8 @@ private theorem firstOrderVal_closOk (a : Defun.Narrow.KAbs) :
   | .lit l, _ => Defun.Narrow.Proof.ClosOk.lit a l
   | .box, _ => Defun.Narrow.Proof.ClosOk.box a
   | .con (.src s) fs, _ => Defun.Narrow.Proof.ClosOk.src a s fs
+  | .con .arr _, _ => trivial
   | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
   | .clos .., h => by simp [isFirstOrderVal] at h
 
 private theorem firstOrderVal_valOk (dc : Defun.Narrow.DecCert) :
@@ -484,8 +495,14 @@ private theorem firstOrderVal_valOk (dc : Defun.Narrow.DecCert) :
     exact .con (.src s) fs
       (fun _ v hv => hall v (List.mem_of_getElem? hv))
       (fun _ v hv => firstOrderVal_closOk _ v (hfs v (List.mem_of_getElem? hv)))
+  | .con .arr fs, h => by
+    have hfs := isFirstOrderVal_con_arr.1 h
+    have hall : ∀ v ∈ fs, Defun.Narrow.Proof.ValOk dc v :=
+      aux fs fun v hv => firstOrderVal_valOk dc v (hfs v hv)
+    exact .con .arr fs
+      (fun _ v hv => hall v (List.mem_of_getElem? hv))
+      (fun _ v hv => firstOrderVal_closOk _ v (hfs v (List.mem_of_getElem? hv)))
   | .con (.clo _ _) _, h => by simp [isFirstOrderVal] at h
-  | .con .arr _, h => by simp [isFirstOrderVal] at h
   | .clos .., h => by simp [isFirstOrderVal] at h
 where
   aux : ∀ (fs : List Val), (∀ v ∈ fs, Defun.Narrow.Proof.ValOk dc v) →

@@ -48,6 +48,120 @@ def clockMap (P : Program) (k : Nat) : Nat :=
   let P3i := SmallInline.run P3s
   SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1
 
+theorem run_export_fun_params (P : Program) {f : FunId} {fd : Fun}
+    (hf : f ∈ P.exports) (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  unfold run
+  let P1 := Sink.run P
+  let P2 := CafHoist.run P1
+  let P3 := UnboxProd.run P2
+  let P3s := SpecInline.run P3
+  let P3i := SmallInline.run P3s
+  let P4 := SpecInline.run P3i
+  let P4s := Sink.run P4
+  let P4f := ArrLitFuse.run P4s
+  let P5 := NatDemand.run P4f
+  let P5a := PreLoopAlias.run P5
+  have hf1 : f ∈ P1.exports := by simpa [P1, Sink.run_exports] using hf
+  have hf2 : f ∈ P2.exports := by simpa [P2, CafHoist.run_exports] using hf1
+  have hf3 : f ∈ P3.exports := by simpa [P3, UnboxProd.run_exports] using hf2
+  have hf3s : f ∈ P3s.exports := by simpa [P3s, SpecInline.run_exports] using hf3
+  have h1 : P1.fun? f = some (Sink.sinkFun fd) := by rw [Sink.run_fun?, hfd]; rfl
+  obtain ⟨fd2, h2, hp2⟩ := CafHoist.run_export_fun_params P1 hf1 h1
+  obtain ⟨fd3, h3, hp3⟩ := UnboxProd.run_fun_params P2 h2
+  have h3s : P3s.fun? f = some (SpecInline.simpFun P3 fd3) := by rw [SpecInline.run_fun?, h3]; rfl
+  obtain ⟨fd3i, h3i, hp3i⟩ := SmallInline.run_export_fun_params P3s hf3s h3s
+  have h4 : P4.fun? f = some (SpecInline.simpFun P3i fd3i) := by rw [SpecInline.run_fun?, h3i]; rfl
+  have h4s : P4s.fun? f = some (Sink.sinkFun (SpecInline.simpFun P3i fd3i)) := by
+    rw [Sink.run_fun?, h4]; rfl
+  obtain ⟨fd4f, h4f, hp4f⟩ : ∃ fd', P4f.fun? f = some fd' ∧ fd'.params.length = fd3i.params.length := by
+    show ∃ fd', (ArrLitFuse.run P4s).fun? f = some fd' ∧ _
+    cases hlc : Fir.listCtors P4s.ctors P4s.known with
+    | none =>
+      refine ⟨Sink.sinkFun (SpecInline.simpFun P3i fd3i), ?_, rfl⟩
+      unfold ArrLitFuse.run; rw [hlc]; exact h4s
+    | some p =>
+      exact ⟨ArrLitFuse.fuseFun p.1 p.2 (Sink.sinkFun (SpecInline.simpFun P3i fd3i)),
+        by rw [ArrLitFuse.run_fun?_of_some hlc, h4s]; rfl, rfl⟩
+  have h5 : P5.fun? f = some (NatDemand.transformFun fd4f) := by rw [NatDemand.run_fun?, h4f]; rfl
+  have h5p : (PreLoopAlias.promoteJoinCaps P5).fun? f =
+      some (PreLoopAlias.promoteFun (PreLoopAlias.programAllMutMasks P5) f (NatDemand.transformFun fd4f)) := by
+    rw [PreLoopAlias.promoteJoinCaps_fun?, h5]; rfl
+  have h5a : P5a.fun? f = some (PreLoopAlias.rewriteFun
+      (PreLoopAlias.programMutMasks (PreLoopAlias.promoteJoinCaps P5)) f
+      (PreLoopAlias.promoteFun (PreLoopAlias.programAllMutMasks P5) f (NatDemand.transformFun fd4f))) := by
+    show (PreLoopAlias.wrapAliases (PreLoopAlias.promoteJoinCaps P5)).fun? f = _
+    rw [PreLoopAlias.wrapAliases_fun?, h5p]; rfl
+  obtain ⟨fd6, h6, hp6⟩ := AlphaRename.run_fun_params P5a h5a
+  refine ⟨fd6, h6, ?_⟩
+  rw [hp6]
+  change (NatDemand.transformFun fd4f).params.length = _
+  change fd4f.params.length = _
+  rw [hp4f, hp3i]
+  change fd3.params.length = _
+  rw [hp3, hp2]
+  rfl
+
+theorem run_export_call_sim (P : Program) (f : FunId) (hf : f ∈ P.exports) (vs : List Val) :
+    Sim Eq (clockMap P) (fun k => Fir.run P k f vs) (fun k => Fir.run (run P) k f vs) := by
+  unfold run clockMap
+  let P1 := Sink.run P
+  let P2 := CafHoist.run P1
+  let P3 := UnboxProd.run P2
+  let P3s := SpecInline.run P3
+  let P3i := SmallInline.run P3s
+  let P4 := SpecInline.run P3i
+  let P4s := Sink.run P4
+  let P4f := ArrLitFuse.run P4s
+  let P5 := NatDemand.run P4f
+  let P5a := PreLoopAlias.run P5
+  let P6 := AlphaRename.run P5a
+  have hf1 : f ∈ P1.exports := by simpa [P1, Sink.run_exports] using hf
+  have hf2 : f ∈ P2.exports := by simpa [P2, CafHoist.run_exports] using hf1
+  have hf3 : f ∈ P3.exports := by simpa [P3, UnboxProd.run_exports] using hf2
+  have hf3s : f ∈ P3s.exports := by simpa [P3s, SpecInline.run_exports] using hf3
+  have s12 : Sim Eq (fun k => k + 1) (fun k => Fir.run P k f vs) (fun k => Fir.run P2 k f vs) :=
+    (Sim.comp (Fir.run_mono P2 f vs) (Sink.run_call_sim P f vs)
+      (CafHoist.run_export_call_sim P1 f hf1 vs)).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s13 : Sim Eq (fun k => k + 1) (fun k => Fir.run P k f vs) (fun k => Fir.run P3 k f vs) :=
+    (Sim.comp (Fir.run_mono P3 f vs) s12 (UnboxProd.run_call_sim P2 f vs)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s13s : Sim Eq (fun k => SpecInline.clockMap P3 k + 1)
+      (fun k => Fir.run P k f vs) (fun k => Fir.run P3s k f vs) :=
+    (Sim.comp (Fir.run_mono P3s f vs) s13
+      (by simpa [Fir.run_eq] using SpecInline.run_call_sim P3 f vs)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s13i : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap k) + 1)
+      (fun k => Fir.run P k f vs) (fun k => Fir.run P3i k f vs) :=
+    (Sim.comp (Fir.run_mono P3i f vs) s13s (SmallInline.run_export_call_sim P3s hf3s vs)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s14 : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1)
+      (fun k => Fir.run P k f vs) (fun k => Fir.run P4 k f vs) :=
+    (Sim.comp (Fir.run_mono P4 f vs) s13i
+      (by simpa [Fir.run_eq] using SpecInline.run_call_sim P3i f vs)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s14s : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1)
+      (fun k => Fir.run P k f vs) (fun k => Fir.run P4s k f vs) :=
+    (Sim.comp (Fir.run_mono P4s f vs) s14 (Sink.run_call_sim P4 f vs)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have s14f : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1)
+      (fun k => Fir.run P k f vs) (fun k => Fir.run P4f k f vs) :=
+    (Sim.comp (Fir.run_mono P4f f vs) s14s (ArrLitFuse.run_call_sim P4s f vs)).mono
+      fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have h15 : Sim Eq id (fun k => Fir.run P4f k f vs) (fun k => Fir.run P5 k f vs) := by
+    simpa only [Fir.run_eq] using NatDemand.run_call_sim P4f f vs
+  have s15 : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1)
+      (fun k => Fir.run P k f vs) (fun k => Fir.run P5 k f vs) :=
+    (Sim.comp (Fir.run_mono P5 f vs) s14f h15).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have h15a : Sim Eq id (fun k => Fir.run P5 k f vs) (fun k => Fir.run P5a k f vs) := by
+    simpa only [Fir.run_eq] using PreLoopAlias.run_call_sim P5 f vs
+  have s15a : Sim Eq (fun k => SpecInline.clockMap P3 (SmallInline.clockMap (SpecInline.clockMap P3i k)) + 1)
+      (fun k => Fir.run P k f vs) (fun k => Fir.run P5a k f vs) :=
+    (Sim.comp (Fir.run_mono P5a f vs) s15 h15a).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+  have h16 : Sim Eq id (fun k => Fir.run P5a k f vs) (fun k => Fir.run P6 k f vs) := by
+    simpa only [Fir.run_eq] using AlphaRename.run_call_sim P5a f vs
+  exact (Sim.comp (Fir.run_mono P6 f vs) s15a h16).mono fun _ _ ⟨_, h1, h2⟩ => h1.trans h2
+
 theorem run_sim (P : Program) (i : Nat × List Nat) :
     Sim Eq (clockMap P) (firRun P i) (firRun (run P) i) := by
   unfold run clockMap

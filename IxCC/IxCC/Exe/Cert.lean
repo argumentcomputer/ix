@@ -2,6 +2,7 @@ import IxCC.Exe
 import IxCC.X86.Exe.Cert
 import IxCC.CompileClaim
 import IxCC.Recheck.Bytes
+import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.BigNatReplayCore
 
@@ -185,7 +186,7 @@ def buildCertifiedExe (inp : Recheck.Input) (rootSelection : List String)
       let ⟨_, certExe⟩ ← Exe.buildMachine a L
       pure (certExe.checked.bytes, certExe.checked.plan.placement)
     | .bytes =>
-      let ⟨_, certExe⟩ ← Exe.buildBytes a layout
+      let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := policy == .plainRc)
       pure (certExe.checked.bytes, certExe.checked.plan.placement)
   let claim : CompileClaim := {
     env := inp.env.root
@@ -272,7 +273,7 @@ def buildCertifiedExeMode02 (inp : Recheck.Input) (rootSelection : List String)
       let ⟨_, certExe⟩ ← Exe.buildMachine a L
       pure (certExe.checked.bytes, certExe.checked.plan.placement)
     | .bytes =>
-      let ⟨_, certExe⟩ ← Exe.buildBytes a layout
+      let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := policy == .plainRc)
       pure (certExe.checked.bytes, certExe.checked.plan.placement)
   let claim : CompileClaim := {
     env := inp.env.root
@@ -1108,14 +1109,39 @@ def checkBytesClaimFields (prog : Src.Program) (claim : CompileClaim) (src : Src
       else false
     | none => false
 
-/-- `policyOfArtifact` for a standard-input executable (`--stdin`): uses
-`Recheck.runWithContractsBytes` (root 0 takes `.word`) and refuses plain-RC
-certificates fail-closed until RC proofs support immortal input cells. -/
+/-- `policyOfArtifact` for a standard-input executable (`--stdin`): supports zero-RC /
+immortal, plain-RC (`RcReplay.runUnifiedBytes`), and certified `--opt`
+(`OptReplay.runOptBytes` / `OptReplay.runOptWithContractsBytes` / `OptReplay.runOptRcBytes`). -/
 def policyOfArtifactBytes (cfg : Recheck.Config) (inp : Recheck.Input) (a : Recheck.Artifact)
     (isPlainRc : Bool) (certText : String) : Except Err CompilePolicy :=
   if isPlainRc then
-    throw (Exe.err "exe.cert.policy"
-      "plain-RC standard-input executables are not yet certified; compile with --rc off")
+    if OptReplay.isRcOptCertText certText then do
+      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.policy" e
+      match OptReplay.runOptRcBytes cfg inp.program cert with
+      | .ok _ => pure .plainRc
+      | .error e =>
+        throw (Exe.err "exe.cert.policy"
+          s!"plain-RC --opt stdin certificate recheck refused ({e.render})")
+    else do
+      let cert ← (RcReplay.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.policy" e
+      match RcReplay.runUnifiedBytes cfg inp.program cert with
+      | .ok _ => pure .plainRc
+      | .error e =>
+        throw (Exe.err "exe.cert.policy"
+          s!"plain-RC stdin certificate recheck refused ({e.render})")
+  else if OptReplay.isOptCertText certText then do
+    let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+      Exe.err "exe.cert.policy" e
+    if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
+      match OptReplay.runOptWithContractsBytes cfg inp.program cert with
+      | .ok _ => pure .zeroRc
+      | .error e =>
+        throw (Exe.err "exe.cert.policy"
+          s!"the program selects the zero-RC policy, and the contract --opt stdin recheck \
+            refused the certificate ({e.render})")
+    else pure .immortal
   else do
     let cert ← Recheck.Cert.ofText certText
     if Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc then
@@ -1129,52 +1155,121 @@ def policyOfArtifactBytes (cfg : Recheck.Config) (inp : Recheck.Input) (a : Rech
 
 /-- `verifyCertSinglePass` for a standard-input executable's claim
 (`checkBytesClaimFields`), replaying under `Recheck.runBytes` /
-`Recheck.runWithContractsBytes` (root 0 passes its `ByteArray` list word
-untagged, `ArgRep.word`). Plain-RC stdin executables are refused fail-closed. -/
+`Recheck.runWithContractsBytes`, `RcReplay.runUnifiedBytes`,
+`OptReplay.runOptBytes` / `OptReplay.runOptWithContractsBytes`, or
+`OptReplay.runOptRcBytes`. -/
 def verifyCertSinglePassBytes (cfg : Recheck.Config) (inp : Recheck.Input)
     (claim : CompileClaim) (certText : String)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
     Except Err Recheck.Artifact :=
   match claim.policy with
-  | .immortal => do
-    let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-      Exe.err "exe.cert.kf4" e.render
-    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
-      Exe.err "exe.cert.kf4" e
-    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
-      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-    let a ← Recheck.runBytes cfg inp.program cert
-    let () ← requireBool
-      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
-      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-    let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
-      (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
-    pure a
-  | .zeroRc => do
-    let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
-      Exe.err "exe.cert.kf4" e.render
-    let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
-      Exe.err "exe.cert.kf4" e
-    let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
-      (Exe.err "exe.cert.relevance" "canonical relevance check failed")
-    let a ← Recheck.runWithContractsBytes cfg inp.program cert
-    let () ← requireBool
-      ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
-        (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
-      (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
-    let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
-      (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
-    let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
-      (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
-    pure a
+  | .immortal =>
+    if OptReplay.isOptCertText certText then do
+      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let optArt ← OptReplay.runOptBytes cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool
+        (checkBytesClaimFields inp.program claim optArt.front.src optArt.roots optArt.backend.object)
+        (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+      pure optArt.toRecheckArtifact
+    else do
+      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e.render
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let a ← Recheck.runBytes cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
+        (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+      pure a
+  | .zeroRc =>
+    if OptReplay.isOptCertText certText then do
+      let cert ← (OptReplay.OptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let optArt ← OptReplay.runOptWithContractsBytes cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkOptWithReading inp.kernel.rd optArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (Own.Plain.selectRcPolicyForSrc optArt.front.src optArt.front.fir == .zeroRc)
+        (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+      let () ← requireBool
+        (checkBytesClaimFields inp.program claim optArt.front.src optArt.roots optArt.backend.object)
+        (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+      pure optArt.toRecheckArtifact
+    else do
+      let cert ← (Recheck.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e.render
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.table cert.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let a ← Recheck.runWithContractsBytes cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkWithReading inp.kernel.rd a cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool (Own.Plain.selectRcPolicyForSrc a.src a.front.fir == .zeroRc)
+        (Exe.err "exe.cert.policy" "program does not select zeroRc policy")
+      let () ← requireBool (checkBytesClaimFields inp.program claim a.src a.roots a.object)
+        (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+      pure a
   | .plainRc =>
-    throw (Exe.err "exe.cert.policy"
-      "plain-RC standard-input executables are not yet certified; compile with --rc off")
+    if OptReplay.isRcOptCertText certText then do
+      let cert ← (OptReplay.RcOptReplayCert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.rc.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.rc.base.table cert.rc.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let rcOptArt ← OptReplay.runOptRcBytes cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let () ← requireBool
+        (checkBytesClaimFields inp.program claim rcOptArt.front.src rcOptArt.roots rcOptArt.backend.object)
+        (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+      pure rcOptArt.toRecheckArtifact
+    else do
+      let cert ← (RcReplay.Cert.ofText certText).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let _ ← (CompileClaim.checkSeedClosure inp claim.target cert.base.table limits).mapError fun e =>
+        Exe.err "exe.cert.kf4" e
+      let () ← requireBool (Recheck.checkCanonicalRelevance cfg inp cert.base.table cert.base.relevance)
+        (Exe.err "exe.cert.relevance" "canonical relevance check failed")
+      let rcArt ← RcReplay.runUnifiedBytes cfg inp.program cert
+      let () ← requireBool
+        ((inp.kernel.rd.assertsMap inp.program).toList.isEmpty ||
+          (Recheck.DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert).isOk)
+        (Exe.err "exe.cert.asserts" "Definition.asserts check failed")
+      let a ← rcArt.toRecheckArtifactBytes cert
+      let () ← requireBool
+        (checkBytesClaimFields inp.program claim rcArt.front.src rcArt.roots rcArt.backend.object)
+        (Exe.err "exe.cert.claim" "the standard-input claim's fields do not check")
+      pure a
 
-/-- **`verifyExeBytes` for a standard-input executable**: the same steps, with the
-payload's kind required to be `bytes`, the claim checked by
-`verifyCertSinglePassBytes`, and the core rebuilt by `Exe.buildBytes`. -/
+/-- **`verifyExeBytes` for a standard-input executable** (Mode `0x01` replay OR Mode `0x02`
+replay-backed envelope): requires `payload.exeKind == .bytes`, checks the claim by
+`verifyCertSinglePassBytes` (zero-RC, plain-RC, `--opt`, plain-RC `--opt`), and rebuilds the
+core via `Exe.buildBytesFor`. -/
 def verifyExeBytesStdin (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -1182,42 +1277,128 @@ def verifyExeBytesStdin (exeBytes : ByteArray)
     Except Err VerifiedExe := do
   let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
     Exe.err "exe.cert.trailer" e.render
-  let payload ← (Payload.decode payloadBytes).mapError fun e =>
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
     Exe.err "exe.cert.payload" e.render
-  let () ← requireBool (payload.exeKind == .bytes)
-    (Exe.err "exe.cert.kind" "not a standard-input executable")
-  let claim ← optionToExcept
-    (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
-    (CompileClaim.ofClaimBytes payload.claimBytes)
-  let envBytes ← resolveEnvBytes payload extEnv?
-  let eqRaw ← resolveEqBytes payload extEq?
-  let certText ← optionToExcept
-    (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
-    (String.fromUTF8? payload.certBytes)
-  let equations ← parseEquationsJson eqRaw
-  let selCfg : Recheck.Config := { names := payload.rootNames }
-  let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
-  let inp ← Recheck.ingress envBytes equations roots limits
-  let cfg := Recheck.Config.forInput selCfg inp
-  let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
-    (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
-  let a ← verifyCertSinglePassBytes cfg inp claim certText limits
-  let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
-  let ⟨_, certExe⟩ ← Exe.buildBytes a layout
-  let expectedCore := certExe.checked.bytes
-  let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
-    (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
-  pure {
-    claim
-    exeKind := payload.exeKind
-    layout
-    rootNames := payload.rootNames
-    coreSize := expectedCore.size
-    payloadSize := payloadBytes.size
-    objectSize := a.object.size
-    certMode := modeRecheck
-    certLevel := payload.certLevel
-  }
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    pure {
+      claim
+      exeKind := payload.exeKind
+      layout
+      rootNames := payload.rootNames
+      coreSize := expectedCore.size
+      payloadSize := payloadBytes.size
+      objectSize := a.object.size
+      certMode := modeRecheck
+      certLevel := payload.certLevel
+    }
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (m02.certKind == .soundness)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 production certKind is not yet supported (fail closed)")
+    let () ← requireBool m02.proofBytes.isEmpty
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let roleTableAddr ← optionToExcept
+      (Exe.err "exe.cert.env" "mode 0x02 claim must carry a roleTable address")
+      claim.roleTable
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let metrics := IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy)
+    let () ← requireBool
+      (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
+    pure {
+      claim
+      exeKind := payload.exeKind
+      layout
+      rootNames := payload.rootNames
+      coreSize := expectedCore.size
+      payloadSize := payloadBytes.size
+      objectSize := a.object.size
+      certMode := modeSuccinct
+      certLevel := payload.certLevel
+      coreHash? := some m02.coreHash
+      metrics? := some metrics
+      mode02? := some m02
+    }
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- Inspect whether an `.ix.cert` (Mode `0x01` or Mode `0x02`) executable's payload has
+`exeKind == .bytes`. -/
+def isBytesExePayload (exeBytes : ByteArray) : Bool :=
+  match extractTrailer exeBytes with
+  | .ok (_, payloadBytes) =>
+    match payloadModeOf payloadBytes with
+    | .ok m =>
+      if m == modeRecheck then
+        match Payload.decode payloadBytes with
+        | .ok payload => payload.exeKind == .bytes
+        | .error _ => false
+      else if m == modeSuccinct then
+        match decodeMode02Payload payloadBytes with
+        | .ok m02 =>
+          match Payload.decode m02.bundleBytes with
+          | .ok payload => payload.exeKind == .bytes
+          | .error _ => false
+        | .error _ => false
+      else false
+    | .error _ => false
+  | .error _ => false
 
 /-- The verifier for an executable of any kind: `verifyExeBytesStdin` for a
 standard-input executable, `verifyExeBytes` for the others. -/
@@ -1227,13 +1408,7 @@ def verifyExeBytesAny (exeBytes : ByteArray)
     (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits)
     (bigNatTrust : BigNatTrust := {}) :
     Except Err VerifiedExe :=
-  let isBytes : Bool := match extractTrailer exeBytes with
-    | .ok (_, payloadBytes) =>
-      match Payload.decode payloadBytes with
-      | .ok payload => payload.exeKind == .bytes
-      | .error _ => false
-    | .error _ => false
-  if isBytes then verifyExeBytesStdin exeBytes extEnv? extEq? limits
+  if isBytesExePayload exeBytes then verifyExeBytesStdin exeBytes extEnv? extEq? limits
   else verifyExeBytes exeBytes extEnv? extEq? limits bigNatTrust
 
 end IxCC.Exe.Cert

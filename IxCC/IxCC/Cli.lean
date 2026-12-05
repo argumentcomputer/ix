@@ -1,5 +1,6 @@
 import IxCC.Recheck
 import IxCC.Recheck.Bytes
+import IxCC.Recheck.Rc.BytesReplay
 import IxCC.Recheck.OptReplayCore
 import IxCC.Recheck.BigNatReplayCore
 import IxCC.Compile
@@ -416,8 +417,6 @@ def parse : List String → Except String Options
       if o.stdin && o.exe.isNone then throw "--stdin applies to --exe"
       if o.stdin && o.machine then throw "cannot combine --stdin with --machine"
       if o.stdin && o.bignat then throw "cannot combine --stdin with --bignat"
-      if o.stdin && o.rc == .on then
-        throw "--stdin does not yet certify --rc on; compile with --rc off or --rc auto"
       if o.embedCert && o.exe.isNone then throw "--embed-cert applies to --exe"
       if o.certModeExplicit && !o.embedCert then throw "--cert-mode applies to --embed-cert"
       if o.opt && cmd == "check-cert" then throw "--opt applies only to compile"
@@ -675,7 +674,8 @@ def produceText (rc : RcMode) (cfg : Config) (inp : Input) :
   produceTextWith false rc cfg inp
 
 /-- `checkText` for standard-input executables (`--stdin`): replays under
-`Recheck.runBytes` so root 0 takes its `ByteArray` list word untagged. -/
+`Recheck.runBytes`, `RcReplay.runUnifiedBytes`, `OptReplay.runOptBytes`, or
+`OptReplay.runOptRcBytes`. -/
 def checkTextBytes (cfg : Config) (inp : Input) (text : String) :
     Except Err (CliCert × Artifact) := do
   let cc ← CliCert.ofText text
@@ -687,33 +687,77 @@ def checkTextBytes (cfg : Config) (inp : Input) (text : String) :
     let a ← DefAsserts.runBytesWithReading cfg inp.program inp.kernel.rd cert
     let _ ← Compile.zeroPolicy a
     return (cc, a)
-  | .plainRc _ | .plainRcOpt _ =>
-    throw (Exe.err "exe.cert.policy"
-      "plain-RC standard-input executables are not yet certified; compile with --rc off")
-  | .zeroRcOpt _ =>
-    throw (Exe.err "exe.cert.policy"
-      "optimized standard-input executables are not yet wired on this route")
+  | .plainRc cert =>
+    let rcArt ← RcReplay.runUnifiedBytes cfg inp.program cert
+    DefAsserts.checkRcWithReading inp.kernel.rd rcArt cert
+    let a ← rcArt.toRecheckArtifactBytes cert
+    return (cc, a)
+  | .zeroRcOpt cert =>
+    let optArt ← OptReplay.runOptBytes cfg inp.program cert
+    OptReplay.checkOptWithReading inp.kernel.rd optArt cert
+    let a := optArt.toRecheckArtifact
+    let _ ← Compile.zeroPolicy a
+    return (cc, a)
+  | .plainRcOpt cert =>
+    let rcOptArt ← OptReplay.runOptRcBytes cfg inp.program cert
+    OptReplay.checkRcOptWithReading inp.kernel.rd rcOptArt cert
+    return (cc, rcOptArt.toRecheckArtifact)
   | .bigNat _ =>
     throw (Exe.err "exe.cert.policy"
       "BigNat standard-input executables are not supported")
 
-/-- `produceTextWith` for standard-input executables (`--stdin`). -/
-def produceTextBytes (rc : RcMode) (cfg : Config) (inp : Input) :
+/-- `produceTextWith` for standard-input executables (`--stdin`), supporting `--opt` and
+`--rc off|on|auto`. -/
+def produceTextBytes (opt : Bool) (rc : RcMode) (cfg : Config) (inp : Input) :
     Except Err (String × List Xv.Alloc.Outcome × Option String × Array Src.Diag) := do
-  match rc with
-  | .off =>
-    let p ← produceWithBytes cfg inp
-    pure (p.text, p.alloc, none, p.wordHints)
-  | .on =>
-    throw (Exe.err "exe.cert.policy"
-      "plain-RC standard-input executables are not yet certified; compile with --rc off")
-  | .auto =>
-    let front ← RcReplay.produceFir cfg inp
-    let p ← RcReplay.finishZeroRcCertBytes cfg front
-    let note := match Own.Plain.selectRcPolicyForSrc front.src front.fir with
-      | .zeroRc => "zero-rc"
-      | .plainRc => "immortal (stdin uses immortal backend)"
-    pure (p.text, p.alloc, some note, front.wordHints)
+  if opt then
+    match rc with
+    | .off =>
+      let p ← OptReplay.produceOptWithBytes cfg inp
+      pure (p.text, p.alloc, none, p.wordHints)
+    | .on =>
+      let p ← OptReplay.produceOptRcWithBytes cfg inp
+      pure (p.text, p.alloc, none, p.front.wordHints)
+    | .auto =>
+      let front ← RcReplay.produceFir cfg inp
+      match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+      | .zeroRc =>
+        let p ← OptReplay.finishZeroRcOptCertBytes cfg front
+        pure (p.text, p.alloc, some "zero-rc", front.wordHints)
+      | .plainRc =>
+        match OptReplay.finishPlainRcOptCertBytes cfg front >>= fun p =>
+            OptReplay.runOptRcBytes cfg inp.program p.cert >>= fun _ => pure p with
+        | .ok p => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
+        | .error reason =>
+          if reason.code.startsWith "assert." then throw reason
+          let p ← OptReplay.finishZeroRcOptCertBytes cfg front
+          pure (p.text, p.alloc,
+            some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
+            front.wordHints)
+  else
+    match rc with
+    | .off =>
+      let p ← produceWithBytes cfg inp
+      pure (p.text, p.alloc, none, p.wordHints)
+    | .on =>
+      let p ← RcReplay.produceWithBytes cfg inp
+      pure (p.text, p.alloc, none, p.front.wordHints)
+    | .auto =>
+      let front ← RcReplay.produceFir cfg inp
+      match Own.Plain.selectRcPolicyForSrc front.src front.fir with
+      | .zeroRc =>
+        let p ← RcReplay.finishZeroRcCertBytes cfg front
+        pure (p.text, p.alloc, some "zero-rc", front.wordHints)
+      | .plainRc =>
+        match RcReplay.finishPlainRcCertBytes cfg front >>= fun p =>
+            RcReplay.runUnifiedBytes cfg inp.program p.cert >>= fun _ => pure p with
+        | .ok p => pure (p.text, p.alloc, some "plain-rc", front.wordHints)
+        | .error reason =>
+          if reason.code.startsWith "assert." then throw reason
+          let p ← RcReplay.finishZeroRcCertBytes cfg front
+          pure (p.text, p.alloc,
+            some s!"immortal (plain RC refused: {reason.stage.name}: {reason.code}: {reason.message})",
+            front.wordHints)
 
 /-- An attempt at a configuration with the middle end's inline-round retry and, if that fails at
 any stage, again without it (each run is the proved composition at its own configuration). -/
@@ -1308,7 +1352,7 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
           pure (p.text, some p.alloc, none, p.wordHints)
         else
           let (text, outcomes, policy, hints) ← phase .declined (lift fun _ =>
-            if o.stdin then produceTextBytes o.rc cfg inp else produceTextWith o.opt o.rc cfg inp)
+            if o.stdin then produceTextBytes o.opt o.rc cfg inp else produceTextWith o.opt o.rc cfg inp)
           pure (text, some outcomes, policy, hints)
     let ((cliCert, a), tRun) ← timed (phase .rejected (lift fun _ =>
       if o.stdin then checkTextBytes cfg inp text else checkText cfg inp text bigNatTrust))
@@ -1375,7 +1419,8 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
         let ⟨_, exe⟩ ← phase .declined (lift fun _ => Exe.buildMachine a L)
         pure (exe.checked.bytes, exe.checked.plan.placement, none)
       else if o.stdin then do
-        let ⟨_, exe⟩ ← phase .declined (lift fun _ => Exe.buildBytes a o.layout)
+        let ⟨_, exe⟩ ← phase .declined (lift fun _ =>
+          Exe.buildBytesFor a o.layout (allowArr := cliCert.isPlainRc))
         pure (exe.checked.bytes, exe.checked.plan.placement, none)
       else do
         let ⟨_, exe⟩ ← phase .declined (lift fun _ => Exe.build a o.layout)

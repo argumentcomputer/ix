@@ -1,6 +1,6 @@
 import IxCC.X86.Exe.Bytes.Proof.Main
 import IxCC.Exe.Cert.Proof
-import IxCC.Exe.Bytes.Exe
+import IxCC.Exe.Bytes.RcExe
 import IxCC.Shape.Src.ByteCheck
 
 /-! The standard-input shell (`X86/Exe/Bytes.lean`): the platform's `read`
@@ -120,6 +120,30 @@ lemmas. Every theorem's axiom set, exactly. -/
 
 /-- info: 'IxCC.Exe.Bytes.verifyExeBytesStdin_exe_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Exe.Bytes.verifyExeBytesStdin_exe_sound
+
+/-- info: 'IxCC.Rt.Rc.Proof.bytesArrEntry_sim_fir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Proof.bytesArrEntry_sim_fir
+
+/-- info: 'IxCC.Rt.Rc.Proof.bytesListEntry_sim_fir' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Proof.bytesListEntry_sim_fir
+
+/-- info: 'IxCC.Recheck.RcReplay.soundUnified_bytes_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.RcReplay.soundUnified_bytes_at
+
+/-- info: 'IxCC.Recheck.OptReplay.soundOpt_bytes_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.OptReplay.soundOpt_bytes_at
+
+/-- info: 'IxCC.Recheck.OptReplay.soundOptRc_bytes_at' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Recheck.OptReplay.soundOptRc_bytes_at
+
+/-- info: 'IxCC.Exe.Bytes.Rc.byte_exe_soundT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.Rc.byte_exe_soundT
+
+/-- info: 'IxCC.Exe.Bytes.Opt.byte_exe_soundT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.Opt.byte_exe_soundT
+
+/-- info: 'IxCC.Exe.Bytes.RcOpt.byte_exe_soundT' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Exe.Bytes.RcOpt.byte_exe_soundT
 
 /-- info: 'IxCC.SrcShape.byteArrayEntryOk_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.SrcShape.byteArrayEntryOk_sound

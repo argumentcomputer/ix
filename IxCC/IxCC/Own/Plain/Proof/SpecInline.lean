@@ -2558,7 +2558,7 @@ private theorem evalCall_not_timeout (P : Program) (k : Nat) (g : FunId) (vs : L
           exact eval_ne_timeout_mono P _ [] fd.body hle hsub
         · simp only [hlen, ↓reduceIte]; intro h; cases h
 
-private theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
+theorem run_call_sim (P : Program) (f : FunId) (args : List Val) :
     Sim Eq (clockMap P) (fun k => evalCall P k f args) (fun k => evalCall (run P) k f args) where
   forward k hk := ⟨k, (eval_and_call_forward P k).1 f args hk⟩
   timeout k hto := by

@@ -4651,6 +4651,24 @@ theorem splitEmptyProg_sim (P : Program) (i : Nat × List Nat) :
           exact Sim.bindStuck (splitEmptyProg_call_sim P f (litArgs (ns.take fd.params.length)))
             fun _ _ _ => rfl
 
+theorem run_fun_params (P : Program) {f : FunId} {fd : Fun} (hfd : P.fun? f = some fd) :
+    ∃ fd', (run P).fun? f = some fd' ∧ fd'.params.length = fd.params.length := by
+  unfold run
+  obtain ⟨fd1, h1, hp1⟩ := step_fun?_some P hfd
+  obtain ⟨fd2, h2, hp2⟩ := step_fun?_some (step P) h1
+  obtain ⟨fd3, h3, hp3⟩ := retStep_fun?_some (step (step P)) h2
+  refine ⟨splitEmptyFun fd3, by rw [splitEmptyProg_fun?, h3]; rfl, ?_⟩
+  simp [splitEmptyFun, hp3, hp2, hp1]
+
+theorem run_call_sim (P : Program) (f : FunId) (vs : List Val) :
+    Sim Eq id (fun k => Fir.run P k f vs) (fun k => Fir.run (run P) k f vs) := by
+  have h1 := (Sim.comp (Fir.run_mono (step (step P)) f vs) (step_call_sim P f vs)
+    (step_call_sim (step P) f vs)).mono fun _ _ ⟨_, ha, hb⟩ => ha.trans hb
+  have h2 := (Sim.comp (Fir.run_mono (retStep (step (step P))) f vs) h1
+    (retStep_call_sim (step (step P)) f vs)).mono fun _ _ ⟨_, ha, hb⟩ => ha.trans hb
+  exact (Sim.comp (Fir.run_mono (run P) f vs) h2
+    (splitEmptyProg_call_sim (retStep (step (step P))) f vs)).mono fun _ _ ⟨_, ha, hb⟩ => ha.trans hb
+
 theorem run_sim (P : Program) (i : Nat × List Nat) :
     Sim Eq id (firRun P i) (firRun (run P) i) := by
   have h1 := (Sim.comp (Lang.mono (step (step P)) i) (step_sim P i) (step_sim (step P) i)).mono
