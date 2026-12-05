@@ -74,11 +74,6 @@ def tablesOf (bytes : ByteArray) : Except String (Array Table) := do
   let pkg ← Aiur.Tiling.Ixa.decodePackage (F := Nat) Goldilocks.order bytes
   return (Source.ofBytecode pkg.program.bytecode).fixedTables
 
-/-- The source of a compiled package. -/
-def sourceOf (bytes : ByteArray) : Except String Source := do
-  let pkg ← Aiur.Tiling.Ixa.decodePackage (F := Nat) Goldilocks.order bytes
-  return Source.ofBytecode pkg.program.bytecode
-
 /-- A source in the little-endian `u64` encoding `Source.ofBytes` reads (the encoding of
 `Ix.FormalProver.System.fixedSource`). -/
 def sourceBytes (s : Source) : ByteArray := Id.run do
