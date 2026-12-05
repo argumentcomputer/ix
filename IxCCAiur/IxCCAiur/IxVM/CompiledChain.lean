@@ -64,6 +64,7 @@ open IxCCAiur.IxVM.ClaimVerify (parseClaimContext validatorAllowsNativePrims)
 open IxCCAiur.IxVM.VerifySemantics
 open IxCCAiur.IxVM.ConditionalSound
 open IxCCAiur.IxVM.AxiomsTreeSemantics
+open IxCCAiur.IxVM.PartitionGlue (ParamsByteListOk)
 
 universe w
 
@@ -216,7 +217,7 @@ def IxVMTwoRunConclusion (V : Type w) [Ix.Kernel.SetTheory V]
         Ix.Kernel.Consistent envB ∧
         Nonempty (Ix.Kernel.Model V envT) ∧
         Ix.Kernel.Consistent envT ∧
-        SeedStoredInEnv rt pA envT targetAddr)
+        VerifySemantics.SeedStoredInEnv rt pA envT targetAddr)
 
 /-- Compose any two accepted compiled IxVM runs (`dB` and `dA`) into `IxVMTwoRunConclusion`. -/
 theorem ixvmTwoRunConclusion_of_conclusions (V : Type w) [Ix.Kernel.SetTheory V]

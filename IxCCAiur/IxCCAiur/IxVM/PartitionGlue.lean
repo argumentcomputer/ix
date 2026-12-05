@@ -4218,7 +4218,7 @@ private theorem prepareCheckStore_extract {s : Store} {validator : Nat} {payload
         | false => rw [hasm] at hp; exact nomatch hp
         | true =>
           rw [hasm] at hp; dsimp only at hp
-          cases htr : checkTrailingRest validator
+          cases htr : checkTrailingEvalRootStore s validator
               (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).rest with
           | false => rw [htr] at hp; exact nomatch hp
           | true =>
@@ -4397,7 +4397,7 @@ private theorem prepareCheckEnvStore_extract {s : Store} {validator : Nat} {payl
         | false => rw [hasm] at hp; exact nomatch hp
         | true =>
           rw [hasm] at hp; dsimp only at hp
-          cases htr : checkTrailingRest validator
+          cases htr : checkTrailingEvalRootStore s validator
               (parseOptAddrWords (parseAddrWords (parseClaimContext payload).rest).rest).rest with
           | false => rw [htr] at hp; exact nomatch hp
           | true =>

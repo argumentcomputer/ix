@@ -15,7 +15,7 @@ Bridges the IxCC-to-Aiur compiler backend (`ParamsEntrySound`, `BigNatBoundChain
 1. **Parameter & Digest Bridges:**
    - `toPureVerifyParams`, `byteListOk_toPureVerifyParams_claim`, and
      `byteListOk_toPureVerifyParams_all` (certifying `WireLift.ByteListOk` on every channel of
-     `toPureVerifyParams p`, matching `AxiomsTreeSemantics.ParamsByteListOk` definitionally).
+     `toPureVerifyParams p`, matching `PartitionGlue.ParamsByteListOk` definitionally).
    - `digestWordsOfFields8` and `digestWords_eq_of_digestToFields` (decoding 8 Goldilocks
      public input words into `Wire.DigestWords`).
 2. **`ParamsEntry` + `BigNatBoundChain` + `FirChain` Backward Bridge:**
@@ -90,7 +90,7 @@ theorem byteListOk_toPureVerifyParams_claim (p : IxCC.AiurBackend.ParamsEntry.Ve
   byteListOk_ofUInt8List p.claim
 
 /-- All six byte-list channels of `toPureVerifyParams p` satisfy `WireLift.ByteListOk`
-(definitionally identical to `AxiomsTreeSemantics.ParamsByteListOk (toPureVerifyParams p)`). -/
+(definitionally identical to `PartitionGlue.ParamsByteListOk (toPureVerifyParams p)`). -/
 theorem byteListOk_toPureVerifyParams_all (p : IxCC.AiurBackend.ParamsEntry.VerifyParams) :
     WireLift.ByteListOk (toPureVerifyParams p).claim ∧
     (∀ kv ∈ (toPureVerifyParams p).consts, WireLift.ByteListOk kv.2) ∧
