@@ -4043,6 +4043,9 @@ dependencies = [
  "multi-stark",
  "p3-fri",
  "p3-merkle-tree",
+ "rayon",
+ "rustc-hash",
+ "serde_json",
  "stark-key",
  "stark-verifier",
 ]

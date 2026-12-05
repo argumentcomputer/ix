@@ -127,15 +127,15 @@ for root in wordCase64 wordCase32 wordId64 wordCase64b; do
   echo "$root refused under default certified mode"
 done
 
-# 6. Explicit --uncertified opt-out succeeds and stamps certified_build=false (B-3).
+# 6. Explicit --typed --uncertified opt-out succeeds and stamps certified_build=false (B-3).
 if ! "$driver" "$fixtures/wordCase64.ixe" --equations "$fixtures/wordCase64.equations.json" \
-     --root wordCase64 --args 5 --uncertified -o "$output/wordCase64.uncert.ixa" \
+     --root wordCase64 --args 5 --typed --uncertified -o "$output/wordCase64.uncert.ixa" \
      > "$output/wordCase64.uncert.log" 2>&1 ||
    [[ ! -s "$output/wordCase64.uncert.ixa" ]] ||
    ! grep -Fq '[UNCERTIFIED]' "$output/wordCase64.uncert.log" ||
    ! grep -Fq '"certified_build": false' "$output/wordCase64.uncert.ixa.pin.json"; then
   cat "$output/wordCase64.uncert.log" >&2
-  echo 'Expected explicit --uncertified opt-out to succeed for wordCase64' >&2
+  echo 'Expected explicit --typed --uncertified opt-out to succeed for wordCase64' >&2
   exit 1
 fi
-echo 'wordCase64 succeeded under explicit --uncertified opt-out'
+echo 'wordCase64 succeeded under explicit --typed --uncertified opt-out'
