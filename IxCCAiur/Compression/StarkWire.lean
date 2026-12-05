@@ -542,13 +542,13 @@ def extEq (a b : ExtGl) : Nat :=
     if glEq a.c1 b.c1 == 1 then glEq a.c2 b.c2 else 0
   else 0
 
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "goldilocks.ext_add"]
 def extAdd (a b : ExtGl) : ExtGl :=
   { c0 := glAdd a.c0 b.c0
     c1 := glAdd a.c1 b.c1
     c2 := glAdd a.c2 b.c2 }
 
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "goldilocks.ext_sub"]
 def extSub (a b : ExtGl) : ExtGl :=
   { c0 := glSub a.c0 b.c0
     c1 := glSub a.c1 b.c1
@@ -568,7 +568,7 @@ def extScale (a : ExtGl) (k : Nat) : ExtGl :=
 
 /-- Exact 6-mul Karatsuba multiplication in $\mathbb{F}_{p_{\mathrm{GL}}}[X]/(X^3 - X - 1)$
 matching `Goldilocks::eg_mul` line-for-line. -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "goldilocks.ext_mul"]
 def extMul (a b : ExtGl) : ExtGl :=
   let v0 := glMul a.c0 b.c0
   let v1 := glMul a.c1 b.c1
@@ -609,7 +609,7 @@ def extNorm (a : ExtGl) : Nat :=
 
 /-- Direct cubic extension inverse via adjugate and native `glInv` (`Goldilocks::eg_inverse`).
 Lowers directly to native zero-lookup `Field` ops under `--field-lower` with zero guesses! -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "goldilocks.ext_inv"]
 def extInvDirect (a : ExtGl) : ExtGl :=
   if extIsZero a == 1 then extZero
   else
@@ -1411,7 +1411,7 @@ def blake3CompressLoop (rem : Nat) (s : State16) (m : Block16) : Digest32 :=
 termination_by structural rem
 
 /-- Full BLAKE3 block compression with 64-bit chunk counter `(ctrLo, ctrHi)`. -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "blake3.compress"]
 def blake3Compress (cv : Digest32) (m : Block16) (ctrLo ctrHi blockLen flags : UInt32) : Digest32 :=
   let iv := blake3IV
   let st : State16 :=
@@ -1623,7 +1623,7 @@ def blake3HashBytesWithCv (keyCv : Digest32) (baseFlag : UInt32) (bytes : ByteLi
 
 /-- The byte-stream traversal and tree shape are part of the verifier program.
 Each call to `blake3Compress` consumes one 64-byte block. -/
-@[circuit_noinline]
+@[circuit_noinline, circuit_intrinsic "blake3.hash"]
 def blake3HashBytes (bytes : ByteList) : Digest32 :=
   blake3HashBytesWithCv blake3IV 0 bytes
 
