@@ -30,12 +30,15 @@ a windowed value equation against `IxMP.Spec.natOfWindow` (`IxMP.Mpn.Proof.*`):
 limb with a precomputed reciprocal, `recip`), and the long division by two or more limbs (`divLoop`,
 with the rows `subMulRow`, `addRow`, the digit estimate `qhat` and the add-back `addBackLoop`).
 
-**Definition assertions.** Every loop here that allocates nothing carries `@[no_alloc, bounded_stack]`
-(`IxCK.Source.AssertsAttr`): `addNLoop`, `incLoop`, `addNInLoop`, `subNLoop`, `decLoop`, `subNInLoop`,
-`cmpNLoop`, `mul1Loop`, `addMul1Loop`, `subMul1Loop`, `mulRowLoop`, `addMulRowLoop`, `subMulRowLoop`,
-`addRowLoop`, `addBackLoop`, `divLoop`, `divRem1NLoop`. In a program compiled by `ixcc` that reaches
-one of them, the assertion is checked by `DefAsserts` on the replayed artifact (a check of the compiled
-call graph; it is not part of the `verify-exe` theorem). The push loops (`addPushLoop`, `subPushLoop`,
-`lshiftLoop`, `rshiftLoop`) allocate and carry none; neither do the non-recursive wrappers, which are
-inlined (an assertion on a definition that does not survive compilation is refused).
+**Definition assertions.** These loops carry `@[no_alloc, bounded_stack]` (`IxCK.Source.AssertsAttr`):
+`addNLoop`, `incLoop`, `addNInLoop`, `subNLoop`, `decLoop`, `subNInLoop`, `cmpNLoop`, `mul1Loop`,
+`addMul1Loop`, `subMul1Loop`, `mulRowLoop`, `addMulRowLoop`. In a program compiled by `ixcc` that
+reaches one of them, the assertion is checked by `DefAsserts` on the replayed artifact (a check of the
+compiled call graph; it is not part of the `verify-exe` theorem). The division loops carry none:
+`DefAsserts` refused `@[no_alloc]` on `divRem1NLoop` (its array flows through the join points of its
+selects, so its stores keep the copy-on-write path, which can allocate), and refused programs that
+reach the long-division loops (`divLoop`, `addBackLoop`, `subMulRowLoop`, `addRowLoop`) without the
+refusal being traced to one of them yet. The push loops (`addPushLoop`, `subPushLoop`, `lshiftLoop`,
+`rshiftLoop`) allocate and carry none; neither do the non-recursive wrappers, which are inlined (an
+assertion on a definition that does not survive compilation is refused, as it was for `recip`).
 -/

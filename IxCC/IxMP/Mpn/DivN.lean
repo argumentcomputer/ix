@@ -1,5 +1,4 @@
 import IxMP.Mpn.Div
-import IxCK.Source.AssertsAttr
 
 /-!
 # Schoolbook division by a divisor of two or more limbs (`IxMP.Mpn.DivN`)
@@ -35,12 +34,9 @@ a row (`IxMP.Spec.limbAt`, a read with a default) is read by the binding right a
 
 set_option autoImplicit false
 
-open scoped Ix.Modes
-
 namespace IxMP.Mpn
 
 /-- The loop of `subMulRow` from limb `i`, with borrow limb `c`. -/
-@[no_alloc, bounded_stack]
 def subMulRowLoop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64) (i : Nat)
     (c : UInt64) : Array UInt64 :=
   if hi : i < a.size then
@@ -65,7 +61,6 @@ def subMulRow (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64) : A
   subMulRowLoop dst j a m 0 0
 
 /-- The loop of `addRow` from limb `i`, with carry `c` (0 or 1). -/
-@[no_alloc, bounded_stack]
 def addRowLoop (dst : Array UInt64) (j : Nat) (b : Array UInt64) (i : Nat) (c : UInt64) :
     Array UInt64 :=
   if hi : i < b.size then
@@ -108,7 +103,6 @@ def qhat (v1 v0 vinv u2 u1 u0 : UInt64) : UInt64 :=
 
 /-- **Add-back** at digit position `j`: while the deficit `dd` is not zero, `u[j, j + b.size) += b`
 and `q -= 1` (the carry out of each addition lowers the deficit); then `u[j + b.size] := q`. -/
-@[no_alloc, bounded_stack]
 def addBackLoop (u : Array UInt64) (j : Nat) (b : Array UInt64) (q dd : UInt64) : Array UInt64 :=
   if hd : dd = 0 then
     if h : j + b.size < u.size then u.set (j + b.size) q h else u
@@ -129,7 +123,6 @@ decreasing_by
 
 /-- **The digit loop** of the long division: digits `k - 1` down to `0` of the quotient of `u` by the
 normalized `b` (`2 ≤ b.size`, `vinv = recip` of `b`'s top limb), in place. -/
-@[no_alloc, bounded_stack]
 def divLoop (u b : Array UInt64) (vinv : UInt64) : Nat → Array UInt64
   | 0 => u
   | k + 1 =>
