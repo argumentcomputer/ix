@@ -1,4 +1,5 @@
 import IxMP.Nat.Basic
+import IxMP.Nat.Small
 import IxMP.Mpn.Add
 import IxMP.Mpn.Push
 
@@ -36,7 +37,9 @@ def addLimbsIn (a b : Array UInt64) : Array UInt64 :=
   if h : b.size ≤ a.size then addCore a b h else addCore b a (by omega)
 
 /-- **The limbs of `a + b`**, the live form: the fastest measured at the integrated head (see the
-module docstring); the switch is this one line (`addLimbsPush a b` or `addLimbsIn a b`). -/
+module docstring); the switch is this one line (`addLimbsPush a b` or `addLimbsIn a b`). The
+straight-line `add11` (`IxMP.Nat.Small`) measured no faster than `addLimbsIn` at one limb (98 against
+89 cycles, `ixmp-nsmall`), so it is not dispatched. -/
 def addLimbs (a b : Array UInt64) : Array UInt64 := addLimbsIn a b
 
 /-- **Addition** (the operands are only read). -/
