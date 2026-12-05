@@ -16,13 +16,15 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
 
 section
 
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
@@ -140,7 +142,7 @@ theorem validReuseCtor_props {c : Fir.CtorInfo} {cls : Nat}
 
 /-! ## `incList` soundness -/
 
-theorem incList_sound {H : Heap} {external : Nat → Nat} {roots : List RVal}
+theorem incList_sound {H : Heap nc} {external : Nat → Nat} {roots : List RVal}
     {P : Nat → Prop} :
     ∀ (vs : List RVal),
       Balance H external roots →
@@ -371,7 +373,7 @@ private theorem promoteResetFields_sound
 private def extNotL (l : Nat) (sz : Nat) : Nat → Nat :=
   fun k => if k ≠ l ∧ k < sz then 1 else 0
 
-private theorem reachablePreserved_reuseCell_nonL {H H' : Heap} {l : Nat} {b b' : Body} {r : RVal}
+private theorem reachablePreserved_reuseCell_nonL {H H' : Heap nc} {l : Nat} {b b' : Body} {r : RVal}
     (hc : H.cell? l = some (.live 1 .dyn b)) (hedge : edgeCount H l = 0)
     (hr : Rc.reuseCell H l b' = some (r, H')) :
     ReachablePreserved H H' (extNotL l H.size) := by
@@ -385,7 +387,7 @@ private theorem reachablePreserved_reuseCell_nonL {H H' : Heap} {l : Nat} {b b' 
   rw [reusedHeap_cell hl b' k, ite_eq_right (Nat.ne_of_lt hk), ite_eq_right hne]
   exact ⟨rk, hck⟩
 
-private theorem reachableFrom_extNotL_of_den {H : Heap} {l : Nat} {v : RVal} {w : Fir.Val}
+private theorem reachableFrom_extNotL_of_den {H : Heap nc} {l : Nat} {v : RVal} {w : Fir.Val}
     (hne : v ≠ .loc l) (hd : Proof.Den H v w) :
     ReachableFrom H (extNotL l H.size) v := by
   cases v with
@@ -395,12 +397,12 @@ private theorem reachableFrom_extNotL_of_den {H : Heap} {l : Nat} {v : RVal} {w 
   | loc k =>
     have hkl : k ≠ l := fun h => hne (by rw [h])
     cases hck : H.cell? k with
-    | none => simp [Proof.Den, Heap.value?, toFir, hck] at hd
+    | none => simp [Proof.Den, Heap.value?, toFir_succ_loc, hck] at hd
     | some _ =>
       have hk : k < H.size := Proof.cell?_some hck
       exact .root (by simp [extNotL, hkl, hk])
 
-private theorem reachableFrom_extNotL_of_asCtor {H : Heap} {K : Lam.Known} {l : Nat}
+private theorem reachableFrom_extNotL_of_asCtor {H : Heap nc} {K : Lam.Known} {l : Nat}
     {v : RVal} {key : Key.CtorKey} {fs : List RVal}
     (hne : v ≠ .loc l) (hac : v.asCtor K H = some (key, fs)) :
     ReachableFrom H (extNotL l H.size) v := by
@@ -411,7 +413,7 @@ private theorem reachableFrom_extNotL_of_asCtor {H : Heap} {K : Lam.Known} {l : 
   | loc k =>
     have hkl : k ≠ l := fun h => hne (by rw [h])
     cases hck : H.cell? k with
-    | none => simp [RVal.asCtor, hck] at hac
+    | none => simp [RVal.asCtor_loc, hck] at hac
     | some _ =>
       have hk : k < H.size := Proof.cell?_some hck
       exact .root (by simp [extNotL, hkl, hk])
@@ -655,7 +657,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
     have := ((hsk.same hrsEq).mem s).mp hm
     rw [hsfree₂] at this; cases this
   -- Common builder for `OwnedState` once the heap transition `(H → H', sv)` is proved.
-  have finish : ∀ (sv : RVal) (H' : Heap),
+  have finish : ∀ (sv : RVal) (H' : Heap nc),
       Balance H' external ((promVals ++ owned₁) ++ (sv :: slotVals)) →
       ReachablePreserved H H' external →
       (∀ y v, Γ'.avail y = true → ρo.get? y = some v →
@@ -840,12 +842,20 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
       PrivPreserved.refl st.privNoEdge⟩
   | loc l =>
     cases hcl : H.cell? l with
-    | none => simp [RVal.asCtor, hcl] at hac
+    | none => simp [RVal.asCtor_loc, hcl] at hac
     | some cell =>
       cases cell with
-      | dead => simp [RVal.asCtor, hcl] at hac
+      | dead => simp [RVal.asCtor_loc, hcl] at hac
       | live rc m b =>
-        simp only [RVal.asCtor, hcl, Option.some.injEq, Prod.mk.injEq] at hac
+        have hnc : natCellAt nc m b = none := by
+          cases hn : natCellAt nc m b with
+          | none => rfl
+          | some n =>
+            rw [Proof.asCtor_natCellN K hcl hn] at hac
+            rcases Proof.asCtor_natLit_key hac with h | h
+            · exact absurd h hnz
+            · exact absurd h hns
+        rw [Proof.asCtor_cellN K hcl hnc, Option.some.injEq, Prod.mk.injEq] at hac
         obtain ⟨hbkey, hbfEq⟩ := hac
         subst hbfEq
         by_cases hisU : rc = 1 ∧ m = .dyn
@@ -1002,7 +1012,7 @@ theorem reset_step (st : OwnedState functions H external live Γ ρf ρo owned l
           have hlive_mem : ∀ u, u ∈ liveFields → u ∈ b.fields :=
             fun _ hm => zipIdx_filterMap_mem_fst (Nat.testBit (fieldsMask fields)) hm
           have hac_loc : (RVal.loc l).asCtor K H = some (ctor.key, b.fields) := by
-            simp [RVal.asCtor, hcl, hbkey]
+            rw [Proof.asCtor_cellN K hcl hnc, hbkey]
           have hlive_brw : ∀ u, u ∈ liveFields → BorrowVal H u :=
             fun u hm => BorrowVal.asCtor_field hac_loc (hlive_mem u hm)
           have hloc_bf : ∀ k, pre₁.localPriv k → refsIn k b.fields = 0 := fun k hk => by
@@ -1284,7 +1294,8 @@ theorem reuse_step {F : Fir.Program}
       have h1 := hs k; have h2 := hssame k
       simp only [refsIn_append, refsIn, reduceCtorEq, ↓reduceIte] at h1 h2 ⊢; omega
     obtain ⟨hr, hb, hresult, hpreserve⟩ :=
-      evalRhs_alloc_owned (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds
+      evalRhs_alloc_ownedN (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds
+        (natCellAt_of_table (b := { ctor, fields := vs }) hct)
     have hreach := ReachablePreserved.alloc H external { ctor, fields := vs }
     have hprivLoc : PrivPreserved H (H.alloc .rc { ctor, fields := vs }).2 pre₂.localPriv :=
       PrivPreserved.alloc (fun k hk => (pre₂.localPriv_facts hk).1)
@@ -1334,7 +1345,8 @@ theorem reuse_step {F : Fir.Program}
       refine SameRefs.balance ?_ hbal'_raw
       intro k; simp only [List.cons_append, refsIn_append, refsIn]
     have hresult : Proof.Den H' (.loc H.size) (.ctor ctor ws) := by
-      refine ReachablePreserved.reuseCell_den hcl hb_loc hrc hds (fun u hu => ?_)
+      refine ReachablePreserved.reuseCell_denN hcl hb_loc hrc hds (fun u hu => ?_)
+        (natCellAt_of_table (b := { ctor, fields := vs }) hct)
       cases u with
       | lit _ => exact .imm (fun _ h => by cases h)
       | ctor0 _ => exact .imm (fun _ h => by cases h)

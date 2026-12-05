@@ -16,6 +16,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg Rhs)
@@ -34,7 +36,7 @@ theorem Ctx.avail_known {Γ : Ctx} {y : Var} (h : Γ.avail y = true) : Γ.known 
     simp [h]
   · exact Or.inr h
 
-theorem canDup_inc {H H' : Heap} {u v : RVal} (hv : CanDup H v) (hi : Rc.inc H u 1 = some H') :
+theorem canDup_inc {H H' : Heap nc} {u v : RVal} (hv : CanDup H v) (hi : Rc.inc H u 1 = some H') :
     CanDup H' v := by
   cases u with
   | loc l =>
@@ -69,7 +71,7 @@ theorem canDup_inc {H H' : Heap} {u v : RVal} (hv : CanDup H v) (hi : Rc.inc H u
     simp only [Rc.inc, changeCount, Option.some.injEq] at hi
     subst hi; exact hv
 
-theorem canDup_alloc {H : Heap} {v : RVal} (hv : CanDup H v) (b : Body) :
+theorem canDup_alloc {H : Heap nc} {v : RVal} (hv : CanDup H v) (b : Body) :
     CanDup (H.alloc .rc b).2 v := by
   cases v with
   | loc k =>
@@ -79,7 +81,7 @@ theorem canDup_alloc {H : Heap} {v : RVal} (hv : CanDup H v) (b : Body) :
     split <;> omega
   | lit _ | ctor0 _ | erased => trivial
 
-theorem den_imm {H H' : Heap} {v : RVal} {w : Fir.Val} (hv : ImmVal v) (hd : Proof.Den H v w) :
+theorem den_imm {H H' : Heap nc} {v : RVal} {w : Fir.Val} (hv : ImmVal v) (hd : Proof.Den H v w) :
     Proof.Den H' v w := by
   change H'.value? v = some w
   rw [← value?_eq_of_immVal H H' hv]

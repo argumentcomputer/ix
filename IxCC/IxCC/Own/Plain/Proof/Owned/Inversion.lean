@@ -11,6 +11,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open IxCC.Fir (Var Arg)
 
 theorem except_bind_ok' {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {b : β}

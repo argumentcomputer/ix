@@ -16,6 +16,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
@@ -92,7 +94,7 @@ theorem evalArgs_var_at {ρ : Own.Env} :
           exact ⟨u, hu, by simpa using hi⟩
 
 /-- Variables a primitive reads are available, so they denote. -/
-theorem needArgs_sem {H : Heap} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env}
+theorem needArgs_sem {H : Heap nc} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env}
     (hden : ∀ x, Γ.avail x = true →
       ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧ Proof.Den H v w) :
     ∀ {args : List Arg}, (∀ x, Arg.var x ∈ args → Γ.avail x = true) →
@@ -231,7 +233,7 @@ theorem lamSig_pureSound {F : Fir.Program} {H : Heap}
   have hm : ArgUse.consume ∈ List.replicate arity ArgUse.imm := List.mem_of_getElem? hi
   cases List.eq_of_mem_replicate hm
 
-private theorem asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : Heap} {K : Lam.Known}
+private theorem asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : Heap nc} {K : Lam.Known}
     {parent v : RVal} {key : Key.CtorKey} {fields : List RVal}
     (himm : ImmVal parent) (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
     ImmUniq ctors v := by
@@ -255,22 +257,18 @@ private theorem asCtor_field_immUniq {ctors : List Lam.CtorInfo} {H : Heap} {K :
         have : v = .lit (.nat n) := by simpa using hm
         subst this; exact ⟨(fun _ h => by cases h), trivial⟩
 
-private theorem asCtor_field_noPriv {H : Heap} {K : Lam.Known} {priv : Nat → Prop}
+private theorem asCtor_field_noPriv {H : Heap nc} {K : Lam.Known} {priv : Nat → Prop}
     (he : ∀ l, priv l → edgeCount H l = 0) {parent v : RVal} {key : Key.CtorKey}
     {fields : List RVal} (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
     ∀ l, priv l → v ≠ .loc l := by
   intro l hl hEq; subst hEq
   cases parent with
   | loc k =>
-    cases hk : H.cell? k with
-    | none => simp [RVal.asCtor, hk] at hc
-    | some cell =>
-      cases cell with
-      | dead => simp [RVal.asCtor, hk] at hc
-      | live rc m b =>
-        have hbf : b.fields = fields := (Prod.mk.inj (Option.some.inj (by simpa [RVal.asCtor, hk] using hc))).2
-        rw [← hbf] at hm
-        exact fields_avoid (he l hl) hk hm
+    obtain ⟨r', m', b', hk, ⟨n, _, hpeel⟩ | ⟨_, _, hbf⟩⟩ := Proof.asCtor_loc_inv hc
+    · obtain ⟨_, he'⟩ := Proof.asCtor_lit_fields hpeel _ hm
+      cases he'
+    · rw [← hbf] at hm
+      exact fields_avoid (he l hl) hk hm
   | lit lit =>
     cases lit with
     | str _ => simp [RVal.asCtor] at hc
@@ -288,7 +286,7 @@ private theorem asCtor_field_noPriv {H : Heap} {K : Lam.Known} {priv : Nat → P
   | erased => simp [RVal.asCtor] at hc
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
@@ -392,14 +390,15 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
       | lit _ | ctor0 _ | erased => trivial
     exact ⟨owned₂, pre₃.bindBorrow hx hd hbrw hbal, hs⟩
 
-/-- A binding that calls nothing and is not an array primitive, against the source's step (the
-array case is `arr_step`; both together are `rhs_step`, `Owned/Array.lean`). -/
-theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
+/-- A binding that calls nothing and is not a primitive, against the source's step, in either
+mode (a constructor allocation has no scalar field in the big-`Nat` mode, `hns`). -/
+theorem rhs_step_nonprimN {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
-    (ha : r.isArrPrim = false)
-    {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors = .ok Γ')
+    (hp : ∀ op args, r ≠ .prim op args)
+    (hns : ∀ c args, r = .ctor c args → nc = true → c.nscalar = 0)
+    {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors (natCells := nc) = .ok Γ')
     {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
     ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
       OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
@@ -547,7 +546,10 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
             exact (SameRefs.append hs (SameRefs.refl slotVals)).trans
               (by intro k; simp [refsIn_append]) |>.balance st.counts
           obtain ⟨hr, hb, hresult, hpreserve⟩ :=
-            evalRhs_alloc_owned (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds
+            evalRhs_alloc_ownedN (T := { ctors := F.ctors, known := F.known }) hvs hvlen hpos held hds
+              (by cases nc with
+                | false => rfl
+                | true => exact natCellAt_of_ctor_ne (ne_natInfo_of_nscalar (hns c args rfl rfl)))
           have hreach := ReachablePreserved.alloc H external { ctor := c, fields := vs }
           have hle : ∀ k, refsIn k owned₁ ≤ refsIn k owned := fun k => by
             have := hs k; rw [refsIn_append] at this; omega
@@ -682,7 +684,25 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
             exact (st.pre.bindBorrow hx hv (BorrowVal.asCtor_field hview hm) st.counts).setProj
               hxlive hylive' hvy' hview hget hvx'
       · simp only [hk, ↓reduceIte] at hw; cases hw
-  | prim op args =>
+  | prim op args => exact absurd rfl (hp op args)
+
+/-- A binding that calls nothing and is not an array primitive, against the source's step (the
+array case is `arr_step`; both together are `rhs_step`, `Owned/Array.lean`). -/
+theorem rhs_step_scalar {H : Heap} {F : Fir.Program} (pins : BoolPinsOk F)
+    (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
+      borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
+    {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
+    (ha : r.isArrPrim = false)
+    {Γ' : Ctx} (hc : bindStep Γ x r borrows uniqs F.ctors = .ok Γ')
+    {w : Fir.Val} (hw : Fir.evalRhs F ρf r = .ok w) :
+    ∃ v H' owned', evalRhs { ctors := F.ctors, known := F.known } ρo H r = .ok (v, H') ∧
+      OwnedState functions H' external (live ++ [x]) Γ' (ρf.insert x w) (ρo.insert x v) owned'
+        lex Δ Jf Jo borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 ∧
+      ReachablePreserved H H' external ∧ PrivPreserved H H' priv := by
+  have same : ReachablePreserved H H external := ReachablePreserved.refl H external
+  have sameP : PrivPreserved H H priv := PrivPreserved.refl st.privNoEdge
+  by_cases hpr : ∃ op args, r = .prim op args
+  · obtain ⟨op, args, rfl⟩ := hpr
     -- under the primitive's signature: the step is `primStep`, the facts are its contract's
     have hpa : op.isArr = false := ha
     replace hc := bindStep_prim_scalar hpa hc
@@ -695,6 +715,8 @@ theorem rhs_step_scalar {F : Fir.Program} (pins : BoolPinsOk F)
       simp [Own.evalRhs, hvs, hres, Result.map]
     obtain ⟨owned', st', _⟩ := prim_step_pure st hx hc hvs hden sound
     exact ⟨v, H, owned', hev, st', same, sameP⟩
+  · exact rhs_step_nonprimN pins st hx hn (fun op args h => hpr ⟨op, args, h⟩)
+      (fun _ _ _ h => by cases h) hc hw
 
 /-- An argument binding (a move, immediate copy, or borrowed copy) changes no heap and keeps the
 token count: the bound value's token is the argument's (or vacuous). -/

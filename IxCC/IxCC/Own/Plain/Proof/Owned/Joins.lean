@@ -11,6 +11,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
@@ -110,14 +112,14 @@ theorem OwnedEntry.after_stack {borrows : BorrowSigs} {uniqs : UniqSigs} {retUni
     {ctors : List Lam.CtorInfo} {K : Lam.Known} {Δ Δd : JCtx} {jUniqs : JUniq} {strictCtor0 : Bool} {pbrw : Src.NatSet} {Γd : Ctx}
     {lexd captured : List Var} {older : Joins} {restf : List Fir.JEntry} {resto : List JEntry}
     {ef : Fir.JEntry} {eo : JEntry}
-    (entry : OwnedEntry borrows uniqs retUniq ctors K Δ Δd pbrw Γd lexd captured restf ef eo jUniqs strictCtor0)
-    (tail : OwnedStack borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γd.pbrw ef.env eo.env lexd older restf resto)
+    (entry : OwnedEntry (nc := nc) borrows uniqs retUniq ctors K Δ Δd pbrw Γd lexd captured restf ef eo jUniqs strictCtor0)
+    (tail : OwnedStack (nc := nc) borrows uniqs retUniq ctors K Δ jUniqs strictCtor0 Γd.pbrw ef.env eo.env lexd older restf resto)
     (hn : lexd.Nodup) (hf : Plain.fresh lexd ef.params = true) (vs : List RVal) (ws : List Fir.Val) :
-    OwnedStack borrows uniqs retUniq ctors K (if ef.isRec then Δd.insert ef.id captured else Δd) jUniqs strictCtor0
+    OwnedStack (nc := nc) borrows uniqs retUniq ctors K (if ef.isRec then Δd.insert ef.id captured else Δd) jUniqs strictCtor0
       Γd.pbrw (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs)
       (lexd ++ ef.params) (if ef.isRec then (ef.id, lexd) :: older else older)
       (ef.after restf) (eo.after resto) := by
-  have tail' : OwnedStack borrows uniqs retUniq ctors K
+  have tail' : OwnedStack (nc := nc) borrows uniqs retUniq ctors K
       (if ef.isRec then Δd.insert ef.id captured else Δd) jUniqs strictCtor0 Γd.pbrw
       ef.env eo.env lexd older restf resto := by
     apply tail.transfer
@@ -137,7 +139,7 @@ theorem OwnedEntry.after_stack {borrows : BorrowSigs} {uniqs : UniqSigs} {retUni
     have hro : eo.isRec = true := by rw [entry.isRec]; exact hr
     simp only [Fir.JEntry.after, JEntry.after, ite_eq_left hr, ite_eq_left hro]
     simp only [ite_eq_left hr] at tail'
-    have entry' : OwnedEntry borrows uniqs retUniq ctors K (Δd.insert ef.id captured) Δd Γd.pbrw
+    have entry' : OwnedEntry (nc := nc) borrows uniqs retUniq ctors K (Δd.insert ef.id captured) Δd Γd.pbrw
         Γd lexd captured restf { ef with charged := true } { eo with charged := true } jUniqs strictCtor0 :=
       ⟨entry.id, rfl, entry.params, entry.isRec, entry.erases, entry.typed, entry.imm,
         entry.immIn, entry.pbrwIn, fun _ h => h, entry.sub, entry.nodup,
@@ -173,7 +175,7 @@ private theorem bindAll_get_entryUniqueParams {y : Var} :
       exact ⟨v, hv, List.mem_cons_of_mem u hmem⟩
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
@@ -197,7 +199,7 @@ theorem OwnedState.declare (st : OwnedState functions H external live Γ ρf ρo
       borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0 := by
   have hfresh := lookup_none_fresh hnone
   have hcap := Ctx.needCaptured_avail hneed
-  have entry : OwnedEntry borrows uniqs retUniq ctors K (Δ.insert j captured) Δ Γ.pbrw Γ live
+  have entry : OwnedEntry (nc := nc) borrows uniqs retUniq ctors K (Δ.insert j captured) Δ Γ.pbrw Γ live
       captured Jf
       { id := j, charged := false, env := ρf, params := ps, body := eraseCode body, isRec := rec }
       { id := j, charged := false, env := ρo, params := ps, body, isRec := rec } jUniqs strictCtor0 := by

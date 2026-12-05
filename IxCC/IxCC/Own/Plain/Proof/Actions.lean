@@ -68,20 +68,21 @@ theorem evalRhs_alloc_owned {T : Own.Tables} {ρ : Own.Env} {H : Heap}
   have hz : c.arity ≠ 0 := by omega
   simp [evalRhs, Own.evalRhs, ha, hn, Fir.CtorInfo.fieldless, hz]
 
-/-- `evalRhs_alloc_owned` in either mode, for a constructor with no scalar field (every table
-constructor), which no mode reads as a natural's leaf cell. -/
+/-- `evalRhs_alloc_owned` in either mode, for a body the mode does not read as a natural's leaf cell
+(a constructor with no scalar field, `natCellAt_of_ctor_ne`). -/
 theorem evalRhs_alloc_ownedN {T : Own.Tables} {ρ : Own.Env} {H : Heap nc}
     {external : Nat → Nat} {c : Fir.CtorInfo} {args : List Fir.Arg}
     {fields : List RVal} {values : List Fir.Val}
     (ha : Own.evalArgs ρ args = some fields) (hn : fields.length = c.arity)
     (hp : 0 < c.arity) (hb : Balance H external fields)
-    (hv : Sem.Forall2 (Proof.Den H) fields values) (hs : c.nscalar = 0) :
+    (hv : Sem.Forall2 (Proof.Den H) fields values)
+    (hs : natCellAt nc .dyn { ctor := c, fields } = none) :
     let allocated := H.alloc .rc { ctor := c, fields }
     evalRhs T ρ H (.ctor c args) = .ok allocated ∧
       Balance allocated.2 external [allocated.1] ∧
       Proof.Den allocated.2 allocated.1 (.ctor c values) ∧
       ∀ v w, Proof.Den H v w → Proof.Den allocated.2 v w := by
-  refine ⟨?_, alloc_soundN hb hv (natCellAt_of_ctor_ne (ne_natInfo_of_nscalar hs))⟩
+  refine ⟨?_, alloc_soundN hb hv hs⟩
   have hz : c.arity ≠ 0 := by omega
   cases nc <;> simp [evalRhs, Own.evalRhs, ha, hn, Fir.CtorInfo.fieldless, hz]
 

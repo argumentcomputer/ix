@@ -203,6 +203,81 @@ theorem den_locN {nc : Bool} {H : Heap nc} {ℓ : Nat} {w : Fir.Val} (h : Den H 
         | none => rw [hl] at h; cases h
         | some ws => rw [hl] at h; cases h; exact ⟨r, m, b, rfl, .inr ⟨hn, ws, rfl, hl⟩⟩
 
+/-- `asCtor` of a natural's leaf cell, in either mode: its literal's. -/
+theorem asCtor_natCellN (K : Lam.Known) {nc : Bool} {H : Heap nc} {ℓ r : Nat} {m : OMode} {b : Body}
+    {n : Nat} (hc : H.cell? ℓ = some (.live r m b)) (hn : natCellAt nc m b = some n) :
+    RVal.asCtor K H (.loc ℓ) = RVal.asCtor K H (.lit (.nat n)) := by
+  rw [RVal.asCtor_loc, hc]
+  simp only [hn]
+  cases n <;> simp [RVal.asCtor, natPeel]
+
+/-- `asCtor` of any other live cell, in either mode: its body. -/
+theorem asCtor_cellN (K : Lam.Known) {nc : Bool} {H : Heap nc} {ℓ r : Nat} {m : OMode} {b : Body}
+    (hc : H.cell? ℓ = some (.live r m b)) (hn : natCellAt nc m b = none) :
+    RVal.asCtor K H (.loc ℓ) = some (b.ctor.key, b.fields) := by
+  rw [RVal.asCtor_loc, hc]
+  simp only [hn]
+
+/-- **`asCtor` of a cell, inverted, in either mode**: a live cell the mode reads as a natural peels
+as that natural's literal; any other live cell gives its body. -/
+theorem asCtor_loc_inv {K : Lam.Known} {nc : Bool} {H : Heap nc} {ℓ : Nat} {key : Key.CtorKey}
+    {fields : List RVal} (h : RVal.asCtor K H (.loc ℓ) = some (key, fields)) :
+    ∃ r m b, H.cell? ℓ = some (.live r m b) ∧
+      ((∃ n, natCellAt nc m b = some n ∧ RVal.asCtor K H (.lit (.nat n)) = some (key, fields)) ∨
+        (natCellAt nc m b = none ∧ b.ctor.key = key ∧ b.fields = fields)) := by
+  cases hc : H.cell? ℓ with
+  | none => rw [RVal.asCtor_loc, hc] at h; cases h
+  | some c =>
+    cases c with
+    | dead => rw [RVal.asCtor_loc, hc] at h; cases h
+    | live r m b =>
+      refine ⟨r, m, b, rfl, ?_⟩
+      cases hn : natCellAt nc m b with
+      | some n => exact .inl ⟨n, rfl, by rw [← asCtor_natCellN K hc hn]; exact h⟩
+      | none =>
+        rw [asCtor_cellN K hc hn, Option.some.injEq, Prod.mk.injEq] at h
+        exact .inr ⟨rfl, h⟩
+
+/-- The fields a literal peels to are natural literals. -/
+theorem asCtor_lit_fields {K : Lam.Known} {nc : Bool} {H : Heap nc} {l : Lam.Lit}
+    {key : Key.CtorKey} {fields : List RVal} (h : RVal.asCtor K H (.lit l) = some (key, fields)) :
+    ∀ v ∈ fields, ∃ n, v = .lit (.nat n) := by
+  rcases l with (_ | n) | s
+  · cases hk : K.natZero <;> simp [RVal.asCtor, hk] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp
+  · cases hk : K.natSucc <;> simp [RVal.asCtor, hk] at h
+    obtain ⟨rfl, rfl⟩ := h
+    simp
+  · simp [RVal.asCtor] at h
+
+/-- `asCtor` of an immediate does not read the heap, in either mode. -/
+theorem asCtor_imm (K : Lam.Known) {nc nc' : Bool} (H : Heap nc) (H' : Heap nc') {v : RVal}
+    (hv : ∀ l, v ≠ .loc l) : RVal.asCtor K H v = RVal.asCtor K H' v := by
+  cases v with
+  | loc l => exact absurd rfl (hv l)
+  | lit l => rcases l with (_ | n) | s <;> simp [RVal.asCtor]
+  | ctor0 c => simp [RVal.asCtor]
+  | erased => simp [RVal.asCtor]
+
+/-- A natural literal peels to the pinned `Nat` keys only. -/
+theorem asCtor_natLit_key {K : Lam.Known} {nc : Bool} {H : Heap nc} {n : Nat} {key : Key.CtorKey}
+    {fs : List RVal} (h : RVal.asCtor K H (.lit (.nat n)) = some (key, fs)) :
+    K.natZero = some key ∨ K.natSucc = some key := by
+  cases n with
+  | zero =>
+    cases hk : K.natZero with
+    | none => simp [RVal.asCtor, hk] at h
+    | some k0 =>
+      simp only [RVal.asCtor, hk, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      exact .inl (by rw [h.1])
+  | succ n =>
+    cases hk : K.natSucc with
+    | none => simp [RVal.asCtor, hk] at h
+    | some k1 =>
+      simp only [RVal.asCtor, hk, Option.map_some, Option.some.injEq, Prod.mk.injEq] at h
+      exact .inr (by rw [h.1])
+
 /-- A natural's leaf cell denotes its literal. -/
 theorem den_natCellN {nc : Bool} {H : Heap nc} {ℓ r : Nat} {m : OMode} {b : Body} {n : Nat}
     (hc : H.cell? ℓ = some (.live r m b)) (hn : natCellAt nc m b = some n) :
