@@ -125,6 +125,29 @@ static int run_div(int base, mpz_t r, const mpz_t x, const mpz_t y) {
   return 0;
 }
 
+/* The pairs (BASE 36..39), both results of one division: tdiv/tmod, ediv/emod, fdiv/fmod of x by y,
+ * bdiv/bmod of x by |y|, observed as the sum of the two observations, each below 2^62. */
+static int run_pair(int base, const mpz_t x, const mpz_t y, uint64_t *v) {
+  mpz_t q, r, m, t;
+  mpz_inits(q, r, m, t, NULL);
+  if (mpz_sgn(y) == 0) { mpz_set_ui(q, 0); mpz_set(r, x); }
+  else if (base == 36) mpz_tdiv_qr(q, r, x, y);
+  else if (base == 38) mpz_fdiv_qr(q, r, x, y);
+  else {
+    mpz_abs(m, y);
+    mpz_fdiv_qr(q, r, x, m);
+    if (base == 37) { if (mpz_sgn(y) < 0) mpz_neg(q, q); }
+    else {
+      mpz_mul_2exp(t, r, 1);
+      if (mpz_cmp(t, m) >= 0) { mpz_add_ui(q, q, 1); mpz_sub(r, r, m); }
+    }
+  }
+  uint64_t k = (1ULL << 62) - 1;
+  *v = g_obs ? (hash_int(q) & k) + (hash_int(r) & k) : (low16_int(q) & k) + (low16_int(r) & k);
+  mpz_clears(q, r, m, t, NULL);
+  return 1;
+}
+
 /* The operation BASE on x, y into r; returns 1 and sets *v for a scalar result. */
 static int run(int base, mpz_t r, const mpz_t x, const mpz_t y, uint64_t *v) {
   switch (base) {
@@ -150,6 +173,7 @@ static int run(int base, mpz_t r, const mpz_t x, const mpz_t y, uint64_t *v) {
   case 18: { uint64_t k = mpz_sgn(y) ? ((uint64_t)mpz_getlimbn(y, 0) >> 2) % 5 : 0; mpz_pow_ui(r, x, k); return 0; }
   case 19: case 20: case 21: case 22: case 23: case 24: case 25: case 26: return run_div(base, r, x, y);
   case 27: case 28: case 29: case 30: case 31: case 32: case 33: case 34: case 35: return run_more(base, r, x, y, v);
+  case 36: case 37: case 38: case 39: return run_pair(base, x, y, v);
   default: fprintf(stderr, "bad op\n"); exit(2);
   }
 }

@@ -101,6 +101,9 @@ def low16Int (x : Int) : Nat :=
 
 def obsI (obs : Bool) (r : Int) : Nat := if obs then checksumInt r else low16Int r
 
+/-- The observation of a pair: the two observations, each below `2^62`. -/
+def obsP (obs : Bool) (q r : Int) : Nat := obsI obs q % 4611686018427387904 + obsI obs r % 4611686018427387904
+
 def ordNat (o : Ordering) : Nat :=
   match o with
   | .lt => 0
@@ -140,6 +143,10 @@ def run (obs : Bool) (base : Nat) (x y : Int) : Nat :=
   else if base == 24 then obsI obs (x.fmod y)
   else if base == 25 then obsI obs (x.bdiv y.natAbs)
   else if base == 26 then obsI obs (x.bmod y.natAbs)
+  else if base == 36 then obsP obs (x.tdiv y) (x.tmod y)
+  else if base == 37 then obsP obs (x / y) (x % y)
+  else if base == 38 then obsP obs (x.fdiv y) (x.fmod y)
+  else if base == 39 then obsP obs (x.bdiv y.natAbs) (x.bmod y.natAbs)
   else if base == 27 then obsI obs x.sign
   else if base == 28 then obsI obs (~~~x)
   else if base == 29 then obsI obs (x >>> (small y % 130))

@@ -363,6 +363,9 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
       -- a δ-unfolded definition whose Src body does not correspond to its stored value
       let badValue := Sl.filter fun c => !IxCC.Grounding.valueCorrStrB src env' κFn lpsOf c
       notes := notes ++ [s!"ground: valueCorrStr refuses {(badValue.take 8).map (nameOf names src)}"]
+      -- the same for an `eqn` entry's body (a definition by well-founded recursion runs it)
+      let badEqn := Sl.filter fun c => !IxCC.Grounding.eqnCorrStrB src env' κFn lpsOf c
+      notes := notes ++ [s!"ground: eqnCorrStr refuses {(badEqn.take 8).map (nameOf names src)}"]
       notes := notes ++ wordNotes
       notes := notes ++ arrayFamilyNotes claim r κ Sl Inst src srcChecked ann view0 target root res
       notes := notes ++ arrayNotes

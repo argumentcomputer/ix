@@ -18,10 +18,12 @@ Tier2`, relative to the kernel's meaning) on an executable file as `ixcc compile
    `verifySoundShipped` on the file's bytes: the verdict is the verifier's answer about the file,
    since it checks the file's assembly (`checkTrailer core payload file`) against the core it
    rebuilds itself;
-4. two negative controls, which must be refused: the certificate with one immediate operand of the
-   optimised program changed (`tamperProgram`), and the file with one byte of its core changed.
+4. three negative controls, which must be refused: the certificate with one immediate operand of the
+   optimised program changed (`tamperProgram`), the file with one byte of its core changed, and the
+   certificate with one array entry made theorem-free (`theoremFreeCert`, the array-entry review's
+   hostile certificate; absent when the table has no array entry but `Array.mk`).
 
-Exit `0`: accepted, and both controls refused; `1`: refused; `2`: not read; `3`: a control accepted
+Exit `0`: accepted, and every control refused; `1`: refused; `2`: not read; `3`: a control accepted
 (a failure of the verifier). This is a test program; it proves nothing. -/
 
 namespace IxCCTests.IxMP.GroundExe
@@ -61,6 +63,37 @@ def tamperCert : ZeroOrRcRawCert → Option ZeroOrRcRawCert
   | .rcOpt c => (tamperProgram c.optLir).map fun p => .rcOpt { c with optLir := p }
   | .opt c => (tamperProgram c.optLir).map fun p => .opt { c with optLir := p }
   | _ => none
+
+/-! ## The negative control: a theorem-free array entry (array-entry review)
+
+The certificate's first `Array` entry other than `Array.mk` with its theorem replaced by the
+constant itself (`thm == f`, the form `Table.Array.checkArrayPrim` admits for the nine pinned
+constants): the table's replay accepts it, the code is the same, and the grounded verifier must
+refuse it, because `arrayB` asks for a stored equation theorem (`ArrayFire.lean`, `arrayStmtOkB`). -/
+
+/-- The resolve column with its first non-`mk` array entry made theorem-free, and that entry. -/
+def theoremFreeResolve (rs : List (Src.CId × Src.Table.Entry)) :
+    Option (List (Src.CId × Src.Table.Entry) × Src.CId) :=
+  match rs.findIdx? (fun e => match e.2 with
+      | .array op thm => op != .mk && thm != e.1
+      | _ => false) with
+  | some i =>
+    let f := (rs.getD i default).1
+    match (rs.getD i default).2 with
+    | .array op _ => some (rs.set i (f, .array op f), f)
+    | _ => none
+  | none => none
+
+/-- The certificate with one array entry made theorem-free (the kinds whose table is at hand). -/
+def theoremFreeCert : ZeroOrRcRawCert → Option (ZeroOrRcRawCert × Src.CId)
+  | .rcOpt c => (theoremFreeResolve c.rc.base.table.resolve).map fun (rs, f) =>
+      (.rcOpt { c with rc := { c.rc with base := { c.rc.base with
+        table := { c.rc.base.table with resolve := rs } } } }, f)
+  | .plainRc c => (theoremFreeResolve c.base.table.resolve).map fun (rs, f) =>
+      (.plainRc { c with base := { c.base with table := { c.base.table with resolve := rs } } }, f)
+  | .zero c => (theoremFreeResolve c.table.resolve).map fun (rs, f) =>
+      (.zero { c with table := { c.table with resolve := rs } }, f)
+  | .opt _ => none
 
 /-! ## The verifier's certificate for the embedded text -/
 
@@ -206,8 +239,14 @@ def runExe (exePath ixe eqs : String) : IO (Option Result) := do
     | none => []
   let flipAt := core.size / 2
   let flipped := exeBytes.set! flipAt (exeBytes.get! flipAt ^^^ 0x01)
+  let theoremFree := match theoremFreeCert cert with
+    | some (c', f) =>
+      let rep' := (replayOne cfg inp.program c').isSome
+      [(s!"array entry {IxCCTests.IxMP.Ground.nameOf names src f} made theorem-free (replay \
+          {if rep' then "accepted it" else "refused it"})", verify c' exeBytes)]
+    | none => []
   let controls := tampered ++ [(s!"one byte of the file's core changed (offset {flipAt})",
-    verify cert flipped)]
+    verify cert flipped)] ++ theoremFree
   let verdict : Verdict :=
     if accepted then { accepted := true, stage := "none", detail := "", notes }
     else
