@@ -433,10 +433,11 @@ lean_exe «formal-keys» where
   root := `Tests.FormalKeys
   supportInterpreter := true
 
-/-- The Lean computation of the certified programs' verifying keys
-(`Ix.FormalKeyLean`) and the `Ix` modules it imports. They link no Rust: a
-module's library is the last one declaring it, so these resolve here rather
-than to `Ix`, whose executables link the Rust static lib. -/
+/-- The Lean key calculation and its root-checking modules. Keeping these
+modules in their own Lake library leaves `ix_rs` out of both audit executables.
+The IxVM and MultiStark program modules import `Blake3.Rust` to compute source
+identities, so their BLAKE3 archive is also linked. Key construction, key
+comparison and the retained-function checks use their Lean implementations. -/
 lean_lib IxFormalKeyLean where
   roots := #[`Ix.FormalKeyLean]
   globs := #[`Ix.FormalKeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
