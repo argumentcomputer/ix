@@ -488,7 +488,8 @@ def ruleProbesOpen : List FixtureSpec := [
   ruleProbe "ixmp-rule-closure-arr" "RuleClosureArr",
   ruleProbeNat "ixmp-rule-closure-nat" "RuleClosureNat",
   ruleProbeClosureInt,
-  ruleProbe "ixmp-rule-option" "RuleOption"]
+  ruleProbe "ixmp-rule-option" "RuleOption",
+  ruleProbeNat "ixmp-rule-option-nat" "RuleOptionNat"]
 
 /-- `ixmp-entry` (lane U): the library unit's entries `IxMP.Entry.add` and `IxMP.Entry.beq` called
 explicitly on naturals made from limb 0 (`IxmpEntry.lean`). Ops 0 to 2 are the fast paths; op 3 is the
