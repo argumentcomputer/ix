@@ -67,6 +67,38 @@ pub const PROTOCOL_VERSION_V6: usize = 6;
 /// sampling lookup challenges `beta`, `gamma`).
 pub const STAGE_1_PINNING_V6: usize = 1;
 
+/// Extension field degree for the Protocol `v7` / `v7-zk` 128-bit QROM-Q1
+/// post-quantum profile (`Goldilocks^5 = Fp[X]/(X^5 - 3)`, `p^5 ≈ 2^320`).
+pub const EXTENSION_DEGREE_V7: usize = 5;
+
+/// Protocol version tag for Protocol `v7` (`Goldilocks^5` + RFC 7693
+/// `BLAKE2b-512` + chained-absorb/counter-squeeze transcript + Stage-1 pinning).
+pub const PROTOCOL_VERSION_V7: usize = 7;
+
+/// Target 128-bit Post-Quantum security floor in unbounded-depth QROM (Model Q1).
+pub const MIN_QROM_Q1_PQ_BITS: usize = 128;
+
+/// Minimum round-by-round (RBR) soundness exponent `E_rbr` (bits) required for
+/// 128-bit QROM-Q1 security even at conservative CMS19 constants (`C1 = 32, C2 = 128`):
+/// `32 * (2^128)^2 * 2^(-261) = 1`, with `(3/4)/2^261` clearing `< 1` strictly.
+pub const MIN_V7_RBR_BITS: usize = 261;
+
+/// Canonical Protocol `v7` inner-layer FRI parameters (IxVM, Recursion, Aggregation):
+/// `log_blowup = 3`, `num_queries = 174`, `query_proof_of_work_bits = 28`,
+/// binary folding (`max_log_arity = 1`), constant final polynomial (`log_final_poly_len = 0`).
+pub const V7_INNER_LOG_BLOWUP: usize = 3;
+pub const V7_INNER_NUM_QUERIES: usize = 174;
+pub const V7_INNER_QUERY_POW_BITS: usize = 28;
+
+/// Canonical Protocol `v7` Endpoint 1 FRI parameters (`--stark-128` / `--stark-128-zk`):
+/// `log_blowup = 4`, `num_queries = 130`, `query_proof_of_work_bits = 28`,
+/// 8-ary folding (`max_log_arity = 3`), `log_final_poly_len = 8`.
+pub const V7_EP1_LOG_BLOWUP: usize = 4;
+pub const V7_EP1_NUM_QUERIES: usize = 130;
+pub const V7_EP1_QUERY_POW_BITS: usize = 28;
+pub const V7_EP1_MAX_LOG_ARITY: usize = 3;
+pub const V7_EP1_LOG_FINAL_POLY_LEN: usize = 8;
+
 /// Target provable security floor (in bits) for the `v6` 128-bit profile
 /// (both unique-decoding and finite-`m` Johnson list-decoding regimes).
 pub const MIN_PROVABLE_SECURITY_BITS_128: usize = 128;
@@ -438,6 +470,89 @@ pub fn check_128_johnson(
       "FRI parameters below the 128-bit Johnson query-phase security floor: \
        log_blowup {}, {} queries, {} query PoW gives {}.{:03} Johnson bits, \
        at least {MIN_PROVABLE_SECURITY_BITS_128}.000 required",
+      commitment.log_blowup,
+      fri.num_queries,
+      fri.query_proof_of_work_bits,
+      johnson_mb / 1000,
+      johnson_mb % 1000
+    ));
+  }
+  Ok(())
+}
+
+/// Explicit per-`log_blowup` minimum FRI query count for Protocol `v7` / `v7-zk`
+/// 128-bit QROM-Q1 security (`>= 261.000` finite-`m` Johnson bits with at most
+/// `MAX_PROOF_OF_WORK_BITS = 32` query PoW bits).
+pub const fn min_queries_for_log_blowup_v7_pq(
+  log_blowup: usize,
+) -> Option<usize> {
+  match log_blowup {
+    3 => Some(158), // ceil((261 - 32) * 1000 / 1455) = 158
+    4 => Some(118), // ceil((261 - 32) * 1000 / 1955) = 118
+    _ => None,
+  }
+}
+
+/// Reject parameters below the Protocol `v7` / `v7-zk` 128-bit QROM-Q1
+/// post-quantum security floor:
+/// - `extension_degree >= 5` (`Goldilocks^5`, ~320-bit field),
+/// - `protocol_version >= 7`,
+/// - `digest_bytes >= 64` (512-bit RFC 7693 `BLAKE2b-512` state),
+/// - `stage_1_pinning == true` (multi-shard Johnson-regime LogUp balance),
+/// - `cap_height == 0`, `log_blowup in 3..=4`, `query_pow <= 32`,
+/// - `johnson_millibits >= 261_000` (`>= 128` bits QROM-Q1 even at CMS19 `C1 = 32, C2 = 128`).
+pub fn check_v7_pq_128(
+  extension_degree: usize,
+  protocol_version: usize,
+  digest_bytes: usize,
+  stage_1_pinning: bool,
+  commitment: &CommitmentParameters,
+  fri: &FriParameters,
+  shape: ShapeLimits,
+) -> Result<(), String> {
+  if extension_degree < EXTENSION_DEGREE_V7 {
+    return Err(format!(
+      "extension_degree {extension_degree} below Protocol v7 128-bit PQ floor \
+       {EXTENSION_DEGREE_V7} (Goldilocks^5)"
+    ));
+  }
+  if protocol_version < PROTOCOL_VERSION_V7 {
+    return Err(format!(
+      "protocol_version {protocol_version} below Protocol v7 floor \
+       {PROTOCOL_VERSION_V7}"
+    ));
+  }
+  if digest_bytes < DIGEST_BYTES_BLAKE2B512 {
+    return Err(format!(
+      "digest_bytes {digest_bytes} below Protocol v7 512-bit BLAKE2b floor \
+       {DIGEST_BYTES_BLAKE2B512}"
+    ));
+  }
+  if !stage_1_pinning {
+    return Err(
+      "Protocol v7 128-bit PQ profile requires stage_1_pinning = true".into(),
+    );
+  }
+  check_with_shape(commitment, fri, shape)?;
+  let min_q = min_queries_for_log_blowup_v7_pq(commitment.log_blowup)
+    .ok_or_else(|| {
+      format!(
+        "unsupported v7 PQ log_blowup {}: expected 3 or 4",
+        commitment.log_blowup
+      )
+    })?;
+  if fri.num_queries < min_q {
+    return Err(format!(
+      "FRI parameters below v7 128-bit QROM-Q1 query floor for log_blowup {}: \
+       {} queries < minimum {min_q}",
+      commitment.log_blowup, fri.num_queries
+    ));
+  }
+  let johnson_mb = johnson_millibits(commitment, fri);
+  if johnson_mb < MIN_V7_RBR_BITS * 1000 {
+    return Err(format!(
+      "FRI parameters below v7 128-bit QROM-Q1 floor ({MIN_V7_RBR_BITS}.000 RBR bits): \
+       log_blowup {}, {} queries, {} query PoW gives {}.{:03} Johnson bits",
       commitment.log_blowup,
       fri.num_queries,
       fri.query_proof_of_work_bits,

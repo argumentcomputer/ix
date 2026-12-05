@@ -54,6 +54,7 @@ mod tables;
 mod tests;
 pub mod wide;
 mod witness;
+pub mod v7;
 pub mod zk;
 #[cfg(test)]
 pub use batch::StageOne;
@@ -66,6 +67,9 @@ pub use lookup_groups::{
 pub use rom::{RomLayout, rom_lanes};
 pub use stark_key::CircuitWireStats;
 pub use statistics::{CircuitMeasurements, ExecutionStatistics};
+pub use v7::{
+  V7Backend, V7BatchProof, V7Parameters, V7ZkBackend, V7ZkBatchProof,
+};
 pub use witness::ValidatedRecord;
 pub use zk::{ZkBackend, ZkProof};
 
@@ -806,6 +810,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       preprocessed_commit,
       preprocessed_indices: self.system.preprocessed_indices.clone(),
       vk_digest: self.system.vk_digest,
+      vk_digest_64: self.system.vk_digest_64,
     };
     let key = ProverKey { preprocessed_data };
     let parameters = Parameters {
@@ -1390,6 +1395,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       preprocessed_commit: None,
       preprocessed_indices,
       vk_digest,
+      vk_digest_64: [0u8; 64],
     };
     Ok((system, ProverKey { preprocessed_data: None }))
   }

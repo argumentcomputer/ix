@@ -587,7 +587,7 @@ pub(super) fn host_lookups<'p, 'a>(
   .unwrap()
 }
 
-fn fixture() -> (CheckedProgram, TraceArtifact) {
+pub(super) fn fixture() -> (CheckedProgram, TraceArtifact) {
   let program: Program = serde_json::from_value(json!({
         "version":1,"modulus":Val::ORDER_U64,"enums":[],
         "functions":[

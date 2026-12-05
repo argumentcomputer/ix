@@ -325,6 +325,7 @@ impl<C: KzgCurve> Committed<C> {
       preprocessed_commit: Some(fixed_commitment),
       preprocessed_indices: (0..count).map(Some).collect(),
       vk_digest: [0u8; 32],
+      vk_digest_64: [0u8; 64],
     };
     crate::kzg::config::bind_system_key(&mut system);
     Ok(Self {
@@ -449,6 +450,7 @@ pub(super) fn fixed_system<C: KzgCurve>(
     preprocessed_commit: Some(fixed),
     preprocessed_indices: (0..count).map(Some).collect(),
     vk_digest: [0u8; 32],
+    vk_digest_64: [0u8; 64],
   };
   crate::kzg::config::bind_system_key(&mut system);
   Ok(system)

@@ -672,6 +672,7 @@ impl<C: KzgCurve> VerifyingKey<C> {
       preprocessed_commit: Some(fixed),
       preprocessed_indices: vec![Some(0), Some(1)],
       vk_digest: [0u8; 32],
+      vk_digest_64: [0u8; 64],
     };
     crate::kzg::config::bind_system_key(&mut system);
     Ok(system)

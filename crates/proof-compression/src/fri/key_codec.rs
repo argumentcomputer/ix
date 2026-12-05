@@ -206,6 +206,7 @@ impl VerifierKey {
       preprocessed_commit: data.preprocessing,
       preprocessed_indices: data.indices,
       vk_digest: expected_vk_digest,
+      vk_digest_64: [0u8; 64],
     });
     let system = key.system();
     if system.preprocessed_indices.len() != system.circuits.len() {
