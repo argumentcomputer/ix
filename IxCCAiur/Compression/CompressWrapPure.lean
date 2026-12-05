@@ -2225,13 +2225,41 @@ def circuitMemsegWidth (nodes : SysNodeList) (lks : SysLookupList) : NatPair :=
 termination_by structural lks
 
 @[circuit_noinline]
+def lookupIsCallPull (nodes : SysNodeList) (lk : SysLookup) : Nat :=
+  match lk.args with
+  | .cons a0 _ =>
+    match sysNodeLookup nodes a0 with
+    | .const ch =>
+      if ch == 1 || ch == 2 then
+        match sysNodeLookup nodes lk.multNode with
+        | .neg inner =>
+          match sysNodeLookup nodes inner with
+          | .var 1 0 _ => 1
+          | _ => 0
+        | _ => 0
+      else 0
+    | _ => 0
+  | .nil => 0
+
+@[circuit_noinline]
+def circuitCallPulls (nodes : SysNodeList) (lks : SysLookupList) : Nat :=
+  match lks with
+  | .nil => 0
+  | .cons lk rest => lookupIsCallPull nodes lk + circuitCallPulls nodes rest
+termination_by structural lks
+
+@[circuit_noinline]
 def circuitRowWeights (circuits : SysCircuitList) : NatList :=
   match circuits with
   | .nil => .nil
   | .cons c rest =>
     let mw := circuitMemsegWidth c.nodes c.lookups
     let wt :=
-      if mw.fst == 0 then 1
+      if mw.fst == 0 then
+        if c.prepHeight == 0 then
+          let pulls := circuitCallPulls c.nodes c.lookups
+          if pulls == 0 then 1 else pulls
+        else 1
       else
         let k := romLanesOf mw.snd
         if c.mainWidth == 1 + k * (mw.snd + 2) then k else 1
@@ -3808,5 +3836,34 @@ private def smokeValidWitness : Nat × Nat × Nat × Nat × Nat × Nat × Nat :=
 #guard
   let (s0, cv, mv, qv, ms, fs, fv) := smokeValidWitness
   entryCompressWrapSmoke s0 cv mv qv ms fs (glAdd fv 1) == 0 -- tampered 64-bit Goldilocks final poly
+
+-- 14. `S7-01` K-lane logical row weighting (`circuitRowWeights`):
+--     4-lane vectorized function chip -> 4, unsegmented 8-lane `<ROM:1>` -> 8,
+--     preprocessed fixed table -> 1, segmented `<ROM:1>` -> 8.
+#guard
+  let nodes : SysNodeList :=
+    .cons (.const 1) (.cons (.const 2) (.cons (.const 16)
+      (.cons (.var 1 0 0) (.cons (.neg 3) .nil))))
+  let callPull : SysLookup := { multNode := 4, args := .cons 0 .nil }
+  let callPush : SysLookup := { multNode := 3, args := .cons 0 .nil }
+  let romPull : SysLookup := { multNode := 4, args := .cons 1 .nil }
+  let memsegLk : SysLookup := { multNode := 3, args := .cons 2 (.cons 0 (.cons 3 .nil)) }
+  let mkCirc (lks : SysLookupList) (mw ph : Nat) : SysCircuit :=
+    { nodes := nodes, nodeCount := 5, zeros := .nil, maxDegree := 3, lookups := lks,
+      lookupGroupSize := 1, mainWidth := mw, prepWidth := if ph == 0 then 0 else 1,
+      prepHeight := ph, stage2Width := 0 }
+  let fn4Lks : SysLookupList :=
+    .cons callPull (.cons callPull (.cons callPull (.cons callPull (.cons callPush .nil))))
+  let rom8Lks : SysLookupList :=
+    .cons romPull (.cons romPull (.cons romPull (.cons romPull
+      (.cons romPull (.cons romPull (.cons romPull (.cons romPull .nil)))))))
+  let circuits : SysCircuitList :=
+    .cons (mkCirc fn4Lks 16 0)
+      (.cons (mkCirc rom8Lks 25 0)
+        (.cons (mkCirc fn4Lks 16 256)
+          (.cons (mkCirc (.cons memsegLk .nil) 25 0) .nil)))
+  match circuitRowWeights circuits with
+  | .cons 4 (.cons 8 (.cons 1 (.cons 8 .nil))) => true
+  | _ => false
 
 end CompressWrapPure

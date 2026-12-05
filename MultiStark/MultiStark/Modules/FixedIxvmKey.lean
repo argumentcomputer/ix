@@ -445,6 +445,46 @@ module FixedIxvmKey {
       }
     }
 
+  fn node_is_main_cur_fixed(node_base: Field, id: Field) -> Field {
+      match key_node(node_base + id) {
+        SystemDeserialize::SysNode::Var(src, off, _idx) => {
+          Fields::is_zero(src - 1) * Fields::is_zero(off) } ,
+        _ => { 0 } ,
+      }
+    }
+
+  fn node_is_neg_main_cur_fixed(node_base: Field, id: Field) -> Field {
+      match key_node(node_base + id) {
+        SystemDeserialize::SysNode::Neg(inner) => { node_is_main_cur_fixed(node_base, inner) } ,
+        _ => { 0 } ,
+      }
+    }
+
+  fn lookup_is_call_pull_fixed(node_base: Field, lk_idx: Field) -> Field {
+      let lk = key_lookup(lk_idx);
+      let mid = lk[0];
+      let arg_base = lk[1];
+      let arg_count = lk[2];
+      match arg_count {
+        0 => { 0 } ,
+        _ => {
+          let a0 = key_id(arg_base);
+          let (is_c0, c0) = node_const_opt_fixed(node_base, a0);
+          let mult_ok = node_is_neg_main_cur_fixed(node_base, mid);
+          let is_lane_ch = Fields::is_zero(c0 - 1) + Fields::is_zero(c0 - 2);
+          mult_ok * is_c0 * is_lane_ch } ,
+      }
+    }
+
+  fn circuit_call_pulls_fixed(node_base: Field, lk_idx: Field, lk_rem: Field) -> Field {
+      match lk_rem {
+        0 => { 0 } ,
+        _ => {
+          lookup_is_call_pull_fixed(node_base, lk_idx) +
+            circuit_call_pulls_fixed(node_base, lk_idx + 1, lk_rem - 1) } ,
+      }
+    }
+
   fn circuit_row_weights_fixed(ci: Field, rem: Field) -> Lists::List<Field> {
       match rem {
         0 => { (&(Lists::Node::Nil)) } ,
@@ -452,8 +492,17 @@ module FixedIxvmKey {
           let c = key_circuit(ci);
           let (found, w) = circuit_memseg_width_fixed(c[0], c[5], c[6]);
           let mw = c[8];
+          let ph = c[10];
           let wt = match found {
-            0 => { 1 } ,
+            0 => {
+              match ph {
+                0 => {
+                  let pulls = circuit_call_pulls_fixed(c[0], c[5], c[6]);
+                  let w_fn = StarkVerifier::call_pull_weight(pulls);
+                  assert_eq!(Fields::is_zero(w_fn), 0, "vk: circuit exceeds max vectorization lanes (16)");
+                  w_fn } ,
+                _ => { 1 } ,
+              } } ,
             _ => {
               let k = StarkVerifier::rom_lanes_of(w);
               match Fields::is_zero(mw - (1 + k * (w + 2))) {

@@ -46,17 +46,17 @@ theorem hdrL_cons {h : Heap F} {l : ShardHeaderList} {v x y : SourceValue F}
 /-! ## `shard_rows` -/
 
 /-- **`StarkVerifier::shard_rows(weights, active, lds)`** accepts with the mirror's
-`shardRowsCheck`, and returns its sum as a field element; the sum is at most `2^35` per
-weight. -/
+`shardRowsCheck`, and returns its sum as a field element; the sum is at most `2^36` per
+weight (`w ≤ 16`, `ld ≤ 32`). -/
 theorem shard_rows_refines (Wt : NatList) : ∀ {A L : NatList} {wv av lv r : SourceValue F}
-    {h h' : Heap F} {cs : List (Call F)}, (∀ w ∈ Wt.toL, w ≤ 8) → RepNatList h Wt wv →
+    {h h' : Heap F} {cs : List (Call F)}, (∀ w ∈ Wt.toL, w ≤ 16) → RepNatList h Wt wv →
     RepNatList h A av → RepNatList h L lv →
     ObsFn W "StarkVerifier::shard_rows" [wv, av, lv] h r h' cs →
     h' = h ∧ (shardRowsCheck Wt A L).fst = 1 ∧ r = .field ((shardRowsCheck Wt A L).snd : F) ∧
-      (shardRowsCheck Wt A L).snd ≤ 2 ^ 35 * Wt.toL.length := by
+      (shardRowsCheck Wt A L).snd ≤ 2 ^ 36 * Wt.toL.length := by
   induction Wt with
   | nil =>
-    intro A L wv av lv r h h' cs hw8 hw ha hl ob
+    intro A L wv av lv r h h' cs hw16 hw ha hl ob
     rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::shard_rows».obs ob with
       ⟨lw, la, ll, hr, hh, -⟩ | ⟨_, _, _, _, _, _, lw, -⟩ |
       ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, lw, -⟩
@@ -69,7 +69,7 @@ theorem shard_rows_refines (Wt : NatList) : ∀ {A L : NatList} {wv av lv r : So
     · obtain ⟨_, _, he, -⟩ := natL_cons hw lw
       cases he
   | cons wt0 W0 ih =>
-    intro A L wv av lv r h h' cs hw8 hw ha hl ob
+    intro A L wv av lv r h h' cs hw16 hw ha hl ob
     rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::shard_rows».obs ob with
       ⟨lw, la, ll, hr, hh, -⟩ |
       ⟨_, _, _, _, _, _, lw, la, sub, mul, hz, rec⟩ |
@@ -82,8 +82,8 @@ theorem shard_rows_refines (Wt : NatList) : ∀ {A L : NatList} {wv av lv r : So
       have hb0 : b = 0 := natCast_inj (b := 0) hbc (canon_of_lt (by omega))
         (by simpa using (Value.field.inj hb).symm)
       subst hb0
-      have hw8' : ∀ w ∈ W0.toL, w ≤ 8 := fun w hm => hw8 w (by simp [NatList.toL, hm])
-      obtain ⟨hh, h1, hr, hle⟩ := ih hw8' hw1 ha1 hl rec
+      have hw16' : ∀ w ∈ W0.toL, w ≤ 16 := fun w hm => hw16 w (by simp [NatList.toL, hm])
+      obtain ⟨hh, h1, hr, hle⟩ := ih hw16' hw1 ha1 hl rec
       refine ⟨hh, by simpa [shardRowsCheck] using h1, by simpa [shardRowsCheck] using hr, ?_⟩
       simp only [shardRowsCheck]
       simp [NatList.toL] at hle ⊢
@@ -115,13 +115,13 @@ theorem shard_rows_refines (Wt : NatList) : ∀ {A L : NatList} {wv av lv r : So
       simp only [natV] at mul2
       rw [mul_field] at mul2
       cases mul2
-      have hw8' : ∀ w ∈ W0.toL, w ≤ 8 := fun w hm => hw8 w (by simp [NatList.toL, hm])
-      obtain ⟨hh, h1, rfl, hle⟩ := ih hw8' hw1 ha1 hl1 rec
+      have hw16' : ∀ w ∈ W0.toL, w ≤ 16 := fun w hm => hw16 w (by simp [NatList.toL, hm])
+      obtain ⟨hh, h1, rfl, hle⟩ := ih hw16' hw1 ha1 hl1 rec
       rw [add_field] at add
       cases add
       have hp : pow2NatExact ld ≤ 2 ^ 32 := by
         rw [pow2NatExact_eq]; exact Nat.pow_le_pow_right (by norm_num) hld
-      have hw0 : wt0 ≤ 8 := hw8 wt0 (by simp [NatList.toL])
+      have hw0 : wt0 ≤ 16 := hw16 wt0 (by simp [NatList.toL])
       have hprod := Nat.mul_le_mul hw0 hp
       refine ⟨hh, ?_, ?_, ?_⟩
       · simp [shardRowsCheck, Nat.not_lt.mpr hld, h1]
@@ -136,20 +136,20 @@ theorem shard_rows_refines (Wt : NatList) : ∀ {A L : NatList} {wv av lv r : So
 makes the mirror's `batchRowsOk` accept. -/
 theorem batch_rows_refines (H : ShardHeaderList) : ∀ {Wt : NatList} {acc : Nat}
     {wv hv r : SourceValue F} {h h' : Heap F} {cs : List (Call F)},
-    (∀ w ∈ Wt.toL, w ≤ 8) → Wt.toL.length < 2 ^ 16 → RepNatList h Wt wv → RepHeaders h H hv →
+    (∀ w ∈ Wt.toL, w ≤ 16) → Wt.toL.length < 2 ^ 16 → RepNatList h Wt wv → RepHeaders h H hv →
     acc ≤ maxBatchRows →
     ObsFn W "StarkVerifier::batch_rows" [wv, hv, natV acc] h r h' cs →
     h' = h ∧ batchRowsOk Wt H acc = 1 := by
   induction H with
   | nil =>
-    intro Wt acc wv hv r h h' cs hw8 hwl hw hh hacc ob
+    intro Wt acc wv hv r h h' cs hw16 hwl hw hh hacc ob
     rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::batch_rows».obs ob with
       ⟨ld, hr, hh', -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, -⟩
     · exact ⟨hh', by simp [batchRowsOk]⟩
     · obtain ⟨_, _, he, -⟩ := hdrL_cons hh ld
       cases he
   | cons hd0 H0 ih =>
-    intro Wt acc wv hv r h h' cs hw8 hwl hw hh hacc ob
+    intro Wt acc wv hv r h h' cs hw16 hwl hw hh hacc ob
     rcases MultiStarkSource.Aggregate.Obs.«StarkVerifier::batch_rows».obs ob with
       ⟨ld, hr, hh', -⟩ | ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, ld, sr, add, amr, hamr, rec⟩
     · cases hdrL_nil hh ld
@@ -157,12 +157,12 @@ theorem batch_rows_refines (H : ShardHeaderList) : ∀ {Wt : NatList} {acc : Nat
       cases he
       simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hdv
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hdv
-      obtain ⟨rfl, h1, rfl, hle⟩ := shard_rows_refines Wt hw8 hw ha hl sr
+      obtain ⟨rfl, h1, rfl, hle⟩ := shard_rows_refines Wt hw16 hw ha hl sr
       simp only [natV] at add
       rw [add_field] at add
       cases add
       set s := (shardRowsCheck Wt hd0.active hd0.logDegrees).snd with hs
-      have hsum : acc + s < 2 ^ 52 := by
+      have hsum : acc + s < 2 ^ 53 := by
         unfold maxBatchRows at hacc
         omega
       rw [show (Value.field ((acc : F) + (s : F)) : SourceValue F) = natV (acc + s) by
@@ -172,7 +172,7 @@ theorem batch_rows_refines (H : ShardHeaderList) : ∀ {Wt : NatList} {acc : Nat
         by_contra hgt
         simp only [hgt, ↓reduceIte, natV, Nat.cast_zero] at hamr
         exact zero_ne_one_F (Value.field.inj hamr)
-      obtain ⟨hh'', hrest⟩ := ih hw8 hwl hw hH1 hb rec
+      obtain ⟨hh'', hrest⟩ := ih hw16 hwl hw hH1 hb rec
       refine ⟨hh'', ?_⟩
       simp [batchRowsOk, h1, ← hs, hb, hrest]
 
@@ -263,12 +263,12 @@ theorem assert_batch_bounds_refines {S : SysKey} {H : ShardHeaderList} {sv hv r 
   simp only [Value.construct.injEq, List.cons.injEq, and_true, true_and] at hsys
   obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hsys
   obtain ⟨rfl, hl1⟩ := lookups_ok_refines S.circuits hc hlc lok
-  obtain ⟨ext, hw⟩ := circuit_row_weights_refines S.circuits hc crw
+  obtain ⟨ext, hw, hw16⟩ := circuit_row_weights_refines S.circuits hc hlc crw
   rw [show (Value.field 0 : SourceValue F) = natV 0 by simp [natV]] at br
   have hlen : (circuitRowWeights S.circuits).toL.length < 2 ^ 16 := by
     rw [circuitRowWeights_len]
     exact hok.2.2.2.2.2.2.2.2.1
-  obtain ⟨-, hb⟩ := batch_rows_refines H (circuitRowWeights_le S.circuits) hlen hw
+  obtain ⟨-, hb⟩ := batch_rows_refines H hw16 hlen hw
     (repHeaders_mono ext hh) (by unfold maxBatchRows; omega) br
   exact ⟨hr, by simp [batchBoundsOk, hl1, hb]⟩
 

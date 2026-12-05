@@ -1,5 +1,6 @@
 import IxCCAiur.Compression.Refine.StarkVerifier.BoundsClosure
 import IxCCAiur.Compression.Refine.Pcs.FriExt
+import Ix.Cert.MultiStarkSource.Obs.MStarkVerifier1
 
 /-! # The closure messages' accumulator (`Refine.StarkVerifier.BoundsMsg`)
 
