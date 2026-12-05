@@ -52,6 +52,10 @@ structure Options where
   autoGroup : Bool := false
   autoGroupMaxMembers : Nat := 24
   autoGroupPolicy : Driver.AutoGroupPolicy := .conservative
+  autoGroupPolicyExplicit : Bool := false
+  profileRows : Option String := none
+  hotRowThreshold : Nat := 256
+  coldRowThreshold : Nat := 64
   groupPlan : Option String := none
   schedule : Option String := none
   noInline : Bool := false
@@ -92,7 +96,7 @@ def usage : String :=
 [--preset ixvm] [--root NAME|ADDR|NAME=ADDR] [--args N,N,...] [-o PACKAGE.ixa] [--advice-out ADVICE.ixa] \
 [--exec] [--typed] [--inline-fuse] [--partial-eval] [--partial-eval-targeted] [--no-partial-eval] [--field-lower] [--goldilocks-limb-fast] [--goldilocks-limb-add] [--bignat-proof-fragment] \
 [--field goldilocks|bn254|bls12-381] [--degree-budget] [--log-blowup N] \
-[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
+[--enable-guesses] [--skip-aiur-eval] [--skip-shape-check] [--auto-group] [--auto-group-max-members N] [--auto-group-policy conservative|balanced|shrink] [--profile-rows PROFILE.json] [--hot-row-threshold N] [--cold-row-threshold N] [--group-plan PLAN.json] [--schedule SCHEDULE.json] \
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
@@ -216,8 +220,21 @@ def parse : List String → Options → Except String Options
     | none => .error s!"invalid --auto-group-max-members '{nStr}' (expected natural number >= 2)"
   | "--auto-group-policy" :: pol :: rest, o =>
     match Driver.AutoGroupPolicy.ofString? pol with
-    | some p => parse rest { o with autoGroup := true, autoGroupPolicy := p }
+    | some p => parse rest { o with autoGroup := true, autoGroupPolicy := p, autoGroupPolicyExplicit := true }
     | none => .error s!"invalid --auto-group-policy '{pol}' (expected conservative, balanced, or shrink)"
+  | "--profile-rows" :: path :: rest, o =>
+    let policy := if o.autoGroupPolicyExplicit then o.autoGroupPolicy else .balanced
+    parse rest { o with autoGroup := true, autoGroupPolicy := policy, profileRows := some path }
+  | "--hot-row-threshold" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n =>
+      if n == 0 then .error "--hot-row-threshold must be positive (>= 1)"
+      else parse rest { o with hotRowThreshold := n }
+    | none => .error s!"invalid --hot-row-threshold '{nStr}' (expected positive natural number)"
+  | "--cold-row-threshold" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with coldRowThreshold := n }
+    | none => .error s!"invalid --cold-row-threshold '{nStr}' (expected natural number)"
   | "--group-plan" :: path :: rest, o => parse rest { o with groupPlan := some path }
   | "--schedule" :: path :: rest, o => parse rest { o with schedule := some path }
   | "--no-inline" :: rest, o => parse rest { o with noInline := true }
@@ -367,6 +384,32 @@ def loadGroupPlan? (path? : Option String) : IO (Option (List (String × List St
     pure (some plan)
   | none => pure none
 
+def loadAutoGroupProfile (o : Options) : IO Driver.AutoGroupProfile := do
+  match o.profileRows with
+  | some pPath =>
+    let text ← IO.FS.readFile pPath
+    let rows ← IO.ofExcept (Driver.parseProfileRowsJson text)
+    IO.println s!"profile-rows: loaded {rows.size} chip row counts from {pPath} \
+      (hot>={o.hotRowThreshold}, cold>={o.coldRowThreshold})"
+    pure { rows? := some rows, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
+  | none =>
+    pure { rows? := none, hotRowThreshold := o.hotRowThreshold, coldRowThreshold := o.coldRowThreshold }
+
+#guard
+  match parse ["--profile-rows", "prof.json"] {} with
+  | .ok o => o.autoGroup && o.autoGroupPolicy == .balanced && o.profileRows == some "prof.json"
+  | .error _ => false
+
+#guard
+  match parse ["--auto-group-policy", "shrink", "--profile-rows", "prof.json",
+               "--hot-row-threshold", "512", "--cold-row-threshold", "32"] {} with
+  | .ok o => o.autoGroup && o.autoGroupPolicy == .shrink &&
+      o.hotRowThreshold == 512 && o.coldRowThreshold == 32
+  | .error _ => false
+
+#guard (parse ["--hot-row-threshold", "0"] {}).isOk == false
+#guard (parse ["--cold-row-threshold", "abc"] {}).isOk == false
+
 def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
     (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
   let fir := front.levels.fir
@@ -483,11 +526,12 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
       IO.eprintln "ixcc-aiur: --certified-compile is only supported for --field goldilocks"
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
+    let autoGroupProfile ← loadAutoGroupProfile o
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ← IO.ofExcept (Driver.compileTypedForField o.field lowered 0 sched resolvedGroups
       kind (o.args.getD []) o.degreeBudget o.logBlowup comp aliasSpec?
-      o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy)
+      o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy autoGroupProfile)
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"
@@ -633,15 +677,18 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       IO.eprintln "ixcc-aiur: the evaluators do not agree on a value; no package written"
       return 1
     let groupPlan? ← loadGroupPlan? o.groupPlan
+    let autoGroupProfile ← loadAutoGroupProfile o
     let kind : CompiledCert.ArtifactKind := if o.execPackage then .execution else .program
     let start ← IO.monoMsNow
     let compiled ←
       if o.certifiedCompile then
         Driver.compileTypedPackageCertifiedIO linked sched kind (o.args.getD [])
           o.maxDegree o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy
+          autoGroupProfile
       else
         Driver.compileTypedPackageIO linked sched kind (o.args.getD [])
           o.degreeBudget o.logBlowup o.autoGroup o.autoGroupMaxMembers groupPlan? o.autoGroupPolicy
+          autoGroupProfile
     let elapsed := (← IO.monoMsNow) - start
     if o.degreeBudget then
       IO.println s!"degree-budget: logBlowup {o.logBlowup}, chosen maxDegree {compiled.chosenMaxDegree}"

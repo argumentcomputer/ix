@@ -2843,6 +2843,8 @@ structure AutoGroupLimits where
   maxGroupNodes : Nat
   maxGroupZeros : Nat
   maxGroupLookups : Nat
+  checkW1Ratio : Bool := true
+  maxRowRatio : Nat := 0
   deriving Repr, Inhabited
 
 /-- Member cap of a bucket whose narrowest member has `minCols` columns. -/
@@ -2851,7 +2853,8 @@ def AutoGroupLimits.memberCap (lim : AutoGroupLimits) (minCols : Nat) : Nat :=
   else if minCols ≤ 512 then lim.mediumCap
   else lim.wideCap
 
-def AutoGroupPolicy.limits (maxMembers : Nat) : AutoGroupPolicy → AutoGroupLimits
+def AutoGroupPolicy.limits (maxMembers : Nat) (profiledCold : Bool := false) :
+    AutoGroupPolicy → AutoGroupLimits
   | .conservative =>
     { smallCap := maxMembers, mediumCap := min maxMembers 12, wideCap := min maxMembers 8
       spanPct := 150, spanPad := 16, w1Pct := 135, w1Pad := 16, maxGroupEstW1 := 1024
@@ -2859,17 +2862,26 @@ def AutoGroupPolicy.limits (maxMembers : Nat) : AutoGroupPolicy → AutoGroupLim
       separateZeroLookups := true
       maxGroupNodes := 24000, maxGroupZeros := 24000, maxGroupLookups := 512 }
   | .balanced =>
-    { smallCap := max maxMembers 48, mediumCap := max (maxMembers / 2) 20, wideCap := 12
-      spanPct := 250, spanPad := 40, w1Pct := 165, w1Pad := 24, maxGroupEstW1 := 768
-      lkMul := 4, lkPad := 16
-      separateZeroLookups := true
-      maxGroupNodes := 28000, maxGroupZeros := 28000, maxGroupLookups := 640 }
+    if profiledCold then
+      { smallCap := max maxMembers 64, mediumCap := max maxMembers 32, wideCap := 16
+        spanPct := 400, spanPad := 64, w1Pct := 200, w1Pad := 32, maxGroupEstW1 := 640
+        lkMul := 8, lkPad := 32
+        separateZeroLookups := false
+        maxGroupNodes := 36000, maxGroupZeros := 36000, maxGroupLookups := 1024
+        checkW1Ratio := false }
+    else
+      { smallCap := max maxMembers 48, mediumCap := max (maxMembers / 2) 20, wideCap := 12
+        spanPct := 250, spanPad := 40, w1Pct := 180, w1Pad := 32, maxGroupEstW1 := 700
+        lkMul := 4, lkPad := 16
+        separateZeroLookups := true
+        maxGroupNodes := 28000, maxGroupZeros := 28000, maxGroupLookups := 640 }
   | .shrink =>
     { smallCap := max maxMembers 96, mediumCap := max maxMembers 48, wideCap := 24
-      spanPct := 400, spanPad := 64, w1Pct := 200, w1Pad := 32, maxGroupEstW1 := 800
-      lkMul := 8, lkPad := 32
+      spanPct := 500, spanPad := 96, w1Pct := 200, w1Pad := 32, maxGroupEstW1 := 768
+      lkMul := 12, lkPad := 48
       separateZeroLookups := false
-      maxGroupNodes := 40000, maxGroupZeros := 40000, maxGroupLookups := 1024 }
+      maxGroupNodes := 44000, maxGroupZeros := 44000, maxGroupLookups := 1024
+      checkW1Ratio := false }
 
 /-- Whether a non-`Prog::*`, non-entry library chip may join an automatic group: every library
 chip except the hot `Blake3::compress` circuit and host-facing `*IO::*` readers. -/
@@ -2963,25 +2975,93 @@ def staticHotChipsOf {FieldTy : Type} (chips : List (Aiur.Circuit.Chip FieldTy))
         hot := hot.insert c.name
   return hot
 
-/-- Tight width-preserving limits for grouping hot chips with equal-width hot peers under
-`AutoGroupPolicy.shrink` (preventing wide-cold contamination of high-row circuits). -/
+/-- Grouping temperature tier of a chip:
+- `cold`: low-row (`rows < coldRowThreshold`, default `64`) or unprofiled non-hot chips;
+  packed directly up to `maxGroupEstW1` without the narrow-chip `w1Pct × max` bottleneck.
+- `warm`: moderate-row (`coldRowThreshold ≤ rows < hotRowThreshold`, default `64..255`) chips
+  when `--profile-rows` is supplied; packed in width-tight buckets (`w1Pct = 150`,
+  `maxGroupEstW1 = 384`, `maxRowRatio = 4`).
+- `hot`: high-row (`rows ≥ hotRowThreshold`, default `256`, or `staticHotChipsOf` when
+  unprofiled); isolated as singletons under `.balanced`, or grouped only with equal-width,
+  similar-row hot peers under `.shrink`. -/
+inductive AutoGroupTier where
+  | cold
+  | warm
+  | hot
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+def AutoGroupTier.rank : AutoGroupTier → Nat
+  | .cold => 0
+  | .warm => 1
+  | .hot => 2
+
+/-- Optional per-chip execution row-count profile guiding 3-tier hot/warm/cold grouping. -/
+structure AutoGroupProfile where
+  rows? : Option (Std.HashMap String Nat) := none
+  hotRowThreshold : Nat := 256
+  coldRowThreshold : Nat := 64
+  deriving Inhabited
+
+/-- Parse per-chip execution row counts from a `trace-cells` JSON report (`callables` array
+with `{callable, rows}`, `circuits` array with `{name, real_rows}`/`{name, rows}`, or a flat
+`{chipName: rows}` object). Missing chips default to `0` (cold). -/
+def parseProfileRowsJson (text : String) : Except String (Std.HashMap String Nat) := do
+  let j ← Lean.Json.parse text
+  let mut rows : Std.HashMap String Nat := {}
+  if let .ok (.arr cs) := j.getObjVal? "callables" then
+    for item in cs do
+      if let (.ok nm, .ok r) := (item.getObjValAs? String "callable", item.getObjValAs? Nat "rows") then
+        rows := rows.insert nm (max (rows.getD nm 0) r)
+  if let .ok (.arr cs) := j.getObjVal? "circuits" then
+    for item in cs do
+      if let .ok nm := item.getObjValAs? String "name" then
+        let r? := (item.getObjValAs? Nat "real_rows").toOption.orElse fun _ =>
+          (item.getObjValAs? Nat "rows").toOption
+        if let some r := r? then
+          rows := rows.insert nm (max (rows.getD nm 0) r)
+  if rows.isEmpty then
+    match j with
+    | .obj m =>
+      for (k, v) in m.toList do
+        if let .ok r := v.getNat? then
+          rows := rows.insert k r
+    | _ => throw "profile-rows: expected JSON object with 'callables', 'circuits', or {chip: rows}"
+  if rows.isEmpty then
+    throw "profile-rows: no chip row counts found in JSON"
+  return rows
+
+/-- Width-tight limits for warm moderate-row (`coldRowThreshold ≤ rows < hotRowThreshold`)
+chips under profile-guided grouping. -/
+def warmPeerLimits : AutoGroupLimits :=
+  { smallCap := 16, mediumCap := 8, wideCap := 4
+    spanPct := 175, spanPad := 24, w1Pct := 150, w1Pad := 24, maxGroupEstW1 := 384
+    lkMul := 4, lkPad := 16
+    separateZeroLookups := true
+    maxGroupNodes := 24000, maxGroupZeros := 24000, maxGroupLookups := 512
+    checkW1Ratio := true, maxRowRatio := 4 }
+
+/-- Tight width- and row-count-preserving limits for grouping hot chips with equal-width,
+similar-row hot peers under `AutoGroupPolicy.shrink`. -/
 def hotPeerLimits : AutoGroupLimits :=
-  { smallCap := 8, mediumCap := 4, wideCap := 2
-    spanPct := 120, spanPad := 8, w1Pct := 125, w1Pad := 8, maxGroupEstW1 := 512
+  { smallCap := 6, mediumCap := 4, wideCap := 2
+    spanPct := 115, spanPad := 8, w1Pct := 120, w1Pad := 8, maxGroupEstW1 := 512
     lkMul := 2, lkPad := 4
     separateZeroLookups := true
-    maxGroupNodes := 16000, maxGroupZeros := 16000, maxGroupLookups := 256 }
+    maxGroupNodes := 16000, maxGroupZeros := 16000, maxGroupLookups := 256
+    checkW1Ratio := true, maxRowRatio := 2 }
 
 /-- Running summary of one first-fit grouping bucket. -/
 structure AutoGroupBucket where
   members : Array String := #[]
-  isHot : Bool := false
+  tier : AutoGroupTier := .cold
   deg : Nat := 0
   zeroLk : Bool := false
   minCols : Nat := 0
   maxCols : Nat := 0
   minLk : Nat := 0
   maxLk : Nat := 0
+  minRows : Nat := 0
+  maxRows : Nat := 0
   nodes : Nat := 0
   zeros : Nat := 0
   lookups : Nat := 0
@@ -2989,32 +3069,37 @@ structure AutoGroupBucket where
   priv : Nat := 0
   deriving Inhabited
 
-def AutoGroupBucket.single (nm : String) (isHot : Bool) (cols lk dc : Nat)
+def AutoGroupBucket.single (nm : String) (tier : AutoGroupTier) (cols lk dc rows : Nat)
     (cm : ChipGroupMetrics) : AutoGroupBucket :=
-  { members := #[nm], isHot, deg := dc, zeroLk := lk == 0, minCols := cols, maxCols := cols
-    minLk := lk, maxLk := lk, nodes := cm.nodes, zeros := cm.zeros, lookups := lk
+  { members := #[nm], tier, deg := dc, zeroLk := lk == 0, minCols := cols, maxCols := cols
+    minLk := lk, maxLk := lk, minRows := rows, maxRows := rows
+    nodes := cm.nodes, zeros := cm.zeros, lookups := lk
     shared := cm.shared, priv := cm.privLifted }
 
 def AutoGroupBucket.accepts (lim : AutoGroupLimits) (b : AutoGroupBucket)
-    (isHot : Bool) (cols lk dc : Nat) (cm : ChipGroupMetrics) : Bool :=
+    (tier : AutoGroupTier) (cols lk dc rows : Nat) (hasProfile : Bool)
+    (cm : ChipGroupMetrics) : Bool :=
   let newMin := min b.minCols cols
   let newMax := max b.maxCols cols
   let newMinLk := min b.minLk lk
   let newMaxLk := max b.maxLk lk
+  let newMinRows := min b.minRows rows
+  let newMaxRows := max b.maxRows rows
   let estW1 := max b.shared cm.shared + b.priv + cm.privLifted
-  b.isHot == isHot &&
+  b.tier == tier &&
   b.members.size < lim.memberCap newMin &&
   b.deg == dc &&
   (!lim.separateZeroLookups || b.zeroLk == (lk == 0)) &&
   newMax ≤ (lim.spanPct * newMin) / 100 + lim.spanPad &&
-  estW1 ≤ (lim.w1Pct * newMax) / 100 + lim.w1Pad &&
+  (!lim.checkW1Ratio || estW1 ≤ (lim.w1Pct * newMax) / 100 + lim.w1Pad) &&
   estW1 ≤ lim.maxGroupEstW1 &&
   newMaxLk ≤ lim.lkMul * newMinLk + lim.lkPad &&
+  (!hasProfile || lim.maxRowRatio == 0 || newMaxRows ≤ lim.maxRowRatio * newMinRows + 64) &&
   b.nodes + cm.nodes ≤ lim.maxGroupNodes &&
   b.zeros + cm.zeros ≤ lim.maxGroupZeros &&
   b.lookups + lk ≤ lim.maxGroupLookups
 
-def AutoGroupBucket.push (b : AutoGroupBucket) (nm : String) (cols lk : Nat)
+def AutoGroupBucket.push (b : AutoGroupBucket) (nm : String) (cols lk rows : Nat)
     (cm : ChipGroupMetrics) : AutoGroupBucket :=
   { b with
     members := b.members.push nm
@@ -3022,19 +3107,37 @@ def AutoGroupBucket.push (b : AutoGroupBucket) (nm : String) (cols lk : Nat)
     maxCols := max b.maxCols cols
     minLk := min b.minLk lk
     maxLk := max b.maxLk lk
+    minRows := min b.minRows rows
+    maxRows := max b.maxRows rows
     nodes := b.nodes + cm.nodes
     zeros := b.zeros + cm.zeros
     lookups := b.lookups + lk
     shared := max b.shared cm.shared
     priv := b.priv + cm.privLifted }
 
-/-- First-fit (`balanced`) / first-fit-decreasing (`shrink`) automatic grouping of ungrouped
-non-entry chips under `policy.limits maxMembers`, preserving all `existing` groups and
-`pinnedSingletons`. Under `.balanced`, chips in `hotChips` remain isolated singletons so wide
-cold groups never inflate high-row circuits. Under `.shrink`, hot and cold chips never mix:
-cold chips pack aggressively under `policy.limits maxMembers`, while hot chips group only with
-tight equal-width hot peers under `hotPeerLimits`. `policy = .conservative` delegates to
-`buildAutoGroups` unchanged. -/
+/-- Classify chip `nm` into `cold | warm | hot` using `profile.rows?` when supplied,
+falling back to `hotChips` (`staticHotChipsOf`) when unprofiled. -/
+def chipAutoGroupTier (profile : AutoGroupProfile) (hotChips : Std.HashSet String)
+    (nm : String) : AutoGroupTier × Nat :=
+  match profile.rows? with
+  | some rowMap =>
+    let r := rowMap.getD nm 0
+    if r ≥ profile.hotRowThreshold then (.hot, r)
+    else if r ≥ profile.coldRowThreshold then (.warm, r)
+    else (.cold, r)
+  | none =>
+    if hotChips.contains nm then (.hot, 0) else (.cold, 0)
+
+/-- First-fit-decreasing 3-tier (`cold` / `warm` / `hot`) automatic grouping of ungrouped
+non-entry chips under `policy`, preserving all `existing` groups and `pinnedSingletons`.
+- `.conservative`: delegates to `buildAutoGroups` unchanged.
+- `.balanced`: isolates `.hot` chips as singletons (zero hot-chip width bloat), packs `.warm`
+  chips in width-tight buckets (`warmPeerLimits`), and packs `.cold` chips aggressively
+  (dropping the narrow `w1Pct × max` cap when profiled, bounded directly by `maxGroupEstW1`).
+- `.shrink`: strictly separates `.cold`, `.warm`, and `.hot` tiers; packs `.cold` chips
+  aggressively up to `maxGroupEstW1 = 768` (both profiled and unprofiled), packs `.warm`
+  under `warmPeerLimits`, and merges `.hot` only with equal-width, similar-row hot peers
+  under `hotPeerLimits`. -/
 def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
     (chips : List (String × Nat × Nat × Nat))
     (existing : List (String × List String))
@@ -3043,36 +3146,43 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
     (chipMetrics : Std.HashMap String ChipGroupMetrics := {})
     (pinnedSingletons : Std.HashSet String := {})
     (maxMemberConstraintDeg : Nat := 5)
-    (hotChips : Std.HashSet String := {}) : List (String × List String) :=
+    (hotChips : Std.HashSet String := {})
+    (profile : AutoGroupProfile := {}) : List (String × List String) :=
   match policy with
   | .conservative =>
     buildAutoGroups entries chips existing maxMembers maxColsPerMember chipMetrics
       pinnedSingletons (maxMemberConstraintDeg := maxMemberConstraintDeg)
   | _ => Id.run do
     if maxMembers < 2 then return existing
-    let coldLim := policy.limits maxMembers
+    let hasProfile := profile.rows?.isSome
+    let coldLim := policy.limits maxMembers hasProfile
+    let limitsOf : AutoGroupTier → AutoGroupLimits
+      | .cold => coldLim
+      | .warm => warmPeerLimits
+      | .hot => hotPeerLimits
     let mut used : Std.HashSet String := pinnedSingletons
     for e in entries do used := used.insert e
     for (_, cs) in existing do
       for c in cs do used := used.insert c
-    if policy == .balanced then
-      for h in hotChips do used := used.insert h
     let cands := (chips.filter fun (nm, cols, calls, mem) =>
+      let (tier, _) := chipAutoGroupTier profile hotChips nm
       let cm := metricsOf chipMetrics nm cols
-      let lim := if hotChips.contains nm then hotPeerLimits else coldLim
-      (nm.startsWith "Prog::" || autoGroupLibraryEligible nm) &&
+      let lim := limitsOf tier
+      !(policy == .balanced && tier == .hot) &&
+        (nm.startsWith "Prog::" || autoGroupLibraryEligible nm) &&
         cm.maxDeg ≤ maxMemberConstraintDeg && cols ≤ maxColsPerMember &&
         cm.nodes ≤ lim.maxGroupNodes && cm.zeros ≤ lim.maxGroupZeros &&
         calls + mem ≤ lim.maxGroupLookups && !used.contains nm).toArray.qsort fun a b =>
-      let ha := hotChips.contains a.1
-      let hb := hotChips.contains b.1
+      let (ta, ra) := chipAutoGroupTier profile hotChips a.1
+      let (tb, rb) := chipAutoGroupTier profile hotChips b.1
       let ma := metricsOf chipMetrics a.1 a.2.1
       let mb := metricsOf chipMetrics b.1 b.2.1
       let da := degClass ma.maxDeg
       let db := degClass mb.maxDeg
-      if ha != hb then !ha
+      if ta.rank != tb.rank then ta.rank < tb.rank
       else if da != db then da < db
       else if a.2.1 != b.2.1 then a.2.1 > b.2.1
+      else if ra != rb then ra > rb
       else if ma.privLifted != mb.privLifted then ma.privLifted > mb.privLifted
       else a.1 < b.1
     let mut buckets : Array AutoGroupBucket := #[]
@@ -3080,11 +3190,11 @@ def buildAutoGroupsWithPolicy (policy : AutoGroupPolicy) (entries : List String)
       let lk := calls + mem
       let cm := metricsOf chipMetrics nm cols
       let dc := degClass cm.maxDeg
-      let isHot := hotChips.contains nm
-      let lim := if isHot then hotPeerLimits else coldLim
-      match buckets.findIdx? (fun b => b.accepts lim isHot cols lk dc cm) with
-      | some i => buckets := buckets.modify i (·.push nm cols lk cm)
-      | none => buckets := buckets.push (AutoGroupBucket.single nm isHot cols lk dc cm)
+      let (tier, rows) := chipAutoGroupTier profile hotChips nm
+      let lim := limitsOf tier
+      match buckets.findIdx? (fun b => b.accepts lim tier cols lk dc rows hasProfile cm) with
+      | some i => buckets := buckets.modify i (·.push nm cols lk rows cm)
+      | none => buckets := buckets.push (AutoGroupBucket.single nm tier cols lk dc rows cm)
     let mut groups := existing
     let mut grpIdx := 0
     let mut singleIdx := 0
@@ -3193,11 +3303,11 @@ def autoGroupStatsLine (entries : List String) (chips : List (String × Nat × N
     [("Prog::w1", 500, 4, 0), ("Prog::w2", 500, 4, 0)]
   let metrics : Std.HashMap String ChipGroupMetrics :=
     ({} : Std.HashMap String ChipGroupMetrics)
-      |>.insert "Prog::w1" { maxDeg := 3, shared := 200, privLifted := 300 }
-      |>.insert "Prog::w2" { maxDeg := 3, shared := 200, privLifted := 300 }
+      |>.insert "Prog::w1" { maxDeg := 3, shared := 200, privLifted := 275 }
+      |>.insert "Prog::w2" { maxDeg := 3, shared := 200, privLifted := 275 }
   let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics)
   let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (chipMetrics := metrics)
-  -- `estW1 = 200 + 300 + 300 = 800`: rejected by `balanced` (`maxGroupEstW1 = 768`), accepted by `shrink` (`800`).
+  -- `estW1 = 200 + 275 + 275 = 750`: rejected by unprofiled `balanced` (`maxGroupEstW1 = 700`), accepted by `shrink` (`768`).
   gBal.all (fun (_, ms) => ms.length < 2) && gShr.any (fun (_, ms) => ms.length == 2)
 
 #guard jpParentFunChip? "Prog::j7_34" == some "Prog::f7"
@@ -3249,6 +3359,56 @@ def autoGroupStatsLine (entries : List String) (chips : List (String × Nat × N
     gShr.length == 2 &&
     gShr.all (fun (_, ms) =>
       (ms.all (hot.contains ·)) || (ms.all (!hot.contains ·)))
+
+#guard
+  match parseProfileRowsJson
+      "{\"callables\":[{\"callable\":\"Prog::f3\",\"rows\":33230},{\"callable\":\"Prog::f9\",\"rows\":12}]}" with
+  | .ok m => m.getD "Prog::f3" 0 == 33230 && m.getD "Prog::f9" 0 == 12 && m.getD "Prog::missing" 0 == 0
+  | .error _ => false
+
+#guard
+  match parseProfileRowsJson
+      "{\"circuits\":[{\"name\":\"Prog::f4\",\"real_rows\":48000}]}" with
+  | .ok m => m.getD "Prog::f4" 0 == 48000
+  | .error _ => false
+
+#guard
+  match parseProfileRowsJson "{\"Prog::f7\":4114}" with
+  | .ok m => m.getD "Prog::f7" 0 == 4114
+  | .error _ => false
+
+#guard (parseProfileRowsJson "{}").isOk == false
+#guard (parseProfileRowsJson "not json").isOk == false
+
+#guard
+  -- 3-tier profile-guided grouping: cold chips pack past narrow `w1Pct*max` up to `maxGroupEstW1`,
+  -- warm chips pack separately, and hot chips are isolated under `balanced` or row-ratio-gated under `shrink`.
+  let chips : List (String × Nat × Nat × Nat) :=
+    [ ("Prog::c1", 50, 2, 0), ("Prog::c2", 50, 2, 0), ("Prog::c3", 50, 2, 0)
+    , ("Prog::w1", 50, 2, 0), ("Prog::w2", 52, 2, 0)
+    , ("Prog::h_fast", 30, 2, 0), ("Prog::h_mid1", 30, 2, 0), ("Prog::h_mid2", 31, 2, 0) ]
+  let metrics : Std.HashMap String ChipGroupMetrics :=
+    ({} : Std.HashMap String ChipGroupMetrics)
+      |>.insert "Prog::c1" { maxDeg := 3, shared := 50, privLifted := 60 }
+      |>.insert "Prog::c2" { maxDeg := 3, shared := 50, privLifted := 60 }
+      |>.insert "Prog::c3" { maxDeg := 3, shared := 50, privLifted := 60 }
+  let rowMap : Std.HashMap String Nat :=
+    ({} : Std.HashMap String Nat)
+      |>.insert "Prog::c1" 1 |>.insert "Prog::c2" 2 |>.insert "Prog::c3" 3
+      |>.insert "Prog::w1" 100 |>.insert "Prog::w2" 120
+      |>.insert "Prog::h_fast" 30000 |>.insert "Prog::h_mid1" 1000 |>.insert "Prog::h_mid2" 1200
+  let prof : AutoGroupProfile := { rows? := some rowMap }
+  let gBal := buildAutoGroupsWithPolicy .balanced [] chips [] (chipMetrics := metrics) (profile := prof)
+  let gShr := buildAutoGroupsWithPolicy .shrink [] chips [] (chipMetrics := metrics) (profile := prof)
+  let balHasAllCold := gBal.any fun (_, ms) =>
+    ms.contains "Prog::c1" && ms.contains "Prog::c2" && ms.contains "Prog::c3" && ms.length == 3
+  let balHasWarm := gBal.any fun (_, ms) =>
+    ms.contains "Prog::w1" && ms.contains "Prog::w2" && ms.length == 2
+  let balNoHot := (gBal.flatMap Prod.snd).all fun nm =>
+    nm != "Prog::h_fast" && nm != "Prog::h_mid1" && nm != "Prog::h_mid2"
+  let shrMidHotPaired := gShr.any fun (_, ms) =>
+    ms.contains "Prog::h_mid1" && ms.contains "Prog::h_mid2" && !ms.contains "Prog::h_fast"
+  balHasAllCold && balHasWarm && balNoHot && shrMidHotPaired
 
 /-- Collect lowered `Prog` function names marked `FnSchedule.isStatic == true`
 via `sched.byFun` / `sched.byAddress` for `PartialEval.PEConfig.staticFns`. -/
@@ -4533,7 +4693,8 @@ def compileTypedPackage (l : TypedLinked)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (autoGroupPolicy : AutoGroupPolicy := .conservative) : Except String Compiled := do
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : Except String Compiled := do
   let cp ←
     Aiur.Trace.compileAndReplayPar l.prepared.environment.source l.prepared.entries
       sched.aiurConfig degreeBudget logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
@@ -4558,10 +4719,12 @@ def compileTypedPackage (l : TypedLinked)
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       if autoGroup then
-        let hotChips := if autoGroupPolicy == .conservative then {} else staticHotChipsOf artifact.system.chips
+        let hotChips := if autoGroupPolicy == .conservative || autoGroupProfile.rows?.isSome then {}
+          else staticHotChipsOf artifact.system.chips
         buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips boundedGroups
           autoGroupMaxMembers (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
           (maxMemberConstraintDeg := maxPlanDeg) (hotChips := hotChips)
+          (profile := autoGroupProfile)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
   let (execution, trace) ← Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
@@ -4606,7 +4769,8 @@ def compileTypedPackageIO (l : TypedLinked)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (autoGroupPolicy : AutoGroupPolicy := .conservative) : IO Compiled := do
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : IO Compiled := do
   let t0 ← IO.monoMsNow
   let cp ←
     Aiur.Trace.compileAndReplayParTimedIO l.prepared.environment.source l.prepared.entries
@@ -4645,16 +4809,27 @@ def compileTypedPackageIO (l : TypedLinked)
         cs.foldl (fun acc' c => addToGroup acc' g c) acc
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
-      let hotChips := if autoGroup && autoGroupPolicy != .conservative then
+      let hotChips := if autoGroup && autoGroupPolicy != .conservative && autoGroupProfile.rows?.isNone then
           staticHotChipsOf artifact.system.chips
         else {}
       let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips
           boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
           (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
-          (hotChips := hotChips)
+          (hotChips := hotChips) (profile := autoGroupProfile)
         else boundedGroups
       if autoGroup then
-        IO.println s!"auto-group[{autoGroupPolicy.name}, hot={hotChips.size}]: \
+        let tierTag :=
+          match autoGroupProfile.rows? with
+          | some _ =>
+            let (nHot, nWarm, nCold) : Nat × Nat × Nat :=
+              chips.foldl (init := (0, 0, 0)) fun (h, w, c) (entry : String × Nat × Nat × Nat) =>
+                match (chipAutoGroupTier autoGroupProfile hotChips entry.1).1 with
+                | .hot => (h + 1, w, c)
+                | .warm => (h, w + 1, c)
+                | .cold => (h, w, c + 1)
+            s!"profile(≥{autoGroupProfile.hotRowThreshold}/≥{autoGroupProfile.coldRowThreshold}), hot={nHot}, warm={nWarm}, cold={nCold}"
+          | none => s!"static, hot={hotChips.size}"
+        IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
           {autoGroupStatsLine artifact.entries chips groups chipMetrics}"
       pure groups
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
@@ -4701,7 +4876,8 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (autoGroupPolicy : AutoGroupPolicy := .conservative) : IO Compiled := do
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : IO Compiled := do
   let t0 ← IO.monoMsNow
   let source := l.prepared.environment.source
   let entries := l.prepared.entries
@@ -4762,16 +4938,27 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       let (boundedGroups, pinnedSingles) :=
         splitOversizedGroups chips mergedGroups autoGroupMaxMembers
           (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
-      let hotChips := if autoGroup && autoGroupPolicy != .conservative then
+      let hotChips := if autoGroup && autoGroupPolicy != .conservative && autoGroupProfile.rows?.isNone then
           staticHotChipsOf artifact.system.chips
         else {}
       let groups := if autoGroup then buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips
           boundedGroups autoGroupMaxMembers (chipMetrics := chipMetrics)
           (pinnedSingletons := pinnedSingles) (maxMemberConstraintDeg := maxPlanDeg)
-          (hotChips := hotChips)
+          (hotChips := hotChips) (profile := autoGroupProfile)
         else boundedGroups
       if autoGroup then
-        IO.println s!"auto-group[{autoGroupPolicy.name}, hot={hotChips.size}]: \
+        let tierTag :=
+          match autoGroupProfile.rows? with
+          | some _ =>
+            let (nHot, nWarm, nCold) : Nat × Nat × Nat :=
+              chips.foldl (init := (0, 0, 0)) fun (h, w, c) (entry : String × Nat × Nat × Nat) =>
+                match (chipAutoGroupTier autoGroupProfile hotChips entry.1).1 with
+                | .hot => (h + 1, w, c)
+                | .warm => (h, w + 1, c)
+                | .cold => (h, w, c + 1)
+            s!"profile(≥{autoGroupProfile.hotRowThreshold}/≥{autoGroupProfile.coldRowThreshold}), hot={nHot}, warm={nWarm}, cold={nCold}"
+          | none => s!"static, hot={hotChips.size}"
+        IO.println s!"auto-group[{autoGroupPolicy.name}, {tierTag}]: \
           {autoGroupStatsLine artifact.entries chips groups chipMetrics}"
       pure groups
   let physical ← IO.ofExcept (Aiur.Optimized.Physical.prepare artifact)
@@ -4822,7 +5009,8 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (autoGroupPolicy : AutoGroupPolicy := .conservative) : Except String Compiled := do
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : Except String Compiled := do
   let prog := linkedProgramWithAllPrims (ZMod p)
     (compression.toLinkConfig aliasSpec?) lp
   let entry := match aliasSpec? with
@@ -4858,10 +5046,12 @@ def compileTypedForPrime (p : Nat) [Fact (Nat.Prime p)]
       let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
         (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
       if autoGroup then
-        let hotChips := if autoGroupPolicy == .conservative then {} else staticHotChipsOf artifact.system.chips
+        let hotChips := if autoGroupPolicy == .conservative || autoGroupProfile.rows?.isSome then {}
+          else staticHotChipsOf artifact.system.chips
         buildAutoGroupsWithPolicy autoGroupPolicy artifact.entries chips boundedGroups
           autoGroupMaxMembers (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
           (maxMemberConstraintDeg := maxPlanDeg) (hotChips := hotChips)
+          (profile := autoGroupProfile)
       else boundedGroups
   let physical ← Aiur.Optimized.Physical.prepare artifact
   let encoding : Aiur.Ixon.FieldEncoding := if isWide then .wide else .narrow
@@ -4910,20 +5100,21 @@ def compileTypedForField (target : FieldTarget)
     (autoGroup : Bool := false)
     (autoGroupMaxMembers : Nat := 24)
     (groupPlan? : Option (List (String × List String)) := none)
-    (autoGroupPolicy : AutoGroupPolicy := .conservative) : Except String Compiled :=
+    (autoGroupPolicy : AutoGroupPolicy := .conservative)
+    (autoGroupProfile : AutoGroupProfile := {}) : Except String Compiled :=
   match target with
   | .goldilocks =>
     compileTypedForPrime FieldLower.goldilocksModulus lp entryIdx sched resolvedGroups
       kind args degreeBudget logBlowup compression aliasSpec? autoGroup autoGroupMaxMembers groupPlan?
-      autoGroupPolicy
+      autoGroupPolicy autoGroupProfile
   | .bn254 =>
     compileTypedForPrime FieldLower.bn254Modulus lp entryIdx sched resolvedGroups
       kind args degreeBudget logBlowup compression aliasSpec? autoGroup autoGroupMaxMembers groupPlan?
-      autoGroupPolicy
+      autoGroupPolicy autoGroupProfile
   | .bls12381 =>
     compileTypedForPrime FieldLower.bls12381Modulus lp entryIdx sched resolvedGroups
       kind args degreeBudget logBlowup compression aliasSpec? autoGroup autoGroupMaxMembers groupPlan?
-      autoGroupPolicy
+      autoGroupPolicy autoGroupProfile
 
 /-- Per-chip stats for a typed linked Goldilocks program (with optional per-chip `DegreeBudget`). -/
 def typedChipStats (l : TypedLinked) (sched : Schedule.CircuitSchedule := {})
