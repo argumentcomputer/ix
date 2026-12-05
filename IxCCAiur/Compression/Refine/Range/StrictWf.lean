@@ -489,16 +489,11 @@ theorem aggrCheckPreamble_wf {d : DigestBytes} {pin : Nat} {s : ByteList}
 
 /-! ## The key's pinning flag -/
 
-theorem readSysParams_pinning_eq_one {s : ByteList} (h : (readSysParams s).ok ≠ 0) :
-    (readSysParams s).val.pinning = 1 := by
+theorem readSysParams_pinning_lt {s : ByteList} (h : (readSysParams s).ok ≠ 0) :
+    (readSysParams s).val.pinning < 2 := by
   unfold readSysParams at h ⊢
   dsimp only at h ⊢
   split_ifs at h ⊢ <;> simp_all
-
-theorem readSysParams_pinning_lt {s : ByteList} (h : (readSysParams s).ok ≠ 0) :
-    (readSysParams s).val.pinning < 2 := by
-  rw [readSysParams_pinning_eq_one h]
-  decide
 
 /-- Every accepted recursive key requires stage-1 pinning. -/
 theorem readSystem_pinning_eq_one {s : ByteList} (h : (readSystem s).ok ≠ 0) :
@@ -510,8 +505,7 @@ theorem readSystem_pinning_eq_one {s : ByteList} (h : (readSystem s).ok ≠ 0) :
   generalize readU16LE rProto.rest = rExt
   generalize readU16LE rExt.rest = rBatch
   generalize readDigest rBatch.rest = rVk
-  have hp := @readSysParams_pinning_eq_one rVk.rest
-  generalize readSysParams rVk.rest = rParams at hp ⊢
+  generalize readSysParams rVk.rest = rParams
   generalize readU16Limb rParams.rest = rn
   generalize readSysCircuitsN rn.rest rn.val = rCircs
   generalize readOptCommit rCircs.rest = rCommit
@@ -528,7 +522,10 @@ theorem readSystem_pinning_eq_one {s : ByteList} (h : (readSystem s).ok ≠ 0) :
       · split
         · intro h; simp at h
         · intro _
-          exact hp (by intro h0; apply hc1; simp [h0])
+          change rParams.val.pinning = 1
+          by_contra hp
+          apply hc1
+          simp [hp]
 
 theorem readSystem_pinning_lt {s : ByteList} (h : (readSystem s).ok ≠ 0) :
     (readSystem s).val.params.pinning < 2 := by

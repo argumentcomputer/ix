@@ -2338,7 +2338,7 @@ private theorem readSysParams_sound (s : ByteList) (hok : (readSysParams s).ok =
   set r5 := readU16Limb r4.rest
   set r6 := readU16Limb r5.rest
   set r7 := readU16LE r6.rest
-  set pinOk := if r7.val = 1 then 1 else 0
+  set pinOk := if r7.val < 2 then 1 else 0
   by_cases hz : r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk = 0
   · simp [hz] at hok
   · have hzb : (r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk == 0) = false :=
@@ -2380,7 +2380,7 @@ private theorem readSysParams_append (s extra : ByteList) (hok : (readSysParams 
   set r5 := readU16Limb r4.rest
   set r6 := readU16Limb r5.rest
   set r7 := readU16LE r6.rest
-  set pinOk := if r7.val = 1 then 1 else 0
+  set pinOk := if r7.val < 2 then 1 else 0
   by_cases hz : r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk = 0
   · simp [hz] at hok
   · have p8 := prod_ne_zero hz

@@ -41,16 +41,16 @@ theorem u64Ok_small {n : Nat} (hn : n < 256) :
 
 /-- **`read_sys_params(s)`** reads the parameters and their transcript limbs: the mirror's
 `readSysParams`. -/
-theorem read_sys_params_step {l : List UInt8} {s pv lv s' : SourceValue F} {h m : Heap F}
+theorem read_sys_params_step_pinned {l : List UInt8} {s pv lv s' : SourceValue F} {h m : Heap F}
     {cs : List (Call F)} (hs : Stream h l s)
     (ev : ObsFn W "SystemDeserialize::read_sys_params" [s] h (.tuple [pv, lv, s']) m cs) :
     Heap.Extends h m ∧ ∃ p lim l',
       readSysParams (ofBytes l) = { ok := 1, val := p, limbs := lim, rest := ofBytes l' } ∧
-      RepSysParams m p pv ∧ RepU64List m lim lv ∧ Stream m l' s' := by
+      p.pinning = 1 ∧ RepSysParams m p pv ∧ RepU64List m lim lv ∧ Stream m l' s' := by
   obtain ⟨m0, _, p0, l0v, j0, m1, _, p1, l1v, j1, m2, _, p2, l2v, j2, m3, _, p3, l3v, j3, m4, _,
-    p4, l4v, j4, m5, _, p5, l5v, j5, m6, _, p6, l6v, j6, m7, _, p7, j7, vpin, m8, _, mA, mB, mC,
-    mD, mE, mF, mG, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13, h14, h15, h16, h17,
-    h18, _⟩ := MultiStarkSource.Aggregate.Obs.«SystemDeserialize::read_sys_params».obs ev
+    p4, l4v, j4, m5, _, p5, l5v, j5, m6, _, p6, l6v, j6, m7, _, j7, m8, md, mA, mB, mC,
+    mD, mE, mF, mG, h1, h2, h3, h4, h5, h6, h7, h8, hcons, hnil, h10, h11, h12, h13, h14, h15,
+    h16, h17, h18, _⟩ := MultiStarkSource.Aggregate.Obs.«SystemDeserialize::read_sys_params».obs ev
   obtain ⟨rfl, a0, a1, k0, rfl, rfl, rfl, q0⟩ := vk_u16_limb_step hs h1
   obtain ⟨rfl, b0, b1, k1, rfl, rfl, rfl, q1⟩ := vk_u16_limb_step q0 h2
   obtain ⟨rfl, c0, c1, k2, rfl, rfl, rfl, q2⟩ := vk_u16_limb_step q1 h3
@@ -58,13 +58,13 @@ theorem read_sys_params_step {l : List UInt8} {s pv lv s' : SourceValue F} {h m 
   obtain ⟨rfl, e0, e1, k4, rfl, rfl, rfl, q4⟩ := vk_u16_limb_step q3 h5
   obtain ⟨rfl, f0, f1, k5, rfl, rfl, rfl, q5⟩ := vk_u16_limb_step q4 h6
   obtain ⟨rfl, g0, g1, k6, rfl, rfl, rfl, q6⟩ := vk_u16_limb_step q5 h7
-  obtain ⟨rfl, i0, i1, k7, rfl, rfl, q7⟩ := vk_u16_step q6 h8
-  obtain ⟨md, _, hp1, hv, hm8, hmd, _⟩ := h9
+  obtain ⟨rfl, i0, i1, k7, rfl, hp1, q7⟩ := vk_u16_step q6 h8
   have hp : u16 i0 i1 = 1 :=
-    natCast_inj (canonU16 i0 i1) (canon_of_lt32 (by omega)) (by simpa using Value.field.inj hp1)
-  have hpin : Heap.Extends m7 m8 ∧ RepU64List m8 (pinningSeedLimbs (u16 i0 i1)) vpin := by
+    natCast_inj (canonU16 i0 i1) (canon_of_lt32 (by omega)) (by simpa using (Value.field.inj hp1).symm)
+  have hpin : Heap.Extends m7 m8 ∧ RepU64List m8 (pinningSeedLimbs (u16 i0 i1))
+      (.ptr (.enum «Lists::Node<[Field; 8]>») md.length) := by
     rw [hp]
-    subst hv hm8 hmd
+    subst hcons hnil
     refine ⟨(Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _), ?_⟩
     unfold RepU64List
     rw [u64NodeEnum_eq]
@@ -87,10 +87,10 @@ theorem read_sys_params_step {l : List UInt8} {s pv lv s' : SourceValue F} {h m 
       (u16 f0 f1) (u16 g0 g1) (u16 i0 i1),
     .cons (limb16 a0 a1) (.cons (limb16 b0 b1) (.cons (limb16 c0 c1) (.cons (limb16 d0 d1)
       (.cons (limb16 e0 e1) (.cons (limb16 f0 f1) (.cons (limb16 g0 g1)
-        (pinningSeedLimbs (u16 i0 i1)))))))), k7, ?_, ⟨?_, ?_⟩, ?_, stream_mono (extp.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩) q7⟩
+        (pinningSeedLimbs (u16 i0 i1)))))))), k7, ?_, hp, ⟨?_, ?_⟩, ?_, stream_mono (extp.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩) q7⟩
   · simp only [readSysParams, readU16Limb_bytes, readU16LE_bytes, hp, ↓reduceIte]
     simp
-  · rfl
+  · simp [sysParamsV, natV, hp]
   · exact ⟨canonU16 a0 a1, canonU16 b0 b1, canonU16 c0 c1, canonU16 d0 d1, canonU16 e0 e1,
       canonU16 f0 f1, canonU16 g0 g1, canon_of_lt32 (show u16 i0 i1 < 4294967296 by omega)⟩
   · unfold RepU64List at hrp ⊢
@@ -103,6 +103,15 @@ theorem read_sys_params_step {l : List UInt8} {s pv lv s' : SourceValue F} {h m 
     have r2 := repList_cons_snoc repU64_mono (x := limb16 c0 c1) ⟨rfl, u64Ok_limb16 c0 c1⟩ r3
     have r1 := repList_cons_snoc repU64_mono (x := limb16 b0 b1) ⟨rfl, u64Ok_limb16 b0 b1⟩ r2
     exact repList_cons_snoc repU64_mono (x := limb16 a0 a1) ⟨rfl, u64Ok_limb16 a0 a1⟩ r1
+
+theorem read_sys_params_step {l : List UInt8} {s pv lv s' : SourceValue F} {h m : Heap F}
+    {cs : List (Call F)} (hs : Stream h l s)
+    (ev : ObsFn W "SystemDeserialize::read_sys_params" [s] h (.tuple [pv, lv, s']) m cs) :
+    Heap.Extends h m ∧ ∃ p lim l',
+      readSysParams (ofBytes l) = { ok := 1, val := p, limbs := lim, rest := ofBytes l' } ∧
+      RepSysParams m p pv ∧ RepU64List m lim lv ∧ Stream m l' s' := by
+  obtain ⟨ext, p, lim, l', parsed, _, params, limbs, rest⟩ := read_sys_params_step_pinned hs ev
+  exact ⟨ext, p, lim, l', parsed, params, limbs, rest⟩
 
 /-! ## Concatenation of word lists -/
 
@@ -231,7 +240,7 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
   have hf1 : u16 f0 f1 = 1 :=
     natCast_inj (canonU16 f0 f1) (canon_of_lt32 (by omega)) (by simpa using Value.field.inj h6)
   obtain ⟨rfl, d, l4, hmd, rfl, hdok, q4⟩ := vk_digest_step q3 h7
-  obtain ⟨extp, prm, lim, l5, hmp, ⟨rfl, hpc⟩, hrlim, q5⟩ := read_sys_params_step q4 h8
+  obtain ⟨extp, prm, lim, l5, hmp, hpin, ⟨rfl, hpc⟩, hrlim, q5⟩ := read_sys_params_step_pinned q4 h8
   obtain ⟨rfl, n0, n1, l6, rfl, rfl, rfl, q6⟩ := vk_u16_limb_step q5 h9
   -- circuits, commitment, indices and the trailer
   obtain ⟨extc, cl, clim, l7, cv, lv, q7', hmc, hrc, hrepc, hrepcl, q7⟩ :=
@@ -323,7 +332,7 @@ theorem read_system_obs {l : List UInt8} {s r : SourceValue F} {h h' : Heap F}
       circuits := cl, prepCommit := oc, prepIndices := is },
     l9, _, _, ?_, rfl, ?_, stream_mono (Heap.Extends.trans ⟨_, by simp only [List.append_assoc]; try rfl⟩ extt) q9⟩
   · cases oc <;> simp only [hasCommitOf] at hmi <;>
-      simp [readSystemOpen, readU16LE_bytes, hp7, he3, hf1, hmd, hmp, readU16Limb_bytes, hmc, hmo,
+      simp [readSystemOpen, readU16LE_bytes, hp7, he3, hf1, hmd, hmp, hpin, readU16Limb_bytes, hmc, hmo,
         hmi, htrail, limbOne, u64Zero]
   · refine ⟨_, _, _, _, rfl, hpc, ?_,
       repSysCircuitList_mono ((exto.trans exti).trans

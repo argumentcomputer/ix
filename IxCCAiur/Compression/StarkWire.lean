@@ -2537,7 +2537,7 @@ def pinningSeedLimbs (pinning : Nat) : U64List :=
   else .nil
 
 /-- Exact `SystemDeserialize::read_sys_params`: seven `u16` parameters, each with its transcript
-limb, then the required stage-1 pinning flag, a `u16` equal to `1` that contributes
+limb, then a `u16` flag in `0..1`. The full recursive key reader requires flag 1. The flag contributes
 `pinningSeedLimbs` to the seed. -/
 @[circuit_noinline]
 def readSysParams (s : ByteList) : ParseSysParams :=
@@ -2550,7 +2550,7 @@ def readSysParams (s : ByteList) : ParseSysParams :=
   let r5 := readU16Limb r4.rest
   let r6 := readU16Limb r5.rest
   let r7 := readU16LE r6.rest
-  let pinOk := if r7.val = 1 then 1 else 0
+  let pinOk := if r7.val < 2 then 1 else 0
   let ok := r0.ok * r1.ok * r2.ok * r3.ok * r4.ok * r5.ok * r6.ok * r7.ok * pinOk
   if ok == 0 then bad
   else
@@ -2578,7 +2578,7 @@ def readSystem (s : ByteList) : ParseSysKey :=
   let rParams := readSysParams rVk.rest
   let rn := readU16Limb rParams.rest
   let hdrOk := rProto.ok * rExt.ok * rBatch.ok * rVk.ok * rParams.ok * rn.ok
-  if hdrOk == 0 || rProto.val != 7 || rExt.val != 3 || rBatch.val != 1 then bad
+  if hdrOk == 0 || rProto.val != 7 || rExt.val != 3 || rBatch.val != 1 || rParams.val.pinning != 1 then bad
   else
     let rCircs := readSysCircuitsN rn.rest rn.val
     let rCommit := readOptCommit rCircs.rest
