@@ -187,7 +187,7 @@ theorem reuseCell_heapOk {H H' : Heap nc} {external : Nat → Nat} {l : Nat} {b 
 
 /-- Appending a cell keeps every value's readback when no live cell names the fresh location and
 the value is not it. -/
-theorem toFir_alloc {H : Heap} (pol : AllocPol) (b' : Body) (he : edgeCount H H.size = 0) :
+theorem toFir_alloc {H : Heap nc} (pol : AllocPol) (b' : Body) (he : edgeCount H H.size = 0) :
     ∀ fuel v, v ≠ .loc H.size → toFir (H.alloc pol b').2 fuel v = toFir H fuel v := by
   intro fuel
   induction fuel with
@@ -213,7 +213,7 @@ theorem toFir_alloc {H : Heap} (pol : AllocPol) (b' : Body) (he : edgeCount H H.
         simp only [Heap.alloc, Heap.cell?, Array.getElem?_push]
         have : k ≠ H.cells.size := hk
         simp [this]
-      simp only [toFir, hcell]
+      rw [toFir_succ_loc, toFir_succ_loc, hcell]
       cases hc : H.cell? k with
       | none => simp
       | some c =>
@@ -223,14 +223,14 @@ theorem toFir_alloc {H : Heap} (pol : AllocPol) (b' : Body) (he : edgeCount H H.
           simp only [hlist bk.fields (fields_avoid he hc)]
 
 /-- With the order invariant, a location's readback does not depend on fuel beyond its depth. -/
-theorem toFir_stable {H : Heap} (hok : HeapOk H) :
+theorem toFir_stable {H : Heap nc} (hok : HeapOk H) :
     ∀ k f, k < f → toFir H f (.loc k) = toFir H (k + 1) (.loc k) := by
   intro k
   induction k using Nat.strongRecOn with
   | _ k ih =>
     intro f hf
     obtain ⟨f', rfl⟩ : ∃ f', f = f' + 1 := ⟨f - 1, by omega⟩
-    simp only [toFir]
+    rw [toFir_succ_loc, toFir_succ_loc]
     cases hc : H.cell? k with
     | none => simp
     | some c =>
@@ -256,21 +256,22 @@ theorem toFir_stable {H : Heap} (hok : HeapOk H) :
             simp only [toFirList, hv, ihvs hrest]
         simp only [hlist bk.fields hbody.2.2]
 
-theorem toFirList_mapM (H : Heap) (fuel : Nat) :
+theorem toFirList_mapM (H : Heap nc) (fuel : Nat) :
     ∀ vs : List RVal, toFirList H fuel vs = vs.mapM (toFir H fuel)
   | [] => by simp [toFirList]
   | v :: vs => by
     simp only [toFirList, List.mapM_cons, toFirList_mapM H fuel vs]
     cases toFir H fuel v <;> cases vs.mapM (toFir H fuel) <;> rfl
 
-/-- Readback is kept: every token the caller held and every old field reads back as before, and
-the fresh location reads back as the new constructor over the values its fields had. -/
-theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
+/-- Readback is kept, in either mode, for a new body the mode does not read as a natural's leaf
+cell: every token the caller held and every old field reads back as before, and the fresh location
+reads back as the new constructor over the values its fields had. -/
+theorem reuseCell_readbackN {H H' : Heap nc} {external : Nat → Nat} {l : Nat} {b b' : Body}
     {rest kept : List RVal} {r : RVal}
     (hok : HeapOk H) (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: rest))
     (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept))
-    (hr : reuseCell H l b' = some (r, H')) :
+    (hr : reuseCell H l b' = some (r, H')) (hn : natCellAt nc .dyn b' = none) :
     (∀ u ∈ rest ++ b.fields, H'.value? u = H.value? u) ∧
       H'.value? r = (b'.fields.mapM H.value?).map (Fir.Val.ctor b'.ctor) := by
   obtain ⟨rfl, rfl⟩ := reuseCell_of_some hc hr
@@ -317,7 +318,9 @@ theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b
           exact lt_size_of_dynCount (by omega)
         · exact Nat.lt_trans ((hok l 1 .dyn b hc).2.2.2.2 k hm) hl
       rw [toFir_stable hok k (H.size + 1 + 1) (by omega), toFir_stable hok k (H.size + 1) (by omega)]
-  · simp only [Heap.value?, hsize, toFir, reusedHeap_new]
+  · simp only [Heap.value?, hsize]
+    rw [toFir_succ_loc, reusedHeap_new]
+    simp only [hn]
     rw [toFirList_mapM]
     have hfields : ∀ vs : List RVal, refsIn l vs = 0 → refsIn H.size vs = 0 →
         vs.mapM (toFir (reusedHeap H l b') (H.size + 1)) = vs.mapM (toFir H (H.size + 1)) := by
@@ -332,5 +335,17 @@ theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b
         simp only [List.mapM_cons, hsame _ v hvl hvs, ih (by omega) (by omega)]
     rw [hfields b'.fields a1 a3]
     rfl
+
+/-- Readback is kept: every token the caller held and every old field reads back as before, and
+the fresh location reads back as the new constructor over the values its fields had. -/
+theorem reuseCell_readback {H H' : Heap} {external : Nat → Nat} {l : Nat} {b b' : Body}
+    {rest kept : List RVal} {r : RVal}
+    (hok : HeapOk H) (hc : H.cell? l = some (.live 1 .dyn b))
+    (hb : Balance H external (.loc l :: rest))
+    (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept))
+    (hr : reuseCell H l b' = some (r, H')) :
+    (∀ u ∈ rest ++ b.fields, H'.value? u = H.value? u) ∧
+      H'.value? r = (b'.fields.mapM H.value?).map (Fir.Val.ctor b'.ctor) :=
+  reuseCell_readbackN hok hc hb hmass hr rfl
 
 end IxCC.Own.Rc

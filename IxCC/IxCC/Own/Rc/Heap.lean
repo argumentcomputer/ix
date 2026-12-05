@@ -187,12 +187,96 @@ theorem readback_sameBodies {H H' : Heap} (h : SameBodies H H') (v : RVal) :
     H.readback v = H'.readback v := by
   simp only [Heap.readback, value_sameBodies h]
 
-theorem inc_readback {H H' : Heap} {v : RVal} {n : Nat} (h : inc H v n = some H')
-    (root : RVal) : H.readback root = H'.readback root :=
-  readback_sameBodies (changeCount_sameBodies h) root
+/-! ## Modes
 
-theorem decShared_readback {H H' : Heap} {v : RVal} (h : decShared H v = some H')
+In the big-`Nat` mode a natural's leaf cell is a counted (`dyn`) cell (`natCell?`), so readback
+depends on a live cell's mode as well as its body: a count-only change keeps both. The default
+mode's lemmas above keep their statements; their versions for either mode take `SameModes`. -/
+
+/-- A live cell's mode. -/
+def mode? : Cell → Option OMode
+  | .live _ m _ => some m
+  | .dead => none
+
+/-- Equal modes of the live cells. -/
+def SameModes (H H' : Heap nc) : Prop := ∀ l, (H.cell? l).bind mode? = (H'.cell? l).bind mode?
+
+theorem SameModes.refl (H : Heap nc) : SameModes H H := fun _ => rfl
+
+theorem sameModes_set {H : Heap nc} {l rc rc' : Nat} {m : OMode} {b b' : Body}
+    (h : H.cell? l = some (.live rc m b)) :
+    SameModes H (setCell H l (.live rc' m b')) := by
+  have hl : l < H.size := (Array.getElem?_eq_some_iff.mp h).1
+  intro k
+  rw [setCell_cell H l _ hl k]
+  split
+  · next he => subst k; simp [h, mode?]
+  · rfl
+
+theorem changeCount_sameModes {f : Nat → Option Nat} {H H' : Heap nc} {v : RVal}
+    (h : changeCount f H v = some H') : SameModes H H' := by
+  cases v with
+  | loc l =>
+    simp only [changeCount] at h
+    split at h
+    · next rc b hc =>
+      split at h
+      · cases h
+      · cases hf : f rc with
+        | none => simp [hf] at h
+        | some rc' =>
+          simp only [hf, bind, Option.bind] at h
+          split at h
+          · cases h
+          · cases h; exact sameModes_set hc
+    · cases h; exact SameModes.refl _
+    · cases h
+  | lit _ => cases h; exact SameModes.refl _
+  | ctor0 _ => cases h; exact SameModes.refl _
+  | erased => cases h; exact SameModes.refl _
+
+/-- **A count-only heap change preserves structural readback at every fuel, in either mode.** -/
+theorem toFir_sameBodiesN {H H' : Heap nc} (h : SameBodies H H') (hm : SameModes H H') :
+    ∀ fuel v, toFir H fuel v = toFir H' fuel v := by
+  intro fuel
+  induction fuel with
+  | zero => intro v; cases v <;> simp [toFir]
+  | succ fuel ih =>
+    have hlist : ∀ vs, toFirList H fuel vs = toFirList H' fuel vs := by
+      intro vs
+      induction vs with
+      | nil => simp [toFirList]
+      | cons v vs hv => simp only [toFirList, ih, hv]
+    intro v
+    cases v with
+    | lit _ => simp [toFir]
+    | ctor0 _ => simp [toFir]
+    | erased => simp [toFir]
+    | loc l =>
+      have hb := h.2 l
+      have hmo := hm l
+      rw [toFir_succ_loc, toFir_succ_loc]
+      cases hc : H.cell? l <;> cases hc' : H'.cell? l <;>
+        simp only [hc, hc', Option.bind_none, Option.bind_some] at hb hmo
+      · rfl
+      · next c => cases c <;> simp_all [body?, mode?]
+      · next c => cases c <;> simp_all [body?, mode?]
+      · next c c' => cases c <;> cases c' <;> simp_all [body?, mode?]
+
+theorem value_sameBodiesN {H H' : Heap nc} (h : SameBodies H H') (hm : SameModes H H') (v : RVal) :
+    H.value? v = H'.value? v := by
+  simp only [Heap.value?, toFir_sameBodiesN h hm, h.1]
+
+theorem readback_sameBodiesN {H H' : Heap nc} (h : SameBodies H H') (hm : SameModes H H')
+    (v : RVal) : H.readback v = H'.readback v := by
+  simp only [Heap.readback, value_sameBodiesN h hm]
+
+theorem inc_readback {H H' : Heap nc} {v : RVal} {n : Nat} (h : inc H v n = some H')
     (root : RVal) : H.readback root = H'.readback root :=
-  readback_sameBodies (changeCount_sameBodies h) root
+  readback_sameBodiesN (changeCount_sameBodies h) (changeCount_sameModes h) root
+
+theorem decShared_readback {H H' : Heap nc} {v : RVal} (h : decShared H v = some H')
+    (root : RVal) : H.readback root = H'.readback root :=
+  readback_sameBodiesN (changeCount_sameBodies h) (changeCount_sameModes h) root
 
 end IxCC.Own.Rc

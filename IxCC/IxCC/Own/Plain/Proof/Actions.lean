@@ -10,10 +10,12 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 
-theorem canDup_member {H : Heap} {external : Nat → Nat} {roots : List RVal} {v : RVal}
+theorem canDup_member {H : Heap nc} {external : Nat → Nat} {roots : List RVal} {v : RVal}
     (hb : Balance H external roots) (hm : v ∈ roots) : CanDup H v := by
   cases v with
   | loc l =>
@@ -23,7 +25,7 @@ theorem canDup_member {H : Heap} {external : Nat → Nat} {roots : List RVal} {v
     omega
   | lit _ | ctor0 _ | erased => trivial
 
-theorem evalAction_inc_owned {ρ : Own.Env} {H : Heap} {external : Nat → Nat}
+theorem evalAction_inc_owned {ρ : Own.Env} {H : Heap nc} {external : Nat → Nat}
     {roots : List RVal} {x : Fir.Var} {v : RVal}
     (hx : ρ.get? x = some v) (hb : Balance H external roots) (hm : v ∈ roots) :
     ∃ H', evalAction ρ H (.inc x 1) = .ok H' ∧ Balance H' external (v :: roots) ∧
@@ -33,7 +35,7 @@ theorem evalAction_inc_owned {ρ : Own.Env} {H : Heap} {external : Nat → Nat}
 
 /-- A newly projected variable borrows an existing field until its explicit
 increment. Its permission follows from the live incoming edge. -/
-theorem evalAction_inc_field {ρ : Own.Env} {H : Heap} {external : Nat → Nat}
+theorem evalAction_inc_field {ρ : Own.Env} {H : Heap nc} {external : Nat → Nat}
     {roots : List RVal} {x parent rc : Nat} {m : OMode} {b : Body} {v : RVal}
     (hx : ρ.get? x = some v) (hb : Balance H external roots)
     (hc : H.cell? parent = some (.live rc m b)) (hm : v ∈ b.fields) :
@@ -42,7 +44,7 @@ theorem evalAction_inc_field {ρ : Own.Env} {H : Heap} {external : Nat → Nat}
   obtain ⟨H', hi, hb', hv⟩ := dup_projection hb hc hm
   exact ⟨H', by simp [evalAction, hx, hi, Result.ofOption], hb', hv⟩
 
-theorem evalAction_dec_owned {ρ : Own.Env} {H : Heap} {external : Nat → Nat}
+theorem evalAction_dec_owned {ρ : Own.Env} {H : Heap nc} {external : Nat → Nat}
     {held : List RVal} {x : Fir.Var} {v : RVal}
     (hx : ρ.get? x = some v) (hb : Balance H external (v :: held)) :
     ∃ H', evalAction ρ H (.dec x) = .ok H' ∧ Balance H' external held ∧
@@ -65,6 +67,23 @@ theorem evalRhs_alloc_owned {T : Own.Tables} {ρ : Own.Env} {H : Heap}
   refine ⟨?_, alloc_sound hb hv⟩
   have hz : c.arity ≠ 0 := by omega
   simp [evalRhs, Own.evalRhs, ha, hn, Fir.CtorInfo.fieldless, hz]
+
+/-- `evalRhs_alloc_owned` in either mode, for a constructor with no scalar field (every table
+constructor), which no mode reads as a natural's leaf cell. -/
+theorem evalRhs_alloc_ownedN {T : Own.Tables} {ρ : Own.Env} {H : Heap nc}
+    {external : Nat → Nat} {c : Fir.CtorInfo} {args : List Fir.Arg}
+    {fields : List RVal} {values : List Fir.Val}
+    (ha : Own.evalArgs ρ args = some fields) (hn : fields.length = c.arity)
+    (hp : 0 < c.arity) (hb : Balance H external fields)
+    (hv : Sem.Forall2 (Proof.Den H) fields values) (hs : c.nscalar = 0) :
+    let allocated := H.alloc .rc { ctor := c, fields }
+    evalRhs T ρ H (.ctor c args) = .ok allocated ∧
+      Balance allocated.2 external [allocated.1] ∧
+      Proof.Den allocated.2 allocated.1 (.ctor c values) ∧
+      ∀ v w, Proof.Den H v w → Proof.Den allocated.2 v w := by
+  refine ⟨?_, alloc_soundN hb hv (natCellAt_of_ctor_ne (ne_natInfo_of_nscalar hs))⟩
+  have hz : c.arity ≠ 0 := by omega
+  cases nc <;> simp [evalRhs, Own.evalRhs, ha, hn, Fir.CtorInfo.fieldless, hz]
 
 
 end IxCC.Own.Plain

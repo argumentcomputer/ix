@@ -49,7 +49,7 @@ theorem external_hold {external : Nat → Nat} {held : List RVal} {v : RVal}
 /-- Cleanup drops exactly the chosen tokens and preserves every retained
 root. The lists need not contain different values: aliasing is accounted for
 by multiplicity in Balance, including an alias of a released parent/child. -/
-theorem dropAll_retaining (H : Heap) (dropped held : List RVal) {external : Nat → Nat}
+theorem dropAll_retaining (H : Heap nc) (dropped held : List RVal) {external : Nat → Nat}
     (hb : Balance H external (dropped ++ held)) :
     ∃ H', dropAll H dropped = some H' ∧ Balance H' external held ∧
       (∀ root, root ∈ held → H.value? root = H'.value? root) ∧

@@ -8,6 +8,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 theorem evalArgs_append (ρ : Own.Env) (as bs : List Fir.Arg) :
     Own.evalArgs ρ (as ++ bs) =
       (Own.evalArgs ρ as).bind (fun vs => (Own.evalArgs ρ bs).map (vs ++ ·)) := by
@@ -55,7 +57,7 @@ theorem EnvRoots.bindAll {ρ : Own.Env} {live : List Fir.Var} {roots : List RVal
       have result := ih (h.insert x v hx) vs ht hp.2
       simpa [Own.bindAll, List.append_assoc] using result
 
-theorem EnvDen.bindAll {H : Heap} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
+theorem EnvDen.bindAll {H : Heap nc} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (h : EnvDen H live ρf ρo) (params : List Fir.Var) {vs : List RVal} {ws : List Fir.Val}
     (hd : Sem.Forall2 (Proof.Den H) vs ws) (hl : vs.length = params.length) :
     EnvDen H (live ++ params) (Fir.bindAll ρf params ws) (Own.bindAll ρo params vs) := by
@@ -72,7 +74,7 @@ theorem EnvDen.bindAll {H : Heap} {live : List Fir.Var} {ρf : Fir.Env} {ρo : O
       have result := ih (h.insert x hv) hvs ht
       simpa [Fir.bindAll, Own.bindAll, List.append_assoc] using result
 
-theorem balance_append_comm {H : Heap} {external : Nat → Nat} {xs ys : List RVal}
+theorem balance_append_comm {H : Heap nc} {external : Nat → Nat} {xs ys : List RVal}
     (h : Rc.Balance H external (xs ++ ys)) : Rc.Balance H external (ys ++ xs) := by
   intro l
   have he := h l

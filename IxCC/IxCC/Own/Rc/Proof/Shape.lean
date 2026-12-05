@@ -62,7 +62,7 @@ theorem heapOk_alloc {H : Heap nc} {b : Body}
     exact ⟨rfl, by omega, hb⟩
 
 /-- Fresh allocation ordering follows from actual field denotations. -/
-theorem bodyOk_of_den {H : Heap} {b : Body} {ws : List Fir.Val}
+theorem bodyOk_of_den {H : Heap nc} {b : Body} {ws : List Fir.Val}
     (hn : b.fields.length = b.ctor.arity) (hp : 0 < b.ctor.arity)
     (hv : Sem.Forall2 (Proof.Den H) b.fields ws) : BodyOk H.size b := by
   refine ⟨hn, hp, ?_⟩
@@ -77,7 +77,7 @@ theorem bodyOk_of_den {H : Heap} {b : Body} {ws : List Fir.Val}
       · exact ⟨_, h⟩
       · exact ih v hm
   obtain ⟨w, hw⟩ := hfields (.loc k) hk
-  obtain ⟨rc, m, body, values, hc, _, _⟩ := Proof.den_loc hw
+  obtain ⟨rc, m, body, hc, _⟩ := Proof.den_locN hw
   exact Proof.cell?_some hc
 
 theorem releaseOne_heapOk {H H' : Heap nc} {v : RVal} {pending pending' : List RVal}

@@ -69,6 +69,17 @@ theorem alloc_sound {H : Heap} {external : Nat → Nat} {b : Body} {ws : List Fi
   refine ⟨balance_alloc hb, ?_, fun _ _ h => Proof.Den.ext (Proof.Ext.alloc .rc H b) h⟩
   exact Proof.den_alloc .rc H b.ctor hv
 
+/-- `alloc_sound` in either mode, for a body the mode does not read as a natural's leaf cell. -/
+theorem alloc_soundN {H : Heap nc} {external : Nat → Nat} {b : Body} {ws : List Fir.Val}
+    (hb : Balance H external b.fields)
+    (hv : Sem.Forall2 (Proof.Den H) b.fields ws) (hn : natCellAt nc .dyn b = none) :
+    let allocated := H.alloc .rc b
+    Balance allocated.2 external [allocated.1] ∧
+      Proof.Den allocated.2 allocated.1 (.ctor b.ctor ws) ∧
+      ∀ v w, Proof.Den H v w → Proof.Den allocated.2 v w := by
+  refine ⟨balance_alloc hb, ?_, fun _ _ h => Proof.Den.ext (Proof.Ext.alloc .rc H b) h⟩
+  exact Proof.den_allocN .rc H b.ctor hv hn
+
 theorem balance_inc_cell {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l rc : Nat} {b : Body} (hc : H.cell? l = some (.live rc .dyn b))
     (hb : Balance H external pending) :
@@ -128,7 +139,7 @@ theorem canDup_field {H : Heap nc} {external : Nat → Nat} {pending : List RVal
 /-- Add one owned root by incrementing an actually live counted cell (or an
 immediate). All existing full values are preserved. Static references are
 outside this first numeric ownership fragment. -/
-theorem inc_root {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : RVal}
+theorem inc_root {H : Heap nc} {external : Nat → Nat} {pending : List RVal} {v : RVal}
     (hb : Balance H external pending) (hd : CanDup H v) :
     ∃ H', inc H v 1 = some H' ∧ Balance H' external (v :: pending) ∧
       ∀ root, H.value? root = H'.value? root := by
@@ -145,7 +156,7 @@ theorem inc_root {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : 
         | dyn =>
           have hp : 0 < rc := by simpa [CanDup, dynCount, hc] using hd
           refine ⟨_, inc_dyn hc hp 1, balance_inc_cell hc hb, ?_⟩
-          exact value_sameBodies (sameBodies_set hc)
+          exact value_sameBodiesN (sameBodies_set hc) (sameModes_set hc)
   | lit l =>
     refine ⟨H, rfl, ?_, fun _ => rfl⟩
     simpa [Balance, refsIn] using hb
@@ -156,13 +167,13 @@ theorem inc_root {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : 
     refine ⟨H, rfl, ?_, fun _ => rfl⟩
     simpa [Balance, refsIn] using hb
 
-theorem dup_owned {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : RVal}
+theorem dup_owned {H : Heap nc} {external : Nat → Nat} {pending : List RVal} {v : RVal}
     (hb : Balance H external (v :: pending)) :
     ∃ H', inc H v 1 = some H' ∧ Balance H' external (v :: v :: pending) ∧
       ∀ root, H.value? root = H'.value? root :=
   inc_root hb (canDup_owned hb)
 
-theorem dup_projection {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem dup_projection {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {parent rc : Nat} {m : OMode} {b : Body} {v : RVal}
     (hb : Balance H external pending) (hc : H.cell? parent = some (.live rc m b))
     (hv : v ∈ b.fields) :
