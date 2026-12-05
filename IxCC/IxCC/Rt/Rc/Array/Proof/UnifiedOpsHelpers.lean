@@ -58,6 +58,7 @@ structure ArrWrapperOk (P : Program) (t : ArrStaticFns)
     match op with
     | .empty => wrapId (.packed pw) .empty = wrapId .boxed .empty
     | .size => wrapId (.packed pw) .size = wrapId .boxed .size
+    | .toLimbs | .ofLimbs => True
     | _ => ∃ fn wf, wrapId (.packed pw) op = some fn ∧
         packedOpWrapperFunc (t.forKind (.packed pw)) (.packed pw) ll op = some wf ∧
         P.funcs[fn]? = some wf

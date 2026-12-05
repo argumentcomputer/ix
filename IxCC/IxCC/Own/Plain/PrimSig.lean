@@ -94,6 +94,8 @@ one reference, or the empty array, the immediate `ctor0 (Fir.arrInfo 0)`.
 | `copySlice` | read, read, consume, read, read | fresh, unique | yes |
 | `ofList` | read | fresh, unique | no |
 | `toList` | read | fresh | no |
+| `toLimbs` | read | fresh, unique (of word immediates) | no |
+| `ofLimbs` | read | immediate (a `Nat`, while `Nat` is one) | no |
 
 A primitive that consumes may release (its last token of an array or of a stored value goes), so
 every consuming signature releases; the design's table gives `replicate` no release, which is
@@ -114,6 +116,8 @@ def arrSig : Src.ArrOp → PrimSig
     { args := [.read, .read, .consume, .read, .read], result := .fresh true, release := true }
   | .ofList => { args := [.read], result := .fresh true, release := false }
   | .toList => { args := [.read], result := .fresh false, release := false }
+  | .toLimbs => { args := [.read], result := .fresh true, release := false }
+  | .ofLimbs => { args := [.read], result := .imm, release := false }
 
 /-- A signature lists one use per argument of the operation. -/
 theorem arrSig_arity (op : Src.ArrOp) : (arrSig op).args.length = op.arity := by

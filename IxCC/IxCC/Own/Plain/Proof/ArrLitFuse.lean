@@ -705,7 +705,7 @@ private theorem fuseCodeFV_props (nilC consC : CtorInfo) (base : Nat) :
     | .prim (.arr .empty) _ | .prim (.arr .replicate) _ | .prim (.arr .size) _
     | .prim (.arr .get) _ | .prim (.arr .set) _ | .prim (.arr .push) _ | .prim (.arr .pop) _
     | .prim (.arr .append) _ | .prim (.arr .extract) _ | .prim (.arr .copySlice) _
-    | .prim (.arr .toList) _
+    | .prim (.arr .toList) _ | .prim (.arr .toLimbs) _ | .prim (.arr .ofLimbs) _
     | .prim .natAdd _ | .prim .natSub _ | .prim .natMul _ | .prim .natDiv _ | .prim .natMod _
     | .prim .natPow _ | .prim .natGcd _ | .prim .natLand _ | .prim .natLor _ | .prim .natXor _
     | .prim .natShl _ | .prim .natShr _ | .prim .natPred _ | .prim .natBeq _ | .prim .natBle _
@@ -1481,7 +1481,7 @@ private theorem fuse_eval_step (P : Program) (nilC consC : CtorInfo)
       | .prim (.arr .empty) _ | .prim (.arr .replicate) _ | .prim (.arr .size) _
       | .prim (.arr .get) _ | .prim (.arr .set) _ | .prim (.arr .push) _ | .prim (.arr .pop) _
       | .prim (.arr .append) _ | .prim (.arr .extract) _ | .prim (.arr .copySlice) _
-      | .prim (.arr .toList) _
+      | .prim (.arr .toList) _ | .prim (.arr .toLimbs) _ | .prim (.arr .ofLimbs) _
       | .prim .natAdd _ | .prim .natSub _ | .prim .natMul _ | .prim .natDiv _ | .prim .natMod _
       | .prim .natPow _ | .prim .natGcd _ | .prim .natLand _ | .prim .natLor _ | .prim .natXor _
       | .prim .natShl _ | .prim .natShr _ | .prim .natPred _ | .prim .natBeq _ | .prim .natBle _
