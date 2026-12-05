@@ -3322,7 +3322,7 @@ def verifyCompactBalanced32 (vkBytes claimsBytes compactBytes : ByteArray) : Boo
       | some sys =>
         match decodeClaims32 claimsBytes, decodeCompactV6_32 key compactBytes with
         | some claims, some p =>
-          decide (claims.size ≤ 1) &&
+          decide (claims.size ≤ 4) &&
             allClaimsLenLe claims 64 0 claims.size &&
             allZeroF32Loop p.openingProof.commitPowWitnesses 0 p.openingProof.commitPowWitnesses.size &&
             verifyTensorMultiArity32 (v6SingleInit32 key) sys claims p
@@ -13942,7 +13942,7 @@ private theorem verifyCompactBalanced32_eq (vkBytes claimsBytes compactBytes : B
               have h00 : decide (0 ≤ 0) = true := rfl
               simp only [List.size_toArray, List.length_cons, List.length_nil, hq28, hma, h11, h00,
                 Bool.true_or, Bool.and_true, Bool.true_and, ↓reduceIte]
-              cases hcs1 : decide (claims.size ≤ 1) with
+              cases hcs1 : decide (claims.size ≤ 4) with
               | false => simp
               | true =>
                 cases hcl64 : claims.toList.all (fun c => decide (c.size ≤ 64)) with
