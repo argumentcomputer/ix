@@ -507,65 +507,18 @@
               meta.description = "IxCC certified Lean-to-x86-64 compiler CLI";
             }
           );
-          ixccCheckTargets = [
-            "IxCCTests.Proofs"
-            "IxCCGrounding"
-            "IxCCCorrect"
-            "ixcc"
-            "tests-ixon-v3"
-            "census"
-            "check-x86-encoder"
-            "check-x86-bytes"
-            "check-x86-streams"
-            "check-x86-object"
-            "x86-object-fixture"
-            "check-x86-hardware"
-            "check-build-graph"
-            "check-trusted-externs"
-            "check-steps"
-            "tests-rt-rc"
-            "tests-cfg-rc"
-            "tests-driver-session"
-            "tests-pipeline-rc"
-            "tests-rc-certificate"
-            "tests-pipeline"
-            "tests-pure-compile"
-            "corpus"
-            "certified-census"
-            "tests-corpus"
-            "tests-exe"
-            "check-backend"
-            "check-regalloc"
-            "tests-src"
-            "tests-rt"
-            "check-xv-select"
-            "tests-lam"
-            "tests-fir"
-            "tests-fir-shape"
-            "tests-shape"
-            "check-lir"
-            "tests-lir-opt"
-            "tests-anf"
-            "tests-own"
-            "tests-own-plain"
-            "tests-own-owned"
-            "tests-shrink"
-            "tests-relevance"
-            "tests-recheck"
-            "tests-recheck-readback"
-            "tests-cert-text"
-            "tests-kernel-front"
-            "tests-soundness"
-            "tests-bignat"
-            "tests-bignat-slowpath"
-            "tests-bignat-nativediff"
-            "tests-array"
-            "gen-src-artifacts"
-            "gen-recheck-artifacts"
-            "tests-grounding"
-            "tests-compile-certified"
-          ];
-          ixccPrograms = lake2nix.mkPackage (
+          # IxCC's required checks (IxCC/nix/checks.nix): the library, the CLI, the
+          # shared program and proof build (whose target list the file holds), and
+          # the trust-ledger audit. The ledger records their names
+          # (`required_checks`) and ixcc.yml requires the `ixcc-*` checks below to be
+          # exactly those.
+          ixccChecks = import ./IxCC/nix/checks.nix {
+            inherit pkgs lean blake3-lean ixccLib ixccCLI;
+            workspace = ./.;
+            mkPrograms = mkIxccPrograms;
+          };
+          ixccPrograms = ixccChecks.proofs;
+          mkIxccPrograms = targets: lake2nix.mkPackage (
             ixccBuildArgs
             // {
               name = "ixcc-programs";
@@ -576,7 +529,7 @@
               '';
               buildPhase = ''
                 runHook preBuild
-                lake -KciLeanLibDir=${lean}/lib/lean build ${pkgs.lib.escapeShellArgs ixccCheckTargets}
+                lake -KciLeanLibDir=${lean}/lib/lean build ${pkgs.lib.escapeShellArgs targets}
                 runHook postBuild
               '';
               installPhase = ''
@@ -607,16 +560,15 @@
           # The Nix build is a compatibility check: the libraries, CLIs, proof/test
           # binaries, and dev shell build, and the dev shell tools run. The test
           # suites themselves run in CI (`.github/workflows/ci.yml` and `ixcc.yml`),
-          # not inside the flake.
+          # not inside the flake. IxCC's required checks are exposed as `ixcc-*`
+          # (IxCC/nix/checks.nix); one of them runs IxCC's trust-ledger audit.
           checks = {
             ix-lib = ixLib;
             ix-cli = ixCLI;
-            ixcc-lib = ixccLib;
-            ixcc-cli = ixccCLI;
-            ixcc-proofs = ixccPrograms;
             dev-shell = devShell;
             dev-shell-tools = devShellTools;
-          };
+          }
+          // pkgs.lib.mapAttrs' (name: check: pkgs.lib.nameValuePair "ixcc-${name}" check) ixccChecks;
 
           devShells.default = devShell;
 

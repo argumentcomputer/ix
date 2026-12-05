@@ -398,6 +398,9 @@ lean_exe «check-x86-object» where
 lean_exe «check-trusted-externs» where
   root := `IxCCTests.Scripts.CheckTrustedExterns
 
+lean_exe «check-tools-tests» where
+  root := `IxCCTests.Scripts.CheckToolsTests
+
 lean_exe «check-build-graph» where
   root := `IxCCTests.Scripts.CheckBuildGraph
 

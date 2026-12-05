@@ -1,9 +1,18 @@
 name: IxCC
 
-# Certified compiler build and verification checks.
-# CI Jobs (ci.yml) calls this on pull requests and main pushes whose changes
-# reach IxCC, alongside `ixcc-kernel-replay` (full-closure Lean kernel replay
-# over `IxCC`, `IxCCCorrect`, and `IxCCGrounding`).
+# Certified compiler build and verification checks: every `ixcc-*` check of the
+# flake (IxCC/nix/checks.nix) and the suites below. CI Jobs (ci.yml) calls this
+# on pull requests and main pushes whose changes reach IxCC, alongside
+# `ixcc-kernel-replay` (full-closure Lean kernel replay over `IxCC`,
+# `IxCCCorrect`, and `IxCCGrounding`).
+#
+# IxCC's trust ledger (IxCC/docs/trusted-externs.json, policy.repository)
+# pins this file by its SHA-256 (integrity.repository_files) and audits the
+# repository-local actions it uses: every remote action here is pinned to a
+# full commit and listed in the ledger's ci_actions. Any change to this file
+# therefore means reviewing the ledger ("Routine updates" in
+# IxCC/docs/trusted-extern-ledger.md). The calling workflows are ix's and
+# outside that audit.
 
 on:
   workflow_call:
@@ -68,6 +77,35 @@ jobs:
           nix build --print-build-logs --accept-flake-config .#ix -o .nix-ix
           mkdir -p IxCC/.lake/build
           ln -sfn "$PWD/.nix-ixcc-programs/bin" IxCC/.lake/build/bin
+
+      # The flake's ixcc-* checks must be exactly the trust ledger's
+      # required_checks, each prefixed `ixcc-` (IxCC/nix/checks.nix defines them;
+      # the ledger check compares that file with the same list), so a check
+      # dropped from or added to the flake fails here. The lists are evaluated
+      # into variables, so a failed evaluation fails the step. `lib`, `cli` and
+      # `proofs` are the packages built above; `trusted-extern-ledger` runs the
+      # ledger audit, the link audit and the tool tests on them.
+      - name: Build the ixcc-* checks
+        shell: bash
+        run: |
+          system=$(nix eval --impure --raw --expr builtins.currentSystem)
+          names=$(nix eval --accept-flake-config --json ".#checks.$system" \
+            --apply 'checks: builtins.filter (name: builtins.substring 0 5 name == "ixcc-") (builtins.attrNames checks)' \
+            | jq -r '.[]')
+          expected=$(jq -r '.required_checks | map("ixcc-" + .) | sort | .[]' IxCC/docs/trusted-externs.json)
+          if [ -z "$expected" ]; then
+            echo "::error::IxCC/docs/trusted-externs.json lists no required_checks"
+            exit 1
+          fi
+          if [ "$names" != "$expected" ]; then
+            echo "::error::The flake's ixcc-* checks for $system differ from the trust ledger's required_checks"
+            diff <(echo "$expected") <(echo "$names") || true
+            exit 1
+          fi
+          mapfile -t checks <<< "$names"
+          echo "Checks: ${checks[*]}"
+          nix build --print-build-logs --accept-flake-config --keep-going --no-link \
+            "${checks[@]/#/.#checks.$system.}"
 
       - name: Hygiene and import boundaries
         shell: bash

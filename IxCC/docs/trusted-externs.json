@@ -82,23 +82,10 @@
     }
   ],
   "required_checks": [
-    "build",
-    "build-graph",
-    "census",
-    "compile-certified",
-    "grounding",
-    "ixon-v3",
+    "cli",
+    "lib",
     "proofs",
-    "rc-native",
-    "rc-runtime",
-    "suites",
-    "trusted-extern-ledger",
-    "x86-byte-execution",
-    "x86-elf-object",
-    "x86-encoder-decoder",
-    "x86-hardware",
-    "x86-stream-objects",
-    "x86-steps"
+    "trusted-extern-ledger"
   ],
   "policy": {
     "owner": "IxCC maintainers",
@@ -139,7 +126,7 @@
         "replacement": "Admits discharged by an IxVM checkEnv certificate and IxVM's consistency theorem in the composition package (IxCCArgument), rather than by IxCK's acceptance and its proofs"
       },
       "tests": [
-        "ixcc-grounding: building IxCCCorrect checks these proofs and the exact axiom fences of the target statements that cite them",
+        "ixcc-proofs: building IxCCCorrect (in the shared program and proof build, nix/checks.nix) checks these proofs and the exact axiom fences of the target statements that cite them",
         "check-tools-tests: an import of a proof-only module from production, an importer removed from the entry, the entry removed, a module recorded that nothing imports, a closure file dropped from the record, a changed closure file, and a closure file holding sorry, admit, partial, unsafe, an axiom declaration, native_decide, an extern, an implemented_by or an import from outside the package are each refused"
       ],
       "trust_basis": [
@@ -147,7 +134,7 @@
         "every file is audited more strictly than ix-kernel's closure, with no ruling admitting anything: no axiom declaration, sorry, admit, native_decide, bv_decide, native-evaluation spelling, unsafe or partial (outside comments and literals), no extern, no implemented_by, no csimp theorem, and no import outside the package's modules and the toolchain",
         "imported_modules are exactly the modules of the package outside ix-kernel's closure that the project imports, each imported by some source, and only sources of the importers (the target statements, IxCCCorrect) import any of them; check-build-graph keeps IxCCCorrect out of production and the shared program build",
         "ix proves these theorems in its own package on Lean's standard axioms, and the target statements' exact axiom fences show the same for every fenced theorem that uses them",
-        "Nix builds them only for the grounding build (nix/build.nix ixCProof: the same package name and toolchain, ix-kernel's closure as the library IxCK, unchanged and not rebuilt, and these files as the library IxCKProofs); the production library and the shared program build use ix-kernel's closure alone"
+        "Nix (ixckSrc in the repository flake) packages ix-kernel's Address, Ixon, Kernel, Host and Resource directories, these files included, under the same package name and toolchain for every IxCC build, and the shared program and proof build (ixcc-proofs) compiles them with IxCCCorrect; this audit refuses an import of a proof-only module from production, and check-build-graph keeps the kernel's model and the target statements out of the production library and the shared programs"
       ],
       "proof_effect": "No IxCC theorem is weakened. The target statements' theorems that use these files keep their exact axiom fences (IxCCCorrect/Fence.lean) on the standard three axioms, so an axiom, sorry or native-evaluation axiom anywhere in the files they reach would change a fence and fail the grounding build. Production's import closure is unchanged (ix-kernel's recorded closure): check-build-graph refuses an import of the target statements from production or from a program of the shared build, and this audit refuses an import of an imported_modules module from any library but the importers.",
       "closure_blake3": "159782b72fef88f6b0dc29d406804a2ea3c78cf8b02528e2b8bc6289f2e3a919",
@@ -3417,7 +3404,7 @@
         "census and corpus check: every frozen closure decodes, authenticates and re-reads into the recorded census",
         "tests-src, tests-corpus, tests-own, tests-recheck: every compiled fixture ingested through this codec",
         "check-tools-tests: a listed csimp theorem or implemented_by site dropped from the inventory, an unlisted one added to the closure with its hash re-recorded, a native_decide or a public import outside the closure added to a closure file, each fails the audit",
-        "tests-grounding (ixcc-grounding): the grounding check over the kernel's reading of the committed grounding subjects, conjunct by conjunct, with negative controls; building IxCCGrounding and IxCCCorrect checks their axiom fences"
+        "tests-grounding (built by ixcc-proofs, run by ixcc.yml's grounding step): the grounding check over the kernel's reading of the committed grounding subjects, conjunct by conjunct, with negative controls; building IxCCGrounding and IxCCCorrect (ixcc-proofs) checks their axiom fences"
       ],
       "lake_package": "«ix-ck»",
       "retirement": {
@@ -3464,7 +3451,7 @@
         "its implemented_by sites are exactly the reviewed implemented_by_sites, each the ruling of the kernel's own runtime audit (Ix.Kernel.Audit.runtimeRulings in IxCK/Kernel/Audit/Roots.lean), and any other site fails the audit",
         "its @[csimp] theorems are exactly the reviewed csimp_theorems, each a proved equality; any other csimp theorem in the closure, or a listed one missing, fails the audit",
         "ix proves the kernel's soundness (the model and strong-model theorems of the tiered and logical entries, the simulation of the specification by the cached core, the bridge to the relational judgements and their soundness) and the codec's round trip in the same tree; production imports the executable kernel, not those proofs (the target statements cite some of them: proof_only_dependencies ix-kernel-proofs)",
-        "Nix packages exactly the closure recorded here (nix/sources.nix) under the same package name and toolchain (nix/build.nix ixC)",
+        "Nix (ixckSrc in the repository flake) packages ix-kernel's Address, Ixon, Kernel, Host and Resource directories under the same package name and toolchain; this audit, not the build, holds IxCC to the recorded closure (each closure file imports only closure or toolchain modules, and the project imports only recorded modules of the package)",
         "the grounding library (IxCCGrounding) and the target statements (IxCCCorrect), not the production library or any program of the shared build (check-build-graph refuses either importing them or the model), import the kernel's model, the statement half only: IxCK.Kernel.Denotes and its imports (the set theory interface IxCK/Kernel/SetTheory/*, IxCK/Kernel/SetModel/Ops.lean, IxCK/Kernel/Verify/Level.lean and LevelGeran.lean), 16 files hashed here like the rest, so a change to the model the grounding theorems are stated over fails this audit until reviewed"
       ],
       "closure": {
@@ -4158,7 +4145,7 @@
       "trust_basis": [
         "one generic encoder over each table row's encoding descriptor (operand-size prefix, REX only when a field needs it, ModRM mod 0/1/2 with SIB and the shortest displacement, immediate), with kernel-evaluated table injectivity, reachability, slot-shape and 15-byte bounds; typed constructors choose the compact imm8 (83 /d, 6B), mov r32, imm32 and mov r/m64, imm32 rows when the value allows",
         "elaboration-time byte-exact goldens in IxCC.X86.EncodeExamples",
-        "GNU objdump 2.44 independently decodes 30 frozen instruction forms, six addressing/REX edges and resolved branch/call streams in the pinned Nix check",
+        "GNU objdump 2.44 independently decodes 30 frozen instruction forms, six addressing/REX edges and resolved branch/call streams in the x86 step of .github/workflows/ixcc.yml, which this ledger pins",
         "the decoder check script is integrity-pinned by this ledger",
         "the source-native-unique check independently decodes 16 source-produced main/release objects, compares their exact .text bytes, rejects external relocations and non-leaf register/instruction use, and links eight native reversal/reclamation runs",
         "the source-native-runtime check independently decodes each baseline/counter-fold function/release pair, checks exact .text bytes and leaf restrictions, then links each pair once for eight runtime inputs and 203 malformed calls in one process; both variants pass 20 corruption regressions",
