@@ -31,6 +31,9 @@ import Aiur.Generic.ExactCompleteness
 import Aiur.Inlining.ExactCompleteness
 import Aiur.Memory.WidthBridge
 import Aiur.Optimized.ExactCompleteness
+import Aiur.Optimized.Depth.Completeness
+import Aiur.Optimized.Grouping.MemoCompleteness
+import Aiur.MultiStarkBridgeForward
 
 /-!
 # Frozen Certification Audit for Aiur
@@ -101,19 +104,22 @@ inline `Blake3::hash`, can be read off the memory table.
 form; `Modules.Prepared.depth_grouped_activated_heap_sound_observed` needs no
 derivation.
 
-Trusted and unproved: the Rust lowering of the exported artifact into
-multi-stark circuits (CALL, ROM and memory-segment channel tags, activation
-times multiplicity, trace-shard segment boundaries, fixed tables, including the
-depth range tables, and claim encoding), including that an accepting proof yields
-rows of its batch that `Plan.checkMemo` accepts. That step reads LogUp's field
-balance as the integer multiplicities `Plan.checkMemo` counts, which needs every
-send enable `enable ∈ {0, 1}` on every active row (emitted by `Optimized/Compile`
-choice equations and `LookupGuards` exclusive scopes) and the lookup budget
-(claims plus height times `max(lookups, 1)` over the batch) below `p`: Rust
-bounds the sum itself (`check_shape`, `validate_preamble`); the in-circuit
-verifiers check that every circuit has fewer than `2^24` lookups, which with the
-`2^39` row bound keeps the sum below `2^63` plus the claims, under `p`. Also
-trusted: multi-stark's STARK, FRI and LogUp soundness; the `aiur⟦ … ⟧` and
+Section 3c and Square 7 (`Aiur.MultiStarkSpec`, `Aiur.MultiStarkBridge`,
+`Aiur.Optimized.Depth.Completeness`, `Aiur.Optimized.Grouping.MemoCompleteness`,
+and `Aiur.MultiStarkBridgeForward`) formally verify the Lean Multi-STARK lowering
+specification (CALL, ROM and memory-segment channel tags, activation times
+multiplicity, trace-shard segment boundaries, fixed tables including depth range
+tables, K-lane vectorized and scalar ROM layouts, policy-aware lookup grouping
+`.fftDominance` / `.friAware` / `.friAwareWeighted`, `isZk` / `numQueries`
+retuning, Stage-2 grouped LogUp accumulators in both standalone and segmented
+modes, `EvalFnBounded` call-depth soundness under arbitrary `rowCap ≤ 2^39`, and
+forward completeness from `Generic.SourceSemantics.ExactEvalFn` /
+`Modules.Prepared.ExactEvalFn` through `Physical.Prepared`, `Optimized.Depth`,
+`Grouping.Plan.checkMemo`, and lowered Multi-STARK + Stage-2 traces).
+
+Trusted and unproved: equivalence of the Rust lowering implementation
+(`crates/aiur`, `crates/multi-stark`) to the Lean `MultiStarkSpec` model;
+multi-stark's STARK, FRI and LogUp cryptographic soundness; the `aiur⟦ … ⟧` and
 `aiur_library%` elaborators together with `Aiur.Generic.elaborate`
 (`Aiur/Aiur/Generic/Elaborate.lean`) for standalone `Aiur.Modules.Program`
 inputs (whereas `IxCCAiur` discharges both `aiur_library%` and
@@ -6499,5 +6505,159 @@ set_option pp.deepTerms true in
 /-- info: 'Aiur.Optimized.sq6_ptrEq_modules_physical_complete_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Optimized.sq6_ptrEq_modules_physical_complete_nonvacuous
+
+/-! ### Square 7: Policy-Aware / Segmented Stage-2 / EvalFnBounded MultiStarkBridge & Depth/Grouping/MultiStark Forward Completeness -/
+
+/-- info: 'Aiur.MultiStarkBridge.loweredSystemSatisfiedWithPolicy_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.loweredSystemSatisfiedWithPolicy_iff
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_satisfied_implies_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_satisfied_implies_checkMemo
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_checkMemo_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_checkMemo_segmented_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_checkDepthPlan_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_checkDepthPlan_eval_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_certified_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_certified_eval_bounded_goldilocks
+
+/-- info: 'Aiur.Optimized.Depth.system_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.system_wellFormed
+
+/-- info: 'Aiur.Optimized.Depth.rangeMessage_mapClaim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.rangeMessage_mapClaim
+
+/-- info: 'Aiur.Optimized.Depth.derivation_complete_structural' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.derivation_complete_structural
+
+/-- info: 'Aiur.Optimized.Depth.derivation_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.derivation_complete
+
+/-- info: 'Aiur.Optimized.Depth.checkMemo_complete_structural' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.checkMemo_complete_structural
+
+/-- info: 'Aiur.Optimized.Grouping.Layout.inspectRow_of_rowRule' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Grouping.Layout.inspectRow_of_rowRule
+
+/-- info: 'Aiur.Optimized.Grouping.Plan.inspectRow_of_localRule' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Grouping.Plan.inspectRow_of_localRule
+
+/-- info: 'Aiur.Optimized.Grouping.Plan.checkMemo_complete_of_derivation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Grouping.Plan.checkMemo_complete_of_derivation
+
+/-- info: 'Aiur.Optimized.Grouping.Plan.checkMemo_complete_of_derives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Grouping.Plan.checkMemo_complete_of_derives
+
+/-- info: 'Aiur.Optimized.Depth.plan_checkMemo_complete_structural' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.plan_checkMemo_complete_structural
+
+/-- info: 'Aiur.Optimized.Depth.plan_checkMemo_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.plan_checkMemo_complete
+
+/-- info: 'Aiur.Optimized.GenericArtifact.depth_grouped_checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.GenericArtifact.depth_grouped_checkMemo_complete_exact
+
+/-- info: 'Aiur.Optimized.ModulesArtifact.depth_grouped_checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.ModulesArtifact.depth_grouped_checkMemo_complete_exact
+
+/-- info: 'Aiur.MultiStarkBridgeForward.circuitStage2_of_trace' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.circuitStage2_of_trace
+
+/-- info: 'Aiur.MultiStarkBridgeForward.batch_stage2_of_loweredSystemSatisfied' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.batch_stage2_of_loweredSystemSatisfied
+
+/-- info: 'Aiur.MultiStarkBridgeForward.batch_stage2_of_loweredSystemSatisfiedWithPolicy' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.batch_stage2_of_loweredSystemSatisfiedWithPolicy
+
+/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystem_forward_of_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.lowerFullSystem_forward_of_checkMemo
+
+/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystemWithPolicy_forward_of_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.lowerFullSystemWithPolicy_forward_of_checkMemo
+
+/-- info: 'Aiur.MultiStarkBridgeForward.lowerFullSystemWithPolicy_stage2_forward_of_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.lowerFullSystemWithPolicy_stage2_forward_of_checkMemo
+
+/-- info: 'Aiur.MultiStarkBridgeForward.generic_exactEvalFn_to_multiStark_forward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.generic_exactEvalFn_to_multiStark_forward
+
+/-- info: 'Aiur.MultiStarkBridgeForward.modules_exactEvalFn_to_multiStark_forward' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.modules_exactEvalFn_to_multiStark_forward
+
+/-- info: 'Aiur.MultiStarkBridgeForward.sq7_ptrEq_depth_grouped_multistark_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.sq7_ptrEq_depth_grouped_multistark_nonvacuous
+
+/-- info: 'Aiur.MultiStarkBridgeForward.sq7_recursive_gap_depth_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridgeForward.sq7_recursive_gap_depth_nonvacuous
 
 end Aiur.Audit
