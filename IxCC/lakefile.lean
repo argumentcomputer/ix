@@ -343,6 +343,11 @@ compiled closure, for the IxMP harness's coverage table (lane R; `IxCCTests.IxMP
 lean_exe «ixmp-ground» where
   root := `IxCCTests.IxMP.GroundMain
 
+/- The Tier2 shape decision with arrays (`SrcShape.certOkT`, never stuck) on one compiled closure, with
+negative controls (lane S2, E4; `IxCCTests.IxMP.ShapeT`). -/
+lean_exe «ixmp-shape» where
+  root := `IxCCTests.IxMP.ShapeTMain
+
 /- DR1 .rodata statics, DR3 contiguous Array/ByteArray/LimbArray runtime, readback, and native Xeon controls. -/
 lean_exe «tests-array» where
   root := `IxCCTests.Array.Main

@@ -265,6 +265,10 @@ import IxCC.Shape.Src.Check
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.Hook
 import IxCC.Shape.Src.Tree
+import IxCC.Shape.Src.JudgmentT
+import IxCC.Shape.Src.SynthT
+import IxCC.Shape.Src.CheckT
+import IxCC.Shape.Src.ProduceT
 import IxCC.Fir.Shape
 import IxCC.Fir.Proof.Shape
 import IxCC.Fir.ShapeInfer
