@@ -1013,10 +1013,12 @@ bytes, and the limb array it meets is `arr (nat<2^64)`. The native flow check re
 array flowing into a different kind, and the demotion that follows boxes the arrays on both sides
 and, through every function they share, the program's other arrays. Here the arrays connected by
 flows (variables, parameters, join parameters and results; the array an update returns and the
-one it updates) form classes; where a class has two packed kinds whose join is still packed, every
-member is raised to the join (a byte of `0` is a valid limb), and the forward rounds run again from
-there. Raising a shape only weakens it, so the certificate stays a forward fixed point; the checker
-decides it as before. A class whose join is not packed is left to the demotion. -/
+one it updates) form classes; where a class has two packed kinds, or a packed kind and an array
+that never receives an element (an empty subtrahend, an empty result), and the join is still packed,
+every member is raised to the join (a byte of `0` is a valid limb; an empty array has no element to
+fit), and the forward rounds run again from there. Raising a shape only weakens it, so the
+certificate stays a forward fixed point; the checker decides it as before. A class whose join is
+not packed is left to the demotion. -/
 
 /-- A position an array value occupies. -/
 inductive APos where
@@ -1093,8 +1095,9 @@ private def classOf (adj : Std.HashMap APos (List APos)) (start : APos) (fuel : 
       go n (next ++ todo) (p :: acc) seen'
   go fuel [start] [] ((∅ : Std.HashSet APos).insert start)
 
-/-- For each class with two packed element kinds whose join is packed: its members, each with the
-raised shape. -/
+/-- For each class with two packed element kinds, or one packed kind and an array that never
+receives an element (`emptyElem`, which the certificate would read as `any`, boxed), whose join is
+packed: its members, each with the raised shape. -/
 private def arrKindFloors (funs : List FunInfo) (st : St) : List (APos × Shape) :=
   let fiMap : Src.NatMap FunInfo := funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
   let edges := funs.foldl (init := []) fun acc fi => arrEdgesCode fiMap fi fi.fd.body acc
@@ -1116,7 +1119,10 @@ private def arrKindFloors (funs : List FunInfo) (st : St) : List (APos × Shape)
           | _ => none
         let kinds := elems.foldl (init := ([] : List ElemKind)) fun ks e =>
           if ks.contains e.elemKind then ks else ks ++ [e.elemKind]
-        if kinds.length < 2 || kinds.contains .boxed then (done, out)
+        let hasEmpty := members.any fun q => match posShape st q with
+          | some (.arr e _) => e == emptyElem
+          | _ => false
+        if kinds.isEmpty || kinds.contains .boxed || (kinds.length < 2 && !hasEmpty) then (done, out)
         else
           let j := elems.foldl (join true) emptyElem
           match j.elemKind with
