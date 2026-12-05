@@ -997,4 +997,263 @@ private def elideRecJpProg : Fir.Program :=
   | .ok v1, .ok v2 => v1 == v2
   | _, _ => false
 
+/-! ## Self-Tail-Rec Inlining + Non-Recursive `jp` Ctor Unpacking (`SmallInline` + `SpecInline`) -/
+
+mutual
+private def countCallsTo (target : Fir.FunId) : Fir.Code → Nat
+  | .bind _ (.call g _) k => (if g == target then 1 else 0) + countCallsTo target k
+  | .bind _ _ k => countCallsTo target k
+  | .jp _ _ _ b k => countCallsTo target b + countCallsTo target k
+  | .case _ alts d => countCallsToAlts target alts + countCallsToOpt target d
+  | .tcall g _ => if g == target then 1 else 0
+  | .jmp .. | .ret _ | .trap => 0
+
+private def countCallsToAlts (target : Fir.FunId) : List Fir.Alt → Nat
+  | [] => 0
+  | .mk _ b :: rest => countCallsTo target b + countCallsToAlts target rest
+
+private def countCallsToOpt (target : Fir.FunId) : Option Fir.Code → Nat
+  | none => 0
+  | some c => countCallsTo target c
+end
+
+-- (a) Positive control: self-tail-recursive helper returning 2-level nested `pairInfoE` is inlined
+-- into a recursive `jp` by `SmallInline.run` and completely unpacked by `SpecInline.run` (0 calls to
+-- helper and 0 `pairKeyE` constructors remain in caller `f0`).
+private def selfRecNestedPairProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 990 [], params := [(0, .tobj)], vars := 20
+    body :=
+      .bind 1 (.call 1 [.var 0, .lit (.nat 0), .lit (.nat 1)])
+        (.case 1
+          [ .mk pairKeyE
+              (.bind 2 (.proj 1 pairKeyE 0)
+                (.bind 3 (.proj 1 pairKeyE 1)
+                  (.case 3
+                    [ .mk pairKeyE
+                        (.bind 4 (.proj 3 pairKeyE 0)
+                          (.bind 5 (.proj 3 pairKeyE 1)
+                            (.bind 6 (.prim .natAdd [.var 2, .var 4])
+                              (.bind 7 (.prim .natAdd [.var 6, .var 5]) (.ret (.var 7)))))) ]
+                    none))) ]
+          none)
+  }
+  let f1 : Fir.Fun := {
+    key := .const 991 [], params := [(0, .tobj), (1, .tobj), (2, .tobj)], vars := 20
+    body :=
+      .case 0
+        [ .mk natZeroKey
+            (.bind 3 (.ctor pairInfoE [.var 1, .var 2])
+              (.bind 4 (.ctor pairInfoE [.var 0, .var 3]) (.ret (.var 4))))
+        , .mk natSuccKey
+            (.bind 5 (.proj 0 natSuccKey 0)
+              (.bind 6 (.prim .natAdd [.var 1, .var 0])
+                (.bind 7 (.prim .natAdd [.var 2, .lit (.nat 2)])
+                  (.tcall 1 [.var 5, .var 6, .var 7])))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.run (SmallInline.run selfRecNestedPairProg)).fun? 0 with
+  | some fd0 => countCallsTo 1 fd0.body == 0 && countCtorKeyCode pairKeyE fd0.body == 0
+  | none => false
+
+#guard match Fir.run selfRecNestedPairProg 30 0 [.lit (.nat 4)],
+             Fir.run (SpecInline.run (SmallInline.run selfRecNestedPairProg)) 30 0 [.lit (.nat 4)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 19)
+  | _, _ => false
+
+-- (b) Negative control: self-recursive helper returning a scalar `Nat` (not a constructor) must NOT
+-- be inlined into a recursive `jp`.
+private def selfRecScalarProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 992 [], params := [(0, .tobj)], vars := 10
+    body := .bind 1 (.call 1 [.var 0, .lit (.nat 0)]) (.ret (.var 1))
+  }
+  let f1 : Fir.Fun := {
+    key := .const 993 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .case 0
+        [ .mk natZeroKey (.ret (.var 1))
+        , .mk natSuccKey
+            (.bind 2 (.proj 0 natSuccKey 0)
+              (.bind 3 (.prim .natAdd [.var 1, .var 0])
+                (.tcall 1 [.var 2, .var 3]))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0, f1], size := 2, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SmallInline.run selfRecScalarProg).fun? 0 with
+  | some fd0 => countCallsTo 1 fd0.body == 1
+  | none => false
+
+#guard match Fir.run selfRecScalarProg 30 0 [.lit (.nat 4)],
+             Fir.run (SmallInline.run selfRecScalarProg) 30 0 [.lit (.nat 4)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 10)
+  | _, _ => false
+
+-- (c) Negative control: non-recursive `jp` receiving mixed constructors (`pairInfoE` vs `consInfo`)
+-- must NOT unpack.
+private def jpMixedCtorProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 994 [], params := [(0, .tobj), (1, .tobj)], vars := 15
+    body :=
+      .jp 0 [2] false
+        (.case 2
+          [ .mk pairKeyE (.bind 3 (.proj 2 pairKeyE 0) (.ret (.var 3)))
+          , .mk consKey (.bind 4 (.proj 2 consKey 0) (.ret (.var 4))) ]
+          none)
+        (.case 0
+          [ .mk natZeroKey (.bind 5 (.ctor pairInfoE [.var 1, .lit (.nat 1)]) (.jmp 0 [.var 5]))
+          , .mk natSuccKey (.bind 6 (.ctor consInfo [.var 1, .lit (.nat 2)]) (.jmp 0 [.var 6])) ]
+          none)
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.unpackJpProg jpMixedCtorProg).fun? 0 with
+  | some fd0 => countCtorKeyCode pairKeyE fd0.body == 1 && countCtorKeyCode consKey fd0.body == 1
+  | none => false
+
+#guard match Fir.run jpMixedCtorProg 20 0 [.lit (.nat 0), .lit (.nat 7)],
+             Fir.run (SpecInline.run jpMixedCtorProg) 20 0 [.lit (.nat 0), .lit (.nat 7)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
+  | _, _ => false
+
+-- (d) Negative control: shadowed inner `jp` with same ID must NOT unpack outer `jp`.
+private def jpShadowedProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 995 [], params := [(0, .tobj)], vars := 15
+    body :=
+      .jp 0 [1] false
+        (.bind 2 (.proj 1 pairKeyE 0) (.ret (.var 2)))
+        (.jp 0 [3] false
+          (.ret (.var 3))
+          (.jmp 0 [.var 0]))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match Fir.run jpShadowedProg 20 0 [.lit (.nat 9)],
+             Fir.run (SpecInline.run jpShadowedProg) 20 0 [.lit (.nat 9)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 9)
+  | _, _ => false
+
+/-! ## Dead-Arm Projection Sinking (`Sink.run`) -/
+
+private def topBindCount : Fir.Code → Nat
+  | .bind _ _ k => 1 + topBindCount k
+  | _ => 0
+
+-- (a) Positive control: field projection used only in one `case` arm sinks into that arm.
+private def sinkProjPosProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 996 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.proj 2 pairKeyE 0)
+          (.bind 4 (.proj 2 pairKeyE 1)
+            (.case 3
+              [ .mk natZeroKey (.bind 5 (.prim .natAdd [.var 4, .lit (.nat 10)]) (.ret (.var 5)))
+              , .mk natSuccKey (.ret (.lit (.nat 0))) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (Sink.run sinkProjPosProg).fun? 0 with
+  | some fd0 => topBindCount fd0.body == 2
+  | none => false
+
+#guard match Fir.run sinkProjPosProg 20 0 [.lit (.nat 0), .lit (.nat 5)],
+             Fir.run (Sink.run sinkProjPosProg) 20 0 [.lit (.nat 0), .lit (.nat 5)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 15)
+  | _, _ => false
+
+-- (b) Negative control: projection used in BOTH arms must NOT sink.
+private def sinkProjBothArmsProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 997 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.proj 2 pairKeyE 0)
+          (.bind 4 (.proj 2 pairKeyE 1)
+            (.case 3
+              [ .mk natZeroKey (.bind 5 (.prim .natAdd [.var 4, .lit (.nat 1)]) (.ret (.var 5)))
+              , .mk natSuccKey (.bind 6 (.prim .natAdd [.var 4, .lit (.nat 2)]) (.ret (.var 6))) ]
+              none)))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (Sink.run sinkProjBothArmsProg).fun? 0 with
+  | some fd0 => topBindCount fd0.body == 3
+  | none => false
+
+#guard match Fir.run sinkProjBothArmsProg 20 0 [.lit (.nat 1), .lit (.nat 5)],
+             Fir.run (Sink.run sinkProjBothArmsProg) 20 0 [.lit (.nat 1), .lit (.nat 5)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 7)
+  | _, _ => false
+
+-- (c) Negative control: projection read by an intervening binding before `case` must NOT sink past it.
+private def sinkProjDepProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 998 [], params := [(0, .tobj), (1, .tobj)], vars := 10
+    body :=
+      .bind 2 (.ctor pairInfoE [.var 0, .var 1])
+        (.bind 3 (.proj 2 pairKeyE 0)
+          (.bind 4 (.proj 2 pairKeyE 1)
+            (.bind 5 (.prim .natAdd [.var 4, .lit (.nat 3)])
+              (.case 3
+                [ .mk natZeroKey (.ret (.var 5))
+                , .mk natSuccKey (.ret (.lit (.nat 0))) ]
+                none))))
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (Sink.run sinkProjDepProg).fun? 0 with
+  | some fd0 => topBindCount fd0.body == 4
+  | none => false
+
+#guard match Fir.run sinkProjDepProg 20 0 [.lit (.nat 0), .lit (.nat 5)],
+             Fir.run (Sink.run sinkProjDepProg) 20 0 [.lit (.nat 0), .lit (.nat 5)] with
+  | .ok v1, .ok v2 => v1 == v2 && v1 == .lit (.nat 8)
+  | _, _ => false
+
+/-! ## FBIP-Reuse Preservation in Constructor Reconstruction Elision (`SpecInline.elideCtorProg`) -/
+
+-- Negative control: when `v0` is scrutinized by `case v0 | pair => ...`, dead after its field
+-- projections, and enters an inner `case` whose sibling arm allocates a same-arity constructor,
+-- `elideCtorProg` must NOT elide the reconstruction `pair [v1, v2] → v0` (which would make `v0`
+-- live across the branch and block FBIP `reset v0` for all sibling arms).
+private def elideCtorFbipReuseProg : Fir.Program :=
+  let f0 : Fir.Fun := {
+    key := .const 999 [], params := [(0, .tobj)], vars := 10
+    body :=
+      .case 0
+        [ .mk pairKeyE
+            (.bind 1 (.proj 0 pairKeyE 0)
+              (.bind 2 (.proj 0 pairKeyE 1)
+                (.case 1
+                  [ .mk natZeroKey (.bind 3 (.ctor pairInfoE [.var 1, .var 2]) (.ret (.var 3)))
+                  , .mk natSuccKey (.bind 4 (.ctor pairInfoE [.var 2, .var 1]) (.ret (.var 4))) ]
+                  none))) ]
+        none
+  }
+  { funs := Src.NatMap.ofDense [f0], size := 1, exports := [0],
+    ctors := elideCtors, known := arrFuseKnown }
+
+#guard match (SpecInline.elideCtorProg elideCtorFbipReuseProg).fun? 0 with
+  | some fd0 => countCtorKeyCode pairKeyE fd0.body == 2
+  | none => false
+
+#guard match Fir.run elideCtorFbipReuseProg 20 0 [.ctor pairInfoE [.lit (.nat 0), .lit (.nat 7)]],
+             Fir.run (SpecInline.elideCtorProg elideCtorFbipReuseProg) 20 0
+               [.ctor pairInfoE [.lit (.nat 0), .lit (.nat 7)]] with
+  | .ok v1, .ok v2 => v1 == v2
+  | _, _ => false
+
 end IxCCTests.Own.Plain.PlainTests

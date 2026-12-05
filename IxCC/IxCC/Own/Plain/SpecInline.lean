@@ -404,53 +404,110 @@ def matchReconstruct (P : Program) (penv : ProjEnv) (ci : CtorInfo) (as : List A
     | _ => none
   else none
 
+/-- Peel leading field projections `.proj y ck' j` from the same scrutinee `s` and key `ck`. -/
+def peelCtorProjs (s : Var) (ck : Key.CtorKey) (arity : Nat) : Code → Code
+  | .bind x (.proj y ck' j) k =>
+    if y == s && ck' == ck && j < arity then peelCtorProjs s ck arity k
+    else .bind x (.proj y ck' j) k
+  | c => c
+
+mutual
+/-- Whether `c` allocates a reusable non-`Nat`, non-array heap constructor of arity `arity`
+(without entering nested `.jp` bodies, matching `Own.Plain.Live.hasMatchingCtor`). -/
+def hasCtorOfArity (known : Lam.Known) (arity : Nat) : Code → Bool
+  | .bind _ (.ctor ci _) k =>
+    (ci.arity == arity && ci.key != .arr && isNonNatCtor known ci) || hasCtorOfArity known arity k
+  | .bind _ _ k => hasCtorOfArity known arity k
+  | .jp _ _ _ _ k => hasCtorOfArity known arity k
+  | .case _ alts d => hasCtorOfArityAlts known arity alts || hasCtorOfArityOpt known arity d
+  | .jmp .. | .ret _ | .tcall .. | .trap => false
+
+def hasCtorOfArityAlts (known : Lam.Known) (arity : Nat) : List Alt → Bool
+  | [] => false
+  | .mk _ b :: rest => hasCtorOfArity known arity b || hasCtorOfArityAlts known arity rest
+
+def hasCtorOfArityOpt (known : Lam.Known) (arity : Nat) : Option Code → Bool
+  | none => false
+  | some c => hasCtorOfArity known arity c
+end
+
+/-- Whether `c` reaches a `.case` branch after straight-line bindings/join declarations. -/
+def hasCaseBranch : Code → Bool
+  | .bind _ _ k => hasCaseBranch k
+  | .jp _ _ _ _ k => hasCaseBranch k
+  | .case _ _ _ => true
+  | _ => false
+
+/-- Whether arm `ck => body` of `case s` is an FBIP `reset`/`reuse` candidate whose scrutinee
+`s` is dead after leading field projections and whose branching body allocates a same-arity
+reusable heap constructor. Eliding a reconstruction `ctor ck [s.ck.0..] → s` inside one sub-arm
+would make `s` live across the branch and block `reset s` for all sibling arms. -/
+def isFbipReuseArm (P : Program) (s : Var) (ck : Key.CtorKey) (body : Code) : Bool :=
+  if ck == .arr || P.known.natZero == some ck || P.known.natSucc == some ck then false
+  else
+    match P.ctorInfo? ck with
+    | some ci =>
+      if ci.arity ≥ 1 && ci.arity ≤ 8 then
+        let rest := peelCtorProjs s ck ci.arity body
+        !usesVar s rest && hasCaseBranch rest && hasCtorOfArity P.known ci.arity rest
+      else false
+    | none => false
+
 mutual
 /-- Elide redundant constructor reconstructions `x := ctor ci [y.ci.0 .. y.ci.(k-1)]`, replacing
 `x` with `y` (directly aliased when `y` is never rebound in the continuation, else bound via
-`x := y`). -/
-def elideCtorCode (P : Program) (penv : ProjEnv) (al : Src.NatMap Var) : Code → Code
+`x := y`), while skipping scrutinees in `blocked` that are active FBIP `reset`/`reuse` candidates. -/
+def elideCtorCode (P : Program) (blocked : Src.NatSet) (penv : ProjEnv) (al : Src.NatMap Var) :
+    Code → Code
   | .bind x (.ctor ci as) k =>
     let as' := substVarArgs al as
     match matchReconstruct P penv ci as' with
     | some y =>
       if varNotBound y k then
-        elideCtorCode P penv (al.insert x y) k
+        elideCtorCode P blocked penv (al.insert x y) k
       else
-        .bind x (.arg (.var y)) (elideCtorCode P (penvKill penv x) (al.erase x) k)
+        .bind x (.arg (.var y)) (elideCtorCode P (blocked.erase x) (penvKill penv x) (al.erase x) k)
     | none =>
-      .bind x (.ctor ci as') (elideCtorCode P (penvKill penv x) (al.erase x) k)
+      .bind x (.ctor ci as') (elideCtorCode P (blocked.erase x) (penvKill penv x) (al.erase x) k)
   | .bind x (.proj y ck idx) k =>
     let y' := al.getD y y
     let penv1 := penvKill penv x
     let penv2 :=
-      if x != y' && ck != .arr && P.known.natZero != some ck && P.known.natSucc != some ck then
+      if !blocked.contains y' && x != y' && ck != .arr && P.known.natZero != some ck && P.known.natSucc != some ck then
         (x, y', ck, idx) :: penv1
       else penv1
-    .bind x (.proj y' ck idx) (elideCtorCode P penv2 (al.erase x) k)
+    .bind x (.proj y' ck idx) (elideCtorCode P (blocked.erase x) penv2 (al.erase x) k)
   | .bind x r k =>
-    .bind x (substVarRhs al r) (elideCtorCode P (penvKill penv x) (al.erase x) k)
+    .bind x (substVarRhs al r) (elideCtorCode P (blocked.erase x) (penvKill penv x) (al.erase x) k)
   | .jp j ps rec b k =>
     .jp j ps rec
-      (elideCtorCode P (penvKillAll penv ps) (eraseAllVar al ps) b)
-      (elideCtorCode P penv al k)
+      (elideCtorCode P (eraseAllSet blocked ps) (penvKillAll penv ps) (eraseAllVar al ps) b)
+      (elideCtorCode P blocked penv al k)
   | .jmp j as => .jmp j (substVarArgs al as)
   | .case s alts d =>
-    .case (al.getD s s) (elideCtorAlts P penv al alts) (elideCtorOpt P penv al d)
+    let s' := al.getD s s
+    .case s' (elideCtorAlts P s s' blocked penv al alts) (elideCtorOpt P blocked penv al d)
   | .ret a => .ret (substVarArg al a)
   | .tcall g as => .tcall g (substVarArgs al as)
   | .trap => .trap
 
-def elideCtorAlts (P : Program) (penv : ProjEnv) (al : Src.NatMap Var) : List Alt → List Alt
+def elideCtorAlts (P : Program) (s s' : Var) (blocked : Src.NatSet) (penv : ProjEnv)
+    (al : Src.NatMap Var) : List Alt → List Alt
   | [] => []
-  | .mk k b :: rest => .mk k (elideCtorCode P penv al b) :: elideCtorAlts P penv al rest
+  | .mk k b :: rest =>
+    let (blocked', penv') :=
+      if isFbipReuseArm P s k b then (blocked.insert s', penvKill penv s')
+      else (blocked, penv)
+    .mk k (elideCtorCode P blocked' penv' al b) :: elideCtorAlts P s s' blocked penv al rest
 
-def elideCtorOpt (P : Program) (penv : ProjEnv) (al : Src.NatMap Var) : Option Code → Option Code
+def elideCtorOpt (P : Program) (blocked : Src.NatSet) (penv : ProjEnv) (al : Src.NatMap Var) :
+    Option Code → Option Code
   | none => none
-  | some c => some (elideCtorCode P penv al c)
+  | some c => some (elideCtorCode P blocked penv al c)
 end
 
 def elideCtorFun (P : Program) (fd : Fun) : Fun :=
-  { fd with body := elideCtorCode P [] .leaf fd.body }
+  { fd with body := elideCtorCode P .leaf [] .leaf fd.body }
 
 /-- Run constructor reconstruction elision over `P` whenever `allCtorsCanonical P` holds. -/
 def elideCtorProg (P : Program) : Program :=
@@ -458,9 +515,378 @@ def elideCtorProg (P : Program) : Program :=
     { P with funs := P.funs.map (elideCtorFun P) }
   else P
 
-/-- Run `SpecInline` (known-ctor dispatch reduction, dead pure binding cleanup, and constructor
-reconstruction elision) over all functions of `P`. -/
+/-! ## Non-recursive join-point constructor parameter unpacking (`unpackJpProg`) -/
+
+def jpVarBoundArg : Arg → Nat | .var x => x + 1 | _ => 0
+def jpVarBoundArgs : List Arg → Nat | [] => 0 | a :: r => max (jpVarBoundArg a) (jpVarBoundArgs r)
+def jpVarBoundRhs : Rhs → Nat
+  | .arg a => jpVarBoundArg a
+  | .proj x _ _ => x + 1
+  | .ctor _ as | .call _ as | .prim _ as => jpVarBoundArgs as
+def jpVarBoundList : List Var → Nat | [] => 0 | x :: xs => max (x + 1) (jpVarBoundList xs)
+
+mutual
+def jpVarBoundCode : Code → Nat
+  | .bind x r k => max (x + 1) (max (jpVarBoundRhs r) (jpVarBoundCode k))
+  | .jp _ ps _ b k => max (jpVarBoundList ps) (max (jpVarBoundCode b) (jpVarBoundCode k))
+  | .jmp _ as | .tcall _ as => jpVarBoundArgs as
+  | .case x alts d => max (x + 1) (max (jpVarBoundAlts alts) (jpVarBoundOpt d))
+  | .ret a => jpVarBoundArg a
+  | .trap => 0
+def jpVarBoundAlts : List Alt → Nat | [] => 0 | .mk _ b :: r => max (jpVarBoundCode b) (jpVarBoundAlts r)
+def jpVarBoundOpt : Option Code → Nat | none => 0 | some c => jpVarBoundCode c
+end
+
+def jpVarBoundFun (fd : Fun) : Nat :=
+  max (jpVarBoundList (fd.params.map (·.1))) (jpVarBoundCode fd.body)
+
+def replaceAt {α : Type} : Nat → List α → List α → List α
+  | _, _, [] => []
+  | 0, repl, _ :: rest => repl ++ rest
+  | n + 1, repl, x :: rest => x :: replaceAt n repl rest
+
+def freshVars (base arity : Nat) : List Var :=
+  (List.range arity).map (base + ·)
+
+abbrev CtorEnv := List (Var × CtorInfo × List Arg)
+
+def lookupCtor (z : Var) : CtorEnv → Option (CtorInfo × List Arg)
+  | [] => none
+  | (w, ci, es) :: rest => if w == z then some (ci, es) else lookupCtor z rest
+
+def cenvKill (cenv : CtorEnv) (x : Var) : CtorEnv :=
+  cenv.filter fun (w, _, es) => w != x && !argsUseVar x es
+
+def cenvKillAll (cenv : CtorEnv) (ps : List Var) : CtorEnv :=
+  cenv.filter fun (w, _, es) => !ps.contains w && !ps.any (fun p => argsUseVar p es)
+
+def cenvBind (known : Lam.Known) (cenv : CtorEnv) (x : Var) (ci : CtorInfo) (es : List Arg) : CtorEnv :=
+  let cenv1 := cenvKill cenv x
+  if !argsUseVar x es && es.length == ci.arity && ci.arity ≥ 1 && ci.arity ≤ 4 &&
+      ci.key != .arr && isNonNatCtor known ci then
+    (x, ci, es) :: cenv1
+  else cenv1
+
+mutual
+/-- Whether every free occurrence of `p` in `c` is a `.case p` (matching `ci.key`) or
+`.proj p ci.key m` (`m < ci.arity`), and `p` is never rebound in `c`. -/
+def onlyDestructured (p : Var) (ci : CtorInfo) (c : Code) : Bool :=
+  match c with
+  | .bind x (.proj y ck m) k =>
+    x != p && (if y == p then ck == ci.key && m < ci.arity else true) && onlyDestructured p ci k
+  | .bind x r k =>
+    x != p && !rhsUsesVar p r && onlyDestructured p ci k
+  | .jp _ ps _ b k =>
+    !ps.contains p && onlyDestructured p ci b && onlyDestructured p ci k
+  | .jmp _ as | .tcall _ as => !argsUseVar p as
+  | .case y alts d =>
+    if y == p then onlyDestructuredFindAlt p ci alts d
+    else onlyDestructuredAlts p ci alts && onlyDestructuredOpt p ci d
+  | .ret a => !argUsesVar p a
+  | .trap => true
+termination_by sizeOf c
+
+def onlyDestructuredFindAlt (p : Var) (ci : CtorInfo) (alts : List Alt) (d : Option Code) : Bool :=
+  match alts, d with
+  | [], none => false
+  | [], some dc => onlyDestructured p ci dc
+  | .mk ak ab :: rest, d =>
+    if ak = ci.key then onlyDestructured p ci ab
+    else onlyDestructuredFindAlt p ci rest d
+termination_by sizeOf alts + sizeOf d
+
+def onlyDestructuredAlts (p : Var) (ci : CtorInfo) (alts : List Alt) : Bool :=
+  match alts with
+  | [] => true
+  | .mk _ b :: rest => onlyDestructured p ci b && onlyDestructuredAlts p ci rest
+termination_by sizeOf alts
+
+def onlyDestructuredOpt (p : Var) (ci : CtorInfo) (d : Option Code) : Bool :=
+  match d with
+  | none => true
+  | some c => onlyDestructured p ci c
+termination_by sizeOf d
+end
+
+mutual
+/-- Unpack destructured parameter `p` (constructed as `ci` with fresh field vars
+`base .. base + ci.arity - 1`) in a join body. -/
+def unpackBody (p : Var) (ci : CtorInfo) (base : Nat) (al : Src.NatMap Var) (c : Code) : Code :=
+  match c with
+  | .bind x (.proj y ck m) k =>
+    if y == p then
+      unpackBody p ci base (al.insert x (base + m)) k
+    else
+      .bind x (.proj (al.getD y y) ck m) (unpackBody p ci base (al.erase x) k)
+  | .bind x r k =>
+    .bind x (substVarRhs al r) (unpackBody p ci base (al.erase x) k)
+  | .jp j ps rec b k =>
+    .jp j ps rec (unpackBody p ci base (eraseAllVar al ps) b) (unpackBody p ci base al k)
+  | .jmp j as => .jmp j (substVarArgs al as)
+  | .case y alts d =>
+    if y == p then unpackBodyFindAlt p ci base al alts d
+    else .case (al.getD y y) (unpackBodyAlts p ci base al alts) (unpackBodyOpt p ci base al d)
+  | .ret a => .ret (substVarArg al a)
+  | .tcall g as => .tcall g (substVarArgs al as)
+  | .trap => .trap
+termination_by sizeOf c
+
+def unpackBodyFindAlt (p : Var) (ci : CtorInfo) (base : Nat) (al : Src.NatMap Var)
+    (alts : List Alt) (d : Option Code) : Code :=
+  match alts, d with
+  | [], none => .trap
+  | [], some dc => unpackBody p ci base al dc
+  | .mk ak ab :: rest, d =>
+    if ak = ci.key then unpackBody p ci base al ab
+    else unpackBodyFindAlt p ci base al rest d
+termination_by sizeOf alts + sizeOf d
+
+def unpackBodyAlts (p : Var) (ci : CtorInfo) (base : Nat) (al : Src.NatMap Var) (alts : List Alt) : List Alt :=
+  match alts with
+  | [] => []
+  | .mk ak ab :: rest => .mk ak (unpackBody p ci base al ab) :: unpackBodyAlts p ci base al rest
+termination_by sizeOf alts
+
+def unpackBodyOpt (p : Var) (ci : CtorInfo) (base : Nat) (al : Src.NatMap Var) (d : Option Code) : Option Code :=
+  match d with
+  | none => none
+  | some c => some (unpackBody p ci base al c)
+termination_by sizeOf d
+end
+
+mutual
+/-- Untrusted oracle finding a candidate constructor `ci` passed at argument index `idx` of `j`. -/
+def inferJpCtor (known : Lam.Known) (j : JoinId) (nParams idx : Nat) (cenv : CtorEnv) :
+    Code → Option CtorInfo
+  | .bind x (.ctor ci es) k => inferJpCtor known j nParams idx (cenvBind known cenv x ci es) k
+  | .bind x _ k => inferJpCtor known j nParams idx (cenvKill cenv x) k
+  | .jp j' ps _ b k =>
+    if j' == j then none
+    else
+      match inferJpCtor known j nParams idx (cenvKillAll cenv ps) b with
+      | some ci => some ci
+      | none => inferJpCtor known j nParams idx cenv k
+  | .jmp j' as =>
+    if j' == j && as.length == nParams then
+      match as[idx]? with
+      | some (.var z) => (lookupCtor z cenv).map (·.1)
+      | _ => none
+    else none
+  | .case _ alts d =>
+    match inferJpCtorAlts known j nParams idx cenv alts with
+    | some ci => some ci
+    | none => inferJpCtorOpt known j nParams idx cenv d
+  | .ret _ | .tcall .. | .trap => none
+
+def inferJpCtorAlts (known : Lam.Known) (j : JoinId) (nParams idx : Nat) (cenv : CtorEnv) :
+    List Alt → Option CtorInfo
+  | [] => none
+  | .mk _ b :: rest =>
+    match inferJpCtor known j nParams idx cenv b with
+    | some ci => some ci
+    | none => inferJpCtorAlts known j nParams idx cenv rest
+
+def inferJpCtorOpt (known : Lam.Known) (j : JoinId) (nParams idx : Nat) (cenv : CtorEnv) :
+    Option Code → Option CtorInfo
+  | none => none
+  | some c => inferJpCtor known j nParams idx cenv c
+end
+
+mutual
+/-- Sound checker verifying `j` is never shadowed in `c` and every `.jmp j as` passes a live
+constructor binding of `ci` at index `idx` with exact arity `nParams`. -/
+def checkJmps (known : Lam.Known) (j : JoinId) (nParams idx : Nat) (ci : CtorInfo) (cenv : CtorEnv) :
+    Code → Bool
+  | .bind x (.ctor ci' es) k => checkJmps known j nParams idx ci (cenvBind known cenv x ci' es) k
+  | .bind x _ k => checkJmps known j nParams idx ci (cenvKill cenv x) k
+  | .jp j' ps _ b k =>
+    j' != j &&
+      checkJmps known j nParams idx ci (cenvKillAll cenv ps) b &&
+      checkJmps known j nParams idx ci cenv k
+  | .jmp j' as =>
+    if j' == j then
+      as.length == nParams &&
+        match as[idx]? with
+        | some (.var z) =>
+          match lookupCtor z cenv with
+          | some (ci', _) => ci' == ci
+          | none => false
+        | _ => false
+    else true
+  | .case _ alts d =>
+    checkJmpsAlts known j nParams idx ci cenv alts &&
+      checkJmpsOpt known j nParams idx ci cenv d
+  | .ret _ | .tcall .. | .trap => true
+
+def checkJmpsAlts (known : Lam.Known) (j : JoinId) (nParams idx : Nat) (ci : CtorInfo) (cenv : CtorEnv) :
+    List Alt → Bool
+  | [] => true
+  | .mk _ b :: rest =>
+    checkJmps known j nParams idx ci cenv b && checkJmpsAlts known j nParams idx ci cenv rest
+
+def checkJmpsOpt (known : Lam.Known) (j : JoinId) (nParams idx : Nat) (ci : CtorInfo) (cenv : CtorEnv) :
+    Option Code → Bool
+  | none => true
+  | some c => checkJmps known j nParams idx ci cenv c
+end
+
+mutual
+/-- Rewrite every `.jmp j as` in `c`, replacing argument `idx` with the constructor's live field
+arguments from `cenv`. -/
+def rewriteJmp (known : Lam.Known) (j : JoinId) (idx : Nat) (ci : CtorInfo) (cenv : CtorEnv) :
+    Code → Code
+  | .bind x (.ctor ci' es) k =>
+    .bind x (.ctor ci' es) (rewriteJmp known j idx ci (cenvBind known cenv x ci' es) k)
+  | .bind x r k =>
+    .bind x r (rewriteJmp known j idx ci (cenvKill cenv x) k)
+  | .jp j' ps rec b k =>
+    .jp j' ps rec
+      (rewriteJmp known j idx ci (cenvKillAll cenv ps) b)
+      (rewriteJmp known j idx ci cenv k)
+  | .jmp j' as =>
+    if j' == j then
+      match as[idx]? with
+      | some (.var z) =>
+        match lookupCtor z cenv with
+        | some (ci', es) => if ci' == ci then .jmp j' (replaceAt idx es as) else .jmp j' as
+        | none => .jmp j' as
+      | _ => .jmp j' as
+    else .jmp j' as
+  | .case s alts d =>
+    .case s (rewriteJmpAlts known j idx ci cenv alts) (rewriteJmpOpt known j idx ci cenv d)
+  | .ret a => .ret a
+  | .tcall g as => .tcall g as
+  | .trap => .trap
+
+def rewriteJmpAlts (known : Lam.Known) (j : JoinId) (idx : Nat) (ci : CtorInfo) (cenv : CtorEnv) :
+    List Alt → List Alt
+  | [] => []
+  | .mk ak ab :: rest =>
+    .mk ak (rewriteJmp known j idx ci cenv ab) :: rewriteJmpAlts known j idx ci cenv rest
+
+def rewriteJmpOpt (known : Lam.Known) (j : JoinId) (idx : Nat) (ci : CtorInfo) (cenv : CtorEnv) :
+    Option Code → Option Code
+  | none => none
+  | some c => some (rewriteJmp known j idx ci cenv c)
+end
+
+def findUnpackParamAux (known : Lam.Known) (j : JoinId) (nParams : Nat) (b k : Code) :
+    Nat → List Var → Option (Nat × Var × CtorInfo)
+  | _, [] => none
+  | idx, p :: rest =>
+    if usesVar p b then
+      match inferJpCtor known j nParams idx [] k with
+      | some ci =>
+        if ci.arity ≥ 1 && ci.arity ≤ 4 && ci.key != .arr && isNonNatCtor known ci &&
+            onlyDestructured p ci b && checkJmps known j nParams idx ci [] k then
+          some (idx, p, ci)
+        else findUnpackParamAux known j nParams b k (idx + 1) rest
+      | none => findUnpackParamAux known j nParams b k (idx + 1) rest
+    else findUnpackParamAux known j nParams b k (idx + 1) rest
+
+def findUnpackParam (known : Lam.Known) (j : JoinId) (ps : List Var) (b k : Code) :
+    Option (Nat × Var × CtorInfo) :=
+  if allDistinct ps then findUnpackParamAux known j ps.length b k 0 ps else none
+
+mutual
+/-- Bottom-up one-round join-point constructor parameter unpacking. -/
+def unpackJpCode (known : Lam.Known) (nextV : Nat) : Code → Code × Nat
+  | .bind x r k =>
+    let (k', v1) := unpackJpCode known nextV k
+    (.bind x r k', v1)
+  | .jp j ps rec b k =>
+    let (b1, v1) := unpackJpCode known nextV b
+    let (k1, v2) := unpackJpCode known v1 k
+    if !rec then
+      match findUnpackParam known j ps b1 k1 with
+      | some (idx, p, ci) =>
+        let ps' := replaceAt idx (freshVars v2 ci.arity) ps
+        let b2 := unpackBody p ci v2 .leaf b1
+        let k2 := rewriteJmp known j idx ci [] k1
+        (.jp j ps' false b2 k2, v2 + ci.arity)
+      | none => (.jp j ps false b1 k1, v2)
+    else (.jp j ps true b1 k1, v2)
+  | .case s alts d =>
+    let (alts', v1) := unpackJpAlts known nextV alts
+    let (d', v2) := unpackJpOpt known v1 d
+    (.case s alts' d', v2)
+  | .jmp j as => (.jmp j as, nextV)
+  | .ret a => (.ret a, nextV)
+  | .tcall g as => (.tcall g as, nextV)
+  | .trap => (.trap, nextV)
+
+def unpackJpAlts (known : Lam.Known) (nextV : Nat) : List Alt → List Alt × Nat
+  | [] => ([], nextV)
+  | .mk ak ab :: rest =>
+    let (ab', v1) := unpackJpCode known nextV ab
+    let (rest', v2) := unpackJpAlts known v1 rest
+    (.mk ak ab' :: rest', v2)
+
+def unpackJpOpt (known : Lam.Known) (nextV : Nat) : Option Code → Option Code × Nat
+  | none => (none, nextV)
+  | some c =>
+    let (c', v1) := unpackJpCode known nextV c
+    (some c', v1)
+end
+
+def unpackJpFun (known : Lam.Known) (fd : Fun) : Fun :=
+  let v0 := max fd.vars (jpVarBoundFun fd)
+  let (body', v1) := unpackJpCode known v0 fd.body
+  { fd with body := body', vars := v1 }
+
+def unpackJpStep (P : Program) : Program :=
+  { P with funs := P.funs.map (unpackJpFun P.known) }
+
+mutual
+/-- Drop dead `.ctor` bindings exposed by join-point unpacking in a single bottom-up pass. -/
+def dropDeadCtorFV : Code → Code × Src.NatSet
+  | .bind x (.ctor ci as) k =>
+    let (k', fv) := dropDeadCtorFV k
+    if !fv.contains x then (k', fv)
+    else (.bind x (.ctor ci as) k', addArgsSet (fv.erase x) as)
+  | .bind x r k =>
+    let (k', fv) := dropDeadCtorFV k
+    (.bind x r k', addRhsSet (fv.erase x) r)
+  | .jp j ps rec b k =>
+    let (b', bfv) := dropDeadCtorFV b
+    let (k', kfv) := dropDeadCtorFV k
+    (.jp j ps rec b' k', unionSet (eraseAllSet bfv ps) kfv)
+  | .jmp j as => (.jmp j as, addArgsSet .leaf as)
+  | .case s alts d =>
+    let (alts', afv) := dropDeadCtorAltsFV alts
+    let (d', dfv) := dropDeadCtorOptFV d
+    (.case s alts' d', (unionSet afv dfv).insert s)
+  | .ret a => (.ret a, addArgSet .leaf a)
+  | .tcall g as => (.tcall g as, addArgsSet .leaf as)
+  | .trap => (.trap, .leaf)
+
+def dropDeadCtorAltsFV : List Alt → List Alt × Src.NatSet
+  | [] => ([], .leaf)
+  | .mk ak ab :: rest =>
+    let (ab', bfv) := dropDeadCtorFV ab
+    let (rest', rfv) := dropDeadCtorAltsFV rest
+    (.mk ak ab' :: rest', unionSet bfv rfv)
+
+def dropDeadCtorOptFV : Option Code → Option Code × Src.NatSet
+  | none => (none, .leaf)
+  | some c =>
+    let (c', cfv) := dropDeadCtorFV c
+    (some c', cfv)
+end
+
+def dropDeadCtorFun (fd : Fun) : Fun :=
+  { fd with body := (dropDeadCtorFV fd.body).1 }
+
+def dropDeadCtorProg (P : Program) : Program :=
+  { P with funs := P.funs.map dropDeadCtorFun }
+
+/-- Run 3 rounds of join-point constructor parameter unpacking followed by dead constructor cleanup. -/
+def unpackJpProg (P : Program) : Program :=
+  dropDeadCtorProg (unpackJpStep (unpackJpStep (unpackJpStep P)))
+
+/-- Run `SpecInline` (known-ctor dispatch reduction, join-point constructor parameter unpacking,
+dead pure binding cleanup, and constructor reconstruction elision) over all functions of `P`. -/
 def run (P : Program) : Program :=
-  elideCtorProg (simpProg P)
+  elideCtorProg (unpackJpProg (simpProg P))
 
 end IxCC.Own.Plain.SpecInline

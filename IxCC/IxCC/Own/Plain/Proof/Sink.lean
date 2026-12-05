@@ -413,14 +413,22 @@ theorem eval_insert_not_free {Q : Program} {k : Nat} {ρ : Env} {J : List JEntry
     cases hy
   exact Src.NatMap.get?_insert_ne ρ v hne
 
-/-! ## Sinking a single constructor binding -/
+/-! ## Sinking a single pure non-call binding -/
+
+private theorem eval_bind_sinkable (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry)
+    (x : Var) (r0 : Rhs) (hr0 : isSinkableRhs r0 = true) (c : Code) :
+    eval Q k ρ J (.bind x r0 c) = (evalRhs Q ρ r0).bind fun v => eval Q k (ρ.insert x v) J c := by
+  cases r0 with
+  | ctor ci as => exact eval_bind_ctor Q k ρ J x ci as c
+  | proj z ci i => exact eval_bind_proj Q k ρ J x z ci i c
+  | arg _ | prim _ _ | call _ _ => simp [isSinkableRhs] at hr0
 
 mutual
 
 theorem eval_sinkBind_eq (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry)
-    (x : Var) (ci : CtorInfo) (args : List Arg) {v : Val}
-    (hv : evalRhs Q ρ (.ctor ci args) = .ok v) (s : Code) :
-    eval Q k ρ J (sinkBind x ci args s) = eval Q k (ρ.insert x v) J s := by
+    (x : Var) (r0 : Rhs) (hr0 : isSinkableRhs r0 = true) {v : Val}
+    (hv : evalRhs Q ρ r0 = .ok v) (s : Code) :
+    eval Q k ρ J (sinkBind x r0 s) = eval Q k (ρ.insert x v) J s := by
   cases s with
   | case u alts d =>
     unfold sinkBind
@@ -436,25 +444,25 @@ theorem eval_sinkBind_eq (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry)
         cases vu.asCtor Q.known with
         | none => rfl
         | some p =>
-          exact evalAlts_sinkBind_eq Q k ρ J x ci args hv p.1 alts d
-    · rw [eval_bind_ctor, hv]; rfl
+          exact evalAlts_sinkBind_eq Q k ρ J x r0 hr0 hv p.1 alts d
+    · rw [eval_bind_sinkable Q k ρ J x r0 hr0, hv]; rfl
   | bind y r body =>
     unfold sinkBind
     split
     · next hcond =>
       simp only [Bool.and_eq_true, bne_iff_ne, Bool.not_eq_true'] at hcond
-      obtain ⟨⟨⟨⟨hpure, hyx⟩, hrx⟩, hya⟩, _⟩ := hcond
+      obtain ⟨⟨⟨⟨hpure, hyx⟩, hrx⟩, hyr0⟩, _⟩ := hcond
       have hrEq : evalRhs Q (ρ.insert x v) r = evalRhs Q ρ r := by
         refine evalRhs_congr fun z hz => ?_
         have hzx : z ≠ x := by
           intro h; subst h; dsimp only at hz; rw [hrx] at hz; cases hz
         exact Src.NatMap.get?_insert_ne ρ v hzx
-      have hv' : ∀ vy, evalRhs Q (ρ.insert y vy) (.ctor ci args) = .ok v := by
+      have hv' : ∀ vy, evalRhs Q (ρ.insert y vy) r0 = .ok v := by
         intro vy
-        have heq : evalRhs Q (ρ.insert y vy) (.ctor ci args) = evalRhs Q ρ (.ctor ci args) := by
+        have heq : evalRhs Q (ρ.insert y vy) r0 = evalRhs Q ρ r0 := by
           refine evalRhs_congr fun z hz => ?_
           have hzy : z ≠ y := by
-            intro h; subst h; simp only [rhsHas] at hz; rw [hya] at hz; cases hz
+            intro h; subst h; dsimp only at hz; rw [hyr0] at hz; cases hz
           exact Src.NatMap.get?_insert_ne ρ vy hzy
         rw [heq, hv]
       have hswap : ∀ vy,
@@ -477,34 +485,34 @@ theorem eval_sinkBind_eq (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry)
         cases evalRhs Q ρ (.arg a) with
         | ok vy =>
           simp only [Result.bind_ok]
-          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x ci args (hv' vy) body, hswap vy]
+          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x r0 hr0 (hv' vy) body, hswap vy]
         | timeout | resource _ | trap | stuck => rfl
       | ctor ci' as' =>
         rw [eval_bind_ctor, eval_bind_ctor, hrEq]
         cases evalRhs Q ρ (.ctor ci' as') with
         | ok vy =>
           simp only [Result.bind_ok]
-          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x ci args (hv' vy) body, hswap vy]
+          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x r0 hr0 (hv' vy) body, hswap vy]
         | timeout | resource _ | trap | stuck => rfl
       | proj z ci' i =>
         rw [eval_bind_proj, eval_bind_proj, hrEq]
         cases evalRhs Q ρ (.proj z ci' i) with
         | ok vy =>
           simp only [Result.bind_ok]
-          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x ci args (hv' vy) body, hswap vy]
+          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x r0 hr0 (hv' vy) body, hswap vy]
         | timeout | resource _ | trap | stuck => rfl
       | prim op as' =>
         rw [eval_bind_prim, eval_bind_prim, hrEq]
         cases evalRhs Q ρ (.prim op as') with
         | ok vy =>
           simp only [Result.bind_ok]
-          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x ci args (hv' vy) body, hswap vy]
+          rw [eval_sinkBind_eq Q k (ρ.insert y vy) J x r0 hr0 (hv' vy) body, hswap vy]
         | timeout | resource _ | trap | stuck => rfl
       | call _ _ => simp [isPureSinkable] at hpure
-    · rw [eval_bind_ctor, hv]; rfl
+    · rw [eval_bind_sinkable Q k ρ J x r0 hr0, hv]; rfl
   | jp _ _ _ _ _ | jmp _ _ | ret _ | tcall _ _ | trap =>
     unfold sinkBind
-    rw [eval_bind_ctor, hv]; rfl
+    rw [eval_bind_sinkable Q k ρ J x r0 hr0, hv]; rfl
 termination_by s.size
 decreasing_by
   all_goals simp_wf
@@ -512,10 +520,10 @@ decreasing_by
   all_goals omega
 
 theorem evalAlts_sinkBind_eq (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry)
-    (x : Var) (ci : CtorInfo) (args : List Arg) {v : Val}
-    (hv : evalRhs Q ρ (.ctor ci args) = .ok v)
+    (x : Var) (r0 : Rhs) (hr0 : isSinkableRhs r0 = true) {v : Val}
+    (hv : evalRhs Q ρ r0 = .ok v)
     (key : Key.CtorKey) (alts : List Alt) (d : Option Code) :
-    evalAlts Q k ρ J key (sinkBindAlts x ci args alts) (sinkBindOpt x ci args d) =
+    evalAlts Q k ρ J key (sinkBindAlts x r0 alts) (sinkBindOpt x r0 d) =
       evalAlts Q k (ρ.insert x v) J key alts d := by
   cases alts with
   | nil =>
@@ -528,7 +536,7 @@ theorem evalAlts_sinkBind_eq (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry
       cases hf : freeInCode x b with
       | true =>
         simp only [↓reduceIte]
-        exact eval_sinkBind_eq Q k ρ J x ci args hv b
+        exact eval_sinkBind_eq Q k ρ J x r0 hr0 hv b
       | false =>
         simp only [Bool.false_eq_true, ↓reduceIte]
         exact (eval_insert_not_free hf).symm
@@ -541,11 +549,11 @@ theorem evalAlts_sinkBind_eq (Q : Program) (k : Nat) (ρ : Env) (J : List JEntry
       · cases hf : freeInCode x body with
         | true =>
           simp only [↓reduceIte]
-          exact eval_sinkBind_eq Q k ρ J x ci args hv body
+          exact eval_sinkBind_eq Q k ρ J x r0 hr0 hv body
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte]
           exact (eval_insert_not_free hf).symm
-      · exact evalAlts_sinkBind_eq Q k ρ J x ci args hv key rest d
+      · exact evalAlts_sinkBind_eq Q k ρ J x r0 hr0 hv key rest d
 termination_by Code.altsSize alts + Code.optSize d + 1
 decreasing_by
   all_goals simp_wf
@@ -602,6 +610,24 @@ private theorem evalRhs_ctor_cases (P : Program) (ρ : Env) (ci : CtorInfo) (as 
     · exact .inl ⟨.ctor ci vs, by simp [h]⟩
     · exact .inr (by simp [h])
 
+private theorem evalRhs_proj_cases (P : Program) (ρ : Env) (z : Var) (ci : Key.CtorKey) (i : Nat) :
+    (∃ v, evalRhs P ρ (.proj z ci i) = .ok v) ∨ evalRhs P ρ (.proj z ci i) = .stuck := by
+  simp only [evalRhs]
+  cases ρ.get? z with
+  | none => exact .inr rfl
+  | some v =>
+    dsimp only
+    cases v.asCtor P.known with
+    | none => exact .inr rfl
+    | some p =>
+      dsimp only
+      by_cases h : p.1 = ci
+      · simp only [h, ↓reduceIte]
+        cases p.2[i]? with
+        | none => exact .inr rfl
+        | some w => exact .inl ⟨w, rfl⟩
+      · exact .inr (by simp [h])
+
 mutual
 
 theorem eval_sinkCode_refines (P : Program) (k : Nat) (ρ : Env) {J₁ J₂ : List JEntry} (c : Code)
@@ -637,7 +663,7 @@ theorem eval_sinkCode_refines (P : Program) (k : Nat) (ρ : Env) {J₁ J₂ : Li
         simp only [Result.bind_ok]
         have hr' : evalRhs (run P) ρ (.ctor ci as) = .ok v := by
           rw [evalRhs_run]; exact hr
-        rw [eval_sinkBind_eq (run P) k ρ J₂ x ci as hr' (sinkCode c')]
+        rw [eval_sinkBind_eq (run P) k ρ J₂ x (.ctor ci as) rfl hr' (sinkCode c')]
         exact eval_sinkCode_refines P k (ρ.insert x v) c' hJ
       · rw [hr]; exact .stuck
     | arg a =>
@@ -653,15 +679,15 @@ theorem eval_sinkCode_refines (P : Program) (k : Nat) (ρ : Env) {J₁ J₂ : Li
       | stuck => exact .stuck
     | proj z ci i =>
       simp only [sinkCode]
-      rw [eval_bind_proj, eval_bind_proj, evalRhs_run]
-      cases evalRhs P ρ (.proj z ci i) with
-      | ok v =>
+      rw [eval_bind_proj]
+      rcases evalRhs_proj_cases P ρ z ci i with ⟨v, hr⟩ | hr
+      · rw [hr]
         simp only [Result.bind_ok]
+        have hr' : evalRhs (run P) ρ (.proj z ci i) = .ok v := by
+          rw [evalRhs_run]; exact hr
+        rw [eval_sinkBind_eq (run P) k ρ J₂ x (.proj z ci i) rfl hr' (sinkCode c')]
         exact eval_sinkCode_refines P k (ρ.insert x v) c' hJ
-      | timeout => exact .timeout
-      | resource failure => exact .resource failure
-      | trap => exact .trap
-      | stuck => exact .stuck
+      · rw [hr]; exact .stuck
     | prim op as =>
       simp only [sinkCode]
       rw [eval_bind_prim, eval_bind_prim, evalRhs_run]
