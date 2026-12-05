@@ -366,7 +366,11 @@ def ixmpInt : FixtureSpec where
     { code := 23, name := "fdiv", timeShape := fun n => (2 * n, n, 0) },
     { code := 24, name := "fmod", timeShape := fun n => (2 * n, n, 0) },
     { code := 25, name := "bdiv", timeShape := fun n => (2 * n, n, 0) },
-    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) }]
+    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 36, name := "tdiv-tmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 37, name := "ediv-emod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 38, name := "fdiv-fmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 39, name := "bdiv-bmod", timeShape := fun n => (2 * n, n, 0) }]
 
 /-- `ixmp-intx` (lane A): the rest of the `Int` table on `IxMP.Integer` (`IxmpIntX.lean`, which imports
 `IxMP.Int.More`), in a program of its own (all of `ixmp-int` in one program exceeds `ixcc`'s 16 MiB ingress
@@ -442,7 +446,8 @@ def ixmpFixtures : List FixtureSpec :=
 `bdiv`, in lane A's generic form `bdivWith Natural.div Natural.mod` (not inlined, so its function values become
 closures and a dispatcher), against `ixmp-int`'s twin (copied). -/
 def ruleProbeClosureInt : FixtureSpec :=
-  { ixmpInt with name := "ixmp-rule-closure-int", subject := "RuleClosureInt", gmpTwin := none }
+  { ixmpInt with name := "ixmp-rule-closure-int", subject := "RuleClosureInt", gmpTwin := none,
+    ops := ixmpInt.ops.filter (fun o => o.code < 36) }
 
 /-- Probes for rule R11 (lane S; lane A's finding: a function value that takes or returns a limb array):
 `ixmp-rule-closure-arr`, `ixmp-add`'s program plus a function value over limb arrays on an array that never
