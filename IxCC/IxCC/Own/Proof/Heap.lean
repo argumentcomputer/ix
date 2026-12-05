@@ -71,7 +71,7 @@ theorem alloc_fst {nc : Bool} (pol : AllocPol) (H : Heap nc) (b : Body) : (H.all
 
 mutual
 
-theorem toFir_ext {H H' : Heap} (hx : Ext H H') :
+theorem toFir_ext {nc : Bool} {H H' : Heap nc} (hx : Ext H H') :
     ∀ {fuel fuel' : Nat} {v : RVal} {w : Fir.Val}, fuel ≤ fuel' → toFir H fuel v = some w →
       toFir H' fuel' v = some w
   | _, _, .lit _, _, _, h => by simpa [toFir] using h
@@ -80,19 +80,28 @@ theorem toFir_ext {H H' : Heap} (hx : Ext H H') :
   | 0, _, .loc _, _, _, h => by simp [toFir] at h
   | fuel + 1, fuel', .loc ℓ, w, hle, h => by
     obtain ⟨f, rfl⟩ : ∃ f, fuel' = f + 1 := ⟨fuel' - 1, by omega⟩
-    simp only [toFir] at h ⊢
-    split at h
-    · next r m b hc =>
+    rw [toFir_succ_loc] at h ⊢
+    cases hc : H.cell? ℓ with
+    | none => simp only [hc] at h; cases h
+    | some c =>
       rw [hx.2 ℓ (cell?_some hc), hc]
-      cases hl : toFirList H fuel b.fields with
-      | none => rw [hl] at h; cases h
-      | some ws =>
-        rw [hl] at h
-        simp only [toFirList_ext hx (fuel := fuel) (fuel' := f) (by omega) hl]
-        exact h
-    · cases h
+      simp only [hc] at h
+      cases c with
+      | dead => cases h
+      | live r m b =>
+        simp only at h ⊢
+        cases hn : natCellAt nc m b with
+        | some n => simpa only [hn] using h
+        | none =>
+          simp only [hn] at h ⊢
+          cases hl : toFirList H fuel b.fields with
+          | none => rw [hl] at h; cases h
+          | some ws =>
+            rw [hl] at h
+            simp only [toFirList_ext hx (fuel := fuel) (fuel' := f) (by omega) hl]
+            exact h
 
-theorem toFirList_ext {H H' : Heap} (hx : Ext H H') :
+theorem toFirList_ext {nc : Bool} {H H' : Heap nc} (hx : Ext H H') :
     ∀ {fuel fuel' : Nat} {vs : List RVal} {ws : List Fir.Val}, fuel ≤ fuel' →
       toFirList H fuel vs = some ws → toFirList H' fuel' vs = some ws
   | _, _, [], _, _, h => by simpa [toFirList] using h
@@ -113,14 +122,14 @@ end
 /-- Own value `v` denotes Fir value `w` in heap `H`. -/
 def Den {nc : Bool} (H : Heap nc) (v : RVal) (w : Fir.Val) : Prop := H.value? v = some w
 
-theorem Den.ext {H H' : Heap} (hx : Ext H H') {v : RVal} {w : Fir.Val} (h : Den H v w) : Den H' v w :=
+theorem Den.ext {nc : Bool} {H H' : Heap nc} (hx : Ext H H') {v : RVal} {w : Fir.Val} (h : Den H v w) : Den H' v w :=
   toFir_ext hx (by have := hx.1; omega) h
 
-theorem den_lit (H : Heap) (l : Lam.Lit) : Den H (.lit l) (.lit l) := by simp [Den, Heap.value?, toFir]
+theorem den_lit {nc : Bool} (H : Heap nc) (l : Lam.Lit) : Den H (.lit l) (.lit l) := by simp [Den, Heap.value?, toFir]
 
-theorem den_erased (H : Heap) : Den H .erased .erased := by simp [Den, Heap.value?, toFir]
+theorem den_erased {nc : Bool} (H : Heap nc) : Den H .erased .erased := by simp [Den, Heap.value?, toFir]
 
-theorem den_ctor0 (H : Heap) (c : Fir.CtorInfo) : Den H (.ctor0 c) (.ctor c []) := by
+theorem den_ctor0 {nc : Bool} (H : Heap nc) (c : Fir.CtorInfo) : Den H (.ctor0 c) (.ctor c []) := by
   simp [Den, Heap.value?, toFir]
 
 /-- The denotation of a cell: its constructor over its fields' denotations. -/
@@ -136,7 +145,7 @@ theorem den_loc {H : Heap} {ℓ : Nat} {w : Fir.Val} (h : Den H (.loc ℓ) w) :
   · cases h
 
 /-- A list of denotations at the heap's fuel. -/
-theorem toFirList_of_dens {H : Heap} :
+theorem toFirList_of_dens {nc : Bool} {H : Heap nc} :
     ∀ {vs : List RVal} {ws : List Fir.Val}, Forall2 (Den H) vs ws → toFirList H (H.size + 1) vs = some ws
   | _, _, .nil => by simp [toFirList]
   | _, _, .cons hv hvs => by

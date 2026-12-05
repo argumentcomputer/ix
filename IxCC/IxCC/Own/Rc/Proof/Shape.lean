@@ -19,7 +19,7 @@ def BodyOk (l : Nat) (b : Body) : Prop :=
 def HeapOk (H : Heap nc) : Prop :=
   ∀ l rc m b, H.cell? l = some (.live rc m b) → m = .dyn ∧ 0 < rc ∧ BodyOk l b
 
-theorem heapOk_empty : HeapOk {} := by
+theorem heapOk_empty : HeapOk ({} : Heap nc) := by
   intro l rc m b h
   simp [Heap.cell?] at h
 
