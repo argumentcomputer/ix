@@ -1,4 +1,6 @@
 import IxCC.Fir.Shape
+import Std.Data.HashMap
+import Std.Data.HashSet
 
 /-!
 # An untrusted producer of shape certificates (`IxCC.Fir.ShapeInfer`)
@@ -1002,6 +1004,163 @@ private def backpropLoop (t : Tables) (funs : List FunInfo) : Nat → St → St
         (vars1, params1, ch || ch1 || ch2)
     if changed then backpropLoop t funs fuel { st with vars := vars', params := params' } else st
 
+/-! ## One element kind for arrays that flow into each other (lane W, rule R5)
+
+The forward analysis gives the destination of a flow at least its source's shape, so arrays that
+meet (two results joined into one binder, an argument and the parameter it joins) can end up with
+different element kinds: an array filled only with the literal `0` is `arr (nat<1)`, packed in
+bytes, and the limb array it meets is `arr (nat<2^64)`. The native flow check refuses a packed
+array flowing into a different kind, and the demotion that follows boxes the arrays on both sides
+and, through every function they share, the program's other arrays. Here the arrays connected by
+flows (variables, parameters, join parameters and results; the array an update returns and the
+one it updates) form classes; where a class has two packed kinds whose join is still packed, every
+member is raised to the join (a byte of `0` is a valid limb), and the forward rounds run again from
+there. Raising a shape only weakens it, so the certificate stays a forward fixed point; the checker
+decides it as before. A class whose join is not packed is left to the demotion. -/
+
+/-- A position an array value occupies. -/
+inductive APos where
+  | var (f : FunId) (x : Var)
+  | ret (f : FunId)
+  deriving BEq, Hashable, Inhabited
+
+private def paramVar? (fiMap : Src.NatMap FunInfo) (g : FunId) (i : Nat) : Option Var :=
+  (fiMap.get? g).bind fun fi => (fi.fd.params[i]?).map (·.1)
+
+private def argVarEdges (f : FunId) (dst : Nat → Option APos) : Nat → List Arg → List (APos × APos)
+  | i, .var y :: as =>
+    match dst i with
+    | some p => (.var f y, p) :: argVarEdges f dst (i + 1) as
+    | none => argVarEdges f dst (i + 1) as
+  | i, _ :: as => argVarEdges f dst (i + 1) as
+  | _, [] => []
+
+private def arrOpEdges (f : FunId) (x : Var) (op : Src.ArrOp) (as : List Arg) : List (APos × APos) :=
+  let link : Arg → List (APos × APos)
+    | .var y => [(.var f y, .var f x)]
+    | _ => []
+  match op, as with
+  | .set, a :: _ | .push, a :: _ | .pop, a :: _ | .extract, a :: _ => link a
+  | .append, [a, b] => link a ++ link b
+  | .copySlice, [a, _, b, _, _] => link a ++ link b
+  | _, _ => []
+
+mutual
+private def arrEdgesCode (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
+    Code → List (APos × APos) → List (APos × APos)
+  | .bind x r k, acc =>
+    let here : List (APos × APos) := match r with
+      | .arg (.var y) => [(.var fi.f y, .var fi.f x)]
+      | .call g as =>
+        (.ret g, .var fi.f x) :: argVarEdges fi.f (fun i => (paramVar? fiMap g i).map (.var g)) 0 as
+      | .prim (.arr op) as => arrOpEdges fi.f x op as
+      | _ => []
+    arrEdgesCode fiMap fi k (here ++ acc)
+  | .jp _ _ _ b k, acc => arrEdgesCode fiMap fi k (arrEdgesCode fiMap fi b acc)
+  | .jmp j as, acc =>
+    argVarEdges fi.f (fun i => ((fi.jps.getD j [])[i]?).map (.var fi.f)) 0 as ++ acc
+  | .case _ alts d, acc => arrEdgesOpt fiMap fi d (arrEdgesAlts fiMap fi alts acc)
+  | .ret (.var y), acc => (.var fi.f y, .ret fi.f) :: acc
+  | .ret _, acc => acc
+  | .tcall g as, acc =>
+    (.ret g, .ret fi.f) :: argVarEdges fi.f (fun i => (paramVar? fiMap g i).map (.var g)) 0 as ++ acc
+  | .trap, acc => acc
+
+private def arrEdgesAlts (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
+    List Alt → List (APos × APos) → List (APos × APos)
+  | [], acc => acc
+  | .mk _ b :: rest, acc => arrEdgesAlts fiMap fi rest (arrEdgesCode fiMap fi b acc)
+
+private def arrEdgesOpt (fiMap : Src.NatMap FunInfo) (fi : FunInfo) :
+    Option Code → List (APos × APos) → List (APos × APos)
+  | none, acc => acc
+  | some c, acc => arrEdgesCode fiMap fi c acc
+end
+
+private def posShape (st : St) : APos → Option Shape
+  | .var f x => (st.vars.getD f .leaf).get? x
+  | .ret f => st.rets.get? f
+
+/-- The members of the class of `start` (a bounded search over the flow graph). -/
+private def classOf (adj : Std.HashMap APos (List APos)) (start : APos) (fuel : Nat) :
+    List APos × Std.HashSet APos :=
+  let rec go : Nat → List APos → List APos → Std.HashSet APos → List APos × Std.HashSet APos
+    | 0, _, acc, seen => (acc, seen)
+    | _ + 1, [], acc, seen => (acc, seen)
+    | n + 1, p :: todo, acc, seen =>
+      let next := (adj.getD p []).filter fun q => !seen.contains q
+      let seen' := next.foldl (fun s q => s.insert q) seen
+      go n (next ++ todo) (p :: acc) seen'
+  go fuel [start] [] ((∅ : Std.HashSet APos).insert start)
+
+/-- For each class with two packed element kinds whose join is packed: its members, each with the
+raised shape. -/
+private def arrKindFloors (funs : List FunInfo) (st : St) : List (APos × Shape) :=
+  let fiMap : Src.NatMap FunInfo := funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
+  let edges := funs.foldl (init := []) fun acc fi => arrEdgesCode fiMap fi fi.fd.body acc
+  let isArr (p : APos) : Bool := match posShape st p with
+    | some (.arr _ _) => true
+    | _ => false
+  let edges := edges.filter fun (a, b) => isArr a && isArr b
+  let adj : Std.HashMap APos (List APos) := edges.foldl (init := {}) fun m (a, b) =>
+    (m.insert a (b :: m.getD a [])).insert b (a :: m.getD b [])
+  let bound := edges.length * 2 + 1
+  let (_, out) := adj.toList.foldl (init := ((∅ : Std.HashSet APos), ([] : List (APos × Shape))))
+    fun (done, out) (p, _) =>
+      if done.contains p then (done, out)
+      else
+        let (members, seen) := classOf adj p bound
+        let done := seen.fold (fun d q => d.insert q) done
+        let elems := members.filterMap fun q => match posShape st q with
+          | some (.arr e _) => if e == emptyElem then none else some e
+          | _ => none
+        let kinds := elems.foldl (init := ([] : List ElemKind)) fun ks e =>
+          if ks.contains e.elemKind then ks else ks ++ [e.elemKind]
+        if kinds.length < 2 || kinds.contains .boxed then (done, out)
+        else
+          let j := elems.foldl (join true) emptyElem
+          match j.elemKind with
+          | .packed _ => (done, members.map (·, .arr j none) ++ out)
+          | .boxed => (done, out)
+  out
+
+/-- Raise each listed position to (at least) its shape. -/
+private def applyArrFloors (t : Tables) (funs : List FunInfo) (st : St)
+    (floors : List (APos × Shape)) : St :=
+  let fiMap : Src.NatMap FunInfo := funs.foldl (init := .leaf) fun m fi => m.insert fi.f fi
+  floors.foldl (init := { st with changed := true }) fun st (p, σ) =>
+    match p with
+    | .var f x =>
+      let vm := st.vars.getD f .leaf
+      let (vm', _) := setVarT t st.dynDatas true vm x (some σ)
+      let params := match fiMap.get? f with
+        | some fi =>
+          match fi.fd.params.findIdx? (·.1 == x) with
+          | some i =>
+            let cur := st.params.getD f (List.replicate fi.fd.params.length none)
+            st.params.insert f (updAt cur i fun o => joinOptT t st.dynDatas true o (some σ))
+          | none => st.params
+        | none => st.params
+      { st with vars := st.vars.insert f vm', params }
+    | .ret f =>
+      let r := match st.rets.get? f with
+        | some old => joinT t st.dynDatas true old σ
+        | none => σ
+      { st with rets := st.rets.insert f r }
+
+/-- Raise the classes with two packed kinds and run the forward rounds again, until none is left
+or the fuel runs out. -/
+private def unifyArrKinds (P : Program) (t : Tables) (cfg : Config) (funs : List FunInfo) :
+    Nat → St → St
+  | 0, st => st
+  | fuel + 1, st =>
+    let floors := arrKindFloors funs st
+    if floors.isEmpty then st
+    else
+      let st1 := applyArrFloors t funs st floors
+      let st2 := loop P t cfg funs cfg.rounds cfg.widenAfter st1
+      unifyArrKinds P t cfg funs fuel (backpropLoop t funs 16 st2)
+
 /-! ## Live/dead reachability and dead-function demand typing -/
 
 mutual
@@ -1993,7 +2152,9 @@ def inferPreSettle (P : Program) (cfg : Config := {}) : ShapeCert :=
   let stClean := resetTransientDyn P cfg t funs st1
   let st2 := loop P t cfg liveFuns cfg.rounds 0 stClean
   let st3 := backpropLoop t liveFuns 16 st2
-  let st4 := inferDeadFuns P t cfg liveMap deadFuns st3
+  -- One element kind per class of arrays that flow into each other (rule R5)
+  let st3u := unifyArrKinds P t cfg liveFuns 4 st3
+  let st4 := inferDeadFuns P t cfg liveMap deadFuns st3u
   certOf t funs st4
 
 /-- **The proposed certificate** (untrusted). -/
