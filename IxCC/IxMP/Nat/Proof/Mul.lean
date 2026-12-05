@@ -75,16 +75,18 @@ theorem natOfLimbs_mulLimbs (a b : Array UInt64) :
   unfold mulLimbs
   by_cases hb : 0 < b.size
   · rw [dite_eq_left hb]
-    have hsz : (appendFrom a b 0).size = a.size + b.size := by
-      rw [size_appendFrom b b.size a 0 (Nat.sub_zero _)]
+    have hsz : (initAcc a b).size = a.size + b.size := by
+      unfold initAcc
+      rw [size_appendFrom b b.size _ 0 (Nat.sub_zero _), size_appendFrom a a.size _ 0 (Nat.sub_zero _)]
+      show 0 + (a.size - 0) + (b.size - 0) = a.size + b.size
       omega
-    have h : a.size < (appendFrom a b 0).size := by omega
-    obtain ⟨hs1, -, hv1⟩ := Mpn.mulRow_spec (appendFrom a b 0) a (b[0]'hb) h
+    have h : a.size < (initAcc a b).size := by omega
+    obtain ⟨hs1, -, hv1⟩ := Mpn.mulRow_spec (initAcc a b) a (b[0]'hb) h
     have hb1 : natOfWindow b 0 1 = (b[0]'hb).toNat := by
       rw [natOfWindow_succ, natOfWindow_zero, limbAt_of_lt hb]
       all_goals omega
     obtain ⟨hs2, hv2⟩ := mulRows_spec a b (b.size - 1)
-      (Mpn.mulRow (appendFrom a b 0) a (b[0]'hb)) 1 rfl hb
+      (Mpn.mulRow (initAcc a b) a (b[0]'hb)) 1 rfl hb
       (by rw [hs1, hsz]) (by rw [hb1]; exact hv1)
     rw [natOfLimbs_toList a, natOfLimbs_toList b, natOfLimbs_toList, hs2, hv2]
   · rw [dite_eq_right hb, natOfLimbs_of_size_zero b (by omega), Nat.mul_zero,
