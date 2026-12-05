@@ -216,16 +216,17 @@ def unswitchAt (F : Func) (h : Label) : Option (Func × Nat × Nat) :=
     | .ok r => some r
     | .error _ => none
 
-/-- The loops at `hs` (labels of `cur`, innermost first), each unswitched once; later labels are
-moved with the blocks. -/
-def unswitchLoops (limit : Nat) : List Label → Func → Func
+/-- The loops at `hs` (labels of the original function, innermost first, so a preheader inserted
+for one never moves the next), each unswitched once; `adj` maps an original label to its label
+in `cur`. -/
+def unswitchLoops (limit : Nat) (adj : Label → Label) : List Label → Func → Func
   | [], cur => cur
   | h :: rest, cur =>
     if cur.blocks.size > limit then cur
-    else match unswitchAt cur h with
+    else match unswitchAt cur (adj h) with
       | some (G, cut, delta) =>
-        unswitchLoops limit (rest.map fun l => if l ≥ cut then l + delta else l) G
-      | none => unswitchLoops limit rest cur
+        unswitchLoops limit (fun l => let l' := adj l; if l' ≥ cut then l' + delta else l') rest G
+      | none => unswitchLoops limit adj rest cur
 
 /-- Unswitch every qualifying loop of `F` (innermost first), fold the decided tests with
 `gvnFunc`, and keep the result only if the proved validator accepts it against `F`. -/
@@ -233,7 +234,7 @@ def unswitchFunc (F : Func) : Func :=
   if isTrivialStub F || F.blocks.size > maxLocalOptBlocks then F
   else
     let n := F.blocks.size
-    let G := unswitchLoops (2 * n + maxGrowth) (loopHeaders F) F
+    let G := unswitchLoops (2 * n + maxGrowth) id (loopHeaders F) F
     if G == F then F
     else
       let G' := gvnFunc G
