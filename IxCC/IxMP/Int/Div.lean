@@ -1,4 +1,5 @@
 import IxMP.Int.Ops
+import IxMP.Nat.Div
 
 /-!
 # Integer division, the four conventions (`IxMP.Int.Div`)
@@ -84,5 +85,71 @@ def bdivWith (x : Integer) (m : Natural) : Integer :=
     if Natural.blt (Natural.add r.mag r.mag) m then q else add q (ofNat 1)
 
 end
+
+/-! ## The divisions on lane M's `Natural.div`, `Natural.mod`
+
+Each is the `…With` form above with lane M's functions written in: first-order code, because a
+function passed as an argument reaches the compiled program as a closure, and the arrays that cross
+it lose their packed kind in every operation of the program (measured: `notes/algs.md`, "Closures").
+`IxMP.Int.Proof.Div` proves each equal to its `…With` form by `rfl`. -/
+
+/-- **Euclidean division** `x / y` (Lean's `Int.ediv`). -/
+def ediv (x y : Integer) : Integer :=
+  if y.mag.limbs.size = 0 then y
+  else
+    let q := Natural.div x.mag y.mag
+    if x.isNeg then
+      if (Natural.mod x.mag y.mag).limbs.size = 0 then mk' (!y.isNeg) q else mk' (!y.isNeg) (succN q)
+    else mk' y.isNeg q
+
+/-- **Euclidean remainder** `x % y` (Lean's `Int.emod`). -/
+def emod (x y : Integer) : Integer :=
+  if y.mag.limbs.size = 0 then x
+  else
+    let r := Natural.mod x.mag y.mag
+    if x.isNeg then
+      if r.limbs.size = 0 then ofNatural r else ofNatural (Natural.sub y.mag r)
+    else ofNatural r
+
+/-- **Truncating division** (Lean's `Int.tdiv`). -/
+def tdiv (x y : Integer) : Integer := mk' (x.isNeg != y.isNeg) (Natural.div x.mag y.mag)
+
+/-- **Truncating remainder** (Lean's `Int.tmod`). -/
+def tmod (x y : Integer) : Integer := mk' x.isNeg (Natural.mod x.mag y.mag)
+
+/-- **Floor division** (Lean's `Int.fdiv`). -/
+def fdiv (x y : Integer) : Integer :=
+  if y.mag.limbs.size = 0 then y
+  else
+    let q := Natural.div x.mag y.mag
+    if x.isNeg == y.isNeg then ofNatural q
+    else if (Natural.mod x.mag y.mag).limbs.size = 0 then mk' true q else mk' true (succN q)
+
+/-- **Floor remainder** (Lean's `Int.fmod`). -/
+def fmod (x y : Integer) : Integer :=
+  if y.mag.limbs.size = 0 then x
+  else
+    let r := Natural.mod x.mag y.mag
+    if x.isNeg == y.isNeg then mk' x.isNeg r
+    else if r.limbs.size = 0 then ofNatural r
+    else mk' y.isNeg (Natural.sub y.mag r)
+
+/-- **Balanced remainder** (Lean's `Int.bmod`, the modulus a natural). -/
+def bmod (x : Integer) (m : Natural) : Integer :=
+  if m.limbs.size = 0 then x
+  else
+    let r := emod x (ofNatural m)
+    if Natural.blt (Natural.add r.mag r.mag) m then r else mk' true (Natural.sub m r.mag)
+
+/-- **Balanced division** (Lean's `Int.bdiv`). -/
+def bdiv (x : Integer) (m : Natural) : Integer :=
+  if m.limbs.size = 0 then ofNatural m
+  else
+    let q := ediv x (ofNatural m)
+    let r := emod x (ofNatural m)
+    if Natural.blt (Natural.add r.mag r.mag) m then q else add q (ofNat 1)
+
+instance : Div Integer := ⟨ediv⟩
+instance : Mod Integer := ⟨emod⟩
 
 end IxMP.Integer
