@@ -99,6 +99,7 @@ structure Options where
   certifiedWordPrimsOnly : Bool := false
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
+  certifiedBindingsAllowlist : Option String := none
   autoVectorize : Bool := false
   vecSlotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
   vecMaxWidth : Nat := 30
@@ -131,7 +132,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
+[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
 [--params-stream-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
@@ -417,6 +418,8 @@ def parse : List String → Options → Except String Options
     | none => .error s!"invalid --max-degree '{nStr}' (expected natural number)"
   | "--drop-intrinsics" :: ps :: rest, o =>
     parse rest { o with dropIntrinsics := (ps.splitOn ",").filter (· != "") }
+  | "--certified-bindings-allowlist" :: path :: rest, o =>
+    parse rest { o with certifiedBindingsAllowlist := some path }
   | "--auto-vectorize" :: rest, o =>
     parse rest { o with autoVectorize := true }
   | "--vec-slot-mode" :: modeStr :: rest, o =>
@@ -855,7 +858,8 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
   return 0
 
 def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
-    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
+    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
+    (certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist := []) : IO UInt32 := do
   if [o.paramsEntry, o.paramsStreamEntry, o.recursiveEntry, o.aggrEntry?.isSome].count true > 1 then
     IO.eprintln "ixcc-aiur: choose one structured entry ABI (--params-entry, --params-stream-entry, --recursive-entry, --aggr-*-entry)"
     return 2
@@ -985,7 +989,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     IO.println s!"world: lowered functions that differ from the prepared source: {world.failing}"
   let certRep? : Option CertifiedBuild.CertifiedCutoverReport :=
     if (o.certifiedBuild && o.paramsEntry) || (!o.certifiedBuild && (o.witnessIO || o.linkBlake3 || o.paramsEntry)) then
-      some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front))
+      some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front)
+        (if o.certifiedBuild then some certifiedAllowlist else none))
     else none
   if let some cut := certRep? then
     let cr := cut.base
@@ -1008,7 +1013,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       blake3World={cut.blake3WorldOk}, ixvmIOWorld={cut.ixvmIOWorldOk}, aliasSelected={cut.aliasSelectedOk}, \
       paramsEntry(active={cr.paramsEntryActive},matches={cr.paramsDescMatchesOk},clean={cr.paramsBigRepCleanOk},bigCoreLow={cut.bigCoreLowOk},matchesLow={cut.paramsDescLowMatchesOk},cleanLow={cut.paramsBigRepCleanLowOk},fnsOrReaders={cr.paramsFnsOrReadersOk},entryFn={cut.paramsEntryFnOk},alias={cut.paramsAliasOk}), \
       h3PureVerify(firEq={cut.frontFirMatchesInputOk},rootVerify={cut.frontPureVerifyRootNameOk},cids={cut.frontPureVerifyCIdsFound},arity9={cut.frontPureVerifyArityOk},frontCtors={cut.frontPureVerifyCtorsOk},frontDesc={cut.frontPureVerifyDescOk},p4Ctors={cut.frontPureVerifyP4Ok}), \
-      ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}"
+      ptrEqCtorBounded={cut.ptrEqCtorBoundedOk}, guessesComplete={cut.guessesCompleteOk}, \
+      certifiedBindingsAllowlist={cut.certifiedBindingsAllowlistOk}"
     IO.println s!"linker-trace: certifiedLink={cr.certifiedLinkMode}, \
       byteListElim={cr.byteListElimFired}, opaqueContainerElim={cr.opaqueContainerElimFired}, \
       linkedBindings={cr.totalLinkedBindings} (canInline={cr.inlinedBindingsCount}), \
@@ -1057,7 +1063,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       | .ok r => pure r
       | .error code => return code
   if o.certifiedBuild && !o.paramsEntry then
-    let genRep := CertifiedBuild.evaluateGeneralCertifiedChecks linked front arity o.fuelEraseMin o.inlineFuse
+    let genRep := CertifiedBuild.evaluateGeneralCertifiedChecks linked front arity
+      o.fuelEraseMin o.inlineFuse (some certifiedAllowlist)
     IO.println s!"general-certified-checks: mandatoryOk={genRep.mandatoryOk}, \
       shapeCheckCanon={genRep.shapeCheckCanonOk}, noOpaque={genRep.noOpaqueOk}, \
       noGuesses={genRep.noGuessesOk}, noCsimp={genRep.noCsimpOk}, \
@@ -1069,7 +1076,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       rootExport={genRep.rootExportOk}, ptrEqCtorBounded={genRep.ptrEqCtorBoundedOk}, \
       guessesComplete={genRep.guessesCompleteOk}, bigCore={genRep.bigCoreOk}, \
       exportParams={genRep.exportParamsOk}, emptyBindings={genRep.emptyBindingsOk}, \
-      p4Root={genRep.p4RootOk}"
+      p4Root={genRep.p4RootOk}, certifiedBindingsAllowlist={genRep.certifiedBindingsAllowlistOk}"
     if !genRep.bigCoreOk then
       IO.println s!"bigCore-diag: {CertifiedBuild.diagnoseBigCoreProgram linked.firWork linked.lowered.cert linked.bigNatPlan}"
     unless genRep.mandatoryOk do
@@ -1222,11 +1229,27 @@ def run (o : Options) : IO UInt32 := do
     | some schedPath =>
       let text ← IO.FS.readFile schedPath
       let s ← IO.ofExcept (ScheduleJson.fromJsonString text)
+      if o.certifiedBuild && !CertifiedBindings23.checkCertifiedExternalSchedule s then
+        let diags := CertifiedBindings23.diagnoseCertifiedExternalSchedule s
+        IO.eprintln s!"ixcc-aiur: --certified-build rejects arbitrary --schedule '{schedPath}' \
+          (only pure grouping/budget schedules with empty byAddress/byFun and default aiurConfig are permitted; \
+          violations: {", ".intercalate diags}); no package written"
+        return 1
       pure (some s, false)
     | none =>
       match embedded? with
       | some (embSched, _) => pure (some embSched, true)
       | none => pure (none, false)
+  let certifiedAllowlist : CertifiedBindings23.CertifiedBindingAllowlist ←
+    match o.certifiedBindingsAllowlist with
+    | some alPath =>
+      let text ← IO.FS.readFile alPath
+      match CertifiedBindings23.parseCertifiedBindingsAllowlistString text with
+      | .ok al => pure al
+      | .error e =>
+        IO.eprintln s!"ixcc-aiur: {e}; no package written"
+        return 1
+    | none => pure []
   let rawFrontOpts : Driver.FrontOptions := {
     maxIxeBytes := o.maxIxeBytes
     maxBackWork := o.maxBackWork
@@ -1258,6 +1281,12 @@ def run (o : Options) : IO UInt32 := do
         inlineAddrs := Driver.inlineAddresses sched
       }
       (sched, dropped, o.dropIntrinsics, noInl, fOpts, Driver.admissionLimitsFor o.maxIxeBytes)
+  if o.certifiedBuild && !CertifiedBindings23.checkScheduleBindingsAllowlist baseSched certifiedAllowlist then
+    let offenders := CertifiedBindings23.unauthenticatedScheduleBindings baseSched certifiedAllowlist
+    IO.eprintln s!"ixcc-aiur: --certified-build rejected unauthenticated §7/schedule intrinsic binding(s) \
+      (pass --certified-bindings-allowlist FILE.json pinning the 23 certified bindings, or --no-embedded-meta): \
+      {", ".intercalate offenders}; no package written"
+    return 1
   unless effectiveDropIntrinsics.isEmpty do
     if !droppedIntrinsics.isEmpty || !o.dropIntrinsics.isEmpty then
       IO.println s!"drop-intrinsics: removed {droppedIntrinsics.length} binding(s) with prefix \
@@ -1314,7 +1343,7 @@ def run (o : Options) : IO UInt32 := do
     constructors {fir.ctors.length}, exports {fir.exports.length} ({(← IO.monoMsNow) - start} ms)"
   if o.typed || o.certifiedBuild || o.enableGuesses || o.partialEval || o.fieldLower ||
      o.field != .goldilocks || o.compression.hasNonDefault then
-    return ← runTyped o front baseSched bytes equationsBytes?
+    return ← runTyped o front baseSched bytes equationsBytes? certifiedAllowlist
   let start ← IO.monoMsNow
   let linked ← IO.ofExcept (Driver.link fir 0)
   IO.println s!"lowered: {linked.lowered.functions.length} functions, entry {linked.entry} \
