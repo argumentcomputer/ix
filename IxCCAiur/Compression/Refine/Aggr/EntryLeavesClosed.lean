@@ -122,7 +122,8 @@ private theorem aggr_pack_address_spec {a : Aiur.Library.Bytes.Address} {addr r 
     intro i hi
     simp [List.getD, List.getElem?_eq_getElem (by simp; omega : i < a.toList.length),
       Vector.getElem_toList]
-  simp only [wordsV, addrWords, hgetD _ (by omega)]
+  simp only [wordsV, addrWords]
+  repeat rw [hgetD _ (by decide)]
 
 /-- **Unconditional inhabitant of `Refine.Aggr.EntryLeaves`**: discharges both
 `read_pack_address` and `read_u64` with zero open assumptions. -/
