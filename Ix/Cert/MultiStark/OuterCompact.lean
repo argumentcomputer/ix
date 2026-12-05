@@ -1,6 +1,7 @@
 import CertiFriP3.Compact
 import CertiFriP3.CompactZk
 import CertiFriP3.KeyChecks
+import CertiFriP3.ZkKeyChecks
 
 /-! # The Lean verifier of Ix's outer (`IXSTARK6`) proofs (`Ix.Cert.MultiStark.OuterCompact`)
 
@@ -27,13 +28,16 @@ set_option autoImplicit false
 
 namespace Ix.Cert.MultiStark.OuterCompact
 
-open CertiFri CertiFri.Stark
+open CertiFri CertiFri.Stark CertiFri.P3 CertiFri.P3.Wire
 
-/-- The bounds of an outer proof: one proof of one claim of at most `64` field elements, no
-messages. The verifier of one proof does not read the row budgets. -/
+/-- The bounds of an outer proof: one proof of up to `4` claims of at most `64` field elements
+each, no messages. Setting `claims := 4` accommodates both single-claim wide outer proofs and
+chunked `W = 8` 3-chunk `LeanTiling2V1` outer proofs; CertiFRI's `KeyChecks.oneShardSysOk`,
+`ZkKeyChecks.sysOk`, and `verifyCompactSingleBytes_soundness_ep1*_bits_124` accept `claims = 4`
+directly without modifying CertiFRI. The verifier of one proof does not read the row budgets. -/
 def outerBounds : BatchBounds where
   shards := 1
-  claims := 1
+  claims := 4
   messages := 0
   len := 64
   rows := 0
@@ -70,13 +74,9 @@ def digestWords (d : ByteArray) : List Nat :=
   (List.range 8).map fun i =>
     (List.range 4).foldr (fun j acc => acc * 256 + (d.get! (4 * i + j)).toNat) 0
 
-/-- **The claim check of an outer proof**: the claims decode to one claim whose public arguments,
-words `2` to `17`, are the words of the inner aggregate key's digest `innerVk` and of the
-statement digest `stmt` (`stark_shrinker::public_args`), both 32 bytes. Words `0` and `1` (the
-`CALL` channel and the entry function's index) and a depth word after the arguments, if the claim
-has one, are the outer program's, which the shrinker key digest commits to; they are not
-recomputed here. -/
-def outerClaimOk (claims innerVk stmt : ByteArray) : Bool :=
+/-- Standard single-claim wide outer claim check: one claim of 18 or 19 words whose public
+arguments (words `2` to `17`) match `digestWords innerVk ++ digestWords stmt`. -/
+def outerClaimOkWide (claims innerVk stmt : ByteArray) : Bool :=
   innerVk.size == 32 && stmt.size == 32 &&
     match CertiFri.P3.Wire.decodeClaims claims with
     | some #[c] =>
@@ -85,9 +85,52 @@ def outerClaimOk (claims innerVk stmt : ByteArray) : Bool :=
           digestWords innerVk ++ digestWords stmt
     | _ => false
 
-/-! ## The key check of an outer key -/
+/-- Extract concatenated payload words from a chunked `LeanTiling2V1` multi-claim
+(e.g. 3 chunks of width `W = 8`: `[bus_code_c, root_key, chunk_words...]`). Every chunk must
+have uniform width `w ≥ 4` and the same `root_key` in slot 1, with `2 ≤ cs.size ≤ outerBounds.claims`. -/
+def tiling2ChunkedPayloadWords (cs : Array (Array Goldilocks)) : Option (List Nat) :=
+  if cs.size < 2 ∨ outerBounds.claims < cs.size then none
+  else
+    let w := (cs.getD 0 #[]).size
+    if w < 4 then none
+    else
+      let zero := Goldilocks.ofNat 0
+      let rootKey := ((cs.getD 0 #[]).getD 1 zero).val.toNat
+      if cs.all fun c => c.size == w && (c.getD 1 zero).val.toNat == rootKey then
+        some (cs.toList.flatMap fun c => (c.extract 2 w).toList.map fun x => x.val.toNat)
+      else none
 
-open CertiFri.P3 CertiFri.P3.Wire
+/-- **The claim check of a `LeanTiling2V1` outer proof**: accepts either
+* a chunked multi-claim (`2 ≤ cs.size ≤ 4`, e.g. `W = 8` 3-chunk Option B / Option C) with a
+  consistent `root_key` across chunks whose concatenated chunk payload starts with the 16 public
+  words `digestWords innerVk ++ digestWords stmt` (and zero trailing padding beyond an optional
+  word 16 depth slot), or
+* an unchunked tiling2 single-claim (`#[c]` with `c.size ≥ 17`, e.g. `W = 20`) whose words `1..16`
+  match `digestWords innerVk ++ digestWords stmt` (with zero trailing padding beyond an optional
+  word 17 depth slot). -/
+def outerClaimOkTiling2 (claims innerVk stmt : ByteArray) : Bool :=
+  innerVk.size == 32 && stmt.size == 32 &&
+    let expected := digestWords innerVk ++ digestWords stmt
+    match CertiFri.P3.Wire.decodeClaims claims with
+    | some #[c] =>
+      decide (17 ≤ c.size) &&
+        ((c.extract 1 17).toList.map fun x => x.val.toNat) == expected &&
+        ((c.extract 18 c.size).toList.all fun x => x.val.toNat == 0)
+    | some cs =>
+      match tiling2ChunkedPayloadWords cs with
+      | some words =>
+        decide (16 ≤ words.length) && words.take 16 == expected &&
+          (words.drop 17).all (· == 0)
+      | none => false
+    | none => false
+
+/-- **The claim check of an outer proof**: accepts either a standard single-claim wide outer claim
+(`outerClaimOkWide`) or a `LeanTiling2V1` chunked/unchunked outer claim (`outerClaimOkTiling2`),
+binding `innerVk` and `stmt` digests (both 32 bytes). -/
+def outerClaimOk (claims innerVk stmt : ByteArray) : Bool :=
+  outerClaimOkWide claims innerVk stmt || outerClaimOkTiling2 claims innerVk stmt
+
+/-! ## The key check of an outer key -/
 
 /-- The preset of the bundled key checkers an outer FRI preset is proved at. -/
 def outerPreset : String → Option Preset
@@ -191,5 +234,132 @@ theorem outerVerify_hypotheses {profile : String} {key claims proof fixed : Byte
           | some T =>
             simp only [hT] at hk
             exact Or.inr ⟨T, rfl, hk⟩
+
+/-! ## Pinned-VK structural outer key checks (Decision #7)
+
+For large (`~2^23`-row) `LeanTiling2V1` outer systems, recomputing `FixedKeygen.fixedRoot` or
+`KeygenZk.fixedRootZk` in pure Lean at verify time is infeasible. The pinned-VK structural
+checkers below run every structural, wire, admissibility, numeric-bound, preset, and gate check
+(`decodeKey`/`decodeZkKey`, `toSystem`, `wireOk`, `check`, `oneShardSysOk`/`ZkKeyChecks.sysOk`,
+`oneShardGateOk`/`ZkKeyChecks.gateOk`, and fixed-trace metadata bounds) on the compact pinned
+verifying key WITHOUT live pure-Lean `fixedRoot` recomputation; the fixed-trace Merkle root in
+the pinned VK is certified offline. -/
+
+/-- Structural fixed-trace metadata check for a pinned outer key, without requiring the full
+fixed-trace matrix bytes or live `FixedKeygen.fixedRoot` recomputation. -/
+def pinnedFixedMetaOk {D : Type} (sys : System Goldilocks D) (commit : Option (Array Digest)) :
+    Bool :=
+  decide (sys.preprocessedIndices.size ≤ sys.circuits.size)
+    && (List.range sys.circuits.size).all (fun ci =>
+      if (sys.preprocessedIndices.getD ci none).isSome then
+        let h := (sys.circuits.getD ci default).preprocessedHeight
+        decide (0 < h) && h == 2 ^ Nat.log2 h
+          && decide (Nat.log2 h + sys.fri.logBlowup ≤ TwoAdicOps.twoAdicity (F := Goldilocks))
+      else true)
+    && match commit with
+       | none => sys.preprocessedIndices.all Option.isNone
+       | some cap => cap.size == 1 && ZkKeyChecks.hasFixed sys
+
+/-- **Pinned-VK structural key check for a transparent outer key**: runs `decodeKey`, `toSystem`,
+`k.wireOk`, `k.check`, `pinnedFixedMetaOk`, `KeyChecks.oneShardSysOk`, and
+`KeyChecks.oneShardGateOk` without live pure-Lean `FixedKeygen.fixedRoot` recomputation. -/
+def outerKeyCheckPinnedVk (profile : String) (key : ByteArray) : Bool :=
+  match outerProfile false profile, outerPreset profile, decodeKey key with
+  | some P, some pre, some k =>
+    match k.toSystem with
+    | none => false
+    | some sys =>
+      k.wireOk && k.check && pinnedFixedMetaOk sys k.preprocessedCommit
+        && KeyChecks.oneShardSysOk P pre sys false true
+        && KeyChecks.oneShardGateOk P sys
+  | _, _, _ => false
+
+/-- **Pinned-VK structural key check for a hiding (`--stark-zk`) outer key**: runs `decodeZkKey`,
+`toSystem`, wire/range checks, `k.check`, `ZkKeyChecks.hasFixed`,
+`pinnedFixedMetaOk (ZkKeyChecks.zkFixedView sys)`, `ZkKeyChecks.sysOk`, and `ZkKeyChecks.gateOk`
+without live pure-Lean `KeygenZk.fixedRootZk` recomputation. -/
+def outerZkKeyCheckPinnedVk (profile : String) (key : ByteArray) : Bool :=
+  let pre? : Option HidingPreset := match profile with
+    | "balanced" => some .balanced
+    | "fast" => some .fast
+    | "compact" => some .ultra
+    | _ => none
+  match outerProfile true profile, pre?, decodeZkKey key with
+  | some P, some pre, some k =>
+    match k.toSystem with
+    | none => false
+    | some sys =>
+      k.key.wireOk && decide (k.randomizerWidth < 65536) && decide (k.minLogDegree < 65536)
+        && k.check && ZkKeyChecks.hasFixed sys
+        && pinnedFixedMetaOk (ZkKeyChecks.zkFixedView sys) k.key.preprocessedCommit
+        && ZkKeyChecks.sysOk P pre k sys false true
+        && ZkKeyChecks.gateOk P sys
+  | _, _, _ => false
+
+/-- Pinned-VK structural outer key check dispatching by hiding mode. -/
+def outerKeyChecksPinnedVk (zk : Bool) (profile : String) (key : ByteArray) : Bool :=
+  if zk then outerZkKeyCheckPinnedVk profile key else outerKeyCheckPinnedVk profile key
+
+/-- Specification of `outerKeyCheckPinnedVk`: every structural, wire, preset, admissibility,
+numeric-bound, and gate check holds of the decoded key and system (with fixed-trace root
+certification performed offline for the pinned VK). -/
+theorem outerKeyCheckPinnedVk_spec {profile : String} {key : ByteArray}
+    (hk : outerKeyCheckPinnedVk profile key = true) :
+    ∃ P pre k sys, outerProfile false profile = some P ∧ outerPreset profile = some pre ∧
+      decodeKey key = some k ∧ k.toSystem = some sys ∧
+      k.wireOk = true ∧ k.check = true ∧ pinnedFixedMetaOk sys k.preprocessedCommit = true ∧
+      KeyChecks.oneShardSysOk P pre sys false true = true ∧
+      KeyChecks.oneShardGateOk P sys = true := by
+  unfold outerKeyCheckPinnedVk at hk
+  cases hP : outerProfile false profile with
+  | none => simp [hP] at hk
+  | some P =>
+    cases hpre : outerPreset profile with
+    | none => simp [hP, hpre] at hk
+    | some pre =>
+      cases hd : decodeKey key with
+      | none => simp [hP, hpre, hd] at hk
+      | some k =>
+        simp only [hP, hpre, hd] at hk
+        cases hs : k.toSystem with
+        | none => simp [hs] at hk
+        | some sys =>
+          simp only [hs, Bool.and_eq_true] at hk
+          obtain ⟨⟨⟨⟨hw, hck⟩, hmeta⟩, hsys⟩, hgate⟩ := hk
+          exact ⟨P, pre, k, sys, rfl, rfl, rfl, hs, hw, hck, hmeta, hsys, hgate⟩
+
+/-- Specification of `outerZkKeyCheckPinnedVk`: every structural, wire, hiding-preset,
+admissibility, numeric-bound, and gate check holds of the decoded hiding key and system (with
+hiding fixed-trace root certification performed offline for the pinned VK). -/
+theorem outerZkKeyCheckPinnedVk_spec {profile : String} {key : ByteArray}
+    (hk : outerZkKeyCheckPinnedVk profile key = true) :
+    ∃ P pre k sys, outerProfile true profile = some P ∧
+      decodeZkKey key = some k ∧ k.toSystem = some sys ∧
+      k.key.wireOk = true ∧ k.randomizerWidth < 65536 ∧ k.minLogDegree < 65536 ∧
+      k.check = true ∧ ZkKeyChecks.hasFixed sys = true ∧
+      pinnedFixedMetaOk (ZkKeyChecks.zkFixedView sys) k.key.preprocessedCommit = true ∧
+      ZkKeyChecks.sysOk P pre k sys false true = true ∧
+      ZkKeyChecks.gateOk P sys = true := by
+  unfold outerZkKeyCheckPinnedVk at hk
+  cases hP : outerProfile true profile with
+  | none => simp [hP] at hk
+  | some P =>
+    cases hpre : (match profile with
+      | "balanced" => some HidingPreset.balanced
+      | "fast" => some HidingPreset.fast
+      | "compact" => some HidingPreset.ultra
+      | _ => none) with
+    | none => simp [hP, hpre] at hk
+    | some pre =>
+      cases hd : decodeZkKey key with
+      | none => simp [hP, hpre, hd] at hk
+      | some k =>
+        simp only [hP, hpre, hd] at hk
+        cases hs : k.toSystem with
+        | none => simp [hs] at hk
+        | some sys =>
+          simp only [hs, Bool.and_eq_true, decide_eq_true_eq] at hk
+          obtain ⟨⟨⟨⟨⟨⟨⟨hw, hrw⟩, hmld⟩, hck⟩, hfix⟩, hmeta⟩, hsys⟩, hgate⟩ := hk
+          exact ⟨P, pre, k, sys, rfl, rfl, hs, hw, hrw, hmld, hck, hfix, hmeta, hsys, hgate⟩
 
 end Ix.Cert.MultiStark.OuterCompact

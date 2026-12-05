@@ -326,9 +326,11 @@ def installOuterKey (c : OuterKeyChecker) : IO Unit := outerKeyCheckerRef.set (s
 outer proof that the Rust verifier accepted first. -/
 def outerLeanNotice : String :=
   "  note: CertiFRI's Lean verifier `verifyCompactSingleBytes` accepted the outer proof, and \
-  its bundled key checker the outer key and fixed traces the Rust shrinker derived from the \
-  pinned package. Proved level (`--stark`): about 124 bits of hashing work in the random-oracle \
-  model for BLAKE3, for the outer proof (OuterCompact.outerVerify_sound; \
+  its Lean key check validated the outer key (when fixed-trace bytes are omitted for a pinned \
+  outer VK, structural wire/bounds/preset/gate checks run live in Lean while the pinned VK's \
+  `FixedKeygen.fixedRoot` is certified offline against the pinned digest). Proved level \
+  (`--stark`): about 124 bits of hashing work in the random-oracle model for BLAKE3, for the \
+  outer proof (OuterCompact.outerVerify_sound; \
   CertiFri.P3.OneShardCompactBits.verifyCompactSingleBytes_soundness_ep1{Balanced,UltraZk,Fast}\
   _checked_plain_field_base_bits_124); the inner aggregate proof is checked inside the outer \
   circuit, which rests on the recursive-composition heuristic"
@@ -337,10 +339,21 @@ def outerLeanNotice : String :=
 proof that the Rust verifier accepted first. -/
 def outerZkNotice : String :=
   "  note: CertiFRI's Lean verifier `verifyCompactZkBytes` accepted the outer proof, and its \
-  bundled checker of hiding keys the outer key and fixed traces the Rust shrinker derived from the \
-  pinned package. No soundness-bits theorem covers this hiding (`--stark-zk`) proof: \
-  OuterCompact.outerVerify_zk_sound states its soundness without a bit level, and no hiding \
-  property is proved for the shipped prover"
+  Lean key check validated the hiding outer key (when fixed-trace bytes are omitted for a pinned \
+  outer VK, structural wire/bounds/preset/gate checks run live in Lean while the pinned VK's \
+  `KeygenZk.fixedRootZk` is certified offline against the pinned digest). No soundness-bits \
+  theorem covers this hiding (`--stark-zk`) proof: OuterCompact.outerVerify_zk_sound states its \
+  soundness without a bit level, and no hiding property is proved for the shipped prover"
+
+/-- The pinned-VK structural outer key check (`OuterCompact.outerKeyChecksPinnedVk`), used when
+fixed-trace bytes are omitted at verify time for a pinned outer VK. -/
+abbrev OuterPinnedKeyChecker := Bool → String → ByteArray → Bool
+
+initialize outerPinnedKeyCheckerRef : IO.Ref (Option OuterPinnedKeyChecker) ← IO.mkRef none
+
+/-- Install the pinned-VK structural outer key check this program runs when `fixed` is empty. -/
+def installOuterPinnedKey (c : OuterPinnedKeyChecker) : IO Unit :=
+  outerPinnedKeyCheckerRef.set (some c)
 
 /-- The outer key check whose answers the cache holds, as `fixedCheckVersion` is for batch
 keys. -/
@@ -357,8 +370,9 @@ def outerRecord (zk : Bool) (profile : String) (key fixed : ByteArray) : KeyChec
 the outer claim must carry the inner key and statement digests `ix verify` computed
 (`innerVk`, `stmt`), the Lean outer verifier must accept the inputs the Rust verifier read, and
 the outer key must pass the Lean key check on the outer fixed traces in this mode and profile
-(through the cache, `cachedKeyCheck` on `outerRecord`). A check that fails or cannot run throws,
-naming `label`. -/
+(through the cache, `cachedKeyCheck` on `outerRecord`), or the pinned-VK structural key check
+when `fixed` is empty and a pinned-VK checker is installed. A check that fails or cannot run
+throws, naming `label`. -/
 def checkOuter (label : String) (zk : Bool) (profile : String)
     (key claims proof fixed innerVk stmt : ByteArray) : IO Unit := do
   unless (← modeRef.get) == .lean do return
@@ -375,11 +389,22 @@ def checkOuter (label : String) (zk : Bool) (profile : String)
   unless ok do
     throw (IO.userError s!"{label}: verifier disagreement: the Lean outer verifier rejects the \
       proof, which the Rust verifier accepts")
-  let some keyCheck ← outerKeyCheckerRef.get
-    | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
-        pass --{rustFlag} to verify with the Rust verifier alone")
+  let keyCheckFn : IO Bool :=
+    if fixed.isEmpty then do
+      match ← outerPinnedKeyCheckerRef.get with
+      | some pinnedCheck => IO.lazyPure fun _ => pinnedCheck zk profile key
+      | none =>
+        let some keyCheck ← outerKeyCheckerRef.get
+          | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
+              pass --{rustFlag} to verify with the Rust verifier alone")
+        IO.lazyPure fun _ => keyCheck zk profile key fixed
+    else do
+      let some keyCheck ← outerKeyCheckerRef.get
+        | throw (IO.userError s!"{label}: this program has no Lean outer key check; \
+            pass --{rustFlag} to verify with the Rust verifier alone")
+      IO.lazyPure fun _ => keyCheck zk profile key fixed
   let ok ← cachedKeyCheck (← keyCheckCacheDir "outer-key-checks")
-    (outerRecord zk profile key fixed) (IO.lazyPure fun _ => keyCheck zk profile key fixed)
+    (outerRecord zk profile key fixed) keyCheckFn
   unless ok do
     throw (IO.userError s!"{label}: the outer key fails CertiFRI's key checks for its \
       fixed traces")
