@@ -1,6 +1,5 @@
 import IxCCAiur.Compression.Refine.SysDes.CircuitRecord
 import IxCCAiur.Compression.Refine.SysDes.VkCircuit
-import IxCCAiur.Compression.Refine.SysDes.VkSize
 
 /-! Parsing the circuit list and its canonical verifying-key material. -/
 
@@ -16,8 +15,7 @@ open MultiStarkSource.Aggregate (W)
 open MultiStarkSource.Aggregate.Leaf (byteV Stream)
 open Aiur.Library.List (RepList repList_heapMono₂)
 
-/-- Parse the circuits together with the bytes accepted by the canonical key hash.
-The size bound follows from the u16 counts in each dense circuit record. -/
+/-- Parse the circuits together with the valid canonical material supplied to the key hash. -/
 theorem read_sys_circuits_n_obs : ∀ (c : Nat) {l : List UInt8} {s r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}, Canon c → Stream h l s →
     ObsFn W "SystemDeserialize::read_sys_circuits_n" [s, natV c] h r h' cs →
@@ -25,7 +23,7 @@ theorem read_sys_circuits_n_obs : ∀ (c : Nat) {l : List UInt8} {s r : SourceVa
       readSysCircuitsN (ofBytes l) c =
         { ok := 1, val := cl, limbs := lim, rest := ofBytes l', material := ⟨true, material⟩ } ∧
       r = .tuple [cv, lv, q, mp] ∧ RepSysCircuitList h' cl cv ∧ RepU64List h' lim lv ∧
-      Stream h' l' q ∧ RepBytes h' material mp ∧ byteListLen material ≤ c * 2^36 := by
+      Stream h' l' q ∧ RepBytes h' material mp := by
   intro c
   induction c with
   | zero =>
@@ -41,7 +39,7 @@ theorem read_sys_circuits_n_obs : ∀ (c : Nat) {l : List UInt8} {s r : SourceVa
         (.construct MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<[Field; 8]>» "Nil" [])
       have e3 := Heap.Extends.snoc _ (.construct MultiStarkSource.Aggregate.Obs.Names.«Lists::Node<Field>» "Nil" [])
       refine ⟨e1.trans (e2.trans e3), .nil, .nil, l, _, _, s, .nil, _,
-        rfl, rfl, ?_, ?_, stream_mono (e1.trans (e2.trans e3)) hs, ?_, by decide⟩
+        rfl, rfl, ?_, ?_, stream_mono (e1.trans (e2.trans e3)) hs, ?_⟩
       · unfold RepSysCircuitList
         rw [sysCircuitNodeEnum_eq]
         exact repList_heapMono₂ _ repSysCircuit_mono (e2.trans e3) (repList_nil_snoc _ _ h)
@@ -61,7 +59,7 @@ theorem read_sys_circuits_n_obs : ∀ (c : Nat) {l : List UInt8} {s r : SourceVa
         hw2, hw3, hw4, hw5, hw6, hnext, rfl, hlp⟩ := read_sys_circuit_step hs readRec
       obtain rfl := natV_sub_one subOne
       obtain ⟨ext2, cl, lim, l', cv, lw, q, material, materialV, htail, hrTail, hcl, hlw,
-        hq, hmaterial, hsize⟩ := ih (Nat.lt_of_succ_lt hc) hnext readRest
+        hq, hmaterial⟩ := ih (Nat.lt_of_succ_lt hc) hnext readRest
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hrTail
       obtain ⟨rfl, rfl, rfl, rfl⟩ := hrTail
       have grow3 : Heap.Extends m2 m3 := ⟨_, hcons⟩
@@ -72,18 +70,15 @@ theorem read_sys_circuits_n_obs : ∀ (c : Nat) {l : List UInt8} {s r : SourceVa
       have grow5 := encode.heap_extends
       have ⟨ok, bytes⟩ := Refine.VkDigest.circuit_onto hread hlp (repSysCircuit_mono (ext2.trans grow34) hcc)
         (RepBytes.mono grow34 hmaterial) encode
-      have hlen := vkCircuitOnto_size (tail := material) hread
       subst hout hr
       refine ⟨ext1.trans (ext2.trans (grow34.trans grow5)), .cons cc cl,
         u64ListAppend (list7 w0 w1 w2 w3 w4 w5 w6) lim, l', _, _, _, _, _,
         ?_, rfl, ?_, repU64List_mono grow5 hshape, stream_mono (grow34.trans grow5) hq,
-        bytes, ?_⟩
+        bytes⟩
       · simp [readSysCircuitsN, hread, htail, ok]
       · unfold RepSysCircuitList at hcl ⊢
         rw [sysCircuitNodeEnum_eq] at hcl ⊢
         exact repList_heapMono₂ _ repSysCircuit_mono (grow4.trans grow5)
           (repList_cons_snoc repSysCircuit_mono (repSysCircuit_mono ext2 hcc) hcl)
-      · rw [Nat.succ_mul]
-        omega
 
 end Refine.SysDes
