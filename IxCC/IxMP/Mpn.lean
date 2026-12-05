@@ -29,4 +29,13 @@ a windowed value equation against `IxMP.Spec.natOfWindow` (`IxMP.Mpn.Proof.*`):
 `lshiftPush`, `rshiftPush` (shifts by fewer than 64 bits), `divRem1N` (division by a normalized
 limb with a precomputed reciprocal, `recip`), and the long division by two or more limbs (`divLoop`,
 with the rows `subMulRow`, `addRow`, the digit estimate `qhat` and the add-back `addBackLoop`).
+
+**Definition assertions.** Every loop here that allocates nothing carries `@[no_alloc, bounded_stack]`
+(`IxCK.Source.AssertsAttr`): `addNLoop`, `incLoop`, `addNInLoop`, `subNLoop`, `decLoop`, `subNInLoop`,
+`cmpNLoop`, `mul1Loop`, `addMul1Loop`, `subMul1Loop`, `mulRowLoop`, `addMulRowLoop`, `subMulRowLoop`,
+`addRowLoop`, `addBackLoop`, `divLoop`, `divRem1NLoop`. In a program compiled by `ixcc` that reaches
+one of them, the assertion is checked by `DefAsserts` on the replayed artifact (a check of the compiled
+call graph; it is not part of the `verify-exe` theorem). The push loops (`addPushLoop`, `subPushLoop`,
+`lshiftLoop`, `rshiftLoop`) allocate and carry none; neither do the non-recursive wrappers, which are
+inlined (an assertion on a definition that does not survive compilation is refused).
 -/

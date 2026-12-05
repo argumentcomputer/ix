@@ -1,4 +1,5 @@
 import IxMP.Word
+import IxCK.Source.AssertsAttr
 
 /-!
 # Division by one limb (`IxMP.Mpn.Div`)
@@ -23,6 +24,8 @@ select, each its own `let`.
 -/
 
 set_option autoImplicit false
+
+open scoped Ix.Modes
 
 namespace IxMP.Mpn
 
@@ -106,6 +109,7 @@ def divR (d v r u0 : UInt64) : UInt64 :=
 
 /-- The loop of `divRem1N`: divides `a[0, k)` (in place) with the remainder `r` carried in from above,
 then writes the remainder into the last limb of `a`. -/
+@[no_alloc, bounded_stack]
 def divRem1NLoop (a : Array UInt64) (d v : UInt64) (k : Nat) (r : UInt64) : Array UInt64 :=
   if hk : 0 < k then
     if h : k - 1 < a.size then
