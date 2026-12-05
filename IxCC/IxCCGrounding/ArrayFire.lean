@@ -358,6 +358,20 @@ def arrayStmtOk (env : KEnv) (ak : ArrayKeys) (lo : ListOpsKeys) (kc kThm : KKey
               mt5) mt4) mt3) mt2) mt1
     | _ => False
 
+/-- `Array.mk` has no stored-equation reading: no entry satisfies `arrayStmtOk` at `.mk`, so the
+grounding never fires a `.mk` array entry (`arrayB` refuses it). A regression pin for the
+theorem-free array entries (`Table.Array.checkArrayPrim`), which only the uncertified level admits. -/
+theorem arrayStmtOk_mk_false {env : KEnv} {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey} :
+    ¬ arrayStmtOk env ak lo kc kThm .mk := by
+  rintro ⟨_, _, _, _, _, _, _, hty, _⟩
+  exact hty
+
+/-- `Array.getInternal` has no stored-equation reading either (as `arrayStmtOk_mk_false`). -/
+theorem arrayStmtOk_getInternal_false {env : KEnv} {ak : ArrayKeys} {lo : ListOpsKeys}
+    {kc kThm : KKey} : ¬ arrayStmtOk env ak lo kc kThm .getInternal := by
+  rintro ⟨_, _, _, _, _, _, _, hty, _⟩
+  exact hty
+
 /-- Program-level constructor pins needed by `Program.asArray?` / `Program.mkArray?`. -/
 structure ArrayPinsOk (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
     (S : CId → Prop) (ak : ArrayKeys) : Prop where

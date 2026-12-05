@@ -2381,3 +2381,25 @@ end ConclusionsW3
 
 /-- info: 'IxCC.Grounding.bigNat_cmp_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_src_sound
+
+/-! ## Theorem-free array entries never fire in the grounding (array-entry review)
+
+`mk` and `getInternal` have no stored-equation reading: `arrayStmtOk` is `False` at both, so
+`arrayB` never accepts an entry for them, and a theorem-free array entry
+(`Table.Array.checkArrayPrim`, admitted only at the uncertified level) is refused by every
+grounding check. The two `example`s pin the statements, so a later widening of `arrayStmtOk`
+cannot admit them silently. -/
+
+example : ∀ {env ak lo kc kThm},
+    ¬ IxCC.Grounding.arrayStmtOk env ak lo kc kThm IxCC.Src.ArrayOp.mk :=
+  IxCC.Grounding.arrayStmtOk_mk_false
+
+example : ∀ {env ak lo kc kThm},
+    ¬ IxCC.Grounding.arrayStmtOk env ak lo kc kThm IxCC.Src.ArrayOp.getInternal :=
+  IxCC.Grounding.arrayStmtOk_getInternal_false
+
+/-- info: 'IxCC.Grounding.arrayStmtOk_mk_false' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_mk_false
+
+/-- info: 'IxCC.Grounding.arrayStmtOk_getInternal_false' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayStmtOk_getInternal_false
