@@ -225,16 +225,18 @@ def algsScanOp (base : Nat) (pre : String) (mpn t : Nat) : OpSpec :=
   { code := base + t, name := s!"{pre}{t}", timeShape := fun n => (n, n, 0), mpn := some mpn }
 
 /-- `ixmp-algs` (lane A, adopted by lane S): IxMP's subquadratic multiplication (`IxmpAlgs.lean`,
-which imports `IxMP.Nat.MulFast`): `Natural.mulFast` (Karatsuba in one work buffer) at the balanced
-shape and three unbalanced ones (`mul-2to1`, `mul-4to1`, `mul-3to2` differ from `mul` only in their
-timing shapes), lane M's schoolbook `Natural.mul` beside it (`mul-school`), `mulFastWith 0 T` (`kT`:
-the work buffer from two limbs, Karatsuba down to `T` limbs; `k2`, `k3`, `k5` reach every node shape
-in the differential test), the squarings `sqrFast` (`sqr`), `sqrFastWith 0 T` (`sT`) beside
-`Natural.mul a a` (`sqr-school`), the work buffer's schoolbook product `IxMP.Mpn.mulBaseW`
-(`mul-basebuf`) and its setup alone (`setup`, computing `a + B^na b`). Ops `sqr`, `sqr-school`, `sT`
-compute `a * a`. GMP rows: `mpn_mul` (`mpn_sqr` for the squarings) and, as `alt`, GMP's own
-basecase `__gmpn_mul_basecase` (`__gmpn_sqr_basecase`, which fails above 32 limbs in the
-distribution build). Lane A's Toom-3 ops (`5000 + t`, `7000 + t`) wait for its A3 on `jcb/ixmp`. -/
+which imports `IxMP.Nat.MulFast`): `Natural.mulFast` (Toom-3 from `toom3Threshold` and Karatsuba in
+one work buffer) at the balanced shape and three unbalanced ones (`mul-2to1`, `mul-4to1`, `mul-3to2`
+differ from `mul` only in their timing shapes), lane M's schoolbook `Natural.mul` beside it
+(`mul-school`), `mulFastWith 0 T` (`kT`: the work buffer from two limbs, Karatsuba down to `T` limbs;
+`k2`, `k3`, `k5` reach every node shape in the differential test), `mulFastWith3 0 T T` (`ttT`: Toom-3
+and Karatsuba down to `T` limbs, every Toom node shape) and `mulFastWith3 0 K T` (`tT`: the Toom-3
+threshold scan), the squarings `sqrFast` (`sqr`), `sqrFastWith 0 T` (`sT`) beside `Natural.mul a a`
+(`sqr-school`), the work buffer's schoolbook product `IxMP.Mpn.mulBaseW` (`mul-basebuf`) and its
+setup alone (`setup`, computing `a + B^na b`). Ops `sqr`, `sqr-school`, `sT` compute `a * a`. GMP
+rows: `mpn_mul` (`mpn_sqr` for the squarings) and, as `alt`, GMP's own basecase
+`__gmpn_mul_basecase` (`__gmpn_sqr_basecase`, which fails above 32 limbs in the distribution
+build). -/
 def ixmpAlgs : FixtureSpec where
   name := "ixmp-algs"
   subject := "IxmpAlgs"
@@ -258,7 +260,9 @@ def ixmpAlgs : FixtureSpec where
     { code := 7, name := "mul-basebuf", timeShape := fun n => (n, n, 0), mpn := some 110,
       alt := some ("basecase", 114) },
     { code := 8, name := "setup", timeShape := fun n => (n, n, 0) }] ++
-  algsThresholds.map (algsScanOp 1000 "k" 110) ++ algsThresholds.map (algsScanOp 2000 "s" 115)
+  algsThresholds.map (algsScanOp 1000 "k" 110) ++ algsThresholds.map (algsScanOp 2000 "s" 115) ++
+  [3, 5, 9].map (algsScanOp 5000 "tt" 110) ++
+  [48, 96, 128, 192, 256, 384, 512].map (algsScanOp 7000 "t" 110)
 
 def fixtures : List FixtureSpec :=
   [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs]

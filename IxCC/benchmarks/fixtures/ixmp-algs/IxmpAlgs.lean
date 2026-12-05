@@ -2,13 +2,12 @@ import IxMP.Nat.MulFast
 
 /-! # IxMP fixture `ixmp-algs`: the subject program (lane A)
 
-IxMP's subquadratic multiplication `IxMP.Natural.mulFast` (Karatsuba, `toNat_mulFast`),
-`mulFastWith top thr` (all constants, `toNat_mulFastWith`) and the squarings `sqrFast`,
-`sqrFastWith top thr` (`toNat_sqrFast`, `toNat_sqrFastWith`), fenced in `IxCCTests.Fences.IxMPAlgs`;
-lane M's schoolbook `IxMP.Natural.mul` (`toNat_mul`) beside them for timing. Harness interface,
-operand generator and checksum as in `ixmp-add`. (Lane S, adopting lane A's file: the Toom-3 ops
-`5000 + t` and `7000 + t` are left out until lane A's A3 is on `jcb/ixmp`: not registered, and the
-subject returns no limbs for them.)
+IxMP's subquadratic multiplication `IxMP.Natural.mulFast` (Toom-3 and Karatsuba, `toNat_mulFast`),
+`mulFastWith top thr`, `mulFastWith3 top thr t3` (all constants, `toNat_mulFastWith`,
+`toNat_mulFastWith3`) and the squarings `sqrFast`, `sqrFastWith top thr` (`toNat_sqrFast`,
+`toNat_sqrFastWith`), fenced in `IxCCTests.Fences.IxMPAlgs`; lane M's schoolbook `IxMP.Natural.mul`
+(`toNat_mul`) beside them for timing. Harness interface, operand generator and checksum as in
+`ixmp-add`.
 
 `entry op na nb shape reps`; ops 5, 6, `2000 + t` and `4000 + t` compute `a * a`, op 8 computes
 `a + B^na b`, the others `a * b`: 0, 2, 3, 4 `mulFast` (2–4 only differ in the harness's timing
@@ -16,9 +15,10 @@ shapes); 1 `Natural.mul` (schoolbook); `1000 + t` `mulFastWith 0 t` (the work bu
 recursion threshold `t`: the threshold scan; `t = 2, 3, 5` take Karatsuba down to two, three, five
 limbs); 5 `sqrFast`; 6 `Natural.mul a a` (schoolbook); `2000 + t` `sqrFastWith 0 t`; `3000 + t`,
 `4000 + t` `mulFastWith t K`, `sqrFastWith t S` (the work buffer from `t` limbs with the committed
-recursion thresholds: the buffer scan); 7 the schoolbook product in the work buffer
-(`IxMP.Mpn.mulBaseW`), 8 the work buffer's setup alone (built from `a`, `b` and popped back): timing
-only. -/
+recursion thresholds: the buffer scan); `5000 + t` `mulFastWith3 0 t t` (Toom-3 and Karatsuba down to
+`t` limbs: coverage of every Toom node shape); `7000 + t` `mulFastWith3 0 K t` (the Toom-3 threshold
+scan); 7 the schoolbook product in the work buffer (`IxMP.Mpn.mulBaseW`), 8 the work buffer's setup
+alone (built from `a`, `b` and popped back): timing only. -/
 namespace IxmpAlgs
 
 /-- `2^63` and the all-ones limb, built without a `Nat` literal at or above `2^63`. -/
@@ -118,7 +118,8 @@ def run (op : Nat) (x y : IxMP.Natural) : Array UInt64 :=
     (IxMP.Natural.mulFastWith (op - 3000) IxMP.Natural.karatsubaThreshold x y).limbs
   else if op < 5000 then
     (IxMP.Natural.sqrFastWith (op - 4000) IxMP.Natural.karatsubaSqrThreshold x).limbs
-  else #[]
+  else if op < 6000 then (IxMP.Natural.mulFastWith3 0 (op - 5000) (op - 5000) x y).limbs
+  else (IxMP.Natural.mulFastWith3 0 IxMP.Natural.karatsubaThreshold (op - 7000) x y).limbs
 
 def benchLoop (op : Nat) (x x2 y : IxMP.Natural) : Nat → Nat → Nat
   | 0, acc => acc
