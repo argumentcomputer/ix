@@ -122,6 +122,27 @@ def RVal.asArr : {nc : Bool} → Heap nc → RVal → Option (List RVal)
   | _, _, .ctor0 c => if c.key = .arr then some [] else none
   | _, _, _ => none
 
+/-- `asArr` at a location, in either mode: a live array cell's elements (in the big-`Nat` mode, not
+a natural's leaf cell). -/
+theorem RVal.asArr_loc (H : Heap nc) (ℓ : Nat) :
+    RVal.asArr H (.loc ℓ) =
+      match H.cell? ℓ with
+      | some (.live _ m b) =>
+        if b.ctor.key = .arr ∧ natCellAt nc m b = none then some b.fields else none
+      | _ => none := by
+  cases nc with
+  | false =>
+    cases hc : H.cell? ℓ with
+    | none => simp [RVal.asArr, hc]
+    | some c => cases c <;> simp [RVal.asArr, natCellAt, hc]
+  | true =>
+    cases hc : H.cell? ℓ with
+    | none => simp [RVal.asArr, hc]
+    | some c =>
+      cases c with
+      | dead => simp [RVal.asArr, hc]
+      | live r m b => simp only [RVal.asArr, hc] <;> rfl
+
 /-- Read a finite boxed `List` constructor spine in heap `H` under pinned `nilCtor`/`consCtor`
 with depth fuel `fuel`. -/
 def RVal.asListAux (nilCtor consCtor : Fir.CtorInfo) (H : Heap nc) : Nat → RVal → Option (List RVal)
@@ -159,6 +180,24 @@ def PVal.asNat : {nc : Bool} → Heap nc → PVal → Option Nat
     | some (.live _ m b) => natCell? m b
     | _ => none
   | _, _, _ => none
+
+/-- A pending Own value as a natural is the value's (`RVal.natIn`), in either mode. -/
+theorem PVal.asNat_val (H : Heap nc) (v : RVal) : PVal.asNat H (.val v) = v.natIn H := by
+  cases v with
+  | loc ℓ =>
+    rw [RVal.natIn_loc]
+    cases nc with
+    | false =>
+      cases hc : H.cell? ℓ with
+      | none => simp [PVal.asNat]
+      | some c => cases c <;> simp [PVal.asNat]
+    | true =>
+      cases hc : H.cell? ℓ with
+      | none => simp [PVal.asNat, hc]
+      | some c => cases c <;> simp [PVal.asNat, hc]
+  | lit l => cases l <;> simp [PVal.asNat, RVal.natIn]
+  | ctor0 _ => simp [PVal.asNat, RVal.natIn]
+  | erased => simp [PVal.asNat, RVal.natIn]
 
 def PVal.asArr (H : Heap nc) : PVal → Option (List PVal)
   | .val v => (v.asArr H).map (·.map .val)

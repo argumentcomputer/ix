@@ -170,26 +170,26 @@ theorem primStep_conservative (Γ : Ctx) (op : Lam.Prim) (x : Var) (args : List 
 
 /-- A scalar primitive's signature is today's (`lamSig`). -/
 theorem primSig_of_not_arr (ctors : List Lam.CtorInfo) {op : Lam.Prim} (hp : op.isArr = false)
-    (arity : Nat) : primSig ctors op arity = lamSig op arity := by
+    (arity : Nat) {natCells : Bool} : primSig ctors op arity natCells = lamSig op arity natCells := by
   cases op <;> first | rfl | cases hp
 
 /-- An array primitive's signature is `arrSig`'s, its unique-result claim kept when the table
 leaves the reserved key field-less. -/
-theorem primSig_arr (ctors : List Lam.CtorInfo) (op : Src.ArrOp) (arity : Nat) :
-    primSig ctors (.arr op) arity = (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0)) :=
+theorem primSig_arr (ctors : List Lam.CtorInfo) (op : Src.ArrOp) (arity : Nat) {natCells : Bool} :
+    primSig ctors (.arr op) arity natCells = (arrSig op).uniqueIf (ctor0Valid ctors (Fir.arrInfo 0)) :=
   rfl
 
 /-- An accepted primitive step was `primStep` under the primitive's signature (`primSig`). -/
 theorem bindStep_prim {Γ Γ' : Ctx} {x : Var} {op : Lam.Prim} {args : List Arg}
-    {borrows : BorrowSigs} {uniqs : UniqSigs} {ctors : List Lam.CtorInfo}
-    (h : bindStep Γ x (.prim op args) borrows uniqs ctors = .ok Γ') :
-    primStep Γ (primSig ctors op args.length) x args = .ok Γ' := h
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {ctors : List Lam.CtorInfo} {natCells : Bool}
+    (h : bindStep Γ x (.prim op args) borrows uniqs ctors natCells = .ok Γ') :
+    primStep Γ (primSig ctors op args.length natCells) x args = .ok Γ' := h
 
 /-- An accepted scalar primitive step was `primStep` under `lamSig`. -/
 theorem bindStep_prim_scalar {Γ Γ' : Ctx} {x : Var} {op : Lam.Prim} {args : List Arg}
-    {borrows : BorrowSigs} {uniqs : UniqSigs} {ctors : List Lam.CtorInfo}
-    (hp : op.isArr = false) (h : bindStep Γ x (.prim op args) borrows uniqs ctors = .ok Γ') :
-    primStep Γ (lamSig op args.length) x args = .ok Γ' := by
+    {borrows : BorrowSigs} {uniqs : UniqSigs} {ctors : List Lam.CtorInfo} {natCells : Bool}
+    (hp : op.isArr = false) (h : bindStep Γ x (.prim op args) borrows uniqs ctors natCells = .ok Γ') :
+    primStep Γ (lamSig op args.length natCells) x args = .ok Γ' := by
   rw [← primSig_of_not_arr ctors hp]; exact bindStep_prim h
 
 /-- **The checker's binding step is `bindCtx`**, on every right-hand side but an array primitive

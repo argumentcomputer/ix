@@ -40,7 +40,7 @@ structure OwnedEntry (borrows : BorrowSigs) (uniqs : UniqSigs) (retUniq : Bool)
   erases : eraseCode eo.body = ef.body
   typed : checkCode (if ef.isRec then Δd.insert ef.id captured else Δd)
     (Γd.enterWith captured ef.params (jUniqs.getD ef.id [])) eo.body
-    borrows uniqs retUniq ctors known jUniqs strictCtor0 = .ok ()
+    borrows uniqs retUniq ctors known jUniqs strictCtor0 nc = .ok ()
   /-- Immediates of the declaration denote themselves in every heap (and valid immediates keep `ImmUniq`). -/
   imm : ∀ x, Γd.isImm x = true → ∃ v w, eo.env.get? x = some v ∧ ef.env.get? x = some w ∧
     ImmVal v ∧ (Γd.isUniq x = true → ImmUniq ctors v strictCtor0) ∧ ∀ H : Heap nc, Proof.Den H v w
@@ -114,15 +114,15 @@ structure OwnedState (functions : Signatures) (H : Heap nc) (external : Nat → 
 
 def AtClockOwned (F : Fir.Program) (candidate : Src.NatMap Code) (k : Nat)
     (borrows : BorrowSigs := .leaf) (uniqs : UniqSigs := .leaf)
-    (strictCtor0 : Bool := true) : Prop :=
-  ∀ {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
+    (strictCtor0 : Bool := true) (natCells : Bool := false) : Prop :=
+  ∀ {H : Heap natCells} {external : Nat → Nat} {priv : Nat → Prop} {retUniq : Bool}
     {live : List Var} {Γ : Ctx} {Δ : JCtx} {jUniqs : JUniq} {ρf : Fir.Env} {ρo : Own.Env}
     {owned : List RVal} {slots : Src.NatMap RVal} {slotVals : List RVal}
     {lex : Joins} {Jf : List Fir.JEntry} {Jo : List JEntry} (c : Code),
     OwnedState (signatures F) H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0 →
     scopeOk (signatures F) live (stackArities Jf) (eraseCode c) = true →
-    checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 = .ok () →
+    checkCode Δ Γ c borrows uniqs retUniq F.ctors F.known jUniqs strictCtor0 natCells = .ok () →
     ResultRelFull H external priv F.ctors retUniq strictCtor0 (Fir.eval F k ρf Jf (eraseCode c))
       (eval { source := F, bodies := candidate, borrows, uniqs } k ρo Jo H c slots)
 

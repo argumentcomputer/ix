@@ -293,6 +293,16 @@ theorem natCellAt_of_table {nc : Bool} {ctors : List Lam.CtorInfo} {m : OMode} {
 theorem natCellAt_static {nc : Bool} (b : Body) : natCellAt nc .static b = none := by
   cases nc <;> simp
 
+/-- A cell under a constructor whose key is not the reserved `.arr` is not a natural's. -/
+theorem natCellAt_of_key_ne {nc : Bool} {m : OMode} {b : Body} (h : b.ctor.key ≠ .arr) :
+    natCellAt nc m b = none :=
+  natCellAt_of_ctor_ne (fun he => h (by rw [he]; rfl))
+
+/-- An array cell (`Fir.arrInfo`, tag 0) is not a natural's (`natInfo`, tag 1). -/
+theorem natCellAt_arr {nc : Bool} {m : OMode} (n : Nat) (fs : List RVal) :
+    natCellAt nc m { ctor := Fir.arrInfo n, fields := fs } = none :=
+  natCellAt_of_ctor_ne (by simp [Fir.arrInfo, natInfo])
+
 /-- `asCtor` at a location, in either mode. -/
 theorem RVal.asCtor_loc (K : Lam.Known) {nc : Bool} (H : Heap nc) (ℓ : Nat) :
     RVal.asCtor K H (.loc ℓ) =

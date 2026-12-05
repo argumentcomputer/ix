@@ -188,7 +188,7 @@ theorem OwnedState.declare (st : OwnedState functions H external live Γ ρf ρo
     (hnd : nodupVars captured = true) (hneed : Γ.needCaptured j captured = .ok ())
     (htyped : checkCode (if rec then Δ.insert j captured else Δ)
       (Γ.enterWith captured ps (jUniqs.getD j [])) body
-      borrows uniqs retUniq ctors K jUniqs strictCtor0 = .ok ())
+      borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok ())
     (hnone : (stackArities Jf).lookup j = none) (hf : fresh live ps = true)
     (hb : scopeOk functions (live ++ ps)
       (if rec then (j, ps.length) :: stackArities Jf else stackArities Jf) (eraseCode body) = true) :
@@ -272,7 +272,7 @@ theorem jump_body_refs_with_uniq (st : OwnedState functions H external live Γ �
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
             (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 = .ok () ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
           SameRefs owned owned' ∧
@@ -465,7 +465,7 @@ theorem jump_body_refs_with (st : OwnedState functions H external live Γ ρf ρ
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
             (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 = .ok () ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
           SameRefs owned owned') := by
@@ -492,7 +492,7 @@ theorem jump_body_with_uniq (st : OwnedState functions H external live Γ ρf ρ
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
             (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 = .ok () ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
           (∀ p, p ∈ Ctx.entryUniqueParams ef.params (jUniqs.getD j []) → Γb.isUniq p = true)) := by
@@ -517,7 +517,7 @@ theorem jump_body_refs (st : OwnedState functions H external live Γ ρf ρo own
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
             (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K = .ok () ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K (natCells := nc) = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true ∧
           SameRefs owned owned') :=
@@ -541,7 +541,7 @@ theorem jump_body_with (st : OwnedState functions H external live Γ ρf ρo own
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
             (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] jUniqs strictCtor0 ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 = .ok () ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K jUniqs strictCtor0 nc = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true) := by
   obtain ⟨vs, ws, eo, resto, h₁, h₂, h₃, h₄, h₅, h₆, h₇⟩ := jump_body_refs_with st hΔ h1 h2 h3 hl
@@ -566,7 +566,7 @@ theorem jump_body (st : OwnedState functions H external live Γ ρf ρo owned le
           OwnedState functions H external (lexd ++ ef.params) Γb
             (Fir.bindAll ef.env ef.params ws) (Own.bindAll eo.env eo.params vs) owned' lexb Δb
             (ef.after restf) (eo.after resto) borrows uniqs retUniq ctors K priv .leaf [] ∧
-          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K = .ok () ∧
+          checkCode Δb Γb eo.body borrows uniqs retUniq ctors K (natCells := nc) = .ok () ∧
           eraseCode eo.body = ef.body ∧
           scopeOk functions (lexd ++ ef.params) (stackArities (ef.after restf)) ef.body = true) :=
   jump_body_with (jUniqs := .leaf) st hΔ h1 h2 h3 hl

@@ -26,6 +26,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var Arg)
@@ -67,7 +69,7 @@ theorem refsIn_zero_of_avoid {l : Nat} : ∀ {xs : List RVal}, (∀ v, v ∈ xs 
     simp only [refsIn, hx, ↓reduceIte, Nat.zero_add]
     exact refsIn_zero_of_avoid (fun v hv => h v (List.mem_cons_of_mem _ hv))
 
-theorem canDup_mem {H : Heap} {external : Nat → Nat} {pending : List RVal} {v : RVal}
+theorem canDup_mem {H : Heap nc} {external : Nat → Nat} {pending : List RVal} {v : RVal}
     (hb : Balance H external pending) (hv : v ∈ pending) : CanDup H v := by
   cases v with
   | loc l =>
@@ -78,11 +80,11 @@ theorem canDup_mem {H : Heap} {external : Nat → Nat} {pending : List RVal} {v 
   | lit _ | ctor0 _ | erased => trivial
 
 /-- An element of an array is backed by an edge of its cell. -/
-theorem asArr_borrowVal {H : Heap} {a u : RVal} {fs : List RVal} (h : a.asArr H = some fs)
+theorem asArr_borrowVal {H : Heap nc} {a u : RVal} {fs : List RVal} (h : a.asArr H = some fs)
     (hu : u ∈ fs) : BorrowVal H u := by
   cases a with
   | loc l =>
-    simp only [RVal.asArr] at h
+    rw [RVal.asArr_loc] at h
     split at h
     · next rc m b hc =>
       split at h
@@ -104,7 +106,7 @@ theorem asArr_borrowVal {H : Heap} {a u : RVal} {fs : List RVal} (h : a.asArr H 
   | lit _ | erased => simp [RVal.asArr] at h
 
 /-- An element of a pinned boxed list in `H` is backed by an edge of its `cons` cell. -/
-theorem asListAux_borrowVal {H : Heap} {nilC consC : Fir.CtorInfo} :
+theorem asListAux_borrowVal {H : Heap nc} {nilC consC : Fir.CtorInfo} :
     ∀ (fuel : Nat) {v u : RVal} {fs : List RVal},
       RVal.asListAux nilC consC H fuel v = some fs → u ∈ fs → BorrowVal H u
   | _, .ctor0 _, _, _, h, hu => by
@@ -149,18 +151,19 @@ theorem asListAux_borrowVal {H : Heap} {nilC consC : Fir.CtorInfo} :
                   · exact asListAux_borrowVal fuel hfs' hu'
           · cases h
 
-theorem asList_borrowVal {H : Heap} {nilC consC : Fir.CtorInfo} {l u : RVal} {fs : List RVal}
+theorem asList_borrowVal {H : Heap nc} {nilC consC : Fir.CtorInfo} {l u : RVal} {fs : List RVal}
     (h : l.asList nilC consC H = some fs) (hu : u ∈ fs) : BorrowVal H u :=
   asListAux_borrowVal (H.size + 1) h hu
 
-theorem asArr_cell {H : Heap} {l rc : Nat} {m : OMode} {b : Body} {fs : List RVal}
+theorem asArr_cell {H : Heap nc} {l rc : Nat} {m : OMode} {b : Body} {fs : List RVal}
     (hc : H.cell? l = some (.live rc m b)) (h : (RVal.loc l).asArr H = some fs) : fs = b.fields := by
-  simp only [RVal.asArr, hc] at h
+  rw [RVal.asArr_loc, hc] at h
+  simp only at h
   split at h
   · exact (Option.some.inj h).symm
   · cases h
 
-theorem uniqueBody_some {H : Heap} {l : Nat} {b : Body} (h : uniqueBody H l = some b) :
+theorem uniqueBody_some {H : Heap nc} {l : Nat} {b : Body} (h : uniqueBody H l = some b) :
     H.cell? l = some (.live 1 .dyn b) := by
   unfold uniqueBody at h
   split at h
@@ -199,7 +202,7 @@ theorem refsIn_set (k : Nat) : ∀ {fs : List RVal} {i : Nat} {old : RVal} (v : 
 /-- **What an in-place update is**: `set`, `push` or `pop` of a cell with one reference, whose
 token the primitive consumes first; the old elements and the other consumed values are, location
 by location, the new elements and the ones the update drops, which were the cell's. -/
-theorem inPlace_spec {H : Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
+theorem inPlace_spec {H : Heap nc} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {op : Src.ArrOp}
     {vs us removed : List RVal} {l : Nat}
     (hin : inPlace H op vs = some (l, removed))
     (he : op.eval (Own.pmodel H lc) (vs.map .val) = .ok (.arr (us.map .val))) :
@@ -336,7 +339,7 @@ theorem evalArgs_avoid {Γ : Ctx} {ρo : Own.Env} {l : Nat}
 
 /-- **The consumed arguments' tokens**: after `takeConsumed`, the tokens taken are, location by
 location, the values the signature consumes (`consumedVals`; a literal or an immediate is free). -/
-theorem takeConsumed_vals {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
+theorem takeConsumed_vals {H : Heap nc} {ρf : Fir.Env} {ρo : Own.Env} :
     ∀ {us : List ArgUse} {args : List Arg} {vs : List RVal} {Γ Γ' : Ctx} {owned : List RVal},
       TakeInv H Γ ρf ρo owned → Own.evalArgs ρo args = some vs →
       takeConsumed Γ us args = .ok Γ' →
@@ -398,7 +401,7 @@ theorem takeConsumed_vals {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
 /-- Incrementing values each held among the roots or backed by an edge (an array's elements):
 the roots gain them; edges, every value's readback, every reachable cell and every live body are
 kept. -/
-theorem incList_held {H : Heap} {external : Nat → Nat} {P : Nat → Prop} :
+theorem incList_held {H : Heap nc} {external : Nat → Nat} {P : Nat → Prop} :
     ∀ (vs : List RVal) {roots : List RVal},
       Balance H external roots →
       (∀ u, u ∈ vs → u ∈ roots ∨ BorrowVal H u) →
@@ -448,7 +451,7 @@ theorem incList_held {H : Heap} {external : Nat → Nat} {P : Nat → Prop} :
 /-! ## Releasing the consumed values -/
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
@@ -458,7 +461,7 @@ variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : Li
 reset slots, the unique variables and the immediates). -/
 theorem OwnedPre.localPriv_releaseIf (pre : OwnedPre functions H external live Γ ρf ρo owned lex Δ
       Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
-    {H' : Heap} {owned' : List RVal} {rel : Bool}
+    {H' : Heap nc} {owned' : List RVal} {rel : Bool}
     (pre' : OwnedPre functions H' external live (if rel then Γ.release else Γ) ρf ρo owned' lex Δ
       Jf Jo borrows uniqs retUniq ctors K priv slots slotVals jUniqs strictCtor0)
     {l : Nat} (h : pre'.localPriv l) : pre.localPriv l := by
@@ -505,7 +508,7 @@ end
 
 /-! ## The step -/
 
-theorem dens_of_pdens_map {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap} :
+theorem dens_of_pdens_map {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap nc} :
     ∀ {us : List RVal} {ws : List Fir.Val},
       Own.Proof.PDens lc H (us.map .val) ws → Sem.Forall2 (Proof.Den H) us ws
   | [], _, h => by cases h; exact .nil
@@ -515,12 +518,11 @@ theorem dens_of_pdens_map {lc : Option (Fir.CtorInfo × Fir.CtorInfo)} {H : Heap
       cases hp with
       | val hd => exact .cons hd (dens_of_pdens_map hps)
 
-/-- **Allocating a boxed linked list spine (`allocListStep`) under ownership balance**:
-increments each borrowed element `x ∈ xs`, allocates a fresh `consC` cell `[x, acc]`, and
-preserves `Balance`, `Den`, `BorrowVal`, `ReachablePreserved`, `asCtor`, and `PrivPreserved`. -/
-theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat} {P : Nat → Prop}
-    {roots : List RVal} :
-    ∀ {xs : List RVal} {wsHead wsTail : List Fir.Val} {H : Heap} {acc : RVal},
+/-- `allocListStep_owned` in either mode, for a `cons` constructor whose key is not the reserved
+`.arr` in the big-`Nat` mode (so its cells are not naturals'). -/
+theorem allocListStep_ownedN {nilC consC : Fir.CtorInfo} {external : Nat → Nat} {P : Nat → Prop}
+    {roots : List RVal} (hcons : nc = true → consC.key ≠ .arr) :
+    ∀ {xs : List RVal} {wsHead wsTail : List Fir.Val} {H : Heap nc} {acc : RVal},
       Sem.Forall2 (Proof.Den H) xs wsHead →
       Balance H external (acc :: roots) →
       Proof.Den H acc (Fir.Val.ofList nilC consC wsTail) →
@@ -568,7 +570,10 @@ theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat}
       (hden₁ v w hd).ext (Proof.Ext.alloc .rc H₁ bCons)
     have hlocD : Proof.Den H₂ loc (Fir.Val.ofList nilC consC (wx :: wsTail)) := by
       simpa only [Fir.Val.ofList, loc, H₂, bCons] using
-        Proof.den_alloc .rc H₁ consC (.cons (hden₁ x wx hxD) (.cons (hden₁ acc _ haccD) .nil))
+        Proof.den_allocN .rc H₁ consC (.cons (hden₁ x wx hxD) (.cons (hden₁ acc _ haccD) .nil))
+          (by cases nc with
+            | false => rfl
+            | true => exact natCellAt_of_key_ne (hcons rfl))
     have hbrw₂ : ∀ v, BorrowVal H v → BorrowVal H₂ v := fun v hv => (hv.inc hi).alloc bCons
     have hrp₂ : ReachablePreserved H H₂ external :=
       (ReachablePreserved.inc hi).trans (ReachablePreserved.alloc H₁ external bCons)
@@ -592,7 +597,7 @@ theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat}
       have hsz2 : H₂.size = H.size + 1 := by rw [Proof.alloc_size, hsz₁]
       exact ⟨by omega, (hpriv₂ l hl).2⟩
     obtain ⟨r, H', hal', hb', hrD', hden', hbrw', hrp', hac', hpriv', hrP'⟩ :=
-      allocListStep_owned (nilC := nilC) (consC := consC) (external := external) (P := P)
+      allocListStep_ownedN (nilC := nilC) (consC := consC) (external := external) (P := P) hcons
         (roots := roots) (wsTail := wx :: wsTail)
         (Sem.Forall2.mono hden₂ hxsD) hbal₂ hlocD
         (fun u hu => hbrw₂ u (hbrw u (List.mem_cons_of_mem _ hu))) hPl₂ hxsP' hlocP
@@ -602,6 +607,31 @@ theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat}
     · simp only [allocListStep, hi, bind, Option.bind]
       exact hal'
     · simpa only [List.reverse_cons, List.append_assoc, List.singleton_append] using hrD'
+
+/-- **Allocating a boxed linked list spine (`allocListStep`) under ownership balance**:
+increments each borrowed element `x ∈ xs`, allocates a fresh `consC` cell `[x, acc]`, and
+preserves `Balance`, `Den`, `BorrowVal`, `ReachablePreserved`, `asCtor`, and `PrivPreserved`. -/
+theorem allocListStep_owned {nilC consC : Fir.CtorInfo} {external : Nat → Nat} {P : Nat → Prop}
+    {roots : List RVal} :
+    ∀ {xs : List RVal} {wsHead wsTail : List Fir.Val} {H : Heap} {acc : RVal},
+      Sem.Forall2 (Proof.Den H) xs wsHead →
+      Balance H external (acc :: roots) →
+      Proof.Den H acc (Fir.Val.ofList nilC consC wsTail) →
+      (∀ u, u ∈ xs → BorrowVal H u) →
+      (∀ l, P l → l < H.size ∧ edgeCount H l = 0) →
+      (∀ l, P l → refsIn l xs = 0) →
+      (∀ l, P l → acc ≠ .loc l) →
+      ∃ r H', allocListStep consC H acc xs = some (r, H') ∧
+        Balance H' external (r :: roots) ∧
+        Proof.Den H' r (Fir.Val.ofList nilC consC (wsHead.reverse ++ wsTail)) ∧
+        (∀ v w, Proof.Den H v w → Proof.Den H' v w) ∧
+        (∀ v, BorrowVal H v → BorrowVal H' v) ∧
+        ReachablePreserved H H' external ∧
+        (∀ (K : Lam.Known) (v : RVal) (key : Key.CtorKey) (fs : List RVal),
+          v.asCtor K H = some (key, fs) → v.asCtor K H' = some (key, fs)) ∧
+        PrivPreserved H H' P ∧
+        (∀ l, P l → r ≠ .loc l) :=
+  allocListStep_ownedN (nc := false) (fun h => nomatch h)
 
 theorem forall2_reverse {α β : Type} {R : α → β → Prop} :
     ∀ {xs : List α} {ys : List β}, Sem.Forall2 R xs ys → Sem.Forall2 R xs.reverse ys.reverse
@@ -615,7 +645,7 @@ theorem uniqueIf_fresh {s : PrimSig} {ok : Bool} (h : s.result = .fresh true) :
   simp [PrimSig.uniqueIf, h]
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {priv : Nat → Prop} {slots : Src.NatMap RVal} {slotVals : List RVal} {jUniqs : JUniq} {strictCtor0 : Bool}
@@ -777,8 +807,8 @@ theorem arr_step {F : Fir.Program}
           have h1 : 0 < edgeCount H l := hbrwUs (.loc l) hu
           have h2 := (pre₁.localPriv_facts hl).2; omega)
       obtain ⟨r, H', hal, hb', hrD, hden', hbrw', hrp', hac', hpriv', hrP⟩ :=
-        allocListStep_owned (nilC := nilC) (consC := consC) (external := external)
-          (P := pre₁.localPriv) (roots := owned₁ ++ slotVals) (wsTail := [])
+        allocListStep_ownedN (nilC := nilC) (consC := consC) (external := external)
+          (P := pre₁.localPriv) (fun _ => (Fir.listCtors_spec hEq).2.2.2.1) (roots := owned₁ ++ slotVals) (wsTail := [])
           (forall2_reverse hdus) hbalNil (Proof.den_ctor0 H nilC) hbrwUs
           (fun _ hl => pre₁.localPriv_facts hl) husLoc (fun _ _ h => by cases h)
       have hev : evalArr H .toList vs lc = .ok (r, H') := by
@@ -895,9 +925,9 @@ theorem arr_step {F : Fir.Program}
         have hden₂ : Proof.Den (H₁.alloc .rc (arrBody (u :: us))).2
             (H₁.alloc .rc (arrBody (u :: us))).1 (.ctor (Fir.arrInfo ws'.length) ws') := by
           rw [← hlen]
-          exact Proof.den_alloc .rc H₁ (Fir.arrInfo (u :: us).length)
+          exact Proof.den_allocN .rc H₁ (Fir.arrInfo (u :: us).length)
             (Sem.Forall2.mono (fun v w hd => by
-              unfold Proof.Den at hd ⊢; rw [← hval₁ v]; exact hd) hdus)
+              unfold Proof.Den at hd ⊢; rw [← hval₁ v]; exact hd) hdus) (natCellAt_arr _ _)
         have hden₃ : Proof.Den H₃ (H₁.alloc .rc (arrBody (u :: us))).1
             (.ctor (Fir.arrInfo ws'.length) ws') := by
           refine hrp₃.den ?_ hden₂
@@ -960,14 +990,14 @@ theorem arr_step {F : Fir.Program}
           exact pre₁.release.call (release_borrowed pre₁.epochs) hrpHold (hpriv₁.trans hpriv₂)
         -- the result: the reused cell, with the new elements
         have hden₁ : Proof.Den H₁ (.loc H.size) (.ctor (Fir.arrInfo (u :: us).length) ws') :=
-          ReachablePreserved.reuseCell_den hcl hb_loc hrc hdus (fun v hv => by
+          ReachablePreserved.reuseCell_denN hcl hb_loc hrc hdus (fun v hv => by
             simp only [arrBody] at hv
             cases v with
             | loc k =>
               have hp := refsIn_pos hv
               have hmk := hmass k
               exact .root (by simp only [holdRoots, refsIn_append]; omega)
-            | lit _ | ctor0 _ | erased => exact .imm (fun _ h => by cases h))
+            | lit _ | ctor0 _ | erased => exact .imm (fun _ h => by cases h)) (natCellAt_arr _ _)
         have hden₂ : Proof.Den H₂ (.loc H.size) (.ctor (Fir.arrInfo ws'.length) ws') := by
           rw [← hlen]
           exact hrp₂.den (.root (by simp only [holdRoots, refsIn, ↓reduceIte]; omega)) hden₁
@@ -996,7 +1026,7 @@ theorem arr_step {F : Fir.Program}
 
 /-- **One binding that calls nothing, against the source's step**: `rhs_step_scalar` for every
 right-hand side but an array primitive, `arr_step` for one. -/
-theorem rhs_step {F : Fir.Program} (pins : BoolPinsOk F)
+theorem rhs_step {H : Heap} {F : Fir.Program} (pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)
