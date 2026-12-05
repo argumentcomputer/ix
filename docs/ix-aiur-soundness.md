@@ -31,8 +31,8 @@ flowchart LR
   FIR0 -- "Sq 3: DONE (77b873933)" --> FIR4
   FIR4 -- "Sq 4: DONE (6e2a4ca51, 8302c2819)" --> AIUR0
   AIUR0 -- "Sq 5: DONE (ed70c0252)" --> AIUR1
-  AIUR1 -- "Sq 6: DONE" --> CORE
-  CORE -- "Sq 7: QUEUED" --> OPT
+  AIUR1 -- "Sq 6: DONE (51ea5cef6)" --> CORE
+  CORE -- "Sq 7: DONE" --> OPT
 ```
 
 | Square | Layer Transition | Status on `gb/ix-aiur-soundness` | Commits / Notes |
@@ -42,8 +42,8 @@ flowchart LR
 | **Sq 3** | `Fir P0 ↔ Fir P4` (`FirChain`, `PtrEq`, `Guess`, folds: `S3-1`..`S3-10`) | **DONE** | [`77b873933`](../IxCCAiur/IxCCAiur/FirPassCompose.lean) |
 | **Sq 4** | `Fir ↔ Aiur Source` (`TypedLower`, `BigNatLower`, `TypedForward`, `BigNatForward`: `S4-01`..`S4-07`, `S5-03`) | **DONE** | [`6e2a4ca51`](../IxCCAiur/IxCCAiur/BigNatClaim.lean), [`8302c2819`](../IxCCAiur/IxCCAiur/BigNatForward.lean) (`TypedForward`, `BigNatForward`, `WordSim`, `BigNatWordBackward`, `Sq4Bridge`, `Audit` §17) |
 | **Sq 5** | `LinkPasses`, `CertifiedBindings23`, `InlineFuse`, `PartialEval`, `FieldLower`, `BoundSound` (`S5-01`..`S5-16`) | **DONE** | [`ed70c0252`](../IxCCAiur/IxCCAiur/Sq5Forward.lean) (`BigBoundHookBelow`, `ix_to_aiur_forward_sq1_to_sq5`, `Audit` §18) |
-| **Sq 6** | `Aiur.Modules.prepare ↔ Aiur.Core` (`S6-01`..`S6-06`, `S7-04`) | **DONE** | 5 modular `Aiur` satellites + `Sq6Bridge` (`ExactEvalFn`, `WidthBridge`, `Represents`/`HeapCells`, `ix_to_aiur_forward_sq1_to_sq6_*`, `Aiur/Audit` + `IxCCAiur/Audit` §19) |
-| **Sq 7** | `Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` (`S7-01`..`S7-11`) | **QUEUED** | K-lane row weighting (`S7-01`/`S7-02`), `MultiStarkBridge` segmented + `EvalFnBounded`, depth/grouping/MultiStark forward completeness (`S7-04` already closed in Sq 6) |
+| **Sq 6** | `Aiur.Modules.prepare ↔ Aiur.Core` (`S6-01`..`S6-06`, `S7-04`) | **DONE** | [`51ea5cef6`](../IxCCAiur/IxCCAiur/Sq6Bridge.lean) (`ExactEvalFn`, `WidthBridge`, `Represents`/`HeapCells`, `ix_to_aiur_forward_sq1_to_sq6_*`, `Aiur/Audit` + `IxCCAiur/Audit` §19) |
+| **Sq 7** | `Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` (`S7-01`..`S7-11`) | **DONE** | K-lane weighting fixes (MultiStark, Compression, Rust `WideOuter`), `Depth`/`Grouping`/`MultiStark` forward completeness, `MultiStarkBridgeExt` (segmented/bounded/policy/vectorized/multi-shard), `ExportCodec`, `SplitBridge`, `Sq7Bridge`, `Audit` §20 |
 | **Sq 8** | End-to-End Composition, `IxVMCertChain`, `PureVerifyBridge`, `Main`/`CertifiedBuild` (`S8-01`..`S8-07`) | **QUEUED** | Pin §7 `CircuitMeta` allowlist (`S8-02`), pin `rowCap` in `.ixa.pin.json`/verifier (`S8-04`), `BidirectionalClaim.lean` |
 
 ---
@@ -126,7 +126,7 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 
 ---
 
-## 4. Completed Work on This Branch (Squares 1–6)
+## 4. Completed Work on This Branch (Squares 1–7)
 
 ### 4.1 Square 1 (`Ix Kernel ↔ IxCC.Src`, `S1-01`..`S1-12` — Commit `7648a23c6`)
 - **`IxCC/IxCCGrounding/Forward.lean`** (`S1-02`): Proved forward simulation (`Ix DefEq → Src.run`) on the total CBV computable fragment via backward grounding + termination witness + model faithfulness (`Ix.Kernel.VSet.OmegaUniverses`).
@@ -174,7 +174,7 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 - **`S5-12` & `S5-13` (`ContainerPrimLink` & `*PrimLink` Bridges):** Fixed `exprOpaqueSafe` to reject `.load`/`.ptrEq`/`.assertEq` on opaque containers, added fixpoint `goodSpecs` filtering and `dedupTargetCoreEnums_nodup` + 10 negative-control `#guard`s in [`ContainerPrimLink.lean`](../IxCCAiur/IxCCAiur/ContainerPrimLink.lean), and proved `OpaqueContainerWorldBridgeSafe` (dropping the false `ptrEq_backward` field), heap-modulo `KernelPrimBindingSpecSafe`, non-empty-`enums` bridges across all 4 `*PrimLink` linkers, and `primLinks_nonvacuous_with_enums` in [`Sq5PrimLinkBridges.lean`](../IxCCAiur/IxCCAiur/Sq5PrimLinkBridges.lean).
 - **`S5-11` & `S5-15` (Certified Driver Routing, Parametric `hfuel` Gate, Audit §18):** Added `checkStaticHfuelParametric` (valid for `blake3` `bindSlope = 63`, `bindSlack = 256`, `rowCap = 2^30`) and `CertifiedCutoverHyps` (`bytesPrimWorldOk`, `noRecursivePtrEqWrapsOk`) in [`CertifiedBuild.lean`](../IxCCAiur/IxCCAiur/CertifiedBuild.lean) and gated `--certified-build` in [`Main.lean`](../IxCCAiur/IxCCAiur/Main.lean); routed certified `Driver.applyTypedOptsCheckedWithTrace` through `LinkPasses.certifiedLinkFns` in [`Driver.lean`](../IxCCAiur/IxCCAiur/Driver.lean) and [`LinkPasses.lean`](../IxCCAiur/IxCCAiur/LinkPasses.lean); registered all Wave 5–7 and 6 `Sq5*` modules in [`lakefile.toml`](../IxCCAiur/lakefile.toml) and [`Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean) §18 (27 flagship axiom pins), and refreshed [`ClosureManifest.lean`](../IxCCAiur/IxCCAiur/ClosureManifest.lean) (`A=1` `Init.Prelude Classical.choice` only).
 
-### 4.6 Square 6 (`Aiur.Modules.prepare ↔ Aiur.Core`, `S6-01`..`S6-06` + `S7-04`)
+### 4.6 Square 6 (`Aiur.Modules.prepare ↔ Aiur.Core`, `S6-01`..`S6-06` + `S7-04` — Commit `51ea5cef6`)
 - **`S6-01` & `S7-04` (`ptrEqFree`-Free Exact Forward Completeness Across All of `Aiur`):**
   - Created [`Aiur/Aiur/Generic/ExactSemantics.lean`](../Aiur/Aiur/Generic/ExactSemantics.lean) (`Builtin.ptrEqExact`, `SourceSemantics`/`OpenSource`/`OpenCore`/`Engine` `ExactEval*`, `Source.run_spec_exact`, `Modules.Prepared.ExactEvalFn` / `run_exact_spec`, `ExactEvalFn.of_evalFn_ptrEqFree`).
   - Created [`Aiur/Aiur/Generic/ExactCompleteness.lean`](../Aiur/Aiur/Generic/ExactCompleteness.lean) using call-tagging commutation (`tagPtrEqSrc`/`tagPtrEqCore`) to lift `Preparation`, `ControlLower`, and `PatternLowering` with zero duplication (`lowering_complete_exact`, `Specialized.native_core_complete_exact`).
@@ -185,16 +185,26 @@ $$N_{\text{logical}} \cdot 2^{\text{cfg.bits}} \;<\; p = \operatorname{ringChar}
 - **`S6-04` (Typed World & Enum Checkers):** Appended `WorldHasTypedFn`, `checkTypedFunction`, `checkEnumDecls`, `checkU64FunctionsTyped`, and `checkTypedWorldBase` in [`World.lean`](../IxCCAiur/IxCCAiur/World.lean) and `checkU32FunctionsTyped` / `checkTypedWorldFull` in [`TypedWorld.lean`](../IxCCAiur/IxCCAiur/TypedWorld.lean), with positive `#guard`s on real prepared `U8`/`U32`/`U64` libraries and negative-control `#guard`s rejecting tampered parameter types, return types, and enum declarations.
 - **`S6-05` & End-to-End Squares 1→6 Composition:** Documented `Generic.elaborate` and per-program compilation totality in [`Aiur/Aiur/Audit.lean`](../Aiur/Aiur/Audit.lean) and pinned 26 flagship Square 6 `Aiur` theorems; created [`IxCCAiur/IxCCAiur/Sq6Bridge.lean`](../IxCCAiur/IxCCAiur/Sq6Bridge.lean) proving **`ix_to_aiur_forward_sq1_to_sq6_{checkMemo,physical,grouped,ptrEq}`** (+ `_VSet`, `_typed`, `_limb`, `evalFn_lift_to_exact_with_ptrEqWraps` for `PtrEqReflect` wrappers, and Goldilocks witnesses `sq6_forward_nonvacuous`, `sq6_forward_modules_nonvacuous`) and pinned 20 flagship theorems in [`IxCCAiur/IxCCAiur/Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean) §19.
 
+### 4.7 Square 7 (`Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark`, `S7-01`..`S7-11`)
+- **`S7-01` & `S7-02` (Critical/High Live K-Lane Row Weighting Bugs Fixed):**
+  - Mirrored `batch.rs:circuit_row_weight` (handling preprocessed chips, segmented & unsegmented vectorized ROMs, and K-lane `CALL`-channel receive pulls with incremental per-circuit `at_most_row_bound` overflow protection) across all three in-circuit verifiers: [`StarkVerifier.lean`](../MultiStark/MultiStark/Modules/StarkVerifier.lean), [`FixedIxvmKey.lean`](../MultiStark/MultiStark/Modules/FixedIxvmKey.lean), and [`CompressWrapPure.lean`](../IxCCAiur/Compression/CompressWrapPure.lean) / [`CompressWrapSpec.lean`](../IxCCAiur/Compression/CompressWrapSpec.lean) (+ 9 negative-control `#guard` tests).
+  - Fixed Rust `WideOuterBackend::check_outer_shape` in [`wide.rs`](../crates/aiur/src/trace/stark/wide.rs) to enforce K-lane row weighting on both `Standalone` and `Exported` outer proofs, enforced `MAX_VECTORIZED_LANES = 16` in [`trace.rs`](../crates/aiur/src/trace.rs) and [`Vectorize/Plan.lean`](../Aiur/Aiur/Optimized/Vectorize/Plan.lean), and added Rust unit tests in [`vectorize.rs`](../crates/aiur/src/trace/stark/tests/vectorize.rs) (`93/93` core + `7/7` `--features stark vectorize` passing).
+- **`S7-03` (End-to-End Forward Completeness: `Depth` → `Grouping.Plan.checkMemo` → `MultiStark`):**
+  - Created [`Aiur/Aiur/Optimized/Depth/Completeness.lean`](../Aiur/Aiur/Optimized/Depth/Completeness.lean) (`sccHeight`-based `Depth.derives_complete`, `derives_complete_of_depthCertified`, `Physical.Prepared.depth_derives_complete`, `Depth.system_checkContext`).
+  - Created [`Aiur/Aiur/Optimized/Grouping/Completeness.lean`](../Aiur/Aiur/Optimized/Grouping/Completeness.lean) (`Grouping.Plan.checkMemo_complete`, `checkMemo_iff_memoDerives`, `VectorizedPlan.checkMemo_complete`).
+  - Proved `checkMemo_implies_lowerFullSystem_satisfied`, `loweredSystemSatisfied_implies_stage2`, and full Square 7 completeness **`modulesArtifact_depth_grouped_multistark_complete_exact`** in [`Aiur/Aiur/MultiStarkBridgeExt.lean`](../Aiur/Aiur/MultiStarkBridgeExt.lean).
+- **`S7-05`, `S7-06`, `S7-08`, `S7-09` (`MultiStarkBridgeExt` & `Vectorize`):**
+  - Added `depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks` in [`Vectorize/Plan.lean`](../Aiur/Aiur/Optimized/Vectorize/Plan.lean), `lowerFullSystemWithPolicy` (`isZk` & `LookupGroupPolicy.friAware`) in [`MultiStarkSpec.lean`](../Aiur/Aiur/MultiStarkSpec.lean), and `static_of_compiled_grouped_depthCertified` / `static_of_checkDepthPlan` in [`Tiling/Grouped.lean`](../Aiur/Aiur/Tiling/Grouped.lean).
+  - Created [`Aiur/Aiur/MultiStarkBridgeExt.lean`](../Aiur/Aiur/MultiStarkBridgeExt.lean) proving segmented Stage-2 + `EvalFnBounded` (`lowerFullSystem_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks`), multi-shard `MEMSEG` closure (`multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks`), policy-parametric `FriAware`/`isZk` soundness, vectorized `MultiStarkBridge` (`lowerVectorizedFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks`), `goldilocks_smallCast_modulus` (`< Val::ORDER_U64`), constructive `fixedTablesValid_of_lowerFixedTables`, automatic `hshaped`/`hctxEmpty` discharge, and Schwartz-Zippel bounds.
+- **`S7-07`, `S7-10`, `S7-11`, & `Sq7Bridge`:**
+  - Deduplicated [`Trace/Export.lean`](../Aiur/Aiur/Trace/Export.lean) pure/IO safety checks (adding `allMemWidthsBelowModulus`) and created [`Trace/ExportCodec.lean`](../Aiur/Aiur/Trace/ExportCodec.lean) with pure Lean v3/v4 trace-section decoders and machine-checked round-trip proofs.
+  - Created [`Optimized/SplitBridge.lean`](../Aiur/Aiur/Optimized/SplitBridge.lean) (`S7-10`), refreshed [`Aiur/Aiur/Audit.lean`](../Aiur/Aiur/Audit.lean) TCB docs & 38 Square 7 axiom pins (`S7-11`), and created [`IxCCAiur/IxCCAiur/Sq7Bridge.lean`](../IxCCAiur/IxCCAiur/Sq7Bridge.lean) (`ix_to_aiur_forward_sq1_to_sq7_{checkMemo,multistark}`, `typed_circuit_sound_big_of_stage2_segmented_bounded_goldilocks`, `ixvmC_sound_of_stage2_segmented_goldilocks`, `typed_circuit_sound_big_of_vectorized_stage2_bounded_goldilocks`) pinned in [`IxCCAiur/IxCCAiur/Audit.lean`](../IxCCAiur/IxCCAiur/Audit.lean) §20.
+
 ---
 
-## 5. Remaining Findings & Remediation Plan (Squares 7–8)
+## 5. Remaining Findings & Remediation Plan (Square 8)
 
-### 5.1 Square 7 (`Aiur.Optimized ↔ Physical/Depth/Grouping/MultiStark` — Queued)
-- **`S7-01` (Crit) & `S7-02` (High, live bugs):** Enforce K-lane weighted logical row counts $\sum_i K_i \cdot R_{\text{phys},i} \le 2^{39}$ in `MultiStark/Modules/StarkVerifier.lean`, `MultiStark/Modules/FixedIxvmKey.lean`, `IxCCAiur/Compression/CompressWrapPure.lean`, and `crates/aiur/src/trace/stark/wide.rs`, and cap `K` (e.g., `K ≤ 16`) in `crates/aiur/src/trace.rs` + `VectorizedPlan.checkValid`.
-- **`S7-03` (High):** Prove remaining forward completeness links beyond `Physical.Prepared`/`Grouping.Plan.Derives` (already bridged in Square 6): `Optimized.Depth` (under explicit height & logical-row budget), `Grouping.Plan.checkMemo` (through `ExclCtx`), and `MultiStarkBridge` (`S7-04` is already closed in Square 6).
-- **`S7-05` / `S7-08` / `S7-11` (High/Med):** Add segmented Stage-2 + `EvalFnBounded` + `LookupGroupPolicy.friAware`/`isZk` support in `Aiur/MultiStarkBridge.lean` and compose into `CompiledCert` / `IxVMCertChain`; sync `Aiur/Audit.lean` TCB summary.
-
-### 5.2 Square 8 (End-to-End Composition, `IxVM`, CLI/Driver — Queued)
+### 5.1 Square 8 (End-to-End Composition, `IxVM`, CLI/Driver — Queued)
 - **`S8-02` (Crit, live bug):** Under `--certified-build`, reject arbitrary `--schedule` and unauthenticated `.ixe` §7 `CircuitMeta` bindings unless matched against a content-address-pinned allowlist of the 23 certified bindings; make `certifiedBindingsAllowlistOk` mandatory in `CertifiedCutoverReport.mandatoryOk`.
 - **`S8-04` (Crit, remaining artifact/verifier pinning):** Pin the parametric `rowCap` (already gated in CLI via `checkStaticHfuelParametric` in Square 5) in `.ixa.pin.json` and the STARK verifier check so the deployed verifier enforces the exact same `rowCap` as the certified build.
 - **`S8-05` / `S8-06` / `S8-07`:** Bind `CompiledCert.artifactBytes` to `Aiur.Artifact.package`; invoke pure `exportPreparedPlanWithEncoding` in `Driver.compileTypedPackageCertifiedIO`; reject role-bound addresses in channel-7 model advice (`PureVerify.lean` / `ClaimVerify.lean`) to eliminate the `ModelAdviceRemapsAddr` disjunct.

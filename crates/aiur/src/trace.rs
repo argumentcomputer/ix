@@ -291,6 +291,11 @@ pub struct ChipDepth {
   pub slots: Vec<DepthSlot>,
 }
 
+/// Maximum horizontal vectorization factor `K` permitted on an ungrouped chip.
+/// Caps per-row logical weight (`<= MAX_VECTORIZED_LANES`) so weighted row
+/// accounting stays strictly bounded without wraparound in outer/recursive verifiers.
+pub const MAX_VECTORIZED_LANES: usize = 16;
+
 /// Certified horizontal vectorization entry (`K`-lane packing of an ungrouped
 /// chip, exported in `planVersion = 4` or an `IXAIURV\0` sidecar).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -992,6 +997,12 @@ impl<'a, B: FieldBackend> TracePlan<'a, B> {
         return Err(format!(
           "vectorized chip {:?} ({lanes} lanes, width {}) exceeds Protocol v6 u16 main_width limit",
           chip.name, chip.width
+        ));
+      }
+      if lanes > MAX_VECTORIZED_LANES {
+        return Err(format!(
+          "vectorized chip {:?} has lane count {lanes} exceeding MAX_VECTORIZED_LANES ({MAX_VECTORIZED_LANES})",
+          chip.name
         ));
       }
       placements[ci] = Some(Placement {

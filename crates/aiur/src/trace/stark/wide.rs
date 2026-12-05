@@ -1922,7 +1922,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     }
   }
 
-  fn check_outer_shape(
+  pub(super) fn check_outer_shape(
     &self,
     active: &[bool],
     degrees: &[u8],
@@ -1968,15 +1968,25 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       {
         return Err(format!("outer fixed table {ci} height mismatch"));
       }
+      let inferred_weight = super::batch::circuit_row_weight(circuit);
       let weight = match &self.rows {
-        OuterRowGen::Exported { .. } => 1u64,
-        OuterRowGen::Standalone { members, tables, rom, .. } => {
+        OuterRowGen::Exported { .. } => inferred_weight,
+        OuterRowGen::Standalone {
+          members,
+          tables,
+          rom,
+          circuit_lanes,
+          ..
+        } => {
           let rom_start = members.len() + tables.len();
-          if ci >= rom_start {
+          let explicit_weight = if ci >= rom_start {
             rom.lanes_for_width(rom.widths[ci - rom_start]) as u64
+          } else if ci < members.len() {
+            circuit_lanes[ci] as u64
           } else {
             1u64
-          }
+          };
+          explicit_weight.max(inferred_weight)
         },
       };
       rows = height

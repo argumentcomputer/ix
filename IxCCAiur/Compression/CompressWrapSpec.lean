@@ -7945,10 +7945,160 @@ theorem lookupsCountOk_sound :
       exact ⟨hlt, lookupsCountOk_sound rest hok⟩
     · rw [ite_eq_right hlt] at hok; cases hok
 
-/-- Exact total ROM-lane-weighted row count across all shards in `ShardHeaderList`. -/
+/-- Structural validity of one shard's `(weights, active, logDegrees)` alignment:
+equal circuit count, boolean activation bits (`0` or `1`), and every active circuit
+carries a valid `logDegree ≤ 32` and bounded weight `wt ≤ 2^16`. -/
+def ShardRowsValid : NatList → NatList → NatList → Prop
+  | .nil, .nil, .nil => True
+  | .cons wt wrest, .cons b arest, lds =>
+      (b = 0 ∧ ShardRowsValid wrest arest lds) ∨
+      (b = 1 ∧ ∃ ld lrest, lds = .cons ld lrest ∧ ld ≤ 32 ∧ wt ≤ 65536 ∧
+        ShardRowsValid wrest arest lrest)
+  | _, _, _ => False
+
+/-- Exact mathematical weighted row sum (`∑_{active i} wt_i * 2^{ld_i}`) for one shard. -/
+def shardWeightedRowsExact : NatList → NatList → NatList → Nat
+  | .nil, _, _ => 0
+  | .cons wt wrest, .cons b arest, lds =>
+      if b == 0 then shardWeightedRowsExact wrest arest lds
+      else match lds with
+        | .nil => 0
+        | .cons ld lrest => wt * 2 ^ ld + shardWeightedRowsExact wrest arest lrest
+  | .cons _ _, .nil, _ => 0
+
+/-- Soundness of `shardRowsCheck`: acceptance (`fst = 1`) certifies full active/degree
+alignment (`ShardRowsValid`, including `ld ≤ 32` and `wt ≤ 2^16` on every active circuit),
+exact equality of `.snd` with the mathematical weighted sum `shardWeightedRowsExact`,
+and the per-shard row bound `≤ maxBatchRows = 2^39`. -/
+theorem shardRowsCheck_sound :
+    ∀ (weights active lds : NatList),
+      (shardRowsCheck weights active lds).fst = 1 →
+      ShardRowsValid weights active lds ∧
+      (shardRowsCheck weights active lds).snd = shardWeightedRowsExact weights active lds ∧
+      (shardRowsCheck weights active lds).snd ≤ maxBatchRows
+  | .nil, active, lds, hok => by
+    cases active with
+    | nil =>
+      cases lds with
+      | nil => exact ⟨trivial, rfl, Nat.zero_le _⟩
+      | cons _ _ => simp [shardRowsCheck] at hok
+    | cons _ _ => simp [shardRowsCheck] at hok
+  | .cons wt wrest, active, lds, hok => by
+    cases active with
+    | nil => simp [shardRowsCheck] at hok
+    | cons b arest =>
+      unfold shardRowsCheck at hok
+      dsimp only at hok
+      by_cases hbad : (b != 0 && b != 1) = true
+      · rw [ite_eq_left hbad] at hok; cases hok
+      · rw [ite_eq_right hbad] at hok
+        by_cases hb0 : (b == 0) = true
+        · rw [ite_eq_left hb0] at hok
+          have hb : b = 0 := beq_iff_eq.mp hb0
+          obtain ⟨hval, heq, hle⟩ := shardRowsCheck_sound wrest arest lds hok
+          refine ⟨Or.inl ⟨hb, hval⟩, ?_, ?_⟩
+          · unfold shardRowsCheck shardWeightedRowsExact
+            simp [hbad, hb0, heq]
+          · unfold shardRowsCheck
+            simp [hbad, hb0, hle]
+        · rw [ite_eq_right hb0] at hok
+          have hb1 : b = 1 := by
+            simp only [Bool.and_eq_true, bne_iff_ne, beq_iff_eq] at hbad hb0
+            by_cases h1 : b = 1
+            · exact h1
+            · exfalso; exact hbad ⟨hb0, h1⟩
+          cases lds with
+          | nil => cases hok
+          | cons ld lrest =>
+            dsimp only at hok
+            by_cases hov : (decide (ld > 32) || decide (wt > 65536)) = true
+            · rw [ite_eq_left hov] at hok; cases hok
+            · rw [ite_eq_right hov] at hok
+              have hbounds : ld ≤ 32 ∧ wt ≤ 65536 := by
+                simp only [Bool.or_eq_true, decide_eq_true_eq] at hov
+                omega
+              generalize htail : shardRowsCheck wrest arest lrest = tail at hok
+              by_cases hok2 : (tail.fst == 1 && decide (wt * pow2NatExact ld + tail.snd ≤ maxBatchRows)) = true
+              · rw [ite_eq_left hok2] at hok
+                have hok2' := hok2
+                simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hok2'
+                obtain ⟨hval, heq, _⟩ := shardRowsCheck_sound wrest arest lrest (by rw [htail]; exact hok2'.1)
+                rw [htail] at heq
+                have hres : shardRowsCheck (.cons wt wrest) (.cons b arest) (.cons ld lrest) =
+                    { fst := 1, snd := wt * pow2NatExact ld + tail.snd } := by
+                  unfold shardRowsCheck
+                  simp [hbad, hb0, hov, htail, hok2'.1, hok2'.2]
+                refine ⟨Or.inr ⟨hb1, ld, lrest, rfl, hbounds.1, hbounds.2, hval⟩, ?_, ?_⟩
+                · rw [hres]
+                  unfold shardWeightedRowsExact
+                  simp [hb0, heq, pow2NatExact_eq]
+                · rw [hres]; exact hok2'.2
+              · rw [ite_eq_right hok2] at hok; cases hok
+
+/-- Every circuit receives a strictly positive logical row weight (`≥ 1`). -/
+theorem circuitRowWeight_pos (c : SysCircuit) : 1 ≤ circuitRowWeight c := by
+  simp only [circuitRowWeight]
+  split
+  · exact Nat.le_refl 1
+  · split
+    · split
+      · rename_i h
+        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+        omega
+      · exact Nat.le_refl 1
+    · split
+      · split
+        · rename_i h
+          simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+          omega
+        · exact Nat.le_refl 1
+      · split
+        · exact Nat.le_refl 1
+        · rename_i h
+          simp only [beq_iff_eq] at h
+          omega
+
+/-- Preprocessed fixed-table circuits (`prepHeight ≠ 0`) always have weight `1`. -/
+theorem circuitRowWeight_prep_eq_one (c : SysCircuit) (h : c.prepHeight ≠ 0) :
+    circuitRowWeight c = 1 := by
+  unfold circuitRowWeight
+  have hb : (c.prepHeight != 0) = true := bne_iff_ne.mpr h
+  simp [hb]
+
+/-- Non-preprocessed, non-ROM function circuits are weighted by `max 1 (countCallPulls ...)`
+(`1` for scalar/grouped chips, `K` for `K`-lane horizontally vectorized chips). -/
+theorem circuitRowWeight_func_eq_max_call_pulls (c : SysCircuit)
+    (hprep : c.prepHeight = 0)
+    (hmem : (circuitMemsegWidth c.nodes c.lookups).fst ≠ 1)
+    (hunseg : (circuitUnsegRomWidth c.nodes c.lookups).fst ≠ 1) :
+    circuitRowWeight c = max 1 (countCallPulls c.nodes c.lookups) := by
+  unfold circuitRowWeight
+  have hp : (c.prepHeight != 0) = false := by simp [hprep]
+  have hm : ((circuitMemsegWidth c.nodes c.lookups).fst == 1) = false := beq_false_of_ne hmem
+  have hu : ((circuitUnsegRomWidth c.nodes c.lookups).fst == 1) = false := beq_false_of_ne hunseg
+  simp only [hp, hm, hu, Bool.false_eq_true, ↓reduceIte]
+  by_cases h0 : countCallPulls c.nodes c.lookups = 0
+  · simp [h0]
+  · have hb0 : (countCallPulls c.nodes c.lookups == 0) = false := beq_false_of_ne h0
+    simp only [hb0, Bool.false_eq_true, ↓reduceIte]
+    omega
+
+/-- Exact total lane-weighted row count (ROM & `K`-lane vectorized function chips)
+across all shards in `ShardHeaderList`. -/
 def totalBatchWeightedRows (weights : NatList) : ShardHeaderList → Nat
   | .nil => 0
   | .cons h rest => (shardRowsCheck weights h.active h.logDegrees).snd + totalBatchWeightedRows weights rest
+
+/-- Every shard header in `ShardHeaderList` satisfies `ShardRowsValid`. -/
+def AllShardsRowsValid (weights : NatList) : ShardHeaderList → Prop
+  | .nil => True
+  | .cons h rest => ShardRowsValid weights h.active h.logDegrees ∧ AllShardsRowsValid weights rest
+
+/-- Exact mathematical lane-weighted row sum across all shards in `ShardHeaderList`. -/
+def totalBatchWeightedRowsExact (weights : NatList) : ShardHeaderList → Nat
+  | .nil => 0
+  | .cons h rest =>
+      shardWeightedRowsExact weights h.active h.logDegrees + totalBatchWeightedRowsExact weights rest
 
 theorem batchRowsOk_sound (weights : NatList) :
     ∀ (headers : ShardHeaderList) (acc : Nat),
@@ -7967,6 +8117,34 @@ theorem batchRowsOk_sound (weights : NatList) :
       simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc'
       have ih := batchRowsOk_sound weights rest (acc + sr.snd) hc'.2 hok
       simpa [totalBatchWeightedRows, hsr, Nat.add_assoc] using ih
+    · rw [ite_eq_right hc] at hok; cases hok
+
+/-- Strengthened soundness of `batchRowsOk`: every shard satisfies `ShardRowsValid` and the
+exact mathematical sum `totalBatchWeightedRowsExact` (over all active circuits weighted by
+`circuitRowWeights`) is at most `maxBatchRows = 2^39`. -/
+theorem batchRowsOk_exact_sound (weights : NatList) :
+    ∀ (headers : ShardHeaderList) (acc : Nat),
+      acc ≤ maxBatchRows →
+      batchRowsOk weights headers acc = 1 →
+      AllShardsRowsValid weights headers ∧
+      totalBatchWeightedRows weights headers = totalBatchWeightedRowsExact weights headers ∧
+      acc + totalBatchWeightedRowsExact weights headers ≤ maxBatchRows
+  | .nil, acc, hacc, _ =>
+    ⟨trivial, rfl, by simpa [totalBatchWeightedRowsExact] using hacc⟩
+  | .cons h rest, acc, _, hok => by
+    unfold batchRowsOk at hok
+    dsimp only at hok
+    generalize hsr : shardRowsCheck weights h.active h.logDegrees = sr at hok
+    by_cases hc : (sr.fst == 1 && decide (acc + sr.snd ≤ maxBatchRows)) = true
+    · rw [ite_eq_left hc] at hok
+      have hc' := hc
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hc'
+      obtain ⟨hval, heq, _⟩ := shardRowsCheck_sound weights h.active h.logDegrees (by rw [hsr]; exact hc'.1)
+      obtain ⟨hrestVal, hrestEq, hrestLe⟩ := batchRowsOk_exact_sound weights rest (acc + sr.snd) hc'.2 hok
+      refine ⟨⟨hval, hrestVal⟩, ?_, ?_⟩
+      · simp [totalBatchWeightedRows, totalBatchWeightedRowsExact, heq, hrestEq]
+      · rw [hsr] at heq
+        simpa [totalBatchWeightedRowsExact, heq, Nat.add_assoc] using hrestLe
     · rw [ite_eq_right hc] at hok; cases hok
 
 /-- `target` appears in `NatList`. -/
@@ -9460,6 +9638,23 @@ section AxiomFences
 #guard_msgs (whitespace := lax) in
 #print axioms CompressWrapSpec.compressWrapAccepted_statement_unique_or_collision
 
+-- Section 4b: S7-01 K-lane row weighting & incremental wraparound guard
+/-- info: 'CompressWrapSpec.shardRowsCheck_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressWrapSpec.shardRowsCheck_sound
+
+/-- info: 'CompressWrapSpec.batchRowsOk_exact_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressWrapSpec.batchRowsOk_exact_sound
+
+/-- info: 'CompressWrapSpec.circuitRowWeight_pos' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressWrapSpec.circuitRowWeight_pos
+
+/-- info: 'CompressWrapSpec.circuitRowWeight_func_eq_max_call_pulls' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms CompressWrapSpec.circuitRowWeight_func_eq_max_call_pulls
+
 -- Section 5: End-to-End Composition with CompressionIntrinsicsProof.CompressionCert
 /-- info: 'CompressWrapSpec.compressionCert_compressWrap_accepted' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
@@ -9482,6 +9677,117 @@ section AxiomFences
 #print axioms CompressWrapSpec.compressionCert_compressWrap_source_accepted
 
 end AxiomFences
+
+section S701NegativeControls
+
+-- Synthetic K=4 horizontally vectorized function circuit:
+-- 4 CALL-channel (tag = 1) receive pulls with `Neg(Var(Main=1, Current=0, col))`
+-- plus 1 CALL-channel send push (positive `Var(Main=1, Current=0, col)` — must NOT count).
+private def s701VecFunc4Nodes : SysNodeList :=
+  .cons (.const 1)      -- 0: CALL tag
+  (.cons (.const 42)    -- 1: callable id
+  (.cons (.var 1 0 0)   -- 2: lane 0 mult var
+  (.cons (.neg 2)       -- 3: lane 0 receive mult = Neg(Var(Main, Current, 0))
+  (.cons (.var 1 0 1)   -- 4: lane 1 mult var
+  (.cons (.neg 4)       -- 5: lane 1 receive mult
+  (.cons (.var 1 0 2)   -- 6: lane 2 mult var
+  (.cons (.neg 6)       -- 7: lane 2 receive mult
+  (.cons (.var 1 0 3)   -- 8: lane 3 mult var
+  (.cons (.neg 8)       -- 9: lane 3 receive mult
+  (.cons (.var 1 0 4)   -- 10: send enable (NOT Neg)
+  .nil))))))))))
+
+private def s701CallArgs : NatList := .cons 0 (.cons 1 .nil)
+
+private def s701VecFunc4Lookups : SysLookupList :=
+  .cons { multNode := 3, args := s701CallArgs }
+  (.cons { multNode := 5, args := s701CallArgs }
+  (.cons { multNode := 7, args := s701CallArgs }
+  (.cons { multNode := 9, args := s701CallArgs }
+  (.cons { multNode := 10, args := s701CallArgs }
+  .nil))))
+
+private def s701VecFunc4 : SysCircuit :=
+  { nodes := s701VecFunc4Nodes
+    nodeCount := 11
+    zeros := .nil
+    maxDegree := 2
+    lookups := s701VecFunc4Lookups
+    lookupGroupSize := 2
+    mainWidth := 20
+    prepWidth := 0
+    prepHeight := 0
+    stage2Width := 9 }
+
+private def s701SingleShardHeaders (ld : Nat) : Nat → ShardHeaderList
+  | 0 => .nil
+  | n + 1 =>
+    .cons
+      { active := .cons 1 .nil
+        stage1 := .nil
+        logDegrees := .cons ld .nil
+        claims := .nil }
+      (s701SingleShardHeaders ld n)
+
+-- Negative control (1): K=4 vectorized function circuit gets weight 4 (NOT 1).
+#guard circuitRowWeights (.cons s701VecFunc4 .nil) == .cons 4 .nil
+
+-- Negative control (2): Physical height 64 * 2^32 = 2^38 <= 2^39 would pass with
+-- unweighted weight 1, yet MUST be rejected with K=4 weight (4 * 2^38 = 2^40 > 2^39).
+#guard batchRowsOk (.cons 1 .nil) (s701SingleShardHeaders 32 64) 0 == 1
+#guard batchRowsOk (circuitRowWeights (.cons s701VecFunc4 .nil)) (s701SingleShardHeaders 32 64) 0 == 0
+-- Exact boundary check: 32 * 4 * 2^32 = 2^39 passes; 33 * 4 * 2^32 > 2^39 fails.
+#guard batchRowsOk (circuitRowWeights (.cons s701VecFunc4 .nil)) (s701SingleShardHeaders 32 32) 0 == 1
+#guard batchRowsOk (circuitRowWeights (.cons s701VecFunc4 .nil)) (s701SingleShardHeaders 32 33) 0 == 0
+
+-- Negative control (3): Unsegmented vectorized <ROM:1> (K = 8, mainWidth = 1 + 8*(1+2) = 25,
+-- 8 ROM = 2 Neg pulls with 3 + 1 = 4 args, no MEMSEG) gets weight 8 (NOT 1).
+private def s701RomNodes : SysNodeList :=
+  .cons (.const 2)      -- 0: ROM tag
+  (.cons (.const 1)     -- 1: width = 1
+  (.cons (.var 1 0 0)   -- 2: mult/addr/val var
+  (.cons (.neg 2)       -- 3: Neg(Var)
+  (.cons (.const 16)    -- 4: MEMSEG tag
+  .nil))))
+
+private def s701RomPull : SysLookup :=
+  { multNode := 3, args := .cons 0 (.cons 1 (.cons 2 (.cons 2 .nil))) }
+
+private def s701MemsegLk : SysLookup :=
+  { multNode := 2, args := .cons 4 (.cons 1 (.cons 2 .nil)) }
+
+private def s701RepLookups (lk : SysLookup) : Nat → SysLookupList
+  | 0 => .nil
+  | n + 1 => .cons lk (s701RepLookups lk n)
+
+private def s701UnsegRom1 : SysCircuit :=
+  { nodes := s701RomNodes
+    nodeCount := 5
+    zeros := .nil
+    maxDegree := 2
+    lookups := s701RepLookups s701RomPull 8
+    lookupGroupSize := 2
+    mainWidth := 25
+    prepWidth := 0
+    prepHeight := 0
+    stage2Width := 12 }
+
+private def s701SegRom1 : SysCircuit :=
+  { s701UnsegRom1 with
+    lookups := .cons s701MemsegLk (.cons s701MemsegLk (s701RepLookups s701RomPull 8)) }
+
+#guard circuitRowWeights (.cons s701UnsegRom1 .nil) == .cons 8 .nil
+#guard circuitRowWeights (.cons s701SegRom1 .nil) == .cons 8 .nil
+
+-- Negative control (4): Preprocessed fixed-table circuit stays weight 1 even with CALL pulls.
+#guard circuitRowWeights (.cons { s701VecFunc4 with prepWidth := 2, prepHeight := 256 } .nil) == .cons 1 .nil
+
+-- Negative control (5): Incremental `shardRowsCheck` rejects excess weight (`> 2^16`)
+-- and single-term `wt * 2^ld > 2^39` before any Goldilocks field wraparound is possible.
+#guard (shardRowsCheck (.cons 65537 .nil) (.cons 1 .nil) (.cons 0 .nil)).fst == 0
+#guard (shardRowsCheck (.cons 65536 .nil) (.cons 1 .nil) (.cons 24 .nil)).fst == 0
+
+end S701NegativeControls
 
 end CompressWrapSpec
 

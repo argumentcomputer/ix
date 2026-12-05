@@ -31,6 +31,13 @@ import Aiur.Generic.ExactCompleteness
 import Aiur.Inlining.ExactCompleteness
 import Aiur.Memory.WidthBridge
 import Aiur.Optimized.ExactCompleteness
+import Aiur.Optimized.Grouping.Exclusions
+import Aiur.Optimized.Vectorize.Plan
+import Aiur.Optimized.Depth.Completeness
+import Aiur.Optimized.Grouping.Completeness
+import Aiur.Trace.ExportCodec
+import Aiur.MultiStarkBridgeExt
+import Aiur.Optimized.SplitBridge
 
 /-!
 # Frozen Certification Audit for Aiur
@@ -81,15 +88,18 @@ that is not `Physical.Prepared.DepthCertified` (`Trace.depthConfig`, by
 that is not `Plan.WellFormedActivation`, and uses gap limbs `[16, 8]`, or none when
 no call slot needs a gap, so `cfg.bits ≤ 24` as the theorems take.
 The IxVM claim, recursive verifier and aggregation artifacts are exported this way.
-Both verifiers enforce the row bound over the whole batch (every shard and every
-active circuit, the memory circuits included, padded heights): in Rust, `check_shape`
-and `validate_preamble` (`MAX_BATCH_ROWS = 2^39`); in circuit,
-`StarkVerifier::assert_batch_bounds`, called by `verify_batch` and
+Both verifiers enforce the K-lane weighted row bound over the whole batch (every
+shard and every active circuit, the memory circuits included, padded heights
+weighted by `lanes ≥ 1`): in Rust, `check_shape`, `validate_preamble`, and
+`wide_outer_shape` (`MAX_BATCH_ROWS = 2^39`, `MAX_VECTORIZED_LANES`); in circuit,
+`StarkVerifier::assert_batch_bounds` and `FixedIxvmKey` (audited in
+`IxCCAiur.Compression.CompressWrapSpec`), called by `verify_batch` and
 `Aggregation::aggr_range_root`. The memory circuits are circuits of the batch
 (`Rom::append_circuits`), one per payload width, with one active row per width-ROM
 entry. The rows an accepting proof yields are rows of that batch, so the theorems'
-`rows.length ≤ 2^39` follows, and so does `rom.entries.length ≤ 2^39` for the
-`WidthROM` its memory circuits hold, which the IxVM circuit statement assumes.
+`rows.length ≤ 2^39` (and `totalWeightedRows ≤ 2^39` for vectorized plans) follows,
+and so does `rom.entries.length ≤ 2^39` for the `WidthROM` its memory circuits hold,
+which the IxVM circuit statement assumes.
 
 Section 3b strengthens the headlines to observed derivations
 (`Generic.SourceSemantics.ObsFn`: the source semantics with every call recorded,
@@ -101,36 +111,80 @@ inline `Blake3::hash`, can be read off the memory table.
 form; `Modules.Prepared.depth_grouped_activated_heap_sound_observed` needs no
 derivation.
 
-Trusted and unproved: the Rust lowering of the exported artifact into
-multi-stark circuits (CALL, ROM and memory-segment channel tags, activation
-times multiplicity, trace-shard segment boundaries, fixed tables, including the
-depth range tables, and claim encoding), including that an accepting proof yields
-rows of its batch that `Plan.checkMemo` accepts. That step reads LogUp's field
-balance as the integer multiplicities `Plan.checkMemo` counts, which needs every
-send enable `enable ∈ {0, 1}` on every active row (emitted by `Optimized/Compile`
-choice equations and `LookupGuards` exclusive scopes) and the lookup budget
-(claims plus height times `max(lookups, 1)` over the batch) below `p`: Rust
-bounds the sum itself (`check_shape`, `validate_preamble`); the in-circuit
-verifiers check that every circuit has fewer than `2^24` lookups, which with the
-`2^39` row bound keeps the sum below `2^63` plus the claims, under `p`. Also
-trusted: multi-stark's STARK, FRI and LogUp soundness; the `aiur⟦ … ⟧` and
-`aiur_library%` elaborators together with `Aiur.Generic.elaborate`
-(`Aiur/Aiur/Generic/Elaborate.lean`) for standalone `Aiur.Modules.Program`
-inputs (whereas `IxCCAiur` discharges both `aiur_library%` and
-`Generic.elaborate` post-hoc via `LawfulBEq`-backed AST checks on
-`prepared.environment.source`); and the artifact exporter. Forward compilation
-totality (`Modules.prepare`, `Generic.specialize`, `Inlining.prepare`,
-`Optimized.compile`, and `Physical.prepare` returning `.ok`) is treated as a
-verified per-program side condition rather than a universal totality theorem.
-The library
-`Correctness` theorems prove hand-written Lean models of the library functions
-(their byte and limb arithmetic) against Lean specifications such as
-`Blake3.Pure.digest`; `Blake3.hash_model_spec` proves the model of
-`Blake3::hash` (its block loop, byte loop and level-by-level tree) equal to
-`Blake3.Pure.digest`, through the tree lemma `Blake3.Pure.mergeLevels_chunkOutputs`.
-No theorem evaluates the library's Aiur source, so they are
-not proofs about the Aiur library functions, nor about the IxVM or MultiStark
-programs that call them.
+## What the Square 7 theorems additionally cover
+
+`MultiStarkBridge`, `MultiStarkBridgeExt`, `Optimized.Grouping.Exclusions`,
+`Optimized.Vectorize.Plan`, `Trace.ExportCodec`, `Optimized.Depth.Completeness`,
+`Optimized.Grouping.Completeness`, and `Optimized.SplitBridge` formally close the
+lowering, codec, vectorization, segmentation, and forward-completeness specifications:
+
+- **Multi-STARK Stage-1 / Stage-2 lowering, segmented `MEMSEG` / multi-shard closure,
+  call-depth bounds, `FriAware`/`isZk` retuning, `Goldilocks.modulus` cast, and fixed tables**
+  (`Aiur.MultiStarkBridge` + `Aiur.MultiStarkBridgeExt`): formally connects Stage-1 AIR
+  satisfaction and Stage-2 rational LogUp constraints (`CircuitStage2Satisfied`, with
+  quantitative Schwartz-Zippel bad-challenge bounds `card_rlcEval_bad_gamma_le` and
+  `stage2_schwartz_zippel_bad_beta_bound`) directly to `Generic.OpenSource.EvalFnBounded`
+  + `Represents` + `rom.Valid` in unsegmented, segmented (`MEMSEG` preamble), and
+  multi-shard (`multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks`)
+  modes; proves `FriAware` / `isZk` policy retuning preserves AIR, ledgers, and Stage-2
+  soundness (`lowerFullSystemWithPolicy_air_iff`,
+  `lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks`);
+  discharges `SmallCast GF Goldilocks.modulus` (`goldilocks_smallCast_modulus`, lifting
+  the `2^63` restriction to the full Goldilocks modulus `p = 2^64 - 2^32 + 1`); and
+  discharges `FixedTablesValid` directly from `lowerFixedTables`
+  (`fixedTablesValid_of_lowerFixedTables`).
+- **K-lane horizontal vectorization & weighted row bounding**
+  (`Aiur.Optimized.Vectorize.Plan` + `Aiur.MultiStarkBridgeExt`): certifies
+  `VectorizedPlan.checkValidLanesCapped_sound`, `weightedRowCount_le_of_lanesCapped`,
+  `depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks`, and Stage-2
+  vectorized lowering (`lowerVectorizedFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks`)
+  under the K-lane weighted row sum `totalWeightedRows ≤ 2^39`.
+- **Mutual-exclusion certificate soundness** (`Aiur.Optimized.Grouping.Exclusions`):
+  `ExclCtx.ofConstraints_valid` proves the polynomial/linear-clique mutual-exclusion
+  verifier used for lookup guards and shared payload columns.
+- **Full end-to-end forward completeness** (`Aiur.Optimized.Depth.Completeness`,
+  `Aiur.Optimized.Grouping.Completeness`, `Aiur.MultiStarkBridgeExt`): lifts finite
+  derivations and `Modules.Prepared.ExactEvalFn` (without `ptrEqFree`) through
+  `Depth.system`, `Grouping.Plan.checkMemo`, `VectorizedPlan.checkMemo`, Stage-1
+  `LoweredSystemSatisfied`, and Stage-2 `CircuitStage2Satisfied` + global LogUp closure
+  (`modulesArtifact_depth_grouped_multistark_complete_exact` and `_noGap`).
+- **Binary export codec round-trip** (`Aiur.Trace.ExportCodec`): proves exact round-trip
+  decoding of v3/v4 trace sections, headers, chips, groups, depth metadata, and
+  vectorization tables (`decodeTraceSection_v3_exportTraceSection`,
+  `decodeTraceSection_v4_roundTrip`, `decodeChip_putChip`, `decodeGroup_putGroup`).
+- **Optional circuit splitting** (`Aiur.Optimized.SplitBridge`): bidirectional soundness
+  and exact forward completeness for `SplitSystem` through `Physical`, `Depth`, and
+  `Modules`.
+
+## What remains in the trusted boundary
+
+Trusted and unproved:
+1. **Multi-STARK cryptographic soundness**: multi-stark's STARK, FRI, Fiat-Shamir, and
+   LogUp soundness (that an accepting STARK proof yields trace rows satisfying
+   `CircuitAirSatisfied`, `CircuitStage2Satisfied`, and the global LogUp sum closure
+   with non-degenerate verifier challenges).
+2. **Rust `.ixa` lowering and runtime**: the Rust implementation that parses `.ixa`
+   artifacts into `multi-stark` circuit descriptions and runs the prover/verifier (the
+   Lean specification of this lowering is proved in `MultiStarkSpec`/`MultiStarkBridge`/
+   `MultiStarkBridgeExt`, and the binary `.ixa` trace-section codec round-trip is proved
+   in `Trace.ExportCodec`, but the Rust code itself is not formally verified).
+3. **Standalone Aiur elaboration**: the `aiur⟦ … ⟧` and `aiur_library%` elaborators
+   together with `Aiur.Generic.elaborate` (`Aiur/Aiur/Generic/Elaborate.lean`) for
+   standalone `Aiur.Modules.Program` inputs (whereas `IxCCAiur` discharges both
+   `aiur_library%` and `Generic.elaborate` post-hoc via `LawfulBEq`-backed AST checks
+   on `prepared.environment.source`).
+4. **Per-program compilation totality**: forward compilation totality (`Modules.prepare`,
+   `Generic.specialize`, `Inlining.prepare`, `Optimized.compile`, and `Physical.prepare`
+   returning `.ok`) is treated as a verified per-program side condition rather than a
+   universal totality theorem.
+5. **Hand-written library models**: the library `Correctness` theorems prove hand-written
+   Lean models of the library functions (their byte and limb arithmetic) against Lean
+   specifications such as `Blake3.Pure.digest`; `Blake3.hash_model_spec` proves the model
+   of `Blake3::hash` (its block loop, byte loop and level-by-level tree) equal to
+   `Blake3.Pure.digest`, through the tree lemma `Blake3.Pure.mergeLevels_chunkOutputs`.
+   No theorem evaluates the library's Aiur source directly, so standalone Aiur programs
+   rely on those models (while `IxCCAiur` checks its lowered/linked source against its
+   own verified contracts).
 -/
 
 namespace Aiur.Audit
@@ -6499,5 +6553,159 @@ set_option pp.deepTerms true in
 /-- info: 'Aiur.Optimized.sq6_ptrEq_modules_physical_complete_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Aiur.Optimized.sq6_ptrEq_modules_physical_complete_nonvacuous
+
+/-! ### Square 7: Vectorized/Segmented/Policy/Multi-Shard Multi-STARK Bridge, Forward Completeness, ExportCodec & SplitBridge -/
+
+/-- info: 'Aiur.Optimized.Grouping.ExclCtx.ofConstraints_valid' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Grouping.ExclCtx.ofConstraints_valid
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Vectorize.VectorizedPlan.checkValidLanesCapped_sound
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.weightedRowCount_le_of_lanesCapped' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Vectorize.VectorizedPlan.weightedRowCount_le_of_lanesCapped
+
+/-- info: 'Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Vectorize.depth_vectorized_grouped_activated_heap_sound_bounded_goldilocks
+
+/-- info: 'Aiur.Optimized.Depth.derives_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.derives_complete
+
+/-- info: 'Aiur.Optimized.Depth.derivesBounded_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.derivesBounded_complete
+
+/-- info: 'Aiur.Optimized.Depth.checkMemo_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Depth.checkMemo_complete
+
+/-- info: 'Aiur.Optimized.Physical.Prepared.depth_derives_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Physical.Prepared.depth_derives_complete
+
+/-- info: 'Aiur.Optimized.Physical.Prepared.depth_checkMemo_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Physical.Prepared.depth_checkMemo_complete
+
+/-- info: 'Aiur.Optimized.Grouping.Plan.checkMemo_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Grouping.Plan.checkMemo_complete
+
+/-- info: 'Aiur.Optimized.Grouping.Plan.checkMemo_iff_memoDerives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Grouping.Plan.checkMemo_iff_memoDerives
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkMemo_complete_of_derivation' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Vectorize.VectorizedPlan.checkMemo_complete_of_derivation
+
+/-- info: 'Aiur.Optimized.Vectorize.VectorizedPlan.checkMemo_iff_memoDerives' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Vectorize.VectorizedPlan.checkMemo_iff_memoDerives
+
+/-- info: 'Aiur.Trace.ExportCodec.decodeChip_putChip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Trace.ExportCodec.decodeChip_putChip
+
+/-- info: 'Aiur.Trace.ExportCodec.decodeGroup_putGroup' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Trace.ExportCodec.decodeGroup_putGroup
+
+/-- info: 'Aiur.Trace.ExportCodec.decodeTraceHeader_putTraceHeader' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Trace.ExportCodec.decodeTraceHeader_putTraceHeader
+
+/-- info: 'Aiur.Trace.ExportCodec.decodeTraceSection_v3_exportTraceSection' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Trace.ExportCodec.decodeTraceSection_v3_exportTraceSection
+
+/-- info: 'Aiur.Trace.ExportCodec.decodeTraceSection_v4_roundTrip' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Trace.ExportCodec.decodeTraceSection_v4_roundTrip
+
+/-- info: 'Aiur.MultiStarkBridge.goldilocks_smallCast_modulus' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.goldilocks_smallCast_modulus
+
+/-- info: 'Aiur.MultiStarkBridge.fixedTablesValid_of_lowerFixedTables' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.fixedTablesValid_of_lowerFixedTables
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_discharged_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_checkDepthPlan_eval_discharged_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.card_rlcEval_bad_gamma_le' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.card_rlcEval_bad_gamma_le
+
+/-- info: 'Aiur.MultiStarkBridge.stage2_schwartz_zippel_bad_beta_bound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.stage2_schwartz_zippel_bad_beta_bound
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_air_iff
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystemWithPolicy_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerFullSystem_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.multiShard_stage2_checkDepthPlan_eval_segmented_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.lowerVectorizedFullSystem_satisfied_implies_checkMemo' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerVectorizedFullSystem_satisfied_implies_checkMemo
+
+/-- info: 'Aiur.MultiStarkBridge.lowerVectorizedFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.lowerVectorizedFullSystem_stage2_checkDepthPlan_eval_bounded_goldilocks
+
+/-- info: 'Aiur.MultiStarkBridge.checkMemo_implies_lowerFullSystem_satisfied' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.checkMemo_implies_lowerFullSystem_satisfied
+
+/-- info: 'Aiur.MultiStarkBridge.loweredSystemSatisfied_implies_stage2' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.loweredSystemSatisfied_implies_stage2
+
+/-- info: 'Aiur.MultiStarkBridge.modulesArtifact_depth_grouped_multistark_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.modulesArtifact_depth_grouped_multistark_complete_exact
+
+/-- info: 'Aiur.MultiStarkBridge.modulesArtifact_depth_grouped_multistark_complete_exact_noGap' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.MultiStarkBridge.modulesArtifact_depth_grouped_multistark_complete_exact_noGap
+
+/-- info: 'Aiur.Optimized.Split.split_physical_native_heap_sound_bounded' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Split.split_physical_native_heap_sound_bounded
+
+/-- info: 'Aiur.Optimized.Split.split_depth_checkMemo_sound_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Split.split_depth_checkMemo_sound_goldilocks
+
+/-- info: 'Aiur.Optimized.Split.split_physical_checkMemo_complete_exact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Split.split_physical_checkMemo_complete_exact
+
+/-- info: 'Aiur.Optimized.Split.split_physical_depth_checkMemo_complete' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Aiur.Optimized.Split.split_physical_depth_checkMemo_complete
 
 end Aiur.Audit

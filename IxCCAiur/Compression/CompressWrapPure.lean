@@ -2069,12 +2069,44 @@ def romLanesOf (w : Nat) : Nat :=
   if w ≤ 4 then 8 else if w ≤ 12 then 4 else 1
 
 @[circuit_noinline]
+def sysNodeConstOpt (nodes : SysNodeList) : Nat → NatPair
+  | 0 => match nodes with
+    | .cons (.const c) _ => { fst := 1, snd := c }
+    | _ => { fst := 0, snd := 0 }
+  | idx + 1 => match nodes with
+    | .nil => { fst := 0, snd := 0 }
+    | .cons _ rest => sysNodeConstOpt rest idx
+termination_by structural idx => idx
+
+@[circuit_noinline]
+def sysNodeNegOpt (nodes : SysNodeList) : Nat → NatPair
+  | 0 => match nodes with
+    | .cons (.neg inner) _ => { fst := 1, snd := inner }
+    | _ => { fst := 0, snd := 0 }
+  | idx + 1 => match nodes with
+    | .nil => { fst := 0, snd := 0 }
+    | .cons _ rest => sysNodeNegOpt rest idx
+termination_by structural idx => idx
+
+@[circuit_noinline]
+def sysNodeIsMainCurrentVar (nodes : SysNodeList) : Nat → Nat
+  | 0 => match nodes with
+    | .cons (.var src off _) _ => if src == 1 && off == 0 then 1 else 0
+    | _ => 0
+  | idx + 1 => match nodes with
+    | .nil => 0
+    | .cons _ rest => sysNodeIsMainCurrentVar rest idx
+termination_by structural idx => idx
+
+@[circuit_noinline]
 def lookupMemsegWidth (nodes : SysNodeList) (lk : SysLookup) : NatPair :=
   match lk.args with
   | .cons a0 (.cons a1 (.cons _ .nil)) =>
-    match sysNodeLookup nodes a0, sysNodeLookup nodes a1 with
-    | .const 16, .const w => { fst := 1, snd := w }
-    | _, _ => { fst := 0, snd := 0 }
+    let c0 := sysNodeConstOpt nodes a0
+    let c1 := sysNodeConstOpt nodes a1
+    if c0.fst == 1 && c0.snd == 16 && c1.fst == 1 then
+      { fst := 1, snd := c1.snd }
+    else { fst := 0, snd := 0 }
   | _ => { fst := 0, snd := 0 }
 
 @[circuit_noinline]
@@ -2087,17 +2119,87 @@ def circuitMemsegWidth (nodes : SysNodeList) (lks : SysLookupList) : NatPair :=
 termination_by structural lks
 
 @[circuit_noinline]
+def lookupUnsegRomWidth (nodes : SysNodeList) (lk : SysLookup) : NatPair :=
+  let neg := sysNodeNegOpt nodes lk.multNode
+  if neg.fst == 0 then { fst := 0, snd := 0 }
+  else
+    match lk.args with
+    | .cons a0 (.cons a1 (.cons _ r3)) =>
+      let c0 := sysNodeConstOpt nodes a0
+      let c1 := sysNodeConstOpt nodes a1
+      if c0.fst == 1 && c0.snd == 2 && c1.fst == 1 && c1.snd == natListLen r3 then
+        { fst := 1, snd := c1.snd }
+      else { fst := 0, snd := 0 }
+    | _ => { fst := 0, snd := 0 }
+
+@[circuit_noinline]
+def allUnsegRomWidth (nodes : SysNodeList) (lks : SysLookupList) (targetW : Nat) : Nat :=
+  match lks with
+  | .nil => 1
+  | .cons lk rest =>
+    let r := lookupUnsegRomWidth nodes lk
+    if r.fst == 1 && r.snd == targetW then allUnsegRomWidth nodes rest targetW else 0
+termination_by structural lks
+
+@[circuit_noinline]
+def circuitUnsegRomWidth (nodes : SysNodeList) (lks : SysLookupList) : NatPair :=
+  match lks with
+  | .nil => { fst := 0, snd := 0 }
+  | .cons lk rest =>
+    let r := lookupUnsegRomWidth nodes lk
+    if r.fst == 1 && allUnsegRomWidth nodes rest r.snd == 1 then r
+    else { fst := 0, snd := 0 }
+
+@[circuit_noinline]
+def isCallReceive (nodes : SysNodeList) (lk : SysLookup) : Nat :=
+  let neg := sysNodeNegOpt nodes lk.multNode
+  if neg.fst == 0 then 0
+  else if sysNodeIsMainCurrentVar nodes neg.snd == 0 then 0
+  else
+    match lk.args with
+    | .cons a0 _ =>
+      let c0 := sysNodeConstOpt nodes a0
+      if c0.fst == 1 && c0.snd == 1 then 1 else 0
+    | .nil => 0
+
+@[circuit_noinline]
+def countCallPulls (nodes : SysNodeList) (lks : SysLookupList) : Nat :=
+  match lks with
+  | .nil => 0
+  | .cons lk rest => isCallReceive nodes lk + countCallPulls nodes rest
+termination_by structural lks
+
+/-- Logical row weight per circuit mirroring `batch.rs::circuit_row_weight`:
+- `1` for preprocessed fixed-table circuits (`prepHeight ≠ 0`);
+- `K = romLanesOf w` for vectorized `<ROM:w>` circuits (segmented via `MEMSEG = 16`
+  with `k + 2` lookups or unsegmented via `ROM = 2` pulls with `k` lookups, where
+  `k > 1` and `mainWidth == 1 + k * (w + 2)`);
+- `max 1 (countCallPulls ...)` for non-preprocessed, non-ROM function circuits (`1` for
+  scalar/grouped chips, `K` for `K`-lane horizontally vectorized chips). -/
+@[circuit_noinline]
+def circuitRowWeight (c : SysCircuit) : Nat :=
+  if c.prepHeight != 0 then 1
+  else
+    let mw := circuitMemsegWidth c.nodes c.lookups
+    if mw.fst == 1 then
+      let k := romLanesOf mw.snd
+      if k > 1 && sysLookupListLen c.lookups == k + 2 &&
+          c.mainWidth == 1 + k * (mw.snd + 2) then k else 1
+    else
+      let uw := circuitUnsegRomWidth c.nodes c.lookups
+      if uw.fst == 1 then
+        let k := romLanesOf uw.snd
+        if k > 1 && sysLookupListLen c.lookups == k &&
+            c.mainWidth == 1 + k * (uw.snd + 2) then k else 1
+      else
+        let pulls := countCallPulls c.nodes c.lookups
+        if pulls == 0 then 1 else pulls
+
+@[circuit_noinline]
 def circuitRowWeights (circuits : SysCircuitList) : NatList :=
   match circuits with
   | .nil => .nil
-  | .cons c rest =>
-    let mw := circuitMemsegWidth c.nodes c.lookups
-    let wt :=
-      if mw.fst == 0 then 1
-      else
-        let k := romLanesOf mw.snd
-        if c.mainWidth == 1 + k * (mw.snd + 2) then k else 1
-    .cons wt (circuitRowWeights rest)
+  | .cons c rest => .cons (circuitRowWeight c) (circuitRowWeights rest)
 termination_by structural circuits
 
 @[circuit_noinline]
@@ -2119,6 +2221,13 @@ def systemRomWidths (circuits : SysCircuitList) : NatList :=
     else tail
 termination_by structural circuits
 
+/-- `MAX_BATCH_ROWS = 2^39 = 549755813888` (`StarkVerifier::at_most_row_bound`). -/
+@[circuit_inline]
+def maxBatchRows : Nat := 549755813888
+
+/-- Weighted logical rows for one shard, enforcing `ld ≤ 32`, `wt ≤ 2^16`, and
+`total ≤ maxBatchRows` incrementally on every active circuit so `wt * 2^ld + rest
+≤ 2^48 + 2^39 < p_GL` cannot wrap Goldilocks when lowered to a field circuit. -/
 @[circuit_noinline]
 def shardRowsCheck (weights active lds : NatList) : NatPair :=
   match weights with
@@ -2136,15 +2245,14 @@ def shardRowsCheck (weights active lds : NatList) : NatPair :=
         match lds with
         | .nil => { fst := 0, snd := 0 }
         | .cons ld lrest =>
-          if ld > 32 then { fst := 0, snd := 0 }
+          if ld > 32 || wt > 65536 then { fst := 0, snd := 0 }
           else
             let tail := shardRowsCheck wrest arest lrest
-            { fst := tail.fst, snd := wt * pow2NatExact ld + tail.snd }
+            let total := wt * pow2NatExact ld + tail.snd
+            if tail.fst == 1 && total ≤ maxBatchRows then
+              { fst := 1, snd := total }
+            else { fst := 0, snd := 0 }
 termination_by structural weights
-
-/-- `MAX_BATCH_ROWS = 2^39 = 549755813888` (`StarkVerifier::at_most_row_bound`). -/
-@[circuit_inline]
-def maxBatchRows : Nat := 549755813888
 
 @[circuit_noinline]
 def batchRowsOk (weights : NatList) (headers : ShardHeaderList) (acc : Nat) : Nat :=

@@ -4,7 +4,7 @@
 //! proving with tail padding & depth slots, ROM access shifting, and
 //! fail-closed validation.
 use super::*;
-use crate::trace::VectorizedChip;
+use crate::trace::{MAX_VECTORIZED_LANES, VectorizedChip};
 use multi_stark::batch::Retention;
 
 #[test]
@@ -277,4 +277,145 @@ fn vectorized_layout_validation_fails_closed() {
   g_trace.vectorized = vec![VectorizedChip { chip: grouped_chip, lanes: 2 }];
   let err = TracePlan::new(&g_prog, g_trace).unwrap().layout().unwrap_err();
   assert!(err.contains("function group"), "{err}");
+
+  // Lane upper cap (`MAX_VECTORIZED_LANES`): lanes == MAX is accepted; > MAX is rejected.
+  let mut at_max = base.clone();
+  at_max.vectorized =
+    vec![VectorizedChip { chip: "root".into(), lanes: MAX_VECTORIZED_LANES }];
+  assert!(TracePlan::new(&program, at_max).unwrap().layout().is_ok());
+  for over in [MAX_VECTORIZED_LANES + 1, MAX_VECTORIZED_LANES * 2] {
+    let mut bad = base.clone();
+    bad.vectorized = vec![VectorizedChip { chip: "root".into(), lanes: over }];
+    let err = TracePlan::new(&program, bad).unwrap().layout().unwrap_err();
+    assert!(err.contains("MAX_VECTORIZED_LANES"), "{err}");
+  }
+}
+
+/// Negative control for S7-02: `WideOuterBackend::check_outer_shape` must weight
+/// horizontally vectorized function chips by `K` lanes (combining `circuit_lanes`
+/// with `circuit_row_weight`), rejecting proofs whose physical row sum is `<= 2^39`
+/// yet `sum(K_i * height_i) > 2^39`.
+#[test]
+fn wide_outer_shape_enforces_klane_weighted_row_bound() {
+  let n_funcs = 17usize;
+  let k_lanes = MAX_VECTORIZED_LANES; // 16: 16 * 16 * 2^31 == 2^39, 17 * 16 * 2^31 > 2^39
+  let functions_prog: Vec<Json> = (0..n_funcs)
+    .map(|i| {
+      json!({
+        "name": format!("f{i}"),
+        "params": [f()],
+        "result": f(),
+        "registers": 1,
+        "code": [{"op": "ret", "value": [0]}]
+      })
+    })
+    .collect();
+  let program: Program = serde_json::from_value(json!({
+    "version": 1,
+    "modulus": Val::ORDER_U64,
+    "enums": [],
+    "functions": functions_prog,
+    "maps": [],
+    "tables": [],
+    "entries": [{"name": "f0", "function": 0, "inputs": [f()], "output": f()}]
+  }))
+  .unwrap();
+  let program = program.check().unwrap();
+
+  let functions_art: Vec<Json> = (0..n_funcs)
+    .map(|i| {
+      let name = format!("f{i}");
+      json!({
+        "name": name,
+        "chip": name,
+        "witnesses": 1,
+        "inputs": [0],
+        "output": [0],
+        "steps": [],
+        "writes": writes(1)
+      })
+    })
+    .collect();
+  let chips_art: Vec<Json> = (0..n_funcs)
+    .map(|i| {
+      json!({
+        "name": format!("f{i}"),
+        "width": 1,
+        "inputs": [0],
+        "output": [v(0)],
+        "constraints": [],
+        "memory": [],
+        "sends": []
+      })
+    })
+    .collect();
+  let mut artifact = activate(raw_artifact(json!({
+    "version": 1,
+    "modulus": Val::ORDER_U64,
+    "functions": functions_art,
+    "chips": chips_art
+  })));
+  artifact.version = 4;
+  artifact.vectorized = (0..n_funcs)
+    .map(|i| VectorizedChip { chip: format!("f{i}"), lanes: k_lanes })
+    .collect();
+
+  let plan = TracePlan::new(&program, artifact).unwrap();
+  let config = wide::WideOuterConfig {
+    commitment: CommitmentParameters {
+      log_blowup: 1,
+      cap_height: 0,
+    },
+    fri: FriParameters {
+      log_final_poly_len: 0,
+      max_log_arity: 1,
+      num_queries: 2,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 0,
+    },
+    is_zk: false,
+    align_heights_to_fri_arity: false,
+    align_max_log: None,
+    max_align_cells: None,
+    fixed_outer_shape: false,
+    device: None,
+    keep_prover_key: false,
+    enforce_security_floor: false,
+  };
+  let outer = wide::WideOuterBackend::from_plan_standalone(&plan, config)
+    .expect("build standalone WideOuterBackend");
+  let sys = outer.system_v6().expect("transparent v6 outer system");
+  assert_eq!(sys.circuits.len(), n_funcs);
+  for (ci, circ) in sys.circuits.iter().enumerate() {
+    assert_eq!(
+      batch::circuit_row_weight(circ),
+      k_lanes as u64,
+      "circuit {ci} inferred row weight must equal K={k_lanes}"
+    );
+  }
+
+  let log_h = 31u8; // height = 2^31 (max for log_blowup = 1)
+  let phys_over: u128 = (n_funcs as u128) * (1u128 << log_h);
+  let weighted_at: u128 =
+    ((n_funcs - 1) as u128) * (k_lanes as u128) * (1u128 << log_h);
+  let weighted_over: u128 =
+    (n_funcs as u128) * (k_lanes as u128) * (1u128 << log_h);
+  assert!(phys_over <= u128::from(MAX_BATCH_ROWS));
+  assert_eq!(weighted_at, u128::from(MAX_BATCH_ROWS));
+  assert!(weighted_over > u128::from(MAX_BATCH_ROWS));
+
+  // Exactly 16 active circuits hit `16 * 16 * 2^31 = 2^39` -> accepted.
+  let mut active_at = vec![true; n_funcs];
+  active_at[n_funcs - 1] = false;
+  outer
+    .check_outer_shape(&active_at, &vec![log_h; n_funcs - 1])
+    .expect("weighted rows == 2^39 must be accepted");
+
+  // All 17 active circuits: physical sum `17 * 2^31 << 2^39`, yet weighted sum
+  // `17 * 16 * 2^31 > 2^39` -> MUST be rejected!
+  let active_over = vec![true; n_funcs];
+  let err = outer
+    .check_outer_shape(&active_over, &vec![log_h; n_funcs])
+    .unwrap_err();
+  assert!(err.contains("2^39"), "expected 2^39 row bound rejection, got: {err}");
 }

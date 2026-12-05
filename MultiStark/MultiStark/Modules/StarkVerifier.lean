@@ -749,19 +749,125 @@ module StarkVerifier {
       }
     }
 
+  inline fn lookup_unseg_rom_width(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup) -> (Field, Field) {
+      let SystemDeserialize::SysLookup::Mk(mid, args) = lk;
+      let is_neg = match Lists::lookup(nodes, mid) {
+        SystemDeserialize::SysNode::Neg(_inner) => {  1 } ,
+        _ => {  0 } ,
+      };
+      match (*(args)) {
+        Lists::Node::Cons(a0, r1) => {
+          match (*(r1)) {
+            Lists::Node::Cons(a1, r2) => {
+              match (*(r2)) {
+                Lists::Node::Cons(_a2, r3) => {
+                  let (is_c0, c0) = node_const_opt(nodes, a0);
+                  let (is_c1, w) = node_const_opt(nodes, a1);
+                  let ok = is_neg * is_c0 * is_c1 * Fields::is_zero(c0 - 2)
+                    * Fields::is_zero(w - Lists::length(r3));
+                  (ok, ok * w) } ,
+                _ => {  (0, 0) } ,
+              } } ,
+            _ => {  (0, 0) } ,
+          } } ,
+        _ => {  (0, 0) } ,
+      }
+    }
+
+  fn all_unseg_rom_width(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>, target_w: Field) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  1 } ,
+        Lists::Node::Cons(lk, rest) => {
+          let (ok, w) = lookup_unseg_rom_width(nodes, lk);
+          match ok * Fields::is_zero(w - target_w) {
+            1 => {  all_unseg_rom_width(nodes, rest, target_w) } ,
+            _ => {  0 } ,
+          } } ,
+      }
+    }
+
+  inline fn circuit_unseg_rom_width(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>) -> (Field, Field) {
+      match (*(lks)) {
+        Lists::Node::Nil => {  (0, 0) } ,
+        Lists::Node::Cons(lk, rest) => {
+          let (ok, w) = lookup_unseg_rom_width(nodes, lk);
+          match ok {
+            0 => {  (0, 0) } ,
+            _ => {
+              match all_unseg_rom_width(nodes, rest, w) {
+                1 => {  (1, w) } ,
+                _ => {  (0, 0) } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  inline fn is_call_receive(nodes: Lists::List<SystemDeserialize::SysNode>, lk: SystemDeserialize::SysLookup) -> Field {
+      let SystemDeserialize::SysLookup::Mk(mid, args) = lk;
+      let mult_ok = match Lists::lookup(nodes, mid) {
+        SystemDeserialize::SysNode::Neg(inner) => {
+          match Lists::lookup(nodes, inner) {
+            SystemDeserialize::SysNode::Var(src, off, _idx) => {
+              Fields::is_zero(src - 1) * Fields::is_zero(off) } ,
+            _ => {  0 } ,
+          } } ,
+        _ => {  0 } ,
+      };
+      let ch_ok = match (*(args)) {
+        Lists::Node::Cons(a0, _rest) => {
+          let (is_c0, c0) = node_const_opt(nodes, a0);
+          is_c0 * Fields::is_zero(c0 - 1) } ,
+        _ => {  0 } ,
+      };
+      mult_ok * ch_ok
+    }
+
+  fn count_call_pulls(nodes: Lists::List<SystemDeserialize::SysNode>, lks: Lists::List<SystemDeserialize::SysLookup>) -> Field {
+      match (*(lks)) {
+        Lists::Node::Nil => {  0 } ,
+        Lists::Node::Cons(lk, rest) => {
+          is_call_receive(nodes, lk) + count_call_pulls(nodes, rest) } ,
+      }
+    }
+
   fn circuit_row_weights(circuits: Lists::List<SystemDeserialize::SysCircuit>) -> Lists::List<Field> {
       match (*(circuits)) {
         Lists::Node::Nil => {  (&(Lists::Node::Nil)) } ,
         Lists::Node::Cons(circ, rest) => {
-          let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, mw, _pw, _ph, _s2w) = circ;
-          let (found, w) = circuit_memseg_width(nodes, lks);
-          let wt = match found {
+          let SystemDeserialize::SysCircuit::Mk(nodes, _nc, _zeros, _md, lks, _k, mw, _pw, ph, _s2w) = circ;
+          let wt = match Fields::is_zero(ph) {
             0 => {  1 } ,
             _ => {
-              let k = rom_lanes_of(w);
-              match Fields::is_zero(mw - (1 + k * (w + 2))) {
-                1 => {  k } ,
-                _ => {  1 } ,
+              let (mfound, mw_w) = circuit_memseg_width(nodes, lks);
+              match mfound {
+                1 => {
+                  let k = rom_lanes_of(mw_w);
+                  let ok = (1 - Fields::is_zero(k - 1))
+                    * Fields::is_zero(Lists::length(lks) - (k + 2))
+                    * Fields::is_zero(mw - (1 + k * (mw_w + 2)));
+                  match ok {
+                    1 => {  k } ,
+                    _ => {  1 } ,
+                  } } ,
+                _ => {
+                  let (ufound, uw) = circuit_unseg_rom_width(nodes, lks);
+                  match ufound {
+                    1 => {
+                      let k = rom_lanes_of(uw);
+                      let ok = (1 - Fields::is_zero(k - 1))
+                        * Fields::is_zero(Lists::length(lks) - k)
+                        * Fields::is_zero(mw - (1 + k * (uw + 2)));
+                      match ok {
+                        1 => {  k } ,
+                        _ => {  1 } ,
+                      } } ,
+                    _ => {
+                      let pulls = count_call_pulls(nodes, lks);
+                      match pulls {
+                        0 => {  1 } ,
+                        _ => {  pulls } ,
+                      } } ,
+                  } } ,
               } } ,
           };
           (&(Lists::Node::Cons(wt, circuit_row_weights(rest)))) } ,
@@ -798,8 +904,11 @@ module StarkVerifier {
     }
 
   -- A shard's logical rows: `weight(c) * 2^ld` summed over its active circuits,
-  -- weighting `C6` vectorized `<ROM:w>` circuits by their lane count `K` so
-  -- `rom.entries.length <= 2^39` holds unconditionally.
+  -- weighting vectorized `<ROM:w>` (segmented and unsegmented) and `K`-lane
+  -- horizontally vectorized function circuits by their lane count `K` so
+  -- `rom.entries.length <= 2^39` and depth-cycle exclusion hold unconditionally.
+  -- Enforces `wt <= 2^16` and `at_most_row_bound(total)` incrementally on every
+  -- active circuit so `wt * 2^ld + rest <= 2^48 + 2^39 < p` cannot wrap Goldilocks.
   fn shard_rows(weights: Lists::List<Field>, active: Lists::List<Field>, lds: Lists::List<UInt8::U8>) -> Field {
       match (*(weights)) {
         Lists::Node::Nil => {
@@ -814,7 +923,11 @@ module StarkVerifier {
             _ => {
               let &Lists::Node::Cons(ld, lrest) = lds;
               assert_eq!(log_degree_ok(ld), 1);
-              wt * pow2(UInt8::to_field(ld)) + shard_rows(wrest, arest, lrest) } ,
+              assert_eq!(UInt32::less_than_fields(wt, 65537), 1);
+              let rest_rows = shard_rows(wrest, arest, lrest);
+              let total = wt * pow2(UInt8::to_field(ld)) + rest_rows;
+              assert_eq!(at_most_row_bound(total), 1);
+              total } ,
           } } ,
       }
     }

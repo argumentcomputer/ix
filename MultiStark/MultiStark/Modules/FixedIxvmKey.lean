@@ -443,20 +443,131 @@ module FixedIxvmKey {
       }
     }
 
+  inline fn lookup_unseg_rom_width_fixed(node_base: Field, lk_idx: Field) -> (Field, Field) {
+      let lk = key_lookup(lk_idx);
+      let mid = lk[0];
+      let arg_base = lk[1];
+      let arg_count = lk[2];
+      match UInt32::less_than_fields(arg_count, 3) {
+        1 => { (0, 0) } ,
+        _ => {
+          let is_neg = match key_node(node_base + mid) {
+            SystemDeserialize::SysNode::Neg(_inner) => { 1 } ,
+            _ => { 0 } ,
+          };
+          let a0 = key_id(arg_base);
+          let a1 = key_id(arg_base + 1);
+          let (is_c0, c0) = node_const_opt_fixed(node_base, a0);
+          let (is_c1, w) = node_const_opt_fixed(node_base, a1);
+          let ok = is_neg * is_c0 * is_c1 * Fields::is_zero(c0 - 2)
+            * Fields::is_zero(w + 3 - arg_count);
+          (ok, ok * w) } ,
+      }
+    }
+
+  fn all_unseg_rom_width_fixed(node_base: Field, lk_idx: Field, lk_rem: Field, target_w: Field) -> Field {
+      match lk_rem {
+        0 => { 1 } ,
+        _ => {
+          let (ok, w) = lookup_unseg_rom_width_fixed(node_base, lk_idx);
+          match ok * Fields::is_zero(w - target_w) {
+            1 => { all_unseg_rom_width_fixed(node_base, lk_idx + 1, lk_rem - 1, target_w) } ,
+            _ => { 0 } ,
+          } } ,
+      }
+    }
+
+  inline fn circuit_unseg_rom_width_fixed(node_base: Field, lk_idx: Field, lk_rem: Field) -> (Field, Field) {
+      match lk_rem {
+        0 => { (0, 0) } ,
+        _ => {
+          let (ok, w) = lookup_unseg_rom_width_fixed(node_base, lk_idx);
+          match ok {
+            0 => { (0, 0) } ,
+            _ => {
+              match all_unseg_rom_width_fixed(node_base, lk_idx + 1, lk_rem - 1, w) {
+                1 => { (1, w) } ,
+                _ => { (0, 0) } ,
+              } } ,
+          } } ,
+      }
+    }
+
+  inline fn is_call_receive_fixed(node_base: Field, lk_idx: Field) -> Field {
+      let lk = key_lookup(lk_idx);
+      let mid = lk[0];
+      let arg_base = lk[1];
+      let arg_count = lk[2];
+      match arg_count {
+        0 => { 0 } ,
+        _ => {
+          let mult_ok = match key_node(node_base + mid) {
+            SystemDeserialize::SysNode::Neg(inner) => {
+              match key_node(node_base + inner) {
+                SystemDeserialize::SysNode::Var(src, off, _idx) => {
+                  Fields::is_zero(src - 1) * Fields::is_zero(off) } ,
+                _ => { 0 } ,
+              } } ,
+            _ => { 0 } ,
+          };
+          let a0 = key_id(arg_base);
+          let (is_c0, c0) = node_const_opt_fixed(node_base, a0);
+          mult_ok * is_c0 * Fields::is_zero(c0 - 1) } ,
+      }
+    }
+
+  fn count_call_pulls_fixed(node_base: Field, lk_idx: Field, lk_rem: Field) -> Field {
+      match lk_rem {
+        0 => { 0 } ,
+        _ => {
+          is_call_receive_fixed(node_base, lk_idx)
+            + count_call_pulls_fixed(node_base, lk_idx + 1, lk_rem - 1) } ,
+      }
+    }
+
   fn circuit_row_weights_fixed(ci: Field, rem: Field) -> Lists::List<Field> {
       match rem {
         0 => { (&(Lists::Node::Nil)) } ,
         _ => {
           let c = key_circuit(ci);
-          let (found, w) = circuit_memseg_width_fixed(c[0], c[5], c[6]);
+          let node_base = c[0];
+          let lk_base = c[5];
+          let lk_count = c[6];
           let mw = c[8];
-          let wt = match found {
+          let ph = c[10];
+          let wt = match Fields::is_zero(ph) {
             0 => { 1 } ,
             _ => {
-              let k = StarkVerifier::rom_lanes_of(w);
-              match Fields::is_zero(mw - (1 + k * (w + 2))) {
-                1 => { k } ,
-                _ => { 1 } ,
+              let (mfound, m_w) = circuit_memseg_width_fixed(node_base, lk_base, lk_count);
+              match mfound {
+                1 => {
+                  let k = StarkVerifier::rom_lanes_of(m_w);
+                  let ok = (1 - Fields::is_zero(k - 1))
+                    * Fields::is_zero(lk_count - (k + 2))
+                    * Fields::is_zero(mw - (1 + k * (m_w + 2)));
+                  match ok {
+                    1 => { k } ,
+                    _ => { 1 } ,
+                  } } ,
+                _ => {
+                  let (ufound, u_w) = circuit_unseg_rom_width_fixed(node_base, lk_base, lk_count);
+                  match ufound {
+                    1 => {
+                      let k = StarkVerifier::rom_lanes_of(u_w);
+                      let ok = (1 - Fields::is_zero(k - 1))
+                        * Fields::is_zero(lk_count - k)
+                        * Fields::is_zero(mw - (1 + k * (u_w + 2)));
+                      match ok {
+                        1 => { k } ,
+                        _ => { 1 } ,
+                      } } ,
+                    _ => {
+                      let pulls = count_call_pulls_fixed(node_base, lk_base, lk_count);
+                      match pulls {
+                        0 => { 1 } ,
+                        _ => { pulls } ,
+                      } } ,
+                  } } ,
               } } ,
           };
           (&(Lists::Node::Cons(wt, circuit_row_weights_fixed(ci + 1, rem - 1)))) } ,
