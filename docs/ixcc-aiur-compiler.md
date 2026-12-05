@@ -91,7 +91,8 @@ CI job.
 
 | Layer | Proved theorems (Lean 4 standard axioms only) |
 |---|---|
-| Front-half compilation | `IxCC.Recheck.runFir` (`IxCC.Recheck.sound`, `IxCC.Fir.Proof.*`, `IxCC.Anf.Proof.Spec.*` with `Def.pap`, `IxCC.Src.Relevance.Proof.ModeEq`) |
+| Front-half compilation & checked-table discharge | `IxCC.Recheck.runFir` (`IxCC.Recheck.sound`, `IxCC.Fir.Proof.*`, `IxCC.Anf.Proof.Spec.*` with `Def.pap`, `IxCC.Src.Relevance.Proof.ModeEq`, `IxCC.Recheck.{ofCert_withTable,frontTableRefines_of_ofCert,runFir_checkedTable,runFir_backward_to_checked_table,allRelTerms_of_check}`, `Compose.{frontTableRefines_of_empty_resolve,frontTableRefines_of_validated_tableCert,typed_circuit_input_structured_sound_firChain_validatedTable_goldilocks,typed_circuit_checked_table_structured_sound_firChain_goldilocks}`) |
+| General certified driver & grounded `ixcc-aiur` | `CertifiedBuild.{generalCertifiedChecks_implies_hyps,groundCheckFront,groundCheckFront_spec}`, `GroundCompose.grounded_driver_frontGrounded_nat_VSet`, `GeneralDriverSound.{generalCertified_big_accepted_nat,generalCertified_big_accepted_nat_firChain,generalCertified_fieldNat_accepted_firChain,generalCertified_big_accepted_grounded_nat_VSet,generalCertified_big_accepted_grounded_nat_firChain_VSet,generalCertified_frontGrounded_big_accepted_nat_firChain_VSet,generalCertified_forward_sq1_to_sq5_VSet,generalCertified_forward_sq1_to_sq5_checkRunSub}` (connecting default fail-closed `ixcc-aiur` certified mode, `Driver.frontGrounded` / `Driver.frontAutoGrounded` with `IxCC.Correct.groundCheck`, `GeneralCertifiedReport`, `Aiur.Optimized.ModulesArtifact`, and `checkStaticHfuel55` into `BigNatClaim`, `GroundCompose`, and `Sq5Forward`) |
 | Base lowering & gadgets | `Backward.eval_code_sound`, `Gadgets.{pAdd,pSub,pMul,divmod,pDiv,pMod,pPred,pLand,pLor,pXor,pBeq,wDivmod}_sound`, `Compose.accepted_nat_backward`, `Progress.accepted_nat`, `Instance.accepted_nat` |
 | Typed unboxed lowering & peephole | `TypedWorld.{u8ByteSpec_of_check,u32Contracts_of_check}`, `TypedGadgets.U32Contracts.ofCheck`, `Peephole.evalExpr_*_sound`, `TypedBackward.{typedLoweredWorld_of_check_all,typed_backward_sound,typed_circuit_sound,typed_circuit_sound_goldilocks}`, `TypedClaim.{typed_accepted_nat,typed_accepted_enum}` |
 | Certified optimizers | `InlineFuseProof` (sharing-aware inlining, let-flattening, peephole, dead-fn pruning), `PartialEvalProof` (heap-dereferencing partial evaluation), `FieldLowerProof` (native `Field` intrinsic lowering across Goldilocks / BN254 / BLS12-381), `GuessLowerProof` (Tier-2 non-deterministic witnesses) |
@@ -100,7 +101,36 @@ CI job.
 | Single-source `IxCK` → `IxVM` bridge (experimental) | `IxCCAiur.IxVM.Soundness.{entryCheckSlice_acceptsRef,entryCheckSlice_strongModel,entryCheckSlice_no_proof_of_False,entryCheckSlice_no_proof_of_Empty,typedCert_ixvm_slice_sound,aliasedTypedCert_ixvm_slice_sound}` (diagnostic-slice bridges over `CompiledCert` + `IxCK`; provisional full `verifyClaim` scaffolds do not yet bind `env` to the public claim digest `d` and are tracked in §6 *Current Verification Status & Known Gaps*) |
 | Circuit-level passes | `Aiur.Optimized.{DegreeBudget,Split,Vectorize}`, `Aiur.Tiling.{SingleCircuit,VectorRom,BLS12381}`, `Aiur.Plonk.BLS12381` |
 
+### Certified-by-default `ixcc-aiur` CLI (`B-3`, `B-5`)
+
+`ixcc-aiur` runs in **fail-closed certified mode by default** (`certifiedBuild = true`):
+- General (non-`--params-entry`) builds evaluate `CertifiedBuild.groundCheckFront`
+  (`IxCC.Correct.groundCheck`, enforced fail-closed under `--grounded-front` /
+  `Driver.frontGrounded` / `Driver.frontAutoGrounded`), forbid `opaqueByValue`/`.csimp`/`.guess`/
+  `.array`/`.limb`/uncertified `.word` entries, evaluate `CertifiedBuild.evaluateGeneralCertifiedChecks`,
+  and compile with `Aiur.Trace.compileAndReplayParCertified` (`ArtifactValid`) + `checkStaticHfuel55`.
+- `--preset ixvm` also runs certified by default (`--params-entry`, `--fuel-erase-min >= 2^55`,
+  unfused, `constFold=false`, `certifiedWordPrimsOnly=true`, passthrough `IxVM::verify_claim` alias).
+- Every pin JSON (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) records `certified_build`,
+  `certified_artifact`, `ground_check_ok`, `shape_ok`, `shape_canon_ok`, `package_blake3`, and
+  `program_blake3`.
+- Benchmarks, wide fields (`--field bn254|bls12-381`), `--inline-fuse`, `--const-fold`,
+  `--enable-guesses`, `--partial-eval`, `--field-lower`, `--auto-vectorize`, and experimental
+  structured stream entries require passing **`--uncertified`** explicitly (stamping
+  `"certified_build": false` on the pin JSON).
+
 ### What stays outside the Lean proof boundary
+
+- **Rust `.ixa` → multi-stark circuit & verifying-key lowering (DECLARED TRUSTED for general
+  `ixcc-aiur` packages, `B-9`):** For general `ixcc-aiur` outputs, the Rust artifact loader and
+  verifying-key derivation (`crates/aiur/src/artifact.rs`, `crates/aiur/src/trace/stark.rs`,
+  `crates/ixvm/src/lib.rs`, `crates/ix-prover/src/system.rs`) are **declared trusted** outside
+  the Lean proof boundary. `PACKAGE.ixa.pin.json` binds `package_blake3`, `program_blake3`,
+  `certified_build`, `certified_artifact`, and `ground_check_ok`, and host `--dynamic-vk` checks
+  key invariants via `stark_key::from_bytes`, but does **not** formally prove equivalence between
+  Lean's serialized `.ixa` AST and the Rust-derived verifying key. By contrast, fixed release keys
+  in `tools/formal-aiur.keys` (hand-written `IxVM`, recursive `verifier`, `aggregation`,
+  `shrinker`) **are** cross-checked against Lean's `programKeyCheckCore` via `lake exe key-parity`.
 
 - **Cryptographic proof systems & setups (0% Go):** `multi-stark`
   STARK/FRI/LogUp/PCS, packed SHPLONK, pure-Rust (+ Ix-CUDA `sppark`)
@@ -112,10 +142,11 @@ CI job.
   two-phase parallel SCS witness solving (`plonk/native/solver.rs`), GPU
   kernels, and caching. Any wrong hint or witness fails circuit constraints or
   proof verification.
-- **Native driver evaluation of world checks:** `ixcc-aiur` executes
-  `World.checkWorld` / `TypedWorld.check` natively before writing `.ixa` and
-  `PACKAGE.ixa.pin.json` (the same check can be discharged in the Lean kernel
-  for concrete pinned instances as in `Fib.lean`, `Gcd.lean`, and `Roots.lean`).
+- **Native driver evaluation of certified-build checks:** `ixcc-aiur` executes
+  `CertifiedBuild.groundCheckFront` (`IxCC.Correct.groundCheck`), `TypedWorld.checkTypedWorld`,
+  `CertifiedBuild.evaluateGeneralCertifiedChecks`, and `checkStaticHfuel55` natively before
+  writing `.ixa` and `PACKAGE.ixa.pin.json` (the same decidable checks can be discharged inside
+  the Lean kernel for concrete pinned instances as in `Fib.lean`, `Gcd.lean`, and `Roots.lean`).
 
 ---
 

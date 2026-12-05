@@ -4863,6 +4863,11 @@ info: 'IxCC.AiurBackend.Compose.typed_circuit_input_structured_sound_firChain_va
 #guard_msgs (whitespace := lax) in #print axioms Compose.typed_circuit_input_structured_sound_firChain_validatedTable_goldilocks
 
 /--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_checked_table_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Compose.typed_circuit_checked_table_structured_sound_firChain_goldilocks
+
+/--
 info: 'IxCC.AiurBackend.GroundCompose.grounded_driver_frontGrounded_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms GroundCompose.grounded_driver_frontGrounded_nat_VSet
