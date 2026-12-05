@@ -418,12 +418,15 @@ def ruleProbeClosureInt : FixtureSpec :=
 /-- Probes for rule R11 (lane S; lane A's finding: a function value that takes or returns a limb array):
 `ixmp-rule-closure-arr`, `ixmp-add`'s program plus a function value over limb arrays on an array that never
 meets `add`'s and `sub`'s; `ixmp-rule-closure-nat`, `ixmp-nat`'s program plus function values over `Nat`,
-`Bool` and `UInt64` only. Their expected results (a rule still in force) are recorded in `notes/slice.md`, R11;
+`Bool` and `UInt64` only; `ixmp-rule-closure-int` (above). For rule R14 (lane A's finding: a limb array inside a
+sum type): `ixmp-rule-option`, `ixmp-add`'s program plus an array of its own through an `Option`. Their expected
+results (rules still in force) are recorded in `notes/slice.md`, R11 and R14;
 they are run apart from `ruleProbes`, whose every probe must pass. -/
 def ruleProbesOpen : List FixtureSpec := [
   ruleProbe "ixmp-rule-closure-arr" "RuleClosureArr",
   ruleProbeNat "ixmp-rule-closure-nat" "RuleClosureNat",
-  ruleProbeClosureInt]
+  ruleProbeClosureInt,
+  ruleProbe "ixmp-rule-option" "RuleOption"]
 
 /-- `ixmp-entry` (lane U): the library unit's entries `IxMP.Entry.add` and `IxMP.Entry.beq` called
 explicitly on naturals made from limb 0 (`IxmpEntry.lean`). Ops 0 to 2 are the fast paths; op 3 is the
