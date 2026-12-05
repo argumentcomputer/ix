@@ -4134,9 +4134,8 @@ private theorem structuralJoinRel_of_checks
       ∀ x, S r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ digestBytesToAddress d = x)
     (hNode : ∀ {l r x}, S (aggrNodeHash l r) x ↔ S l x ∨ S r x)
     (hPath : ∀ {r d}, AggrMerklePathTo r (aggrLeafHash d) → S r (digestBytesToAddress d))
-    (hDist : ∀ {l r}, l ≠ r → ∃ x, (S l x ∧ ¬ S r x) ∨ (S r x ∧ ¬ S l x))
     {rL rR rO : DigestBytes} {oLA oRA oOA : OptAddr} {bLA bRA bOA : ByteList} {paths : PathTable}
-    (hne : rL ≠ rR) (hO : rO = aggrNodeHash rL rR)
+    (hO : rO = aggrNodeHash rL rR)
     (hLA : (aggrCheckOptionalTree oLA bLA).ok = 1)
     (hRA : (aggrCheckOptionalTree oRA bRA).ok = 1)
     (hOA : (aggrCheckOptionalTree oOA bOA).ok = 1)
@@ -4170,8 +4169,7 @@ private theorem structuralJoinRel_of_checks
         rcases (hOpt hOA x).mp hxOA with ⟨d, hdOA, rfl⟩
         rcases hSub d hdOA with hL | hR
         · exact Or.inl ((hOpt hLA _).mpr ⟨d, hL, rfl⟩)
-        · exact Or.inr ((hOpt hRA _).mpr ⟨d, hR, rfl⟩)
-      distinct_roots := hDist hne }
+        · exact Or.inr ((hOpt hRA _).mpr ⟨d, hR, rfl⟩) }
 
 private theorem nat_mul_ne_zero_left {a b : Nat} (h : ¬ (a * b == 0) = true) : a ≠ 0 ∧ b ≠ 0 := by
   have hm : a * b ≠ 0 := by simpa [beq_iff_eq] using h
@@ -4973,7 +4971,10 @@ private theorem verifyShapeDischargeEval_extract {ap : AllowedParams}
     · have h232f : (rC1Tag.val == 232) = false := beq_false_of_ne h232
       simp only [h232f, Bool.false_eq_true, ↓reduceIte] at hok; cases hok
 
-/-! ### Concrete 19-Shape Recursive Tree Builder (`buildPureAcceptedAggrTree`) & Non-Vacuous Headlines -/
+/-! ### Concrete 19-Shape Recursive Tree Builder (`buildPureAcceptedAggrTree`) & Headlines
+
+The headlines below hold for every `ctx : AggrTreeBuildCtx`; nothing in the tree constructs one
+(see `Refine/AggrTreePinned.lean` for what its fields assume). -/
 
 /-- Base-leaf semantic fact for a non-recursive (`kind = 0`) IxVM child proof: ONLY the three
 base-leaf judgments of `AggrDerivation19` (`LeafValid19`, `BindingValid`, `EvalValid`), with
@@ -5049,8 +5050,6 @@ structure AggrTreeCommitments (dec : AggrTreeDecoders) : Prop where
     ∀ x, dec.addrSet r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ digestBytesToAddress d = x
   addrSet_nodeHash : ∀ {l r x}, dec.addrSet (aggrNodeHash l r) x ↔ dec.addrSet l x ∨ dec.addrSet r x
   addrSet_merklePath : ∀ {r d}, AggrMerklePathTo r (aggrLeafHash d) → dec.addrSet r (digestBytesToAddress d)
-  addrSet_distinct : ∀ {l r}, l ≠ r →
-    ∃ x, (dec.addrSet l x ∧ ¬ dec.addrSet r x) ∨ (dec.addrSet r x ∧ ¬ dec.addrSet l x)
   evalSet_canonical : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
     ∀ e, dec.evalSet r e ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ dec.evalLeafOf d = e
   evalLeafOf_inj : ∀ {d₁ d₂}, ValidDigestBytes d₁ → ValidDigestBytes d₂ →
@@ -5246,10 +5245,6 @@ theorem addrSet_nodeHash (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {
 theorem addrSet_merklePath (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {r d}
     (h : AggrMerklePathTo r (aggrLeafHash d)) : ctx.addrSet r (digestBytesToAddress d) :=
   ctx.com.addrSet_merklePath h
-
-theorem addrSet_distinct (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {l r} (h : l ≠ r) :
-    ∃ x, (ctx.addrSet l x ∧ ¬ ctx.addrSet r x) ∨ (ctx.addrSet r x ∧ ¬ ctx.addrSet l x) :=
-  ctx.com.addrSet_distinct h
 
 theorem evalSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {r bs}
     (h : (aggrCheckCanonicalTree r bs).ok = 1) :
@@ -5588,7 +5583,7 @@ private def buildPairStructuralStep
     { t : PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outDig) //
       t.childWitnesses = s.child0 :: s.child1 :: buildL.childWitnesses ++ buildR.childWitnesses } := by
   obtain ⟨hpre0, hpre1, hpreO, hpL, hpR, hpO, hbLR, hvLR, hbLO, hvLO, hax,
-    hne, hnode, htLA, htRA, htOA, hdiff⟩ := verifyShapePairStructural_extract hp
+    -, hnode, htLA, htRA, htOA, hdiff⟩ := verifyShapePairStructural_extract hp
   set pL := aggrParseCheckEnv s.child0Preimage
   set pR := aggrParseCheckEnv s.child1Preimage
   set pO := aggrParseCheckEnv s.outputBytes
@@ -5615,7 +5610,7 @@ private def buildPairStructuralStep
       ctx.stmtOfDigest outDig := by
     rw [← hpreO, hbLO, hvLO]; exact (ctx.stmt_checkEnv hpO).symm
   have hStruct := structuralJoinRel_of_checks ctx.addrSet_canonical ctx.addrSet_nodeHash
-    ctx.addrSet_merklePath ctx.addrSet_distinct hne hnode htLA htRA htOA hdiff
+    ctx.addrSet_merklePath hnode htLA htRA htOA hdiff
   have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical hax
   refine ⟨castPureTree hStmtO
     (.pairStructural (lk == 1) (rk == 1) hUnl hcL.child hcR.child
@@ -5791,7 +5786,7 @@ private def buildCrossBindingStep
     { t : PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outDig) //
       t.childWitnesses = s.child0 :: s.child1 :: subL.childWitnesses ++ subR.childWitnesses } := by
   obtain ⟨hpre0, hpre1, hpreO, hpL, hpR, hpO, hclsL, hclsR, hcLO, hcRO, hv5, hax,
-    hne, hnode, htLA, htRA, htOA, hdiff⟩ := verifyShapeCrossBinding_extract hcb
+    -, hnode, htLA, htRA, htOA, hdiff⟩ := verifyShapeCrossBinding_extract hcb
   set pL := aggrParseCheckEnv s.child0Preimage
   set pR := aggrParseCheckEnv s.child1Preimage
   set pO := aggrParseCheckEnv s.outputBytes
@@ -5831,7 +5826,7 @@ private def buildCrossBindingStep
     have h := ctx.stmt_checkEnv hpO; dsimp only at h; rw [hv5] at h
     rw [← hpreO]; exact h.symm
   have hStruct := structuralJoinRel_of_checks ctx.addrSet_canonical ctx.addrSet_nodeHash
-    ctx.addrSet_merklePath ctx.addrSet_distinct hne hnode htLA htRA htOA hdiff
+    ctx.addrSet_merklePath hnode htLA htRA htOA hdiff
   have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical hax
   refine ⟨castPureTree hStmtO
     (.crossBinding hcL.child hcR.child

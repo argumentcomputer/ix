@@ -574,7 +574,8 @@ theorem compiled_aggr_pcd_depth_concrete_kappa_123 {p work : ℝ} {d : ℕ} {κ 
 
 /-- **Unified Compiled Aggregator Composition (19-Shape Pinned Tree + 123-Bit Depth-`d` PCD):**
 Unites the concrete 19-shape tree builder (`AggrTreePinned.verifyAggregateRoot_to_acceptedAggrTree`,
-zero free builder/lifting hypotheses) with the 123-bit compiled aggregator PCD theorem
+which holds for every `ctx : AggrTreeBuildCtx`; nothing in the tree constructs one) with the
+123-bit compiled aggregator PCD theorem
 (`compiled_aggr_pcd_tight_depth_bits_123`) into a single end-to-end statement. -/
 theorem compiled_aggr_e2e_tree_and_pcd_bits_123
     -- 1. Concrete 19-shape pinned aggregation tree inputs

@@ -2,7 +2,7 @@ import IxCCAiur.Compression.AggregateSpec
 import IxCCAiur.Compression.WireBridge.RecursiveClosed
 
 /-!
-# Pinned Child-Proof Bridge & Non-Vacuous Aggregation Tree Theorem
+# Pinned Child-Proof Bridge & Aggregation Tree Theorem
 
 Connects the pure 19-shape aggregation tree builder (`AggregateSpec.buildPureAcceptedAggrTree`)
 to CertiFRI's weak pinned byte verifier (`Ix.Cert.MultiStark.Pinned.verifyBatchBytesPinnedWeak`)
@@ -23,7 +23,18 @@ Key definitions and theorems (in `namespace AggregateSpec`):
   child witnesses satisfy `ChildPinnedAdmissible` to a `PinnedAcceptedAggrTree`.
 - `verifyAggregateRoot_to_acceptedAggrTree`: given `verifyAggregateRoot allowedDigest outClaimDigest t = 1`,
   an `AggrTreeBuildCtx`, and `AllTreeChildrenPinnedAdmissible t`, constructs a `PinnedAcceptedAggrTree`,
-  `Aggr.AggrDerivation19`, and `Aggr.AggrNodeHolds` with zero free builder or lifting hypotheses.
+  `Aggr.AggrDerivation19`, and `Aggr.AggrNodeHolds`.
+
+What this does and does not show. Every recursive step is built from the circuit checks, with
+no lifting hypothesis per node; but the theorem holds for every `ctx : AggrTreeBuildCtx`, and
+nothing in the tree constructs one. Its fields are the assumptions: decoders from digests to
+statements, `AggrTreeCommitments` (the decoded address, eval, linked and catalog sets are the
+ones the canonical trees, node hashes and Merkle paths commit to: binding properties of BLAKE3
+that no theorem here proves), `AggrTreeWireStmts` and the leaf facts `AggrTreeLeafProps`. Until
+2026-12-05 `AggrTreeCommitments` also had `addrSet_distinct`, which contradicts
+`addrSet_nodeHash` (`aggrNodeHash z z` and `z` get the same set), so no `ctx` could exist and
+the theorem was vacuous; that field is gone. That the remaining fields can be satisfied
+together is not shown.
 -/
 
 set_option autoImplicit false
