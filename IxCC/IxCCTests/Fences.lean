@@ -72,3 +72,4 @@ import IxCCTests.Fences.ArrayRc12
 import IxCCTests.Fences.BigNatReplay
 import IxCCTests.Fences.StatementWords
 import IxCCTests.Fences.IxMPMpn
+import IxCCTests.Fences.DropUniq
