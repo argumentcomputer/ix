@@ -5,6 +5,7 @@ import IxCC.Cfg.Rc.Proof.CheckN
 import IxCC.Cfg.Rc.Proof.Physical.Bridge.ScalarOutcomesN
 import IxCC.Cfg.Rc.Proof.Physical.EntryEval
 import IxCC.Cfg.Rc.Proof.Array.UniqOps
+import IxCC.Cfg.Rc.Proof.Array.RawControl
 
 /-! # Fences: the big-`Nat` mode fails closed (lane N, R-2b)
 
@@ -336,6 +337,14 @@ example : @IxCC.Cfg.Rc.Native.Spec.entry_eval_refines = @IxCC.Cfg.Rc.Native.Spec
 
 /-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_wrapEnsureUniq_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_wrapEnsureUniq_spec
+
+/-! A raw word bind and a switch in either heap mode. -/
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.CursorRaw.step_word_any' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.CursorRaw.step_word_any
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.CursorRaw.switch_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.CursorRaw.switch_step
 
 namespace IxCC.Cfg.Rc.Proof.Array
 
