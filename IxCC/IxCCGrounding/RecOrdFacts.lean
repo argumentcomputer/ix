@@ -39,7 +39,7 @@ theorem recClassB_ordinary {p : Program} {env : KEnv} {κ : CId → KKey} {r : C
       split at h
       · cases h
       · split at h
-        · cases h
+        · split at h <;> cases h
         · rename_i hnp
           simp only [beq_iff_eq] at hnp
           exact ⟨hk, sf, kk, lvls, np, nmot, nmin, ind, rules, ty, hd, hn, hnp⟩

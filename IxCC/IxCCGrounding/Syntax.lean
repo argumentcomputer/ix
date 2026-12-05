@@ -1007,6 +1007,11 @@ inductive RecClass where
   /-- kind `ordinary`, no indices, the inductive stored as never a proposition, with parameters: F2,
   admitted since W-c (`fire_ordinaryK`: `List.rec`, `Option.rec`) -/
   | ordinary
+  /-- the recursive part of `noParams` (IxMP lane R, class 1): kind `ordinary`, no parameter, no
+  index, the inductive stored as never a proposition and not the pinned `Nat`, not `flat`, and some
+  rule's right-hand side names the recursor (a recursive call on a field: `Tree.rec` of a
+  parameterless binary tree): F2 as at `ordinary` (`fire_noParamsRecK`) -/
+  | noParamsRec
   deriving DecidableEq, Repr
 
 /-- A Src term peeled of `n` λs is a variable below `n` (the body of a flat recursor's rule). -/
@@ -1015,11 +1020,18 @@ def bodyVarB (n : Nat) (t : Term) : Bool :=
   | some (.var i) => decide (i < n)
   | _ => false
 
+/-- **A recursor without parameters that calls itself** (IxMP lane R, class 1): some Src rule's
+right-hand side names the recursor `r`, and its inductive `ind` is not the pinned `Nat` (whose
+literal majors F2 reads through the `Nat` basis, as class `noParams` does). -/
+def selfRecB (p : Program) (r ind : CId) (rules : List IxCC.Src.Rule) : Bool :=
+  rules.any (fun rl => rl.rhs.mentions r) && decide (some ind ≠ p.known.nat)
+
 /-- **The class of a recursor `r`, decided** on the program, its table and the kernel's reading.
 Anything else is not admitted. At `Eq.rec` the kind's condition must be "always" (`allZero []`),
 so SrcEval takes F3 there at every level. An `ordinary` recursor without parameters whose rules
-have no fields and whose rule bodies are variables is `flat` (part D); any other without parameters
-is `noParams` (part E). -/
+have no fields and whose rule bodies are variables is `flat` (part D); one without parameters that
+calls itself (`selfRecB`) is `noParamsRec` (class 1); any other without parameters is `noParams`
+(part E). -/
 def recClassB (p : Program) (env : KEnv) (κ : CId → KKey) (r : CId) : Option RecClass :=
   match p.decl? r, p.table.recKindOf r with
   | some (.recr _ _ _ _ _ _ _ _ [] _), some .empty => some .empty
@@ -1029,7 +1041,8 @@ def recClassB (p : Program) (env : KEnv) (κ : CId → KKey) (r : CId) : Option 
     if neverPropB env (κ ind) then
       if np == 0 && rules.all (fun rl => rl.fields == 0 && bodyVarB (nmot + nmin) rl.rhs) then
         some .flat
-      else if np == 0 then some .noParams
+      else if np == 0 then
+        if selfRecB p r ind rules then some .noParamsRec else some .noParams
       else some .ordinary
     else none
   | _, _ => none
@@ -1037,7 +1050,7 @@ def recClassB (p : Program) (env : KEnv) (κ : CId → KKey) (r : CId) : Option 
 /-- **The recursor classes the check admits**: those the fundamental lemma handles. G3 adds them
 one at a time, each when its case of the fundamental lemma is proved; extending the list only
 makes the check accept more (`groundCheckWith_mono`). -/
-def admittedClasses : List RecClass := [.empty, .eqRec, .flat, .noParams, .ordinary]
+def admittedClasses : List RecClass := [.empty, .eqRec, .flat, .noParams, .ordinary, .noParamsRec]
 
 /-- **The checked shape of a recursor entry**: the kernel stores `κ r` as a recursor whose major
 index and rule prefix are the Src declaration's counts, at the level parameters `lpsOf r`, whose
@@ -1250,7 +1263,7 @@ theorem recClassB_empty {p : Program} {env : KEnv} {κ : CId → KKey} {r : CId}
   · split at h
     · split at h
       · cases h
-      · split at h <;> cases h
+      · split at h <;> (try split at h) <;> cases h
     · cases h
   · cases h
 
@@ -1283,7 +1296,7 @@ theorem recClassB_eqRec {p : Program} {env : KEnv} {κ : CId → KKey} {r : CId}
   · split at h
     · split at h
       · cases h
-      · split at h <;> cases h
+      · split at h <;> (try split at h) <;> cases h
     · cases h
   · cases h
 
@@ -1317,7 +1330,7 @@ theorem recClassB_flat {p : Program} {env : KEnv} {κ : CId → KKey} {r : CId}
         · rename_i i hp
           exact ⟨i, hp, of_decide_eq_true hb⟩
         · cases hb
-      · split at h <;> cases h
+      · split at h <;> (try split at h) <;> cases h
     · cases h
   · cases h
 
@@ -1342,7 +1355,9 @@ theorem recClassB_noParams {p : Program} {env : KEnv} {κ : CId → KKey} {r : C
         · rename_i hnp
           simp only [beq_iff_eq] at hnp
           subst hnp
-          exact ⟨hk, sf, kk, lvls, nmot, nmin, ind, rules, ty, hd, hn⟩
+          split at h
+          · cases h
+          · exact ⟨hk, sf, kk, lvls, nmot, nmin, ind, rules, ty, hd, hn⟩
         · cases h
     · cases h
   · cases h
