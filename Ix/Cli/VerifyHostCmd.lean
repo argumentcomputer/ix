@@ -81,6 +81,15 @@ def runVerifyHostCmd (p : Cli.Parsed) : IO UInt32 := do
     Ix.Cli.KernelLimits.onKernelThread (replay address bytes raw settings allowCustom)
   catch error => IO.eprintln s!"[verify-host] {error}"; return 1
 
+/-- Deprecation notice printed to stderr when invoked via the legacy `ix verify-host` alias. -/
+def deprecatedVerifyHostNotice : String :=
+  "warning: `ix verify-host` is deprecated and will be removed in a future release; use `ixck verify-host` instead"
+
+/-- Legacy `ix verify-host` alias: prints a deprecation notice to stderr and runs `runVerifyHostCmd`. -/
+def runDeprecatedVerifyHostCmd (p : Cli.Parsed) : IO UInt32 := do
+  IO.eprintln deprecatedVerifyHostNotice
+  runVerifyHostCmd p
+
 end Ix.Cli.VerifyHostCmd
 
 open Ix.Cli.VerifyHostCmd in
@@ -89,7 +98,7 @@ def verifyHostCmd : Cli.Cmd := `[Cli|
   "Authenticate a host admission statement and replay complete artifact admission. The artifact's role binding is printed and compared with the default role table; one that puts a literal-support role elsewhere than the default table's record is refused (exit 3) unless --allow-custom-literal-support, and one that puts True or True.intro elsewhere is always refused (exit 3). Exit 0: replayed; 3: the statement or the artifact was refused; 6: declined by a kernel limit, which the message names with the flag and variable that raise it; 2: usage, including a malformed limit and a run whose threads cannot fit the address-space limit; 1: infrastructure"
   FLAGS:
     "statement-file" : String; "Read expected statement bytes from this file instead of the store; its address is still checked"
-    "allow-custom-literal-support"; "Accept a statement whose role binding puts a literal-support role elsewhere than the default table's record (see ix check-lean --help): the replay's strict admission then runs under RolePins.trustAnchors, leaving String, String.ofList, List, List.nil, List.cons, Char and Char.ofNat unpinned while still pinning True and True.intro to the default role table (moved True or True.intro is always refused); the run prints a warning naming the unpinned roles"
+    "allow-custom-literal-support"; "Accept a statement whose role binding puts a literal-support role elsewhere than the default table's record (see ixck check --help): the replay's strict admission then runs under RolePins.trustAnchors, leaving String, String.ofList, List, List.nil, List.cons, Char and Char.ofNat unpinned while still pinning True and True.intro to the default role table (moved True or True.intro is always refused); the run prints a warning naming the unpinned roles"
     workers : String; "Bound on the tasks of the entry's phase B (else IX_KERNEL_WORKERS; default unbounded)"
     "max-records" : String; "Kernel limit: records in the artifact (else IX_KERNEL_MAX_RECORDS; default 4194304)"
     "max-blobs" : String; "Kernel limit: blobs in the artifact (else IX_KERNEL_MAX_BLOBS; default 4194304)"
@@ -102,5 +111,11 @@ def verifyHostCmd : Cli.Cmd := `[Cli|
     statement : String; "Content address of the expected host admission statement"
     path : String; "Path to the complete .ixe artifact to admit again"
 ]
+
+/-- One-release deprecated `ix verify-host` alias pointing users to `ixck verify-host`. -/
+def deprecatedVerifyHostCmd : Cli.Cmd :=
+  .init { verifyHostCmd.meta with
+    description := "DEPRECATED (use `ixck verify-host` instead): " ++ verifyHostCmd.meta.description }
+    Ix.Cli.VerifyHostCmd.runDeprecatedVerifyHostCmd verifyHostCmd.subCmds verifyHostCmd.extension?
 
 end

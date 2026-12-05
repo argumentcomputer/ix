@@ -48,7 +48,7 @@ def ixCmd : Cli.Cmd := `[Cli|
     decompileCmd;
     mergeCmd;
     checkCmd;
-    checkLeanCmd;
+    deprecatedCheckLeanCmd;
     compileLeanCmd;
     compileExportCmd;
     validateLeanCmd;
@@ -62,7 +62,7 @@ def ixCmd : Cli.Cmd := `[Cli|
     shardCmd;
     codegenCmd;
     verifyCmd;
-    verifyHostCmd;
+    deprecatedVerifyHostCmd;
     addrOfCmd;
     nameOfCmd;
     serveCmd;

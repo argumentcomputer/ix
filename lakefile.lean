@@ -387,6 +387,12 @@ lean_exe ix where
   supportInterpreter := true
   moreLinkObjs := #[ix_rs_net]
 
+/-- Standalone IxCK certified kernel checker and host admission verifier
+(`ixck check`, `ixck verify-host`). -/
+lean_exe ixck where
+  root := `Ix.Cli.IxckMain
+  moreLinkObjs := #[ix_rs]
+
 /-- FRI soundness estimates for a key's instance (`docs/stark-parameters.md`). -/
 lean_exe «fri-security» where
   root := `Scripts.FriSecurity
@@ -482,7 +488,7 @@ lean_exe «formal-package-tests» where
 lean_exe IxTests where
   root := `Tests.Main
   supportInterpreter := true
-  needs := #[`@/ix, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
+  needs := #[`@/ix, `@/ixck, `@/«kernel-check-ixe», `@/«kernel-depth-case», `@/EntryCaseFixtures]
   moreLinkObjs := #[ix_rs_test]
 
 /-- IxVM circuit-verdict and FFT-pin test runner (`--tier ci:ixvm`,
