@@ -100,6 +100,7 @@ structure Options where
   maxDegree : Option Nat := none
   dropIntrinsics : List String := []
   certifiedBindingsAllowlist : Option String := none
+  rowCap : Option Nat := none
   autoVectorize : Bool := false
   vecSlotMode : Aiur.Optimized.Vectorize.VectorizeSlotMode := .pinned
   vecMaxWidth : Nat := 30
@@ -132,7 +133,7 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
+[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-bindings-allowlist FILE.json] [--row-cap N] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
 [--params-stream-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate | --aggr-pair-entry (flat|tree)-(ixvm|aggr)-(ixvm|aggr)] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
@@ -420,6 +421,10 @@ def parse : List String → Options → Except String Options
     parse rest { o with dropIntrinsics := (ps.splitOn ",").filter (· != "") }
   | "--certified-bindings-allowlist" :: path :: rest, o =>
     parse rest { o with certifiedBindingsAllowlist := some path }
+  | "--row-cap" :: nStr :: rest, o =>
+    match nStr.toNat? with
+    | some n => parse rest { o with rowCap := some n }
+    | none => .error s!"invalid --row-cap '{nStr}' (expected natural number)"
   | "--auto-vectorize" :: rest, o =>
     parse rest { o with autoVectorize := true }
   | "--vec-slot-mode" :: modeStr :: rest, o =>
@@ -512,7 +517,10 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (shapeOk? : Option Bool := none)
     (shapeCanonOk? : Option Bool := none)
     (paramsStreamEntry : Bool := false) (recursiveEntry : Bool := false)
-    (aggrEntry? : Option AggrStreamABI.Entry := none) (bigNatProofFragment : Bool := false) : IO Unit := do
+    (aggrEntry? : Option AggrStreamABI.Entry := none) (bigNatProofFragment : Bool := false)
+    (rowCap? : Option Nat := none) (bindSlope : Nat := 0) (bindSlack : Nat := 0)
+    (staticHfuelOk? : Option Bool := none)
+    (certifiedBindingsAllowlistCount? : Option Nat := none) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -524,6 +532,7 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJsonWithProvenance closureBytes equationsBytes? roots exportIdx entry args compiled
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
+    rowCap? bindSlope bindSlack staticHfuelOk? certifiedBindingsAllowlistCount?
   let pin := if paramsStreamEntry then pin.setObjVal! "params_stream_entry" true else pin
   let pin := if recursiveEntry then pin.setObjVal! "recursive_entry" true else pin
   let pin := if bigNatProofFragment then pin.setObjVal! "bignat_proof_fragment" true else pin
@@ -542,11 +551,17 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     | some true => "true"
     | some false => "false"
     | none => "null"
+  let showOptNat : Option Nat → String
+    | some n => toString n
+    | none => "null"
   IO.println s!"pin: {pinPath} [{certLabel}], program {compiled.programBytes.size} bytes, \
     program_blake3 {compiled.programDigest}, package_blake3 {compiled.digest}, \
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
     const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
-    fuel_erase_min {fuelEraseMin}, shape_ok {showOptBool shapeOk?}, \
+    fuel_erase_min {fuelEraseMin}, row_cap {showOptNat rowCap?}, \
+    bind_slope {bindSlope}, bind_slack {bindSlack}, \
+    static_hfuel_ok {showOptBool staticHfuelOk?}, \
+    shape_ok {showOptBool shapeOk?}, \
     shape_canon_ok {showOptBool shapeCanonOk?}, vectorized {compiled.vectorizedCount != 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
@@ -905,6 +920,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.maxDegree.isSome then
       IO.eprintln "ixcc-aiur: --certified-build forbids --max-degree (compileAndReplayParCertified path required; pass --uncertified for manual max-degree)"
       return 1
+    if let some rc := o.rowCap then
+      if rc == 0 || rc > CertifiedBuild.goldilocksMaxRowCap then
+        IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {rc}; no package written"
+        return 1
   else if o.witnessIO || o.linkBlake3 || o.paramsEntry then
     IO.println "ixcc-aiur: UNCERTIFIED build (pass --certified-build for the fail-closed certified gate; pin stamped certified_build=false)"
   if o.field.isWide then
@@ -1153,10 +1172,15 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     if o.certifiedBuild && !compiled.certifiedArtifact then
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
       return 1
+    let bindSlope := if o.linkBlake3 then 63 else 0
+    let bindSlack := if o.linkBlake3 then 256 else 0
+    let paramRowCap := o.rowCap.getD (if o.linkBlake3 then 2 ^ 30 else CertifiedBuild.goldilocksMaxRowCap)
+    if o.certifiedBuild && (paramRowCap == 0 || paramRowCap > CertifiedBuild.goldilocksMaxRowCap) then
+      IO.eprintln s!"ixcc-aiur: --certified-build requires 1 <= --row-cap <= {CertifiedBuild.goldilocksMaxRowCap} (2^39), got {paramRowCap}; no package written"
+      return 1
+    let mut rowCapPin? : Option Nat := none
+    let mut staticHfuelPin? : Option Bool := none
     if compiled.certifiedArtifact then
-      let bindSlope := if o.linkBlake3 then 63 else 0
-      let bindSlack := if o.linkBlake3 then 256 else 0
-      let paramRowCap := if o.linkBlake3 then 2 ^ 30 else 2 ^ 39
       let maxRows :=
         if o.inlineFuse then
           CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
@@ -1176,6 +1200,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
         o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
         bindSlope bindSlack 0 0 0 0
+      rowCapPin? := some paramRowCap
+      staticHfuelPin? := some staticParam
       IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
         inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
         fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
@@ -1198,6 +1224,8 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
       o.paramsStreamEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment
+      rowCapPin? bindSlope bindSlack staticHfuelPin?
+      (if o.certifiedBuild then some certifiedAllowlist.length else none)
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes

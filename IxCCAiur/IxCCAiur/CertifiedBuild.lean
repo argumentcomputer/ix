@@ -742,6 +742,241 @@ theorem checkStaticHfuelParametric_ixvm_blake3_ok :
     checkStaticHfuelParametric true (2 ^ 27) (2 ^ 55) 3394 5 63 256 0 0 0 16 = true := by
   decide
 
+/-! ### `S8-04`: Pinned Parametric `rowCap` Verification Record & Soundness Theorems -/
+
+/-- Goldilocks depth-acyclicity ceiling at `cfg.bits = 24`: `2^39` logical trace rows
+(`2^39 * 2^24 = 2^63 < 2^64 - 2^32 + 1`, matching `Aiur.Optimized.Depth.goldilocks_bound`). -/
+def goldilocksMaxRowCap : Nat := 2 ^ 39
+
+/-- Certified artifact row-cap pin parsed from `<artifact>.ixa.pin.json` (`S8-04`).
+Pins the exact `rowCap`, `fuelEraseMin`, `inlinedFnCount`, `maxExpandDepth`, `inlineFuse`,
+`bindSlope`, and `bindSlack` checked at certified compile time so every downstream loader
+and STARK verifier enforces the exact same `rowCap` as `checkStaticHfuelParametric`. -/
+structure RowCapPin where
+  rowCap : Nat
+  fuelEraseMin : Nat
+  inlinedFnCount : Nat
+  maxExpandDepth : Nat
+  inlineFuse : Bool
+  bindSlope : Nat := 0
+  bindSlack : Nat := 0
+  ptrSlope : Nat := 0
+  ptrSlack : Nat := 0
+  romDepth : Nat := 0
+  u32D : Nat := 0
+  certifiedBuild : Bool := true
+  certifiedArtifact : Bool := true
+  staticHfuelOk : Bool := true
+  deriving BEq, DecidableEq, Repr, Inhabited
+
+/-- Parse a certified `RowCapPin` from `<artifact>.ixa.pin.json` (`format = "ixcc-aiur-pin/1"`).
+Fails closed if any required certified row-cap field is missing or null. -/
+def RowCapPin.fromPinJson (j : Lean.Json) : Except String RowCapPin := do
+  let fmt ← (j.getObjValAs? String "format").mapError fun _ =>
+    "row-cap pin: missing string 'format'"
+  unless fmt == "ixcc-aiur-pin/1" do
+    throw s!"row-cap pin: unsupported format '{fmt}' (expected 'ixcc-aiur-pin/1')"
+  let certifiedBuild ← (j.getObjValAs? Bool "certified_build").mapError fun _ =>
+    "row-cap pin: missing boolean 'certified_build'"
+  let certifiedArtifact ← (j.getObjValAs? Bool "certified_artifact").mapError fun _ =>
+    "row-cap pin: missing boolean 'certified_artifact'"
+  let inlineFuse ← (j.getObjValAs? Bool "inline_fuse").mapError fun _ =>
+    "row-cap pin: missing boolean 'inline_fuse'"
+  let fuelEraseMin ← (j.getObjValAs? Nat "fuel_erase_min").mapError fun _ =>
+    "row-cap pin: missing natural 'fuel_erase_min'"
+  let inlinedFnCount ← (j.getObjValAs? Nat "inlined_fn_count").mapError fun _ =>
+    "row-cap pin: missing natural 'inlined_fn_count'"
+  let maxExpandDepth ← (j.getObjValAs? Nat "max_expand_depth").mapError fun _ =>
+    "row-cap pin: missing natural 'max_expand_depth'"
+  let rowCap ← (j.getObjValAs? Nat "row_cap").mapError fun _ =>
+    "row-cap pin: missing natural 'row_cap'"
+  let staticHfuelOk ← (j.getObjValAs? Bool "static_hfuel_ok").mapError fun _ =>
+    "row-cap pin: missing boolean 'static_hfuel_ok'"
+  let bindSlope := (j.getObjValAs? Nat "bind_slope").toOption.getD 0
+  let bindSlack := (j.getObjValAs? Nat "bind_slack").toOption.getD 0
+  return {
+    rowCap, fuelEraseMin, inlinedFnCount, maxExpandDepth, inlineFuse,
+    bindSlope, bindSlack, certifiedBuild, certifiedArtifact, staticHfuelOk
+  }
+
+/-- Fail-closed validity check on a `RowCapPin` (`S8-04`):
+1. Requires `certifiedBuild = true`, `certifiedArtifact = true`, `staticHfuelOk = true`;
+2. Requires `1 ≤ rowCap ≤ 2^39` (`goldilocksMaxRowCap`);
+3. Re-checks the exact `checkStaticHfuelParametric` inequality directly from the pinned
+   arithmetic parameters (so a spoofed `"static_hfuel_ok": true` in JSON is rejected). -/
+def RowCapPin.isValid (p : RowCapPin) : Bool :=
+  p.certifiedBuild &&
+  p.certifiedArtifact &&
+  p.staticHfuelOk &&
+  decide (0 < p.rowCap) &&
+  decide (p.rowCap ≤ goldilocksMaxRowCap) &&
+  checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
+    p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
+    p.ptrSlope p.ptrSlack p.romDepth p.u32D
+
+/-- Decidable verifier check: accept `logicalRows` iff the pin is valid AND `logicalRows ≤ p.rowCap`. -/
+def RowCapPin.admitsLogicalRows (p : RowCapPin) (logicalRows : Nat) : Bool :=
+  p.isValid && decide (logicalRows ≤ p.rowCap)
+
+/-- Total K-lane weighted logical row count `∑ (physRows * lanes)` across chips. -/
+def weightedLogicalRows (chipRowsAndLanes : List (Nat × Nat)) : Nat :=
+  chipRowsAndLanes.foldl (fun acc (physRows, lanes) => acc + physRows * lanes) 0
+
+/-- Decidable K-lane weighted verifier check (`S8-04` ↔ `S7-01`/`S7-02`):
+accepts a proof whose chips have `(physRows, lanes)` iff `p.admitsLogicalRows (∑ physRows * lanes)`. -/
+def RowCapPin.admitsWeightedChipRows (p : RowCapPin) (chipRowsAndLanes : List (Nat × Nat)) : Bool :=
+  p.admitsLogicalRows (weightedLogicalRows chipRowsAndLanes)
+
+/-- Total K-lane weighted logical row count `∑ (2^logDeg * lanes)` from STARK per-chip log-degrees. -/
+def weightedStarkLogDegreeRows (chipLogDegsAndLanes : List (Nat × Nat)) : Nat :=
+  chipLogDegsAndLanes.foldl (fun acc (logDeg, lanes) => acc + (2 ^ logDeg) * lanes) 0
+
+/-- Decidable STARK log-degree verifier check: refuses any per-chip `logDeg > 39` (preventing
+unbounded shifts) and checks `∑ 2^logDeg * lanes ≤ p.rowCap`. -/
+def RowCapPin.admitsStarkLogDegrees (p : RowCapPin) (chipLogDegsAndLanes : List (Nat × Nat)) : Bool :=
+  chipLogDegsAndLanes.all (fun (logDeg, _) => decide (logDeg ≤ 39)) &&
+  p.admitsLogicalRows (weightedStarkLogDegreeRows chipLogDegsAndLanes)
+
+/-- Fail-closed loader/verifier gate combining `.ixa.pin.json` parsing, `RowCapPin.isValid`,
+and runtime logical-row cap enforcement (`logicalRows ≤ p.rowCap`). -/
+def checkPinJsonRowCap (j : Lean.Json) (logicalRows : Nat) : Except String RowCapPin := do
+  let p ← RowCapPin.fromPinJson j
+  unless p.isValid do
+    throw s!"row-cap pin refused: invalid certified row-cap pin \
+      (row_cap={p.rowCap}, bind_slope={p.bindSlope}, bind_slack={p.bindSlack}, \
+      fuel_erase_min={p.fuelEraseMin}, certified_build={p.certifiedBuild}, \
+      certified_artifact={p.certifiedArtifact}, static_hfuel_ok={p.staticHfuelOk})"
+  unless decide (logicalRows ≤ p.rowCap) do
+    throw s!"row-cap pin refused: logical rows {logicalRows} exceed pinned row_cap {p.rowCap}"
+  return p
+
+theorem RowCapPin.isValid_bounds {p : RowCapPin} (h : p.isValid = true) :
+    p.certifiedBuild = true ∧
+    p.certifiedArtifact = true ∧
+    p.staticHfuelOk = true ∧
+    0 < p.rowCap ∧
+    p.rowCap ≤ 2 ^ 39 ∧
+    checkStaticHfuelParametric p.inlineFuse p.rowCap p.fuelEraseMin
+      p.inlinedFnCount p.maxExpandDepth p.bindSlope p.bindSlack
+      p.ptrSlope p.ptrSlack p.romDepth p.u32D = true := by
+  unfold RowCapPin.isValid goldilocksMaxRowCap at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨hcb, hca⟩, hsh⟩, hpos⟩, hcap⟩, hparam⟩ := h
+  exact ⟨hcb, hca, hsh, hpos, hcap, hparam⟩
+
+theorem RowCapPin.admitsLogicalRows_bounds {p : RowCapPin} {numRows : Nat}
+    (h : p.admitsLogicalRows numRows = true) :
+    p.isValid = true ∧ numRows ≤ p.rowCap ∧ p.rowCap ≤ 2 ^ 39 ∧ numRows ≤ 2 ^ 39 := by
+  unfold RowCapPin.admitsLogicalRows at h
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hv, hle⟩ := h
+  have hb := RowCapPin.isValid_bounds hv
+  exact ⟨hv, hle, hb.2.2.2.2.1, Nat.le_trans hle hb.2.2.2.2.1⟩
+
+/-- **Soundness of `RowCapPin.admitsLogicalRows` (grouped / unfused mode, `S8-04`):**
+any trace whose logical row count passes the pinned `rowCap` check automatically satisfies
+BOTH `groupedClockBoundVal ... ≤ p.fuelEraseMin` AND Goldilocks `numRows ≤ 2^39`. -/
+theorem RowCapPin.admitsLogicalRows_discharges_groupedClockBound {p : RowCapPin} {numRows : Nat}
+    (hunf : p.inlineFuse = false)
+    (h : p.admitsLogicalRows numRows = true) :
+    groupedClockBoundVal p.inlinedFnCount p.maxExpandDepth numRows
+      p.bindSlope p.bindSlack p.ptrSlope p.ptrSlack p.romDepth ≤ p.fuelEraseMin ∧
+    numRows ≤ 2 ^ 39 := by
+  obtain ⟨hv, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds h
+  have hparam := (RowCapPin.isValid_bounds hv).2.2.2.2.2
+  rw [hunf] at hparam
+  exact ⟨checkStaticHfuelParametric_grouped_sound hparam hle, h39⟩
+
+/-- **Soundness of `RowCapPin.admitsLogicalRows` (`InlineFuse` mode, `S8-04`):**
+any trace whose logical row count passes the pinned `rowCap` check automatically satisfies
+BOTH `inlineFuseClockBoundVal ... ≤ p.fuelEraseMin` AND Goldilocks `numRows ≤ 2^39`. -/
+theorem RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound {p : RowCapPin} {numRows : Nat}
+    (hfuse : p.inlineFuse = true)
+    (h : p.admitsLogicalRows numRows = true) :
+    inlineFuseClockBoundVal p.inlinedFnCount p.maxExpandDepth p.u32D numRows
+      p.bindSlope p.bindSlack p.ptrSlope p.ptrSlack p.romDepth ≤ p.fuelEraseMin ∧
+    numRows ≤ 2 ^ 39 := by
+  obtain ⟨hv, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds h
+  have hparam := (RowCapPin.isValid_bounds hv).2.2.2.2.2
+  rw [hfuse] at hparam
+  exact ⟨checkStaticHfuelParametric_inlineFuse_sound hparam hle, h39⟩
+
+theorem RowCapPin.admitsWeightedChipRows_sound {p : RowCapPin}
+    {chips : List (Nat × Nat)} (h : p.admitsWeightedChipRows chips = true) :
+    weightedLogicalRows chips ≤ p.rowCap ∧ weightedLogicalRows chips ≤ 2 ^ 39 := by
+  obtain ⟨_, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds h
+  exact ⟨hle, h39⟩
+
+theorem RowCapPin.admitsStarkLogDegrees_sound {p : RowCapPin}
+    {chips : List (Nat × Nat)} (h : p.admitsStarkLogDegrees chips = true) :
+    (∀ c ∈ chips, c.1 ≤ 39) ∧
+    weightedStarkLogDegreeRows chips ≤ p.rowCap ∧
+    weightedStarkLogDegreeRows chips ≤ 2 ^ 39 := by
+  unfold RowCapPin.admitsStarkLogDegrees at h
+  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hdeg, hadm⟩ := h
+  obtain ⟨_, hle, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds hadm
+  exact ⟨hdeg, hle, h39⟩
+
+theorem checkPinJsonRowCap_sound {j : Lean.Json} {numRows : Nat} {p : RowCapPin}
+    (h : checkPinJsonRowCap j numRows = .ok p) :
+    p.admitsLogicalRows numRows = true ∧ numRows ≤ p.rowCap ∧ numRows ≤ 2 ^ 39 := by
+  unfold checkPinJsonRowCap at h
+  cases hp : RowCapPin.fromPinJson j with
+  | error e => rw [hp] at h; cases h
+  | ok p0 =>
+    rw [hp] at h
+    dsimp only [bind, Except.bind] at h
+    cases hv : p0.isValid with
+    | false => rw [hv] at h; cases h
+    | true =>
+      rw [hv] at h
+      dsimp only [↓reduceIte, pure, Except.pure] at h
+      cases hle : decide (numRows ≤ p0.rowCap) with
+      | false => rw [hle] at h; cases h
+      | true =>
+        rw [hle] at h
+        simp only [↓reduceIte, Except.ok.injEq] at h
+        subst h
+        have hadm : p0.admitsLogicalRows numRows = true := by
+          simp [RowCapPin.admitsLogicalRows, hv, hle]
+        obtain ⟨_, h1, _, h39⟩ := RowCapPin.admitsLogicalRows_bounds hadm
+        exact ⟨hadm, h1, h39⟩
+
+section RowCapPinSelfTests
+
+private def ixvmBlake3RowCapPin : RowCapPin := {
+  rowCap := 2 ^ 30
+  fuelEraseMin := 2 ^ 55
+  inlinedFnCount := 3394
+  maxExpandDepth := 5
+  inlineFuse := false
+  bindSlope := 63
+  bindSlack := 256
+  certifiedBuild := true
+  certifiedArtifact := true
+  staticHfuelOk := true
+}
+
+#guard ixvmBlake3RowCapPin.isValid == true
+#guard ixvmBlake3RowCapPin.admitsLogicalRows (2 ^ 30) == true
+-- Refuses rows exceeding pinned row_cap even though 2^30 + 1 <= 2^39
+#guard ixvmBlake3RowCapPin.admitsLogicalRows (2 ^ 30 + 1) == false
+-- K-lane weighted chip rows: 4 * 2^28 = 2^30 passes; 5 * 2^28 > 2^30 fails closed
+#guard ixvmBlake3RowCapPin.admitsWeightedChipRows [(2 ^ 28, 4)] == true
+#guard ixvmBlake3RowCapPin.admitsWeightedChipRows [(2 ^ 28, 5)] == false
+-- STARK log-degrees: 2^29 * 2 = 2^30 passes; 2^30 * 2 > 2^30 fails closed
+#guard ixvmBlake3RowCapPin.admitsStarkLogDegrees [(29, 2)] == true
+#guard ixvmBlake3RowCapPin.admitsStarkLogDegrees [(30, 2)] == false
+-- Forged pin claiming rowCap = 2^39 with blake3 bindSlope = 63 fails checkStaticHfuelParametric
+#guard ({ ixvmBlake3RowCapPin with rowCap := 2 ^ 39 }).isValid == false
+-- Forged pin exceeding Goldilocks 2^39 fails closed
+#guard ({ ixvmBlake3RowCapPin with rowCap := 2 ^ 39 + 1, bindSlope := 0, bindSlack := 0 }).isValid == false
+-- Zero rowCap fails closed
+#guard ({ ixvmBlake3RowCapPin with rowCap := 0 }).isValid == false
+
+end RowCapPinSelfTests
+
 end HfuelBounds
 
 /-! ## Section 3: Complete Decided Certified-Build Checker & Root-Cause Diagnostics -/
@@ -2735,5 +2970,25 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertifiedChecks_withAllowlist_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms generalCertifiedChecks_withAllowlist_implies_hyps
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_groupedClockBound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.admitsLogicalRows_discharges_groupedClockBound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.admitsLogicalRows_discharges_inlineFuseClockBound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsWeightedChipRows_sound' depends on axioms: [propext] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.admitsWeightedChipRows_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.RowCapPin.admitsStarkLogDegrees_sound' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms RowCapPin.admitsStarkLogDegrees_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.checkPinJsonRowCap_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms checkPinJsonRowCap_sound
 
 end IxCC.AiurBackend.CertifiedBuild

@@ -22,7 +22,14 @@ if ! compile natCase || [[ ! -s "$output/natCase.ixa" ]] ||
   echo 'Expected a certified package for natCase' >&2
   exit 1
 fi
-echo 'natCase produced a certified package'
+if [[ ! -s "$output/natCase.ixa.pin.json" ]] ||
+   ! grep -Fq '"row_cap": 549755813888' "$output/natCase.ixa.pin.json" ||
+   ! grep -Fq '"static_hfuel_ok": true' "$output/natCase.ixa.pin.json"; then
+  cat "$output/natCase.ixa.pin.json" >&2
+  echo 'Expected S8-04 row_cap and static_hfuel_ok in natCase.ixa.pin.json' >&2
+  exit 1
+fi
+echo 'natCase produced a certified package with S8-04 row_cap pin'
 
 for root in wordCase64 wordCase32 wordId64 wordCase64b; do
   rc=0
@@ -139,3 +146,32 @@ if [[ $rc != 1 || -e "$output/sec7-non23-al.ixa" ]] ||
   exit 1
 fi
 echo 'S8-02 non-23 allowlist entry refused'
+
+# S8-04 negative/positive controls: --row-cap range & staticHfuelParametric pinning
+for badcap in 0 549755813889; do
+  rc=0
+  "$driver" "$fixtures/natCase.ixe" --equations "$fixtures/natCase.equations.json" \
+    --root natCase --args 5 --certified-build --no-params-entry \
+    --row-cap "$badcap" -o "$output/bad-rowcap-$badcap.ixa" \
+    > "$output/bad-rowcap-$badcap.log" 2>&1 || rc=$?
+  if [[ $rc != 1 || -e "$output/bad-rowcap-$badcap.ixa" ]] ||
+     ! grep -Fq 'requires 1 <= --row-cap <=' "$output/bad-rowcap-$badcap.log"; then
+    cat "$output/bad-rowcap-$badcap.log" >&2
+    echo "Expected --certified-build refusal for --row-cap $badcap (exit $rc)" >&2
+    exit 1
+  fi
+  echo "S8-04 invalid --row-cap $badcap refused"
+done
+
+if ! "$driver" "$fixtures/natCase.ixe" --equations "$fixtures/natCase.equations.json" \
+     --root natCase --args 5 --certified-build --no-params-entry \
+     --row-cap 1048576 -o "$output/natCase-cap20.ixa" \
+     > "$output/natCase-cap20.log" 2>&1 ||
+   [[ ! -s "$output/natCase-cap20.ixa.pin.json" ]] ||
+   ! grep -Fq '"row_cap": 1048576' "$output/natCase-cap20.ixa.pin.json" ||
+   ! grep -Fq '"static_hfuel_ok": true' "$output/natCase-cap20.ixa.pin.json"; then
+  cat "$output/natCase-cap20.log" >&2
+  echo 'Expected --row-cap 1048576 to be pinned in natCase-cap20.ixa.pin.json' >&2
+  exit 1
+fi
+echo 'S8-04 custom --row-cap 1048576 pinned cleanly'

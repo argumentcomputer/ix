@@ -69,3 +69,24 @@ private def s8Addr2 : IxCC.Ixon.Address := IxCC.Ixon.Address.blake3Pure "s8-02-g
 #guard checkScheduleBindingsAllowlist
   { byFun := [(0, { intrinsic := some "blake3.hash" })] }
   [{ addr := s8Addr1, kind := .blake3Hash }] == false
+
+-- S8-04 RowCapPin JSON parse & enforcement checks
+private def samplePinJson (rowCap : Nat) (staticOk : Bool) : Lean.Json :=
+  Lean.Json.mkObj [
+    ("format", .str "ixcc-aiur-pin/1"),
+    ("certified_build", .bool true),
+    ("certified_artifact", .bool true),
+    ("inline_fuse", .bool false),
+    ("fuel_erase_min", Lean.toJson (2 ^ 55)),
+    ("inlined_fn_count", Lean.toJson 3394),
+    ("max_expand_depth", Lean.toJson 5),
+    ("bind_slope", Lean.toJson 63),
+    ("bind_slack", Lean.toJson 256),
+    ("row_cap", Lean.toJson rowCap),
+    ("static_hfuel_ok", .bool staticOk)
+  ]
+
+#guard (checkPinJsonRowCap (samplePinJson (2 ^ 30) true) (2 ^ 30)).isOk == true
+#guard (checkPinJsonRowCap (samplePinJson (2 ^ 30) true) (2 ^ 30 + 1)).isOk == false
+#guard (checkPinJsonRowCap (samplePinJson (2 ^ 39) true) (2 ^ 30)).isOk == false
+#guard (checkPinJsonRowCap (samplePinJson (2 ^ 30) false) 100).isOk == false

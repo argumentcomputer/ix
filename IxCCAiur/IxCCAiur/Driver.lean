@@ -7431,7 +7431,8 @@ def linkTypedWithEnvCertified (env? : Option Ixon.V3.Env) (src : Src.Program) (P
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) extending `pinJson` with
 complete certified-build provenance (`params_entry`, `inline_fuse`, `fuel_erase_min`,
 `chosen_max_degree`, `inlined_fn_count`, `max_expand_depth`, `root_address`, `shape_ok`,
-`shape_canon_ok`). -/
+`shape_canon_ok`, and `S8-04` parametric `row_cap`, `bind_slope`, `bind_slack`,
+`static_hfuel_ok`, plus `S8-02` `certified_bindings_allowlist_count`). -/
 def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
     (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
     (certifiedBuild : Bool := false) (constFold : Bool := false)
@@ -7439,7 +7440,12 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (rootAddr? : Option Ixon.Address := none)
     (shapeOk? : Option Bool := none)
-    (shapeCanonOk? : Option Bool := none) : Lean.Json :=
+    (shapeCanonOk? : Option Bool := none)
+    (rowCap? : Option Nat := none)
+    (bindSlope : Nat := 0)
+    (bindSlack : Nat := 0)
+    (staticHfuelOk? : Option Bool := none)
+    (certifiedBindingsAllowlistCount? : Option Nat := none) : Lean.Json :=
   Lean.Json.mkObj [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", blake3Hex closure),
@@ -7464,6 +7470,17 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     ("params_entry", paramsEntry),
     ("inline_fuse", inlineFuse),
     ("fuel_erase_min", fuelEraseMin),
+    ("row_cap", match rowCap? with
+      | some n => Lean.toJson n
+      | none => .null),
+    ("bind_slope", Lean.toJson bindSlope),
+    ("bind_slack", Lean.toJson bindSlack),
+    ("static_hfuel_ok", match staticHfuelOk? with
+      | some b => .bool b
+      | none => .null),
+    ("certified_bindings_allowlist_count", match certifiedBindingsAllowlistCount? with
+      | some n => Lean.toJson n
+      | none => .null),
     ("chosen_max_degree", c.chosenMaxDegree),
     ("inlined_fn_count", c.inlinedFnCount),
     ("max_expand_depth", c.maxExpandDepth),
