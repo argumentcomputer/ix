@@ -9139,7 +9139,8 @@ private theorem natAdd_target_w32_fastpath_ws {cx : TCx} {fsh : FunShapes} {vm :
     | primBool _ _ _ _ _ _ => intro _ hle'; simp [Shape.le] at hle'
     | primAny => intro _ hle'; simp [Shape.le] at hle'
     | arg _ | ctorData _ _ _ | ctorEnum _ _ | ctorFn _ | ctorAny
-    | projData _ _ _ _ | projNatLt _ _ | projNat _ _ | projAny | arr _ _ | call _ =>
+    | projData _ _ _ _ | projNatLt _ _ | projNat _ _ | projAny | arr _ _
+    | arrOfList _ _ _ _ _ | arrToList _ _ _ _ _ | call _ =>
       intro heq _; cases heq
   exact hMain hRhs rfl hle32
 
