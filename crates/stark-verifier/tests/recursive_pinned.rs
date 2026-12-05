@@ -1,7 +1,7 @@
 //! The formal Aiur recursive verifier (`MultiStark::verify_multi_stark_proof`)
 //! on the batch fixtures of `Tests/Fixtures/MultiStark/` (written by
-//! `multi_stark_fixtures.rs`): every pinned fixture and the unpinned
-//! one-shard fixture are accepted; a changed value at `z₀`, a key with the
+//! `multi_stark_fixtures.rs`). The valid one-shard and multishard fixtures
+//! use stage-1 pinning. A changed value at `z₀`, a key with the
 //! pinning flag cleared or out of range, a pinned proof without its values,
 //! and an unpinned batch of two shards are rejected.
 //!
@@ -54,16 +54,11 @@ fn recursive_verifier_checks_pinned_batches() {
       .map(|_| ())
       .map_err(|e| e.to_string())
   };
-  for (dir, pinned) in [
-    ("", 1),
-    ("memseg_two_shard", 1),
-    ("prep_first", 1),
-    ("single_no_prep", 0),
-  ] {
+  for dir in ["", "memseg_two_shard", "prep_first", "single_no_prep"] {
     let f = Fixture::load(dir);
     assert_eq!(
       f.key[PINNING_FLAG_OFFSET..PINNING_FLAG_OFFSET + 2],
-      [pinned, 0],
+      [1, 0],
       "fixture {dir:?}"
     );
     run(&f.key, &f.claims, &f.proof)

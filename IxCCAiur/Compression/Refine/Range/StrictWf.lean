@@ -500,9 +500,9 @@ theorem readSysParams_pinning_lt {s : ByteList} (h : (readSysParams s).ok ≠ 0)
   rw [readSysParams_pinning_eq_one h]
   decide
 
-/-- **An accepted key has a pinning flag `0` or `1`.** -/
-theorem readSystem_pinning_lt {s : ByteList} (h : (readSystem s).ok ≠ 0) :
-    (readSystem s).val.params.pinning < 2 := by
+/-- Every accepted recursive key requires stage-1 pinning. -/
+theorem readSystem_pinning_eq_one {s : ByteList} (h : (readSystem s).ok ≠ 0) :
+    (readSystem s).val.params.pinning = 1 := by
   revert h
   unfold readSystem
   dsimp only
@@ -510,7 +510,7 @@ theorem readSystem_pinning_lt {s : ByteList} (h : (readSystem s).ok ≠ 0) :
   generalize readU16LE rProto.rest = rExt
   generalize readU16LE rExt.rest = rBatch
   generalize readDigest rBatch.rest = rVk
-  have hp := @readSysParams_pinning_lt rVk.rest
+  have hp := @readSysParams_pinning_eq_one rVk.rest
   generalize readSysParams rVk.rest = rParams at hp ⊢
   generalize readU16Limb rParams.rest = rn
   generalize readSysCircuitsN rn.rest rn.val = rCircs
@@ -529,6 +529,11 @@ theorem readSystem_pinning_lt {s : ByteList} (h : (readSystem s).ok ≠ 0) :
         · intro h; simp at h
         · intro _
           exact hp (by intro h0; apply hc1; simp [h0])
+
+theorem readSystem_pinning_lt {s : ByteList} (h : (readSystem s).ok ≠ 0) :
+    (readSystem s).val.params.pinning < 2 := by
+  rw [readSystem_pinning_eq_one h]
+  decide
 
 /-! ## Commitments, openings and commit-phase steps -/
 
