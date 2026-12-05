@@ -630,7 +630,8 @@ private theorem takeBlock64_normByteList (s : ByteList) :
     let r1 := takeBlock64 (normByteList s)
     let r2 := takeBlock64 s
     r1.block = r2.block ∧ r1.len = r2.len ∧ r1.rest = normByteList r2.rest := by
-  unfold takeBlock64 takeU32Word
+  unfold takeBlock64
+  simp only [takeU32Word_eq_takeU32Aux]
   obtain ⟨w0, g0, r0⟩ := takeU32Aux_normByteList 4 s 1 0 0
   have h1 := takeU32Aux_normByteList 4 (takeU32Aux 4 s 1 0 0).rest 1 0 0
   rw [← r0] at h1; obtain ⟨w1, g1, r1⟩ := h1
@@ -974,11 +975,13 @@ private theorem ite_bad_ok {α : Type} {c : Bool} {b a : α} {ok : α → Nat}
   · exact ⟨rfl, by simpa [hc] using h⟩
   · simp [hc, hb] at h
 
-private theorem readU8_ok_01 (s : ByteList) : (readU8 s).ok = 0 ∨ (readU8 s).ok = 1 :=
-  readLeNatAux_ok_zero_or_one 1 s 1 0
+private theorem readU8_ok_01 (s : ByteList) : (readU8 s).ok = 0 ∨ (readU8 s).ok = 1 := by
+  rw [readU8_eq_readLeNatAux]
+  exact readLeNatAux_ok_zero_or_one 1 s 1 0
 
-private theorem readU32LE_ok_01 (s : ByteList) : (readU32LE s).ok = 0 ∨ (readU32LE s).ok = 1 :=
-  readLeNatAux_ok_zero_or_one 4 s 1 0
+private theorem readU32LE_ok_01 (s : ByteList) : (readU32LE s).ok = 0 ∨ (readU32LE s).ok = 1 := by
+  rw [readU32LE_eq_readLeNatAux]
+  exact readLeNatAux_ok_zero_or_one 4 s 1 0
 
 private theorem readOptAddr_ok_01 (s : ByteList) :
     (readOptAddr s).ok = 0 ∨ (readOptAddr s).ok = 1 := by

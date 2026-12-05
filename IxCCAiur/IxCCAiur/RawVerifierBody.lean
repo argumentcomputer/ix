@@ -185,7 +185,7 @@ theorem Certificate.recursive_fir_sound {front : Driver.Front} {i : Nat}
         (RecursiveFirInput.encodeArgs (StructuredEntry.functionsOnly c.levels.fir)
           c.digest c.bytes ns nc k cl p) = .ok (.lit (.nat 1)) := by
   obtain ⟨root, fd, lay, slot, b, ns, nc, k, cl, p, args, mid,
-    hexp, hfun, hsize, hret, hlay, hres, _, pubS, pubC, reps, vals, call⟩ :=
+    hexp, hfun, hsize, hret, hlay, hres, _, _, _, _, pubS, pubC, reps, vals, call⟩ :=
     RecursiveFirInput.publicEntryOk_goldilocks c.inputs c.kernel c.blake c.io ev
   rw [c.exported] at hexp
   cases hexp

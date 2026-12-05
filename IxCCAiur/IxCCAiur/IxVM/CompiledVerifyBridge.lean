@@ -1472,11 +1472,13 @@ structure CertifiedIxVMLinkedBelow (front : IxCC.AiurBackend.Driver.Front) (idx 
   hFrontAgree : FrontRootAgreement front.cfg front.input.program front.cert levels idx srcRoot desc
     (functionsOnly P4)
 
-/-- Lift any `CertifiedIxVMLinked` equipped with a depth- and heap-extension-preserving entry
-transfer into `CertifiedIxVMLinkedBelow` at any `maxDepth` (e.g. `natLimit = 2^56`). -/
+/-- Lift any non-const-folded `CertifiedIxVMLinked` equipped with a depth- and
+heap-extension-preserving entry transfer into `CertifiedIxVMLinkedBelow` at any `maxDepth`
+(e.g. `natLimit = 2^56`). -/
 def CertifiedIxVMLinked.toBelow
     {front : IxCC.AiurBackend.Driver.Front} {idx : Nat}
     (c : CertifiedIxVMLinked front idx) (maxDepth : Nat)
+    (hNoCF : c.opts.constFold = false)
     (hEntryTransferN : ∀ (depth : Nat) (d : Fields8) (h' : Heap Fp),
       EvalFnN c.linked.prepared.environment.source.world depth c.publicEntry
         [.tuple (List.ofFn fun i => .field (d i))] [] (.tuple []) h' →
@@ -1500,10 +1502,16 @@ def CertifiedIxVMLinked.toBelow
   P3 := c.P3
   P4 := c.P4
   fplan := c.fplan
-  minFuel := c.minFuel
+  minFuel := c.firMinFuel
   isDead := c.isDead
   origOf := c.origOf
-  firChain := c.firChain
+  firChain := by
+    have hP4Eq : c.P4 = c.PBase := by
+      have hcs := c.constFoldStep
+      rw [hNoCF] at hcs
+      cases hcs with
+      | refl h => exact h
+    exact hP4Eq ▸ c.firChain
   hRetained := c.hRetained
   shape := c.shape
   sched := c.sched
