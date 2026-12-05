@@ -27,15 +27,16 @@ open Ix.Frontend.AuxGen
 
 /-! ## Universe Level Elaboration -/
 
-/-- Elaborate a universe level syntax tree into an `Ix.Level` (pure structural recursion, zero `Array.mapM`). -/
+def elabLevelsWith (recLvl : Stx → IxElabM Ix.Level) : List Stx → List Ix.Level → IxElabM (List Ix.Level)
+  | [], revAcc => pure revAcc.reverse
+  | s :: rest, revAcc => do
+    let u ← recLvl s
+    elabLevelsWith recLvl rest (u :: revAcc)
+
+/-- Elaborate a universe level syntax tree into an `Ix.Level` (non-mutual `Nat.rec`, zero `WellFounded.fix`). -/
 def elabLevel : Nat → Stx → IxElabM Ix.Level
   | 0, stx => throwElabError (str% "elaborator fuel exhausted in universe level") (some stx)
   | fuel + 1, stx => withRef stx do
-    let rec elabLevels : List Stx → List Ix.Level → IxElabM (List Ix.Level)
-      | [], revAcc => pure revAcc.reverse
-      | s :: rest, revAcc => do
-        let u ← elabLevel fuel s
-        elabLevels rest (u :: revAcc)
     match stx with
     | .ident _ _ idF =>
       let id := FName.toIxName idF
@@ -48,7 +49,6 @@ def elabLevel : Nat → Stx → IxElabM Ix.Level
            st.autoBoundUnivs.contains id then
           return Level.mkParam id
         else
-          -- Auto-bind universe parameter name
           modify fun s => { s with autoBoundUnivs := s.autoBoundUnivs ++ [id] }
           return Level.mkParam id
     | .node _ kindF args =>
@@ -65,13 +65,13 @@ def elabLevel : Nat → Stx → IxElabM Ix.Level
         return (List.range offset).foldl (fun acc _ => Level.mkSucc acc) base
       else if kind == SyntaxKind.levelMax then
         let children := Syntax.getArgs (args.getD 1 .missing)
-        let lvls ← elabLevels children.toList []
+        let lvls ← elabLevelsWith (elabLevel fuel) children.toList []
         match lvls with
         | []      => return Level.mkZero
         | u :: us => return us.foldl Level.mkMax u
       else if kind == SyntaxKind.levelIMax then
         let children := Syntax.getArgs (args.getD 1 .missing)
-        let lvls ← elabLevels children.toList []
+        let lvls ← elabLevelsWith (elabLevel fuel) children.toList []
         match lvls with
         | []      => return Level.mkZero
         | [u]     => return u
@@ -1689,7 +1689,10 @@ def elabTermWith
           | .mvar id _ => id
           | _          => Name.mkAnon
         evalTacticFn elabRec fuel tacSeq rootGoalId
+        let stAfter ← get
         let solved ← instantiateMVars 32 rootGoal
+        if !stAfter.mctx.isExprAssigned rootGoalId || hasExprMVar solved then
+          throwElabError (str% "unsolved tactic goals") (some stx)
         ensureHasType fuel stx solved expectedType?
       -- 3.26. Function application `f a₁ ... aₙ`
       else if kind == SyntaxKind.appTerm then
@@ -1743,6 +1746,10 @@ def evalCoreTacticStep (elabRec : Stx → Option Ix.Expr → IxElabM Ix.Expr)
     | some fv => modify fun s => { s with mctx := s.mctx.assignExpr goalId fv }
     | none => throwElabError (str% "'assumption' failed") (some tac)
   else if k == SyntaxKind.tacticDone then
+    let stNow ← get
+    let solved := instantiateMVarsPure stNow.mctx 32 (Expr.mkMVar goalId)
+    if !stNow.mctx.isExprAssigned goalId || hasExprMVar solved then
+      throwElabError (str% "tactic 'done' failed: unsolved goals remain") (some tac)
     pure ()
   else
     throwElabError (str% "tactic requires full tactic prover") (some tac)

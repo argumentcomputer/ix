@@ -154,13 +154,232 @@ def toByteArray (s : Sym) : ByteArray :=
     | .cons b rest, acc => go rest (UInt8.ofNat b :: acc)
   ByteArray.mk (Array.mk (go s []))
 
-/-- Circuit-safe conversion `Sym → String` (zero `panicWithPosWithDecl`, zero `Lit.str`). -/
-def toString (s : Sym) : String :=
-  let ba := toByteArray s
-  if h : ba.IsValidUTF8 then String.ofByteArray ba h
-  else String.ofByteArray ByteArray.empty (by decide)
+private def toUInt8List : Sym → List UInt8
+  | .nil => []
+  | .cons b rest => UInt8.ofNat b :: toUInt8List rest
 
-/-- Decimal formatting of `Nat` into `Sym` (pure `Nat` div/mod, no `String`). -/
+private theorem toByteArray_go_eq (s : Sym) (acc : List UInt8) :
+    toByteArray.go s acc = acc.reverse ++ toUInt8List s := by
+  induction s generalizing acc with
+  | nil => simp [toByteArray.go, toUInt8List]
+  | cons b rest ih =>
+    simp [toByteArray.go, toUInt8List, ih, List.append_assoc]
+
+private theorem toByteArray_eq_toByteArray (s : Sym) :
+    toByteArray s = (toUInt8List s).toByteArray := by
+  have h1 : toByteArray s = ByteArray.mk (Array.mk (toUInt8List s)) := by
+    unfold toByteArray
+    rw [toByteArray_go_eq]
+    rfl
+  rw [h1]
+  cases h2 : (toUInt8List s).toByteArray with
+  | mk a =>
+    have ha : a = Array.mk (toUInt8List s) := by
+      have := congrArg ByteArray.data h2
+      simp at this
+      exact this.symm
+    rw [ha]
+
+private theorem ui32_ofNat_toNat {n : Nat} (hn : n < 2 ^ 32) :
+    (UInt32.ofNat n).toNat = n := by
+  rw [show UInt32.ofNat n = OfNat.ofNat n from rfl, UInt32.toNat_ofNat]
+  exact Nat.mod_eq_of_lt hn
+
+private theorem ite_false_eq_true {c b : Bool}
+    (h : (if c = true then b else false) = true) : c = true ∧ b = true := by
+  cases c <;> simp_all
+
+private theorem validateUtf8_exists_chars :
+    ∀ (s : Sym), validateUtf8 s = true →
+      ∃ m : List Char, toUInt8List s = m.flatMap String.utf8EncodeChar
+  | .nil, _ => ⟨[], rfl⟩
+  | .cons b0 r1, h => by
+    unfold validateUtf8 at h
+    by_cases h1 : b0 < 128
+    · have hb1 : Nat.blt b0 128 = true := Nat.blt_eq.mpr h1
+      simp only [hb1, ↓reduceIte] at h
+      obtain ⟨m, hm⟩ := validateUtf8_exists_chars r1 h
+      have hval : (UInt32.ofNat b0).toNat = b0 := ui32_ofNat_toNat (by omega)
+      let c : Char := ⟨UInt32.ofNat b0, Or.inl (by rw [hval]; omega)⟩
+      refine ⟨c :: m, ?_⟩
+      simp [toUInt8List, List.flatMap_cons, String.utf8EncodeChar, c, hval,
+            show b0 ≤ 127 by omega, hm]
+    · have hb1 : Nat.blt b0 128 = false := by
+        cases hb : Nat.blt b0 128
+        · rfl
+        · exact False.elim (h1 (Nat.blt_eq.mp hb))
+      simp only [hb1, Bool.false_eq_true, ↓reduceIte] at h
+      by_cases h2 : 194 ≤ b0 ∧ b0 ≤ 223
+      · have hb2 : (Nat.ble 194 b0 && Nat.ble b0 223) = true := by
+          simp [Nat.ble_eq, h2.1, h2.2]
+        simp only [hb2, ↓reduceIte] at h
+        match r1 with
+        | .nil => cases h
+        | .cons b1 r2 =>
+          simp only at h
+          by_cases hc1 : 128 ≤ b1 ∧ b1 ≤ 191
+          · have hbc1 : (Nat.ble 128 b1 && Nat.ble b1 191) = true := by
+              simp [Nat.ble_eq, hc1.1, hc1.2]
+            simp only [hbc1, ↓reduceIte] at h
+            obtain ⟨m, hm⟩ := validateUtf8_exists_chars r2 h
+            let cp := (b0 - 192) * 64 + (b1 - 128)
+            have hval : (UInt32.ofNat cp).toNat = cp := ui32_ofNat_toNat (by omega)
+            let c : Char := ⟨UInt32.ofNat cp, Or.inl (by rw [hval]; omega)⟩
+            refine ⟨c :: m, ?_⟩
+            have hnot1 : ¬ (cp ≤ 127) := by omega
+            have hle2 : cp ≤ 2047 := by omega
+            have he0 : cp / 64 % 32 + 192 = b0 := by omega
+            have he1 : cp % 64 + 128 = b1 := by omega
+            simp [toUInt8List, List.flatMap_cons, String.utf8EncodeChar, c, hval,
+                  hnot1, hle2, he0, he1, hm]
+          · have hbc1 : (Nat.ble 128 b1 && Nat.ble b1 191) = false := by
+              cases hb : (Nat.ble 128 b1 && Nat.ble b1 191)
+              · rfl
+              · simp [Nat.ble_eq] at hb; exact False.elim (hc1 hb)
+            simp [hbc1] at h
+      · have hb2 : (Nat.ble 194 b0 && Nat.ble b0 223) = false := by
+          cases hb : (Nat.ble 194 b0 && Nat.ble b0 223)
+          · rfl
+          · simp [Nat.ble_eq] at hb; exact False.elim (h2 hb)
+        simp only [hb2, Bool.false_eq_true, ↓reduceIte] at h
+        by_cases h3 : 224 ≤ b0 ∧ b0 ≤ 239
+        · have hb3 : (Nat.ble 224 b0 && Nat.ble b0 239) = true := by
+            simp [Nat.ble_eq, h3.1, h3.2]
+          simp only [hb3, ↓reduceIte] at h
+          match r1 with
+          | .cons b1 (.cons b2 r3) =>
+            simp only at h
+            obtain ⟨hok, hr3⟩ := ite_false_eq_true h
+            obtain ⟨m, hm⟩ := validateUtf8_exists_chars r3 hr3
+            have hbounds : (b0 = 224 → 160 ≤ b1 ∧ b1 ≤ 191) ∧
+                           (b0 = 237 → 128 ≤ b1 ∧ b1 ≤ 159) ∧
+                           (128 ≤ b1 ∧ b1 ≤ 191) ∧ (128 ≤ b2 ∧ b2 ≤ 191) := by
+              simp only [Bool.and_eq_true, Nat.ble_eq] at hok
+              obtain ⟨⟨hok1, h2lo⟩, h2hi⟩ := hok
+              by_cases heq224 : b0 = 224
+              · subst heq224
+                have hb224 : Nat.beq 224 224 = true := rfl
+                simp only [hb224, ↓reduceIte, Bool.and_eq_true, Nat.ble_eq] at hok1
+                omega
+              · have hne224 : Nat.beq b0 224 = false := by
+                  cases hb : Nat.beq b0 224
+                  · rfl
+                  · exact False.elim (heq224 (Nat.eq_of_beq_eq_true hb))
+                simp only [hne224, Bool.false_eq_true, ↓reduceIte] at hok1
+                by_cases heq237 : b0 = 237
+                · subst heq237
+                  have hb237 : Nat.beq 237 237 = true := rfl
+                  simp only [hb237, ↓reduceIte, Bool.and_eq_true, Nat.ble_eq] at hok1
+                  omega
+                · have hne237 : Nat.beq b0 237 = false := by
+                    cases hb : Nat.beq b0 237
+                    · rfl
+                    · exact False.elim (heq237 (Nat.eq_of_beq_eq_true hb))
+                  simp only [hne237, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Nat.ble_eq] at hok1
+                  omega
+            let cp := (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+            have hval : (UInt32.ofNat cp).toNat = cp := ui32_ofNat_toNat (by omega)
+            have hvalid : (UInt32.ofNat cp).isValidChar := by
+              unfold UInt32.isValidChar
+              rw [hval]
+              by_cases hlt237 : b0 ≤ 237
+              · left; omega
+              · right; omega
+            let c : Char := ⟨UInt32.ofNat cp, hvalid⟩
+            refine ⟨c :: m, ?_⟩
+            have hnot1 : ¬ (cp ≤ 127) := by omega
+            have hnot2 : ¬ (cp ≤ 2047) := by omega
+            have hle3 : cp ≤ 65535 := by omega
+            have he0 : cp / 4096 % 16 + 224 = b0 := by omega
+            have he1 : cp / 64 % 64 + 128 = b1 := by omega
+            have he2 : cp % 64 + 128 = b2 := by omega
+            simp [toUInt8List, List.flatMap_cons, String.utf8EncodeChar, c, hval,
+                  hnot1, hnot2, hle3, he0, he1, he2, hm]
+          | .nil | .cons _ .nil => cases h
+        · have hb3 : (Nat.ble 224 b0 && Nat.ble b0 239) = false := by
+            cases hb : (Nat.ble 224 b0 && Nat.ble b0 239)
+            · rfl
+            · simp [Nat.ble_eq] at hb; exact False.elim (h3 hb)
+          simp only [hb3, Bool.false_eq_true, ↓reduceIte] at h
+          by_cases h4 : 240 ≤ b0 ∧ b0 ≤ 244
+          · have hb4 : (Nat.ble 240 b0 && Nat.ble b0 244) = true := by
+              simp [Nat.ble_eq, h4.1, h4.2]
+            simp only [hb4, ↓reduceIte] at h
+            match r1 with
+            | .cons b1 (.cons b2 (.cons b3 r4)) =>
+              simp only at h
+              obtain ⟨hok, hr4⟩ := ite_false_eq_true h
+              obtain ⟨m, hm⟩ := validateUtf8_exists_chars r4 hr4
+              have hbounds : (b0 = 240 → 144 ≤ b1 ∧ b1 ≤ 191) ∧
+                             (b0 = 244 → 128 ≤ b1 ∧ b1 ≤ 143) ∧
+                             (128 ≤ b1 ∧ b1 ≤ 191) ∧
+                             (128 ≤ b2 ∧ b2 ≤ 191) ∧ (128 ≤ b3 ∧ b3 ≤ 191) := by
+                simp only [Bool.and_eq_true, Nat.ble_eq] at hok
+                obtain ⟨⟨⟨⟨hok1, h2lo⟩, h2hi⟩, h3lo⟩, h3hi⟩ := hok
+                by_cases heq240 : b0 = 240
+                · subst heq240
+                  have hb240 : Nat.beq 240 240 = true := rfl
+                  simp only [hb240, ↓reduceIte, Bool.and_eq_true, Nat.ble_eq] at hok1
+                  omega
+                · have hne240 : Nat.beq b0 240 = false := by
+                    cases hb : Nat.beq b0 240
+                    · rfl
+                    · exact False.elim (heq240 (Nat.eq_of_beq_eq_true hb))
+                  simp only [hne240, Bool.false_eq_true, ↓reduceIte] at hok1
+                  by_cases heq244 : b0 = 244
+                  · subst heq244
+                    have hb244 : Nat.beq 244 244 = true := rfl
+                    simp only [hb244, ↓reduceIte, Bool.and_eq_true, Nat.ble_eq] at hok1
+                    omega
+                  · have hne244 : Nat.beq b0 244 = false := by
+                      cases hb : Nat.beq b0 244
+                      · rfl
+                      · exact False.elim (heq244 (Nat.eq_of_beq_eq_true hb))
+                    simp only [hne244, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true, Nat.ble_eq] at hok1
+                    omega
+              let cp := (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+              have hval : (UInt32.ofNat cp).toNat = cp := ui32_ofNat_toNat (by omega)
+              have hvalid : (UInt32.ofNat cp).isValidChar := by
+                unfold UInt32.isValidChar
+                rw [hval]
+                right; omega
+              let c : Char := ⟨UInt32.ofNat cp, hvalid⟩
+              refine ⟨c :: m, ?_⟩
+              have hnot1 : ¬ (cp ≤ 127) := by omega
+              have hnot2 : ¬ (cp ≤ 2047) := by omega
+              have hnot3 : ¬ (cp ≤ 65535) := by omega
+              have he0 : cp / 262144 % 8 + 240 = b0 := by omega
+              have he1 : cp / 4096 % 64 + 128 = b1 := by omega
+              have he2 : cp / 64 % 64 + 128 = b2 := by omega
+              have he3 : cp % 64 + 128 = b3 := by omega
+              simp [toUInt8List, List.flatMap_cons, String.utf8EncodeChar, c, hval,
+                    hnot1, hnot2, hnot3, he0, he1, he2, he3, hm]
+            | .nil | .cons _ .nil | .cons _ (.cons _ .nil) => cases h
+          · have hb4 : (Nat.ble 240 b0 && Nat.ble b0 244) = false := by
+              cases hb : (Nat.ble 240 b0 && Nat.ble b0 244)
+              · rfl
+              · simp [Nat.ble_eq] at hb; exact False.elim (h4 hb)
+            simp [hb4] at h
+
+/-- Proof that any `Sym` passing `Sym.validateUtf8` converts to a valid UTF-8 `ByteArray`
+    (erased `Prop` proof — eliminates `ByteArray.IsValidUTF8.decidable` from both
+    Lean kernel reduction and `IxCCAiur` circuit closures!). -/
+theorem validateUtf8_isValidUTF8 (s : Sym) (h : validateUtf8 s = true) :
+    (toByteArray s).IsValidUTF8 := by
+  obtain ⟨m, hm⟩ := validateUtf8_exists_chars s h
+  exact ByteArray.IsValidUTF8.intro m (by rw [toByteArray_eq_toByteArray, hm]; rfl)
+
+/-- Circuit-safe and kernel-reducible conversion `Sym → String`
+    (zero `ByteArray.IsValidUTF8.decidable`, zero `panicWithPosWithDecl`, zero `Lit.str`). -/
+def toString (s : Sym) : String :=
+  if h : validateUtf8 s = true then
+    String.ofByteArray (toByteArray s) (validateUtf8_isValidUTF8 s h)
+  else
+    String.ofByteArray ByteArray.empty (by decide)
+
+/-- Exact decimal formatting of any `Nat` into `Sym` (pure `Nat` div/mod, no `String`, no truncation).
+    For every `n : Nat`, `n + 1` strictly bounds the decimal digit count (`⌊log₁₀ n⌋ + 1 ≤ n + 1`),
+    and the loop terminates as soon as `n / 10 == 0` in `O(log₁₀ n)` steps. -/
 def ofNatAux : Nat → Nat → Sym → Sym
   | 0, _, acc => acc
   | k + 1, n, acc =>
@@ -170,7 +389,7 @@ def ofNatAux : Nat → Nat → Sym → Sym
     else ofNatAux k q (.cons d acc)
 
 def ofNat (n : Nat) : Sym :=
-  ofNatAux 20 n .nil
+  ofNatAux (Nat.add n 1) n .nil
 
 end Sym
 

@@ -923,7 +923,10 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     IO.println s!"world: lowered functions that differ from the prepared source: {world.failing}"
   let certRep? : Option CertifiedBuild.CertifiedCutoverReport :=
     if (o.certifiedBuild && o.paramsEntry) || (!o.certifiedBuild && (o.witnessIO || o.linkBlake3 || o.paramsEntry)) then
-      some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front))
+      let expectedRoot := match o.root with
+        | some r => if r.contains '=' then (r.splitOn "=").head! else r
+        | none => CertifiedBuild.expectedCertifiedRootName
+      some (CertifiedBuild.evaluateCertifiedCutoverChecks linked o.fuelEraseMin o.inlineFuse 0 (some front) expectedRoot)
     else none
   if let some cut := certRep? then
     let cr := cut.base

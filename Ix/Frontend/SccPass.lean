@@ -749,6 +749,11 @@ def insertBinderStxNames (s : NameSet) (binderStx : Stx) : NameSet :=
     let id := Syntax.getId binderStx
     if Name.isAnonymous id then s else s.insert id
 
+def collectRcasesPatArgsPure (step : Stx → NameSet → NameSet) (acc : NameSet) :
+    List Stx → NameSet
+  | [] => acc
+  | child :: rest => collectRcasesPatArgsPure step (step child acc) rest
+
 def collectRcasesPatLocalsPure : Nat → Stx → NameSet → NameSet
   | 0, _, loc => loc
   | fuel + 1, pat, loc =>
@@ -759,10 +764,12 @@ def collectRcasesPatLocalsPure : Nat → Stx → NameSet → NameSet
     else if k == SyntaxKind.rcasesPatWildcard || k == SyntaxKind.rcasesPatRfl then
       loc
     else
-      let rec goArgs (acc : NameSet) : List Stx → NameSet
-        | [] => acc
-        | child :: rest => goArgs (collectRcasesPatLocalsPure fuel child acc) rest
-      goArgs loc (Syntax.getArgs pat).toList
+      collectRcasesPatArgsPure (collectRcasesPatLocalsPure fuel) loc (Syntax.getArgs pat).toList
+
+def scanPatternMapArgs (step : Stx → NameSet × Array Nat → NameSet × Array Nat)
+    (st : NameSet × Array Nat) : List Stx → NameSet × Array Nat
+  | [] => st
+  | child :: rest => scanPatternMapArgs step (step child st) rest
 
 def scanPatternMap (scope : ScopeSnapshot) (modIdx : ModuleIndex)
     (envConsts : NameMap Ix.ConstantInfo) :
@@ -805,96 +812,106 @@ def scanPatternMap (scope : ScopeSnapshot) (modIdx : ModuleIndex)
           | _ => scanPatternMap scope modIdx envConsts fuel fn (bound, refs)
         scanPatternMap scope modIdx envConsts fuel arg (bound, refs)
       else
-        let rec goArgs (st : NameSet × Array Nat) : List Stx → NameSet × Array Nat
-          | [] => st
-          | child :: rest => goArgs (scanPatternMap scope modIdx envConsts fuel child st) rest
-        goArgs (bound, refs) args.toList
+        scanPatternMapArgs (scanPatternMap scope modIdx envConsts fuel) (bound, refs) args.toList
+
+def scanSyntaxRefsGoArgs (scan : NameSet → Stx → Array Nat → Array Nat)
+    (loc : NameSet) (r : Array Nat) : List Stx → Array Nat
+  | [] => r
+  | child :: rest => scanSyntaxRefsGoArgs scan loc (scan loc child r) rest
+
+def scanSyntaxRefsGoBinders (scan : NameSet → Stx → Array Nat → Array Nat)
+    (loc : NameSet) (r : Array Nat) : List Stx → NameSet × Array Nat
+  | [] => (loc, r)
+  | b :: rest =>
+    let r' := match extractBinderType? b with
+      | some ty => scan loc ty r
+      | none    => r
+    scanSyntaxRefsGoBinders scan (insertBinderStxNames loc b) r' rest
+
+def scanSyntaxRefsGoPats (scope : ScopeSnapshot) (modIdx : ModuleIndex)
+    (envConsts : NameMap Ix.ConstantInfo) (fuel : Nat)
+    (st : NameSet × Array Nat) : List Stx → NameSet × Array Nat
+  | [] => st
+  | p :: rest =>
+    scanSyntaxRefsGoPats scope modIdx envConsts fuel
+      (scanPatternMap scope modIdx envConsts fuel p st) rest
+
+def scanSyntaxRefsGoRcasesPats (loc : NameSet) : List Stx → NameSet
+  | [] => loc
+  | p :: rest => scanSyntaxRefsGoRcasesPats (collectRcasesPatLocalsPure 32 p loc) rest
+
+def scanSyntaxRefsGoTactics (scan : NameSet → Stx → Array Nat → Array Nat)
+    (loc : NameSet) (r : Array Nat) : List Stx → Array Nat
+  | [] => r
+  | tac :: rest =>
+    let tk := Syntax.getKind tac
+    if tk == SyntaxKind.tacticIntro || tk == SyntaxKind.tacticFunext || tk == SyntaxKind.tacticExt then
+      let loc' := insertBinderIdNodes loc (Syntax.getArgs (Syntax.getArg tac 1)).toList
+      scanSyntaxRefsGoTactics scan loc' r rest
+    else if tk == SyntaxKind.tacticRintro then
+      let pats := (Syntax.getArgs (Syntax.getArg tac 1)).toList
+      let optTy := Syntax.getArg tac 2
+      let r' := scan loc optTy r
+      scanSyntaxRefsGoTactics scan (scanSyntaxRefsGoRcasesPats loc pats) r' rest
+    else if tk == SyntaxKind.tacticRcases then
+      let targets := Syntax.getArg tac 1
+      let pat := Syntax.getArg tac 2
+      let r' := scan loc targets r
+      scanSyntaxRefsGoTactics scan (collectRcasesPatLocalsPure 32 pat loc) r' rest
+    else if tk == SyntaxKind.tacticObtain then
+      let pat := Syntax.getArg tac 1
+      let optTy := Syntax.getArg tac 2
+      let val := Syntax.getArg tac 4
+      let r1 := scan loc optTy r
+      let r2 := scan loc val r1
+      scanSyntaxRefsGoTactics scan (collectRcasesPatLocalsPure 32 pat loc) r2 rest
+    else if tk == SyntaxKind.tacticHave || tk == SyntaxKind.tacticLet then
+      let lId := Syntax.getId (Syntax.getArg tac 1)
+      let optTy := Syntax.getArg tac 2
+      let val := Syntax.getArg tac 4
+      let r1 := scan loc optTy r
+      let r2 := scan loc val r1
+      let loc' := if Name.isAnonymous lId then loc else loc.insert lId
+      scanSyntaxRefsGoTactics scan loc' r2 rest
+    else if tk == SyntaxKind.tacticSuffices then
+      let lId := Syntax.getId (Syntax.getArg tac 1)
+      let ty := Syntax.getArg tac 2
+      let body := Syntax.getArg tac 4
+      let r1 := scan loc ty r
+      let loc' := if Name.isAnonymous lId then loc else loc.insert lId
+      let r2 := scan loc' body r1
+      scanSyntaxRefsGoTactics scan loc' r2 rest
+    else if tk == SyntaxKind.tacticGeneralize then
+      let hId := Syntax.getId (Syntax.getArg tac 1)
+      let eStx := Syntax.getArg tac 2
+      let xId := Syntax.getId (Syntax.getArg tac 4)
+      let r1 := scan loc eStx r
+      let loc1 := if Name.isAnonymous xId then loc else loc.insert xId
+      let loc2 := if Name.isAnonymous hId then loc1 else loc1.insert hId
+      scanSyntaxRefsGoTactics scan loc2 r1 rest
+    else if tk == SyntaxKind.tacticByCases then
+      let hId := Syntax.getId (Syntax.getArg tac 1)
+      let pStx := Syntax.getArg tac 2
+      let r1 := scan loc pStx r
+      let loc' := if Name.isAnonymous hId then loc else loc.insert hId
+      scanSyntaxRefsGoTactics scan loc' r1 rest
+    else if tk == SyntaxKind.tacticByContra then
+      let hId := Syntax.getId (Syntax.getArg tac 1)
+      let loc' := if Name.isAnonymous hId then loc else loc.insert hId
+      scanSyntaxRefsGoTactics scan loc' r rest
+    else
+      let r1 := scan loc tac r
+      scanSyntaxRefsGoTactics scan loc r1 rest
 
 def scanSyntaxRefsMap (scope : ScopeSnapshot) (modIdx : ModuleIndex)
     (envConsts : NameMap Ix.ConstantInfo) :
     Nat → NameSet → Stx → Array Nat → Array Nat
   | 0, _, _, refs => refs
   | fuel + 1, locals, stx0, refs =>
+    let scan := scanSyntaxRefsMap scope modIdx envConsts fuel
     let stx :=
       if modIdx.macroRules.isEmpty then stx0
       else expandTopMacroPure 16 modIdx.macroRules.toList stx0
-    let rec goArgs (loc : NameSet) (r : Array Nat) : List Stx → Array Nat
-      | [] => r
-      | child :: rest => goArgs loc (scanSyntaxRefsMap scope modIdx envConsts fuel loc child r) rest
-    let rec goBinders (loc : NameSet) (r : Array Nat) : List Stx → NameSet × Array Nat
-      | [] => (loc, r)
-      | b :: rest =>
-        let r' := match extractBinderType? b with
-          | some ty => scanSyntaxRefsMap scope modIdx envConsts fuel loc ty r
-          | none    => r
-        goBinders (insertBinderStxNames loc b) r' rest
-    let rec goPats (st : NameSet × Array Nat) : List Stx → NameSet × Array Nat
-      | [] => st
-      | p :: rest => goPats (scanPatternMap scope modIdx envConsts fuel p st) rest
-    let rec goRcasesPats (loc : NameSet) : List Stx → NameSet
-      | [] => loc
-      | p :: rest => goRcasesPats (collectRcasesPatLocalsPure 32 p loc) rest
-    let rec goTactics (loc : NameSet) (r : Array Nat) : List Stx → Array Nat
-      | [] => r
-      | tac :: rest =>
-        let tk := Syntax.getKind tac
-        if tk == SyntaxKind.tacticIntro || tk == SyntaxKind.tacticFunext || tk == SyntaxKind.tacticExt then
-          let loc' := insertBinderIdNodes loc (Syntax.getArgs (Syntax.getArg tac 1)).toList
-          goTactics loc' r rest
-        else if tk == SyntaxKind.tacticRintro then
-          let pats := (Syntax.getArgs (Syntax.getArg tac 1)).toList
-          let optTy := Syntax.getArg tac 2
-          let r' := scanSyntaxRefsMap scope modIdx envConsts fuel loc optTy r
-          goTactics (goRcasesPats loc pats) r' rest
-        else if tk == SyntaxKind.tacticRcases then
-          let targets := Syntax.getArg tac 1
-          let pat := Syntax.getArg tac 2
-          let r' := scanSyntaxRefsMap scope modIdx envConsts fuel loc targets r
-          goTactics (collectRcasesPatLocalsPure 32 pat loc) r' rest
-        else if tk == SyntaxKind.tacticObtain then
-          let pat := Syntax.getArg tac 1
-          let optTy := Syntax.getArg tac 2
-          let val := Syntax.getArg tac 4
-          let r1 := scanSyntaxRefsMap scope modIdx envConsts fuel loc optTy r
-          let r2 := scanSyntaxRefsMap scope modIdx envConsts fuel loc val r1
-          goTactics (collectRcasesPatLocalsPure 32 pat loc) r2 rest
-        else if tk == SyntaxKind.tacticHave || tk == SyntaxKind.tacticLet then
-          let lId := Syntax.getId (Syntax.getArg tac 1)
-          let optTy := Syntax.getArg tac 2
-          let val := Syntax.getArg tac 4
-          let r1 := scanSyntaxRefsMap scope modIdx envConsts fuel loc optTy r
-          let r2 := scanSyntaxRefsMap scope modIdx envConsts fuel loc val r1
-          let loc' := if Name.isAnonymous lId then loc else loc.insert lId
-          goTactics loc' r2 rest
-        else if tk == SyntaxKind.tacticSuffices then
-          let lId := Syntax.getId (Syntax.getArg tac 1)
-          let ty := Syntax.getArg tac 2
-          let body := Syntax.getArg tac 4
-          let r1 := scanSyntaxRefsMap scope modIdx envConsts fuel loc ty r
-          let loc' := if Name.isAnonymous lId then loc else loc.insert lId
-          let r2 := scanSyntaxRefsMap scope modIdx envConsts fuel loc' body r1
-          goTactics loc' r2 rest
-        else if tk == SyntaxKind.tacticGeneralize then
-          let hId := Syntax.getId (Syntax.getArg tac 1)
-          let eStx := Syntax.getArg tac 2
-          let xId := Syntax.getId (Syntax.getArg tac 4)
-          let r1 := scanSyntaxRefsMap scope modIdx envConsts fuel loc eStx r
-          let loc1 := if Name.isAnonymous xId then loc else loc.insert xId
-          let loc2 := if Name.isAnonymous hId then loc1 else loc1.insert hId
-          goTactics loc2 r1 rest
-        else if tk == SyntaxKind.tacticByCases then
-          let hId := Syntax.getId (Syntax.getArg tac 1)
-          let pStx := Syntax.getArg tac 2
-          let r1 := scanSyntaxRefsMap scope modIdx envConsts fuel loc pStx r
-          let loc' := if Name.isAnonymous hId then loc else loc.insert hId
-          goTactics loc' r1 rest
-        else if tk == SyntaxKind.tacticByContra then
-          let hId := Syntax.getId (Syntax.getArg tac 1)
-          let loc' := if Name.isAnonymous hId then loc else loc.insert hId
-          goTactics loc' r rest
-        else
-          let r1 := scanSyntaxRefsMap scope modIdx envConsts fuel loc tac r
-          goTactics loc r1 rest
     match stx with
     | .missing | .atom _ _ | .snil | .scons .. => refs
     | .ident _ _ idF =>
@@ -924,44 +941,44 @@ def scanSyntaxRefsMap (scope : ScopeSnapshot) (modIdx : ModuleIndex)
       else if kind == SyntaxKind.nullKind || kind == SyntaxKind.binOpTerm ||
               kind == SyntaxKind.appTerm || kind == SyntaxKind.arrowTerm ||
               kind == SyntaxKind.parenTerm then
-        goArgs locals refs args.toList
+        scanSyntaxRefsGoArgs scan locals refs args.toList
       else if kind == SyntaxKind.funTerm then
         let binders := Syntax.getArgs (args.getD 1 .missing)
         let body := args.getD 3 .missing
-        let (locals', refs') := goBinders locals refs binders.toList
-        scanSyntaxRefsMap scope modIdx envConsts fuel locals' body refs'
+        let (locals', refs') := scanSyntaxRefsGoBinders scan locals refs binders.toList
+        scan locals' body refs'
       else if kind == SyntaxKind.forallTerm then
         let isKwForall := match args[0]? with
           | some (.atom _ kw) => Sym.beq kw (s% "forall") || Sym.beq kw (s% "∀")
           | _ => false
         let binders := Syntax.getArgs (if isKwForall then args.getD 1 .missing else args.getD 0 .missing)
         let body := if isKwForall then args.getD 4 .missing else args.getD 3 .missing
-        let (locals', refs') := goBinders locals refs binders.toList
-        scanSyntaxRefsMap scope modIdx envConsts fuel locals' body refs'
+        let (locals', refs') := scanSyntaxRefsGoBinders scan locals refs binders.toList
+        scan locals' body refs'
       else if kind == SyntaxKind.letTerm then
         let idStx := args.getD 2 .missing
         let binders := Syntax.getArgs (args.getD 3 .missing)
         let optTy := args.getD 4 .missing
         let val := args.getD 6 .missing
         let body := args.getD 8 .missing
-        let (localsBind, refs) := goBinders locals refs binders.toList
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel localsBind optTy refs
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel localsBind val refs
+        let (localsBind, refs) := scanSyntaxRefsGoBinders scan locals refs binders.toList
+        let refs := scan localsBind optTy refs
+        let refs := scan localsBind val refs
         let letId := Syntax.getId idStx
         let localsBody := if Name.isAnonymous letId then locals else locals.insert letId
-        scanSyntaxRefsMap scope modIdx envConsts fuel localsBody body refs
+        scan localsBody body refs
       else if kind == SyntaxKind.letBorrowTerm then
         let idStx := args.getD 3 .missing
         let binders := Syntax.getArgs (args.getD 4 .missing)
         let optTy := args.getD 5 .missing
         let val := args.getD 7 .missing
         let body := args.getD 9 .missing
-        let (localsBind, refs) := goBinders locals refs binders.toList
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel localsBind optTy refs
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel localsBind val refs
+        let (localsBind, refs) := scanSyntaxRefsGoBinders scan locals refs binders.toList
+        let refs := scan localsBind optTy refs
+        let refs := scan localsBind val refs
         let letId := Syntax.getId idStx
         let localsBody := if Name.isAnonymous letId then locals else locals.insert letId
-        scanSyntaxRefsMap scope modIdx envConsts fuel localsBody body refs
+        scan localsBody body refs
       else if kind == SyntaxKind.letRecTerm then
         let idStx := args.getD 3 .missing
         let binders := Syntax.getArgs (args.getD 4 .missing)
@@ -970,46 +987,46 @@ def scanSyntaxRefsMap (scope : ScopeSnapshot) (modIdx : ModuleIndex)
         let body := args.getD 9 .missing
         let letId := Syntax.getId idStx
         let localsWithId := if Name.isAnonymous letId then locals else locals.insert letId
-        let (localsBind, refs) := goBinders localsWithId refs binders.toList
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel localsBind optTy refs
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel localsBind val refs
-        scanSyntaxRefsMap scope modIdx envConsts fuel localsWithId body refs
+        let (localsBind, refs) := scanSyntaxRefsGoBinders scan localsWithId refs binders.toList
+        let refs := scan localsBind optTy refs
+        let refs := scan localsBind val refs
+        scan localsWithId body refs
       else if kind == SyntaxKind.haveTerm then
         let idStx := args.getD 1 .missing
         let optTy := args.getD 2 .missing
         let val := args.getD 4 .missing
         let body := args.getD 6 .missing
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel locals optTy refs
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel locals val refs
+        let refs := scan locals optTy refs
+        let refs := scan locals val refs
         let haveId := Syntax.getId idStx
         let localsBody := if Name.isAnonymous haveId then locals else locals.insert haveId
-        scanSyntaxRefsMap scope modIdx envConsts fuel localsBody body refs
+        scan localsBody body refs
       else if kind == SyntaxKind.ifTerm then
         if args.size == 8 then
           let hId := Syntax.getId (args.getD 1 .missing)
           let cond := args.getD 3 .missing
           let thenBr := args.getD 5 .missing
           let elseBr := args.getD 7 .missing
-          let refs := scanSyntaxRefsMap scope modIdx envConsts fuel locals cond refs
+          let refs := scan locals cond refs
           let locals' := if Name.isAnonymous hId then locals else locals.insert hId
-          let refs := scanSyntaxRefsMap scope modIdx envConsts fuel locals' thenBr refs
-          scanSyntaxRefsMap scope modIdx envConsts fuel locals' elseBr refs
+          let refs := scan locals' thenBr refs
+          scan locals' elseBr refs
         else
           let cond := args.getD 2 .missing
           let thenBr := args.getD 4 .missing
           let elseBr := args.getD 6 .missing
-          let refs := scanSyntaxRefsMap scope modIdx envConsts fuel locals cond refs
-          let refs := scanSyntaxRefsMap scope modIdx envConsts fuel locals thenBr refs
-          scanSyntaxRefsMap scope modIdx envConsts fuel locals elseBr refs
+          let refs := scan locals cond refs
+          let refs := scan locals thenBr refs
+          scan locals elseBr refs
       else if kind == SyntaxKind.matchAlt then
         let pats := Syntax.getArgs (args.getD 1 .missing)
         let rhs := args.getD 3 .missing
-        let (locals', refs') := goPats (locals, refs) pats.toList
-        scanSyntaxRefsMap scope modIdx envConsts fuel locals' rhs refs'
+        let (locals', refs') := scanSyntaxRefsGoPats scope modIdx envConsts fuel (locals, refs) pats.toList
+        scan locals' rhs refs'
       else if kind == SyntaxKind.projTerm then
         let base := args.getD 0 .missing
         let fieldNode := args.getD 2 .missing
-        let refs := scanSyntaxRefsMap scope modIdx envConsts fuel locals base refs
+        let refs := scan locals base refs
         let fieldId := Syntax.getId fieldNode
         if Name.isAnonymous fieldId then refs
         else
@@ -1025,22 +1042,22 @@ def scanSyntaxRefsMap (scope : ScopeSnapshot) (modIdx : ModuleIndex)
             else refs
           | _ => refs
       else if kind == SyntaxKind.tacticSeq then
-        goTactics locals refs args.toList
+        scanSyntaxRefsGoTactics scan locals refs args.toList
       else if kind == SyntaxKind.tacticAlt || kind == SyntaxKind.tacticCase then
         let locals' := insertBinderIdNodes locals (Syntax.getArgs (args.getD 2 .missing)).toList
-        scanSyntaxRefsMap scope modIdx envConsts fuel locals' (args.getD 4 .missing) refs
+        scan locals' (args.getD 4 .missing) refs
       else if kind == SyntaxKind.tacticRw then
-        scanSyntaxRefsMap scope modIdx envConsts fuel locals (args.getD 2 .missing) refs
+        scan locals (args.getD 2 .missing) refs
       else if kind == SyntaxKind.tacticSimp || kind == SyntaxKind.tacticDSimp then
         let rulesNode := if args.size ≥ 4 then args.getD 2 .missing else args.getD 1 .missing
-        scanSyntaxRefsMap scope modIdx envConsts fuel locals rulesNode refs
+        scan locals rulesNode refs
       else if kind == SyntaxKind.tacticClear || kind == SyntaxKind.tacticRevert ||
               kind == SyntaxKind.tacticSubst then
         refs
       else if kind == SyntaxKind.tacticSpecialize then
-        scanSyntaxRefsMap scope modIdx envConsts fuel locals (args.getD 2 .missing) refs
+        scan locals (args.getD 2 .missing) refs
       else
-        goArgs locals refs args.toList
+        scanSyntaxRefsGoArgs scan locals refs args.toList
 
 def scanBindersMap (scope : ScopeSnapshot) (modIdx : ModuleIndex)
     (envConsts : NameMap Ix.ConstantInfo) (fuel : Nat)

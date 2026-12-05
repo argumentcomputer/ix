@@ -34,16 +34,6 @@ def addrTo8Words (a : Address) : Array Nat :=
 def bytesToNats (ba : ByteArray) : Array Nat :=
   ba.data.map UInt8.toNat
 
-def hashExportsHost (env : IxElabEnv) : Address :=
-  let entries := nameMapToListAcc env.consts []
-  let rec encodeExportsHost : List (Ix.Name × Ix.ConstantInfo) → Wire.ByteList → Wire.ByteList
-    | [], tail => tail
-    | (nm, ci) :: rest, tail =>
-      let cAddr := hashByteListHost (encodeConstantAcc ci .nil)
-      let cDig := digestWordsOfAddress cAddr
-      encodeNameAcc nm (encodeDigestWordsAcc cDig (encodeExportsHost rest tail))
-  hashByteListHost (.cons 0x45 (encodeVarNat entries.length (encodeExportsHost entries .nil)))
-
 def writeFixture (outDir name entryName source : String)
     (kind : Ixon.ElabOutputKind) (seedPrelude withSyntax withExports : Bool)
     (includeStxStream : Bool := false) : IO Unit := do
@@ -82,10 +72,13 @@ def writeFixture (outDir name entryName source : String)
           throw (IO.userError s!"{name}: CorePure exportsAddr mismatch")
       pure (outA, expA, cs.length)
     | _ => throw (IO.userError "unsupported kind")
+  let claimSourceAddr :=
+    if includeStxStream then ⟨ByteArray.mk (Array.replicate 32 0)⟩
+    else sourceAddr
   let claim : Ixon.ElabClaim := {
     kind
     seedPrelude
-    sourceAddr
+    sourceAddr := claimSourceAddr
     outputAddr
     importsAddr := none
     syntaxAddr := if withSyntax then some syntaxAddr else none
@@ -97,7 +90,7 @@ def writeFixture (outDir name entryName source : String)
   if dec != claim then
     throw (IO.userError s!"{name}: ElabClaim round-trip mismatch")
   let parsed := parseElabClaim (byteListOfByteArray claimBytes)
-  if !parsed.ok || parsed.sourceAddr != digestWordsOfAddress sourceAddr ||
+  if !parsed.ok || parsed.sourceAddr != digestWordsOfAddress claimSourceAddr ||
      parsed.outputAddr != digestWordsOfAddress outputAddr then
     throw (IO.userError s!"{name}: circuit parseElabClaim mismatch")
   let claimAddr := claim.commit

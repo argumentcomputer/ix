@@ -1490,15 +1490,16 @@ theorem aliasSelected_of_check {l : Driver.TypedLinked}
 /-- Expected canonical certified verifier root name. -/
 def expectedCertifiedRootName : String := "IxCCAiur.IxVM.verify"
 
-/-- Check that root `rootIdx` of `fr` is labeled `"IxCCAiur.IxVM.verify"` AND its Ixon address
-matches the `.ixe` §4 name table entry for `"IxCCAiur.IxVM.verify"` (refusing any other root
-such as `Entry.verifyPure` or an arbitrary `--root NAME=ADDR` alias). -/
-def checkFrontPureVerifyRootName (fr : Driver.Front) (rootIdx : Nat) : Bool :=
-  (fr.input.names[rootIdx]? == some expectedCertifiedRootName) &&
+/-- Check that root `rootIdx` of `fr` is labeled `expectedRootName` (defaulting to
+`"IxCCAiur.IxVM.verify"`) AND its Ixon address matches the `.ixe` §4 name table entry for
+`expectedRootName` (refusing any other root or arbitrary `--root NAME=ADDR` alias). -/
+def checkFrontPureVerifyRootName (fr : Driver.Front) (rootIdx : Nat)
+    (expectedRootName : String := expectedCertifiedRootName) : Bool :=
+  (fr.input.names[rootIdx]? == some expectedRootName) &&
   match (IxCC.Src.AutoHints.extractNamedMap fr.input.env).toOption with
   | none => false
   | some named =>
-    match named[expectedCertifiedRootName]?, fr.levels.src.roots[rootIdx]? with
+    match named[expectedRootName]?, fr.levels.src.roots[rootIdx]? with
     | some verifyAddr, some (rootAddr, srcRoot) =>
       (rootAddr == verifyAddr) && (fr.levels.src.lookup verifyAddr == some srcRoot)
     | _, _ => false
@@ -1756,7 +1757,8 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
     (inlineFuseEnabled : Bool := false)
     (rootIdx : Nat := 0)
-    (front? : Option Driver.Front := none) : CertifiedCutoverReport :=
+    (front? : Option Driver.Front := none)
+    (expectedRootName : String := expectedCertifiedRootName) : CertifiedCutoverReport :=
   let base := evaluateCertifiedChecks l fuelEraseMin inlineFuseEnabled rootIdx
   let s := l.prepared.environment.source
   let entryLocal := l.paramsEntryName?.getD (entryName 0)
@@ -1788,7 +1790,7 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
     | some fr => Driver.firProgramEq fr.levels.fir l.firInput
   let frontPureVerifyRootNameOk := match front? with
     | none => false
-    | some fr => checkFrontPureVerifyRootName fr rootIdx
+    | some fr => checkFrontPureVerifyRootName fr rootIdx expectedRootName
   let frontCids? : Option FrontPureVerifyCIds := match front? with
     | none => none
     | some fr => FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src
@@ -1847,7 +1849,8 @@ def evaluateCertifiedCutoverChecks (l : Driver.TypedLinked)
 `(evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true`. -/
 structure CertifiedCutoverHyps (l : Driver.TypedLinked)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) (rootIdx : Nat)
-    (front? : Option Driver.Front) : Prop where
+    (front? : Option Driver.Front)
+    (expectedRootName : String := expectedCertifiedRootName) : Prop where
   unfused : inlineFuseEnabled = false
   fuelFloor55 : FuelErase.minFuel55Bound ≤ fuelEraseMin
   constFoldEq : l.firWork = l.firBase
@@ -1903,7 +1906,7 @@ structure CertifiedCutoverHyps (l : Driver.TypedLinked)
     ∀ fr, front? = some fr →
     ∀ desc, l.paramsDesc? = some desc →
       fr.levels.fir = l.firInput ∧
-      checkFrontPureVerifyRootName fr rootIdx = true ∧
+      checkFrontPureVerifyRootName fr rootIdx expectedRootName = true ∧
       ∃ rootAddr srcRoot cids,
         fr.levels.src.roots[rootIdx]? = some (rootAddr, srcRoot) ∧
         FrontPureVerifyCIds.ofEnvSrc? fr.input.env fr.levels.src = some cids ∧
@@ -1944,8 +1947,9 @@ the recursive `ptrEq` ctor-boundedness guard (`S5-11`), alias selection (`select
 theorem certifiedCutoverChecks_implies_hyps
     (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
     (rootIdx : Nat) (front? : Option Driver.Front)
-    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).mandatoryOk = true) :
-    CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front? := by
+    {expectedRootName : String}
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName).mandatoryOk = true) :
+    CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName := by
   unfold CertifiedCutoverReport.mandatoryOk evaluateCertifiedCutoverChecks evaluateCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
@@ -2101,8 +2105,9 @@ combining all 42 `CertifiedCutoverHyps` with `S3-5` (`BigPtrEqClockBudgetRelativ
 and `S3-4` (guess completeness on `front?`). -/
 structure CertifiedCutoverStrictHyps (l : Driver.TypedLinked)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) (rootIdx : Nat)
-    (front? : Option Driver.Front) : Prop where
-  cutover : CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front?
+    (front? : Option Driver.Front)
+    (expectedRootName : String := expectedCertifiedRootName) : Prop where
+  cutover : CertifiedCutoverHyps l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName
   ptrEqCtorBounded :
     l.ptrEqWrapFns = [] ∨
     PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
@@ -2122,8 +2127,9 @@ guess completeness on `front?`. -/
 theorem certifiedCutoverChecks_strict_implies_hyps
     (l : Driver.TypedLinked) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
     (rootIdx : Nat) (front? : Option Driver.Front)
-    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front?).strictOk = true) :
-    CertifiedCutoverStrictHyps l fuelEraseMin inlineFuseEnabled rootIdx front? := by
+    {expectedRootName : String}
+    (h : (evaluateCertifiedCutoverChecks l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName).strictOk = true) :
+    CertifiedCutoverStrictHyps l fuelEraseMin inlineFuseEnabled rootIdx front? expectedRootName := by
   unfold CertifiedCutoverReport.strictOk at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨hMand, hPtrB⟩, hGuessB⟩ := h

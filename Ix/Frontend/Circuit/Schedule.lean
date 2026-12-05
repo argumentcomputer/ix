@@ -9,13 +9,7 @@ set_option autoImplicit false
 
 open scoped Ix.Circuit
 
-/-! ## `IxVMIO` and `Blake3` Intrinsic Bindings -/
-
-attribute [circuit_intrinsic "ixvm.io.read_auth_claim"]
-  Ix.Frontend.Circuit.Wire.ioReadAuthClaim
-
-attribute [circuit_intrinsic "ixvm.io.read_auth_channel"]
-  Ix.Frontend.Circuit.Wire.ioReadAuthChannel9
+/-! ## `Blake3` Intrinsic Binding -/
 
 attribute [circuit_intrinsic "blake3.hash_words"]
   Ix.Frontend.Circuit.Wire.blake3HashWords
@@ -130,7 +124,6 @@ attribute [circuit_inline]
   instPowNat
   Ix.Frontend.Canon.resolveCanonAddr
   Ix.Frontend.Circuit.Wire.unboxByte
-  Ix.Frontend.Circuit.Wire.ioReadAuthChannel
   Ix.Frontend.Circuit.Wire.zeroDigestWords
   Ix.Frontend.Circuit.Wire.isByteListNil
   Ix.Frontend.Circuit.Wire.encodeBool
@@ -271,7 +264,7 @@ attribute [circuit_noinline]
   Ix.Frontend.Canon.compareExpr
   Ix.Frontend.Circuit.Wire.parseAddrWords
 
-/-! ## Fuel-Erasable Parser Loops (`2^40` Fuel -> Memoization) -/
+/-! ## Fuel-Erasable Parser Loops (`2^55` Fuel -> Memoization under `--certified-build`) -/
 
 attribute [circuit_fuel]
   Ix.Frontend.Parser.skipBlockCommentBytes
@@ -338,7 +331,7 @@ attribute [circuit_group "ixfe_hot_enc_expr"]    Ix.Frontend.Circuit.Wire.encode
 attribute [circuit_group "ixfe_hot_enc_const"]   Ix.Frontend.Circuit.Wire.encodeConstantAcc
 attribute [circuit_group "ixfe_hot_dec_stx"]     Ix.Frontend.Circuit.Wire.decodeSyntaxFuel
 attribute [circuit_group "ixfe_hot_dec_fname"]   Ix.Frontend.Circuit.Wire.decodeFNameFuel
-attribute [circuit_group "ixfe_hot_dec_varnat"]  Ix.Frontend.Circuit.Wire.decodeVarNatFuel
+attribute [circuit_group "ixfe_hot_dec_varnat"]  Ix.Frontend.Circuit.Wire.decodeVarNatLoop
 attribute [circuit_group "ixfe_hot_dec_sym"]     Ix.Frontend.Circuit.Wire.decodeSymCharsRev
 attribute [circuit_group "ixfe_hot_name_cmp"]    Ix.Frontend.Name.cmpStruct
 attribute [circuit_group "ixfe_hot_name_beq"]    Ix.Frontend.Name.beqStruct

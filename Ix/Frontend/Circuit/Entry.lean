@@ -1,10 +1,13 @@
 /-
-  Ix.Frontend.Circuit.Entry: Single-Source Lean → Ix → Aiur Frontend Entrypoints.
+  Ix.Frontend.Circuit.Entry: Single-Source Pure Lean Frontend Verifiers.
 
-  Compiles the real, general Lean-written `Ix.Frontend` (parser, scope, Tarjan SCC
-  scheduler, elaborator, canonicalizer, auxgen, tactics) directly to Aiur via
-  `IxCCAiur` under the exact 8-field Goldilocks public claim-digest ABI
-  (`d0 .. d7 : Nat`, matching `IxVM::verify_claim` and `Ix.DynamicLink.CodecTag.ixonAddrSingle`).
+  Pure, total, IO-placeholder-free frontend verifiers over `Wire.ByteList` using
+  real BLAKE3 (`blake3HashWords` / parameterized `hashWords`), fail-closed on
+  every flag and kind (`E2`).
+
+  The certified 9-argument `IxCCAiur.IxVM.VerifyParams` (`d0..d7 : Nat`) circuit
+  entrypoints live in `IxCCAiur/IxCCAiur/Frontend/Entry.lean`, reusing
+  `ParamsEntrySound` and `IxCCAiur.IxVM.blake3PureWords` (`blake3.hash_words`).
 
   Zero `Ix.Compile.CircuitContract`, zero `Aiur`, zero `Std.HashMap`, zero `partial`/`unsafe`.
   Circuit scheduling directives live in sidecar `Ix/Frontend/Circuit/Schedule.lean`
@@ -26,91 +29,106 @@ open Ix.Frontend.Parser
 open Ix.Frontend.Elab
 open Ix.Frontend.Circuit.Wire
 
-/-- **Parse-only entrypoint (`IxFrontend::verify_parse`)**:
-    1. Reads & BLAKE3-authenticates `ElabClaim` from channel 0 against `[d0..d7]`.
-    2. Reads & BLAKE3-authenticates UTF-8 source bytes from channel 4 against `claim.sourceAddr`.
-    3. Decodes strict UTF-8 and runs the real Lean `Ix.Frontend.Parser.parseModuleBytesRaw`.
-    4. Hashes the parsed `Stx` tree via `blake3HashWords` and checks `== claim.outputAddr`.
-    Returns `1` iff valid, `0` otherwise. -/
-def verifyParse (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  let claimBytes := ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7
+/-- Pure parameterized parse verifier core: authenticates `srcBytes` against `claim.sourceAddr`,
+    fails closed on every unsupported flag (`kind ≠ 0`, `seedPrelude`, `hasImports`, `hasSyntax`,
+    `hasExports`), validates strict UTF-8, runs `parseModuleBytesRaw`, and checks `outputAddr`. -/
+@[inline] def verifyParseWith (hashWords : Wire.ByteList → DigestWords)
+    (claimBytes srcBytes : Wire.ByteList) : Nat :=
   let claim := parseElabClaim claimBytes
-  if !claim.ok || !Nat.beq claim.kind 0 then 0
+  if !claim.ok || !Nat.beq claim.kind 0 || claim.seedPrelude ||
+     claim.hasImports || claim.hasSyntax || claim.hasExports then 0
+  else if !digestWordsEq (hashWords srcBytes) claim.sourceAddr then 0
   else
-    let srcBytes := wireToSym (ioReadAuthChannel 4 claim.sourceAddr)
-    if !Sym.validateUtf8 srcBytes then 0
+    let srcSym := wireToSym srcBytes
+    if !Sym.validateUtf8 srcSym then 0
     else
-      match parseModuleBytesRaw srcBytes defaultParserEnv with
+      match parseModuleBytesRaw srcSym defaultParserEnv with
       | none => 0
       | some (stx, _) =>
-        if digestWordsEq (hashSyntaxWords stx) claim.outputAddr then 1 else 0
+        if digestWordsEq (hashWords (encodeSyntaxAcc stx .nil)) claim.outputAddr then 1 else 0
 
-/-- **Full elaboration entrypoint (`IxFrontend::verify_elab`)**:
-    1. Reads & BLAKE3-authenticates `ElabClaim` from channel 0 against `[d0..d7]`.
-    2. Reads & BLAKE3-authenticates UTF-8 source bytes from channel 4 against `claim.sourceAddr`.
-    3. Validates strict UTF-8 and runs `Ix.Frontend.Parser.parseModuleBytesRaw`.
-    4. Dispatches on `claim.kind`:
-       - `0` (`.parseOnly`): checks `hashSyntaxWords stx == claim.outputAddr`.
-       - `1` (`.alphaEnv`): optionally checks `claim.syntaxAddr`, runs
-         `Ix.Frontend.Elab.elabModuleSyntaxCore stx .empty claim.seedPrelude`,
-         checks `hashAlphaEnvWords elabEnv == claim.outputAddr`, and optionally
-         checks `claim.exportsAddr` (generic content-addressed name → address map).
-    Returns `1` iff valid, `0` otherwise. -/
-def verifyElab (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  let claimBytes := ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7
+/-- **Parse-only pure verifier (`IxFrontend::verify_parse`)**:
+    Verifies serialized `ElabClaim` bytes (`claimBytes`) and UTF-8 source bytes (`srcBytes`)
+    using real pure BLAKE3 (`blake3HashWords`). Zero IO placeholders.
+    For the certified `IxCCAiur.IxVM.VerifyParams` circuit entrypoint, see
+    `IxCCAiur.Frontend.verifyParsePure`. -/
+def verifyParse (claimBytes srcBytes : Wire.ByteList) : Nat :=
+  verifyParseWith blake3HashWords claimBytes srcBytes
+
+/-- Pure parameterized elaboration verifier core: authenticates `srcBytes` against `claim.sourceAddr`,
+    fails closed on `hasImports` and unknown kinds/flags, validates strict UTF-8, parses,
+    and checks `kind = 0` (`parseOnly`) or `kind = 1` (`alphaEnv`, with optional `syntaxAddr` and `exportsAddr`). -/
+@[inline] def verifyElabWith (hashWords : Wire.ByteList → DigestWords)
+    (claimBytes srcBytes : Wire.ByteList) : Nat :=
   let claim := parseElabClaim claimBytes
-  if !claim.ok then 0
+  if !claim.ok || claim.hasImports then 0
+  else if !digestWordsEq (hashWords srcBytes) claim.sourceAddr then 0
   else
-    let srcBytes := wireToSym (ioReadAuthChannel 4 claim.sourceAddr)
-    if !Sym.validateUtf8 srcBytes then 0
+    let srcSym := wireToSym srcBytes
+    if !Sym.validateUtf8 srcSym then 0
     else
-      match parseModuleBytesRaw srcBytes defaultParserEnv with
+      match parseModuleBytesRaw srcSym defaultParserEnv with
       | none => 0
       | some (stx, _) =>
         if Nat.beq claim.kind 0 then
-          if digestWordsEq (hashSyntaxWords stx) claim.outputAddr then 1 else 0
+          if claim.seedPrelude || claim.hasSyntax || claim.hasExports then 0
+          else if digestWordsEq (hashWords (encodeSyntaxAcc stx .nil)) claim.outputAddr then 1 else 0
         else if Nat.beq claim.kind 1 then
           let stxOk :=
-            if claim.hasSyntax then digestWordsEq (hashSyntaxWords stx) claim.syntaxAddr
+            if claim.hasSyntax then
+              digestWordsEq (hashWords (encodeSyntaxAcc stx .nil)) claim.syntaxAddr
             else true
           if !stxOk then 0
           else
             match elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude with
             | .error _ => 0
             | .ok elabEnv =>
-              let outOk := digestWordsEq (hashAlphaEnvWords elabEnv) claim.outputAddr
+              let outOk := digestWordsEq (hashWords (encodeAlphaEnv elabEnv)) claim.outputAddr
               if !outOk then 0
               else if claim.hasExports then
-                if digestWordsEq (hashExportsWords elabEnv) claim.exportsAddr then 1 else 0
+                if digestWordsEq (hashWords (encodeExportsWith hashWords elabEnv)) claim.exportsAddr then 1 else 0
               else 1
         else
           0
 
-/-- **Compositional elaboration-from-syntax entrypoint (`IxFrontend::verify_elab_stx`)**:
-    Composes cryptographically with `verifyParse` via `claim.syntaxAddr`:
-    1. Reads & BLAKE3-authenticates `ElabClaim` from channel 0 against `[d0..d7]`.
-    2. Reads & BLAKE3-authenticates canonical `Stx` bytes from channel 5 against `claim.syntaxAddr`.
-    3. Decodes `Stx` via `decodeSyntax` (zero Parser in circuit closure!).
-    4. Runs `elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude`.
-    5. Checks `hashAlphaEnvWords elabEnv == claim.outputAddr` (and `exportsAddr` if set).
-    Returns `1` iff valid, `0` otherwise. -/
-def verifyElabStx (d0 d1 d2 d3 d4 d5 d6 d7 : Nat) : Nat :=
-  let claimBytes := ioReadAuthClaim d0 d1 d2 d3 d4 d5 d6 d7
+/-- **Full elaboration pure verifier (`IxFrontend::verify_elab`)**:
+    Verifies serialized `ElabClaim` bytes (`claimBytes`) and UTF-8 source bytes (`srcBytes`)
+    using real pure BLAKE3 (`blake3HashWords`). Zero IO placeholders.
+    For the certified `IxCCAiur.IxVM.VerifyParams` circuit entrypoint, see
+    `IxCCAiur.Frontend.verifyElabPure`. -/
+def verifyElab (claimBytes srcBytes : Wire.ByteList) : Nat :=
+  verifyElabWith blake3HashWords claimBytes srcBytes
+
+/-- Pure parameterized compositional syntax-to-environment verifier core:
+    fails closed on `kind ≠ 1`, `!hasSyntax`, `hasImports`, or non-zero `sourceAddr`;
+    authenticates `stxBytes` against `claim.syntaxAddr`, decodes `Stx`, runs
+    `elabModuleSyntaxCorePure`, and checks `outputAddr` (and `exportsAddr` if set). -/
+@[inline] def verifyElabStxWith (hashWords : Wire.ByteList → DigestWords)
+    (claimBytes stxBytes : Wire.ByteList) : Nat :=
   let claim := parseElabClaim claimBytes
-  if !claim.ok || !Nat.beq claim.kind 1 || !claim.hasSyntax then 0
+  if !claim.ok || !Nat.beq claim.kind 1 || !claim.hasSyntax ||
+     claim.hasImports || !digestWordsEq claim.sourceAddr zeroDigestWords then 0
+  else if !digestWordsEq (hashWords stxBytes) claim.syntaxAddr then 0
   else
-    let stxBytes := ioReadAuthChannel 5 claim.syntaxAddr
     match decodeSyntax stxBytes with
     | none => 0
     | some stx =>
       match elabModuleSyntaxCorePure stx IxElabEnv.empty claim.seedPrelude with
       | .error _ => 0
       | .ok elabEnv =>
-        let outOk := digestWordsEq (hashAlphaEnvWords elabEnv) claim.outputAddr
+        let outOk := digestWordsEq (hashWords (encodeAlphaEnv elabEnv)) claim.outputAddr
         if !outOk then 0
         else if claim.hasExports then
-          if digestWordsEq (hashExportsWords elabEnv) claim.exportsAddr then 1 else 0
+          if digestWordsEq (hashWords (encodeExportsWith hashWords elabEnv)) claim.exportsAddr then 1 else 0
         else 1
+
+/-- **Compositional elaboration-from-syntax pure verifier (`IxFrontend::verify_elab_stx`)**:
+    Verifies serialized `ElabClaim` bytes (`claimBytes`) and canonical `Stx` bytes (`stxBytes`)
+    using real pure BLAKE3 (`blake3HashWords`). Zero IO placeholders.
+    For the certified `IxCCAiur.IxVM.VerifyParams` circuit entrypoint, see
+    `IxCCAiur.Frontend.verifyElabStxPure`. -/
+def verifyElabStx (claimBytes stxBytes : Wire.ByteList) : Nat :=
+  verifyElabStxWith blake3HashWords claimBytes stxBytes
 
 end Ix.Frontend.Circuit.Entry
 

@@ -1779,6 +1779,13 @@ def mapParamNamesToBinders (emptyPref emptyVPref : Stx) : List FName → List St
       [emptyPref, Syntax.mkNodeListF SyntaxKindF.nullKind [Syntax.mkSimpleIdentF nm], emptyVPref, Syntax.mkNullNodeF .snil] ::
       mapParamNamesToBinders emptyPref emptyVPref rest
 
+def replaceCenterDotsArgs (recFn : Stx → Nat → Stx × List FName × Nat) :
+    List Stx → List Stx → List FName → Nat → List Stx × List FName × Nat
+  | [], revStxs, revNames, idx => (revStxs.reverse, revNames.reverse, idx)
+  | a :: as, revStxs, revNames, idx =>
+    let (a', nms, idx') := recFn a idx
+    replaceCenterDotsArgs recFn as (a' :: revStxs) (nms.reverse ++ revNames) idx'
+
 /-- Replace every `.atom _ "·"` in `stx` (stopping at `byTactic` blocks) with fresh parameter
     identifiers `_cd_0`, `_cd_1`, ... and return `(rewrittenStx, paramNames, nextIdx)`. -/
 def replaceCenterDots : Nat → Stx → Nat → Stx × List FName × Nat
@@ -1795,13 +1802,8 @@ def replaceCenterDots : Nat → Stx → Nat → Stx × List FName × Nat
       if kind == SyntaxKindF.byTactic then
         (stx, [], nextIdx)
       else
-        let rec loopArgs : List Stx → List Stx → List FName → Nat →
-            List Stx × List FName × Nat
-          | [], revStxs, revNames, idx => (revStxs.reverse, revNames.reverse, idx)
-          | a :: as, revStxs, revNames, idx =>
-            let (a', nms, idx') := replaceCenterDots fuel a idx
-            loopArgs as (a' :: revStxs) (nms.reverse ++ revNames) idx'
-        let (newArgs, paramNames, nextIdx') := loopArgs args.toList [] [] nextIdx
+        let (newArgs, paramNames, nextIdx') :=
+          replaceCenterDotsArgs (replaceCenterDots fuel) args.toList [] [] nextIdx
         if paramNames.isEmpty then
           (stx, [], nextIdx)
         else

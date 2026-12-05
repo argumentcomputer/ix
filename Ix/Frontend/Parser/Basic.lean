@@ -231,18 +231,24 @@ def parseNatLiteral (raw : String) : Option Nat :=
   parseNatLiteralSym (Sym.ofString raw)
 
 /-- Scan a base-10, hex (`0x`), or binary (`0b`) natural number literal on `Sym`.
-    Returns `(normalizedDecSym?, remainingBytes, endPos)` (`none` on invalid `0x`/`0b`). -/
+    Returns `(normalizedDecSym?, remainingBytes, endPos)` (`none` on invalid `0x`/`0b`).
+    Uses tight digit-length bounds (`2 * |revHex| + 1` since `16^L < 10^(2L)`, and
+    `|revBin| + 1` since `2^L ≤ 10^L`) so arbitrarily large literals format with exact fidelity. -/
 def scanNumberBytes : Sym → Nat → Option (Sym × Sym × Nat)
   | .cons b0 (.cons b1 rest), pos =>
     if Nat.beq b0 48 && (Nat.beq b1 120 || Nat.beq b1 88) then
       let (rem, revHex, endPos) := scanHexDigitsBytes rest (Nat.add pos 2) .nil
       match parseHexDigitsBytes (Sym.reverse revHex) 0 false with
-      | some n => some (Sym.ofNat n, rem, endPos)
+      | some n =>
+        let fuel := Nat.add (Nat.mul (Sym.length revHex) 2) 1
+        some (Sym.ofNatAux fuel n .nil, rem, endPos)
       | none => none
     else if Nat.beq b0 48 && (Nat.beq b1 98 || Nat.beq b1 66) then
       let (rem, revBin, endPos) := scanBinDigitsBytes rest (Nat.add pos 2) .nil
       match parseBinDigitsBytes (Sym.reverse revBin) 0 false with
-      | some n => some (Sym.ofNat n, rem, endPos)
+      | some n =>
+        let fuel := Nat.add (Sym.length revBin) 1
+        some (Sym.ofNatAux fuel n .nil, rem, endPos)
       | none => none
     else
       let (rem, revDec, endPos) := scanDecDigitsBytes (.cons b0 (.cons b1 rest)) pos .nil

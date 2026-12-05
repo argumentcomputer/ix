@@ -1,0 +1,315 @@
+/-
+  `ix elab`: pure, deterministic frontend elaboration & `ElabClaim` CLI command.
+
+  Parses and elaborates a `.ix` source file using `Ix.Frontend` (pure parser,
+  Tarjan SCC scheduler, elaborator, canonicalizer, and Ixon v5 / `E12-lite`
+  compiler), emitting:
+  - canonical `Ixon.ElabClaim` (`0xE8 0x0B | 04 03`) bytes (`--claim-out`),
+  - compiled `.ixe` environment bytes (`--out`),
+  - canonical `Stx` wire stream (`--stx-out`),
+  and/or fail-closed verifying an existing `ElabClaim` against `<source.ix>`
+  (`--verify-claim`) across all four commitment kinds (`parseOnly`, `alphaEnv`,
+  `ixonEnv`, `singleConst`).
+
+  Additive CLI module (no edits to `Main.lean` required until final CLI wiring).
+-/
+module
+public import Cli
+public import Ix.Frontend
+public import Ix.Frontend.Circuit.Entry
+public import Ix.Frontend.Circuit.IxonLite
+
+public section
+
+namespace Ix.Cli.ElabCmd
+
+open Ix.Frontend
+open Ix.Frontend.Parser
+open Ix.Frontend.Elab
+open Ix.Frontend.Circuit.Wire
+open Ix.Frontend.Circuit.Entry
+open Ix.Frontend.Circuit.IxonLite
+
+private def parseKindFlag (s : String) : Except String Ixon.ElabOutputKind :=
+  match s with
+  | "parse" | "parseOnly"     => .ok .parseOnly
+  | "alpha" | "alphaEnv"      => .ok .alphaEnv
+  | "ixon" | "ixonEnv"        => .ok .ixonEnv
+  | "single" | "singleConst"  => .ok .singleConst
+  | other => .error s!"elab: unknown --kind '{other}' (expected parse|alpha|ixon|single)"
+
+private def kindLabel : Ixon.ElabOutputKind → String
+  | .parseOnly   => "parseOnly"
+  | .alphaEnv    => "alphaEnv"
+  | .ixonEnv     => "ixonEnv"
+  | .singleConst => "singleConst"
+
+private def toHexLower (bs : ByteArray) : String :=
+  String.ofList <| bs.data.toList.flatMap fun b =>
+    let hi := b.toNat / 16
+    let lo := b.toNat % 16
+    let ch (d : Nat) : Char :=
+      if d < 10 then Char.ofNat ('0'.toNat + d) else Char.ofNat ('a'.toNat + (d - 10))
+    [ch hi, ch lo]
+
+/-- Fail-closed verification of an `Ixon.ElabClaim` against UTF-8 source text across all four
+    commitment kinds (`parseOnly`, `alphaEnv`, `ixonEnv`, `singleConst`). -/
+def verifyElabClaimAnyKind (claimBytes : ByteArray) (srcText : String)
+    (useLite : Bool := false) : Except String Bool := do
+  let claim ← Ixon.ElabClaim.de claimBytes
+  let claimWire := byteListOfByteArray claimBytes
+  let srcWire := byteListOfByteArray srcText.toUTF8
+  match claim.kind with
+  | .parseOnly =>
+    pure (verifyParse claimWire srcWire == 1)
+  | .alphaEnv =>
+    pure (verifyElab claimWire srcWire == 1)
+  | .ixonEnv =>
+    if useLite then
+      pure (verifyElabIxonLite claimWire srcWire == 1)
+    else
+      verifyElabClaimPure claim srcText
+  | .singleConst =>
+    if claim.importsAddr.isSome || claim.exportsAddr.isSome then
+      pure false
+    else if useLite then
+      pure (verifyElabSingleConstLite claimWire srcWire == 1)
+    else do
+      if hashSourceText srcText != claim.sourceAddr then
+        return false
+      let (stx, _pEnv) ← parseModuleWithEnv srcText "<input>" defaultParserEnv
+      if let some expStx := claim.syntaxAddr then
+        if hashSyntax stx != expStx then
+          return false
+      let elabEnv ← elabModuleSyntax stx IxElabEnv.empty claim.seedPrelude
+      let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
+      match elabEnv.constOrder.head? with
+      | none => pure false
+      | some lastName =>
+        match ixonEnv.getAddr? (Ix.Frontend.Name.rehash lastName) with
+        | none => pure false
+        | some addr => pure (addr == claim.outputAddr)
+
+/-- Build a canonical `Ixon.ElabClaim` plus optional compiled `Ixon.Env` and `Stx` wire bytes. -/
+def buildElabArtifacts (srcText : String) (fileName : String)
+    (kind : Ixon.ElabOutputKind) (seedPrelude : Bool)
+    (withSyntax withExports useLite : Bool) :
+    Except String (Ixon.ElabClaim × ByteArray × Option Ixon.Env × Nat) := do
+  let srcBytes := srcText.toUTF8
+  let sourceAddr := Address.blake3Pure srcBytes
+  let (stx, _pEnv) ← parseModuleWithEnv srcText fileName defaultParserEnv
+  let stxWire := encodeSyntaxAcc stx .nil
+  let stxBytes := byteListToByteArray stxWire
+  let stxAddr := Address.blake3Pure stxBytes
+  match kind with
+  | .parseOnly =>
+    let claim : Ixon.ElabClaim := {
+      kind := .parseOnly
+      seedPrelude := false
+      sourceAddr
+      outputAddr := stxAddr
+      importsAddr := none
+      syntaxAddr := none
+      exportsAddr := none
+    }
+    return (claim, stxBytes, none, 0)
+  | .alphaEnv =>
+    let elabEnv ←
+      match Ix.Frontend.Elab.elabModuleSyntaxCorePure stx IxElabEnv.empty seedPrelude with
+      | .ok env => .ok env
+      | .error err => .error s!"elab (CorePure): {err}"
+    let alphaBytes := byteListToByteArray (encodeAlphaEnv elabEnv)
+    let outputAddr := Address.blake3Pure alphaBytes
+    let exportsAddr :=
+      if withExports then some (hashExportsHost elabEnv) else none
+    let claim : Ixon.ElabClaim := {
+      kind := .alphaEnv
+      seedPrelude
+      sourceAddr
+      outputAddr
+      importsAddr := none
+      syntaxAddr := if withSyntax then some stxAddr else none
+      exportsAddr
+    }
+    return (claim, stxBytes, none, elabEnv.constOrder.length)
+  | .ixonEnv =>
+    if useLite then
+      let elabEnv ←
+        match Ix.Frontend.Elab.elabModuleSyntaxCorePure stx IxElabEnv.empty seedPrelude with
+        | .ok env => .ok env
+        | .error err => .error s!"elab (CorePure): {err}"
+      let liteEnv ← compileClosedEnvLite elabEnv
+      let some rootDig := canonicalMerkleRoot liteEnv.claimable
+        | throw "elab: no claimable constants in E12-lite environment"
+      let outputAddr := addressOfDigestWords rootDig
+      let exportsAddr :=
+        if withExports then some (hashExportsHost elabEnv) else none
+      let claim : Ixon.ElabClaim := {
+        kind := .ixonEnv
+        seedPrelude
+        sourceAddr
+        outputAddr
+        importsAddr := none
+        syntaxAddr := if withSyntax then some stxAddr else none
+        exportsAddr
+      }
+      return (claim, stxBytes, none, liteEnv.consts.length)
+    else
+      let elabEnv ← elabModuleSyntax stx IxElabEnv.empty seedPrelude
+      let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
+      let outputAddr ← hashIxonEnv ixonEnv
+      let exportsAddr :=
+        if withExports then some (hashExportsHost elabEnv) else none
+      let claim : Ixon.ElabClaim := {
+        kind := .ixonEnv
+        seedPrelude
+        sourceAddr
+        outputAddr
+        importsAddr := none
+        syntaxAddr := if withSyntax then some stxAddr else none
+        exportsAddr
+      }
+      return (claim, stxBytes, some ixonEnv, ixonEnv.consts.size)
+  | .singleConst =>
+    if useLite then
+      let elabEnv ←
+        match Ix.Frontend.Elab.elabModuleSyntaxCorePure stx IxElabEnv.empty seedPrelude with
+        | .ok env => .ok env
+        | .error err => .error s!"elab (CorePure): {err}"
+      let liteEnv ← compileClosedEnvLite elabEnv
+      let some (_, lastDig) := lastElem? liteEnv.named
+        | throw "elab: no named constants in E12-lite environment"
+      let outputAddr := addressOfDigestWords lastDig
+      let claim : Ixon.ElabClaim := {
+        kind := .singleConst
+        seedPrelude
+        sourceAddr
+        outputAddr
+        importsAddr := none
+        syntaxAddr := if withSyntax then some stxAddr else none
+        exportsAddr := none
+      }
+      return (claim, stxBytes, none, liteEnv.consts.length)
+    else
+      let elabEnv ← elabModuleSyntax stx IxElabEnv.empty seedPrelude
+      let (ixonEnv, _cenv) ← compileElabEnvToIxon elabEnv
+      let some lastName := elabEnv.constOrder.head?
+        | throw "elab: no constants elaborated"
+      let some outputAddr := ixonEnv.getAddr? (Ix.Frontend.Name.rehash lastName)
+        | throw s!"elab: constant '{lastName}' missing from compiled Ixon.Env"
+      let claim : Ixon.ElabClaim := {
+        kind := .singleConst
+        seedPrelude
+        sourceAddr
+        outputAddr
+        importsAddr := none
+        syntaxAddr := if withSyntax then some stxAddr else none
+        exportsAddr := none
+      }
+      return (claim, stxBytes, some ixonEnv, ixonEnv.consts.size)
+
+def runElab (p : Cli.Parsed) : IO UInt32 := do
+  let some srcPathArg := p.positionalArg? "source"
+    | p.printError "error: must specify input .ix source file"
+      return 1
+  let srcPath := srcPathArg.as! String
+  let srcText ← IO.FS.readFile srcPath
+  let useLite := p.hasFlag "lite"
+  let asJson := p.hasFlag "json"
+  if let some claimPathFlag := p.flag? "verify-claim" then
+    let claimPath := claimPathFlag.as! String
+    let claimBytes ← IO.FS.readBinFile claimPath
+    match verifyElabClaimAnyKind claimBytes srcText useLite with
+    | .error err =>
+      IO.eprintln s!"[elab] verify error: {err}"
+      return 1
+    | .ok true =>
+      let claim ← IO.ofExcept (Ixon.ElabClaim.de claimBytes)
+      if asJson then
+        let j := Lean.Json.mkObj [
+          ("ok", .bool true),
+          ("kind", .str (kindLabel claim.kind)),
+          ("claimCommit", .str (toHexLower claim.commit.hash)),
+          ("sourceAddr", .str (toHexLower claim.sourceAddr.hash)),
+          ("outputAddr", .str (toHexLower claim.outputAddr.hash))
+        ]
+        IO.println j.compress
+      else
+        IO.println s!"[elab] VERIFIED ({kindLabel claim.kind}) claim={toHexLower claim.commit.hash}"
+      return 0
+    | .ok false =>
+      IO.eprintln s!"[elab] REJECTED claim {claimPath} against {srcPath}"
+      return 1
+  let seedPrelude := !p.hasFlag "no-prelude"
+  let withSyntax := p.hasFlag "with-syntax"
+  let withExports := p.hasFlag "with-exports"
+  let kindStr := ((p.flag? "kind").map (·.as! String)).getD "ixon"
+  let kind ← match parseKindFlag kindStr with
+    | .ok k => pure k
+    | .error e =>
+      p.printError e
+      return 1
+  let (claim, stxBytes, ixonEnv?, constCount) ←
+    match buildElabArtifacts srcText srcPath kind seedPrelude withSyntax withExports useLite with
+    | .ok res => pure res
+    | .error err =>
+      IO.eprintln s!"[elab] error: {err}"
+      return 1
+  if let some stxOutFlag := p.flag? "stx-out" then
+    let stxOut := stxOutFlag.as! String
+    IO.FS.writeBinFile stxOut stxBytes
+  if let some outFlag := p.flag? "out" then
+    let outPath := outFlag.as! String
+    match ixonEnv? with
+    | some ixonEnv =>
+      let ixeBytes ← IO.ofExcept (Ixon.serEnv ixonEnv)
+      IO.FS.writeBinFile outPath ixeBytes
+    | none =>
+      IO.eprintln "[elab] error: --out requires --kind ixon|single without --lite"
+      return 1
+  let claimBytes := Ixon.ElabClaim.ser claim
+  if let some claimOutFlag := p.flag? "claim-out" then
+    let claimOut := claimOutFlag.as! String
+    IO.FS.writeBinFile claimOut claimBytes
+  if asJson then
+    let j := Lean.Json.mkObj [
+      ("ok", .bool true),
+      ("kind", .str (kindLabel claim.kind)),
+      ("consts", .num constCount),
+      ("claimBytes", .num claimBytes.size),
+      ("claimCommit", .str (toHexLower claim.commit.hash)),
+      ("sourceAddr", .str (toHexLower claim.sourceAddr.hash)),
+      ("outputAddr", .str (toHexLower claim.outputAddr.hash))
+    ]
+    IO.println j.compress
+  else
+    IO.println s!"[elab] {srcPath} ({kindLabel claim.kind}): {constCount} const(s), claim={claimBytes.size} B"
+    IO.println s!"[elab] sourceAddr  {toHexLower claim.sourceAddr.hash}"
+    IO.println s!"[elab] outputAddr  {toHexLower claim.outputAddr.hash}"
+    IO.println s!"[elab] claimCommit {toHexLower claim.commit.hash}"
+  return 0
+
+end Ix.Cli.ElabCmd
+
+open Ix.Cli.ElabCmd in
+def elabCmd : Cli.Cmd := `[Cli|
+  "elab" VIA runElab;
+  "Parse, elaborate, and emit/verify content-addressed ElabClaim (0xE8 0x0B) artifacts for .ix sources"
+
+  FLAGS:
+    kind : String; "Output commitment kind: parse | alpha | ixon (default) | single."
+    "no-prelude"; "Disable standard Ix core prelude seeding during elaboration."
+    "with-syntax"; "Include canonical syntaxAddr (flags |= 0x04) in the emitted ElabClaim."
+    "with-exports"; "Include canonical exportsAddr (flags |= 0x08) in the emitted ElabClaim."
+    lite; "Use the self-contained first-order E12-lite Ixon v5 compiler (closed non-mutual modules)."
+    out : String; "Write compiled Ixon.Env (.ixe) bytes to path."
+    "stx-out" : String; "Write canonical Stx wire bytes to path."
+    "claim-out" : String; "Write canonical ElabClaim (0xE8 0x0B | 04 03) bytes to path."
+    "verify-claim" : String; "Fail-closed verify an existing ElabClaim file against the input source."
+    json; "Emit compact JSON summary to stdout."
+
+  ARGS:
+    source : String; "Input .ix source file."
+]
+
+end

@@ -365,6 +365,17 @@ def listAnyLevelMVar : List Ix.Level → Bool
   | [] => false
   | u :: us => if hasLevelMVar u then true else listAnyLevelMVar us
 
+/-- True if expression `e` contains any expression `.mvar`. -/
+def hasExprMVar : Ix.Expr → Bool
+  | .mvar _ _ => true
+  | .app f a _ => hasExprMVar f || hasExprMVar a
+  | .lam _ t b _ _ => hasExprMVar t || hasExprMVar b
+  | .forallE _ t b _ _ => hasExprMVar t || hasExprMVar b
+  | .letE _ t v b _ _ => hasExprMVar t || hasExprMVar v || hasExprMVar b
+  | .proj _ _ s _ => hasExprMVar s
+  | .mdata _ x _ => hasExprMVar x
+  | _ => false
+
 /-- True if expression `e` contains any expression `.mvar` or universe level `.mvar`. -/
 def hasExprOrLevelMVar : Ix.Expr → Bool
   | .bvar _ _ | .fvar _ _ | .lit _ _ => false
@@ -1193,16 +1204,25 @@ def allExprDefEq (isDefEqFuel : Ix.Expr → Ix.Expr → IxElabM Bool) :
     if ok then allExprDefEq isDefEqFuel as bs else return false
   | _, _ => return false
 
-mutual
+def allExprDefEqWith (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState)
+    (ctx : ElabContext) (st : ElabState) :
+    List Ix.Expr → List Ix.Expr → Bool × ElabState
+  | [], [] => (true, st)
+  | a :: as, b :: bs =>
+    let (ok, st1) := recEq ctx st a b
+    if ok then allExprDefEqWith recEq ctx st1 as bs else (false, st1)
+  | _, _ => (false, st)
+
 /-- Split helper for `isDefEqPure`: handle head metavariable patterns (keeps chip narrow). -/
-def isDefEqMVarStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
+def isDefEqMVarStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState)
+    (ctx : ElabContext) (st : ElabState) (fuel : Nat)
     (t s tFn sFn : Ix.Expr) (tArgs sArgs : Array Ix.Expr) : Option (Bool × ElabState) :=
   match tFn with
   | .mvar mId1 _ =>
     match sFn with
     | .mvar mId2 _ =>
       let (sameOk, st1) :=
-        if mId1 == mId2 then allExprDefEqPure ctx st fuel tArgs.toList sArgs.toList
+        if mId1 == mId2 then allExprDefEqWith recEq ctx st tArgs.toList sArgs.toList
         else (false, st)
       if sameOk then some (true, st1)
       else
@@ -1222,7 +1242,8 @@ def isDefEqMVarStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
     | _ => none
 
 /-- Split helper for `isDefEqPure`: handle structural head forms before WHNF (keeps chip narrow). -/
-def isDefEqStructStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
+def isDefEqStructStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState)
+    (ctx : ElabContext) (st : ElabState) (fuel : Nat)
     (t s : Ix.Expr) : Option (Bool × ElabState) :=
   match t with
   | .sort u _ =>
@@ -1241,7 +1262,7 @@ def isDefEqStructStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
         let tW := whnfPure ctx st fuel t
         let sW := whnfPure ctx st fuel s
         if tW == t && sW == s then some (false, st)
-        else some (isDefEqPure ctx st fuel tW sW)
+        else some (recEq ctx st tW sW)
     | _ => none
   | .lit l1 _ =>
     match s with
@@ -1250,32 +1271,33 @@ def isDefEqStructStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
   | .lam nm1 d1 b1 bi1 _ =>
     match s with
     | .lam _ d2 b2 _ _ =>
-      let (domOk, st1) := isDefEqPure ctx st fuel d1 d2
+      let (domOk, st1) := recEq ctx st d1 d2
       if !domOk then some (false, st1)
       else
         let (_, fv, ctx', st2) := pushLocalDeclPure ctx st1 nm1 d1 bi1 default
-        some (isDefEqPure ctx' st2 fuel (instantiate1 b1 fv) (instantiate1 b2 fv))
+        some (recEq ctx' st2 (instantiate1 b1 fv) (instantiate1 b2 fv))
     | _ =>
       let (_, fv, ctx', st1) := pushLocalDeclPure ctx st nm1 d1 bi1 default
-      some (isDefEqPure ctx' st1 fuel (instantiate1 b1 fv) (Expr.mkApp s fv))
+      some (recEq ctx' st1 (instantiate1 b1 fv) (Expr.mkApp s fv))
   | .forallE nm1 d1 b1 bi1 _ =>
     match s with
     | .forallE _ d2 b2 _ _ =>
-      let (domOk, st1) := isDefEqPure ctx st fuel d1 d2
+      let (domOk, st1) := recEq ctx st d1 d2
       if !domOk then some (false, st1)
       else
         let (_, fv, ctx', st2) := pushLocalDeclPure ctx st1 nm1 d1 bi1 default
-        some (isDefEqPure ctx' st2 fuel (instantiate1 b1 fv) (instantiate1 b2 fv))
+        some (recEq ctx' st2 (instantiate1 b1 fv) (instantiate1 b2 fv))
     | _ => none
   | _ =>
     match s with
     | .lam nm2 d2 b2 bi2 _ =>
       let (_, fv, ctx', st1) := pushLocalDeclPure ctx st nm2 d2 bi2 default
-      some (isDefEqPure ctx' st1 fuel (Expr.mkApp t fv) (instantiate1 b2 fv))
+      some (recEq ctx' st1 (Expr.mkApp t fv) (instantiate1 b2 fv))
     | _ => none
 
 /-- Split helper for `isDefEqWhnfStep`: compare binder/sort WHNF heads (keeps choices small). -/
-def isDefEqWhnfBinderStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
+def isDefEqWhnfBinderStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState)
+    (ctx : ElabContext) (st : ElabState)
     (twFn swFn : Ix.Expr) : Option (Bool × ElabState) :=
   match twFn with
   | .sort u _ =>
@@ -1285,25 +1307,26 @@ def isDefEqWhnfBinderStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
   | .lam nm1 d1 b1 bi1 _ =>
     match swFn with
     | .lam _ d2 b2 _ _ =>
-      let (domOk, st1) := isDefEqPure ctx st fuel d1 d2
+      let (domOk, st1) := recEq ctx st d1 d2
       if !domOk then some (false, st1)
       else
         let (_, fv, ctx', st2) := pushLocalDeclPure ctx st1 nm1 d1 bi1 default
-        some (isDefEqPure ctx' st2 fuel (instantiate1 b1 fv) (instantiate1 b2 fv))
+        some (recEq ctx' st2 (instantiate1 b1 fv) (instantiate1 b2 fv))
     | _ => some (false, st)
   | .forallE nm1 d1 b1 bi1 _ =>
     match swFn with
     | .forallE _ d2 b2 _ _ =>
-      let (domOk, st1) := isDefEqPure ctx st fuel d1 d2
+      let (domOk, st1) := recEq ctx st d1 d2
       if !domOk then some (false, st1)
       else
         let (_, fv, ctx', st2) := pushLocalDeclPure ctx st1 nm1 d1 bi1 default
-        some (isDefEqPure ctx' st2 fuel (instantiate1 b1 fv) (instantiate1 b2 fv))
+        some (recEq ctx' st2 (instantiate1 b1 fv) (instantiate1 b2 fv))
     | _ => some (false, st)
   | _ => none
 
 /-- Split helper for `isDefEqWhnfStep`: compare const/fvar/proj WHNF heads (keeps choices small). -/
-def isDefEqWhnfAtomStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
+def isDefEqWhnfAtomStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState)
+    (ctx : ElabContext) (st : ElabState)
     (twFn swFn : Ix.Expr) (twArgs swArgs : Array Ix.Expr) : Bool × ElabState :=
   match twFn with
   | .const c1 us1 _ =>
@@ -1311,25 +1334,26 @@ def isDefEqWhnfAtomStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
     | .const c2 us2 _ =>
       if c1 == c2 then
         let (lOk, st1) := allLevelDefEqPure st 32 us1.toList us2.toList
-        if lOk then allExprDefEqPure ctx st1 fuel twArgs.toList swArgs.toList else (false, st1)
+        if lOk then allExprDefEqWith recEq ctx st1 twArgs.toList swArgs.toList else (false, st1)
       else (false, st)
     | _ => (false, st)
   | .fvar f1 _ =>
     match swFn with
     | .fvar f2 _ =>
-      if f1 == f2 then allExprDefEqPure ctx st fuel twArgs.toList swArgs.toList
+      if f1 == f2 then allExprDefEqWith recEq ctx st twArgs.toList swArgs.toList
       else (false, st)
     | _ => (false, st)
   | .proj sn1 idx1 e1 _ =>
     match swFn with
     | .proj sn2 idx2 e2 _ =>
-      if sn1 == sn2 && idx1 == idx2 then isDefEqPure ctx st fuel e1 e2
+      if sn1 == sn2 && idx1 == idx2 then recEq ctx st e1 e2
       else (false, st)
     | _ => (false, st)
   | _ => (false, st)
 
 /-- Split helper for `isDefEqPure`: post-WHNF structural comparison (keeps chip narrow). -/
-def isDefEqWhnfStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
+def isDefEqWhnfStep (recEq : ElabContext → ElabState → Ix.Expr → Ix.Expr → Bool × ElabState)
+    (ctx : ElabContext) (st : ElabState)
     (tW sW : Ix.Expr) : Bool × ElabState :=
   let (twFn, twArgs) := getAppFnArgs tW
   let (swFn, swArgs) := getAppFnArgs sW
@@ -1339,14 +1363,16 @@ def isDefEqWhnfStep (ctx : ElabContext) (st : ElabState) (fuel : Nat)
     match swFn with
     | .mvar mId _ => assignMVarPatternPure ctx st mId swArgs tW
     | _ =>
-      match isDefEqWhnfBinderStep ctx st fuel twFn swFn with
+      match isDefEqWhnfBinderStep recEq ctx st twFn swFn with
       | some res => res
-      | none => isDefEqWhnfAtomStep ctx st fuel twFn swFn twArgs swArgs
+      | none => isDefEqWhnfAtomStep recEq ctx st twFn swFn twArgs swArgs
 
-/-- Pure first-order expression definitional equality (zero `IxElabM` closures, zero CPS, zero `observing?`). -/
+/-- Pure expression definitional equality (non-mutual `Nat.rec` on `fuel`: O(1) kernel reduction,
+    zero `WellFounded.fix`, zero `Nat.brecOn`). -/
 def isDefEqPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Expr → Bool × ElabState
   | 0, t, s => (stripMData t == stripMData s, st)
   | fuel + 1, t0, s0 =>
+    let recEq (c : ElabContext) (s : ElabState) (a b : Ix.Expr) := isDefEqPure c s fuel a b
     let t1 := stripMData t0
     let s1 := stripMData s0
     let mEmpty := st.mctx.exprAssigns.isEmpty && st.mctx.lvlAssigns.isEmpty && st.mctx.delayedAssigns.isEmpty
@@ -1356,10 +1382,10 @@ def isDefEqPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Ex
     else
       let (tFn, tArgs) := getAppFnArgs t
       let (sFn, sArgs) := getAppFnArgs s
-      match isDefEqMVarStep ctx st fuel t s tFn sFn tArgs sArgs with
+      match isDefEqMVarStep recEq ctx st fuel t s tFn sFn tArgs sArgs with
       | some res => res
       | none =>
-        match isDefEqStructStep ctx st fuel t s with
+        match isDefEqStructStep recEq ctx st fuel t s with
         | some res => res
         | none =>
           let (spineOk, stSpine) :=
@@ -1373,18 +1399,17 @@ def isDefEqPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Ex
                 | .const c2 us2 _ =>
                   if c1 == c2 then
                     let (lOk, stL) := allLevelDefEqPure st 32 us1.toList us2.toList
-                    if lOk then allExprDefEqPure ctx stL fuel tArgList sArgList else (false, stL)
+                    if lOk then allExprDefEqWith recEq ctx stL tArgList sArgList else (false, stL)
                   else (false, st)
                 | _ => (false, st)
               | .fvar f1 _ =>
                 match sFn with
                 | .fvar f2 _ =>
-                  if f1 == f2 then allExprDefEqPure ctx st fuel tArgList sArgList else (false, st)
+                  if f1 == f2 then allExprDefEqWith recEq ctx st tArgList sArgList else (false, st)
                 | _ => (false, st)
               | _ => (false, st)
           if spineOk then (true, stSpine)
           else
-            -- Roll back state on spine mismatch, reduce both sides to WHNF and compare
             let tW := whnfPure ctx st fuel t
             let sW := whnfPure ctx st fuel s
             if tW == sW then (true, st)
@@ -1398,16 +1423,11 @@ def isDefEqPure (ctx : ElabContext) (st : ElabState) : Nat → Ix.Expr → Ix.Ex
                 | none => none
               match natEq? with
               | some b => (b, st)
-              | none => isDefEqWhnfStep ctx st fuel tW sW
+              | none => isDefEqWhnfStep recEq ctx st tW sW
 
-def allExprDefEqPure (ctx : ElabContext) (st : ElabState) (fuel : Nat) :
-    List Ix.Expr → List Ix.Expr → Bool × ElabState
-  | [], [] => (true, st)
-  | a :: as, b :: bs =>
-    let (ok, st1) := isDefEqPure ctx st fuel a b
-    if ok then allExprDefEqPure ctx st1 fuel as bs else (false, st1)
-  | _, _ => (false, st)
-end
+def allExprDefEqPure (ctx : ElabContext) (st : ElabState) (fuel : Nat)
+    (ts ss : List Ix.Expr) : Bool × ElabState :=
+  allExprDefEqWith (fun c s a b => isDefEqPure c s fuel a b) ctx st ts ss
 
 /-- Check whether two expressions `t` and `s` are definitionally equal, solving
     expression and universe level metavariables as needed. Bounded by `fuel : Nat`. -/
@@ -1544,77 +1564,87 @@ def returnHeadConstName? : Nat → Ix.Expr → Option Ix.Name
       | .const nm _ _ => some nm
       | _             => none
 
-/-- Pure first-order bounded backtracking typeclass synthesis (zero `observing?` closures,
-    pure structural recursion on `fuel` and `List`). -/
+def synthSolveSubGoalsWith (ctx : ElabContext)
+    (recSynth : ElabState → Ix.Expr → Option Ix.Expr × ElabState) :
+    ElabState → List Ix.Expr → Bool × ElabState
+  | st0, [] => (true, st0)
+  | st0, sg :: rest =>
+    match inferTypePure ctx st0 32 sg with
+    | .error _ => (false, st0)
+    | .ok sgTy st1 =>
+      match recSynth st1 sgTy with
+      | (some sgVal, st2) =>
+        let (sgOk, st3) := isDefEqPure ctx st2 32 sg sgVal
+        if sgOk then synthSolveSubGoalsWith ctx recSynth st3 rest else (false, st3)
+      | (none, st2) => (false, st2)
+
+def synthTryLocalDeclsWith (ctx : ElabContext) (className : Ix.Name) (goalWhnf : Ix.Expr)
+    (recSynth : ElabState → Ix.Expr → Option Ix.Expr × ElabState) :
+    ElabState → List LocalDecl → Option Ix.Expr × ElabState
+  | st0, [] => (none, st0)
+  | st0, decl :: rest =>
+    let mightMatch : Bool :=
+      if decl.binderInfo == .instImplicit then
+        match returnHeadConstName? 16 decl.type with
+        | some cName => cName == className
+        | none       => true
+      else
+        match stripMData decl.type with
+        | .const cName _ _ => cName == className
+        | .app _ _ _       =>
+          match getAppFn decl.type with
+          | .const cName _ _ => cName == className
+          | _                => false
+        | _ => false
+    if !mightMatch then
+      synthTryLocalDeclsWith ctx className goalWhnf recSynth st0 rest
+    else
+      let fvar := Expr.mkFVar decl.fvarId
+      let ((cand, subGoals, resTy), st1) := openForallMVarsPure ctx st0 16 fvar decl.type []
+      let (ok, st2) := isDefEqPure ctx st1 32 resTy goalWhnf
+      if !ok then
+        synthTryLocalDeclsWith ctx className goalWhnf recSynth st0 rest
+      else
+        let (subOk, st3) := synthSolveSubGoalsWith ctx recSynth st2 subGoals
+        if !subOk then
+          synthTryLocalDeclsWith ctx className goalWhnf recSynth st0 rest
+        else
+          (some (instantiateMVarsPure st3.mctx 32 cand), st3)
+
+def synthTryGlobalInstsWith (ctx : ElabContext) (goalWhnf : Ix.Expr)
+    (recSynth : ElabState → Ix.Expr → Option Ix.Expr × ElabState) :
+    ElabState → List InstanceEntry → Option Ix.Expr × ElabState
+  | st0, [] => (none, st0)
+  | st0, entry :: rest =>
+    match mkConstWithFreshMVarLevelsPure ctx st0 entry.instName with
+    | .error _ => synthTryGlobalInstsWith ctx goalWhnf recSynth st0 rest
+    | .ok (instConst, instTy) st1 =>
+      let ((cand, subGoals, resTy), st2) := openForallMVarsPure ctx st1 16 instConst instTy []
+      let (ok, st3) := isDefEqPure ctx st2 32 resTy goalWhnf
+      if !ok then
+        synthTryGlobalInstsWith ctx goalWhnf recSynth st0 rest
+      else
+        let (subOk, st4) := synthSolveSubGoalsWith ctx recSynth st3 subGoals
+        if !subOk then
+          synthTryGlobalInstsWith ctx goalWhnf recSynth st0 rest
+        else
+          (some (instantiateMVarsPure st4.mctx 32 cand), st4)
+
+/-- Pure bounded backtracking typeclass synthesis (non-mutual `Nat.rec` on `fuel`,
+    zero `WellFounded.fix`, zero `Nat.brecOn`, O(1) kernel reduction). -/
 def synthInstancePure (ctx : ElabContext) :
     Nat → ElabState → Ix.Expr → Option Ix.Expr × ElabState
   | 0, st, _ => (none, st)
   | fuel + 1, st, goalType =>
+    let recSynth (s : ElabState) (g : Ix.Expr) := synthInstancePure ctx fuel s g
     let goalWhnf := whnfPure ctx st 32 goalType
     match getAppFn goalWhnf with
     | .const className _ _ =>
-      let rec solveSubGoals (st0 : ElabState) : List Ix.Expr → Bool × ElabState
-        | [] => (true, st0)
-        | sg :: rest =>
-          match inferTypePure ctx st0 32 sg with
-          | .error _ => (false, st0)
-          | .ok sgTy st1 =>
-            match synthInstancePure ctx fuel st1 sgTy with
-            | (some sgVal, st2) =>
-              let (sgOk, st3) := isDefEqPure ctx st2 32 sg sgVal
-              if sgOk then solveSubGoals st3 rest else (false, st3)
-            | (none, st2) => (false, st2)
-      let rec tryLocalDecls (st0 : ElabState) : List LocalDecl → Option Ix.Expr × ElabState
-        | [] => (none, st0)
-        | decl :: rest =>
-          let mightMatch : Bool :=
-            if decl.binderInfo == .instImplicit then
-              match returnHeadConstName? 16 decl.type with
-              | some cName => cName == className
-              | none       => true
-            else
-              match stripMData decl.type with
-              | .const cName _ _ => cName == className
-              | .app _ _ _       =>
-                match getAppFn decl.type with
-                | .const cName _ _ => cName == className
-                | _                => false
-              | _ => false
-          if !mightMatch then
-            tryLocalDecls st0 rest
-          else
-            let fvar := Expr.mkFVar decl.fvarId
-            let ((cand, subGoals, resTy), st1) := openForallMVarsPure ctx st0 16 fvar decl.type []
-            let (ok, st2) := isDefEqPure ctx st1 32 resTy goalWhnf
-            if !ok then
-              tryLocalDecls st0 rest
-            else
-              let (subOk, st3) := solveSubGoals st2 subGoals
-              if !subOk then
-                tryLocalDecls st0 rest
-              else
-                (some (instantiateMVarsPure st3.mctx 32 cand), st3)
-      let rec tryGlobalInsts (st0 : ElabState) : List InstanceEntry → Option Ix.Expr × ElabState
-        | [] => (none, st0)
-        | entry :: rest =>
-          match mkConstWithFreshMVarLevelsPure ctx st0 entry.instName with
-          | .error _ => tryGlobalInsts st0 rest
-          | .ok (instConst, instTy) st1 =>
-            let ((cand, subGoals, resTy), st2) := openForallMVarsPure ctx st1 16 instConst instTy []
-            let (ok, st3) := isDefEqPure ctx st2 32 resTy goalWhnf
-            if !ok then
-              tryGlobalInsts st0 rest
-            else
-              let (subOk, st4) := solveSubGoals st3 subGoals
-              if !subOk then
-                tryGlobalInsts st0 rest
-              else
-                (some (instantiateMVarsPure st4.mctx 32 cand), st4)
-      match tryLocalDecls st ctx.lctx.revDecls with
+      match synthTryLocalDeclsWith ctx className goalWhnf recSynth st ctx.lctx.revDecls with
       | (some v, st1) => (some v, st1)
       | (none, st1) =>
         let matchingInsts := st1.env.instancesByClass.get? className |>.getD []
-        tryGlobalInsts st1 matchingInsts
+        synthTryGlobalInstsWith ctx goalWhnf recSynth st1 matchingInsts
     | _ => (none, st)
 
 /-- Bounded backtracking typeclass synthesis for `goalType : Ix.Expr`.
