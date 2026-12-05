@@ -75,6 +75,15 @@ def decodePushKind (l : Layout) (f : Lir.FunId) : Option ElemKind :=
   else if f == arrPackedWrapperId l .w16 3 then some (.packed .w16)
   else none
 
+/-- Decode a count-free push wrapper `FunId` (`ArrayNative.pushUniqWrapId`; lane D, D3) into its
+packed width. -/
+def decodePushUniqWidth (l : Layout) (f : Lir.FunId) : Option X86.Width :=
+  if f == pushUniqWrapId l .w8 then some .w8
+  else if f == pushUniqWrapId l .w32 then some .w32
+  else if f == pushUniqWrapId l .w64 then some .w64
+  else if f == pushUniqWrapId l .w16 then some .w16
+  else none
+
 /-- `Ops.set k` `FunId` in `ArrayNative.rawProgram`. -/
 def opsSetId (l : Layout) : ElemKind → Lir.FunId
   | .boxed => (wrapperFns l).set
@@ -97,6 +106,7 @@ inductive ArrSite where
   | arrPush (dst arr : Lir.VReg) (val : Lir.Arg) (k : ElemKind)
   | arrSetUniq (dst arr : Lir.VReg) (idx val : Lir.Arg) (k : ElemKind)
   | arrEnsureUniq (dst src : Lir.VReg) (k : ElemKind)
+  | arrPushUniq (dst arr : Lir.VReg) (val : Lir.Arg) (pw : X86.Width)
   deriving DecidableEq, Repr
 
 /-- Classify a LIR statement in an array-route source function as an inlinable RC or static-kind
@@ -157,7 +167,12 @@ def classify (l : Layout) (s : Lir.Stmt) : Option ArrSite :=
                 match as with
                 | [.v src] => some (.arrEnsureUniq dst src k)
                 | _ => none
-              | none => none
+              | none => match decodePushUniqWidth l f with
+                | some pw =>
+                  match as with
+                  | [.v arr, val] => some (.arrPushUniq dst arr val pw)
+                  | _ => none
+                | none => none
   | _ => none
 
 def siteExtra : ArrSite → Nat
@@ -171,6 +186,7 @@ def siteExtra : ArrSite → Nat
   | .arrPush .. => 5
   | .arrSetUniq _ _ _ _ k => ArrayUniq.setUniqExtra k
   | .arrEnsureUniq .. => ArrayUniq.ensureUniqExtra
+  | .arrPushUniq .. => 4
 
 def siteTemps : ArrSite → Nat
   | .inc .. => 2
@@ -183,6 +199,7 @@ def siteTemps : ArrSite → Nat
   | .arrPush .. => 6
   | .arrSetUniq _ _ _ _ k => ArrayUniq.setUniqTemps k
   | .arrEnsureUniq .. => ArrayUniq.ensureUniqTemps
+  | .arrPushUniq .. => 5
 
 def stmtExtra (l : Layout) (s : Lir.Stmt) : Nat :=
   match classify l s with
@@ -483,6 +500,39 @@ def stepSingle (l : Layout) (cold : Bool) (s : Lir.Stmt)
     ArrayUniq.expandArrSetUniq l.decProc cold dst arr idx val k cur nextTmp params acc
   | some (.arrEnsureUniq dst src k) =>
     ArrayUniq.expandEnsureUniq cold dst src (ArrayUniq.ensureUniqId l k) cur nextTmp params acc
+  | some (.arrPushUniq dst arr val pw) =>
+    -- Count-free push (lane D, D3): `arrPush`'s fast path without the count load and its test.
+    let k : ElemKind := .packed pw
+    let tVal := nextTmp
+    let tSz := nextTmp + 1
+    let tCap := nextTmp + 2
+    let tNewSz := nextTmp + 3
+    let tRes := nextTmp + 4
+    let slowLbl := cur + 3
+    let joinLbl := cur + 4
+    let b0 : Lir.Block :=
+      { params
+        body := (Lir.Stmt.assign tVal (.arg val) :: acc).reverse.toArray
+        term := .br .tnz .w64 (.v arr) (.imm 1) ⟨slowLbl, []⟩ ⟨cur + 1, []⟩
+        cold }
+    let b1 : Lir.Block :=
+      { body := #[
+          Lir.Stmt.assign tSz (.load .w64 .zero (cellAddr arr 8)),
+          Lir.Stmt.assign tCap (.load .w64 .zero (cellAddr arr 16))]
+        term := .br .uge .w64 (.v tSz) (.v tCap) ⟨slowLbl, []⟩ ⟨cur + 2, []⟩
+        cold }
+    let bStore : Lir.Block :=
+      { body := #[
+          Lir.Stmt.store k.width (elemAddrK k arr tSz) (.v tVal),
+          Lir.Stmt.assign tNewSz (.bin .add .w64 (.v tSz) (.imm 1)),
+          Lir.Stmt.store .w64 (cellAddr arr 8) (.v tNewSz)]
+        term := .jump ⟨joinLbl, [.v arr]⟩
+        cold }
+    let bSlow : Lir.Block :=
+      { body := #[Lir.Stmt.call [tRes] (pushUniqWrapId l pw) [.v arr, .v tVal]]
+        term := .jump ⟨joinLbl, [.v tRes]⟩
+        cold := true }
+    ([b0, b1, bStore, bSlow], joinLbl, nextTmp + 5, [dst], [])
 
 def expandStmts (l : Layout) (rel : Lir.Label → Lir.Label) (term : Lir.Term)
     (cold : Bool) (stmts : List Lir.Stmt) (cur : Lir.Label) (nextTmp : Lir.VReg)

@@ -966,6 +966,7 @@ theorem arrRawTablesOf_inc_abi (F : Fir.Program) (P : Program) (pairs : List (Na
     omega
   simp [ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth, ArrayUniq.uniqRuntimeParamWidths,
     Nat.not_le_of_lt hlt, Nat.not_le_of_lt hlt2]
+  all_goals omega
 
 theorem arrRawTablesOf_dec_abi (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun)) :
     (arrRawTablesOf F P pairs).paramWidths (P.base.size + 1) 0 = [] ∧
@@ -980,6 +981,7 @@ theorem arrRawTablesOf_dec_abi (F : Fir.Program) (P : Program) (pairs : List (Na
     omega
   simp [ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth, ArrayUniq.uniqRuntimeParamWidths,
     Nat.not_le_of_lt hlt, Nat.not_le_of_lt hlt2]
+  all_goals omega
 
 theorem arrRawTablesOf_alloc_abi (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     {idx : Nat} (hidx : idx < (layoutOf P).ctors.length) :
@@ -996,6 +998,7 @@ theorem arrRawTablesOf_alloc_abi (F : Fir.Program) (P : Program) (pairs : List (
     omega
   simp [ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth, ArrayUniq.uniqRuntimeParamWidths,
     Nat.not_le_of_lt hlt, Nat.not_le_of_lt hlt2]
+  all_goals omega
 
 theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
     {k : ElemKind} {op : Src.ArrOp} {callee : Nat}
@@ -1027,6 +1030,7 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
     rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge]
     simp [ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth, ArrayUniq.uniqRuntimeParamWidths,
       arrOpRetWidth, hlt, hlt2]
+    all_goals omega
   | packed pw =>
     cases op with
     | toLimbs | ofLimbs => simp [ArrayNative.arrStaticOpId, packedOpIndex] at hcid
@@ -1039,6 +1043,12 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
         ArrayUniq.uniqRuntimeParamWidths, ArrayUniq.setUniqBase, ArrayNative.arrBase, arrOpRetWidth,
         show ¬ (ArrayNative.arrBase (layoutOf P) + 67 ≤ ArrayNative.arrBase (layoutOf P) + 15) by omega,
         show ¬ ((layoutOf P).init + 110 ≤ (layoutOf P).init + 3 + 15) by omega]
+      all_goals
+        split
+        · omega
+        · split
+          · omega
+          · rfl
     | size =>
       simp only [ArrayNative.arrStaticOpId, Option.some.injEq] at hcid; subst callee
       have hge : P.base.size ≤ ArrayNative.arrOpWrapperId (layoutOf P) 2 := by
@@ -1048,6 +1058,12 @@ theorem arrOp_abi_match (F : Fir.Program) (P : Program) (pairs : List (Nat × Cf
         ArrayUniq.uniqRuntimeParamWidths, ArrayUniq.setUniqBase, ArrayNative.arrBase, arrOpRetWidth,
         show ¬ (ArrayNative.arrBase (layoutOf P) + 67 ≤ ArrayNative.arrBase (layoutOf P) + 15 + 2) by omega,
         show ¬ ((layoutOf P).init + 110 ≤ (layoutOf P).init + 3 + 15 + 2) by omega]
+      all_goals
+        split
+        · omega
+        · split
+          · omega
+          · rfl
     | replicate | get | set | push | pop | append | extract | copySlice | ofList | toList =>
       all_goals
         cases pw <;>
@@ -1102,8 +1118,12 @@ theorem arrEnsureUniq_abi_match (F : Fir.Program) (P : Program) (pairs : List (N
     | boxed => simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.setUniqBase, ArrayUniq.elemKindIndex, Lir.FunId]; omega
     | packed pw => cases pw <;> simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.setUniqBase, ArrayUniq.elemKindIndex, Lir.FunId] <;> omega
   rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge]
+  have hgt3 : ArrayUniq.ensureUniqId (layoutOf P) k < ArrayNative.arrBase (layoutOf P) + 122 := by
+    cases k with
+    | boxed => simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex, ArrayNative.arrBase, Lir.FunId]; omega
+    | packed pw => cases pw <;> simp only [ArrayUniq.ensureUniqId, ArrayUniq.ensureUniqBase, ArrayUniq.elemKindIndex, ArrayNative.arrBase, Lir.FunId] <;> omega
   simp [ArrayNative.runtimeParamWidths, ArrayNative.runtimeRetWidth, ArrayUniq.uniqRuntimeParamWidths,
-    hgt1, hgt2]
+    hgt1, hgt2, Nat.not_le_of_lt hgt3]
 
 theorem slotValW_of_arrResRel {addresses : AddressMap} {ow : Option X86.Width} {v : Own.RVal}
     {w : Lir.Word} (h : ArrResRel addresses ow v w) :
@@ -2460,7 +2480,7 @@ theorem arr_argument_result
           (!Own.Plain.mapHasEnsureUnique bodies) :=
         ⟨state, typed, continuation value, frame, hshape', bodyScope, afterRun, hfused,
           fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-          huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+          huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
       have refsAll : Own.Plain.SameRefs (owned' ++ slotVals) (roots ++ slotVals) :=
         Own.Plain.SameRefs.append refs (Own.Plain.SameRefs.refl slotVals)
       have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ slotVals)
@@ -2606,7 +2626,7 @@ theorem arr_fieldless_result
             (!Own.Plain.mapHasEnsureUnique bodies) :=
           ⟨state, typed, continuation (.ctor0 ctor), frame, hshape', bodyScope, afterRun, hfused,
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
         exact ArrResultAt.prefix
           (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
           (Own.Plain.ReachablePreserved.refl H external)
@@ -3105,7 +3125,7 @@ theorem arr_scalar_prim_result
             (!Own.Plain.mapHasEnsureUnique bodies) :=
           ⟨state, typed, continuation value, frame, hshape', bodyScope, afterRun, hfused,
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
         have heap' : ArrHeapState P pairs H addresses memory external (owned' ++ slotVals)
             context base bump limit regionBytes slots lists :=
           ⟨by rw [← holdRoots_sameRefs refsAll]; exact heap.ready, heap.ordered, heap.compatible,
@@ -4018,7 +4038,7 @@ theorem arr_allocation_result
             (!Own.Plain.mapHasEnsureUnique bodies) :=
           ⟨state, typed, actualLayout, hframe', hshape', bodyScope, afterRun, hfused',
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
         have htrace : Sem.Star (Lir.semStep lp)
             { mem := memory, ctx := context, stack := target :: callers } (0 + (1 + 1) + 0)
             { mem := mem', ctx := context, stack := after :: callers } := by
@@ -4572,7 +4592,7 @@ theorem arr_projection_result
             (!Own.Plain.mapHasEnsureUnique bodies) :=
           ⟨state, typed, continuation value, frame', hshape', bodyScope, afterRun, fused',
             fun hno => (code_hasToList_bind (before.noToList hno)).2, before.joinsNoToList,
-            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+            huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
         exact ArrResultAt.prefix
           (by rw [hinit, arr_state_eq (mem := memory) (context := context) (callers := callers) afterRun]; exact trace)
           (Own.Plain.ReachablePreserved.refl H external)
@@ -5292,6 +5312,37 @@ private theorem arrSetUniq_abi_expected (F : Fir.Program) (P : Program) (pairs :
   cases k with
   | boxed => exact arrSetUniq_abi_match F P pairs .boxed
   | packed pw => exact arrSetUniq_abi_match F P pairs (.packed pw)
+
+/-- The count-free push wrapper's raw ABI is the packed `push`'s (lane D, D3). -/
+private theorem arrPushUniq_abi_expected (F : Fir.Program) (P : Program) (pairs : List (Nat × Cfg.Fun))
+    (pw : X86.Width) :
+    (arrRawTablesOf F P pairs).paramWidths (ArrayNative.pushUniqWrapId (layoutOf P) pw) 0 =
+      arrExpectedParamWidths (.packed pw) .push ∧
+    (arrRawTablesOf F P pairs).retWidth (ArrayNative.pushUniqWrapId (layoutOf P) pw) =
+      (arrOpRetWidth (.packed pw) .push).map ArrayNative.x86ToSrcWidth := by
+  have hge : P.base.size ≤ ArrayNative.pushUniqWrapId (layoutOf P) pw := by
+    simp [ArrayNative.pushUniqWrapId, ArrayNative.arrBase, Layout.init, Layout.incProc, layoutOf]; omega
+  rw [arrRawTablesOf_paramWidths_ge F P pairs hge, arrRawTablesOf_retWidth_ge F P pairs hge]
+  have h1 : ¬ (ArrayNative.arrBase (layoutOf P) + 67 ≤ ArrayNative.pushUniqWrapId (layoutOf P) pw ∧
+      ArrayNative.pushUniqWrapId (layoutOf P) pw < ArrayNative.arrBase (layoutOf P) + 67 + 40) := by
+    simp only [ArrayNative.pushUniqWrapId, Lir.FunId]; omega
+  have h2 : ArrayNative.arrBase (layoutOf P) + 122 ≤ ArrayNative.pushUniqWrapId (layoutOf P) pw ∧
+      ArrayNative.pushUniqWrapId (layoutOf P) pw < ArrayNative.arrBase (layoutOf P) + 126 := by
+    simp only [ArrayNative.pushUniqWrapId, Lir.FunId]; cases pw <;> simp [ArrayNative.packedKindIndex]
+  have h3 : ArrayNative.pushUniqWrapId (layoutOf P) pw - (ArrayNative.arrBase (layoutOf P) + 122) =
+      ArrayNative.packedKindIndex pw := by
+    simp only [ArrayNative.pushUniqWrapId, Lir.FunId]; omega
+  constructor
+  · simp only [ArrayNative.runtimeParamWidths]
+    split
+    · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact h1 hc
+    · split
+      · rw [h3]; cases pw <;> rfl
+      · rename_i hc; exfalso; apply hc; simp only [Bool.and_eq_true, decide_eq_true_eq]; exact h2
+  · simp only [ArrayNative.runtimeRetWidth]
+    split
+    · rename_i hc; exfalso; simp only [Bool.and_eq_true, decide_eq_true_eq] at hc; exact h1 hc
+    · rfl
 
 private theorem arr_prim_fitArgs {F : Fir.Program} {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {H : Own.Heap} {lc : Option (Fir.CtorInfo × Fir.CtorInfo)}
@@ -7222,7 +7273,22 @@ theorem arr_prim_result
       subst hopS
       exact arrSetUniq_abi_expected F P pairs kKind
     · simp only [hu, Bool.false_eq_true, ↓reduceIte] at hcid
-      exact arrOp_abi_expected F P pairs hcid
+      by_cases hp : op == .push && ArrayNative.staticPush (arrLayoutOf F)
+          (arrUniqSetsOf F bodies borrows uniqs) source.fn x args
+      · simp only [hp, ↓reduceIte] at hcid
+        have hopP : op = .push := by simp only [Bool.and_eq_true, beq_iff_eq] at hp; exact hp.1
+        have hsp : ArrayNative.staticPush (arrLayoutOf F) (arrUniqSetsOf F bodies borrows uniqs)
+            source.fn x args = true := by
+          simp only [Bool.and_eq_true] at hp; exact hp.2
+        subst hopP
+        obtain ⟨_, _, pw, _, _, hkEq⟩ := ArrayNative.staticPush_packed hsp
+        rw [hkEq] at hcid
+        simp only [ArrayNative.pushUniqId, Option.some.injEq] at hcid
+        subst hcid
+        rw [show kKind = ElemKind.packed pw from hkEq]
+        exact arrPushUniq_abi_expected F P pairs pw
+      · simp only [hp, Bool.false_eq_true, ↓reduceIte] at hcid
+        exact arrOp_abi_expected F P pairs hcid
   have hinit := arr_state_eq (mem := memory) (context := context) (callers := callers) before.running
   -- Unified wrapper spec covering both static `@unique` `setUniqId` and general `arrStaticOpId`
   have hdispatchSpec : ∀ {argWords : List Lir.Word},
@@ -7283,12 +7349,55 @@ theorem arr_prim_result
       exact arr_wrapSetUniq_spec hwrapOk hfnU heap.ready heap.ordered hc0 hconsBound hdup hbnd
         hrelArgs (by cases vs <;> exact hkIn) huniqA
     · simp only [hu, Bool.false_eq_true, ↓reduceIte] at hcid
-      obtain ⟨wFn, wObj, hwid, hfnW, hokSpec, htrapSpec⟩ :=
-        arr_wrapper_spec hwrapOk admission.listLayoutOk hlcMatch hsup htoListPin
-          heap.ready heap.ordered hc0 hconsBound hdup hbnd hrelArgs hkIn
-      have hfnIdEq : wFn = callee := Option.some.inj (hwid.symm.trans hcid)
-      subst hfnIdEq
-      exact ⟨wObj, hfnW, hokSpec, htrapSpec⟩
+      by_cases hp : op == .push && ArrayNative.staticPush (arrLayoutOf F)
+          (arrUniqSetsOf F bodies borrows uniqs) source.fn x args
+      · -- Lane D, D3: the count-free push, on a variable the classification proves unique.
+        simp only [hp, ↓reduceIte] at hcid
+        have hopP : op = .push := by simp only [Bool.and_eq_true, beq_iff_eq] at hp; exact hp.1
+        have hsp : ArrayNative.staticPush (arrLayoutOf F) (arrUniqSetsOf F bodies borrows uniqs)
+            source.fn x args = true := by
+          simp only [Bool.and_eq_true] at hp; exact hp.2
+        subst hopP
+        obtain ⟨arr, restArgs, pw, hargsEq, hisD, hkEq⟩ := ArrayNative.staticPush_packed hsp
+        rw [hkEq] at hcid
+        simp only [ArrayNative.pushUniqId, Option.some.injEq] at hcid
+        subst hcid
+        subst hargsEq
+        rw [show kKind = ElemKind.packed pw from hkEq] at hrelArgs hkIn ⊢
+        have huniqA : ∀ a rest l, vs = a :: rest → a = .loc l →
+            ∃ b, H.cell? l = some (.live 1 .dyn b) := by
+          intro a rest l hvsEq haEq
+          cases ha0 : Own.evalArg ownedEnv (.var arr) with
+          | none => simp [Own.evalArgs, ha0] at hvs
+          | some v0 =>
+            cases hvr : Own.evalArgs ownedEnv restArgs with
+            | none => simp [Own.evalArgs, ha0, hvr] at hvs
+            | some vsr =>
+              simp only [Own.evalArgs, ha0, hvr, Option.some.injEq] at hvs
+              rw [← hvs, List.cons.injEq] at hvsEq
+              obtain ⟨rfl, rfl⟩ := hvsEq
+              have hgetT := DropUniq.isUniqDec_get? hisD
+              rcases DropUniq.UniqDecsOkSome.classifiedPush before.uniqDecsOk before.uok hgetT with
+                himm | huniq
+              · obtain ⟨v', hv', himmV⟩ := before.owned.immOk arr himm
+                have : v' = .loc l := Option.some.inj (hv'.symm.trans (ha0.trans (congrArg some haEq)))
+                subst this; exact absurd rfl (himmV l)
+              · obtain ⟨_, v', hv', hvu⟩ := before.owned.uniqOk arr huniq
+                have : v' = .loc l := Option.some.inj (hv'.symm.trans (ha0.trans (congrArg some haEq)))
+                subst this
+                obtain ⟨b, hcb, _, _, _⟩ := hvu
+                exact ⟨b, hcb⟩
+        cases pw <;>
+          exact arr_wrapPushUniq_spec hwrapOk (arrRaw_opsPushUniq hlen main _ ll)
+            (arrRaw_wrapPushUniq hlen main _ ll) heap.ready heap.ordered hc0 hconsBound
+            hrelArgs (by cases vs <;> exact hkIn) huniqA
+      · simp only [hp, Bool.false_eq_true, ↓reduceIte] at hcid
+        obtain ⟨wFn, wObj, hwid, hfnW, hokSpec, htrapSpec⟩ :=
+          arr_wrapper_spec hwrapOk admission.listLayoutOk hlcMatch hsup htoListPin
+            heap.ready heap.ordered hc0 hconsBound hdup hbnd hrelArgs hkIn
+        have hfnIdEq : wFn = callee := Option.some.inj (hwid.symm.trans hcid)
+        subst hfnIdEq
+        exact ⟨wObj, hfnW, hokSpec, htrapSpec⟩
   -- Step the source & owned semantics via `Own.Plain.arr_step`
   rcases Own.Plain.arr_step before.owned fresh hbind with
     hstuck | ⟨hfirTrap, hownTrap⟩ | ⟨logical, res, H', owned', hfirOk, hownOk, st', hreach, hpriv⟩
@@ -7479,7 +7588,7 @@ theorem arr_prim_result
               (ArrayUniq.stepUniqBind uniqVars x (.prim (.arr op) args) uniqs F.ctors)
               (!Own.Plain.mapHasEnsureUnique bodies) :=
             ⟨st', typed, continuation res, hframe', hshape', bodyScope, afterRun, hfused',
-              hkTL, before.joinsNoToList, huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk, before.joinsDecsOk⟩
+              hkTL, before.joinsNoToList, huok', before.uniqSetsOk.2, before.joinsUniqOk, before.uniqDecsOk.bind, before.joinsDecsOk⟩
           have htrace : Sem.Star (Lir.semStep lp)
               { mem := memory, ctx := context, stack := target :: callers } (0 + (1 + charges) + 0)
               { mem := mem', ctx := context, stack := after :: callers } := by

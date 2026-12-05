@@ -140,18 +140,15 @@ theorem natOfLimbs_natLimbsPush (v : Nat) (acc : Array UInt64) :
   rw [natLimbsPush]
   by_cases h : v = 0
   · rw [dite_eq_left h, h, Nat.mul_zero, Nat.add_zero]
-  · rw [dite_eq_right h]
-    dsimp only
-    rw [natOfLimbs_natLimbsPush (v >>> 32 >>> 32), Array.toList_push, natOfLimbs_append,
+  · rw [dite_eq_right h, natOfLimbs_natLimbsPush (v >>> 64), Array.toList_push, natOfLimbs_append,
       Array.size_push, natOfLimbs_cons, natOfLimbs_nil, Nat.mul_zero, Nat.add_zero,
-      toNat_limbOf, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul,
-      Array.length_toList,
+      uint64_toNat_ofNat, Nat.shiftRight_eq_div_pow, Array.length_toList,
       Nat.pow_succ (2 ^ 64) acc.size, Nat.mul_assoc, Nat.add_assoc, ← Nat.mul_add]
     congr 2
     omega
 termination_by v
 decreasing_by
-  rw [Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul]
+  rw [Nat.shiftRight_eq_div_pow]
   exact Nat.div_lt_self (Nat.pos_of_ne_zero h) (by decide)
 
 /-- **`ofNat v` is `v`.** -/

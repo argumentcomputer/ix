@@ -72,6 +72,46 @@ def checkSubject (s : IxCK.Resource.Subject) : Except String Bool := do
   let defaultModes ← IxCK.Resource.allDefault s
   return defaultModes && !hasAsserts
 
+/-- A record with every definition's assertions cleared: what the binder-mode
+check reads of it apart from its assertions. -/
+def clearAsserts (c : Ixon.Constant) : Ixon.Constant :=
+  match c.info with
+  | .defn d => { c with info := .defn { d with asserts := {} } }
+  | .muts ms => { c with info := .muts (ms.map fun
+      | .defn d => .defn { d with asserts := {} }
+      | m => m) }
+  | _ => c
+
+/-- Whether some definition of a record asserts something (`Definition.asserts`). -/
+def hasDefAsserts (c : Ixon.Constant) : Bool :=
+  match c.info with
+  | .defn d => d.asserts != {}
+  | .muts ms => ms.any fun
+      | .defn d => d.asserts != {}
+      | _ => false
+  | _ => false
+
+/-- **The seeds the reading starts from.** Every record of the artifact, unless
+the closure's only non-default content is definition assertions (every binder,
+`let` and field mode default once the assertions are cleared, and no run table):
+then the asserted records. Definition assertions are judged by the backend
+(`DefAsserts`, on the compiled code), not by this check; what an assertion adds
+here is the mode check of the asserted definitions and what they reach, which is
+what a closure with no annotation at all gets checked for (nothing). A record
+with a non-default binder, `let` or field mode keeps the whole closure as seeds:
+a caller's body must then be read against the callee's modes. Lane D,
+2026-12-05: a library assertion made every large program that reached it read
+in full, and the oracle's per-question fuel declined on it. -/
+def readingSeeds (s : IxCK.Resource.Subject) : Except String (List Address) := do
+  let bindersDefault ← IxCK.Resource.allDefault
+    { s with store := fun a => (s.store a).map clearAsserts }
+  if bindersDefault then
+    return s.seeds.filter fun a => match s.store a with
+      | some c => hasDefAsserts c
+      | none => false
+  else
+    return s.seeds
+
 /-- **Mode checking of an artifact** (uncertified): the message of an accept,
 or the refusal or decline as the error. -/
 def checkArtifact (ixe : Ixon.Env) (limits : Ix.Kernel.Admission.Limits := Ix.Typing.typingLimits) :
@@ -114,10 +154,13 @@ def checkArtifact (ixe : Ixon.Env) (limits : Ix.Kernel.Admission.Limits := Ix.Ty
   -- Use oracle depth 64 so standard-library `Init` definitions with >16-binder
   -- telescopes (e.g. `Lean.Syntax.brecOn_1.go`, `LawfulGetElem.*`, up to 31 binders)
   -- classify cleanly while keeping `OracleLimits.depth`'s default (`16`) intact.
-  let v := IxCK.Resource.check { oracle := { depth := 64 } } env s
+  let seeds ← (readingSeeds s).mapError fun e => s!"mode checking (uncertified) refuses: malformed modes: {e}"
+  let scope := if seeds.length == s.seeds.length then "" else
+    s!" (definition assertions only: the {seeds.length} asserted records and what they reach)"
+  let v := IxCK.Resource.check { oracle := { depth := 64 } } env { s with seeds }
   match v with
-  | .accept .. => return describe v
-  | _ => throw (describe v)
+  | .accept .. => return describe v ++ scope
+  | _ => throw (describe v ++ scope)
 
 end Ix.ModeCheck
 
