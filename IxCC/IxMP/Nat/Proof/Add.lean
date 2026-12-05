@@ -5,7 +5,7 @@ import IxMP.Mpn.Proof.Push
 /-!
 # Addition of naturals is addition (`IxMP.Nat.Proof.Add`)
 
-`natOfLimbs_addLimbs`, `natOfLimbs_addLimbsIn` (any arrays), `Natural.toNat_add` and
+`natOfLimbs_addLimbs`, `natOfLimbs_addLimbsIn`, `natOfLimbs_addLimbsPush` (any arrays), `Natural.toNat_add` and
 `Natural.toNat_addIn` (no side condition).
 -/
 
@@ -49,10 +49,10 @@ theorem natOfLimbs_addPush (a b : Array UInt64) (h : b.size ≤ a.size) :
   obtain ⟨hs, hv⟩ := Mpn.addPush_spec a b h
   rw [natOfLimbs_toList (Mpn.addPush a b), hs, hv, natOfLimbs_toList a, natOfLimbs_toList b]
 
-/-- **`addLimbs` adds**, for any limb arrays. -/
-theorem natOfLimbs_addLimbs (a b : Array UInt64) :
-    natOfLimbs (addLimbs a b).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
-  unfold addLimbs
+/-- **`addLimbsPush` adds**, for any limb arrays. -/
+theorem natOfLimbs_addLimbsPush (a b : Array UInt64) :
+    natOfLimbs (addLimbsPush a b).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
+  unfold addLimbsPush
   split
   · exact natOfLimbs_addPush a b (by omega)
   · rw [natOfLimbs_addPush b a (by omega), Nat.add_comm]
@@ -64,6 +64,11 @@ theorem natOfLimbs_addLimbsIn (a b : Array UInt64) :
   split
   · exact natOfLimbs_addCore a b _
   · rw [natOfLimbs_addCore b a _, Nat.add_comm]
+
+/-- **`addLimbs` adds** (the live form), for any limb arrays. -/
+theorem natOfLimbs_addLimbs (a b : Array UInt64) :
+    natOfLimbs (addLimbs a b).toList = natOfLimbs a.toList + natOfLimbs b.toList :=
+  natOfLimbs_addLimbsIn a b
 
 /-- **`add` is addition.** -/
 theorem toNat_add (x y : Natural) : (add x y).toNat = x.toNat + y.toNat := by
