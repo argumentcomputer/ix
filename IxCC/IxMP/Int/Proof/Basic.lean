@@ -14,10 +14,11 @@ namespace IxMP
 
 open IxMP.Spec
 
-namespace Natural
+namespace Integer
 
-/-- A natural is zero exactly when it has no limbs (canonical form). -/
-theorem toNat_eq_zero_iff (m : Natural) : m.toNat = 0 ↔ m.limbs.size = 0 := by
+/-- A natural is zero exactly when it has no limbs (canonical form). (In `IxMP.Integer`: lane M owns
+`IxMP.Natural`.) -/
+theorem natural_toNat_eq_zero_iff (m : Natural) : m.toNat = 0 ↔ m.limbs.size = 0 := by
   constructor
   · intro h
     cases hs : m.limbs.size with
@@ -29,10 +30,10 @@ theorem toNat_eq_zero_iff (m : Natural) : m.toNat = 0 ↔ m.limbs.size = 0 := by
         rw [Array.length_toList, hs] at hl
         simp at hl
       have := natOfLimbs_pos m.limbs.toList hne m.canonical
-      unfold toNat at h
+      unfold Natural.toNat at h
       omega
   · intro h
-    unfold toNat
+    unfold Natural.toNat
     have : m.limbs.toList = [] := by
       apply List.eq_nil_of_length_eq_zero
       rw [Array.length_toList]
@@ -41,7 +42,7 @@ theorem toNat_eq_zero_iff (m : Natural) : m.toNat = 0 ↔ m.limbs.size = 0 := by
     rfl
 
 /-- Two naturals with one value are equal (canonical form). -/
-theorem eq_of_toNat_eq {x y : Natural} (h : x.toNat = y.toNat) : x = y := by
+theorem natural_eq_of_toNat_eq {x y : Natural} (h : x.toNat = y.toNat) : x = y := by
   have hl : x.limbs.toList = y.limbs.toList := natOfLimbs_inj x.canonical y.canonical h
   have ha : x.limbs = y.limbs := Array.toList_inj.mp hl
   cases x
@@ -49,7 +50,7 @@ theorem eq_of_toNat_eq {x y : Natural} (h : x.toNat = y.toNat) : x = y := by
   cases ha
   rfl
 
-end Natural
+end Integer
 
 namespace Integer
 
@@ -64,7 +65,7 @@ theorem toInt_mk' (neg : Bool) (m : Natural) : (mk' neg m).toInt = signed neg m.
   unfold mk'
   by_cases h : m.limbs.size = 0
   · rw [dite_eq_left h]
-    have h0 : m.toNat = 0 := (Natural.toNat_eq_zero_iff m).mpr h
+    have h0 : m.toNat = 0 := (natural_toNat_eq_zero_iff m).mpr h
     rw [toInt_def]
     dsimp only
     rw [h0]
@@ -90,7 +91,7 @@ theorem natAbs_toInt (x : Integer) : x.toInt.natAbs = x.mag.toNat := by
 /-- A negative integer has a positive magnitude. -/
 theorem pos_of_isNeg {x : Integer} (h : x.isNeg = true) : 0 < x.mag.toNat := by
   have hs := x.canonical h
-  have := (not_congr (Natural.toNat_eq_zero_iff x.mag)).mpr hs
+  have := (not_congr (natural_toNat_eq_zero_iff x.mag)).mpr hs
   omega
 
 /-- The sign is the sign of the value. -/
@@ -133,7 +134,7 @@ theorem toInt_inj {x y : Integer} (h : x.toInt = y.toInt) : x = y := by
     · rfl
   have hm : x.mag.toNat = y.mag.toNat := by
     rw [← natAbs_toInt x, ← natAbs_toInt y, h]
-  exact ext hs (Natural.eq_of_toNat_eq hm)
+  exact ext hs (natural_eq_of_toNat_eq hm)
 
 /-- **An `Int` as an `Integer`** (for statements and small values: it goes through
 `Natural.ofNat`). -/

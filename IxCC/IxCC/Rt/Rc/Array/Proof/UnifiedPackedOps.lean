@@ -58,6 +58,7 @@ def arrOpParamWidths (k : ElemKind) (op : Src.ArrOp) : List (Option X86.Width) :
   | .packed _, .copySlice => [none, some .w64, none, some .w64, some .w64]
   | .packed _, .ofList => [none]
   | .packed _, .toList => [none]
+  | _, .toLimbs | _, .ofLimbs => [none]
 
 /-- Argument-list relation matching `vs` against machine words `ws` under expected widths `ows`. -/
 inductive ArrArgsRel (addresses : AddressMap) :

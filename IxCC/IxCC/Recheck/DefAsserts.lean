@@ -610,8 +610,10 @@ def ctxOfArtifact (art : Recheck.Artifact)
     lam := some art.lam }
 
 /-- Whether an array operation wrapper performs reference counting or heap allocation
-(all ops except pure read-only `empty`, `size`, and `get`). -/
+(all ops except pure read-only `empty`, `size`, and `get`; the representation primitives of `Nat`
+count as both, conservatively: they have no wrapper on the RC route yet). -/
 def arrOpMutatesOrAllocs : Src.ArrOp → Bool
+  | .toLimbs | .ofLimbs => true
   | .empty | .size | .get => false
   | .replicate | .set | .push | .pop | .append | .extract | .copySlice | .ofList | .toList => true
 

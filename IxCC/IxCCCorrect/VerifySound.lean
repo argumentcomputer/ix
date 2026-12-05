@@ -555,6 +555,70 @@ private theorem rc_recheck_arityR {cfg : Recheck.Config} {P : Src.Program}
     simp only [Bool.and_eq_true, beq_iff_eq] at hnat
     simp [Abi.arity, hparams, arityOf, hd, hnat.1.2]
 
+/-- The executable's arity on the immortal / zero-RC `--opt` path (IxMP lane R, E6). -/
+private theorem opt_recheck_arityR {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.OptReplayCert} {a : Recheck.OptReplay.OptArtifact}
+    (h : Recheck.OptReplay.runOpt cfg P c = .ok a)
+    {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : IxCC.Exe.build a.toRecheckArtifact layout = .ok ⟨inp, ce⟩)
+    {claim : Claim} {r : EnvReading} {I : Lam.Erase.Input} {view : View}
+    (hok : GroundOkR r a.front.src I view claim.target claim.abi) :
+    claim.abi.arity = inp.arity := by
+  obtain ⟨rt, hf, hinp⟩ := IxCC.Exe.Plain.build_spec hb
+  obtain ⟨hahead, -, hnat0, -⟩ := IxCC.Exe.Plain.fragment_spec hf
+  have hnat : CompileClaim.rootParamsAllNat a.front.src rt = true := hnat0
+  have hhead : a.roots.head? = some rt := hahead
+  rw [Recheck.OptReplay.runOpt_roots h, List.head?_eq_getElem?] at hhead
+  obtain ⟨j, addr, fx, fn, sym, hrow, -⟩ := Recheck.rootsOf_get_const hhead
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  obtain ⟨κ, lpsOf, ann, Sl, Inst, root, res, hroot, -, -, hparams, -, -⟩ := hok
+  rw [List.head?_eq_getElem?, hsrc0] at hroot
+  simp only [Option.some.injEq, Prod.mk.injEq] at hroot
+  obtain ⟨-, hrc⟩ := hroot
+  subst hrc
+  have harity : inp.arity = rt.params := by rw [hinp]
+  rw [harity]
+  unfold CompileClaim.rootParamsAllNat at hnat
+  cases hd : a.front.src.decl? rt.const with
+  | none => rw [hd] at hnat; cases hnat
+  | some d =>
+    rw [hd] at hnat
+    simp only [Bool.and_eq_true, beq_iff_eq] at hnat
+    simp [Abi.arity, hparams, arityOf, hd, hnat.1.2]
+
+/-- The executable's arity on the plain-RC `--opt` path (IxMP lane R, E6). -/
+private theorem rcOpt_recheck_arityR {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.OptReplay.RcOptReplayCert} {a : Recheck.OptReplay.RcOptArtifact}
+    (h : Recheck.OptReplay.runOptRc cfg P c = .ok a)
+    {layout : X86.Exe.Layout} {inp : X86.Exe.Input} {ce : X86.Exe.Certified inp}
+    (hb : IxCC.Exe.build a.toRecheckArtifact layout = .ok ⟨inp, ce⟩)
+    {claim : Claim} {r : EnvReading} {I : Lam.Erase.Input} {view : View}
+    (hok : GroundOkR r a.front.src I view claim.target claim.abi) :
+    claim.abi.arity = inp.arity := by
+  obtain ⟨rt, hf, hinp⟩ := IxCC.Exe.Plain.build_spec hb
+  obtain ⟨hahead, -, hnat0, -⟩ := IxCC.Exe.Plain.fragment_spec hf
+  have hnat : CompileClaim.rootParamsAllNat a.front.src rt = true := hnat0
+  have hhead : a.roots.head? = some rt := hahead
+  rw [Recheck.OptReplay.runOptRc_roots h, List.head?_eq_getElem?] at hhead
+  obtain ⟨j, addr, fx, fn, sym, hrow, -⟩ := Recheck.rootsOf_get_const hhead
+  simp only [List.getElem?_zip_eq_some] at hrow
+  obtain ⟨-, hsrc0, -⟩ := hrow
+  obtain ⟨κ, lpsOf, ann, Sl, Inst, root, res, hroot, -, -, hparams, -, -⟩ := hok
+  rw [List.head?_eq_getElem?, hsrc0] at hroot
+  simp only [Option.some.injEq, Prod.mk.injEq] at hroot
+  obtain ⟨-, hrc⟩ := hroot
+  subst hrc
+  have harity : inp.arity = rt.params := by rw [hinp]
+  rw [harity]
+  unfold CompileClaim.rootParamsAllNat at hnat
+  cases hd : a.front.src.decl? rt.const with
+  | none => rw [hd] at hnat; cases hnat
+  | some d =>
+    rw [hd] at hnat
+    simp only [Bool.and_eq_true, beq_iff_eq] at hnat
+    simp [Abi.arity, hparams, arityOf, hd, hnat.1.2]
+
 private theorem neverWrong_of_groundShapeR {r : EnvReading} {a : Recheck.Artifact}
     {target : Ixon.Address} {abi : Abi}
     (hok : GroundOkR r a.src (Lam.Erase.Input.ofProgram a.src a.checked) (a.front.view 0) target abi)
@@ -721,6 +785,58 @@ theorem verifySound_tier1Core {claim : Claim} {r : EnvReading} {core : ByteArray
         (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ
       exact tier1Clauses_of_outcomeR (view := full.artifact.front.view) hok
         (viewNat_treeViewOf _ _ 0) harity hcanon hout
+    | opt c =>
+      obtain ⟨a, hrun, rfl⟩ := replayOne_opt hrep
+      have harity := opt_recheck_arityR hrun hb hok
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]
+        exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => neverWrong_of_groundShapeR (a := a.toRecheckArtifact) hok hcertOk hroot hres
+          (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      intro args hargs s₀ hload σ hσ
+      unfold FileTrace at hσ
+      rw [hexec] at hσ
+      have hout := plainExeOutcome_mono (fun ns hlen hgw => not_goesWrong_iff.mpr (hp ns hlen) hgw)
+        (IxCC.Exe.Plain.Opt.plain_exe_sound hrun hb hargs
+          (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ)
+      exact tier1Clauses_of_outcomeR (view := a.front.view) hok (viewNat_viewOf _ _ 0) harity
+        hcanon hout
+    | rcOpt c =>
+      obtain ⟨a, -, hrun, rfl⟩ := replayOne_rcOpt hrep
+      have harity := rcOpt_recheck_arityR hrun hb hok
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]
+        exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => rc_neverWrong_of_groundShapeR
+          (rc := { front := a.front, backend := a.backend, roots := a.roots }) hok hcertOk hroot hres
+          (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      intro args hargs s₀ hload σ hσ
+      unfold FileTrace at hσ
+      rw [hexec] at hσ
+      have hout := plainExeOutcome_mono
+        (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw)
+        (IxCC.Exe.Plain.RcOpt.plain_exe_sound hrun hb hargs
+          (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ)
+      exact tier1Clauses_of_outcomeR (view := a.front.view) hok (viewNat_treeViewOf _ _ 0) harity
+        hcanon hout
   exact ⟨hok.target_key, hlay, htier, rep, hrep, hmetrics⟩
 
 /-- **Headline soundness theorem (`verifySound_sound`)**:
@@ -1103,6 +1219,58 @@ theorem verifySoundExt_tier1Core {claim : Claim} {r : EnvReading} {sch : ExtSche
         (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ
       exact tier1Clauses_of_outcomeR (view := full.artifact.front.view) hok
         (viewNat_treeViewOf _ _ 0) harity hcanon hout
+    | opt c =>
+      obtain ⟨a, hrun, rfl⟩ := replayOne_opt hrep
+      have harity := opt_recheck_arityR hrun hb hok
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]
+        exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => neverWrong_of_groundShapeR (a := a.toRecheckArtifact) hok hcertOk hroot hres
+          (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      intro args hargs s₀ hload σ hσ
+      unfold FileTrace at hσ
+      rw [hexec] at hσ
+      have hout := plainExeOutcome_mono (fun ns hlen hgw => not_goesWrong_iff.mpr (hp ns hlen) hgw)
+        (IxCC.Exe.Plain.Opt.plain_exe_sound hrun hb hargs
+          (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ)
+      exact tier1Clauses_of_outcomeR (view := a.front.view) hok (viewNat_viewOf _ _ 0) harity
+        hcanon hout
+    | rcOpt c =>
+      obtain ⟨a, -, hrun, rfl⟩ := replayOne_rcOpt hrep
+      have harity := rcOpt_recheck_arityR hrun hb hok
+      have hsr : ∀ ns : List Nat, ns.length = inp'.arity →
+          shapeRootB a.front.src sc root ns.length res = true := fun ns hns => by
+        have hlen : ns.length = arityOf a.front.src root := by
+          obtain ⟨-, -, -, -, -, root', -, hroot', -, -, hparams, -⟩ := hok
+          have hrr := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hroot))).2
+          rw [hns, ← harity]
+          simp [Abi.arity, hparams, hrr, Replayed.src]
+        rw [hlen]
+        exact hshapeRoot
+      have hp : ∀ ns : List Nat, ns.length = inp'.arity → NeverWrong a.front.source (0, ns) :=
+        fun ns hns => rc_neverWrong_of_groundShapeR
+          (rc := { front := a.front, backend := a.backend, roots := a.roots }) hok hcertOk hroot hres
+          (hsr ns hns)
+      have hcanon : ∀ ns : List Nat, ns.length = inp'.arity → ReturnsCanon a.front.src ns :=
+        fun ns hns => returnsCanon_of_shape hcertOk hroot hres (hsr ns hns)
+      intro args hargs s₀ hload σ hσ
+      unfold FileTrace at hσ
+      rw [hexec] at hσ
+      have hout := plainExeOutcome_mono
+        (fun ns hlen hgw => rc_not_goesWrong_iff.mpr (hp ns hlen) hgw)
+        (IxCC.Exe.Plain.RcOpt.plain_exe_sound hrun hb hargs
+          (LoadedFile.toLoaded (IxCC.X86.Exe.Plain.Certified.checked ce) hload) hσ)
+      exact tier1Clauses_of_outcomeR (view := a.front.view) hok (viewNat_treeViewOf _ _ 0) harity
+        hcanon hout
   exact ⟨hok.target_key, hlay, htier, rep, hrep, hmetrics, root, res, hroot, hExt⟩
 
 /-- **Headline `FoTyExt` soundness theorem (`verifySoundExt_sound`)**. -/
