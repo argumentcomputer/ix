@@ -4,9 +4,9 @@
 default 108-role table's aggregate root under the bundled 0.6 verifying keys
 (Protocol `v6`, 128-bit `Fp^3` FRI, key-bound KZG transcripts `vk_version = 8`,
 hardened formal IxVM / MultiStark verifier / aggregation circuits).
-`lake test -- compression-release` checks that `ix verify` accepts it, and that it
-refuses the same proof under another claim. Replace it whenever the release
-changes (see "Deriving the verifying keys" in `crates/proof-compression/README.md`).
+No test checks that `ix verify` accepts it: the `compression-release` test that did
+went with the hand-written Rust compression pipeline (`ab8827bcc0`). The manual
+`bls-release-input` runner (`Tests/ManualMain.lean`) still compares its claim.
 
 ## Artifact identity
 

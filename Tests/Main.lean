@@ -224,10 +224,6 @@ def registry : List Entry := [
     Tests.CompressionCli.run
     return 0),
 
-  .runner "compression-release" (.ci .bindingProof) (do
-    Tests.CompressionCli.runRelease
-    return 0),
-
   -- `ix prove-binding`, shard proofs that assume the binding, and their
   -- composition with the binding proof file and refusals without it, through
   -- the `ix` binary (`aggregate-binding-reuse` without its two aggregates).
@@ -321,7 +317,6 @@ def required : List (String × String) := [
   ("artifact-compile-cli", "ci:cli"),
   ("host-admission-cli", "ci:cli"),
   ("compression-cli", "ci:cli"),
-  ("compression-release", "ci:binding-proof"),
   ("claim-policy", "primary"),
   ("claim-policy-cli", "ci:cli"),
   ("binding-proof-cli", "ci:binding-proof"),
