@@ -123,17 +123,28 @@ about: the stored statement, which the kernel checked and whose proof `checkAxio
 fixes what `f` computes on every word (every `UInt64` is `UInt64.ofNat` of a number), over the
 pinned `UInt64.ofNat` tower and `Nat`'s pinned operations, as it does for a pinned operation. The
 grounding reads only the statement too (`IxCCGrounding.WordCheck.wordStmtB`, whose formula for
-each of these operations is `IxCCGrounding.spec`). Stage W-a admits `mulWideHi`, the high word of
-the 128-bit product. -/
+`mulWideHi` is `IxCCGrounding.spec`; it has none for the ternary components, so it refuses their
+entries). Stage W-a admits `mulWideHi`, the high word of the 128-bit product; stage W-b the four
+carry components, with a word carry: carry in `c ≠ 0`, carry out `0` or `1`
+(`WordOp.eval3`). -/
 
-/-- The limb components a `word` entry names by statement (stage W-a), all at width 64. -/
-def statementWordOps : List WordOp := [.mulWideHi]
+/-- The limb components a `word` entry names by statement (stages W-a and W-b), all at width 64. -/
+def statementWordOps : List WordOp := [.mulWideHi, .addCarryLo, .addCarryOut, .subBorrowLo, .subBorrowOut]
 
 /-- **The statement a `word .w64 op` entry for constant `k` must have**, `op` in
 `statementWordOps`, over the program's pinned constants (the shape of `wordEqnType`'s binary
-operations): for `mulWideHi`,
-`∀ x y : Nat, k (ofNat x) (ofNat y) = ofNat (Nat.div (Nat.mul (Nat.mod x 2^64) (Nat.mod y 2^64)) 2^64)`,
-the size a raw literal. `none` for another operation or if a pinned constant is absent. -/
+operations, with a third binder for the ternary ones), `M` the size `2^64` as a raw literal,
+`xm := Nat.mod x M` and likewise `ym`, `cm`, and `cin := Nat.sub 1 (Nat.sub 1 cm)` (the carry in:
+`0` for `0`, else `1`):
+
+* `mulWideHi`: `∀ x y : Nat, k (ofNat x) (ofNat y) = ofNat (Nat.div (Nat.mul xm ym) M)`;
+* `addCarryLo`: `∀ x y c : Nat, k (ofNat x) (ofNat y) (ofNat c) = ofNat (Nat.mod (Nat.add (Nat.add xm ym) cin) M)`;
+* `addCarryOut`: as `addCarryLo` with `Nat.div` for `Nat.mod`;
+* `subBorrowLo`: `… = ofNat (Nat.mod (Nat.sub (Nat.add M xm) (Nat.add ym cin)) M)`;
+* `subBorrowOut`: `… = ofNat (Nat.sub 1 (Nat.div (Nat.sub (Nat.add M xm) (Nat.add ym cin)) M))`.
+
+On words these are `WordOp.eval3`'s numbers. `none` for another operation or if a pinned constant is
+absent. -/
 def statementWordEqnType (p : Program) (op : WordOp) (k : CId) : Option Term := do
   let natC ← p.known.nat
   let eqC ← p.known.eq
@@ -144,13 +155,29 @@ def statementWordEqnType (p : Program) (op : WordOp) (k : CId) : Option Term := 
     let c ← natOpId p o
     pure (app2 (.const c []) a b)
   let m : Term := .natLit (Width.size .w64)
-  let xm ← nop .mod (.var 1) m
-  let ym ← nop .mod (.var 0) m
-  let rhs ← match op with
-    | .mulWideHi => do nop .div (← nop .mul xm ym) m
-    | _ => none
-  let lhs := app2 (.const k []) (app (.const ofN []) (.var 1)) (app (.const ofN []) (.var 0))
-  pure (Term.pi {} natT (Term.pi {} natT (eqT eqC (.const tyC []) lhs (app (.const ofN []) rhs))))
+  let ofNT := fun (t : Term) => app (.const ofN []) t
+  let body := fun (lhs rhs : Term) => eqT eqC (.const tyC []) lhs (ofNT rhs)
+  if op == .mulWideHi then
+    let xm ← nop .mod (.var 1) m
+    let ym ← nop .mod (.var 0) m
+    let rhs ← nop .div (← nop .mul xm ym) m
+    let lhs := app2 (.const k []) (ofNT (.var 1)) (ofNT (.var 0))
+    pure (Term.pi {} natT (Term.pi {} natT (body lhs rhs)))
+  else
+    let xm ← nop .mod (.var 2) m
+    let ym ← nop .mod (.var 1) m
+    let cm ← nop .mod (.var 0) m
+    let cin ← nop .sub (.natLit 1) (← nop .sub (.natLit 1) cm)
+    let sum ← nop .add (← nop .add xm ym) cin
+    let dif ← nop .sub (← nop .add m xm) (← nop .add ym cin)
+    let rhs ← match op with
+      | .addCarryLo => nop .mod sum m
+      | .addCarryOut => nop .div sum m
+      | .subBorrowLo => nop .mod dif m
+      | .subBorrowOut => do nop .sub (.natLit 1) (← nop .div dif m)
+      | _ => none
+    let lhs := app (app2 (.const k []) (ofNT (.var 2)) (ofNT (.var 1))) (ofNT (.var 0))
+    pure (Term.pi {} natT (Term.pi {} natT (Term.pi {} natT (body lhs rhs))))
 
 /-- The operation of `statementWordOps` whose statement, for constant `f`, theorem `thm` states:
 how the table builder reads a `word` proposal whose subject has no pinned address. -/

@@ -98,13 +98,16 @@ def all : List Equation := widths.flatMap equations
 /-- The operations that have an equation. -/
 def operations : Lean.NameSet := all.foldl (fun s e => s.insert e.operation) {}
 
-/-- **Limb components named by statement** (IxCC's `Src.Table.statementWordOps`, stage W-a): each a
+/-- **Limb components named by statement** (IxCC's `Src.Table.statementWordOps`, stages W-a and W-b): each a
 function of IxMP's word layer with the theorem, proved in IxMP, stating its equation in the form
 IxCC's table check expects (`IxCC/IxCC/Src/Table/Word.lean`, `statementWordEqnType`). These
 theorems are not elaborated here: a closure that reaches the function at run time gets the theorem
 as a seed and a `word` proposal, when the environment has the theorem. -/
 def statementPinned : List (Lean.Name × Lean.Name) :=
-  [(`IxMP.Word.mulWideHi, `IxMP.Word.mulWideHi_eqn)]
+  [(`IxMP.Word.mulWideHi, `IxMP.Word.mulWideHi_eqn),
+   (`IxMP.Word.addCarryLo, `IxMP.Word.addCarryLo_eqn), (`IxMP.Word.addCarryOut, `IxMP.Word.addCarryOut_eqn),
+   (`IxMP.Word.subBorrowLo, `IxMP.Word.subBorrowLo_eqn),
+   (`IxMP.Word.subBorrowOut, `IxMP.Word.subBorrowOut_eqn)]
 
 /-- Whether `n` is a function of `statementPinned` whose theorem `env` has. -/
 def statementStop (env : Lean.Environment) (n : Lean.Name) : Bool :=
