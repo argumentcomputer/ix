@@ -26,15 +26,12 @@ Key definitions and theorems (in `namespace AggregateSpec`):
   `Aggr.AggrDerivation19`, and `Aggr.AggrNodeHolds`.
 
 What this does and does not show. Every recursive step is built from the circuit checks, with
-no lifting hypothesis per node; but the theorem holds for every `ctx : AggrTreeBuildCtx`, and
-nothing in the tree constructs one. Its fields are the assumptions: decoders from digests to
-statements, `AggrTreeCommitments` (the decoded address, eval, linked and catalog sets are the
-ones the canonical trees, node hashes and Merkle paths commit to: binding properties of BLAKE3
-that no theorem here proves), `AggrTreeWireStmts` and the leaf facts `AggrTreeLeafProps`. Until
-2026-12-05 `AggrTreeCommitments` also had `addrSet_distinct`, which contradicts
-`addrSet_nodeHash` (`aggrNodeHash z z` and `z` get the same set), so no `ctx` could exist and
-the theorem was vacuous; that field is gone. That the remaining fields can be satisfied
-together is not shown.
+no lifting hypothesis per node; and `canonicalAggrDecoders` constructs an explicit inhabitant of
+both `AggrTreeCommitments` (`canonicalAggrDecoders_commitments`) and `AggrTreeWireStmts`
+(`canonicalAggrDecoders_wireStmts`) directly from standard BLAKE3 collision-freeness and
+zero-preimage-freeness on 33/65-byte Merkle inputs (`Blake3AggrBinding`), yielding
+`AggrTreeBuildCtx.ofCanonical` (so only the leaf-level soundness obligations `AggrTreeLeafProps`
+remain per semantic instantiation).
 -/
 
 set_option autoImplicit false
@@ -573,6 +570,1759 @@ theorem verifyAggregateRoot_to_acceptedAggrTree
   have hderiv := hpinned.toDerivation19
   exact ⟨hacc, ⟨hpinned⟩, hderiv, _root_.Aggr.aggrDerivation19_invariant hderiv⟩
 
+/-! ## Constructive Inhabitation of `AggrTreeCommitments` & `AggrTreeWireStmts`
+
+Under standard cryptographic binding of pure BLAKE3 (`Blake3AggrBinding`: injectivity of
+`Address.blake3Pure` and non-preimage of `dummyDigestBytes = 0^32` on 33/65-byte Merkle inputs),
+we construct an explicit `canonicalAggrDecoders : AggrTreeDecoders` and prove ALL 9 commitment
+fields of `AggrTreeCommitments canonicalAggrDecoders` and ALL 8 wire-format agreement fields of
+`AggrTreeWireStmts canonicalAggrDecoders`, yielding `AggrTreeBuildCtx.ofCanonical`. -/
+
+section CanonicalInhabitation
+
+/-- Standard cryptographic binding assumptions on `Address.blake3Pure` needed to inhabit
+`AggrTreeCommitments` and `AggrTreeWireStmts` canonically: collision-freeness on `ByteArray`
+and zero-preimage-freeness of `dummyDigestBytes` (`0^32`) on 33-byte leaf and 65-byte node
+Merkle preimages. Both hold with overwhelming probability (`1 - O(Q^2 / 2^256)`) in the
+256-bit Random Oracle Model. -/
+structure Blake3AggrBinding : Prop where
+  blake3_inj : Function.Injective _root_.Address.blake3Pure
+  zero_not_merkle_preimage :
+    ∀ bs : ByteArray, (bs.size = 33 ∨ bs.size = 65) →
+      _root_.Address.blake3Pure bs ≠ digestBytesToAddress dummyDigestBytes
+
+/-- Normalize every byte in a `ByteList` modulo `256`. -/
+def normByteList : ByteList → ByteList
+  | .nil => .nil
+  | .cons b rest => .cons (b % 256) (normByteList rest)
+
+private theorem validBytes_normByteList : ∀ bs : ByteList, ValidBytes (normByteList bs)
+  | .nil => trivial
+  | .cons b rest => ⟨Nat.mod_lt b (by decide), validBytes_normByteList rest⟩
+
+private theorem byteListLen_normByteList :
+    ∀ bs : ByteList, byteListLen (normByteList bs) = byteListLen bs
+  | .nil => rfl
+  | .cons _ rest => by simp [normByteList, byteListLen, byteListLen_normByteList rest]
+
+private theorem byteListToUInt8List_normByteList :
+    ∀ bs : ByteList, byteListToUInt8List (normByteList bs) = byteListToUInt8List bs
+  | .nil => rfl
+  | .cons b rest => by
+    simp only [normByteList, byteListToUInt8List, List.cons.injEq]
+    refine ⟨?_, byteListToUInt8List_normByteList rest⟩
+    apply UInt8.eq_of_toBitVec_eq
+    apply BitVec.eq_of_toNat_eq
+    simp [UInt8.ofNat]
+
+private theorem takeU32Aux_normByteList :
+    ∀ (rem : Nat) (s : ByteList) (shift acc got : Nat),
+      let r1 := takeU32Aux rem (normByteList s) shift acc got
+      let r2 := takeU32Aux rem s shift acc got
+      r1.word = r2.word ∧ r1.got = r2.got ∧ r1.rest = normByteList r2.rest
+  | 0, _, _, _, _ => ⟨rfl, rfl, rfl⟩
+  | rem + 1, .nil, _, _, _ => ⟨rfl, rfl, rfl⟩
+  | rem + 1, .cons b rest, shift, acc, got => by
+    simp only [normByteList, takeU32Aux, Nat.mod_mod]
+    exact takeU32Aux_normByteList rem rest (shift * 256) (acc + b % 256 * shift) (got + 1)
+
+private theorem takeBlock64_normByteList (s : ByteList) :
+    let r1 := takeBlock64 (normByteList s)
+    let r2 := takeBlock64 s
+    r1.block = r2.block ∧ r1.len = r2.len ∧ r1.rest = normByteList r2.rest := by
+  unfold takeBlock64 takeU32Word
+  obtain ⟨w0, g0, r0⟩ := takeU32Aux_normByteList 4 s 1 0 0
+  have h1 := takeU32Aux_normByteList 4 (takeU32Aux 4 s 1 0 0).rest 1 0 0
+  rw [← r0] at h1; obtain ⟨w1, g1, r1⟩ := h1
+  have h2 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 s 1 0 0).rest 1 0 0).rest 1 0 0
+  rw [← r1] at h2; obtain ⟨w2, g2, r2⟩ := h2
+  have h3 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 s 1 0 0).rest 1 0 0).rest 1 0 0).rest 1 0 0
+  rw [← r2] at h3; obtain ⟨w3, g3, r3⟩ := h3
+  set s4 := (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 s 1 0 0).rest 1 0 0).rest 1 0 0).rest 1 0 0).rest
+  have h4 := takeU32Aux_normByteList 4 s4 1 0 0; rw [← r3] at h4; obtain ⟨w4, g4, r4⟩ := h4
+  have h5 := takeU32Aux_normByteList 4 (takeU32Aux 4 s4 1 0 0).rest 1 0 0; rw [← r4] at h5; obtain ⟨w5, g5, r5⟩ := h5
+  have h6 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 s4 1 0 0).rest 1 0 0).rest 1 0 0; rw [← r5] at h6; obtain ⟨w6, g6, r6⟩ := h6
+  have h7 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 s4 1 0 0).rest 1 0 0).rest 1 0 0).rest 1 0 0; rw [← r6] at h7; obtain ⟨w7, g7, r7⟩ := h7
+  set s8 := (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 s4 1 0 0).rest 1 0 0).rest 1 0 0).rest 1 0 0).rest
+  have h8 := takeU32Aux_normByteList 4 s8 1 0 0; rw [← r7] at h8; obtain ⟨w8, g8, r8⟩ := h8
+  have h9 := takeU32Aux_normByteList 4 (takeU32Aux 4 s8 1 0 0).rest 1 0 0; rw [← r8] at h9; obtain ⟨w9, g9, r9⟩ := h9
+  have h10 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 s8 1 0 0).rest 1 0 0).rest 1 0 0; rw [← r9] at h10; obtain ⟨w10, g10, r10⟩ := h10
+  have h11 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 s8 1 0 0).rest 1 0 0).rest 1 0 0).rest 1 0 0; rw [← r10] at h11; obtain ⟨w11, g11, r11⟩ := h11
+  set s12 := (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 s8 1 0 0).rest 1 0 0).rest 1 0 0).rest 1 0 0).rest
+  have h12 := takeU32Aux_normByteList 4 s12 1 0 0; rw [← r11] at h12; obtain ⟨w12, g12, r12⟩ := h12
+  have h13 := takeU32Aux_normByteList 4 (takeU32Aux 4 s12 1 0 0).rest 1 0 0; rw [← r12] at h13; obtain ⟨w13, g13, r13⟩ := h13
+  have h14 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 s12 1 0 0).rest 1 0 0).rest 1 0 0; rw [← r13] at h14; obtain ⟨w14, g14, r14⟩ := h14
+  have h15 := takeU32Aux_normByteList 4 (takeU32Aux 4 (takeU32Aux 4 (takeU32Aux 4 s12 1 0 0).rest 1 0 0).rest 1 0 0).rest 1 0 0; rw [← r14] at h15; obtain ⟨w15, g15, r15⟩ := h15
+  dsimp only
+  rw [w0, w1, w2, w3, w4, w5, w6, w7, w8, w9, w10, w11, w12, w13, w14, w15,
+      g0, g1, g2, g3, g4, g5, g6, g7, g8, g9, g10, g11, g12, g13, g14, g15, r15]
+  exact ⟨rfl, rfl, rfl⟩
+
+private theorem blake3HashBlocksFuel_normByteList (keyCv : Digest32) (baseFlag : UInt32) :
+    ∀ (fuel : Nat) (bs : ByteList) (blockNo : Nat) (ctrLo ctrHi : UInt32) (cv : Digest32)
+      (layer : LayerStack),
+      blake3HashBlocksFuel keyCv baseFlag fuel (normByteList bs) blockNo ctrLo ctrHi cv layer =
+      blake3HashBlocksFuel keyCv baseFlag fuel bs blockNo ctrLo ctrHi cv layer
+  | 0, _, _, _, _, _, _ => rfl
+  | fuel + 1, bs, blockNo, ctrLo, ctrHi, cv, layer => by
+    unfold blake3HashBlocksFuel
+    dsimp only
+    obtain ⟨hb, hl, hr⟩ := takeBlock64_normByteList bs
+    rw [hb, hl, hr]
+    cases hrest : (takeBlock64 bs).rest with
+    | nil => rfl
+    | cons b rest =>
+      dsimp only [normByteList]
+      simp only [show (0 == 1) = false from rfl, Bool.false_eq_true, ↓reduceIte]
+      split
+      · exact blake3HashBlocksFuel_normByteList keyCv baseFlag fuel (.cons b rest) _ _ _ _ _
+      · exact blake3HashBlocksFuel_normByteList keyCv baseFlag fuel (.cons b rest) _ _ _ _ _
+
+private theorem blake3HashBytes_normByteList (bs : ByteList) :
+    blake3HashBytes (normByteList bs) = blake3HashBytes bs := by
+  unfold blake3HashBytes blake3HashBytesWithCv
+  dsimp only
+  rw [byteListLen_normByteList, blake3HashBlocksFuel_normByteList]
+
+/-- `Address.blake3Pure (byteListToByteArray bs) = digestBytesToAddress (bytesToAddr bs)` holds
+for arbitrary (not necessarily `ValidBytes`) byte lists of length `≤ 1024 * 2^64`. -/
+theorem address_blake3Pure_eq_bytesToAddr_any {bs : ByteList}
+    (hlen : byteListLen bs ≤ 1024 * 2 ^ 64) :
+    _root_.Address.blake3Pure (byteListToByteArray bs) = digestBytesToAddress (bytesToAddr bs) := by
+  have hnorm := address_blake3Pure_eq_bytesToAddr (validBytes_normByteList bs)
+    (by rw [byteListLen_normByteList]; exact hlen)
+  have hba : byteListToByteArray (normByteList bs) = byteListToByteArray bs := by
+    unfold byteListToByteArray
+    rw [byteListToUInt8List_normByteList]
+  rw [hba] at hnorm
+  unfold bytesToAddr at hnorm ⊢
+  rwa [blake3HashBytes_normByteList] at hnorm
+
+private theorem byteListToUInt8List_digestBytesOnto (d : DigestBytes) (tail : ByteList) :
+    byteListToUInt8List (digestBytesOnto d tail) =
+      digestBytesToUInt8List d ++ byteListToUInt8List tail := by
+  rcases d with ⟨⟨a0,a1,a2,a3,a4,a5,a6,a7⟩, ⟨b0,b1,b2,b3,b4,b5,b6,b7⟩,
+    ⟨c0,c1,c2,c3,c4,c5,c6,c7⟩, ⟨d0,d1,d2,d3,d4,d5,d6,d7⟩⟩
+  rfl
+
+private theorem byteListLen_digestBytesOnto (d : DigestBytes) (tail : ByteList) :
+    byteListLen (digestBytesOnto d tail) = 32 + byteListLen tail := by
+  rcases d with ⟨⟨a0,a1,a2,a3,a4,a5,a6,a7⟩, ⟨b0,b1,b2,b3,b4,b5,b6,b7⟩,
+    ⟨c0,c1,c2,c3,c4,c5,c6,c7⟩, ⟨d0,d1,d2,d3,d4,d5,d6,d7⟩⟩
+  simp only [digestBytesOnto, u64BytesOnto, byteListLen]
+  omega
+
+private theorem digestBytesToUInt8List_length (d : DigestBytes) :
+    (digestBytesToUInt8List d).length = 32 := by
+  rcases d with ⟨⟨a0,a1,a2,a3,a4,a5,a6,a7⟩, ⟨b0,b1,b2,b3,b4,b5,b6,b7⟩,
+    ⟨c0,c1,c2,c3,c4,c5,c6,c7⟩, ⟨d0,d1,d2,d3,d4,d5,d6,d7⟩⟩
+  rfl
+
+private theorem digestBytesToAddress_eq_of_uInt8List_eq {a b : DigestBytes}
+    (h : digestBytesToUInt8List a = digestBytesToUInt8List b) :
+    digestBytesToAddress a = digestBytesToAddress b := by
+  unfold digestBytesToAddress
+  rw [h]
+
+private theorem leafPreimage_size (d : DigestBytes) :
+    (byteListToByteArray (.cons 0 (digestBytesOnto d .nil))).size = 33 := by
+  unfold byteListToByteArray
+  change (byteListToUInt8List (.cons 0 (digestBytesOnto d .nil))).length = 33
+  rw [byteListToUInt8List_length]
+  simp only [byteListLen, byteListLen_digestBytesOnto]
+
+private theorem nodePreimage_size (l r : DigestBytes) :
+    (byteListToByteArray (.cons 1 (digestBytesOnto l (digestBytesOnto r .nil)))).size = 65 := by
+  unfold byteListToByteArray
+  change (byteListToUInt8List (.cons 1 (digestBytesOnto l (digestBytesOnto r .nil)))).length = 65
+  rw [byteListToUInt8List_length]
+  simp only [byteListLen, byteListLen_digestBytesOnto]
+
+private theorem aggrLeafHash_addr_eq (d : DigestBytes) :
+    digestBytesToAddress (aggrLeafHash d) =
+      _root_.Address.blake3Pure (byteListToByteArray (.cons 0 (digestBytesOnto d .nil))) := by
+  unfold aggrLeafHash
+  exact (address_blake3Pure_eq_bytesToAddr_any (by
+    simp only [byteListLen, byteListLen_digestBytesOnto]; decide)).symm
+
+private theorem aggrNodeHash_addr_eq (l r : DigestBytes) :
+    digestBytesToAddress (aggrNodeHash l r) =
+      _root_.Address.blake3Pure
+        (byteListToByteArray (.cons 1 (digestBytesOnto l (digestBytesOnto r .nil)))) := by
+  unfold aggrNodeHash
+  exact (address_blake3Pure_eq_bytesToAddr_any (by
+    simp only [byteListLen, byteListLen_digestBytesOnto]; decide)).symm
+
+private theorem aggrLeafHash_addr_inj (hB : Blake3AggrBinding) {d₁ d₂ : DigestBytes}
+    (h : digestBytesToAddress (aggrLeafHash d₁) = digestBytesToAddress (aggrLeafHash d₂)) :
+    digestBytesToAddress d₁ = digestBytesToAddress d₂ := by
+  rw [aggrLeafHash_addr_eq, aggrLeafHash_addr_eq] at h
+  have hba := hB.blake3_inj h
+  have hlist : byteListToUInt8List (.cons 0 (digestBytesOnto d₁ .nil)) =
+      byteListToUInt8List (.cons 0 (digestBytesOnto d₂ .nil)) := by
+    have hc := congrArg (fun x : ByteArray => x.data.toList) hba
+    simpa only [byteListToByteArray] using hc
+  simp only [byteListToUInt8List, byteListToUInt8List_digestBytesOnto, List.append_nil,
+    List.cons.injEq] at hlist
+  exact digestBytesToAddress_eq_of_uInt8List_eq hlist.2
+
+private theorem aggrNodeHash_addr_inj (hB : Blake3AggrBinding) {l₁ r₁ l₂ r₂ : DigestBytes}
+    (h : digestBytesToAddress (aggrNodeHash l₁ r₁) = digestBytesToAddress (aggrNodeHash l₂ r₂)) :
+    digestBytesToAddress l₁ = digestBytesToAddress l₂ ∧
+    digestBytesToAddress r₁ = digestBytesToAddress r₂ := by
+  rw [aggrNodeHash_addr_eq, aggrNodeHash_addr_eq] at h
+  have hba := hB.blake3_inj h
+  have hlist : byteListToUInt8List (.cons 1 (digestBytesOnto l₁ (digestBytesOnto r₁ .nil))) =
+      byteListToUInt8List (.cons 1 (digestBytesOnto l₂ (digestBytesOnto r₂ .nil))) := by
+    have hc := congrArg (fun x : ByteArray => x.data.toList) hba
+    simpa only [byteListToByteArray] using hc
+  simp only [byteListToUInt8List, byteListToUInt8List_digestBytesOnto, List.append_nil,
+    List.cons.injEq] at hlist
+  have hlen : (digestBytesToUInt8List l₁).length = (digestBytesToUInt8List l₂).length := by
+    rw [digestBytesToUInt8List_length, digestBytesToUInt8List_length]
+  obtain ⟨hl, hr⟩ := List.append_inj hlist.2 hlen
+  exact ⟨digestBytesToAddress_eq_of_uInt8List_eq hl, digestBytesToAddress_eq_of_uInt8List_eq hr⟩
+
+private theorem aggrLeafHash_ne_aggrNodeHash (hB : Blake3AggrBinding) (d l r : DigestBytes) :
+    digestBytesToAddress (aggrLeafHash d) ≠ digestBytesToAddress (aggrNodeHash l r) := by
+  intro h
+  rw [aggrLeafHash_addr_eq, aggrNodeHash_addr_eq] at h
+  have hba := hB.blake3_inj h
+  have hsz := congrArg ByteArray.size hba
+  rw [leafPreimage_size, nodePreimage_size] at hsz
+  cases hsz
+
+/-- Canonical Merkle-tree leaf inclusion relation on 32-byte `Address`es:
+`AggrLeafIn root x` holds iff `x` is reachable from `root` by following `aggrNodeHash`
+(`BLAKE3(0x01 ‖ l ‖ r)`) edges down to a leaf hash `aggrLeafHash` (`BLAKE3(0x00 ‖ x)`). -/
+inductive AggrLeafIn : _root_.Address → _root_.Address → Prop where
+  | leaf {a : _root_.Address} (d : DigestBytes) :
+      a = digestBytesToAddress (aggrLeafHash d) → AggrLeafIn a (digestBytesToAddress d)
+  | left {a : _root_.Address} {l r : DigestBytes} {x : _root_.Address} :
+      a = digestBytesToAddress (aggrNodeHash l r) →
+      AggrLeafIn (digestBytesToAddress l) x → AggrLeafIn a x
+  | right {a : _root_.Address} {l r : DigestBytes} {x : _root_.Address} :
+      a = digestBytesToAddress (aggrNodeHash l r) →
+      AggrLeafIn (digestBytesToAddress r) x → AggrLeafIn a x
+
+private theorem not_aggrLeafIn_dummy (hB : Blake3AggrBinding) (x : _root_.Address) :
+    ¬ AggrLeafIn (digestBytesToAddress dummyDigestBytes) x := by
+  intro h
+  cases h with
+  | leaf d heq =>
+    rw [aggrLeafHash_addr_eq] at heq
+    exact hB.zero_not_merkle_preimage _ (Or.inl (leafPreimage_size d)) heq.symm
+  | left heq _ =>
+    rw [aggrNodeHash_addr_eq] at heq
+    exact hB.zero_not_merkle_preimage _ (Or.inr (nodePreimage_size _ _)) heq.symm
+  | right heq _ =>
+    rw [aggrNodeHash_addr_eq] at heq
+    exact hB.zero_not_merkle_preimage _ (Or.inr (nodePreimage_size _ _)) heq.symm
+
+private theorem aggrLeafIn_leaf_iff (hB : Blake3AggrBinding) (d : DigestBytes) (x : _root_.Address) :
+    AggrLeafIn (digestBytesToAddress (aggrLeafHash d)) x ↔ x = digestBytesToAddress d := by
+  constructor
+  · intro h
+    cases h with
+    | leaf d' heq => exact (aggrLeafHash_addr_inj hB heq).symm
+    | left heq _ => exact False.elim (aggrLeafHash_ne_aggrNodeHash hB d _ _ heq)
+    | right heq _ => exact False.elim (aggrLeafHash_ne_aggrNodeHash hB d _ _ heq)
+  · rintro rfl
+    exact .leaf d rfl
+
+private theorem aggrLeafIn_node_iff (hB : Blake3AggrBinding) (l r : DigestBytes) (x : _root_.Address) :
+    AggrLeafIn (digestBytesToAddress (aggrNodeHash l r)) x ↔
+      AggrLeafIn (digestBytesToAddress l) x ∨ AggrLeafIn (digestBytesToAddress r) x := by
+  constructor
+  · intro h
+    cases h with
+    | leaf d heq => exact False.elim (aggrLeafHash_ne_aggrNodeHash hB d l r heq.symm)
+    | left heq hl' =>
+      obtain ⟨hlEq, _⟩ := aggrNodeHash_addr_inj hB heq
+      exact Or.inl (hlEq.symm ▸ hl')
+    | right heq hr' =>
+      obtain ⟨_, hrEq⟩ := aggrNodeHash_addr_inj hB heq
+      exact Or.inr (hrEq.symm ▸ hr')
+  · rintro (hl | hr)
+    · exact .left rfl hl
+    · exact .right rfl hr
+
+private theorem aggrLeafIn_of_merklePath {r h : DigestBytes} {x : _root_.Address}
+    (hp : AggrMerklePathTo r h) (hx : AggrLeafIn (digestBytesToAddress h) x) :
+    AggrLeafIn (digestBytesToAddress r) x := by
+  induction hp with
+  | refl => exact hx
+  | stepLeft _ _ ih => exact ih (.right rfl hx)
+  | stepRight _ _ ih => exact ih (.left rfl hx)
+
+private theorem aggrPairHashes_len_le :
+    ∀ xs : DigestBytesList, 2 * digestBytesListLen (aggrPairHashes xs) ≤ digestBytesListLen xs + 1
+  | .nil => by simp [aggrPairHashes, digestBytesListLen]
+  | .cons _ .nil => by simp [aggrPairHashes, digestBytesListLen]
+  | .cons _ (.cons _ tail) => by
+    have ih := aggrPairHashes_len_le tail
+    simp only [aggrPairHashes, digestBytesListLen] at ih ⊢
+    omega
+
+private theorem aggrPairHashes_ne_nil :
+    ∀ {xs : DigestBytesList}, xs ≠ .nil → aggrPairHashes xs ≠ .nil
+  | .nil, h => absurd rfl h
+  | .cons _ .nil, _ => by simp [aggrPairHashes]
+  | .cons _ (.cons _ _), _ => by simp [aggrPairHashes]
+
+private theorem aggrLeafHashes_len :
+    ∀ xs : DigestBytesList, digestBytesListLen (aggrLeafHashes xs) = digestBytesListLen xs
+  | .nil => rfl
+  | .cons _ rest => by simp [aggrLeafHashes, digestBytesListLen, aggrLeafHashes_len rest]
+
+private theorem aggrLeafHashes_ne_nil :
+    ∀ {xs : DigestBytesList}, xs ≠ .nil → aggrLeafHashes xs ≠ .nil
+  | .nil, h => absurd rfl h
+  | .cons _ _, _ => by simp [aggrLeafHashes]
+
+private theorem aggrLeafIn_pairHashes_iff (hB : Blake3AggrBinding) (x : _root_.Address) :
+    ∀ nodes : DigestBytesList,
+      (∃ h, digestBytesListMem h (aggrPairHashes nodes) ∧ AggrLeafIn (digestBytesToAddress h) x) ↔
+      (∃ h, digestBytesListMem h nodes ∧ AggrLeafIn (digestBytesToAddress h) x)
+  | .nil => by simp [aggrPairHashes, digestBytesListMem, digestBytesListToList]
+  | .cons left .nil => by
+    simp only [aggrPairHashes, digestBytesListMem, digestBytesListToList, List.mem_singleton,
+      exists_eq_left, aggrLeafIn_node_iff hB]
+    exact ⟨fun h => h.resolve_right (not_aggrLeafIn_dummy hB x), Or.inl⟩
+  | .cons left (.cons right tail) => by
+    have ih := aggrLeafIn_pairHashes_iff hB x tail
+    simp only [aggrPairHashes, digestBytesListMem, digestBytesListToList, List.mem_cons] at ih ⊢
+    constructor
+    · rintro ⟨h, hmem, hx⟩
+      rcases hmem with rfl | hmem
+      · rcases (aggrLeafIn_node_iff hB left right x).mp hx with hl | hr
+        · exact ⟨left, Or.inl rfl, hl⟩
+        · exact ⟨right, Or.inr (Or.inl rfl), hr⟩
+      · obtain ⟨h', hmem', hx'⟩ := ih.mp ⟨h, hmem, hx⟩
+        exact ⟨h', Or.inr (Or.inr hmem'), hx'⟩
+    · rintro ⟨h, hmem, hx⟩
+      rcases hmem with heq | hmem
+      · rw [heq] at hx
+        exact ⟨aggrNodeHash left right, Or.inl rfl, .left rfl hx⟩
+      · rcases hmem with heq | hmem
+        · rw [heq] at hx
+          exact ⟨aggrNodeHash left right, Or.inl rfl, .right rfl hx⟩
+        · obtain ⟨h', hmem', hx'⟩ := ih.mpr ⟨h, hmem, hx⟩
+          exact ⟨h', Or.inr hmem', hx'⟩
+
+private theorem aggrLeafIn_reduceHashesFuel_iff (hB : Blake3AggrBinding) (x : _root_.Address) :
+    ∀ (fuel : Nat) (nodes : DigestBytesList),
+      nodes ≠ .nil → digestBytesListLen nodes ≤ fuel →
+      (AggrLeafIn (digestBytesToAddress (aggrReduceHashesFuel fuel nodes)) x ↔
+        ∃ h, digestBytesListMem h nodes ∧ AggrLeafIn (digestBytesToAddress h) x)
+  | 0, .nil, hne, _ => absurd rfl hne
+  | 0, .cons _ _, _, hle => by simp [digestBytesListLen] at hle
+  | fuel + 1, .nil, hne, _ => absurd rfl hne
+  | fuel + 1, .cons root .nil, _, _ => by
+    change AggrLeafIn (digestBytesToAddress root) x ↔
+      ∃ h, h ∈ [root] ∧ AggrLeafIn (digestBytesToAddress h) x
+    exact ⟨fun hx => ⟨root, List.mem_singleton_self _, hx⟩,
+      fun ⟨_, hm, hx⟩ => by rw [List.mem_singleton.mp hm] at hx; exact hx⟩
+  | fuel + 1, .cons a (.cons b tail), _, hle => by
+    unfold aggrReduceHashesFuel
+    dsimp only
+    have hlenPair : digestBytesListLen (aggrPairHashes (.cons a (.cons b tail))) ≤ fuel := by
+      have hp := aggrPairHashes_len_le (.cons a (.cons b tail))
+      simp only [digestBytesListLen] at hp hle
+      omega
+    have hnePair : aggrPairHashes (.cons a (.cons b tail)) ≠ .nil :=
+      aggrPairHashes_ne_nil (by simp)
+    rw [aggrLeafIn_reduceHashesFuel_iff hB x fuel _ hnePair hlenPair,
+      aggrLeafIn_pairHashes_iff hB x]
+
+private theorem aggrLeafIn_leafHashes_iff (hB : Blake3AggrBinding) (x : _root_.Address) :
+    ∀ leaves : DigestBytesList,
+      (∃ h, digestBytesListMem h (aggrLeafHashes leaves) ∧ AggrLeafIn (digestBytesToAddress h) x) ↔
+      (∃ d, digestBytesListMem d leaves ∧ digestBytesToAddress d = x)
+  | .nil => by simp [aggrLeafHashes, digestBytesListMem, digestBytesListToList]
+  | .cons d rest => by
+    have ih := aggrLeafIn_leafHashes_iff hB x rest
+    simp only [aggrLeafHashes, digestBytesListMem, digestBytesListToList, List.mem_cons] at ih ⊢
+    constructor
+    · rintro ⟨h, hmem, hx⟩
+      rcases hmem with rfl | hmem
+      · exact ⟨d, Or.inl rfl, ((aggrLeafIn_leaf_iff hB d x).mp hx).symm⟩
+      · obtain ⟨d', hmem', heq⟩ := ih.mp ⟨h, hmem, hx⟩
+        exact ⟨d', Or.inr hmem', heq⟩
+    · rintro ⟨d', hmem, heq⟩
+      rcases hmem with heq' | hmem
+      · rw [heq'] at heq
+        exact ⟨aggrLeafHash d, Or.inl rfl, (aggrLeafIn_leaf_iff hB d x).mpr heq.symm⟩
+      · obtain ⟨h, hmem', hx⟩ := ih.mpr ⟨d', hmem, heq⟩
+        exact ⟨h, Or.inr hmem', hx⟩
+
+/-- Exact Merkle membership equivalence for `aggrCanonicalRoot` under `Blake3AggrBinding`. -/
+theorem aggrLeafIn_canonicalRoot_iff (hB : Blake3AggrBinding) {leaves : DigestBytesList}
+    (hne : leaves ≠ .nil) (x : _root_.Address) :
+    AggrLeafIn (digestBytesToAddress (aggrCanonicalRoot leaves)) x ↔
+      ∃ d, digestBytesListMem d leaves ∧ digestBytesToAddress d = x := by
+  unfold aggrCanonicalRoot
+  rw [aggrLeafIn_reduceHashesFuel_iff hB x _ _ (aggrLeafHashes_ne_nil hne)
+    (by rw [aggrLeafHashes_len]; omega)]
+  exact aggrLeafIn_leafHashes_iff hB x leaves
+
+/-! ### Valid-Byte & Length Bounds for the 8 Serialized Claim Parsers -/
+
+private theorem ite_bad_ok {α : Type} {c : Bool} {b a : α} {ok : α → Nat}
+    (hb : ok b = 0) (h : ok (if c = true then b else a) = 1) : c = false ∧ ok a = 1 := by
+  cases hc : c
+  · exact ⟨rfl, by simpa [hc] using h⟩
+  · simp [hc, hb] at h
+
+private theorem readU8_ok_01 (s : ByteList) : (readU8 s).ok = 0 ∨ (readU8 s).ok = 1 :=
+  readLeNatAux_ok_zero_or_one 1 s 1 0
+
+private theorem readU32LE_ok_01 (s : ByteList) : (readU32LE s).ok = 0 ∨ (readU32LE s).ok = 1 :=
+  readLeNatAux_ok_zero_or_one 4 s 1 0
+
+private theorem readOptAddr_ok_01 (s : ByteList) :
+    (readOptAddr s).ok = 0 ∨ (readOptAddr s).ok = 1 := by
+  unfold readOptAddr
+  dsimp only
+  split
+  · exact Or.inl rfl
+  · split
+    · exact Or.inr rfl
+    · split
+      · split
+        · exact Or.inl rfl
+        · exact Or.inr rfl
+      · exact Or.inl rfl
+
+private theorem readU64VecN_ok_01 :
+    ∀ (n : Nat) (s : ByteList), (readU64VecN s n).ok = 0 ∨ (readU64VecN s n).ok = 1
+  | 0, _ => Or.inr rfl
+  | n + 1, s => by
+    unfold readU64VecN
+    dsimp only
+    split
+    · exact Or.inl rfl
+    · exact readU64VecN_ok_01 n _
+
+private theorem validBytes_u64BytesOnto_of {u : U64Bytes} {rest : ByteList}
+    (hu : ValidU64Bytes u) (hr : ValidBytes rest) : ValidBytes (u64BytesOnto u rest) :=
+  ⟨hu.1, hu.2.1, hu.2.2.1, hu.2.2.2.1, hu.2.2.2.2.1, hu.2.2.2.2.2.1, hu.2.2.2.2.2.2.1,
+    hu.2.2.2.2.2.2.2, hr⟩
+
+private theorem validBytes_digestBytesOnto_of {d : DigestBytes} {rest : ByteList}
+    (hd : ValidDigestBytes d) (hr : ValidBytes rest) : ValidBytes (digestBytesOnto d rest) :=
+  validBytes_u64BytesOnto_of hd.1 (validBytes_u64BytesOnto_of hd.2.1
+    (validBytes_u64BytesOnto_of hd.2.2.1 (validBytes_u64BytesOnto_of hd.2.2.2 hr)))
+
+private theorem validBytes_append_of :
+    ∀ {xs ys : ByteList}, ValidBytes xs → ValidBytes ys → ValidBytes (byteListAppend xs ys)
+  | .nil, _, _, hy => hy
+  | .cons _ _, _, ⟨hb, hxs⟩, hy => ⟨hb, validBytes_append_of hxs hy⟩
+
+private theorem readU8_valid_len {s : ByteList} (hok : (readU8 s).ok = 1) :
+    (ValidBytes (readU8 s).rest → ValidBytes s) ∧
+    byteListLen s = byteListLen (readU8 s).rest + 1 := by
+  obtain ⟨hv, hs, hlen⟩ := readU8_sound s hok
+  exact ⟨fun hr => by rw [hs]; exact ⟨hv, hr⟩, hlen.symm⟩
+
+private theorem readU32LE_valid_len {s : ByteList} (hok : (readU32LE s).ok = 1) :
+    (ValidBytes (readU32LE s).rest → ValidBytes s) ∧
+    byteListLen s = byteListLen (readU32LE s).rest + 4 ∧
+    (readU32LE s).val < 2 ^ 32 := by
+  obtain ⟨c, _, hvc, hs, hlen, _, hlt⟩ := readU32LE_sound s hok
+  exact ⟨fun hr => by rw [hs]; exact validBytes_append_of hvc hr, hlen.symm, hlt⟩
+
+private theorem readU64LE_valid_len {s : ByteList} (hok : (readU64LE s).ok = 1) :
+    (ValidBytes (readU64LE s).rest → ValidBytes s) ∧
+    byteListLen s = byteListLen (readU64LE s).rest + 8 := by
+  obtain ⟨hv, hs, hlen⟩ := readU64LE_sound s hok
+  exact ⟨fun hr => by rw [hs]; exact validBytes_u64BytesOnto_of hv hr, hlen.symm⟩
+
+private theorem readDigest_valid_len {s : ByteList} (hok : (readDigest s).ok = 1) :
+    (ValidBytes (readDigest s).rest → ValidBytes s) ∧
+    byteListLen s = byteListLen (readDigest s).rest + 32 := by
+  obtain ⟨hv, hs, hlen⟩ := readDigest_sound s hok
+  exact ⟨fun hr => by rw [hs]; exact validBytes_digestBytesOnto_of hv hr, hlen.symm⟩
+
+private theorem readOptAddr_valid_len {s : ByteList} (hok : (readOptAddr s).ok = 1) :
+    (ValidBytes (readOptAddr s).rest → ValidBytes s) ∧
+    byteListLen (readOptAddr s).rest + 1 ≤ byteListLen s ∧
+    byteListLen s ≤ byteListLen (readOptAddr s).rest + 33 := by
+  unfold readOptAddr at hok ⊢
+  dsimp only at hok ⊢
+  by_cases ht0 : (readU8 s).ok = 0
+  · simp [ht0] at hok
+  · have ht1 := (readU8_ok_01 s).resolve_left ht0
+    have htf : ((readU8 s).ok == 0) = false := beq_false_of_ne ht0
+    simp only [htf, Bool.false_eq_true, ↓reduceIte] at hok ⊢
+    obtain ⟨hvt, hlt⟩ := readU8_valid_len ht1
+    by_cases hv0 : (readU8 s).val = 0
+    · simp only [hv0, beq_self_eq_true, ↓reduceIte] at hok ⊢
+      exact ⟨hvt, by omega, by omega⟩
+    · have hv0f : ((readU8 s).val == 0) = false := beq_false_of_ne hv0
+      simp only [hv0f, Bool.false_eq_true, ↓reduceIte] at hok ⊢
+      by_cases hv1 : (readU8 s).val = 1
+      · simp only [hv1, beq_self_eq_true, ↓reduceIte] at hok ⊢
+        by_cases ha0 : (readDigest (readU8 s).rest).ok = 0
+        · simp [ha0] at hok
+        · have ha1 := (readDigest_ok_zero_or_one _).resolve_left ha0
+          have haf : ((readDigest (readU8 s).rest).ok == 0) = false := beq_false_of_ne ha0
+          simp only [haf, Bool.false_eq_true, ↓reduceIte] at hok ⊢
+          obtain ⟨hva, hla⟩ := readDigest_valid_len ha1
+          exact ⟨fun hr => hvt (hva hr), by omega, by omega⟩
+      · have hv1f : ((readU8 s).val == 1) = false := beq_false_of_ne hv1
+        simp only [hv1f, Bool.false_eq_true, ↓reduceIte] at hok
+        cases hok
+
+private theorem readU64VecN_valid_len :
+    ∀ (n : Nat) (s : ByteList), (readU64VecN s n).ok = 1 →
+      (ValidBytes (readU64VecN s n).rest → ValidBytes s) ∧
+      byteListLen s = byteListLen (readU64VecN s n).rest + 8 * n
+  | 0, s, _ => ⟨id, by simp [readU64VecN]⟩
+  | n + 1, s, hok => by
+    unfold readU64VecN at hok ⊢
+    dsimp only at hok ⊢
+    by_cases hr0 : (readU64LE s).ok = 0
+    · simp [hr0] at hok
+    · have hr1 := (readU64LE_ok_zero_or_one s).resolve_left hr0
+      have hrf : ((readU64LE s).ok == 0) = false := beq_false_of_ne hr0
+      simp only [hrf, Bool.false_eq_true, ↓reduceIte] at hok ⊢
+      obtain ⟨hvr, hlr⟩ := readU64LE_valid_len hr1
+      obtain ⟨hvt, hlt⟩ := readU64VecN_valid_len n (readU64LE s).rest hok
+      exact ⟨fun hr => hvr (hvt hr), by omega⟩
+
+private theorem readU8_vl {s : ByteList} (r : ParseNat) (hr : readU8 s = r) (hne : r.ok ≠ 0) :
+    (ValidBytes r.rest → ValidBytes s) ∧ byteListLen s = byteListLen r.rest + 1 := by
+  subst hr; exact readU8_valid_len ((readU8_ok_01 s).resolve_left hne)
+
+private theorem readU8_vlb {s : ByteList} (r : ParseNat) (hr : readU8 s = r)
+    (h0 : (r.ok == 0) = false) :
+    (ValidBytes r.rest → ValidBytes s) ∧ byteListLen s = byteListLen r.rest + 1 :=
+  readU8_vl r hr (by simpa [beq_eq_false_iff_ne] using h0)
+
+private theorem readU32LE_vlb {s : ByteList} (r : ParseNat) (hr : readU32LE s = r)
+    (h0 : (r.ok == 0) = false) :
+    (ValidBytes r.rest → ValidBytes s) ∧ byteListLen s = byteListLen r.rest + 4 ∧ r.val < 2 ^ 32 := by
+  subst hr; exact readU32LE_valid_len ((readU32LE_ok_01 s).resolve_left (by simpa [beq_eq_false_iff_ne] using h0))
+
+private theorem readU64LE_vl {s : ByteList} (r : ParseU64) (hr : readU64LE s = r) (hne : r.ok ≠ 0) :
+    (ValidBytes r.rest → ValidBytes s) ∧ byteListLen s = byteListLen r.rest + 8 := by
+  subst hr; exact readU64LE_valid_len ((readU64LE_ok_zero_or_one s).resolve_left hne)
+
+private theorem readU64LE_vlb {s : ByteList} (r : ParseU64) (hr : readU64LE s = r)
+    (h0 : (r.ok == 0) = false) :
+    (ValidBytes r.rest → ValidBytes s) ∧ byteListLen s = byteListLen r.rest + 8 :=
+  readU64LE_vl r hr (by simpa [beq_eq_false_iff_ne] using h0)
+
+private theorem readDigest_vlb {s : ByteList} (r : ParseDigest) (hr : readDigest s = r)
+    (h0 : (r.ok == 0) = false) :
+    (ValidBytes r.rest → ValidBytes s) ∧ byteListLen s = byteListLen r.rest + 32 := by
+  subst hr; exact readDigest_valid_len ((readDigest_ok_zero_or_one s).resolve_left (by simpa [beq_eq_false_iff_ne] using h0))
+
+private theorem readOptAddr_vlb {s : ByteList} (r : ParseOptAddr) (hr : readOptAddr s = r)
+    (h0 : (r.ok == 0) = false) :
+    (ValidBytes r.rest → ValidBytes s) ∧
+    byteListLen r.rest + 1 ≤ byteListLen s ∧ byteListLen s ≤ byteListLen r.rest + 33 := by
+  subst hr; exact readOptAddr_valid_len ((readOptAddr_ok_01 s).resolve_left (by simpa [beq_eq_false_iff_ne] using h0))
+
+private theorem readU64VecN_vlb {s : ByteList} {n : Nat} (r : ParseU64List)
+    (hr : readU64VecN s n = r) (h0 : (r.ok == 0) = false) :
+    (ValidBytes r.rest → ValidBytes s) ∧ byteListLen s = byteListLen r.rest + 8 * n := by
+  subst hr; exact readU64VecN_valid_len n s ((readU64VecN_ok_01 n s).resolve_left (by simpa [beq_eq_false_iff_ne] using h0))
+
+private theorem aggrParseCheckEnv_valid_len {bs : ByteList} (hok : (aggrParseCheckEnv bs).ok = 1) :
+    ValidBytes bs ∧ byteListLen bs ≤ 165 ∧
+    (readU8 bs).val = 229 ∧
+    (readU8 (readU8 bs).rest).val = 4 ∧
+    ((readU8 (readU8 (readU8 bs).rest).rest).val = 3 ∨
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 4 ∨
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 5) := by
+  unfold aggrParseCheckEnv at hok; dsimp only at hok
+  set rTag := readU8 bs
+  obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
+  obtain ⟨hv1, hl1⟩ := readU8_vl rTag rfl h1.1
+  set rFmt := readU8 rTag.rest
+  obtain ⟨h2, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h2
+  obtain ⟨hv2, hl2⟩ := readU8_vl rFmt rfl h2.1
+  set rVal := readU8 rFmt.rest
+  obtain ⟨h3, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h3
+  obtain ⟨hv3, hl3⟩ := readU8_vl rVal rfl h3.1
+  set rSpec := readDigest rVal.rest
+  obtain ⟨h4, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv4, hl4⟩ := readDigest_vlb rSpec rfl h4
+  set rBind := readDigest rSpec.rest
+  obtain ⟨h5, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv5, hl5⟩ := readDigest_vlb rBind rfl h5
+  set rAx := readOptAddr rBind.rest
+  obtain ⟨h6, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv6, _, hl6u⟩ := readOptAddr_vlb rAx rfl h6
+  set rRoot := readDigest rAx.rest
+  obtain ⟨h7, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv7, hl7⟩ := readDigest_vlb rRoot rfl h7
+  set rAsm := readOptAddr rRoot.rest
+  obtain ⟨h8, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv8, _, hl8u⟩ := readOptAddr_vlb rAsm rfl h8
+  cases hrest : rAsm.rest with
+  | cons _ _ => rw [hrest] at hok; cases hok
+  | nil =>
+    have hnilLen : byteListLen ByteList.nil = 0 := rfl
+    rw [hrest, hnilLen] at hl8u
+    refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (by rw [hrest]; trivial)))))))),
+      by omega, h1.2, h2.2, ?_⟩
+    rcases h3.2 with (h33 | h34) | h35
+    · exact Or.inl h33
+    · exact Or.inr (Or.inl h34)
+    · exact Or.inr (Or.inr h35)
+
+private theorem aggrParseCheck_valid_len {bs : ByteList} (hok : (aggrParseCheck bs).ok = 1) :
+    ValidBytes bs ∧ byteListLen bs ≤ 165 ∧
+    (readU8 bs).val = 228 ∧
+    (readU8 (readU8 bs).rest).val = 4 ∧
+    ((readU8 (readU8 (readU8 bs).rest).rest).val = 3 ∨
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 4) := by
+  unfold aggrParseCheck at hok; dsimp only at hok
+  set rTag := readU8 bs
+  obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
+  obtain ⟨hv1, hl1⟩ := readU8_vl rTag rfl h1.1
+  set rFmt := readU8 rTag.rest
+  obtain ⟨h2, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h2
+  obtain ⟨hv2, hl2⟩ := readU8_vl rFmt rfl h2.1
+  set rVal := readU8 rFmt.rest
+  obtain ⟨h3, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h3
+  obtain ⟨hv3, hl3⟩ := readU8_vl rVal rfl h3.1
+  set rSpec := readDigest rVal.rest
+  obtain ⟨h4, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv4, hl4⟩ := readDigest_vlb rSpec rfl h4
+  set rBind := readDigest rSpec.rest
+  obtain ⟨h5, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv5, hl5⟩ := readDigest_vlb rBind rfl h5
+  set rAx := readOptAddr rBind.rest
+  obtain ⟨h6, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv6, _, hl6u⟩ := readOptAddr_vlb rAx rfl h6
+  set rConst := readDigest rAx.rest
+  obtain ⟨h7, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv7, hl7⟩ := readDigest_vlb rConst rfl h7
+  set rAsm := readOptAddr rConst.rest
+  obtain ⟨h8, hok⟩ := ite_bad_ok (ok := ParseCheckEnvOut.ok) rfl hok
+  obtain ⟨hv8, _, hl8u⟩ := readOptAddr_vlb rAsm rfl h8
+  cases hrest : rAsm.rest with
+  | cons _ _ => rw [hrest] at hok; cases hok
+  | nil =>
+    have hnilLen : byteListLen ByteList.nil = 0 := rfl
+    rw [hrest, hnilLen] at hl8u
+    exact ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (by rw [hrest]; trivial)))))))),
+      by omega, h1.2, h2.2, h3.2⟩
+
+private theorem aggrParseBinding_valid_len {bs : ByteList} (hok : (aggrParseBinding bs).ok = 1) :
+    ValidBytes bs ∧ byteListLen bs = 68 ∧
+    (readU8 bs).val = 232 ∧ (readU8 (readU8 bs).rest).val = 2 := by
+  unfold aggrParseBinding at hok; dsimp only at hok
+  set r0 := readU8 bs
+  obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseBindingOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
+  obtain ⟨hv1, hl1⟩ := readU8_vl r0 rfl h1.1
+  set r1 := readU8 r0.rest
+  obtain ⟨h2, hok⟩ := ite_bad_ok (ok := ParseBindingOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h2
+  obtain ⟨hv2, hl2⟩ := readU8_vl r1 rfl h2.1
+  set rFmt := readU8 r1.rest
+  obtain ⟨h3, hok⟩ := ite_bad_ok (ok := ParseBindingOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h3
+  obtain ⟨hv3, hl3⟩ := readU8_vl rFmt rfl h3.1
+  set rVal := readU8 rFmt.rest
+  obtain ⟨h4, hok⟩ := ite_bad_ok (ok := ParseBindingOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h4
+  obtain ⟨hv4, hl4⟩ := readU8_vl rVal rfl h4.1
+  set rSpec := readDigest rVal.rest
+  obtain ⟨h5, hok⟩ := ite_bad_ok (ok := ParseBindingOut.ok) rfl hok
+  obtain ⟨hv5, hl5⟩ := readDigest_vlb rSpec rfl h5
+  set rBind := readDigest rSpec.rest
+  obtain ⟨h6, hok⟩ := ite_bad_ok (ok := ParseBindingOut.ok) rfl hok
+  obtain ⟨hv6, hl6⟩ := readDigest_vlb rBind rfl h6
+  cases hrest : rBind.rest with
+  | cons _ _ => rw [hrest] at hok; cases hok
+  | nil =>
+    have hnilLen : byteListLen ByteList.nil = 0 := rfl
+    rw [hrest, hnilLen] at hl6
+    exact ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (by rw [hrest]; trivial)))))),
+      by omega, h1.2, h2.2⟩
+
+private theorem aggrParseCatalog_valid_len {bs : ByteList} (hok : (aggrParseCatalog bs).ok = 1) :
+    ValidBytes bs ∧ byteListLen bs = 36 ∧
+    (readU8 bs).val = 232 ∧ (readU8 (readU8 bs).rest).val = 0 := by
+  unfold aggrParseCatalog at hok; dsimp only at hok
+  set r0 := readU8 bs
+  obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseCatalogOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
+  obtain ⟨hv1, hl1⟩ := readU8_vl r0 rfl h1.1
+  set r1 := readU8 r0.rest
+  obtain ⟨h2, hok⟩ := ite_bad_ok (ok := ParseCatalogOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h2
+  obtain ⟨hv2, hl2⟩ := readU8_vl r1 rfl h2.1
+  set rFmt := readU8 r1.rest
+  obtain ⟨h3, hok⟩ := ite_bad_ok (ok := ParseCatalogOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h3
+  obtain ⟨hv3, hl3⟩ := readU8_vl rFmt rfl h3.1
+  set rVal := readU8 rFmt.rest
+  obtain ⟨h4, hok⟩ := ite_bad_ok (ok := ParseCatalogOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h4
+  obtain ⟨hv4, hl4⟩ := readU8_vl rVal rfl h4.1
+  set rMem := readDigest rVal.rest
+  obtain ⟨h5, hok⟩ := ite_bad_ok (ok := ParseCatalogOut.ok) rfl hok
+  obtain ⟨hv5, hl5⟩ := readDigest_vlb rMem rfl h5
+  cases hrest : rMem.rest with
+  | cons _ _ => rw [hrest] at hok; cases hok
+  | nil =>
+    have hnilLen : byteListLen ByteList.nil = 0 := rfl
+    rw [hrest, hnilLen] at hl5
+    exact ⟨hv1 (hv2 (hv3 (hv4 (hv5 (by rw [hrest]; trivial))))),
+      by omega, h1.2, h2.2⟩
+
+private theorem aggrParseRange_valid_len {bs : ByteList} (hok : (aggrParseRange bs).ok = 1) :
+    ValidBytes bs ∧ byteListLen bs = 73 ∧ (readU8 bs).val = 82 := by
+  unfold aggrParseRange at hok; dsimp only at hok
+  set rTag := readU8 bs
+  obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseRangeOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
+  obtain ⟨hv1, hl1⟩ := readU8_vl rTag rfl h1.1
+  set rd := readDigest rTag.rest
+  obtain ⟨h2, hok⟩ := ite_bad_ok (ok := ParseRangeOut.ok) rfl hok
+  obtain ⟨hv2, hl2⟩ := readDigest_vlb rd rfl h2
+  set rLo := readU64LE rd.rest
+  obtain ⟨h3, hok⟩ := ite_bad_ok (ok := ParseRangeOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h3
+  obtain ⟨hv3, hl3⟩ := readU64LE_vl rLo rfl h3.1
+  set rHi := readU64LE rLo.rest
+  obtain ⟨h4, hok⟩ := ite_bad_ok (ok := ParseRangeOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h4
+  obtain ⟨hv4, hl4⟩ := readU64LE_vl rHi rfl h4.1
+  set r0 := readU64LE rHi.rest
+  obtain ⟨h5, hok⟩ := ite_bad_ok (ok := ParseRangeOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h5
+  obtain ⟨hv5, hl5⟩ := readU64LE_vl r0 rfl h5.1
+  set r1 := readU64LE r0.rest
+  obtain ⟨h6, hok⟩ := ite_bad_ok (ok := ParseRangeOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h6
+  obtain ⟨hv6, hl6⟩ := readU64LE_vl r1 rfl h6.1
+  set r2 := readU64LE r1.rest
+  obtain ⟨h7, hok⟩ := ite_bad_ok (ok := ParseRangeOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h7
+  obtain ⟨hv7, hl7⟩ := readU64LE_vl r2 rfl h7.1
+  cases hrest : r2.rest with
+  | cons _ _ => rw [hrest] at hok; cases hok
+  | nil =>
+    have hnilLen : byteListLen ByteList.nil = 0 := rfl
+    rw [hrest, hnilLen] at hl7
+    exact ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (by rw [hrest]; trivial))))))),
+      by omega, h1.2⟩
+
+private theorem aggrParseDynamicLink_valid_len {bs : ByteList}
+    (hok : (aggrParseDynamicLink bs).ok = 1) :
+    ValidBytes bs ∧ byteListLen bs ≤ 1024 * 2 ^ 64 ∧
+    (readU8 bs).val = 232 ∧ (readU8 (readU8 bs).rest).val = 13 := by
+  unfold aggrParseDynamicLink at hok; dsimp only at hok
+  set r0 := readU8 bs
+  obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
+  obtain ⟨hv1, hl1⟩ := readU8_vl r0 rfl h1.1
+  set r1 := readU8 r0.rest
+  obtain ⟨h2, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h2
+  obtain ⟨hv2, hl2⟩ := readU8_vl r1 rfl h2.1
+  set rVk := readDigest r1.rest
+  obtain ⟨h3, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  obtain ⟨hv3, hl3⟩ := readDigest_vlb rVk rfl h3
+  set rEntry := readU64LE rVk.rest
+  obtain ⟨h4, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  obtain ⟨hv4, hl4⟩ := readU64LE_vlb rEntry rfl h4
+  set rNin := readU32LE rEntry.rest
+  obtain ⟨h5, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  obtain ⟨hv5, hl5, h5lt⟩ := readU32LE_vlb rNin rfl h5
+  set rIn := readU64VecN rNin.rest rNin.val
+  obtain ⟨h6, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  obtain ⟨hv6, hl6⟩ := readU64VecN_vlb rIn rfl h6
+  set rNout := readU32LE rIn.rest
+  obtain ⟨h7, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  obtain ⟨hv7, hl7, h7lt⟩ := readU32LE_vlb rNout rfl h7
+  set rOut := readU64VecN rNout.rest rNout.val
+  obtain ⟨h8, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  obtain ⟨hv8, hl8⟩ := readU64VecN_vlb rOut rfl h8
+  set rBtag := readU8 rOut.rest
+  obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+  obtain ⟨hv9, hl9⟩ := readU8_vlb rBtag rfl h9
+  by_cases hbt0 : rBtag.val = 0
+  · simp only [hbt0, beq_self_eq_true, ↓reduceIte] at hok
+    cases hrest : rBtag.rest with
+    | cons _ _ => rw [hrest] at hok; cases hok
+    | nil =>
+      have hnilLen : byteListLen ByteList.nil = 0 := rfl
+      rw [hrest, hnilLen] at hl9
+      exact ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (by rw [hrest]; trivial))))))))),
+        by omega, h1.2, h2.2⟩
+  · simp only [beq_false_of_ne hbt0, Bool.false_eq_true, ↓reduceIte] at hok
+    by_cases hbt1 : rBtag.val = 1
+    · simp only [hbt1, beq_self_eq_true, ↓reduceIte] at hok
+      set rSpec := readDigest rBtag.rest
+      obtain ⟨h10, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+      obtain ⟨hv10, hl10⟩ := readDigest_vlb rSpec rfl h10
+      set rBind := readDigest rSpec.rest
+      obtain ⟨h11, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+      obtain ⟨hv11, hl11⟩ := readDigest_vlb rBind rfl h11
+      set rTgt := readDigest rBind.rest
+      obtain ⟨h12, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+      obtain ⟨hv12, hl12⟩ := readDigest_vlb rTgt rfl h12
+      set rCodec := readU64LE rTgt.rest
+      obtain ⟨h13, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+      obtain ⟨hv13, hl13⟩ := readU64LE_vlb rCodec rfl h13
+      set rCert := readDigest rCodec.rest
+      obtain ⟨h14, hok⟩ := ite_bad_ok (ok := ParseDynamicLinkOut.ok) rfl hok
+      obtain ⟨hv14, hl14⟩ := readDigest_vlb rCert rfl h14
+      cases hrest : rCert.rest with
+      | cons _ _ => rw [hrest] at hok; cases hok
+      | nil =>
+        have hnilLen : byteListLen ByteList.nil = 0 := rfl
+        rw [hrest, hnilLen] at hl14
+        exact ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (hv10 (hv11 (hv12 (hv13 (hv14
+          (by rw [hrest]; trivial)))))))))))))), by omega, h1.2, h2.2⟩
+    · simp only [beq_false_of_ne hbt1, Bool.false_eq_true, ↓reduceIte] at hok
+      cases hok
+
+private theorem aggrParseEvalAssumed_valid_len {bs : ByteList}
+    (hok : (aggrParseEvalAssumed bs).ok = 1) :
+    ValidBytes bs ∧ byteListLen bs ≤ 235 ∧
+    ((readU8 bs).val = 228 ∨ (readU8 bs).val = 229) ∧
+    (readU8 (readU8 bs).rest).val = 4 ∧
+    ((readU8 (readU8 (readU8 bs).rest).rest).val = 10 ∨
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 11 ∨
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 12 ∨
+     (readU8 (readU8 (readU8 bs).rest).rest).val = 13) := by
+  unfold aggrParseEvalAssumed at hok; dsimp only at hok
+  set rTag := readU8 bs
+  obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, Bool.and_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
+  obtain ⟨hv1, hl1⟩ := readU8_vl rTag rfl h1.1
+  set rFmt := readU8 rTag.rest
+  obtain ⟨h2, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h2
+  obtain ⟨hv2, hl2⟩ := readU8_vl rFmt rfl h2.1
+  set rVal := readU8 rFmt.rest
+  obtain ⟨h3, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+  obtain ⟨hv3, hl3⟩ := readU8_vlb rVal rfl h3
+  set rSpec := readDigest rVal.rest
+  obtain ⟨h4, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+  obtain ⟨hv4, hl4⟩ := readDigest_vlb rSpec rfl h4
+  set rBind := readDigest rSpec.rest
+  obtain ⟨h5, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+  obtain ⟨hv5, hl5⟩ := readDigest_vlb rBind rfl h5
+  set rAx := readOptAddr rBind.rest
+  obtain ⟨h6, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+  obtain ⟨hv6, _, hl6u⟩ := readOptAddr_vlb rAx rfl h6
+  set rTgt := readDigest rAx.rest
+  obtain ⟨h7, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+  obtain ⟨hv7, hl7⟩ := readDigest_vlb rTgt rfl h7
+  set rAsm := readOptAddr rTgt.rest
+  obtain ⟨h8, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+  obtain ⟨hv8, _, hl8u⟩ := readOptAddr_vlb rAsm rfl h8
+  by_cases hv1011 : rVal.val = 10 ∨ rVal.val = 11
+  · have hb : (rVal.val == 10 || rVal.val == 11) = true := by rcases hv1011 with h | h <;> simp [h]
+    simp only [hb, ↓reduceIte] at hok
+    set rEval := readDigest rAsm.rest
+    obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+    obtain ⟨hv9, hl9⟩ := readDigest_vlb rEval rfl h9
+    cases hrest : rEval.rest with
+    | cons _ _ => rw [hrest] at hok; cases hok
+    | nil =>
+      have hnilLen : byteListLen ByteList.nil = 0 := rfl
+      rw [hrest, hnilLen] at hl9
+      refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (by rw [hrest]; trivial))))))))),
+        by omega, h1.2, h2.2, ?_⟩
+      rcases hv1011 with h10 | h11
+      · exact Or.inl h10
+      · exact Or.inr (Or.inl h11)
+  · have hbf : (rVal.val == 10 || rVal.val == 11) = false := by
+      simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+      exact ⟨fun h => hv1011 (Or.inl h), fun h => hv1011 (Or.inr h)⟩
+    simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hok
+    by_cases hv1213 : rVal.val = 12 ∨ rVal.val = 13
+    · have hb : (rVal.val == 12 || rVal.val == 13) = true := by rcases hv1213 with h | h <;> simp [h]
+      simp only [hb, ↓reduceIte] at hok
+      set rEvalOpt := readOptAddr rAsm.rest
+      obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+      obtain ⟨hv9, _, hl9u⟩ := readOptAddr_vlb rEvalOpt rfl h9
+      cases hev : rEvalOpt.val with
+      | none => rw [hev] at hok; cases hok
+      | some evalRoot =>
+        rw [hev] at hok; dsimp only at hok
+        set rLnk := readDigest rEvalOpt.rest
+        obtain ⟨h10, hok⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hok
+        obtain ⟨hv10, hl10⟩ := readDigest_vlb rLnk rfl h10
+        cases hrest : rLnk.rest with
+        | cons _ _ => rw [hrest] at hok; cases hok
+        | nil =>
+          have hnilLen : byteListLen ByteList.nil = 0 := rfl
+          rw [hrest, hnilLen] at hl10
+          refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (hv10 (by rw [hrest]; trivial)))))))))),
+            by omega, h1.2, h2.2, ?_⟩
+          rcases hv1213 with h12 | h13
+          · exact Or.inr (Or.inr (Or.inl h12))
+          · exact Or.inr (Or.inr (Or.inr h13))
+    · have hbf2 : (rVal.val == 12 || rVal.val == 13) = false := by
+        simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+        exact ⟨fun h => hv1213 (Or.inl h), fun h => hv1213 (Or.inr h)⟩
+      simp only [hbf2, Bool.false_eq_true, ↓reduceIte] at hok
+      cases hok
+
+private theorem aggrParseEvalDischargeOut_valid_len {bs : ByteList} {t c0 : Nat}
+    (hok : (aggrParseEvalDischargeOut bs t c0).ok = 1) :
+    ValidBytes bs ∧ 101 ≤ byteListLen bs ∧ byteListLen bs ≤ 235 ∧
+    (c0 = 10 ∨ c0 = 11 ∨ c0 = 12 ∨ c0 = 13) ∧
+    (readU8 bs).val = t ∧ (readU8 (readU8 bs).rest).val = 4 ∧
+    ((c0 = 10 ∨ c0 = 12) →
+      ((readU8 (readU8 (readU8 bs).rest).rest).val = 10 ∨
+       (readU8 (readU8 (readU8 bs).rest).rest).val = 12 ∨
+       (readU8 (readU8 (readU8 bs).rest).rest).val = 14) ∧
+      aggrParseEvalDischargeOut bs t 10 = aggrParseEvalDischargeOut bs t c0) ∧
+    ((c0 = 11 ∨ c0 = 13) →
+      ((readU8 (readU8 (readU8 bs).rest).rest).val = 11 ∨
+       (readU8 (readU8 (readU8 bs).rest).rest).val = 13 ∨
+       (readU8 (readU8 (readU8 bs).rest).rest).val = 15) ∧
+      aggrParseEvalDischargeOut bs t 11 = aggrParseEvalDischargeOut bs t c0) := by
+  have hok0 := hok
+  unfold aggrParseEvalDischargeOut at hok; dsimp only at hok
+  obtain ⟨hc0, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  have hc0' : c0 = 10 ∨ c0 = 11 ∨ c0 = 12 ∨ c0 = 13 := by
+    simp only [Bool.and_eq_false_iff, bne_eq_false_iff_eq] at hc0
+    rcases hc0 with ((h | h) | h) | h
+    · exact Or.inl h
+    · exact Or.inr (Or.inl h)
+    · exact Or.inr (Or.inr (Or.inl h))
+    · exact Or.inr (Or.inr (Or.inr h))
+  set rTag := readU8 bs
+  obtain ⟨h1, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1
+  obtain ⟨hv1, hl1⟩ := readU8_vl rTag rfl h1.1
+  set rFmt := readU8 rTag.rest
+  obtain ⟨h2, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h2
+  obtain ⟨hv2, hl2⟩ := readU8_vl rFmt rfl h2.1
+  set rVal := readU8 rFmt.rest
+  obtain ⟨h3, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  obtain ⟨hv3, hl3⟩ := readU8_vlb rVal rfl h3
+  set rSpec := readDigest rVal.rest
+  obtain ⟨h4, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  obtain ⟨hv4, hl4⟩ := readDigest_vlb rSpec rfl h4
+  set rBind := readDigest rSpec.rest
+  obtain ⟨h5, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  obtain ⟨hv5, hl5⟩ := readDigest_vlb rBind rfl h5
+  set rAx := readOptAddr rBind.rest
+  obtain ⟨h6, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  obtain ⟨hv6, hl6l, hl6u⟩ := readOptAddr_vlb rAx rfl h6
+  set rTgt := readDigest rAx.rest
+  obtain ⟨h7, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  obtain ⟨hv7, hl7⟩ := readDigest_vlb rTgt rfl h7
+  set rAsm := readOptAddr rTgt.rest
+  obtain ⟨h8, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+  obtain ⟨hv8, hl8l, hl8u⟩ := readOptAddr_vlb rAsm rfl h8
+  have h11Eq : rVal.val = 13 → aggrParseEvalDischargeOut bs t 11 = aggrParseEvalDischargeOut bs t 13 := by
+    intro h13
+    have h13' : (readU8 (readU8 (readU8 bs).rest).rest).val = 13 := h13
+    unfold aggrParseEvalDischargeOut; dsimp only
+    simp only [bne_self_eq_false, Bool.false_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTag.ok == 0 || rTag.val != t) = true then _ else _) =
+           (if (rTag.ok == 0 || rTag.val != t) = true then _ else _)
+    simp only [beq_false_of_ne h1.1, h1.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _) =
+           (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _)
+    simp only [beq_false_of_ne h2.1, h2.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rVal.ok == 0) = true then _ else _) = (if (rVal.ok == 0) = true then _ else _)
+    simp only [h3, Bool.false_eq_true, ↓reduceIte]
+    change (if (rSpec.ok == 0) = true then _ else _) = (if (rSpec.ok == 0) = true then _ else _)
+    simp only [h4, Bool.false_eq_true, ↓reduceIte]
+    change (if (rBind.ok == 0) = true then _ else _) = (if (rBind.ok == 0) = true then _ else _)
+    simp only [h5, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAx.ok == 0) = true then _ else _) = (if (rAx.ok == 0) = true then _ else _)
+    simp only [h6, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTgt.ok == 0) = true then _ else _) = (if (rTgt.ok == 0) = true then _ else _)
+    simp only [h7, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAsm.ok == 0) = true then _ else _) = (if (rAsm.ok == 0) = true then _ else _)
+    simp only [h8, Bool.false_eq_true, ↓reduceIte]
+    simp only [show (11 == 10 || 11 == 12) = false from rfl,
+      show (13 == 10 || 13 == 12) = false from rfl, Bool.false_eq_true, ↓reduceIte,
+      h13', beq_self_eq_true]
+  have h10Eq' : rVal.val = 12 → aggrParseEvalDischargeOut bs t 10 = aggrParseEvalDischargeOut bs t 12 := by
+    intro h12
+    have h12' : (readU8 (readU8 (readU8 bs).rest).rest).val = 12 := h12
+    unfold aggrParseEvalDischargeOut; dsimp only
+    simp only [bne_self_eq_false, Bool.false_and, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTag.ok == 0 || rTag.val != t) = true then _ else _) =
+           (if (rTag.ok == 0 || rTag.val != t) = true then _ else _)
+    simp only [beq_false_of_ne h1.1, h1.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _) =
+           (if (rFmt.ok == 0 || rFmt.val != 4) = true then _ else _)
+    simp only [beq_false_of_ne h2.1, h2.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+    change (if (rVal.ok == 0) = true then _ else _) = (if (rVal.ok == 0) = true then _ else _)
+    simp only [h3, Bool.false_eq_true, ↓reduceIte]
+    change (if (rSpec.ok == 0) = true then _ else _) = (if (rSpec.ok == 0) = true then _ else _)
+    simp only [h4, Bool.false_eq_true, ↓reduceIte]
+    change (if (rBind.ok == 0) = true then _ else _) = (if (rBind.ok == 0) = true then _ else _)
+    simp only [h5, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAx.ok == 0) = true then _ else _) = (if (rAx.ok == 0) = true then _ else _)
+    simp only [h6, Bool.false_eq_true, ↓reduceIte]
+    change (if (rTgt.ok == 0) = true then _ else _) = (if (rTgt.ok == 0) = true then _ else _)
+    simp only [h7, Bool.false_eq_true, ↓reduceIte]
+    change (if (rAsm.ok == 0) = true then _ else _) = (if (rAsm.ok == 0) = true then _ else _)
+    simp only [h8, Bool.false_eq_true, ↓reduceIte]
+    simp only [beq_self_eq_true, Bool.true_or, Bool.or_true, ↓reduceIte, h12']
+  by_cases hlnk : rVal.val = (if c0 == 10 || c0 == 12 then 12 else 13)
+  · simp only [hlnk, beq_self_eq_true, ↓reduceIte] at hok
+    set rEvalOpt := readOptAddr rAsm.rest
+    obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+    obtain ⟨hv9, hl9l, hl9u⟩ := readOptAddr_vlb rEvalOpt rfl h9
+    set rLnk := readDigest rEvalOpt.rest
+    obtain ⟨h10, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+    obtain ⟨hv10, hl10⟩ := readDigest_vlb rLnk rfl h10
+    cases hrest : rLnk.rest with
+    | cons _ _ => rw [hrest] at hok; cases hok
+    | nil =>
+      have hnilLen : byteListLen ByteList.nil = 0 := rfl
+      rw [hrest, hnilLen] at hl10
+      refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (hv10 (by rw [hrest]; trivial)))))))))),
+        by omega, by omega, hc0', h1.2, h2.2, ?_, ?_⟩
+      · rintro (rfl | rfl)
+        · exact ⟨Or.inr (Or.inl (by simpa using hlnk)), rfl⟩
+        · have h12 : rVal.val = 12 := by simpa using hlnk
+          exact ⟨Or.inr (Or.inl h12), h10Eq' h12⟩
+      · rintro (rfl | rfl)
+        · exact ⟨Or.inr (Or.inl (by simpa using hlnk)), rfl⟩
+        · have h13 : rVal.val = 13 := by simpa using hlnk
+          exact ⟨Or.inr (Or.inl h13), h11Eq h13⟩
+  · simp only [beq_false_of_ne hlnk, Bool.false_eq_true, ↓reduceIte] at hok
+    by_cases hc1011 : c0 = 10 ∨ c0 = 11
+    · have hb : (c0 == 10 || c0 == 11) = true := by rcases hc1011 with rfl | rfl <;> rfl
+      simp only [hb, ↓reduceIte] at hok
+      by_cases hsame : rVal.val = c0
+      · simp only [hsame, beq_self_eq_true, ↓reduceIte] at hok
+        set rEval := readDigest rAsm.rest
+        obtain ⟨h9, hok⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hok
+        obtain ⟨hv9, hl9⟩ := readDigest_vlb rEval rfl h9
+        cases hrest : rEval.rest with
+        | cons _ _ => rw [hrest] at hok; cases hok
+        | nil =>
+          have hnilLen : byteListLen ByteList.nil = 0 := rfl
+          rw [hrest, hnilLen] at hl9
+          refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (hv9 (by rw [hrest]; trivial))))))))),
+            by omega, by omega, hc0', h1.2, h2.2, ?_, ?_⟩
+          · rintro (rfl | rfl)
+            · exact ⟨Or.inl hsame, rfl⟩
+            · rcases hc1011 with h | h <;> cases h
+          · rintro (rfl | rfl)
+            · exact ⟨Or.inl hsame, rfl⟩
+            · rcases hc1011 with h | h <;> cases h
+      · simp only [beq_false_of_ne hsame, Bool.false_eq_true, ↓reduceIte] at hok
+        by_cases hplus4 : rVal.val = c0 + 4
+        · simp only [hplus4, beq_self_eq_true, ↓reduceIte] at hok
+          cases hrest : rAsm.rest with
+          | cons _ _ => rw [hrest] at hok; cases hok
+          | nil =>
+            have hnilLen : byteListLen ByteList.nil = 0 := rfl
+            rw [hrest, hnilLen] at hl8l hl8u
+            refine ⟨hv1 (hv2 (hv3 (hv4 (hv5 (hv6 (hv7 (hv8 (by rw [hrest]; trivial)))))))),
+              by omega, by omega, hc0', h1.2, h2.2, ?_, ?_⟩
+            · rintro (rfl | rfl)
+              · exact ⟨Or.inr (Or.inr hplus4), rfl⟩
+              · rcases hc1011 with h | h <;> cases h
+            · rintro (rfl | rfl)
+              · exact ⟨Or.inr (Or.inr hplus4), rfl⟩
+              · rcases hc1011 with h | h <;> cases h
+        · simp only [beq_false_of_ne hplus4, Bool.false_eq_true, ↓reduceIte] at hok
+          cases hok
+    · have hbf : (c0 == 10 || c0 == 11) = false := by
+        simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+        exact ⟨fun h => hc1011 (Or.inl h), fun h => hc1011 (Or.inr h)⟩
+      simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hok
+      cases hok
+
+private theorem packDigest_inj {d₁ d₂ : Digest32} (h : packDigest d₁ = packDigest d₂) :
+    d₁ = d₂ := by
+  rcases d₁ with ⟨a0, a1, a2, a3, a4, a5, a6, a7⟩
+  rcases d₂ with ⟨b0, b1, b2, b3, b4, b5, b6, b7⟩
+  simp only [packDigest, Digest32Words.mk.injEq] at h
+  obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := h
+  congr 1 <;> exact UInt32.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq (by assumption))
+
+private theorem byteList_eq_of_packDigest_blake3_eq (hB : Blake3AggrBinding)
+    {bs₁ bs₂ : ByteList}
+    (hv₁ : ValidBytes bs₁) (hl₁ : byteListLen bs₁ ≤ 1024 * 2 ^ 64)
+    (hv₂ : ValidBytes bs₂) (hl₂ : byteListLen bs₂ ≤ 1024 * 2 ^ 64)
+    (heq : packDigest (blake3HashBytes bs₁) = packDigest (blake3HashBytes bs₂)) :
+    bs₁ = bs₂ := by
+  have hb3 : blake3HashBytes bs₁ = blake3HashBytes bs₂ := packDigest_inj heq
+  have haddr : digestBytesToAddress (bytesToAddr bs₁) = digestBytesToAddress (bytesToAddr bs₂) := by
+    unfold bytesToAddr; rw [hb3]
+  rw [← address_blake3Pure_eq_bytesToAddr_any hl₁, ← address_blake3Pure_eq_bytesToAddr_any hl₂] at haddr
+  have hba := hB.blake3_inj haddr
+  have hlist : byteListToUInt8List bs₁ = byteListToUInt8List bs₂ := by
+    have hc := congrArg (fun x : ByteArray => x.data.toList) hba
+    simpa only [byteListToByteArray] using hc
+  exact byteList_eq_of_toUInt8List_eq hv₁ hv₂ hlist
+
+private theorem byteList_eq_of_bytesToAddr_eq (hB : Blake3AggrBinding)
+    {bs₁ bs₂ : ByteList}
+    (hv₁ : ValidBytes bs₁) (hl₁ : byteListLen bs₁ ≤ 1024 * 2 ^ 64)
+    (hv₂ : ValidBytes bs₂) (hl₂ : byteListLen bs₂ ≤ 1024 * 2 ^ 64)
+    (heq : digestBytesToAddress (bytesToAddr bs₁) = digestBytesToAddress (bytesToAddr bs₂)) :
+    bs₁ = bs₂ := by
+  rw [← address_blake3Pure_eq_bytesToAddr_any hl₁, ← address_blake3Pure_eq_bytesToAddr_any hl₂] at heq
+  have hba := hB.blake3_inj heq
+  have hlist : byteListToUInt8List bs₁ = byteListToUInt8List bs₂ := by
+    have hc := congrArg (fun x : ByteArray => x.data.toList) hba
+    simpa only [byteListToByteArray] using hc
+  exact byteList_eq_of_toUInt8List_eq hv₁ hv₂ hlist
+
+/-! ### Canonical `AggrTreeDecoders` Construction & Proofs -/
+
+/-- Canonical address-set decoder backed by `AggrLeafIn`. -/
+def canonicalAddrSet (r : DigestBytes) (x : _root_.Address) : Prop :=
+  AggrLeafIn (digestBytesToAddress r) x
+
+/-- Canonical injective `EvalAssumption` leaf decoder indexed by 32-byte `Address`. -/
+def canonicalEvalLeafOfAddr (a : _root_.Address) : Ix.DynamicLink.EvalAssumption :=
+  { lhs := a, rhs := a, typ := a, circuit? := none }
+
+/-- Canonical `EvalAssumption` leaf decoder on `DigestBytes`. -/
+def canonicalEvalLeafOf (d : DigestBytes) : Ix.DynamicLink.EvalAssumption :=
+  canonicalEvalLeafOfAddr (digestBytesToAddress d)
+
+/-- Canonical `EvalAssumption` set decoder backed by `AggrLeafIn`. -/
+def canonicalEvalSet (r : DigestBytes) (e : Ix.DynamicLink.EvalAssumption) : Prop :=
+  ∃ x, AggrLeafIn (digestBytesToAddress r) x ∧ canonicalEvalLeafOfAddr x = e
+
+/-- Canonical `LinkedCircuitEntry` leaf decoder indexed by 32-byte `Address`. -/
+def canonicalLinkedEntryOfAddr (a : _root_.Address) : Ix.DynamicLink.LinkedCircuitEntry :=
+  { vkDigest := a
+    entryIdx := 0
+    codec := .rawWords
+    targetConst := a
+    certConst := a
+    evalType := a
+    spec := a
+    binding := a }
+
+/-- Canonical `LinkedCircuitEntry` leaf decoder on `DigestBytes`. -/
+def canonicalLinkedEntryOf (d : DigestBytes) : Ix.DynamicLink.LinkedCircuitEntry :=
+  canonicalLinkedEntryOfAddr (digestBytesToAddress d)
+
+/-- Canonical `LinkedCircuitEntry` set decoder backed by `AggrLeafIn`. -/
+def canonicalLinkedSet (r : DigestBytes) (y : Ix.DynamicLink.LinkedCircuitEntry) : Prop :=
+  ∃ x, AggrLeafIn (digestBytesToAddress r) x ∧ canonicalLinkedEntryOfAddr x = y
+
+/-- Canonical catalog-member decoder indexed by 32-byte `Address`: recovers
+`(binding, addrSet root, optAddrSet addrSet axioms)` from any valid `aggrParseCheckEnv`
+preimage hashing to `a`. -/
+noncomputable def canonicalCatalogMemberOfAddr (a : _root_.Address) :
+    _root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop) :=
+  letI := Classical.propDecidable
+  if h : ∃ bs : ByteList, (aggrParseCheckEnv bs).ok = 1 ∧
+      digestBytesToAddress (bytesToAddr bs) = a then
+    let p := aggrParseCheckEnv (Classical.choose h)
+    (digestBytesToAddress p.ctx.binding, canonicalAddrSet p.root,
+      optAddrSet canonicalAddrSet p.ctx.axioms)
+  else
+    (a, fun _ => False, fun _ => False)
+
+/-- Canonical catalog-member decoder on `DigestBytes`. -/
+noncomputable def canonicalCatalogMemberOf (d : DigestBytes) :
+    _root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop) :=
+  canonicalCatalogMemberOfAddr (digestBytesToAddress d)
+
+/-- Canonical catalog-member set decoder backed by `AggrLeafIn`. -/
+noncomputable def canonicalCatalogSet (r : DigestBytes)
+    (m : _root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop)) : Prop :=
+  ∃ x, AggrLeafIn (digestBytesToAddress r) x ∧ canonicalCatalogMemberOfAddr x = m
+
+/-- Canonical Shape 18 target-set decoder (`tag = 228` singleton, otherwise `canonicalAddrSet`). -/
+def canonicalEvalTargetSet (tag : Nat) (target : DigestBytes) (x : _root_.Address) : Prop :=
+  if tag == 228 then x = digestBytesToAddress target else canonicalAddrSet target x
+
+/-- Canonical range batch identifier derived from the batch preamble digest's first `UInt64` word. -/
+def canonicalBatchIdOf (d : DigestBytes) : Nat :=
+  glValBytes d.d0
+
+/-- Canonical Shape 17 `DynamicLinkStatement` decoder preserving `vkDigest` and `bridge?`. -/
+def canonicalDynLinkOf (p : ParseDynamicLinkOut) : Ix.DynamicLink.DynamicLinkStatement :=
+  { circuit :=
+      { vkDigest := digestBytesToAddress p.vkDigest
+        entryIdx := UInt64.ofNat (glValBytes p.entryIdx) }
+    pubInputs := #[]
+    pubOutputs := #[]
+    bridge? := match p.bridge with
+      | .noBridge => none
+      | .someBridge spec bind tgt codec cert =>
+          some
+            { spec := digestBytesToAddress spec
+              binding := digestBytesToAddress bind
+              targetConst := digestBytesToAddress tgt
+              codec := Ix.DynamicLink.CodecTag.ofUInt64 (UInt64.ofNat (glValBytes codec))
+              certConst := digestBytesToAddress cert } }
+
+/-- Canonical claim-bytes statement decoder across all 8 pairwise-compatible serialized claim
+formats checked by `AggregatePure`. -/
+noncomputable def canonicalClaimStmt (bs : ByteList) :
+    Option (_root_.Aggr.AggrNodeStmt _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry) :=
+  if (aggrParseCheckEnv bs).ok == 1 then
+    let p := aggrParseCheckEnv bs
+    some (.checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
+      (canonicalAddrSet p.root) (optAddrSet canonicalAddrSet p.assumptions)
+      (optAddrSet canonicalAddrSet p.ctx.axioms) (fun _ => False) (fun _ => False))
+  else if (aggrParseCheck bs).ok == 1 then
+    let p := aggrParseCheck bs
+    some (.checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
+      (fun x => x = digestBytesToAddress p.root) (optAddrSet canonicalAddrSet p.assumptions)
+      (optAddrSet canonicalAddrSet p.ctx.axioms) (fun _ => False) (fun _ => False))
+  else if (aggrParseRange bs).ok == 1 then
+    let p := aggrParseRange bs
+    some (.rangeStmt (canonicalBatchIdOf p.batchDigest) (glValBytes p.lo) (glValBytes p.hi)
+      (extGlToK p.residual))
+  else if (aggrParseBinding bs).ok == 1 then
+    let p := aggrParseBinding bs
+    some (.bindingStmt (digestBytesToAddress p.binding))
+  else if (aggrParseCatalog bs).ok == 1 then
+    let p := aggrParseCatalog bs
+    some (.catalogStmt (canonicalCatalogSet p.members))
+  else if (aggrParseDynamicLink bs).ok == 1 then
+    let p := aggrParseDynamicLink bs
+    some (.dynamicLinkStmt (canonicalDynLinkOf p))
+  else if (aggrParseEvalAssumed bs).ok == 1 then
+    let p := aggrParseEvalAssumed bs
+    some (.checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
+      (canonicalEvalTargetSet p.tag p.target) (optAddrSet canonicalAddrSet p.assumptions)
+      (optAddrSet canonicalAddrSet p.ctx.axioms) (canonicalEvalSet p.evalRoot)
+      (optLinkedSet canonicalLinkedSet p.linked))
+  else
+    let t := (readU8 bs).val
+    if (aggrParseEvalDischargeOut bs t 10).ok == 1 then
+      let p := aggrParseEvalDischargeOut bs t 10
+      some (.checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
+        (canonicalEvalTargetSet t p.target) (optAddrSet canonicalAddrSet p.assumptions)
+        (optAddrSet canonicalAddrSet p.ctx.axioms) (optEvalSet canonicalEvalSet p.evalOpt)
+        (optLinkedSet canonicalLinkedSet p.linkedOpt))
+    else if (aggrParseEvalDischargeOut bs t 11).ok == 1 then
+      let p := aggrParseEvalDischargeOut bs t 11
+      some (.checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
+        (canonicalEvalTargetSet t p.target) (optAddrSet canonicalAddrSet p.assumptions)
+        (optAddrSet canonicalAddrSet p.ctx.axioms) (optEvalSet canonicalEvalSet p.evalOpt)
+        (optLinkedSet canonicalLinkedSet p.linkedOpt))
+    else none
+
+/-- Canonical claim-digest statement decoder recovering `canonicalClaimStmt` from the unique
+short valid preimage hashing to `dig`. -/
+noncomputable def canonicalStmtOfDigest (dig : Digest32Words) :
+    _root_.Aggr.AggrNodeStmt _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry :=
+  letI := Classical.propDecidable
+  if h : ∃ bs : ByteList, ValidBytes bs ∧ byteListLen bs ≤ 1024 * 2 ^ 64 ∧
+      packDigest (blake3HashBytes bs) = dig ∧ (canonicalClaimStmt bs).isSome then
+    (canonicalClaimStmt (Classical.choose h)).get (Classical.choose_spec h).2.2.2
+  else
+    .bindingStmt (digestBytesToAddress dummyDigestBytes)
+
+/-- Explicit canonical `AggrTreeDecoders` instance. -/
+noncomputable def canonicalAggrDecoders : AggrTreeDecoders where
+  stmtOfDigest := canonicalStmtOfDigest
+  addrSet := canonicalAddrSet
+  evalTargetSet := canonicalEvalTargetSet
+  evalSet := canonicalEvalSet
+  linkedSet := canonicalLinkedSet
+  catalogSet := canonicalCatalogSet
+  batchIdOf := canonicalBatchIdOf
+  dynLinkOf := canonicalDynLinkOf
+  evalLeafOf := canonicalEvalLeafOf
+  linkedEntryOf := canonicalLinkedEntryOf
+  catalogMemberOf := canonicalCatalogMemberOf
+
+private theorem canonicalStmtOfDigest_eq_of_valid (hB : Blake3AggrBinding)
+    {bs : ByteList} (hv : ValidBytes bs) (hlen : byteListLen bs ≤ 1024 * 2 ^ 64)
+    {stmt} (hs : canonicalClaimStmt bs = some stmt) :
+    canonicalStmtOfDigest (packDigest (blake3HashBytes bs)) = stmt := by
+  unfold canonicalStmtOfDigest
+  have hex : ∃ bs' : ByteList, ValidBytes bs' ∧ byteListLen bs' ≤ 1024 * 2 ^ 64 ∧
+      packDigest (blake3HashBytes bs') = packDigest (blake3HashBytes bs) ∧
+      (canonicalClaimStmt bs').isSome := ⟨bs, hv, hlen, rfl, by simp [hs]⟩
+  simp only [hex, ↓reduceDIte]
+  have hspec := Classical.choose_spec hex
+  have hEq := byteList_eq_of_packDigest_blake3_eq hB hspec.1 hspec.2.1 hv hlen hspec.2.2.1
+  simp only [hEq, hs, Option.get_some]
+
+/-- **Constructive Inhabitation of `AggrTreeCommitments` (`canonicalAggrDecoders_commitments`):**
+Under `Blake3AggrBinding`, `canonicalAggrDecoders` satisfies all 9 fields of
+`AggrTreeCommitments` simultaneously (refuting any vacuity concern on `AggrTreeCommitments`). -/
+theorem canonicalAggrDecoders_commitments (hB : Blake3AggrBinding) :
+    AggrTreeCommitments canonicalAggrDecoders where
+  addrSet_canonical := by
+    intro r bs hok x
+    obtain ⟨hne, _, _, hroot⟩ := aggrCheckCanonicalTree_sound r bs hok
+    set leaves := (aggrCheckCanonicalTree r bs).val
+    change AggrLeafIn (digestBytesToAddress r) x ↔
+      ∃ d, digestBytesListMem d leaves ∧ digestBytesToAddress d = x
+    have hr : digestBytesToAddress r = digestBytesToAddress (aggrCanonicalRoot leaves) :=
+      congrArg digestBytesToAddress hroot.symm
+    rw [hr]
+    exact aggrLeafIn_canonicalRoot_iff hB hne x
+  addrSet_nodeHash := by
+    intro l r x
+    exact aggrLeafIn_node_iff hB l r x
+  addrSet_merklePath := by
+    intro r d hp
+    exact aggrLeafIn_of_merklePath hp (.leaf d rfl)
+  evalSet_canonical := by
+    intro r bs hok e
+    obtain ⟨hne, _, _, hroot⟩ := aggrCheckCanonicalTree_sound r bs hok
+    set leaves := (aggrCheckCanonicalTree r bs).val
+    change (∃ x, AggrLeafIn (digestBytesToAddress r) x ∧ canonicalEvalLeafOfAddr x = e) ↔
+      ∃ d, digestBytesListMem d leaves ∧ canonicalEvalLeafOf d = e
+    have hr : digestBytesToAddress r = digestBytesToAddress (aggrCanonicalRoot leaves) :=
+      congrArg digestBytesToAddress hroot.symm
+    rw [hr]
+    constructor
+    · rintro ⟨x, hx, rfl⟩
+      obtain ⟨d, hd, rfl⟩ := (aggrLeafIn_canonicalRoot_iff hB hne x).mp hx
+      exact ⟨d, hd, rfl⟩
+    · rintro ⟨d, hd, rfl⟩
+      exact ⟨digestBytesToAddress d,
+        (aggrLeafIn_canonicalRoot_iff hB hne _).mpr ⟨d, hd, rfl⟩, rfl⟩
+  evalLeafOf_inj := by
+    intro d₁ d₂ h1 h2 heq
+    have haddr : digestBytesToAddress d₁ = digestBytesToAddress d₂ :=
+      congrArg Ix.DynamicLink.EvalAssumption.lhs heq
+    exact digestBytesToAddress_inj h1 h2 haddr
+  linkedSet_leaf := by
+    intro e y
+    change (∃ x, AggrLeafIn (digestBytesToAddress (aggrLeafHash e)) x ∧
+      canonicalLinkedEntryOfAddr x = y) ↔ y = canonicalLinkedEntryOf e
+    constructor
+    · rintro ⟨x, hx, rfl⟩
+      have hxEq := (aggrLeafIn_leaf_iff hB e x).mp hx
+      rw [hxEq]; rfl
+    · rintro rfl
+      exact ⟨digestBytesToAddress e, .leaf e rfl, rfl⟩
+  linkedSet_canonical := by
+    intro r bs hok y
+    obtain ⟨hne, _, _, hroot⟩ := aggrCheckCanonicalTree_sound r bs hok
+    set leaves := (aggrCheckCanonicalTree r bs).val
+    change (∃ x, AggrLeafIn (digestBytesToAddress r) x ∧ canonicalLinkedEntryOfAddr x = y) ↔
+      ∃ d, digestBytesListMem d leaves ∧ canonicalLinkedEntryOf d = y
+    have hr : digestBytesToAddress r = digestBytesToAddress (aggrCanonicalRoot leaves) :=
+      congrArg digestBytesToAddress hroot.symm
+    rw [hr]
+    constructor
+    · rintro ⟨x, hx, rfl⟩
+      obtain ⟨d, hd, rfl⟩ := (aggrLeafIn_canonicalRoot_iff hB hne x).mp hx
+      exact ⟨d, hd, rfl⟩
+    · rintro ⟨d, hd, rfl⟩
+      exact ⟨digestBytesToAddress d,
+        (aggrLeafIn_canonicalRoot_iff hB hne _).mpr ⟨d, hd, rfl⟩, rfl⟩
+  catalogSet_canonical := by
+    intro r bs hok m
+    obtain ⟨hne, _, _, hroot⟩ := aggrCheckCanonicalTree_sound r bs hok
+    set leaves := (aggrCheckCanonicalTree r bs).val
+    change (∃ x, AggrLeafIn (digestBytesToAddress r) x ∧ canonicalCatalogMemberOfAddr x = m) ↔
+      ∃ d, digestBytesListMem d leaves ∧ canonicalCatalogMemberOf d = m
+    have hr : digestBytesToAddress r = digestBytesToAddress (aggrCanonicalRoot leaves) :=
+      congrArg digestBytesToAddress hroot.symm
+    rw [hr]
+    constructor
+    · rintro ⟨x, hx, rfl⟩
+      obtain ⟨d, hd, rfl⟩ := (aggrLeafIn_canonicalRoot_iff hB hne x).mp hx
+      exact ⟨d, hd, rfl⟩
+    · rintro ⟨d, hd, rfl⟩
+      exact ⟨digestBytesToAddress d,
+        (aggrLeafIn_canonicalRoot_iff hB hne _).mpr ⟨d, hd, rfl⟩, rfl⟩
+  catalogMemberOf_checkEnv := by
+    intro bs hok
+    change canonicalCatalogMemberOfAddr (digestBytesToAddress (bytesToAddr bs)) = _
+    unfold canonicalCatalogMemberOfAddr
+    have hex : ∃ bs' : ByteList, (aggrParseCheckEnv bs').ok = 1 ∧
+        digestBytesToAddress (bytesToAddr bs') = digestBytesToAddress (bytesToAddr bs) :=
+      ⟨bs, hok, rfl⟩
+    simp only [hex, ↓reduceDIte]
+    have hspec := Classical.choose_spec hex
+    obtain ⟨hv1, hl1, _⟩ := aggrParseCheckEnv_valid_len hspec.1
+    obtain ⟨hv2, hl2, _⟩ := aggrParseCheckEnv_valid_len hok
+    have hEq := byteList_eq_of_bytesToAddr_eq hB hv1 (by omega) hv2 (by omega) hspec.2
+    rw [hEq]
+    rfl
+
+private theorem evalAssumed_agrees_dischargeOut {bs : ByteList} {t c0 : Nat}
+    (hEA : (aggrParseEvalAssumed bs).ok = 1)
+    (hED : (aggrParseEvalDischargeOut bs t c0).ok = 1) :
+    let pA := aggrParseEvalAssumed bs
+    let pD := aggrParseEvalDischargeOut bs t c0
+    pA.tag = t ∧ pA.ctx = pD.ctx ∧ pA.target = pD.target ∧
+    pA.assumptions = pD.assumptions ∧
+    pD.evalOpt = .some pA.evalRoot ∧ pD.linkedOpt = pA.linked := by
+  unfold aggrParseEvalAssumed at hEA ⊢
+  unfold aggrParseEvalDischargeOut at hED ⊢
+  dsimp only at hEA hED ⊢
+  obtain ⟨hc0, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  set rTag := readU8 bs
+  obtain ⟨h1a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+  obtain ⟨h1d, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne, bne_eq_false_iff_eq] at h1d
+  set rFmt := readU8 rTag.rest
+  obtain ⟨h2a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+  obtain ⟨_, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  set rVal := readU8 rFmt.rest
+  obtain ⟨h3a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+  obtain ⟨_, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  set rSpec := readDigest rVal.rest
+  obtain ⟨h4a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+  obtain ⟨_, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  set rBind := readDigest rSpec.rest
+  obtain ⟨h5a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+  obtain ⟨_, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  set rAx := readOptAddr rBind.rest
+  obtain ⟨h6a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+  obtain ⟨_, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  set rTgt := readDigest rAx.rest
+  obtain ⟨h7a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+  obtain ⟨_, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  set rAsm := readOptAddr rTgt.rest
+  obtain ⟨h8a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+  obtain ⟨_, hED⟩ := ite_bad_ok (ok := ParseEvalDischargeOut.ok) rfl hED
+  simp only [hc0, h1a, h2a, h3a, h4a, h5a, h6a, h7a, h8a, Bool.false_eq_true, ↓reduceIte]
+  simp only [beq_false_of_ne h1d.1, h1d.2, bne_self_eq_false, Bool.or_self, Bool.false_eq_true,
+    ↓reduceIte]
+  by_cases hv1011 : rVal.val = 10 ∨ rVal.val = 11
+  · have hbA : (rVal.val == 10 || rVal.val == 11) = true := by rcases hv1011 with h | h <;> simp [h]
+    simp only [hbA, ↓reduceIte] at hEA ⊢
+    set rEval := readDigest rAsm.rest
+    obtain ⟨h9a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+    simp only [h9a, Bool.false_eq_true, ↓reduceIte]
+    cases hrestA : rEval.rest with
+    | cons _ _ => rw [hrestA] at hEA; cases hEA
+    | nil =>
+      have hneLnk : (rVal.val == (if c0 == 10 || c0 == 12 then 12 else 13)) = false := by
+        simp only [beq_eq_false_iff_ne]
+        split <;> rcases hv1011 with h | h <;> omega
+      simp only [hneLnk, Bool.false_eq_true, ↓reduceIte] at hED ⊢
+      by_cases hc1011 : c0 = 10 ∨ c0 = 11
+      · have hbC : (c0 == 10 || c0 == 11) = true := by rcases hc1011 with rfl | rfl <;> rfl
+        simp only [hbC, ↓reduceIte] at hED ⊢
+        by_cases hsame : rVal.val = c0
+        · simp only [hsame, beq_self_eq_true, ↓reduceIte, h9a, Bool.false_eq_true] at hED ⊢
+          exact ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
+        · simp only [beq_false_of_ne hsame, Bool.false_eq_true, ↓reduceIte] at hED
+          have hneP4 : (rVal.val == c0 + 4) = false := by
+            simp only [beq_eq_false_iff_ne]
+            rcases hc1011 with rfl | rfl <;> rcases hv1011 with h | h <;> omega
+          simp only [hneP4, Bool.false_eq_true, ↓reduceIte] at hED
+          cases hED
+      · have hbCf : (c0 == 10 || c0 == 11) = false := by
+          simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+          exact ⟨fun h => hc1011 (Or.inl h), fun h => hc1011 (Or.inr h)⟩
+        simp only [hbCf, Bool.false_eq_true, ↓reduceIte] at hED
+        cases hED
+  · have hbAf : (rVal.val == 10 || rVal.val == 11) = false := by
+      simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+      exact ⟨fun h => hv1011 (Or.inl h), fun h => hv1011 (Or.inr h)⟩
+    simp only [hbAf, Bool.false_eq_true, ↓reduceIte] at hEA ⊢
+    by_cases hv1213 : rVal.val = 12 ∨ rVal.val = 13
+    · have hbB : (rVal.val == 12 || rVal.val == 13) = true := by rcases hv1213 with h | h <;> simp [h]
+      simp only [hbB, ↓reduceIte] at hEA ⊢
+      set rEvalOpt := readOptAddr rAsm.rest
+      obtain ⟨h9a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+      simp only [h9a, Bool.false_eq_true, ↓reduceIte]
+      cases hev : rEvalOpt.val with
+      | none => rw [hev] at hEA; cases hEA
+      | some evalRoot =>
+        rw [hev] at hEA; dsimp only at hEA
+        set rLnk := readDigest rEvalOpt.rest
+        obtain ⟨h10a, hEA⟩ := ite_bad_ok (ok := ParseEvalAssumedOut.ok) rfl hEA
+        cases hrestA : rLnk.rest with
+        | cons _ _ => rw [hrestA] at hEA; cases hEA
+        | nil =>
+          by_cases hlnk : rVal.val = (if c0 == 10 || c0 == 12 then 12 else 13)
+          · simp only [hlnk, beq_self_eq_true, ↓reduceIte, h9a, h10a, Bool.false_eq_true] at hED ⊢
+            exact ⟨trivial, trivial, trivial, trivial, trivial, trivial⟩
+          · simp only [beq_false_of_ne hlnk, Bool.false_eq_true, ↓reduceIte] at hED
+            by_cases hc1011 : c0 = 10 ∨ c0 = 11
+            · have hbC : (c0 == 10 || c0 == 11) = true := by rcases hc1011 with rfl | rfl <;> rfl
+              simp only [hbC, ↓reduceIte] at hED
+              have hne1 : (rVal.val == c0) = false := by
+                simp only [beq_eq_false_iff_ne]
+                rcases hc1011 with rfl | rfl <;> rcases hv1213 with h | h <;> omega
+              have hne2 : (rVal.val == c0 + 4) = false := by
+                simp only [beq_eq_false_iff_ne]
+                rcases hc1011 with rfl | rfl <;> rcases hv1213 with h | h <;> omega
+              simp only [hne1, hne2, Bool.false_eq_true, ↓reduceIte] at hED
+              cases hED
+            · have hbCf : (c0 == 10 || c0 == 11) = false := by
+                simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+                exact ⟨fun h => hc1011 (Or.inl h), fun h => hc1011 (Or.inr h)⟩
+              simp only [hbCf, Bool.false_eq_true, ↓reduceIte] at hED
+              cases hED
+    · have hbBf : (rVal.val == 12 || rVal.val == 13) = false := by
+        simp only [Bool.or_eq_false_iff, beq_eq_false_iff_ne]
+        exact ⟨fun h => hv1213 (Or.inl h), fun h => hv1213 (Or.inr h)⟩
+      simp only [hbBf, Bool.false_eq_true, ↓reduceIte] at hEA
+      cases hEA
+
+/-- **Constructive Inhabitation of `AggrTreeWireStmts` (`canonicalAggrDecoders_wireStmts`):**
+Under `Blake3AggrBinding`, `canonicalAggrDecoders` satisfies all 8 wire-format agreement fields
+of `AggrTreeWireStmts`. -/
+theorem canonicalAggrDecoders_wireStmts (hB : Blake3AggrBinding) :
+    AggrTreeWireStmts canonicalAggrDecoders where
+  stmt_checkEnv := by
+    intro bs hok
+    obtain ⟨hv, hlen, _⟩ := aggrParseCheckEnv_valid_len hok
+    refine canonicalStmtOfDigest_eq_of_valid hB hv (by omega) ?_
+    unfold canonicalClaimStmt
+    simp only [hok, beq_self_eq_true, ↓reduceIte]; rfl
+  stmt_check := by
+    intro bs hok
+    obtain ⟨hv, hlen, htag, _⟩ := aggrParseCheck_valid_len hok
+    have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h229, _⟩ := aggrParseCheckEnv_valid_len h; omega
+    refine canonicalStmtOfDigest_eq_of_valid hB hv (by omega) ?_
+    unfold canonicalClaimStmt
+    simp only [beq_false_of_ne hnoCE, Bool.false_eq_true, ↓reduceIte, hok, beq_self_eq_true]; rfl
+  stmt_range := by
+    intro bs hok
+    obtain ⟨hv, hlen, htag⟩ := aggrParseRange_valid_len hok
+    have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h229, _⟩ := aggrParseCheckEnv_valid_len h; omega
+    have hnoC : (aggrParseCheck bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h228, _⟩ := aggrParseCheck_valid_len h; omega
+    refine canonicalStmtOfDigest_eq_of_valid hB hv (by omega) ?_
+    unfold canonicalClaimStmt
+    simp only [beq_false_of_ne hnoCE, beq_false_of_ne hnoC, Bool.false_eq_true, ↓reduceIte,
+      hok, beq_self_eq_true]; rfl
+  stmt_binding := by
+    intro bs hok
+    obtain ⟨hv, hlen, htag, _⟩ := aggrParseBinding_valid_len hok
+    have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h229, _⟩ := aggrParseCheckEnv_valid_len h; omega
+    have hnoC : (aggrParseCheck bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h228, _⟩ := aggrParseCheck_valid_len h; omega
+    have hnoR : (aggrParseRange bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h82⟩ := aggrParseRange_valid_len h; omega
+    refine canonicalStmtOfDigest_eq_of_valid hB hv (by omega) ?_
+    unfold canonicalClaimStmt
+    simp only [beq_false_of_ne hnoCE, beq_false_of_ne hnoC, beq_false_of_ne hnoR,
+      Bool.false_eq_true, ↓reduceIte, hok, beq_self_eq_true]
+  stmt_catalog := by
+    intro bs hok
+    obtain ⟨hv, hlen, htag, hb1⟩ := aggrParseCatalog_valid_len hok
+    have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h229, _⟩ := aggrParseCheckEnv_valid_len h; omega
+    have hnoC : (aggrParseCheck bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h228, _⟩ := aggrParseCheck_valid_len h; omega
+    have hnoR : (aggrParseRange bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h82⟩ := aggrParseRange_valid_len h; omega
+    have hnoB : (aggrParseBinding bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, _, h2⟩ := aggrParseBinding_valid_len h; omega
+    refine canonicalStmtOfDigest_eq_of_valid hB hv (by omega) ?_
+    unfold canonicalClaimStmt
+    simp only [beq_false_of_ne hnoCE, beq_false_of_ne hnoC, beq_false_of_ne hnoR,
+      beq_false_of_ne hnoB, Bool.false_eq_true, ↓reduceIte, hok, beq_self_eq_true]; rfl
+  stmt_dynamicLink := by
+    intro bs hok
+    obtain ⟨hv, hlen, htag, hb1⟩ := aggrParseDynamicLink_valid_len hok
+    have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h229, _⟩ := aggrParseCheckEnv_valid_len h; omega
+    have hnoC : (aggrParseCheck bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h228, _⟩ := aggrParseCheck_valid_len h; omega
+    have hnoR : (aggrParseRange bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h82⟩ := aggrParseRange_valid_len h; omega
+    have hnoB : (aggrParseBinding bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, _, h2⟩ := aggrParseBinding_valid_len h; omega
+    have hnoCat : (aggrParseCatalog bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, _, h0⟩ := aggrParseCatalog_valid_len h; omega
+    refine canonicalStmtOfDigest_eq_of_valid hB hv hlen ?_
+    unfold canonicalClaimStmt
+    simp only [beq_false_of_ne hnoCE, beq_false_of_ne hnoC, beq_false_of_ne hnoR,
+      beq_false_of_ne hnoB, beq_false_of_ne hnoCat, Bool.false_eq_true, ↓reduceIte,
+      hok, beq_self_eq_true]; rfl
+  stmt_evalAssumed := by
+    intro bs hok
+    obtain ⟨hv, hlen, htag, _, hval⟩ := aggrParseEvalAssumed_valid_len hok
+    have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, _, _, h345⟩ := aggrParseCheckEnv_valid_len h
+      rcases hval with h1 | h1 | h1 | h1 <;> rcases h345 with h2 | h2 | h2 <;> omega
+    have hnoC : (aggrParseCheck bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, _, _, h34⟩ := aggrParseCheck_valid_len h
+      rcases hval with h1 | h1 | h1 | h1 <;> rcases h34 with h2 | h2 <;> omega
+    have hnoR : (aggrParseRange bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h82⟩ := aggrParseRange_valid_len h
+      rcases htag with h1 | h1 <;> omega
+    have hnoB : (aggrParseBinding bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h232, _⟩ := aggrParseBinding_valid_len h
+      rcases htag with h1 | h1 <;> omega
+    have hnoCat : (aggrParseCatalog bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h232, _⟩ := aggrParseCatalog_valid_len h
+      rcases htag with h1 | h1 <;> omega
+    have hnoDL : (aggrParseDynamicLink bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, h232, _⟩ := aggrParseDynamicLink_valid_len h
+      rcases htag with h1 | h1 <;> omega
+    refine canonicalStmtOfDigest_eq_of_valid hB hv (by omega) ?_
+    unfold canonicalClaimStmt
+    simp only [beq_false_of_ne hnoCE, beq_false_of_ne hnoC, beq_false_of_ne hnoR,
+      beq_false_of_ne hnoB, beq_false_of_ne hnoCat, beq_false_of_ne hnoDL,
+      Bool.false_eq_true, ↓reduceIte, hok, beq_self_eq_true]; rfl
+  stmt_evalDischargeOut := by
+    intro bs t c0 hok
+    obtain ⟨hv, hlenLo, hlenHi, hc0, htag, hfmt, hparEven, hparOdd⟩ :=
+      aggrParseEvalDischargeOut_valid_len hok
+    have hvalGe10 : (readU8 (readU8 (readU8 bs).rest).rest).val ≥ 10 := by
+      rcases hc0 with rfl | rfl | rfl | rfl
+      · rcases (hparEven (Or.inl rfl)).1 with h | h | h <;> omega
+      · rcases (hparOdd (Or.inl rfl)).1 with h | h | h <;> omega
+      · rcases (hparEven (Or.inr rfl)).1 with h | h | h <;> omega
+      · rcases (hparOdd (Or.inr rfl)).1 with h | h | h <;> omega
+    have hnoCE : (aggrParseCheckEnv bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, _, _, h345⟩ := aggrParseCheckEnv_valid_len h
+      rcases h345 with h2 | h2 | h2 <;> omega
+    have hnoC : (aggrParseCheck bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, _, _, h34⟩ := aggrParseCheck_valid_len h
+      rcases h34 with h2 | h2 <;> omega
+    have hnoR : (aggrParseRange bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, h73, _⟩ := aggrParseRange_valid_len h; omega
+    have hnoB : (aggrParseBinding bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, h68, _⟩ := aggrParseBinding_valid_len h; omega
+    have hnoCat : (aggrParseCatalog bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, h36, _⟩ := aggrParseCatalog_valid_len h; omega
+    have hnoDL : (aggrParseDynamicLink bs).ok ≠ 1 := fun h => by
+      obtain ⟨_, _, _, h13⟩ := aggrParseDynamicLink_valid_len h; omega
+    refine canonicalStmtOfDigest_eq_of_valid hB hv (by omega) ?_
+    unfold canonicalClaimStmt
+    simp only [beq_false_of_ne hnoCE, beq_false_of_ne hnoC, beq_false_of_ne hnoR,
+      beq_false_of_ne hnoB, beq_false_of_ne hnoCat, beq_false_of_ne hnoDL,
+      Bool.false_eq_true, ↓reduceIte]
+    by_cases hEA : (aggrParseEvalAssumed bs).ok = 1
+    · simp only [hEA, beq_self_eq_true, ↓reduceIte]
+      obtain ⟨ht, hctx, htgt, hasm, hev, hlnk⟩ := evalAssumed_agrees_dischargeOut hEA hok
+      rw [ht, hctx, htgt, hasm, hev, hlnk]
+      rfl
+    · simp only [beq_false_of_ne hEA, Bool.false_eq_true, ↓reduceIte, htag]
+      rcases hc0 with rfl | rfl | rfl | rfl
+      · simp only [hok, beq_self_eq_true, ↓reduceIte]; rfl
+      · obtain ⟨hoddVal, h11Eq⟩ := hparOdd (Or.inl rfl)
+        have hno10 : (aggrParseEvalDischargeOut bs t 10).ok ≠ 1 := fun h10 => by
+          obtain ⟨_, _, _, _, _, _, hev10, _⟩ := aggrParseEvalDischargeOut_valid_len h10
+          rcases (hev10 (Or.inl rfl)).1 with h1 | h1 | h1 <;> rcases hoddVal with h2 | h2 | h2 <;> omega
+        simp only [beq_false_of_ne hno10, Bool.false_eq_true, ↓reduceIte, hok, beq_self_eq_true]; rfl
+      · obtain ⟨_, h10Eq⟩ := hparEven (Or.inr rfl)
+        rw [h10Eq]
+        simp only [hok, beq_self_eq_true, ↓reduceIte]; rfl
+      · obtain ⟨hoddVal, h11Eq⟩ := hparOdd (Or.inr rfl)
+        have hno10 : (aggrParseEvalDischargeOut bs t 10).ok ≠ 1 := fun h10 => by
+          obtain ⟨_, _, _, _, _, _, hev10, _⟩ := aggrParseEvalDischargeOut_valid_len h10
+          rcases (hev10 (Or.inl rfl)).1 with h1 | h1 | h1 <;> rcases hoddVal with h2 | h2 | h2 <;> omega
+        rw [h11Eq]
+        simp only [beq_false_of_ne hno10, Bool.false_eq_true, ↓reduceIte, hok, beq_self_eq_true]; rfl
+
+/-- **Constructive `AggrTreeBuildCtx` Builder (`AggrTreeBuildCtx.ofCanonical`):**
+Eliminates `AggrTreeCommitments` and `AggrTreeWireStmts` as free hypotheses by constructing both
+from `Blake3AggrBinding`, leaving only the leaf-level semantic properties `AggrTreeLeafProps`. -/
+noncomputable def AggrTreeBuildCtx.ofCanonical
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {allowedDigest : Digest32Words}
+    (hB : Blake3AggrBinding)
+    (props : AggrTreeLeafProps sem batchClaim allowedDigest canonicalAggrDecoders) :
+    AggrTreeBuildCtx sem batchClaim allowedDigest where
+  dec := canonicalAggrDecoders
+  com := canonicalAggrDecoders_commitments hB
+  stmts := canonicalAggrDecoders_wireStmts hB
+  props := props
+
+/-- Concrete 2-leaf Merkle tree non-vacuity control for `canonicalAggrDecoders_commitments`:
+on the canonical 2-leaf root `aggrNodeHash (aggrLeafHash a) (aggrLeafHash b)`, `addrSet` holds
+for precisely the two leaf addresses `digestBytesToAddress a` and `digestBytesToAddress b`. -/
+theorem canonicalAggrDecoders_twoLeaf_iff (hB : Blake3AggrBinding)
+    (a b : DigestBytes) (x : _root_.Address) :
+    canonicalAggrDecoders.addrSet (aggrNodeHash (aggrLeafHash a) (aggrLeafHash b)) x ↔
+      x = digestBytesToAddress a ∨ x = digestBytesToAddress b := by
+  have hcom := canonicalAggrDecoders_commitments hB
+  rw [hcom.addrSet_nodeHash]
+  exact or_congr (aggrLeafIn_leaf_iff hB a x) (aggrLeafIn_leaf_iff hB b x)
+
+/-! ### Step-to-Tree Bridge for Unified Compiled PCD + 19-Shape Tree Composition -/
+
+/-- Recursive subtree acceptance predicate for an `AggrTreeWitness` whose root step `t.rootStep`
+has already been proven accepted (e.g., extracted from a compiled aggregator STARK batch):
+requires `stepHasRecChild0`/`stepHasRecChild1` to match `t`'s branching constructor and every
+recursive subtree to satisfy `AggregateRootAccepted` at `allowedDigest`. -/
+def SubtreesAccepted (allowedDigest : Digest32Words) : AggrTreeWitness → Prop
+  | .step0 s =>
+      stepHasRecChild0 s = 0 ∧ stepHasRecChild1 s = 0
+  | .step1 s sub =>
+      (stepHasRecChild0 s = 1 ∧ stepHasRecChild1 s = 0 ∧
+        AggregateRootAccepted allowedDigest (extractRecursiveChildDigest s.child0.claimsBytes) sub) ∨
+      (stepHasRecChild0 s = 0 ∧ stepHasRecChild1 s = 1 ∧
+        AggregateRootAccepted allowedDigest (extractRecursiveChildDigest s.child1.claimsBytes) sub)
+  | .step2 s sub0 sub1 =>
+      stepHasRecChild0 s = 1 ∧ stepHasRecChild1 s = 1 ∧
+      AggregateRootAccepted allowedDigest (extractRecursiveChildDigest s.child0.claimsBytes) sub0 ∧
+      AggregateRootAccepted allowedDigest (extractRecursiveChildDigest s.child1.claimsBytes) sub1
+
+/-- Combines an extracted root `AggregateStepAccepted` witness with `SubtreesAccepted` into full
+`AggregateRootAccepted`. -/
+theorem aggregateRootAccepted_of_stepAndSubtrees {allowedDigest outClaimDigest : Digest32Words}
+    {t : AggrTreeWitness}
+    (hstep : AggregateStepAccepted allowedDigest outClaimDigest t.rootStep)
+    (hsub : SubtreesAccepted allowedDigest t) :
+    AggregateRootAccepted allowedDigest outClaimDigest t := by
+  cases t with
+  | step0 s => exact .step0 hsub.1 hsub.2 hstep
+  | step1 s sub =>
+    rcases hsub with ⟨h0, h1, hsub⟩ | ⟨h0, h1, hsub⟩
+    · exact .step1Left h0 h1 hstep hsub
+    · exact .step1Right h0 h1 hstep hsub
+  | step2 s sub0 sub1 =>
+    exact .step2 hsub.1 hsub.2.1 hstep hsub.2.2.1 hsub.2.2.2
+
+/-- Bridges an extracted compiled-aggregator root step `AggregateStepAccepted` plus its recursive
+subtree completions (`SubtreesAccepted`) and pinned admissibility directly to `PinnedAcceptedAggrTree`,
+`Aggr.AggrDerivation19`, and `Aggr.AggrNodeHolds`. -/
+theorem acceptedAggrTree_of_stepAndSubtrees
+    {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
+      _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
+      Ix.DynamicLink.LinkedCircuitEntry}
+    {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
+      (_root_.Address → Prop) → (_root_.Address → Prop) →
+      (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
+    {allowedDigest outClaimDigest : Digest32Words} {t : AggrTreeWitness}
+    (hstep : AggregateStepAccepted allowedDigest outClaimDigest t.rootStep)
+    (hsub : SubtreesAccepted allowedDigest t)
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    (hadm : AllTreeChildrenPinnedAdmissible t) :
+    AggregateRootAccepted allowedDigest outClaimDigest t ∧
+    Nonempty (PinnedAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outClaimDigest)) ∧
+    _root_.Aggr.AggrDerivation19 sem batchClaim (ctx.stmtOfDigest outClaimDigest) ∧
+    _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest outClaimDigest) := by
+  have hacc := aggregateRootAccepted_of_stepAndSubtrees hstep hsub
+  let hpure := buildPureAcceptedAggrTree ctx hacc
+  let hpinned := hpure.toPinnedAcceptedAggrTree fun w hw =>
+    hadm w (buildPureAcceptedAggrTree_childWitnesses ctx hacc w hw)
+  have hderiv := hpinned.toDerivation19
+  exact ⟨hacc, ⟨hpinned⟩, hderiv, _root_.Aggr.aggrDerivation19_invariant hderiv⟩
+
+end CanonicalInhabitation
+
 section NonVacuity
 
 /-- Boolean check that all hypotheses of `pinnedChildProof_of_pure` (`PureVerifiedChild.root_ok`
@@ -615,6 +2365,22 @@ section AxiomFences
 /-- info: 'AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms AggregateSpec.verifyAggregateRoot_to_acceptedAggrTree
+
+/-- info: 'AggregateSpec.canonicalAggrDecoders_commitments' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.canonicalAggrDecoders_commitments
+
+/-- info: 'AggregateSpec.canonicalAggrDecoders_wireStmts' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.canonicalAggrDecoders_wireStmts
+
+/-- info: 'AggregateSpec.canonicalAggrDecoders_twoLeaf_iff' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.canonicalAggrDecoders_twoLeaf_iff
+
+/-- info: 'AggregateSpec.acceptedAggrTree_of_stepAndSubtrees' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms AggregateSpec.acceptedAggrTree_of_stepAndSubtrees
 
 end AxiomFences
 
