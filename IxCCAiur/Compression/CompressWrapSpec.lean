@@ -2487,8 +2487,10 @@ theorem readSystem_sound (s : ByteList) (hok : (readSystem s).ok = 1) :
             rw [hrI, ite_eq_right (by rw [beq_iff_eq]; exact hbad2), hrest]
         rw [hEq] at hok; cases hok
       | nil =>
-        have hbad3 : (trailerOk rCommit.val rCircs.val rIdxs.val == 0) = false := by
-          cases hb : (trailerOk rCommit.val rCircs.val rIdxs.val == 0)
+        have hbad3 : (trailerOk rCommit.val rCircs.val rIdxs.val == 0 || !rCircs.material.ok ||
+              digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0) = false := by
+          cases hb : (trailerOk rCommit.val rCircs.val rIdxs.val == 0 || !rCircs.material.ok ||
+              digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0)
           · rfl
           · have hEq : (readSystem s).ok = 0 := by
               unfold readSystem; dsimp only

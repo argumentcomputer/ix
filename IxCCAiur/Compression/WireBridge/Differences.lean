@@ -24,11 +24,8 @@ open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
 /-- A dense `v6` key (layout `7`): canonical graph digest and zero parameters, no pinning, one circuit of one
 node, the constant `5` written with the large-constant tag `1`, no fixed trace. -/
 def keyShortBigConst : List UInt8 :=
-  let c : StarkWire.SysCircuit :=
-    { nodes := .cons (.const 5) .nil, nodeCount := 1, zeros := .nil, maxDegree := 0
-      lookups := .nil, lookupGroupSize := 1, mainWidth := 0, prepWidth := 0, prepHeight := 0, stage2Width := 3 }
-  let digest := vkDigestOfMaterial 1 (vkCircuitOnto c 0 0 .nil).bytes
-  let header := (CompressWrapSpec.byteListToList (digestBytesOnto digest .nil)).map UInt8.ofNat
+  let c : KeyCircuit := ⟨0, 0, 0, 0, 1, 0, ⟨#[.const (Goldilocks.ofNat 5)], #[], #[]⟩⟩
+  let header := (vkDigestOf #[c] #[0]).toBytes.data.toList
   [7, 0, 3, 0, 1, 0] ++ header ++ List.replicate 16 0 ++ [1, 0] ++
     -- main width, fixed width, fixed height, degree, group size, node count, prefix length
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0] ++
