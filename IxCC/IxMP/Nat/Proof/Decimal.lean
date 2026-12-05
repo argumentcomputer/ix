@@ -189,7 +189,7 @@ theorem padDigitsNat_add (a : Nat) : ∀ (b n : Nat),
 theorem padLoop_eq (c : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List Char),
     len < buf.size → padLoop buf len c acc = padDigitsNat (19 * c) (natOfWindow buf 0 len) ++ acc := by
   induction c with
-  | zero => intro buf len acc _; rfl
+  | zero => intro buf len acc _; rw [padLoop]; rfl
   | succ c ih =>
     intro buf len acc hs
     rw [padLoop, dite_eq_left hs]

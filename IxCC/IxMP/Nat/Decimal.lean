@@ -15,7 +15,7 @@ one without leading zeros (`wordDigits`). Above it, `decTop` and `decPad` split 
 `10^(19·2^k)` (section "Divide and conquer"). The digits are built as a list from the least
 significant end, so each chunk is prepended once.
 
-`decLoop` runs at most `2 len + 2` steps (`decLoopF`, structural on that bound: no correctness theorem
+`decLoop` runs at most `2 len + 2` steps (`decLoopF`, well-founded on that bound: no correctness theorem
 in the termination argument, rule R15); `decLoop_decreasing` (each division lowers the window's value) is
 kept as a lemma.
 -/
@@ -112,9 +112,10 @@ def padDigits : Nat → UInt64 → List Char → List Char
   | 0, _, acc => acc
   | k + 1, x, acc => padDigits k (x / 10) (Nat.digitChar (x % 10).toNat :: acc)
 
-/-- `decLoop` with a bound `fuel` on its steps: structural recursion, so its termination refers to no
+/-- `decLoop` with a bound `fuel` on its steps (well-founded on `fuel`), so its termination refers to no
 correctness theorem (rule R15). `decLoop` passes `2 len + 2`, which `decLoop_eq` proves enough (each step
-divides the value by `10^19 > 2^63`); the case `0` (`wordDigits 0`) is never reached. -/
+divides the value by `10^19 > 2^63`); the case `0` (`wordDigits 0`) is never reached. Not structural:
+`ixcc`'s relevance check refuses this shape as structural recursion (lane M finding 13). -/
 def decLoopF : Nat → Array UInt64 → Nat → List Char → List Char
   | 0, _, _, acc => wordDigits 0 acc
   | fuel + 1, buf, len, acc =>
@@ -126,6 +127,7 @@ def decLoopF : Nat → Array UInt64 → Nat → List Char → List Char
       let r := if h : 0 < q.size then q[q.size - 1] else 0
       decLoopF fuel q n (padDigits 19 r acc)
     else acc
+termination_by fuel _ _ _ => fuel
 
 /-- The decimal digits of `buf[0, len)`, prepended to `acc`, for `len < buf.size` (the last limb of
 `buf` is scratch for the remainders). -/
@@ -160,6 +162,7 @@ def padLoop (buf : Array UInt64) (len : Nat) : Nat → List Char → List Char
       let r := if h : 0 < q.size then q[q.size - 1] else 0
       padLoop q len c (padDigits 19 r acc)
     else acc
+termination_by c _ => c
 
 /-- The level at and below which `decPad` prints by `padLoop` (`2^3` chunks). -/
 def decPadBase : Nat := 3
@@ -176,6 +179,7 @@ def decPad : Nat → Natural → List Char → List Char
     else
       let p := divMod x (chunkPow k)
       decPad k p.1 (decPad k p.2 acc)
+termination_by k _ _ => k
 
 /-- The decimal digits of `x` (no leading zeros), prepended to `acc`; `k` is the split level (every
 `k` is correct; the work is least when `x < P_k^2`). -/
@@ -187,6 +191,7 @@ def decTop : Nat → Natural → List Char → List Char
       let p := divMod x (chunkPow k)
       if p.1.limbs.size = 0 then decTop k p.2 acc
       else decTop k p.1 (decPad k p.2 acc)
+termination_by k _ _ => k
 
 /-- The first split level for `n` limbs: the least `k ≤ f` with `n + c / 32 ≤ 2 c`, `c = 2^k` (so that
 `x < P_k^2`, `P_k` having about `0.987 · 2^k` limbs). -/
