@@ -750,7 +750,7 @@ fn vectorized_rom_proves_verifies_and_rejects_tampering() {
     log_blowup: 2,
     num_queries: 135,
     commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 20,
   };
 
   // 1. Partial-only row (n = 7), exact-full row (n = 8), and multi-row + partial tail (n = 17).

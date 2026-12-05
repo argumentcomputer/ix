@@ -397,9 +397,13 @@ fn proofs_are_bound_to_their_parameters() {
   let plan = TracePlan::new(&program, activate(artifact)).unwrap();
   let record = program.execute("root", vec![3]).unwrap();
   let base = parameters();
+  // The variants change one parameter each; the `log_blowup` and query proof of
+  // work variants are off the proved preset the key floor admits. This test is
+  // about binding, not the floor, so it builds and decodes with the below-floor
+  // constructors.
   let variants = [
     base,
-    Parameters { log_blowup: 2, num_queries: 135, ..base },
+    Parameters { log_blowup: 1, num_queries: 282, ..base },
     Parameters { num_queries: 283, ..base },
     Parameters { commit_proof_of_work_bits: 1, ..base },
     Parameters { query_proof_of_work_bits: 1, ..base },
@@ -408,13 +412,13 @@ fn proofs_are_bound_to_their_parameters() {
   let mut proofs = vec![];
   let mut backends = vec![];
   for p in variants {
-    let backend = Backend::for_batch(&plan, p).unwrap();
+    let backend = Backend::for_batch_below_floor(&plan, p).unwrap();
     let witness = backend.generate(&record, "root", &[3]).unwrap();
     let proof = backend
       .prove_batch("root", &[3], &[9], witness, 1, Retention::Regenerate)
       .unwrap();
     let bytes = backend.verifying_key_bytes().unwrap();
-    let key = VerifyingKey::from_bytes(&bytes).unwrap();
+    let key = VerifyingKey::from_bytes_below_floor(&bytes).unwrap();
     assert_eq!(key.commitment_parameters().log_blowup, p.log_blowup);
     let fri = key.fri_parameters();
     assert_eq!(
@@ -432,7 +436,7 @@ fn proofs_are_bound_to_their_parameters() {
   }
   let claim = backends[0].claim("root", &[3], &[9]).unwrap();
   for (i, bytes) in keys.iter().enumerate() {
-    let key = VerifyingKey::from_bytes(bytes).unwrap();
+    let key = VerifyingKey::from_bytes_below_floor(bytes).unwrap();
     for (j, proof) in proofs.iter().enumerate() {
       // A mismatch is an error, not a panic.
       let by_key = key.verify(std::slice::from_ref(&claim), proof);

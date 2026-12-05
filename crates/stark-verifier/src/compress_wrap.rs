@@ -1971,12 +1971,8 @@ mod tests {
     let input = Input::new(&f.key, pin, &f.claims, &f.proof).unwrap();
     let (pkg, good_advice) = compiled_wrapper_fixture(5);
     let (_, bad_advice) = compiled_wrapper_fixture(6);
-    let params = Parameters {
-      log_blowup: 1,
-      num_queries: 282,
-      commit_proof_of_work_bits: 0,
-      query_proof_of_work_bits: 0,
-    };
+    // The proved inner preset (the key floor admits no other inner parameters).
+    let params = Parameters::DEFAULT;
 
     // Without advice attached, execution fails on the unbound guess channel.
     let no_advice =
