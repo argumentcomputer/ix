@@ -1,5 +1,4 @@
 import IxMP.Word
-import IxCK.Source.AssertsAttr
 
 /-!
 # Multiply-by-one-limb kernels (`IxMP.Mpn.Mul`)
@@ -31,12 +30,9 @@ above `2^63` (lane M finding 8).
 
 set_option autoImplicit false
 
-open scoped Ix.Modes
-
 namespace IxMP.Mpn
 
 /-- The loop of `mul1` from limb `i`, with carry limb `c`. -/
-@[no_alloc, bounded_stack]
 def mul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) (m : UInt64)
     (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   if hi : i < n then
@@ -57,7 +53,6 @@ def mul1 (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) (m 
   mul1Loop dst dOff a aOff n m hd ha 0 0
 
 /-- The loop of `addMul1` from limb `i`, with carry limb `c`. -/
-@[no_alloc, bounded_stack]
 def addMul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) (m : UInt64)
     (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   if hi : i < n then
@@ -82,7 +77,6 @@ def addMul1 (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) 
   addMul1Loop dst dOff a aOff n m hd ha 0 0
 
 /-- The loop of `subMul1` from limb `i`, with borrow limb `c`. -/
-@[no_alloc, bounded_stack]
 def subMul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat) (m : UInt64)
     (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size) (i : Nat) (c : UInt64) : Array UInt64 :=
   if hi : i < n then
