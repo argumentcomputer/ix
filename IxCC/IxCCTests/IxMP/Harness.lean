@@ -416,7 +416,26 @@ def ruleProbesOpen : List FixtureSpec := [
   ruleProbeNat "ixmp-rule-closure-nat" "RuleClosureNat",
   ruleProbeClosureInt]
 
-def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes ++ ruleProbesOpen
+/-- `ixmp-entry` (lane U): the library unit's entries `IxMP.Entry.add` and `IxMP.Entry.beq` called
+explicitly on naturals made from limb 0 (`IxmpEntry.lean`). Ops 0 to 2 are the fast paths; op 3 is the
+slow path, which stops with `natOverflow` until the natural cells land. Timing shapes one limb. -/
+def ixmpEntry : FixtureSpec where
+  name := "ixmp-entry"
+  subject := "IxmpEntry"
+  gmpTwin := none
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun _ => (1, 1, 0) },
+    { code := 1, name := "beq", timeShape := fun _ => (1, 1, 0) },
+    { code := 2, name := "beq-eq", timeShape := fun _ => (1, 1, 0) },
+    { code := 3, name := "add-slow", timeShape := fun _ => (1, 1, 0) }]
+
+/-- The library unit's fixtures, run apart from the gate (lane U's `ixmp-entry`: its slow path stops with
+`natOverflow` until lane N's cells land, so it is an open probe, not a gate fixture). Its files (`IxMP.Entry`,
+`benchmarks/fixtures/ixmp-entry/`) are lane U's commits `1dfb59c90d`, `d556257d9f`, not yet on `jcb/ixmp`. -/
+def unitProbesOpen : List FixtureSpec := [ixmpEntry]
+
+def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes ++ ruleProbesOpen ++ unitProbesOpen
 
 /-! ## Options -/
 
