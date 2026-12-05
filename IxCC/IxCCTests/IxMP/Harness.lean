@@ -166,12 +166,13 @@ def ruleProbe (name subject : String) (mul : Bool := false) : FixtureSpec where
     { code := 1, name := "sub", timeShape := fun n => (n + 1, n, 0) }]
 
 /-- R1 (b), a load through a join point (`getLimb`); R6 and R1 (a), a pure binding between a load
-and its use (the carry helper as a tail-call argument); R2, an `Array UInt64 × Bool` pair
+and its use (the carry helper as a tail-call argument), and R1 (a) before a comparison; R2, an `Array UInt64 × Bool` pair
 elsewhere in the program; R5, an array filled with literal limbs elsewhere in the program, and
 the multiply's destination allocated as literal zeros, then written with `set`. -/
 def ruleProbes : List FixtureSpec := [
   ruleProbe "ixmp-rule-getlimb" "RuleGetLimb",
   ruleProbe "ixmp-rule-helper" "RuleHelper",
+  ruleProbe "ixmp-rule-cmp" "RuleCmp",
   ruleProbe "ixmp-rule-pairbool" "RulePairBool",
   ruleProbe "ixmp-rule-literal" "RuleLiteral",
   ruleProbe "ixmp-rule-zeros" "RuleZeros" (mul := true)]
