@@ -781,6 +781,7 @@ theorem mem_take8 {P : UInt64 → Prop} {xs : List UInt64}
   · exact h i (by assumption) x (by rw [List.head?_drop]; exact hi)
   · simp at hi
 
+set_option maxRecDepth 4096 in
 /-- One step of `b3_rows_chunks`, given the specification on shorter inputs. -/
 theorem rc_core (xs : List UInt64) (ih : ∀ ys : List UInt64, ys.length < xs.length → RCSpec ys) :
     RCSpec xs := by

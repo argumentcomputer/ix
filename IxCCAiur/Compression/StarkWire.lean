@@ -2015,11 +2015,144 @@ structure ParseLookups where
   rest : ByteList
   deriving BEq, DecidableEq, Repr
 
+@[circuit_noinline]
+def sysLookupListLen : SysLookupList → Nat
+  | .nil => 0
+  | .cons _ rest => 1 + sysLookupListLen rest
+termination_by structural xs => xs
+
+/-! ### The verifying key's canonical circuit-graph digest -/
+
+/-- BLAKE3 DERIVE_KEY_CONTEXT for the UTF-8 string `multi-stark/v6/vk`. -/
+@[circuit_inline]
+def v6VkCv : Digest32 :=
+  ⟨0xD7089665, 0x2D51B3C7, 0x1E371C33, 0x324E12A1,
+   0xB355FBFF, 0x402B8A4A, 0xD8256C89, 0xB1F439C2⟩
+
+@[circuit_inline]
+def vkU64Onto (v : Nat) (tail : ByteList) : ByteList := u64BytesOnto (u64BytesOfNat v) tail
+
+@[circuit_inline]
+def vkU32Onto (v : Nat) (tail : ByteList) : ByteList := u32Onto v.toUInt32 tail
+
+/-- The digest tags, unlike the dense wire tags, use one tag for all constants and
+one for all variables; source, offset and column are separate bytes/words. -/
+@[circuit_noinline]
+def vkNodeOnto (nd : SysNode) (tail : ByteList) : ByteList :=
+  match nd with
+  | .const x => .cons 0 (vkU64Onto x tail)
+  | .var s o i => .cons 1 (.cons s (.cons o (vkU32Onto i tail)))
+  | .pub i => .cons 2 (vkU32Onto i tail)
+  | .isFirstRow => .cons 3 tail
+  | .isLastRow => .cons 4 tail
+  | .isTransition => .cons 5 tail
+  | .add a b => .cons 6 (vkU32Onto a (vkU32Onto b tail))
+  | .sub a b => .cons 7 (vkU32Onto a (vkU32Onto b tail))
+  | .mul a b => .cons 8 (vkU32Onto a (vkU32Onto b tail))
+  | .neg a => .cons 9 (vkU32Onto a tail)
+
+@[circuit_noinline]
+def vkGet : NatList → Nat → Nat
+  | .nil, _ => 0
+  | .cons x _, 0 => x
+  | .cons _ xs, i + 1 => vkGet xs i
+termination_by structural xs => xs
+
+/-- At node `idx`, degree `j` is at offset `idx - 1 - j` of the reversed prefix. -/
+@[circuit_inline]
+def vkPrior (ds : NatList) (idx child : Nat) : Nat := vkGet ds (idx - 1 - child)
+
+@[circuit_noinline]
+def vkNodeDegree (nd : SysNode) (ds : NatList) (idx : Nat) : Nat :=
+  match nd with
+  | .const _ | .pub _ | .isTransition => 0
+  | .var .. | .isFirstRow | .isLastRow => 1
+  | .add a b | .sub a b => max (vkPrior ds idx a) (vkPrior ds idx b)
+  | .mul a b => vkPrior ds idx a + vkPrior ds idx b
+  | .neg a => vkPrior ds idx a
+
+@[circuit_inline]
+def vkLookupPlain : SysNode → Bool
+  | .pub _ | .isFirstRow | .isLastRow | .isTransition => false
+  | .var s _ _ => s != 2
+  | _ => true
+
+structure VkNodes where
+  ok : Bool
+  bytes : ByteList
+  degrees : NatList
+  deriving BEq, DecidableEq, Repr
+
+@[circuit_noinline]
+def vkNodesOnto : SysNodeList → NatList → Nat → Nat → ByteList → VkNodes
+  | .nil, ds, _, _, tail => ⟨true, tail, ds⟩
+  | .cons nd rest, ds, idx, lp, tail =>
+    let d := vkNodeDegree nd ds idx
+    if d ≥ 2 ^ 32 || (idx < lp && !vkLookupPlain nd) then ⟨false, .nil, .nil⟩
+    else
+      let r := vkNodesOnto rest (.cons d ds) (idx + 1) lp tail
+      { r with bytes := vkNodeOnto nd r.bytes }
+termination_by structural ns => ns
+
+@[circuit_noinline]
+def vkIdsOnto : NatList → ByteList → ByteList
+  | .nil, tail => tail
+  | .cons i is, tail => vkU32Onto i (vkIdsOnto is tail)
+termination_by structural xs => xs
+
+@[circuit_noinline]
+def vkIdsBelow : NatList → Nat → Bool
+  | .nil, _ => true
+  | .cons i is, limit => decide (i < limit) && vkIdsBelow is limit
+termination_by structural xs => xs
+
+@[circuit_noinline]
+def vkLookupsOnto : SysLookupList → ByteList → ByteList
+  | .nil, tail => tail
+  | .cons l ls, tail =>
+    vkU32Onto l.multNode (vkU64Onto (natListLen l.args) (vkIdsOnto l.args (vkLookupsOnto ls tail)))
+termination_by structural ls => ls
+
+@[circuit_noinline]
+def vkLookupsCovered : SysLookupList → Nat → Bool
+  | .nil, _ => true
+  | .cons l ls, lp => decide (l.multNode < lp) && vkIdsBelow l.args lp && vkLookupsCovered ls lp
+termination_by structural ls => ls
+
+@[circuit_noinline]
+def vkZeroDegree : NatList → NatList → Nat → Nat → Nat
+  | .nil, _, _, acc => acc
+  | .cons z zs, ds, n, acc => vkZeroDegree zs ds n (max acc (vkPrior ds n z))
+termination_by structural zs => zs
+
+structure VkMaterial where
+  ok : Bool
+  bytes : ByteList
+  deriving BEq, DecidableEq, Repr
+
+@[circuit_noinline]
+def vkCircuitOnto (c : SysCircuit) (prefixLen : Nat) (numLookups : Nat) (tail : ByteList) : VkMaterial :=
+  let nz := natListLen c.zeros
+  let ls := vkU64Onto numLookups (vkLookupsOnto c.lookups tail)
+  let zs := vkU64Onto nz (vkIdsOnto c.zeros ls)
+  let nd := vkNodesOnto c.nodes .nil 0 prefixLen zs
+  let graph := vkU32Onto (vkZeroDegree c.zeros nd.degrees c.nodeCount 0) (vkU64Onto c.nodeCount nd.bytes)
+  let metadata := vkU64Onto (nz + c.stage2Width) (vkU64Onto c.maxDegree (vkU64Onto prefixLen graph))
+  ⟨nd.ok && vkIdsBelow c.zeros c.nodeCount && vkLookupsCovered c.lookups prefixLen,
+   vkU64Onto c.mainWidth (vkU64Onto c.prepWidth (vkU64Onto c.prepHeight (vkU64Onto numLookups
+     (vkU64Onto c.stage2Width (vkU64Onto 12 (vkU64Onto c.lookupGroupSize metadata))))))⟩
+
+@[circuit_noinline]
+def vkDigestOfMaterial (n : Nat) (material : ByteList) : DigestBytes :=
+  let bytes := vkU64Onto 3 (.cons 2 (vkU64Onto n material))
+  digest32ToDigestBytes (blake3HashBytesWithCv v6VkCv 64 bytes)
+
 structure ParseCircuit where
   ok : Nat
   val : SysCircuit
   limbs : U64List
   rest : ByteList
+  prefixLen : Nat := 0
   deriving BEq, DecidableEq, Repr
 
 structure ParseCircuits where
@@ -2027,6 +2160,7 @@ structure ParseCircuits where
   val : SysCircuitList
   limbs : U64List
   rest : ByteList
+  material : VkMaterial := ⟨true, .nil⟩
   deriving BEq, DecidableEq, Repr
 
 structure ParseOptCommit where
@@ -2444,6 +2578,7 @@ def readSysCircuit (s : ByteList) : ParseCircuit :=
             mainWidth := rmw.val, prepWidth := rpw.val, prepHeight := rph.val
             stage2Width := s2w }
         limbs := shape7
+        prefixLen := rlp.val
         rest := rlks.rest }
 
 @[circuit_noinline]
@@ -2454,10 +2589,12 @@ def readSysCircuitsN (s : ByteList) : Nat → ParseCircuits
     if rc.ok == 0 then { ok := 0, val := .nil, limbs := .nil, rest := .nil }
     else
       let t := readSysCircuitsN rc.rest n
+      let graph := vkCircuitOnto rc.val rc.prefixLen (sysLookupListLen rc.val.lookups) t.material.bytes
       { ok := t.ok
         val := .cons rc.val t.val
         limbs := u64ListAppend rc.limbs t.limbs
-        rest := t.rest }
+        rest := t.rest
+        material := ⟨t.material.ok && graph.ok, graph.bytes⟩ }
 termination_by structural n => n
 
 @[circuit_noinline]
@@ -2591,7 +2728,8 @@ def readSystem (s : ByteList) : ParseSysKey :=
       match rIdxs.rest with
       | .cons _ _ => bad
       | .nil =>
-        if trailerOk rCommit.val rCircs.val rIdxs.val == 0 then bad else
+        if trailerOk rCommit.val rCircs.val rIdxs.val == 0 || !rCircs.material.ok ||
+        digestBytesEq rVk.val (vkDigestOfMaterial rn.val rCircs.material.bytes) == 0 then bad else
         let l0 := u64Zero
         let l1 : U64Bytes := { b0 := 1, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
         let l2 : U64Bytes := { b0 := 2, b1 := 0, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
@@ -3103,11 +3241,6 @@ def sysNodeListLen : SysNodeList → Nat
   | .cons _ rest => 1 + sysNodeListLen rest
 termination_by structural xs => xs
 
-def sysLookupListLen : SysLookupList → Nat
-  | .nil => 0
-  | .cons _ rest => 1 + sysLookupListLen rest
-termination_by structural xs => xs
-
 def sysCircuitListLen : SysCircuitList → Nat
   | .nil => 0
   | .cons _ rest => 1 + sysCircuitListLen rest
@@ -3462,8 +3595,6 @@ private def official2049Digest : Digest32 :=
 
 -- 5. Binary wire round-trip & negative rejection tests (`readSystem`, `readClaims`, `readBatchProof`)
 private def mkPinTestSysBytes (pinning : Nat) : ByteList :=
-  let vk : DigestBytes :=
-    { d0 := u64BytesOfU32 11, d1 := u64BytesOfU32 22, d2 := u64BytesOfU32 33, d3 := u64BytesOfU32 44 }
   let params : SysParams :=
     { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
       numQueries := 1, commitPowBits := 0, queryPowBits := 0, pinning := pinning }
@@ -3473,6 +3604,7 @@ private def mkPinTestSysBytes (pinning : Nat) : ByteList :=
     { nodes := nodes, nodeCount := 3, zeros := .cons 2 .nil, maxDegree := 2
       lookups := .nil, lookupGroupSize := 1, mainWidth := 1, prepWidth := 0
       prepHeight := 0, stage2Width := 3 }
+  let vk := vkDigestOfMaterial 1 (vkCircuitOnto circ circ.nodeCount 0 .nil).bytes
   encodeSystem vk params (.cons circ .nil) .noCommit (.cons .noIdx .nil)
 
 private def sampleSysBytes : ByteList := mkPinTestSysBytes 1
@@ -3507,8 +3639,6 @@ private def samplePinnedBatch : BatchProof :=
 -- Structural preprocessed invariants (`prepWidth == 0 <=> prepHeight == 0`, power-of-two `prepHeight`,
 -- and `NoCommit => NoIdx`)
 private def mkPrepTestSysBytes (pw ph : Nat) (oc : OptCommit) (oi : OptIdx) : ByteList :=
-  let vk : DigestBytes :=
-    { d0 := u64BytesOfU32 11, d1 := u64BytesOfU32 22, d2 := u64BytesOfU32 33, d3 := u64BytesOfU32 44 }
   let params : SysParams :=
     { logBlowup := 1, capHeight := 0, logFinalPolyLen := 0, maxLogArity := 1
       numQueries := 1, commitPowBits := 0, queryPowBits := 0, pinning := 1 }
@@ -3518,6 +3648,7 @@ private def mkPrepTestSysBytes (pw ph : Nat) (oc : OptCommit) (oi : OptIdx) : By
     { nodes := nodes, nodeCount := 3, zeros := .cons 2 .nil, maxDegree := 2
       lookups := .nil, lookupGroupSize := 1, mainWidth := 1, prepWidth := pw
       prepHeight := ph, stage2Width := 3 }
+  let vk := vkDigestOfMaterial 1 (vkCircuitOnto circ circ.nodeCount 0 .nil).bytes
   encodeSystem vk params (.cons circ .nil) oc (.cons oi .nil)
 
 private def samplePrepCap : DigestBytesList :=

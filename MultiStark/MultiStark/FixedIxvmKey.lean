@@ -499,9 +499,7 @@ def aggregateSourceFixedTemplate : Modules.Program Nat :=
     Source.fixedIxvmKey
 
 -- Elaboration-time type checks of the template and node-constructor table.
-#aiur_check MultiStark.libraries.append
-  ([Source.proofDeserialize, Source.systemDeserialize, Source.sysNodeTemplates].foldl
-    Modules.Program.append {})
+#aiur_check MultiStark.libraries.append (MultiStark.recursionSource.append Source.sysNodeTemplates)
 #aiur_check MultiStark.libraries.append aggregateSourceFixedTemplate
 
 /-- Instantiate one `SystemDeserialize::SysNode` constructor expression from the elaborated

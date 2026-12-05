@@ -2926,21 +2926,23 @@ def smokeKeyBytes : ByteList :=
     (.cons 1 (.cons 0 (.cons 2 (.cons 0 (.cons 0 (.cons 0
     (.cons 0 (.cons 255 (.cons 255 .nil)))))))))))))))))))
   let circHdr : ByteList :=
-    -- n_circuits=1; circuit 0: mw=1, pw=0, ph=0 (u32), md=2, k=1, ncount=4, lplen=4
+    -- n_circuits=1; circuit 0: mw=1, pw=0, ph=0 (u32), md=2, k=1, ncount=4, lplen=0
     .cons 1 (.cons 0
     (.cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0
-    (.cons 2 (.cons 0 (.cons 1 (.cons 4 (.cons 0 (.cons 4 (.cons 0 tailCirc))))))))))))))))
+    (.cons 2 (.cons 0 (.cons 1 (.cons 4 (.cons 0 (.cons 0 (.cons 0 tailCirc))))))))))))))))
   let paramsAndRest : ByteList :=
     -- SysParams (8 × u16 LE): logBlowup=1, capHeight=0, logFinalPolyLen=0, maxLogArity=1,
     -- numQueries=1, commitPowBits=0, queryPowBits=0, pinning=1
     .cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 1 (.cons 0
     (.cons 1 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 0 (.cons 1 (.cons 0 circHdr)))))))))))))))
-  let vkAndRest : ByteList :=
-    -- vk_digest (32 bytes: [1,0..0, 2,0..0, 3,0..0, 4,0..0])
-    u64BytesOnto (u64BytesOfU32 1)
-      (u64BytesOnto (u64BytesOfU32 2)
-        (u64BytesOnto (u64BytesOfU32 3)
-          (u64BytesOnto (u64BytesOfU32 4) paramsAndRest)))
+  -- These nodes have no lookup roots. The public input and row selector are
+  -- outside the empty lookup prefix.
+  let c : SysCircuit :=
+    { nodes := .cons (.var 1 0 0) (.cons (.pub 0) (.cons (.sub 0 1) (.cons .isFirstRow .nil)))
+      nodeCount := 4, zeros := .cons 2 .nil, maxDegree := 2, lookups := .nil
+      lookupGroupSize := 1, mainWidth := 1, prepWidth := 0, prepHeight := 0, stage2Width := 3 }
+  let digest := vkDigestOfMaterial 1 (vkCircuitOnto c 0 0 .nil).bytes
+  let vkAndRest := digestBytesOnto digest paramsAndRest
   -- proto_ver=7 (key layout), ext_deg=3, fri_batching=1
   .cons 7 (.cons 0 (.cons 3 (.cons 0 (.cons 1 (.cons 0 vkAndRest)))))
 
@@ -3245,9 +3247,6 @@ private structure RealFixture where
 private def fixtureLookupMultiplicity := glNeg (glInv 4)
 
 private def realFixtureKey (mode pin : Nat) : ByteList :=
-  let vk : DigestBytes :=
-    { d0 := u64BytesOfU32 101, d1 := u64BytesOfU32 202
-      d2 := u64BytesOfU32 303, d3 := u64BytesOfU32 404 }
   let params : SysParams :=
     { logBlowup := 1
       capHeight := 0
@@ -3266,6 +3265,7 @@ private def realFixtureKey (mode pin : Nat) : ByteList :=
     { nodes := nodes, nodeCount := 4, zeros := .cons 2 .nil, maxDegree := 2
       lookups := lks, lookupGroupSize := 1, mainWidth := 1, prepWidth := 0
       prepHeight := 0, stage2Width := 3 }
+  let vk := vkDigestOfMaterial 1 (vkCircuitOnto circ circ.nodeCount 1 .nil).bytes
   encodeSystem vk params (.cons circ .nil) .noCommit (.cons .noIdx .nil)
 
 /-- Construct a 100% genuine, cryptographically valid Protocol `v6` Multi-STARK proof

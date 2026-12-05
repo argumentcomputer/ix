@@ -21,10 +21,12 @@ namespace WireBridge
 open StarkWire
 open CertiFri.P3 CertiFri.P3.Wire CertiFri.P3.Wire.Decoder
 
-/-- A dense `v6` key (layout `7`): zero digest, stage-1 pinning, one circuit of one
+/-- A dense `v6` key (layout `7`): canonical graph digest and stage-1 pinning, one circuit of one
 node, the constant `5` written with the large-constant tag `1`, no fixed trace. -/
 def keyShortBigConst : List UInt8 :=
-  [7, 0, 3, 0, 1, 0] ++ List.replicate 32 0 ++ List.replicate 14 0 ++ [1, 0, 1, 0] ++
+  let c : KeyCircuit := ⟨0, 0, 0, 0, 1, 0, ⟨#[.const (Goldilocks.ofNat 5)], #[], #[]⟩⟩
+  let header := (vkDigestOf #[c] #[0]).toBytes.data.toList
+  [7, 0, 3, 0, 1, 0] ++ header ++ List.replicate 14 0 ++ [1, 0, 1, 0] ++
     -- main width, fixed width, fixed height, degree, group size, node count, prefix length
     [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0] ++
     -- node 0: tag 1, value 5 as a `u64`
@@ -32,8 +34,10 @@ def keyShortBigConst : List UInt8 :=
     -- no zeros, no lookups, no fixed commitment, no fixed index
     [0, 0, 0, 0, 0, 255, 255]
 
+set_option maxRecDepth 100000 in
+set_option maxHeartbeats 2000000 in
 theorem readSystem_accepts_short_big_const :
-    (readSystem (ofBytes keyShortBigConst)).ok = 1 := by decide
+    (readSystem (ofBytes keyShortBigConst)).ok = 1 := by decide +kernel
 
 theorem key_rejects_short_big_const :
     (runList key keyShortBigConst).isNone = true := by decide
