@@ -7498,7 +7498,7 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     (u32D : Nat := 0)
     (staticHfuelOk? : Option Bool := none)
     (certifiedBindingsAllowlistCount? : Option Nat := none) : Lean.Json :=
-  Lean.Json.mkObj [
+  let fields1 : List (String × Lean.Json) := [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", blake3Hex closure),
     ("equations_blake3", match equations? with
@@ -7521,7 +7521,8 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     ("const_fold", constFold),
     ("params_entry", paramsEntry),
     ("inline_fuse", inlineFuse),
-    ("fuel_erase_min", fuelEraseMin),
+    ("fuel_erase_min", fuelEraseMin)]
+  let fields2 : List (String × Lean.Json) := [
     ("row_cap", match rowCap? with
       | some n => Lean.toJson n
       | none => .null),
@@ -7548,6 +7549,7 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     ("shape_canon_ok", match shapeCanonOk? with
       | some b => .bool b
       | none => .null)]
+  Lean.Json.mkObj (fields1 ++ fields2)
 
 /-! ## S7 Driver Discharge Lemmas (`hFront`, `hlow`, `hRaw`) -/
 
