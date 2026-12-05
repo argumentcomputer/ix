@@ -28,6 +28,8 @@ arbitrary `Rt.Rc.CellLayout`s with `nscalar ≥ 0`, including:
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Proof IxCC.Rt.Rc.Procs
@@ -120,7 +122,7 @@ theorem ScalarReservedCell.publish {mem : X86.Memory} {address : Word} {body : O
         have := reserved.arity; omega)
     simpa only [fieldAddress, show 8 * (j + 1) = 8 + 8 * j by omega] using published
 
-theorem scalar_reserved_from_ready {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem scalar_reserved_from_ready {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (ready : Gen.AllocatorReady maxClass heap addresses mem external context base bump limit slots lists)
@@ -149,7 +151,7 @@ theorem scalar_reserved_from_ready {heap : Own.Heap} {addresses : AddressMap} {m
     header := reads.1
     count := reads.2 }
 
-private theorem scalar_slot_frame {heap : Own.Heap} {addresses : AddressMap}
+private theorem scalar_slot_frame {heap : Own.Heap nc} {addresses : AddressMap}
     {base bump limit : Word} {slots : List Slot}
     (partition : Gen.ArenaPartition maxClass heap addresses base bump limit slots)
     {chosen other : Slot} (hm : chosen ∈ slots) (hn : other ∈ slots)
@@ -170,7 +172,7 @@ private theorem scalar_slot_frame {heap : Own.Heap} {addresses : AddressMap}
   · left; omega
   · right; omega
 
-private theorem scalar_old_live {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+private theorem scalar_old_live {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) (reserved : chosen.kind = .reserved)
@@ -195,7 +197,7 @@ private theorem scalar_old_live {heap : Own.Heap} {addresses : AddressMap} {mem 
   simpa only [otherClass, Gen.cellBytesOf] using
     scalar_slot_frame idle.partition member slotMember different hfit8 words mem
 
-private theorem scalar_free_chains {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+private theorem scalar_free_chains {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) (reserved : chosen.kind = .reserved)
@@ -214,7 +216,7 @@ private theorem scalar_free_chains {heap : Own.Heap} {addresses : AddressMap} {m
   have oldWord : WordAt mem (slot.address + UInt64.ofNat 0) word := by simpa using represented
   simpa using frame.word (offset := 0) (by omega) oldWord
 
-private theorem scalar_head_frame {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+private theorem scalar_head_frame {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) {fields : Nat}
@@ -235,7 +237,7 @@ private theorem scalar_head_frame {heap : Own.Heap} {addresses : AddressMap} {me
   · left; omega
   · right; omega
 
-private theorem scalar_protected {heap : Own.Heap} {addresses : AddressMap}
+private theorem scalar_protected {heap : Own.Heap nc} {addresses : AddressMap}
     {original : X86.Memory} {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses original external none [] context base bump limit slots lists)
@@ -253,7 +255,7 @@ private theorem scalar_protected {heap : Own.Heap} {addresses : AddressMap}
 
 /-- General-layout publication into `Gen.AllocatorReady`, valid for ANY `nscalar ≥ 0`
 (including `nobj = 0, nscalar = 1` boxed `UInt64` cells and mixed `nobj > 0, nscalar > 0` cells). -/
-theorem scalar_publication_ready {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem scalar_publication_ready {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {body : Own.Body} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (ready : Gen.AllocatorReady maxClass heap addresses mem
@@ -417,7 +419,7 @@ theorem scalar_allocation_wrapper_success {L : CellLayout} {cls : Nat}
 including `wordBoxCtor` (`nobj = 0, nscalar = 1, tag = 0`) and mixed scalar-tail constructors:
 either allocates (free-list or bump), publishes all object and raw scalar words, and restores
 `Gen.AllocatorReady`, or cleanly hits `.resource .heap` when the arena is exhausted. -/
-theorem scalar_allocation_total {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem scalar_allocation_total {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {body : Own.Body} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (ready : Gen.AllocatorReady maxClass heap addresses mem
@@ -524,7 +526,7 @@ def ScalarBodyCtorOk (tables : Rt.Lower.Tables) (body : Body) : Prop :=
     body.fields.length = body.ctor.arity ∧
     ∀ value ∈ body.fields, ScalarValueCtorOk tables value
 
-def ScalarHeapCtorOk (tables : Rt.Lower.Tables) (heap : Heap) : Prop :=
+def ScalarHeapCtorOk (tables : Rt.Lower.Tables) (heap : Heap nc) : Prop :=
   ∀ location refs mode body, heap.cell? location = some (.live refs mode body) →
     ScalarBodyCtorOk tables body
 
@@ -551,7 +553,7 @@ theorem ValueCtorOk.toScalar {tables : Rt.Lower.Tables} {v : RVal} (h : ValueCto
     exact ⟨CtorOk.toScalar h.1 (fun hf => by rw [h.2] at hf; cases hf), h.2⟩
   | loc _ | lit _ | erased => trivial
 
-theorem HeapCtorOk.toScalar {tables : Rt.Lower.Tables} {H : Heap}
+theorem HeapCtorOk.toScalar {tables : Rt.Lower.Tables} {H : Heap nc}
     (h : HeapCtorOk tables H)
     (hlive : ∀ l rc m b, H.cell? l = some (.live rc m b) →
       (Gen.layoutOf b.ctor).ok = true ∧ b.fields.length = b.ctor.arity) :
@@ -562,7 +564,7 @@ theorem HeapCtorOk.toScalar {tables : Rt.Lower.Tables} {H : Heap}
   exact ⟨CtorOk.toScalar hcok (fun _ => hl), hnf, hlen,
     fun u hu => ValueCtorOk.toScalar (hfields u hu)⟩
 
-theorem ScalarHeapCtorOk.alloc {tables : Rt.Lower.Tables} {H : Heap} {body : Body}
+theorem ScalarHeapCtorOk.alloc {tables : Rt.Lower.Tables} {H : Heap nc} {body : Body}
     (before : ScalarHeapCtorOk tables H) (compatible : ScalarBodyCtorOk tables body) :
     ScalarHeapCtorOk tables (H.alloc .rc body).2 := by
   intro l refs mode b cell
@@ -578,7 +580,7 @@ theorem ScalarHeapCtorOk.alloc {tables : Rt.Lower.Tables} {H : Heap} {body : Bod
     rcases cell with ⟨rfl, rfl, rfl⟩
     exact compatible
 
-theorem ScalarHeapCtorOk.sameBodies {tables : Rt.Lower.Tables} {H H' : Heap}
+theorem ScalarHeapCtorOk.sameBodies {tables : Rt.Lower.Tables} {H H' : Heap nc}
     (before : ScalarHeapCtorOk tables H) (same : SameBodies H H') : ScalarHeapCtorOk tables H' := by
   intro l rc m b cell
   have equal := same.2 l
@@ -593,7 +595,7 @@ theorem ScalarHeapCtorOk.sameBodies {tables : Rt.Lower.Tables} {H H' : Heap}
       subst body
       exact before l refs mode b old
 
-theorem ScalarHeapCtorOk.free {tables : Rt.Lower.Tables} {H : Heap}
+theorem ScalarHeapCtorOk.free {tables : Rt.Lower.Tables} {H : Heap nc}
     (before : ScalarHeapCtorOk tables H) {l : Nat} (bound : l < H.size) :
     ScalarHeapCtorOk tables (setCell H l .dead) := by
   intro k refs mode body cell
@@ -603,7 +605,7 @@ theorem ScalarHeapCtorOk.free {tables : Rt.Lower.Tables} {H : Heap}
   · rw [ite_eq_right (fun h => absurd h equal)] at cell
     exact before k refs mode body cell
 
-theorem ScalarHeapCtorOk.releaseOne {tables : Rt.Lower.Tables} {H H' : Heap}
+theorem ScalarHeapCtorOk.releaseOne {tables : Rt.Lower.Tables} {H H' : Heap nc}
     {value : RVal} {pending pending' : List RVal} (before : ScalarHeapCtorOk tables H)
     (effect : Own.Rc.releaseOne H value pending = some (H', pending')) :
     ScalarHeapCtorOk tables H' := by
@@ -636,8 +638,8 @@ theorem ScalarHeapCtorOk.releaseOne {tables : Rt.Lower.Tables} {H H' : Heap}
     simp only [Own.Rc.releaseOne, Option.some.injEq, Prod.mk.injEq] at effect
     rcases effect with ⟨rfl, rfl⟩; exact before
 
-theorem ScalarHeapCtorOk.dropAll {tables : Rt.Lower.Tables} (H : Heap) (pending : List RVal)
-    {H' : Heap} (before : ScalarHeapCtorOk tables H)
+theorem ScalarHeapCtorOk.dropAll {tables : Rt.Lower.Tables} (H : Heap nc) (pending : List RVal)
+    {H' : Heap nc} (before : ScalarHeapCtorOk tables H)
     (effect : Own.Rc.dropAll H pending = some H') : ScalarHeapCtorOk tables H' := by
   match pending with
   | [] =>
@@ -653,7 +655,7 @@ theorem ScalarHeapCtorOk.dropAll {tables : Rt.Lower.Tables} (H : Heap) (pending 
 termination_by (mass H, pending.length)
 decreasing_by exact releaseOne_decreases step
 
-theorem ScalarHeapCtorOk.reuseCell {tables : Rt.Lower.Tables} {H : Heap}
+theorem ScalarHeapCtorOk.reuseCell {tables : Rt.Lower.Tables} {H : Heap nc}
     (before : ScalarHeapCtorOk tables H) {l : Nat} (hl : l < H.size) {b' : Body}
     (hb' : ScalarBodyCtorOk tables b') : ScalarHeapCtorOk tables (reusedHeap H l b') := by
   intro k refs mode body hcell
@@ -674,7 +676,7 @@ theorem ScalarHeapCtorOk.reuseCell {tables : Rt.Lower.Tables} {H : Heap}
 its class free list without scanning any scalar tail word, and preserves both `Gen.AllocatorReady`
 and `ScalarHeapCtorOk`. -/
 theorem scalar_cell_release_ready {tables : Rt.Lower.Tables}
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {value : RVal} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (ready : Gen.AllocatorReady maxClass H addresses mem
       (fun location => external location + refsIn location [value])
@@ -698,7 +700,7 @@ theorem scalar_cell_release_ready {tables : Rt.Lower.Tables}
 including boxed `UInt64` updates and mixed object+scalar FBIP rewrites) preserves both
 `Gen.AllocatorReady` and `ScalarHeapCtorOk`. -/
 theorem scalar_inPlace_reuse_ready {tables : Rt.Lower.Tables}
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {rest kept : List RVal} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     {l : Nat} {a : Word} {b b' : Body}
     (ready : Gen.AllocatorReady maxClass H addresses mem
@@ -710,7 +712,7 @@ theorem scalar_inPlace_reuse_ready {tables : Rt.Lower.Tables}
     (hclass : Gen.classOf b'.ctor = Gen.classOf b.ctor)
     (hmass : ∀ k, refsIn k (b.fields ++ rest) = refsIn k (b'.fields ++ kept))
     (hwords : ∀ j u, b'.fields[j]? = some u → (Gen.fieldWord addresses b'.ctor j u).isSome = true) :
-    ∃ (H' : Heap) (slots' : List Slot),
+    ∃ (H' : Heap nc) (slots' : List Slot),
       reuseCell H l b' = some (.loc H.size, H') ∧
       ScalarHeapCtorOk tables H' ∧
       Gen.AllocatorReady maxClass H'

@@ -4,6 +4,8 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Own IxCC.Own.Rc
@@ -12,7 +14,7 @@ open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Rc.Procs
 /-- Complete positive-constructor operation: actual initialized return with
 full allocator state, or actual bounded-storage failure. No space, success,
 or desired simulation premise is required. -/
-theorem allocation_outcome {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem allocation_outcome {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {body : Own.Body} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (ready : Gen.AllocatorReady maxClass heap addresses mem

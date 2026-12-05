@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Gen.Proof.IncrementCaller
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Lir
 open IxCC.Own IxCC.Own.Rc
@@ -13,7 +15,7 @@ update, restores the idle ownership invariant with one additional token and
 returns erased1 into the reserved dummy destination. Native admission checks
 the marker's literal one; the body invokes the one-increment procedure. -/
 theorem increment_body_complete
-    {heap : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {location refs : Nat} {body : Own.Body} {address : Word}

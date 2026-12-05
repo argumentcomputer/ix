@@ -9,14 +9,16 @@ historical register meanings and external caller denotations. Timeouts use
 actual charged prefixes, including time spent inside reclamation routines. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
+
+variable {nc : Bool}
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Rt.Rc.Procs IxCC.Own.Rc
 
 structure Returned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
-    (origin : Own.Heap) (originAddresses : AddressMap) (external : Nat → Nat)
+    (origin : Own.Heap nc) (originAddresses : AddressMap) (external : Nat → Nat)
     (context base limit : Lir.Word) (regionBytes : Nat) (logical : Fir.Val)
     (ctors : List Lam.CtorInfo := []) (retUniq : Bool := false)
     (priv : Nat → Prop := fun _ => False) (strictCtor0 : Bool := true) where
-  heap : Own.Heap
+  heap : Own.Heap nc
   addresses : AddressMap
   memory : X86.Memory
   bump : Lir.Word
@@ -41,7 +43,7 @@ structure Returned (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Progr
   uniqRet : retUniq = true → Own.Plain.UniqVal ctors heap external [value] value strictCtor0
 
 variable {P : Program} {pairs : List (Nat × Cfg.Fun)} {lp : Lir.Program}
-  {H₀ H₁ : Own.Heap} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
+  {H₀ H₁ : Own.Heap nc} {addresses₀ addresses₁ : AddressMap} {external : Nat → Nat}
   {context base limit : Lir.Word} {regionBytes : Nat}
   {ctors ctors' : List Lam.CtorInfo} {retUniq retUniq' : Bool} {priv priv' : Nat → Prop}
   {strictCtor0 strictCtor0' : Bool}
@@ -111,7 +113,7 @@ def Returned.weaken {logical : Fir.Val}
     exact after.uniqRet hr1 }
 
 def ResultAt (P : Program) (pairs : List (Nat × Cfg.Fun)) (lp : Lir.Program)
-    (origin : Own.Heap) (originAddresses : AddressMap) (external : Nat → Nat)
+    (origin : Own.Heap nc) (originAddresses : AddressMap) (external : Nat → Nat)
     (context base limit : Lir.Word) (regionBytes clock : Nat)
     (initial : Lir.State) (callers : List Lir.Frame) (result : Sem.Result Fir.Val)
     (ctors : List Lam.CtorInfo := []) (retUniq : Bool := false)

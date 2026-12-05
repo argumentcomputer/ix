@@ -31,13 +31,13 @@ theorem numeric_entry {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P 
       (∀ clock, Lir.eval {lowered.runtime.program with main := lowered.runtime.init}
         clock [size, budget] memory context = .ok ([left], initialized)) ∧
       Rt.Proof.InitPost context budget memory initialized ∧
-      HeapState P pairs {} (fun _ => none) initialized (fun _ => 0) (Own.litArgs numbers)
+      HeapState P pairs ({} : Own.Heap) (fun _ => none) initialized (fun _ => 0) (Own.litArgs numbers)
         context base base limit size.toNat [] (fun _ => []) ∧
       ∀ clock,
         let lp := Public.Spec.sourceStage P (Public.Spec.rawSource config P pairs) f
         ∃ callee, Lir.State.initial lp words initialized context =
             some {mem := initialized, ctx := context, stack := [callee]} ∧
-          ResultAt P pairs lp {} (fun _ => none) (fun _ => 0) context base limit size.toNat clock
+          ResultAt P pairs lp ({} : Own.Heap) (fun _ => none) (fun _ => 0) context base limit size.toNat clock
             {mem := initialized, ctx := context, stack := [callee]} []
             (Fir.run F (clock+1) f (Fir.litArgs numbers)) := by
   obtain ⟨main, pairs, functions, admission, _⟩ := CodeAdmission.of_public checked accepted

@@ -4,6 +4,8 @@ import IxCC.Rt.Proof.Ops
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC IxCC.Cfg.Rc.Native.Spec
 open IxCC.Cfg.Rc IxCC.Cfg.Rc.Native
 open IxCC.Rt.Proof
@@ -32,7 +34,7 @@ theorem admitted_alloc_preserves {P : Program} {layout : Layout} {x : Nat}
     {ctor : Fir.CtorInfo} {args : List Fir.Arg} {kind : Own.Kind} {result : Cfg.Instr}
     (positive : 0 < ctor.arity)
     (accepted : consume P layout (.bind x (.alloc ctor args kind)) = .ok result)
-    {heap : Own.Heap} (before : HeapCtorOk (Rt.Lower.tables P.base) heap)
+    {heap : Own.Heap nc} (before : HeapCtorOk (Rt.Lower.tables P.base) heap)
     (values : List Own.RVal)
     (fields : ∀ value ∈ values, ValueCtorOk (Rt.Lower.tables P.base) value) :
     HeapCtorOk (Rt.Lower.tables P.base) (heap.alloc .rc ⟨ctor, values⟩).2 := by

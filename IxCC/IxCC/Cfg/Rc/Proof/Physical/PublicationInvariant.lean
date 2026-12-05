@@ -5,6 +5,8 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Own IxCC.Own.Rc
@@ -13,7 +15,7 @@ open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Rc.Procs
 /-- Publishing a reserved object establishes the complete idle invariant.
 The actual payload writes consume the existing field tokens as incoming
 edges and return one fresh logical root, including when the slot is recycled. -/
-theorem publication_idle {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem publication_idle {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {body : Own.Body} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem

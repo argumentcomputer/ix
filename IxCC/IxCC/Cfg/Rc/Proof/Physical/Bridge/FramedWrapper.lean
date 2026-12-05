@@ -8,13 +8,15 @@ derives the consumed token from the source boundary. It still begins at wrapper 
 the consumed source instruction/caller cursor binding is a separate interface. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs
 open IxCC.Cfg.Rc.Native
 
 theorem wrapper_framed
-    {H : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {H : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {value : RVal} {context base bump limit : Lir.Word}
     {slots : List Slot} {lists : Nat → List Lir.Word}
     (idle : Gen.ReleaseInvariant maxClass H addresses mem
@@ -55,7 +57,7 @@ theorem wrapper_framed
 invariant counts that same list plus retained caller tokens. The actual value
 and its word are extracted, not supplied as an assumed valid owned argument. -/
 theorem decrement_wrapper_tokens
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {x : Fir.Var} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (before : Tokens H external held (x :: live) ρf ρo roots)
     {addresses : AddressMap} {mem : X86.Memory} {context base bump limit : Lir.Word}

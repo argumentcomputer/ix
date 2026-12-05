@@ -4,6 +4,8 @@ import IxCC.Cfg.Rc.Proof.Physical.IncWrapper
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Native
@@ -77,7 +79,7 @@ the actual maximal-count branch fails with resource.heap. There is no room
 premise. The newly produced ownership occurrence is carried separately from
 the distinct lexical live-variable roots. -/
 theorem increment_wrapper_tokens
-    {H : Heap} {external : Nat → Nat} {held carry roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held carry roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {x : Fir.Var}
     (before : Tokens H external (carry ++ held) live ρf ρo roots) (member : x ∈ live)
     {addresses : AddressMap} {mem : X86.Memory} {context base bump limit : Lir.Word}

@@ -2,6 +2,8 @@ import IxCC.Cfg.Rc.Proof.Prefix
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc
+
+variable {nc : Bool}
 open IxCC.Sem (Result Star)
 
 /-- Cfg may retain dead lexical bindings; each present source binding must
@@ -10,7 +12,7 @@ def EnvSub (ρ target : Own.Env) : Prop :=
   ∀ x v, ρ.get? x = some v → target.get? x = some v
 
 theorem evalAction_sub {ρ target : Own.Env} (h : EnvSub ρ target)
-    {H H' : Own.Heap} {a : Action} (he : Own.Plain.evalAction ρ H a = .ok H') :
+    {H H' : Own.Heap nc} {a : Action} (he : Own.Plain.evalAction ρ H a = .ok H') :
     Own.Plain.evalAction target H a = .ok H' := by
   cases a with
   | inc x n =>
@@ -23,7 +25,7 @@ theorem evalAction_sub {ρ target : Own.Env} (h : EnvSub ρ target)
     | some v => simpa only [Own.Plain.evalAction, hx, h x v hx] using he
 
 theorem evalActions_sub {ρ target : Own.Env} (h : EnvSub ρ target)
-    {H H' : Own.Heap} {as : List Action} (he : Own.Plain.evalActions ρ H as = .ok H') :
+    {H H' : Own.Heap nc} {as : List Action} (he : Own.Plain.evalActions ρ H as = .ok H') :
     Own.Plain.evalActions target H as = .ok H' := by
   induction as generalizing H with
   | nil => exact he
@@ -38,8 +40,8 @@ theorem evalActions_sub {ρ target : Own.Env} (h : EnvSub ρ target)
       simp [Own.Plain.evalActions, ha, Result.bind] at he
 
 theorem evalResetMask_sub {ρ target : Own.Env} (h : EnvSub ρ target)
-    {H : Own.Heap} {x : Fir.Var} {ctor : Fir.CtorInfo} {mask : Nat} {uniq : Bool}
-    {res : Own.RVal × Own.Heap}
+    {H : Own.Heap nc} {x : Fir.Var} {ctor : Fir.CtorInfo} {mask : Nat} {uniq : Bool}
+    {res : Own.RVal × Own.Heap nc}
     (he : Own.Plain.evalResetMask ρ H x ctor mask uniq = .ok res) :
     Own.Plain.evalResetMask target H x ctor mask uniq = .ok res := by
   unfold Own.Plain.evalResetMask at he ⊢
@@ -55,8 +57,8 @@ theorem evalResetMask_sub {ρ target : Own.Env} (h : EnvSub ρ target)
       exact he
 
 theorem evalReuseVal_sub {ρ target : Own.Env} (h : EnvSub ρ target)
-    {H : Own.Heap} {sv : Own.RVal} {ctor : Fir.CtorInfo} {args : List Fir.Arg} {uniq : Bool}
-    {res : Own.RVal × Own.Heap}
+    {H : Own.Heap nc} {sv : Own.RVal} {ctor : Fir.CtorInfo} {args : List Fir.Arg} {uniq : Bool}
+    {res : Own.RVal × Own.Heap nc}
     (he : Own.Plain.evalReuseVal ρ H sv ctor args uniq = .ok res) :
     Own.Plain.evalReuseVal target H sv ctor args uniq = .ok res := by
   unfold Own.Plain.evalReuseVal at he ⊢
@@ -85,7 +87,7 @@ theorem evalReuseVal_sub {ρ target : Own.Env} (h : EnvSub ρ target)
     simpa only [ha, ha'] using he
 
 theorem evalEnsureUnique_sub {ρ target : Own.Env} (h : EnvSub ρ target)
-    {H : Own.Heap} {src : Fir.Var} {res : Own.RVal × Own.Heap}
+    {H : Own.Heap nc} {src : Fir.Var} {res : Own.RVal × Own.Heap nc}
     (he : Own.Plain.evalEnsureUnique ρ H src = .ok res) :
     Own.Plain.evalEnsureUnique target H src = .ok res := by
   unfold Own.Plain.evalEnsureUnique at he ⊢

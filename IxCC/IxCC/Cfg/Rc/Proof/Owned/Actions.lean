@@ -22,6 +22,8 @@ owner (`Tokens` over an empty lexical list), so no distinctness of the token lis
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Rt.Rc.Procs
 open IxCC.Own IxCC.Own.Rc
@@ -37,7 +39,7 @@ theorem copy_marker_step_of
     {dummy x : Nat} {tail : List Cfg.Instr}
     (head : source.rest = marker P.base.size dummy (.inc x 1) :: tail)
     {function : Cfg.Fun} (sourceLookup : (consumed P pairs).fun? source.fn = some function)
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {value : RVal}
     (before : Tokens H external held live ρf ρo roots)
     (lookup : ρo.get? x = some value) (permission : CanDup H value)
@@ -92,17 +94,17 @@ theorem copy_marker_step_of
     rw [same] at failure
     exact failure
 
-theorem evalActions_single {ρ : Own.Env} {H H' : Heap} {a : Own.Plain.Action}
+theorem evalActions_single {ρ : Own.Env} {H H' : Heap nc} {a : Own.Plain.Action}
     (h : Own.Plain.evalAction ρ H a = .ok H') : Own.Plain.evalActions ρ H [a] = .ok H' := by
   simp [Own.Plain.evalActions, h, Sem.Result.bind]
 
 /-- Same lookup, same action. -/
-theorem evalAction_inc_congr {ρ ρ' : Own.Env} {H : Heap} {x : Fir.Var} {n : Nat}
+theorem evalAction_inc_congr {ρ ρ' : Own.Env} {H : Heap nc} {x : Fir.Var} {n : Nat}
     (same : ρ.get? x = ρ'.get? x) :
     Own.Plain.evalAction ρ H (.inc x n) = Own.Plain.evalAction ρ' H (.inc x n) := by
   simp only [Own.Plain.evalAction, same]
 
-theorem evalAction_dec_congr {ρ ρ' : Own.Env} {H : Heap} {x : Fir.Var}
+theorem evalAction_dec_congr {ρ ρ' : Own.Env} {H : Heap nc} {x : Fir.Var}
     (same : ρ.get? x = ρ'.get? x) :
     Own.Plain.evalAction ρ H (.dec x) = Own.Plain.evalAction ρ' H (.dec x) := by
   simp only [Own.Plain.evalAction, same]
