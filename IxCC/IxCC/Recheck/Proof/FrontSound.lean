@@ -410,7 +410,7 @@ theorem ofCert_allRel {cfg : Src.Table.Config} {P : Src.Program} {tc : Src.Table
     | array op thm' =>
       unfold Src.Table.entryOf at he
       simp only [bind, Except.bind, pure, Except.pure] at he
-      cases hck : Src.Table.checkArrayOp Src.Table.ArrayPins.fixed P c op thm' <;> simp [hck] at he
+      cases hck : Src.Table.checkArrayEntry Src.Table.ArrayPins.fixed P c op thm' <;> simp [hck] at he
     | limb op thm' =>
       unfold Src.Table.entryOf at he
       simp only [bind, Except.bind, pure, Except.pure] at he
@@ -426,11 +426,161 @@ and `ch = f.checked`. -/
 def srcInputObs (P : Src.Program) (ch : Src.Relevance.Checked) (v : Src.Value) : Option Obs :=
   (Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram P ch) v).bind Lam.Erase.Proof.obsV
 
+/-! ### Native array lowering is a property of the unfolding table
+
+`Lam.Erase.eraseVal` lowers `Array.mk` values natively exactly when the unfolding table holds an
+`.array` entry (`Lam.Erase.Input.hasArray`, which reads every node of `table.resolve`, reachable
+or not). `Relevance.install` and `Lazify.run` only rewrite runtime terms (`setTerm`), so they keep
+that flag; replacing the table altogether can change it. -/
+
+/-- An `.array` resolution. -/
+private def arrB : Src.Resolve → Bool
+  | .array .. => true
+  | _ => false
+
+/-- Some node of the trie, reachable or not, holds an `.array` resolution. -/
+private def anyArr : Src.NatMap Src.Resolve → Bool
+  | .leaf => false
+  | .node v z o => v.any arrB || anyArr z || anyArr o
+
+private theorem entriesAux_any_arr (F : Nat × Src.Resolve → Bool) (hF : ∀ k r, F (k, r) = arrB r) :
+    ∀ (m : Src.NatMap Src.Resolve) (k w : Nat) (acc : List (Nat × Src.Resolve)),
+      (Src.NatMap.entriesAux m k w acc).any F = (anyArr m || acc.any F)
+  | .leaf, _, _, acc => by simp [Src.NatMap.entriesAux, anyArr]
+  | .node v z o, k, w, acc => by
+    have hz := entriesAux_any_arr F hF z k (2 * w) (Src.NatMap.entriesAux o (k + w) (2 * w) acc)
+    have ho := entriesAux_any_arr F hF o (k + w) (2 * w) acc
+    cases v with
+    | none =>
+      simp only [Src.NatMap.entriesAux]
+      rw [hz, ho]
+      simp [anyArr, Bool.or_assoc]
+    | some x =>
+      simp only [Src.NatMap.entriesAux, List.any_cons]
+      rw [hz, ho, hF]
+      simp [anyArr, Bool.or_assoc]
+
+private theorem hasArray_ofProgram (p : Src.Program) (ch : Src.Relevance.Checked) :
+    (Lam.Erase.Input.ofProgram p ch).hasArray = anyArr p.table.resolve := by
+  unfold Lam.Erase.Input.hasArray Src.NatMap.toList
+  rw [entriesAux_any_arr _ (fun _ r => by cases r <;> rfl)]
+  simp [Lam.Erase.Input.ofProgram]
+
+private theorem anyArr_setF : ∀ (fuel : Nat) (m : Src.NatMap Src.Resolve) (k : Nat)
+    (x : Option Src.Resolve), k < fuel → x.any arrB = (m.get? k).any arrB →
+      anyArr (Src.NatMap.setF fuel m k x) = anyArr m
+  | 0, _, _, _, h, _ => absurd h (Nat.not_lt_zero _)
+  | fuel + 1, .leaf, k, x, hk, hx => by
+    have hx0 : x.any arrB = false := by simpa [Src.NatMap.get?] using hx
+    unfold Src.NatMap.setF
+    simp only [Src.NatMap.parts]
+    by_cases hk0 : k = 0
+    · subst hk0; simp [anyArr, hx0]
+    · have hk0' : (k == 0) = false := by simpa using hk0
+      have hih := anyArr_setF fuel .leaf (k / 2) x (by omega) (by simpa [Src.NatMap.get?] using hx0)
+      by_cases he : k % 2 = 0
+      · have he' : (k % 2 == 0) = true := by simpa using he
+        simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr, hih]
+        rfl
+      · have he' : (k % 2 == 0) = false := by simpa using he
+        simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr, hih]
+        rfl
+  | fuel + 1, .node v z o, k, x, hk, hx => by
+    unfold Src.NatMap.setF
+    simp only [Src.NatMap.parts]
+    by_cases hk0 : k = 0
+    · subst hk0
+      simp only [Src.NatMap.get?, BEq.rfl, ↓reduceIte] at hx
+      simp [anyArr, hx]
+    · have hk0' : (k == 0) = false := by simpa using hk0
+      by_cases he : k % 2 = 0
+      · have he' : (k % 2 == 0) = true := by simpa using he
+        simp only [Src.NatMap.get?, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
+        simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr,
+          anyArr_setF fuel z (k / 2) x (by omega) hx]
+      · have he' : (k % 2 == 0) = false := by simpa using he
+        simp only [Src.NatMap.get?, hk0', he', Bool.false_eq_true, ↓reduceIte] at hx
+        simp only [hk0', he', Bool.false_eq_true, ↓reduceIte, anyArr,
+          anyArr_setF fuel o (k / 2) x (by omega) hx]
+
+private theorem anyArr_setTerm (p : Src.Program) (key : Src.TermKey) (t : Src.Term) :
+    anyArr (p.setTerm key t).table.resolve = anyArr p.table.resolve := by
+  unfold Src.Program.setTerm
+  split
+  · split
+    · split <;> rfl
+    · rfl
+  · split
+    · next thm b h =>
+      exact anyArr_setF _ _ _ _ (Nat.lt_succ_self _) (by
+        simp only [Src.Table.resolveOf] at h
+        simp [h, arrB])
+    · rfl
+  · split
+    · split
+      · split <;> rfl
+      · rfl
+    · rfl
+
+private theorem anyArr_installNodes :
+    ∀ (p : Src.Program) (nodes : List (Src.TermKey × List Src.Relevance.Tag)) {p' : Src.Program},
+      Src.Relevance.installNodes p nodes = .ok p' → anyArr p'.table.resolve = anyArr p.table.resolve
+  | p, [], p', h => by
+    simp only [Src.Relevance.installNodes, pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    rfl
+  | p, (key, tags) :: rest, p', h => by
+    unfold Src.Relevance.installNodes at h
+    cases ht : p.termOf key with
+    | none => simp [ht, throw, MonadExcept.throw] at h
+    | some t =>
+      simp only [ht, bind, Except.bind] at h
+      cases hi : Src.Relevance.installTerm t tags 0 with
+      | error _ => rw [hi] at h; cases h
+      | ok res =>
+        rcases res with ⟨t', left, _⟩
+        rw [hi] at h
+        by_cases hempty : left.isEmpty = true
+        · simp only [hempty, ↓reduceIte] at h
+          exact (anyArr_installNodes (p.setTerm key t') rest h).trans (anyArr_setTerm p key t')
+        · simp [hempty, throw, MonadExcept.throw] at h
+
+private theorem hasArray_install {p p' : Src.Program} {ann : Src.Relevance.Ann}
+    (h : Src.Relevance.install p ann = .ok p') (ch : Src.Relevance.Checked) :
+    (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram p' ch).hasArray := by
+  rw [hasArray_ofProgram, hasArray_ofProgram]
+  exact (anyArr_installNodes p ann.nodes h).symm
+
+private theorem anyArr_lazifyStep (p : Src.Program) (key : Src.TermKey) :
+    anyArr (Src.Lazify.step p key).table.resolve = anyArr p.table.resolve := by
+  unfold Src.Lazify.step
+  split
+  · split
+    · split
+      · exact anyArr_setTerm _ _ _
+      · rfl
+    · rfl
+  · split
+    · exact anyArr_setTerm _ _ _
+    · rfl
+
+private theorem anyArr_lazifyRun (p : Src.Program) :
+    ∀ keys : List Src.TermKey, anyArr (Src.Lazify.run p keys).table.resolve = anyArr p.table.resolve
+  | [] => rfl
+  | key :: keys => (anyArr_lazifyRun (Src.Lazify.step p key) keys).trans (anyArr_lazifyStep p key)
+
+private theorem hasArray_lazifyRun (p : Src.Program) (keys : List Src.TermKey)
+    (ch : Src.Relevance.Checked) :
+    (Lam.Erase.Input.ofProgram p ch).hasArray =
+      (Lam.Erase.Input.ofProgram (Src.Lazify.run p keys) ch).hasArray := by
+  rw [hasArray_ofProgram, hasArray_ofProgram, anyArr_lazifyRun]
+
 /-- Two `Lam.Erase.Input` values agree on every field read by `Lam.Erase.eraseVal`. -/
 private structure EraseInputAgree (I₁ I₂ : Lam.Erase.Input) : Prop where
   ctors : I₁.ctors = I₂.ctors
   known : I₁.known = I₂.known
   noUnbox : I₁.noUnbox = I₂.noUnbox
+  hasArray : I₁.hasArray = I₂.hasArray
   lvls : ∀ c, I₁.lvls c = I₂.lvls c
   decl_type_eq : ∀ c,
     (match I₁.decl? c with
@@ -447,11 +597,13 @@ private structure EraseInputAgree (I₁ I₂ : Lam.Erase.Input) : Prop where
     I₂.decl? c = some (.induct sf lv np ni ty cs)
 
 private theorem eraseInputAgree_of_same_consts (p q : Src.Program) (ch : Src.Relevance.Checked)
-    (hconsts : p.consts = q.consts) (hknown : p.known = q.known) :
+    (hconsts : p.consts = q.consts) (hknown : p.known = q.known)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray) :
     EraseInputAgree (Lam.Erase.Input.ofProgram p ch) (Lam.Erase.Input.ofProgram q ch) where
   ctors := rfl
   known := hknown
   noUnbox := rfl
+  hasArray := hArr
   lvls c := by simp [Lam.Erase.Input.lvls, Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram, hconsts]
   decl_type_eq c := by simp [Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram, hconsts]
   decl_ctor c sf lv ind cidx np nf ty := by
@@ -460,11 +612,13 @@ private theorem eraseInputAgree_of_same_consts (p q : Src.Program) (ch : Src.Rel
     simp [Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram, hconsts]
 
 private theorem eraseInputAgree_of_modeLazifies {p q : Src.Program} (hPQ : Src.Program.ModeLazifies p q)
-    (ch : Src.Relevance.Checked) :
+    (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray) :
     EraseInputAgree (Lam.Erase.Input.ofProgram p ch) (Lam.Erase.Input.ofProgram q ch) where
   ctors := rfl
   known := hPQ.known
   noUnbox := rfl
+  hasArray := hArr
   lvls c := by
     have hd := hPQ.decl? c
     simp only [Lam.Erase.Input.lvls, Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram]
@@ -519,11 +673,13 @@ private theorem eraseInputAgree_of_modeLazifies {p q : Src.Program} (hPQ : Src.P
       | some d' => simp only [hp, hq] at hd; cases hd <;> simp
 
 private theorem eraseInputAgree_of_relRefines {p q : Src.Program} (hPQ : Src.Program.RelRefines p q)
-    (ch : Src.Relevance.Checked) :
+    (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray) :
     EraseInputAgree (Lam.Erase.Input.ofProgram p ch) (Lam.Erase.Input.ofProgram q ch) where
   ctors := rfl
   known := hPQ.known
   noUnbox := rfl
+  hasArray := hArr
   lvls c := by
     have hd := hPQ.decl? c
     simp only [Lam.Erase.Input.lvls, Lam.Erase.Input.decl?, Lam.Erase.Input.ofProgram]
@@ -613,10 +769,15 @@ private theorem eraseInputAgree_ctorsOf {I₁ I₂ : Lam.Erase.Input} (h : Erase
           rw [h1] at h1'; cases h1'
         | _ => rfl
 
+private theorem eraseInputAgree_isArrayInd {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
+    (t : Src.CId) : I₁.isArrayInd t = I₂.isArrayInd t := by
+  unfold Lam.Erase.Input.isArrayInd
+  rw [h.hasArray, h.known, eraseInputAgree_ctorsOf h t]
+
 private theorem eraseInputAgree_unbox? {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgree I₁ I₂)
     (t : Src.CId) (prof : Src.Profile) : I₁.unbox? t prof = I₂.unbox? t prof := by
   unfold Lam.Erase.Input.unbox?
-  simp only [bind, Option.bind, pure, h.noUnbox]
+  simp only [bind, Option.bind, pure, h.noUnbox, eraseInputAgree_isArrayInd h t]
   split
   · rfl
   · cases h1 : I₁.decl? t with
@@ -721,7 +882,16 @@ private theorem eraseVal_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgre
         cases I₂.unbox? ind _ with
         | some j => exact eraseNth_agree h j fs
         | none =>
-          rw [eraseKept_agree h c _ 0 fs, eraseInputAgree_ctorKey h c]
+          have hN := eraseNth_agree h 0 fs
+          dsimp only
+          rw [h.hasArray, h.known]
+          split
+          · rcases fs with _ | ⟨x, _ | ⟨y, rest⟩⟩
+            · rfl
+            · dsimp only
+              rw [hN]
+            · rfl
+          · rw [eraseKept_agree h c _ 0 fs, eraseInputAgree_ctorKey h c]
       | quot k lv ty =>
         cases k with
         | ctor =>
@@ -786,18 +956,24 @@ private theorem eraseNth_agree {I₁ I₂ : Lam.Erase.Input} (h : EraseInputAgre
 
 end
 
-/-- Replacing `P.table` leaves `Lam.Erase.eraseVal` completely unchanged. -/
+/-- Replacing `P.table` by a table with the same native-array flag (`hasArray`: whether the
+table holds an `.array` entry, which decides how `Array.mk` values erase) leaves
+`Lam.Erase.eraseVal` completely unchanged. -/
 theorem eraseVal_ofTable (P : Src.Program) (t : Src.Table) (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram { P with table := t } ch).hasArray =
+      (Lam.Erase.Input.ofProgram P ch).hasArray)
     (v : Src.Value) :
     Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram { P with table := t } ch) v =
       Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram P ch) v :=
-  eraseVal_agree (eraseInputAgree_of_same_consts { P with table := t } P ch rfl rfl) v
+  eraseVal_agree (eraseInputAgree_of_same_consts { P with table := t } P ch rfl rfl hArr) v
 
 mutual
 
-/-- `ValModeEq` across a monotone mode lazification preserves `Lam.Erase.eraseVal` identically. -/
+/-- `ValModeEq` across a monotone mode lazification that keeps the native-array flag preserves
+`Lam.Erase.eraseVal` identically. -/
 theorem eraseVal_modeLazifies {p q : Src.Program} (hPQ : Src.Program.ModeLazifies p q)
-    (ch : Src.Relevance.Checked) :
+    (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray) :
     ∀ {v v' : Src.Value}, Src.ValModeEq p q v v' →
       Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram p ch) v =
         Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram q ch) v'
@@ -807,7 +983,7 @@ theorem eraseVal_modeLazifies {p q : Src.Program} (hPQ : Src.Program.ModeLazifie
   | _, _, .clo .. => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
   | _, _, .pap .. => by rw [Lam.Erase.eraseVal, Lam.Erase.eraseVal]
   | _, _, .con c ls _ hfs => by
-    rw [eraseVal_agree (eraseInputAgree_of_modeLazifies hPQ ch)]
+    rw [eraseVal_agree (eraseInputAgree_of_modeLazifies hPQ ch hArr)]
     rw [Lam.Erase.Proof.eraseVal_con, Lam.Erase.Proof.eraseVal_con]
     cases (Lam.Erase.Input.ofProgram q ch).decl? c with
     | none => rfl
@@ -815,46 +991,65 @@ theorem eraseVal_modeLazifies {p q : Src.Program} (hPQ : Src.Program.ModeLazifie
       cases d with
       | quot k _ _ =>
         cases k with
-        | ctor => exact eraseNth_modeLazifies hPQ ch 0 hfs
+        | ctor => exact eraseNth_modeLazifies hPQ ch hArr 0 hfs
         | _ => rfl
       | ctor _ _ ind _ _ _ _ =>
         dsimp only
         cases (Lam.Erase.Input.ofProgram q ch).unbox? ind _ with
-        | some j => exact eraseNth_modeLazifies hPQ ch j hfs
+        | some j => exact eraseNth_modeLazifies hPQ ch hArr j hfs
         | none =>
-          rw [eraseKept_modeLazifies hPQ ch c _ 0 hfs]
+          have hN := eraseNth_modeLazifies hPQ ch hArr 0 hfs
+          dsimp only
+          split
+          · cases hfs with
+            | nil => rfl
+            | cons _ hrest =>
+              cases hrest with
+              | nil =>
+                dsimp only
+                rw [hN]
+              | cons _ _ => rfl
+          · rw [eraseKept_modeLazifies hPQ ch hArr c _ 0 hfs]
       | _ => rfl
 
 private theorem eraseKept_modeLazifies {p q : Src.Program} (hPQ : Src.Program.ModeLazifies p q)
-    (ch : Src.Relevance.Checked) (c : Src.CId) (prof : Src.Profile) :
+    (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray)
+    (c : Src.CId) (prof : Src.Profile) :
     ∀ (i : Nat) {fs fs' : List Src.Value}, Src.ValsModeEq p q fs fs' →
       Lam.Erase.eraseKept (Lam.Erase.Input.ofProgram q ch) c prof i fs =
         Lam.Erase.eraseKept (Lam.Erase.Input.ofProgram q ch) c prof i fs'
   | _, _, _, .nil => rfl
   | i, _, _, .cons hv hrest => by
     rw [Lam.Erase.eraseKept, Lam.Erase.eraseKept,
-      eraseKept_modeLazifies hPQ ch c prof (i + 1) hrest]
+      eraseKept_modeLazifies hPQ ch hArr c prof (i + 1) hrest]
     have hval : Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram q ch) _ =
         Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram q ch) _ :=
-      (eraseVal_agree (eraseInputAgree_of_modeLazifies hPQ ch) _).symm.trans
-        (eraseVal_modeLazifies hPQ ch hv)
+      (eraseVal_agree (eraseInputAgree_of_modeLazifies hPQ ch hArr) _).symm.trans
+        (eraseVal_modeLazifies hPQ ch hArr hv)
     rw [hval]
 
 private theorem eraseNth_modeLazifies {p q : Src.Program} (hPQ : Src.Program.ModeLazifies p q)
-    (ch : Src.Relevance.Checked) :
+    (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray) :
     ∀ (j : Nat) {fs fs' : List Src.Value}, Src.ValsModeEq p q fs fs' →
       Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) j fs =
         Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) j fs'
   | _, _, _, .nil => rfl
   | 0, _, _, .cons hv _ => by
     rw [Lam.Erase.eraseNth, Lam.Erase.eraseNth]
-    exact (eraseVal_agree (eraseInputAgree_of_modeLazifies hPQ ch) _).symm.trans
-      (eraseVal_modeLazifies hPQ ch hv)
+    exact (eraseVal_agree (eraseInputAgree_of_modeLazifies hPQ ch hArr) _).symm.trans
+      (eraseVal_modeLazifies hPQ ch hArr hv)
   | j + 1, _, _, .cons _ hrest => by
     rw [Lam.Erase.eraseNth, Lam.Erase.eraseNth]
-    exact eraseNth_modeLazifies hPQ ch j hrest
+    exact eraseNth_modeLazifies hPQ ch hArr j hrest
 
 end
+
+/-- `obsV` observes no native array value. -/
+private theorem obsV_map_arr (o : Option (List Lam.Val)) :
+    (Option.map (Lam.Val.con Key.CtorKey.arr) o).bind Lam.Erase.Proof.obsV = none := by
+  cases o <;> simp [Lam.Erase.Proof.obsV]
 
 mutual
 
@@ -862,7 +1057,8 @@ mutual
 observation `some o` on the post-install value `v'` pulls back verbatim to the pre-install
 value `v`. -/
 theorem srcInputObs_pullback_valIrrSim {p q : Src.Program} (hPQ : Src.Program.RelRefines p q)
-    (ch : Src.Relevance.Checked) :
+    (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray) :
     ∀ {v v' : Src.Value} {o : Obs},
       Src.ValIrrSim p q v v' →
       srcInputObs q ch v' = some o →
@@ -874,7 +1070,7 @@ theorem srcInputObs_pullback_valIrrSim {p q : Src.Program} (hPQ : Src.Program.Re
   | _, _, _, .pap .., h => by simp [srcInputObs, Lam.Erase.eraseVal] at h
   | .con c ls _ fs, .con _ _ _ fs', _, .con _ _ _ hfs, h => by
     unfold srcInputObs at h ⊢
-    rw [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch)]
+    rw [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch hArr)]
     rw [Lam.Erase.Proof.eraseVal_con] at h ⊢
     cases hdecl : (Lam.Erase.Input.ofProgram q ch).decl? c with
     | none => rw [hdecl] at h; simp at h
@@ -883,7 +1079,7 @@ theorem srcInputObs_pullback_valIrrSim {p q : Src.Program} (hPQ : Src.Program.Re
       cases d with
       | quot k _ _ =>
         cases k with
-        | ctor => exact eraseNth_obs_pullback_valIrrSim hPQ ch 0 hfs h
+        | ctor => exact eraseNth_obs_pullback_valIrrSim hPQ ch hArr 0 hfs h
         | _ => simp at h
       | ctor _ _ ind _ _ _ _ =>
         dsimp only at h ⊢
@@ -891,9 +1087,28 @@ theorem srcInputObs_pullback_valIrrSim {p q : Src.Program} (hPQ : Src.Program.Re
             ((Src.profileOf ls).normalize ((Lam.Erase.Input.ofProgram q ch).lvls c)) with
         | some j =>
           rw [hub] at h
-          exact eraseNth_obs_pullback_valIrrSim hPQ ch j hfs h
+          exact eraseNth_obs_pullback_valIrrSim hPQ ch hArr j hfs h
         | none =>
           rw [hub] at h
+          by_cases hc : ((Lam.Erase.Input.ofProgram q ch).hasArray &&
+              (Lam.Erase.Input.ofProgram q ch).known.arrayMk == some c) = true
+          · -- A natively lowered `Array.mk` value erases to `.con .arr _`, which `obsV` never
+            -- observes, so there is no observation to pull back.
+            exfalso
+            simp only [hc, ↓reduceIte] at h
+            revert h
+            rcases fs' with _ | ⟨x, _ | ⟨y, rest⟩⟩
+            · simp
+            · dsimp only
+              split
+              · split
+                · cases Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) 0 [x] with
+                  | none => simp
+                  | some l => simp only [Option.bind_some]; rw [obsV_map_arr]; simp
+                · simp
+              · simp
+            · simp
+          simp only [hc, Bool.false_eq_true, ↓reduceIte] at h ⊢
           cases hek : Lam.Erase.eraseKept (Lam.Erase.Input.ofProgram q ch) c
               ((Src.profileOf ls).normalize ((Lam.Erase.Input.ofProgram q ch).lvls c)) 0 fs' with
           | none => rw [hek] at h; simp at h
@@ -902,13 +1117,14 @@ theorem srcInputObs_pullback_valIrrSim {p q : Src.Program} (hPQ : Src.Program.Re
             simp only [Option.map_some, Option.bind_some, Lam.Erase.Input.ctorKey,
               Lam.Erase.Proof.obsV, Option.map_eq_some_iff] at h
             obtain ⟨os, hos, rfl⟩ := h
-            obtain ⟨ws, hws, hobsWs⟩ := eraseKept_obs_pullback_valIrrSim hPQ ch c _ 0 hfs hek hos
+            obtain ⟨ws, hws, hobsWs⟩ := eraseKept_obs_pullback_valIrrSim hPQ ch hArr c _ 0 hfs hek hos
             rw [hws]
             simp [Lam.Erase.Input.ctorKey, Lam.Erase.Proof.obsV, hobsWs]
       | _ => simp at h
 
 private theorem eraseKept_obs_pullback_valIrrSim {p q : Src.Program}
     (hPQ : Src.Program.RelRefines p q) (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray)
     (c : Src.CId) (prof : Src.Profile) :
     ∀ (i : Nat) {fs fs' : List Src.Value} {ws' : List Lam.Val} {os : List Obs},
       Src.ValsIrrSim p q fs fs' →
@@ -946,26 +1162,27 @@ private theorem eraseKept_obs_pullback_valIrrSim {p q : Src.Program}
               have hvObs' : srcInputObs q ch v' = some o0 := by
                 simp [srcInputObs, hfv', ho0]
               have hvObs : srcInputObs p ch v = some o0 :=
-                srcInputObs_pullback_valIrrSim hPQ ch hv hvObs'
+                srcInputObs_pullback_valIrrSim hPQ ch hArr hv hvObs'
               unfold srcInputObs at hvObs
-              rw [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch)] at hvObs
+              rw [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch hArr)] at hvObs
               cases hfv : Lam.Erase.eraseVal (Lam.Erase.Input.ofProgram q ch) v with
               | none => rw [hfv] at hvObs; cases hvObs
               | some w =>
                 rw [hfv, Option.bind_some] at hvObs
                 obtain ⟨rest, hrestEq, hrestObs⟩ :=
-                  eraseKept_obs_pullback_valIrrSim hPQ ch c prof (i + 1) hrest htail hos'
+                  eraseKept_obs_pullback_valIrrSim hPQ ch hArr c prof (i + 1) hrest htail hos'
                 rw [hrestEq]
                 exact ⟨w :: rest, rfl, by rw [Lam.Erase.Proof.obsList, hvObs, hrestObs]⟩
       · simp only [hk, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at h ⊢
         subst h
         obtain ⟨rest, hrestEq, hrestObs⟩ :=
-          eraseKept_obs_pullback_valIrrSim hPQ ch c prof (i + 1) hrest htail hos
+          eraseKept_obs_pullback_valIrrSim hPQ ch hArr c prof (i + 1) hrest htail hos
         rw [hrestEq]
         exact ⟨rest, rfl, hrestObs⟩
 
 private theorem eraseNth_obs_pullback_valIrrSim {p q : Src.Program}
-    (hPQ : Src.Program.RelRefines p q) (ch : Src.Relevance.Checked) :
+    (hPQ : Src.Program.RelRefines p q) (ch : Src.Relevance.Checked)
+    (hArr : (Lam.Erase.Input.ofProgram p ch).hasArray = (Lam.Erase.Input.ofProgram q ch).hasArray) :
     ∀ (j : Nat) {fs fs' : List Src.Value} {o : Obs},
       Src.ValsIrrSim p q fs fs' →
       (Lam.Erase.eraseNth (Lam.Erase.Input.ofProgram q ch) j fs').bind Lam.Erase.Proof.obsV = some o →
@@ -973,12 +1190,12 @@ private theorem eraseNth_obs_pullback_valIrrSim {p q : Src.Program}
   | _, _, _, _, .nil, h => by simp [Lam.Erase.eraseNth] at h
   | 0, _, _, _, .cons hv _, h => by
     rw [Lam.Erase.eraseNth] at h ⊢
-    have hp := srcInputObs_pullback_valIrrSim hPQ ch hv h
+    have hp := srcInputObs_pullback_valIrrSim hPQ ch hArr hv h
     unfold srcInputObs at hp
-    rwa [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch)] at hp
+    rwa [eraseVal_agree (eraseInputAgree_of_relRefines hPQ ch hArr)] at hp
   | j + 1, _, _, _, .cons _ hrest, h => by
     rw [Lam.Erase.eraseNth] at h ⊢
-    exact eraseNth_obs_pullback_valIrrSim hPQ ch j hrest h
+    exact eraseNth_obs_pullback_valIrrSim hPQ ch hArr j hrest h
 
 end
 
@@ -1027,17 +1244,21 @@ private theorem readbackFields_ofTable (P : Src.Program) (table : Src.Table)
 end
 
 /-- **Grounded bridge hook for `Table.ofCert`**: whenever `{ P with table }` simulates every
-terminating `Src.run P` with the exact same `Src.Value`, `TableRefines P { P with table }` holds
-automatically (both `readback` and `srcInputObs` ignore `table`). -/
+terminating `Src.run P` with the exact same `Src.Value`, and `table` has the same native-array
+flag as `P.table` (`hasArray`, which decides how `Array.mk` values erase),
+`TableRefines P { P with table }` holds automatically (`readback` ignores `table`, and
+`srcInputObs` reads it only through that flag). -/
 theorem tableRefines_of_run_eq {P : Src.Program} {table : Src.Table}
     (hrun : ∀ (root : Src.CId) (args : List Src.Value) (k : Nat) (v : Src.Value),
       Src.run P k root args = .ok v →
-      ∃ k', Src.run { P with table } k' root args = .ok v) :
+      ∃ k', Src.run { P with table } k' root args = .ok v)
+    (hArr : ∀ ch, (Lam.Erase.Input.ofProgram { P with table } ch).hasArray =
+      (Lam.Erase.Input.ofProgram P ch).hasArray) :
     TableRefines P { P with table } where
   forward root args k v h := by
     obtain ⟨k', hk'⟩ := hrun root args k v h
     refine ⟨k', v, hk', fun keep => readback_ofTable P table keep v, fun ch => ?_⟩
-    simp only [srcInputObs, eraseVal_ofTable]
+    simp only [srcInputObs, eraseVal_ofTable P table ch (hArr ch)]
 
 /-- Non-stuckness of the post-install program on `(root, args)`. -/
 def InstalledNotStuck (cfg : Config) (P : Src.Program) (c : Cert)
@@ -1109,10 +1330,10 @@ theorem front_forward_or_installed_stuck {cfg : Config} {P src : Src.Program} {c
     · intro o hobsS
       have hobsI : srcInputObs installed ch vI = some o := by
         unfold srcInputObs at hobsS ⊢
-        rw [eraseVal_modeLazifies hlazPQ ch hsimS]
+        rw [eraseVal_modeLazifies hlazPQ ch (hasArray_lazifyRun installed ch.keys ch) hsimS]
         exact hobsS
       have hobsTbl : srcInputObs { P with table } ch vT = some o :=
-        srcInputObs_pullback_valIrrSim hrelPQ ch hsimI hobsI
+        srcInputObs_pullback_valIrrSim hrelPQ ch (hasArray_install hinst ch) hsimI hobsI
       exact (hobsT ch).trans hobsTbl
   · exact .inr ⟨table, installed, kI, hcert, hinst, hstI⟩
 
