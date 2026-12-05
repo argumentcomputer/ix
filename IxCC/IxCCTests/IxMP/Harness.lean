@@ -71,6 +71,8 @@ structure OpSpec where
   /-- A second GMP kernel to time against (a label and its code), e.g. GMP's own schoolbook product
   beside `mpn_mul`; rows `gmp-alt` and `bwl-alt`. -/
   alt : Option (String × Nat) := none
+  /-- Alternate kernel available specifically in the GMP build tuned for this host. -/
+  hostAlt : Option Nat := none
 
 structure FixtureSpec where
   /-- The directory under `benchmarks/fixtures/`. -/
@@ -237,8 +239,8 @@ threshold scan), the squarings `sqrFast` (`sqr`), `sqrFastWith 0 T` (`sT`) besid
 (`sqr-school`), the work buffer's schoolbook product `IxMP.Mpn.mulBaseW` (`mul-basebuf`) and its
 setup alone (`setup`, computing `a + B^na b`). Ops `sqr`, `sqr-school`, `sT` compute `a * a`. GMP
 rows: `mpn_mul` (`mpn_sqr` for the squarings) and, as `alt`, GMP's own basecase
-`__gmpn_mul_basecase` (`__gmpn_sqr_basecase`, which fails above 32 limbs in the distribution
-build). -/
+`__gmpn_mul_basecase`. For squares both GMP builds use `mpn_sqr`. Only the host-tuned build
+also times its internal `__gmpn_sqr_basecase`. -/
 def ixmpAlgs : FixtureSpec where
   name := "ixmp-algs"
   subject := "IxmpAlgs"
@@ -256,9 +258,9 @@ def ixmpAlgs : FixtureSpec where
     { code := 4, name := "mul-3to2", timeShape := fun n => (n + n / 2, n, 0), mpn := some 110,
       alt := some ("basecase", 114) },
     { code := 5, name := "sqr", timeShape := fun n => (n, n, 0), mpn := some 115,
-      alt := some ("basecase", 116) },
+      hostAlt := some 116 },
     { code := 6, name := "sqr-school", timeShape := fun n => (n, n, 0), mpn := some 115,
-      alt := some ("basecase", 116) },
+      hostAlt := some 116 },
     { code := 7, name := "mul-basebuf", timeShape := fun n => (n, n, 0), mpn := some 110,
       alt := some ("basecase", 114) },
     { code := 8, name := "setup", timeShape := fun n => (n, n, 0) }] ++
@@ -1115,7 +1117,7 @@ def rowsOf (p : Paths) : IO (List Row) := do
       note := "GMP twin, mpn kernel, GMP built for the host" },
     { name := "gmp-alt", exe := p.gmp, code := fun op => op.alt.map (·.2),
       note := "GMP twin, the operation's second GMP kernel (`alt`, e.g. `mpn_mul_basecase`), distribution GMP" },
-    { name := "bwl-alt", exe := p.gmpBwl, code := fun op => op.alt.map (·.2),
+    { name := "bwl-alt", exe := p.gmpBwl, code := fun op => op.hostAlt <|> op.alt.map (·.2),
       note := "GMP twin, the operation's second GMP kernel, GMP built for the host" }]
   all.filterM fun r => r.exe.pathExists
 
