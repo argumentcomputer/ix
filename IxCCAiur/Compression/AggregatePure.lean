@@ -277,18 +277,18 @@ structure SeekSubjectOut where
 /-! ### Core 32-Byte Address & Digest Helpers -/
 
 /-- Exact equality on packed 8-word digests (`Aggregation::aggr_assert_digest`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def digest32WordsEq (a b : Digest32Words) : Nat :=
   if a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3 &&
      a.w4 == b.w4 && a.w5 == b.w5 && a.w6 == b.w6 && a.w7 == b.w7 then 1 else 0
 
 /-- Pack 4 LE bytes into a `< 2^32` natural number. -/
-@[circuit_inline]
+@[circuit_noinline]
 def packLe4 (b0 b1 b2 b3 : Nat) : Nat :=
   b0 + 256 * b1 + 65536 * b2 + 16777216 * b3
 
 /-- Pack a 32-byte address (`DigestBytes`) into 8 LE `u32` words (`Aggregation::aggr_pack_address`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def packAddress (a : DigestBytes) : Digest32Words :=
   { w0 := packLe4 a.d0.b0 a.d0.b1 a.d0.b2 a.d0.b3
     w1 := packLe4 a.d0.b4 a.d0.b5 a.d0.b6 a.d0.b7
@@ -315,12 +315,12 @@ def aggrLeafHash (addr : DigestBytes) : DigestBytes :=
   bytesToAddr (.cons 0 (digestBytesOnto addr .nil))
 
 /-- Pack 4 big-endian bytes into a `< 2^32` natural number (`Aggregation::aggr_pack_be4`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def packBe4 (a b c d : Nat) : Nat :=
   ((a * 256 + b) * 256 + c) * 256 + d
 
 /-- Compare two 32-bit big-endian chunks: returns `0` (`<`), `1` (`=`), or `2` (`>`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def cmpU32 (a b : Nat) : Nat :=
   if a == b then 1 else if a < b then 0 else 2
 
@@ -1174,7 +1174,7 @@ def aggrAssertAxiomsMerge (left right output : OptAddr)
           else 0
 
 /-- Exact 13 literal-class roles (`Aggregation::aggr_is_class_role`). -/
-@[circuit_inline]
+@[circuit_noinline]
 def aggrIsClassRole (i : Nat) : Nat :=
   if i == 0 || i == 1 || i == 2 ||
      i == 29 || i == 30 || i == 31 ||
