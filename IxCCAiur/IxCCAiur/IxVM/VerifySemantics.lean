@@ -52,9 +52,9 @@ vacuous `∃ env, KernelModelBundle V env` conclusions satisfiable by `Env.empty
      **unconditional** `BindingRoleShapes`, `PrimEqnEnv env`, `PrimEqnEnv env.eraseThmVals`,
      `∀ pe, PrimEnableValid pe env`, and `∀ pe, PrimEnableValidND pe env`), and
      `verify_contains_semantic`.
-   - Byte-tied `no-False`, `SeedsInhabited`, and alias `def P := False; thm t : P` refutations
-     (`verify_check_no_False_bytes`, `verify_checkEnv_no_False_bytes`,
-     `verify_check_seeds_inhabited`, `verify_checkEnv_no_alias_False_bytes`).
+   - Byte-tied `SeedsInhabited` theorems (`verify_check_seeds_inhabited`,
+     `verify_checkEnv_seeds_inhabited`); the run-hashed `no-False` theorems are in
+     `IxCCAiur.IxVM.AxiomsTreeSemantics`.
 6. **Binding + Typing composition & Unified Dispatch**:
    - `authRoleTableIn_unique_or_collision`, `verify_binding_and_check_composed`,
      `verify_binding_and_checkEnv_composed`, `verify_binding_and_eval_composed`: composes an
@@ -5572,133 +5572,6 @@ private theorem wSingletonToDeclPre_defn_lps_nil {rt : WRoleTable} {addr : Diges
   split at h; · exact nomatch h
   cases h; rfl
 
-/-- **Byte-Tied `Check` `no-False` Refutation (arbitrary `p.advice`):**
-if `IxCCAiur.IxVM.verify p d0..d7 = 1` accepts a self-contained `Check` claim (`ClaimBytesSelfContained p.claim`)
-whose target address matches raw singleton bytes `raw` (non-reserved key, declaring type `False`
-under any auxiliary model-key table and authenticated blob trie), then `Blake3CollisionAt raw`. -/
-theorem verify_check_no_False_bytes_anyAdvice (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    {raw : ByteList} {pc : ParsedWConst}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
-    (hKind : (parseClaimHeader p.claim).kind = .check)
-    (hSC : ClaimBytesSelfContained p.claim)
-    (hRawHash : blake3PureWords raw =
-      (parseAddrWords (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr)
-    (hParse : parseWConstantWithRefs raw = some pc)
-    (hSing : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a))
-    (hNotRes : ∀ rt, AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      reservedBasisNames.contains (keyOfAddr rt (blake3PureWords raw)) = false)
-    (hTypeFalse : ∀ rt mk blobs hintTag d₀ pre1,
-      AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      ModelKeysOnlyAux mk →
-      BlobTrieAuthIn p blobs →
-      wSingletonToDeclPreWith rt mk (blake3PureWords raw) pc.c (hintOfTag hintTag) blobs = some (d₀, pre1) →
-      match d₀ with
-      | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
-        cv.type = .const falseName []
-      | _ => False) :
-    Blake3CollisionAt raw := by
-  have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
-    (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
-  obtain ⟨_, hdr, pCtx, pTarget, _, rt, st, env, hhdr, _, _, _, hpCtx, _, hpTarget, _,
-    _, _, _, _, _, hRT, _, _, _, _, _, hCons, hSeed, hInv, hBlobs, _, hOrig⟩ :=
-    verify_check_selfContained_semantic V h hKind hNoAsm
-  subst hhdr; subst hpCtx; subst hpTarget
-  rcases seedStoredInEnv_singleton_find_or_collision hSeed hRawHash hParse hSing with
-    ⟨ci, hFind⟩ | hCol
-  · exact singleton_false_collision hRT hInv hOrig hCons hFind hRawHash hParse hSing
-      (hRawHash ▸ hNotRes rt hRT)
-      (fun hintTag d₀ pre1 hsing =>
-        hTypeFalse rt st.modelKeys st.blobs hintTag d₀ pre1 hRT hInv.modelKeysAux hBlobs
-          (hRawHash.symm ▸ hsing))
-  · exact hCol
-
-/-- **Byte-Tied `Check` `no-False` Refutation:**
-for any accepted self-contained `Check` claim (`ClaimBytesSelfContained p.claim`, `p.advice = []`)
-targeting `raw` (a non-reserved singleton `.defn`/`.thm`/`.opaq`/`.axio` declaring type `False`
-under plain `wSingletonToDeclPre`), `Blake3CollisionAt raw` holds. -/
-theorem verify_check_no_False_bytes (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    {raw : ByteList} {pc : ParsedWConst}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
-    (hKind : (parseClaimHeader p.claim).kind = .check)
-    (hSC : ClaimBytesSelfContained p.claim)
-    (hNoAdv : p.advice = [])
-    (hRawHash : blake3PureWords raw =
-      (parseAddrWords (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr)
-    (hParse : parseWConstantWithRefs raw = some pc)
-    (hSing : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a))
-    (hNotRes : ∀ rt, AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      reservedBasisNames.contains (keyOfAddr rt (blake3PureWords raw)) = false)
-    (hTypeFalse : ∀ rt blobs hintTag d₀ pre1,
-      AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      BlobTrieAuthIn p blobs →
-      wSingletonToDeclPre rt (blake3PureWords raw) pc.c (hintOfTag hintTag) blobs = some (d₀, pre1) →
-      match d₀ with
-      | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
-        cv.type = .const falseName []
-      | _ => False) :
-    Blake3CollisionAt raw := by
-  have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
-    (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
-  obtain ⟨_, hdr, pCtx, pTarget, _, rt, st, env, hhdr, _, _, _, hpCtx, _, hpTarget, _,
-    _, _, _, _, _, hRT, _, _, _, _, _, hCons, hSeed, hInv, hBlobs, hNoAdvEq, hOrig⟩ :=
-    verify_check_selfContained_semantic V h hKind hNoAsm
-  subst hhdr; subst hpCtx; subst hpTarget
-  have hMkEmpty : st.modelKeys = .empty := hNoAdvEq hNoAdv
-  rcases seedStoredInEnv_singleton_find_or_collision hSeed hRawHash hParse hSing with
-    ⟨ci, hFind⟩ | hCol
-  · exact singleton_false_collision hRT hInv hOrig hCons hFind hRawHash hParse hSing
-      (hRawHash ▸ hNotRes rt hRT)
-      (fun hintTag d₀ pre1 hsing => by
-        rw [hMkEmpty, wSingletonToDeclPreWith_eq_plain_of_empty] at hsing
-        exact hTypeFalse rt st.blobs hintTag d₀ pre1 hRT hBlobs (hRawHash.symm ▸ hsing))
-  · exact hCol
-
-/-- **Byte-Tied `CheckEnv` `no-False` Refutation:**
-for any accepted self-contained `CheckEnv` claim (`ClaimBytesSelfContained p.claim`, `p.advice = []`)
-whose authenticated seed tree includes `blake3PureWords raw` (a non-reserved singleton
-`.defn`/`.thm`/`.opaq`/`.axio` declaring type `False`), `Blake3CollisionAt raw` holds. -/
-theorem verify_checkEnv_no_False_bytes (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    {raw : ByteList} {pc : ParsedWConst}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
-    (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
-    (hSC : ClaimBytesSelfContained p.claim)
-    (hNoAdv : p.advice = [])
-    (hSeedMem : ∀ seeds,
-      AuthATreeIn p (parseAddrWords (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr seeds →
-      blake3PureWords raw ∈ seeds)
-    (hParse : parseWConstantWithRefs raw = some pc)
-    (hSing : (∃ wd, pc.c.info = .defn wd) ∨ (∃ a, pc.c.info = .axio a))
-    (hNotRes : ∀ rt, AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      reservedBasisNames.contains (keyOfAddr rt (blake3PureWords raw)) = false)
-    (hTypeFalse : ∀ rt blobs hintTag d₀ pre1,
-      AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      BlobTrieAuthIn p blobs →
-      wSingletonToDeclPre rt (blake3PureWords raw) pc.c (hintOfTag hintTag) blobs = some (d₀, pre1) →
-      match d₀ with
-      | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
-        cv.type = .const falseName []
-      | _ => False) :
-    Blake3CollisionAt raw := by
-  have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
-    (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
-  obtain ⟨_, hdr, pCtx, pRoot, _, rt, st, seeds, env, hhdr, _, _, _, hpCtx, _, hpRoot, _,
-    _, _, _, _, _, hRT, _, hAuthTree, _, _, _, _, hCons, hAll, hInv, hBlobs, hNoAdvEq, hOrig⟩ :=
-    verify_checkEnv_selfContained_semantic V h hKind hNoAsm
-  subst hhdr; subst hpCtx; subst hpRoot
-  have hMkEmpty : st.modelKeys = .empty := hNoAdvEq hNoAdv
-  have hInSeeds := hSeedMem seeds hAuthTree
-  rcases seedStoredInEnv_singleton_find_or_collision (hAll _ hInSeeds).2 rfl hParse hSing with
-    ⟨ci, hFind⟩ | hCol
-  · exact singleton_false_collision hRT hInv hOrig hCons hFind rfl hParse hSing
-      (hNotRes rt hRT)
-      (fun hintTag d₀ pre1 hsing => by
-        rw [hMkEmpty, wSingletonToDeclPreWith_eq_plain_of_empty] at hsing
-        exact hTypeFalse rt st.blobs hintTag d₀ pre1 hRT hBlobs hsing)
-  · exact hCol
-
 /-- **Byte-Tied `Check` `SeedsInhabited` Theorem:**
 every accepted self-contained `Check` claim yields an authenticated role table `rt`, collector
 state `st`, and verified environment `env` with `Nonempty (Ix.Kernel.Model V env)`,
@@ -5756,95 +5629,6 @@ theorem verify_checkEnv_seeds_inhabited (V : Type w) [SetTheory V]
   subst hhdr; subst hpCtx; subst hpRoot
   exact ⟨rt, st, seeds, env, hRT, hAuthTree, hNe, hInv, hBlobs, hNoAdvEq, hMod, hCons,
     fun a ha => seedAllInhabited_of_stored V (hAll a ha).2 hOrig⟩
-
-/-- **Byte-Tied Alias-`False` Refutation (`def P : Prop := False; t : P`) on `IxCCAiur.IxVM.verify`:**
-if `IxCCAiur.IxVM.verify p d0..d7 = 1` accepts a self-contained `CheckEnv` claim (`p.advice = []`)
-whose authenticated seed tree covers both a zero-level safe non-projection definition `P := False`
-(`rawP`, non-reserved) and a singleton constant `t : P` (`rawT`, non-reserved), then
-`Blake3CollisionAt rawP ∨ Blake3CollisionAt rawT`. Exercises both `Model.defn_value` (δ) and
-`Model.false_empty` through the full byte-tied `singleton_keptIn_of_origin` pipeline. -/
-theorem verify_checkEnv_no_alias_False_bytes (V : Type w) [SetTheory V]
-    {p : VerifyParams} {d0 d1 d2 d3 d4 d5 d6 d7 : Nat}
-    {rawP rawT : ByteList} {pcP pcT : ParsedWConst} {wdP : WDef}
-    (h : IxCCAiur.IxVM.verify p d0 d1 d2 d3 d4 d5 d6 d7 = 1)
-    (hKind : (parseClaimHeader p.claim).kind = .checkEnv)
-    (hSC : ClaimBytesSelfContained p.claim)
-    (hNoAdv : p.advice = [])
-    (hSeedsMem : ∀ seeds,
-      AuthATreeIn p (parseAddrWords (parseClaimContext (parseClaimHeader p.claim).rest).rest).addr seeds →
-      blake3PureWords rawP ∈ seeds ∧ blake3PureWords rawT ∈ seeds)
-    (hParseP : parseWConstantWithRefs rawP = some pcP)
-    (hInfoP : pcP.c.info = .defn wdP) (hKindP : wdP.kind = .defn) (hSafeP : wdP.safety = .safe)
-    (hLvlsP : wdP.lvls = 0) (hNoProjP : wProjDefnTarget? pcP.c wdP = none)
-    (hParseT : parseWConstantWithRefs rawT = some pcT)
-    (hSingT : (∃ wd, pcT.c.info = .defn wd) ∨ (∃ a, pcT.c.info = .axio a))
-    (hNotResP : ∀ rt, AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      reservedBasisNames.contains (keyOfAddr rt (blake3PureWords rawP)) = false)
-    (hNotResT : ∀ rt, AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      reservedBasisNames.contains (keyOfAddr rt (blake3PureWords rawT)) = false)
-    (hValP : ∀ rt blobs hintTag cv₀ val₀ hint pre1,
-      AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      BlobTrieAuthIn p blobs →
-      wSingletonToDeclPre rt (blake3PureWords rawP) pcP.c (hintOfTag hintTag) blobs =
-        some (.defnDecl cv₀ val₀ hint, pre1) →
-      val₀ = .const falseName [])
-    (hTypeT : ∀ rt blobs hintTag d₀ pre1,
-      AuthRoleTableIn p (parseClaimContext (parseClaimHeader p.claim).rest).bindingAddr rt →
-      BlobTrieAuthIn p blobs →
-      wSingletonToDeclPre rt (blake3PureWords rawT) pcT.c (hintOfTag hintTag) blobs = some (d₀, pre1) →
-      match d₀ with
-      | .defnDecl cv _ _ | .thmDecl cv _ | .opaqueDecl cv _ | .axiomDecl cv =>
-        cv.type = .const (keyOfAddr rt (blake3PureWords rawP)) []
-      | _ => False) :
-    Blake3CollisionAt rawP ∨ Blake3CollisionAt rawT := by
-  have hNoAsm := claimStoreFrontier_eq_none_of_claimBytes (d0 := d0) (d1 := d1) (d2 := d2) (d3 := d3)
-    (d4 := d4) (d5 := d5) (d6 := d6) (d7 := d7) hSC
-  obtain ⟨_, hdr, pCtx, pRoot, _, rt, st, seeds, env, hhdr, _, _, _, hpCtx, _, hpRoot, _,
-    _, _, _, _, _, hRT, _, hAuthTree, _, _, _, hMod, _, hAll, hInv, hBlobs, hNoAdvEq, hOrig⟩ :=
-    verify_checkEnv_selfContained_semantic V h hKind hNoAsm
-  subst hhdr; subst hpCtx; subst hpRoot
-  have hMkEmpty : st.modelKeys = .empty := hNoAdvEq hNoAdv
-  obtain ⟨hMemP, hMemT⟩ := hSeedsMem seeds hAuthTree
-  rcases seedStoredInEnv_singleton_find_or_collision (hAll _ hMemP).2 rfl hParseP (Or.inl ⟨wdP, hInfoP⟩) with
-    ⟨ciP, hFindP⟩ | hColP
-  · rcases seedStoredInEnv_singleton_find_or_collision (hAll _ hMemT).2 rfl hParseT hSingT with
-      ⟨ciT, hFindT⟩ | hColT
-    · have hciPMem := List.mem_of_find?_eq_some hFindP
-      have hciTMem := List.mem_of_find?_eq_some hFindT
-      rcases singleton_keptIn_of_origin hRT hInv hFindP (hOrig ciP hciPMem) rfl hParseP (Or.inl ⟨wdP, hInfoP⟩) with
-        hMatchP | hResP | hColP
-      · rcases singleton_keptIn_of_origin hRT hInv hFindT (hOrig ciT hciTMem) rfl hParseT hSingT with
-          hMatchT | hResT | hColT
-        · obtain ⟨hintTagP, pre1P, cv0P, val0P, ty'P, val'P, hsingP, hciPEq, _, hAnnValP⟩ :=
-            declMatchesSingleton_defn_annot hMatchP hInfoP hKindP hSafeP hNoProjP
-          rw [hMkEmpty, wSingletonToDeclPreWith_eq_plain_of_empty] at hsingP
-          have hlps0P : cv0P.levelParams = [] :=
-            wSingletonToDeclPre_defn_lps_nil hInfoP hKindP hSafeP hLvlsP hsingP
-          have hval0Eq : val0P = .const falseName [] := hValP rt st.blobs hintTagP cv0P val0P _ pre1P hRT hBlobs hsingP
-          rw [hval0Eq] at hAnnValP
-          have hval'Eq : val'P = .const falseName [] := rulesAnnot_const_eq hAnnValP
-          rw [hciPEq, hval'Eq] at hFindP
-          obtain ⟨hintTagT, d0T, pre1T, cv0T, hsingT, hcv0T, _, _, hAnnTyT⟩ :=
-            declMatchesSingleton_type_annot hMatchT hSingT
-          rw [hMkEmpty, wSingletonToDeclPreWith_eq_plain_of_empty] at hsingT
-          have hty0T := hTypeT rt st.blobs hintTagT d0T pre1T hRT hBlobs hsingT
-          have hcv0TTy : cv0T.type = .const (keyOfAddr rt (blake3PureWords rawP)) [] := by
-            cases d0T with
-            | defnDecl cv _ _ => subst hcv0T; exact hty0T
-            | thmDecl cv _ => subst hcv0T; exact hty0T
-            | opaqueDecl cv _ => subst hcv0T; exact hty0T
-            | axiomDecl cv => subst hcv0T; exact hty0T
-            | basisDecl _ | indDecl _ _ | quotDecl _ _ => exact False.elim hcv0T
-          rw [hcv0TTy] at hAnnTyT
-          have hEmpty : IsEmpty (Ix.Kernel.Model V env) :=
-            no_model_of_alias_False V hFindP hlps0P hciTMem (rulesAnnot_const_eq hAnnTyT)
-          exact False.elim (hEmpty.false hMod.some)
-        · rw [hNotResT rt hRT] at hResT; exact nomatch hResT
-        · exact Or.inr hColT
-      · rw [hNotResP rt hRT] at hResP; exact nomatch hResP
-      · exact Or.inl hColP
-    · exact Or.inr hColT
-  · exact Or.inl hColP
 
 /-! ## Section 6: Binding + Typing Composition -/
 
@@ -6114,18 +5898,6 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
 #guard_msgs (whitespace := lax) in
 #print axioms verifySelfContainedSemantic_nonempty_env
 
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_check_no_False_bytes_anyAdvice' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms verify_check_no_False_bytes_anyAdvice
-
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_check_no_False_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms verify_check_no_False_bytes
-
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_checkEnv_no_False_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms verify_checkEnv_no_False_bytes
-
 /-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_check_seeds_inhabited' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_check_seeds_inhabited
@@ -6133,10 +5905,6 @@ theorem verify_binding_and_eval_composed (V : Type w) [SetTheory V]
 /-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_checkEnv_seeds_inhabited' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms verify_checkEnv_seeds_inhabited
-
-/-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_checkEnv_no_alias_False_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs (whitespace := lax) in
-#print axioms verify_checkEnv_no_alias_False_bytes
 
 /-- info: 'IxCCAiur.IxVM.VerifySemantics.verify_binding_and_check_composed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
