@@ -151,7 +151,7 @@ def loopVersionPair (p : Program) (i : Nat) : Func × Option FuncPlan :=
           if checkFuncWithPlan F G pl && (G.checkShape p i).toBool && (G.checkSsa i).toBool then (G, some pl)
           else (F, none)
 
-/-- Validated loop versioning, the last stage of `run` before the jump coalescing: every function's
+/-- Validated loop versioning, the last stage of `run`: every function's
 `loopVersionPair`, checked again in one `checkProgramWithPlan` pass (as `runLocal`). The producer
 (`TagUnswitch`, `GuardPeel`) is untrusted; `runLoopVersion_sim` holds for any. -/
 def runLoopVersion (p : Program) : Program :=
@@ -159,12 +159,6 @@ def runLoopVersion (p : Program) : Program :=
   let cand : Program := { p with funcs := pairs.map Prod.fst }
   let plan : ProgPlan := { funcs := pairs.map Prod.snd }
   if checkProgramWithPlan p cand plan then cand else p
-
-/-- The functions `q` has unchanged from `p`: the jump coalescing after `runLoopVersion` skips
-them, so a program the versioning leaves alone keeps its code. -/
-def sameFuncs (p q : Program) : Src.NatSet :=
-  (List.range p.funcs.size).foldl (init := .leaf) fun s fi =>
-    if p.funcs[fi]? == q.funcs[fi]? then s.insert fi else s
 
 /-! ## Bounded structural pass drivers -/
 
@@ -421,12 +415,6 @@ def runClock (k : Nat) : Nat :=
   inlineClock tailInlineFuel
     (inlineClock helperInlineFuel (inlineClock selfInlineFuel (unrollClock unrollFuel k)))
 
-/-- The last two stages of `run`: `runLoopVersion`, then the forward jump coalescing on the
-functions it changed (the relays its copies leave behind). -/
-def loopStages (p : Program) : Program :=
-  let q := runLoopVersion p
-  mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p q) q
-
 /-- Full verified Lir SSA + structural optimizer (`--opt`):
 1. Local validated SSA opt (`runLocal`: GVN/CSE, algebraic/parity/rotate/LEA simp, LICM, DSE, DCE)
 2. Forward jump-block coalescing (`mergeJumpPassLoop`)
@@ -437,8 +425,7 @@ def loopStages (p : Program) : Program :=
 7. Branchless diamond if-conversion (`ifConvLoop`)
 8. Bounded self-recursive peeling (`inlineSelfLoop`)
 9. Bounded 2×–4× hot scalar loop unrolling (`unrollLoop`), then dead-load sinking (`sinkLoadPassLoop`)
-10. Validated loop versioning: pointer-tag unswitching and set-guard peeling (`runLoopVersion`), then
-   forward jump-block coalescing on the functions it changed (`loopStages`) -/
+10. Validated loop versioning: pointer-tag unswitching and set-guard peeling (`runLoopVersion`) -/
 def run (p : Program) : Program :=
   let p1 := runLocal p
   let p1m := mergeJumpPassLoop mergeJumpPassFuel .leaf p1
@@ -450,7 +437,7 @@ def run (p : Program) : Program :=
   let p6 := inlineSelfLoop selfInlineFuel .leaf p5
   let p7 := unrollLoop unrollFuel .leaf p6
   let p8 := sinkLoadPassLoop sinkLoadPassFuel .leaf p7
-  loopStages p8
+  runLoopVersion p8
 
 /-- Validate an externally supplied optimized `Lir.Program` certificate `cert`
 against source program `p`, requiring both semantic equivalence (`check p cert`)

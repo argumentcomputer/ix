@@ -212,12 +212,6 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.runLoopVersion_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.runLoopVersion_sim
 
-/-- info: 'IxCC.Lir.Opt.loopStages_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Lir.Opt.loopStages_wellFormed
-
-/-- info: 'IxCC.Lir.Opt.loopStages_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
-#guard_msgs in #print axioms IxCC.Lir.Opt.loopStages_sim
-
 /-- info: 'IxCC.Lir.Opt.runLocalAt_wellFormed' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.runLocalAt_wellFormed
 

@@ -19,9 +19,8 @@ guard `i < 2·size dst + 1` on tagged values, whose false arm skips the store):
    `2^58` guard dropped — are rejected by the trusted checker (with the shipped plan and with a
    re-inferred one); the first is shown wrong by evaluation (it stores past `dst`'s length);
 3. a loop whose `set` writes into an array other than the one it guards is left unchanged;
-4. the stage of `Lir.Opt.run` (`runLoopVersion`) keeps the producer's function, and the proved
-   jump coalescing after it (`mergeJumpPassLoop` on the changed functions) removes relay blocks
-   with `Lir.eval` still agreeing.
+4. the stage of `Lir.Opt.run` (`runLoopVersion`) keeps the producer's function with `Lir.eval`
+   still agreeing, and leaves the other-array loop to the tag unswitch and a loop-free function alone.
 -/
 
 namespace IxCCTests.Lir.Opt.GuardPeel
@@ -161,19 +160,16 @@ def run : IO Unit := do
   need p2.wellFormed "the other-array loop is well formed"
   need ((GuardPeel.produce p2).2.isNone) "a set guard on one array with the store into another is not peeled"
   IO.println "  [ok] a guard on one array with the store into another is left to the tag unswitch"
-  -- 4. the stage of `Lir.Opt.run`: `runLoopVersion`, then the proved jump coalescing
+  -- 4. the stage of `Lir.Opt.run`: `runLoopVersion`
   let v := runLoopVersion p
   need (v != p) "runLoopVersion versions the loop"
   need v.wellFormed s!"runLoopVersion's result is well formed: {v.check}"
   need (v.funcs[0]! == H) "runLoopVersion keeps the producer's function (validated with its plan)"
-  let m := mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p v) v
-  need m.wellFormed s!"the coalesced program is well formed: {m.check}"
-  need (m.funcs[0]!.blocks.size < v.funcs[0]!.blocks.size) "the jump coalescing removes relay blocks"
-  need (evalDigests p inputs == evalDigests m inputs) "Lir.eval agrees after both stages"
+  need (evalDigests p inputs == evalDigests v inputs) "Lir.eval agrees after the stage"
   need (runLoopVersion p2 != p2 && (runLoopVersion p2).funcs[0]! == TagUnswitch.unswitchFunc p2.funcs[0]!)
     "runLoopVersion on the other-array loop is the tag unswitch alone"
   let plain := mkProg { name := "noLoop", params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] }
   need (runLoopVersion plain == plain) "runLoopVersion leaves a function without a loop unchanged"
-  IO.println s!"  [ok] Lir.Opt.run's stages: runLoopVersion {v.funcs[0]!.blocks.size} blocks, after the jump coalescing {m.funcs[0]!.blocks.size}, eval parity"
+  IO.println s!"  [ok] Lir.Opt.run's stage runLoopVersion: {v.funcs[0]!.blocks.size} blocks, the producer's function, eval parity; no-op elsewhere"
 
 end IxCCTests.Lir.Opt.GuardPeel
