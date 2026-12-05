@@ -3,6 +3,8 @@ public import Lean.Data.Json
 
 public section
 
+namespace Ix.Benchmark
+
 inductive SamplingMode where
   /-- Every sample runs the same number of iterations. Best for expensive
       benches where linear's `[d, 2d, ..., Nd]` schedule would exceed the
@@ -177,13 +179,13 @@ def getConfigEnv (config : Config) : IO Config := do
     | _ => pure config.verbosity
   return { config with serde, report, outputDir, e2e, verbosity }
 
-@[inline] def Float.toNanos (f : Float) : Float := f * 10 ^ 9
+@[inline] def _root_.Float.toNanos (f : Float) : Float := f * 10 ^ 9
 
-@[inline] def Float.toSeconds (f : Float) : Float := f / 10 ^ 9
+@[inline] def _root_.Float.toSeconds (f : Float) : Float := f / 10 ^ 9
 
-@[inline] def Nat.toSeconds (n : Nat) : Float := Float.ofNat n / 10 ^ 9
+@[inline] def _root_.Nat.toSeconds (n : Nat) : Float := Float.ofNat n / 10 ^ 9
 
-def Nat.natPretty (n : Nat) : String :=
+def _root_.Nat.natPretty (n : Nat) : String :=
   if n ≥ 10 ^ 9
   then
     toString (n / 10 ^ 9) ++ "B"
@@ -196,7 +198,7 @@ def Nat.natPretty (n : Nat) : String :=
 def percentChange (old : Float) (new : Float) : Float :=
   (new - old) / old.abs * 100
 
-def Float.variablePrecision (float : Float) (precision : Nat) : Float :=
+def _root_.Float.variablePrecision (float : Float) (precision : Nat) : Float :=
   let moveDecimal := Float.ofNat $ 10 ^ precision
   -- Move the decimal right to the desired precision, round to the nearest integer, then move the decimal back
   (float * moveDecimal).round / moveDecimal
@@ -208,7 +210,7 @@ E.g. `10.012345.floatPretty 5` => `"10.01235"`
 
 Returns the raw `.toString` representation for non-finite values (NaN, Inf).
 -/
-def Float.floatPretty (float : Float) (precision : Nat): String :=
+def _root_.Float.floatPretty (float : Float) (precision : Nat): String :=
   if !float.isFinite then float.toString
   else
     let precise := float.variablePrecision precision
@@ -228,7 +230,7 @@ Examples:
 
 `(10.0 ^ 9) + 0.123` => `"1.00s"`
 -/
-def Float.formatNanos (f : Float) : String :=
+def _root_.Float.formatNanos (f : Float) : String :=
   if f ≥ 10 ^ 9
   then
     (f / 10 ^ 9).floatPretty 2 ++ "s"
@@ -243,7 +245,7 @@ def Float.formatNanos (f : Float) : String :=
 
 /-- Formats a bytes-per-second `rate` with binary (1024-based) unit suffixes:
     `B/s`, `KiB/s`, `MiB/s`, `GiB/s`. -/
-def Float.formatBytesRate (rate : Float) : String :=
+def _root_.Float.formatBytesRate (rate : Float) : String :=
   if rate ≥ 1024.0 * 1024.0 * 1024.0
   then (rate / (1024.0 * 1024.0 * 1024.0)).floatPretty 2 ++ " GiB/s"
   else if rate ≥ 1024.0 * 1024.0
@@ -255,7 +257,7 @@ def Float.formatBytesRate (rate : Float) : String :=
 
 /-- Formats a per-second `rate` with decimal (1000-based) unit prefixes
     and the given `unit` label (e.g. `"elem"`, `"b"`, `"B"`, `"hashes"`). -/
-def Float.formatRate (rate : Float) (unit : String) : String :=
+def _root_.Float.formatRate (rate : Float) (unit : String) : String :=
   if rate ≥ 1e9
   then (rate / 1e9).floatPretty 2 ++ " G" ++ unit ++ "/s"
   else if rate ≥ 1e6
@@ -328,5 +330,7 @@ def Throughput.formatRate (t : Throughput) (timeNs : Float) : String :=
     let bStr := Float.formatBytesRate bRate
     s!"{eStr} / {bStr}"
   | _ => t.formatRateValue (t.rate timeNs)
+
+end Ix.Benchmark
 
 end
