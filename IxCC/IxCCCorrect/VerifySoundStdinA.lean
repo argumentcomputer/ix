@@ -134,6 +134,61 @@ section GroundedByteA
 
 variable {V : Type u} [Ix.Kernel.SetTheory V] {env : KEnv}
 
+/-- Boolean check for `ByteArrayCtors p env sch κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst)`
+(allows uncalled input constructors `List.{nil,cons}`, `Array.mk` whose instance `[0]` is
+recorded in `Inst` even when `ann.constRel?` omits them). -/
+def byteArrayCtorsCtorB (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
+    (lpsOf : CId → List Nat) (ann : IxCC.Src.Relevance.Ann) (Sl : List CId)
+    (Inst : List (CId × Levels)) : Bool :=
+  eqBasisB env &&
+  (match towKeys? p κ .w8 with
+   | some tk =>
+     widthB p env κ lpsOf Sl .w8 &&
+     decide (tk.ofNat = κ (sch.word .w8).ofNat)
+   | none => false) &&
+  decide (sch.list.nilCtor ∈ Sl) &&
+  ctorStoredB env (κ sch.list.nilCtor) 1 0 &&
+  (lpsOf sch.list.nilCtor == [] || okInCtorPB p ann Inst sch.list.nilCtor [0]) &&
+  decide (sch.list.consCtor ∈ Sl) &&
+  ctorStoredB env (κ sch.list.consCtor) 1 2 &&
+  (lpsOf sch.list.consCtor == [] || okInCtorPB p ann Inst sch.list.consCtor [0]) &&
+  decide (sch.byteArray.arrayMkCtor ∈ Sl) &&
+  ctorStoredB env (κ sch.byteArray.arrayMkCtor) 1 1 &&
+  (lpsOf sch.byteArray.arrayMkCtor == [] || okInCtorPB p ann Inst sch.byteArray.arrayMkCtor [0]) &&
+  decide (sch.byteArray.mkCtor ∈ Sl) &&
+  ctorStoredB env (κ sch.byteArray.mkCtor) 0 1 &&
+  (lpsOf sch.byteArray.mkCtor == [])
+
+theorem byteArrayCtorsCtor_of_check {p : Program} {env : KEnv} {sch : ExtSchema}
+    {κ : CId → KKey} {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann}
+    {Sl : List CId} {Inst : List (CId × Levels)}
+    (h : byteArrayCtorsCtorB p env sch κ lpsOf ann Sl Inst = true) :
+    ByteArrayCtors p env sch κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst) := by
+  unfold byteArrayCtorsCtorB at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hEq, hW⟩, hNilM⟩, hNilC⟩, hNilOk⟩, hConsM⟩, hConsC⟩, hConsOk⟩,
+    hArrM⟩, hArrC⟩, hArrOk⟩, hBaM⟩, hBaC⟩, hBaLps⟩ := h
+  cases htk : towKeys? p κ .w8 with
+  | none => rw [htk] at hW; cases hW
+  | some tk =>
+    rw [htk] at hW
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hW
+    exact
+      { eqBasis := eqBasis_of_check hEq
+        w8 := ⟨tk, width_of hW.1 htk, hW.2⟩
+        nilMem := hNilM
+        nilCtor := ctorStored_of_check hNilC
+        nilOk := hNilOk.imp id okInCtor_of_check
+        consMem := hConsM
+        consCtor := ctorStored_of_check hConsC
+        consOk := hConsOk.imp id okInCtor_of_check
+        arrMem := hArrM
+        arrCtor := ctorStored_of_check hArrC
+        arrOk := hArrOk.imp id okInCtor_of_check
+        baMem := hBaM
+        baCtor := ctorStored_of_check hBaC
+        baLps := hBaLps }
+
 /-- **Decided hypotheses of the Route M + F6a `Array` `ByteArray`-input root theorem** (on `selEnv`). -/
 structure GroundedByteA (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId → KKey)
     (lpsOf : CId → List Nat) (ann : IxCC.Src.Relevance.Ann) (Sl : List CId)
@@ -143,9 +198,9 @@ structure GroundedByteA (p : Program) (env : KEnv) (sch : ExtSchema) (κ : CId �
   litDefs : litDefsB (selEnv p env κ Sl) = true
   inst : instCheckB p (selEnv p env κ Sl) κ lpsOf [root] Inst = true
   headRegime : headRegimeSBL p (selEnv p env κ Sl) κ lpsOf ann Sl = true
-  arrOk : arrOkPB p ann Inst = true
+  arrOk : arrOkCtorPB p ann Inst = true
   root : RootFactsExt p (selEnv p env κ Sl) sch κ ann (· ∈ Sl) root [.byteArray] res.toExt
-  ctors : ByteArrayCtors p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) (OkIn p ann Inst)
+  ctors : ByteArrayCtors p (selEnv p env κ Sl) sch κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst)
 
 /-- **`rootCanon_coreWK_byte` taking only `FaithWithK` and `NatBasis`** (no `TermCorrS`
 assumption, so Route M `LetTyped` connects directly without requiring `corrSB`). -/
@@ -277,8 +332,8 @@ theorem GroundedByteA.same {p : Program} {sch : ExtSchema} {κ : CId → KKey}
         (.app (.app ((den_const_zero1 hLN.cval_params hfAM hlAM).mpr rfl) ((den_const0 hfU hlU).mpr rfl))
           ((byteListE_den M' hLN.cval_params hNatSt hBA φ ρ bs _).mpr rfl)))
   have hRes' := rootCanon_coreWK_byte_faith (M := M') hLN.core M'.graded hfaith hN h.root
-    (allPK_of_groundCheckArrL (M := M') h.check h.noCanon h.litDefs h.inst h.headRegime h.arrOk)
-    ⟨h.root.ok, hroot⟩ h.ctors hBa hrun hcan φ ρ _ hApp'
+    (allPK_of_groundCheckArrL_ctor (M := M') h.check h.noCanon h.litDefs h.inst h.headRegime h.arrOk)
+    ⟨h.root.ok.1, .inl h.root.ok, hroot⟩ h.ctors hBa hrun hcan φ ρ _ hApp'
   rw [hc, hden] at hApp' hRes'
   exact ⟨_, hApp', hRes'⟩
 
@@ -304,13 +359,13 @@ def groundOkStdinBA (src : Program) (ann : Src.Relevance.Ann) (I : Lam.Erase.Inp
     (κ : CId → KKey) (lpsOf : CId → List Nat) (Sl : List CId) (env' : KEnv)
     (Inst : List (CId × Levels)) (aux : ArrayAuxKeys) : Bool :=
   rootCheckExt src env' sch κ Sl ann root [.byteArray] res.toExt &&
-  byteArrayCtorsB src env' sch κ lpsOf ann Sl Inst &&
+  byteArrayCtorsCtorB src env' sch κ lpsOf ann Sl Inst &&
   groundCheckArrL src env' κ lpsOf ann Sl aux &&
   noCanonAB src env' κ Sl &&
   litDefsB env' &&
   instCheckB src env' κ lpsOf [root] Inst &&
   headRegimeSBL src env' κ lpsOf ann Sl &&
-  arrOkPB src ann Inst &&
+  arrOkCtorPB src ann Inst &&
   decide (addr = target) &&
   decide (key target = some (κ root)) &&
   bytesAddrsMatchB addrs key sch κ &&
@@ -482,7 +537,7 @@ theorem groundShapeStdinPredA_sound {claim : Claim} {addrs : BytesAddrs} {r : En
         (arrayAuxOfEnv? r.kenv r.keyAt).getD arrayAuxDummy, root, res,
         hr, hres, hkey, bytesAddrsMatch_of_check hAddrs, idsMatchSchema_of_check hIds,
         ⟨hArrL, hNC, hLD, hInst, hHR, hArrOk, rootFactsExt_of_check hRext,
-          byteArrayCtors_of_check hCtors⟩,
+          byteArrayCtorsCtor_of_check hCtors⟩,
         resultOk_sound hResOk⟩
 
 /-! ## Canonical results, `AgreesStdin`, and `¬ ByteSourceStuck` under `certOkT` -/

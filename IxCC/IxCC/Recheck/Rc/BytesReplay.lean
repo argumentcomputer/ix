@@ -93,7 +93,7 @@ def wrapBytesProgram (f : Front) : Option (Lir.Program × Lir.FunId) :=
             else
               bytesListEntry sym rootFn
           let funcs' := (f.lowered.program.funcs.set! rootFn { rf with conv := .internal }).push entryFunc
-          let prog' : Lir.Program := { f.lowered.program with funcs := funcs' }
+          let prog' : Lir.Program := { f.lowered.program with main := entryFn, funcs := funcs' }
           match prog'.check with
           | .ok () => some (prog', entryFn)
           | .error _ => none

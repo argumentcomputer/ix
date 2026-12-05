@@ -1969,6 +1969,205 @@ theorem allPK_of_groundCheckArrL {p : Program} {κ : CId → KKey} {lpsOf : CId 
   exact allPK_of_checkArrL hbn hnc hld hinst hhr
     ⟨optOkInB_of_optOkInPB harr.1.1, optOkInB_of_optOkInPB harr.1.2, optOkInB_of_optOkInPB harr.2⟩ hnl
 
+/-- **`OkInCtor p ann Inst c ls`**: `OkIn p ann Inst c ls` OR `c` is a constructor declaration
+(`isCtorDecl p c = true`) recorded in `Inst` at levels `ls`. Constructors have no run terms,
+are never recursors, and are never `.case` heads, while `CaseLevelAgree` / `RecLevelAgree` only
+consult `(c, ls) ∈ Inst`. This allows grounding `ByteArray`-input programs that destruct `List` /
+`Array` without calling `List.{nil,cons}` / `Array.mk` as expressions (where `ann.constRel?` has
+no entry for those constructors). -/
+def OkInCtor (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels))
+    (c : CId) (ls : Levels) : Prop :=
+  ls.length = lvlsOf p c ∧ (Ok p ann c ls ∨ isCtorDecl p c = true) ∧ (c, ls) ∈ Inst
+
+theorem okInCtor_of_check {p : Program} {ann : IxCC.Src.Relevance.Ann}
+    {Inst : List (CId × Levels)} {c : CId} {ls : Levels}
+    (h : okInCtorPB p ann Inst c ls = true) : OkInCtor p ann Inst c ls := by
+  unfold okInCtorPB at h
+  simp only [Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
+  rcases h with hok | ⟨⟨hlen, hct⟩, hmem⟩
+  · have hok' := okIn_of_check (optOkInB_of_optOkInPB (oc := some c) hok)
+    exact ⟨hok'.1.1, .inl hok'.1, hok'.2⟩
+  · exact ⟨hlen, .inr hct, hmem⟩
+
+private theorem not_isCtorDecl_of_case {p : Program} {c r : CId}
+    (hr : p.table.resolveOf c = some (.case r)) :
+    isCtorDecl p c = false := by
+  simp [isCtorDecl, hr]
+
+private theorem not_isCtorDecl_of_eqn {p : Program} {c thm : CId} {body : Term}
+    (hr : p.table.resolveOf c = some (.eqn thm body)) :
+    isCtorDecl p c = false := by
+  simp [isCtorDecl, hr]
+
+private theorem runs_of_checkBigNatL_ctor (hL : LawsCore M) {p : Program} {κ : CId → KKey}
+    {lpsOf : CId → List Nat} {ann : IxCC.Src.Relevance.Ann} {Sl : List CId}
+    {arrAux : ArrayAuxKeys} {limbAux : LimbAuxKeys} {Inst : List (CId × Levels)}
+    (hchk : groundCheckBigNatL p env κ lpsOf ann Sl arrAux limbAux = true)
+    (hT : SitesOkL M p κ lpsOf ann (· ∈ Sl)) (hI : InstClosed p Inst)
+    {c : CId} {ls : Levels} {t : Term} {e : KExpr} {φ : LevelParam → Nat}
+    (hc : c ∈ Sl) (hOk : OkInCtor p ann Inst c ls) (hrp : RunPair p env κ c t e)
+    (hlv : LvAt φ (lpsOf c) ls) :
+    Runs M κ (OkInCtor p ann Inst) (lpsOf c) ls φ [] [] t e := by
+  have hOk0 : Ok p ann c ls := by
+    rcases hOk.2.1 with h | hct
+    · exact h
+    · cases hrp with
+      | value _ hd _ => simp [isCtorDecl, hd] at hct
+      | eqn hr _ => rw [not_isCtorDecl_of_eqn hr] at hct; cases hct
+  have hsans := sansKS_of_checkBigNatL hchk
+  obtain ⟨hfaith, hN, heqnSh, hokCl⟩ :=
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hchk))
+      (caseRecK_of_checkBigNatL hchk)
+  have hpair := runPair_mem_of_sansKS hsans hc hrp
+  have hlen : ls.length = (lpsOf c).length := hOk0.1.trans (hfaith.lvls c hc)
+  have hP := profileOf_mem_okProfiles hOk0
+  have hPne : (okProfiles p ann c).isEmpty = false := by
+    cases hq : okProfiles p ann c with
+    | nil => rw [hq] at hP; simp at hP
+    | cons _ _ => rfl
+  have hlt1 := List.all_eq_true.mp (letTyped_of_checkBigNatL hchk) c hc
+  simp only [letTypedCheck1, hPne, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hlt1
+  have hltS := letTypedSitesP_sound hL hN (KTab.get_of env) (profAt_of_lvAt hlv hlen)
+    strBasis_of_strBasisPB (List.all_eq_true.mp hlt1.2 (t, e) hpair)
+  have hcorr : TermCorrL κ (lpsOf c) [] t e := by
+    cases hrp with
+    | value hr hd hf =>
+      have h1 := valueCorrLet_of_checkBigNatL hchk c hc
+      simp only [valueCorrLetB, hr, hd, hf] at h1
+      exact termCorrL_of_check _ _ _ h1
+    | eqn hr hsh =>
+      obtain ⟨d, hd, hsh', _⟩ := heqnSh c _ _ hc hr
+      have h1 := eqnCorrLet_of_checkBigNatL hchk c hc
+      simp only [eqnCorrLetB, hr, hd] at h1
+      rw [eqnShape_body hsh hsh']
+      exact termCorrL_of_check _ _ _ h1
+  have hden : DenotesIn M φ [] e := by
+    intro ρ _
+    cases hrp with
+    | value _ _ hf => exact ⟨_, hL.defn_value _ _ _ (find_mem hf) φ ρ⟩
+    | eqn _ hsh => exact ⟨_, eqn_den M hsh φ ρ⟩
+  have hrt : t ∈ runTerms p c := by
+    cases hrp with
+    | value hr hd _ => simp [runTerms, hr, hd]
+    | eqn hr _ => simp [runTerms, hr]
+  have hwit : ∀ A ∈ witDomsL t e, ∃ ci ∈ env.consts, ci.toConstantVal.type = A := by
+    intro A hA
+    have h1 := letWitL_of_checkBigNatL hchk c hc
+    cases hrp with
+    | value hr hd hf =>
+      simp only [letWitLB, hr, hd, hf] at h1
+      exact witness_of_check (List.all_eq_true.mp h1 A hA)
+    | eqn hr hsh =>
+      obtain ⟨d, hd, hsh', _⟩ := heqnSh c _ _ hc hr
+      simp only [letWitLB, hr, hd] at h1
+      rw [eqnShape_body hsh hsh'] at hA
+      exact witness_of_check (List.all_eq_true.mp h1 A hA)
+  exact runs_of_corrL hcorr hP hden
+    (fun s hs => hT c ls t e hc hOk0 hrp φ hlv s hs)
+    (fun d us hmem =>
+      let hokD := hokCl c ls hc hOk0 t hrt d us hmem
+      ⟨hokD.1, .inl hokD, hI c ls hOk.2.2 t (by simp [hrt]) d us hmem⟩)
+    hwit (fun site hsm hpr => (hltS site hsm hpr).1)
+
+/-- **`AllP` from production `groundCheckArrL` + `arrOkCtorPB` at `OkInCtor`**: allows
+uncalled data constructors (like `List.{nil,cons}`, `Array.mk` on input `ByteArray` values)
+whose level instance `[0]` is recorded in `Inst` even when `ann.constRel?` omits them. -/
+theorem allPK_of_groundCheckArrL_ctor {p : Program} {κ : CId → KKey} {lpsOf : CId → List Nat}
+    {ann : IxCC.Src.Relevance.Ann} {Sl : List CId} {arrAux : ArrayAuxKeys}
+    {seeds : List CId} {Inst : List (CId × Levels)}
+    (hchk : groundCheckArrL p env κ lpsOf ann Sl arrAux = true)
+    (hnc : noCanonAB p env κ Sl = true) (hld : litDefsB env = true)
+    (hinst : instCheckB p env κ lpsOf seeds Inst = true)
+    (hhr : headRegimeSBL p env κ lpsOf ann Sl = true)
+    (harr : arrOkCtorPB p ann Inst = true) :
+    ∀ k, AllP M p κ lpsOf (· ∈ Sl) (OkInCtor p ann Inst) k := by
+  let dummyLimb : LimbAuxKeys :=
+    { lk := { prodTy := natName, prodMk := natName, natLog2 := natName, boolToNat := natName,
+              cond := natName },
+      kB2N_F := natName, kB2N_T := natName, kCond_T := natName, kCond_F := natName,
+      kLog2Thm := natName }
+  obtain ⟨hbn, hnl⟩ := groundCheckArrL_implies_bigNatL dummyLimb hchk
+  obtain ⟨_, hI, hU⟩ := instFacts_of_check hinst
+  unfold arrOkCtorPB at harr
+  simp only [Bool.and_eq_true] at harr
+  have hOkArr : ∀ c, (p.known.arrayMk = some c ∨ p.known.listNil = some c ∨
+      p.known.listCons = some c) → OkInCtor p ann Inst c [0] := by
+    intro c hc
+    rcases hc with h1 | h2 | h3
+    · have ha := harr.1.1; simp only [optOkInCtorPB, h1] at ha; exact okInCtor_of_check ha
+    · have hn := harr.1.2; simp only [optOkInCtorPB, h2] at hn; exact okInCtor_of_check hn
+    · have hk := harr.2; simp only [optOkInCtorPB, h3] at hk; exact okInCtor_of_check hk
+  have hLN := lawsNoCanon_of_model M (litDefs_of_check hld)
+  have hsans := sansKS_of_checkBigNatL hbn
+  obtain ⟨hfaith, hN, heqnSh, _⟩ :=
+    coreFacts_of_sansKS hsans (wordFactsOnly_of_check (wordOnly_of_checkBigNatL hbn))
+      (caseRecK_of_checkBigNatL hbn)
+  have hC := caseFactsReadOkP_of_checkBigNatL hbn
+  have hPU := punitPropFacts_of_checkBigNatL hbn
+  have hNC := noCanonA_of_check hnc
+  have hT := sitesOkL_of_headRegimeL (M := M) hLN.core hN hsans
+    (headRegimeSL_of_sansKS hsans hhr) (letTyped_of_checkBigNatL hbn)
+  have hAF := arrayFacts_of_check (array_of_checkBigNatL hbn)
+  refine allPK {
+    laws := hLN.core
+    canon := .inr hNC.recs
+    ordinary := fun r hr hk => ⟨fun _ hOk => hOk.1.trans (hfaith.lvls r hr),
+      .inr (.inr (recLevelAgree_of_mem hU.2 (fun _ _ h => h.2.2) hk))⟩
+    noParamsRec := fun r hr _ _ hOk => hOk.1.trans (hfaith.lvls r hr)
+    natBasis := hN
+    faith := (hfaith.monoW fun _ => trivial).monoK fun _ _ => trivial
+    words := wordFires_of_factsOnly hLN.core M.proj_law M.graded hN hfaith.words
+    arrays := arrayFires_of_facts hLN.core hN hAF
+      (listCtors_of_check (listCtors_of_checkBigNatL hbn)) hOkArr
+    limbs := limbFires_of_noLimb hnl
+    kindAt := fun c r ls hS hr _ => by
+      rcases (hfaith.caseRec c r hS hr).1 with hk | hk | ⟨w, hk⟩
+      · exact .inl (by rw [hk]; rfl)
+      · exact .inr (.inl hk)
+      · rw [hk]
+        simp only [Option.map_some, IxCC.Src.RecKind.atLevels]
+        cases hwh : w.holds ls with
+        | true => exact .inr (.inr ⟨w, rfl⟩)
+        | false => exact .inl rfl
+    cases := fun c r hS hr ⟨ls, hOk, hk⟩ => by
+      have hOk0 : Ok p ann c ls := by
+        rcases hOk.2.1 with h | hct
+        · exact h
+        · rw [not_isCtorDecl_of_case hr] at hct; cases hct
+      have hcls : (constClass ann c).isSome = true := by
+        obtain ⟨r', hr', _⟩ := hOk0.2; simp [hr']
+      have hne : p.table.recKindOf r ≠ some .empty := fun he => by
+        rw [he] at hk; simp [IxCC.Src.RecKind.atLevels] at hk
+      obtain ⟨sh, hsh, hst, hpr⟩ := hC c r hS hcls hr hne
+      exact caseFires_of_agreeWK hLN.defn_value hLN.iota_rule hLN.cval_params hfaith hN
+        hS hr hst hpr (hNC.cases c r hS hr)
+        (fun sf kk lvls np nmot nmin ni ind rules ty hd =>
+          fun ls φ hOk' hlv c' ls' sf' lv cidx np' nf ty' hd' hOk'' =>
+            hU.1 c r ls hOk'.2.2 hr sh hsh sf kk lvls np nmot nmin ni ind rules ty hd φ hlv
+              c' ls' sf' lv cidx np' nf ty' hd' hOk''.2.2)
+    subCases := fun c r hS hr ⟨ls, w, hOk, hk⟩ => by
+      have hOk0 : Ok p ann c ls := by
+        rcases hOk.2.1 with h | hct
+        · exact h
+        · rw [not_isCtorDecl_of_case hr] at hct; cases hct
+      have hcls : (constClass ann c).isSome = true := by
+        obtain ⟨r', hr', _⟩ := hOk0.2; simp [hr']
+      rcases (hfaith.caseRec c r hS hr).1 with hk' | hk' | ⟨w', hk'⟩
+      · simp [hk', IxCC.Src.RecKind.atLevels] at hk
+      · simp [hk', IxCC.Src.RecKind.atLevels] at hk
+      · obtain ⟨sh, hsh, hst, hpr⟩ := hC c r hS hcls hr (by rw [hk']; simp)
+        obtain ⟨sh', hsh', hps⟩ := hPU c r w' [] hS hr hk'
+        rw [hsh] at hsh'; cases hsh'
+        exact caseSubFires_of_punit hLN.defn_value hLN.iota_rule hLN.cval_params hfaith hS hr hk'
+          hst hpr (hNC.cases c r hS hr) hps
+    eqn := fun c thm body hS hr => by
+      obtain ⟨d, _, hsh, _⟩ := heqnSh c thm body hS hr
+      exact ⟨d.body, fun φ ρ X hX => Denotes_functional (eqn_den M hsh φ ρ) hX,
+        fun ls φ hOk hlv => runs_of_checkBigNatL_ctor hLN.core hbn hT hI hS hOk (.eqn hr hsh) hlv⟩
+    value := fun c ls _ _ _ _ _ _ hS hOk hr hd hf φ hlv =>
+      runs_of_checkBigNatL_ctor hLN.core hbn hT hI hS hOk (.value hr hd hf) hlv
+  }
+
 end AllPL
 
 end IxCC.Grounding
@@ -1992,3 +2191,6 @@ end IxCC.Grounding
 
 /-- info: 'IxCC.Grounding.allPK_of_groundCheckArrL' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.allPK_of_groundCheckArrL
+
+/-- info: 'IxCC.Grounding.allPK_of_groundCheckArrL_ctor' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.allPK_of_groundCheckArrL_ctor

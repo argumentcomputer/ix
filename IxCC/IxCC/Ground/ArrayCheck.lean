@@ -669,11 +669,44 @@ def arrayAuxDummy : ArrayAuxKeys :=
             thmSetZero := natName, thmSetSucc := natName, thmGetDNil := natName,
             thmGetDZero := natName, thmGetDSucc := natName } }
 
+/-- True when `c` is declared as a constructor in `p` and is not resolved as a `.case` or `.eqn`
+entry (so it has no run terms, is not a recursor, and is never dispatched as a `.case` head). -/
+def isCtorDecl (p : Program) (c : CId) : Bool :=
+  (match p.table.resolveOf c with
+   | some (.case _) | some (.eqn _ _) => false
+   | _ => true) &&
+  (match p.decl? c with
+   | some (.ctor ..) => true
+   | _ => false)
+
+/-- Production check for `OkInCtor p ann Inst c ls`: either `okInPB p ann Inst c ls` OR `c` is a
+constructor (`isCtorDecl p c`) at the right level count whose instance `(c, ls)` is recorded in
+`Inst`. -/
+def okInCtorPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels))
+    (c : CId) (ls : Levels) : Bool :=
+  okInPB p ann Inst c ls ||
+    ((ls.length == lvlsOf p c) && isCtorDecl p c && decide ((c, ls) ∈ Inst))
+
+/-- Optional variant of `okInCtorPB` (`none` succeeds vacuously). -/
+def optOkInCtorPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels))
+    (oc : Option CId) (ls : Levels) : Bool :=
+  match oc with
+  | some c => okInCtorPB p ann Inst c ls
+  | none => true
+
 /-- Production check for `OkIn` on `Array.mk`, `List.nil`, `List.cons` at `[0]` (without `Prod.mk`). -/
 def arrOkPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels)) : Bool :=
   optOkInPB p ann Inst p.known.arrayMk [0] &&
   optOkInPB p ann Inst p.known.listNil [0] &&
   optOkInPB p ann Inst p.known.listCons [0]
+
+/-- Production check for `OkInCtor` on `Array.mk`, `List.nil`, `List.cons` at `[0]` (allows
+constructors that only appear in input data or pattern matching without being called as
+expressions, so `ann.constRel?` may omit them while `Inst` records their level `[0]`). -/
+def arrOkCtorPB (p : Program) (ann : IxCC.Src.Relevance.Ann) (Inst : List (CId × Levels)) : Bool :=
+  optOkInCtorPB p ann Inst p.known.arrayMk [0] &&
+  optOkInCtorPB p ann Inst p.known.listNil [0] &&
+  optOkInCtorPB p ann Inst p.known.listCons [0]
 
 /-- Production check that `Sl` contains no `.limb` entry (F6l). -/
 def noLimbPB (p : Program) (Sl : List CId) : Bool :=

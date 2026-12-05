@@ -1,6 +1,8 @@
 import IxCC.Exe.Cert.Proof
 import IxCC.Shape.Src.Hook
 import IxCC.Shape.Src.Produce
+import IxCC.Shape.Src.ProduceT
+import IxCC.Shape.Src.ByteCheckT
 import IxCC.Ground.Pipeline
 
 /-! # HOOK (a) Shape & HOOK (b) Grounding Enforcement for `.ix.cert` Executables (`IxCC.Exe.CertShaped`)
@@ -440,10 +442,320 @@ def trailerCertLevel (exeBytes : ByteArray) : Except Err CertLevel := do
   else
     throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
 
+/-- **HOOK (a) for standard-input `ByteArray` executables (`checkArtifactShapeBytes`)**:
+runs the untrusted trap-allowing array shape producer `Produce.produceAllT` (falling back to
+`Produce.produceAll` for un-arrayified towers) and verifies `SrcShape.certOkT` +
+`SrcShape.byteRootOkT`, eliminating the stuck-source escape (`checkArtifactShapeBytes_notStuck`). -/
+def checkArtifactShapeBytes (a : Recheck.Artifact) : Except Err SrcShape.Cert := do
+  let r0 ← optionToExcept
+    (Exe.err "shape.root" "stdin artifact has no exported root")
+    a.roots.head?
+  let ids ← optionToExcept
+    (Exe.err "shape.root" "stdin artifact root 0 does not have a ByteArray parameter")
+    (Exe.rootByteArrayIds? a.src r0)
+  let scT := SrcShape.Produce.produceAllT a.src (a.src.roots.map (·.2))
+  if scT.insts.length ≤ 4000 && SrcShape.certOkT a.src scT && SrcShape.byteRootOkT a.front scT ids then
+    pure scT
+  else
+    let sc := SrcShape.Produce.produceAll a.src (a.src.roots.map (·.2))
+    if sc.insts.length ≤ 4000 && SrcShape.certOkT a.src sc && SrcShape.byteRootOkT a.front sc ids then
+      pure sc
+    else if 4000 < scT.insts.length then
+      throw { stage := .cert, code := "shape.large",
+              message := s!"the shape producer proposed {scT.insts.length} instances (at most 4000)" }
+    else if !SrcShape.certOkT a.src scT then
+      throw { stage := .cert, code := "shape.cert",
+              message := "the trap-allowing stdin shape certificate does not check" }
+    else
+      throw { stage := .cert, code := "shape.root",
+              message := "root 0 is not a ByteArray -> Nat | Enum root of the stdin shape certificate" }
+
+/-- Extract the relevance annotation from any non-BigNat certificate text (`ixcc/cert/1`,
+`ixcc/opt-cert/1`, `ixcc/rc-cert/2`, `ixcc/rc-opt-cert/1`). -/
+def relevanceOfCertText (policy : CompilePolicy) (certText : String) :
+    Except Err Src.Relevance.Ann :=
+  match policy with
+  | .immortal | .zeroRc =>
+    if OptReplay.isOptCertText certText then
+      (OptReplay.OptReplayCert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
+        (·.base.relevance)
+    else
+      (Recheck.Cert.ofText certText).mapError (fun e => Exe.err "exe.cert.ground" e.render) |>.map
+        (·.relevance)
+  | .plainRc =>
+    if OptReplay.isRcOptCertText certText then
+      (OptReplay.RcOptReplayCert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
+        (·.rc.base.relevance)
+    else
+      (Recheck.RcReplay.Cert.ofText certText).mapError (Exe.err "exe.cert.ground") |>.map
+        (·.base.relevance)
+
+/-- **HOOK (b) for standard-input `ByteArray` executables (`checkArtifactGroundedBytes`)**:
+runs production `IxCC.Correct.groundShapeCheckStdinA` (Route M `LetTyped` + F6a `Array`) across
+all four certified stdin paths (zero-RC / immortal, plain-RC, zero-RC `--opt`, plain-RC `--opt`),
+failing closed on BigNat and any grounding refusal. -/
+def checkArtifactGroundedBytes (inp : Recheck.Input) (policy : CompilePolicy)
+    (target : Ixon.Address) (certText : String) (a : Recheck.Artifact) (sc : SrcShape.Cert) :
+    Except Err IxCC.Correct.Abi := do
+  if BigNatReplay.isBigNatCertText certText then
+    throw (Exe.err "exe.cert.bignat"
+      "HOOK (b) stdin grounding refuses BigNat certificates")
+  let r0 ← optionToExcept
+    (Exe.err "ground.root" "stdin artifact has no exported root")
+    a.roots.head?
+  let ids ← optionToExcept
+    (Exe.err "ground.root" "stdin artifact root 0 does not have a ByteArray parameter")
+    (Exe.rootByteArrayIds? a.src r0)
+  let ann ← relevanceOfCertText policy certText
+  match IxCC.Correct.groundShapeCheckStdinA inp.kernel a.src a.checked ann (a.front.view 0) ids sc target with
+  | .ok abi => pure abi
+  | .error msg => throw { stage := .cert, code := "ground.tier1", message := msg }
+
+/-- **Strict single-pass `.ix.cert` verifier with HOOK (a) shape enforcement for standard-input
+`ByteArray` executables** (Mode `0x01` and Mode `0x02`). -/
+def verifyExeBytesShapedBytes (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExeShaped := do
+  let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let sc ← checkArtifactShapeBytes a
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeRecheck
+        certLevel := payload.certLevel
+      }
+      shapeCert := sc
+    }
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (m02.certKind == .soundness)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 production certKind is not yet supported (fail closed)")
+    let () ← requireBool m02.proofBytes.isEmpty
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let roleTableAddr ← optionToExcept
+      (Exe.err "exe.cert.env" "mode 0x02 claim must carry a roleTable address")
+      claim.roleTable
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let metrics := IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy)
+    let () ← requireBool
+      (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
+    let sc ← checkArtifactShapeBytes a
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeSuccinct
+        certLevel := payload.certLevel
+        coreHash? := some m02.coreHash
+        metrics? := some metrics
+        mode02? := some m02
+      }
+      shapeCert := sc
+    }
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
+/-- **Strict single-pass `.ix.cert` verifier with HOOK (a) shape AND HOOK (b) Route M + Array
+grounding enforcement for standard-input `ByteArray` executables** (Mode `0x01` and Mode `0x02`). -/
+def verifyExeBytesGroundedBytes (exeBytes : ByteArray)
+    (extEnv? : Option ByteArray := none)
+    (extEq? : Option ByteArray := none)
+    (limits : Ix.Kernel.Admission.Limits := Src.KernelFront.defaultLimits) :
+    Except Err VerifiedExeGrounded := do
+  let (coreSz, payloadBytes) ← (extractTrailer exeBytes).mapError fun e =>
+    Exe.err "exe.cert.trailer" e.render
+  let mode ← (payloadModeOf payloadBytes).mapError fun e =>
+    Exe.err "exe.cert.payload" e.render
+  if mode == modeRecheck then do
+    let payload ← (Payload.decode payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let sc ← checkArtifactShapeBytes a
+    let abi ← checkArtifactGroundedBytes inp claim.policy claim.target certText a sc
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeRecheck
+        certLevel := payload.certLevel
+      }
+      shapeCert := sc
+      abi
+    }
+  else if mode == modeSuccinct then do
+    let m02 ← (decodeMode02Payload payloadBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" e.render
+    let () ← requireBool (m02.certKind == .soundness)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 production certKind is not yet supported (fail closed)")
+    let () ← requireBool m02.proofBytes.isEmpty
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 non-empty proofBytes rejected until cryptographic proof verification is wired in")
+    let payload ← (Payload.decode m02.bundleBytes).mapError fun e =>
+      Exe.err "exe.cert.payload" s!"mode 0x02 bundle: {e.render}"
+    let () ← requireBool (payload.exeKind == .bytes)
+      (Exe.err "exe.cert.kind" "not a standard-input executable")
+    let () ← requireBool (m02.certLevel == payload.certLevel)
+      (Exe.err "exe.cert.level"
+        "mode 0x02 header certLevel disagrees with inner bundle certLevel")
+    let claim ← optionToExcept
+      (Exe.err "exe.cert.claim" "malformed CompileClaim bytes in .ix.cert mode 0x02 bundle")
+      (CompileClaim.ofClaimBytes payload.claimBytes)
+    let roleTableAddr ← optionToExcept
+      (Exe.err "exe.cert.env" "mode 0x02 claim must carry a roleTable address")
+      claim.roleTable
+    let envBytes ← resolveEnvBytes payload extEnv?
+    let eqRaw ← resolveEqBytes payload extEq?
+    let certText ← optionToExcept
+      (Exe.err "exe.cert.utf8" "invalid UTF-8 in embedded certificate text")
+      (String.fromUTF8? payload.certBytes)
+    let equations ← parseEquationsJson eqRaw
+    let selCfg : Recheck.Config := { names := payload.rootNames }
+    let roots := CompileClaim.selectTargetRoots selCfg equations claim.target
+    let inp ← Recheck.ingress envBytes equations roots limits
+    let cfg := Recheck.Config.forInput selCfg inp
+    let () ← requireBool (inp.env.root == claim.env && inp.env.bindingAddress == claim.roleTable)
+      (Exe.err "exe.cert.env" "environment root or roleTable does not match CompileClaim")
+    let a ← verifyCertSinglePassBytes cfg inp claim certText limits
+    let layout : X86.Exe.Layout := { stack := payload.stack, region := payload.region }
+    let ⟨_, certExe⟩ ← Exe.buildBytesFor a layout (allowArr := claim.policy == .plainRc)
+    let expectedCore := certExe.checked.bytes
+    let () ← requireBool (coreSz == expectedCore.size && checkTrailer expectedCore payloadBytes exeBytes)
+      (Exe.err "exe.cert.trailer" CertError.trailerMismatch.render)
+    let metrics := IxCC.computeQualityMetrics a expectedCore (policyTierOf claim.policy)
+    let () ← requireBool
+      (IxCC.checkMode02Header m02 expectedCore claim.env roleTableAddr claim.target layout metrics)
+      (Exe.err "exe.cert.mode02"
+        "mode 0x02 header (coreHash/claim/layout/metrics) does not match verified executable")
+    let sc ← checkArtifactShapeBytes a
+    let abi ← checkArtifactGroundedBytes inp claim.policy claim.target certText a sc
+    pure {
+      verified := {
+        claim
+        exeKind := payload.exeKind
+        layout
+        rootNames := payload.rootNames
+        coreSize := expectedCore.size
+        payloadSize := payloadBytes.size
+        objectSize := a.object.size
+        certMode := modeSuccinct
+        certLevel := payload.certLevel
+        coreHash? := some m02.coreHash
+        metrics? := some metrics
+        mode02? := some m02
+      }
+      shapeCert := sc
+      abi
+    }
+  else
+    throw (Exe.err "exe.cert.payload" (CertError.unsupportedMode mode).render)
+
 /-- **Anti-downgrade certification-level verifier used by `ixcc verify-exe`**:
 reads the embedded `certLevel` from the `.ix.cert` trailer, refuses fail-closed if
 `embeddedLevel < minLevel`, and verifies at `embeddedLevel` (never downgrading a
-`.grounded` or `.shaped` executable to a weaker check). -/
+`.grounded` or `.shaped` executable to a weaker check). Dispatches standard-input
+(`ExeKind.bytes`) executables to `verifyExeBytesGroundedBytes` / `verifyExeBytesShapedBytes`. -/
 def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
     (extEnv? : Option ByteArray := none)
     (extEq? : Option ByteArray := none)
@@ -454,13 +766,16 @@ def verifyExeBytesCertified (minLevel : CertLevel) (exeBytes : ByteArray)
     throw (Exe.err "exe.cert.level"
       s!"executable carries certification level {embedded.render}, below required {minLevel.render} \
         (pass --shape-only or --uncertified to accept a weaker level)")
+  let isBytes := isBytesExePayload exeBytes
   match embedded with
   | .grounded =>
-    let vg ← verifyExeBytesGrounded exeBytes extEnv? extEq? limits
+    let vg ← if isBytes then verifyExeBytesGroundedBytes exeBytes extEnv? extEq? limits
+             else verifyExeBytesGrounded exeBytes extEnv? extEq? limits
     pure { verified := vg.verified, enforcedLevel := .grounded,
            shapeCert? := some vg.shapeCert, abi? := some vg.abi }
   | .shaped =>
-    let vs ← verifyExeBytesShaped exeBytes extEnv? extEq? limits
+    let vs ← if isBytes then verifyExeBytesShapedBytes exeBytes extEnv? extEq? limits
+             else verifyExeBytesShaped exeBytes extEnv? extEq? limits
     pure { verified := vs.verified, enforcedLevel := .shaped,
            shapeCert? := some vs.shapeCert, abi? := none }
   | .replayOnly =>
@@ -1359,5 +1674,40 @@ theorem verifyExeBytesGrounded_sound {exeBytes : ByteArray}
         rw [hrun] at hrun'; cases hrun'
         exact .inr ⟨rfl, cert, rcArt, hcert, hrun, hto, hgs⟩
     · cases h
+
+/-- **`checkArtifactShapeBytes` eliminates the stuck-source escape**: whenever
+`checkArtifactShapeBytes a = .ok sc`, `a.front` passes `SrcShape.certOkT` and `byteRootOkT`, so
+`¬ ByteSourceStuck` holds for every input byte list `bs`. -/
+theorem checkArtifactShapeBytes_notStuck {a : Recheck.Artifact} {sc : SrcShape.Cert}
+    (h : checkArtifactShapeBytes a = .ok sc) :
+    ∃ (r0 : Recheck.Root) (ids : Exe.ByteArrayIds),
+      a.roots.head? = some r0 ∧
+      Exe.rootByteArrayIds? a.src r0 = some ids ∧
+      SrcShape.certOkT a.src sc = true ∧
+      SrcShape.byteRootOkT a.front sc ids = true ∧
+      ∀ pArr pList bs, ¬ Exe.Bytes.ByteSourceStuck a.front.src a.front.checked a.front.view ids pArr pList bs := by
+  unfold checkArtifactShapeBytes at h
+  obtain ⟨r0, hr0E, h⟩ := except_bind_ok h
+  have hr0 := optionToExcept_ok hr0E
+  obtain ⟨ids, hidsE, h⟩ := except_bind_ok h
+  have hids := optionToExcept_ok hidsE
+  dsimp only at h
+  split at h
+  · rename_i hcT
+    simp only [pure, Except.pure, Except.ok.injEq] at h
+    subst h
+    simp only [Bool.and_eq_true] at hcT
+    exact ⟨r0, ids, hr0, hids, hcT.1.2, hcT.2,
+      SrcShape.byteNotStuck_of_byteRootOkT hcT.1.2 hcT.2⟩
+  · split at h
+    · rename_i hc
+      simp only [pure, Except.pure, Except.ok.injEq] at h
+      subst h
+      simp only [Bool.and_eq_true] at hc
+      exact ⟨r0, ids, hr0, hids, hc.1.2, hc.2,
+        SrcShape.byteNotStuck_of_byteRootOkT hc.1.2 hc.2⟩
+    · split at h
+      · cases h
+      · split at h <;> cases h
 
 end IxCC.Exe.Cert

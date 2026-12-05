@@ -425,8 +425,8 @@ def parse : List String → Except String Options
         throw "--certified, --shape-only, and --uncertified apply to compile and verify-exe"
       if cmd == "compile" && o.certLevel != .replayOnly && o.bignat then
         throw s!"{o.certLevel.render} mode refuses --bignat (BigNat lowering lacks a source-to-object soundness proof; pass --uncertified / --replay-only)"
-      if cmd == "compile" && o.certLevel == .grounded && o.opt then
-        throw "default --certified (grounded) refuses --opt (HOOK (b) grounding does not yet cover --opt; pass --shape-only or --uncertified)"
+      if cmd == "compile" && o.certLevel == .grounded && o.opt && !o.stdin then
+        throw "default --certified (grounded) refuses --opt on plain executables (pass --shape-only or --uncertified)"
       if cmd == "compile" && o.certLevel == .grounded && o.machine then
         throw "default --certified (grounded) refuses --machine (HOOK (b) grounding covers plain executables only; pass --shape-only or --uncertified)"
       if o.bignat && cmd == "check-cert" then throw "--bignat applies only to compile"
@@ -1370,35 +1370,43 @@ def compilePlan (o : Options) (limits : Ix.Kernel.Admission.Limits) : ExceptT Fa
       if cliCert matches .bigNat _ then
         failure .rejected (Exe.err "exe.cert.bignat"
           "default --certified (grounded) refuses BigNat certificates (pass --uncertified / --replay-only)")
-      if OptReplay.isOptCertText text || OptReplay.isRcOptCertText text then
+      if !o.stdin && (OptReplay.isOptCertText text || OptReplay.isRcOptCertText text) then
         failure .declined (Exe.err "ground.opt"
-          "default --certified (grounded) does not yet cover --opt certificates (pass --shape-only or --uncertified)")
+          "default --certified (grounded) does not yet cover --opt certificates on plain executables (pass --shape-only or --uncertified)")
       if a.roots.length != 1 then
         failure .declined (Exe.err "ground.multiroot"
-          s!"default --certified (grounded) covers single-root plain builds only, got {a.roots.length} roots (pass --shape-only or --uncertified)")
+          s!"default --certified (grounded) covers single-root builds only, got {a.roots.length} roots (pass --shape-only or --uncertified)")
       let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
-      let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
-      let arity := (a.roots.head?.map (·.params)).getD 0
       let some (target, _) := inp.program.roots.head?
         | failure .declined (Exe.err "exe.cert.root" "ingested program has no root")
-      let sc ← phase .declined (lift fun _ =>
-        Exe.Cert.checkArtifactShape shapePolicy exeKind arity a)
-      let _ ← phase .declined (lift fun _ =>
-        Exe.Cert.checkArtifactGrounded cfg inp shapePolicy target exeKind text a sc)
+      if o.stdin then
+        let sc ← phase .declined (lift fun _ => Exe.Cert.checkArtifactShapeBytes a)
+        let _ ← phase .declined (lift fun _ =>
+          Exe.Cert.checkArtifactGroundedBytes inp shapePolicy target text a sc)
+      else
+        let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
+        let arity := (a.roots.head?.map (·.params)).getD 0
+        let sc ← phase .declined (lift fun _ =>
+          Exe.Cert.checkArtifactShape shapePolicy exeKind arity a)
+        let _ ← phase .declined (lift fun _ =>
+          Exe.Cert.checkArtifactGrounded cfg inp shapePolicy target exeKind text a sc)
       stdout := stdout.push (certStatusLine .grounded)
     | .shaped =>
       if cliCert matches .bigNat _ then
         failure .rejected (Exe.err "exe.cert.bignat"
           "--shape-only refuses BigNat certificates (lowerRepBig refinement unproved; pass --uncertified)")
       let shapePolicy : CompilePolicy := if cliCert.isPlainRc then .plainRc else .immortal
-      let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
-      if a.roots.length == 1 then
-        let arity := (a.roots.head?.map (·.params)).getD 0
-        let _ ← phase .declined (lift fun _ =>
-          Exe.Cert.checkArtifactShape shapePolicy exeKind arity a)
+      if o.stdin then
+        let _ ← phase .declined (lift fun _ => Exe.Cert.checkArtifactShapeBytes a)
       else
-        let _ ← phase .declined (lift fun _ =>
-          Exe.Cert.checkAllRootsShape shapePolicy a)
+        let exeKind : X86.Exe.Cert.ExeKind := if o.machine then .machine else .plain
+        if a.roots.length == 1 then
+          let arity := (a.roots.head?.map (·.params)).getD 0
+          let _ ← phase .declined (lift fun _ =>
+            Exe.Cert.checkArtifactShape shapePolicy exeKind arity a)
+        else
+          let _ ← phase .declined (lift fun _ =>
+            Exe.Cert.checkAllRootsShape shapePolicy a)
       stdout := stdout.push (certStatusLine .shaped)
     | .replayOnly =>
       stdout := stdout.push (certStatusLine .replayOnly)

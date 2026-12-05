@@ -652,28 +652,40 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
   out := out.push s!"S7-5 default grounded & anti-downgrade: Mode 01/02 & plain-RC grounded passed, \
     Resource.trapEmpty (shape refusal), SrcDiag.rootOpaqueId (grounding refusal), and 11 anti-downgrade/usage controls refused"
 
-  -- Certified `--exe --stdin --embed-cert` (`fixtures/stdin/xor.ixe`, `XorZero.lean`)
+  -- Certified `--exe --stdin --embed-cert` (`fixtures/stdin/xor.ixe`, `XorZero.lean`):
+  -- 1. Default grounded (zero-RC / immortal, Mode 0x01)
   let stdinDir := "fixtures/stdin"
   let xorExe := work / "xor_stdin_cert"
   let xorTarget := "40e444b54ffbecd5276f1cd5e62aa67be785e5869f8dec193fbc25e71109754f"
-  let cXor ← IxCC.Cli.main ["compile", s!"{stdinDir}/xor.ixe",
-    "--root", s!"entry={xorTarget}", "--exe", xorExe.toString, "--stdin", "--replay-only", "--embed-cert"]
-  expectEq a cXor 0 "ixcc compile --exe --stdin --replay-only --embed-cert (XorZero)"
+  let (cXorOut, cXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{stdinDir}/xor.ixe",
+     "--root", s!"entry={xorTarget}", "--exe", xorExe.toString, "--stdin", "--embed-cert"])
+  expectEq a cXor 0 s!"default grounded ixcc compile --exe --stdin --embed-cert (XorZero): {cXorOut}"
   let xorBytes ← IO.FS.readBinFile xorExe
-  let vXor ← match verifyExeBytesStdin xorBytes with
-    | .ok v => pure v
-    | .error e => throw (IO.userError s!"verifyExeBytesStdin (XorZero): {e.render}")
+  let vgXor ← match verifyExeBytesGroundedBytes xorBytes with
+    | .ok vg => pure vg
+    | .error e => throw (IO.userError s!"verifyExeBytesGroundedBytes (XorZero): {e.render}")
+  let vXor := vgXor.verified
   expect a (vXor.exeKind == .bytes) s!"XorZero verified exeKind == bytes (got {repr vXor.exeKind})"
+  expect a (vXor.certLevel == .grounded) s!"XorZero verified certLevel == grounded (got {vXor.certLevel.render})"
   expect a (vXor.claim.policy == .immortal || vXor.claim.policy == .zeroRc)
     s!"XorZero verified policy is immortal/zeroRc (got {repr vXor.claim.policy})"
+  expect a (vgXor.abi.convention matches .stdinBytes _)
+    "XorZero grounded ABI convention is stdinBytes"
+  match verifyExeBytesCertified .replayOnly xorBytes with
+  | .ok vc =>
+    expect a (vc.enforcedLevel == .grounded && vc.abi?.isSome)
+      s!"anti-downgrade: verifyExeBytesCertified .replayOnly on grounded stdin must enforce .grounded (got {vc.enforcedLevel.render})"
+  | .error e =>
+    expect a false s!"verifyExeBytesCertified .replayOnly on grounded stdin failed: {e.render}"
   let vXorAny ← match verifyExeBytesAny xorBytes with
     | .ok v => pure v
     | .error e => throw (IO.userError s!"verifyExeBytesAny (XorZero): {e.render}")
   expect a (vXorAny.claim == vXor.claim && vXorAny.exeKind == .bytes)
-    "verifyExeBytesAny agrees with verifyExeBytesStdin on XorZero"
+    "verifyExeBytesAny agrees with verifyExeBytesGroundedBytes on XorZero"
   checkHardenedLayout a "xor_stdin_cert" xorBytes vXor.coreSize
-  let vcXor ← IxCC.Cli.main ["verify-exe", xorExe.toString, "--replay-only"]
-  expectEq a vcXor 0 "ixcc verify-exe --replay-only (XorZero --stdin)"
+  let (vcXorOut, vcXor) ← IO.FS.withIsolatedStreams (IxCC.Cli.main ["verify-exe", xorExe.toString])
+  expectEq a vcXor 0 s!"default grounded ixcc verify-exe (XorZero --stdin): {vcXorOut}"
   let nXorTamper ← tamperControls a "xor_stdin_cert" xorBytes vXor
   if o.run then
     runCheckedStdin a "xor_stdin_cert empty" xorExe [] ByteArray.empty 0 "#1\n" ""
@@ -684,7 +696,36 @@ def part (a : Assert) (o : Options) (work : FilePath) : IO (Array String) := do
     runCheckedStdin a "xor_stdin_cert 4-byte abc\\x60" xorExe [] (ByteArray.mk #[0x61, 0x62, 0x63, 0x60]) 0 "#1\n" ""
     runCheckedStdin a "xor_stdin_cert wrong argc" xorExe ["extra"] ByteArray.empty 2 ""
       "ixcc: expected no arguments; the input is read from standard input\n"
-  out := out.push s!"xor_stdin_cert (stdin): core {vXor.coreSize} B, total {xorBytes.size} B, {nXorTamper} tamper/smuggling controls refused"
+  out := out.push s!"xor_stdin_cert (stdin grounded): core {vXor.coreSize} B, total {xorBytes.size} B, {nXorTamper} tamper/smuggling controls refused"
+
+  -- 2. Default grounded plain-RC + `--opt` + Mode `0x02` stdin (`fixtures/stdin/xor.ixe`)
+  let xorRcOptExe := work / "xor_stdin_rc_opt_cert"
+  let (cXorRcOut, cXorRc) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["compile", s!"{stdinDir}/xor.ixe",
+     "--root", s!"entry={xorTarget}", "--rc", "on", "--opt",
+     "--exe", xorRcOptExe.toString, "--stdin", "--embed-cert", "--cert-mode", "02"])
+  expectEq a cXorRc 0 s!"default grounded ixcc compile --rc on --opt --stdin --embed-cert --cert-mode 02 (XorZero): {cXorRcOut}"
+  let xorRcOptBytes ← IO.FS.readBinFile xorRcOptExe
+  let vcXorRc ← match verifyExeBytesCertified .grounded xorRcOptBytes with
+    | .ok vc => pure vc
+    | .error e => throw (IO.userError s!"verifyExeBytesCertified .grounded (XorZero rc+opt mode 02): {e.render}")
+  expect a (vcXorRc.enforcedLevel == .grounded && vcXorRc.abi?.isSome)
+    "XorZero rc+opt mode 02 enforcedLevel == grounded with stdinBytes ABI"
+  expect a (vcXorRc.verified.exeKind == .bytes && vcXorRc.verified.claim.policy == .plainRc &&
+            vcXorRc.verified.certMode == modeSuccinct)
+    s!"XorZero rc+opt mode 02 kind/policy/mode check (got {repr vcXorRc.verified.exeKind}, {repr vcXorRc.verified.claim.policy}, {vcXorRc.verified.certMode})"
+  let (vcXorRcCliOut, vcXorRcCli) ← IO.FS.withIsolatedStreams (IxCC.Cli.main
+    ["verify-exe", xorRcOptExe.toString])
+  expectEq a vcXorRcCli 0 s!"default grounded ixcc verify-exe (XorZero --rc on --opt --stdin mode 02): {vcXorRcCliOut}"
+  -- Tamper a single core byte and verify grounded stdin verifier refuses it
+  let badXorRcBytes := xorRcOptBytes.set! 16 (xorRcOptBytes.get! 16 ^^^ 0xff)
+  expect a (!(verifyExeBytesCertified .grounded badXorRcBytes).isOk)
+    "tamper control: flipping a core byte in XorZero rc+opt mode 02 refused by verifyExeBytesCertified .grounded"
+  if o.run then
+    runCheckedStdin a "xor_stdin_rc_opt_cert empty" xorRcOptExe [] ByteArray.empty 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_rc_opt_cert 2-byte AA" xorRcOptExe [] (ByteArray.mk #[0x41, 0x41]) 0 "#1\n" ""
+    runCheckedStdin a "xor_stdin_rc_opt_cert 2-byte AB" xorRcOptExe [] (ByteArray.mk #[0x41, 0x42]) 0 "#0\n" ""
+  out := out.push s!"xor_stdin_rc_opt_cert (stdin rc+opt mode 02 grounded): core {vcXorRc.verified.coreSize} B, total {xorRcOptBytes.size} B"
   return out
 
 end IxCCTests.Exe.Cert
