@@ -4,6 +4,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 /-! ## Surviving roots retain their complete structural value -/
 
 theorem total_mem_le (f : Cell → Nat) {cs : List Cell} {c : Cell} (h : c ∈ cs) :
@@ -78,7 +80,7 @@ def ExternalRoot (external : Nat → Nat) : RVal → Prop
   | .loc l => 0 < external l
   | _ => True
 
-theorem free_external_ne {H : Heap} {external : Nat → Nat} {pending : List RVal}
+theorem free_external_ne {H : Heap nc} {external : Nat → Nat} {pending : List RVal}
     {l : Nat} {b : Body} (hc : H.cell? l = some (.live 1 .dyn b))
     (hb : Balance H external (.loc l :: pending)) {root : RVal}
     (hr : ExternalRoot external root) : root ≠ .loc l ∧ edgeCount H l = 0 := by

@@ -9,17 +9,19 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Rc
 
+variable {nc : Bool}
+
 def holdRoots (external : Nat → Nat) (held : List RVal) : Nat → Nat :=
   fun l => external l + refsIn l held
 
-theorem balance_hold {H : Heap} {external : Nat → Nat} {active held : List RVal} :
+theorem balance_hold {H : Heap nc} {external : Nat → Nat} {active held : List RVal} :
     Balance H external (active ++ held) ↔ Balance H (holdRoots external held) active := by
   constructor <;> intro h l <;>
     have he := h l
     <;> simp only [refsIn_append, holdRoots] at *
     <;> omega
 
-theorem balance_unhold {H : Heap} {external : Nat → Nat} {held : List RVal}
+theorem balance_unhold {H : Heap nc} {external : Nat → Nat} {held : List RVal}
     (h : Balance H (holdRoots external held) []) : Balance H external held := by
   intro l
   have he := h l
