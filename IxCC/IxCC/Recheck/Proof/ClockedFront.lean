@@ -549,7 +549,7 @@ theorem erase_spec_internal {p : Src.Program} {ch : Src.Relevance.Checked} {L : 
         (Lam.Erase.Input.ofProgram p ch).roots L.roots ∧
       ∀ g gl, L.global? g = some gl → G gl.key g := by
   have hspec := Lam.Erase.Proof.erase_spec_run h
-  obtain ⟨s', hrun', _, hprog, hknown, hsucc, hroots⟩ := hspec
+  obtain ⟨s', hrun', _, hprog, hknown, hsucc, _, hroots⟩ := hspec
   have hLglobs : L.globals = s'.globals ∧ LoopGlobalsKeyInv s' := by
     have hUnf := h
     unfold Lam.erase at hUnf
@@ -570,7 +570,7 @@ theorem erase_spec_internal {p : Src.Program} {ch : Src.Relevance.Checked} {L : 
         exact hs'.symm
       subst hsEq
       refine ⟨rfl, ?_⟩
-      have hbody : ∀ (s₀ : Lam.Erase.St), s₀ = {} →
+      have hbody : ∀ (s₀ : Lam.Erase.St), Lam.Erase.Proof.CtorsOnly {} s₀ →
           (do
             let roots ← List.mapM (Lam.Erase.rootId (Lam.Erase.Input.ofProgram p ch))
               (Lam.Erase.Input.ofProgram p ch).roots
@@ -580,8 +580,8 @@ theorem erase_spec_internal {p : Src.Program} {ch : Src.Relevance.Checked} {L : 
                 (Lam.Erase.resultCtors (Lam.Erase.Input.ofProgram p ch)))
             pure roots : Lam.Erase.M (List Lam.GlobalId)).run s₀ = .ok (roots, s') →
           LoopGlobalsKeyInv s' := by
-        intro s₀ h0 e
-        subst h0
+        intro s₀ hco e
+        obtain ⟨cs₀, co₀, rfl⟩ := hco
         obtain ⟨rs, s_r, er, e'⟩ := Lam.Erase.Proof.Sound.bind_run e
         obtain ⟨_, s_l, el, e''⟩ := Lam.Erase.Proof.Sound.bind_run e'
         obtain ⟨_, s_w, ew, ep⟩ := Lam.Erase.Proof.Sound.bind_run e''
@@ -604,14 +604,40 @@ theorem erase_spec_internal {p : Src.Program} {ch : Src.Relevance.Checked} {L : 
             cases hgl
         have hinv_l := loop_globalsKeyInv _ Lam.Erase.loopFuel s_r s_l el hinv_r
         exact ⟨hinv_l.queued, hinv_l.globs⟩
+      have hmain : (do
+            if (Lam.Erase.Input.ofProgram p ch).hasArray then
+              unless (Lam.Erase.Input.ofProgram p ch).arrayPinsOkB do
+                Lam.Erase.decline "erase-array"
+                  "native array lowering requires pinned Array.mk, List, and Bool"
+              Lam.Erase.registerArrayPins (Lam.Erase.Input.ofProgram p ch)
+            let roots ← List.mapM (Lam.Erase.rootId (Lam.Erase.Input.ofProgram p ch))
+              (Lam.Erase.Input.ofProgram p ch).roots
+            Lam.Erase.loop (Lam.Erase.Input.ofProgram p ch) Lam.Erase.loopFuel
+            Lam.Erase.registerRows (Lam.Erase.Input.ofProgram p ch)
+              ((Lam.Erase.Input.ofProgram p ch).roots.flatMap
+                (Lam.Erase.resultCtors (Lam.Erase.Input.ofProgram p ch)))
+            pure roots : Lam.Erase.M (List Lam.GlobalId)).run {} = .ok (roots, s') →
+          LoopGlobalsKeyInv s' := by
+        intro e
+        by_cases hha : (Lam.Erase.Input.ofProgram p ch).hasArray = true
+        · simp only [hha, ↓reduceIte] at e
+          by_cases hpins : (Lam.Erase.Input.ofProgram p ch).arrayPinsOkB = true
+          · simp only [hpins, ↓reduceIte] at e
+            obtain ⟨_, s₁, e₁, e₂⟩ := Lam.Erase.Proof.Sound.bind_run e
+            exact hbody s₁ (Lam.Erase.Proof.registerArrayPins_ctorsOnly _ e₁) e₂
+          · simp only [hpins, Bool.false_eq_true, ↓reduceIte] at e
+            exact ((Lam.Erase.Proof.Sound.decline_bind (Q := fun _ _ => False) _ _ _ e).2
+              (fun _ _ => True) fun _ _ _ => trivial).elim
+        · simp only [hha, Bool.false_eq_true, ↓reduceIte, pure_bind] at e
+          exact hbody {} (Lam.Erase.Proof.CtorsOnly.refl {}) e
       unfold Lam.Erase.run at hrun
       dsimp only at hrun
       split at hrun
       · split at hrun
-        · exact hbody {} rfl hrun
+        · exact hmain hrun
         · exact ((Lam.Erase.Proof.Sound.decline_bind (Q := fun _ _ => False) _ _ _ hrun).2
             (fun _ _ => True) fun _ _ _ => trivial).elim
-      · exact hbody {} rfl hrun
+      · exact hmain hrun
   exact ⟨fun key g => Lam.Erase.Proof.keyOf s' key = some g, hprog, hknown, hsucc, hroots,
     fun g gl hgl => hLglobs.2.globs g gl (by rw [← hLglobs.1]; exact hgl)⟩
 
@@ -633,7 +659,8 @@ theorem lam_erase_internal_sim {p : Src.Program} {ch : Src.Relevance.Checked} {L
           Sim (Lam.Erase.Proof.VR (Lam.Erase.Input.ofProgram p ch) G) id
             (fun k => Src.run p k c srcArgs) (fun k => Lam.run L k gLam lamArgs) := by
   obtain ⟨G, hprog, hknown, hsucc, -, hglobs⟩ := erase_spec_internal h
-  let S : Lam.Erase.Proof.Setting := ⟨p, ch, L, G, hprog, hknown, hsucc⟩
+  obtain ⟨_, _, _, _, harr, _⟩ := Lam.Erase.Proof.erase_spec h
+  let S : Lam.Erase.Proof.Setting := ⟨p, ch, L, G, hprog, hknown, hsucc, harr⟩
   have hwf := Lam.Erase.Proof.erase_progWF h
   refine ⟨G, fun {c gLam gl} hgl hkey {srcArgs lamArgs} hargs => ?_⟩
   have hG : G gl.key gLam := hglobs gLam gl hgl

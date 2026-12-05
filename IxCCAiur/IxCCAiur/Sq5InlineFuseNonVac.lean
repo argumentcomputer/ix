@@ -1420,9 +1420,10 @@ private def optimizeFnsPure (fns : List Fn) : List Fn :=
 
 private def smallInlineCandB (fns : List Fn) : Bool :=
   fns.all fun f =>
-    !(f.isInline && f.typeParams.isEmpty && (f.name.startsWith "f" || f.name.startsWith "j") &&
+    (f.isInline || !f.name.startsWith "j") &&
+    (!(f.isInline && f.typeParams.isEmpty && (f.name.startsWith "f" || f.name.startsWith "j") &&
       !Lower.hasDoubleColon f.name.toList && Lower.allDistinct (f.params.map Prod.fst) &&
-      !callsAny [f.name] f.body) || decide (exprNodes f.body ≤ 256)
+      !callsAny [f.name] f.body) || decide (exprNodes f.body ≤ 256))
 
 private def noFJName (fns : List Fn) : Bool :=
   fns.all fun f => !(f.name.startsWith "f" || f.name.startsWith "j")
@@ -1452,8 +1453,14 @@ private theorem buildInlineMap_eq_pure {fns : List Fn} (h : smallInlineCandB fns
   apply hcongr
   intro f hf
   have h1 := List.all_eq_true.mp h f hf
-  simp only [Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h1
-  rcases h1 with h0 | hle
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h1
+  have hjp : ∀ cc mc wm, (f.isInline || jpFuseEligible cc mc wm f) = f.isInline := by
+    intro cc mc wm
+    rcases h1.1 with hinl | hnotj
+    · simp [hinl]
+    · unfold jpFuseEligible; simp [hnotj]
+  simp only [hjp]
+  rcases h1.2 with h0 | hle
   · simp [h0]
   · rw [decide_le_inlineNodeLimit hle, Bool.and_true]
 
@@ -1479,8 +1486,8 @@ private theorem smallInlineCandB_of_noFJName {ys : List Fn} (h : noFJName ys = t
   rw [smallInlineCandB, List.all_eq_true]
   intro f hf
   have hfj := List.all_eq_true.mp h f hf
-  simp only [Bool.not_eq_true'] at hfj
-  simp [hfj]
+  simp only [Bool.not_eq_true', Bool.or_eq_false_iff] at hfj
+  simp [hfj.1, hfj.2]
 
 private theorem buildInlineMapPure_eq_nil_of_noFJName {ys : List Fn} (h : noFJName ys = true) :
     buildInlineMapPure ys = [] := by

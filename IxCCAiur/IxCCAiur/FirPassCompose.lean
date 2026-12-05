@@ -2129,6 +2129,59 @@ private theorem evalRhs_foldWord64Rhs_of_envOk {P : Program} {cert : ShapeCert}
                 hsemW, hsemN]
         · rfl
       · rfl
+    | natPow =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · rfl
+      · simp [GuessLower.foldWord64Rhs]
+      · cases a with
+        | lit la =>
+          cases la with
+          | nat na =>
+            cases b with
+            | lit lb =>
+              cases lb with
+              | nat nb =>
+                unfold GuessLower.foldWord64Rhs; dsimp only
+                split
+                · have hsem : Lam.Prim.sem .natPow [na, nb] =
+                      some (Src.PrimResult.nat (na ^ nb)) := rfl
+                  simp only [evalRhs, evalArgs, Arg.eval, Fir.primResult, Fir.natArgs,
+                    Option.map_some, hsem]
+                  rfl
+                · rfl
+              | str _ => rfl
+            | var _ | erased => rfl
+          | str _ => rfl
+        | var _ | erased => rfl
+      · simp [GuessLower.foldWord64Rhs]
+    | natShl =>
+      rcases as with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · rfl
+      · simp [GuessLower.foldWord64Rhs]
+      · cases a with
+        | lit la =>
+          cases la with
+          | nat na =>
+            cases b with
+            | lit lb =>
+              cases lb with
+              | nat nb =>
+                unfold GuessLower.foldWord64Rhs; dsimp only
+                split
+                · have hsem : Lam.Prim.sem .natShl [na, nb] =
+                      some (Src.PrimResult.nat (Nat.shiftLeft na nb)) := by
+                    show some (Src.PrimResult.nat (na * 2 ^ nb)) =
+                      some (Src.PrimResult.nat (na <<< nb))
+                    rw [Nat.shiftLeft_eq]
+                  simp only [evalRhs, evalArgs, Arg.eval, Fir.primResult, Fir.natArgs,
+                    Option.map_some, hsem]
+                  rfl
+                · rfl
+              | str _ => rfl
+            | var _ | erased => rfl
+          | str _ => rfl
+        | var _ | erased => rfl
+      · simp [GuessLower.foldWord64Rhs]
     | _ => rfl
 
 private theorem foldWord64SubArgs?_spec_envOk {fsh : FunShapes} {c1 c2 a : Arg} {kLit : Nat}
@@ -2554,6 +2607,23 @@ private theorem foldWord64Rhs_ne_call (fsh : FunShapes) (y : Fir.Var) (r : Rhs)
       · cases h
       · dsimp only at h; split at h <;> cases h
       · cases h
+    | natPow | natShl =>
+      rcases ps with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
+      · cases h
+      · simp [GuessLower.foldWord64Rhs] at h
+      · cases a with
+        | lit la =>
+          cases la with
+          | nat _ =>
+            cases b with
+            | lit lb =>
+              cases lb with
+              | nat _ => dsimp only at h; split at h <;> cases h
+              | str _ => cases h
+            | var _ | erased => cases h
+          | str _ => cases h
+        | var _ | erased => cases h
+      · simp [GuessLower.foldWord64Rhs] at h
     | _ => cases h
 
 private theorem foldWord64_aux (P : Program) (cert : ShapeCert)
