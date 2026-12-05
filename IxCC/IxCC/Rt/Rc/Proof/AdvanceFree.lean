@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Proof.RecycleStep
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
@@ -19,7 +21,7 @@ theorem FreeChain.write_frame {mem : X86.Memory} {store value : Word} {width : X
     exact ih ht (fun a ha => hfit a (by simp [ha])) (fun a ha => hsep a (by simp [ha]))
 
 theorem ReleaseInvariant.advance_chains
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location suffix predecessor}
     (hk : parent.kind = .pending location suffix predecessor) (remaining : Word) (cls : Nat) :
@@ -36,7 +38,7 @@ theorem ReleaseInvariant.advance_chains
     rcases hs with hs | hs <;> omega
 
 theorem ReleaseInvariant.advance_heads
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (remaining : Word)
     {cls : Nat} (hl : 1 ≤ cls) (hu : cls ≤ 32) :

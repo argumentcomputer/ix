@@ -4,6 +4,8 @@ import IxCC.Rt.Rc.Gen.Proof.ObjectFrame
 import IxCC.Rt.Rc.Gen.Proof.Pending
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Own IxCC.Own.Rc
@@ -11,7 +13,7 @@ open IxCC.Rt.Proof
 
 /-- A cell without incoming edges dies, and memory changes only outside every other live cell:
 the other cells keep their representation. -/
-theorem HeapLive.kill {heap : Heap} {addresses : AddressMap} {mem after : X86.Memory}
+theorem HeapLive.kill {heap : Heap nc} {addresses : AddressMap} {mem after : X86.Memory}
     (h : HeapLive heap addresses mem) {location refs body}
     (hc : heap.cell? location = some (.live refs .dyn body)) (hedges : edgeCount heap location = 0)
     (hf : ∀ loc r b a, loc ≠ location → heap.cell? loc = some (.live r .dyn b) →
@@ -38,7 +40,7 @@ theorem HeapLive.kill {heap : Heap} {addresses : AddressMap} {mem after : X86.Me
 
 /-- Unique detachment removes the abstract parent and overwrites only its own link and count
 bytes. -/
-theorem HeapLive.detach {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem HeapLive.detach {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     (h : HeapLive heap addresses mem) {location body address}
     (hc : heap.cell? location = some (.live 1 .dyn body))
     (ha : addresses location = some address) (hedges : edgeCount heap location = 0)

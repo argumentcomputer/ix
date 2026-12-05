@@ -6,11 +6,13 @@ lexical binding. The live variable list stays distinct. Physical count room
 is decided from the represented header bound, not assumed at the interface. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs
 
-theorem increment_tokens {H : Heap} {external : Nat → Nat} {held carry roots : List RVal}
+theorem increment_tokens {H : Heap nc} {external : Nat → Nat} {held carry roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {x : Fir.Var} {value : RVal}
     (before : Tokens H external (carry ++ held) live ρf ρo roots)
     (member : x ∈ live) (lookup : ρo.get? x = some value) :
@@ -27,7 +29,7 @@ theorem increment_tokens {H : Heap} {external : Nat → Nat} {held carry roots :
   omega
 
 theorem increment_entry_tokens
-    {H : Heap} {external : Nat → Nat} {held carry roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held carry roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {x : Fir.Var} {value : RVal}
     (before : Tokens H external (carry ++ held) live ρf ρo roots)
     (member : x ∈ live) (lookup : ρo.get? x = some value)

@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Proof.ReleaseInvariant
 import IxCC.Rt.Rc.Proof.CursorPreserve
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
@@ -19,7 +21,7 @@ theorem cursorTokens_advance (frame : CursorFrame) (tail : List CursorFrame)
 /-- Concrete block8 plus logical token transfer and cursor-byte advancement.
 The child load is derived from the existing suffix representation. -/
 theorem ReleaseInvariant.resume_step
-    {heap addresses mem external frame tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external frame tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external none (frame :: tail)
       context base bump limit slots lists)
     (hv : frame.visited < frame.original.fields.length)

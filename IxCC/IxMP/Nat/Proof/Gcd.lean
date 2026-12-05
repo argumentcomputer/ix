@@ -5,7 +5,8 @@ import IxMP.Nat.Proof.Lehmer
 # `gcd` is `Nat.gcd` (`IxMP.Nat.Proof.Gcd`)
 
 `toNat_gcd : (gcd x y).toNat = Nat.gcd x.toNat y.toNat`, with no side condition, by induction on a
-bound of `y.toNat`: the Euclid steps by `Nat.gcd_rec`, the one-limb case by `toNat_gcdLimb`, the swap
+bound of `y.toNat`: the Euclid steps by `Nat.gcd_rec` (their run-time guard `blt (x % y) y` always
+holds, by `mod_lt_of_size`), the one-limb case by `toNat_gcdLimb`, the swap
 by `Nat.gcd_comm`, an accepted Lehmer step by `gcd_lehmer` (whatever matrix `lehmerMat` proposed).
 -/
 
@@ -31,10 +32,15 @@ theorem toNat_gcd_lt : ∀ (n : Nat) (x y : Natural), y.toNat < n →
   | succ n ih =>
     intro x y hy
     -- the Euclid step, used by every fallback
-    have heu : ¬ y.limbs.size = 0 → (gcd y (mod x y)).toNat = Nat.gcd x.toNat y.toNat := by
+    have heu : ¬ y.limbs.size = 0 →
+        (if _he : blt (mod x y) y = true then gcd y (mod x y) else x).toNat =
+          Nat.gcd x.toNat y.toNat := by
       intro h
       have hm := mod_lt_of_size x y h
-      rw [ih y (mod x y) (by omega), toNat_mod, Nat.gcd_comm x.toNat y.toNat,
+      have hb : blt (mod x y) y = true := by
+        rw [blt_eq]
+        exact decide_eq_true hm
+      rw [dite_eq_left hb, ih y (mod x y) (by omega), toNat_mod, Nat.gcd_comm x.toNat y.toNat,
         Nat.gcd_rec y.toNat x.toNat, Nat.gcd_comm (x.toNat % y.toNat) y.toNat]
     rw [gcd]
     by_cases h0 : y.limbs.size = 0

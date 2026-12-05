@@ -5,12 +5,14 @@ import IxCC.Rt.Rc.Gen.Proof.AllocBump
 import IxCC.Rt.Rc.Proof.BumpFrames
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
 
 theorem AllocatorReady.bump_address_nat
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists) :
     (bumpAddress context).toNat = context.toNat-40 := by
   rw [bumpAddress_eq, sub_toNat_of_le]
@@ -18,7 +20,7 @@ theorem AllocatorReady.bump_address_nat
   · simpa using h.context_lower
 
 theorem AllocatorReady.bump_slot_frame
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {slot : Slot} (hs : slot ∈ slots) {L : CellLayout} {cls : Nat} (hcls : 1 ≤ cls)
     (hspace : bump.toNat+classBytes cls ≤ limit.toNat) (next : Word) :
@@ -40,7 +42,7 @@ theorem AllocatorReady.bump_slot_frame
   exact first.trans last
 
 theorem AllocatorReady.bump_live
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {L : CellLayout} {cls : Nat} (hcls : 1 ≤ cls) (hspace : bump.toNat+classBytes cls ≤ limit.toNat)
     (next : Word) :

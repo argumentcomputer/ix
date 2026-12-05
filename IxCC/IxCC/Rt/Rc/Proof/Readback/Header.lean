@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Readback
 
 set_option autoImplicit false
 namespace IxCC.Rt.Rc.Procs.Readback
+
+variable {nc : Bool}
 open IxCC.Lir (Word)
 open IxCC.Rt.Proof
 
@@ -36,7 +38,7 @@ theorem halves_word {lo hi : Word} (hlo : lo.toNat < 2^32) (hhi : hi.toNat < 2^3
 
 /-- Every live cell of the heap is fully scanned (no scalar word). Compiled programs hold only such
 cells until scalar fields are produced (DR2); the bounded route's invariant carried this per cell. -/
-def Scanned (H : Own.Heap) : Prop :=
+def Scanned (H : Own.Heap nc) : Prop :=
   ∀ location refs mode body, H.cell? location = some (.live refs mode body) → body.ctor.nscalar = 0
 
 theorem live_header {addresses : AddressMap} {mem : X86.Memory} {address : Word}

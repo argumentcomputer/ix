@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Proof.RecycleStep
 import IxCC.Rt.Rc.Proof.ObjectFrame
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
@@ -9,7 +11,7 @@ open IxCC.Rt.Proof
 /-- The two actual recycle stores preserve every surviving live cell. Store
 separation follows from pending/live slot kinds and context/object separation. -/
 theorem ReleaseInvariant.recycle_live
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location suffix predecessor}
     (hk : parent.kind = .pending location suffix predecessor) (oldHead : Word) :
@@ -66,7 +68,7 @@ loop invariant, execute its charged edge, and preserve live cells, the region
 partition, and the changed class chain. Remaining-cursor/head-table framing
 is still required before this becomes a complete invariant transition. -/
 theorem ReleaseInvariant.finished_parent_step
-    {heap addresses mem external frame tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external frame tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external none (frame :: tail)
       context base bump limit slots lists)
     (hfinished : frame.visited = frame.original.fields.length)

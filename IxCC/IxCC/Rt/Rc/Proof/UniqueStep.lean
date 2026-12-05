@@ -2,11 +2,13 @@ import IxCC.Rt.Rc.Proof.DetachInvariant
 import IxCC.Rt.Rc.Proof.UniqueDispatch
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 theorem ReleaseInvariant.unique_step
-    {heap addresses mem external location frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external location frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external (some (.loc location)) frames
       context base bump limit slots lists)
     {body address} (hc : heap.cell? location = some (.live 1 .dyn body))

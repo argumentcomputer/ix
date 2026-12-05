@@ -348,7 +348,8 @@ end
 /-- Lane M's natural division meets the interface (`div_mod_ok`). -/
 theorem natDivModOk : NatDivModOk Natural.div Natural.mod := fun a b => Natural.div_mod_ok a b
 
-/-- **Multiplying back decides exactness**: `(a / b) * b = a` exactly when `a % b` is empty. -/
+/-- **Multiplying back decides exactness**: `(a / b) * b = a` exactly when `a % b` is empty (the test the
+concrete `ediv`, `fdiv` used before `Natural.divMod`; kept, fenced). -/
 theorem beq_mulFast_div (a b : Natural) :
     Natural.beq (Natural.mulFast (Natural.div a b) b) a = decide ((Natural.mod a b).limbs.size = 0) := by
   rw [Natural.beq_eq, Natural.toNat_mulFast, Natural.toNat_div]
@@ -365,12 +366,18 @@ theorem beq_mulFast_div_iff (a b : Natural) :
     Natural.beq (Natural.mulFast (Natural.div a b) b) a = true ↔ (Natural.mod a b).limbs.size = 0 := by
   rw [beq_mulFast_div, decide_eq_true_eq]
 
+/-- `divMod`'s quotient is `div`'s. -/
+theorem divMod_fst_eq (a b : Natural) : (Natural.divMod a b).1 = Natural.div a b :=
+  natural_eq_of_toNat_eq (by rw [Natural.toNat_divMod_fst, Natural.toNat_div])
+
+/-- `divMod`'s remainder is `mod`'s. -/
+theorem divMod_snd_eq (a b : Natural) : (Natural.divMod a b).2 = Natural.mod a b :=
+  natural_eq_of_toNat_eq (by rw [Natural.toNat_divMod_snd, Natural.toNat_mod])
+
 theorem ediv_eq_with (x y : Integer) : ediv x y = edivWith Natural.div Natural.mod x y := by
   unfold ediv edivWith
   dsimp only
-  by_cases hr : (Natural.mod x.mag y.mag).limbs.size = 0
-  · rw [ite_eq_left ((beq_mulFast_div_iff x.mag y.mag).mpr hr), ite_eq_left hr]
-  · rw [ite_eq_right (fun e => hr ((beq_mulFast_div_iff x.mag y.mag).mp e)), ite_eq_right hr]
+  rw [divMod_fst_eq, divMod_snd_eq]
 
 theorem emod_eq_with (x y : Integer) : emod x y = emodWith Natural.mod x y := rfl
 theorem tdiv_eq_with (x y : Integer) : tdiv x y = tdivWith Natural.div x y := rfl
@@ -379,9 +386,7 @@ theorem tmod_eq_with (x y : Integer) : tmod x y = tmodWith Natural.mod x y := rf
 theorem fdiv_eq_with (x y : Integer) : fdiv x y = fdivWith Natural.div Natural.mod x y := by
   unfold fdiv fdivWith
   dsimp only
-  by_cases hr : (Natural.mod x.mag y.mag).limbs.size = 0
-  · rw [ite_eq_left ((beq_mulFast_div_iff x.mag y.mag).mpr hr), ite_eq_left hr]
-  · rw [ite_eq_right (fun e => hr ((beq_mulFast_div_iff x.mag y.mag).mp e)), ite_eq_right hr]
+  rw [divMod_fst_eq, divMod_snd_eq]
 
 theorem fmod_eq_with (x y : Integer) : fmod x y = fmodWith Natural.mod x y := rfl
 theorem bmod_eq_with (x : Integer) (m : Natural) : bmod x m = bmodWith Natural.mod x m := rfl
@@ -407,47 +412,86 @@ theorem toInt_fmod (x y : Integer) : (fmod x y).toInt = x.toInt.fmod y.toInt :=
 theorem toInt_bmod (x : Integer) (m : Natural) : (bmod x m).toInt = x.toInt.bmod m.toNat :=
   (congrArg toInt (bmod_eq_with x m)).trans (toInt_bmodWith _ _ natDivModOk x m)
 
-/-- **Balanced division** is `Int.bdiv` (the remainder as `x - q * m`, one long division). -/
-theorem toInt_bdiv (x : Integer) (m : Natural) : (bdiv x m).toInt = x.toInt.bdiv m.toNat := by
-  unfold bdiv
-  by_cases hm : m.limbs.size = 0
-  · have h0 : m.toNat = 0 := (natural_toNat_eq_zero_iff m).mpr hm
-    rw [ite_eq_left hm, toInt_ofNatural, h0]
-    simp [Int.bdiv]
-  rw [ite_eq_right hm]
+/-- **`edivEmod`** is `ediv` and `emod` (one long division for both). -/
+theorem edivEmod_eq (x y : Integer) : edivEmod x y = (ediv x y, emod x y) := by
+  unfold edivEmod ediv emod
   dsimp only
-  have hM := pos_of_size_ne m hm
-  have hq := toInt_ediv x (ofNatural m)
-  rw [toInt_ofNatural] at hq
-  generalize ediv x (ofNatural m) = q at hq ⊢
-  have he : (sub x (mul q (ofNatural m))).toInt = x.toInt % ((m.toNat : Nat) : Int) := by
-    rw [toInt_sub, toInt_mul, toInt_ofNatural, hq, Int.emod_def, Int.mul_comm]
-  generalize sub x (mul q (ofNatural m)) = r at he ⊢
-  have hnn : 0 ≤ x.toInt % ((m.toNat : Nat) : Int) := Int.emod_nonneg _ (by omega)
-  have hlt : x.toInt % ((m.toNat : Nat) : Int) < ((m.toNat : Nat) : Int) :=
-    Int.emod_lt_of_pos _ (by omega)
-  have hneg : r.isNeg = false := by
-    cases h : r.isNeg
-    · rfl
-    · have := (isNeg_iff r).mp h
-      omega
-  have hv : r.toInt = ((r.mag.toNat : Nat) : Int) := by rw [toInt_def, hneg, signed_false]
-  have hrx : x.toInt % ((m.toNat : Nat) : Int) = ((r.mag.toNat : Nat) : Int) := he.symm.trans hv
-  have hrm : r.mag.toNat < m.toNat := by omega
-  have hm0 : ¬ m.toNat = 0 := by omega
-  unfold Int.bdiv
-  rw [ite_eq_right hm0]
-  dsimp only
-  rw [hrx, ← hq, Natural.blt_eq, Natural.toNat_add]
-  by_cases hc : r.mag.toNat + r.mag.toNat < m.toNat
-  · rw [decide_eq_true hc, ite_eq_left rfl,
-      ite_eq_left (show ((r.mag.toNat : Nat) : Int) < (((m.toNat : Nat) : Int) + 1) / 2 by omega)]
-  · rw [decide_eq_false hc, ite_eq_right Bool.false_ne_true, toInt_add, toInt_ofNat,
-      ite_eq_right (show ¬ ((r.mag.toNat : Nat) : Int) < (((m.toNat : Nat) : Int) + 1) / 2 by omega)]
-    rfl
+  rw [divMod_fst_eq, divMod_snd_eq]
+  by_cases h0 : y.mag.limbs.size = 0
+  · rw [ite_eq_left h0, ite_eq_left h0, ite_eq_left h0]
+  · rw [ite_eq_right h0, ite_eq_right h0, ite_eq_right h0]
+    cases x.isNeg
+    · rw [ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true, ite_eq_right Bool.false_ne_true]
+    · rw [ite_eq_left rfl, ite_eq_left rfl, ite_eq_left rfl]
+      by_cases hr : (Natural.mod x.mag y.mag).limbs.size = 0
+      · rw [ite_eq_left hr, ite_eq_left hr, ite_eq_left hr]
+      · rw [ite_eq_right hr, ite_eq_right hr, ite_eq_right hr]
 
-theorem bdiv_eq_with (x : Integer) (m : Natural) : bdiv x m = bdivWith Natural.div Natural.mod x m :=
-  toInt_inj (by rw [toInt_bdiv, toInt_bdivWith _ _ natDivModOk])
+/-- **`tdivTmod`** is `tdiv` and `tmod`. -/
+theorem tdivTmod_eq (x y : Integer) : tdivTmod x y = (tdiv x y, tmod x y) := by
+  unfold tdivTmod tdiv tmod
+  dsimp only
+  rw [divMod_fst_eq, divMod_snd_eq]
+
+/-- **`fdivFmod`** is `fdiv` and `fmod`. -/
+theorem fdivFmod_eq (x y : Integer) : fdivFmod x y = (fdiv x y, fmod x y) := by
+  unfold fdivFmod fdiv fmod
+  dsimp only
+  rw [divMod_fst_eq, divMod_snd_eq]
+  by_cases h0 : y.mag.limbs.size = 0
+  · rw [ite_eq_left h0, ite_eq_left h0, ite_eq_left h0]
+  · rw [ite_eq_right h0, ite_eq_right h0, ite_eq_right h0]
+    by_cases he : (x.isNeg == y.isNeg) = true
+    · rw [ite_eq_left he, ite_eq_left he, ite_eq_left he]
+    · rw [ite_eq_right he, ite_eq_right he, ite_eq_right he]
+      by_cases hr : (Natural.mod x.mag y.mag).limbs.size = 0
+      · rw [ite_eq_left hr, ite_eq_left hr, ite_eq_left hr]
+      · rw [ite_eq_right hr, ite_eq_right hr, ite_eq_right hr]
+
+theorem bdiv_eq_with (x : Integer) (m : Natural) : bdiv x m = bdivWith Natural.div Natural.mod x m := by
+  unfold bdiv bdivWith
+  dsimp only
+  rw [edivEmod_eq]
+  dsimp only
+  rw [← ediv_eq_with, ← emod_eq_with]
+
+/-- **Balanced division** is `Int.bdiv` (through `bdivWith`; one long division, `edivEmod`). -/
+theorem toInt_bdiv (x : Integer) (m : Natural) : (bdiv x m).toInt = x.toInt.bdiv m.toNat := by
+  rw [bdiv_eq_with]
+  exact toInt_bdivWith _ _ natDivModOk x m
+
+/-- **`bdivBmod`** is `bdiv` and `bmod`. -/
+theorem bdivBmod_eq (x : Integer) (m : Natural) : bdivBmod x m = (bdiv x m, bmod x m) := by
+  unfold bdivBmod bdiv bmod
+  dsimp only
+  rw [edivEmod_eq]
+  by_cases h0 : m.limbs.size = 0
+  · rw [ite_eq_left h0, ite_eq_left h0, ite_eq_left h0]
+  · rw [ite_eq_right h0, ite_eq_right h0, ite_eq_right h0]
+    dsimp only
+    by_cases hb : Natural.blt (Natural.add (emod x (ofNatural m)).mag (emod x (ofNatural m)).mag) m = true
+    · rw [ite_eq_left hb, ite_eq_left hb, ite_eq_left hb]
+    · rw [ite_eq_right hb, ite_eq_right hb, ite_eq_right hb]
+
+/-- **Both results of one division** are Lean's: truncating. -/
+theorem toInt_tdivTmod (x y : Integer) :
+    ((tdivTmod x y).1.toInt, (tdivTmod x y).2.toInt) = (x.toInt.tdiv y.toInt, x.toInt.tmod y.toInt) := by
+  simp only [tdivTmod_eq, toInt_tdiv, toInt_tmod]
+
+/-- **Both results of one division** are Lean's: Euclidean (`/`, `%`). -/
+theorem toInt_edivEmod (x y : Integer) :
+    ((edivEmod x y).1.toInt, (edivEmod x y).2.toInt) = (x.toInt / y.toInt, x.toInt % y.toInt) := by
+  simp only [edivEmod_eq, toInt_ediv, toInt_emod]
+
+/-- **Both results of one division** are Lean's: floor. -/
+theorem toInt_fdivFmod (x y : Integer) :
+    ((fdivFmod x y).1.toInt, (fdivFmod x y).2.toInt) = (x.toInt.fdiv y.toInt, x.toInt.fmod y.toInt) := by
+  simp only [fdivFmod_eq, toInt_fdiv, toInt_fmod]
+
+/-- **Both results of one division** are Lean's: balanced, the modulus a natural. -/
+theorem toInt_bdivBmod (x : Integer) (m : Natural) :
+    ((bdivBmod x m).1.toInt, (bdivBmod x m).2.toInt) = (x.toInt.bdiv m.toNat, x.toInt.bmod m.toNat) := by
+  simp only [bdivBmod_eq, toInt_bdiv, toInt_bmod]
 
 theorem toInt_hDiv (x y : Integer) : (x / y).toInt = x.toInt / y.toInt := toInt_ediv x y
 

@@ -2,12 +2,14 @@ import IxCC.Rt.Rc.Gen.Proof.BumpIdle
 import IxCC.Rt.Rc.Gen.Proof.BumpMetadata
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
 
 theorem AllocatorReady.reserve_bump
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {L : CellLayout} {cls : Nat} (hL : L.ok = true) (hcl : L.cls? = some cls) (hcmax : cls ≤ cmax)
     (hempty : lists (cls) = [])

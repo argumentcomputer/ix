@@ -1,12 +1,14 @@
 import IxCC.Rt.Rc.Proof.PartitionRecycle
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 def reserveSlots (address : Word) (slots : List Slot) : List Slot :=
   slots.map fun slot => if slot.address = address then {slot with kind := .reserved} else slot
 
-theorem ArenaPartition.reserve_free {heap addresses base bump limit slots}
+theorem ArenaPartition.reserve_free {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition heap addresses base bump limit slots)
     {target : Slot} (ht : target ∈ slots) (hk : target.kind = .free) :
     ArenaPartition heap addresses base bump limit (reserveSlots target.address slots) := by

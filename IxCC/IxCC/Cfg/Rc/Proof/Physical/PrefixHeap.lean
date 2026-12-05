@@ -3,9 +3,11 @@ import IxCC.Cfg.Rc.Proof.Physical.FrameTransport
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Own IxCC.Own.Rc
 
-theorem actions_heapOk {H H' : Heap} {ρ : Own.Env} {actions : List Action}
+theorem actions_heapOk {H H' : Heap nc} {ρ : Own.Env} {actions : List Action}
     (before : HeapOk H) (result : Own.Plain.evalActions ρ H actions = .ok H') : HeapOk H' := by
   induction actions generalizing H with
   | nil => cases result; exact before

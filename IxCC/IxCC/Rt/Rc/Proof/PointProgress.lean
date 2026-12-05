@@ -3,10 +3,12 @@ import IxCC.Rt.Rc.Proof.PointResume
 import IxCC.Rt.Rc.Proof.PointRecycle
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
-theorem ReleasePoint.progress {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.progress {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid addresses external context base bump limit) :
     (p.current = none ∧ p.frames = []) ∨ ∃ next, p.Move addresses external context base bump limit next := by
   cases hc : p.current with
@@ -23,7 +25,7 @@ theorem ReleasePoint.progress {p : ReleasePoint} {addresses external context bas
       · exact Or.inr (ReleasePoint.recycle_move hp hc hf he)
       · exact Or.inr (ReleasePoint.resume_move hp hc hf (by omega))
 
-theorem ReleasePoint.Move.dropAll_eq {addresses external context base bump limit before after}
+theorem ReleasePoint.Move.dropAll_eq {addresses external context base bump limit} {before after : ReleasePoint nc}
     (h : ReleasePoint.Move addresses external context base bump limit before after) :
     dropAll before.heap (before.current.toList ++ cursorTokens before.frames) =
       dropAll after.heap (after.current.toList ++ cursorTokens after.frames) := by

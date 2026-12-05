@@ -5,6 +5,8 @@ import IxCC.Rt.Lower
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Native
@@ -12,7 +14,7 @@ open IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Native
 /-- Live lexical ownership, rather than a persistent map entry, authorizes
 reading the physical parent. Recycled dead addresses supply no such token. -/
 theorem projection_parent
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {y location : Nat}
     (before : Tokens H external held live ρf ρo roots)
     (member : y ∈ live) (lookup : ρo.get? y = some (.loc location))
@@ -27,7 +29,7 @@ theorem projection_parent
 /-- Inserting a borrowed field preserves the existing owned roots exactly.
 The destination does not become an owned live variable until explicit inc. -/
 theorem Tokens.borrow
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (before : Tokens H external held live ρf ρo roots)
     (x : Nat) (value : RVal) (fresh : x ∉ live) :

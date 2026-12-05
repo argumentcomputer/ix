@@ -2,10 +2,12 @@ import IxCC.Rt.Rc.Proof.ReleasePoint
 import IxCC.Rt.Rc.Proof.ImmediateStep
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
-theorem ReleasePoint.immediate_move {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.immediate_move {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid addresses external context base bump limit) {value : RVal}
     (hc : p.current = some value) (hn : ∀ location, value ≠ .loc location) :
     ∃ next, p.Move addresses external context base bump limit next := by
@@ -17,7 +19,7 @@ theorem ReleasePoint.immediate_move {p : ReleasePoint} {addresses external conte
   have hi' : ReleaseInvariant p.heap addresses p.mem external (some value) p.frames
       context base bump limit p.slots p.lists := by simpa only [hc] using hi
   obtain ⟨hs, hiNext⟩ := hi'.immediate_step hn word hw p.env h1 h2
-  let next : ReleasePoint := {p with current := none, env := p.env.insert 8 (cursorHead p.frames)}
+  let next : ReleasePoint nc := {p with current := none, env := p.env.insert 8 (cursorHead p.frames)}
   have hrelease : releaseOne p.heap value (cursorTokens p.frames) =
       some (p.heap, cursorTokens p.frames) := by
     cases value with

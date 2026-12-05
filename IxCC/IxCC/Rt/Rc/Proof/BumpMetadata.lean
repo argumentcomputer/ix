@@ -1,11 +1,13 @@
 import IxCC.Rt.Rc.Proof.BumpFrames
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
 theorem AllocatorReady.limit_address_nat
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem external context base bump limit slots lists) :
     (limitAddress context).toNat = context.toNat-32 := by
   rw [limitAddress_eq, sub_toNat_of_le]
@@ -13,7 +15,7 @@ theorem AllocatorReady.limit_address_nat
   · have := h.context_lower; simpa using (show 32 ≤ context.toNat by omega)
 
 theorem AllocatorReady.after_bump
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem external context base bump limit slots lists)
     {fields tag : Nat} {next : Word} {slots' : List Slot}
     (hn : next.toNat = bump.toNat+cellBytes fields)

@@ -4,6 +4,8 @@ import IxCC.Rt.Rc.Gen.Proof.AllocFree
 import IxCC.Rt.Rc.Proof.AllocatorMetadata
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
@@ -21,7 +23,7 @@ theorem headAddress_eq (context : Word) (cls : Nat) :
 metadata and arena permissions; no control-word preservation premise is
 silently attached to the heap model. -/
 theorem AllocatorReady.after_protected
-    {heap heap' addresses addresses' before after external external' context base bump limit slots slots' lists lists'}
+    {heap heap' : Own.Heap nc} {addresses addresses' before after external external' context base bump limit slots slots' lists lists'}
     (h : AllocatorReady cmax heap addresses before external context base bump limit slots lists)
     (hf : ProtectedFrame before after context base bump)
     (hi : ReleaseInvariant cmax heap' addresses' after external' none [] context base bump limit slots' lists') :

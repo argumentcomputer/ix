@@ -2,12 +2,14 @@ import IxCC.Rt.Rc.Gen.Proof.PartitionAdvance
 import IxCC.Rt.Rc.Gen.Proof.DetachHeap
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
-theorem ArenaPartition.detach_pending {heap addresses base bump limit slots}
+theorem ArenaPartition.detach_pending {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition cmax heap addresses base bump limit slots)
     {parent : Slot} (hp : parent ∈ slots) {location body}
     (hk : parent.kind = .live location)

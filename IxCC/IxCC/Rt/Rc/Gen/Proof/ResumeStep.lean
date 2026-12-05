@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Gen.Proof.CursorPreserve
 import IxCC.Rt.Rc.Proof.ResumeStep
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
@@ -11,7 +13,7 @@ open IxCC.Own IxCC.Own.Rc
 /-- Concrete block 8 plus logical token transfer and countdown advancement. The child load is
 derived from the cursor's scanned suffix. -/
 theorem ReleaseInvariant.resume_step
-    {cmax heap addresses mem external frame tail context base bump limit slots lists}
+    {cmax} {heap : Own.Heap nc} {addresses mem external frame tail context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external none (frame :: tail)
       context base bump limit slots lists)
     (hv : frame.visited < frame.original.ctor.nobj)
