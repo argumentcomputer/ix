@@ -69,8 +69,8 @@ def Prepared.ViewClaim (program : Program F) (prepared : Prepared artifact)
     DecodesValues program.enums claim.args args ∧ claim.result.decode program.enums = some result
 
 /-- `Prepared.view_sound`, with every call of the evaluation a claim the graph reads. -/
-theorem Prepared.view_sound_claimed {entries : List String} {config : Config}
-    (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+theorem Prepared.view_sound_claimed {entries : List String}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
     {rom : WidthROM F} (valid : rom.Valid) {message : Message F}
     (graph : MemoDerivation prepared.system (Erasure.rawROM rom) message)
     (founded : WellFounded fun callee caller => prepared.Calls program
@@ -89,7 +89,7 @@ theorem Prepared.view_sound_claimed {entries : List String} {config : Config}
       obtain ⟨rule, rfl, translated, signed⟩ :=
         prepared.rule_view (graph.node view.1) claim reads.2.1 reads.2.2
       obtain ⟨result, decoded, step, resultTrusted⟩ :=
-        compile_structural_sound compiled _ romValid rule
+        hvalid.structural_sound _ romValid rule
           (CallOk program (Erasure.typedROM artifact.system rom) (prepared.ViewClaim program graph))
           args arguments trusted (by
             intro premise member values premiseArguments premiseTrusted allowed
@@ -106,7 +106,7 @@ theorem Prepared.view_sound_claimed {entries : List String} {config : Config}
               exact item.symm
             cases found : program.findFunction? rule.conclusion.channel with
             | none =>
-                rw [premises_of_no_function compiled rule found] at member
+                rw [premises_of_no_function_valid hvalid rule found] at member
                 cases member
             | some function =>
                 obtain ⟨value, decoded, evaluated, _⟩ := ih _
@@ -142,8 +142,8 @@ theorem Prepared.mapClaim_translate (prepared : Prepared artifact) {claim : Mess
   exact (artifact.deduplication.static_iff claim).mp typedMember
 
 /-- A view of a function is at a row of the graph. -/
-theorem Prepared.reads_row {entries : List String} {config : Config}
-    (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+theorem Prepared.reads_row {entries : List String}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
     {graph : MemoDerivation prepared.system rom message} {i : Fin graph.size} {name : String}
     {claim : Message F} (reads : prepared.Reads graph (i, name) claim)
     (function : (program.findFunction? name).isSome) : (graph.node i).isNode = true := by
@@ -154,15 +154,15 @@ theorem Prepared.reads_row {entries : List String} {config : Config}
       rw [node] at same
       change prepared.translate claim = physical at same
       rw [← same] at member
-      obtain ⟨_, _, _, _, absent, _⟩ := compile_map_spec compiled (prepared.mapClaim_translate member)
+      obtain ⟨_, _, _, _, absent, _⟩ := hvalid.map_spec (prepared.mapClaim_translate member)
       have channel : claim.channel = name := reads.1
       rw [channel] at absent
       simp [absent] at function
 
 /-- **The argument lists the views of a function read are at most as many as the graph's
 rows.** -/
-theorem Prepared.viewClaim_table {entries : List String} {config : Config}
-    (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+theorem Prepared.viewClaim_table {entries : List String}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
     (graph : MemoDerivation prepared.system rom message) (name : String)
     (function : (program.findFunction? name).isSome) :
     ∃ table : List (List (Value F)), table.length ≤ graph.rows.card ∧
@@ -177,7 +177,7 @@ theorem Prepared.viewClaim_table {entries : List String} {config : Config}
     have same : channel = name := reads.1.symm.trans named
     subst same
     have row : i ∈ graph.rows := by
-      simpa [MemoDerivation.rows] using prepared.reads_row compiled reads function
+      simpa [MemoDerivation.rows] using prepared.reads_row hvalid reads function
     have known : ∃ args claim, prepared.Reads graph (i, channel) claim ∧
         DecodesValues program.enums claim.args args := ⟨args, claim, reads, arguments⟩
     refine List.mem_filterMap.mpr ⟨i, Finset.mem_toList.mpr row, ?_⟩
@@ -190,8 +190,8 @@ theorem Prepared.viewClaim_table {entries : List String} {config : Config}
 of that evaluation is a claim the erased graph reads, and the erased graph has at most as many rows
 as the depth graph. -/
 theorem Prepared.structural_memo_claimed {program : Program F} {entries : List String}
-    {config : Config} {artifact : Artifact F}
-    (compiled : compile program entries config = .ok artifact) (prepared : Prepared artifact)
+    {artifact : Artifact F}
+    (hvalid : ArtifactValid program entries artifact) (prepared : Prepared artifact)
     {cfg : Depth.Config} (certified : Depth.Structural.certify cfg prepared.system = true)
     {measures : Depth.Structural.Plan}
     (checked : Depth.Structural.check cfg program prepared.representative measures = true)
@@ -210,8 +210,7 @@ theorem Prepared.structural_memo_claimed {program : Program F} {entries : List S
       erased.rows.card ≤ graph.rows.card ∧
       CallOk program (Erasure.typedROM artifact.system rom) (prepared.ViewClaim program erased)
         claim.channel args result := by
-  have stages := compile_stages compiled
-  have selected : claim.channel ∈ artifact.entries := by simpa only [stages.2.2.1] using entry
+  have selected : claim.channel ∈ artifact.entries := by simpa only [hvalid.entries_eq] using entry
   have romValid : (Erasure.typedROM artifact.system rom).Valid := rom.toWireROM_valid valid _ _
   obtain ⟨erased, origin, count, rows, edges⟩ :=
     Depth.Structural.erase_graph certified graph outside
@@ -229,7 +228,7 @@ theorem Prepared.structural_memo_claimed {program : Program F} {entries : List S
     exact .of_pointerFree value
       (Value.pointerFree_of_type (same ▸ free wire wireMember) (arguments.wellFormed value member))
   obtain ⟨result', decoded', evaluated, _⟩ :=
-    prepared.view_sound_claimed compiled valid erased founded _ claim reads args arguments trusted
+    prepared.view_sound_claimed hvalid valid erased founded _ claim reads args arguments trusted
   have same : result' = result := Option.some.inj (decoded'.symm.trans decoded)
   exact ⟨erased, count, same ▸ evaluated⟩
 

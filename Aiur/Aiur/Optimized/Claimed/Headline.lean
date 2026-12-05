@@ -75,21 +75,20 @@ theorem Prepared.depth_grouped_activated_native_heap_sound_claimed {source : Gen
       ClaimTable compiled.Retained claimed rows.length ∧
       CallsClaimed compiled.Retained (compiled.traceROM rom) claimed calls ∧
       FieldArgsBoundedOn compiled.Retained calls rows.length := by
-  have stages := compile_stages compiled.compiled
   have romValid : (Erasure.typedROM compiled.system rom).Valid := rom.toWireROM_valid valid _ _
   have derived := prepared.depth_checkMemo_sound compiled certified bits plan activated entry valid
     signed rooted outside bound characteristic checked
   obtain ⟨-, -, -, -, -, free⟩ :=
     compiled.heap_sound_cells entry romValid
-      ((prepared.derives_iff (by simpa only [stages.2.2.1] using entry) signed).mpr derived)
+      ((prepared.derives_iff (by simpa only [compiled.valid.entries_eq] using entry) signed).mpr derived)
       arguments decoded
   obtain ⟨circuits, measures, functions⟩ := certified
   obtain ⟨graph, card⟩ := Grouping.Plan.checkMemo_graph activated checked
   obtain ⟨erasedGraph, _⟩ := Depth.Structural.erase_graph circuits graph outside
-  have publicArgs := prepared.entry_publicArguments compiled.compiled (claim := ⟨name, wires, output⟩)
+  have publicArgs := prepared.entry_publicArguments_valid compiled.valid (claim := ⟨name, wires, output⟩)
     entry (compiled.inlined.valid.2.2 name entry).2 signed rooted erasedGraph
   obtain ⟨erased, count, evaluated⟩ :=
-    prepared.structural_memo_claimed compiled.compiled circuits functions bits valid
+    prepared.structural_memo_claimed compiled.valid circuits functions bits valid
       (claim := ⟨name, wires, output⟩) entry signed publicArgs rooted outside graph (card.trans bound)
       characteristic arguments decoded
   have related : RepresentsArgs (compiled.traceROM rom) [] args (entryValues args) := by
@@ -108,7 +107,7 @@ theorem Prepared.depth_grouped_activated_native_heap_sound_claimed {source : Gen
   have table : ClaimTable compiled.Retained claimed rows.length := by
     intro f retained
     obtain ⟨rowsTable, length, listed⟩ :=
-      prepared.viewClaim_table compiled.compiled erased f retained.2
+      prepared.viewClaim_table compiled.valid erased f retained.2
     exact ⟨rowsTable, length.trans (count.trans (card.trans le_rfl)),
       fun targets ⟨output, holds⟩ => listed targets output holds⟩
   have claims : CallsClaimed compiled.Retained (compiled.traceROM rom) claimed calls := by
