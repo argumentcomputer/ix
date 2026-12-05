@@ -73,11 +73,11 @@ def mulFast (x y : Natural) : Natural := mulFastWith mulBufferThreshold karatsub
 
 /-- The committed Karatsuba squaring threshold inside the work buffer (limbs). Every value is
 correct. -/
-def karatsubaSqrThreshold : Nat := 48
+def karatsubaSqrThreshold : Nat := 64
 
 /-- The committed size (limbs) from which a squaring uses the work buffer (its schoolbook squaring
 computes each off-diagonal product once). Every value is correct. -/
-def sqrBufferThreshold : Nat := 32
+def sqrBufferThreshold : Nat := 28
 
 /-- **The limbs of `a²`** (`2 · a.size` limbs when `a` is not empty): the work buffer and
 `sqrKW thr` from `max top 2` limbs, lane M's `mulLimbs a a` below. The work buffer is the product's
