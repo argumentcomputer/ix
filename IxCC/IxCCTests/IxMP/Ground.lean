@@ -5,6 +5,7 @@ import IxCCCorrect.GroundCheck
 import IxCCCorrect.GroundShape
 import IxCC.Compile
 import IxCC.Src.AutoHints
+import IxCC.Shape.Src.ProduceT
 
 /-! # `ixmp-ground`: the grounded verifier's verdict on a compiled program (lane R, harness mode)
 
@@ -14,6 +15,10 @@ route exactly as the command line's certified path does (ingress with the `ix co
 `IxCC.Correct.verifySound` (and, when it accepts, `verifySoundShipped` on the file with an
 attached trailer) with the witnesses its producer side computes (`shapeCertOf`, the reading's key
 map, `closureOf`, `instWalk`), as `IxCCTests/EvalCert/VerifySoundProbe.lean` does for `fib`.
+First it runs `verifySoundShipped` with the certificate of the shape producer for arrays
+(`produceAllT`): when its array route accepts (`verifySoundShippedA`: `certOkT`, `NeverStuck`, a trap
+allowed and reported; the array family's grounding `groundPredA`), the verdict says so. The array
+family's parts and the array route's shape decision are printed under `ground` refusals.
 
 An accepted program is **accepted by the grounded verifier** (`verifySoundShipped_sound`: `Tier1 ∧
 Tier2`, relative to the kernel's meaning). A refused one gets the first refusing stage, in
@@ -231,6 +236,34 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
         | some (.array ..) | some (.limb ..) => true
         | _ => false).take 12 |>.map fun c =>
       s!"word conjunct (wordB) refuses {nameOf names src c} ({kindOf (src.table.resolveOf c)}, {thmOf c})")
+  -- the array route (E7): `verifySoundShipped` on the trailered file with the producer's
+  -- certificate for `certOkT` (`produceAllT`); the verifier checks the trailer's assembly, not the
+  -- payload's content, so the payload carries the metrics computed from the replay
+  let scT := SrcShape.Produce.produceAllT src (src.roots.map (·.2))
+  let arrayNotes : List String := match replayOne cfg inp.program cert with
+    | none => []
+    | some rep =>
+      let shapeT := SrcShape.certOkT rep.src scT
+      let rootT := match res? with
+        | some res => shapeRootB rep.src scT root (arityOf rep.src root) res
+        | none => false
+      [s!"array route (E7): certOkT {shapeT} ({scT.insts.length} instances), shapeRoot {rootT}"]
+  let arrayRun : Option (QualityMetrics × Bool) := do
+    let rep ← replayOne cfg inp.program cert
+    let m0 := computeQualityMetrics rep.artifact out.exe rep.policyTier
+    let payload := X86.Exe.Cert.encodeMode02Payload
+      { coreHash := Ixon.Address.blake3Pure (X86.Exe.Cert.zeroShdr out.exe)
+        claimEnvAddr := claim.env, roleTableAddr := claim.roleTable, targetAddr := claim.target
+        layout := claim.layout, metrics := m0, certKind := .soundness
+        proofProtocol := .bn254Plonk, proofBytes := ByteArray.empty, bundleBytes := ByteArray.empty }
+    let shipped ← (X86.Exe.Cert.attachTrailer out.exe payload).toOption
+    let m ← verifySoundShipped claim r out.exe payload shipped cfg inp.program cert scT κ Sl Inst
+    pure (m, (verifySoundShippedA claim r out.exe payload shipped cfg inp.program cert scT κ Sl
+      Inst).isSome)
+  if let some (m, viaA) := arrayRun then
+    if viaA then
+      return some { accepted := true, stage := "none", detail := ""
+                    notes := [s!"route: array (certOkT, NeverStuck; groundPredA)", s!"metrics: {repr m}"] }
   match verifySound claim r out.exe cfg inp.program cert sc κ Sl Inst with
   | some m =>
     let payload := X86.Exe.Cert.encodeMode02Payload
@@ -282,6 +315,7 @@ def run (ixe eqs rootName : String) : IO (Option Verdict) := do
         s!"ground: proj refuses {nameOf names src c}"
       notes := notes ++ wordNotes
       notes := notes ++ arrayFamilyNotes claim r κ Sl Inst src srcChecked ann view0 target root res
+      notes := notes ++ arrayNotes
       if !budget then first := first <|> some ("ground", "budget")
       if !gok then first := first <|> some ("ground", s!"groundOkB: {refusal}")
       if !sroot then first := first <|> some ("ground", "shapeRoot")

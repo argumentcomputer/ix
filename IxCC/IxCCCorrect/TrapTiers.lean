@@ -1,5 +1,6 @@
 import IxCC.Exe.Plain.Trap
-import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.VerifySound
+import IxCCCorrect.Trailer
 
 /-!
 # `Tier1` and `Tier2` for executables whose source may trap (`IxCCCorrect.TrapTiers`)
