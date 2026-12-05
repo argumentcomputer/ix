@@ -822,12 +822,35 @@ def firClosures (o : Opts) (p : Paths) (m : String) : IO FirClosures := do
   let cells := lines.countP fun l => hasSubstr l ":= clo("
   return { ok := r.exitCode == 0, dispatchers, cells }
 
+/-- The ingress decoder's byte budget for a closure (`ixcc`'s `ixon-v4` environment limit, 16 MiB). -/
+def ingressBudget : Nat := 16 * 1024 * 1024
+
+/-- A subject's closure size (rule R15, lane S): the frozen `.ixe` in bytes, its share of `ingressBudget`, and the
+records the kernel accepted (from `ixcc compile --stats`, `kernel: accepted N records`; 0 if not found). -/
+structure ClosureSize where
+  bytes : Nat
+  percentOfBudget : Nat
+  records : Nat
+  warn : Bool
+  deriving ToJson
+
+def closureSize (p : Paths) (m : String) (compileLog : String) : IO ClosureSize := do
+  let bytes := (← IO.FS.readBinFile (p.out / s!"{m}.ixe")).size
+  let records := match compileLog.splitOn "kernel: accepted " with
+    | _ :: rest :: _ => ((rest.splitOn " ").headD "").toNat?.getD 0
+    | _ => 0
+  let pct := bytes * 100 / ingressBudget
+  return { bytes, percentOfBudget := pct, records, warn := pct ≥ 80 }
+
 def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let p ← paths o f
   let (commit, dirty) ← gitHead p
   say s!"== build {f.name} at {commit}{if dirty then " (with uncommitted changes)" else ""} into {p.out}"
   -- the subject, certified
   freeze o p f.subject f.importsPackage
+  let cs0 ← closureSize p f.subject ""
+  say s!"subject closure: {cs0.bytes} bytes ({cs0.percentOfBudget}% of the 16 MiB ingress budget)\
+    {if cs0.warn then " WARNING closure above 80% of the budget (rule R15)" else ""}"
   let r ← ixccCompile o p f.subject p.subject certifiedMode
   IO.FS.writeFile (p.out / "subject.compile.log") (r.stdout ++ r.stderr)
   unless r.exitCode == 0 do
@@ -836,6 +859,7 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let prov ← readProvenance (p.out / "subject.o")
   say s!"subject: verify-exe {if v.ok then "accepted" else "REFUSED"} ({v.firstLine}); \
     provenance lowering {prov.lowering}, pass policy {prov.passPolicy}, covered {prov.covered}"
+  let cs ← closureSize p f.subject (r.stdout ++ r.stderr)
   let cl ← firClosures o p f.subject
   say s!"subject Fir: {if cl.ok then "" else "NOT DUMPED, "}{cl.dispatchers} dispatchers, {cl.cells} closure \
     cells{if cl.ok && cl.dispatchers == 0 then "" else " (rule R11: a function value survives to a closure)"}"
@@ -887,7 +911,7 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
     ("ixcc", toJson ixcc), ("ixcc_sha256", toJson (← sha256 ixcc)),
     ("ix", toJson ix), ("ix_version", toJson (trim (← exec ix ["--version"]).stdout)),
     ("subject_mode", toJson certifiedMode), ("verify", toJson v), ("provenance", toJson prov),
-    ("fir_closures", toJson cl),
+    ("fir_closures", toJson cl), ("closure", toJson cs),
     ("subject_sha256", toJson (← sha256 p.subject)),
     ("nat_bignat", toJson bignat), ("gmp", toJson gmp), ("gmp_bwl", toJson gmpBwl),
     ("launch", toJson launch)]
