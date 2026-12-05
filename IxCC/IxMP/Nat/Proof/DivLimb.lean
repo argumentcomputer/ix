@@ -2,6 +2,7 @@ import IxMP.Nat.DivLimb
 import IxMP.Mpn.Proof.Div
 import IxMP.Mpn.Proof.Shift
 import IxMP.Spec.Check
+import IxMP.Nat.Proof.Bits
 
 /-!
 # Division by a limb is Lean's `/` and `%` (`IxMP.Nat.Proof.DivLimb`)
@@ -26,6 +27,9 @@ theorem natOfLimbs_pop (a : Array UInt64) :
 
 /-- Undoing the normalization: from `Q (D P) + ρ = A P` and `ρ < D P`, `Q D + ρ / P = A` and
 `ρ / P < D`. -/
+theorem toList_push_empty (n : Nat) (w : UInt64) :
+    ((Array.emptyWithCapacity n : Array UInt64).push w).toList = [w] := rfl
+
 theorem div_scaled (Q D P ρ A : Nat) (hP : 0 < P) (h : Q * (D * P) + ρ = A * P) (hr : ρ < D * P) :
     Q * D + ρ / P = A ∧ ρ / P < D := by
   rw [← Nat.mul_assoc] at h
@@ -83,7 +87,10 @@ theorem divLimb_modLimb (x : Natural) (d : UInt64) :
   · unfold divLimb modLimb
     rw [ite_eq_left hd, ite_eq_left hd]
     left
-    exact ⟨by rw [hd]; rfl, rfl, rfl⟩
+    exact ⟨by rw [hd]; rfl, by
+      rw [toNat_ofLimbs, toList_appendFrom _ _ _ _ rfl,
+        List.drop_of_length_le (by rw [Array.length_toList]; omega), List.append_nil]
+      rfl, rfl⟩
   · right
     obtain ⟨hsz, hv, hr, hs64⟩ := divLimbCore_spec x.limbs d hd
     have hD : 0 < d.toNat := by
@@ -99,9 +106,7 @@ theorem divLimb_modLimb (x : Natural) (d : UInt64) :
       rw [← limbAt_of_lt (show (divLimbCore x.limbs d).size - 1 < (divLimbCore x.limbs d).size by omega),
         hsz, show x.limbs.size + 2 - 1 = x.limbs.size + 1 by omega]
     rw [hw, toNat_ofLimbs, toNat_ofLimbs, natOfLimbs_pop, hsz,
-      show ((#[] : Array UInt64).push
-          (limbAt (divLimbCore x.limbs d) (x.limbs.size + 1) >>> IxMP.Word.clz d)).toList =
-        [limbAt (divLimbCore x.limbs d) (x.limbs.size + 1) >>> IxMP.Word.clz d] from rfl,
+      toList_push_empty,
       natOfLimbs_cons, natOfLimbs_nil, Nat.mul_zero, Nat.add_zero, IxMP.Word.toNat_shr _ _ hs64,
       show x.limbs.size + 2 - 1 = x.limbs.size + 1 by omega]
     have hA : x.toNat = natOfWindow x.limbs 0 x.limbs.size := natOfLimbs_toList x.limbs

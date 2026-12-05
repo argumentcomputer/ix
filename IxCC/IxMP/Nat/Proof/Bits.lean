@@ -121,27 +121,37 @@ theorem toNat_pred (x : Natural) : (pred x).toNat = x.toNat - 1 := by
         rfl) x.canonical
       rw [natOfLimbs_toList] at this
       omega
-    obtain ⟨hsz, -, -⟩ := Mpn.subNIn_spec x.limbs 0 #[] 0 0 x.limbs.size true (Nat.zero_le _)
-      (by omega) (by decide)
-    have hv := Mpn.natOfWindow_subNIn x.limbs 0 #[] 0 0 x.limbs.size true (Nat.zero_le _)
-      (by omega) (by decide) (by rw [natOfWindow_zero]; exact hA)
+    obtain ⟨hsz, -, -⟩ := Mpn.subNIn_spec x.limbs 0 x.limbs 0 0 x.limbs.size true (Nat.zero_le _)
+      (by omega) (Nat.zero_le _)
+    have hv := Mpn.natOfWindow_subNIn x.limbs 0 x.limbs 0 0 x.limbs.size true (Nat.zero_le _)
+      (by omega) (Nat.zero_le _) (by rw [natOfWindow_zero]; exact hA)
     rw [toNat_ofLimbs, natOfLimbs_toList, hsz, hv, natOfWindow_zero, toNat, natOfLimbs_toList]
     rfl
+
+theorem toNat_limbOf (v : Nat) :
+    ((UInt64.ofNat (v / 4294967296 % 4294967296) <<< 32) + UInt64.ofNat (v % 4294967296)).toNat =
+      v % 2 ^ 64 := by
+  rw [UInt64.toNat_add, IxMP.Word.toNat_shl _ _ (by decide), uint64_toNat_ofNat, uint64_toNat_ofNat,
+    show (32 : UInt64).toNat = 32 from rfl]
+  omega
 
 theorem natOfLimbs_natLimbsPush (v : Nat) (acc : Array UInt64) :
     natOfLimbs (natLimbsPush acc v).toList = natOfLimbs acc.toList + (2 ^ 64) ^ acc.size * v := by
   rw [natLimbsPush]
   by_cases h : v = 0
   · rw [dite_eq_left h, h, Nat.mul_zero, Nat.add_zero]
-  · rw [dite_eq_right h, natOfLimbs_natLimbsPush (v >>> 64), Array.toList_push, natOfLimbs_append,
+  · rw [dite_eq_right h]
+    dsimp only
+    rw [natOfLimbs_natLimbsPush (v >>> 32 >>> 32), Array.toList_push, natOfLimbs_append,
       Array.size_push, natOfLimbs_cons, natOfLimbs_nil, Nat.mul_zero, Nat.add_zero,
-      uint64_toNat_ofNat, Nat.shiftRight_eq_div_pow, Array.length_toList,
+      toNat_limbOf, Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul,
+      Array.length_toList,
       Nat.pow_succ (2 ^ 64) acc.size, Nat.mul_assoc, Nat.add_assoc, ← Nat.mul_add]
     congr 2
     omega
 termination_by v
 decreasing_by
-  rw [Nat.shiftRight_eq_div_pow]
+  rw [Nat.shiftRight_eq_div_pow, Nat.shiftRight_eq_div_pow, Nat.div_div_eq_div_mul]
   exact Nat.div_lt_self (Nat.pos_of_ne_zero h) (by decide)
 
 /-- **`ofNat v` is `v`.** -/

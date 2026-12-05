@@ -1,6 +1,7 @@
 import IxMP.Nat.Basic
 import IxMP.Mpn.Div
 import IxMP.Mpn.Shift
+import IxMP.Nat.Mul
 
 /-!
 # Division of a natural by a limb (`IxMP.Nat.DivLimb`)
@@ -25,7 +26,8 @@ def divLimbCore (a : Array UInt64) (d : UInt64) : Array UInt64 :=
 
 /-- **`x / d`** for a limb `d` (`0` when `d = 0`). -/
 def divLimb (x : Natural) (d : UInt64) : Natural :=
-  if d = 0 then zero else ofLimbs (divLimbCore x.limbs d).pop
+  if d = 0 then ofLimbs (appendFrom (Array.emptyWithCapacity 0) x.limbs x.limbs.size)
+  else ofLimbs (divLimbCore x.limbs d).pop
 
 /-- **`x % d`** for a limb `d` (`x` when `d = 0`). -/
 def modLimb (x : Natural) (d : UInt64) : Natural :=
@@ -35,7 +37,7 @@ def modLimb (x : Natural) (d : UInt64) : Natural :=
     let res := divLimbCore x.limbs d
     if h : 0 < res.size then
       let r := res[res.size - 1] >>> s
-      ofLimbs (#[].push r)
-    else zero
+      ofLimbs ((Array.emptyWithCapacity (res.size % 2 + 1)).push r)
+    else x
 
 end IxMP.Natural
