@@ -2769,20 +2769,18 @@ mod tests {
     bad[36..38].copy_from_slice(&6u16.to_le_bytes());
     assert!(peek_aiur_header(&bad).unwrap_err().contains("min_log_degree"));
 
-    // v6-zk rejects log_blowup = 2 even with q=128 (offset 20..22)
+    // The inner binary preset passes the key floor, but its blowup is too
+    // small for the hiding protocol's additional mode check.
     let mut bad = dummy_v3_envelope(
       ShrinkMode::Stark128Zk,
       AIUR_DEFAULT_PARAMS,
       1,
       AiurLowering::LeanWideV1,
     );
-    bad[20..22].copy_from_slice(&2u16.to_le_bytes());
-    bad[28..30].copy_from_slice(&128u16.to_le_bytes());
-    let mld_q128 = min_zk_log_degree_for_arity(
-      128,
-      EXTENSION_DEGREE as usize,
-      AIUR_DEFAULT_PARAMS.max_log_arity,
-    );
+    for (slot, word) in bad[20..34].chunks_exact_mut(2).zip([2u16, 0, 0, 1, 128, 0, 20]) {
+      slot.copy_from_slice(&word.to_le_bytes());
+    }
+    let mld_q128 = min_zk_log_degree_for_arity(128, EXTENSION_DEGREE as usize, 1);
     bad[36..38]
       .copy_from_slice(&u16::try_from(mld_q128).unwrap().to_le_bytes());
     assert!(peek_aiur_header(&bad).unwrap_err().contains("log_blowup >= 3"));
@@ -3334,7 +3332,8 @@ mod tests {
         ..AIUR_FAST_PARAMS
       };
       inner.check().unwrap();
-      let header = synthetic_header(mode, inner, AiurKeyPolicy::Pinned, [0; 32]);
+      let mut header = synthetic_header(mode, AIUR_FAST_PARAMS, AiurKeyPolicy::Pinned, [0; 32]);
+      header.params = inner;
       assert!(admitted_aiur_profile(&header, &AIUR_PROFILES).is_err());
 
       // These shapes pass the heuristic estimates but have no admitted preset.
@@ -3347,8 +3346,8 @@ mod tests {
           &params.commitment(), &params.fri(), crate::params::OUTER_SHAPE_LIMITS,
         ).unwrap();
         assert!(params.check().is_err());
-        let h = synthetic_header(mode, params, AiurKeyPolicy::Pinned, [0; 32]);
-        let err = admitted_aiur_profile(&h, &AIUR_PROFILES).unwrap_err();
+        header.params = params;
+        let err = admitted_aiur_profile(&header, &AIUR_PROFILES).unwrap_err();
         assert!(err.contains("not an admitted"), "{err}");
       }
     }
