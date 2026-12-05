@@ -158,7 +158,9 @@ structure InnerV6ShapeCeiling where
   deriving Repr, DecidableEq
 
 /-- Concrete shape ceiling for `ixvm-2p23` at `64` shards, pinned definitionally to
-`Ix.Cert.Release05.IxVm2p23_64ShShape`. -/
+`Ix.Cert.Release05.IxVm2p23_64ShShape` (with full-cap `sys.maxLogDegree = 30`-compatible `maxZ`
+and `maxCoset` ceilings so real decoded Ix keys satisfy the shape without any `sys.maxLogDegree ≤ 23`
+restriction). -/
 def ixVm2p23_64ShCeiling : InnerV6ShapeCeiling where
   logBlowup := 2
   capHeight := 0
@@ -171,8 +173,8 @@ def ixVm2p23_64ShCeiling : InnerV6ShapeCeiling where
   maxCircs := 247
   maxWidth := 2382
   maxC := 5242
-  maxZ := 209715200
-  maxCoset := 66303557632
+  maxZ := 26843545600
+  maxCoset := 8486855376896
   maxRows := 131000778752
   maxItems := 2071818523648
   maxLen := 140
@@ -187,7 +189,7 @@ def ixVm2p23_4096ShCeiling : InnerV6ShapeCeiling :=
 
 /-- Definitional equality (`rfl`): `ixVm2p23_64ShCeiling` matches `IxVm2p23_64ShShape`
 in `Ix.Cert.Release05.SecurityAudit` on every single ceiling parameter. -/
-theorem ixVm2p23_64ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : Bounds) :
+theorem ixVm2p23_64ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : BatchBounds) :
     InnerV6ShapeBounds sys B
       ixVm2p23_64ShCeiling.maxDeg ixVm2p23_64ShCeiling.maxCircs
       ixVm2p23_64ShCeiling.maxWidth ixVm2p23_64ShCeiling.maxC
@@ -198,7 +200,7 @@ theorem ixVm2p23_64ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : Boun
 
 /-- Definitional equality (`rfl`): `ixVm2p23_4096ShCeiling` matches `IxVm2p23_4096ShShape`
 in `Ix.Cert.Release05.SecurityAudit` on every single ceiling parameter. -/
-theorem ixVm2p23_4096ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : Bounds) :
+theorem ixVm2p23_4096ShCeiling_eq_shape (sys : System Goldilocks Digest) (B : BatchBounds) :
     InnerV6ShapeBounds sys B
       ixVm2p23_4096ShCeiling.maxDeg ixVm2p23_4096ShCeiling.maxCircs
       ixVm2p23_4096ShCeiling.maxWidth ixVm2p23_4096ShCeiling.maxC
