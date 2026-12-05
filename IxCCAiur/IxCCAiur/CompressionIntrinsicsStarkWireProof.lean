@@ -33,7 +33,14 @@ lowerings in `IxCCAiur.CompressionIntrinsics`:
      wrapped into a nominal 1-constructor 8-field `U64Bytes` struct (unboxed `Field` or boxed `Obj`),
      matching `StarkWire.u64BytesOfNat` bit-for-bit across all $0 \le v < p_{\mathrm{GL}}$
      (including $2^{56} \le v < p_{\mathrm{GL}}$), with concrete discharges over **Goldilocks**,
-     **BN254 `Fr`**, and **BLS12-381 `Fr`**. -/
+     **BN254 `Fr`**, and **BLS12-381 `Fr`**.
+5. **`.field`-word `blake3.hash` and `blake3.compress` (`Goldilocks` `UInt32` → `Field` lowering)**:
+   - Proves exact backward soundness for `blake3.hash` returning an 8-`.field`/`Obj` `Digest32`
+     struct (`evalExpr_blake3HashFieldDigest32_stream_sound`,
+     `evalExpr_blake3HashFieldDigest32_dataByteList_sound`) and 6-argument `blake3.compress`
+     taking `.field`/`Obj`-word `Digest32`/`Block16`/scalars via `UInt32::from_field` and
+     `Blake3::pack_digest` (`evalExpr_compressionOpBody_blake3_compress_field_sound`,
+     `goldilocks_blake3_compress_field_sound`). -/
 
 set_option autoImplicit false
 
@@ -1038,6 +1045,44 @@ theorem evalExpr_blake3CompressStructBody_sound
 connects `compressionOpBody (.blake3 .compress)` directly to `Blake3.Pure.compress` via
 `Blake3KeyedSpec.eval_compress_custom_state` for arbitrary custom chaining values, 64-bit counters,
 block lengths, and domain/block flags. -/
+private theorem findFieldWordsStructSpec_eq_none_of_findU32StructSpec
+    {enums : List Aiur.Generic.EnumDecl} {ty : Lower.Ty} {s : U32StructSpec}
+    (h : findU32StructSpec enums 8 ty = some s) :
+    findFieldWordsStructSpec enums 8 ty = none := by
+  unfold findU32StructSpec at h
+  unfold findFieldWordsStructSpec
+  cases ty with
+  | named nm targs =>
+    cases targs with
+    | nil =>
+      cases hfind : enums.find? (·.name == nm) with
+      | none => simp [hfind] at h
+      | some ed =>
+        simp only [hfind] at h ⊢
+        cases htp : ed.typeParams.isEmpty with
+        | false => simp [htp] at h
+        | true =>
+          simp only [htp, ↓reduceIte] at h ⊢
+          cases hct : ed.constructors with
+          | nil => simp [hct] at h
+          | cons cMk rest =>
+            cases rest with
+            | cons _ _ => simp [hct] at h
+            | nil =>
+              simp only [hct] at h ⊢
+              split at h
+              · rename_i hEq
+                rw [beq_iff_eq] at hEq
+                rw [hEq]
+                have hnotF : (TypedRep.u32Ty == .field) = false :=
+                  beq_false_of_ne (by simp [TypedRep.u32Ty])
+                have hnotO : (TypedRep.u32Ty == Lower.objTy) = false :=
+                  beq_false_of_ne (by simp [TypedRep.u32Ty, Lower.objTy, Lower.objName])
+                simp [List.replicate, hnotF, hnotO]
+              · cases h
+    | cons _ _ => cases h
+  | _ => cases h
+
 theorem evalExpr_compressionOpBody_blake3_compress_sound
     {world : World F} (hb3 : Blake3Contracts world)
     {enums : List Aiur.Generic.EnumDecl}
@@ -1066,7 +1111,10 @@ theorem evalExpr_compressionOpBody_blake3_compress_sound
   · simp only [hCvSpec, hMSpec, hOutSpec, Option.some.injEq] at hbody
     subst hbody
     exact evalExpr_blake3CompressStructBody_sound hb3 hnd hCv hM ev
-  · cases hbody
+  · split at hbody
+    · rw [findFieldWordsStructSpec_eq_none_of_findU32StructSpec hCvSpec] at hbody
+      cases hbody
+    · cases hbody
 
 end Blake3CompressStructSoundness
 
@@ -1827,6 +1875,610 @@ end BytesDischarges
 
 end GoldilocksToU64BytesSoundness
 
+/-! ## Section 3c: Certified `.field`-Word `blake3.hash` & `blake3.compress` Soundness -/
+
+section FieldWordBlake3Soundness
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-- Field or boxed `Prog::Obj::N` encoding of a 32-bit word `w : UInt32`. -/
+def u32FieldOrObj (F : Type) [NatCast F] (isObj : Bool) (w : UInt32) : SourceValue F :=
+  if isObj then .construct (qualified Lower.objName) "N" [.field (w.toNat : F)]
+  else .field (w.toNat : F)
+
+/-- Exact source-value encoding of a nominal 8-field `Digest32` struct enum whose words
+lowered to `.field` (or boxed `Obj::N`). -/
+def FieldDigest32StructVal (F : Type) [NatCast F]
+    (d : WitnessIO.DigestWordsDesc) (isObjs : List Bool)
+    (cv : Blake3.Pure.CV) (v : SourceValue F) : Prop :=
+  v = .construct (qualifyName d.enumName) d.mkCtor
+        ((List.range 8).map fun i =>
+          if hi : i < 8 then u32FieldOrObj F (isObjs[i]?.getD false) cv[i] else .tuple [])
+
+/-- Exact source-value encoding of a nominal 16-field `Block16` struct enum whose words
+lowered to `.field` (or boxed `Obj::N`). -/
+def FieldBlock16StructVal (F : Type) [NatCast F]
+    (s : FieldWordsStructSpec) (m : Blake3.Pure.Block) (v : SourceValue F) : Prop :=
+  v = .construct (qualifyName s.enumName) s.mkCtor
+        ((List.range 16).map fun i =>
+          if hi : i < 16 then u32FieldOrObj F (s.isObjs.getD i false) m[i] else .tuple [])
+
+omit [DecidableEq F] in
+/-- Any checked `TypedWorld.isU32Word w.toNat r` equals `Blake3Spec.wv w`. -/
+theorem isU32Word_eq_wv {w : UInt32} {r : SourceValue F}
+    (h : TypedWorld.isU32Word w.toNat r) : r = wv w := by
+  obtain ⟨b0, b1, b2, b3, h0, h1, h2, h3, hpack, rfl⟩ := h
+  have hHorner : w.toNat = b0 + 256 * (b1 + 256 * (b2 + 256 * b3)) := by
+    rw [hpack]; unfold U32.pack; ring
+  have htu : ∀ n : Nat, n.toUInt8.toNat = n % 256 := fun n => UInt8.toNat_ofNat' (n := n)
+  have hb0 : (Blake3.Pure.wordBytes w)[0].toNat = b0 := by
+    simp only [Blake3.Pure.wordBytes, Vector.getElem_ofFn, Nat.pow_zero, Nat.div_one,
+      htu, hHorner, mod_256_add_mul h0]
+  have hb1 : (Blake3.Pure.wordBytes w)[1].toNat = b1 := by
+    simp only [Blake3.Pure.wordBytes, Vector.getElem_ofFn, Nat.pow_one,
+      htu, hHorner, div_256_add_mul h0, mod_256_add_mul h1]
+  have hb2 : (Blake3.Pure.wordBytes w)[2].toNat = b2 := by
+    simp only [Blake3.Pure.wordBytes, Vector.getElem_ofFn, htu]
+    rw [show (256 ^ (2 : Nat) : Nat) = 256 * 256 from rfl, ← Nat.div_div_eq_div_mul,
+      hHorner, div_256_add_mul h0, div_256_add_mul h1, mod_256_add_mul h2]
+  have hb3 : (Blake3.Pure.wordBytes w)[3].toNat = b3 := by
+    simp only [Blake3.Pure.wordBytes, Vector.getElem_ofFn, htu]
+    rw [show (256 ^ (3 : Nat) : Nat) = 256 * (256 * 256) from rfl,
+      ← Nat.div_div_eq_div_mul, ← Nat.div_div_eq_div_mul,
+      hHorner, div_256_add_mul h0, div_256_add_mul h1, div_256_add_mul h2,
+      Nat.mod_eq_of_lt h3]
+  simp only [wv, Blake3Spec.w4, Blake3Spec.bv, hb0, hb1, hb2, hb3]
+
+/-- Backward soundness of `wrapFieldDigest32Result` via `Blake3::pack_digest`:
+wrapping a `vecV cv` expression into a nominal 8-`.field`/`Obj` `Digest32` struct yields
+exact `FieldDigest32StructVal F d isObjs cv r` and preserves heap postcondition `H`. -/
+theorem evalExpr_wrapFieldDigest32Result_inv {world : World F} {locals : Environment F Nat}
+    (hb3 : Blake3Contracts world)
+    {d : WitnessIO.DigestWordsDesc} {isObjs : List Bool} {raw : Expr}
+    {cv : Blake3.Pure.CV} {H : Heap F → Prop}
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (qualifyExprF F (wrapFieldDigest32Result d isObjs raw)) h r h')
+    (hraw : ∀ r0 h1, EvalExpr world [] locals (qualifyExprF F raw) h r0 h1 →
+      r0 = vecV cv ∧ H h1) :
+    FieldDigest32StructVal F d isObjs cv r ∧ H h' := by
+  have hQpd : qualifyName "Blake3::pack_digest" = "Blake3::pack_digest" := rfl
+  have hQobj : qualifyName Lower.objName = qualified Lower.objName := rfl
+  simp only [wrapFieldDigest32Result, WitnessIO.fields8ToDigestWordsMixedExpr, letE, vE,
+    qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map, Aiur.Generic.Pattern.map,
+    Option.map_some, List.map_map] at ev
+  obtain ⟨vws, h1, evPd, evBody⟩ := evalExpr_let_bind_inv ev
+  simp only [callE, qualifyExpr, Aiur.Generic.Expr.map, List.map, hQpd] at evPd
+  obtain ⟨vraw, hmid, evRaw, hcalPd⟩ := evalExpr_call1_inv evPd
+  obtain ⟨rfl, hH⟩ := hraw vraw hmid evRaw
+  obtain ⟨rfl, rfl⟩ := hb3.pack_digest hcalPd
+  obtain ⟨vs, eva, rfl⟩ := evalExpr_construct_inv evBody
+  set wVals : List (SourceValue F) := (Aiur.Library.Blake3.packDigest F cv).toList.map .field
+  have hlook : (("_b3_ws", .tuple wVals) :: locals).find? (·.1 == "_b3_ws") =
+      some ("_b3_ws", .tuple wVals) := by simp
+  have hproj : ∀ (i : Nat) (hi : i < 8),
+      projectValue (.tuple wVals) i = .ok (.field (cv[i].toNat : F)) := by
+    intro i hi
+    have hlen : i < wVals.length := by simp [wVals, hi]
+    dsimp only [projectValue]
+    rw [List.getElem?_eq_getElem hlen]
+    simp [wVals, Aiur.Library.Blake3.packDigest, pure, Except.pure]
+  have hstep : ∀ i ∈ List.range 8, ∀ ha v hb,
+      EvalExpr world [] (("_b3_ws", .tuple wVals) :: locals)
+        ((Aiur.Generic.Expr.map Nat.cast ∘ qualifyExpr ∘ fun i =>
+            let raw := Aiur.Generic.Expr.index (.var "_b3_ws") i
+            if isObjs[i]?.getD false then Lower.natE raw else raw) i) ha v hb →
+      v = (if hi : i < 8 then u32FieldOrObj F (isObjs[i]?.getD false) cv[i] else .tuple []) ∧
+      hb = ha := by
+    intro i hi ha v hb ei
+    have hilt : i < 8 := List.mem_range.mp hi
+    simp only [hilt, ↓reduceDIte, Function.comp_def] at ei ⊢
+    cases hobj : isObjs[i]?.getD false with
+    | false =>
+      simp only [hobj, Bool.false_eq_true, ↓reduceIte, qualifyExpr,
+        Aiur.Generic.Expr.map, u32FieldOrObj] at ei ⊢
+      obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv ei
+      obtain ⟨hvt, rfl⟩ := evalExpr_var_eq (v := .tuple wVals) hlook evt
+      rw [hvt, hproj i hilt, Except.ok.injEq] at hpr
+      exact ⟨hpr.symm, rfl⟩
+    | true =>
+      simp only [hobj, ↓reduceIte, Lower.natE, Lower.mk, qualifyExpr,
+        Aiur.Generic.Expr.map, List.map, hQobj, u32FieldOrObj] at ei ⊢
+      obtain ⟨vsN, eaN, rfl⟩ := evalExpr_construct_inv ei
+      cases eaN with
+      | cons eIdx eaNil =>
+        cases eaNil
+        obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv eIdx
+        obtain ⟨hvt, rfl⟩ := evalExpr_var_eq (v := .tuple wVals) hlook evt
+        rw [hvt, hproj i hilt, Except.ok.injEq] at hpr
+        subst hpr
+        exact ⟨rfl, rfl⟩
+  obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 8) _ _ hstep eva
+  exact ⟨rfl, hH⟩
+
+/-- **Certified backward soundness for `.field`-word `blake3.hash` on `Bytes::Stream` inputs**:
+evaluating `wrapFieldDigest32Result dOut isObjs (callE "Blake3::hash" [vE bs])` on a valid
+byte stream yields `FieldDigest32StructVal` encoding `Aiur.Library.Blake3.hashModel bytes`
+(and `Blake3.Pure.digest bytes` for `NativeInput bytes`). -/
+theorem evalExpr_blake3HashFieldDigest32_stream_sound
+    {world : World F} (hb3 : Blake3Contracts world)
+    {bs : String} {dOut : WitnessIO.DigestWordsDesc} {isObjs : List Bool}
+    {bytes : List UInt8} {vBs : SourceValue F} {h h' : Heap F} {r : SourceValue F}
+    (hStream : Stream h bytes vBs)
+    (ev : EvalExpr world [] [(bs, vBs)]
+      (qualifyExprF F (wrapFieldDigest32Result dOut isObjs (callE "Blake3::hash" [vE bs]))) h r h') :
+    Heap.Extends h h' ∧
+    FieldDigest32StructVal F dOut isObjs (Aiur.Library.Blake3.hashModel bytes) r ∧
+    (Blake3.Pure.NativeInput bytes →
+      Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes) = Blake3.Pure.digest bytes) := by
+  have hRes := evalExpr_wrapFieldDigest32Result_inv hb3
+    (H := fun h1 => Heap.Extends h h1 ∧
+      (Blake3.Pure.NativeInput bytes →
+        Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes) = Blake3.Pure.digest bytes))
+    (cv := Aiur.Library.Blake3.hashModel bytes) ev (fun r0 h2 evR => by
+      have hB3Hash : qualifyName "Blake3::hash" = "Blake3::hash" := rfl
+      simp only [callE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+        hB3Hash] at evR
+      obtain ⟨vArg, hm, evArg, hcal⟩ := evalExpr_call1_inv evR
+      obtain ⟨hvArg, rfl⟩ := evalExpr_var_eq (v := vBs) (by simp) evArg
+      rw [hvArg] at hcal
+      obtain ⟨ext, rfl⟩ := hb3.hash hStream hcal
+      exact ⟨rfl, ext, fun hnat => (hb3.hash_digest hStream hnat hcal).2.2⟩)
+  exact ⟨hRes.2.1, hRes.1, hRes.2.2⟩
+
+/-- **Certified backward soundness for `.field`-word `blake3.hash` on `DataByteList` inputs**
+(`Prog::D<id>`): composes `WitnessIO.dataByteListToStream_sound`, `Blake3Contracts.hash`,
+and `evalExpr_wrapFieldDigest32Result_inv`. -/
+theorem evalExpr_blake3HashFieldDigest32_dataByteList_sound
+    {world : World F} (hb3 : Blake3Contracts world) (hix : IxVMIOWorld world)
+    (hInj : ∀ a b : Nat, a < 256 → b < 256 → (a : F) = (b : F) → a = b)
+    {bs : String} {dIn : DataByteListDesc}
+    {dOut : WitnessIO.DigestWordsDesc} {isObjs : List Bool}
+    (hNoCol : hasDoubleColon dIn.enumName.toList = false)
+    (hNoColFn : hasDoubleColon (dataByteListToStreamName dIn).toList = false)
+    (hAdapFn : WorldHasFn world (qualified (dataByteListToStreamName dIn)) ["xs"]
+      (qualifyExprF F (dataByteListToStreamBody dIn)))
+    {bytes : List UInt8} {vBs : SourceValue F} {h h' : Heap F} {r : SourceValue F}
+    (hBL : DataByteListRel (qualified dIn.enumName) dIn.nilCtor dIn.consCtor h bytes vBs)
+    (ev : EvalExpr world [] [(bs, vBs)]
+      (qualifyExprF F (wrapFieldDigest32Result dOut isObjs
+        (callE "Blake3::hash" [callE (dataByteListToStreamName dIn) [vE bs]]))) h r h') :
+    Heap.Extends h h' ∧
+    FieldDigest32StructVal F dOut isObjs (Aiur.Library.Blake3.hashModel bytes) r ∧
+    (Blake3.Pure.NativeInput bytes →
+      Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes) = Blake3.Pure.digest bytes) := by
+  have hRes := evalExpr_wrapFieldDigest32Result_inv hb3
+    (H := fun h1 => Heap.Extends h h1 ∧
+      (Blake3.Pure.NativeInput bytes →
+        Blake3.Pure.cvBytes (Aiur.Library.Blake3.hashModel bytes) = Blake3.Pure.digest bytes))
+    (cv := Aiur.Library.Blake3.hashModel bytes) ev (fun r0 h2 evR => by
+      have hB3Hash : qualifyName "Blake3::hash" = "Blake3::hash" := rfl
+      have hQAdap : qualifyName (dataByteListToStreamName dIn) =
+          qualified (dataByteListToStreamName dIn) := by
+        simp [qualifyName, hNoColFn]
+      simp only [callE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+        hB3Hash, hQAdap] at evR
+      obtain ⟨vStream, hm1, evAdap, hcalHash⟩ := evalExpr_call1_inv evR
+      obtain ⟨vArg, hm0, evArg, hcalAdap⟩ := evalExpr_call1_inv evAdap
+      obtain ⟨hvArg, rfl⟩ := evalExpr_var_eq (v := vBs) (by simp) evArg
+      rw [hvArg] at hcalAdap
+      obtain ⟨ext1, hStream⟩ := dataByteListToStream_sound hix hInj hNoCol hNoColFn hAdapFn hBL hcalAdap
+      have hStreamB3 : Stream hm1 bytes vStream := hStream
+      obtain ⟨ext2, rfl⟩ := hb3.hash hStreamB3 hcalHash
+      exact ⟨rfl, ext1.trans ext2, fun hnat => (hb3.hash_digest hStreamB3 hnat hcalHash).2.2⟩)
+  exact ⟨hRes.2.1, hRes.1, hRes.2.2⟩
+
+private theorem matchPattern_u32FieldOrObj {world : World F} {h : Heap F}
+    (isObj : Bool) (nm : String) (w : UInt32) :
+    world.matchPattern [] h
+      (qualifyPatF F (if isObj then Lower.pN (.bind nm) else .bind nm))
+      (u32FieldOrObj F isObj w) =
+      .ok (some [(nm, .field (w.toNat : F))]) := by
+  cases isObj with
+  | false =>
+    simp [u32FieldOrObj, qualifyPatF, qualifyPat, Aiur.Generic.Pattern.map,
+      World.matchPattern, matchPatternWith, pure, Except.pure]
+  | true =>
+    have hObjNoCol : hasDoubleColon Lower.objName.toList = false := rfl
+    have hq : qualifyPatF F (Lower.pN (.bind nm)) =
+        .construct (.named (qualified Lower.objName) []) "N" [.bind nm] := by
+      simp only [Lower.pN, Lower.objTy, qualifyPatF, qualifyPat, Aiur.Generic.Pattern.map,
+        Lower.qualifyTy, List.map, qualifyName, hObjNoCol, Bool.false_eq_true, ↓reduceIte]
+    simp only [↓reduceIte, hq, u32FieldOrObj, World.matchPattern, matchPatternWith,
+      constructorName_named_nil, matchListWith_attach, List.length_cons, List.length_nil,
+      bne_self_eq_false, Bool.or_self, Bool.false_eq_true, ↓reduceIte,
+      matchListWith, bind, Except.bind, pure, Except.pure, List.append_nil]
+
+private theorem matchListWith_fieldWords {world : World F} {h : Heap F}
+    (isObjs : List Bool) (pfx : String) (n : Nat) (vec : Vector UInt32 n) :
+    ∀ (is : List Nat), (∀ i ∈ is, i < n) →
+      matchListWith (fun pat value => matchPatternWith world.constant world.constDepth [] h pat value)
+        (is.map fun i =>
+          qualifyPatF F (if isObjs.getD i false then
+            Lower.pN (.bind (pfx ++ String.ofList (Lower.natDigits i)))
+          else .bind (pfx ++ String.ofList (Lower.natDigits i))))
+        (is.map fun i =>
+          if hi : i < n then u32FieldOrObj F (isObjs.getD i false) vec[i] else .tuple []) =
+        .ok (some (is.map fun i =>
+          (pfx ++ String.ofList (Lower.natDigits i),
+            if hi : i < n then .field (vec[i].toNat : F) else .tuple [])))
+  | [], _ => rfl
+  | i :: rest, hlt => by
+    have hi : i < n := hlt i List.mem_cons_self
+    have hrest := matchListWith_fieldWords (world := world) (h := h) isObjs pfx n vec rest
+      (fun j hj => hlt j (List.mem_cons_of_mem _ hj))
+    have hm1 := matchPattern_u32FieldOrObj (world := world) (h := h)
+      (isObjs.getD i false) (pfx ++ String.ofList (Lower.natDigits i)) vec[i]
+    simp only [World.matchPattern] at hm1
+    simp only [List.map_cons, hi, ↓reduceDIte, matchListWith, hm1, hrest,
+      bind, Except.bind, pure, Except.pure, List.cons_append, List.nil_append]
+
+private theorem matchPattern_fieldWordsStructPat {world : World F} {h : Heap F}
+    {s : FieldWordsStructSpec} {pfx : String} {n : Nat} {vec : Vector UInt32 n} :
+    world.matchPattern [] h (qualifyPatF F (fieldWordsStructPat s pfx n))
+      (.construct (qualifyName s.enumName) s.mkCtor
+        ((List.range n).map fun i =>
+          if hi : i < n then u32FieldOrObj F (s.isObjs.getD i false) vec[i] else .tuple [])) =
+      .ok (some (((List.range n).map fun i => pfx ++ String.ofList (Lower.natDigits i)).zip
+        (List.ofFn fun k : Fin n => .field (vec[k].toNat : F)))) := by
+  have hpat : qualifyPatF F (fieldWordsStructPat s pfx n) =
+      .construct (.named (qualifyName s.enumName) []) s.mkCtor
+        ((List.range n).map fun i =>
+          qualifyPatF F (if s.isObjs.getD i false then
+            Lower.pN (.bind (pfx ++ String.ofList (Lower.natDigits i)))
+          else .bind (pfx ++ String.ofList (Lower.natDigits i)))) := by
+    simp [fieldWordsStructPat, qualifyPatF, qualifyPat, Lower.qualifyTy, Aiur.Generic.Pattern.map,
+      List.map_map, Function.comp_def]
+  rw [hpat]
+  simp only [World.matchPattern, matchPatternWith, constructorName_named_nil, matchListWith_attach,
+    List.length_map, List.length_range, bne_self_eq_false, Bool.or_self,
+    Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure]
+  rw [matchListWith_fieldWords s.isObjs pfx n vec (List.range n) (fun _ hi => List.mem_range.mp hi)]
+  congr 2
+  apply List.ext_getElem
+  · simp
+  · intro i h1 h2
+    have hilt : i < n := by simp at h1; exact h1
+    simp [hilt]
+
+private theorem evalExpr_u32FromField_var_inv {world : World F}
+    (hU32Inj : U32.Compatible F)
+    (hu32ff : ∀ v h r h', EvalFn world "UInt32::from_field" [v] h r h' →
+      ∃ n, n < U32.base ∧ v = .field (n : F) ∧ TypedWorld.isU32Word n r ∧ h' = h)
+    {locals : Environment F Nat} {nm : String} {w : UInt32}
+    {h h' : Heap F} {r : SourceValue F}
+    (hlook : locals.find? (·.1 == nm) = some (nm, .field (w.toNat : F)))
+    (ev : EvalExpr world [] locals (.call "UInt32::from_field" (some []) [.var nm]) h r h') :
+    r = wv w ∧ h' = h := by
+  obtain ⟨varg, hm, eVar, hcal⟩ := evalExpr_call1_inv ev
+  obtain ⟨hvarg, rfl⟩ := evalExpr_var_eq (v := .field (w.toNat : F)) hlook eVar
+  rw [hvarg] at hcal
+  obtain ⟨n, hnLt, hEqF, hWord, rfl⟩ := hu32ff _ _ _ _ hcal
+  have hwMem : w.toNat ∈ Set.Iio (3 * U32.base) := by
+    change w.toNat < 3 * U32.base
+    have hlt : w.toNat < U32.base := w.toNat_lt
+    omega
+  have hnMem : n ∈ Set.Iio (3 * U32.base) := by
+    change n < 3 * U32.base
+    omega
+  have hnEq : w.toNat = n :=
+    hU32Inj hwMem hnMem (Value.field.inj hEqF)
+  subst hnEq
+  exact ⟨isU32Word_eq_wv hWord, rfl⟩
+
+/-- **Certified backward soundness of `blake3CompressFieldStructBody`**:
+evaluates 6-argument `blake3.compress` on `.field`/boxed-`Obj` `Digest32`/`Block16`/scalars
+via `UInt32::from_field`, `Blake3::iv`, `Blake3::compress(0, state)`, and `Blake3::pack_digest`,
+matching `Blake3.Pure.compress cvV mV (u64OfLoHi lo hi) len fl` identically. -/
+theorem evalExpr_blake3CompressFieldStructBody_sound
+    {world : World F} (hb3 : Blake3Contracts world)
+    (hU32Inj : U32.Compatible F)
+    (hu32ff : ∀ v h r h', EvalFn world "UInt32::from_field" [v] h r h' →
+      ∃ n, n < U32.base ∧ v = .field (n : F) ∧ TypedWorld.isU32Word n r ∧ h' = h)
+    {sCv sM : FieldWordsStructSpec}
+    {dOut : WitnessIO.DigestWordsDesc} {outIsObjs : List Bool}
+    {cv m ctrLo ctrHi blockLen flags : String}
+    {loIsObj hiIsObj lenIsObj flIsObj : Bool}
+    (hnd : [cv, m, ctrLo, ctrHi, blockLen, flags].Nodup)
+    {cvV : Blake3.Pure.CV} {mV : Blake3.Pure.Block}
+    {lo hi len fl : UInt32} {vCv vM : SourceValue F}
+    (hCv : FieldDigest32StructVal F { enumName := sCv.enumName, mkCtor := sCv.mkCtor } sCv.isObjs cvV vCv)
+    (hM : FieldBlock16StructVal F sM mV vM)
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world []
+      [(cv, vCv), (m, vM),
+       (ctrLo, u32FieldOrObj F loIsObj lo), (ctrHi, u32FieldOrObj F hiIsObj hi),
+       (blockLen, u32FieldOrObj F lenIsObj len), (flags, u32FieldOrObj F flIsObj fl)]
+      (qualifyExprF F (blake3CompressFieldStructBody sCv sM dOut outIsObjs
+        cv m ctrLo ctrHi blockLen flags loIsObj hiIsObj lenIsObj flIsObj))
+      h r h') :
+    FieldDigest32StructVal F dOut outIsObjs
+      (Blake3.Pure.compress cvV mV (u64OfLoHi lo hi) len fl) r ∧ h' = h := by
+  have hCvEq : vCv = .construct (qualifyName sCv.enumName) sCv.mkCtor
+      ((List.range 8).map fun i =>
+        if hi : i < 8 then u32FieldOrObj F (sCv.isObjs.getD i false) cvV[i] else .tuple []) := by
+    rw [hCv]; rfl
+  subst hCvEq; subst hM
+  set cvList : List (SourceValue F) := List.ofFn fun k : Fin 8 => .field (cvV[k].toNat : F)
+  set mList : List (SourceValue F) := List.ofFn fun k : Fin 16 => .field (mV[k].toNat : F)
+  set vCv0 : SourceValue F := .construct (qualifyName sCv.enumName) sCv.mkCtor
+      ((List.range 8).map fun i =>
+        if hi : i < 8 then u32FieldOrObj F (sCv.isObjs.getD i false) cvV[i] else .tuple [])
+  set vM0 : SourceValue F := .construct (qualifyName sM.enumName) sM.mkCtor
+      ((List.range 16).map fun i =>
+        if hi : i < 16 then u32FieldOrObj F (sM.isObjs.getD i false) mV[i] else .tuple [])
+  set loc0 : Environment F Nat :=
+    [(cv, vCv0), (m, vM0),
+     (ctrLo, u32FieldOrObj F loIsObj lo), (ctrHi, u32FieldOrObj F hiIsObj hi),
+     (blockLen, u32FieldOrObj F lenIsObj len), (flags, u32FieldOrObj F flIsObj fl)]
+  have hloc0 : ∀ {i : Nat} (hidx : i < 6),
+      loc0.find? (·.1 == [cv, m, ctrLo, ctrHi, blockLen, flags][i]) =
+        some ([cv, m, ctrLo, ctrHi, blockLen, flags][i],
+          [vCv0, vM0, u32FieldOrObj F loIsObj lo, u32FieldOrObj F hiIsObj hi,
+           u32FieldOrObj F lenIsObj len, u32FieldOrObj F flIsObj fl][i]) :=
+    fun hidx => find?_zip_nodup (vs :=
+          [vCv0, vM0, u32FieldOrObj F loIsObj lo, u32FieldOrObj F hiIsObj hi,
+           u32FieldOrObj F lenIsObj len, u32FieldOrObj F flIsObj fl]) hnd rfl hidx
+  unfold blake3CompressFieldStructBody at ev
+  simp only [vE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+    Aiur.Generic.Pattern.map, List.map] at ev
+  cases ev with
+  | letValue evTup hm evIv =>
+    cases evTup with
+    | tuple hargs =>
+      cases hargs with | cons eCv t0 =>
+      cases t0 with | cons eM t1 =>
+      cases t1 with | cons eLo t2 =>
+      cases t2 with | cons eHi t3 =>
+      cases t3 with | cons eLen t4 =>
+      cases t4 with | cons eFl t5 =>
+      cases t5
+      obtain ⟨hv0, hh0⟩ := evalExpr_var_eq (hloc0 (i := 0) (by decide)) eCv
+      obtain ⟨hv1, hh1⟩ := evalExpr_var_eq (hloc0 (i := 1) (by decide)) eM
+      obtain ⟨hv2, hh2⟩ := evalExpr_var_eq (hloc0 (i := 2) (by decide)) eLo
+      obtain ⟨hv3, hh3⟩ := evalExpr_var_eq (hloc0 (i := 3) (by decide)) eHi
+      obtain ⟨hv4, hh4⟩ := evalExpr_var_eq (hloc0 (i := 4) (by decide)) eLen
+      obtain ⟨hv5, hh5⟩ := evalExpr_var_eq (hloc0 (i := 5) (by decide)) eFl
+      simp only [List.getElem_cons_zero, List.getElem_cons_succ] at hv0 hv1 hv2 hv3 hv4 hv5
+      rw [hh0] at hh1; rw [hh1] at hh2; rw [hh2] at hh3; rw [hh3] at hh4; rw [hh4] at hh5
+      rw [hv0, hv1, hv2, hv3, hv4, hv5, hh5] at hm
+      rw [hh5] at evIv
+      have hmCv := matchPattern_fieldWordsStructPat (world := world) (h := h) (s := sCv) (pfx := "_b3_c")
+        (n := 8) (vec := cvV)
+      have hmM := matchPattern_fieldWordsStructPat (world := world) (h := h) (s := sM) (pfx := "_b3_m")
+        (n := 16) (vec := mV)
+      have hmLo := matchPattern_u32FieldOrObj (world := world) (h := h) loIsObj "_b3_lo" lo
+      have hmHi := matchPattern_u32FieldOrObj (world := world) (h := h) hiIsObj "_b3_hi" hi
+      have hmLen := matchPattern_u32FieldOrObj (world := world) (h := h) lenIsObj "_b3_len" len
+      have hmFl := matchPattern_u32FieldOrObj (world := world) (h := h) flIsObj "_b3_fl" fl
+      simp only [World.matchPattern, matchPatternWith, matchListWith_attach,
+        List.length_cons, List.length_nil, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+        matchListWith, bind, Except.bind, pure, Except.pure] at hm
+      simp only [World.matchPattern, qualifyPatF] at hmCv hmM hmLo hmHi hmLen hmFl
+      rw [hmCv, hmM, hmLo, hmHi, hmLen, hmFl] at hm
+      simp only [List.append_nil, Except.ok.injEq, Option.some.injEq] at hm
+      subst hm
+      simp only [letE, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+        Aiur.Generic.Pattern.map] at evIv
+      obtain ⟨vIv, h1, evIvCall, evWrap⟩ := evalExpr_let_bind_inv evIv
+      have hIvCal : EvalFn world "Blake3::iv" [] h vIv h1 := by
+        have hB3Iv : qualifyName "Blake3::iv" = "Blake3::iv" := rfl
+        simp only [callE, qualifyExpr, Aiur.Generic.Expr.map, List.map, hB3Iv] at evIvCall
+        exact evalExpr_call0_inv evIvCall
+      obtain ⟨hvIv, hh1⟩ := hb3.iv hIvCal
+      rw [hvIv, hh1] at evWrap
+      refine evalExpr_wrapFieldDigest32Result_inv hb3 (H := (· = h))
+        (cv := Blake3.Pure.compress cvV mV (u64OfLoHi lo hi) len fl) evWrap ?_
+      intro r0 h2 evComp
+      set cvBinds := ((List.range 8).map fun i => "_b3_c" ++ String.ofList (Lower.natDigits i)).zip cvList
+      set mBinds := ((List.range 16).map fun i => "_b3_m" ++ String.ofList (Lower.natDigits i)).zip mList
+      set scBinds : Environment F Nat :=
+        [("_b3_lo", .field (lo.toNat : F)), ("_b3_hi", .field (hi.toNat : F)),
+         ("_b3_len", .field (len.toNat : F)), ("_b3_fl", .field (fl.toNat : F))]
+      set loc1 : Environment F Nat :=
+        ("_b3_iv", vecV (F := F) Blake3.Pure.iv) :: ((cvBinds ++ (mBinds ++ scBinds)) ++ loc0)
+      have hLookCv : ∀ (i : Nat) (hi : i < 8),
+          loc1.find? (·.1 == "_b3_c" ++ String.ofList (Lower.natDigits i)) =
+            some ("_b3_c" ++ String.ofList (Lower.natDigits i), .field (cvV[i].toNat : F)) := by
+        intro i hi
+        have hmem : "_b3_c" ++ String.ofList (Lower.natDigits i) ∈
+            (List.range 8).map fun j => "_b3_c" ++ String.ofList (Lower.natDigits j) :=
+          List.mem_map.mpr ⟨i, List.mem_range.mpr hi, rfl⟩
+        have h1 : cvBinds.find? (·.1 == "_b3_c" ++ String.ofList (Lower.natDigits i)) =
+            some ("_b3_c" ++ String.ofList (Lower.natDigits i), .field (cvV[i].toNat : F)) := by
+          have hz := find?_zip_nodup (ks := (List.range 8).map fun j => "_b3_c" ++ String.ofList (Lower.natDigits j))
+            (vs := cvList) b3cNames_nodup (by simp [cvList]) (i := i) (by simp [hi])
+          have hget : cvList[i]'(by simp [cvList, hi]) = .field (cvV[i].toNat : F) := by
+            simp only [cvList, List.getElem_ofFn]; rfl
+          simpa only [cvBinds, List.getElem_map, List.getElem_range, hget] using hz
+        simp only [loc1, List.find?_cons, b3c_ne_iv _ hmem, List.append_assoc]
+        exact find?_append_left h1
+      have hLookM : ∀ (i : Nat) (hi : i < 16),
+          loc1.find? (·.1 == "_b3_m" ++ String.ofList (Lower.natDigits i)) =
+            some ("_b3_m" ++ String.ofList (Lower.natDigits i), .field (mV[i].toNat : F)) := by
+        intro i hi
+        have hmem : "_b3_m" ++ String.ofList (Lower.natDigits i) ∈
+            (List.range 16).map fun j => "_b3_m" ++ String.ofList (Lower.natDigits j) :=
+          List.mem_map.mpr ⟨i, List.mem_range.mpr hi, rfl⟩
+        have h1 : mBinds.find? (·.1 == "_b3_m" ++ String.ofList (Lower.natDigits i)) =
+            some ("_b3_m" ++ String.ofList (Lower.natDigits i), .field (mV[i].toNat : F)) := by
+          have hz := find?_zip_nodup (ks := (List.range 16).map fun j => "_b3_m" ++ String.ofList (Lower.natDigits j))
+            (vs := mList) b3mNames_nodup (by simp [mList]) (i := i) (by simp [hi])
+          have hget : mList[i]'(by simp [mList, hi]) = .field (mV[i].toNat : F) := by
+            simp only [mList, List.getElem_ofFn]; rfl
+          simpa only [mBinds, List.getElem_map, List.getElem_range, hget] using hz
+        simp only [loc1, List.find?_cons, b3m_ne_iv _ hmem, List.append_assoc]
+        rw [find?_append_right (fun p hp => b3m_ne_b3c _ hmem p.1 (List.of_mem_zip hp).1)]
+        exact find?_append_left h1
+      have hLookSc : ∀ (k : String) (v : SourceValue F),
+          k ∈ ["_b3_lo", "_b3_hi", "_b3_len", "_b3_fl"] →
+          scBinds.find? (·.1 == k) = some (k, v) →
+          loc1.find? (·.1 == k) = some (k, v) := by
+        intro k v hk hsc
+        have hneIv : ("_b3_iv" == k) = false := by
+          rcases List.mem_cons.mp hk with rfl | hk
+          · rfl
+          · rcases List.mem_cons.mp hk with rfl | hk
+            · rfl
+            · rcases List.mem_cons.mp hk with rfl | hk
+              · rfl
+              · rcases List.mem_cons.mp hk with rfl | hk
+                · rfl
+                · cases hk
+        simp only [loc1, List.find?_cons, hneIv, List.append_assoc]
+        rw [find?_append_right (fun p hp => b3scalars_ne_b3c _ hk p.1 (List.of_mem_zip hp).1)]
+        rw [find?_append_right (fun p hp => b3scalars_ne_b3m _ hk p.1 (List.of_mem_zip hp).1)]
+        exact find?_append_left hsc
+      have hB3Comp : qualifyName "Blake3::compress" = "Blake3::compress" := rfl
+      have hU32FF : qualifyName "UInt32::from_field" = "UInt32::from_field" := rfl
+      simp only [callE, litE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+        hB3Comp] at evComp
+      obtain ⟨v0, vst, hmid, hm2, ev0, evSt, hcal⟩ := evalExpr_call2_inv evComp
+      obtain ⟨hv0, hhmid⟩ := evalExpr_literal_inv ev0
+      rw [hv0] at hcal
+      rw [hhmid] at evSt
+      cases evSt with
+      | array hst =>
+        simp only [List.map_append, List.map_map,
+          Function.comp_def, qualifyExpr, Aiur.Generic.Expr.map, List.map, hU32FF] at hst
+        obtain ⟨v123, vMOut, h3, hv123, h123, hMOut⟩ := evalArgs_append_inv hst
+        obtain ⟨v12, vScOut, h2s, hv12, h12, hScOut⟩ := evalArgs_append_inv h123
+        obtain ⟨vCvOut, vIvOut, h1s, hvCvIv, hCvOut, hIvOut⟩ := evalArgs_append_inv h12
+        obtain ⟨hvCvOut, hh1s⟩ := evalArgs_map_inv (List.range 8)
+          (f := fun i => .call "UInt32::from_field" (some []) [.var ("_b3_c" ++ String.ofList (Lower.natDigits i))])
+          (g := fun i => if hi : i < 8 then wv cvV[i] else .tuple [])
+          (fun i hi ha v hb evi => by
+            have hilt : i < 8 := List.mem_range.mp hi
+            simp only [hilt, ↓reduceDIte]
+            exact evalExpr_u32FromField_var_inv hU32Inj hu32ff (hLookCv i hilt) evi) hCvOut
+        rw [hh1s] at hIvOut
+        have hIvOut' : EvalArgs world [] loc1
+            ([0, 1, 2, 3].map fun i => Aiur.Generic.Expr.index (.var "_b3_iv") i)
+            h vIvOut h2s := hIvOut
+        obtain ⟨hvIvOut, hh2s⟩ := evalArgs_map_inv [0, 1, 2, 3]
+          (f := fun i => Aiur.Generic.Expr.index (.var "_b3_iv") i)
+          (g := fun i => if hi : i < 8 then wv Blake3.Pure.iv[i] else .tuple [])
+          (fun i hi ha v hb evi => by
+            have hilt : i < 8 := by
+              rcases List.mem_cons.mp hi with rfl | hi
+              · decide
+              · rcases List.mem_cons.mp hi with rfl | hi
+                · decide
+                · rcases List.mem_cons.mp hi with rfl | hi
+                  · decide
+                  · rcases List.mem_cons.mp hi with rfl | hi
+                    · decide
+                    · cases hi
+            simp only [hilt, ↓reduceDIte]
+            obtain ⟨vt, evt, hpr⟩ := evalExpr_index_inv evi
+            obtain ⟨hvt, hha⟩ := evalExpr_var_eq (v := vecV (F := F) Blake3.Pure.iv) (by simp [loc1]) evt
+            rw [hvt] at hpr
+            rw [proj_vecV Blake3.Pure.iv i hilt, Except.ok.injEq] at hpr
+            exact ⟨hpr.symm, hha⟩) hIvOut'
+        rw [hh2s] at hScOut
+        cases hScOut with | cons elo t0 =>
+        cases t0 with | cons ehi t1 =>
+        cases t1 with | cons elen t2 =>
+        cases t2 with | cons efl t3 =>
+        cases t3
+        obtain ⟨hlo, hhlo⟩ := evalExpr_u32FromField_var_inv hU32Inj hu32ff
+          (hLookSc "_b3_lo" (.field (lo.toNat : F)) (by simp) (by simp [scBinds])) elo
+        obtain ⟨hhi, hhhi⟩ := evalExpr_u32FromField_var_inv hU32Inj hu32ff
+          (hLookSc "_b3_hi" (.field (hi.toNat : F)) (by simp) (by simp [scBinds])) ehi
+        obtain ⟨hlen, hhlen⟩ := evalExpr_u32FromField_var_inv hU32Inj hu32ff
+          (hLookSc "_b3_len" (.field (len.toNat : F)) (by simp) (by simp [scBinds])) elen
+        obtain ⟨hfl, hhfl⟩ := evalExpr_u32FromField_var_inv hU32Inj hu32ff
+          (hLookSc "_b3_fl" (.field (fl.toNat : F)) (by simp) (by simp [scBinds])) efl
+        rw [hhlo] at hhhi; rw [hhhi] at hhlen; rw [hhlen] at hhfl
+        rw [hhfl] at hMOut
+        obtain ⟨hvMOut, hhm2⟩ := evalArgs_map_inv (List.range 16)
+          (f := fun i => .call "UInt32::from_field" (some []) [.var ("_b3_m" ++ String.ofList (Lower.natDigits i))])
+          (g := fun i => if hi : i < 16 then wv mV[i] else .tuple [])
+          (fun i hi ha v hb evi => by
+            have hilt : i < 16 := List.mem_range.mp hi
+            simp only [hilt, ↓reduceDIte]
+            exact evalExpr_u32FromField_var_inv hU32Inj hu32ff (hLookM i hilt) evi) hMOut
+        rw [hv123, hv12, hvCvIv, hvCvOut, hvIvOut, hlo, hhi, hlen, hfl, hvMOut, hhm2] at hcal
+        have hstEq :
+            Value.tuple
+              (((List.range 8).map fun i => if hi : i < 8 then wv (F := F) cvV[i] else .tuple []) ++
+               ([0, 1, 2, 3].map fun i => if hi : i < 8 then wv (F := F) Blake3.Pure.iv[i] else .tuple []) ++
+               [wv lo, wv hi, wv len, wv fl] ++
+               ((List.range 16).map fun i => if hi : i < 16 then wv (F := F) mV[i] else .tuple [])) =
+            stateV (Blake3.Pure.initialWords cvV (u64OfLoHi lo hi) len fl) mV := by
+          simp only [stateV, stateL]
+          congr 1
+          have hM16 :
+              ((List.range 16).map fun i => if hi : i < 16 then wv (F := F) mV[i] else .tuple []) =
+              List.ofFn (fun k : Fin 16 => (wv mV[k] : SourceValue F)) := rfl
+          have hS16 :
+              (((List.range 8).map fun i => if hi : i < 8 then wv (F := F) cvV[i] else .tuple []) ++
+               ([0, 1, 2, 3].map fun i => if hi : i < 8 then wv (F := F) Blake3.Pure.iv[i] else .tuple []) ++
+               [wv lo, wv hi, wv len, wv fl]) =
+              List.ofFn (fun k : Fin 16 =>
+                (wv (Blake3.Pure.initialWords cvV (u64OfLoHi lo hi) len fl)[k] : SourceValue F)) := by
+            simp only [Blake3.Pure.initialWords, u64OfLoHi_toUInt32, u64OfLoHi_shiftRight32]
+            rfl
+          rw [hM16, hS16]
+        rw [hstEq] at hcal
+        simp only [Nat.cast_zero] at hcal
+        exact eval_compress_custom_state hb3 hcal
+
+/-- **Certified function-body backward soundness for `.field`-word `compressionOpBody (.blake3 .compress)`**:
+connects the Goldilocks `.field`/boxed-`Obj` lowering of 6-argument `blake3.compress` directly
+to `Blake3.Pure.compress` via `UInt32::from_field`, `Blake3KeyedSpec.eval_compress_custom_state`,
+and `Blake3::pack_digest`. -/
+theorem evalExpr_compressionOpBody_blake3_compress_field_sound
+    {world : World F} (hb3 : Blake3Contracts world)
+    (hU32Inj : U32.Compatible F)
+    (hu32ff : ∀ v h r h', EvalFn world "UInt32::from_field" [v] h r h' →
+      ∃ n, n < U32.base ∧ v = .field (n : F) ∧ TypedWorld.isU32Word n r ∧ h' = h)
+    {enums : List Aiur.Generic.EnumDecl}
+    {cv m ctrLo ctrHi blockLen flags : String}
+    {cvTy mTy tLo tHi tLen tFl resultTy : Lower.Ty}
+    {sCv sM : FieldWordsStructSpec}
+    {dOut : WitnessIO.DigestWordsDesc} {outIsObjs : List Bool}
+    (hnd : [cv, m, ctrLo, ctrHi, blockLen, flags].Nodup)
+    (htLo : tLo = .field ∨ tLo = Lower.objTy)
+    (htHi : tHi = .field ∨ tHi = Lower.objTy)
+    (htLen : tLen = .field ∨ tLen = Lower.objTy)
+    (htFl : tFl = .field ∨ tFl = Lower.objTy)
+    (hCvSpec : findFieldWordsStructSpec enums 8 cvTy = some sCv)
+    (hMSpec : findFieldWordsStructSpec enums 16 mTy = some sM)
+    (hOutSpec : findDigestWordsSpec enums resultTy = some (dOut, outIsObjs))
+    {body : Expr}
+    (hbody : compressionOpBody (.blake3 .compress)
+      [(cv, cvTy), (m, mTy), (ctrLo, tLo), (ctrHi, tHi), (blockLen, tLen), (flags, tFl)]
+      resultTy enums = some body)
+    {cvV : Blake3.Pure.CV} {mV : Blake3.Pure.Block}
+    {lo hi len fl : UInt32} {vCv vM : SourceValue F}
+    (hCv : FieldDigest32StructVal F { enumName := sCv.enumName, mkCtor := sCv.mkCtor } sCv.isObjs cvV vCv)
+    (hM : FieldBlock16StructVal F sM mV vM)
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world []
+      [(cv, vCv), (m, vM),
+       (ctrLo, u32FieldOrObj F (tLo == Lower.objTy) lo),
+       (ctrHi, u32FieldOrObj F (tHi == Lower.objTy) hi),
+       (blockLen, u32FieldOrObj F (tLen == Lower.objTy) len),
+       (flags, u32FieldOrObj F (tFl == Lower.objTy) fl)]
+      (qualifyExprF F body) h r h') :
+    FieldDigest32StructVal F dOut outIsObjs
+      (Blake3.Pure.compress cvV mV (u64OfLoHi lo hi) len fl) r ∧ h' = h := by
+  have hNotU32 : ∀ {t : Lower.Ty}, t = .field ∨ t = Lower.objTy → (t == TypedRep.u32Ty) = false := by
+    intro t ht
+    rcases ht with rfl | rfl
+    · exact beq_false_of_ne (by simp [TypedRep.u32Ty])
+    · exact beq_false_of_ne (by simp [Lower.objTy, Lower.objName, TypedRep.u32Ty])
+  have hIsScalar : ∀ {t : Lower.Ty}, t = .field ∨ t = Lower.objTy → (t == .field || t == Lower.objTy) = true := by
+    intro t ht
+    rcases ht with rfl | rfl <;> simp
+  simp only [compressionOpBody, hNotU32 htLo, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+    hIsScalar htLo, hIsScalar htHi, hIsScalar htLen, hIsScalar htFl, Bool.and_self,
+    hCvSpec, hMSpec, hOutSpec, Option.some.injEq] at hbody
+  subst hbody
+  exact evalExpr_blake3CompressFieldStructBody_sound hb3 hU32Inj hu32ff hnd hCv hM ev
+
+end FieldWordBlake3Soundness
+
 /-! ## Section 4: Concrete 3-Field Corollaries (`Goldilocks`, `BN254 Fr`, `BLS12-381 Fr`) -/
 
 section ConcreteFields
@@ -2072,6 +2724,50 @@ theorem bls12381_toU64Bytes_sound
   evalExpr_compressionOpBody_goldilocks_toU64Bytes_sound
     (goldilocksBytesContracts_bls12381 hb) hvTy hOut hbody ev
 
+/-- Native Goldilocks instantiation of `.field`-word 6-argument `blake3.compress` soundness
+(discharging `UInt32::from_field` directly from `World.checkTables` + `TypedWorld.checkU32Functions`). -/
+theorem goldilocks_blake3_compress_field_sound
+    {s : Generic.Source GLF}
+    (hb3 : checkBlake3World s = true)
+    (htab : World.checkTables s = true)
+    (hu32 : TypedWorld.checkU32Functions s = true)
+    {enums : List Aiur.Generic.EnumDecl}
+    {cv m ctrLo ctrHi blockLen flags : String}
+    {cvTy mTy tLo tHi tLen tFl resultTy : Lower.Ty}
+    {sCv sM : FieldWordsStructSpec}
+    {dOut : WitnessIO.DigestWordsDesc} {outIsObjs : List Bool}
+    (hnd : [cv, m, ctrLo, ctrHi, blockLen, flags].Nodup)
+    (htLo : tLo = .field ∨ tLo = Lower.objTy)
+    (htHi : tHi = .field ∨ tHi = Lower.objTy)
+    (htLen : tLen = .field ∨ tLen = Lower.objTy)
+    (htFl : tFl = .field ∨ tFl = Lower.objTy)
+    (hCvSpec : findFieldWordsStructSpec enums 8 cvTy = some sCv)
+    (hMSpec : findFieldWordsStructSpec enums 16 mTy = some sM)
+    (hOutSpec : findDigestWordsSpec enums resultTy = some (dOut, outIsObjs))
+    {body : Expr}
+    (hbody : compressionOpBody (.blake3 .compress)
+      [(cv, cvTy), (m, mTy), (ctrLo, tLo), (ctrHi, tHi), (blockLen, tLen), (flags, tFl)]
+      resultTy enums = some body)
+    {cvV : Blake3.Pure.CV} {mV : Blake3.Pure.Block}
+    {lo hi len fl : UInt32} {vCv vM : SourceValue GLF}
+    (hCv : FieldDigest32StructVal GLF { enumName := sCv.enumName, mkCtor := sCv.mkCtor } sCv.isObjs cvV vCv)
+    (hM : FieldBlock16StructVal GLF sM mV vM)
+    {h h' : Heap GLF} {r : SourceValue GLF}
+    (ev : EvalExpr s.world []
+      [(cv, vCv), (m, vM),
+       (ctrLo, u32FieldOrObj GLF (tLo == Lower.objTy) lo),
+       (ctrHi, u32FieldOrObj GLF (tHi == Lower.objTy) hi),
+       (blockLen, u32FieldOrObj GLF (tLen == Lower.objTy) len),
+       (flags, u32FieldOrObj GLF (tFl == Lower.objTy) fl)]
+      (qualifyExprF GLF body) h r h') :
+    FieldDigest32StructVal GLF dOut outIsObjs
+      (Blake3.Pure.compress cvV mV (u64OfLoHi lo hi) len fl) r ∧ h' = h :=
+  evalExpr_compressionOpBody_blake3_compress_field_sound
+    (blake3Contracts_goldilocks hb3)
+    TypedGadgets.fieldCompatible64_goldilocks.toU32Compatible
+    (TypedWorld.u32Contracts_of_check TypedGadgets.fieldCompatible64_goldilocks.toU32Compatible htab hu32).from_field
+    hnd htLo htHi htLen htFl hCvSpec hMSpec hOutSpec hbody hCv hM ev
+
 end ConcreteFields
 
 /-! ## Section 5: Axiom Audit Fences -/
@@ -2143,5 +2839,21 @@ end ConcreteFields
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.bls12381_toU64Bytes_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms bls12381_toU64Bytes_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.evalExpr_blake3HashFieldDigest32_stream_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_blake3HashFieldDigest32_stream_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.evalExpr_blake3HashFieldDigest32_dataByteList_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_blake3HashFieldDigest32_dataByteList_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.evalExpr_compressionOpBody_blake3_compress_field_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_compressionOpBody_blake3_compress_field_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.goldilocks_blake3_compress_field_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms goldilocks_blake3_compress_field_sound
 
 end IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof
