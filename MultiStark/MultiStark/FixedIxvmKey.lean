@@ -267,8 +267,8 @@ def readOptIndicesGo (bytes : ByteArray) (pos cnt : Nat) (hasCommit : Bool) :
 and requiring exact EOF. -/
 def parseIxvmKey (bytes : ByteArray) : Except String ParsedIxvmKey := do
   let (protoVer, p1) ← readU16LE bytes 0
-  unless protoVer == 6 do
-    .error s!"fixed ixvm vk: only Protocol v6 is accepted, got {protoVer}"
+  unless protoVer == 7 do
+    .error s!"fixed ixvm vk: only key layout 7 (Protocol v6 with the pinning flag) is accepted, got {protoVer}"
   let (extDeg, p2) ← readU16LE bytes p1
   unless extDeg == 3 do
     .error s!"fixed ixvm vk: only Fp^3 cubic extension (degree 3) is accepted, got {extDeg}"
@@ -603,7 +603,8 @@ def aggregateSourceWithIxvmKeyFromDigest (vkBytes digestBytes : ByteArray) :
     ("PARAMS_6", tbl.params.queryPowBits),
     ("CIRCUITS", tbl.circuits.size),
     ("TLIMBS", tbl.tlimbs.size),
-    ("HAS_COMMIT", tbl.hasCommit)]
+    ("HAS_COMMIT", tbl.hasCommit),
+    ("MSG_LEN", pk.circuits.foldl (fun acc c => c.lookups.foldl (fun a lk => max a lk.args.size) acc) 3)]
   pure (patchFixedIxvmModule tables consts aggregateSourceFixedTemplate)
 
 /-- Pure-Lean variant computing the BLAKE3 digest via `Blake3.Pure.hash` (for formal proofs). -/

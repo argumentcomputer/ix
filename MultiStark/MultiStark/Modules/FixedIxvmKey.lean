@@ -62,6 +62,8 @@ module FixedIxvmKey {
   const CIRCUITS: Field = 0;
   const TLIMBS: Field = 0;
   const HAS_COMMIT: Field = 0;
+  -- The longest lookup message of the key, at least `3` (`StarkVerifier::message_len_max(circuits, 3)`).
+  const MSG_LEN: Field = 0;
 
   -- Flat constraint-graph nodes across all circuits: `key_node(node_base + i)`.
   table node_inputs: (Field,) {}
@@ -500,6 +502,54 @@ module FixedIxvmKey {
       1
     }
 
+  -- `StarkVerifier::shard_budget_rows` on the fixed key: the row sums of one shard added to
+  -- `(rows, lrows)`, `2^ld` and `2^ld * lookups` for every active circuit (`lookups` the
+  -- circuit's lookup count, `key_circuit(ci)[6]`), in checked `u64` sums.
+  fn shard_budget_rows_fixed(ci: Field, rem: Field, active: Lists::List<Field>,
+        lds: Lists::List<UInt8::U8>, rows: UInt64::U64, lrows: UInt64::U64)
+        -> (UInt64::U64, UInt64::U64, Field) {
+      match rem {
+        0 => { (rows, lrows, 1) } ,
+        _ => {
+          let &Lists::Node::Cons(b, arest) = active;
+          match b {
+            0 => { shard_budget_rows_fixed(ci + 1, rem - 1, arest, lds, rows, lrows) } ,
+            _ => {
+              let &Lists::Node::Cons(ld, lrest) = lds;
+              let h = StarkVerifier::pow2(UInt8::to_field(ld));
+              let c = key_circuit(ci);
+              let (r, ok_r) = StarkVerifier::checked_add(rows, UInt64::from_field(h));
+              let (l, ok_l) = StarkVerifier::checked_add(lrows, UInt64::from_field(h * c[6]));
+              let (r2, l2, ok) = shard_budget_rows_fixed(ci + 1, rem - 1, arest, lrest, r, l);
+              (r2, l2, ok_r * ok_l * ok) } ,
+          } } ,
+      }
+    }
+
+  fn batch_budget_rows_fixed(headers: Lists::List<ProofDeserialize::ShardHeader>,
+        rows: UInt64::U64, lrows: UInt64::U64) -> (UInt64::U64, UInt64::U64, Field) {
+      match (*(headers)) {
+        Lists::Node::Nil => { (rows, lrows, 1) } ,
+        Lists::Node::Cons(h, rest) => {
+          let ProofDeserialize::ShardHeader::Mk(active, _cap, lds, _claims) = h;
+          let (r, l, ok) = shard_budget_rows_fixed(0, CIRCUITS, active, lds, rows, lrows);
+          let (r2, l2, ok2) = batch_budget_rows_fixed(rest, r, l);
+          (r2, l2, ok * ok2) } ,
+      }
+    }
+
+  -- `StarkVerifier::assert_row_budget` on the fixed key, which has stage-1 pinning
+  -- (`MultiStark.FixedIxvmKey.parseIxvmKey` refuses another): `rows <= floor(ROUND_BUDGET / 10)`
+  -- and `(lrows + 2^16 + 2^17) * 2 * MSG_LEN <= ROUND_BUDGET`, in checked `u64` arithmetic.
+  fn assert_row_budget_fixed(headers: Lists::List<ProofDeserialize::ShardHeader>) -> Field {
+      let (rows, lrows, ok) = batch_budget_rows_fixed(headers, UInt64::ZERO, UInt64::ZERO);
+      let (items, ok_a) = StarkVerifier::checked_add(lrows, UInt64::from_field(196608));
+      let (gamma, ok_b) = StarkVerifier::checked_mul(items, UInt64::from_field(2 * MSG_LEN));
+      assert_eq!(ok * ok_a * ok_b * StarkVerifier::rows_budget_le(rows) * StarkVerifier::budget_le(gamma), 1,
+        "batch: over the key's row budget");
+      1
+    }
+
   fn assert_closure_widths_ok_fixed(headers: Lists::List<ProofDeserialize::ShardHeader>,
         ms: Lists::List<ProofDeserialize::BatchMessage>) -> Field {
       let rom_widths = system_rom_widths_fixed(0, CIRCUITS);
@@ -557,7 +607,8 @@ module FixedIxvmKey {
               assert_eq!(Lists::length(prow), mw);
               (fixed_rest, (&(Lists::Node::Cons(prow, main_rest)))) } ,
             SystemDeserialize::OptIdx::SomeIdx(_idx) => {
-              let (fp, mp) = StarkVerifier::split_ext_n(prow, pw);
+              let fp = Pcs::take_ext_list(prow, pw);
+              let mp = Lists::drop(prow, pw);
               assert_eq!(Lists::length(mp), mw);
               ((&(Lists::Node::Cons(fp, fixed_rest))), (&(Lists::Node::Cons(mp, main_rest)))) } ,
           } } ,
@@ -612,7 +663,7 @@ module FixedIxvmKey {
       assert_eq!(assert_batch_pins_shape_fixed(headers, pinned), 1);
       let tlimbs = fixed_tlimbs(0, TLIMBS);
       let prep_cap = fixed_prep_cap();
-      Transcript::batch_fiat_shamir(tlimbs, prep_cap, headers, messages, pinned)
+      Transcript::pinned_fiat_shamir(tlimbs, prep_cap, headers, messages, pinned)
     }
 
   fn verify_shard_fixed(header: ProofDeserialize::ShardHeader, shard: Field, proof: ProofDeserialize::Proof,
@@ -684,7 +735,7 @@ module FixedIxvmKey {
       assert_eq!(StarkVerifier::assert_same_u8s(h_lds, log_degrees), 1);
       assert_eq!(StarkVerifier::assert_log_degrees_ok(log_degrees), 1);
       assert_eq!(StarkVerifier::count_ones(active), Lists::length(log_degrees));
-      assert_eq!(StarkVerifier::assert_pinning_point_ok(z0, log_degrees, log_blowup), 1);
+      assert_eq!(StarkVerifier::pinning_point_ok(z0, log_degrees, log_blowup), 1);
       let (fixed_pins, main_pins) = split_shard_pins_fixed(acirc_ids, aprep, shard_pins);
       let prep_cap = fixed_prep_cap();
       let _prep_match = match HAS_COMMIT {
@@ -701,9 +752,9 @@ module FixedIxvmKey {
       let _ood = ood_loop_fixed(acirc_ids, aprep, log_degrees, accs, stage1, stage2,
                prep_opt, q_opened, acc0, lch, fch, alpha, zeta);
       assert_eq!(Pcs::pcs_fri_verify(post_zeta_input, stage1, stage2, q_opened, prep_opt, opening,
-        s1c, s2c, qc, prep_cap, aprep, log_degrees, zeta, z0, main_pins, fixed_pins,
+        s1c, s2c, qc, prep_cap, aprep, log_degrees, zeta,
         num_circuits, log_blowup, num_queries, commit_pow_bits,
-        query_pow_bits), 1);
+        query_pow_bits, 1, z0, main_pins, fixed_pins), 1);
       StarkVerifier::last_acc(accs)
     }
 
@@ -728,6 +779,7 @@ module FixedIxvmKey {
       let ProofDeserialize::Batch::Mk(headers, messages, proofs, pinned) = batch;
       assert_eq!(StarkVerifier::assert_shard_count_ok(Lists::length(headers)), 1);
       assert_eq!(assert_batch_bounds_fixed(headers), 1);
+      assert_eq!(assert_row_budget_fixed(headers), 1);
       assert_eq!(Lists::length(proofs), Lists::length(headers));
       assert_eq!(StarkVerifier::assert_closure_pairs(messages, 0, 0), 1);
       assert_eq!(assert_closure_widths_ok_fixed(headers, messages), 1);
@@ -739,7 +791,7 @@ module FixedIxvmKey {
     }
 
   inline fn verify_batch_at_fixed(idx: Field, len: Field, claims: Lists::List<Lists::List<UInt64::U64>>) -> Field {
-      let (batch, stop) = ProofDeserialize::read_batch(idx);
+      let (batch, stop) = ProofDeserialize::read_batch(idx, 1);
       assert_eq!(stop, idx + len);
       let found = verify_batch_fixed(batch);
       assert_eq!(StarkVerifier::assert_same_claims(found, claims), 1);
@@ -815,7 +867,7 @@ module Aggregation {
         out_claim_digest: [Field; 8]) -> () {
       FixedIxvmKey::assert_vk_digest(ixvm_vk_digest);
       let (d, lo_limb, hi_limb, r) = aggr_output_range(out_claim_digest);
-      let (headers, messages, pinned) = aggr_load_preamble(0, d);
+      let (headers, messages, pinned) = aggr_load_preamble(0, d, 1);
       let (z0, lch, fch, input) = FixedIxvmKey::batch_challenges_fixed(headers, messages, pinned);
       assert_eq!(StarkVerifier::bytes8_le(lo_limb, hi_limb), 1,
         "aggr range: the range ends before it starts");
@@ -838,10 +890,11 @@ module Aggregation {
       let (d, lo, hi, r) = aggr_child_range(0,
         ixvm_vk_digest, self_vk_digest, verify_idx, aggr_idx, allowed_digest);
       FixedIxvmKey::assert_vk_digest(ixvm_vk_digest);
-      let (headers, messages, pinned) = aggr_load_preamble(1, d);
+      let (headers, messages, pinned) = aggr_load_preamble(1, d, 1);
       let k = Lists::length(headers);
       assert_eq!(StarkVerifier::assert_shard_count_ok(k), 1);
       assert_eq!(FixedIxvmKey::assert_batch_bounds_fixed(headers), 1);
+      assert_eq!(FixedIxvmKey::assert_row_budget_fixed(headers), 1);
       assert_eq!(UInt64::to_field(lo), 0,
         "aggr range: root range does not start at shard 0");
       assert_eq!(UInt64::to_field(hi), k,

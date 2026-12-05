@@ -1596,7 +1596,7 @@ def fixedVerifyShardRequiredCalls : List String :=
 
 /-- Required calls inside `FixedIxvmKey::verify_batch_fixed`. -/
 def fixedVerifyBatchRequiredCalls : List String :=
-  ["StarkVerifier::assert_shard_count_ok", "assert_batch_bounds_fixed",
+  ["StarkVerifier::assert_shard_count_ok", "assert_batch_bounds_fixed", "assert_row_budget_fixed",
    "StarkVerifier::assert_closure_pairs", "assert_closure_widths_ok_fixed",
    "batch_challenges_fixed", "StarkVerifier::messages_acc", "verify_shards_fixed",
    "StarkVerifier::ext_is_zero", "StarkVerifier::batch_claims"]
@@ -1637,9 +1637,10 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
      "aggr_verify_range_fixed", "StarkVerifier::bytes8_le", "Pcs::eg3_eq"] 4 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_range_root"
     ["FixedIxvmKey::assert_vk_digest", "StarkVerifier::assert_shard_count_ok",
-     "FixedIxvmKey::assert_batch_bounds_fixed", "StarkVerifier::assert_closure_pairs",
+     "FixedIxvmKey::assert_batch_bounds_fixed", "FixedIxvmKey::assert_row_budget_fixed",
+     "StarkVerifier::assert_closure_pairs",
      "FixedIxvmKey::assert_closure_widths_ok_fixed", "FixedIxvmKey::batch_challenges_fixed",
-     "StarkVerifier::ext_is_zero"] 10 &&
+     "StarkVerifier::ext_is_zero"] 11 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_parse_range"
     ["Goldilocks::gl_lt_p"] 6 &&
   fnHasCallsAndAsserts prog "Aggregation" "aggr_assert_security_envelope"
@@ -1662,7 +1663,7 @@ def FixedIxvmAggregateProgramAstPinned {α : Type} (prog : Modules.Program α) :
   fnHasCallsAndAsserts prog "FixedIxvmKey" "eval_at_fixed" ["key_node"] 0 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "ood_loop_fixed" fixedOodLoopRequiredCalls 10 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_shard_fixed" fixedVerifyShardRequiredCalls 27 &&
-  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 6 &&
+  fnHasCallsAndAsserts prog "FixedIxvmKey" "verify_batch_fixed" fixedVerifyBatchRequiredCalls 7 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_batch_bounds_fixed"
     ["lookups_ok_fixed", "circuit_row_weights_fixed", "StarkVerifier::batch_rows"] 1 &&
   fnHasCallsAndAsserts prog "FixedIxvmKey" "assert_closure_widths_ok_fixed"
