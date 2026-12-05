@@ -614,11 +614,14 @@ theorem mem_copySliceList {α : Type} {xs ys : List α} {srcOff destOff len : Na
   · exact .inl (mem_extractList h)
   · exact .inr (mem_extractList h)
 
-/-- An operation other than `size`, `get` and `toList` that returns, returns an array. -/
+/-- An operation other than `size`, `get`, `toList` and `ofLimbs` that returns, returns an
+array. -/
 theorem eval_ok_arr {M : Sem.ValModel Val} {op : Src.ArrOp} {vs : List Val} {v : Val}
-    (h1 : op ≠ .size) (h2 : op ≠ .get) (h3 : op ≠ .toList) (h : op.eval M vs = .ok v) :
+    (h1 : op ≠ .size) (h2 : op ≠ .get) (h3 : op ≠ .toList) (h4 : op ≠ .ofLimbs)
+    (h : op.eval M vs = .ok v) :
     ∃ ys, v = M.arr ys := by
-  cases op <;> first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 | skip
+  cases op <;>
+    first | exact absurd rfl h1 | exact absurd rfl h2 | exact absurd rfl h3 | exact absurd rfl h4 | skip
   all_goals
     unfold Src.ArrOp.eval at h
     repeat' split at h
@@ -783,8 +786,32 @@ theorem arrOk_sound (cert : ShapeCert) (enc : ArrEnc) (M : Sem.ValModel Val)
           rcases mem_copySliceList hy with hy | hy
           · exact he y hy
           · exact he' y hy
-  | arrAny h1 h2 h3 =>
-    obtain ⟨ys, rfl⟩ := eval_ok_arr h1 h2 h3 hev
+  | toLimbs =>
+    obtain ⟨a, vs, rfl, -, hvs⟩ := valsOk_cons_inv hvs
+    obtain rfl := valsOk_nil_inv hvs
+    cases ha : M.asNat a with
+    | none => simp [Src.ArrOp.eval, ha] at hev
+    | some n =>
+      simp only [Src.ArrOp.eval, ha, Result.ok.injEq] at hev
+      subst hev
+      refine mk _ (fun y hy => ?_) (fun _ h => by cases h)
+      obtain ⟨l, hl, rfl⟩ := List.mem_map.1 hy
+      rw [hnat]
+      exact .natLt (NatRep.limbsFuel_lt n n l hl)
+  | ofLimbs =>
+    obtain ⟨a, vs, rfl, -, hvs⟩ := valsOk_cons_inv hvs
+    obtain rfl := valsOk_nil_inv hvs
+    cases ha : M.asArr a with
+    | none => simp [Src.ArrOp.eval, ha] at hev
+    | some xs =>
+      cases hl : Src.ArrOp.limbVals M.asNat xs with
+      | none => simp [Src.ArrOp.eval, ha, hl] at hev
+      | some ls =>
+        simp only [Src.ArrOp.eval, ha, hl, hnat, Result.ok.injEq] at hev
+        subst hev
+        exact .nat _
+  | arrAny h1 h2 h3 h4 =>
+    obtain ⟨ys, rfl⟩ := eval_ok_arr h1 h2 h3 h4 hev
     exact mk ys (fun y _ => .any y) (fun _ h => by cases h)
   | any => exact .any v
 
@@ -1618,17 +1645,26 @@ theorem projShape_ok {P : Program} {cert : ShapeCert} {fs : FunShapes} {x : Var}
 
 /-- The shape `arrShape` computes is one the array rules give. -/
 theorem arrShape_ok (op : Src.ArrOp) (σs : List Shape) : ArrOk op σs (arrShape op σs) := by
-  have fb : ∀ {o : Src.ArrOp}, o ≠ .size → o ≠ .get → o ≠ .toList → ArrOk o σs (.arr .any none) :=
-    fun h1 h2 h3 => .arrAny h1 h2 h3
+  have fb : ∀ {o : Src.ArrOp}, o ≠ .size → o ≠ .get → o ≠ .toList → o ≠ .ofLimbs →
+      ArrOk o σs (.arr .any none) :=
+    fun h1 h2 h3 h4 => .arrAny h1 h2 h3 h4
   cases op <;> dsimp only [arrShape]
+  case toLimbs =>
+    split
+    · exact .toLimbs
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
+  case ofLimbs =>
+    split
+    · exact .ofLimbs
+    · exact .any
   case empty =>
     split
     · exact .empty
-    · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
   case replicate =>
     split
     · exact .replicate (Shape.le_refl _)
-    · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
   case size =>
     split
     · exact .sizeKnown
@@ -1642,37 +1678,37 @@ theorem arrShape_ok (op : Src.ArrOp) (σs : List Shape) : ArrOk op σs (arrShape
     split
     · split
       · exact .set ‹_›
-      · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
-    · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
+      · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
   case push =>
     split
     · split
       · exact .push ‹_›
-      · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
-    · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
+      · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
   case pop =>
     split
     · exact .pop
-    · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
   case append =>
     split
     · split
       · subst_vars
         exact .append
-      · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
-    · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
+      · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
   case extract =>
     split
     · exact .extract
-    · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
   case copySlice =>
     split
     · split
       · subst_vars
         exact .copySlice
-      · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
-    · exact fb (nomatch ·) (nomatch ·) (nomatch ·)
-  case ofList => exact fb (nomatch ·) (nomatch ·) (nomatch ·)
+      · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
+    · exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
+  case ofList => exact fb (nomatch ·) (nomatch ·) (nomatch ·) (nomatch ·)
   case toList => exact .any
 
 /-- What `arrOk` accepts is a right-hand side the rules give. -/
@@ -1682,6 +1718,8 @@ theorem arrOk_rhsOk {P : Program} {cert : ShapeCert} {fs : FunShapes} {op : Src.
   have hw : ∀ e : Shape, (Shape.arr e (some 0)).le (.arr e none) = true := fun e => by
     simp [Shape.le, Shape.le_refl]
   unfold arrOk at h
+  simp only [Bool.and_eq_true] at h
+  obtain ⟨-, h⟩ := h
   simp only [Bool.or_eq_true] at h
   rcases h with h | h
   · exact .weaken (.arr hargs (arrShape_ok op σs)) h

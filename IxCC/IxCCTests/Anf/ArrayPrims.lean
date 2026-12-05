@@ -57,7 +57,21 @@ def roots : List (String × Term × (Nat → Option Nat)) :=
       fun n => some (Src.ArraySpec.extractList (List.replicate 10 1) n 7).length),
    ("get (set (replicate 2 0) n 1) 0",
       arr .get [arr .set [arr .replicate [lit 2, lit 0], n0, lit 1], lit 0],
-      fun n => if n < 2 then ((List.replicate 2 0).set n 1)[0]? else none)]
+      fun n => if n < 2 then ((List.replicate 2 0).set n 1)[0]? else none),
+   -- the representation primitives of `Nat` (`toLimbs`, `ofLimbs`)
+   ("ofLimbs (toLimbs (n * 2^64 + n + 1))",
+      arr .ofLimbs [arr .toLimbs [.prim .natAdd [.prim .natMul [n0, lit (2 ^ 64)],
+        .prim .natAdd [n0, lit 1]]]],
+      fun n => some (n * 2 ^ 64 + n + 1)),
+   ("size (toLimbs (2^200 + n))",
+      arr .size [arr .toLimbs [.prim .natAdd [lit (2 ^ 200), n0]]],
+      fun _ => some 4),
+   ("get (toLimbs (n * 2^64 + 9)) 0",
+      arr .get [arr .toLimbs [.prim .natAdd [.prim .natMul [n0, lit (2 ^ 64)], lit 9]], lit 0],
+      fun _ => some 9),
+   ("a dead toLimbs",
+      .letE Anf.freshLet (arr .toLimbs [n0]) (lit 42),
+      fun _ => some 42)]
 
 def program : LProgram :=
   let gs : List IxCC.Lam.Global :=
