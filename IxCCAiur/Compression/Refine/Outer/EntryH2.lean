@@ -257,7 +257,7 @@ theorem verify_multi_stark_proof_refinesF {fuel : Nat} {a b : Digest8}
 
 /-- **Unconditional lenient mirror statement of `MultiStark::verify_multi_stark_proof`**:
 concrete system bytes `kb` and claims bytes `cb` (each `< 2 ^ 64`) hash via BLAKE3 to `a` and `b`,
-decode canonically under `readSystem` and `readClaimsLax`, and whenever `cb.size < 2 ^ 35` admit a
+decode canonically under `readSystem` and `readClaimsLax`, and whenever `cb.size < 2 ^ 35` have a
 lenient fuel `fuel` and canonical proof `pb` accepted by `verifyMultiStarkProofPureF fuel`. -/
 def RecursionEntryMirrorLenient (a b : Digest8) : Prop :=
   ∃ (kb cb : ByteArray) (sd cd : Digest32Words),

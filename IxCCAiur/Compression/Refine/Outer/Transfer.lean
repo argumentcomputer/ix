@@ -366,6 +366,14 @@ def patSubOkList (w₁ w₂ : World F) : List (Generic.Pattern F) → Bool
   | p :: ps => patSubOk w₁ w₂ p && patSubOkList w₁ w₂ ps
 end
 
+private theorem matchListWith_congr {α β : Type}
+    {f₁ f₂ : α → β → Except EvalError (Option (Environment F Nat))}
+    (hf : ∀ a b, f₁ a b = f₂ a b) :
+    ∀ (xs : List α) (ys : List β), matchListWith f₁ xs ys = matchListWith f₂ xs ys
+  | [], [] => rfl
+  | a :: xs, b :: ys => by simp only [matchListWith, hf a b, matchListWith_congr hf xs ys]
+  | [], _ :: _ | _ :: _, [] => rfl
+
 mutual
 private theorem patSubOk_match {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDepth) (hd₂ : 0 < w₂.constDepth)
     (types : Types) :
@@ -435,22 +443,15 @@ private theorem patSubOk_match {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDept
   | .record head ps, h, heap, v => by
     simp only [patSubOk] at h
     have ih := patSubOkList_match hd₁ hd₂ types ps h
-    have hf : (fun (child : Option {x // x ∈ ps}) (u : SourceValue F) =>
-        match child with
-        | some q => matchPatternWith w₁.constant w₁.constDepth types heap q.1 u
-        | none => (pure (some []) : Except EvalError (Option (Environment F Nat)))) =
-      (fun (child : Option {x // x ∈ ps}) (u : SourceValue F) =>
-        match child with
-        | some q => matchPatternWith w₂.constant w₂.constDepth types heap q.1 u
-        | none => (pure (some []) : Except EvalError (Option (Environment F Nat)))) := by
-      funext child u
-      cases child with
-      | none => rfl
-      | some q => exact ih q.1 q.2 heap u
     cases v with
     | construct name ctor vs =>
       simp only [matchPatternWith]
-      rw [hf]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      simp only [bind, Except.bind, pure, Except.pure]
+      refine ite_congr rfl (fun _ => rfl) fun _ => ?_
+      exact matchListWith_congr
+        (fun child u => by cases child with | none => rfl | some q => exact ih q.1 q.2 heap u)
+        _ vs
     | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
   | .orElse l r _, h, heap, v => by
     simp only [patSubOk, Bool.and_eq_true] at h
@@ -843,7 +844,8 @@ theorem subWorld_of_checks {s₁ s₂ : Source F} {excluded : String} {fuel : Na
           simp only [hargs] at h1 ⊢
           have hsf : sf = SourceFunction.mk types
               (List.map (fun x => (x.1, (Generic.Ty.subst types x.2).toCore)) f.params) f.body := by
-            simpa [pure, Option.pure] using h1.symm
+            simp only [pure, Option.some.injEq] at h1
+            exact h1.symm
           exact ⟨h1, f, hmem, hfNe, by rw [hsf]⟩
   refine ⟨?_, hTyped, ?_⟩
   · intro name hne args triple hprep
@@ -909,7 +911,8 @@ end SubWorld
 
 /-- Any callee symbol in `MultiStarkSource.Recursion` other than the entry
 `"MultiStark::verify_multi_stark_proof"`. -/
-abbrev IsRecCallee : String → Prop := NotExcluded "MultiStark::verify_multi_stark_proof"
+def IsRecCallee (name : String) : Prop :=
+  NotExcluded "MultiStark::verify_multi_stark_proof" name
 
 private theorem rec_nominals_ok :
     MultiStarkSource.Recursion.source.program.nominals.all
@@ -1012,9 +1015,9 @@ private theorem read_byte_stream_len_is_field {ch idx len r : SourceValue F}
       exact hmap.2.2.symm
     cases len with
     | field x => exact ⟨x, rfl⟩
-    | tuple _ => simp at hlenTy
-    | ptr _ _ => simp at hlenTy
-    | construct _ _ _ => simp at hlenTy
+    | tuple _ => simp only [Value.type] at hlenTy; cases hlenTy
+    | ptr _ _ => simp only [Value.type] at hlenTy; cases hlenTy
+    | construct _ _ _ => simp only [Value.type] at hlenTy; cases hlenTy
   · cases hp
 
 private theorem mem_fieldArgsAt_of_mem {name : String} {j : Nat} {cs : List (Call F)}
@@ -1588,15 +1591,24 @@ theorem verify_multi_stark_proof_obs {sdV cdV r : SourceValue F} {h h' : Heap F}
   obtain ⟨_, a13, rfl⟩ := d13.tuple_inv
   obtain ⟨rfl, rfl, rfl⟩ := a13.nil_inv
   -- Transfer every sub-call to `MultiStarkSource.Aggregate.W`!
-  have tRbs1 := rec_to_aggr_obs evRbs1 (isRecCallee_plain (by decide) (by decide))
-  have tHash1 := rec_to_aggr_obs evHash1 (isRecCallee_plain (by decide) (by decide))
-  have tPack1 := rec_to_aggr_obs evPack1 (isRecCallee_plain (by decide) (by decide))
-  have tSys := rec_to_aggr_obs evSys (isRecCallee_plain (by decide) (by decide))
-  have tRbs2 := rec_to_aggr_obs evRbs2 (isRecCallee_plain (by decide) (by decide))
-  have tHash2 := rec_to_aggr_obs evHash2 (isRecCallee_plain (by decide) (by decide))
-  have tPack2 := rec_to_aggr_obs evPack2 (isRecCallee_plain (by decide) (by decide))
-  have tCl := rec_to_aggr_obs evCl (isRecCallee_plain (by decide) (by decide))
-  have tBat := rec_to_aggr_obs evBat (isRecCallee_plain (by decide) (by decide))
+  have tRbs1 := rec_to_aggr_obs evRbs1
+    (isRecCallee_plain (name := "StarkIO::read_byte_stream") (by decide) (by decide))
+  have tHash1 := rec_to_aggr_obs evHash1
+    (isRecCallee_plain (name := "Blake3::hash") (by decide) (by decide))
+  have tPack1 := rec_to_aggr_obs evPack1
+    (isRecCallee_plain (name := "Blake3::pack_digest") (by decide) (by decide))
+  have tSys := rec_to_aggr_obs evSys
+    (isRecCallee_plain (name := "SystemDeserialize::read_system") (by decide) (by decide))
+  have tRbs2 := rec_to_aggr_obs evRbs2
+    (isRecCallee_plain (name := "StarkIO::read_byte_stream") (by decide) (by decide))
+  have tHash2 := rec_to_aggr_obs evHash2
+    (isRecCallee_plain (name := "Blake3::hash") (by decide) (by decide))
+  have tPack2 := rec_to_aggr_obs evPack2
+    (isRecCallee_plain (name := "Blake3::pack_digest") (by decide) (by decide))
+  have tCl := rec_to_aggr_obs evCl
+    (isRecCallee_plain (name := "StarkVerifier::read_claims") (by decide) (by decide))
+  have tBat := rec_to_aggr_obs evBat
+    (isRecCallee_plain (name := "StarkVerifier::verify_batch_at") (by decide) (by decide))
   refine ⟨rfl, idx, len, sidx, slen, cidx, clen, sbytes, dh1, sysV, srest, cbytes, dh2,
     claimsV, crest, _, _, _, _, _, _, _, _, cs1, cs2, cs3, cs4, cs5, cs6, cs7, cs8, cs9,
     tRbs1, tHash1, tPack1, tSys, hldS, tRbs2, tHash2, tPack2, tCl, hldC, tBat,
