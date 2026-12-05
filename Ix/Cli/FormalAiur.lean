@@ -17,6 +17,7 @@ public import Ix.FormalProver
 public import Ix.Cli.FormalKeys
 public import Ix.Cli.BatchVerifier
 public import Ix.MultiStark.Wire
+public import Ix.Cli.PureStarkVerifier
 
 /-! Application bridge to the separate Aiur/IxVM packages. This module reuses
 Ix's claim and witness construction, not the legacy evaluator or compiler.
@@ -172,6 +173,72 @@ def targetPaths (p : Cli.Parsed) (targets : Array FormalProver.Target) : IO (Arr
 /-- The certified IxVM claim program with its circuits. -/
 def artifactPath (p : Cli.Parsed) : IO String := targetPath p .ixvm
 
+/-- Whether fixed-`kind = 0` `IxVM` verifying-key aggregation (`MultiStark.FixedIxvmKey`)
+is selected via `--fixed-ixvm-vk` or `IX_AGGR_FIXED_IXVM_VK=1`. -/
+def fixedIxvmVkEnabled (p : Cli.Parsed) : IO Bool := do
+  if p.hasFlag "fixed-ixvm-vk" then return true
+  match ← IO.getEnv "IX_AGGR_FIXED_IXVM_VK" with
+  | none => return false
+  | some raw =>
+    match raw.trimAscii.toString.toLower with
+    | "" | "0" | "false" | "no" => return false
+    | "1" | "true" | "yes" => return true
+    | other =>
+      throw (IO.userError s!"invalid IX_AGGR_FIXED_IXVM_VK={other}: expected 0 or 1")
+
+/-- If an explicit `--aggr-artifact` or `IX_AGGR_ARTIFACT` override is supplied in
+`--fixed-ixvm-vk` mode, admit it against `--aggr-artifact-digest` /
+`IX_AGGR_ARTIFACT_DIGEST` (required fail-closed because fixed-`IxVM`-VK
+aggregation keys are not pinned in `tools/formal-aiur.keys`). Returns `none`
+when no external override was given. -/
+def fixedIxvmExternalArtifactPath? (p : Cli.Parsed) : IO (Option String) := do
+  let explicit? : Option String ← match (p.flag? "aggr-artifact").map (·.as! String) with
+    | some path => pure (some path)
+    | none => do
+      match ← IO.getEnv "IX_AGGR_ARTIFACT" with
+      | some path => pure (if path.isEmpty then none else some path)
+      | none => pure none
+  let some path := explicit? | return none
+  let expected ← AiurArtifact.expected ((p.flag? "aggr-artifact-digest").map (·.as! String))
+    "IX_AGGR_ARTIFACT"
+  if expected.isNone then
+    throw (IO.userError "--fixed-ixvm-vk with --aggr-artifact (or IX_AGGR_ARTIFACT) requires \
+      --aggr-artifact-digest (or IX_AGGR_ARTIFACT_DIGEST) because fixed-IxVM-VK aggregation \
+      keys are not pinned in tools/formal-aiur.keys")
+  let _ ← AiurArtifact.admit "stark-export-fixed-ixvm" path expected
+  return some path
+
+/-- The fixed-`kind = 0` `IxVM` verifying-key aggregation package specialized to
+`ixvmKey`, admitted from `--aggr-artifact` (with mandatory digest pin) or
+compiled and cached under `.lake/aiur` via `MultiStark.FixedIxvmKey`. -/
+def fixedIxvmAggregationArtifactPath (p : Cli.Parsed) (ixvmKey : ByteArray) : IO String := do
+  if let some path ← fixedIxvmExternalArtifactPath? p then
+    return path
+  let expected ← AiurArtifact.expected ((p.flag? "aggr-artifact-digest").map (·.as! String))
+    "IX_AGGR_ARTIFACT"
+  let root ← repoRoot
+  let cache := root / ".lake" / "aiur"
+  let name := "stark-export-fixed-ixvm"
+  if let some compiler ← FormalProver.compiler? then
+    if let some fid := compiler.fixedIxvmIdentity then
+      let progDigest ← IO.ofExcept (compiler.fixedIxvmDigest ixvmKey)
+      let identity := s!"ix-formal-fixed-ixvm/{fid}".toUTF8
+      let key := Address.blake3 ((Address.blake3 identity).hash ++ progDigest.toUTF8)
+      return ← AiurArtifact.cached cache name key expected fun tmp => do
+        let bytes ← phase s!"compile {name}" fun _ => compiler.compileFixedIxvm ixvmKey
+        IO.FS.writeBinFile tmp bytes
+  let binary := root / "MultiStark/.lake/build/bin/stark-export"
+  command "lake" #["-q", "build", "multiStark/stark-export"] root
+  IO.FS.withTempDir fun dir => do
+    let vkPath := dir / "ixvm.vk"
+    IO.FS.writeBinFile vkPath ixvmKey
+    let extra := #["--aggregate", "--ixvm-vk", vkPath.toString]
+    let program ← programDigest root binary extra
+    let compiler ← IO.FS.readBinFile binary
+    let key := Address.blake3 ((Address.blake3 compiler).hash ++ program.toUTF8)
+    AiurArtifact.cached cache name key expected fun tmp =>
+      command "lake" (#["env", binary.toString, "export-trace", tmp.toString] ++ extra) root
+
 /-- The certified aggregation program (`MultiStark::ix_aggr`) with its circuits. -/
 def aggregationArtifactPath (p : Cli.Parsed) : IO String := targetPath p .aggregation
 
@@ -247,6 +314,21 @@ def artifact (p : Cli.Parsed) (registry : FormalProver.Registry) : IO Selected :
 def aggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Registry) : IO Selected :=
   select p registry .aggregation
 
+/-- Load the fixed-`kind = 0` `IxVM` verifying-key aggregation program for `ixvmKey`
+into `registry`, verifying fail-closed that its baked-in `FixedIxvmKey` digest
+equals `blake3(ixvmKey)`. -/
+def fixedIxvmAggregationArtifact (p : Cli.Parsed) (registry : FormalProver.Registry)
+    (ixvmKey : ByteArray) : IO Selected := do
+  let path ← fixedIxvmAggregationArtifactPath p ixvmKey
+  let selected ← Selected.load registry path
+  checkExecutor .aggregation selected
+  let some baked ← selected.program.fixedIxvmKey
+    | throw (IO.userError s!"{path} does not carry FixedIxvmKey")
+  let expected := (Address.blake3 ixvmKey).hash
+  unless baked == expected do
+    throw (IO.userError s!"{path} pins IxVM VK digest {hexOfBytes baked}, expected {hexOfBytes expected}")
+  return selected
+
 def verifierArtifact (p : Cli.Parsed) (registry : FormalProver.Registry) : IO Selected :=
   select p registry .verifier
 
@@ -257,11 +339,22 @@ change, so Cargo recompiles only what changed; files that are no longer
 generated, CUDA output in a CPU build included, are removed. Prints each
 program's package, native fingerprint and linked executor. -/
 def writeGenerated (p : Cli.Parsed) (directory : System.FilePath) (cuda : Bool) : IO Unit := do
-  let targets := #[FormalProver.Target.ixvm, .verifier, .aggregation]
-  let paths ← targetPaths p targets
   let registry ← FormalProver.Registry.new
+  let items : Array (FormalProver.Target × String) ← if ← fixedIxvmVkEnabled p then do
+      let baseTargets := #[FormalProver.Target.ixvm, .verifier]
+      let basePaths ← targetPaths p baseTargets
+      let (some ixvmPath, some verifierPath) := (basePaths[0]?, basePaths[1]?)
+        | throw (IO.userError "missing selected programs")
+      let ixvmSelected ← Selected.load registry ixvmPath
+      let ixvmKey ← (← ixvmSelected.system).key
+      let aggrPath ← fixedIxvmAggregationArtifactPath p ixvmKey
+      pure #[(.ixvm, ixvmPath), (.verifier, verifierPath), (.aggregation, aggrPath)]
+    else do
+      let targets := #[FormalProver.Target.ixvm, .verifier, .aggregation]
+      let paths ← targetPaths p targets
+      pure (targets.zip paths)
   let mut expected : Array System.FilePath := #[]
-  for target in targets, path in paths do
+  for (target, path) in items do
     let name := generatedName target
     let selected ← Selected.load registry path
     let files ← selected.program.codegen name cuda
@@ -495,6 +588,65 @@ def verifyWrapper (system : FormalProver.System) (wrapper : Ixon.Proof) : IO Uni
   BatchVerifier.check s!"IxVM proof of claim {digest}" key (ixvmClaimsBytes index wrapper.claim)
     (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size) rust
   BatchVerifier.checkFixed "the IxVM key" BatchVerifier.ixvmClaimLength key system.fixedSource
+
+/-- **The pure-Lean production path** (`ix verify --ixvm-vk`): verify an `IXAIUR2` IxVM proof
+wrapper with no Rust FFI and no `.ixa` against the pinned key `vkBytes` (`loadPinnedVk`).
+`Ix.Cli.PureStarkVerifier.verifyIxvmProof` (`StarkKey.validateV6`, then
+`Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction`) must accept, and so must the
+Lean verifier of the default path (`BatchVerifier.checkProduction`). -/
+def verifyWrapperPure (vkBytes : ByteArray) (entryIndex : Nat) (wrapper : Ixon.Proof) :
+    IO Unit := do
+  let digest := Address.blake3 (Ix.Claim.ser wrapper.claim)
+  unless wrapper.proof.extract 0 ixvmProofMagic.size == ixvmProofMagic do
+    throw (IO.userError "not a formal Aiur proof")
+  BatchVerifier.checkProduction s!"IxVM proof of claim {digest}" vkBytes
+    (ixvmClaimsBytes entryIndex wrapper.claim)
+    (wrapper.proof.extract ixvmProofMagic.size wrapper.proof.size)
+    (PureStarkVerifier.verifyIxvmProof vkBytes entryIndex wrapper)
+
+private def readVkInput (input : String) : IO ByteArray := do
+  if ← System.FilePath.pathExists input then
+    IO.FS.readBinFile input
+  else if let some addr := Address.fromString input then
+    let bytes ← StoreIO.toIO (Store.read addr)
+    let actual := Address.blake3 bytes
+    unless actual == addr do
+      throw (IO.userError s!"verifying key store object {addr} hashes to {actual}")
+    pure bytes
+  else
+    throw (IO.userError s!"cannot find verifying key file or store address '{input}'")
+
+/-- The `ix verify` flag that hands the pure-Lean production path the key of `target`. -/
+def vkFlag : FormalProver.Target → String
+  | .ixvm => "ixvm-vk"
+  | .verifier => "verifier-vk"
+  | .aggregation => "aggr-vk"
+
+/-- Whether `ix verify` runs the pure-Lean production path (`verifyWrapperPure`,
+`FormalAggregate.verifyAggrRaw`) for proofs of `target`: exactly when the key of `target` is
+given by its flag (`--ixvm-vk`, `--aggr-vk`). No environment variable selects it. -/
+def productionSelected (p : Cli.Parsed) (target : FormalProver.Target) : Bool :=
+  p.hasFlag (vkFlag target)
+
+/-- The pinned Protocol `v6` verifying key, entry function index and call namespace of
+`target` (`.ixvm` or `.aggregation`) for the pure-Lean production path: the key given by
+`--ixvm-vk` / `--aggr-vk` (a `.vk` file or a 64-hex store address), which must equal the key
+pinned in `tools/formal-aiur.keys` and pass `Ix.Cert.MultiStark.StarkKey.validateV6`; the entry
+index is the pinned one. Loads no `.ixa` and calls no Rust code. -/
+def loadPinnedVk (p : Cli.Parsed) (target : FormalProver.Target) :
+    IO (ByteArray × Nat × Nat) := do
+  let name := generatedName target
+  let pin ← FormalKeys.pinned name
+  let some pinnedEntry := pin.entry
+    | throw (IO.userError s!"tools/formal-aiur.keys pins no entry index for {name}")
+  let some vkInput := (p.flag? (vkFlag target)).map (·.as! String)
+    | throw (IO.userError s!"the pure-Lean production verifier needs --{vkFlag target}")
+  let vkBytes ← readVkInput vkInput
+  FormalKeys.check name vkBytes
+  FormalKeys.checkEntry name pinnedEntry
+  if let .error err := Ix.Cert.MultiStark.StarkKey.validateV6 vkBytes then
+    throw (IO.userError s!"{name} verifying key failed pure-Lean v6 validation: {err}")
+  return (vkBytes, pinnedEntry, Aiur.functionChannel.n)
 
 /-- Read a persisted proof wrapper from the store at `addr`, checking that its
 bytes hash to `addr` before decoding. -/
@@ -746,7 +898,7 @@ def run (p : Cli.Parsed) (prove : Bool) : IO UInt32 := do
   -- Aggregation flags would otherwise be ignored here: `--binding-proof`
   -- only takes effect at an aggregate root, which this path never builds.
   for flag in #["direct-joins", "structural-above", "range", "no-cache", "aggr-artifact",
-      "binding-proof"] do
+      "fixed-ixvm-vk", "binding-proof"] do
     if p.hasFlag flag then throw (IO.userError s!"--{flag} requires --aggregate or --lanes")
   if p.hasFlag "texray" && (!prove || p.hasFlag "exec-only") then
     throw (IO.userError "--texray requires proving")
@@ -812,7 +964,8 @@ def verifyWith {Sys : Type} (p : Cli.Parsed)
   let mut tableEnvs : List Ixon.Env := []
   match ixe, manifest with
   | some ixe, some manifest =>
-    let env ← IO.ofExcept (withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile ixe))))
+    let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile ixe))
+    let env ← IO.ofExcept (withDefaultRoleBinding parts.env)
     let ctx ← IO.ofExcept (Ix.ClaimContext.ofEnv env assumeBinding)
     envCtx? := some ctx
     tableEnvs := [env]
@@ -935,14 +1088,22 @@ def verify (p : Cli.Parsed)
     (verifyShrunk : Address → Ixon.Proof → String → IO UInt32 :=
       fun _ _ _ => throw (IO.userError "shrunk IXSTARK6 verification requires aggregate context")) :
     IO UInt32 :=
-  verifyWith p verifyShrunk
-    (fun p => do
-      let registry ← FormalProver.Registry.new
-      let system ← (← artifact p registry).system
-      FormalKeys.checkSystem "ixvm" system
-      let (key, index, channel) ← system.identity false
-      pure (system, key, index, channel))
-    verifyWrapper
+  if productionSelected p .ixvm then
+    -- the pure-Lean production path: the key of `--ixvm-vk`, no `.ixa`, no Rust verifier
+    verifyWith p verifyShrunk
+      (fun p => do
+        let (key, index, channel) ← loadPinnedVk p .ixvm
+        pure ((key, index), key, index, channel))
+      (fun (key, index) wrapper => verifyWrapperPure key index wrapper)
+  else
+    verifyWith p verifyShrunk
+      (fun p => do
+        let registry ← FormalProver.Registry.new
+        let system ← (← artifact p registry).system
+        FormalKeys.checkSystem "ixvm" system
+        let (key, index, channel) ← system.identity false
+        pure (system, key, index, channel))
+      verifyWrapper
 
 end Ix.Cli.FormalAiur
 end

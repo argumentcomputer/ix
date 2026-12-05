@@ -51,35 +51,90 @@ def aggrIdentity (p : Cli.Parsed) (registry : FormalProver.Registry) :
   let aggr ← identity aggrSystem true
   return (selected, aggrSystem, aggr)
 
-/-- Aggregation-only verification context: loads and checks only the
-aggregation STARK system, reading the pinned IxVM verifying-key digest and
-entry index directly from `FormalKeys` without compiling or loading IxVM. -/
+/-- Aggregation-only verification context: the aggregation key and entry index and the
+identity blob, read without compiling or loading IxVM (the pinned IxVM verifying-key digest and
+entry index come from `FormalKeys`). On the default path it also holds the loaded aggregation
+STARK system, on which the Rust cross-check and the program source of the Lean key check run.
+On the pure-Lean production path (`--aggr-vk`) no `.ixa` is loaded and `aggrSystem?` is
+`none`. -/
 structure VerifyContext where
-  aggrArtifact : String
-  aggrSystem : FormalProver.System
   aggr : Identity
   allowed : ByteArray
+  aggrSystem? : Option FormalProver.System := none
 
 def VerifyContext.ofContext (ctx : Context) : VerifyContext :=
-  { aggrArtifact := ctx.aggrArtifact, aggrSystem := ctx.aggrSystem,
-    aggr := ctx.aggr, allowed := ctx.allowed }
+  { aggr := ctx.aggr, allowed := ctx.allowed, aggrSystem? := some ctx.aggrSystem }
 
 def VerifyContext.statementBytes (ctx : VerifyContext) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[Aggr.aggregateOuterClaim ctx.allowed ctx.aggr.index claim]
 
-/-- Load only the aggregation system and bind `allowed` against the pinned IxVM
-key digest & entry index (`FormalKeys.pinnedAllowedForAggr`). -/
+/-- The aggregation verification context of `ix verify`:
+- with `--aggr-vk`, the pure-Lean production path: the key that flag gives, which must be the
+  pinned one (`FormalAiur.loadPinnedVk`), and no system;
+- with `--fixed-ixvm-vk` (or `IX_AGGR_FIXED_IXVM_VK=1`), the table-backed fixed `kind = 0`
+  IxVM verifying-key aggregation artifact (`MultiStark.FixedIxvmKey`), whose baked-in
+  `FixedIxvmKey` digest must equal the pinned IxVM key digest
+  (`FormalKeys.pinnedAllowedForFixedIxvmAggr`, `FormalKeys.pinnedAllowedFixedIxvm`); such an
+  artifact supplied from outside needs its digest pin (`--aggr-artifact-digest`);
+- otherwise the aggregation system only, with `allowed` bound against the pinned IxVM key digest
+  and entry index (`FormalKeys.pinnedAllowedForAggr`). -/
 def verifyContext (p : Cli.Parsed) : IO VerifyContext := do
+  let fixed ← FormalAiur.fixedIxvmVkEnabled p
+  if FormalAiur.productionSelected p .aggregation then
+    if fixed then
+      throw (IO.userError "--aggr-vk cannot be combined with --fixed-ixvm-vk: fixed-IxVM-VK \
+        aggregation keys are not pinned in tools/formal-aiur.keys")
+    let (key, index, channel) ← FormalAiur.loadPinnedVk p .aggregation
+    unless channel == Aiur.functionChannel.n do
+      throw (IO.userError s!"unexpected formal call namespace: expected \
+        {Aiur.functionChannel.n}, got {channel}")
+    let allowed ← FormalKeys.pinnedAllowedForAggr key index
+    return { aggr := { key, index }, allowed }
   let registry ← FormalProver.Registry.new
-  let (aggrSelected, aggrSystem, aggr) ← aggrIdentity p registry
+  if fixed then
+    if let some aggrPath ← FormalAiur.fixedIxvmExternalArtifactPath? p then
+      let aggrSelected ← Selected.load registry aggrPath
+      checkExecutor .aggregation aggrSelected
+      let aggrSystem ← aggrSelected.system
+      let aggr ← identity aggrSystem true
+      let baked ← aggrSelected.program.fixedIxvmKey
+      let allowed ← FormalKeys.pinnedAllowedForFixedIxvmAggr aggr.key aggr.index baked
+      return { aggr, allowed, aggrSystem? := some aggrSystem }
+    let ixvmSelected ← FormalAiur.artifact p registry
+    let ixvmSystem ← ixvmSelected.system
+    let ixvm ← identity ixvmSystem false
+    FormalKeys.check "ixvm" ixvm.key
+    FormalKeys.checkEntry "ixvm" ixvm.index
+    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+    let aggrSystem ← aggrSelected.system
+    let aggr ← identity aggrSystem true
+    let baked ← aggrSelected.program.fixedIxvmKey
+    let allowed ← FormalKeys.pinnedAllowedFixedIxvm ixvm.key ixvm.index aggr.key aggr.index baked
+    return { aggr, allowed, aggrSystem? := some aggrSystem }
+  let (_, aggrSystem, aggr) ← aggrIdentity p registry
   let allowed ← FormalKeys.pinnedAllowedForAggr aggr.key aggr.index
-  return { aggrArtifact := aggrSelected.path, aggrSystem, aggr, allowed }
+  return { aggr, allowed, aggrSystem? := some aggrSystem }
 
 /-- The certified IxVM and aggregation systems of the command, whose keys
 must be the pinned ones (`FormalKeys.pinnedAllowed`); the identity blob is
-built from the pins. -/
+built from the pins. In `--fixed-ixvm-vk` mode, IxVM is checked against its
+committed pin and the aggregation artifact's baked-in `FixedIxvmKey` digest
+must equal that pinned IxVM key digest (`FormalKeys.pinnedAllowedFixedIxvm`). -/
 def context (p : Cli.Parsed) : IO Context := do
   let registry ← FormalProver.Registry.new
+  if ← FormalAiur.fixedIxvmVkEnabled p then
+    let ixvmSelected ← FormalAiur.artifact p registry
+    let ixvmSystem ← ixvmSelected.system
+    let ixvm ← identity ixvmSystem false
+    FormalKeys.check "ixvm" ixvm.key
+    FormalKeys.checkEntry "ixvm" ixvm.index
+    let aggrSelected ← FormalAiur.fixedIxvmAggregationArtifact p registry ixvm.key
+    let aggrSystem ← aggrSelected.system
+    let aggr ← identity aggrSystem true
+    let baked ← aggrSelected.program.fixedIxvmKey
+    let allowed ← FormalKeys.pinnedAllowedFixedIxvm ixvm.key ixvm.index aggr.key aggr.index baked
+    return { ixvmArtifact := ixvmSelected.path, aggrArtifact := aggrSelected.path, ixvmSystem,
+             aggrSystem, ixvm, aggr, allowed }
   let selected ← selectAll p registry #[.ixvm, .aggregation]
   let (some ixvmSelected, some aggrSelected) := (selected[0]?, selected[1]?)
     | throw (IO.userError "missing selected programs")
@@ -136,21 +191,38 @@ batch claim. -/
 def statementBytes (ctx : Keys) (claim : Ix.Claim) : ByteArray :=
   MultiStark.serializeClaims #[outerClaim ctx .aggr claim]
 
-/-- Verify an aggregation proof of `wrapper.claim`. The verifier `Ix.Cli.BatchVerifier.check`
-selects decides: the Lean verifier on the aggregation key, the root statement
-(`VerifyContext.statementBytes`) and the batch proof, cross-checked by the prover library's
-verifier, or the latter alone. -/
+/-- Verify an aggregation proof `raw` (without its `IXAGGR2` prefix) of the root statement over
+the claim bytes `outClaimBytes` (`Ix.Claim.ser` of the root claim, or a `--dynamic-claim`'s
+bytes). On the default path (a loaded aggregation system) `Ix.Cli.BatchVerifier.check` decides:
+the Lean verifier on the aggregation key, the root statement and the batch proof, cross-checked
+by the prover library's verifier, or the latter alone; then the Lean key check runs on the
+aggregation key. On the pure-Lean production path (`--aggr-vk`, no system)
+`BatchVerifier.checkProduction` decides with `Ix.Cli.PureStarkVerifier.verifyAggrRawProof`
+and the Lean verifier. -/
+def verifyAggrRaw (ctx : VerifyContext) (label : String) (outClaimBytes raw : ByteArray) :
+    IO Unit := do
+  let pub := Aggr.pubInput ctx.allowed outClaimBytes
+  let statement := MultiStark.serializeClaims #[Aiur.buildClaim ctx.aggr.index pub #[]]
+  match ctx.aggrSystem? with
+  | some system =>
+    BatchVerifier.check label ctx.aggr.key statement raw do
+      let _ ← system.verify "MultiStark::ix_aggr" (pub.map (·.val)) raw
+    BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
+      ctx.aggr.key system.fixedSource
+  | none =>
+    BatchVerifier.checkProduction label ctx.aggr.key statement raw
+      (PureStarkVerifier.verifyAggrRawProof ctx.aggr.key ctx.allowed ctx.aggr.index
+        outClaimBytes raw)
+
+/-- Verify an aggregation proof of `wrapper.claim` (`verifyAggrRaw` on the root statement
+`VerifyContext.statementBytes`). -/
 def verifyAggrWrapper (ctx : VerifyContext) (wrapper : Ixon.Proof) : IO Unit := do
   match wrapper.claim with
   | .checkEnv .. | .catalog _ => pure ()
   | _ => throw (IO.userError "aggregate must carry CheckEnv or Catalog")
   let raw ← rawProof .aggr wrapper.proof
-  BatchVerifier.check s!"aggregation proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
-    ctx.aggr.key (ctx.statementBytes wrapper.claim) raw do
-      let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
-        ((Aggr.pubInput ctx.allowed (Ix.Claim.ser wrapper.claim)).map (·.val)) raw
-  BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
-    ctx.aggr.key ctx.aggrSystem.fixedSource
+  verifyAggrRaw ctx s!"aggregation proof of claim {Address.blake3 (Ix.Claim.ser wrapper.claim)}"
+    (Ix.Claim.ser wrapper.claim) raw
 
 def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO Unit := do
   if kind == .ixvm then return ← FormalAiur.verifyWrapper ctx.ixvmSystem wrapper
@@ -159,7 +231,8 @@ def verifyWrapper (ctx : Context) (kind : ChildKind) (wrapper : Ixon.Proof) : IO
 def manifest (p : Cli.Parsed) (override : Option String := none) : IO (Ixon.Env × Ix.Shard.IxesManifestView × Array Nat) := do
   let some envPath := (p.flag? "ixe").map (·.as! String) | throw (IO.userError "aggregate requires --ixe")
   let some path := override.orElse (fun _ => (p.flag? "ixes").map (·.as! String)) | throw (IO.userError "aggregate requires --ixes")
-  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile envPath))))
+  let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile envPath))
+  let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding parts.env)
   let (view, counts) ← manifestOf env path
   return (env, view, counts)
 
@@ -394,14 +467,17 @@ def runPipeline (p : Cli.Parsed) (onRoot : Address → IO Unit := fun _ => pure 
   runController p onRoot
 
 /-- Independently verify an Endpoint 1 `IXSTARK6\0` shrunk `Fp^3` STARK proof
-(`--stark-128` transparent `v6` or `--stark-128-zk` hiding `v6-zk`) against the
-pinned aggregate key and statement (a v3 Lean-compiled Aiur envelope, or a v1
-standalone `.ixa` Aiur envelope), then print the honest trust/ZK metadata
-banner and claim statement. A v3 envelope's shrinker key must equal its pin in
+(`--stark-128` transparent `v6` or `--stark-128-zk` hiding `v6-zk`, a v3
+Lean-compiled Aiur envelope) against the pinned aggregate key and statement,
+then print the honest trust/ZK metadata banner and claim statement. The outer
+proof is one unpinned shard: the Rust verifier accepts it first, then, in Lean
+mode, CertiFRI's compact verifiers (`verifyCompactSingleBytes`,
+`verifyCompactZkBytes`) and outer key checker must accept it too
+(`BatchVerifier.checkOuter`). The envelope's shrinker key must equal its pin in
 `tools/formal-aiur.keys`, and development proofs are refused, unless
-`--dev-keys` is given. v2 (Plonkish `FixedRoot`) envelopes are refused:
-no verifier for them exists. Does not load or compile the IxVM system when
-`vctx?` is `none`. -/
+`--dev-keys` is given. v1 (standalone) and v2 (Plonkish `FixedRoot`) envelopes
+are refused: no verifier for them exists. Does not load or compile the IxVM
+system when `vctx?` is `none`. -/
 def verifyShrunkProofWith (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     (statement : String) (vctx? : Option VerifyContext := none) : IO UInt32 := do
   match wrapper.claim with
@@ -471,7 +547,8 @@ def expectedClaimForVerify (p : Cli.Parsed) : IO (Option Ix.Claim × List Ixon.E
   | none, none => pure ((none : Option Ix.Claim), ([] : List Ixon.Env))
   | none, some _ => throw (IO.userError "--ixes requires --ixe")
   | some path, none => do
-    let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding (← IO.ofExcept (Ixon.deEnvAnon (← IO.FS.readBinFile path))))
+    let parts ← IO.ofExcept (Ixon.deEnvVerifiedLazy (← IO.FS.readBinFile path))
+    let env ← IO.ofExcept (IxVM.ClaimHarness.withDefaultRoleBinding parts.env)
     let some subjects := IxVM.ClaimHarness.envCanonicalTree env | throw (IO.userError "empty environment")
     let envCtx ← IO.ofExcept (Ix.ClaimContext.ofEnv env false)
     let statement : CheckEnvTrees := { ctx := envCtx, subjects, assumptions := none }

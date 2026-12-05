@@ -1019,6 +1019,10 @@ pub struct AiurShrinkVerifyReport {
   pub hops: u8,
   pub lowering: AiurLowering,
   pub key_policy: AiurKeyPolicy,
+  /// Whether the outer verifying key was actually compared against a committed
+  /// `tools/formal-aiur.keys` pin during verification (`false` under
+  /// `--dev-keys` or direct unpinned verifier calls, closing `D2b-9`).
+  pub pin_verified: bool,
   pub shrinker_vk_digest: [u8; 32],
   pub inner_vk_digest: [u8; 32],
   pub claim_digest: [u8; 32],
@@ -1041,6 +1045,7 @@ impl AiurShrinkVerifyReport {
     verify_ms: f64,
     active_circuits: usize,
     total_circuits: usize,
+    pin_verified: bool,
   ) -> Self {
     Self {
       mode: header.mode,
@@ -1048,6 +1053,7 @@ impl AiurShrinkVerifyReport {
       hops: header.hops,
       lowering: header.lowering,
       key_policy: header.key_policy,
+      pin_verified,
       shrinker_vk_digest: header.shrinker_vk_digest,
       inner_vk_digest: header.inner_vk_digest,
       claim_digest: header.claim_digest,
@@ -1081,9 +1087,12 @@ impl AiurShrinkVerifyReport {
       ),
     };
     let (kib_whole, kib_tenth) = breakdown::kib_tenths(self.envelope_bytes);
-    let key_label = match self.key_policy {
-      AiurKeyPolicy::Pinned => "Pinned VK : ",
-      AiurKeyPolicy::Development => {
+    let key_label = match (self.key_policy, self.pin_verified) {
+      (AiurKeyPolicy::Pinned, true) => "Pinned VK : ",
+      (AiurKeyPolicy::Pinned, false) => {
+        "Unchecked : UNVERIFIED pin (--dev-keys / no pin checked) "
+      },
+      (AiurKeyPolicy::Development, _) => {
         "Dev VK    : UNPINNED development key (--dev-keys) "
       },
     };
@@ -1153,16 +1162,18 @@ pub fn default_wide_capacities_log(
   let mut out = Vec::with_capacity(order.len());
   for &ci in &order {
     if let Some(&rom_width) = mem_by_ci.get(&ci) {
-      // Sized from `m16384w64-v3.layout.json` measurements of CompressWrap on
-      // full Init+Std/Mathlib roots (plus headroom for Hop-1 & Hop-2).
+      // Sized from `m16384w64-v5.layout.json` and Blackwell Init+Std/Mathlib
+      // `CompressWrap` / `StarkShrink` measurements (with headroom so neither
+      // `ROM:5`/`ROM:32`/`ROM:34` nor unlisted ROM widths fall back to 2^11
+      // and overflow on full roots).
       let rom_log: u8 = match rom_width {
         3 => 21,
-        10 => 20,
-        7 => 19,
-        6 | 32 => 17,
-        4 => 15,
-        34 => 14,
-        _ => 11,
+        10 | 32 => 20,
+        6 => 18,
+        4 | 5 | 34 => 17,
+        26 => 14,
+        // Covers `ROM:7` and any unlisted ROM widths (`<= 524,288` rows).
+        _ => 19,
       };
       out.push(rom_log.min(max_log));
     } else if stats[ci].preprocessed_height != 0 {
@@ -1682,6 +1693,7 @@ impl AiurStarkShrinker {
       verify_ms,
       active_circuits,
       backend.num_circuits(),
+      self.outer.key_policy == AiurKeyPolicy::Pinned,
     );
     Ok(AiurShrinkOutput {
       envelope_bytes,
@@ -1821,6 +1833,7 @@ impl AiurStarkShrinkerVerifier {
       verify_ms,
       active_circuits,
       backend.num_circuits(),
+      false,
     );
     let inputs = OuterProofInputs {
       zk: self.mode.is_zk(),
@@ -2261,11 +2274,13 @@ pub fn verify_aiur_with_package_inputs(
     header.key_policy,
   )?;
   keys.check_derived(mode, params, verifier.vk_digest())?;
-  verifier.verify_with_inputs(
+  let (mut report, inputs) = verifier.verify_with_inputs(
     envelope_bytes,
     &expected.key_digest,
     &expected.claims_digest,
-  )
+  )?;
+  report.pin_verified = matches!(keys, AiurKeys::Pinned(_));
+  Ok((report, inputs))
 }
 
 /// The pins of the pinned configuration for every admitted profile, derived
@@ -2946,7 +2961,8 @@ mod tests {
       AiurLowering::CompiledTraceV1,
     );
     let header = peek_aiur_header(&bytes).unwrap();
-    let zk = AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5).banner();
+    let zk =
+      AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5, true).banner();
     assert!(zk.contains("BLINDED"), "{zk}");
     assert!(zk.contains("not fixed by the verifier"), "{zk}");
     assert!(zk.contains("no hiding property is proved"), "{zk}");
@@ -2955,12 +2971,17 @@ mod tests {
     assert!(zk.contains("1536 bytes (1.5 KiB;"), "{zk}");
     assert!(zk.contains("3/5 circuits active"), "{zk}");
     assert!(zk.contains("Pinned VK"), "{zk}");
+    let unverified_pin =
+      AiurShrinkVerifyReport::build(&header, 1536, 1.0, 3, 5, false).banner();
+    assert!(unverified_pin.contains("UNVERIFIED pin"), "{unverified_pin}");
+    assert!(!unverified_pin.contains("Pinned VK"), "{unverified_pin}");
     let dev = AiurShrinkVerifyReport::build(
       &AiurShrinkHeader { key_policy: AiurKeyPolicy::Development, ..header },
       1536,
       1.0,
       3,
       5,
+      false,
     )
     .banner();
     assert!(dev.contains("UNPINNED development key"), "{dev}");
@@ -3143,6 +3164,183 @@ mod tests {
       bd_v6.summary_line(),
       bd_zk.summary_line()
     );
+
+    // 4. Full v3 envelope + AiurKeys + cross-mode re-header tamper matrix
+    //    (the base's `005fe62b49`, on the one-shard outer proof form the
+    //    shrinker writes).
+    let inner_vk_digest = [0x22; 32];
+    let claim_digest = [0x33; 32];
+    let pinned_v6 = synthetic_key(
+      ShrinkMode::Stark128,
+      AIUR_FAST_PARAMS,
+      AiurKeyPolicy::Pinned,
+      &sys_v6.vk_digest,
+    );
+    let pinned_zk = synthetic_key(
+      ShrinkMode::Stark128Zk,
+      AIUR_FAST_PARAMS,
+      AiurKeyPolicy::Pinned,
+      &sys_zk.vk_digest,
+    );
+    assert_ne!(pinned_v6, pinned_zk);
+    let pins = AiurPins::new(vec![
+      AiurPin {
+        mode: ShrinkMode::Stark128,
+        params: AIUR_FAST_PARAMS,
+        digest: pinned_v6,
+      },
+      AiurPin {
+        mode: ShrinkMode::Stark128Zk,
+        params: AIUR_FAST_PARAMS,
+        digest: pinned_zk,
+      },
+    ])
+    .unwrap();
+    let keys = AiurKeys::Pinned(&pins);
+
+    // Canonical v3 envelopes carrying the real compact-v1 payloads.
+    let make_env = |mode: ShrinkMode,
+                    key_policy: AiurKeyPolicy,
+                    vk_digest: [u8; 32],
+                    proof_bytes: Vec<u8>| {
+      let header = AiurShrinkHeader {
+        mode,
+        params: AIUR_FAST_PARAMS,
+        hops: PINNED_HOPS,
+        lowering: PINNED_LOWERING,
+        zk_randomizer_width: u16::try_from(mode.expected_randomizer_width())
+          .unwrap(),
+        min_log_degree: u16::try_from(mode.expected_min_log_degree(
+          AIUR_FAST_PARAMS.num_queries,
+          AIUR_FAST_PARAMS.max_log_arity,
+        ))
+        .unwrap(),
+        shrinker_vk_digest: vk_digest,
+        inner_vk_digest,
+        claim_digest,
+        key_policy,
+        proof_len: u64::try_from(proof_bytes.len()).unwrap(),
+      };
+      AiurShrinkEnvelope { header, proof_bytes }.to_bytes().unwrap()
+    };
+
+    let env_v6 = make_env(
+      ShrinkMode::Stark128,
+      AiurKeyPolicy::Pinned,
+      pinned_v6,
+      compact_v6.clone(),
+    );
+    let env_zk = make_env(
+      ShrinkMode::Stark128Zk,
+      AiurKeyPolicy::Pinned,
+      pinned_zk,
+      compact_zk.clone(),
+    );
+
+    // Header admission passes on honest pinned envelopes.
+    let h_v6 = peek_aiur_header(&env_v6).unwrap();
+    let h_zk = peek_aiur_header(&env_zk).unwrap();
+    admit(keys, &h_v6, &pinned_v6).unwrap();
+    admit(keys, &h_zk, &pinned_zk).unwrap();
+
+    // Re-header a raw compact-v1 v6 proof as v6-zk (with a valid pinned v6-zk
+    // key) and vice versa: the header passes, the compact decoder must fail.
+    let forged_as_zk = make_env(
+      ShrinkMode::Stark128Zk,
+      AiurKeyPolicy::Pinned,
+      pinned_zk,
+      compact_v6,
+    );
+    admit(keys, &peek_aiur_header(&forged_as_zk).unwrap(), &pinned_zk).unwrap();
+    assert!(
+      compact_codec::decode_v6_zk(
+        &sys_zk,
+        &AiurShrinkEnvelope::from_bytes(&forged_as_zk).unwrap().proof_bytes
+      )
+      .is_err(),
+      "v6-zk decoder accepted a re-headered raw v6 compact-v1 proof"
+    );
+
+    let forged_as_v6 = make_env(
+      ShrinkMode::Stark128,
+      AiurKeyPolicy::Pinned,
+      pinned_v6,
+      compact_zk,
+    );
+    admit(keys, &peek_aiur_header(&forged_as_v6).unwrap(), &pinned_v6).unwrap();
+    assert!(
+      compact_codec::decode_v6(
+        &sys_v6,
+        &AiurShrinkEnvelope::from_bytes(&forged_as_v6).unwrap().proof_bytes
+      )
+      .is_err(),
+      "v6 decoder accepted a re-headered raw v6-zk compact-v1 proof"
+    );
+
+    // A proof_len that disagrees with the payload is refused by the builder.
+    let mut bad_len_env = AiurShrinkEnvelope::from_bytes(&env_v6).unwrap();
+    bad_len_env.header.proof_len += 1;
+    assert!(bad_len_env.to_bytes().is_err());
+
+    // verify_aiur_with_package fails closed on LeanWideV1 without an exporter
+    // and on truncated or corrupted outer `.ixa` package bytes.
+    let stmt =
+      Statement { key_digest: inner_vk_digest, claims_digest: claim_digest };
+    let opts = AiurShrinkerOptions::default();
+    let lean_wide_env = dummy_v3_envelope(
+      ShrinkMode::Stark128,
+      AIUR_FAST_PARAMS,
+      1,
+      AiurLowering::LeanWideV1,
+    );
+    let err_no_exp = verify_aiur_with_package(
+      AiurPackages { outer: b"not-an-ixa", hop1: None, hop1_layout: None },
+      &lean_wide_env,
+      None,
+      &stmt,
+      &opts,
+      None,
+      AiurKeys::Development,
+    )
+    .unwrap_err();
+    assert!(err_no_exp.contains("wide_export"), "{err_no_exp}");
+
+    let err_corrupt_pkg = verify_aiur_with_package(
+      AiurPackages { outer: b"truncated-ixa", hop1: None, hop1_layout: None },
+      &env_v6,
+      Some(ShrinkMode::Stark128),
+      &stmt,
+      &opts,
+      None,
+      keys,
+    )
+    .unwrap_err();
+    assert!(!err_corrupt_pkg.is_empty());
+  }
+
+  #[test]
+  fn v3_verifier_admits_only_the_shipped_profiles() {
+    for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+      for params in [AIUR_DEFAULT_PARAMS, AIUR_FAST_PARAMS, AIUR_COMPACT_PARAMS]
+      {
+        let h = synthetic_header(mode, params, AiurKeyPolicy::Pinned, [0; 32]);
+        assert_eq!(
+          admitted_aiur_profile(&h, &AIUR_PROFILES).unwrap(),
+          (mode, params)
+        );
+      }
+      // Floor-passing but unadmitted profiles MUST be rejected fail-closed.
+      for params in [
+        OuterFriParams::CUDA_COMPACT_128,
+        OuterFriParams { num_queries: 59, ..AIUR_DEFAULT_PARAMS },
+        OuterFriParams { query_proof_of_work_bits: 32, ..AIUR_FAST_PARAMS },
+      ] {
+        params.check().unwrap();
+        let h = synthetic_header(mode, params, AiurKeyPolicy::Pinned, [0; 32]);
+        let err = admitted_aiur_profile(&h, &AIUR_PROFILES).unwrap_err();
+        assert!(err.contains("not an admitted"), "{err}");
+      }
+    }
   }
 
   fn build_tiny_inner_v6_proof() -> (Vec<u8>, Vec<u8>, Vec<u8>) {
@@ -3160,8 +3358,10 @@ mod tests {
       )],
       ..Default::default()
     }];
-    let (system, pk) =
-      System::new(GoldilocksBlake3V6Config::new(cp, fp), inputs);
+    let (system, pk) = System::new(
+      GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+      inputs,
+    );
     let claims =
       vec![vec![Val::ONE, Val::ZERO, Val::from_u64(3), Val::from_u64(9)]];
     let witness = SystemWitness::from_stage_1(
@@ -3222,7 +3422,7 @@ mod tests {
     }
     let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent()?.parent()?;
     let cache_dir = repo_root.join(".lake/aiur");
-    std::fs::read_dir(&cache_dir)
+    let mut candidates: Vec<(u8, PathBuf)> = std::fs::read_dir(&cache_dir)
       .ok()?
       .flatten()
       .map(|entry| entry.path())
@@ -3231,8 +3431,19 @@ mod tests {
         let rank = cached_package_rank(path.file_name()?.to_str()?)?;
         Some((rank, path))
       })
-      .min()
-      .map(|(_, path)| path)
+      .collect();
+    candidates.sort();
+    // Both `aggregation` (`MultiStark::ix_aggr`) and `verifier`
+    // (`MultiStark::verify_multi_stark_proof`) cache under `stark-export-*.ixa`;
+    // pick the highest-ranked package that actually exposes a shrinker verifier
+    // entrypoint.
+    candidates.into_iter().find_map(|(_, path)| {
+      let bytes = std::fs::read(&path).ok()?;
+      let (checked, _) = Package::decode(&bytes).ok()?.traced().ok()?;
+      let program = checked.check_field::<Val>().ok()?;
+      AiurEntrypoint::detect(&program).ok()?;
+      Some(path)
+    })
   }
 
   /// End-to-end CPU integration test when a compiled `StarkShrink` /

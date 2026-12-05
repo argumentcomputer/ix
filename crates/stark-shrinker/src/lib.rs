@@ -19,6 +19,7 @@ pub mod breakdown;
 pub mod compact_codec;
 pub mod envelope;
 pub mod params;
+pub mod v7;
 
 use multi_stark::{p3_field::PrimeCharacteristicRing, types::Val};
 

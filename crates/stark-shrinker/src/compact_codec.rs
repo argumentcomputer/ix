@@ -14,6 +14,7 @@
 //! decoder with an explicit error (see `check_inactive_fixed_height`).
 
 use multi_stark::{
+  batch::{BatchPreamble, BatchProof, ShardHeader},
   config::ProofConfig,
   expr::Source,
   p3_adapter::zk::{HidingMultiProof, ZK_LEAF_SALT_BYTES},
@@ -668,11 +669,101 @@ pub fn decode_v6(
   bytes: &[u8],
 ) -> Result<Proof<GoldilocksBlake3V6Config>, String> {
   let mut cur = Cursor::new(bytes);
+  let proof = decode_v6_from_cursor(system, &mut cur)?;
+  cur.finish()?;
+  Ok(proof)
+}
+
+/// Canonical fixed-shape compact encoding of a 1-shard transparent Protocol `v6`
+/// pinned `BatchProof` (proof followed by its fixed-shape `ShardPins`).
+pub fn encode_v6_pinned(
+  system: &System<GoldilocksBlake3V6Config>,
+  batch: &BatchProof<GoldilocksBlake3V6Config>,
+) -> Result<Vec<u8>, String> {
+  if batch.proofs.len() != 1
+    || batch.preamble.headers.len() != 1
+    || !batch.preamble.messages.is_empty()
+    || batch.pinned.len() != 1
+  {
+    return Err(
+      "compact codec: pinned v6 batch must have 1 shard and no messages".into(),
+    );
+  }
+  let proof = &batch.proofs[0];
+  let shard_pins = &batch.pinned[0];
+  let active_indices: Vec<usize> = proof
+    .active
+    .iter()
+    .enumerate()
+    .filter_map(|(ci, &a)| a.then_some(ci))
+    .collect();
+  if shard_pins.len() != active_indices.len() {
+    return Err("compact codec: pinned circuit count mismatch".into());
+  }
+  let mut out = encode_v6(system, proof)?;
+  for (&ci, row) in active_indices.iter().zip(shard_pins) {
+    let expected = system.pinned_width(ci);
+    if row.len() != expected {
+      return Err(format!(
+        "compact codec: circuit {ci} pinned width {} != expected {expected}",
+        row.len()
+      ));
+    }
+    for &val in row {
+      write_ext3(&mut out, val);
+    }
+  }
+  Ok(out)
+}
+
+/// Fail-closed canonical fixed-shape decoder for a 1-shard transparent Protocol
+/// `v6` pinned `BatchProof`. Reconstructs the single-shard preamble from the
+/// decoded proof header and the caller-supplied `claims`.
+pub fn decode_v6_pinned(
+  system: &System<GoldilocksBlake3V6Config>,
+  claims: &[Vec<Val>],
+  bytes: &[u8],
+) -> Result<BatchProof<GoldilocksBlake3V6Config>, String> {
+  let mut cur = Cursor::new(bytes);
+  let proof = decode_v6_from_cursor(system, &mut cur)?;
+  let active_indices: Vec<usize> = proof
+    .active
+    .iter()
+    .enumerate()
+    .filter_map(|(ci, &a)| a.then_some(ci))
+    .collect();
+  let mut shard_pins = Vec::with_capacity(active_indices.len());
+  for &ci in &active_indices {
+    let expected = system.pinned_width(ci);
+    let mut row = Vec::with_capacity(expected);
+    for _ in 0..expected {
+      row.push(cur.read_ext3()?);
+    }
+    shard_pins.push(row);
+  }
+  cur.finish()?;
+  let header = ShardHeader {
+    active: proof.active.clone(),
+    stage_1_trace: proof.commitments.stage_1_trace.clone(),
+    log_degrees: proof.log_degrees.clone(),
+    claims: claims.to_vec(),
+  };
+  Ok(BatchProof {
+    preamble: BatchPreamble { headers: vec![header], messages: Vec::new() },
+    proofs: vec![proof],
+    pinned: vec![shard_pins],
+  })
+}
+
+fn decode_v6_from_cursor(
+  system: &System<GoldilocksBlake3V6Config>,
+  cur: &mut Cursor<'_>,
+) -> Result<Proof<GoldilocksBlake3V6Config>, String> {
   let version = cur.read_u8()?;
   if version != CODEC_VERSION {
     return Err(format!("compact codec: unsupported version {version}"));
   }
-  let active = decode_active_bits(&mut cur, system.circuits.len())?;
+  let active = decode_active_bits(cur, system.circuits.len())?;
   let num_active = active.iter().filter(|&&a| a).count();
   let log_degrees = cur.take(num_active)?.to_vec();
   let layout = compute_layout(
@@ -733,7 +824,7 @@ pub fn decode_v6(
 
   let mut input_openings = Vec::with_capacity(layout.batch_widths.len());
   for widths in &layout.batch_widths {
-    let opened_values = read_input_rows(&mut cur, layout.num_queries, widths)?;
+    let opened_values = read_input_rows(cur, layout.num_queries, widths)?;
     let opening_proof = cur.read_pruned_hashes()?;
     input_openings.push(BatchMultiOpening { opened_values, opening_proof });
   }
@@ -757,7 +848,6 @@ pub fn decode_v6(
     });
   }
 
-  cur.finish()?;
   Ok(Proof {
     active,
     commitments,
@@ -990,9 +1080,13 @@ mod tests {
   use super::*;
   use crate::params::OuterFriParams;
   use multi_stark::{
-    expr::Expr, lookup::Lookup, p3_adapter::zk::ZK_RANDOMIZER_WIDTH,
-    p3_field::PrimeCharacteristicRing, p3_matrix::dense::RowMajorMatrix,
-    system::CircuitInputs, types::FriBatching,
+    expr::Expr,
+    lookup::Lookup,
+    p3_adapter::zk::ZK_RANDOMIZER_WIDTH,
+    p3_field::PrimeCharacteristicRing,
+    p3_matrix::dense::RowMajorMatrix,
+    system::{CircuitInputs, System},
+    types::FriBatching,
   };
 
   const PARAMS: OuterFriParams = OuterFriParams {
@@ -1141,5 +1235,411 @@ mod tests {
       panic!("tampered log degree decoded");
     };
     assert_tall_inactive_fixed_error(&err);
+  }
+
+  /// Three circuits (so `num_circuits % 8 == 3`, exposing 5 unused active
+  /// bitmap padding bits) with fast 128-bit `mla=3, lfp=8, qpow=16` parameters.
+  fn test_circuits() -> Vec<CircuitInputs<Val>> {
+    let one = Expr::constant(Val::ONE);
+    let c0 = CircuitInputs {
+      main_width: 3,
+      constraints: vec![Expr::main(0) * Expr::main(0) - Expr::main(1)],
+      lookups: vec![Lookup::pull(
+        Expr::main(2),
+        vec![
+          one.clone(),
+          Expr::constant(Val::ZERO),
+          Expr::main(0),
+          Expr::main(1),
+        ],
+      )],
+      ..Default::default()
+    };
+    let c1 = CircuitInputs {
+      main_width: 2,
+      constraints: vec![Expr::main(0) - Expr::main(1)],
+      lookups: vec![Lookup::push(
+        Expr::constant(Val::ZERO),
+        vec![
+          one.clone(),
+          Expr::constant(Val::ZERO),
+          Expr::main(0),
+          Expr::main(1),
+        ],
+      )],
+      ..Default::default()
+    };
+    let c2 = CircuitInputs {
+      main_width: 2,
+      constraints: vec![Expr::main(0) - Expr::main(1)],
+      lookups: vec![Lookup::push(
+        Expr::constant(Val::ZERO),
+        vec![one, Expr::constant(Val::ZERO), Expr::main(0), Expr::main(1)],
+      )],
+      ..Default::default()
+    };
+    vec![c0, c1, c2]
+  }
+
+  fn test_traces(rows: usize) -> Vec<RowMajorMatrix<Val>> {
+    let mut t0 = Val::zero_vec(rows * 3);
+    t0[0] = Val::from_u64(5);
+    t0[1] = Val::from_u64(25);
+    t0[2] = Val::ONE;
+    let mut t1 = Val::zero_vec(rows * 2);
+    t1[0] = Val::from_u64(7);
+    t1[1] = Val::from_u64(7);
+    let mut t2 = Val::zero_vec(rows * 2);
+    t2[0] = Val::from_u64(9);
+    t2[1] = Val::from_u64(9);
+    vec![
+      RowMajorMatrix::new(t0, 3),
+      RowMajorMatrix::new(t1, 2),
+      RowMajorMatrix::new(t2, 2),
+    ]
+  }
+
+  fn test_params() -> OuterFriParams {
+    OuterFriParams {
+      log_blowup: 4,
+      num_queries: 66,
+      commit_proof_of_work_bits: 0,
+      query_proof_of_work_bits: 20,
+      cap_height: 0,
+      max_log_arity: 3,
+      log_final_poly_len: 8,
+    }
+  }
+
+  #[test]
+  fn compact_codec_v6_and_v6_zk_negative_tamper_controls() {
+    let params = test_params();
+    let rows = 1usize << 11;
+    let claim = vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)];
+
+    let (sys_v6, pk_v6) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        None,
+      ),
+      test_circuits(),
+    );
+    let stage1_v6 = sys_v6.prove_stage_1_streaming(test_traces(rows));
+    let proof_v6 =
+      sys_v6.prove_committed(&pk_v6, &[claim.as_slice()], stage1_v6);
+    let bytes_v6 = encode_v6(&sys_v6, &proof_v6).unwrap();
+
+    let (sys_zk, pk_zk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6ZkConfig::with_options(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        ZK_RANDOMIZER_WIDTH,
+        None,
+      ),
+      test_circuits(),
+    );
+    let stage1_zk = sys_zk.prove_stage_1_streaming(test_traces(rows));
+    let proof_zk =
+      sys_zk.prove_committed(&pk_zk, &[claim.as_slice()], stage1_zk);
+    let bytes_zk = encode_v6_zk(&sys_zk, &proof_zk).unwrap();
+
+    // Baseline roundtrip verifies cleanly.
+    sys_v6
+      .verify(&claim, &decode_v6(&sys_v6, &bytes_v6).unwrap())
+      .expect("v6 roundtrip");
+    sys_zk
+      .verify(&claim, &decode_v6_zk(&sys_zk, &bytes_zk).unwrap())
+      .expect("v6-zk roundtrip");
+
+    // 1. Empty, unsupported version, trailing byte, and structural truncations.
+    fn expect_err<T>(res: Result<T, String>) -> String {
+      match res {
+        Ok(_) => panic!("expected decode error"),
+        Err(e) => e,
+      }
+    }
+    assert!(decode_v6(&sys_v6, &[]).is_err());
+    assert!(decode_v6_zk(&sys_zk, &[]).is_err());
+
+    for bad_ver in [0u8, 2, 0xff] {
+      let mut b = bytes_v6.clone();
+      b[0] = bad_ver;
+      assert!(expect_err(decode_v6(&sys_v6, &b)).contains("version"));
+
+      let mut b = bytes_zk.clone();
+      b[0] = bad_ver;
+      assert!(expect_err(decode_v6_zk(&sys_zk, &b)).contains("version"));
+    }
+
+    let mut ext_v6 = bytes_v6.clone();
+    ext_v6.push(0);
+    assert!(expect_err(decode_v6(&sys_v6, &ext_v6)).contains("trailing"));
+    let mut ext_zk = bytes_zk.clone();
+    ext_zk.push(0);
+    assert!(expect_err(decode_v6_zk(&sys_zk, &ext_zk)).contains("trailing"));
+
+    for cut in [
+      1usize,
+      2,
+      5,
+      32,
+      128,
+      bytes_v6.len() / 2,
+      bytes_v6.len() - 32,
+      bytes_v6.len() - 1,
+    ] {
+      assert!(decode_v6(&sys_v6, &bytes_v6[..cut]).is_err(), "v6 cut {cut}");
+    }
+    for cut in [
+      1usize,
+      2,
+      5,
+      32,
+      128,
+      bytes_zk.len() / 2,
+      bytes_zk.len() - 32,
+      bytes_zk.len() - 1,
+    ] {
+      assert!(decode_v6_zk(&sys_zk, &bytes_zk[..cut]).is_err(), "zk cut {cut}");
+    }
+
+    // 2. Non-canonical active bitmap padding bits (3 circuits => bits 3..7 unused)
+    //    and all-zero active bitmap (no active circuits).
+    for (label, is_zk) in [("v6", false), ("v6-zk", true)] {
+      let mut bad_pad = if is_zk { bytes_zk.clone() } else { bytes_v6.clone() };
+      bad_pad[1] |= 0x80; // unused top padding bit
+      let err = if is_zk {
+        expect_err(decode_v6_zk(&sys_zk, &bad_pad))
+      } else {
+        expect_err(decode_v6(&sys_v6, &bad_pad))
+      };
+      assert!(err.contains("padding"), "{label}: {err}");
+
+      let mut zero_active =
+        if is_zk { bytes_zk.clone() } else { bytes_v6.clone() };
+      zero_active[1] = 0;
+      let err = if is_zk {
+        expect_err(decode_v6_zk(&sys_zk, &zero_active))
+      } else {
+        expect_err(decode_v6(&sys_v6, &zero_active))
+      };
+      assert!(err.contains("no active"), "{label}: {err}");
+    }
+
+    // 3. Non-canonical Goldilocks field element (>= Val::ORDER_U64) in
+    //    intermediate_accumulators (immediately after version + 1B active + 3B log_degrees).
+    let acc_off = 1 + 1 + 3;
+    for (label, is_zk) in [("v6", false), ("v6-zk", true)] {
+      for bad_word in [Val::ORDER_U64, u64::MAX] {
+        let mut bad = if is_zk { bytes_zk.clone() } else { bytes_v6.clone() };
+        bad[acc_off..acc_off + 8].copy_from_slice(&bad_word.to_le_bytes());
+        let err = if is_zk {
+          expect_err(decode_v6_zk(&sys_zk, &bad))
+        } else {
+          expect_err(decode_v6(&sys_v6, &bad))
+        };
+        assert!(err.contains("noncanonical"), "{label}: {err}");
+      }
+    }
+
+    // 4. Invalid FRI log_arity (0 and > max_log_arity) & OOM DoS count guards.
+    //    Header layout before num_rounds:
+    //    1 (ver) + 1 (active) + 3 (log_deg) + 3*24 (acc) + 3*32 (caps) + OOD.
+    let v6_layout = compute_layout(
+      &sys_v6,
+      sys_v6.config.cap_height(),
+      sys_v6.config.fri_parameters(),
+      &proof_v6.active,
+      &proof_v6.log_degrees,
+    )
+    .unwrap();
+    let v6_ood_bytes: usize = v6_layout
+      .ood_shapes
+      .iter()
+      .flat_map(|r| r.iter())
+      .map(|&(pts, w)| pts * w * 24)
+      .sum();
+    let v6_rounds_off = 1 + 1 + 3 + 3 * 24 + 3 * 32 + v6_ood_bytes;
+    let v6_num_rounds = usize::from(bytes_v6[v6_rounds_off]);
+    assert!(v6_num_rounds >= 1);
+    for bad_arity in [0u8, 4u8] {
+      let mut bad = bytes_v6.clone();
+      bad[v6_rounds_off + 1] = bad_arity;
+      assert!(
+        expect_err(decode_v6(&sys_v6, &bad)).contains("log_arity"),
+        "arity {bad_arity}"
+      );
+    }
+    // Change first round arity from 3 to 1 (total reduction mismatch).
+    {
+      let mut bad = bytes_v6.clone();
+      bad[v6_rounds_off + 1] = 1;
+      assert!(decode_v6(&sys_v6, &bad).is_err());
+    }
+
+    // Excessive sibling hash count / excessive salt group count OOM guard.
+    let mut cur = Cursor::new(&[0xff, 0xff, 0xff, 0x7f, 0, 0, 0, 0]);
+    assert!(cur.read_pruned_hashes().unwrap_err().contains("exceeds"));
+    let mut cur = Cursor::new(&[65, 0]); // groups = 65 > 64
+    assert!(cur.read_hiding_multi().unwrap_err().contains("excessive"));
+    let mut cur = Cursor::new(&[1, 0, 0xff, 0xff, 0xff, 0x7f]);
+    assert!(cur.read_hiding_multi().unwrap_err().contains("exceeds"));
+
+    // 5. Targeted component bit-flips across commitments, OOD, final_poly,
+    //    query PoW witness, Merkle sibling hashes, and ZK salts must NEVER pass
+    //    decode + verify!
+    let v6_cap_off = 1 + 1 + 3 + 3 * 24;
+    let v6_ood_off = v6_cap_off + 3 * 32;
+    let v6_qpow_off = v6_rounds_off
+      + 1
+      + v6_num_rounds
+      + v6_num_rounds * 32
+      + v6_num_rounds * 8;
+    let v6_final_off = v6_qpow_off + 8;
+    for (name, off) in [
+      ("stage1_cap", v6_cap_off),
+      ("stage2_cap", v6_cap_off + 32),
+      ("quotient_cap", v6_cap_off + 64),
+      ("ood_eval", v6_ood_off),
+      ("query_pow", v6_qpow_off),
+      ("final_poly", v6_final_off),
+      ("merkle_tail", bytes_v6.len() - 16),
+    ] {
+      let mut bad = bytes_v6.clone();
+      bad[off] ^= 0x01;
+      if let Ok(decoded) = decode_v6(&sys_v6, &bad) {
+        assert!(
+          sys_v6.verify(&claim, &decoded).is_err(),
+          "v6 accepted mutated {name}"
+        );
+      }
+    }
+
+    let zk_cap_off = 1 + 1 + 3 + 3 * 24;
+    let zk_ood_off = zk_cap_off + 3 * 32;
+    for (name, off) in [
+      ("zk_stage1_cap", zk_cap_off),
+      ("zk_stage2_cap", zk_cap_off + 32),
+      ("zk_quotient_cap", zk_cap_off + 64),
+      ("zk_ood_eval", zk_ood_off),
+      ("zk_mid_payload", bytes_zk.len() / 2),
+      ("zk_tail_merkle_or_salt", bytes_zk.len() - 16),
+    ] {
+      let mut bad = bytes_zk.clone();
+      bad[off] ^= 0x01;
+      if let Ok(decoded) = decode_v6_zk(&sys_zk, &bad) {
+        assert!(
+          sys_zk.verify(&claim, &decoded).is_err(),
+          "v6-zk accepted mutated {name}"
+        );
+      }
+    }
+  }
+
+  #[test]
+  fn compact_codec_v6_pinned_roundtrip_and_negative_controls() {
+    use multi_stark::{batch::ShardInput, system::SystemWitness};
+
+    let params = test_params();
+    let rows = 1usize << 11;
+    let claim = vec![Val::ONE, Val::ZERO, Val::from_u64(5), Val::from_u64(25)];
+
+    let (sys, pk) = System::new_without_preprocessed(
+      GoldilocksBlake3V6Config::with_device(
+        params.commitment(),
+        params.fri(),
+        FriBatching::Tensor,
+        None,
+      )
+      .with_stage_1_pinning(true),
+      test_circuits(),
+    );
+    let witness = SystemWitness::from_stage_1(test_traces(rows), &sys);
+    let batch = sys.prove_batch(
+      &pk,
+      vec![ShardInput { claims: vec![claim.clone()], witness }],
+      vec![],
+    );
+    sys.verify_one_shard(&[claim.as_slice()], &batch).expect("pinned native");
+
+    let wire = encode_v6_pinned(&sys, &batch).unwrap();
+    let decoded =
+      decode_v6_pinned(&sys, std::slice::from_ref(&claim), &wire).unwrap();
+    assert_eq!(encode_v6_pinned(&sys, &decoded).unwrap(), wire);
+    sys
+      .verify_one_shard(&[claim.as_slice()], &decoded)
+      .expect("pinned compact roundtrip");
+
+    // Unpinned compact-v1 payload (lacking the ShardPins trailer) must fail.
+    let unpinned_wire = encode_v6(&sys, &batch.proofs[0]).unwrap();
+    assert!(
+      decode_v6_pinned(&sys, std::slice::from_ref(&claim), &unpinned_wire)
+        .is_err(),
+      "decode_v6_pinned accepted unpinned compact-v1 payload"
+    );
+
+    // Trailing byte and truncated pinned trailer must fail.
+    let mut ext = wire.clone();
+    ext.push(0);
+    assert!(
+      decode_v6_pinned(&sys, std::slice::from_ref(&claim), &ext).is_err()
+    );
+    assert!(
+      decode_v6_pinned(
+        &sys,
+        std::slice::from_ref(&claim),
+        &wire[..wire.len() - 1]
+      )
+      .is_err()
+    );
+    assert!(
+      decode_v6_pinned(
+        &sys,
+        std::slice::from_ref(&claim),
+        &wire[..wire.len() - 24]
+      )
+      .is_err()
+    );
+
+    // Noncanonical Goldilocks word in the pinned trailer must fail decode.
+    let mut noncanon_pin = wire.clone();
+    let last_word = noncanon_pin.len() - 8;
+    noncanon_pin[last_word..].copy_from_slice(&Val::ORDER_U64.to_le_bytes());
+    let err = match decode_v6_pinned(
+      &sys,
+      std::slice::from_ref(&claim),
+      &noncanon_pin,
+    ) {
+      Ok(_) => panic!("expected noncanonical error"),
+      Err(e) => e,
+    };
+    assert!(err.contains("noncanonical"), "{err}");
+
+    // 1-bit flip in the pinned trailer must fail verification.
+    let mut bad_pin = wire.clone();
+    let pin_off = bad_pin.len() - 16;
+    bad_pin[pin_off] ^= 0x01;
+    if let Ok(decoded_bad) =
+      decode_v6_pinned(&sys, std::slice::from_ref(&claim), &bad_pin)
+    {
+      assert!(
+        sys.verify_one_shard(&[claim.as_slice()], &decoded_bad).is_err(),
+        "pinned v6 verifier accepted mutated ShardPins value"
+      );
+    }
+
+    // Wrong claim supplied to decode_v6_pinned must fail verification.
+    let mut wrong_claim = claim;
+    wrong_claim[3] += Val::ONE;
+    let decoded_wrong =
+      decode_v6_pinned(&sys, &[wrong_claim.clone()], &wire).unwrap();
+    assert!(
+      sys
+        .verify_one_shard(&[wrong_claim.as_slice()], &decoded_wrong)
+        .is_err()
+    );
   }
 }

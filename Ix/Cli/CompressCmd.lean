@@ -10,9 +10,8 @@ public import Ix.Cli.ClaimPolicy
 
 /-! `ix compress`: compress a formal aggregate root and keep its claim.
 
-- `--stark-128` / `--stark-128-zk` shrink the root into a transparent
-  `IXSTARK6\0` STARK: `CheckEnv` roots with the Lean-compiled Aiur shrinker
-  (v3), `Catalog` roots with the standalone `.ixa` Aiur shrinker (v1).
+- `--stark-128` / `--stark-128-zk` shrink the root into an `IXSTARK6\0` v3
+  STARK with the Lean-compiled Aiur shrinker (`CheckEnv` and `Catalog` roots).
 - KZG/SNARK output runs through the Aiur compression stages
   (`--aiur-stages`, `Ix.Cli.AiurStages`, dispatched before this module), or
   through the Aiur `CompressGL` stage (`--aiur-gl`) or GL-to-BN chain
@@ -142,9 +141,8 @@ def readStageEnvelope (summary out curve : String) : IO (Lean.Json × ByteArray)
     throw (IO.userError s!"{envelopePath} does not carry the {curve} L3 proof tag")
   return (l3, l3ProofBytes)
 
-/-- Shrink the aggregate root `addr` into an `IXSTARK6\0` envelope: a
-`CheckEnv` root with the Lean-compiled Aiur shrinker (v3), a `Catalog` root
-with the standalone `.ixa` Aiur shrinker (v1). The v3 shrink runs in its
+/-- Shrink the aggregate root `addr` (`CheckEnv` or `Catalog`) into an
+`IXSTARK6\0` v3 envelope with the Lean-compiled Aiur shrinker. The shrink runs in its
 pinned configuration over the pinned recursive verifier artifact and checks
 its key against `tools/formal-aiur.keys`; with `devKeys` it instead takes
 packages and lowering from the environment (`StarkShrinker.resolveAiurArtifacts`,
@@ -199,9 +197,10 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   checkInput wrapper opts.stark.isSome
   unless FormalCompress.isFormalRoot wrapper.proof do
     throw <| IO.userError "compression requires a formal aggregate root (IXAGGR2); legacy Aiur roots are retired"
-  -- The statement comes from the same backend `ix verify --aggregate` uses.
-  let ctx ← FormalAggregate.context p
-  let statement := FormalAggregate.statementBytes ctx.toKeys wrapper.claim
+  -- The statement comes from the same aggregation context `ix verify --aggregate` uses,
+  -- without loading or preparing IxVM.
+  let ctx ← FormalAggregate.verifyContext p
+  let statement := ctx.statementBytes wrapper.claim
   let proof ← match opts.stark, opts.aiur with
     | some zk, _ =>
       shrink p addr wrapper setup ctx.aggr.key statement zk opts.compact opts.devKeys
@@ -296,6 +295,7 @@ def compressCmd : Cli.Cmd := `[Cli|
     "aiur-artifact-digest" : String; "Require the IxVM artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AIUR_ARTIFACT_DIGEST)."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Require the aggregation artifact's BLAKE3 digest to equal these 64 hex digits (or IX_AGGR_ARTIFACT_DIGEST)."
+    "fixed-ixvm-vk"; "Use a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) instead of dynamic kind=0 VK deserialization (or IX_AGGR_FIXED_IXVM_VK=1)."
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for --stark-128 / --stark-128-zk; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Require the recursive verifier artifact's BLAKE3 digest to equal these 64 hex digits (or IX_VERIFIER_ARTIFACT_DIGEST)."
     "fresh"; "Replace prior compression stages in --out (or the default output) with newly generated proofs. Reuse parameters and proving keys."

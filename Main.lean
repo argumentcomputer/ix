@@ -29,6 +29,7 @@ import Ix.Cli.ConnectCmd
 import Ix.Runtime.Allocator
 import Ix.Cli.TableAdmissionKernel
 import Ix.Cli.BatchVerifierLean
+import Ix.Cli.PureStarkVerifierKernel
 import Ix
 
 /-! CLI entry point for the `ix` executable. -/
@@ -77,4 +78,6 @@ def main (args : List String) : IO UInt32 := do
   Ix.Cli.TableAdmissionKernel.install
   -- the Lean batch verifier, which decides acceptance in `verify`
   Ix.Cli.BatchVerifierLean.install
+  -- the pure-Lean production verifier (`--ixvm-vk`, `--aggr-vk`), the second path of `verify`
+  Ix.Cli.PureStarkVerifierKernel.install
   ixCmd.validate args

@@ -15,6 +15,12 @@
   `ix aggregate` run on proofs they produced) keep the Rust verifier
   (`Mode.internal`).
 
+  A second, opt-in path (`checkProduction`): `ix verify --ixvm-vk <key>` /
+  `--aggr-vk <key>` loads no program and calls no Rust code; the pure-Lean
+  production verifier (`Ix.Cli.PureStarkVerifier`) and the Lean verifier
+  above must both accept, and the key check on the program's fixed traces
+  does not run (`productionNotice`).
+
   The Lean verifier is outside the module system (`Ix.Cert.MultiStark`
   imports CertiFRI), so the command line receives it at startup (`install`,
   called by the `ix` executable's `Main` through `Ix.Cli.BatchVerifierLean`).
@@ -90,6 +96,35 @@ def check (label : String) (key claims proof : ByteArray) (rust : IO Unit) : IO 
     | true, some e =>
       throw (IO.userError s!"{label}: verifier disagreement: the Rust verifier rejects the \
         proof ({e}), which the Lean verifier accepts")
+
+/-- What `ix verify` prints after an acceptance on the pure-Lean production path
+(`--ixvm-vk`, `--aggr-vk`): which verifiers decided, and which check of the default path did not
+run. -/
+def productionNotice : String :=
+  "  note: the pure-Lean production verifier \
+  (Ix.Cert.MultiStark.PinnedVerifier.verifyBytesPinnedProduction) and the Lean verifier \
+  Ix.Cert.MultiStark.verifyBatchBytes with the key hypotheses (Pinned.ixVerifyAccepts) both \
+  accepted this proof; no Rust verifier ran, and the Lean key check on the program's fixed \
+  traces (consumerKeyCheck) did not run, since this path loads no program"
+
+/-- **Decide acceptance on the pure-Lean production path** (`ix verify --ixvm-vk` /
+`--aggr-vk`): `production` (`Ix.Cli.PureStarkVerifier`, the pinned production verifier, throwing on
+rejection) must accept, and the installed Lean verifier (`check`'s, the verifier of the soundness
+statements) must accept `key`, `claims` and the raw proof `proof` too. No Rust verifier runs, and
+the key check `checkFixed` does not either (it reads the program's source, which this path does
+not load); `productionNotice` says so after an acceptance. Throws on rejection, naming
+`label`. -/
+def checkProduction (label : String) (key claims proof : ByteArray) (production : IO Unit) :
+    IO Unit := do
+  try production
+  catch e => throw (IO.userError s!"{label}: the pure-Lean production verifier rejects the \
+    proof: {e}")
+  let some verify ← verifierRef.get
+    | throw (IO.userError s!"{label}: this program has no Lean batch verifier")
+  unless ← IO.lazyPure fun _ => verify key claims proof do
+    throw (IO.userError s!"{label}: verifier disagreement: the Lean verifier rejects the \
+      proof, which the pure-Lean production verifier accepts")
+  IO.println productionNotice
 
 
 /-- The Lean key check of `ix verify` (CertiFRI's bundled key checker on the fixed traces of the

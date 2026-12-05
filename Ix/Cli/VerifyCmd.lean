@@ -11,6 +11,9 @@
   IxVM and aggregation batch proofs are accepted when the Lean verifier
   `Ix.Cert.MultiStark.verifyBatchBytes` accepts them and the Rust verifier
   agrees (`Ix.Cli.BatchVerifier`; `--rust-verifier`: the Rust verifier alone).
+  With `--ixvm-vk` / `--aggr-vk` they take the pure-Lean production path
+  instead (`BatchVerifier.checkProduction`: no `.ixa`, no Rust verifier; the
+  pure-Lean production verifier and the Lean verifier must both accept).
   Recursive-KZG (`IXCMP…`/`IXBN…`) proofs and `IXSTARK6\0` v2 envelopes have no
   verifier and are refused.
 -/
@@ -118,18 +121,12 @@ def verifyDynamicInputs (p : Cli.Parsed) : IO UInt32 := do
     let inputs := p.variableArgsAs! String
     if inputs.isEmpty then
       throw <| IO.userError "expected an IXAGGR2 aggregate proof file or store address for --dynamic-claim"
-    let ctx ← FormalAggregate.context p
+    let vctx ← FormalAggregate.verifyContext p
     let claimDigest := Address.blake3 claimBytes
     for input in inputs do
       let proofBytes ← readBytesInput input
       let raw ← FormalAggregate.rawProof .aggr proofBytes
-      let statementBytes := MultiStark.serializeClaims
-        #[Aiur.buildClaim ctx.aggr.index (Aggr.pubInput ctx.allowed claimBytes) #[]]
-      BatchVerifier.check s!"aggregate proof {input}" ctx.aggr.key statementBytes raw do
-        let _ ← ctx.aggrSystem.verify "MultiStark::ix_aggr"
-          ((Aggr.pubInput ctx.allowed claimBytes).map (·.val)) raw
-      BatchVerifier.checkFixed "the aggregation key" BatchVerifier.aggregationClaimLength
-        ctx.aggr.key ctx.aggrSystem.fixedSource
+      FormalAggregate.verifyAggrRaw vctx s!"aggregate proof {input}" claimBytes raw
       IO.println s!"ok: aggregate proof {input} verifies dynamic claim {claimDigest}"
       IO.println statement
     return 0
@@ -142,6 +139,10 @@ def runVerifyCmd (p : Cli.Parsed) : IO UInt32 := do
     IO.eprintln s!"verify: {err}"
     return 1
   BatchVerifier.select p
+  if p.hasFlag BatchVerifier.rustFlag && (p.hasFlag "ixvm-vk" || p.hasFlag "aggr-vk") then
+    IO.eprintln s!"verify: --{BatchVerifier.rustFlag} cannot be combined with --ixvm-vk or \
+      --aggr-vk (the pure-Lean production path runs no Rust verifier)"
+    return 1
   if p.hasFlag "dev-keys" then IO.eprintln StarkShrinker.devKeysWarning
   if p.hasFlag "dynamic-claim" then
     return ← verifyDynamicInputs p
@@ -182,8 +183,11 @@ def verifyCmd : Cli.Cmd := `[Cli|
     "aiur-quotient-degree" : Nat; "Fixed public Aiur quotient-degree budget (default 2)."
     "aiur-artifact" : String; "Trusted exported formal IxVM artifact; otherwise compile/cache local sources."
     "aiur-artifact-digest" : String; "Refuse an IxVM artifact whose BLAKE3 digest is not this one."
+    "ixvm-vk" : String; "Verify IxVM proofs on the pure-Lean production path with this raw Protocol v6 IxVM verifying key (.vk file or 64-hex store address), which must be the key pinned in tools/formal-aiur.keys: no .ixa is loaded and no Rust verifier runs; the pure-Lean production verifier (PinnedVerifier.verifyBytesPinnedProduction) and the Lean verifier of the default path must both accept, and the key check on the program's fixed traces does not run."
     "aggr-artifact" : String; "Trusted formal aggregation artifact; otherwise compile/cache local sources."
     "aggr-artifact-digest" : String; "Refuse an aggregation artifact whose BLAKE3 digest is not this one."
+    "aggr-vk" : String; "Verify aggregation proofs on the pure-Lean production path with this raw Protocol v6 aggregation verifying key (.vk file or 64-hex store address), pinned as --ixvm-vk is; shrunk IXSTARK6 proofs still verify their outer proof with the Rust and CertiFRI compact verifiers."
+    "fixed-ixvm-vk"; "With --aggregate: verify against a table-backed fixed kind=0 IxVM verifying-key aggregation circuit (MultiStark.FixedIxvmKey) whose baked IxVM VK digest matches tools/formal-aiur.keys (or IX_AGGR_FIXED_IXVM_VK=1)."
     "verifier-artifact" : String; "Trusted formal recursive verifier artifact for IXSTARK6 proofs; otherwise compile/cache local sources."
     "verifier-artifact-digest" : String; "Refuse a recursive verifier artifact whose BLAKE3 digest is not this one."
     "dev-srs"; "Allow development compressed proofs; these are not production-secure."
