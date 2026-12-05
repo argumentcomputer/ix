@@ -430,10 +430,22 @@ def ixmpEntry : FixtureSpec where
     { code := 2, name := "beq-eq", timeShape := fun _ => (1, 1, 0) },
     { code := 3, name := "add-slow", timeShape := fun _ => (1, 1, 0) }]
 
-/-- The library unit's fixtures, run apart from the gate (lane U's `ixmp-entry`: its slow path stops with
-`natOverflow` until lane N's cells land, so it is an open probe, not a gate fixture). Its files (`IxMP.Entry`,
-`benchmarks/fixtures/ixmp-entry/`) are lane U's commits `1dfb59c90d`, `d556257d9f`, not yet on `jcb/ixmp`. -/
-def unitProbesOpen : List FixtureSpec := [ixmpEntry]
+/-- `ixmp-routed` (lane U, probe, box only): `ixmp-nat` plus op 9, `IxMP.Natural.add`'s live form with
+its index `+` routed through `IxMP.Entry.add` (`IxmpRouted.lean`). -/
+def ixmpRouted : FixtureSpec where
+  name := "ixmp-routed"
+  subject := "IxmpRouted"
+  gmpTwin := none
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 9, name := "add-routed", timeShape := fun n => (n, n, 0) }]
+
+/-- The library unit's fixtures, run apart from the gate: lane U's `ixmp-entry` (its slow path stops with
+`natOverflow` until lane N's cells land, so it is an open probe, not a gate fixture) and `ixmp-routed` (the
+cost of the big-`Nat` mode's routing). Their files (`IxMP.Entry`, `benchmarks/fixtures/ixmp-entry/`,
+`ixmp-routed/`) are lane U's commits `1dfb59c90d`, `d556257d9f`, `015daec57b`, not yet on `jcb/ixmp`. -/
+def unitProbesOpen : List FixtureSpec := [ixmpEntry, ixmpRouted]
 
 def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes ++ ruleProbesOpen ++ unitProbesOpen
 
