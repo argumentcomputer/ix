@@ -3794,11 +3794,25 @@ theorem unrollLoop_sim : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program)
           · exact sim_refl_clock (eval_mono p args mem ctx) (unrollClock_ge (fuel + 1))
         · exact sim_refl_clock (eval_mono p args mem ctx) (unrollClock_ge (fuel + 1))
 
+/-- `Lir.Opt.loopStages` (`runLoopVersion`, then the jump coalescing) preserves `wellFormed`. -/
+theorem loopStages_wellFormed {p : Program} (hwf : p.wellFormed = true) :
+    (Lir.Opt.loopStages p).wellFormed = true := by
+  unfold Lir.Opt.loopStages
+  exact mergeJumpPassLoop_wellFormed _ _ (runLoopVersion_wellFormed hwf)
+
+/-- **Clocked simulation for `Lir.Opt.loopStages`** (`Sem.Sim Eq id`). -/
+theorem loopStages_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word) :
+    Sem.Sim Eq id (fun k => eval p k args mem ctx)
+      (fun k => eval (Lir.Opt.loopStages p) k args mem ctx) := by
+  unfold Lir.Opt.loopStages
+  exact sim_eq_comp (eval_mono _ args mem ctx) (runLoopVersion_sim p args mem ctx)
+    (mergeJumpPassLoop_sim _ _ _ args mem ctx)
+
 /-- `Lir.Opt.run` preserves `Lir.Program.wellFormed`. -/
 theorem run_wellFormed {p : Program} (hwf : p.wellFormed = true) :
     (Lir.Opt.run p).wellFormed = true := by
   unfold Lir.Opt.run
-  exact runLoopVersion_wellFormed
+  exact loopStages_wellFormed
     (sinkLoadPassLoop_wellFormed _ _ (unrollLoop_wellFormed _ _ (inlineSelfLoop_wellFormed _ _
     (ifConvLoop_wellFormed _ _ (versionOddLoop_wellFormed _ _
       (inlineHelpersLoop_wellFormed _ (inlineTailLoop_wellFormed _
@@ -3830,7 +3844,7 @@ theorem run_sim (p : Program) (args : List Word) (mem : X86.Memory) (ctx : Word)
   have h6 := inlineSelfLoop_sim selfInlineFuel .leaf p5 args mem ctx
   have h7 := unrollLoop_sim unrollFuel .leaf p6 args mem ctx
   have h8 := sinkLoadPassLoop_sim sinkLoadPassFuel .leaf p7 args mem ctx
-  have h9 := runLoopVersion_sim p8 args mem ctx
+  have h9 := loopStages_sim p8 args mem ctx
   exact sim_clock_le (eval_mono p args mem ctx) (fun k => by simp only [runClock, id]; exact Nat.le_refl _)
     (sim_eq_comp (eval_mono _ args mem ctx) h1
       (sim_eq_comp (eval_mono _ args mem ctx) h1m
@@ -3923,6 +3937,10 @@ private theorem mergeJumpPassLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.Na
 
 private theorem sinkLoadAt_sameIface (p : Program) (fi : FunId) : SameIface p (sinkLoadAt p fi) :=
   (sinkLoadAt_sameIfaceAt p fi).1
+
+private theorem loopStages_sameIface (p : Program) : SameIface p (loopStages p) := by
+  unfold loopStages
+  exact (runLoopVersion_sameIface p).trans (mergeJumpPassLoop_sameIface _ _ _)
 
 private theorem sinkLoadPassLoop_sameIface : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p : Program),
     SameIface p (sinkLoadPassLoop fuel doneFns p)
@@ -4051,7 +4069,7 @@ theorem run_sameIface (p : Program) : SameIface p (Lir.Opt.run p) := by
       (inlineHelpersLoop_sameIface _ _)).trans (versionOddLoop_sameIface _ _ _)).trans
       (ifConvLoop_sameIface _ _ _)).trans (inlineSelfLoop_sameIface _ _ _)).trans
       (unrollLoop_sameIface _ _ _)).trans (sinkLoadPassLoop_sameIface _ _ _)).trans
-      (runLoopVersion_sameIface _)
+      (loopStages_sameIface _)
 
 /-- `Lir.Opt.run` preserves every function's calling convention, parameters, and result count. -/
 theorem run_func_iface (p : Program) {g : FunId} {F : Func} (hF : p.funcs[g]? = some F) :
@@ -4658,6 +4676,19 @@ private theorem unrollLoop_withMain : ∀ (fuel : Nat) (doneFns : Src.NatSet) (p
             · rfl
           · rfl
 
+/-- The last two stages of `run` (`loopStages`: `runLoopVersion`, then the jump coalescing on the
+functions it changed) commute with retargeting `main`. -/
+private theorem loopStages_withMain (q : Program) (g : FunId) :
+    loopStages { q with main := g } = { loopStages q with main := g } := by
+  show mergeJumpPassLoop mergeJumpPassFuel (sameFuncs { q with main := g } (runLoopVersion { q with main := g }))
+        (runLoopVersion { q with main := g }) =
+      { mergeJumpPassLoop mergeJumpPassFuel (sameFuncs q (runLoopVersion q)) (runLoopVersion q) with main := g }
+  rw [runLoopVersion_withMain]
+  have hs : sameFuncs { q with main := g } { runLoopVersion q with main := g } =
+      sameFuncs q (runLoopVersion q) := rfl
+  rw [hs]
+  exact mergeJumpPassLoop_withMain _ _ _ _
+
 /-- `Lir.Opt.run` commutes with retargeting `main` to any valid function index `g`. -/
 theorem run_withMain {p : Program} {g : FunId}
     (_hm : p.main < p.funcs.size) (_hg : g < p.funcs.size) :
@@ -4667,7 +4698,7 @@ theorem run_withMain {p : Program} {g : FunId}
   rw [runLocal_withMain, mergeJumpPassLoop_withMain, versionOddFuncLoop_withMain,
       inlineTailLoop_withMain, inlineHelpersLoop_withMain, versionOddLoop_withMain,
       ifConvLoop_withMain, inlineSelfLoop_withMain, unrollLoop_withMain, sinkLoadPassLoop_withMain,
-      runLoopVersion_withMain]
+      loopStages_withMain]
 
 /-- **Multi-entry clocked simulation for `Lir.Opt.run`**: holds at any valid entry
 function `g` (`cx_init` or any exported root) with clock map `Lir.Opt.runClock`. -/
