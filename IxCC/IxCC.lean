@@ -630,6 +630,7 @@ import IxCC.X86.CompactProof
 import IxCC.X86.Layout.RelaxShort
 import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.Exe.Plain.Kept
+import IxCC.Exe.Plain.Trap
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Recheck.OptReplay
 import IxCC.Recheck.BigNatReplay
