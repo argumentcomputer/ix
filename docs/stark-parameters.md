@@ -100,12 +100,10 @@ theorem covers the shipped Rust `multi-stark` `v6` verifier (see
    `extension_degree = 3`, `fri_batching = 1`, the 32-byte `vk_digest`
    (`BLAKE3 derive_key("multi-stark/v6/vk")` over all compiled circuits), and
    all seven commitment/FRI parameters into the header, followed by the
-   stage-1 pinning flag (an eighth `u16`, `0` or `1`, anything else
-   rejected; CertiFRI `CertiFri.P3.Wire.decodeKey`,
-   `KeyParams.stage1Pinning`; see item 7). The Lean verifiers' key checks
-   (`Pinned.keyOk`, `StarkKey.validateV6`, `PinnedVerifier.checkParamsFloor`'s
-   caller) require the flag `1`; a key with flag `0` is admitted only for
-   batches of one shard (or several at 128 unique-decoding bits). Decoding
+   stage-1 pinning flag (an eighth `u16`). CertiFRI's raw wire decoder
+   represents flag 0 or 1 in `KeyParams.stage1Pinning`. The Rust decoder,
+   recursive circuit and production Lean key checks (`Pinned.keyOk` and
+   `StarkKey.validateV6`) require 1, including for a one-shard hop. Decoding
    recomputes `vk_digest` and rejects mismatches fail-closed. `multi-stark`
    seeds the Fiat–Shamir transcript with the protocol tag, parameters
    (including the pinning flag), and `vk_digest`, so a proof produced under any
