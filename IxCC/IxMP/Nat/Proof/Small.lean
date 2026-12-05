@@ -4,7 +4,7 @@ import IxMP.Mpn.Proof.Limb
 /-!
 # The straight-line paths compute what they should (`IxMP.Nat.Proof.Small`)
 
-`natOfLimbs_add11`, `natOfLimbs_sub11`, `natOfLimbs_sub2x`, `natOfLimbs_mul11`: on the sizes they
+`natOfLimbs_add11`, `natOfLimbs_sub11`, `natOfLimbs_sub22`, `natOfLimbs_sub21`, `natOfLimbs_mul11`: on the sizes they
 are dispatched for, the values are `a + b`, `a - b` (truncated), `a * b`, for any limb arrays of those
 sizes (canonical or not).
 -/
@@ -77,33 +77,47 @@ theorem natOfLimbs_sub11 (a b : Array UInt64) (ha : a.size = 1) (hb : b.size = 1
   have hdl := Mpn.u64_toNat_lt (IxMP.Word.subBorrowLo (limbAt a 0) (limbAt b 0) 0)
   split <;> omega
 
-/-- **`sub2x` subtracts** a one- or two-limb array from a two-limb array, truncating at `0`. -/
-theorem natOfLimbs_sub2x (a b : Array UInt64) (ha : a.size = 2) (hb1 : 0 < b.size)
-    (hb2 : b.size ≤ 2) :
-    natOfLimbs (sub2x a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
-  have h : 1 < a.size ∧ 0 < b.size := ⟨by omega, hb1⟩
-  have hbv : natOfLimbs b.toList = (limbAt b 0).toNat + 2 ^ 64 * (limbAt b 1).toNat := by
-    by_cases hb : b.size = 2
-    · exact natOfLimbs_size2 b hb
-    · rw [natOfLimbs_size1 b (by omega), limbAt_of_le (show b.size ≤ 1 by omega),
-        UInt64.toNat_zero, Nat.mul_zero, Nat.add_zero]
-  unfold sub2x
+/-- Two-limb subtraction truncated at `0`, on words: the value of `[d0 m, d1 m]`. -/
+theorem sub2_words (x0 x1 y0 y1 : UInt64) :
+    (IxMP.Word.subBorrowLo x0 y0 0 *
+        (1 - IxMP.Word.subBorrowOut x1 y1 (IxMP.Word.subBorrowOut x0 y0 0))).toNat +
+      2 ^ 64 * ((IxMP.Word.subBorrowLo x1 y1 (IxMP.Word.subBorrowOut x0 y0 0) *
+        (1 - IxMP.Word.subBorrowOut x1 y1 (IxMP.Word.subBorrowOut x0 y0 0))).toNat + 2 ^ 64 * 0) =
+    (x0.toNat + 2 ^ 64 * x1.toNat) - (y0.toNat + 2 ^ 64 * y1.toNat) := by
+  obtain ⟨h0, hc0⟩ := Mpn.subBorrow_limb x0 y0 0 (by rw [UInt64.toNat_zero]; omega)
+  rw [UInt64.toNat_zero] at h0
+  obtain ⟨h1, hc1⟩ := Mpn.subBorrow_limb x1 y1 (IxMP.Word.subBorrowOut x0 y0 0) hc0
+  rw [mask_toNat _ _ hc1, mask_toNat _ _ hc1]
+  have hd0 := Mpn.u64_toNat_lt (IxMP.Word.subBorrowLo x0 y0 0)
+  have hd1 := Mpn.u64_toNat_lt (IxMP.Word.subBorrowLo x1 y1 (IxMP.Word.subBorrowOut x0 y0 0))
+  split <;> omega
+
+/-- **`sub22` subtracts** two-limb arrays, truncating at `0`. -/
+theorem natOfLimbs_sub22 (a b : Array UInt64) (ha : a.size = 2) (hb : b.size = 2) :
+    natOfLimbs (sub22 a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
+  have h : 1 < a.size ∧ 1 < b.size := ⟨by omega, by omega⟩
+  unfold sub22
   rw [dite_eq_left h]
   dsimp only
-  have hy1 : (if h1 : 1 < b.size then b[1] else 0) = limbAt b 1 := rfl
-  rw [hy1, ← limbAt_of_lt (show 0 < a.size by omega), ← limbAt_of_lt (show 0 < b.size by omega),
+  rw [← limbAt_of_lt (show 0 < a.size by omega), ← limbAt_of_lt (show 0 < b.size by omega),
+    ← limbAt_of_lt (show 1 < a.size by omega), ← limbAt_of_lt (show 1 < b.size by omega),
+    toList_push2, natOfLimbs_cons, natOfLimbs_cons, natOfLimbs_nil, natOfLimbs_size2 a ha,
+    natOfLimbs_size2 b hb]
+  exact sub2_words _ _ _ _
+
+/-- **`sub21` subtracts** a one-limb array from a two-limb array, truncating at `0`. -/
+theorem natOfLimbs_sub21 (a b : Array UInt64) (ha : a.size = 2) (hb : b.size = 1) :
+    natOfLimbs (sub21 a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
+  have h : 1 < a.size ∧ 0 < b.size := ⟨by omega, by omega⟩
+  unfold sub21
+  rw [dite_eq_left h]
+  dsimp only
+  rw [← limbAt_of_lt (show 0 < a.size by omega), ← limbAt_of_lt (show 0 < b.size by omega),
     ← limbAt_of_lt (show 1 < a.size by omega), toList_push2, natOfLimbs_cons, natOfLimbs_cons,
-    natOfLimbs_nil, natOfLimbs_size2 a ha, hbv]
-  obtain ⟨h0, hc0⟩ := Mpn.subBorrow_limb (limbAt a 0) (limbAt b 0) 0
-    (by rw [UInt64.toNat_zero]; omega)
-  rw [UInt64.toNat_zero] at h0
-  obtain ⟨h1, hc1⟩ := Mpn.subBorrow_limb (limbAt a 1) (limbAt b 1)
-    (IxMP.Word.subBorrowOut (limbAt a 0) (limbAt b 0) 0) hc0
-  rw [mask_toNat _ _ hc1, mask_toNat _ _ hc1]
-  have hd0 := Mpn.u64_toNat_lt (IxMP.Word.subBorrowLo (limbAt a 0) (limbAt b 0) 0)
-  have hd1 := Mpn.u64_toNat_lt (IxMP.Word.subBorrowLo (limbAt a 1) (limbAt b 1)
-    (IxMP.Word.subBorrowOut (limbAt a 0) (limbAt b 0) 0))
-  split <;> omega
+    natOfLimbs_nil, natOfLimbs_size2 a ha, natOfLimbs_size1 b hb]
+  have e := sub2_words (limbAt a 0) (limbAt a 1) (limbAt b 0) 0
+  rw [UInt64.toNat_zero] at e
+  simpa only [Nat.mul_zero, Nat.add_zero] using e
 
 /-- **`mul11` multiplies** one-limb arrays. -/
 theorem natOfLimbs_mul11 (a b : Array UInt64) (ha : a.size = 1) (hb : b.size = 1) :

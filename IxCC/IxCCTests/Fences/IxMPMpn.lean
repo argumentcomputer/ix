@@ -28,7 +28,7 @@ import IxMP.Nat.Proof.Small
 estimate and add-back, and the one-limb lemmas) and for the explicit natural `IxMP.Natural`
 (`normalize`, `ofLimbs`, `ofNat`, `add`, `addIn`, `sub`, `subIn`, `mul`, `cmp`, `beq`, `blt`, `ble`,
 `toDecimal`, `divLimb`, `modLimb`, `shiftLeft`, `shiftRight`, `pred`, `log2`, `land`, `lor`, `xor`, `div`,
-`mod`, `gcd`, `pow`, the straight-line `add11`, `sub11`, `sub2x`, `mul11`). Every theorem depends on a subset of
+`mod`, `gcd`, `pow`, the straight-line `add11`, `sub11`, `sub22`, `sub21`, `mul11`). Every theorem depends on a subset of
 `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
 `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
@@ -308,8 +308,14 @@ estimate and add-back, and the one-limb lemmas) and for the explicit natural `Ix
 /-- info: 'IxMP.Natural.natOfLimbs_sub11' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.natOfLimbs_sub11
 
-/-- info: 'IxMP.Natural.natOfLimbs_sub2x' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_sub2x
+/-- info: 'IxMP.Natural.natOfLimbs_sub22' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_sub22
 
 /-- info: 'IxMP.Natural.natOfLimbs_mul11' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.natOfLimbs_mul11
+
+/-- info: 'IxMP.Natural.natOfLimbs_sub21' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.natOfLimbs_sub21
+
+/-- info: 'IxMP.Natural.sub2_words' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.sub2_words
