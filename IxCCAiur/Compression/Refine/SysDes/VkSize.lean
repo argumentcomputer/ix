@@ -12,7 +12,7 @@ namespace Refine.SysDes
 open StarkWire
 open WireBridge (sysLookupListToList)
 
-private theorem u16Value_lt (s : ByteList) : (readU16LE s).val < 65536 := by
+theorem readU16LE_count_lt (s : ByteList) : (readU16LE s).val < 65536 := by
   cases s with
   | nil => decide
   | cons a s =>
@@ -54,7 +54,7 @@ private theorem readLookup_argCount (s : ByteList) :
   · decide
   · split
     · decide
-    · exact Nat.lt_of_le_of_lt (readIds_count _ _) (u16Value_lt _)
+    · exact Nat.lt_of_le_of_lt (readIds_count _ _) (readU16LE_count_lt _)
 
 private theorem readLookups_counts (s : ByteList) (n : Nat) :
     sysLookupListLen (readSysLookupsN s n).val ≤ n ∧
@@ -88,9 +88,9 @@ theorem readSysCircuit_count_bounds {s : ByteList} {c : SysCircuit} {lp : Nat}
     · have hv := congrArg ParseCircuit.val hr
       dsimp only at hv
       rw [← hv]
-      exact ⟨Nat.lt_of_le_of_lt (readNodes_count _ _ _) (u16Value_lt _),
-        Nat.lt_of_le_of_lt (readIds_count _ _) (u16Value_lt _),
-        Nat.lt_of_le_of_lt (readLookups_counts _ _).1 (u16Value_lt _),
+      exact ⟨Nat.lt_of_le_of_lt (readNodes_count _ _ _) (readU16LE_count_lt _),
+        Nat.lt_of_le_of_lt (readIds_count _ _) (readU16LE_count_lt _),
+        Nat.lt_of_le_of_lt (readLookups_counts _ _).1 (readU16LE_count_lt _),
         (readLookups_counts _ _).2⟩
 
 private theorem u32Length (n : Nat) (t : ByteList) :
