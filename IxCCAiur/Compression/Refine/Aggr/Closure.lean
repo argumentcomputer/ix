@@ -45,6 +45,7 @@ def leafNames : List String := [
   "Blake3::pack_digest",
   "Blake3::pack_word",
   "Blake3::pad_block",
+  "Blake3::permute_state",
   "Blake3::take_block",
   "element",
   "field",
@@ -135,6 +136,10 @@ def leafNames : List String := [
   "types",
   "UInt32::add",
   "UInt32::add3",
+  "UInt32::add3_xor_rotr16",
+  "UInt32::add3_xor_rotr8",
+  "UInt32::add_xor_rotr12",
+  "UInt32::add_xor_rotr7",
   "UInt32::compact",
   "UInt32::compact_field",
   "UInt32::from_bytes",
@@ -160,8 +165,11 @@ def leafNames : List String := [
   "UInt8::raw_xor_split7",
   "UInt8::to_field",
   "UInt8::xor",
+  "UInt8::xor_check_right",
   "UInt8::xor_split4",
-  "UInt8::xor_split7"
+  "UInt8::xor_split4_check_right",
+  "UInt8::xor_split7",
+  "UInt8::xor_split7_check_right"
   ]
 
 theorem leafNames_check : closedCheck MultiStarkSource.Aggregate.source leafNames = true := by
