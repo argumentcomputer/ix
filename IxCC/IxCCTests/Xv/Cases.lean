@@ -485,15 +485,31 @@ defined, so a fused `sete` after it is not. -/
 /-! ## 16-byte SSE2 vectorization (`Vec16`) -/
 
 private def hasVec16Op (p : Lir.Program) (vop : X86.Vec16Op) : Bool :=
-  (selected p).any fun
-    | .vec16 o .. => o == vop
-    | _ => false
+  match select p with
+  | .ok (q, _) =>
+      match q.funcs[0]? with
+      | some f => f.blocks.any fun b => b.body.any fun
+          | .vec16 o .. => o == vop
+          | _ => false
+      | none => false
+  | .error _ => false
+
+private def selectedBlockCount (p : Lir.Program) : Nat :=
+  match select p with
+  | .ok (q, _) => (q.funcs[0]?.map (·.blocks.size)).getD 0
+  | .error _ => 0
 
 private def vec16ZeroProg (w : Width) (disp : Int) : Lir.Program :=
   let n := 16 / w.bytes
   let stores := (List.range n).map fun k =>
     Stmt.store w { base := some (.v 5), disp := disp + (k * w.bytes : Nat) } (i 0)
   expr (#[heapBase] ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
+
+private def vec16ZeroRegProg (w : Width) (disp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let stores := (List.range n).map fun k =>
+    Stmt.store w { base := some (.v 5), disp := disp + (k * w.bytes : Nat) } (v 8)
+  expr (#[heapBase, .assign 8 (.arg (i 0))] ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
 
 private def vec16CopyProg (w : Width) (srcDisp dstDisp : Int) : Lir.Program :=
   let n := 16 / w.bytes
@@ -502,6 +518,37 @@ private def vec16CopyProg (w : Width) (srcDisp dstDisp : Int) : Lir.Program :=
   let stores := (List.range n).map fun k =>
     Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v (10 + k))
   expr (#[heapBase] ++ loads.toArray ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
+
+private def vec16MoveCopyProg (w : Width) (srcDisp dstDisp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let loads := (List.range n).map fun k =>
+    Stmt.assign (10 + k) (.load w .zero { base := some (.v 5), disp := srcDisp + (k * w.bytes : Nat) })
+  let stores := (List.range n).flatMap fun k =>
+    [Stmt.assign (40 + k) (.arg (v (10 + k))),
+     Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v (40 + k))]
+  expr (#[heapBase] ++ loads.toArray ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
+
+private def vec16DeferredCopyProg (w : Width) (srcDisp dstDisp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let loads := (List.range n).map fun k =>
+    Stmt.assign (10 + k) (.load w .zero { base := some (.v 5), disp := srcDisp + (k * w.bytes : Nat) })
+  let mid : Array Stmt :=
+    #[.assign 70 (.load .w64 .zero { base := some (.v 5), disp := 64 }),
+      .assign 71 (.bin .add .w64 (v 70) (v 0)),
+      .assign 72 (.bin .xor .w64 (v 71) (i 7))]
+  let stores := (List.range n).map fun k =>
+    Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v (10 + k))
+  expr (#[heapBase] ++ loads.toArray ++ mid ++ stores.toArray ++ #[.assign 9 (.arg (v 72))])
+
+private def vec16BlockedStoreMidProg (w : Width) (srcDisp dstDisp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let loads := (List.range n).map fun k =>
+    Stmt.assign (10 + k) (.load w .zero { base := some (.v 5), disp := srcDisp + (k * w.bytes : Nat) })
+  let mid : Array Stmt :=
+    #[Stmt.store .w64 { base := some (.v 5), disp := 64 } (v 0)]
+  let stores := (List.range n).map fun k =>
+    Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v (10 + k))
+  expr (#[heapBase] ++ loads.toArray ++ mid ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
 
 private def vec16BinProg (w : Width) (op : BinOp) (s1Disp s2Disp dstDisp : Int) : Lir.Program :=
   let n := 16 / w.bytes
@@ -516,28 +563,102 @@ private def vec16BinProg (w : Width) (op : BinOp) (s1Disp s2Disp dstDisp : Int) 
     Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v (12 + 3 * k))
   expr (#[heapBase] ++ bodyCalc.toArray ++ stores.toArray ++ #[.assign 9 (.arg (i 0))])
 
+private def vec16InterleavedCopyProg (w : Width) (srcDisp dstDisp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let body := (List.range n).flatMap fun k =>
+    [Stmt.assign (10 + k) (.load w .zero { base := some (.v 5), disp := srcDisp + (k * w.bytes : Nat) }),
+     Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v (10 + k))]
+  expr (#[heapBase] ++ body.toArray ++ #[.assign 9 (.arg (i 0))])
+
+private def vec16InterleavedBinProg (w : Width) (op : BinOp) (s1Disp s2Disp dstDisp : Int) : Lir.Program :=
+  let n := 16 / w.bytes
+  let body := (List.range n).flatMap fun k =>
+    let a := 10 + 3 * k
+    let b := 11 + 3 * k
+    let c := 12 + 3 * k
+    [Stmt.assign a (.load w .zero { base := some (.v 5), disp := s1Disp + (k * w.bytes : Nat) }),
+     Stmt.assign b (.load w .zero { base := some (.v 5), disp := s2Disp + (k * w.bytes : Nat) }),
+     Stmt.assign c (.bin op w (v a) (v b)),
+     Stmt.store w { base := some (.v 5), disp := dstDisp + (k * w.bytes : Nat) } (v c)]
+  expr (#[heapBase] ++ body.toArray ++ #[.assign 9 (.arg (i 0))])
+
+/-- Dynamic-offset interleaved copy: copies 16 bytes from `heap + v0` to `heap + v1`. -/
+private def vec16DynInterleavedCopyProg (w : Width) : Lir.Program :=
+  let n := 16 / w.bytes
+  let ptrs : Array Stmt :=
+    #[heapBase,
+      .assign 6 (.bin .add .w64 (v 5) (v 0)),
+      .assign 7 (.bin .add .w64 (v 5) (v 1))]
+  let body := (List.range n).flatMap fun k =>
+    [Stmt.assign (10 + k) (.load w .zero { base := some (.v 6), disp := (k * w.bytes : Nat) }),
+     Stmt.store w { base := some (.v 7), disp := (k * w.bytes : Nat) } (v (10 + k))]
+  expr (ptrs ++ body.toArray ++ #[.assign 9 (.arg (i 0))])
+
+/-- Dynamic-offset interleaved in-place binary op: `heap[v1..v1+16) op= heap[v0..v0+16)`. -/
+private def vec16DynInterleavedXorProg (w : Width) : Lir.Program :=
+  let n := 16 / w.bytes
+  let ptrs : Array Stmt :=
+    #[heapBase,
+      .assign 6 (.bin .add .w64 (v 5) (v 0)),
+      .assign 7 (.bin .add .w64 (v 5) (v 1))]
+  let body := (List.range n).flatMap fun k =>
+    let a := 10 + 3 * k
+    let b := 11 + 3 * k
+    let c := 12 + 3 * k
+    [Stmt.assign a (.load w .zero { base := some (.v 7), disp := (k * w.bytes : Nat) }),
+     Stmt.assign b (.load w .zero { base := some (.v 6), disp := (k * w.bytes : Nat) }),
+     Stmt.assign c (.bin .xor w (v a) (v b)),
+     Stmt.store w { base := some (.v 7), disp := (k * w.bytes : Nat) } (v c)]
+  expr (ptrs ++ body.toArray ++ #[.assign 9 (.arg (i 0))])
+
 #guard hasVec16Op (vec16ZeroProg .w64 0) .zero16
 #guard hasVec16Op (vec16ZeroProg .w32 0) .zero16
 #guard hasVec16Op (vec16ZeroProg .w8 0) .zero16
+#guard hasVec16Op (vec16ZeroRegProg .w64 0) .zero16
+#guard hasVec16Op (vec16ZeroRegProg .w32 0) .zero16
+#guard hasVec16Op (vec16ZeroRegProg .w8 0) .zero16
 #guard hasVec16Op (vec16CopyProg .w64 0 32) .copy16
 #guard hasVec16Op (vec16CopyProg .w32 0 32) .copy16
 #guard hasVec16Op (vec16CopyProg .w8 0 1) .copy16
+#guard hasVec16Op (vec16MoveCopyProg .w64 0 32) .copy16
+#guard hasVec16Op (vec16MoveCopyProg .w32 0 32) .copy16
+#guard hasVec16Op (vec16DeferredCopyProg .w64 0 32) .copy16
+#guard hasVec16Op (vec16DeferredCopyProg .w32 0 1) .copy16
+#guard !hasVec16Op (vec16BlockedStoreMidProg .w64 0 32) .copy16
 #guard hasVec16Op (vec16BinProg .w64 .xor 0 16 32) .xor16
 #guard hasVec16Op (vec16BinProg .w32 .and 0 16 32) .and16
 #guard hasVec16Op (vec16BinProg .w32 .or 0 16 32) .or16
 #guard hasVec16Op (vec16BinProg .w32 .add 0 16 32) .add32x4
 #guard hasVec16Op (vec16BinProg .w8 .xor 0 16 0) .xor16
 #guard hasVec16Op (vec16BinProg .w8 .add 0 16 32) .add8x16
+#guard hasVec16Op (vec16InterleavedCopyProg .w64 0 32) .copy16
+#guard selectedBlockCount (vec16InterleavedCopyProg .w64 0 32) == 4
+#guard selectedBlockCount (vec16InterleavedCopyProg .w64 0 0) == 1
+#guard hasVec16Op (vec16InterleavedBinProg .w8 .xor 0 16 0) .xor16
+#guard selectedBlockCount (vec16InterleavedBinProg .w8 .xor 0 16 0) == 4
+#guard hasVec16Op (vec16InterleavedBinProg .w32 .add 0 16 32) .add32x4
+#guard selectedBlockCount (vec16InterleavedBinProg .w32 .add 0 16 32) == 7
+#guard selectedBlockCount (vec16InterleavedBinProg .w32 .add 0 0 0) == 1
+#guard hasVec16Op (vec16DynInterleavedCopyProg .w8) .copy16
+#guard selectedBlockCount (vec16DynInterleavedCopyProg .w8) == 4
+#guard hasVec16Op (vec16DynInterleavedXorProg .w8) .xor16
+#guard selectedBlockCount (vec16DynInterleavedXorProg .w8) == 4
 
 def sweepVec16 (_ : Unit) : Bool :=
   let seeds : List UInt64 := [1, 42, 0xdeadbeef]
   let zeros := [X86.Width.w64, .w32, .w16, .w8].all fun w =>
     let p := vec16ZeroProg w 16
     hasVec16Op p .zero16 && seeds.all fun s => agrees p [0, 0] 100 s
+  let zeroRegs := [X86.Width.w64, .w32, .w8].all fun w =>
+    let p := vec16ZeroRegProg w 16
+    hasVec16Op p .zero16 && seeds.all fun s => agrees p [0, 0] 100 s
   let copies := [X86.Width.w64, .w32, .w8].all fun w =>
     [(0, 32), (0, 8), (0, 1), (16, 16)].all fun (sd, dd) =>
-      let p := vec16CopyProg w sd dd
-      hasVec16Op p .copy16 && seeds.all fun s => agrees p [0, 0] 100 s
+      let p1 := vec16CopyProg w sd dd
+      let p2 := vec16MoveCopyProg w sd dd
+      let p3 := vec16DeferredCopyProg w sd dd
+      hasVec16Op p1 .copy16 && hasVec16Op p2 .copy16 && hasVec16Op p3 .copy16 &&
+      seeds.all fun s => agrees p1 [3, 0] 100 s && agrees p2 [3, 0] 100 s && agrees p3 [3, 0] 100 s
   let bins :=
     [(X86.Width.w64, BinOp.xor, X86.Vec16Op.xor16),
      (.w64, .and, .and16), (.w64, .or, .or16),
@@ -546,7 +667,26 @@ def sweepVec16 (_ : Unit) : Bool :=
       [(0, 16, 32), (0, 16, 0), (0, 16, 4)].all fun (s1, s2, dd) =>
         let p := vec16BinProg w op s1 s2 dd
         hasVec16Op p vop && seeds.all fun s => agrees p [0, 0] 100 s
-  zeros && copies && bins
+  let ilCopies := [X86.Width.w64, .w32, .w8].all fun w =>
+    [(0, 32), (0, 16), (16, 0), (0, 8), (0, 4), (0, 1), (1, 0), (4, 0), (0, 0)].all fun (sd, dd) =>
+      let p := vec16InterleavedCopyProg w sd dd
+      hasVec16Op p .copy16 && seeds.all fun s => agrees p [0, 0] 100 s
+  let ilBins :=
+    [(X86.Width.w64, BinOp.xor, X86.Vec16Op.xor16),
+     (.w32, .xor, .xor16), (.w32, .add, .add32x4),
+     (.w8, .xor, .xor16), (.w8, .and, .and16), (.w8, .or, .or16), (.w8, .add, .add8x16)].all fun (w, op, vop) =>
+      [(0, 16, 32), (0, 16, 0), (0, 4, 0), (4, 0, 4), (0, 32, 4), (0, 16, 20), (0, 8, 4), (0, 0, 0)].all fun (s1, s2, dd) =>
+        let p := vec16InterleavedBinProg w op s1 s2 dd
+        hasVec16Op p vop && seeds.all fun s => agrees p [0, 0] 100 s
+  let dynOffsets : List (Word × Word) :=
+    [(0, 32), (0, 16), (16, 0), (0, 15), (15, 0), (0, 1), (1, 0), (0, 4), (4, 0), (0, 0)]
+  let dynChecks := [X86.Width.w64, .w32, .w8].all fun w =>
+    let pc := vec16DynInterleavedCopyProg w
+    let px := vec16DynInterleavedXorProg w
+    hasVec16Op pc .copy16 && hasVec16Op px .xor16 &&
+    dynOffsets.all fun (o1, o2) =>
+      seeds.all fun s => agrees pc [o1, o2] 100 s && agrees px [o1, o2] 100 s
+  zeros && zeroRegs && copies && bins && ilCopies && ilBins && dynChecks
 
 /-- The edge-value sweeps: Lir against Xv at every width, operand shape and
 boundary value above. `check-xv-select` runs them compiled. -/
