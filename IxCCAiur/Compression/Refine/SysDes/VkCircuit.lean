@@ -1,6 +1,6 @@
 import IxCCAiur.Compression.Refine.SysDes.VkGraph
 import IxCCAiur.Compression.Refine.SysDes.VkSize
-import IxCCAiur.Compression.WireBridge.Transcript
+import IxCCAiur.Compression.Refine.SysDes.CircuitRecord
 
 /-! A successful deployed `circuit_onto` call prepends the canonical widths,
 counts, nodes, roots and lookup arguments for the circuit it actually read. -/
@@ -25,7 +25,7 @@ private theorem decoded_stage2_lt {s : ByteList} {c : SysCircuit} {lp : Nat}
       let slots := if g == 0 then 1 else g
       slots + slots + slots < 262144 := by
     have := SysDes.readU16LE_count_lt input
-    have := WireBridge.lookupGroupsCount_le (readU16LE input).val 0 k
+    have := SysDes.lookupGroupsCount_le (readU16LE input).val 0 k
     dsimp only
     split <;> omega
   unfold readSysCircuit at hr
@@ -67,6 +67,12 @@ theorem circuit_onto {s : ByteList} {c : SysCircuit} {lp : Nat} {lim : U64List}
     countLp countMd countSumObs countK count12 countS2 countL2 countPh countPw countMw _
   simp only [Value.construct.injEq, List.cons.injEq, true_and, and_true] at shape
   obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩ := shape
+  have lookupLengthName : MultiStarkSource.Aggregate.Obs.Names.«Lists::length<SystemDeserialize::SysLookup>» =
+      (Instance.mk "Lists::length" [.named "SystemDeserialize::SysLookup" []]).symbol := by decide +kernel
+  have zeroLengthName : MultiStarkSource.Aggregate.Obs.Names.«Lists::length<Field>» =
+      (Instance.mk "Lists::length" [.field]).symbol := by decide +kernel
+  rw [lookupLengthName] at lenL
+  rw [zeroLengthName] at lenZ
   obtain ⟨rfl, el⟩ := StarkVerifier.listLength_obs (.named "SystemDeserialize::SysLookup" []) hlookups lenL
   rw [lookupListLength] at el
   subst el
@@ -82,7 +88,7 @@ theorem circuit_onto {s : ByteList} {c : SysCircuit} {lp : Nat} {lim : U64List}
   subst alloc
   have toAlloc := toZeros.trans (Heap.Extends.snoc _ (.construct «Lists::Node<Field>» "Nil" []))
   obtain ⟨nodesOk, _, _, pair, rNodes, rDegrees, small⟩ :=
-    nodes_onto c.nodes (ds := .nil) (idx := 0) (by decide) hlp (by simp [DegreesSmall, NatList.toL])
+    nodes_onto c.nodes (ds := .nil) (idx := 0) (SysDes.canon_of_lt32 (by decide)) hlp (by simp [DegreesSmall, NatList.toL])
       (repSysNodeList_mono toAlloc hnodes)
       (by unfold RepNatList; rw [fieldNodeEnum_eq]; exact SysDes.repList_nil_snoc _ _ _)
       (RepBytes.mono (Heap.Extends.snoc _ _) rZeros) nodes
@@ -92,14 +98,14 @@ theorem circuit_onto {s : ByteList} {c : SysCircuit} {lp : Nat} {lim : U64List}
     zero_degree c.zeros hn (by decide) small
       (repNatList_mono (toAlloc.trans nodes.heap_extends) hzeros) rDegrees degree
   obtain ⟨_, rCountN⟩ := u64_onto hn rNodes countN
-  obtain ⟨_, rGraph⟩ := u32_onto degreeBound rCountN wordD
+  obtain ⟨_, rGraph⟩ := u32_onto (SysDes.canon_of_lt32 degreeBound) rCountN wordD
   simp only [natV, SysDes.add_field, Except.ok.injEq, ← Nat.cast_add] at addCount
   subst addCount
   obtain ⟨_, rLp⟩ := u64_onto hlp rGraph countLp
   obtain ⟨_, rMd⟩ := u64_onto hmd rLp countMd
   obtain ⟨_, rMeta⟩ := u64_onto countSum rMd countSumObs
   obtain ⟨_, rK⟩ := u64_onto hk rMeta countK
-  obtain ⟨_, rPublics⟩ := u64_onto (n := 12) (by decide) rK count12
+  obtain ⟨_, rPublics⟩ := u64_onto (n := 12) (SysDes.canon_of_lt32 (by decide)) rK count12
   obtain ⟨_, rS2⟩ := u64_onto hs2 rPublics countS2
   obtain ⟨_, rNl⟩ := u64_onto lookupCount rS2 countL2
   obtain ⟨_, rPh⟩ := u64_onto hph rNl countPh
