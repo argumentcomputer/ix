@@ -344,10 +344,15 @@ theorem obsOf_con_nil_eq_ctor {I : Lam.Erase.Input} {c cid : Src.CId}
     cases j <;> simp [Lam.Erase.eraseNth] at hobs
   | none =>
     rw [hu] at hobs
-    simp only [Lam.Erase.eraseKept, Option.map_some, Option.bind_some,
-      Lam.Erase.Input.ctorKey, Lam.Erase.Proof.obsV, Lam.Erase.Proof.obsList,
-      Option.some.injEq, Sem.Obs.ctor.injEq] at hobs
-    exact hobs.1
+    dsimp only at hobs
+    -- A fieldless constructor value never takes the native-array branch: that branch erases a
+    -- value with no field to `none`.
+    split at hobs
+    · simp at hobs
+    · simp only [Lam.Erase.eraseKept, Option.map_some, Option.bind_some,
+        Lam.Erase.Input.ctorKey, Lam.Erase.Proof.obsV, Lam.Erase.Proof.obsList,
+        Option.some.injEq, Sem.Obs.ctor.injEq] at hobs
+      exact hobs.1
 
 /-! ## 2. Canonical Shapes → `Correct.resTy` & `Correct.ReturnsCanon` (`S1-05`) -/
 
@@ -1784,13 +1789,16 @@ private theorem groundCheckExt_natArgs_relV {V : Type w} [Ix.Kernel.SetTheory V]
 /-! ### Decidable Extended Shape & Erasure Checks and Canonical Value Inversion -/
 
 /-- Decidable check that constructor `c` at levels `ls` is NOT unboxed by erasure
-(`I.unbox? ind q = none`). -/
+(`I.unbox? ind q = none`) and does not take erasure's native-array branch (it is not the pinned
+`Array.mk` when the unfolding table lowers arrays natively, `Lam.Erase.Input.hasArray`), so that
+erasure keeps it as a constructor. -/
 def ctorNoUnboxB (src : Src.Program) (checked : Src.Relevance.Checked)
     (c : Src.CId) (ls : Src.Levels) : Bool :=
   let I := Lam.Erase.Input.ofProgram src checked
   match I.decl? c with
   | some (.ctor _ _ ind _ _ _ _) =>
-    (I.unbox? ind (Src.Profile.normalize (Src.profileOf ls) (I.lvls c))).isNone
+    (I.unbox? ind (Src.Profile.normalize (Src.profileOf ls) (I.lvls c))).isNone &&
+      decide (I.hasArray = true → I.known.arrayMk ≠ some c)
   | _ => false
 
 /-- Canonical fixed-width word shape check at root `r` on `n` `Nat` arguments (`S1-07`). -/
@@ -1900,6 +1908,11 @@ private theorem valOk_data_inv_full {p : Src.Program} {sig : SrcShape.Sig} {d : 
     | nil => exact absurd rfl hrest
     | cons _ _ => simp [Shape.arrows] at hσ
 
+/-- `obsV` observes no native array value. -/
+private theorem obsV_map_arr (o : Option (List Lam.Val)) :
+    (Option.map (Lam.Val.con Key.CtorKey.arr) o).bind Lam.Erase.Proof.obsV = none := by
+  cases o <;> simp [Lam.Erase.Proof.obsV]
+
 private theorem obsOf_con_one_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls : Src.Levels}
     {ps : List Src.Slot} {v1 : Src.Value} {m : Nat}
     (hobs : Correct.obsOf I (.con c ls ps [v1]) = some (.nat m)) :
@@ -1920,10 +1933,22 @@ private theorem obsOf_con_one_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls : S
       cases hu : I.unbox? ind (Src.Profile.normalize (Src.profileOf ls) (I.lvls c)) with
       | none =>
         rw [hu] at hobs
-        simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hobs
-        obtain ⟨_, ⟨vs, _, rfl⟩, hobsV⟩ := hobs
-        simp only [Lam.Erase.Proof.obsV, Lam.Erase.Input.ctorKey] at hobsV
-        cases h : Lam.Erase.Proof.obsList vs <;> simp [h] at hobsV
+        dsimp only at hobs
+        split at hobs
+        · -- A natively lowered `Array.mk` value erases to `.con .arr _`, which `obsV` never
+          -- observes as a number.
+          revert hobs
+          split
+          · split
+            · cases Lam.Erase.eraseNth I 0 [v1] with
+              | none => simp
+              | some l => simp only [Option.bind_some]; rw [obsV_map_arr]; simp
+            · simp
+          · simp
+        · simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hobs
+          obtain ⟨_, ⟨vs, _, rfl⟩, hobsV⟩ := hobs
+          simp only [Lam.Erase.Proof.obsV, Lam.Erase.Input.ctorKey] at hobsV
+          cases h : Lam.Erase.Proof.obsList vs <;> simp [h] at hobsV
       | some j =>
         rw [hu] at hobs
         dsimp only at hobs
@@ -1955,10 +1980,14 @@ private theorem obsOf_con_lit_irr_nat_eq {I : Lam.Erase.Input} {c : Src.CId} {ls
       cases hu : I.unbox? ind (Src.Profile.normalize (Src.profileOf ls) (I.lvls c)) with
       | none =>
         rw [hu] at hobs
-        simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hobs
-        obtain ⟨_, ⟨vs, _, rfl⟩, hobsV⟩ := hobs
-        simp only [Lam.Erase.Proof.obsV, Lam.Erase.Input.ctorKey] at hobsV
-        cases h : Lam.Erase.Proof.obsList vs <;> simp [h] at hobsV
+        dsimp only at hobs
+        -- The native-array branch erases a two-field value to `none`.
+        split at hobs
+        · simp at hobs
+        · simp only [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hobs
+          obtain ⟨_, ⟨vs, _, rfl⟩, hobsV⟩ := hobs
+          simp only [Lam.Erase.Proof.obsV, Lam.Erase.Input.ctorKey] at hobsV
+          cases h : Lam.Erase.Proof.obsList vs <;> simp [h] at hobsV
       | some j =>
         rw [hu] at hobs
         dsimp only at hobs
@@ -2059,18 +2088,31 @@ private theorem obsOf_con_noUnbox {src : Src.Program} {checked : Src.Relevance.C
   unfold ctorNoUnboxB at hnu
   change (match I.decl? c with
     | some (.ctor _ _ ind _ _ _ _) =>
-      (I.unbox? ind (Src.Profile.normalize (Src.profileOf ls) (I.lvls c))).isNone
+      (I.unbox? ind (Src.Profile.normalize (Src.profileOf ls) (I.lvls c))).isNone &&
+        decide (I.hasArray = true → I.known.arrayMk ≠ some c)
     | _ => false) = true at hnu
   cases hd : I.decl? c with
   | none => simp [hd] at hnu
   | some d =>
     cases d with
     | ctor _ _ ind _ _ _ _ =>
-      simp only [hd, Option.isNone_iff_eq_none] at hnu
+      simp only [hd, Bool.and_eq_true, Option.isNone_iff_eq_none] at hnu
+      obtain ⟨hnu, hArr⟩ := hnu
+      have hna := of_decide_eq_true hArr
+      have hf : (I.hasArray && I.known.arrayMk == some c) = false := by
+        cases ha : I.hasArray with
+        | false => rfl
+        | true =>
+          cases heq : (I.known.arrayMk == some c) with
+          | false => rfl
+          | true => exact absurd (beq_iff_eq.1 heq) (hna ha)
       unfold Correct.obsOf
       rw [Lam.Erase.Proof.eraseVal_con, hd]
       dsimp only
       rw [hnu]
+      dsimp only
+      rw [hf]
+      rfl
     | _ => simp [hd] at hnu
 
 private theorem eraseKept_two_obs {I : Lam.Erase.Input} {c cid : Src.CId} {q : Src.Profile}
@@ -2176,6 +2218,9 @@ private theorem obsOf_con_lits2_eq {I : Lam.Erase.Input} {c cid : Src.CId} {ls :
       | none =>
         rw [hu] at hobs
         dsimp only at hobs
+        -- The native-array branch erases a two-field value to `none`.
+        split at hobs
+        · simp at hobs
         obtain ⟨-, h1, h2⟩ := eraseKept_two_obs hobs
         simp only [Correct.obsOf, Lam.Erase.eraseVal, Option.bind_some, Lam.Erase.Proof.obsV,
           Option.some.injEq, Sem.Obs.nat.injEq] at h1 h2
@@ -2209,6 +2254,17 @@ private theorem obsOf_con_lit1_ctor_eq {I : Lam.Erase.Input} {c cid : Src.CId} {
       | none =>
         rw [hu] at hobs
         dsimp only at hobs
+        split at hobs
+        · -- A natively lowered `Array.mk` value erases to `.con .arr _`, which `obsV` never
+          -- observes as a constructor.
+          revert hobs
+          split
+          · split
+            · cases Lam.Erase.eraseNth I 0 [.lit n] with
+              | none => simp
+              | some l => simp only [Option.bind_some]; rw [obsV_map_arr]; simp
+            · simp
+          · simp
         simp only [Lam.Erase.eraseKept, pure, bind, Option.bind_some] at hobs
         split at hobs
         · simp only [Lam.Erase.eraseVal, Option.bind_some, Option.map_some, Lam.Erase.Proof.obsV,
@@ -2246,6 +2302,9 @@ private theorem obsOf_con_nil_ctor_eq {I : Lam.Erase.Input} {c cid : Src.CId} {l
       | none =>
         rw [hu] at hobs
         dsimp only at hobs
+        -- The native-array branch erases a value with no field to `none`.
+        split at hobs
+        · simp at hobs
         simp only [Lam.Erase.eraseKept, Option.map_some, Option.bind_some, Lam.Erase.Proof.obsV,
           Lam.Erase.Proof.obsList, Option.some.injEq, Sem.Obs.ctor.injEq,
           Lam.Erase.Input.ctorKey] at hobs
