@@ -277,7 +277,7 @@ structure SeekSubjectOut where
 /-! ### Core 32-Byte Address & Digest Helpers -/
 
 /-- Exact equality on packed 8-word digests (`Aggregation::aggr_assert_digest`). -/
-@[circuit_noinline]
+@[circuit_inline]
 def digest32WordsEq (a b : Digest32Words) : Nat :=
   if a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3 &&
      a.w4 == b.w4 && a.w5 == b.w5 && a.w6 == b.w6 && a.w7 == b.w7 then 1 else 0
