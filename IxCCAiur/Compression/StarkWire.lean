@@ -2137,10 +2137,10 @@ def vkCircuitOnto (c : SysCircuit) (prefixLen : Nat) (numLookups : Nat) (tail : 
   let zs := vkU64Onto nz (vkIdsOnto c.zeros ls)
   let nd := vkNodesOnto c.nodes .nil 0 prefixLen zs
   let graph := vkU32Onto (vkZeroDegree c.zeros nd.degrees c.nodeCount 0) (vkU64Onto c.nodeCount nd.bytes)
-  let meta := vkU64Onto (nz + c.stage2Width) (vkU64Onto c.maxDegree (vkU64Onto prefixLen graph))
+  let metadata := vkU64Onto (nz + c.stage2Width) (vkU64Onto c.maxDegree (vkU64Onto prefixLen graph))
   ⟨nd.ok && vkIdsBelow c.zeros c.nodeCount && vkLookupsCovered c.lookups prefixLen,
    vkU64Onto c.mainWidth (vkU64Onto c.prepWidth (vkU64Onto c.prepHeight (vkU64Onto numLookups
-     (vkU64Onto c.stage2Width (vkU64Onto 12 (vkU64Onto c.lookupGroupSize meta))))))⟩
+     (vkU64Onto c.stage2Width (vkU64Onto 12 (vkU64Onto c.lookupGroupSize metadata))))))⟩
 
 @[circuit_noinline]
 def vkDigestOfMaterial (n : Nat) (material : ByteList) : DigestBytes :=

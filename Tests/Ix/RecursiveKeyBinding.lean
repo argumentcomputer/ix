@@ -31,8 +31,11 @@ module KeyControl {
 /-- Exercise the real parser with an honest graph, a mismatched digest, and a graph which
 carries its correct reference digest but whose declared prefix excludes a lookup root. -/
 def check : IO Unit := do
-  let bytes ← IO.FS.readBinFile "Tests/Fixtures/MultiStark/memseg_two_shard/system.bin"
+  let bytes ← IO.FS.readBinFile "Tests/Fixtures/MultiStark/prep_first/system.bin"
   let some key := decodeKey bytes | throw (IO.userError "CertiFRI rejected the honest key fixture")
+  unless key.circuits.size > 1 && key.circuits.any (fun c =>
+      c.graph.zeros.size > 0 && c.lookupPrefixLen < c.graph.nodes.size) do
+    throw (IO.userError "fixture must contain multiple circuits and a nontrivial constraint suffix")
   let some degrees := key.circuits.mapM (KeyCircuit.validate key.params.logBlowup)
     | throw (IO.userError "CertiFRI rejected the honest circuit records")
   let some i := key.circuits.findIdx? (fun c => !c.graph.lookups.isEmpty)
