@@ -7,7 +7,8 @@
  * doing the arithmetic. OP 0 is mpz_add, OP 1 is mpz_sub truncated at zero, OP 2 is mpz_cmp(a, b),
  * OP 3 is mpz_cmp(a, a') with a' = a with bit 0 flipped (zero stays zero); a comparison's result is
  * the code 0 (lt), 1 (eq), 2 (gt). OP 4/5 are mpn_add_n/mpn_sub_n on the low min(NA, NB) limbs
- * with the carry/borrow as an extra top limb (the IxMP kernels addN/subN). OP 100/101 are mpn_add/mpn_sub, OP 102/103 are mpn_cmp on the same
+ * with the carry/borrow as an extra top limb (the IxMP kernels addN/subN). OP 6/7/8 are a == b, a < b, a <= b (0 or 1,
+ * from mpz_cmp). OP 100/101 are mpn_add/mpn_sub, OP 102/103 are mpn_cmp on the same
  * operands as OP 2/3 (raw kernels, REPS > 0 only; 102 needs NA = NB). REPS = 0 prints the checksum of
  * the result's canonical limbs; REPS > 0 prints the sum of the low 16 bits of the result's least
  * significant limb over REPS operations, alternating a with a2. Generator and checksum as in
@@ -68,6 +69,16 @@ static uint64_t low16(const mpz_t r) { return mpz_sgn(r) ? (mpz_getlimbn(r, 0) &
 
 static uint64_t cmp_code(int c) { return c < 0 ? 0 : (c == 0 ? 1 : 2); }
 
+/* OP 2, 3: the comparison code; OP 6, 7, 8: a == b, a < b, a <= b as 0 or 1. */
+static uint64_t cmp_result(int op, const mpz_t x, const mpz_t y, const mpz_t xf) {
+  if (op == 2) return cmp_code(mpz_cmp(x, y));
+  if (op == 3) return cmp_code(mpz_cmp(x, xf));
+  int c = mpz_cmp(x, y);
+  if (op == 6) return c == 0;
+  if (op == 7) return c < 0;
+  return c <= 0;
+}
+
 /* a with bit 0 flipped (zero stays zero) */
 static void flip_mpz(mpz_t r, const mpz_t x) {
   mpz_set(r, x);
@@ -83,7 +94,7 @@ int main(int argc, char **argv) {
   uint64_t *a = mk(kind / 8, na, state_of(seed, 0));
   uint64_t *a2 = mk(kind / 8, na, state_of(seed, 1));
   uint64_t *b = mk(kind % 8, nb, state_of(seed, 2));
-  if (op >= 0 && op <= 3) {
+  if ((op >= 0 && op <= 3) || (op >= 6 && op <= 8)) {
     mpz_t x, x2, y, r, xf, x2f;
     mpz_inits(x, x2, y, r, xf, x2f, NULL);
     to_mpz(x, a, na); to_mpz(x2, a2, na); to_mpz(y, b, nb);
@@ -96,7 +107,7 @@ int main(int argc, char **argv) {
         mpz_export(out, &cnt, -1, sizeof(uint64_t), 0, 0, r);
         printf("%llu\n", (unsigned long long)checksum(out, cnt));
       } else {
-        uint64_t c = cmp_code(op == 2 ? mpz_cmp(x, y) : mpz_cmp(x, xf));
+        uint64_t c = cmp_result(op, x, y, xf);
         printf("%llu\n", (unsigned long long)checksum(&c, 1));
       }
       return 0;
@@ -107,10 +118,8 @@ int main(int argc, char **argv) {
       if (op <= 1) {
         op_mpz(op, r, even ? x : x2, y);
         acc += low16(r);
-      } else if (op == 2) {
-        acc += cmp_code(mpz_cmp(even ? x : x2, y));
       } else {
-        acc += cmp_code(even ? mpz_cmp(x, xf) : mpz_cmp(x2, x2f));
+        acc += even ? cmp_result(op, x, y, xf) : cmp_result(op, x2, y, x2f);
       }
     }
     printf("%llu\n", (unsigned long long)acc);

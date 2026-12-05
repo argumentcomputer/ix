@@ -8,7 +8,7 @@ each proved by an equation on `toNat` with no side condition (`IxMP.Natural.toNa
 checksum are those of `ixmp-add` (`IxmpAdd.lean`), copied character for character.
 
 `entry op na nb shape reps`; `op`: 0 `a + b`, 1 `a - b` (truncated at zero), 2 `compare a b`, 3
-`compare a a'` where `a'` is `a` with bit 0 flipped (equal above limb 0: a full scan), 4 the kernel `IxMP.Mpn.addN` and 5 `IxMP.Mpn.subN` on the low `min(na, nb)` limbs into a fresh destination whose extra top limb takes the carry (borrow). A comparison's
+`compare a a'` where `a'` is `a` with bit 0 flipped (equal above limb 0: a full scan), 4 the kernel `IxMP.Mpn.addN` and 5 `IxMP.Mpn.subN` on the low `min(na, nb)` limbs into a fresh destination whose extra top limb takes the carry (borrow), 6 `IxMP.Natural.beq a b`, 7 `blt`, 8 `ble` (the result `#[0]` or `#[1]`). A comparison's
 result is the one-limb array `#[code]` (0 lt, 1 eq, 2 gt). Operands are made `Natural` once
 (`ofLimbs`); `reps > 0` alternates `a` with `a2` as in `ixmp-add`. -/
 namespace IxmpNat
@@ -121,6 +121,9 @@ def run (op : Nat) (x y xf : IxMP.Natural) : Array UInt64 :=
   else if op == 3 then one (code (IxMP.Natural.cmp x xf))
   else if op == 4 then kernelOp false x.limbs y.limbs
   else if op == 5 then kernelOp true x.limbs y.limbs
+  else if op == 6 then one (bit (IxMP.Natural.beq x y))
+  else if op == 7 then one (bit (IxMP.Natural.blt x y))
+  else if op == 8 then one (bit (IxMP.Natural.ble x y))
   else #[]
 
 def benchLoop (op : Nat) (x x2 y xf x2f : IxMP.Natural) : Nat → Nat → Nat

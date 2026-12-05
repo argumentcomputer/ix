@@ -124,7 +124,8 @@ def ixmpMul : FixtureSpec where
 /-- `ixmp-nat` (lane M): IxMP's explicit natural `IxMP.Natural` (`IxmpNat.lean`, which imports
 `IxMP.Nat`): `add`, `sub` (truncating), `cmp` of two random operands (decided at the top limb),
 `cmp-full` (`a` against `a` with bit 0 flipped: a full scan), and the kernels `IxMP.Mpn.addN`,
-`subN` into a fresh destination whose extra top limb takes the carry (borrow). -/
+`subN` into a fresh destination whose extra top limb takes the carry (borrow), and `beq`, `blt`, `ble`
+(lane S: the result 0 or 1). -/
 def ixmpNat : FixtureSpec where
   name := "ixmp-nat"
   subject := "IxmpNat"
@@ -136,7 +137,10 @@ def ixmpNat : FixtureSpec where
     { code := 2, name := "cmp", timeShape := fun n => (n, n, 0), mpn := some 102 },
     { code := 3, name := "cmp-full", timeShape := fun n => (n, n, 0), mpn := some 103 },
     { code := 4, name := "addN", timeShape := fun n => (n, n, 0), mpn := some 100 },
-    { code := 5, name := "subN", timeShape := fun n => (n, n, 0), mpn := some 101 }]
+    { code := 5, name := "subN", timeShape := fun n => (n, n, 0), mpn := some 101 },
+    { code := 6, name := "beq", timeShape := fun n => (n, n, 0), mpn := some 102 },
+    { code := 7, name := "blt", timeShape := fun n => (n, n, 0), mpn := some 102 },
+    { code := 8, name := "ble", timeShape := fun n => (n, n, 0), mpn := some 102 }]
 
 def fixtures : List FixtureSpec := [ixmpAdd, ixmpWord, ixmpMul, ixmpNat]
 
