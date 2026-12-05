@@ -1,4 +1,5 @@
 import IxCCAiur.Compression.Refine.Core
+import IxCCAiur.Compression.Refine.Rep.Lists
 import IxCCAiur.Compression.AggregatePure
 import IxCCAiur.Compression.WireBridge.DeployedReadU64
 import IxCCAiur.Compression.CompressWrapSpec
@@ -100,12 +101,10 @@ theorem digestBytesEq_addrDB (a b : Address) :
   · rw [ite_eq_right_iff.mpr (fun e => absurd (addrDB_inj e) hab),
       ite_eq_right_iff.mpr (fun e => absurd e hab)]
 
-/-! ## Lists and options of addresses -/
+/-! ## Lists and options of addresses
 
-/-- The elements of a mirror address list. -/
-def _root_.StarkWire.DigestBytesList.toL : DigestBytesList → List DigestBytes
-  | .nil => []
-  | .cons x xs => x :: xs.toL
+`StarkWire.DigestBytesList.toL`, the elements of a mirror address list, is the one of
+`Refine.Rep.Lists`. -/
 
 /-- The mirror address list of a list. -/
 def ofL : List DigestBytes → DigestBytesList
