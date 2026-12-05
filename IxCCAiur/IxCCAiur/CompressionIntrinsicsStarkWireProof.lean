@@ -2479,6 +2479,832 @@ theorem evalExpr_compressionOpBody_blake3_compress_field_sound
 
 end FieldWordBlake3Soundness
 
+/-! ## Section 3d: Certified 2-Argument `blake3.mmcs_compress` Soundness -/
+
+section MmcsCompressSoundness
+
+variable {F : Type} [Field F] [DecidableEq F]
+
+/-- Pack a 32-byte `Blake3.Pure.Digest` into an 8-word `Blake3.Pure.CV` (little-endian). -/
+def cvOfDigest (d : Blake3.Pure.Digest) : Blake3.Pure.CV :=
+  Vector.ofFn fun i : Fin 8 =>
+    Aiur.Library.Blake3.wordOfBytes
+      d[4 * i.val] d[4 * i.val + 1] d[4 * i.val + 2] d[4 * i.val + 3]
+
+/-- Unpacking `cvOfDigest d` via `Blake3.Pure.cvBytes` recovers `d` byte-for-byte. -/
+theorem cvBytes_cvOfDigest (d : Blake3.Pure.Digest) :
+    Blake3.Pure.cvBytes (cvOfDigest d) = d := by
+  ext i hi
+  simp only [Blake3.Pure.cvBytes, cvOfDigest, Vector.getElem_ofFn,
+    Aiur.Library.Blake3.wordBytes_wordOfBytes]
+  have hmod : i % 4 = 0 ∨ i % 4 = 1 ∨ i % 4 = 2 ∨ i % 4 = 3 := by omega
+  rcases hmod with hm | hm | hm | hm
+  · have heq : 4 * (i / 4) = i := by omega
+    simp [hm, heq]
+  · have heq : 4 * (i / 4) + 1 = i := by omega
+    simp [hm, heq]
+  · have heq : 4 * (i / 4) + 2 = i := by omega
+    simp [hm, heq]
+  · have heq : 4 * (i / 4) + 3 = i := by omega
+    simp [hm, heq]
+
+/-- Exact source-value encoding of a nominal 4×8-byte `DigestBytes` struct enum. -/
+def DigestBytesStructVal (F : Type) [NatCast F]
+    (s : DigestBytesStructSpec) (d : Blake3.Pure.Digest) (v : SourceValue F) : Prop :=
+  v = .construct (qualifyName s.enumName) s.mkCtor
+        ((List.range 4).map fun w =>
+          .construct (qualifyName s.u64Desc.enumName) s.u64Desc.mkCtor
+            ((List.range 8).map fun j =>
+              let fVal : SourceValue F :=
+                if h : 8 * w + j < 32 then .field ((d[8 * w + j].toNat : Nat) : F) else .tuple []
+              if s.u64IsObjs.getD j false then .construct (qualified Lower.objName) "N" [fVal] else fVal))
+
+private theorem matchListWith_u64Bytes_inv {world : World F} {h : Heap F}
+    {isObjs : List Bool} {pfx : String} {w : Nat} :
+    ∀ (js : List Nat) (vs : List (SourceValue F)) (bs : Environment F Nat),
+      matchListWith (fun pat value => matchPatternWith world.constant world.constDepth [] h pat value)
+        (js.map fun j =>
+          qualifyPatF F (if isObjs.getD j false then
+            Lower.pN (.bind (pfx ++ String.ofList (Lower.natDigits (8 * w + j))))
+          else .bind (pfx ++ String.ofList (Lower.natDigits (8 * w + j)))))
+        vs = .ok (some bs) →
+      ∃ xs : List (SourceValue F),
+        xs.length = js.length ∧
+        bs = (js.map fun j => pfx ++ String.ofList (Lower.natDigits (8 * w + j))).zip xs ∧
+        vs = (js.zip xs).map fun p =>
+          if isObjs.getD p.1 false then .construct (qualified Lower.objName) "N" [p.2] else p.2
+  | [], vs, bs, hm => by
+    cases vs with
+    | nil =>
+      simp only [List.map_nil, matchListWith, pure, Except.pure, Except.ok.injEq,
+        Option.some.injEq] at hm
+      exact ⟨[], rfl, hm.symm, rfl⟩
+    | cons _ _ => simp [matchListWith] at hm
+  | j :: rest, vs, bs, hm => by
+    cases vs with
+    | nil => simp [matchListWith] at hm
+    | cons v vrest =>
+      simp only [List.map_cons, matchListWith, bind, Except.bind] at hm
+      cases hm1 : matchPatternWith world.constant world.constDepth [] h
+          (qualifyPatF F (if isObjs.getD j false then
+            Lower.pN (.bind (pfx ++ String.ofList (Lower.natDigits (8 * w + j))))
+          else .bind (pfx ++ String.ofList (Lower.natDigits (8 * w + j))))) v with
+      | error e => rw [hm1] at hm; cases hm
+      | ok o1 =>
+        rw [hm1] at hm
+        cases o1 with
+        | none => cases hm
+        | some b1 =>
+          obtain ⟨x, rfl, rfl⟩ := matchPattern_fieldOrObj_inv (world := world) (h := h) hm1
+          cases hm2 : matchListWith
+              (fun pat value => matchPatternWith world.constant world.constDepth [] h pat value)
+              (rest.map fun j =>
+                qualifyPatF F (if isObjs.getD j false then
+                  Lower.pN (.bind (pfx ++ String.ofList (Lower.natDigits (8 * w + j))))
+                else .bind (pfx ++ String.ofList (Lower.natDigits (8 * w + j))))) vrest with
+          | error e => rw [hm2] at hm; cases hm
+          | ok o2 =>
+            rw [hm2] at hm
+            cases o2 with
+            | none => cases hm
+            | some b2 =>
+              simp only [pure, Except.pure, Except.ok.injEq, Option.some.injEq] at hm
+              obtain ⟨xs, hlen, rfl, rfl⟩ := matchListWith_u64Bytes_inv rest vrest b2 hm2
+              refine ⟨x :: xs, by simp [hlen], ?_, rfl⟩
+              rw [← hm]; rfl
+
+private theorem matchPattern_u64BytesStruct_inv {world : World F} {h : Heap F}
+    {s : DigestBytesStructSpec} {pfx : String} {w : Nat}
+    {v : SourceValue F} {bs : Environment F Nat}
+    (hm : world.matchPattern [] h
+      (qualifyPatF F (.construct (.named s.u64Desc.enumName []) s.u64Desc.mkCtor
+        ((List.range 8).map fun j =>
+          let nm := pfx ++ String.ofList (Lower.natDigits (8 * w + j))
+          if s.u64IsObjs.getD j false then Lower.pN (.bind nm) else .bind nm)))
+      v = .ok (some bs)) :
+    ∃ xs : List (SourceValue F),
+      xs.length = 8 ∧
+      bs = ((List.range 8).map fun j => pfx ++ String.ofList (Lower.natDigits (8 * w + j))).zip xs ∧
+      v = .construct (qualifyName s.u64Desc.enumName) s.u64Desc.mkCtor
+        ((List.range 8).map fun j =>
+          let fVal := xs.getD j (.tuple [])
+          if s.u64IsObjs.getD j false then .construct (qualified Lower.objName) "N" [fVal] else fVal) := by
+  have hq : qualifyPatF F (.construct (.named s.u64Desc.enumName []) s.u64Desc.mkCtor
+        ((List.range 8).map fun j =>
+          let nm := pfx ++ String.ofList (Lower.natDigits (8 * w + j))
+          if s.u64IsObjs.getD j false then Lower.pN (.bind nm) else .bind nm)) =
+      .construct (.named (qualifyName s.u64Desc.enumName) []) s.u64Desc.mkCtor
+        ((List.range 8).map fun j =>
+          qualifyPatF F (if s.u64IsObjs.getD j false then
+            Lower.pN (.bind (pfx ++ String.ofList (Lower.natDigits (8 * w + j))))
+          else .bind (pfx ++ String.ofList (Lower.natDigits (8 * w + j))))) := by
+    simp [qualifyPatF, qualifyPat, Lower.qualifyTy, Aiur.Generic.Pattern.map,
+      List.map_map, Function.comp_def]
+  rw [hq] at hm
+  simp only [World.matchPattern] at hm
+  cases v with
+  | field _ | tuple _ | ptr _ _ => simp [matchPatternWith] at hm
+  | construct nm' ctor' vs' =>
+    simp only [matchPatternWith, constructorName_named_nil, matchListWith_attach, List.length_map,
+      List.length_range] at hm
+    split at hm
+    · cases hm
+    · next hne =>
+      simp only [Bool.or_eq_true, bne_iff_ne, not_or, not_not] at hne
+      obtain ⟨⟨rfl, rfl⟩, _⟩ := hne
+      obtain ⟨xs, hlen, rfl, rfl⟩ := matchListWith_u64Bytes_inv (List.range 8) vs' bs hm
+      simp only [List.length_range] at hlen
+      refine ⟨xs, hlen, rfl, congrArg (Value.construct (qualifyName s.u64Desc.enumName) s.u64Desc.mkCtor) ?_⟩
+      apply List.ext_getElem
+      · simp [hlen]
+      · intro i h1 _
+        have hi : i < 8 := by simp [hlen] at h1; exact h1
+        simp [hi, List.getD_eq_getElem?_getD, hlen]
+
+private theorem matchPattern_digestBytesStructPat_inv {world : World F} {h : Heap F}
+    {s : DigestBytesStructSpec} {pfx : String} {v : SourceValue F} {bs : Environment F Nat}
+    (hm : world.matchPattern [] h (qualifyPatF F (digestBytesStructPat s pfx)) v = .ok (some bs)) :
+    ∃ vals : List (SourceValue F),
+      vals.length = 32 ∧
+      bs = ((List.range 32).map fun i => pfx ++ String.ofList (Lower.natDigits i)).zip vals ∧
+      v = .construct (qualifyName s.enumName) s.mkCtor
+        ((List.range 4).map fun w =>
+          .construct (qualifyName s.u64Desc.enumName) s.u64Desc.mkCtor
+            ((List.range 8).map fun j =>
+              let fVal := vals.getD (8 * w + j) (.tuple [])
+              if s.u64IsObjs.getD j false then .construct (qualified Lower.objName) "N" [fVal] else fVal)) := by
+  have hq : qualifyPatF F (digestBytesStructPat s pfx) =
+      .construct (.named (qualifyName s.enumName) []) s.mkCtor
+        ((List.range 4).map fun w =>
+          qualifyPatF F (.construct (.named s.u64Desc.enumName []) s.u64Desc.mkCtor
+            ((List.range 8).map fun j =>
+              let nm := pfx ++ String.ofList (Lower.natDigits (8 * w + j))
+              if s.u64IsObjs.getD j false then Lower.pN (.bind nm) else .bind nm))) := by
+    simp [digestBytesStructPat, qualifyPatF, qualifyPat, Lower.qualifyTy, Aiur.Generic.Pattern.map,
+      List.map_map, Function.comp_def]
+  rw [hq] at hm
+  simp only [World.matchPattern] at hm
+  cases v with
+  | field _ | tuple _ | ptr _ _ => simp [matchPatternWith] at hm
+  | construct nm' ctor' vs' =>
+    simp only [matchPatternWith, constructorName_named_nil, matchListWith_attach, List.length_map,
+      List.length_range] at hm
+    split at hm
+    · cases hm
+    · next hne =>
+      simp only [Bool.or_eq_true, bne_iff_ne, not_or, not_not] at hne
+      obtain ⟨⟨rfl, rfl⟩, hlen4⟩ := hne
+      rcases vs' with _ | ⟨v0, _ | ⟨v1, _ | ⟨v2, _ | ⟨v3, _ | _⟩⟩⟩⟩
+      all_goals try (simp at hlen4; done)
+      have hr4 : List.range 4 = [0, 1, 2, 3] := rfl
+      rw [hr4] at hm
+      simp only [List.map_cons, List.map_nil, matchListWith, bind, Except.bind] at hm
+      cases h0 : matchPatternWith world.constant world.constDepth [] h _ v0 with
+      | error _ => rw [h0] at hm; cases hm
+      | ok o0 =>
+        rw [h0] at hm; cases o0 with | none => cases hm | some b0 =>
+        obtain ⟨x0, hl0, rfl, rfl⟩ := matchPattern_u64BytesStruct_inv (world := world) (h := h) h0
+        cases h1 : matchPatternWith world.constant world.constDepth [] h _ v1 with
+        | error _ => rw [h1] at hm; cases hm
+        | ok o1 =>
+          rw [h1] at hm; cases o1 with | none => cases hm | some b1 =>
+          obtain ⟨x1, hl1, rfl, rfl⟩ := matchPattern_u64BytesStruct_inv (world := world) (h := h) h1
+          cases h2 : matchPatternWith world.constant world.constDepth [] h _ v2 with
+          | error _ => rw [h2] at hm; cases hm
+          | ok o2 =>
+            rw [h2] at hm; cases o2 with | none => cases hm | some b2 =>
+            obtain ⟨x2, hl2, rfl, rfl⟩ := matchPattern_u64BytesStruct_inv (world := world) (h := h) h2
+            cases h3 : matchPatternWith world.constant world.constDepth [] h _ v3 with
+            | error _ => rw [h3] at hm; cases hm
+            | ok o3 =>
+              rw [h3] at hm; cases o3 with | none => cases hm | some b3 =>
+              obtain ⟨x3, hl3, rfl, rfl⟩ := matchPattern_u64BytesStruct_inv (world := world) (h := h) h3
+              simp only [pure, Except.pure, List.append_nil, Except.ok.injEq,
+                Option.some.injEq] at hm
+              refine ⟨x0 ++ (x1 ++ (x2 ++ x3)), by simp [hl0, hl1, hl2, hl3], ?_, ?_⟩
+              · rw [← hm]
+                apply List.ext_getElem
+                · simp [hl0, hl1, hl2, hl3]
+                · intro i hi1 _
+                  simp only [List.length_append, List.length_zip, List.length_map,
+                    List.length_range, hl0, hl1, hl2, hl3] at hi1
+                  have hlt : i < 32 := by omega
+                  simp only [List.getElem_zip, List.getElem_map, List.getElem_range]
+                  by_cases c0 : i < 8
+                  · rw [List.getElem_append_left (by simp [hl0]; omega),
+                        List.getElem_append_left (by omega)]
+                    simp
+                  · by_cases c1 : i < 16
+                    · rw [List.getElem_append_right (by simp [hl0]; omega),
+                          List.getElem_append_left (by simp [hl0, hl1]; omega),
+                          List.getElem_append_right (by omega),
+                          List.getElem_append_left (by omega)]
+                      simp [hl0, show 8 + (i - 8) = i by omega]
+                    · by_cases c2 : i < 24
+                      · rw [List.getElem_append_right (by simp [hl0]; omega),
+                            List.getElem_append_right (by simp [hl0, hl1]; omega),
+                            List.getElem_append_left (by simp [hl0, hl1, hl2]; omega),
+                            List.getElem_append_right (by omega),
+                            List.getElem_append_right (by omega),
+                            List.getElem_append_left (by omega)]
+                        simp [hl0, hl1, show 16 + (i - 8 - 8) = i by omega]
+                      · rw [List.getElem_append_right (by simp [hl0]; omega),
+                            List.getElem_append_right (by simp [hl0, hl1]; omega),
+                            List.getElem_append_right (by simp [hl0, hl1, hl2]; omega),
+                            List.getElem_append_right (by omega),
+                            List.getElem_append_right (by omega),
+                            List.getElem_append_right (by omega)]
+                        simp [hl0, hl1, hl2, show 24 + (i - 8 - 8 - 8) = i by omega]
+              · rw [hr4]
+                simp only [List.map_cons, List.map_nil]
+                congr 1
+                have hget : ∀ (k : Nat) (hk : k < 8),
+                    (x0 ++ (x1 ++ (x2 ++ x3)))[k]?.getD (.tuple []) = x0[k]?.getD (.tuple []) ∧
+                    (x0 ++ (x1 ++ (x2 ++ x3)))[8 + k]?.getD (.tuple []) = x1[k]?.getD (.tuple []) ∧
+                    (x0 ++ (x1 ++ (x2 ++ x3)))[16 + k]?.getD (.tuple []) = x2[k]?.getD (.tuple []) ∧
+                    (x0 ++ (x1 ++ (x2 ++ x3)))[24 + k]?.getD (.tuple []) = x3[k]?.getD (.tuple []) := by
+                  intro k hk
+                  refine ⟨?_, ?_, ?_, ?_⟩
+                  · rw [List.getElem?_append_left (by omega)]
+                  · rw [List.getElem?_append_right (by omega),
+                        List.getElem?_append_left (by omega)]
+                    simp [hl0]
+                  · rw [List.getElem?_append_right (by omega),
+                        List.getElem?_append_right (by omega),
+                        List.getElem?_append_left (by omega)]
+                    simp [hl0, hl1, show 16 + k - 8 - 8 = k by omega]
+                  · rw [List.getElem?_append_right (by omega),
+                        List.getElem?_append_right (by omega),
+                        List.getElem?_append_right (by omega)]
+                    simp [hl0, hl1, hl2, show 24 + k - 8 - 8 - 8 = k by omega]
+                refine List.ext_getElem rfl fun w hw _ => ?_
+                have hw4 : w = 0 ∨ w = 1 ∨ w = 2 ∨ w = 3 := by simp at hw; omega
+                rcases hw4 with rfl | rfl | rfl | rfl
+                · simp only [List.getElem_cons_zero]
+                  congr 1; apply List.ext_getElem (by simp)
+                  intro j hj _; have hj8 : j < 8 := by simpa using hj
+                  simp only [List.getElem_map, List.getElem_range, List.getD_eq_getElem?_getD,
+                    show 8 * 0 + j = j from Nat.zero_add j]
+                  rw [(hget j hj8).1]
+                · simp only [List.getElem_cons_succ, List.getElem_cons_zero]
+                  congr 1; apply List.ext_getElem (by simp)
+                  intro j hj _; have hj8 : j < 8 := by simpa using hj
+                  simp only [List.getElem_map, List.getElem_range, List.getD_eq_getElem?_getD,
+                    show 8 * 1 + j = 8 + j from rfl]
+                  rw [(hget j hj8).2.1]
+                · simp only [List.getElem_cons_succ, List.getElem_cons_zero]
+                  congr 1; apply List.ext_getElem (by simp)
+                  intro j hj _; have hj8 : j < 8 := by simpa using hj
+                  simp only [List.getElem_map, List.getElem_range, List.getD_eq_getElem?_getD,
+                    show 8 * 2 + j = 16 + j from rfl]
+                  rw [(hget j hj8).2.2.1]
+                · simp only [List.getElem_cons_succ, List.getElem_cons_zero]
+                  congr 1; apply List.ext_getElem (by simp)
+                  intro j hj _; have hj8 : j < 8 := by simpa using hj
+                  simp only [List.getElem_map, List.getElem_range, List.getD_eq_getElem?_getD,
+                    show 8 * 3 + j = 24 + j from rfl]
+                  rw [(hget j hj8).2.2.2]
+
+private theorem evalArgs_u32WordsFromAddrVar_inv {world : World F}
+    (lib : Blake3Spec.Blake3LibraryWorld world)
+    {locals : Environment F Nat} {arrVar : String} {d : Blake3.Pure.Digest}
+    (hlook : locals.find? (·.1 == arrVar) = some (arrVar, Blake3Spec.digestV d))
+    {h h' : Heap F} {vs : List (SourceValue F)}
+    (ev : EvalArgs world [] locals ((u32WordsFromAddrVar arrVar).map (qualifyExprF F)) h vs h') :
+    vs = List.ofFn (fun k : Fin 8 => wv (cvOfDigest d)[k]) ∧ h' = h := by
+  have hEach : ∀ w ∈ List.range 8, ∀ h1 rv h2,
+      EvalExpr world [] locals
+        (qualifyExprF F (callE "UInt32::from_bytes"
+          [.array ((List.range 4).map fun j => .index (vE arrVar) (4 * w + j))])) h1 rv h2 →
+      rv = (if hw : w < 8 then wv (cvOfDigest d)[w] else .tuple []) ∧ h2 = h1 := by
+    intro w hw h1 rv h2 ew
+    have hw8 : w < 8 := List.mem_range.mp hw
+    have hFB : qualifyName "UInt32::from_bytes" = "UInt32::from_bytes" := rfl
+    simp only [callE, vE, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map, List.map,
+      hFB, List.range_succ, List.range_zero, List.nil_append, List.cons_append] at ew
+    obtain ⟨vArr, hm, eArr, hcal⟩ := evalExpr_call1_inv ew
+    obtain ⟨rfl, rfl⟩ := Blake3Spec.eval_u32_from_bytes lib hcal
+    cases eArr with
+    | array hargs =>
+      cases hargs with | cons e0 t0 =>
+      cases t0 with | cons e1 t1 =>
+      cases t1 with | cons e2 t2 =>
+      cases t2 with | cons e3 t3 =>
+      cases t3
+      obtain ⟨vd0, ev0, p0⟩ := evalExpr_index_inv e0
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook ev0
+      have h0 : _ = Blake3Spec.bv d[4 * w + 0] :=
+        Except.ok.inj (p0.symm.trans (Blake3Spec.proj_digestV d (4 * w + 0) (by omega)))
+      obtain ⟨vd1, ev1, p1⟩ := evalExpr_index_inv e1
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook ev1
+      have h1' : _ = Blake3Spec.bv d[4 * w + 1] :=
+        Except.ok.inj (p1.symm.trans (Blake3Spec.proj_digestV d (4 * w + 1) (by omega)))
+      obtain ⟨vd2, ev2, p2⟩ := evalExpr_index_inv e2
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook ev2
+      have h2' : _ = Blake3Spec.bv d[4 * w + 2] :=
+        Except.ok.inj (p2.symm.trans (Blake3Spec.proj_digestV d (4 * w + 2) (by omega)))
+      obtain ⟨vd3, ev3, p3⟩ := evalExpr_index_inv e3
+      obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook ev3
+      have h3' : _ = Blake3Spec.bv d[4 * w + 3] :=
+        Except.ok.inj (p3.symm.trans (Blake3Spec.proj_digestV d (4 * w + 3) (by omega)))
+      rw [h0, h1', h2', h3']
+      refine ⟨?_, rfl⟩
+      simp only [hw8, ↓reduceDIte, cvOfDigest, Vector.getElem_ofFn, Blake3Spec.wv_wordOfBytes]
+      rfl
+  have hMap : (u32WordsFromAddrVar arrVar).map (qualifyExprF F) =
+      (List.range 8).map (fun w => qualifyExprF F (callE "UInt32::from_bytes"
+        [.array ((List.range 4).map fun j => .index (vE arrVar) (4 * w + j))])) := by
+    simp [u32WordsFromAddrVar, List.map_map, Function.comp_def]
+  rw [hMap] at ev
+  obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 8) _ _ hEach ev
+  refine ⟨?_, rfl⟩
+  apply List.ext_getElem
+  · simp
+  · intro i h1 _
+    have hi : i < 8 := by simp at h1; exact h1
+    simp only [List.getElem_map, List.getElem_range, List.getElem_ofFn, hi, ↓reduceDIte]
+    rfl
+
+private theorem evalExpr_wrapDigestBytesResult_inv {world : World F}
+    {locals : Environment F Nat} {s : DigestBytesStructSpec} {fsVar : String}
+    {d : Blake3.Pure.Digest}
+    (hlook : locals.find? (·.1 == fsVar) =
+      some (fsVar, .tuple ((Aiur.Library.Blake3.addressToFields F d).toList.map .field)))
+    {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] locals (qualifyExprF F (wrapDigestBytesResult s fsVar)) h r h') :
+    DigestBytesStructVal F s d r ∧ h' = h := by
+  have hProj : ∀ (i : Nat) (hi : i < 32),
+      projectValue (.tuple ((Aiur.Library.Blake3.addressToFields F d).toList.map .field) : SourceValue F) i =
+        .ok (.field ((d[i].toNat : Nat) : F)) := by
+    intro i hi
+    have hl : i < ((Aiur.Library.Blake3.addressToFields F d).toList.map (Value.field : F → SourceValue F)).length := by
+      simpa using hi
+    rw [Blake3Spec.proj_getElem _ _ hl]
+    simp [Aiur.Library.Blake3.addressToFields]
+  have hQ : qualifyExprF F (wrapDigestBytesResult s fsVar) =
+      .construct (qualifyName s.enumName) (some []) s.mkCtor
+        ((List.range 4).map fun w =>
+          .construct (qualifyName s.u64Desc.enumName) (some []) s.u64Desc.mkCtor
+            ((List.range 8).map fun j =>
+              qualifyExprF F (let e : Lower.Expr := .index (vE fsVar) (8 * w + j)
+                if s.u64IsObjs.getD j false then Lower.natE e else e))) := by
+    simp [wrapDigestBytesResult, qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map,
+      List.map_map, Function.comp_def]
+  rw [hQ] at ev
+  cases ev with
+  | construct hargs =>
+    have hOuter : ∀ w ∈ List.range 4, ∀ h1 rv h2,
+        EvalExpr world [] locals
+          (.construct (qualifyName s.u64Desc.enumName) (some []) s.u64Desc.mkCtor
+            ((List.range 8).map fun j =>
+              qualifyExprF F (let e : Lower.Expr := .index (vE fsVar) (8 * w + j)
+                if s.u64IsObjs.getD j false then Lower.natE e else e))) h1 rv h2 →
+        rv = .construct (qualifyName s.u64Desc.enumName) s.u64Desc.mkCtor
+          ((List.range 8).map fun j =>
+            let fVal : SourceValue F :=
+              if hlt : 8 * w + j < 32 then .field ((d[8 * w + j].toNat : Nat) : F) else .tuple []
+            if s.u64IsObjs.getD j false then .construct (qualified Lower.objName) "N" [fVal] else fVal) ∧
+        h2 = h1 := by
+      intro w hw h1 rv h2 ew
+      have hw4 : w < 4 := List.mem_range.mp hw
+      cases ew with
+      | construct hinner =>
+        have hEachJ : ∀ j ∈ List.range 8, ∀ h3 rj h4,
+            EvalExpr world [] locals
+              (qualifyExprF F (let e : Lower.Expr := .index (vE fsVar) (8 * w + j)
+                if s.u64IsObjs.getD j false then Lower.natE e else e)) h3 rj h4 →
+            rj = (let fVal : SourceValue F :=
+                    if hlt : 8 * w + j < 32 then .field ((d[8 * w + j].toNat : Nat) : F) else .tuple []
+                  if s.u64IsObjs.getD j false then .construct (qualified Lower.objName) "N" [fVal] else fVal) ∧
+            h4 = h3 := by
+          intro j hj h3 rj h4 ej
+          have hj8 : j < 8 := List.mem_range.mp hj
+          have hlt : 8 * w + j < 32 := by omega
+          cases hobj : s.u64IsObjs.getD j false with
+          | false =>
+            simp only [hobj, Bool.false_eq_true, ↓reduceIte, hlt, ↓reduceDIte, vE,
+              qualifyExprF, qualifyExpr, Aiur.Generic.Expr.map] at ej ⊢
+            obtain ⟨vt, evt, pr⟩ := evalExpr_index_inv ej
+            obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook evt
+            exact ⟨Except.ok.inj (pr.symm.trans (hProj (8 * w + j) hlt)), rfl⟩
+          | true =>
+            have hObjNoCol : hasDoubleColon Lower.objName.toList = false := rfl
+            simp only [hobj, ↓reduceIte, hlt, ↓reduceDIte, Lower.natE, Lower.mk, vE, qualifyExprF,
+              qualifyExpr, Aiur.Generic.Expr.map, List.map, qualifyName, hObjNoCol,
+              Bool.false_eq_true] at ej ⊢
+            cases ej with
+            | construct h1a =>
+              cases h1a with | cons eidx hnil =>
+              cases hnil
+              obtain ⟨vt, evt, pr⟩ := evalExpr_index_inv eidx
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlook evt
+              have hrEq := Except.ok.inj (pr.symm.trans (hProj (8 * w + j) hlt))
+              rw [hrEq]; exact ⟨rfl, rfl⟩
+        obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 8) _ _ hEachJ hinner
+        exact ⟨rfl, rfl⟩
+    obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 4) _ _ hOuter hargs
+    exact ⟨rfl, rfl⟩
+
+private theorem v6MerkleCompressCvDigest_eq :
+    cvOfDigest (Vector.ofFn fun i : Fin 32 => UInt8.ofNat (v6MerkleCompressCvBytes.getD i.val 0)) =
+      Blake3KeyedSpec.ProtocolDomain.v6MerkleCompress.pinnedCV := by
+  decide
+
+omit [DecidableEq F] in
+private theorem u64v_zero_eq :
+    (Blake3Spec.u64v 0 : SourceValue F) = .tuple (List.replicate 8 (Blake3Spec.bv 0)) := by
+  simp [Blake3Spec.u64v, Blake3Spec.u64b, List.ofFn, List.replicate]; rfl
+
+omit [DecidableEq F] in
+private theorem vecV_toList_eq {n : Nat} (v : Vector UInt32 n) :
+    (List.ofFn (fun k : Fin n => wv v[k]) : List (SourceValue F)) = v.toList.map wv := by
+  apply List.ext_getElem (by simp)
+  intro i hi _
+  simp only [List.getElem_ofFn, List.getElem_map, Vector.getElem_toList]; rfl
+
+omit [DecidableEq F] in
+private theorem vecV_append_8 (a b : Vector UInt32 8) :
+    (Value.tuple (List.ofFn (fun k : Fin 8 => wv a[k]) ++
+      List.ofFn (fun k : Fin 8 => wv b[k])) : SourceValue F) =
+      vecV (a ++ b) := by
+  rw [vecV_toList_eq a, vecV_toList_eq b, vecV, vecV_toList_eq (a ++ b),
+    Vector.toList_append, List.map_append]
+
+/-- **Certified backward soundness of `blake3MmcsCompressBody`**:
+evaluating `blake3MmcsCompressBody` on arbitrary nominal `DigestBytes` inputs `vA`, `vB` under
+`U32.Compatible F` and `Blake3LibraryWorld` validates all 64 input bytes (`dA`, `dB`), runs
+`Blake3::compress_init(v6MerkleCompressCv, dA ‖ dB, 0, 64, 75)`, and yields `DigestBytesStructVal`
+of the exact Protocol `v6` Merkle compression
+`Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress" (dA.toList ++ dB.toList)`
+with unchanged heap. -/
+theorem evalExpr_blake3MmcsCompressBody_sound
+    {world : World F} (hc : U32.Compatible F) (lib : Blake3Spec.Blake3LibraryWorld world)
+    {sA sB sOut : DigestBytesStructSpec} {a b : String} (hne : a ≠ b)
+    {vA vB : SourceValue F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] [(a, vA), (b, vB)]
+      (qualifyExprF F (blake3MmcsCompressBody sA sB sOut a b)) h r h') :
+    ∃ (dA dB : Blake3.Pure.Digest),
+      DigestBytesStructVal F sA dA vA ∧
+      DigestBytesStructVal F sB dB vB ∧
+      DigestBytesStructVal F sOut
+        (Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress"
+          (dA.toList ++ dB.toList)) r ∧
+      h' = h := by
+  have hb3 : Blake3Contracts world := Blake3Contracts.ofLibraryWorld hc lib
+  have hkc : Blake3KeyedSpec.Blake3KeyedContracts world :=
+    Blake3KeyedSpec.Blake3KeyedContracts.ofLibraryWorld hc lib
+  have hfindA : ([(a, vA), (b, vB)] : Environment F Nat).find? (·.1 == a) = some (a, vA) := by
+    simp
+  have hfindB : ([(a, vA), (b, vB)] : Environment F Nat).find? (·.1 == b) = some (b, vB) := by
+    simp [beq_false_of_ne hne]
+  unfold blake3MmcsCompressBody at ev
+  simp only [letE, vE, qualifyExprF, qualifyExpr, qualifyPat, Aiur.Generic.Expr.map,
+    Aiur.Generic.Pattern.map, List.map] at ev
+  cases ev with
+  | letValue evTup hmPat evRest =>
+    cases evTup with | tuple hta =>
+    cases hta with | cons ev0 t1 =>
+    cases t1 with | cons ev1 t2 =>
+    cases t2
+    obtain ⟨hv0, hh0⟩ := evalExpr_var_eq hfindA ev0
+    rw [hh0] at ev1
+    obtain ⟨hv1, hh1⟩ := evalExpr_var_eq hfindB ev1
+    rw [hv0, hv1, hh1] at hmPat
+    rw [hh1] at evRest
+    simp only [World.matchPattern, matchPatternWith, matchListWith_attach, List.length_cons,
+      List.length_nil, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte,
+      matchListWith, bind, Except.bind, pure, Except.pure] at hmPat
+    cases hmA : matchPatternWith world.constant world.constDepth [] h
+        (Aiur.Generic.Pattern.map (Nat.cast : Nat → F) (qualifyPat (digestBytesStructPat sA "_b3_a"))) vA with
+    | error _ => rw [hmA] at hmPat; cases hmPat
+    | ok oA =>
+      rw [hmA] at hmPat; cases oA with | none => cases hmPat | some bsA =>
+      obtain ⟨valsA, hlA, rfl, hvA⟩ :=
+        matchPattern_digestBytesStructPat_inv (world := world) (h := h) hmA
+      cases hmB : matchPatternWith world.constant world.constDepth [] h
+          (Aiur.Generic.Pattern.map (Nat.cast : Nat → F) (qualifyPat (digestBytesStructPat sB "_b3_b"))) vB with
+      | error _ => rw [hmB] at hmPat; cases hmPat
+      | ok oB =>
+        rw [hmB] at hmPat; cases oB with | none => cases hmPat | some bsB =>
+        obtain ⟨valsB, hlB, rfl, hvB⟩ :=
+          matchPattern_digestBytesStructPat_inv (world := world) (h := h) hmB
+        simp only [List.append_nil, Except.ok.injEq, Option.some.injEq] at hmPat
+        subst hmPat
+        set env1 : Environment F Nat :=
+          (((List.range 32).map fun i => "_b3_a" ++ String.ofList (Lower.natDigits i)).zip valsA ++
+           ((List.range 32).map fun i => "_b3_b" ++ String.ofList (Lower.natDigits i)).zip valsB) ++
+          [(a, vA), (b, vB)]
+        -- 1. Invert `_b3_cv = Blake3::address_from_fields(cvArr)`.
+        obtain ⟨vCv, hm1, evCvCall, evAfterCv⟩ := evalExpr_let_bind_inv evRest
+        have hAF : qualifyName "Blake3::address_from_fields" = "Blake3::address_from_fields" := rfl
+        simp only [callE, qualifyExpr, Aiur.Generic.Expr.map, List.map, hAF] at evCvCall
+        obtain ⟨vCvRaw, hm1', evCvArr, hcalCv⟩ := evalExpr_call1_inv evCvCall
+        have hCvArrEq : vCvRaw = .tuple (v6MerkleCompressCvBytes.map fun (n : Nat) => .field (n : F)) ∧
+            hm1' = h := by
+          have hMapL :
+              List.map (Aiur.Generic.Expr.map (Nat.cast : Nat → F))
+                (List.map qualifyExpr (v6MerkleCompressCvBytes.map litE)) =
+              v6MerkleCompressCvBytes.map (fun (n : Nat) => Aiur.Generic.Expr.literal (n : F)) := by
+            simp [litE, qualifyExpr, Aiur.Generic.Expr.map, List.map_map, Function.comp_def]
+          cases evCvArr with
+          | array hargs =>
+            have hEachL : ∀ n ∈ v6MerkleCompressCvBytes, ∀ h1 rv h2,
+                EvalExpr world [] env1 (.literal (n : F)) h1 rv h2 →
+                rv = .field (n : F) ∧ h2 = h1 := fun _ _ _ _ _ el => evalExpr_literal_inv el
+            rw [hMapL] at hargs
+            obtain ⟨rfl, rfl⟩ := evalArgs_map_inv v6MerkleCompressCvBytes _ _ hEachL hargs
+            exact ⟨rfl, rfl⟩
+        obtain ⟨hvCvRaw, hh1'⟩ := hCvArrEq
+        rw [hvCvRaw, hh1'] at hcalCv
+        obtain ⟨dCv, hvCv, hCvProj, hh1⟩ := hb3.address_from_fields hcalCv
+        rw [hvCv, hh1] at evAfterCv
+        let dCv0 : Blake3.Pure.Digest :=
+          Vector.ofFn fun i : Fin 32 => UInt8.ofNat (v6MerkleCompressCvBytes.getD i.val 0)
+        have hdCvEq : dCv = dCv0 := by
+          ext i hi
+          have hpi := hCvProj i hi
+          have hlenCv : i < (v6MerkleCompressCvBytes.map fun (n : Nat) => (Value.field (n : F) : SourceValue F)).length := by
+            simpa [v6MerkleCompressCvBytes] using hi
+          rw [Blake3Spec.proj_getElem _ _ hlenCv] at hpi
+          have hfEq : ((v6MerkleCompressCvBytes.getD i 0 : Nat) : F) = (dCv[i].toNat : F) := by
+            have hget : (v6MerkleCompressCvBytes.map fun (n : Nat) => (Value.field (n : F) : SourceValue F))[i] =
+                .field ((v6MerkleCompressCvBytes.getD i 0 : Nat) : F) := by
+              simp [List.getD_eq_getElem?_getD, show i < v6MerkleCompressCvBytes.length by
+                simpa [v6MerkleCompressCvBytes] using hi]
+            rw [hget] at hpi
+            exact Value.field.inj (Except.ok.inj hpi)
+          have hltCv : v6MerkleCompressCvBytes.getD i 0 < 256 := by
+            have : ∀ k < 32, v6MerkleCompressCvBytes.getD k 0 < 256 := by decide
+            exact this i hi
+          have hNatEq : v6MerkleCompressCvBytes.getD i 0 = dCv[i].toNat :=
+            Blake3Spec.u32Compat_byte_inj hc hltCv (Blake3Spec.byte_lt dCv[i]) hfEq
+          simp only [dCv0, Vector.getElem_ofFn, UInt8.toNat_ofNat', Nat.mod_eq_of_lt hltCv]
+          exact hNatEq.symm
+        subst hdCvEq
+        -- 2. Invert `_b3_ab = Blake3::address_from_fields(aArr)`.
+        obtain ⟨vAb, hm2, evAbCall, evAfterAb⟩ := evalExpr_let_bind_inv evAfterCv
+        simp only [callE, qualifyExpr, Aiur.Generic.Expr.map, List.map, hAF] at evAbCall
+        obtain ⟨vAbRaw, hm2', evAbArr, hcalAb⟩ := evalExpr_call1_inv evAbCall
+        have hndA : ((List.range 32).map fun i => "_b3_a" ++ String.ofList (Lower.natDigits i)).Nodup :=
+          prefixed_natDigits_nodup "_b3_a" 32
+        have hndB : ((List.range 32).map fun i => "_b3_b" ++ String.ofList (Lower.natDigits i)).Nodup :=
+          prefixed_natDigits_nodup "_b3_b" 32
+        have haNeCv : ∀ i < 32, ("_b3_cv" == "_b3_a" ++ String.ofList (Lower.natDigits i)) = false := by
+          intro i _; exact string_ne_of_get_prefix (by simp [String.toList_append])
+        have hAbArrEq : vAbRaw = .tuple valsA ∧ hm2' = h := by
+          cases evAbArr with
+          | array hargs =>
+            have hMapA :
+                List.map (Aiur.Generic.Expr.map (Nat.cast : Nat → F))
+                  (List.map qualifyExpr ((List.range 32).map fun i => .var ("_b3_a" ++ String.ofList (Lower.natDigits i)))) =
+                (List.range 32).map (fun i => .var ("_b3_a" ++ String.ofList (Lower.natDigits i))) := by
+              simp [qualifyExpr, Aiur.Generic.Expr.map, List.map_map, Function.comp_def]
+            rw [hMapA] at hargs
+            have hEachA : ∀ i ∈ List.range 32, ∀ h1 rv h2,
+                EvalExpr world [] (("_b3_cv", Blake3Spec.digestV dCv0) :: env1)
+                  (.var ("_b3_a" ++ String.ofList (Lower.natDigits i))) h1 rv h2 →
+                rv = valsA.getD i (.tuple []) ∧ h2 = h1 := by
+              intro i hi h1 rv h2 ei
+              have hi32 : i < 32 := List.mem_range.mp hi
+              have hlookI : (("_b3_cv", Blake3Spec.digestV dCv0) :: env1).find?
+                  (·.1 == "_b3_a" ++ String.ofList (Lower.natDigits i)) =
+                  some ("_b3_a" ++ String.ofList (Lower.natDigits i), valsA[i]'(hlA ▸ hi32)) := by
+                simp only [List.find?_cons, haNeCv i hi32, env1, List.find?_append]
+                have hfA := find?_zip_nodup (vs := valsA) hndA (by simp [hlA]) (i := i) (by simp [hi32])
+                simp only [List.getElem_map, List.getElem_range] at hfA
+                rw [hfA]; rfl
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlookI ei
+              exact ⟨by simp [List.getD_eq_getElem?_getD, hlA, hi32], rfl⟩
+            obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 32) _ _ hEachA hargs
+            refine ⟨congrArg Value.tuple ?_, rfl⟩
+            apply List.ext_getElem
+            · simp [hlA]
+            · intro i h1 _
+              have hi32 : i < 32 := by simp at h1; exact h1
+              simp [List.getD_eq_getElem?_getD, hlA, hi32]
+        obtain ⟨hvAbRaw, hh2'⟩ := hAbArrEq
+        rw [hvAbRaw, hh2'] at hcalAb
+        obtain ⟨dA, hvAb, hAProj, hh2⟩ := hb3.address_from_fields hcalAb
+        rw [hvAb, hh2] at evAfterAb
+        -- 3. Invert `_b3_bb = Blake3::address_from_fields(bArr)`.
+        obtain ⟨vBb, hm3, evBbCall, evAfterBb⟩ := evalExpr_let_bind_inv evAfterAb
+        simp only [callE, qualifyExpr, Aiur.Generic.Expr.map, List.map, hAF] at evBbCall
+        obtain ⟨vBbRaw, hm3', evBbArr, hcalBb⟩ := evalExpr_call1_inv evBbCall
+        have hbNeCv : ∀ i < 32, ("_b3_cv" == "_b3_b" ++ String.ofList (Lower.natDigits i)) = false := by
+          intro i _; exact string_ne_of_get_prefix (by simp [String.toList_append])
+        have hbNeAb : ∀ i < 32, ("_b3_ab" == "_b3_b" ++ String.ofList (Lower.natDigits i)) = false := by
+          intro i _; exact string_ne_of_get_prefix (by simp [String.toList_append])
+        have hbNeA : ∀ j < 32, ∀ i < 32,
+            ("_b3_a" ++ String.ofList (Lower.natDigits j) ==
+             "_b3_b" ++ String.ofList (Lower.natDigits i)) = false := by
+          intro j _ i _; exact string_ne_of_get_prefix (by simp [String.toList_append])
+        have hBbArrEq : vBbRaw = .tuple valsB ∧ hm3' = h := by
+          cases evBbArr with
+          | array hargs =>
+            have hMapB :
+                List.map (Aiur.Generic.Expr.map (Nat.cast : Nat → F))
+                  (List.map qualifyExpr ((List.range 32).map fun i => .var ("_b3_b" ++ String.ofList (Lower.natDigits i)))) =
+                (List.range 32).map (fun i => .var ("_b3_b" ++ String.ofList (Lower.natDigits i))) := by
+              simp [qualifyExpr, Aiur.Generic.Expr.map, List.map_map, Function.comp_def]
+            rw [hMapB] at hargs
+            have hEachB : ∀ i ∈ List.range 32, ∀ h1 rv h2,
+                EvalExpr world [] (("_b3_ab", Blake3Spec.digestV dA) :: ("_b3_cv", Blake3Spec.digestV dCv0) :: env1)
+                  (.var ("_b3_b" ++ String.ofList (Lower.natDigits i))) h1 rv h2 →
+                rv = valsB.getD i (.tuple []) ∧ h2 = h1 := by
+              intro i hi h1 rv h2 ei
+              have hi32 : i < 32 := List.mem_range.mp hi
+              have hNoneA : (((List.range 32).map fun j => "_b3_a" ++ String.ofList (Lower.natDigits j)).zip valsA).find?
+                  (·.1 == "_b3_b" ++ String.ofList (Lower.natDigits i)) = none := by
+                rw [List.find?_eq_none]
+                intro p hp
+                have hmem := List.of_mem_zip hp
+                obtain ⟨j, hj, hjEq⟩ := List.mem_map.mp hmem.1
+                rw [← hjEq]
+                simp [hbNeA j (List.mem_range.mp hj) i hi32]
+              have hlookI : (("_b3_ab", Blake3Spec.digestV dA) :: ("_b3_cv", Blake3Spec.digestV dCv0) :: env1).find?
+                  (·.1 == "_b3_b" ++ String.ofList (Lower.natDigits i)) =
+                  some ("_b3_b" ++ String.ofList (Lower.natDigits i), valsB[i]'(hlB ▸ hi32)) := by
+                simp only [List.find?_cons, hbNeAb i hi32, hbNeCv i hi32, env1, List.find?_append,
+                  hNoneA, Option.none_or]
+                have hfB := find?_zip_nodup (vs := valsB) hndB (by simp [hlB]) (i := i) (by simp [hi32])
+                simp only [List.getElem_map, List.getElem_range] at hfB
+                rw [hfB]; rfl
+              obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlookI ei
+              exact ⟨by simp [List.getD_eq_getElem?_getD, hlB, hi32], rfl⟩
+            obtain ⟨rfl, rfl⟩ := evalArgs_map_inv (List.range 32) _ _ hEachB hargs
+            refine ⟨congrArg Value.tuple ?_, rfl⟩
+            apply List.ext_getElem
+            · simp [hlB]
+            · intro i h1 _
+              have hi32 : i < 32 := by simp at h1; exact h1
+              simp [List.getD_eq_getElem?_getD, hlB, hi32]
+        obtain ⟨hvBbRaw, hh3'⟩ := hBbArrEq
+        rw [hvBbRaw, hh3'] at hcalBb
+        obtain ⟨dB, hvBb, hBProj, hh3⟩ := hb3.address_from_fields hcalBb
+        rw [hvBb, hh3] at evAfterBb
+        -- 4. Invert `_b3_z = UInt8::from_field(0)`.
+        obtain ⟨vZ, hm4, evZCall, evAfterZ⟩ := evalExpr_let_bind_inv evAfterBb
+        have hFF : qualifyName "UInt8::from_field" = "UInt8::from_field" := rfl
+        simp only [callE, litE, qualifyExpr, Aiur.Generic.Expr.map, List.map, hFF] at evZCall
+        obtain ⟨vZArg, hm4', evZLit, hcalZ⟩ := evalExpr_call1_inv evZCall
+        obtain ⟨hvZArg, hh4'⟩ := evalExpr_literal_inv evZLit
+        rw [hvZArg, hh4'] at hcalZ
+        obtain ⟨hvZ, hh4⟩ := Blake3Spec.eval_u8_from_field_lit lib (x := 0) hcalZ
+        rw [hvZ, hh4] at evAfterZ
+        simp only [Nat.cast_zero] at evAfterZ
+        -- 5. Invert `_b3_fs = Blake3::address_to_fields(Blake3::digest_bytes(Blake3::compress_init(...)))`.
+        obtain ⟨vFs, hm5, evFsCall, evWrap⟩ := evalExpr_let_bind_inv evAfterZ
+        have hAT : qualifyName "Blake3::address_to_fields" = "Blake3::address_to_fields" := rfl
+        have hDB : qualifyName "Blake3::digest_bytes" = "Blake3::digest_bytes" := rfl
+        have hCI : qualifyName "Blake3::compress_init" = "Blake3::compress_init" := rfl
+        simp only [callE, litE, qualifyExpr, Aiur.Generic.Expr.map, List.map, hAT, hDB, hCI] at evFsCall
+        obtain ⟨vDig, hm5a, evDigCall, hcalAT⟩ := evalExpr_call1_inv evFsCall
+        obtain ⟨vOutCv, hm5b, evCompCall, hcalDB⟩ := evalExpr_call1_inv evDigCall
+        obtain ⟨compArgs, hm5c, evCompArgs, hcalCI⟩ := evalExpr_call_inv evCompCall
+        cases evCompArgs with | cons eCvW t1 =>
+        cases t1 with | cons eMW t2 =>
+        cases t2 with | cons eCtr t3 =>
+        cases t3 with | cons eLen t4 =>
+        cases t4 with | cons eFl t5 =>
+        cases t5
+        set envZ : Environment F Nat :=
+          ("_b3_z", .field (0 : F)) :: ("_b3_bb", Blake3Spec.digestV dB) ::
+          ("_b3_ab", Blake3Spec.digestV dA) :: ("_b3_cv", Blake3Spec.digestV dCv0) :: env1
+        have hlookCv : envZ.find? (·.1 == "_b3_cv") = some ("_b3_cv", Blake3Spec.digestV dCv0) := by
+          simp [envZ]
+        have hlookAb : envZ.find? (·.1 == "_b3_ab") = some ("_b3_ab", Blake3Spec.digestV dA) := by
+          simp [envZ]
+        have hlookBb : envZ.find? (·.1 == "_b3_bb") = some ("_b3_bb", Blake3Spec.digestV dB) := by
+          simp [envZ]
+        have hlookZ : envZ.find? (·.1 == "_b3_z") = some ("_b3_z", .field (0 : F)) := by
+          simp [envZ]
+        -- 5a. `cvWords` evaluates to `vecV ProtocolDomain.v6MerkleCompress.pinnedCV`.
+        have hCompQ : (Aiur.Generic.Expr.map (Nat.cast : Nat → F) ∘ qualifyExpr) = qualifyExprF F := rfl
+        cases eCvW with | array hargsCv =>
+        rw [List.map_map, hCompQ] at hargsCv
+        obtain ⟨hvCvW, hhCvW⟩ := evalArgs_u32WordsFromAddrVar_inv lib hlookCv hargsCv
+        rw [hhCvW] at eMW
+        rw [hvCvW] at hcalCI
+        have hCvWEq : (Value.tuple (List.ofFn (fun k : Fin 8 => wv (cvOfDigest dCv0)[k])) : SourceValue F) =
+            vecV Blake3KeyedSpec.ProtocolDomain.v6MerkleCompress.pinnedCV := by
+          rw [show cvOfDigest dCv0 = Blake3KeyedSpec.ProtocolDomain.v6MerkleCompress.pinnedCV from
+            v6MerkleCompressCvDigest_eq]; rfl
+        rw [hCvWEq] at hcalCI
+        -- 5b. `mWords` evaluates to `vecV (cvOfDigest dA ++ cvOfDigest dB)`.
+        cases eMW with | array hargsM =>
+        rw [List.map_map, hCompQ, List.map_append] at hargsM
+        obtain ⟨vs1, vs2, hmid, hvsM, eva1, eva2⟩ := evalArgs_append_inv hargsM
+        obtain ⟨hvs1, hhmid1⟩ := evalArgs_u32WordsFromAddrVar_inv lib hlookAb eva1
+        rw [hhmid1] at eva2
+        obtain ⟨hvs2, hhMW⟩ := evalArgs_u32WordsFromAddrVar_inv lib hlookBb eva2
+        rw [hhMW] at eCtr
+        rw [hvsM, hvs1, hvs2] at hcalCI
+        rw [vecV_append_8] at hcalCI
+        -- 5c. `ctrArr` evaluates to `u64v 0`.
+        cases eCtr with | array hargsCtr =>
+        have hEachZ : ∀ _ ∈ List.replicate 8 (), ∀ h1 rv h2,
+            EvalExpr world [] envZ (.var "_b3_z") h1 rv h2 →
+            rv = Blake3Spec.bv 0 ∧ h2 = h1 := fun _ _ _ _ _ ez => by
+          obtain ⟨rfl, rfl⟩ := evalExpr_var_eq hlookZ ez
+          exact ⟨by simp [Blake3Spec.bv], rfl⟩
+        rw [show List.map (Aiur.Generic.Expr.map (Nat.cast : Nat → F))
+              (List.map qualifyExpr (List.replicate 8 (.var "_b3_z"))) =
+            (List.replicate 8 ()).map (fun _ => .var "_b3_z") by
+            simp [qualifyExpr, Aiur.Generic.Expr.map]] at hargsCtr
+        obtain ⟨hvCtr, hhCtr⟩ := evalArgs_map_inv (List.replicate 8 ()) _ _ hEachZ hargsCtr
+        rw [hhCtr] at eLen
+        rw [hvCtr] at hcalCI
+        have hCtrEq : (Value.tuple ((List.replicate 8 ()).map fun _ => Blake3Spec.bv 0) : SourceValue F) =
+            Blake3Spec.u64v 0 := by
+          simp [u64v_zero_eq]
+        rw [hCtrEq] at hcalCI
+        obtain ⟨hvLen, hhLen⟩ := evalExpr_literal_inv eLen
+        rw [hhLen] at eFl
+        rw [hvLen] at hcalCI
+        obtain ⟨hvFl, hhFl⟩ := evalExpr_literal_inv eFl
+        rw [hvFl, hhFl] at hcalCI
+        -- 5d. Apply `hkc.domain_pair .v6MerkleCompress`, `hb3.digest_bytes`, `hb3.address_to_fields_digestV`.
+        have h64 : ((64 : Nat) : F) = (64 : F) := by simp
+        have h75 : ((75 : Nat) : F) =
+            ((Blake3KeyedSpec.ProtocolDomain.v6MerkleCompress.domainFlags ||| 11).toNat : F) := rfl
+        rw [h64, h75] at hcalCI
+        obtain ⟨hvOutCv, hh5b⟩ := hkc.domain_pair .v6MerkleCompress (cvOfDigest dA) (cvOfDigest dB) hcalCI
+        rw [hvOutCv, hh5b] at hcalDB
+        obtain ⟨hvDig, hh5a⟩ := hb3.digest_bytes hcalDB
+        rw [hvDig, hh5a] at hcalAT
+        obtain ⟨hvFs, hh5⟩ := hb3.address_to_fields_digestV hcalAT
+        rw [hvFs, hh5] at evWrap
+        -- 6. Invert `wrapDigestBytesResult`.
+        have hOutEq : Blake3.Pure.cvBytes
+            (Blake3KeyedSpec.ProtocolDomain.v6MerkleCompress.digestCVPure
+              ((Blake3.Pure.cvBytes (cvOfDigest dA)).toList ++
+               (Blake3.Pure.cvBytes (cvOfDigest dB)).toList)) =
+            Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress"
+              (dA.toList ++ dB.toList) := by
+          rw [cvBytes_cvOfDigest, cvBytes_cvOfDigest]; rfl
+        rw [hOutEq] at evWrap
+        have hWrapRes := evalExpr_wrapDigestBytesResult_inv (s := sOut) (fsVar := "_b3_fs")
+          (d := Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress" (dA.toList ++ dB.toList))
+          (by simp) evWrap
+        refine ⟨dA, dB, ?_, ?_, hWrapRes.1, hWrapRes.2⟩
+        · rw [hvA]
+          unfold DigestBytesStructVal
+          congr 1; apply List.ext_getElem (by simp)
+          intro w hw _; have hw4 : w < 4 := by simpa using hw
+          simp only [List.getElem_map, List.getElem_range]
+          congr 1; apply List.ext_getElem (by simp)
+          intro j hj _; have hj8 : j < 8 := by simpa using hj
+          have hlt : 8 * w + j < 32 := by omega
+          have hpi := hAProj (8 * w + j) hlt
+          rw [Blake3Spec.proj_getElem _ _ (hlA ▸ hlt)] at hpi
+          have hvalEq : valsA.getD (8 * w + j) (.tuple []) = .field ((dA[8 * w + j].toNat : Nat) : F) := by
+            have := Except.ok.inj hpi
+            simpa [List.getD_eq_getElem?_getD, hlA, hlt, Blake3Spec.bv] using this
+          simp only [List.getElem_map, List.getElem_range, hlt, ↓reduceDIte, hvalEq]
+        · rw [hvB]
+          unfold DigestBytesStructVal
+          congr 1; apply List.ext_getElem (by simp)
+          intro w hw _; have hw4 : w < 4 := by simpa using hw
+          simp only [List.getElem_map, List.getElem_range]
+          congr 1; apply List.ext_getElem (by simp)
+          intro j hj _; have hj8 : j < 8 := by simpa using hj
+          have hlt : 8 * w + j < 32 := by omega
+          have hpi := hBProj (8 * w + j) hlt
+          rw [Blake3Spec.proj_getElem _ _ (hlB ▸ hlt)] at hpi
+          have hvalEq : valsB.getD (8 * w + j) (.tuple []) = .field ((dB[8 * w + j].toNat : Nat) : F) := by
+            have := Except.ok.inj hpi
+            simpa [List.getD_eq_getElem?_getD, hlB, hlt, Blake3Spec.bv] using this
+          simp only [List.getElem_map, List.getElem_range, hlt, ↓reduceDIte, hvalEq]
+
+/-- **Certified backward soundness for 2-argument `blake3.mmcs_compress` via `compressionOpBody`**:
+any evaluation of `compressionOpBody (.blake3 .mmcsCompress) [(a, aTy), (b, bTy)] resultTy enums`
+under `U32.Compatible F` and `Blake3LibraryWorld` extracts canonical 32-byte digests `dA`, `dB`
+and returns the exact Protocol `v6` Merkle compression `digestDeriveKey "multi-stark/v6/merkle/compress"`. -/
+theorem evalExpr_compressionOpBody_blake3_mmcsCompress_sound
+    {world : World F} (hc : U32.Compatible F) (lib : Blake3Spec.Blake3LibraryWorld world)
+    {enums : List Aiur.Generic.EnumDecl}
+    {a b : String} {aTy bTy resultTy : Lower.Ty} {sA sB sOut : DigestBytesStructSpec}
+    (hne : a ≠ b)
+    (hASpec : findDigestBytesStructSpec enums aTy = some sA)
+    (hBSpec : findDigestBytesStructSpec enums bTy = some sB)
+    (hOutSpec : findDigestBytesStructSpec enums resultTy = some sOut)
+    {body : Expr}
+    (hbody : compressionOpBody (.blake3 .mmcsCompress) [(a, aTy), (b, bTy)] resultTy enums = some body)
+    {vA vB : SourceValue F} {h h' : Heap F} {r : SourceValue F}
+    (ev : EvalExpr world [] [(a, vA), (b, vB)] (qualifyExprF F body) h r h') :
+    ∃ (dA dB : Blake3.Pure.Digest),
+      DigestBytesStructVal F sA dA vA ∧
+      DigestBytesStructVal F sB dB vB ∧
+      DigestBytesStructVal F sOut
+        (Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress"
+          (dA.toList ++ dB.toList)) r ∧
+      h' = h := by
+  simp only [compressionOpBody, hASpec, hBSpec, hOutSpec, Option.some.injEq] at hbody
+  subst hbody
+  exact evalExpr_blake3MmcsCompressBody_sound hc lib hne ev
+
+end MmcsCompressSoundness
+
 /-! ## Section 4: Concrete 3-Field Corollaries (`Goldilocks`, `BN254 Fr`, `BLS12-381 Fr`) -/
 
 section ConcreteFields
@@ -2768,6 +3594,87 @@ theorem goldilocks_blake3_compress_field_sound
     (TypedWorld.u32Contracts_of_check TypedGadgets.fieldCompatible64_goldilocks.toU32Compatible htab hu32).from_field
     hnd htLo htHi htLen htFl hCvSpec hMSpec hOutSpec hbody hCv hM ev
 
+/-- Native Goldilocks instantiation of 2-argument `blake3.mmcs_compress` soundness
+(directly from `checkBlake3World s = true`). -/
+theorem goldilocks_blake3_mmcs_compress_sound
+    {s : Generic.Source GLF}
+    (hb3 : checkBlake3World s = true)
+    {enums : List Aiur.Generic.EnumDecl}
+    {a b : String} {aTy bTy resultTy : Lower.Ty} {sA sB sOut : DigestBytesStructSpec}
+    (hne : a ≠ b)
+    (hASpec : findDigestBytesStructSpec enums aTy = some sA)
+    (hBSpec : findDigestBytesStructSpec enums bTy = some sB)
+    (hOutSpec : findDigestBytesStructSpec enums resultTy = some sOut)
+    {body : Expr}
+    (hbody : compressionOpBody (.blake3 .mmcsCompress) [(a, aTy), (b, bTy)] resultTy enums = some body)
+    {vA vB : SourceValue GLF} {h h' : Heap GLF} {r : SourceValue GLF}
+    (ev : EvalExpr s.world [] [(a, vA), (b, vB)] (qualifyExprF GLF body) h r h') :
+    ∃ (dA dB : Blake3.Pure.Digest),
+      DigestBytesStructVal GLF sA dA vA ∧
+      DigestBytesStructVal GLF sB dB vB ∧
+      DigestBytesStructVal GLF sOut
+        (Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress"
+          (dA.toList ++ dB.toList)) r ∧
+      h' = h :=
+  evalExpr_compressionOpBody_blake3_mmcsCompress_sound
+    Aiur.Library.U32.Goldilocks.compatible
+    (Blake3Spec.blake3LibraryWorld_of_check hb3)
+    hne hASpec hBSpec hOutSpec hbody ev
+
+/-- BN254 `Fr` instantiation of 2-argument `blake3.mmcs_compress` soundness. -/
+theorem bn254_blake3_mmcs_compress_sound
+    {s : Generic.Source Aiur.Library.Field.BN254.F}
+    (hb3 : checkBlake3World s = true)
+    {enums : List Aiur.Generic.EnumDecl}
+    {a b : String} {aTy bTy resultTy : Lower.Ty} {sA sB sOut : DigestBytesStructSpec}
+    (hne : a ≠ b)
+    (hASpec : findDigestBytesStructSpec enums aTy = some sA)
+    (hBSpec : findDigestBytesStructSpec enums bTy = some sB)
+    (hOutSpec : findDigestBytesStructSpec enums resultTy = some sOut)
+    {body : Expr}
+    (hbody : compressionOpBody (.blake3 .mmcsCompress) [(a, aTy), (b, bTy)] resultTy enums = some body)
+    {vA vB : SourceValue Aiur.Library.Field.BN254.F}
+    {h h' : Heap Aiur.Library.Field.BN254.F} {r : SourceValue Aiur.Library.Field.BN254.F}
+    (ev : EvalExpr s.world [] [(a, vA), (b, vB)] (qualifyExprF Aiur.Library.Field.BN254.F body) h r h') :
+    ∃ (dA dB : Blake3.Pure.Digest),
+      DigestBytesStructVal Aiur.Library.Field.BN254.F sA dA vA ∧
+      DigestBytesStructVal Aiur.Library.Field.BN254.F sB dB vB ∧
+      DigestBytesStructVal Aiur.Library.Field.BN254.F sOut
+        (Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress"
+          (dA.toList ++ dB.toList)) r ∧
+      h' = h :=
+  evalExpr_compressionOpBody_blake3_mmcsCompress_sound
+    FieldLowerProof.fieldCompatible64_bn254.toU32Compatible
+    (Blake3Spec.blake3LibraryWorld_of_check hb3)
+    hne hASpec hBSpec hOutSpec hbody ev
+
+/-- BLS12-381 `Fr` instantiation of 2-argument `blake3.mmcs_compress` soundness. -/
+theorem bls12381_blake3_mmcs_compress_sound
+    {s : Generic.Source Aiur.Library.Field.BLS12381.F}
+    (hb3 : checkBlake3World s = true)
+    {enums : List Aiur.Generic.EnumDecl}
+    {a b : String} {aTy bTy resultTy : Lower.Ty} {sA sB sOut : DigestBytesStructSpec}
+    (hne : a ≠ b)
+    (hASpec : findDigestBytesStructSpec enums aTy = some sA)
+    (hBSpec : findDigestBytesStructSpec enums bTy = some sB)
+    (hOutSpec : findDigestBytesStructSpec enums resultTy = some sOut)
+    {body : Expr}
+    (hbody : compressionOpBody (.blake3 .mmcsCompress) [(a, aTy), (b, bTy)] resultTy enums = some body)
+    {vA vB : SourceValue Aiur.Library.Field.BLS12381.F}
+    {h h' : Heap Aiur.Library.Field.BLS12381.F} {r : SourceValue Aiur.Library.Field.BLS12381.F}
+    (ev : EvalExpr s.world [] [(a, vA), (b, vB)] (qualifyExprF Aiur.Library.Field.BLS12381.F body) h r h') :
+    ∃ (dA dB : Blake3.Pure.Digest),
+      DigestBytesStructVal Aiur.Library.Field.BLS12381.F sA dA vA ∧
+      DigestBytesStructVal Aiur.Library.Field.BLS12381.F sB dB vB ∧
+      DigestBytesStructVal Aiur.Library.Field.BLS12381.F sOut
+        (Blake3KeyedSpec.digestDeriveKey "multi-stark/v6/merkle/compress"
+          (dA.toList ++ dB.toList)) r ∧
+      h' = h :=
+  evalExpr_compressionOpBody_blake3_mmcsCompress_sound
+    FieldLowerProof.fieldCompatible64_bls12381.toU32Compatible
+    (Blake3Spec.blake3LibraryWorld_of_check hb3)
+    hne hASpec hBSpec hOutSpec hbody ev
+
 end ConcreteFields
 
 /-! ## Section 5: Axiom Audit Fences -/
@@ -2855,5 +3762,21 @@ end ConcreteFields
 /-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.goldilocks_blake3_compress_field_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms goldilocks_blake3_compress_field_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.evalExpr_compressionOpBody_blake3_mmcsCompress_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms evalExpr_compressionOpBody_blake3_mmcsCompress_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.goldilocks_blake3_mmcs_compress_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms goldilocks_blake3_mmcs_compress_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.bn254_blake3_mmcs_compress_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms bn254_blake3_mmcs_compress_sound
+
+/-- info: 'IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof.bls12381_blake3_mmcs_compress_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms bls12381_blake3_mmcs_compress_sound
 
 end IxCC.AiurBackend.CompressionIntrinsicsStarkWireProof

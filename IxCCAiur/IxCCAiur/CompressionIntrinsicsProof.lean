@@ -3214,10 +3214,13 @@ theorem evalExpr_compressionOp_blake3_inv {world : World F}
     rintro rfl; simp [compressionOpExpr] at hop
   have hneC : bop ≠ .compress := by
     rintro rfl; simp [compressionOpExpr] at hop
+  have hneM : bop ≠ .mmcsCompress := by
+    rintro rfl; simp [compressionOpExpr] at hop
   have hop' : (if xs.length == bop.arity then some (callE bop.qualifiedCall xs) else none) = some e := by
     cases bop with
     | hashWords => exact absurd rfl hneHW
     | compress => exact absurd rfl hneC
+    | mmcsCompress => exact absurd rfl hneM
     | compressInit | hash | packDigest => exact hop
   split at hop'
   · next hlen =>
@@ -3501,7 +3504,7 @@ def CompressionBindingSpec (wOrig : World F) (b : CompressionBinding) : Prop :=
       EvalFn wOrig (qualified b.fnName) args h r h
   | .blake3 bop =>
     b.dropFirstParam = false ∧
-    (bop ≠ .hashWords ∧ bop ≠ .compress) ∧
+    (bop ≠ .hashWords ∧ bop ≠ .compress ∧ bop ≠ .mmcsCompress) ∧
     ∀ (args : List (SourceValue F)) (h h' : Heap F) (r : SourceValue F),
       args.length = bop.arity →
       EvalFn wOrig bop.qualifiedCall args h r h' →
@@ -3972,13 +3975,15 @@ theorem evalExpr_lowerCompressionFn_backward {wOrig : World F}
           simp only [hopB] at hbody
           have hdropF : b.dropFirstParam = false := hbSpec.2.1
           have hneHW : bop ≠ .hashWords := hbSpec.2.2.1.1
-          have hneC : bop ≠ .compress := hbSpec.2.2.1.2
+          have hneC : bop ≠ .compress := hbSpec.2.2.1.2.1
+          have hneM : bop ≠ .mmcsCompress := hbSpec.2.2.1.2.2
           simp only [hdropF, Bool.false_eq_true, ↓reduceIte] at hbody
           have ⟨hpar, he⟩ : f.params.length = bop.arity ∧
               body' = callE bop.qualifiedCall (f.params.map fun p => vE p.1) := by
             cases bop with
             | hashWords => exact absurd rfl hneHW
             | compress => exact absurd rfl hneC
+            | mmcsCompress => exact absurd rfl hneM
             | hash => exact compressionOpBody_blake3_hash_nil f.params f.result hbody
             | compressInit | packDigest =>
               simp only [compressionOpBody] at hbody
@@ -4592,6 +4597,7 @@ def EnumBindingSim (wOpt wOrig : World F) (cfg : CompressionConfig) (fns : List 
         (if b.dropFirstParam then f.params.drop 1 else f.params)
         f.result cfg.enums objBL byteListAsStream = some body' →
     (b.op = .blake3 .hash ∨ b.op = .blake3 .hashWords ∨ b.op = .blake3 .compress ∨
+      b.op = .blake3 .mmcsCompress ∨
       (∃ gop, b.op = .goldilocks gop ∧ (gop.isExt = true ∨ gop = .toU64Bytes)) ∨
       ∃ wop, b.op = .witness wop ∧ wop.isIxvm = true) →
     ∀ (args : List (SourceValue F)) (h h' : Heap F) (r : SourceValue F) (d : Nat),
@@ -4648,6 +4654,7 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
         (compressionOpBody b.op (if b.dropFirstParam then f.params.drop 1 else f.params)
           f.result cfg.enums objBL bAsS).isSome →
         b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧ b.op ≠ .blake3 .compress ∧
+          b.op ≠ .blake3 .mmcsCompress ∧
           (∀ gop, b.op = .goldilocks gop → gop.isExt = false ∧ gop ≠ .toU64Bytes) ∧
           ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
       exprCallsOk [] (notAdapterCall
@@ -4752,7 +4759,7 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
             simp only [↓reduceIte]
             rw [hbody]
           by_cases hEnumOp : b.op = .blake3 .hash ∨ b.op = .blake3 .hashWords ∨
-              b.op = .blake3 .compress ∨
+              b.op = .blake3 .compress ∨ b.op = .blake3 .mmcsCompress ∨
               (∃ gop, b.op = .goldilocks gop ∧ (gop.isExt = true ∨ gop = .toU64Bytes)) ∨
               ∃ wop, b.op = .witness wop ∧ wop.isIxvm = true
           · rw [hBodyEq] at evBody
@@ -4762,15 +4769,16 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
               refine ⟨fun h1 => hEnumOp (Or.inl h1),
                       fun h2 => hEnumOp (Or.inr (Or.inl h2)),
                       fun h3 => hEnumOp (Or.inr (Or.inr (Or.inl h3))),
+                      fun h4 => hEnumOp (Or.inr (Or.inr (Or.inr (Or.inl h4)))),
                       fun gop hg => ?_,
                       fun wop hw => ?_⟩
-              · refine ⟨?_, fun htu => hEnumOp (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hg, Or.inr htu⟩))))⟩
+              · refine ⟨?_, fun htu => hEnumOp (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hg, Or.inr htu⟩)))))⟩
                 cases hext : gop.isExt with
                 | false => rfl
-                | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hg, Or.inl hext⟩)))) hEnumOp
+                | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hg, Or.inl hext⟩))))) hEnumOp
               · cases hix : wop.isIxvm with
                 | false => rfl
-                | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr ⟨wop, hw, hix⟩)))) hEnumOp)
+                | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨wop, hw, hix⟩))))) hEnumOp)
             have evOrig := evalExprN_transfer_world_guarded haux hConstOk hcall hok evBody
             have hbodyIndep : compressionOpBody b.op
                 (if b.dropFirstParam then g.params.drop 1 else g.params)
@@ -4782,9 +4790,9 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
                 have hbase : gop.isExt = false := by
                   cases hext : gop.isExt with
                   | false => rfl
-                  | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hop, Or.inl hext⟩)))) hEnumOp
+                  | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hop, Or.inl hext⟩))))) hEnumOp
                 have hnotU64 : gop ≠ .toU64Bytes :=
-                  fun htu => hEnumOp (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hop, Or.inr htu⟩))))
+                  fun htu => hEnumOp (Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨gop, hop, Or.inr htu⟩)))))
                 exact (compressionOpBody_goldilocks_base_indep hbase hnotU64 _ _ _ _ _).symm
               | blake3 bop =>
                 have hneH : bop ≠ .hash := fun hEq => hEnumOp (Or.inl (hop.trans (congrArg _ hEq)))
@@ -4792,12 +4800,14 @@ theorem lowerCompressionOpsCoreWith_backward {wOpt wOrig : World F}
                   hEnumOp (Or.inr (Or.inl (hop.trans (congrArg _ hEq))))
                 have hneC : bop ≠ .compress := fun hEq =>
                   hEnumOp (Or.inr (Or.inr (Or.inl (hop.trans (congrArg _ hEq)))))
-                exact (compressionOpBody_blake3_nonHash_indep hneH hneHW hneC _ _ _ _ _).symm
+                have hneM : bop ≠ .mmcsCompress := fun hEq =>
+                  hEnumOp (Or.inr (Or.inr (Or.inr (Or.inl (hop.trans (congrArg _ hEq))))))
+                exact (compressionOpBody_blake3_nonHash_indep hneH hneHW hneC hneM _ _ _ _ _).symm
               | witness wop =>
                 have hnotIx : wop.isIxvm = false := by
                   cases hix : wop.isIxvm with
                   | false => rfl
-                  | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr ⟨wop, hop, hix⟩)))) hEnumOp
+                  | true => exact absurd (Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨wop, hop, hix⟩))))) hEnumOp
                 exact (compressionOpBody_witness_nonIxvm_indep hnotIx _ _ _ _ _).symm
             have hBodyEq0 : (lowerCompressionFn active cfg.inlineOps g).body = body' := by
               unfold lowerCompressionFn
@@ -4852,6 +4862,7 @@ theorem lowerCompressionOps_backward_general {wPruned wMid wOrig : World F}
           (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
           false).isSome →
         b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧ b.op ≠ .blake3 .compress ∧
+          b.op ≠ .blake3 .mmcsCompress ∧
           (∀ gop, b.op = .goldilocks gop → gop.isExt = false ∧ gop ≠ .toU64Bytes) ∧
           ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
       exprCallsOk [] (notAdapterCall (compressionAdapters cfg fns)) (qualifyExprF F body') = true)
@@ -5163,6 +5174,7 @@ structure CompressionLowerBridgeGen {F : Type} [Field F] [DecidableEq F]
         (inferObjByteListDesc? cfg.enums fns ((activeCompressionBindings cfg).map fun b => (b.fnName, b.op)))
         false).isSome →
       b.op ≠ .blake3 .hash ∧ b.op ≠ .blake3 .hashWords ∧ b.op ≠ .blake3 .compress ∧
+        b.op ≠ .blake3 .mmcsCompress ∧
         (∀ gop, b.op = .goldilocks gop → gop.isExt = false ∧ gop ≠ .toU64Bytes) ∧
         ∀ wop, b.op = .witness wop → wop.isIxvm = false) →
     exprCallsOk [] (notAdapterCall (compressionAdapters cfg fns)) (qualifyExprF F body') = true
