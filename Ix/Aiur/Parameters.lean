@@ -328,6 +328,96 @@ theorem ep1_profiles_meet_security_floor :
     meetsEp1SecurityFloor ep1CompactCommitmentParameters ep1CompactFriParameters = true := by
   decide
 
+/-! ## Protocol `v7` / `v7-zk` 128-bit Post-Quantum QROM-Q1 Security Profile
+
+Mirrors `stark_key::security::{EXTENSION_DEGREE_V7, PROTOCOL_VERSION_V7,
+DIGEST_BYTES_BLAKE2B512, MIN_QROM_Q1_PQ_BITS, MIN_V7_RBR_BITS,
+V7_INNER_*, V7_EP1_*, check_v7_pq_128}`:
+- Base field: Goldilocks `p = 2^64 - 2^32 + 1`
+- Extension field: `Goldilocks^5 = Fp[X] / (X^5 - 3)` (`≈ 320` bits)
+- Hash / Merkle / Transcript: RFC 7693 `BLAKE2b-512` (512-bit state, 64B digests)
+- Multi-shard LogUp: mandatory Stage-1 pinning (`stage1Pinning = true`)
+- Target: 128-bit PQ in unbounded-depth QROM (Model Q1) even at conservative
+  CMS19 constants `C1 = 32, C2 = 128` (`E_rbr ≥ 261` bits). -/
+
+/-- Extension field degree for Protocol `v7` / `v7-zk` (`Goldilocks^5`, `p^5 ≈ 2^320`). -/
+def extensionDegreeV7 : Nat := 5
+
+/-- Protocol version tag for Protocol `v7` (`Goldilocks^5` + `BLAKE2b-512`). -/
+def protocolVersionV7 : Nat := 7
+
+/-- Digest width in bytes for RFC 7693 `BLAKE2b-512` (`64` bytes = 512 bits). -/
+def digestBytesBlake2b512 : Nat := 64
+
+/-- Target 128-bit Post-Quantum security level in unbounded-depth QROM (Model Q1). -/
+def minQromQ1PqBits : Nat := 128
+
+/-- Minimum round-by-round soundness exponent `E_rbr` (bits) clearing 128-bit QROM-Q1
+even at conservative CMS19 constants `C1 = 32, C2 = 128`. -/
+def minV7RbrBits : Nat := 261
+
+/-- Canonical Protocol `v7` inner-layer commitment parameters (`logBlowup = 3, capHeight = 0`). -/
+def defaultV7InnerCommitmentParameters : CommitmentParameters := ⟨3, 0⟩
+
+/-- Canonical Protocol `v7` inner-layer FRI parameters (`lb=3, q=174, qpow=28`, binary). -/
+def defaultV7InnerFriParameters : FriParameters := ⟨0, 1, 174, 0, 28⟩
+
+/-- Canonical Protocol `v7` Endpoint 1 commitment parameters (`logBlowup = 4, capHeight = 0`). -/
+def defaultV7Ep1CommitmentParameters : CommitmentParameters := ⟨4, 0⟩
+
+/-- Canonical Protocol `v7` Endpoint 1 FRI parameters (`lb=4, q=130, qpow=28`, 8-ary, `lfp=8`). -/
+def defaultV7Ep1FriParameters : FriParameters := ⟨8, 3, 130, 0, 28⟩
+
+/-- Explicit per-`logBlowup` minimum FRI query count for Protocol `v7` 128-bit QROM-Q1. -/
+def minQueriesForLogBlowupV7Pq : Nat → Option Nat
+  | 3 => some 158
+  | 4 => some 118
+  | _ => none
+
+/-- Whether `(extensionDegree, protocolVersion, digestBytes, stage1Pinning, commitment, fri)`
+meets the Protocol `v7` / `v7-zk` 128-bit QROM-Q1 floor (`stark_key::security::check_v7_pq_128`). -/
+def meetsSecurityFloorV7Pq128 (extensionDegree protocolVersion digestBytes : Nat)
+    (stage1Pinning : Bool) (maxLogArity maxLogFinalPolyLen : Nat)
+    (commitment : CommitmentParameters) (fri : FriParameters) : Bool :=
+  extensionDegreeV7 ≤ extensionDegree &&
+    protocolVersionV7 ≤ protocolVersion &&
+    digestBytesBlake2b512 ≤ digestBytes &&
+    stage1Pinning &&
+    commitment.capHeight == 0 &&
+    fri.logFinalPolyLen ≤ maxLogFinalPolyLen &&
+    1 ≤ fri.maxLogArity && fri.maxLogArity ≤ maxLogArity &&
+    fri.commitProofOfWorkBits ≤ maxProofOfWorkBits &&
+    fri.queryProofOfWorkBits ≤ maxProofOfWorkBits &&
+    (match minQueriesForLogBlowupV7Pq commitment.logBlowup with
+      | some minQ => minQ ≤ fri.numQueries
+      | none => false) &&
+    minV7RbrBits * 1000 ≤ johnsonMillibits commitment fri
+
+theorem v7_inner_meets_128_pq :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = true := by
+  decide
+
+theorem v7_ep1_meets_128_pq :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      true 3 8 defaultV7Ep1CommitmentParameters defaultV7Ep1FriParameters = true := by
+  decide
+
+theorem v7_pq_rejects_v6_fp3 :
+    meetsSecurityFloorV7Pq128 extensionDegreeV6 protocolVersionV7 digestBytesBlake2b512
+      true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
+  decide
+
+theorem v7_pq_rejects_blake3_32b :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 32
+      true 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
+  decide
+
+theorem v7_pq_rejects_unpinned :
+    meetsSecurityFloorV7Pq128 extensionDegreeV7 protocolVersionV7 digestBytesBlake2b512
+      false 1 0 defaultV7InnerCommitmentParameters defaultV7InnerFriParameters = false := by
+  decide
+
 end Aiur
 
 end

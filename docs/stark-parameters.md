@@ -547,6 +547,28 @@ requires `logBlowup ≥ 1`; (4) coverage relies on the runtime `tensorCapOk` gua
 
 ---
 
+## Protocol `v7` / `v7-zk`: 128-Bit Post-Quantum (QROM-Q1) STARK Profile
+
+To achieve concrete **128-bit post-quantum security in unbounded-depth QROM (Model Q1)** across the transparent STARK stack (IxVM, Recursion, Aggregation, and Endpoint 1 `--stark-128` / `--stark-128-zk`), Protocol `v7` / `v7-zk` upgrades the extension field, symmetric hash, Fiat–Shamir mode, and multi-shard LogUp soundness mechanism (see [`docs/pq-experiments.md`](./pq-experiments.md) and [`docs/pq-protocol-decision.md`](./pq-protocol-decision.md)):
+
+| Parameter | Protocol `v7` Inner (IxVM / Rec / Aggr) | Protocol `v7` / `v7-zk` Endpoint 1 (`IXSTARK7`) |
+| --- | --- | --- |
+| Base field | Goldilocks $\mathbb{F}_p$, $p = 2^{64} - 2^{32} + 1$ | Goldilocks $\mathbb{F}_p$ |
+| Extension field | $\mathbb{F}_{p^5} = \mathbb{F}_p[X]/(X^5 - 3)$ ($\approx 320$ bits, `extension_degree = 5`) | $\mathbb{F}_{p^5}$ (`extension_degree = 5`) |
+| Hash / Merkle / Transcript | RFC 7693 `BLAKE2b-512` (512-bit state, 64B `[u64; 8]` digests, 16B `personal` domain separation) | RFC 7693 `BLAKE2b-512` (`v7-zk`: +256-bit leaf salts, $W_R = 8$, $2\times$ odd-coset hiding) |
+| Fiat–Shamir mode | Chained-absorb + counter-mode squeeze (`state_r = H_abs(r ‖ state_{r-1} ‖ msg_r)`) | Chained-absorb + counter-mode squeeze |
+| Multi-shard LogUp | Mandatory Stage-1 pinning (`stage_1_pinning = true`) | Mandatory Stage-1 pinning (`stage_1_pinning = true`) |
+| FRI batching & cap | `FriBatching::Tensor`, `cap_height = 0` | `FriBatching::Tensor`, `cap_height = 0` |
+| `(lb, q, cpow, qpow)` | `(3, 174, 0, 28)` (`mla = 1, lfp = 0`) | `(4, 130, 0, 28)` (`mla = 3, lfp = 8`) |
+| Certified RBR bound | $\varepsilon_{\mathrm{rbr}} \le \frac{3}{4} \cdot 2^{-261}$ ($\theta = 401/1024, L = 10$) | $\varepsilon_{\mathrm{rbr}} \le \frac{3}{4} \cdot 2^{-261}$ ($\theta = 287/1024, L = 14$) |
+| QROM-Q1 soundness | **$\le ((Q + N_v) / 2^{128})^2$** (and $< 1$ at $Q + N_v = 2^{128}$), unconditional via Zhandry compressed oracle (`C1 = 16, C2 = 16`) & CMS19 (`C1 = 32, C2 = 128`) | **$\le ((Q + N_v) / 2^{128})^2$** (and $< 1$ at $Q + N_v = 2^{128}$), unconditional via Zhandry compressed oracle & CMS19 |
+
+- **Rust & Parameter Mirror:** `crates/stark-key/src/security.rs` (`check_v7_pq_128`), `crates/aiur/src/trace/stark/v7.rs` (`V7Parameters`, `V7Backend`, `V7ZkBackend`), `crates/stark-shrinker/src/v7.rs` (`IXSTARK7`), mirrored in `Ix/Aiur/Parameters.lean` (`meetsSecurityFloorV7Pq128`, verified by `lean_mirror_matches`).
+- **In-Circuit Aiur Primitives:** `Aiur/Aiur/Library/Field/GoldilocksExt5.lean`, `Aiur/Aiur/Library/Blake2b512.lean` (reusing 100% existing `UInt8` tables), `MultiStark/MultiStark/Modules/V7/Primitives.lean`, and `MultiStark/MultiStark/V7Program.lean`.
+- **Machine-Checked Lean 4 QROM-Q1 Audit (`Ix/Cert/Pq/Security128PqAudit.lean`):** Directly pins `[propext, Classical.choice, Quot.sound]` (zero `sorry`, zero `native_decide`, zero `bv_decide`, zero custom axioms) across `CertiFriProofs.Qrom.CompressedOracle` (unconditional Zhandry compressed-oracle lifting), `CertiFriProofs.P3.GoldilocksExt5*`, and concrete discharged shape theorems for `ixvm-2p23` (64 and 4,096 shards), `aggr-2p22` (16 shards), `rec-2p22` (1 shard), and Endpoint 1 `ep1-v7-hop4`. *(Endpoints 2 & 3 KZG/pairings remain 0 bits PQ.)*
+
+---
+
 ## Changing the Parameters
 
 1. Update `Parameters::DEFAULT` (`crates/aiur/src/trace/stark.rs`) and its Lean

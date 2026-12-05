@@ -78,6 +78,7 @@ impl VerifierKey {
       preprocessed_commit: system.preprocessed_commit.clone(),
       preprocessed_indices: system.preprocessed_indices.clone(),
       vk_digest: system.vk_digest,
+      vk_digest_64: system.vk_digest_64,
     })
   }
 

@@ -76,6 +76,24 @@ fn lean_mirror_matches() {
     field("stage1PinningV6"),
     stark_key::security::STAGE_1_PINNING_V6
   );
+  // Protocol v7 / v7-zk 128-bit PQ QROM-Q1 mirror checks.
+  assert_eq!(
+    field("extensionDegreeV7"),
+    stark_key::security::EXTENSION_DEGREE_V7
+  );
+  assert_eq!(
+    field("protocolVersionV7"),
+    stark_key::security::PROTOCOL_VERSION_V7
+  );
+  assert_eq!(
+    field("digestBytesBlake2b512"),
+    stark_key::security::DIGEST_BYTES_BLAKE2B512
+  );
+  assert_eq!(
+    field("minQromQ1PqBits"),
+    stark_key::security::MIN_QROM_Q1_PQ_BITS
+  );
+  assert_eq!(field("minV7RbrBits"), stark_key::security::MIN_V7_RBR_BITS);
 
   // Extract `| k => some v` tables from `def <fn_name>` in `Parameters.lean`.
   let table_entry = |fn_name: &str, key: usize| -> usize {

@@ -81,7 +81,7 @@ libc = "0.2"
 memmap2 = "0.9"
 # Bundle v3.5.1 to fix large-arena failures (microsoft/mimalloc#1309).
 mimalloc = { git = "https://github.com/argumentcomputer/mimalloc_rust.git", rev = "616cc1f130d9ea2a1111a46b4e98c140e078f882", default-features = false }
-multi-stark = { git = "https://github.com/argumentcomputer/CertiFRI.git", rev = "17367995502f0b1d627a570495ae59d88f47aa82" }
+multi-stark = { git = "https://github.com/argumentcomputer/CertiFRI.git", rev = "0766f6ebc42da33de2fca886cf19f464bcd1c353" }
 nom = "7.1.3"
 num-bigint = "0.4.6"
 quickcheck = "1.0.3"

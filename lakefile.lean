@@ -16,10 +16,10 @@ require ixvm from "IxVM"
 require multiStark from "MultiStark"
 
 require certifri from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "17367995502f0b1d627a570495ae59d88f47aa82"
+  "https://github.com/argumentcomputer/CertiFRI" @ "0766f6ebc42da33de2fca886cf19f464bcd1c353"
 
 require «certifri-proofs» from git
-  "https://github.com/argumentcomputer/CertiFRI" @ "17367995502f0b1d627a570495ae59d88f47aa82" / "Proofs"
+  "https://github.com/argumentcomputer/CertiFRI" @ "0766f6ebc42da33de2fca886cf19f464bcd1c353" / "Proofs"
 
 require LSpec from git
   "https://github.com/argumentcomputer/LSpec" @ "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
@@ -695,6 +695,7 @@ def isFormalOnlyModule (m : Lean.Name) : Bool :=
   s.startsWith "Ix.Cert.Compression." ||
   s.startsWith "Ix.Cert.AiurCompression." ||
   s.startsWith "Ix.Cert.Release05." ||
+  s.startsWith "Ix.Cert.Pq." ||
   m == `Ix.Cert.Security128ClosureManifest ||
   m == `Ix.Cert.StatementClosureManifest ||
   m == `Ix.Cert.AiurCompressionClosureManifest ||

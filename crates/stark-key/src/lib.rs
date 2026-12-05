@@ -1247,6 +1247,7 @@ fn decode(
     preprocessed_commit,
     preprocessed_indices,
     vk_digest,
+    vk_digest_64: [0u8; 64],
   };
   Ok((system, commitment_parameters, fri_parameters))
 }
