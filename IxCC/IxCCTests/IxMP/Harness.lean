@@ -36,7 +36,9 @@ accumulator over `reps` operations. A fixture is registered in `fixtures` below 
 
 * `build`: freeze the subject and the `Nat` twin (`ix compile`), compile the subject with
   `ixcc compile --rc on --opt --embed-cert --cert-mode 01`, run `ixcc verify-exe` on it and read
-  the object's provenance note, build the `Nat` twin with Lean (`lean -c`, `leanc -O3`) and, with
+  the object's provenance note, count the dispatchers and closure cells in the subject's Fir (rule R11:
+  recorded in `build.json` as `fir_closures`, not yet a build condition; the Fir is kept in `subject.fir.txt`),
+  build the `Nat` twin with Lean (`lean -c`, `leanc -O3`) and, with
   `--bignat-lib`, with `ixcc --rc off --bignat --opt`, and build the GMP twins and `launch.c`.
 * `check`: the differential test (subject against the `Nat` twin, and the GMP twin against it).
 * `time`: ns per operation by differencing `REPS = N` and `REPS = 1` runs under `launch` (one
@@ -725,6 +727,29 @@ def envOr (v : Option String) (var : String) : IO (Option String) := do
   | some s => return some s
   | none => IO.getEnv var
 
+/-- Surviving function values in the subject's Fir (rule R11, lane S): the dispatchers P8 generates (functions
+headed `[dispatch N]`) and the closure cells built (`clo(` on the right of a binding). A program with no
+dispatcher has no function value left; one with a dispatcher may carry a limb array through a closure cell,
+whose shape is `fn any any`, and then every connected limb array is boxed. -/
+structure FirClosures where
+  ok : Bool
+  dispatchers : Nat
+  cells : Nat
+  deriving ToJson
+
+/-- The subject's Fir (`ixcc compile … --rc on --opt --dump-ir fir`, no executable) into `subject.fir.txt`, and
+its closures counted. -/
+def firClosures (o : Opts) (p : Paths) (m : String) : IO FirClosures := do
+  let ixcc ← toolPath o.ixcc
+  let r ← exec ixcc ["compile", (p.out / s!"{m}.ixe").toString,
+    "--equations", (p.out / s!"{m}.equations.json").toString, "--root", "entry",
+    "-o", (p.out / "subject-fir.o").toString, "--rc", "on", "--opt", "--dump-ir", "fir"]
+  IO.FS.writeFile (p.out / "subject.fir.txt") r.stdout
+  let lines := r.stdout.splitOn "\n"
+  let dispatchers := lines.countP fun l => !l.startsWith " " && hasSubstr l " [dispatch "
+  let cells := lines.countP fun l => hasSubstr l ":= clo("
+  return { ok := r.exitCode == 0, dispatchers, cells }
+
 def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let p ← paths o f
   let (commit, dirty) ← gitHead p
@@ -739,6 +764,9 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let prov ← readProvenance (p.out / "subject.o")
   say s!"subject: verify-exe {if v.ok then "accepted" else "REFUSED"} ({v.firstLine}); \
     provenance lowering {prov.lowering}, pass policy {prov.passPolicy}, covered {prov.covered}"
+  let cl ← firClosures o p f.subject
+  say s!"subject Fir: {if cl.ok then "" else "NOT DUMPED, "}{cl.dispatchers} dispatchers, {cl.cells} closure \
+    cells{if cl.ok && cl.dispatchers == 0 then "" else " (rule R11: a function value survives to a closure)"}"
   -- the Nat twin, by Lean
   freeze o p f.natTwin
   let c ← exec "lean" ["-c", (p.out / s!"{f.natTwin}.c").toString, s!"{f.natTwin}.lean"] (cwd := some p.dir)
@@ -787,10 +815,12 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
     ("ixcc", toJson ixcc), ("ixcc_sha256", toJson (← sha256 ixcc)),
     ("ix", toJson ix), ("ix_version", toJson (trim (← exec ix ["--version"]).stdout)),
     ("subject_mode", toJson certifiedMode), ("verify", toJson v), ("provenance", toJson prov),
+    ("fir_closures", toJson cl),
     ("subject_sha256", toJson (← sha256 p.subject)),
     ("nat_bignat", toJson bignat), ("gmp", toJson gmp), ("gmp_bwl", toJson gmpBwl),
     ("launch", toJson launch)]
   IO.FS.writeFile (p.out / "build.json") (j.pretty ++ "\n")
+  -- R11: recorded (`fir_closures`), not yet a condition of the build: to become one once every fixture shows 0.
   return v.ok && prov.covered
 
 /-! ## Differential test (I5 (c)) -/
