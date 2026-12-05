@@ -1,5 +1,6 @@
 import Ix.Cert.MultiStark.OuterZkChecks
 import CertiFriProofs.P3.ZkKeyChecksCompact
+import CertiFriProofs.P3.BitsDischarge
 
 /-! # Soundness of the hiding outer STARK `ix verify` accepts (`Ix.Cert.MultiStark.OuterZkSound`)
 
@@ -75,5 +76,181 @@ theorem outerVerify_zk_sound {profile : String} {key claims proof fixed : ByteAr
   obtain ⟨k, sys, hd, hs, hsound⟩ :=
     verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked pre hchk
   exact ⟨P, T, k, sys, hP, hT, hv, hd, hs, hsound⟩
+
+/-! ## Classical Bit-Level Corollaries (`123.7` bits and `123` bits in total byte-level work) -/
+
+private theorem maxLogHeight_le_of_forall_zk {dims : List CertiFri.Dimensions} {M : ℕ}
+    (h : ∀ d ∈ dims, d.logHeight ≤ M) : CertiFri.Merkle.maxLogHeight dims ≤ M := by
+  induction dims with
+  | nil => exact Nat.zero_le _
+  | cons d ds ih =>
+    simp only [CertiFri.Merkle.maxLogHeight, Nat.max_le]
+    exact ⟨h d (by simp), ih fun x hx => h x (by simp [hx])⟩
+
+/-- Under `fixedTraceOkZk sys T = true` over Goldilocks (`twoAdicity = 32`), the salted
+fixed-trace Merkle tree has depth at most `32`, so `fixedRootQueriesZk starkModel sys T ≤ 2 ^ 34`. -/
+theorem fixedRootQueriesZk_le_of_fixedTraceOkZk {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks} (hT : fixedTraceOkZk sys T = true) :
+    fixedRootQueriesZk starkModel sys T ≤ 2 ^ 34 := by
+  have hdepth :
+      CertiFri.Merkle.maxLogHeight (CertiFri.Merkle.dimsOf (fixedMatsZk starkModel sys T)).toList ≤
+        32 := by
+    refine maxLogHeight_le_of_forall_zk fun d hd => ?_
+    simp only [CertiFri.Merkle.dimsOf, List.mem_map] at hd
+    obtain ⟨mat, hmat, rfl⟩ := hd
+    simp only [fixedMatsZk, List.mem_filterMap, List.mem_range] at hmat
+    obtain ⟨ci, -, hci⟩ := hmat
+    cases hnone : (sys.preprocessedIndices.getD ci none).isNone
+    · simp only [hnone, Bool.false_eq_true, ↓reduceIte, Option.some.injEq] at hci
+      subst hci
+      have hsome : (sys.preprocessedIndices.getD ci none).isSome = true := by
+        cases hopt : sys.preprocessedIndices.getD ci none <;> simp_all
+      obtain ⟨-, -, hlog, hsz⟩ := fixedTraceOkZk_spec hT hsome
+      simp only [fixedMatrixZk, fixedLog, hsz]
+      have hta : TwoAdicOps.twoAdicity (F := Goldilocks) = 32 := rfl
+      omega
+    · simp only [hnone, ↓reduceIte, reduceCtorEq] at hci
+  have hmono := TightBound.nodeFromQueries_mono hdepth
+  have h32 := TightBound.nodeFromQueries_eq 32
+  unfold fixedRootQueriesZk
+  omega
+
+/-- Every hiding outer profile has shard bound `P.bounds.shards = 1`. -/
+theorem outerProfile_shards_eq_one {zk : Bool} {profile : String} {P : Profile}
+    (hP : outerProfile zk profile = some P) : P.bounds.shards = 1 := by
+  unfold outerProfile at hP
+  split at hP <;> cases hP <;> rfl
+
+/-- The explicit polynomial bound in `OuterZkSoundImported` equals CertiFRI's
+`TightBound.cBoundE ((3 / 4 : ℝ) / 2 ^ 128) 1 NT N SQ Q`. -/
+theorem outerZkBound_eq_cBoundE (NT N SQ Q : ℕ) :
+    ((5 * ((NT + Q) + (NT + N)) + SQ : ℕ) : ℝ) * ((3 / 4 : ℝ) / 2 ^ 128) +
+      3 * ((12 * ((NT + Q) + (NT + N)) + SQ + NT : ℕ) : ℝ) ^ 2 / 2 ^ 257 +
+      hybridLoss 12 (NT + N) (NT + Q) =
+      TightBound.cBoundE ((3 / 4 : ℝ) / 2 ^ 128) 1 NT N SQ Q := by
+  unfold TightBound.cBoundE
+  rw [ByteLinkHybrid.hybridLoss_eq_cost 12 (NT + N) (NT + Q)]
+  unfold ByteLinkHybrid.hybridQueries
+  have h12 : (1 + 11 : ℕ) = 12 := rfl
+  simp only [h12]
+
+/-- **123.7-bit classical soundness statement of a hiding outer key** in total byte-level query
+work `M₀ = (NT + Q) + (NT + N)` (same `verifyM` and experiment as `OuterZkSoundImported`). -/
+def OuterZkSoundImportedBits (lam : ℝ) (P : Profile) (vkBytes : ByteArray) (k : ZkKey)
+    (sys : System Goldilocks Digest) (T : FixedTrace Goldilocks) : Prop :=
+      ImportedKeyFactsZk k sys T ∧
+      (∀ (G : DomainSep.KeyedInput → Digest) (claimsBytes compactBytes : ByteArray),
+        P.verifyCompactZkBytesOf G vkBytes claimsBytes compactBytes =
+          P.verifyCompactZkBytesOf G (encodeZkKey k) claimsBytes compactBytes) ∧
+      let N := ByteQueries.byteBatchQueries sys.fri.numQueries 1
+      let NT := fixedRootQueriesZk starkModel sys T
+      ∃ verifyM, ComputesByteVerifier (fixedSingleCheckZkOf P k sys T) (NT + N) verifyM ∧
+        ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q : ℕ),
+          (∀ vk, (adv vk).QueryBound Q) →
+          ∀ output : A → ByteArray × ByteArray,
+            prob (fun out l =>
+                (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                  P.verifyCompactZkBytesOf G (encodeZkKey (KeygenZk.zkKeyWith k out.1.1))
+                    (output out.1.2).1 (output out.1.2).2 = true) ∧
+                ¬ OneShardStatementHoldsFieldPlainFixedBaseZk starkModel sys T
+                  Goldilocks.toZMod P.bounds
+                  (compactZkSingleOf (KeygenZk.zkKeyWith k default).compactShape (output out.1.2).1
+                    (output out.1.2).2).preamble)
+              (byteExperiment verifyM (keyedAdversaryZk k sys T adv)
+                fun p => (p.1, compactZkSingleOf (KeygenZk.zkKeyWith k default).compactShape
+                  (output p.2).1 (output p.2).2)) [] ≤
+              (((NT + Q) + (NT + N) : ℕ) : ℝ) / (2 : ℝ) ^ lam
+
+/-- **123.7-bit classical soundness of the hiding outer proofs `ix verify` accepts**
+(`--stark-zk`, `v6-zk` compact verifier): in total byte-level query work `M₀ = (NT + Q) + (NT + N)`,
+an adversary with at most `Q` oracle queries produces an accepted hiding compact proof violating
+`OneShardStatementHoldsFieldPlainFixedBaseZk` with probability at most `M₀ / 2 ^ 123.7`.
+
+As in `outerVerify_zk_sound`, this covers the outer recursive-verifier system; linking it to the
+inner aggregate proof still rests on the recursive-composition heuristic, and no hiding property
+is proved here for the shipped Rust prover. -/
+theorem outerVerify_zk_sound_bits_123_7 {profile : String} {key claims proof fixed : ByteArray}
+    (h : outerAccepts true profile key claims proof = true)
+    (hk : outerKeyChecks true profile key fixed = true) :
+    ∃ P T k sys, outerProfile true profile = some P ∧ fixedTraceOfBytes fixed = some T ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      decodeZkKey key = some k ∧ k.toSystem = some sys ∧
+      OuterZkSoundImportedBits (123.7 : ℝ) P key k sys T := by
+  obtain ⟨P, pre, T, hP, -, hT, hv, hchk⟩ := outerVerify_zk_checker h hk
+  obtain ⟨k, sys, hH⟩ := ZkKeyChecksSound.zkKeyChecksSingleImported_sound hchk
+  obtain ⟨k', sys', hd', hs', hfacts, heq, verifyM, hcomp, hbound⟩ :=
+    verifyCompactZkBytes_soundness_v6zk_imported_plain_field_base_preset_sq_checked pre hchk
+  rw [hH.hdec] at hd'; cases hd'
+  rw [hH.hks] at hs'; cases hs'
+  have hS1 : P.bounds.shards = 1 := outerProfile_shards_eq_one hP
+  have hNT : fixedRootQueriesZk starkModel sys T ≤ 2 ^ 34 :=
+    fixedRootQueriesZk_le_of_fixedTraceOkZk hH.hT
+  have hq : sys.fri.numQueries < 2 ^ 16 := by
+    rw [(KeyChecksProfile.zkToSystem_params hH.hks).2.2]
+    exact TightBound.numQueries_lt_of_wireOk hH.hw
+  have hN48 :
+      fixedRootQueriesZk starkModel sys T +
+        (fixedRootQueriesZk starkModel sys T + ByteQueries.byteBatchQueries sys.fri.numQueries 1) ≤
+        2 ^ 48 :=
+    TightBound.two_nt_add_byteBatchQueries_le_pow48 hNT (by omega) hq
+  have hSQ :
+      shardQueriesPrunedSponge sys P.bounds.toBounds 32 ≤
+        2 * (fixedRootQueriesZk starkModel sys T +
+          (fixedRootQueriesZk starkModel sys T +
+            ByteQueries.byteBatchQueries sys.fri.numQueries 1)) := by
+    have h1 := TightBound.unpinnedSQ_le_two_mul sys P.bounds
+      (fixedRootQueriesZk starkModel sys T) (by omega)
+    simpa only [hS1, one_mul] using h1
+  refine ⟨P, T, k, sys, hP, hT, hv, hH.hdec, hH.hks, hfacts, heq, verifyM, hcomp, ?_⟩
+  intro A adv Q hQ output
+  have hb := hbound A adv Q hQ output
+  rw [outerZkBound_eq_cBoundE] at hb
+  exact TightBound.prob_le_of_min_le hb
+    (TightBound.cBound_bits_123_7 (ε := (3 / 4 : ℝ) / 2 ^ 128) 1
+      (fixedRootQueriesZk starkModel sys T)
+      (ByteQueries.byteBatchQueries sys.fri.numQueries 1)
+      (shardQueriesPrunedSponge sys P.bounds.toBounds 32) Q
+      (by norm_num) (by norm_num) (by omega) hN48 hSQ)
+
+/-- **123-bit integer-power classical soundness of the hiding outer proofs `ix verify` accepts**
+(`≤ M₀ / 2 ^ 123`, plus fixed-budget specializations `≤ 1 / 2 ^ 63` at `M₀ ≤ 2 ^ 60` and
+`≤ 1 / 2 ^ 43` at `M₀ ≤ 2 ^ 80`). -/
+theorem outerVerify_zk_sound_bits_123 {profile : String} {key claims proof fixed : ByteArray}
+    (h : outerAccepts true profile key claims proof = true)
+    (hk : outerKeyChecks true profile key fixed = true) :
+    ∃ P T k sys, outerProfile true profile = some P ∧ fixedTraceOfBytes fixed = some T ∧
+      P.verifyCompactZkBytes key claims proof = true ∧
+      decodeZkKey key = some k ∧ k.toSystem = some sys ∧
+      OuterZkSoundImportedBits (123 : ℝ) P key k sys T := by
+  obtain ⟨P, T, k, sys, hP, hT, hv, hd, hs, hfacts, heq, verifyM, hcomp, hbound⟩ :=
+    outerVerify_zk_sound_bits_123_7 h hk
+  refine ⟨P, T, k, sys, hP, hT, hv, hd, hs, hfacts, heq, verifyM, hcomp, ?_⟩
+  intro A adv Q hQ output
+  refine (hbound A adv Q hQ output).trans ?_
+  have hpow : (2 : ℝ) ^ (123 : ℝ) ≤ (2 : ℝ) ^ (123.7 : ℝ) :=
+    Real.rpow_le_rpow_of_exponent_le (by norm_num) (by norm_num)
+  exact div_le_div_of_nonneg_left (Nat.cast_nonneg _) (Real.rpow_pos_of_pos (by norm_num) _) hpow
+
+/-- Fixed-budget specialization of `outerVerify_zk_sound_bits_123` (`M₀ ≤ 2 ^ k → p ≤ 1 / 2 ^ (123 - k)`). -/
+theorem outerZk_budget_of_bits_123 {p M₀ : ℝ} {k : ℕ}
+    (hp : p ≤ M₀ / (2 : ℝ) ^ (123 : ℝ)) (hk : k ≤ 123) (hM : M₀ ≤ (2 : ℝ) ^ k) :
+    p ≤ 1 / (2 : ℝ) ^ (123 - k) := by
+  have h123 : (2 : ℝ) ^ (123 : ℝ) = (2 : ℝ) ^ (123 : ℕ) := by norm_num
+  rw [h123] at hp
+  exact hp.trans (TightBound.div_two_pow_le_of_le hk hM)
+
+/-! ## Axiom Audit Fences -/
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123_7' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_sound_bits_123_7
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerVerify_zk_sound_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_zk_sound_bits_123
+
+/-- info: 'Ix.Cert.MultiStark.OuterCompact.outerZk_budget_of_bits_123' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerZk_budget_of_bits_123
 
 end Ix.Cert.MultiStark.OuterCompact
