@@ -242,8 +242,10 @@ def AgreesStdin.{w} (claim : Claim) (addrs : BytesAddrs) (r : EnvReading) (bs : 
 bytes the trace read from standard input, which it read to their end. Standard
 output is empty, or a prefix of the rendering of an answer that agrees with the
 kernel meaning of the target on those bytes; a trace that exits with status 0 has
-written all of it. The invocation passes no arguments. **No theorem establishes
-it yet** (the object theorem over byte inputs, `docs`/notes of lane L6, step 5). -/
+written all of it. The invocation passes no arguments. Established by
+`IxCC.Correct.verifySoundStdin_sound` (zero-RC/immortal) and
+`IxCC.Correct.verifySoundStdinA_sound` (Route M `LetTyped` + F6a `Array`, covering
+zero-RC/immortal, plain-RC, `--opt`, and plain-RC `--opt`). -/
 def Tier1Stdin.{w} (claim : Claim) (addrs : BytesAddrs) (envBytes exe : ByteArray) : Prop :=
   ∃ r, Admits.{w} claim envBytes r ∧
     ∀ args, ArgsOk args → ∀ s₀, LoadedFile exe args s₀ → ∀ σ, FileTrace exe s₀ σ →

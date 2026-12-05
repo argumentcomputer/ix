@@ -258,7 +258,7 @@ grounding is `plain_exe_sound_of_neverWrong` (and its RC twin)
       (`C:Proofs/CertiFriProofs/Exec/Stark/SoundnessTensorSponge.lean:3125`);
     - the `compact400KBBalanced` instance
       (`C:Proofs/CertiFriProofs/P3/GoldilocksExt3MultiAritySoundness.lean:1521`).
-- **CertiFRI, Milestone 4 (`CW`, uncommitted):**
+- **CertiFRI, Milestone 4 (`CW`):**
   `soundness_verifyBatchTensorMultiArityPrunedSpongeJ_compact400KBBalanced`
   (`CW:Proofs/CertiFriProofs/P3/GoldilocksExt3JohnsonStark.lean:267`) and its
   `ultraCompact400KBZk` twin (`:300`).
@@ -469,13 +469,10 @@ Why it is dominated:
 CertiFRI `9ae7dc7`. Its closure includes Mathlib (`d13f23b`, `v4.34.1`) and
 CertiFRI's proof tree.
 
-**Setup** (box workspace `~/runs/ep1-l7/`):
-- A CertiFRI checkout at `9ae7dc7`. Mathlib's build was copied read-only from
-  lane L8's checkout; the manifest equals `9ae7dc7`'s.
-- The `ix` binary is a copy of bench-peers' `fbecd6b15` build. The toolchain
-  is Lean `v4.34.1`, the same everywhere.
-- Logs: `logs/g4-a-build.log`, `logs/g4-b-compile-thm.log`,
-  `logs/g4-c-check-thm.log`. Outputs are in `g4/`.
+**Setup** (build-box spike):
+- A CertiFRI checkout at `9ae7dc7` on Lean `v4.34.1` with a prebuilt Mathlib
+  cache matching its manifest.
+- The `ix` binary built at `fbecd6b15` on Lean `v4.34.1`.
 
 **Commands:**
 - Compile:
@@ -505,10 +502,12 @@ CertiFRI's proof tree.
 Mathlib-based soundness proofs at acceptable cost, is cleared for the PCS
 theorem.
 
-What remains in G4:
-- The real `E_thm`, which adds `verifyEp1`, T1.5 and the Milestone 4 STARK
-  theorem (uncommitted in `CW`).
-- Pinning its digest.
+What followed G4:
+- The real `E_thm` (`Ix.Cert.MultiStark.OuterCompiledSound.verifyEp1BalancedCompiled_sound_bits_124`),
+  composing `OuterCompiled.verifyEp1BalancedCompiled_eq` with CertiFRI's 124-bit
+  single-proof soundness theorem.
+- End-to-end byte-root composition (`endToEnd_bytes_of_verifySoundStdin`,
+  `endToEnd_bytes_of_verifySoundStdinA`, `endToEnd_bytes_of_decided`).
 
 The cost should scale with the closure. Milestone 4 and T1.5 add CertiFRI
 STARK-level modules, not new Mathlib areas [inf].
@@ -576,7 +575,7 @@ has a `sorry`.
 | `IxCCCorrect/Ep1Bridge/RestrictLit.lean` | A copy of `IxCCArgument.RestrictLit` (`restrictLit`, `denotes_monoL` and three twins). It restricts a model to a sub-environment with projection tables agreeing only at the sub-environment's structures. The target statements cannot import `IxCCArgument`, which depends on them |
 | `IxCCCorrect/Ep1Bridge/SubReading.lean` (G5) | `SubReading r rT` and its decision `subReadingB`/`subReading_of_B`. `transfers_of_subReading`: every model of `rT.kenv` restricts to a model of `r.kenv` with the same constant values, and a denotation there of a term over `r`'s keys is one in the larger model |
 | `IxCCCorrect/Ep1Bridge/DeepMP.lean` (G6) | `holds_of_stored_impl` (the implication step), `pt_mem_eq_of_same` (the `Eq` law), `holds_of_verifier_true`, and `holds_of_stored_true`. The last discharges the typing premises from the records (`VerifierRecords`, decided by `verifierRecordsB`/`verifierRecords_of_B`) |
-| `IxCCCorrect/Ep1Bridge.lean` | G3 (`agrees_true_of_render`, `tier1_true_of_exit`, `parse_one`) and the composed theorems `endToEnd_of`, `endToEnd_nat_of`, `endToEnd_nat_of_decided` |
+| `IxCCCorrect/Ep1Bridge.lean` | G3 (`agrees_true_of_render`, `tier1_true_of_exit`, `parse_one`), `Nat`-root theorems (`endToEnd_of`, `endToEnd_nat_of`, `endToEnd_nat_of_decided`), and `ByteArray`-root theorems (`bytesArg_of_stored`, `endToEnd_bytes_of`, `endToEnd_bytes_of_verifySoundStdin`, `endToEnd_bytes_of_verifySoundStdinA`, `endToEnd_bytes_of_decided`) |
 
 **`endToEnd_of`.** The premises:
 - `verifySound` accepted the binary `core` against the reading `r`;
@@ -606,20 +605,21 @@ The other two forms:
   theorem environment, `subReadingB`, `natBasisB`, `verifierRecordsB`, lookups, keys, and the
   stored theorem's shape.
 
-**EP1's form** replaces the one `Nat` parameter by the byte input when P3/P4 restate link 1.
-Argument membership then comes from P4's export (`foValExt_denotes` at `.byteArray`).
+**EP1's byte-root form** (`endToEnd_bytes_of`, `endToEnd_bytes_of_verifySoundStdin`,
+`endToEnd_bytes_of_verifySoundStdinA`, `endToEnd_bytes_of_decided`) replaces the one `Nat`
+parameter by `stdinBytes` (`Tier1Stdin`) and discharges argument membership (`bytesArg_of_stored`)
+directly from `bytesKeysStoredB` + `bytesKeysMatchB` in `E_thm`.
 
 **What changed from the gate-1 sketch.** The residual theorem's abstract hypotheses
 (`Transfers`, `Implies`) are now theorems (`transfers_of_subReading`, `holds_of_stored_true`).
 The conclusion reads `P` under `push` (at the argument's denotation) rather than through
 instantiation.
 
-**Integration** (the shared files are listed in the lane notes):
+**Integration:**
 - the import in `IxCCCorrect.lean`;
 - fence lines in `IxCCCorrect/Fence.lean`;
-- `nix/lean-modules.json` and `nix/ci-coverage.json` (`check-build-graph --write`,
-  `--write-coverage`);
-- the ledger pins (`check-trusted-externs --record`).
+- `nix/ci-coverage.json` (`check-build-graph --write-coverage`);
+- the ledger pins (`check-trusted-externs --record` + `tools/RecordLedgerPins.lean`).
 
 **Box gates:**
 - `lake build IxCCCorrect`, which builds the fence;
@@ -629,7 +629,7 @@ instantiation.
 
 ### 7.2 The `isEven` demonstrator (Route D end to end, on the box)
 
-**The source** is `plans/ep1-bridge/demo/IsEven.lean` (gitignored):
+**The source** (synthetic two-environment demonstrator):
 `isEven (n : Nat) : Bool := n % 2 == 0` and
 `isEven_spec : ∀ n, isEven n = true → n % 2 = 0`.
 
@@ -639,8 +639,7 @@ instantiation.
 
 `isEven` has the same address in both (`499d7bd6…d4c0`).
 
-**The runner** (`plans/ep1-bridge/demo/Ep1BridgeDemo.lean`, run with `lake env lean --run`; log
-`~/runs/ep1-l7/logs/demo-run.log`):
+**The runner** (executed via `lake env lean --run`):
 1. It compiles `E_bin`'s `isEven` with IxCC's certified route (zero-RC, a 3,015-byte ELF).
 2. `verifySound` accepts the binary.
 3. IxCK accepts `E_thm` (472 installed constants).
