@@ -4,7 +4,7 @@ import IxCCCorrect.AdmitsKernel
 /-!
 # Transparent big `Nat`: the final statement and its open obligations (`IxCCCorrect.IxMPRoute`)
 
-Lane R of the IxMP swarm, phase R0 (`/home/jcb/projects/ix-ixmp/notes/route.md`). **A residual
+Lane R of the IxMP swarm, phase R0 (the lane's design notes). **A residual
 theorem under invariant I6: it lives on `jcb/ixmp-route` as a progress measure and is not merged
 into `jcb/ixmp` while any obligation below is a hypothesis.** Nothing in production imports this
 module.
