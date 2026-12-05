@@ -4655,4 +4655,56 @@ info: 'IxCC.AiurBackend.Sq4Bridge.typed_circuit_sound_big_firChain_inlineFuse_of
 -/
 #guard_msgs (whitespace := lax) in #print axioms Sq4Bridge.typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks
 
+/-! ## 18. General Certified Driver-Level Headlines (`B-4`, `B-5`) & Checked-Table `FrontTableRefines` Discharge -/
+
+/--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_checked_table_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Compose.typed_circuit_checked_table_structured_sound_firChain_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertifiedChecks_implies_hyps' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertifiedChecks_implies_hyps
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_big_source_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertified_big_source_sound
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_big_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertified_big_accepted_nat
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_field_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertified_field_accepted_nat
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_bigNat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertified_driver_end_to_end_bigNat
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_bigNat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertified_driver_end_to_end_bigNat_VSet
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertified_driver_end_to_end_nat
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertified_driver_end_to_end_nat_VSet
+
+/--
+info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_auto_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms CertifiedBuild.generalCertified_driver_end_to_end_auto_nat
+
 end IxCC.AiurBackend.Audit

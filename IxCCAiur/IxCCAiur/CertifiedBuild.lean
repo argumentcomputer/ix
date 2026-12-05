@@ -2,10 +2,12 @@ import IxCCAiur.Driver
 import IxCCAiur.LinkPasses
 import IxCCAiur.FirPassCompose
 import IxCCAiur.BigNatWholeProof
+import IxCCAiur.BigNatClaim
 import IxCCAiur.InlineFuseDriverBridge
 import IxCCAiur.ParamsEntrySound
 import IxCCAiur.KernelPrimSpec
 import IxCC.Recheck.Declared
+import IxCC.Recheck.Proof.FrontSound
 
 /-! # Certified Build Gate, Exact `hfuel` Bounds, Diagnostics & Implication Theorem (`H9`)
 
@@ -2021,12 +2023,21 @@ structure GeneralCertifiedReport where
   /-- `checkP4Root l.firInput l.firWork l.fuelErase.plan 0` (the headlines' `hplan`, with the
   root present in the final program). -/
   p4RootOk : Bool
+  /-- `l.prepared.find? l.entry = some entry` with `entry.resolved.name == qualified (entryName 0)`. -/
+  entrySelectedOk : Bool
+  /-- Decidable `B-5` gate: `IxCC.Ground.Pipeline`'s `IxCC.Correct.groundCheck` (`groundOkB`)
+  accepts root 0 of `fr` via `Driver.firView fr.levels.src` with `abi.arity == arity`. -/
+  groundCheckOk : Bool
+  /-- Decidable `FrontSound` gate: `IxCC.Recheck.allRelTermsB fr.input.program` discharging
+  `IxCC.Recheck.AllRelTerms fr.input.program` for checked-table source pullback without an
+  undischarged `FrontTableRefines` hypothesis. -/
+  allRelTermsOk : Bool
   deriving BEq, DecidableEq, Repr, Inhabited
 
 /-- Fail-closed mandatory gate for general (non-`--params-entry`) `--certified-build` targets
-(`S1-08` + `S1-01` + `S3-4` + `S3-5`), plus the decidable hypotheses of the `BigNatClaim`
-headlines that the gate did not check before (`bigCoreProgram`, `exportParamsOk`, empty
-bindings, root fuel plan). -/
+(`S1-08` + `S1-01` + `S3-4` + `S3-5` + `B-4` + `B-5`), plus the decidable hypotheses of the
+`BigNatClaim` / `GroundCompose` / `FrontSound` headlines (`bigCoreProgram`, `exportParamsOk`,
+empty bindings, root fuel plan, entry selection, `groundCheck`/`groundOkB`, and `allRelTermsB`). -/
 def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.shapeCheckCanonOk &&
   r.noOpaqueOk &&
@@ -2048,7 +2059,10 @@ def GeneralCertifiedReport.mandatoryOk (r : GeneralCertifiedReport) : Bool :=
   r.bigCoreOk &&
   r.exportParamsOk &&
   r.emptyBindingsOk &&
-  r.p4RootOk
+  r.p4RootOk &&
+  r.entrySelectedOk &&
+  r.groundCheckOk &&
+  r.allRelTermsOk
 
 /-- Human-readable list of failed mandatory general certified-build checks. -/
 def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List String :=
@@ -2073,10 +2087,14 @@ def GeneralCertifiedReport.failedMandatory (r : GeneralCertifiedReport) : List S
      ("bigCoreProgram", r.bigCoreOk),
      ("exportParamsOk", r.exportParamsOk),
      ("emptyBindings", r.emptyBindingsOk),
-     ("p4Root", r.p4RootOk)]
+     ("p4Root", r.p4RootOk),
+     ("entrySelected", r.entrySelectedOk),
+     ("groundCheck", r.groundCheckOk),
+     ("allRelTerms", r.allRelTermsOk)]
   (checks.filter (!·.2)).map Prod.fst
 
-/-- Evaluate every decidable general certified-build check on `(l, fr, arity)` (`S1-08` + `S1-01`). -/
+/-- Evaluate every decidable general certified-build check on `(l, fr, arity)` (`S1-08` + `S1-01`
++ `B-4` + `B-5`). -/
 def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat := FuelErase.minFuel55Bound)
     (inlineFuseEnabled : Bool := false) : GeneralCertifiedReport :=
@@ -2112,12 +2130,19 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     | some lpRaw => checkUnfusedBigLoweredWorld s lpRaw l.bigNatPlan l.boundFunIds
     | none => false
   let rootExportOk := fr.levels.fir.exports[0]?.isSome && l.firWork.exports[0]?.isSome
-  let ptrEqCtorBoundedOk := checkPtrEqCtorBounded l
+  let ptrEqCtorBoundedOk :=
+    checkPtrEqCtorBounded l &&
+    checkActivePtrEqCtorBounded l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan
   let guessesCompleteOk := checkGuessesComplete fr.levels.src
   let bigCoreOk := bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan
   let exportParamsOk := TypedBackward.exportParamsOk l.firWork l.lowered.cert
   let emptyBindingsOk := !l.bigNatPlan.isEmpty || l.boundFunIds.isEmpty
   let p4RootOk := checkP4Root l.firInput l.firWork l.fuelErase.plan 0
+  let entrySelectedOk := match l.prepared.find? l.entry with
+    | some entry => entry.resolved.name == qualified (entryName 0)
+    | none => false
+  let groundCheckOk := Driver.groundCheckFrontArityOk fr arity
+  let allRelTermsOk := IxCC.Recheck.allRelTermsB fr.input.program
   { shapeCheckCanonOk
     noOpaqueOk
     noGuessesOk
@@ -2138,11 +2163,14 @@ def evaluateGeneralCertifiedChecks (l : Driver.TypedLinked) (fr : Driver.Front) 
     bigCoreOk
     exportParamsOk
     emptyBindingsOk
-    p4RootOk }
+    p4RootOk
+    entrySelectedOk
+    groundCheckOk
+    allRelTermsOk }
 
 /-- Bundle of decidable soundness hypotheses formally discharged whenever
 `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
-(`S1-08` + `S1-01` + `S1-05` + `S1-12`). -/
+(`S1-08` + `S1-01` + `S1-05` + `S1-12` + `B-4` + `B-5`). -/
 structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
     (arity : Nat) (fuelEraseMin : Nat) (inlineFuseEnabled : Bool) : Prop where
   shapeCheckCanon : Driver.shapeCheckCanon fr.levels arity = true
@@ -2178,20 +2206,38 @@ structure GeneralCertifiedHyps (l : Driver.TypedLinked) (fr : Driver.Front)
     l.ptrEqWrapFns = [] ∨
     PtrEqReflect.checkReflEqProgramCtorBounded l.firWork l.lowered.cert
       (PtrEqReflect.discoverPtrEqCands l.firWork l.lowered.cert) = true
+  activePtrEqCtorBounded :
+    checkActivePtrEqCtorBounded l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan = true
+  ptrEqClockBudget :
+    BigNatWholeProof.BigPtrEqClockBudgetRelative l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan
+      (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+      (activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
   guessesComplete : ∀ c g, fr.levels.src.table.guessOf c = some g → g.comp?.isSome = true
   bigCore : bigCoreProgram l.firWork l.lowered.cert l.bigNatPlan = true
   exportParams : TypedBackward.exportParamsOk l.firWork l.lowered.cert = true
   emptyBindings : l.bigNatPlan.isEmpty = true → l.boundFunIds = []
   p4Root : checkP4Root l.firInput l.firWork l.fuelErase.plan 0 = true
+  entrySelected :
+    ∃ entry,
+      l.prepared.find? l.entry = some entry ∧
+      entry.resolved.name = qualified (entryName 0)
+  groundCheck :
+    ∃ target root abi,
+      fr.levels.src.roots.head? = some (target, root) ∧
+      IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (Driver.firView fr.levels.src) target = .ok abi ∧
+      abi.arity = arity
+  allRelTerms : IxCC.Recheck.AllRelTerms fr.input.program
 
 /-- **Soundness of the general (non-`--params-entry`) certified-build gate
-(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5`)**:
+(`generalCertifiedChecks_implies_hyps`, `S1-08` + `S1-01` + `S3-4` + `S3-5` + `B-4` + `B-5`)**:
 passing `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
 formally proves canonical first-order shape progress (`shapeCheckCanon`, `NeverStuck`), absence of
 `opaqueByValue` / `.guess` / `.csimp` / `.array` / `.limb` entries, `FirChain`, `TypedWorld`,
-unfused `BigLoweredWorld`, `ptrEqCtorBounded`, `guessesComplete`, and the decidable
-`BigNatClaim` headline hypotheses `bigCoreProgram`, `exportParamsOk`, empty bindings and
-`checkP4Root`. -/
+unfused `BigLoweredWorld`, `ptrEqCtorBounded` + `BigPtrEqClockBudgetRelative`, `guessesComplete`,
+entry selection, `IxCC.Correct.groundCheck` (`groundOkB`) with `abi.arity = arity`, `AllRelTerms`,
+and the decidable `BigNatClaim` headline hypotheses `bigCoreProgram`, `exportParamsOk`, empty
+bindings, and `checkP4Root`. -/
 theorem generalCertifiedChecks_implies_hyps
     (l : Driver.TypedLinked) (fr : Driver.Front) (arity : Nat)
     (fuelEraseMin : Nat) (inlineFuseEnabled : Bool)
@@ -2200,9 +2246,10 @@ theorem generalCertifiedChecks_implies_hyps
   unfold GeneralCertifiedReport.mandatoryOk evaluateGeneralCertifiedChecks at h
   dsimp only at h
   simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hShapeCanon, hNoOpaque⟩, hNoGuesses⟩, hNoCsimp⟩, hNoArrayLimb⟩,
     hFirEq⟩, hNoCF⟩, hFuel⟩, hDead⟩, hPoly⟩, hSplit⟩, hWorld⟩, hUnfOnly⟩, hUnfBig⟩,
-    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hBigCore⟩, hExpParams⟩, hEmptyB⟩, hP4Root⟩ := h
+    hRootExp⟩, hPtrCtor⟩, hGuessComp⟩, hBigCore⟩, hExpParams⟩, hEmptyB⟩, hP4Root⟩,
+    hEntrySel⟩, hGroundChk⟩, hAllRel⟩ := h
   have hNoOpVal : IxCC.Src.Table.validateNoOpaque fr.levels.src = .ok () := by
     unfold IxCC.Src.Table.validateNoOpaque
     rw [List.isEmpty_iff.mp hNoOpaque]
@@ -2283,7 +2330,11 @@ theorem generalCertifiedChecks_implies_hyps
           rw [hRaw] at hUnfBig
           exact ⟨lpRaw, rfl, hUnfBig⟩
       rootExport := ⟨g0, g4, hg0, hg4⟩
-      ptrEqCtorBounded := checkPtrEqCtorBounded_sound hPtrCtor
+      ptrEqCtorBounded := checkPtrEqCtorBounded_sound hPtrCtor.1
+      activePtrEqCtorBounded := hPtrCtor.2
+      ptrEqClockBudget :=
+        bigPtrEqClockBudgetRelative_of_checkActivePtrEqCtorBounded
+          (BigNatWholeProof.bigCoreProgram_checked hBigCore) hPtrCtor.2
       guessesComplete := checkGuessesComplete_sound hGuessComp
       bigCore := hBigCore
       exportParams := hExpParams
@@ -2291,9 +2342,947 @@ theorem generalCertifiedChecks_implies_hyps
         rw [hE] at hEmptyB
         simp only [Bool.not_true, Bool.false_or] at hEmptyB
         exact List.isEmpty_iff.mp hEmptyB
-      p4Root := hP4Root }
+      p4Root := hP4Root
+      entrySelected := by
+        cases hSel : l.prepared.find? l.entry with
+        | none => rw [hSel] at hEntrySel; cases hEntrySel
+        | some entry =>
+          rw [hSel] at hEntrySel
+          exact ⟨entry, rfl, beq_iff_eq.mp hEntrySel⟩
+      groundCheck := Driver.groundCheckFrontArityOk_spec hGroundChk
+      allRelTerms := IxCC.Recheck.allRelTerms_of_check hAllRel }
 
 end GeneralCertifiedGate
+
+/-! ## Section 4d: General Driver-Level Soundness Headline Theorems (`B-4` + `B-5`) -/
+
+section GeneralDriverHeadline
+
+private abbrev G := Aiur.Library.U32.Goldilocks.F
+
+private theorem obs_con_nil_ne_nat {I : IxCC.Lam.Erase.Input} {c : IxCC.Src.CId}
+    {ls : IxCC.Src.Levels} {s : Bool} {lv D i : Nat} {ty : IxCC.Src.Term}
+    (hd : I.decl? c = some (.ctor s lv D i 0 0 ty)) (n : Nat) :
+    IxCC.Correct.obsOf I (.con c ls [] []) ≠ some (.nat n) := by
+  unfold IxCC.Correct.obsOf
+  rw [IxCC.Lam.Erase.Proof.eraseVal_con, hd]
+  dsimp only
+  cases hu : I.unbox? D (IxCC.Src.Profile.normalize (IxCC.Src.profileOf ls) (I.lvls c)) with
+  | some j =>
+    cases j <;> simp [IxCC.Lam.Erase.eraseNth]
+  | none =>
+    dsimp only
+    split
+    · simp
+    · simp [IxCC.Lam.Erase.eraseKept, IxCC.Lam.Erase.Input.ctorKey,
+        IxCC.Lam.Erase.Proof.obsV, IxCC.Lam.Erase.Proof.obsList]
+
+/-- Bridge a `GeneralCertifiedHyps` bundle and an escape-free `CheckedProgram` `Nat` observation
+directly into `IxCC.Correct.keyOf` and `IxCC.Correct.SameDenotation` at `Grounding.litE nOut`
+(automatically ruling out the `checkShapeCanonEnum` disjunct via `obs_con_nil_ne_nat`). -/
+private theorem grounded_nat_sameDenotation_of_general.{w}
+    {l : Driver.TypedLinked} {fr : Driver.Front}
+    {arity fuelEraseMin : Nat} {inlineFuseEnabled : Bool}
+    (H : GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled)
+    {as : List G} (hlen : as.length = arity)
+    {kSrc : Nat} {vSrc : IxCC.Sem.Lang.Val IxCC.Lam.Erase.Proof.CheckedProgram} {nOut : Nat}
+    (hSrcRun : IxCC.Sem.Lang.run (⟨fr.levels.src, fr.levels.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+      (0, as.map ZMod.val) kSrc = .ok vSrc)
+    (hObsNat : IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) vSrc = some (.nat nOut)) :
+    ∃ target rootC,
+      fr.levels.src.roots.head? = some (target, rootC) ∧
+      IxCC.Correct.keyOf fr.input.kernel.acc target =
+        some (IxCC.Correct.keyMap fr.input.kernel.rd rootC) ∧
+      IxCC.Correct.SameDenotation.{w} fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (IxCC.Correct.keyMap fr.input.kernel.rd rootC) [])
+          ((as.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
+        (IxCC.Grounding.litE nOut) := by
+  obtain ⟨target, rootC, abi, hrootHead, hgc, habiAr⟩ := H.groundCheck
+  obtain ⟨root', res, hroot', hres, hkey, hparams, hG, -⟩ := GroundCompose.groundCheck_spec hgc
+  have hrr : root' = rootC := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hrootHead))).2
+  subst hrr
+  have hroot0 : fr.levels.src.roots[0]? = some (target, root') := by
+    rw [← List.head?_eq_getElem?]; exact hrootHead
+  obtain ⟨_, cS, hrootS, hCanon⟩ := H.shapeCanonSpec
+  have hRootEq : cS = root' := (Prod.mk.inj (Option.some.inj (hrootS.symm.trans hroot0))).2
+  rw [hRootEq] at hCanon
+  obtain ⟨v, hsrc, rfl⟩ := IxCC.Correct.srcRun_ok hrootHead hSrcRun
+  rcases hCanon with hShapeNat | ⟨D, hShapeEnum⟩
+  · have hnat := Progress.natRootOk_of_checkShapeCanonNat hShapeNat
+    unfold IxCC.SrcShape.natRootOk at hnat
+    rw [hroot0] at hnat
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hnat
+    have hresNat : IxCC.Correct.resTy fr.levels.src root' = some .nat :=
+      GroundCompose.resTy_nat_of_resultTy hnat.2
+    rw [hresNat] at hres
+    cases hres
+    have harity : (as.map ZMod.val).length = IxCC.Correct.arityOf fr.levels.src root' := by
+      rw [List.length_map, hlen, ← habiAr]
+      simp [IxCC.Correct.Abi.arity, hparams]
+    obtain ⟨n, rfl⟩ := Progress.canonNat_of_checkShapeCanonNat hroot0
+      (ns := as.map ZMod.val) (by rw [List.length_map, hlen]; exact hShapeNat) hsrc
+    have hlitObs : IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram)
+        ((IxCC.Lam.Erase.Input.ofProgram fr.levels.src fr.levels.checked, IxCC.Src.Value.lit n) :
+          IxCC.Sem.Lang.Val IxCC.Lam.Erase.Proof.CheckedProgram) = some (.nat n) := rfl
+    rw [hlitObs] at hObsNat
+    have hEqN : n = nOut := by cases hObsNat; rfl
+    subst hEqN
+    rw [← harity] at hG
+    refine ⟨target, root', hrootHead, hkey, ?_⟩
+    intro V _ M φ ρ
+    exact hG.same M hsrc ⟨n, rfl⟩ φ ρ
+  · obtain ⟨c, ls, s, lv, idx, ty, rfl, hdecl⟩ := Progress.canonEnum_of_checkShapeCanonEnum hroot0
+      (ns := as.map ZMod.val) (by rw [List.length_map, hlen]; exact hShapeEnum) hsrc
+    exact absurd hObsNat
+      (obs_con_nil_ne_nat (I := IxCC.Lam.Erase.Input.ofProgram fr.levels.src fr.levels.checked) hdecl nOut)
+
+/-- **Core General Certified Driver Theorem consuming `GeneralCertifiedHyps` (`B-4` + `B-5`)**:
+takes any `GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled` (produced by
+`generalCertifiedChecks_implies_hyps`), `Recheck.runFir`, unfused `lowerProgramWithBigNat`, and
+an accepted Goldilocks circuit execution on `qualified (entryName 0)`, and proves:
+1. Escape-free `CheckedProgram` source execution matching the circuit result (`BTVR`, `Represents`,
+   `ValRel`, `ObsEq`);
+2. Checked-table source pullback to `IxCC.Src.run { fr.input.program with table }` with ZERO
+   undischarged `FrontTableRefines` hypothesis (discharged via `IxCC.Recheck.runFir_checkedTable`
+   and `IxCC.Recheck.runFir_backward_to_checked_table`). -/
+theorem generalCertified_big_source_sound
+    {l : Driver.TypedLinked} {fr : Driver.Front}
+    {arity fuelEraseMin : Nat} {inlineFuseEnabled : Bool}
+    (hf : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
+    (hlow : ∃ lpRaw,
+      l.loweredRaw? = some lpRaw ∧
+      BigNatLower.lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched =
+        .ok (lpRaw, l.bigNatPlan))
+    (H : GeneralCertifiedHyps l fr arity fuelEraseMin inlineFuseEnabled)
+    {id : String → Except String Nat}
+    (compiled : Aiur.Optimized.ModulesArtifact l.prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {as : List G} (hlen : as.length = arity)
+    {result : Aiur.Value G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system
+      ⟨qualified (entryName 0), wires, output⟩)
+    {root : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system
+        ⟨qualified (entryName 0), wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindings : List (FunId × String)} {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues (as.map Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hfuel :
+      (bindSlope + 1) * BigNatChainBridge.groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan *
+              BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom) +
+            activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan) ≤
+        fuelEraseMin) :
+    ∃ (table : IxCC.Src.Table) (lpRaw : TypedLower.LoweredProgram) (f : FunId)
+      (value : SourceValue G) (heap : Heap G) (k : Nat) (v v0 : IxCC.Fir.Val)
+      (kSrc : Nat) (vSrc : IxCC.Sem.Lang.Val IxCC.Lam.Erase.Proof.CheckedProgram),
+      IxCC.Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      l.loweredRaw? = some lpRaw ∧
+      BigNatLower.lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched =
+        .ok (lpRaw, l.bigNatPlan) ∧
+      fr.levels.fir.exports[0]? = some f ∧
+      l.firWork.exports[0]? = some f ∧
+      lpRaw.exportReps[0]? =
+        some (BigNatWholeProof.retBigRep l.lowered.cert l.bigNatPlan
+          (bigFast l.firWork l.lowered.cert) f).toBaseRep ∧
+      BigNatWholeProof.BTVR l.firWork l.lowered.cert l.bigNatPlan
+        (bigFast l.firWork l.lowered.cert) heap
+        (BigNatWholeProof.retBigRep l.lowered.cert l.bigNatPlan
+          (bigFast l.firWork l.lowered.cert) f) v value ∧
+      Aiur.Represents (BigNatChainBridge.decodedTraceROM compiled rom) heap value result ∧
+      IxCC.Fir.evalCall fr.levels.fir k f ((as.map ZMod.val).map fun n => .lit (.nat n)) = .ok v0 ∧
+      DeadFieldErase.ValRel l.deadIsDead v v0 ∧
+      IxCC.Sem.Lang.run (⟨fr.levels.src, fr.levels.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+        (0, as.map ZMod.val) kSrc = .ok vSrc ∧
+      IxCC.Sem.Lang.ObsEq (S := IxCC.Lam.Erase.Proof.CheckedProgram) (T := IxCC.Fir.Program)
+        vSrc v0 ∧
+      (∀ {addr : Ixon.Address} {rootIn : IxCC.Src.CId},
+        fr.input.program.roots[0]? = some (addr, rootIn) →
+        IxCC.Recheck.InstalledNotStuck fr.cfg fr.input.program fr.cert rootIn
+          ((as.map ZMod.val).map IxCC.Src.Value.lit) →
+        ∀ {kP : Nat} {vP : IxCC.Src.Value},
+          IxCC.Src.run { fr.input.program with table } kP rootIn
+            ((as.map ZMod.val).map IxCC.Src.Value.lit) = .ok vP →
+          IxCC.Recheck.ObsPullback
+            (IxCC.Recheck.srcInputObs { fr.input.program with table } fr.levels.checked vP)
+            (IxCC.Fir.obsV v0)) := by
+  obtain ⟨lpRaw, hRawEq, hlowEq⟩ := hlow
+  obtain ⟨lpRaw', hRawEq', hUnfChk⟩ := H.unfusedBigLoweredWorld
+  rw [hRawEq, Option.some.injEq] at hRawEq'
+  subst hRawEq'
+  have lw : BigNatWholeProof.BigLoweredWorld l.firWork l.lowered.cert l.resolvedSched lpRaw
+      l.bigNatPlan l.prepared.environment.source.world (bindings.map Prod.fst) := by
+    rw [hBindFids]
+    exact bigLoweredWorld_of_checkUnfused TypedGadgets.fieldCompatible64_goldilocks hlowEq
+      l.prepared.environment.source hUnfChk
+  have hc : FirPassCompose.FirChain fr.levels.fir l.fuelErase.program l.firDead l.firPoly l.firWork
+      l.fuelErase.plan fuelEraseMin l.deadIsDead l.polyOrigOf := by
+    rw [H.frontFirEq, H.constFoldEq]
+    exact H.firChain
+  obtain ⟨f, _, hexpIn, _, _, _, hplan⟩ := checkP4Root_sound H.p4Root
+  have hexp0 : fr.levels.fir.exports[0]? = some f := by rw [H.frontFirEq]; exact hexpIn
+  have hexp4 : l.firWork.exports[0]? = some f :=
+    (FirPassCompose.firChain_exports_getElem? hc 0).trans hexp0
+  have hexpMem0 : f ∈ fr.levels.fir.exports := List.mem_of_getElem? hexp0
+  obtain ⟨entry, hsel, hname⟩ := H.entrySelected
+  have hEmpty : l.bigNatPlan.isEmpty = true → bindings = [] := fun hE =>
+    List.map_eq_nil_iff.mp (hBindFids.trans (H.emptyBindings hE))
+  obtain ⟨value, heap, ns, k, v, v0, hns, hargs, _, _, hrepGet, hbtvr, hrep, h0, hrel, _, _⟩ :=
+    BigNatChainBridge.typed_circuit_sound_big_bound_firChain_relative_goldilocks hc l.prepared lw
+      H.bigCore H.exportParams compiled physical certified bits groupPlan activated hsel hname hexp4
+      hplan hexpMem0 valid (hname.symm ▸ signed) (hname.symm ▸ rooted) outside hrows checked arguments decoded
+      H.ptrEqClockBudget hBound hEmpty hfuel
+  have hvals : as.map ZMod.val = ns := Claim.vals_of_fields hns hargs
+  subst hvals
+  obtain ⟨target, rootC, abi, hrootHead, hgc, habiAr⟩ := H.groundCheck
+  obtain ⟨root', _, hroot', _, _, hparams, _, _⟩ := GroundCompose.groundCheck_spec hgc
+  have hrr : root' = rootC := (Prod.mk.inj (Option.some.inj (hroot'.symm.trans hrootHead))).2
+  subst hrr
+  have harity : (as.map ZMod.val).length = IxCC.Correct.arityOf fr.levels.src root' := by
+    rw [List.length_map, hlen, ← habiAr]
+    simp [IxCC.Correct.Abi.arity, hparams]
+  have hcov : fr.levels.Covered fr.cert (0, as.map ZMod.val) :=
+    .inl (GroundCompose.exactDeclared_of_arity hrootHead harity)
+  have hcovFO : fr.levels.CoveredFO fr.cfg fr.cert 0 (as.map ZMod.val).length :=
+    .inl (GroundCompose.exactDeclaredFO_of_arity hrootHead harity)
+  have hrun0 : IxCC.Fir.run fr.levels.fir k f ((as.map ZMod.val).map fun n => .lit (.nat n)) = .ok v0 := by
+    rw [IxCC.Fir.run_eq]; exact h0
+  have hNeverStuck : Compose.NeverStuck ⟨fr.levels.src, fr.levels.checked⟩ (0, as.map ZMod.val) :=
+    H.neverStuck (as.map ZMod.val) (by rw [List.length_map]; exact hlen)
+  obtain ⟨kSrc, vSrc, hSrcRun, hObsEq⟩ :=
+    Compose.source_of_fir_run_of_neverStuck hf hexp0 hrun0 hcov hNeverStuck
+  obtain ⟨table, htab, _, _⟩ := IxCC.Recheck.runFir_checkedTable hf
+  refine ⟨table, lpRaw, f, value, heap, k, v, v0, kSrc, vSrc,
+    htab, hRawEq, hlowEq, hexp0, hexp4, hrepGet, hbtvr, hrep, h0, hrel, hSrcRun, hObsEq, ?_⟩
+  intro addr rootIn hPRoot hIns kP vP hRunP
+  have hcovLen : fr.levels.CoveredFO fr.cfg fr.cert 0
+      (((as.map ZMod.val).map fun n => IxCC.Fir.Val.lit (.nat n))).length := by
+    simpa only [List.length_map] using hcovFO
+  exact IxCC.Recheck.runFir_backward_to_checked_table hf H.allRelTerms htab hPRoot hexp0
+    (BigNatChainBridge.structuredArgs_nats fr.levels (as.map ZMod.val)) hcovLen hIns hRunP hrun0
+
+/-- **General Certified Gate → Arbitrary-Precision `BigNat` Semantics + Grounding Headline (`B-4` + `B-5`)**:
+consumes `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
+via `generalCertifiedChecks_implies_hyps` and proves:
+1. Escape-free `CheckedProgram` source evaluation returning `some (.nat r.toNat)` (zero 56-bit cap);
+2. Checked-table `FrontTableRefines`-free pullback to `IxCC.Src.run { fr.input.program with table }`;
+3. Kernel target key agreement and `IxCC.Correct.SameDenotation` at `Grounding.litE r.toNat` via
+   `GroundCompose`. -/
+theorem generalCertified_big_accepted_nat.{w}
+    {l : Driver.TypedLinked} {fr : Driver.Front}
+    {arity fuelEraseMin : Nat} {inlineFuseEnabled : Bool}
+    (hf : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
+    (hlow : ∃ lpRaw,
+      l.loweredRaw? = some lpRaw ∧
+      BigNatLower.lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched =
+        .ok (lpRaw, l.bigNatPlan))
+    (hGate : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
+    (hbig : l.loweredRaw?.bind (fun lp => lp.exportIsBigNat[0]?) = some true)
+    {id : String → Except String Nat}
+    (compiled : Aiur.Optimized.ModulesArtifact l.prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {as : List G} (hlen : as.length = arity)
+    {result : Aiur.Value G} {r : BigNatClaim.BigNatResult}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system
+      ⟨qualified (entryName 0), wires, output⟩)
+    {root : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system
+        ⟨qualified (entryName 0), wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindings : List (FunId × String)} {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues (as.map Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hfuel :
+      (bindSlope + 1) * BigNatChainBridge.groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan *
+              BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom) +
+            activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan) ≤
+        fuelEraseMin)
+    (hrom : r.RepresentsRom (BigNatChainBridge.decodedTraceROM compiled rom) result) :
+    (∃ kSrc vSrc,
+      IxCC.Sem.Lang.run (⟨fr.levels.src, fr.levels.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+        (0, as.map ZMod.val) kSrc = .ok vSrc ∧
+      IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) vSrc = some (.nat r.toNat)) ∧
+    (∃ table,
+      IxCC.Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      ∀ {addr : Ixon.Address} {rootIn : IxCC.Src.CId},
+        fr.input.program.roots[0]? = some (addr, rootIn) →
+        IxCC.Recheck.InstalledNotStuck fr.cfg fr.input.program fr.cert rootIn
+          ((as.map ZMod.val).map IxCC.Src.Value.lit) →
+        ∀ {kP : Nat} {vP : IxCC.Src.Value},
+          IxCC.Src.run { fr.input.program with table } kP rootIn
+            ((as.map ZMod.val).map IxCC.Src.Value.lit) = .ok vP →
+          IxCC.Recheck.srcInputObs { fr.input.program with table } fr.levels.checked vP =
+            some (.nat r.toNat)) ∧
+    (∃ target rootC,
+      fr.levels.src.roots.head? = some (target, rootC) ∧
+      IxCC.Correct.keyOf fr.input.kernel.acc target =
+        some (IxCC.Correct.keyMap fr.input.kernel.rd rootC) ∧
+      IxCC.Correct.SameDenotation.{w} fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (IxCC.Correct.keyMap fr.input.kernel.rd rootC) [])
+          ((as.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
+        (IxCC.Grounding.litE r.toNat)) := by
+  have H := generalCertifiedChecks_implies_hyps l fr arity fuelEraseMin inlineFuseEnabled hGate
+  obtain ⟨table, lpRaw, f, value, heap, _, v, v0, kSrc, vSrc,
+      htab, hRawEq, hlowEq, _, hexp4, _, hbtvr, hrep, _, hrel, hSrcRun, hObsEq, hPull⟩ :=
+    generalCertified_big_source_sound hf hlow H compiled physical certified bits groupPlan activated
+      valid hlen signed rooted outside hrows checked arguments decoded hBindFids hBound hfuel
+  rw [hRawEq] at hbig
+  dsimp only [Option.bind] at hbig
+  rw [BigNatClaim.retBigRep_eq_bigNat_of_exportIsBigNat hlowEq hexp4 hbig] at hbtvr
+  have hvalid : (BigNatChainBridge.decodedTraceROM compiled rom).Valid :=
+    BigNatClaim.decodedTraceROM_valid compiled valid
+  obtain ⟨rfl, hobsNat, _⟩ :=
+    BigNatClaim.result_bigNat_rom TypedGadgets.fieldCompatible64_goldilocks.toFieldCompatible
+      hvalid hbtvr hrep hrom
+  have hv0 : v0 = .lit (.nat r.toNat) := hrel.eq_of_lit
+  subst hv0
+  have hSrcObsNat : IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) vSrc =
+      some (.nat r.toNat) := Eq.trans hObsEq hobsNat
+  refine ⟨⟨kSrc, vSrc, hSrcRun, hSrcObsNat⟩,
+    ⟨table, htab, fun {_ _} hPRoot hIns {_ _} hRunP => hPull hPRoot hIns hRunP (.nat r.toNat) hobsNat⟩,
+    grounded_nat_sameDenotation_of_general.{w} H hlen hSrcRun hSrcObsNat⟩
+
+/-- **General Certified Gate → Unboxed Field-`Nat` Semantics + Grounding Headline (`B-4` + `B-5`)**:
+consumes `(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true`
+via `generalCertifiedChecks_implies_hyps` for any non-`BigNat` single-field `Nat` export (covering
+`natCase` and all `< 2^56` `Nat`-returning closures), proving escape-free `CheckedProgram` source
+evaluation returning `some (.nat y.val)`, checked-table `FrontTableRefines`-free pullback to
+`IxCC.Src.run { fr.input.program with table }`, target key agreement, and
+`IxCC.Correct.SameDenotation` at `Grounding.litE y.val`. -/
+theorem generalCertified_field_accepted_nat.{w}
+    {l : Driver.TypedLinked} {fr : Driver.Front}
+    {arity fuelEraseMin : Nat} {inlineFuseEnabled : Bool}
+    (hf : IxCC.Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels)
+    (hlow : ∃ lpRaw,
+      l.loweredRaw? = some lpRaw ∧
+      BigNatLower.lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched =
+        .ok (lpRaw, l.bigNatPlan))
+    (hGate : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin inlineFuseEnabled).mandatoryOk = true)
+    {retR : TypedRep.Rep}
+    (hnotBig : (l.loweredRaw?.bind (fun lp => lp.exportIsBigNat[0]?)).getD false = false)
+    (hret : l.loweredRaw?.bind (fun lp => lp.exportReps[0]?) = some retR)
+    (hfn : retR.isFieldNat = true)
+    {id : String → Except String Nat}
+    (compiled : Aiur.Optimized.ModulesArtifact l.prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified compiled.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {as : List G} (hlen : as.length = arity)
+    {y : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system
+      ⟨qualified (entryName 0), wires, output⟩)
+    {root : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system
+        ⟨qualified (entryName 0), wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindings : List (FunId × String)} {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires
+      (Aiur.entryValues (as.map Value.field)))
+    (decoded : output.decode compiled.specialized.program.enums = some (.field y))
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hfuel :
+      (bindSlope + 1) * BigNatChainBridge.groupedCircuitDepth compiled rows.length +
+        Nat.max bindSlack
+          (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan *
+              BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM compiled rom) +
+            activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan) ≤
+        fuelEraseMin) :
+    (∃ kSrc vSrc,
+      IxCC.Sem.Lang.run (⟨fr.levels.src, fr.levels.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+        (0, as.map ZMod.val) kSrc = .ok vSrc ∧
+      IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) vSrc = some (.nat y.val)) ∧
+    (∃ table,
+      IxCC.Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      ∀ {addr : Ixon.Address} {rootIn : IxCC.Src.CId},
+        fr.input.program.roots[0]? = some (addr, rootIn) →
+        IxCC.Recheck.InstalledNotStuck fr.cfg fr.input.program fr.cert rootIn
+          ((as.map ZMod.val).map IxCC.Src.Value.lit) →
+        ∀ {kP : Nat} {vP : IxCC.Src.Value},
+          IxCC.Src.run { fr.input.program with table } kP rootIn
+            ((as.map ZMod.val).map IxCC.Src.Value.lit) = .ok vP →
+          IxCC.Recheck.srcInputObs { fr.input.program with table } fr.levels.checked vP =
+            some (.nat y.val)) ∧
+    (∃ target rootC,
+      fr.levels.src.roots.head? = some (target, rootC) ∧
+      IxCC.Correct.keyOf fr.input.kernel.acc target =
+        some (IxCC.Correct.keyMap fr.input.kernel.rd rootC) ∧
+      IxCC.Correct.SameDenotation.{w} fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (IxCC.Correct.keyMap fr.input.kernel.rd rootC) [])
+          ((as.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
+        (IxCC.Grounding.litE y.val)) := by
+  have H := generalCertifiedChecks_implies_hyps l fr arity fuelEraseMin inlineFuseEnabled hGate
+  obtain ⟨table, lpRaw, f, value, heap, _, v, v0, kSrc, vSrc,
+      htab, hRawEq, hlowEq, _, hexp4, hrepGet, hbtvr, hrep, _, hrel, hSrcRun, hObsEq, hPull⟩ :=
+    generalCertified_big_source_sound hf hlow H compiled physical certified bits groupPlan activated
+      valid hlen signed rooted outside hrows checked arguments decoded hBindFids hBound hfuel
+  rw [hRawEq] at hnotBig hret
+  dsimp only [Option.bind] at hnotBig hret
+  have hnotBigD : lpRaw.exportIsBigNat.getD 0 false = false := by
+    simpa only [List.getD_eq_getElem?_getD] using hnotBig
+  rw [BigNatClaim.retBigRep_eq_base_of_getD_false hlowEq hexp4 hnotBigD hrepGet hret] at hbtvr
+  obtain ⟨n, hltN, rfl, hy⟩ := BigNatClaim.result_big_fieldNat hfn hbtvr hrep
+  have hval : y.val = n := by rw [← hy]; exact Claim.val_natCast_lt hltN
+  have hv0 : v0 = .lit (.nat n) := hrel.eq_of_lit
+  subst hv0
+  have hobsNat : IxCC.Fir.obsV (.lit (.nat n)) = some (.nat y.val) := by
+    rw [hval]; rfl
+  have hSrcObsNat : IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) vSrc =
+      some (.nat y.val) := Eq.trans hObsEq hobsNat
+  refine ⟨⟨kSrc, vSrc, hSrcRun, hSrcObsNat⟩,
+    ⟨table, htab, fun {_ _} hPRoot hIns {_ _} hRunP => hPull hPRoot hIns hRunP (.nat y.val) hobsNat⟩,
+    grounded_nat_sameDenotation_of_general.{w} H hlen hSrcRun hSrcObsNat⟩
+
+/-- **Full Driver-Level End-to-End Headline for General Certified Builds (`BigNat` outputs, `B-4` + `B-5`)**:
+connects the actual `ixcc-aiur` certified general pipeline end-to-end:
+`Driver.frontGrounded` (with `IxCC.Correct.groundCheck`/`groundOkB`) →
+`Driver.linkTypedWithEnv` (general certified unfused) →
+`(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin false).mandatoryOk = true` →
+`Driver.compileTypedPackageCertified` (`ArtifactValid`) →
+`checkStaticHfuel55 false ... = true`
+into `ArtifactValid`, `pkg.certifiedArtifact = true`, `GroundedFrontWitness`, escape-free source
+execution, checked-table `FrontTableRefines`-free pullback, and `IxCC.Correct.SameDenotation` at
+arbitrary-precision `Grounding.litE r.toNat`. -/
+theorem generalCertified_driver_end_to_end_bigNat.{w}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {fOpts : Driver.FrontOptions} {fr : Driver.Front}
+    (hFront : Driver.frontGrounded bytes equations roots noInlineAddrs limits fOpts = .ok fr)
+    {sched : Schedule.CircuitSchedule} {compression : Driver.CompressionOptions}
+    {fuelErase deadFieldErase partialEvalTargeted : Bool} {fuelEraseMin : Nat}
+    {l : Driver.TypedLinked}
+    (hLink : Driver.linkTypedWithEnv (some fr.input.env) fr.levels.src fr.userFir 0 sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase false
+      partialEvalTargeted true false = .ok l)
+    {arity : Nat}
+    (hGate : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin false).mandatoryOk = true)
+    (hbig : l.loweredRaw?.bind (fun lp => lp.exportIsBigNat[0]?) = some true)
+    {kind : CompiledCert.ArtifactKind} {pkgArgs : List Nat}
+    {logBlowup : Nat} {autoGroup : Bool} {autoGroupMaxMembers : Nat}
+    {groupPlanOpt : Option (List (String × List String))}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared} {pkg : Driver.Compiled}
+    (hComp : Driver.compileTypedPackageCertified l sched kind pkgArgs logBlowup autoGroup
+      autoGroupMaxMembers groupPlanOpt = .ok (modArt, pkg))
+    {id : String → Except String Nat}
+    (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {as : List G} (hlen : as.length = arity)
+    {result : Aiur.Value G} {r : BigNatClaim.BigNatResult}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed modArt.circuit.system
+      ⟨qualified (entryName 0), wires, output⟩)
+    {root : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message modArt.circuit.system
+        ⟨qualified (entryName 0), wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindings : List (FunId × String)} {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues modArt.specialized.program.enums wires
+      (Aiur.entryValues (as.map Value.field)))
+    (decoded : output.decode modArt.specialized.program.enums = some result)
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hStatic55 :
+      checkStaticHfuel55 false fuelEraseMin pkg.inlinedFnCount pkg.maxExpandDepth 0
+        bindSlope bindSlack
+        (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM modArt rom)) = true)
+    (hrom : r.RepresentsRom (BigNatChainBridge.decodedTraceROM modArt rom) result) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    pkg.certifiedArtifact = true ∧
+    GroundCompose.GroundedFrontWitness.{w} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+    (∃ kSrc vSrc,
+      IxCC.Sem.Lang.run (⟨fr.levels.src, fr.levels.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+        (0, as.map ZMod.val) kSrc = .ok vSrc ∧
+      IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) vSrc = some (.nat r.toNat)) ∧
+    (∃ table,
+      IxCC.Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      ∀ {addr : Ixon.Address} {rootIn : IxCC.Src.CId},
+        fr.input.program.roots[0]? = some (addr, rootIn) →
+        IxCC.Recheck.InstalledNotStuck fr.cfg fr.input.program fr.cert rootIn
+          ((as.map ZMod.val).map IxCC.Src.Value.lit) →
+        ∀ {kP : Nat} {vP : IxCC.Src.Value},
+          IxCC.Src.run { fr.input.program with table } kP rootIn
+            ((as.map ZMod.val).map IxCC.Src.Value.lit) = .ok vP →
+          IxCC.Recheck.srcInputObs { fr.input.program with table } fr.levels.checked vP =
+            some (.nat r.toNat)) ∧
+    (∃ target rootC,
+      fr.levels.src.roots.head? = some (target, rootC) ∧
+      IxCC.Correct.keyOf fr.input.kernel.acc target =
+        some (IxCC.Correct.keyMap fr.input.kernel.rd rootC) ∧
+      IxCC.Correct.SameDenotation.{w} fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (IxCC.Correct.keyMap fr.input.kernel.rd rootC) [])
+          ((as.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
+        (IxCC.Grounding.litE r.toNat)) := by
+  obtain ⟨_, hacc, _, hrd, _, hcanonRel, hf, _, _, _, _, _, _⟩ := Driver.frontGrounded_spec hFront
+  obtain ⟨_, hlow⟩ := Driver.linkTypedWithEnv_general_certified_low hLink
+  obtain ⟨hArtValid, _, _, hCertArt, hInlCnt, hMaxExp⟩ := Driver.compileTypedPackageCertified_spec hComp
+  have hfuel :
+      (bindSlope + 1) * BigNatChainBridge.groupedCircuitDepth modArt rows.length +
+        Nat.max bindSlack
+          (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan *
+              BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM modArt rom) +
+            activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan) ≤
+        fuelEraseMin := by
+    have hclk := checkStaticHfuel55_grouped_sound hStatic55 hrows
+    rw [hInlCnt, hMaxExp] at hclk
+    exact hclk
+  obtain ⟨hSrc, hPull, hSame⟩ :=
+    generalCertified_big_accepted_nat.{w} hf hlow hGate hbig modArt physical certified bits
+      groupPlan activated valid hlen signed rooted outside hrows checked arguments decoded
+      hBindFids hBound hfuel hrom
+  exact ⟨hArtValid, hCertArt,
+    GroundCompose.groundedFrontWitness_of_checks hacc hrd hcanonRel hf,
+    hSrc, hPull, hSame⟩
+
+/-- **Concrete `Ix.Kernel.VSet.{u}` Specialization of `generalCertified_driver_end_to_end_bigNat`**:
+eliminates the abstract `Ix.Kernel.SetTheory V` parameter under `Ix.Kernel.VSet.OmegaUniverses.{u}`. -/
+theorem generalCertified_driver_end_to_end_bigNat_VSet.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {fOpts : Driver.FrontOptions} {fr : Driver.Front}
+    (hFront : Driver.frontGrounded bytes equations roots noInlineAddrs limits fOpts = .ok fr)
+    {sched : Schedule.CircuitSchedule} {compression : Driver.CompressionOptions}
+    {fuelErase deadFieldErase partialEvalTargeted : Bool} {fuelEraseMin : Nat}
+    {l : Driver.TypedLinked}
+    (hLink : Driver.linkTypedWithEnv (some fr.input.env) fr.levels.src fr.userFir 0 sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase false
+      partialEvalTargeted true false = .ok l)
+    {arity : Nat}
+    (hGate : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin false).mandatoryOk = true)
+    (hbig : l.loweredRaw?.bind (fun lp => lp.exportIsBigNat[0]?) = some true)
+    {kind : CompiledCert.ArtifactKind} {pkgArgs : List Nat}
+    {logBlowup : Nat} {autoGroup : Bool} {autoGroupMaxMembers : Nat}
+    {groupPlanOpt : Option (List (String × List String))}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared} {pkg : Driver.Compiled}
+    (hComp : Driver.compileTypedPackageCertified l sched kind pkgArgs logBlowup autoGroup
+      autoGroupMaxMembers groupPlanOpt = .ok (modArt, pkg))
+    {id : String → Except String Nat}
+    (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {as : List G} (hlen : as.length = arity)
+    {result : Aiur.Value G} {r : BigNatClaim.BigNatResult}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed modArt.circuit.system
+      ⟨qualified (entryName 0), wires, output⟩)
+    {root : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message modArt.circuit.system
+        ⟨qualified (entryName 0), wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindings : List (FunId × String)} {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues modArt.specialized.program.enums wires
+      (Aiur.entryValues (as.map Value.field)))
+    (decoded : output.decode modArt.specialized.program.enums = some result)
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hStatic55 :
+      checkStaticHfuel55 false fuelEraseMin pkg.inlinedFnCount pkg.maxExpandDepth 0
+        bindSlope bindSlack
+        (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM modArt rom)) = true)
+    (hrom : r.RepresentsRom (BigNatChainBridge.decodedTraceROM modArt rom) result) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    pkg.certifiedArtifact = true ∧
+    GroundCompose.GroundedFrontWitness.{u + 1} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+    (∃ target rootC,
+      fr.levels.src.roots.head? = some (target, rootC) ∧
+      IxCC.Correct.keyOf fr.input.kernel.acc target =
+        some (IxCC.Correct.keyMap fr.input.kernel.rd rootC) ∧
+      GroundCompose.StrongModelDenotesEqVSet hΩ fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (IxCC.Correct.keyMap fr.input.kernel.rd rootC) [])
+          ((as.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
+        (IxCC.Grounding.litE r.toNat)) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hArt, hCert, hWit, _, _, target, rootC, hrootHead, hkey, hSame⟩ :=
+    generalCertified_driver_end_to_end_bigNat.{u + 1} hFront hLink hGate hbig hComp
+      physical certified bits groupPlan activated valid hlen signed rooted outside hrows checked
+      arguments decoded hBindFids hBound hStatic55 hrom
+  obtain ⟨sm⟩ := GroundCompose.acceptedEnv_strongModel Ix.Kernel.VSet.{u} fr.input.kernel.acc
+  exact ⟨hArt, hCert, hWit, target, rootC, hrootHead, hkey, sm,
+    fun φ ρ => hSame Ix.Kernel.VSet.{u} sm.model φ ρ⟩
+
+/-- **Full Driver-Level End-to-End Headline for General Certified Builds (Unboxed Field-`Nat`
+outputs, `B-4` + `B-5`)**: covers the exact runtime path of `ixcc-aiur` on small-`Nat` closures
+such as `natCase.ixe`:
+`Driver.frontGrounded` (with `IxCC.Correct.groundCheck`/`groundOkB`) →
+`Driver.linkTypedWithEnv` (general certified unfused) →
+`(evaluateGeneralCertifiedChecks l fr arity fuelEraseMin false).mandatoryOk = true` →
+`Driver.compileTypedPackageCertified` (`ArtifactValid`) →
+`checkStaticHfuel55 false ... = true`
+into `ArtifactValid`, `pkg.certifiedArtifact = true`, `GroundedFrontWitness`, escape-free source
+execution, checked-table `FrontTableRefines`-free pullback, and `IxCC.Correct.SameDenotation` at
+`Grounding.litE y.val`. -/
+theorem generalCertified_driver_end_to_end_nat.{w}
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {fOpts : Driver.FrontOptions} {fr : Driver.Front}
+    (hFront : Driver.frontGrounded bytes equations roots noInlineAddrs limits fOpts = .ok fr)
+    {sched : Schedule.CircuitSchedule} {compression : Driver.CompressionOptions}
+    {fuelErase deadFieldErase partialEvalTargeted : Bool} {fuelEraseMin : Nat}
+    {l : Driver.TypedLinked}
+    (hLink : Driver.linkTypedWithEnv (some fr.input.env) fr.levels.src fr.userFir 0 sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase false
+      partialEvalTargeted true false = .ok l)
+    {arity : Nat}
+    (hGate : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin false).mandatoryOk = true)
+    {retR : TypedRep.Rep}
+    (hnotBig : (l.loweredRaw?.bind (fun lp => lp.exportIsBigNat[0]?)).getD false = false)
+    (hret : l.loweredRaw?.bind (fun lp => lp.exportReps[0]?) = some retR)
+    (hfn : retR.isFieldNat = true)
+    {kind : CompiledCert.ArtifactKind} {pkgArgs : List Nat}
+    {logBlowup : Nat} {autoGroup : Bool} {autoGroupMaxMembers : Nat}
+    {groupPlanOpt : Option (List (String × List String))}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared} {pkg : Driver.Compiled}
+    (hComp : Driver.compileTypedPackageCertified l sched kind pkgArgs logBlowup autoGroup
+      autoGroupMaxMembers groupPlanOpt = .ok (modArt, pkg))
+    {id : String → Except String Nat}
+    (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {as : List G} (hlen : as.length = arity)
+    {y : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed modArt.circuit.system
+      ⟨qualified (entryName 0), wires, output⟩)
+    {root : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message modArt.circuit.system
+        ⟨qualified (entryName 0), wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindings : List (FunId × String)} {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues modArt.specialized.program.enums wires
+      (Aiur.entryValues (as.map Value.field)))
+    (decoded : output.decode modArt.specialized.program.enums = some (.field y))
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hStatic55 :
+      checkStaticHfuel55 false fuelEraseMin pkg.inlinedFnCount pkg.maxExpandDepth 0
+        bindSlope bindSlack
+        (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM modArt rom)) = true) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    pkg.certifiedArtifact = true ∧
+    GroundCompose.GroundedFrontWitness.{w} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+    (∃ kSrc vSrc,
+      IxCC.Sem.Lang.run (⟨fr.levels.src, fr.levels.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+        (0, as.map ZMod.val) kSrc = .ok vSrc ∧
+      IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) vSrc = some (.nat y.val)) ∧
+    (∃ table,
+      IxCC.Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      ∀ {addr : Ixon.Address} {rootIn : IxCC.Src.CId},
+        fr.input.program.roots[0]? = some (addr, rootIn) →
+        IxCC.Recheck.InstalledNotStuck fr.cfg fr.input.program fr.cert rootIn
+          ((as.map ZMod.val).map IxCC.Src.Value.lit) →
+        ∀ {kP : Nat} {vP : IxCC.Src.Value},
+          IxCC.Src.run { fr.input.program with table } kP rootIn
+            ((as.map ZMod.val).map IxCC.Src.Value.lit) = .ok vP →
+          IxCC.Recheck.srcInputObs { fr.input.program with table } fr.levels.checked vP =
+            some (.nat y.val)) ∧
+    (∃ target rootC,
+      fr.levels.src.roots.head? = some (target, rootC) ∧
+      IxCC.Correct.keyOf fr.input.kernel.acc target =
+        some (IxCC.Correct.keyMap fr.input.kernel.rd rootC) ∧
+      IxCC.Correct.SameDenotation.{w} fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (IxCC.Correct.keyMap fr.input.kernel.rd rootC) [])
+          ((as.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
+        (IxCC.Grounding.litE y.val)) := by
+  obtain ⟨_, hacc, _, hrd, _, hcanonRel, hf, _, _, _, _, _, _⟩ := Driver.frontGrounded_spec hFront
+  obtain ⟨_, hlow⟩ := Driver.linkTypedWithEnv_general_certified_low hLink
+  obtain ⟨hArtValid, _, _, hCertArt, hInlCnt, hMaxExp⟩ := Driver.compileTypedPackageCertified_spec hComp
+  have hfuel :
+      (bindSlope + 1) * BigNatChainBridge.groupedCircuitDepth modArt rows.length +
+        Nat.max bindSlack
+          (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan *
+              BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM modArt rom) +
+            activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan) ≤
+        fuelEraseMin := by
+    have hclk := checkStaticHfuel55_grouped_sound hStatic55 hrows
+    rw [hInlCnt, hMaxExp] at hclk
+    exact hclk
+  obtain ⟨hSrc, hPull, hSame⟩ :=
+    generalCertified_field_accepted_nat.{w} hf hlow hGate hnotBig hret hfn modArt physical
+      certified bits groupPlan activated valid hlen signed rooted outside hrows checked arguments
+      decoded hBindFids hBound hfuel
+  exact ⟨hArtValid, hCertArt,
+    GroundCompose.groundedFrontWitness_of_checks hacc hrd hcanonRel hf,
+    hSrc, hPull, hSame⟩
+
+/-- **Concrete `Ix.Kernel.VSet.{u}` Specialization of `generalCertified_driver_end_to_end_nat`**:
+eliminates the abstract `Ix.Kernel.SetTheory V` parameter under `Ix.Kernel.VSet.OmegaUniverses.{u}`. -/
+theorem generalCertified_driver_end_to_end_nat_VSet.{u}
+    (hΩ : Ix.Kernel.VSet.OmegaUniverses.{u})
+    {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
+    {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
+    {fOpts : Driver.FrontOptions} {fr : Driver.Front}
+    (hFront : Driver.frontGrounded bytes equations roots noInlineAddrs limits fOpts = .ok fr)
+    {sched : Schedule.CircuitSchedule} {compression : Driver.CompressionOptions}
+    {fuelErase deadFieldErase partialEvalTargeted : Bool} {fuelEraseMin : Nat}
+    {l : Driver.TypedLinked}
+    (hLink : Driver.linkTypedWithEnv (some fr.input.env) fr.levels.src fr.userFir 0 sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase false
+      partialEvalTargeted true false = .ok l)
+    {arity : Nat}
+    (hGate : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin false).mandatoryOk = true)
+    {retR : TypedRep.Rep}
+    (hnotBig : (l.loweredRaw?.bind (fun lp => lp.exportIsBigNat[0]?)).getD false = false)
+    (hret : l.loweredRaw?.bind (fun lp => lp.exportReps[0]?) = some retR)
+    (hfn : retR.isFieldNat = true)
+    {kind : CompiledCert.ArtifactKind} {pkgArgs : List Nat}
+    {logBlowup : Nat} {autoGroup : Bool} {autoGroupMaxMembers : Nat}
+    {groupPlanOpt : Option (List (String × List String))}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared} {pkg : Driver.Compiled}
+    (hComp : Driver.compileTypedPackageCertified l sched kind pkgArgs logBlowup autoGroup
+      autoGroupMaxMembers groupPlanOpt = .ok (modArt, pkg))
+    {id : String → Except String Nat}
+    (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {as : List G} (hlen : as.length = arity)
+    {y : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed modArt.circuit.system
+      ⟨qualified (entryName 0), wires, output⟩)
+    {root : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message modArt.circuit.system
+        ⟨qualified (entryName 0), wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindings : List (FunId × String)} {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues modArt.specialized.program.enums wires
+      (Aiur.entryValues (as.map Value.field)))
+    (decoded : output.decode modArt.specialized.program.enums = some (.field y))
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hStatic55 :
+      checkStaticHfuel55 false fuelEraseMin pkg.inlinedFnCount pkg.maxExpandDepth 0
+        bindSlope bindSlack
+        (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM modArt rom)) = true) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    pkg.certifiedArtifact = true ∧
+    GroundCompose.GroundedFrontWitness.{u + 1} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+    (∃ target rootC,
+      fr.levels.src.roots.head? = some (target, rootC) ∧
+      IxCC.Correct.keyOf fr.input.kernel.acc target =
+        some (IxCC.Correct.keyMap fr.input.kernel.rd rootC) ∧
+      GroundCompose.StrongModelDenotesEqVSet hΩ fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (IxCC.Correct.keyMap fr.input.kernel.rd rootC) [])
+          ((as.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
+        (IxCC.Grounding.litE y.val)) := by
+  let : Ix.Kernel.SetTheory Ix.Kernel.VSet.{u} := Ix.Kernel.VSet.setTheoryOfOmegaUniverses hΩ
+  obtain ⟨hArt, hCert, hWit, _, _, target, rootC, hrootHead, hkey, hSame⟩ :=
+    generalCertified_driver_end_to_end_nat.{u + 1} hFront hLink hGate hnotBig hret hfn hComp
+      physical certified bits groupPlan activated valid hlen signed rooted outside hrows checked
+      arguments decoded hBindFids hBound hStatic55
+  obtain ⟨sm⟩ := GroundCompose.acceptedEnv_strongModel Ix.Kernel.VSet.{u} fr.input.kernel.acc
+  exact ⟨hArt, hCert, hWit, target, rootC, hrootHead, hkey, sm,
+    fun φ ρ => hSame Ix.Kernel.VSet.{u} sm.model φ ρ⟩
+
+/-- **Auto-Hint (`Driver.frontAutoGrounded`) Driver-Level End-to-End Headline (`B-4` + `B-5`)**:
+same byte-to-package soundness chain as `generalCertified_driver_end_to_end_nat` when `--equations`
+is omitted and `ixcc-aiur` discovers grounded hints automatically via `Driver.frontAutoGrounded`. -/
+theorem generalCertified_driver_end_to_end_auto_nat.{w}
+    {bytes : ByteArray} {roots : List String}
+    {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
+    {fOpts : Driver.FrontOptions} {fr : Driver.Front}
+    (hFront : Driver.frontAutoGrounded bytes roots limits noInlineAddrs fOpts = .ok fr)
+    {sched : Schedule.CircuitSchedule} {compression : Driver.CompressionOptions}
+    {fuelErase deadFieldErase partialEvalTargeted : Bool} {fuelEraseMin : Nat}
+    {l : Driver.TypedLinked}
+    (hLink : Driver.linkTypedWithEnv (some fr.input.env) fr.levels.src fr.userFir 0 sched
+      false false false compression fuelErase fuelEraseMin deadFieldErase false
+      partialEvalTargeted true false = .ok l)
+    {arity : Nat}
+    (hGate : (evaluateGeneralCertifiedChecks l fr arity fuelEraseMin false).mandatoryOk = true)
+    {retR : TypedRep.Rep}
+    (hnotBig : (l.loweredRaw?.bind (fun lp => lp.exportIsBigNat[0]?)).getD false = false)
+    (hret : l.loweredRaw?.bind (fun lp => lp.exportReps[0]?) = some retR)
+    (hfn : retR.isFieldNat = true)
+    {kind : CompiledCert.ArtifactKind} {pkgArgs : List Nat}
+    {logBlowup : Nat} {autoGroup : Bool} {autoGroupMaxMembers : Nat}
+    {groupPlanOpt : Option (List (String × List String))}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared} {pkg : Driver.Compiled}
+    (hComp : Driver.compileTypedPackageCertified l sched kind pkgArgs logBlowup autoGroup
+      autoGroupMaxMembers groupPlanOpt = .ok (modArt, pkg))
+    {id : String → Except String Nat}
+    (physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Physical.Prepared.DepthCertified modArt.circuit physical dcfg)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {rom : Aiur.WidthROM G} (valid : rom.Valid)
+    {as : List G} (hlen : as.length = arity)
+    {y : G}
+    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
+    (signed : Aiur.Circuit.Erasure.Signed modArt.circuit.system
+      ⟨qualified (entryName 0), wires, output⟩)
+    {root : Aiur.Circuit.Message G}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message modArt.circuit.system
+        ⟨qualified (entryName 0), wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow G)}
+    {bindings : List (FunId × String)} {bindSlope bindSlack : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues modArt.specialized.program.enums wires
+      (Aiur.entryValues (as.map Value.field)))
+    (decoded : output.decode modArt.specialized.program.enums = some (.field y))
+    (hBindFids : bindings.map Prod.fst = l.boundFunIds)
+    (hBound : l.bigNatPlan.isEmpty = false → ∀ g chip, (g, chip) ∈ bindings →
+      BigNatChainBridge.BigBoundSoundRelative l.firWork l.lowered.cert l.bigNatPlan
+        l.prepared.environment.source.world g chip bindSlope bindSlack)
+    (hStatic55 :
+      checkStaticHfuel55 false fuelEraseMin pkg.inlinedFnCount pkg.maxExpandDepth 0
+        bindSlope bindSlack
+        (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan)
+        (BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM modArt rom)) = true) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    pkg.certifiedArtifact = true ∧
+    GroundCompose.GroundedFrontWitness.{w} fr.input.env limits fr.cfg fr.input fr.cert fr.levels ∧
+    (∃ kSrc vSrc,
+      IxCC.Sem.Lang.run (⟨fr.levels.src, fr.levels.checked⟩ : IxCC.Lam.Erase.Proof.CheckedProgram)
+        (0, as.map ZMod.val) kSrc = .ok vSrc ∧
+      IxCC.Sem.Lang.obs (S := IxCC.Lam.Erase.Proof.CheckedProgram) vSrc = some (.nat y.val)) ∧
+    (∃ table,
+      IxCC.Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table = .ok table ∧
+      ∀ {addr : Ixon.Address} {rootIn : IxCC.Src.CId},
+        fr.input.program.roots[0]? = some (addr, rootIn) →
+        IxCC.Recheck.InstalledNotStuck fr.cfg fr.input.program fr.cert rootIn
+          ((as.map ZMod.val).map IxCC.Src.Value.lit) →
+        ∀ {kP : Nat} {vP : IxCC.Src.Value},
+          IxCC.Src.run { fr.input.program with table } kP rootIn
+            ((as.map ZMod.val).map IxCC.Src.Value.lit) = .ok vP →
+          IxCC.Recheck.srcInputObs { fr.input.program with table } fr.levels.checked vP =
+            some (.nat y.val)) ∧
+    (∃ target rootC,
+      fr.levels.src.roots.head? = some (target, rootC) ∧
+      IxCC.Correct.keyOf fr.input.kernel.acc target =
+        some (IxCC.Correct.keyMap fr.input.kernel.rd rootC) ∧
+      IxCC.Correct.SameDenotation.{w} fr.input.kernel.acc.env
+        (Ix.Kernel.Expr.mkAppN (.const (IxCC.Correct.keyMap fr.input.kernel.rd rootC) [])
+          ((as.map ZMod.val).map fun n => (IxCC.Grounding.litE n : IxCC.Grounding.KExpr)))
+        (IxCC.Grounding.litE y.val)) := by
+  obtain ⟨_, hacc, _, hrd, _, hcanonRel, hf, _, _, _, _, _, _⟩ := Driver.frontAutoGrounded_spec hFront
+  obtain ⟨_, hlow⟩ := Driver.linkTypedWithEnv_general_certified_low hLink
+  obtain ⟨hArtValid, _, _, hCertArt, hInlCnt, hMaxExp⟩ := Driver.compileTypedPackageCertified_spec hComp
+  have hfuel :
+      (bindSlope + 1) * BigNatChainBridge.groupedCircuitDepth modArt rows.length +
+        Nat.max bindSlack
+          (activePtrEqSlope l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan *
+              BigNatChainBridge.romValDepthBound (BigNatChainBridge.decodedTraceROM modArt rom) +
+            activePtrEqSlack l.firWork l.lowered.cert l.resolvedSched l.bigNatPlan) ≤
+        fuelEraseMin := by
+    have hclk := checkStaticHfuel55_grouped_sound hStatic55 hrows
+    rw [hInlCnt, hMaxExp] at hclk
+    exact hclk
+  obtain ⟨hSrc, hPull, hSame⟩ :=
+    generalCertified_field_accepted_nat.{w} hf hlow hGate hnotBig hret hfn modArt physical
+      certified bits groupPlan activated valid hlen signed rooted outside hrows checked arguments
+      decoded hBindFids hBound hfuel
+  exact ⟨hArtValid, hCertArt,
+    GroundCompose.groundedFrontWitness_of_checks hacc hrd hcanonRel hf,
+    hSrc, hPull, hSame⟩
+
+end GeneralDriverHeadline
 
 /-! ## Section 5: Standard Axiom Fences -/
 
@@ -2329,6 +3318,38 @@ end GeneralCertifiedGate
 #guard_msgs (whitespace := lax) in
 #print axioms generalCertifiedChecks_implies_hyps
 
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_big_source_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertified_big_source_sound
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_big_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertified_big_accepted_nat
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_field_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertified_field_accepted_nat
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_bigNat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertified_driver_end_to_end_bigNat
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_bigNat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertified_driver_end_to_end_bigNat_VSet
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertified_driver_end_to_end_nat
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_nat_VSet' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertified_driver_end_to_end_nat_VSet
+
+/-- info: 'IxCC.AiurBackend.CertifiedBuild.generalCertified_driver_end_to_end_auto_nat' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms generalCertified_driver_end_to_end_auto_nat
+
 /-- info: 'IxCC.AiurBackend.CertifiedBuild.checkPtrEqCtorBounded_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms checkPtrEqCtorBounded_sound
@@ -2356,5 +3377,13 @@ end GeneralCertifiedGate
 /-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_firChain' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms Driver.linkTypedWithEnv_certified_firChain
+
+/-- info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_general_certified_low' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Driver.linkTypedWithEnv_general_certified_low
+
+/-- info: 'IxCC.AiurBackend.Driver.compileTypedPackageCertified_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms Driver.compileTypedPackageCertified_spec
 
 end IxCC.AiurBackend.CertifiedBuild

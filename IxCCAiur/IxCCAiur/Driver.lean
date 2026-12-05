@@ -5475,6 +5475,72 @@ def compileTypedPackageCertifiedIO (l : TypedLinked)
       certifiedArtifact := vecSpecs.isEmpty && !vectorize.isActive
     }
 
+/-- Pure certified package compiler mirroring `compileTypedPackageCertifiedIO` (`maxDegree? = none`,
+unvectorized): invokes `Aiur.Trace.compileAndReplayParCertified` directly on `l.prepared` to
+produce both the kernel-certified `Aiur.Optimized.ModulesArtifact l.prepared` (with `ArtifactValid`
+proof) and the serialized `Compiled` package bytes and BLAKE3 digests. -/
+def compileTypedPackageCertified (l : TypedLinked)
+    (sched : Schedule.CircuitSchedule := {})
+    (kind : CompiledCert.ArtifactKind := .program)
+    (args : List Nat := [])
+    (logBlowup : Nat := 2)
+    (autoGroup : Bool := false)
+    (autoGroupMaxMembers : Nat := 24)
+    (groupPlan? : Option (List (String × List String)) := none) :
+    Except String (Aiur.Optimized.ModulesArtifact l.prepared × Compiled) := do
+  let (modArt, replays, chosenMaxDegree) ←
+    Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
+      true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false
+  let artifact := modArt.circuit.artifact
+  let inlinedProg := modArt.circuit.inlined.program
+  let typechecked := modArt.circuit.inlined.valid.1
+  let inlinedFnCount := inlinedProg.functions.length
+  let maxExpandDepth := modArt.circuit.inlined.maxExpandDepth
+  let execution ← l.prepared.exportExecutionFromInlined inlinedProg typechecked
+  let chips := artifact.system.chips.map fun c =>
+    (c.name, c.numVars, c.sends.length, c.memory.length)
+  let summary : Schedule.CircuitSummary :=
+    { chips := chips.map fun (name, columns, calls, memory) => { name, columns, calls, memory } }
+  summary.checkBudget sched.budget
+  let maxPlanDeg := if artifact.config.maxDegree ≥ 5 then 5 else 3
+  let finalGroups := match groupPlan? with
+    | some plan =>
+      sanitizeGroupPlan artifact.entries chips plan
+        (ptreqFastGroup := ptreqFastMembers l.resolvedGroups)
+        (chipMaxDeg := chipMaxDegMapOf artifact.system.chips)
+        (maxMemberConstraintDeg := maxPlanDeg)
+    | none =>
+      let chipMetrics := chipGroupMetricsMapOf ZMod.val artifact.system.chips
+      let mergedGroups := sched.groups.foldl (init := l.resolvedGroups) fun acc (g, cs) =>
+        cs.foldl (fun acc' c => addToGroup acc' g c) acc
+      let (boundedGroups, pinnedSingles) := splitOversizedGroups chips mergedGroups autoGroupMaxMembers
+        (chipMetrics := chipMetrics) (maxMemberConstraintDeg := maxPlanDeg)
+      if autoGroup then buildAutoGroups artifact.entries chips boundedGroups autoGroupMaxMembers
+        (chipMetrics := chipMetrics) (pinnedSingletons := pinnedSingles)
+        (maxMemberConstraintDeg := maxPlanDeg)
+      else boundedGroups
+  let physical ← Aiur.Optimized.Physical.prepare artifact
+  let (execution, trace) ← Aiur.Trace.exportPreparedPlanWithEncoding .narrow modulus ZMod.val
+    inlinedProg artifact physical execution finalGroups (some replays)
+  let programBytes ← Aiur.Artifact.package execution modulus ZMod.val none
+  let bytes ← match kind with
+    | .program => Aiur.Artifact.package execution modulus ZMod.val (some trace)
+    | .execution => Aiur.Artifact.execution execution modulus ZMod.val (some trace) args [] #[]
+  return (modArt, {
+    chips, kind, bytes
+    digest := Ixon.Address.blake3Pure bytes
+    programBytes
+    programDigest := Ixon.Address.blake3Pure programBytes
+    artifactFormatVersion := Aiur.Artifact.formatVersion
+    chosenMaxDegree
+    groupCount := finalGroups.length
+    vectorizedCount := 0
+    vectorizedSpecs := []
+    inlinedFnCount
+    maxExpandDepth
+    certifiedArtifact := true
+  })
+
 /-- Prepare, check world, optimize in one parallel pass (with optional per-chip
 `DegreeBudget.layOutQuotientAware`), check budget, optionally auto-group or apply an
 explicit `--group-plan`, export trace plan (wide v3 for 256-bit primes, narrow v2 for
@@ -6692,7 +6758,7 @@ def linkTypedWithEnvCertified (env? : Option Ixon.V3.Env) (src : Src.Program) (P
 /-- JSON pin (`PACKAGE.ixa.pin.json`, format `"ixcc-aiur-pin/1"`) extending `pinJson` with
 complete certified-build provenance (`params_entry`, `inline_fuse`, `fuel_erase_min`,
 `chosen_max_degree`, `inlined_fn_count`, `max_expand_depth`, `root_address`, `shape_ok`,
-`shape_canon_ok`). -/
+`shape_canon_ok`, `grounded_front`, `ground_check_ok`). -/
 def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) (roots : List String)
     (exportIdx : Nat) (entry : String) (args : List Nat) (c : Compiled)
     (certifiedBuild : Bool := false) (constFold : Bool := false)
@@ -6700,7 +6766,9 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
     (fuelEraseMin : Nat := FuelErase.depthRowBound)
     (rootAddr? : Option Ixon.Address := none)
     (shapeOk? : Option Bool := none)
-    (shapeCanonOk? : Option Bool := none) : Lean.Json :=
+    (shapeCanonOk? : Option Bool := none)
+    (groundedFront : Bool := false)
+    (groundCheckOk? : Option Bool := none) : Lean.Json :=
   Lean.Json.mkObj [
     ("format", "ixcc-aiur-pin/1"),
     ("closure_blake3", blake3Hex closure),
@@ -6734,6 +6802,10 @@ def pinJsonWithProvenance (closure : ByteArray) (equations? : Option ByteArray) 
       | some b => .bool b
       | none => .null),
     ("shape_canon_ok", match shapeCanonOk? with
+      | some b => .bool b
+      | none => .null),
+    ("grounded_front", groundedFront),
+    ("ground_check_ok", match groundCheckOk? with
       | some b => .bool b
       | none => .null)]
 
@@ -7358,6 +7430,112 @@ theorem linkTypedWithEnv_certified_low
   cases h3
   exact lowerTypedWithEnv_certified_low hRes
 
+private theorem lowerTypedWithEnvTail_general_certified_low
+    {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {resolvedSched : Schedule.CircuitSchedule} {feRes : FuelErase.FuelEraseResult}
+    {PDead : Fir.Program} {deadFieldsErased : Nat} {deadIsDead : Key.CtorKey → Nat → Bool}
+    {PPoly : Fir.Program} {origOf : Array Fir.FunId} {polyClones : Nat}
+    {PBase : Fir.Program} {splitFastpathArms : Nat}
+    {cert : Fir.Shape.ShapeCert} {shapeAccepted0 : Bool} {shapeDiag : String}
+    {fieldTarget : FieldTarget} {compression : CompressionOptions}
+    {partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnvTail src P i resolvedSched feRes PDead deadFieldsErased deadIsDead
+      PPoly origOf polyClones PBase splitFastpathArms cert shapeAccepted0 shapeDiag
+      false false false fieldTarget compression false partialEvalTargeted true false = .ok res) :
+    res.firInput = P ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat res.firWork
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnvTail at h
+  simp only [Bool.false_and, Bool.false_eq_true, ↓reduceIte] at h
+  obtain ⟨⟨lowered0, bigNatPlan⟩, hlowErr, h2⟩ := except_bind_eq_ok h
+  have hlow0 := except_mapError_eq_ok hlowErr
+  have hcert0 := bigNatLower_lowerProgramWithBigNat_cert hlow0
+  obtain ⟨_, _, h2⟩ := except_bind_eq_ok h2
+  obtain ⟨paramsAppend?, _, h3⟩ := except_bind_eq_ok h2
+  obtain ⟨optsTrace, htr, h4⟩ := except_bind_eq_ok h3
+  have hcert1 := applyTypedOptsCheckedWithTrace_certified_cert htr
+  obtain ⟨_, _, h5⟩ := except_bind_eq_ok h4
+  dsimp only [pure, Except.pure] at h5
+  cases h5
+  exact ⟨rfl, lowered0, rfl, by rw [hcert1, hcert0]; exact hlow0⟩
+
+/-- Any general (non-`--params-entry`) certified unfused `TypedLoweredResult` returned by
+`Driver.lowerTypedWithEnv` formally satisfies `BigNatLower.lowerProgramWithBigNat` on `res.firWork`
+and preserves `res.firInput = P`. -/
+theorem lowerTypedWithEnv_general_certified_low
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {fieldTarget : FieldTarget}
+    {compression : CompressionOptions} {fuelErase : Bool} {fuelEraseMin : Nat}
+    {deadFieldErase : Bool} {partialEvalTargeted : Bool} {res : TypedLoweredResult}
+    (h : lowerTypedWithEnv env? src P i sched false false false fieldTarget compression
+      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true false = .ok res) :
+    res.firInput = P ∧
+    ∃ lpOrig,
+      res.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat res.firWork
+        res.lowered.cert res.resolvedSched = .ok (lpOrig, res.bigNatPlan) := by
+  unfold lowerTypedWithEnv at h
+  exact lowerTypedWithEnvTail_general_certified_low h
+
+/-- Any general (non-`--params-entry`) certified unfused `TypedLinked` returned by
+`Driver.linkTypedWithEnv` formally discharges `l.loweredRaw? = some lpOrig`,
+`BigNatLower.lowerProgramWithBigNat l.firWork l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan)`,
+and `l.firInput = P`. -/
+theorem linkTypedWithEnv_general_certified_low
+    {env? : Option Ixon.V3.Env} {src : Src.Program} {P : Fir.Program} {i : Nat}
+    {sched : Schedule.CircuitSchedule} {compression : CompressionOptions}
+    {fuelErase : Bool} {fuelEraseMin : Nat} {deadFieldErase : Bool}
+    {partialEvalTargeted : Bool} {l : TypedLinked}
+    (h : linkTypedWithEnv env? src P i sched false false false compression
+      fuelErase fuelEraseMin deadFieldErase false partialEvalTargeted true false = .ok l) :
+    l.firInput = P ∧
+    ∃ lpOrig,
+      l.loweredRaw? = some lpOrig ∧
+      BigNatLower.lowerProgramWithBigNat l.firWork
+        l.lowered.cert l.resolvedSched = .ok (lpOrig, l.bigNatPlan) := by
+  unfold linkTypedWithEnv at h
+  obtain ⟨res, hRes, h2⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h3⟩ := except_bind_eq_ok h2
+  dsimp only [pure, Except.pure] at h3
+  cases h3
+  exact lowerTypedWithEnv_general_certified_low hRes
+
+/-- Specification of `compileTypedPackageCertified`: exposes the `ArtifactValid`-certified
+`ModulesArtifact l.prepared`, `compileAndReplayParCertified` witness, `Physical.Prepared` witness,
+exact `inlinedFnCount` / `maxExpandDepth` metadata, and `compiled.certifiedArtifact = true`. -/
+theorem compileTypedPackageCertified_spec {l : TypedLinked}
+    {sched : Schedule.CircuitSchedule} {kind : CompiledCert.ArtifactKind}
+    {args : List Nat} {logBlowup : Nat} {autoGroup : Bool} {autoGroupMaxMembers : Nat}
+    {groupPlan? : Option (List (String × List String))}
+    {modArt : Aiur.Optimized.ModulesArtifact l.prepared} {compiled : Compiled}
+    (h : compileTypedPackageCertified l sched kind args logBlowup autoGroup
+      autoGroupMaxMembers groupPlan? = .ok (modArt, compiled)) :
+    Aiur.Optimized.ArtifactValid modArt.circuit.inlined.program l.prepared.entries
+      modArt.circuit.artifact ∧
+    (∃ replays chosenMaxDegree,
+      Aiur.Trace.compileAndReplayParCertified l.prepared sched.aiurConfig
+        true logBlowup Aiur.Optimized.DegreeBudget.v6ExtDegree false =
+          .ok (modArt, replays, chosenMaxDegree)) ∧
+    (∃ physical : Aiur.Optimized.Physical.Prepared modArt.circuit.artifact,
+      Aiur.Optimized.Physical.prepare modArt.circuit.artifact = .ok physical) ∧
+    compiled.certifiedArtifact = true ∧
+    compiled.inlinedFnCount = modArt.circuit.inlined.program.functions.length ∧
+    compiled.maxExpandDepth = modArt.circuit.inlined.maxExpandDepth := by
+  unfold compileTypedPackageCertified at h
+  obtain ⟨⟨modArt', replays, chosenMaxDegree⟩, hcomp, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨physical, hphys, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  obtain ⟨_, _, h⟩ := except_bind_eq_ok h
+  cases kind <;>
+    (obtain ⟨_, _, h⟩ := except_bind_eq_ok h;
+     dsimp only [pure, Except.pure] at h;
+     cases h;
+     exact ⟨modArt.circuit.valid, ⟨replays, chosenMaxDegree, hcomp⟩, ⟨physical, hphys⟩, rfl, rfl, rfl⟩)
+
 private theorem runDeadFieldEraseWithPred_step (P : Fir.Program)
     (protectedFuns : Std.HashSet Fir.FunId) :
     let r := runDeadFieldEraseWithPred P protectedFuns
@@ -7722,12 +7900,91 @@ def groundedResolveOk : Src.Resolve → Bool
   | .word .. => false
   | _ => true
 
-/-- Grounded post-check on a `Front` output (`S1-06` + `S1-12`):
+/-- View for the Aiur / `FrontFir` backend (definitionally identical to `GroundCompose.firView`):
+- on `some (.nat n)`: reports `some (some (.nat n))`
+- on `some (.ctor cid [])`: looks up `cid` in root 0's `resultCtors` and reports its `0`-based index
+- otherwise: `some none`. -/
+def firView (src : Src.Program) : IxCC.Correct.View
+  | some (.nat n) => some (some (.nat n))
+  | some (.ctor cid []) =>
+    match src.roots.head? with
+    | some (_, root) =>
+      match (IxCC.Correct.resultCtors src root).idxOf? cid with
+      | some t => some (some (.ctor t []))
+      | none => some none
+    | none => some none
+  | _ => some none
+
+/-- Run `IxCC.Ground.Pipeline`'s decidable `IxCC.Correct.groundCheck` (calling `groundOkB`) on
+root 0 of a `Driver.Front`, using `Driver.firView fr.levels.src`. -/
+def groundCheckFront (fr : Front) : Except String IxCC.Correct.Abi :=
+  match fr.levels.src.roots.head? with
+  | none => .error "grounded: groundCheck: no root 0"
+  | some (target, _) =>
+    (IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+      fr.cert.relevance (firView fr.levels.src) target).mapError fun m =>
+        s!"grounded: groundCheck: {m}"
+
+/-- Boolean decision wrapper over `groundCheckFront` (`true` iff `IxCC.Correct.groundCheck` /
+`groundOkB` accepts root 0 of `fr`). -/
+def groundCheckFrontOk (fr : Front) : Bool :=
+  (groundCheckFront fr).isOk
+
+/-- Boolean decision wrapper over `groundCheckFront` additionally verifying `abi.arity == arity`. -/
+def groundCheckFrontArityOk (fr : Front) (arity : Nat) : Bool :=
+  match groundCheckFront fr with
+  | .ok abi => abi.arity == arity
+  | .error _ => false
+
+theorem groundCheckFront_spec {fr : Front} {abi : IxCC.Correct.Abi}
+    (h : groundCheckFront fr = .ok abi) :
+    ∃ target root,
+      fr.levels.src.roots.head? = some (target, root) ∧
+      IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) target = .ok abi := by
+  unfold groundCheckFront at h
+  cases hr : fr.levels.src.roots.head? with
+  | none => rw [hr] at h; cases h
+  | some tr =>
+    rcases tr with ⟨target, root⟩
+    rw [hr] at h
+    exact ⟨target, root, rfl, except_mapError_eq_ok h⟩
+
+theorem groundCheckFrontOk_spec {fr : Front} (h : groundCheckFrontOk fr = true) :
+    ∃ target root abi,
+      fr.levels.src.roots.head? = some (target, root) ∧
+      IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) target = .ok abi := by
+  unfold groundCheckFrontOk at h
+  cases hg : groundCheckFront fr with
+  | error _ => rw [hg] at h; cases h
+  | ok abi =>
+    obtain ⟨target, root, hroot, hok⟩ := groundCheckFront_spec hg
+    exact ⟨target, root, abi, hroot, hok⟩
+
+theorem groundCheckFrontArityOk_spec {fr : Front} {arity : Nat}
+    (h : groundCheckFrontArityOk fr arity = true) :
+    ∃ target root abi,
+      fr.levels.src.roots.head? = some (target, root) ∧
+      IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) target = .ok abi ∧
+      abi.arity = arity := by
+  unfold groundCheckFrontArityOk at h
+  cases hg : groundCheckFront fr with
+  | error _ => rw [hg] at h; cases h
+  | ok abi =>
+    rw [hg] at h
+    obtain ⟨target, root, hroot, hok⟩ := groundCheckFront_spec hg
+    exact ⟨target, root, abi, hroot, hok, beq_iff_eq.mp h⟩
+
+/-- Grounded post-check on a `Front` output (`S1-06` + `S1-12` + `B-5`):
 1. Rebuilds the pre-annotation table via `Src.Table.ofCert` and validates it with
    `Src.Table.validateGrounded` (forbidding all `opaqueByValue` entries).
 2. Verifies `Src.Table.validateNoOpaque fr.levels.src` directly on the post-`Lazify` program.
 3. Forbids `.csimp`, `.array`, `.limb`, uncertified `.word`, and Tier-2 `.guess` entries on
-   `fr.levels.src.table`. -/
+   `fr.levels.src.table`.
+4. Runs `IxCC.Ground.Pipeline`'s decidable `IxCC.Correct.groundCheck` / `groundOkB` on root 0
+   via `groundCheckFront fr`, refusing fail-closed on any grounding failure. -/
 def validateFrontGrounded (fr : Front) : Except String Front := do
   let table ← (Src.Table.ofCert fr.cfg.table fr.input.program fr.cert.table).mapError fun m =>
     s!"grounded: table: {m}"
@@ -7739,7 +7996,8 @@ def validateFrontGrounded (fr : Front) : Except String Front := do
     .error "grounded: table contains forbidden .csimp, .array, .limb, or uncertified .word resolve entry"
   else if !fr.levels.src.table.guess.toList.isEmpty then
     .error "grounded: table contains forbidden Tier-2 .guess entry"
-  else
+  else do
+    let _ ← groundCheckFront fr
     .ok fr
 
 /-- Grounded twin of `Driver.frontCertified` (`S1-06` + `S1-12`): filters proposals via
@@ -7818,10 +8076,11 @@ def frontAutoGrounded (bytes : ByteArray) (roots : List String := [])
   let fr ← frontOfInput input noInlineAddrs opts
   validateFrontGrounded fr
 
-/-- Specification of `validateFrontGrounded` (`S1-06` + `S1-12`): preserves `fr`, establishes
-`Src.Table.validateGrounded` on the pre-annotation table, rules out `isOpaqueByValue` for every
-constant (and `c < fr.levels.src.size`), and forbids `.csimp`, `.array`, `.limb`, uncertified
-`.word`, and `.guess` entries on `fr.levels.src.table`. -/
+/-- Specification of `validateFrontGrounded` (`S1-06` + `S1-12` + `B-5`): preserves `fr`,
+establishes `Src.Table.validateGrounded` on the pre-annotation table, rules out `isOpaqueByValue`
+for every constant (and `c < fr.levels.src.size`), forbids `.csimp`, `.array`, `.limb`,
+uncertified `.word`, and `.guess` entries on `fr.levels.src.table`, and establishes
+`IxCC.Correct.groundCheck` (`groundOkB`) on root 0 via `Driver.firView fr.levels.src`. -/
 theorem validateFrontGrounded_spec {fr fr' : Front}
     (h : validateFrontGrounded fr = .ok fr') :
     fr' = fr ∧
@@ -7831,7 +8090,11 @@ theorem validateFrontGrounded_spec {fr fr' : Front}
     (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
     (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
     (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
-    (∀ c, fr.levels.src.table.guessOf c = none) := by
+    (∀ c, fr.levels.src.table.guessOf c = none) ∧
+    (∃ target root abi,
+      fr.levels.src.roots.head? = some (target, root) ∧
+      IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) target = .ok abi) := by
   unfold validateFrontGrounded at h
   obtain ⟨table, htabErr, h⟩ := except_bind_eq_ok h
   obtain ⟨u1, hvgErr, h⟩ := except_bind_eq_ok h
@@ -7854,8 +8117,12 @@ theorem validateFrontGrounded_spec {fr fr' : Front}
       simp only [hguessB, Bool.not_false, ↓reduceIte] at h
       cases h
     | true =>
-      simp only [hguessB, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
-      refine ⟨h.symm, ⟨table, htab, hvg⟩, fun c _ => hnoOpAll c, hnoOpAll, ?_, ?_⟩
+      simp only [hguessB, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨abi, hgc, h⟩ := except_bind_eq_ok h
+      simp only [Except.ok.injEq] at h
+      obtain ⟨target, root, hroot, hgcOk⟩ := groundCheckFront_spec hgc
+      refine ⟨h.symm, ⟨table, htab, hvg⟩, fun c _ => hnoOpAll c, hnoOpAll, ?_, ?_,
+        ⟨target, root, abi, hroot, hgcOk⟩⟩
       · intro c r hr
         exact List.all_eq_true.mp hresB (c, r) (Src.Table.natMap_mem_toList_of_get? hr)
       · intro c
@@ -7866,12 +8133,13 @@ theorem validateFrontGrounded_spec {fr fr' : Front}
           rw [List.isEmpty_iff.mp hguessB] at hmem
           cases hmem
 
-/-- Full specification of `Driver.frontGrounded` (`S1-06` + `S1-12`): preserves Ixon decoding,
+/-- Full specification of `Driver.frontGrounded` (`S1-06` + `S1-12` + `B-5`): preserves Ixon decoding,
 kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`), kernel
 reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
 (`Recheck.checkCanonicalRelevance`), `Recheck.runFir`, grounded table validation
 (`Src.Table.validateGrounded`), `∀ c < fr.levels.src.size, fr.levels.src.table.isOpaqueByValue c = false`,
-and absence of `.csimp`, `.array`, `.limb`, uncertified `.word`, and `.guess` entries. -/
+absence of `.csimp`, `.array`, `.limb`, uncertified `.word`, and `.guess` entries, and
+`IxCC.Correct.groundCheck` (`groundOkB`) on root 0 via `Driver.firView fr.levels.src`. -/
 theorem frontGrounded_spec {bytes : ByteArray} {equations : Lean.Json} {roots : List String}
     {noInlineAddrs : List Ixon.Address} {limits : Ix.Kernel.Admission.Limits}
     {opts : FrontOptions} {fr : Front}
@@ -7889,7 +8157,11 @@ theorem frontGrounded_spec {bytes : ByteArray} {equations : Lean.Json} {roots : 
     (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
     (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
     (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
-    (∀ c, fr.levels.src.table.guessOf c = none) := by
+    (∀ c, fr.levels.src.table.guessOf c = none) ∧
+    (∃ target root abi,
+      fr.levels.src.roots.head? = some (target, root) ∧
+      IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) target = .ok abi) := by
   unfold frontGrounded at h
   obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
@@ -7903,9 +8175,9 @@ theorem frontGrounded_spec {bytes : ByteArray} {equations : Lean.Json} {roots : 
     obtain ⟨_, _, h⟩ := except_bind_eq_ok h
     obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
     obtain ⟨fr0, hfr0, hval⟩ := except_bind_eq_ok h
-    obtain ⟨rfl, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩ := validateFrontGrounded_spec hval
+    obtain ⟨rfl, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess, hgc⟩ := validateFrontGrounded_spec hval
     obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec hfr0
-    refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩
+    refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess, hgc⟩
     · rw [hinp]; exact except_mapError_eq_ok hdec
     · rw [hinp]; exact except_mapError_eq_ok hacc
     · rw [hinp]; exact except_mapError_eq_ok hmode
@@ -7920,12 +8192,13 @@ theorem frontGrounded_runFir {bytes : ByteArray} {equations : Lean.Json} {roots 
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels :=
   (frontGrounded_spec h).2.2.2.2.2.2.1
 
-/-- Full specification of `Driver.frontAutoGrounded` (`S1-06` + `S1-12`): preserves Ixon decoding,
+/-- Full specification of `Driver.frontAutoGrounded` (`S1-06` + `S1-12` + `B-5`): preserves Ixon decoding,
 kernel admission (`Src.KernelFront.accept`), default mode check (`defaultModeCheck`), kernel
 reading (`Reading.build`), `FEnv` binding, Stage A canonical relevance check
 (`Recheck.checkCanonicalRelevance`), `Recheck.runFir`, grounded table validation
 (`Src.Table.validateGrounded`), `∀ c < fr.levels.src.size, fr.levels.src.table.isOpaqueByValue c = false`,
-and absence of `.csimp`, `.array`, `.limb`, uncertified `.word`, and `.guess` entries. -/
+absence of `.csimp`, `.array`, `.limb`, uncertified `.word`, and `.guess` entries, and
+`IxCC.Correct.groundCheck` (`groundOkB`) on root 0 via `Driver.firView fr.levels.src`. -/
 theorem frontAutoGrounded_spec {bytes : ByteArray} {roots : List String}
     {limits : Ix.Kernel.Admission.Limits} {noInlineAddrs : List Ixon.Address}
     {opts : FrontOptions} {fr : Front}
@@ -7943,7 +8216,11 @@ theorem frontAutoGrounded_spec {bytes : ByteArray} {roots : List String}
     (∀ c, c < fr.levels.src.size → fr.levels.src.table.isOpaqueByValue c = false) ∧
     (∀ c, fr.levels.src.table.isOpaqueByValue c = false) ∧
     (∀ c r, fr.levels.src.table.resolveOf c = some r → groundedResolveOk r = true) ∧
-    (∀ c, fr.levels.src.table.guessOf c = none) := by
+    (∀ c, fr.levels.src.table.guessOf c = none) ∧
+    (∃ target root abi,
+      fr.levels.src.roots.head? = some (target, root) ∧
+      IxCC.Correct.groundCheck fr.input.kernel fr.levels.src fr.levels.checked
+        fr.cert.relevance (firView fr.levels.src) target = .ok abi) := by
   unfold frontAutoGrounded at h
   obtain ⟨env, hdec, h⟩ := except_bind_eq_ok h
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
@@ -7954,9 +8231,9 @@ theorem frontAutoGrounded_spec {bytes : ByteArray} {roots : List String}
   obtain ⟨_, _, h⟩ := except_bind_eq_ok h
   obtain ⟨rd, hrd, h⟩ := except_bind_eq_ok h
   obtain ⟨fr0, hfr0, hval⟩ := except_bind_eq_ok h
-  obtain ⟨rfl, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩ := validateFrontGrounded_spec hval
+  obtain ⟨rfl, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess, hgc⟩ := validateFrontGrounded_spec hval
   obtain ⟨hinp, hrel, hrun⟩ := frontOfInput_spec hfr0
-  refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, hrel, hrun, hvg, hnoOpLt, hnoOpAll, hresOk, hnoGuess, hgc⟩
   · rw [hinp]; exact except_mapError_eq_ok hdec
   · rw [hinp]; exact except_mapError_eq_ok hacc
   · rw [hinp]; exact except_mapError_eq_ok hmode
