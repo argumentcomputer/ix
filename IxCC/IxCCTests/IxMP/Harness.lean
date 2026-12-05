@@ -220,6 +220,10 @@ def ixmpNbits : FixtureSpec where
 /-- The recursion thresholds `ixmp-algs` registers for its scans (`kT`, `sT`). -/
 def algsThresholds : List Nat := [2, 3, 5, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 128]
 
+/-- The scan operation `base + t` of `ixmp-algs`, named `pre` followed by `t`. -/
+def algsScanOp (base : Nat) (pre : String) (mpn t : Nat) : OpSpec :=
+  { code := base + t, name := s!"{pre}{t}", timeShape := fun n => (n, n, 0), mpn := some mpn }
+
 /-- `ixmp-algs` (lane A, adopted by lane S): IxMP's subquadratic multiplication (`IxmpAlgs.lean`,
 which imports `IxMP.Nat.MulFast`): `Natural.mulFast` (Karatsuba in one work buffer) at the balanced
 shape and three unbalanced ones (`mul-2to1`, `mul-4to1`, `mul-3to2` differ from `mul` only in their
@@ -254,10 +258,7 @@ def ixmpAlgs : FixtureSpec where
     { code := 7, name := "mul-basebuf", timeShape := fun n => (n, n, 0), mpn := some 110,
       alt := some ("basecase", 114) },
     { code := 8, name := "setup", timeShape := fun n => (n, n, 0) }] ++
-  algsThresholds.map (fun t => ({ code := 1000 + t, name := s!"k{t}", timeShape := fun n => (n, n, 0),
-    mpn := some 110 } : OpSpec)) ++
-  algsThresholds.map (fun t => ({ code := 2000 + t, name := s!"s{t}", timeShape := fun n => (n, n, 0),
-    mpn := some 115 } : OpSpec))
+  algsThresholds.map (algsScanOp 1000 "k" 110) ++ algsThresholds.map (algsScanOp 2000 "s" 115)
 
 def fixtures : List FixtureSpec :=
   [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs]
