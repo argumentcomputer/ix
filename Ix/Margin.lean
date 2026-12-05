@@ -341,7 +341,7 @@ def toJson (t : MarginTable) : Json :=
     , ("root", Json.str (toString t.root))
     , ("count", Json.num t.entries.size)
     , ("depth", Json.num d)
-    , ("proofBytes", Json.num (1 + 32 * d))
+    , ("proofBytes", Json.num (1 + 32 * d : Nat))
     ]
   let proofField : List (String × Json) := match t.proof with
     | some p => [("proof", Json.str (toString p))]

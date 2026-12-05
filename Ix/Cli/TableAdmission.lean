@@ -85,7 +85,7 @@ def envFlag : String := "binding-env"
 the environment (`tableAdmissionCacheDisabled`); set by tests. -/
 initialize cacheEnabledRef : IO.Ref (Option Bool) ← IO.mkRef none
 
-private def envFlag (name : String) : IO Bool := do
+private def envEnabled (name : String) : IO Bool := do
   match ← IO.getEnv name with
   | some v => return v != "" && v != "0"
   | none => return false
@@ -96,10 +96,10 @@ private def envFlag (name : String) : IO Bool := do
 `~/.ix/cache/table-admission` is read on the verify path unless the user
 explicitly opted in (`IX_TABLE_ADMISSION_CACHE=1`). -/
 def tableAdmissionCacheDisabled : IO Bool := do
-  if ← envFlag "IX_NO_TABLE_ADMISSION_CACHE" then return true
+  if ← envEnabled "IX_NO_TABLE_ADMISSION_CACHE" then return true
   match ← cacheEnabledRef.get with
   | some enabled => return !enabled
-  | none => return !(← envFlag "IX_TABLE_ADMISSION_CACHE")
+  | none => return !(← envEnabled "IX_TABLE_ADMISSION_CACHE")
 
 /-- The cache's root: `~/.ix/cache/table-admission`, or a hermetic root for
 tests. Nothing is created here. -/
