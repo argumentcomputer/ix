@@ -1,13 +1,15 @@
 import IxCC.Rt.Rc.Gen.Proof.Partition
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 
 /-- Positive disjoint slot extents rule out aliasing addresses, including
 aliasing between a pending parent and a surviving live cell. -/
-theorem ArenaPartition.address_unique {heap addresses base bump limit slots}
+theorem ArenaPartition.address_unique {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition cmax heap addresses base bump limit slots)
     {left right : Slot} (hl : left ∈ slots) (hr : right ∈ slots)
     (he : left.address = right.address) : left = right := by
@@ -25,7 +27,7 @@ theorem ArenaPartition.address_unique {heap addresses base bump limit slots}
 
 /-- Actual pending membership discharges recycle's no-live-target premise;
 it is not a separate caller-supplied preservation assertion. -/
-theorem ArenaPartition.recycle_pending {heap addresses base bump limit slots}
+theorem ArenaPartition.recycle_pending {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition cmax heap addresses base bump limit slots)
     {parent : Slot} (hp : parent ∈ slots) {location suffix predecessor}
     (hk : parent.kind = .pending location suffix predecessor) :
@@ -40,7 +42,7 @@ theorem ArenaPartition.recycle_pending {heap addresses base bump limit slots}
 
 
 
-theorem ArenaPartition.disjoint_members {heap addresses base bump limit slots}
+theorem ArenaPartition.disjoint_members {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition cmax heap addresses base bump limit slots)
     {left right : Slot} (hl : left ∈ slots) (hr : right ∈ slots) (hne : left ≠ right) :
     left.address.toNat+8*classWords left.cls ≤ right.address.toNat ∨

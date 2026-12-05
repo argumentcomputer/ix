@@ -12,16 +12,18 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Fir (Var Arg)
 
 /-- What a consuming use needs of the state. -/
-structure TakeInv (H : Heap) (Γ : Ctx) (ρf : Fir.Env) (ρo : Own.Env) (owned : List RVal) : Prop where
+structure TakeInv (H : Heap nc) (Γ : Ctx) (ρf : Fir.Env) (ρo : Own.Env) (owned : List RVal) : Prop where
   den : ∀ x, Γ.avail x = true → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧ Proof.Den H v w
   roots : ∃ toks, Ctx.Tokens Γ toks ∧ EnvRoots ρo toks owned
   immOk : ∀ x, Γ.isImm x = true → ∃ v, ρo.get? x = some v ∧ ImmVal v
 
-theorem OwnedState.takeInv {functions : Signatures} {H : Heap} {external : Nat → Nat}
+theorem OwnedState.takeInv {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
     {live : List Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins}
     {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
     {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}
@@ -30,12 +32,12 @@ theorem OwnedState.takeInv {functions : Signatures} {H : Heap} {external : Nat �
       ctors K priv slots slotVals jUniqs strictCtor0) :
     TakeInv H Γ ρf ρo owned := ⟨st.den, st.roots, st.immOk⟩
 
-theorem TakeInv.weaker {H : Heap} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned owned' : List RVal}
+theorem TakeInv.weaker {H : Heap nc} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned owned' : List RVal}
     (h : TakeInv H Γ ρf ρo owned) (hw : Ctx.Weaker Γ' Γ)
     (hr : ∃ toks, Ctx.Tokens Γ' toks ∧ EnvRoots ρo toks owned') : TakeInv H Γ' ρf ρo owned' :=
   ⟨fun x hx => h.den x (hw.avail hx), hr, fun x hx => h.immOk x (by rw [← hw.isImm x]; exact hx)⟩
 
-theorem take_sem {H : Heap} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
+theorem take_sem {H : Heap nc} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {x : Var} (h : TakeInv H Γ ρf ρo owned) (ht : Γ.take x = .ok Γ') :
     ∃ v w owned', ρo.get? x = some v ∧ ρf.get? x = some w ∧ Proof.Den H v w ∧
       TakeInv H Γ' ρf ρo owned' ∧ SameRefs owned (v :: owned') ∧ Ctx.Weaker Γ' Γ := by
@@ -61,7 +63,7 @@ theorem take_sem {H : Heap} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owne
     obtain ⟨owned', hr', hs⟩ := EnvRoots.erase hv hroots hm
     exact ⟨v, w, owned', hv, hw', hd, h.weaker hw ⟨_, htok', hr'⟩, hs, hw⟩
 
-theorem takeArg_sem {H : Heap} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
+theorem takeArg_sem {H : Heap nc} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {a : Arg} (h : TakeInv H Γ ρf ρo owned) (ht : Γ.takeArg a = .ok Γ') :
     ∃ v w owned', Own.evalArg ρo a = some v ∧ a.eval ρf = some w ∧ Proof.Den H v w ∧
       TakeInv H Γ' ρf ρo owned' ∧ SameRefs owned (v :: owned') ∧ Ctx.Weaker Γ' Γ := by
@@ -76,7 +78,7 @@ theorem takeArg_sem {H : Heap} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {o
     exact ⟨.erased, .erased, owned, rfl, rfl, Proof.den_erased H, h,
       (SameRefs.imm_cons (by intro l h; cases h) owned).symm, Ctx.Weaker.refl _⟩
 
-theorem takeArgs_sem {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
+theorem takeArgs_sem {H : Heap nc} {ρf : Fir.Env} {ρo : Own.Env} :
     ∀ {Γ Γ' : Ctx} {owned : List RVal} {args : List Arg},
       TakeInv H Γ ρf ρo owned → Γ.takeArgs args = .ok Γ' →
       ∃ vs ws owned', Own.evalArgs ρo args = some vs ∧ Fir.evalArgs ρf args = some ws ∧
@@ -98,7 +100,7 @@ theorem takeArgs_sem {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
       · simp [Fir.evalArgs, hw, hws]
       · exact hs₁.trans (SameRefs.cons v hs')
 
-theorem takeVars_sem {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
+theorem takeVars_sem {H : Heap nc} {ρf : Fir.Env} {ρo : Own.Env} :
     ∀ {Γ Γ' : Ctx} {owned : List RVal} {xs : List Var},
       TakeInv H Γ ρf ρo owned → Γ.takeVars xs = .ok Γ' →
       ∃ vs owned', EnvRoots ρo xs vs ∧ (∀ x, x ∈ xs → Γ.avail x = true) ∧
@@ -126,7 +128,7 @@ theorem takeVars_sem {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
 
 /-- **Taking a primitive's consumed arguments**: the values taken, each the value of a variable
 in a position the signature consumes, with their references split off the remaining tokens'. -/
-theorem takeConsumed_sem {H : Heap} {ρf : Fir.Env} {ρo : Own.Env} :
+theorem takeConsumed_sem {H : Heap nc} {ρf : Fir.Env} {ρo : Own.Env} :
     ∀ {us : List ArgUse} {args : List Arg} {Γ Γ' : Ctx} {owned : List RVal},
       TakeInv H Γ ρf ρo owned → takeConsumed Γ us args = .ok Γ' →
       ∃ taken owned', TakeInv H Γ' ρf ρo owned' ∧ SameRefs owned (taken ++ owned') ∧
@@ -389,7 +391,7 @@ theorem checkTailBorrowed_ok {Γ : Ctx} {bs : List Bool} {args : List Arg}
             simp only [hb, ↓reduceIte] at h
             exact ⟨Bool.or_eq_true_iff.mp hb, ih h⟩
 
-theorem takeOwnedArgs_sem_gen {H : Heap} {ρf : Fir.Env} {ρo : Own.Env}
+theorem takeOwnedArgs_sem_gen {H : Heap nc} {ρf : Fir.Env} {ρo : Own.Env}
     {P : Var → Prop} {Q : RVal → Prop}
     (hQimm : ∀ v, ImmVal v → Q v) {Γ Γ' : Ctx} {owned : List RVal} {bs : List Bool}
     {args : List Arg} (h : TakeInv H Γ ρf ρo owned) (ht : Γ.takeOwnedArgs bs args = .ok Γ')
@@ -466,7 +468,7 @@ theorem takeOwnedArgs_sem_gen {H : Heap} {ρf : Fir.Env} {ρo : Own.Env}
             · exact hQimm _ (fun _ h => by cases h)
             · exact hQ' u hu
 
-theorem takeOwnedUniqueArgs_sem_gen {H : Heap} {ρf : Fir.Env} {ρo : Own.Env}
+theorem takeOwnedUniqueArgs_sem_gen {H : Heap nc} {ρf : Fir.Env} {ρo : Own.Env}
     {P : Var → Prop} {Q U : RVal → Prop}
     (hQimm : ∀ v, ImmVal v → Q v) (hUlit : ∀ l, U (.lit l)) (hUer : U .erased)
     {Γ Γ' : Ctx} {owned : List RVal} {bs us : List Bool} {args : List Arg}
@@ -747,7 +749,7 @@ theorem takeOwnedUniqueArgs_sem_gen {H : Heap} {ρf : Fir.Env} {ρo : Own.Env}
           | nil => cases hu
           | cons _ _ => exact hU' u hu
 
-theorem takeOwnedArgs_call_sem {functions : Signatures} {H : Heap} {external : Nat → Nat}
+theorem takeOwnedArgs_call_sem {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
     {live : List Var} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs}
     {bs : List Bool} {args : List Arg}
@@ -828,7 +830,7 @@ theorem takeOwnedArgs_call_sem {functions : Signatures} {H : Heap} {external : N
                 | lit _ | erased => exact ih as us has hbs' v hv
   exact hmem bs args vs hvs hbs
 
-theorem takeOwnedArgs_tail_sem {functions : Signatures} {H : Heap} {external : Nat → Nat}
+theorem takeOwnedArgs_tail_sem {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
     {live : List Var} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs}
     {bs : List Bool} {args : List Arg}
@@ -857,7 +859,7 @@ theorem takeOwnedArgs_tail_sem {functions : Signatures} {H : Heap} {external : N
 
 /-- Full non-tail call argument checking with `@[borrowed]` and `@[unique]` annotations, slot roots,
 and private-frame preservation. -/
-theorem takeOwnedUniqueArgs_call_sem {functions : Signatures} {H : Heap} {external : Nat → Nat}
+theorem takeOwnedUniqueArgs_call_sem {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
     {live : List Var} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
@@ -967,7 +969,7 @@ theorem takeOwnedUniqueArgs_call_sem {functions : Signatures} {H : Heap} {extern
       exact ⟨b, hc, by simp only [holdRoots]; omega, hedge, by omega⟩
 
 /-- Full tail-call argument checking with `@[borrowed]` and `@[unique]` annotations. -/
-theorem takeOwnedUniqueArgs_tail_sem {functions : Signatures} {H : Heap} {external : Nat → Nat}
+theorem takeOwnedUniqueArgs_tail_sem {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
     {live : List Var} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
@@ -1022,8 +1024,8 @@ theorem takeOwnedUniqueArgs_tail_sem {functions : Signatures} {H : Heap} {extern
   refine ⟨vs, ws, [], hvs, hws, hds, inv', hs', hw', hbrw, fun v hv => ?_, hav⟩
   exact (hUv v hv).sameRefs (fun k => by simpa using hs' k)
 
-/-- Taking join arguments with optional `@unique` mask `us` (all arguments owned, `bs = []`). -/
-theorem takeOwnedUniqueArgs_jmp_sem {functions : Signatures} {H : Heap} {external : Nat → Nat}
+/-- Taking join arguments with optional `@[unique]` mask `us` (all arguments owned, `bs = []`). -/
+theorem takeOwnedUniqueArgs_jmp_sem {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
     {live : List Var} {Γ Γ' : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal}
     {lex : Joins} {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}
@@ -1064,7 +1066,7 @@ theorem takeOwnedUniqueArgs_jmp_sem {functions : Signatures} {H : Heap} {externa
   exact ⟨vs, ws, owned', hvs, hws, hds, inv', hs', hw', hUv, hav⟩
 
 /-- A variable not in scope is not known. -/
-theorem OwnedState.unknown {functions : Signatures} {H : Heap} {external : Nat → Nat}
+theorem OwnedState.unknown {functions : Signatures} {H : Heap nc} {external : Nat → Nat}
     {live : List Var} {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins}
     {Δ : JCtx} {Jf : List Fir.JEntry} {Jo : List JEntry}
     {borrows : BorrowSigs} {uniqs : UniqSigs} {retUniq : Bool}

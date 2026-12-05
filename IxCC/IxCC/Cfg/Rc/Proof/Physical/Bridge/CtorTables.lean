@@ -3,6 +3,8 @@ import IxCC.Cfg.Rc.Proof.Native.Pipeline
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC IxCC.Rt.Proof
 open IxCC.Cfg.Rc.Native.Spec
 
@@ -25,7 +27,7 @@ theorem valueCtorOk_retable {T U : Rt.Lower.Tables}
 
 theorem HeapCtorOk.retable {T U : Rt.Lower.Tables}
     (ctors : T.ctors = U.ctors) (known : T.known = U.known)
-    {heap : Own.Heap} (before : HeapCtorOk T heap) : HeapCtorOk U heap := by
+    {heap : Own.Heap nc} (before : HeapCtorOk T heap) : HeapCtorOk U heap := by
   intro location refs mode body cell
   obtain ⟨ctor, nonempty, fields⟩ := before location refs mode body cell
   exact ⟨ctorOk_retable ctors known ctor, nonempty,
@@ -47,7 +49,7 @@ theorem valueCtorOk_tablesOf {P : Cfg.Rc.Program} (pairs : List (Nat × Cfg.Fun)
   valueCtorOk_retable (T := Rt.Lower.tables P.base) (U := tablesOf P pairs) rfl rfl before
 
 theorem heapCtorOk_tablesOf {P : Cfg.Rc.Program} (pairs : List (Nat × Cfg.Fun))
-    {heap : Own.Heap} (before : HeapCtorOk (Rt.Lower.tables P.base) heap) :
+    {heap : Own.Heap nc} (before : HeapCtorOk (Rt.Lower.tables P.base) heap) :
     HeapCtorOk (tablesOf P pairs) heap :=
   HeapCtorOk.retable (T := Rt.Lower.tables P.base) (U := tablesOf P pairs) rfl rfl before
 

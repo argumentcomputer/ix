@@ -3,12 +3,14 @@ import IxCC.Rt.Rc.Gen.Proof.ReleasePoint
 import IxCC.Rt.Rc.Gen.Proof.UniqueStep
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
-theorem ReleasePoint.unique_move_frame {p : ReleasePoint} {addresses external context base bump limit}
+theorem ReleasePoint.unique_move_frame {p : ReleasePoint nc} {addresses external context base bump limit}
     (hp : p.Valid cmax addresses external context base bump limit) {location body child suffix}
     (hc : p.current = some (.loc location))
     (hcell : p.heap.cell? location = some (.live 1 .dyn body))
@@ -23,7 +25,7 @@ theorem ReleasePoint.unique_move_frame {p : ReleasePoint} {addresses external co
   have hi' : ReleaseInvariant cmax p.heap addresses p.mem external (some (.loc location)) p.frames
       context base bump limit p.slots p.lists := by simpa only [hc] using hi
   obtain ⟨parent, hm, word, hw, hs, hiNext⟩ := hi'.unique_step hcell ha hn hfields p.env h1 h2
-  let next : ReleasePoint := {p with
+  let next : ReleasePoint nc := {p with
     heap := setCell p.heap location .dead
     mem := detachParent p.mem address (cursorHead p.frames) body.ctor.nobj
     current := some child

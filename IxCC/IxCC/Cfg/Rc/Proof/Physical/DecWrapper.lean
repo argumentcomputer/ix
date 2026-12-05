@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Gen.Proof.FrameReleaseCaller
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Lir
 open IxCC.Own IxCC.Own.Rc
@@ -12,7 +14,7 @@ open IxCC.Rt.Rc.Procs
 return. All physical heap/partition facts are restored from the runtime's proved idle
 invariant; the caller supplies no release simulation. -/
 theorem decrement_body_complete
-    {heap : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {value : RVal} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem
       (fun location => external location + refsIn location [value]) none []
@@ -50,7 +52,7 @@ theorem decrement_body_complete
   simpa [continuation] using composed
 
 theorem decrement_wrapper_complete
-    {heap : Heap} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory} {external : Nat → Nat}
     {value : RVal} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem
       (fun location => external location + refsIn location [value]) none []

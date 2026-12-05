@@ -156,3 +156,25 @@ touches no heap, from the signature's contract (`prim_step_pure`, `lamSig_pureSo
 
 /-- info: 'IxCC.Own.Plain.prim_step_pure' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Own.Plain.prim_step_pure
+
+/-! The big-`Nat` mode (`natCells`, lane N): the flagged top theorems, over the checker's mode and
+a heap of that mode (`Own.Heap nc`); today's theorems are them at `false`, by definitional
+unfolding; and the mode's own step, a scalar primitive under `PrimSig.bigNat` (`evalPrim`). -/
+
+/-- info: 'IxCC.Own.Plain.checkOwned_refinesN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkOwned_refinesN
+
+/-- info: 'IxCC.Own.Plain.checkOwned_reclaimsN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.checkOwned_reclaimsN
+
+/-- info: 'IxCC.Own.Plain.scalar_prim_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.scalar_prim_step
+
+/-- info: 'IxCC.Own.Plain.rhs_stepN' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Own.Plain.rhs_stepN
+
+example : type_of% @IxCC.Own.Plain.checkOwned_refines =
+    type_of% (@IxCC.Own.Plain.checkOwned_refinesN false) := rfl
+
+example : type_of% @IxCC.Own.Plain.checkOwned_reclaims =
+    type_of% (@IxCC.Own.Plain.checkOwned_reclaimsN false) := rfl

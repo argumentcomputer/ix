@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Gen.Proof.DetachFree
 import IxCC.Rt.Rc.Gen.Proof.LiveHeader
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
@@ -16,7 +18,7 @@ abstract cell before its first payload becomes a continuation link. Its first
 child and every remaining field become pending tokens, with no duplicated
 edge in the surviving heap. -/
 theorem ReleaseInvariant.detach_complete
-    {heap addresses mem external location frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external location frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external (some (.loc location)) frames
       context base bump limit slots lists)
     {body address} (hcell : heap.cell? location = some (.live 1 .dyn body))

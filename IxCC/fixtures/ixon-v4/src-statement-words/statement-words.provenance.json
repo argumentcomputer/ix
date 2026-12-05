@@ -1,0 +1,14 @@
+{"source_sha256":
+ "a93cf54b6bb78ee49e9fe24c444188e15fd698d286f66466181f98052e6665b6",
+ "producer_version": "4.34.1|0.0.1",
+ "producer":
+ "the ix of this repository: lake build ix at the repository root, in its dev shell (not a Nix build)",
+ "files":
+ {"statement-words.ixe":
+  "3445475e6f56d2f3f4133c2359d2bb6997e9ee7a11d1729441fce0e9059b3fee",
+  "statement-words.equations.json":
+  "7509929fa36d90e3f6bfb1d0307886d330d9b7918d9a99fa14d53c2ad296bb09"},
+ "commands":
+ ["ix compile --no-build --consts StatementWords.entry,StatementWords.mulHi_eqn,StatementWords.mulHiRev_eqn,StatementWords.mulHi_eqn_swapped,StatementWords.mulHi_eqn_rhsSwapped,StatementWords.mulHi_comm,StatementWords.mulHi_eqn_notation,StatementWords.mulLo_eqn,StatementWords.mulHi32_eqn,StatementWords.addLo_eqn,StatementWords.addOut_eqn,StatementWords.subLo_eqn,StatementWords.subOut_eqn,StatementWords.addLo_eqn_swapped,StatementWords.addLoCarryFirst_eqn,StatementWords.addLo_eqn_notation --equations --word-equations --out statement-words.ixe --equations-out statement-words.equations.json StatementWords.lean"],
+ "notes":
+ "a named closure with ix compile's own sidecar (ix/compile-equations/2); IxCCTests.Src.StatementWords adds its word proposals by name"}

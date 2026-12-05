@@ -1,10 +1,12 @@
 import IxCC.Rt.Rc.Proof.RecycleClasses
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 theorem ReleaseInvariant.recycle_free_placed
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location suffix predecessor}
     (hk : parent.kind = .pending location suffix predecessor)
@@ -34,7 +36,7 @@ theorem ReleaseInvariant.recycle_free_placed
 /-- Surviving suspended frames retain physical slot placement after the top
 parent is recycled. Distinct cursor addresses derive the needed exclusion. -/
 theorem ReleaseInvariant.recycle_cursors_placed
-    {heap addresses mem external current top tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current top tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current (top :: tail)
       context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (ha : parent.address = top.address)
@@ -60,7 +62,7 @@ theorem ReleaseInvariant.recycle_cursors_placed
 
 
 theorem ReleaseInvariant.recycle_pending_exact
-    {heap addresses mem external current top tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current top tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current (top :: tail)
       context base bump limit slots lists) :
     ∀ slot ∈ recycleSlots top.address slots, ∀ location suffix predecessor,
@@ -102,7 +104,7 @@ theorem ReleaseInvariant.recycle_pending_exact
 
 
 theorem ReleaseInvariant.recycle_chains
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location suffix predecessor}
     (hk : parent.kind = .pending location suffix predecessor)

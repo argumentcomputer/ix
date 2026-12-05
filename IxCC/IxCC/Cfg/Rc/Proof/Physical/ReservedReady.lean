@@ -4,11 +4,13 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Proof IxCC.Rt.Rc.Procs
 
-theorem reserved_from_ready {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem reserved_from_ready {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (ready : Gen.AllocatorReady maxClass heap addresses mem external context base bump limit slots lists)

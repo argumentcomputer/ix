@@ -1,11 +1,13 @@
 import IxCC.Rt.Rc.Proof.ProtectedFrame
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 theorem ReleaseInvariant.count_protected
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {location refs body address} (hc : heap.cell? location = some (.live refs .dyn body))
     (ha : addresses location = some address) (count : Word) :
@@ -17,7 +19,7 @@ theorem ReleaseInvariant.count_protected
   simpa [storeCount, he] using h.object_store_frame hm mem 4 .w32 count (by simp [X86.Width.bytes]; omega)
 
 theorem ReleaseInvariant.detach_protected
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {location refs body address} (hc : heap.cell? location = some (.live refs .dyn body))
     (ha : addresses location = some address) (predecessor : Word) :
@@ -38,7 +40,7 @@ theorem ReleaseInvariant.detach_protected
   · simpa [he, detachParent] using last
 
 theorem ReleaseInvariant.advance_protected
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {slot : Slot} (hm : slot ∈ slots) (remaining : Word) :
     ProtectedFrame mem (resumeParent mem slot.address remaining) context base bump := by
@@ -47,7 +49,7 @@ theorem ReleaseInvariant.advance_protected
     (by simp [X86.Width.bytes]; omega)
 
 theorem ReleaseInvariant.recycle_protected
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {slot : Slot} (hm : slot ∈ slots) (oldHead : Word) :
     ProtectedFrame mem (recycleParent mem context (UInt64.ofNat slot.cls) slot.address oldHead)

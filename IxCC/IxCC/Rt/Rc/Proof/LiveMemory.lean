@@ -7,6 +7,8 @@ permissions, constructor fields and abstract locations. Operation branch/load
 premises are consequences, not fields named after a successful simulation.
 This interface does not yet prove allocator or unique-release preservation. -/
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
@@ -50,7 +52,7 @@ structure LiveCell (addresses : AddressMap) (mem : X86.Memory)
 no retained placement obligation: its physical cell can represent a later
 fresh abstract location after recycle. Static cells are outside this initial
 source fragment; the separate inc-static theorem remains preserved. -/
-structure HeapLive (heap : Own.Heap) (addresses : AddressMap) (mem : X86.Memory) : Prop where
+structure HeapLive (heap : Own.Heap nc) (addresses : AddressMap) (mem : X86.Memory) : Prop where
   cell : ∀ location refs mode body, heap.cell? location = some (.live refs mode body) →
     mode = .dyn ∧ ∃ address, addresses location = some address ∧ LiveCell addresses mem address refs body
   fields_live : ∀ location refs body child,
@@ -76,7 +78,7 @@ structure Slot where
   cls : Nat
   kind : SlotKind
   deriving Repr
-structure ArenaPartition (heap : Own.Heap) (addresses : AddressMap)
+structure ArenaPartition (heap : Own.Heap nc) (addresses : AddressMap)
     (objectBase bump limit : Word) (slots : List Slot) : Prop where
   bounds : objectBase.toNat ≤ bump.toNat ∧ bump.toNat ≤ limit.toNat ∧ limit.toNat < 2^63
   valid : ∀ slot ∈ slots, 1 ≤ slot.cls ∧ slot.cls ≤ 32 ∧

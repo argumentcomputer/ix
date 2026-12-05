@@ -120,7 +120,8 @@ def modelModule (name : String) : Bool :=
 /-- The executables built by the grounding build rather than by the shared program build: the
 grounding suite and the suite that imports the target statements (`tests-compile-certified`).
 `tests-shape` imports production only since the shape discipline moved there. -/
-def groundingTargets : List String := ["tests-grounding", "tests-compile-certified"]
+def groundingTargets : List String :=
+  ["tests-grounding", "tests-compile-certified", "ixmp-ground", "ixmp-shape"]
 
 /-- No module of `names`' closure is the grounding library's or the target statements', or
 imports the kernel's model. -/

@@ -5,6 +5,8 @@ while old logical location mappings remain available for stale registers.
 This relation composes across arbitrarily many allocations in a callee. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
+
+variable {nc : Bool}
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Rt.Rc.Procs
 
 structure HeapHistory (oldSize : Nat) (oldAddresses : AddressMap)
@@ -24,7 +26,7 @@ theorem HeapHistory.trans {size₀ size₁ size₂ : Nat} {addresses₀ addresse
   exact (second.retained location (Nat.lt_of_lt_of_le before first.growth)).trans
     (first.retained location before)
 
-theorem HeapHistory.allocate (H : Own.Heap) (body : Own.Body)
+theorem HeapHistory.allocate (H : Own.Heap nc) (body : Own.Body)
     (addresses : AddressMap) (address : Lir.Word) :
     HeapHistory H.size addresses (H.alloc .rc body).2.size
       (Native.placeFresh addresses H.size address) := by

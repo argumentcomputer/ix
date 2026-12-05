@@ -480,23 +480,12 @@ def selectLimb (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
             let (a', preA) ← argReg a
             let (b', preB) ← argReg b
             let z0 ← fresh
-            let s1 ← fresh
-            let c1 ← fresh
             fire "limb.addCarry"
-            if b' != r1 then
-              return preA ++ preB ++ [
-                .zero z0,
-                .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
-                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .adc .w64 .MR) [r1] [.r a', .r b'],
-                .fused (row .cmp .w64 .MR) [.r s1, .r b'] (row .adc .w64 .MI8) [c1] [.r z0, .i 0],
-                .fused (row .cmp .w64 .MR) [.r r1, .r s1] (row .adc .w64 .MI8) [r2] [.r c1, .i 0]]
-            else
-              return preA ++ preB ++ [
-                .zero z0,
-                .op leaRow [s1] [.m { base := some (.r a'), index := some (b', .one) }],
-                .fused (row .cmp .w64 .MR) [.r s1, .r a'] (row .adc .w64 .MI8) [c1] [.r z0, .i 0],
-                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .adc .w64 .MI8) [r1] [.r s1, .i 0],
-                .fused (row .cmp .w64 .MR) [.r r1, .r s1] (row .adc .w64 .MI8) [r2] [.r c1, .i 0]]
+            return preA ++ preB ++ [
+              .zero z0,
+              .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
+                (row .adc .w64 .MR, [r1], [.r a', .r b']),
+                (X86.Op.setccM .unsignedLt, [r2], [])]]
   | .subBorrow64 a b c => do
       match c with
       | .imm k =>
@@ -559,23 +548,12 @@ def selectLimb (i : Nat) (r1 r2 : VReg) : Lir.LimbOp → SelM (List (Inst VReg))
             let (a', preA) ← argReg a
             let (b', preB) ← argReg b
             let z0 ← fresh
-            let d1 ← fresh
-            let b1 ← fresh
             fire "limb.subBorrow"
-            if a' != r1 && b' != r1 then
-              return preA ++ preB ++ [
-                .zero z0,
-                .op (row .sub .w64 .MR) [d1] [.r a', .r b'],
-                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .sbb .w64 .MI8) [r1] [.r d1, .i 0],
-                .fused (row .cmp .w64 .MR) [.r a', .r b'] (row .adc .w64 .MI8) [b1] [.r z0, .i 0],
-                .fused (row .cmp .w64 .MR) [.r d1, .r r1] (row .adc .w64 .MI8) [r2] [.r b1, .i 0]]
-            else
-              return preA ++ preB ++ [
-                .zero z0,
-                .op (row .sub .w64 .MR) [d1] [.r a', .r b'],
-                .fused (row .cmp .w64 .MR) [.r a', .r b'] (row .adc .w64 .MI8) [b1] [.r z0, .i 0],
-                .fused (row .cmp .w64 .MR) [.r z0, .r c'] (row .sbb .w64 .MI8) [r1] [.r d1, .i 0],
-                .fused (row .cmp .w64 .MR) [.r d1, .r r1] (row .adc .w64 .MI8) [r2] [.r b1, .i 0]]
+            return preA ++ preB ++ [
+              .zero z0,
+              .chain [(row .cmp .w64 .MR, [], [.r z0, .r c']),
+                (row .sbb .w64 .MR, [r1], [.r a', .r b']),
+                (X86.Op.setccM .unsignedLt, [r2], [])]]
   | .mulAddCarry64 a b acc carry => do
       if acc == .imm 0 && carry == .imm 0 then
         fire "limb.mulAddCarry.zero"

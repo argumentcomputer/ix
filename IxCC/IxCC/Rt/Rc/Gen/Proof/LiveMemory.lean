@@ -7,6 +7,8 @@ of its class, the scanned fields encoded as values and the scalar positions as r
 classes of the partition bounded by a parameter `cmax` (at most 71). Every cell and partition of
 today's invariant is one of these (`Procs.LiveCell.toGen`, `Procs.ArenaPartition.toGen`). -/
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 open IxCC.Rt.Rc.Procs (AddressMap valueWord SlotKind Slot cell_offset4)
@@ -51,7 +53,7 @@ structure LiveCell (addresses : AddressMap) (mem : X86.Memory)
     ∃ word, fieldWord addresses body.ctor j value = some word ∧
       WordAt mem (address + UInt64.ofNat (8+8*j)) word
 
-structure HeapLive (heap : Own.Heap) (addresses : AddressMap) (mem : X86.Memory) : Prop where
+structure HeapLive (heap : Own.Heap nc) (addresses : AddressMap) (mem : X86.Memory) : Prop where
   cell : ∀ location refs mode body, heap.cell? location = some (.live refs mode body) →
     mode = .dyn ∧ ∃ address, addresses location = some address ∧ LiveCell addresses mem address refs body
   fields_live : ∀ location refs body child,
@@ -65,7 +67,7 @@ structure HeapLive (heap : Own.Heap) (addresses : AddressMap) (mem : X86.Memory)
 
 /-- The physical partition: slots of classes `1 … 71`, each of `8·classWords` bytes, every
 slot's class at most `cmax`. -/
-structure ArenaPartition (cmax : Nat) (heap : Own.Heap) (addresses : AddressMap)
+structure ArenaPartition (cmax : Nat) (heap : Own.Heap nc) (addresses : AddressMap)
     (objectBase bump limit : Word) (slots : List Slot) : Prop where
   bounds : objectBase.toNat ≤ bump.toNat ∧ bump.toNat ≤ limit.toNat ∧ limit.toNat < 2^63
   valid : ∀ slot ∈ slots, 1 ≤ slot.cls ∧ slot.cls ≤ maxClass ∧
@@ -232,7 +234,7 @@ theorem _root_.IxCC.Rt.Rc.Procs.LiveCell.toGen {addresses : AddressMap} {mem : X
   obtain ⟨word, hw, hat⟩ := h.fields j value hj
   exact ⟨word, by simp only [fieldWord, hs, ite_true]; exact hw, hat⟩
 
-theorem _root_.IxCC.Rt.Rc.Procs.HeapLive.toGen {heap : Own.Heap} {addresses : AddressMap}
+theorem _root_.IxCC.Rt.Rc.Procs.HeapLive.toGen {heap : Own.Heap nc} {addresses : AddressMap}
     {mem : X86.Memory} (h : Procs.HeapLive heap addresses mem) : HeapLive heap addresses mem where
   cell location refs mode body hc := by
     obtain ⟨hm, address, ha, hl⟩ := h.cell location refs mode body hc

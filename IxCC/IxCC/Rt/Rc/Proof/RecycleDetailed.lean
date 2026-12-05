@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Proof.RecycleCursors
 import IxCC.Rt.Rc.Proof.RecycleLive
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
@@ -10,7 +12,7 @@ open IxCC.Own IxCC.Own.Rc
 memory update. Its companion finished_parent_step supplies the real Lir path.
 No operation simulation or postcondition is assumed. -/
 theorem ReleaseInvariant.recycle_complete_details
-    {heap addresses mem external top tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external top tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external none (top :: tail)
       context base bump limit slots lists)
     (hfinished : top.visited = top.original.fields.length) :

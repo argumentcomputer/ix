@@ -261,6 +261,30 @@ def rowShapeOk (o : X86.Op) (defs : List VReg) (args : List (XArg VReg)) (zeroFi
     | some bs => zeroFirst || !bs.any Bound.narrowOutput
     | none => true
 
+/-- Each row of a chain runs the same in whatever registers its operands occupy;
+only the last may have a narrow destination (zeroed before the chain). -/
+def chainShapeOk : List (X86.Op × List VReg × List (XArg VReg)) → Bool
+  | [] => true
+  | part :: rest => rowShapeOk part.1 part.2.1 part.2.2 rest.isEmpty && chainShapeOk rest
+
+/-- The definition locations of each row of a chain are off the use locations of
+every later row: Xl runs the rows in place, so a later row must not read what an
+earlier one has written there (Xv reads every use before any row runs). -/
+def seqLocsOk : List (List (Bound Loc)) → Bool
+  | [] => true
+  | bs :: rest =>
+      (rest.all fun later => (bs.flatMap Bound.defs).all fun d => !(later.flatMap Bound.uses).contains d) &&
+        seqLocsOk rest
+
+/-- `seqLocsOk` of a chain given its locations. -/
+def chainSeqOk (inst : Inst VReg) (ls : List Loc) : Bool :=
+  match inst.substitute ls with
+  | some (.chain lparts) =>
+      match bindParts lparts with
+      | some lbss => seqLocsOk (lbss.map Prod.snd)
+      | none => false
+  | _ => false
+
 def stepInst (c : Ctx) (a : AState) (inst : Inst VReg) (ls : List Loc) : Except Code AState :=
   match inst with
   | .call g args rets => do
@@ -284,6 +308,10 @@ def stepInst (c : Ctx) (a : AState) (inst : Inst VReg) (ls : List Loc) : Except 
       stepOperands c a inst.operands ls true
   | .fused p pargs q defs qargs => do
       unless rowShapeOk p [] pargs false && rowShapeOk q defs qargs true do throw .constraint
+      stepOperands c a inst.operands ls true
+  | .chain parts => do
+      unless chainShapeOk parts do throw .constraint
+      unless chainSeqOk inst ls do throw .alias
       stepOperands c a inst.operands ls true
 
 def stepTerm (c : Ctx) (a : AState) (t : Term VReg) (ls : List Loc) : Except Code AState :=
@@ -401,6 +429,10 @@ def stepInstT (c : Ctx) (a : Tracked) (inst : Inst VReg) (ls : List Loc) : Excep
       stepOperandsT c a inst.operands ls true
   | .fused p pargs q defs qargs => do
       unless rowShapeOk p [] pargs false && rowShapeOk q defs qargs true do throw .constraint
+      stepOperandsT c a inst.operands ls true
+  | .chain parts => do
+      unless chainShapeOk parts do throw .constraint
+      unless chainSeqOk inst ls do throw .alias
       stepOperandsT c a inst.operands ls true
 
 def stepTermT (c : Ctx) (a : Tracked) (t : Term VReg) (ls : List Loc) : Except Code Tracked :=

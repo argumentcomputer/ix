@@ -117,6 +117,15 @@ def lamOf (name : String) (n : Nat) : IO Lam.Program := do
 def decisions (c : Anf.Specialize.Cert) : List (Nat × Nat × List Bool) :=
   c.decisions.map fun d => (d.caller, d.callee, d.mask)
 
+/-- The producer's decisions on self-recursive callees, the ones the reference makes (its closure
+decisions on non-recursive callees, lane S's rule R11, are new and have no reference copy). -/
+def recursiveDecisions (P : Anf.Program) (c : Anf.Specialize.Cert) : List (Nat × Nat × List Bool) :=
+  let recursive := c.decisions.filter fun d =>
+    match P.global? d.callee with
+    | some gd => gd.body.sites.contains d.callee
+    | none => true
+  decisions { c with decisions := recursive }
+
 /-- The middle end's rewritten oracles (P2's certificate, P3's round, P4's
 decisions) give the reference's output on every program the default
 pipeline passes through, on `count` generated Lam programs and on `extra`. -/
@@ -140,7 +149,7 @@ def middleSame (a : Assert) (count : Nat) (extra : List (String × Lam.Program))
         for inv in [0:3] do
           let refDs := ((ProducerRef.specializeProduce {} inv P).decisions.filter
             (·.mask.length ≤ Anf.Specialize.maxCertMask)).take Anf.Specialize.maxCertDecisions
-          expect a (decisions (Anf.Specialize.produce {} inv P) == decisions { inv, decisions := refDs })
+          expect a (recursiveDecisions P (Anf.Specialize.produce {} inv P) == decisions { inv, decisions := refDs })
             s!"{label} after {step}: P4's oracle differs from the reference"
         -- shrink: the reference's certificate wherever the re-run accepts it;
         -- elsewhere one the re-run accepts
@@ -257,6 +266,9 @@ def budgets (a : Assert) : IO (Array String) := do
   lines := lines.push s!"24 globals of 600 thunks: one shrink step leaves {left} globals with local functions, {steps.size} steps none, replayed alike"
   -- the closure round lists, per caller, the non-recursive callees it passes a known closure to
   let C := closureProgram
+  let specialized := decisions (Anf.Specialize.produce {} 0 C)
+  expect a (specialized.contains (2, 0, [true]))
+    s!"caller 2 passes a known closure to non-recursive callee 0: {specialized}"
   let rc := Anf.Inline.produceClosureRound {} C
   expect a (rc == [(2, [0])]) s!"the closure round: {rc}"
   expect a (Anf.Pipeline.closurePart [(2, [1])] rc).isEmpty "the closure part of a round without its callee"

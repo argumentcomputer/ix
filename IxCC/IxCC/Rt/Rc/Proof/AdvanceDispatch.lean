@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Proof.CursorLoads
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
@@ -8,7 +10,7 @@ open IxCC.Rt.Proof
 from the cursor invariant. It reaches block9 exactly when all fields have
 been transferred; otherwise it reaches block8. No target clock is charged. -/
 theorem ReleaseInvariant.advance_dispatch
-    {heap addresses mem external frame tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external frame tail context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external none (frame :: tail)
       context base bump limit slots lists)
     (env : Env) (ha : env[8]? = some frame.address) :

@@ -10,6 +10,7 @@ import IxCC.Own.Plain.Proof.Owned.Inversion
 import IxCC.Own.Plain.Proof.Scalars
 import IxCC.Own.Plain.Proof.NonCall
 import IxCC.Fir.Proof.Unfold
+import IxCC.Cfg.Rc.Proof.Physical.Bridge.NoNatCell
 
 /-! An argument binding and a primitive over the typing context. `x := a` moves `a`'s token to
 `x` (or binds an immediate); `x := op args` binds an immediate, and the arguments the primitive's
@@ -28,11 +29,12 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {uniqs : Own.Plain.UniqSigs}
 
 /-- **`x := a`.** -/
-theorem argument_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+theorem argument_resultN {natCells : Bool}
+    (admission : CodeAdmission F bodies P config pairs functions borrows uniqs natCells)
     {x : Fir.Var} (arg : Fir.Arg) {k : Own.Plain.Code}
-    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs natCells) :
     PhysicalCode F P config pairs main clock sourceJoins (.bind x (.arg arg) k)
-      borrows bodies uniqs := by
+      borrows bodies uniqs natCells := by
   intro H addresses external retUniq priv rslots slotVals jUniqs live Γ Δ sourceEnv ownedEnv roots lex
     ownedJoins sourceFunction function source target memory context base bump limit regionBytes
     slots lists callers sourceLookup before heap
@@ -50,7 +52,7 @@ theorem argument_result (admission : CodeAdmission F bodies P config pairs funct
       simpa [Own.Plain.eraseCode, Own.Plain.scopeOk, Own.Plain.rhsIn, Bool.and_eq_true,
         and_assoc] using s
     obtain ⟨fresh, _, bodyScope⟩ := scope
-    obtain ⟨Γ', hbind, typed⟩ := Own.Plain.checkCode_bind before.typed
+    obtain ⟨Γ', hbind, typed⟩ := checkCode_bindN before.typed (by intro _ _ h; cases h)
     have sourceArg : arg.eval sourceEnv = some logical :=
       Own.Plain.Result.ofOption_ok (by simpa only [Fir.evalRhs] using evaluation)
     obtain ⟨value, owned', lexicalArg, state, refs⟩ :=
@@ -58,10 +60,11 @@ theorem argument_result (admission : CodeAdmission F bodies P config pairs funct
     have sub := before.lexical.1
     have fullArg : Own.evalArg source.env arg = some value := Cfg.Proof.evalArg_sub sub lexicalArg
     obtain ⟨tail, head, continuation⟩ := before.layout.bind_continuation
-    obtain ⟨supply, real⟩ := checked_binding_bounds admission.scopedProgram admission.consuming
+    obtain ⟨supply, real⟩ := checked_binding_boundsN admission.gate admission.consuming
       sourceLookup before.frame.lookup before.layout trivial
     obtain ⟨pow, gcd⟩ := source_stage_scalar_runtime P pairs (Public.Spec.rawSource config P pairs) main
-    have effect : Own.evalRhs .rc P.base.tables source.env H (.fir (.arg arg)) = .ok (value, H) := by
+    have effect : Own.evalRhs .rc P.base.tables source.env H.toDefault (.fir (.arg arg)) =
+        .ok (value, H.toDefault) := by
       simp [Own.evalRhs, fullArg]
     rcases (frame_step admission.consuming admission.rawOk pow gcd before.frame supply head trivial real effect before.running
         memory context callers).2 with scalar | failed
@@ -88,6 +91,13 @@ theorem argument_result (admission : CodeAdmission F bodies P config pairs funct
           after memory context base bump limit regionBytes slots lists callers sourceLookup
           activation heap')
     · exact ResultAt.of_fails failed
+
+theorem argument_result (admission : CodeAdmission F bodies P config pairs functions borrows uniqs)
+    {x : Fir.Var} (arg : Fir.Arg) {k : Own.Plain.Code}
+    (next : PhysicalCode F P config pairs main clock sourceJoins k borrows bodies uniqs) :
+    PhysicalCode F P config pairs main clock sourceJoins (.bind x (.arg arg) k)
+      borrows bodies uniqs :=
+  argument_resultN admission arg next
 
 
 /-- **`x := op args`**: the result is an immediate; the arguments the signature marks become

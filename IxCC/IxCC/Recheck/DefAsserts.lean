@@ -445,6 +445,50 @@ structure CheckCtx where
   /-- Optional pre-ANF `Lam.Program`, used to reject annotated definitions that
   were erased (inlined/pruned away) before `Cfg`. -/
   lam : Option Lam.Program := none
+  /-- The Cfg program the count and allocation checks read, when it differs from `cfg`
+  (`countCfg`: the certified RC array route's, with the count markers the lowering emits no
+  code for already replaced by what it emits). `cfg` stays the one the erasure check reads. -/
+  countCfg : Option Cfg.Program := none
+
+/-- The Cfg program the `@[no_rc]`/`@[no_alloc]` checks read. -/
+def CheckCtx.rcCfg (ctx : CheckCtx) : Cfg.Program := ctx.countCfg.getD ctx.cfg
+
+/-- Diagnostic only (messages): why `g` fails `funcHasRc` (and, with `alloc`, `funcHasAlloc`),
+named by the first predicate that holds. Never consulted by the checks. -/
+def violationReason (ctx : CheckCtx) (alloc : Bool) (g : Lir.FunId) : String :=
+  let actions := ctx.rcActions.bind (·.get? g)
+  let cfgFn := ctx.rcCfg.fun? g
+  let rcCallees := match ctx.lir.funcs[g]? with
+    | some fn => (callees fn).filter ctx.rcProcs.contains
+    | none => []
+  let allocCallees := match ctx.lir.funcs[g]? with
+    | some fn => (callees fn).filter ctx.allocProcs.contains
+    | none => []
+  if ctx.lir.funcs[g]?.isNone then s!"function {g} is missing from the program"
+  else if ctx.rcProcs.contains g then s!"function {g} is a reference-counting procedure"
+  else if (actions.map (fun t => !t.toList.isEmpty)).getD false then
+    s!"function {g} has {(actions.map (·.toList.length)).getD 0} count action(s) (inc/dec) in Cfg"
+  else if (cfgFn.map fun fd => cfgHasRc ctx.rcCfg.size fd none).getD false then
+    s!"function {g} has a reserved count or ensureUnique marker in Cfg"
+  else if !rcCallees.isEmpty then s!"function {g} calls reference-counting procedure(s) {rcCallees}"
+  else if !alloc then s!"function {g}"
+  else if ctx.allocProcs.contains g then s!"function {g} is an allocation procedure"
+  else if (cfgFn.map cfgHasAlloc).getD false then s!"function {g} allocates a constructor in Cfg"
+  else if !allocCallees.isEmpty then s!"function {g} calls allocation procedure(s) {allocCallees}"
+  else match ctx.lir.funcs[g]? with
+    | some fn =>
+      if fn.blocks.any (·.term == .fail .heap) then s!"function {g} has a heap-failure exit"
+      else if fn.blocks.any (fun b => b.body.toList.any stmtWritesBump) then
+        s!"function {g} writes the bump pointer"
+      else s!"function {g}"
+    | none => s!"function {g}"
+
+/-- Diagnostic only: the first function of `reach` that fails the check, and why. -/
+def firstViolation (ctx : CheckCtx) (alloc : Bool) (reach : List Lir.FunId) : String :=
+  match reach.find? (fun g => funcHasRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir g ||
+      (alloc && funcHasAlloc ctx.rcCfg ctx.allocProcs ctx.lir g)) with
+  | some g => violationReason ctx alloc g
+  | none => "the call graph is not closed"
 
 /-- Enforce a single function `f`'s decoded `DefAsserts` (`a`). -/
 def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts)
@@ -457,13 +501,15 @@ def checkFunAsserts (ctx : CheckCtx) (f : Lir.FunId) (a : _root_.Ixon.DefAsserts
   match a.alloc with
   | .unrestricted => pure ()
   | .noRc =>
-    unless checkNoRc ctx.cfg ctx.rcActions ctx.rcProcs ctx.lir f reach do
+    unless checkNoRc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.lir f reach do
       throw { stage := .rt, code := "assert.no_rc",
-              message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph)" }
+              message := s!"function {f}: @[no_rc] violated (RC operation reachable in call graph: \
+                {firstViolation ctx false reach})" }
   | .noAlloc =>
-    unless checkNoAlloc ctx.cfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach do
+    unless checkNoAlloc ctx.rcCfg ctx.rcActions ctx.rcProcs ctx.allocProcs ctx.lir f reach do
       throw { stage := .rt, code := "assert.no_alloc",
-              message := s!"function {f}: @[no_alloc] violated (allocation or RC reachable in call graph)" }
+              message := s!"function {f}: @[no_alloc] violated (allocation or RC reachable in call graph: \
+                {firstViolation ctx true reach})" }
   if a.boundedStack then
     match witness? with
     | some B =>
@@ -564,10 +610,54 @@ def ctxOfArtifact (art : Recheck.Artifact)
     lam := some art.lam }
 
 /-- Whether an array operation wrapper performs reference counting or heap allocation
-(all ops except pure read-only `empty`, `size`, and `get`). -/
+(all ops except pure read-only `empty`, `size`, and `get`; the representation primitives of `Nat`
+count as both, conservatively: they have no wrapper on the RC route yet). -/
 def arrOpMutatesOrAllocs : Src.ArrOp → Bool
+  | .toLimbs | .ofLimbs => true
   | .empty | .size | .get => false
   | .replicate | .set | .push | .pop | .append | .extract | .copySlice | .ofList | .toList => true
+
+/-- Whether a static packed raw-ABI array wrapper performs a count operation (lane D): every
+mutating or allocating one except `replicate` and `extract`. `replicate` allocates a packed cell
+through `ops.alloc` and stores raw words (`packedReplicate_callees`, `packedAlloc_callees`: its call
+graph is `ops.alloc`, `classFor`, `classWords`); `extract` reads the size and copies raw words into a
+fresh cell (`packedExtract_callees`, `packedOpsExtract_callees`, `opsCopy_callees`: `size`,
+`Ops.extract`, `alloc`, `copy`). None of them reads, writes or tests a count; `alloc` writes the new
+cell's header. Both stay allocation procedures. -/
+def packedOpCounts (op : Src.ArrOp) : Bool :=
+  arrOpMutatesOrAllocs op && op != .replicate && op != .extract
+
+/-- The packed `replicate` wrapper's only callee is its kind's `ops.alloc` (lane D). -/
+theorem packedReplicate_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.wrapReplicateRawK t k) = [t.ops.alloc] := rfl
+
+/-- An array allocation's only callees are the size-class procedures (lane D). -/
+theorem packedAlloc_callees (t : Rt.Rc.Array.Ops.Fns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.Ops.alloc t k) = [t.classFor, t.classWords] := rfl
+
+/-- The static drop calls nothing (lane D). -/
+theorem freeLeaf_callees : callees Rt.Rc.Gen.freeLeaf = [] := rfl
+
+/-- The packed `extract` wrapper calls the size procedure and its kind's `Ops.extract` (lane D). -/
+theorem packedExtract_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.wrapExtractRawK t k) = [t.size, t.extract] := rfl
+
+/-- A packed `Ops.extract` allocates and copies: no element increment (`keepStmts` is empty for a
+packed kind), no count (lane D). -/
+theorem packedOpsExtract_callees (t : Rt.Rc.Array.Ops.Fns) (pw : X86.Width) :
+    callees (Rt.Rc.Array.Ops.extract t (.packed pw)) = [t.alloc, t.copy] := rfl
+
+/-- The element copy calls nothing (lane D). -/
+theorem opsCopy_callees (k : Rt.Rc.Array.ElemKind) : callees (Rt.Rc.Array.Ops.copy k) = [] := rfl
+
+/-- The count-free push wrapper calls its kind's `ops.alloc` (the empty array) and `Ops.pushUniq`
+(lane D, D3). -/
+theorem pushUniqWrap_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind)
+    (f : Lir.FunId) : callees (Rt.Rc.Array.wrapPushUniqRawK t k f) = [t.ops.alloc, f] := rfl
+
+/-- `Ops.pushUniq` allocates and copies (growth), with no count load, test or write (lane D, D3). -/
+theorem opsPushUniq_callees (t : Rt.Rc.Array.Ops.Fns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.Ops.pushUniq t k) = [t.alloc, t.copy] := rfl
 
 /-- All packed widths in `Cfg.Rc.ArrayNative`'s layout order. -/
 def allPackedWidths : List X86.Width := [.w8, .w32, .w64, .w16]
@@ -600,6 +690,12 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     allPackedWidths.flatMap fun pw =>
       let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
       [pf.set, pf.push, pf.pop, pf.extract, pf.copySlice, pf.ofList, pf.toList]
+  -- Of those, the ones that count (lane D): all but `extract`, a fresh cell and a copy of raw words
+  -- (`packedOpsExtract_callees`, `opsCopy_callees`). It stays an allocation procedure.
+  let packedCountOps : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      let pf := Cfg.Rc.ArrayNative.packedKindFns layout pw
+      [pf.set, pf.push, pf.pop, pf.copySlice, pf.ofList, pf.toList]
   let packedAllocOps : List Lir.FunId :=
     allPackedWidths.flatMap fun pw =>
       [(Cfg.Rc.ArrayNative.packedKindFns layout pw).ops.alloc]
@@ -607,6 +703,12 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
   let mutPackedWrappers : List Lir.FunId :=
     allPackedWidths.flatMap fun pw =>
       (Rt.Rc.Array.packedArrOps.filter arrOpMutatesOrAllocs).filterMap fun op =>
+        (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
+  -- Of those, the ones that count (lane D): all but `replicate`, whose packed wrapper allocates a
+  -- cell (`ops.alloc`) and stores raw words, with no count operation (`packedReplicate_callees`).
+  let countPackedWrappers : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      (Rt.Rc.Array.packedArrOps.filter packedOpCounts).filterMap fun op =>
         (Rt.Rc.Array.packedOpIndex op).map (Cfg.Rc.ArrayNative.arrPackedWrapperId layout pw)
   -- Pillar 3 uniqueness wrappers (`+107..116`):
   -- * `setUniqId layout .boxed` (`+107`) releases overwritten elements via `decProc` (RC only).
@@ -617,16 +719,23 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     (allElemKinds.filter setUniqDoesRc).map (Cfg.Rc.ArrayUniq.setUniqId layout)
   let ensureUniqWrappers : List Lir.FunId :=
     allElemKinds.map (Cfg.Rc.ArrayUniq.ensureUniqId layout)
+  -- The count-free push (lane D, D3; `+118..125`): `Ops.pushUniq` and its wrapper allocate (the
+  -- empty array, growth) and count nothing (`pushUniqWrap_callees`, `opsPushUniq_callees`,
+  -- `packedAlloc_callees`, `opsCopy_callees`): allocation procedures only.
+  let pushUniqProcs : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      [Cfg.Rc.ArrayNative.opsPushUniqId layout pw, Cfg.Rc.ArrayNative.pushUniqWrapId layout pw]
   let rcProcs :=
     [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
      drop, ops.incs,
      wf.set, wf.push, wf.pop, wf.extract, wf.copySlice, wf.ofList, wf.toList] ++
-    mutArrWrappers ++ packedMutOps ++ mutPackedWrappers ++ setUniqRcWrappers ++ ensureUniqWrappers
+    mutArrWrappers ++ packedCountOps ++ countPackedWrappers ++ setUniqRcWrappers ++ ensureUniqWrappers
   let allocProcs :=
     (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
     [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
      wf.ofList, wf.consCell, wf.toList] ++
-    mutArrWrappers ++ packedAllocOps ++ packedMutOps ++ mutPackedWrappers ++ ensureUniqWrappers
+    mutArrWrappers ++ packedAllocOps ++ packedMutOps ++ mutPackedWrappers ++ ensureUniqWrappers ++
+    pushUniqProcs
   (rcProcs, allocProcs)
 
 /-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for a plain-RC
@@ -654,19 +763,78 @@ def rcProcIds (front : Recheck.RcReplay.Front) : List Lir.FunId × List Lir.FunI
          layout.reuseWrapper i, layout.reuseUWrapper i]
     (rcProcs, allocProcs)
 
+/-! ### Counts the certified RC array lowering emits no code for
+
+On the certified RC array route, `Cfg.Rc.ArrayNative.consume` rewrites the marker of an `inc 1` or
+a `dec` of a register that the verified raw layout (`ArrayNative.verifiedArrLayout`, the layout
+the lowering uses) proves to hold an untagged 64-bit word to `.bind dummy (.fir (.arg (.lit (.nat
+0))))`: no count operation is emitted for it. Such actions (a loaded limb's `inc`, a carry's `dec`)
+are in every IxMP kernel loop; the checks below read the program with them replaced by what the
+lowering emits, so `@[no_rc]`/`@[no_alloc]` judge the counts the code performs. -/
+
+/-- Whether count action `a` of source function `f` is one the array lowering emits no code for
+(`ArrayNative.consume`'s first case). -/
+def rawElided (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) : Cfg.Rc.Action → Bool
+  | .inc x n => n == 1 && (L.varWidth f x).isSome
+  | .dec x => (L.varWidth f x).isSome
+
+/-- Whether count action `a` of source function `f` is one the array lowering emits no count
+operation for: a raw elision (`rawElided`), or a static drop (lane D: a release the classification
+`uniqSets.decs` proves unique, of a value of packed array shape, `ArrayNative.staticDrop`), which the
+lowering emits as a call of `Rt.Rc.Gen.freeLeaf`, a procedure that reads no count and is in neither
+list. `uniqSets` is the lowering's own classification, recomputed here from the replayed front
+(`DropUniq.collectAll`), never read from a certificate. -/
+def countElided (L : Cfg.Rc.Raw.ArrLayout) (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets) (f : Nat) :
+    Cfg.Rc.Action → Bool
+  | .inc x n => rawElided L f (.inc x n)
+  | .dec x => rawElided L f (.dec x) || Cfg.Rc.ArrayNative.staticDrop L uniqSets f x
+
+/-- An instruction of source function `f` as the array lowering emits it, for the count checks:
+an elided count marker becomes the binding `consume` emits for a raw elision (a static drop's call
+of the free is no count operation either); every other instruction is kept. -/
+def elideRawInstr (cfgSize : Nat) (L : Cfg.Rc.Raw.ArrLayout) (f : Nat) (i : Cfg.Instr)
+    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : Cfg.Instr :=
+  if Cfg.Rc.reserved cfgSize i then
+    match Cfg.Rc.decode cfgSize i with
+    | some (dummy, a) =>
+      if countElided L uniqSets f a then .bind dummy (.fir (.arg (.lit (.nat 0)))) else i
+    | none => i
+  else i
+
+/-- The Cfg program with every elided count marker replaced (`elideRawInstr`). -/
+def elideRawCfg (L : Cfg.Rc.Raw.ArrLayout) (cfg : Cfg.Program)
+    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : Cfg.Program :=
+  { cfg with funs := Src.NatMap.ofList (cfg.funList.map fun (f, fd) =>
+      (f, { fd with blocks := fd.blocks.map fun b =>
+        { b with body := b.body.map (elideRawInstr cfg.size L f · uniqSets) } })) }
+
+/-- The action tables without the elided actions. -/
+def elideRawActions (L : Cfg.Rc.Raw.ArrLayout) (actions : NatMap Cfg.Rc.ActionTable)
+    (uniqSets : Cfg.Rc.ArrayUniq.ProgramUniqSets := .leaf) : NatMap Cfg.Rc.ActionTable :=
+  Src.NatMap.ofList (actions.toList.map fun (f, tbl) =>
+    (f, Src.NatMap.ofList (tbl.toList.filter fun (_, a) => !countElided L uniqSets f a)))
+
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Front` paired with a
 target `Lir.Program` (`front.lowered.program` or an optimized `optLir`) and
-frame layouts, dispatching on `front.fir.hasArrPrim` via `rcProcIds`. -/
+frame layouts, dispatching on `front.fir.hasArrPrim` via `rcProcIds`. On the array route the count
+checks read the Cfg program and action tables without the counts the lowering elides or turns into
+static drops (`elideRawCfg`, `elideRawActions`, with the lowering's classification recomputed from
+the front's checked ownership bodies and signatures, `DropUniq.collectAll`). -/
 def ctxOfRcFront (front : Recheck.RcReplay.Front) (lir : Lir.Program)
     (frames : List Xv.Stacking.FrameLayout) : CheckCtx :=
   let (rcProcs, allocProcs) := rcProcIds front
+  let L := Cfg.Rc.ArrayNative.verifiedArrLayout front.fir
+  let uniqSets := Cfg.Rc.DropUniq.collectAll front.fir front.own.bodies front.own.borrows
+    front.own.uniqs
   { cfg := front.cfg.base
-    rcActions := some front.cfg.actions
+    rcActions := some (if front.fir.hasArrPrim then elideRawActions L front.cfg.actions uniqSets
+      else front.cfg.actions)
     rcProcs
     allocProcs
     lir
     frames
-    lam := some front.lam }
+    lam := some front.lam
+    countCfg := if front.fir.hasArrPrim then some (elideRawCfg L front.cfg.base uniqSets) else none }
 
 /-- Build a `CheckCtx` for a plain-RC `Recheck.RcReplay.Artifact` and its
 frame layouts (identifying all RC, allocation, and array/reuse runtime

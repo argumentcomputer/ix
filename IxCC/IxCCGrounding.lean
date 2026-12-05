@@ -1,4 +1,5 @@
 import IxCCGrounding.Syntax
+import IxCCGrounding.RecSelfFacts
 import IxCCGrounding.Facts
 import IxCCGrounding.Laws
 import IxCCGrounding.Model
@@ -7,6 +8,7 @@ import IxCCGrounding.Relation
 import IxCCGrounding.Apply
 import IxCCGrounding.Support
 import IxCCGrounding.Heads
+import IxCCGrounding.ProjGuard
 import IxCCGrounding.EqRec
 import IxCCGrounding.RecFlat
 import IxCCGrounding.Hyps
@@ -43,6 +45,8 @@ import IxCCGrounding.WordForm
 import IxCCGrounding.WordBridge
 import IxCCGrounding.WordCanon
 import IxCCGrounding.WordAccel
+import IxCCGrounding.WordTernary
+import IxCCGrounding.ArrayTheoremFree
 import IxCCGrounding.WordFire
 import IxCCGrounding.WordCheck
 import IxCCGrounding.WordRoot

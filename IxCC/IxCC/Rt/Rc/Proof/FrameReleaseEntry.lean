@@ -2,13 +2,17 @@ import IxCC.Rt.Rc.Proof.FrameReleaseLoop
 import IxCC.Rt.Rc.Proof.ReleaseEntry
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 /-- The genuine one-argument procedure entry reaches the complete release
 result. The input token is transferred from idle external ownership. -/
 theorem release_entry_complete_frame
-    {heap addresses mem external value context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external value context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem
       (fun location => external location + refsIn location [value]) none []
       context base bump limit slots lists)
@@ -18,7 +22,7 @@ theorem release_entry_complete_frame
       ReleaseInvariant heap' addresses mem' external none [] context base bump limit slots' lists' ∧
       eval releaseProgram clock [word] mem context = .ok ([], mem') ∧
       ProtectedFrame mem mem' context base bump := by
-  let p : ReleasePoint := {
+  let p : ReleasePoint nc := {
     heap, mem, current := some value, frames := [], slots, lists
     env := decDispatchEnv word }
   have hp : p.Valid addresses external context base bump limit := by

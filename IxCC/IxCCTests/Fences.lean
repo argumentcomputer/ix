@@ -12,6 +12,7 @@ import IxCCTests.Fences.Own
 import IxCCTests.Fences.OwnPlain
 import IxCCTests.Fences.OwnOwned
 import IxCCTests.Fences.OwnOwnedSwitch
+import IxCCTests.Fences.NatCells
 import IxCCTests.Fences.OwnParams
 import IxCCTests.Fences.RcPolicy
 import IxCCTests.Fences.OwnRc
@@ -35,6 +36,7 @@ import IxCCTests.Fences.RtProof
 import IxCCTests.Fences.FirProof
 import IxCCTests.Fences.FirShape
 import IxCCTests.Fences.SrcShape
+import IxCCTests.Fences.SrcShapeT
 import IxCCTests.Fences.RcRawWords
 import IxCCTests.Fences.OwnProof
 import IxCCTests.Fences.CfgLower
@@ -70,3 +72,10 @@ import IxCCTests.Fences.X86PerfW3
 import IxCCTests.Fences.PolyShapeAbi
 import IxCCTests.Fences.ArrayRc12
 import IxCCTests.Fences.BigNatReplay
+import IxCCTests.Fences.StatementWords
+import IxCCTests.Fences.IxMPMpn
+import IxCCTests.Fences.IxMPAlgs
+import IxCCTests.Fences.DropUniq
+import IxCCTests.Fences.IxMP
+import IxCCTests.Fences.IxMPGuards
+import IxCCTests.Fences.IxMPInt

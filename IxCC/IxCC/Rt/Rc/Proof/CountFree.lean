@@ -2,11 +2,13 @@ import IxCC.Rt.Rc.Proof.AdvanceFree
 import IxCC.Rt.Rc.Proof.CountFrames
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.count_free_chains
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {location} (hk : target.kind = .live location)
     (count : Word) (cls : Nat) :
@@ -36,7 +38,7 @@ theorem ReleaseInvariant.count_free_chains
     rcases hd with hd | hd <;> omega
 
 theorem ReleaseInvariant.count_free_heads
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) (count : Word)
     {cls : Nat} (hl : 1 ≤ cls) (hu : cls ≤ 32) :

@@ -1,12 +1,14 @@
 import IxCC.Rt.Rc.Gen.Proof.FreeTable
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 
 theorem ReleaseInvariant.pending_not_free
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (hk : parent.kind ≠ .free) (cls : Nat) :
     parent.address ∉ lists cls := by
@@ -15,7 +17,7 @@ theorem ReleaseInvariant.pending_not_free
   rcases hs with hs | hs <;> omega
 
 theorem ReleaseInvariant.recycle_distinct
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (hk : parent.kind ≠ .free) (cls : Nat) :
     (pushFree lists parent.cls parent.address cls).Nodup := by
@@ -25,7 +27,7 @@ theorem ReleaseInvariant.recycle_distinct
   · simpa only [pushFree, if_neg hc] using h.free_distinct cls
 
 theorem ReleaseInvariant.recycle_free_exact
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) :
     ∀ slot ∈ recycleSlots parent.address slots,

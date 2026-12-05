@@ -2,10 +2,12 @@ import IxCC.Rt.Rc.Proof.PartitionAdvance
 import IxCC.Rt.Rc.Proof.RecycleClasses
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 theorem ReleaseInvariant.advance_free_exact
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location oldSuffix predecessor}
     (hk : parent.kind = .pending location oldSuffix predecessor) (suffix : List Own.RVal) :
@@ -20,7 +22,7 @@ theorem ReleaseInvariant.advance_free_exact
   · simpa [he] using h.free_exact old hold
 
 theorem ReleaseInvariant.advance_free_placed
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) {location oldSuffix predecessor}
     (hk : parent.kind = .pending location oldSuffix predecessor) (suffix : List Own.RVal)

@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Proof.ReserveBump
 import IxCC.Rt.Rc.Proof.AllocFailure
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
@@ -10,7 +12,7 @@ open IxCC.Rt.Proof
 otherwise the exact available byte count chooses reservation or heap failure.
 The logical heap and all external field tokens are unchanged in every success. -/
 theorem AllocatorReady.reserve_total
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem external context base bump limit slots lists)
     {fields tag : Nat} (hpos : 0 < fields) (hsmall : fields < 32) (htag : tag ≤ maxTag)
     (clock : Nat) :

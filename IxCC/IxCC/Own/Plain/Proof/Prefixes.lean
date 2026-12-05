@@ -10,15 +10,17 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 
-def evalActions (ρ : Own.Env) (H : Heap) : List Action → Result Heap
+def evalActions (ρ : Own.Env) (H : Heap nc) : List Action → Result (Heap nc)
   | [] => .ok H
   | a :: acts => (evalAction ρ H a).bind fun H' => evalActions ρ H' acts
 
 theorem eval_actionPrefix (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntry)
-    (H : Heap) (acts : List Action) (c : Code) :
+    (H : Heap nc) (acts : List Action) (c : Code) :
     eval P k ρ J H (actionPrefix acts c) =
       (evalActions ρ H acts).bind fun H' => eval P k ρ J H' c := by
   induction acts generalizing H with
@@ -31,7 +33,7 @@ theorem eval_actionPrefix (P : Program) (k : Nat) (ρ : Own.Env) (J : List JEntr
 def ArgsOwned (ρ : Own.Env) (args : List Fir.Arg) (roots : List RVal) : Prop :=
   ∀ x, Fir.Arg.var x ∈ args → ∃ v, ρ.get? x = some v ∧ v ∈ roots
 
-theorem balance_rotate {H : Heap} {external : Nat → Nat}
+theorem balance_rotate {H : Heap nc} {external : Nat → Nat}
     {values roots : List RVal} {v : RVal}
     (h : Balance H external (values ++ v :: roots)) :
     Balance H external (v :: values ++ roots) := by

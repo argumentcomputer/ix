@@ -1,5 +1,6 @@
 import IxCC.Xv.Stacking.Proof.WrapperExit
 import IxCC.Sem.Smallstep
+import IxCC.Xv.Stacking.Proof.FlagChain
 
 /-!
 # The stacked program simulates Xl
@@ -137,6 +138,13 @@ theorem step_sim {S : Stk} {W : Wrap} {s : Xl.State} {m : Machine} {holes : Hole
       split
       · rename_i regs' fr'' mem' hexec
         obtain ⟨n, holes', m', hst, hm'⟩ := step_fused hm htop hpos hpc hx hexec
+        exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, hm'⟩
+      · trivial
+    | chain parts =>
+      dsimp only
+      split
+      · rename_i regs' fr'' mem' hexec
+        obtain ⟨n, holes', m', hst, hm'⟩ := step_chain hm htop hpos hpc hx hexec
         exact .inr ⟨n, holes', m', _, a, ret, below, by simp, hst, hm'⟩
       · trivial
     | move dst src =>

@@ -3,13 +3,15 @@ import IxCC.Rt.Rc.Proof.SuccessTransport
 import IxCC.Rt.Rc.Proof.IncrementCaller
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 theorem increment_caller_complete
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external none [] context base bump limit slots lists)
     {location refs body address} (hc : heap.cell? location = some (.live refs .dyn body))
     (ha : addresses location = some address) (hroom : refs < maxCount)

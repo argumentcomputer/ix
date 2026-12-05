@@ -11,6 +11,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 open IxCC.Fir (Var)
@@ -24,7 +26,7 @@ theorem mem_of_refsIn_pos {l : Nat} : ∀ {xs : List RVal}, 0 < refsIn l xs → 
       exact List.mem_cons_of_mem _ (mem_of_refsIn_pos h)
 
 /-- Values kept for the remaining tokens and for the external owners are kept for both. -/
-theorem preserved_hold {H H' : Heap} {external : Nat → Nat} {held : List RVal}
+theorem preserved_hold {H H' : Heap nc} {external : Nat → Nat} {held : List RVal}
     (hheld : ∀ root, root ∈ held → H.value? root = H'.value? root)
     (hext : ∀ root, ExternalRoot external root → H.value? root = H'.value? root) :
     ExternalPreserved H H' (holdRoots external held) := by
@@ -40,7 +42,7 @@ theorem preserved_hold {H H' : Heap} {external : Nat → Nat} {held : List RVal}
     | lit _ | ctor0 _ | erased => exact hext _ trivial
   rw [← hv]; exact hd
 
-theorem asCtor_inc {H H' : Heap} {K : Lam.Known} {u v : RVal} {key : Key.CtorKey} {fs : List RVal}
+theorem asCtor_inc {H H' : Heap nc} {K : Lam.Known} {u v : RVal} {key : Key.CtorKey} {fs : List RVal}
     (hi : Rc.inc H u 1 = some H') (hac : v.asCtor K H = some (key, fs)) :
     v.asCtor K H' = some (key, fs) := by
   cases u with
@@ -65,41 +67,37 @@ theorem asCtor_inc {H H' : Heap} {K : Lam.Known} {u v : RVal} {key : Key.CtorKey
             cases hi
             have hl : l < H.size := Proof.cell?_some hc
             cases v with
-            | lit lit => cases lit with | str _ => exact hac | nat n => cases n <;> exact hac
-            | ctor0 _ | erased => exact hac
             | loc k =>
-              cases hk : H.cell? k with
-              | none => simp [RVal.asCtor, hk] at hac
-              | some ck =>
-                cases ck with
-                | dead => simp [RVal.asCtor, hk] at hac
-                | live rk mk bk =>
-                  simp only [RVal.asCtor, hk] at hac
-                  rw [RVal.asCtor, setCell_cell H l _ hl k]
-                  by_cases he : l = k
-                  · subst he; rw [hc] at hk
-                    obtain ⟨-, rfl, rfl⟩ := Cell.live.inj (Option.some.inj hk)
-                    simp only [↓reduceIte]; exact hac
-                  · rw [ite_eq_right he, hk]; exact hac
+              rw [RVal.asCtor_loc] at hac ⊢
+              rw [setCell_cell H l _ hl k]
+              by_cases he : l = k
+              · subst he
+                rw [hc] at hac
+                simp only [↓reduceIte]
+                simpa using hac
+              · rw [ite_eq_right he]; exact hac
+            | lit _ | ctor0 _ | erased =>
+              rw [Proof.asCtor_imm K _ H (fun _ h => by cases h)]; exact hac
 
-theorem asCtor_alloc {H : Heap} {K : Lam.Known} {b : Body} {v : RVal} {key : Key.CtorKey}
+theorem asCtor_alloc {H : Heap nc} {K : Lam.Known} {b : Body} {v : RVal} {key : Key.CtorKey}
     {fs : List RVal} (hac : v.asCtor K H = some (key, fs)) :
     v.asCtor K (H.alloc .rc b).2 = some (key, fs) := by
   cases v with
-  | lit lit => cases lit with | str _ => exact hac | nat n => cases n <;> exact hac
-  | ctor0 _ | erased => exact hac
   | loc k =>
+    rw [RVal.asCtor_loc] at hac ⊢
     cases hk : H.cell? k with
-    | none => simp [RVal.asCtor, hk] at hac
+    | none => simp [hk] at hac
     | some ck =>
       have hlt : k < H.size := Proof.cell?_some hk
       have hne : k ≠ H.cells.size := Nat.ne_of_lt hlt
       have hcell : (H.alloc .rc b).2.cell? k = H.cell? k := by
         simp only [Heap.alloc, Heap.cell?, Array.getElem?_push, hne, ↓reduceIte]
-      simpa [RVal.asCtor, hcell] using hac
+      rw [hcell]; exact hac
+  | lit _ | ctor0 _ | erased =>
+    rw [Proof.asCtor_imm K _ H (fun _ h => by cases h)]; exact hac
 
 section
-variable {functions : Signatures} {H : Heap} {external : Nat → Nat} {live : List Var}
+variable {functions : Signatures} {H : Heap nc} {external : Nat → Nat} {live : List Var}
   {Γ : Ctx} {ρf : Fir.Env} {ρo : Own.Env} {owned : List RVal} {lex : Joins} {Δ : JCtx}
   {Jf : List Fir.JEntry} {Jo : List JEntry} {borrows : BorrowSigs} {uniqs : UniqSigs}
   {retUniq : Bool} {ctors : List Lam.CtorInfo} {K : Lam.Known} {priv : Nat → Prop}

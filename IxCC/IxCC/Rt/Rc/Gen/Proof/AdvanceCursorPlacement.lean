@@ -2,12 +2,14 @@ import IxCC.Rt.Rc.Gen.Proof.PartitionAdvance
 import IxCC.Rt.Rc.Gen.Proof.ResumeStep
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 
 theorem ReleaseInvariant.advance_pending_exact
-    {heap addresses mem external current top tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current top tail context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current (top :: tail)
       context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (ha : parent.address = top.address)
@@ -74,7 +76,7 @@ theorem ReleaseInvariant.advance_pending_exact
         exact ⟨top :: earlier, frame, later, by simp [ht], hloc, had, hcls, hsuf, hpred⟩
 
 theorem ReleaseInvariant.advance_cursors_placed
-    {heap addresses mem external current top tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current top tail context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current (top :: tail)
       context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (ha : parent.address = top.address)

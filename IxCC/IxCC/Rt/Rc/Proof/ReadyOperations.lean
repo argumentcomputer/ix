@@ -4,11 +4,13 @@ import IxCC.Rt.Rc.Proof.IncrementEntry
 import IxCC.Rt.Rc.Proof.FrameReleaseCaller
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 theorem AllocatorReady.increment_ready
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem external context base bump limit slots lists)
     {location refs body address} (hc : heap.cell? location = some (.live refs .dyn body))
     (ha : addresses location = some address) (hroom : refs < maxCount) :
@@ -21,7 +23,7 @@ theorem AllocatorReady.increment_ready
   exact ⟨source, h.after_protected (h.idle.count_protected hc ha _) idle, result⟩
 
 theorem AllocatorReady.release_caller_ready
-    {heap addresses mem external value context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external value context base bump limit slots lists}
     (h : AllocatorReady heap addresses mem
       (fun location => external location + refsIn location [value])
       context base bump limit slots lists)

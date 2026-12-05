@@ -3,11 +3,13 @@ import IxCC.Rt.Rc.Gen.Proof.ReadyOperations
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs
 
-theorem canDup_live {H : Heap} {location : Nat} (permission : CanDup H (.loc location)) :
+theorem canDup_live {H : Heap nc} {location : Nat} (permission : CanDup H (.loc location)) :
     ∃ refs body, H.cell? location = some (.live refs .dyn body) := by
   cases cell : H.cell? location with
   | none => simp [CanDup, dynCount, cell] at permission
@@ -23,7 +25,7 @@ theorem canDup_live {H : Heap} {location : Nat} (permission : CanDup H (.loc loc
 The actual instruction can therefore consume a freshly borrowed register.
 No target count-capacity hypothesis is needed. -/
 theorem increment_ready_tokens
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {x : Fir.Var} {value : RVal}
     (before : Tokens H external held live ρf ρo roots)
     (lookup : ρo.get? x = some value) (permission : CanDup H value)
@@ -80,7 +82,7 @@ theorem increment_ready_tokens
 /-- Move the freshly created occurrence into the lexical root list. The
 register was already bound by projection; this step only records ownership. -/
 theorem Tokens.activate
-    {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+    {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env} {x : Fir.Var}
     {value : RVal} {logical : Fir.Val}
     (before : Tokens H external (value :: held) live ρf ρo roots)

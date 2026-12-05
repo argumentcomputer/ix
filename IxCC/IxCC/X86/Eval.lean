@@ -221,6 +221,7 @@ def executeInstr (runtime : Runtime) (checked : Checked)
       match producer.exec pargs core {} with
       | .error fault => machine.afterRow (.error fault)
       | .ok (core, flags) => machine.afterRow (consumer.exec cargs core flags)
+  | .chain first rest => machine.afterRow (execChain (first :: rest) core {})
   | .unwind source =>
       match unwindRow.exec [.reg .rsp, .mem source] core {} with
       | .error fault => machine.afterRow (.error fault)

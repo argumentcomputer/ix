@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Gen.Proof.ReleaseInvariant
 import IxCC.Rt.Rc.Proof.AllocBump
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
@@ -10,7 +12,7 @@ open IxCC.Rt.Proof
 ownership invariant. These are actual memory facts, not promises that the
 allocator succeeds. The same external field tokens remain owned throughout
 reservation; publication consumes them in the next interface. -/
-structure AllocatorReady (cmax : Nat) (heap : Own.Heap) (addresses : AddressMap) (mem : X86.Memory)
+structure AllocatorReady (cmax : Nat) (heap : Own.Heap nc) (addresses : AddressMap) (mem : X86.Memory)
     (external : Nat → Nat) (context base bump limit : Word) (slots : List Slot)
     (lists : Nat → List Word) : Prop where
   idle : ReleaseInvariant cmax heap addresses mem external none [] context base bump limit slots lists

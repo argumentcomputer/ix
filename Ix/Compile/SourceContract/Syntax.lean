@@ -264,18 +264,15 @@ open Lean Parser
   nonReservedSymbol "__ix_binder_internal" >> numLit >> ident >> numLit >> numLit >> numLit >>
   "(" >> termParser >> ")"
 
-/-! ### Scoped `DefAsserts` attribute parsers (ZERO `TokenTable` entries) -/
-
-@[expose] def ix_modes_no_rc := leading_parser nonReservedSymbol "no_rc"
-@[expose] def ix_modes_no_alloc := leading_parser nonReservedSymbol "no_alloc"
-@[expose] def ix_modes_bounded_stack := leading_parser nonReservedSymbol "bounded_stack"
+/-! The `DefAsserts` attribute parsers (`ix_modes_no_rc`, `ix_modes_no_alloc`,
+`ix_modes_bounded_stack`, in this namespace) are declared in `IxCK.Source.AssertsAttr`, so that
+IxCC's libraries can use the attributes; `Ix.Compile.SourceContract.Elab` imports it. -/
 
 -- Register syntax node kinds locally without exporting ANY global parser.
 section
 attribute [local term_parser] annotatedType annotatedFun annotatedForall annotatedDepArrow annotatedArrow annotatedLet
 attribute [local doElem_parser] doAnnotatedLet
 attribute [local command_parser] declaration annotatedStructure annotatedInductive
-attribute [local attr_parser] ix_modes_no_rc ix_modes_no_alloc ix_modes_bounded_stack
 end
 
 end Ix.Compile.SourceSyntax

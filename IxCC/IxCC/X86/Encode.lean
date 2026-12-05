@@ -226,6 +226,11 @@ def encodeList (o : Op) (args : List Arg) : List UInt8 :=
 
 def encodeOp (o : Op) (args : List Arg) : ByteArray := bytes (encodeList o args)
 
+/-- The rows of a flag chain, back to back. -/
+def encodeRowsList : List (Op × List Arg) → List UInt8
+  | [] => []
+  | part :: rest => encodeList part.1 part.2 ++ encodeRowsList rest
+
 /-! ## Chunks and control -/
 
 inductive FixupTarget where
@@ -264,6 +269,7 @@ def rel32 (o : Op) (target : FixupTarget) : Chunk :=
 def encodeInstr : Instr → Chunk
   | .op o args => .raw (encodeOp o args)
   | .fused producer pargs consumer cargs => .raw (encodeOp producer pargs ++ encodeOp consumer cargs)
+  | .chain first rest => .raw (bytes (encodeRowsList (first :: rest)))
   | .unwind source => .raw (encodeOp unwindRow [.reg .rsp, .mem source])
   | .call target => rel32 Op.callRel32 (.block target)
   | .callRuntime intrinsic => rel32 Op.callRel32 (.intrinsic intrinsic)

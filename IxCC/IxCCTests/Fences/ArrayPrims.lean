@@ -70,6 +70,25 @@ every pass uses (`IxCC/Sem/ValModel.lean`). Expected messages are preserved verb
 /-- info: 'IxCC.Src.ArrOp.neverResource' depends on axioms: [propext] -/
 #guard_msgs in #print axioms IxCC.Src.ArrOp.neverResource
 
+/-! The two representation primitives of `Nat` (`ArrOp.toLimbs`, `ArrOp.ofLimbs`): parametric
+(their elements are literals, which a value relation reads as equal literals), and in a lawful
+model `ofLimbs` inverts `toLimbs` (`NatRep.LimbsBijection`). -/
+
+/-- info: 'IxCC.Src.ArrOp.forall2_map_nat' does not depend on any axioms -/
+#guard_msgs in #print axioms IxCC.Src.ArrOp.forall2_map_nat
+
+/-- info: 'IxCC.Src.ArrOp.limbVals_rel' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Src.ArrOp.limbVals_rel
+
+/-- info: 'IxCC.Src.ArrOp.limbVals_map_nat' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Src.ArrOp.limbVals_map_nat
+
+/-- info: 'IxCC.Src.ArrOp.eval_toLimbs' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Src.ArrOp.eval_toLimbs
+
+/-- info: 'IxCC.Src.ArrOp.eval_ofLimbs_limbsOf' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Src.ArrOp.eval_ofLimbs_limbsOf
+
 /-! The array value encoding below erasure (decision D1: a constructor value under the reserved
 key `Key.CtorKey.arr`): every Anf relation of the `Base` shape, closure conversion's relation and
 Lam-to-Anf conversion's relation respect the value models (`Sem.ModelRel`), and the

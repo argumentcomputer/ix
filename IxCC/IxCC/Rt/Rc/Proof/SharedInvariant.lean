@@ -4,13 +4,15 @@ import IxCC.Rt.Rc.Proof.CountFree
 import IxCC.Rt.Rc.Proof.RecycleFrames
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 /-- Full current shared-reference transition: exact source count update,
 actual count bytes, and all live/pending/free/context invariants. -/
 theorem ReleaseInvariant.shared_complete
-    {heap addresses mem external location frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external location frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external (some (.loc location)) frames
       context base bump limit slots lists)
     {rc body address} (hc : heap.cell? location = some (.live (rc+2) .dyn body))

@@ -74,13 +74,15 @@ def eqnProposal (p : Program) (index : AddrMap CId) (prop : Proposal) :
   return (f, ← checkEqn p f thm)
 
 /-- A `word` proposal (stage W1): its subject is a pinned word operation, its theorem the
-operation's stored equation (`checkWord`). -/
+operation's stored equation (`checkWord`); or (stage W-a) its theorem states, for its subject at
+any address, the equation of a limb component named by statement (`statementWordOp?`). -/
 def wordProposal (cfg : Config) (p : Program) (index : AddrMap CId)
     (prop : Proposal) : Except String (CId × Resolve) := do
   let f ← resolveHint index prop.subject "subject"
   let some ta := prop.theorem? | throw "word: missing theorem"
   let thm ← resolveHint index ta "theorem"
-  let some (w, op) := Pinned.wordAt? p.known.pins (p.addr f)
+  let some (w, op) := (Pinned.wordAt? p.known.pins (p.addr f)).orElse
+      fun _ => (statementWordOp? p f thm).map (.w64, ·)
     | throw "word: the subject is not a pinned word operation"
   checkWord cfg p f w op thm
   return (f, .word w op thm)

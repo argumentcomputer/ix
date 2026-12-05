@@ -8,11 +8,13 @@ import IxCC.Own.Plain.Proof.Scalars
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC IxCC.Cfg.Rc IxCC.Cfg.Rc.Native
 open IxCC.Cfg.Rc.Native.Spec IxCC.Rt.Rc.Procs
 
-theorem source_projection {F : Fir.Program} {H : Own.Heap} {external : Nat → Nat}
+theorem source_projection {F : Fir.Program} {H : Own.Heap nc} {external : Nat → Nat}
     {live : List Fir.Var} {sourceEnv : Fir.Env} {ownedEnv : Own.Env} {roots : List Own.RVal}
     (denEnv : Own.Plain.EnvDen H live sourceEnv ownedEnv)
     (balance : Own.Rc.Balance H external roots)

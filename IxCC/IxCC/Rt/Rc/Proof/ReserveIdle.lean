@@ -2,12 +2,14 @@ import IxCC.Rt.Rc.Proof.ReserveChains
 import IxCC.Rt.Rc.Proof.ReserveHeads
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 
 /-- Reserving a free cell leaves the logical heap and every external token
 unchanged. The selected physical slot is reserved, never silently live. -/
 theorem ReleaseInvariant.reserve_idle
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external none [] context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {tail : List Word}
     (hhead : lists target.cls = target.address :: tail)

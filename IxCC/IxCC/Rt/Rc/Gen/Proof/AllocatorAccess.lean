@@ -1,12 +1,14 @@
 import IxCC.Rt.Rc.Gen.Proof.AllocatorReady
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
 
 theorem AllocatorReady.slot_access
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {slot : Slot} (hs : slot ∈ slots) {j : Nat} (hj : j < 8*classWords slot.cls) :
     mem.readable (slot.address+UInt64.ofNat j) = true ∧
@@ -20,7 +22,7 @@ theorem AllocatorReady.slot_access
   · rw [ha]; omega
 
 theorem AllocatorReady.slot_nonzero
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {slot : Slot} (hs : slot ∈ slots) : slot.address ≠ 0 := by
   have hv := h.idle.partition.valid slot hs

@@ -1,6 +1,8 @@
 import IxCC.Rt.Rc.Gen.Proof.InitHeads
 
 namespace IxCC.Rt.Rc.Gen.Init
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs IxCC.Rt.Rc.Procs.Init
 open IxCC.Rt IxCC.Rt.Proof IxCC.Lir
 open IxCC.X86 (Memory)
@@ -13,7 +15,7 @@ theorem empty_ready {T : Lower.Tables} {ctx base limit : Word} {m : Memory}
       WordAt m (freeHeadAddress ctx (UInt64.ofNat cls)) 0)
     (writable : ∀ cls, 1 ≤ cls → cls ≤ maxClass → ∀ j < 8,
       m.writable (freeHeadAddress ctx (UInt64.ofNat cls)+UInt64.ofNat j) = true) :
-    AllocatorReady cmax { cells := #[] } (fun _ => none) m (fun _ => 0)
+    AllocatorReady cmax ({ cells := #[] } : Own.Heap nc) (fun _ => none) m (fun _ => 0)
       ctx base base limit [] (fun _ => []) := by
   have hmc : maxClass = 71 := rfl
   have hfit : ctx.toNat+576 < 2^64 := by
@@ -80,7 +82,7 @@ theorem cxInit_ready {q : Program} {g : FunId}
     ∃ left mem' base limit,
       (∀ k, eval q k [size, budget] mem ctx = .ok ([left], mem')) ∧
       InitPost ctx budget mem mem' ∧
-      AllocatorReady cmax { cells := #[] } (fun _ => none) mem' (fun _ => 0)
+      AllocatorReady cmax ({ cells := #[] } : Own.Heap nc) (fun _ => none) mem' (fun _ => 0)
         ctx base base limit [] (fun _ => []) := by
   have hmc : maxClass = 71 := rfl
   rcases cxInit_cases_exact hq hmain size budget ctx mem with ⟨_, hbad⟩ | ⟨_, hgood⟩

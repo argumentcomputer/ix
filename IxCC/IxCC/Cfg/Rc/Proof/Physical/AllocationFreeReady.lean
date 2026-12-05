@@ -5,6 +5,8 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Own IxCC.Own.Rc
@@ -13,7 +15,7 @@ open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Rc.Procs
 /-- The concrete free-pop allocator followed by actual payload stores yields
 a complete allocator-ready heap with one returned root. The only input tokens
 are the constructor's fields; no allocation-success premise is assumed. -/
-theorem allocation_free_ready {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem allocation_free_ready {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {body : Own.Body} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (ready : Gen.AllocatorReady maxClass heap addresses mem

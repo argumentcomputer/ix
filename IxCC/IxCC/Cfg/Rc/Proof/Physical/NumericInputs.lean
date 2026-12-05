@@ -3,6 +3,8 @@ import IxCC.Rt.Proof.Lang
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
+
+variable {nc : Bool}
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Rt.Rc.Procs IxCC.Own.Rc
 
 theorem numeric_refs (location : Nat) (numbers : List Nat) :
@@ -23,14 +25,14 @@ theorem numeric_selectOwned_refs (location : Nat) :
     simpa [Own.Plain.selectOwnedVals, Own.litArgs] using
       numeric_selectOwned_refs location bs numbers
 
-theorem numeric_selectOwned_balance {H : Own.Heap} {external : Nat → Nat} (bs : List Bool)
+theorem numeric_selectOwned_balance {H : Own.Heap nc} {external : Nat → Nat} (bs : List Bool)
     (numbers : List Nat) (h : Balance H external (Own.litArgs numbers)) :
     Balance H external (Own.Plain.selectOwnedVals bs (Own.litArgs numbers)) := by
   intro location
   have hl := h location
   simpa only [Balance, total, numeric_refs, numeric_selectOwned_refs] using hl
 
-theorem numeric_selectBorrowed_reachable (H : Own.Heap) (external : Nat → Nat) :
+theorem numeric_selectBorrowed_reachable (H : Own.Heap nc) (external : Nat → Nat) :
     ∀ (bs : List Bool) (numbers : List Nat) (v : Own.RVal),
       v ∈ Own.Plain.selectBorrowedVals bs (Own.litArgs numbers) →
       Own.Plain.ReachableFrom H external v
@@ -77,7 +79,7 @@ private theorem mem_selectUniqueVals {bs us : List Bool} {vs : List Own.RVal} {v
         | nil => exact List.mem_cons_of_mem _ (ih (by simpa [Own.Plain.selectUniqueVals] using hv))
         | cons _ us => exact List.mem_cons_of_mem _ (ih (by simpa [Own.Plain.selectUniqueVals] using hv))
 
-theorem numeric_selectUnique_uniq (ctors : List Lam.CtorInfo) (H : Own.Heap) (external : Nat → Nat)
+theorem numeric_selectUnique_uniq (ctors : List Lam.CtorInfo) (H : Own.Heap nc) (external : Nat → Nat)
     (owned : List Own.RVal) (bs us : List Bool) (numbers : List Nat) (v : Own.RVal)
     (hv : v ∈ Own.Plain.selectUniqueVals bs us (Own.litArgs numbers)) :
     Own.Plain.UniqVal ctors H external owned v := by
@@ -85,7 +87,7 @@ theorem numeric_selectUnique_uniq (ctors : List Lam.CtorInfo) (H : Own.Heap) (ex
   trivial
 
 theorem HeapState.numeric_selectOwned {P : Program} {pairs : List (Nat × Cfg.Fun)}
-    {H : Own.Heap} {addresses : AddressMap} {memory : X86.Memory} {external : Nat → Nat}
+    {H : Own.Heap nc} {addresses : AddressMap} {memory : X86.Memory} {external : Nat → Nat}
     {context base bump limit : Lir.Word} {regionBytes : Nat} {slots : List Slot}
     {lists : Nat → List Lir.Word} (bs : List Bool) (numbers : List Nat)
     (before : HeapState P pairs H addresses memory external (Own.litArgs numbers)
@@ -101,7 +103,7 @@ theorem HeapState.numeric_selectOwned {P : Program} {pairs : List (Nat × Cfg.Fu
   rw [roots]
   exact before.ready
 
-theorem numeric_balance (numbers : List Nat) : Balance {} (fun _ => 0) (Own.litArgs numbers) := by
+theorem numeric_balance (numbers : List Nat) : Balance ({} : Own.Heap nc) (fun _ => 0) (Own.litArgs numbers) := by
   intro location
   simp [dynCount, Own.Heap.cell?, edgeCount, total, numeric_refs]
 
@@ -129,9 +131,9 @@ invariant; no cell, capacity or representation premise is manufactured. -/
 theorem HeapState.numeric_roots {P : Program} {pairs : List (Nat × Cfg.Fun)}
     {addresses : AddressMap} {memory : X86.Memory} {context base bump limit : Lir.Word}
     {regionBytes : Nat} {slots : List Slot} {lists : Nat → List Lir.Word}
-    (before : HeapState P pairs {} addresses memory (fun _ => 0) []
+    (before : HeapState P pairs ({} : Own.Heap) addresses memory (fun _ => 0) []
       context base bump limit regionBytes slots lists) (numbers : List Nat) :
-    HeapState P pairs {} addresses memory (fun _ => 0) (Own.litArgs numbers)
+    HeapState P pairs ({} : Own.Heap) addresses memory (fun _ => 0) (Own.litArgs numbers)
       context base bump limit regionBytes slots lists := by
   have roots : holdRoots (fun _ => 0) (Own.litArgs numbers) = holdRoots (fun _ => 0) [] := by
     funext location
@@ -142,8 +144,8 @@ theorem HeapState.numeric_roots {P : Program} {pairs : List (Nat × Cfg.Fun)}
 
 theorem numeric_inputs {P : Program} (pairs : List (Nat × Cfg.Fun))
     {numbers : List Nat} {words : List Lir.Word} (encoded : Rt.natWords numbers = some words) :
-    Sem.Forall2 (Own.Proof.Den {}) (Own.litArgs numbers) (Fir.litArgs numbers) ∧
-      Balance {} (fun _ => 0) (Own.litArgs numbers) ∧
+    Sem.Forall2 (Own.Proof.Den ({} : Own.Heap)) (Own.litArgs numbers) (Fir.litArgs numbers) ∧
+      Balance ({} : Own.Heap) (fun _ => 0) (Own.litArgs numbers) ∧
       Rt.Proof.ListRel (fun value word => valueWord (fun _ => none) value = some word)
         (Own.litArgs numbers) words ∧
       (∀ value ∈ Own.litArgs numbers, ValueCtorOk (tablesOf P pairs) value) :=

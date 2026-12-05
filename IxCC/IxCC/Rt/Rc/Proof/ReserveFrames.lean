@@ -4,11 +4,13 @@ import IxCC.Rt.Rc.Proof.AdvanceFrames
 import IxCC.Rt.Rc.Proof.ProtectedOps
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.reserve_slot_frame
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target slot : Slot} (ht : target ∈ slots) (hs : slot ∈ slots) (hne : slot ≠ target)
     {fields : Nat} (hc : target.cls = smallClass fields) (tag : Nat) (next : Word) :
@@ -31,7 +33,7 @@ theorem ReleaseInvariant.reserve_slot_frame
   · exact last
 
 theorem ReleaseInvariant.reserve_live
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) (hk : target.kind = .free)
     {fields : Nat} (hc : target.cls = smallClass fields) (tag : Nat) (next : Word) :
@@ -45,7 +47,7 @@ theorem ReleaseInvariant.reserve_live
   cases hkind
 
 theorem ReleaseInvariant.reserve_protected
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots)
     {fields : Nat} (hc : target.cls = smallClass fields) (tag : Nat) (next : Word) :

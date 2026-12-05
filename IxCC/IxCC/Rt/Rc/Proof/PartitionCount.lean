@@ -2,9 +2,13 @@ import IxCC.Own.Rc.Heap
 import IxCC.Rt.Rc.Proof.LiveMemory
 
 namespace IxCC.Rt.Rc.Procs
+
+variable {nc : Bool}
+
+variable {nc : Bool}
 open IxCC.Own IxCC.Own.Rc
 
-theorem ArenaPartition.update_count {heap addresses base bump limit slots}
+theorem ArenaPartition.update_count {heap : Own.Heap nc} {addresses base bump limit slots}
     (h : ArenaPartition heap addresses base bump limit slots)
     {location refs body} (hc : heap.cell? location = some (.live refs .dyn body))
     (newRefs : Nat) :

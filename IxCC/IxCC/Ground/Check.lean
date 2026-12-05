@@ -627,7 +627,9 @@ def recSitesB (r : CId) : Bool :=
 those three and its rules' fields (`RecFields`), its rule bodies (`RecBodies`) and its rule bodies'
 sites typed by the direct route (`RecSites`); where it is of class `ordinary` (W-c), the first three,
 its rules as ι with parameters reads them (`RecOrdRules`), its rule bodies with self-calls
-(`RecBodiesSelf`) and its rule bodies' sites (`RecSites`). -/
+(`RecBodiesSelf`) and its rule bodies' sites (`RecSites`); where it is of class `noParamsRec` (IxMP
+lane R, class 1), `ordinary`'s six and its rules' constructors without level parameters
+(`RecCtorsNoLevels`). -/
 def recShapeB (c : CId) : Bool :=
   match p.decl? c with
   | some (.recr ..) =>
@@ -640,7 +642,11 @@ def recShapeB (c : CId) : Bool :=
           recFieldsB env (κ c) && recBodiesB p env κ lpsOf c && recSitesB p env κ lpsOf c)) &&
       (recClassB p env κ c != some .ordinary ||
         (recTeleB env (κ c) && recProgB p κ Sl c && recCtorsRawB p env κ c &&
-          recOrdRulesB env (κ c) && recBodiesSelfB p env κ lpsOf c && recSitesB p env κ lpsOf c))
+          recOrdRulesB env (κ c) && recBodiesSelfB p env κ lpsOf c && recSitesB p env κ lpsOf c)) &&
+      (recClassB p env κ c != some .noParamsRec ||
+        (recTeleB env (κ c) && recProgB p κ Sl c && recCtorsRawB p env κ c &&
+          recOrdRulesB env (κ c) && recBodiesSelfB p env κ lpsOf c && recSitesB p env κ lpsOf c &&
+          recCtorsNoLevelsB env (κ c)))
   | _ => true
 
 def primB (c : CId) : Bool :=
@@ -707,6 +713,34 @@ def projB (c : CId) : Bool :=
       (nf == 0 || !decide (c₁ ∈ Sl) || neverPropB env (κ c))
     | _ => true
   | _ => true
+
+/-- **A structure whose every field is a proof** (IxMP lane R, task 3): a one-constructor
+inductive of `Sl`, stored as an inductive, whose projection table names its constructor at every
+field and records a field sort that is always zero (`fieldSort`, the projection's `Prop` guard
+level). `Ix.Kernel.ProjLaw` reads a field out of its constructor at every level, a proposition or
+not, because its guard (structure sort zero implies field sort zero) always holds: `And`, `Iff`.
+A structure with a field that is not a proof (`Exists`'s witness, `Subtype`'s value) is not one. -/
+def projPropB (c : CId) : Bool :=
+  match p.decl? c with
+  | some (.induct _ _ _ _ _ [c₁]) =>
+    match env.find? (κ c₁) with
+    | some (.ctorInfo _ _ nf) =>
+      (match env.find? (κ c) with
+        | some (.indInfo ..) => true
+        | _ => false) &&
+      (List.range nf).all fun i =>
+        match env.findProj? (κ c) i with
+        | some e => decide (e.ctor = κ c₁) &&
+            decide (Level.zeronessOf e.fieldSort = PropWhen.ifAllZero [])
+        | none => false
+    | _ => true
+  | _ => true
+
+/-- **The `proj` conjunct** (relaxed by IxMP lane R, task 3): `projB` (a structure that is never a
+proposition, or whose constructor is not in `Sl`), or `projPropB` (a structure whose every field is
+a proof). -/
+def projGB (c : CId) : Bool :=
+  projB p env κ Sl c || projPropB p env κ c
 
 def boolPinB (b : Bool) : Bool :=
   match (if b then p.known.boolTrue else p.known.boolFalse) with
@@ -844,7 +878,7 @@ def checkPartsWith (adm : List RecClass) (p : Program) (env : KEnv) (κ : CId �
    ("caseRec", Sl.all (caseRecB p env κ)),
    ("defn", Sl.all (defnB p env κ Sl)),
    ("eqnNames", Sl.all (eqnNamesB p Sl)),
-   ("proj", Sl.all (projB p env κ Sl)),
+   ("proj", Sl.all (projGB p env κ Sl)),
    ("pins", pinsB p env κ Sl),
    ("natBasis", natBasisB env),
    ("eqBasis", eqBasisB env),
@@ -1166,7 +1200,7 @@ theorem recShape_of {c : CId} (h : recShapeB p env κ lpsOf Sl c = true) :
   unfold recShapeB at h
   rw [hd] at h
   simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq] at h
-  obtain ⟨⟨⟨⟨h1, h2⟩, h4⟩, -⟩, -⟩ := h
+  obtain ⟨⟨⟨⟨⟨h1, h2⟩, h4⟩, -⟩, -⟩, -⟩ := h
   refine ⟨recStored_of_check h1, fun hk => ?_, fun hk => ?_⟩
   · rcases h2 with h2 | ⟨h2, h3⟩
     · exact absurd hk h2
@@ -1188,7 +1222,7 @@ theorem recShapeNoParams_of {c : CId} (h : recShapeB p env κ lpsOf Sl c = true)
   unfold recShapeB at h
   rw [hd] at h
   simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq] at h
-  obtain ⟨⟨-, h7⟩, -⟩ := h
+  obtain ⟨⟨⟨-, h7⟩, -⟩, -⟩ := h
   rcases h7 with h7 | ⟨⟨⟨⟨⟨h7, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩
   · exact absurd hk h7
   · exact ⟨recTele_of_check h7, recProg_of_check h8, recCtorsRaw_of_check h9,
@@ -1207,11 +1241,31 @@ theorem recShapeOrdinary_of {c : CId} (h : recShapeB p env κ lpsOf Sl c = true)
   unfold recShapeB at h
   rw [hd] at h
   simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq] at h
-  obtain ⟨-, h7⟩ := h
+  obtain ⟨⟨-, h7⟩, -⟩ := h
   rcases h7 with h7 | ⟨⟨⟨⟨⟨h7, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩
   · exact absurd hk h7
   · exact ⟨recTele_of_check h7, recProg_of_check h8, recCtorsRaw_of_check h9,
       recOrdRules_of_check h10, recBodiesSelf_of_check h11, recSites_of_check h12⟩
+
+/-- The `recShape` conjunct gives, at a recursor of class `noParamsRec` (IxMP lane R, class 1),
+`ordinary`'s six facts and its rules' constructors stored without level parameters. -/
+theorem recShapeNoParamsRec_of {c : CId} (h : recShapeB p env κ lpsOf Sl c = true) :
+    ∀ sf kk lvls np nmot nmin ni ind rules ty,
+      p.decl? c = some (.recr sf kk lvls np nmot nmin ni ind rules ty) →
+      recClassB p env κ c = some .noParamsRec →
+        RecTele env (κ c) ∧ RecProg p κ (· ∈ Sl) c ∧ RecCtorsRaw p env κ c ∧ RecOrdRules env (κ c) ∧
+          RecBodiesSelf p env κ lpsOf c ∧ RecSites p env κ lpsOf c ∧
+          RecCtorsNoLevels env (κ c) := by
+  intro sf kk lvls np nmot nmin ni ind rules ty hd hk
+  unfold recShapeB at h
+  rw [hd] at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne, ne_eq] at h
+  obtain ⟨-, h7⟩ := h
+  rcases h7 with h7 | ⟨⟨⟨⟨⟨⟨h7, h8⟩, h9⟩, h10⟩, h11⟩, h12⟩, h13⟩
+  · exact absurd hk h7
+  · exact ⟨recTele_of_check h7, recProg_of_check h8, recCtorsRaw_of_check h9,
+      recOrdRules_of_check h10, recBodiesSelf_of_check h11, recSites_of_check h12,
+      recCtorsNoLevels_of_check h13⟩
 
 theorem prim_of {c : CId} (h : primB p env κ c = true) :
     ∀ op, p.table.resolveOf c = some (.prim op) → κ c = primKey op ∧
@@ -1305,6 +1359,53 @@ theorem projSort_of {s : CId} (h : projB p env κ Sl s = true) :
     simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
       decide_eq_false_iff_not, decide_eq_true_eq] at hall
     exact hall.2.resolve_left (fun hn => hn hc)
+
+/-- The relaxed `proj` conjunct's projection table names the constructor at every field (as
+`proj_of`; IxMP lane R, task 3). -/
+theorem projG_of {s : CId} (h : projGB p env κ Sl s = true) :
+    ∀ sf lvls np ni ty c, p.decl? s = some (.induct sf lvls np ni ty [c]) →
+      ∀ cvC np' nf, env.find? (κ c) = some (.ctorInfo cvC np' nf) → ∀ i, i < nf →
+        ∃ entry, env.findProj? (κ s) i = some entry ∧ entry.ctor = κ c := by
+  intro sf lvls np ni ty c hd cvC np' nf hf i hi
+  simp only [projGB, Bool.or_eq_true] at h
+  rcases h with h | h
+  · exact proj_of h sf lvls np ni ty c hd cvC np' nf hf i hi
+  · simp only [projPropB, hd, hf, Bool.and_eq_true] at h
+    have hall := List.all_eq_true.mp h.2 i (List.mem_range.mpr hi)
+    split at hall
+    · rename_i e he
+      simp only [Bool.and_eq_true] at hall
+      exact ⟨e, he, of_decide_eq_true hall.1⟩
+    · exact absurd hall (by simp)
+
+/-- **The relaxed `proj` conjunct's sort facts** (IxMP lane R, task 3): at a structure whose
+constructor is in `Sl` and has fields, the structure is stored as an inductive, and each table
+entry's structure sort is never zero or its field sort is always zero: the two cases in which
+`Ix.Kernel.ProjLaw`'s `Prop` guard holds at every level (`proj_conG`). -/
+theorem projSortG_of {s : CId} (h : projGB p env κ Sl s = true) :
+    ∀ sf lvls np ni ty c, p.decl? s = some (.induct sf lvls np ni ty [c]) → c ∈ Sl →
+      ∀ cvC np' nf, env.find? (κ c) = some (.ctorInfo cvC np' nf) → 0 < nf →
+        (∃ cvT caps, env.find? (κ s) = some (.indInfo cvT caps)) ∧
+          ∀ i, i < nf → ∀ entry, env.findProj? (κ s) i = some entry →
+            Level.zeronessOf entry.structSort = PropWhen.never ∨
+              Level.zeronessOf entry.fieldSort = PropWhen.ifAllZero [] := by
+  intro sf lvls np ni ty c hd hc cvC np' nf hf hnf
+  simp only [projGB, Bool.or_eq_true] at h
+  rcases h with h | h
+  · obtain ⟨hnp, hss⟩ := projSort_of h sf lvls np ni ty c hd hc cvC np' nf hf hnf
+    obtain ⟨cvT, caps, s', hT, -, -⟩ := hnp
+    exact ⟨⟨cvT, caps, hT⟩, fun i hi entry hent => .inl (hss i hi entry hent)⟩
+  · simp only [projPropB, hd, hf, Bool.and_eq_true] at h
+    obtain ⟨hind, hall⟩ := h
+    refine ⟨?_, fun i hi entry hent => ?_⟩
+    · split at hind
+      · rename_i cvT caps hT
+        exact ⟨cvT, caps, hT⟩
+      · exact absurd hind (by simp)
+    · have hi' := List.all_eq_true.mp hall i (List.mem_range.mpr hi)
+      rw [hent] at hi'
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hi'
+      exact .inr hi'.2
 
 theorem boolPin_of {b : Bool} (h : boolPinB p env κ Sl b = true) :
     ∀ c, (if b then p.known.boolTrue else p.known.boolFalse) = some c →
@@ -1450,6 +1551,11 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
           obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
           exact recShapeOrdinary_of (all (f := recShapeB p env κ lpsOf Sl) "recShape"
             (by simp [checkParts, checkPartsWith]) (by decide) r hr) sf kk lvls np nmot nmin ni ind rules ty hd
+            hk
+        noParamsRec := fun r hr hk => by
+          obtain ⟨sf, kk, lvls, np, nmot, nmin, ni, ind, rules, ty, hd⟩ := recClassB_recr hk
+          exact recShapeNoParamsRec_of (all (f := recShapeB p env κ lpsOf Sl) "recShape"
+            (by simp [checkParts, checkPartsWith]) (by decide) r hr) sf kk lvls np nmot nmin ni ind rules ty hd
             hk },
       fun c hc => noQuot_of (all (f := declOkB p env κ admittedClasses) "declOk"
         (by simp [checkParts, checkPartsWith]) (by decide) c hc),
@@ -1462,8 +1568,8 @@ theorem groundFactsWKS_of_sansKS {ann : IxCC.Src.Relevance.Ann} {Wd : Prop} {K :
       hK,
       fun c hc => defn_of (all "defn" (by simp [checkParts, checkPartsWith]) (by decide) c hc),
       fun c thm body hc hr => eqnNames_of (all "eqnNames" (by simp [checkParts, checkPartsWith]) (by decide) c hc) thm body hr,
-      fun s hc => proj_of (all (f := projB p env κ Sl) "proj" (by simp [checkParts, checkPartsWith]) (by decide) s hc),
-      fun s hc => projSort_of (all (f := projB p env κ Sl) "proj" (by simp [checkParts, checkPartsWith]) (by decide) s hc),
+      fun s hc => projG_of (all (f := projGB p env κ Sl) "proj" (by simp [checkParts, checkPartsWith]) (by decide) s hc),
+      fun s hc => projSortG_of (all (f := projGB p env κ Sl) "proj" (by simp [checkParts, checkPartsWith]) (by decide) s hc),
       fun c hc => by simp only [hc, decide_eq_true_eq] at hz; exact hz,
       fun c hc => by simp only [hc, decide_eq_true_eq] at hs; exact hs, ?_⟩
     intro b c hbc

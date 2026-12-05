@@ -15,12 +15,16 @@
   that evaluates them as primitives takes their meaning from, and names each in
   the output's `theorems` list with its operation (`theorems`, `toJson`): nothing
   in a program refers to such a theorem, so a consumer that reads only what a
-  program reaches finds it there.
+  program reaches finds it there. Under the same switch it adds the stored equations of the
+  pinned `Array` operations the roots reach outside theorems, with the `List` helpers a
+  consumer's grounding reads (`Ix.Compile.ArrayEquations`); a closure that reaches no `Array`
+  operation is unchanged by them.
 -/
 module
 public import Lean.Meta.Eqns
 public import Ix.EnvScope
 public import Ix.Compile.WordEquations
+public import Ix.Compile.ArrayEquations
 -- The structural, well-founded and `partial_fixpoint` equation generators
 -- register themselves with `Lean.Meta.getUnfoldEqnFor?` when this module's
 -- initializers run; without them it finds no unfolding theorem.
@@ -88,12 +92,26 @@ where
     let closed := Ix.EnvScope.collectSelectedDeps env seeds
     -- With `words`, the stored equations of the fixed-width word operations reached from `roots`
     -- outside theorems (`Ix.Compile.WordEquations`), added once each, as seeds.
-    let wordEqns := if words then
-        Ix.Compile.WordEquations.neededFor env (Ix.Compile.WordEquations.reachedOutsideTheorems env roots)
-      else []
+    let reached := if words then Ix.Compile.WordEquations.reachedOutsideTheorems env roots else {}
+    let wordEqns := if words then Ix.Compile.WordEquations.neededFor env reached else []
     if !wordEqns.isEmpty then
       let env ← Ix.Compile.WordEquations.add env wordEqns
       return ← loop env (seeds ++ wordEqns.map (·.theoremName)) visited found failed
+    -- With `words`, the stored equations of the pinned `Array` operations reached from `roots`
+    -- outside theorems, with the `List` helpers (`Ix.Compile.ArrayEquations`), added once each, as
+    -- seeds. None when no `Array` operation is reached.
+    let arrayEqns := if words then
+        Ix.Compile.ArrayEquations.neededFor env
+          (Ix.Compile.ArrayEquations.reachedOutsideTheorems env roots)
+      else []
+    if !arrayEqns.isEmpty then
+      let env ← Ix.Compile.WordEquations.add env arrayEqns
+      return ← loop env (seeds ++ arrayEqns.map (·.theoremName)) visited found failed
+    -- the theorems, proved where the functions are, of the limb components named by statement
+    let statementThms := (Ix.Compile.WordEquations.statementTheoremsFor env reached).filter
+      (!seeds.contains ·)
+    if !statementThms.isEmpty then
+      return ← loop env (seeds ++ statementThms) visited found failed
     let pending := closed.filterMap fun (name, _) =>
       if visited.contains name then none else some name
     if pending.isEmpty then
@@ -104,8 +122,9 @@ where
     loop env (seeds ++ equations) visited (found ++ newFound) (failed ++ newFailed)
 
 /-- A theorem the closure carries for a consumer, named with its subject and a
-kind. One kind so far, `word`: a fixed-width word operation (the subject,
-`UInt64.add`) and its stored equation (`Ix.Compile.WordEquations`). A consumer
+kind: `word`, a fixed-width word operation (the subject, `UInt64.add`) and its
+stored equation (`Ix.Compile.WordEquations`); `array`, a pinned `Array` operation
+(`Array.push`) and its stored equation (`Ix.Compile.ArrayEquations`). A consumer
 that reads only what a program reaches finds such a theorem through this list,
 since nothing in the program names it. -/
 structure TheoremProposal where
@@ -115,11 +134,22 @@ structure TheoremProposal where
   deriving Inhabited, Repr, BEq
 
 /-- The theorem proposals of a closed constant list: every word equation it
-holds, with its operation. -/
+holds, with its operation, and every theorem of a limb component named by statement
+(`WordEquations.statementPinned`) it holds with its function. -/
 def theorems (closed : List Lean.Name) : Array TheoremProposal :=
   let present : Lean.NameSet := closed.foldl (·.insert ·) {}
-  (Ix.Compile.WordEquations.all.filter (present.contains ·.theoremName)).toArray.map fun e =>
-    { kind := "word", subject := e.operation, «theorem» := e.theoremName }
+  let words : Array TheoremProposal :=
+    (Ix.Compile.WordEquations.all.filter (present.contains ·.theoremName)).toArray.map fun e =>
+      { kind := "word", subject := e.operation, «theorem» := e.theoremName }
+  let statements : Array TheoremProposal :=
+    (Ix.Compile.WordEquations.statementPinned.filter fun (f, thm) =>
+      present.contains f && present.contains thm).toArray.map fun (f, thm) =>
+      { kind := "word", subject := f, «theorem» := thm }
+  -- every `Array` equation it holds, with its operation (`Ix.Compile.ArrayEquations`, kind `array`)
+  let arrays : Array TheoremProposal :=
+    (Ix.Compile.ArrayEquations.equations.filter (present.contains ·.theoremName)).toArray.map
+      fun e => { kind := "array", subject := e.operation, «theorem» := e.theoremName }
+  words ++ statements ++ arrays
 
 /-- The associations as JSON (`ix/compile-equations/2`): the format name, the
 associations sorted by the definition's name, the theorem proposals sorted by
