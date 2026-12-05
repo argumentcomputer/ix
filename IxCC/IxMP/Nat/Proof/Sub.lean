@@ -1,4 +1,5 @@
 import IxMP.Nat.Sub
+import IxMP.Nat.Proof.Small
 import IxMP.Nat.Proof.Cmp
 import IxMP.Mpn.Proof.Sub
 import IxMP.Mpn.Proof.Push
@@ -110,8 +111,15 @@ theorem natOfLimbs_subLimbsIn (a b : Array UInt64) (ha : Canonical a.toList)
 /-- **`subLimbs` is truncating subtraction** (the live form) on canonical arrays. -/
 theorem natOfLimbs_subLimbs (a b : Array UInt64) (ha : Canonical a.toList)
     (hb : Canonical b.toList) :
-    natOfLimbs (subLimbs a b).toList = natOfLimbs a.toList - natOfLimbs b.toList :=
-  natOfLimbs_subLimbsIn a b ha hb
+    natOfLimbs (subLimbs a b).toList = natOfLimbs a.toList - natOfLimbs b.toList := by
+  unfold subLimbs
+  split
+  · rename_i h
+    exact natOfLimbs_sub11 a b h.1 h.2
+  · split
+    · rename_i _ h
+      exact natOfLimbs_sub2x a b h.1 h.2.1 h.2.2
+    · exact natOfLimbs_subLimbsIn a b ha hb
 
 /-- **`sub` is Lean's truncating subtraction.** -/
 theorem toNat_sub (x y : Natural) : (sub x y).toNat = x.toNat - y.toNat := by

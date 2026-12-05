@@ -1,4 +1,5 @@
 import IxMP.Nat.Mul
+import IxMP.Nat.Proof.Small
 import IxMP.Mpn.Proof.Row
 
 /-!
@@ -95,6 +96,10 @@ theorem natOfLimbs_mulLimbs (a b : Array UInt64) :
 /-- **`mul` is multiplication.** -/
 theorem toNat_mul (x y : Natural) : (mul x y).toNat = x.toNat * y.toNat := by
   unfold mul
+  split
+  · rename_i h
+    rw [toNat_ofLimbs, natOfLimbs_mul11 x.limbs y.limbs h.1 h.2]
+    all_goals rfl
   split
   · rw [toNat_ofLimbs, natOfLimbs_mulLimbs]
     all_goals rfl

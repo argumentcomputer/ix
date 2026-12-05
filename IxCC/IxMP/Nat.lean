@@ -1,4 +1,5 @@
 import IxMP.Nat.Basic
+import IxMP.Nat.Small
 import IxMP.Nat.Add
 import IxMP.Nat.Sub
 import IxMP.Nat.Cmp
@@ -10,6 +11,7 @@ import IxMP.Nat.Logic
 import IxMP.Nat.Div
 import IxMP.Nat.Gcd
 import IxMP.Nat.Pow
+import IxMP.Nat.Proof.Small
 import IxMP.Nat.Proof.Add
 import IxMP.Nat.Proof.Sub
 import IxMP.Nat.Proof.Cmp
