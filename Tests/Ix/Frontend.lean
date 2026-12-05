@@ -24,10 +24,13 @@
   20. E7: Canonical hash unification (`hashSyntax` & `hashIxonEnv` matching `AssumptionTree.root`)
   21. E2: Fail-closed circuit entrypoints (`verifyParseWith`, `verifyElabWith`, `verifyElabStxWith`) & `verifyElabClaimPure`
   22. CorePure-vs-monadic agreement on `hashAlphaEnvHost` & `hashExportsHost`
+  23. E12-lite first-order `Ix.ConstantInfo -> Ixon.Constant` v5 serializer, `AssumptionTree` root, & `ElabCmd`
 -/
 import Lean
 import LSpec
 import Ix.Frontend
+import Ix.Frontend.Circuit.IxonLite
+import Ix.Cli.ElabCmd
 import Ix.Frontend.Circuit.Entry
 import Ix.Frontend.Circuit.Wire
 import Ix.Store
@@ -1745,6 +1748,132 @@ def testCorePureMonadicParity : Bool :=
   | .ok b => b
   | .error _ => false
 
+/-- Test 23 (Phase 9.3): Self-contained E12-lite first-order `Ix.ConstantInfo -> Ixon.Constant`
+    v5 serializer byte-for-byte parity with `Ixon.serConstant`, canonical `AssumptionTree`
+    Merkle root agreement with `IxVM.ClaimHarness.envCanonicalTree`, fail-closed
+    `verifyElabIxonLite`/`verifyElabSingleConstLite`, and `Ix.Cli.ElabCmd` round-trip. -/
+def testE12LiteAndElabCmdResult : Except String Bool := do
+  -- 1. Exact byte-for-byte parity on `theorem propId (P : Prop) (h : P) : P := h`
+  let propSrc := Ixon.BoundedStatementElab.propIdSource
+  let (propStx, _) ← parseSource propSrc "<propId>"
+  let propEnv ← elabModuleSyntaxCorePure propStx IxElabEnv.empty false
+  let propLite ← Ix.Frontend.Circuit.IxonLite.compileClosedEnvLite propEnv
+  let some (propAddrDig, propWire) := propLite.consts.head?
+    | throw "E12-lite: expected propId constant"
+  let propBytes := byteListToByteArray propWire
+  let expectedPropBytes := Ixon.serConstant Ixon.BoundedStatementElab.propIdConstantBase
+  if propBytes != expectedPropBytes then
+    throw s!"E12-lite: propId bytes mismatch ({propBytes.size} B vs {expectedPropBytes.size} B)"
+  let decProp ← Ixon.deConstantExact propBytes
+  if Ixon.serConstant decProp != propBytes then
+    throw "E12-lite: propId deConstantExact round-trip failed"
+  let propAddr := Ix.Frontend.Circuit.IxonLite.addressOfDigestWords propAddrDig
+  if Address.blake3Pure propBytes != propAddr then
+    throw "E12-lite: propId address mismatch"
+  let some propRootDig := Ix.Frontend.Circuit.IxonLite.canonicalMerkleRoot propLite.claimable
+    | throw "E12-lite: canonicalMerkleRoot returned none for propId"
+  let some expectedPropRoot := Ix.Merkle.merkleRootCanonical #[propAddr]
+    | throw "E12-lite: merkleRootCanonical returned none"
+  if Ix.Frontend.Circuit.IxonLite.addressOfDigestWords propRootDig != expectedPropRoot then
+    throw "E12-lite: propId canonical Merkle root mismatch"
+  -- Verify `verifyElabSingleConstLite` and `verifyElabIxonLite` positive + negative controls
+  let srcWire := byteListOfByteArray propSrc.toUTF8
+  let singleClaim : Ixon.ElabClaim := {
+    kind := .singleConst, seedPrelude := false,
+    sourceAddr := Address.blake3Pure propSrc.toUTF8, outputAddr := propAddr
+  }
+  if Ix.Frontend.Circuit.IxonLite.verifyElabSingleConstLite
+      (byteListOfByteArray (Ixon.ElabClaim.ser singleClaim)) srcWire != 1 then
+    throw "E12-lite: verifyElabSingleConstLite rejected valid propId claim"
+  let badSingleClaim := { singleClaim with outputAddr := Address.blake3Pure "tampered".toUTF8 }
+  if Ix.Frontend.Circuit.IxonLite.verifyElabSingleConstLite
+      (byteListOfByteArray (Ixon.ElabClaim.ser badSingleClaim)) srcWire != 0 then
+    throw "E12-lite: verifyElabSingleConstLite accepted tampered outputAddr"
+  let ixonClaim : Ixon.ElabClaim := {
+    kind := .ixonEnv, seedPrelude := false,
+    sourceAddr := Address.blake3Pure propSrc.toUTF8,
+    outputAddr := expectedPropRoot,
+    syntaxAddr := some (hashSyntax propStx)
+  }
+  if Ix.Frontend.Circuit.IxonLite.verifyElabIxonLite
+      (byteListOfByteArray (Ixon.ElabClaim.ser ixonClaim)) srcWire != 1 then
+    throw "E12-lite: verifyElabIxonLite rejected valid propId ixonEnv claim"
+  let badIxonClaim := { ixonClaim with outputAddr := Address.blake3Pure "bad-root".toUTF8 }
+  if Ix.Frontend.Circuit.IxonLite.verifyElabIxonLite
+      (byteListOfByteArray (Ixon.ElabClaim.ser badIxonClaim)) srcWire != 0 then
+    throw "E12-lite: verifyElabIxonLite accepted tampered root"
+
+  -- 2. Closed inductive + recursor + axiom + definition module (`MyBool`, `idType`, `notB`)
+  let closedMod := "
+    axiom SeedP : Prop
+    inductive MyBool : Type
+      | ff : MyBool
+      | tt : MyBool
+    def notB (b : MyBool) : MyBool :=
+      match b with
+      | MyBool.ff => MyBool.tt
+      | MyBool.tt => MyBool.ff
+    def idType (x : Type) : Type := x
+  "
+  let (modStx, _) ← parseSource closedMod "<closedMod>"
+  let modEnv ← elabModuleSyntaxCorePure modStx IxElabEnv.empty false
+  let modLite ← Ix.Frontend.Circuit.IxonLite.compileClosedEnvLite modEnv
+  if modLite.consts.isEmpty then
+    throw "E12-lite: closed module produced 0 constants"
+  -- Every constant must decode cleanly with `Ixon.deConstantExact`, round-trip, and build a valid `Ixon.Env`
+  let mut decodedEnv : Ixon.Env := default
+  for (aDig, cWire) in modLite.consts do
+    let cBytes := byteListToByteArray cWire
+    let a := Ix.Frontend.Circuit.IxonLite.addressOfDigestWords aDig
+    if Address.blake3Pure cBytes != a then
+      throw "E12-lite: constant hash mismatch in closed module"
+    let dec ← Ixon.deConstantExact cBytes
+    if Ixon.serConstant dec != cBytes then
+      throw "E12-lite: deConstantExact round-trip mismatch in closed module"
+    decodedEnv := decodedEnv.storeConst a dec
+  let some liteRootDig := Ix.Frontend.Circuit.IxonLite.canonicalMerkleRoot modLite.claimable
+    | throw "E12-lite: closed module Merkle root none"
+  let some harnessTree := IxVM.ClaimHarness.envCanonicalTree decodedEnv
+    | throw "E12-lite: envCanonicalTree returned none on decoded closed module"
+  if Ix.Frontend.Circuit.IxonLite.addressOfDigestWords liteRootDig != harnessTree.root then
+    throw "E12-lite: closed module Merkle root disagrees with IxVM.ClaimHarness.envCanonicalTree"
+  -- Check `verifyElabIxonLite` on the closed inductive module
+  let modClaim : Ixon.ElabClaim := {
+    kind := .ixonEnv, seedPrelude := false,
+    sourceAddr := Address.blake3Pure closedMod.toUTF8,
+    outputAddr := harnessTree.root,
+    syntaxAddr := some (hashSyntax modStx),
+    exportsAddr := some (hashExportsHost modEnv)
+  }
+  if Ix.Frontend.Circuit.IxonLite.verifyElabIxonLite
+      (byteListOfByteArray (Ixon.ElabClaim.ser modClaim)) (byteListOfByteArray closedMod.toUTF8) != 1 then
+    throw "E12-lite: verifyElabIxonLite rejected valid closed inductive module claim"
+
+  -- 3. `Ix.Cli.ElabCmd` round-trip across all 4 `ElabOutputKind`s (full & lite)
+  for (kind, useLite) in [
+    (Ixon.ElabOutputKind.parseOnly, false),
+    (Ixon.ElabOutputKind.alphaEnv, false),
+    (Ixon.ElabOutputKind.ixonEnv, false),
+    (Ixon.ElabOutputKind.ixonEnv, true),
+    (Ixon.ElabOutputKind.singleConst, false),
+    (Ixon.ElabOutputKind.singleConst, true)
+  ] do
+    let (cl, _, _, _) ← Ix.Cli.ElabCmd.buildElabArtifacts propSrc "<cli>" kind false false false useLite
+    let clBytes := Ixon.ElabClaim.ser cl
+    let ok ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind clBytes propSrc useLite
+    if !ok then
+      throw s!"ElabCmd: verifyElabClaimAnyKind rejected valid claim for kind={repr kind} lite={useLite}"
+    let badBytes := Ixon.ElabClaim.ser { cl with outputAddr := Address.blake3Pure "tampered".toUTF8 }
+    let badOk ← Ix.Cli.ElabCmd.verifyElabClaimAnyKind badBytes propSrc useLite
+    if badOk then
+      throw s!"ElabCmd: verifyElabClaimAnyKind accepted tampered claim for kind={repr kind} lite={useLite}"
+  return true
+
+def testE12LiteAndElabCmd : Bool :=
+  match testE12LiteAndElabCmdResult with
+  | .ok b => b
+  | .error _ => false
+
 /-! ## LSpec v3 Test Suite & Compile-Time Verification -/
 
 def Tests.Ix.Frontend.suite : LSpec.Spec := do
@@ -1786,6 +1915,8 @@ def Tests.Ix.Frontend.suite : LSpec.Spec := do
     testE2FailClosed
   itBool "22. CorePure-vs-monadic elaboration agreement (hashAlphaEnvHost & hashExportsHost)"
     testCorePureMonadicParity
+  itBool "23. E12-lite Ixon v5 serializer, AssumptionTree root parity, & ElabCmd round-trip"
+    testE12LiteAndElabCmd
 
 run_meta do
   unless testParserBasic do
@@ -1860,9 +1991,13 @@ run_meta do
   | .ok true => pure ()
   | .ok false => throwError "testCorePureMonadicParity returned false"
   | .error msg => throwError s!"testCorePureMonadicParity failed: {msg}"
+  match testE12LiteAndElabCmdResult with
+  | .ok true => pure ()
+  | .ok false => throwError "testE12LiteAndElabCmd returned false"
+  | .error msg => throwError s!"testE12LiteAndElabCmd failed: {msg}"
   let env ← Lean.getEnv
   let (gateOk, gateSummary) := checkClosureCertification env
   IO.println gateSummary
   unless gateOk do
     throwError "Closure Certification Gate failed!"
-  IO.println "✓ All 22 Ix.Frontend test suites + Step 1 Closure Certification Gate passed!"
+  IO.println "✓ All 23 Ix.Frontend test suites + Step 1 Closure Certification Gate passed!"

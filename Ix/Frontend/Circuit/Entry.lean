@@ -1,10 +1,13 @@
 /-
-  Ix.Frontend.Circuit.Entry: Single-Source Lean → Ix → Aiur Frontend Entrypoints.
+  Ix.Frontend.Circuit.Entry: Single-Source Pure Lean Frontend Verifiers.
 
-  Compiles the real, general Lean-written `Ix.Frontend` (parser, scope, Tarjan SCC
-  scheduler, elaborator, canonicalizer, auxgen, tactics) directly to Aiur via
-  `IxCCAiur` under the exact 8-field Goldilocks public claim-digest ABI
-  (`d0 .. d7 : Nat`, matching `IxVM::verify_claim` and `Ix.DynamicLink.CodecTag.ixonAddrSingle`).
+  Pure, total, IO-placeholder-free frontend verifiers over `Wire.ByteList` using
+  real BLAKE3 (`blake3HashWords` / parameterized `hashWords`), fail-closed on
+  every flag and kind (`E2`).
+
+  The certified 9-argument `IxCCAiur.IxVM.VerifyParams` (`d0..d7 : Nat`) circuit
+  entrypoints live in `IxCCAiur/IxCCAiur/Frontend/Entry.lean`, reusing
+  `ParamsEntrySound` and `IxCCAiur.IxVM.blake3PureWords` (`blake3.hash_words`).
 
   Zero `Ix.Compile.CircuitContract`, zero `Aiur`, zero `Std.HashMap`, zero `partial`/`unsafe`.
   Circuit scheduling directives live in sidecar `Ix/Frontend/Circuit/Schedule.lean`

@@ -5,15 +5,16 @@
   1. `Text -> Stx` (`parseSource`, `parseModule`)
   2. `Stx -> ModuleIndex -> ScheduledSCCs` (`buildModuleIndex`, `scheduleModuleDecls`)
   3. `Stx -> IxElabEnv` (`elabModuleSyntax`, `elabSource`)
-     - Substructural usage (`0`, `1`, `&`, unmarked `many`), ownership (`!`, unmarked `shared`),
-       and relative locality (`~`, unmarked `unrestricted`), plus `let borrow`.
+     - Substructural mode annotations (`@[erased]`, `@[once]`, `@[borrow]`, `@[unique]`,
+       `@[local]`, plus `let borrow`), compiled into Ixon v5 modes (`AllMode`, `LetMode`,
+       `FieldMode`, `DefAsserts`).
      - Order-free and `mutual`-free declarations via Tarjan SCC condensation.
      - In-elaborator block and constructor canonicalization (breaking constructor α-ties
        by source declaration order to avoid call-site rewrites).
      - Surgery-free generation of `.rec`, `.recOn`, `.casesOn`, `._ctorIdx`, and structure projections.
      - First-class content-hash references (`#<64-hex>`) and programmable `map Name := #<hash>` imports.
   4. `IxElabEnv -> Ixon.Env` (`compileElabEnvToIxon`, `compileSourceToIxon`)
-  5. `Ixon.Env -> Ix.Resource.AddressedProgram` (`checkSourceResources`)
+  5. `Ixon.Env -> String` (`checkSourceResources` via `Ix.ModeCheck.checkArtifact`)
 -/
 module
 

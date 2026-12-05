@@ -34,16 +34,6 @@ def addrTo8Words (a : Address) : Array Nat :=
 def bytesToNats (ba : ByteArray) : Array Nat :=
   ba.data.map UInt8.toNat
 
-def hashExportsHost (env : IxElabEnv) : Address :=
-  let entries := nameMapToListAcc env.consts []
-  let rec encodeExportsHost : List (Ix.Name × Ix.ConstantInfo) → Wire.ByteList → Wire.ByteList
-    | [], tail => tail
-    | (nm, ci) :: rest, tail =>
-      let cAddr := hashByteListHost (encodeConstantAcc ci .nil)
-      let cDig := digestWordsOfAddress cAddr
-      encodeNameAcc nm (encodeDigestWordsAcc cDig (encodeExportsHost rest tail))
-  hashByteListHost (.cons 0x45 (encodeVarNat entries.length (encodeExportsHost entries .nil)))
-
 def writeFixture (outDir name entryName source : String)
     (kind : Ixon.ElabOutputKind) (seedPrelude withSyntax withExports : Bool)
     (includeStxStream : Bool := false) : IO Unit := do

@@ -14,6 +14,7 @@
 
 import Ix.CompileM
 import Ix.CompileCertified
+import Ix.Frontend
 import Ix.Ixon
 import Ix.Ixon.ElabClaim
 import Ix.Ixon.CircuitMeta
@@ -200,13 +201,18 @@ def run : IO Unit := do
       "theorem propId2 (Q : Prop) (q : Q) : Q := q" (some decProd))
   ensure (Ixon.serConstant cAlpha == constBytesProd) "bounded elaborator alpha-invariance failed"
 
-  let fltTargetPlaceholder := Address.blake3Pure "AnthropicFLT.FermatLastTheorem".toUTF8
+  let (_, _, fltIxonEnv, _) ← IO.ofExcept
+    (Ix.Frontend.compileSourceToIxon Ixon.BoundedStatementElab.fltStatementSource "AnthropicFLT.ix")
+  let fltConstAddr ← match fltIxonEnv.getAddr? (Ix.Frontend.Name.rehash (Ix.Frontend.Name.simple "FermatLastTheorem")) with
+    | some a => pure a
+    | none => throw (IO.userError "FermatLastTheorem missing from compiled FLT Ixon.Env")
   let fltElabClaim ← IO.ofExcept
     (Ixon.BoundedStatementElab.mkFltElabClaim
-      Ixon.BoundedStatementElab.fltStatementSource fltTargetPlaceholder)
+      Ixon.BoundedStatementElab.fltStatementSource fltConstAddr)
   let fltElabBytes := Ixon.ElabClaim.ser fltElabClaim
   ensure (fltElabBytes.size == 70) s!"expected FLT ElabClaim size 70 B, got {fltElabBytes.size}"
   ensure ((← IO.ofExcept (Ixon.ElabClaim.de fltElabBytes)) == fltElabClaim) "FLT ElabClaim round-trip failed"
+  ensure (fltElabClaim.outputAddr == fltConstAddr) "FLT ElabClaim outputAddr mismatch"
 
   -- 8. DynamicLinkStatement (`0xE8 0x0D`) & LinkedCircuitEntry (`0xE8 0x0F`) round-trip
   let sampleVk := Address.blake3Pure "ix-paper-eval-abi-vk".toUTF8
@@ -264,6 +270,7 @@ def run : IO Unit := do
   IO.println s!"ElabClaim (E8 0B 04 03): {propElabBytes.size} B (header: {toHexSpaced (propElabBytes.extract 0 4)})"
   IO.println s!"  propId source ({Ixon.BoundedStatementElab.propIdSource.toUTF8.size} B): {toHexLower propElabClaim.sourceAddr.hash}"
   IO.println s!"  FLT source ({Ixon.BoundedStatementElab.fltStatementSource.toUTF8.size} B): {toHexLower fltElabClaim.sourceAddr.hash}"
+  IO.println s!"  FLT FermatLastTheorem constAddr: {toHexLower fltConstAddr.hash}"
   IO.println s!"DynamicLink (E8 0D):  {dlBytes.size} B (18-word ixonAddrPair claim)"
   IO.println s!"LinkedEntry (E8 0F):  {linkedBytes.size} B"
   IO.println s!"CircuitMeta (E8 10):  {cmSectionBytes.size} B (header: {toHexSpaced (cmSectionBytes.extract 0 2)})"
