@@ -6640,8 +6640,9 @@ private theorem withRetry_eq_ok {α : Type} {cfg : Recheck.Config}
   · exact Or.inl h
 
 private theorem frontOfCfg_spec {input : Recheck.Input} {baseCfg : Recheck.Config}
-    {inlineAddrs : List Ixon.Address} {origRootCount : Option Nat} {fr : Front}
-    (h : frontOfCfg input baseCfg inlineAddrs origRootCount = .ok fr) :
+    {inlineAddrs : List Ixon.Address} {origRootCount : Option Nat} {dictSpecFirst : Bool}
+    {fr : Front}
+    (h : frontOfCfg input baseCfg inlineAddrs origRootCount dictSpecFirst = .ok fr) :
     fr.input = input ∧
     Recheck.checkCanonicalRelevance fr.cfg fr.input fr.cert.table fr.cert.relevance = true ∧
     Recheck.runFir fr.cfg fr.input.program fr.cert = .ok fr.levels := by
@@ -6649,7 +6650,7 @@ private theorem frontOfCfg_spec {input : Recheck.Input} {baseCfg : Recheck.Confi
   have h1 := except_mapError_eq_ok h
   have hAttempt : ∀ cfg,
       (do
-        let cert ← produceFirAdaptive cfg input inlineAddrs
+        let cert ← produceFirAdaptive cfg input inlineAddrs dictSpecFirst
         unless Recheck.checkCanonicalRelevance cfg input cert.table cert.relevance do
           throw ({ stage := .relevance, code := "relevance-canonical",
                    message := "certificate relevance annotation does not match canonical annotator output" } : Recheck.Err)
