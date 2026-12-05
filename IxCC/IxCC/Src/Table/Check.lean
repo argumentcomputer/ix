@@ -21,10 +21,14 @@ structure Config where
   `--no-word-equations`, or frozen before `ix compile` added them by default) has no word entry. -/
   words : Bool := true
   /-- Whether `Table.build` automatically accepts pinned `Array` primitive operations
-  (`emptyWithCapacity`, `size`, `getInternal`, `getD`, `set`, `setIfInBounds`, `push`, `pop`)
-  without requiring sidecar array equation theorems (`Table.Array.checkArrayPrim`). Off by default
-  so the immortal (`--rc off`) route stays array-free; enabled on the unified RC route
-  (`RcReplay.produceFir`). -/
+  (`emptyWithCapacity`, `size`, `getInternal`, `getD`, `set`, `setIfInBounds`, `push`, `pop`, and
+  `Array.mk`) without requiring sidecar array equation theorems (`Table.Array.checkArrayPrim`:
+  trusted, not proved). Off by default; the RC front end (`RcReplay.produceFir`) turns it on, so
+  `--rc on` and both outcomes of `--rc auto` (its zero-RC certificate included) may carry
+  theorem-free array entries, and only the immortal producer (`--rc off`) writes none. It gates the
+  producer only: the certificate reader (`Table.ofCert`) and the validator (`Table.validate`)
+  accept a theorem-free array entry whatever it says. The certified levels refuse a root that
+  reaches one (shape and grounding checks). -/
   autoArrays : Bool := false
   /-- Node cap for `inline` entries. -/
   inlineCap : Nat := 256

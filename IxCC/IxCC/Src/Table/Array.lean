@@ -311,10 +311,16 @@ def arrayPrimType (p : Program) (pins : ArrayPins) (f : CId) (op : ArrayOp) : Op
     | _ => none
   | .extract | .copySlice | .swap => none
 
-/-- Check a theorem-free pinned `Array` primitive entry `op` (same trust model as `checkPrim` for
-pinned `Nat` operations): exact 256-bit Ixon v5 address, safe 1-level-polymorphic declaration,
-exact Lean 4.34.1 type, and presence of pinned `Array.mk`/`List.nil`/`List.cons`/`Bool`
-constructors. -/
+/-- Check a theorem-free pinned `Array` primitive entry `op`: exact 256-bit Ixon v5 address, safe
+1-level-polymorphic declaration, exact Lean 4.34.1 type, and presence of pinned
+`Array.mk`/`List.nil`/`List.cons`/`Bool` constructors. It reads no body and asks for no theorem.
+What such an entry means is the source evaluator's hand-written list-level rule for the nine
+pinned array constants (F6a, `Program.arrayValue`), and no theorem ties that rule to the pinned
+Lean bodies: it is trusted, not proved (unlike a `prim` entry, which the kernel model's Nat
+acceleration law grounds). It is admitted only at the uncertified level: the shape check has no
+rule for `.array` entries and the grounding checks refuse it (`wordB` refuses every `.array`
+entry, `arrayB` one without a stored theorem), so `--certified` and `--shape-only` refuse a root
+that reaches one. -/
 def checkArrayPrim (pins : ArrayPins) (p : Program) (f : CId) (op : ArrayOp) :
     Except String Unit := do
   unless some (Pinned.addrNat (p.addr f)) == pins.arrayOp? op do
