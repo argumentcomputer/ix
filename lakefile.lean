@@ -442,17 +442,19 @@ lean_lib IxFormalKeyLean where
   globs := #[`Ix.FormalKeyLean, `Ix.Address.Pure, `Ix.Aiur.Parameters,
     `Ix.Cert.MultiStark.Air, `Ix.Cert.MultiStark.FieldModel,
     `Ix.Cert.MultiStark.FixedTables, `Ix.Cert.MultiStark.FixedTablesCore,
+    `Ix.Cert.MultiStark.ConsumerKeyCheck,
     `Ix.Cert.MultiStark.FormalKey,
     `Ix.Cert.MultiStark.KeyInputs, `Ix.Cert.MultiStark.KeyOfPlan,
     `Ix.Cert.MultiStark.IxVMKey,
     `Ix.Cert.MultiStark.KeyGraph, `Ix.Cert.MultiStark.ExprOps,
     `Ix.Cert.MultiStark.LookupsPlain, `Ix.Cert.MultiStark.PinnedVerifier,
     `Ix.Cert.MultiStark.Preamble, `Ix.Cert.MultiStark.Types,
-    `Ix.Cert.MultiStark.Wire, `Ix.Cert.MultiStark.KeyBoundsCore,
+    `Ix.Cert.MultiStark.Wire, `Ix.Cert.MultiStark.KeyBoundsCore, `Ix.Cert.MultiStark.KeyBounds,
     `Ix.Cert.MultiStarkSource.Elab, `Ix.Cert.MultiStarkSource.Program,
     `Ix.Cert.MultiStarkSource.RecursionProgram, `Ix.Cert.MultiStarkSource.Source,
     `Ix.Cert.IxVMBridge.RootCheck, `Ix.Cert.ProgramBridge.Cert,
-    `Ix.Cert.ProgramBridge.RootCheck, `Ix.Cert.ProgramBridge.MultiStarkKeys].map .one
+    `Ix.Cert.ProgramBridge.RootCheck, `Ix.Cert.ProgramBridge.MultiStarkKeys,
+    `Ix.Cert.ProgramBridge.Retained].map .one
 
 /-- Byte parity of the Lean-computed verifying keys of the certified programs
 with keys Rust wrote (`Tests/Ix/KeyParity.lean`). -/
