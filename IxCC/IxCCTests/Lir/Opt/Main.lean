@@ -1,4 +1,5 @@
 import IxCCTests.Lir.Opt.Tests
+import IxCCTests.Lir.Opt.TagUnswitch
 
 /-! Standalone test & benchmark runner for `Lir.Opt`. -/
 
@@ -18,6 +19,8 @@ def main (args : List String) : IO UInt32 := do
   IO.println "  [ok] ror32/ror64 peephole, 3-address lea .addr folding, parity & even-addC tag cancellation"
   unitStructural
   IO.println "  [ok] helper/self inlining (with .tail in callee), odd-loop versioning, 4x unrolling, diamond if-conversion"
+  IO.println "=== Lir.Opt.TagUnswitch (certificate producer) ==="
+  IxCCTests.Lir.Opt.TagUnswitch.run
 
   IO.println "=== Lir.Opt Negative-Control Mutant Suite ==="
   let nMut ← negativeControls

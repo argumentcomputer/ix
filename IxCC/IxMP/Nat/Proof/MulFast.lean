@@ -1,6 +1,6 @@
 import IxMP.Nat.MulFast
 import IxMP.Nat.Proof.Mul
-import IxMP.Mpn.Proof.Karatsuba
+import IxMP.Mpn.Proof.Toom3
 import IxMP.Mpn.Proof.Sqr
 
 /-!
@@ -135,31 +135,72 @@ theorem natOfLimbs_popTo (w : Array UInt64) (k : Nat) (hk : k ≤ w.size) :
   rw [natOfLimbs_toList, h1]
   exact natOfWindow_congr (fun i hi => h2 (0 + i) (by omega))
 
-/-- **`mulFastLimbs` multiplies**, for all constants and any limb arrays. -/
-theorem natOfLimbs_mulFastLimbs (top thr : Nat) (a b : Array UInt64) :
-    natOfLimbs (mulFastLimbs top thr a b).toList = natOfLimbs a.toList * natOfLimbs b.toList := by
-  unfold mulFastLimbs
+/-- The size of the Toom-3 work buffer: `10n + 2m`. -/
+theorem size_toomBuffer (a b : Array UInt64) :
+    (toomBuffer a b).size = 10 * a.size + 2 * b.size := by
+  unfold toomBuffer
+  rw [size_appendFrom0, size_appendFrom0, size_appendFrom0, size_workBuffer]
+  omega
+
+/-- The Toom-3 work buffer holds `a` at `n + m` and `b` at `2n + m`, like `workBuffer`. -/
+theorem toomBuffer_operands (a b : Array UInt64) :
+    natOfWindow (toomBuffer a b) (a.size + b.size) a.size = natOfLimbs a.toList ∧
+    natOfWindow (toomBuffer a b) (2 * a.size + b.size) b.size = natOfLimbs b.toList := by
+  obtain ⟨hA, hB⟩ := workBuffer_operands a b
+  have hws := size_workBuffer a b
+  have low : ∀ off len, off + len ≤ (workBuffer a b).size →
+      natOfWindow (toomBuffer a b) off len = natOfWindow (workBuffer a b) off len := by
+    intro off len h
+    unfold toomBuffer
+    rw [natOfWindow_appendFrom_low _ _ _ _ (by rw [size_appendFrom0, size_appendFrom0]; omega),
+      natOfWindow_appendFrom_low _ _ _ _ (by rw [size_appendFrom0]; omega),
+      natOfWindow_appendFrom_low _ _ _ _ h]
+  exact ⟨by rw [low _ _ (by omega), hA], by rw [low _ _ (by omega), hB]⟩
+
+/-- **`mulFastLimbs3` multiplies**, for all constants and any limb arrays. -/
+theorem natOfLimbs_mulFastLimbs3 (top thr t3 : Nat) (a b : Array UInt64) :
+    natOfLimbs (mulFastLimbs3 top thr t3 a b).toList = natOfLimbs a.toList * natOfLimbs b.toList := by
+  unfold mulFastLimbs3
   by_cases hs : b.size < top ∨ b.size < 2
   · rw [ite_eq_left hs]
     exact natOfLimbs_mulLimbs a b
   · rw [ite_eq_right hs]
     dsimp only
-    have hws := size_workBuffer a b
-    obtain ⟨hA, hB⟩ := workBuffer_operands a b
-    obtain ⟨s1, _, v1⟩ := Mpn.mulKW_spec thr (workBuffer a b) 0 (a.size + b.size)
-      (2 * a.size + b.size) a.size b.size (2 * a.size + 2 * b.size)
-      ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
-    rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
+    by_cases ht : b.size < t3
+    · rw [ite_eq_left ht]
+      have hws := size_workBuffer a b
+      obtain ⟨hA, hB⟩ := workBuffer_operands a b
+      obtain ⟨s1, _, v1⟩ := Mpn.mulTW_spec thr t3 (workBuffer a b) 0 (a.size + b.size)
+        (2 * a.size + b.size) a.size b.size (2 * a.size + 2 * b.size)
+        ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
+      rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
+    · rw [ite_eq_right ht]
+      have hws := size_toomBuffer a b
+      obtain ⟨hA, hB⟩ := toomBuffer_operands a b
+      obtain ⟨s1, _, v1⟩ := Mpn.mulTW_spec thr t3 (toomBuffer a b) 0 (a.size + b.size)
+        (2 * a.size + b.size) a.size b.size (2 * a.size + 2 * b.size)
+        ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
+      rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
+
+/-- **`mulFastLimbs` multiplies**, for all constants and any limb arrays. -/
+theorem natOfLimbs_mulFastLimbs (top thr : Nat) (a b : Array UInt64) :
+    natOfLimbs (mulFastLimbs top thr a b).toList = natOfLimbs a.toList * natOfLimbs b.toList :=
+  natOfLimbs_mulFastLimbs3 top thr toom3Threshold a b
+
+/-- **`mulFastWith3 top thr t3` is multiplication**, for all constants. -/
+theorem toNat_mulFastWith3 (top thr t3 : Nat) (x y : Natural) :
+    (mulFastWith3 top thr t3 x y).toNat = x.toNat * y.toNat := by
+  unfold mulFastWith3
+  split
+  · rw [toNat_ofLimbs, natOfLimbs_mulFastLimbs3]
+    all_goals rfl
+  · rw [toNat_ofLimbs, natOfLimbs_mulFastLimbs3, Nat.mul_comm]
+    all_goals rfl
 
 /-- **`mulFastWith top thr` is multiplication**, for all constants. -/
 theorem toNat_mulFastWith (top thr : Nat) (x y : Natural) :
-    (mulFastWith top thr x y).toNat = x.toNat * y.toNat := by
-  unfold mulFastWith
-  split
-  · rw [toNat_ofLimbs, natOfLimbs_mulFastLimbs]
-    all_goals rfl
-  · rw [toNat_ofLimbs, natOfLimbs_mulFastLimbs, Nat.mul_comm]
-    all_goals rfl
+    (mulFastWith top thr x y).toNat = x.toNat * y.toNat :=
+  toNat_mulFastWith3 top thr toom3Threshold x y
 
 /-- **`mulFast` is multiplication.** -/
 theorem toNat_mulFast (x y : Natural) : (mulFast x y).toNat = x.toNat * y.toNat :=
