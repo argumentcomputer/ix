@@ -14,7 +14,7 @@ windows, in a shape the certified route compiles better at a run-time offset `j`
 
 **Code shape (lane M finding 9).** On the certified route a loop function with more than six
 parameters, erased proof parameters included, is not if-converted: its compare-and-select carries
-become mispredicted branches (16.9 against 3.55 cycles per limb product, the same row with one
+become mispredicted branches (33.7 against 7.1 cycles per limb product, the same row with one
 unused parameter added; `notes/mpn.md`). The likely cause: entry-level odd versioning
 (`findVersionOddFuncSite`, `IxCC/Lir/Opt/Unroll.lean`) refuses functions with more than six
 parameters. So these loops take six parameters or fewer and no proof parameter: the length is
@@ -37,7 +37,8 @@ def mulRowLoop (dst a : Array UInt64) (m : UInt64) (i : Nat) (c : UInt64) : Arra
       let lw := IxMP.Word.mulWideLo x m
       let r := IxMP.Word.addCarryLo lw c 0
       let k := IxMP.Word.addCarryOut lw c 0
-      mulRowLoop (dst.set i r hk) a m (i + 1) (hw + k)
+      let c' := hw + k
+      mulRowLoop (dst.set i r hk) a m (i + 1) c'
     else dst
   else if h : a.size < dst.size then dst.set a.size c h else dst
 termination_by a.size - i
@@ -58,7 +59,8 @@ def addMulRowLoop (dst : Array UInt64) (j : Nat) (a : Array UInt64) (m : UInt64)
       let k1 := IxMP.Word.addCarryOut lw d 0
       let r := IxMP.Word.addCarryLo s c 0
       let k2 := IxMP.Word.addCarryOut s c 0
-      addMulRowLoop (dst.set (j + i) r hk) j a m (i + 1) (hw + k1 + k2)
+      let c' := hw + k1 + k2
+      addMulRowLoop (dst.set (j + i) r hk) j a m (i + 1) c'
     else dst
   else if h : j + a.size < dst.size then dst.set (j + a.size) c h else dst
 termination_by a.size - i

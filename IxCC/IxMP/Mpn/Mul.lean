@@ -19,10 +19,13 @@ numbering takes from the same `mul`), the high word first. The carry between lim
 (`hi + k1 + k2`, never wrapping); the one-bit carries are `IxMP.Word.addCarryLo/Out` and
 `subBorrowLo/Out` with carry in `0` (limb components pinned by statement since lane W's stage W-b: one
 `addCarry64`/`subBorrow64` each on the certified route, no compare or branch), each its own
-`let`. Proof-indexed loads, in-place `Array.set`, no pair, no limb array in a constructor field
-(lane S's R1–R5). **Load order:** the destination limb is loaded first and the operand limb last, so that the
-binding right after each load either reads it or is another load: otherwise `Own.Plain.NatDemand` guards the load (`natLor d 0`), which stops with
-`natOverflow` on a limb at or above `2^63` (lane M finding 8).
+`let`; the carry limb out is bound before the store, so that value numbering sees the product and
+its two additions in one block and fuses them into one `mulAddCarry64` (lane L, `notes/loops.md` A2).
+Proof-indexed loads, in-place `Array.set`, no pair, no limb array in a constructor field
+(lane S's R1–R5). **Load order:** the destination limb is loaded first and the operand limb last,
+so that the binding right after each load either reads it or is another load: otherwise
+`Own.Plain.NatDemand` guards the load (`natLor d 0`), which stops with `natOverflow` on a limb at or
+above `2^63` (lane M finding 8).
 -/
 
 set_option autoImplicit false
@@ -38,8 +41,9 @@ def mul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : Nat)
     let lw := IxMP.Word.mulWideLo x m
     let r := IxMP.Word.addCarryLo lw c 0
     let k := IxMP.Word.addCarryOut lw c 0
+    let c' := hw + k
     mul1Loop (dst.set (dOff + i) r (by omega)) dOff a aOff n m
-      (by rw [Array.size_set]; exact hd) ha (i + 1) (hw + k)
+      (by rw [Array.size_set]; exact hd) ha (i + 1) c'
   else dst.set (dOff + n) c hd
 termination_by n - i
 
@@ -60,8 +64,9 @@ def addMul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : N
     let k1 := IxMP.Word.addCarryOut lw d 0
     let r := IxMP.Word.addCarryLo s c 0
     let k2 := IxMP.Word.addCarryOut s c 0
+    let c' := hw + k1 + k2
     addMul1Loop (dst.set (dOff + i) r (by omega)) dOff a aOff n m
-      (by rw [Array.size_set]; exact hd) ha (i + 1) (hw + k1 + k2)
+      (by rw [Array.size_set]; exact hd) ha (i + 1) c'
   else dst.set (dOff + n) c hd
 termination_by n - i
 
@@ -83,8 +88,9 @@ def subMul1Loop (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff n : N
     let k1 := IxMP.Word.addCarryOut lw c 0
     let r := IxMP.Word.subBorrowLo d t 0
     let k2 := IxMP.Word.subBorrowOut d t 0
+    let c' := hw + k1 + k2
     subMul1Loop (dst.set (dOff + i) r (by omega)) dOff a aOff n m
-      (by rw [Array.size_set]; exact hd) ha (i + 1) (hw + k1 + k2)
+      (by rw [Array.size_set]; exact hd) ha (i + 1) c'
   else dst.set (dOff + n) c hd
 termination_by n - i
 
