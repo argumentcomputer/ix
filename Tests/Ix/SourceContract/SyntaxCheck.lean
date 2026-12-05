@@ -506,4 +506,54 @@ inductive BadIndBoth where
 #guard_msgs in
 @[bounded_stack, bounded_stack] def badDupBounded : Nat := 0
 
+/-! Assertions attached after the definition (`attribute [...] f`). Every recursive definition has a
+compiler-made companion `f._unsafe_rec`; it is not a reason to refuse. `partial` and `unsafe`
+definitions are still refused, by their own declaration. -/
+
+def lateStructural : Nat → Nat
+  | 0 => 0
+  | n + 1 => lateStructural n + 1
+
+def lateWellFounded (n : Nat) : Nat :=
+  if h : n = 0 then 0 else lateWellFounded (n - 1) + 1
+termination_by n
+decreasing_by omega
+
+partial def latePartial (n : Nat) : Nat := latePartial n
+
+unsafe def lateUnsafe (n : Nat) : Nat := n
+
+run_cmd do
+  for n in [``lateStructural, ``lateWellFounded] do
+    unless ((← getEnv).setExporting false).contains (n ++ `_unsafe_rec) do
+      throwError "{n}: expected a compiler companion `_unsafe_rec` (the case under test)"
+
+#guard_msgs in
+attribute [no_alloc, bounded_stack] lateStructural
+
+#guard_msgs in
+attribute [no_rc] lateWellFounded
+
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial, unsafe, or opaque definitions -/
+#guard_msgs in
+attribute [no_rc] latePartial
+
+/-- error: definition assertions (@[no_rc], @[no_alloc], @[bounded_stack]) are not allowed on partial or unsafe definitions -/
+#guard_msgs in
+attribute [no_alloc] lateUnsafe
+
+run_cmd do
+  let check (n : Name) (expected : Ixon.DefAsserts) : Elab.Command.CommandElabM Unit := do
+    let source ← getConstInfo n
+    let .ok input := compileInputFromEnv (← getEnv) [(n, source)]
+      | throwError "{n}: export of an after-the-fact assertion failed"
+    let .ok resolved := input.resolve
+      | throwError "{n}: resolution of an after-the-fact assertion failed"
+    let some contract := resolved.contracts.find? (·.source.name == n)
+      | throwError "{n}: after-the-fact assertion was not registered"
+    unless contract.defAsserts == expected do
+      throwError "{n}: expected asserts {repr expected}, got {repr contract.defAsserts}"
+  check ``lateStructural { alloc := .noAlloc, boundedStack := true }
+  check ``lateWellFounded { alloc := .noRc }
+
 end NegativeTests
