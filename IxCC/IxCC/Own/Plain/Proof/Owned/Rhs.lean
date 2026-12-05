@@ -392,7 +392,7 @@ theorem prim_step_pure (st : OwnedState functions H external live Γ ρf ρo own
 
 /-- A binding that calls nothing and is not a primitive, against the source's step, in either
 mode (a constructor allocation has no scalar field in the big-`Nat` mode, `hns`). -/
-theorem rhs_step_nonprimN {F : Fir.Program} (pins : BoolPinsOk F)
+theorem rhs_step_nonprimN {F : Fir.Program} (_pins : BoolPinsOk F)
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
     {x : Var} {r : Fir.Rhs} (hx : x ∉ live) (hn : ∀ f args, r ≠ .call f args)

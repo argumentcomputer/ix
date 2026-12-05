@@ -91,8 +91,8 @@ theorem evalPrim_shape {H H' : Heap nc} {T : Own.Tables} {op : Lam.Prim} {vs : L
                 by simp [natBody, natInfo, Fir.CtorInfo.arity],
                 fun l hl => by simp [natBody] at hl⟩
             cases hop
-            exact ⟨heapOk_alloc hh hbody, by simp [Heap.alloc, Heap.size],
-              by simp [Heap.alloc, Heap.size, Bounded]⟩
+            exact ⟨heapOk_alloc hh hbody, by simp [Heap.size],
+              by simp [Heap.size, Bounded]⟩
       | bool b =>
         simp only [hs] at hop
         cases hk : (if b then T.known.boolTrue else T.known.boolFalse) with
@@ -113,24 +113,24 @@ theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rh
   | arg a =>
     rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
     cases ha : Own.evalArg ρ a with
-    | none => simp [evalRhs, Own.evalRhs, ha] at hop
+    | none => simp [Own.evalRhs, ha] at hop
     | some w =>
-      simp only [evalRhs, Own.evalRhs, ha, Result.ok.injEq, Prod.mk.injEq] at hop
+      simp only [Own.evalRhs, ha, Result.ok.injEq, Prod.mk.injEq] at hop
       rcases hop with ⟨rfl, rfl⟩
       exact ⟨hh, Nat.le_refl _, henv.arg ha⟩
   | ctor c args =>
     rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
     cases ha : Own.evalArgs ρ args with
-    | none => simp [evalRhs, Own.evalRhs, ha] at hop
+    | none => simp [Own.evalRhs, ha] at hop
     | some fields =>
       by_cases hl : fields.length = c.arity
       · cases hz : c.fieldless with
         | true =>
-          simp only [evalRhs, Own.evalRhs, ha, hl, hz, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at hop
+          simp only [Own.evalRhs, ha, hl, hz, ↓reduceIte, Result.ok.injEq, Prod.mk.injEq] at hop
           rcases hop with ⟨rfl, rfl⟩
           exact ⟨hh, Nat.le_refl _, trivial⟩
         | false =>
-          simp only [evalRhs, Own.evalRhs, ha, hl, hz, ↓reduceIte, Bool.false_eq_true,
+          simp only [Own.evalRhs, ha, hl, hz, ↓reduceIte, Bool.false_eq_true,
             Result.ok.injEq] at hop
           have hp : 0 < c.arity := by simp only [Fir.CtorInfo.fieldless, beq_eq_false_iff_ne] at hz; omega
           have hbody : BodyOk H.size { ctor := c, fields } :=
@@ -139,7 +139,7 @@ theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rh
           have hsize := Proof.alloc_size .rc H { ctor := c, fields }
           cases hop
           exact ⟨hshape, by simp [Heap.size], by simpa [Heap.alloc, Heap.size, Bounded]⟩
-      · simp [evalRhs, Own.evalRhs, ha, hl] at hop
+      · simp [Own.evalRhs, ha, hl] at hop
   | prim op args =>
     cases hpa : op.isArr with
     | true =>
@@ -175,21 +175,21 @@ theorem rhs_shape {H H' : Heap nc} {ρ : Own.Env} {T : Own.Tables} {rhs : Fir.Rh
   | proj x key i =>
     rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
     cases hx : ρ.get? x with
-    | none => simp [evalRhs, Own.evalRhs, hx] at hop
+    | none => simp [Own.evalRhs, hx] at hop
     | some value =>
       cases hc : value.asCtor T.known H with
-      | none => simp [evalRhs, Own.evalRhs, hx, hc] at hop
+      | none => simp [Own.evalRhs, hx, hc] at hop
       | some pair =>
         obtain ⟨key', fields⟩ := pair
         by_cases hk : key' = key
         · cases hf : fields[i]? with
-          | none => simp [evalRhs, Own.evalRhs, hx, hc, hk, hf, Result.ofOption, Result.map, Result.bind] at hop
+          | none => simp [Own.evalRhs, hx, hc, hk, hf, Result.ofOption, Result.map, Result.bind] at hop
           | some field =>
-            simp only [evalRhs, Own.evalRhs, hx, hc, hk, ↓reduceIte, hf, Result.ofOption,
+            simp only [Own.evalRhs, hx, hc, hk, ↓reduceIte, hf, Result.ofOption,
               Result.map, Result.bind, Result.ok.injEq, Prod.mk.injEq] at hop
             rcases hop with ⟨rfl, rfl⟩
             exact ⟨hh, Nat.le_refl _, asCtor_bounded hh T.known hc field (List.mem_of_getElem? hf)⟩
-        · simp [evalRhs, Own.evalRhs, hx, hc, hk] at hop
+        · simp [Own.evalRhs, hx, hc, hk] at hop
   | call f args =>
     rw [evalRhs_of_not_prim T ρ H (fun _ _ h => by cases h)] at hop
     simp [Own.evalRhs] at hop
