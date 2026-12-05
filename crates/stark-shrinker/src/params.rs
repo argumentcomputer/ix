@@ -27,7 +27,7 @@ pub struct OuterFriParams {
 }
 
 impl OuterFriParams {
-  /// Binary-FRI 128-bit profile (`lb=4, q=66, qpow=20`, `cap=0,
+  /// Legacy binary-FRI profile outside the proved production presets (`lb=4, q=66, qpow=20`, `cap=0,
   /// max_log_arity=1, log_final_poly_len=8`): 149.03b finite-`m` Johnson,
   /// 80.19b provable unique-decoding, 284b conjectured.
   pub const CUDA_COMPACT_128: Self = Self {
@@ -121,8 +121,8 @@ impl OuterFriParams {
   /// - query-phase floors: `>= 128.000b` finite-`m` (`m=16`) Johnson,
   ///   `>= 80.000b` unique-decoding, `>= 220b` conjectured
   ///
-  /// The floors count the FRI query phase only and are paper bounds; no
-  /// machine-checked theorem covers folding by more than two.
+  /// The query-phase estimates are the heuristic part of the check.
+  /// Admitted parameters must also match a proved Protocol v6 preset.
   pub fn check(self) -> Result<(), String> {
     stark_key::security::check_with_shape(
       &self.commitment(),
@@ -176,7 +176,8 @@ mod tests {
       ("COMPACT_400KB_BALANCED", OuterFriParams::COMPACT_400KB_BALANCED),
       ("ULTRA_COMPACT_400KB_ZK", OuterFriParams::ULTRA_COMPACT_400KB_ZK),
     ] {
-      p.check().unwrap_or_else(|e| panic!("{name} failed floor: {e}"));
+      let admitted = p != OuterFriParams::CUDA_COMPACT_128;
+      assert_eq!(p.check().is_ok(), admitted, "{name} production floor");
       assert!(p.johnson_millibits() >= 128_000, "{name} < 128b Johnson");
       assert!(p.provable_ud_millibits().unwrap() >= 80_000, "{name} < 80b UD");
       assert!(p.conjectured_bits() >= 220, "{name} < 220b conjectured");
@@ -195,8 +196,9 @@ mod tests {
       if p.max_log_arity == 3 {
         assert!(zk_min >= 9, "{name}: 8-ary ZK profile must require logN >= 9");
       }
-      p.check_for_mode(ShrinkMode::Stark128, None).unwrap();
-      p.check_for_mode(ShrinkMode::Stark128Zk, None).unwrap();
+      for mode in [ShrinkMode::Stark128, ShrinkMode::Stark128Zk] {
+        assert_eq!(p.check_for_mode(mode, None).is_ok(), admitted, "{name}");
+      }
     }
     let base = OuterFriParams::COMPACT_400KB_BALANCED;
     for shape in [

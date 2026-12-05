@@ -2796,7 +2796,11 @@ mod tests {
       ("ULTRA_COMPACT", AIUR_COMPACT_PARAMS),
       ("CUDA_COMPACT_128", OuterFriParams::CUDA_COMPACT_128),
     ] {
-      params.check().unwrap_or_else(|e| panic!("{name} failed floor: {e}"));
+      assert_eq!(
+        params.check().is_ok(),
+        params != OuterFriParams::CUDA_COMPACT_128,
+        "{name} production floor"
+      );
       assert!(params.johnson_millibits() >= 128_000, "{name} Johnson < 128b");
       assert!(
         params.provable_ud_millibits().unwrap() >= 80_000,
@@ -3003,25 +3007,16 @@ mod tests {
   /// controls.
   #[test]
   fn synthetic_v6_and_v6_zk_mla3_lfp8_compact_and_alignment_roundtrip() {
-    // 128-bit parameters with a cheap CPU proof of work (`qpow=20, lb=4, q=66,
-    // mla=3, lfp=8`: 149.03b Johnson, 80.19b UD).
-    let fast_cpu_128 = OuterFriParams {
-      log_blowup: 4,
-      num_queries: 66,
-      commit_proof_of_work_bits: 0,
-      query_proof_of_work_bits: 20,
-      cap_height: 0,
-      max_log_arity: 3,
-      log_final_poly_len: 8,
-    };
-    fast_cpu_128.check().expect("128-bit floor");
+    // Use the same proved parameters in the proof and its envelope.
+    let fast = AIUR_FAST_PARAMS;
+    fast.check().expect("fast Endpoint 1 preset");
 
     // Two circuits with deliberately mismatched raw heights (2^11 vs 2^14) so
     // FRI-arity alignment puts them on exact 8-ary multiples (14 - 11 = 3).
     let max_log = 14usize;
     let c0_log = align_log_height(
       9,
-      min_outer_log_height(fast_cpu_128.fri(), false),
+      min_outer_log_height(fast.fri(), false),
       max_log,
       3,
     );
@@ -3074,8 +3069,8 @@ mod tests {
     // 1. Transparent v6 with mla=3, lfp=8, compact-v1
     let (sys_v6, pk_v6) = System::new_without_preprocessed(
       GoldilocksBlake3V6Config::with_device(
-        fast_cpu_128.commitment(),
-        fast_cpu_128.fri(),
+        fast.commitment(),
+        fast.fri(),
         FriBatching::Tensor,
         None,
       ),
@@ -3103,18 +3098,18 @@ mod tests {
     assert!(bd_v6.total_compact_bytes < bd_v6.total_bincode_bytes);
 
     // 2. Hiding v6-zk with mla=3, lfp=8, compact-v1
-    // Arity-aware v6-zk floor at q=66, mla=3 is 2^10 ((66 << 3) + 6 -> 1024),
+    // Arity-aware v6-zk floor at q=62, mla=3 is 2^9 ((62 << 3) + 6 -> 512),
     // which aligns up to 2^11 on the 8-ary grid anchored at 2^14.
-    let zk_min_log = min_outer_log_height(fast_cpu_128.fri(), true);
-    assert_eq!(zk_min_log, 10);
+    let zk_min_log = min_outer_log_height(fast.fri(), true);
+    assert_eq!(zk_min_log, 9);
     let zk_c0_log = align_log_height(8, zk_min_log, max_log, 3);
     assert_eq!(zk_c0_log, 11);
     assert_eq!((max_log - zk_c0_log) % 3, 0);
 
     let (sys_zk, pk_zk) = System::new_without_preprocessed(
       GoldilocksBlake3V6ZkConfig::with_options(
-        fast_cpu_128.commitment(),
-        fast_cpu_128.fri(),
+        fast.commitment(),
+        fast.fri(),
         FriBatching::Tensor,
         ZK_RANDOMIZER_WIDTH,
         None,
@@ -3329,13 +3324,29 @@ mod tests {
           (mode, params)
         );
       }
-      // Floor-passing but unadmitted profiles MUST be rejected fail-closed.
+      // The inner binary preset passes the key floor but is not an outer profile.
+      let inner = OuterFriParams {
+        log_blowup: 2,
+        num_queries: 128,
+        max_log_arity: 1,
+        log_final_poly_len: 0,
+        query_proof_of_work_bits: 20,
+        ..AIUR_FAST_PARAMS
+      };
+      inner.check().unwrap();
+      let header = synthetic_header(mode, inner, AiurKeyPolicy::Pinned, [0; 32]);
+      assert!(admitted_aiur_profile(&header, &AIUR_PROFILES).is_err());
+
+      // These shapes pass the heuristic estimates but have no admitted preset.
       for params in [
         OuterFriParams::CUDA_COMPACT_128,
         OuterFriParams { num_queries: 59, ..AIUR_DEFAULT_PARAMS },
         OuterFriParams { query_proof_of_work_bits: 32, ..AIUR_FAST_PARAMS },
       ] {
-        params.check().unwrap();
+        stark_key::security::check_floor_with_shape(
+          &params.commitment(), &params.fri(), crate::params::OUTER_SHAPE_LIMITS,
+        ).unwrap();
+        assert!(params.check().is_err());
         let h = synthetic_header(mode, params, AiurKeyPolicy::Pinned, [0; 32]);
         let err = admitted_aiur_profile(&h, &AIUR_PROFILES).unwrap_err();
         assert!(err.contains("not an admitted"), "{err}");
