@@ -1116,6 +1116,1059 @@ theorem typed_circuit_input_structured_sound_firChain_goldilocks
   exact Recheck.runFir_backward_to_input hf hall hTbl hPRoot hexp
     (Recheck.StructuredArgs.ofNats f ns) hcovLen hIns hRunP hrun0
 
+/-! ### Discharging `FrontTableRefines` (`TableSemExtends`, empty resolve, validated table cert) -/
+
+/-- Semantic table extension (`TableSemExtends t₁ t₂`): `t₂` preserves every `resolveOf` lookup
+identically and extends `recKindOf` and `isOpaqueByValue` monotonically (`lazy`, `inline`, and
+`guess` are not read by `Src.run`). -/
+structure TableSemExtends (t₁ t₂ : Src.Table) : Prop where
+  resolveEq : ∀ c, t₂.resolveOf c = t₁.resolveOf c
+  recKindMono : ∀ r rk, t₁.recKindOf r = some rk → t₂.recKindOf r = some rk
+  opaqueMono : ∀ c, t₁.isOpaqueByValue c = true → t₂.isOpaqueByValue c = true
+
+private theorem result_bind_ok {α β : Type} {r : Sem.Result α} {f : α → Sem.Result β} {v : β}
+    (h : r.bind f = .ok v) : ∃ x, r = .ok x ∧ f x = .ok v := by
+  cases r with
+  | ok x => exact ⟨x, rfl, h⟩
+  | timeout | resource _ | trap | stuck => cases h
+
+private theorem later_ok {α : Type} {k : Nat} {f : Nat → Sem.Result α} {v : α}
+    (h : Sem.later k f = .ok v) : ∃ j, k = j + 1 ∧ f j = .ok v := by
+  cases k with
+  | zero => cases h
+  | succ j => exact ⟨j, rfl, h⟩
+
+private theorem decl?_withTable (P : Src.Program) (table : Src.Table) (c : Src.CId) :
+    Src.Program.decl? { P with table } c = P.decl? c := rfl
+
+private theorem isQuotCtor_withTable (P : Src.Program) (table : Src.Table) (c : Src.CId) :
+    Src.Program.isQuotCtor { P with table } c = P.isQuotCtor c := rfl
+
+private theorem selectRule_withTable (P : Src.Program) (table : Src.Table)
+    (ind np : Src.CId) (major : Src.Value) :
+    Src.Program.selectRule { P with table } ind np major = P.selectRule ind np major := rfl
+
+private theorem ctorResult_withTable (P : Src.Program) (table : Src.Table)
+    (c : Src.CId) (ls : Src.Levels) (ps : List Src.Slot) (fs : List Src.Value) :
+    Src.ctorResult { P with table } c ls ps fs = Src.ctorResult P c ls ps fs := rfl
+
+private theorem primValue_withTable (P : Src.Program) (table : Src.Table)
+    (op : Src.PrimOp) (vs : List Src.Value) :
+    Src.primValue { P with table } op vs = Src.primValue P op vs := rfl
+
+private theorem wordValue_withTable (P : Src.Program) (table : Src.Table)
+    (w : Src.Width) (op : Src.WordOp) (vs : List Src.Value) :
+    Src.Program.wordValue { P with table } w op vs = P.wordValue w op vs := rfl
+
+private theorem asList?_withTable (P : Src.Program) (table : Src.Table) :
+    ∀ v : Src.Value, Src.Program.asList? { P with table } v = P.asList? v
+  | .con _ _ [_] [_, tl] => by
+    simp only [Src.Program.asList?, asList?_withTable P table tl]
+  | .con _ _ [_] [] | .con _ _ [] _ | .con _ _ (_ :: _ :: _) _
+  | .con _ _ [_] [_] | .con _ _ [_] (_ :: _ :: _ :: _)
+  | .lit _ | .str _ | .clo .. | .pap .. | .irr .. => rfl
+
+private theorem asArray?_withTable (P : Src.Program) (table : Src.Table) (v : Src.Value) :
+    Src.Program.asArray? { P with table } v = P.asArray? v := by
+  cases v with
+  | con _ _ ps fs =>
+    match ps, fs with
+    | [_], [l] => simp only [Src.Program.asArray?, asList?_withTable P table l]
+    | [], _ | _ :: _ :: _, _ | [_], [] | [_], _ :: _ :: _ => rfl
+  | lit _ | str _ | clo _ _ _ _ _ | pap _ _ _ | irr _ _ _ => rfl
+
+private theorem mkList?_withTable (P : Src.Program) (table : Src.Table) (sα : Src.Slot) :
+    ∀ xs : List Src.Value, Src.Program.mkList? { P with table } sα xs = P.mkList? sα xs
+  | [] => rfl
+  | _ :: xs => by
+    simp only [Src.Program.mkList?, mkList?_withTable P table sα xs]
+
+private theorem mkArray?_withTable (P : Src.Program) (table : Src.Table)
+    (sα : Src.Slot) (xs : List Src.Value) :
+    Src.Program.mkArray? { P with table } sα xs = P.mkArray? sα xs := by
+  simp only [Src.Program.mkArray?, mkList?_withTable P table sα xs]
+
+private theorem arrayValue_withTable (P : Src.Program) (table : Src.Table)
+    (op : Src.ArrayOp) (ls : Src.Levels) (sα : Src.Slot) (vs : List Src.Value) :
+    Src.Program.arrayValue { P with table } op ls sα vs = P.arrayValue op ls sα vs := by
+  unfold Src.Program.arrayValue
+  split
+  · rfl
+  · split
+    · simp only [asList?_withTable, mkArray?_withTable]
+    · simp only [mkArray?_withTable]
+    · simp only [asArray?_withTable]
+    · simp only [asArray?_withTable, mkArray?_withTable]
+    · simp only [asArray?_withTable, mkArray?_withTable]
+    · simp only [asArray?_withTable, mkArray?_withTable]
+    · simp only [asArray?_withTable]
+    · simp only [asArray?_withTable, mkArray?_withTable]
+    · simp only [asArray?_withTable]
+    · rfl
+
+private theorem limbValue_withTable (P : Src.Program) (table : Src.Table)
+    (op : Src.LimbOp) (vs : List Src.Value) :
+    Src.Program.limbValue { P with table } op vs = P.limbValue op vs := rfl
+
+private theorem projectField_withTable (P : Src.Program) (table : Src.Table)
+    (s i : Nat) (v : Src.Value) :
+    Src.Program.projectField { P with table } s i v = P.projectField s i v := rfl
+
+private theorem headArity_of_resolveEq {P : Src.Program} {table : Src.Table}
+    (hRes : ∀ c, table.resolveOf c = P.table.resolveOf c) (h : Src.Head) :
+    Src.Program.headArity { P with table } h = P.headArity h := by
+  cases h with
+  | cases c =>
+    unfold Src.Program.headArity
+    show (match table.resolveOf c with
+      | some (.case r) =>
+        match Src.Program.decl? { P with table } r with
+        | some (.recr _ _ _ np _ nmin ni _ _ _) => np + 1 + ni + 1 + nmin
+        | _ => 0
+      | _ => 0) = _
+    rw [hRes c]
+    rfl
+  | _ => rfl
+
+private structure TableOkAt (P : Src.Program) (table : Src.Table) (k : Nat) : Prop where
+  eval : ∀ ls ρ t v, Src.eval P k ls ρ t = .ok v → Src.eval { P with table } k ls ρ t = .ok v
+  apply : ∀ f s v, Src.apply P k f s = .ok v → Src.apply { P with table } k f s = .ok v
+  applyAll : ∀ f ss v, Src.applyAll P k f ss = .ok v → Src.applyAll { P with table } k f ss = .ok v
+  fire : ∀ h ls args v, Src.fire P k h ls args = .ok v → Src.fire { P with table } k h ls args = .ok v
+  force : ∀ s v, Src.force P k s = .ok v → Src.force { P with table } k s = .ok v
+  forceAll : ∀ ss vs, Src.forceAll P k ss = .ok vs → Src.forceAll { P with table } k ss = .ok vs
+  evalConst : ∀ ls c v, Src.evalConst P k ls c = .ok v → Src.evalConst { P with table } k ls c = .ok v
+
+private theorem tableOkAt_force {P : Src.Program} {table : Src.Table} {k : Nat}
+    (ih : ∀ j < k, TableOkAt P table j) {s : Src.Slot} {v : Src.Value}
+    (h : Src.force P k s = .ok v) : Src.force { P with table } k s = .ok v := by
+  cases s with
+  | val u =>
+    rw [Src.force_val] at h ⊢
+    exact h
+  | name t ρ' ls' =>
+    rw [Src.force_name] at h ⊢
+    obtain ⟨j, rfl, hj⟩ := later_ok h
+    exact (ih j (Nat.lt_succ_self j)).eval ls' ρ' t v hj
+
+private theorem tableOkAt_forceAll {P : Src.Program} {table : Src.Table} {k : Nat}
+    (ih : ∀ j < k, TableOkAt P table j) :
+    ∀ {ss : List Src.Slot} {vs : List Src.Value},
+      Src.forceAll P k ss = .ok vs → Src.forceAll { P with table } k ss = .ok vs
+  | [], vs, h => by rw [Src.forceAll_nil] at h ⊢; exact h
+  | s :: ss, vs, h => by
+    rw [Src.forceAll_cons] at h ⊢
+    obtain ⟨v, hv, hrest⟩ := result_bind_ok h
+    obtain ⟨vs', hvs', hok⟩ := result_bind_ok hrest
+    rw [tableOkAt_force ih hv, Sem.Result.bind, tableOkAt_forceAll ih hvs', Sem.Result.bind]
+    exact hok
+
+private theorem tableOkAt_recChosen {P : Src.Program} {table : Src.Table} {k : Nat}
+    (hf : ∀ s v, Src.force P k s = .ok v → Src.force { P with table } k s = .ok v)
+    (ls : Src.Levels) (kind : Src.RecKind) (ind np : Src.CId) (majorIdx : Nat)
+    (indices args : List Src.Slot) {jf : Nat × List Src.Slot}
+    (h : Src.recChosen P k ls kind ind np majorIdx indices args = .ok jf) :
+    Src.recChosen { P with table } k ls kind ind np majorIdx indices args = .ok jf := by
+  cases kind with
+  | empty => cases h
+  | subsingleton _ _ => exact h
+  | ordinary =>
+    unfold Src.recChosen at h ⊢
+    obtain ⟨major, hmaj, hsel⟩ := result_bind_ok h
+    rw [hf _ _ hmaj, Sem.Result.bind, selectRule_withTable]
+    exact hsel
+
+private theorem tableOkAt_fire {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table) {k : Nat}
+    (ih : ∀ j < k, TableOkAt P table j) (hd : Src.Head) (ls : Src.Levels)
+    (args : List Src.Slot) {v : Src.Value}
+    (h : Src.fire P k hd ls args = .ok v) :
+    Src.fire { P with table } k hd ls args = .ok v := by
+  cases hd with
+  | ctor c =>
+    rw [Src.fire_ctor] at h ⊢
+    rw [decl?_withTable]
+    cases hdecl : P.decl? c with
+    | none => rw [hdecl] at h; cases h
+    | some d =>
+      rw [hdecl] at h
+      cases d with
+      | ctor _ _ _ _ np _ _ =>
+        dsimp only at h ⊢
+        obtain ⟨fs, hfs, hres⟩ := result_bind_ok h
+        rw [tableOkAt_forceAll ih hfs, Sem.Result.bind, ctorResult_withTable]
+        exact hres
+      | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _ =>
+        cases h
+  | quotMk c =>
+    rw [Src.fire_quotMk] at h ⊢
+    match args with
+    | [α, r, a] =>
+      dsimp only at h ⊢
+      obtain ⟨u, hu, hok⟩ := result_bind_ok h
+      rw [tableOkAt_force ih hu]
+      exact hok
+    | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => cases h
+  | quotLift c =>
+    rw [Src.fire_quotLift] at h ⊢
+    obtain ⟨j, rfl, hj⟩ := later_ok h
+    dsimp only [Sem.later]
+    match args with
+    | [_, _, _, f, _, q] =>
+      dsimp only at hj ⊢
+      obtain ⟨qv, hqv, hrest⟩ := result_bind_ok hj
+      rw [(ih j (Nat.lt_succ_self j)).force q qv hqv, Sem.Result.bind]
+      match qv with
+      | .con c' _ _ [a] =>
+        dsimp only at hrest ⊢
+        rw [isQuotCtor_withTable]
+        cases hq : P.isQuotCtor c' with
+        | false => rw [hq] at hrest; cases hrest
+        | true =>
+          rw [hq] at hrest
+          obtain ⟨fv, hfv, happ⟩ := result_bind_ok hrest
+          rw [(ih j (Nat.lt_succ_self j)).force f fv hfv, Sem.Result.bind]
+          exact (ih j (Nat.lt_succ_self j)).apply fv (.val a) v happ
+      | .con _ _ _ [] | .con _ _ _ (_ :: _ :: _) | .lit _ | .str _ | .clo .. | .pap .. | .irr .. =>
+        cases hrest
+    | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] | [_, _, _, _, _]
+    | _ :: _ :: _ :: _ :: _ :: _ :: _ :: _ => cases hj
+  | recr r =>
+    rw [Src.fire_recr] at h ⊢
+    obtain ⟨j, rfl, hj⟩ := later_ok h
+    show (match Src.Program.decl? { P with table } r,
+        (table.recKindOf r).map (Src.RecKind.atLevels ls) with
+      | some (.recr _ _ _ np nmot nmin ni ind rules _), some kind =>
+        (Src.recChosen { P with table } j ls kind ind np (np + nmot + nmin + ni)
+            ((args.drop (np + nmot + nmin)).take ni) args).bind fun (idx, fields) =>
+          match rules[idx]? with
+          | some rule =>
+            match Src.peelLams (args.take (np + nmot + nmin) ++ fields).length rule.rhs with
+            | some body =>
+              Src.eval { P with table } j ls (args.take (np + nmot + nmin) ++ fields).reverse body
+            | none => .stuck
+          | none => .stuck
+      | _, _ => .stuck) = .ok v
+    rw [decl?_withTable]
+    cases hdecl : P.decl? r with
+    | none => rw [hdecl] at hj; cases hj
+    | some d =>
+      rw [hdecl] at hj
+      cases d with
+      | recr _ _ _ np nmot nmin ni ind rules _ =>
+        cases hrk : P.table.recKindOf r with
+        | none => simp [hrk] at hj
+        | some rk =>
+          rw [hExt.recKindMono r rk hrk]
+          simp only [hrk, Option.map_some] at hj ⊢
+          obtain ⟨⟨idx, fields⟩, hch, hrest⟩ := result_bind_ok hj
+          rw [tableOkAt_recChosen (ih j (Nat.lt_succ_self j)).force ls (rk.atLevels ls) ind np _ _ args hch,
+            Sem.Result.bind]
+          dsimp only at hrest ⊢
+          cases hru : rules[idx]? with
+          | none => rw [hru] at hrest; cases hrest
+          | some rule =>
+            rw [hru] at hrest
+            dsimp only at hrest ⊢
+            cases hpeel : Src.peelLams (args.take (np + nmot + nmin) ++ fields).length rule.rhs with
+            | none => rw [hpeel] at hrest; cases hrest
+            | some body =>
+              rw [hpeel] at hrest
+              exact (ih j (Nat.lt_succ_self j)).eval ls _ body v hrest
+      | defn _ _ _ _ _ | induct _ _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _ =>
+        cases (P.table.recKindOf r).map (Src.RecKind.atLevels ls) <;> cases hj
+  | cases c =>
+    rw [Src.fire_cases] at h ⊢
+    obtain ⟨j, rfl, hj⟩ := later_ok h
+    show (match table.resolveOf c with
+      | some (.case r) =>
+        match Src.Program.decl? { P with table } r,
+            (table.recKindOf r).map (Src.RecKind.atLevels ls) with
+        | some (.recr _ _ _ np _ _ ni ind _ _), some kind =>
+          (Src.recChosen { P with table } j ls kind ind np (np + 1 + ni) (args.drop (np + 1)) args).bind
+            fun (idx, fields) =>
+              (Src.force { P with table } j (args.getD (np + 1 + ni + 1 + idx) default)).bind
+                fun minor => Src.applyAll { P with table } j minor fields
+        | _, _ => .stuck
+      | _ => .stuck) = .ok v
+    rw [hExt.resolveEq c]
+    cases hres : P.table.resolveOf c with
+    | none => rw [hres] at hj; cases hj
+    | some entry =>
+      rw [hres] at hj
+      cases entry with
+      | case r =>
+        dsimp only at hj ⊢
+        rw [decl?_withTable]
+        cases hdecl : P.decl? r with
+        | none => rw [hdecl] at hj; cases hj
+        | some d =>
+          rw [hdecl] at hj
+          cases d with
+          | recr _ _ _ np _ _ ni ind _ _ =>
+            cases hrk : P.table.recKindOf r with
+            | none => simp [hrk] at hj
+            | some rk =>
+              rw [hExt.recKindMono r rk hrk]
+              simp only [hrk, Option.map_some] at hj ⊢
+              obtain ⟨⟨idx, fields⟩, hch, hrest⟩ := result_bind_ok hj
+              rw [tableOkAt_recChosen (ih j (Nat.lt_succ_self j)).force ls (rk.atLevels ls) ind np _ _ args hch,
+                Sem.Result.bind]
+              dsimp only at hrest ⊢
+              obtain ⟨minor, hmin, happ⟩ := result_bind_ok hrest
+              rw [(ih j (Nat.lt_succ_self j)).force _ minor hmin, Sem.Result.bind]
+              exact (ih j (Nat.lt_succ_self j)).applyAll minor fields v happ
+          | defn _ _ _ _ _ | induct _ _ _ _ _ _ | ctor _ _ _ _ _ _ _ | quot _ _ _ | axio _ _ _ =>
+            cases (P.table.recKindOf r).map (Src.RecKind.atLevels ls) <;> cases hj
+      | prim _ | csimp _ _ _ | eqn _ _ | word _ _ _ | array _ _ | limb _ _ => cases hj
+  | prim op =>
+    rw [Src.fire_prim] at h ⊢
+    obtain ⟨vs, hvs, hok⟩ := result_bind_ok h
+    rw [tableOkAt_forceAll ih hvs, Sem.Result.bind, primValue_withTable]
+    exact hok
+  | word w op =>
+    rw [Src.fire_word] at h ⊢
+    obtain ⟨vs, hvs, hok⟩ := result_bind_ok h
+    rw [tableOkAt_forceAll ih hvs, Sem.Result.bind, wordValue_withTable]
+    exact hok
+  | array op =>
+    rw [Src.fire_array] at h ⊢
+    cases hfs : Src.Program.arrayForceSlots op args with
+    | none => rw [hfs] at h; cases h
+    | some pair =>
+      rw [hfs] at h
+      dsimp only at h ⊢
+      obtain ⟨vs, hvs, hok⟩ := result_bind_ok h
+      rw [tableOkAt_forceAll ih hvs, Sem.Result.bind, arrayValue_withTable]
+      exact hok
+  | limb op =>
+    rw [Src.fire_limb] at h ⊢
+    cases hfs : Src.Program.limbForceSlots op args with
+    | none => rw [hfs] at h; cases h
+    | some toForce =>
+      rw [hfs] at h
+      dsimp only at h ⊢
+      obtain ⟨vs, hvs, hok⟩ := result_bind_ok h
+      rw [tableOkAt_forceAll ih hvs, Sem.Result.bind, limbValue_withTable]
+      exact hok
+
+private theorem tableOkAt_headValue {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table) {k : Nat}
+    (ih : ∀ j < k, TableOkAt P table j) (hd : Src.Head) (ls : Src.Levels) {v : Src.Value}
+    (h : Src.headValue P k ls hd = .ok v) :
+    Src.headValue { P with table } k ls hd = .ok v := by
+  rw [Src.headValue_eq] at h ⊢
+  rw [headArity_of_resolveEq hExt.resolveEq]
+  by_cases hz : P.headArity hd == 0
+  · simp only [hz, ↓reduceIte] at h ⊢
+    exact tableOkAt_fire hExt ih hd ls [] h
+  · simp only [hz] at h ⊢
+    exact h
+
+private theorem tableOkAt_apply {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table) {k : Nat}
+    (ih : ∀ j < k, TableOkAt P table j) (f : Src.Value) (s : Src.Slot) {v : Src.Value}
+    (h : Src.apply P k f s = .ok v) :
+    Src.apply { P with table } k f s = .ok v := by
+  cases f with
+  | clo b d body ρ' ls' =>
+    rw [Src.apply_clo] at h ⊢
+    by_cases hal : b.propWhen.allowsBeta ls' = true
+    · simp only [hal, ↓reduceIte] at h ⊢
+      obtain ⟨j, rfl, hj⟩ := later_ok h
+      exact (ih j (Nat.lt_succ_self j)).eval ls' (s :: ρ') body v hj
+    · simp only [hal] at h
+      cases h
+  | pap hd ls' args =>
+    rw [Src.apply_pap] at h ⊢
+    rw [headArity_of_resolveEq hExt.resolveEq]
+    by_cases heq : (args ++ [s]).length == P.headArity hd
+    · simp only [heq, ↓reduceIte] at h ⊢
+      exact tableOkAt_fire hExt ih hd ls' (args ++ [s]) h
+    · simp only [heq] at h ⊢
+      by_cases hlt : (args ++ [s]).length < P.headArity hd
+      · simp only [hlt, ↓reduceIte] at h ⊢
+        exact h
+      · simp only [hlt, ↓reduceIte] at h
+        cases h
+  | lit _ | str _ | con _ _ _ _ | irr _ _ _ =>
+    rw [Src.apply_other _ _ _ _ (by intro _ _ _ _ _ h'; cases h') (by intro _ _ _ h'; cases h')] at h
+    cases h
+
+private theorem tableOkAt_applyAll {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table) {k : Nat}
+    (ih : ∀ j < k, TableOkAt P table j) :
+    ∀ (f : Src.Value) (ss : List Src.Slot) {v : Src.Value},
+      Src.applyAll P k f ss = .ok v → Src.applyAll { P with table } k f ss = .ok v
+  | f, [], _, h => by rw [Src.applyAll_nil] at h ⊢; exact h
+  | f, s :: ss, v, h => by
+    rw [Src.applyAll_cons] at h ⊢
+    obtain ⟨u, hu, hrest⟩ := result_bind_ok h
+    rw [tableOkAt_apply hExt ih f s hu, Sem.Result.bind]
+    exact tableOkAt_applyAll hExt ih u ss hrest
+
+private theorem tableOkAt_evalConst {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table) {k : Nat}
+    (ih : ∀ j < k, TableOkAt P table j) (ls : Src.Levels) (c : Src.CId) {v : Src.Value}
+    (h : Src.evalConst P k ls c = .ok v) :
+    Src.evalConst { P with table } k ls c = .ok v := by
+  rw [Src.evalConst_eq] at h ⊢
+  have hresEq : ({ P with table } : Src.Program).table.resolveOf c = P.table.resolveOf c :=
+    hExt.resolveEq c
+  rw [hresEq]
+  cases hres : P.table.resolveOf c with
+  | some r =>
+    rw [hres] at h
+    cases r with
+    | prim op => exact tableOkAt_headValue hExt ih (.prim op) ls h
+    | word w op _ => exact tableOkAt_headValue hExt ih (.word w op) ls h
+    | array op _ => exact tableOkAt_headValue hExt ih (.array op) ls h
+    | limb op _ => exact tableOkAt_headValue hExt ih (.limb op) ls h
+    | csimp g vs _ =>
+      obtain ⟨j, rfl, hj⟩ := later_ok h
+      exact (ih j (Nat.lt_succ_self j)).eval ls [] (.const g vs) v hj
+    | eqn _ body =>
+      obtain ⟨j, rfl, hj⟩ := later_ok h
+      exact (ih j (Nat.lt_succ_self j)).eval ls [] body v hj
+    | case _ => exact tableOkAt_headValue hExt ih (.cases c) ls h
+  | none =>
+    rw [hres] at h
+    show (match Src.Program.decl? { P with table } c with
+      | some (.ctor _ _ _ _ _ _ _) => Src.headValue { P with table } k ls (.ctor c)
+      | some (.recr _ _ _ _ _ _ _ _ _ _) => Src.headValue { P with table } k ls (.recr c)
+      | some (.quot .ctor _ _) => Src.headValue { P with table } k ls (.quotMk c)
+      | some (.quot .lift _ _) => Src.headValue { P with table } k ls (.quotLift c)
+      | some (.defn .defn .safe _ _ body) => Sem.later k fun j => Src.eval { P with table } j ls [] body
+      | some (.defn .opaq .safe _ _ body) =>
+        if table.isOpaqueByValue c then Sem.later k fun j => Src.eval { P with table } j ls [] body else .stuck
+      | _ => .stuck) = .ok v
+    rw [decl?_withTable]
+    cases hd : P.decl? c with
+    | none => rw [hd] at h; cases h
+    | some d =>
+      rw [hd] at h
+      cases d with
+      | ctor _ _ _ _ _ _ _ => exact tableOkAt_headValue hExt ih (.ctor c) ls h
+      | recr _ _ _ _ _ _ _ _ _ _ => exact tableOkAt_headValue hExt ih (.recr c) ls h
+      | quot qk _ _ =>
+        cases qk with
+        | ctor => exact tableOkAt_headValue hExt ih (.quotMk c) ls h
+        | lift => exact tableOkAt_headValue hExt ih (.quotLift c) ls h
+        | type | ind => cases h
+      | defn kind safety _ _ body =>
+        cases kind with
+        | defn =>
+          cases safety with
+          | safe =>
+            obtain ⟨j, rfl, hj⟩ := later_ok h
+            exact (ih j (Nat.lt_succ_self j)).eval ls [] body v hj
+          | unsaf | part => cases h
+        | opaq =>
+          cases safety with
+          | safe =>
+            cases hop : P.table.isOpaqueByValue c with
+            | false => rw [hop] at h; cases h
+            | true =>
+              rw [hop] at h
+              rw [hExt.opaqueMono c hop]
+              obtain ⟨j, rfl, hj⟩ := later_ok h
+              exact (ih j (Nat.lt_succ_self j)).eval ls [] body v hj
+          | unsaf | part => cases h
+        | thm => cases h
+      | induct _ _ _ _ _ _ | axio _ _ _ => cases h
+
+private theorem tableOkAt_eval {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table) {k : Nat}
+    (ih : ∀ j < k, TableOkAt P table j) (ls : Src.Levels) :
+    ∀ (t : Src.Term) (ρ : Src.Env) {v : Src.Value},
+      Src.eval P k ls ρ t = .ok v → Src.eval { P with table } k ls ρ t = .ok v
+  | .var i, ρ, v, h => by
+    rw [Src.eval_var] at h ⊢
+    cases hget : ρ[i]? with
+    | none => rw [hget] at h; cases h
+    | some s =>
+      rw [hget] at h
+      exact tableOkAt_force ih h
+  | .sort u, ρ, v, h => by rw [Src.eval_sort] at h ⊢; exact h
+  | .pi b d c, ρ, v, h => by rw [Src.eval_pi] at h ⊢; exact h
+  | .natLit n, ρ, v, h => by rw [Src.eval_natLit] at h ⊢; exact h
+  | .strLit s, ρ, v, h => by rw [Src.eval_strLit] at h ⊢; exact h
+  | .lam b d body, ρ, v, h => by rw [Src.eval_lam] at h ⊢; exact h
+  | .letE nonDep m r ty val body, ρ, v, h => by
+    rw [Src.eval_letE] at h ⊢
+    by_cases hirr : r.irrAt ls = true
+    · simp only [hirr, ↓reduceIte] at h ⊢
+      exact tableOkAt_eval hExt ih ls body _ h
+    · simp only [hirr] at h ⊢
+      obtain ⟨x, hx, hb⟩ := result_bind_ok h
+      rw [tableOkAt_eval hExt ih ls val ρ hx, Sem.Result.bind]
+      exact tableOkAt_eval hExt ih ls body (.val x :: ρ) hb
+  | .proj s i e, ρ, v, h => by
+    rw [Src.eval_proj] at h ⊢
+    obtain ⟨u, hu, hproj⟩ := result_bind_ok h
+    rw [tableOkAt_eval hExt ih ls e ρ hu, Sem.Result.bind, projectField_withTable]
+    exact hproj
+  | .app f a m r, ρ, v, h => by
+    rw [Src.eval_app] at h ⊢
+    obtain ⟨fv, hfv, hrest⟩ := result_bind_ok h
+    rw [tableOkAt_eval hExt ih ls f ρ hfv, Sem.Result.bind]
+    by_cases hirr : r.irrAt ls = true
+    · simp only [hirr, ↓reduceIte] at hrest ⊢
+      exact tableOkAt_apply hExt ih fv _ hrest
+    · simp only [hirr] at hrest ⊢
+      cases m with
+      | strict =>
+        obtain ⟨x, hx, happ⟩ := result_bind_ok hrest
+        rw [tableOkAt_eval hExt ih ls a ρ hx, Sem.Result.bind]
+        exact tableOkAt_apply hExt ih fv (.val x) happ
+      | byName =>
+        exact tableOkAt_apply hExt ih fv (.name a ρ ls) hrest
+  | .const c us, ρ, v, h => by
+    rw [Src.eval_const] at h ⊢
+    exact tableOkAt_evalConst hExt ih (us.map (Src.evalUniv ls)) c h
+
+private theorem tableOkAt_all {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table) : ∀ k, TableOkAt P table k := fun k =>
+  Nat.strongRecOn (motive := fun k => TableOkAt P table k) k fun _ ih =>
+    { eval := fun ls ρ t _ h => tableOkAt_eval hExt ih ls t ρ h
+      apply := fun f s _ h => tableOkAt_apply hExt ih f s h
+      applyAll := fun f ss _ h => tableOkAt_applyAll hExt ih f ss h
+      fire := fun hd ls args _ h => tableOkAt_fire hExt ih hd ls args h
+      force := fun _ _ h => tableOkAt_force ih h
+      forceAll := fun _ _ h => tableOkAt_forceAll ih h
+      evalConst := fun ls c _ h => tableOkAt_evalConst hExt ih ls c h }
+
+/-- Every terminating `Src.run P` is preserved verbatim (at the exact same clock and value)
+under any semantic table extension `TableSemExtends P.table table`. -/
+theorem src_run_of_tableSemExtends {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table) {k : Nat} {root : Src.CId}
+    {args : List Src.Value} {v : Src.Value}
+    (h : Src.run P k root args = .ok v) :
+    Src.run { P with table } k root args = .ok v := by
+  have hk := tableOkAt_all hExt k
+  rw [Src.run_eq] at h ⊢
+  obtain ⟨f, hf, happ⟩ := result_bind_ok h
+  rw [hk.evalConst [] root f hf, Sem.Result.bind]
+  exact hk.applyAll f (args.map .val) v happ
+
+private theorem hasArray_eq_of_resolveEq {P : Src.Program} {table : Src.Table}
+    (hInvP : Src.NatMap.Inv P.table.resolve) (hInvT : Src.NatMap.Inv table.resolve)
+    (hRes : ∀ c, table.resolveOf c = P.table.resolveOf c) (ch : Src.Relevance.Checked) :
+    (Lam.Erase.Input.ofProgram { P with table } ch).hasArray =
+      (Lam.Erase.Input.ofProgram P ch).hasArray := by
+  apply Bool.eq_iff_iff.mpr
+  simp only [Lam.Erase.Input.hasArray, Lam.Erase.Input.ofProgram, List.any_eq_true]
+  constructor
+  · rintro ⟨⟨c, r⟩, hmem, hr⟩
+    have hget : table.resolve.get? c = some r := Src.NatMap.get?_of_mem_toList hInvT hmem
+    have hgetP : P.table.resolve.get? c = some r := (hRes c).symm.trans hget
+    exact ⟨(c, r), Src.NatMap.mem_toList hgetP, hr⟩
+  · rintro ⟨⟨c, r⟩, hmem, hr⟩
+    have hgetP : P.table.resolve.get? c = some r := Src.NatMap.get?_of_mem_toList hInvP hmem
+    have hget : table.resolve.get? c = some r := (hRes c).trans hgetP
+    exact ⟨(c, r), Src.NatMap.mem_toList hget, hr⟩
+
+/-- Any semantic table extension between trie-invariant `resolve` maps satisfies
+`Recheck.TableRefines P { P with table }` (via `Recheck.tableRefines_of_run_eq`). -/
+theorem tableRefines_of_tableSemExtends {P : Src.Program} {table : Src.Table}
+    (hExt : TableSemExtends P.table table)
+    (hInvP : Src.NatMap.Inv P.table.resolve) (hInvT : Src.NatMap.Inv table.resolve) :
+    Recheck.TableRefines P { P with table } :=
+  Recheck.tableRefines_of_run_eq
+    (fun _ _ k _ h => ⟨k, src_run_of_tableSemExtends hExt h⟩)
+    (hasArray_eq_of_resolveEq hInvP hInvT hExt.resolveEq)
+
+private theorem resolveOfCert_inv {cfg : Src.Table.Config} {P : Src.Program} :
+    ∀ (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve),
+      Src.NatMap.Inv m →
+      Src.Table.resolveOfCert cfg P entries m = .ok res →
+      Src.NatMap.Inv res
+  | [], _, _, hInv, h => by
+    unfold Src.Table.resolveOfCert at h
+    cases h
+    exact hInv
+  | (f, e) :: rest, m, res, hInv, h => by
+    unfold Src.Table.resolveOfCert at h
+    cases he : Src.Table.entryOf cfg P f e with
+    | error _ => rw [he] at h; cases h
+    | ok r =>
+      rw [he] at h
+      exact resolveOfCert_inv rest (m.insert f r) res (Src.NatMap.inv_insert hInv f r) h
+
+private theorem ofCert_resolve_eq_of_cert {cfg : Src.Table.Config} {P : Src.Program}
+    {cert : Src.Table.TableCert} {table : Src.Table}
+    (h : Src.Table.ofCert cfg P cert = .ok table) :
+    Src.Table.resolveOfCert cfg P cert.resolve .leaf = .ok table.resolve := by
+  unfold Src.Table.ofCert at h
+  cases hkn : Src.Pinned.knownOk P with
+  | false => rw [hkn] at h; cases h
+  | true =>
+    simp only [hkn, ↓reduceIte, pure, Except.pure, bind, Except.bind] at h
+    cases hk : cert.keysOk P.size with
+    | false => simp [hk] at h
+    | true =>
+      simp only [hk, ↓reduceIte] at h
+      cases hres : Src.Table.resolveOfCert cfg P cert.resolve .leaf with
+      | error _ => rw [hres] at h; cases h
+      | ok resolve =>
+        rw [hres] at h; dsimp only at h
+        cases hcs : Src.Table.csimpTargetsOk P resolve resolve.toList with
+        | error _ => rw [hcs] at h; cases h
+        | ok u =>
+          cases u; rw [hcs] at h; dsimp only at h
+          cases heqn : Src.Table.eqnTargetsAcyclic P resolve resolve.toList with
+          | error _ => rw [heqn] at h; cases h
+          | ok u =>
+            cases u; rw [heqn] at h; dsimp only at h
+            cases hrk : Src.Table.recKindOfCert P cert.recKind .leaf with
+            | error _ => rw [hrk] at h; cases h
+            | ok recKind =>
+              rw [hrk] at h; dsimp only at h
+              cases hlz : Src.Table.columnOfCert (Src.Table.checkLazy P) id cert.lazy .leaf with
+              | error _ => rw [hlz] at h; cases h
+              | ok lazy =>
+                rw [hlz] at h; dsimp only at h
+                cases hlr : Src.Table.lazyResolveOk P resolve cert.lazy with
+                | error _ => rw [hlr] at h; cases h
+                | ok u =>
+                  cases u; rw [hlr] at h; dsimp only at h
+                  cases hpl : Src.Table.pinnedLazyRequired P lazy with
+                  | error _ => rw [hpl] at h; cases h
+                  | ok u =>
+                    cases u; rw [hpl] at h; dsimp only at h
+                    cases hinl : Src.Table.columnOfCert
+                        (fun f (_ : Unit) => Src.Table.checkInline P f cfg.inlineCap) id
+                        (cert.inline.map (·, ())) .leaf with
+                    | error _ => rw [hinl] at h; cases h
+                    | ok inlMap =>
+                      rw [hinl] at h; dsimp only at h
+                      cases hopq : Src.Table.columnOfCert (Src.Table.validateOpaque P) id
+                          (cert.opaqueByValue.map (·, ())) .leaf with
+                      | error _ => rw [hopq] at h; cases h
+                      | ok opaqueByValue =>
+                        rw [hopq] at h; dsimp only at h
+                        cases hguess : Src.Table.columnOfCert (Src.Table.Guess.validateGuess P) id
+                            cert.guess .leaf with
+                        | error _ => rw [hguess] at h; cases h
+                        | ok guess =>
+                          rw [hguess] at h; dsimp only at h
+                          cases h
+                          rfl
+
+private theorem ofCert_resolve_inv {cfg : Src.Table.Config} {P : Src.Program}
+    {cert : Src.Table.TableCert} {table : Src.Table}
+    (h : Src.Table.ofCert cfg P cert = .ok table) :
+    Src.NatMap.Inv table.resolve :=
+  resolveOfCert_inv cert.resolve .leaf table.resolve Src.NatMap.inv_leaf (ofCert_resolve_eq_of_cert h)
+
+private theorem except_bind_eq_ok_compose {α β : Type} {x : Except String α}
+    {f : α → Except String β} {b : β} (h : (x >>= f) = .ok b) :
+    ∃ a, x = .ok a ∧ f a = .ok b := by
+  cases x with
+  | error _ => cases h
+  | ok a => exact ⟨a, rfl, h⟩
+
+deriving instance ReflBEq, LawfulBEq for IxCC.Ixon.Univ
+deriving instance ReflBEq, LawfulBEq for IxCC.Src.PropWhen
+deriving instance ReflBEq, LawfulBEq for IxCC.Src.Rel
+deriving instance ReflBEq, LawfulBEq for IxCC.Src.Mode
+deriving instance ReflBEq, LawfulBEq for IxCC.Src.Binder
+deriving instance ReflBEq, LawfulBEq for IxCC.Src.Term
+deriving instance ReflBEq, LawfulBEq for IxCC.Src.FieldSrc
+deriving instance ReflBEq, LawfulBEq for IxCC.Src.RecKind
+
+private theorem optRecKind_eq_of_beq {a b : Option Src.RecKind} (h : (a == b) = true) : a = b :=
+  eq_of_beq h
+
+private theorem resolve_csimp_eq_of_beq {e : Src.Resolve} {g : Src.CId}
+    {us : List Ixon.Univ} {thm : Src.CId} (h : (e == Src.Resolve.csimp g us thm) = true) :
+    e = Src.Resolve.csimp g us thm := by
+  cases e with
+  | csimp g' us' thm' =>
+    change Src.instBEqResolve.beq (Src.Resolve.csimp g' us' thm') (Src.Resolve.csimp g us thm) = true at h
+    simp only [Src.instBEqResolve.beq, Bool.and_eq_true, beq_iff_eq] at h
+    rcases h with ⟨rfl, rfl, rfl⟩
+    rfl
+  | prim _ | eqn _ _ | case _ | word _ _ _ | array _ _ | limb _ _ => cases h
+
+private theorem resolve_eqn_eq_of_beq {e : Src.Resolve} {thm : Src.CId} {body : Src.Term}
+    (h : (e == Src.Resolve.eqn thm body) = true) :
+    e = Src.Resolve.eqn thm body := by
+  cases e with
+  | eqn thm' body' =>
+    change ((thm' == thm) && (body' == body)) = true at h
+    simp only [Bool.and_eq_true] at h
+    rw [eq_of_beq h.1, eq_of_beq h.2]
+  | prim _ | csimp _ _ _ | case _ | word _ _ _ | array _ _ | limb _ _ => cases h
+
+private theorem resolve_case_eq_of_beq {e : Src.Resolve} {recId : Src.CId}
+    (h : (e == Src.Resolve.case recId) = true) :
+    e = Src.Resolve.case recId := by
+  cases e with
+  | case recId' =>
+    change (recId' == recId) = true at h
+    rw [eq_of_beq h]
+  | prim _ | csimp _ _ _ | eqn _ _ | word _ _ _ | array _ _ | limb _ _ => cases h
+
+private theorem entryOf_of_validateResolve {cfg : Src.Table.Config} {P : Src.Program}
+    {c : Src.CId} {r : Src.Resolve}
+    (h : Src.Table.validateResolve cfg P c r = .ok ()) :
+    Src.Table.entryOf cfg P c (Src.Table.Entry.ofResolve r) = .ok r := by
+  cases r with
+  | prim op =>
+    unfold Src.Table.validateResolve at h
+    simp [Src.Table.Entry.ofResolve, Src.Table.entryOf, bind, Except.bind, pure, Except.pure, h]
+  | word w op thm =>
+    unfold Src.Table.validateResolve at h
+    simp [Src.Table.Entry.ofResolve, Src.Table.entryOf, bind, Except.bind, pure, Except.pure, h]
+  | array op thm =>
+    unfold Src.Table.validateResolve at h
+    simp [Src.Table.Entry.ofResolve, Src.Table.entryOf, bind, Except.bind, pure, Except.pure, h]
+  | limb op thm =>
+    unfold Src.Table.validateResolve at h
+    simp [Src.Table.Entry.ofResolve, Src.Table.entryOf, bind, Except.bind, pure, Except.pure, h]
+  | csimp g us thm =>
+    unfold Src.Table.validateResolve at h
+    obtain ⟨e, he, hrest⟩ := except_bind_eq_ok_compose h
+    cases hbeq : (e == Src.Resolve.csimp g us thm) with
+    | false => simp [hbeq, throw, MonadExcept.throw, bind, Except.bind] at hrest
+    | true =>
+      rw [resolve_csimp_eq_of_beq hbeq] at he
+      exact he
+  | eqn thm body =>
+    unfold Src.Table.validateResolve at h
+    obtain ⟨e, he, hrest⟩ := except_bind_eq_ok_compose h
+    cases hbeq : (e == Src.Resolve.eqn thm body) with
+    | false => simp [hbeq, throw, MonadExcept.throw, bind, Except.bind] at hrest
+    | true =>
+      rw [resolve_eqn_eq_of_beq hbeq] at he
+      exact he
+  | case recId =>
+    unfold Src.Table.validateResolve at h
+    obtain ⟨e, he, hrest⟩ := except_bind_eq_ok_compose h
+    cases hbeq : (e == Src.Resolve.case recId) with
+    | false => simp [hbeq, throw, MonadExcept.throw] at hrest
+    | true =>
+      rw [resolve_case_eq_of_beq hbeq] at he
+      exact he
+
+private theorem resolveOfCert_preserves_consistent {cfg : Src.Table.Config} {P : Src.Program} :
+    ∀ (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve),
+      Src.Table.resolveOfCert cfg P entries m = .ok res →
+      (∀ f e, (f, e) ∈ entries → ∀ r, Src.Table.entryOf cfg P f e = .ok r → P.table.resolveOf f = some r) →
+      ∀ c r, P.table.resolveOf c = some r → m.get? c = some r → res.get? c = some r
+  | [], m, res, h, _, c, r, _, hm => by
+    unfold Src.Table.resolveOfCert at h
+    cases h
+    exact hm
+  | (f₀, e₀) :: rest, m, res, h, hcons, c, r, hPr, hm => by
+    unfold Src.Table.resolveOfCert at h
+    cases he : Src.Table.entryOf cfg P f₀ e₀ with
+    | error _ => rw [he] at h; cases h
+    | ok r₀ =>
+      rw [he] at h
+      refine resolveOfCert_preserves_consistent rest (m.insert f₀ r₀) res h
+        (fun f e hmem => hcons f e (List.mem_cons_of_mem _ hmem)) c r hPr ?_
+      rw [Src.NatMap.get?_insert]
+      by_cases hcf : c = f₀
+      · subst hcf
+        have hP0 := hcons c e₀ List.mem_cons_self r₀ he
+        rw [hPr, Option.some.injEq] at hP0
+        simp [hP0]
+      · simp [hcf, hm]
+
+private theorem resolveOfCert_mem_consistent {cfg : Src.Table.Config} {P : Src.Program} :
+    ∀ (entries : List (Src.CId × Src.Table.Entry)) (m res : Src.NatMap Src.Resolve),
+      Src.Table.resolveOfCert cfg P entries m = .ok res →
+      (∀ f e, (f, e) ∈ entries → ∀ r, Src.Table.entryOf cfg P f e = .ok r → P.table.resolveOf f = some r) →
+      ∀ c e r, (c, e) ∈ entries → P.table.resolveOf c = some r → res.get? c = some r
+  | [], _, _, _, _, _, _, _, hmem, _ => by cases hmem
+  | (f₀, e₀) :: rest, m, res, h, hcons, c, e, r, hmem, hPr => by
+    unfold Src.Table.resolveOfCert at h
+    cases he : Src.Table.entryOf cfg P f₀ e₀ with
+    | error _ => rw [he] at h; cases h
+    | ok r₀ =>
+      rw [he] at h
+      rcases List.mem_cons.mp hmem with hhead | htail
+      · injection hhead with hcEq heEq
+        subst hcEq
+        subst heEq
+        have hP0 := hcons c e List.mem_cons_self r₀ he
+        rw [hPr, Option.some.injEq] at hP0
+        subst hP0
+        exact resolveOfCert_preserves_consistent rest (m.insert c r) res h
+          (fun f e' hm' => hcons f e' (List.mem_cons_of_mem _ hm')) c r hPr
+          (Src.NatMap.get?_insert_self m c r)
+      · exact resolveOfCert_mem_consistent rest (m.insert f₀ r₀) res h
+          (fun f e' hm' => hcons f e' (List.mem_cons_of_mem _ hm')) c e r htail hPr
+
+/-- **Discharge 1 for `FrontTableRefines`**: whenever `Table.ofCert` leaves `P.table` unchanged,
+`FrontTableRefines cfg P c` holds immediately by reflexivity. -/
+theorem frontTableRefines_of_table_eq {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+    (hEq : ∀ table, Src.Table.ofCert cfg.table P c.table = .ok table → table = P.table) :
+    Recheck.FrontTableRefines cfg P c := by
+  intro table hOf
+  have ht := hEq table hOf
+  subst ht
+  exact Recheck.tableRefines_refl P
+
+/-- **Discharge 2 for `FrontTableRefines` (no `resolve` overrides on ingested `P`)**:
+whenever `P` starts with empty `resolve`, `recKind`, and `opaqueByValue` maps (as produced by
+`Src.Ingress`) and `c.table.resolve = []`, `FrontTableRefines cfg P c` holds unconditionally —
+even when `c.table` populates `recKind`, `lazy`, `inline`, `opaqueByValue`, and `guess`! -/
+theorem frontTableRefines_of_empty_resolve {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.Cert}
+    (hPRes : P.table.resolve = .leaf) (hPRec : P.table.recKind = .leaf)
+    (hPOp : P.table.opaqueByValue = .leaf) (hCRes : c.table.resolve = []) :
+    Recheck.FrontTableRefines cfg P c := by
+  intro table hOf
+  have hResLeaf : table.resolve = .leaf := by
+    have hres := ofCert_resolve_eq_of_cert hOf
+    rw [hCRes] at hres
+    unfold Src.Table.resolveOfCert at hres
+    exact (Except.ok.inj hres).symm
+  refine tableRefines_of_tableSemExtends ?_ (hPRes ▸ Src.NatMap.inv_leaf) (hResLeaf ▸ Src.NatMap.inv_leaf)
+  refine
+    { resolveEq := fun cid => by simp [Src.Table.resolveOf, hResLeaf, hPRes, Src.NatMap.get?]
+      recKindMono := fun r _ hrk => by simp [Src.Table.recKindOf, hPRec, Src.NatMap.get?] at hrk
+      opaqueMono := fun cid hop => by
+        simp [Src.Table.isOpaqueByValue, Src.NatMap.contains, hPOp, Src.NatMap.get?] at hop }
+
+/-- **Discharge 3 for `FrontTableRefines` (empty table and empty table certificate)**:
+immediate corollary of `frontTableRefines_of_empty_resolve`. -/
+theorem frontTableRefines_of_empty_cert {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert}
+    (hP : P.table = {}) (hC : c.table = {}) :
+    Recheck.FrontTableRefines cfg P c :=
+  frontTableRefines_of_empty_resolve
+    (by simp [hP]) (by simp [hP]) (by simp [hP]) (by simp [hC])
+
+/-- **Discharge 4 for `FrontTableRefines` (validated pre-front table certified verbatim via
+`TableCert.ofTable`)**: if `P.table` passes `Src.Table.validate cfg.table P = .ok ()` with
+`NatMap.Inv P.table.resolve` and `c.table = Src.Table.TableCert.ofTable P.table`, then
+`Table.ofCert` reproduces every `resolveOf`, `recKindOf`, and `isOpaqueByValue` entry of `P.table`
+(for arbitrary `.prim`, `.eqn`, `.word`, `.case`, `.csimp`, `.recKind`, `.lazy`, `.opaqueByValue`
+tables), discharging `FrontTableRefines cfg P c` completely! -/
+theorem frontTableRefines_of_validated_tableCert {cfg : Recheck.Config} {P : Src.Program}
+    {c : Recheck.Cert}
+    (hVal : Src.Table.validate cfg.table P = .ok ())
+    (hInvP : Src.NatMap.Inv P.table.resolve)
+    (hCert : c.table = Src.Table.TableCert.ofTable P.table) :
+    Recheck.FrontTableRefines cfg P c := by
+  unfold Src.Table.validate at hVal
+  cases hkn : Src.Pinned.knownOk P with
+  | false => simp [hkn, throw, MonadExcept.throw, bind, Except.bind] at hVal
+  | true =>
+    simp only [hkn, ↓reduceIte] at hVal
+    obtain ⟨u1, hValRes, hVal⟩ := except_bind_eq_ok_compose hVal
+    cases u1
+    obtain ⟨u2, hValRec, _⟩ := except_bind_eq_ok_compose hVal
+    cases u2
+    intro table hOf
+    obtain ⟨_, _, hResBack, hRecFwd, _, _, _, _, _, hOpFwd, _, _, _⟩ := Src.Table.ofCert_ok_props hOf
+    have hResCert := ofCert_resolve_eq_of_cert hOf
+    have hCons : ∀ f e, (f, e) ∈ c.table.resolve →
+        ∀ r, Src.Table.entryOf cfg.table P f e = .ok r → P.table.resolveOf f = some r := by
+      intro f e hmem r hent
+      rw [hCert, Src.Table.TableCert.ofTable] at hmem
+      obtain ⟨⟨f', r'⟩, hmem', heq⟩ := List.mem_map.mp hmem
+      simp only [Prod.mk.injEq] at heq
+      obtain ⟨rfl, rfl⟩ := heq
+      have hV := Src.Table.validateEach_ok_mem hValRes f' r' hmem'
+      have hEnt' := entryOf_of_validateResolve hV
+      rw [hEnt', Except.ok.injEq] at hent
+      subst hent
+      exact Src.NatMap.get?_of_mem_toList hInvP hmem'
+    refine tableRefines_of_tableSemExtends ?_ hInvP (ofCert_resolve_inv hOf)
+    refine
+      { resolveEq := fun cid => by
+          cases hP : P.table.resolveOf cid with
+          | some r =>
+            have hmemList : (cid, r) ∈ P.table.resolve.toList := Src.NatMap.mem_toList hP
+            have hmemCert : (cid, Src.Table.Entry.ofResolve r) ∈ c.table.resolve := by
+              rw [hCert, Src.Table.TableCert.ofTable]
+              exact List.mem_map.mpr ⟨(cid, r), hmemList, rfl⟩
+            exact resolveOfCert_mem_consistent c.table.resolve .leaf table.resolve hResCert
+              hCons cid (Src.Table.Entry.ofResolve r) r hmemCert hP
+          | none =>
+            cases hT : table.resolveOf cid with
+            | none => rfl
+            | some r =>
+              obtain ⟨e, hmem, hent⟩ := hResBack cid r hT
+              have hPr := hCons cid e hmem r hent
+              rw [hP] at hPr
+              cases hPr
+        recKindMono := fun r rk hrk => by
+          have hmemList : (r, rk) ∈ P.table.recKind.toList := Src.NatMap.mem_toList hrk
+          have hV := Src.Table.validateEach_ok_mem hValRec r rk hmemList
+          unfold Src.Table.validateRecKind at hV
+          cases hbeq : (Src.Table.deriveRecKind P r == some rk) with
+          | false => simp [hbeq, throw, MonadExcept.throw] at hV
+          | true =>
+            have hder : Src.Table.deriveRecKind P r = some rk := optRecKind_eq_of_beq hbeq
+            have hmemCert : r ∈ c.table.recKind := by
+              rw [hCert, Src.Table.TableCert.ofTable]
+              exact List.mem_map.mpr ⟨(r, rk), hmemList, rfl⟩
+            obtain ⟨rk', hder', hget'⟩ := hRecFwd r hmemCert
+            rw [hder, Option.some.injEq] at hder'
+            rwa [hder']
+        opaqueMono := fun cid hop => by
+          simp only [Src.Table.isOpaqueByValue, Src.NatMap.contains, Option.isSome_iff_exists] at hop
+          obtain ⟨u, hu⟩ := hop
+          cases u
+          have hmemList : (cid, ()) ∈ P.table.opaqueByValue.toList := Src.NatMap.mem_toList hu
+          have hmemCert : cid ∈ c.table.opaqueByValue := by
+            rw [hCert, Src.Table.TableCert.ofTable]
+            exact List.mem_map.mpr ⟨(cid, ()), hmemList, rfl⟩
+          exact (hOpFwd cid hmemCert).2 }
+
+/-- **Discharged pre-front input `Src.Program` Goldilocks circuit soundness (empty `resolve`):**
+eliminates the open `hTbl : Recheck.FrontTableRefines cfg P c` hypothesis from
+`typed_circuit_input_structured_sound_firChain_goldilocks` for freshly-ingested `P` with no
+`resolve` overrides (`c.table.resolve = []`). -/
+theorem typed_circuit_input_structured_sound_firChain_emptyResolve_goldilocks
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert} {f : Recheck.FrontFir}
+    (hf : Recheck.runFir cfg P c = .ok f)
+    (hall : Recheck.AllRelTerms P)
+    (hPRes : P.table.resolve = .leaf) (hPRec : P.table.recKind = .leaf)
+    (hPOp : P.table.opaqueByValue = .leaf) (hCRes : c.table.resolve = [])
+    {P1 P2 P3 P4 : Fir.Program} {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array Fir.FunId}
+    (hc : FirChain f.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    (hdf : P2 = P1 ∨ DeadFieldErase.exportsDeadFree P1 isDead = true)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : TypedLoweredWorld P4 cert sched lp prepared.environment.source.world)
+    (hnc : natCoreProgram P4 cert = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Depth.Certified dcfg physical.system)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {addr : Ixon.Address} {rootCId : Src.CId} {g : Fir.FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hPRoot : P.roots[i]? = some (addr, rootCId))
+    (hexp : f.fir.exports[i]? = some g)
+    (hplan : fuelPlan.get? g = none)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)} {B : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hbud : ∀ H : Heap Aiur.Library.U32.Goldilocks.F, PtrEqClockBudget P4 cert sched H (some B))
+    (hfuel :
+      rows.length * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth + B ≤ minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (v : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn g).ret) ∧
+      TVR P4 cert (scanFeatures P4) heap (repOf P4 cert (scanFeatures P4) (cert.fn g).ret) v value ∧
+      Aiur.Represents ((Aiur.Circuit.Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result ∧
+      (f.CoveredFO cfg c i ns.length →
+        Recheck.InstalledNotStuck cfg P c rootCId (ns.map Src.Value.lit) →
+        ∀ {kP : Nat} {vP : Src.Value},
+          Src.run P kP rootCId (ns.map Src.Value.lit) = .ok vP →
+          Recheck.ObsPullback (Recheck.srcInputObs P f.checked vP) (Fir.obsV v)) :=
+  typed_circuit_input_structured_sound_firChain_goldilocks hf hall
+    (frontTableRefines_of_empty_resolve hPRes hPRec hPOp hCRes) hc hdf prepared lw hnc compiled
+    physical certified bits groupPlan activated selected hname hPRoot hexp hplan valid signed
+    rooted outside hrows checked arguments decoded hbud hfuel
+
+/-- **Discharged pre-front input `Src.Program` Goldilocks circuit soundness (validated table cert):**
+eliminates the open `hTbl : Recheck.FrontTableRefines cfg P c` hypothesis from
+`typed_circuit_input_structured_sound_firChain_goldilocks` whenever `P.table` passes
+`Src.Table.validate cfg.table P = .ok ()` (`NatMap.Inv P.table.resolve`) and
+`c.table = Src.Table.TableCert.ofTable P.table`. -/
+theorem typed_circuit_input_structured_sound_firChain_validatedTable_goldilocks
+    {cfg : Recheck.Config} {P : Src.Program} {c : Recheck.Cert} {f : Recheck.FrontFir}
+    (hf : Recheck.runFir cfg P c = .ok f)
+    (hall : Recheck.AllRelTerms P)
+    (hVal : Src.Table.validate cfg.table P = .ok ())
+    (hInvP : Src.NatMap.Inv P.table.resolve)
+    (hCert : c.table = Src.Table.TableCert.ofTable P.table)
+    {P1 P2 P3 P4 : Fir.Program} {fuelPlan : FuelErase.FuelPlan} {minFuel : Nat}
+    {isDead : IxCC.Key.CtorKey → Nat → Bool} {origOf : Array Fir.FunId}
+    (hc : FirChain f.fir P1 P2 P3 P4 fuelPlan minFuel isDead origOf)
+    (hdf : P2 = P1 ∨ DeadFieldErase.exportsDeadFree P1 isDead = true)
+    {cert : ShapeCert} {sched : CircuitSchedule} {lp : LoweredProgram}
+    {moduleProg : Aiur.Modules.Program Aiur.Library.U32.Goldilocks.F}
+    {id : String → Except String Nat}
+    (prepared : Aiur.Modules.Prepared moduleProg)
+    (lw : TypedLoweredWorld P4 cert sched lp prepared.environment.source.world)
+    (hnc : natCoreProgram P4 cert = true)
+    (compiled : Aiur.Optimized.ModulesArtifact prepared)
+    (physical : Aiur.Optimized.Physical.Prepared compiled.circuit.artifact)
+    {dcfg : Aiur.Optimized.Depth.Config}
+    (certified : Aiur.Optimized.Depth.Certified dcfg physical.system)
+    (bits : dcfg.bits ≤ 24)
+    (groupPlan : Aiur.Optimized.Grouping.Plan (Aiur.Optimized.Depth.system dcfg physical.system) id)
+    (activated : groupPlan.WellFormedActivation)
+    {external : String}
+    {entry : Aiur.Modules.Selection moduleProg prepared.environment.assembly.instances}
+    (selected : prepared.find? external = some entry)
+    {i : Nat} {addr : Ixon.Address} {rootCId : Src.CId} {g : Fir.FunId}
+    (hname : entry.resolved.name = qualified (entryName i))
+    (hPRoot : P.roots[i]? = some (addr, rootCId))
+    (hexp : f.fir.exports[i]? = some g)
+    (hplan : fuelPlan.get? g = none)
+    {rom : Aiur.WidthROM Aiur.Library.U32.Goldilocks.F} (valid : rom.Valid)
+    {args : List (SourceValue Aiur.Library.U32.Goldilocks.F)}
+    {result : Aiur.Value Aiur.Library.U32.Goldilocks.F}
+    {wires : List (Aiur.WireValue Aiur.Library.U32.Goldilocks.F)}
+    {output : Aiur.WireValue Aiur.Library.U32.Goldilocks.F}
+    (signed : Aiur.Circuit.Erasure.Signed compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    {root : Aiur.Circuit.Message Aiur.Library.U32.Goldilocks.F}
+    (rooted : Aiur.Optimized.Depth.erase dcfg root =
+      Aiur.Circuit.Erasure.message compiled.circuit.system ⟨entry.resolved.name, wires, output⟩)
+    (outside : root.channel ∉ dcfg.names)
+    {rows : List (Aiur.Circuit.WeightedRow Aiur.Library.U32.Goldilocks.F)} {B : Nat}
+    (hrows : rows.length ≤ 2 ^ 39)
+    (checked : groupPlan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
+    (arguments : Aiur.DecodesValues compiled.specialized.program.enums wires (Aiur.entryValues args))
+    (decoded : output.decode compiled.specialized.program.enums = some result)
+    (hbud : ∀ H : Heap Aiur.Library.U32.Goldilocks.F, PtrEqClockBudget P4 cert sched H (some B))
+    (hfuel :
+      rows.length * (compiled.circuit.inlined.maxExpandDepth + 1) +
+        compiled.circuit.inlined.maxExpandDepth + B ≤ minFuel) :
+    ∃ (value : SourceValue Aiur.Library.U32.Goldilocks.F)
+      (heap : Heap Aiur.Library.U32.Goldilocks.F)
+      (ns : List Nat) (v : Fir.Val),
+      (∀ n ∈ ns, n < natLimit) ∧
+      args = ns.map (fun n => .field (n : Aiur.Library.U32.Goldilocks.F)) ∧
+      lp.exportReps[i]? = some (repOf P4 cert (scanFeatures P4) (cert.fn g).ret) ∧
+      TVR P4 cert (scanFeatures P4) heap (repOf P4 cert (scanFeatures P4) (cert.fn g).ret) v value ∧
+      Aiur.Represents ((Aiur.Circuit.Erasure.typedROM compiled.circuit.system rom).decode
+        compiled.specialized.program.enums) heap value result ∧
+      (f.CoveredFO cfg c i ns.length →
+        Recheck.InstalledNotStuck cfg P c rootCId (ns.map Src.Value.lit) →
+        ∀ {kP : Nat} {vP : Src.Value},
+          Src.run P kP rootCId (ns.map Src.Value.lit) = .ok vP →
+          Recheck.ObsPullback (Recheck.srcInputObs P f.checked vP) (Fir.obsV v)) :=
+  typed_circuit_input_structured_sound_firChain_goldilocks hf hall
+    (frontTableRefines_of_validated_tableCert hVal hInvP hCert) hc hdf prepared lw hnc compiled
+    physical certified bits groupPlan activated selected hname hPRoot hexp hplan valid signed
+    rooted outside hrows checked arguments decoded hbud hfuel
+
 end TypedFirChain
 
 /-! ## Axiom Footprint Pins -/
@@ -1164,5 +2217,25 @@ info: 'IxCC.AiurBackend.Compose.typed_fun_source_structured_sound_firChain_bound
 info: 'IxCC.AiurBackend.Compose.typed_circuit_input_structured_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms typed_circuit_input_structured_sound_firChain_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.Compose.frontTableRefines_of_empty_resolve' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms frontTableRefines_of_empty_resolve
+
+/--
+info: 'IxCC.AiurBackend.Compose.frontTableRefines_of_validated_tableCert' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms frontTableRefines_of_validated_tableCert
+
+/--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_input_structured_sound_firChain_emptyResolve_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_circuit_input_structured_sound_firChain_emptyResolve_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.Compose.typed_circuit_input_structured_sound_firChain_validatedTable_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms typed_circuit_input_structured_sound_firChain_validatedTable_goldilocks
 
 end IxCC.AiurBackend.Compose

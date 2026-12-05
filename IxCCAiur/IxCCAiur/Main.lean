@@ -43,9 +43,17 @@ structure Options where
   bigNatProofFragment : Bool := false
   recursiveEntry : Bool := false
   aggrEntry? : Option AggrStreamABI.Entry := none
-  /-- `--params-stream-entry`: the `VerifyParams` entry ABI of `ParamsEntryShape` (public words, private
-  record read from indexed witness streams). Distinct from the certified `--params-entry` route. -/
+  /-- Retired `--params-stream-entry` ABI (replaced by certified `--params-entry`, `H-1`).
+  Parsed only so `run` can reject it fail-closed with exit code 1 and migration guidance. -/
   paramsStreamEntry : Bool := false
+  preset? : Option String := none
+  typedExplicit : Bool := false
+  inlineFuseExplicit : Bool := false
+  constFoldExplicit : Bool := false
+  assertOkExplicit : Bool := false
+  certifiedCompileExplicit : Bool := false
+  certifiedLinkExplicit : Bool := false
+  certifiedWordPrimsExplicit : Bool := false
   field : Driver.FieldTarget := .goldilocks
   degreeBudget : Bool := false
   logBlowup : Nat := 2
@@ -85,7 +93,9 @@ structure Options where
   constFold : Bool := false
   embeddedMeta : Bool := true
   certifiedCompile : Bool := false
-  certifiedBuild : Bool := false
+  /-- Certified-by-default (`B-5`): `true` unless the caller explicitly opts out via `--uncertified`. -/
+  certifiedBuild : Bool := true
+  certifiedBuildExplicit : Bool := false
   uncertified : Bool := false
   certifiedLink : Bool := false
   paramsEntry : Bool := false
@@ -126,8 +136,8 @@ def usage : String :=
 [--entry-name NAME] [--assert-ok] [--emulate-goldilocks] [--link-blake3] [--witness-io] \
 [--max-ixe-bytes N] [--max-back-work N] [--anf-inline-size N] [--anf-inline-rounds N] [--anf-max-specs N] \
 [--no-fuel-erase] [--fuel-erase-min N] [--no-dead-field-erase] [--const-fold] [--no-const-fold] [--no-embedded-meta] [--no-inline] [--inline-max-nodes N] [--front-noinline] [--no-front-noinline] [--pair-table] [--stats] \
-[--certified-compile] [--certified-build] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
-[--params-stream-entry | --recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
+[--certified-compile] [--certified-build (default)] [--uncertified] [--certified-link] [--certified-word-prims] [--no-certified-word-prims] [--grounded-front] [--params-entry] [--no-params-entry] \
+[--recursive-entry | --aggr-envelope-entry | --aggr-range-entry | --aggr-wrap-entry ixvm|aggregate] [--max-degree N] [--drop-intrinsics PREFIX,PREFIX,...]"
 
 def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlotMode
   | "pinned" => some .pinned
@@ -135,53 +145,14 @@ def parseVecSlotMode? : String → Option Aiur.Optimized.Vectorize.VectorizeSlot
   | "streamed" => some .streamed
   | _ => none
 
-/-- Apply a named CLI option preset.
-- `ixvm`: standard compiled-`IxVM` performance preset (`--typed --inline-fuse --degree-budget
-  --log-blowup 2 --link-blake3 --witness-io --entry-name IxVM::verify_claim --assert-ok
-  --front-noinline`), explicitly labelled `UNCERTIFIED` (`certified_build: false`) unless
-  combined with `--certified-build`. When `--certified-build` is active (before or after
-  `--preset ixvm`), enforces the airtight fail-closed certified pipeline (`--params-entry`,
-  `--fuel-erase-min >= 2^55`, unfused, `constFold=false`, `certifiedWordPrimsOnly=true`,
-  passthrough `IxVM::verify_claim` alias). -/
+/-- Record a named CLI option preset (resolved order-independently in `finalizeOptions`):
+- `ixvm`: certified by default (`B-5`: `--params-entry`, `--fuel-erase-min >= 2^55`, unfused,
+  `constFold=false`, `certifiedWordPrimsOnly=true`, passthrough `IxVM::verify_claim` alias).
+  Combine with `--uncertified` (before or after `--preset ixvm`) to select the legacy uncertified
+  IxVM benchmark preset (`--inline-fuse --const-fold --assert-ok`, stamped `certified_build: false`). -/
 def applyPreset (name : String) (o : Options) : Except String Options :=
   match name with
-  | "ixvm" =>
-    if o.certifiedBuild && !o.uncertified then
-      .ok {
-        o with
-        typed := true
-        certifiedBuild := true
-        certifiedCompile := true
-        certifiedLink := true
-        paramsEntry := true
-        constFold := false
-        inlineFuse := false
-        certifiedWordPrimsOnly := true
-        fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
-        degreeBudget := true
-        linkBlake3 := true
-        witnessIO := true
-        entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
-        assertOk := false
-        frontNoInline := o.frontNoInline.orElse (fun _ => some true)
-      }
-    else
-      .ok {
-        o with
-        typed := true
-        inlineFuse := true
-        constFold := true
-        certifiedBuild := false
-        certifiedLink := false
-        certifiedWordPrimsOnly := false
-        degreeBudget := true
-        certifiedCompile := true
-        linkBlake3 := true
-        witnessIO := true
-        entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
-        assertOk := true
-        frontNoInline := o.frontNoInline.orElse (fun _ => some true)
-      }
+  | "ixvm" => .ok { o with preset? := some "ixvm" }
   | _ => .error s!"unknown --preset '{name}' (expected ixvm)"
 
 def parseNats (s : String) : Except String (List Nat) :=
@@ -190,14 +161,43 @@ def parseNats (s : String) : Except String (List Nat) :=
     | some n => .ok n
     | none => .error s!"not a natural number: {w}"
 
-/-- Resolve post-parse certified-build defaults so `--certified-build --no-params-entry` and
-`--no-params-entry --certified-build` behave identically: IxVM `--params-entry` builds keep the
-canonical `IxVM::verify_claim` + `Blake3` + `WitnessIO` defaults, while general non-`--params-entry`
-certified builds automatically enforce `requireShapeCheck := true` (`S1-08`) without injecting
-non-explicit IxVM defaults. -/
+/-- Resolve post-parse certified-by-default (`B-5`) and preset options order-independently:
+- Default (`certifiedBuild = true`, `!uncertified`):
+  - `--preset ixvm` or explicit `--certified-build` (without `--no-params-entry`) selects the
+    certified `--params-entry` IxVM cutover pipeline (`fuelEraseMin >= 2^55`, `certifiedWordPrimsOnly`,
+    `IxVM::verify_claim` + `Blake3` + `WitnessIO`).
+  - General invocations (`--no-params-entry`, or bare `ixcc-aiur foo.ixe ...`) select the general
+    certified gate (`paramsEntry := false`, `requireShapeCheck := true`, `fuelEraseMin >= 2^55`,
+    `certifiedWordPrimsOnly`, without injecting IxVM-only defaults).
+  - Explicit incompatible flags (`--const-fold`, `--inline-fuse`, `--fuel-erase-min < 2^55`, etc.)
+    are preserved so `checkCertifiedPolicy` fails closed with clear `--uncertified` guidance.
+- `--uncertified --preset ixvm` / `--preset ixvm --uncertified`: selects the legacy uncertified IxVM
+  benchmark preset (`inlineFuse := true`, `constFold := true`, `assertOk := true`, unless explicitly
+  overridden).
+- Plain `--uncertified` (no preset): disables certified mode cleanly without forcing IxVM-only flags. -/
 def finalizeOptions (o : Options) : Options :=
-  if o.certifiedBuild then
-    if o.paramsEntry then
+  let isIxvmPreset := o.preset? == some "ixvm"
+  if o.certifiedBuild && !o.uncertified then
+    let paramsEntry :=
+      if o.paramsEntryExplicit then o.paramsEntry
+      else isIxvmPreset || o.certifiedBuildExplicit
+    let fuelEraseMin :=
+      if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
+    let certifiedWordPrimsOnly :=
+      if o.certifiedWordPrimsExplicit then o.certifiedWordPrimsOnly else true
+    let o := {
+      o with
+      certifiedBuild := true
+      typed := true
+      certifiedCompile := true
+      certifiedLink := true
+      paramsEntry := paramsEntry
+      certifiedWordPrimsOnly := certifiedWordPrimsOnly
+      fuelEraseMin := fuelEraseMin
+      degreeBudget := if isIxvmPreset then true else o.degreeBudget
+      frontNoInline := if isIxvmPreset then o.frontNoInline.orElse (fun _ => some true) else o.frontNoInline
+    }
+    if paramsEntry then
       { o with
         linkBlake3 := true
         witnessIO := true
@@ -208,7 +208,26 @@ def finalizeOptions (o : Options) : Options :=
         linkBlake3 := if o.linkBlake3Explicit then o.linkBlake3 else false
         witnessIO := if o.witnessIOExplicit then o.witnessIO else false
         entryName := if o.entryNameExplicit then o.entryName else none }
-  else o
+  else if isIxvmPreset then
+    { o with
+      certifiedBuild := false
+      typed := true
+      inlineFuse := if o.inlineFuseExplicit then o.inlineFuse else true
+      constFold := if o.constFoldExplicit then o.constFold else true
+      certifiedLink := if o.certifiedLinkExplicit then o.certifiedLink else false
+      certifiedWordPrimsOnly := if o.certifiedWordPrimsExplicit then o.certifiedWordPrimsOnly else false
+      degreeBudget := true
+      certifiedCompile := if o.certifiedCompileExplicit then o.certifiedCompile else true
+      linkBlake3 := true
+      witnessIO := true
+      entryName := o.entryName.orElse (fun _ => some "IxVM::verify_claim")
+      assertOk := if o.assertOkExplicit then o.assertOk else true
+      frontNoInline := o.frontNoInline.orElse (fun _ => some true)
+      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound }
+  else
+    { o with
+      certifiedBuild := false
+      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound }
 
 def parse : List String → Options → Except String Options
   | [], o => .ok (finalizeOptions o)
@@ -219,9 +238,9 @@ def parse : List String → Options → Except String Options
   | "-o" :: path :: rest, o => parse rest { o with out := some path }
   | "--advice-out" :: path :: rest, o => parse rest { o with adviceOut := some path }
   | "--exec" :: rest, o => parse rest { o with execPackage := true }
-  | "--typed" :: rest, o => parse rest { o with typed := true }
-  | "--inline-fuse" :: rest, o => parse rest { o with inlineFuse := true }
-  | "--no-inline-fuse" :: rest, o => parse rest { o with inlineFuse := false }
+  | "--typed" :: rest, o => parse rest { o with typed := true, typedExplicit := true }
+  | "--inline-fuse" :: rest, o => parse rest { o with inlineFuse := true, inlineFuseExplicit := true }
+  | "--no-inline-fuse" :: rest, o => parse rest { o with inlineFuse := false, inlineFuseExplicit := true }
   | "--partial-eval" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := false }
   | "--partial-eval-targeted" :: rest, o => parse rest { o with partialEval := true, partialEvalTargeted := true }
   | "--no-partial-eval" :: rest, o => parse rest { o with partialEval := false, partialEvalTargeted := false }
@@ -235,17 +254,17 @@ def parse : List String → Options → Except String Options
       | "aggregate" => pure AggrStreamABI.Entry.wrapAggregate
       | _ => throw "--aggr-wrap-entry expects ixvm or aggregate"
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
-    parse rest { o with aggrEntry? := some entry, typed := true, witnessIO := true }
+    parse rest { o with aggrEntry? := some entry, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--aggr-range-entry" :: rest, o => do
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
-    parse rest { o with aggrEntry? := some .rangeLeaf, typed := true, witnessIO := true }
+    parse rest { o with aggrEntry? := some .rangeLeaf, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--aggr-envelope-entry" :: rest, o => do
     if o.aggrEntry?.isSome then throw "choose one aggregation entry"
-    parse rest { o with aggrEntry? := some .envelope, typed := true, witnessIO := true }
+    parse rest { o with aggrEntry? := some .envelope, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--recursive-entry" :: rest, o =>
-    parse rest { o with recursiveEntry := true, typed := true, witnessIO := true }
+    parse rest { o with recursiveEntry := true, typed := true, typedExplicit := true, witnessIO := true, witnessIOExplicit := true }
   | "--params-stream-entry" :: rest, o =>
-    parse rest { o with paramsStreamEntry := true, typed := true, witnessIO := true }
+    parse rest { o with paramsStreamEntry := true }
   | "--field" :: name :: rest, o =>
     match Driver.FieldTarget.parse? name with
     | some target => parse rest { o with field := target }
@@ -285,7 +304,7 @@ def parse : List String → Options → Except String Options
   | "--pair-table" :: rest, o => parse rest { o with pairTable := true }
   | "--stats" :: rest, o => parse rest { o with stats := true }
   | "--entry-name" :: name :: rest, o => parse rest { o with entryName := some name, entryNameExplicit := true }
-  | "--assert-ok" :: rest, o => parse rest { o with assertOk := true }
+  | "--assert-ok" :: rest, o => parse rest { o with assertOk := true, assertOkExplicit := true }
   | "--emulate-goldilocks" :: rest, o => parse rest { o with emulateGoldilocks := true }
   | "--link-blake3" :: rest, o => parse rest { o with linkBlake3 := true, linkBlake3Explicit := true }
   | "--witness-io" :: rest, o => parse rest { o with witnessIO := true, witnessIOExplicit := true }
@@ -320,43 +339,19 @@ def parse : List String → Options → Except String Options
     | some n => parse rest { o with fuelEraseMin := n, fuelEraseMinExplicit := true }
     | none => .error s!"invalid --fuel-erase-min '{nStr}' (expected natural number)"
   | "--no-dead-field-erase" :: rest, o => parse rest { o with deadFieldErase := false }
-  | "--const-fold" :: rest, o => parse rest { o with constFold := true }
-  | "--no-const-fold" :: rest, o => parse rest { o with constFold := false }
+  | "--const-fold" :: rest, o => parse rest { o with constFold := true, constFoldExplicit := true }
+  | "--no-const-fold" :: rest, o => parse rest { o with constFold := false, constFoldExplicit := true }
   | "--no-embedded-meta" :: rest, o => parse rest { o with embeddedMeta := false }
-  | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true }
+  | "--certified-compile" :: rest, o => parse rest { o with certifiedCompile := true, certifiedCompileExplicit := true }
   | "--certified-build" :: rest, o =>
-    parse rest {
-      o with
-      uncertified := false
-      typed := true
-      certifiedBuild := true
-      certifiedCompile := true
-      certifiedLink := true
-      paramsEntry := if o.paramsEntryExplicit then o.paramsEntry else true
-      constFold := false
-      inlineFuse := false
-      certifiedWordPrimsOnly := true
-      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.minFuel55Bound
-      assertOk := false
-    }
+    parse rest { o with certifiedBuild := true, certifiedBuildExplicit := true, uncertified := false }
   | "--uncertified" :: rest, o =>
-    parse rest {
-      o with
-      uncertified := true
-      certifiedBuild := false
-      certifiedLink := false
-      constFold := true
-      inlineFuse := true
-      paramsEntry := false
-      certifiedWordPrimsOnly := false
-      assertOk := true
-      fuelEraseMin := if o.fuelEraseMinExplicit then o.fuelEraseMin else FuelErase.depthRowBound
-    }
-  | "--certified-link" :: rest, o => parse rest { o with certifiedLink := true }
-  | "--certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := true }
-  | "--no-certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := false }
+    parse rest { o with uncertified := true, certifiedBuild := false, certifiedBuildExplicit := false }
+  | "--certified-link" :: rest, o => parse rest { o with certifiedLink := true, certifiedLinkExplicit := true }
+  | "--certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := true, certifiedWordPrimsExplicit := true }
+  | "--no-certified-word-prims" :: rest, o => parse rest { o with certifiedWordPrimsOnly := false, certifiedWordPrimsExplicit := true }
   | "--grounded-front" :: rest, o => parse rest { o with groundedFront := true }
-  | "--params-entry" :: rest, o => parse rest { o with paramsEntry := true, paramsEntryExplicit := true, typed := true }
+  | "--params-entry" :: rest, o => parse rest { o with paramsEntry := true, paramsEntryExplicit := true, typed := true, typedExplicit := true }
   | "--no-params-entry" :: rest, o => parse rest { o with paramsEntry := false, paramsEntryExplicit := true }
   | "--max-degree" :: nStr :: rest, o =>
     match nStr.toNat? with
@@ -445,6 +440,53 @@ def checkRootShape (o : Options) (front : Driver.Front) (arity : Nat) :
       return .error 1
     return .ok (some ok, some canonOk)
 
+def formatGroundResTy : Correct.ResTy → String
+  | .nat => "nat"
+  | .enum ctors => s!"enum({ctors.length})"
+  | .word bits _ => s!"word({bits})"
+  | .data _ => "data"
+
+/-- Pure certified-build policy check (`B-5`): returns `some errMsg` whenever `o.certifiedBuild`
+is active together with an incompatible flag, or `none` if the option combination is certified. -/
+def certifiedPolicyError? (o : Options) : Option String :=
+  if !o.certifiedBuild then none
+  else if o.recursiveEntry || o.aggrEntry?.isSome then
+    some "ixcc-aiur: certified build does not cover --recursive-entry or --aggr-*-entry (pass --uncertified to opt out); no package written"
+  else if o.field.isWide then
+    some "ixcc-aiur: certified build is only supported for --field goldilocks (pass --uncertified for wide fields); no package written"
+  else if o.enableGuesses then
+    some "ixcc-aiur: certified build forbids unproved --enable-guesses (pass --uncertified to opt out); no package written"
+  else if o.fastGoldilocksLimbs || o.fastGoldilocksAdd then
+    some "ixcc-aiur: certified build forbids unproved --goldilocks-limb-fast / --goldilocks-limb-add (pass --uncertified to opt out); no package written"
+  else if o.partialEval || o.fieldLower then
+    some "ixcc-aiur: certified build forbids unproved --partial-eval / --field-lower (pass --uncertified to opt out); no package written"
+  else if o.autoVectorize || o.vectorizePlan.isSome then
+    some "ixcc-aiur: certified build forbids unproved vectorization (--auto-vectorize / --vectorize-plan; pass --uncertified to opt out); no package written"
+  else if o.inlineFuse then
+    some "ixcc-aiur: certified build forbids --inline-fuse (pass --uncertified for fused perf runs); no package written"
+  else if o.constFold then
+    some "ixcc-aiur: certified build forbids unproved --const-fold (pass --uncertified for uncertified perf runs); no package written"
+  else if o.paramsEntry && o.assertOk then
+    some "ixcc-aiur: certified --params-entry build forbids --assert-ok (pass --uncertified for legacy assert-ok perf runs); no package written"
+  else if !o.paramsEntry && o.skipShapeCheck then
+    some "ixcc-aiur: certified build without --params-entry forbids --skip-shape-check (pass --uncertified to opt out); no package written"
+  else if !o.certifiedWordPrimsOnly then
+    some "ixcc-aiur: certified build requires --certified-word-prims (pass --uncertified to opt out); no package written"
+  else if o.fuelEraseMin < FuelErase.minFuel55Bound then
+    some s!"ixcc-aiur: certified build requires --fuel-erase-min >= {FuelErase.minFuel55Bound} (2^55), got {o.fuelEraseMin} (pass --uncertified to opt out); no package written"
+  else if o.maxDegree.isSome then
+    some "ixcc-aiur: certified build forbids --max-degree (compileAndReplayParCertified path required; pass --uncertified for manual max-degree); no package written"
+  else none
+
+/-- Fail-closed certified-build policy check (`B-5`): rejects flags incompatible with the
+certified proof chain and directs callers to `--uncertified` for uncertified perf runs. -/
+def checkCertifiedPolicy (o : Options) : IO (Option UInt32) := do
+  match certifiedPolicyError? o with
+  | some msg =>
+    IO.eprintln msg
+    return some 1
+  | none => return none
+
 def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (equationsBytes? : Option ByteArray) (roots : List String) (exportIdx : Nat)
     (entry : String) (args : List Nat) (compiled : Driver.Compiled)
@@ -455,8 +497,10 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     (rootAddr? : Option Ixon.Address := none)
     (shapeOk? : Option Bool := none)
     (shapeCanonOk? : Option Bool := none)
-    (paramsStreamEntry : Bool := false) (recursiveEntry : Bool := false)
-    (aggrEntry? : Option AggrStreamABI.Entry := none) (bigNatProofFragment : Bool := false) : IO Unit := do
+    (recursiveEntry : Bool := false)
+    (aggrEntry? : Option AggrStreamABI.Entry := none)
+    (bigNatProofFragment : Bool := false)
+    (groundCheckOk? : Option Bool := none) : IO Unit := do
   if showStats then
     printChipStats compiled.chips compileMs
   Aiur.Artifact.write path compiled.bytes
@@ -468,7 +512,9 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
   let pinStart ← IO.monoMsNow
   let pin := Driver.pinJsonWithProvenance closureBytes equationsBytes? roots exportIdx entry args compiled
     certifiedBuild constFold paramsEntry inlineFuse fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
-  let pin := if paramsStreamEntry then pin.setObjVal! "params_stream_entry" true else pin
+  let pin := match groundCheckOk? with
+    | some ok => pin.setObjVal! "ground_check_ok" ok
+    | none => pin
   let pin := if recursiveEntry then pin.setObjVal! "recursive_entry" true else pin
   let pin := if bigNatProofFragment then pin.setObjVal! "bignat_proof_fragment" true else pin
   let pin := match aggrEntry? with
@@ -489,7 +535,8 @@ def writePackageAndPin (path : String) (closureBytes : ByteArray)
     certified_build {certifiedBuild}, certified_artifact {compiled.certifiedArtifact}, \
     const_fold {constFold}, params_entry {paramsEntry}, inline_fuse {inlineFuse}, \
     fuel_erase_min {fuelEraseMin}, shape_ok {showOptBool shapeOk?}, \
-    shape_canon_ok {showOptBool shapeCanonOk?}, vectorized {compiled.vectorizedCount != 0} \
+    shape_canon_ok {showOptBool shapeCanonOk?}, ground_check_ok {showOptBool groundCheckOk?}, \
+    vectorized {compiled.vectorizedCount != 0} \
     ({(← IO.monoMsNow) - pinStart} ms)"
 
 /-- Write `PATH.demand.json` (`Driver.demandAdviceJson`): which compiled functions the
@@ -631,7 +678,8 @@ def loadVectorizeProfile? (path? : Option String) : IO (List (String × Nat)) :=
   | none => pure []
 
 def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
-    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
+    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
+    (groundCheckOk? : Option Bool := none) : IO UInt32 := do
   let fir := front.userFir
   let sched : Schedule.CircuitSchedule := {
     baseSched with
@@ -761,7 +809,7 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
     writePackageAndPin path closureBytes equationsBytes? front.userNames 0 entry
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       (rootAddr? := rootAddr?) (shapeOk? := shapeOk?) (shapeCanonOk? := shapeCanonOk?)
-      (bigNatProofFragment := o.bigNatProofFragment)
+      (bigNatProofFragment := o.bigNatProofFragment) (groundCheckOk? := groundCheckOk?)
   else if o.stats then
     let start ← IO.monoMsNow
     let (chips, chosenMaxDeg) ← IO.ofExcept (Driver.typedChipStatsForField o.field lowered 0 sched
@@ -773,56 +821,28 @@ def runTypedWide (o : Options) (front : Driver.Front) (baseSched : Schedule.Circ
   return 0
 
 def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitSchedule)
-    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray) : IO UInt32 := do
-  if [o.paramsEntry, o.paramsStreamEntry, o.recursiveEntry, o.aggrEntry?.isSome].count true > 1 then
-    IO.eprintln "ixcc-aiur: choose one structured entry ABI (--params-entry, --params-stream-entry, --recursive-entry, --aggr-*-entry)"
+    (closureBytes : ByteArray) (equationsBytes? : Option ByteArray)
+    (groundCheckOk? : Option Bool := none) : IO UInt32 := do
+  if o.paramsStreamEntry then
+    IO.eprintln "ixcc-aiur: --params-stream-entry is retired in favor of the certified --params-entry ABI; pass --params-entry instead; no package written"
+    return 1
+  if [o.paramsEntry, o.recursiveEntry, o.aggrEntry?.isSome].count true > 1 then
+    IO.eprintln "ixcc-aiur: choose one structured entry ABI (--params-entry, --recursive-entry, --aggr-*-entry)"
     return 2
   let aggregation := o.aggrEntry?.isSome
-  let structured := o.recursiveEntry || o.paramsStreamEntry || aggregation
-  if structured && o.certifiedBuild then
-    IO.eprintln "ixcc-aiur: --certified-build does not cover --params-stream-entry, --recursive-entry or --aggr-*-entry; no package written"
-    return 1
+  let structured := o.recursiveEntry || aggregation
+  if let some code ← checkCertifiedPolicy o then
+    return code
   if structured && (o.field.isWide || o.enableGuesses) then
     IO.eprintln "ixcc-aiur: structured entries require the regular Goldilocks typed path"
     return 2
   if structured && (o.args.isSome || o.execPackage) then
     IO.eprintln "ixcc-aiur: structured entries build a program with witness channels; --args and --exec require a flat input"
     return 2
-  if o.certifiedBuild then
-    if o.field.isWide then
-      IO.eprintln "ixcc-aiur: --certified-build is only supported for --field goldilocks"
-      return 1
-    if o.enableGuesses then
-      IO.eprintln "ixcc-aiur: --certified-build forbids unproved --enable-guesses"
-      return 1
-    if o.partialEval || o.fieldLower then
-      IO.eprintln "ixcc-aiur: --certified-build forbids unproved --partial-eval / --field-lower"
-      return 1
-    if o.autoVectorize || o.vectorizePlan.isSome then
-      IO.eprintln "ixcc-aiur: --certified-build forbids unproved vectorization (--auto-vectorize / --vectorize-plan)"
-      return 1
-    if o.inlineFuse then
-      IO.eprintln "ixcc-aiur: --certified-build forbids --inline-fuse (pass --uncertified for fused perf runs)"
-      return 1
-    if o.constFold then
-      IO.eprintln "ixcc-aiur: --certified-build forbids unproved --const-fold (pass --uncertified for uncertified perf runs)"
-      return 1
-    if !o.paramsEntry && o.skipShapeCheck then
-      IO.eprintln "ixcc-aiur: --certified-build without --params-entry forbids --skip-shape-check"
-      return 1
-    if !o.certifiedWordPrimsOnly then
-      IO.eprintln "ixcc-aiur: --certified-build requires --certified-word-prims"
-      return 1
-    if o.fuelEraseMin < FuelErase.minFuel55Bound then
-      IO.eprintln s!"ixcc-aiur: --certified-build requires --fuel-erase-min >= {FuelErase.minFuel55Bound} (2^55), got {o.fuelEraseMin}"
-      return 1
-    if o.maxDegree.isSome then
-      IO.eprintln "ixcc-aiur: --certified-build forbids --max-degree (compileAndReplayParCertified path required; pass --uncertified for manual max-degree)"
-      return 1
-  else if o.witnessIO || o.linkBlake3 || o.paramsEntry then
-    IO.println "ixcc-aiur: UNCERTIFIED build (pass --certified-build for the fail-closed certified gate; pin stamped certified_build=false)"
+  if !o.certifiedBuild && (o.witnessIO || o.linkBlake3 || o.paramsEntry) then
+    IO.println "ixcc-aiur: UNCERTIFIED build (--uncertified opt-out; omit --uncertified for the fail-closed certified gate; pin stamped certified_build=false)"
   if o.field.isWide then
-    return ← runTypedWide o front baseSched closureBytes equationsBytes?
+    return ← runTypedWide o front baseSched closureBytes equationsBytes? groundCheckOk?
   let fir := front.userFir
   let sched : Schedule.CircuitSchedule := {
     baseSched with
@@ -852,7 +872,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
           Driver.linkTyped front.levels.src fir 0 sched
             o.inlineFuse o.partialEval o.fieldLower comp o.fuelErase o.fuelEraseMin o.deadFieldErase o.constFold
             o.partialEvalTargeted o.certifiedLink false
-            (if o.paramsStreamEntry then some front.input.env else none)
+            none
             (if o.recursiveEntry then some front.input.env else none)
             (if aggregation then some front.input.env else none) (o.aggrEntry?.getD .rangeLeaf)
         else
@@ -967,9 +987,6 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     else if o.recursiveEntry then do
       IO.println "shape: checked recursive source signature and FIR certificate; two public digests and three private byte streams"
       pure (none, none)
-    else if o.paramsStreamEntry then do
-      IO.println "shape: checked FIR layout for VerifyParams and eight public UInt32 words; checked prepared entry and readers"
-      pure (none, none)
     else
       match ← checkRootShape o front arity with
       | .ok r => pure r
@@ -1064,6 +1081,9 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
       IO.eprintln "ixcc-aiur: --certified-build requires an ArtifactValid-certified compile; no package written"
       return 1
     if compiled.certifiedArtifact then
+      let bindSlope := if o.linkBlake3 then 63 else 0
+      let bindSlack := if o.linkBlake3 then 256 else 0
+      let paramRowCap := if o.linkBlake3 then 2 ^ 30 else 2 ^ 39
       let maxRows :=
         if o.inlineFuse then
           CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
@@ -1071,16 +1091,29 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
         else
           CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
             compiled.inlinedFnCount compiled.maxExpandDepth
+      let maxRowsBound :=
+        if o.inlineFuse then
+          CertifiedBuild.maxRowsForInlineFuseHfuel o.fuelEraseMin
+            compiled.inlinedFnCount compiled.maxExpandDepth 0 bindSlope bindSlack
+        else
+          CertifiedBuild.maxRowsForGroupedHfuel o.fuelEraseMin
+            compiled.inlinedFnCount compiled.maxExpandDepth bindSlope bindSlack
       let static55 := CertifiedBuild.checkStaticHfuel55 o.inlineFuse o.fuelEraseMin
         compiled.inlinedFnCount compiled.maxExpandDepth
+      let staticParam := CertifiedBuild.checkStaticHfuelParametric o.inlineFuse paramRowCap
+        o.fuelEraseMin compiled.inlinedFnCount compiled.maxExpandDepth
+        bindSlope bindSlack 0 0 0 0
       IO.println s!"certified-compile: ArtifactValid=true, inlineFuse={o.inlineFuse}, \
         inlinedFns={compiled.inlinedFnCount}, maxExpandDepth={compiled.maxExpandDepth}, \
         fuelEraseMin={o.fuelEraseMin}, hfuelMaxRows(slopes=0,u32D=0)={maxRows}, \
-        staticHfuel55(slopes=0,u32D=0)={static55}"
-      if o.certifiedBuild && !static55 then
-        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuel55 \
-          (fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
-          maxExpandDepth={compiled.maxExpandDepth}); no package written"
+        staticHfuel55(slopes=0,u32D=0)={static55}, \
+        hfuelMaxRows(bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={maxRowsBound}, \
+        staticHfuelParametric(rowCap={paramRowCap},bindSlope={bindSlope},bindSlack={bindSlack},u32D=0)={staticParam}"
+      if o.certifiedBuild && !staticParam then
+        IO.eprintln s!"ixcc-aiur: --certified-build failed closed on staticHfuelParametric \
+          (rowCap={paramRowCap}, bindSlope={bindSlope}, bindSlack={bindSlack}, \
+          fuelEraseMin={o.fuelEraseMin}, inlinedFns={compiled.inlinedFnCount}, \
+          maxExpandDepth={compiled.maxExpandDepth}, staticHfuel55={static55}); no package written"
         return 1
     else if (o.certifiedCompile || o.certifiedBuild) && compiled.vectorizedCount > 0 then
       IO.println s!"certified-compile: ArtifactValid=false \
@@ -1091,7 +1124,7 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
     writePackageAndPin path closureBytes equationsBytes? front.userNames 0 linked.entry
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       o.paramsEntry o.inlineFuse o.fuelEraseMin rootAddr? shapeOk? shapeCanonOk?
-      o.paramsStreamEntry o.recursiveEntry o.aggrEntry? o.bigNatProofFragment
+      o.recursiveEntry o.aggrEntry? o.bigNatProofFragment groundCheckOk?
     if let some vecPath := o.vecOut then
       let vecBytes ← IO.ofExcept (Aiur.Trace.encodeVectorizationEntries compiled.vectorizedSpecs)
       Aiur.Artifact.write vecPath vecBytes
@@ -1104,11 +1137,13 @@ def runTyped (o : Options) (front : Driver.Front) (baseSched : Schedule.CircuitS
   return 0
 
 def run (o : Options) : IO UInt32 := do
+  if o.paramsStreamEntry then
+    IO.eprintln "ixcc-aiur: --params-stream-entry is retired in favor of the certified --params-entry ABI; pass --params-entry instead; no package written"
+    return 1
   let some closure := o.closure
     | IO.eprintln usage; return 2
-  if o.certifiedBuild && !o.paramsEntry && o.skipShapeCheck then
-    IO.eprintln "ixcc-aiur: --certified-build without --params-entry forbids --skip-shape-check"
-    return 1
+  if let some code ← checkCertifiedPolicy o then
+    return code
   if o.requireShapeCheck && o.skipShapeCheck then
     IO.eprintln "ixcc-aiur: --require-shape-check conflicts with --skip-shape-check"
     return 1
@@ -1213,9 +1248,34 @@ def run (o : Options) : IO UInt32 := do
   let fir := front.userFir
   IO.println s!"front: roots {front.userNames}, fir functions {fir.funList.length}, \
     constructors {fir.ctors.length}, exports {fir.exports.length} ({(← IO.monoMsNow) - start} ms)"
+  let groundCheckOk? : Option Bool ←
+    if o.groundedFront then
+      let gcStart ← IO.monoMsNow
+      match CertifiedBuild.groundCheckFront front with
+      | .error reason =>
+        IO.eprintln s!"ixcc-aiur: --grounded-front failed closed (IxCC.Correct.groundCheck: {reason}); no package written"
+        return 1
+      | .ok (targetAddr, abi) =>
+        if let some ns := o.args then
+          if ns.length != abi.arity then
+            IO.eprintln s!"ixcc-aiur: --grounded-front arity mismatch (groundCheck abi.arity={abi.arity}, got --args with {ns.length} arguments); no package written"
+            return 1
+        IO.println s!"ground-check: ok (arity {abi.arity}, result {formatGroundResTy abi.result}, target {targetAddr.toHex}, {(← IO.monoMsNow) - gcStart} ms)"
+        pure (some true)
+    else if o.certifiedBuild && !o.paramsEntry then
+      let gcStart ← IO.monoMsNow
+      match CertifiedBuild.groundCheckFront front with
+      | .ok (targetAddr, abi) =>
+        IO.println s!"ground-check: ok (arity {abi.arity}, result {formatGroundResTy abi.result}, target {targetAddr.toHex}, {(← IO.monoMsNow) - gcStart} ms)"
+        pure (some true)
+      | .error reason =>
+        IO.println s!"ground-check: skipped ({reason}; pass --grounded-front to require grounding)"
+        pure (some false)
+    else
+      pure none
   if o.typed || o.certifiedBuild || o.enableGuesses || o.partialEval || o.fieldLower ||
      o.field != .goldilocks || o.compression.hasNonDefault then
-    return ← runTyped o front baseSched bytes equationsBytes?
+    return ← runTyped o front baseSched bytes equationsBytes? groundCheckOk?
   let start ← IO.monoMsNow
   let linked ← IO.ofExcept (Driver.link fir 0)
   IO.println s!"lowered: {linked.lowered.functions.length} functions, entry {linked.entry} \
@@ -1271,11 +1331,48 @@ def run (o : Options) : IO UInt32 := do
     writePackageAndPin path bytes equationsBytes? front.userNames 0 linked.entry
       (o.args.getD []) compiled elapsed o.stats o.certifiedBuild o.constFold
       (rootAddr? := rootAddr?) (shapeOk? := shapeOk?) (shapeCanonOk? := shapeCanonOk?)
+      (groundCheckOk? := groundCheckOk?)
   else if o.stats then
     let start ← IO.monoMsNow
     let chips ← IO.ofExcept (Driver.chipStats linked {} o.degreeBudget o.logBlowup)
     printChipStats chips ((← IO.monoMsNow) - start)
   return 0
+
+private def parseSummary (argv : List String) :
+    Option (Bool × Bool × Bool × Bool × Bool × Bool × Bool × Bool) :=
+  match parse argv {} with
+  | .ok o =>
+    some (o.certifiedBuild, o.paramsEntry, o.constFold, o.inlineFuse,
+      o.assertOk, o.certifiedWordPrimsOnly, o.paramsStreamEntry,
+      (certifiedPolicyError? o).isSome)
+  | .error _ => none
+
+-- Compile-time CLI policy checks (`B-5` & `H-1`).
+#guard parseSummary ["a.ixe"] == some (true, false, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--certified-build", "--no-params-entry"] ==
+    some (true, false, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm"] ==
+    some (true, true, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--certified-build", "--preset", "ixvm"] ==
+    some (true, true, false, false, false, true, false, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--uncertified"] ==
+    some (false, false, true, true, true, false, false, false)
+#guard parseSummary ["a.ixe", "--uncertified", "--preset", "ixvm"] ==
+    some (false, false, true, true, true, false, false, false)
+#guard parseSummary ["a.ixe", "--uncertified"] ==
+    some (false, false, false, false, false, false, false, false)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--const-fold"] ==
+    some (true, true, true, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--const-fold", "--certified-build"] ==
+    some (true, true, true, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--inline-fuse"] ==
+    some (true, true, false, true, false, true, false, true)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--fuel-erase-min", "100"] ==
+    some (true, true, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--preset", "ixvm", "--goldilocks-limb-add"] ==
+    some (true, true, false, false, false, true, false, true)
+#guard parseSummary ["a.ixe", "--params-stream-entry"] ==
+    some (true, false, false, false, false, true, true, false)
 
 end IxCC.AiurBackend.Main
 

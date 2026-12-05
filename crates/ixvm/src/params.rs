@@ -21,15 +21,47 @@ pub const PARAMS_SPAN_CHANNEL: &str = "ixvm.params.span";
 /// (`(Field, Field) -> [Field; 32]`).
 pub const PARAMS_TAGKEY_CHANNEL: &str = "ixvm.params.tagkey";
 
+/// All five certified `--params-entry` ABI hint channels.
+pub const ALL_PARAMS_CHANNELS: [&str; 5] = [
+  PARAMS_CLAIM_LEN_CHANNEL,
+  PARAMS_COUNT_CHANNEL,
+  PARAMS_KEY_CHANNEL,
+  PARAMS_SPAN_CHANNEL,
+  PARAMS_TAGKEY_CHANNEL,
+];
+
 fn is_params_channel(channel: &str) -> bool {
-  matches!(
-    channel,
-    PARAMS_CLAIM_LEN_CHANNEL
-      | PARAMS_COUNT_CHANNEL
-      | PARAMS_KEY_CHANNEL
-      | PARAMS_SPAN_CHANNEL
-      | PARAMS_TAGKEY_CHANNEL
-  )
+  ALL_PARAMS_CHANNELS.contains(&channel)
+}
+
+/// Returns the certified `--params-entry` hint channels not referenced by
+/// `program` (empty iff `program` uses the complete certified `--params-entry`
+/// ABI).
+pub fn missing_params_channels(
+  program: &aiur::bytecode::Program,
+) -> Vec<&'static str> {
+  let mut present = [false; 5];
+  for f in &program.functions {
+    for op in &f.code {
+      if let Instruction::Hint { channel, .. } = op
+        && let Some(idx) =
+          ALL_PARAMS_CHANNELS.iter().position(|&c| c == channel.as_str())
+      {
+        present[idx] = true;
+      }
+    }
+  }
+  ALL_PARAMS_CHANNELS
+    .iter()
+    .zip(present)
+    .filter_map(|(&ch, ok)| (!ok).then_some(ch))
+    .collect()
+}
+
+/// Returns whether `program` uses all five certified `--params-entry` hint
+/// channels (`claim_len`, `count`, `key`, `span`, `tagkey`).
+pub fn has_all_params_channels(program: &aiur::bytecode::Program) -> bool {
+  missing_params_channels(program).is_empty()
 }
 
 pub(super) fn used_by<B: FieldBackend>(program: &CheckedProgram<B>) -> bool {

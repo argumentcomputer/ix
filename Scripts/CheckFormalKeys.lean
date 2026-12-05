@@ -108,8 +108,59 @@ def scrubbedEnvVars : Array String := #[
   "IX_AGGR_ARTIFACT",
   "IX_AGGR_ARTIFACT_DIGEST",
   "IX_AGGR_FIXED_IXVM_VK",
-  "IX_FORMAL_KEYS"
+  "IX_FORMAL_KEYS",
+  "IX_IXVM_COMPILED",
+  "IX_IXVM_COMPILED_PIN",
+  "IX_IXVM_COMPILED_DIGEST",
+  "IX_IXVM_COMPILED_VK_DIGEST",
+  "IX_AIUR_PIN",
+  "IX_AIUR_ADVICE"
 ]
+
+/-- Validate the shape of an optional compiled-IxVM pin line:
+`ixvm-c <64-hex-package-blake3> <64-hex-vk-blake3> <entry-nat>`. -/
+def isValidCompiledIxvmPinLine (line : String) : Bool :=
+  match line.trimAscii.toString.splitOn " " with
+  | ["ixvm-c", identity, key, entry] =>
+    identity.length == 64 && identity.all Char.isHexDigit &&
+    key.length == 64 && key.all Char.isHexDigit &&
+    entry.toNat?.isSome
+  | _ => false
+
+/-- Partition `text` into non-`ixvm-c` lines (preserving trailing newline semantics) and any
+optional `ixvm-c` pin lines, validating that at most one `ixvm-c` line appears and that it
+satisfies `isValidCompiledIxvmPinLine`. -/
+def splitOptionalCompiledPin (text : String) : Except String (String × Option String) := do
+  let mut kept : Array String := #[]
+  let mut compiled? : Option String := none
+  for raw in text.splitOn "\n" do
+    let trimmed := raw.trimAscii.toString
+    if trimmed.startsWith "ixvm-c " || trimmed == "ixvm-c" then
+      if compiled?.isSome then
+        throw "duplicate `ixvm-c` pin line in tools/formal-aiur.keys"
+      unless isValidCompiledIxvmPinLine trimmed do
+        throw s!"malformed `ixvm-c` pin line `{trimmed}` (expected `ixvm-c <64-hex-id> <64-hex-vk> <entry-nat>`)"
+      compiled? := some trimmed
+    else
+      kept := kept.push raw
+  return ("\n".intercalate kept.toList, compiled?)
+
+/-- Re-insert an optional validated `ixvm-c` pin line directly after the `ixvm ...` line
+(or at the end if none is found), preserving trailing newline. -/
+def withOptionalCompiledPin (base : String) (compiled? : Option String) : String :=
+  match compiled? with
+  | none => base
+  | some line =>
+    let parts := base.splitOn "\n"
+    let rec insertAfterIxvm : List String → List String
+      | [] => [line, ""]
+      | [last] => if last.isEmpty then [line, ""] else [last, line]
+      | h :: t =>
+        if h.trimAscii.toString.startsWith "ixvm " then
+          h :: line :: t
+        else
+          h :: insertAfterIxvm t
+    "\n".intercalate (insertAfterIxvm parts)
 
 /-- When invoked via `lake env lean --run`, `lake env` injects `LEAN_SYSROOT`
 equal to the toolchain sysroot, which differs from an outer shell where
@@ -137,8 +188,26 @@ def selfTest : IO Unit := do
   ensure (diff == "- (line 2) b\n+ (line 2) B") s!"unexpected diff output: {diff}"
   ensure (formatLineDiff "same\n" "same\n" == "") "identical inputs yield empty diff"
   let childEnv ← lakeChildEnv
-  for k in #["IX_AIUR_ARTIFACT", "IX_VERIFIER_ARTIFACT", "IX_AGGR_ARTIFACT", "IX_FORMAL_KEYS"] do
+  for k in #["IX_AIUR_ARTIFACT", "IX_VERIFIER_ARTIFACT", "IX_AGGR_ARTIFACT", "IX_FORMAL_KEYS",
+      "IX_IXVM_COMPILED", "IX_IXVM_COMPILED_PIN", "IX_IXVM_COMPILED_DIGEST",
+      "IX_IXVM_COMPILED_VK_DIGEST", "IX_AIUR_PIN", "IX_AIUR_ADVICE"] do
     ensure (childEnv.any fun (name, val) => name == k && val.isNone) s!"lakeChildEnv must scrub {k}"
+  let hexA := String.ofList (List.replicate 64 'a')
+  let hexB := String.ofList (List.replicate 64 'b')
+  let validLine := s!"ixvm-c {hexA} {hexB} 0"
+  ensure (isValidCompiledIxvmPinLine validLine) "valid ixvm-c pin line accepted"
+  ensure (!isValidCompiledIxvmPinLine s!"ixvm-c {hexA} {hexB}") "ixvm-c pin without entry rejected"
+  ensure (!isValidCompiledIxvmPinLine s!"ixvm-c short {hexB} 0") "short ixvm-c digest rejected"
+  let sampleBase := s!"parameters log_blowup 2 num_queries 128\nixvm {hexA} {hexB} 0\nverifier {hexA} {hexB}\n"
+  let withPin := withOptionalCompiledPin sampleBase (some validLine)
+  match splitOptionalCompiledPin withPin with
+  | .ok (stripped, some extracted) =>
+    ensure (stripped == sampleBase) "splitOptionalCompiledPin restores base cleanly"
+    ensure (extracted == validLine) "splitOptionalCompiledPin preserves ixvm-c line"
+  | _ => throw <| IO.userError "splitOptionalCompiledPin failed on valid input"
+  match splitOptionalCompiledPin (withPin ++ validLine ++ "\n") with
+  | .error _ => pure ()
+  | .ok _ => throw <| IO.userError "splitOptionalCompiledPin must reject duplicate ixvm-c lines"
   IO.println "[check-formal-keys] self-tests passed."
 
 /-- Require that the verifying keys Lean computes from the checkout's program sources
@@ -206,18 +275,30 @@ def run (mode : Mode) : IO UInt32 := do
     IO.eprintln s!"[check-formal-keys] `lake exe formal-keys` failed with exit code {exeCode}"
     return exeCode
 
+  let existingCompiled? ←
+    if ← pinPath.pathExists then
+      let committed ← IO.FS.readFile pinPath
+      match splitOptionalCompiledPin committed with
+      | .ok (_, compiled?) => pure compiled?
+      | .error e =>
+        IO.eprintln s!"INVALID COMPILED IXVM PIN in {pinRelPath}: {e}"
+        return 1
+    else
+      pure none
+
   if mode == .update then
+    let updated := withOptionalCompiledPin actual existingCompiled?
     -- Compare before writing: the keys Lean computes must be the candidate pins (checked on a
     -- temporary copy) before the committed file changes; a mismatch leaves it as it was.
     let leanCode ← IO.FS.withTempDir fun dir => do
       let candidate := dir / "formal-aiur.keys"
-      IO.FS.writeFile candidate actual
+      IO.FS.writeFile candidate updated
       checkLeanKeys repoRoot env candidate
     unless leanCode == 0 do
       IO.eprintln s!"{pinRelPath} left unchanged: the keys Lean computes differ from the \
         candidate pins"
       return leanCode
-    IO.FS.writeFile pinPath actual
+    IO.FS.writeFile pinPath updated
     IO.println s!"updated {pinRelPath}"
     IO.println "commit it on its own, after review, with the reason the circuits changed"
     return 0
@@ -227,12 +308,20 @@ def run (mode : Mode) : IO UInt32 := do
     return 1
 
   let committed ← IO.FS.readFile pinPath
-  if committed == actual then
-    IO.println s!"verifying keys match {pinRelPath}"
+  let (committedBase, compiled?) ← match splitOptionalCompiledPin committed with
+    | .ok pair => pure pair
+    | .error e =>
+      IO.eprintln s!"INVALID COMPILED IXVM PIN in {pinRelPath}: {e}"
+      return 1
+  if committedBase == actual then
+    if compiled?.isSome then
+      IO.println s!"verifying keys match {pinRelPath} (preserving validated optional ixvm-c pin)"
+    else
+      IO.println s!"verifying keys match {pinRelPath}"
     return ← checkLeanKeys repoRoot env
 
   IO.eprintln s!"VERIFYING KEYS CHANGED: the certified programs differ from {pinRelPath}"
-  let diffText := formatLineDiff committed actual
+  let diffText := formatLineDiff committedBase actual
   unless diffText.isEmpty do
     IO.eprintln diffText
   IO.eprintln ""

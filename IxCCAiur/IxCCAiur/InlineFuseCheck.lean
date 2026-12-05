@@ -1164,4 +1164,1180 @@ info: 'IxCC.AiurBackend.InlineFuseProof.inlineFuse_backward_checked' depends on 
 #guard_msgs (whitespace := lax) in
 #print axioms inlineFuse_backward_checked
 
+/-! ## Dynamic Non-`Prog` Signatures, `UInt64` Indexing & Emitted-Helper Checks (`S5-04`)
+
+Extends the static side-condition checker without breaking any existing callers:
+* `fnSigsOfProgram` / `fnSigsOfSource`: extracts exact `(name, paramTys, retTy)` signatures
+  for all monomorphic non-`"Prog::"` functions in a `Generic.Program` / `Generic.Source`
+  (covering `IxVMIO::*`, `Blake3::*`, `KernelPrim::*`, `BytesPrim::*`, `CodecPrim::*`,
+  `ContainerPrim::*`, `Fields::*`, `Goldilocks::*`, `UInt8::*`, `UInt32::*`, `UInt64::*`,
+  `U8Byte::*`).
+* `tcInferWithExtra` / `tcCheckWithExtra`: extends bidirectional checking with `extraSigs`
+  fallback for non-`"Prog::"` calls plus 8-byte array `.index`/`.array` typing on
+  `UInt64::U64` (used by `TypedLower.u64ShrFn` and `TypedLower.u64ShlFn`), while preserving
+  all `NoU32Escape` restrictions (`hint` field-only, `construct` non-U32/U8/U64, `slice`
+  non-U8).
+* `checkInlineFuseSideCondDynamic` / `checkInlineFuseSideCondExceptDynamic` and their
+  soundness proofs (`checkInlineFuseSideCondDynamic_sound`,
+  `checkInlineFuseSideCondExceptDynamic_sound`).
+* `checkEmittedHelpersSelfContained`: checks helper self-containment only for the `UInt32`
+  helpers actually emitted in `fns` (not demanding unused helpers). -/
+
+section DynamicSideCond
+
+/-! ### Source Signature Extraction & Dynamic Lookup -/
+
+/-- Canonicalize elaborated standard-library pointer-list aliases back to their unelaborated
+`Lower.Ty` names (`Bytes::Stream`, `Lists::List<UInt64::U64>`, `&Bytes::Address`) so signatures
+extracted from a prepared `Generic.Source F` match `Lower.Fn` types directly without ever
+weakening any `UInt32`/`UInt8` boundary. -/
+def canonicalizeLibTy : Lower.Ty → Lower.Ty
+  | .ptr (.named "Lists::Node" [.field]) => .named "Bytes::Stream" []
+  | .ptr (.named "Lists::Node" [.named "UInt8::U8" []]) => .named "Bytes::Stream" []
+  | .ptr (.named "Lists::Node" [.array .field 8]) => .named "Lists::List" [TypedRep.u64Ty]
+  | .ptr (.named "Lists::Node" [.named "UInt64::U64" []]) => .named "Lists::List" [TypedRep.u64Ty]
+  | .ptr (.array .field 32) => .ptr (.named "Bytes::Address" [])
+  | .ptr (.array (.named "UInt8::U8" []) 32) => .ptr (.named "Bytes::Address" [])
+  | .tuple ts => .tuple (canonicalizeLibTyList ts)
+  | .array t n => .array (canonicalizeLibTy t) n
+  | .ptr t => .ptr (canonicalizeLibTy t)
+  | t => t
+where
+  canonicalizeLibTyList : List Lower.Ty → List Lower.Ty
+    | [] => []
+    | t :: ts => canonicalizeLibTy t :: canonicalizeLibTyList ts
+
+/-- Extract `(fn.name, paramTys, retTy)` for all non-`"Prog::"`, non-generic library/IO
+functions in `p.functions`. -/
+def fnSigsOfProgram {F : Type} (p : Aiur.Generic.Program F) :
+    List (String × List Lower.Ty × Lower.Ty) :=
+  p.functions.filterMap fun f =>
+    if !isProgQName f.name && f.typeParams.isEmpty then
+      some (f.name, (f.params.map Prod.snd).map canonicalizeLibTy, canonicalizeLibTy f.result)
+    else none
+
+/-- Extract `(fn.name, paramTys, retTy)` for all non-`"Prog::"`, non-generic library/IO
+functions in a prepared `Generic.Source F`. -/
+def fnSigsOfSource {F : Type} [DecidableEq F] (s : Aiur.Generic.Source F) :
+    List (String × List Lower.Ty × Lower.Ty) :=
+  fnSigsOfProgram s.program
+
+theorem fnSigsOfProgram_nonProg {F : Type} {p : Aiur.Generic.Program F}
+    {nm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
+    (h : (nm, ptys, rty) ∈ fnSigsOfProgram p) :
+    isProgQName nm = false := by
+  unfold fnSigsOfProgram at h
+  obtain ⟨f, _, hf⟩ := List.mem_filterMap.mp h
+  split at hf
+  · next hcond =>
+    simp only [Option.some.injEq, Prod.mk.injEq] at hf
+    obtain ⟨rfl, _, _⟩ := hf
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
+    exact hcond.1
+  · cases hf
+
+theorem fnSigsOfSource_nonProg {F : Type} [DecidableEq F] {s : Aiur.Generic.Source F}
+    {nm : String} {ptys : List Lower.Ty} {rty : Lower.Ty}
+    (h : (nm, ptys, rty) ∈ fnSigsOfSource s) :
+    isProgQName nm = false :=
+  fnSigsOfProgram_nonProg h
+
+/-- Extend a signature table `sigs` with fallback lookup in `extraSigs` for non-`"Prog::"` names. -/
+def resolveSig (extraSigs : List (String × List Lower.Ty × Lower.Ty)) (sigs : FnSigs) : FnSigs :=
+  fun qnm =>
+    match sigs qnm with
+    | some sig => some sig
+    | none => if isProgQName qnm then none else extraSigs.lookup qnm
+
+/-- Dynamic signature lookup extending `fnSigsOf fns` (which prioritizes `Prog::` functions in
+`fns` and the nominal `UInt8`/`UInt32`/`UInt64`/`U8Byte` signatures in `libFnSig`) with
+non-`"Prog::"` entries from `extraSigs`. -/
+def fnSigsOfWith (extraSigs : List (String × List Lower.Ty × Lower.Ty)) (fns : List Fn) : FnSigs :=
+  resolveSig extraSigs (fnSigsOf fns)
+
+theorem fnSigsOfWith_nil (fns : List Fn) : fnSigsOfWith [] fns = fnSigsOf fns := by
+  funext qnm
+  unfold fnSigsOfWith resolveSig
+  cases fnSigsOf fns qnm with
+  | some _ => rfl
+  | none => cases isProgQName qnm <;> rfl
+
+theorem fnSigsOfWith_prog (extraSigs : List (String × List Lower.Ty × Lower.Ty)) (fns : List Fn)
+    {qnm : String} (hp : isProgQName qnm = true) :
+    fnSigsOfWith extraSigs fns qnm = fnSigsOf fns qnm := by
+  unfold fnSigsOfWith resolveSig
+  cases fnSigsOf fns qnm with
+  | some _ => rfl
+  | none => simp [hp]
+
+theorem fnSigsOfWith_of_fnSigsOf (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (fns : List Fn) {qnm : String} {sig : List Lower.Ty × Lower.Ty}
+    (h : fnSigsOf fns qnm = some sig) :
+    fnSigsOfWith extraSigs fns qnm = some sig := by
+  simp [fnSigsOfWith, resolveSig, h]
+
+theorem fnSigsOfWith_eq_of_sameSigs (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    {fns1 fns2 : List Fn}
+    (h : List.Forall₂ (fun f1 f2 => f2.name = f1.name ∧ f2.params = f1.params ∧ f2.result = f1.result)
+      fns1 fns2) :
+    fnSigsOfWith extraSigs fns2 = fnSigsOfWith extraSigs fns1 := by
+  simp only [fnSigsOfWith, fnSigsOf_eq_of_sameSigs h]
+
+/-! ### Unconditionally `ValOk`-Trivial Types -/
+
+mutual
+
+/-- Whether `ValOk enums h b t v` holds unconditionally for every heap `h`, bound `b`,
+and value `v`. Covers `.field`, `UInt64::U64`, library nominal types absent from `enums`
+(such as `Bytes::Stream`, `Lists::List<UInt64::U64>`), parameterized named types, and
+tuples/arrays thereof (excluding `[UInt8::U8; 4]`). -/
+def isValOkTrivial (enums : List Aiur.Generic.EnumDecl) : Lower.Ty → Bool
+  | .field => true
+  | .param _ => true
+  | .named en [] =>
+    en != "UInt32::U32" && en != "UInt32::Compact" && en != "UInt8::U8" &&
+      (en == "UInt64::U64" || (enums.find? (·.name == en)).isNone)
+  | .named _ (_ :: _) => true
+  | .array t n => !(t == u8Ty && n == 4) && isValOkTrivial enums t
+  | .tuple ts => isValOkTrivialList enums ts
+  | .ptr _ => false
+
+def isValOkTrivialList (enums : List Aiur.Generic.EnumDecl) : List Lower.Ty → Bool
+  | [] => true
+  | t :: ts => isValOkTrivial enums t && isValOkTrivialList enums ts
+
+end
+
+theorem isValOkTrivial_of_mem {enums : List Aiur.Generic.EnumDecl} :
+    ∀ {ts : List Lower.Ty}, isValOkTrivialList enums ts = true →
+      ∀ t ∈ ts, isValOkTrivial enums t = true
+  | [], _, _, hm => by cases hm
+  | t :: ts, h, x, hm => by
+    simp only [isValOkTrivialList, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hm with rfl | htl
+    · exact h.1
+    · exact isValOkTrivial_of_mem h.2 x htl
+
+theorem valOk_of_isValOkTrivial {F : Type} [Field F] {enums : List Aiur.Generic.EnumDecl}
+    {h : Heap F} {b : Nat} :
+    ∀ {t : Lower.Ty} (v : SourceValue F), isValOkTrivial enums t = true → ValOk enums h b t v
+  | .field, _, _ => by simp
+  | .param _, _, _ => by unfold ValOk; trivial
+  | .named en [], v, ht => by
+    simp only [isValOkTrivial, Bool.and_eq_true, bne_iff_ne, Bool.or_eq_true, beq_iff_eq,
+      Option.isNone_iff_eq_none] at ht
+    obtain ⟨⟨⟨h1, h2⟩, h3⟩, h4⟩ := ht
+    unfold ValOk
+    simp only [beq_false_of_ne h1, beq_false_of_ne h2, beq_false_of_ne h3,
+      Bool.false_eq_true, ↓reduceIte]
+    rcases h4 with rfl | hnone
+    · simp
+    · split
+      · trivial
+      · cases v with
+        | construct qen ctor vs =>
+          intro _
+          simp [findCtorFields, hnone]
+        | field _ | ptr _ _ | tuple _ => trivial
+  | .named _ (_ :: _), _, _ => by unfold ValOk; trivial
+  | .array t n, v, ht => by
+    simp only [isValOkTrivial, Bool.and_eq_true, Bool.not_eq_true'] at ht
+    unfold ValOk
+    simp only [ht.1, Bool.false_eq_true, ↓reduceIte]
+    cases v with
+    | tuple vs =>
+      intro x _
+      exact valOk_of_isValOkTrivial x ht.2
+    | field _ | ptr _ _ | construct _ _ _ => trivial
+  | .tuple ts, v, ht => by
+    simp only [isValOkTrivial] at ht
+    unfold ValOk
+    cases v with
+    | tuple vs =>
+      intro p hp
+      have hm := (List.of_mem_zip hp).1
+      exact valOk_of_isValOkTrivial p.2 (isValOkTrivial_of_mem ht p.1 hm)
+    | field _ | ptr _ _ | construct _ _ _ => trivial
+  | .ptr _, _, ht => by simp [isValOkTrivial] at ht
+termination_by t _ _ => sizeOf t
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | omega
+    | (have := List.sizeOf_lt_of_mem hm; omega)
+
+theorem isValOkTrivial_of_isFieldOnlyTy {enums : List Aiur.Generic.EnumDecl} :
+    ∀ {t : Lower.Ty}, isFieldOnlyTy t = true → isValOkTrivial enums t = true
+  | .field, _ => rfl
+  | .array t n, h => by
+    simp only [isFieldOnlyTy] at h
+    have hne : (t == u8Ty) = false := by
+      cases t <;> simp [isFieldOnlyTy] at h <;> simp [u8Ty]
+    simp [isValOkTrivial, hne, isValOkTrivial_of_isFieldOnlyTy h]
+  | .tuple ts, h => by
+    simp only [isFieldOnlyTy] at h
+    simp only [isValOkTrivial]
+    exact go ts h
+  | .ptr _, h | .param _, h | .named _ _, h => by simp [isFieldOnlyTy] at h
+where
+  go : ∀ (ts : List Lower.Ty), isFieldOnlyTy.isFieldOnlyTyList ts = true →
+      isValOkTrivialList enums ts = true
+    | [], _ => rfl
+    | t :: ts, h => by
+      simp only [isFieldOnlyTy.isFieldOnlyTyList, Bool.and_eq_true] at h
+      simp only [isValOkTrivialList, Bool.and_eq_true]
+      exact ⟨isValOkTrivial_of_isFieldOnlyTy h.1, go ts h.2⟩
+
+/-! ### Dynamic Typing Judgment (`HasTyDynamic`) & Bidirectional Checker (`tcCheckWithExtra`) -/
+
+mutual
+
+/-- Dynamic typing judgment extending `HasTy` with 8-byte array indexing and construction on
+`UInt64::U64` (used by `TypedLower.u64ShrFn` and `TypedLower.u64ShlFn`), while preserving
+every `NoU32Escape` restriction (`hint` field-only, `construct` non-U32/U8/U64, `slice` non-U8)
+and accepting any signature resolved by `sigs` (such as `fnSigsOfWith extraSigs fns`). -/
+inductive HasTyDynamic (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) :
+    TyEnv → Expr → Lower.Ty → Prop where
+  | literal {Γ : TyEnv} {n : Nat} : HasTyDynamic sigs enums Γ (.literal n) .field
+  | var {Γ : TyEnv} {x : String} {t : Lower.Ty} (hl : Γ.lookup x = some t) :
+      HasTyDynamic sigs enums Γ (.var x) t
+  | tuple {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty}
+      (items : HasTyListDynamic sigs enums Γ xs ts) :
+      HasTyDynamic sigs enums Γ (.tuple xs) (.tuple ts)
+  | array {Γ : TyEnv} {xs : List Expr} {t : Lower.Ty} {n : Nat}
+      (hlen : xs.length = n)
+      (items : HasTyListDynamic sigs enums Γ xs (List.replicate n t)) :
+      HasTyDynamic sigs enums Γ (.array xs) (.array t n)
+  | arrayU64 {Γ : TyEnv} {xs : List Expr}
+      (hlen : xs.length = 8)
+      (items : HasTyListDynamic sigs enums Γ xs (List.replicate 8 u8Ty)) :
+      HasTyDynamic sigs enums Γ (.array xs) TypedRep.u64Ty
+  | «repeat» {Γ : TyEnv} {x : Expr} {t : Lower.Ty} {n : Nat}
+      (hx : HasTyDynamic sigs enums Γ x t) :
+      HasTyDynamic sigs enums Γ (.repeat x n) (.array t n)
+  | index {Γ : TyEnv} {x : Expr} {t : Lower.Ty} {n i : Nat}
+      (hx : HasTyDynamic sigs enums Γ x (.array t n)) :
+      HasTyDynamic sigs enums Γ (.index x i) t
+  | indexU64 {Γ : TyEnv} {x : Expr} {i : Nat}
+      (hx : HasTyDynamic sigs enums Γ x TypedRep.u64Ty) :
+      HasTyDynamic sigs enums Γ (.index x i) u8Ty
+  | project {Γ : TyEnv} {x : Expr} {ts : List Lower.Ty} {i : Nat} {ti : Lower.Ty}
+      (hx : HasTyDynamic sigs enums Γ x (.tuple ts))
+      (hget : ts[i]? = some ti) :
+      HasTyDynamic sigs enums Γ (.project x i) ti
+  | slice {Γ : TyEnv} {x : Expr} {t : Lower.Ty} {n m a : Nat} {b : Option Nat}
+      (hnot : t ≠ u8Ty)
+      (hx : HasTyDynamic sigs enums Γ x (.array t n)) :
+      HasTyDynamic sigs enums Γ (.slice x a b) (.array t m)
+  | construct {Γ : TyEnv} {en ctor : String} {xs : List Expr} {fts : List Lower.Ty}
+      (hne1 : en ≠ "UInt32::U32") (hne2 : en ≠ "UInt32::Compact")
+      (hne3 : en ≠ "UInt8::U8") (hne4 : en ≠ "UInt64::U64")
+      (hctor : findCtorFields enums en ctor = some fts)
+      (items : HasTyListDynamic sigs enums Γ xs fts) :
+      HasTyDynamic sigs enums Γ (.construct en (some []) ctor xs) (.named en [])
+  | builtin {Γ : TyEnv} {op : Builtin} {xs : List Expr} {ts : List Lower.Ty}
+      (items : HasTyListDynamic sigs enums Γ xs ts) :
+      HasTyDynamic sigs enums Γ (.builtin op xs) (.tuple [])
+  | store {Γ : TyEnv} {x : Expr} {t : Lower.Ty}
+      (hx : HasTyDynamic sigs enums Γ x t) :
+      HasTyDynamic sigs enums Γ (.store x) (.ptr t)
+  | load {Γ : TyEnv} {x : Expr} {t : Lower.Ty}
+      (hx : HasTyDynamic sigs enums Γ x (.ptr t)) :
+      HasTyDynamic sigs enums Γ (.load x) t
+  | hint {Γ : TyEnv} {t tx : Lower.Ty} {x : Expr} {ch : String}
+      (hfo : isFieldOnlyTy t = true)
+      (hx : HasTyDynamic sigs enums Γ x tx) :
+      HasTyDynamic sigs enums Γ (.hint t x ch) t
+  | neg {Γ : TyEnv} {x : Expr}
+      (hx : HasTyDynamic sigs enums Γ x .field) :
+      HasTyDynamic sigs enums Γ (.neg x) .field
+  | binary {Γ : TyEnv} {op : BinOp} {l r : Expr}
+      (hl : HasTyDynamic sigs enums Γ l .field)
+      (hr : HasTyDynamic sigs enums Γ r .field) :
+      HasTyDynamic sigs enums Γ (.binary op l r) .field
+  | call {Γ : TyEnv} {nm : String} {xs : List Expr} {ptys : List Lower.Ty} {rty : Lower.Ty}
+      (hsig : sigs (qualifyName nm) = some (ptys, rty))
+      (items : HasTyListDynamic sigs enums Γ xs ptys) :
+      HasTyDynamic sigs enums Γ (.call nm (some []) xs) rty
+  | letValue {Γ : TyEnv} {p : Pat} {x b : Expr} {tx tb : Lower.Ty} {Δ : TyEnv}
+      (hx : HasTyDynamic sigs enums Γ x tx)
+      (hp : PatHasTy enums p tx Δ)
+      (hb : HasTyDynamic sigs enums (Δ ++ Γ) b tb) :
+      HasTyDynamic sigs enums Γ (.letValue p x b) tb
+  | matchValue {Γ : TyEnv} {s : Expr} {arms : List (Pat × Expr)} {ts tb : Lower.Ty}
+      (hs : HasTyDynamic sigs enums Γ s ts)
+      (harms : HasTyArmsDynamic sigs enums Γ ts arms tb) :
+      HasTyDynamic sigs enums Γ (.matchValue s arms) tb
+
+inductive HasTyListDynamic (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) :
+    TyEnv → List Expr → List Lower.Ty → Prop where
+  | nil {Γ : TyEnv} : HasTyListDynamic sigs enums Γ [] []
+  | cons {Γ : TyEnv} {x : Expr} {t : Lower.Ty} {xs : List Expr} {ts : List Lower.Ty}
+      (hd : HasTyDynamic sigs enums Γ x t)
+      (tl : HasTyListDynamic sigs enums Γ xs ts) :
+      HasTyListDynamic sigs enums Γ (x :: xs) (t :: ts)
+
+inductive HasTyArmsDynamic (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) :
+    TyEnv → Lower.Ty → List (Pat × Expr) → Lower.Ty → Prop where
+  | nil {Γ : TyEnv} {ts tb : Lower.Ty} : HasTyArmsDynamic sigs enums Γ ts [] tb
+  | cons {Γ : TyEnv} {p : Pat} {b : Expr} {rest : List (Pat × Expr)}
+      {ts tb : Lower.Ty} {Δ : TyEnv}
+      (hp : PatHasTy enums p ts Δ)
+      (hb : HasTyDynamic sigs enums (Δ ++ Γ) b tb)
+      (tl : HasTyArmsDynamic sigs enums Γ ts rest tb) :
+      HasTyArmsDynamic sigs enums Γ ts ((p, b) :: rest) tb
+
+end
+
+mutual
+
+theorem HasTyDynamic.isClean {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ {Γ : TyEnv} {e : Expr} {t : Lower.Ty}, HasTyDynamic sigs enums Γ e t → isCleanExpr e = true
+  | _, _, _, .literal | _, _, _, .var _ => rfl
+  | _, _, _, .tuple items | _, _, _, .array _ items | _, _, _, .arrayU64 _ items
+  | _, _, _, .construct _ _ _ _ _ items | _, _, _, .builtin items
+  | _, _, _, .call _ items => items.isClean
+  | _, _, _, .repeat hx | _, _, _, .index hx | _, _, _, .indexU64 hx
+  | _, _, _, .project hx _ | _, _, _, .slice _ hx | _, _, _, .store hx | _, _, _, .load hx
+  | _, _, _, .hint _ hx | _, _, _, .neg hx => hx.isClean
+  | _, _, _, .binary hl hr => by simp [isCleanExpr, hl.isClean, hr.isClean]
+  | _, _, _, .letValue hx hp hb => by simp [isCleanExpr, hp.isSimple, hx.isClean, hb.isClean]
+  | _, _, _, .matchValue hs harms => by simp [isCleanExpr, hs.isClean, harms.isClean]
+
+theorem HasTyListDynamic.isClean {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
+      HasTyListDynamic sigs enums Γ xs ts → isCleanList xs = true
+  | _, _, _, .nil => rfl
+  | _, _, _, .cons hd tl => by simp [isCleanList, hd.isClean, tl.isClean]
+
+theorem HasTyArmsDynamic.isClean {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ {Γ : TyEnv} {ts : Lower.Ty} {arms : List (Pat × Expr)} {tb : Lower.Ty},
+      HasTyArmsDynamic sigs enums Γ ts arms tb → isCleanArms arms = true
+  | _, _, _, _, .nil => rfl
+  | _, _, _, _, .cons hp hb tl => by simp [isCleanArms, hp.isSimple, hb.isClean, tl.isClean]
+
+end
+
+theorem HasTyDynamic.isPlain {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl}
+    {Γ : TyEnv} {e : Expr} {t : Lower.Ty} (h : HasTyDynamic sigs enums Γ e t) :
+    Lower.isPlainExpr e = true :=
+  isPlainExpr_of_isCleanExpr h.isClean
+
+theorem HasTyListDynamic.length_eq {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
+      HasTyListDynamic sigs enums Γ xs ts → xs.length = ts.length
+  | _, _, _, .nil => rfl
+  | _, _, _, .cons _ tl => congrArg Nat.succ tl.length_eq
+
+mutual
+
+/-- Every `HasTy` derivation lifts monotonically into `HasTyDynamic` under any signature
+extension `sigs2` agreeing with `sigs1` wherever `sigs1` is defined. -/
+theorem HasTy.toDynamic {sigs1 sigs2 : FnSigs} {enums : List Aiur.Generic.EnumDecl}
+    (hmono : ∀ qnm sig, sigs1 qnm = some sig → sigs2 qnm = some sig) :
+    ∀ {Γ : TyEnv} {e : Expr} {t : Lower.Ty},
+      HasTy sigs1 enums Γ e t → HasTyDynamic sigs2 enums Γ e t
+  | _, _, _, .literal => .literal
+  | _, _, _, .var hl => .var hl
+  | _, _, _, .tuple items => .tuple (HasTyList.toDynamic hmono items)
+  | _, _, _, .array hlen items => .array hlen (HasTyList.toDynamic hmono items)
+  | _, _, _, .repeat hx => .repeat (HasTy.toDynamic hmono hx)
+  | _, _, _, .index hx => .index (HasTy.toDynamic hmono hx)
+  | _, _, _, .project hx hget => .project (HasTy.toDynamic hmono hx) hget
+  | _, _, _, .slice hnot hx => .slice hnot (HasTy.toDynamic hmono hx)
+  | _, _, _, .construct h1 h2 h3 h4 hctor items =>
+    .construct h1 h2 h3 h4 hctor (HasTyList.toDynamic hmono items)
+  | _, _, _, .builtin items => .builtin (HasTyList.toDynamic hmono items)
+  | _, _, _, .store hx => .store (HasTy.toDynamic hmono hx)
+  | _, _, _, .load hx => .load (HasTy.toDynamic hmono hx)
+  | _, _, _, .hint hfo hx => .hint hfo (HasTy.toDynamic hmono hx)
+  | _, _, _, .neg hx => .neg (HasTy.toDynamic hmono hx)
+  | _, _, _, .binary hl hr => .binary (HasTy.toDynamic hmono hl) (HasTy.toDynamic hmono hr)
+  | _, _, _, .call hsig items => .call (hmono _ _ hsig) (HasTyList.toDynamic hmono items)
+  | _, _, _, .letValue hx hp hb =>
+    .letValue (HasTy.toDynamic hmono hx) hp (HasTy.toDynamic hmono hb)
+  | _, _, _, .matchValue hs harms =>
+    .matchValue (HasTy.toDynamic hmono hs) (HasTyArms.toDynamic hmono harms)
+
+theorem HasTyList.toDynamic {sigs1 sigs2 : FnSigs} {enums : List Aiur.Generic.EnumDecl}
+    (hmono : ∀ qnm sig, sigs1 qnm = some sig → sigs2 qnm = some sig) :
+    ∀ {Γ : TyEnv} {xs : List Expr} {ts : List Lower.Ty},
+      HasTyList sigs1 enums Γ xs ts → HasTyListDynamic sigs2 enums Γ xs ts
+  | _, _, _, .nil => .nil
+  | _, _, _, .cons hd tl => .cons (HasTy.toDynamic hmono hd) (HasTyList.toDynamic hmono tl)
+
+theorem HasTyArms.toDynamic {sigs1 sigs2 : FnSigs} {enums : List Aiur.Generic.EnumDecl}
+    (hmono : ∀ qnm sig, sigs1 qnm = some sig → sigs2 qnm = some sig) :
+    ∀ {Γ : TyEnv} {ts tb : Lower.Ty} {arms : List (Pat × Expr)},
+      HasTyArms sigs1 enums Γ ts arms tb → HasTyArmsDynamic sigs2 enums Γ ts arms tb
+  | _, _, _, _, .nil => .nil
+  | _, _, _, _, .cons hp hb tl =>
+    .cons hp (HasTy.toDynamic hmono hb) (HasTyArms.toDynamic hmono tl)
+
+end
+
+mutual
+
+/-- Bidirectional type inference extended with `extraSigs` fallback for non-`"Prog::"` calls
+and `.index` on `UInt64::U64` (yielding `UInt8::U8`). -/
+def tcInferWithExtra (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (Γ : TyEnv) :
+    Expr → Option Lower.Ty
+  | .literal _ => some .field
+  | .var x => Γ.lookup x
+  | .tuple xs =>
+    (match tcInferListWithExtra extraSigs sigs enums Γ xs with
+     | some ts => some (.tuple ts)
+     | none => none)
+  | .array xs =>
+    (match tcInferListWithExtra extraSigs sigs enums Γ xs with
+     | some ts => arrayOfTys ts
+     | none => none)
+  | .repeat x n =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some te => some (.array te n)
+     | none => none)
+  | .index x _ =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some (.array te _) => some te
+     | some (.named "UInt64::U64" []) => some u8Ty
+     | _ => none)
+  | .project x i =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some (.tuple ts) => ts[i]?
+     | _ => none)
+  | .slice x a b =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some (.array te n) => if te = u8Ty then none else some (.array te (b.getD n - a))
+     | _ => none)
+  | .construct en targs ctor xs =>
+    if targs = some [] ∧ en ≠ "UInt32::U32" ∧ en ≠ "UInt32::Compact" ∧ en ≠ "UInt8::U8" ∧
+        en ≠ "UInt64::U64" then
+      (match findCtorFields enums en ctor with
+       | some fts =>
+         if tcCheckListWithExtra extraSigs sigs enums Γ xs fts then some (.named en []) else none
+       | none => none)
+    else none
+  | .builtin _ xs =>
+    (match tcInferListWithExtra extraSigs sigs enums Γ xs with
+     | some _ => some (.tuple [])
+     | none => none)
+  | .store x =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some te => some (.ptr te)
+     | none => none)
+  | .load x =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some (.ptr te) => some te
+     | _ => none)
+  | .hint ty x _ =>
+    if isFieldOnlyTy ty then
+      (match tcInferWithExtra extraSigs sigs enums Γ x with
+       | some _ => some ty
+       | none => none)
+    else none
+  | .neg x => if tcCheckWithExtra extraSigs sigs enums Γ x .field then some .field else none
+  | .binary _ l r =>
+    if tcCheckWithExtra extraSigs sigs enums Γ l .field then
+      (if tcCheckWithExtra extraSigs sigs enums Γ r .field then some .field else none)
+    else none
+  | .call nm targs xs =>
+    if targs = some [] then
+      (match resolveSig extraSigs sigs (qualifyName nm) with
+       | some (ptys, rty) =>
+         if tcCheckListWithExtra extraSigs sigs enums Γ xs ptys then some rty else none
+       | none => none)
+    else none
+  | .letValue p x b =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some tx =>
+       (match tcPat enums p tx with
+        | some Δ => tcInferWithExtra extraSigs sigs enums (Δ ++ Γ) b
+        | none => none)
+     | none => none)
+  | .matchValue s arms =>
+    (match tcInferWithExtra extraSigs sigs enums Γ s with
+     | some ts => tcInferArmsWithExtra extraSigs sigs enums Γ ts arms
+     | none => none)
+  | .global .. | .constructAs .. | .record .. | .member .. | .update .. | .control .. => none
+
+/-- Bidirectional type checking extended with `extraSigs` fallback for non-`"Prog::"` calls
+and 8-element `UInt8::U8` array `.index`/`.array` typing on `UInt64::U64`. -/
+def tcCheckWithExtra (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (Γ : TyEnv) :
+    Expr → Lower.Ty → Bool
+  | .literal _, t => decide (t = .field)
+  | .var x, t => decide (Γ.lookup x = some t)
+  | .tuple xs, t =>
+    (match t with
+     | .tuple ts => tcCheckListWithExtra extraSigs sigs enums Γ xs ts
+     | _ => false)
+  | .array xs, t =>
+    (match t with
+     | .array te n =>
+       decide (xs.length = n) &&
+         tcCheckListWithExtra extraSigs sigs enums Γ xs (List.replicate n te)
+     | .named "UInt64::U64" [] =>
+       decide (xs.length = 8) &&
+         tcCheckListWithExtra extraSigs sigs enums Γ xs (List.replicate 8 u8Ty)
+     | _ => false)
+  | .repeat x n, t =>
+    (match t with
+     | .array te m => decide (n = m) && tcCheckWithExtra extraSigs sigs enums Γ x te
+     | _ => false)
+  | .index x _, t =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some (.array te _) => decide (te = t)
+     | some (.named "UInt64::U64" []) => decide (u8Ty = t)
+     | _ => false)
+  | .project x i, t =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some (.tuple ts) => decide (ts[i]? = some t)
+     | _ => false)
+  | .slice x _ _, t =>
+    (match t with
+     | .array te _ =>
+       (match tcInferWithExtra extraSigs sigs enums Γ x with
+        | some (.array te' _) => decide (te' = te ∧ te ≠ u8Ty)
+        | _ => false)
+     | _ => false)
+  | .construct en targs ctor xs, t =>
+    if targs = some [] ∧ t = .named en [] ∧ en ≠ "UInt32::U32" ∧ en ≠ "UInt32::Compact" ∧
+        en ≠ "UInt8::U8" ∧ en ≠ "UInt64::U64" then
+      (match findCtorFields enums en ctor with
+       | some fts => tcCheckListWithExtra extraSigs sigs enums Γ xs fts
+       | none => false)
+    else false
+  | .builtin _ xs, t =>
+    (match tcInferListWithExtra extraSigs sigs enums Γ xs with
+     | some _ => decide (t = .tuple [])
+     | none => false)
+  | .store x, t =>
+    (match t with
+     | .ptr te => tcCheckWithExtra extraSigs sigs enums Γ x te
+     | _ => false)
+  | .load x, t => tcCheckWithExtra extraSigs sigs enums Γ x (.ptr t)
+  | .hint ty x _, t =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some _ => decide (ty = t) && isFieldOnlyTy t
+     | none => false)
+  | .neg x, t => decide (t = .field) && tcCheckWithExtra extraSigs sigs enums Γ x .field
+  | .binary _ l r, t =>
+    decide (t = .field) &&
+      (tcCheckWithExtra extraSigs sigs enums Γ l .field &&
+        tcCheckWithExtra extraSigs sigs enums Γ r .field)
+  | .call nm targs xs, t =>
+    if targs = some [] then
+      (match resolveSig extraSigs sigs (qualifyName nm) with
+       | some (ptys, rty) =>
+         decide (rty = t) && tcCheckListWithExtra extraSigs sigs enums Γ xs ptys
+       | none => false)
+    else false
+  | .letValue p x b, t =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some tx =>
+       (match tcPat enums p tx with
+        | some Δ => tcCheckWithExtra extraSigs sigs enums (Δ ++ Γ) b t
+        | none => false)
+     | none => false)
+  | .matchValue s arms, t =>
+    (match tcInferWithExtra extraSigs sigs enums Γ s with
+     | some ts => tcCheckArmsWithExtra extraSigs sigs enums Γ ts arms t
+     | none => false)
+  | .global .., _ | .constructAs .., _ | .record .., _ | .member .., _ | .update .., _
+  | .control .., _ => false
+
+def tcInferListWithExtra (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (Γ : TyEnv) :
+    List Expr → Option (List Lower.Ty)
+  | [] => some []
+  | x :: xs =>
+    (match tcInferWithExtra extraSigs sigs enums Γ x with
+     | some t =>
+       (match tcInferListWithExtra extraSigs sigs enums Γ xs with
+        | some ts => some (t :: ts)
+        | none => none)
+     | none => none)
+
+def tcCheckListWithExtra (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (Γ : TyEnv) :
+    List Expr → List Lower.Ty → Bool
+  | [], [] => true
+  | [], _ :: _ => false
+  | _ :: _, [] => false
+  | x :: xs, t :: ts =>
+    tcCheckWithExtra extraSigs sigs enums Γ x t &&
+      tcCheckListWithExtra extraSigs sigs enums Γ xs ts
+
+def tcCheckArmsWithExtra (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (Γ : TyEnv)
+    (ts : Lower.Ty) : List (Pat × Expr) → Lower.Ty → Bool
+  | [], _ => true
+  | (p, b) :: rest, tb =>
+    (match tcPat enums p ts with
+     | some Δ =>
+       tcCheckWithExtra extraSigs sigs enums (Δ ++ Γ) b tb &&
+         tcCheckArmsWithExtra extraSigs sigs enums Γ ts rest tb
+     | none => false)
+
+def tcInferArmsWithExtra (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (Γ : TyEnv)
+    (ts : Lower.Ty) : List (Pat × Expr) → Option Lower.Ty
+  | [] => none
+  | (p, b) :: rest =>
+    (match tcPat enums p ts with
+     | some Δ =>
+       (match tcInferWithExtra extraSigs sigs enums (Δ ++ Γ) b with
+        | some tb =>
+          if tcCheckArmsWithExtra extraSigs sigs enums Γ ts rest tb then some tb else none
+        | none => none)
+     | none => none)
+
+end
+
+mutual
+
+theorem tcInferWithExtra_sound {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ (Γ : TyEnv) (e : Expr) (t : Lower.Ty),
+      tcInferWithExtra extraSigs sigs enums Γ e = some t →
+      HasTyDynamic (resolveSig extraSigs sigs) enums Γ e t
+  | _, .literal _, _, h => by
+    simp only [tcInferWithExtra] at h; cases h; exact .literal
+  | _, .var _, _, h => by
+    simp only [tcInferWithExtra] at h; exact .var h
+  | _, .tuple _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · cases h; exact .tuple (tcInferListWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | Γ, .array xs, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · obtain ⟨te, rfl, hrep⟩ := arrayOfTys_sound h
+      have hl := tcInferListWithExtra_sound Γ xs _ ‹_›
+      have hlen := hl.length_eq
+      rw [hrep] at hl
+      exact .array hlen hl
+    · cases h
+  | _, .repeat _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · cases h; exact .repeat (tcInferWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .index _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · cases h; exact .index (tcInferWithExtra_sound _ _ _ ‹_›)
+    · cases h; exact .indexU64 (tcInferWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .project _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · exact .project (tcInferWithExtra_sound _ _ _ ‹_›) h
+    · cases h
+  | _, .slice _ _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · split at h
+      · cases h
+      · rename_i hne; cases h; exact .slice hne (tcInferWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .construct _ _ _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · rename_i hc
+      obtain ⟨rfl, h1, h2, h3, h4⟩ := hc
+      split at h
+      · split at h
+        · cases h; exact .construct h1 h2 h3 h4 ‹_› (tcCheckListWithExtra_sound _ _ _ ‹_›)
+        · cases h
+      · cases h
+    · cases h
+  | _, .builtin _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · cases h; exact .builtin (tcInferListWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .store _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · cases h; exact .store (tcInferWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .load _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · cases h; exact .load (tcInferWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .hint _ _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · rename_i hfo
+      split at h
+      · cases h; exact .hint hfo (tcInferWithExtra_sound _ _ _ ‹_›)
+      · cases h
+    · cases h
+  | _, .neg _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · rename_i hx; cases h; exact .neg (tcCheckWithExtra_sound _ _ _ hx)
+    · cases h
+  | _, .binary _ _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · rename_i hl
+      split at h
+      · rename_i hr; cases h
+        exact .binary (tcCheckWithExtra_sound _ _ _ hl) (tcCheckWithExtra_sound _ _ _ hr)
+      · cases h
+    · cases h
+  | _, .call _ _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · rename_i ht; subst ht
+      split at h
+      · split at h
+        · cases h; exact .call ‹_› (tcCheckListWithExtra_sound _ _ _ ‹_›)
+        · cases h
+      · cases h
+    · cases h
+  | _, .letValue _ _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · split at h
+      · exact .letValue (tcInferWithExtra_sound _ _ _ ‹_›) (tcPat_sound _ _ _ ‹_›)
+          (tcInferWithExtra_sound _ _ _ h)
+      · cases h
+    · cases h
+  | _, .matchValue _ _, _, h => by
+    simp only [tcInferWithExtra] at h
+    split at h
+    · exact .matchValue (tcInferWithExtra_sound _ _ _ ‹_›) (tcInferArmsWithExtra_sound _ _ _ _ h)
+    · cases h
+  | _, .global .., _, h | _, .constructAs .., _, h | _, .record .., _, h | _, .member .., _, h
+  | _, .update .., _, h | _, .control .., _, h => by
+    simp [tcInferWithExtra] at h
+termination_by _ e _ _ => sizeOf e
+
+theorem tcCheckWithExtra_sound {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ (Γ : TyEnv) (e : Expr) (t : Lower.Ty),
+      tcCheckWithExtra extraSigs sigs enums Γ e t = true →
+      HasTyDynamic (resolveSig extraSigs sigs) enums Γ e t
+  | _, .literal _, _, h => by
+    simp only [tcCheckWithExtra, decide_eq_true_eq] at h; subst h; exact .literal
+  | _, .var _, _, h => by
+    simp only [tcCheckWithExtra, decide_eq_true_eq] at h; exact .var h
+  | _, .tuple _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · exact .tuple (tcCheckListWithExtra_sound _ _ _ h)
+    · cases h
+  | _, .array _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .array h.1 (tcCheckListWithExtra_sound _ _ _ h.2)
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      exact .arrayU64 h.1 (tcCheckListWithExtra_sound _ _ _ h.2)
+    · cases h
+  | _, .repeat _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨rfl, hx⟩ := h
+      exact .repeat (tcCheckWithExtra_sound _ _ _ hx)
+    · cases h
+  | _, .index _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · simp only [decide_eq_true_eq] at h; subst h
+      exact .index (tcInferWithExtra_sound _ _ _ ‹_›)
+    · simp only [decide_eq_true_eq] at h; subst h
+      exact .indexU64 (tcInferWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .project _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · simp only [decide_eq_true_eq] at h
+      exact .project (tcInferWithExtra_sound _ _ _ ‹_›) h
+    · cases h
+  | _, .slice _ _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · split at h
+      · simp only [decide_eq_true_eq] at h
+        obtain ⟨rfl, hne⟩ := h
+        exact .slice hne (tcInferWithExtra_sound _ _ _ ‹_›)
+      · cases h
+    · cases h
+  | _, .construct _ _ _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · rename_i hc
+      obtain ⟨rfl, rfl, h1, h2, h3, h4⟩ := hc
+      split at h
+      · exact .construct h1 h2 h3 h4 ‹_› (tcCheckListWithExtra_sound _ _ _ h)
+      · cases h
+    · cases h
+  | _, .builtin _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · simp only [decide_eq_true_eq] at h; subst h
+      exact .builtin (tcInferListWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .store _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · exact .store (tcCheckWithExtra_sound _ _ _ h)
+    · cases h
+  | _, .load _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    exact .load (tcCheckWithExtra_sound _ _ _ h)
+  | _, .hint _ _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+      obtain ⟨rfl, hfo⟩ := h
+      exact .hint hfo (tcInferWithExtra_sound _ _ _ ‹_›)
+    · cases h
+  | _, .neg _, _, h => by
+    simp only [tcCheckWithExtra, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, hx⟩ := h
+    exact .neg (tcCheckWithExtra_sound _ _ _ hx)
+  | _, .binary _ _ _, _, h => by
+    simp only [tcCheckWithExtra, Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨rfl, hl, hr⟩ := h
+    exact .binary (tcCheckWithExtra_sound _ _ _ hl) (tcCheckWithExtra_sound _ _ _ hr)
+  | _, .call _ _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · rename_i ht; subst ht
+      split at h
+      · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+        obtain ⟨rfl, hl⟩ := h
+        exact .call ‹_› (tcCheckListWithExtra_sound _ _ _ hl)
+      · cases h
+    · cases h
+  | _, .letValue _ _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · split at h
+      · exact .letValue (tcInferWithExtra_sound _ _ _ ‹_›) (tcPat_sound _ _ _ ‹_›)
+          (tcCheckWithExtra_sound _ _ _ h)
+      · cases h
+    · cases h
+  | _, .matchValue _ _, _, h => by
+    simp only [tcCheckWithExtra] at h
+    split at h
+    · exact .matchValue (tcInferWithExtra_sound _ _ _ ‹_›) (tcCheckArmsWithExtra_sound _ _ _ _ h)
+    · cases h
+  | _, .global .., _, h | _, .constructAs .., _, h | _, .record .., _, h | _, .member .., _, h
+  | _, .update .., _, h | _, .control .., _, h => by
+    simp [tcCheckWithExtra] at h
+termination_by _ e _ _ => sizeOf e
+
+theorem tcInferListWithExtra_sound {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ (Γ : TyEnv) (xs : List Expr) (ts : List Lower.Ty),
+      tcInferListWithExtra extraSigs sigs enums Γ xs = some ts →
+      HasTyListDynamic (resolveSig extraSigs sigs) enums Γ xs ts
+  | _, [], _, h => by simp only [tcInferListWithExtra] at h; cases h; exact .nil
+  | _, _ :: _, _, h => by
+    simp only [tcInferListWithExtra] at h
+    split at h
+    · split at h
+      · cases h
+        exact .cons (tcInferWithExtra_sound _ _ _ ‹_›) (tcInferListWithExtra_sound _ _ _ ‹_›)
+      · cases h
+    · cases h
+termination_by _ xs _ _ => sizeOf xs
+
+theorem tcCheckListWithExtra_sound {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ (Γ : TyEnv) (xs : List Expr) (ts : List Lower.Ty),
+      tcCheckListWithExtra extraSigs sigs enums Γ xs ts = true →
+      HasTyListDynamic (resolveSig extraSigs sigs) enums Γ xs ts
+  | _, [], [], _ => .nil
+  | _, [], _ :: _, h => by simp [tcCheckListWithExtra] at h
+  | _, _ :: _, [], h => by simp [tcCheckListWithExtra] at h
+  | _, _ :: _, _ :: _, h => by
+    simp only [tcCheckListWithExtra, Bool.and_eq_true] at h
+    exact .cons (tcCheckWithExtra_sound _ _ _ h.1) (tcCheckListWithExtra_sound _ _ _ h.2)
+termination_by _ xs _ _ => sizeOf xs
+
+theorem tcCheckArmsWithExtra_sound {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ (Γ : TyEnv) (ts : Lower.Ty) (arms : List (Pat × Expr)) (tb : Lower.Ty),
+      tcCheckArmsWithExtra extraSigs sigs enums Γ ts arms tb = true →
+      HasTyArmsDynamic (resolveSig extraSigs sigs) enums Γ ts arms tb
+  | _, _, [], _, _ => .nil
+  | _, _, (_, _) :: _, _, h => by
+    simp only [tcCheckArmsWithExtra] at h
+    split at h
+    · simp only [Bool.and_eq_true] at h
+      exact .cons (tcPat_sound _ _ _ ‹_›) (tcCheckWithExtra_sound _ _ _ h.1)
+        (tcCheckArmsWithExtra_sound _ _ _ _ h.2)
+    · cases h
+termination_by _ _ arms _ _ => sizeOf arms
+
+theorem tcInferArmsWithExtra_sound {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} :
+    ∀ (Γ : TyEnv) (ts : Lower.Ty) (arms : List (Pat × Expr)) (tb : Lower.Ty),
+      tcInferArmsWithExtra extraSigs sigs enums Γ ts arms = some tb →
+      HasTyArmsDynamic (resolveSig extraSigs sigs) enums Γ ts arms tb
+  | _, _, [], _, h => by simp [tcInferArmsWithExtra] at h
+  | _, _, (_, _) :: _, _, h => by
+    simp only [tcInferArmsWithExtra] at h
+    split at h
+    · split at h
+      · split at h
+        · cases h
+          exact .cons (tcPat_sound _ _ _ ‹_›) (tcInferWithExtra_sound _ _ _ ‹_›)
+            (tcCheckArmsWithExtra_sound _ _ _ _ ‹_›)
+        · cases h
+      · cases h
+    · cases h
+termination_by _ _ arms _ _ => sizeOf arms
+
+end
+
+/-! ### Dynamic Program Side Condition & Soundness -/
+
+/-- Complete dynamic program invariant for `InlineFuse`: generalizes `ProgInlineFuseOk` to
+extra non-`"Prog::"` library signatures (`extraSigs`) and `UInt64::U64` 8-byte array indexing
+while preserving `nodup`, `u32Sigs`, `noShadow`, `noPrefix`, `litBounded`, and `noInlBounded`. -/
+structure ProgInlineFuseOkDynamic (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (enums : List Aiur.Generic.EnumDecl) (fns : List Fn) (c : Nat) : Prop where
+  nodup : (fns.map (·.name)).Nodup
+  wellTyped : ∀ f ∈ fns, HasTyDynamic (fnSigsOfWith extraSigs fns) enums f.params f.body f.result
+  u32Sigs : HasU32HelperSigs fns
+  noShadow : ∀ f ∈ fns, NoLetShadow (f.params.map Prod.fst) f.body
+  noPrefix : ∀ f ∈ fns,
+    (∀ p ∈ f.params.map Prod.fst, NoPrefixGe c p) ∧ ExprNoPrefixGe c f.body
+  litBounded : ∀ f ∈ fns, literalsBounded f.body = true
+  noInlBounded : ∀ f ∈ fns, noInlinableInBoundedCalls f.body = true
+
+/-- Every static `ProgInlineFuseOk` lifts cleanly into `ProgInlineFuseOkDynamic` for any
+`extraSigs`. -/
+theorem ProgInlineFuseOk.toDynamic {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {enums : List Aiur.Generic.EnumDecl} {fns : List Fn} {c : Nat}
+    (h : ProgInlineFuseOk enums fns c) :
+    ProgInlineFuseOkDynamic extraSigs enums fns c where
+  nodup := h.nodup
+  wellTyped f hf :=
+    HasTy.toDynamic (fun _ _ hs => fnSigsOfWith_of_fnSigsOf extraSigs fns hs) (h.wellTyped f hf)
+  u32Sigs := h.u32Sigs
+  noShadow := h.noShadow
+  noPrefix := h.noPrefix
+  litBounded := h.litBounded
+  noInlBounded := h.noInlBounded
+
+/-- Per-function dynamic side condition check using `tcCheckWithExtra`. -/
+def fnSideCondOkDynamic (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (sigs : FnSigs) (enums : List Aiur.Generic.EnumDecl) (f : Fn) : Bool :=
+  tcCheckWithExtra extraSigs sigs enums f.params f.body f.result &&
+    (noLetShadowB (f.params.map Prod.fst) f.body &&
+      (decide (∀ v ∈ f.params.map Prod.fst, startsInl v = false) &&
+        (decide (∀ v ∈ varOccs f.body ++ boundVarsOf f.body, startsInl v = false) &&
+          (literalsBounded f.body && noInlinableInBoundedCalls f.body))))
+
+theorem fnSideCondOkDynamic_sound {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {sigs : FnSigs} {enums : List Aiur.Generic.EnumDecl} {f : Fn}
+    (h : fnSideCondOkDynamic extraSigs sigs enums f = true) :
+    HasTyDynamic (resolveSig extraSigs sigs) enums f.params f.body f.result ∧
+      NoLetShadow (f.params.map Prod.fst) f.body ∧
+      ((∀ p ∈ f.params.map Prod.fst, NoPrefixGe 0 p) ∧ ExprNoPrefixGe 0 f.body) ∧
+      literalsBounded f.body = true ∧ noInlinableInBoundedCalls f.body = true := by
+  simp only [fnSideCondOkDynamic, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hty, hns, hps, hvs, hlb, hnib⟩ := h
+  refine ⟨tcCheckWithExtra_sound _ _ _ hty, noLetShadowB_sound hns,
+    ⟨fun q hq => noPrefixGe_of_startsInl (hps q hq) 0, ?_, ?_⟩, hlb, hnib⟩
+  · intro v hv
+    exact noPrefixGe_of_startsInl (hvs v (List.mem_append_left _ (mem_varOccs hv))) 0
+  · intro v hv
+    exact noPrefixGe_of_startsInl (hvs v (List.mem_append_right _ (mem_boundVarsOf hv))) 0
+
+/-- Decidable check of `ProgInlineFuseOkDynamic extraSigs enums fns 0` (`S5-04`). -/
+def checkInlineFuseSideCondDynamic (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (enums : List Aiur.Generic.EnumDecl) (fns : List Fn) : Bool :=
+  decide ((fns.map (·.name)).Nodup) &&
+    (u32SigsOkB fns && fns.all (fnSideCondOkDynamic extraSigs (fnSigsOf fns) enums))
+
+/-- **Soundness of `checkInlineFuseSideCondDynamic`.** -/
+theorem checkInlineFuseSideCondDynamic_sound
+    {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {enums : List Aiur.Generic.EnumDecl} {fns : List Fn}
+    (h : checkInlineFuseSideCondDynamic extraSigs enums fns = true) :
+    ProgInlineFuseOkDynamic extraSigs enums fns 0 := by
+  simp only [checkInlineFuseSideCondDynamic, Bool.and_eq_true, decide_eq_true_eq] at h
+  obtain ⟨hnd, hsig, hall⟩ := h
+  have hf : ∀ f ∈ fns, fnSideCondOkDynamic extraSigs (fnSigsOf fns) enums f = true :=
+    fun f hf => List.all_eq_true.mp hall f hf
+  exact
+    { nodup := hnd
+      wellTyped := fun f hf' => (fnSideCondOkDynamic_sound (hf f hf')).1
+      u32Sigs := u32SigsOkB_sound hsig
+      noShadow := fun f hf' => (fnSideCondOkDynamic_sound (hf f hf')).2.1
+      noPrefix := fun f hf' => (fnSideCondOkDynamic_sound (hf f hf')).2.2.1
+      litBounded := fun f hf' => (fnSideCondOkDynamic_sound (hf f hf')).2.2.2.1
+      noInlBounded := fun f hf' => (fnSideCondOkDynamic_sound (hf f hf')).2.2.2.2 }
+
+/-- Wrapper-exempt variant of `checkInlineFuseSideCondDynamic`: removes outer wrapper names
+in `skip` from `extraSigs` so `Prog::` functions cannot typecheck calls back into skipped
+outer wrappers. -/
+def checkInlineFuseSideCondExceptDynamic (skip : List String)
+    (extraSigs : List (String × List Lower.Ty × Lower.Ty))
+    (enums : List Aiur.Generic.EnumDecl) (fns : List Fn) : Bool :=
+  checkInlineFuseSideCondDynamic (extraSigs.filter fun e => !skip.contains e.1) enums fns
+
+/-- **Soundness of `checkInlineFuseSideCondExceptDynamic`.** -/
+theorem checkInlineFuseSideCondExceptDynamic_sound {skip : List String}
+    {extraSigs : List (String × List Lower.Ty × Lower.Ty)}
+    {enums : List Aiur.Generic.EnumDecl} {fns : List Fn}
+    (h : checkInlineFuseSideCondExceptDynamic skip extraSigs enums fns = true) :
+    ProgInlineFuseOkDynamic (extraSigs.filter fun e => !skip.contains e.1) enums fns 0 :=
+  checkInlineFuseSideCondDynamic_sound h
+
+/-! ### Emitted-Only `UInt32` Helper Self-Containment Check (`S5-04`) -/
+
+/-- Boolean decision procedure for `IsFixedHelper` used by `checkEmittedHelpersSelfContained`. -/
+def isFixedHelperCheck (f : Fn) : Bool :=
+  noInlinableCalls f.body &&
+  (simpExpr 16 [] [] [] f.body == f.body) &&
+  (simpExpr 32 [] [] [] f.body == f.body)
+
+private def emittedU32HelperNames : List String :=
+  ["u32_of_field", "u32_shr", "u32_shl", "u32_mul"]
+
+mutual
+
+private def qualCallsBool {α : Type} (p : String → Bool) : Aiur.Generic.Expr α → Bool
+  | .literal _ | .var _ | .global _ _ => true
+  | .tuple xs | .array xs | .construct _ _ _ xs | .constructAs _ _ _ xs
+  | .record _ xs | .update _ xs | .builtin _ xs => qualListCallsBool p xs
+  | .repeat v _ | .index v _ | .slice v _ _ | .member v _ | .project v _
+  | .store v | .load v | .hint _ v _ | .neg v | .control _ v => qualCallsBool p v
+  | .letValue _ v b => qualCallsBool p v && qualCallsBool p b
+  | .binary _ l r => qualCallsBool p l && qualCallsBool p r
+  | .call name _ xs => p name && qualListCallsBool p xs
+  | .matchValue s arms => qualCallsBool p s && qualArmsCallsBool p arms
+
+private def qualListCallsBool {α : Type} (p : String → Bool) : List (Aiur.Generic.Expr α) → Bool
+  | [] => true
+  | x :: xs => qualCallsBool p x && qualListCallsBool p xs
+
+private def qualArmsCallsBool {α : Type} (p : String → Bool) :
+    List (Aiur.Generic.Pattern α × Aiur.Generic.Expr α) → Bool
+  | [] => true
+  | (_, b) :: rest => qualCallsBool p b && qualArmsCallsBool p rest
+
+end
+
+/-- Check self-containment ONLY for the `UInt32` helpers actually emitted in `fns` (`S5-04`),
+without demanding unused `u32_of_field`, `u32_shr`, `u32_shl`, or `u32_mul` helpers to be
+present:
+1. Every helper in `["u32_of_field", "u32_shr", "u32_shl", "u32_mul"]` that appears in `fns`
+   is a fixed helper (`IsFixedHelper`) and, if retained in `s.program`, is monomorphic.
+2. Every fixed helper in `fns` calls only non-`"Prog::"` library functions or fixed helpers
+   in `fns`. -/
+def checkEmittedHelpersSelfContained {F : Type} [DecidableEq F]
+    (s : Generic.Source F) (fns : List Fn) : Bool :=
+  let fixedQNames : List String :=
+    (fns.filter isFixedHelperCheck).map fun f => qualified f.name
+  emittedU32HelperNames.all (fun h =>
+    match fns.find? (fun f => f.name == h) with
+    | some f =>
+      isFixedHelperCheck f &&
+      (match s.program.findFunction? (qualified h) with
+       | some sf => sf.typeParams.isEmpty
+       | none => true)
+    | none => true) &&
+  fns.all fun f =>
+    !isFixedHelperCheck f ||
+    qualCallsBool (fun nm => !isProgQName nm || fixedQNames.contains nm) (Lower.qualifyExpr f.body)
+
+theorem checkEmittedHelpersSelfContained_fixed {F : Type} [DecidableEq F]
+    {s : Generic.Source F} {fns : List Fn}
+    (hnd : (fns.map (·.name)).Nodup)
+    (h : checkEmittedHelpersSelfContained s fns = true)
+    {f : Fn} (hf : f ∈ fns)
+    (hnm : f.name = "u32_of_field" ∨ f.name = "u32_shr" ∨ f.name = "u32_shl" ∨ f.name = "u32_mul") :
+    IsFixedHelper f := by
+  unfold checkEmittedHelpersSelfContained at h
+  dsimp only at h
+  simp only [Bool.and_eq_true] at h
+  have hmemU32 : f.name ∈ emittedU32HelperNames := by
+    rcases hnm with h1 | h1 | h1 | h1 <;> simp [emittedU32HelperNames, h1]
+  have h1 := List.all_eq_true.mp h.1 f.name hmemU32
+  have hfind : fns.find? (fun g => g.name == f.name) = some f := by
+    clear h hmemU32 h1 hnm
+    induction fns with
+    | nil => cases hf
+    | cons hd tl ih =>
+      simp only [List.map_cons, List.nodup_cons] at hnd
+      simp only [List.find?_cons]
+      rcases List.mem_cons.mp hf with rfl | htl
+      · simp
+      · have hne : hd.name ≠ f.name := fun heq => hnd.1 (heq ▸ List.mem_map_of_mem htl)
+        simp only [beq_false_of_ne hne]
+        exact ih hnd.2 htl
+  rw [hfind] at h1
+  simp only [Bool.and_eq_true, isFixedHelperCheck, beq_iff_eq] at h1
+  exact ⟨h1.1.1.1, h1.1.1.2, h1.1.2⟩
+
+/-! ### Dynamic Side-Condition Unit Tests -/
+
+private def exampleIxVMReader : Fn :=
+  { name := "read_tag_demo"
+    params := [("ch", .field), ("key", .array .field 32)]
+    result := .field
+    body := .call "IxVMIO::read_tag" (some []) [.var "ch", .var "key"] }
+
+private def exampleU64ByteIndex : Fn :=
+  { name := "u64_low_byte"
+    params := [("a", TypedRep.u64Ty)]
+    result := .field
+    body := .call "UInt8::to_field" (some []) [.index (.var "a") 0] }
+
+private def exampleU64Build : Fn :=
+  { name := "u64_id_bytes"
+    params := [("a", TypedRep.u64Ty)]
+    result := TypedRep.u64Ty
+    body := .array [.index (.var "a") 0, .index (.var "a") 1, .index (.var "a") 2, .index (.var "a") 3,
+                    .index (.var "a") 4, .index (.var "a") 5, .index (.var "a") 6, .index (.var "a") 7] }
+
+private def exampleExtraSigs : List (String × List Lower.Ty × Lower.Ty) :=
+  [("IxVMIO::read_tag", [.field, .array .field 32], .field)]
+
+#guard !checkInlineFuseSideCond [] [exampleIxVMReader]
+#guard !checkInlineFuseSideCond [] [exampleU64ByteIndex]
+#guard !checkInlineFuseSideCond [] [exampleU64Build]
+#guard checkInlineFuseSideCondDynamic exampleExtraSigs []
+  [exampleIxVMReader, exampleU64ByteIndex, exampleU64Build, exampleIncr]
+#guard !checkInlineFuseSideCondExceptDynamic ["IxVMIO::read_tag"] exampleExtraSigs []
+  [exampleIxVMReader]
+#guard checkInlineFuseSideCondExceptDynamic ["IxVM::verify_claim"] exampleExtraSigs []
+  [exampleIxVMReader, exampleU64ByteIndex, exampleU64Build]
+
+/--
+info: 'IxCC.AiurBackend.InlineFuseProof.checkInlineFuseSideCondDynamic_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms checkInlineFuseSideCondDynamic_sound
+
+/--
+info: 'IxCC.AiurBackend.InlineFuseProof.checkInlineFuseSideCondExceptDynamic_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms checkInlineFuseSideCondExceptDynamic_sound
+
+/--
+info: 'IxCC.AiurBackend.InlineFuseProof.valOk_of_isValOkTrivial' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in
+#print axioms valOk_of_isValOkTrivial
+
+end DynamicSideCond
+
 end IxCC.AiurBackend.InlineFuseProof

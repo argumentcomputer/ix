@@ -1226,58 +1226,6 @@ theorem verifyClaim_selfContained_sound (V : Type w) [SetTheory V]
   verifyClaim_kernel_sound V d0 d1 d2 d3 d4 d5 d6 d7 h hKind
     (fun _ _ hsome => by rw [hNoAsm] at hsome; cases hsome)
 
-/-- **Concrete specialization to aliased full `Entry.verifyClaim` (compositional)**:
-accepted trace rows for an `AliasedTypedCert` (`--entry-name IxVM::verify_claim --assert-ok`)
-whose source corresponds to `Entry.verifyClaim` on any kernel-checked claim variant
-(`Eval`, `Check`, `CheckEnv`, or `Binding`), given `AssumedStepsSound V rt st` for any
-extracted assumption frontier (`ClaimVerify.claimFrontier`), directly imply
-`StrongModel V env`, `ValueClauses`, `no_proof_of_False`, and `no_proof_of_Empty` in every
-set theory `V` (zero `sorry`, standard Lean axioms only). -/
-theorem aliasedTypedCert_ixvm_verifyClaim_sound (V : Type w) [SetTheory V]
-    {cfg : IxCC.Recheck.Config} {P : IxCC.Src.Program} {c : IxCC.Recheck.Cert}
-    {f : IxCC.Recheck.FrontFir} (hf : IxCC.Recheck.runFir cfg P c = .ok f)
-    {shapeCert : IxCC.Fir.Shape.ShapeCert} {sched : IxCC.AiurBackend.Schedule.CircuitSchedule}
-    {lp : LoweredProgram} {moduleProg : Aiur.Modules.Program G}
-    {prepared : Aiur.Modules.Prepared moduleProg} {i : Nat} {g : IxCC.Fir.FunId}
-    (cert : AliasedTypedCert (P := f.fir) (shapeCert := shapeCert) (sched := sched) (lp := lp) prepared i)
-    (hAssert : cert.spec.assertOk = true)
-    (hexp : f.fir.exports[i]? = some g)
-    {retR : Rep} (hret : lp.exportReps[i]? = some retR) (hfn : retR.isFieldNat = true)
-    {d0 d1 d2 d3 d4 d5 d6 d7 : G} {result : Aiur.Value G}
-    {rom : Aiur.WidthROM G} (valid : rom.Valid)
-    {wires : List (Aiur.WireValue G)} {output : Aiur.WireValue G}
-    (signed : Aiur.Circuit.Erasure.Signed cert.compiled.circuit.system
-      ⟨cert.entry.resolved.name, wires, output⟩)
-    {root : Aiur.Circuit.Message G}
-    (rooted : Aiur.Optimized.Depth.erase cert.dcfg root =
-      Aiur.Circuit.Erasure.message cert.compiled.circuit.system
-        ⟨cert.entry.resolved.name, wires, output⟩)
-    (outside : root.channel ∉ cert.dcfg.names)
-    {rows : List (Aiur.Circuit.WeightedRow G)} (bound : rows.length ≤ 2 ^ 39)
-    (checked : cert.plan.checkMemo (Aiur.Circuit.Erasure.rawROM rom) root rows = .ok ())
-    (arguments : Aiur.DecodesValues cert.compiled.specialized.program.enums wires
-      (Aiur.entryValues ([d0, d1, d2, d3, d4, d5, d6, d7].map Value.field)))
-    (decoded : output.decode cert.compiled.specialized.program.enums = some result)
-    (hcov : f.Covered c (i, [d0, d1, d2, d3, d4, d5, d6, d7].map ZMod.val))
-    {shapes : IxCC.SrcShape.Cert} (hshape : checkShape f.src shapes i 8 = true)
-    (hClaim : ∀ k v,
-      IxCC.Sem.Lang.run (⟨f.src, f.checked⟩ : CheckedProgram)
-        (i, [d0, d1, d2, d3, d4, d5, d6, d7].map ZMod.val) k = .ok v →
-      IxCC.Sem.Lang.obs (S := CheckedProgram) v = some (.nat 1) →
-      Entry.verifyClaim d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val = 1)
-    (hKind :
-      let hdr := Wire.parseClaimHeader
-        (Wire.ioReadAuthClaim d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val)
-      hdr.kind = .eval ∨ hdr.kind = .check ∨ hdr.kind = .checkEnv ∨ hdr.kind = .binding)
-    (hAsm : ∀ rt st, ClaimVerify.claimFrontier d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val = some (rt, st) →
-      AssumedStepsSound V rt st) :
-    ∃ env, KernelModelBundle V env := by
-  obtain ⟨k, v, hk, hobs⟩ :=
-    cert.accepted_assertOk_nat hf hAssert hexp hret hfn valid signed rooted outside bound
-      checked arguments decoded hcov hshape
-  exact verifyClaim_kernel_sound V d0.val d1.val d2.val d3.val d4.val d5.val d6.val d7.val
-    (hClaim k v hk hobs) hKind hAsm
-
 /-! ## Section 5: Axiom Hygiene Guards (`[propext, Classical.choice, Quot.sound]` only) -/
 
 /--
@@ -1409,11 +1357,6 @@ info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_general_sound' depends on a
 info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_slice_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms aliasedTypedCert_ixvm_slice_sound
-
-/--
-info: 'IxCCAiur.IxVM.Soundness.aliasedTypedCert_ixvm_verifyClaim_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
--/
-#guard_msgs (whitespace := lax) in #print axioms aliasedTypedCert_ixvm_verifyClaim_sound
 
 private theorem runCertifiedKernelTrie_findEq (V : Type w) [SetTheory V]
     {pre : Bool} {ev : Evidences .anon} {ds : List (Declaration .anon)}

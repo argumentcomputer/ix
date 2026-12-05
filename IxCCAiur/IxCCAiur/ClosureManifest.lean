@@ -5,6 +5,8 @@ import IxCCAiur.IxVMCertChain
 import IxCCAiur.CertifiedBuild
 import IxCCAiur.CertifiedBindings23
 import IxCCAiur.Translate.PureVerifyBridge
+import IxCCAiur.GeneralDriverSound
+import IxCCAiur.IxVM.CompiledDriverBridge
 
 /-! # The definitional closure of compiled IxVM-C, pinned (`K3` / `F1-05` / `F1b-02` / `A1b-9`)
 
@@ -77,14 +79,23 @@ def roots : Array Lean.Name := #[
   ``IxCC.AiurBackend.Translate.h10_ixvmC_check_no_False_genuine_VSet_of_driverCertified,
   ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_pureVerifyRun,
   ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk,
-  ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk_firChain]
+  ``IxCC.AiurBackend.Translate.cd3RootAgreement_of_frontCtorsOk_firChain,
+  ``IxCCAiur.IxVM.AxiomsTreeSemantics.verify_check_no_False_runHashed_anyAdvice,
+  ``IxCCAiur.IxVM.AxiomsTreeSemantics.verify_checkEnv_no_False_runHashed_anyAdvice,
+  ``IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_check_no_False_runHashed_anyAdvice,
+  ``IxCCAiur.IxVM.AxiomsTreeSemantics.verify_binding_and_checkEnv_no_False_runHashed_anyAdvice,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_soundness,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_soundness,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_single_run_no_False_prob,
+  ``IxCCAiur.IxVM.CompiledDriverBridge.compiled_ixvm_driver_two_run_no_False_prob_strict,
+  ``IxCC.AiurBackend.GeneralDriverSound.generalCertified_big_accepted_grounded_nat_firChain_VSet]
 
 /-- The committed text of the manifest, relative to the repository root. -/
 def manifestPath : System.FilePath := "Tests/Fixtures/ixvm-c-closure-manifest.txt"
 
 /-- The SHA-256 digest of the manifest's text (its lines, each followed by a newline).
 Regenerate with `IXVM_C_CLOSURE_MANIFEST_WRITE=Tests/Fixtures/ixvm-c-closure-manifest.txt`. -/
-def pinnedDigest : String := "b74407053eb52291217ede886f2fb3be4a9b298738640c2525618adda23008f3"
+def pinnedDigest : String := "771487c8e1f66a2891bfb229a13792ad7aa55086272210fe41eee34af815ca07"
 
 open Lean Elab Command in
 elab "#check_closure_manifest" : command =>

@@ -557,3 +557,191 @@ fn channel8_lazy_assumed_hints_and_info_key_observer() {
     .to_string();
   assert!(err.contains("ch8 needed addr mismatch"), "unexpected error: {err}");
 }
+
+/// Certified `--params-entry` compiled IxVM program using all five
+/// `ixvm.params.{claim_len,count,key,span,tagkey}` channels and zero guesses.
+fn certified_params_entry_program() -> Program {
+  let pair = Type::Tuple { items: vec![Type::Field; 2] };
+  let words8 = Type::Tuple { items: vec![Type::Field; 8] };
+  let bytes32 = Type::Tuple { items: vec![Type::Field; 32] };
+  let addr_key = Type::Tuple { items: vec![Type::Field, bytes32.clone()] };
+
+  let mut code = vec![
+    Instruction::Literal { dest: 8, value: 0 },
+    Instruction::Literal { dest: 9, value: 2 },
+    Instruction::Literal { dest: 10, value: 3 },
+    // 1. ixvm.params.claim_len(0) == 3
+    Instruction::Hint {
+      channel: ixvm::PARAMS_CLAIM_LEN_CHANNEL.into(),
+      key_type: Type::Field,
+      r#type: Type::Field,
+      key: vec![8],
+      dest: vec![11],
+    },
+    Instruction::Literal { dest: 12, value: 3 },
+    Instruction::AssertEq {
+      left: vec![11],
+      right: vec![12],
+      message: Some("claim_len mismatch".into()),
+      runtime_check: true,
+    },
+    // 2. ixvm.params.count(2) == 1
+    Instruction::Hint {
+      channel: ixvm::PARAMS_COUNT_CHANNEL.into(),
+      key_type: Type::Field,
+      r#type: Type::Field,
+      key: vec![9],
+      dest: vec![13],
+    },
+    Instruction::Literal { dest: 14, value: 1 },
+    Instruction::AssertEq {
+      left: vec![13],
+      right: vec![14],
+      message: Some("count mismatch".into()),
+      runtime_check: true,
+    },
+    // 3. ixvm.params.key(2, 0) -> 15..23
+    Instruction::Hint {
+      channel: ixvm::PARAMS_KEY_CHANNEL.into(),
+      key_type: pair.clone(),
+      r#type: words8,
+      key: vec![9, 8],
+      dest: (15..23).collect(),
+    },
+    // 4. ixvm.params.span(2, 0) -> (23, 24) == (0, 2)
+    Instruction::Hint {
+      channel: ixvm::PARAMS_SPAN_CHANNEL.into(),
+      key_type: pair.clone(),
+      r#type: pair.clone(),
+      key: vec![9, 8],
+      dest: vec![23, 24],
+    },
+    Instruction::Literal { dest: 25, value: 2 },
+    Instruction::AssertEq {
+      left: vec![24],
+      right: vec![25],
+      message: Some("span len mismatch".into()),
+      runtime_check: true,
+    },
+    // 5. ixvm.params.tagkey(3, 0) -> 26..58; ixvm.io.tag(3, tagkey) == 99
+    Instruction::Hint {
+      channel: ixvm::PARAMS_TAGKEY_CHANNEL.into(),
+      key_type: pair,
+      r#type: bytes32,
+      key: vec![10, 8],
+      dest: (26..58).collect(),
+    },
+  ];
+  let mut tag_in = vec![10];
+  tag_in.extend(26..58);
+  code.extend([
+    Instruction::Hint {
+      channel: "ixvm.io.tag".into(),
+      key_type: addr_key,
+      r#type: Type::Field,
+      key: tag_in,
+      dest: vec![58],
+    },
+    Instruction::Literal { dest: 59, value: 99 },
+    Instruction::AssertEq {
+      left: vec![58],
+      right: vec![59],
+      message: Some("tag mismatch".into()),
+      runtime_check: true,
+    },
+    Instruction::Ret { value: vec![] },
+  ]);
+
+  Program {
+    version: VERSION,
+    modulus: GOLDILOCKS,
+    functions: vec![Function {
+      name: ixvm::IXVM_ENTRY.into(),
+      params: vec![Type::Field; 8],
+      result: Type::Tuple { items: vec![] },
+      registers: 60,
+      code,
+    }],
+    enums: vec![],
+    tables: vec![],
+    maps: vec![],
+    entries: vec![Entry {
+      name: ixvm::IXVM_ENTRY.into(),
+      function: 0,
+      inputs: vec![IoType::Field; 8],
+      output: None,
+    }],
+  }
+}
+
+#[test]
+fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
+  let prog = certified_params_entry_program();
+  assert!(ixvm::has_all_params_channels(&prog));
+  assert!(ixvm::missing_params_channels(&prog).is_empty());
+
+  let pkg_bytes = Package { program: prog.clone(), trace: None }.encode();
+  let pkg_digest = aiur::artifact::Digest::of(&pkg_bytes);
+  let pin_json = serde_json::json!({
+    "format": ixvm::pin::FORMAT,
+    "entry": ixvm::IXVM_ENTRY,
+    "program_bytes": pkg_bytes.len(),
+    "program_blake3": pkg_digest.to_string(),
+    "package_bytes": pkg_bytes.len(),
+    "package_blake3": pkg_digest.to_string(),
+    "certified_build": true,
+    "certified_artifact": true,
+    "params_entry": true,
+    "const_fold": false,
+    "inline_fuse": false,
+    "fuel_erase_min": ixvm::pin::MIN_FUEL_ERASE_55,
+    "vectorized": false,
+    "vectorized_count": 0,
+  });
+  let report = ixvm::pin::check_pin_bytes(
+    "certified-ixvm.ixa.pin.json",
+    &serde_json::to_vec(&pin_json).unwrap(),
+    &pkg_bytes,
+    pkg_digest,
+    Some(ixvm::IXVM_ENTRY),
+  )
+  .unwrap();
+  assert!(report.checked && report.certified_policy_enforced);
+
+  // Tamper: flipping inline_fuse=true or lowering fuel_erase_min fails closed.
+  let mut fused_pin = pin_json.clone();
+  fused_pin["inline_fuse"] = serde_json::json!(true);
+  assert!(
+    ixvm::pin::check_pin_bytes(
+      "fused.pin.json",
+      &serde_json::to_vec(&fused_pin).unwrap(),
+      &pkg_bytes,
+      pkg_digest,
+      Some(ixvm::IXVM_ENTRY),
+    )
+    .unwrap_err()
+    .contains("inline_fuse")
+  );
+
+  // Execution over certified --params-entry channels succeeds on honest witness.
+  let checked = prog.check_field::<Val>().unwrap();
+  let field = NativeField::<Val>::new();
+  let args_u64 = [1u64, 2, 3, 4, 5, 6, 7, 8];
+  let args = field.decode(&args_u64).unwrap();
+  let mut addr = vec![0u64; 32];
+  addr[0] = 7;
+  let streams = Streams(vec![
+    Stream {
+      channel: 0,
+      key: args_u64.to_vec(),
+      values: vec![0xAA, 0xBB, 0xCC],
+    },
+    Stream { channel: 2, key: addr.clone(), values: vec![0x10, 0x20] },
+    Stream { channel: 3, key: addr, values: vec![99] },
+  ]);
+  let rec = ixvm::prepare_streams(&checked, &streams)
+    .unwrap()
+    .execute(ixvm::IXVM_ENTRY, args)
+    .unwrap();
+  assert!(rec.output.is_empty());
+}

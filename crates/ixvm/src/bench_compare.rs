@@ -31,7 +31,7 @@ use std::{
 
 const USAGE: &str = "usage: ixvm-proof bench-compare COMPILED.ixa HANDWRITTEN.ixa \
   [--cases CASES.ixt] [--fixture FIXTURE.ixf] [--filter SUBSTR]... \
-  [--prove SUBSTR]... [--prove-all] [--pin PIN.json] [--advice ADVICE.ixa] \
+  [--prove SUBSTR]... [--prove-all] [--pin PIN.json] [--allow-uncertified-pin] [--advice ADVICE.ixa] \
   [--lazy-assumed] [--controls] [--wrap-check] [--ix-prover-bin PATH] \
   [--single-circuit LAYOUT.json FIXED.bin] [--single-circuit-bin PATH] \
   [--exec-samples N] [--out-dir DIR] [--markdown-out PATH] [--report-out PATH]";
@@ -45,6 +45,7 @@ struct BenchConfig {
   prove_filters: Vec<String>,
   prove_all: bool,
   pin: Option<String>,
+  allow_uncertified_pin: bool,
   advice: Option<String>,
   lazy_assumed: bool,
   controls: bool,
@@ -68,6 +69,7 @@ fn parse_config(
   let mut prove_filters = Vec::new();
   let mut prove_all = false;
   let mut pin = None;
+  let mut allow_uncertified_pin = false;
   let mut advice = None;
   let mut lazy_assumed = false;
   let mut controls = false;
@@ -98,6 +100,7 @@ fn parse_config(
       "--pin" => {
         pin = Some(raw.next().ok_or("--pin requires PIN.json")?);
       },
+      "--allow-uncertified-pin" => allow_uncertified_pin = true,
       "--advice" => {
         advice = Some(raw.next().ok_or("--advice requires ADVICE.ixa")?);
       },
@@ -166,6 +169,7 @@ fn parse_config(
     prove_filters,
     prove_all,
     pin,
+    allow_uncertified_pin,
     advice,
     lazy_assumed,
     controls,
@@ -236,21 +240,24 @@ fn verify_pin_with_control(
   pin_path: &Path,
   raw_artifact: &[u8],
   digest: Digest,
+  policy: ixvm::pin::PinPolicy,
 ) -> Result<Value, Box<dyn Error>> {
-  let report = ixvm::pin::check_pin(
+  let report = ixvm::pin::check_pin_with_policy(
     pin_path,
     raw_artifact,
     digest,
     Some("IxVM::verify_claim"),
+    policy,
   )?;
   let pin_bytes = std::fs::read(pin_path)?;
   let bad_bytes = mutate_pin_package_blake3(&pin_bytes)?;
-  let wrong_pin_err = match ixvm::pin::check_pin_bytes(
+  let wrong_pin_err = match ixvm::pin::check_pin_bytes_with_policy(
     "<wrong-pin-control>",
     &bad_bytes,
     raw_artifact,
     digest,
     Some("IxVM::verify_claim"),
+    policy,
   ) {
     Ok(_) => {
       return Err(
@@ -1059,11 +1066,17 @@ pub(super) fn run(
 
   let (compiled_raw, compiled_digest) =
     aiur::artifact::read(Path::new(&cfg.compiled))?;
+  let pin_policy = if cfg.allow_uncertified_pin {
+    ixvm::pin::PinPolicy::AllowUncertified
+  } else {
+    ixvm::pin::PinPolicy::CertifiedIxvm
+  };
   let pin_report = match &cfg.pin {
     Some(pin_path) => Some(verify_pin_with_control(
       Path::new(pin_path),
       &compiled_raw,
       compiled_digest,
+      pin_policy,
     )?),
     None => None,
   };
