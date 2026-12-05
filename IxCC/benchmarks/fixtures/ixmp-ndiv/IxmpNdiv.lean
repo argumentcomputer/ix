@@ -13,8 +13,11 @@ all fenced in `IxCCTests.Fences.IxMPMpn`. Harness interface, operand generator a
 zero) into `a` with one limb pushed: the `na` quotient limbs, then the remainder; 1 the decimal digits
 of `a` (observed as a 63-bit hash of the character codes, and per repetition as the number of
 digits plus the code of the last one); 2 `a + b`, 3 `addIn a b`, 4 `a - b` (truncating), 5
-`subIn a b`. Ops 2–5 keep their operands across repetitions (lane S's R8: `add` and `sub` only read
-them; `addIn` and `subIn` consume one, so each repetition copies it). -/
+`subIn a b`, 6 `a + b` by `addLimbsPush`, 7 `a - b` by `subLimbsPush` (lane S: the borrowed forms,
+`natOfLimbs_addLimbsPush`, `natOfLimbs_subLimbsPush`, which `Natural.add`/`sub` no longer use since
+`024520ee4f`). Ops 2–7 keep their operands across repetitions (lane S's R8: `addIn` and `subIn`, and
+since `024520ee4f` `add` and `sub` (copy-on-share), consume one, so each repetition copies it; ops 6
+and 7 only read them and have their own loop). -/
 namespace IxmpNdiv
 
 /-- `2^63` and the all-ones limb, built without a `Nat` literal at or above `2^63`. -/
@@ -121,8 +124,21 @@ def runConsume (op : Nat) (x y : IxMP.Natural) : Array UInt64 :=
   else if op == 5 then (IxMP.Natural.subIn x y).limbs
   else #[]
 
+/-- The borrowed forms (lane S): `addLimbsPush` and `subLimbsPush` only read their operands, so they
+are timed in their own loop (`Natural.add`/`sub` are copy-on-share since `024520ee4f`). -/
+def runPush (op : Nat) (x y : IxMP.Natural) : Array UInt64 :=
+  if op == 6 then (IxMP.Natural.ofLimbs (IxMP.Natural.addLimbsPush x.limbs y.limbs)).limbs
+  else if op == 7 then (IxMP.Natural.ofLimbs (IxMP.Natural.subLimbsPush x.limbs y.limbs)).limbs
+  else #[]
+
 def run (op : Nat) (x y : IxMP.Natural) : Array UInt64 :=
-  if op == 2 || op == 4 then runRead op x y else runConsume op x y
+  if op == 6 || op == 7 then runPush op x y
+  else if op == 2 || op == 4 then runRead op x y else runConsume op x y
+
+def benchPush (op : Nat) (x x2 y : IxMP.Natural) : Nat → Nat → Nat
+  | 0, acc => acc
+  | k + 1, acc =>
+    benchPush op x x2 y k (acc + low16 (if k % 2 == 0 then runPush op x y else runPush op x2 y))
 
 /-- The reading operations' loop; kept apart from `runConsume`, which would make the loop copy its
 operand on every repetition for these too (rule R8, lane S). -/
@@ -152,6 +168,7 @@ def entry (op na nb shape reps : Nat) : Nat :=
   else
     let x2 := IxMP.Natural.ofLimbs (IxmpNdiv.mk (kind / 8) na (IxmpNdiv.stateOf seed 1))
     if op == 0 || op == 3 || op == 5 then IxmpNdiv.benchConsume op x x2 y reps 0
+    else if op == 6 || op == 7 then IxmpNdiv.benchPush op x x2 y reps 0
     else IxmpNdiv.benchRead op x x2 y reps 0
 
 def main : List String → IO UInt32

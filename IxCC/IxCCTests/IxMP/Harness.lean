@@ -176,8 +176,10 @@ def ixmpNmul : FixtureSpec where
 
 /-- `ixmp-ndiv` (lane M): IxMP's division by a limb (`IxMP.Mpn.divRem1N`), decimal printing
 (`IxMP.Natural.toDecimalChars`, `Nat.toDigits 10`), and `Natural.add`/`addIn`/`sub`/`subIn` with
-operands kept across repetitions (rule R8: the borrowed forms read them; the in-place forms copy one
-each repetition). The reading and the consuming operations are timed in separate loops. -/
+operands kept across repetitions (rule R8: the in-place forms, and since `024520ee4f` `add`/`sub`
+(copy-on-share), copy one each repetition), and the borrowed forms `addLimbsPush`/`subLimbsPush`
+(`add-push`, `sub-push`, lane S), which only read them. Reading and consuming operations are timed
+in separate loops. -/
 def ixmpNdiv : FixtureSpec where
   name := "ixmp-ndiv"
   subject := "IxmpNdiv"
@@ -189,9 +191,76 @@ def ixmpNdiv : FixtureSpec where
     { code := 2, name := "add", timeShape := fun n => (n, n, 0), mpn := some 122 },
     { code := 3, name := "addIn", timeShape := fun n => (n, n, 0), mpn := some 122 },
     { code := 4, name := "sub", timeShape := fun n => (n + 1, n, 0), mpn := some 123 },
-    { code := 5, name := "subIn", timeShape := fun n => (n + 1, n, 0), mpn := some 123 }]
+    { code := 5, name := "subIn", timeShape := fun n => (n + 1, n, 0), mpn := some 123 },
+    { code := 6, name := "add-push", timeShape := fun n => (n, n, 0), mpn := some 122 },
+    { code := 7, name := "sub-push", timeShape := fun n => (n + 1, n, 0), mpn := some 123 }]
 
-def fixtures : List FixtureSpec := [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv]
+/-- `ixmp-nbits` (lane M, adopted by lane S): Lean's `Nat` primitives on `IxMP.Natural` beyond the
+arithmetic (`IxmpNbits.lean`, which imports `IxMP.Nat`): shifts by a bit count `k = b mod 4096`
+(`shiftLeft`, `shiftRight`, over `IxMP.Mpn.lshiftPush`/`rshiftPush`), `land`, `lor`, `xor`, `pred`,
+`log2`, division by the limb `b mod 2^64` (`divLimb`, `modLimb`), and `ofNat` of `(a mod 2^64) / 2`
+(lane S; timed at one limb). GMP rows: the `mpz` layer only. -/
+def ixmpNbits : FixtureSpec where
+  name := "ixmp-nbits"
+  subject := "IxmpNbits"
+  gmpTwin := some "ixmp_nbits_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "shiftLeft", timeShape := fun n => (n, 1, 0) },
+    { code := 1, name := "shiftRight", timeShape := fun n => (n, 1, 0) },
+    { code := 2, name := "land", timeShape := fun n => (n, n, 0) },
+    { code := 3, name := "lor", timeShape := fun n => (n, n, 0) },
+    { code := 4, name := "xor", timeShape := fun n => (n, n, 0) },
+    { code := 5, name := "pred", timeShape := fun n => (n, 1, 0) },
+    { code := 6, name := "log2", timeShape := fun n => (n, 1, 0) },
+    { code := 7, name := "divLimb", timeShape := fun n => (n, 1, 0) },
+    { code := 8, name := "modLimb", timeShape := fun n => (n, 1, 0) },
+    { code := 9, name := "ofNat", timeShape := fun _ => (1, 0, 0) }]
+
+/-- The recursion thresholds `ixmp-algs` registers for its scans (`kT`, `sT`). -/
+def algsThresholds : List Nat := [2, 3, 5, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 80, 96, 128]
+
+/-- `ixmp-algs` (lane A, adopted by lane S): IxMP's subquadratic multiplication (`IxmpAlgs.lean`,
+which imports `IxMP.Nat.MulFast`): `Natural.mulFast` (Karatsuba in one work buffer) at the balanced
+shape and three unbalanced ones (`mul-2to1`, `mul-4to1`, `mul-3to2` differ from `mul` only in their
+timing shapes), lane M's schoolbook `Natural.mul` beside it (`mul-school`), `mulFastWith 0 T` (`kT`:
+the work buffer from two limbs, Karatsuba down to `T` limbs; `k2`, `k3`, `k5` reach every node shape
+in the differential test), the squarings `sqrFast` (`sqr`), `sqrFastWith 0 T` (`sT`) beside
+`Natural.mul a a` (`sqr-school`), the work buffer's schoolbook product `IxMP.Mpn.mulBaseW`
+(`mul-basebuf`) and its setup alone (`setup`, computing `a + B^na b`). Ops `sqr`, `sqr-school`, `sT`
+compute `a * a`. GMP rows: `mpn_mul` (`mpn_sqr` for the squarings) and, as `alt`, GMP's own
+basecase `__gmpn_mul_basecase` (`__gmpn_sqr_basecase`, which fails above 32 limbs in the
+distribution build). Lane A's Toom-3 ops (`5000 + t`, `7000 + t`) wait for its A3 on `jcb/ixmp`. -/
+def ixmpAlgs : FixtureSpec where
+  name := "ixmp-algs"
+  subject := "IxmpAlgs"
+  gmpTwin := some "ixmp_algs_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "mul", timeShape := fun n => (n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 1, name := "mul-school", timeShape := fun n => (n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 2, name := "mul-2to1", timeShape := fun n => (2 * n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 3, name := "mul-4to1", timeShape := fun n => (4 * n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 4, name := "mul-3to2", timeShape := fun n => (n + n / 2, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 5, name := "sqr", timeShape := fun n => (n, n, 0), mpn := some 115,
+      alt := some ("basecase", 116) },
+    { code := 6, name := "sqr-school", timeShape := fun n => (n, n, 0), mpn := some 115,
+      alt := some ("basecase", 116) },
+    { code := 7, name := "mul-basebuf", timeShape := fun n => (n, n, 0), mpn := some 110,
+      alt := some ("basecase", 114) },
+    { code := 8, name := "setup", timeShape := fun n => (n, n, 0) }] ++
+  algsThresholds.map (fun t => ({ code := 1000 + t, name := s!"k{t}", timeShape := fun n => (n, n, 0),
+    mpn := some 110 } : OpSpec)) ++
+  algsThresholds.map (fun t => ({ code := 2000 + t, name := s!"s{t}", timeShape := fun n => (n, n, 0),
+    mpn := some 115 } : OpSpec))
+
+def fixtures : List FixtureSpec :=
+  [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs]
 
 /-! ## Options -/
 
