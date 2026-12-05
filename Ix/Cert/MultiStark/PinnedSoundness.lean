@@ -78,6 +78,7 @@ theorem keyFloorOk_spec {p : CertiFri.P3.Wire.KeyParams} (h : keyFloorOk p = tru
     p.maxLogArity = 1 ∧ p.commitPowBits ≤ 32 := by
   simp only [keyFloorOk, Aiur.meetsSecurityFloor, Bool.and_eq_true, beq_iff_eq,
     decide_eq_true_eq] at h
+  replace h := h.1
   refine ⟨h.1.1.1.1.1.1.1.1.1.2, ?_⟩
   have := h.1.1.1.1.1.2
   simpa [Aiur.maxProofOfWorkBits] using this

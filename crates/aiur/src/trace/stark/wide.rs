@@ -1116,7 +1116,10 @@ impl WideOuterConfig {
         commit_proof_of_work_bits: self.fri.commit_proof_of_work_bits,
         query_proof_of_work_bits: self.fri.query_proof_of_work_bits,
       };
-      stark_key::security::check(&floor_cp, &floor_fp)?;
+      stark_key::security::check_floor(&floor_cp, &floor_fp)?;
+      // The real outer parameters must be one of the proved Endpoint 1
+      // presets (exactly; the substitute above only carries the numeric floor).
+      stark_key::security::check_proved_preset(&self.commitment, &self.fri)?;
     } else if !stark_key::security::LOG_BLOWUP_RANGE
       .contains(&self.commitment.log_blowup)
       || self.fri.num_queries == 0

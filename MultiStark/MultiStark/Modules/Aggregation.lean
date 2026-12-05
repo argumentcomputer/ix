@@ -1348,6 +1348,12 @@ module Aggregation {
       let johnson_millibits = 500 * log_blowup - 45;
       assert_eq!(UInt32::less_than_fields(127999, johnson_millibits * num_queries + 1000 * query_pow_bits), 1,
         "aggr dynamic link: finite-m Johnson query soundness below 128-bit floor");
+      -- The proved inner preset (`Aiur.meetsInnerProvedPreset`, `stark_key::security::check_proved_preset`).
+      assert_eq!(log_blowup, 2, "aggr dynamic link: log_blowup outside the proved preset (2)");
+      assert_eq!(UInt32::less_than_fields(127, num_queries), 1,
+        "aggr dynamic link: fewer queries than the proved preset (128)");
+      assert_eq!(query_pow_bits, 20,
+        "aggr dynamic link: query_pow_bits outside the proved preset (20)");
       ()
     }
 

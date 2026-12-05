@@ -35,7 +35,9 @@ of the key with its arity, every message of multiplicity `±1` (`Model.statement
 ## What Ix adds
 
 * `keyFloorOk`: the Aiur security floor (`Aiur.meetsSecurityFloor`, which fixes binary folding,
-  a constant final polynomial and blowup at most `16`).
+  a constant final polynomial and blowup at most `16`) and the proved inner preset
+  (`Aiur.meetsInnerProvedPreset`: `log_blowup = 2`, at least `128` queries, query proof of work
+  `20`), the parameters the pinned soundness statements are stated for.
 * `keyAdmissionOk`: at the key's bounds, the checks the pinned soundness theorems take on the key
   and the bounds: `System.admissible`, `Admissible.pinningOk` at `L = 5` and
   `Admissible.mainWidthOk`.
@@ -493,6 +495,8 @@ theorem keyAdmissionOk_fixedItems_le {k : Key} {sys : System Goldilocks Digest}
 /-- The Aiur security floor of the key's parameters (`stark_key::security::check`). -/
 def keyFloorOk (p : KeyParams) : Bool :=
   Aiur.meetsSecurityFloor ⟨p.logBlowup, p.capHeight⟩
+    ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩ &&
+  Aiur.meetsInnerProvedPreset ⟨p.logBlowup, p.capHeight⟩
     ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩
 
 /-- The key checks of the pinned verifier: the pinning flag, the Aiur security floor, key

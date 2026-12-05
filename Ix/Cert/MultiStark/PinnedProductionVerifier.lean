@@ -195,11 +195,14 @@ def checkClosurePairs (messages : Array (BatchMessage Goldilocks)) : Bool :=
       return true
 
 /-- Check whether `p` satisfies the Release 0.5 security floor:
-- For binary inner `v6` (`maxLogArity = 1`, `logFinalPolyLen = 0`): `Aiur.meetsSecurityFloor`.
-- For multi-arity 8-ary EP1 (`maxLogArity = 3`, `logFinalPolyLen = 8`): `logBlowup = 4`,
-  `capHeight = 0`, `commitPowBits ≤ 32`, `queryPowBits ≤ 32`, and one of the three shipped
-  transparent profiles: balanced `(numQueries ≥ 58, queryPowBits ≥ 28)`, fast
-  `(numQueries ≥ 62, queryPowBits ≥ 24)`, or compact `(numQueries ≥ 55, queryPowBits ≥ 30)`. -/
+- For binary inner `v6` (`maxLogArity = 1`, `logFinalPolyLen = 0`): `Aiur.meetsSecurityFloor`
+  and the proved inner preset `Aiur.meetsInnerProvedPreset` (`logBlowup = 2`, `numQueries ≥ 128`,
+  `queryPowBits = 20`).
+- For multi-arity 8-ary EP1 (`maxLogArity = 3`, `logFinalPolyLen = 8`, `logBlowup = 4`): exactly
+  one of the three shipped transparent profiles (`Aiur.meetsEp1ProvedPreset`): balanced
+  `(numQueries = 58, queryPowBits = 28)`, fast `(62, 24)` or compact `(55, 30)`, commit proof of
+  work `0`. (Before the floors were tightened to the proved presets this branch admitted any
+  `numQueries ≥ 58` with `queryPowBits ≥ 28`, and so on, which no theorem covers.) -/
 def checkParamsFloor (p : KeyParams) (allowBelowFloor : Bool := false) : Bool :=
   if !p.stage1Pinning || p.capHeight != 0 || p.logBlowup < 1 || p.numQueries < 1 then
     false
@@ -208,12 +211,15 @@ def checkParamsFloor (p : KeyParams) (allowBelowFloor : Bool := false) : Bool :=
   else if p.maxLogArity == 1 && p.logFinalPolyLen == 0 then
     Aiur.meetsSecurityFloor
       ⟨p.logBlowup, p.capHeight⟩
+      ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩ &&
+    Aiur.meetsInnerProvedPreset
+      ⟨p.logBlowup, p.capHeight⟩
       ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩
   else if p.maxLogArity == 3 && p.logFinalPolyLen == 8 && p.logBlowup == 4 then
-    p.commitPowBits ≤ 32 && p.queryPowBits ≤ 32 &&
-      ((p.numQueries ≥ 58 && p.queryPowBits ≥ 28) ||
-       (p.numQueries ≥ 62 && p.queryPowBits ≥ 24) ||
-       (p.numQueries ≥ 55 && p.queryPowBits ≥ 30))
+    -- Exactly one of the three shipped Endpoint 1 profiles (the proved presets).
+    Aiur.meetsEp1ProvedPreset
+      ⟨p.logBlowup, p.capHeight⟩
+      ⟨p.logFinalPolyLen, p.maxLogArity, p.numQueries, p.commitPowBits, p.queryPowBits⟩
   else
     false
 

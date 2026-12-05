@@ -35,13 +35,10 @@ fn writes(n: usize) -> Vec<Json> {
   (0..n).map(|i| json!({"column":i,"source":i,"guard":k(1)})).collect()
 }
 fn parameters() -> Parameters {
-  // Protocol v6 128-bit floor without grinding (128.3b Johnson, 117.0b UD, 282b conj).
-  Parameters {
-    log_blowup: 1,
-    num_queries: 282,
-    commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 0,
-  }
+  // The proved inner preset `(2, 128, 0, 20)`: the key floor admits only the
+  // parameter sets a pinned soundness theorem covers. (These tests used
+  // `(1, 282, 0, 0)`, which passes the heuristic floor but no theorem's preset.)
+  Parameters::DEFAULT
 }
 
 fn toy_parameters() -> Parameters {
@@ -127,7 +124,10 @@ fn zk_backend_roundtrip_enforces_min_log_degree_and_rejects_tamper() {
     commit_proof_of_work_bits: 0,
     query_proof_of_work_bits: 20,
   };
-  let backend = ZkBackend::new(&plan, params).unwrap();
+  // `(3, 78, 0, 20)` is off the proved preset, so the floor-checked constructor
+  // refuses it; this test is about the hiding degree bounds at `log_blowup = 3`.
+  assert!(ZkBackend::new(&plan, params).is_err());
+  let backend = ZkBackend::new_below_floor(&plan, params).unwrap();
   assert_eq!(backend.min_log_degree(), 8);
   assert_eq!(backend.zk_randomizer_width(), 4);
 
@@ -643,7 +643,7 @@ fn execution_statistics_report_raw_rows_fixed_heights_and_cache_hits() {
   let planning = Backend::for_planning(&plan, parameters(), None).unwrap();
   let record = program.execute("root", vec![3]).unwrap();
   let stats = stats_only.execution_statistics(&record);
-  assert_eq!(stats.log_blowup, 1);
+  assert_eq!(stats.log_blowup, parameters().log_blowup);
   assert_eq!(stats.extension_degree, 3);
   let rows: Vec<_> =
     stats.circuits.iter().map(|c| (c.rows, c.cache_hits)).collect();
@@ -2353,7 +2353,7 @@ fn fri_aware_policy_roundtrips_through_verification_planning_and_compact_fri_bac
     log_blowup: 2,
     num_queries: 135,
     commit_proof_of_work_bits: 0,
-    query_proof_of_work_bits: 0,
+    query_proof_of_work_bits: 20,
   };
   let fft_verifier = Backend::for_batch_verification(&plan, params).unwrap();
   assert_eq!(

@@ -812,7 +812,8 @@ def checkPreprocessedTrailer (sys : StarkSystem) : Except String Unit := do
 /-- Validate the Protocol `v6` security floor (`Aiur.meetsSecurityFloor` matching
 `crates/stark-key/src/security.rs::check`). -/
 def checkSecurityFloor (p : StarkParams) : Except String Unit := do
-  unless Aiur.meetsSecurityFloor p.toCommitment p.toFri do
+  unless Aiur.meetsSecurityFloor p.toCommitment p.toFri &&
+      Aiur.meetsInnerProvedPreset p.toCommitment p.toFri do
     throw s!"vk: FRI/commitment parameters fail Protocol v6 security floor \
       (log_blowup={p.logBlowup}, cap_height={p.capHeight}, \
        log_final_poly_len={p.logFinalPolyLen}, max_log_arity={p.maxLogArity}, \
@@ -935,7 +936,8 @@ theorem validateSystem_sound {sys : StarkSystem} (h : validateSystem sys = .ok (
     cases hf : Aiur.meetsSecurityFloor sys.params.toCommitment sys.params.toFri with
     | true => rfl
     | false =>
-      simp only [hf, Bool.false_eq_true, ↓reduceIte, throw, throwThe, MonadExceptOf.throw] at hfloor
+      simp only [hf, Bool.false_and, Bool.false_eq_true, ↓reduceIte, throw, throwThe,
+        MonadExceptOf.throw] at hfloor
       cases hfloor
   have hcp : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS := by
     by_cases hc : sys.params.commitPowBits ≤ MAX_PROOF_OF_WORK_BITS
