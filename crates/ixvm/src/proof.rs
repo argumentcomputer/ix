@@ -662,21 +662,14 @@ fn main() -> Result<(), Box<dyn Error>> {
   };
   let pin_program = if compiled_pin_target { "ixvm-c" } else { "ixvm" };
   let verify_pin = if mode == "verify" {
-    if pin_report.is_some()
-      && verify_pin_mode == VerifyPinMode::DefaultKeys
-      && !compiled_pin_target
-    {
-      None
-    } else {
-      let pin = resolve_verify_pin(&verify_pin_mode, pin_program)?;
-      check_artifact_digest(&artifact.to_string(), pin.as_ref(), pin_program)?;
-      if pin.is_none() && pin_report.is_none() {
-        eprintln!(
-          "warning: verifying proof against unpinned artifact {artifact} (--allow-unpinned)"
-        );
-      }
-      pin
+    let pin = resolve_verify_pin(&verify_pin_mode, pin_program)?;
+    check_artifact_digest(&artifact.to_string(), pin.as_ref(), pin_program)?;
+    if pin.is_none() {
+      eprintln!(
+        "warning: verifying proof against unpinned artifact {artifact} (--allow-unpinned)"
+      );
     }
+    pin
   } else {
     None
   };
@@ -1014,6 +1007,20 @@ fn main() -> Result<(), Box<dyn Error>> {
       check_key_digest(&derived, expected_key)?;
     }
     if let Some(expected_entry) =
+      verify_pin.as_ref().and_then(|pin| pin.entry_index)
+    {
+      let claim = backend.claim(&entry, &args, &[])?;
+      let actual_entry = claim[1].as_canonical_u64();
+      if actual_entry != expected_entry {
+        return Err(
+          format!(
+            "derived entry index {actual_entry} does not match pinned {pin_program} entry_index {expected_entry}"
+          )
+          .into(),
+        );
+      }
+    }
+    if let Some(expected_entry) =
       pin_report.as_ref().and_then(|pin| pin.entry_index)
     {
       let claim = backend.claim(&entry, &args, &[])?;
@@ -1033,9 +1040,13 @@ fn main() -> Result<(), Box<dyn Error>> {
     if proof.to_bytes()? != bytes {
       return Err("noncanonical or trailing proof bytes".into());
     }
+    let trace_rows = check_proof_row_cap(
+      &proof,
+      pin_report.as_ref().and_then(|pin| pin.row_cap),
+    )?;
     backend.verify_batch(&entry, &args, &[], &proof)?;
     println!(
-      "verified formal Aiur proof ({} trace shards, artifact {artifact})",
+      "verified formal Aiur proof ({} trace shards, {trace_rows} trace rows, artifact {artifact})",
       proof.proofs.len()
     );
     return Ok(());
@@ -1164,6 +1175,10 @@ fn main() -> Result<(), Box<dyn Error>> {
   let claim = backend.claim(&entry, &args, &[])?;
   let vk = VerifyingKey::from_bytes(&key)?;
   let verify_start = Instant::now();
+  check_proof_row_cap(
+    &proof,
+    pin_report.as_ref().and_then(|pin| pin.row_cap),
+  )?;
   vk.verify(std::slice::from_ref(&claim), &proof)?;
   let verify_seconds = verify_start.elapsed().as_secs_f64();
   std::fs::write(path, bytes)?;
@@ -1222,7 +1237,57 @@ enum VerifyPinMode {
 struct IxvmPin {
   artifact_digest: String,
   key_digest: Option<String>,
+  entry_index: Option<u64>,
   source: String,
+}
+
+fn batch_proof_trace_rows(proof: &BatchProof) -> Result<u128, String> {
+  if proof.preamble.headers.is_empty() {
+    return Err("batch proof has no shard headers".into());
+  }
+  let mut total: u128 = 0;
+  for (shard_idx, header) in proof.preamble.headers.iter().enumerate() {
+    let active_count = header.active.iter().filter(|&&on| on).count();
+    if active_count != header.log_degrees.len() {
+      return Err(format!(
+        "shard {shard_idx}: active circuit count {active_count} != log_degrees count {}",
+        header.log_degrees.len()
+      ));
+    }
+    for &log in &header.log_degrees {
+      if u32::from(log) > 39 {
+        return Err(format!(
+          "shard {shard_idx}: trace log_degree {log} exceeds Goldilocks ceiling 39"
+        ));
+      }
+      let rows = 1u128 << u32::from(log);
+      total = total
+        .checked_add(rows)
+        .ok_or_else(|| "shard trace row sum overflow".to_owned())?;
+    }
+  }
+  Ok(total)
+}
+
+fn check_proof_row_cap(
+  proof: &BatchProof,
+  row_cap: Option<u64>,
+) -> Result<u128, String> {
+  let total = batch_proof_trace_rows(proof)?;
+  if let Some(cap) = row_cap {
+    if cap == 0 || cap > ixvm::pin::GOLDILOCKS_MAX_ROW_CAP {
+      return Err(format!(
+        "S8-04 row_cap {cap} out of valid Goldilocks range 1..={}",
+        ixvm::pin::GOLDILOCKS_MAX_ROW_CAP
+      ));
+    }
+    if total > u128::from(cap) {
+      return Err(format!(
+        "S8-04 row_cap refused: proof shard trace row sum {total} exceeds pinned row_cap {cap}"
+      ));
+    }
+  }
+  Ok(total)
 }
 
 fn is_hex_digest(s: &str) -> bool {
@@ -1318,6 +1383,15 @@ fn parse_program_pin(
         lineno + 1
       ));
     }
+    let entry_index = match fields.get(3) {
+      None => None,
+      Some(raw_idx) => Some(raw_idx.parse::<u64>().map_err(|err| {
+        format!(
+          "{source}:{}: malformed {program} entry index: {err}",
+          lineno + 1
+        )
+      })?),
+    };
     if found.is_some() {
       return Err(format!(
         "{source}:{}: duplicate {program} pin line",
@@ -1327,6 +1401,7 @@ fn parse_program_pin(
     found = Some(IxvmPin {
       artifact_digest,
       key_digest: Some(key_digest),
+      entry_index,
       source: source.to_owned(),
     });
   }
@@ -1368,6 +1443,7 @@ fn resolve_verify_pin(
     VerifyPinMode::ArtifactDigest(digest) => Ok(Some(IxvmPin {
       artifact_digest: digest.clone(),
       key_digest: None,
+      entry_index: None,
       source: "--artifact-digest".to_owned(),
     })),
     VerifyPinMode::KeysFile(path) => {

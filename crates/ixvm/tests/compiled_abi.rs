@@ -695,6 +695,12 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
     "const_fold": false,
     "inline_fuse": false,
     "fuel_erase_min": ixvm::pin::MIN_FUEL_ERASE_55,
+    "row_cap": 1u64 << 30,
+    "static_hfuel_ok": true,
+    "inlined_fn_count": 10u64,
+    "max_expand_depth": 2u64,
+    "bind_slope": 0u64,
+    "bind_slack": 0u64,
     "vectorized": false,
     "vectorized_count": 0,
   });
@@ -744,4 +750,320 @@ fn certified_params_entry_program_passes_pin_and_executes_and_rejects_tamper() {
     .execute(ixvm::IXVM_ENTRY, args)
     .unwrap();
   assert!(rec.output.is_empty());
+}
+
+/// P0 #1 + P1 #1 end-to-end negative security test:
+/// 1. An attacker's self-signed `.ixa` (no-op `IxVM::verify_claim` carrying
+///    dead `ixvm.params.*` hints) + matching self-asserted `certified_build: true`
+///    `.pin.json` MUST be rejected by `ixvm-proof verify --pin <file>` without
+///    `--allow-unpinned` (both default `ixvm` and `--ixvm-compiled` `ixvm-c`).
+/// 2. With explicit `--allow-unpinned`, `ixvm-proof verify` accepts the proof
+///    when shard trace row sum <= `row_cap`, and REJECTS it when shard trace
+///    row sum exceeds `row_cap` (`S8-04`).
+#[cfg(feature = "stark")]
+#[test]
+fn ixvm_proof_verify_rejects_self_signed_attacker_pin_and_enforces_row_cap() {
+  use aiur::{
+    library::io::Invocation,
+    trace::{
+      Action, Chip, ChipDepth, ColumnWrite, FunctionPlan, Polynomial,
+      PopulationStep, Send, TraceArtifact,
+    },
+  };
+  use std::process::Command;
+
+  let mut prog = certified_params_entry_program();
+  // Add a second helper function called once from `IxVM::verify_claim` so the
+  // proved STARK batch has 2 active trace rows (1 + 1), allowing `row_cap = 1`
+  // to trigger the S8-04 proof-side row-cap refusal cleanly.
+  let ret = prog.functions[0].code.pop().unwrap();
+  let helper_dest = prog.functions[0].registers;
+  prog.functions[0].registers += 1;
+  prog.functions[0].code.push(Instruction::Call {
+    function: 1,
+    args: vec![0],
+    dest: vec![helper_dest],
+  });
+  prog.functions[0].code.push(ret);
+  prog.functions.push(Function {
+    name: "helper".into(),
+    params: vec![Type::Field],
+    result: Type::Field,
+    registers: 1,
+    code: vec![Instruction::Ret { value: vec![0] }],
+  });
+
+  let trace = TraceArtifact {
+    version: 3,
+    modulus: GOLDILOCKS,
+    limbs: vec![],
+    chips: vec![
+      Chip {
+        name: ixvm::IXVM_ENTRY.into(),
+        width: 10,
+        activation: 9,
+        inputs: (0..8).collect(),
+        output: vec![],
+        constraints: vec![],
+        sends: vec![Send {
+          channel: "helper".into(),
+          args: vec![Polynomial::Var(0)],
+          result: vec![8],
+          enable: Polynomial::Var(9),
+        }],
+        memory: vec![],
+        depth: ChipDepth::default(),
+      },
+      Chip {
+        name: "helper".into(),
+        width: 3,
+        activation: 2,
+        inputs: vec![0],
+        output: vec![Polynomial::Var(1)],
+        constraints: vec![],
+        sends: vec![],
+        memory: vec![],
+        depth: ChipDepth::default(),
+      },
+    ],
+    functions: vec![
+      FunctionPlan {
+        name: ixvm::IXVM_ENTRY.into(),
+        chip: ixvm::IXVM_ENTRY.into(),
+        witnesses: 9,
+        inputs: (0..8).collect(),
+        output: vec![],
+        steps: vec![PopulationStep {
+          guard: Polynomial::Const(1),
+          action: Action::Call {
+            name: "helper".into(),
+            args: vec![Polynomial::Var(0)],
+            dest: vec![8],
+          },
+        }],
+        writes: (0..9)
+          .map(|col| ColumnWrite {
+            column: col,
+            source: col,
+            guard: Polynomial::Const(1),
+          })
+          .collect(),
+      },
+      FunctionPlan {
+        name: "helper".into(),
+        chip: "helper".into(),
+        witnesses: 1,
+        inputs: vec![0],
+        output: vec![0],
+        steps: vec![],
+        writes: vec![
+          ColumnWrite {
+            column: 0,
+            source: 0,
+            guard: Polynomial::Const(1),
+          },
+          ColumnWrite {
+            column: 1,
+            source: 0,
+            guard: Polynomial::Const(1),
+          },
+        ],
+      },
+    ],
+    groups: vec![],
+    vectorized: vec![],
+  };
+
+  let prog_only_bytes = Package { program: prog.clone(), trace: None }.encode();
+  let pkg_bytes = Package { program: prog, trace: Some(trace) }.encode();
+  let pkg_digest = aiur::artifact::Digest::of(&pkg_bytes);
+  let prog_digest = aiur::artifact::Digest::of(&prog_only_bytes);
+
+  let dir = std::env::temp_dir().join(format!(
+    "ixvm-sec-p0-p1-test-{}-{}",
+    std::process::id(),
+    std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .unwrap()
+      .as_nanos()
+  ));
+  std::fs::create_dir_all(&dir).unwrap();
+
+  let ixa_path = dir.join("attacker.ixa");
+  let inv_path = dir.join("input.ixi");
+  let proof_path = dir.join("proof.bin");
+  let pin_ok_path = dir.join("attacker.pin.json");
+  let pin_tight_path = dir.join("tight.pin.json");
+
+  std::fs::write(&ixa_path, &pkg_bytes).unwrap();
+
+  let args_u64 = [1u64, 2, 3, 4, 5, 6, 7, 8];
+  let mut addr = vec![0u64; 32];
+  addr[0] = 7;
+  let inv = Invocation {
+    entry: ixvm::IXVM_ENTRY.into(),
+    args: args_u64.to_vec(),
+    streams: Streams(vec![
+      Stream {
+        channel: 0,
+        key: args_u64.to_vec(),
+        values: vec![0xAA, 0xBB, 0xCC],
+      },
+      Stream { channel: 2, key: addr.clone(), values: vec![0x10, 0x20] },
+      Stream { channel: 3, key: addr, values: vec![99] },
+    ]),
+  };
+  inv.store(&inv_path).unwrap();
+
+  let make_pin = |row_cap: u64| {
+    serde_json::json!({
+      "format": ixvm::pin::FORMAT,
+      "entry": ixvm::IXVM_ENTRY,
+      "program_bytes": prog_only_bytes.len(),
+      "program_blake3": prog_digest.to_string(),
+      "package_bytes": pkg_bytes.len(),
+      "package_blake3": pkg_digest.to_string(),
+      "certified_build": true,
+      "certified_artifact": true,
+      "params_entry": true,
+      "const_fold": false,
+      "inline_fuse": false,
+      "fuel_erase_min": ixvm::pin::MIN_FUEL_ERASE_55,
+      "row_cap": row_cap,
+      "static_hfuel_ok": true,
+      "inlined_fn_count": 10u64,
+      "max_expand_depth": 2u64,
+      "bind_slope": 0u64,
+      "bind_slack": 0u64,
+      "vectorized": false,
+      "vectorized_count": 0,
+    })
+  };
+  std::fs::write(
+    &pin_ok_path,
+    serde_json::to_vec_pretty(&make_pin(1024)).unwrap(),
+  )
+  .unwrap();
+  std::fs::write(
+    &pin_tight_path,
+    serde_json::to_vec_pretty(&make_pin(1)).unwrap(),
+  )
+  .unwrap();
+
+  let bin = env!("CARGO_BIN_EXE_ixvm-proof");
+
+  // Step 1: Prove a real Protocol v6 IXAIUR2 proof on the attacker's `.ixa`.
+  let prove_out = Command::new(bin)
+    .args([
+      "prove",
+      ixa_path.to_str().unwrap(),
+      inv_path.to_str().unwrap(),
+      proof_path.to_str().unwrap(),
+      "--pin",
+      pin_ok_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("spawn ixvm-proof prove");
+  assert!(
+    prove_out.status.success(),
+    "prove failed:\nstdout: {}\nstderr: {}",
+    String::from_utf8_lossy(&prove_out.stdout),
+    String::from_utf8_lossy(&prove_out.stderr),
+  );
+
+  // Step 2 (P0 #1): `ixvm-proof verify --pin <attacker.pin.json>` WITHOUT
+  // `--allow-unpinned` MUST fail closed against `tools/formal-aiur.keys`!
+  let verify_bypass = Command::new(bin)
+    .args([
+      "verify",
+      ixa_path.to_str().unwrap(),
+      inv_path.to_str().unwrap(),
+      proof_path.to_str().unwrap(),
+      "--pin",
+      pin_ok_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("spawn ixvm-proof verify (bypass attempt)");
+  assert!(
+    !verify_bypass.status.success(),
+    "P0 #1 REGRESSION: ixvm-proof verify accepted attacker .ixa via --pin without --allow-unpinned!\nstdout: {}\nstderr: {}",
+    String::from_utf8_lossy(&verify_bypass.stdout),
+    String::from_utf8_lossy(&verify_bypass.stderr),
+  );
+  let bypass_err = String::from_utf8_lossy(&verify_bypass.stderr);
+  assert!(
+    bypass_err.contains("does not match pinned ixvm digest"),
+    "expected pinned ixvm digest mismatch error, got: {bypass_err}"
+  );
+
+  // Step 3 (P0 #1 `--ixvm-compiled`): without `--allow-unpinned`, also fails closed.
+  let verify_compiled = Command::new(bin)
+    .args([
+      "verify",
+      ixa_path.to_str().unwrap(),
+      inv_path.to_str().unwrap(),
+      proof_path.to_str().unwrap(),
+      "--ixvm-compiled",
+      "--pin",
+      pin_ok_path.to_str().unwrap(),
+    ])
+    .output()
+    .expect("spawn ixvm-proof verify --ixvm-compiled");
+  assert!(
+    !verify_compiled.status.success(),
+    "ixvm-proof verify --ixvm-compiled accepted unpinned attacker .ixa without --allow-unpinned!"
+  );
+
+  // Step 4: Explicit `--allow-unpinned` with `row_cap = 16` accepts and warns.
+  let verify_ok = Command::new(bin)
+    .args([
+      "verify",
+      ixa_path.to_str().unwrap(),
+      inv_path.to_str().unwrap(),
+      proof_path.to_str().unwrap(),
+      "--pin",
+      pin_ok_path.to_str().unwrap(),
+      "--allow-unpinned",
+    ])
+    .output()
+    .expect("spawn ixvm-proof verify --allow-unpinned");
+  assert!(
+    verify_ok.status.success(),
+    "verify with --allow-unpinned and row_cap=16 should succeed:\nstdout: {}\nstderr: {}",
+    String::from_utf8_lossy(&verify_ok.stdout),
+    String::from_utf8_lossy(&verify_ok.stderr),
+  );
+  let ok_stderr = String::from_utf8_lossy(&verify_ok.stderr);
+  assert!(
+    ok_stderr.contains("--allow-unpinned"),
+    "expected unpinned warning even when --pin is passed, got: {ok_stderr}"
+  );
+
+  // Step 5 (P1 #1): Proof shard trace row sum (>= 2) exceeding pinned `row_cap = 1`
+  // MUST fail closed!
+  let verify_over_cap = Command::new(bin)
+    .args([
+      "verify",
+      ixa_path.to_str().unwrap(),
+      inv_path.to_str().unwrap(),
+      proof_path.to_str().unwrap(),
+      "--pin",
+      pin_tight_path.to_str().unwrap(),
+      "--allow-unpinned",
+    ])
+    .output()
+    .expect("spawn ixvm-proof verify (exceeds row_cap)");
+  assert!(
+    !verify_over_cap.status.success(),
+    "P1 #1 REGRESSION: ixvm-proof verify accepted proof exceeding row_cap=1!\nstdout: {}\nstderr: {}",
+    String::from_utf8_lossy(&verify_over_cap.stdout),
+    String::from_utf8_lossy(&verify_over_cap.stderr),
+  );
+  let cap_err = String::from_utf8_lossy(&verify_over_cap.stderr);
+  assert!(
+    cap_err.contains("S8-04 row_cap refused"),
+    "expected S8-04 row_cap refused error, got: {cap_err}"
+  );
+
+  std::fs::remove_dir_all(&dir).ok();
 }
