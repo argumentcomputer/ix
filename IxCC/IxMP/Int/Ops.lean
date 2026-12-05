@@ -35,24 +35,70 @@ returns the magnitude minus itself (zero), not a literal empty array (lane S's R
 def toNatural (x : Integer) : Natural :=
   if x.isNeg then Natural.sub x.mag x.mag else x.mag
 
-/-- **Addition.** -/
-def add (x y : Integer) : Integer :=
+/-- **Addition**, general path. -/
+def addGen (x y : Integer) : Integer :=
   if x.isNeg == y.isNeg then mk' x.isNeg (Natural.add x.mag y.mag)
   else
     match Natural.cmp x.mag y.mag with
     | .lt => mk' y.isNeg (Natural.sub y.mag x.mag)
     | _ => mk' x.isNeg (Natural.sub x.mag y.mag)
 
-/-- **Subtraction.** -/
-def sub (x y : Integer) : Integer :=
+/-- **Subtraction**, general path. -/
+def subGen (x y : Integer) : Integer :=
   if x.isNeg == y.isNeg then
     match Natural.cmp x.mag y.mag with
     | .lt => mk' (!x.isNeg) (Natural.sub y.mag x.mag)
     | _ => mk' x.isNeg (Natural.sub x.mag y.mag)
   else mk' x.isNeg (Natural.add x.mag y.mag)
 
-/-- **Multiplication** (the magnitudes by `Natural.mulFast`). -/
-def mul (x y : Integer) : Integer := mk' (x.isNeg != y.isNeg) (Natural.mulFast x.mag y.mag)
+/-- **Multiplication**, general path (the magnitudes by `Natural.mulFast`). -/
+def mulGen (x y : Integer) : Integer := mk' (x.isNeg != y.isNeg) (Natural.mulFast x.mag y.mag)
+
+/-! ## The one-limb fast path
+
+Most integers in programs fit in one limb. When both magnitudes have exactly one limb, `add`, `sub`
+and `mul` compute the result's one or two limbs with word operations and build the magnitude with
+two pushes (`addOne`, `subOne`, `mulOne`); otherwise they take the general path above. The limbs are
+loaded right before their first use (lane S's R1) and never pass through an `if` (lane M's finding 11). -/
+
+/-- `x + y` (`flip = false`) or `x - y` (`flip = true`) for one-limb magnitudes: the sum of the
+magnitudes when the (effective) signs agree, else the larger minus the smaller with the larger's sign. -/
+def addOne (x y : Integer) (flip : Bool) (hx : 0 < x.mag.limbs.size) (hy : 0 < y.mag.limbs.size) :
+    Integer :=
+  if x.isNeg == (y.isNeg != flip) then
+    let a := x.mag.limbs[0]
+    let b := y.mag.limbs[0]
+    let s := a + b
+    let c := Word.addCarryOut a b 0
+    mk' x.isNeg (Natural.ofLimbs (((Array.emptyWithCapacity 2).push s).push c))
+  else
+    let a := x.mag.limbs[0]
+    let b := y.mag.limbs[0]
+    if a < b then mk' (y.isNeg != flip) (Natural.ofLimbs ((Array.emptyWithCapacity 1).push (b - a)))
+    else mk' x.isNeg (Natural.ofLimbs ((Array.emptyWithCapacity 1).push (a - b)))
+
+/-- The product of one-limb magnitudes: two limbs by `*` and `IxMP.Word.mulWideHi`. -/
+def mulOne (x y : Integer) (hx : 0 < x.mag.limbs.size) (hy : 0 < y.mag.limbs.size) : Integer :=
+  let a := x.mag.limbs[0]
+  let b := y.mag.limbs[0]
+  let lo := a * b
+  let hi := Word.mulWideHi a b
+  mk' (x.isNeg != y.isNeg) (Natural.ofLimbs (((Array.emptyWithCapacity 2).push lo).push hi))
+
+/-- **Addition** (the one-limb fast path, else `addGen`). -/
+def add (x y : Integer) : Integer :=
+  if h : x.mag.limbs.size = 1 ∧ y.mag.limbs.size = 1 then addOne x y false (by omega) (by omega)
+  else addGen x y
+
+/-- **Subtraction** (the one-limb fast path, else `subGen`). -/
+def sub (x y : Integer) : Integer :=
+  if h : x.mag.limbs.size = 1 ∧ y.mag.limbs.size = 1 then addOne x y true (by omega) (by omega)
+  else subGen x y
+
+/-- **Multiplication** (the one-limb fast path, else `mulGen`). -/
+def mul (x y : Integer) : Integer :=
+  if h : x.mag.limbs.size = 1 ∧ y.mag.limbs.size = 1 then mulOne x y (by omega) (by omega)
+  else mulGen x y
 
 /-- **Comparison.** -/
 def cmp (x y : Integer) : Ordering :=

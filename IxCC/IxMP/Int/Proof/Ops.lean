@@ -54,9 +54,9 @@ theorem toNat_toNatural (x : Integer) : (toNatural x).toNat = x.toInt.toNat := b
     rw [Natural.toNat_sub, Nat.sub_self]
     omega
 
-/-- **Addition** is `Int.add`. -/
-theorem toInt_add (x y : Integer) : (add x y).toInt = x.toInt + y.toInt := by
-  unfold add
+/-- The general addition is `Int.add`. -/
+theorem toInt_addGen (x y : Integer) : (addGen x y).toInt = x.toInt + y.toInt := by
+  unfold addGen
   rw [toInt_def x, toInt_def y]
   cases hx : x.isNeg <;> cases hy : y.isNeg
   · show (mk' false (Natural.add x.mag y.mag)).toInt = _
@@ -102,9 +102,9 @@ theorem toInt_add (x y : Integer) : (add x y).toInt = x.toInt + y.toInt := by
     simp only [signed_true]
     omega
 
-/-- **Subtraction** is `Int.sub`. -/
-theorem toInt_sub (x y : Integer) : (sub x y).toInt = x.toInt - y.toInt := by
-  unfold sub
+/-- The general subtraction is `Int.sub`. -/
+theorem toInt_subGen (x y : Integer) : (subGen x y).toInt = x.toInt - y.toInt := by
+  unfold subGen
   rw [toInt_def x, toInt_def y]
   cases hx : x.isNeg <;> cases hy : y.isNeg
   · show (match Natural.cmp x.mag y.mag with
@@ -150,9 +150,9 @@ theorem toInt_sub (x y : Integer) : (sub x y).toInt = x.toInt - y.toInt := by
       simp only [signed_true, signed_false]
       omega
 
-/-- **Multiplication** is `Int.mul`. -/
-theorem toInt_mul (x y : Integer) : (mul x y).toInt = x.toInt * y.toInt := by
-  unfold mul
+/-- The general multiplication is `Int.mul`. -/
+theorem toInt_mulGen (x y : Integer) : (mulGen x y).toInt = x.toInt * y.toInt := by
+  unfold mulGen
   rw [toInt_mk', Natural.toNat_mulFast, toInt_def x, toInt_def y]
   cases x.isNeg <;> cases y.isNeg
   · show ((x.mag.toNat * y.mag.toNat : Nat) : Int) =
@@ -167,6 +167,141 @@ theorem toInt_mul (x y : Integer) : (mul x y).toInt = x.toInt * y.toInt := by
   · show ((x.mag.toNat * y.mag.toNat : Nat) : Int) =
       -((x.mag.toNat : Nat) : Int) * -((y.mag.toNat : Nat) : Int)
     rw [Int.natCast_mul, Int.neg_mul, Int.mul_neg, Int.neg_neg]
+
+/-! ## The one-limb fast path -/
+
+/-- A one-limb natural is its limb. -/
+theorem _root_.IxMP.Natural.toNat_of_size_one (m : Natural) (h1 : m.limbs.size = 1)
+    (h0 : 0 < m.limbs.size) : m.toNat = (m.limbs[0]'h0).toNat := by
+  unfold Natural.toNat
+  rw [natOfLimbs_toList, h1, natOfWindow_succ, natOfWindow_zero, limbAt_of_lt h0]
+  omega
+
+theorem toNat_ofLimbs_one (d : UInt64) :
+    (Natural.ofLimbs ((Array.emptyWithCapacity 1).push d)).toNat = d.toNat := by
+  rw [Natural.toNat_ofLimbs]
+  simp
+
+theorem toNat_ofLimbs_two (s c : UInt64) :
+    (Natural.ofLimbs (((Array.emptyWithCapacity 2).push s).push c)).toNat =
+      s.toNat + 2 ^ 64 * c.toNat := by
+  rw [Natural.toNat_ofLimbs]
+  simp
+
+/-- The two limbs of a one-limb sum. -/
+theorem add_two_limbs (a b : UInt64) :
+    (a + b).toNat + 2 ^ 64 * (Word.addCarryOut a b 0).toNat = a.toNat + b.toNat := by
+  rw [UInt64.toNat_add, Word.addCarryOut_toNat, UInt64.toNat_zero]
+  have h0 : carryOf 0 = 0 := rfl
+  rw [h0, Nat.add_zero]
+  exact Nat.mod_add_div _ _
+
+/-- The two limbs of a one-limb product. -/
+theorem mul_two_limbs (a b : UInt64) :
+    (a * b).toNat + 2 ^ 64 * (Word.mulWideHi a b).toNat = a.toNat * b.toNat := by
+  rw [UInt64.toNat_mul, Word.mulWideHi_toNat]
+  exact Nat.mod_add_div _ _
+
+/-- `i` or `-i`. -/
+def flipIf (f : Bool) (i : Int) : Int := if f then -i else i
+
+theorem flipIf_false (i : Int) : flipIf false i = i := rfl
+
+theorem flipIf_true (i : Int) : flipIf true i = -i := rfl
+
+theorem signed_bne (s f : Bool) (m : Nat) : signed (s != f) m = flipIf f (signed s m) := by
+  cases s <;> cases f
+  · rfl
+  · rfl
+  · rfl
+  · show ((m : Nat) : Int) = -(-((m : Nat) : Int))
+    rw [Int.neg_neg]
+
+/-- **The one-limb sum or difference**: `x + y` (`flip = false`) or `x - y` (`flip = true`). -/
+theorem toInt_addOne (x y : Integer) (flip : Bool) (hx : 0 < x.mag.limbs.size)
+    (hy : 0 < y.mag.limbs.size) (h1 : x.mag.limbs.size = 1) (h2 : y.mag.limbs.size = 1) :
+    (addOne x y flip hx hy).toInt = x.toInt + flipIf flip y.toInt := by
+  have hA := Natural.toNat_of_size_one x.mag h1 hx
+  have hB := Natural.toNat_of_size_one y.mag h2 hy
+  rw [toInt_def x, toInt_def y, ← signed_bne, hA, hB]
+  unfold addOne
+  generalize x.mag.limbs[0]'hx = a
+  generalize y.mag.limbs[0]'hy = b
+  generalize (y.isNeg != flip) = t
+  generalize x.isNeg = s
+  split
+  · rename_i hs
+    have hst : s = t := beq_iff_eq.mp hs
+    subst hst
+    dsimp only
+    rw [toInt_mk', toNat_ofLimbs_two, add_two_limbs]
+    cases s
+    · simp only [signed_false]
+      omega
+    · simp only [signed_true]
+      omega
+  · rename_i hs
+    have hst : s ≠ t := fun e => hs (beq_iff_eq.mpr e)
+    dsimp only
+    split
+    · rename_i hab
+      have hab' := UInt64.lt_iff_toNat_lt.mp hab
+      rw [toInt_mk', toNat_ofLimbs_one,
+        UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (Nat.le_of_lt hab'))]
+      cases s <;> cases t
+      · exact absurd rfl hst
+      · simp only [signed_true, signed_false]
+        omega
+      · simp only [signed_true, signed_false]
+        omega
+      · exact absurd rfl hst
+    · rename_i hab
+      have hab' : b.toNat ≤ a.toNat := Nat.le_of_not_lt (fun h => hab (UInt64.lt_iff_toNat_lt.mpr h))
+      rw [toInt_mk', toNat_ofLimbs_one,
+        UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr hab')]
+      cases s <;> cases t
+      · exact absurd rfl hst
+      · simp only [signed_true, signed_false]
+        omega
+      · simp only [signed_true, signed_false]
+        omega
+      · exact absurd rfl hst
+
+/-- **The one-limb product.** -/
+theorem toInt_mulOne (x y : Integer) (hx : 0 < x.mag.limbs.size) (hy : 0 < y.mag.limbs.size)
+    (h1 : x.mag.limbs.size = 1) (h2 : y.mag.limbs.size = 1) :
+    (mulOne x y hx hy).toInt = x.toInt * y.toInt := by
+  have hA := Natural.toNat_of_size_one x.mag h1 hx
+  have hB := Natural.toNat_of_size_one y.mag h2 hy
+  have hm : (mulOne x y hx hy).toInt = (mulGen x y).toInt := by
+    unfold mulOne mulGen
+    dsimp only
+    rw [toInt_mk', toInt_mk', toNat_ofLimbs_two, mul_two_limbs, Natural.toNat_mulFast, hA, hB]
+  rw [hm, toInt_mulGen]
+
+/-- **Addition** is `Int.add`. -/
+theorem toInt_add (x y : Integer) : (add x y).toInt = x.toInt + y.toInt := by
+  unfold add
+  split
+  · rename_i h
+    rw [toInt_addOne x y false _ _ h.1 h.2, flipIf_false]
+  · exact toInt_addGen x y
+
+/-- **Subtraction** is `Int.sub`. -/
+theorem toInt_sub (x y : Integer) : (sub x y).toInt = x.toInt - y.toInt := by
+  unfold sub
+  split
+  · rename_i h
+    rw [toInt_addOne x y true _ _ h.1 h.2, flipIf_true, Int.sub_eq_add_neg]
+  · exact toInt_subGen x y
+
+/-- **Multiplication** is `Int.mul`. -/
+theorem toInt_mul (x y : Integer) : (mul x y).toInt = x.toInt * y.toInt := by
+  unfold mul
+  split
+  · rename_i h
+    exact toInt_mulOne x y _ _ h.1 h.2
+  · exact toInt_mulGen x y
 
 /-- **Comparison** is Lean's `compare` on `Int`. -/
 theorem cmp_eq (x y : Integer) : cmp x y = compare x.toInt y.toInt := by
