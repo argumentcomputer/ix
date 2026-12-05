@@ -106,11 +106,11 @@ verbatim. -/
 /-- info: 'IxMP.Spec.IntOp.divExact_eq' does not depend on any axioms -/
 #guard_msgs in #print axioms IxMP.Spec.IntOp.divExact_eq
 
-/-- info: 'IxMP.Natural.toNat_eq_zero_iff' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxMP.Natural.toNat_eq_zero_iff
+/-- info: 'IxMP.Integer.natural_toNat_eq_zero_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.natural_toNat_eq_zero_iff
 
-/-- info: 'IxMP.Natural.eq_of_toNat_eq' depends on axioms: [propext, Quot.sound] -/
-#guard_msgs in #print axioms IxMP.Natural.eq_of_toNat_eq
+/-- info: 'IxMP.Integer.natural_eq_of_toNat_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Integer.natural_eq_of_toNat_eq
 
 /-- info: 'IxMP.Integer.natural_toNat_of_size_one' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Integer.natural_toNat_of_size_one
