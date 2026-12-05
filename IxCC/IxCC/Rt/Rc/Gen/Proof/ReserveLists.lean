@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Gen.Proof.ReservePartition
 import IxCC.Rt.Rc.Gen.Proof.ReleaseInvariant
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
@@ -10,7 +12,7 @@ def popFree (lists : Nat → List Word) (cls : Nat) : Nat → List Word :=
   fun other => if other = cls then (lists other).tail else lists other
 
 theorem ReleaseInvariant.free_class_unique
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {other : Nat} (hm : target.address ∈ lists other) :
     other = target.cls := by
@@ -20,7 +22,7 @@ theorem ReleaseInvariant.free_class_unique
   exact hc.symm
 
 theorem ReleaseInvariant.pop_free_mem
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {tail : List Word}
     (hhead : lists target.cls = target.address :: tail) (other : Nat) (word : Word) :
@@ -49,7 +51,7 @@ theorem ReleaseInvariant.pop_free_mem
     · exact And.left
 
 theorem ReleaseInvariant.reserve_free_exact
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {tail : List Word}
     (hhead : lists target.cls = target.address :: tail) :
@@ -69,7 +71,7 @@ theorem ReleaseInvariant.reserve_free_exact
       fun hm => (h.free_exact old hold).mpr hm.1⟩
 
 theorem ReleaseInvariant.reserve_free_placed
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) {tail : List Word}
     (hhead : lists target.cls = target.address :: tail)

@@ -4,12 +4,14 @@ import IxCC.Rt.Rc.Gen.Proof.AdvanceFrames
 import IxCC.Rt.Rc.Gen.Proof.ProtectedOps
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.reserve_slot_frame
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target slot : Slot} (ht : target ∈ slots) (hs : slot ∈ slots) (hne : slot ≠ target)
     {L : CellLayout} {k : Nat} (hc : target.cls = k) (next : Word) :
@@ -32,7 +34,7 @@ theorem ReleaseInvariant.reserve_slot_frame
   · exact last
 
 theorem ReleaseInvariant.reserve_live
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots) (hk : target.kind = .free)
     {L : CellLayout} {k : Nat} (hc : target.cls = k) (next : Word) :
@@ -46,7 +48,7 @@ theorem ReleaseInvariant.reserve_live
   cases hkind
 
 theorem ReleaseInvariant.reserve_protected
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {target : Slot} (ht : target ∈ slots)
     {L : CellLayout} {k : Nat} (hc : target.cls = k) (next : Word) :

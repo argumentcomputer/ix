@@ -486,4 +486,47 @@ theorem toNat_hDiv (x y : Natural) : (x / y).toNat = x.toNat / y.toNat := toNat_
 
 theorem toNat_hMod (x y : Natural) : (x % y).toNat = x.toNat % y.toNat := toNat_mod x y
 
+/-- **`divMod` is Lean's division with remainder** (one long division gives both). -/
+theorem divMod_ok (x y : Natural) :
+    DivModOk x.toNat y.toNat (divMod x y).1.toNat (divMod x y).2.toNat := by
+  have hdm := div_mod_ok x y
+  unfold div mod at hdm
+  unfold divMod
+  by_cases h0 : y.limbs.size = 0
+  · rw [dite_eq_left h0, dite_eq_left h0] at hdm
+    rw [dite_eq_left h0]
+    exact hdm
+  · rw [dite_eq_right h0, dite_eq_right h0] at hdm
+    rw [dite_eq_right h0]
+    by_cases h1 : y.limbs.size = 1
+    · rw [dite_eq_left h1, dite_eq_left h1] at hdm
+      rw [dite_eq_left h1]
+      exact hdm
+    · rw [dite_eq_right h1, dite_eq_right h1] at hdm
+      rw [dite_eq_right h1]
+      by_cases hlt : x.limbs.size < y.limbs.size
+      · rw [ite_eq_left hlt, ite_eq_left hlt] at hdm
+        rw [ite_eq_left hlt]
+        exact hdm
+      · rw [ite_eq_right hlt, ite_eq_right hlt] at hdm
+        rw [ite_eq_right hlt]
+        by_cases hx2 : x.limbs.size = 2
+        · rw [ite_eq_left hx2, ite_eq_left hx2] at hdm
+          rw [ite_eq_left hx2]
+          exact hdm
+        · rw [ite_eq_right hx2, ite_eq_right hx2] at hdm
+          rw [ite_eq_right hx2]
+          have e : modLimbsN x.limbs y.limbs = Mpn.rshiftPush (popTo (divModCore x.limbs y.limbs)
+              y.limbs.size) (IxMP.Word.clz (y.limbs[y.limbs.size - 1]'(by omega))) := by
+            unfold modLimbsN
+            rw [dite_eq_left (show 0 < y.limbs.size by omega)]
+          rw [e] at hdm
+          exact hdm
+
+theorem toNat_divMod_fst (x y : Natural) : (divMod x y).1.toNat = x.toNat / y.toNat :=
+  (divModOk_iff.mp (divMod_ok x y)).1
+
+theorem toNat_divMod_snd (x y : Natural) : (divMod x y).2.toNat = x.toNat % y.toNat :=
+  (divModOk_iff.mp (divMod_ok x y)).2
+
 end IxMP.Natural

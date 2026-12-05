@@ -6,6 +6,8 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Rc.Procs
@@ -42,7 +44,7 @@ theorem allocation_wrapper_failure {fields tag : Nat}
 
 /-- Empty class plus insufficient bounded storage follows actual heap failure;
 no space premise or successful operation is silently required by the wrapper. -/
-theorem allocation_short_failure {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem allocation_short_failure {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (ready : Gen.AllocatorReady maxClass heap addresses mem external context base bump limit slots lists)

@@ -36,7 +36,9 @@ accumulator over `reps` operations. A fixture is registered in `fixtures` below 
 
 * `build`: freeze the subject and the `Nat` twin (`ix compile`), compile the subject with
   `ixcc compile --rc on --opt --embed-cert --cert-mode 01`, run `ixcc verify-exe` on it and read
-  the object's provenance note, build the `Nat` twin with Lean (`lean -c`, `leanc -O3`) and, with
+  the object's provenance note, count the dispatchers and closure cells in the subject's Fir (rule R11:
+  recorded in `build.json` as `fir_closures`; a dispatcher fails the build; the Fir is kept in `subject.fir.txt`),
+  build the `Nat` twin with Lean (`lean -c`, `leanc -O3`) and, with
   `--bignat-lib`, with `ixcc --rc off --bignat --opt`, and build the GMP twins and `launch.c`.
 * `check`: the differential test (subject against the `Nat` twin, and the GMP twin against it).
 * `time`: ns per operation by differencing `REPS = N` and `REPS = 1` runs under `launch` (one
@@ -286,8 +288,11 @@ def ixmpNdivmod : FixtureSpec where
 /-- `ixmp-nsmall` (lane M): the live `Natural.add`, `sub`, `mul` (straight-line paths for results of
 one or two limbs: `add11`, `sub11`, `sub2x`, `mul11`) against their general paths, each operation in
 its own timing loop; ops 6 and 7 are the borrowed push forms of `add` and `sub` (`addLimbsPush`,
-`subLimbsPush`), for the choice of the live general form. Timing shapes: `add`, `mul` two random n-limb operands; `sub` an all-ones n-limb
-`a` (so `a ≥ b`) minus a random n-limb `b` (kind 16). Time at sizes 1 and 2. -/
+`subLimbsPush`), for the choice of the live general form; ops 8 to 15 the small divisions (live `div`,
+`mod` against their general paths: one-limb divisor; `div`, `mod` n by n, `div22`/`mod22` at 2); ops 16, 17
+`x / y + x % y` from one long division (`divMod`, a pair of naturals) and from `div` then `mod` (timed 2n by
+n); ops 18 to 21 `log2` and `ofNat` against lane M's first forms. Timing shapes: `add`, `mul` two random
+n-limb operands; `sub` an all-ones n-limb `a` (so `a ≥ b`) minus a random n-limb `b` (kind 16). -/
 def ixmpNsmall : FixtureSpec where
   name := "ixmp-nsmall"
   subject := "IxmpNsmall"
@@ -301,7 +306,21 @@ def ixmpNsmall : FixtureSpec where
     { code := 4, name := "mul", timeShape := fun n => (n, n, 0), mpn := some 142 },
     { code := 5, name := "mulGen", timeShape := fun n => (n, n, 0), mpn := some 142 },
     { code := 6, name := "addPush", timeShape := fun n => (n, n, 0), mpn := some 140 },
-    { code := 7, name := "subPush", timeShape := fun n => (n, n, 16), mpn := some 141 }]
+    { code := 7, name := "subPush", timeShape := fun n => (n, n, 16), mpn := some 141 },
+    { code := 8, name := "div1", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 9, name := "div1Gen", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 10, name := "mod1", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 11, name := "mod1Gen", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 12, name := "divNN", timeShape := fun n => (n, n, 0), mpn := none },
+    { code := 13, name := "divNNGen", timeShape := fun n => (n, n, 0), mpn := none },
+    { code := 14, name := "modNN", timeShape := fun n => (n, n, 0), mpn := none },
+    { code := 15, name := "modNNGen", timeShape := fun n => (n, n, 0), mpn := none },
+    { code := 16, name := "divModSum", timeShape := fun n => (2 * n, n, 0), mpn := none },
+    { code := 17, name := "divModSumSep", timeShape := fun n => (2 * n, n, 0), mpn := none },
+    { code := 18, name := "log2", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 19, name := "log2Old", timeShape := fun n => (n, 1, 0), mpn := none },
+    { code := 20, name := "ofNat", timeShape := fun _ => (1, 1, 0), mpn := none },
+    { code := 21, name := "ofNatOld", timeShape := fun _ => (1, 1, 0), mpn := none }]
 
 /-- `ixmp-int` (lane A): IxMP's integers `IxMP.Integer` (`IxmpInt.lean`, which imports `IxMP.Int.Pow`)
 against Lean's own `Int` (the twin) and GMP's `mpz`. `op = 16 * s + base`: `s = 0` takes the operand
@@ -349,7 +368,11 @@ def ixmpInt : FixtureSpec where
     { code := 23, name := "fdiv", timeShape := fun n => (2 * n, n, 0) },
     { code := 24, name := "fmod", timeShape := fun n => (2 * n, n, 0) },
     { code := 25, name := "bdiv", timeShape := fun n => (2 * n, n, 0) },
-    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) }]
+    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 36, name := "tdiv-tmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 37, name := "ediv-emod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 38, name := "fdiv-fmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 39, name := "bdiv-bmod", timeShape := fun n => (2 * n, n, 0) }]
 
 /-- `ixmp-intx` (lane A): the rest of the `Int` table on `IxMP.Integer` (`IxmpIntX.lean`, which imports
 `IxMP.Int.More`), in a program of its own (all of `ixmp-int` in one program exceeds `ixcc`'s 16 MiB ingress
@@ -366,11 +389,21 @@ def ixmpIntX : FixtureSpec where
     { code := 28, name := "not", timeShape := fun n => (n, n, 0) },
     { code := 29, name := "shiftRight", timeShape := fun n => (n, n, 0) },
     { code := 30, name := "shiftLeft", timeShape := fun n => (n, n, 0) },
-    { code := 31, name := "gcd", timeShape := fun n => (n, n, 0) },
-    { code := 32, name := "lcm", timeShape := fun n => (n, n, 0) },
     { code := 33, name := "toNat-opt", timeShape := fun n => (n, n, 0) },
     { code := 34, name := "toDecimal", timeShape := fun n => (n, n, 0) },
     { code := 35, name := "divExact", timeShape := fun n => (n, n, 0) }]
+
+/-- `ixmp-intg` (lane A): `gcd` and `lcm` of `IxMP.Integer` (`IxmpIntG.lean`), apart from `ixmp-intx`, which with them
+exceeded `ixcc`'s 16 MiB ingress budget at `4c037c245d`. Ops as `ixmp-int`'s: 0 `add`, 31 `gcd`, 32 `lcm`. -/
+def ixmpIntG : FixtureSpec where
+  name := "ixmp-intg"
+  subject := "IxmpIntG"
+  gmpTwin := some "ixmp_int_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 31, name := "gcd", timeShape := fun n => (n, n, 0) },
+    { code := 32, name := "lcm", timeShape := fun n => (n, n, 0) }]
 
 /-- A rule probe (lane S's code-shape rules, kept as tests by lane W): `ixmp-add`'s interface and
 operations, or `ixmp-mul`'s, with one shape that broke a rule before lane W's fixes. -/
@@ -419,25 +452,101 @@ def ruleProbes : List FixtureSpec := [
 /-- The fixtures of the gate (IxMP operations); `ruleProbes`, the rule-probe group, follow. -/
 def ixmpFixtures : List FixtureSpec :=
   [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs, ixmpNdivmod,
-    ixmpNsmall, ixmpInt, ixmpIntX]
+    ixmpNsmall, ixmpInt, ixmpIntX, ixmpIntG]
 
 /-- The R11 probe that stops (lane S, 2026-12-05): `ixmp-int`'s program and operations with one definition,
 `bdiv`, in lane A's generic form `bdivWith Natural.div Natural.mod` (not inlined, so its function values become
-closures and a dispatcher), against `ixmp-int`'s twin (copied). -/
-def ruleProbeClosureInt : FixtureSpec :=
-  { ixmpInt with name := "ixmp-rule-closure-int", subject := "RuleClosureInt", gmpTwin := none }
+closures and a dispatcher), against `ixmp-int`'s twin (copied). It keeps its own program and the op list
+`ixmp-int` had at `149cdcc614` (`op = 32 * s + base`), independent of the current `ixmp-int` (lane A's, `op = 64 * s
++ base`). -/
+def ruleProbeClosureInt : FixtureSpec where
+  name := "ixmp-rule-closure-int"
+  subject := "RuleClosureInt"
+  gmpTwin := none
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 1, name := "sub", timeShape := fun n => (n, n, 0) },
+    { code := 2, name := "mul", timeShape := fun n => (n, n, 0) },
+    { code := 3, name := "neg", timeShape := fun n => (n, n, 0) },
+    { code := 4, name := "natAbs", timeShape := fun n => (n, n, 0) },
+    { code := 5, name := "cmp", timeShape := fun n => (n, n, 0) },
+    { code := 6, name := "beq", timeShape := fun n => (n, n, 0) },
+    { code := 7, name := "blt", timeShape := fun n => (n, n, 0) },
+    { code := 8, name := "ble", timeShape := fun n => (n, n, 0) },
+    { code := 9, name := "ofNat", timeShape := fun n => (n, n, 0) },
+    { code := 10, name := "negSucc", timeShape := fun n => (n, n, 0) },
+    { code := 11, name := "toNat", timeShape := fun n => (n, n, 0) },
+    { code := 12, name := "nonneg", timeShape := fun n => (n, n, 0) },
+    { code := 32, name := "add-pp", timeShape := fun n => (n, n, 0) },
+    { code := 64, name := "add-pn", timeShape := fun n => (n, n, 0) },
+    { code := 33, name := "sub-pp", timeShape := fun n => (n, n, 0) },
+    { code := 66, name := "mul-pn", timeShape := fun n => (n, n, 0) },
+    { code := 37, name := "cmp-pp", timeShape := fun n => (n, n, 0) },
+    { code := 13, name := "nat-add", timeShape := fun n => (n, n, 0) },
+    { code := 14, name := "nat-mul", timeShape := fun n => (n, n, 0) },
+    { code := 15, name := "add-gen", timeShape := fun n => (n, n, 0) },
+    { code := 16, name := "sub-gen", timeShape := fun n => (n, n, 0) },
+    { code := 17, name := "mul-gen", timeShape := fun n => (n, n, 0) },
+    { code := 47, name := "add-gen-pp", timeShape := fun n => (n, n, 0) },
+    { code := 79, name := "add-gen-pn", timeShape := fun n => (n, n, 0) },
+    { code := 81, name := "mul-gen-pn", timeShape := fun n => (n, n, 0) },
+    { code := 18, name := "pow", timeShape := fun n => (n, 1, 0) },
+    { code := 19, name := "ediv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 20, name := "emod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 21, name := "tdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 22, name := "tmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 23, name := "fdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 24, name := "fmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 25, name := "bdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) }]
 
 /-- Probes for rule R11 (lane S; lane A's finding: a function value that takes or returns a limb array):
 `ixmp-rule-closure-arr`, `ixmp-add`'s program plus a function value over limb arrays on an array that never
 meets `add`'s and `sub`'s; `ixmp-rule-closure-nat`, `ixmp-nat`'s program plus function values over `Nat`,
-`Bool` and `UInt64` only. Their expected results (a rule still in force) are recorded in `notes/slice.md`, R11;
+`Bool` and `UInt64` only; `ixmp-rule-closure-int` (above). For rule R14 (lane A's finding: a limb array inside a
+sum type): `ixmp-rule-option`, `ixmp-add`'s program plus an array of its own through an `Option`. Their expected
+results (rules still in force) are recorded in `notes/slice.md`, R11 and R14;
 they are run apart from `ruleProbes`, whose every probe must pass. -/
 def ruleProbesOpen : List FixtureSpec := [
   ruleProbe "ixmp-rule-closure-arr" "RuleClosureArr",
   ruleProbeNat "ixmp-rule-closure-nat" "RuleClosureNat",
-  ruleProbeClosureInt]
+  ruleProbeClosureInt,
+  ruleProbe "ixmp-rule-option" "RuleOption",
+  ruleProbeNat "ixmp-rule-option-nat" "RuleOptionNat"]
 
-def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes ++ ruleProbesOpen
+/-- `ixmp-entry` (lane U): the library unit's entries `IxMP.Entry.add` and `IxMP.Entry.beq` called
+explicitly on naturals made from limb 0 (`IxmpEntry.lean`). Ops 0 to 2 are the fast paths; op 3 is the
+slow path, which stops with `natOverflow` until the natural cells land. Timing shapes one limb. -/
+def ixmpEntry : FixtureSpec where
+  name := "ixmp-entry"
+  subject := "IxmpEntry"
+  gmpTwin := none
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun _ => (1, 1, 0) },
+    { code := 1, name := "beq", timeShape := fun _ => (1, 1, 0) },
+    { code := 2, name := "beq-eq", timeShape := fun _ => (1, 1, 0) },
+    { code := 3, name := "add-slow", timeShape := fun _ => (1, 1, 0) }]
+
+/-- `ixmp-routed` (lane U, probe, box only): `ixmp-nat` plus op 9, `IxMP.Natural.add`'s live form with
+its index `+` routed through `IxMP.Entry.add` (`IxmpRouted.lean`). -/
+def ixmpRouted : FixtureSpec where
+  name := "ixmp-routed"
+  subject := "IxmpRouted"
+  gmpTwin := none
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 9, name := "add-routed", timeShape := fun n => (n, n, 0) }]
+
+/-- The library unit's fixtures, run apart from the gate: lane U's `ixmp-entry` (its slow path stops with
+`natOverflow` until lane N's cells land, so it is an open probe, not a gate fixture) and `ixmp-routed` (the
+cost of the big-`Nat` mode's routing). Their files (`IxMP.Entry`, `benchmarks/fixtures/ixmp-entry/`,
+`ixmp-routed/`) are lane U's commits `1dfb59c90d`, `d556257d9f`, `015daec57b`, not yet on `jcb/ixmp`. -/
+def unitProbesOpen : List FixtureSpec := [ixmpEntry, ixmpRouted]
+
+def fixtures : List FixtureSpec := ixmpFixtures ++ ruleProbes ++ ruleProbesOpen ++ unitProbesOpen
 
 /-! ## Options -/
 
@@ -715,12 +824,58 @@ def envOr (v : Option String) (var : String) : IO (Option String) := do
   | some s => return some s
   | none => IO.getEnv var
 
+/-- Surviving function values in the subject's Fir (rule R11, lane S): the dispatchers P8 generates (functions
+headed `[dispatch N]`) and the closure cells built (`clo(` on the right of a binding). A program with no
+dispatcher has no function value left; one with a dispatcher may carry a limb array through a closure cell,
+whose shape is `fn any any`, and then every connected limb array is boxed. -/
+structure FirClosures where
+  ok : Bool
+  dispatchers : Nat
+  cells : Nat
+  deriving ToJson
+
+/-- The subject's Fir (`ixcc compile … --rc on --opt --dump-ir fir`, no executable) into `subject.fir.txt`, and
+its closures counted. -/
+def firClosures (o : Opts) (p : Paths) (m : String) : IO FirClosures := do
+  let ixcc ← toolPath o.ixcc
+  let r ← exec ixcc ["compile", (p.out / s!"{m}.ixe").toString,
+    "--equations", (p.out / s!"{m}.equations.json").toString, "--root", "entry",
+    "-o", (p.out / "subject-fir.o").toString, "--rc", "on", "--opt", "--dump-ir", "fir"]
+  IO.FS.writeFile (p.out / "subject.fir.txt") r.stdout
+  let lines := r.stdout.splitOn "\n"
+  let dispatchers := lines.countP fun l => !l.startsWith " " && hasSubstr l " [dispatch "
+  let cells := lines.countP fun l => hasSubstr l ":= clo("
+  return { ok := r.exitCode == 0, dispatchers, cells }
+
+/-- The ingress decoder's byte budget for a closure (`ixcc`'s `ixon-v4` environment limit, 16 MiB). -/
+def ingressBudget : Nat := 16 * 1024 * 1024
+
+/-- A subject's closure size (rule R15, lane S): the frozen `.ixe` in bytes, its share of `ingressBudget`, and the
+records the kernel accepted (from `ixcc compile --stats`, `kernel: accepted N records`; 0 if not found). -/
+structure ClosureSize where
+  bytes : Nat
+  percentOfBudget : Nat
+  records : Nat
+  warn : Bool
+  deriving ToJson
+
+def closureSize (p : Paths) (m : String) (compileLog : String) : IO ClosureSize := do
+  let bytes := (← IO.FS.readBinFile (p.out / s!"{m}.ixe")).size
+  let records := match compileLog.splitOn "kernel: accepted " with
+    | _ :: rest :: _ => ((rest.splitOn " ").headD "").toNat?.getD 0
+    | _ => 0
+  let pct := bytes * 100 / ingressBudget
+  return { bytes, percentOfBudget := pct, records, warn := pct ≥ 80 }
+
 def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let p ← paths o f
   let (commit, dirty) ← gitHead p
   say s!"== build {f.name} at {commit}{if dirty then " (with uncommitted changes)" else ""} into {p.out}"
   -- the subject, certified
   freeze o p f.subject f.importsPackage
+  let cs0 ← closureSize p f.subject ""
+  say s!"subject closure: {cs0.bytes} bytes ({cs0.percentOfBudget}% of the 16 MiB ingress budget)\
+    {if cs0.warn then " WARNING closure above 80% of the budget (rule R15)" else ""}"
   let r ← ixccCompile o p f.subject p.subject certifiedMode
   IO.FS.writeFile (p.out / "subject.compile.log") (r.stdout ++ r.stderr)
   unless r.exitCode == 0 do
@@ -729,6 +884,10 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
   let prov ← readProvenance (p.out / "subject.o")
   say s!"subject: verify-exe {if v.ok then "accepted" else "REFUSED"} ({v.firstLine}); \
     provenance lowering {prov.lowering}, pass policy {prov.passPolicy}, covered {prov.covered}"
+  let cs ← closureSize p f.subject (r.stdout ++ r.stderr)
+  let cl ← firClosures o p f.subject
+  say s!"subject Fir: {if cl.ok then "" else "NOT DUMPED, "}{cl.dispatchers} dispatchers, {cl.cells} closure \
+    cells{if cl.ok && cl.dispatchers == 0 then "" else " (rule R11: a function value survives to a closure)"}"
   -- the Nat twin, by Lean
   freeze o p f.natTwin
   let c ← exec "lean" ["-c", (p.out / s!"{f.natTwin}.c").toString, s!"{f.natTwin}.lean"] (cwd := some p.dir)
@@ -777,11 +936,14 @@ def build (o : Opts) (f : FixtureSpec) : IO Bool := do
     ("ixcc", toJson ixcc), ("ixcc_sha256", toJson (← sha256 ixcc)),
     ("ix", toJson ix), ("ix_version", toJson (trim (← exec ix ["--version"]).stdout)),
     ("subject_mode", toJson certifiedMode), ("verify", toJson v), ("provenance", toJson prov),
+    ("fir_closures", toJson cl), ("closure", toJson cs),
     ("subject_sha256", toJson (← sha256 p.subject)),
     ("nat_bignat", toJson bignat), ("gmp", toJson gmp), ("gmp_bwl", toJson gmpBwl),
     ("launch", toJson launch)]
   IO.FS.writeFile (p.out / "build.json") (j.pretty ++ "\n")
-  return v.ok && prov.covered
+  -- R11: a function value that survives to a closure fails the build (every fixture and rule probe showed 0
+  -- dispatchers at `fb227f160f` and `8063798f67`; the open probe `ixmp-rule-closure-int` is expected to fail here).
+  return v.ok && prov.covered && cl.ok && cl.dispatchers == 0
 
 /-! ## Differential test (I5 (c)) -/
 

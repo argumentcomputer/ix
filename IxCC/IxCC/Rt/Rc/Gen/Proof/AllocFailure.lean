@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Gen.Proof.AllocBump
 import IxCC.Rt.Rc.Gen.Proof.AllocatorMetadata
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
@@ -43,7 +45,7 @@ theorem alloc_short (mem : X86.Memory) (context cell limit : Word) (L : CellLayo
 
 
 theorem AllocatorReady.reserve_short
-    {heap addresses mem external context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external context base bump limit slots lists}
     (h : AllocatorReady cmax heap addresses mem external context base bump limit slots lists)
     {L : CellLayout} {cls : Nat} (hL : L.ok = true) (hcl : L.cls? = some cls)
     (hempty : lists (cls) = [])

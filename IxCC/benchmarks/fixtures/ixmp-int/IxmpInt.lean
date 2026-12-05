@@ -135,6 +135,10 @@ def obsI (obs : Bool) (r : IxMP.Integer) : Nat :=
 def obsN (obs : Bool) (r : IxMP.Natural) : Nat :=
   if obs then checksumInt r.limbs false else low16Int r.limbs false
 
+/-- The observation of a pair (the pairs of one division): the two observations, each below `2^62`. -/
+def obsP (obs : Bool) (p : IxMP.Integer × IxMP.Integer) : Nat :=
+  obsI obs p.1 % 4611686018427387904 + obsI obs p.2 % 4611686018427387904
+
 /-- The operation `base` on `x`, `y`. -/
 def run (obs : Bool) (base : Nat) (x y : IxMP.Integer) : Nat :=
   if base == 0 then obsI obs (IxMP.Integer.add x y)
@@ -163,6 +167,10 @@ def run (obs : Bool) (base : Nat) (x y : IxMP.Integer) : Nat :=
   else if base == 24 then obsI obs (IxMP.Integer.fmod x y)
   else if base == 25 then obsI obs (IxMP.Integer.bdiv x y.mag)
   else if base == 26 then obsI obs (IxMP.Integer.bmod x y.mag)
+  else if base == 36 then obsP obs (IxMP.Integer.tdivTmod x y)
+  else if base == 37 then obsP obs (IxMP.Integer.edivEmod x y)
+  else if base == 38 then obsP obs (IxMP.Integer.fdivFmod x y)
+  else if base == 39 then obsP obs (IxMP.Integer.bdivBmod x y.mag)
   else obsN obs (IxMP.Natural.mulFast x.mag y.mag)
 
 def benchLoop (base : Nat) (x x2 y : IxMP.Integer) : Nat → Nat → Nat

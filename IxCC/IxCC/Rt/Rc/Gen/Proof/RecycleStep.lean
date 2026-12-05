@@ -4,13 +4,15 @@ import IxCC.Rt.Rc.Gen.Proof.PartitionRecycle
 /-! Finished-parent release composition: free-list separation follows from
 the actual live/pending/free partition, rather than a fresh semantic premise. -/
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Proof
 
 theorem ReleaseInvariant.pending_free_separation
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (hk : parent.kind ≠ .free)
     {cls : Nat} {address : Word} (ha : address ∈ lists cls) :
@@ -31,7 +33,7 @@ theorem ReleaseInvariant.pending_free_separation
   · rcases hd with hd | hd <;> omega
 
 theorem ReleaseInvariant.recycle_chain
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent : Slot} (hp : parent ∈ slots) (hk : parent.kind ≠ .free)
     (hr : ∀ j < 8, mem.readable (parent.address+UInt64.ofNat j) = true) :

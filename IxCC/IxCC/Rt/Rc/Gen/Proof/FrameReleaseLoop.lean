@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Gen.Proof.FramePointProgress
 import IxCC.Rt.Rc.Gen.Proof.DecShared
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
@@ -9,9 +11,9 @@ open IxCC.Own IxCC.Own.Rc
 
 /-- The real complete release loop additionally preserves all protected
 bytes. This companion retains the previously validated unframed interface. -/
-theorem ReleasePoint.reaches_empty_frame (p : ReleasePoint) {addresses external context base bump limit}
+theorem ReleasePoint.reaches_empty_frame (p : ReleasePoint nc) {addresses external context base bump limit}
     (hp : p.Valid cmax addresses external context base bump limit) :
-    ∃ final : ReleasePoint, ∃ charges,
+    ∃ final : ReleasePoint nc, ∃ charges,
       final.Valid cmax addresses external context base bump limit ∧
       final.current = none ∧ final.frames = [] ∧
       dropAll p.heap (p.current.toList ++ cursorTokens p.frames) = some final.heap ∧
@@ -28,7 +30,7 @@ theorem ReleasePoint.reaches_empty_frame (p : ReleasePoint) {addresses external 
 termination_by p.rank
 decreasing_by exact hn.2.1
 
-theorem ReleasePoint.release_complete_frame (p : ReleasePoint) {addresses external context base bump limit}
+theorem ReleasePoint.release_complete_frame (p : ReleasePoint nc) {addresses external context base bump limit}
     (hp : p.Valid cmax addresses external context base bump limit) :
     ∃ heap' mem' slots' lists' clock,
       dropAll p.heap (p.current.toList ++ cursorTokens p.frames) = some heap' ∧

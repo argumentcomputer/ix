@@ -8,6 +8,8 @@ import IxCC.Cfg.Rc.Proof.Physical.Placement
 simulation, or liveness of every stale environment entry is assumed. -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC IxCC.Own IxCC.Own.Rc
 open IxCC.Rt.Rc.Procs
 
@@ -33,7 +35,7 @@ def savedStack {addresses : AddressMap} (saved : List (SavedCaller addresses)) :
 /-- This is the token/denotation projection of the RC replay's full ownership
 state. Join views remain in the original state; no unsupported reconstruction after dropping
 a captured variable is claimed by this smaller boundary. -/
-structure Tokens (H : Heap) (external : Nat → Nat) (held : List RVal)
+structure Tokens (H : Heap nc) (external : Nat → Nat) (held : List RVal)
     (live : List Fir.Var) (ρf : Fir.Env) (ρo : Own.Env) (roots : List RVal) : Prop where
   den : Own.Plain.EnvDen H live ρf ρo
   exactRoots : Own.Plain.EnvRoots ρo live roots
@@ -44,7 +46,7 @@ structure Tokens (H : Heap) (external : Nat → Nat) (held : List RVal)
 This is a local boundary relation, not a premise claiming whole-run reachability.
 It must ultimately be constructed by the checked execution induction. -/
 structure Boundary (F : Fir.Program) (P : Cfg.Rc.Program) (addresses : AddressMap)
-    (saved : List (SavedCaller addresses)) (H : Heap) (external : Nat → Nat)
+    (saved : List (SavedCaller addresses)) (H : Heap nc) (external : Nat → Nat)
     (live : List Fir.Var) (ρf : Fir.Env) (ρo : Own.Env) (roots : List RVal)
     (fr : Cfg.Frame) (target : Lir.Frame) (bound : Nat)
     (joins : List Own.Plain.JEntry) (code : Own.Plain.Code) : Prop where
@@ -55,7 +57,7 @@ structure Boundary (F : Fir.Program) (P : Cfg.Rc.Program) (addresses : AddressMa
 
 /-- The consumed value is obtained from actual variable evaluation. Aliases
 in the remaining live roots or suspended callers retain their multiplicity. -/
-theorem Tokens.decrement {H : Heap} {external : Nat → Nat} {held roots : List RVal}
+theorem Tokens.decrement {H : Heap nc} {external : Nat → Nat} {held roots : List RVal}
     {x : Fir.Var} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (before : Tokens H external held (x :: live) ρf ρo roots) :
     ∃ value remaining H', ρo.get? x = some value ∧ roots = value :: remaining ∧

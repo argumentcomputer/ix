@@ -5,9 +5,10 @@ import IxMP.Nat.Div
 /-! # Rule probe `ixmp-rule-closure-int` (rule R11, lane S): `ixmp-int`'s subject, the divisions in lane A's
 first concrete form
 
-The R11 probe: `ixmp-int`'s program (`IxmpInt.lean`) with exactly one definition changed, `IxmpIntDiv.bdiv`,
-which here is lane A's `41064aaabe` form `bdivWith Natural.div Natural.mod x m` (the generic definition applied
-to two function values) instead of the first-order body `ixmp-int` uses. `bdivWith` is not recursive and is
+The R11 probe: `ixmp-int`'s program (`IxmpInt.lean`) with the eight divisions in lane A's first concrete form
+(`41064aaabe`: each the generic `…With` definition applied to `Natural.div`, `Natural.mod`), under `IxmpIntDiv`.
+At `149cdcc614` `ixmp-int` was this program with only `bdiv` first-order, and passed: so `bdiv`, i.e. `bdivWith
+Natural.div Natural.mod x m` (the generic definition applied to two function values), is the one that boxes. `bdivWith` is not recursive and is
 not inlined into its caller (in the Fir of lane A's closure it is a function of its own, with `edivWith` and
 `emodWith` inlined into it; P3 inlines non-recursive callees of at most 128 nodes, `Anf.Inline.Budgets.size`);
 P4's default oracle specialises only self-recursive callees (`Anf.Specialize.fixedMask`), so `div` and `mod`

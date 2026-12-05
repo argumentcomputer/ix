@@ -17,6 +17,8 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
 open Lir
 open IxCC.Own (RVal Heap Body)
 open IxCC.Own.Rc (Balance refsIn setCell dropAll releaseOne balance_free)
@@ -32,7 +34,7 @@ open IxCC.X86 (Memory)
 cell's first word and its class's free-list head (`ProtectedFrame`, `LiveTagPreserved`), charges
 nothing, and returns `1`. -/
 theorem freeLeaf_release_unified {P : Program} {fn : FunId} (hfn : P.funcs[fn]? = some freeLeaf)
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {value : RVal} {word context base bump limit : Word}
     {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem

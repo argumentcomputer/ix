@@ -650,6 +650,15 @@ theorem packedOpsExtract_callees (t : Rt.Rc.Array.Ops.Fns) (pw : X86.Width) :
 /-- The element copy calls nothing (lane D). -/
 theorem opsCopy_callees (k : Rt.Rc.Array.ElemKind) : callees (Rt.Rc.Array.Ops.copy k) = [] := rfl
 
+/-- The count-free push wrapper calls its kind's `ops.alloc` (the empty array) and `Ops.pushUniq`
+(lane D, D3). -/
+theorem pushUniqWrap_callees (t : Rt.Rc.Array.ArrWrapperFns) (k : Rt.Rc.Array.ElemKind)
+    (f : Lir.FunId) : callees (Rt.Rc.Array.wrapPushUniqRawK t k f) = [t.ops.alloc, f] := rfl
+
+/-- `Ops.pushUniq` allocates and copies (growth), with no count load, test or write (lane D, D3). -/
+theorem opsPushUniq_callees (t : Rt.Rc.Array.Ops.Fns) (k : Rt.Rc.Array.ElemKind) :
+    callees (Rt.Rc.Array.Ops.pushUniq t k) = [t.alloc, t.copy] := rfl
+
 /-- All packed widths in `Cfg.Rc.ArrayNative`'s layout order. -/
 def allPackedWidths : List X86.Width := [.w8, .w32, .w64, .w16]
 
@@ -710,6 +719,12 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     (allElemKinds.filter setUniqDoesRc).map (Cfg.Rc.ArrayUniq.setUniqId layout)
   let ensureUniqWrappers : List Lir.FunId :=
     allElemKinds.map (Cfg.Rc.ArrayUniq.ensureUniqId layout)
+  -- The count-free push (lane D, D3; `+118..125`): `Ops.pushUniq` and its wrapper allocate (the
+  -- empty array, growth) and count nothing (`pushUniqWrap_callees`, `opsPushUniq_callees`,
+  -- `packedAlloc_callees`, `opsCopy_callees`): allocation procedures only.
+  let pushUniqProcs : List Lir.FunId :=
+    allPackedWidths.flatMap fun pw =>
+      [Cfg.Rc.ArrayNative.opsPushUniqId layout pw, Cfg.Rc.ArrayNative.pushUniqWrapId layout pw]
   let rcProcs :=
     [layout.incWrapper, layout.decWrapper, layout.incProc, layout.decProc,
      drop, ops.incs,
@@ -719,7 +734,8 @@ def arrayRcProcIds (layout : Cfg.Rc.Native.Layout) (drop : Lir.FunId) :
     (ctorIdxs.flatMap fun i => [layout.allocProc i, layout.allocWrapper i]) ++
     [ops.alloc, wf.set, wf.push, wf.pop, wf.extract, wf.copySlice,
      wf.ofList, wf.consCell, wf.toList] ++
-    mutArrWrappers ++ packedAllocOps ++ packedMutOps ++ mutPackedWrappers ++ ensureUniqWrappers
+    mutArrWrappers ++ packedAllocOps ++ packedMutOps ++ mutPackedWrappers ++ ensureUniqWrappers ++
+    pushUniqProcs
   (rcProcs, allocProcs)
 
 /-- Exact `(rcProcs, allocProcs)` runtime `Lir.FunId` lists for a plain-RC

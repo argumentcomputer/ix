@@ -146,4 +146,84 @@ private def sharedDrop : Own.Plain.Code :=
 #guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramDrop .leaf [] .leaf ([true], false)).get? 0 ==
   some true
 
+/-- D3: a fresh array pushed onto: a count-free push (the record is keyed by the pushed variable). -/
+private def freshPush : Own.Plain.Code :=
+  .bind 1 (.prim (.arr .empty) [.lit (.nat 0)])
+    (.bind 2 (.prim (.arr .push) [.var 1, .lit (.nat 7)]) (.ret (.var 2)))
+
+#guard (Cfg.Rc.DropUniq.collectFun (mkFun []) freshPush).get? 1 == some true
+
+/-- D3: an array shared (`inc`) then pushed onto: the counted push. -/
+private def sharedPush : Own.Plain.Code :=
+  .bind 1 (.prim (.arr .empty) [.lit (.nat 0)])
+    (.act (.inc 1 1) (.bind 2 (.prim (.arr .push) [.var 1, .lit (.nat 7)])
+      (.act (.dec 1) (.ret (.var 2)))))
+
+#guard (Cfg.Rc.DropUniq.collectFun (mkFun []) sharedPush).get? 1 == some false
+
+-- D3: a parameter pushed onto: counted unless the `uniqs` mask makes it unique.
+private def paramPush : Own.Plain.Code :=
+  .bind 1 (.prim (.arr .push) [.var 0, .lit (.nat 7)]) (.ret (.var 1))
+
+#guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramPush).get? 0 == some false
+#guard (Cfg.Rc.DropUniq.collectFun (mkFun [0]) paramPush .leaf [] .leaf ([true], false)).get? 0 ==
+  some true
+
 end IxCCTests.Fences.DropUniq
+
+/-! ### D3: the count-free push (lane D): the classification's push clause, the procedures'
+specifications, the lowering's lookups and dispatch, and the text checks `DefAsserts` uses. -/
+
+/-- info: 'IxCC.Cfg.Rc.DropUniq.recordPush_preserves_false' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.recordPush_preserves_false
+
+/-- info: 'IxCC.Cfg.Rc.DropUniq.recordPush_self' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.recordPush_self
+
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.bind' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.bind
+
+/-- info: 'IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.classifiedPush' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.DropUniq.UniqDecsOkSome.classifiedPush
+
+/-- info: 'IxCC.Cfg.Rc.ArrayNative.staticPush_packed' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.ArrayNative.staticPush_packed
+
+/-- info: 'IxCC.Rt.Rc.Array.pushUniq_room' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.pushUniq_room
+
+/-- info: 'IxCC.Rt.Rc.Array.pushUniq_grow_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.pushUniq_grow_step
+
+/-- info: 'IxCC.Rt.Rc.Array.pushUniq_grow_refuses' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Rt.Rc.Array.pushUniq_grow_refuses
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.evalArr_push_ne_trap' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.evalArr_push_ne_trap
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.wrapPushUniqRawK_spec_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.wrapPushUniqRawK_spec_ok
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arr_wrapPushUniq_spec' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arr_wrapPushUniq_spec
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRaw_opsPushUniq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrRaw_opsPushUniq
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrRaw_wrapPushUniq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrRaw_wrapPushUniq
+
+/-- info: 'IxCC.Cfg.Rc.Proof.Array.arrConsume_prim_arr' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.Proof.Array.arrConsume_prim_arr
+
+/-- info: 'IxCC.Cfg.Rc.ArrayInline.inlineProgram_sim' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.ArrayInline.inlineProgram_sim
+
+/-- info: 'IxCC.Cfg.Rc.ArrayInline.inlineProgram_sim_clock' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Cfg.Rc.ArrayInline.inlineProgram_sim_clock
+
+/-- info: 'IxCC.Recheck.DefAsserts.pushUniqWrap_callees' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.pushUniqWrap_callees
+
+/-- info: 'IxCC.Recheck.DefAsserts.opsPushUniq_callees' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Recheck.DefAsserts.opsPushUniq_callees

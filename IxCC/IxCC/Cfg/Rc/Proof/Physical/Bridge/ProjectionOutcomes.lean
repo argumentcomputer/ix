@@ -20,6 +20,8 @@ immediate when `y` is one. The increment the canonical producer places right aft
 is a separate `inc` (`physical_inc`'s borrowed case). -/
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge.Scalar
+
+variable {nc : Bool}
 open IxCC IxCC.Cfg.Rc IxCC.Cfg.Rc.Native
 open IxCC.Cfg.Rc.Native.Spec IxCC.Rt.Rc.Procs IxCC.Cfg.Rc.Proof.Physical.Bridge
 open IxCC.Own.Plain (Ctx JCtx checkCode)
@@ -31,7 +33,7 @@ variable {F : Fir.Program} {bodies : Src.NatMap Own.Plain.Code} {P : Program}
   {uniqs : Own.Plain.UniqSigs}
 
 private theorem proj_asCtor_field_immUniq {ctors : List Lam.CtorInfo} {strictCtor0 : Bool}
-    {H : Own.Heap} {K : Lam.Known}
+    {H : Own.Heap nc} {K : Lam.Known}
     {parent v : Own.RVal} {key : Key.CtorKey} {fields : List Own.RVal}
     (himm : Own.Plain.ImmVal parent) (hc : parent.asCtor K H = some (key, fields)) (hm : v ∈ fields) :
     Own.Plain.ImmUniq ctors v strictCtor0 := by

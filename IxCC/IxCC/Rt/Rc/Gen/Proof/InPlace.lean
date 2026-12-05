@@ -24,6 +24,8 @@ release of the reused cell takes that `0` for a cell (the negative controls F an
 
 set_option autoImplicit false
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open Lir
 open IxCC.Rt.Proof
 open IxCC.Rt.Rc.Procs (AddressMap valueWord Slot SlotKind ObjectFrame FreeChain cursorTokens
@@ -76,7 +78,7 @@ theorem relabelSlot_free (old fresh : Nat) (slot : Slot) :
   · rw [hsame]
 
 /-- Two slots of different kinds are different slots, so their storage is disjoint. -/
-theorem ArenaPartition.separate {cmax : Nat} {heap : Heap} {addresses : AddressMap}
+theorem ArenaPartition.separate {cmax : Nat} {heap : Heap nc} {addresses : AddressMap}
     {base bump limit : Word} {slots : List Slot}
     (p : ArenaPartition cmax heap addresses base bump limit slots) {s t : Slot}
     (hs : s ∈ slots) (ht : t ∈ slots) (hne : s.kind ≠ t.kind) :
@@ -93,7 +95,7 @@ theorem ArenaPartition.separate {cmax : Nat} {heap : Heap} {addresses : AddressM
 
 /-- The partition after the reuse: the reused cell's slot is the fresh location's, at the same
 address and class. -/
-theorem ArenaPartition.relabel {cmax : Nat} {heap : Heap} {addresses : AddressMap}
+theorem ArenaPartition.relabel {cmax : Nat} {heap : Heap nc} {addresses : AddressMap}
     {base bump limit : Word} {slots : List Slot}
     (p : ArenaPartition cmax heap addresses base bump limit slots)
     {l : Nat} {a : Word} {b b' : Body} (hc : heap.cell? l = some (.live 1 .dyn b))
@@ -203,7 +205,7 @@ theorem freeChain_frame {before after : X86.Memory} {chain : List Word}
       ih free.2 (fun x hx word hw => frame x (by simp [hx]) word hw)⟩
 
 /-- At the idle cutpoint the balanced tokens are the external ones. -/
-theorem balance_idle {heap : Heap} {external : Nat → Nat} {tokens : List RVal} :
+theorem balance_idle {heap : Heap nc} {external : Nat → Nat} {tokens : List RVal} :
     Balance heap (fun k => external k + refsIn k tokens) ((none : Option RVal).toList ++ cursorTokens []) ↔
       Balance heap external tokens := by
   have z : ∀ k, refsIn k ((none : Option RVal).toList ++ cursorTokens []) = 0 := by
@@ -221,7 +223,7 @@ theorem balance_idle {heap : Heap} {external : Nat → Nat} {tokens : List RVal}
     dsimp only
     omega
 
-theorem live_of_dynCount {heap : Heap} {k : Nat} (h : 0 < dynCount heap k) :
+theorem live_of_dynCount {heap : Heap nc} {k : Nat} (h : 0 < dynCount heap k) :
     ∃ r body, heap.cell? k = some (.live r .dyn body) := by
   unfold dynCount at h
   split at h
@@ -233,7 +235,7 @@ theorem live_of_dynCount {heap : Heap} {k : Nat} (h : 0 < dynCount heap k) :
 /-- In-place reuse: a unique cell's storage holds the new body when the new body has the same
 class and every field has a word. No free list, bump pointer or other cell changes; the fresh
 abstract location is mapped to the old address. -/
-theorem inPlace_ready {cmax : Nat} {heap : Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem inPlace_ready {cmax : Nat} {heap : Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     {external : Nat → Nat} {l : Nat} {a : Word} {b b' : Body} {rest kept : List RVal}
     (h : AllocatorReady cmax heap addresses mem (fun k => external k + refsIn k (.loc l :: rest))

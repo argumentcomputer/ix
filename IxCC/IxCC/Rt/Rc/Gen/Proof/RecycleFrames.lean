@@ -4,13 +4,15 @@ import IxCC.Rt.Rc.Gen.Proof.ObjectFrame
 import IxCC.Rt.Rc.Gen.Proof.CursorPreserve
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
 open IxCC.Own IxCC.Own.Rc
 
 theorem ReleaseInvariant.recycle_slot_frame
-    {heap addresses mem external current frames context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frames context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current frames context base bump limit slots lists)
     {parent slot : Slot} (hp : parent ∈ slots) (hs : slot ∈ slots) (hne : slot ≠ parent)
     (oldHead : Word) :
@@ -31,7 +33,7 @@ theorem ReleaseInvariant.recycle_slot_frame
       (freeHeadAddress context (UInt64.ofNat parent.cls)) parent.address _ .w64 hfit
       (h.head_fit parent.cls vp.1 vp.2.1) hh.symm)
 
-theorem CursorChain.frame {addresses heap before after frames}
+theorem CursorChain.frame {addresses} {heap : Own.Heap nc} {before after frames}
     (h : CursorChain addresses heap before frames)
     (hf : ∀ frame ∈ frames,
       ObjectFrame before after frame.address (cellBytesOf frame.original.ctor)) :

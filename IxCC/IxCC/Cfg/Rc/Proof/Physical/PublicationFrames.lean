@@ -5,11 +5,13 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Rc.Procs
 
-theorem partition_intervals {heap : Own.Heap} {addresses : AddressMap}
+theorem partition_intervals {heap : Own.Heap nc} {addresses : AddressMap}
     {base bump limit : Word} {slots : List Slot}
     (partition : Gen.ArenaPartition maxClass heap addresses base bump limit slots)
     {first second : Slot} (hm : first ∈ slots) (hn : second ∈ slots)
@@ -24,7 +26,7 @@ theorem partition_intervals {heap : Own.Heap} {addresses : AddressMap}
   have same : first = second := Option.some.inj (hi.symm.trans hj)
   exact different (congrArg Slot.address same)
 
-theorem publication_slot_frame {heap : Own.Heap} {addresses : AddressMap}
+theorem publication_slot_frame {heap : Own.Heap nc} {addresses : AddressMap}
     {base bump limit : Word} {slots : List Slot}
     (partition : Gen.ArenaPartition maxClass heap addresses base bump limit slots)
     {chosen other : Slot} (hm : chosen ∈ slots) (hn : other ∈ slots)
@@ -48,7 +50,7 @@ theorem publication_slot_frame {heap : Own.Heap} {addresses : AddressMap}
 
 /-- Publication changes only the reserved slot's payload, so all previously
 live cells retain their concrete bytes and their original address map. -/
-theorem publication_old_live {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem publication_old_live {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) (reserved : chosen.kind = .reserved)

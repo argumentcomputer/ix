@@ -859,3 +859,45 @@ on a subset of
 
 /-- info: 'IxMP.Natural.toNat_mod22' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.toNat_mod22
+
+/-! ## Quotient and remainder from one long division (`IxMP.Natural.divMod`) -/
+
+/-- info: 'IxMP.Natural.divMod_ok' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divMod_ok
+
+/-- info: 'IxMP.Natural.toNat_divMod_fst' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divMod_fst
+
+/-- info: 'IxMP.Natural.toNat_divMod_snd' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divMod_snd
+
+/-! ## Divide-and-conquer decimal printing (`IxMP.Nat.Decimal`: `decTop`, `decPad`, `padLoop`, `chunkPow`) -/
+
+/-- info: 'IxMP.Natural.window_push_zero' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.window_push_zero
+
+/-- info: 'IxMP.Natural.padDigitsNat_succ' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Natural.padDigitsNat_succ
+
+/-- info: 'IxMP.Natural.padDigitsNat_add' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.padDigitsNat_add
+
+/-- info: 'IxMP.Natural.padLoop_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.padLoop_eq
+
+/-- info: 'IxMP.Natural.chunkCount_eq' does not depend on any axioms -/
+#guard_msgs in #print axioms IxMP.Natural.chunkCount_eq
+
+/-- info: 'IxMP.Natural.toNat_chunkPow' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_chunkPow
+
+/-- info: 'IxMP.Natural.decPad_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.decPad_eq
+
+/-- info: 'IxMP.Natural.decTop_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.decTop_eq
+
+/-! ## Rule R15: `decLoop` by a step bound -/
+
+/-- info: 'IxMP.Natural.decLoopF_eq' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.decLoopF_eq

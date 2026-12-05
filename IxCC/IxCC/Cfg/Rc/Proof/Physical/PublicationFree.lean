@@ -3,6 +3,8 @@ import IxCC.Rt.Rc.Gen.Proof.Scanned
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Gen (fieldsClass)
 open IxCC.Lir
 open IxCC.Rt IxCC.Rt.Rc IxCC.Rt.Proof IxCC.Rt.Rc.Procs
@@ -17,7 +19,7 @@ theorem freeChain_words {before after : X86.Memory} {chain : List Word}
     exact ⟨frame address (by simp) _ free.1,
       ih free.2 (fun a ha word hw => frame a (by simp [ha]) word hw)⟩
 
-theorem publication_free_chains {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem publication_free_chains {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) (reserved : chosen.kind = .reserved)
@@ -38,7 +40,7 @@ theorem publication_free_chains {heap : Own.Heap} {addresses : AddressMap} {mem 
   have oldWord : WordAt mem (slot.address + UInt64.ofNat 0) word := by simpa using represented
   simpa using frame.word (offset := 0) (by omega) oldWord
 
-theorem publication_head_frame {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem publication_head_frame {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) {fields : Nat}
@@ -61,7 +63,7 @@ theorem publication_head_frame {heap : Own.Heap} {addresses : AddressMap} {mem :
   · left; omega
   · right; omega
 
-theorem publication_free_heads {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem publication_free_heads {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     {external : Nat → Nat} {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (idle : Gen.ReleaseInvariant maxClass heap addresses mem external none [] context base bump limit slots lists)
     {chosen : Slot} (member : chosen ∈ slots) {fields : Nat}

@@ -20,6 +20,8 @@ driving the concrete native LIR wrapper (`decrementWrapper`, `mkReuseWrapper` / 
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native.Spec
+
+variable {nc : Bool}
 open IxCC.Cfg.Rc.Native IxCC.Rt.Rc
 open IxCC.Cfg.Rc.Proof.Physical.Bridge IxCC.Rt.Rc.Procs IxCC.Own IxCC.Own.Rc
 open IxCC.Own.Plain (Ctx JCtx checkCode)
@@ -202,7 +204,7 @@ private theorem listRel_getElem {α β : Type} {R : α → β → Prop} :
     | zero => simp at hj; subst hj; exact ⟨y, rfl, hxy⟩
     | succ j' => exact hget j' u hj
 
-private theorem reusedHeap_size (H : Heap) (l : Nat) (b' : Body) :
+private theorem reusedHeap_size (H : Heap nc) (l : Nat) (b' : Body) :
     (reusedHeap H l b').size = H.size + 1 := by
   unfold reusedHeap
   simp only [Own.Heap.alloc, Own.Heap.size, Array.size_push]
@@ -347,7 +349,7 @@ private theorem dropSlot_inv {Γ : Ctx} {s : Nat} {Γ' : Ctx}
     simp only [hc, ↓reduceIte, Except.ok.injEq] at h
     exact ⟨rfl, h.symm⟩
 
-private theorem heapHistory_reuseCell {H H' : Heap} {l : Nat} {b' : Body}
+private theorem heapHistory_reuseCell {H H' : Heap nc} {l : Nat} {b' : Body}
     (hc : H.cell? l = some (.live 1 .dyn b'))
     {b'' : Body} (hrc : reuseCell H l b'' = some (.loc H.size, H'))
     (addresses : AddressMap) (address : Lir.Word) :

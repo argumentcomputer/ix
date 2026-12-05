@@ -4,6 +4,8 @@ import IxCC.Rt.Rc.Gen.Proof.AdvancePlacement
 import IxCC.Rt.Rc.Gen.Proof.AdvanceFree
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open IxCC.Rt.Proof
 open Lir
@@ -12,7 +14,7 @@ open IxCC.Own IxCC.Own.Rc
 /-- Complete next-child invariant transition under the actual scan-byte
 write. The independently proved resume_step supplies its real Lir path. -/
 theorem ReleaseInvariant.advance_complete_details
-    {heap addresses mem external top tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external top tail context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external none (top :: tail)
       context base bump limit slots lists)
     (hv : top.visited < top.original.ctor.nobj)

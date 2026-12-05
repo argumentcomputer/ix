@@ -3,12 +3,14 @@ import IxCC.Own.Plain.Proof.Prefixes
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Proof.Physical.Bridge
+
+variable {nc : Bool}
 open IxCC IxCC.Own IxCC.Own.Rc
 
 /-- Constructor compatibility survives the actual source count/release
 operation. This does not require source values in omitted registers to have
 physical constructor representations. -/
-theorem HeapCtorOk.evalAction {tables : Rt.Lower.Tables} {H H' : Heap}
+theorem HeapCtorOk.evalAction {tables : Rt.Lower.Tables} {H H' : Heap nc}
     {ρ : Own.Env} {action : Own.Plain.Action}
     (before : HeapCtorOk tables H) (result : Own.Plain.evalAction ρ H action = .ok H') :
     HeapCtorOk tables H' := by
@@ -34,7 +36,7 @@ theorem HeapCtorOk.evalAction {tables : Rt.Lower.Tables} {H H' : Heap}
         subst H'
         exact HeapCtorOk.dropAll H [value] before operation
 
-theorem HeapCtorOk.evalActions {tables : Rt.Lower.Tables} {H H' : Heap}
+theorem HeapCtorOk.evalActions {tables : Rt.Lower.Tables} {H H' : Heap nc}
     {ρ : Own.Env} {actions : List Own.Plain.Action}
     (before : HeapCtorOk tables H) (result : Own.Plain.evalActions ρ H actions = .ok H') :
     HeapCtorOk tables H' := by

@@ -2,10 +2,12 @@ import IxCC.Cfg.Rc.Proof.Physical.Placement
 
 set_option autoImplicit false
 namespace IxCC.Cfg.Rc.Native
+
+variable {nc : Bool}
 open IxCC.Rt.Rc
 open IxCC.Rt.Rc.Procs
 
-theorem heapLive_fieldBounded {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem heapLive_fieldBounded {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     (live : Gen.HeapLive heap addresses mem) {location refs : Nat} {body : Own.Body}
     (cell : heap.cell? location = some (.live refs .dyn body)) :
     Own.Plain.ValuesBounded heap.size body.fields := by
@@ -20,7 +22,7 @@ theorem heapLive_fieldBounded {heap : Own.Heap} {addresses : AddressMap} {mem : 
 existing live representation, even if the chosen physical address is retained
 by dead-location mappings. Its separation from live storage is checked when
 the newly allocated cell is added, not by global address-map injectivity. -/
-theorem heapLive_placeFresh {heap : Own.Heap} {addresses : AddressMap} {mem : X86.Memory}
+theorem heapLive_placeFresh {heap : Own.Heap nc} {addresses : AddressMap} {mem : X86.Memory}
     (live : Gen.HeapLive heap addresses mem) (address : Lir.Word) :
     Gen.HeapLive heap (placeFresh addresses heap.size address) mem := by
   refine {cell := ?_, fields_live := live.fields_live, disjoint := ?_}

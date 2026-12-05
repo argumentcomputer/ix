@@ -17,8 +17,10 @@ import IxMP.Nat.Proof.Cmp
   (`IxMP.Natural.gcd_unimodular`). Otherwise, or when neither result is below `y`, one Euclid step;
 * otherwise one Euclid step: `gcd y (x % y)` (`IxMP.Natural.mod`).
 
-The recursion is measured by `y.toNat`; every recursive call is guarded by a test that makes its second
-argument smaller (`blt`, or `mod`'s bound). Proved in `IxMP.Nat.Proof.Gcd`
+The recursion is measured by `y.toNat`; every recursive call is guarded by a run-time test that makes its
+second argument smaller (`blt`), so the termination argument refers to no correctness theorem (rule R15:
+`lt_of_blt` only); the Euclid step `gcd y (x % y)` is taken under `blt (x % y) y`, which `toNat_gcd` proves
+always holds (its other branch, returning `x`, is unreachable). Proved in `IxMP.Nat.Proof.Gcd`
 (`toNat_gcd : (gcd x y).toNat = Nat.gcd x.toNat y.toNat`).
 -/
 
@@ -55,7 +57,9 @@ def gcd (x y : Natural) : Natural :=
         let q := m[1]
         let r := m[2]
         let z := q ||| r
-        if _hz : z = 0 then gcd y (mod x y)
+        if _hz : z = 0 then
+          let e := mod x y
+          if _he : blt e y = true then gcd y e else x
         else
           let p := m[0]
           let s := m[3]
@@ -73,13 +77,27 @@ def gcd (x y : Natural) : Natural :=
                 else
                   let a := sub t1 u1
                   if _hc' : blt a y = true then gcd b a
-                  else gcd y (mod x y)
-              else gcd y (mod x y)
-            else gcd y (mod x y)
-          else gcd y (mod x y)
-      else gcd y (mod x y)
-    else gcd y (mod x y)
-  else gcd y (mod x y)
+                  else
+                    let e := mod x y
+                    if _he : blt e y = true then gcd y e else x
+              else
+                let e := mod x y
+                if _he : blt e y = true then gcd y e else x
+            else
+              let e := mod x y
+              if _he : blt e y = true then gcd y e else x
+          else
+            let e := mod x y
+            if _he : blt e y = true then gcd y e else x
+      else
+        let e := mod x y
+        if _he : blt e y = true then gcd y e else x
+    else
+      let e := mod x y
+      if _he : blt e y = true then gcd y e else x
+  else
+    let e := mod x y
+    if _he : blt e y = true then gcd y e else x
 termination_by y.toNat
 decreasing_by
   all_goals
@@ -87,6 +105,6 @@ decreasing_by
     | exact lt_of_blt _hlt
     | exact lt_of_blt _hc
     | exact lt_of_blt _hc'
-    | exact mod_lt_of_size x y h0
+    | exact lt_of_blt _he
 
 end IxMP.Natural

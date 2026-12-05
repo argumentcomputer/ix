@@ -16,6 +16,11 @@ no count may go.
 it. A slot release (`dropSlot s`, whose marker is a `dec` of the slot register `slotBase + s`,
 `Cfg.Rc.skeleton`) records `false` for that register, so no slot release is ever classified.
 
+D3 (the statically unique `push`): a binding `push`ing onto a variable `arr` records, under the key
+`arr`, whether `U.contains arr`. So `arr ↦ true` means every release of `arr` and every `push` onto
+`arr` happens while `U` holds `arr`; a `push` onto such a variable is lowered to the count-free
+`push` (`ArrayNative.staticPush`), as a release of it is to the static drop.
+
 `collectFun_sound` is the counterpart of `ArrayUniq.collectFun_sound`: the classification satisfies
 `UniqDecsOk` from the function's entry set, unconditionally. With `ArrayUniq.UOk Γ U` (every member
 of `U` is an immediate or in `Γ.uniq`), a classified `dec x` releases an immediate or a statically
@@ -40,15 +45,42 @@ abbrev ProgramUniqDecs := Src.NatMap UniqDecMap
 def ProgramUniqDecs.isUniqDec (D : ProgramUniqDecs) (f : Nat) (x : Fir.Var) : Bool :=
   (D.getD f .leaf).get? x == some true
 
+/-- The array a binding `push`es onto, when it is a variable (lane D, D3): the consuming use of a
+variable that the lowering specializes when it is unique, besides its release. -/
+def pushedVar? : Fir.Rhs → Option Fir.Var
+  | .prim (.arr .push) (.var arr :: _) => some arr
+  | _ => none
+
+/-- Record a binding: a `push` onto a variable `arr` records whether `U` holds `arr` (keyed by
+`arr`, as a release of `arr` is); any other binding records nothing. -/
+def recordPush (U : Src.NatSet) (m : UniqDecMap) (r : Fir.Rhs) : UniqDecMap :=
+  match pushedVar? r with
+  | some arr => recordBind m arr (U.contains arr)
+  | none => m
+
+theorem recordPush_preserves_false (U : Src.NatSet) (m : UniqDecMap) (r : Fir.Rhs) {y : Fir.Var}
+    (h : m.get? y = some false) : (recordPush U m r).get? y = some false := by
+  unfold recordPush
+  cases pushedVar? r with
+  | none => exact h
+  | some arr => exact recordBind_preserves_false m arr y _ h
+
+theorem recordPush_self {U : Src.NatSet} {m : UniqDecMap} {r : Fir.Rhs} {arr : Fir.Var}
+    (hr : pushedVar? r = some arr) (hu : U.contains arr = false) :
+    (recordPush U m r).get? arr = some false := by
+  unfold recordPush; rw [hr]; dsimp only; rw [hu]; exact recordBind_self_false m arr
+
 mutual
-/-- Replay the unique set over `c` (as `ArrayUniq.collectCode`), recording each release. -/
+/-- Replay the unique set over `c` (as `ArrayUniq.collectCode`), recording each release and each
+`push` onto a variable (both keyed by the variable consumed). -/
 def collectCode (slotBase : Nat) (U : Src.NatSet) (c : Own.Plain.Code) (uniqs : UniqSigs)
     (ctors : List Lam.CtorInfo) (jUniqs : JUniq) (m : UniqDecMap) : UniqDecMap :=
   match c with
   | .act (.inc x _) k => collectCode slotBase (U.erase x) k uniqs ctors jUniqs m
   | .act (.dec x) k =>
     collectCode slotBase (U.erase x) k uniqs ctors jUniqs (recordBind m x (U.contains x))
-  | .bind x r k => collectCode slotBase (stepUniqBind U x r uniqs ctors) k uniqs ctors jUniqs m
+  | .bind x r k =>
+    collectCode slotBase (stepUniqBind U x r uniqs ctors) k uniqs ctors jUniqs (recordPush U m r)
   | .ensureUnique dst src k =>
     collectCode slotBase (Src.NatSet.insert (U.erase src) dst) k uniqs ctors jUniqs m
   | .reset _ x _ _ _ k => collectCode slotBase (U.erase x) k uniqs ctors jUniqs m
@@ -117,7 +149,8 @@ theorem collectCode_preserves_false (slotBase : Nat) (U : Src.NatSet) (c : Own.P
     exact collectCode_preserves_false slotBase (U.erase x) k uniqs ctors jUniqs _
       (recordBind_preserves_false m x y (U.contains x) h)
   | .bind x r k =>
-    exact collectCode_preserves_false slotBase (stepUniqBind U x r uniqs ctors) k uniqs ctors jUniqs m h
+    exact collectCode_preserves_false slotBase (stepUniqBind U x r uniqs ctors) k uniqs ctors jUniqs _
+      (recordPush_preserves_false U m r h)
   | .ensureUnique dst src k =>
     exact collectCode_preserves_false slotBase (Src.NatSet.insert (U.erase src) dst) k uniqs ctors
       jUniqs m h
@@ -159,15 +192,17 @@ end
 mutual
 /-- The invariant the simulation carries beside `ArrayUniq.UniqSetsOk`: along `code`, from the
 replayed unique set `U`, every release `dec x` that `umap` classifies (`x ↦ true`) has
-`U.contains x = true` at that point, every slot release is unclassified, and every join body
-satisfies it from its entry set. -/
+`U.contains x = true` at that point, so has every `push` onto a classified variable (lane D, D3),
+every slot release is unclassified, and every join body satisfies it from its entry set. -/
 def UniqDecsOk (slotBase : Nat) (uniqs : UniqSigs) (ctors : List Lam.CtorInfo) (jUniqs : JUniq)
     (umap : UniqDecMap) (U : Src.NatSet) : Own.Plain.Code → Prop
   | .act (.inc x _) k => UniqDecsOk slotBase uniqs ctors jUniqs umap (U.erase x) k
   | .act (.dec x) k =>
     (umap.get? x = some true → U.contains x = true) ∧
     UniqDecsOk slotBase uniqs ctors jUniqs umap (U.erase x) k
-  | .bind x r k => UniqDecsOk slotBase uniqs ctors jUniqs umap (stepUniqBind U x r uniqs ctors) k
+  | .bind x r k =>
+    (∀ arr, pushedVar? r = some arr → umap.get? arr = some true → U.contains arr = true) ∧
+    UniqDecsOk slotBase uniqs ctors jUniqs umap (stepUniqBind U x r uniqs ctors) k
   | .ensureUnique dst src k =>
     UniqDecsOk slotBase uniqs ctors jUniqs umap (Src.NatSet.insert (U.erase src) dst) k
   | .reset _ x _ _ _ k => UniqDecsOk slotBase uniqs ctors jUniqs umap (U.erase x) k
@@ -220,7 +255,18 @@ theorem collectCode_sound (slotBase : Nat) (U : Src.NatSet) (c : Own.Plain.Code)
     · exact collectCode_sound slotBase (U.erase x) k uniqs ctors jUniqs
         (recordBind m x (U.contains x)) mFinal hExt
   | .bind x r k =>
-    exact collectCode_sound slotBase (stepUniqBind U x r uniqs ctors) k uniqs ctors jUniqs m mFinal hExt
+    constructor
+    · intro arr hr htrue
+      cases hu : U.contains arr with
+      | true => rfl
+      | false =>
+        exfalso
+        have hcol := collectCode_preserves_false slotBase (stepUniqBind U x r uniqs ctors) k uniqs
+          ctors jUniqs _ (recordPush_self (m := m) hr hu)
+        have hfalse := hExt arr hcol
+        rw [htrue] at hfalse; cases hfalse
+    · exact collectCode_sound slotBase (stepUniqBind U x r uniqs ctors) k uniqs ctors jUniqs
+        (recordPush U m r) mFinal hExt
   | .ensureUnique dst src k =>
     exact collectCode_sound slotBase (Src.NatSet.insert (U.erase src) dst) k uniqs ctors jUniqs m
       mFinal hExt
@@ -417,6 +463,20 @@ theorem dropSlot {s : Nat} {k : Own.Plain.Code}
     (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.dropSlot s k)) :
     UniqDecsOkSome uniqs ctors jUniqs umap U k :=
   let ⟨sb, hs⟩ := h; ⟨sb, hs.2⟩
+
+theorem bind {x : Fir.Var} {r : Fir.Rhs} {k : Own.Plain.Code}
+    (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.bind x r k)) :
+    UniqDecsOkSome uniqs ctors jUniqs umap (stepUniqBind U x r uniqs ctors) k :=
+  let ⟨sb, hs⟩ := h; ⟨sb, hs.2⟩
+
+/-- At a `push` onto a classified variable, the variable is an immediate or statically unique
+(lane D, D3): the fact the unique `push`'s specification consumes. -/
+theorem classifiedPush {Γ : Own.Plain.Ctx} {x arr : Fir.Var} {args : List Fir.Arg}
+    {k : Own.Plain.Code}
+    (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.bind x (.prim (.arr .push) (.var arr :: args)) k))
+    (huok : ArrayUniq.UOk Γ U) (hcls : umap.get? arr = some true) :
+    Γ.isImm arr = true ∨ Γ.isUniq arr = true :=
+  let ⟨_, hs⟩ := h; huok arr (hs.1 arr rfl hcls)
 
 theorem jpBody {j : Fir.JoinId} {ps captured : List Fir.Var} {rec : Bool} {body k : Own.Plain.Code}
     (h : UniqDecsOkSome uniqs ctors jUniqs umap U (.jp j ps captured rec body k)) :

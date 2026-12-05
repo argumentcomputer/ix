@@ -2,6 +2,8 @@ import IxCC.Rt.Rc.Gen.Proof.ReleaseInvariant
 import IxCC.Rt.Rc.Proof.CursorLoads
 
 namespace IxCC.Rt.Rc.Gen
+
+variable {nc : Bool}
 open IxCC.Rt.Rc.Procs
 open Lir
 open IxCC.Rt.Proof
@@ -9,7 +11,7 @@ open IxCC.Rt.Proof
 /-- The countdown in a suspended parent's count word, and its scan and class bytes, as the
 actual loads of blocks 7 and 9 read them. -/
 theorem ReleaseInvariant.cursor_loads
-    {heap addresses mem external current frame tail context base bump limit slots lists}
+    {heap : Own.Heap nc} {addresses mem external current frame tail context base bump limit slots lists}
     (h : ReleaseInvariant cmax heap addresses mem external current (frame :: tail)
       context base bump limit slots lists) :
     loadWord mem .w32 .zero (frame.address+4) =

@@ -8,6 +8,7 @@ import IxCC.Cfg.Rc.Proof.Physical.PublicEval
 import IxCC.Rt.Rc.Array.Proof.UnifiedOps
 import IxCC.Rt.Rc.Array.Proof.UnifiedRelease
 import IxCC.Rt.Rc.Array.Proof.FreeLeaf
+import IxCC.Rt.Rc.Array.Proof.PushUniq
 
 /-! # Certified RC Array Proof Foundation (`IxCC.Cfg.Rc.Proof.Array.Activation`)
 
@@ -654,7 +655,7 @@ theorem arrPackedProcs_length' (t : ArrStaticFns) {ll : ListLayout} :
     (arrPackedProcs t ll).length = 80 := rfl
 
 theorem arrProcs_length (l : Layout) {ll : ListLayout} :
-    (ArrayNative.arrayProcs l ll).length = 118 := rfl
+    (ArrayNative.arrayProcs l ll).length = 126 := rfl
 
 theorem arrRaw_inc_wrapper {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (ll : ListLayout := {}) :
@@ -782,6 +783,43 @@ theorem arrRaw_freeLeaf {l : Layout} {funcs : List Lir.Func} (hlen : funcs.lengt
       from rfl,
     suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; omega)]
   rfl
+
+/-- `Ops.pushUniq` sits at `ArrayNative.opsPushUniqId l pw` (lane D, D3). -/
+theorem arrRaw_opsPushUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (main : Nat) (pw : X86.Width) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.opsPushUniqId l pw]? =
+      some (IxCC.Rt.Rc.Array.Ops.pushUniq (ArrayNative.packedOpsFns l pw) (.packed pw)) := by
+  have hk : 118 + ArrayNative.packedKindIndex pw < 126 := by
+    cases pw <;> simp [ArrayNative.packedKindIndex]
+  rw [show ArrayNative.opsPushUniqId l pw = l.init + (3 + (118 + ArrayNative.packedKindIndex pw)) by
+      simp only [ArrayNative.opsPushUniqId, ArrayNative.arrBase, Layout.init, Layout.incProc, Lir.FunId]; omega,
+    arrRaw_after_procs hlen main (3 + (118 + ArrayNative.packedKindIndex pw)) ll]
+  change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
+    (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + (118 + ArrayNative.packedKindIndex pw)]? = _
+  rw [show 3 + (118 + ArrayNative.packedKindIndex pw) =
+      ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length +
+        (118 + ArrayNative.packedKindIndex pw) from rfl,
+    suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; omega)]
+  cases pw <;> rfl
+
+/-- The count-free push wrapper sits at `ArrayNative.pushUniqWrapId l pw` (lane D, D3). -/
+theorem arrRaw_wrapPushUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
+    (main : Nat) (pw : X86.Width) (ll : ListLayout := {}) :
+    (rawPublicArrProgram l funcs main ll).funcs[ArrayNative.pushUniqWrapId l pw]? =
+      some (IxCC.Rt.Rc.Array.wrapPushUniqRawK ((ArrayNative.staticFns l).forKind (.packed pw)) (.packed pw)
+        (ArrayNative.opsPushUniqId l pw)) := by
+  have hk : 122 + ArrayNative.packedKindIndex pw < 126 := by
+    cases pw <;> simp [ArrayNative.packedKindIndex]
+  rw [show ArrayNative.pushUniqWrapId l pw = l.init + (3 + (122 + ArrayNative.packedKindIndex pw)) by
+      simp only [ArrayNative.pushUniqWrapId, ArrayNative.arrBase, Layout.init, Layout.incProc, Lir.FunId]; omega,
+    arrRaw_after_procs hlen main (3 + (122 + ArrayNative.packedKindIndex pw)) ll]
+  change (([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func) ++
+    (ArrayNative.arrayProcs l ll ++ [Public.dropWrapper l.decProc]))[3 + (122 + ArrayNative.packedKindIndex pw)]? = _
+  rw [show 3 + (122 + ArrayNative.packedKindIndex pw) =
+      ([Rt.Procs.cxInit, Rt.Procs.natPow, Rt.Procs.natGcd] : List Lir.Func).length +
+        (122 + ArrayNative.packedKindIndex pw) from rfl,
+    suffix_at, List.getElem?_append_left (by rw [arrProcs_length]; omega)]
+  cases pw <;> rfl
 
 theorem arrRaw_wrapSetUniq {l : Layout} {funcs : List Lir.Func} (hlen : funcs.length = l.sourceCount)
     (main : Nat) (k : ElemKind) (ll : ListLayout := {}) :
@@ -1087,6 +1125,8 @@ theorem rawPublicArrProgram_arrRuntimeFuncs {l : Layout} {funcs : List Lir.Func}
       · exact (arrRaw_arrayProc hlen main 51 (by omega) ll).trans rfl
   wrapSetUniq := fun k => arrRaw_wrapSetUniq hlen main k ll
   wrapEnsureUniq := fun k => arrRaw_wrapEnsureUniq hlen main k ll
+  wrapPushUniq := fun pw => arrRaw_wrapPushUniq hlen main pw ll
+  opsPushUniq := fun pw => arrRaw_opsPushUniq hlen main pw ll
   sourceBound := by
     have h1 := rawPublicArrProgram_funcs l funcs main (ll := ll)
     have h2 : (rawPublicArrProgram l funcs main ll).funcs.size = funcs.length + (arrRuntimeFunctions l ll).length := by
@@ -1333,12 +1373,15 @@ theorem arrConsume_prim_arr {P : Program} {l : Layout} {L : Raw.ArrLayout} {f x 
     let k := ArrayNative.arrOpKind L f x op args
     ∃ callee,
       (if op == .set && uniqSets.isUniqSet f x then some (ArrayUniq.setUniqId l k)
+       else if op == .push && ArrayNative.staticPush L uniqSets f x args then ArrayNative.pushUniqId l k
        else ArrayNative.arrStaticOpId l k op) = some callee ∧
       supportedArrOp op = true ∧ args.length = op.arity ∧
       out = .bind x (.fir (.call callee args)) := by
   simp only [ArrayNative.consume, reserved, isReuseOp, isEnsureUniqOp, Bool.false_eq_true, ↓reduceIte] at hc
   cases hcid : (if op == .set && uniqSets.isUniqSet f x then
       some (ArrayUniq.setUniqId l (ArrayNative.arrOpKind L f x op args))
+    else if op == .push && ArrayNative.staticPush L uniqSets f x args then
+      ArrayNative.pushUniqId l (ArrayNative.arrOpKind L f x op args)
     else ArrayNative.arrStaticOpId l (ArrayNative.arrOpKind L f x op args) op) with
   | none =>
     simp only [hcid, bind, Except.bind, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw] at hc

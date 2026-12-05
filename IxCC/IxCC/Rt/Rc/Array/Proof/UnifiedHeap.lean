@@ -30,6 +30,8 @@ set_option autoImplicit false
 
 namespace IxCC.Rt.Rc.Array
 
+variable {nc : Bool}
+
 open Lir
 open IxCC.Own (RVal Heap Body OMode Cell)
 open IxCC.Own.Rc (Balance refsIn dynCount setCell dropAll releaseOne)
@@ -116,7 +118,7 @@ theorem arrElemRel_packed_refsIn {addresses : AddressMap} {w : X86.Width} :
     simp [refsIn, arrElemRel_packed_not_loc h l, arrElemRel_packed_refsIn hr l]
 
 theorem arrElemRel_packed_dropAll {addresses : AddressMap} {w : X86.Width} :
-    ∀ {H : Heap} {vs : List RVal} {xs : List Word},
+    ∀ {H : Heap nc} {vs : List RVal} {xs : List Word},
       ListRel (arrElemRel addresses (.packed w)) vs xs → dropAll H vs = some H
   | _, [], [], .nil => by simp [dropAll]
   | H, v :: vs, x :: xs, .cons h hr => by
@@ -608,7 +610,7 @@ theorem frame {addresses : AddressMap} {m m' : Memory} {t : Nat → Prop}
 
 end UnifiedPendingCursor
 
-def UnifiedCursorChain (addresses : AddressMap) (heap : Heap) (mem : Memory) :
+def UnifiedCursorChain (addresses : AddressMap) (heap : Heap nc) (mem : Memory) :
     List UnifiedCursorFrame → Prop
   | [] => True
   | frame :: tail =>
@@ -621,7 +623,7 @@ def UnifiedCursorChain (addresses : AddressMap) (heap : Heap) (mem : Memory) :
 
 /-- Cutpoint invariant of `Gen.decArr` over a counted heap containing both
 ordinary constructor cells and non-empty boxed array cells. -/
-structure UnifiedReleaseInvariant (heap : Heap) (addresses : AddressMap) (mem : Memory)
+structure UnifiedReleaseInvariant (heap : Heap nc) (addresses : AddressMap) (mem : Memory)
     (external : Nat → Nat) (current : Option RVal) (frames : List UnifiedCursorFrame)
     (context base bump limit : Word) (slots : List Slot) (freeLists : Nat → List Word) : Prop where
   balance : Balance heap external (current.toList ++ unifiedCursorTokens frames)
@@ -673,7 +675,7 @@ structure UnifiedReleaseInvariant (heap : Heap) (addresses : AddressMap) (mem : 
 
 /-- Allocator-ready unified counted-heap state (idle release invariant plus
 allocator control words and arena permissions). -/
-structure UnifiedAllocatorReady (heap : Heap) (addresses : AddressMap) (mem : Memory)
+structure UnifiedAllocatorReady (heap : Heap nc) (addresses : AddressMap) (mem : Memory)
     (external : Nat → Nat) (context base bump limit : Word) (slots : List Slot)
     (lists : Nat → List Word) : Prop where
   idle : UnifiedReleaseInvariant heap addresses mem external none []
@@ -689,7 +691,7 @@ structure UnifiedAllocatorReady (heap : Heap) (addresses : AddressMap) (mem : Me
 
 namespace UnifiedReleaseInvariant
 
-variable {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+variable {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
   {current : Option RVal} {frames : List UnifiedCursorFrame}
   {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
 
@@ -810,7 +812,7 @@ end UnifiedReleaseInvariant
 /-- Every `UnifiedAllocatorReady` state directly provides an `ArrayAllocator`,
 connecting to all certified array runtime proofs in `Ops*.lean`. -/
 theorem UnifiedAllocatorReady.toArrayAllocator
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists) :
     ArrayAllocator mem context base bump limit lists where
@@ -847,7 +849,7 @@ theorem UnifiedAllocatorReady.toArrayAllocator
 /-- Reconstructing `UnifiedAllocatorReady` after any `ProtectedFrame` preserving
 the idle release invariant (such as `Gen.decArr` or `Procs.inc`). -/
 theorem UnifiedAllocatorReady.after_protected
-    {heap heap' : Heap} {addresses : AddressMap} {mem mem' : Memory}
+    {heap heap' : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external external' : Nat → Nat} {context base bump limit : Word}
     {slots slots' : List Slot} {lists lists' : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
@@ -881,7 +883,7 @@ theorem UnifiedAllocatorReady.after_protected
 /-- Any array-free `Gen.AllocatorReady maxClass` state (in particular the freshly
 initialized empty heap from `cx_init`) embeds directly into `UnifiedAllocatorReady`. -/
 theorem _root_.IxCC.Rt.Rc.Gen.AllocatorReady.toUnified
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : Gen.AllocatorReady maxClass heap addresses mem external context base bump limit slots lists)
     (hnoArr : ∀ l rc m b, heap.cell? l = some (.live rc m b) → b.ctor.key ≠ .arr) :
@@ -937,7 +939,7 @@ theorem _root_.IxCC.Rt.Rc.Gen.AllocatorReady.toUnified
 
 /-- Updating `external` to a pointwise-equal function preserves `UnifiedAllocatorReady`. -/
 theorem UnifiedAllocatorReady.congr_external
-    {heap : Heap} {addresses : AddressMap} {mem : Memory} {external external' : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem : Memory} {external external' : Nat → Nat}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedAllocatorReady heap addresses mem external context base bump limit slots lists)
     (heq : external = external') :
@@ -947,7 +949,7 @@ theorem UnifiedAllocatorReady.congr_external
 /-- Writing into a memory region outside `AllocBytes` and every other slot
 preserves all other live cells, free chains, and allocator metadata. -/
 theorem UnifiedReleaseInvariant.freeChains_frame
-    {heap : Heap} {addresses : AddressMap} {mem m' : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem m' : Memory} {external : Nat → Nat}
     {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -965,7 +967,7 @@ theorem UnifiedReleaseInvariant.freeChains_frame
     exact ⟨by omega, hout s hs hfk⟩)
 
 theorem UnifiedReleaseInvariant.freeHeads_frame
-    {heap : Heap} {addresses : AddressMap} {mem m' : Memory} {external : Nat → Nat}
+    {heap : Heap nc} {addresses : AddressMap} {mem m' : Memory} {external : Nat → Nat}
     {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant heap addresses mem external current frames
@@ -980,7 +982,7 @@ theorem UnifiedReleaseInvariant.freeHeads_frame
   exact hf.wordAt (h.free_heads cls hc1 hc2) (by omega)
     (fun k h1 h2 => hout k (by rw [hhn] at h1; omega) (by rw [hhn] at h2; omega))
 
-theorem UnifiedCursorChain.frame {addresses : AddressMap} {heap : Heap} {m m' : Memory}
+theorem UnifiedCursorChain.frame {addresses : AddressMap} {heap : Heap nc} {m m' : Memory}
     {t : Nat → Prop} {frames : List UnifiedCursorFrame}
     (hc : UnifiedCursorChain addresses heap m frames)
     (hf : MemFrame m m' t)
@@ -996,13 +998,13 @@ theorem UnifiedCursorChain.frame {addresses : AddressMap} {heap : Heap} {m m' : 
 /-! ## Live Cell Header Tag Preservation (`LiveTagPreserved`) -/
 
 /-- Every cell that remains live in `heap'` keeps its 16-bit header tag word at `addr + 2`. -/
-def LiveTagPreserved (heap' : Heap) (addresses : AddressMap) (mem mem' : Memory) : Prop :=
+def LiveTagPreserved (heap' : Heap nc) (addresses : AddressMap) (mem mem' : Memory) : Prop :=
   ∀ l refs mode body addr,
     heap'.cell? l = some (.live refs mode body) →
     addresses l = some addr →
     loadWord mem' .w16 .zero (addr + 2) = loadWord mem .w16 .zero (addr + 2)
 
-theorem LiveTagPreserved.refl (heap : Heap) (addresses : AddressMap) (mem : Memory) :
+theorem LiveTagPreserved.refl (heap : Heap nc) (addresses : AddressMap) (mem : Memory) :
     LiveTagPreserved heap addresses mem mem :=
   fun _ _ _ _ _ _ _ => rfl
 
@@ -1026,7 +1028,7 @@ theorem memFrame_loadTag_eq {mem mem' : Memory} {t : Nat → Prop} (hf : MemFram
     exact hf.bytes _ (hout _ (by rw [hia]; omega) (by rw [hia]; omega))
   · simp only [hr, Bool.false_eq_true, ↓reduceIte]
 
-theorem releaseOne_live_of_live {H H' : Heap} {v : RVal} {ps ps' : List RVal}
+theorem releaseOne_live_of_live {H H' : Heap nc} {v : RVal} {ps ps' : List RVal}
     (hr : releaseOne H v ps = some (H', ps')) {l refs mode body}
     (hc' : H'.cell? l = some (.live refs mode body)) :
     ∃ r0, H.cell? l = some (.live r0 mode body) := by
@@ -1066,7 +1068,7 @@ theorem releaseOne_live_of_live {H H' : Heap} {v : RVal} {ps ps' : List RVal}
               · rename_i heq; subst heq; cases hc'; exact ⟨rc + 2, hck⟩
               · exact ⟨refs, hc'⟩
 
-theorem dropAll_live_of_live : ∀ {H H' : Heap} {ps : List RVal},
+theorem dropAll_live_of_live : ∀ {H H' : Heap nc} {ps : List RVal},
     dropAll H ps = some H' → ∀ {l refs mode body},
     H'.cell? l = some (.live refs mode body) →
     ∃ r0, H.cell? l = some (.live r0 mode body) := by
@@ -1087,7 +1089,7 @@ theorem dropAll_live_of_live : ∀ {H H' : Heap} {ps : List RVal},
 termination_by H _ ps => (Own.Rc.mass H, ps.length)
 decreasing_by exact Own.Rc.releaseOne_decreases hr
 
-theorem LiveTagPreserved.trans_drop {H₁ H₂ : Heap} {addresses : AddressMap} {m0 m1 m2 : Memory}
+theorem LiveTagPreserved.trans_drop {H₁ H₂ : Heap nc} {addresses : AddressMap} {m0 m1 m2 : Memory}
     (hlive : ∀ l refs mode body, H₂.cell? l = some (.live refs mode body) →
       ∃ r0, H₁.cell? l = some (.live r0 mode body))
     (h1 : LiveTagPreserved H₁ addresses m0 m1)
@@ -1097,7 +1099,7 @@ theorem LiveTagPreserved.trans_drop {H₁ H₂ : Heap} {addresses : AddressMap} 
   obtain ⟨r0, hc1⟩ := hlive l refs mode body hc2
   exact (h2 l refs mode body addr hc2 ha).trans (h1 l r0 mode body addr hc1 ha)
 
-theorem LiveTagPreserved.of_setCell_dead {H : Heap} {addresses : AddressMap} {mem mem' : Memory}
+theorem LiveTagPreserved.of_setCell_dead {H : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external : Nat → Nat} {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant H addresses mem external current frames
@@ -1117,7 +1119,7 @@ theorem LiveTagPreserved.of_setCell_dead {H : Heap} {addresses : AddressMap} {me
       have := hcell.fit; have := hcell.classBytes_ge_16; omega
     exact memFrame_loadTag_eq hf hfit (hout s hsm l hsk (Ne.symm hne))
 
-theorem LiveTagPreserved.of_same_live {H H' : Heap} {addresses : AddressMap} {mem mem' : Memory}
+theorem LiveTagPreserved.of_same_live {H H' : Heap nc} {addresses : AddressMap} {mem mem' : Memory}
     {external : Nat → Nat} {current : Option RVal} {frames : List UnifiedCursorFrame}
     {context base bump limit : Word} {slots : List Slot} {lists : Nat → List Word}
     (h : UnifiedReleaseInvariant H addresses mem external current frames
