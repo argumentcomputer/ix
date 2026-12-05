@@ -1,4 +1,7 @@
 import IxMP.Nat.Decimal
+import IxMP.Nat.Gcd
+import IxMP.Nat.Proof.Div
+import IxMP.Nat.Proof.MulFast
 
 /-!
 # Decimal printing is `Nat.repr` (`IxMP.Nat.Proof.Decimal`)
@@ -126,15 +129,134 @@ theorem decLoop_eq (buf : Array UInt64) (len : Nat) (acc : List Char) (hs : len 
 termination_by natOfWindow buf 0 len
 decreasing_by exact decLoop_decreasing buf len h1 hs'
 
-/-- **The decimal digits of `x`** are `Nat.toDigits 10 x.toNat`. -/
-theorem toDecimalChars_eq (x : Natural) : toDecimalChars x = Nat.toDigits 10 x.toNat := by
-  unfold toDecimalChars
-  rw [decLoop_eq _ _ _ (by rw [Array.size_push]; omega), List.append_nil]
-  congr 1
+/-- The limbs of `x` with a scratch limb pushed hold `x` below the scratch limb. -/
+theorem window_push_zero (x : Natural) : natOfWindow (x.limbs.push 0) 0 x.limbs.size = x.toNat := by
   rw [toNat, natOfLimbs_toList]
   apply natOfWindow_congr
   intro j hj
   rw [limbAt_push, ite_eq_right (show ¬ (0 + j = x.limbs.size) by omega)]
+
+/-! ## Divide and conquer -/
+
+theorem padDigitsNat_succ (k n : Nat) :
+    padDigitsNat (k + 1) n = padDigitsNat k (n / 10) ++ [Nat.digitChar (n % 10)] := rfl
+
+/-- **Splitting the padded digits**: the `a + b` digits of `n` are the `a` digits of `n / 10^b`, then
+the `b` digits of `n % 10^b`. -/
+theorem padDigitsNat_add (a : Nat) : ∀ (b n : Nat),
+    padDigitsNat (a + b) n = padDigitsNat a (n / 10 ^ b) ++ padDigitsNat b (n % 10 ^ b)
+  | 0, n => by
+    rw [Nat.add_zero, Nat.pow_zero, Nat.div_one, show padDigitsNat 0 (n % 1) = [] from rfl,
+      List.append_nil]
+  | b + 1, n => by
+    have e1 : n / 10 / 10 ^ b = n / 10 ^ (b + 1) := by
+      rw [Nat.div_div_eq_div_mul, Nat.pow_succ']
+    have e2 : n / 10 % 10 ^ b = n % 10 ^ (b + 1) / 10 := by
+      rw [Nat.pow_succ', Nat.mod_mul_right_div_self]
+    have e3 : n % 10 ^ (b + 1) % 10 = n % 10 := Nat.mod_mod_of_dvd n ⟨10 ^ b, Nat.pow_succ'⟩
+    rw [show a + (b + 1) = a + b + 1 from rfl, padDigitsNat_succ (a + b) n,
+      padDigitsNat_add a b (n / 10), padDigitsNat_succ b (n % 10 ^ (b + 1)), e1, e2, e3,
+      List.append_assoc]
+
+/-- **`padLoop` prints `c` chunks**: the `19 c` digits of `buf[0, len)`, for `len < buf.size`. -/
+theorem padLoop_eq (c : Nat) : ∀ (buf : Array UInt64) (len : Nat) (acc : List Char),
+    len < buf.size → padLoop buf len c acc = padDigitsNat (19 * c) (natOfWindow buf 0 len) ++ acc := by
+  induction c with
+  | zero => intro buf len acc _; rfl
+  | succ c ih =>
+    intro buf len acc hs
+    rw [padLoop, dite_eq_left hs]
+    dsimp only
+    obtain ⟨hsz, -, hq, hlt⟩ := Mpn.divRem1N_spec buf len chunk (by rw [chunk_toNat]; decide) hs
+    have hr : (if h : 0 < (Mpn.divRem1N buf len chunk).size then
+          (Mpn.divRem1N buf len chunk)[(Mpn.divRem1N buf len chunk).size - 1]
+        else 0) = limbAt (Mpn.divRem1N buf len chunk) (buf.size - 1) := by
+      rw [dite_eq_left (by omega), limbAt_of_lt (by omega)]
+      simp only [hsz]
+    rw [hr, ih (Mpn.divRem1N buf len chunk) len
+      (padDigits 19 (limbAt (Mpn.divRem1N buf len chunk) (buf.size - 1)) acc) (by omega),
+      padDigits_eq, ← List.append_assoc]
+    rw [chunk_toNat] at hq hlt
+    generalize natOfWindow (Mpn.divRem1N buf len chunk) 0 len = Q at hq ⊢
+    generalize (limbAt (Mpn.divRem1N buf len chunk) (buf.size - 1)).toNat = R at hq hlt ⊢
+    have e1 : (Q * 10 ^ 19 + R) / 10 ^ 19 = Q := by omega
+    have e2 : (Q * 10 ^ 19 + R) % 10 ^ 19 = R := by omega
+    rw [show 19 * (c + 1) = 19 * c + 19 by omega, padDigitsNat_add, ← hq, e1, e2]
+
+theorem chunkCount_eq (k : Nat) : chunkCount k = 2 ^ k := by
+  induction k with
+  | zero => rfl
+  | succ k ih => rw [chunkCount, ih, Nat.pow_succ, Nat.mul_comm]
+
+/-- **`chunkPow k` is `10^(19·2^k)`.** -/
+theorem toNat_chunkPow (k : Nat) : (chunkPow k).toNat = 10 ^ (19 * 2 ^ k) := by
+  induction k with
+  | zero => rw [chunkPow, toNat_push1, chunk_toNat, Nat.pow_zero, Nat.mul_one]
+  | succ k ih =>
+    rw [chunkPow, toNat_sqrFast, ih, ← Nat.pow_add]
+    congr 1
+    rw [Nat.pow_succ]
+    omega
+
+/-- **`decPad` prints `19·2^k` digits**: those of `x` modulo `10^(19·2^k)`, with leading zeros. -/
+theorem decPad_eq (k : Nat) : ∀ (x : Natural) (acc : List Char),
+    decPad k x acc = padDigitsNat (19 * 2 ^ k) x.toNat ++ acc := by
+  induction k with
+  | zero =>
+    intro x acc
+    show decPad 0 x acc = padDigitsNat (19 * 1) x.toNat ++ acc
+    rw [decPad, padLoop_eq 1 _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
+  | succ k ih =>
+    intro x acc
+    rw [decPad]
+    by_cases hb : k + 1 ≤ decPadBase
+    · rw [ite_eq_left hb, padLoop_eq _ _ _ _ (by rw [Array.size_push]; omega), window_push_zero,
+        chunkCount_eq]
+    · rw [ite_eq_right hb]
+      dsimp only
+      rw [ih, ih, ← List.append_assoc, toNat_divMod_fst, toNat_divMod_snd, toNat_chunkPow]
+      congr 1
+      rw [show 19 * 2 ^ (k + 1) = 19 * 2 ^ k + 19 * 2 ^ k by rw [Nat.pow_succ]; omega,
+        padDigitsNat_add]
+
+/-- **`decTop` prints the digits of `x`** (no leading zeros) before `acc`, at every level `k`. -/
+theorem decTop_eq (k : Nat) : ∀ (x : Natural) (acc : List Char),
+    decTop k x acc = Nat.toDigits 10 x.toNat ++ acc := by
+  induction k with
+  | zero =>
+    intro x acc
+    rw [decTop, decLoop_eq _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
+  | succ k ih =>
+    intro x acc
+    rw [decTop]
+    by_cases hb : x.limbs.size ≤ decTopBase
+    · rw [ite_eq_left hb, decLoop_eq _ _ _ (by rw [Array.size_push]; omega), window_push_zero]
+    · rw [ite_eq_right hb]
+      dsimp only
+      have hq := toNat_divMod_fst x (chunkPow k)
+      have hr := toNat_divMod_snd x (chunkPow k)
+      rw [toNat_chunkPow] at hq hr
+      have hdm := Nat.div_add_mod' x.toNat (10 ^ (19 * 2 ^ k))
+      have hlt : x.toNat % 10 ^ (19 * 2 ^ k) < 10 ^ (19 * 2 ^ k) :=
+        Nat.mod_lt _ (Nat.pow_pos (by decide))
+      by_cases h0 : (divMod x (chunkPow k)).1.limbs.size = 0
+      · rw [ite_eq_left h0, ih, hr]
+        have hz : (divMod x (chunkPow k)).1.toNat = 0 := by
+          unfold toNat
+          rw [natOfLimbs_toList, h0, natOfWindow_zero]
+        rw [hq] at hz
+        rw [hz, Nat.zero_mul, Nat.zero_add] at hdm
+        rw [hdm]
+      · rw [ite_eq_right h0, ih, decPad_eq, hq, hr, ← List.append_assoc]
+        have hpos : 0 < x.toNat / 10 ^ (19 * 2 ^ k) := by
+          rw [← hq]
+          exact toNat_pos_of_size _ h0
+        rw [← toDigits_mul_pow_add _ hpos _ _ hlt, hdm]
+
+/-- **The decimal digits of `x`** are `Nat.toDigits 10 x.toNat`. -/
+theorem toDecimalChars_eq (x : Natural) : toDecimalChars x = Nat.toDigits 10 x.toNat := by
+  unfold toDecimalChars
+  rw [decTop_eq, List.append_nil]
 
 /-- **Decimal printing is `Nat.repr`.** -/
 theorem toDecimal_eq_repr (x : Natural) : toDecimal x = Nat.repr x.toNat := by

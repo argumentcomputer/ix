@@ -1,15 +1,19 @@
 import IxMP.Nat.Basic
+import IxMP.Nat.Div
+import IxMP.Nat.MulFast
 import IxMP.Mpn.Proof.Div
 
 /-!
 # Decimal printing (`IxMP.Nat.Decimal`)
 
 `toDecimal x`: the decimal digits of `x`, most significant first, as `Nat.repr` prints them
-(`IxMP.Natural.toDecimal_eq_repr`, in `IxMP.Nat.Proof.Decimal`). The value is cut into base-`10^19`
-chunks by repeated in-place division of a copy of the limbs by `10^19` (`IxMP.Mpn.divRem1N`: `10^19` is
-normalized, `2^63 ≤ 10^19 < 2^64`); each chunk below the top one prints as exactly 19 digits
-(`padDigits`), the top one without leading zeros (`wordDigits`). The digits are built as a list from
-the least significant end, so each chunk is prepended once.
+(`IxMP.Natural.toDecimal_eq_repr`, in `IxMP.Nat.Proof.Decimal`). Up to `decTopBase` limbs (and at the
+leaves of the divide-and-conquer below), the value is cut into base-`10^19` chunks by repeated in-place
+division of a copy of the limbs by `10^19` (`IxMP.Mpn.divRem1N`: `10^19` is normalized,
+`2^63 ≤ 10^19 < 2^64`); each chunk below the top one prints as exactly 19 digits (`padDigits`), the top
+one without leading zeros (`wordDigits`). Above it, `decTop` and `decPad` split by powers
+`10^(19·2^k)` (section "Divide and conquer"). The digits are built as a list from the least
+significant end, so each chunk is prepended once.
 
 `decLoop` recurses on the value of the window, which each division lowers; its termination proof
 uses `IxMP.Mpn.divRem1N_spec`, so this module imports the kernel's proofs.
@@ -121,8 +125,70 @@ def decLoop (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
 termination_by natOfWindow buf 0 len
 decreasing_by exact decLoop_decreasing buf len h1 hs
 
+/-! ## Divide and conquer
+
+Above `decTopBase` limbs the value is split by `P_k = 10^(19·2^k)` (`chunkPow k`, `10^19` squared `k`
+times by `sqrFast`): `x = q P_k + r` by one long division (`divMod`), the digits of `q` (no leading
+zeros, `decTop`) before the `19·2^k` digits of `r` (with leading zeros, `decPad`), each half split again
+by `P_(k-1)`. At `decPadBase` and below, `padLoop` prints a fixed number of chunks by repeated division
+by `10^19`. -/
+
+/-- `2^k`, by doubling. -/
+def chunkCount : Nat → Nat
+  | 0 => 1
+  | k + 1 => 2 * chunkCount k
+
+/-- `10^(19·2^k)`: `10^19` squared `k` times. -/
+def chunkPow : Nat → Natural
+  | 0 => ofLimbs ((Array.emptyWithCapacity 1).push chunk)
+  | k + 1 => sqrFast (chunkPow k)
+
+/-- The `19 c` decimal digits of `buf[0, len)` with leading zeros (the value taken modulo `10^(19 c)`),
+prepended to `acc`, for `len < buf.size` (the last limb of `buf` is scratch for the remainders). -/
+def padLoop (buf : Array UInt64) (len : Nat) : Nat → List Char → List Char
+  | 0, acc => acc
+  | c + 1, acc =>
+    if hs : len < buf.size then
+      let q := Mpn.divRem1N buf len chunk
+      let r := if h : 0 < q.size then q[q.size - 1] else 0
+      padLoop q len c (padDigits 19 r acc)
+    else acc
+
+/-- The level at and below which `decPad` prints by `padLoop` (`2^3` chunks). -/
+def decPadBase : Nat := 3
+
+/-- The size (in limbs) at and below which `decTop` prints by `decLoop`. -/
+def decTopBase : Nat := 16
+
+/-- The `19·2^k` decimal digits of `x` with leading zeros (`x` modulo `10^(19·2^k)`), prepended to
+`acc`. -/
+def decPad : Nat → Natural → List Char → List Char
+  | 0, x, acc => padLoop (x.limbs.push 0) x.limbs.size 1 acc
+  | k + 1, x, acc =>
+    if k + 1 ≤ decPadBase then padLoop (x.limbs.push 0) x.limbs.size (chunkCount (k + 1)) acc
+    else
+      let p := divMod x (chunkPow k)
+      decPad k p.1 (decPad k p.2 acc)
+
+/-- The decimal digits of `x` (no leading zeros), prepended to `acc`; `k` is the split level (every
+`k` is correct; the work is least when `x < P_k^2`). -/
+def decTop : Nat → Natural → List Char → List Char
+  | 0, x, acc => decLoop (x.limbs.push 0) x.limbs.size acc
+  | k + 1, x, acc =>
+    if x.limbs.size ≤ decTopBase then decLoop (x.limbs.push 0) x.limbs.size acc
+    else
+      let p := divMod x (chunkPow k)
+      if p.1.limbs.size = 0 then decTop k p.2 acc
+      else decTop k p.1 (decPad k p.2 acc)
+
+/-- The first split level for `n` limbs: the least `k ≤ f` with `n + c / 32 ≤ 2 c`, `c = 2^k` (so that
+`x < P_k^2`, `P_k` having about `0.987 · 2^k` limbs). -/
+def decLevel (n : Nat) : Nat → Nat → Nat
+  | 0, _ => 0
+  | f + 1, c => if n + c / 32 ≤ 2 * c then 0 else decLevel n f (2 * c) + 1
+
 /-- **The decimal digits** of `x`, most significant first (`Nat.toDigits 10 x.toNat`). -/
-def toDecimalChars (x : Natural) : List Char := decLoop (x.limbs.push 0) x.limbs.size []
+def toDecimalChars (x : Natural) : List Char := decTop (decLevel x.limbs.size 64 1 + 1) x []
 
 /-- **Decimal printing**: `toDecimal x = Nat.repr x.toNat` (`toDecimal_eq_repr`). -/
 def toDecimal (x : Natural) : String := String.ofList (toDecimalChars x)
