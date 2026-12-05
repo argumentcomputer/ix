@@ -47,7 +47,7 @@ private theorem lookupCountsOk_aux : ∀ (C : SysCircuitList) (I : OptIdxList),
     OodKeyOk C I → ∀ c ∈ circuitsL C, (lookupsL c.lookups).length < 2 ^ 16
   | .nil, _, _, _, hm => by simp [circuitsL] at hm
   | .cons c rest, .nil, hOod, _, _ => by simp [OodKeyOk] at hOod
-  | .cons c rest, .cons _ irest, ⟨hc, -, hrest⟩, c', hm => by
+  | .cons c rest, .cons _ irest, ⟨hc, _, hrest⟩, c', hm => by
     simp only [circuitsL, List.mem_cons] at hm
     rcases hm with rfl | hm
     · rw [← sysLookupListLen_eq_lookupsL]; exact hc.2.2.1
@@ -67,7 +67,7 @@ private theorem nextPins_small {N : OpenedRound}
     (nextPins N).toL.length < 2 ^ 16 ∧ ∀ row ∈ (nextPins N).toL, extGlListLen row < 2 ^ 17 := by
   cases N with
   | nil => exact ⟨by simp [nextPins, ExtGlListList.toL], fun _ h => by simp [nextPins, ExtGlListList.toL] at h⟩
-  | cons p _ => exact hN p (by simp [nextPins, OpenedRound.toL])
+  | cons p _ => exact hN p (by simp [OpenedRound.toL])
 
 private theorem restPins_small {N : OpenedRound}
     (hN : ∀ pins ∈ N.toL, pins.toL.length < 2 ^ 16 ∧ ∀ row ∈ pins.toL, extGlListLen row < 2 ^ 17) :
@@ -225,8 +225,8 @@ private theorem batch_challenges_segF {fuel : Nat}
     (hC : RepSysCircuits h S.circuits xC) (hIdx : RepOptIdxs h S.prepIndices xIdx)
     (hcap : RepDigestList h (optCommitCap S.prepCommit) capv)
     (hH : RepHeaders h H hv) (hHlen : (headersL H).length ≤ 65536)
-    (hHok : ∀ hd ∈ headersL H, Refine.Transcript.HeaderOk hd)
-    (hM : RepMessages h M mv) (hMok : Refine.Transcript.MessagesOk M)
+    (hHok : ∀ hd ∈ headersL H, HeaderOk hd)
+    (hM : RepMessages h M mv) (hMok : MessagesOk M)
     (hBinp : Refine.Transcript.BatchInputOk S.transcriptLimbs (optCommitCap S.prepCommit) H M)
     (hN : RepRound h N nv) (wfN : ProofDes.PinnedWf countBound S.params.pinning N)
     (seg : MultiStarkSource.Aggregate.Obs.«StarkVerifier::verify_batch».Seg_pgmiovbd capv xPar xTl
@@ -294,7 +294,7 @@ private theorem batch_challenges_segF {fuel : Nat}
 
 /-- The claims returned by `StarkVerifier::verify_batch(sys, batch)` always represent
 `batchClaims B.headers` in the final heap (independent of sampler fuel or claim bounds). -/
-theorem verify_batch_claims_refines {S : SysKey} {B : BatchProof} {sv bv r : SourceValue F}
+theorem verify_batch_claims_refines {B : BatchProof} {sv bv r : SourceValue F}
     {h h' : Heap F} {cs : List (Call F)}
     (hBr : Refine.RepBatch h B bv)
     (ob : ObsFn W "StarkVerifier::verify_batch" [sv, bv] h r h' cs) :
@@ -314,7 +314,7 @@ theorem verify_batch_claims_refines {S : SysKey} {B : BatchProof} {sv bv r : Sou
     cases seg with
     | n0 _ _ _ _ _ _ _ ePin _ eFs _ hh _ =>
       subst hh; exact ePin.heap_extends.trans eFs.heap_extends
-    | n1 _ _ _ _ _ _ _ ePin ePins _ eFs _ =>
+    | n1 _ _ _ _ _ _ ePin ePins _ eFs _ =>
       exact (ePin.heap_extends.trans ePins.heap_extends).trans eFs.heap_extends
   have ext13 : Heap.Extends h m13 :=
     (((((((((((eLen.heap_extends.trans eCnt.heap_extends).trans eBnd.heap_extends).trans
@@ -418,13 +418,13 @@ theorem verify_batch_refinesF {fuel : Nat} {S : SysKey} {B : BatchProof} {sv bv 
   have hCircLt : S.circuits.toL.length < 2 ^ 16 := by
     rw [← circuitsL_toL]; exact hSok.2.2.2.2.2.2.2.2.1
   have hClHdr := (header_claimsOk_of_batch hClTotal).1
-  have hHok : ∀ hd ∈ headersL B.headers, Refine.Transcript.HeaderOk hd := by
+  have hHok : ∀ hd ∈ headersL B.headers, HeaderOk hd := by
     intro hd hhd
     have hb := hHdrBnds hd hhd
     rw [circuitRowWeights_len'] at hb
     exact ⟨by omega, (wfH.2 hd hhd).2.2.1.2, hClHdr hd hhd⟩
   have hMpair := closurePairsBoundsLeaf_closed (by rw [hpr1]; exact Nat.one_ne_zero)
-  have hMok : Refine.Transcript.MessagesOk B.messages :=
+  have hMok : MessagesOk B.messages :=
     ⟨by omega, fun m hm => by have := hMpair.2 m hm; omega⟩
   have hBinp : Refine.Transcript.BatchInputOk S.transcriptLimbs (optCommitCap S.prepCommit)
       B.headers B.messages := by
@@ -590,7 +590,7 @@ theorem verify_batch_at_core_64 {kb cb : ByteList} {i : F}
     (hb : Bounded cs) (hsamp : SampleBound 64 cs) :
     Heap.Extends h h' ∧ r = .field 1 ∧
       ∃ pb : ByteArray,
-        verifyBatchBytesCore 1 kb cb (WireBridge.ofBytes pb.data.toList) = 1 := by
+        RecursionEntryPure.verifyBatchBytesCore 1 kb cb (WireBridge.ofBytes pb.data.toList) = 1 := by
   obtain ⟨ext, hr, pb, hcore⟩ := verify_batch_at_coreF hSys hCl hS hC hCtotal ob hb hsamp
   rw [verifyBatchBytesCoreF_64] at hcore
   exact ⟨ext, hr, pb, hcore⟩
