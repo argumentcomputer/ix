@@ -1,15 +1,18 @@
 import IxMP.Nat.Basic
-import IxMP.Mpn.Mul
+import IxMP.Mpn.Row
 
 /-!
 # Schoolbook multiplication of naturals (`IxMP.Nat.Mul`)
 
-`mulLimbs a b`: one accumulator of `a.size + b.size` limbs; row 0 is `IxMP.Mpn.mul1`
-(`acc[0, a.size + 1) := a * b[0]`), row `j` is `IxMP.Mpn.addMul1` at offset `j`
+`mulLimbs a b`: one accumulator of `a.size + b.size` limbs; row 0 is `IxMP.Mpn.mulRow`
+(`acc[0, a.size + 1) := a * b[0]`), row `j` is `IxMP.Mpn.addMulRow` at offset `j`
 (`acc[j, j + a.size + 1) := acc[j, j + a.size) + a * b[j]`). No allocation per row: each row updates
 the accumulator in place. The accumulator starts as `a ++ b` (limbs pushed from the operands, never
 an array of literals: lane S's R5); the rows overwrite every limb. Any arrays (canonical or not).
 `Natural.mul` runs the rows over the shorter operand. Proved in `IxMP.Nat.Proof.Mul`.
+
+The rows are six-parameter loops (lane M finding 9); the window kernels `IxMP.Mpn.mul1`/`addMul1`
+compute the same rows, but at a run-time offset they are not if-converted.
 -/
 
 set_option autoImplicit false
@@ -23,21 +26,13 @@ termination_by b.size - i
 
 /-- Rows `j ..< b.size` of the schoolbook product into `acc`. -/
 def mulRows (a b acc : Array UInt64) (j : Nat) : Array UInt64 :=
-  if hj : j < b.size then
-    if h : j + a.size < acc.size then
-      mulRows a b (Mpn.addMul1 acc j a 0 a.size b[j] h (by omega)) (j + 1)
-    else acc
-  else acc
+  if hj : j < b.size then mulRows a b (Mpn.addMulRow acc j a b[j]) (j + 1) else acc
 termination_by b.size - j
 
 /-- **The limbs of `a * b`** (`a.size + b.size` of them when `b` is not empty), for any limb arrays
 (not normalized). -/
 def mulLimbs (a b : Array UInt64) : Array UInt64 :=
-  if hb : 0 < b.size then
-    let acc := appendFrom a b 0
-    if h : 0 + a.size < acc.size then
-      mulRows a b (Mpn.mul1 acc 0 a 0 a.size b[0] h (by omega)) 1
-    else #[]
+  if hb : 0 < b.size then mulRows a b (Mpn.mulRow (appendFrom a b 0) a b[0]) 1
   else #[]
 
 /-- **Multiplication** (schoolbook; the rows run over the shorter operand). -/

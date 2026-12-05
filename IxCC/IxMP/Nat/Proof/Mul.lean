@@ -1,5 +1,5 @@
 import IxMP.Nat.Mul
-import IxMP.Mpn.Proof.Mul
+import IxMP.Mpn.Proof.Row
 
 /-!
 # Schoolbook multiplication of naturals is multiplication (`IxMP.Nat.Proof.Mul`)
@@ -50,12 +50,10 @@ theorem mulRows_spec (a b : Array UInt64) :
     intro acc j hk hj hs hv
     have hjb : j < b.size := by omega
     have h : j + a.size < acc.size := by omega
-    have hA : 0 + a.size ≤ a.size := by omega
-    rw [mulRows, dite_eq_left hjb, dite_eq_left h]
-    obtain ⟨hsize, hframe, hval⟩ := Mpn.addMul1_spec acc j a 0 a.size (b[j]'hjb) h hA
-    apply ih (Mpn.addMul1 acc j a 0 a.size (b[j]'hjb) h hA) (j + 1) (by omega) hjb
-      (by rw [hsize]; exact hs)
-    generalize Mpn.addMul1 acc j a 0 a.size (b[j]'hjb) h hA = acc' at hsize hframe hval ⊢
+    rw [mulRows, dite_eq_left hjb]
+    obtain ⟨hsize, hframe, hval⟩ := Mpn.addMulRow_spec acc j a (b[j]'hjb) h
+    apply ih (Mpn.addMulRow acc j a (b[j]'hjb)) (j + 1) (by omega) hjb (by rw [hsize]; exact hs)
+    generalize Mpn.addMulRow acc j a (b[j]'hjb) = acc' at hsize hframe hval ⊢
     have hlow : natOfWindow acc' 0 j = natOfWindow acc 0 j :=
       natOfWindow_congr (fun i hi => hframe (0 + i) (Or.inl (by omega)))
     have hacc := natOfWindow_add acc 0 j a.size
@@ -77,19 +75,16 @@ theorem natOfLimbs_mulLimbs (a b : Array UInt64) :
   unfold mulLimbs
   by_cases hb : 0 < b.size
   · rw [dite_eq_left hb]
-    dsimp only
     have hsz : (appendFrom a b 0).size = a.size + b.size := by
       rw [size_appendFrom b b.size a 0 (Nat.sub_zero _)]
       omega
-    have h : 0 + a.size < (appendFrom a b 0).size := by omega
-    have hA : 0 + a.size ≤ a.size := by omega
-    rw [dite_eq_left h]
-    obtain ⟨hs1, -, hv1⟩ := Mpn.mul1_spec (appendFrom a b 0) 0 a 0 a.size (b[0]'hb) h hA
+    have h : a.size < (appendFrom a b 0).size := by omega
+    obtain ⟨hs1, -, hv1⟩ := Mpn.mulRow_spec (appendFrom a b 0) a (b[0]'hb) h
     have hb1 : natOfWindow b 0 1 = (b[0]'hb).toNat := by
       rw [natOfWindow_succ, natOfWindow_zero, limbAt_of_lt hb]
       all_goals omega
     obtain ⟨hs2, hv2⟩ := mulRows_spec a b (b.size - 1)
-      (Mpn.mul1 (appendFrom a b 0) 0 a 0 a.size (b[0]'hb) h hA) 1 rfl hb
+      (Mpn.mulRow (appendFrom a b 0) a (b[0]'hb)) 1 rfl hb
       (by rw [hs1, hsz]) (by rw [hb1]; exact hv1)
     rw [natOfLimbs_toList a, natOfLimbs_toList b, natOfLimbs_toList, hs2, hv2]
   · rw [dite_eq_right hb, natOfLimbs_of_size_zero b (by omega), Nat.mul_zero,

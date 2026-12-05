@@ -7,9 +7,10 @@ import IxMP.Nat.Proof.Cmp
 import IxMP.Mpn.Proof.Mul
 import IxMP.Nat.Proof.Mul
 import IxMP.Mpn.Proof.WordCarry
+import IxMP.Mpn.Proof.Row
 
 /-! Exact axiom fences for IxMP's kernel layer (`IxMP.Mpn`: the windowed value theorems of `addN`,
-`addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1` and the one-limb lemmas) and for the explicit
+`addNIn`, `subN`, `subNIn`, `cmpN`, `mul1`, `addMul1`, `subMul1`, the rows `mulRow`, `addMulRow` and the one-limb lemmas) and for the explicit
 natural `IxMP.Natural` (`normalize`, `ofLimbs`, `add`, `sub`, `mul`, `cmp`, `beq`, `blt`, `ble`). Every theorem
 depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no
 `Lean.ofReduceBool` / `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
@@ -127,3 +128,9 @@ depends on a subset of `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, 
 
 /-- info: 'IxMP.Mpn.subBorrowOut_eq' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Mpn.subBorrowOut_eq
+
+/-- info: 'IxMP.Mpn.mulRow_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.mulRow_spec
+
+/-- info: 'IxMP.Mpn.addMulRow_spec' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Mpn.addMulRow_spec
