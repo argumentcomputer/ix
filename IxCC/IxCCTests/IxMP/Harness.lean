@@ -446,7 +446,8 @@ def ixmpFixtures : List FixtureSpec :=
 `bdiv`, in lane A's generic form `bdivWith Natural.div Natural.mod` (not inlined, so its function values become
 closures and a dispatcher), against `ixmp-int`'s twin (copied). -/
 def ruleProbeClosureInt : FixtureSpec :=
-  { ixmpInt with name := "ixmp-rule-closure-int", subject := "RuleClosureInt", gmpTwin := none,
+  { ixmpInt with
+    name := "ixmp-rule-closure-int", subject := "RuleClosureInt", gmpTwin := none
     ops := ixmpInt.ops.filter (fun o => o.code < 36) }
 
 /-- Probes for rule R11 (lane S; lane A's finding: a function value that takes or returns a limb array):
