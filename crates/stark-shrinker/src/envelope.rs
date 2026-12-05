@@ -44,8 +44,9 @@ pub enum AiurLowering {
   /// (zero `MEMSEG` leakage), used for unit tests or when `wide_export` is not
   /// supplied.
   CompiledTraceV1 = 2,
-  /// Reserved for optional medium-width Goldilocks `TilingExport2` (`W = 32..64`,
-  /// 3 circuits total) once GPU-benchmarked against grouped `LeanWideV1`.
+  /// Goldilocks `TilingExport2` (`ix-tiling-v2-layout-1`) lowering: either
+  /// 4-circuit mixed compact (narrow shard + wide `Blake3::g_function` +
+  /// compact maps/ROMs) or 1-circuit horizontally packed `SingleCircuit`.
   LeanTiling2V1 = 3,
 }
 

@@ -11,6 +11,9 @@ blake3 = { workspace = true }
 multi-stark = { workspace = true }
 p3-fri = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
 p3-merkle-tree = { git = "https://github.com/Plonky3/Plonky3", rev = "3152b14a89067c83775a8076cc262ffc48a1fd7c" }
+rayon = { workspace = true }
+rustc-hash = { workspace = true }
+serde_json = { workspace = true }
 stark-key = { workspace = true }
 stark-verifier = { workspace = true }
 
