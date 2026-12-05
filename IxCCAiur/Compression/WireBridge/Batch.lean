@@ -543,7 +543,7 @@ theorem eb_cap : ElemBridge (fun s => (readMerkleCap s).ok) (fun s => (readMerkl
   · simp [hc, ↓reduceIte] at h
   · simp only [hc, Bool.false_eq_true, ↓reduceIte] at h ⊢
     simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_or, Decidable.not_not] at hc
-    obtain ⟨r1, hu, hr1, _, _⟩ := readCount_ok_ofBytes (readCount_ok_ne hc.1)
+    obtain ⟨r1, hu, hr1, _⟩ := readCount_ok_ofBytes (readCount_ok_ne hc.1)
     rw [hr1] at h ⊢
     by_cases hd : (readDigest (ofBytes r1)).ok = 0
     · simp [hd] at h

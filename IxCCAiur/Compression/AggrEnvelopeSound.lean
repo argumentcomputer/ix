@@ -104,7 +104,10 @@ private theorem readU64_prefix (x : U64Bytes) (tail : ByteList) (valid : Compres
   rcases x with ⟨a,b,c,d,e,f,g,h⟩
   change a < 256 ∧ b < 256 ∧ c < 256 ∧ d < 256 ∧ e < 256 ∧ f < 256 ∧ g < 256 ∧ h < 256 at valid
   obtain ⟨ha,hb,hc,hd,he,hf,hg,hh⟩ := valid
-  simp [readU64LE, u64BytesOnto, ha, hb, hc, hd, he, hf, hg, hh]
+  have hsum : a / 256 + b / 256 + c / 256 + d / 256 +
+      e / 256 + f / 256 + g / 256 + h / 256 = 0 :=
+    (StarkWire.div256_sum8_eq_zero_iff _ _ _ _ _ _ _ _).mpr ⟨ha,hb,hc,hd,he,hf,hg,hh⟩
+  simp [readU64LE, u64BytesOnto, hsum]
 
 private theorem readDigest_prefix (x : DigestBytes) (tail : ByteList)
     (valid : CompressWrapSpec.ValidDigestBytes x) : readDigest (digestBytesOnto x tail) = ⟨1,x,tail⟩ := by

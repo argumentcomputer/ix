@@ -773,9 +773,7 @@ theorem readCount_ok_zero_or_one (s : ByteList) :
   split
   · exact Or.inl rfl
   · split
-    · split
-      · exact Or.inr rfl
-      · exact Or.inl rfl
+    · exact Or.inr rfl
     · exact Or.inl rfl
 
 theorem readGlCanonical_ok_zero_or_one (s : ByteList) :
@@ -1030,8 +1028,8 @@ theorem readU64LE_sound (s : ByteList) (hok : (readU64LE s).ok = 1) :
   all_goals simp only [readU64LE] at hok ⊢
   all_goals try cases hok
   split_ifs at hok ⊢ with h
-  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h
-    rcases h with ⟨⟨⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩
+  · simp only [beq_iff_eq, div256_sum8_eq_zero_iff] at h
+    rcases h with ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩
     refine ⟨⟨h0, h1, h2, h3, h4, h5, h6, h7⟩, rfl, ?_⟩
     simp only [byteListLen]; omega
 
@@ -1044,14 +1042,14 @@ theorem readU64LE_append (s extra : ByteList) (hok : (readU64LE s).ok = 1) :
   split_ifs at hok ⊢ with h
   rfl
 
-/-- `readCount` consumes 8 valid bytes, enforces `hi32 = 0` (`val < 2^32`) and `val ≤ remaining`. -/
+/-- `readCount` consumes 8 valid bytes and enforces `hi32 = 0` (`val < 2^32`). -/
 theorem readCount_sound (s : ByteList) (hok : (readCount s).ok = 1) :
     let r := readCount s
     ∃ consumed : ByteList,
       byteListLen consumed = 8 ∧ ValidBytes consumed ∧
       s = byteListAppend consumed r.rest ∧
       byteListLen r.rest + 8 = byteListLen s ∧
-      r.val < 2 ^ 32 ∧ r.val ≤ byteListLen r.rest := by
+      r.val < 2 ^ 32 := by
   simp only [readCount] at hok ⊢
   by_cases h0 : (readU64LE s).ok = 0
   · simp [h0] at hok
@@ -1063,12 +1061,9 @@ theorem readCount_sound (s : ByteList) (hok : (readCount s).ok = 1) :
     set u := (readU64LE s).val
     by_cases hhi : u.b4 + u.b5 + u.b6 + u.b7 = 0
     · simp only [hhi, beq_self_eq_true, ↓reduceIte] at hok ⊢
-      by_cases hle : u.b0 + 256 * u.b1 + 65536 * u.b2 + 16777216 * u.b3 ≤ byteListLen (readU64LE s).rest
-      · simp only [hle, ↓reduceIte] at hok ⊢
-        refine ⟨u64BytesOnto u .nil, rfl, validBytes_u64BytesOnto.mpr ⟨hv, trivial⟩, ?_, hcur, ?_, trivial⟩
-        · exact hs.trans rfl
-        · unfold ValidU64Bytes at hv; omega
-      · simp only [hle, ↓reduceIte] at hok; cases hok
+      refine ⟨u64BytesOnto u .nil, rfl, validBytes_u64BytesOnto.mpr ⟨hv, trivial⟩, ?_, hcur, ?_⟩
+      · exact hs.trans rfl
+      · unfold ValidU64Bytes at hv; omega
     · have hhib : (u.b4 + u.b5 + u.b6 + u.b7 == 0) = false := beq_false_of_ne hhi
       simp only [hhib, Bool.false_eq_true, ↓reduceIte] at hok; cases hok
 
@@ -1086,12 +1081,6 @@ theorem readCount_append (s extra : ByteList) (hok : (readCount s).ok = 1) :
     set u := (readU64LE s).val
     by_cases hhi : u.b4 + u.b5 + u.b6 + u.b7 = 0
     · simp only [hhi, beq_self_eq_true, ↓reduceIte] at hok ⊢
-      by_cases hle : u.b0 + 256 * u.b1 + 65536 * u.b2 + 16777216 * u.b3 ≤ byteListLen (readU64LE s).rest
-      · have hle' : u.b0 + 256 * u.b1 + 65536 * u.b2 + 16777216 * u.b3 ≤
-            byteListLen (byteListAppend (readU64LE s).rest extra) := by
-          rw [byteListLen_append]; omega
-        simp only [hle, hle', ↓reduceIte]
-      · simp only [hle, ↓reduceIte] at hok; cases hok
     · have hhib : (u.b4 + u.b5 + u.b6 + u.b7 == 0) = false := beq_false_of_ne hhi
       simp only [hhib, Bool.false_eq_true, ↓reduceIte] at hok; cases hok
 
@@ -1327,7 +1316,7 @@ theorem readClaimsN_sound (s : ByteList) (n : Nat) (hok : (readClaimsN s n).ok =
     · have h1 : (readCount s).ok = 1 := (readCount_ok_zero_or_one s).resolve_left h0
       have h0b : ((readCount s).ok == 0) = false := beq_false_of_ne h0
       simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
-      obtain ⟨c0, hlen0, hv0, hs0, _, hmlt, _⟩ := readCount_sound s h1
+      obtain ⟨c0, hlen0, hv0, hs0, _, hmlt⟩ := readCount_sound s h1
       set rm := readCount s
       by_cases hvok : (readCanonicalU64VecN rm.rest rm.val).ok = 0
       · simp [hvok] at hok
@@ -1387,7 +1376,7 @@ theorem readClaims_sound (s : ByteList) (hok : (readClaims s).ok = 1) :
   · have h1 : (readCount s).ok = 1 := (readCount_ok_zero_or_one s).resolve_left h0
     have h0b : ((readCount s).ok == 0) = false := beq_false_of_ne h0
     simp only [h0b, Bool.false_eq_true, ↓reduceIte] at hok ⊢
-    obtain ⟨c0, hlen0, hv0, hs0, _, hnlt, _⟩ := readCount_sound s h1
+    obtain ⟨c0, hlen0, hv0, hs0, _, hnlt⟩ := readCount_sound s h1
     set rn := readCount s
     by_cases hrc : (readClaimsN rn.rest rn.val).ok = 0
     · simp [hrc] at hok
@@ -2762,7 +2751,7 @@ private theorem readU8Vec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readU8VecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, fun extra => ?_⟩
@@ -2809,7 +2798,7 @@ private theorem readU64Vec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readU64VecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hvl1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hvl1, fun extra => ?_⟩
@@ -2856,7 +2845,7 @@ private theorem readU64VecVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readU64VecVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hvl1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hvl1, fun extra => ?_⟩
@@ -2901,7 +2890,7 @@ private theorem readU64VecVecVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readU64VecVecVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, fun extra => ?_⟩
@@ -2952,7 +2941,7 @@ private theorem readExtVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readExtVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hcan1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hcan1, fun extra => ?_⟩
@@ -2999,7 +2988,7 @@ private theorem readExtVecVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readExtVecVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hcan1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hcan1, fun extra => ?_⟩
@@ -3046,7 +3035,7 @@ private theorem readOpenedRound_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readOpenedRoundN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hcan1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hcan1, fun extra => ?_⟩
@@ -3093,7 +3082,7 @@ private theorem readDigestVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readDigestVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, fun extra => ?_⟩
@@ -3122,7 +3111,7 @@ private theorem readMerkleCap_props (s : ByteList) :
       have hd0b : ((readDigest rn.rest).ok == 0) = false := beq_false_of_ne hd0
       simp only [hd0b, Bool.false_eq_true, ↓reduceIte]
       refine ⟨Or.inr trivial, fun _ => ?_⟩
-      obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+      obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
       obtain ⟨hv1, hs1, _⟩ := readDigest_sound rn.rest hd1
       have hvd : ValidBytes (digestBytesOnto (readDigest rn.rest).val .nil) :=
         validBytes_u64BytesOnto.mpr ⟨hv1.1, validBytes_u64BytesOnto.mpr ⟨hv1.2.1,
@@ -3179,7 +3168,7 @@ private theorem readMerkleCapVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readMerkleCapVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hl1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hl1, fun extra => ?_⟩
@@ -3294,7 +3283,7 @@ private theorem readBatchOpeningVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readBatchOpeningVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, fun extra => ?_⟩
@@ -3381,7 +3370,7 @@ private theorem readCommitPhaseStepVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readCommitPhaseStepVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hcan1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hcan1, fun extra => ?_⟩
@@ -3749,7 +3738,7 @@ private theorem readShardProofVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readShardProofVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hwf1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hwf1, fun extra => ?_⟩
@@ -3873,7 +3862,7 @@ private theorem readShardHeaderVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readShardHeaderVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hwf1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hwf1, fun extra => ?_⟩
@@ -3967,7 +3956,7 @@ private theorem readBatchMessageVec_props (s : ByteList) :
     simp only [h0b, Bool.false_eq_true, ↓reduceIte]
     obtain ⟨h01t, hst⟩ := readBatchMessageVecN_props (readCount s).rest (readCount s).val
     refine ⟨h01t, fun hok => ?_⟩
-    obtain ⟨c0, _, hv0, hs0, _, _, _⟩ := readCount_sound s h1
+    obtain ⟨c0, _, hv0, hs0, _, _⟩ := readCount_sound s h1
     obtain ⟨⟨c1, hv1, hs1⟩, hwf1, happ1⟩ := hst hok
     refine ⟨⟨byteListAppend c0 c1, validBytes_append.mpr ⟨hv0, hv1⟩,
       by rw [byteListAppend_assoc, ← hs1, ← hs0]⟩, hwf1, fun extra => ?_⟩

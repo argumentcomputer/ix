@@ -2284,12 +2284,13 @@ def readU8 (s : ByteList) : ParseNat :=
     else { ok := 0, val := 0, rest := .nil }
   | _ => { ok := 0, val := 0, rest := .nil }
 
-/-- Read a little-endian `u16` (`SystemDeserialize::read_vk_u16`). -/
+/-- Read a little-endian `u16` (`SystemDeserialize::read_vk_u16`), checking byte range
+via a branch-free `div 256` sum (`b0 / 256 + b1 / 256 == 0 ↔ b0 < 256 ∧ b1 < 256`). -/
 @[circuit_noinline]
 def readU16LE (s : ByteList) : ParseNat :=
   match s with
   | .cons b0 (.cons b1 rest) =>
-    if b0 < 256 && b1 < 256 then { ok := 1, val := b0 + b1 * 256, rest := rest }
+    if b0 / 256 + b1 / 256 == 0 then { ok := 1, val := b0 + b1 * 256, rest := rest }
     else { ok := 0, val := 0, rest := .nil }
   | _ => { ok := 0, val := 0, rest := .nil }
 
@@ -2298,7 +2299,7 @@ def readU16LE (s : ByteList) : ParseNat :=
 def readU16Limb (s : ByteList) : ParseLimb :=
   match s with
   | .cons b0 (.cons b1 rest) =>
-    if b0 < 256 && b1 < 256 then
+    if b0 / 256 + b1 / 256 == 0 then
       { ok := 1
         val := b0 + b1 * 256
         limb := { b0 := b0, b1 := b1, b2 := 0, b3 := 0, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
@@ -2311,7 +2312,7 @@ def readU16Limb (s : ByteList) : ParseLimb :=
 def readU32Limb (s : ByteList) : ParseLimb :=
   match s with
   | .cons b0 (.cons b1 (.cons b2 (.cons b3 rest))) =>
-    if b0 < 256 && b1 < 256 && b2 < 256 && b3 < 256 then
+    if b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 == 0 then
       { ok := 1
         val := b0 + b1 * 256 + b2 * 65536 + b3 * 16777216
         limb := { b0 := b0, b1 := b1, b2 := b2, b3 := b3, b4 := 0, b5 := 0, b6 := 0, b7 := 0 }
@@ -2324,24 +2325,45 @@ def readU32Limb (s : ByteList) : ParseLimb :=
 def readU32LE (s : ByteList) : ParseNat :=
   match s with
   | .cons b0 (.cons b1 (.cons b2 (.cons b3 rest))) =>
-    if b0 < 256 && b1 < 256 && b2 < 256 && b3 < 256 then
+    if b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 == 0 then
       { ok := 1, val := b0 + b1 * 256 + b2 * 65536 + b3 * 16777216, rest := rest }
     else { ok := 0, val := 0, rest := .nil }
   | _ => { ok := 0, val := 0, rest := .nil }
 
 /-- Read an 8-byte little-endian `U64Bytes` (`read_vk_u64` / `ProofDeserialize::read_u64`),
-reading all 8 canonical bytes directly without intermediate `u32` pack/divide cycles. -/
+reading all 8 canonical bytes directly with a single branch-free `div 256` sum check
+(avoiding short-circuit `&&` join-point ladders). -/
 @[circuit_noinline]
 def readU64LE (s : ByteList) : ParseU64 :=
   match s with
   | .cons b0 (.cons b1 (.cons b2 (.cons b3 (.cons b4 (.cons b5 (.cons b6 (.cons b7 rest))))))) =>
-    if b0 < 256 && b1 < 256 && b2 < 256 && b3 < 256 &&
-       b4 < 256 && b5 < 256 && b6 < 256 && b7 < 256 then
+    if b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 +
+       b4 / 256 + b5 / 256 + b6 / 256 + b7 / 256 == 0 then
       { ok := 1
         val := { b0 := b0, b1 := b1, b2 := b2, b3 := b3, b4 := b4, b5 := b5, b6 := b6, b7 := b7 }
         rest := rest }
     else { ok := 0, val := u64Zero, rest := .nil }
   | _ => { ok := 0, val := u64Zero, rest := .nil }
+
+private theorem div256_eq_zero_iff (a : Nat) : a / 256 = 0 ↔ a < 256 := by
+  rw [Nat.div_eq_zero_iff]
+  exact ⟨fun h => h.resolve_left (by decide), Or.inr⟩
+
+theorem div256_sum2_eq_zero_iff (b0 b1 : Nat) :
+    b0 / 256 + b1 / 256 = 0 ↔ b0 < 256 ∧ b1 < 256 := by
+  simp only [Nat.add_eq_zero_iff, div256_eq_zero_iff]
+
+theorem div256_sum4_eq_zero_iff (b0 b1 b2 b3 : Nat) :
+    b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 = 0 ↔
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 := by
+  simp only [Nat.add_eq_zero_iff, div256_eq_zero_iff, and_assoc]
+
+theorem div256_sum8_eq_zero_iff (b0 b1 b2 b3 b4 b5 b6 b7 : Nat) :
+    b0 / 256 + b1 / 256 + b2 / 256 + b3 / 256 +
+    b4 / 256 + b5 / 256 + b6 / 256 + b7 / 256 = 0 ↔
+      b0 < 256 ∧ b1 < 256 ∧ b2 < 256 ∧ b3 < 256 ∧
+      b4 < 256 ∧ b5 < 256 ∧ b6 < 256 ∧ b7 < 256 := by
+  simp only [Nat.add_eq_zero_iff, div256_eq_zero_iff, and_assoc]
 
 theorem readU8_eq_readLeNatAux (s : ByteList) : readU8 s = readLeNatAux 1 s 1 0 := by
   cases s with
@@ -2359,7 +2381,7 @@ theorem readU16LE_eq_readLeNatAux (s : ByteList) : readU16LE s = readLeNatAux 2 
       simp only [readU16LE, readLeNatAux]
       split <;> rfl
     | cons b1 rest =>
-      simp only [readU16LE, readLeNatAux]
+      simp only [readU16LE, readLeNatAux, beq_iff_eq, div256_sum2_eq_zero_iff]
       by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> simp [h0, h1]
 
 theorem readU32LE_eq_readLeNatAux (s : ByteList) : readU32LE s = readLeNatAux 4 s 1 0 := by
@@ -2380,7 +2402,7 @@ theorem readU32LE_eq_readLeNatAux (s : ByteList) : readU32LE s = readLeNatAux 4 
           by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;> by_cases h2 : b2 < 256 <;>
             simp [h0, h1, h2]
         | cons b3 rest =>
-          simp only [readU32LE, readLeNatAux]
+          simp only [readU32LE, readLeNatAux, beq_iff_eq, div256_sum4_eq_zero_iff]
           by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;>
             by_cases h2 : b2 < 256 <;> by_cases h3 : b3 < 256 <;> simp [h0, h1, h2, h3]
 
@@ -2399,9 +2421,9 @@ theorem readU16Limb_eq_readLeNatAux (s : ByteList) :
     cases s1 with
     | nil => simp [readU16Limb, readU16LE, u64Zero]
     | cons b1 rest =>
-      simp only [readU16Limb, readU16LE]
+      simp only [readU16Limb, readU16LE, beq_iff_eq, div256_sum2_eq_zero_iff]
       by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256
-      · simp only [h0, h1, decide_true, Bool.and_self, ↓reduceIte, ParseLimb.mk.injEq,
+      · simp only [h0, h1, and_self, ↓reduceIte, ParseLimb.mk.injEq,
           U64Bytes.mk.injEq, true_and, and_true]
         omega
       · simp [h0, h1, u64Zero]
@@ -2425,27 +2447,13 @@ theorem readU32Limb_eq_readLeNatAux (s : ByteList) :
         cases s3 with
         | nil => simp [readU32Limb, readU32LE, u64BytesOfU32, u64Zero]
         | cons b3 rest =>
-          simp only [readU32Limb, readU32LE]
+          simp only [readU32Limb, readU32LE, beq_iff_eq, div256_sum4_eq_zero_iff]
           by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;>
             by_cases h2 : b2 < 256 <;> by_cases h3 : b3 < 256
-          · simp only [h0, h1, h2, h3, decide_true, Bool.and_self, ↓reduceIte,
+          · simp only [h0, h1, h2, h3, and_self, ↓reduceIte,
               u64BytesOfU32, ParseLimb.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
             omega
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
-          · simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
+          all_goals simp [h0, h1, h2, h3, u64BytesOfU32, u64Zero]
 
 theorem readU64LE_ok_eq_readLeNatAux (s : ByteList) :
     (readU64LE s).ok =
@@ -2463,7 +2471,7 @@ theorem readU64LE_ok_eq_readLeNatAux (s : ByteList) :
         cases s3 with
         | nil => rfl
         | cons b3 s4 =>
-          simp only [readU32LE]
+          simp only [readU32LE, beq_iff_eq, div256_sum4_eq_zero_iff]
           by_cases h0 : b0 < 256 <;> by_cases h1 : b1 < 256 <;>
             by_cases h2 : b2 < 256 <;> by_cases h3 : b3 < 256
           · cases s4 with
@@ -2478,8 +2486,8 @@ theorem readU64LE_ok_eq_readLeNatAux (s : ByteList) :
                   cases s7 with
                   | nil => simp [readU64LE, h0, h1, h2, h3]
                   | cons b7 rest =>
-                    simp only [readU64LE, h0, h1, h2, h3, decide_true, Bool.and_self,
-                      Bool.true_and, ↓reduceIte]
+                    simp only [readU64LE, beq_iff_eq, div256_sum8_eq_zero_iff,
+                      h0, h1, h2, h3, and_self, true_and, ↓reduceIte]
                     by_cases h4 : b4 < 256 <;> by_cases h5 : b5 < 256 <;>
                       by_cases h6 : b6 < 256 <;> by_cases h7 : b7 < 256 <;>
                       simp [h4, h5, h6, h7]
@@ -2495,7 +2503,8 @@ theorem readU64LE_ok_eq_readLeNatAux (s : ByteList) :
                 | cons b6 s7 =>
                   cases s7 with
                   | nil => simp [readU64LE, h0, h1, h2, h3]
-                  | cons b7 rest => simp [readU64LE, h0, h1, h2, h3]
+                  | cons b7 rest =>
+                    simp [readU64LE, beq_iff_eq, h0, h1, h2, h3]
 
 theorem readU64LE_eq_of_ok {s : ByteList} (hok : (readU64LE s).ok = 1) :
     readU64LE s =
@@ -2533,19 +2542,19 @@ theorem readU64LE_eq_of_ok {s : ByteList} (hok : (readU64LE s).ok = 1) :
                 cases s7 with
                 | nil => simp [readU64LE] at hok
                 | cons b7 rest =>
-                  simp only [readU64LE] at hok ⊢
+                  simp only [readU64LE, beq_iff_eq, div256_sum8_eq_zero_iff] at hok ⊢
                   split at hok
                   · rename_i hlt
-                    simp only [Bool.and_eq_true, decide_eq_true_eq] at hlt
-                    obtain ⟨⟨⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩, h6⟩, h7⟩ := hlt
-                    simp only [h0, h1, h2, h3, h4, h5, h6, h7, decide_true, Bool.and_self,
-                      ↓reduceIte, readU32LE, u64BytesOfU32, ParseU64.mk.injEq, U64Bytes.mk.injEq,
-                      true_and, and_true]
+                    obtain ⟨h0, h1, h2, h3, h4, h5, h6, h7⟩ := hlt
+                    simp only [readU32LE, beq_iff_eq, div256_sum4_eq_zero_iff,
+                      h0, h1, h2, h3, h4, h5, h6, h7, and_self, ↓reduceIte,
+                      u64BytesOfU32, ParseU64.mk.injEq, U64Bytes.mk.injEq, true_and, and_true]
                     omega
                   · cases hok
 
-/-- Read an 8-byte little-endian count (`ProofDeserialize::read_count`), rejecting
-impossible counts (`hi32 != 0` or `count > remaining bytes`, protecting against DoS). -/
+/-- Read an 8-byte little-endian count (`ProofDeserialize::read_count`), rejecting counts
+`≥ 2^32` (`hi32 != 0`). Every `read*N` caller consumes at least one byte per element and
+fails closed on `.nil`, so an eager O(N) `byteListLen r.rest` walk is unnecessary. -/
 @[circuit_noinline]
 def readCount (s : ByteList) : ParseNat :=
   let r := readU64LE s
@@ -2554,10 +2563,7 @@ def readCount (s : ByteList) : ParseNat :=
     let u := r.val
     if u.b4 + u.b5 + u.b6 + u.b7 == 0 then
       let n := u.b0 + 256 * u.b1 + 65536 * u.b2 + 16777216 * u.b3
-      if n ≤ byteListLen r.rest then
-        { ok := 1, val := n, rest := r.rest }
-      else
-        { ok := 0, val := 0, rest := .nil }
+      { ok := 1, val := n, rest := r.rest }
     else
       { ok := 0, val := 0, rest := .nil }
 

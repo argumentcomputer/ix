@@ -58,11 +58,11 @@ theorem ofBytes_eq_nil {r : List UInt8} (h : ofBytes r = .nil) : r = [] := by
   | nil => rfl
   | cons _ _ => cases h
 
-/-- An accepted length read is a `u64` read below `2 ^ 32` and the remaining length. -/
+/-- An accepted length read is a `u64` read below `2 ^ 32`. -/
 theorem readCount_ok_ofBytes {bs : List UInt8} (h : (readCount (ofBytes bs)).ok = 1) :
     ∃ r, u64 bs = some ((readCount (ofBytes bs)).val, r) ∧
       (readCount (ofBytes bs)).rest = ofBytes r ∧
-      (readCount (ofBytes bs)).val < 2 ^ 32 ∧ (readCount (ofBytes bs)).val ≤ r.length := by
+      (readCount (ofBytes bs)).val < 2 ^ 32 := by
   have hc := readCount_ofBytes bs
   cases hu : u64 bs with
   | none => simp only [hu] at hc; simp [hc] at h
@@ -72,7 +72,7 @@ theorem readCount_ok_ofBytes {bs : List UInt8} (h : (readCount (ofBytes bs)).ok 
     split at hc
     · rename_i hb
       obtain ⟨_, hv, hr⟩ := hc
-      exact ⟨r, by rw [hv], hr, hv ▸ hb.1, hv ▸ hb.2⟩
+      exact ⟨r, by rw [hv], hr, hv ▸ hb⟩
     · simp [hc] at h
 
 /-- The mirror's canonical word check is `felt`. -/
@@ -143,7 +143,7 @@ theorem readClaimsN_ofBytes :
           · exact this.1
           · exact absurd this hm0
         · exact absurd this hm0
-      obtain ⟨r1, hu, hrest1, _, _⟩ := readCount_ok_ofBytes hm1
+      obtain ⟨r1, hu, hrest1, _⟩ := readCount_ok_ofBytes hm1
       rw [hrest1] at h ⊢
       cases hv0 : ((readCanonicalU64VecN (ofBytes r1) (readCount (ofBytes bs)).val).ok == 0) with
       | true => simp [hv0] at h
@@ -195,7 +195,7 @@ theorem readClaims_decodeClaims (b : ByteArray)
         · exact this.1
         · exact absurd this hm0
       · exact absurd this hm0
-    obtain ⟨r1, hu, hrest1, _, _⟩ := readCount_ok_ofBytes hm1
+    obtain ⟨r1, hu, hrest1, _⟩ := readCount_ok_ofBytes hm1
     rw [hrest1] at h ⊢
     cases hc0 : ((readClaimsN (ofBytes r1) (readCount (ofBytes bs)).val).ok == 0) with
     | true => simp [hc0] at h

@@ -45,7 +45,12 @@ private theorem wordBytesOk_readU64LE (s : ByteList) : wordBytesOk (readU64LE s)
   unfold wordBytesOk
   rcases s with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | ⟨b3, _ | ⟨b4, _ | ⟨b5, _ | ⟨b6, _ | ⟨b7, rest⟩⟩⟩⟩⟩⟩⟩⟩ <;>
     simp only [readU64LE, u64Zero]
-  all_goals first | rfl | (split_ifs with h <;> simp_all)
+  all_goals first
+    | rfl
+    | (split_ifs with h
+       · simp only [beq_iff_eq, div256_sum8_eq_zero_iff] at h
+         simp_all
+       · rfl)
 
 private theorem u64VecN_wordBytesOk : ∀ (n : Nat) (s : ByteList),
     (readU64VecN s n).ok ≠ 0 →

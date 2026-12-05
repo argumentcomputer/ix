@@ -550,12 +550,11 @@ theorem readDigest_ofBytes (bs : List UInt8) :
     digestBytesOf, u32_toNat h0, u32_toNat h1, u32_toNat h2, u32_toNat h3, u32_toNat h4,
     u32_toNat h5, u32_toNat h6, u32_toNat h7, and_self]
 
-/-- The length reader of `StarkWire` is `u64`, accepting only lengths below `2 ^ 32` that are at
-most the number of remaining bytes. -/
+/-- The length reader of `StarkWire` is `u64`, accepting only lengths below `2 ^ 32`. -/
 theorem readCount_ofBytes (bs : List UInt8) :
     match u64 bs with
     | some (n, r) =>
-      if n < 2 ^ 32 ∧ n ≤ r.length then
+      if n < 2 ^ 32 then
         (readCount (ofBytes bs)).ok = 1 ∧ (readCount (ofBytes bs)).val = n ∧
           (readCount (ofBytes bs)).rest = ofBytes r
       else (readCount (ofBytes bs)).ok = 0
@@ -569,21 +568,16 @@ theorem readCount_ofBytes (bs : List UInt8) :
     rw [h] at hu
     obtain ⟨hok, _, hrest, hval⟩ := hu
     have hn64 := uLEAux_lt 8 bs n r h
-    simp only [hok, Nat.one_ne_zero, beq_iff_eq, ↓reduceIte, hval, hrest, byteListLen_ofBytes]
+    simp only [hok, Nat.one_ne_zero, beq_iff_eq, ↓reduceIte, hval, hrest]
     simp only [u64BytesOfPair, u64BytesOfU32]
     by_cases hsm : n < 2 ^ 32
     · have hd : n / 2 ^ 32 = 0 := Nat.div_eq_of_lt hsm
       have hm : n % 2 ^ 32 = n := Nat.mod_eq_of_lt hsm
-      simp only [hd, hm, Nat.zero_mod, Nat.zero_div, Nat.add_zero, ↓reduceIte, hsm, true_and]
-      have hrec : n % 256 + 256 * (n / 256 % 256) + 65536 * (n / 256 / 256 % 256) +
-          16777216 * (n / 256 / 256 / 256 % 256) = n := by omega
-      rw [hrec]
-      by_cases hle : n ≤ r.length
-      · simp [hle]
-      · simp [hle]
+      simp only [hd, hm, Nat.zero_mod, Nat.zero_div, Nat.add_zero, ↓reduceIte, hsm]
+      exact ⟨trivial, by omega, trivial⟩
     · have hne : n / 2 ^ 32 % 256 + n / 2 ^ 32 / 256 % 256 + n / 2 ^ 32 / 256 / 256 % 256 +
           n / 2 ^ 32 / 256 / 256 / 256 % 256 ≠ 0 := by omega
-      simp only [hsm, false_and, ↓reduceIte, hne]
+      simp only [hsm, ↓reduceIte, hne]
 
 /-! ## `many` -/
 

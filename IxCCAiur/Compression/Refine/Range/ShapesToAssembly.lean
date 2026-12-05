@@ -305,14 +305,12 @@ private theorem readCount_eq_lax {s : ByteList} (h : (readCount s).ok ≠ 0) :
   · split
     · rename_i hzero
       simp only [beq_iff_eq] at hzero
-      split
-      · intro _
-        have h4 : r.val.b4 = 0 := by omega
-        have h5 : r.val.b5 = 0 := by omega
-        have h6 : r.val.b6 = 0 := by omega
-        have h7 : r.val.b7 = 0 := by omega
-        simp [h7, WireBridge.u64Val, h4, h5, h6]
-      · simp
+      intro _
+      have h4 : r.val.b4 = 0 := by omega
+      have h5 : r.val.b5 = 0 := by omega
+      have h6 : r.val.b6 = 0 := by omega
+      have h7 : r.val.b7 = 0 := by omega
+      simp [h7, WireBridge.u64Val, h4, h5, h6]
     · simp
 
 private theorem readU8Vec_eq_lax {s : ByteList} (h : (readU8Vec s).ok ≠ 0) :
