@@ -361,6 +361,10 @@ def runLive : IO UInt32 := do
       unless rustCode == 0 && mentions rustOut acceptance && mentions rustOut BatchVerifier.rustOnlyNotice do
         throw (IO.userError s!"pure-verify-live: Rust ix verify failed ({rustCode}):\n{rustOut}")
 
+      let (mixedCode, mixedOut) ← runIx #["verify", "--rust-verifier", "--ixvm-vk", vkFile.toString, proofHex]
+      unless mixedCode != 0 && mentions mixedOut "cannot be combined" do
+        throw (IO.userError s!"pure-verify-live: conflicting verifier flags returned {mixedCode}:\n{mixedOut}")
+
       -- The explicit-key path must verify without loading an artifact.
       let (vCode, vOut) ← runIx #["verify", "--ixvm-vk", vkFile.toString,
         "--aiur-artifact", absentIxa, proofHex]
