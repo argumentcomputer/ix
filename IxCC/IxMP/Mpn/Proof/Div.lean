@@ -63,10 +63,10 @@ theorem mg_bounds (D V R U Q q0 : Int) (hD1 : 2 ^ 63 ≤ D) (hD2 : D < 2 ^ 64)
     have p8 : 0 < (2 ^ 64 - D) * (2 ^ 64 - q0) := Int.mul_pos (by omega) (by omega)
     grind
 
-/-- **The reciprocal**: for a normalized `d`, `(2^64 + v) d < 2^128 ≤ (2^64 + v + 1) d`. -/
-theorem recip_spec (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
-    (recip d).toNat * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128 ∧
-    2 ^ 128 ≤ (recip d).toNat * d.toNat + 2 ^ 64 * d.toNat + d.toNat := by
+/-- The fallback reciprocal: for a normalized `d`, `(2^64 + v) d < 2^128 ≤ (2^64 + v + 1) d`. -/
+theorem recipSlow_spec (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
+    (recipSlow d).toNat * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128 ∧
+    2 ^ 128 ≤ (recipSlow d).toNat * d.toNat + 2 ^ 64 * d.toNat + d.toNat := by
   have hdl := u64_toNat_lt d
   have hm1 : ((0 : UInt64) - 1).toNat = 2 ^ 64 - 1 := by
     rw [u64_toNat_sub, UInt64.toNat_zero, UInt64.toNat_one]
@@ -76,7 +76,7 @@ theorem recip_spec (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
   have h : (0 : UInt64) - 1 - d < d := by
     rw [UInt64.lt_iff_toNat_lt, hhi]
     omega
-  unfold recip
+  unfold recipSlow
   rw [dite_eq_left h, IxMP.Word.divWideQ_toNat, hhi, hm1]
   generalize hN : (2 ^ 64 - 1 - d.toNat) * 2 ^ 64 + (2 ^ 64 - 1) = N
   have hN' : N + 2 ^ 64 * d.toNat + 1 = 2 ^ 128 := by omega
@@ -86,6 +86,49 @@ theorem recip_spec (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
   generalize N % d.toNat = m at hdm hmod
   have hc : v * d.toNat = d.toNat * v := Nat.mul_comm _ _
   omega
+
+/-- **The check of a candidate reciprocal**: `recipOk d v = 1` gives
+`(2^64 + v) d < 2^128 ≤ (2^64 + v + 1) d`. -/
+theorem recipOk_spec (d v : UInt64) (h : (recipOk d v).toNat = 1) :
+    v.toNat * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128 ∧
+    2 ^ 128 ≤ v.toNat * d.toNat + 2 ^ 64 * d.toNat + d.toNat := by
+  unfold recipOk at h
+  dsimp only at h
+  have hw := IxMP.Word.mulWide_spec v d
+  have hlo := u64_toNat_lt (IxMP.Word.mulWideLo v d)
+  have hz : (0 : UInt64).toNat ≤ 1 := by rw [UInt64.toNat_zero]; omega
+  obtain ⟨e0, b0⟩ := addCarry_limb (IxMP.Word.mulWideHi v d) d 0 hz
+  obtain ⟨e1, b1⟩ := addCarry_limb (IxMP.Word.mulWideLo v d) d 0 hz
+  obtain ⟨e2, b2⟩ := addCarry_limb (IxMP.Word.mulWideHi v d) d
+    (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo v d) d 0) b1
+  have hs0 := u64_toNat_lt (IxMP.Word.addCarryLo (IxMP.Word.mulWideHi v d) d 0)
+  have hs1 := u64_toNat_lt (IxMP.Word.addCarryLo (IxMP.Word.mulWideLo v d) d 0)
+  rw [UInt64.toNat_zero] at e0 e1
+  rw [UInt64.toNat_mul, u64_toNat_sub, UInt64.toNat_one] at h
+  generalize (IxMP.Word.addCarryOut (IxMP.Word.mulWideHi v d) d 0).toNat = c0 at e0 b0 h
+  generalize (IxMP.Word.addCarryOut (IxMP.Word.mulWideHi v d) d
+    (IxMP.Word.addCarryOut (IxMP.Word.mulWideLo v d) d 0)).toNat = c2 at e2 b2 h
+  have hc0 : c0 = 0 := by
+    rcases (show c0 = 0 ∨ c0 = 1 by omega) with hc | hc
+    · exact hc
+    · rw [hc, show (2 ^ 64 - 1 + 1) % 2 ^ 64 = 0 by omega, Nat.zero_mul, Nat.zero_mod] at h
+      omega
+  have hc2 : c2 = 1 := by
+    rw [hc0, show (2 ^ 64 - 0 + 1) % 2 ^ 64 = 1 by omega, Nat.one_mul] at h
+    omega
+  subst hc0 hc2
+  constructor <;> omega
+
+/-- **The reciprocal**: for a normalized `d`, `(2^64 + v) d < 2^128 ≤ (2^64 + v + 1) d`. -/
+theorem recip_spec (d : UInt64) (hd : 2 ^ 63 ≤ d.toNat) :
+    (recip d).toNat * d.toNat + 2 ^ 64 * d.toNat < 2 ^ 128 ∧
+    2 ^ 128 ≤ (recip d).toNat * d.toNat + 2 ^ 64 * d.toNat + d.toNat := by
+  unfold recip
+  dsimp only
+  split
+  · rename_i h
+    exact recipOk_spec d (recipEst d) (by rw [h, UInt64.toNat_one])
+  · exact recipSlow_spec d hd
 
 /-- If `y d` is at most `r 2^64 + u0` with `r < d`, then `y` is a word. -/
 theorem lt_base_of_mul_le {y D R U : Nat} (hR : R < D) (hU : U < 2 ^ 64)

@@ -1,4 +1,5 @@
 import IxCC.Xv.Validate.Proof.Match
+import IxCC.Xv.Validate.Proof.Seq
 
 /-!
 # Calls, and instructions by form
@@ -114,6 +115,10 @@ theorem inst_sound {c : Ctx} {a a' : AState} {inst : Inst VReg} {ls : List Loc} 
       obtain ⟨_, -, _, -, h⟩ := hsub
       simp [guard, pure] at h
       try (split at h <;> simp_all [failure])
+    | chain parts =>
+      simp only [Inst.substitute, Option.bind_eq_bind, Option.bind_eq_some_iff] at hsub
+      obtain ⟨⟨_, _⟩, -, h⟩ := hsub
+      simp [Option.map_eq_some_iff] at h
     | move d s => rcases ls with _ | ⟨_, _ | ⟨_, _ | ⟨_, _⟩⟩⟩ <;> simp [Inst.substitute] at hsub
     | zero y => rcases ls with _ | ⟨_, _ | ⟨_, _⟩⟩ <;> simp [Inst.substitute] at hsub
   refine ⟨hshape, ?_⟩
@@ -121,6 +126,7 @@ theorem inst_sound {c : Ctx} {a a' : AState} {inst : Inst VReg} {ls : List Loc} 
   | call g' a r => exact absurd rfl (hnc g' a r)
   | op o d r => exact op_sound hv hsub hagree hsize hin hxv
   | fused p pa c' d ca => exact fused_sound hv hsub hagree hsize hin hxv
+  | chain parts => exact chain_sound hv hsub hagree hsize hin hxv
   | move d s => exact move_sound hv hsub hagree hsize hin hxv
   | zero y => exact zero_sound hv hsub hagree hsize hxv
 

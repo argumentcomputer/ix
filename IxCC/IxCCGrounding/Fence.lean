@@ -2381,3 +2381,59 @@ end ConclusionsW3
 
 /-- info: 'IxCC.Grounding.bigNat_cmp_src_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Grounding.bigNat_cmp_src_sound
+
+/-! IxMP lane R, E2: the ternary carry components in the word clause (`IxCCGrounding.WordTernary`,
+`WordStmt3`, `wordStmt3B`). -/
+
+/-- info: 'IxCC.Grounding.form_den3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.form_den3
+
+/-- info: 'IxCC.Grounding.div_of_lt_two' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.div_of_lt_two
+
+/-- info: 'IxCC.Grounding.mod_of_lt_two' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.mod_of_lt_two
+
+/-- info: 'IxCC.Grounding.cin_eq' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.cin_eq
+
+/-- info: 'IxCC.Grounding.spec3_val' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.spec3_val
+
+/-- info: 'IxCC.Grounding.spec3_ok' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Grounding.spec3_ok
+
+/-- info: 'IxCC.Grounding.spec3_arity' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Grounding.spec3_arity
+
+/-- info: 'IxCC.Grounding.resultWidth_of_arity3' depends on axioms: [propext] -/
+#guard_msgs in #print axioms IxCC.Grounding.resultWidth_of_arity3
+
+/-- info: 'IxCC.Grounding.eval3_word_of_stmt3' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.eval3_word_of_stmt3
+
+/-- info: 'IxCC.Grounding.thm_inst3' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.thm_inst3
+
+/-- info: 'IxCC.Grounding.wordAccel3_of_eqns' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.wordAccel3_of_eqns
+
+/-- info: 'IxCC.Grounding.wordFires_of_factsOnly' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.wordFires_of_factsOnly
+
+/-- info: 'IxCC.Grounding.stmt3_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.stmt3_of
+
+/-- info: 'IxCC.Grounding.stmts_of' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.stmts_of
+
+/-- info: 'IxCC.Grounding.wordFactsOnly_of_check' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.wordFactsOnly_of_check
+
+/-! IxMP lane R, E1: `getInternal` and `Array.mk` in the array clause (`ArrayFire`). -/
+
+/-- info: 'IxCC.Grounding.relVs_getElem?' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.relVs_getElem?
+
+/-- info: 'IxCC.Grounding.arrayMkOk_of_check' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Grounding.arrayMkOk_of_check

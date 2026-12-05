@@ -1,4 +1,5 @@
 import IxMP.Nat.Add
+import IxMP.Nat.Proof.Small
 import IxMP.Mpn.Proof.Add
 import IxMP.Mpn.Proof.Push
 
@@ -67,8 +68,9 @@ theorem natOfLimbs_addLimbsIn (a b : Array UInt64) :
 
 /-- **`addLimbs` adds** (the live form), for any limb arrays. -/
 theorem natOfLimbs_addLimbs (a b : Array UInt64) :
-    natOfLimbs (addLimbs a b).toList = natOfLimbs a.toList + natOfLimbs b.toList :=
-  natOfLimbs_addLimbsIn a b
+    natOfLimbs (addLimbs a b).toList = natOfLimbs a.toList + natOfLimbs b.toList := by
+  unfold addLimbs
+  exact natOfLimbs_addLimbsIn a b
 
 /-- **`add` is addition.** -/
 theorem toNat_add (x y : Natural) : (add x y).toNat = x.toNat + y.toNat := by

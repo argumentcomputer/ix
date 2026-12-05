@@ -75,7 +75,7 @@ def sqrBaseW (w : Array UInt64) (d a n : Nat) : Array UInt64 :=
 
 /-- **Karatsuba squaring in a work buffer**: `w[d, 2n) := w[a, n)²`, scratch `w[s, …)`. -/
 def sqrKW (thr : Nat) (w : Array UInt64) (d a n s : Nat) : Array UInt64 :=
-  if n < 2 ∨ n < thr then sqrBaseW w d a n
+  if n < 2 || n < thr then sqrBaseW w d a n
   else if s + 4 * ((n + 1) / 2) + 1 ≤ w.size then
     let h := (n + 1) / 2
     let w := sqrKW thr w d a h s
@@ -85,6 +85,9 @@ def sqrKW (thr : Nat) (w : Array UInt64) (d a n s : Nat) : Array UInt64 :=
     karaCombine w d a a n n s
   else sqrBaseW w d a n
 termination_by n
-decreasing_by all_goals omega
+decreasing_by
+  all_goals
+    try (have hb := ‹¬((_ || _) = true)›; simp only [Bool.or_eq_true, decide_eq_true_eq, not_or] at hb)
+  all_goals omega
 
 end IxMP.Mpn

@@ -196,8 +196,10 @@ termination_by e - a
 /-- **`ltUnW w a na b nb`**: the window `w[a, na)` is below the window `w[b, nb)`, for `nb ≤ na`:
 the limbs of the first above `nb` are zero and its low `nb` limbs compare below the second. -/
 def ltUnW (w : Array UInt64) (a na b nb : Nat) : Bool :=
-  if h : a + nb ≤ w.size ∧ b + nb ≤ w.size then
-    isZeroW w (a + nb) (a + na) && cmpN w a w b nb h.1 h.2 == .lt
+  if h1 : a + nb ≤ w.size then
+    if h2 : b + nb ≤ w.size then
+      isZeroW w (a + nb) (a + na) && cmpN w a w b nb h1 h2 == .lt
+    else false
   else false
 
 /-- The high limbs of `absDiffW`: `w[d + nb, na - nb) := w[a + nb, na - nb) - w[d + nb]` (the borrow

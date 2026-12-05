@@ -472,6 +472,6 @@ theorem instruction_linear_operation (instruction : Instr) (linear : Encode.line
   | op o args =>
       simp only [Encode.linearInstruction, Bool.and_eq_true] at linear
       exact linear.1
-  | fused | call | callRuntime | unwind => simp [Encode.linearInstruction] at linear
+  | fused | chain | call | callRuntime | unwind => simp [Encode.linearInstruction] at linear
 
 end IxCC.X86.Stream

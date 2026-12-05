@@ -86,6 +86,11 @@ inductive Inst (ρ : Type) where
   /-- A flag producer `p` (no definitions) and a flag consumer `c`, executed
   as one instruction. -/
   | fused (p : X86.Op) (pargs : List (XArg ρ)) (c : X86.Op) (defs : List ρ) (cargs : List (XArg ρ))
+  /-- A flag chain: rows run back to back on one core, each reading only flags an
+  earlier row of the chain defined; no edit may separate them. Every row reads
+  its uses before any row runs (`execBound`), so a row reads no definition of an
+  earlier row. Each part is a row with its definitions and arguments. -/
+  | chain (parts : List (X86.Op × List ρ × List (XArg ρ)))
   /-- A copy. At Xl, allocation edits are moves too. -/
   | move (dst src : ρ)
   /-- `xor x32, x32`: `x := 0`, with no uses. -/
@@ -156,6 +161,7 @@ def xargsRegs (as : List (XArg ρ)) : List ρ := as.flatMap XArg.regs
 def Inst.uses : Inst ρ → List ρ
   | .op _ _ args => xargsRegs args
   | .fused _ pargs _ _ cargs => xargsRegs pargs ++ xargsRegs cargs
+  | .chain parts => parts.flatMap fun part => xargsRegs part.2.2
   | .move _ src => [src]
   | .zero _ => []
   | .call _ args _ => args
@@ -163,6 +169,7 @@ def Inst.uses : Inst ρ → List ρ
 def Inst.defs : Inst ρ → List ρ
   | .op _ defs _ => defs
   | .fused _ _ _ defs _ => defs
+  | .chain parts => parts.flatMap fun part => part.2.1
   | .move dst _ => [dst]
   | .zero x => [x]
   | .call _ _ rets => rets

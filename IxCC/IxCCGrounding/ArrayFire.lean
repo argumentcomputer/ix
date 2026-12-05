@@ -285,6 +285,10 @@ def arrayOpTyOk (ak : ArrayKeys) (p : LevelParam) (op : ArrayOp) (T : KExpr) : P
     ∃ D4 m1 m2 m3 m4 m5, D4.allLevelParamsDefined [p] = true ∧
       T = .forallE (.sort (.succ u)) (.forallE (arrayAppK ak u 0)
         (.forallE natK (.forallE (.bvar 2) (.forallE D4 (arrayAppK ak u 4) m5) m4) m3) m2) m1
+  | .getInternal =>
+    ∃ D3 m1 m2 m3 m4, D3.allLevelParamsDefined [p] = true ∧
+      T = .forallE (.sort (.succ u)) (.forallE (arrayAppK ak u 0)
+        (.forallE natK (.forallE D3 (.bvar 3) m4) m3) m2) m1
   | _ => False
 
 /-- Exact stored equation statement for an `ArrayOp` (1-level-polymorphic at `pT`, matching
@@ -356,7 +360,28 @@ def arrayStmtOk (env : KEnv) (ak : ArrayKeys) (lo : ListOpsKeys) (kc kThm : KKey
                 (Expr.mkAppN (.const lo.kSet [u])
                   [.bvar 4, toListAppK ak u 4 (.bvar 3), .bvar 2, .bvar 1]))
               mt5) mt4) mt3) mt2) mt1
+    | .getInternal =>
+      -- IxMP lane R, E1: `∀ α a i (h : D3) (d : α), getInternal a i h = List.getD (toList a) i d`
+      ∃ D3 m1 m2 m3 m4 mt1 mt2 mt3 mt4 mt5,
+        D3.allLevelParamsDefined [pC] = true ∧
+        ci.toConstantVal.type =
+          .forallE (.sort (.succ (.param pC))) (.forallE (arrayAppK ak (.param pC) 0)
+            (.forallE natK (.forallE D3 (.bvar 3) m4) m3) m2) m1 ∧
+        cvT.type =
+          .forallE (.sort (.succ u)) (.forallE (arrayAppK ak u 0) (.forallE natK
+            (.forallE (D3.instantiateLevelParams [pC] [u]) (.forallE (.bvar 3)
+              (eqE (.succ u) (.bvar 4)
+                (Expr.mkAppN (.const kc [u]) [.bvar 4, .bvar 3, .bvar 2, .bvar 1])
+                (Expr.mkAppN (.const lo.kGetD [u])
+                  [.bvar 4, toListAppK ak u 4 (.bvar 3), .bvar 2, .bvar 0]))
+              mt5) mt4) mt3) mt2) mt1
     | _ => False
+
+/-- **`Array.mk`'s entry** (IxMP lane R, E1): the table's `.array .mk` entry is the structure's
+constructor itself (added theorem-free by the table), so no theorem is read: the entry's key must be
+`ArrayBasis`'s constructor key, whose stored type and projection `ArrayBasis` already decides. -/
+def ArrayMkOk (ak : ArrayKeys) (kc : KKey) (op : ArrayOp) : Prop :=
+  op = .mk ∧ kc = ak.arrayMk
 
 /-- Program-level constructor pins needed by `Program.asArray?` / `Program.mkArray?`. -/
 structure ArrayPinsOk (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -378,7 +403,7 @@ def ArrayEntryFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId 
   EqBasis env ∧ ListBasis env ∧ ArrayBasis env aux.ak ∧
   ListCanonStored env aux.lc ∧ ListOpsStored env aux.lo ∧
   ArrayPinsOk p env κ lpsOf S aux.ak ∧
-  arrayStmtOk env aux.ak aux.lo (κ c) (κ thm) op
+  (arrayStmtOk env aux.ak aux.lo (κ c) (κ thm) op ∨ ArrayMkOk aux.ak (κ c) op)
 
 /-- Every `Array` entry in `S` has its checked facts. -/
 def ArrayFacts (p : Program) (env : KEnv) (κ : CId → KKey) (lpsOf : CId → List Nat)
@@ -614,7 +639,18 @@ def arrayOpTyOkB (ak : ArrayKeys) (p : LevelParam) (op : ArrayOp) (T : KExpr) : 
       decide (T = .forallE (.sort (.succ u)) (.forallE (arrayAppK ak u 0)
         (.forallE natK (.forallE (.bvar 2) (.forallE D4 (arrayAppK ak u 4) m5) m4) m3) m2) m1)
     | _ => false
+  | .getInternal =>
+    match T with
+    | .forallE _ (.forallE _ (.forallE _ (.forallE D3 _ m4) m3) m2) m1 =>
+      D3.allLevelParamsDefined [p] &&
+      decide (T = .forallE (.sort (.succ u)) (.forallE (arrayAppK ak u 0)
+        (.forallE natK (.forallE D3 (.bvar 3) m4) m3) m2) m1)
+    | _ => false
   | _ => false
+
+/-- Decides `ArrayMkOk`. -/
+def arrayMkOkB (ak : ArrayKeys) (kc : KKey) (op : ArrayOp) : Bool :=
+  decide (op = .mk ∧ kc = ak.arrayMk)
 
 def arrayStmtOkB (ak : ArrayKeys) (lo : ListOpsKeys) (kc kThm : KKey) (op : ArrayOp) : Bool :=
   match env.find? kc, env.find? kThm with
@@ -679,6 +715,18 @@ def arrayStmtOkB (ak : ArrayKeys) (lo : ListOpsKeys) (kc kThm : KKey) (op : Arra
                     [.bvar 4, toListAppK ak u 4 (.bvar 3), .bvar 2, .bvar 1]))
                 (bmAt ms 4)) (bmAt ms 3)) (bmAt ms 2)) (bmAt ms 1)) (bmAt ms 0))
         | _ => false
+      | .getInternal =>
+        match ci.toConstantVal.type with
+        | .forallE _ (.forallE _ (.forallE _ (.forallE D3 _ _) _) _) _ =>
+          decide (cvT.type = .forallE (.sort (.succ u)) (.forallE (arrayAppK ak u 0)
+            (.forallE natK (.forallE (D3.instantiateLevelParams [pC] [u])
+              (.forallE (.bvar 3)
+                (eqE (.succ u) (.bvar 4)
+                  (Expr.mkAppN (.const kc [u]) [.bvar 4, .bvar 3, .bvar 2, .bvar 1])
+                  (Expr.mkAppN (.const lo.kGetD [u])
+                    [.bvar 4, toListAppK ak u 4 (.bvar 3), .bvar 2, .bvar 0]))
+                (bmAt ms 4)) (bmAt ms 3)) (bmAt ms 2)) (bmAt ms 1)) (bmAt ms 0))
+        | _ => false
       | _ => false
     | _, _ => false
   | _, _ => false
@@ -715,7 +763,8 @@ def arrayPinsOkB (ak : ArrayKeys) : Bool :=
     | none => true)
 
 /-- **The `Array` primitive check** (`ArrayFacts`, fail-closed): every `.array` entry of `Sl`
-satisfies `ArrayBasis`, `ListBasis`, `ListCanonStored`, `ListOpsStored`, and its stored equation. -/
+satisfies `ArrayBasis`, `ListBasis`, `ListCanonStored`, `ListOpsStored`, and its stored equation
+(or, at `Array.mk`'s entry, is the constructor itself: `arrayMkOkB`, IxMP lane R). -/
 def arrayB (aux : ArrayAuxKeys) : Bool :=
   let hasArr := Sl.any fun c =>
     match p.table.resolveOf c with
@@ -729,7 +778,8 @@ def arrayB (aux : ArrayAuxKeys) : Bool :=
     Sl.all fun c =>
       match p.table.resolveOf c with
       | some (.array op thm) =>
-        arrayHeadB env (κ c) op && arrayStmtOkB env aux.ak aux.lo (κ c) (κ thm) op
+        arrayHeadB env (κ c) op &&
+          (arrayStmtOkB env aux.ak aux.lo (κ c) (κ thm) op || arrayMkOkB aux.ak (κ c) op)
       | _ => true
 
 end CheckProgram
@@ -988,7 +1038,23 @@ theorem arrayOpTyOk_of_check {ak : ArrayKeys} {p : LevelParam} {op : ArrayOp} {T
         | _ => cases h
       | _ => cases h
     | _ => cases h
-  | mk | getInternal | extract | copySlice | swap => simp [arrayOpTyOkB] at h
+  | getInternal =>
+    unfold arrayOpTyOkB at h
+    cases T with
+    | forallE _ b1 m1 =>
+      cases b1 with
+      | forallE _ b2 m2 =>
+        cases b2 with
+        | forallE _ b3 m3 =>
+          cases b3 with
+          | forallE D3 _ m4 =>
+            simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+            exact ⟨D3, m1, m2, m3, m4, h.1, h.2⟩
+          | _ => cases h
+        | _ => cases h
+      | _ => cases h
+    | _ => cases h
+  | mk | extract | copySlice | swap => simp [arrayOpTyOkB] at h
 
 theorem arrayStmtOk_of_check {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey} {op : ArrayOp}
     (h : arrayStmtOkB env ak lo kc kThm op = true) : arrayStmtOk env ak lo kc kThm op := by
@@ -1012,9 +1078,19 @@ theorem arrayStmtOk_of_check {ak : ArrayKeys} {lo : ListOpsKeys} {kc kThm : KKey
         obtain ⟨D4, m1, m2, m3, m4, m5, hDef, hCiTy⟩ := hTy
         rw [hCiTy] at hEqB
         exact ⟨D4, m1, m2, m3, m4, m5, _, _, _, _, _, hDef, hCiTy, of_decide_eq_true hEqB⟩
-      | mk | getInternal | extract | copySlice | swap => simp at hEqB
+      | getInternal =>
+        obtain ⟨D3, m1, m2, m3, m4, hDef, hCiTy⟩ := hTy
+        rw [hCiTy] at hEqB
+        exact ⟨D3, m1, m2, m3, m4, _, _, _, _, _, hDef, hCiTy, of_decide_eq_true hEqB⟩
+      | mk | extract | copySlice | swap => simp at hEqB
     · cases h
   · cases h
+
+/-- `arrayMkOkB` decides `ArrayMkOk`. -/
+theorem arrayMkOk_of_check {ak : ArrayKeys} {kc : KKey} {op : ArrayOp}
+    (h : arrayMkOkB ak kc op = true) : ArrayMkOk ak kc op := by
+  unfold arrayMkOkB at h
+  exact (of_decide_eq_true h : op = .mk ∧ kc = ak.arrayMk)
 
 theorem arrayHead_of_check {k : KKey} {op : ArrayOp} (h : arrayHeadB env k op = true) :
     ∃ ci : ConstantInfo .anon, env.find? k = some ci ∧
@@ -1060,7 +1136,8 @@ theorem arrayFacts_of_check {p : Program} {κ : CId → KKey} {lpsOf : CId → L
   simp only [hr, Bool.and_eq_true] at hEntry
   exact ⟨arrayHead_of_check hEntry.1, eqBasis_of_check hE, listBasis_of_check hL,
     arrayBasis_of_check hA, listCanon_of_check hLC, listOpsStored_of_check hLO,
-    arrayPinsOk_of_check hP, arrayStmtOk_of_check hEntry.2⟩
+    arrayPinsOk_of_check hP,
+    (Bool.or_eq_true_iff.mp hEntry.2).imp arrayStmtOk_of_check arrayMkOk_of_check⟩
 
 end CheckSound
 
@@ -1972,6 +2049,21 @@ theorem relV_getD {d : Value} {Xd : V} :
   | 0, _ :: _, _ :: _, .cons hx _, _ => hx
   | i + 1, _ :: _, _ :: _, .cons _ hrest, hd => relV_getD i hrest hd
 
+/-- An element read in range (`xs[i]?`) is related to the set at the same index (IxMP lane R, E1:
+`getInternal`'s firing). -/
+theorem relVs_getElem? {x : Value} :
+    ∀ (i : Nat) {xs : List Value} {Xs : List V},
+      RelVs M p κ lpsOf S Ok xs Xs → xs[i]? = some x →
+      ∃ X, Xs[i]? = some X ∧ RelV M p κ lpsOf S Ok x X
+  | _, [], [], .nil, h => by simp at h
+  | 0, _ :: _, _ :: _, .cons hx _, h => by
+    simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+    subst h
+    exact ⟨_, by simp, hx⟩
+  | i + 1, _ :: _, _ :: _, .cons _ hrest, h => by
+    simp only [List.getElem?_cons_succ] at h ⊢
+    exact relVs_getElem? i hrest h
+
 private theorem mem_dropLast_arr {α : Type _} : ∀ {xs : List α} {x : α}, x ∈ xs.dropLast → x ∈ xs
   | [], _, h => by simp at h
   | [_], _, h => by simp at h
@@ -2149,6 +2241,66 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
       simp [hb] at hav
   subst hls0
   simp only [Program.arrayValue, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at hav
+  refine hStmt.elim (fun hStmt => ?main) (fun hMk => ?mk)
+  case mk =>
+    -- `Array.mk`'s entry (IxMP lane R, E1): the constructor applied to the argument list's set,
+    -- which `list_canon` makes `listSet`, is `arraySet` by definition
+    obtain ⟨rfl, hkMk⟩ := hMk
+    simp only [ArrayForceAs] at hAs
+    subst hAs
+    rcases vs with _ | ⟨vl, _ | ⟨_, _⟩⟩
+    · simp at hav
+    · cases hRelVs with
+      | @cons _ _ Xl _ hRelL hnil =>
+        cases hnil
+        cases hal : p.asList? vl with
+        | none => simp [hal] at hav
+        | some xs =>
+          simp only [hal] at hav
+          have hmk := ofOption_eq_ok.mp hav
+          obtain ⟨cvM, mb1, mb2, hfM, hlpM, htyM⟩ := hAB.arrayMk
+          rw [hkMk, hfM] at hfC
+          cases hfC
+          have hφ0 : φ aux.ak.lvlParam = 0 := by
+            have h := hlv 0 aux.ak.lvlParam (by rw [← hlps]; simp [ConstantInfo.toConstantVal, hlpM])
+            simpa using h
+          have hCvEqM : M.cval (κ c) φ = M.cval aux.ak.arrayMk (fun _ => 0) := by
+            rw [hkMk]
+            exact hL.cval_params aux.ak.arrayMk (.ctorInfo cvM 1 1) hfM φ (fun _ => 0) fun q hq => by
+              simp only [ConstantInfo.toConstantVal, hlpM, List.mem_singleton] at hq
+              subst hq; exact hφ0
+          obtain ⟨ciL, pL, _, hfL, hlpL, _⟩ := hLB.list
+          simp only [ConstantInfo.toConstantVal, htyM] at hFit
+          cases hFit with
+          | cons hD1 hA1 hF2 =>
+            cases hF2 with
+            | cons hD2 hXl _ =>
+              have hUφ' : Denotes M.cval env φ ρ (.sort (.succ (.param aux.ak.lvlParam))) (univ 1) := by
+                rw [den_sort]; simp [Level.eval, hφ0]
+              have hA1' : A ∈ˢ (univ 1 : V) := by rwa [Denotes_functional hD1 hUφ'] at hA1
+              have hListD : ∀ (ρ' : BVarIdx → V), ρ' 0 = A →
+                  Denotes M.cval env φ ρ' (.app (.const listName [.param aux.ak.lvlParam]) (.bvar 0))
+                    (app (M.cval listName (fun _ => 0)) A) := fun ρ' hi => by
+                refine .app ?_ (den_bvar.mpr hi.symm)
+                have hc := Denotes.const (cval := M.cval) (env := env) (φ := φ) (ρ := ρ')
+                  (us := [.param aux.ak.lvlParam]) hfL (by simp [hlpL])
+                have heq : M.cval listName (Level.substFn φ ciL.toConstantVal.levelParams
+                    [.param aux.ak.lvlParam]) = M.cval listName (fun _ => 0) :=
+                  hL.cval_params listName ciL hfL _ _ fun q hq => by
+                    rw [hlpL, List.mem_singleton] at hq; subst hq
+                    rw [hlpL]; simp [Level.substFn, Level.eval, hφ0]
+                simpa [heq] using hc
+              have hXl' : Xl ∈ˢ app (M.cval listName (fun _ => 0)) A := by
+                rwa [Denotes_functional hD2 (hListD _ rfl)] at hXl
+              obtain ⟨Xs, hXlEq, hRelXs, hXsMem⟩ := list_canon hL hE hLB hLC
+                (fun c hc => (hPins.listNil c hc).2) (fun c hc => (hPins.listCons c hc).2)
+                hA1' hRelL hal hXl'
+              subst hXlEq
+              have hEq : [A, listSet M A Xs].foldl app (M.cval (κ c) φ) = arraySet M aux.ak A Xs := by
+                simp only [List.foldl_cons, List.foldl_nil, hCvEqM]; rfl
+              rw [hEq]
+              exact relV_mkArray hL.cval_params hLB hAB hPins hOkArr hsα hA1' hfN hfK hRelXs hXsMem hmk
+    · simp at hav
   obtain ⟨ci', pC, cvT, pfT, pT, hfC', hlpC', hTyOk, hfT, hlpT, hEqT⟩ := hStmt
   rw [hfC] at hfC'; cases hfC'
   have hφ0 : φ pC = 0 := by
@@ -2726,7 +2878,102 @@ theorem arrayFires_of_facts (hL : LawsCore M) (hN : NatBasis env) {aux : ArrayAu
                             (relVs_set i hRelXs hRelV) hXs'Mem hmk
       | _ => simp at hav
     · simp at hav
-  | mk | getInternal | extract | copySlice | swap => exact absurd hTyOk (by simp [arrayOpTyOk])
+  | getInternal =>
+    -- IxMP lane R, E1: the stored theorem `∀ α a i (h : D3) (d : α), getInternal a i h =
+    -- List.getD (toList a) i d`, instantiated with `d` the element itself (in range: an index out
+    -- of range is a trap, which has no value)
+    simp only [ArrayForceAs] at hAs
+    obtain ⟨Xh, rfl⟩ := hAs
+    rcases vs with _ | ⟨va, _ | ⟨vi, _ | ⟨_, _⟩⟩⟩
+    · simp at hav
+    · simp at hav
+    · cases vi with
+      | lit i =>
+        cases hRelVs with
+        | @cons _ _ Xa _ hRelA hrest1 =>
+          cases hrest1 with
+          | cons hRelI hnil =>
+            cases hnil
+            cases has : p.asArray? va with
+            | none => simp [has] at hav
+            | some xs =>
+              simp only [has] at hav
+              cases hxi : xs[i]? with
+              | none => simp [hxi] at hav
+              | some x =>
+                simp only [hxi, IxCC.Sem.Result.ok.injEq] at hav
+                subst hav
+                have hXi := relV_lit_eq hL hN φ0 hRelI
+                subst hXi
+                obtain ⟨D3, m1, m2, m3, m4, mt1, mt2, mt3, mt4, mt5, hDef3, hCiTy, hThmTy⟩ := hEqT
+                rw [hCiTy] at hFit
+                cases hFit with
+                | cons hD1 hA1 hF2 =>
+                  cases hF2 with
+                  | cons hD2 hXa hF3 =>
+                    cases hF3 with
+                    | cons _ _ hF4 =>
+                      cases hF4 with
+                      | cons hD4 hXh _ =>
+                        have hA1' : A ∈ˢ (univ 1 : V) := by rwa [Denotes_functional hD1 hUφ] at hA1
+                        have hXa' : Xa ∈ˢ app (M.cval aux.ak.array φ0) A := by
+                          rwa [Denotes_functional hD2 (hArrDφ _ 0 rfl)] at hXa
+                        obtain ⟨Xs, hXaEq, hRelXs, hXsMem⟩ :=
+                          array_canon hL hE hLB hAB hLC hPins hA1' hRelA has hXa'
+                        subst hXaEq
+                        obtain ⟨X, hXi, hRelX⟩ := relVs_getElem? i hRelXs hxi
+                        have hX' : X ∈ˢ A := hXsMem X (List.mem_of_getElem? hXi)
+                        have hD4T : Denotes M.cval env φ0
+                            (push (litSet M φ0 i) (push (arraySet M aux.ak A Xs) (push A ρ)))
+                            (D3.instantiateLevelParams [pC] [.param pT]) _ :=
+                          den_inst_cv M hL.cval_params (ks := [pC]) (us := [.param pT]) (φ := φ0)
+                            (ψ := φ)
+                            (fun q hq => by
+                              rw [List.mem_singleton] at hq; subst hq
+                              simp [Level.substFn, Level.eval, φ0, hφ0])
+                            hD4 hDef3
+                        have hGetEq : [A, arraySet M aux.ak A Xs, litSet M φ0 i, Xh].foldl app
+                            (M.cval (κ c) φ0) =
+                            app (app (app (app (M.cval aux.lo.kGetD φ0) A)
+                              (app (app (M.cval aux.ak.toList φ0) A) (arraySet M aux.ak A Xs)))
+                              (litSet M φ0 i)) X := by
+                          obtain ⟨TT, hTT, hm⟩ := mem_key M hfT φ0 ρ
+                          simp only [ConstantInfo.toConstantVal, hThmTy] at hTT
+                          obtain ⟨B1, hB1, hm1⟩ := app_mem_den_pi hTT
+                            (by rw [den_sort]; simp [Level.eval, φ0]) hm hA1'
+                          obtain ⟨B2, hB2, hm2⟩ := app_mem_den_pi hB1 (hArrD0 _ 0 rfl) hm1
+                            (arraySet_mem M hL.cval_params hLB hAB hA1' hXsMem)
+                          obtain ⟨B3, hB3, hm3⟩ := app_mem_den_pi hB2 ((hF0.natD _ _).mpr rfl) hm2
+                            (lit_mem M hF0 i)
+                          obtain ⟨B4, hB4, hm4⟩ := app_mem_den_pi hB3 hD4T hm3 hXh
+                          obtain ⟨B5, hB5, hm5⟩ := app_mem_den_pi hB4 (.bvar (i := 3)) hm4 hX'
+                          obtain ⟨⟨_, hv1, hv2⟩, _⟩ := eq_of_inhabited_pt M hE hB5 hm5
+                          exact (Denotes_functional (by
+                              simp only [Expr.mkAppN]
+                              exact .app (.app (.app (.app (hOpD0 _) (.bvar (i := 4)))
+                                (.bvar (i := 3))) (.bvar (i := 2))) (.bvar (i := 1))) hv1).trans
+                            (Denotes_functional hv2 (by
+                              simp only [Expr.mkAppN]
+                              exact .app (.app (.app (.app (den_const_p0 hL.cval_params hfGet hlpGet)
+                                (.bvar (i := 4))) (hTLD0 _ 4 _ _ rfl (.bvar (i := 3))))
+                                (.bvar (i := 2))) .bvar))
+                        let hLOM := listOpsModel_of_stored M hL.cval_params hN hE hLB hLO hA1'
+                        have hVal : [A, arraySet M aux.ak A Xs, litSet M φ0 i, Xh].foldl app
+                            (M.cval (κ c) φ0) = X := by
+                          rw [hGetEq]
+                          dsimp only [φ0]
+                          rw [toList_arraySet M hL.cval_params hLB hAB hA1' hXsMem,
+                            show aux.lo.kGetD = hLOM.kGetD from rfl,
+                            listGetD_accel hLOM hX' i hXsMem]
+                          simp [List.getD_eq_getElem?_getD, hXi]
+                        have hFoldEq : (A :: [arraySet M aux.ak A Xs, litSet M φ0 i] ++ [Xh]).foldl app
+                            (M.cval (κ c) φ) = X := by
+                          simpa [hCvEq] using hVal
+                        rw [hFoldEq]
+                        exact hRelX
+      | _ => simp at hav
+    · simp at hav
+  | mk | extract | copySlice | swap => exact absurd hTyOk (by simp [arrayOpTyOk])
 
 end Fire
 
