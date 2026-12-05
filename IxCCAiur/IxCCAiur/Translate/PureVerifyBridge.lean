@@ -114,8 +114,10 @@ def allKeptFrom (I : IxCC.Lam.Erase.Input) (c : IxCC.Src.CId) : Nat → Nat → 
   | _, 0 => true
   | i, n + 1 => I.kept c [] i && allKeptFrom I c (i + 1) n
 
-/-- Check that source constructor `c` has `nf` fields, is not unboxed at profile `[]`, keeps all
-`nf` fields, and maps in `front.anf.ctors` to `ParamsEntry.ctorInfoAt P4 idx` of arity `nf`. -/
+/-- Check that source constructor `c` has `nf` fields, is not unboxed at profile `[]`, is not the
+pinned `Array.mk` when the table lowers arrays natively (`Lam.Erase.Input.hasArray`: such a value
+erases to a native array, not to a constructor), keeps all `nf` fields, and maps in
+`front.anf.ctors` to `ParamsEntry.ctorInfoAt P4 idx` of arity `nf`. -/
 def ctorMatchesStructured (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fir.Program)
     (c : IxCC.Src.CId) (idx : Nat) (nf : Nat) : Bool :=
   let I := IxCC.Lam.Erase.Input.ofProgram front.src front.checked
@@ -123,6 +125,7 @@ def ctorMatchesStructured (front : IxCC.Recheck.FrontFir) (P4 : IxCC.Fir.Program
   | some (.ctor _ _ ind _ _ nf' _) =>
     decide (nf' = nf) &&
     decide (I.unbox? ind [] = none) &&
+    decide (I.hasArray = true → I.known.arrayMk ≠ some c) &&
     allKeptFrom I c 0 nf &&
     match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c) with
     | some info => decide (info = ParamsEntry.ctorInfoAt P4 idx ∧ info.arity = nf)
@@ -157,6 +160,7 @@ def ctorFrontStructuredOk (front : IxCC.Recheck.FrontFir) (c : IxCC.Src.CId) (nf
   | some (.ctor _ _ ind _ _ nf' _) =>
     decide (nf' = nf) &&
     decide (I.unbox? ind [] = none) &&
+    decide (I.hasArray = true → I.known.arrayMk ≠ some c) &&
     allKeptFrom I c 0 nf &&
     match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c),
           IxCC.Fir.CtorInfo.ofKey front.fir.ctors (I.ctorKey c) with
@@ -246,6 +250,7 @@ theorem structuredVal_con_of_matches {front : IxCC.Recheck.FrontFir} {P4 : IxCC.
     | some (.ctor _ _ ind _ _ nf' _) =>
       decide (nf' = nf) &&
       decide (I.unbox? ind [] = none) &&
+      decide (I.hasArray = true → I.known.arrayMk ≠ some c) &&
       allKeptFrom I c 0 nf &&
       match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c) with
       | some info => decide (info = ParamsEntry.ctorInfoAt P4 idx ∧ info.arity = nf)
@@ -258,7 +263,7 @@ theorem structuredVal_con_of_matches {front : IxCC.Recheck.FrontFir} {P4 : IxCC.
     cases d with
     | ctor _ _ ind _ _ nf' _ =>
       simp only [Bool.and_eq_true] at hm
-      obtain ⟨⟨⟨hnf, hunbox⟩, hkept⟩, hofk⟩ := hm
+      obtain ⟨⟨⟨⟨hnf, hunbox⟩, harr⟩, hkept⟩, hofk⟩ := hm
       have hnfEq : nf' = nf := of_decide_eq_true hnf
       subst hnfEq
       have hunboxEq : I.unbox? ind [] = none := of_decide_eq_true hunbox
@@ -281,7 +286,7 @@ theorem structuredVal_con_of_matches {front : IxCC.Recheck.FrontFir} {P4 : IxCC.
           exact IxCC.Anf.isFirstOrderVal_con_src.2 hfoVs
         · intro G
           rw [IxCC.Anf.lamOfFO_con]
-          exact IxCC.Lam.Erase.Proof.VR.con hdecl hlen hunboxEq
+          exact IxCC.Lam.Erase.Proof.VR.con hdecl hlen hunboxEq (of_decide_eq_true harr)
             (keptR_of_allKeptFrom (hlamVs G) hkept hlen)
         · exact IxCC.Fir.Proof.VR.con hkey hfirVs hfvsLen
     | defn _ _ _ _ _ | induct _ _ _ _ _ _ | recr _ _ _ _ _ _ _ _ _ _
@@ -530,6 +535,7 @@ theorem ctorMatchesStructured_of_front {front : IxCC.Recheck.FrontFir} {P4 : IxC
     | some (.ctor _ _ ind _ _ nf' _) =>
       decide (nf' = nf) &&
       decide (I.unbox? ind [] = none) &&
+      decide (I.hasArray = true → I.known.arrayMk ≠ some c) &&
       allKeptFrom I c 0 nf &&
       match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c),
             IxCC.Fir.CtorInfo.ofKey front.fir.ctors (I.ctorKey c) with
@@ -543,6 +549,7 @@ theorem ctorMatchesStructured_of_front {front : IxCC.Recheck.FrontFir} {P4 : IxC
     | some (.ctor _ _ ind _ _ nf' _) =>
       decide (nf' = nf) &&
       decide (I.unbox? ind [] = none) &&
+      decide (I.hasArray = true → I.known.arrayMk ≠ some c) &&
       allKeptFrom I c 0 nf &&
       match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c) with
       | some info => decide (info = ParamsEntry.ctorInfoAt P4 idx ∧ info.arity = nf)
@@ -555,8 +562,8 @@ theorem ctorMatchesStructured_of_front {front : IxCC.Recheck.FrontFir} {P4 : IxC
     cases d with
     | ctor _ _ ind _ _ nf' _ =>
       simp only [Bool.and_eq_true] at hFront ⊢
-      obtain ⟨⟨⟨hnf, hunbox⟩, hkept⟩, hkeys⟩ := hFront
-      refine ⟨⟨⟨hnf, hunbox⟩, hkept⟩, ?_⟩
+      obtain ⟨⟨⟨⟨hnf, hunbox⟩, harr⟩, hkept⟩, hkeys⟩ := hFront
+      refine ⟨⟨⟨⟨hnf, hunbox⟩, harr⟩, hkept⟩, ?_⟩
       cases hA : IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c) with
       | none => rw [hA] at hkeys; cases hkeys
       | some infoA =>

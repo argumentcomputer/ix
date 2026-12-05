@@ -198,13 +198,15 @@ def frontAllKeptFrom (I : IxCC.Lam.Erase.Input) (c : IxCC.Src.CId) : Nat → Nat
   | _, 0 => true
   | i, n + 1 => I.kept c [] i && frontAllKeptFrom I c (i + 1) n
 
-/-- Check one constructor's front-half (`Src → Lam → Anf → Fir`) structured layout. -/
+/-- Check one constructor's front-half (`Src → Lam → Anf → Fir`) structured layout. A constructor that
+erases to a native array (the pinned `Array.mk` when the table lowers arrays) is refused. -/
 def checkFrontCtorOk (front : IxCC.Recheck.FrontFir) (c : IxCC.Src.CId) (nf : Nat) : Bool :=
   let I := IxCC.Lam.Erase.Input.ofProgram front.src front.checked
   match I.decl? c with
   | some (.ctor _ _ ind _ _ nf' _) =>
     decide (nf' = nf) &&
     decide (I.unbox? ind [] = none) &&
+    decide (I.hasArray = true → I.known.arrayMk ≠ some c) &&
     frontAllKeptFrom I c 0 nf &&
     match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c),
           IxCC.Fir.CtorInfo.ofKey front.fir.ctors (I.ctorKey c) with
@@ -212,7 +214,8 @@ def checkFrontCtorOk (front : IxCC.Recheck.FrontFir) (c : IxCC.Src.CId) (nf : Na
     | _, _ => false
   | _ => false
 
-/-- Check one constructor's alignment against `ParamsEntry.ctorInfoAt P4 idx`. -/
+/-- Check one constructor's alignment against `ParamsEntry.ctorInfoAt P4 idx`. Refuses the pinned
+`Array.mk` when the table lowers arrays natively, as `checkFrontCtorOk` does. -/
 def checkFrontCtorMatchesP4 (front : IxCC.Recheck.FrontFir) (P4 : Program)
     (c : IxCC.Src.CId) (idx nf : Nat) : Bool :=
   let I := IxCC.Lam.Erase.Input.ofProgram front.src front.checked
@@ -220,6 +223,7 @@ def checkFrontCtorMatchesP4 (front : IxCC.Recheck.FrontFir) (P4 : Program)
   | some (.ctor _ _ ind _ _ nf' _) =>
     decide (nf' = nf) &&
     decide (I.unbox? ind [] = none) &&
+    decide (I.hasArray = true → I.known.arrayMk ≠ some c) &&
     frontAllKeptFrom I c 0 nf &&
     match IxCC.Fir.CtorInfo.ofKey front.anf.ctors (I.ctorKey c) with
     | some info => decide (info = ParamsEntry.ctorInfoAt P4 idx ∧ info.arity = nf)
