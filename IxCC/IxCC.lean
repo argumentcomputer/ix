@@ -265,6 +265,10 @@ import IxCC.Shape.Src.Check
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.Hook
 import IxCC.Shape.Src.Tree
+import IxCC.Shape.Src.JudgmentT
+import IxCC.Shape.Src.SynthT
+import IxCC.Shape.Src.CheckT
+import IxCC.Shape.Src.ProduceT
 import IxCC.Fir.Shape
 import IxCC.Fir.Proof.Shape
 import IxCC.Fir.ShapeInfer
@@ -630,6 +634,7 @@ import IxCC.X86.CompactProof
 import IxCC.X86.Layout.RelaxShort
 import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.Exe.Plain.Kept
+import IxCC.Exe.Plain.Trap
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Recheck.OptReplay
 import IxCC.Recheck.BigNatReplay
