@@ -404,7 +404,11 @@ private def polyRhsShapeFast (cx : PolyCx) (w : PolyW) (lhs : Var) : Rhs → Opt
           if okLen then
             (some (.data d), { w with st := joinFieldsFast cx.widen w.st w.vm d ci as })
           else (some .any, w)
-        | .other => (some .any, w)
+        -- `buildSrcKindMap` records only `.enum` and `.data` kinds, so `fastClassify` never
+        -- returns `ShapeInfer`'s list or auto-specialized kinds; like `.other` they claim nothing
+        -- (`.any`), and `Fir.Shape.check` decides every proposal.
+        | .other | .listNil | .listCons | .autoStruct _ | .autoOptNone _ | .autoOptSome .. =>
+          (some .any, w)
   | .proj y c i =>
     match w.vm.get? y with
     | none => (none, w)
@@ -464,7 +468,9 @@ private def polyFunPassFast (cxBase : PolyCxBase) (widen : Bool) (st : PolySt) (
   let cx : PolyCx := { base := cxBase, widen, f := fi.f, jps := fi.jps }
   let curVm := st.vars.getD fi.f .leaf
   let curPs := st.params.getD fi.f []
-  let (vm, ch) := paramVars widen (fi.fd.params.map (·.1)) curPs (curVm, false)
+  -- `paramVars {} []` is `ShapeInfer.setVar`'s join (no array-specialization tables), the
+  -- join this pass uses everywhere else.
+  let (vm, ch) := paramVars {} [] widen (fi.fd.params.map (·.1)) curPs (curVm, false)
   let w := polyGoCodeFast cx fi.fd.body { vm, st := st.touch ch }
   if hf : fi.f < w.st.vars.size then
     { w.st with vars := w.st.vars.set fi.f w.vm }
