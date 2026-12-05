@@ -31,7 +31,7 @@ and [dependency manifest](https://github.com/anthropics/fermats-last-theorem/blo
 The existing checkout is:
 
 ```text
-/home/sam/repos/ix/Benchmarks/Compile/.lake/packages/flt_e2e
+<REPO>/Benchmarks/Compile/.lake/packages/flt_e2e
 ```
 
 Its commit matches upstream `main`. The neighboring `flt` directory is the
@@ -126,7 +126,7 @@ build targets in this guide.
 
 Thus, the original on-disk `.trace` is not an accurate preview of the uploaded
 trace. A packing/extraction check using Ix's `Main.trace` removed its command
-line and `/home/sam/...` paths in both Mathlib and Lake modes. A separate check
+line and `<HOME>/...` paths in both Mathlib and Lake modes. A separate check
 with all four log levels confirmed that informational messages and warnings
 survive. These checks covered trace handling, not a complete artifact audit.
 [Trace schema](https://github.com/digama0/leangz/blob/v0.1.20/src/ltar.rs#L251),

@@ -2073,7 +2073,7 @@
         "run",
         "/tmp/source-evidence-reference-001/comparisons/reference-1"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:37:45.298037+00:00",
       "name": "reference-1",
@@ -2104,7 +2104,7 @@
         "run",
         "/tmp/source-evidence-reference-001/comparisons/prepared-1"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:37:49.728975+00:00",
       "name": "prepared-1",
@@ -2135,7 +2135,7 @@
         "run",
         "/tmp/source-evidence-reference-001/comparisons/prepared-2"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:37:54.200594+00:00",
       "name": "prepared-2",
@@ -2166,7 +2166,7 @@
         "run",
         "/tmp/source-evidence-reference-001/comparisons/reference-2"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:38:00.420774+00:00",
       "name": "reference-2",
@@ -2197,7 +2197,7 @@
         "run",
         "/tmp/source-evidence-reference-001/comparisons/reference-3"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:38:06.624968+00:00",
       "name": "reference-3",
@@ -2228,7 +2228,7 @@
         "run",
         "/tmp/source-evidence-reference-001/comparisons/prepared-3"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:38:11.070672+00:00",
       "name": "prepared-3",
@@ -2260,7 +2260,7 @@
         "/tmp/source-evidence-reference-001/profile-1",
         "reference"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:38:22.486124+00:00",
       "name": "profile-1",
@@ -2292,7 +2292,7 @@
         "/tmp/source-evidence-reference-001/profile-2",
         "reference"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:38:33.948042+00:00",
       "name": "profile-2",
@@ -2324,7 +2324,7 @@
         "/tmp/source-evidence-reference-001/profile-3",
         "reference"
       ],
-      "cwd": "/home/jcb/projects/ix/IxCC",
+      "cwd": "<REPO>/IxCC",
       "exit_code": 0,
       "finished_utc": "2026-09-13T13:38:45.432385+00:00",
       "name": "profile-3",

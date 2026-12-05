@@ -141,5 +141,5 @@ Estimates are in the follow-up doc. In suggested order:
 ## Outside this repository
 
 - `argumentcomputer/ci-workflows`: one unpushed commit on the local branch
-  `lint-workflows-lockfile` in `/home/sam/repos/ci-workflows`, from the
+  `lint-workflows-lockfile` in `ci-workflows`, from the
   deferred lockfile migration. It can be deleted.

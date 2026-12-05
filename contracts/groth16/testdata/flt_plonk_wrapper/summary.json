@@ -20,7 +20,7 @@
   "build_r1cs_s": 3.348390488,
   "witness_s": 1.469303982,
   "ignition_phase1_prefix": {
-    "srs_path": "/home/john/runs/autoaudit/params/bn254-ignition-main-197/srs.bin",
+    "srs_path": "<IGNITION_SRS_PATH>",
     "domain_size": 8388608,
     "points_loaded_and_pairing_validated": 16777215,
     "load_and_validate_s": 15.688495250999999,

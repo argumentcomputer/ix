@@ -102,7 +102,7 @@
     "command": [
       "target/release/examples/aiur_terminal_profile",
       "crates/aiur/tests/fixtures/compress-final-accumulator.ixa",
-      "/home/sam/repos/ix.aiur-compression-stages/target/full-terminal-plonk/unused-map-compiled",
+      "<WORKTREE>/target/full-terminal-plonk/unused-map-compiled",
       "--reduce-unused-maps",
       "--compile-plonk"
     ],

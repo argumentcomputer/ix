@@ -3,7 +3,7 @@
   "research_date_utc": "2026-11-16",
   "captured_at_utc": "2026-11-16T14:37:03.697974+00:00",
   "scope": "Existing evidence supporting proposed CPU execution and initial Goldilocks/FRI proving experiments. No new build, test, profile or benchmark results.",
-  "source_root": "/home/sam/repos/ix.aiur-compression-active",
+  "source_root": "<WORKTREE>",
   "source_head": "4e27c5fcdaef0a7258e4e42693c695881a19e5e9",
   "source_status": "Modified working tree; hashes cover the cited files only, not a complete reproducible prover build.",
   "sources": [
