@@ -2610,7 +2610,7 @@ private theorem foldWord64Rhs_ne_call (fsh : FunShapes) (y : Fir.Var) (r : Rhs)
     | natPow | natShl =>
       rcases ps with _ | ⟨a, _ | ⟨b, _ | _⟩⟩
       · cases h
-      · simp [GuessLower.foldWord64Rhs] at h
+      · simp at h
       · cases a with
         | lit la =>
           cases la with
@@ -2623,7 +2623,7 @@ private theorem foldWord64Rhs_ne_call (fsh : FunShapes) (y : Fir.Var) (r : Rhs)
             | var _ | erased => cases h
           | str _ => cases h
         | var _ | erased => cases h
-      · simp [GuessLower.foldWord64Rhs] at h
+      · simp at h
     | _ => cases h
 
 private theorem foldWord64_aux (P : Program) (cert : ShapeCert)
