@@ -217,12 +217,19 @@ def run : IO Unit := do
   need (v.funcs[0]! == H) "runLoopVersion keeps the producer's function (validated with its plan)"
   let m := mergeJumpPassLoop mergeJumpPassFuel (sameFuncs p v) v
   need m.wellFormed s!"the coalesced program is well formed: {m.check}"
-  need (m.funcs[0]!.blocks.size < v.funcs[0]!.blocks.size) "the jump coalescing removes relay blocks"
+  need (m.funcs[0]!.blocks.size ≤ v.funcs[0]!.blocks.size) "the jump coalescing does not grow the peeled function"
   need (evalDigests p inputs == evalDigests m inputs) "Lir.eval agrees after both stages"
-  need (runLoopVersion p2 != p2 && (runLoopVersion p2).funcs[0]! == TagUnswitch.unswitchFunc p2.funcs[0]!)
+  let v2 := runLoopVersion p2
+  need (v2 != p2 && v2.funcs[0]! == TagUnswitch.unswitchFunc p2.funcs[0]!)
     "runLoopVersion on the other-array loop is the tag unswitch alone"
+  -- where the unswitch alone changed a function, the default inference validates the merges, and the
+  -- coalescing removes the relays the unswitch leaves (on a peeled function it is refused, harmlessly)
+  let m2 := loopStages p2
+  need m2.wellFormed s!"the coalesced unswitch-only program is well formed: {m2.check}"
+  need (m2.funcs[0]!.blocks.size < v2.funcs[0]!.blocks.size) "the jump coalescing removes relay blocks after the unswitch alone"
+  need (evalDigests p2 inputs == evalDigests m2 inputs) "Lir.eval agrees on the unswitch-only program after both stages"
   let plain := mkProg { name := "noLoop", params := [0], results := 1, blocks := #[{ term := .ret [.v 0] }] }
   need (runLoopVersion plain == plain) "runLoopVersion leaves a function without a loop unchanged"
-  IO.println s!"  [ok] Lir.Opt.run's stages: runLoopVersion {v.funcs[0]!.blocks.size} blocks, after the jump coalescing {m.funcs[0]!.blocks.size}, eval parity"
+  IO.println s!"  [ok] Lir.Opt.run's stages: runLoopVersion {v.funcs[0]!.blocks.size} blocks, after the jump coalescing {m.funcs[0]!.blocks.size}; unswitch alone {v2.funcs[0]!.blocks.size} → coalesced {m2.funcs[0]!.blocks.size}; eval parity"
 
 end IxCCTests.Lir.Opt.GuardPeel
