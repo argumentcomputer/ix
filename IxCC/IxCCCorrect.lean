@@ -34,6 +34,10 @@ import IxCCCorrect.VerifySound
 import IxCCCorrect.Fence
 import IxCCCorrect.Trailer
 import IxCCCorrect.VerifySoundShipped
+import IxCCCorrect.TrapTiers
+import IxCCCorrect.GroundArray
+import IxCCCorrect.OptTiers
+import IxCCCorrect.GroundShapeT
 
 /-!
 # `IxCCCorrect`: the target statements of IxCC

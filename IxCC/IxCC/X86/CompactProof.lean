@@ -1391,6 +1391,63 @@ theorem fused_progress_with {checked : Checked} {plan : EncodingPlan} {output : 
         refine ⟨related2, related.running, _, nextMapped, ?_⟩
         simp only [endState, totalSize]
 
+/-- `CoreRelatedWith` (with the mask unchanged) is kept by every chain row. -/
+theorem runRel_coreRelatedWith {program : Program} {plan : EncodingPlan} {base : Word} {holes : Holes}
+    {frames : List ReturnFrame} {logical physical : Core} (o : Op) (args : List Arg) (observed : ByteEval.Flags)
+    (noMem : ∀ arg ∈ args, arg.isMem = false) (stack : (desc o).stack = .none)
+    (related : CoreRelatedWith program plan base holes frames logical physical) :
+    RunRel (CoreRelatedWith program plan base holes frames) (o.run args logical observed)
+      (o.run args physical observed) := by
+  have pair := run_pair_with related o args observed (chainRow_safe noMem stack holes frames logical)
+  rw [chainRow_holes noMem stack] at pair
+  cases hl : o.run args logical observed with
+  | error el =>
+      cases hp : o.run args physical observed with
+      | error ep => rw [hl, hp] at pair; exact pair
+      | ok _ => rw [hl, hp] at pair; exact (show False from pair).elim
+  | ok a =>
+      obtain ⟨l, outL⟩ := a
+      cases hp : o.run args physical observed with
+      | error _ => rw [hl, hp] at pair; exact (show False from pair).elim
+      | ok b =>
+          obtain ⟨p, outP⟩ := b
+          rw [hl, hp] at pair
+          exact pair
+
+/-- E2 for a flag chain under a compact plan: its byte steps, one per row, keep
+the machines related; the mask is unchanged (the rows write no memory). -/
+theorem chain_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
+    {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
+    (runtime : Runtime) (machine : Machine) (base : Word) (holes : Holes) (state : ByteEval.State)
+    (related : RelatedWith checked.program plan base holes machine state)
+    {block : Block} {first : Op × List Arg} {rest : List (Op × List Arg)}
+    (found : checked.program.blocks[machine.pc.block.toNat]? = some block)
+    (foundInstruction : block.instructions[machine.pc.offset.toNat]? = some (.chain first rest))
+    (nextRunning : (step runtime checked machine).status = .running) :
+    ∃ after, ByteEval.run output.text base (first :: rest).length state = .ok after ∧
+      RelatedWith checked.program plan base holes (step runtime checked machine) after := by
+  have wf := checked_instruction_wf found foundInstruction
+  obtain ⟨_, _, rows, flagsOk⟩ := Encode.wellFormed_chain wf
+  have sourceStep : step runtime checked machine = executeInstr runtime checked (.chain first rest) machine := by
+    simp [step, related.running, found, foundInstruction]
+  rw [sourceStep] at nextRunning ⊢
+  obtain ⟨after, flags, typed, stepEq⟩ := chain_running nextRunning
+  rw [stepEq]
+  have accepted := valid.instruction _ _ found _ _ foundInstruction
+  simp only [instructionMatchesWith] at accepted
+  have indexBound := (Array.getElem?_eq_some_iff.mp foundInstruction).1
+  have address := related.pc.offset found (by omega)
+  have nextMapped := pcOffsetWith_next (plan := plan) found foundInstruction
+  have nextSmall := AtPCWith.small valid.textBound nextMapped
+  rw [instructionSize_chain] at nextMapped nextSmall
+  obtain ⟨final, ran, related', rip'⟩ := chainRows_run (fun o args observed noMem stack related =>
+      runRel_coreRelatedWith o args observed noMem stack related) (first :: rest) _ state machine.core {} []
+    accepted address nextSmall rows flagsOk (Flags.agreeOn_nil _ _) related.core typed
+  refine ⟨final, ran, ?_⟩
+  have next := pc_next found foundInstruction
+  simp only [Machine.advanceWith, next.1]
+  exact ⟨related', related.running, _, nextMapped, rip'⟩
+
 theorem unwind_progress_with {checked : Checked} {plan : EncodingPlan} {output : Encode.Output}
     {externals : ExternalTargets} (valid : Valid checked.program plan output externals)
     (runtime : Runtime) (machine : Machine) (base : Word) (holes : Holes) (state : ByteEval.State)
@@ -1589,6 +1646,14 @@ theorem safe_progress_with {checked : Checked} {plan : EncodingPlan} {output : E
           obtain ⟨after, executed, next⟩ := fused_progress_with valid runtime machine base holes state related
             found foundInstruction safe.1 safe.2 nextRunning
           refine ⟨2, after, by omega, by omega, executed, ?_⟩
+          simpa only [holeStep, found, foundInstruction] using next
+        case chain first rest =>
+          have wf := checked_instruction_wf found foundInstruction
+          obtain ⟨_, short, _, _⟩ := Encode.wellFormed_chain wf
+          obtain ⟨after, executed, next⟩ := chain_progress_with valid runtime machine base holes state related
+            found foundInstruction nextRunning
+          refine ⟨(first :: rest).length, after, by simp, by simp only [List.length_cons, maxChain] at short ⊢; omega,
+            executed, ?_⟩
           simpa only [holeStep, found, foundInstruction] using next
         case unwind source =>
           simp only [SafeAt, found, foundInstruction] at safe

@@ -265,6 +265,10 @@ import IxCC.Shape.Src.Check
 import IxCC.Shape.Src.Produce
 import IxCC.Shape.Src.Hook
 import IxCC.Shape.Src.Tree
+import IxCC.Shape.Src.JudgmentT
+import IxCC.Shape.Src.SynthT
+import IxCC.Shape.Src.CheckT
+import IxCC.Shape.Src.ProduceT
 import IxCC.Fir.Shape
 import IxCC.Fir.Proof.Shape
 import IxCC.Fir.ShapeInfer
@@ -435,6 +439,7 @@ import IxCC.X86.StreamSpec
 import IxCC.X86.StreamTrace
 import IxCC.X86.StreamValidate
 import IxCC.X86.State
+import IxCC.X86.Table.Chain
 import IxCC.X86.Table.Exec
 import IxCC.X86.Table.Index
 import IxCC.X86.Table.Op
@@ -630,6 +635,9 @@ import IxCC.X86.CompactProof
 import IxCC.X86.Layout.RelaxShort
 import IxCC.X86.Layout.Proof.RelaxShort
 import IxCC.Exe.Plain.Kept
+import IxCC.Exe.Plain.Trap
+import IxCC.Exe.Plain.OptTrap
+import IxCC.Recheck.Rc.RawOptReplay
 import IxCC.Cfg.Rc.Proof.Array.Sound
 import IxCC.Recheck.OptReplay
 import IxCC.Recheck.BigNatReplay

@@ -40,12 +40,6 @@ def karatsubaThreshold : Nat := 24
 Every value is correct. -/
 def mulBufferThreshold : Nat := 48
 
-/-- Pop `w` down to `k` limbs. -/
-def popTo (w : Array UInt64) (k : Nat) : Array UInt64 :=
-  if k < w.size then popTo w.pop k else w
-termination_by w.size
-decreasing_by rw [Array.size_pop]; omega
-
 /-- The work buffer of a product `a * b`: `a ++ b` (the product's room), `a`, `b`, then `a` five times
 (scratch). -/
 def workBuffer (a b : Array UInt64) : Array UInt64 :=
@@ -67,7 +61,7 @@ def toomBuffer (a b : Array UInt64) : Array UInt64 :=
 lane M's `mulLimbs` below `max top 2` limbs of `b`; above, `mulTW thr t3` (Toom-3 from `t3`, Karatsuba
 from `thr`) in the work buffer, the larger one (`toomBuffer`) from `t3` limbs of `b`. -/
 def mulFastLimbs3 (top thr t3 : Nat) (a b : Array UInt64) : Array UInt64 :=
-  if b.size < top ∨ b.size < 2 then mulLimbs a b
+  if b.size < top || b.size < 2 then mulLimbs a b
   else
     let n := a.size
     let m := b.size
@@ -107,7 +101,7 @@ def sqrBufferThreshold : Nat := 28
 `sqrKW thr` from `max top 2` limbs, lane M's `mulLimbs a a` below. The work buffer is the product's
 (`workBuffer a a`): `a` at `2n`, scratch from `4n`. -/
 def sqrFastLimbs (top thr : Nat) (a : Array UInt64) : Array UInt64 :=
-  if a.size < top ∨ a.size < 2 then mulLimbs a a
+  if a.size < top || a.size < 2 then mulLimbs a a
   else popTo (Mpn.sqrKW thr (workBuffer a a) 0 (2 * a.size) a.size (4 * a.size)) (2 * a.size)
 
 /-- **Squaring with constants `top`, `thr`.** -/

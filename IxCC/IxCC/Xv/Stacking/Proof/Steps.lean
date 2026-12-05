@@ -41,14 +41,14 @@ theorem Straight.Segment.safeAt {checked : Checked} {block : BlockId} {offset : 
     cases ins with
     | call t => exact absurd rfl (plain t)
     | callRuntime i => exact absurd rfl (noRuntime i)
-    | fused => simp [Instr.single] at single
+    | fused | chain => simp [Instr.single] at single
     | op o args => exact safe
     | unwind source => exact safe
   · simp only [holeStep, inFrame, hoff, found, head]
     cases ins with
     | call t => exact absurd rfl (plain t)
     | callRuntime i => exact absurd rfl (noRuntime i)
-    | fused => simp [Instr.single] at single
+    | fused | chain => simp [Instr.single] at single
     | op o args => rfl
     | unwind source => rfl
 
@@ -91,6 +91,30 @@ theorem Straight.Segment.safe_fused {checked : Checked} {block : BlockId} {offse
   refine SafeSteps.single hsafe ?_
   simp only [step, inFrame, hoff, found, head, executeInstr, prun, crun, Machine.afterRow]
   exact inFrame_advance _ _ _ _ fits
+
+/-- A flag chain that runs: one checked step to the next offset; the mask is
+unchanged (its rows write no memory). -/
+theorem Straight.Segment.safe_chain {checked : Checked} {block : BlockId} {offset : Nat}
+    {first : Op × List Arg} {rest : List (Op × List Arg)}
+    (segment : Straight.Segment checked block offset [.chain first rest]) (fits : offset + 1 < UInt32.size)
+    (runtime : Runtime) {holes : Holes} {returns : List ReturnFrame} {core core' : Core} {flags : ByteEval.Flags}
+    (runs : execChain (first :: rest) core {} = .ok (core', flags)) :
+    SafeSteps runtime checked 1 holes (inFrame core block offset returns) holes
+      (inFrame core' block (offset + 1) returns) := by
+  obtain ⟨code, found, reads⟩ := segment
+  have head := reads 0 (by simp)
+  simp only [Nat.add_zero, List.getElem?_cons_zero] at head
+  have hoff : (UInt32.ofNat offset).toNat = offset := UInt32.toNat_ofNat_of_lt' (by omega)
+  have hsafe : SafeAt checked.program holes (inFrame core block offset returns) := by
+    simp only [SafeAt, inFrame, hoff, found, head]
+  have hholes : holeStep checked.program (inFrame core block offset returns) holes = holes := by
+    simp only [holeStep, inFrame, hoff, found, head]
+  have one : step runtime checked (inFrame core block offset returns) = inFrame core' block (offset + 1) returns := by
+    simp only [step, inFrame, hoff, found, head, executeInstr, runs, Machine.afterRow]
+    exact inFrame_advance _ _ _ _ fits
+  have steps := SafeSteps.single (runtime := runtime) hsafe one
+  rw [hholes] at steps
+  exact steps
 
 /-- An instruction other than a call, a runtime call or a fused pair whose
 execution advances with a new core: one checked step. -/

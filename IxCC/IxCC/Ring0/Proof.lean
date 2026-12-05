@@ -254,7 +254,7 @@ theorem linear_framePreserved (runtime : X86.Runtime) (checked : X86.Checked)
       split
       · exact FramePreserved.refl _
       · exact hfp
-  | fused | call | callRuntime | unwind => simp [X86.Encode.linearInstruction] at linear
+  | fused | chain | call | callRuntime | unwind => simp [X86.Encode.linearInstruction] at linear
 
 /-- Every typed block terminator preserves the frame of all non-writable bytes. -/
 theorem terminator_framePreserved (checked : X86.Checked) (machine : X86.Machine)

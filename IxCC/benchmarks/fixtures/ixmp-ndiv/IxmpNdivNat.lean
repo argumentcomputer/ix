@@ -101,7 +101,8 @@ def divArray (a b na : Nat) : Array UInt64 :=
   (limbsInto 64 (a / d) na #[]).push (UInt64.ofNat (a % d))
 
 def run (op a b : Nat) : Nat :=
-  if op == 2 || op == 3 then a + b else if op == 4 || op == 5 then a - b else 0
+  if op == 2 || op == 3 || op == 6 then a + b
+  else if op == 4 || op == 5 || op == 7 then a - b else 0
 
 def benchLoop (op a a2 b : Nat) : Nat → Nat → Nat
   | 0, acc => acc

@@ -1,4 +1,5 @@
 import IxMP.Nat.Mul
+import IxMP.Nat.Proof.Small
 import IxMP.Mpn.Proof.Row
 
 /-!

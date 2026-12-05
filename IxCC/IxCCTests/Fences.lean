@@ -35,6 +35,7 @@ import IxCCTests.Fences.RtProof
 import IxCCTests.Fences.FirProof
 import IxCCTests.Fences.FirShape
 import IxCCTests.Fences.SrcShape
+import IxCCTests.Fences.SrcShapeT
 import IxCCTests.Fences.RcRawWords
 import IxCCTests.Fences.OwnProof
 import IxCCTests.Fences.CfgLower
@@ -74,3 +75,6 @@ import IxCCTests.Fences.StatementWords
 import IxCCTests.Fences.IxMPMpn
 import IxCCTests.Fences.IxMPAlgs
 import IxCCTests.Fences.DropUniq
+import IxCCTests.Fences.IxMP
+import IxCCTests.Fences.IxMPGuards
+import IxCCTests.Fences.IxMPInt

@@ -214,7 +214,22 @@ def arrayEqnType (p : Program) (pins : ArrayPins) (op : ArrayOp) : Option Term :
           pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} (.var 2)
             (.pi {} d4 (eqTerm eqC u (listT (.var 4)) lhs rhs))))))
       | _ => none
-  | .mk | .getInternal | .extract | .copySlice | .swap => none
+  | .getInternal =>
+      let getDC ← resolvePin p pins.listGetD
+      let d ← p.decl? opC
+      match d.type with
+      | .pi _ _ (.pi _ _ (.pi _ _ (.pi _ d3 _))) =>
+          -- ∀ (α : Type u) (a : Array α) (i : Nat) (h : d3) (d : α),
+          --   Array.getInternal a i h = List.getD (Array.toList a) i d
+          -- (IxMP lane R, E1: the default `d` is universally quantified, so at an index in range
+          -- both sides are the element, whatever `d` is)
+          let lhs := appS (app3S (.const opC [u]) (.var 4) (.var 3) (.var 2)) (.var 1)
+          let rhs := appS (app3S (.const getDC [u]) (.var 4) (toList (.var 4) (.var 3)) (.var 2))
+            (.var 0)
+          pure (.pi {} typeU (.pi {} (arrT (.var 0)) (.pi {} natT (.pi {} d3 (.pi {} (.var 3)
+            (eqTerm eqC u (.var 4) lhs rhs))))))
+      | _ => none
+  | .mk | .extract | .copySlice | .swap => none
 
 /-- Canonical `ByteArray` equation statement over `ByteArray.data` (monomorphic). -/
 def byteArrayEqnType (p : Program) (pins : ArrayPins) (op : ByteArrayOp) : Option Term := do

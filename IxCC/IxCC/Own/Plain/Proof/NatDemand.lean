@@ -423,6 +423,10 @@ private abbrev DemandJOk (P : Program) (k : Nat) (JM : Src.NatMap (List Bool)) (
 private abbrev DemandJOkAll (P : Program) (JM : Src.NatMap (List Bool)) (J : List JEntry) : Prop :=
   ∀ k, DemandJOk P k JM J
 
+private theorem isArr_false_of_demandsTagged {op : Lam.Prim} (h : demandsTagged op = true) :
+    op.isArr = false := by
+  cases op <;> simp_all [demandsTagged, Lam.Prim.isArr]
+
 private theorem demandsNat_stuck (P : Program) (k : Nat) :
     ∀ (m : Nat) (c : Code) (JM : Src.NatMap (List Bool)) (x : Nat) (ρ : Env) (J : List JEntry),
       c.size + jweight J ≤ m →
@@ -439,10 +443,10 @@ private theorem demandsNat_stuck (P : Program) (k : Nat) :
       cases r with
       | prim op as =>
         simp only [demandsNat] at hdem
-        by_cases hsc : (!op.isArr && argsHas x as) = true
-        · simp only [Bool.and_eq_true, Bool.not_eq_true'] at hsc
+        by_cases hsc : (demandsTagged op && argsHas x as) = true
+        · simp only [Bool.and_eq_true] at hsc
           simp only [eval]
-          rw [evalRhs_scalar_stuck hsc.1 hsc.2 hnn]
+          rw [evalRhs_scalar_stuck (isArr_false_of_demandsTagged hsc.1) hsc.2 hnn]
         · simp only [hsc, Bool.false_eq_true, ↓reduceIte] at hdem
           split at hdem
           · next hcond =>

@@ -277,6 +277,51 @@ private def fusedMatrix (target : Checked) : Except String Nat := do
           count := count + 1
   return count
 
+/-- Flag chains (`Instr.chain`): a flag producer, an `adc`/`sbb` row reading
+its carry, then nothing, a `setcc` or a second `adc`/`sbb`. Each row decodes
+in order, and the byte machine's run of the rows from arbitrary earlier flags
+agrees with the one typed step on registers and RIP. -/
+private def chainMatrix (target : Checked) : Except String Nat := do
+  let mut count := 0
+  let earlier : List ByteEval.Flags := [{}, ⟨some true, some true, some true, some true⟩,
+    ⟨some false, some false, some false, some false⟩]
+  let producers : List (Op × List Arg) := [
+    ({ mn := .cmp, w := .w64, form := .MR }, [.reg .rcx, .reg .rdx]),
+    ({ mn := .add, w := .w64, form := .MR }, [.reg .rcx, .reg .rdx]),
+    ({ mn := .sub, w := .w64, form := .MR }, [.reg .rcx, .reg .rdx]),
+    ({ mn := .cmp, w := .w32, form := .MR }, [.reg .rcx, .reg .rdx])]
+  let middles : List (Op × List Arg) := [
+    ({ mn := .adc, w := .w64, form := .MR }, [.reg .rax, .reg .rbx]),
+    ({ mn := .sbb, w := .w64, form := .MR }, [.reg .rax, .reg .rbx]),
+    ({ mn := .adc, w := .w64, form := .MI8 }, [.reg .rax, .imm 0]),
+    ({ mn := .sbb, w := .w64, form := .MI8 }, [.reg .rax, .imm 0])]
+  let exits : List (List (Op × List Arg)) :=
+    [] :: (conditions.map fun c => [(Op.setccM c, [.reg .rsi])]) ++ middles.map fun m => [m]
+  for first in producers do
+    for middle in middles do
+      for tail in exits do
+        let rest := middle :: tail
+        let instruction : Instr := .chain first rest
+        need instruction.wellFormed s!"chain rejected: {repr instruction}"
+        let bytes := (Encode.encodeInstr instruction).bytes
+        let text := Encode.bytes [0xaa, 0xbb] ++ bytes ++ Encode.bytes [0xc3, 0xff]
+        let mut offset := 2
+        for (o, args) in first :: rest do
+          let size := (Encode.encodeOp o args).size
+          need (Decode.decodeAt text offset == some ⟨.op o args, size⟩) s!"chain decode: {repr instruction}"
+          offset := offset + size
+        need (offset == 2 + bytes.size) s!"chain size: {repr instruction}"
+        let typed := executeInstr Runtime.rejecting target instruction (Machine.initial target initial)
+        for flags in earlier do
+          match ByteEval.run text 0x1000 (rest.length + 1) ⟨initial, 0x1002, flags⟩ with
+          | .error fault => throw s!"unexpected chain byte fault: {repr instruction}, {repr fault}"
+          | .ok result =>
+              need (typed.status == .running && sameRegisters typed.core result.core &&
+                  result.rip == 0x1002 + UInt64.ofNat bytes.size)
+                s!"chain register or RIP disagreement: {repr instruction}"
+        count := count + 1
+  return count
+
 private def windowCases : Except String Nat := do
   let mut count := 0
   -- Exhaust the two-byte opcode/prefix space both truncated and followed by
@@ -396,7 +441,8 @@ def main : IO UInt32 := cli "x86 byte execution check failed" do
   let branches ← checked branchMatrix
   let producerBranches ← checked producerBranchMatrix
   let fused ← checked (fusedMatrix target)
+  let chains ← checked (chainMatrix target)
   let windows ← checked windowCases
   checked (failureCases target)
   checked smallPrograms
-  IO.println s!"x86 byte execution check ok: {forms} instruction cases, {branches} patched branches, {producerBranches} patched producer branches, {fused} fused pairs, {windows} bounded-window cases, truncation/fault/corruption checks, four complete streams"
+  IO.println s!"x86 byte execution check ok: {forms} instruction cases, {branches} patched branches, {producerBranches} patched producer branches, {fused} fused pairs, {chains} flag chains, {windows} bounded-window cases, truncation/fault/corruption checks, four complete streams"

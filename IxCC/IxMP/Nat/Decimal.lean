@@ -112,7 +112,7 @@ def padDigits : Nat → UInt64 → List Char → List Char
 def decLoop (buf : Array UInt64) (len : Nat) (acc : List Char) : List Char :=
   let n := trimLen buf len
   if h1 : n ≤ 1 then
-    wordDigits (if h : 0 < n ∧ 0 < buf.size then buf[0] else 0) acc
+    wordDigits (if h0 : 0 < n then (if hb : 0 < buf.size then buf[0] else 0) else 0) acc
   else if hs : n < buf.size then
     let q := Mpn.divRem1N buf n chunk
     let r := if h : 0 < q.size then q[q.size - 1] else 0

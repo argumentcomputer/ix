@@ -376,9 +376,9 @@ theorem sqrKW_post (thr : Nat) : ∀ (K : Nat) (w : Array UInt64) (d a n s : Nat
     obtain ⟨hd, ha, hs, hda⟩ := hp0
     rw [sqrKW]
     by_cases c1 : n < 2 ∨ n < thr
-    · rw [ite_eq_left c1]
+    · rw [ite_eq_left (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
       exact sqrBaseW_post w d a n s hp
-    rw [ite_eq_right c1]
+    rw [ite_eq_right (by simp only [Bool.or_eq_true, decide_eq_true_eq]; omega)]
     by_cases c3 : s + 4 * ((n + 1) / 2) + 1 ≤ w.size
     · rw [ite_eq_left c3]
       dsimp only

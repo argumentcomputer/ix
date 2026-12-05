@@ -297,6 +297,13 @@ def targetsK (w : WalkK) (rest : List UInt8) (offset : Nat) (operation : Imm32 �
 def fallsK (w : WalkK) (offset : Nat) (target : BlockId) : Bool :=
   decide (target.toNat < w.blocks) && (w.starts.get? target.toNat).getD 0 == offset
 
+/-- `rowsMatch decodes`, where `rest` is the text from the first row on. -/
+def rowsMatchK : List UInt8 → List (Op × List Arg) → Bool
+  | _, [] => true
+  | rest, part :: parts =>
+      decodesK rest (.op part.1 part.2) (Encode.encodeList part.1 part.2).length &&
+        rowsMatchK (rest.drop (Encode.encodeList part.1 part.2).length) parts
+
 /-- `instructionMatches`, where `rest` is the text from `offset` on and `size`
 is the precomputed encoded length of `instruction`. -/
 def instructionMatchesK (w : WalkK) (rest : List UInt8) (offset size : Nat) (instruction : Instr) : Bool :=
@@ -311,6 +318,7 @@ def instructionMatchesK (w : WalkK) (rest : List UInt8) (offset size : Nat) (ins
       let psize := (Encode.encodeList producer pargs).length
       decodesK rest (.op producer pargs) psize &&
         decodesK (rest.drop psize) (.op consumer cargs) (Encode.encodeList consumer cargs).length
+  | .chain first parts => rowsMatchK rest (first :: parts)
   | _ => decodesK rest (Encode.instructionOperation instruction) size
 
 /-- `terminatorMatches`, where `rest` is the text from `offset` on. -/
@@ -459,7 +467,7 @@ private theorem scanBodyK_spec (base : Nat) :
     | callRuntime intrinsic =>
       simp only [List.map_cons, List.sum_cons, List.reverse_cons, List.append_assoc, List.cons_append,
         List.nil_append, Nat.add_assoc]
-    | op | fused | call | unwind =>
+    | op | fused | chain | call | unwind =>
       simp only [List.map_cons, List.sum_cons, List.reverse_cons, List.append_assoc, List.cons_append,
         List.nil_append, Nat.add_assoc]
 
@@ -601,6 +609,13 @@ theorem fallsK_eq {w : WalkK} {program : Program} (fits : w.Fits program) (offse
 theorem encodeList_length (o : Op) (args : List Arg) : (Encode.encodeList o args).length = (Encode.encodeOp o args).size :=
   rfl
 
+theorem rowsMatchK_eq (text : ByteArray) : ∀ (offset : Nat) (parts : List (Op × List Arg)),
+    rowsMatchK (text.data.toList.drop offset) parts = rowsMatch decodes text offset parts
+  | _, [] => rfl
+  | offset, part :: parts => by
+      simp only [rowsMatchK, rowsMatch, List.drop_drop, decodesK_eq, encodeList_length,
+        rowsMatchK_eq text (offset + (Encode.encodeOp part.1 part.2).size) parts]
+
 theorem instructionMatchesK_eq {w : WalkK} {program : Program} (fits : w.Fits program) (text : ByteArray)
     (offset : Nat) (instruction : Instr) :
     instructionMatchesK w (text.data.toList.drop offset) offset (instructionSize instruction) instruction =
@@ -614,6 +629,9 @@ theorem instructionMatchesK_eq {w : WalkK} {program : Program} (fits : w.Fits pr
   | fused producer pargs consumer cargs =>
     unfold instructionMatchesK instructionMatches
     simp only [List.drop_drop, decodesK_eq, encodeList_length]
+  | chain first parts =>
+    unfold instructionMatchesK instructionMatches
+    exact rowsMatchK_eq text offset _
   | op o args =>
     unfold instructionMatchesK instructionMatches
     simp only [decodesK_eq]

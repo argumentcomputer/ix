@@ -43,6 +43,7 @@ import IxCCGrounding.WordForm
 import IxCCGrounding.WordBridge
 import IxCCGrounding.WordCanon
 import IxCCGrounding.WordAccel
+import IxCCGrounding.WordTernary
 import IxCCGrounding.WordFire
 import IxCCGrounding.WordCheck
 import IxCCGrounding.WordRoot
