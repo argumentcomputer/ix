@@ -117,7 +117,7 @@ def registry : List Entry := [
   .runner "key-check-cache" .primary Tests.Ix.KeyCheckCache.run,
   -- the pure-Lean production verifier (`ix verify --ixvm-vk`, `--aggr-vk`), on the committed fixtures
   .runner "pure-verify-cli" .primary Tests.Ix.PureVerifyCli.run,
-  .runner "pure-verify-live" (.manual "live Protocol v6 ix prove + pure-Lean ix verify --ixvm-vk tamper suite") Tests.Ix.PureVerifyCli.runLive,
+  .runner "pure-verify-live" (.manual "live Protocol v6 ix prove and default, Rust and pure-Lean verification with tamper controls") Tests.Ix.PureVerifyCli.runLive,
   .runner "nat-literal-memo" .primary Tests.Ix.Kernel.NatLiteralMemo.run,
   .suite "import-ixe" .primary Tests.Ix.ImportIxe.suite,
   .suite "lean-export" .primary Tests.Ix.LeanExport.suite,
