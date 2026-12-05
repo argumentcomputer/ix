@@ -341,9 +341,10 @@ def outerZkNotice : String :=
   "  note: CertiFRI's Lean verifier `verifyCompactZkBytes` accepted the outer proof, and its \
   Lean key check validated the hiding outer key (when fixed-trace bytes are omitted for a pinned \
   outer VK, structural wire/bounds/preset/gate checks run live in Lean while the pinned VK's \
-  `KeygenZk.fixedRootZk` is certified offline against the pinned digest). No soundness-bits \
-  theorem covers this hiding (`--stark-zk`) proof: OuterCompact.outerVerify_zk_sound states its \
-  soundness without a bit level, and no hiding property is proved for the shipped prover"
+  `KeygenZk.fixedRootZk` is certified offline against the pinned digest). Proved classical level \
+  (`--stark-zk`): up to 123.7 bits (123 bits simplified) in the random-oracle model for BLAKE3 \
+  (`OuterCompact.outerVerify_zk_sound_bits_123_7` / `outerVerify_zk_sound_bits_123`); no hiding \
+  property is proved for the shipped Rust prover"
 
 /-- The pinned-VK structural outer key check (`OuterCompact.outerKeyChecksPinnedVk`), used when
 fixed-trace bytes are omitted at verify time for a pinned outer VK. -/

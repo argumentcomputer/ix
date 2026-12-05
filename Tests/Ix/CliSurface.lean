@@ -43,8 +43,12 @@ public def run : IO UInt32 := do
 
   -- 1. Top-level `ix --help`
   checkHelp ix #["--help"]
-    ["margin", "legacy", "dev", "compress", "verify", "claim", "tree", "prove", "aggregate",
+    ["elab", "margin", "legacy", "dev", "compress", "verify", "claim", "tree", "prove", "aggregate",
      "DEPRECATED"]
+
+  -- 1b. `ix elab --help`
+  checkHelp ix #["elab", "--help"]
+    ["ElabClaim", "--kind", "--lite", "--verify-claim"]
 
   -- 2. Standalone `ixck --help`
   checkHelp ixck #["--help"]

@@ -268,6 +268,10 @@
                 --replace-fail 'import Ix.FormalCompiler' '-- omitted in Mathlib-free Nix build (falls back to standalone exporters)' \
                 --replace-fail 'import Ix.Cli.AiurStages' '-- omitted in Mathlib-free Nix build (legacy pairing stage exporters need Mathlib)' \
                 --replace-fail 'Ix.Cli.AiurStages.compressCmd;' 'compressCmd;'
+              substituteInPlace Ix/Cli/LegacyCmd.lean \
+                --replace-fail 'import Ix.Cli.AiurStages' 'import Ix.Cli.CompressCmd' \
+                --replace-fail 'Ix.Cli.AiurStages.compressCmd' '_root_.compressCmd' \
+                --replace-fail '    Ix.Cli.AiurStages.runStagesCmd;' ""
             '';
             # Preserve workspace-relative paths instead of shadowing local packages.
             preConfigure = ''
@@ -353,6 +357,15 @@
             }
           );
           ixCLI = wrapBin ixExecutable;
+          ixckExecutable = lake2nix.mkPackage (
+            lakeBuildArgs
+            // {
+              lakeArtifacts = ixLib;
+              installArtifacts = true;
+              name = "ixck";
+            }
+          );
+          ixckCLI = wrapBin ixckExecutable;
 
           # Lean + Rust shell for host development (`cargo build`, `lake build`).
           devShell = pkgs.mkShell {
@@ -557,6 +570,7 @@
           packages = {
             default = ixLib;
             ix = ixCLI;
+            ixck = ixckCLI;
             ixcc = ixccLib;
             ixcc-cli = ixccCLI;
             ixcc-programs = ixccPrograms;
@@ -577,6 +591,7 @@
           checks = {
             ix-lib = ixLib;
             ix-cli = ixCLI;
+            ixck-cli = ixckCLI;
             dev-shell = devShell;
             dev-shell-tools = devShellTools;
           }

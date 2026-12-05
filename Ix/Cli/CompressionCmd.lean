@@ -28,8 +28,6 @@ private def download (url : String) (path : System.FilePath) : IO Unit := do
 directory and file names are the ones `IX_PARAMS_DIR` lookup expects
 (`ix_proof_compression::kzg::setup`). -/
 private def ignitionRelease := "bn254-ignition-main-197"
-private def ignitionUrl :=
-  "https://argument-kzg-params-063002298335-us-east-1-an.s3.us-east-1.amazonaws.com/bn254/ignition/main-197"
 private def ignitionFile := "srs.bin"
 
 /-- `IX_PARAMS_DIR`, else `~/.ix/compression/params`. -/
@@ -79,8 +77,15 @@ def runSetup (p : Cli.Parsed) : IO UInt32 := do
           if ← path.pathExists then
             IO.eprintln s!"parameters: {path} present"
           else
-            IO.eprintln s!"parameters: downloading {ignitionUrl}/{ignitionFile}"
-            download s!"{ignitionUrl}/{ignitionFile}" path
+            match ← IO.getEnv "IX_KZG_SRS_URL" with
+            | some baseUrl =>
+              let url := if baseUrl.endsWith "/" then s!"{baseUrl}{ignitionFile}" else s!"{baseUrl}/{ignitionFile}"
+              IO.eprintln s!"parameters: downloading {url}"
+              download url path
+            | none =>
+              throw <| IO.userError s!"legacy BN254 Ignition SRS not found at {path}; \
+                set IX_KZG_SRS to a local copy or IX_KZG_SRS_URL to a mirror base URL \
+                (production proofs use `ix compress --stark` / `--stark-zk` with no SRS)"
           pure path
       IO.eprintln s!"parameters: checking {path} against the pinned Ignition SHA-256"
       Compression.checkIgnitionSrs path.toString

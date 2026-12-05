@@ -16,7 +16,7 @@
   "ceremony_changed": false,
   "release_pin_changed": false,
   "download": {
-    "url": "https://argument-kzg-params-063002298335-us-east-1-an.s3.us-east-1.amazonaws.com/bn254/ignition/main-197/197_0xa57ec000b7fb9ea9b0119efdee0b8f15f895c2f3/transcript13.dat",
+    "url": "https://argument-kzg-params-<account-id>-us-east-1-an.s3.us-east-1.amazonaws.com/bn254/ignition/main-197/197_0xa57ec000b7fb9ea9b0119efdee0b8f15f895c2f3/transcript13.dat",
     "header_range": "bytes 0-27/322560092",
     "point_range": "bytes 101687260-101687515/322560092",
     "header_fields": [

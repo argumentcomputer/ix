@@ -13,6 +13,7 @@ import Ix.Cli.CatalogCmd
 import Ix.Cli.CompileCmd
 import Ix.Cli.DecompileCmd
 import Ix.Cli.DiffCmd
+import Ix.Cli.ElabCmd
 import Ix.Cli.MergeCmd
 import Ix.Cli.MarginCmd
 import Ix.Cli.NameOfCmd
@@ -57,6 +58,7 @@ def ixCmd : Cli.Cmd := `[Cli|
     validateLeanCmd;
     claimCmd;
     diffCmd;
+    elabCmd;
     packCmd;
     treeCmd;
     marginCmd;
