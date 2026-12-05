@@ -368,7 +368,11 @@ def ixmpInt : FixtureSpec where
     { code := 23, name := "fdiv", timeShape := fun n => (2 * n, n, 0) },
     { code := 24, name := "fmod", timeShape := fun n => (2 * n, n, 0) },
     { code := 25, name := "bdiv", timeShape := fun n => (2 * n, n, 0) },
-    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) }]
+    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 36, name := "tdiv-tmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 37, name := "ediv-emod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 38, name := "fdiv-fmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 39, name := "bdiv-bmod", timeShape := fun n => (2 * n, n, 0) }]
 
 /-- `ixmp-intx` (lane A): the rest of the `Int` table on `IxMP.Integer` (`IxmpIntX.lean`, which imports
 `IxMP.Int.More`), in a program of its own (all of `ixmp-int` in one program exceeds `ixcc`'s 16 MiB ingress
@@ -385,11 +389,21 @@ def ixmpIntX : FixtureSpec where
     { code := 28, name := "not", timeShape := fun n => (n, n, 0) },
     { code := 29, name := "shiftRight", timeShape := fun n => (n, n, 0) },
     { code := 30, name := "shiftLeft", timeShape := fun n => (n, n, 0) },
-    { code := 31, name := "gcd", timeShape := fun n => (n, n, 0) },
-    { code := 32, name := "lcm", timeShape := fun n => (n, n, 0) },
     { code := 33, name := "toNat-opt", timeShape := fun n => (n, n, 0) },
     { code := 34, name := "toDecimal", timeShape := fun n => (n, n, 0) },
     { code := 35, name := "divExact", timeShape := fun n => (n, n, 0) }]
+
+/-- `ixmp-intg` (lane A): `gcd` and `lcm` of `IxMP.Integer` (`IxmpIntG.lean`), apart from `ixmp-intx`, which with them
+exceeded `ixcc`'s 16 MiB ingress budget at `4c037c245d`. Ops as `ixmp-int`'s: 0 `add`, 31 `gcd`, 32 `lcm`. -/
+def ixmpIntG : FixtureSpec where
+  name := "ixmp-intg"
+  subject := "IxmpIntG"
+  gmpTwin := some "ixmp_int_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 31, name := "gcd", timeShape := fun n => (n, n, 0) },
+    { code := 32, name := "lcm", timeShape := fun n => (n, n, 0) }]
 
 /-- A rule probe (lane S's code-shape rules, kept as tests by lane W): `ixmp-add`'s interface and
 operations, or `ixmp-mul`'s, with one shape that broke a rule before lane W's fixes. -/
@@ -438,7 +452,7 @@ def ruleProbes : List FixtureSpec := [
 /-- The fixtures of the gate (IxMP operations); `ruleProbes`, the rule-probe group, follow. -/
 def ixmpFixtures : List FixtureSpec :=
   [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs, ixmpNdivmod,
-    ixmpNsmall, ixmpInt, ixmpIntX]
+    ixmpNsmall, ixmpInt, ixmpIntX, ixmpIntG]
 
 /-- The R11 probe that stops (lane S, 2026-12-05): `ixmp-int`'s program and operations with one definition,
 `bdiv`, in lane A's generic form `bdivWith Natural.div Natural.mod` (not inlined, so its function values become
