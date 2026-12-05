@@ -81,7 +81,9 @@ empty loops, and `n` past `size src` (trap). -/
 private def inputs : List (List Word) :=
   [[heap, 1, heap + 512, 4, 6], [heap, 3, heap + 512, 4, 6], [heap, 9, heap + 512, 4, 6],
    [heap, 13, heap + 512, 6, 6], [heap, 11, heap + 512, 3, 7], [heap, 15, heap + 512, 2, 9],
-   [heap, 15, heap + 512, 9, 4], [heap + 64, 7, heap + 256, 5, 5]]
+   [heap, 15, heap + 512, 9, 4], [heap + 64, 7, heap + 256, 5, 5],
+   -- `src`'s length word is `dst[6]`: the source overwrites it (with 0) and traps at `i = 7`
+   [heap, 19, heap + 64, 9, 50]]
 
 private def need (cond : Bool) (label : String) : IO Unit := do
   unless cond do throw (IO.userError s!"GuardPeel test failed: {label}")
@@ -113,6 +115,32 @@ private def flipBr : Term → Term
   | .br _ w a b t f => .br .uge w a b t f
   | t => t
 
+/-- The blocks of `q`'s function satisfying `pick`, their terminator rewritten by `mk`. -/
+private def mutateBlock (q : Program) (pick : Block → Bool) (mk : Term → Term) : Program :=
+  match q.funcs[0]? with
+  | none => q
+  | some G =>
+    let blocks := G.blocks.map fun blk => if pick blk then { blk with term := mk blk.term } else blk
+    { q with funcs := q.funcs.set! 0 { G with blocks } }
+
+/-- A ring-gap guard of a source array (`peelAt`'s relays: no body, `br uge.64 t, u` on two
+registers; the first is `(s + 8) - (arr + 24) ≥ (lim >>> 1) <<< 3`). -/
+private def isRingGuard (blk : Block) : Bool :=
+  blk.body.isEmpty && match blk.term with
+    | .br .uge .w64 (.v _) (.v _) _ _ => true
+    | _ => false
+
+/-- The second ring-gap guard (`(arr + 24) - (s + 8) ≥ 8`). -/
+private def isRingGuard8 (blk : Block) : Bool :=
+  blk.body.isEmpty && match blk.term with
+    | .br .uge .w64 (.v _) (.imm 8) _ _ => true
+    | _ => false
+
+/-- Loads of array `a`'s length word `[a + 8]`. -/
+private def lenLoads (a : VReg) (G : Func) : Nat :=
+  G.blocks.foldl (init := 0) fun n blk =>
+    n + (blk.body.toList.filter fun s => GuardPeel.lenLoad? s |>.any (·.2 == a)).length
+
 /-- Blocks holding a `set` guard (`tl := addr [lr + lr + 1]` of a length load). -/
 private def setGuards (G : Func) : Nat :=
   G.blocks.foldl (init := 0) fun n blk =>
@@ -139,6 +167,11 @@ def run : IO Unit := do
   need ((r.funcs[0]!.blocks.filter fun blk => isVersionGuard blk.term).size == 1) "one version guard"
   -- set guards left: the original loop, the slow copy, the peeled iteration (the fast loop has none)
   need (setGuards H == setGuards (q.funcs[0]!) + 1) s!"the fast loop has no set guard ({setGuards H} vs {setGuards (q.funcs[0]!)})"
+  -- C1: the source array's length is versioned too (the fast loop loads no `[src + 8]`)
+  need (lenLoads 12 H == lenLoads 12 (q.funcs[0]!) + 1)
+    s!"the fast loop does not load src's length ({lenLoads 12 H} vs {lenLoads 12 (q.funcs[0]!)})"
+  need ((H.blocks.filter isRingGuard).size == 1 && (H.blocks.filter isRingGuard8).size == 1)
+    "one pair of ring-gap guards"
   need (evalDigests p inputs == evalDigests r inputs) "Lir.eval agrees on every input"
   IO.println s!"  [ok] fires after the tag unswitch: {F.blocks.size} → {q.funcs[0]!.blocks.size} → {H.blocks.size} blocks, shipped plan accepted, eval parity on {inputs.length} inputs"
   -- 2. wrong variants are rejected by the trusted checker
@@ -156,6 +189,17 @@ def run : IO Unit := do
   need (!checkProgramWithPlan p no58 plan) "the shipped plan does not validate the 2^58 guard dropped"
   need (!checkFuncWithPlan F no58.funcs[0]! (inferFuncPlanAllDefs F no58.funcs[0]!)) "nor a re-inferred plan"
   IO.println "  [ok] 3/3 wrong variants (version guard dropped, reversed, 2^58 guard dropped) rejected by the trusted checker"
+  let noRing := mutateBlock r isRingGuard dropBr
+  need (noRing != r) "mutant 4 built"
+  need (!checkProgramWithPlan p noRing plan) "the shipped plan does not validate the ring-gap guard dropped"
+  need (!checkFuncWithPlan F noRing.funcs[0]! (inferFuncPlanAllDefs F noRing.funcs[0]!)) "nor a re-inferred plan"
+  need (evalDigests p inputs != evalDigests noRing inputs)
+    "the ring-gap-guard-dropped variant is wrong (a stale length of src after a store over it)"
+  let noRing8 := mutateBlock r isRingGuard8 dropBr
+  need (noRing8 != r) "mutant 5 built"
+  need (!checkProgramWithPlan p noRing8 plan) "the shipped plan does not validate the second ring-gap guard dropped"
+  need (!checkFuncWithPlan F noRing8.funcs[0]! (inferFuncPlanAllDefs F noRing8.funcs[0]!)) "nor a re-inferred plan"
+  IO.println "  [ok] C1: the source length is versioned; 2/2 ring-gap mutants rejected, the first shown wrong by eval"
   -- 3. a store into another array than the guarded one: left to `TagUnswitch` alone
   let p2 := setLoop (other := true)
   need p2.wellFormed "the other-array loop is well formed"

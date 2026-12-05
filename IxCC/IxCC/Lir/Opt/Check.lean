@@ -175,11 +175,49 @@ def exprEquivFactsEx (facts : List PFact) (e1 e2 : SymExpr) : Bool :=
         | some x2 => exprEquivFacts facts e1 x2
         | none => false
 
-/-- Extended byte-disjointness check: `symAddrDisjoint` plus scaled-index header-vs-element
+/-- The index `x` of an eight-byte element offset `x <<< 3` or `x * 8` (the normaliser writes
+the first). -/
+def scaledIdx8 : SymExpr → Option SymExpr
+  | .bin .shl .w64 x (.imm s) => if s == 3 then some x else none
+  | .bin .mul .w64 x (.imm s) => if s == 8 then some x else none
+  | _ => none
+
+/-- The base `D` and element index `x` of `D + x·8` (either operand order). -/
+def baseScaled8 : SymExpr → Option (SymExpr × SymExpr)
+  | .bin .add .w64 p q =>
+      match scaledIdx8 q with
+      | some x => some (p, x)
+      | none => (scaledIdx8 p).map fun x => (q, x)
+  | _ => none
+
+/-- Ring-gap disjointness of an access and an element access with **different bases**: `(w1, a1)`
+and `(w2, (D + x·8) + d2)` are byte-disjoint when, with `Y = D + d2`, the facts give some `L` with
+`L <<< 3 ≤ a1 - Y` (one fact, as stated), `w1 ≤ Y - a1`, `x < L` and `L < 2^58`, and `w2 ≤ 8`: on
+the 2^64 ring the elements `[Y, Y + 8·L)` then lie between `a1 + w1` and `a1`. A loop that stores
+into one array and reads the length word of another keeps that word's value across its stores
+under such guards (both differences are computed once, before the loop). -/
+def ringGapDisjoint (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width) (a2 : SymExpr) : Bool :=
+  match baseScaled8 (splitAddrOff a2).1 with
+  | none => false
+  | some (base, x) =>
+      let y : SymExpr := .bin .add .w64 base (.imm (UInt64.ofNat (splitAddrOff a2).2))
+      decide (w2.bytes ≤ 8) &&
+      condFromFactsEx facts .ule .w64 (.imm (UInt64.ofNat w1.bytes)) (.bin .sub .w64 y a1) == some true &&
+      facts.any fun f =>
+        match asUlePair f with
+        | some (.bin .shl .w64 l (.imm s), g) =>
+            s == 3 && exprEquivFacts facts g (.bin .sub .w64 a1 y) &&
+            condFromFactsEx facts .ult .w64 x l == some true &&
+            condFromFactsEx facts .ult .w64 l (.imm (UInt64.ofNat (2 ^ 58))) == some true
+        | _ => false
+
+/-- Extended byte-disjointness check: `symAddrDisjoint` plus ring-gap disjointness of different
+bases (`ringGapDisjoint`) plus scaled-index header-vs-element
 disjointness (`d1 + w1.bytes ≤ 24 ∧ 24 ≤ d2`, `b2 = b1 + idx`) using `condFromFactsEx` bounds
 (`x < 2^58` for `x << s` / `x * s` with scale `≤ 8`, or `idx < 2^61`). -/
 def symAddrDisjointEx (facts : List PFact) (w1 : Width) (a1 : SymExpr) (w2 : Width) (a2 : SymExpr) : Bool :=
   if symAddrDisjoint facts w1 a1 w2 a2 then true
+  else if ringGapDisjoint facts w1 a1 w2 a2 then true
   else
     let (b1, d1) := splitAddrOff a1
     let (b2, d2) := splitAddrOff a2
@@ -841,7 +879,7 @@ def checkEdge (F G : Func) (plan : FuncPlan) (srcEnv : Src.NatMap SymExpr) (srcD
             | _, _ => false
 
 /-- Maximum preheader/guard hop depth allowed on an edge. -/
-def maxEdgeHops : Nat := 8
+def maxEdgeHops : Nat := 16
 
 /-- Direct equivalence check between two branch conditions modulo `facts` (same, negated, or swapped). -/
 def checkCondRelationDirect (facts : List PFact) (c1 : Cond) (w1 : Width) (a1 b1 : SymExpr)

@@ -121,6 +121,12 @@ Every theorem depends strictly on a subset of `[propext, Classical.choice, Quot.
 /-- info: 'IxCC.Lir.Opt.checkEntails_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.checkEntails_sound
 
+/-- info: 'IxCC.Lir.Opt.ringGapDisjoint_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.ringGapDisjoint_bytes
+
+/-- info: 'IxCC.Lir.Opt.symAddrDisjointEx_bytes' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxCC.Lir.Opt.symAddrDisjointEx_bytes
+
 /-- info: 'IxCC.Lir.Opt.checkAfterCall_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs in #print axioms IxCC.Lir.Opt.checkAfterCall_sound
 
