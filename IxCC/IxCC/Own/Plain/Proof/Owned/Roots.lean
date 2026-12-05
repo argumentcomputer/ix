@@ -12,6 +12,8 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Fir (Var Arg)
 
@@ -34,7 +36,7 @@ theorem comm (a b : List RVal) : SameRefs (a ++ b) (b ++ a) := fun l => by
 theorem cons {a b : List RVal} (v : RVal) (h : SameRefs a b) : SameRefs (v :: a) (v :: b) :=
   fun l => by simp only [refsIn, h l]
 
-theorem balance {H : Heap} {external : Nat → Nat} {a b : List RVal}
+theorem balance {H : Heap nc} {external : Nat → Nat} {a b : List RVal}
     (h : SameRefs a b) (hb : Balance H external a) : Balance H external b := fun l => by
   rw [hb l, h l]
 

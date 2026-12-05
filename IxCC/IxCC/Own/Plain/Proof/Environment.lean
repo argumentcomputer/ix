@@ -10,19 +10,21 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 
-def EnvDen (H : Heap) (live : List Fir.Var) (ρf : Fir.Env) (ρo : Own.Env) : Prop :=
+def EnvDen (H : Heap nc) (live : List Fir.Var) (ρf : Fir.Env) (ρo : Own.Env) : Prop :=
   ∀ x, x ∈ live → ∃ v w, ρo.get? x = some v ∧ ρf.get? x = some w ∧ Proof.Den H v w
 
 def EnvRoots (ρo : Own.Env) (live : List Fir.Var) (roots : List RVal) : Prop :=
   Own.evalArgs ρo (live.map Fir.Arg.var) = some roots
 
-def RootedEnv (H : Heap) (external : Nat → Nat) (live : List Fir.Var)
+def RootedEnv (H : Heap nc) (external : Nat → Nat) (live : List Fir.Var)
     (ρf : Fir.Env) (ρo : Own.Env) : Prop :=
   EnvDen H live ρf ρo ∧ ∃ roots, EnvRoots ρo live roots ∧ Balance H external roots
 
-theorem EnvDen.insert {H : Heap} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
+theorem EnvDen.insert {H : Heap nc} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (h : EnvDen H live ρf ρo) (x : Fir.Var) {v : RVal} {w : Fir.Val}
     (hd : Proof.Den H v w) : EnvDen H (live ++ [x]) (ρf.insert x w) (ρo.insert x v) := by
   intro y hy
@@ -57,7 +59,7 @@ theorem EnvRoots.member {ρo : Own.Env} {live : List Fir.Var} {roots : List RVal
           exact List.mem_cons_self
         · exact List.mem_cons_of_mem u (ih hs hx)
 
-theorem EnvDen.transport {H H' : Heap} {live : List Fir.Var}
+theorem EnvDen.transport {H H' : Heap nc} {live : List Fir.Var}
     {ρf : Fir.Env} {ρo : Own.Env} {roots : List RVal}
     (h : EnvDen H live ρf ρo) (hr : EnvRoots ρo live roots)
     (hv : ∀ v, v ∈ roots → H.value? v = H'.value? v) : EnvDen H' live ρf ρo := by
@@ -68,7 +70,7 @@ theorem EnvDen.transport {H H' : Heap} {live : List Fir.Var}
   rw [← hv v (hr.member hx ho)]
   exact hd
 
-theorem arg_den {H : Heap} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
+theorem arg_den {H : Heap nc} {live : List Fir.Var} {ρf : Fir.Env} {ρo : Own.Env}
     (h : EnvDen H live ρf ρo) {a : Fir.Arg} (ha : argIn live a = true) :
     ∃ v w, Own.evalArg ρo a = some v ∧ a.eval ρf = some w ∧ Proof.Den H v w := by
   cases a with
@@ -83,7 +85,7 @@ def ImmVal (v : RVal) : Prop := ∀ l, v ≠ .loc l
 def ImmEnv (ρ : Own.Env) (imm : List Fir.Var) : Prop :=
   ∀ x, x ∈ imm → ∃ v, ρ.get? x = some v ∧ ImmVal v
 
-theorem value?_eq_of_immVal (H₁ H₂ : Heap) {v : RVal} (h : ImmVal v) :
+theorem value?_eq_of_immVal (H₁ H₂ : Heap nc) {v : RVal} (h : ImmVal v) :
     H₁.value? v = H₂.value? v := by
   cases v with
   | loc l => exact False.elim (h l rfl)

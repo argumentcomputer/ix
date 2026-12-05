@@ -132,11 +132,11 @@ theorem ListInHeap.alloc {H : Heap} {nilCtor consCtor : Fir.CtorInfo} {b : Body}
 /-- Abstract boxed list allocation matching `Ops.toList .boxed`: walks elements in reverse order,
 incrementing each element by 1 and allocating a fresh `consCtor` cell `[x, acc]`.
 Aliased directly to `Own.Plain.allocListStep` for definitional equality with `Own.Plain.evalArr`. -/
-abbrev allocListStep := Own.Plain.allocListStep
+abbrev allocListStep := @Own.Plain.allocListStep false
 
 /-- Allocate a fresh boxed linked list representing `xs` in `H` (`nil` when `xs = []`, else
 `allocListStep` over `xs.reverse`). Aliased directly to `Own.Plain.allocList`. -/
-abbrev allocList := Own.Plain.allocList
+abbrev allocList := @Own.Plain.allocList false
 
 /-- Compatibility predicate between the pinned `(nilC, consC)` constructors and `ListLayout`. -/
 def ListCtorsMatch (ll : ListLayout) (lc : Option (Fir.CtorInfo × Fir.CtorInfo)) : Prop :=

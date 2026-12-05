@@ -9,22 +9,24 @@ set_option autoImplicit false
 
 namespace IxCC.Own.Plain
 
+variable {nc : Bool}
+
 open Rc
 open IxCC.Sem (Result)
 
 /-- Preserve complete values of valid external roots. Allocation may change
 the interpretation of an arbitrary previously non-denoting location, so this
 interface deliberately speaks about actual denotations rather than None. -/
-def ExternalPreserved (before after : Heap) (external : Nat → Nat) : Prop :=
+def ExternalPreserved (before after : Heap nc) (external : Nat → Nat) : Prop :=
   ∀ root w, ExternalRoot external root → Proof.Den before root w → Proof.Den after root w
 
-theorem ReachablePreserved.externalPreserved {before after : Heap} {external : Nat → Nat}
+theorem ReachablePreserved.externalPreserved {before after : Heap nc} {external : Nat → Nat}
     (hp : ReachablePreserved before after external) : ExternalPreserved before after external :=
   fun root _ hr hd => hp.den (ReachableFrom.of_externalRoot hr) hd
 
-inductive ResultRel (before : Heap) (external : Nat → Nat) :
-    Result Fir.Val → Result (RVal × Heap) → Prop
-  | ok {w : Fir.Val} {v : RVal} {after : Heap}
+inductive ResultRel (before : Heap nc) (external : Nat → Nat) :
+    Result Fir.Val → Result (RVal × Heap nc) → Prop
+  | ok {w : Fir.Val} {v : RVal} {after : Heap nc}
       (den : Proof.Den after v w)
       (balance : Balance after external [v])
       (preserve : ExternalPreserved before after external)
@@ -33,10 +35,10 @@ inductive ResultRel (before : Heap) (external : Nat → Nat) :
   | timeout : ResultRel before external .timeout .timeout
   | trap : ResultRel before external .trap .trap
   | resource (r : Sem.Resource) : ResultRel before external (.resource r) (.resource r)
-  | stuck {target : Result (RVal × Heap)} : ResultRel before external .stuck target
+  | stuck {target : Result (RVal × Heap nc)} : ResultRel before external .stuck target
 
-theorem ResultRel.preheap {H₀ H₁ : Heap} {external : Nat → Nat}
-    {source : Result Fir.Val} {target : Result (RVal × Heap)}
+theorem ResultRel.preheap {H₀ H₁ : Heap nc} {external : Nat → Nat}
+    {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
     (h : ResultRel H₁ external source target)
     (hr : ReachablePreserved H₀ H₁ external) :
     ResultRel H₀ external source target := by
@@ -51,8 +53,8 @@ theorem ResultRel.preheap {H₀ H₁ : Heap} {external : Nat → Nat}
 
 /-- Every successful simulated call exposes its actual owned returned root
 and preserves roots held by its caller; there is no assumed readback law. -/
-theorem ResultRel.success {before : Heap} {external : Nat → Nat} {w : Fir.Val}
-    {target : Result (RVal × Heap)} (h : ResultRel before external (.ok w) target) :
+theorem ResultRel.success {before : Heap nc} {external : Nat → Nat} {w : Fir.Val}
+    {target : Result (RVal × Heap nc)} (h : ResultRel before external (.ok w) target) :
     ∃ v after, target = .ok (v, after) ∧ Proof.Den after v w ∧ Balance after external [v] ∧
       ExternalPreserved before after external := by
   cases h with
@@ -62,10 +64,10 @@ theorem ResultRel.success {before : Heap} {external : Nat → Nat} {w : Fir.Val}
 private-frame preservation (`PrivPreserved`), non-aliasing of the returned value against private
 locations (`retNoPriv`), and `@unique` return guarantees (`UniqVal`). Projects directly to
 `ResultRel`. -/
-inductive ResultRelFull (before : Heap) (external : Nat → Nat) (priv : Nat → Prop)
+inductive ResultRelFull (before : Heap nc) (external : Nat → Nat) (priv : Nat → Prop)
     (ctors : List Lam.CtorInfo) (retUniq : Bool) (strictCtor0 : Bool := true) :
-    Result Fir.Val → Result (RVal × Heap) → Prop
-  | ok {w : Fir.Val} {v : RVal} {after : Heap}
+    Result Fir.Val → Result (RVal × Heap nc) → Prop
+  | ok {w : Fir.Val} {v : RVal} {after : Heap nc}
       (den : Proof.Den after v w)
       (balance : Balance after external [v])
       (preserve : ExternalPreserved before after external)
@@ -78,12 +80,12 @@ inductive ResultRelFull (before : Heap) (external : Nat → Nat) (priv : Nat →
   | trap : ResultRelFull before external priv ctors retUniq strictCtor0 .trap .trap
   | resource (r : Sem.Resource) :
       ResultRelFull before external priv ctors retUniq strictCtor0 (.resource r) (.resource r)
-  | stuck {target : Result (RVal × Heap)} :
+  | stuck {target : Result (RVal × Heap nc)} :
       ResultRelFull before external priv ctors retUniq strictCtor0 .stuck target
 
-theorem ResultRelFull.toResultRel {before : Heap} {external : Nat → Nat} {priv : Nat → Prop}
+theorem ResultRelFull.toResultRel {before : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
     {ctors : List Lam.CtorInfo} {retUniq strictCtor0 : Bool}
-    {source : Result Fir.Val} {target : Result (RVal × Heap)}
+    {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
     (h : ResultRelFull before external priv ctors retUniq strictCtor0 source target) :
     ResultRel before external source target := by
   cases h with
@@ -93,9 +95,9 @@ theorem ResultRelFull.toResultRel {before : Heap} {external : Nat → Nat} {priv
   | resource r => exact .resource r
   | stuck => exact .stuck
 
-theorem ResultRelFull.preheap {H₀ H₁ : Heap} {external : Nat → Nat} {priv : Nat → Prop}
+theorem ResultRelFull.preheap {H₀ H₁ : Heap nc} {external : Nat → Nat} {priv : Nat → Prop}
     {ctors : List Lam.CtorInfo} {retUniq strictCtor0 : Bool}
-    {source : Result Fir.Val} {target : Result (RVal × Heap)}
+    {source : Result Fir.Val} {target : Result (RVal × Heap nc)}
     (h : ResultRelFull H₁ external priv ctors retUniq strictCtor0 source target)
     (hr : ReachablePreserved H₀ H₁ external) (hpv : PrivPreserved H₀ H₁ priv) :
     ResultRelFull H₀ external priv ctors retUniq strictCtor0 source target := by

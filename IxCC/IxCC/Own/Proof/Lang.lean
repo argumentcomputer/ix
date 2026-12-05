@@ -96,7 +96,7 @@ theorem immortal_refines_lang {F : Fir.Program} (hb : BoolsOk F) : Sem.Refines F
             exact Sim.laterConst (R := Lang.ObsEq (S := Fir.Program) (T := Program))
               (show Fir.obsV .erased = obsV (.erased, {}) by rw [obsV_erased]; rfl) (fun k h => h)
         · simp only [Sem.entryRun, he, hlt, ↓reduceIte]
-          have hd : Forall2 (Den {}) (litArgs (ns.take fd.params.length)) (Fir.litArgs (ns.take fd.params.length)) :=
+          have hd : Forall2 (Den ({} : Heap)) (litArgs (ns.take fd.params.length)) (Fir.litArgs (ns.take fd.params.length)) :=
             dens_lits {} _
           exact Sim.bindStuck (R := ImmRes {}) (g := fun _ _ => .stuck)
             (immortal_refines hb f immortalOk_empty hd) fun _ _ _ => rfl

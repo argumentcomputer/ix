@@ -7,15 +7,17 @@ from a bounded environment and older-field heap. -/
 
 set_option autoImplicit false
 namespace IxCC.Own.Plain
+
+variable {nc : Bool}
 open Rc
 open IxCC.Sem (Result)
 
 section
-variable {P : Program} {k : Nat} (smaller : ∀ j, j < k → ShapeAtClock P j)
+variable {P : Program} {k : Nat} (smaller : ∀ j, j < k → ShapeAtClock P j nc)
 include smaller
 
 mutual
-theorem eval_shape (H : Heap) (ρ : Own.Env) (J : List JEntry) (c : Code) (slots : Src.NatMap Own.RVal)
+theorem eval_shape (H : Heap nc) (ρ : Own.Env) (J : List JEntry) (c : Code) (slots : Src.NatMap Own.RVal)
     (hh : HeapOk H) (henv : EnvBounded H.size ρ) (hstack : StackBounded H.size J)
     (hslots : EnvBounded H.size slots) :
     ShapeResult H (eval P k ρ J H c slots) := by
@@ -160,7 +162,7 @@ decreasing_by
     | (simp only [Code.size, jweight, JEntry.weight, Bool.false_eq_true, ↓reduceIte]; omega)
     | (simp only [Code.size] at this ⊢; omega)
 
-theorem evalAlts_shape (H : Heap) (ρ : Own.Env) (J : List JEntry) (key : Key.CtorKey)
+theorem evalAlts_shape (H : Heap nc) (ρ : Own.Env) (J : List JEntry) (key : Key.CtorKey)
     (alts : List Alt) (d : Option Code) (slots : Src.NatMap Own.RVal)
     (hh : HeapOk H) (henv : EnvBounded H.size ρ) (hstack : StackBounded H.size J)
     (hslots : EnvBounded H.size slots) :
@@ -188,12 +190,12 @@ decreasing_by
 end
 end
 
-theorem eval_heap_shape (P : Program) : ∀ k, ShapeAtClock P k := by
+theorem eval_heap_shape (P : Program) : ∀ k, ShapeAtClock P k nc := by
   intro k
   induction k using Nat.strongRecOn with
   | ind k ih => exact eval_shape ih
 
-theorem call_heap_shape (P : Program) (k : Nat) (f : Fir.FunId) (H : Heap) (vs : List RVal)
+theorem call_heap_shape (P : Program) (k : Nat) (f : Fir.FunId) (H : Heap nc) (vs : List RVal)
     (hh : HeapOk H) (hv : ValuesBounded H.size vs) : ShapeResult H (evalCall P k f vs H) :=
   call_shape_of_smaller (fun j _ => eval_heap_shape P j) f H vs hh hv
 
