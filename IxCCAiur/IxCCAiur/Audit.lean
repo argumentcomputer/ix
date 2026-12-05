@@ -30,6 +30,14 @@ import IxCCAiur.IxVM.Soundness
 import IxCCAiur.GroundCompose
 import IxCCAiur.BigNatChainBridge
 import IxCCAiur.CertifiedBuild
+import IxCCAiur.TypedForward
+import IxCCAiur.BigNatForward
+import IxCCAiur.InlineFuseDriverBridge
+import IxCCAiur.BigNatClaim
+import IxCCAiur.ParamsEntrySound
+import IxCCAiur.TypedBackward.WordSim
+import IxCCAiur.BigNatWordBackward
+import IxCCAiur.Sq4Bridge
 
 /-! # Direct `IxCC Fir → Formal Aiur` Certified Compiler Audit Surface
 
@@ -4579,5 +4587,72 @@ info: 'IxCC.AiurBackend.CertifiedBuild.certifiedCutoverChecks_strict_implies_hyp
 info: 'IxCC.AiurBackend.Driver.linkTypedWithEnv_certified_firChain' depends on axioms: [propext, Classical.choice, Quot.sound]
 -/
 #guard_msgs (whitespace := lax) in #print axioms Driver.linkTypedWithEnv_certified_firChain
+
+/-! ## 17. Square 4 Forward Completeness, Word-Mode Soundness, BigNat Claims, Generic Params Entry & Driver Integration -/
+
+/--
+info: 'IxCC.AiurBackend.TypedForward.typed_entry_forward_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedForward.typed_entry_forward_sound
+
+/--
+info: 'IxCC.AiurBackend.TypedForward.typed_forward_nonvacuous_const_add' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedForward.typed_forward_nonvacuous_const_add
+
+/--
+info: 'IxCC.AiurBackend.BigNatForward.typed_entry_limb_forward_sound_big' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatForward.typed_entry_limb_forward_sound_big
+
+/--
+info: 'IxCC.AiurBackend.BigNatForward.ix_to_aiur_forward_sq1_to_sq4' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatForward.ix_to_aiur_forward_sq1_to_sq4
+
+/--
+info: 'IxCC.AiurBackend.BigNatForward.bignat_forward_nonvacuous' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatForward.bignat_forward_nonvacuous
+
+/--
+info: 'IxCC.AiurBackend.InlineFuseDriverBridge.u32WorldSpecBounded_of_check' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms InlineFuseDriverBridge.u32WorldSpecBounded_of_check
+
+/--
+info: 'IxCC.AiurBackend.BigNatClaim.big_accepted_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatClaim.big_accepted_nat
+
+/--
+info: 'IxCC.AiurBackend.BigNatClaim.big_accepted_grounded_nat' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatClaim.big_accepted_grounded_nat
+
+/--
+info: 'IxCC.AiurBackend.ParamsEntry.genParamsEntry_backward_sound' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms ParamsEntry.genParamsEntry_backward_sound
+
+/--
+info: 'IxCC.AiurBackend.PolySpec.poly_big_circuit_sound_firChain_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms PolySpec.poly_big_circuit_sound_firChain_goldilocks
+
+/--
+info: 'IxCC.AiurBackend.TypedBackward.typed_backward_sound_word_N' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms TypedBackward.typed_backward_sound_word_N
+
+/--
+info: 'IxCC.AiurBackend.BigNatWordBackward.typed_backward_sound_big_word' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms BigNatWordBackward.typed_backward_sound_big_word
+
+/--
+info: 'IxCC.AiurBackend.Sq4Bridge.typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks' depends on axioms: [propext, Classical.choice, Quot.sound]
+-/
+#guard_msgs (whitespace := lax) in #print axioms Sq4Bridge.typed_circuit_sound_big_firChain_inlineFuse_of_check_goldilocks
 
 end IxCC.AiurBackend.Audit
