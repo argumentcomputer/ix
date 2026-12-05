@@ -122,9 +122,9 @@ def verifyContractsAndPolicy : IO Unit := do
   let lay := arrFront.layout
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
-  unless nArrProcs == 118 do
-    throw (IO.userError s!"M-1: expected 118 arrayProcs (+0..117), got {nArrProcs}")
-  -- Exhaustively verify EVERY proc ID in `arrBase + 0 .. arrBase + 117`!
+  unless nArrProcs == 126 do
+    throw (IO.userError s!"M-1: expected 126 arrayProcs (+0..125), got {nArrProcs}")
+  -- Exhaustively verify EVERY proc ID in `arrBase + 0 .. arrBase + 125`!
   let expectedClass (off : Nat) : Bool × Bool :=
     if off == 0 || off == 1 || off == 3 || off == 5 || off == 6 then (false, false)
     else if off == 2 || off == 13 then (false, true)
@@ -146,7 +146,8 @@ def verifyContractsAndPolicy : IO Unit := do
     else if off == 107 then (true, false)
     else if off < 112 then (false, false)
     else if off < 117 then (true, true)
-    else (false, false)
+    else if off == 117 then (false, false)
+    else (false, true)
   for off in List.range nArrProcs do
     let pid := arrBase + off
     let got := (arrRcProcs.contains pid, arrAllocProcs.contains pid)
@@ -205,16 +206,18 @@ private def expectedArrProcClass (off : Nat) : Bool × Bool :=
   else if off == 107 then (true, false)
   else if off < 112 then (false, false)
   else if off < 117 then (true, true)
-  else (false, false)
+  else if off == 117 then (false, false)
+  else (false, true)
 
--- Compile-time exhaustive `#guard` over all 118 `ArrayNative.arrayProcs` offsets (`+0..117`): lane D's
--- static drop (`+117`) is in neither list; the packed `replicate`/`extract` wrappers and `Ops.extract` allocate only.
+-- Compile-time exhaustive `#guard` over all 126 `ArrayNative.arrayProcs` offsets (`+0..125`): lane D's
+-- static drop (`+117`) is in neither list; the packed `replicate`/`extract` wrappers, `Ops.extract` and the
+-- count-free push (`+118..125`, D3) allocate only.
 #guard
   let lay : Cfg.Rc.Native.Layout := { sourceCount := 4, ctors := [] }
   let arrBase := Cfg.Rc.ArrayNative.arrBase lay
   let nArrProcs := (Cfg.Rc.ArrayNative.arrayProcs lay {}).length
   let (rcProcs, allocProcs) := Recheck.DefAsserts.arrayRcProcIds lay (arrBase + nArrProcs)
-  nArrProcs == 118 &&
+  nArrProcs == 126 &&
     (List.range nArrProcs).all fun off =>
       let pid := arrBase + off
       (rcProcs.contains pid, allocProcs.contains pid) == expectedArrProcClass off
