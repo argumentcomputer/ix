@@ -653,7 +653,7 @@ mod tests {
     let mut table = String::new();
     for (name, key) in vectors() {
       check_or_regen(&dir.join(format!("{name}.bin")), &key, name);
-      let (system, _, _) = crate::decode(&key, false).unwrap();
+      let (system, _, _) = crate::decode(&key, None).unwrap();
       let a = admission(&system);
       assert!(from_bytes(&key).is_ok(), "{name}");
       table.push_str(&format!(
@@ -693,7 +693,7 @@ mod tests {
     let keys: std::collections::HashMap<_, _> = vectors().into_iter().collect();
     let mut table = String::new();
     for (name, shards, log) in batch_vectors() {
-      let (system, _, _) = crate::decode(&keys[name], false).unwrap();
+      let (system, _, _) = crate::decode(&keys[name], None).unwrap();
       let n = system.circuits.len();
       let headers = vec![(vec![true; n], vec![log; n]); shards];
       let views = headers.iter().map(|(a, l)| (a.as_slice(), l.as_slice()));
