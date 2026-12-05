@@ -29,8 +29,12 @@ a function that never returns) is set to `any`, one class at a time, and the rou
 **The data table.** `Fir` does not record which inductive a constructor belongs to, so the
 producer is told (`Config.indOf`, from the source program). One entry per inductive with a
 constructor in the program's table: an enumeration when every such constructor is field-less,
-a data entry otherwise. The table is monovariant: `List Nat` and `List Bool` in one program
-share an entry, whose element field joins to `any`. Without `indOf` no constructor is typed.
+a data entry otherwise. Those entries are monovariant: two uses of one such inductive in a program
+share an entry, whose fields join. A single-constructor structure or a single-payload sum type that
+`indOf` does not cover (`Prod.mk`, `Option`) gets one dynamic entry per signature of its fields
+(`DynData`, `FieldTag`: an array's element kind, a data entry, an enumeration, anything else), so
+`Array UInt64 × UInt64` and `Array UInt64 × Bool` in one program have separate entries; `List`
+has one entry per element kind. Without `indOf` no constructor is typed by an inductive.
 
 **Roots.** The parameters of an export are whatever the caller passes; `Config.rootParam` is the
 shape the producer assumes of each (`any` assumes nothing; `nat` is what today's entry wrapper
@@ -338,11 +342,16 @@ def classify (t : Tables) (k : Key.CtorKey) : Kind :=
 
 /-! ## The analysis state -/
 
-/-- Signature tag for dynamic single-constructor struct specialization. -/
+/-- Signature tag for dynamic single-constructor struct specialization. An enumeration field
+(`enum`, e.g. a `Bool`) has its own tag, so that two structures of one constructor that differ
+there (`Array UInt64 × Bool` and `Array UInt64 × UInt64`) get two entries: joined into one entry,
+the field would be `any`, and a value projected out of it and stored into a limb array would make
+that array boxed, and with it every array it flows to (rule R2, lane W's B3). -/
 inductive FieldTag where
   | other
   | arr (k : ElemKind)
   | data (d : Nat)
+  | enum
   deriving BEq, Inhabited
 
 /-- Dynamic data entry specialized by `(ctorKey, fieldTags)` (for single-ctor structs and
@@ -513,6 +522,7 @@ def fieldSigOf (s : Option Shape) : FieldTag :=
   match s with
   | some (.arr e _) => if e == emptyElem then .other else .arr e.elemKind
   | some (.data d) => .data d
+  | some (.enum _) => .enum
   | _ => .other
 
 private def hasUnresolvedDynArg (t : Tables) : List (Option Shape) → Bool
