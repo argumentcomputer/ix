@@ -196,12 +196,12 @@ theorem den_locN {nc : Bool} {H : Heap nc} {ℓ : Nat} {w : Fir.Val} (h : Den H 
       cases hn : natCellAt nc m b with
       | some n =>
         simp only [hn, Option.some.injEq] at h
-        exact ⟨r, m, b, hc, .inl ⟨n, hn, h.symm⟩⟩
+        exact ⟨r, m, b, rfl, .inl ⟨n, hn, h.symm⟩⟩
       | none =>
         simp only [hn] at h
         cases hl : toFirList H H.size b.fields with
         | none => rw [hl] at h; cases h
-        | some ws => rw [hl] at h; cases h; exact ⟨r, m, b, hc, .inr ⟨hn, ws, rfl, hl⟩⟩
+        | some ws => rw [hl] at h; cases h; exact ⟨r, m, b, rfl, .inr ⟨hn, ws, rfl, hl⟩⟩
 
 /-- A natural's leaf cell denotes its literal. -/
 theorem den_natCellN {nc : Bool} {H : Heap nc} {ℓ r : Nat} {m : OMode} {b : Body} {n : Nat}
