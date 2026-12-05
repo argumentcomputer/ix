@@ -22,12 +22,14 @@ use super::{
 };
 use crate::trace::FunctionCircuit;
 use multi_stark::{
-  batch::BatchPreamble,
   config::ProofConfig,
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
   lookup::LookupValues,
-  p3_adapter::{domain_blake3::Blake3Domain, zk::ZK_RANDOMIZER_WIDTH},
+  p3_adapter::{
+    domain_blake3::Blake3Domain,
+    zk::ZK_RANDOMIZER_WIDTH,
+  },
   system::compute_vk_digest_with_domain,
   types::GoldilocksBlake3V6ZkConfig,
 };
@@ -1151,47 +1153,9 @@ impl WideOuterConfig {
 }
 
 /// Standalone outer proof produced by [`WideOuterBackend`].
-///
-/// Transparent Protocol `v6` proofs are 1-shard Stage-1 pinned `BatchProof`s
-/// (`stage_1_pinning = 1`, zero `MEMSEG` boundary messages), directly
-/// verifiable by pure-Lean `CertiFri.Stark.Profile.verifyBytesPinned`.
-/// Hiding `v6-zk` proofs remain unpinned single `ZkProof`s (out of Release 0.5
-/// formal scope).
-#[allow(clippy::large_enum_variant)]
 pub enum WideOuterProof {
-  Transparent(BatchProof),
+  Transparent(Proof),
   Zk(ZkProof),
-}
-
-fn prove_one_shard_pinned(
-  system: &System<GoldilocksBlake3V6Config>,
-  key: &ProverKey<GoldilocksBlake3V6Config>,
-  claims: &[&[Val]],
-  stage1: multi_stark::prover::Stage1<GoldilocksBlake3V6Config>,
-) -> Result<BatchProof, String> {
-  let header = stage1.header(claims);
-  let preamble = BatchPreamble { headers: vec![header], messages: Vec::new() };
-  let pinning = system.pinning_transcript(&preamble);
-  let retained = [Some(stage1)];
-  let pins = system
-    .batch_pins(
-      key,
-      &preamble,
-      pinning.point(),
-      &retained,
-      |_| -> Result<multi_stark::witness::PreparedWitness<Val>, String> {
-        unreachable!("shard 0 is retained")
-      },
-    )
-    .map_err(|e| format!("v6 pinned batch_pins failed: {e}"))?;
-  let transcript = pinning.absorb(pins.values());
-  let [Some(stage1)] = retained else {
-    unreachable!("shard 0 is retained")
-  };
-  let proof = system
-    .prove_batch_shard(key, stage1, claims, &transcript, &pins, 0)
-    .map_err(|e| format!("v6 pinned prove_batch_shard failed: {e:?}"))?;
-  Ok(BatchProof { preamble, proofs: vec![proof], pinned: pins.into_values() })
 }
 
 /// Pad a `Kind::Map` preprocessed matrix to `target_rows` by repeating valid
@@ -1333,8 +1297,7 @@ impl WideOuterSystem {
         config.fri,
         FriBatching::Tensor,
         device,
-      )
-      .with_stage_1_pinning(true);
+      );
       let (mut system, key) = System::new(sc, inputs);
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
@@ -1424,11 +1387,11 @@ impl WideOuterSystem {
         let key =
           key.as_ref().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
-        let batch = prove_one_shard_pinned(system, key, &[claim], stage1)?;
+        let proof = system.prove_committed(key, &[claim], stage1);
         system
-          .verify_one_shard(&[claim], &batch)
-          .map_err(|e| format!("v6 pinned outer STARK self-verify failed: {e:?}"))?;
-        Ok(WideOuterProof::Transparent(batch))
+          .verify(claim, &proof)
+          .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
+        Ok(WideOuterProof::Transparent(proof))
       },
       Self::Zk { system, key, .. } => {
         let key =
@@ -1453,14 +1416,14 @@ impl WideOuterSystem {
         let key =
           key.take().ok_or("verifier-only WideOuterBackend cannot prove")?;
         let stage1 = system.prove_stage_1_streaming(traces);
-        let batch = prove_one_shard_pinned(system, &key, &[claim], stage1)?;
+        let proof = system.prove_committed(&key, &[claim], stage1);
         drop(key);
         #[cfg(feature = "cuda")]
         multi_stark::cuda::release_device_memory();
         system
-          .verify_one_shard(&[claim], &batch)
-          .map_err(|e| format!("v6 pinned outer STARK self-verify failed: {e:?}"))?;
-        Ok(WideOuterProof::Transparent(batch))
+          .verify(claim, &proof)
+          .map_err(|e| format!("v6 outer STARK self-verify failed: {e:?}"))?;
+        Ok(WideOuterProof::Transparent(proof))
       },
       Self::Zk { system, key, .. } => {
         let key =
@@ -1486,30 +1449,7 @@ impl WideOuterSystem {
     max_htensor_volume: u128,
   ) -> Result<(), String> {
     match (self, proof) {
-      (Self::Transparent { system, .. }, WideOuterProof::Transparent(batch)) => {
-        if batch.proofs.len() != 1
-          || batch.preamble.headers.len() != 1
-          || !batch.preamble.messages.is_empty()
-          || batch.pinned.len() != 1
-        {
-          return Err(
-            "v6 pinned outer proof must have 1 shard, 1 pin table, and no messages"
-              .into(),
-          );
-        }
-        let p = &batch.proofs[0];
-        stark_key::security::check_shard_htensor_cap(
-          system,
-          &p.active,
-          &p.log_degrees,
-          log_blowup,
-          max_htensor_volume,
-        )?;
-        system
-          .verify_one_shard(&[claim], batch)
-          .map_err(|e| format!("v6 pinned outer STARK verification failed: {e:?}"))
-      },
-      (Self::Zk { system, .. }, WideOuterProof::Zk(p)) => {
+      (Self::Transparent { system, .. }, WideOuterProof::Transparent(p)) => {
         stark_key::security::check_shard_htensor_cap(
           system,
           &p.active,
@@ -1519,7 +1459,19 @@ impl WideOuterSystem {
         )?;
         system
           .verify(claim, p)
-          .map_err(|e| format!("v6-zk outer STARK verification failed: {e:?}"))
+          .map_err(|e| format!("v6 outer STARK verification failed: {e:?}"))
+      },
+      (Self::Zk { system, .. }, WideOuterProof::Zk(p)) => {
+        stark_key::security::check_shard_htensor_cap(
+          system,
+          &p.active,
+          &p.log_degrees,
+          log_blowup,
+          max_htensor_volume,
+        )?;
+        system.verify(claim, p).map_err(|e| {
+          format!("v6-zk outer STARK verification failed: {e:?}")
+        })
       },
       _ => Err(
         "outer proof mode mismatch (cross-mode transparent/ZK replay rejected)"
@@ -1616,18 +1568,19 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       .max()
       .unwrap_or(min_log)
       .max(min_log);
-    let align_max_log =
-      if config.align_heights_to_fri_arity && config.fri.max_log_arity > 1 {
-        Some(
-          config
-            .align_max_log
-            .unwrap_or(export_max_log)
-            .max(min_log)
-            .min(max_valid_log),
-        )
-      } else {
-        None
-      };
+    let align_max_log = if config.align_heights_to_fri_arity
+      && config.fri.max_log_arity > 1
+    {
+      Some(
+        config
+          .align_max_log
+          .unwrap_or(export_max_log)
+          .max(min_log)
+          .min(max_valid_log),
+      )
+    } else {
+      None
+    };
 
     let layout = rust.plan.layout()?;
     let functions = rust.members.len();
@@ -1655,9 +1608,12 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         };
         let raw_log = table_rows.max(2).next_power_of_two().ilog2() as usize;
         let target_log = match align_max_log {
-          Some(anchor) => {
-            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
-          },
+          Some(anchor) => align_log_height(
+            raw_log,
+            min_log,
+            anchor,
+            config.fri.max_log_arity,
+          ),
           None => raw_log.max(min_log),
         };
         if target_log > max_valid_log {
@@ -1676,9 +1632,12 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         }
         let raw_log = table_rows.ilog2() as usize;
         let target_log = match align_max_log {
-          Some(anchor) => {
-            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
-          },
+          Some(anchor) => align_log_height(
+            raw_log,
+            min_log,
+            anchor,
+            config.fri.max_log_arity,
+          ),
           None => raw_log.max(min_log),
         };
         if target_log > max_valid_log {
@@ -1692,7 +1651,11 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         }
         table_rows = target_rows;
         let pair = !config.is_zk
-          && pair_lookups(maps.len(), table_rows, config.commitment.log_blowup);
+          && pair_lookups(
+            maps.len(),
+            table_rows,
+            config.commitment.log_blowup,
+          );
         circuit.lookup_group_size = if pair { 2 } else { 1 };
         let kind = Kind::Map {
           callables: maps.iter().map(|&m| (callables + m) as u64).collect(),
@@ -1720,9 +1683,12 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         }
         let raw_log = table_rows.ilog2() as usize;
         let target_log = match align_max_log {
-          Some(anchor) => {
-            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
-          },
+          Some(anchor) => align_log_height(
+            raw_log,
+            min_log,
+            anchor,
+            config.fri.max_log_arity,
+          ),
           None => raw_log.max(min_log),
         };
         if target_log > max_valid_log || target_log > 26 {
@@ -1820,16 +1786,16 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     // Standalone (non-segmented) ROM eliminates cleartext MEMSEG count leakage.
     rom.append_circuits(&mut inputs, &mut names, false)?;
 
-    let align_max_log =
-      if config.align_heights_to_fri_arity && config.fri.max_log_arity > 1 {
-        config.align_max_log.map(|m| m.max(min_log).min(max_valid_log))
-      } else {
-        None
-      };
+    let align_max_log = if config.align_heights_to_fri_arity
+      && config.fri.max_log_arity > 1
+    {
+      config.align_max_log.map(|m| m.max(min_log).min(max_valid_log))
+    } else {
+      None
+    };
 
     if let Some(anchor) = align_max_log {
-      for input in
-        &mut inputs[function_circuits..function_circuits + tables.len()]
+      for input in &mut inputs[function_circuits..function_circuits + tables.len()]
       {
         if let Some(prep) = input.preprocessed.as_mut() {
           let cur_log = prep.height().ilog2() as usize;
@@ -2051,7 +2017,9 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       OuterRowGen::Standalone { members, tables, rom, .. } => {
         let mut out = Vec::with_capacity(self.system.circuits().len());
         for group in members {
-          out.push(group.iter().map(|&f| record.queries.tables[f].len()).sum());
+          out.push(
+            group.iter().map(|&f| record.queries.tables[f].len()).sum(),
+          );
         }
         for table in tables {
           out.push(table.height);
@@ -2157,7 +2125,8 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         let mut generated = rust.generate_stage_1(&record, entry, args)?;
         drop(record);
         let mut out = Vec::with_capacity(sources.len());
-        for (pos, (source, &cap)) in sources.iter().zip(capacities).enumerate()
+        for (pos, (source, &cap)) in
+          sources.iter().zip(capacities).enumerate()
         {
           let trace = match *source {
             Source::Function { ci } => {
@@ -2251,8 +2220,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       if h > 0 {
         let log_h = (h.ilog2() as usize).max(min_log);
         if circuits[ci].preprocessed_height != 0 {
-          max_log =
-            max_log.max(circuits[ci].preprocessed_height.ilog2() as usize);
+          max_log = max_log.max(circuits[ci].preprocessed_height.ilog2() as usize);
         } else {
           max_log = max_log.max(log_h);
         }
@@ -2370,18 +2338,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
   ) -> Result<(), String> {
     self.check_request(claim)?;
     match proof {
-      WideOuterProof::Transparent(batch) => {
-        if batch.proofs.len() != 1
-          || batch.preamble.headers.len() != 1
-          || !batch.preamble.messages.is_empty()
-          || batch.pinned.len() != 1
-        {
-          return Err(
-            "v6 pinned outer proof must have 1 shard, 1 pin table, and no messages"
-              .into(),
-          );
-        }
-        let p = &batch.proofs[0];
+      WideOuterProof::Transparent(p) => {
         self.check_outer_shape(&p.active, &p.log_degrees)?;
       },
       WideOuterProof::Zk(p) => {
@@ -2490,17 +2447,9 @@ mod tests {
   #[test]
   fn align_log_height_and_fixed_table_padding_preserve_invariants() {
     // mla = 3, max_log = 20, min_log = 9 (v6 with lfp = 8): aligned grid is {11, 14, 17, 20}.
-    for (raw, expected) in [
-      (1, 11),
-      (8, 11),
-      (9, 11),
-      (10, 11),
-      (11, 11),
-      (12, 14),
-      (16, 17),
-      (19, 20),
-      (20, 20),
-    ] {
+    for (raw, expected) in
+      [(1, 11), (8, 11), (9, 11), (10, 11), (11, 11), (12, 14), (16, 17), (19, 20), (20, 20)]
+    {
       let got = align_log_height(raw, 9, 20, 3);
       assert_eq!(got, expected);
       assert_eq!((20 - got) % 3, 0);
@@ -2550,6 +2499,9 @@ mod tests {
       RowMajorMatrix::new(vec![Val::from_u64(0), Val::from_u64(1)], 1);
     pad_rom_preprocessed(&mut rom_prep, 8);
     assert_eq!(rom_prep.height(), 8);
-    assert_eq!(rom_prep.values, (0..8).map(Val::from_u64).collect::<Vec<_>>());
+    assert_eq!(
+      rom_prep.values,
+      (0..8).map(Val::from_u64).collect::<Vec<_>>()
+    );
   }
 }
