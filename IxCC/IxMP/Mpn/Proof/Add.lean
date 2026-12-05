@@ -37,10 +37,13 @@ theorem addNLoop_step (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (aOff
     (b : Array UInt64) (bOff n : Nat) (hd : dOff + n < dst.size) (ha : aOff + n ≤ a.size)
     (hb : bOff + n ≤ b.size) (i : Nat) (c : UInt64) (hin : i < n) (hxa : aOff + i < a.size)
     (hyb : bOff + i < b.size) (hdi : dOff + i < dst.size)
-    (hd' : dOff + n < (dst.set (dOff + i) (a[aOff + i]'hxa + b[bOff + i]'hyb + c) hdi).size) :
+    (hd' : dOff + n <
+      (dst.set (dOff + i) (IxMP.Word.addCarryLo (a[aOff + i]'hxa) (b[bOff + i]'hyb) c) hdi).size) :
     addNLoop dst dOff a aOff b bOff n hd ha hb i c =
-      addNLoop (dst.set (dOff + i) (a[aOff + i]'hxa + b[bOff + i]'hyb + c) hdi) dOff a aOff b bOff n
-        hd' ha hb (i + 1) (addHi (a[aOff + i]'hxa) (b[bOff + i]'hyb) c) := by
+      addNLoop
+        (dst.set (dOff + i) (IxMP.Word.addCarryLo (a[aOff + i]'hxa) (b[bOff + i]'hyb) c) hdi)
+        dOff a aOff b bOff n
+        hd' ha hb (i + 1) (IxMP.Word.addCarryOut (a[aOff + i]'hxa) (b[bOff + i]'hyb) c) := by
   conv => lhs; rw [addNLoop]
   exact dite_eq_left hin
 
@@ -77,13 +80,16 @@ theorem addNLoop_post (a : Array UInt64) (aOff : Nat) (b : Array UInt64) (bOff n
     have hxa : aOff + i < a.size := by omega
     have hyb : bOff + i < b.size := by omega
     have hdi : dOff + i < dst.size := by omega
-    have hd' : dOff + n < (dst.set (dOff + i) (a[aOff + i]'hxa + b[bOff + i]'hyb + c) hdi).size := by
+    have hd' : dOff + n <
+        (dst.set (dOff + i) (IxMP.Word.addCarryLo (a[aOff + i]'hxa) (b[bOff + i]'hyb) c) hdi).size := by
       rw [Array.size_set]; exact hd
-    have hstep := addHi_spec (a[aOff + i]'hxa) (b[bOff + i]'hyb) c hc
+    have hstep := addCarry_limb (a[aOff + i]'hxa) (b[bOff + i]'hyb) c hc
     have ih' := ih _ hd' (i + 1) _ (by omega) hin hstep.2
     rw [addNLoop_step dst dOff a aOff b bOff n hd ha hb i c hin hxa hyb hdi hd']
-    generalize hr : addNLoop (dst.set (dOff + i) (a[aOff + i]'hxa + b[bOff + i]'hyb + c) hdi) dOff
-      a aOff b bOff n hd' ha hb (i + 1) (addHi (a[aOff + i]'hxa) (b[bOff + i]'hyb) c) = r at ih' ⊢
+    generalize hr : addNLoop
+        (dst.set (dOff + i) (IxMP.Word.addCarryLo (a[aOff + i]'hxa) (b[bOff + i]'hyb) c) hdi) dOff
+      a aOff b bOff n hd' ha hb (i + 1)
+      (IxMP.Word.addCarryOut (a[aOff + i]'hxa) (b[bOff + i]'hyb) c) = r at ih' ⊢
     unfold AddNPost at ih' ⊢
     obtain ⟨hsize, hframe, hcarry, hval⟩ := ih'
     refine ⟨?_, ?_, hcarry, ?_⟩
@@ -92,7 +98,7 @@ theorem addNLoop_post (a : Array UInt64) (aOff : Nat) (b : Array UInt64) (bOff n
       rw [hframe j (by omega)]
       exact limbAt_set_ne dst (dOff + i) _ hdi j (by omega)
     · have hm : n - i = (n - (i + 1)) + 1 := by omega
-      have hri : limbAt r (dOff + i) = a[aOff + i]'hxa + b[bOff + i]'hyb + c := by
+      have hri : limbAt r (dOff + i) = IxMP.Word.addCarryLo (a[aOff + i]'hxa) (b[bOff + i]'hyb) c := by
         rw [hframe (dOff + i) (by omega)]
         exact limbAt_set_self dst (dOff + i) _ hdi
       have hai : limbAt a (aOff + i) = a[aOff + i]'hxa := limbAt_of_lt hxa
@@ -104,7 +110,7 @@ theorem addNLoop_post (a : Array UInt64) (aOff : Nat) (b : Array UInt64) (bOff n
           (limbAt r (dOff + n)).toNat * (2 ^ 64) ^ (n - (i + 1))) =
           2 ^ 64 * (natOfWindow a (aOff + i + 1) (n - (i + 1)) +
             natOfWindow b (bOff + i + 1) (n - (i + 1)) +
-            (addHi (a[aOff + i]'hxa) (b[bOff + i]'hyb) c).toNat) := by rw [hval]
+            (IxMP.Word.addCarryOut (a[aOff + i]'hxa) (b[bOff + i]'hyb) c).toNat) := by rw [hval]
       rw [Nat.mul_add, Nat.mul_add, Nat.mul_add] at h2
       have h3 := hstep.1
       omega
@@ -142,7 +148,8 @@ theorem natOfWindow_addN (dst : Array UInt64) (dOff : Nat) (a : Array UInt64) (a
 
 theorem incLoop_step (dst : Array UInt64) (dOff m : Nat) (hd : dOff + m ≤ dst.size) (i : Nat)
     (hin : i < m) (hdi : dOff + i < dst.size)
-    (hd' : dOff + m ≤ (dst.set (dOff + i) (dst[dOff + i]'hdi + 1) hdi).size) :
+    (hd' : dOff + m ≤
+      (dst.set (dOff + i) (dst[dOff + i]'hdi + 1) hdi).size) :
     incLoop dst dOff m hd i =
       if dst[dOff + i]'hdi + 1 < dst[dOff + i]'hdi then
         incLoop (dst.set (dOff + i) (dst[dOff + i]'hdi + 1) hdi) dOff m hd' (i + 1)
@@ -222,10 +229,12 @@ theorem incLoop_post (dOff m : Nat) :
 theorem addNInLoop_step (dst : Array UInt64) (dOff : Nat) (b : Array UInt64) (bOff n m : Nat)
     (hnm : n ≤ m) (hd : dOff + m ≤ dst.size) (hb : bOff + n ≤ b.size) (i : Nat) (c : UInt64)
     (hin : i < n) (hdi : dOff + i < dst.size) (hyb : bOff + i < b.size)
-    (hd' : dOff + m ≤ (dst.set (dOff + i) (dst[dOff + i]'hdi + b[bOff + i]'hyb + c) hdi).size) :
+    (hd' : dOff + m ≤
+      (dst.set (dOff + i) (IxMP.Word.addCarryLo (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) hdi).size) :
     addNInLoop dst dOff b bOff n m hnm hd hb i c =
-      addNInLoop (dst.set (dOff + i) (dst[dOff + i]'hdi + b[bOff + i]'hyb + c) hdi) dOff b bOff
-        n m hnm hd' hb (i + 1) (addHi (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) := by
+      addNInLoop
+        (dst.set (dOff + i) (IxMP.Word.addCarryLo (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) hdi) dOff b bOff
+        n m hnm hd' hb (i + 1) (IxMP.Word.addCarryOut (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) := by
   conv => lhs; rw [addNInLoop]
   exact dite_eq_left hin
 
@@ -271,13 +280,15 @@ theorem addNInLoop_post (b : Array UInt64) (bOff n m dOff : Nat) (hnm : n ≤ m)
     have hdi : dOff + i < dst.size := by omega
     have hyb : bOff + i < b.size := by omega
     have hd' : dOff + m ≤
-        (dst.set (dOff + i) (dst[dOff + i]'hdi + b[bOff + i]'hyb + c) hdi).size := by
+        (dst.set (dOff + i) (IxMP.Word.addCarryLo (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) hdi).size := by
       rw [Array.size_set]; exact hd
-    have hstep := addHi_spec (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c hc
+    have hstep := addCarry_limb (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c hc
     have ih' := ih _ hd' (i + 1) _ (by omega) hin hstep.2
     rw [addNInLoop_step dst dOff b bOff n m hnm hd hb i c hin hdi hyb hd']
-    generalize hr : addNInLoop (dst.set (dOff + i) (dst[dOff + i]'hdi + b[bOff + i]'hyb + c) hdi)
-      dOff b bOff n m hnm hd' hb (i + 1) (addHi (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) = r
+    generalize hr : addNInLoop
+        (dst.set (dOff + i) (IxMP.Word.addCarryLo (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) hdi)
+      dOff b bOff n m hnm hd' hb (i + 1)
+      (IxMP.Word.addCarryOut (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c) = r
       at ih' ⊢
     unfold AddInPost at ih' ⊢
     obtain ⟨hsize, hframe, β, hβ, hval⟩ := ih'
@@ -287,7 +298,7 @@ theorem addNInLoop_post (b : Array UInt64) (bOff n m dOff : Nat) (hnm : n ≤ m)
       exact limbAt_set_ne dst (dOff + i) _ hdi j (by omega)
     · have hmi : m - i = (m - (i + 1)) + 1 := by omega
       have hni' : n - i = (n - (i + 1)) + 1 := by omega
-      have hri : limbAt r (dOff + i) = dst[dOff + i]'hdi + b[bOff + i]'hyb + c := by
+      have hri : limbAt r (dOff + i) = IxMP.Word.addCarryLo (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c := by
         rw [hframe (dOff + i) (by omega)]
         exact limbAt_set_self dst (dOff + i) _ hdi
       have hdx : limbAt dst (dOff + i) = dst[dOff + i]'hdi := limbAt_of_lt hdi
@@ -300,7 +311,7 @@ theorem addNInLoop_post (b : Array UInt64) (bOff n m dOff : Nat) (hnm : n ≤ m)
           β * (2 ^ 64) ^ (m - (i + 1))) =
           2 ^ 64 * (natOfWindow dst (dOff + i + 1) (m - (i + 1)) +
             natOfWindow b (bOff + i + 1) (n - (i + 1)) +
-            (addHi (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c).toNat) := by rw [hval]
+            (IxMP.Word.addCarryOut (dst[dOff + i]'hdi) (b[bOff + i]'hyb) c).toNat) := by rw [hval]
       rw [Nat.mul_add, Nat.mul_add, Nat.mul_add] at h2
       have h3 := hstep.1
       omega
