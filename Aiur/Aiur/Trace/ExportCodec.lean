@@ -717,15 +717,13 @@ theorem decodeTraceSection_v3_exportTraceSection {F : Type} [Field F] [Decidable
   dsimp only at h
   obtain ⟨_, _, h⟩ := except_bind_ok' h
   obtain ⟨plan, _, h⟩ := except_bind_ok' h
+  unfold exportSelectedTrace at h
+  dsimp only at h
   split at h
-  case isFalse =>
-    obtain ⟨_, h, _⟩ := except_bind_ok' h
-    cases h
+  case isFalse => cases h
   obtain ⟨_, _, h⟩ := except_bind_ok' h
   split at h
-  case isFalse =>
-    obtain ⟨_, h, _⟩ := except_bind_ok' h
-    cases h
+  case isFalse => cases h
   obtain ⟨_, _, h⟩ := except_bind_ok' h
   obtain ⟨tr, ht, h⟩ := except_bind_ok' h
   cases h
