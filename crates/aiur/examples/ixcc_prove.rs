@@ -374,8 +374,7 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
         .functions
         .iter()
         .find(|p| p.name == f.name)
-        .map(|p| p.chip.clone())
-        .unwrap_or_else(|| f.name.clone());
+        .map_or_else(|| f.name.clone(), |p| p.chip.clone());
       (f.name.clone(), chip)
     })
     .collect();
@@ -1193,12 +1192,11 @@ fn run(config: &Config) -> Result<serde_json::Value, Box<dyn Error>> {
     }
   }
 
-  if !config.exec_only {
-    if let Some(path) = &config.proof_path {
-      if path != "-" {
-        std::fs::write(path, &bytes)?;
-      }
-    }
+  if !config.exec_only
+    && let Some(path) = &config.proof_path
+    && path != "-"
+  {
+    std::fs::write(path, &bytes)?;
   }
   if let (Some(path), ProvedEnvelope::Batch { vk_bytes, .. }) =
     (&config.vk_path, &envelope)
