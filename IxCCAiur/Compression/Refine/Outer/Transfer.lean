@@ -279,7 +279,6 @@ private theorem wellFormed_mono {A : Type} {e₁ e₂ : String → Option Aiur.E
       cases hf : d.constructors.find? (·.name == c) with
       | none => simp [hf] at h
       | some ctor =>
-        rw [hf] at h ⊢
         simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h ⊢
         refine ⟨h.1, fun b hb => ?_⟩
         obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hb
@@ -439,11 +438,11 @@ private theorem patSubOk_match {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDept
     have hf : (fun (child : Option {x // x ∈ ps}) (u : SourceValue F) =>
         match child with
         | some q => matchPatternWith w₁.constant w₁.constDepth types heap q.1 u
-        | none => Except.ok (some [])) =
+        | none => (pure (some []) : Except EvalError (Option (Environment F Nat)))) =
       (fun (child : Option {x // x ∈ ps}) (u : SourceValue F) =>
         match child with
         | some q => matchPatternWith w₂.constant w₂.constDepth types heap q.1 u
-        | none => Except.ok (some [])) := by
+        | none => (pure (some []) : Except EvalError (Option (Environment F Nat)))) := by
       funext child u
       cases child with
       | none => rfl
@@ -451,13 +450,7 @@ private theorem patSubOk_match {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDept
     cases v with
     | construct name ctor vs =>
       simp only [matchPatternWith]
-      by_cases h1 : (name != constructorName types head.type || ctor != structConstructor) = true
-      · simp [h1]
-      · simp only [h1, ↓reduceIte, bind, Except.bind, pure, Except.pure]
-        by_cases h2 : ((head.order (List.map some ps.attach) none).length != vs.length) = true
-        · simp [h2]
-        · simp only [h2, ↓reduceIte]
-          exact congrArg (fun f => matchListWith f _ vs) hf
+      rw [hf]
     | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
   | .orElse l r _, h, heap, v => by
     simp only [patSubOk, Bool.and_eq_true] at h
@@ -745,9 +738,11 @@ private theorem subClosed_constantExpr {w₁ w₂ : World F} {S : String → Pro
 termination_by sizeOf c
 
 private theorem ctorDecl_eq_of_beq {a b : Generic.ConstructorDecl} (h : (a == b) = true) : a = b := by
-  cases a; cases b
-  simp only [BEq.beq, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨rfl, rfl⟩ := h; rfl
+  cases a with | mk n1 f1 =>
+  cases b with | mk n2 f2 =>
+  have h' : (n1 == n2 && f1 == f2) = true := h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h'
+  obtain ⟨rfl, rfl⟩ := h'; rfl
 
 private theorem ctorDeclList_eq_of_beq : ∀ {xs ys : List Generic.ConstructorDecl},
     (xs == ys) = true → xs = ys
@@ -758,21 +753,26 @@ private theorem ctorDeclList_eq_of_beq : ∀ {xs ys : List Generic.ConstructorDe
   | [], _ :: _, h | _ :: _, [], h => by simp [BEq.beq, List.beq] at h
 
 private theorem enumDecl_eq_of_beq {a b : Generic.EnumDecl} (h : (a == b) = true) : a = b := by
-  cases a; cases b
-  simp only [BEq.beq, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨rfl, rfl⟩, hc⟩ := h
+  cases a with | mk n1 tp1 c1 =>
+  cases b with | mk n2 tp2 c2 =>
+  have h' : (n1 == n2 && (tp1 == tp2 && c1 == c2)) = true := h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h'
+  obtain ⟨rfl, rfl, hc⟩ := h'
   rw [ctorDeclList_eq_of_beq hc]
 
 private theorem function_eq_of_beq {a b : Generic.Function F} (h : (a == b) = true) : a = b := by
-  cases a; cases b
-  simp only [BEq.beq, Bool.and_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩ := h
+  cases a with | mk n1 tp1 p1 r1 b1 i1 =>
+  cases b with | mk n2 tp2 p2 r2 b2 i2 =>
+  have h' : (n1 == n2 && (tp1 == tp2 && (p1 == p2 && (r1 == r2 && (b1 == b2 && i1 == i2))))) = true := h
+  simp only [Bool.and_eq_true, beq_iff_eq] at h'
+  obtain ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩ := h'
   rfl
 
 private theorem opt_eq_of_beq {α : Type} [BEq α] (hα : ∀ {a b : α}, (a == b) = true → a = b)
     {x y : Option α} (h : (x == y) = true) : x = y := by
-  cases x <;> cases y <;> simp [BEq.beq] at h ⊢
-  exact hα h
+  cases x with
+  | none => cases y with | none => rfl | some _ => cases h
+  | some a => cases y with | none => cases h | some b => exact congrArg some (hα h)
 
 /-- **Whole-program sub-world embedding**: if `s₂` extends `s₁`'s nominals and functions (except
 `excluded`), shares `s₁`'s static tables without shadowing any map name, and every non-excluded
@@ -841,9 +841,8 @@ theorem subWorld_of_checks {s₁ s₂ : Source F} {excluded : String} {fuel : Na
         | none => simp [hargs] at h1
         | some types =>
           simp only [hargs] at h1 ⊢
-          have hsf : sf = { types := types,
-              params := List.map (fun x => (x.1, (Generic.Ty.subst types x.2).toCore)) f.params,
-              body := f.body } := by
+          have hsf : sf = SourceFunction.mk types
+              (List.map (fun x => (x.1, (Generic.Ty.subst types x.2).toCore)) f.params) f.body := by
             simpa [pure, Option.pure] using h1.symm
           exact ⟨h1, f, hmem, hfNe, by rw [hsf]⟩
   refine ⟨?_, hTyped, ?_⟩
@@ -947,8 +946,10 @@ theorem rec_to_aggr_subWorld :
 
 private theorem isRecCallee_plain {name : String}
     (hne : name ≠ "MultiStark::verify_multi_stark_proof") (hh : name.toList.head? ≠ some '$') :
-    IsRecCallee name :=
-  notExcluded_instanceName (types := []) (typeArgs := none) hne hh
+    IsRecCallee name := by
+  have h := notExcluded_instanceName (excluded := "MultiStark::verify_multi_stark_proof")
+    (types := []) (typeArgs := none) hne hh
+  simpa [instanceName, Instance.symbol] using h
 
 /-- Transfer an observed derivation in `MultiStarkSource.Recursion.W` to
 `MultiStarkSource.Aggregate.W` with identical call trace `cs`. -/
@@ -964,7 +965,12 @@ theorem rec_to_aggr_obs {name : String} {args : List (SourceValue F)}
 private theorem fieldArgsAt_eq_ss (name : String) (j : Nat) (cs : List (Call F)) :
     Refine.fieldArgsAt name j cs = SourceSemantics.fieldArgsAt name j cs := by
   unfold Refine.fieldArgsAt SourceSemantics.fieldArgsAt
-  congr 1; funext c; split_ifs <;> rfl
+  congr 1; funext c
+  split_ifs
+  · cases c.args[j]? with
+    | none => rfl
+    | some v => cases v <;> rfl
+  · rfl
 
 /-- The recursive verifier's retained-function field-argument bound implies the shared
 `Refine.FieldArgsBounded` bound used by all `IxCCAiur.Compression.Refine.*` lemmas. -/
@@ -1002,13 +1008,13 @@ private theorem read_byte_stream_len_is_field {ch idx len r : SourceValue F}
   · rename_i hty
     have hmap := hty.1
     have hlenTy : len.type = .field := by
-      simp [MultiStarkSource.Aggregate.StarkIO.read_byte_stream] at hmap
+      simp [MultiStarkSource.Aggregate.StarkIO.read_byte_stream, Generic.Ty.toCore] at hmap
       exact hmap.2.2.symm
     cases len with
     | field x => exact ⟨x, rfl⟩
-    | tuple _ => simp [Value.type] at hlenTy
-    | ptr _ _ => simp [Value.type] at hlenTy
-    | construct _ _ _ => simp [Value.type] at hlenTy
+    | tuple _ => simp at hlenTy
+    | ptr _ _ => simp at hlenTy
+    | construct _ _ _ => simp at hlenTy
   · cases hp
 
 private theorem mem_fieldArgsAt_of_mem {name : String} {j : Nat} {cs : List (Call F)}
@@ -1582,19 +1588,18 @@ theorem verify_multi_stark_proof_obs {sdV cdV r : SourceValue F} {h h' : Heap F}
   obtain ⟨_, a13, rfl⟩ := d13.tuple_inv
   obtain ⟨rfl, rfl, rfl⟩ := a13.nil_inv
   -- Transfer every sub-call to `MultiStarkSource.Aggregate.W`!
+  have tRbs1 := rec_to_aggr_obs evRbs1 (isRecCallee_plain (by decide) (by decide))
+  have tHash1 := rec_to_aggr_obs evHash1 (isRecCallee_plain (by decide) (by decide))
+  have tPack1 := rec_to_aggr_obs evPack1 (isRecCallee_plain (by decide) (by decide))
+  have tSys := rec_to_aggr_obs evSys (isRecCallee_plain (by decide) (by decide))
+  have tRbs2 := rec_to_aggr_obs evRbs2 (isRecCallee_plain (by decide) (by decide))
+  have tHash2 := rec_to_aggr_obs evHash2 (isRecCallee_plain (by decide) (by decide))
+  have tPack2 := rec_to_aggr_obs evPack2 (isRecCallee_plain (by decide) (by decide))
+  have tCl := rec_to_aggr_obs evCl (isRecCallee_plain (by decide) (by decide))
+  have tBat := rec_to_aggr_obs evBat (isRecCallee_plain (by decide) (by decide))
   refine ⟨rfl, idx, len, sidx, slen, cidx, clen, sbytes, dh1, sysV, srest, cbytes, dh2,
     claimsV, crest, _, _, _, _, _, _, _, _, cs1, cs2, cs3, cs4, cs5, cs6, cs7, cs8, cs9,
-    rec_to_aggr_obs evRbs1 (isRecCallee_plain (by decide) (by decide)),
-    rec_to_aggr_obs evHash1 (isRecCallee_plain (by decide) (by decide)),
-    rec_to_aggr_obs evPack1 (isRecCallee_plain (by decide) (by decide)),
-    rec_to_aggr_obs evSys (isRecCallee_plain (by decide) (by decide)),
-    hldS,
-    rec_to_aggr_obs evRbs2 (isRecCallee_plain (by decide) (by decide)),
-    rec_to_aggr_obs evHash2 (isRecCallee_plain (by decide) (by decide)),
-    rec_to_aggr_obs evPack2 (isRecCallee_plain (by decide) (by decide)),
-    rec_to_aggr_obs evCl (isRecCallee_plain (by decide) (by decide)),
-    hldC,
-    rec_to_aggr_obs evBat (isRecCallee_plain (by decide) (by decide)),
+    tRbs1, tHash1, tPack1, tSys, hldS, tRbs2, tHash2, tPack2, tCl, hldC, tBat,
     ?_, ?_, ?_, ?_⟩
   · intro c hc; rw [hc1, hc2, hc3, hc3a]; simp [hc]
   · intro c hc; rw [hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc8a]; simp [hc]
