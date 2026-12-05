@@ -63,7 +63,7 @@ theorem fieldLength_name' : «Lists::length<Field>» =
     (Instance.mk "Lists::length" [.field]).symbol := by
   decide +kernel
 
-theorem natListLen_toL' : ∀ l : NatList, natListLen l = l.toL.length
+private theorem natListLen_toL' : ∀ l : NatList, natListLen l = l.toL.length
   | .nil => rfl
   | .cons _ rest => by simp [natListLen, NatList.toL, natListLen_toL' rest]; omega
 

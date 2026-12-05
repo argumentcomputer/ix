@@ -1362,6 +1362,578 @@ theorem aggrAssertStructuralDifference_sound {left right : DigestBytesList}
       digestBytesListMem x left ∨ digestBytesListMem x right) :=
   aggrAssertStructuralDifferenceFuel_sound _ left right leftRoot rightRoot output paths hvL hvR hsL hsR hok
 
+/-! ### Witness-Local Finite Preimage Tables & Table-Scoped Merkle Paths -/
+
+/-- Convert a `ByteArray` to a canonical `ValidBytes` `ByteList`. -/
+def byteArrayToByteList (ba : ByteArray) : ByteList :=
+  ofUInt8List ba.data.toList
+
+/-- 33-byte Merkle leaf preimage `0x00 ‖ d` hashed by `aggrLeafHash d`. -/
+def aggrLeafPreimage (d : DigestBytes) : ByteArray :=
+  byteListToByteArray (.cons 0 (digestBytesOnto d .nil))
+
+/-- 65-byte Merkle internal-node preimage `0x01 ‖ l ‖ r` hashed by `aggrNodeHash l r`. -/
+def aggrNodePreimage (l r : DigestBytes) : ByteArray :=
+  byteListToByteArray (.cons 1 (digestBytesOnto l (digestBytesOnto r .nil)))
+
+/-- All internal-node preimages hashed during one `aggrPairHashes` pass. -/
+def aggrPairHashesPreimages : DigestBytesList → List ByteArray
+  | .nil => []
+  | .cons l .nil => [aggrNodePreimage l dummyDigestBytes]
+  | .cons l (.cons r tail) => aggrNodePreimage l r :: aggrPairHashesPreimages tail
+
+/-- All internal-node preimages hashed during `aggrReduceHashesFuel`. -/
+def aggrReduceHashesPreimages : Nat → DigestBytesList → List ByteArray
+  | 0, _ => []
+  | _ + 1, .nil => []
+  | _ + 1, .cons _ .nil => []
+  | fuel + 1, .cons a (.cons b tail) =>
+      aggrPairHashesPreimages (.cons a (.cons b tail)) ++
+        aggrReduceHashesPreimages fuel (aggrPairHashes (.cons a (.cons b tail)))
+
+/-- All 33-byte leaf preimages hashed during `aggrLeafHashes`. -/
+def aggrLeafHashesPreimages : DigestBytesList → List ByteArray
+  | .nil => []
+  | .cons d rest => aggrLeafPreimage d :: aggrLeafHashesPreimages rest
+
+/-- Complete finite list of 33- and 65-byte Merkle preimages hashed by `aggrCanonicalRoot leaves`. -/
+def aggrCanonicalTreePreimages (leaves : DigestBytesList) : List ByteArray :=
+  aggrLeafHashesPreimages leaves ++
+    aggrReduceHashesPreimages (digestBytesListLen leaves + 1) (aggrLeafHashes leaves)
+
+/-- Parse the leaf list from a serialized `0xE2` canonical tree independently of the target root. -/
+def aggrTreeBytesLeaves (treeBytes : ByteList) : DigestBytesList :=
+  let rt := readU8 treeBytes
+  if rt.ok == 0 || rt.val != 226 then .nil
+  else
+    let rb := aggrParseTreeBodyFuel (byteListLen rt.rest + 1) rt.rest
+    if rb.ok == 0 then .nil else rb.val
+
+theorem aggrCheckCanonicalTree_val_eq_leaves {root : DigestBytes} {treeBytes : ByteList}
+    (hok : (aggrCheckCanonicalTree root treeBytes).ok = 1) :
+    (aggrCheckCanonicalTree root treeBytes).val = aggrTreeBytesLeaves treeBytes := by
+  unfold aggrCheckCanonicalTree at hok ⊢
+  unfold aggrTreeBytesLeaves
+  dsimp only at hok ⊢
+  split at hok
+  · cases hok
+  · rename_i h1
+    split at hok
+    · cases hok
+    · rename_i h2
+      cases hrest : (aggrParseTreeBodyFuel (byteListLen (readU8 treeBytes).rest + 1)
+          (readU8 treeBytes).rest).rest with
+      | cons _ _ => rw [hrest] at hok; cases hok
+      | nil =>
+        simp only [hrest] at hok
+        cases hval : (aggrParseTreeBodyFuel (byteListLen (readU8 treeBytes).rest + 1)
+            (readU8 treeBytes).rest).val with
+        | nil => rw [hval] at hok; cases hok
+        | cons hd tl =>
+          simp only [hval] at hok
+          split at hok
+          · cases hok
+          · rename_i h3
+            split at hok
+            · cases hok
+            · rename_i h4
+              simp only [h1, h2, h3, h4, Bool.false_eq_true, ↓reduceIte]
+
+/-- Finite list of 65-byte node preimages hashed by `aggrFoldPath hash remaining s`. -/
+def aggrFoldPathPreimages (hash : DigestBytes) : Nat → ByteList → List ByteArray
+  | 0, _ => []
+  | rem' + 1, s =>
+    let rside := readU8 s
+    if rside.ok == 0 || rside.val ≥ 2 then []
+    else
+      let rsib := readDigest rside.rest
+      if rsib.ok == 0 then []
+      else
+        if rside.val == 0 then
+          aggrNodePreimage rsib.val hash ::
+            aggrFoldPathPreimages (aggrNodeHash rsib.val hash) rem' rsib.rest
+        else
+          aggrNodePreimage hash rsib.val ::
+            aggrFoldPathPreimages (aggrNodeHash hash rsib.val) rem' rsib.rest
+
+/-- Finite list of leaf and node preimages hashed by `aggrVerifyDischargeChoice`. -/
+def aggrDischargeChoicePreimages (candidate : DigestBytes) (choiceBytes : ByteList) :
+    List ByteArray :=
+  let rc := readU8 choiceBytes
+  if rc.ok == 0 || rc.val ≥ 2 then []
+  else if rc.val == 0 then []
+  else
+    let rcnt := readU8 rc.rest
+    if rcnt.ok == 0 || rcnt.val == 0 || rcnt.val ≥ 65 then []
+    else
+      aggrLeafPreimage candidate ::
+        aggrFoldPathPreimages (aggrLeafHash candidate) (rcnt.val - 1) rcnt.rest
+
+/-- Finite list of all discharge-path preimages across every entry in a `PathTable`. -/
+def aggrPathTablePreimages : PathTable → List ByteArray
+  | .nil => []
+  | .cons entry rest =>
+      aggrDischargeChoicePreimages entry.candidate entry.bytes ++ aggrPathTablePreimages rest
+
+/-- Canonical 210-byte serialization (`0xE8 0x0F ...`) of a `LinkedCircuitEntry` hashed by
+`aggrLinkedEntryAddr`. -/
+def aggrLinkedEntryBytes (vkDigest : DigestBytes) (entryIdx codec : U64Bytes)
+    (targetConst certConst evalType spec binding : DigestBytes) : ByteList :=
+  let s7 := digestBytesOnto binding .nil
+  let s6 := digestBytesOnto spec s7
+  let s5 := digestBytesOnto evalType s6
+  let s4 := digestBytesOnto certConst s5
+  let s3 := digestBytesOnto targetConst s4
+  let s2 := u64BytesOnto codec s3
+  let s1 := u64BytesOnto entryIdx s2
+  let s0 := digestBytesOnto vkDigest s1
+  .cons 232 (.cons 15 s0)
+
+/-- 210-byte `ByteArray` preimage of `aggrLinkedEntryAddr`. -/
+def aggrLinkedEntryPreimage (vkDigest : DigestBytes) (entryIdx codec : U64Bytes)
+    (targetConst certConst evalType spec binding : DigestBytes) : ByteArray :=
+  byteListToByteArray
+    (aggrLinkedEntryBytes vkDigest entryIdx codec targetConst certConst evalType spec binding)
+
+/-- Subtable inclusion between finite preimage lists. -/
+abbrev PreimagesIn (sub tbl : List ByteArray) : Prop :=
+  ∀ x ∈ sub, x ∈ tbl
+
+theorem preimagesIn_refl (tbl : List ByteArray) : PreimagesIn tbl tbl := fun _ h => h
+
+theorem preimagesIn_trans {a b c : List ByteArray}
+    (h1 : PreimagesIn a b) (h2 : PreimagesIn b c) : PreimagesIn a c :=
+  fun x hx => h2 x (h1 x hx)
+
+theorem preimagesIn_append_left {a b tbl : List ByteArray}
+    (h : PreimagesIn (a ++ b) tbl) : PreimagesIn a tbl :=
+  fun x hx => h x (List.mem_append_left b hx)
+
+theorem preimagesIn_append_right {a b tbl : List ByteArray}
+    (h : PreimagesIn (a ++ b) tbl) : PreimagesIn b tbl :=
+  fun x hx => h x (List.mem_append_right a hx)
+
+/-- `HasEvalPreimageIn tbl d` asserts that the finite witness table `tbl` contains a canonical
+`0xE8 0x0E` `EvalAssumption` serialization whose BLAKE3 digest equals `digestBytesToAddress d`. -/
+def HasEvalPreimageIn (tbl : List ByteArray) (d : DigestBytes) : Prop :=
+  ∃ ba ∈ tbl, _root_.Address.blake3Pure ba = digestBytesToAddress d ∧
+    (aggrParseEvalAssumption (byteArrayToByteList ba)).ok = 1
+
+/-- Merkle inclusion path witness whose node preimages all belong to the finite table `tbl`. -/
+inductive AggrMerklePathToOn (tbl : List ByteArray) (root : DigestBytes) : DigestBytes → Prop where
+  | refl : AggrMerklePathToOn tbl root root
+  | stepLeft {h sib : DigestBytes} :
+      ValidDigestBytes sib →
+      aggrNodePreimage sib h ∈ tbl →
+      AggrMerklePathToOn tbl root (aggrNodeHash sib h) →
+      AggrMerklePathToOn tbl root h
+  | stepRight {h sib : DigestBytes} :
+      ValidDigestBytes sib →
+      aggrNodePreimage h sib ∈ tbl →
+      AggrMerklePathToOn tbl root (aggrNodeHash h sib) →
+      AggrMerklePathToOn tbl root h
+
+theorem aggrFoldPath_soundOn {tbl : List ByteArray} :
+    ∀ (rem : Nat) (h : DigestBytes) (s : ByteList),
+      (aggrFoldPath h rem s).ok = 1 →
+      PreimagesIn (aggrFoldPathPreimages h rem s) tbl →
+      AggrMerklePathToOn tbl (aggrFoldPath h rem s).val h
+  | 0, _, _, _, _ => .refl
+  | rem + 1, h, s, hok, hsub => by
+    unfold aggrFoldPath at hok ⊢; dsimp only at hok ⊢
+    unfold aggrFoldPathPreimages at hsub; dsimp only at hsub
+    split at hok
+    · cases hok
+    · rename_i hside; rw [ite_eq_right hside] at hsub ⊢
+      split at hok
+      · cases hok
+      · rename_i hsib; rw [ite_eq_right hsib] at hsub ⊢
+        have hsib1 := (readDigest_ok_zero_or_one _).resolve_left (by simpa [beq_iff_eq] using hsib)
+        have hvsib := (readDigest_sound _ hsib1).1
+        by_cases h0 : (readU8 s).val = 0
+        · simp only [h0, beq_self_eq_true, ↓reduceIte] at hok hsub ⊢
+          have hmem : aggrNodePreimage (readDigest (readU8 s).rest).val h ∈ tbl :=
+            hsub _ List.mem_cons_self
+          have hrest : PreimagesIn (aggrFoldPathPreimages
+              (aggrNodeHash (readDigest (readU8 s).rest).val h) rem
+              (readDigest (readU8 s).rest).rest) tbl :=
+            fun x hx => hsub x (List.mem_cons_of_mem _ hx)
+          exact .stepLeft hvsib hmem (aggrFoldPath_soundOn rem _ _ hok hrest)
+        · have h0f : ((readU8 s).val == 0) = false := beq_false_of_ne h0
+          simp only [h0f, Bool.false_eq_true, ↓reduceIte] at hok hsub ⊢
+          have hmem : aggrNodePreimage h (readDigest (readU8 s).rest).val ∈ tbl :=
+            hsub _ List.mem_cons_self
+          have hrest : PreimagesIn (aggrFoldPathPreimages
+              (aggrNodeHash h (readDigest (readU8 s).rest).val) rem
+              (readDigest (readU8 s).rest).rest) tbl :=
+            fun x hx => hsub x (List.mem_cons_of_mem _ hx)
+          exact .stepRight hvsib hmem (aggrFoldPath_soundOn rem _ _ hok hrest)
+
+theorem aggrVerifyDischargeChoice_soundOn {tbl : List ByteArray}
+    (cand : DigestBytes) (source : Nat) (leftRoot rightRoot : DigestBytes)
+    (choiceBytes : ByteList)
+    (hok : (aggrVerifyDischargeChoice cand source leftRoot rightRoot choiceBytes).ok = 1)
+    (hsub : PreimagesIn (aggrDischargeChoicePreimages cand choiceBytes) tbl) :
+    let r := aggrVerifyDischargeChoice cand source leftRoot rightRoot choiceBytes
+    (r.val = 0) ∨
+    (r.val = 1 ∧ aggrLeafPreimage cand ∈ tbl ∧
+      ((source = 0 ∧ AggrMerklePathToOn tbl rightRoot (aggrLeafHash cand)) ∨
+       (source = 2 ∧ AggrMerklePathToOn tbl leftRoot (aggrLeafHash cand)))) := by
+  unfold aggrVerifyDischargeChoice at hok ⊢; dsimp only at hok ⊢
+  unfold aggrDischargeChoicePreimages at hsub; dsimp only at hsub
+  split at hok
+  · cases hok
+  · rename_i hrc; rw [ite_eq_right hrc] at hsub ⊢
+    split at hok
+    · rename_i hc0; rw [ite_eq_left hc0]
+      cases hr : (readU8 choiceBytes).rest with
+      | cons _ _ => simp [hr] at hok
+      | nil => exact Or.inl rfl
+    · rename_i hc0; rw [ite_eq_right hc0] at hsub ⊢
+      split at hok
+      · cases hok
+      · rename_i hcnt; rw [ite_eq_right hcnt] at hsub ⊢
+        have hleaf : aggrLeafPreimage cand ∈ tbl := hsub _ List.mem_cons_self
+        have hfoldSub : PreimagesIn (aggrFoldPathPreimages (aggrLeafHash cand)
+            ((readU8 (readU8 choiceBytes).rest).val - 1) (readU8 (readU8 choiceBytes).rest).rest) tbl :=
+          fun x hx => hsub x (List.mem_cons_of_mem _ hx)
+        split at hok
+        · cases hok
+        · rename_i hfold; rw [ite_eq_right hfold]
+          have hfold01 : ∀ n h bs, (aggrFoldPath h n bs).ok = 0 ∨ (aggrFoldPath h n bs).ok = 1 := by
+            intro n; induction n with
+            | zero => intro _ _; exact Or.inr rfl
+            | succ n ih =>
+              intro h bs; unfold aggrFoldPath; dsimp only
+              split
+              · exact Or.inl rfl
+              · split
+                · exact Or.inl rfl
+                · exact ih _ _
+          have hfold1 := (hfold01 _ _ _).resolve_left (by simpa [beq_iff_eq] using hfold)
+          have hpath := aggrFoldPath_soundOn _ _ _ hfold1 hfoldSub
+          split at hok
+          · cases hok
+          · rename_i hls; rw [ite_eq_right hls]
+            split at hok
+            · cases hok
+            · rename_i hlsib; rw [ite_eq_right hlsib]
+              cases hrest : (readDigest (readU8 (aggrFoldPath (aggrLeafHash cand)
+                  ((readU8 (readU8 choiceBytes).rest).val - 1)
+                  (readU8 (readU8 choiceBytes).rest).rest).rest).rest).rest with
+              | cons _ _ => simp [hrest] at hok
+              | nil =>
+                simp only [hrest] at hok ⊢
+                split at hok
+                · rename_i hs0; rw [ite_eq_left hs0]
+                  split at hok
+                  · rename_i hchk; rw [ite_eq_left hchk]
+                    simp only [Bool.and_eq_true, beq_iff_eq] at hchk
+                    rw [(digestBytesEq_eq_one_iff _ _).mp hchk.2] at hpath
+                    exact Or.inr ⟨rfl, hleaf, Or.inl ⟨by simpa [beq_iff_eq] using hs0, hpath⟩⟩
+                  · cases hok
+                · rename_i hs0; rw [ite_eq_right hs0]
+                  split at hok
+                  · rename_i hs2; rw [ite_eq_left hs2]
+                    split at hok
+                    · rename_i hchk; rw [ite_eq_left hchk]
+                      simp only [Bool.and_eq_true, beq_iff_eq] at hchk
+                      rw [(digestBytesEq_eq_one_iff _ _).mp hchk.2] at hpath
+                      exact Or.inr ⟨rfl, hleaf, Or.inr ⟨by simpa [beq_iff_eq] using hs2, hpath⟩⟩
+                    · cases hok
+                  · cases hok
+
+theorem pathTableLookup_preimages_sub (paths : PathTable) (cand : DigestBytes) :
+    PreimagesIn (aggrDischargeChoicePreimages cand (pathTableLookup paths cand))
+      (aggrPathTablePreimages paths) := by
+  induction paths with
+  | nil =>
+    intro x hx
+    simp [pathTableLookup, aggrDischargeChoicePreimages, readU8, readLeNatAux] at hx
+  | cons entry rest ih =>
+    unfold pathTableLookup aggrPathTablePreimages
+    by_cases heq : digestBytesEq entry.candidate cand = 1
+    · simp only [heq, beq_self_eq_true, ↓reduceIte]
+      have hce := (digestBytesEq_eq_one_iff entry.candidate cand).mp heq
+      rw [← hce]
+      exact fun x hx => List.mem_append_left _ hx
+    · have hf : (digestBytesEq entry.candidate cand == 1) = false := beq_false_of_ne heq
+      simp only [hf, Bool.false_eq_true, ↓reduceIte]
+      exact fun x hx => List.mem_append_right _ (ih x hx)
+
+theorem aggrAssertStructuralDifferenceFuel_soundOn {tbl : List ByteArray} :
+    ∀ (fuel : Nat) (left right : DigestBytesList) (leftRoot rightRoot : DigestBytes)
+      (output : DigestBytesList) (paths : PathTable),
+      ValidDigestList left → ValidDigestList right →
+      StrictSorted left → StrictSorted right →
+      PreimagesIn (aggrPathTablePreimages paths) tbl →
+      aggrAssertStructuralDifferenceFuel fuel left right leftRoot rightRoot output paths = 1 →
+      (∀ x, digestBytesListMem x left → ¬ digestBytesListMem x output →
+        aggrLeafPreimage x ∈ tbl ∧ AggrMerklePathToOn tbl rightRoot (aggrLeafHash x)) ∧
+      (∀ x, digestBytesListMem x right → ¬ digestBytesListMem x output →
+        aggrLeafPreimage x ∈ tbl ∧ AggrMerklePathToOn tbl leftRoot (aggrLeafHash x)) ∧
+      (∀ x, digestBytesListMem x output →
+        digestBytesListMem x left ∨ digestBytesListMem x right)
+  | 0, _, _, _, _, _, _, _, _, _, _, _, hok => by simp [aggrAssertStructuralDifferenceFuel] at hok
+  | fuel + 1, left, right, leftRoot, rightRoot, output, paths, hvL, hvR, hsL, hsR, hsubP, hok => by
+    unfold aggrAssertStructuralDifferenceFuel at hok
+    have hnext := aggrNextAssumption_spec hvL hvR hsL hsR
+    cases hna : aggrNextAssumption left right with
+    | done =>
+      rw [hna] at hok hnext; obtain ⟨rfl, rfl⟩ := hnext
+      cases output with
+      | nil => exact ⟨(fun _ h => by cases h), (fun _ h => by cases h), (fun _ h => by cases h)⟩
+      | cons _ _ => simp at hok
+    | more cand src lr rr =>
+      rw [hna] at hok hnext
+      obtain ⟨_, hvlr, hvrr, hslr, hsrr, hleftIff, hrightIff, hiff⟩ := hnext
+      dsimp only at hok
+      have hdc01 : ∀ c sr l r bs, (aggrVerifyDischargeChoice c sr l r bs).ok = 0 ∨
+          (aggrVerifyDischargeChoice c sr l r bs).ok = 1 := by
+        intro c sr l r bs; unfold aggrVerifyDischargeChoice; dsimp only
+        split; · exact Or.inl rfl
+        split
+        · split
+          · exact Or.inr rfl
+          · exact Or.inl rfl
+        · split; · exact Or.inl rfl
+          split; · exact Or.inl rfl
+          split; · exact Or.inl rfl
+          split; · exact Or.inl rfl
+          split
+          · exact Or.inl rfl
+          · split
+            · split
+              · exact Or.inr rfl
+              · exact Or.inl rfl
+            · split
+              · split
+                · exact Or.inr rfl
+                · exact Or.inl rfl
+              · exact Or.inl rfl
+      by_cases hdc0 : (aggrVerifyDischargeChoice cand src leftRoot rightRoot (pathTableLookup paths cand)).ok = 0
+      · simp [hdc0] at hok
+      · have hdc1 := (hdc01 _ _ _ _ _).resolve_left hdc0
+        have hdcSpec := aggrVerifyDischargeChoice_soundOn cand src leftRoot rightRoot
+          (pathTableLookup paths cand) hdc1
+          (preimagesIn_trans (pathTableLookup_preimages_sub paths cand) hsubP)
+        have hdc0f : ((aggrVerifyDischargeChoice cand src leftRoot rightRoot
+            (pathTableLookup paths cand)).ok == 0) = false := beq_false_of_ne hdc0
+        simp only [hdc0f, Bool.false_eq_true, ↓reduceIte] at hok
+        by_cases hval1 : (aggrVerifyDischargeChoice cand src leftRoot rightRoot (pathTableLookup paths cand)).val = 1
+        · simp only [hval1, beq_self_eq_true, ↓reduceIte] at hok
+          obtain ⟨hDL, hDR, hSub⟩ := aggrAssertStructuralDifferenceFuel_soundOn fuel lr rr leftRoot rightRoot
+            output paths hvlr hvrr hslr hsrr hsubP hok
+          rcases hdcSpec with hv0 | ⟨_, hleaf, ⟨rfl, hpathR⟩ | ⟨rfl, hpathL⟩⟩
+          · rw [hv0] at hval1; cases hval1
+          · refine ⟨fun x hxL hxOut => ?_, fun x hxR hxOut => ?_, fun x hxOut => (hiff x).mpr (Or.inr (hSub x hxOut))⟩
+            · rcases (hleftIff x).mp hxL with ⟨_, rfl⟩ | hxlr
+              · exact ⟨hleaf, hpathR⟩
+              · exact hDL x hxlr hxOut
+            · rcases (hrightIff x).mp hxR with ⟨hbad, _⟩ | hxrr
+              · rcases hbad with h | h <;> cases h
+              · exact hDR x hxrr hxOut
+          · refine ⟨fun x hxL hxOut => ?_, fun x hxR hxOut => ?_, fun x hxOut => (hiff x).mpr (Or.inr (hSub x hxOut))⟩
+            · rcases (hleftIff x).mp hxL with ⟨hbad, _⟩ | hxlr
+              · rcases hbad with h | h <;> cases h
+              · exact hDL x hxlr hxOut
+            · rcases (hrightIff x).mp hxR with ⟨_, rfl⟩ | hxrr
+              · exact ⟨hleaf, hpathL⟩
+              · exact hDR x hxrr hxOut
+        · have hv1f : ((aggrVerifyDischargeChoice cand src leftRoot rightRoot
+              (pathTableLookup paths cand)).val == 1) = false := beq_false_of_ne hval1
+          simp only [hv1f, Bool.false_eq_true, ↓reduceIte] at hok
+          cases output with
+          | nil => cases hok
+          | cons actual outRest =>
+            by_cases heq : digestBytesEq cand actual = 1
+            · simp only [heq, beq_self_eq_true, ↓reduceIte] at hok
+              have hca := (digestBytesEq_eq_one_iff cand actual).mp heq; subst hca
+              obtain ⟨hDL, hDR, hSub⟩ := aggrAssertStructuralDifferenceFuel_soundOn fuel lr rr leftRoot rightRoot
+                outRest paths hvlr hvrr hslr hsrr hsubP hok
+              refine ⟨fun x hxL hxOut => ?_, fun x hxR hxOut => ?_, fun x hxOut => ?_⟩
+              · rcases (hleftIff x).mp hxL with ⟨_, rfl⟩ | hxlr
+                · exact absurd List.mem_cons_self hxOut
+                · exact hDL x hxlr (fun hm => hxOut (List.mem_cons_of_mem _ hm))
+              · rcases (hrightIff x).mp hxR with ⟨_, rfl⟩ | hxrr
+                · exact absurd List.mem_cons_self hxOut
+                · exact hDR x hxrr (fun hm => hxOut (List.mem_cons_of_mem _ hm))
+              · rcases List.mem_cons.mp hxOut with rfl | htl
+                · exact (hiff x).mpr (Or.inl rfl)
+                · exact (hiff x).mpr (Or.inr (hSub x htl))
+            · have hf : (digestBytesEq cand actual == 1) = false := beq_false_of_ne heq
+              simp only [hf, Bool.false_eq_true, ↓reduceIte] at hok; cases hok
+
+theorem aggrAssertStructuralDifference_soundOn {tbl : List ByteArray}
+    {left right : DigestBytesList}
+    {leftRoot rightRoot : DigestBytes} {output : DigestBytesList} {paths : PathTable}
+    (hvL : ValidDigestList left) (hvR : ValidDigestList right)
+    (hsL : StrictSorted left) (hsR : StrictSorted right)
+    (hsubP : PreimagesIn (aggrPathTablePreimages paths) tbl)
+    (hok : aggrAssertStructuralDifference left right leftRoot rightRoot output paths = 1) :
+    (∀ x, digestBytesListMem x left → ¬ digestBytesListMem x output →
+      aggrLeafPreimage x ∈ tbl ∧ AggrMerklePathToOn tbl rightRoot (aggrLeafHash x)) ∧
+    (∀ x, digestBytesListMem x right → ¬ digestBytesListMem x output →
+      aggrLeafPreimage x ∈ tbl ∧ AggrMerklePathToOn tbl leftRoot (aggrLeafHash x)) ∧
+    (∀ x, digestBytesListMem x output →
+      digestBytesListMem x left ∨ digestBytesListMem x right) :=
+  aggrAssertStructuralDifferenceFuel_soundOn _ left right leftRoot rightRoot output paths
+    hvL hvR hsL hsR hsubP hok
+
+/-- Optional Shape 18 Mode 3a linked-entry preimages (210-byte `0xE8 0x0F` entry serialization
+plus its 33-byte Merkle leaf preimage) hashed by step `s`. -/
+def aggrStepLinkedEntryPreimages (s : AggrStepWitness) : List ByteArray :=
+  let pDL := aggrParseDynamicLink s.child1Preimage
+  let pLeaf := aggrParseEvalAssumption s.extraPreimage0
+  match pDL.bridge with
+  | .noBridge => []
+  | .someBridge dlSpec dlBind tgtConst codec certConst =>
+      let entryAddr := aggrLinkedEntryAddr pDL.vkDigest pDL.entryIdx codec tgtConst certConst
+        pLeaf.typ dlSpec dlBind
+      [aggrLinkedEntryPreimage pDL.vkDigest pDL.entryIdx codec tgtConst certConst
+         pLeaf.typ dlSpec dlBind,
+       aggrLeafPreimage entryAddr]
+
+/-- Complete finite list of BLAKE3 preimages hashed during a single aggregation step `s`. -/
+def aggrStepPreimages (s : AggrStepWitness) : List ByteArray :=
+  [byteListToByteArray s.child0Preimage,
+   byteListToByteArray s.child1Preimage,
+   byteListToByteArray s.outputBytes,
+   byteListToByteArray s.extraPreimage0,
+   aggrNodePreimage (aggrParseCheckEnv s.child0Preimage).root
+     (aggrParseCheckEnv s.child1Preimage).root] ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.leftSubjTreeBytes) ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.rightSubjTreeBytes) ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.outSubjTreeBytes) ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.leftAsmTreeBytes) ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.rightAsmTreeBytes) ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.outAsmTreeBytes) ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.leftAxTreeBytes) ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.rightAxTreeBytes) ++
+  aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.outAxTreeBytes) ++
+  aggrPathTablePreimages s.structuralPaths ++
+  aggrStepLinkedEntryPreimages s
+
+/-- Complete finite list of BLAKE3 preimages hashed across an entire `AggrTreeWitness`. -/
+def aggrTreePreimages : AggrTreeWitness → List ByteArray
+  | .step0 s => aggrStepPreimages s
+  | .step1 s sub => aggrStepPreimages s ++ aggrTreePreimages sub
+  | .step2 s sub0 sub1 => aggrStepPreimages s ++ aggrTreePreimages sub0 ++ aggrTreePreimages sub1
+
+/-- For any Shape `18` step `s`, every leaf in `s`'s `evalAssumptions` tree has its canonical
+`0xE8 0x0E` preimage present in `tbl`. Trivially `True` for all shapes `0..17`. -/
+def StepEvalPreimagesIn (tbl : List ByteArray) (s : AggrStepWitness) : Prop :=
+  s.shape = 18 →
+    ∀ d, digestBytesListMem d (aggrTreeBytesLeaves s.leftSubjTreeBytes) →
+      HasEvalPreimageIn tbl d
+
+/-- Witness-local preimage coverage for a single aggregation step `s`. -/
+def AggrStepCovered (tbl : List ByteArray) (s : AggrStepWitness) : Prop :=
+  PreimagesIn (aggrStepPreimages s) tbl ∧ StepEvalPreimagesIn tbl s
+
+/-- Witness-local preimage coverage for an entire `AggrTreeWitness`. -/
+def AggrTreeCovered (tbl : List ByteArray) : AggrTreeWitness → Prop
+  | .step0 s => AggrStepCovered tbl s
+  | .step1 s sub => AggrStepCovered tbl s ∧ AggrTreeCovered tbl sub
+  | .step2 s sub0 sub1 =>
+      AggrStepCovered tbl s ∧ AggrTreeCovered tbl sub0 ∧ AggrTreeCovered tbl sub1
+
+namespace AggrStepCovered
+
+theorem child0Preimage {tbl s} (h : AggrStepCovered tbl s) :
+    byteListToByteArray s.child0Preimage ∈ tbl := by
+  exact h.1 _ (by simp [aggrStepPreimages])
+
+theorem child1Preimage {tbl s} (h : AggrStepCovered tbl s) :
+    byteListToByteArray s.child1Preimage ∈ tbl := by
+  exact h.1 _ (by simp [aggrStepPreimages])
+
+theorem outputBytes {tbl s} (h : AggrStepCovered tbl s) :
+    byteListToByteArray s.outputBytes ∈ tbl := by
+  exact h.1 _ (by simp [aggrStepPreimages])
+
+theorem extraPreimage0 {tbl s} (h : AggrStepCovered tbl s) :
+    byteListToByteArray s.extraPreimage0 ∈ tbl := by
+  exact h.1 _ (by simp [aggrStepPreimages])
+
+theorem structuralNode {tbl s} (h : AggrStepCovered tbl s) :
+    aggrNodePreimage (aggrParseCheckEnv s.child0Preimage).root
+      (aggrParseCheckEnv s.child1Preimage).root ∈ tbl := by
+  exact h.1 _ (by simp [aggrStepPreimages])
+
+theorem leftSubjTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.leftSubjTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem rightSubjTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.rightSubjTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem outSubjTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.outSubjTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem leftAsmTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.leftAsmTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem rightAsmTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.rightAsmTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem outAsmTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.outAsmTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem leftAxTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.leftAxTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem rightAxTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.rightAxTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem outAxTree {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves s.outAxTreeBytes)) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem structuralPaths {tbl s} (h : AggrStepCovered tbl s) :
+    PreimagesIn (aggrPathTablePreimages s.structuralPaths) tbl :=
+  fun x hx => h.1 x (by simp [aggrStepPreimages, hx])
+
+theorem linkedEntry {tbl s dlSpec dlBind tgtConst codec certConst}
+    (h : AggrStepCovered tbl s)
+    (hbr : (aggrParseDynamicLink s.child1Preimage).bridge =
+      .someBridge dlSpec dlBind tgtConst codec certConst) :
+    let pDL := aggrParseDynamicLink s.child1Preimage
+    let pLeaf := aggrParseEvalAssumption s.extraPreimage0
+    aggrLinkedEntryPreimage pDL.vkDigest pDL.entryIdx codec tgtConst certConst
+      pLeaf.typ dlSpec dlBind ∈ tbl ∧
+    aggrLeafPreimage (aggrLinkedEntryAddr pDL.vkDigest pDL.entryIdx codec tgtConst certConst
+      pLeaf.typ dlSpec dlBind) ∈ tbl := by
+  refine ⟨h.1 _ ?_, h.1 _ ?_⟩
+  · simp [aggrStepPreimages, aggrStepLinkedEntryPreimages, hbr]
+  · simp [aggrStepPreimages, aggrStepLinkedEntryPreimages, hbr]
+
+end AggrStepCovered
+
+theorem aggrTreeCovered_mono {tbl₁ tbl₂ : List ByteArray}
+    (hsub : PreimagesIn tbl₁ tbl₂) :
+    ∀ {t : AggrTreeWitness}, AggrTreeCovered tbl₁ t → AggrTreeCovered tbl₂ t
+  | .step0 _, ⟨hp, hev⟩ =>
+      ⟨preimagesIn_trans hp hsub, fun h18 d hd =>
+        let ⟨ba, hba, h1, h2⟩ := hev h18 d hd
+        ⟨ba, hsub ba hba, h1, h2⟩⟩
+  | .step1 _ _, ⟨⟨hp, hev⟩, hsubT⟩ =>
+      ⟨⟨preimagesIn_trans hp hsub, fun h18 d hd =>
+        let ⟨ba, hba, h1, h2⟩ := hev h18 d hd
+        ⟨ba, hsub ba hba, h1, h2⟩⟩, aggrTreeCovered_mono hsub hsubT⟩
+  | .step2 _ _ _, ⟨⟨hp, hev⟩, hsub0, hsub1⟩ =>
+      ⟨⟨preimagesIn_trans hp hsub, fun h18 d hd =>
+        let ⟨ba, hba, h1, h2⟩ := hev h18 d hd
+        ⟨ba, hsub ba hba, h1, h2⟩⟩,
+       aggrTreeCovered_mono hsub hsub0, aggrTreeCovered_mono hsub hsub1⟩
+
 /-- **Single-Leaf Removal Soundness (`aggrExtractRemovedLeaf_sound` → `Aggr.EvalRemoveRel`):**
 On strictly sorted lists `before`, `after`, `aggrExtractRemovedLeaf` returning `ok = 1`
 establishes exact `Aggr.EvalRemoveRel`! -/
@@ -3964,11 +4536,15 @@ private theorem aggrCatalogPart_ok_01 (dig : Digest32Words) (pre tree : ByteList
   · apply ite_ok_zero_or_one ParseDigestList.ok rfl
     exact aggrCheckCanonicalTree_ok_01 _ _
 
-private theorem aggrAssertAxiomsMerge_sound
+private theorem aggrAssertAxiomsMerge_sound {tbl : List ByteArray}
     {S : DigestBytes → (_root_.Address → Prop)}
     (hCan : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+      PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
       ∀ x, S r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ digestBytesToAddress d = x)
     {l r o : OptAddr} {lt rt ot : ByteList}
+    (hLt : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves lt)) tbl)
+    (hRt : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves rt)) tbl)
+    (hOt : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves ot)) tbl)
     (hok : aggrAssertAxiomsMerge l r o lt rt ot = 1) :
     _root_.Aggr.AxiomMergeRel (optAddrSet S l) (optAddrSet S r) (optAddrSet S o) := by
   unfold aggrAssertAxiomsMerge at hok
@@ -4003,8 +4579,11 @@ private theorem aggrAssertAxiomsMerge_sound
             have hvl := (aggrCheckCanonicalTree_sound la lt hlt).2.1
             have hvr := (aggrCheckCanonicalTree_sound ra rt hrt).2.1
             have hun := aggrAssertUnion_sound hvl hvr hok
+            have hcL := hCan hlt (by rw [aggrCheckCanonicalTree_val_eq_leaves hlt]; exact hLt)
+            have hcR := hCan hrt (by rw [aggrCheckCanonicalTree_val_eq_leaves hrt]; exact hRt)
+            have hcO := hCan hot (by rw [aggrCheckCanonicalTree_val_eq_leaves hot]; exact hOt)
             intro x
-            simp only [optAddrSet, hCan hlt, hCan hrt, hCan hot]
+            simp only [optAddrSet, hcL, hcR, hcO]
             constructor
             · rintro ⟨d, hd, rfl⟩
               rcases (hun d).mp hd with hdl | hdr
@@ -4019,14 +4598,18 @@ private theorem aggrAssertLinkedMerge_none_sound {prev out : OptAddr} {pt ot : B
     (hok : aggrAssertLinkedMerge prev .none out pt ot = 1) : prev = out :=
   (optAddrEq_eq_one_iff prev out).mp hok
 
-private theorem aggrAssertLinkedMerge_some_sound
+private theorem aggrAssertLinkedMerge_some_sound {tbl : List ByteArray}
     {L : DigestBytes → (Ix.DynamicLink.LinkedCircuitEntry → Prop)}
     {entryOf : DigestBytes → Ix.DynamicLink.LinkedCircuitEntry}
-    (hLeaf : ∀ e x, L (aggrLeafHash e) x ↔ x = entryOf e)
+    (hLeaf : ∀ e x, aggrLeafPreimage e ∈ tbl → (L (aggrLeafHash e) x ↔ x = entryOf e))
     (hCan : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+      PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
       ∀ x, L r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ entryOf d = x)
     {prev out : OptAddr} {e : DigestBytes} {pt ot : ByteList}
     (hvE : ValidDigestBytes e)
+    (heLeaf : aggrLeafPreimage e ∈ tbl)
+    (hPt : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves pt)) tbl)
+    (hOt : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves ot)) tbl)
     (hok : aggrAssertLinkedMerge prev (.some e) out pt ot = 1) :
     _root_.Aggr.LinkedMergeRel (optLinkedSet L prev) (entryOf e) (optLinkedSet L out) := by
   unfold aggrAssertLinkedMerge at hok
@@ -4038,7 +4621,7 @@ private theorem aggrAssertLinkedMerge_some_sound
     | none =>
       have heq := (digestBytesEq_eq_one_iff (aggrLeafHash e) outRoot).mp hok
       subst heq
-      intro x; simp [optLinkedSet, hLeaf]
+      intro x; simp [optLinkedSet, hLeaf e x heLeaf]
     | some prevRoot =>
       dsimp only at hok
       by_cases hps : digestBytesEq prevRoot (aggrLeafHash e) = 1
@@ -4046,7 +4629,7 @@ private theorem aggrAssertLinkedMerge_some_sound
         have hp1 := (digestBytesEq_eq_one_iff prevRoot (aggrLeafHash e)).mp hps
         have hp2 := (digestBytesEq_eq_one_iff prevRoot outRoot).mp hok
         subst hp1; subst hp2
-        intro x; simp [optLinkedSet, hLeaf]
+        intro x; simp [optLinkedSet, hLeaf e x heLeaf]
       · have hpsf : (digestBytesEq prevRoot (aggrLeafHash e) == 1) = false := beq_false_of_ne hps
         simp only [hpsf, Bool.false_eq_true, ↓reduceIte] at hok
         split at hok
@@ -4055,8 +4638,10 @@ private theorem aggrAssertLinkedMerge_some_sound
           obtain ⟨hpt, hot⟩ := hts
           have hvp := (aggrCheckCanonicalTree_sound prevRoot pt hpt).2.1
           have hun := aggrAssertUnion_sound hvp (show ValidDigestList (.cons e .nil) from ⟨hvE, trivial⟩) hok
+          have hcP := hCan hpt (by rw [aggrCheckCanonicalTree_val_eq_leaves hpt]; exact hPt)
+          have hcO := hCan hot (by rw [aggrCheckCanonicalTree_val_eq_leaves hot]; exact hOt)
           intro x
-          simp only [optLinkedSet, hCan hpt, hCan hot]
+          simp only [optLinkedSet, hcP, hcO]
           constructor
           · rintro ⟨d, hd, rfl⟩
             rcases (hun d).mp hd with hdp | hde
@@ -4088,9 +4673,10 @@ private theorem aggrAssertLinkedMerge_ok_01 (p a o : OptAddr) (pt ot : ByteList)
           · exact aggrAssertUnionFuel_ok_01 _ _ _ _
           · exact Or.inl rfl
 
-private theorem joinRel_of_canonical_addrSet
+private theorem joinRel_of_canonical_addrSet {tbl : List ByteArray}
     {S : DigestBytes → (_root_.Address → Prop)}
     (hCan : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+      PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
       ∀ x, S r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ digestBytesToAddress d = x)
     {rLS rRS rOS : DigestBytes} {oLA oRA oOA : OptAddr}
     {bLS bRS bLA bRA bOS bOA : ByteList}
@@ -4100,6 +4686,12 @@ private theorem joinRel_of_canonical_addrSet
     (hRA : (aggrCheckOptionalTree oRA bRA).ok = 1)
     (hOS : (aggrCheckCanonicalTree rOS bOS).ok = 1)
     (hOA : (aggrCheckOptionalTree oOA bOA).ok = 1)
+    (hcLS : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bLS)) tbl)
+    (hcRS : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bRS)) tbl)
+    (hcLA : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bLA)) tbl)
+    (hcRA : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bRA)) tbl)
+    (hcOS : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bOS)) tbl)
+    (hcOA : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bOA)) tbl)
     (hDisjL : aggrAssertDisjoint (aggrCheckCanonicalTree rLS bLS).val (aggrCheckOptionalTree oLA bLA).val = 1)
     (hDisjR : aggrAssertDisjoint (aggrCheckCanonicalTree rRS bRS).val (aggrCheckOptionalTree oRA bRA).val = 1)
     (hUnion : aggrAssertDisjointUnion (aggrCheckCanonicalTree rLS bLS).val (aggrCheckCanonicalTree rRS bRS).val
@@ -4109,11 +4701,15 @@ private theorem joinRel_of_canonical_addrSet
     _root_.Aggr.JoinRel (S rLS) (optAddrSet S oLA) (S rRS) (optAddrSet S oRA)
       (S rOS) (optAddrSet S oOA) := by
   have hOpt : ∀ {o : OptAddr} {bs : ByteList} (hok : (aggrCheckOptionalTree o bs).ok = 1),
+      PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bs)) tbl →
       ∀ x, optAddrSet S o x ↔ ∃ d, digestBytesListMem d (aggrCheckOptionalTree o bs).val ∧ digestBytesToAddress d = x := by
-    intro o bs hok x
+    intro o bs hok hc x
     cases o with
     | none => simp [optAddrSet, aggrCheckOptionalTree, digestBytesListMem, digestBytesListToList]
-    | some r => exact hCan hok x
+    | some r => exact hCan hok (by rw [aggrCheckCanonicalTree_val_eq_leaves hok]; exact hc) x
+  have hLSi := hCan hLS (by rw [aggrCheckCanonicalTree_val_eq_leaves hLS]; exact hcLS)
+  have hRSi := hCan hRS (by rw [aggrCheckCanonicalTree_val_eq_leaves hRS]; exact hcRS)
+  have hOSi := hCan hOS (by rw [aggrCheckCanonicalTree_val_eq_leaves hOS]; exact hcOS)
   obtain ⟨_, hvLS, hsLS, _⟩ := aggrCheckCanonicalTree_sound rLS bLS hLS
   obtain ⟨_, hvRS, hsRS, _⟩ := aggrCheckCanonicalTree_sound rRS bRS hRS
   obtain ⟨hvLA, hsLA, _, _⟩ := aggrCheckOptionalTree_sound oLA bLA hLA
@@ -4124,7 +4720,7 @@ private theorem joinRel_of_canonical_addrSet
     hDisjL hDisjR hUnion hDiff
   refine
     { subjects_iff := fun x => by
-        rw [hCan hOS, hCan hLS, hCan hRS]
+        rw [hOSi, hLSi, hRSi]
         constructor
         · rintro ⟨d, hd, rfl⟩
           rcases (hJ.subjects_iff d).mp hd with hL | hR
@@ -4134,63 +4730,73 @@ private theorem joinRel_of_canonical_addrSet
           · exact ⟨d, (hJ.subjects_iff d).mpr (Or.inl hL), rfl⟩
           · exact ⟨d, (hJ.subjects_iff d).mpr (Or.inr hR), rfl⟩
       discharge_left := fun x hxLA hxNotOA => by
-        rcases (hOpt hLA x).mp hxLA with ⟨d, hdLA, rfl⟩
+        rcases (hOpt hLA hcLA x).mp hxLA with ⟨d, hdLA, rfl⟩
         have hNotOA : ¬ digestBytesListMem d (aggrCheckOptionalTree oOA bOA).val := fun hmem =>
-          hxNotOA ((hOpt hOA _).mpr ⟨d, hmem, rfl⟩)
-        exact (hCan hRS _).mpr ⟨d, hJ.discharge_left d hdLA hNotOA, rfl⟩
+          hxNotOA ((hOpt hOA hcOA _).mpr ⟨d, hmem, rfl⟩)
+        exact (hRSi _).mpr ⟨d, hJ.discharge_left d hdLA hNotOA, rfl⟩
       discharge_right := fun x hxRA hxNotOA => by
-        rcases (hOpt hRA x).mp hxRA with ⟨d, hdRA, rfl⟩
+        rcases (hOpt hRA hcRA x).mp hxRA with ⟨d, hdRA, rfl⟩
         have hNotOA : ¬ digestBytesListMem d (aggrCheckOptionalTree oOA bOA).val := fun hmem =>
-          hxNotOA ((hOpt hOA _).mpr ⟨d, hmem, rfl⟩)
-        exact (hCan hLS _).mpr ⟨d, hJ.discharge_right d hdRA hNotOA, rfl⟩
+          hxNotOA ((hOpt hOA hcOA _).mpr ⟨d, hmem, rfl⟩)
+        exact (hLSi _).mpr ⟨d, hJ.discharge_right d hdRA hNotOA, rfl⟩
       assumptions_sub := fun x hxOA => by
-        rcases (hOpt hOA x).mp hxOA with ⟨d, hdOA, rfl⟩
+        rcases (hOpt hOA hcOA x).mp hxOA with ⟨d, hdOA, rfl⟩
         rcases hJ.assumptions_sub d hdOA with hL | hR
-        · exact Or.inl ((hOpt hLA _).mpr ⟨d, hL, rfl⟩)
-        · exact Or.inr ((hOpt hRA _).mpr ⟨d, hR, rfl⟩) }
+        · exact Or.inl ((hOpt hLA hcLA _).mpr ⟨d, hL, rfl⟩)
+        · exact Or.inr ((hOpt hRA hcRA _).mpr ⟨d, hR, rfl⟩) }
 
-private theorem structuralJoinRel_of_checks
+private theorem structuralJoinRel_of_checks {tbl : List ByteArray}
     {S : DigestBytes → (_root_.Address → Prop)}
     (hCan : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+      PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
       ∀ x, S r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ digestBytesToAddress d = x)
-    (hNode : ∀ {l r x}, S (aggrNodeHash l r) x ↔ S l x ∨ S r x)
-    (hPath : ∀ {r d}, AggrMerklePathTo r (aggrLeafHash d) → S r (digestBytesToAddress d))
+    (hNode : ∀ {l r x}, aggrNodePreimage l r ∈ tbl → (S (aggrNodeHash l r) x ↔ S l x ∨ S r x))
+    (hPath : ∀ {r d}, aggrLeafPreimage d ∈ tbl → AggrMerklePathToOn tbl r (aggrLeafHash d) →
+      S r (digestBytesToAddress d))
     {rL rR rO : DigestBytes} {oLA oRA oOA : OptAddr} {bLA bRA bOA : ByteList} {paths : PathTable}
+    (hNodeMem : aggrNodePreimage rL rR ∈ tbl)
     (hO : rO = aggrNodeHash rL rR)
     (hLA : (aggrCheckOptionalTree oLA bLA).ok = 1)
     (hRA : (aggrCheckOptionalTree oRA bRA).ok = 1)
     (hOA : (aggrCheckOptionalTree oOA bOA).ok = 1)
+    (hcLA : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bLA)) tbl)
+    (hcRA : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bRA)) tbl)
+    (hcOA : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bOA)) tbl)
+    (hsubP : PreimagesIn (aggrPathTablePreimages paths) tbl)
     (hDiff : aggrAssertStructuralDifference
       (aggrCheckOptionalTree oLA bLA).val (aggrCheckOptionalTree oRA bRA).val rL rR
       (aggrCheckOptionalTree oOA bOA).val paths = 1) :
     _root_.Aggr.StructuralJoinRel (S rL) (optAddrSet S oLA) (S rR) (optAddrSet S oRA)
       (S rO) (optAddrSet S oOA) := by
   have hOpt : ∀ {o : OptAddr} {bs : ByteList} (hok : (aggrCheckOptionalTree o bs).ok = 1),
+      PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves bs)) tbl →
       ∀ x, optAddrSet S o x ↔ ∃ d, digestBytesListMem d (aggrCheckOptionalTree o bs).val ∧ digestBytesToAddress d = x := by
-    intro o bs hok x
+    intro o bs hok hc x
     cases o with
     | none => simp [optAddrSet, aggrCheckOptionalTree, digestBytesListMem, digestBytesListToList]
-    | some r => exact hCan hok x
+    | some r => exact hCan hok (by rw [aggrCheckCanonicalTree_val_eq_leaves hok]; exact hc) x
   obtain ⟨hvLA, hsLA, _, _⟩ := aggrCheckOptionalTree_sound oLA bLA hLA
   obtain ⟨hvRA, hsRA, _, _⟩ := aggrCheckOptionalTree_sound oRA bRA hRA
-  obtain ⟨hDL, hDR, hSub⟩ := aggrAssertStructuralDifference_sound hvLA hvRA hsLA hsRA hDiff
+  obtain ⟨hDL, hDR, hSub⟩ := aggrAssertStructuralDifference_soundOn hvLA hvRA hsLA hsRA hsubP hDiff
   refine
-    { subjects_iff := fun x => by rw [hO]; exact hNode
+    { subjects_iff := fun x => by rw [hO]; exact hNode hNodeMem
       discharge_left := fun x hxLA hxNotOA => by
-        rcases (hOpt hLA x).mp hxLA with ⟨d, hdLA, rfl⟩
+        rcases (hOpt hLA hcLA x).mp hxLA with ⟨d, hdLA, rfl⟩
         have hNotOA : ¬ digestBytesListMem d (aggrCheckOptionalTree oOA bOA).val := fun hmem =>
-          hxNotOA ((hOpt hOA _).mpr ⟨d, hmem, rfl⟩)
-        exact hPath (hDL d hdLA hNotOA)
+          hxNotOA ((hOpt hOA hcOA _).mpr ⟨d, hmem, rfl⟩)
+        obtain ⟨hleaf, hp⟩ := hDL d hdLA hNotOA
+        exact hPath hleaf hp
       discharge_right := fun x hxRA hxNotOA => by
-        rcases (hOpt hRA x).mp hxRA with ⟨d, hdRA, rfl⟩
+        rcases (hOpt hRA hcRA x).mp hxRA with ⟨d, hdRA, rfl⟩
         have hNotOA : ¬ digestBytesListMem d (aggrCheckOptionalTree oOA bOA).val := fun hmem =>
-          hxNotOA ((hOpt hOA _).mpr ⟨d, hmem, rfl⟩)
-        exact hPath (hDR d hdRA hNotOA)
+          hxNotOA ((hOpt hOA hcOA _).mpr ⟨d, hmem, rfl⟩)
+        obtain ⟨hleaf, hp⟩ := hDR d hdRA hNotOA
+        exact hPath hleaf hp
       assumptions_sub := fun x hxOA => by
-        rcases (hOpt hOA x).mp hxOA with ⟨d, hdOA, rfl⟩
+        rcases (hOpt hOA hcOA x).mp hxOA with ⟨d, hdOA, rfl⟩
         rcases hSub d hdOA with hL | hR
-        · exact Or.inl ((hOpt hLA _).mpr ⟨d, hL, rfl⟩)
-        · exact Or.inr ((hOpt hRA _).mpr ⟨d, hR, rfl⟩) }
+        · exact Or.inl ((hOpt hLA hcLA _).mpr ⟨d, hL, rfl⟩)
+        · exact Or.inr ((hOpt hRA hcRA _).mpr ⟨d, hR, rfl⟩) }
 
 private theorem nat_mul_ne_zero_left {a b : Nat} (h : ¬ (a * b == 0) = true) : a ≠ 0 ∧ b ≠ 0 := by
   have hm : a * b ≠ 0 := by simpa [beq_iff_eq] using h
@@ -5072,63 +5678,85 @@ structure AggrTreeDecoders where
   /-- Decode a catalog member claim address into `(binding, S, Ax)`. -/
   catalogMemberOf : DigestBytes → (_root_.Address × (_root_.Address → Prop) × (_root_.Address → Prop))
 
-/-- Canonical Merkle-tree and structural-node commitment soundness for `AggrTreeDecoders`. -/
-structure AggrTreeCommitments (dec : AggrTreeDecoders) : Prop where
+/-- Witness-local canonical Merkle-tree and structural-node commitment soundness for
+`AggrTreeDecoders`, scoped to a finite preimage table `tbl : List ByteArray`.
+Unlike an unbounded universal predicate over all `> 2^256` trees, `AggrTreeCommitments tbl dec`
+is genuinely inhabitable over concrete `Address.blake3Pure` whenever `tbl` is collision-free and
+does not hash a 33/65-byte Merkle preimage to `0^32`. -/
+structure AggrTreeCommitments (tbl : List ByteArray) (dec : AggrTreeDecoders) : Prop where
   addrSet_canonical : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+    PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
     ∀ x, dec.addrSet r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ digestBytesToAddress d = x
-  addrSet_nodeHash : ∀ {l r x}, dec.addrSet (aggrNodeHash l r) x ↔ dec.addrSet l x ∨ dec.addrSet r x
-  addrSet_merklePath : ∀ {r d}, AggrMerklePathTo r (aggrLeafHash d) → dec.addrSet r (digestBytesToAddress d)
+  addrSet_nodeHash : ∀ {l r x}, aggrNodePreimage l r ∈ tbl →
+    (dec.addrSet (aggrNodeHash l r) x ↔ dec.addrSet l x ∨ dec.addrSet r x)
+  addrSet_merklePath : ∀ {r d}, aggrLeafPreimage d ∈ tbl →
+    AggrMerklePathToOn tbl r (aggrLeafHash d) → dec.addrSet r (digestBytesToAddress d)
   evalSet_canonical : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+    PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
     ∀ e, dec.evalSet r e ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ dec.evalLeafOf d = e
   evalLeafOf_inj : ∀ {d₁ d₂}, ValidDigestBytes d₁ → ValidDigestBytes d₂ →
+    HasEvalPreimageIn tbl d₁ → HasEvalPreimageIn tbl d₂ →
     dec.evalLeafOf d₁ = dec.evalLeafOf d₂ → d₁ = d₂
-  linkedSet_leaf : ∀ e x, dec.linkedSet (aggrLeafHash e) x ↔ x = dec.linkedEntryOf e
+  linkedSet_leaf : ∀ e x, aggrLeafPreimage e ∈ tbl →
+    (dec.linkedSet (aggrLeafHash e) x ↔ x = dec.linkedEntryOf e)
   linkedSet_canonical : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+    PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
     ∀ x, dec.linkedSet r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ dec.linkedEntryOf d = x
   catalogSet_canonical : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+    PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
     ∀ m, dec.catalogSet r m ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ dec.catalogMemberOf d = m
   catalogMemberOf_checkEnv : ∀ {bs}, (aggrParseCheckEnv bs).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseCheckEnv bs
     dec.catalogMemberOf (bytesToAddr bs) =
       (digestBytesToAddress p.ctx.binding, dec.addrSet p.root, optAddrSet dec.addrSet p.ctx.axioms)
 
-/-- Wire-format agreement for `dec.stmtOfDigest` on each pairwise-disjoint serialized claim tag. -/
-structure AggrTreeWireStmts (dec : AggrTreeDecoders) : Prop where
+/-- Witness-local wire-format agreement for `dec.stmtOfDigest` on each pairwise-disjoint
+serialized claim tag appearing in the finite preimage table `tbl`. -/
+structure AggrTreeWireStmts (tbl : List ByteArray) (dec : AggrTreeDecoders) : Prop where
   stmt_checkEnv : ∀ {bs}, (aggrParseCheckEnv bs).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseCheckEnv bs
     dec.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
         (dec.addrSet p.root) (optAddrSet dec.addrSet p.assumptions) (optAddrSet dec.addrSet p.ctx.axioms)
         (fun _ => False) (fun _ => False)
   stmt_check : ∀ {bs}, (aggrParseCheck bs).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseCheck bs
     dec.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
         (fun x => x = digestBytesToAddress p.root) (optAddrSet dec.addrSet p.assumptions)
         (optAddrSet dec.addrSet p.ctx.axioms) (fun _ => False) (fun _ => False)
   stmt_range : ∀ {bs}, (aggrParseRange bs).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseRange bs
     dec.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .rangeStmt (dec.batchIdOf p.batchDigest) (glValBytes p.lo) (glValBytes p.hi) (extGlToK p.residual)
   stmt_binding : ∀ {bs}, (aggrParseBinding bs).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseBinding bs
     dec.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .bindingStmt (digestBytesToAddress p.binding)
   stmt_catalog : ∀ {bs}, (aggrParseCatalog bs).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseCatalog bs
     dec.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .catalogStmt (dec.catalogSet p.members)
   stmt_dynamicLink : ∀ {bs}, (aggrParseDynamicLink bs).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseDynamicLink bs
     dec.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .dynamicLinkStmt (dec.dynLinkOf p)
   stmt_evalAssumed : ∀ {bs}, (aggrParseEvalAssumed bs).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseEvalAssumed bs
     dec.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
         (dec.evalTargetSet p.tag p.target) (optAddrSet dec.addrSet p.assumptions)
         (optAddrSet dec.addrSet p.ctx.axioms) (dec.evalSet p.evalRoot) (optLinkedSet dec.linkedSet p.linked)
   stmt_evalDischargeOut : ∀ {bs t c0}, (aggrParseEvalDischargeOut bs t c0).ok = 1 →
+    byteListToByteArray bs ∈ tbl →
     let p := aggrParseEvalDischargeOut bs t c0
     dec.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
@@ -5159,7 +5787,7 @@ structure AggrTreeLeafProps
     (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
       (_root_.Address → Prop) → (_root_.Address → Prop) →
       (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
-    (allowedDigest : Digest32Words) (dec : AggrTreeDecoders) : Prop where
+    (allowedDigest : Digest32Words) (tbl : List ByteArray) (dec : AggrTreeDecoders) : Prop where
   residualMonoid_eq : sem.residualMonoid = Ix.Cert.Aggr.kResidualMonoid
   ixvmLeaf_sound : ∀ {ap w dig},
     ChildDigestAccepted 0 ap allowedDigest w dig →
@@ -5167,6 +5795,7 @@ structure AggrTreeLeafProps
   eqCheck_to_evalValid : ∀ {binding constAddr remLeaf : DigestBytes} {Ax : _root_.Address → Prop}
     {leafBytes bindBytes recBytes : ByteList},
     let pLeaf := aggrParseEvalAssumption leafBytes
+    byteListToByteArray leafBytes ∈ tbl →
     packDigest (blake3HashBytes leafBytes) = packAddress remLeaf →
     pLeaf.ok = 1 →
     aggrVerifyEqCheckRecord constAddr binding pLeaf.lhs pLeaf.rhs pLeaf.typ bindBytes recBytes = 1 →
@@ -5206,6 +5835,9 @@ structure AggrTreeLeafProps
   linkedRecords_sound : ∀ {p0 : ParseEvalAssumedOut} {pDL : ParseDynamicLinkOut}
     {pLeaf : ParseEvalAssumptionOut} {remLeaf dlSpec dlBind tgtConst certConst leafVk : DigestBytes}
     {codec leafEntry : U64Bytes} {leafBytes : ByteList},
+    byteListToByteArray leafBytes ∈ tbl →
+    aggrLinkedEntryPreimage pDL.vkDigest pDL.entryIdx codec tgtConst certConst
+      pLeaf.typ dlSpec dlBind ∈ tbl →
     packDigest (blake3HashBytes leafBytes) = packAddress remLeaf →
     aggrParseEvalAssumption leafBytes = pLeaf →
     pLeaf.ok = 1 →
@@ -5224,9 +5856,10 @@ structure AggrTreeLeafProps
         pLeaf.typ dlSpec dlBind))
 
 /-- Concrete semantic bridge context mapping canonical serialized claims and Merkle roots
-checked by `AggregatePure` into `Aggr.AggrNodeStmt` and supplying base-leaf (`kind = 0`)
-soundness. Every recursive (`kind = 1`) aggregation step across all 19 shapes (`0..18`)
-is constructed structurally by `buildPureAcceptedAggrTree` from the circuit checks alone. -/
+checked by `AggregatePure` over a finite preimage table `tbl` into `Aggr.AggrNodeStmt` and
+supplying base-leaf (`kind = 0`) soundness. Every recursive (`kind = 1`) aggregation step across
+all 19 shapes (`0..18`) is constructed structurally by `buildPureAcceptedAggrTree` from the
+circuit checks alone. -/
 structure AggrTreeBuildCtx
     (sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -5234,11 +5867,11 @@ structure AggrTreeBuildCtx
     (batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
       (_root_.Address → Prop) → (_root_.Address → Prop) →
       (Ix.DynamicLink.EvalAssumption → Prop) → Prop)
-    (allowedDigest : Digest32Words) : Type where
+    (allowedDigest : Digest32Words) (tbl : List ByteArray) : Type where
   dec : AggrTreeDecoders
-  com : AggrTreeCommitments dec
-  stmts : AggrTreeWireStmts dec
-  props : AggrTreeLeafProps sem batchClaim allowedDigest dec
+  com : AggrTreeCommitments tbl dec
+  stmts : AggrTreeWireStmts tbl dec
+  props : AggrTreeLeafProps sem batchClaim allowedDigest tbl dec
 
 namespace AggrTreeBuildCtx
 variable {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
@@ -5247,141 +5880,151 @@ variable {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.Dynam
 variable {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
   (_root_.Address → Prop) → (_root_.Address → Prop) →
   (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-variable {allowedDigest : Digest32Words}
+variable {allowedDigest : Digest32Words} {tbl : List ByteArray}
 
-abbrev stmtOfDigest (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.stmtOfDigest
-abbrev addrSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.addrSet
-abbrev evalTargetSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.evalTargetSet
-abbrev evalSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.evalSet
-abbrev linkedSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.linkedSet
-abbrev catalogSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.catalogSet
-abbrev batchIdOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.batchIdOf
-abbrev dynLinkOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.dynLinkOf
-abbrev evalLeafOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.evalLeafOf
-abbrev linkedEntryOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.linkedEntryOf
-abbrev catalogMemberOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) := ctx.dec.catalogMemberOf
+abbrev stmtOfDigest (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.stmtOfDigest
+abbrev addrSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.addrSet
+abbrev evalTargetSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.evalTargetSet
+abbrev evalSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.evalSet
+abbrev linkedSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.linkedSet
+abbrev catalogSet (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.catalogSet
+abbrev batchIdOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.batchIdOf
+abbrev dynLinkOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.dynLinkOf
+abbrev evalLeafOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.evalLeafOf
+abbrev linkedEntryOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.linkedEntryOf
+abbrev catalogMemberOf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) := ctx.dec.catalogMemberOf
 
-theorem addrSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {r bs}
-    (h : (aggrCheckCanonicalTree r bs).ok = 1) :
+theorem addrSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {r bs}
+    (h : (aggrCheckCanonicalTree r bs).ok = 1)
+    (hpre : PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl) :
     ∀ x, ctx.addrSet r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ digestBytesToAddress d = x :=
-  ctx.com.addrSet_canonical h
+  ctx.com.addrSet_canonical h hpre
 
-theorem addrSet_nodeHash (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {l r x} :
+theorem addrSet_nodeHash (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {l r x}
+    (hpre : aggrNodePreimage l r ∈ tbl) :
     ctx.addrSet (aggrNodeHash l r) x ↔ ctx.addrSet l x ∨ ctx.addrSet r x :=
-  ctx.com.addrSet_nodeHash
+  ctx.com.addrSet_nodeHash hpre
 
-theorem addrSet_merklePath (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {r d}
-    (h : AggrMerklePathTo r (aggrLeafHash d)) : ctx.addrSet r (digestBytesToAddress d) :=
-  ctx.com.addrSet_merklePath h
+theorem addrSet_merklePath (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {r d}
+    (hleaf : aggrLeafPreimage d ∈ tbl) (h : AggrMerklePathToOn tbl r (aggrLeafHash d)) :
+    ctx.addrSet r (digestBytesToAddress d) :=
+  ctx.com.addrSet_merklePath hleaf h
 
-theorem evalSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {r bs}
-    (h : (aggrCheckCanonicalTree r bs).ok = 1) :
+theorem evalSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {r bs}
+    (h : (aggrCheckCanonicalTree r bs).ok = 1)
+    (hpre : PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl) :
     ∀ e, ctx.evalSet r e ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ ctx.evalLeafOf d = e :=
-  ctx.com.evalSet_canonical h
+  ctx.com.evalSet_canonical h hpre
 
-theorem evalLeafOf_inj (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {d₁ d₂}
-    (h₁ : ValidDigestBytes d₁) (h₂ : ValidDigestBytes d₂) (heq : ctx.evalLeafOf d₁ = ctx.evalLeafOf d₂) :
+theorem evalLeafOf_inj (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {d₁ d₂}
+    (h₁ : ValidDigestBytes d₁) (h₂ : ValidDigestBytes d₂)
+    (he₁ : HasEvalPreimageIn tbl d₁) (he₂ : HasEvalPreimageIn tbl d₂)
+    (heq : ctx.evalLeafOf d₁ = ctx.evalLeafOf d₂) :
     d₁ = d₂ :=
-  ctx.com.evalLeafOf_inj h₁ h₂ heq
+  ctx.com.evalLeafOf_inj h₁ h₂ he₁ he₂ heq
 
-theorem linkedSet_leaf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) (e x) :
+theorem linkedSet_leaf (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) (e x)
+    (hleaf : aggrLeafPreimage e ∈ tbl) :
     ctx.linkedSet (aggrLeafHash e) x ↔ x = ctx.linkedEntryOf e :=
-  ctx.com.linkedSet_leaf e x
+  ctx.com.linkedSet_leaf e x hleaf
 
-theorem linkedSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {r bs}
-    (h : (aggrCheckCanonicalTree r bs).ok = 1) :
+theorem linkedSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {r bs}
+    (h : (aggrCheckCanonicalTree r bs).ok = 1)
+    (hpre : PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl) :
     ∀ x, ctx.linkedSet r x ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ ctx.linkedEntryOf d = x :=
-  ctx.com.linkedSet_canonical h
+  ctx.com.linkedSet_canonical h hpre
 
-theorem catalogSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {r bs}
-    (h : (aggrCheckCanonicalTree r bs).ok = 1) :
+theorem catalogSet_canonical (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {r bs}
+    (h : (aggrCheckCanonicalTree r bs).ok = 1)
+    (hpre : PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl) :
     ∀ m, ctx.catalogSet r m ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ ctx.catalogMemberOf d = m :=
-  ctx.com.catalogSet_canonical h
+  ctx.com.catalogSet_canonical h hpre
 
-theorem catalogMemberOf_checkEnv (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs}
-    (h : (aggrParseCheckEnv bs).ok = 1) :
+theorem catalogMemberOf_checkEnv (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs}
+    (h : (aggrParseCheckEnv bs).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseCheckEnv bs
     ctx.catalogMemberOf (bytesToAddr bs) =
       (digestBytesToAddress p.ctx.binding, ctx.addrSet p.root, optAddrSet ctx.addrSet p.ctx.axioms) :=
-  ctx.com.catalogMemberOf_checkEnv h
+  ctx.com.catalogMemberOf_checkEnv h hpre
 
-theorem stmt_checkEnv (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs}
-    (h : (aggrParseCheckEnv bs).ok = 1) :
+theorem stmt_checkEnv (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs}
+    (h : (aggrParseCheckEnv bs).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseCheckEnv bs
     ctx.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
         (ctx.addrSet p.root) (optAddrSet ctx.addrSet p.assumptions) (optAddrSet ctx.addrSet p.ctx.axioms)
         (fun _ => False) (fun _ => False) :=
-  ctx.stmts.stmt_checkEnv h
+  ctx.stmts.stmt_checkEnv h hpre
 
-theorem stmt_check (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs}
-    (h : (aggrParseCheck bs).ok = 1) :
+theorem stmt_check (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs}
+    (h : (aggrParseCheck bs).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseCheck bs
     ctx.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
         (fun x => x = digestBytesToAddress p.root) (optAddrSet ctx.addrSet p.assumptions)
         (optAddrSet ctx.addrSet p.ctx.axioms) (fun _ => False) (fun _ => False) :=
-  ctx.stmts.stmt_check h
+  ctx.stmts.stmt_check h hpre
 
-theorem stmt_range (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs}
-    (h : (aggrParseRange bs).ok = 1) :
+theorem stmt_range (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs}
+    (h : (aggrParseRange bs).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseRange bs
     ctx.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .rangeStmt (ctx.batchIdOf p.batchDigest) (glValBytes p.lo) (glValBytes p.hi) (extGlToK p.residual) :=
-  ctx.stmts.stmt_range h
+  ctx.stmts.stmt_range h hpre
 
-theorem stmt_binding (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs}
-    (h : (aggrParseBinding bs).ok = 1) :
+theorem stmt_binding (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs}
+    (h : (aggrParseBinding bs).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseBinding bs
     ctx.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .bindingStmt (digestBytesToAddress p.binding) :=
-  ctx.stmts.stmt_binding h
+  ctx.stmts.stmt_binding h hpre
 
-theorem stmt_catalog (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs}
-    (h : (aggrParseCatalog bs).ok = 1) :
+theorem stmt_catalog (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs}
+    (h : (aggrParseCatalog bs).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseCatalog bs
     ctx.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .catalogStmt (ctx.catalogSet p.members) :=
-  ctx.stmts.stmt_catalog h
+  ctx.stmts.stmt_catalog h hpre
 
-theorem stmt_dynamicLink (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs}
-    (h : (aggrParseDynamicLink bs).ok = 1) :
+theorem stmt_dynamicLink (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs}
+    (h : (aggrParseDynamicLink bs).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseDynamicLink bs
     ctx.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .dynamicLinkStmt (ctx.dynLinkOf p) :=
-  ctx.stmts.stmt_dynamicLink h
+  ctx.stmts.stmt_dynamicLink h hpre
 
-theorem stmt_evalAssumed (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs}
-    (h : (aggrParseEvalAssumed bs).ok = 1) :
+theorem stmt_evalAssumed (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs}
+    (h : (aggrParseEvalAssumed bs).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseEvalAssumed bs
     ctx.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
         (ctx.evalTargetSet p.tag p.target) (optAddrSet ctx.addrSet p.assumptions)
         (optAddrSet ctx.addrSet p.ctx.axioms) (ctx.evalSet p.evalRoot) (optLinkedSet ctx.linkedSet p.linked) :=
-  ctx.stmts.stmt_evalAssumed h
+  ctx.stmts.stmt_evalAssumed h hpre
 
-theorem stmt_evalDischargeOut (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {bs t c0}
-    (h : (aggrParseEvalDischargeOut bs t c0).ok = 1) :
+theorem stmt_evalDischargeOut (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {bs t c0}
+    (h : (aggrParseEvalDischargeOut bs t c0).ok = 1) (hpre : byteListToByteArray bs ∈ tbl) :
     let p := aggrParseEvalDischargeOut bs t c0
     ctx.stmtOfDigest (packDigest (blake3HashBytes bs)) =
       .checkEnv (checkEnvModeOf p.ctx.validator (digestBytesToAddress p.ctx.binding))
         (ctx.evalTargetSet t p.target) (optAddrSet ctx.addrSet p.assumptions)
         (optAddrSet ctx.addrSet p.ctx.axioms) (optEvalSet ctx.evalSet p.evalOpt)
         (optLinkedSet ctx.linkedSet p.linkedOpt) :=
-  ctx.stmts.stmt_evalDischargeOut h
+  ctx.stmts.stmt_evalDischargeOut h hpre
 
-theorem residualMonoid_eq (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) :
+theorem residualMonoid_eq (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) :
     sem.residualMonoid = Ix.Cert.Aggr.kResidualMonoid :=
   ctx.props.residualMonoid_eq
 
-theorem ixvmLeaf_sound (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {ap w dig}
+theorem ixvmLeaf_sound (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {ap w dig}
     (h : ChildDigestAccepted 0 ap allowedDigest w dig) :
     IxvmLeafFact sem (ctx.stmtOfDigest dig) :=
   ctx.props.ixvmLeaf_sound h
 
-theorem eqCheck_to_evalValid (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+theorem eqCheck_to_evalValid (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {binding constAddr remLeaf : DigestBytes} {Ax : _root_.Address → Prop}
     {leafBytes bindBytes recBytes : ByteList}
+    (hmem : byteListToByteArray leafBytes ∈ tbl)
     (h1 : packDigest (blake3HashBytes leafBytes) = packAddress remLeaf)
     (h2 : (aggrParseEvalAssumption leafBytes).ok = 1)
     (h3 : aggrVerifyEqCheckRecord constAddr binding (aggrParseEvalAssumption leafBytes).lhs
@@ -5389,9 +6032,9 @@ theorem eqCheck_to_evalValid (ctx : AggrTreeBuildCtx sem batchClaim allowedDiges
     (h4 : sem.Checked (digestBytesToAddress binding) Ax (fun _ => False) (fun _ => False)
       (digestBytesToAddress constAddr)) :
     sem.EvalValid (digestBytesToAddress binding) Ax (ctx.evalLeafOf remLeaf) :=
-  ctx.props.eqCheck_to_evalValid h1 h2 h3 h4
+  ctx.props.eqCheck_to_evalValid hmem h1 h2 h3 h4
 
-theorem rangeLeaf_residual (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {ap outDig w}
+theorem rangeLeaf_residual (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {ap outDig w}
     (h : verifyShapeRangeLeaf 1 ap outDig w = 1) :
     let pRng := aggrParseRange w.outputBytes
     let lo := glValBytes pRng.lo
@@ -5401,7 +6044,7 @@ theorem rangeLeaf_residual (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
       sem.shardResidual (ctx.batchIdOf pRng.batchDigest) s = shardProofResidualAt rPrfs.val lo s :=
   ctx.props.rangeLeaf_residual h
 
-theorem rangeRoot_batch (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {ap outDig w}
+theorem rangeRoot_batch (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {ap outDig w}
     (h : verifyShapeRangeRoot 1 ap allowedDigest outDig w = 1) :
     let bid := ctx.batchIdOf (aggrParseRange w.child0Preimage).batchDigest
     sem.shardCount bid = rangeRootShardCount w ∧
@@ -5412,31 +6055,34 @@ theorem rangeRoot_batch (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {a
       batchClaim bid mode S A Ax EvalA :=
   ctx.props.rangeRoot_batch h
 
-theorem bindingClass_sound (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {binding bindingBytes}
+theorem bindingClass_sound (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {binding bindingBytes}
     (h : (aggrBindingClass binding bindingBytes).ok = 1) :
     sem.LiteralClassOf (digestBytesToAddress binding)
       (digestBytesToAddress (aggrBindingClass binding bindingBytes).cls) :=
   ctx.props.bindingClass_sound h
 
-theorem dynLink_bridge_isSome (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {pDL}
+theorem dynLink_bridge_isSome (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {pDL}
     (h : (ctx.dynLinkOf pDL).bridge?.isSome) :
     ∃ bSpec bBind tgtConst codec certConst,
       pDL.bridge = .someBridge bSpec bBind tgtConst codec certConst :=
   ctx.props.dynLink_bridge_isSome h
 
-theorem dynLink_vkDigest (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {pDL} :
+theorem dynLink_vkDigest (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {pDL} :
     (ctx.dynLinkOf pDL).circuit.vkDigest = digestBytesToAddress pDL.vkDigest :=
   ctx.props.dynLink_vkDigest
 
-theorem dynLink_valid (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) {ap outDig w}
+theorem dynLink_valid (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) {ap outDig w}
     (h : verifyShapeDynamicLink 1 ap allowedDigest outDig w = 1) :
     sem.DynamicLinkValid (ctx.dynLinkOf (aggrParseDynamicLink w.outputBytes)) :=
   ctx.props.dynLink_valid h
 
-theorem linkedRecords_sound (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+theorem linkedRecords_sound (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {p0 : ParseEvalAssumedOut} {pDL : ParseDynamicLinkOut}
     {pLeaf : ParseEvalAssumptionOut} {remLeaf dlSpec dlBind tgtConst certConst leafVk : DigestBytes}
     {codec leafEntry : U64Bytes} {leafBytes : ByteList}
+    (hmemL : byteListToByteArray leafBytes ∈ tbl)
+    (hmemE : aggrLinkedEntryPreimage pDL.vkDigest pDL.entryIdx codec tgtConst certConst
+      pLeaf.typ dlSpec dlBind ∈ tbl)
     (h1 : packDigest (blake3HashBytes leafBytes) = packAddress remLeaf)
     (h2 : aggrParseEvalAssumption leafBytes = pLeaf)
     (h3 : pLeaf.ok = 1)
@@ -5453,7 +6099,7 @@ theorem linkedRecords_sound (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest
       (ctx.evalLeafOf remLeaf)
       (ctx.linkedEntryOf (aggrLinkedEntryAddr pDL.vkDigest pDL.entryIdx codec tgtConst certConst
         pLeaf.typ dlSpec dlBind)) :=
-  ctx.props.linkedRecords_sound h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
+  ctx.props.linkedRecords_sound hmemL hmemE h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12
 
 end AggrTreeBuildCtx
 
@@ -5474,42 +6120,56 @@ def TreeUsesChild : AggrTreeWitness → ChildProofWitness → Prop
   | .step1 s sub, w => StepUsesChild s w ∨ TreeUsesChild sub w
   | .step2 s sub0 sub1, w => StepUsesChild s w ∨ TreeUsesChild sub0 w ∨ TreeUsesChild sub1 w
 
-private theorem evalRemoveRel_of_canonical
+private theorem evalRemoveRel_of_canonical {tbl : List ByteArray}
     {E : DigestBytes → (Ix.DynamicLink.EvalAssumption → Prop)}
     {leafOf : DigestBytes → Ix.DynamicLink.EvalAssumption}
     (hCan : ∀ {r bs}, (aggrCheckCanonicalTree r bs).ok = 1 →
+      PreimagesIn (aggrCanonicalTreePreimages (aggrCheckCanonicalTree r bs).val) tbl →
       ∀ e, E r e ↔ ∃ d, digestBytesListMem d (aggrCheckCanonicalTree r bs).val ∧ leafOf d = e)
-    (hInj : ∀ {d₁ d₂}, ValidDigestBytes d₁ → ValidDigestBytes d₂ → leafOf d₁ = leafOf d₂ → d₁ = d₂)
+    (hInj : ∀ {d₁ d₂}, ValidDigestBytes d₁ → ValidDigestBytes d₂ →
+      HasEvalPreimageIn tbl d₁ → HasEvalPreimageIn tbl d₂ → leafOf d₁ = leafOf d₂ → d₁ = d₂)
     {r0 : DigestBytes} {o1 : OptAddr} {b0 b1 : ByteList}
     (ht0 : (aggrCheckCanonicalTree r0 b0).ok = 1)
     (ht1 : (aggrCheckOptionalTree o1 b1).ok = 1)
+    (hc0 : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves b0)) tbl)
+    (hc1 : PreimagesIn (aggrCanonicalTreePreimages (aggrTreeBytesLeaves b1)) tbl)
+    (hEv0 : ∀ d, digestBytesListMem d (aggrTreeBytesLeaves b0) → HasEvalPreimageIn tbl d)
     (hrem : (aggrExtractRemovedLeaf (aggrCheckCanonicalTree r0 b0).val
       (aggrCheckOptionalTree o1 b1).val).ok = 1) :
     _root_.Aggr.EvalRemoveRel (E r0) (optEvalSet E o1)
       (leafOf (aggrExtractRemovedLeaf (aggrCheckCanonicalTree r0 b0).val
         (aggrCheckOptionalTree o1 b1).val).removed) := by
+  have hCan0 := hCan ht0 (by rw [aggrCheckCanonicalTree_val_eq_leaves ht0]; exact hc0)
   have hOpt : ∀ e, optEvalSet E o1 e ↔
       ∃ d, digestBytesListMem d (aggrCheckOptionalTree o1 b1).val ∧ leafOf d = e := by
     intro e
     cases o1 with
     | none => simp [optEvalSet, aggrCheckOptionalTree, digestBytesListMem, digestBytesListToList]
-    | some r => exact hCan ht1 e
+    | some r => exact hCan ht1 (by rw [aggrCheckCanonicalTree_val_eq_leaves ht1]; exact hc1) e
   obtain ⟨_, hv0, hs0, _⟩ := aggrCheckCanonicalTree_sound r0 b0 ht0
   obtain ⟨hv1, _, _, _⟩ := aggrCheckOptionalTree_sound o1 b1 ht1
   have hR := aggrExtractRemovedLeaf_sound _ _ hs0 hrem
   set rem := (aggrExtractRemovedLeaf (aggrCheckCanonicalTree r0 b0).val
     (aggrCheckOptionalTree o1 b1).val).removed
   have hvRem : ValidDigestBytes rem := validDigestList_mem hv0 hR.removed_mem
+  have hEvRem : HasEvalPreimageIn tbl rem := by
+    apply hEv0
+    rw [← aggrCheckCanonicalTree_val_eq_leaves ht0]
+    exact hR.removed_mem
   refine
-    { removed_mem := (hCan ht0 _).mpr ⟨rem, hR.removed_mem, rfl⟩
+    { removed_mem := (hCan0 _).mpr ⟨rem, hR.removed_mem, rfl⟩
       removed_not_after := fun hmem => by
         rcases (hOpt _).mp hmem with ⟨d, hd, hEq⟩
         have hvD : ValidDigestBytes d := validDigestList_mem hv1 hd
-        have hdEq : d = rem := hInj hvD hvRem hEq
+        have hEvD : HasEvalPreimageIn tbl d := by
+          apply hEv0
+          rw [← aggrCheckCanonicalTree_val_eq_leaves ht0]
+          exact (hR.before_iff d).mpr (Or.inr hd)
+        have hdEq : d = rem := hInj hvD hvRem hEvD hEvRem hEq
         subst hdEq
         exact hR.removed_not_after hd
       before_iff := fun e => by
-        rw [hCan ht0, hOpt]
+        rw [hCan0, hOpt]
         constructor
         · rintro ⟨d, hd, rfl⟩
           rcases (hR.before_iff d).mp hd with rfl | hd1
@@ -5532,9 +6192,10 @@ private theorem castPureTree_childWitnesses
   subst h; rfl
 
 private def buildPairFlatStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {lk rk : Nat} {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hp : verifyShapePairFlat 1 lk rk (parseAllowedBlob allowedDigest s.allowedBytes).val
       allowedDigest outDig s = 1)
     (hcL : ChildDigestAccepted lk (parseAllowedBlob allowedDigest s.allowedBytes).val
@@ -5566,32 +6227,36 @@ private def buildPairFlatStep
       .checkEnv (checkEnvModeOf pL.ctx.validator (digestBytesToAddress pL.ctx.binding))
         (ctx.addrSet pL.root) (optAddrSet ctx.addrSet pL.assumptions)
         (optAddrSet ctx.addrSet pL.ctx.axioms) (fun _ => False) (fun _ => False) := by
-    rw [← hpre0]; exact ctx.stmt_checkEnv hpL
+    rw [← hpre0]; exact ctx.stmt_checkEnv hpL hcov.child0Preimage
   have hStmtR : ctx.stmtOfDigest
       (verifyChildDigestWithFloor 1 rk (parseAllowedBlob allowedDigest s.allowedBytes).val
         allowedDigest s.child1).digest =
       .checkEnv (checkEnvModeOf pL.ctx.validator (digestBytesToAddress pL.ctx.binding))
         (ctx.addrSet pR.root) (optAddrSet ctx.addrSet pR.assumptions)
         (optAddrSet ctx.addrSet pR.ctx.axioms) (fun _ => False) (fun _ => False) := by
-    rw [← hpre1, hbLR, hvLR]; exact ctx.stmt_checkEnv hpR
+    rw [← hpre1, hbLR, hvLR]; exact ctx.stmt_checkEnv hpR hcov.child1Preimage
   have hStmtO :
       .checkEnv (checkEnvModeOf pL.ctx.validator (digestBytesToAddress pL.ctx.binding))
         (ctx.addrSet pO.root) (optAddrSet ctx.addrSet pO.assumptions)
         (optAddrSet ctx.addrSet pO.ctx.axioms) (fun _ => False) (fun _ => False) =
       ctx.stmtOfDigest outDig := by
-    rw [← hpreO, hbLO, hvLO]; exact (ctx.stmt_checkEnv hpO).symm
+    rw [← hpreO, hbLO, hvLO]; exact (ctx.stmt_checkEnv hpO hcov.outputBytes).symm
   have hJoin := joinRel_of_canonical_addrSet ctx.addrSet_canonical
-    htLS htRS htLA htRA htOS htOA hdL hdR hdu hdiff
-  have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical hax
+    htLS htRS htLA htRA htOS htOA
+    hcov.leftSubjTree hcov.rightSubjTree hcov.leftAsmTree hcov.rightAsmTree
+    hcov.outSubjTree hcov.outAsmTree hdL hdR hdu hdiff
+  have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical
+    hcov.leftAxTree hcov.rightAxTree hcov.outAxTree hax
   refine ⟨castPureTree hStmtO
     (.pairFlat (lk == 1) (rk == 1) hUnl hcL.child hcR.child
       (castPureTree hStmtL buildL) (castPureTree hStmtR buildR) hJoin hAx), ?_⟩
   simp only [castPureTree_childWitnesses, PureAcceptedAggrTree.childWitnesses]
 
 private def buildPairStructuralStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {lk rk : Nat} {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hp : verifyShapePairStructural 1 lk rk (parseAllowedBlob allowedDigest s.allowedBytes).val
       allowedDigest outDig s = 1)
     (hcL : ChildDigestAccepted lk (parseAllowedBlob allowedDigest s.allowedBytes).val
@@ -5623,32 +6288,35 @@ private def buildPairStructuralStep
       .checkEnv (checkEnvModeOf pL.ctx.validator (digestBytesToAddress pL.ctx.binding))
         (ctx.addrSet pL.root) (optAddrSet ctx.addrSet pL.assumptions)
         (optAddrSet ctx.addrSet pL.ctx.axioms) (fun _ => False) (fun _ => False) := by
-    rw [← hpre0]; exact ctx.stmt_checkEnv hpL
+    rw [← hpre0]; exact ctx.stmt_checkEnv hpL hcov.child0Preimage
   have hStmtR : ctx.stmtOfDigest
       (verifyChildDigestWithFloor 1 rk (parseAllowedBlob allowedDigest s.allowedBytes).val
         allowedDigest s.child1).digest =
       .checkEnv (checkEnvModeOf pL.ctx.validator (digestBytesToAddress pL.ctx.binding))
         (ctx.addrSet pR.root) (optAddrSet ctx.addrSet pR.assumptions)
         (optAddrSet ctx.addrSet pR.ctx.axioms) (fun _ => False) (fun _ => False) := by
-    rw [← hpre1, hbLR, hvLR]; exact ctx.stmt_checkEnv hpR
+    rw [← hpre1, hbLR, hvLR]; exact ctx.stmt_checkEnv hpR hcov.child1Preimage
   have hStmtO :
       .checkEnv (checkEnvModeOf pL.ctx.validator (digestBytesToAddress pL.ctx.binding))
         (ctx.addrSet pO.root) (optAddrSet ctx.addrSet pO.assumptions)
         (optAddrSet ctx.addrSet pO.ctx.axioms) (fun _ => False) (fun _ => False) =
       ctx.stmtOfDigest outDig := by
-    rw [← hpreO, hbLO, hvLO]; exact (ctx.stmt_checkEnv hpO).symm
+    rw [← hpreO, hbLO, hvLO]; exact (ctx.stmt_checkEnv hpO hcov.outputBytes).symm
   have hStruct := structuralJoinRel_of_checks ctx.addrSet_canonical ctx.addrSet_nodeHash
-    ctx.addrSet_merklePath hnode htLA htRA htOA hdiff
-  have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical hax
+    ctx.addrSet_merklePath hcov.structuralNode hnode htLA htRA htOA
+    hcov.leftAsmTree hcov.rightAsmTree hcov.outAsmTree hcov.structuralPaths hdiff
+  have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical
+    hcov.leftAxTree hcov.rightAxTree hcov.outAxTree hax
   refine ⟨castPureTree hStmtO
     (.pairStructural (lk == 1) (rk == 1) hUnl hcL.child hcR.child
       (castPureTree hStmtL buildL) (castPureTree hStmtR buildR) hStruct hAx), ?_⟩
   simp only [castPureTree_childWitnesses, PureAcceptedAggrTree.childWitnesses]
 
 private noncomputable def buildDischargeBindingStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {k : Nat} {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hp : verifyShapeDischargeBinding 1 k (parseAllowedBlob allowedDigest s.allowedBytes).val
       allowedDigest outDig s = 1)
     (hc0 : ChildDigestAccepted k (parseAllowedBlob allowedDigest s.allowedBytes).val
@@ -5675,19 +6343,19 @@ private noncomputable def buildDischargeBindingStep
       .checkEnv (.assumedBinding (digestBytesToAddress pC.ctx.binding))
         (ctx.addrSet pC.root) (optAddrSet ctx.addrSet pC.assumptions)
         (optAddrSet ctx.addrSet pC.ctx.axioms) (fun _ => False) (fun _ => False) := by
-    have h := ctx.stmt_checkEnv hpC; dsimp only at h; rw [hv4] at h
+    have h := ctx.stmt_checkEnv hpC hcov.child0Preimage; dsimp only at h; rw [hv4] at h
     rw [← hpre0]; exact h
   have hStmtB : ctx.stmtOfDigest
       (verifyChildDigestWithFloor 1 0 (parseAllowedBlob allowedDigest s.allowedBytes).val
         allowedDigest s.child1).digest =
       .bindingStmt (digestBytesToAddress pC.ctx.binding) := by
-    rw [← hpre1, hcb]; exact ctx.stmt_binding hpB
+    rw [← hpre1, hcb]; exact ctx.stmt_binding hpB hcov.child1Preimage
   have hStmtO :
       .checkEnv (.validated (digestBytesToAddress pC.ctx.binding))
         (ctx.addrSet pC.root) (optAddrSet ctx.addrSet pC.assumptions)
         (optAddrSet ctx.addrSet pC.ctx.axioms) (fun _ => False) (fun _ => False) =
       ctx.stmtOfDigest outDig := by
-    have h := ctx.stmt_checkEnv hpO; dsimp only at h; rw [hv3] at h
+    have h := ctx.stmt_checkEnv hpO hcov.outputBytes; dsimp only at h; rw [hv3] at h
     rw [← hpreO, hco, hrt, hasm, hax]; exact h.symm
   let tB := ixvmLeafFactToPureTree batchClaim hcB.child (ctx.ixvmLeaf_sound hcB)
   refine ⟨castPureTree hStmtO
@@ -5702,9 +6370,10 @@ private noncomputable def buildDischargeBindingStep
   · exact Or.inr (Or.inl (tB.2 w hB))
 
 private def buildRangeLeafStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hrl : verifyShapeRangeLeaf 1 (parseAllowedBlob allowedDigest s.allowedBytes).val outDig s = 1) :
     { t : PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outDig) //
       t.childWitnesses = [] } := by
@@ -5728,14 +6397,15 @@ private def buildRangeLeafStep
           (glValBytes (aggrParseRange s.outputBytes).lo)
           (glValBytes (aggrParseRange s.outputBytes).hi)) =
       ctx.stmtOfDigest outDig := by
-    rw [hResEq, ← hpreO]; exact (ctx.stmt_range hpRng).symm
+    rw [hResEq, ← hpreO]; exact (ctx.stmt_range hpRng hcov.outputBytes).symm
   refine ⟨castPureTree hStmt (.rangeLeaf hloLeHi hplen hShards), ?_⟩
   rw [castPureTree_childWitnesses]; rfl
 
 private def buildRangeJoinStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hrj : verifyShapeRangeJoin 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest outDig s = 1)
     (hcL : ChildDigestAccepted 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest s.child0
       (verifyChildDigestWithFloor 1 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest s.child0).digest)
@@ -5753,11 +6423,11 @@ private def buildRangeJoinStep
   have hStmtL : ctx.stmtOfDigest (extractRecursiveChildDigest s.child0.claimsBytes) =
       .rangeStmt (ctx.batchIdOf pL.batchDigest) (glValBytes pL.lo) (glValBytes pL.hi)
         (extGlToK pL.residual) := by
-    rw [extractRecursiveChildDigest_of_accepted hcL, ← hpre0]; exact ctx.stmt_range hpL
+    rw [extractRecursiveChildDigest_of_accepted hcL, ← hpre0]; exact ctx.stmt_range hpL hcov.child0Preimage
   have hStmtR : ctx.stmtOfDigest (extractRecursiveChildDigest s.child1.claimsBytes) =
       .rangeStmt (ctx.batchIdOf pL.batchDigest) (glValBytes pL.hi) (glValBytes pR.hi)
         (extGlToK pR.residual) := by
-    rw [extractRecursiveChildDigest_of_accepted hcR, ← hpre1, hbdLR, hmid]; exact ctx.stmt_range hpR
+    rw [extractRecursiveChildDigest_of_accepted hcR, ← hpre1, hbdLR, hmid]; exact ctx.stmt_range hpR hcov.child1Preimage
   have hStmtO :
       .rangeStmt (ctx.batchIdOf pL.batchDigest) (glValBytes pL.lo) (glValBytes pR.hi)
         (sem.residualMonoid.add (extGlToK pL.residual) (extGlToK pR.residual)) =
@@ -5765,15 +6435,16 @@ private def buildRangeJoinStep
     rw [ctx.residualMonoid_eq]
     change _root_.Aggr.AggrNodeStmt.rangeStmt _ _ _ (extGlToK pL.residual + extGlToK pR.residual) = _
     rw [hres, ← hpreO, ← hbdOL, ← hlo, ← hhi]
-    exact (ctx.stmt_range hpO).symm
+    exact (ctx.stmt_range hpO hcov.outputBytes).symm
   refine ⟨castPureTree hStmtO
     (.rangeJoin hcL.child hcR.child (castPureTree hStmtL subL) (castPureTree hStmtR subR)), ?_⟩
   simp only [castPureTree_childWitnesses, PureAcceptedAggrTree.childWitnesses]
 
 private noncomputable def buildRangeRootStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hrr : verifyShapeRangeRoot 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest outDig s = 1)
     (hc0 : ChildDigestAccepted 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest s.child0
       (verifyChildDigestWithFloor 1 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest s.child0).digest)
@@ -5790,7 +6461,7 @@ private noncomputable def buildRangeRootStep
       rw [extractRecursiveChildDigest_of_accepted hc0, ← hpre0, hCnt]
       unfold rangeRootShardCount
       rw [← hlo0, ← hhiK]
-      exact ctx.stmt_range hpRng
+      exact ctx.stmt_range hpRng hcov.child0Preimage
     have hZ : sem.residualMonoid.add (sem.messagesAcc (ctx.batchIdOf pRng.batchDigest))
         (extGlToK pRng.residual) = sem.residualMonoid.zero := by
       rw [ctx.residualMonoid_eq, hMacc]
@@ -5801,9 +6472,10 @@ private noncomputable def buildRangeRootStep
     simp only [castPureTree_childWitnesses, PureAcceptedAggrTree.childWitnesses])
 
 private def buildCrossBindingStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hcb : verifyShapeCrossBinding 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest outDig s = 1)
     (hcL : ChildDigestAccepted 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest s.child0
       (verifyChildDigestWithFloor 1 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest s.child0).digest)
@@ -5842,20 +6514,22 @@ private def buildCrossBindingStep
   have hStmtL : ctx.stmtOfDigest (extractRecursiveChildDigest s.child0.claimsBytes) =
       .checkEnv modeL (ctx.addrSet pL.root) (optAddrSet ctx.addrSet pL.assumptions)
         (optAddrSet ctx.addrSet pL.ctx.axioms) (fun _ => False) (fun _ => False) := by
-    rw [extractRecursiveChildDigest_of_accepted hcL, ← hpre0]; exact ctx.stmt_checkEnv hpL
+    rw [extractRecursiveChildDigest_of_accepted hcL, ← hpre0]; exact ctx.stmt_checkEnv hpL hcov.child0Preimage
   have hStmtR : ctx.stmtOfDigest (extractRecursiveChildDigest s.child1.claimsBytes) =
       .checkEnv modeR (ctx.addrSet pR.root) (optAddrSet ctx.addrSet pR.assumptions)
         (optAddrSet ctx.addrSet pR.ctx.axioms) (fun _ => False) (fun _ => False) := by
-    rw [extractRecursiveChildDigest_of_accepted hcR, ← hpre1]; exact ctx.stmt_checkEnv hpR
+    rw [extractRecursiveChildDigest_of_accepted hcR, ← hpre1]; exact ctx.stmt_checkEnv hpR hcov.child1Preimage
   have hStmtO :
       .checkEnv (.literalClass k) (ctx.addrSet pO.root) (optAddrSet ctx.addrSet pO.assumptions)
         (optAddrSet ctx.addrSet pO.ctx.axioms) (fun _ => False) (fun _ => False) =
       ctx.stmtOfDigest outDig := by
-    have h := ctx.stmt_checkEnv hpO; dsimp only at h; rw [hv5] at h
+    have h := ctx.stmt_checkEnv hpO hcov.outputBytes; dsimp only at h; rw [hv5] at h
     rw [← hpreO]; exact h.symm
   have hStruct := structuralJoinRel_of_checks ctx.addrSet_canonical ctx.addrSet_nodeHash
-    ctx.addrSet_merklePath hnode htLA htRA htOA hdiff
-  have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical hax
+    ctx.addrSet_merklePath hcov.structuralNode hnode htLA htRA htOA
+    hcov.leftAsmTree hcov.rightAsmTree hcov.outAsmTree hcov.structuralPaths hdiff
+  have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical
+    hcov.leftAxTree hcov.rightAxTree hcov.outAxTree hax
   refine ⟨castPureTree hStmtO
     (.crossBinding hcL.child hcR.child
       (castPureTree hStmtL subL) (castPureTree hStmtR subR)
@@ -5863,9 +6537,10 @@ private def buildCrossBindingStep
   simp only [castPureTree_childWitnesses, PureAcceptedAggrTree.childWitnesses]
 
 private def buildCatalogJoinStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hcj : verifyShapeCatalogJoin 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest outDig s = 1)
     (hcL : ChildDigestAccepted 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest s.child0
       (verifyChildDigestWithFloor 1 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest s.child0).digest)
@@ -5897,7 +6572,7 @@ private def buildCatalogJoinStep
       set pC := aggrParseCheckEnv s.child0Preimage
       refine ⟨checkEnvModeOf pC.ctx.validator (digestBytesToAddress pC.ctx.binding),
         ctx.addrSet pC.root, optAddrSet ctx.addrSet pC.ctx.axioms, ?_, ?_, ?_⟩
-      · have h := ctx.stmt_checkEnv hpC; dsimp only at h; rw [hasm] at h
+      · have h := ctx.stmt_checkEnv hpC hcov.child0Preimage; dsimp only at h; rw [hasm] at h
         rw [extractRecursiveChildDigest_of_accepted hcL, ← hpreL]; exact h
       · rcases hv35 with h | h <;> simp [pC, h, checkEnvModeOf, _root_.Aggr.ValidatorMode.isBindingDischarged]
       · intro m
@@ -5905,11 +6580,13 @@ private def buildCatalogJoinStep
             digestBytesToAddress pC.ctx.binding := by
           rcases hv35 with h | h <;> simp [pC, h, checkEnvModeOf, _root_.Aggr.ValidatorMode.bindingOf]
         simp only [memL, hval, digestBytesListMem, digestBytesListToList, List.mem_singleton,
-          exists_eq_left, hbindEq, ctx.catalogMemberOf_checkEnv hpC]
+          exists_eq_left, hbindEq, ctx.catalogMemberOf_checkEnv hpC hcov.child0Preimage]
         exact eq_comm
     · right
-      rw [extractRecursiveChildDigest_of_accepted hcL, ← hpreL, ctx.stmt_catalog hpCat]
-      congr 1; funext m; rw [propext (ctx.catalogSet_canonical htr m)]
+      rw [extractRecursiveChildDigest_of_accepted hcL, ← hpreL, ctx.stmt_catalog hpCat hcov.child0Preimage]
+      congr 1; funext m
+      rw [propext (ctx.catalogSet_canonical htr
+        (by rw [aggrCheckCanonicalTree_val_eq_leaves htr]; exact hcov.leftSubjTree) m)]
       simp [memL, hval]
   have hSR : (∃ mode S Ax,
       ctx.stmtOfDigest (extractRecursiveChildDigest s.child1.claimsBytes) =
@@ -5922,7 +6599,7 @@ private def buildCatalogJoinStep
       set pC := aggrParseCheckEnv s.child1Preimage
       refine ⟨checkEnvModeOf pC.ctx.validator (digestBytesToAddress pC.ctx.binding),
         ctx.addrSet pC.root, optAddrSet ctx.addrSet pC.ctx.axioms, ?_, ?_, ?_⟩
-      · have h := ctx.stmt_checkEnv hpC; dsimp only at h; rw [hasm] at h
+      · have h := ctx.stmt_checkEnv hpC hcov.child1Preimage; dsimp only at h; rw [hasm] at h
         rw [extractRecursiveChildDigest_of_accepted hcR, ← hpreR]; exact h
       · rcases hv35 with h | h <;> simp [pC, h, checkEnvModeOf, _root_.Aggr.ValidatorMode.isBindingDischarged]
       · intro m
@@ -5930,16 +6607,19 @@ private def buildCatalogJoinStep
             digestBytesToAddress pC.ctx.binding := by
           rcases hv35 with h | h <;> simp [pC, h, checkEnvModeOf, _root_.Aggr.ValidatorMode.bindingOf]
         simp only [memR, hval, digestBytesListMem, digestBytesListToList, List.mem_singleton,
-          exists_eq_left, hbindEq, ctx.catalogMemberOf_checkEnv hpC]
+          exists_eq_left, hbindEq, ctx.catalogMemberOf_checkEnv hpC hcov.child1Preimage]
         exact eq_comm
     · right
-      rw [extractRecursiveChildDigest_of_accepted hcR, ← hpreR, ctx.stmt_catalog hpCat]
-      congr 1; funext m; rw [propext (ctx.catalogSet_canonical htr m)]
+      rw [extractRecursiveChildDigest_of_accepted hcR, ← hpreR, ctx.stmt_catalog hpCat hcov.child1Preimage]
+      congr 1; funext m
+      rw [propext (ctx.catalogSet_canonical htr
+        (by rw [aggrCheckCanonicalTree_val_eq_leaves htr]; exact hcov.rightSubjTree) m)]
       simp [memR, hval]
   have hUnion : ∀ m, ctx.catalogSet (aggrParseCatalog s.outputBytes).members m ↔ memL m ∨ memR m := by
     have hu := aggrAssertUnion_sound hvL hvR hun
     intro m
-    rw [ctx.catalogSet_canonical hOT]
+    rw [ctx.catalogSet_canonical hOT
+      (by rw [aggrCheckCanonicalTree_val_eq_leaves hOT]; exact hcov.outSubjTree)]
     constructor
     · rintro ⟨d, hd, rfl⟩
       rcases (hu d).mp hd with hdl | hdr
@@ -5950,14 +6630,15 @@ private def buildCatalogJoinStep
       · exact ⟨d, (hu d).mpr (Or.inr hdr), rfl⟩
   have hStmtO : .catalogStmt (ctx.catalogSet (aggrParseCatalog s.outputBytes).members) =
       ctx.stmtOfDigest outDig := by
-    rw [← hpreO]; exact (ctx.stmt_catalog hpOut).symm
+    rw [← hpreO]; exact (ctx.stmt_catalog hpOut hcov.outputBytes).symm
   refine ⟨castPureTree hStmtO (.catalogJoin hcL.child hcR.child subL subR hSL hSR hUnion), ?_⟩
   simp only [castPureTree_childWitnesses, PureAcceptedAggrTree.childWitnesses]
 
 private def buildDynamicLinkStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hdl : verifyShapeDynamicLink 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest outDig s = 1)
     (hExt : PureVerifiedChild s.child0)
     (hEnv : Ix.Cert.Aggr.SecurityEnvelopeOk (toStarkParams (readSystem s.child0.vkBytes).val.params)) :
@@ -5970,7 +6651,7 @@ private def buildDynamicLinkStep
       (ctx.dynLinkOf pDL).circuit.vkDigest := by
     rw [ctx.dynLink_vkDigest, hvkEq]
   have hStmtO : .dynamicLinkStmt (ctx.dynLinkOf pDL) = ctx.stmtOfDigest outDig := by
-    rw [← hpreO]; exact (ctx.stmt_dynamicLink hpDL).symm
+    rw [← hpreO]; exact (ctx.stmt_dynamicLink hpDL hcov.outputBytes).symm
   cases hbr : pDL.bridge with
   | noBridge =>
     have hNoBr : (ctx.dynLinkOf pDL).bridge?.isSome → (none : Option { wB : ChildProofWitness // PureVerifiedChild wB }).isSome := by
@@ -5995,9 +6676,10 @@ private def buildDynamicLinkStep
     · exact Or.inr ⟨by simp, rfl⟩
 
 private noncomputable def buildDischargeEvalMode2Step
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hsh : s.shape = 18)
     (rec0 : stepHasRecChild0 s = 1 →
       { t : PureAcceptedAggrTree sem batchClaim
@@ -6099,7 +6781,7 @@ private noncomputable def buildDischargeEvalMode2Step
       .checkEnv (.validated (digestBytesToAddress p0.ctx.binding))
         (fun x => x = digestBytesToAddress pC1.root) (fun _ => False)
         (optAddrSet ctx.addrSet pC1.ctx.axioms) (fun _ => False) (fun _ => False) := by
-    have h := ctx.stmt_check hpC1; dsimp only at h; rw [hv3, hasm1, ← hbd1] at h
+    have h := ctx.stmt_check hpC1 hcov.child1Preimage; dsimp only at h; rw [hv3, hasm1, ← hbd1] at h
     rw [← hpre1]; exact h
   have hEvalValid : sem.EvalValid mode0.bindingOf
       (optAddrSet ctx.addrSet pC1.ctx.axioms) (ctx.evalLeafOf rem.removed) := by
@@ -6129,11 +6811,12 @@ private noncomputable def buildDischargeEvalMode2Step
         (digestBytesToAddress pC1.root) :=
       hHolds.1 trivial (digestBytesToAddress pC1.root) rfl
     rw [checkEnvModeOf_bindingOf_eval hv0Cases]
-    exact ctx.eqCheck_to_evalValid hpreLeaf hpLeaf heqRec hChk
+    exact ctx.eqCheck_to_evalValid hcov.extraPreimage0 hpreLeaf hpLeaf heqRec hChk
   let tD : PureAcceptedAggrTree sem batchClaim
       (.evalDischargerStmt mode0.bindingOf (optAddrSet ctx.addrSet pC1.ctx.axioms)
         (ctx.evalLeafOf rem.removed)) := .evalDischargerLeaf hc1.child hEvalValid
-  have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical hax
+  have hAx := aggrAssertAxiomsMerge_sound ctx.addrSet_canonical
+    hcov.leftAxTree hcov.rightAxTree hcov.outAxTree hax
   cases heval : pOut.evalOpt with
   | some evalAfter =>
     have hvalEq : pOut.ctx.validator = p0.ctx.validator := by
@@ -6146,7 +6829,7 @@ private noncomputable def buildDischargeEvalMode2Step
           (optAddrSet ctx.addrSet pOut.ctx.axioms) (optEvalSet ctx.evalSet pOut.evalOpt)
           (optLinkedSet ctx.linkedSet p0.linked) =
         ctx.stmtOfDigest outDig := by
-      have h := ctx.stmt_evalDischargeOut hpOut; dsimp only at h
+      have h := ctx.stmt_evalDischargeOut hpOut hcov.outputBytes; dsimp only at h
       rw [hvalEq, ← hbind, ← htgt, ← hasm, ← hlnkEq] at h
       rw [← hpreO]; exact h.symm
     let tree := castPureTree hStmtOut
@@ -6198,7 +6881,7 @@ private noncomputable def buildDischargeEvalMode2Step
             (ctx.evalTargetSet p0.tag p0.target) (optAddrSet ctx.addrSet p0.assumptions)
             (optAddrSet ctx.addrSet pOut.ctx.axioms) (fun _ => False) (fun _ => False) =
           ctx.stmtOfDigest outDig := by
-        have h := ctx.stmt_evalDischargeOut hpOut; dsimp only at h
+        have h := ctx.stmt_evalDischargeOut hpOut hcov.outputBytes; dsimp only at h
         rw [hvOut, heval, hlo, ← hbind, ← htgt, ← hasm] at h
         rw [← hpreO]; exact h.symm
       let tree := castPureTree hStmtOut
@@ -6224,7 +6907,7 @@ private noncomputable def buildDischargeEvalMode2Step
             (optAddrSet ctx.addrSet pOut.ctx.axioms) (fun _ => False)
             (optLinkedSet ctx.linkedSet p0.linked) =
           ctx.stmtOfDigest outDig := by
-        have h := ctx.stmt_evalDischargeOut hpOut; dsimp only at h
+        have h := ctx.stmt_evalDischargeOut hpOut hcov.outputBytes; dsimp only at h
         rw [hvEq, heval, ← hbind, ← htgt, ← hasm, ← hlnkEq] at h
         rw [← hpreO]; exact h.symm
       let tree := castPureTree hStmtOut
@@ -6242,9 +6925,10 @@ private noncomputable def buildDischargeEvalMode2Step
       · exact Or.inr (Or.inl rfl)
 
 private noncomputable def buildDischargeEvalStep
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hsh : s.shape = 18)
     (hde : verifyShapeDischargeEval 1 (parseAllowedBlob allowedDigest s.allowedBytes).val allowedDigest outDig s = 1)
     (rec0 : stepHasRecChild0 s = 1 →
@@ -6285,7 +6969,7 @@ private noncomputable def buildDischargeEvalStep
       .checkEnv mode0 (ctx.evalTargetSet p0.tag p0.target) (optAddrSet ctx.addrSet p0.assumptions)
         (optAddrSet ctx.addrSet p0.ctx.axioms) (ctx.evalSet p0.evalRoot)
         (optLinkedSet ctx.linkedSet p0.linked) := by
-    rw [← hpre0]; exact ctx.stmt_evalAssumed hp0
+    rw [← hpre0]; exact ctx.stmt_evalAssumed hp0 hcov.child0Preimage
   have hSub0 : { t : PureAcceptedAggrTree sem batchClaim
       (.checkEnv mode0 (ctx.evalTargetSet p0.tag p0.target) (optAddrSet ctx.addrSet p0.assumptions)
         (optAddrSet ctx.addrSet p0.ctx.axioms) (ctx.evalSet p0.evalRoot)
@@ -6317,12 +7001,13 @@ private noncomputable def buildDischargeEvalStep
       refine ⟨castPureTree hEq (rec0 hr0).1, fun w hw => ?_⟩
       rw [castPureTree_childWitnesses] at hw
       exact Or.inr ⟨hr0, hw⟩
-  have hRemRel := evalRemoveRel_of_canonical ctx.evalSet_canonical ctx.evalLeafOf_inj ht0 ht1 hrem
+  have hRemRel := evalRemoveRel_of_canonical ctx.evalSet_canonical ctx.evalLeafOf_inj ht0 ht1
+    hcov.leftSubjTree hcov.rightSubjTree (hcov.2 hsh) hrem
   have hiso := aggrParseEvalDischargeOut_isolation hpOut
   by_cases h228 : (readU8 s.child1Preimage).val = 228
   · have hm2 := hmodes.resolve_right fun h => by rw [h228] at h; cases h.1
     obtain ⟨_, hpC1, hv3, _, hbd1, hasm1, heqRec, hlnkEq, hax⟩ := hm2
-    let res := buildDischargeEvalMode2Step ctx hsh rec0 rec1 hk1 hc0 hc1 hpre1 hpreO hp0 hpOut
+    let res := buildDischargeEvalMode2Step ctx hcov hsh rec0 rec1 hk1 hc0 hc1 hpre1 hpreO hp0 hpOut
       hbind htgt hasm hpreLeaf hpLeaf hv0Cases hSub0 hRemRel hpC1 hv3 hbd1 hasm1 heqRec hlnkEq hax
     refine ⟨res.1, fun w hw => ?_⟩
     rcases res.2 w hw with rfl | rfl | h0
@@ -6341,7 +7026,7 @@ private noncomputable def buildDischargeEvalStep
       simpa [hk1eq] using hc1
     have hStmtDL : ctx.stmtOfDigest (extractRecursiveChildDigest s.child1.claimsBytes) =
         .dynamicLinkStmt (ctx.dynLinkOf pDL) := by
-      rw [extractRecursiveChildDigest_of_accepted hc1', ← hpre1]; exact ctx.stmt_dynamicLink hpDL
+      rw [extractRecursiveChildDigest_of_accepted hc1', ← hpre1]; exact ctx.stmt_dynamicLink hpDL hcov.child1Preimage
     have hAxEq : p0.ctx.axioms = pOut.ctx.axioms := by
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hax⟩ := hm3.2.2.2
       unfold aggrAssertAxiomsMerge at hax
@@ -6367,6 +7052,7 @@ private noncomputable def buildDischargeEvalStep
     | someBridge dlSpec dlBind tgtConst codec certConst =>
       set entryAddr := aggrLinkedEntryAddr pDL.vkDigest pDL.entryIdx codec tgtConst certConst
         pLeaf.typ dlSpec dlBind
+      obtain ⟨hMemEntry, hMemEntryLeaf⟩ := hcov.linkedEntry hbr
       have hRecAndLnk : sem.LinkedRecords (ctx.dynLinkOf pDL) mode0.bindingOf
           (ctx.evalLeafOf rem.removed) (ctx.linkedEntryOf entryAddr) ∧
           _root_.Aggr.LinkedMergeRel (optLinkedSet ctx.linkedSet p0.linked)
@@ -6377,9 +7063,10 @@ private noncomputable def buildDischargeEvalStep
         injection hbr' with e1 e2 e3 e4 e5
         subst e1; subst e2; subst e3; subst e4; subst e5
         refine ⟨?_, aggrAssertLinkedMerge_some_sound ctx.linkedSet_leaf ctx.linkedSet_canonical
-          (validDigestBytes_bytesToAddr _) hlnkMerge⟩
+          (validDigestBytes_bytesToAddr _) hMemEntryLeaf hcov.leftAsmTree hcov.rightAsmTree hlnkMerge⟩
         rw [checkEnvModeOf_bindingOf_eval hv0Cases]
-        exact ctx.linkedRecords_sound hpreLeaf rfl hpLeaf hcirc hbr hvk hent hsp hbd hcod hpin hpout
+        exact ctx.linkedRecords_sound hcov.extraPreimage0 hMemEntry hpreLeaf rfl hpLeaf hcirc hbr
+          hvk hent hsp hbd hcod hpin hpout
       have hStmtOut :
           .checkEnv (checkEnvModeOf (if p0.ctx.validator = 10 ∨ p0.ctx.validator = 12 then 12 else 13)
               (digestBytesToAddress p0.ctx.binding))
@@ -6387,7 +7074,7 @@ private noncomputable def buildDischargeEvalStep
             (optAddrSet ctx.addrSet p0.ctx.axioms) (optEvalSet ctx.evalSet pOut.evalOpt)
             (optLinkedSet ctx.linkedSet pOut.linkedOpt) =
           ctx.stmtOfDigest outDig := by
-        have h := ctx.stmt_evalDischargeOut hpOut; dsimp only at h
+        have h := ctx.stmt_evalDischargeOut hpOut hcov.outputBytes; dsimp only at h
         rw [hvOut, ← hbind, ← htgt, ← hasm, ← hAxEq] at h
         rw [← hpreO]; exact h.symm
       let tree := castPureTree hStmtOut
@@ -6404,14 +7091,15 @@ private noncomputable def buildDischargeEvalStep
         · exact Or.inr (Or.inr (Or.inl hrec))
       · exact Or.inr (Or.inr (Or.inr ⟨hr1, h1⟩))
 
-/-- Single-step concrete 19-shape builder: given `AggregateStepAccepted allowedDigest outDig s`
-and recursive tree builders `rec0`/`rec1` for any `kind = 1` children of `s`, constructs
-`PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outDig)` together with child-witness
-provenance across all 19 shapes (`0..18`). -/
+/-- Single-step concrete 19-shape builder: given `AggregateStepAccepted allowedDigest outDig s`,
+witness-local coverage `AggrStepCovered tbl s`, and recursive tree builders `rec0`/`rec1` for any
+`kind = 1` children of `s`, constructs `PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outDig)`
+together with child-witness provenance across all 19 shapes (`0..18`). -/
 private noncomputable def buildStepPureWithWitnesses
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {s : AggrStepWitness}
+    (hcov : AggrStepCovered tbl s)
     (hstep : AggregateStepAccepted allowedDigest outDig s)
     (rec0 : stepHasRecChild0 s = 1 →
       { t : PureAcceptedAggrTree sem batchClaim
@@ -6450,7 +7138,7 @@ private noncomputable def buildStepPureWithWitnesses
     simp only [hsh] at hp; obtain ⟨hpf, hcL, hcR⟩ := hp
     let lTree := ixvmLeafFactToPureTree batchClaim hcL.child (ctx.ixvmLeaf_sound hcL)
     let rTree := ixvmLeafFactToPureTree batchClaim hcR.child (ctx.ixvmLeaf_sound hcR)
-    let res := buildPairFlatStep ctx hpf hcL hcR lTree.1 rTree.1
+    let res := buildPairFlatStep ctx hcov hpf hcL hcR lTree.1 rTree.1
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6463,7 +7151,7 @@ private noncomputable def buildStepPureWithWitnesses
     have hr1 : stepHasRecChild1 s = 1 := by simp [stepHasRecChild1, hsh]
     let lTree := ixvmLeafFactToPureTree batchClaim hcL.child (ctx.ixvmLeaf_sound hcL)
     let rTree := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hcR)) (rec1 hr1).1
-    let res := buildPairFlatStep ctx hpf hcL hcR lTree.1 rTree
+    let res := buildPairFlatStep ctx hcov hpf hcL hcR lTree.1 rTree
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [rTree, castPureTree_childWitnesses, List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6476,7 +7164,7 @@ private noncomputable def buildStepPureWithWitnesses
     have hr0 : stepHasRecChild0 s = 1 := by simp [stepHasRecChild0, hsh]
     let lTree := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hcL)) (rec0 hr0).1
     let rTree := ixvmLeafFactToPureTree batchClaim hcR.child (ctx.ixvmLeaf_sound hcR)
-    let res := buildPairFlatStep ctx hpf hcL hcR lTree rTree.1
+    let res := buildPairFlatStep ctx hcov hpf hcL hcR lTree rTree.1
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [lTree, castPureTree_childWitnesses, List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6490,7 +7178,7 @@ private noncomputable def buildStepPureWithWitnesses
     have hr1 : stepHasRecChild1 s = 1 := by simp [stepHasRecChild1, hsh]
     let lTree := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hcL)) (rec0 hr0).1
     let rTree := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hcR)) (rec1 hr1).1
-    let res := buildPairFlatStep ctx hpf hcL hcR lTree rTree
+    let res := buildPairFlatStep ctx hcov hpf hcL hcR lTree rTree
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [lTree, rTree, castPureTree_childWitnesses, List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6502,7 +7190,7 @@ private noncomputable def buildStepPureWithWitnesses
     simp only [hsh] at hp; obtain ⟨hps, hcL, hcR⟩ := hp
     let lTree := ixvmLeafFactToPureTree batchClaim hcL.child (ctx.ixvmLeaf_sound hcL)
     let rTree := ixvmLeafFactToPureTree batchClaim hcR.child (ctx.ixvmLeaf_sound hcR)
-    let res := buildPairStructuralStep ctx hps hcL hcR lTree.1 rTree.1
+    let res := buildPairStructuralStep ctx hcov hps hcL hcR lTree.1 rTree.1
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6515,7 +7203,7 @@ private noncomputable def buildStepPureWithWitnesses
     have hr1 : stepHasRecChild1 s = 1 := by simp [stepHasRecChild1, hsh]
     let lTree := ixvmLeafFactToPureTree batchClaim hcL.child (ctx.ixvmLeaf_sound hcL)
     let rTree := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hcR)) (rec1 hr1).1
-    let res := buildPairStructuralStep ctx hps hcL hcR lTree.1 rTree
+    let res := buildPairStructuralStep ctx hcov hps hcL hcR lTree.1 rTree
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [rTree, castPureTree_childWitnesses, List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6528,7 +7216,7 @@ private noncomputable def buildStepPureWithWitnesses
     have hr0 : stepHasRecChild0 s = 1 := by simp [stepHasRecChild0, hsh]
     let lTree := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hcL)) (rec0 hr0).1
     let rTree := ixvmLeafFactToPureTree batchClaim hcR.child (ctx.ixvmLeaf_sound hcR)
-    let res := buildPairStructuralStep ctx hps hcL hcR lTree rTree.1
+    let res := buildPairStructuralStep ctx hcov hps hcL hcR lTree rTree.1
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [lTree, castPureTree_childWitnesses, List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6542,7 +7230,7 @@ private noncomputable def buildStepPureWithWitnesses
     have hr1 : stepHasRecChild1 s = 1 := by simp [stepHasRecChild1, hsh]
     let lTree := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hcL)) (rec0 hr0).1
     let rTree := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hcR)) (rec1 hr1).1
-    let res := buildPairStructuralStep ctx hps hcL hcR lTree rTree
+    let res := buildPairStructuralStep ctx hcov hps hcL hcR lTree rTree
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [lTree, rTree, castPureTree_childWitnesses, List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6552,14 +7240,14 @@ private noncomputable def buildStepPureWithWitnesses
     · exact Or.inr (Or.inr ⟨hr1, hR⟩)
   | 10 =>
     simp only [hsh] at hp; obtain ⟨hrl, _, _, _, _, _⟩ := hp
-    let res := buildRangeLeafStep ctx hrl
+    let res := buildRangeLeafStep ctx hcov hrl
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; cases hw
   | 11 =>
     simp only [hsh] at hp; obtain ⟨hrj, hcL, hcR, _⟩ := hp
     have hr0 : stepHasRecChild0 s = 1 := by simp [stepHasRecChild0, hsh]
     have hr1 : stepHasRecChild1 s = 1 := by simp [stepHasRecChild1, hsh]
-    let res := buildRangeJoinStep ctx hrj hcL hcR (rec0 hr0).1 (rec1 hr1).1
+    let res := buildRangeJoinStep ctx hcov hrj hcL hcR (rec0 hr0).1 (rec1 hr1).1
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6570,7 +7258,7 @@ private noncomputable def buildStepPureWithWitnesses
   | 12 =>
     simp only [hsh] at hp; obtain ⟨hrr, hc0, _, _⟩ := hp
     have hr0 : stepHasRecChild0 s = 1 := by simp [stepHasRecChild0, hsh]
-    let res := buildRangeRootStep ctx hrr hc0 (rec0 hr0).1
+    let res := buildRangeRootStep ctx hcov hrr hc0 (rec0 hr0).1
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [List.mem_cons] at hw
     rcases hw with rfl | hSub
@@ -6579,7 +7267,7 @@ private noncomputable def buildStepPureWithWitnesses
   | 13 =>
     simp only [hsh] at hp; obtain ⟨hdb, hc0, hcB, _, _⟩ := hp
     let tC := ixvmLeafFactToPureTree batchClaim hc0.child (ctx.ixvmLeaf_sound hc0)
-    let res := buildDischargeBindingStep ctx hdb hc0 hcB tC.1
+    let res := buildDischargeBindingStep ctx hcov hdb hc0 hcB tC.1
     refine ⟨res.1, fun w hw => ?_⟩
     rcases res.2 w hw with rfl | rfl | hC
     · exact Or.inl (by simp [StepUsesChild, hsh])
@@ -6589,7 +7277,7 @@ private noncomputable def buildStepPureWithWitnesses
     simp only [hsh] at hp; obtain ⟨hdb, hc0, hcB, _, _⟩ := hp
     have hr0 : stepHasRecChild0 s = 1 := by simp [stepHasRecChild0, hsh]
     let tC := castPureTree (congrArg ctx.stmtOfDigest (extractRecursiveChildDigest_of_accepted hc0)) (rec0 hr0).1
-    let res := buildDischargeBindingStep ctx hdb hc0 hcB tC
+    let res := buildDischargeBindingStep ctx hcov hdb hc0 hcB tC
     refine ⟨res.1, fun w hw => ?_⟩
     rcases res.2 w hw with rfl | rfl | hC
     · exact Or.inl (by simp [StepUsesChild, hsh])
@@ -6599,7 +7287,7 @@ private noncomputable def buildStepPureWithWitnesses
     simp only [hsh] at hp; obtain ⟨hcb, hcL, hcR, _⟩ := hp
     have hr0 : stepHasRecChild0 s = 1 := by simp [stepHasRecChild0, hsh]
     have hr1 : stepHasRecChild1 s = 1 := by simp [stepHasRecChild1, hsh]
-    let res := buildCrossBindingStep ctx hcb hcL hcR (rec0 hr0).1 (rec1 hr1).1
+    let res := buildCrossBindingStep ctx hcov hcb hcL hcR (rec0 hr0).1 (rec1 hr1).1
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6611,7 +7299,7 @@ private noncomputable def buildStepPureWithWitnesses
     simp only [hsh] at hp; obtain ⟨hcj, hcL, hcR⟩ := hp
     have hr0 : stepHasRecChild0 s = 1 := by simp [stepHasRecChild0, hsh]
     have hr1 : stepHasRecChild1 s = 1 := by simp [stepHasRecChild1, hsh]
-    let res := buildCatalogJoinStep ctx hcj hcL hcR (rec0 hr0).1 (rec1 hr1).1
+    let res := buildCatalogJoinStep ctx hcov hcj hcL hcR (rec0 hr0).1 (rec1 hr1).1
     refine ⟨res.1, fun w hw => ?_⟩
     rw [res.2] at hw; simp only [List.cons_append, List.mem_cons, List.mem_append] at hw
     rcases hw with rfl | rfl | hL | hR
@@ -6621,12 +7309,12 @@ private noncomputable def buildStepPureWithWitnesses
     · exact Or.inr (Or.inr ⟨hr1, hR⟩)
   | 17 =>
     simp only [hsh] at hp; obtain ⟨hdl, hExt, hEnv⟩ := hp
-    let res := buildDynamicLinkStep ctx hdl hExt hEnv
+    let res := buildDynamicLinkStep ctx hcov hdl hExt hEnv
     refine ⟨res.1, fun w hw => ?_⟩
     exact Or.inl (by simpa [StepUsesChild, hsh] using res.2 w hw)
   | 18 =>
     simp only [hsh] at hp; obtain ⟨hde, _, _, _, _⟩ := hp
-    let res := buildDischargeEvalStep ctx hsh hde rec0 rec1
+    let res := buildDischargeEvalStep ctx hcov hsh hde rec0 rec1
     refine ⟨res.1, fun w hw => ?_⟩
     rcases res.2 w hw with rfl | rfl | h0 | h1
     · exact Or.inl (by simp [StepUsesChild, hsh])
@@ -6661,15 +7349,16 @@ private theorem aggregateRootAccepted_step2_inv {ad od s sub0 sub1}
   | step2 hr0 hr1 hs h0 h1 => exact ⟨hr0, hr1, hs, h0, h1⟩
 
 private noncomputable def buildPureWithWitnesses
-    {sem batchClaim allowedDigest}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) :
+    {sem batchClaim allowedDigest} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl) :
     ∀ {outDig : Digest32Words} {t : AggrTreeWitness},
       AggregateRootAccepted allowedDigest outDig t →
+      AggrTreeCovered tbl t →
       { tree : PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outDig) //
         ∀ w ∈ tree.childWitnesses, TreeUsesChild t w }
-  | _, .step0 s, hacc =>
+  | _, .step0 s, hacc, hcov =>
       have hinv := aggregateRootAccepted_step0_inv hacc
-      let res := buildStepPureWithWitnesses ctx hinv.2.2
+      let res := buildStepPureWithWitnesses ctx hcov hinv.2.2
         (fun h => by rw [hinv.1] at h; cases h)
         (fun h => by rw [hinv.2.1] at h; cases h)
       ⟨res.1, fun w hw => by
@@ -6677,12 +7366,12 @@ private noncomputable def buildPureWithWitnesses
         · exact hstepW
         · rw [hinv.1] at h; cases h
         · rw [hinv.2.1] at h; cases h⟩
-  | _, .step1 s sub, hacc =>
+  | _, .step1 s sub, hacc, hcov =>
       have hinv := aggregateRootAccepted_step1_inv hacc
       if hr0 : stepHasRecChild0 s = 1 then
         have hleft := hinv.2.resolve_right (fun h => by rw [hr0] at h; cases h.1)
-        let subRes := buildPureWithWitnesses ctx hleft.2.2
-        let res := buildStepPureWithWitnesses ctx hinv.1
+        let subRes := buildPureWithWitnesses ctx hleft.2.2 hcov.2
+        let res := buildStepPureWithWitnesses ctx hcov.1 hinv.1
           (fun _ => ⟨subRes.1, fun _ h => h⟩)
           (fun h => by rw [hleft.2.1] at h; cases h)
         ⟨res.1, fun w hw => by
@@ -6692,8 +7381,8 @@ private noncomputable def buildPureWithWitnesses
           · rw [hleft.2.1] at h; cases h⟩
       else
         have hright := hinv.2.resolve_left (fun h => hr0 h.1)
-        let subRes := buildPureWithWitnesses ctx hright.2.2
-        let res := buildStepPureWithWitnesses ctx hinv.1
+        let subRes := buildPureWithWitnesses ctx hright.2.2 hcov.2
+        let res := buildStepPureWithWitnesses ctx hcov.1 hinv.1
           (fun h => absurd h hr0)
           (fun _ => ⟨subRes.1, fun _ h => h⟩)
         ⟨res.1, fun w hw => by
@@ -6701,11 +7390,11 @@ private noncomputable def buildPureWithWitnesses
           · exact Or.inl hstepW
           · exact absurd h hr0
           · exact Or.inr (subRes.2 w hsubW)⟩
-  | _, .step2 s sub0 sub1, hacc =>
+  | _, .step2 s sub0 sub1, hacc, hcov =>
       have hinv := aggregateRootAccepted_step2_inv hacc
-      let sub0Res := buildPureWithWitnesses ctx hinv.2.2.2.1
-      let sub1Res := buildPureWithWitnesses ctx hinv.2.2.2.2
-      let res := buildStepPureWithWitnesses ctx hinv.2.2.1
+      let sub0Res := buildPureWithWitnesses ctx hinv.2.2.2.1 hcov.2.1
+      let sub1Res := buildPureWithWitnesses ctx hinv.2.2.2.2 hcov.2.2
+      let res := buildStepPureWithWitnesses ctx hcov.1 hinv.2.2.1
         (fun _ => ⟨sub0Res.1, fun _ h => h⟩)
         (fun _ => ⟨sub1Res.1, fun _ h => h⟩)
       ⟨res.1, fun w hw => by
@@ -6716,29 +7405,33 @@ private noncomputable def buildPureWithWitnesses
 
 /-- **Concrete Structural 19-Shape Recursive Builder (`buildPureAcceptedAggrTree`):**
 Constructs a `PureAcceptedAggrTree` directly by structural recursion on `t : AggrTreeWitness`,
-discharging every shape's checks (`0..18`) from `AggregateRootAccepted`. -/
+discharging every shape's checks (`0..18`) from `AggregateRootAccepted` and witness-local
+preimage coverage `AggrTreeCovered tbl t`. -/
 noncomputable def buildPureAcceptedAggrTree
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {t : AggrTreeWitness}
-    (hacc : AggregateRootAccepted allowedDigest outDig t) :
+    (hacc : AggregateRootAccepted allowedDigest outDig t)
+    (hcov : AggrTreeCovered tbl t) :
     PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outDig) :=
-  (buildPureWithWitnesses ctx hacc).1
+  (buildPureWithWitnesses ctx hacc hcov).1
 
-/-- Every `ChildProofWitness` carried in `buildPureAcceptedAggrTree ctx hacc` comes from
+/-- Every `ChildProofWitness` carried in `buildPureAcceptedAggrTree ctx hacc hcov` comes from
 a step in `t` (`TreeUsesChild t w`). -/
 theorem buildPureAcceptedAggrTree_childWitnesses
-    {sem batchClaim allowedDigest outDig}
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest)
+    {sem batchClaim allowedDigest outDig} {tbl : List ByteArray}
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
     {t : AggrTreeWitness}
-    (hacc : AggregateRootAccepted allowedDigest outDig t) :
-    ∀ w ∈ (buildPureAcceptedAggrTree ctx hacc).childWitnesses, TreeUsesChild t w :=
-  (buildPureWithWitnesses ctx hacc).2
+    (hacc : AggregateRootAccepted allowedDigest outDig t)
+    (hcov : AggrTreeCovered tbl t) :
+    ∀ w ∈ (buildPureAcceptedAggrTree ctx hacc hcov).childWitnesses, TreeUsesChild t w :=
+  (buildPureWithWitnesses ctx hacc hcov).2
 
 /-- **Concrete Pure Aggregation Tree Soundness (`verifyAggregateRoot_to_pureAcceptedAggrTree`):**
-Given `verifyAggregateRoot allowedDigest outClaimDigest t = 1` and the semantic bridge context
-`ctx`, structurally builds `PureAcceptedAggrTree` across all 19 shapes (`0..18`) and derives
-`Aggr.AggrDerivation19` and `Aggr.AggrNodeHolds`. -/
+Given `verifyAggregateRoot allowedDigest outClaimDigest t = 1`, witness-local preimage coverage
+`AggrTreeCovered tbl t`, and the semantic bridge context `ctx`, structurally builds
+`PureAcceptedAggrTree` across all 19 shapes (`0..18`) and derives `Aggr.AggrDerivation19`
+and `Aggr.AggrNodeHolds`. -/
 theorem verifyAggregateRoot_to_pureAcceptedAggrTree
     {sem : _root_.Aggr.AggrSemantics _root_.Address _root_.Address Ix.DynamicLink.EvalAssumption
       _root_.Address Ix.Cert.MultiStark.K Ix.DynamicLink.DynamicLinkStatement
@@ -6746,15 +7439,16 @@ theorem verifyAggregateRoot_to_pureAcceptedAggrTree
     {batchClaim : Nat → _root_.Aggr.ValidatorMode _root_.Address → (_root_.Address → Prop) →
       (_root_.Address → Prop) → (_root_.Address → Prop) →
       (Ix.DynamicLink.EvalAssumption → Prop) → Prop}
-    {allowedDigest outClaimDigest : Digest32Words} {t : AggrTreeWitness}
+    {allowedDigest outClaimDigest : Digest32Words} {t : AggrTreeWitness} {tbl : List ByteArray}
     (hok : verifyAggregateRoot allowedDigest outClaimDigest t = 1)
-    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest) :
+    (ctx : AggrTreeBuildCtx sem batchClaim allowedDigest tbl)
+    (hcov : AggrTreeCovered tbl t) :
     AggregateRootAccepted allowedDigest outClaimDigest t ∧
     Nonempty (PureAcceptedAggrTree sem batchClaim (ctx.stmtOfDigest outClaimDigest)) ∧
     _root_.Aggr.AggrDerivation19 sem batchClaim (ctx.stmtOfDigest outClaimDigest) ∧
     _root_.Aggr.AggrNodeHolds sem (ctx.stmtOfDigest outClaimDigest) := by
   have hacc := verifyAggregateRoot_sound allowedDigest hok
-  let htree := buildPureAcceptedAggrTree ctx hacc
+  let htree := buildPureAcceptedAggrTree ctx hacc hcov
   have hderiv := htree.toDerivation19
   exact ⟨hacc, ⟨htree⟩, hderiv, _root_.Aggr.aggrDerivation19_invariant hderiv⟩
 

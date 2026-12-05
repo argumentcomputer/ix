@@ -203,6 +203,38 @@ theorem heightsMax_le : ∀ (hs : NatList) (g : Nat), (∀ x ∈ hs.toL, x ≤ g
     have h2 := heightsMax_le rest g (fun y hy => hall y (by simp [NatList.toL, hy]))
     split <;> omega
 
+def HeightsDesc (prevH : Nat) : NatList → Prop
+  | .nil => True
+  | .cons h rest => h ≤ prevH ∧ HeightsDesc h rest
+
+theorem heightsDesc_insertHeightDesc : ∀ (hs : NatList) (lh prevH : Nat),
+    HeightsDesc prevH hs → lh ≤ prevH → HeightsDesc prevH (insertHeightDesc hs lh)
+  | .nil, lh, prevH, _, hle => ⟨hle, trivial⟩
+  | .cons h rest, lh, prevH, ⟨hh, hrest⟩, hle => by
+    simp only [insertHeightDesc]
+    split
+    · exact ⟨hh, hrest⟩
+    · split
+      · rename_i hlt
+        exact ⟨hle, Nat.le_of_lt hlt, hrest⟩
+      · rename_i hne hge
+        exact ⟨hh, heightsDesc_insertHeightDesc rest lh h hrest (by omega)⟩
+
+theorem heightsDesc_collectHeightsDesc : ∀ (lds : NatList) (lb : Nat) (acc : NatList)
+    (prevH : Nat), HeightsDesc prevH acc → (∀ ld ∈ lds.toL, ld + lb ≤ prevH) →
+    HeightsDesc prevH (collectHeightsDesc lds lb acc)
+  | .nil, _, _, _, hacc, _ => hacc
+  | .cons ld rest, lb, acc, prevH, hacc, hall =>
+    heightsDesc_collectHeightsDesc rest lb _ prevH
+      (heightsDesc_insertHeightDesc acc (ld + lb) prevH hacc (hall ld (by simp [NatList.toL])))
+      (fun x hx => hall x (by simp [NatList.toL, hx]))
+
+theorem bucketsDesc_buildInitBuckets : ∀ (hs : NatList) (ow : ExtGlList) (prevH : Nat),
+    HeightsDesc prevH hs → BucketsDesc prevH (buildInitBuckets hs ow)
+  | .nil, _, _, _ => trivial
+  | .cons h rest, ow, _, ⟨hh, hrest⟩ =>
+    ⟨hh, bucketsDesc_buildInitBuckets rest ow h hrest⟩
+
 theorem tncFuel_le : ∀ (f n pow k : Nat), tensorNumChallengesFuel f n pow k ≤ k + f
   | 0, _, _, _ => by simp [tensorNumChallengesFuel]
   | f + 1, n, pow, k => by
@@ -747,6 +779,7 @@ theorem pcs_fri_verify_refines (L : PcsEntryLeaves)
     (repExtList_mono (y29.trans y42) hbetR) hfe hpin01 hz0
     (onesList_one _) (by rw [onesList_len, hbLen, hnR])
     (by rw [sibs_len, hbLen, hnR]) hg32 (by rw [hbLen, merkleCapListLen_toL]; omega)
+    (bucketsDesc_buildInitBuckets _ _ _ (heightsDesc_collectHeightsDesc _ _ _ _ trivial hfitAll))
     evQL (bnd (sub% hcl))
   -- the commit phase openings
   have hstWf : ∀ st ∈ opening.commitPhaseOpenings.toL,
