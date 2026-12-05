@@ -98,8 +98,8 @@ theorem assert_digest_refines {d : DigestBytes} {n : Nat} {material : ByteList}
   refine ⟨en.trans ((Heap.Extends.snoc _ _).trans (et.trans ((Heap.Extends.snoc _ _).trans
     (eh.trans ((Heap.Extends.snoc _ _).trans (Heap.Extends.snoc _ _)))))), ?_⟩
   by_cases eq : d = vkDigestOfMaterial n material
-  · simp only [Mmcs.digestBytesEq_eq, eq, if_true]
-  · rw [Mmcs.digestBytesEq_eq, if_neg eq] at hflag
+  · rw [Mmcs.digestBytesEq_eq, ite_eq_left eq]
+  · rw [Mmcs.digestBytesEq_eq, ite_eq_right eq] at hflag
     exact (zero_ne_one (Value.field.inj (hflag.symm.trans hone))).elim
 
 end Refine.VkDigest
