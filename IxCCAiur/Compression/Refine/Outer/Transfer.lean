@@ -131,7 +131,7 @@ private theorem subArm_closed {w₁ w₂ : World F} {S : String → Prop} {types
     (h : ∀ a ∈ arms, SubClosed w₁ w₂ S types a.2)
     (sel : SourceSemantics.selectArm w types heap v arms = .ok (some (bindings, body))) :
     SubClosed w₁ w₂ S types body := by
-  obtain ⟨p, hp⟩ := selectArm_mem sel
+  obtain ⟨p, hp⟩ := MultiStarkSource.Transfer.selectArm_mem sel
   exact h _ hp
 
 /-- **One-way observed derivation transfer**: moves an `ObsFn` derivation in `w₁` to `w₂`
@@ -273,11 +273,13 @@ private theorem wellFormed_mono {A : Type} {e₁ e₂ : String → Option Aiur.E
     | none => simp [he₁] at h
     | some d =>
       have he₂ := hmono n d he₁
-      simp only [he₁, he₂, Option.bind_some] at h ⊢
+      rw [he₁, he₂] at h ⊢
+      simp only [bind, Option.bind] at h ⊢
       cases hf : d.constructors.find? (·.name == c) with
       | none => simp [hf] at h
       | some ctor =>
-        simp only [hf, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h ⊢
+        rw [hf] at h ⊢
+        simp only [Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h ⊢
         refine ⟨h.1, fun b hb => ?_⟩
         obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hb
         exact wellFormed_mono hmono x (h.2 _ (List.mem_map.mpr ⟨x, hx, rfl⟩))
@@ -286,34 +288,41 @@ decreasing_by
   all_goals simp_wf
   all_goals have := List.sizeOf_lt_of_mem hx; omega
 
+private theorem list_map_congr_id {α : Type} {f : α → α} :
+    ∀ {l : List α}, (∀ x ∈ l, f x = x) → l.map f = l
+  | [], _ => rfl
+  | x :: xs, h => by
+    simp only [List.map_cons, h x List.mem_cons_self,
+      list_map_congr_id (fun y hy => h y (List.mem_cons_of_mem _ hy))]
+
 private theorem ty_subst_of_concrete (env : Types) :
     ∀ t : Generic.Ty, t.concrete = true → t.subst env = t
-  | .field, _ => rfl
+  | .field, _ => by simp [Generic.Ty.subst]
   | .param _, h => by simp [Generic.Ty.concrete, Generic.Ty.parameters] at h
   | .ptr target, h => by
     simp only [Generic.Ty.subst]
     congr 1
-    exact ty_subst_of_concrete env target h
+    exact ty_subst_of_concrete env target
+      (by simpa [Generic.Ty.concrete, Generic.Ty.parameters] using h)
   | .array target n, h => by
     simp only [Generic.Ty.subst]
     congr 1
-    exact ty_subst_of_concrete env target h
+    exact ty_subst_of_concrete env target
+      (by simpa [Generic.Ty.concrete, Generic.Ty.parameters] using h)
   | .tuple items, h => by
     simp only [Generic.Ty.concrete, Generic.Ty.parameters, List.isEmpty_iff,
       List.flatMap_eq_nil_iff] at h
     simp only [Generic.Ty.subst]
     congr 1
-    apply List.map_id'
-    intro x hx
-    exact ty_subst_of_concrete env x (by simp [Generic.Ty.concrete, h x hx])
+    exact list_map_congr_id fun x hx =>
+      ty_subst_of_concrete env x (by simp [Generic.Ty.concrete, h x hx])
   | .named name args, h => by
     simp only [Generic.Ty.concrete, Generic.Ty.parameters, List.isEmpty_iff,
       List.flatMap_eq_nil_iff] at h
     simp only [Generic.Ty.subst]
     congr 1
-    apply List.map_id'
-    intro x hx
-    exact ty_subst_of_concrete env x (by simp [Generic.Ty.concrete, h x hx])
+    exact list_map_congr_id fun x hx =>
+      ty_subst_of_concrete env x (by simp [Generic.Ty.concrete, h x hx])
 termination_by t => sizeOf t
 decreasing_by
   all_goals simp_wf
@@ -369,7 +378,6 @@ private theorem patSubOk_match {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDept
   | .global name (some type), h, heap, v => by
     simp only [patSubOk, Bool.and_eq_true] at h
     obtain ⟨hconc, hlit⟩ := h
-    rw [ty_subst_of_concrete types type hconc]
     cases h₁ : literalOf (w₁.constant name type) with
     | none => simp [h₁] at hlit
     | some x =>
@@ -439,7 +447,15 @@ private theorem patSubOk_match {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDept
       cases child with
       | none => rfl
       | some q => exact ih q.1 q.2 heap u
-    cases v <;> simp only [matchPatternWith, hf]
+    cases v with
+    | construct name ctor vs =>
+      simp only [matchPatternWith]
+      split_ifs
+      · rfl
+      · rfl
+      · simp only [bind, Except.bind, pure, Except.pure]
+        exact congrArg (fun f => matchListWith f _ vs) hf
+    | field _ | tuple _ | ptr _ _ => simp only [matchPatternWith]
   | .orElse l r _, h, heap, v => by
     simp only [patSubOk, Bool.and_eq_true] at h
     have ihl := patSubOk_match hd₁ hd₂ types l h.1 heap v
@@ -448,22 +464,23 @@ private theorem patSubOk_match {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDept
 
 private theorem patSubOkList_match {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDepth)
     (hd₂ : 0 < w₂.constDepth) (types : Types) :
-    ∀ ps : List (Generic.Pattern F), patSubOkList w₁ w₂ ps = true → ∀ p ∈ ps, ∀ heap v,
-      matchPatternWith w₁.constant w₁.constDepth types heap p v =
-        matchPatternWith w₂.constant w₂.constDepth types heap p v
+    ∀ ps : List (Generic.Pattern F), patSubOkList w₁ w₂ ps = true → ∀ pat ∈ ps, ∀ heap v,
+      matchPatternWith w₁.constant w₁.constDepth types heap pat v =
+        matchPatternWith w₂.constant w₂.constDepth types heap pat v
   | [], _ => by simp
-  | p :: ps, h => by
+  | pat :: ps, h => by
     simp only [patSubOkList, Bool.and_eq_true] at h
     intro q hq
     rcases List.mem_cons.mp hq with rfl | hq
-    · exact patSubOk_match hd₁ hd₂ types p h.1
+    · exact patSubOk_match hd₁ hd₂ types q h.1
     · exact patSubOkList_match hd₁ hd₂ types ps h.2 q hq
 end
 
 private theorem patSubOk_sound {w₁ w₂ : World F} (hd₁ : 0 < w₁.constDepth)
-    (hd₂ : 0 < w₂.constDepth) {types : Types} {p : Generic.Pattern F} (h : patSubOk w₁ w₂ p = true) :
-    PatAgree w₁ w₂ types p :=
-  fun heap v => patSubOk_match hd₁ hd₂ types p h heap v
+    (hd₂ : 0 < w₂.constDepth) {types : Types} {pat : Generic.Pattern F}
+    (h : patSubOk w₁ w₂ pat = true) :
+    PatAgree w₁ w₂ types pat :=
+  fun heap v => patSubOk_match hd₁ hd₂ types pat h heap v
 
 mutual
 /-- Expression check for one-way sub-world embedding, independent of `types`. -/
@@ -601,7 +618,7 @@ private theorem bodySubAuxList_sound {w₁ w₂ : World F} {excluded : String}
     simp only [bodySubAuxList, Bool.and_eq_true] at h
     intro x hx
     rcases List.mem_cons.mp hx with rfl | hx
-    · exact bodySubAux_sound hk hd₁ hd₂ types e h.1
+    · exact bodySubAux_sound hk hd₁ hd₂ types x h.1
     · exact bodySubAuxList_sound hk hd₁ hd₂ types es h.2 x hx
 
 private theorem bodySubAuxArms_sound {w₁ w₂ : World F} {excluded : String}
@@ -692,7 +709,7 @@ private theorem constSubOkList_sound {w₁ w₂ : World F} {excluded : String}
         subst hmap
         intro x hx
         rcases List.mem_cons.mp hx with rfl | hx
-        · exact constSubOk_sound hg p e h.1 hp
+        · exact constSubOk_sound hg p x h.1 hp
         · exact constSubOkList_sound hg ps rest h.2 hps x hx
 end
 
@@ -701,7 +718,7 @@ private theorem bodySubOk_sound {w₁ w₂ : World F} {excluded : String}
     ∀ (fuel : Nat) (types : Types) (e : Generic.Expr F),
       bodySubOk w₁ w₂ excluded fuel e = true → SubClosed w₁ w₂ (NotExcluded excluded) types e
   | 0, types, e, h =>
-    bodySubAux_sound (fun _ _ hp _ => by simp at hp) hd₁ hd₂ types e (by simpa only [bodySubOk] using h)
+    bodySubAux_sound (fun _ _ hp _ => Bool.noConfusion hp) hd₁ hd₂ types e (by simpa only [bodySubOk] using h)
   | fuel + 1, types, e, h =>
     bodySubAux_sound (fun p b hp hb =>
       constSubOk_sound (fun e' he' => bodySubOk_sound hd₁ hd₂ fuel [] e' he') p b hp hb)
@@ -732,11 +749,11 @@ theorem subWorld_of_checks {s₁ s₂ : Source F} {excluded : String} {fuel : Na
     (ht : s₁.tables = s₂.tables)
     (hNominals : s₁.program.nominals.all (fun e => s₂.program.findEnum? e.name == some e) = true)
     (hFuncs : (s₁.program.functions.filter (·.name != excluded)).all
-      (fun fn => s₂.program.findFunction? fn.name == some fn) = true)
+      (fun f => s₂.program.findFunction? f.name == some f) = true)
     (hMaps : s₁.tables.maps.all
       (fun m => m.name.toList.head? != some '$' && s₂.program.findFunction? m.name == none) = true)
     (hBodies : (s₁.program.functions.filter (·.name != excluded)).all
-      (fun fn => bodySubOk s₁.world s₂.world excluded fuel fn.body) = true) :
+      (fun f => bodySubOk s₁.world s₂.world excluded fuel f.body) = true) :
     SubWorld s₁.world s₂.world (NotExcluded excluded) := by
   have hEnumMono : ∀ n d, s₁.program.enum? n = some d → s₂.program.enum? n = some d := by
     intro n d h1
@@ -765,7 +782,7 @@ theorem subWorld_of_checks {s₁ s₂ : Source F} {excluded : String} {fuel : Na
   have hFuncMono : ∀ name sf, NotExcluded excluded name →
       s₁.program.sourceFunction? name = some sf →
       s₂.program.sourceFunction? name = some sf ∧
-        ∃ fn ∈ s₁.program.functions, fn.name ≠ excluded ∧ fn.body = sf.body := by
+        ∃ f ∈ s₁.program.functions, f.name ≠ excluded ∧ f.body = sf.body := by
     intro name sf hne h1
     simp only [Generic.Program.sourceFunction?, bind, Option.bind] at h1 ⊢
     cases hsym : (Instance.ofSymbol name).toOption with
@@ -775,23 +792,23 @@ theorem subWorld_of_checks {s₁ s₂ : Source F} {excluded : String} {fuel : Na
       simp only [hsym] at h1 ⊢
       cases hff : s₁.program.findFunction? key.name with
       | none => simp [hff] at h1
-      | some fn =>
-        have hmem : fn ∈ s₁.program.functions := List.mem_of_find?_eq_some hff
-        have hfnName : fn.name = key.name := by
+      | some f =>
+        have hmem : f ∈ s₁.program.functions := List.mem_of_find?_eq_some hff
+        have hfName : f.name = key.name := by
           have := List.find?_some hff
           simpa using this
-        have hfnNe : fn.name ≠ excluded := by rw [hfnName]; exact hne
-        have hfilt : fn ∈ s₁.program.functions.filter (·.name != excluded) :=
-          List.mem_filter.mpr ⟨hmem, by simpa using hfnNe⟩
-        have hff2 : s₂.program.findFunction? key.name = some fn := by
-          rw [← hfnName]
-          simpa using List.all_eq_true.mp hFuncs fn hfilt
+        have hfNe : f.name ≠ excluded := by rw [hfName]; exact hne
+        have hfilt : f ∈ s₁.program.functions.filter (·.name != excluded) :=
+          List.mem_filter.mpr ⟨hmem, by simpa using hfNe⟩
+        have hff2 : s₂.program.findFunction? key.name = some f := by
+          rw [← hfName]
+          simpa using List.all_eq_true.mp hFuncs f hfilt
         simp only [hff, hff2] at h1 ⊢
-        cases hargs : (arguments fn.typeParams key.types).toOption with
+        cases hargs : (arguments f.typeParams key.types).toOption with
         | none => simp [hargs] at h1
         | some types =>
           simp only [hargs, Option.some.injEq] at h1 ⊢
-          exact ⟨h1, fn, hmem, hfnNe, by rw [← h1]⟩
+          exact ⟨h1, f, hmem, hfNe, by rw [← h1]⟩
   refine ⟨?_, hTyped, ?_⟩
   · intro name hne args triple hprep
     simp only [Source.world, sourceWorld] at hprep ⊢
@@ -835,10 +852,10 @@ theorem subWorld_of_checks {s₁ s₂ : Source F} {excluded : String} {fuel : Na
     cases h1 : s₁.program.sourceFunction? name with
     | some sf =>
       obtain ⟨rfl, -, rfl⟩ := Source.world_prepare_of_sourceFunction h1 hprep
-      obtain ⟨-, fn, hmem, hfnNe, hbodyEq⟩ := hFuncMono name sf hne h1
-      have hfilt : fn ∈ s₁.program.functions.filter (·.name != excluded) :=
-        List.mem_filter.mpr ⟨hmem, by simpa using hfnNe⟩
-      have hbok := List.all_eq_true.mp hBodies fn hfilt
+      obtain ⟨-, f, hmem, hfNe, hbodyEq⟩ := hFuncMono name sf hne h1
+      have hfilt : f ∈ s₁.program.functions.filter (·.name != excluded) :=
+        List.mem_filter.mpr ⟨hmem, by simpa using hfNe⟩
+      have hbok := List.all_eq_true.mp hBodies f hfilt
       rw [← hbodyEq]
       exact bodySubOk_sound (source_constDepth s₁) (source_constDepth s₂) fuel _ _ hbok
     | none =>
@@ -862,7 +879,8 @@ abbrev IsRecCallee : String → Prop := NotExcluded "MultiStark::verify_multi_st
 `MultiStark::verify_multi_stark_proof`, preserving every call trace unchanged. -/
 theorem rec_to_aggr_subWorld :
     SubWorld MultiStarkSource.Recursion.W MultiStarkSource.Aggregate.W IsRecCallee :=
-  subWorld_of_checks (fuel := 2) MultiStarkSource.recursion_tables_eq
+  subWorld_of_checks (excluded := "MultiStark::verify_multi_stark_proof") (fuel := 2)
+    MultiStarkSource.recursion_tables_eq
     (by decide +kernel) (by decide +kernel) (by decide +kernel) (by decide +kernel)
 
 /-- Transfer an observed derivation in `MultiStarkSource.Recursion.W` to
@@ -876,6 +894,9 @@ theorem rec_to_aggr_obs {name : String} {args : List (SourceValue F)}
 
 /-! ## Retained-function field-argument bound -/
 
+private theorem fieldArgsAt_eq_ss (name : String) (j : Nat) (cs : List (Call F)) :
+    Refine.fieldArgsAt name j cs = SourceSemantics.fieldArgsAt name j cs := rfl
+
 /-- The recursive verifier's retained-function field-argument bound implies the shared
 `Refine.FieldArgsBounded` bound used by all `IxCCAiur.Compression.Refine.*` lemmas. -/
 theorem fieldArgsBounded_of_retainedRec {cs : List (Call F)} {N : Nat}
@@ -885,6 +906,7 @@ theorem fieldArgsBounded_of_retainedRec {cs : List (Call F)} {N : Nat}
   have hrec : name ∈ Ix.Cert.ProgramBridge.retainedNamesRec := by
     have := (List.mem_filter.mp hn).2
     simpa using this
+  rw [fieldArgsAt_eq_ss]
   exact h name hrec j
 
 /-! ## Bounded `StarkIO::read_byte_stream` for arbitrary field length `len : F` -/
@@ -903,8 +925,9 @@ private theorem read_byte_stream_len_is_field {ch idx len r : SourceValue F}
     | intro p _ => exact ⟨_, p⟩
     | returned p _ => exact ⟨_, p⟩
   obtain ⟨triple, hp⟩ := hprep
-  simp only [Source.world, sourceWorld,
-    MultiStarkSource.Aggregate.StarkIO.read_byte_stream.lookup] at hp
+  have hlu := MultiStarkSource.Aggregate.StarkIO.read_byte_stream.lookup
+  simp only [MultiStarkSource.Aggregate.W, Source.world, sourceWorld,
+    MultiStarkSource.Aggregate.source, hlu] at hp
   unfold SourceFunction.prepare at hp
   split at hp
   · rename_i hty
@@ -1085,7 +1108,7 @@ private theorem read_byte_stream_obs_aux : ∀ (n : Nat) {ch idx r : SourceValue
       obtain ⟨vs29, m30, cra, crb, args31, callee32, hcra⟩ := d26.call_inv
       obtain ⟨_, _, _, _, _, rfl, d33, args34, rfl⟩ := args31.cons_inv
       obtain ⟨l35, rfl, rfl⟩ := d33.var_inv; simp at l35; subst l35
-      obtain ⟨_, _, _, _, _, rfl, d36, args37, rfl⟩ := args34.cons_inv
+      obtain ⟨vIdx8, _, _, _, _, rfl, d36, args37, rfl⟩ := args34.cons_inv
       obtain ⟨x38, y39, m40, _, _, d41, d42, op43, rfl⟩ := d36.binary_inv
       obtain ⟨-, rfl, rfl⟩ := d41.var_inv
       obtain ⟨rfl, rfl, rfl⟩ := d42.literal_inv
@@ -1098,7 +1121,7 @@ private theorem read_byte_stream_obs_aux : ∀ (n : Nat) {ch idx r : SourceValue
       cases op51
       rw [instanceName_plain_some] at callee32
       have hrecCallMem :
-          (⟨"StarkIO::read_byte_stream", [ch, _, .field (x - 8)], m30⟩ : Call F) ∈ cs := by
+          (⟨"StarkIO::read_byte_stream", [ch, vIdx8, .field (x - 8)], m30⟩ : Call F) ∈ cs := by
         rw [hcalls, hc13, hc0, hc1, hc2, hc3, hcr, hcra]
         simp [instanceName_plain_some]
       have hcrbSub : crb ⊆ cs := by
@@ -1108,7 +1131,7 @@ private theorem read_byte_stream_obs_aux : ∀ (n : Nat) {ch idx r : SourceValue
       have hcrbLen : crb.length ≤ n := by
         have hlenEq : cs.length =
             (ca0 ++ ca1 ++ ca2 ++ ca3 ++
-              (⟨"StarkIO::read_byte_stream", [ch, _, .field (x - 8)], m30⟩ :: crb) ++ cr2).length := by
+              (⟨"StarkIO::read_byte_stream", [ch, vIdx8, .field (x - 8)], m30⟩ :: crb) ++ cr2).length := by
           rw [hcalls, hc13, hc0, hc1, hc2, hc3, hcr, hcra]
           simp [instanceName_plain_some, List.append_assoc]
         simp only [List.length_append, List.length_cons] at hlenEq
@@ -1253,9 +1276,17 @@ private theorem verify_multi_stark_proof_lookup :
     MultiStarkSource.Recursion.program.sourceFunction? "MultiStark::verify_multi_stark_proof" =
       some ⟨[],
         MultiStarkSource.Recursion.Entry.verify_multi_stark_proof.params.map
-          (fun p => (p.1, p.2.toCore)),
+          (fun p => (p.1, (p.2.subst []).toCore)),
         MultiStarkSource.Recursion.Entry.verify_multi_stark_proof.body⟩ := by
-  decide +kernel
+  have hfind : MultiStarkSource.Recursion.program.findFunction? "MultiStark::verify_multi_stark_proof" =
+      some MultiStarkSource.Recursion.Entry.verify_multi_stark_proof :=
+    beq_iff_eq.mp (by decide +kernel)
+  have hsym : Instance.ofSymbol "MultiStark::verify_multi_stark_proof" =
+      .ok ⟨"MultiStark::verify_multi_stark_proof", []⟩ :=
+    Instance.ofSymbol_symbol ⟨"MultiStark::verify_multi_stark_proof", []⟩ (fun _ => by decide)
+  simp [Generic.Program.sourceFunction?, hsym, Except.toOption, hfind,
+    MultiStarkSource.Recursion.Entry.verify_multi_stark_proof, arguments,
+    bind, Option.bind, Except.bind, pure, Except.pure]
 
 private theorem verify_multi_stark_proof_noControl :
     ControlLower.hasControl
@@ -1264,7 +1295,7 @@ private theorem verify_multi_stark_proof_noControl :
 
 private theorem hint_pair_fields {w : Source F} {c : Constant F}
     (ht : w.world.typed (.tuple [.field, .field]) c = true) :
-    ∃ a b : F, c.toValue = .tuple [.field a, .field b] := by
+    ∃ a b : F, (c.toValue : SourceValue F) = .tuple [.field a, .field b] := by
   have hty : c.type = .tuple [.field, .field] := by
     have h' : hasType w.program.enum? (.tuple [.field, .field]) c = true := ht
     simp only [hasType, Bool.and_eq_true, decide_eq_true_eq] at h'
@@ -1278,7 +1309,7 @@ private theorem hint_pair_fields {w : Source F} {c : Constant F}
     cases x with
     | field a =>
       cases y with
-      | field b => exact ⟨a, b, rfl⟩
+      | field b => exact ⟨a, b, by simp [Constant.toValue]⟩
       | ptr _ e => exact Empty.elim e
       | tuple _ => simp [Value.type] at hty
       | construct _ _ _ => simp [Value.type] at hty
