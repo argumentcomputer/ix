@@ -161,15 +161,19 @@ def installFixed (c : FixedChecker) : IO Unit := fixedCheckerRef.set (some c)
 /-! ## The cache of passed key checks
 
 A key check (`checkFixed`, `checkOuter`) is a pure function of its inputs, and on the IxVM,
-aggregation and outer keys it costs seconds, so a pass is recorded on disk and not rerun.
+aggregation and outer keys it costs seconds, so with the cache enabled a pass is recorded on disk
+and not rerun. The cache is **off unless asked for** (`IX_KEY_CHECK_CACHE=1`): by default every
+key check runs, and no file stands in for it (decision triage item 7, "stop caches standing in
+for checks").
 
 **Trust model.** The cache is a local file tree under the user's home directory
 (`~/.ix/cache/key-checks`, `~/.ix/cache/outer-key-checks`). It is an optimisation, not evidence:
 anyone who can write it can make `ix verify` skip a key check, and with it the key hypothesis of
 the soundness theorem the check discharges (`Pinned.ixVerify_hypotheses`,
-`OuterCompact.outerVerify_hypotheses`, `OuterZkChecks.outerVerify_zk_hypotheses`). Setting the
-environment variable `IX_NO_KEY_CHECK_CACHE` to a non-empty value other than `0` makes every key
-check run, and the cache is then neither read nor written.
+`OuterCompact.outerVerify_hypotheses`, `OuterZkChecks.outerVerify_zk_hypotheses`). It is read and
+written only when the environment variable `IX_KEY_CHECK_CACHE` is a non-empty value other than
+`0` (or `cacheEnabledRef` says so); `IX_NO_KEY_CHECK_CACHE` (non-empty, not `0`) turns it off
+whatever else is set.
 
 **Keying.** An entry records every input the check's answer depends on (`KeyCheckRecord`): the
 checker and its version, the mode (batch, transparent outer or hiding outer), the profile name,
@@ -217,11 +221,23 @@ def keyCheckCacheDir (name : String) : IO System.FilePath := do
   | some root => return root / name
   | none => return (← StoreIO.toIO Store.getHomeDir) / ".ix" / "cache" / name
 
-/-- Whether `IX_NO_KEY_CHECK_CACHE` disables the key-check cache. -/
-def keyCheckCacheDisabled : IO Bool := do
-  match ← IO.getEnv "IX_NO_KEY_CHECK_CACHE" with
+/-- Whether the key-check cache is enabled in this process, when not from the environment
+(`keyCheckCacheDisabled`); set by tests. -/
+initialize cacheEnabledRef : IO.Ref (Option Bool) ← IO.mkRef none
+
+private def envFlag (name : String) : IO Bool := do
+  match ← IO.getEnv name with
   | some v => return v != "" && v != "0"
   | none => return false
+
+/-- Whether the key-check cache is off: always under `IX_NO_KEY_CHECK_CACHE`; otherwise unless
+`cacheEnabledRef` or `IX_KEY_CHECK_CACHE` enables it. Off by default, so no cache entry stands in
+for a key check unless the user asked for that. -/
+def keyCheckCacheDisabled : IO Bool := do
+  if ← envFlag "IX_NO_KEY_CHECK_CACHE" then return true
+  match ← cacheEnabledRef.get with
+  | some enabled => return !enabled
+  | none => return !(← envFlag "IX_KEY_CHECK_CACHE")
 
 /-- **Run a key check through the cache** in directory `dir`: if the entry of `r` holds exactly
 `r.render`, `run` is skipped and the answer is `true`; otherwise `run` decides, and a pass is

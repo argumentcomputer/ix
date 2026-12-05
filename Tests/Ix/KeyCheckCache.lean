@@ -16,8 +16,9 @@ root in a temporary directory, this entry checks that:
 * a cache entry whose contents differ from the record (empty, garbage, the older one-line format,
   truncated) is ignored: the rejecting checker runs and the check fails.
 
-The entry needs `IX_NO_KEY_CHECK_CACHE` unset, since with the cache disabled there is no hit to
-observe. -/
+The entry turns the cache on for itself (it is off by default) and needs `IX_NO_KEY_CHECK_CACHE`
+unset, since with the cache disabled there is no hit to observe. It also checks that with the
+cache off a recorded pass is not taken. -/
 
 namespace Tests.Ix.KeyCheckCache
 
@@ -27,6 +28,8 @@ open Ix.Cli.BatchVerifier
 def passes (act : IO Unit) : IO Bool := try act; pure true catch _ => pure false
 
 def run : IO UInt32 := do
+  -- the cache is off by default; this entry turns it on for itself
+  cacheEnabledRef.set (some true)
   if ← keyCheckCacheDisabled then
     IO.eprintln "[key-check-cache] IX_NO_KEY_CHECK_CACHE is set; the cache cannot be tested"
     return 1
@@ -77,6 +80,19 @@ def run : IO UInt32 := do
       fixedCheckedRef.set #[]
       IO.FS.writeFile ((fixedRecord 18 key good).path (root / "key-checks")) bad
       expectNot (← batch good) s!"a corrupted batch entry {bad.quote} was taken as a pass"
+    -- with the cache off (the default), a recorded pass is not taken: the rejecting check runs
+    fixedCheckedRef.set #[]
+    installFixed fun _ _ s => s == good
+    expect (← batch good) "the accepted batch check failed before the off-cache control"
+    installOuterKey fun zk profile _ _ => !zk && profile == "balanced"
+    expect (← outer false "balanced") "the accepted outer check failed before the off-cache control"
+    fixedCheckedRef.set #[]
+    installFixed fun _ _ _ => false
+    cacheEnabledRef.set (some false)
+    expectNot (← batch good) "a recorded batch pass was taken with the cache off"
+    installOuterKey fun _ _ _ _ => false
+    expectNot (← outer false "balanced") "a recorded outer pass was taken with the cache off"
+    cacheEnabledRef.set none
     modeRef.set .internal
     cacheRootRef.set none
     fixedCheckedRef.set #[]
