@@ -1,7 +1,7 @@
 import IxCK.Source.AssertsAttr
 import IxMP.Nat.Sub
 import IxMP.Nat.Cmp
-import IxMP.Nat.DivLimb
+import IxMP.Nat.DivSmall
 import IxMP.Mpn.Row
 
 /-!
@@ -10,7 +10,7 @@ import IxMP.Mpn.Row
 The pieces of `IxMP.Natural.gcd` (`IxMP.Nat.Gcd`) other than the recursion:
 
 * `wordGcd a b`: `Nat.gcd` of two words (Euclid with the word remainder, a pinned `div`);
-* `gcdLimb x d`: `Nat.gcd x d` for a limb `d ≠ 0` (`x % d` by `modLimb`, then `wordGcd`);
+* `gcdLimb x d`: `Nat.gcd x d` for a limb `d ≠ 0` (`x % d` by `modW`, then `wordGcd`);
 * `mulLimbN x w`: `x * w` for a limb `w` (`IxMP.Mpn.mulRow` into a fresh array of `x.size + 1` limbs);
 * `matOk p q r s`: the proved check `p s = q r + 1` (on 128-bit products);
 * `lehmerMat a b`: **an unproved candidate** for the cofactor matrix of Lehmer's method (D. H. Lehmer,
@@ -62,7 +62,7 @@ def gcdLimb (x : Natural) (d : UInt64) : Natural :=
     let g := wordGcd a d
     ofLimbs ((Array.emptyWithCapacity 1).push g)
   else
-    let r := modLimb x d
+    let r := modW x d
     if h : 0 < r.limbs.size then
       let w := r.limbs[0]
       let g := wordGcd d w

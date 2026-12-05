@@ -18,6 +18,7 @@ import IxMP.Nat.Proof.Logic
 import IxMP.Mpn.Proof.DivRow
 import IxMP.Mpn.Proof.DivN
 import IxMP.Nat.Proof.Div
+import IxMP.Nat.Proof.DivSmall
 import IxMP.Nat.Proof.Lehmer
 import IxMP.Nat.Proof.Gcd
 import IxMP.Nat.Proof.Pow
@@ -30,7 +31,8 @@ estimate and add-back, and the one-limb lemmas) and for the explicit natural `Ix
 (`normalize`, `ofLimbs`, `ofNat`, `add`, `addIn`, `sub`, `subIn`, `mul`, `cmp`, `beq`, `blt`, `ble`,
 `toDecimal`, `divLimb`, `modLimb`, `shiftLeft`, `shiftRight`, `pred`, `log2`, `land`, `lor`, `xor`, `div`,
 `mod`, `gcd` (with the pieces of its Lehmer step: `wordGcd`, `gcdLimb`, `mulLimbN`, `matOk`, the unimodular
-step), `pow`, the straight-line `add11`, `sub11`, `sub22`, `sub21`, `mul11`). Every theorem depends on a subset of
+step), `pow`, the straight-line `add11`, `sub11`, `sub22`, `sub21`, `mul11`, `divW`, `modW`). Every theorem depends
+on a subset of
 `[propext, Classical.choice, Quot.sound]`: no `sorryAx`, no `Lean.ofReduceBool` /
 `Lean.trustCompiler`, no custom axiom. Expected messages are verbatim. -/
 
@@ -795,3 +797,26 @@ step), `pow`, the straight-line `add11`, `sub11`, `sub22`, `sub21`, `mul11`). Ev
 
 /-- info: 'IxMP.Natural.xorLoop_toList' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in #print axioms IxMP.Natural.xorLoop_toList
+
+/-! ## Straight-line division by a limb (`IxMP.Nat.DivSmall`) -/
+
+/-- info: 'IxMP.Natural.clz_norm' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.clz_norm
+
+/-- info: 'IxMP.Natural.div21_arith' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.div21_arith
+
+/-- info: 'IxMP.Natural.div2_arith' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.div2_arith
+
+/-- info: 'IxMP.Natural.div21_step' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.div21_step
+
+/-- info: 'IxMP.Natural.divW_modW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.divW_modW
+
+/-- info: 'IxMP.Natural.toNat_divW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_divW
+
+/-- info: 'IxMP.Natural.toNat_modW' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs in #print axioms IxMP.Natural.toNat_modW

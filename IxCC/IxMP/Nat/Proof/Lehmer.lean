@@ -1,7 +1,7 @@
 import IxMP.Nat.Lehmer
 import IxMP.Nat.Proof.Sub
 import IxMP.Nat.Proof.Cmp
-import IxMP.Nat.Proof.DivLimb
+import IxMP.Nat.Proof.DivSmall
 import IxMP.Mpn.Proof.Row
 import IxMP.Mpn.Proof.Limb
 
@@ -52,19 +52,6 @@ theorem toNat_wordGcd_lt : ∀ (n : Nat) (a b : UInt64), b.toNat < n →
 theorem toNat_wordGcd (a b : UInt64) : (wordGcd a b).toNat = Nat.gcd a.toNat b.toNat :=
   toNat_wordGcd_lt (b.toNat + 1) a b (Nat.lt_succ_self _)
 
-theorem toNat_push1 (w : UInt64) :
-    (ofLimbs ((Array.emptyWithCapacity 1).push w)).toNat = w.toNat := by
-  rw [toNat_ofLimbs, toList_push_empty, natOfLimbs_cons, natOfLimbs_nil, Nat.mul_zero, Nat.add_zero]
-
-/-- A natural of one limb is that limb. -/
-theorem toNat_limb0 (x : Natural) (h : x.limbs.size = 1) :
-    x.toNat = (x.limbs[0]'(by omega)).toNat := by
-  unfold toNat
-  have e : natOfWindow x.limbs 0 x.limbs.size = natOfWindow x.limbs 0 1 :=
-    congrArg (natOfWindow x.limbs 0) h
-  rw [natOfLimbs_toList, e, natOfWindow_succ, natOfWindow_zero, Nat.mul_zero, Nat.add_zero,
-    limbAt_of_lt (show 0 < x.limbs.size by omega)]
-
 /-- A natural below `2^64` has at most one limb. -/
 theorem size_le_one_of_lt (x : Natural) (h : x.toNat < 2 ^ 64) : x.limbs.size ≤ 1 := by
   apply Nat.le_of_not_lt
@@ -86,19 +73,19 @@ theorem toNat_gcdLimb (x : Natural) (d : UInt64) (hd : 0 < d.toNat) :
     rw [toNat_push1, toNat_wordGcd, ← toNat_limb0 x h1]
   · rw [dite_eq_right h1]
     dsimp only
-    have hr := toNat_modLimb x d
-    have hlt : (modLimb x d).toNat < 2 ^ 64 := by
+    have hr := toNat_modW x d hd
+    have hlt : (modW x d).toNat < 2 ^ 64 := by
       rw [hr]
       exact Nat.lt_trans (Nat.mod_lt x.toNat hd) (UInt64.toNat_lt d)
-    have hs1 := size_le_one_of_lt (modLimb x d) hlt
-    by_cases h : 0 < (modLimb x d).limbs.size
+    have hs1 := size_le_one_of_lt (modW x d) hlt
+    by_cases h : 0 < (modW x d).limbs.size
     · rw [dite_eq_left h, toNat_push1, toNat_wordGcd,
-        ← toNat_limb0 (modLimb x d) (by omega), hr, Nat.gcd_comm x.toNat d.toNat,
+        ← toNat_limb0 (modW x d) (by omega), hr, Nat.gcd_comm x.toNat d.toNat,
         Nat.gcd_rec d.toNat x.toNat, Nat.gcd_comm (x.toNat % d.toNat) d.toNat]
     · rw [dite_eq_right h, toNat_push1]
-      have hz : (modLimb x d).toNat = 0 := by
+      have hz : (modW x d).toNat = 0 := by
         unfold toNat
-        rw [natOfLimbs_toList, show (modLimb x d).limbs.size = 0 by omega, natOfWindow_zero]
+        rw [natOfLimbs_toList, show (modW x d).limbs.size = 0 by omega, natOfWindow_zero]
       rw [hr] at hz
       rw [Nat.gcd_comm, Nat.gcd_rec d.toNat x.toNat, hz, Nat.gcd_zero_left]
 

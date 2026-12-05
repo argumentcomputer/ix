@@ -6,6 +6,7 @@ import IxMP.Nat.Cmp
 import IxMP.Nat.Mul
 import IxMP.Nat.Decimal
 import IxMP.Nat.DivLimb
+import IxMP.Nat.DivSmall
 import IxMP.Nat.Bits
 import IxMP.Nat.Logic
 import IxMP.Nat.Div
@@ -19,6 +20,7 @@ import IxMP.Nat.Proof.Cmp
 import IxMP.Nat.Proof.Mul
 import IxMP.Nat.Proof.Decimal
 import IxMP.Nat.Proof.DivLimb
+import IxMP.Nat.Proof.DivSmall
 import IxMP.Nat.Proof.Bits
 import IxMP.Nat.Proof.Logic
 import IxMP.Nat.Proof.Div
