@@ -264,8 +264,96 @@ def ixmpAlgs : FixtureSpec where
   [3, 5, 9].map (algsScanOp 5000 "tt" 110) ++
   [48, 96, 128, 192, 256, 384, 512].map (algsScanOp 7000 "t" 110)
 
+
+/-- `ixmp-ndivmod` (lane M): IxMP's division with remainder by a natural of any size
+(`IxMP.Natural.div`, `mod`: schoolbook long division, `IxMP.Mpn.divLoop`), `gcd` (Euclid on `mod`) and
+`pow` (binary powering on `mul`, exponent `b mod 8`). Timing shapes: `div` and `mod` are 2n by n limbs
+(about n² limb products: divide the per-limb figures by n again for a figure per limb product), with
+`mpn_tdiv_qr` as the `mpn` row; `gcd` of two n-limb operands; `pow` an n-limb base to the power 7
+(kind 2: `b` all ones). -/
+def ixmpNdivmod : FixtureSpec where
+  name := "ixmp-ndivmod"
+  subject := "IxmpNdivmod"
+  gmpTwin := some "ixmp_ndivmod_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "div", timeShape := fun n => (2 * n, n, 0), mpn := some 130 },
+    { code := 1, name := "mod", timeShape := fun n => (2 * n, n, 0), mpn := some 131 },
+    { code := 2, name := "gcd", timeShape := fun n => (n, n, 0) },
+    { code := 3, name := "pow", timeShape := fun n => (n, 1, 2) }]
+
+
+/-- `ixmp-nsmall` (lane M): the live `Natural.add`, `sub`, `mul` (straight-line paths for results of
+one or two limbs: `add11`, `sub11`, `sub2x`, `mul11`) against their general paths, each operation in
+its own timing loop; ops 6 and 7 are the borrowed push forms of `add` and `sub` (`addLimbsPush`,
+`subLimbsPush`), for the choice of the live general form. Timing shapes: `add`, `mul` two random n-limb operands; `sub` an all-ones n-limb
+`a` (so `a ≥ b`) minus a random n-limb `b` (kind 16). Time at sizes 1 and 2. -/
+def ixmpNsmall : FixtureSpec where
+  name := "ixmp-nsmall"
+  subject := "IxmpNsmall"
+  gmpTwin := some "ixmp_nsmall_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0), mpn := some 140 },
+    { code := 1, name := "addGen", timeShape := fun n => (n, n, 0), mpn := some 140 },
+    { code := 2, name := "sub", timeShape := fun n => (n, n, 16), mpn := some 141 },
+    { code := 3, name := "subGen", timeShape := fun n => (n, n, 16), mpn := some 141 },
+    { code := 4, name := "mul", timeShape := fun n => (n, n, 0), mpn := some 142 },
+    { code := 5, name := "mulGen", timeShape := fun n => (n, n, 0), mpn := some 142 },
+    { code := 6, name := "addPush", timeShape := fun n => (n, n, 0), mpn := some 140 },
+    { code := 7, name := "subPush", timeShape := fun n => (n, n, 16), mpn := some 141 }]
+
+/-- `ixmp-int` (lane A): IxMP's integers `IxMP.Integer` (`IxmpInt.lean`, which imports `IxMP.Int.Pow`)
+against Lean's own `Int` (the twin) and GMP's `mpz`. `op = 16 * s + base`: `s = 0` takes the operand
+signs from the shape (every sign pair over the matrix), `s = 1 … 4` fixes them (`++`, `+-`, `-+`, `--`).
+Timing ops name their signs (`add-pp`: two non-negative operands); `nat-add`, `nat-mul` time the
+magnitudes' `Natural.add`, `Natural.mulFast` alone, so the integer layer's own cost is the
+difference. -/
+def ixmpInt : FixtureSpec where
+  name := "ixmp-int"
+  subject := "IxmpInt"
+  gmpTwin := some "ixmp_int_gmp.c"
+  importsPackage := true
+  ops := [
+    { code := 0, name := "add", timeShape := fun n => (n, n, 0) },
+    { code := 1, name := "sub", timeShape := fun n => (n, n, 0) },
+    { code := 2, name := "mul", timeShape := fun n => (n, n, 0) },
+    { code := 3, name := "neg", timeShape := fun n => (n, n, 0) },
+    { code := 4, name := "natAbs", timeShape := fun n => (n, n, 0) },
+    { code := 5, name := "cmp", timeShape := fun n => (n, n, 0) },
+    { code := 6, name := "beq", timeShape := fun n => (n, n, 0) },
+    { code := 7, name := "blt", timeShape := fun n => (n, n, 0) },
+    { code := 8, name := "ble", timeShape := fun n => (n, n, 0) },
+    { code := 9, name := "ofNat", timeShape := fun n => (n, n, 0) },
+    { code := 10, name := "negSucc", timeShape := fun n => (n, n, 0) },
+    { code := 11, name := "toNat", timeShape := fun n => (n, n, 0) },
+    { code := 12, name := "nonneg", timeShape := fun n => (n, n, 0) },
+    { code := 32, name := "add-pp", timeShape := fun n => (n, n, 0) },
+    { code := 64, name := "add-pn", timeShape := fun n => (n, n, 0) },
+    { code := 33, name := "sub-pp", timeShape := fun n => (n, n, 0) },
+    { code := 66, name := "mul-pn", timeShape := fun n => (n, n, 0) },
+    { code := 37, name := "cmp-pp", timeShape := fun n => (n, n, 0) },
+    { code := 13, name := "nat-add", timeShape := fun n => (n, n, 0) },
+    { code := 14, name := "nat-mul", timeShape := fun n => (n, n, 0) },
+    { code := 15, name := "add-gen", timeShape := fun n => (n, n, 0) },
+    { code := 16, name := "sub-gen", timeShape := fun n => (n, n, 0) },
+    { code := 17, name := "mul-gen", timeShape := fun n => (n, n, 0) },
+    { code := 47, name := "add-gen-pp", timeShape := fun n => (n, n, 0) },
+    { code := 79, name := "add-gen-pn", timeShape := fun n => (n, n, 0) },
+    { code := 81, name := "mul-gen-pn", timeShape := fun n => (n, n, 0) },
+    { code := 18, name := "pow", timeShape := fun n => (n, 1, 0) },
+    { code := 19, name := "ediv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 20, name := "emod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 21, name := "tdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 22, name := "tmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 23, name := "fdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 24, name := "fmod", timeShape := fun n => (2 * n, n, 0) },
+    { code := 25, name := "bdiv", timeShape := fun n => (2 * n, n, 0) },
+    { code := 26, name := "bmod", timeShape := fun n => (2 * n, n, 0) }]
+
 def fixtures : List FixtureSpec :=
-  [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs]
+  [ixmpAdd, ixmpAddW, ixmpWord, ixmpMul, ixmpNat, ixmpNmul, ixmpNdiv, ixmpNbits, ixmpAlgs, ixmpNdivmod,
+    ixmpNsmall, ixmpInt]
 
 /-! ## Options -/
 
