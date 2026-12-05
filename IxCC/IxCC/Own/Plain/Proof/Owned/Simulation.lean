@@ -306,7 +306,7 @@ def BodiesChecked (F : Fir.Program) (candidate : Src.NatMap Code)
       (Ctx.entryWith (fd.params.map (·.1)) (borrows.getD f []) (uniqs.getD f ([], false)).1)
       body borrows uniqs (uniqs.getD f ([], false)).2 F.ctors F.known
       (effectiveJUniq fd body borrows (borrows.getD f []) uniqs (uniqs.getD f ([], false))
-        F.ctors F.known (!mapHasEnsureUnique candidate))
+        F.ctors F.known (!mapHasEnsureUnique candidate) natCells)
       (!mapHasEnsureUnique candidate) natCells = .ok ()
 
 theorem BodiesChecked.toJ {F : Fir.Program} {candidate : Src.NatMap Code}

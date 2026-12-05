@@ -843,10 +843,10 @@ def effectiveJUniq (fd : Fir.Fun) (body : Code) (borrows : BorrowSigs := .leaf)
     (selfBorrows : List Bool := []) (uniqs : UniqSigs := .leaf)
     (selfUniq : List Bool × Bool := ([], false))
     (ctors : List Lam.CtorInfo := []) (known : Lam.Known := {})
-    (allowUniqReset : Bool := true) : JUniq :=
+    (allowUniqReset : Bool := true) (natCells : Bool := false) : JUniq :=
   let Γ0 := Ctx.entryWith (fd.params.map (·.1)) selfBorrows selfUniq.1
   let ju := inferJUniq Γ0 body borrows uniqs ctors known
-  if (checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known ju allowUniqReset).isOk then ju
+  if (checkCode .leaf Γ0 body borrows uniqs selfUniq.2 ctors known ju allowUniqReset natCells).isOk then ju
   else .leaf
 
 /-- Check one function body against its Fir source, with the reason for refusal.
