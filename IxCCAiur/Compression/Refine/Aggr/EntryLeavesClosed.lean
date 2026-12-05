@@ -22,7 +22,7 @@ open Aiur Aiur.Generic Aiur.Generic.SourceSemantics
 open StarkWire CompressWrapPure
 open MultiStark (F)
 open MultiStarkSource.Aggregate (W)
-open MultiStarkSource.Aggregate.Leaf (Stream byteV)
+open MultiStarkSource.Aggregate.Leaf (Stream)
 open MultiStarkSource.Aggregate.Sample (stream_cons_inv stream_mono)
 open MultiStarkSource.Aggregate.Field (Pure pure_var pure_index)
 open MultiStarkSource.Aggregate.Mmcs (pureArgs_nil pureArgs_cons pure_array pure_fromBytes)
@@ -107,7 +107,7 @@ private theorem aggr_pack_address_spec {a : Aiur.Library.Bytes.Address} {addr r 
       pureArgs_cons (hidx (4 * k + 2) (by omega)) <|
       pureArgs_cons (hidx (4 * k + 3) (by omega)) <|
       pureArgs_nil _))
-  have hall := pure_array <|
+  obtain ⟨rfl, rfl⟩ := (pure_array <|
     pureArgs_cons (pw 0 (by omega)) <|
     pureArgs_cons (pw 1 (by omega)) <|
     pureArgs_cons (pw 2 (by omega)) <|
@@ -116,8 +116,7 @@ private theorem aggr_pack_address_spec {a : Aiur.Library.Bytes.Address} {addr r 
     pureArgs_cons (pw 5 (by omega)) <|
     pureArgs_cons (pw 6 (by omega)) <|
     pureArgs_cons (pw 7 (by omega)) <|
-    pureArgs_nil _
-  obtain ⟨rfl, rfl⟩ := hall d1
+    pureArgs_nil _) (by simpa using d1)
   refine ⟨?_, rfl⟩
   have hgetD : ∀ (i : Nat) (hi : i < 32), a.toList.getD i 0 = a[i] := by
     intro i hi
@@ -134,7 +133,7 @@ theorem entryLeaves_closed : EntryLeaves where
       b19, s19, b20, s20, b21, s21, b22, s22, b23, s23, b24, s24, b25, s25, b26, s26, b27, s27,
       b28, s28, b29, s29, b30, s30, b31, s31, m, l0, l1, l2, l3, l4, l5, l6, l7, l8, l9, l10, l11,
       l12, l13, l14, l15, l16, l17, l18, l19, l20, l21, l22, l23, l24, l25, l26, l27, l28, l29,
-      l30, l31, hr, hm, -, -⟩ := MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_read_address».obs ob1
+      l30, l31, hr, hm, rfl, -⟩ := MultiStarkSource.Aggregate.Obs.«Aggregation::aggr_read_address».obs ob1
     obtain ⟨x0, t0, rfl, rfl, q0⟩ := stream_cons_inv hs l0
     obtain ⟨x1, t1, rfl, rfl, q1⟩ := stream_cons_inv q0 l1
     obtain ⟨x2, t2, rfl, rfl, q2⟩ := stream_cons_inv q1 l2
@@ -174,9 +173,10 @@ theorem entryLeaves_closed : EntryLeaves where
       x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 x31
     obtain ⟨hr2, -⟩ := aggr_pack_address_spec (a := a)
       (Aiur.Library.Bytes.repAddressRef_heapMono₂ Refine.Aggregation.addrTy ext
-        ⟨_, _, by simp [Refine.Aggregation.addrTy, Value.type, byteV],
+        ⟨_, _, by simp [Refine.Aggregation.addrTy, Value.type, IxVM.Refinement.Ingress.bv],
           List.getElem?_concat_length,
-          by simp [Aiur.Library.Bytes.RepAddress, a, Refine.Aggregation.addrOf, byteV]⟩)
+          by simp [Aiur.Library.Bytes.RepAddress, a, Refine.Aggregation.addrOf,
+            IxVM.Refinement.Ingress.bv]⟩)
       ob2.erase
     exact ⟨by simpa [a, Refine.Aggregation.addrOf] using hr2,
       by simpa using stream_mono (Heap.Extends.snoc _ _) q31⟩
