@@ -2777,8 +2777,9 @@ mod tests {
       1,
       AiurLowering::LeanWideV1,
     );
-    for (slot, word) in bad[20..34].chunks_exact_mut(2).zip([2u16, 0, 0, 1, 128, 0, 20]) {
-      slot.copy_from_slice(&word.to_le_bytes());
+    let (header_params, _) = bad[20..34].as_chunks_mut::<2>();
+    for (slot, word) in header_params.iter_mut().zip([2u16, 0, 0, 1, 128, 0, 20]) {
+      *slot = word.to_le_bytes();
     }
     let mld_q128 = min_zk_log_degree_for_arity(128, EXTENSION_DEGREE as usize, 1);
     bad[36..38]
