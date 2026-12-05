@@ -17,9 +17,9 @@ theorem readU16LE_count_lt (s : ByteList) : (readU16LE s).val < 65536 := by
   | nil => decide
   | cons a s =>
     cases s with
-    | nil => simp [readU16LE, readLeNatAux]
+    | nil => simp [readU16LE]
     | cons b rest =>
-      simp only [readU16LE, readLeNatAux]
+      simp only [readU16LE, beq_iff_eq]
       split_ifs <;> dsimp only <;> omega
 
 private theorem readNodes_count (s : ByteList) (n idx : Nat) :

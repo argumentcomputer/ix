@@ -39,8 +39,12 @@ theorem glLtPBytes_bit (x : U64Bytes) : glLtPBytes x = 0 ∨ glLtPBytes x = 1 :=
 theorem glLtPBytes_one {x : U64Bytes} (h : glLtPBytes x ≠ 0) : glLtPBytes x = 1 :=
   (glLtPBytes_bit x).resolve_left h
 
-theorem readU8_ok {s : ByteList} (h : (readU8 s).ok ≠ 0) : (readU8 s).ok = 1 :=
-  (CompressWrapSpec.readLeNatAux_ok_zero_or_one 1 s 1 0).resolve_left h
+theorem readU8_ok {s : ByteList} (h : (readU8 s).ok ≠ 0) : (readU8 s).ok = 1 := by
+  cases s with
+  | nil => exact absurd rfl h
+  | cons b rest =>
+    simp only [readU8] at h ⊢
+    split at h <;> simp_all
 
 theorem readU8_lt {s : ByteList} (h : (readU8 s).ok ≠ 0) : (readU8 s).val < 256 :=
   (CompressWrapSpec.readU8_sound s (readU8_ok h)).1
@@ -121,20 +125,23 @@ theorem readCanonicalU64VecN_wf : ∀ (n : Nat) (s : ByteList), (readCanonicalU6
       · exact hb x hm
 
 theorem readExtVecN_wf : ∀ (n : Nat) (s : ByteList), (readExtVecN s n).ok ≠ 0 →
-    (extsL (readExtVecN s n).val).length = n ∧ ∀ e ∈ extsL (readExtVecN s n).val, ExtOk e
-  | 0, s, _ => by simp [readExtVecN, extsL]
-  | n + 1, s, h => by
-    simp only [readExtVecN] at h ⊢
+    (extsL (readExtVecN s n).val).length = n ∧ ∀ e ∈ extsL (readExtVecN s n).val, ExtOk e := by
+  intro n
+  induction n with
+  | zero => intro s _; simp [readExtVecN, extsL]
+  | succ n ih =>
+    intro s h
+    rw [readExtVecN.eq_2] at h ⊢
     split at h
     · exact absurd rfl h
     · rename_i hc
       simp only [hc, Bool.false_eq_true, ↓reduceIte] at h ⊢
-      obtain ⟨hl, hb⟩ := readExtVecN_wf n _ h
+      obtain ⟨hl, hb⟩ := ih (readExtGl s).rest h
       refine ⟨by simp [extsL, hl], ?_⟩
       intro e hm
       simp only [extsL, List.mem_cons] at hm
-      rcases hm with rfl | hm
-      · exact readExtGl_extOk (by simpa using hc)
+      rcases hm with heq | hm
+      · rw [heq]; exact readExtGl_extOk (by rw [beq_iff_eq] at hc; exact hc)
       · exact hb e hm
 
 /-! ## The lax header, message and pinned readers -/
