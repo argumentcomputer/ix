@@ -2776,10 +2776,13 @@ mod tests {
       AiurLowering::LeanWideV1,
     );
     let (header_params, _) = bad[20..34].as_chunks_mut::<2>();
-    for (slot, word) in header_params.iter_mut().zip([2u16, 0, 0, 1, 128, 0, 20]) {
+    for (slot, word) in
+      header_params.iter_mut().zip([2u16, 0, 0, 1, 128, 0, 20])
+    {
       *slot = word.to_le_bytes();
     }
-    let mld_q128 = min_zk_log_degree_for_arity(128, EXTENSION_DEGREE as usize, 1);
+    let mld_q128 =
+      min_zk_log_degree_for_arity(128, EXTENSION_DEGREE as usize, 1);
     bad[36..38]
       .copy_from_slice(&u16::try_from(mld_q128).unwrap().to_le_bytes());
     assert!(peek_aiur_header(&bad).unwrap_err().contains("log_blowup >= 3"));
@@ -3011,12 +3014,8 @@ mod tests {
     // Two circuits with deliberately mismatched raw heights (2^11 vs 2^14) so
     // FRI-arity alignment puts them on exact 8-ary multiples (14 - 11 = 3).
     let max_log = 14usize;
-    let c0_log = align_log_height(
-      9,
-      min_outer_log_height(fast.fri(), false),
-      max_log,
-      3,
-    );
+    let c0_log =
+      align_log_height(9, min_outer_log_height(fast.fri(), false), max_log, 3);
     assert_eq!(c0_log, 11);
     assert_eq!((max_log - c0_log) % 3, 0);
 
@@ -3331,7 +3330,12 @@ mod tests {
         ..AIUR_FAST_PARAMS
       };
       inner.check().unwrap();
-      let mut header = synthetic_header(mode, AIUR_FAST_PARAMS, AiurKeyPolicy::Pinned, [0; 32]);
+      let mut header = synthetic_header(
+        mode,
+        AIUR_FAST_PARAMS,
+        AiurKeyPolicy::Pinned,
+        [0; 32],
+      );
       header.params = inner;
       assert!(admitted_aiur_profile(&header, &AIUR_PROFILES).is_err());
 
@@ -3342,8 +3346,11 @@ mod tests {
         OuterFriParams { query_proof_of_work_bits: 32, ..AIUR_FAST_PARAMS },
       ] {
         stark_key::security::check_floor_with_shape(
-          &params.commitment(), &params.fri(), crate::params::OUTER_SHAPE_LIMITS,
-        ).unwrap();
+          &params.commitment(),
+          &params.fri(),
+          crate::params::OUTER_SHAPE_LIMITS,
+        )
+        .unwrap();
         assert!(params.check().is_err());
         header.params = params;
         let err = admitted_aiur_profile(&header, &AIUR_PROFILES).unwrap_err();

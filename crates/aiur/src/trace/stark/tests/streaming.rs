@@ -1569,20 +1569,27 @@ fn pinned_batches_bind_their_values_at_z0() {
   let claims = [backend.claim("Grouped::run", &[3], &output).unwrap()];
   key.verify(&claims, &proof).unwrap();
 
-  let wrap = Backend::for_one_shard_batch_on_device(&plan, Parameters::DEFAULT, None).unwrap();
-  let wrap_key = VerifyingKey::from_bytes(&wrap.verifying_key_bytes().unwrap()).unwrap();
+  let wrap =
+    Backend::for_one_shard_batch_on_device(&plan, Parameters::DEFAULT, None)
+      .unwrap();
+  let wrap_key =
+    VerifyingKey::from_bytes(&wrap.verifying_key_bytes().unwrap()).unwrap();
   assert!(wrap_key.system().config.stage_1_pinning());
   assert!(wrap.row_budget().is_some());
   assert_eq!(wrap_key.system().config.batch_row_budget(), wrap.row_budget());
 
   let mut changed = proof.clone();
   changed.pinned[1][0][0] += ExtVal3::ONE;
-  assert!(backend.verify_batch("Grouped::run", &[3], &output, &changed).is_err());
+  assert!(
+    backend.verify_batch("Grouped::run", &[3], &output, &changed).is_err()
+  );
   assert!(key.verify(&claims, &changed).is_err());
 
   let mut stripped = proof.clone();
   stripped.pinned.clear();
-  assert!(backend.verify_batch("Grouped::run", &[3], &output, &stripped).is_err());
+  assert!(
+    backend.verify_batch("Grouped::run", &[3], &output, &stripped).is_err()
+  );
   assert!(key.verify(&claims, &stripped).is_err());
 
   // The flag follows the seven parameters after the version header and the
@@ -1598,7 +1605,8 @@ fn pinned_batches_bind_their_values_at_z0() {
   // Compare the underlying unpinned protocol with the pinned verifier.
   let plain = unpinned(&backend);
   assert_eq!(plain.verifying_key_bytes().unwrap(), cleared);
-  let verify_plain = |proof| plain.verify_batch("Grouped::run", &[3], &output, proof);
+  let verify_plain =
+    |proof| plain.verify_batch("Grouped::run", &[3], &output, proof);
   assert!(verify_plain(&proof).is_err());
   assert!(verify_plain(&stripped).is_err());
   let one = backend.uniform_layout(&record, 1 << 20).unwrap();

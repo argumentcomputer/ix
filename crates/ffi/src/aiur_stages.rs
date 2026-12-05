@@ -267,8 +267,8 @@ mod tests {
   };
   use ix_proof_compression::{
     aiur_backend::compress_gl::WrapPolicy,
-    kzg::{Curve, KzgCurve, curve::Bn254},
     kzg::setup::SetupClass,
+    kzg::{Curve, KzgCurve, curve::Bn254},
   };
   use sha2::{Digest, Sha256};
 

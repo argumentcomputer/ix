@@ -26,10 +26,7 @@ use multi_stark::{
   expr::{RowOffset, Source as Column},
   graph::{ConstraintGraph, Node},
   lookup::LookupValues,
-  p3_adapter::{
-    domain_blake3::Blake3Domain,
-    zk::ZK_RANDOMIZER_WIDTH,
-  },
+  p3_adapter::{domain_blake3::Blake3Domain, zk::ZK_RANDOMIZER_WIDTH},
   system::compute_vk_digest_with_domain,
   types::GoldilocksBlake3V6ZkConfig,
 };
@@ -1472,9 +1469,9 @@ impl WideOuterSystem {
           log_blowup,
           max_htensor_volume,
         )?;
-        system.verify(claim, p).map_err(|e| {
-          format!("v6-zk outer STARK verification failed: {e:?}")
-        })
+        system
+          .verify(claim, p)
+          .map_err(|e| format!("v6-zk outer STARK verification failed: {e:?}"))
       },
       _ => Err(
         "outer proof mode mismatch (cross-mode transparent/ZK replay rejected)"
@@ -1571,19 +1568,18 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       .max()
       .unwrap_or(min_log)
       .max(min_log);
-    let align_max_log = if config.align_heights_to_fri_arity
-      && config.fri.max_log_arity > 1
-    {
-      Some(
-        config
-          .align_max_log
-          .unwrap_or(export_max_log)
-          .max(min_log)
-          .min(max_valid_log),
-      )
-    } else {
-      None
-    };
+    let align_max_log =
+      if config.align_heights_to_fri_arity && config.fri.max_log_arity > 1 {
+        Some(
+          config
+            .align_max_log
+            .unwrap_or(export_max_log)
+            .max(min_log)
+            .min(max_valid_log),
+        )
+      } else {
+        None
+      };
 
     let layout = rust.plan.layout()?;
     let functions = rust.members.len();
@@ -1611,12 +1607,9 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         };
         let raw_log = table_rows.max(2).next_power_of_two().ilog2() as usize;
         let target_log = match align_max_log {
-          Some(anchor) => align_log_height(
-            raw_log,
-            min_log,
-            anchor,
-            config.fri.max_log_arity,
-          ),
+          Some(anchor) => {
+            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
+          },
           None => raw_log.max(min_log),
         };
         if target_log > max_valid_log {
@@ -1635,12 +1628,9 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         }
         let raw_log = table_rows.ilog2() as usize;
         let target_log = match align_max_log {
-          Some(anchor) => align_log_height(
-            raw_log,
-            min_log,
-            anchor,
-            config.fri.max_log_arity,
-          ),
+          Some(anchor) => {
+            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
+          },
           None => raw_log.max(min_log),
         };
         if target_log > max_valid_log {
@@ -1654,11 +1644,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         }
         table_rows = target_rows;
         let pair = !config.is_zk
-          && pair_lookups(
-            maps.len(),
-            table_rows,
-            config.commitment.log_blowup,
-          );
+          && pair_lookups(maps.len(), table_rows, config.commitment.log_blowup);
         circuit.lookup_group_size = if pair { 2 } else { 1 };
         let kind = Kind::Map {
           callables: maps.iter().map(|&m| (callables + m) as u64).collect(),
@@ -1686,12 +1672,9 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         }
         let raw_log = table_rows.ilog2() as usize;
         let target_log = match align_max_log {
-          Some(anchor) => align_log_height(
-            raw_log,
-            min_log,
-            anchor,
-            config.fri.max_log_arity,
-          ),
+          Some(anchor) => {
+            align_log_height(raw_log, min_log, anchor, config.fri.max_log_arity)
+          },
           None => raw_log.max(min_log),
         };
         if target_log > max_valid_log || target_log > 26 {
@@ -1789,16 +1772,16 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     // Standalone (non-segmented) ROM eliminates cleartext MEMSEG count leakage.
     rom.append_circuits(&mut inputs, &mut names, false)?;
 
-    let align_max_log = if config.align_heights_to_fri_arity
-      && config.fri.max_log_arity > 1
-    {
-      config.align_max_log.map(|m| m.max(min_log).min(max_valid_log))
-    } else {
-      None
-    };
+    let align_max_log =
+      if config.align_heights_to_fri_arity && config.fri.max_log_arity > 1 {
+        config.align_max_log.map(|m| m.max(min_log).min(max_valid_log))
+      } else {
+        None
+      };
 
     if let Some(anchor) = align_max_log {
-      for input in &mut inputs[function_circuits..function_circuits + tables.len()]
+      for input in
+        &mut inputs[function_circuits..function_circuits + tables.len()]
       {
         if let Some(prep) = input.preprocessed.as_mut() {
           let cur_log = prep.height().ilog2() as usize;
@@ -2020,9 +2003,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       OuterRowGen::Standalone { members, tables, rom, .. } => {
         let mut out = Vec::with_capacity(self.system.circuits().len());
         for group in members {
-          out.push(
-            group.iter().map(|&f| record.queries.tables[f].len()).sum(),
-          );
+          out.push(group.iter().map(|&f| record.queries.tables[f].len()).sum());
         }
         for table in tables {
           out.push(table.height);
@@ -2128,8 +2109,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
         let mut generated = rust.generate_stage_1(&record, entry, args)?;
         drop(record);
         let mut out = Vec::with_capacity(sources.len());
-        for (pos, (source, &cap)) in
-          sources.iter().zip(capacities).enumerate()
+        for (pos, (source, &cap)) in sources.iter().zip(capacities).enumerate()
         {
           let trace = match *source {
             Source::Function { ci } => {
@@ -2223,7 +2203,8 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       if h > 0 {
         let log_h = (h.ilog2() as usize).max(min_log);
         if circuits[ci].preprocessed_height != 0 {
-          max_log = max_log.max(circuits[ci].preprocessed_height.ilog2() as usize);
+          max_log =
+            max_log.max(circuits[ci].preprocessed_height.ilog2() as usize);
         } else {
           max_log = max_log.max(log_h);
         }
@@ -2450,9 +2431,17 @@ mod tests {
   #[test]
   fn align_log_height_and_fixed_table_padding_preserve_invariants() {
     // mla = 3, max_log = 20, min_log = 9 (v6 with lfp = 8): aligned grid is {11, 14, 17, 20}.
-    for (raw, expected) in
-      [(1, 11), (8, 11), (9, 11), (10, 11), (11, 11), (12, 14), (16, 17), (19, 20), (20, 20)]
-    {
+    for (raw, expected) in [
+      (1, 11),
+      (8, 11),
+      (9, 11),
+      (10, 11),
+      (11, 11),
+      (12, 14),
+      (16, 17),
+      (19, 20),
+      (20, 20),
+    ] {
       let got = align_log_height(raw, 9, 20, 3);
       assert_eq!(got, expected);
       assert_eq!((20 - got) % 3, 0);
@@ -2502,9 +2491,6 @@ mod tests {
       RowMajorMatrix::new(vec![Val::from_u64(0), Val::from_u64(1)], 1);
     pad_rom_preprocessed(&mut rom_prep, 8);
     assert_eq!(rom_prep.height(), 8);
-    assert_eq!(
-      rom_prep.values,
-      (0..8).map(Val::from_u64).collect::<Vec<_>>()
-    );
+    assert_eq!(rom_prep.values, (0..8).map(Val::from_u64).collect::<Vec<_>>());
   }
 }

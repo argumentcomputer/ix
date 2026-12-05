@@ -51,7 +51,10 @@ fn rich() -> (CheckedProgram, TraceArtifact) {
     r#type,
     rows,
   };
-  let map = |name: &str, params: Vec<Type>, result: Type, io: (usize, usize)| {
+  let map = |name: &str,
+             params: Vec<Type>,
+             result: Type,
+             io: (usize, usize)| {
     Map { name: name.into(), params, result, input: io.0, output: io.1 }
   };
   p.tables.push(table("zs", field.clone(), vec![vec![8], vec![27], vec![64]]));

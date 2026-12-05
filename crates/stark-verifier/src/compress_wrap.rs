@@ -1542,11 +1542,10 @@ mod tests {
         lookups: vec![Lookup::pull(one, message)],
         ..Default::default()
       }];
-      let (system, pk) =
-        System::new(
-          GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
-          inputs,
-        );
+      let (system, pk) = System::new(
+        GoldilocksBlake3V6Config::new(cp, fp).with_stage_1_pinning(true),
+        inputs,
+      );
       let mut words = (0..16).map(Val::from_u64).collect::<Vec<_>>();
       words[0] = Val::from_u64(3);
       words[1] = Val::from_u64(9);

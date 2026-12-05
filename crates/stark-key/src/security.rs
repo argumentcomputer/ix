@@ -288,11 +288,8 @@ pub const INNER_PRESET_QUERY_POW_BITS: usize = 20;
 /// commit_proof_of_work_bits, query_proof_of_work_bits)` with `cap_height = 0`:
 /// `compact400KBBalanced`, `compact400KBFast`, `ultraCompact400KBZk`
 /// (`Aiur.ep1{Balanced,Fast,Compact}FriParameters`).
-pub const EP1_PRESETS: [(usize, usize, usize, usize, usize, usize); 3] = [
-  (4, 8, 3, 58, 0, 28),
-  (4, 8, 3, 62, 0, 24),
-  (4, 8, 3, 55, 0, 30),
-];
+pub const EP1_PRESETS: [(usize, usize, usize, usize, usize, usize); 3] =
+  [(4, 8, 3, 58, 0, 28), (4, 8, 3, 62, 0, 24), (4, 8, 3, 55, 0, 30)];
 
 /// Accept exactly the parameter sets a pinned soundness theorem covers
 /// (`Aiur.meetsProvedPreset`): binary folding at the inner preset
@@ -1107,7 +1104,8 @@ mod tests {
       if (b, q, c, p) == (2, 128, 0, 20) {
         check(&cp, &fp).unwrap();
       } else {
-        let err = check(&cp, &fp).expect_err("accepted parameters off the preset");
+        let err =
+          check(&cp, &fp).expect_err("accepted parameters off the preset");
         assert!(err.contains("proved preset"), "{err}");
       }
     }

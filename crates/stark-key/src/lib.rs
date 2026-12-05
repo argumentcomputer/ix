@@ -688,8 +688,18 @@ pub fn try_to_bytes_zk(
   }
   let mut buf = Vec::new();
   let header = "zk vk header";
-  push_u16(&mut buf, usize::from(ZK_KEY_PROTOCOL_VERSION), header, "protocol_version")?;
-  push_u16(&mut buf, usize::from(EXTENSION_DEGREE), header, "extension_degree")?;
+  push_u16(
+    &mut buf,
+    usize::from(ZK_KEY_PROTOCOL_VERSION),
+    header,
+    "protocol_version",
+  )?;
+  push_u16(
+    &mut buf,
+    usize::from(EXTENSION_DEGREE),
+    header,
+    "extension_degree",
+  )?;
   push_u16(&mut buf, usize::from(FRI_BATCHING_TENSOR), header, "fri_batching")?;
   buf.extend_from_slice(&system.vk_digest);
   for (value, field) in [
@@ -713,7 +723,12 @@ pub fn try_to_bytes_zk(
     None => buf.push(0),
     Some(c) => {
       buf.push(1);
-      push_u16(&mut buf, c.roots().len(), "zk vk trailer", "preprocessed_cap_roots")?;
+      push_u16(
+        &mut buf,
+        c.roots().len(),
+        "zk vk trailer",
+        "preprocessed_cap_roots",
+      )?;
       for digest in c.roots() {
         buf.extend_from_slice(digest);
       }
@@ -722,10 +737,11 @@ pub fn try_to_bytes_zk(
   for (ci, idx) in system.preprocessed_indices.iter().enumerate() {
     let v = match idx {
       None => NO_PREP_INDEX,
-      Some(i) => u16::try_from(*i)
-        .ok()
-        .filter(|v| *v != NO_PREP_INDEX)
-        .ok_or_else(|| format!("circuit {ci}: preprocessed_index={i} does not fit"))?,
+      Some(i) => {
+        u16::try_from(*i).ok().filter(|v| *v != NO_PREP_INDEX).ok_or_else(
+          || format!("circuit {ci}: preprocessed_index={i} does not fit"),
+        )?
+      },
     };
     buf.extend_from_slice(&v.to_le_bytes());
   }
@@ -865,7 +881,6 @@ fn recompute_degrees(nodes: &[Node<Val>]) -> Result<Vec<u32>, String> {
   }
   Ok(degrees)
 }
-
 
 /// The quotient of a circuit fits in its chunks for every trace height
 /// `n = 2^k`, `k <= Val::TWO_ADICITY` (multi-stark `ConstraintGraph::quotient_fits`,
@@ -1421,7 +1436,11 @@ mod tests {
     cp: CommitmentParameters,
     fp: FriParameters,
   ) -> System<AiurConfig> {
-    System::new(AiurConfig::new(cp, fp).with_stage_1_pinning(true), test_inputs()).0
+    System::new(
+      AiurConfig::new(cp, fp).with_stage_1_pinning(true),
+      test_inputs(),
+    )
+    .0
   }
 
   fn test_inputs() -> Vec<CircuitInputs<Val>> {

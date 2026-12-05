@@ -82,7 +82,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let record = hints.execute(&invocation.entry, args.clone())?;
     (invocation.entry, args, record)
   } else {
-    let hints = stark_verifier::prepare(&program, &aiur::library::io::Streams::default())?;
+    let hints = stark_verifier::prepare(
+      &program,
+      &aiur::library::io::Streams::default(),
+    )?;
     let args: Vec<Val> = [3u64, 7, 11, 13, 17, 19, 23, 29, 31, 37]
       .into_iter()
       .map(Val::from_u64)

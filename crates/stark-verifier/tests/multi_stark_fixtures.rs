@@ -457,9 +457,8 @@ fn wire_verify_batch_proof(
   // Under stage-1 pinning, the claimed values at z0 by shard, active circuit
   // and column; nothing without it.
   if !expected.pinned.is_empty() {
-    let pinned = c.read_vec(|cur| {
-      cur.read_vec(|cur| cur.read_vec(WireCursor::read_ef))
-    })?;
+    let pinned =
+      c.read_vec(|cur| cur.read_vec(|cur| cur.read_vec(WireCursor::read_ef)))?;
     let exp_pinned: Vec<Vec<Vec<[u64; 3]>>> = expected
       .pinned
       .iter()
@@ -966,7 +965,10 @@ fn generate_and_verify_multi_stark_fixtures() {
     &pk_up,
     vec![ShardInput {
       claims: claims.clone(),
-      witness: SystemWitness::from_stage_1(vec![c0_trace(), c1_trace()], &sys_up),
+      witness: SystemWitness::from_stage_1(
+        vec![c0_trace(), c1_trace()],
+        &sys_up,
+      ),
     }],
     vec![],
   );

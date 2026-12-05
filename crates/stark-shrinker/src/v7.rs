@@ -11,7 +11,10 @@ use aiur::{
   Execution,
   trace::{
     TracePlan,
-    stark::{V7Backend, V7BatchProof, V7Parameters, V7ZkBackend, V7ZkBatchProof, WitnessField},
+    stark::{
+      V7Backend, V7BatchProof, V7Parameters, V7ZkBackend, V7ZkBatchProof,
+      WitnessField,
+    },
   },
 };
 use multi_stark::{
@@ -76,8 +79,10 @@ impl V7EnvelopeHeader {
     let q_u16 = u16::try_from(self.params.num_queries)
       .map_err(|error| format!("num_queries exceeds u16: {error}"))?;
     out[10..12].copy_from_slice(&q_u16.to_le_bytes());
-    out[12] = u8::try_from(self.params.query_proof_of_work_bits)
-      .map_err(|error| format!("query_proof_of_work_bits exceeds u8: {error}"))?;
+    out[12] =
+      u8::try_from(self.params.query_proof_of_work_bits).map_err(|error| {
+        format!("query_proof_of_work_bits exceeds u8: {error}")
+      })?;
     out[13] = u8::try_from(self.params.max_log_arity)
       .map_err(|error| format!("max_log_arity exceeds u8: {error}"))?;
     out[14] = u8::try_from(self.params.log_final_poly_len)

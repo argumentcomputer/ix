@@ -21,8 +21,9 @@ pub type ZkProof = multi_stark::prover::Proof<GoldilocksBlake3V6ZkConfig>;
 /// rows is committed on a domain of `2^(k + 1 + log_blowup)` points, and the
 /// hiding soundness theorems reach 128 bits only up to `2^31` points.
 pub(super) fn zk_max_log_degree(log_blowup: usize) -> Result<usize, String> {
-  multi_stark::types::v6_zk_max_log_degree(log_blowup)
-    .ok_or_else(|| format!("log_blowup {log_blowup} leaves no hiding trace height"))
+  multi_stark::types::v6_zk_max_log_degree(log_blowup).ok_or_else(|| {
+    format!("log_blowup {log_blowup} leaves no hiding trace height")
+  })
 }
 
 /// Standalone Protocol `v6-zk` zero-knowledge backend for an Aiur [`TracePlan`].

@@ -505,7 +505,9 @@ fn validate_preamble_with<C: AsRef<[Val]>>(
       // The configuration caps trace heights: `32 - log_blowup` with stage-1
       // pinning, `31 - log_blowup` without (`v6_max_log_degree`).
       if usize::from(log) > system.config.max_log_degree() {
-        return Err("trace height exceeds the configuration's height cap".into());
+        return Err(
+          "trace height exceeds the configuration's height cap".into(),
+        );
       }
       let height = 1u128 << log;
       if circuit.preprocessed_height != 0

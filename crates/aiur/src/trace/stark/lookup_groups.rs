@@ -658,7 +658,8 @@ mod tests {
           commit_proof_of_work_bits: 0,
           query_proof_of_work_bits: 0,
         },
-      ).with_stage_1_pinning(true),
+      )
+      .with_stage_1_pinning(true),
       [
         // Circuit 0 pushes 14 quadratic lookups (retuned to group=2, q=4)
         // plus pulls 1 linear lookup.
@@ -865,7 +866,8 @@ mod tests {
           commit_proof_of_work_bits: 0,
           query_proof_of_work_bits: 0,
         },
-      ).with_stage_1_pinning(true)
+      )
+      .with_stage_1_pinning(true)
     };
     let linear_lookups = |count| {
       (0..count)

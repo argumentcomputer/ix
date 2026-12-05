@@ -52,9 +52,9 @@ pub mod streaming;
 mod tables;
 #[cfg(test)]
 mod tests;
+pub mod v7;
 pub mod wide;
 mod witness;
-pub mod v7;
 pub mod zk;
 #[cfg(test)]
 pub use batch::StageOne;
@@ -2086,7 +2086,9 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       return Err("segmented memory requires a multi-shard batch proof".into());
     }
     if !self.system.config.stage_1_pinning() {
-      return Err("prove_one_shard_pinned_streaming requires stage_1_pinning".into());
+      return Err(
+        "prove_one_shard_pinned_streaming requires stage_1_pinning".into(),
+      );
     }
     let claim = self.claim(entry, args, output)?;
     let (active, degrees) = self.trace_shape(&traces)?;
@@ -2113,9 +2115,7 @@ impl<'p, 'a, B: WitnessField> Backend<'p, 'a, B> {
       )
       .map_err(|e| format!("v6 pinned batch_pins failed: {e}"))?;
     let transcript = pinning.absorb(pins.values());
-    let [Some(stage1)] = retained else {
-      unreachable!("shard 0 is retained")
-    };
+    let [Some(stage1)] = retained else { unreachable!("shard 0 is retained") };
     let proof = self
       .system
       .prove_batch_shard(&self.key, stage1, &claims, &transcript, &pins, 0)

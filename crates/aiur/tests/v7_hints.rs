@@ -60,10 +60,8 @@ fn exercise_u64_adds<B: FieldBackend<Word = u64>>(field: B) {
         .map(|b| field.from_u64(u64::from(b)))
         .collect();
       let result = prepared.execute("sum64", input).unwrap();
-      let expected = operands[..words]
-        .iter()
-        .copied()
-        .fold(0u64, u64::wrapping_add);
+      let expected =
+        operands[..words].iter().copied().fold(0u64, u64::wrapping_add);
       let got_bytes: [u8; 8] = std::array::from_fn(|i| {
         u8::try_from(field.try_to_u64(result.output[i]).unwrap()).unwrap()
       });
@@ -172,11 +170,8 @@ fn v7_primitives_aiur_execute_and_prove_on_cpu() {
 
   let a_u64 = [3u64, 7, 11, 13, 17];
   let b_u64 = [19u64, 23, 29, 31, 37];
-  let args: Vec<Goldilocks> = a_u64
-    .iter()
-    .chain(&b_u64)
-    .map(|&v| Goldilocks::new(v))
-    .collect();
+  let args: Vec<Goldilocks> =
+    a_u64.iter().chain(&b_u64).map(|&v| Goldilocks::new(v)).collect();
   let exec = prepared
     .execute("V7Entry::verify_v7_roundtrip", args.clone())
     .expect("execute V7Entry::verify_v7_roundtrip");

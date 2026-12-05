@@ -540,7 +540,13 @@ fn bind_stream_metadata<B: FieldBackend>(
     true,
   )?;
   if params::used_by(program) {
-    params::register(field, &claim_entries, &info_entries, &tag_entries, channels)?;
+    params::register(
+      field,
+      &claim_entries,
+      &info_entries,
+      &tag_entries,
+      channels,
+    )?;
   }
   let mut data = if let Some(observer) = info_observer {
     register_observed_info_channel(field, &info_entries, observer, channels)?;
@@ -562,8 +568,7 @@ fn bind_streams<'a, B: FieldBackend>(
   aiur::library::u64::register(&mut channels, program.field())?;
   aiur::library::ixcc::register(&mut channels, program.field())?;
   arenas.register_read::<1>(io::READ_CHANNEL, true, &mut channels)?;
-  let data =
-    bind_stream_metadata(program, arenas, None, None, &mut channels)?;
+  let data = bind_stream_metadata(program, arenas, None, None, &mut channels)?;
   let hints = program.prepare_hint_channels(&data, &channels)?;
   let mut maps = MapOverrides::new();
   aiur::library::u8::register_maps(program, &mut maps)?;

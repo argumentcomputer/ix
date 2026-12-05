@@ -525,13 +525,12 @@ impl<'p, 'a, B: WitnessField> V7ZkBackend<'p, 'a, B> {
     entry: &str,
     args: &[B::Element],
   ) -> Result<SystemWitness<Val>, String> {
-    let min_log_deg = self.min_log_degree().max(
-      if self.parameters.log_final_poly_len > 0 {
+    let min_log_deg =
+      self.min_log_degree().max(if self.parameters.log_final_poly_len > 0 {
         self.parameters.log_final_poly_len + 1
       } else {
         0
-      },
-    );
+      });
     let min_height = 1usize << min_log_deg;
     self.witness_view().generate_with_min_active_height::<true>(
       record,

@@ -293,8 +293,7 @@ pub fn unpinned_lookup_rounds_ok<F: multi_stark::traits::Field>(
     BATCH_MESSAGES,
   );
   let len = MIN_MESSAGE_LEN.max(max_lookup_len(circuits));
-  security_ok(sat_mul(2, items))
-    && security_ok(sat_mul(sat_mul(2, items), len))
+  security_ok(sat_mul(2, items)) && security_ok(sat_mul(sat_mul(2, items), len))
 }
 
 /// `Admissible.numericOk p 3 L B sys`.
@@ -639,10 +638,7 @@ mod tests {
       ("four_by_1024_len48", synthetic_key(4, 1024, 48, v6, true)),
       ("unpinned_ud_160", synthetic_key(4, 256, 16, (2, 160, 20), false)),
       ("unpinned_johnson", synthetic_key(4, 256, 16, v6, false)),
-      (
-        "unpinned_ud_160_wide",
-        synthetic_key(16, 512, 32, (2, 160, 20), false),
-      ),
+      ("unpinned_ud_160_wide", synthetic_key(16, 512, 32, (2, 160, 20), false)),
     ]
   }
 
@@ -736,14 +732,8 @@ mod tests {
     assert_eq!(verdict("unpinned_ud_160 65536 30 ").as_deref(), Some("true"));
     assert_eq!(verdict("unpinned_johnson 1 30 ").as_deref(), Some("true"));
     assert_eq!(verdict("unpinned_johnson 2 20 ").as_deref(), Some("false"));
-    assert_eq!(
-      verdict("unpinned_ud_160_wide 1 20 ").as_deref(),
-      Some("true")
-    );
-    assert_eq!(
-      verdict("unpinned_ud_160_wide 2 20 ").as_deref(),
-      Some("false")
-    );
+    assert_eq!(verdict("unpinned_ud_160_wide 1 20 ").as_deref(), Some("true"));
+    assert_eq!(verdict("unpinned_ud_160_wide 2 20 ").as_deref(), Some("false"));
     check_or_regen(
       &fixture_dir().join("batches.txt"),
       table.as_bytes(),

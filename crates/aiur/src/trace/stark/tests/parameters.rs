@@ -72,10 +72,7 @@ fn lean_mirror_matches() {
     field("maxProofOfWorkBits"),
     stark_key::security::MAX_PROOF_OF_WORK_BITS
   );
-  assert_eq!(
-    field("stage1PinningV6"),
-    stark_key::security::STAGE_1_PINNING_V6
-  );
+  assert_eq!(field("stage1PinningV6"), stark_key::security::STAGE_1_PINNING_V6);
   // Protocol v7 / v7-zk 128-bit PQ QROM-Q1 mirror checks.
   assert_eq!(
     field("extensionDegreeV7"),
