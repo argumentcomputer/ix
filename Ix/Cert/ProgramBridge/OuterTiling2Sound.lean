@@ -223,9 +223,49 @@ theorem outerVerify_tiling2Mixed_sound {balance : Bool} {profile : String}
   exact outerTiling2Mixed_evalFn_of_fieldPlainBase L R hst hpre' hmsgs hact (hfa hrej)
     hheights hdeg hclaims
 
+/-- **Option B (`MixedCompact`) UNGUARDED soundness directly under
+`OuterCompact.outerProfileStrict false`** (`rejectInactivePreprocessed := true`) and
+`outerTiling2KeyCheckPinnedVk false true`, closing the `Admissible.fixedActiveOk` gap for
+Option B in Lean (matching Rust `tiling2_backend::check_all_preprocessed_active`). -/
+theorem outerVerify_tiling2Mixed_sound_of_outerCompactStrict {profile : String}
+    {Pf : Profile} {pre : Preset}
+    (hP : outerProfileStrict false profile = some Pf)
+    (hpre : outerPreset profile = some pre)
+    {vkBytes : ByteArray} {key : Key} {sys : System Goldilocks Digest}
+    {T : FixedTrace Goldilocks}
+    (L : OuterTiling2MixedLink sys T)
+    (hdec : decodeKey vkBytes = some key) (hsys : key.toSystem = some sys)
+    (hk : outerTiling2KeyCheckPinnedVk false true profile vkBytes = true)
+    (hT : KeyChecks.fixedTraceOk sys T = true)
+    (hRoot : key.preprocessedCommit = some #[FixedKeygen.fixedRoot sys T]) :
+    let N := ByteQueries.byteBatchQueries sys.fri.numQueries Pf.bounds.shards
+    let NT := fixedRootQueries starkModel sys T
+    let SQ := Pf.bounds.shards * shardQueriesPrunedSponge sys Pf.bounds.toBounds 32
+    ∃ verifyM, ComputesByteVerifier (fixedSingleCheckOf Pf key sys T) (NT + N) verifyM ∧
+      ∀ (A : Type) (adv : ByteArray → OracleComp ByteAns A) (Q W : ℕ),
+        (∀ vk, (adv vk).QueryBound Q) →
+        (∀ vk, (adv vk).QueryCost (transcriptLoad .v6Single 2) W) →
+        ∀ output : A → ByteArray × ByteArray,
+          prob (fun out l =>
+              (∃ G : DomainSep.KeyedInput → Digest, (∀ x y, l.dlookup x = some y → G x = y) ∧
+                Pf.verifyCompactSingleBytesOf G (encodeKey (keyWith key out.1.1))
+                  (output out.1.2).1 (output out.1.2).2 = true) ∧
+              ¬ OuterTiling2MixedSourceHolds L
+                (compactSingleOf (keyWith key default).compactShape (output out.1.2).1
+                  (output out.1.2).2).preamble)
+            (byteExperiment verifyM (keyedAdversary key sys T adv)
+              fun p => (p.1, compactSingleOf (keyWith key default).compactShape (output p.2).1
+                (output p.2).2)) [] ≤
+            tightBound 1 NT N SQ Q W :=
+  outerVerify_tiling2Mixed_sound (balance := false)
+    (by rwa [← outerProfileStrict_eq_outerTiling2Profile]) hpre L hdec hsys hk hT hRoot
+
 /-- **Option B (`MixedCompact`) soundness directly under `OuterCompact.outerProfile false` and
 `OuterCompact.outerKeyCheckPinnedVk`** (`balance := false`, `rejectInactive := false`, static
-pinned-VK `hRoot`), concluding `OuterTiling2MixedSourceHoldsGuarded L`. -/
+pinned-VK `hRoot`), concluding `OuterTiling2MixedSourceHoldsGuarded L` (note: Option B callers
+should use `outerVerify_tiling2Mixed_sound_of_outerCompactStrict` with `outerAcceptsStrict`, or
+use Option C `SingleCircuit` (`outerVerify_tiling2Single_sound_of_outerCompact`) which is
+unconditionally sound even under `outerProfile`). -/
 theorem outerVerify_tiling2Mixed_sound_of_outerCompact {profile : String}
     {Pf : Profile} {pre : Preset}
     (hP : outerProfile false profile = some Pf)
@@ -587,6 +627,10 @@ theorem starkShrinkNarrow_fixedHop_evalFn_of_single (predKey : ByteArray)
 /-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompact' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in
 #print axioms outerVerify_tiling2Mixed_sound_of_outerCompact
+
+/-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Mixed_sound_of_outerCompactStrict' depends on axioms: [propext, Classical.choice, Quot.sound] -/
+#guard_msgs (whitespace := lax) in
+#print axioms outerVerify_tiling2Mixed_sound_of_outerCompactStrict
 
 /-- info: 'Ix.Cert.ProgramBridge.outerVerify_tiling2Single_sound' depends on axioms: [propext, Classical.choice, Quot.sound] -/
 #guard_msgs (whitespace := lax) in

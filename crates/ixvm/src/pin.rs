@@ -9,9 +9,14 @@
 //!   `params_entry == true`,
 //! - `const_fold == false`, `inline_fuse == false`,
 //! - `fuel_erase_min >= 2^55` (`MIN_FUEL_ERASE_55`),
-//! - `vectorized != true` and `vectorized_count == 0` (when present),
-//! - no uncertified structured-entry markers (`params_stream_entry`,
-//!   `recursive_entry`, `aggregation_*`),
+//! - `row_cap ∈ [1, 2^39]` (`GOLDILOCKS_MAX_ROW_CAP`),
+//!   `static_hfuel_ok == true`, and re-evaluated `S8-04`
+//!   [`check_static_hfuel_parametric`] inequality holds from the pinned
+//!   `inlined_fn_count`/`max_expand_depth`/`bind_slope`/`bind_slack` fields,
+//! - `vectorized == false` and `vectorized_count == 0` (both mandatory),
+//! - no uncertified structured-entry or fragment markers
+//!   (`params_stream_entry`, `recursive_entry`, `bignat_proof_fragment`,
+//!   `aggregation_*`),
 //! - recognized IxVM entrypoint (`IxVM::verify_claim` or `Prog::verify_claim`)
 //!   taking 8 field inputs and returning unit,
 //! - all five `ixvm.params.{claim_len,count,key,span,tagkey}` hint channels
@@ -36,6 +41,69 @@ pub const FORMAT: &str = "ixcc-aiur-pin/1";
 /// Minimum `fuel_erase_min` bound required for certified compiled IxVM builds
 /// (`2^55 = 36_028_797_018_963_968`, matching `FuelErase.minFuel55Bound`).
 pub const MIN_FUEL_ERASE_55: u64 = 1u64 << 55;
+
+/// Goldilocks depth-acyclicity ceiling at `cfg.bits = 24`: `2^39` logical rows
+/// (`2^39 * 2^24 = 2^63 < 2^64 - 2^32 + 1`, matching
+/// `CertifiedBuild.goldilocksMaxRowCap`).
+pub const GOLDILOCKS_MAX_ROW_CAP: u64 = 1u64 << 39;
+
+/// Re-evaluate `S8-04` / `S5-11` `CertifiedBuild.checkStaticHfuelParametric`:
+/// `row_cap * slope + slack <= min_fuel` in overflow-safe `u128` arithmetic,
+/// preventing a spoofed `"static_hfuel_ok": true` in unsigned pin JSON.
+#[allow(clippy::too_many_arguments)]
+pub fn check_static_hfuel_parametric(
+  inline_fuse: bool,
+  row_cap: u64,
+  min_fuel: u64,
+  inlined_fn_count: u64,
+  max_expand_depth: u64,
+  bind_slope: u64,
+  bind_slack: u64,
+  ptr_slope: u64,
+  ptr_slack: u64,
+  rom_depth: u64,
+  u32_d: u64,
+) -> bool {
+  let rc = u128::from(row_cap);
+  let mf = u128::from(min_fuel);
+  let ifc = u128::from(inlined_fn_count);
+  let med = u128::from(max_expand_depth);
+  let bs = u128::from(bind_slope);
+  let bsl = u128::from(bind_slack);
+  let ps = u128::from(ptr_slope);
+  let psl = u128::from(ptr_slack);
+  let rd = u128::from(rom_depth);
+  let ud = u128::from(u32_d);
+  let Some(bs1) = bs.checked_add(1) else { return false };
+  let Some(med1) = med.checked_add(1) else { return false };
+  let Some(ptr_term) = ps.checked_mul(rd).and_then(|v| v.checked_add(psl))
+  else {
+    return false;
+  };
+  let max_slack = bsl.max(ptr_term);
+  let slope = if inline_fuse {
+    8u128
+      .checked_mul(bs1)
+      .and_then(|v| v.checked_mul(ifc))
+      .and_then(|v| v.checked_mul(med1))
+  } else {
+    bs1.checked_mul(ifc).and_then(|v| v.checked_mul(med1))
+  };
+  let slack = if inline_fuse {
+    8u128
+      .checked_mul(med)
+      .and_then(|v| ud.checked_mul(15).and_then(|u| v.checked_add(u)))
+      .and_then(|v| v.checked_add(22))
+      .and_then(|v| bs1.checked_mul(v))
+      .and_then(|v| v.checked_add(max_slack))
+  } else {
+    bs1.checked_mul(med).and_then(|v| v.checked_add(max_slack))
+  };
+  let (Some(slope), Some(slack)) = (slope, slack) else { return false };
+  rc.checked_mul(slope)
+    .and_then(|v| v.checked_add(slack))
+    .is_some_and(|bound| bound <= mf)
+}
 
 /// Admission policy for `.ixa.pin.json` provenance and bytecode ABI checks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -68,6 +136,10 @@ pub struct PinReport {
   pub const_fold: Option<bool>,
   pub inline_fuse: Option<bool>,
   pub fuel_erase_min: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub row_cap: Option<u64>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub static_hfuel_ok: Option<bool>,
   pub vectorized: Option<bool>,
   pub certified_policy_enforced: bool,
   pub checked: bool,
@@ -309,13 +381,32 @@ pub fn check_pin_bytes_with_policy(
   let const_fold = opt_bool_field(&pin, pin_label, "const_fold")?;
   let inline_fuse = opt_bool_field(&pin, pin_label, "inline_fuse")?;
   let fuel_erase_min = opt_u64_field(&pin, pin_label, "fuel_erase_min")?;
+  let row_cap = opt_u64_field(&pin, pin_label, "row_cap")?;
+  let static_hfuel_ok = opt_bool_field(&pin, pin_label, "static_hfuel_ok")?;
+  let inlined_fn_count = opt_u64_field(&pin, pin_label, "inlined_fn_count")?;
+  let max_expand_depth = opt_u64_field(&pin, pin_label, "max_expand_depth")?;
+  let bind_slope = opt_u64_field(&pin, pin_label, "bind_slope")?;
+  let bind_slack = opt_u64_field(&pin, pin_label, "bind_slack")?;
+  let ptr_slope = opt_u64_field(&pin, pin_label, "ptr_slope")?;
+  let ptr_slack = opt_u64_field(&pin, pin_label, "ptr_slack")?;
+  let rom_depth = opt_u64_field(&pin, pin_label, "rom_depth")?;
+  let u32_d = opt_u64_field(&pin, pin_label, "u32_d")?;
   let vectorized = opt_bool_field(&pin, pin_label, "vectorized")?;
   let vectorized_count = opt_u64_field(&pin, pin_label, "vectorized_count")?;
   let params_stream_entry =
     opt_bool_field(&pin, pin_label, "params_stream_entry")?;
   let recursive_entry = opt_bool_field(&pin, pin_label, "recursive_entry")?;
+  let bignat_proof_fragment =
+    opt_bool_field(&pin, pin_label, "bignat_proof_fragment")?;
 
   let mut mismatches = Vec::new();
+  if let Some(rc) = row_cap
+    && (rc == 0 || rc > GOLDILOCKS_MAX_ROW_CAP)
+  {
+    mismatches.push(format!(
+      "row_cap: {rc} out of certified Goldilocks range 1..={GOLDILOCKS_MAX_ROW_CAP} (2^39)"
+    ));
+  }
   if digest != package_pin {
     mismatches
       .push(format!("package_blake3: file {digest}, pin {package_pin}"));
@@ -381,13 +472,64 @@ pub fn check_pin_bytes_with_policy(
         "fuel_erase_min: expected >= {MIN_FUEL_ERASE_55} (2^55), pin {other:?}"
       )),
     }
-    if vectorized == Some(true) {
-      mismatches.push("vectorized: expected false, pin true".into());
+    if row_cap.is_none() {
+      mismatches.push(format!(
+        "row_cap: missing required S8-04 row_cap (expected 1..={GOLDILOCKS_MAX_ROW_CAP})"
+      ));
     }
-    if let Some(count) = vectorized_count
-      && count != 0
+    if static_hfuel_ok != Some(true) {
+      mismatches.push(format!(
+        "static_hfuel_ok: expected true, pin {static_hfuel_ok:?}"
+      ));
+    }
+    match inlined_fn_count {
+      None => mismatches.push(
+        "inlined_fn_count: missing required S8-04 clock-bound parameter".into(),
+      ),
+      Some(0) => mismatches.push(
+        "inlined_fn_count: must be >= 1 (0 zeroes the S8-04 clock slope)".into(),
+      ),
+      Some(_) => {},
+    }
+    if max_expand_depth.is_none() {
+      mismatches.push(
+        "max_expand_depth: missing required S8-04 clock-bound parameter".into(),
+      );
+    }
+    if let (Some(rc), Some(mf), Some(ifc), Some(med)) =
+      (row_cap, fuel_erase_min, inlined_fn_count, max_expand_depth)
+      && rc > 0
+      && rc <= GOLDILOCKS_MAX_ROW_CAP
+      && !check_static_hfuel_parametric(
+        inline_fuse.unwrap_or(false),
+        rc,
+        mf,
+        ifc,
+        med,
+        bind_slope.unwrap_or(0),
+        bind_slack.unwrap_or(0),
+        ptr_slope.unwrap_or(0),
+        ptr_slack.unwrap_or(0),
+        rom_depth.unwrap_or(0),
+        u32_d.unwrap_or(0),
+      )
     {
-      mismatches.push(format!("vectorized_count: expected 0, pin {count}"));
+      mismatches.push(format!(
+        "static_hfuel_ok: S8-04 parametric clock bound failed for row_cap={rc}, \
+         fuel_erase_min={mf}, inlined_fn_count={ifc}, max_expand_depth={med}, \
+         bind_slope={}, bind_slack={}",
+        bind_slope.unwrap_or(0),
+        bind_slack.unwrap_or(0),
+      ));
+    }
+    if vectorized != Some(false) {
+      mismatches
+        .push(format!("vectorized: expected false, pin {vectorized:?}"));
+    }
+    if vectorized_count != Some(0) {
+      mismatches.push(format!(
+        "vectorized_count: expected 0, pin {vectorized_count:?}"
+      ));
     }
     if params_stream_entry == Some(true) {
       mismatches.push(
@@ -400,10 +542,17 @@ pub fn check_pin_bytes_with_policy(
         "recursive_entry: true is refused under certified IxVM policy".into(),
       );
     }
+    if bignat_proof_fragment == Some(true) {
+      mismatches.push(
+        "bignat_proof_fragment: true is refused under certified IxVM policy"
+          .into(),
+      );
+    }
     for aggr_key in [
       "aggregation_envelope_version",
       "aggregation_range_shape",
       "aggregation_wrap_shape",
+      "aggregation_pair_shape",
     ] {
       if pin.get(aggr_key).is_some_and(|v| !v.is_null()) {
         mismatches.push(format!(
@@ -472,6 +621,8 @@ pub fn check_pin_bytes_with_policy(
     const_fold,
     inline_fuse,
     fuel_erase_min,
+    row_cap,
+    static_hfuel_ok,
     vectorized,
     certified_policy_enforced: policy == PinPolicy::CertifiedIxvm,
     checked: true,
@@ -600,6 +751,12 @@ mod tests {
       "const_fold": false,
       "inline_fuse": false,
       "fuel_erase_min": MIN_FUEL_ERASE_55,
+      "row_cap": 1u64 << 30,
+      "static_hfuel_ok": true,
+      "inlined_fn_count": 3394u64,
+      "max_expand_depth": 5u64,
+      "bind_slope": 63u64,
+      "bind_slack": 256u64,
       "vectorized": false,
       "vectorized_count": 0,
     })
@@ -803,9 +960,66 @@ mod tests {
       "vectorized",
     );
     push_case(
+      "vectorized missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("vectorized");
+      },
+      "vectorized",
+    );
+    push_case(
       "vectorized_count=1",
       |v| v["vectorized_count"] = json!(1u64),
       "vectorized_count",
+    );
+    push_case(
+      "vectorized_count missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("vectorized_count");
+      },
+      "vectorized_count",
+    );
+    push_case(
+      "row_cap missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("row_cap");
+      },
+      "row_cap",
+    );
+    push_case(
+      "static_hfuel_ok=false",
+      |v| v["static_hfuel_ok"] = json!(false),
+      "static_hfuel_ok",
+    );
+    push_case(
+      "static_hfuel_ok missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("static_hfuel_ok");
+      },
+      "static_hfuel_ok",
+    );
+    push_case(
+      "spoofed static_hfuel_ok=true at row_cap=2^39 with blake3 bind_slope=63",
+      |v| v["row_cap"] = json!(GOLDILOCKS_MAX_ROW_CAP),
+      "S8-04 parametric clock bound failed",
+    );
+    push_case(
+      "inlined_fn_count missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("inlined_fn_count");
+      },
+      "inlined_fn_count",
+    );
+    push_case(
+      "inlined_fn_count=0",
+      |v| v["inlined_fn_count"] = json!(0),
+      "inlined_fn_count",
+    );
+    push_case(
+      "max_expand_depth missing",
+      |v| {
+        v.as_object_mut().unwrap().remove("max_expand_depth");
+      },
+      "max_expand_depth",
     );
     push_case(
       "params_stream_entry=true",
@@ -818,9 +1032,19 @@ mod tests {
       "recursive_entry",
     );
     push_case(
+      "bignat_proof_fragment=true",
+      |v| v["bignat_proof_fragment"] = json!(true),
+      "bignat_proof_fragment",
+    );
+    push_case(
       "aggregation_wrap_shape",
       |v| v["aggregation_wrap_shape"] = json!(0u64),
       "aggregation_wrap_shape",
+    );
+    push_case(
+      "aggregation_pair_shape",
+      |v| v["aggregation_pair_shape"] = json!(1u64),
+      "aggregation_pair_shape",
     );
     push_case(
       "missing entry",
@@ -860,6 +1084,68 @@ mod tests {
       assert!(report.checked);
       assert!(!report.certified_policy_enforced);
     }
+    // Out-of-range row_cap (0 or > 2^39) fails closed under BOTH policies.
+    for (label, bad_rc) in [
+      ("row_cap=0", 0u64),
+      ("row_cap=2^39+1", GOLDILOCKS_MAX_ROW_CAP + 1),
+    ] {
+      let mut bad = base.clone();
+      bad["row_cap"] = json!(bad_rc);
+      let bytes = serde_json::to_vec(&bad).unwrap();
+      for policy in [PinPolicy::CertifiedIxvm, PinPolicy::AllowUncertified] {
+        let err = check_pin_bytes_with_policy(
+          label,
+          &bytes,
+          &pkg_bytes,
+          digest,
+          Some("IxVM::verify_claim"),
+          policy,
+        )
+        .expect_err(&format!("{label} must fail under {policy:?}"));
+        assert!(err.contains("row_cap"), "{label}: {err}");
+      }
+    }
+
+    // Direct check_static_hfuel_parametric sanity (matching CertifiedBuild.lean).
+    assert!(check_static_hfuel_parametric(
+      false,
+      1u64 << 30,
+      MIN_FUEL_ERASE_55,
+      3394,
+      5,
+      63,
+      256,
+      0,
+      0,
+      0,
+      0
+    ));
+    assert!(!check_static_hfuel_parametric(
+      false,
+      GOLDILOCKS_MAX_ROW_CAP,
+      MIN_FUEL_ERASE_55,
+      3394,
+      5,
+      63,
+      256,
+      0,
+      0,
+      0,
+      0
+    ));
+    assert!(check_static_hfuel_parametric(
+      false,
+      GOLDILOCKS_MAX_ROW_CAP,
+      1u64 << 61,
+      3394,
+      5,
+      63,
+      256,
+      0,
+      0,
+      0,
+      0
+    ));
   }
 
   #[test]

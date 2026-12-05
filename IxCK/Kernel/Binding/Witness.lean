@@ -2876,11 +2876,40 @@ private theorem firstRepeat_eq_none_of_nodup {as : List Address} (h : as.Nodup) 
     RoleTable.firstRepeat as = none :=
   foldl_firstRepeatStep_of_nodup as [] {} (by simp) (by simpa using h)
 
-set_option maxHeartbeats 4000000 in
-set_option maxRecDepth 100000 in
 private theorem synthRoleTable_addrs_nodup :
     (synthRoleTable.bound.toList.map (·.2)).Nodup := by
-  decide +kernel
+  have hInj : ∀ {r s : Role},
+      synthAddr 0x01 r.idx.toUInt8 = synthAddr 0x01 s.idx.toUInt8 → r = s := by
+    intro r s h
+    have hbyte : some r.idx.toUInt8 = some s.idx.toUInt8 := by
+      have h1 := congrArg (fun a : Address => a.hash.data.toList[1]?) h
+      simpa [synthAddr] using h1
+    have h8 : r.idx.toUInt8 = s.idx.toUInt8 := Option.some.inj hbyte
+    have hnat : r.idx = s.idx := by
+      rw [← RoleTable.idx_toUInt8 r, ← RoleTable.idx_toUInt8 s, h8]
+    exact Role.idx_inj hnat
+  have hRoleNodup : Role.all.Nodup := by
+    rw [List.Nodup, List.pairwise_iff_getElem]
+    intro i j hi hj hlt heq
+    have hi' : Role.ofIdx? i = some Role.all[i] := by
+      simp [Role.ofIdx?, List.getElem?_eq_getElem hi]
+    have hj' : Role.ofIdx? j = some Role.all[j] := by
+      simp [Role.ofIdx?, List.getElem?_eq_getElem hj]
+    have h1 := Role.idx_ofIdx? hi'
+    have h2 := Role.idx_ofIdx? hj'
+    rw [heq] at h1
+    omega
+  have hMap : ∀ {l : List Role}, l.Nodup →
+      (l.map fun r => synthAddr 0x01 r.idx.toUInt8).Nodup := by
+    intro l hl
+    induction hl with
+    | nil => exact List.Pairwise.nil
+    | @cons a as ha _ ih =>
+      refine List.Pairwise.cons ?_ ih
+      intro b hb heq
+      rcases List.mem_map.mp hb with ⟨s, hs, rfl⟩
+      exact ha s hs (hInj heq)
+  simpa [synthRoleTable, Function.comp_def] using hMap hRoleNodup
 
 set_option maxHeartbeats 8000000 in
 set_option maxRecDepth 200000 in

@@ -66,6 +66,24 @@ def outerAccepts (zk : Bool) (profile : String) (key claims proof : ByteArray) :
     else P.verifyCompactSingleBytes key claims proof
   | none => false
 
+/-- Strict outer FRI profile setting `rejectInactivePreprocessed := true`, required for
+multi-circuit Option B (`MixedCompact`) `LeanTiling2V1` outer systems so acceptance automatically
+enforces `Admissible.fixedActiveOk` (every preprocessed circuit active).
+Option C (`SingleCircuit`) is unconditionally sound even under `outerProfile` via
+`trimmed_padded2_request_ne_zero`. -/
+def outerProfileStrict (zk : Bool) (profile : String) : Option Profile :=
+  (outerProfile zk profile).map fun P => { P with rejectInactivePreprocessed := true }
+
+/-- **Strict Lean acceptance of an outer proof (`rejectInactivePreprocessed := true`)**: fails
+closed if any preprocessed circuit is left inactive in the proof (`Admissible.fixedActiveOk`),
+discharging Option B (`MixedCompact`) `LeanTiling2V1` soundness unconditionally. -/
+def outerAcceptsStrict (zk : Bool) (profile : String) (key claims proof : ByteArray) : Bool :=
+  match outerProfileStrict zk profile with
+  | some P =>
+    if zk then P.verifyCompactZkBytes key claims proof
+    else P.verifyCompactSingleBytes key claims proof
+  | none => false
+
 /-! ## The claim of an outer proof -/
 
 /-- The eight little-endian `u32` words of a 32-byte digest, as `stark_shrinker::digest_to_vals`
@@ -74,20 +92,130 @@ def digestWords (d : ByteArray) : List Nat :=
   (List.range 8).map fun i =>
     (List.range 4).foldr (fun j acc => acc * 256 + (d.get! (4 * i + j)).toNat) 0
 
-/-- Standard single-claim wide outer claim check: one claim of 18 or 19 words whose public
-arguments (words `2` to `17`) match `digestWords innerVk ++ digestWords stmt`. -/
+/-- Little-endian 8-byte encoding of a `u64` word. -/
+private def encU64Le (n : Nat) : ByteArray :=
+  ⟨(List.range 8).toArray.map fun i => UInt8.ofNat ((n >>> (8 * i)) % 256)⟩
+
+/-- Serialize a single claim row to bincode `Vec<Vec<Val>>` bytes (`stark_verifier::claims_bytes`). -/
+def serializeSingleClaimWords (words : List Nat) : ByteArray :=
+  words.foldl (fun acc w => acc ++ encU64Le w) (encU64Le 1 ++ encU64Le words.length)
+
+/-- Domain separation prefix of `CompressWrap::verify_root` statements
+(`crates/stark-verifier/src/compress_wrap.rs::STATEMENT_DOMAIN`). -/
+def compressWrapStatementDomain : ByteArray := "ix/compress-wrap/v1\x00".toUTF8
+
+/-- The 16 public Goldilocks arguments of a `CompressWrap` / `FixedHop` statement-root
+entrypoint (`Statement::arguments`): `0^8 ++ digestWords(BLAKE3("ix/compress-wrap/v1\0" || vk || claims))`. -/
+def compressWrapStatementArgs (vkDigest claimsDigest : ByteArray) : List Nat :=
+  let preimage := compressWrapStatementDomain ++ vkDigest ++ claimsDigest
+  List.replicate 8 0 ++ digestWords (CertiFri.P3.blake3 preimage)
+
+/-- A pinned predecessor hop for multi-hop (`hops ∈ 2..=4`) `LeanTiling2V1` statement chaining
+(mirroring `HopPin` in `crates/stark-shrinker/src/aiur_shrinker.rs`). -/
+structure OuterHopPin where
+  vkDigest : ByteArray
+  entryCallChannel : Nat
+  entryFnIndex : Nat
+  deriving BEq
+
+/-- Deterministically chain `(rootVk, rootClaims)` through ordered `hopPins`
+(exact byte-for-byte Lean mirror of `stark_shrinker::chain_hop_statements`). -/
+def chainHopStatements (hopPins : List OuterHopPin) (rootVk rootClaims : ByteArray) :
+    ByteArray × ByteArray :=
+  hopPins.foldl (fun (curVk, curClaims) pin =>
+    let hopClaimWords :=
+      [pin.entryCallChannel, pin.entryFnIndex] ++ compressWrapStatementArgs curVk curClaims
+    let hopClaimsDigest := CertiFri.P3.blake3 (serializeSingleClaimWords hopClaimWords)
+    (pin.vkDigest, hopClaimsDigest)) (rootVk, rootClaims)
+
+/-- Expected 16 public Goldilocks arguments for a `LeanTiling2V1` outer circuit across `1..=4`
+hops. Multi-hop (`!hopPins.isEmpty`) requires `statementRoot = true`, matching
+`AiurTiling2Verifier::from_pinned_vk` (`aiur_shrinker.rs:3013`). -/
+def tiling2ExpectedArgs (statementRoot : Bool) (hopPins : List OuterHopPin)
+    (innerVk stmt : ByteArray) : Option (List Nat) :=
+  if innerVk.size != 32 || stmt.size != 32 then none
+  else if !hopPins.all (fun p => p.vkDigest.size == 32) then none
+  else if !hopPins.isEmpty && !statementRoot then none
+  else
+    let (effVk, effStmt) := chainHopStatements hopPins innerVk stmt
+    if statementRoot then some (compressWrapStatementArgs effVk effStmt)
+    else some (digestWords effVk ++ digestWords effStmt)
+
+/-- Pinned narrow claim template for a `LeanTiling2V1` outer circuit (mirroring
+`Tiling2ClaimShape` in `crates/stark-shrinker/src/tiling2_backend.rs`).
+Pins the exact shard width `W`, per-chunk `bus_code` (slot 0), `root_key` (slot 1 for chunked
+claims), and row count. -/
+structure Tiling2ClaimSpec where
+  shardWidth : Nat
+  requestTemplate : Array (Array Nat)
+  deriving BEq, DecidableEq, Repr
+
+private def splitChunksAux (per : Nat) : Nat → List Nat → List (List Nat)
+  | 0, _ => []
+  | _ + 1, [] => []
+  | fuel + 1, xs => xs.take per :: splitChunksAux per fuel (xs.drop per)
+
+/-- Deterministically reconstruct the exact narrow claim rows for `(spec, args)`
+(mirroring `Tiling2ClaimShape::encode_claims` in `crates/stark-shrinker/src/tiling2_backend.rs`). -/
+def tiling2EncodeClaims (spec : Tiling2ClaimSpec) (args : List Nat) :
+    Option (Array (Array Nat)) :=
+  if spec.requestTemplate.isEmpty then none
+  else if spec.requestTemplate.size == 1 && args.length < spec.shardWidth then
+    let tmpl := spec.requestTemplate.getD 0 #[]
+    if tmpl.size < 1 + args.length then none
+    else
+      let padLen := tmpl.size - 1 - args.length
+      let row := #[tmpl.getD 0 0] ++ args.toArray ++ Array.replicate padLen 0
+      some #[row]
+  else if spec.shardWidth < 4 || outerBounds.claims < spec.requestTemplate.size then
+    none
+  else
+    let per := spec.shardWidth - 2
+    let chunks := splitChunksAux per (args.length + 1) args
+    if chunks.length != spec.requestTemplate.size then none
+    else
+      let rootKey := (spec.requestTemplate.getD 0 #[]).getD 1 0
+      let validTmpls := spec.requestTemplate.all fun tmpl =>
+        tmpl.size == spec.shardWidth && tmpl.getD 1 0 == rootKey
+      if !validTmpls then none
+      else
+        let rows := (chunks.toArray.zip spec.requestTemplate).map fun (chunk, tmpl) =>
+          let padLen := per - chunk.length
+          #[tmpl.getD 0 0, tmpl.getD 1 0] ++ chunk.toArray ++ Array.replicate padLen 0
+        some rows
+
+/-- **Full checked `LeanTiling2V1` outer claim check (1..4 hops, chunked or unchunked):**
+deterministically chains `(innerVk, stmt)` through `hopPins`, encodes the exact expected narrow
+claim rows from the pinned `Tiling2ClaimSpec` (pinning `bus_code` in slot 0, `root_key` in slot 1,
+all 16 public argument words, and exact zero padding on every trailing slot), and requires
+exact equality with `decodeClaims claims`. -/
+def outerClaimOkTiling2Checked (spec : Tiling2ClaimSpec) (statementRoot : Bool)
+    (hopPins : List OuterHopPin) (claims innerVk stmt : ByteArray) : Bool :=
+  match tiling2ExpectedArgs statementRoot hopPins innerVk stmt with
+  | none => false
+  | some expectedArgs =>
+    match tiling2EncodeClaims spec expectedArgs, CertiFri.P3.Wire.decodeClaims claims with
+    | some expectedRows, some decoded =>
+      decoded.map (fun r => r.map fun x => x.val.toNat) == expectedRows
+    | _, _ => false
+
+/-- Standard single-claim wide outer claim check: one claim of 18 or 19 words with call channel
+word `0` equal to `1` (`Aiur.functionChannel.n`) and public arguments (words `2` to `17`)
+matching `digestWords innerVk ++ digestWords stmt`. -/
 def outerClaimOkWide (claims innerVk stmt : ByteArray) : Bool :=
   innerVk.size == 32 && stmt.size == 32 &&
     match CertiFri.P3.Wire.decodeClaims claims with
     | some #[c] =>
       (c.size == 18 || c.size == 19) &&
+        ((c.getD 0 (Goldilocks.ofNat 0)).val.toNat == 1) &&
         ((c.extract 2 18).toList.map fun x => x.val.toNat) ==
           digestWords innerVk ++ digestWords stmt
     | _ => false
 
 /-- Extract concatenated payload words from a chunked `LeanTiling2V1` multi-claim
 (e.g. 3 chunks of width `W = 8`: `[bus_code_c, root_key, chunk_words...]`). Every chunk must
-have uniform width `w ≥ 4` and the same `root_key` in slot 1, with `2 ≤ cs.size ≤ outerBounds.claims`. -/
+have uniform width `w ≥ 4`, nonzero pairwise-distinct `bus_code`s in slot 0, and identical
+`root_key` in slot 1, with `2 ≤ cs.size ≤ outerBounds.claims`. -/
 def tiling2ChunkedPayloadWords (cs : Array (Array Goldilocks)) : Option (List Nat) :=
   if cs.size < 2 ∨ outerBounds.claims < cs.size then none
   else
@@ -96,39 +224,49 @@ def tiling2ChunkedPayloadWords (cs : Array (Array Goldilocks)) : Option (List Na
     else
       let zero := Goldilocks.ofNat 0
       let rootKey := ((cs.getD 0 #[]).getD 1 zero).val.toNat
-      if cs.all fun c => c.size == w && (c.getD 1 zero).val.toNat == rootKey then
+      let busCodes := cs.toList.map fun c => (c.getD 0 zero).val.toNat
+      let busCodesDistinct := busCodes.eraseDups.length == busCodes.length
+      let busCodesNonzero := busCodes.all (· != 0)
+      if busCodesNonzero && busCodesDistinct &&
+          (cs.all fun c => c.size == w && (c.getD 1 zero).val.toNat == rootKey) then
         some (cs.toList.flatMap fun c => (c.extract 2 w).toList.map fun x => x.val.toNat)
       else none
 
-/-- **The claim check of a `LeanTiling2V1` outer proof**: accepts either
-* a chunked multi-claim (`2 ≤ cs.size ≤ 4`, e.g. `W = 8` 3-chunk Option B / Option C) with a
-  consistent `root_key` across chunks whose concatenated chunk payload starts with the 16 public
-  words `digestWords innerVk ++ digestWords stmt` (and zero trailing padding beyond an optional
-  word 16 depth slot), or
-* an unchunked tiling2 single-claim (`#[c]` with `c.size ≥ 17`, e.g. `W = 20`) whose words `1..16`
-  match `digestWords innerVk ++ digestWords stmt` (with zero trailing padding beyond an optional
-  word 17 depth slot). -/
+/-- **3-argument fallback claim check for 1-hop chunked `LeanTiling2V1` outer claims**
+(`2 ≤ cs.size ≤ 4`, e.g. `W = 8` 3-chunk Option B / Option C): checks uniform width, nonzero
+distinct chunk `bus_code`s, consistent `root_key` across chunks, exact 16-word payload prefix
+`digestWords innerVk ++ digestWords stmt`, and exact zero padding on ALL trailing words
+(`words.drop 16`).
+
+**Trusted-reconstructor invariant:** this 3-argument check does not receive a `Tiling2ClaimSpec`
+or `OuterHopPin` list, so it relies on `claims` having been deterministically reconstructed by the
+pinned Rust verifier (`Tiling2ClaimShape::encode_claims`) against a pinned outer VK. It NEVER
+accepts single-claim `#[c]` proofs (avoiding offset ambiguity with `outerClaimOkWide`). Callers
+with a pinned `Tiling2ClaimSpec` or multi-hop (`hops ≥ 2`) chains MUST use
+`outerClaimOkTiling2Checked`. -/
 def outerClaimOkTiling2 (claims innerVk stmt : ByteArray) : Bool :=
   innerVk.size == 32 && stmt.size == 32 &&
     let expected := digestWords innerVk ++ digestWords stmt
     match CertiFri.P3.Wire.decodeClaims claims with
-    | some #[c] =>
-      decide (17 ≤ c.size) &&
-        ((c.extract 1 17).toList.map fun x => x.val.toNat) == expected &&
-        ((c.extract 18 c.size).toList.all fun x => x.val.toNat == 0)
     | some cs =>
       match tiling2ChunkedPayloadWords cs with
       | some words =>
         decide (16 ≤ words.length) && words.take 16 == expected &&
-          (words.drop 17).all (· == 0)
+          (words.drop 16).all (· == 0)
       | none => false
     | none => false
 
-/-- **The claim check of an outer proof**: accepts either a standard single-claim wide outer claim
-(`outerClaimOkWide`) or a `LeanTiling2V1` chunked/unchunked outer claim (`outerClaimOkTiling2`),
-binding `innerVk` and `stmt` digests (both 32 bytes). -/
+/-- **The 3-argument claim check of an outer proof**: dispatches disjointly by claim count —
+single-claim (`#[c]`) proofs are checked ONLY by `outerClaimOkWide` (never shifting offsets
+`2..17` vs `1..16`), and chunked multi-claim (`2 ≤ cs.size ≤ 4`) proofs are checked ONLY by
+`outerClaimOkTiling2`. For pinned `LeanTiling2V1` claim-shape/entrypoint binding and multi-hop
+(`2..=4`) statement chaining, use `outerClaimOkTiling2Checked`. -/
 def outerClaimOk (claims innerVk stmt : ByteArray) : Bool :=
-  outerClaimOkWide claims innerVk stmt || outerClaimOkTiling2 claims innerVk stmt
+  match CertiFri.P3.Wire.decodeClaims claims with
+  | some #[_] => outerClaimOkWide claims innerVk stmt
+  | some cs =>
+    if 2 ≤ cs.size then outerClaimOkTiling2 claims innerVk stmt else false
+  | none => false
 
 /-! ## The key check of an outer key -/
 

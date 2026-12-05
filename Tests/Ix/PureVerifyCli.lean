@@ -3,6 +3,7 @@ import Ix.Cli.FormalAggregate
 import Ix.Cli.VerifyCmd
 import Ix.Cli.PureStarkVerifierKernel
 import Ix.Cert.MultiStark.Verifier
+import Ix.Cert.MultiStark.OuterCompact
 import Ix.IxVM.RecordSections
 import IxCK.Kernel.Ixon.Prelude
 
@@ -291,7 +292,87 @@ def run : IO UInt32 := do
         unless mentions (toString e) "verifying key is not the pinned one" do
           throw (IO.userError s!"pure-verify-cli: unexpected bad-VK error: {e}")
 
-    IO.println "pure-verify-cli: passed (backend installed, claim parity, security floor, deEnvVerifiedLazy tamper controls, pinned-VK check)"
+    -- 6. P1 #4 / #17 P1 #10: `OuterCompact` claim-binding & multi-hop negative security controls
+    let serClaims (rows : Array (Array Nat)) : ByteArray := Id.run do
+      let u64le (n : Nat) : ByteArray :=
+        ⟨(List.range 8).toArray.map fun i => UInt8.ofNat ((n >>> (8 * i)) % 256)⟩
+      let mut out := u64le rows.size
+      for r in rows do
+        out := out ++ u64le r.size
+        for w in r do out := out ++ u64le w
+      return out
+    let innerVk32 : ByteArray := ⟨(List.range 32).toArray.map UInt8.ofNat⟩
+    let stmt32 : ByteArray := ⟨(List.range 32).toArray.map fun i => UInt8.ofNat (100 + i)⟩
+    let expected16 := Ix.Cert.MultiStark.OuterCompact.digestWords innerVk32 ++
+      Ix.Cert.MultiStark.OuterCompact.digestWords stmt32
+    -- Wide single-claim: channel 1 accepted, wrong channel 2 rejected, shifted tiling2 offset rejected!
+    let wideGood := serClaims #[#[1, 7] ++ expected16.toArray]
+    unless Ix.Cert.MultiStark.OuterCompact.outerClaimOk wideGood innerVk32 stmt32 do
+      throw (IO.userError "pure-verify-cli: OuterCompact.outerClaimOk rejected valid wide claim")
+    let wideBadChan := serClaims #[#[2, 7] ++ expected16.toArray]
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOk wideBadChan innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: OuterCompact.outerClaimOk accepted wrong wide call channel")
+    let shiftedSingle := serClaims #[#[99] ++ expected16.toArray ++ #[0]]
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOk shiftedSingle innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: OuterCompact.outerClaimOk blindly accepted shifted single-claim tiling2 offset!")
+    -- Chunked 3-claim W=8:
+    let specChunked : Ix.Cert.MultiStark.OuterCompact.Tiling2ClaimSpec := {
+      shardWidth := 8
+      requestTemplate := #[
+        #[100, 7, 0, 0, 0, 0, 0, 0],
+        #[101, 7, 0, 0, 0, 0, 0, 0],
+        #[102, 7, 0, 0, 0, 0, 0, 0]
+      ]
+    }
+    let some chunkRows1Hop := Ix.Cert.MultiStark.OuterCompact.tiling2EncodeClaims specChunked expected16
+      | throw (IO.userError "pure-verify-cli: tiling2EncodeClaims failed for 1-hop chunked spec")
+    let chunkedGood := serClaims chunkRows1Hop
+    unless Ix.Cert.MultiStark.OuterCompact.outerClaimOk chunkedGood innerVk32 stmt32 do
+      throw (IO.userError "pure-verify-cli: outerClaimOk rejected valid 1-hop chunked tiling2 claim")
+    unless Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked false [] chunkedGood innerVk32 stmt32 do
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked rejected valid 1-hop chunked claim")
+    -- Nonzero slot 16 (previously unconstrained!) MUST be rejected by BOTH!
+    let badSlot16Rows := chunkRows1Hop.set! 2 ((chunkRows1Hop[2]!).set! 6 42)
+    let badSlot16 := serClaims badSlot16Rows
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOk badSlot16 innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOk accepted nonzero slot 16!")
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked false [] badSlot16 innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted nonzero slot 16!")
+    -- Wrong bus_code or wrong root_key MUST be rejected by `outerClaimOkTiling2Checked`!
+    let badBusRows := chunkRows1Hop.set! 0 ((chunkRows1Hop[0]!).set! 0 999)
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked false [] (serClaims badBusRows) innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted wrong bus_code!")
+    let badRootKeyRows := chunkRows1Hop.map fun r => r.set! 1 8
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked false [] (serClaims badRootKeyRows) innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted wrong root_key!")
+    -- Duplicate bus_code MUST be rejected by `outerClaimOk`!
+    let dupBusRows := chunkRows1Hop.set! 1 ((chunkRows1Hop[1]!).set! 0 100)
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOk (serClaims dupBusRows) innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOk accepted duplicate chunk bus_code!")
+    -- 4-hop multi-hop `chainHopStatements` with `statementRoot = true`:
+    let hopPins : List Ix.Cert.MultiStark.OuterCompact.OuterHopPin := [
+      { vkDigest := ⟨Array.replicate 32 0x11⟩, entryCallChannel := 1, entryFnIndex := 0 },
+      { vkDigest := ⟨Array.replicate 32 0x22⟩, entryCallChannel := 1, entryFnIndex := 0 },
+      { vkDigest := ⟨Array.replicate 32 0x33⟩, entryCallChannel := 1, entryFnIndex := 0 }
+    ]
+    let some args4Hop := Ix.Cert.MultiStark.OuterCompact.tiling2ExpectedArgs true hopPins innerVk32 stmt32
+      | throw (IO.userError "pure-verify-cli: tiling2ExpectedArgs failed for 4-hop statementRoot=true")
+    let some rows4Hop := Ix.Cert.MultiStark.OuterCompact.tiling2EncodeClaims specChunked args4Hop
+      | throw (IO.userError "pure-verify-cli: tiling2EncodeClaims failed for 4-hop")
+    let claims4Hop := serClaims rows4Hop
+    unless Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked true hopPins claims4Hop innerVk32 stmt32 do
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked rejected valid 4-hop chained claim")
+    -- Non-statement-root with hops >= 2 MUST be rejected!
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked false hopPins claims4Hop innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted statementRoot=false for 4-hop!")
+    -- Tampered root statement or intermediate hop pin MUST be rejected!
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked true hopPins claims4Hop innerVk32 (flipByte stmt32 0) then
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted tampered root stmt on 4-hop!")
+    let badHopPins := hopPins.set 1 { vkDigest := ⟨Array.replicate 32 0x99⟩, entryCallChannel := 1, entryFnIndex := 0 }
+    if Ix.Cert.MultiStark.OuterCompact.outerClaimOkTiling2Checked specChunked true badHopPins claims4Hop innerVk32 stmt32 then
+      throw (IO.userError "pure-verify-cli: outerClaimOkTiling2Checked accepted tampered intermediate hop pin!")
+
+    IO.println "pure-verify-cli: passed (backend installed, claim parity, security floor, deEnvVerifiedLazy tamper controls, pinned-VK check, OuterCompact claim-binding controls)"
     verifyEp1Fixtures
     return 0
   catch e =>

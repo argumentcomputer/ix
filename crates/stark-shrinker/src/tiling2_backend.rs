@@ -3256,6 +3256,35 @@ pub struct Tiling2OuterBackend {
   system: Tiling2OuterSystem,
 }
 
+/// Enforce `Admissible.fixedActiveOk`: every circuit carrying a preprocessed
+/// fixed trace must be active in a `LeanTiling2V1` outer proof (closing the
+/// Option B `MixedCompact` inactive-preprocessed-circuit gap).
+fn check_all_preprocessed_active<C: ProofConfig>(
+  sys: &System<C>,
+  active: &[bool],
+) -> Result<(), String> {
+  if active.len() != sys.circuits.len() {
+    return Err(format!(
+      "tiling2 active mask length {} != circuit count {}",
+      active.len(),
+      sys.circuits.len()
+    ));
+  }
+  for (ci, (circuit, &is_active)) in
+    sys.circuits.iter().zip(active.iter()).enumerate()
+  {
+    if (circuit.preprocessed_height > 0
+      || sys.preprocessed_indices.get(ci).is_some_and(Option::is_some))
+      && !is_active
+    {
+      return Err(format!(
+        "tiling2 outer proof leaves preprocessed circuit {ci} inactive (Admissible.fixedActiveOk violated)"
+      ));
+    }
+  }
+  Ok(())
+}
+
 impl Tiling2OuterBackend {
   /// Build a [`Tiling2OuterBackend`] from a parsed [`Tiling2Layout`] and its
   /// loaded [`Tiling2FixedMatrices`].
@@ -3702,6 +3731,7 @@ impl Tiling2OuterBackend {
         Tiling2OuterSystem::Transparent { system, .. },
         WideOuterProof::Transparent(p),
       ) => {
+        check_all_preprocessed_active(system, &p.active)?;
         stark_key::security::check_shard_htensor_cap(
           system,
           &p.active,
@@ -3714,6 +3744,7 @@ impl Tiling2OuterBackend {
           .map_err(|e| format!("tiling2 v6 verification failed: {e:?}"))
       },
       (Tiling2OuterSystem::Zk { system, .. }, WideOuterProof::Zk(p)) => {
+        check_all_preprocessed_active(system, &p.active)?;
         stark_key::security::check_shard_htensor_cap(
           system,
           &p.active,
@@ -4084,6 +4115,11 @@ pub fn decode_outer_vk_v6_zk(
   };
   let randomizer_width = usize::from(r.u16()?);
   let min_log_degree = usize::from(r.u16()?);
+  if randomizer_width != ZK_RANDOMIZER_WIDTH {
+    return Err(format!(
+      "hiding outer VK randomizer_width {randomizer_width} != required {ZK_RANDOMIZER_WIDTH}"
+    ));
+  }
   if cp.log_blowup < 3 || cp.log_blowup > Val::TWO_ADICITY {
     return Err(format!("invalid hiding outer VK log_blowup {}", cp.log_blowup));
   }
@@ -4270,6 +4306,7 @@ impl Tiling2PinnedVkVerifier {
             "noncanonical compact-v1 encoding in pinned v6 proof".into(),
           );
         }
+        check_all_preprocessed_active(sys, &p.active)?;
         stark_key::security::check_shard_htensor_cap(
           sys,
           &p.active,
@@ -4290,6 +4327,7 @@ impl Tiling2PinnedVkVerifier {
             "noncanonical compact-v1 encoding in pinned v6-zk proof".into(),
           );
         }
+        check_all_preprocessed_active(sys, &p.active)?;
         stark_key::security::check_shard_htensor_cap(
           sys,
           &p.active,
@@ -4304,5 +4342,44 @@ impl Tiling2PinnedVkVerifier {
         Ok((claims, active))
       },
     }
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use multi_stark::p3_field::PrimeCharacteristicRing;
+
+  #[test]
+  fn check_all_preprocessed_active_enforces_fixed_active_ok() {
+    let params = OuterFriParams::COMPACT_400KB_FAST;
+    let cfg = GoldilocksBlake3V6Config::new(params.commitment(), params.fri());
+    let (sys, _pk) = System::new(
+      cfg,
+      [
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 4])),
+          ..Default::default()
+        },
+        CircuitInputs {
+          main_width: 2,
+          preprocessed: Some(RowMajorMatrix::new_col(vec![Val::ZERO; 4])),
+          ..Default::default()
+        },
+      ],
+    );
+    check_all_preprocessed_active(&sys, &[true, true]).unwrap();
+    let err = check_all_preprocessed_active(&sys, &[true, false]).unwrap_err();
+    assert!(
+      err.contains("leaves preprocessed circuit 1 inactive"),
+      "unexpected error: {err}"
+    );
+    let err = check_all_preprocessed_active(&sys, &[false, true]).unwrap_err();
+    assert!(
+      err.contains("leaves preprocessed circuit 0 inactive"),
+      "unexpected error: {err}"
+    );
+    assert!(check_all_preprocessed_active(&sys, &[true]).is_err());
   }
 }
