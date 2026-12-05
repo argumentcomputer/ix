@@ -755,11 +755,7 @@ theorem owned_eval {H : Heap nc} {external : Nat → Nat} {priv : Nat → Prop} 
       | true =>
         -- an array primitive: stuck, both trap (an index out of range), or both return
         obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
-        have hbs' : primStep Γ (primSig F.ctors (.arr op) args.length) x args = .ok Γ' := by
-          have h := bindStep_prim hbs
-          rw [primSig_arr] at h ⊢
-          exact h
-        rcases arr_step st hx hbs' with hstuck | ⟨hft, hot⟩ |
+        rcases arr_step st hx (bindStep_prim hbs) with hstuck | ⟨hft, hot⟩ |
             ⟨w, v, H', owned', hw, hev, st', hreach, hpriv⟩
         · rw [hstuck]; exact .stuck
         · rw [hft]

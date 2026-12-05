@@ -671,7 +671,7 @@ theorem arr_step {F : Fir.Program}
     (st : OwnedState functions H external live Γ ρf ρo owned lex Δ Jf Jo
       borrows uniqs retUniq F.ctors F.known priv slots slotVals jUniqs strictCtor0)
     {x : Var} (hx : x ∉ live) {op : Src.ArrOp} {args : List Arg} {Γ' : Ctx}
-    (hc : primStep Γ (primSig F.ctors (.arr op) args.length) x args = .ok Γ') :
+    (hc : primStep Γ (primSig F.ctors (.arr op) args.length nc) x args = .ok Γ') :
     Fir.evalRhs F ρf (.prim (.arr op) args) = .stuck ∨
     (Fir.evalRhs F ρf (.prim (.arr op) args) = .trap ∧
       evalRhs { ctors := F.ctors, known := F.known } ρo H (.prim (.arr op) args) = .trap) ∨
@@ -692,8 +692,8 @@ theorem arr_step {F : Fir.Program}
   rw [hfir, hown]
   -- the signature: `arrSig`'s uses and release; no argument is an immediate
   change takeConsumed Γ (arrSig op).args args = .ok Γ₁ at htake
-  rw [show (primSig F.ctors (.arr op) args.length).args = (arrSig op).args from rfl,
-    show (primSig F.ctors (.arr op) args.length).release = (arrSig op).release from rfl,
+  rw [show (primSig F.ctors (.arr op) args.length nc).args = (arrSig op).args from rfl,
+    show (primSig F.ctors (.arr op) args.length nc).release = (arrSig op).release from rfl,
     markImm_noImm Γ₁ args (arrSig_no_imm op)] at hΓ'
   -- the consumed arguments' tokens
   obtain ⟨owned₁, inv₁, hs₁, hwk₁⟩ := takeConsumed_vals st.takeInv hvs htake
@@ -742,7 +742,7 @@ theorem arr_step {F : Fir.Program}
       rw [evalArr_val ht, hnil]; simp [Rc.dropAll, Result.ofOption]
     rcases hu with ⟨rfl, n, rfl⟩ | ⟨rfl, _, rfl⟩ | ⟨rfl, a, _, fs, hfs, hmem⟩ | ⟨rfl, n, rfl⟩
     · -- `size`: an immediate
-      have sound : (primSig F.ctors (.arr .size) args.length).PureSound F.ctors vs
+      have sound : (primSig F.ctors (.arr .size) args.length nc).PureSound F.ctors vs
           (.lit (.nat n)) :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .size),
          fun _ _ hi _ => by
@@ -752,7 +752,7 @@ theorem arr_step {F : Fir.Program}
       exact ⟨wf, _, H, owned', rfl, hev, st', ReachablePreserved.refl H external,
         PrivPreserved.refl st.privNoEdge⟩
     · -- `toList` (unpinned): `□`
-      have sound : (primSig F.ctors (.arr .toList) args.length).PureSound F.ctors vs .erased :=
+      have sound : (primSig F.ctors (.arr .toList) args.length nc).PureSound F.ctors vs .erased :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .toList),
          fun _ _ hi _ => by
            have := List.mem_of_getElem? hi; simp [primSig, arrSig, PrimSig.uniqueIf] at this,
@@ -771,7 +771,7 @@ theorem arr_step {F : Fir.Program}
         st.pre.bindBorrow hx hd (asArr_borrowVal hfs hmem) st.counts,
         ReachablePreserved.refl H external, PrivPreserved.refl st.privNoEdge⟩
     · -- `ofLimbs`: an immediate `Nat`
-      have sound : (primSig F.ctors (.arr .ofLimbs) args.length).PureSound F.ctors vs
+      have sound : (primSig F.ctors (.arr .ofLimbs) args.length nc).PureSound F.ctors vs
           (.lit (.nat n)) :=
         ⟨fun _ _ hi _ => absurd (List.mem_of_getElem? hi) (arrSig_no_imm .ofLimbs),
          fun _ _ hi _ => by
@@ -1258,11 +1258,7 @@ theorem rhs_stepN {F : Fir.Program} (pins : BoolPinsOk F)
     cases ha : r.isArrPrim with
     | true =>
       obtain ⟨op, args, rfl⟩ := Fir.Rhs.isArrPrim_eq_true ha
-      have hc' : primStep Γ (primSig F.ctors (.arr op) args.length) x args = .ok Γ' := by
-        have h := bindStep_prim hc
-        rw [primSig_arr] at h ⊢
-        exact h
-      rcases arr_step st hx hc' with hs | ⟨ht, _⟩ |
+      rcases arr_step st hx (bindStep_prim hc) with hs | ⟨ht, _⟩ |
           ⟨w', v, H', owned', hw', hev, st', hrp, hpv⟩
       · rw [hs] at hw; cases hw
       · rw [ht] at hw; cases hw
