@@ -38,7 +38,7 @@ theorem nodes_onto : ∀ (ns : SysNodeList) {ds : NatList} {idx lp : Nat} {t : B
     rw [sysNodeNodeEnum_eq] at hn
     rcases MultiStarkSource.Aggregate.Obs.«VkDigest::nodes_onto».obs ob with
       ⟨ld, _, _, _⟩ |
-      ⟨_, _, _, _, _, _, _, _, mrec, _, _, mnext, _, _, _, _, _, ld, cmp, evalD, mem, add, rec,
+      ⟨_, _, _, mDegree, _, _, _, _, mrec, _, _, mnext, _, _, _, _, _, ld, cmp, evalD, mem, add, rec,
         rfl, pack, rfl, _⟩
     · have e := StarkVerifier.repList_nil_inv hn ld
       cases e
@@ -52,8 +52,8 @@ theorem nodes_onto : ∀ (ns : SysNodeList) {ds : NatList} {idx lp : Nat} {t : B
       have valid : (decide (vkNodeDegree nd ds idx ≥ 2 ^ 32) ||
           (decide (idx < lp) && !vkLookupPlain nd)) = false := by
         by_cases hl : idx < lp
-        · simp [Nat.not_le.mpr hsmall, hl, plain (by simp [hl])]
-        · simp [Nat.not_le.mpr hsmall, hl]
+        · simpa [hl, plain (by simp [hl])] using hsmall
+        · simpa [hl] using hsmall
       let d := vkNodeDegree nd ds idx
       have small' : DegreesSmall (.cons d ds) := by
         intro x hx
@@ -61,15 +61,15 @@ theorem nodes_onto : ∀ (ns : SysNodeList) {ds : NatList} {idx lp : Nat} {t : B
         · exact hsmall
         · exact hs _ inTail
       obtain rfl := SysDes.natV_add_one add
-      have ext : Heap.Extends h mnext := by rw [mem]; exact Heap.Extends.snoc _ _
-      have hrDs : RepNatList mnext (.cons d ds) (.ptr (.enum «Lists::Node<Field>») h.length) := by
+      have ext : Heap.Extends mDegree mnext := by rw [mem]; exact Heap.Extends.snoc _ _
+      have hrDs : RepNatList mnext (.cons d ds) (.ptr (.enum «Lists::Node<Field>») mDegree.length) := by
         rw [mem]
         unfold RepNatList at hd ⊢
         rw [fieldNodeEnum_eq] at hd ⊢
         exact SysDes.repList_cons_snoc repNat_mono ⟨rfl, SysDes.canon_of_lt32 hsmall⟩ hd
       rw [← sysNodeNodeEnum_eq] at hrNs
       obtain ⟨hok, bp, ep, hr, hb, hds', hsmall'⟩ :=
-        ih (by change idx + 1 < 18446744069414584321; omega) hp small'
+        ih (idx := idx + 1) (lp := lp) (by change idx + 1 < 18446744069414584321; omega) hp small'
           (repSysNodeList_mono ext hrNs) hrDs (RepBytes.mono ext ht) rec
       simp only [Value.tuple.injEq, List.cons.injEq, and_true] at hr
       obtain ⟨rfl, rfl⟩ := hr
