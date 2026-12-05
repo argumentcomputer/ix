@@ -6,9 +6,9 @@ import IxMP.Mpn.Proof.Sqr
 /-!
 # Subquadratic multiplication of naturals is multiplication (`IxMP.Nat.Proof.MulFast`)
 
-* `natOfLimbs_mulFastLimbs`: for every threshold and any limb arrays, `mulFastLimbs thr a b`
+* `natOfLimbs_mulFastLimbs`: for all constants `top`, `thr` and any limb arrays, `mulFastLimbs top thr a b`
   denotes the product;
-* `toNat_mulFastWith`: `(mulFastWith thr x y).toNat = x.toNat * y.toNat`, every `thr`;
+* `toNat_mulFastWith`: `(mulFastWith top thr x y).toNat = x.toNat * y.toNat`, all `top`, `thr`;
 * `toNat_mulFast`: `(mulFast x y).toNat = x.toNat * y.toNat`, no side condition.
 
 The work buffer holds copies of the operands at `n + m` and `2n + m` (`appendFrom` keeps the limbs it
@@ -135,11 +135,11 @@ theorem natOfLimbs_popTo (w : Array UInt64) (k : Nat) (hk : k ≤ w.size) :
   rw [natOfLimbs_toList, h1]
   exact natOfWindow_congr (fun i hi => h2 (0 + i) (by omega))
 
-/-- **`mulFastLimbs` multiplies**, for every threshold and any limb arrays. -/
-theorem natOfLimbs_mulFastLimbs (thr : Nat) (a b : Array UInt64) :
-    natOfLimbs (mulFastLimbs thr a b).toList = natOfLimbs a.toList * natOfLimbs b.toList := by
+/-- **`mulFastLimbs` multiplies**, for all constants and any limb arrays. -/
+theorem natOfLimbs_mulFastLimbs (top thr : Nat) (a b : Array UInt64) :
+    natOfLimbs (mulFastLimbs top thr a b).toList = natOfLimbs a.toList * natOfLimbs b.toList := by
   unfold mulFastLimbs
-  by_cases hs : b.size < thr ∨ b.size < 2
+  by_cases hs : b.size < top ∨ b.size < 2
   · rw [ite_eq_left hs]
     exact natOfLimbs_mulLimbs a b
   · rw [ite_eq_right hs]
@@ -151,9 +151,9 @@ theorem natOfLimbs_mulFastLimbs (thr : Nat) (a b : Array UInt64) :
       ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega⟩
     rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA, hB]
 
-/-- **`mulFastWith thr` is multiplication**, for every threshold. -/
-theorem toNat_mulFastWith (thr : Nat) (x y : Natural) :
-    (mulFastWith thr x y).toNat = x.toNat * y.toNat := by
+/-- **`mulFastWith top thr` is multiplication**, for all constants. -/
+theorem toNat_mulFastWith (top thr : Nat) (x y : Natural) :
+    (mulFastWith top thr x y).toNat = x.toNat * y.toNat := by
   unfold mulFastWith
   split
   · rw [toNat_ofLimbs, natOfLimbs_mulFastLimbs]
@@ -163,15 +163,15 @@ theorem toNat_mulFastWith (thr : Nat) (x y : Natural) :
 
 /-- **`mulFast` is multiplication.** -/
 theorem toNat_mulFast (x y : Natural) : (mulFast x y).toNat = x.toNat * y.toNat :=
-  toNat_mulFastWith karatsubaThreshold x y
+  toNat_mulFastWith mulBufferThreshold karatsubaThreshold x y
 
 /-! ## Squaring -/
 
-/-- **`sqrFastLimbs` squares**, for every threshold and any limb array. -/
-theorem natOfLimbs_sqrFastLimbs (thr : Nat) (a : Array UInt64) :
-    natOfLimbs (sqrFastLimbs thr a).toList = natOfLimbs a.toList * natOfLimbs a.toList := by
+/-- **`sqrFastLimbs` squares**, for all constants and any limb array. -/
+theorem natOfLimbs_sqrFastLimbs (top thr : Nat) (a : Array UInt64) :
+    natOfLimbs (sqrFastLimbs top thr a).toList = natOfLimbs a.toList * natOfLimbs a.toList := by
   unfold sqrFastLimbs
-  by_cases hs : a.size < 2
+  by_cases hs : a.size < top ∨ a.size < 2
   · rw [ite_eq_left hs]
     exact natOfLimbs_mulLimbs a a
   · rw [ite_eq_right hs]
@@ -183,15 +183,15 @@ theorem natOfLimbs_sqrFastLimbs (thr : Nat) (a : Array UInt64) :
       ⟨by omega, by omega, by omega, by omega⟩
     rw [natOfLimbs_popTo _ _ (by rw [s1, hws]; omega), v1, hA]
 
-/-- **`sqrFastWith thr` squares**, for every threshold. -/
-theorem toNat_sqrFastWith (thr : Nat) (x : Natural) :
-    (sqrFastWith thr x).toNat = x.toNat * x.toNat := by
+/-- **`sqrFastWith top thr` squares**, for all constants. -/
+theorem toNat_sqrFastWith (top thr : Nat) (x : Natural) :
+    (sqrFastWith top thr x).toNat = x.toNat * x.toNat := by
   unfold sqrFastWith
   rw [toNat_ofLimbs, natOfLimbs_sqrFastLimbs]
   all_goals rfl
 
 /-- **`sqrFast` squares.** -/
 theorem toNat_sqrFast (x : Natural) : (sqrFast x).toNat = x.toNat * x.toNat :=
-  toNat_sqrFastWith karatsubaSqrThreshold x
+  toNat_sqrFastWith sqrBufferThreshold karatsubaSqrThreshold x
 
 end IxMP.Natural
