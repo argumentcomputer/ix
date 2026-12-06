@@ -453,11 +453,65 @@ def colorGraph (g : Graph) (chaos : Chaos) (rng0 : UInt64) : ColorResult := Id.r
     let chosen : Option Nat := match biased with
       | some c => some c
       | none =>
-          match limitOrder.find? fun c => (used &&& colorBit c) == 0 with
+          let freeColor (c : Nat) : Bool := (used &&& colorBit c) == 0
+          let pick : Option Nat :=
+            if !ignoreBias && !chaos.enabled then
+              -- Uncolored move-partner compatibility + neighbor anti-biasing:
+              -- 1) prefer a color allowed by `u`'s highest-weight uncolored move partner `w`
+              --    (so `w` can coalesce into `u` when popped later), and
+              -- 2) avoid colors wanted by uncolored interfering neighbors' already-colored move partners.
+              let (compatMask, hasCompat) : UInt16 × Bool := Id.run do
+                let mut bestPartner : Option Nat := none
+                let mut bestPW : Nat := 0
+                for mi in s.nodeMoves[u]! do
+                  let m := moves[mi]!
+                  let a := getAlias s.alias s.status m.u
+                  let b := getAlias s.alias s.status m.v
+                  let other := if a == u then b else a
+                  if other != u && color[other]!.isNone && !ircInterferes s u other then
+                    if bestPartner.isNone || m.weight > bestPW then
+                      bestPartner := some other
+                      bestPW := m.weight
+                match bestPartner with
+                | none => return (0, false)
+                | some w =>
+                    let mut wUsed : UInt16 := s.preMask[w]!
+                    for wn in s.adjList[w]! do
+                      let wa := getAlias s.alias s.status wn
+                      if let some wc := color[wa]! then
+                        wUsed := wUsed ||| colorBit wc
+                    return (allMask &&& (allMask ^^^ wUsed), true)
+              let avoidMask : UInt16 := Id.run do
+                let mut avoid : UInt16 := 0
+                for wn in s.adjList[u]! do
+                  let w := getAlias s.alias s.status wn
+                  if w != u && color[w]!.isNone then
+                    for mi in s.nodeMoves[w]! do
+                      let m := moves[mi]!
+                      let a := getAlias s.alias s.status m.u
+                      let b := getAlias s.alias s.status m.v
+                      let p := if a == w then b else a
+                      if let some pc := color[p]! then
+                        avoid := avoid ||| colorBit pc
+                return avoid
+              (if hasCompat then
+                limitOrder.find? fun c =>
+                  freeColor c && (compatMask &&& colorBit c) != 0 && (avoidMask &&& colorBit c) == 0
+               else none)
+              |>.orElse (fun _ =>
+                if hasCompat then
+                  limitOrder.find? fun c => freeColor c && (compatMask &&& colorBit c) != 0
+                else none)
+              |>.orElse (fun _ =>
+                limitOrder.find? fun c => freeColor c && (avoidMask &&& colorBit c) == 0)
+              |>.orElse (fun _ => limitOrder.find? freeColor)
+            else
+              limitOrder.find? freeColor
+          match pick with
           | some c => some c
           | none =>
               if chaos.enabled && effLimit < numColors then none
-              else prefOrder.find? fun c => (used &&& colorBit c) == 0
+              else prefOrder.find? freeColor
     color := color.set! u chosen
 
   -- Propagate colors to coalesced nodes.

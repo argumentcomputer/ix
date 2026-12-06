@@ -723,6 +723,111 @@ def vecAdd32 (a b : Vec128) : Vec128 :=
     (vecLane32 a 2 + vecLane32 b 2)
     (vecLane32 a 3 + vecLane32 b 3)
 
+/-- Packed 2×`u64` wrapping addition (`PADDQ`). -/
+def vecAdd64 (a b : Vec128) : Vec128 :=
+  Vec128.ofWords (a.lo + b.lo) (a.hi + b.hi)
+
+/-- Packed 16×`u8` wrapping subtraction (`PSUBB`). -/
+def vecSub8 (a b : Vec128) : Vec128 :=
+  let rec go : Nat → Nat → Nat
+    | 0, acc => acc
+    | k + 1, acc => go k (acc * 256 + (vecByte a k - vecByte b k).toNat)
+  BitVec.ofNat 128 (go 16 0)
+
+/-- Packed 4×`u32` wrapping subtraction (`PSUBD`). -/
+def vecSub32 (a b : Vec128) : Vec128 :=
+  pack4U32
+    (vecLane32 a 0 - vecLane32 b 0)
+    (vecLane32 a 1 - vecLane32 b 1)
+    (vecLane32 a 2 - vecLane32 b 2)
+    (vecLane32 a 3 - vecLane32 b 3)
+
+/-- Interleave low 32-bit lanes (`PUNPCKLDQ`): `[a0, b0, a1, b1]`. -/
+def vecUnpackLo32 (a b : Vec128) : Vec128 :=
+  pack4U32 (vecLane32 a 0) (vecLane32 b 0) (vecLane32 a 1) (vecLane32 b 1)
+
+/-- Interleave high 32-bit lanes (`PUNPCKHDQ`): `[a2, b2, a3, b3]`. -/
+def vecUnpackHi32 (a b : Vec128) : Vec128 :=
+  pack4U32 (vecLane32 a 2) (vecLane32 b 2) (vecLane32 a 3) (vecLane32 b 3)
+
+/-- Packed 4×`u32` permutation by 2-bit lane selectors in `imm8` (`PSHUFD`). -/
+def vecShuf32 (a : Vec128) (imm : Word) : Vec128 :=
+  let m := imm.toUInt8.toNat
+  pack4U32
+    (vecLane32 a (m % 4))
+    (vecLane32 a ((m / 4) % 4))
+    (vecLane32 a ((m / 16) % 4))
+    (vecLane32 a ((m / 64) % 4))
+
+/-- Packed 16×`u8` byte shuffle with zeroing on bit 7 (`PSHUFB`, SSSE3). -/
+def vecShufB (a b : Vec128) : Vec128 :=
+  let rec go : Nat → Nat → Nat
+    | 0, acc => acc
+    | k + 1, acc =>
+        let ctrl := vecByte b k
+        let out : UInt8 := if (ctrl &&& 0x80) != 0 then 0 else vecByte a (ctrl &&& 0x0f).toNat
+        go k (acc * 256 + out.toNat)
+  BitVec.ofNat 128 (go 16 0)
+
+/-- Packed 16×`u8` equality comparison (`PCMPEQB`): `0xff` per equal byte, else `0x00`. -/
+def vecEq8 (a b : Vec128) : Vec128 :=
+  let rec go : Nat → Nat → Nat
+    | 0, acc => acc
+    | k + 1, acc => go k (acc * 256 + if vecByte a k == vecByte b k then 0xff else 0)
+  BitVec.ofNat 128 (go 16 0)
+
+/-- Packed 4×`u32` equality comparison (`PCMPEQD`): `0xffffffff` per equal lane, else `0`. -/
+def vecEq32 (a b : Vec128) : Vec128 :=
+  pack4U32
+    (if vecLane32 a 0 == vecLane32 b 0 then 0xffffffff else 0)
+    (if vecLane32 a 1 == vecLane32 b 1 then 0xffffffff else 0)
+    (if vecLane32 a 2 == vecLane32 b 2 then 0xffffffff else 0)
+    (if vecLane32 a 3 == vecLane32 b 3 then 0xffffffff else 0)
+
+/-- Extract the MSB of each of the 16 bytes into bits `0..15` (`PMOVMSKB`). -/
+def vecMovMask8 (v : Vec128) : Word :=
+  let rec go : Nat → Nat → Nat
+    | 0, acc => acc
+    | k + 1, acc =>
+        let b := if (vecByte v k &&& 0x80) != 0 then 1 else 0
+        go k (acc * 2 + b)
+  UInt64.ofNat (go 16 0)
+
+def vecMovMask8Sem : List RegVal → List RegVal
+  | [.vec v] => [.word (vecMovMask8 v)]
+  | _ => []
+
+def vecMovdToXmmSem : List RegVal → List RegVal
+  | [.word w] => [.vec (BitVec.ofNat 128 (w &&& 0xffffffff).toNat)]
+  | _ => []
+
+def vecMovdFromXmmSem : List RegVal → List RegVal
+  | [.vec v] => [.word (UInt64.ofNat (vecLane32 v 0).toNat)]
+  | _ => []
+
+def vecMovqToXmmSem : List RegVal → List RegVal
+  | [.word w] => [.vec (Vec128.ofWords w 0)]
+  | _ => []
+
+def vecMovqFromXmmSem : List RegVal → List RegVal
+  | [.vec v] => [.word v.lo]
+  | _ => []
+
+/-- Count set bits in a 64-bit word (`POPCNT`). -/
+def popcntWord (w : Word) : Word :=
+  let rec go : Nat → Word → Nat → Nat
+    | 0, _, acc => acc
+    | n + 1, x, acc => go n (x >>> 1) (acc + (x &&& 1).toNat)
+  UInt64.ofNat (go 64 w 0)
+
+/-- `POPCNT r, r/m`: counts 1-bits of truncated source; sets `ZF := (src == 0)` and clears `CF/OF/SF`. -/
+def popcntSem (width : Width) : SemIn → Except SemFault SemOut
+  | ⟨[src], _⟩ =>
+      let v := width.truncate src
+      .ok { results := [popcntWord v]
+            flags := { carry := some false, zero := some (v == 0), sign := some false, overflow := some false } }
+  | _ => .ok { results := [] }
+
 /-- Packed 4×`u32` logical left shift by unsigned `imm8` (`PSLLD`, saturating: `c ≥ 32 → 0`). -/
 def vecShl32 (a : Vec128) (imm : Word) : Vec128 :=
   let c := imm.toUInt8.toNat
@@ -799,6 +904,68 @@ def vecShift32Desc (digit : Nat) (name : String) (f : Vec128 → Word → Vec128
     enc := { lprefix := .p66, map := .x0F, opcode := 0x72, modrm := .digit digit, imm := .imm8 }
     mnemonic := name }
 
+/-- Register-only packed 4×`u32` shuffle (`66 0F 70 /r ib`, SSE2). -/
+def pshufdDesc : OpDesc :=
+  { slots := [xmmSlot .write, xmmSlot .read, immSlot .imm8 .w8]
+    sem := controlSem
+    vecSem := some (vecShiftSem vecShuf32)
+    enc := { lprefix := .p66, map := .x0F, opcode := 0x70, modrm := .reg, imm := .imm8 }
+    mnemonic := "pshufd" }
+
+/-- 32-bit scalar transfer between GPR/`m32` and low lane of XMM (`66 0F 6E /r` and `66 0F 7E /r`, SSE2). -/
+def movdDesc : OpEn → OpDesc
+  | .RM =>
+      { slots := [xmmSlot .write, rmSlot .w32 .read]
+        sem := controlSem
+        vecSem := some vecMovdToXmmSem
+        enc := { lprefix := .p66, map := .x0F, opcode := 0x6e, modrm := .reg }
+        mnemonic := "movd" }
+  | _ =>
+      { slots := [rmSlot .w32 .write, xmmSlot .read]
+        sem := controlSem
+        vecSem := some vecMovdFromXmmSem
+        enc := { lprefix := .p66, map := .x0F, opcode := 0x7e, modrm := .reg }
+        mnemonic := "movd" }
+
+/-- 64-bit scalar transfer between GPR/`m64` and low half of XMM (`66 REX.W 0F 6E /r` and `66 REX.W 0F 7E /r`, SSE2). -/
+def movqDesc : OpEn → OpDesc
+  | .RM =>
+      { slots := [xmmSlot .write, rmSlot .w64 .read]
+        sem := controlSem
+        vecSem := some vecMovqToXmmSem
+        enc := { lprefix := .p66, rexW := true, map := .x0F, opcode := 0x6e, modrm := .reg }
+        mnemonic := "movq" }
+  | _ =>
+      { slots := [rmSlot .w64 .write, xmmSlot .read]
+        sem := controlSem
+        vecSem := some vecMovqFromXmmSem
+        enc := { lprefix := .p66, rexW := true, map := .x0F, opcode := 0x7e, modrm := .reg }
+        mnemonic := "movq" }
+
+/-- Extract 16-bit byte-MSB mask from XMM into 32-bit GPR (`66 0F D7 /r`, SSE2). -/
+def pmovmskbDesc : OpDesc :=
+  { slots := [regSlot .w32 .write, xmmSlot .read]
+    sem := controlSem
+    vecSem := some vecMovMask8Sem
+    enc := { lprefix := .p66, map := .x0F, opcode := 0xd7, modrm := .reg }
+    mnemonic := "pmovmskb" }
+
+/-- Register-only packed 16×`u8` byte shuffle (`66 0F 38 00 /r`, SSSE3). -/
+def pshufbDesc : OpDesc :=
+  { slots := [xmmSlot .readWrite, xmmSlot .read]
+    sem := controlSem
+    vecSem := some (vecBinSem vecShufB)
+    enc := { lprefix := .p66, map := .x0F38, opcode := 0x00, modrm := .reg }
+    mnemonic := "pshufb" }
+
+/-- Scalar population count (`F3 0F B8 /r`, SSE4.2/POPCNT) at 32-bit or 64-bit width. -/
+def popcntDesc (width : Width) : OpDesc :=
+  { slots := [regSlot width .write, rmSlot width .read]
+    sem := popcntSem width
+    flagsOut := allSet
+    enc := { lprefix := .pF3, rexW := width == .w64, map := .x0F, opcode := 0xb8, modrm := .reg }
+    mnemonic := "popcnt" }
+
 end Table
 
 
@@ -847,8 +1014,21 @@ def desc (o : Op) : OpDesc :=
   | .pand => vecBinDesc 0xdb "pand" (· &&& ·)
   | .paddb => vecBinDesc 0xfc "paddb" vecAdd8
   | .paddd => vecBinDesc 0xfe "paddd" vecAdd32
+  | .paddq => vecBinDesc 0xd4 "paddq" vecAdd64
+  | .psubb => vecBinDesc 0xf8 "psubb" vecSub8
+  | .psubd => vecBinDesc 0xfa "psubd" vecSub32
   | .pslld => vecShift32Desc 6 "pslld" vecShl32
   | .psrld => vecShift32Desc 2 "psrld" vecShr32
+  | .punpckldq => vecBinDesc 0x62 "punpckldq" vecUnpackLo32
+  | .punpckhdq => vecBinDesc 0x6a "punpckhdq" vecUnpackHi32
+  | .pshufd => pshufdDesc
+  | .pcmpeqb => vecBinDesc 0x74 "pcmpeqb" vecEq8
+  | .pcmpeqd => vecBinDesc 0x76 "pcmpeqd" vecEq32
+  | .pmovmskb => pmovmskbDesc
+  | .movd => movdDesc o.form
+  | .movq => movqDesc o.form
+  | .pshufb => pshufbDesc
+  | .popcnt => popcntDesc o.w
 
 def Condition.all : List Condition :=
   [.eq, .ne, .unsignedLt, .unsignedLe, .unsignedGt, .unsignedGe,
@@ -914,8 +1094,24 @@ def Op.rows : List Op :=
     { mn := .pand, w := .w64, form := .RM },
     { mn := .paddb, w := .w64, form := .RM },
     { mn := .paddd, w := .w64, form := .RM },
+    { mn := .paddq, w := .w64, form := .RM },
+    { mn := .psubb, w := .w64, form := .RM },
+    { mn := .psubd, w := .w64, form := .RM },
     { mn := .pslld, w := .w64, form := .MI8 },
-    { mn := .psrld, w := .w64, form := .MI8 }]
+    { mn := .psrld, w := .w64, form := .MI8 },
+    { mn := .punpckldq, w := .w64, form := .RM },
+    { mn := .punpckhdq, w := .w64, form := .RM },
+    { mn := .pshufd, w := .w64, form := .RMI8 },
+    { mn := .pcmpeqb, w := .w64, form := .RM },
+    { mn := .pcmpeqd, w := .w64, form := .RM },
+    { mn := .pmovmskb, w := .w32, form := .RM },
+    { mn := .movd, w := .w32, form := .RM },
+    { mn := .movd, w := .w32, form := .MR },
+    { mn := .movq, w := .w64, form := .RM },
+    { mn := .movq, w := .w64, form := .MR },
+    { mn := .pshufb, w := .w64, form := .RM },
+    { mn := .popcnt, w := .w32, form := .RM },
+    { mn := .popcnt, w := .w64, form := .RM }]
 
 /-- Baseline SSE2 rows selected by name. -/
 def Op.movdquLoad : Op := { mn := .movdqu, w := .w64, form := .RM }
@@ -926,8 +1122,36 @@ def Op.porRR : Op := { mn := .por, w := .w64, form := .RM }
 def Op.pandRR : Op := { mn := .pand, w := .w64, form := .RM }
 def Op.paddbRR : Op := { mn := .paddb, w := .w64, form := .RM }
 def Op.padddRR : Op := { mn := .paddd, w := .w64, form := .RM }
+def Op.paddqRR : Op := { mn := .paddq, w := .w64, form := .RM }
+def Op.psubbRR : Op := { mn := .psubb, w := .w64, form := .RM }
+def Op.psubdRR : Op := { mn := .psubd, w := .w64, form := .RM }
 def Op.pslldMI8 : Op := { mn := .pslld, w := .w64, form := .MI8 }
 def Op.psrldMI8 : Op := { mn := .psrld, w := .w64, form := .MI8 }
+def Op.punpckldqRR : Op := { mn := .punpckldq, w := .w64, form := .RM }
+def Op.punpckhdqRR : Op := { mn := .punpckhdq, w := .w64, form := .RM }
+def Op.pshufdRRI8 : Op := { mn := .pshufd, w := .w64, form := .RMI8 }
+def Op.pcmpeqbRR : Op := { mn := .pcmpeqb, w := .w64, form := .RM }
+def Op.pcmpeqdRR : Op := { mn := .pcmpeqd, w := .w64, form := .RM }
+def Op.pmovmskbRM : Op := { mn := .pmovmskb, w := .w32, form := .RM }
+def Op.movdToXmm : Op := { mn := .movd, w := .w32, form := .RM }
+def Op.movdFromXmm : Op := { mn := .movd, w := .w32, form := .MR }
+def Op.movqToXmm : Op := { mn := .movq, w := .w64, form := .RM }
+def Op.movqFromXmm : Op := { mn := .movq, w := .w64, form := .MR }
+
+/-- SSSE3 / SSE4.2 rows selected by name (`Op.isaTier` = `.ssse3` / `.sse42`). -/
+def Op.pshufbRR : Op := { mn := .pshufb, w := .w64, form := .RM }
+def Op.popcntRM (w : Width) : Op := { mn := .popcnt, w, form := .RM }
+
+/-- Minimum hardware ISA tier required to execute a table row.
+All portable x86-64/SSE2 rows return `.base`; SSSE3/SSE4.2 extensions return their tier. -/
+def Op.isaTier (o : Op) : IsaTier :=
+  match o.mn with
+  | .pshufb => .ssse3
+  | .popcnt => .sse42
+  | _ => .base
+
+/-- Whether a row executes on every portable baseline x86-64/SSE2 processor. -/
+def Op.isBase (o : Op) : Bool := o.isaTier == .base
 
 /-- Control rows. -/
 def Op.callRel32 : Op := { mn := .call, w := .w64, form := .D32 }

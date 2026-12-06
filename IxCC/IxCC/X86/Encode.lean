@@ -242,7 +242,7 @@ def opcodeBytes (enc : EncDesc) (fields : Fields) : List UInt8 :=
         | some register => registerLow (regOpCode register)
         | none => 0)
     | .none => enc.opcode
-  (if enc.map == .x0F then [0x0f] else []) ++ [opcode]
+  enc.map.bytes ++ [opcode]
 
 def immBytes (kind : ImmKind) : Option Word → List UInt8
   | some value => le kind.bytes value

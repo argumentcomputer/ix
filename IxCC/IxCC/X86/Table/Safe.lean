@@ -54,6 +54,10 @@ theorem bswapSem_ok (width : Width) (input : SemIn) : ∃ out, bswapSem width in
   unfold bswapSem
   split <;> exact ⟨_, rfl⟩
 
+theorem popcntSem_ok (width : Width) (input : SemIn) : ∃ out, popcntSem width input = .ok out := by
+  unfold popcntSem
+  split <;> exact ⟨_, rfl⟩
+
 theorem adcSem_ok (width : Width) (input : SemIn) (safe : input.flags.carry.isSome = true) :
     ∃ out, adcSem width input = .ok out := by
   obtain ⟨args, flags⟩ := input
@@ -190,8 +194,15 @@ theorem Op.safe_ok (o : Op) (input : SemIn) (safe : (desc o).safe input = true) 
   | jcc => simp only [desc, hmn, jccDesc] at safe ⊢; exact jccSem_ok _ _ safe
   | movdqu => cases hform : o.form <;> simp only [desc, hmn, hform, movdquDesc] at safe ⊢ <;> exact ⟨_, rfl⟩
   | movdqa => simp only [desc, hmn, movdqaDesc] at safe ⊢; exact ⟨_, rfl⟩
-  | pxor | por | pand | paddb | paddd => simp only [desc, hmn, vecBinDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | pxor | por | pand | paddb | paddd | paddq | psubb | psubd | punpckldq | punpckhdq | pcmpeqb | pcmpeqd =>
+      simp only [desc, hmn, vecBinDesc] at safe ⊢; exact ⟨_, rfl⟩
   | pslld | psrld => simp only [desc, hmn, vecShift32Desc] at safe ⊢; exact ⟨_, rfl⟩
+  | pshufd => simp only [desc, hmn, pshufdDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | pmovmskb => simp only [desc, hmn, pmovmskbDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | movd => cases hform : o.form <;> simp only [desc, hmn, hform, movdDesc] at safe ⊢ <;> exact ⟨_, rfl⟩
+  | movq => cases hform : o.form <;> simp only [desc, hmn, hform, movqDesc] at safe ⊢ <;> exact ⟨_, rfl⟩
+  | pshufb => simp only [desc, hmn, pshufbDesc] at safe ⊢; exact ⟨_, rfl⟩
+  | popcnt => simp only [desc, hmn, popcntDesc] at safe ⊢; exact popcntSem_ok _ _
 
 /-- Every scalar row (`vecSem = none`) has exclusively non-vector slots (`slot.vec = false`). -/
 theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
@@ -246,8 +257,15 @@ theorem Op.scalar_noVec (o : Op) (h : (desc o).vecSem = none) :
   | movdqu =>
       cases hform : o.form <;> simp [desc, hmn, hform, Table.movdquDesc] at h
   | movdqa => simp [desc, hmn, Table.movdqaDesc] at h
-  | pxor | por | pand | paddb | paddd => simp [desc, hmn, Table.vecBinDesc] at h
+  | pxor | por | pand | paddb | paddd | paddq | psubb | psubd | punpckldq | punpckhdq | pcmpeqb | pcmpeqd =>
+      simp [desc, hmn, Table.vecBinDesc] at h
   | pslld | psrld => simp [desc, hmn, Table.vecShift32Desc] at h
+  | pshufd => simp [desc, hmn, Table.pshufdDesc] at h
+  | pmovmskb => simp [desc, hmn, Table.pmovmskbDesc] at h
+  | movd => cases hform : o.form <;> simp [desc, hmn, hform, Table.movdDesc] at h
+  | movq => cases hform : o.form <;> simp [desc, hmn, hform, Table.movqDesc] at h
+  | pshufb => simp [desc, hmn, Table.pshufbDesc] at h
+  | popcnt => simp [desc, hmn, Table.popcntDesc, Table.regSlot, Table.rmSlot]
 
 /-- Every vector row (`vecSem = some _`) has no stack effect. -/
 theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).vecSem = some f) :
@@ -282,7 +300,14 @@ theorem Op.vec_noStack (o : Op) {f : List RegVal → List RegVal} (h : (desc o).
   | jcc => simp [desc, hmn, Table.jccDesc] at h
   | movdqu => cases hform : o.form <;> simp [desc, hmn, hform, Table.movdquDesc]
   | movdqa => simp [desc, hmn, Table.movdqaDesc]
-  | pxor | por | pand | paddb | paddd => simp [desc, hmn, Table.vecBinDesc]
+  | pxor | por | pand | paddb | paddd | paddq | psubb | psubd | punpckldq | punpckhdq | pcmpeqb | pcmpeqd =>
+      simp [desc, hmn, Table.vecBinDesc]
   | pslld | psrld => simp [desc, hmn, Table.vecShift32Desc]
+  | pshufd => simp [desc, hmn, Table.pshufdDesc]
+  | pmovmskb => simp [desc, hmn, Table.pmovmskbDesc]
+  | movd => cases hform : o.form <;> simp [desc, hmn, hform, Table.movdDesc]
+  | movq => cases hform : o.form <;> simp [desc, hmn, hform, Table.movqDesc]
+  | pshufb => simp [desc, hmn, Table.pshufbDesc]
+  | popcnt => simp [desc, hmn, Table.popcntDesc] at h
 
 end IxCC.X86

@@ -77,8 +77,19 @@ def xorImm (w : Width) (k : Word) : Lir.Program := expr #[bin 9 .xor w (v 0) (i 
 #guard lastRow (xorImm .w32 0xffffffff) == some (Select.row .xor .w32 .MI8)
 #guard lastRow (xorImm .w32 0x80000000) == some (Select.row .xor .w32 .MI)
 #guard lastRow (xorImm .w32 0x1ffffffff) == some (Select.row .xor .w32 .MI8)
+/- Identity immediates (`wo.truncate k == 0`) fold to untied copy/truncation or `.zero`. -/
+#guard lastInst (expr #[bin 9 .add .w64 (v 0) (i 0)]) == some (.move 9 0)
+#guard lastInst (expr #[bin 9 .sub .w64 (v 0) (i 0)]) == some (.move 9 0)
+#guard lastInst (expr #[bin 9 .or .w64 (v 0) (i 0)]) == some (.move 9 0)
+#guard lastInst (expr #[bin 9 .xor .w64 (v 0) (i 0)]) == some (.move 9 0)
+#guard lastInst (expr #[bin 9 .and .w64 (v 0) (i 0)]) == some (.zero 9)
+#guard lastInst (expr #[bin 9 .add .w32 (v 0) (i 0)]) == some (.op (Select.row .mov .w32 .RM) [9] [.r 0])
+#guard lastInst (expr #[bin 9 .xor .w32 (v 0) (i 0x100000000)]) == some (.op (Select.row .mov .w32 .RM) [9] [.r 0])
+#guard lastInst (expr #[bin 9 .and .w32 (v 0) (i 0x100000000)]) == some (.zero 9)
+#guard lastInst (expr #[bin 9 .and .w8 (v 0) (i 0x100)]) ==
+  some (.op (Select.row .movzx .w32 .RM .w8) [9] [.r 10])
 def sweepAluImm (_ : Unit) : Bool :=
-  [127, 128, 0xffffffffffffff80, 0xffffffffffffff7f, 0x7fffffff, 0x80000000, 0xffffffff80000000,
+  [0, 0x100, 0x10000, 0x100000000, 127, 128, 0xffffffffffffff80, 0xffffffffffffff7f, 0x7fffffff, 0x80000000, 0xffffffff80000000,
     0xffffffff7fffffff, 0x1ffffffff].all fun k =>
   [X86.Width.w8, .w16, .w32, .w64].all fun w =>
     [BinOp.add, .sub, .and, .or, .xor].all fun o =>

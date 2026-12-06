@@ -138,6 +138,9 @@ theorem store_framePreserved {before core after : Core} {w : Width} {v : Word} {
   | reg _ =>
     cases h
     cases w <;> exact FramePreserved.refl _
+  | xmm _ =>
+    cases h
+    exact FramePreserved.refl _
   | imm _ =>
     cases h
     exact FramePreserved.refl _
@@ -149,6 +152,82 @@ theorem store_framePreserved {before core after : Core} {w : Width} {v : Word} {
       rw [hw] at h
       cases h
       exact write?_framePreserved hw
+
+/-- A successful 128-bit memory write preserves the frame of all non-writable bytes. -/
+theorem write128?_framePreserved {m m' : Memory} {a : Word} {v : X86.Vec128}
+    (h : m.write128? a v = .ok m') : FramePreserved m m' := by
+  unfold Memory.write128? at h
+  split at h
+  · rename_i hallowed
+    cases h
+    unfold Memory.write128 Memory.write64 Memory.write
+    have hlo : m.write? .w64 a v.lo = .ok (m.writeLittle a v.lo 8) := by
+      unfold Memory.write? Memory.write
+      have h8 : Memory.rangeAllowed m.writable a 8 = true := by
+        rw [Rt.Proof.rangeAllowed_iff] at hallowed ⊢
+        intro i hi; exact hallowed i (by omega)
+      simp [Width.bytes, h8]
+    have hfp1 : FramePreserved m (m.writeLittle a v.lo 8) := write?_framePreserved hlo
+    have hhi : (m.writeLittle a v.lo 8).write? .w64 (a + 8) v.hi =
+        .ok ((m.writeLittle a v.lo 8).writeLittle (a + 8) v.hi 8) := by
+      unfold Memory.write? Memory.write
+      have h8 : Memory.rangeAllowed m.writable (a + 8) 8 = true := by
+        rw [Rt.Proof.rangeAllowed_iff] at hallowed ⊢
+        intro i hi
+        have hsum : a + 8 + UInt64.ofNat i = a + UInt64.ofNat (8 + i) := by
+          rw [UInt64.ofNat_add, UInt64.add_assoc]; rfl
+        rw [hsum]
+        exact hallowed (8 + i) (by omega)
+      simp [Width.bytes, h8]
+    exact hfp1.trans (write?_framePreserved hhi)
+  · cases h
+
+/-- Storing a vector-row operand preserves the frame of all non-writable bytes. -/
+theorem storeVec_framePreserved {before core after : Core} {slot : Slot} {v : X86.RegVal} {arg : Arg}
+    (h : arg.storeVec before slot v core = .ok after) : FramePreserved core.memory after.memory := by
+  cases arg with
+  | reg _ =>
+    cases h
+    cases slot.width <;> exact FramePreserved.refl _
+  | xmm _ =>
+    cases h
+    exact FramePreserved.refl _
+  | imm _ =>
+    cases h
+    exact FramePreserved.refl _
+  | mem addr =>
+    simp only [Arg.storeVec] at h
+    cases hvec : slot.vec <;> simp only [hvec, Bool.false_eq_true, ↓reduceIte, bind, Except.bind, pure, Except.pure] at h
+    · cases hw : core.memory.write? slot.width (addr.eval before) v.asWord with
+      | error _ => rw [hw] at h; cases h
+      | ok mem' => rw [hw] at h; cases h; exact write?_framePreserved hw
+    · cases hw : core.memory.write128? (addr.eval before) v.asVec with
+      | error _ => rw [hw] at h; cases h
+      | ok mem' => rw [hw] at h; cases h; exact write128?_framePreserved hw
+
+/-- Writing vector output operand slots preserves the frame of all non-writable bytes. -/
+theorem writeVecSlots_framePreserved (before : Core) (slots : List Slot)
+    (args : List Arg) (results : List X86.RegVal) :
+    ∀ {core after : Core}, X86.writeVecSlots before core slots args results = .ok after →
+      FramePreserved core.memory after.memory := by
+  induction slots generalizing args results with
+  | nil =>
+    intro core after h
+    cases args <;> (cases h; exact FramePreserved.refl _)
+  | cons slot slots ih =>
+    intro core after h
+    cases args with
+    | nil => cases h; exact FramePreserved.refl _
+    | cons arg args =>
+      unfold X86.writeVecSlots at h
+      cases hrole : slot.role <;> rw [hrole] at h
+      case read | address => exact ih args results h
+      all_goals
+        cases hstore : arg.storeVec before slot (results.headD (.vec 0)) core with
+        | error _ => rw [hstore] at h; cases h
+        | ok middle =>
+          rw [hstore] at h
+          exact (storeVec_framePreserved hstore).trans (ih args results.tail h)
 
 /-- Writing output operand slots preserves the frame of all non-writable bytes. -/
 theorem writeSlots_framePreserved (before : Core) (slots : List Slot)
@@ -208,6 +287,111 @@ theorem op_run_framePreserved {o : Op} {args : List Arg} {core after : Core}
     (h : o.run args core observed = .ok (after, out)) :
     FramePreserved core.memory after.memory := by
   unfold Op.run at h
+  cases hvec : (X86.desc o).vecSem with
+  | some f =>
+    simp only [hvec] at h
+    cases hinputs : X86.readVecSlots core (X86.desc o).slots args with
+    | error _ => simp [hinputs, Except.mapError] at h
+    | ok inputs =>
+      cases hwrite : X86.writeVecSlots core core (X86.desc o).slots args (f inputs) with
+      | error _ => simp [hinputs, hwrite, Except.mapError] at h
+      | ok final =>
+        simp [hinputs, hwrite, Except.mapError] at h
+        obtain ⟨rfl, rfl⟩ := h
+        exact writeVecSlots_framePreserved core _ args _ hwrite
+  | none =>
+    simp only [hvec] at h
+    cases hinputs : o.inputs args core with
+    | error _ => simp [hinputs, Except.mapError] at h
+    | ok inputs =>
+      cases hsem : (X86.desc o).sem ⟨inputs, observed⟩ with
+      | error _ => simp [hinputs, hsem, Except.mapError] at h
+      | ok result =>
+        cases hstage : o.stage core result with
+        | error _ => simp [hinputs, hsem, hstage, Except.mapError] at h
+        | ok staged =>
+          cases hwrite : X86.writeSlots core staged (X86.desc o).slots args result.results with
+          | error _ => simp [hinputs, hsem, hstage, hwrite, Except.mapError] at h
+          | ok final =>
+            simp [hinputs, hsem, hstage, hwrite, Except.mapError] at h
+            obtain ⟨rfl, rfl⟩ := h
+            exact ((stage_framePreserved hstage).trans
+              (writeSlots_framePreserved core _ args _ hwrite)).trans
+              (writeImplicits_framePreserved _ _ _)
+
+/-- Executing any instruction-table row `Op.exec` preserves the frame of all non-writable bytes. -/
+theorem op_exec_framePreserved {o : Op} {args : List Arg} {core after : Core}
+    {flags flagsAfter : X86.ByteEval.Flags}
+    (h : o.exec args core flags = .ok (after, flagsAfter)) :
+    FramePreserved core.memory after.memory := by
+  obtain ⟨out, hran⟩ := X86.Stream.exec_ok h
+  exact op_run_framePreserved hran
+
+private theorem store_preserves_xmms {before core after : Core} {w : Width} {v : Word} {arg : Arg}
+    (h : arg.store before w v core = .ok after) : after.xmms = core.xmms := by
+  cases arg with
+  | reg _ => cases h; cases w <;> rfl
+  | xmm _ => cases h; rfl
+  | imm _ => cases h; rfl
+  | mem addr =>
+    simp only [Arg.store, bind, Except.bind, pure, Except.pure] at h
+    cases hw : core.memory.write? w (addr.eval before) v with
+    | error _ => rw [hw] at h; cases h
+    | ok mem' => rw [hw] at h; cases h; rfl
+
+private theorem writeSlots_preserves_xmms (before : Core) (slots : List Slot)
+    (args : List Arg) (results : List Word) :
+    ∀ {core after : Core}, X86.writeSlots before core slots args results = .ok after →
+      after.xmms = core.xmms := by
+  induction slots generalizing args results with
+  | nil => intro core after h; cases args <;> (cases h; rfl)
+  | cons slot slots ih =>
+    intro core after h
+    cases args with
+    | nil => cases h; rfl
+    | cons arg args =>
+      unfold X86.writeSlots at h
+      cases hrole : slot.role <;> rw [hrole] at h
+      case read | address => exact ih args results h
+      all_goals
+        cases hstore : arg.store before slot.width (results.headD 0) core with
+        | error _ => rw [hstore] at h; cases h
+        | ok middle =>
+          rw [hstore] at h
+          exact (ih args results.tail h).trans (store_preserves_xmms hstore)
+
+private theorem writeImplicits_preserves_xmms (core : Core) (implicits : List Implicit) (results : List Word) :
+    (X86.writeImplicits core implicits results).xmms = core.xmms := by
+  induction implicits generalizing core results with
+  | nil => cases results <;> rfl
+  | cons implicit implicits ih =>
+    simp only [X86.writeImplicits]
+    split
+    · have h1 : (core.writeReg implicit.width implicit.reg (results.headD 0)).xmms = core.xmms := by
+        cases implicit.width <;> rfl
+      exact (ih _ _).trans h1
+    · exact ih _ _
+
+private theorem stage_preserves_xmms {o : Op} {core after : Core} {out : X86.SemOut}
+    (h : o.stage core out = .ok after) : after.xmms = core.xmms := by
+  unfold Op.stage at h
+  cases hstack : (X86.desc o).stack <;> rw [hstack] at h
+  · cases h; rfl
+  · cases hw : core.memory.write64? (core.readReg .rsp - 8) (out.results.headD 0) with
+    | error _ => rw [hw] at h; cases h
+    | ok mem' => rw [hw] at h; cases h; rfl
+  · cases h; rfl
+
+/-- Any strict Ring-0 scalar row (`o.isRing0Scalar = true`) preserves all 16
+XMM registers bit-for-bit across execution. -/
+theorem op_run_ring0Scalar_preserves_xmms {o : Op} {args : List Arg} {core after : Core}
+    {observed : X86.ByteEval.Flags} {out : X86.SemOut}
+    (hscalar : o.isRing0Scalar = true)
+    (h : o.run args core observed = .ok (after, out)) :
+    after.xmms = core.xmms := by
+  simp only [Op.isRing0Scalar, Bool.and_eq_true, Option.isNone_iff_eq_none] at hscalar
+  unfold Op.run at h
+  rw [hscalar.2] at h
   cases hinputs : o.inputs args core with
   | error _ => simp [hinputs, Except.mapError] at h
   | ok inputs =>
@@ -222,17 +406,8 @@ theorem op_run_framePreserved {o : Op} {args : List Arg} {core after : Core}
         | ok final =>
           simp [hinputs, hsem, hstage, hwrite, Except.mapError] at h
           obtain ⟨rfl, rfl⟩ := h
-          exact ((stage_framePreserved hstage).trans
-            (writeSlots_framePreserved core _ args _ hwrite)).trans
-            (writeImplicits_framePreserved _ _ _)
-
-/-- Executing any instruction-table row `Op.exec` preserves the frame of all non-writable bytes. -/
-theorem op_exec_framePreserved {o : Op} {args : List Arg} {core after : Core}
-    {flags flagsAfter : X86.ByteEval.Flags}
-    (h : o.exec args core flags = .ok (after, flagsAfter)) :
-    FramePreserved core.memory after.memory := by
-  obtain ⟨out, hran⟩ := X86.Stream.exec_ok h
-  exact op_run_framePreserved hran
+          exact (writeImplicits_preserves_xmms _ _ _).trans
+            ((writeSlots_preserves_xmms core _ args _ hwrite).trans (stage_preserves_xmms hstage))
 
 /-- Every linear typed instruction step preserves the frame of all non-writable bytes. -/
 theorem linear_framePreserved (runtime : X86.Runtime) (checked : X86.Checked)

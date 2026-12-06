@@ -784,6 +784,6 @@ def optFunc (f : Func VReg) : Func VReg :=
 
 /-- Rewrite every function of an Xv program. -/
 def optProgram (p : VProgram) : VProgram :=
-  { p with funcs := p.funcs.map optFunc }
+  { p with funcs := (p.funcs.toList.map optFunc).toArray }
 
 end IxCC.Xv.Select.Vec16

@@ -54,7 +54,7 @@ theorem encodeList_length_le (o : Op) (args : List Arg) : (encodeList o args).le
   have rexBound := rexPrefix_length (desc o).enc (fields o.form args)
   unfold encodeList Table.maxLength
   simp only [List.length_append, opcodeBytes, List.length_cons, List.length_nil]
-  split <;> simp_all <;> omega
+  omega
 
 theorem encodeList_length_pos (o : Op) (args : List Arg) : 0 < (encodeList o args).length := by
   unfold encodeList

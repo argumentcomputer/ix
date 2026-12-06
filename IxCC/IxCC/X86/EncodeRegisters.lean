@@ -46,7 +46,7 @@ def opcodeByte (enc : EncDesc) (f : Fields) : UInt8 :=
   | .none => enc.opcode
 
 theorem opcodeBytes_split (enc : EncDesc) (f : Fields) :
-    opcodeBytes enc f = (if enc.map == .x0F then [0x0f] else []) ++ [opcodeByte enc f] := rfl
+    opcodeBytes enc f = enc.map.bytes ++ [opcodeByte enc f] := rfl
 
 theorem stages_decode (enc : EncDesc) (f : Fields) (after : List UInt8)
     (clear : Table.opcodeClear enc.map (opcodeByte enc f) = true) :
@@ -54,14 +54,23 @@ theorem stages_decode (enc : EncDesc) (f : Fields) (after : List UInt8)
       Decode.body enc.lprefix (rexView enc f) enc.map (opcodeByte enc f) after := by
   rw [rexPrefix_view, opcodeBytes_split]
   cases hmap : enc.map with
-  | x0F =>
+  | x0F38 =>
       cases hview : rexView enc f with
       | some rex =>
           cases hp : enc.lprefix <;>
-            simp [LegacyPrefix.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage]
+            simp [LegacyPrefix.bytes, OpMap.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage]
       | none =>
           cases hp : enc.lprefix <;>
-            simp [LegacyPrefix.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage]
+            simp [LegacyPrefix.bytes, OpMap.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage]
+  | x0F =>
+      simp only [Table.opcodeClear, hmap, bne_iff_ne, ne_eq] at clear
+      cases hview : rexView enc f with
+      | some rex =>
+          cases hp : enc.lprefix <;>
+            simp [LegacyPrefix.bytes, OpMap.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage, clear]
+      | none =>
+          cases hp : enc.lprefix <;>
+            simp [LegacyPrefix.bytes, OpMap.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage, clear]
   | legacy =>
       simp only [Table.opcodeClear, hmap, Bool.and_eq_true, bne_iff_ne, ne_eq, Bool.not_eq_true',
         Bool.and_eq_false_iff, decide_eq_false_iff_not, Nat.not_le, Nat.not_lt] at clear
@@ -76,10 +85,10 @@ theorem stages_decode (enc : EncDesc) (f : Fields) (after : List UInt8)
       cases hview : rexView enc f with
       | some rex =>
           cases hp : enc.lprefix <;>
-            simp [LegacyPrefix.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage, notMap]
+            simp [LegacyPrefix.bytes, OpMap.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage, notMap]
       | none =>
           cases hp : enc.lprefix <;>
-            simp [LegacyPrefix.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage,
+            simp [LegacyPrefix.bytes, OpMap.bytes, Decode.one, Decode.rexStage, Decode.opcodeStage,
               noRex, not66, notF2, notF3, notMap]
 
 theorem body_plain {o : Op} (row : o ∈ Op.rows) (f : Fields) {opcode : UInt8}

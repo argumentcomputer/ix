@@ -67,8 +67,17 @@ def narrowed (w : X86.Width) (x dst : VReg) (body : List (Inst VReg)) : SelM (Li
     return body ++ [.op (row .movzx .w32 .RM w) [x] [.r dst]]
   return body
 
-/-- `dst := a op k` at width `wo`, tied to `a` (rule 6). -/
+/-- `dst := a op k` at width `wo`, tied to `a` (rule 6).
+Identity immediates (`wo.truncate k == 0`) fold to an untied copy/truncation
+(`add`/`sub`/`or`/`xor`) or zeroing (`and`). -/
 def aluImm (mn : X86.Mnemonic) (wo : X86.Width) (dst a : VReg) (k : Word) : SelM (List (Inst VReg)) := do
+  if wo.truncate k == 0 then
+    if mn == .and then
+      fire "imm.xorZero"
+      return [.zero dst]
+    else
+      fire "move"
+      return truncTo wo dst a
   match imm8? wo k with
   | some c =>
       fire "alu.imm8"

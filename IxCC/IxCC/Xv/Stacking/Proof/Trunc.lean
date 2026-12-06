@@ -245,6 +245,14 @@ theorem bsrSem_rel (w : Width) {outs : List Width} {vs₁ vs₂ : List Word}
   · rfl
   · exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
 
+theorem popcntSem_rel (w : Width) {x : Option Width} (hx : AtWidth w x) (outs : List Width)
+    {vs₁ vs₂ : List Word} (h : RelW [x] vs₁ vs₂) (obs : ByteEval.Flags) :
+    SemRelW outs [] (Table.popcntSem w ⟨vs₁, obs⟩) (Table.popcntSem w ⟨vs₂, obs⟩) := by
+  obtain ⟨a₁, a₂, rfl, rfl, ha⟩ := h.one
+  have ha' := ha.truncate hx
+  simp only [Table.popcntSem, ha']
+  exact ⟨rfl, rfl, ResW.same _ _, ResW.nil _ _⟩
+
 theorem cmpSem_rel (w : Width) {x y : Option Width} (hx : AtWidth w x) (hy : AtWidth w y)
     (outs : List Width) {vs₁ vs₂ : List Word} (h : RelW [x, y] vs₁ vs₂) (obs : ByteEval.Flags) :
     SemRelW outs [] (Table.cmpSem w ⟨vs₁, obs⟩) (Table.cmpSem w ⟨vs₂, obs⟩) := by
@@ -535,8 +543,17 @@ theorem sem_rel (o : Op) (hstack : (desc o).stack = .none) {vs₁ vs₂ : List W
   case push | pop | call | ret => simp [desc, Table.pushDesc, Table.popDesc, Table.callDesc, Table.retDesc] at hstack
   case jmp => exact controlSem_rel _ _ vs₁ vs₂ obs
   case jcc c => exact jccSem_rel c _ _ vs₁ vs₂ obs
-  case movdqu | movdqa | pxor | por | pand | paddb | paddd | pslld | psrld =>
-    cases form <;> simp only [desc, Table.movdquDesc, Table.movdqaDesc, Table.vecBinDesc, Table.vecShift32Desc] <;>
+  case movdqu | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
+      | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
+      | movd | movq | pshufb =>
+    cases form <;> simp only [desc, Table.movdquDesc, Table.movdqaDesc, Table.vecBinDesc,
+      Table.vecShift32Desc, Table.pshufdDesc, Table.pmovmskbDesc, Table.movdDesc, Table.movqDesc,
+      Table.pshufbDesc] <;>
       exact controlSem_rel _ _ vs₁ vs₂ obs
+  case popcnt =>
+    simp only [rowInWidths, desc, Table.popcntDesc, inWidths, outWidths, implicitOutWidths,
+      Table.rmSlot, Table.regSlot, List.filterMap_cons, List.filterMap_nil, Role.writes,
+      ↓reduceIte, Bool.false_eq_true, List.filter_nil, List.map_nil, List.append_nil] at h ⊢
+    exact popcntSem_rel w (aw w) _ h obs
 
 end IxCC.Xv.Stacking.Proof

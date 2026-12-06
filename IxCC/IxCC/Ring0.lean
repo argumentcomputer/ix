@@ -60,6 +60,13 @@ frame theorems (`multi_sip_frame`, `pairwiseDisjointSips_frame`) live in
      - interrupts, NMI, `#DF` and `#MC` either stay masked during a call or switch
        stacks through the IST, so no frame lands on a SIP stack near its budget;
      - `D.mapped` is ordinary RAM, with no MMIO or DMA control registers;
+     - if a SIP uses SSE2/SSSE3/SSE4.2 (`XMM`) instructions (as `verifyProgram` allows for
+       vectorized memory/crypto helpers), CPL0 must have `CR0.EM = 0`, `CR0.TS = 0`,
+       `CR4.OSFXSR = 1`, host CPUID matching the emitted `IsaTier`, and XMM save/restore
+       across SIP boundaries; for lazy-FPU / zero-XMM CPL0 environments (`CR0.TS = 1`),
+       use `verifyProgramScalarOnly` (which enforces `Program.isRing0Scalar = true`,
+       proved XMM-preserving by `op_run_ring0Scalar_preserves_xmms`); for portable
+       baseline-only x86-64/SSE2 hardware, use `verifyProgramBaseIsa`;
      - speculative-execution mitigations are the deployment's concern.
    - One `CR3` maps every SIP's data writable, so hardware does not fault on a
      store into a peer the way the model does. Confinement therefore rests on the
@@ -82,7 +89,7 @@ end IxCC.X86.Memory
 
 namespace IxCC.X86
 
-/-- Classification of the 40 unprivileged user-mode x86-64 mnemonic constructors in `X86.Mnemonic`. -/
+/-- Classification of the unprivileged user-mode x86-64 mnemonic constructors in `X86.Mnemonic`. -/
 inductive MnemonicCategory where
   | alu
   | bitShiftRotate
@@ -98,11 +105,11 @@ namespace Mnemonic
 def category : Mnemonic → MnemonicCategory
   | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test
   | .not | .neg | .imul | .mul | .div
-  | .pxor | .por | .pand | .paddb | .paddd => .alu
-  | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr
-  | .pslld | .psrld => .bitShiftRotate
+  | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd | .pcmpeqb | .pcmpeqd => .alu
+  | .shl | .shr | .sar | .rol | .ror | .bswap | .bsr | .popcnt
+  | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pmovmskb | .pshufb => .bitShiftRotate
   | .mov | .movzx | .movsx | .movsxd | .lea
-  | .movdqu | .movdqa => .dataMoveAddress
+  | .movdqu | .movdqa | .movd | .movq => .dataMoveAddress
   | .setcc _ | .cmovcc _ => .conditionalData
   | .push | .pop => .stackTransfer
   | .call | .jmp | .jcc _ | .ret => .directControlFlow
@@ -121,7 +128,9 @@ def isUnprivileged (m : Mnemonic) : Bool :=
   | .setcc _ | .cmovcc _
   | .push | .pop
   | .call | .jmp | .jcc _ | .ret
-  | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .pslld | .psrld => true
+  | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd
+  | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pcmpeqb | .pcmpeqd | .pmovmskb
+  | .movd | .movq | .pshufb | .popcnt => true
 
 /-- Every constructor in `X86.Mnemonic` satisfies `isUnprivileged`. -/
 @[simp] theorem all_unprivileged (m : Mnemonic) : m.isUnprivileged = true := by
@@ -147,6 +156,9 @@ system-control, interrupt, or port-I/O opcode in the Intel SDM:
   * `0xFA` / `0xFB`: `CLI` / `STI` -/
 def EncDesc.isPrivilegedOrSystemOpcode (enc : EncDesc) : Bool :=
   match enc.map with
+  | .x0F38 =>
+    -- VMX/TLB invalidation opcodes (`invept`, `invvpid`, `invpcid`).
+    enc.opcode == 0x80 || enc.opcode == 0x81 || enc.opcode == 0x82
   | .x0F =>
     enc.opcode == 0x00 || enc.opcode == 0x01 ||
     enc.opcode == 0x05 || enc.opcode == 0x06 || enc.opcode == 0x07 ||
@@ -175,6 +187,44 @@ def Op.isDirectControlOrData (o : Op) : Bool :=
   | .call | .jmp | .jcc _ => o.form == .D32
   | .ret => o.form == .ZO
   | _ => !o.control
+
+/-- Strict Ring-0 scalar-only row predicate: unprivileged, direct control/data,
+portable baseline ISA (`o.isBase`), and zero vector/XMM state (`vecSem.isNone`).
+Safe on CPL0 lazy-FPU hosts (`CR0.TS = 1`) without XMM save/restore. -/
+def Op.isRing0Scalar (o : Op) : Bool :=
+  o.isDirectControlOrData && o.isBase && (X86.desc o).vecSem.isNone
+
+def Instr.isRing0Scalar : Instr → Bool
+  | .op o _ => o.isRing0Scalar
+  | .fused p _ c _ => p.isRing0Scalar && c.isRing0Scalar
+  | .chain first rest => first.1.isRing0Scalar && rest.all (fun p => p.1.isRing0Scalar)
+  | .call _ | .callRuntime _ | .unwind _ => true
+
+def Block.isRing0Scalar (b : Block) : Bool :=
+  b.instructions.all Instr.isRing0Scalar &&
+    match b.terminator with
+    | .branch p .. => p.isRing0Scalar
+    | _ => true
+
+def Program.isRing0Scalar (p : Program) : Bool :=
+  p.blocks.all Block.isRing0Scalar
+
+def Instr.allBaseIsa : Instr → Bool
+  | .op o _ => o.isBase
+  | .fused p _ c _ => p.isBase && c.isBase
+  | .chain first rest => first.1.isBase && rest.all (fun p => p.1.isBase)
+  | .call _ | .callRuntime _ | .unwind _ => true
+
+def Block.allBaseIsa (b : Block) : Bool :=
+  b.instructions.all Instr.allBaseIsa &&
+    match b.terminator with
+    | .branch p .. => p.isBase
+    | _ => true
+
+/-- Every instruction row in the program belongs to portable baseline x86-64/SSE2
+(`Op.isBase = true`), rejecting SSSE3/SSE4.2/BMI2/AVX2 instructions. -/
+def Program.allBaseIsa (p : Program) : Bool :=
+  p.blocks.all Block.allBaseIsa
 
 end IxCC.X86
 
@@ -460,6 +510,49 @@ def verifyProgram (sip : Ring0Sip) (P : Src.Program) : Bool :=
   match sip.verifyProgramWithTextSize? P with
   | some textSize => sip.driver.checkCanonical textSize
   | none => false
+
+/-- Extract the verified X86 `Program` for `sip` on `P`, returning `none` if
+certificate replay fails. -/
+def verifiedX86Program? (sip : Ring0Sip) (P : Src.Program) : Option X86.Program :=
+  match sip.claim.policy with
+  | .immortal =>
+    match Recheck.Cert.ofText sip.certText with
+    | .ok cert =>
+      match Recheck.run sip.cfg P cert with
+      | .ok a => some a.backend.program
+      | .error _ => none
+    | .error _ => none
+  | .zeroRc =>
+    match Recheck.Cert.ofText sip.certText with
+    | .ok cert =>
+      match Recheck.runWithContracts sip.cfg P cert with
+      | .ok a => some a.backend.program
+      | .error _ => none
+    | .error _ => none
+  | .plainRc =>
+    match Recheck.RcReplay.Cert.ofText sip.certText with
+    | .ok cert =>
+      match Recheck.RcReplay.runUnified sip.cfg P cert with
+      | .ok a => some a.backend.program
+      | .error _ => none
+    | .error _ => none
+
+/-- Portable baseline-ISA Ring-0 admission (`Op.isBase = true` on every emitted
+instruction, rejecting SSSE3/SSE4.2/BMI2/AVX2 extensions). -/
+def verifyProgramBaseIsa (sip : Ring0Sip) (P : Src.Program) : Bool :=
+  sip.verifyProgram P &&
+    match sip.verifiedX86Program? P with
+    | some prog => prog.allBaseIsa
+    | none => false
+
+/-- Strict lazy-FPU CPL0 Ring-0 admission: checks `verifyProgram` AND rejects
+every vector/XMM instruction (`Program.isRing0Scalar = true`), guaranteeing
+zero `#NM`/`#UD` SIMD traps under `CR0.TS = 1` and bit-for-bit XMM preservation. -/
+def verifyProgramScalarOnly (sip : Ring0Sip) (P : Src.Program) : Bool :=
+  sip.verifyProgram P &&
+    match sip.verifiedX86Program? P with
+    | some prog => prog.isRing0Scalar
+    | none => false
 
 /-- Verify a `Ring0Sip`'s compilation claim and canonical driver contract from
 raw `.ixe` environment bytes and sidecar equations JSON.

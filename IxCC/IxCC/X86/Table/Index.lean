@@ -20,6 +20,7 @@ namespace IxCC.X86
 def OpMap.code : OpMap → Nat
   | .legacy => 0
   | .x0F => 1
+  | .x0F38 => 2
 
 /-- The ModRM.reg digit of a group row; 8 when the row has none. -/
 def EncDesc.digit (enc : EncDesc) : Nat :=
@@ -37,7 +38,7 @@ namespace Table
 
 /-- One decoder key: legacy prefix, REX.W, map, opcode byte and digit (8: none). -/
 def key (lp : LegacyPrefix) (rexW : Bool) (map : OpMap) (opcode : UInt8) (digit : Nat) : Nat :=
-  ((((lp.code * 2 + (if rexW then 1 else 0)) * 2 + map.code) * 256 + opcode.toNat) * 9) + digit
+  ((((lp.code * 2 + (if rexW then 1 else 0)) * 4 + map.code) * 256 + opcode.toNat) * 9) + digit
 
 def rowKeys (o : Op) : List Nat :=
   let enc := (desc o).enc
@@ -61,10 +62,11 @@ def reachable (o : Op) : Bool :=
           lookup (key enc.lprefix enc.rexW enc.map opcode value) == some o
     | .none | .reg => lookup (key enc.lprefix enc.rexW enc.map opcode 8) == some o
 
-/-- An opcode byte is not mistaken for a prefix or the two-byte escape. -/
+/-- An opcode byte is not mistaken for a prefix or a multi-byte escape. -/
 def opcodeClear (map : OpMap) (opcode : UInt8) : Bool :=
   match map with
-  | .x0F => true
+  | .x0F38 => true
+  | .x0F => opcode != 0x38
   | .legacy =>
       opcode != 0x66 && opcode != 0xf2 && opcode != 0xf3 &&
       opcode != 0x0f && !(0x40 ≤ opcode.toNat && opcode.toNat < 0x50)
@@ -116,7 +118,7 @@ def shaped (o : Op) : Bool :=
 SIB and disp32, and the immediate. -/
 def maxLength (o : Op) : Nat :=
   let enc := (desc o).enc
-  enc.lprefix.bytes.length + 1 + (if enc.map == .x0F then 1 else 0) + 1 +
+  enc.lprefix.bytes.length + 1 + enc.map.bytes.length + 1 +
     (if enc.modrm == .none then 0 else 6) + enc.imm.bytes
 
 end Table

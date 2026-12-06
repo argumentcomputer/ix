@@ -34,7 +34,19 @@ inductive Mnemonic where
   | setcc (condition : Condition) | cmovcc (condition : Condition)
   | push | pop
   | call | jmp | jcc (condition : Condition) | ret
-  | movdqu | movdqa | pxor | por | pand | paddb | paddd | pslld | psrld
+  | movdqu | movdqa | pxor | por | pand | paddb | paddd | paddq | psubb | psubd
+  | pslld | psrld | punpckldq | punpckhdq | pshufd | pcmpeqb | pcmpeqd | pmovmskb
+  | movd | movq | pshufb | popcnt
+  deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+/-- Hardware ISA tier required to execute a table row:
+- `base`: portable x86-64-v1 + SSE2 (guaranteed on every 64-bit x86 CPU);
+- `ssse3`: Supplemental SSE3 (`pshufb`);
+- `sse42`: SSE4.2 / POPCNT (`popcnt`);
+- `bmi2`: Bit Manipulation 2 (`rorx`/`shlx`/`shrx`);
+- `avx2`: 256-bit AVX2 (`ymm` vector operations). -/
+inductive IsaTier where
+  | base | ssse3 | sse42 | bmi2 | avx2
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
 
 /-- SDM "Op/En" encoding classes: which operand lives in ModRM.rm, ModRM.reg,
@@ -551,8 +563,13 @@ def Arg.regOp? : Arg → Option RegOp
   | _ => none
 
 inductive OpMap where
-  | legacy | x0F
+  | legacy | x0F | x0F38
   deriving BEq, ReflBEq, LawfulBEq, DecidableEq, Repr, Inhabited
+
+@[simp] def OpMap.bytes : OpMap → List UInt8
+  | .legacy => []
+  | .x0F => [0x0f]
+  | .x0F38 => [0x0f, 0x38]
 
 inductive ModRMUse where
   | none

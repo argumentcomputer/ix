@@ -273,8 +273,12 @@ def body (lp : LegacyPrefix) (rexByte : Option Rex) (map : OpMap) (opcode : UInt
 /-- The opcode map escape, given the first byte after the prefixes. -/
 def opcodeStage (lp : LegacyPrefix) (rexByte : Option Rex) (first : UInt8) : Parser Operation :=
   if first == 0x0f then do
-    let opcode ← byte
-    body lp rexByte .x0F opcode
+    let b1 ← byte
+    if b1 == 0x38 then do
+      let opcode ← byte
+      body lp rexByte .x0F38 opcode
+    else
+      body lp rexByte .x0F b1
   else body lp rexByte .legacy first
 
 /-- An optional REX prefix, given the first byte after any legacy prefix. -/

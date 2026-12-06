@@ -227,7 +227,7 @@ def Form.InV0 : Form → Prop
 /-- The fragment vocabulary of a table mnemonic. The table has no
 floating-point, atomic, indirect-call, system-call or TLS rows. -/
 def Mnemonic.form : Mnemonic → Form
-  | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .bswap | .bsr => .arithmetic
+  | .add | .adc | .or | .and | .sub | .sbb | .xor | .cmp | .test | .not | .neg | .bswap | .bsr | .popcnt => .arithmetic
   | .shl | .shr | .sar | .rol | .ror => .shift
   | .mov => .move
   | .movzx | .movsx | .movsxd => .load
@@ -241,7 +241,9 @@ def Mnemonic.form : Mnemonic → Form
   | .jmp => .jump
   | .jcc _ => .compareBranch
   | .ret => .ret
-  | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .pslld | .psrld => .simd
+  | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq | .psubb | .psubd
+  | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd | .pcmpeqb | .pcmpeqd | .pmovmskb
+  | .movd | .movq | .pshufb => .simd
 
 def Instr.form : Instr → Form
   | .op o _ => o.mn.form

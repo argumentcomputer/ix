@@ -285,8 +285,12 @@ def bodyFast (lp : LegacyPrefix) (rexByte : Option Rex) (map : OpMap) (opcode : 
 /-- `opcodeStage` using `bodyFast`. -/
 def opcodeStageFast (lp : LegacyPrefix) (rexByte : Option Rex) (first : UInt8) : Parser Operation :=
   if first == 0x0f then do
-    let opcode ← byte
-    bodyFast lp rexByte .x0F opcode
+    let b1 ← byte
+    if b1 == 0x38 then do
+      let opcode ← byte
+      bodyFast lp rexByte .x0F38 opcode
+    else
+      bodyFast lp rexByte .x0F b1
   else bodyFast lp rexByte .legacy first
 
 /-- `rexStage` using `opcodeStageFast`. -/
@@ -327,8 +331,12 @@ theorem opcodeStageFast_eq (lp : LegacyPrefix) (rexByte : Option Rex) (first : U
   unfold opcodeStageFast opcodeStage
   split
   · apply congrArg (Bind.bind byte)
-    funext opcode
-    exact bodyFast_eq lp rexByte .x0F opcode
+    funext b1
+    split
+    · apply congrArg (Bind.bind byte)
+      funext opcode
+      exact bodyFast_eq lp rexByte .x0F38 opcode
+    · exact bodyFast_eq lp rexByte .x0F b1
   · exact bodyFast_eq lp rexByte .legacy first
 
 theorem rexStageFast_eq (lp : LegacyPrefix) (first : UInt8) :

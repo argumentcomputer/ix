@@ -360,14 +360,15 @@ theorem aluBody_ok {i : Nat} {x : VReg} {o : Lir.BinOp} (ho : IsAlu o) {w : Widt
       sel_simp [Option.some.injEq] at h
       rw [bind_ok] at h
       obtain ⟨body, st₁, h₁, h⟩ := h
-      obtain ⟨hn₁, hc₁, hr₁, hv₁⟩ := aluImm_spec (aluOf o) hw h₁
+      obtain ⟨hn₁, hc₁, -, hv₁⟩ := aluImm_spec (aluOf o) hw h₁
       obtain ⟨hn₂, hc₂, hr₂, hv₂⟩ := alu_close h
       refine ⟨hst.trans ((Ext.of_le hn₁ hc₁).trans (Ext.of_same hn₂ hc₂)),
         fun N ρ σ mem ctx v hcl hN hx hu hev hp hag => ?_⟩
       obtain ⟨va, vb, ha, hb, rfl⟩ := alu_lir ho hev
       simp only [Lir.Arg.eval, Option.some.injEq] at hb
       subst hb
-      have ha' := (hag.mono hr₂).get hr₁ (vlow (bin_uses_left hu)) ha
+      have ha' : a' ∈ readsOf body → σ[a']? = some va := fun hmem =>
+        (hag.mono hr₂).get hmem (vlow (bin_uses_left hu)) ha
       exact hv₂ σ mem ctx st₀.next va _ va _ hdst₁ (hdn hx hN) rfl (trunc_low w _)
         ((hv₁ σ mem ctx va ha' (Nat.lt_of_lt_of_le (vlow (bin_uses_left hu)) (Nat.le_trans hN hst.next))).mono
           hst.next)
@@ -402,14 +403,15 @@ theorem aluBody_ok {i : Nat} {x : VReg} {o : Lir.BinOp} (ho : IsAlu o) {w : Widt
         sel_simp [hs₂] at h
         rw [bind_ok] at h
         obtain ⟨body, st₁, h₁, h⟩ := h
-        obtain ⟨hn₁, hc₁, hr₁, hv₁⟩ := aluImm_spec (aluOf o) hw h₁
+        obtain ⟨hn₁, hc₁, -, hv₁⟩ := aluImm_spec (aluOf o) hw h₁
         obtain ⟨hn₂, hc₂, hr₂, hv₂⟩ := alu_close h
         refine ⟨hst.trans ((Ext.fire c _ _).trans ((Ext.of_le hn₁ hc₁).trans (Ext.of_same hn₂ hc₂))),
           fun N ρ σ mem ctx v hcl hN hx hu hev hp hag => ?_⟩
         obtain ⟨va, vb, ha, hb, rfl⟩ := alu_lir ho hev
         simp only [Lir.Arg.eval, Option.some.injEq] at ha
         subst ha
-        have hb' := (hag.mono hr₂).get hr₁ (vlow (bin_uses_right hu)) hb
+        have hb' : b' ∈ readsOf body → σ[b']? = some vb := fun hmem =>
+          (hag.mono hr₂).get hmem (vlow (bin_uses_right hu)) hb
         have := (hv₁ σ mem ctx vb hb' (Nat.lt_of_lt_of_le (vlow (bin_uses_right hu))
           (by simp; exact Nat.le_trans hN hst.next))).mono (by simpa using hst.next)
         rw [alu_comm _ (aluOf_sub ho hs)] at this
@@ -422,7 +424,7 @@ theorem aluBody_ok {i : Nat} {x : VReg} {o : Lir.BinOp} (ho : IsAlu o) {w : Widt
       obtain ⟨body, st₂, h₂, h⟩ := h
       sel_simp [Option.some.injEq] at h
       obtain ⟨rfl, hn₁, hc₁, hr₁, hv₁⟩ := materialize_spec h₁
-      obtain ⟨hn₂, hc₂, hr₂, hv₂⟩ := aluImm_spec (aluOf o) hw h₂
+      obtain ⟨hn₂, hc₂, -, hv₂⟩ := aluImm_spec (aluOf o) hw h₂
       obtain ⟨hn₃, hc₃, hr₃, hv₃⟩ := alu_close h
       refine ⟨hst.trans ((Ext.of_le (by rw [hn₁]; exact Nat.le_succ _) hc₁).trans
         ((Ext.of_le hn₂ hc₂).trans (Ext.of_same hn₃ hc₃))), fun N ρ σ mem ctx v hcl hN hx hu hev hp hag => ?_⟩
@@ -431,7 +433,7 @@ theorem aluBody_ok {i : Nat} {x : VReg} {o : Lir.BinOp} (ho : IsAlu o) {w : Widt
       subst ha hb
       refine hv₃ σ mem ctx st₀.next k kb k _ hdst₁ (hdn hx hN) rfl (trunc_low w kb) ?_
       exact Computes.append (hv₁ σ mem ctx) (insert_below hst.next)
-        ((hv₂ (σ.insert st.next k) mem ctx k (by simp) (by rw [hn₁]; exact Nat.lt_succ_self _)).mono
+        ((hv₂ (σ.insert st.next k) mem ctx k (fun _ => by simp) (by rw [hn₁]; exact Nat.lt_succ_self _)).mono
           (by rw [hn₁]; exact Nat.le_succ_of_le hst.next))
 
 theorem selectAlu_ok {i : Nat} {x : VReg} {o : Lir.BinOp} (ho : IsAlu o) {w : Width} {a b : Lir.Arg}

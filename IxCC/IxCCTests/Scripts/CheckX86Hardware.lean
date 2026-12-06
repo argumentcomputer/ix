@@ -468,6 +468,74 @@ def cases : Array Case := Id.run do
         if o.argsOk args then
           n := n + 1
           out := out.push (rowCase (rowName o ++ s!"-count{count}") n o args (registersFor n))
+  -- Packed SSE2 32-bit lane shuffle (`pshufd`): broadcast, rotate-1/2/3, swap, reverse.
+  for imm in ([0x00, 0x39, 0x4e, 0x93, 0xb1, 0xe4, 0xff] : List Word) do
+    for (dst, src) in ([(.xmm0, .xmm0), (.xmm0, .xmm1), (.xmm8, .xmm7), (.xmm15, .xmm14)] : List (XMM × XMM)) do
+      let args := [.xmm dst, .xmm src, .imm (ImmKind.imm8.norm imm)]
+      if Op.pshufdRRI8.argsOk args then
+        n := n + 1
+        out := out.push (rowCase (s!"pshufd-{imm}") n Op.pshufdRRI8 args (registersFor n))
+  -- SSSE3 byte shuffle (`pshufb`): low/extended XMM regs including bit-7 zeroing & lane rotations.
+  for (dst, src) in ([(.xmm0, .xmm1), (.xmm1, .xmm0), (.xmm2, .xmm3), (.xmm7, .xmm8), (.xmm8, .xmm15), (.xmm15, .xmm0)] : List (XMM × XMM)) do
+    let args := [.xmm dst, .xmm src]
+    if Op.pshufbRR.argsOk args then
+      n := n + 1
+      out := out.push (rowCase "pshufb-edge" n Op.pshufbRR args (registersFor n))
+  -- SSE2 32-bit GPR/mem <-> XMM transfers (`movd`).
+  for (x, r) in ([(.xmm0, .rax), (.xmm1, .r8), (.xmm8, .rcx), (.xmm15, .r15)] : List (XMM × GPR)) do
+    n := n + 1
+    out := out.push (rowCase "movd-to-xmm-reg" n Op.movdToXmm [.xmm x, .reg r] (registersFor n))
+    n := n + 1
+    out := out.push (rowCase "movd-from-xmm-reg" n Op.movdFromXmm [.reg r, .xmm x] (registersFor n))
+    let m : MemAddr := { base := some .rbx, displacement := 12 }
+    n := n + 1
+    out := out.push (rowCase "movd-to-xmm-mem" n Op.movdToXmm [.xmm x, .mem m] (registersFor n))
+    n := n + 1
+    out := out.push (rowCase "movd-from-xmm-mem" n Op.movdFromXmm [.mem m, .xmm x] (registersFor n))
+  -- SSE2 64-bit GPR/mem <-> XMM transfers (`movq`).
+  for (x, r) in ([(.xmm0, .rax), (.xmm1, .r8), (.xmm8, .rcx), (.xmm15, .r15)] : List (XMM × GPR)) do
+    n := n + 1
+    out := out.push (rowCase "movq-to-xmm-reg" n Op.movqToXmm [.xmm x, .reg r] (registersFor n))
+    n := n + 1
+    out := out.push (rowCase "movq-from-xmm-reg" n Op.movqFromXmm [.reg r, .xmm x] (registersFor n))
+    let m : MemAddr := { base := some .rbx, displacement := 16 }
+    n := n + 1
+    out := out.push (rowCase "movq-to-xmm-mem" n Op.movqToXmm [.xmm x, .mem m] (registersFor n))
+    n := n + 1
+    out := out.push (rowCase "movq-from-xmm-mem" n Op.movqFromXmm [.mem m, .xmm x] (registersFor n))
+  -- Explicit `src == dst` self-operand cases for 2-slot `xmm, xmm` rows (including `pxor xmm0, xmm0`
+  -- idiom, `pcmpeqb`/`pcmpeqd` all-ones idiom, `psubb`/`psubd` zeroing, `paddq`, and `pshufb`).
+  for o in ([Op.pxorRR, Op.porRR, Op.pandRR, Op.paddbRR, Op.padddRR, Op.paddqRR,
+      Op.psubbRR, Op.psubdRR, Op.punpckldqRR, Op.punpckhdqRR,
+      Op.pcmpeqbRR, Op.pcmpeqdRR, Op.pshufbRR] : List Op) do
+    for x in ([.xmm0, .xmm1, .xmm7, .xmm8, .xmm15] : List XMM) do
+      let args := [.xmm x, .xmm x]
+      if o.argsOk args then
+        n := n + 1
+        out := out.push (rowCase (rowName o ++ "-self") n o args (registersFor n))
+  -- SSE2 `pmovmskb` (byte sign-bit extraction to GPR, low & extended XMM/GPR pairs).
+  for (r, x) in ([(.rax, .xmm0), (.rcx, .xmm1), (.r8, .xmm7), (.r15, .xmm15)] : List (GPR × XMM)) do
+    n := n + 1
+    out := out.push (rowCase "pmovmskb-edge" n Op.pmovmskbRM [.reg r, .xmm x] (registersFor n))
+  -- Cross-page 16-byte `movdqu` partial-fault probes: straddling mapped `dataPage + [0, 0xfff]`
+  -- and unmapped `dataPage + 0x1000` (must fault on both `ByteEval` and host CPU).
+  for off in ([0xff1, 0xff8, 0xfff] : List Word) do
+    let m : MemAddr := { base := some .rbx }
+    n := n + 1
+    let regs := (registersFor n).set! (registerIndex .rbx) (dataPage + off)
+    out := out.push (rowCase s!"movdqu-load-xpage-{off.toNat}" n Op.movdquLoad [.xmm .xmm0, .mem m] regs (place := false))
+    n := n + 1
+    let regs2 := (registersFor n).set! (registerIndex .rbx) (dataPage + off)
+    out := out.push (rowCase s!"movdqu-store-xpage-{off.toNat}" n Op.movdquStore [.mem m, .xmm .xmm1] regs2 (place := false))
+  -- SSE4.2 `popcnt` at 32-bit and 64-bit widths across edge bit patterns (verifies ZF/CF/SF/OF & upper-32 zeroing).
+  for o in ([Op.popcntRM .w32, Op.popcntRM .w64] : List Op) do
+    for v in ([0, 1, 0x80000000, 0xffffffff, 0x55555555aaaaaaaa, 0x8000000000000000, 0xffffffffffffffff] : List Word) do
+      for (dst, src) in ([(.rax, .rbx), (.r8, .r15), (.rcx, .rcx)] : List (GPR × GPR)) do
+        n := n + 1
+        let regs := (registersFor n).set! (registerIndex src) v
+        out := out.push (rowCase (rowName o ++ "-edge") n o [.reg dst, .reg src] regs)
+      n := n + 1
+      out := out.push (rowCase (rowName o ++ "-mem") n o [.reg .r9, .mem { base := some .rbx, displacement := 24 }] (registersFor n))
   -- Division: zero divisors, quotient overflow and in-range quotients (#DE
   -- is SIGFPE), with the divisor in rax, rdx or elsewhere, or in memory.
   for o in Op.rows.filter (·.mn == .div) do

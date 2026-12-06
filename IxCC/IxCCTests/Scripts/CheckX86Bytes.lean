@@ -36,11 +36,14 @@ private def immediates : List Word :=
    0xffffffff, 0xffffffff80000000, 0xffffffffffffff80, 0x100000000,
    0x8000000000000000, 0xffffffffffffffff]
 
-/-- The rows added for the Phase 1 backend: `test`, shifts, `div`, `setcc`, `cmovcc` and
-`op r, r/m`. -/
+/-- The rows added for the Phase 1 backend plus SSE2/SSSE3/SSE4.2 SIMD & bit-count rows:
+`test`, shifts, `div`, `setcc`, `cmovcc`, `op r, r/m`, vector/XMM rows, and `popcnt`. -/
 private def phaseOneRow (o : Op) : Bool :=
   match o.mn with
-  | .test | .shl | .shr | .sar | .div | .setcc _ | .cmovcc _ => true
+  | .test | .shl | .shr | .sar | .div | .setcc _ | .cmovcc _ | .popcnt => true
+  | .movdqu | .movdqa | .pxor | .por | .pand | .paddb | .paddd | .paddq
+  | .psubb | .psubd | .pslld | .psrld | .punpckldq | .punpckhdq | .pshufd
+  | .pcmpeqb | .pcmpeqd | .pmovmskb | .movd | .movq | .pshufb => true
   | .add | .or | .and | .sub | .xor | .cmp => o.form == .RM
   | _ => false
 
@@ -69,10 +72,16 @@ private def initial : Core :=
   { registers := fun register =>
       if register == .rsp then 0x8008 else if register == .rbp then 0x9000
       else 0xfedcba9876543210 + (Encode.gprCode register).toUInt64 * 0x102030405
+    xmms := fun register =>
+      let c := (Encode.xmmCode register).toUInt64
+      Vec128.ofWords
+        (0x00017f80feff00ff + c * 0x0102030405060708)
+        (0xffffffff80000000 + c * 0x1122334455667788)
     memory := { Memory.flat with bytes := fun address => (address ^^^ (address >>> 8)).toUInt8 } }
 
 private def sameRegisters (left right : Core) : Bool :=
-  registers.all fun register => left.readReg register == right.readReg register
+  (registers.all fun register => left.readReg register == right.readReg register) &&
+  (xmms.all fun register => left.readXmm register == right.readXmm register)
 
 private def sameBytes (left right : Memory) (addresses : List Word) : Bool :=
   addresses.all fun address => left.bytes address == right.bytes address &&
