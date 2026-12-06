@@ -887,12 +887,16 @@ theorem checkNoRcCode_sound_parts {noRcFuns : Src.NatSet} {borrows : BorrowSigs}
     | false => simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
     | true =>
       simp only [↓reduceIte, bind, Except.bind] at h
-      cases hr : Γ.reset ctors s x ctor fields true known with
-      | error e => simp [hr] at h
-      | ok Γ' =>
-        simp only [hr] at h
-        obtain ⟨h1, h2⟩ := checkNoRcCode_sound_parts h
-        exact ⟨⟨rfl, h1⟩, by simp [checkDeepCode, hr, bind, Except.bind, h2]⟩
+      cases hdunX : Γ.isDun x with
+      | false => simp [hdunX, throw, throwThe, MonadExceptOf.throw] at h
+      | true =>
+        simp only [hdunX, ↓reduceIte] at h
+        cases hr : Γ.reset ctors s x ctor fields true known with
+        | error e => simp [hr] at h
+        | ok Γ' =>
+          simp only [hr] at h
+          obtain ⟨h1, h2⟩ := checkNoRcCode_sound_parts h
+          exact ⟨⟨rfl, h1⟩, by simp [checkDeepCode, hr, bind, Except.bind, h2]⟩
   | Δ, Γ, .reuse x s ctor args u k, h => by
     unfold checkNoRcCode at h
     cases u with

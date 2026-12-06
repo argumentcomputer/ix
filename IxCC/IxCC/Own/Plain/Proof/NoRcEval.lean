@@ -13,7 +13,8 @@ non-stuck dynamic execution of `Own.Plain.evalCall` starting at any exported `@[
    `rc ≥ 2 → rc - 1` decrements);
 3. Executes every `.dropSlot s` via `PureFreeDrop` on a statically-unique `rc = 1` shell cell;
 4. Executes every `.reset` and `.reuse` with `uniq = true` (static-unique fast path, zero `rc == 1`
-   or `slot == 0` checks);
+   or `slot == 0` checks), and every `.reset` releases its dead fields strictly via `PureFreeDrop`
+   (zero shared `rc ≥ 2 → rc - 1` decrements on dropped fields);
 5. Executes every array operation under dynamic `DeepUniqVal` / `ImmVal` guarantees (`NoRcArrOp`),
    staying strictly within `noRcFuns` across all direct and tail calls. -/
 
@@ -60,9 +61,10 @@ def NoRcArrOp {nc : Bool} (H : Heap nc) (ρo : Own.Env)
 
 mutual
 /-- Dynamic runtime `@[no_rc]` execution witness for `Own.Plain.eval P k ρ J H c slots`.
-Every reachable step during evaluation executes without dynamic RC operations: every `.dec` and
-`.dropSlot` is witnessed by `PureFreeDrop`, every `.reset`/`.reuse` has `uniq = true`, `.inc` and
-`.ensureUnique` are unreachable, and every call/tail-call stays inside `noRcFuns`. -/
+Every reachable step during evaluation executes without dynamic RC operations: every `.dec`,
+`.dropSlot`, and `.reset` dead-field release is witnessed by `PureFreeDrop`, every `.reset`/`.reuse`
+has `uniq = true`, `.inc` and `.ensureUnique` are unreachable, and every call/tail-call stays inside
+`noRcFuns`. -/
 def NoRcEval {nc : Bool} (P : Program) (noRcFuns : Src.NatSet) (k : Nat) (ρ : Own.Env)
     (J : List JEntry) (H : Heap nc) (c : Code) (slots : Src.NatMap RVal) : Prop :=
   match c with
@@ -76,7 +78,16 @@ def NoRcEval {nc : Bool} (P : Program) (noRcFuns : Src.NatSet) (k : Nat) (ρ : O
   | .reset s x ctor fields uniq body =>
     uniq = true ∧
     match evalResetMask ρ H x ctor (fieldsMask fields) uniq with
-    | .ok (sv, H') => NoRcEval P noRcFuns k ρ J H' body (slots.insert s sv)
+    | .ok (sv, H') =>
+      (∃ l b H₁,
+        ρ.get? x = some (.loc l) ∧
+        H.cell? l = some (.live 1 .dyn b) ∧
+        Rc.reuseCell H l (resetShell ctor) = some (sv, H₁) ∧
+        let deadFields := (b.fields.zipIdx).filterMap fun (u, j) =>
+          if !Nat.testBit (fieldsMask fields) j then some u else none
+        PureFreeDrop H₁ deadFields H' ∧
+        Rc.dropAll H₁ deadFields = some H') ∧
+      NoRcEval P noRcFuns k ρ J H' body (slots.insert s sv)
     | _ => True
   | .reuse x s ctor args uniq body =>
     uniq = true ∧
@@ -1575,95 +1586,179 @@ private theorem noRc_eval_and_call {nc strictCtor0 : Bool} {F : Fir.Program} {ca
           | false => simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hchk
           | true =>
             simp only [↓reduceIte, bind, Except.bind] at hchk
-            cases hres : Γ.reset F.ctors s x ctor fields true F.known with
-            | error _ => simp [hres] at hchk
-            | ok Γ' =>
-              simp only [hres] at hchk
-              have hallow : true = true → strictCtor0 = true := by
-                intro _
-                cases hsc : strictCtor0 with
-                | true => rfl
-                | false => exact absurd (hnoRes hsc).1 (by decide)
-              obtain ⟨sv, H', owned', slotVals', hev, st', _, _⟩ := deep_reset_step st hres hallow
-              have hpbrwSub : ∀ y, Γ.ctx.pbrw.contains y = true → Γ'.ctx.pbrw.contains y = true := by
-                intro y hy
-                unfold DeepCtx.reset at hres
-                cases h1 : (Fir.CtorInfo.ofKey F.ctors ctor.key == some ctor) with
-                | false => simp [h1, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
-                | true =>
-                  simp only [h1, ↓reduceIte] at hres
-                  cases h2 : (F.known.natZero == some ctor.key || F.known.natSucc == some ctor.key) with
-                  | true => simp [h2, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
-                  | false =>
-                    simp only [h2, Bool.false_eq_true, ↓reduceIte] at hres
-                    cases h3 : Ctx.validReuseCtor ctor with
-                    | none => simp [h3, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw] at hres
-                    | some cls =>
-                      simp only [h3] at hres
-                      cases h4 : Γ.ctx.rset.contains s with
-                      | true => simp [h4, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
-                      | false =>
-                        simp only [h4, Bool.false_eq_true, ↓reduceIte] at hres
-                        cases h5 : (Γ.ctx.ctorOf.get? x == some ctor.key) with
-                        | false => simp [h5, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
-                        | true =>
-                          simp only [h5, ↓reduceIte] at hres
-                          cases h6 : (fields.length == ctor.arity) with
-                          | false => simp [h6, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
+            cases hdunX : Γ.isDun x with
+            | false => simp [hdunX, throw, throwThe, MonadExceptOf.throw] at hchk
+            | true =>
+              simp only [hdunX, ↓reduceIte] at hchk
+              cases hres : Γ.reset F.ctors s x ctor fields true F.known with
+              | error _ => simp [hres] at hchk
+              | ok Γ' =>
+                simp only [hres] at hchk
+                have hallow : true = true → strictCtor0 = true := by
+                  intro _
+                  cases hsc : strictCtor0 with
+                  | true => rfl
+                  | false => exact absurd (hnoRes hsc).1 (by decide)
+                obtain ⟨sv, H', owned', slotVals', hev, st', _, _⟩ := deep_reset_step st hres hallow
+                have hresParts :
+                    ctor.fieldless = false ∧
+                    (∃ Γ₁, Γ.ctx.take x = .ok Γ₁) ∧
+                    (∀ y, Γ.ctx.pbrw.contains y = true → Γ'.ctx.pbrw.contains y = true) := by
+                  unfold DeepCtx.reset at hres
+                  cases h1 : (Fir.CtorInfo.ofKey F.ctors ctor.key == some ctor) with
+                  | false => simp [h1, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
+                  | true =>
+                    simp only [h1, ↓reduceIte] at hres
+                    cases h2 : (F.known.natZero == some ctor.key || F.known.natSucc == some ctor.key) with
+                    | true => simp [h2, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
+                    | false =>
+                      simp only [h2, Bool.false_eq_true, ↓reduceIte] at hres
+                      cases h3 : Ctx.validReuseCtor ctor with
+                      | none => simp [h3, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw] at hres
+                      | some cls =>
+                        simp only [h3] at hres
+                        cases h4 : Γ.ctx.rset.contains s with
+                        | true => simp [h4, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
+                        | false =>
+                          simp only [h4, Bool.false_eq_true, ↓reduceIte] at hres
+                          cases h5 : (Γ.ctx.ctorOf.get? x == some ctor.key) with
+                          | false => simp [h5, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
                           | true =>
-                            simp only [h6, ↓reduceIte] at hres
-                            cases h7 : Γ.ctx.isImm x with
-                            | true => simp [h7, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
-                            | false =>
-                              simp only [h7, Bool.false_eq_true, ↓reduceIte] at hres
-                              cases h8 : (true && !Γ.ctx.isUniq x) with
-                              | true => simp [h8, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
+                            simp only [h5, ↓reduceIte] at hres
+                            cases h6 : (fields.length == ctor.arity) with
+                            | false => simp [h6, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
+                            | true =>
+                              simp only [h6, ↓reduceIte] at hres
+                              cases h7 : Γ.ctx.isImm x with
+                              | true => simp [h7, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
                               | false =>
-                                simp only [h8, Bool.false_eq_true, ↓reduceIte] at hres
-                                obtain ⟨Γ₁, ht, hres1⟩ := except_bind_ok hres
-                                obtain ⟨Γ₂, hpr, hres2⟩ := except_bind_ok hres1
-                                have hEq := except_pure_ok hres2
-                                subst hEq
-                                have hp1 : Γ₁.ctx.pbrw = Γ.ctx.pbrw :=
-                                  (Ctx.take_weaker (DeepCtx.take_ctx ht).1).pbrw
-                                have hp2 : ∀ Γa Γb fs idx,
-                                    DeepCtx.promoteResetFieldsDun Γ x ctor.key (Γ.isDun x) idx fs Γa = .ok Γb →
-                                    Γb.ctx.pbrw = Γa.ctx.pbrw := by
-                                  intro Γa Γb fs
-                                  induction fs generalizing Γa Γb with
-                                  | nil =>
-                                    intro idx hp; simp [DeepCtx.promoteResetFieldsDun] at hp; rw [← hp]
-                                  | cons f rest ihf =>
-                                    intro idx hp
-                                    cases f with
-                                    | none => exact ihf _ _ _ hp
-                                    | some v =>
-                                      simp only [DeepCtx.promoteResetFieldsDun] at hp
-                                      cases h1' : (v == x) with
-                                      | true => simp [h1', throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hp
-                                      | false =>
-                                        simp only [h1', Bool.false_eq_true, ↓reduceIte] at hp
-                                        cases h2' : (Γ.ctx.projOf.get? v == some (x, ctor.key, idx)) with
-                                        | false => simp [h2', throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hp
-                                        | true =>
-                                          simp only [h2', ↓reduceIte] at hp
-                                          cases h3' : Γ.ctx.avail v with
-                                          | false => simp [h3', throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hp
+                                simp only [h7, Bool.false_eq_true, ↓reduceIte] at hres
+                                cases h8 : (true && !Γ.ctx.isUniq x) with
+                                | true => simp [h8, throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hres
+                                | false =>
+                                  simp only [h8, Bool.false_eq_true, ↓reduceIte] at hres
+                                  obtain ⟨Γ₁, ht, hres1⟩ := except_bind_ok hres
+                                  obtain ⟨Γ₂, hpr, hres2⟩ := except_bind_ok hres1
+                                  have hEq := except_pure_ok hres2
+                                  subst hEq
+                                  have htc : Γ.ctx.take x = .ok Γ₁.ctx := (DeepCtx.take_ctx ht).1
+                                  have hp1 : Γ₁.ctx.pbrw = Γ.ctx.pbrw := (Ctx.take_weaker htc).pbrw
+                                  have hp2 : ∀ Γa Γb fs idx,
+                                      DeepCtx.promoteResetFieldsDun Γ x ctor.key (Γ.isDun x) idx fs Γa = .ok Γb →
+                                      Γb.ctx.pbrw = Γa.ctx.pbrw := by
+                                    intro Γa Γb fs
+                                    induction fs generalizing Γa Γb with
+                                    | nil =>
+                                      intro idx hp; simp [DeepCtx.promoteResetFieldsDun] at hp; rw [← hp]
+                                    | cons f rest ihf =>
+                                      intro idx hp
+                                      cases f with
+                                      | none => exact ihf _ _ _ hp
+                                      | some v =>
+                                        simp only [DeepCtx.promoteResetFieldsDun] at hp
+                                        cases h1' : (v == x) with
+                                        | true => simp [h1', throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hp
+                                        | false =>
+                                          simp only [h1', Bool.false_eq_true, ↓reduceIte] at hp
+                                          cases h2' : (Γ.ctx.projOf.get? v == some (x, ctor.key, idx)) with
+                                          | false => simp [h2', throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hp
                                           | true =>
-                                            simp only [h3', ↓reduceIte] at hp
-                                            have hstep := ihf _ _ _ hp
-                                            rw [hstep]
-                                            split
-                                            · rfl
-                                            · split <;> rfl
-                                change Γ₂.ctx.pbrw.contains y = true
-                                rw [hp2 Γ₁ Γ₂ fields 0 hpr, hp1]; exact hy
-              unfold NoRcEval
-              refine ⟨rfl, ?_⟩
-              rw [hev]
-              exact ihm (body.size + jweight Jo) (by simp only [Code.size] at hm; omega)
-                body (Nat.le_refl _) st' (hns.pbrwMono hpbrwSub) hscope hchk
-                (fun hf => (hnoRes hf).2) hnonstuck
+                                            simp only [h2', ↓reduceIte] at hp
+                                            cases h3' : Γ.ctx.avail v with
+                                            | false => simp [h3', throw, MonadExcept.throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hp
+                                            | true =>
+                                              simp only [h3', ↓reduceIte] at hp
+                                              have hstep := ihf _ _ _ hp
+                                              rw [hstep]
+                                              split
+                                              · rfl
+                                              · split <;> rfl
+                                  refine ⟨(validReuseCtor_props h3).2, ⟨Γ₁.ctx, htc⟩, fun y hy => ?_⟩
+                                  change Γ₂.ctx.pbrw.contains y = true
+                                  rw [hp2 Γ₁ Γ₂ fields 0 hpr, hp1]; exact hy
+                obtain ⟨hnotfl, ⟨Γ₁c, htc⟩, hpbrwSub⟩ := hresParts
+                have hevInv : ∃ l b H₁,
+                    ρo.get? x = some (.loc l) ∧
+                    H.cell? l = some (.live 1 .dyn b) ∧
+                    Rc.reuseCell H l (resetShell ctor) = some (sv, H₁) ∧
+                    let deadFields := (b.fields.zipIdx).filterMap fun (u, j) =>
+                      if !Nat.testBit (fieldsMask fields) j then some u else none
+                    Rc.dropAll H₁ deadFields = some H' := by
+                  have hev0 := hev
+                  unfold evalResetMask at hev0
+                  simp only [hnotfl, Bool.false_eq_true, ↓reduceIte] at hev0
+                  cases hvx : ρo.get? x with
+                  | none => simp [hvx] at hev0
+                  | some vx =>
+                    simp only [hvx] at hev0
+                    cases vx with
+                    | lit _ | ctor0 _ | erased => simp at hev0
+                    | loc l =>
+                      cases hcl : H.cell? l with
+                      | none => simp [hcl] at hev0
+                      | some cell =>
+                        cases cell with
+                        | dead => simp [hcl] at hev0
+                        | live rc m b =>
+                          cases rc with
+                          | zero => simp [hcl] at hev0
+                          | succ rc' =>
+                            cases rc' with
+                            | succ _ => simp [hcl] at hev0
+                            | zero =>
+                              cases m with
+                              | static => simp [hcl] at hev0
+                              | dyn =>
+                                simp only [hcl] at hev0
+                                cases hru : Rc.reuseCell H l (resetShell ctor) with
+                                | none => simp [hru] at hev0
+                                | some pair =>
+                                  obtain ⟨sv₁, H₁⟩ := pair
+                                  rw [hru] at hev0
+                                  change Sem.Result.ofOption ((Rc.dropAll H₁ ((b.fields.zipIdx).filterMap fun (u, j) =>
+                                      if !Nat.testBit (fieldsMask fields) j then some u else none)).map (sv₁, ·)) =
+                                    .ok (sv, H') at hev0
+                                  cases hdr : Rc.dropAll H₁ ((b.fields.zipIdx).filterMap fun (u, j) =>
+                                      if !Nat.testBit (fieldsMask fields) j then some u else none) with
+                                  | none =>
+                                    rw [hdr] at hev0
+                                    cases hev0
+                                  | some H₂ =>
+                                    rw [hdr] at hev0
+                                    simp only [Option.map_some, Sem.Result.ofOption,
+                                      Sem.Result.ok.injEq, Prod.mk.injEq] at hev0
+                                    obtain ⟨rfl, rfl⟩ := hev0
+                                    exact ⟨l, b, H₁, rfl, hcl, hru, hdr⟩
+                obtain ⟨l, b, H₁, hvx, hcl, hreuse, hdropH'⟩ := hevInv
+                obtain ⟨vx, hvxD, hdX⟩ := st.dunOk x hdunX
+                have : vx = .loc l := Option.some.inj (hvxD.symm.trans hvx); subst vx
+                obtain ⟨vx1, _, owned₁, hvx1, _, _, _, hs1, _⟩ := take_sem st.flat.takeInv htc
+                have : vx1 = .loc l := Option.some.inj (hvx1.symm.trans hvx); subst vx1
+                have hsame0 : SameRefs (owned ++ slotVals) (.loc l :: (owned₁ ++ slotVals)) := by
+                  intro k0; rw [Rc.refsIn_append, hs1 k0]; simp [Rc.refsIn, Rc.refsIn_append]; omega
+                have hb0 : Balance H external (.loc l :: (owned₁ ++ slotVals)) :=
+                  hsame0.balance st.flat.counts
+                have hdX0 : DeepUniqVal F.ctors H external (.loc l :: (owned₁ ++ slotVals)) (.loc l) strictCtor0 :=
+                  ⟨hdX.1.sameRefs hsame0, hdX.2⟩
+                let liveFields := (b.fields.zipIdx 0).filterMap fun (u', j) =>
+                  if Nat.testBit (fieldsMask fields) j then some u' else none
+                let deadFields := (b.fields.zipIdx 0).filterMap fun (u', j) =>
+                  if !Nat.testBit (fieldsMask fields) j then some u' else none
+                obtain ⟨H₂, hpfd, hdrop2, _, _⟩ :=
+                  DeepUniqVal.reset_field_after_drop (liveFields := liveFields) (deadFields := deadFields)
+                    hb0 hdX0 hcl hreuse
+                    (fun k0 => by rw [Rc.refsIn_append]; exact (refsIn_zipIdx_partition (fieldsMask fields) b.fields 0 k0).symm)
+                    (fun u' hu' => zipIdx_filterMap_mem_fst (fun j => Nat.testBit (fieldsMask fields) j) hu')
+                    (fun u' hu' => zipIdx_filterMap_mem_fst (fun j => !Nat.testBit (fieldsMask fields) j) hu')
+                have hH2Eq : H₂ = H' := Option.some.inj (hdrop2.symm.trans hdropH')
+                subst H₂
+                unfold NoRcEval
+                refine ⟨rfl, ?_⟩
+                rw [hev]
+                refine ⟨⟨l, b, H₁, hvx, hcl, hreuse, hpfd, hdropH'⟩, ?_⟩
+                exact ihm (body.size + jweight Jo) (by simp only [Code.size] at hm; omega)
+                  body (Nat.le_refl _) st' (hns.pbrwMono hpbrwSub) hscope hchk
+                  (fun hf => (hnoRes hf).2) hnonstuck
         | reuse x s ctor args uniq body =>
           unfold checkNoRcCode at hchk
           cases uniq with
@@ -2629,7 +2724,8 @@ marked `@[no_rc]` (`noRcFuns.contains f = true`), every non-stuck execution of
 `Own.Plain.evalCall` satisfies `NoRcEvalCall`:
 - zero dynamic `.inc` instructions are reached;
 - zero `.ensureUnique` instructions are reached;
-- every `.reset` and `.reuse` executes with `uniq = true` (static-unique, no runtime RC check);
+- every `.reset` and `.reuse` executes with `uniq = true` (static-unique, no runtime RC check),
+  and every `.reset` releases its dead fields via `PureFreeDrop` (zero shared-refcount decrements);
 - every `.dec x` and `.dropSlot s` executes via `PureFreeDrop` (direct deallocation with zero
   shared-refcount decrements);
 - every array primitive satisfies `NoRcArrOp` (zero refcount-triggered CoW copies);

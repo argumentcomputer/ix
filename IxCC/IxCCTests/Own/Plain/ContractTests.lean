@@ -676,4 +676,67 @@ private def arrPlainProg : Fir.Program :=
 #guard checkOwnedAuto arrPlainProg forgedPlainBodies .leaf .leaf ==
   checkOwned arrPlainProg forgedPlainBodies .leaf .leaf
 
+-- Negative control M17: Semantic `@[no_rc]` rejects `.reset` on a shallow-unique (`uniq = true`,
+-- `dun = false`) constructor holding a shared field (preventing dynamic shared-RC decrements on
+-- dead fields in `evalResetMask` / `mkResetUWrapper`).
+-- M17a: `Pair(shared_a, 0)` with dead fields `[none, none]` — accepted by `checkDeepCode` (shallow
+-- unique), REJECTED by both `checkNoRcCode` and whole-program `checkSemanticNoRc`!
+private def sharedPairResetBody : Code :=
+  .bind 1 (.ctor stateInfo [.var 0, .lit (.nat 0)]) <|
+  .case 1
+    [ .mk stateKey
+        (.reset 0 1 stateInfo [none, none] true <|
+         .reuse 2 0 stateInfo [.lit (.nat 0), .lit (.nat 0)] true <|
+         .ret (.var 2)) ]
+    none
+
+private def sharedPairResetFun : Fir.Fun :=
+  { key := .const 962 []
+    params := [(0, .tobj)]
+    vars := 3
+    body := eraseCode sharedPairResetBody }
+
+private def sharedPairResetProg : Fir.Program :=
+  { funs := Src.NatMap.ofDense [sharedPairResetFun]
+    size := 1, exports := [0], ctors := commonCtors, known := commonKnown }
+
+private def sharedPairResetBodies : Src.NatMap Code :=
+  Src.NatMap.insert .leaf 0 sharedPairResetBody
+
+-- Shallow-unique `reset` is legal in general `checkDeepCode` (non-`@[no_rc]`)...
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+  sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
+-- ...but REJECTED under `@[no_rc]` (`checkNoRcCode` and `checkSemanticNoRc`)!
+#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+  sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+#guard checkSemanticNoRc sharedPairResetProg sharedPairResetBodies (Src.NatSet.insert .leaf 0)
+  .leaf .leaf .leaf .leaf .leaf == false
+
+-- M17b: Mismatched-arity `.ctor` (`nobj = 3` holding a shared 3rd field under `stateKey`, whose
+-- table arity is 2) with an all-`some` 2-field `.reset` mask `[some 2, some 3]` is ALSO rejected
+-- under `@[no_rc]` (closing any hidden extra-field `deadFields` drop!).
+private def stateInfo3 : Fir.CtorInfo :=
+  { key := stateKey, tag := 0, nobj := 3, nscalar := 0, fieldKinds := [.shared, .shared, .shared] }
+
+private def mismatchedArityResetBody : Code :=
+  .bind 1 (.ctor stateInfo3 [.lit (.nat 0), .lit (.nat 0), .var 0]) <|
+  .case 1
+    [ .mk stateKey
+        (.bind 2 (.proj 1 stateKey 0) <|
+         .bind 3 (.proj 1 stateKey 1) <|
+         .reset 0 1 stateInfo [some 2, some 3] true <|
+         .reuse 4 0 stateInfo [.var 2, .var 3] true <|
+         .ret (.var 4)) ]
+    none
+
+#guard (checkDeepCode .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+  mismatchedArityResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
+#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [false] [false])
+  mismatchedArityResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == false
+
+-- Positive control M17c: When `v0` IS deeply unique (`dun = true`), `Pair(v0, 0)` is deeply unique
+-- and `.reset` with dead fields `[none, none]` IS accepted by `checkNoRcCode` (`PureFreeDrop`).
+#guard (checkNoRcCode (Src.NatSet.insert .leaf 0) .leaf (DeepCtx.entryWith [0] [false] [true] [true])
+  sharedPairResetBody .leaf .leaf .leaf false false commonCtors commonKnown .leaf .leaf).isOk == true
+
 end IxCCTests.Own.Plain.ContractTests

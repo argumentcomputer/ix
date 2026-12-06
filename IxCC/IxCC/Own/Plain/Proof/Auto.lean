@@ -30,7 +30,7 @@ theorem checkOwnedAuto_cases {F : Fir.Program} {candidate : Src.NatMap Code}
     (h : checkOwnedAuto F candidate borrows uniqs natCells = true) :
     checkOwned F candidate borrows uniqs natCells = true ∨
       (firHasArrPrim F = false ∧ programDomain F = true ∧
-        let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs
+        let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs natCells
         checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells = true) := by
   unfold checkOwnedAuto at h
   cases hc : checkOwned F candidate borrows uniqs natCells with

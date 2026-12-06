@@ -1600,6 +1600,8 @@ def checkNoRcCode (noRcFuns : Src.NatSet) (Δ : JCtx) (Γ : DeepCtx) (c : Code)
   | .reset s x ctor fields uniq k => do
     unless uniq do
       throw s!"no_rc: dynamic reset s{s} on v{x} disallowed"
+    unless Γ.isDun x do
+      throw s!"no_rc: reset s{s} on non-deeply-unique v{x} disallowed"
     checkNoRcCode noRcFuns Δ (← Γ.reset ctors s x ctor fields true known) k
       borrows uniqs duns retUniq retDun ctors known jUniqs jDuns natCells
   | .reuse x s ctor args uniq k => do

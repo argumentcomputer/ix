@@ -64,7 +64,8 @@ end
 /-- Deterministic deep-uniqueness + join-point mask inference from `(F, candidate, borrows, uniqs)`
 alone (zero certificate format change; always validated fail-closed by `checkDeepOwned`). -/
 def inferDeepAuto (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : BorrowSigs := .leaf)
-    (uniqs : UniqSigs := .leaf) : DunSigs × Src.NatMap JUniq × Src.NatMap JDun :=
+    (uniqs : UniqSigs := .leaf) (natCells : Bool := false) :
+    DunSigs × Src.NatMap JUniq × Src.NatMap JDun :=
   let jUniqsMap : Src.NatMap JUniq := (List.range F.size).foldl (init := .leaf) fun acc f =>
     match F.fun? f, candidate.get? f with
     | some fd, some body =>
@@ -75,7 +76,7 @@ def inferDeepAuto (F : Fir.Program) (candidate : Src.NatMap Code) (borrows : Bor
       | _ => acc.insert f ju
     | _, _ => acc
   let (duns, jDunsMap) := inferDun F candidate borrows uniqs jUniqsMap
-  if checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap then
+  if checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells then
     (duns, jUniqsMap, jDunsMap)
   else
     let seedMap : Src.NatMap JUniq := (List.range F.size).foldl (init := .leaf) fun acc f =>
@@ -98,7 +99,7 @@ def checkOwnedAuto (F : Fir.Program) (candidate : Src.NatMap Code)
   if checkOwned F candidate borrows uniqs natCells then true
   else if firHasArrPrim F then false
   else
-    let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs
+    let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs natCells
     programDomain F &&
       checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells
 
@@ -109,7 +110,7 @@ def checkContractOwnedAuto (F : Fir.Program) (candidate : Src.NatMap Code)
   if checkContractOwned F candidate borrows uniqs natCells then true
   else if firHasArrPrim F then false
   else
-    let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs
+    let (duns, jUniqsMap, jDunsMap) := inferDeepAuto F candidate borrows uniqs natCells
     checkDeepOwned F candidate borrows uniqs duns jUniqsMap jDunsMap natCells
 
 end IxCC.Own.Plain
