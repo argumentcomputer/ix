@@ -3247,11 +3247,13 @@ impl AiurTiling2Shrinker {
     )?;
     let trace =
       self.plan.generate(&record, self.entrypoint.name(), &args, false)?;
-    let (narrow_claims, proof, dims) = self.backend.prove_execution(
-      &self.plan,
-      &record,
-      &trace,
-      &wide_claim,
+    let (packed_traces, packed_claims) =
+      self.backend.pack_witness(&self.plan, &record, &trace, &wide_claim)?;
+    drop(trace);
+    drop(record);
+    let (narrow_claims, proof, dims) = self.backend.prove_packed(
+      packed_traces,
+      packed_claims,
       drop_key_after_prove,
     )?;
     let outer_prove_ms = t_outer.elapsed().as_secs_f64() * 1000.0;

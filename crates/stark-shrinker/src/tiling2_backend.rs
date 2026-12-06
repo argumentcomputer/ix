@@ -3432,7 +3432,7 @@ impl Tiling2OuterBackend {
   /// loaded [`Tiling2FixedMatrices`].
   pub fn new(
     layout: Tiling2Layout,
-    fixed: Tiling2FixedMatrices,
+    mut fixed: Tiling2FixedMatrices,
     config: Tiling2OuterConfig,
   ) -> Result<Self, String> {
     if config.enforce_security_floor {
@@ -3611,11 +3611,28 @@ impl Tiling2OuterBackend {
       },
     }
 
-    let fixed_retained: Vec<(usize, RowMajorMatrix<Val>)> = inputs
-      .iter()
-      .enumerate()
-      .filter_map(|(ci, input)| input.preprocessed.clone().map(|m| (ci, m)))
-      .collect();
+    // Only retain padded preprocessed copies when building a verifier-only
+    // backend (`FullBackend::fixed_traces`). During proving (`keep_prover_key`)
+    // those matrices are already owned by `ProverKey` (and spilled to disk when
+    // `spill_dir` is set), so cloning them here would needlessly pin tens of
+    // GiB of duplicate fixed traces in host RAM.
+    let fixed_retained: Vec<(usize, RowMajorMatrix<Val>)> =
+      if config.keep_prover_key {
+        Vec::new()
+      } else {
+        inputs
+          .iter()
+          .enumerate()
+          .filter_map(|(ci, input)| input.preprocessed.clone().map(|m| (ci, m)))
+          .collect()
+      };
+    // Witness packing for `MixedCompact` only consults `compact_fixed` (never
+    // `shard_fixed`), so release `shard_fixed` immediately after `inputs` has
+    // consumed it.
+    if let Tiling2FixedMatrices::MixedCompact { shard_fixed, .. } = &mut fixed {
+      shard_fixed.values = Vec::new();
+      shard_fixed.values.shrink_to_fit();
+    }
     let device = if config.keep_prover_key { config.device } else { None };
     let cache = config.prover_cache_dir.as_ref().map(ProverKeyCache::new);
 
@@ -3758,17 +3775,17 @@ impl Tiling2OuterBackend {
     }
   }
 
-  /// Pack witness traces in parallel using Rayon and prove the outer `v6` or
-  /// `v6-zk` STARK, returning `(narrow_claims, proof, circuit_dims)`.
-  pub fn prove_execution(
-    &mut self,
+  /// Pack witness traces in parallel using Rayon without launching the STARK
+  /// prover, allowing callers to drop `trace` / `record` / `plan` before GPU
+  /// proving starts to minimize peak host RAM.
+  pub fn pack_witness(
+    &self,
     plan: &TracePlan<'_, NativeField<Val>>,
     record: &Execution<NativeField<Val>>,
     trace: &Trace<Val>,
     wide_claim: &[Val],
-    drop_key_after_prove: bool,
-  ) -> Result<(Vec<Vec<Val>>, WideOuterProof, Vec<(usize, usize)>), String> {
-    let (traces, narrow_claims) = pack_tiling2_witness_parallel(
+  ) -> Result<(Vec<RowMajorMatrix<Val>>, Vec<Vec<Val>>), String> {
+    pack_tiling2_witness_parallel(
       &self.layout,
       &self.fixed,
       &self.target_heights,
@@ -3776,7 +3793,37 @@ impl Tiling2OuterBackend {
       record,
       trace,
       wide_claim,
-    )?;
+    )
+  }
+
+  fn release_fixed_witness_tables(&mut self) {
+    match &mut self.fixed {
+      Tiling2FixedMatrices::SingleCircuit(m) => {
+        m.values = Vec::new();
+        m.values.shrink_to_fit();
+      },
+      Tiling2FixedMatrices::MixedCompact { shard_fixed, compact_fixed } => {
+        shard_fixed.values = Vec::new();
+        shard_fixed.values.shrink_to_fit();
+        for c in compact_fixed {
+          c.values = Vec::new();
+          c.values.shrink_to_fit();
+        }
+      },
+    }
+  }
+
+  /// Prove pre-packed witness traces (`v6` or `v6-zk`), optionally dropping the
+  /// prover key and fixed witness lookup tables right away to minimize peak RAM.
+  pub fn prove_packed(
+    &mut self,
+    traces: Vec<RowMajorMatrix<Val>>,
+    narrow_claims: Vec<Vec<Val>>,
+    drop_key_after_prove: bool,
+  ) -> Result<(Vec<Vec<Val>>, WideOuterProof, Vec<(usize, usize)>), String> {
+    if drop_key_after_prove {
+      self.release_fixed_witness_tables();
+    }
     let dims: Vec<(usize, usize)> =
       traces.iter().map(|t| (t.height(), t.width())).collect();
     let claim_refs: Vec<&[Val]> =
@@ -3828,16 +3875,28 @@ impl Tiling2OuterBackend {
     Ok((narrow_claims, proof, dims))
   }
 
-  /// Pack witness traces in parallel and prove a 1-shard Protocol `v6`
-  /// `BatchProof` (requiring `config.stage_1_pinning == true` and transparent
-  /// `ShrinkMode::Stark128`), suitable as an intermediate `LeanTiling2V1` hop
-  /// verified by a downstream `StarkVerifierOuterHop` circuit.
-  pub fn prove_batch_execution(
+  /// Pack witness traces in parallel using Rayon and prove the outer `v6` or
+  /// `v6-zk` STARK, returning `(narrow_claims, proof, circuit_dims)`.
+  pub fn prove_execution(
     &mut self,
     plan: &TracePlan<'_, NativeField<Val>>,
     record: &Execution<NativeField<Val>>,
     trace: &Trace<Val>,
     wide_claim: &[Val],
+    drop_key_after_prove: bool,
+  ) -> Result<(Vec<Vec<Val>>, WideOuterProof, Vec<(usize, usize)>), String> {
+    let (traces, narrow_claims) =
+      self.pack_witness(plan, record, trace, wide_claim)?;
+    self.prove_packed(traces, narrow_claims, drop_key_after_prove)
+  }
+
+  /// Prove pre-packed witness traces as a 1-shard Protocol `v6` `BatchProof`
+  /// (requiring `config.stage_1_pinning == true` and transparent
+  /// `ShrinkMode::Stark128`), suitable as an intermediate `LeanTiling2V1` hop.
+  pub fn prove_batch_packed(
+    &mut self,
+    traces: Vec<RowMajorMatrix<Val>>,
+    narrow_claims: Vec<Vec<Val>>,
     drop_key_after_prove: bool,
   ) -> Result<
     (
@@ -3853,15 +3912,9 @@ impl Tiling2OuterBackend {
           .into(),
       );
     }
-    let (traces, narrow_claims) = pack_tiling2_witness_parallel(
-      &self.layout,
-      &self.fixed,
-      &self.target_heights,
-      plan,
-      record,
-      trace,
-      wide_claim,
-    )?;
+    if drop_key_after_prove {
+      self.release_fixed_witness_tables();
+    }
     let dims: Vec<(usize, usize)> =
       traces.iter().map(|t| (t.height(), t.width())).collect();
     let batch = match &mut self.system {
@@ -3902,6 +3955,36 @@ impl Tiling2OuterBackend {
       },
     };
     Ok((narrow_claims, batch, dims))
+  }
+
+  /// Pack witness traces in parallel and prove a 1-shard Protocol `v6`
+  /// `BatchProof` (requiring `config.stage_1_pinning == true` and transparent
+  /// `ShrinkMode::Stark128`), suitable as an intermediate `LeanTiling2V1` hop
+  /// verified by a downstream `StarkVerifierOuterHop` circuit.
+  pub fn prove_batch_execution(
+    &mut self,
+    plan: &TracePlan<'_, NativeField<Val>>,
+    record: &Execution<NativeField<Val>>,
+    trace: &Trace<Val>,
+    wide_claim: &[Val],
+    drop_key_after_prove: bool,
+  ) -> Result<
+    (
+      Vec<Vec<Val>>,
+      multi_stark::batch::BatchProof<GoldilocksBlake3V6Config>,
+      Vec<(usize, usize)>,
+    ),
+    String,
+  > {
+    if !self.config.stage_1_pinning {
+      return Err(
+        "prove_batch_execution requires Tiling2OuterConfig::stage_1_pinning = true"
+          .into(),
+      );
+    }
+    let (traces, narrow_claims) =
+      self.pack_witness(plan, record, trace, wide_claim)?;
+    self.prove_batch_packed(traces, narrow_claims, drop_key_after_prove)
   }
 
   /// Encode `proof` using `compact_codec::encode_v6{,_zk}` and compute its
