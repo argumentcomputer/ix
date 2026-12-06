@@ -321,31 +321,33 @@ def startupProbeShell (dataAddr : Nat) : Shell.Program :=
       -- 7: check AT_RANDOM (25) -> store a_val in rbp; else advance r13 += 16
       blk #[] (cmpI .rax 25 .eq 9 10),
       -- 8: verify AT_PAGESZ == 4096 (r15) and AT_RANDOM != 0 (rbp)
-      blk #[] (cmpI .r15 4096 .ne 15 11),
+      blk #[] (cmpI .r15 4096 .ne 16 11),
       -- 9: rbp := [r13 + 8]; r13 += 16
       blk #[ld .rbp (at_ .r13 8), addI .r13 16] (jumpBlk 4),
       -- 10: r13 += 16
       blk #[addI .r13 16] (jumpBlk 4),
       -- 11: verify AT_RANDOM != 0 and install rt_sigaction(SIGPIPE, SIG_IGN, NULL, 8)
-      blk #[] (cmpI .rbp 0 .eq 15 12),
-      -- 12: rt_sigaction(13, sigIgnAddr, 0, 8) -> prctl -> seccomp
-      blk #[movI .rdi 13, movI .rsi sigIgnAddr, movI .rdx 0, movI .rcx 8, callBlk 16]
-        (ifNonzero .rax 15 13),
-      -- 13: prctl(38, 1, 0, 0, 0) + seccomp(1, 0, fprog)
-      blk #[movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .rcx 0, movI .r8 0, callBlk 17,
-            movI .rdi 1, movI .rsi 0, movI .rdx fprog, callBlk 18]
-        (ifNonzero .rax 15 14),
-      -- 14: write(1, "AUXV_OK\n", 8) and exit_group(0)
-      blk #[movI .rdi 1, movI .rsi okMsgAddr, movI .rdx 8, callBlk 19, movI .rdi 0]
-        (jumpBlk 20),
-      -- 15: fail exit_group(79)
-      blk #[movI .rdi 79] (jumpBlk 20),
-      -- 16..20: CallSpec generated syscall procedure blocks
+      blk #[] (cmpI .rbp 0 .eq 16 12),
+      -- 12: rt_sigaction(13, sigIgnAddr, 0, 8), fail-closed if rax != 0
+      blk #[movI .rdi 13, movI .rsi sigIgnAddr, movI .rdx 0, movI .rcx 8, callBlk 17]
+        (ifNonzero .rax 16 13),
+      -- 13: prctl(38, 1, 0, 0, 0), fail-closed if rax != 0
+      blk #[movI .rdi 38, movI .rsi 1, movI .rdx 0, movI .rcx 0, movI .r8 0, callBlk 18]
+        (ifNonzero .rax 16 14),
+      -- 14: seccomp(1, 0, fprog), fail-closed if rax != 0
+      blk #[movI .rdi 1, movI .rsi 0, movI .rdx fprog, callBlk 19]
+        (ifNonzero .rax 16 15),
+      -- 15: write(1, "AUXV_OK\n", 8) and exit_group(0)
+      blk #[movI .rdi 1, movI .rsi okMsgAddr, movI .rdx 8, callBlk 20, movI .rdi 0]
+        (jumpBlk 21),
+      -- 16: fail exit_group(79)
+      blk #[movI .rdi 79] (jumpBlk 21),
+      -- 17..21: CallSpec generated syscall procedure blocks
       (p0Spec .rtSigaction).emitBlock,
       (p0Spec .prctl).emitBlock,
       (p0Spec .seccomp).emitBlock,
       (p0Spec .write).emitBlock,
-      (p0Spec .exitGroup).emitBlock 20
+      (p0Spec .exitGroup).emitBlock 21
     ] }
 
 theorem startupProbe_valid : (startupProbeShell fileBase).valid = true := by

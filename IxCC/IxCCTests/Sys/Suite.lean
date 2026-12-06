@@ -527,6 +527,18 @@ def part : Part := fun a o work => do
   expect a (stdioFilter.eval auditArchX8664 59 == some seccompRetKillProcess) "stdio BPF kills execve"
   expect a (stdioFilter.eval 0x40000003 0 == some seccompRetKillProcess) "stdio BPF kills non-x86-64 arch"
 
+  -- P0Event.toAnswer? `.openat` (< 2^31) and `.close` (== 0) return-value bounds
+  expect a ((P0Event.call .openat [] [] [] (some 3)).toAnswer? == some (.openatOk ⟨3⟩))
+    "P0Event.toAnswer? accepts openat fd=3"
+  expect a ((P0Event.call .openat [] [] [] (some 0x80000000)).toAnswer? == none)
+    "P0Event.toAnswer? rejects openat res=0x80000000 (>= 2^31)"
+  expect a ((P0Event.call .openat [] [] [] (some 0x100000003)).toAnswer? == none)
+    "P0Event.toAnswer? rejects openat res=0x100000003 (truncation guard)"
+  expect a ((P0Event.call .close [] [] [] (some 0)).toAnswer? == some .closeOk)
+    "P0Event.toAnswer? accepts close res=0"
+  expect a ((P0Event.call .close [] [] [] (some 1)).toAnswer? == none)
+    "P0Event.toAnswer? rejects close res=1 (nonzero)"
+
   -- 5. Standalone ELF assembly + Shell.check for all P0, duplicate-BPF, FS, and SIGPIPE binaries
   let minObj ← IO.ofExcept buildMinimalObject
   let okAllowed : List P0Call := [.clockGettime, .getrandom, .write, .exitGroup]

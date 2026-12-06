@@ -485,8 +485,10 @@ def P0Event.toAnswer? : P0Event → Option IxCC.Sys.Answer
             match c with
             | .read => some (.readOk ⟨outBytes.toArray⟩)
             | .write => some (.writeOk res.toNat)
-            | .openat => some (.openatOk ⟨UInt32.ofNat res.toNat⟩)
-            | .close => some .closeOk
+            | .openat =>
+                if res.toNat < 2 ^ 31 then some (.openatOk ⟨UInt32.ofNat res.toNat⟩) else none
+            | .close =>
+                if res = 0 then some .closeOk else none
             | .lseek => some (.lseekOk res.toNat)
             | .pread64 => some (.preadOk ⟨outBytes.toArray⟩)
             | .pwrite64 => some (.pwriteOk res.toNat)
