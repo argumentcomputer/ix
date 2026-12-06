@@ -36,6 +36,10 @@ structure Options where
   /-- Shrink with unpinned development keys (`--dev-keys`) and mark the proof
   as a development proof. -/
   devKeys : Bool := false
+  /-- Optional directory for disk-backed LDE spilling during `--stark` / `--stark-zk`
+  proving (`--spill-dir`, or `IX_SHRINK_SPILL_DIR`; production `lb=4` proving
+  spills automatically to `~/.ix/cache/stark-spill` unless disabled). -/
+  spillDir : Option String := none
 
 /-- Resolve `--curve`, `--bn254`, and `--bls12-381` flags cleanly, rejecting
 conflicting or unknown curve selections. -/
@@ -101,6 +105,8 @@ def preflight (p : Cli.Parsed) (opts : Options) : IO String := do
       return s!"Endpoint 1 native Fp^3 STARK shrinker (--stark, Protocol v6, transparent NON-ZK, {paramsDesc})"
   if opts.compact then
     throw <| IO.userError "--compact requires --stark or --stark-zk"
+  if opts.spillDir.isSome then
+    throw <| IO.userError "--spill-dir requires --stark or --stark-zk"
   let some aiur := opts.aiur | throw (IO.userError Compression.stagesRequired)
   if opts.curve != "bn254" then
     throw <| IO.userError "--aiur-gl / --aiur-chain produce BN254 KZG proofs; BLS12-381 needs --aiur-stages"
@@ -150,11 +156,13 @@ packages and lowering from the environment (`StarkShrinker.resolveAiurArtifacts`
 `StarkShrinker.resolveWideExport`; two hops when a `CompressWrap` package is
 configured) and marks the proof as a development proof. -/
 private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
-    (setup : String) (vk statement : ByteArray) (isZk compact devKeys : Bool) :
+    (setup : String) (vk statement : ByteArray) (isZk compact devKeys : Bool)
+    (spillDir : Option String) :
     IO ByteArray := do
   let (hasDevice, device) := match (p.flag? "gpu-device").map (·.as! Nat) with
     | some d => (true, d.toUInt32)
     | none => (false, (0 : UInt32))
+  let spillStr := spillDir.getD ""
   let verifierPath ← FormalAiur.verifierArtifactPath p
   let pinnedDigest ← StarkShrinker.pinnedVerifierDigest
   let rawAggr ← FormalAggregate.rawProof .aggr wrapper.proof
@@ -179,7 +187,7 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
       outerPath outerDigest hop1Path hop1Layout
       vk statement rawAggr
       isZk compact hasDevice device
-      wideBin wideCache StarkShrinker.pinText devKeys
+      wideBin wideCache spillStr StarkShrinker.pinText devKeys
   | .catalog _ =>
     if devKeys then
       throw <| IO.userError "--dev-keys applies only to CheckEnv roots; \
@@ -188,7 +196,7 @@ private def shrink (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proof)
     Compression.releaseGpuMemory
     IO.eprintln s!"Shrinking catalog aggregate root {addr} with {setup} [1-hop Aiur v3, pinned keys]."
     StarkShrinker.shrinkAiurRaw verifierPath pinnedDigest "" "" vk statement rawAggr
-      isZk compact hasDevice device "" "" StarkShrinker.pinText false
+      isZk compact hasDevice device "" "" spillStr StarkShrinker.pinText false
   | _ => throw <| IO.userError "native STARK shrinking requires a CheckEnv or Catalog claim"
 
 /-- Compress the aggregate root `addr`, persist the compressed proof under the
@@ -204,7 +212,7 @@ private def compressProof (p : Cli.Parsed) (addr : Address) (wrapper : Ixon.Proo
   let statement := ctx.statementBytes wrapper.claim
   let proof ← match opts.stark, opts.aiur with
     | some zk, _ =>
-      shrink p addr wrapper setup ctx.aggr.key statement zk opts.compact opts.devKeys
+      shrink p addr wrapper setup ctx.aggr.key statement zk opts.compact opts.devKeys opts.spillDir
     | none, none => throw (IO.userError Compression.stagesRequired)
     | none, some aiur => do
       Compression.checkClaim (Ix.Claim.ser wrapper.claim) statement
@@ -254,7 +262,8 @@ def runCompressCmd (p : Cli.Parsed) : IO UInt32 := do
       devKzgSrs := p.hasFlag "dev-kzg-srs"
       out := (p.flag? "out").map (·.as! String)
       aiur
-      devKeys := p.hasFlag "dev-keys" }
+      devKeys := p.hasFlag "dev-keys"
+      spillDir := (p.flag? "spill-dir").map (·.as! String) }
     let input := p.positionalArg! "proof" |>.as! String
     -- Without Aiur artifacts the options are checked before the input is read;
     -- the Aiur preflight, which loads the pinned artifacts and keys, runs only
@@ -308,6 +317,7 @@ def compressCmd : Cli.Cmd := `[Cli|
     "fresh"; "Replace prior compression stages in --out (or the default output) with newly generated proofs. Reuse parameters and proving keys."
     "out" : String; "Output directory for stage proofs (default ~/.ix/compression/<root>). Aiur runs require --fresh when the directory is nonempty."
     "gpu-device" : Nat; "Prove the native STARK shrinker on this CUDA device (requires a CUDA build)."
+    "spill-dir" : String; "With --stark or --stark-zk: directory for disk-backed LDE matrix spilling (overrides IX_SHRINK_SPILL_DIR; production lb=4 proving defaults to ~/.ix/cache/stark-spill)."
     "dev-kzg-srs"; "With --aiur-gl / --aiur-chain (legacy pairing endpoints): use known-trapdoor development KZG parameters (not production-secure)."
     "curve" : String; "Legacy pairing endpoints only (not supported in production): curve backend bn254 (the pairing default, ~100b classical / 0b PQ, Ignition SRS) or bls12-381 (~113b classical, limited by Cheon on the Filecoin setup / 0b PQ, EIP-2537, Filecoin challenge_19 SRS). With --aiur-stages it must match the manifest's curve."
     "bn254"; "Legacy pairing endpoint (not supported in production): use the BN254 curve backend (the pairing default, ~100b classical / 0b PQ, Ignition SRS)."

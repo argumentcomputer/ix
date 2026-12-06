@@ -517,6 +517,23 @@ impl<'p, 'a, B: WitnessField> WideBackend<'p, 'a, B> {
     self.rust.parameters
   }
 
+  /// Enable or disable disk-backed LDE spilling on this wide backend's
+  /// `multi-stark` PCS configuration.
+  pub fn set_spill_dir(&mut self, dir: Option<std::path::PathBuf>) {
+    let config = std::mem::replace(
+      &mut self.system.config,
+      self.rust.parameters.config(None, false),
+    );
+    self.system.config = match dir {
+      Some(dir) => config.with_disk_spill(dir),
+      None => config.without_disk_spill(),
+    };
+  }
+
+  pub fn spill_dir(&self) -> Option<&Path> {
+    self.system.config.spill_dir()
+  }
+
   /// The row generator.
   pub const fn rows(&self) -> &Backend<'p, 'a, B> {
     &self.rust
@@ -1051,7 +1068,7 @@ pub const fn min_outer_log_height(fri: FriParameters, is_zk: bool) -> usize {
 /// Configuration for [`WideOuterBackend`]: generalized Protocol `v6` / `v6-zk`
 /// outer FRI proving over Lean-exported `WideExport` (`lean-wide-v1`) or
 /// standalone `.ixa` circuits.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct WideOuterConfig {
   pub commitment: CommitmentParameters,
   pub fri: FriParameters,
@@ -1073,6 +1090,10 @@ pub struct WideOuterConfig {
   /// 100% witness-independent.
   pub fixed_outer_shape: bool,
   pub device: Option<i32>,
+  /// Optional directory for disk-backed LDE matrix spilling (`with_disk_spill`)
+  /// during proving (`keep_prover_key == true`). Ignored for verifier-only
+  /// backends (`keep_prover_key == false`).
+  pub spill_dir: Option<std::path::PathBuf>,
   /// Retain the [`ProverKey`] for proving (`true`) or drop it immediately for
   /// lightweight CPU verification (`false`).
   pub keep_prover_key: bool,
@@ -1248,7 +1269,7 @@ impl WideOuterSystem {
   fn build(
     inputs: Vec<CircuitInputs<Val>>,
     names: &[String],
-    config: WideOuterConfig,
+    config: &WideOuterConfig,
   ) -> Result<Self, String> {
     check_degree_bounds(
       &inputs,
@@ -1258,6 +1279,11 @@ impl WideOuterSystem {
     )?;
     let blowup = 1usize << config.commitment.log_blowup;
     let device = if config.keep_prover_key { config.device } else { None };
+    let spill_dir = if config.keep_prover_key {
+      config.spill_dir.clone()
+    } else {
+      None
+    };
     let fixed: Vec<(usize, RowMajorMatrix<Val>)> = inputs
       .iter()
       .enumerate()
@@ -1267,13 +1293,16 @@ impl WideOuterSystem {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6ZkConfig>()
           .degree;
-      let sc = GoldilocksBlake3V6ZkConfig::with_options(
+      let mut sc = GoldilocksBlake3V6ZkConfig::with_options(
         config.commitment,
         config.fri,
         FriBatching::Tensor,
         ZK_RANDOMIZER_WIDTH,
         device,
       );
+      if let Some(dir) = spill_dir {
+        sc = sc.with_disk_spill(dir);
+      }
       let (mut system, key) = System::new(sc, inputs);
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, true);
@@ -1292,12 +1321,15 @@ impl WideOuterSystem {
       let ext_degree =
         multi_stark::system::extension_params::<GoldilocksBlake3V6Config>()
           .degree;
-      let sc = GoldilocksBlake3V6Config::with_device(
+      let mut sc = GoldilocksBlake3V6Config::with_device(
         config.commitment,
         config.fri,
         FriBatching::Tensor,
         device,
       );
+      if let Some(dir) = spill_dir {
+        sc = sc.with_disk_spill(dir);
+      }
       let (mut system, key) = System::new(sc, inputs);
       for circuit in &mut system.circuits {
         lookup_groups::retune_with_zk(circuit, blowup, ext_degree, false);
@@ -1716,7 +1748,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       capacities.push(table_rows);
     }
 
-    let system = WideOuterSystem::build(inputs, &names, config)?;
+    let system = WideOuterSystem::build(inputs, &names, &config)?;
     Ok(Self {
       rows: OuterRowGen::Exported {
         rust: Box::new(rust),
@@ -1798,7 +1830,7 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
       }
     }
 
-    let system = WideOuterSystem::build(inputs, &names, config)?;
+    let system = WideOuterSystem::build(inputs, &names, &config)?;
     let lookup_plans = system
       .circuits()
       .iter()
@@ -1836,8 +1868,8 @@ impl<'p, 'a, B: WitnessField> WideOuterBackend<'p, 'a, B> {
     })
   }
 
-  pub const fn config(&self) -> WideOuterConfig {
-    self.config
+  pub const fn config(&self) -> &WideOuterConfig {
+    &self.config
   }
 
   pub const fn is_zk(&self) -> bool {

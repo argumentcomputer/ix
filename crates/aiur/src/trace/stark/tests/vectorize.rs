@@ -307,6 +307,7 @@ fn wide_outer_weights_vectorized_function_chips() {
     max_align_cells: None,
     fixed_outer_shape: false,
     device: None,
+    spill_dir: None,
     keep_prover_key: false,
     enforce_security_floor: false,
   };

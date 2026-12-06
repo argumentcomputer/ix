@@ -142,7 +142,7 @@ opaque shrinkAiurRaw
   (hop1Artifact hop1LayoutPath : @& String)
   (innerVk innerClaims innerProof : @& ByteArray)
   (isZk compact hasDevice : Bool) (device : UInt32)
-  (wideExportBin wideExportCache : @& String)
+  (wideExportBin wideExportCache spillDir : @& String)
   (pins : @& String) (devKeys : Bool) : IO ByteArray
 
 /-- Independently verify an `IXSTARK6\0` v3 Aiur envelope against trusted local

@@ -33,6 +33,45 @@ pub const ENTRY: &str = "CompressWrap::verify_root";
 pub const STATEMENT_DOMAIN: &[u8; 20] = b"ix/compress-wrap/v1\0";
 pub const STATEMENT_BYTES: usize = STATEMENT_DOMAIN.len() + 64;
 
+/// Environment variable selecting a directory for disk-backed LDE spilling
+/// (`multi-stark`'s `with_disk_spill`) across wide `Wrapper` and outer STARK
+/// shrinker hops. Set to `"0"` / `"off"` / `"none"` to disable spilling.
+pub const SPILL_DIR_ENV: &str = "IX_SHRINK_SPILL_DIR";
+
+/// Parse an optional `IX_SHRINK_SPILL_DIR` value:
+/// - `None` -> env var unset (caller chooses default).
+/// - `Some(None)` -> explicitly disabled (`""`, `"0"`, `"off"`, `"none"`).
+/// - `Some(Some(path))` -> explicit spill directory path.
+pub fn parse_spill_dir_env(raw: Option<&str>) -> Option<Option<PathBuf>> {
+  let value = raw?.trim();
+  if value.is_empty()
+    || value == "0"
+    || value.eq_ignore_ascii_case("off")
+    || value.eq_ignore_ascii_case("none")
+  {
+    Some(None)
+  } else {
+    Some(Some(PathBuf::from(value)))
+  }
+}
+
+/// Read [`SPILL_DIR_ENV`] from the environment, creating the directory when a
+/// spill path is configured.
+pub fn spill_dir_from_env() -> Result<Option<Option<PathBuf>>, String> {
+  let raw = match std::env::var(SPILL_DIR_ENV) {
+    Ok(v) => Some(v),
+    Err(std::env::VarError::NotPresent) => None,
+    Err(err) => return Err(format!("{SPILL_DIR_ENV}: {err}")),
+  };
+  let parsed = parse_spill_dir_env(raw.as_deref());
+  if let Some(Some(dir)) = &parsed {
+    std::fs::create_dir_all(dir).map_err(|err| {
+      format!("create spill directory {}: {err}", dir.display())
+    })?;
+  }
+  Ok(parsed)
+}
+
 type Field = NativeField<Val>;
 type Program = CheckedProgram<Field>;
 
@@ -979,7 +1018,7 @@ impl Wrapper {
   fn finish(
     program: Arc<Program>,
     entry: String,
-    backend: Circuits,
+    mut backend: Circuits,
     artifact_digest: [u8; 32],
     parameters: Parameters,
     cross_check: Option<CrossCheck>,
@@ -990,6 +1029,12 @@ impl Wrapper {
     ));
     if claim.len() != 18 {
       return Err("compression wrapper must expose an 18-word claim".into());
+    }
+    if let Some(env_spill) = spill_dir_from_env()? {
+      match &mut backend {
+        Circuits::Rust(b) => b.set_spill_dir(env_spill),
+        Circuits::Lean(b) => b.set_spill_dir(env_spill),
+      }
     }
     let key_digest = *blake3::hash(&key).as_bytes();
     Ok(Self {
@@ -1003,6 +1048,39 @@ impl Wrapper {
       parameters,
       cross_check,
     })
+  }
+
+  /// Enable or disable disk-backed LDE spilling on this wrapper's proving
+  /// backend (`multi-stark` `with_disk_spill`). Creates `dir` when `Some`.
+  /// Proofs produced with disk spilling are byte-identical to in-memory proofs.
+  pub fn set_spill_dir(
+    &mut self,
+    dir: Option<PathBuf>,
+  ) -> Result<(), String> {
+    if let Some(path) = &dir {
+      std::fs::create_dir_all(path).map_err(|err| {
+        format!("create spill directory {}: {err}", path.display())
+      })?;
+    }
+    match &mut self.backend {
+      Circuits::Rust(b) => b.set_spill_dir(dir),
+      Circuits::Lean(b) => b.set_spill_dir(dir),
+    }
+    Ok(())
+  }
+
+  /// Builder variant of [`Self::set_spill_dir`].
+  pub fn with_spill_dir(mut self, dir: Option<PathBuf>) -> Result<Self, String> {
+    self.set_spill_dir(dir)?;
+    Ok(self)
+  }
+
+  /// Configured disk-spill directory for committed LDE matrices, if any.
+  pub fn spill_dir(&self) -> Option<&Path> {
+    match &self.backend {
+      Circuits::Rust(b) => b.spill_dir(),
+      Circuits::Lean(b) => b.spill_dir(),
+    }
   }
 
   /// Attach an unmodified pre-guess `ixcc` advice package (written by
@@ -2346,5 +2424,18 @@ mod tests {
     assert!(!lingering_tmp, "failed export left .tmp-* staging dir behind");
 
     let _ = std::fs::remove_dir_all(&base);
+  }
+
+  #[test]
+  fn spill_dir_env_parser_handles_unset_disable_and_paths() {
+    assert_eq!(parse_spill_dir_env(None), None);
+    assert_eq!(parse_spill_dir_env(Some("")), Some(None));
+    assert_eq!(parse_spill_dir_env(Some("0")), Some(None));
+    assert_eq!(parse_spill_dir_env(Some("OFF")), Some(None));
+    assert_eq!(parse_spill_dir_env(Some("none")), Some(None));
+    assert_eq!(
+      parse_spill_dir_env(Some(" /tmp/ix-spill ")),
+      Some(Some(PathBuf::from("/tmp/ix-spill")))
+    );
   }
 }
