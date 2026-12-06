@@ -2,6 +2,7 @@ import IxCC.Sys.Op
 import IxCC.Sys.Prog
 import IxCC.Sys.Programs
 import IxCC.X86.Exe.CallSpec
+import IxCC.X86.Exe.IoShell
 import IxCC.X86.Exe.Validate
 import IxCC.X86.ELF
 import IxCCTests.Sys.RunIO
@@ -41,7 +42,7 @@ set_option autoImplicit false
 
 namespace IxCCTests.Sys.Suite
 
-open IxCC IxCC.Sys IxCC.Sys.Programs IxCC.X86 IxCC.X86.Exe IxCC.X86.Exe.CallSpec
+open IxCC IxCC.Sys IxCC.Sys.Programs IxCC.X86 IxCC.X86.Exe IxCC.X86.Exe.CallSpec IxCC.X86.Exe.IoShell
 open IxCCTests.Src IxCCTests.Exe.Suite
 open System
 
@@ -140,6 +141,28 @@ private def p0TestShell (allowed : List P0Call) (dataAddr : Nat) : Shell.Program
       (p0Spec .write).emitBlock,
       (p0Spec .exitGroup).emitBlock 15
     ] }
+
+private def runExeStdin (exe : FilePath) (args : Array String) (stdinBytes : ByteArray) :
+    IO (UInt32 × ByteArray × String) := do
+  let child ← IO.Process.spawn {
+    cmd := exe.toString
+    args
+    stdin := .piped
+    stdout := .piped
+    stderr := .piped
+  }
+  let (stdin, child) ← child.takeStdin
+  let stdoutTask ← IO.asTask (child.stdout.readBinToEnd)
+  let stderrTask ← IO.asTask (child.stderr.readToEnd)
+  stdin.write stdinBytes
+  stdin.flush
+  drop stdin
+  let code ← child.wait
+  let outBytes ← IO.ofExcept stdoutTask.get
+  let errStr ← IO.ofExcept stderrTask.get
+  pure (code, outBytes, errStr)
+where
+  drop {α : Type} (_ : α) : IO Unit := pure ()
 
 private def p0TestFrame (allowed : List P0Call) : Frame where
   data := p0DataBytes allowed
@@ -267,6 +290,22 @@ def part : Part := fun a o work => do
   expect a (shellOk badFrame minObj badChecked.plan badChecked.bytes)
     "Shell.check accepts generated CallSpec P0 ELF (seccomp kill control)"
 
+  -- 6. Certified standalone streaming `cat` & `wc` ELFs (`IoShell`)
+  let catStdioElf ← match IoShell.emitStandalone .cat .stdio with
+    | .ok bs => pure bs
+    | .error e => throw (IO.userError s!"IoShell.emitStandalone(cat, stdio) failed: {e.render}")
+  let catFilesElf ← match IoShell.emitStandalone .cat .files with
+    | .ok bs => pure bs
+    | .error e => throw (IO.userError s!"IoShell.emitStandalone(cat, files) failed: {e.render}")
+  let wcStdioElf ← match IoShell.emitStandalone .wc .stdio with
+    | .ok bs => pure bs
+    | .error e => throw (IO.userError s!"IoShell.emitStandalone(wc, stdio) failed: {e.render}")
+  let wcFilesElf ← match IoShell.emitStandalone .wc .files with
+    | .ok bs => pure bs
+    | .error e => throw (IO.userError s!"IoShell.emitStandalone(wc, files) failed: {e.render}")
+  expect a (catStdioElf.size > 0 && catFilesElf.size > 0 && wcStdioElf.size > 0 && wcFilesElf.size > 0)
+    "IoShell emits non-empty certified ELFs for cat/wc x stdio/files"
+
   if o.run then
     let okPath := work / "callspec_p0_ok"
     IxCCTests.Exe.writeExe okPath okChecked.bytes
@@ -279,9 +318,79 @@ def part : Part := fun a o work => do
     let rBad ← IxCCTests.Exe.run badPath []
     expect a (rBad.code != 0 && rBad.stdout == "")
       s!"live CallSpec P0 seccomp negative control: expected kill, got code={rBad.code} out={repr rBad.stdout}"
-    lines := lines.push "live Linux x86-64 CallSpec P0 ELF (getrandom + clock_gettime + write + exit_group + seccomp kill): OK"
+
+    -- Write certified standalone `cat` and `wc` ELFs
+    let catStdioPath := work / "ixcc_cat_stdio"
+    let catFilesPath := work / "ixcc_cat_files"
+    let wcStdioPath := work / "ixcc_wc_stdio"
+    let wcFilesPath := work / "ixcc_wc_files"
+    IxCCTests.Exe.writeExe catStdioPath catStdioElf
+    IxCCTests.Exe.writeExe catFilesPath catFilesElf
+    IxCCTests.Exe.writeExe wcStdioPath wcStdioElf
+    IxCCTests.Exe.writeExe wcFilesPath wcFilesElf
+
+    -- Multi-chunk (> 3 * 64 KiB) binary + text payload
+    let big200k : ByteArray :=
+      ⟨(List.range 200000).map (fun i =>
+        if i % 40 == 39 then (0x0a : UInt8)
+        else if i % 7 == 0 then (0x20 : UInt8)
+        else if i % 101 == 0 then (0x00 : UInt8)
+        else UInt8.ofNat (0x41 + i % 26)) |>.toArray⟩
+
+    -- 6a. Live `cat` (.stdio) on empty, ASCII, and 200 KiB multi-chunk binary
+    for (label, payload) in [("empty", ByteArray.empty), ("ascii", asciiPayload), ("200KiB multi-chunk", big200k)] do
+      let (code, outBytes, errStr) ← runExeStdin catStdioPath #[] payload
+      expect a (code == 0 && outBytes.data == payload.data && errStr == "")
+        s!"live IoShell cat(stdio) {label}: code={code} outLen={outBytes.size} expLen={payload.size} err={repr errStr}"
+
+    -- 6b. Live `cat` (.files): stdin fallback, multi-file concat, ENOENT, and /proc/self/status seccomp proof!
+    let (cFb, oFb, eFb) ← runExeStdin catFilesPath #[] big200k
+    expect a (cFb == 0 && oFb.data == big200k.data && eFb == "")
+      s!"live IoShell cat(files) stdin fallback: code={cFb} outLen={oFb.size}"
+
+    let (cMf, oMf, eMf) ← runExeStdin catFilesPath #[disk1.toString, disk2.toString] ByteArray.empty
+    expect a (cMf == 0 && oMf.data == (f1Data ++ f2Data).data && eMf == "")
+      s!"live IoShell cat(files) multi-file: code={cMf} outLen={oMf.size} err={repr eMf}"
+
+    let (cNo, oNo, eNo) ← runExeStdin catFilesPath #[(work / "no_such_file_xyz").toString] ByteArray.empty
+    expect a (cNo == 1 && oNo.isEmpty && eNo == "cat: I/O error\n")
+      s!"live IoShell cat(files) ENOENT: code={cNo} outLen={oNo.size} err={repr eNo}"
+
+    -- Kernel seccomp confinement proof via /proc/self/status!
+    let (cSec, oSec, eSec) ← runExeStdin catFilesPath #["/proc/self/status"] ByteArray.empty
+    let secText := (String.fromUTF8? oSec).getD ""
+    expect a (cSec == 0 && eSec == "" &&
+        (secText.splitOn "NoNewPrivs:\t1").length > 1 &&
+        (secText.splitOn "Seccomp:\t2").length > 1)
+      s!"live IoShell /proc/self/status confinement check failed: code={cSec} err={repr eSec}"
+
+    -- 6c. Live `wc` (.stdio) matching `WcCounts` on all edge cases + 200 KiB multi-chunk payload
+    for (label, payload, expectedOut) in wcCases do
+      let (code, outBytes, errStr) ← runExeStdin wcStdioPath #[] payload
+      expect a (code == 0 && outBytes.data == expectedOut.toUTF8.data && errStr == "")
+        s!"live IoShell wc(stdio) {label}: code={code} got={repr ((String.fromUTF8? outBytes).getD "<bin>")} exp={repr expectedOut} err={repr errStr}"
+
+    let expBig200k := (({} : WcCounts).update big200k).render
+    let (cWb, oWb, eWb) ← runExeStdin wcStdioPath #[] big200k
+    expect a (cWb == 0 && oWb.data == expBig200k.data && eWb == "")
+      s!"live IoShell wc(stdio) 200KiB: code={cWb} got={repr ((String.fromUTF8? oWb).getD "<bin>")} exp={repr ((String.fromUTF8? expBig200k).getD "<bin>")}"
+
+    -- 6d. Live `wc` (.files): stdin fallback, multi-file, ENOENT, and /proc/self/status
+    let (cWmf, oWmf, eWmf) ← runExeStdin wcFilesPath #[disk1.toString, disk2.toString] ByteArray.empty
+    expect a (cWmf == 0 && oWmf.data == "2 3 13\n".toUTF8.data && eWmf == "")
+      s!"live IoShell wc(files) multi-file: code={cWmf} got={repr ((String.fromUTF8? oWmf).getD "<bin>")} err={repr eWmf}"
+
+    let (cWno, oWno, eWno) ← runExeStdin wcFilesPath #[(work / "no_such_file_xyz").toString] ByteArray.empty
+    expect a (cWno == 1 && oWno.isEmpty && eWno == "wc: I/O error\n")
+      s!"live IoShell wc(files) ENOENT: code={cWno} outLen={oWno.size} err={repr eWno}"
+
+    let (cWps, oWps, eWps) ← runExeStdin wcFilesPath #["/proc/self/status"] ByteArray.empty
+    expect a (cWps == 0 && !oWps.isEmpty && eWps == "")
+      s!"live IoShell wc(files) /proc/self/status: code={cWps} err={repr eWps}"
+
+    lines := lines.push "live Linux x86-64 CallSpec P0 + IoShell cat/wc ELFs (200KiB multi-chunk, files, ENOENT, Seccomp:2 / NoNewPrivs:1): OK"
   else
-    lines := lines.push "live Linux x86-64 CallSpec P0 ELF skipped (pass --run)"
+    lines := lines.push "live Linux x86-64 CallSpec P0 + IoShell cat/wc ELFs skipped (pass --run)"
 
   return lines
 
