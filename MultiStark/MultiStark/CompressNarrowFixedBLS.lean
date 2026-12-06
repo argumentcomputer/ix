@@ -1,5 +1,5 @@
 import MultiStark.BLS.KzgPackedTerminal
-import Blake3.Rust
+import Blake3.Pure
 
 /-! The fixed-key narrow compression stage of a BLS12-381 packed-SHPLONK chain
 (`IXAUKG01` policy): stage one, verifying the packed CompressGL proof under
@@ -61,7 +61,7 @@ def entry : String := "CompressNarrowFixed::step_v1"
 
 /-- The template with the digest of the embedded CompressGL `key`. -/
 def source (key : ByteArray) : Modules.Program Nat :=
-  let keyDigest := BLS.PackedTerminal.digestWords (Blake3.Rust.hash key).val
+  let keyDigest := BLS.PackedTerminal.digestWords (Blake3.Pure.hash key).val
   let tables : List (Generic.Table Nat) := [
     ⟨"key_digest_inputs",.tuple [],[.tuple []]⟩,
     ⟨"key_digest_outputs",.array .field 8,[.array (keyDigest.map .literal)]⟩]

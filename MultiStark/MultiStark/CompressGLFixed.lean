@@ -1,5 +1,5 @@
 import MultiStark.CompressGL
-import Blake3.Rust
+import Blake3.Pure
 
 /-! CompressGL for one pinned wrapper key: `CompressGL::verify_root` of
 `MultiStark.CompressGL` with the verified system's key in this program's
@@ -93,7 +93,7 @@ def source (key : ByteArray) : Modules.Program Nat :=
   let words := padded.size / 4
   let literal (n : Nat) : Generic.Expr Nat := .literal n
   let row (values : List Nat) : Generic.Expr Nat := .array (values.map literal)
-  let digest := (Blake3.Rust.hash key).val
+  let digest := (Blake3.Pure.hash key).val
   let tables : List (Generic.Table Nat) := [
     ⟨"key_inputs", .tuple [.field], (List.range words).map fun i => .tuple [literal i]⟩,
     ⟨"key_values", .array .field 4, (List.range words).map fun i =>

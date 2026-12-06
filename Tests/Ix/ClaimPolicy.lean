@@ -183,12 +183,28 @@ def statementTests : LSpec.Spec := do
      !(Route.compiledAggregated false).isDirect && !(Route.compiledAggregated true).isDirect &&
      !(Route.compiledCompressed false false).isDirect && !(Route.compiledCompressed true false).isDirect &&
      !(Route.compiledCompressed false true).isDirect && !(Route.compiledCompressed true true).isDirect)
-  itBool "a certified compiled-IxVM aggregate root cites Refine.H3.CompiledIxVMAggrE2E"
+  itBool "a certified compiled-IxVM aggregate root cites Refine.H3.CompiledIxVMAggrE2E and HandwrittenAggrPcd"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
-      ["Refine.H3.CompiledIxVMAggrE2E", "123-bit", "depth-d",
+      ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd", "123-bit", "depth-d",
        "role binding: not assumed by the root claim"] &&
      !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated)
-      ["theorem: none"])
+      ["theorem: none", "FixedIxvmKey"])
+  itBool "a certified compiled-IxVM --fixed-ixvm-vk aggregate and compressed root cites HandwrittenAggrPcd + FixedIxvmKey"
+    (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated false true)
+      ["Refine.H3.CompiledIxVMAggrE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd",
+       "Ix.Cert.Aggr.FixedIxvmKey", "--fixed-ixvm-vk"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledAggregated false true)
+      ["theorem: none"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false true)
+      ["Refine.H3.CompiledIxVMOuterE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd",
+       "Ix.Cert.Aggr.FixedIxvmKey", "--fixed-ixvm-vk", "OuterCompact.outerVerify_sound"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false true)
+      ["theorem: none", "outerVerify_zk_sound"] &&
+     statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true true)
+      ["Refine.H3.CompiledIxVMOuterE2E", "Ix.Cert.Aggr.HandwrittenAggrPcd",
+       "Ix.Cert.Aggr.FixedIxvmKey", "--fixed-ixvm-vk", "outerVerify_zk_sound_bits_123_7"] &&
+     !statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false true true)
+      ["theorem: none", "outerVerify_sound"])
   itBool "a certified compiled-IxVM transparent compressed root cites CompiledIxVMOuterE2E + CompiledIxVMAggrE2E + outerVerify_sound"
     (statementSays (.checkEnv (mkCtx ()) (addr "root") none) (route := .compiledCompressed false false)
       ["Refine.H3.CompiledIxVMOuterE2E", "compiled_ixvm_outer_compact_vset_e2e_bits_123_strict",
@@ -492,13 +508,20 @@ def compiledAggrTests : IO Spec := do
     { aggr := dummyId, allowed := expectedAllowed, compiledIxvm := true, uncertified := false }
   let vcUncert : Ix.Cli.FormalAggregate.VerifyContext :=
     { aggr := dummyId, allowed := expectedAllowed, compiledIxvm := true, uncertified := true }
+  let vcFixed : Ix.Cli.FormalAggregate.VerifyContext :=
+    { aggr := dummyId, allowed := expectedAllowed, compiledIxvm := true, uncertified := false,
+      fixedIxvmVk := true }
   let routeMappingOk :=
     vcHand.route false == .aggregate &&
     vcHand.route true == .compressed &&
-    vcCert.route false == .compiledAggregated false &&
-    vcCert.route true == .compiledCompressed false &&
-    vcUncert.route false == .compiledAggregated true &&
-    vcUncert.route true == .compiledCompressed true
+    vcCert.route false == .compiledAggregated false false &&
+    vcCert.route true false == .compiledCompressed false false false &&
+    vcCert.route true true == .compiledCompressed false true false &&
+    vcUncert.route false == .compiledAggregated true false &&
+    vcUncert.route true false == .compiledCompressed true false false &&
+    vcFixed.route false == .compiledAggregated false true &&
+    vcFixed.route true false == .compiledCompressed false false true &&
+    vcFixed.route true true == .compiledCompressed false true true
 
   -- 4. CLI flag acceptance across `proveCmd`, `verifyCmd`, `aggregateCmd`, `compressCmd`
   let proveFlagsOk :=
@@ -632,7 +655,21 @@ def compiledAggrTests : IO Spec := do
   let aggrMaxOk ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuel pinMax false).toBaseIO with
     | .ok b => pure (!b)
     | .error _ => pure false
-  let p01Ok := aggrLowRefused && aggrLowOptInUncert && aggrHighOk && aggrMaxOk
+  let aggrOptNoneRefused ← failsSaying
+    (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuelOpt none false)
+    "missing --ixvm-compiled-pin metadata"
+  let aggrOptNoneOptIn ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuelOpt none true).toBaseIO with
+    | .ok b => pure b
+    | .error _ => pure false
+  let aggrOptLowRefused ← failsSaying
+    (discard <| Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuelOpt (some pinLow) false)
+    "MultiStark::ix_aggr's 2^39 child row limit"
+  let aggrOptHighOk ← match ← (Ix.Cli.FormalAggregate.checkAggregatorRowCapHfuelOpt (some pinHigh) false).toBaseIO with
+    | .ok b => pure (!b)
+    | .error _ => pure false
+  let p01Ok :=
+    aggrLowRefused && aggrLowOptInUncert && aggrHighOk && aggrMaxOk &&
+    aggrOptNoneRefused && aggrOptNoneOptIn && aggrOptLowRefused && aggrOptHighOk
 
   -- 7. P1-2: `CatalogAggregate.catalogTheoremLine` never prints `aggregated_root_catalog_sound` for compiled/uncertified
   let contains (hay needle : String) : Bool := (hay.splitOn needle).length > 1
